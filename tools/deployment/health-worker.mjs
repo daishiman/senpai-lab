@@ -26,7 +26,7 @@ export async function runHealth(controller,env,fetcher=fetch) {
   for (const group of [PUBLIC_ROUTES.slice(0,3),PUBLIC_ROUTES.slice(3)]) {
     checks.push(...await Promise.all(group.map(path=>probe(origin,path,fetcher))));
   }
-  checks.push(...await Promise.all(ADMIN_ROUTES.map(path=>probeAdminAccess(origin,path,{issuer:env.ACCESS_ISSUER??'',fetcher}))));
+  checks.push(...await Promise.all(ADMIN_ROUTES.map(path=>probeAdminAccess(origin,path,{issuer:env.ACCESS_ISSUER??'',emailAuth:env.ADMIN_EMAIL_AUTH===true,fetcher}))));
   const status = checks.every(check=>check.status==='ok')?'success':'failure';
   const payload = JSON.stringify({date:checkedAt,origin,checks,status});
   const db=env.ANALYTICS_HISTORY_DB;

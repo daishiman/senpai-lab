@@ -21,7 +21,19 @@ node tools/admin-analytics/browser-fixture.mjs --local-data --port 4380
 
 [合成データ画面](http://127.0.0.1:4379/admin/analytics/)・[保存済み情報画面](http://127.0.0.1:4380/admin/analytics/)。両サーバーは127.0.0.1に限定します。実運用の接続は [問い合わせ連携](contacts-README.md) と以下の公開設定を使用します。情報設計と根拠は [設計と検証](設計と検証.md) を参照してください。
 
-## 公開時の初回設定
+## 管理者のメール認証
+
+追加の認証サービス・支払情報登録を避けるため、Cloudflare Pages Functions・既存D1・既存のGmail送信専用OAuthを使用する。Better AuthのメールOTP方式。管理者は `manjumoto.daishi@senpai-lab.com` の1名に限る。公開HPは通常どおり配信する。
+
+- `https://senpai-lab.pages.dev/admin/analytics/?view=aio` または `https://senpai-lab.com/admin/analytics/?view=aio` を開くと、未ログインの場合は同一ホストの `/admin/login/` へ移る。
+- 管理者メールを入力し、メールで届いた8桁の確認コードを5分以内に入力する。再送は1分間隔、2ホスト合計1日10通まで。コード確認は最大5回。セッションは8時間、ログアウトで失効する。
+- 本番環境に32文字以上の高エントロピーの `ADMIN_AUTH_SECRET`（Cloudflare Secret）と既存のGmail送信用3項目を登録する。`nodejs_compat` をFunctionsのビルドと本番に適用し、`migrations/contacts/0004_admin_auth.sql` を通常のD1マイグレーションで適用する。値はGitやログに保存しない。
+- 新規テーブルには認証レコードのみを保存し、既存の問い合わせ・分析データを変更しない。ログインページやメール認証のコードは検索・キャッシュの対象外。プレビューURLでは認証不可。別のメールは送信も認証も拒否する。
+- `auth.schema.mjs` と `npx auth@1.7.31 generate` により認証スキーマを生成した。実装・運用検査は `tools/admin-analytics/email-auth.test.mjs`、`tools/deployment/access-smoke.mjs` を参照。
+
+[Better AuthメールOTP](https://better-auth.com/docs/plugins/email-otp) ・ [Cloudflare Oneの無料プランでも支払情報登録が必要な旨](https://developers.cloudflare.com/cloudflare-one/setup/)
+
+## Cloudflare Accessを選択する場合の初回設定
 
 1. HPを配信する**senpai-labのCloudflareアカウント**のZero Trustで、自社ホストの管理者用Accessアプリを作成します。対象は `senpai-lab.com/admin/analytics` と `senpai-lab.com/admin/analytics/*` です。Allowポリシーの対象に、HP管理者本人のメールアドレスのみを指定します。ログイン方法は利用可能なGoogleなどのIDプロバイダーまたはワンタイムPINを選びます。公開HP全体へのAccess適用は不要です。
 2. 同じアカウントで専用のWorkers KV名前空間（例 `senpai-lab-admin-analytics`）を作り、Pagesプロジェクトの「設定」→「バインディング」の**本番環境**に `ADMIN_ANALYTICS` という名前で紐付けます。プレビュー環境には本番KVを紐付けません。

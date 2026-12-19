@@ -139,6 +139,14 @@ async function deliverGmail(env, reply, sendDeadline) {
   } catch { return { status: 'uncertain' }; }
 }
 
+// 管理者本人への確認コードだけを既存の送信専用Gmailから送る。問い合わせ情報には保存しない。
+export async function sendAdministratorLoginCode(env, code) {
+  if (!gmailConfigured(env) || !/^[0-9]{8}$/.test(code)) return false;
+  const result = await deliverGmail(env, { id: crypto.randomUUID(), recipient: SENDER,
+    subject: 'senpai-lab 管理画面の確認コード', body: `確認コード: ${code}\n有効期限は5分です。心当たりがなければ、このメールを無視してください。` }, Date.now()+60000);
+  return result.status === 'sent';
+}
+
 export async function handleContactReply(form, env) {
   const d1 = env.ADMIN_CONTACTS;
   const id = form.get('id');

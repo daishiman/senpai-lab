@@ -1,4 +1,5 @@
 import { isAdministrator } from '../../tools/admin-analytics/access.mjs';
+import { emailAdministrator, emailAuthReady } from '../../tools/admin-analytics/email-auth.mjs';
 import { adminDashboard, validAnalyticsSnapshot, document, response } from '../../tools/admin-analytics/dashboard.mjs';
 import { escape } from '../../tools/admin-analytics/charts.mjs';
 import { loadCaseContext, handleCaseAction } from '../../tools/admin-analytics/case-store.mjs';
@@ -13,7 +14,9 @@ export async function onRequest({ request, env }) {
   if (!['GET', 'HEAD'].includes(request.method) && !statusUpdate) {
     return response('許可されていない操作です。', 405, { Allow: 'GET, HEAD' });
   }
-  if (!await isAdministrator(request, env)) {
+  const emailLogin = await emailAdministrator(request, env);
+  if (!emailLogin && !await isAdministrator(request, env)) {
+    if (emailAuthReady(request, env) && ['GET','HEAD'].includes(request.method)) return response(null, 303, {Location: '/admin/login/'});
     return response(document('管理者専用', '<h1>管理者専用</h1><p>許可された管理者アカウントでアクセスしてください。</p>'), 403);
   }
   if (!['/admin/analytics', '/admin/analytics/'].includes(url.pathname)) {
@@ -90,7 +93,7 @@ export async function onRequest({ request, env }) {
     const contacts = ['overview', 'contacts', 'people', 'actions'].includes(view) ? await getContactContext(env, url.searchParams, view === 'actions' ? 'overview' : view) : null;
     const cases = ['overview','actions','contacts','reach'].includes(view) ? await loadCaseContext(env, view === 'contacts' ? url.searchParams.get('id') : null, new Date(Date.now()-86400000)) : null;
     const operations = view === 'system' ? await loadOperationHistory(env) : null;
-    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations);
+    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations, emailLogin);
     return response(request.method === 'HEAD' ? null : document('管理者ダッシュボード', body, true), status);
   } catch {
     return response(document('アクセス分析', '<h1>アクセス分析</h1><p role="alert">集計を読み込めません。時間をおいてもう一度お試しください。</p>'), 503);

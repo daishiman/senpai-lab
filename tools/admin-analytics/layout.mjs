@@ -122,13 +122,13 @@ function navigation(view, mobile = false) {
   }).join('');
 }
 
-export function renderAdminShell({ view, heading, description, updatedLabel, statusHtml, body } = {}) {
+export function renderAdminShell({ view, heading, description, updatedLabel, statusHtml, body, emailLogin = false } = {}) {
   const current = ADMIN_PAGES.find(page => page.id === view);
   const title = escape(heading || current?.title || 'アクセス分析');
   const lead = escape(description || current?.description || '');
   const updated = updatedLabel ? `<p class="admin-updated">最終同期 ${escape(updatedLabel)}</p>` : '';
   const kicker = current ? `<p class="admin-kicker">${escape(current.group)}</p>` : '';
-  return `<div class="admin-shell"><a class="admin-skip" href="#admin-content">本文へ</a><aside class="admin-sidebar"><p class="admin-brand"><a href="/admin/analytics/?view=overview">senpai-lab</a><span>管理者画面</span></p><nav class="admin-nav-wide" aria-label="管理ページ">${navigation(view)}</nav><details class="admin-mobile-menu"><summary>管理メニュー <span>${escape(current?.label ?? '今日の要点')}</span></summary><nav aria-label="管理ページ">${navigation(view, true)}</nav></details><p class="admin-side-foot"><a href="/">HPへ戻る</a></p></aside><div class="admin-workspace"><header class="admin-header">${kicker}<h1>${title}</h1>${lead ? `<p class="admin-lead">${lead}</p>` : ''}${updated}${html(statusHtml)}</header><main id="admin-content">${html(body)}</main></div></div>`;
+  return `<div class="admin-shell"><a class="admin-skip" href="#admin-content">本文へ</a><aside class="admin-sidebar"><p class="admin-brand"><a href="/admin/analytics/?view=overview">senpai-lab</a><span>管理者画面</span></p><nav class="admin-nav-wide" aria-label="管理ページ">${navigation(view)}</nav><details class="admin-mobile-menu"><summary>管理メニュー <span>${escape(current?.label ?? '今日の要点')}</span></summary><nav aria-label="管理ページ">${navigation(view, true)}</nav></details><p class="admin-side-foot"><a href="/">HPへ戻る</a>${emailLogin ? '<br><a href="/admin/login/?logout=1">ログアウト</a>' : ''}</p></aside><div class="admin-workspace"><header class="admin-header">${kicker}<h1>${title}</h1>${lead ? `<p class="admin-lead">${lead}</p>` : ''}${updated}${html(statusHtml)}</header><main id="admin-content">${html(body)}</main></div></div>`;
 }
 
 export const adminLayoutStyles = `

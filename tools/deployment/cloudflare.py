@@ -74,15 +74,17 @@ def verify_namespace(client, namespace):
 
 def compatibility_changes(info, production):
     # Functionsのビルドと本番ランタイムで互換設定を一致させる。
-    if production.get('compatibility_flags'):
+    flags = production.get('compatibility_flags') or []
+    if flags not in ([], ['nodejs_compat']):
         raise CompatibilityError('本番Pagesの既存互換フラグとFunctionsのビルド設定を確認してください')
+    flag_change = {} if flags else {'compatibility_flags': ['nodejs_compat']}
     if (production.get('compatibility_date') == COMPATIBILITY_DATE
             and not production.get('always_use_latest_compatibility_date')):
-        return {}
+        return flag_change
     # 本番配信済みの設定変更は利用者への影響を伴うため、明示的な確認が必要。
     if info.get('canonical_deployment') or (info.get('latest_deployment') or {}).get('environment') == 'production':
         raise CompatibilityError(f'本番Pagesの互換日付を {COMPATIBILITY_DATE} に固定してから再実行してください')
-    return {'compatibility_date': COMPATIBILITY_DATE, 'always_use_latest_compatibility_date': False}
+    return {'compatibility_date': COMPATIBILITY_DATE, 'always_use_latest_compatibility_date': False, **flag_change}
 
 
 def deployment_config(env, client, output):
@@ -103,7 +105,12 @@ def deployment_config(env, client, output):
         raise ValueError('PagesをDirect Upload・本番ブランチmainに設定してください')
     production = info.get('deployment_configs', {}).get('production') or {}
     access_issuer = ''
-    if env.get('DOMAIN_CONNECTED') == 'true':
+    variables = production.get('env_vars') or {}
+    email_auth = all(isinstance(variables.get(name), dict) and variables[name].get('type') == 'secret_text'
+                     for name in ('ADMIN_AUTH_SECRET', 'CONTACT_GMAIL_CLIENT_ID', 'CONTACT_GMAIL_CLIENT_SECRET', 'CONTACT_GMAIL_REFRESH_TOKEN'))
+    if email_auth:
+        access_issuer = 'email-otp'
+    elif env.get('DOMAIN_CONNECTED') == 'true':
         issuer_config = (production.get('env_vars') or {}).get('ADMIN_ACCESS_ISSUER')
         if not isinstance(issuer_config, dict) or issuer_config.get('type') != 'plain_text':
             raise ValueError('本番PagesのADMIN_ACCESS_ISSUERに平文のAccessチームURLを設定してください')
@@ -142,10 +149,11 @@ def monitor_config(env, output, *, access_issuer=''):
     database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
     domain_ready = env.get('DOMAIN_CONNECTED') == 'true'
     origin = env.get('SITE_ORIGIN') if domain_ready else f'https://{project}.pages.dev'
+    email_auth = access_issuer == 'email-otp'
     if domain_ready:
         if origin != PUBLIC_SITE_ORIGIN:
             raise ValueError('監視する独自ドメインを確認してください')
-        if not isinstance(access_issuer, str) or not ACCESS_ISSUER.fullmatch(access_issuer):
+        if not email_auth and (not isinstance(access_issuer, str) or not ACCESS_ISSUER.fullmatch(access_issuer)):
             raise ValueError('監視するAccessチームURLを確認してください')
     else:
         access_issuer = ''
@@ -153,7 +161,7 @@ def monitor_config(env, output, *, access_issuer=''):
               'compatibility_date': COMPATIBILITY_DATE, 'account_id': required(env,'CLOUDFLARE_ACCOUNT_ID',IDENTIFIER),
               'workers_dev': False, 'preview_urls': False, 'triggers': {'crons': ['*/30 * * * *']},
               'observability': {'enabled': True},
-              'vars': {'PUBLIC_ORIGIN': origin, 'ACCESS_ISSUER': access_issuer,
+              'vars': {'PUBLIC_ORIGIN': origin, 'ACCESS_ISSUER': '' if email_auth else access_issuer, 'ADMIN_EMAIL_AUTH': email_auth,
                        'RELEASE_SHA': required(env,'GITHUB_SHA',re.compile(r'[0-9a-f]{40}'))},
               'd1_databases': [{'binding': 'ANALYTICS_HISTORY_DB', 'database_id': database, 'database_name': DATABASES['ANALYTICS_HISTORY_DB'][2]}]}
     output.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
