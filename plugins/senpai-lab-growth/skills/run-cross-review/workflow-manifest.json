@@ -275,7 +275,7 @@
       "action": "status で中断と表示し、その担当だけをやり直す"
     },
     "out_of_scope_change": {
-      "trigger": "保護対象・管理データ・割り当て外のファイルに触れる差分、score() の TODO(human) か .gitignore の除外を消す差分",
+      "trigger": "保護対象・管理データ・割り当て外のファイルに触れる差分、score() を承認した版から変える差分、.gitignore の除外を消す差分",
       "action": "その担当の差分を丸ごと統合しない"
     },
     "patch_stale": {

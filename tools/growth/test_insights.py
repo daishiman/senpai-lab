@@ -267,20 +267,92 @@ class InsightsTest(unittest.TestCase):
         def candidate(**values):
             return {'impact': 0.6, 'confidence': 0.6, 'urgency': 0.5, 'effort': 'medium', 'automation': 'semi',
                     'area': 'search', **values}
-        try:
-            base = insights.score(candidate())
-        except NotImplementedError:
-            # score()は既存の利用者実装予定。稼働する集計は根拠付きの順位ルールへ進む。
-            rows = [candidate(id='article-resume', area='article'), candidate(id='cta-home', area='content'), candidate(id='gap-ga4', area='measurement'), candidate(id='evaluate-2026-12-01',area='evaluation')]
-            ranked = insights.rank(rows)
-            self.assertEqual([row['id'] for row in ranked], ['gap-ga4','evaluate-2026-12-01','cta-home','article-resume'])
-            self.assertTrue(all(row['priority_reason'] and row['priority_method']=='evidence_order' for row in ranked))
-            return
+        base = insights.score(candidate())
         self.assertGreater(insights.score(candidate(impact=0.9)), base)
         self.assertGreater(insights.score(candidate(confidence=0.9)), base)
+        self.assertGreater(insights.score(candidate(urgency=0.9)), base)
         self.assertGreater(insights.score(candidate(effort='small')), insights.score(candidate(effort='large')))
+        self.assertGreater(insights.score(candidate(automation='auto')), insights.score(candidate(automation='manual')))
+        # 分類による順番は rank() の段が受け持つので、score() は area を見ない。
+        self.assertEqual(insights.score(candidate(area='measurement')), base)
         for values in (candidate(impact=0, confidence=0, urgency=0, effort='large'), candidate(impact=1, confidence=1, urgency=1, effort='small')):
             self.assertTrue(0 <= insights.score(values) <= 100)
+
+    def test_score_values_for_the_candidates_the_site_produces(self):
+        # (impact, confidence, urgency, effort, automation) → 点。insights.candidates() が実際に付ける値を含む。
+        cases = {
+            (1, 1, 1, 'small', 'auto'): 100,
+            (1, 1, 1, 'small', 'manual'): 80,     # 監視の失敗（手作業）
+            (1, 1, 1, 'medium', 'manual'): 56,    # 公開と検索登録の阻害
+            (0.5, 0.8, 0.9, 'small', 'auto'): 38,  # 予定された効果検証
+            (0.6, 0.9, 0.6, 'small', 'manual'): 35,  # 週次記事の再開（設定待ちで手作業）
+            (0.6, 0.6, 0.5, 'medium', 'semi'): 17,
+            (1, 1, 0, 'small', 'auto'): 50,       # 急がなくても半分は残す
+            (1, 1, 1, 'large', 'auto'): 40,
+            (0, 1, 1, 'small', 'auto'): 0,        # 効果がなければ確かでも 0
+            (1, 0, 1, 'small', 'auto'): 0,        # データが不確かなら効果が大きくても 0
+        }
+        for (impact, confidence, urgency, effort, automation), expected in cases.items():
+            row = {'impact': impact, 'confidence': confidence, 'urgency': urgency, 'effort': effort, 'automation': automation}
+            with self.subTest(row=row):
+                self.assertEqual(insights.score(row), expected)
+                self.assertIsInstance(insights.score(row), int)
+
+    def test_score_treats_unreadable_values_conservatively(self):
+        full = {'impact': 1, 'confidence': 1, 'urgency': 1, 'effort': 'small', 'automation': 'auto'}
+        cases = [
+            ({'impact': None}, 0), ({'impact': '0.9'}, 0), ({'impact': True}, 0), ({'impact': float('nan')}, 0),
+            ({'impact': float('inf')}, 0), ({'impact': -0.5}, 0), ({'impact': 2}, 100), ({'confidence': [1]}, 0),
+            # 急ぎ度が読めないときは 0 として扱う（重みは半分残る）。範囲の外は 0〜1 に収める。
+            ({'urgency': None}, 50), ({'urgency': float('inf')}, 50), ({'urgency': 5}, 100), ({'urgency': -1}, 50),
+            ({'effort': 'tiny'}, 40), ({'effort': None}, 40), ({'effort': ['small']}, 40),
+            ({'automation': 'robot'}, 80), ({'automation': None}, 80), ({'automation': {'auto'}}, 80),
+        ]
+        for change, expected in cases:
+            with self.subTest(change=change):
+                self.assertEqual(insights.score({**full, **change}), expected)
+        missing = dict(full)
+        del missing['confidence']
+        self.assertEqual(insights.score(missing), 0)
+        self.assertEqual(insights.score({}), 0)
+        grid = (0, 0.25, 0.5, 0.75, 1)
+        for impact in grid:
+            for confidence in grid:
+                for urgency in grid:
+                    for effort in ('small', 'medium', 'large'):
+                        for automation in ('auto', 'semi', 'manual'):
+                            value = insights.score({'impact': impact, 'confidence': confidence, 'urgency': urgency,
+                                                    'effort': effort, 'automation': automation})
+                            self.assertTrue(isinstance(value, int) and 0 <= value <= 100)
+
+    def test_rank_keeps_evidence_tiers_first_and_orders_by_score_within_a_tier(self):
+        def row(identifier, area, impact):
+            return {'id': identifier, 'area': area, 'impact': impact, 'confidence': 1, 'urgency': 1,
+                    'effort': 'small', 'automation': 'auto'}
+        rows = [
+            row('cta-home', 'content', 1),                # 段2・100
+            row('gap-ga4', 'measurement', 0.3),           # 段0・30
+            row('misc', 'other', 1),                      # 段5・100
+            row('search-availability', 'operations', 0.1),  # 段-1・10
+            row('aio-q', 'aio', 0.4),                     # 段4・40（同点は ID 順）
+            row('monitor-failure', 'operations', 0.9),    # 段0・90
+            row('cloudflare-review', 'operations', 0.2),  # 段1（ID で決まる）・20
+            row('ctr-x', 'search', 1),                    # 段3・100
+            row('evaluate-2026-12-01', 'evaluation', 0.5),  # 段1・50
+            row('aio-p', 'aio', 0.4),                     # 段4・40
+        ]
+        ranked = insights.rank(rows)
+        self.assertEqual([item['id'] for item in ranked], [
+            'search-availability', 'monitor-failure', 'gap-ga4', 'evaluate-2026-12-01', 'cloudflare-review',
+            'cta-home', 'ctr-x', 'aio-p', 'aio-q', 'misc'])
+        self.assertEqual([item['priority_rank'] for item in ranked], list(range(1, 11)))
+        self.assertEqual([item['priority'] for item in ranked], [10, 90, 30, 50, 20, 100, 100, 40, 40, 100])
+        self.assertTrue(all(item['priority_method'] == 'evidence_order+score' for item in ranked))
+        self.assertEqual(ranked[0]['priority_reason'], '公開と検索登録の阻害を最初に解消する（段の中の優先度 10）')
+        self.assertEqual(ranked[1]['priority_reason'], '計測・運用の前提を整える（段の中の優先度 90）')
+        # 点が高くても、上の段を追い越さない。
+        self.assertLess(ranked[0]['priority'], ranked[5]['priority'])
+        self.assertEqual(insights.rank([]), [])
 
     def test_rank_orders_by_priority_and_clamps(self):
         rows = [{'id': 'b', 'value': 50}, {'id': 'a', 'value': 50}, {'id': 'c', 'value': 140}, {'id': 'd', 'value': -3}]

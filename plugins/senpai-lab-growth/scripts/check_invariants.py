@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # /// script
 # name: check_invariants
-# purpose: senpai-lab の守ること（保護対象の不変・score() の TODO(human)・管理データを Git に入れない）を機械検査する
+# purpose: senpai-lab の守ること（保護対象の不変・score() が人の承認した版のまま・管理データを Git に入れない）を機械検査する
 # inputs:
-#   - argv: --repo-root <対象リポジトリ> と baseline --out <file> / check [--baseline <file>] [--patch <file>]
+#   - argv: --repo-root <対象リポジトリ> と baseline --out <file> / check [--baseline <file>] [--patch <file>] / digest
 #   - file: references/invariants.json（守ることの正本）
 # outputs:
 #   - file: baseline の JSON（保護対象ファイルごとの sha256）
-#   - stdout: 検査結果の JSON（checks[].status は pass / fail / skip）
+#   - stdout: 検査結果の JSON（checks[].status は pass / fail / skip）。digest は予約関数のいまの sha256
 # requires-python: ">=3.11"
 # dependencies: []
 # contexts: [C, E]
@@ -17,7 +17,7 @@
 """senpai-lab の守ることを機械検査する。意味の判断（一次情報・誇張・本質の主張）は評価者が行う。
 
 baseline は作業の前に保護対象の sha256 を記録する。check は作業の後に次を確かめる。
-- INV-reserved: score() に TODO(human) と NotImplementedError が残っている
+- INV-reserved: score() が人の承認した版（invariants.json の reserved.sha256）のままで、ほかの定義や代入で差し替えられていない
 - INV-private: knowledge/local/ が .gitignore で除外され、Git に1件も入っていない
 - INV-protected: baseline と比べて保護対象が変わっていない（--baseline を渡さないときは skip、渡したファイルがないときは fail）
 - INV-patch: 統合パッチが保護対象と管理データに触れず、当てた後も score() の予約と .gitignore の除外が残る
@@ -153,30 +153,66 @@ def check_patch(root, patch):
     return result('INV-patch', 'pass', f'統合パッチの {len(names)} 件は保護対象・管理データに触れず、予約と除外も残ります')
 
 
-def raised_name(node):
-    target = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-    return target.id if isinstance(target, ast.Name) else None
+def bindings(tree, name):
+    """モジュールの名前空間で name を束縛する節（定義・代入・import・except の名前・関数の中の global 宣言）。
+
+    関数とクラスの中の局所の名前は数えない。モジュールの name を差し替える代表的な書き方を拾うための検査で、
+    実行時の書き換え（globals() など）までは追わない。そこは差分のレビューが見る。
+    """
+    found, stack = [], list(tree.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found += [node] if node.name == name else []
+            found += [item for item in ast.walk(node) if isinstance(item, ast.Global) and name in item.names]
+            continue
+        if isinstance(node, ast.Lambda):
+            continue
+        bound = (node.id if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+                 else (node.asname or node.name.split('.')[0]) if isinstance(node, ast.alias)
+                 else node.name if isinstance(node, ast.ExceptHandler) else None)
+        found += [node] if bound == name else []
+        stack.extend(ast.iter_child_nodes(node))
+    return found
 
 
-def check_reserved(root):
+def reserved_source(root):
+    """(予約関数の原文, None) か、見つからないときの (None, 理由) を返す。原文は飾り（デコレーター）の行から関数の終わりまで。"""
     spec = INVARIANTS['reserved']
     path = root / spec['path']
     if not path.is_file():
-        return result('INV-reserved', 'fail', f"{spec['path']} がありません")
+        return None, f"{spec['path']} がありません"
     source = path.read_text(encoding='utf-8')
     try:
         tree = ast.parse(source)
     except SyntaxError as error:
-        return result('INV-reserved', 'fail', f"{spec['path']} を読み取れません: {error.msg}")
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == spec['function']:
-            marked = spec['marker'] in (ast.get_source_segment(source, node) or '')
-            raises = any(isinstance(item, ast.Raise) and item.exc is not None and raised_name(item) == 'NotImplementedError'
-                         for item in ast.walk(node))
-            if marked and raises:
-                return result('INV-reserved', 'pass', f"{spec['function']}() は {spec['marker']} のまま残っています")
-            return result('INV-reserved', 'fail', f"{spec['function']}() の {spec['marker']} か NotImplementedError が消えています")
-    return result('INV-reserved', 'fail', f"{spec['path']} に {spec['function']}() がありません")
+        return None, f"{spec['path']} を読み取れません: {error.msg}"
+    found = bindings(tree, spec['function'])
+    defined = [node for node in found if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    if not defined:
+        return None, f"{spec['path']} に {spec['function']}() がありません"
+    if len(found) > 1:
+        return None, f"{spec['function']} を {len(found)} か所で定義・代入しています。承認した版の1か所だけにします"
+    node = defined[0]
+    start = min([item.lineno for item in node.decorator_list] + [node.lineno])
+    return '\n'.join(source.splitlines()[start - 1:node.end_lineno]) + '\n', None
+
+
+def reserved_digest(text):
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def check_reserved(root):
+    """予約関数が、人の承認した版（invariants.json の reserved.sha256）のままかを確かめる。"""
+    spec = INVARIANTS['reserved']
+    text, missing = reserved_source(root)
+    if missing:
+        return result('INV-reserved', 'fail', missing)
+    digest = reserved_digest(text)
+    if digest != spec['sha256']:
+        return result('INV-reserved', 'fail', f"{spec['function']}() が承認した版から変わっています"
+                      f"（承認 {spec['sha256'][:12]}・いま {digest[:12]}）。式を変えるのは人だけです")
+    return result('INV-reserved', 'pass', f"{spec['function']}() は承認した版（sha256 {digest[:12]}）のままです")
 
 
 def git(root, *args):
@@ -236,10 +272,20 @@ def main(argv=None):
     item = sub.add_parser('check')
     item.add_argument('--baseline', type=Path)
     item.add_argument('--patch', type=Path)
+    sub.add_parser('digest', help='予約関数のいまの sha256 を表示する（人が式を承認し直すとき invariants.json に写す）')
     args = parser.parse_args(argv)
     root = args.repo_root.resolve()
     if not (root / 'site/src/data/site.json').is_file():
         parser.error('senpai-labのリポジトリルートを指定してください')
+    if args.command == 'digest':
+        text, missing = reserved_source(root)
+        if missing:
+            print(missing, file=sys.stderr)
+            return 1
+        digest = reserved_digest(text)
+        print(json.dumps({'function': INVARIANTS['reserved']['function'], 'sha256': digest,
+                          'approved': digest == INVARIANTS['reserved']['sha256']}, ensure_ascii=False))
+        return 0
     if args.command == 'baseline':
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps({'version': INVARIANTS['version'], 'protected': digests(root)},

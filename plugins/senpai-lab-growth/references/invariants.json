@@ -14,8 +14,9 @@
   "reserved": {
     "path": "tools/growth/insights.py",
     "function": "score",
-    "marker": "TODO(human)",
-    "reason": "施策の優先度の計算式は本人が実装する。"
+    "sha256": "9763137ea261174dfa293171b9acf6fc94eec2353dd88f5ed30841b2c9777391",
+    "approved": "2026-12-19 利用者が式の実装を委ね、試験に合格した版を反映することを承認した",
+    "reason": "施策の優先度の計算式は人が決める。AI の担当は承認した版から変えない。式を変えるときは人が式を直し、check_invariants.py digest の値をここに写す。"
   },
   "private": [
     "knowledge/local/"

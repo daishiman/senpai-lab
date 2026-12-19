@@ -3,7 +3,8 @@
 git だけは一時ディレクトリ内で実際に動かし、除外設定と追跡状態を確かめる。
 """
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import importlib.util
 import io
 import json
@@ -15,7 +16,9 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / 'plugins/senpai-lab-growth/scripts/check_invariants.py'
-RESERVED = 'def score(item):\n    # TODO(human): 実装する\n    raise NotImplementedError\n'
+# 照合の仕組みは小さな関数で試す。承認値はテストの間だけこの関数の sha256 に差し替えるので、
+# 人が式を承認し直してもここは変えなくてよい。本物の score() が承認版のままかは ApprovedScoreTest が見る。
+RESERVED = 'def score(item):\n    return 0\n'
 # 利用者の git 設定に左右されず、core.quotepath で日本語名を引用符つきにした差分を作る。
 GIT = ['git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
        '-c', 'core.quotepath=true', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicprefix=false']
@@ -51,6 +54,9 @@ class Base(unittest.TestCase):
         write(self.root / 'tools/growth/insights.py', RESERVED)
         write(self.root / 'knowledge/local/private.json', '{"clicks": 3}\n')
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        approved = patch.dict(ci.INVARIANTS['reserved'], sha256=ci.reserved_digest(RESERVED))
+        approved.start()
+        self.addCleanup(approved.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -136,9 +142,12 @@ class InvariantTest(Base):
         self.commit()
         kept = self.diff({'tools/growth/insights.py': RESERVED + '\n\ndef rank(items):\n    return items\n'})
         self.assertEqual(ci.check_patch(self.root, kept)['status'], 'pass')
-        done = self.diff({'tools/growth/insights.py': 'def score(item):\n    return 1\n'})
-        detail = ci.check_patch(self.root, done)['detail']
-        self.assertIn('変えた後は score() の TODO(human) か NotImplementedError が消えています', detail)
+        changed = self.diff({'tools/growth/insights.py': 'def score(item):\n    return 1\n'})
+        detail = ci.check_patch(self.root, changed)['detail']
+        self.assertIn('変えた後は score() が承認した版から変わっています', detail)
+        shadowed = self.diff({'tools/growth/insights.py': RESERVED + '\n\nscore = lambda item: 100\n'})
+        self.assertIn('変えた後は score を 2 か所で定義・代入しています',
+                      ci.check_patch(self.root, shadowed)['detail'])
         dropped = self.diff({'.gitignore': '/dist/\n'})
         self.assertIn('変えた後は knowledge/local/ が .gitignore で除外されていません',
                       ci.check_patch(self.root, dropped)['detail'])
@@ -150,7 +159,7 @@ class InvariantTest(Base):
         self.assertEqual(ci.check_patch(self.root, unrelated)['status'], 'pass')
         added = self.diff({'.gitignore': '/knowledge/local/\n/dist/\n'})
         self.assertEqual(ci.check_patch(self.root, added)['status'], 'pass')
-        write(self.root / 'tools/growth/insights.py', 'def score(item):\n    # TODO(human): 別の行\n    raise NotImplementedError\n')
+        write(self.root / 'tools/growth/insights.py', 'def score(item):\n    return 2\n')
         detail = ci.check_patch(self.root, kept)
         self.assertEqual(detail['status'], 'fail')
         self.assertIn('パッチを当てられません', detail['detail'])
@@ -171,15 +180,37 @@ class InvariantTest(Base):
         broken = write(Path(self.tmp.name) / 'broken.patch', 'これはパッチではありません\n')
         self.assertEqual(ci.check_patch(self.root, broken)['detail'], '統合パッチを読み取れません')
 
-    def test_reserved_score_must_keep_todo_and_raise(self):
+    def test_reserved_score_must_match_the_approved_digest(self):
         self.assertEqual(ci.check_reserved(self.root)['status'], 'pass')
         path = self.root / 'tools/growth/insights.py'
+        # 承認した版の前後にほかのコードがあっても、関数の中の局所の名前やクラスの属性は数えない。
+        around = ('import math\n\n' + RESERVED + '\n\ndef rank(items):\n    score = 1\n    return items\n\n\n'
+                  'class Row:\n    score = 1\n\n\nlabel = lambda score: score\nprint(score)\n')
+        write(path, around)
+        self.assertEqual(ci.check_reserved(self.root)['status'], 'pass')
+        changed = '承認した版から変わっています'
+        twice = 'score を 2 か所で定義・代入しています'
         cases = {
-            'def score(item):\n    return 1\n': 'NotImplementedError が消えています',
-            'def score(item):\n    raise NotImplementedError\n': 'TODO(human) か',
-            'def score(item):\n    # TODO(human): 実装する\n    raise ValueError()\n': 'NotImplementedError が消えています',
-            'def score(item):\n    # TODO(human): 実装する\n    raise\n': '消えています',
+            'def score(item):\n    return 1\n': changed,
+            'def score(item):\n    # 別の式\n    return 0\n': changed,
+            'async def score(item):\n    return 0\n': changed,
+            # 飾りは関数の振る舞いを変えられるので、承認した版に含めて照合する。
+            '@staticmethod\n' + RESERVED: changed,
+            'if True:\n    def score(item):\n        return 0\n': changed,
+            RESERVED + 'def score(item):\n    return 100\n': twice,
+            RESERVED + 'score = lambda item: 100\n': twice,
+            RESERVED + 'score: object = None\n': twice,
+            RESERVED + 'from math import floor as score\n': twice,
+            RESERVED + 'import score\n': twice,
+            RESERVED + 'if True:\n    def score(item):\n        return 100\n': twice,
+            RESERVED + 'def boost():\n    global score\n    score = None\n': twice,
+            RESERVED + 'for score in range(1):\n    pass\n': twice,
+            RESERVED + 'try:\n    pass\nexcept Exception as score:\n    pass\n': twice,
+            RESERVED + 'class score:\n    pass\n': twice,
+            RESERVED + 'del score\n': twice,
             'def other():\n    pass\n': 'score() がありません',
+            'class A:\n    def score(self):\n        return 0\n': 'score() がありません',
+            'score = 1\n': 'score() がありません',
             'def score(:\n': '読み取れません',
         }
         for source, message in cases.items():
@@ -188,10 +219,17 @@ class InvariantTest(Base):
                 detail = ci.check_reserved(self.root)
                 self.assertEqual(detail['status'], 'fail')
                 self.assertIn(message, detail['detail'])
-        write(path, 'class A:\n    async def score(self):\n        # TODO(human)\n        raise NotImplementedError()\n')
-        self.assertEqual(ci.check_reserved(self.root)['status'], 'pass')
         path.unlink()
         self.assertIn('ありません', ci.check_reserved(self.root)['detail'])
+
+    def test_reserved_digest_covers_decorators_and_ignores_line_endings(self):
+        path = self.root / 'tools/growth/insights.py'
+        write(path, 'import functools\n\n\n@functools.cache\n@staticmethod\ndef score(item):\n    return 0\n\n\nx = 1\n')
+        self.assertEqual(ci.reserved_source(self.root),
+                         ('@functools.cache\n@staticmethod\ndef score(item):\n    return 0\n', None))
+        path.write_bytes(RESERVED.replace('\n', '\r\n').encode('utf-8'))
+        self.assertEqual(ci.reserved_source(self.root), (RESERVED, None))
+        self.assertEqual(ci.reserved_digest(RESERVED), hashlib.sha256(RESERVED.encode('utf-8')).hexdigest())
 
     def test_private_data_must_be_ignored_and_untracked(self):
         self.assertEqual(ci.check_private(self.root)['status'], 'pass')
@@ -253,6 +291,37 @@ class MainTest(Base):
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
             with patch('sys.stderr', io.StringIO()):
                 ci.main(['--repo-root', str(self.root), 'check'])
+
+    def test_digest_prints_the_current_hash_and_whether_it_is_approved(self):
+        code, printed = self.main('digest')
+        self.assertEqual((code, json.loads(printed)),
+                         (0, {'function': 'score', 'sha256': ci.reserved_digest(RESERVED), 'approved': True}))
+        changed = 'def score(item):\n    return 1\n'
+        write(self.root / 'tools/growth/insights.py', changed)
+        code, printed = self.main('digest')
+        self.assertEqual((code, json.loads(printed)),
+                         (0, {'function': 'score', 'sha256': ci.reserved_digest(changed), 'approved': False}))
+        code, printed = self.main('check')
+        self.assertEqual((code, status(json.loads(printed), 'INV-reserved')['status']), (1, 'fail'))
+        write(self.root / 'tools/growth/insights.py', 'def other():\n    pass\n')
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            code, printed = self.main('digest')
+        self.assertEqual((code, printed), (1, ''))
+        self.assertIn('score() がありません', errors.getvalue())
+
+
+class ApprovedScoreTest(unittest.TestCase):
+    """本物の tools/growth/insights.py の score() が、invariants.json に記録した承認版のままか。
+
+    ここが落ちたら、式が人の承認なしに変わっている。人が式を直したときは
+    check_invariants.py --repo-root <リポジトリ> digest の sha256 を invariants.json の reserved.sha256 に写す。
+    """
+
+    def test_repository_score_is_the_approved_version(self):
+        self.assertRegex(ci.INVARIANTS['reserved']['sha256'], r'^[0-9a-f]{64}$')
+        result = ci.check_reserved(REPO)
+        self.assertEqual(result['status'], 'pass', result['detail'])
 
 
 if __name__ == '__main__':

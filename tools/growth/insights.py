@@ -7,6 +7,7 @@
 from datetime import date, timedelta
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -594,17 +595,31 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
 
 
 def score(candidate):
-    """施策の優先度を 0〜100 の整数で返す。
+    """施策の優先度を 0〜100 の整数で返す。ICE（効果 × 確かさ × 着手しやすさ）に急ぎ度の重みを掛ける。
 
     candidate は impact（効果の大きさ）・confidence（データの確かさ）・urgency（急ぎ度）を 0〜1 で、
     effort（small/medium/large）と automation（auto/semi/manual）と area を持つ。
+    - 掛け算にする。効果が大きくてもデータが不確かな施策や、確かでも効果の小さい施策を上に出さない。
+    - 急ぎ度が 0 でも重みを半分残す。急がないだけで、効果の大きい施策を 0 点にしない。
+    - 着手しやすさは工数で決め、人の手が要るほど少し下げる（自動 1.0・半自動 0.9・手作業 0.8）。
+    - 読めない値は上に出しすぎない側に倒す（数値は 0、工数は large、対応方法は manual として扱う）。
+    area は使わない。分類による順番は rank() が evidence_order の段で先に決める。
+    この式は人が承認した版。plugins/senpai-lab-growth/references/invariants.json の reserved.sha256 が守る。
     """
-    # TODO(human): 優先度の計算式を実装する
-    raise NotImplementedError
+    def unit(name):
+        value = candidate.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return 0.0
+        return min(1.0, max(0.0, float(value)))
+
+    effort, automation = candidate.get('effort'), candidate.get('automation')
+    ease = {'small': 1.0, 'medium': 0.7, 'large': 0.4}.get(effort, 0.4) if isinstance(effort, str) else 0.4
+    hands = {'auto': 1.0, 'semi': 0.9, 'manual': 0.8}.get(automation, 0.8) if isinstance(automation, str) else 0.8
+    return round(100 * unit('impact') * unit('confidence') * (0.5 + 0.5 * unit('urgency')) * ease * hands)
 
 
 def evidence_order(candidate):
-    """既存の運用目標に沿った順番。同じ分類ではID順で安定させる。"""
+    """既存の運用目標に沿った段。段の中の順は rank() が score() で決める。"""
     identifier = candidate.get('id', '')
     if identifier == 'search-availability':
         return -1, '公開と検索登録の阻害を最初に解消する'
@@ -624,20 +639,19 @@ def evidence_order(candidate):
 
 
 def rank(items):
-    try:
-        for candidate in items:
-            candidate['priority'] = max(0, min(100, int(score(candidate))))
-        return sorted(items, key=lambda candidate: (-candidate['priority'], candidate['id']))
-    except NotImplementedError:
-        # 本人が実装予定のscore()が未完成でも日次の観測・DB保存・施策表示を止めない。
-        # 既存の運用目標、計測条件、効果検証の予定を順序にした規則であり、効果の推計値ではない。
-        ranked = sorted(items, key=lambda candidate: (evidence_order(candidate)[0], candidate['id']))
-        for index, candidate in enumerate(ranked):
-            candidate['priority'] = max(0, 100 - index)  # 旧snapshotとの互換用。画面は順位を表示。
-            candidate['priority_rank'] = index + 1
-            candidate['priority_reason'] = evidence_order(candidate)[1]
-            candidate['priority_method'] = 'evidence_order'
-        return ranked
+    """施策を並べる。evidence_order の段を先に守り、同じ段の中は score() の高い順、同点は ID 順にする。
+
+    段は、前提（公開・計測・運用）を直してから効果の確かめ・観測された変化へ進む運用の決まりで、効果の推計ではない。
+    管理画面の推奨と週次の自動改善（improve.run）が共用し、自動改善は更新できる最上位の1件を選ぶ。
+    """
+    for candidate in items:
+        candidate['priority'] = max(0, min(100, int(score(candidate))))
+    ranked = sorted(items, key=lambda candidate: (evidence_order(candidate)[0], -candidate['priority'], candidate['id']))
+    for index, candidate in enumerate(ranked, 1):
+        candidate['priority_rank'] = index
+        candidate['priority_reason'] = f"{evidence_order(candidate)[1]}（段の中の優先度 {candidate['priority']}）"
+        candidate['priority_method'] = 'evidence_order+score'
+    return ranked
 
 
 NUMBER = re.compile(r'[0-9][0-9,.]*')
