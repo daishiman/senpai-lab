@@ -1,0 +1,60 @@
+{
+  "artifact_delivery_contract": {
+    "contract": "artifact-delivery-v1",
+    "phase_activation": "all-legacy-phases-after-semantic_evaluator_started"
+  },
+  "$schema": "https://harness/schemas/workflow-manifest.json",
+  "skill": "run-improve-aio",
+  "version": "0.2",
+  "runner": "../../scripts/validate_run.py",
+  "max_iterations": 1,
+  "vars": {
+    "plugin_root": "runtime_root_policy host-skill-path で解決したプラグインの絶対パス",
+    "work": "利用者が指定した非公開の作業場所の絶対パス。Git の追跡外で、公開する出力先の中にも無いことを確かめる",
+    "run_json": "${work}/run.json の絶対パス",
+    "origin": "対象の HTTPS オリジン（末尾スラッシュなし）",
+    "objective": "利用者の具体的な目的",
+    "project": "対象プロジェクトの絶対パス"
+  },
+  "phases": [
+    {"id": "prepare", "step": 0, "actor": "model", "input": ["${plugin_root}/templates/run.json", "origin", "objective"], "output": "${run_json}", "gate": "作業場所が Git の追跡外で公開する出力先の外と確かめられ、target_origin と objective が入っている。書き込みはホストの確認を経る", "failure_action": "abort"},
+    {"id": "validate-initial", "step": 1, "dependsOn": ["prepare"], "actor": "script", "command": "../../scripts/validate_run.py", "args": ["${run_json}"], "output": "stdout JSON {valid, run_json_sha256, run_state, unmet_checks, sample_groups, pending}", "gate": "終了コード0（run_state は pending、unmet_checks と pending が見える）", "fatal_exit_codes": [1], "failure_action": "abort"},
+    {"id": "choice", "step": 2, "dependsOn": ["validate-initial"], "actor": "user", "input": ["${run_json}"], "output": "choice", "choices": ["accept-as-is", "diagnose"], "gate": "利用者が選んだ値だけを記録する。accept-as-is ならここで終える", "failure_action": "abort"},
+    {"id": "diagnose", "step": 3, "dependsOn": ["choice"], "actor": "model", "prompt": "prompts/R1-diagnose.md", "input": ["${run_json}", "../../references/evidence.json"], "output": "${run_json} の sources（technical_check）と findings", "gate": "代表ページの公開・クロール・インデックスの阻害の有無が証跡つきで記録され、確かめられないものが pending にある", "failure_action": "record_and_continue"},
+    {"id": "observe", "step": 4, "dependsOn": ["diagnose"], "actor": "model", "prompt": "prompts/R2-observe.md", "input": ["${run_json}", "../../references/measurement.md"], "output": "${run_json} の queries・observations・sources（search_capture）", "gate": "観測・取得不能・失敗・未観測が status で分かれ、条件の8項目がある", "failure_action": "record_and_continue"},
+    {"id": "evidence", "step": 5, "dependsOn": ["diagnose"], "actor": "model", "prompt": "prompts/R3-evidence.md", "input": ["${run_json}", "../../references/evidence.json"], "output": "${run_json} の sources（first_party）と findings", "gate": "公式・研究・一次情報・観測・仮説が findings の kind で分かれている", "failure_action": "record_and_continue"},
+    {"id": "improve", "step": 6, "dependsOn": ["observe", "evidence"], "actor": "model", "prompt": "prompts/R4-improve.md", "input": ["${run_json}", "${project}"], "output": "${run_json} の actions と、編集範囲の中のサイトの変更", "gate": "各施策に対象URL・発見事項・変更・事前に決めた検査がある。サイトの編集はホストの確認を経る", "failure_action": "abort"},
+    {"id": "verify", "step": 7, "dependsOn": ["improve"], "actor": "model", "prompt": "prompts/R5-verify.md", "input": ["${run_json}", "${project}"], "output": "${run_json} の actions の status・result と technical_check", "gate": "通った施策だけが verified で、実測の証跡を参照している", "failure_action": "record_and_continue"},
+    {"id": "learn", "step": 8, "dependsOn": ["verify"], "actor": "model", "prompt": "prompts/R6-learn.md", "input": ["${run_json}"], "output": "${run_json} の observations（公開直後）・knowledge・pending", "gate": "観測待ちの次回の日時・条件・担当が pending にあるか、残すものがない", "failure_action": "record_and_continue"},
+    {"id": "validate", "step": 9, "dependsOn": ["learn"], "actor": "script", "command": "../../scripts/validate_run.py", "args": ["${run_json}"], "output": "stdout JSON {valid, run_json_sha256, run_state, unmet_checks, sample_groups, pending}", "gate": "終了コード0。1は error の項目を直して再実行する", "failure_action": "record_and_continue"},
+    {"id": "evaluate", "step": 10, "dependsOn": ["validate"], "actor": "assign-aio-evaluator", "input": ["run-improve-aio", "${run_json}"], "schema": "../assign-aio-evaluator/schemas/verdict.schema.json", "output": "評価者の verdict（会話への出力）", "gate": "verdict が pass。needs_work は return_to の局面へ戻して1回だけ直し、blocked は利用者の判断を待つ。skip だけの needs_work で return_to つきの指摘がなければ、skip の reason にある足りない証跡の写しを作る局面（diagnose・observe・evidence・verify）へ戻り、決められなければ利用者に尋ねる", "failure_action": "record_and_continue"}
+  ],
+  "handoff": {
+    "to": "run-observe-aio",
+    "input": "${run_json}",
+    "when": "pending に観測待ち（次回の日時・条件・担当）が残っている"
+  },
+  "completion_signals": {
+    "validate_exit_code": 0,
+    "run_schema": "schemas/run.schema.json",
+    "evaluator_verdict": "pass"
+  },
+  "failure_modes": {
+    "template_unfilled": {
+      "trigger": "target_origin が null か objective が空",
+      "action": "validate_run.py が終了コード1を返す。オリジンと目的を入れてから再実行する"
+    },
+    "work_not_private": {
+      "trigger": "作業場所が Git の追跡外か、公開する出力先の外かを確かめられない",
+      "action": "記録を写さずに利用者へ尋ねる"
+    },
+    "surface_unavailable": {
+      "trigger": "検索機能を実 UI で観測できない",
+      "action": "status を unavailable・error・not_observed にし、観測値を null、note に理由を書く"
+    },
+    "approval_required": {
+      "trigger": "公開・外部設定の変更・取り消せない操作が要る",
+      "action": "対象と人の承認を確かめ、既存の運用に任せる。承認がなければ actions を blocked にする"
+    }
+  }
+}

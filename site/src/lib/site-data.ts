@@ -8,6 +8,7 @@ export const pageOverrides = z.record(z.string(), z.strictObject({
   title: text.max(65).optional(),
   description: text.max(130).optional(),
   cta: text.max(18).optional(),
+  intro: text.max(180).optional(),
 })).parse(overrides)
 const slug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 const origin = z.url().refine(value => {
@@ -60,19 +61,16 @@ const service = z.object({
   concern: text,
   guideDescription: text,
   title: text,
+  searchName: text,
   headline: text,
   description: text,
+  rationale: z.array(text).min(1).optional(),
   supportItems: z.array(z.object({ title: text, description: text })).min(1),
   prices: z.array(servicePrice).optional(),
   scenarios: z.array(text).min(1),
-  examples: z.array(z.object({
-    title: text,
-    description: text,
-    steps: z.array(z.object({
-      kind: z.enum(['trigger', 'process', 'confirm', 'handoff', 'followup']),
-      text,
-    })).min(4).max(5).optional(),
-  })).min(1),
+  example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
+  examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(['trigger','process','confirm','handoff','followup']), text})).min(2).optional() })).optional(),
+  additionalExamples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
   approach: z.array(z.object({ title: text, description: text })).min(1),
   agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional() }),
 })
@@ -180,6 +178,8 @@ export const person = {
   '@type': 'Person',
   '@id': canonicalUrl('/about/profile/#person'),
   name: site.profile.name,
+  alternateName: site.profile.reading,
+  jobTitle: `${site.brand}代表`,
   url: canonicalUrl('/about/profile/'),
   image: canonicalUrl(profilePhoto.src),
   sameAs: site.profile.profiles.map(profile => profile.url),

@@ -12,9 +12,12 @@ resources:
   - file: site-review-guide.md
     topic: 事業紹介・代表・サービス・契約条件・実績・相談の確認とヒアリング、参考サイトの情報設計
     read_when: 公開サイトをレビューするとき。ブリーフに自動で展開する
-  - file: formal/README.md
-    topic: TLA+によるレビュー状態と公開データの整合検証
-    read_when: 検証ゲート・状態遷移を変更するとき
+  - file: formal.md
+    topic: 形式検証の場所（正本はプラグイン直下の formal/README.md）、評価結果の保存（record-evaluation）、反映の前の照合
+    read_when: 検証ゲート・状態遷移・評価の記録を変更するとき
+  - file: ../../../formal/README.md
+    topic: TLA+ モデル（ElegantReview.tla）の実行方法・期待結果・実際の結果（状態数・反例）
+    read_when: record-evaluation か apply の照合を変更したとき。TLC で検査し直す
   - file: ../prompts/R1-review.md
     topic: 独立レビューの指示（読み取り専用・最大15件・根拠と修正案）
     read_when: review 局面の指摘の質を確かめるとき
@@ -53,7 +56,8 @@ machine_readable:
 human_readable:
   - review-brief.md
   - site-review-guide.md
-  - formal/README.md
+  - formal.md
+  - ../../../formal/README.md
   - ../prompts/R1-review.md
   - ../prompts/R2-consolidate.md
   - ../prompts/R3-improve.md
@@ -63,6 +67,8 @@ scripts:
     purpose: prepare から apply までの段階の実行と記録
   - path: ../../../scripts/check_invariants.py
     purpose: 保護対象・score() の予約・管理データの除外の機械検査
+  - path: ../../../scripts/check_verdict.py
+    purpose: 評価者の判定の検査（12規則・機械検査の結果との一致）。record-evaluation と apply が validate を呼ぶ
 completion_evaluation:
   skill: assign-growth-evaluator
 reference_skills:

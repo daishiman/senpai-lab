@@ -139,8 +139,6 @@ def search_report(fetch, property_url, origin, start, end, scope):
         }]}],
         "rowLimit": SEARCH_ROW_LIMIT,
     })
-    if not isinstance(response, dict) or not isinstance(response.get("rows", []), list):
-        raise ValueError("Search Consoleの応答形式が不正です")
     rows = response.get("rows", [])
     result = {}
     for row in rows:
@@ -223,8 +221,6 @@ def report_period(name, start, end, data, errors):
     for label in (SEARCH, SEARCH_AI):
         if label in data and data[label].limited:
             lines.extend([f"{label}は取得上限に達したため、表示・クリックの全行がそろっていない可能性があります。", ""])
-        elif label in data and not data[label].rows:
-            lines.extend([f"{label}は取得済み・データ行なし。表示・クリックの数値は確認できません。", ""])
     paths = sorted(activity.keys() | overall.keys() | generative.keys())
     if paths:
         lines.extend([
@@ -255,9 +251,6 @@ def review_candidates(current, previous):
             lines.append(f"- {label}は取得上限に達した期間があるため、変化の比較を省略します。")
             continue
         now, before = current[label].rows, previous[label].rows
-        if not now or not before:
-            lines.append(f"- {label}はデータ行のない期間があるため、変化の比較を省略します。")
-            continue
         changes = [(now[path][0] - before[path][0], path) for path in now.keys() & before.keys()]
         comparable = comparable or bool(changes)
         changed = sorted((item for item in changes if item[0]), key=lambda item: (-abs(item[0]), item[1]))

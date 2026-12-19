@@ -35,14 +35,29 @@ export function meter(value, max, label) {
   return `<span class="meter" role="img" aria-label="${escape(label)}"><span style="width:${(ratio * 100).toFixed(1)}%"></span></span>`;
 }
 
-export function dataTable(columns, rows, { caption = '', text = [] } = {}) {
-  if (!rows.length) return '<p class="data-empty muted">取得済みのデータがありません。</p>';
-  const align = index => index && !text.includes(index) ? ' class="num"' : '';
-  return `<div class="table-wrap"><table>${caption ? `<caption>${escape(caption)}</caption>` : ''}<thead><tr>${columns.map((col, index) => `<th scope="col"${align(index)}>${escape(col)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map((cell, index) => index ? `<td${align(index)}>${escape(cell)}</td>` : `<th scope="row">${escape(cell)}</th>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+// データが無いときは「データなし」と理由を文字で示し、空の表や図を描かない。
+export function emptyData(reason = '取得済みのデータがありません。') {
+  return `<p class="data-empty muted"><strong class="data-empty-label">データなし</strong>${escape(reason)}</p>`;
 }
 
-export function tableView(columns, rows, { label = '表で見る', text = [] } = {}) {
-  return `<details class="table-view"><summary>${escape(label)}</summary>${dataTable(columns, rows, { text })}</details>`;
+// 表には必ず caption を付ける。見出しと重なるため caption は画面上で隠し、読み上げに使う。
+// 狭い画面で横にはみ出す表は、キーボードで横に動かせるよう容器にフォーカスを当てられるようにする。
+// 行の中身（リンクやバッジを含む HTML）を呼出元が組む表も、外枠はこの関数で作る。body は呼出元がエスケープ済みの行。
+export function tableFrame(name, columns, body, { numeric = [], className = '' } = {}) {
+  const head = columns.map((col, index) => `<th scope="col"${numeric.includes(index) ? ' class="num"' : ''}>${escape(col)}</th>`).join('');
+  return `<div class="${['table-wrap', className].filter(Boolean).join(' ')}" role="region" tabindex="0" aria-label="${escape(name)}"><table><caption class="visually-hidden">${escape(name)}</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+export function dataTable(columns, rows, { caption = '', text = [], empty = '' } = {}) {
+  if (!rows.length) return emptyData(empty || undefined);
+  const align = index => index && !text.includes(index) ? ' class="num"' : '';
+  const numeric = columns.map((_, index) => index).filter(index => align(index));
+  const body = rows.map(row => `<tr>${row.map((cell, index) => index ? `<td${align(index)}>${escape(cell)}</td>` : `<th scope="row">${escape(cell)}</th>`).join('')}</tr>`).join('');
+  return tableFrame(caption || `${columns.join('・')}の表`, columns, body, { numeric });
+}
+
+export function tableView(columns, rows, { label = '表で見る', text = [], caption = '' } = {}) {
+  return `<details class="table-view"><summary>${escape(label)}</summary>${dataTable(columns, rows, { text, caption })}</details>`;
 }
 
 function niceMax(value) {
@@ -70,13 +85,17 @@ export function average(values, count = 7) {
 
 export function sparkline(values, label) {
   const width = 120, height = 32, pad = 3;
-  const max = Math.max(...values.filter(finite), 0) || 1;
+  const known = values.filter(finite);
+  if (!known.length) return `<p class="spark-empty muted">${escape(label)}：データなし（未取得）</p>`;
+  const max = Math.max(...known, 0) || 1;
   const x = index => pad + index * (width - pad * 2) / Math.max(values.length - 1, 1);
   const y = value => height - pad - value / max * (height - pad * 2);
   const paths = segments(values).map(part => part.length === 1
     ? `<circle cx="${x(part[0][0]).toFixed(1)}" cy="${y(part[0][1]).toFixed(1)}" r="1.5" fill="${colors.data}"/>`
     : `<path d="${part.map(([index, value], i) => `${i ? 'L' : 'M'}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join('')}" fill="none" stroke="${colors.data}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join('');
-  return `<svg class="spark" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${escape(label)}">${paths}</svg>`;
+  const missing = values.length - known.length;
+  const description = `${label}。最小 ${number(Math.min(...known))}、最大 ${number(Math.max(...known))}、最新 ${number(known.at(-1))}${missing ? `、未取得 ${missing}日` : ''}。`;
+  return `<svg class="spark" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${escape(description)}"><title>${escape(description)}</title>${paths}</svg>`;
 }
 
 export function delta(current, previous, comparable, kind = 'count') {
@@ -97,10 +116,13 @@ export function statTile({ label, value, previous, comparable, spark, kind = 'co
  * 日ごとの推移（1指標・1軸）。欠測は線を途切れさせ、検索の確定待ち期間は網掛けで示す。
  * ホバーした日にガイド線と値（SVGの title）を出し、表で見る切替を添える。
  */
-export function lineChart({ title, days, values, format = number, pendingFrom = null, note = '', showReference = true, dateLabel = '日付' }) {
+export function lineChart({ title, days, values, format = number, pendingFrom = null, note = '', showReference = true, dateLabel = '日付', empty = '' }) {
   const width = 320, height = 160, left = 38, right = 12, top = 14, bottom = 24;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
   const known = values.filter(finite);
+  const caption = `<figcaption><strong>${escape(title)}</strong>${note ? `<small>${escape(note)}</small>` : ''}</figcaption>`;
+  // 値が1つも無いときは軸だけの図を描かず、理由を文字で示す。
+  if (!known.length) return `<figure class="chart chart-empty">${caption}${emptyData(empty || `${title}：この期間に取得済みのデータがありません。`)}</figure>`;
   const max = niceMax(Math.max(...known, 0));
   const step = plotWidth / Math.max(days.length - 1, 1);
   const x = index => left + index * step;
@@ -123,24 +145,22 @@ export function lineChart({ title, days, values, format = number, pendingFrom = 
     ? `<line x1="${left}" x2="${width - right}" y1="${y(mean).toFixed(1)}" y2="${y(mean).toFixed(1)}" stroke="${colors.muted}" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/><text x="${left + 4}" y="${(y(mean) - 5).toFixed(1)}" class="ref">直近7日平均 ${escape(format(mean))}</text>`
     : '';
   const lastIndex = values.findLastIndex(finite);
-  const last = lastIndex >= 0
-    ? `<circle cx="${x(lastIndex).toFixed(1)}" cy="${y(values[lastIndex]).toFixed(1)}" r="4" fill="${colors.data}" stroke="${colors.surface}" stroke-width="2"/><text x="${(x(lastIndex) - 7).toFixed(1)}" y="${(y(values[lastIndex]) - 8).toFixed(1)}" text-anchor="end" class="value">${escape(format(values[lastIndex]))}</text>`
-    : '';
+  const last = `<circle cx="${x(lastIndex).toFixed(1)}" cy="${y(values[lastIndex]).toFixed(1)}" r="4" fill="${colors.data}" stroke="${colors.surface}" stroke-width="2"/><text x="${(x(lastIndex) - 7).toFixed(1)}" y="${(y(values[lastIndex]) - 8).toFixed(1)}" text-anchor="end" class="value">${escape(format(values[lastIndex]))}</text>`;
   const hits = days.map((day, index) => {
     const value = values[index];
     const marker = finite(value) ? `<circle class="guide" cx="${x(index).toFixed(1)}" cy="${y(value).toFixed(1)}" r="4" fill="${colors.data}" stroke="${colors.surface}" stroke-width="2"/>` : '';
     return `<g class="hit"><title>${escape(`${shortDate(day)} ${title} ${finite(value) ? format(value) : '未取得'}`)}</title><rect x="${(x(index) - step / 2).toFixed(1)}" y="${top}" width="${step.toFixed(1)}" height="${plotHeight}" fill="transparent"/><line class="guide" x1="${x(index).toFixed(1)}" x2="${x(index).toFixed(1)}" y1="${top}" y2="${top + plotHeight}" stroke="${colors.muted}" vector-effect="non-scaling-stroke"/>${marker}</g>`;
   }).join('');
   const missing = values.filter(value => !finite(value)).length;
-  const summary = known.length ? `${title}。${shortDate(days[0])}から${shortDate(days.at(-1))}、最新 ${format(values[lastIndex])}${finite(mean) ? `、直近7日平均 ${format(mean)}` : ''}、未取得 ${missing}${dateLabel === '日付' ? '日' : '区間'}。` : `${title}。取得済みのデータがありません。`;
-  return `<figure class="chart"><figcaption><strong>${escape(title)}</strong>${note ? `<small>${escape(note)}</small>` : ''}</figcaption>
-    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escape(summary)}">${pending}${grid}${labels}${area}${reference}${lines}${last}${hits}</svg>
-    ${tableView([dateLabel, title], days.map((day, index) => [day, finite(values[index]) ? format(values[index]) : '未取得']).reverse())}</figure>`;
+  const summary = `${title}。${shortDate(days[0])}から${shortDate(days.at(-1))}、最新 ${format(values[lastIndex])}${finite(mean) ? `、直近7日平均 ${format(mean)}` : ''}、未取得 ${missing}${dateLabel === '日付' ? '日' : '区間'}。`;
+  return `<figure class="chart">${caption}
+    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escape(summary)}"><title>${escape(summary)}</title>${pending}${grid}${labels}${area}${reference}${lines}${last}${hits}</svg>
+    ${tableView([dateLabel, title], days.map((day, index) => [day, finite(values[index]) ? format(values[index]) : '未取得']).reverse(), { caption: `${title}（${dateLabel}ごとの値）` })}</figure>`;
 }
 
 /** 今期の棒（緑）と前期の目印（グレー）を同じ軸で並べる。数値は常に文字で添える。 */
 export function rankedBars(rows, { unit = '', previousLabel = '前の7日', format = number } = {}) {
-  if (!rows.length) return '<p class="data-empty muted">取得済みのデータがありません。</p>';
+  if (!rows.length) return emptyData();
   const max = niceMax(Math.max(...rows.flatMap(row => [row.value, row.previous]).filter(finite), 0));
   const hasPrevious = rows.some(row => finite(row.previous));
   const legend = hasPrevious ? `<p class="legend"><span><i class="swatch" style="background:${colors.data}"></i>直近7日</span><span><i class="swatch tick" style="background:${colors.context}"></i>${escape(previousLabel)}</span></p>` : '';
@@ -174,5 +194,10 @@ export const chartStyles = `
 .bar-label{font-size:14px;overflow-wrap:anywhere}.bar-track{position:relative;height:20px;border-radius:4px;background:color-mix(in srgb,${colors.grid} 50%,transparent)}
 .bar{position:absolute;left:0;top:3px;height:14px;border-radius:0 4px 4px 0}.bar-previous{position:absolute;top:0;width:3px;height:20px;margin-left:-1px;border-radius:1px;box-shadow:0 0 0 2px var(--surface)}
 .bar-value{font-size:14px;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}.bar-value small{display:block;font-size:12px;color:var(--muted)}
-@media (max-width:520px){.bars li{grid-template-columns:1fr auto}.bar-track{grid-column:1 / -1;grid-row:2}}
+.visually-hidden{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.table-wrap{position:relative}.table-wrap:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.data-empty-label{margin-right:.5em;color:var(--ink);font-weight:700}.spark-empty{margin:6px 0 0;font-size:12px}.chart-empty .data-empty{margin:8px 0 0}
+@media (max-width:520px){.bars li{grid-template-columns:1fr auto}.bar-track{grid-column:1 / -1;grid-row:2}
+  .table-wrap table{min-width:0}.table-wrap :is(th,td){padding:8px}.table-wrap :is(th,td):not(.num){min-width:7.5em}.table-wrap thead .num{white-space:normal;min-width:4.5em}
+  .chart .axis,.chart .ref{font-size:12px}.chart .value{font-size:13px}}
 `;

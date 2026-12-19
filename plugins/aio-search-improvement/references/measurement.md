@@ -5,7 +5,7 @@
 ## 実行記録
 
 - `version` = `1`、`target_origin` は公開HTTPSオリジン（末尾スラッシュなし）、`objective` は利用者の具体的な目的。`run_state` は `complete` / `pending`。完了は検索語・完全観測・発見事項・検査済み施策・知見がそろい、宣言された `pending` が空の状態。公式計測を利用する場合は取得状態も照合する。観測がない、部分観測、検査未実施、データ取得不能の場合は `pending` として実際の理由と次回確認事項を記録する。改善不要と判断した場合も、その判断に至った確認を検査済み施策として記録する。
-- `sources` は `{id, kind, locator, checked_at, summary}` のリスト。`kind` は `first_party`（本人の発信・正本・公式企業資料）、`technical_check`（公開レスポンスや検査）、`search_capture`（実際の検索UI・応答証跡）、`provider_report`（検索事業者の集計）、`other`（その他現地資料）。`locator` は実際に確認したURL、または証跡ファイルへの参照。日付と時刻はISO 8601、タイムゾーン付き。本文を転載せず必要な要約と判定範囲を保持する。
+- `sources` は `{id, kind, locator, checked_at, summary, snapshot}` のリスト（`snapshot` は省略できる）。`kind` は `first_party`（本人の公開発信。`locator` は公開 HTTPS URL に限り、承認済みでも公開されていない資料は `first_party` にせず `pending` に残す）、`technical_check`（公開レスポンスや検査）、`search_capture`（実際の検索UI・応答証跡）、`provider_report`（検索事業者の集計）、`other`（その他現地資料）。`locator` は実際に確認したURL、または証跡ファイルへの参照。`snapshot` は取得した時点の証跡の写しの、`run.json` と同じフォルダの `evidence/` から始まる相対パス（例: `evidence/capture-1.png`）で、保存できなければ `null`。写しは非公開の作業場所の中だけに置き、評価者はこの写しを読んで判定する。写しの無い資料があるあいだは `complete` にできない。AI の回答を写した資料は `search_capture` にし、事実・要件・事業情報の根拠にしない。URL が `validate_run.py` の `ANSWER_PAGES` の表にあるホストとパス（ChatGPT・Gemini・Perplexity・Claude・Copilot・Grok・Meta AI などの回答、Bing・Yahoo! の検索結果）か Google の検索結果（パスが `/search`）に当たる資料を `search_capture` 以外にすると、`validate_run.py` が記録を拒む。ホストは完全一致で照合するので、`developers.google.com/search/…` のような公式資料は拒まない。表に当たらない URL と URL の無い写しは、評価者が読んで確かめる。日付と時刻はISO 8601、タイムゾーン付き。`summary` には本文を転載せず必要な要約と判定範囲を保持する。
 - `queries` は `{id, query, brand, intent, target_url}` のリスト。`brand` は `branded` / `non_branded` / `unknown`、`intent` は調査者が根拠を付けた意図、`target_url` は対象サイトの代表ページ。ブランドの有無は集計事業者の独自分類と区別する。
 - `findings` は `{id, kind, statement, evidence_ids}` のリスト。`kind` は `official_requirement` / `official_recommendation` / `research_hypothesis` / `first_party_fact` / `observation` / `hypothesis`。外部カタログの根拠IDと現地資料・観測・公式レポートのIDを参照する。公式要件・推奨と研究仮説にはカタログの該当種別を必ず関連付ける。`observation` には `technical_check` の資料ID、実測済み `observations` または `metrics` のIDが必要。
 - `actions` は `{id, target_url, finding_ids, change, verification, status, result, evidence_ids}` のリスト。`verification` は事前に決めた検査・観測条件、`status` は `planned` / `implemented` / `verified` / `blocked`。`verified` は `technical_check` の資料IDまたは実測済み `observations` / `metrics` のIDを参照する。一次資料のみや未観測のレコードを検査結果として扱わず、公開後の事業効果を含めるのは実際にその効果を観測した場合とする。
@@ -45,6 +45,6 @@
 
 ## 判定
 
-- `validate_run.py` は構造整合、根拠の参照、分母、欠測値、比較条件を検査する。出力はサンプルの集計であり順位・検索エンジン全体の成果を証明しない。
-- 実際の検索結果・引用先やページ品質は保存した証跡から人または独立した読み取り専用レビューで照合する。
+- `validate_run.py` は構造整合、根拠の参照、証跡の写しのファイルの有無、分母、欠測値、比較条件を検査し、記録の SHA-256（`run_json_sha256`）を出力する。出力はサンプルの集計であり順位・検索エンジン全体の成果を証明しない。
+- 実際の検索結果・引用先やページ品質は保存した証跡の写し（`snapshot`）から人または独立した読み取り専用レビューで照合する。
 - `valid: true` は記録構造の整合を示す。`run_state: pending` の場合、`unmet_checks` と `pending` が残る。観測・施策・知見がそろい、未達を解消してから `complete` とする。実測前後の数値から因果関係を断定しない。

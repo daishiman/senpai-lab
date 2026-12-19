@@ -9,16 +9,54 @@
 | `status` | なし（読み取りだけ） | スキルが実行 | なし |
 | `insights` | なし（外部取得・AI実行なし） | スキルが実行 | `knowledge/local/analysis/<検索の確定日>.json`（期間比較）、`knowledge/local/insights/<検索の確定日>.json`・`.md`、`knowledge/local/analytics-history.sqlite3`（分析の行を上書き保存） |
 | `cloudflare [--force]` | Cloudflare公開RSS・公式仕様・料金への無料GETと、既存非公開D1の公式観測の読取り | スキルと日次・週次の定期ジョブが同じ処理を使用 | `knowledge/local/cloudflare-updates/` |
-| `db` | なし（外部取得・AI実行なし）。読めない記録があると終了コード1 | スキルが実行 | `knowledge/local/analytics-history.sqlite3` |
-| `weekly --prepare-only --vault <Vault>` | 公開済みの YouTube・note・X と検索結果を読むだけ。AI・push はしない | スキルが実行 | `knowledge/local/readings/`・`aio/`・`improvements/`、`~/.senpai-lab/weekly-readings/`。あわせて `insights` と同じ `analysis/`・`insights/` を作り直し、`analytics-history.sqlite3` に取り込む |
-| `collect` | GA4・Search Console の読み取りに加え、GitHub の変数設定（`connect.py --configure-ci`）・管理画面への同期・Gmail 通知を行うことがある | 毎日 10:30 の定期ジョブ | 上記に加えて外部サービス |
-| `weekly --vault <Vault>`（準備だけでない） | AI による原稿生成・評価のあと、条件がそろえば `git commit` と `git push origin main`（`release()`） | 毎週月曜 8:00 の定期ジョブ | 上記に加えてリモートリポジトリと公開サイト |
+| `db` | なし（外部取得・AI実行なし）。正常な行は取り込む。読めない記録か読めない行があると終了コード1 | スキルが実行 | `knowledge/local/analytics-history.sqlite3` |
+| `weekly --prepare-only --vault <Vault>` | 準備。下の「週次の外部への影響」を参照 | スキルが実行 | `knowledge/local/readings/`・`aio/`・`improvements/`・`operations/`、`~/.senpai-lab/weekly-readings/`。あわせて `insights` と同じ `analysis/`・`insights/` を作り直し、`analytics-history.sqlite3` に取り込む |
+| `weekly --as-of <日付> --vault <Vault>` | 検証。記事の照合だけを行う。下の「週次の検証（`--as-of`）」を参照 | 利用者が検証のときだけ実行 | `~/.senpai-lab/weekly-readings/verification/<日付>/` だけ。`knowledge/local/` には書かない |
+| `collect` | GA4・Search Console の読み取りに加え、接続の照合・管理画面への同期・Gmail 通知を行うことがある | 毎日 10:30 の定期ジョブ | 上記に加えて外部サービス |
+| `weekly --vault <Vault>`（準備だけでない） | 通常実行。下の「週次の外部への影響」を参照 | 毎週月曜 8:00 の定期ジョブ | 上記に加えてリモートの機能ブランチと PR |
 
 `check_invariants.py` は `baseline --out <ファイル>` で保護対象のハッシュ値を記録し、`check --baseline <ファイル>` で作業後に照合する。書き込むのは `--out` のファイルだけ。
 
+## 週次の外部への影響
+
+外部への影響の正本はこの節。他の文書はここを参照する。
+
+- **準備**（`--prepare-only`）: YouTube・note の公開ページと X の原稿を読む。AI・機能ブランチ・PR はしない。観測・改善・分析は準備モードで動く。
+- **通常実行**（定期ジョブ）: 費用条件（`ai_enabled` と `auto_reload_off_confirmed`）がそろうと、AI で原稿を作って評価する。そろわないときは照合だけを行い、配信もしない。そのときの記事の段は、意図した準備として `prepared` になる。
+- **機能ブランチ**: 配信の条件がそろうと `feat/weekly-<日>` を作ってコミットする。main へ直接は push しない。
+- **PR**: そのブランチを push し、main への PR を作る。その後、手元を main に戻す。
+- **配信の保留**: 次のときは配信を保留し、変更はローカルに残す。main がクリーンでない。自動更新以外の変更がある。公開先と手元が一致しない。検証済みビルドと一致しない。配信条件を確認できない。保留は `incomplete` として台帳に残り、次の実行で再試行する。この実行で配信記録が作られなかったときと、配信記録の状態が不明なときは `failed` にする。
+- **X の原稿**: 公開を確認できない。題材の候補として読み、根拠にしない。
+
+## 週次の検証（`--as-of`）
+
+- `<日付>` は `YYYY-MM-DD` で書く。形が違うと終了コード2で止まり、何も実行しない。
+- 月曜日でない日付と未来の日付は、記事コマンドが拒否する。そのときは記事の段が `failed` になる。
+- 記事の照合だけを行う。記事コマンドには `--prepare-only` と `--as-of` を付ける。`--prepare-only` を付けて実行しても同じ動作になる。
+- 読む外部は準備と同じ。AI・機能ブランチ・PR はしない。
+- 照合が成功すると記事の段は `prepared` になる。照合の失敗は `failed`、状態記録が無いときは `incomplete` になる。
+- 観測・改善・分析・配信・DB の取り込みは実行しない。台帳には `not_applicable` と、理由「検証では通常の履歴に触れないため実行しない」を残す。
+- 記録は `~/.senpai-lab/weekly-readings/verification/<日付>/` だけに置く。照合の `status.json`・`sources.json` と、段階の台帳 `stages.json` がここに入る。
+- 通常の履歴（`knowledge/local/`）には書かない。本番の週次台帳 `knowledge/local/operations/weekly-<週>.json` も読まず、変えない。
+- `~/.senpai-lab/weekly-readings/<週>/` から `knowledge/local/readings/` への転記もしない。
+- 同じ日付の検証をもう一度実行すると、前の検証の結果を使わずに照合をやり直す。
+- 検証のあとの通常の実行は、検証の記録の影響を受けない。
+- 例外が1つある。`tools/aio/cloudflare_aio_check.py` があるときは、週次の最初に Cloudflare 公式情報を取得し、`knowledge/local/cloudflare-updates/` に書く。検証のときも同じ。
+
+## 段階の結果と終了コード
+
+- `collect` と `weekly` は、段階ごとの結果を `knowledge/local/operations/collect-<日>.json`・`weekly-<週>.json` に残す。
+- `ok`（成功）・`prepared`（意図した準備）・`not_applicable`（対象なし）は完了として扱う。次の実行ではやり直さない。ただし、準備でない `weekly` は `prepared` の段階をやり直す。
+- `failed`（失敗・不明な結果）と `incomplete`（記録の欠損・確認待ち）は障害として扱う。次の実行では、その段階と、それに依存する段階だけをやり直す。
+- 終了コードは、必要な段階がすべて完了したときだけ0になる。
+- 子処理の状態記録が無いときは `incomplete` にする。未知の状態は `failed` にする。
+- Gmail 通知が送信前に失敗すると `failed` になり、次の実行で通知だけを再試行する。送信結果が分からないときは `incomplete` になる。二重送信を避けるため、管理者が送信済みを確かめるまで再送しない。
+- DB の取り込みで読めない記録か読めない行があると `failed` になる。正常な行は取り込む。読めなかったファイルは台帳の `retry` に残り、次の実行で再処理する。
+- 管理画面への同期を再試行するときは、当日の収集結果を同期前の状態で確定してから分析を作る。前回の同期失敗を含む分析は送らない。同期の結果は同期の後にだけ記録する。
+
 ## 外部へ書き込む処理を定期ジョブに残す理由
 
-- `collect` と準備だけでない `weekly` は、GitHub・管理画面・メール・公開サイトへ書き込む。取り消しにくく、利用者の確認なしに会話の中で走らせない。
+- `collect` は接続の照合・管理画面への同期・メール通知を行うことがある。準備だけでない `weekly` は、条件がそろったとき機能ブランチと PR を作る（「週次の外部への影響」）。どちらも取り消しにくく、利用者の確認なしに会話の中で走らせない。
 - 定期ジョブは `tools/publishing/install-weekly.py` が LaunchAgent として登録する（毎日 10:30 の集計と、毎週月曜 8:00 の読みもの・改善）。実行条件（利用枠・追加料金の設定・公開データの変化・リモートと手元の一致・ビルドの指紋）はジョブ側で確かめる。
 - 利用者が今すぐ実行したい場合は、利用者自身が `! python3 "$PLUGIN_ROOT/scripts/run.py" --repo-root "$REPO" collect` のように実行する。スキルはコマンドを示すだけにする。
 

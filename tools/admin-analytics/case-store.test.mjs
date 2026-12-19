@@ -10,8 +10,8 @@ import { caseStyles, renderCasePanel, renderCaseSummary, renderReachSummary } fr
 
 const root = dirname(fileURLToPath(import.meta.url));
 const NOW = '2026-12-19T03:00:00.000Z';
-const contactSchema = readFileSync(join(root, 'contact-schema.sql'), 'utf8');
-const caseSchema = readFileSync(join(root, 'case-schema.sql'), 'utf8');
+const contactSchema = readFileSync(join(root, '../../migrations/contacts/0001_contacts.sql'), 'utf8');
+const caseSchema = readFileSync(join(root, '../../migrations/contacts/0002_consultation_cases.sql'), 'utf8');
 const storeSource = readFileSync(join(root, 'case-store.mjs'), 'utf8');
 
 function wrap(sqlite) {
@@ -40,8 +40,8 @@ function wrap(sqlite) {
         },
         run() {
           try {
-            sqlite.prepare(this._sql).run(...this._bindings);
-            return { success: true };
+            const { changes } = sqlite.prepare(this._sql).run(...this._bindings);
+            return { success: true, meta: { changes } };
           } catch (error) {
             throw new Error(`D1 query failed: ${error.message}\nSQL: ${this._sql}`);
           }
@@ -51,8 +51,9 @@ function wrap(sqlite) {
     batch(statements) {
       sqlite.exec('BEGIN');
       try {
-        for (const statement of statements) statement.run();
+        const results = statements.map(statement => statement.run());
         sqlite.exec('COMMIT');
+        return results;
       } catch (error) {
         sqlite.exec('ROLLBACK');
         throw error;
@@ -183,6 +184,7 @@ test('認知経路の記録は相談台帳の受付日に基づき、異なる�
   assert.match(html,/確認済み 1\/1件/);
   assert.match(html,/LINE・フォームへのクリック<\/span><strong class="tile-value">3/);
   assert.match(html,/youtube \/ social \/ ai-intro/);
+  assert.doesNotMatch(html,/の表<\/caption>/);
   assert.match(html,/note \/ social \/ previous/);
   snapshot.scopes.ga4.previous.campaign_days=3;
   assert.doesNotMatch(renderReachSummary(context,snapshot),/note \/ social \/ previous/);

@@ -4,6 +4,7 @@ import PhraseText from './PhraseText.astro'
 import type { FaqGroup } from '../data/faq'
 import { evidence } from '../data/evidence'
 import { youtubeVideo } from '../lib/youtube'
+import { canonicalUrl } from '../lib/site-data'
 
 interface Props {
   group: FaqGroup
@@ -13,7 +14,24 @@ interface Props {
 }
 
 const { group, title = group.title, sourcePaths, serviceLayout = false } = Astro.props
+const canonical = canonicalUrl(Astro.url.pathname)
+// 一覧ページへの再掲を除き、実際の質問・回答と同じデータを機械可読にする。
+const faqData = canonical && !sourcePaths ? {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  '@id': `${canonical}#${group.id}`,
+  url: canonical,
+  inLanguage: 'ja',
+  mainEntity: group.questions.map(entry => ({
+    '@type': 'Question',
+    '@id': `${canonical}#faq-${entry.id}`,
+    name: entry.question,
+    acceptedAnswer: { '@type': 'Answer', text: [entry.answer, ...(entry.points ?? []), entry.example, entry.references.length ? entry.sourceContext : undefined].filter(Boolean).join('\n') },
+  })),
+} : null
 ---
+
+{faqData && <script type="application/ld+json" set:html={JSON.stringify(faqData).replace(/</g, '\\u003c')} />}
 
 <section class:list={['faq-section', {'service-section': serviceLayout}]} aria-labelledby={group.id}>
   <h2 id={group.id} class:list={{'service-section-title': serviceLayout}}><PhraseText text={title} /></h2>

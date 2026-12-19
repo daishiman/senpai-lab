@@ -1,6 +1,7 @@
 """定額認証・下書きの入力検査・失敗時の再送を合成データで検証する。"""
 
 from io import BytesIO
+from datetime import datetime, timezone, timedelta
 import json
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ from unittest.mock import patch, Mock
 from urllib.error import HTTPError, URLError
 
 import contact_codex as worker
+import integration_http
 
 
 class CodexReplyTest(unittest.TestCase):
@@ -17,6 +19,7 @@ class CodexReplyTest(unittest.TestCase):
     job = {'id': 'example-job', 'leaseToken': 'lease-token', 'input': {'subject': '相談', 'inquiry': '合成内容', 'guidance': ''}}
 
     def setUp(self):
+        self.job = {**self.job, 'leaseExpiresAt': (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()}
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.private = Path(tmp.name)
@@ -39,15 +42,22 @@ class CodexReplyTest(unittest.TestCase):
 
     def test_post_uses_fixed_endpoint_and_rejects_unconfirmed_response(self):
         opener = Mock()
-        opener.open.side_effect = [BytesIO(b'{"ok":true,"job":null}'), BytesIO(b'{"ok":false}'), BytesIO(b'[]')]
-        with patch.object(worker, 'build_opener', return_value=opener):
+        accepted = b'{"ok":true,"job":null}'
+        at_limit = accepted + b' ' * (131072 - len(accepted))
+        opener.open.side_effect = [BytesIO(accepted), BytesIO(b'{"ok":false}'), BytesIO(b'[]'),
+                                   BytesIO(at_limit), BytesIO(at_limit + b' ')]
+        with patch.object(integration_http, 'build_opener', return_value=opener) as make:
             self.assertEqual(worker.post('secret', {'action':'claim'}), {'ok':True,'job':None})
             request = opener.open.call_args.args[0]
             self.assertEqual(request.full_url, worker.ENDPOINT)
             self.assertEqual(request.get_header('X-contact-ai-worker-secret'), 'secret')
+            self.assertEqual(opener.open.call_args.kwargs['timeout'], 20)
+            self.assertIsInstance(make.call_args.args[0], integration_http.NoRedirect)
             for _ in range(2):
                 with self.assertRaises(ValueError): worker.post('secret', {})
-        self.assertIsNone(worker.NoRedirect().redirect_request(None,None,302,'',{},'https://example.invalid'))
+            self.assertEqual(worker.post('secret', {}), {'ok':True,'job':None})
+            with self.assertRaises(ValueError): worker.post('secret', {})
+        self.assertIsNone(integration_http.NoRedirect().redirect_request(None,None,302,'',{},'https://example.invalid'))
 
     def test_draft_contract_and_command(self):
         self.assertTrue(worker.valid_draft(self.draft))
@@ -95,6 +105,18 @@ class CodexReplyTest(unittest.TestCase):
                 self.assertEqual(worker.terminal_result(self.job)['errorCode'], 'runner_error')
             with patch.object(worker,'generate_draft', return_value=(self.draft,None,False)):
                 self.assertEqual(worker.terminal_result(self.job)['draft'],self.draft)
+
+    def test_terminal_avoids_generation_when_lease_cannot_cover_execution(self):
+        with patch.object(worker, 'included_allowance') as allowed, patch.object(worker, 'generate_draft') as generate:
+            for expiry in (None, 'invalid', '2026-12-19T00:00:00', (datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat()):
+                job = {**self.job, 'leaseExpiresAt': expiry}
+                result = worker.terminal_result(job)
+                self.assertEqual((result['errorCode'], result['retryable']), ('timeout', True))
+            allowed.assert_not_called()
+            generate.assert_not_called()
+        with patch.object(worker, 'lease_allows_generation', side_effect=[True, False]), patch.object(worker, 'included_allowance', return_value=(True, '')), patch.object(worker, 'generate_draft') as generate:
+            self.assertEqual(worker.terminal_result(self.job)['errorCode'], 'timeout')
+            generate.assert_not_called()
 
     def test_run_no_jobs_and_unconfigured(self):
         with patch.object(worker, 'post', return_value={'ok':True,'job':None}) as post:

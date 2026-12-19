@@ -106,8 +106,9 @@ def deployment_config(env, client, output):
     production = info.get('deployment_configs', {}).get('production') or {}
     access_issuer = ''
     variables = production.get('env_vars') or {}
+    gmail_prefix = 'ADMIN_GMAIL_' if any(name.startswith('ADMIN_GMAIL_') for name in variables) else 'CONTACT_GMAIL_'
     email_auth = all(isinstance(variables.get(name), dict) and variables[name].get('type') == 'secret_text'
-                     for name in ('ADMIN_AUTH_SECRET', 'CONTACT_GMAIL_CLIENT_ID', 'CONTACT_GMAIL_CLIENT_SECRET', 'CONTACT_GMAIL_REFRESH_TOKEN'))
+                     for name in ('ADMIN_AUTH_SECRET', *(gmail_prefix + key for key in ('CLIENT_ID', 'CLIENT_SECRET', 'REFRESH_TOKEN'))))
     if email_auth:
         access_issuer = 'email-otp'
     elif env.get('DOMAIN_CONNECTED') == 'true':

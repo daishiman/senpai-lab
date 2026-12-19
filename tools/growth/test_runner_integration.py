@@ -6,10 +6,13 @@
 
 from contextlib import ExitStack, redirect_stdout
 from datetime import date, datetime
+import gc
 import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -27,7 +30,6 @@ import insights  # noqa: E402
 import knowledge  # noqa: E402
 import monitor_common  # noqa: E402
 import release as release_mod  # noqa: E402
-import search_visibility  # noqa: E402
 
 RUN_PY = REPO / 'plugins/senpai-lab-growth/scripts/run.py'
 SKILL = REPO / 'plugins/senpai-lab-growth/skills/run-maintain-site/SKILL.md'
@@ -53,6 +55,9 @@ def forbid_process(*args, **kwargs):
     raise AssertionError(f'mockされていない外部プロセス起動: {args!r}')
 
 
+ORIGINAL_POPEN = subprocess.Popen
+
+
 class Sandbox(unittest.TestCase):
     """一時ルート・一時PRIVATE・一時HISTORYを用意し、外部プロセスを禁止する。"""
 
@@ -63,6 +68,7 @@ class Sandbox(unittest.TestCase):
         self.root = tmp / 'repo'
         (self.root / 'site/src/data').mkdir(parents=True)
         (self.root / 'site/src/data/site.json').write_text('{}')
+        shutil.copytree(REPO / 'knowledge/monitoring', self.root / 'knowledge/monitoring')
         self.private = tmp / 'private'
         self.private.mkdir()
         self.history = self.root / 'knowledge/local'  # 本番同様 repo-root 配下
@@ -70,9 +76,6 @@ class Sandbox(unittest.TestCase):
         self.stack.enter_context(patch.object(knowledge, 'HISTORY', self.history))
         self.stack.enter_context(patch.object(release_mod, 'HISTORY', self.history))
         self.stack.enter_context(patch.object(release_mod, 'ROOT', self.root))
-        self.real_visibility_collect = search_visibility.collect
-        self.visibility = self.stack.enter_context(patch.object(search_visibility, 'collect', return_value={
-            'status': 'not_configured', 'detail': 'Search Consoleの接続待ち'}))
         self.stack.enter_context(patch('subprocess.Popen', side_effect=forbid_process))
         # 配線の検証に優先度の式は関係しないため、影響度だけで並べる。
         self.stack.enter_context(patch.object(insights, 'score', side_effect=lambda item: item['impact'] * 100))
@@ -108,7 +111,75 @@ class SkillResolutionTest(unittest.TestCase):
             self.assertIn(word, text)
 
 
+class StageRuleTest(unittest.TestCase):
+    """段階の結果の決め方。欠損・未知・未完了を成功にしない。"""
+
+    def setUp(self):
+        self.run_mod = load_run()
+
+    def test_child_records_map_to_stage_results_without_default_success(self):
+        rule = self.run_mod.stage_from_record
+        self.assertEqual(rule({'status': 'updated', 'detail': '更新'}, '記事'), ('ok', '更新'))
+        self.assertEqual(rule({'status': 'skipped', 'detail': '対象なし'}, '記事'), ('not_applicable', '対象なし'))
+        self.assertEqual(rule({'status': 'pending', 'detail': '待ち'}, '記事'), ('incomplete', '待ち'))
+        self.assertEqual(rule({'status': 'pending', 'detail': '待ち'}, '記事', pending='prepared'), ('prepared', '待ち'))
+        self.assertEqual(rule({'status': 'rejected'}, '記事')[0], 'failed')
+        self.assertEqual(rule({'status': 'failed', 'detail': '失敗'}, '記事'), ('failed', '失敗'))
+        self.assertEqual(rule(None, '記事'), ('incomplete', '記事の状態記録がありません'))
+        self.assertEqual(rule({'detail': '状態なし'}, '改善'), ('failed', '改善の状態が不明です（None）'))
+        self.assertEqual(rule({'status': 'done'}, '改善'), ('failed', "改善の状態が不明です（'done'）"))
+        self.assertEqual(rule({'status': ['updated']}, '改善')[0], 'failed')
+
+    def test_outcome_needs_every_required_stage_done(self):
+        outcome = self.run_mod.outcome
+        required = ('a', 'b')
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'prepared'}}, required), 0)
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'not_applicable'}}, required), 0)
+        self.assertEqual(outcome({'a': {'status': 'ok'}}, required), 1)
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'incomplete'}}, required), 1)
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'failed'}}, required), 1)
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': '成功'}}, required), 1)
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {}}, required), 1)
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'ok'}}, required, 3), 3)
+
+    def test_planner_keeps_done_stages_and_reruns_failed_and_dependents(self):
+        deps = {'a': (), 'b': (), 'c': ('b',), 'd': ('a',)}
+        previous = {'a': {'status': 'ok'}, 'b': {'status': 'failed'}, 'c': {'status': 'ok'}, 'd': {'status': 'prepared'}}
+        should = self.run_mod.planner(previous, deps, False)
+        self.assertEqual({name: should(name) for name in deps}, {'a': False, 'b': True, 'c': True, 'd': False})
+        should = self.run_mod.planner(previous, deps, True)
+        self.assertTrue(should('d'))
+        should = self.run_mod.planner(previous, deps, False, {'a'})
+        self.assertEqual({name: should(name) for name in deps}, {'a': True, 'b': True, 'c': True, 'd': True})
+
+    def test_db_stage_fails_on_unreadable_units_and_lines_and_keeps_retry_targets(self):
+        db_stage = self.run_mod.db_stage
+        self.assertEqual(db_stage(None)[0], 'failed')
+        self.assertEqual(db_stage({'imported': 2, 'unchanged': 1, 'skipped': [], 'partial': []}), ('ok', '取り込み 2件', {}))
+        status, detail, extra = db_stage({'imported': 0, 'unchanged': 0, 'skipped': ['aio/2026-12-01/status.json'],
+                                          'partial': [{'label': 'monitoring/history.jsonl', 'lines': [2, 5]}]})
+        self.assertEqual(status, 'failed')
+        self.assertIn('読めない記録 1件', detail)
+        self.assertIn('読めない行 2件', detail)
+        self.assertEqual(extra, {'retry': ['aio/2026-12-01/status.json', 'monitoring/history.jsonl']})
+
+
 class EntryPointTest(Sandbox):
+    def test_search_visibility_command_uses_read_only_capture(self):
+        self.config(search_property='sc-domain:senpai-lab.com', credentials_file='/fixture/private.json')
+        with patch('search_visibility.capture', return_value={'status':'ok','detail':'全件登録'}) as capture:
+            code, output = self.main('search-visibility', '--force')
+            self.assertEqual(code, 0)
+            self.assertIn('全件登録', output)
+            capture.assert_called_once_with(self.history, ORIGIN, 'sc-domain:senpai-lab.com', FIXED_NOW,
+                                            force=True, credentials_file='/fixture/private.json')
+        with patch('search_visibility.capture', return_value={'status':'warning','detail':'未登録'}):
+            self.assertEqual(self.main('search-visibility')[0], 1)
+        with patch('search_visibility.capture', side_effect=OSError):
+            code, output = self.main('search-visibility')
+            self.assertEqual(code, 1)
+            self.assertIn('過去の記録を保持', output)
+
     def test_rejects_non_repository_root(self):
         (self.root / 'site/src/data/site.json').unlink()
         with redirect_stdout(io.StringIO()), patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit) as exit_:
@@ -135,6 +206,24 @@ class EntryPointTest(Sandbox):
 
 
 class CollectTest(Sandbox):
+    def test_daily_collection_refreshes_visibility_before_insights(self):
+        search_module = self.root/'tools/growth/search_visibility.py'
+        search_module.parent.mkdir(parents=True)
+        search_module.touch()
+        self.config(search_property='sc-domain:senpai-lab.com')
+        def capture(*args, **kwargs):
+            knowledge.save(self.history/'search-visibility/2026-12-19.json', {
+                'date':'2026-12-19','origin':ORIGIN,'status':'warning','detail':'未登録',
+                'checks':[{'verdict':'NEUTRAL'}],'total':1,'sitemap_registered':False})
+            return {'status':'warning','detail':'未登録'}
+        with patch('subprocess.call', return_value=0), patch('search_visibility.capture', side_effect=capture) as check:
+            code, _ = self.main('collect')
+        self.assertEqual(code, 0)
+        self.assertEqual(check.call_count, 1)
+        result = self.read('insights/2026-12-15.json')
+        self.assertEqual(result['aio']['visibility']['index']['indexed_count'], 0)
+        self.assertIn('search-availability', [row['id'] for row in result['recommendations']])
+
     def test_unconfigured_runs_daily_once_and_records_waiting(self):
         with patch('subprocess.call', return_value=0) as call:
             code, _ = self.main('collect')
@@ -166,31 +255,6 @@ class CollectTest(Sandbox):
         record = self.read('collection/2026-12-19.json')
         self.assertEqual(record['exit_code'], 1)
         self.assertEqual(record['detail'], '取得失敗・既存記録を保持')
-        self.visibility.assert_called_once_with({'ga_property': 'p'}, FIXED_NOW.date(), history=self.history)
-
-    def test_daily_inspection_is_recorded_before_admin_summary(self):
-        self.config(ga_property='p', search_property='sc-domain:senpai-lab.com')
-        self.visibility.side_effect = self.real_visibility_collect
-        observation = {'date': FIXED_NOW.date().isoformat(), 'origin': ORIGIN, 'status': 'warning',
-                       'detail': 'Google登録 0/24ページ・サイトマップ未登録', 'indexed_count': 0,
-                       'total': 24, 'sitemap_registered': False, 'checks': []}
-        with patch('subprocess.call', return_value=0), patch.object(search_visibility, 'observe', return_value=observation), \
-                patch('admin_analytics.sync', return_value=True) as sync:
-            self.assertEqual(self.main('collect')[0], 0)
-        self.assertEqual(self.read('search-visibility/2026-12-19.json'), observation)
-        summary = sync.call_args.args[7]['aio']['search_visibility']
-        self.assertEqual(summary['indexed_count'], 0)
-        self.assertFalse(summary['sitemap_registered'])
-
-    def test_visibility_failure_does_not_discard_access_collection(self):
-        self.config(ga_property='p')
-        self.visibility.side_effect = OSError('private-error-fixture')
-        with patch('subprocess.call', return_value=0):
-            code, out = self.main('collect')
-        self.assertEqual(code, 0)
-        self.assertIn('公開状態の点検記録に失敗しました', out)
-        self.assertNotIn('private-error-fixture', out)
-        self.assertEqual(self.read('collection/2026-12-19.json')['exit_code'], 0)
 
     def test_backfill_stops_at_first_failure(self):
         self.config(ga_property='p')
@@ -234,7 +298,7 @@ class CollectTest(Sandbox):
         record = self.read('collection/2026-12-19.json')
         self.assertEqual(record['admin_sync'], '失敗')
         self.assertEqual(record['detail'], '集計は記録済み・管理者画面への同期失敗')
-        self.assertEqual(record['exit_code'], 1)
+        self.assertEqual(record['exit_code'], 0)
         self.assertTrue((self.history / 'analysis/2026-12-15.json').is_file())
 
     def test_collect_sends_ranked_actions_and_trend_to_admin(self):
@@ -255,7 +319,7 @@ class CollectTest(Sandbox):
         with patch('subprocess.call', return_value=0), patch('admin_analytics.sync', return_value=True) as sync, \
                 patch.object(insights, 'build', side_effect=ValueError('broken')):
             code, out = self.main('collect')
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         self.assertIsNone(sync.call_args.args[7])
         self.assertIn('次の施策の統合に失敗しました', out)
         self.assertIsNone(self.read('collection/2026-12-19.json')['insights'])
@@ -264,10 +328,41 @@ class CollectTest(Sandbox):
 
     def test_daily_gmail_notification_is_explicit_config_and_receives_result(self):
         self.config(ga_property='p', gmail_daily_notification=True)
-        with patch('subprocess.call', return_value=0), patch('analytics_mail.notify') as notify:
+        with patch('subprocess.call', return_value=0), patch('analytics_mail.notify', return_value='sent') as notify:
             self.assertEqual(self.main('collect')[0], 0)
         notify.assert_called_once()
         self.assertEqual(notify.call_args.args[:3], (self.private, FIXED_NOW.date(), '集計・期間比較完了'))
+        self.assertEqual(self.read('operations/collect-2026-12-19.json')['stages']['notify']['status'], 'ok')
+
+    def test_notification_failure_is_reported_and_only_notify_runs_again(self):
+        self.config(ga_property='p', gmail_daily_notification=True)
+        with patch('subprocess.call', return_value=0) as call, patch('admin_analytics.sync', return_value=True) as sync, \
+                patch('analytics_mail.notify', side_effect=['failed', 'sent']) as notify:
+            self.assertEqual(self.main('collect')[0], 1)
+            stages = self.read('operations/collect-2026-12-19.json')['stages']
+            self.assertEqual(stages['notify']['status'], 'failed')
+            self.assertEqual(stages['collection']['status'], 'ok')
+            self.assertEqual(stages['sync']['status'], 'ok')
+            daily_calls, sync_calls = call.call_count, sync.call_count
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual((call.call_count, sync.call_count), (daily_calls, sync_calls))
+        self.assertEqual(notify.call_count, 2)
+        # 通知だけの再試行でも、保存済みの施策から同じ要約を作る。
+        self.assertEqual(notify.call_args.args[3]['trend']['ga_end'], '2026-12-18')
+        stages = self.read('operations/collect-2026-12-19.json')['stages']
+        self.assertEqual(stages['notify']['status'], 'ok')
+        self.assertEqual(stages['analysis']['status'], 'ok')
+
+    def test_unconfirmed_or_unknown_notification_is_not_success(self):
+        self.config(gmail_daily_notification=True)
+        for answer, status, words in (('pending', 'incomplete', '確認待ち'), (None, 'failed', '不明')):
+            with self.subTest(answer=answer):
+                (self.history / 'operations/collect-2026-12-19.json').unlink(missing_ok=True)
+                with patch('subprocess.call', return_value=0), patch('analytics_mail.notify', return_value=answer):
+                    self.assertEqual(self.main('collect')[0], 1)
+                notify = self.read('operations/collect-2026-12-19.json')['stages']['notify']
+                self.assertEqual(notify['status'], status)
+                self.assertIn(words, notify['detail'])
 
     def test_insights_command_rebuilds_without_collecting(self):
         with patch('subprocess.call', side_effect=forbid_process):
@@ -286,13 +381,251 @@ class CollectTest(Sandbox):
         self.assertEqual(code, 0)
         self.assertEqual(self.read('collection/2026-12-19.json')['admin_sync'], '成功')
 
+    def test_collection_is_saved_before_sync_and_yesterday_stays(self):
+        yesterday = {'date': '2026-12-18', 'exit_code': 0, 'detail': '集計・期間比較完了', 'admin_sync': '成功'}
+        knowledge.save(self.history / 'collection/2026-12-18.json', yesterday)
+        seen = {}
+
+        def fake_sync(*args, **kwargs):
+            seen['during'] = self.read('collection/2026-12-19.json')
+            return False
+
+        with patch('subprocess.call', return_value=0), patch('admin_analytics.sync', side_effect=fake_sync):
+            code, _ = self.main('collect')
+        self.assertEqual(code, 1)
+        self.assertEqual(seen['during']['date'], '2026-12-19')
+        self.assertEqual(seen['during']['exit_code'], 0)
+        self.assertEqual(seen['during']['admin_sync'], '未実施')
+        final = self.read('collection/2026-12-19.json')
+        self.assertEqual(final['admin_sync'], '失敗')
+        self.assertEqual(final['exit_code'], 0)
+        self.assertEqual(final['detail'], '集計は記録済み・管理者画面への同期失敗')
+        self.assertEqual(self.read('collection/2026-12-18.json'), yesterday)
+        collection = self.read('insights/2026-12-15.json')['system']['collection']
+        self.assertEqual(collection['date'], '2026-12-19')
+        self.assertEqual(collection['admin_sync'], '失敗')
+        self.assertEqual(collection['exit_code'], 0)
+
+    def test_failed_today_is_the_collection_insights_read(self):
+        knowledge.save(self.history / 'collection/2026-12-18.json', {
+            'date': '2026-12-18', 'exit_code': 0, 'detail': '集計・期間比較完了', 'admin_sync': '成功'})
+        with patch('subprocess.call', return_value=1):
+            code, _ = self.main('collect')
+        self.assertEqual(code, 1)
+        record = self.read('collection/2026-12-19.json')
+        self.assertEqual((record['date'], record['exit_code']), ('2026-12-19', 1))
+        self.assertEqual(self.read('insights/2026-12-15.json')['system']['collection'], {
+            'date': '2026-12-19', 'detail': '取得失敗・既存記録を保持', 'exit_code': 1, 'admin_sync': '未設定'})
+        self.assertEqual(self.read('collection/2026-12-18.json')['date'], '2026-12-18')
+
+    def test_unreadable_db_unit_fails_and_keeps_collection(self):
+        knowledge.save(self.history / 'aio/2026-12-01/status.json', {'detail': '状態なし'})
+        with patch('subprocess.call', return_value=0):
+            code, out = self.main('collect')
+        self.assertEqual(code, 1)
+        self.assertIn('読めない記録', out)
+        stages = self.read('operations/collect-2026-12-19.json')['stages']
+        self.assertEqual(stages['collection']['status'], 'ok')
+        self.assertEqual(stages['db']['status'], 'failed')
+        self.assertTrue((self.history / 'analysis/2026-12-15.json').is_file())
+
+    def test_broken_monitor_lines_fail_db_stage_and_only_db_runs_again(self):
+        good = json.dumps({'checked_at': '2026-12-19T09:00:00+09:00',
+                           'checks': [{'key': 'public', 'label': '独自ドメイン', 'status': 'ok', 'detail': '正常'}]})
+        monitor = self.private / 'monitoring/history.jsonl'
+        monitor.parent.mkdir(parents=True)
+        monitor.write_text(good + '\n{途中で切れた行\n')
+        with patch('subprocess.call', return_value=0) as call:
+            code, out = self.main('collect')
+            self.assertEqual(code, 1)
+            self.assertIn('読めない行 1件', out)
+            db = self.read('operations/collect-2026-12-19.json')['stages']['db']
+            self.assertEqual((db['status'], db['retry']), ('failed', ['monitoring/history.jsonl']))
+            self.assertEqual(sqlite3.connect(self.history / 'analytics-history.sqlite3').execute(
+                'SELECT COUNT(*) FROM monitor_checks').fetchone(), (1,))
+            monitor.write_text(good + '\n')
+            daily_calls = call.call_count
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual(call.call_count, daily_calls)
+        db = self.read('operations/collect-2026-12-19.json')['stages']['db']
+        self.assertEqual(db['status'], 'ok')
+        self.assertNotIn('retry', db)
+        self.assertEqual(self.main('db')[0], 0)
+        monitor.write_text(good + '\n{壊れた行\n')
+        code, out = self.main('db')
+        self.assertEqual(code, 1)
+        self.assertIn('読めない行 1件', out)
+
+    def test_db_command_separates_skipped_records_from_success(self):
+        knowledge.save(self.history / 'aio/2026-12-01/status.json', {'detail': '状態なし'})
+        code, out = self.main('db')
+        self.assertEqual(code, 1)
+        self.assertIn('読めない記録', out)
+        knowledge.save(self.history / 'aio/2026-12-01/status.json', {'status': 'ok', 'detail': '確認'})
+        code, out = self.main('db')
+        self.assertEqual(code, 0)
+        self.assertIn('取り込み 1件', out)
+
+    def test_db_exception_is_not_success(self):
+        import monitoring_db
+        with patch.object(monitoring_db, 'ingest', side_effect=sqlite3.OperationalError('locked')):
+            code, out = self.main('db')
+        self.assertEqual(code, 1)
+        self.assertIn('DBへの取り込みに失敗しました', out)
+
+    def test_shared_lock_holds_later_runs_and_clears_after_crash(self):
+        holder = (
+            'import fcntl, sys, time\nfrom pathlib import Path\n'
+            'private = Path(sys.argv[1])\nprivate.mkdir(parents=True, exist_ok=True)\n'
+            'handle = (private / "run.lock").open("a")\n'
+            'fcntl.flock(handle.fileno(), fcntl.LOCK_EX)\n'
+            'print("locked", flush=True)\ntime.sleep(30)\n')
+        proc = ORIGINAL_POPEN([sys.executable, '-c', holder, str(self.private)], stdout=subprocess.PIPE, text=True)
+
+        def stop():
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+        self.addCleanup(stop)
+        self.assertEqual(proc.stdout.readline().strip(), 'locked')
+        code, out = self.main('collect')
+        self.assertEqual(code, 75)
+        self.assertIn('保留しました', out)
+        self.assertFalse((self.history / 'collection/2026-12-19.json').exists())
+        code, out = self.main('weekly', '--vault', '/vault', '--prepare-only')
+        self.assertEqual(code, 75)
+        self.assertIn('保留しました', out)
+        stop()
+        with patch('subprocess.call', return_value=0):
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual(self.read('collection/2026-12-19.json')['date'], '2026-12-19')
+
+    def test_sync_retry_restores_the_collection_detail(self):
+        self.config(ga_property='p')
+        answers = iter((False, True))
+        with patch('subprocess.call', return_value=0) as call, patch('admin_analytics.sync', side_effect=lambda *args, **kwargs: next(answers)):
+            self.assertEqual(self.main('collect')[0], 1)
+            self.assertEqual(self.read('collection/2026-12-19.json')['detail'], '集計は記録済み・管理者画面への同期失敗')
+            daily_calls = call.call_count
+            self.assertEqual(self.main('collect')[0], 0)
+        record = self.read('collection/2026-12-19.json')
+        self.assertEqual(record['admin_sync'], '成功')
+        self.assertEqual(record['detail'], '集計・期間比較完了')
+        self.assertEqual(record['exit_code'], 0)
+        self.assertEqual(call.call_count, daily_calls)
+        self.assertEqual(record['date'], '2026-12-19')
+
+    def test_sync_retry_sends_an_insight_without_the_previous_failure(self):
+        self.config(ga_property='p')
+        answers = iter((False, True))
+        sent = []
+
+        def sync(*args, **kwargs):
+            sent.append((self.read('collection/2026-12-19.json'), args[7]['system']['collection']))
+            return next(answers)
+
+        with patch('subprocess.call', return_value=0), patch('admin_analytics.sync', side_effect=sync):
+            self.assertEqual(self.main('collect')[0], 1)
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual(len(sent), 2)
+        for disk, collection in sent:
+            self.assertEqual((disk['admin_sync'], disk['detail']), ('未実施', '集計・期間比較完了'))
+            self.assertEqual(collection, {'date': '2026-12-19', 'detail': '集計・期間比較完了', 'exit_code': 0,
+                                          'admin_sync': '未実施'})
+        local = self.read('insights/2026-12-15.json')['system']['collection']
+        self.assertEqual((local['admin_sync'], local['detail']), ('成功', '集計・期間比較完了'))
+
+    def test_today_and_yesterday_and_sync_results_keep_dates_and_states_aligned(self):
+        yesterday = {'date': '2026-12-18', 'exit_code': 0, 'detail': '集計・期間比較完了', 'admin_sync': '成功'}
+        self.config(ga_property='p')
+        for daily_code in (0, 1):
+            for has_yesterday in (True, False):
+                for synced in (True, False, None):
+                    with self.subTest(daily_code=daily_code, yesterday=has_yesterday, synced=synced):
+                        for name in ('collection/2026-12-19.json', 'collection/2026-12-18.json',
+                                     'operations/collect-2026-12-19.json'):
+                            (self.history / name).unlink(missing_ok=True)
+                        if has_yesterday:
+                            knowledge.save(self.history / 'collection/2026-12-18.json', yesterday)
+                        seen = {}
+
+                        def sync(*args, **kwargs):
+                            seen['disk'] = self.read('collection/2026-12-19.json')
+                            seen['sent'] = args[7]['system']['collection']
+                            seen['failed'] = args[6]
+                            return synced
+
+                        with patch('subprocess.call', return_value=daily_code), patch('admin_analytics.sync', side_effect=sync):
+                            code, _ = self.main('collect')
+                        base = '取得失敗・既存記録を保持' if daily_code else '集計・期間比較完了'
+                        self.assertEqual(seen['sent'], {'date': '2026-12-19', 'detail': base, 'exit_code': daily_code,
+                                                        'admin_sync': '未実施'})
+                        self.assertEqual((seen['disk']['date'], seen['disk']['admin_sync']), ('2026-12-19', '未実施'))
+                        self.assertEqual(seen['failed'], bool(daily_code))
+                        final = self.read('collection/2026-12-19.json')
+                        state = {True: '成功', False: '失敗', None: '未設定'}[synced]
+                        detail = '集計は記録済み・管理者画面への同期失敗' if synced is False and not daily_code else base
+                        self.assertEqual((final['date'], final['exit_code'], final['admin_sync'], final['detail']),
+                                         ('2026-12-19', daily_code, state, detail))
+                        self.assertEqual(self.read('insights/2026-12-15.json')['system']['collection'], {
+                            'date': '2026-12-19', 'detail': detail, 'exit_code': daily_code, 'admin_sync': state})
+                        self.assertEqual(code, 1 if daily_code or synced is False else 0)
+                        if has_yesterday:
+                            self.assertEqual(self.read('collection/2026-12-18.json'), yesterday)
+                        sync_stage = self.read('operations/collect-2026-12-19.json')['stages']['sync']['status']
+                        self.assertEqual(sync_stage, {True: 'ok', False: 'failed', None: 'not_applicable'}[synced])
+
+    def test_analysis_retry_without_insight_keeps_the_last_sync(self):
+        self.config(ga_property='p')
+        with patch('subprocess.call', return_value=0), patch('admin_analytics.sync', return_value=True) as sync, \
+                patch.object(insights, 'build', side_effect=ValueError('broken')):
+            self.assertEqual(self.main('collect')[0], 1)
+            self.assertEqual(sync.call_count, 1)
+            self.assertEqual(self.main('collect')[0], 1)
+        # 施策を作れない再試行では、同期済みの内容を基本表示で上書きしない。
+        self.assertEqual(sync.call_count, 1)
+        record = self.read('collection/2026-12-19.json')
+        self.assertEqual((record['admin_sync'], record['detail']), ('成功', '集計・期間比較完了'))
+        stages = self.read('operations/collect-2026-12-19.json')['stages']
+        self.assertEqual((stages['sync']['status'], stages['analysis']['status']), ('ok', 'failed'))
+
+    def test_analysis_retry_sends_the_rebuilt_insight(self):
+        self.config(ga_property='p')
+        rebuilt = {'recommendations': [{'id': 'again'}]}
+        seen = {}
+
+        def sync(*args, **kwargs):
+            seen['during'] = self.read('collection/2026-12-19.json')['admin_sync']
+            return True
+
+        with patch('subprocess.call', return_value=0) as call, patch('admin_analytics.sync', side_effect=sync) as synced, \
+                patch.object(insights, 'build', side_effect=[ValueError('broken'), rebuilt, rebuilt]):
+            self.assertEqual(self.main('collect')[0], 1)
+            self.assertIsNone(synced.call_args.args[7])
+            daily_calls = call.call_count
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual(call.call_count, daily_calls)
+        self.assertEqual(synced.call_args.args[7], rebuilt)
+        self.assertEqual(seen['during'], '未実施')
+        self.assertEqual(self.read('collection/2026-12-19.json')['admin_sync'], '成功')
+        self.assertEqual(self.read('operations/collect-2026-12-19.json')['stages']['analysis']['status'], 'ok')
+
 
 class WeeklyTest(Sandbox):
     def setUp(self):
         super().setUp()
         self.improve = types.ModuleType('improve')
-        self.improve.run = MagicMock()
+
+        def improved(origin, end, *, prepare_only, analysis_end=None, ga_end=None):
+            # 本物の improve.run と同じく、本番の実行では週の状態記録を残す。
+            if not prepare_only:
+                knowledge.save(self.history / 'improvements' / end.isoformat() / 'status.json',
+                               {'status': 'updated', 'detail': '改善を反映'})
+
+        self.improve.run = MagicMock(side_effect=improved)
         self.stack.enter_context(patch.dict(sys.modules, {'improve': self.improve}))
+        # 本物の weekly_readings.py と同じく、記事の処理は本番の週の状態記録を残す。
+        self.write_article('updated', '週次の読みもの')
         self.clean = self.stack.enter_context(patch.object(release_mod, 'clean_start', return_value=True))
         self.release = self.stack.enter_context(patch.object(release_mod, 'release'))
         self.aio = self.stack.enter_context(patch('aio_observations.observe_week', return_value=True))
@@ -300,25 +633,31 @@ class WeeklyTest(Sandbox):
 
     def test_prepare_only_never_releases(self):
         with patch('subprocess.call', return_value=0) as call:
-            code, _ = self.main('weekly', '--vault', '/vault', '--prepare-only', '--as-of', '2026-12-14')
+            code, _ = self.main('weekly', '--vault', '/vault', '--prepare-only')
         self.assertEqual(code, 0)
         cmd = call.call_args.args[0]
         self.assertTrue(cmd[1].endswith('tools/publishing/weekly_readings.py'))
-        self.assertEqual(cmd[2:], ['--vault', '/vault', '--prepare-only', '--as-of', '2026-12-14'])
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True)
+        self.assertEqual(cmd[2:], ['--vault', '/vault', '--prepare-only'])
+        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
         self.release.assert_not_called()
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['article']['status'], 'prepared')
 
     def test_success_releases_with_clean_state_measured_before_run(self):
         (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
         def verified_update(*args, **kwargs):
             (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
             return 0
+        def submitted(*args, **kwargs):
+            knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'submitted', 'detail': 'PRを作成'})
+
+        self.release.side_effect = submitted
         with patch('subprocess.call', side_effect=verified_update):
             code, _ = self.main('weekly', '--vault', '/vault')
         self.assertEqual(code, 0)
         self.clean.assert_called_once()
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=False)
+        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=False, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
         self.release.assert_called_once_with(True, ORIGIN, date(2026, 12, 19))
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'ok')
 
     def test_weekly_requests_ai_analysis_only_when_cost_gate_is_open(self):
         (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
@@ -332,18 +671,23 @@ class WeeklyTest(Sandbox):
         with patch('subprocess.call', return_value=2):
             code, _ = self.main('weekly', '--vault', '/vault')
         self.assertEqual(code, 2)
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True)
+        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
         self.release.assert_not_called()
 
     def test_unconfirmed_billing_cannot_release_even_if_data_changed(self):
         def update(*args, **kwargs):
             (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            self.write_article('pending', '一次情報の照合完了・候補1件。AI実行は費用条件確認待ち。')
             return 0
         with patch('subprocess.call', side_effect=update):
             code, _ = self.main('weekly', '--vault', '/vault')
         self.assertEqual(code, 0)
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True)
+        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
         self.release.assert_not_called()
+        # 費用条件の確認待ちは意図した準備。障害（incomplete）と分ける。
+        article = self.read('operations/weekly-2026-12-13.json')['stages']['article']
+        self.assertEqual(article['status'], 'prepared')
+        self.assertIn('費用条件確認待ち', article['detail'])
 
     def test_enabled_ai_without_verified_data_change_does_not_release(self):
         (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
@@ -382,6 +726,401 @@ class WeeklyTest(Sandbox):
         self.assertFalse(ai.call_args.kwargs.get('use_ai', True))
         self.assertEqual(self.read('readings/2026-12-14/review/result.json'), {'passed': True})
         self.assertFalse((self.history / 'readings/notes').exists())
+
+    def verified(self, day):
+        def check(*args, **kwargs):
+            folder = self.private / 'weekly-readings/verification' / day
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / 'status.json').write_text(json.dumps(
+                {'status': 'pending', 'detail': '検証用の照合です。本番の公開先と状態には書いていません。'}, ensure_ascii=False))
+            return 0
+        return check
+
+    def snapshot(self):
+        return {str(path.relative_to(self.history)): path.read_bytes()
+                for path in sorted(self.history.rglob('*')) if path.is_file()}
+
+    def test_as_of_does_not_start_production_improvement_or_release(self):
+        self.enable_ai()
+        check = self.verified('2026-12-14')
+
+        def update(*args, **kwargs):
+            (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            return check()
+
+        with patch('subprocess.call', side_effect=update) as call, patch.object(insights, 'build') as build:
+            code, out = self.main('weekly', '--vault', '/vault', '--as-of', '2026-12-14')
+        self.assertEqual(code, 0)
+        self.assertEqual(call.call_args.args[0][2:], ['--vault', '/vault', '--prepare-only', '--as-of', '2026-12-14'])
+        self.improve.run.assert_not_called()
+        self.aio.assert_not_called()
+        build.assert_not_called()
+        self.release.assert_not_called()
+        self.clean.assert_not_called()
+        self.assertIn('検証では通常の履歴に触れないため実行しない', out)
+        stages = json.loads((self.private / 'weekly-readings/verification/2026-12-14/stages.json').read_text())['stages']
+        self.assertEqual(stages['article']['status'], 'prepared')
+        for name in ('observation', 'improvement', 'analysis', 'release', 'db'):
+            self.assertEqual(stages[name], {'status': 'not_applicable', 'detail': '検証では通常の履歴に触れないため実行しない'})
+
+    def test_as_of_touches_no_history_and_the_next_normal_run_works(self):
+        self.enable_ai()
+        # 本番の週フォルダーに記録があっても、検証では HISTORY/readings へ転記しない。
+        knowledge.save(self.history / 'collection/2026-12-18.json', {'date': '2026-12-18', 'exit_code': 0})
+        # Cloudflare の取り込み（D1 から読み HISTORY へ書く）も、検証では行わず、次の通常の週で行う。
+        (self.root / 'tools/aio').mkdir(parents=True)
+        (self.root / 'tools/aio/cloudflare_aio_check.py').write_text('')
+        d1, updates = MagicMock(), MagicMock()
+        d1.sync_from_d1.return_value = None
+        updates.capture.return_value = {'status': 'ok'}
+        self.stack.enter_context(patch.dict(sys.modules, {'cloudflare_official_d1': d1, 'cloudflare_updates': updates}))
+        before = self.snapshot()
+        with patch('subprocess.call', side_effect=self.verified('2026-12-07')):
+            self.assertEqual(self.main('weekly', '--vault', '/vault', '--as-of', '2026-12-07')[0], 0)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.history / 'readings').exists())
+        self.assertFalse((self.history / 'operations').exists())
+        d1.sync_from_d1.assert_not_called()
+        updates.capture.assert_not_called()
+
+        def change(*args, **kwargs):
+            (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            return 0
+
+        def submitted(*args, **kwargs):
+            knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'submitted', 'detail': 'PRを作成'})
+
+        self.release.side_effect = submitted
+        with patch('subprocess.call', side_effect=change) as call:
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+        self.assertEqual(call.call_args.args[0][2:], ['--vault', '/vault'])
+        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=False, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
+        self.aio.assert_called_once()
+        self.release.assert_called_once_with(True, ORIGIN, date(2026, 12, 19))
+        d1.sync_from_d1.assert_called_once()
+        updates.capture.assert_called_once()
+        stages = self.read('operations/weekly-2026-12-13.json')['stages']
+        self.assertEqual({name: item['status'] for name, item in stages.items()}, {
+            'article': 'ok', 'observation': 'ok', 'improvement': 'ok', 'analysis': 'ok', 'release': 'ok', 'db': 'ok'})
+        self.assertEqual(self.read('readings/2026-12-14/status.json')['status'], 'updated')
+        self.assertFalse((self.history / 'readings/verification').exists())
+        self.assertFalse((self.history / 'readings/2026-12-07').exists())
+
+    def test_as_of_failure_or_missing_record_is_not_success(self):
+        with patch('subprocess.call', return_value=1):
+            self.assertEqual(self.main('weekly', '--vault', '/vault', '--as-of', '2026-12-07')[0], 1)
+        ledger = self.private / 'weekly-readings/verification/2026-12-07/stages.json'
+        self.assertEqual(json.loads(ledger.read_text())['stages']['article']['status'], 'failed')
+        with patch('subprocess.call', return_value=0):
+            self.assertEqual(self.main('weekly', '--vault', '/vault', '--as-of', '2026-11-30')[0], 1)
+        ledger = self.private / 'weekly-readings/verification/2026-11-30/stages.json'
+        self.assertEqual(json.loads(ledger.read_text())['stages']['article']['status'], 'incomplete')
+        with patch('subprocess.call', side_effect=forbid_process), redirect_stdout(io.StringIO()), \
+                patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit) as exit_:
+            self.main('weekly', '--vault', '/vault', '--as-of', '../2026-12-07')
+        self.assertEqual(exit_.exception.code, 2)
+
+    def test_incomplete_observation_stops_improvement(self):
+        (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
+        self.aio.return_value = False
+        with patch('subprocess.call', return_value=0):
+            code, _ = self.main('weekly', '--vault', '/vault')
+        self.assertEqual(code, 1)
+        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
+        self.release.assert_not_called()
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['observation']['status'], 'incomplete')
+
+    def test_only_the_failed_stage_runs_again(self):
+        (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
+        calls = []
+
+        def fake_call(*args, **kwargs):
+            calls.append(args[0])
+            return 0
+
+        with patch('subprocess.call', side_effect=fake_call):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+            ledger = self.read('operations/weekly-2026-12-13.json')
+            ledger['stages']['analysis']['status'] = 'failed'
+            knowledge.save(self.history / 'operations/weekly-2026-12-13.json', ledger)
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.improve.run.call_count, 1)
+        self.assertEqual(self.aio.call_count, 1)
+        self.assertEqual(self.clean.call_count, 1)
+        self.assertEqual(self.ai.call_count, 2)
+
+    def test_release_wait_survives_a_stop_after_public_data_changed(self):
+        self.enable_ai()
+
+        def update(*args, **kwargs):
+            (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            return 0
+
+        stopped = False
+        with patch('subprocess.call', side_effect=update), patch.object(knowledge, 'analyze', side_effect=RuntimeError('分析の前に停止')):
+            try:
+                self.main('weekly', '--vault', '/vault')
+            except RuntimeError:
+                stopped = True
+        self.assertTrue(stopped)
+        # 本番では異常終了でプロセスが終わりロックが外れる。同じプロセスのテストでは、例外が持つ枠を片付けて再現する。
+        gc.collect()
+        stages = self.read('operations/weekly-2026-12-13.json')['stages']
+        self.assertEqual(stages['article']['status'], 'ok')
+        self.assertEqual(stages['release']['status'], 'incomplete')
+        self.release.assert_not_called()
+
+        # 再実行の起動時には公開データの差分が残っていない（前回の作業ツリーにある）。それでも配信待ちを消さない。
+        self.clean.return_value = False
+
+        def pending(*args, **kwargs):
+            knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'pending', 'detail': 'クリーンな作業状態を確認待ち'})
+
+        self.release.side_effect = pending
+        with patch('subprocess.call', return_value=0) as call:
+            self.main('weekly', '--vault', '/vault')
+        call.assert_not_called()
+        self.release.assert_called_once_with(False, ORIGIN, date(2026, 12, 19))
+        stages = self.read('operations/weekly-2026-12-13.json')['stages']
+        self.assertEqual(stages['release']['status'], 'incomplete')
+        self.assertEqual(stages['analysis']['status'], 'ok')
+
+    def enable_ai(self):
+        (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
+
+    def write_article(self, status, detail):
+        folder = self.private / 'weekly-readings' / '2026-12-14'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'status.json').write_text(json.dumps({'status': status, 'detail': detail}, ensure_ascii=False))
+
+    def test_pending_article_stays_retryable_and_does_not_release(self):
+        self.enable_ai()
+
+        def pending(*args, **kwargs):
+            self.write_article('pending', '一次情報の取得が未完了です（1件）。再取得後に実行してください。')
+            return 0
+
+        with patch('subprocess.call', side_effect=pending) as call:
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+            stage = self.read('operations/weekly-2026-12-13.json')['stages']
+            self.assertEqual(stage['article']['status'], 'incomplete')
+            self.assertEqual(stage['article']['week'], '2026-12-14')
+            self.assertEqual(stage['release']['status'], 'not_applicable')
+            self.release.assert_not_called()
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        self.assertEqual(call.call_count, 2)
+
+    def test_skipped_article_is_not_rerun(self):
+        self.enable_ai()
+
+        def skipped(*args, **kwargs):
+            self.write_article('skipped', '新しい一次情報がありません')
+            return 0
+
+        with patch('subprocess.call', side_effect=skipped) as call:
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+            self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['article']['status'], 'not_applicable')
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+        self.assertEqual(call.call_count, 1)
+
+    def test_rejected_article_is_not_recorded_as_success(self):
+        self.enable_ai()
+
+        def rejected(*args, **kwargs):
+            self.write_article('rejected', '独立評価不合格')
+            return 0
+
+        with patch('subprocess.call', side_effect=rejected) as call:
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+            self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['article']['status'], 'failed')
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        self.assertEqual(call.call_count, 2)
+
+    def test_as_of_ledger_does_not_reuse_or_change_production(self):
+        self.enable_ai()
+        production = {
+            'article': {'status': 'ok', 'detail': '済', 'week': '2026-12-14'},
+            'observation': {'status': 'ok', 'detail': '済'},
+            'improvement': {'status': 'ok', 'detail': '済'},
+            'analysis': {'status': 'ok', 'detail': '済'},
+            'release': {'status': 'ok', 'detail': '済'},
+            'db': {'status': 'ok', 'detail': '済'},
+        }
+        knowledge.save(self.history / 'operations/weekly-2026-12-13.json', {'stages': production})
+        before = (self.history / 'operations/weekly-2026-12-13.json').read_text()
+        with patch('subprocess.call', side_effect=self.verified('2026-12-07')) as call:
+            self.assertEqual(self.main('weekly', '--vault', '/vault', '--as-of', '2026-12-07')[0], 0)
+            # 同じ日の検証をもう一度実行しても、前の検証の結果を再利用しない。
+            self.assertEqual(self.main('weekly', '--vault', '/vault', '--as-of', '2026-12-07')[0], 0)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(call.call_args.args[0][2:], ['--vault', '/vault', '--prepare-only', '--as-of', '2026-12-07'])
+        self.release.assert_not_called()
+        self.clean.assert_not_called()
+        self.aio.assert_not_called()
+        self.improve.run.assert_not_called()
+        self.assertEqual((self.history / 'operations/weekly-2026-12-13.json').read_text(), before)
+        self.assertFalse((self.history / 'operations/weekly-verification-2026-12-07.json').exists())
+        ledger = json.loads((self.private / 'weekly-readings/verification/2026-12-07/stages.json').read_text())
+        self.assertEqual((ledger['stages']['article']['status'], ledger['stages']['article']['week']), ('prepared', '2026-12-07'))
+
+    def test_new_article_week_is_not_blocked_by_the_search_ledger(self):
+        self.enable_ai()
+        knowledge.save(self.history / 'operations/weekly-2026-12-13.json', {'stages': {
+            'article': {'status': 'ok', 'detail': '前の週', 'week': '2026-12-07'},
+            'observation': {'status': 'ok', 'detail': '観測済み'},
+            'improvement': {'status': 'ok', 'detail': '改善を実行'},
+            'analysis': {'status': 'ok', 'detail': '分析を更新'},
+            'release': {'status': 'not_applicable', 'detail': '配信条件を満たさない'},
+            'db': {'status': 'ok', 'detail': '取り込み'},
+        }})
+        with patch('subprocess.call', return_value=0) as call:
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+        self.assertEqual(call.call_count, 1)
+        self.aio.assert_not_called()
+        self.improve.run.assert_not_called()
+        article = self.read('operations/weekly-2026-12-13.json')['stages']['article']
+        self.assertEqual((article['status'], article['week']), ('ok', '2026-12-14'))
+
+    def test_release_pending_is_incomplete_and_retried(self):
+        self.enable_ai()
+
+        def change(*args, **kwargs):
+            (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            return 0
+
+        def pending(*args, **kwargs):
+            knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'pending', 'detail': '配信を保留'})
+
+        self.release.side_effect = pending
+        with patch('subprocess.call', side_effect=change):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+            self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'incomplete')
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        self.assertEqual(self.release.call_count, 2)
+
+    def test_release_awaiting_push_stays_incomplete(self):
+        self.enable_ai()
+
+        def change(*args, **kwargs):
+            (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            return 0
+
+        def awaiting(*args, **kwargs):
+            knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'awaiting_push', 'detail': 'push待ち'})
+
+        self.release.side_effect = awaiting
+        with patch('subprocess.call', side_effect=change):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'incomplete')
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['detail'], 'push待ち')
+
+    def test_new_article_week_keeps_a_successful_release_when_files_stay(self):
+        self.enable_ai()
+        knowledge.save(self.history / 'operations/weekly-2026-12-13.json', {'stages': {
+            'article': {'status': 'ok', 'detail': '前の週', 'week': '2026-12-07'},
+            'observation': {'status': 'ok', 'detail': '観測済み'},
+            'improvement': {'status': 'ok', 'detail': '改善を実行'},
+            'analysis': {'status': 'ok', 'detail': '分析を更新'},
+            'release': {'status': 'ok', 'detail': '機能ブランチとPRの処理を実行'},
+            'db': {'status': 'ok', 'detail': '取り込み'},
+        }})
+        with patch('subprocess.call', return_value=0):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+        release = self.read('operations/weekly-2026-12-13.json')['stages']['release']
+        self.assertEqual((release['status'], release['detail']), ('ok', '機能ブランチとPRの処理を実行'))
+        self.release.assert_not_called()
+
+    def test_improvement_failure_holds_release(self):
+        self.enable_ai()
+
+        def change(*args, **kwargs):
+            (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            return 0
+
+        self.improve.run.side_effect = ValueError('検証失敗')
+        with patch('subprocess.call', side_effect=change):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        stages = self.read('operations/weekly-2026-12-13.json')['stages']
+        self.assertEqual(stages['improvement']['status'], 'failed')
+        self.assertEqual(stages['release']['status'], 'incomplete')
+        self.release.assert_not_called()
+
+    def test_missing_or_unknown_child_records_are_not_success(self):
+        self.enable_ai()
+        status = self.private / 'weekly-readings/2026-12-14/status.json'
+        for case in ('記事なし', '記事が不明', '改善なし', '改善が不明'):
+            with self.subTest(case=case):
+                (self.history / 'operations/weekly-2026-12-13.json').unlink(missing_ok=True)
+                (self.history / 'improvements/2026-12-13/status.json').unlink(missing_ok=True)
+                self.write_article('updated', '週次の読みもの')
+                if case == '記事なし':
+                    status.unlink()
+                elif case == '記事が不明':
+                    self.write_article('完了', '想定外の値')
+                elif case == '改善なし':
+                    self.improve.run.side_effect = None
+                else:
+                    self.improve.run.side_effect = lambda origin, end, **kwargs: knowledge.save(
+                        self.history / 'improvements/2026-12-13/status.json', {'detail': '状態なし'})
+                with patch('subprocess.call', return_value=0):
+                    self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+                stages = self.read('operations/weekly-2026-12-13.json')['stages']
+                name = 'article' if case.startswith('記事') else 'improvement'
+                expected = ('incomplete', '状態記録がありません') if case.endswith('なし') else ('failed', '状態が不明です')
+                self.assertEqual(stages[name]['status'], expected[0])
+                self.assertIn(expected[1], stages[name]['detail'])
+                self.release.assert_not_called()
+
+    def test_missing_release_record_fails_and_is_retried(self):
+        self.enable_ai()
+
+        def change(*args, **kwargs):
+            (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            return 0
+
+        # 同じ日の前の配信記録を、この実行の結果として読まない。
+        knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'submitted', 'detail': '朝の配信'})
+        with patch('subprocess.call', side_effect=change):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        release = self.read('operations/weekly-2026-12-13.json')['stages']['release']
+        self.assertEqual(release['status'], 'failed')
+        self.assertIn('配信記録がありません', release['detail'])
+
+        def submitted(*args, **kwargs):
+            knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'submitted', 'detail': 'PRを作成'})
+
+        self.release.side_effect = submitted
+        with patch('subprocess.call', return_value=0) as call:
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+        call.assert_not_called()
+        self.assertEqual(self.release.call_count, 2)
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'ok')
+
+    def test_unknown_release_state_fails(self):
+        self.enable_ai()
+
+        def change(*args, **kwargs):
+            (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
+            return 0
+
+        self.release.side_effect = lambda *args: knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'done'})
+        with patch('subprocess.call', side_effect=change):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        release = self.read('operations/weekly-2026-12-13.json')['stages']['release']
+        self.assertEqual(release['status'], 'failed')
+        self.assertIn('不明', release['detail'])
+
+    def test_improvement_pending_is_not_success(self):
+        self.enable_ai()
+
+        def pending(*args, **kwargs):
+            knowledge.save(self.history / 'improvements/2026-12-13/status.json', {'status': 'pending', 'detail': '比較待ち'})
+
+        self.improve.run.side_effect = pending
+        with patch('subprocess.call', return_value=0):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['improvement']['status'], 'incomplete')
 
 
 class ReleaseBranchTest(Sandbox):

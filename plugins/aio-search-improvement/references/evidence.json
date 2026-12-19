@@ -227,6 +227,78 @@
       "applies_to": "研究条件：GPT-3.5 turboによるGEと当時のPerplexity",
       "summary": "GEO-benchの10,000クエリに対する実験では根拠・統計・引用の追加が一定条件で可視性改善を示した。",
       "limitations": "Googleトップ5文書を入力したGE、Perplexityは200件の提供ファイル限定。指標は語数/位置調整や主観評価。現行実検索の順位・引用率・訪問数の効果、因果、40%改善の保証とは別。検索順位への影響は未検証。"
+    },
+    {
+      "id": "bing-topics-2026",
+      "title": "Introducing Topics Portfolio (Beta) in AI Performance",
+      "url": "https://blogs.bing.com/webmaster/2026/10/introducing-topics-portfolio-beta-in-ai-performance/",
+      "document_date": "2026-10-13",
+      "date_meaning": "公開日（arXivは初版提出日）",
+      "checked_on": "2026-12-19",
+      "kind": "official",
+      "applies_to": "Bing AI Performance",
+      "summary": "引用されたページ、テーマ別の需要・競合・機会クエリを確認できるベータ機能。",
+      "limitations": "データ量によって表示されない。推計値・区間は傾向把握用。自社での利用・数値取得は未確認。"
+    },
+    {
+      "id": "geo-paired-2026",
+      "title": "What Gets Cited: Competitive GEO in AI Answer Engines",
+      "url": "https://arxiv.org/abs/2605.25517",
+      "document_date": "2026-05-25",
+      "date_meaning": "公開日（arXivは初版提出日）",
+      "checked_on": "2026-12-19",
+      "kind": "research",
+      "applies_to": "2文書を与える制御実験・6 LLM・252,000試行・18因子",
+      "summary": "話題との関連性と文書順が強く、明示価格・新しい日付も有利。網羅性・信頼手掛かりは小さな利点、書式だけの変更は小さい。",
+      "limitations": "2候補がすでにモデルに渡った条件で最初の引用を測定。実Webの取得・順位・日本の地域サービスにはそのまま外挿できない。arXiv版を確認。"
+    },
+    {
+      "id": "geo-survey-2026",
+      "title": "Optimizing Visibility in Generative Engines: A Critical Survey of Generative Engine Optimization (2023-2026)",
+      "url": "https://arxiv.org/abs/2607.14035",
+      "document_date": "2026-07-15",
+      "date_meaning": "公開日（arXivは初版提出日）",
+      "checked_on": "2026-12-19",
+      "kind": "research",
+      "applies_to": "2023年11月〜2026年7月の45研究を対象とした批判的レビュー",
+      "summary": "話題関連性・コンテキスト位置の知見は比較的再現性が高い。取得、引用、回答内容への反映、経済的成果を別々に測定する。",
+      "limitations": "対象研究群からは長期・複数エンジンで安定した自然検索発見性やユーザー行動の因果効果は確認できない。プレプリント。"
+    },
+    {
+      "id": "geo-cross-engine-2026",
+      "title": "Scoring With the Engine: Retrieval Exposure, Cross-Engine Divergence, and the Limits of Engine-Agnostic GEO Scores",
+      "url": "https://arxiv.org/abs/2609.22655",
+      "document_date": "2026-09-19",
+      "date_meaning": "公開日（arXivは初版提出日）",
+      "checked_on": "2026-12-19",
+      "kind": "research",
+      "applies_to": "2026-06-06の15商用質問・4エンジン・589引用観察",
+      "summary": "同一質問でも84.9%のエンジンペアで共通引用URLなし。取得段階と引用選択を分ける必要がある。",
+      "limitations": "質問数・日程・製品が限定された観察研究。自社の割合の推定には使わない。プレプリント。"
+    },
+    {
+      "id": "geo-support-2026",
+      "title": "Who Gets Cited? A Game-Theoretic Approach to Generative Engine Optimization",
+      "url": "https://arxiv.org/abs/2612.00972",
+      "document_date": "2026-12-01",
+      "date_meaning": "公開日（arXivは初版提出日）",
+      "checked_on": "2026-12-19",
+      "kind": "research",
+      "applies_to": "提案の引用選択ポリシー・複数生成エンジン",
+      "summary": "裏付け材料を増やす編集を評価する設計の実験で、見せ方の編集のみより有利な結果。",
+      "limitations": "提案ポリシーの検証。Google・ChatGPTが同一実装を採用した根拠ではない。プレプリント。"
+    },
+    {
+      "id": "ahrefs-aio-2026",
+      "title": "Update: 38% of AI Overview Citations Pull From The Top 10",
+      "url": "https://ahrefs.com/blog/ai-overview-citations-top-10/",
+      "document_date": "2026-03-02",
+      "date_meaning": "公開日（arXivは初版提出日）",
+      "checked_on": "2026-12-19",
+      "kind": "research",
+      "applies_to": "民間ツールの86.3万キーワードSERP・400万AIO URLの観察",
+      "summary": "同一検索語のAIO URLの37.1%が通常リンク上位10。2025年から集計手法も変化。",
+      "limitations": "事業者独自データの観察。全検索・日本の地域サービスの確率、順位変更の因果関係を示さない。"
     }
   ]
 }

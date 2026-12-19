@@ -5,6 +5,10 @@
     "displayName": "AI検索・SEO改善",
     "shortDescription": "根拠と実測に基づくサイト改善",
     "composerIcon": "./assets/icon.png",
-    "logo": "./assets/icon.png"
+    "logo": "./assets/icon.png",
+    "longDescription": "公開状態の実測・検索意図と実際の結果・一次資料から施策を決めて実装と検査まで進める run-improve-aio、公開後に同じ条件で再観測する run-observe-aio、実行記録を書き手と別の文脈で確かめる assign-aio-evaluator の3つで、SEO と AI 検索での掲載・引用を改善する。",
+    "defaultPrompt": [
+      "このサイトの AI 検索での見え方を診断して"
+    ]
   }
 }

@@ -1,0 +1,1193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aio-search-improvement.invalid/schemas/run.schema.json",
+  "title": "AI検索改善の実行記録（run.json）",
+  "description": "templates/run.json を写して埋めた記録の形。scripts/validate_run.py の検査のうち JSON Schema で書けるものを写し、validate_run.py より厳しい条件は置かない。ID の重複と参照先、証跡の写し（snapshot）のファイルがあるか、同じ証跡の重複計上、外部根拠カタログとの照合、URL のオリジン、AI の回答や検索結果のページの URL を持つ資料の種別、日時のタイムゾーン、GSC 生成AIデータの開始日、クリック数と表示回数の大小、CTR の値、順位と観測範囲の大小、再観測の条件の一致は validate_run.py だけが確かめる。テンプレートのままの記録は、どちらも受け入れない。",
+  "type": "object",
+  "required": [
+    "version",
+    "run_state",
+    "target_origin",
+    "objective",
+    "sources",
+    "queries",
+    "observations",
+    "metrics",
+    "findings",
+    "actions",
+    "knowledge",
+    "pending"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "run_state": {
+      "enum": [
+        "complete",
+        "pending"
+      ]
+    },
+    "target_origin": {
+      "type": "string",
+      "description": "公開 HTTPS のオリジン（末尾のスラッシュ・パス・クエリなし）。書式は validate_run.py が確かめる。"
+    },
+    "objective": {
+      "$ref": "#/$defs/text"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "queries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/query"
+      }
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/observation"
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/metric"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/action"
+      }
+    },
+    "knowledge": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/knowledge"
+      }
+    },
+    "pending": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "run_state": {
+            "const": "pending"
+          }
+        },
+        "required": [
+          "run_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "pending": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "run_state": {
+            "const": "complete"
+          }
+        },
+        "required": [
+          "run_state"
+        ]
+      },
+      "then": {
+        "description": "完了は、検索語・完全な実測・発見事項・検査済みの施策・知見・すべての資料の証跡の写しがそろい、pending が空のとき。再観測の条件の一致は validate_run.py が確かめる。",
+        "properties": {
+          "pending": {
+            "maxItems": 0
+          },
+          "sources": {
+            "items": {
+              "required": [
+                "snapshot"
+              ],
+              "properties": {
+                "snapshot": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "queries": {
+            "minItems": 1
+          },
+          "findings": {
+            "minItems": 1
+          },
+          "knowledge": {
+            "minItems": 1
+          },
+          "observations": {
+            "minItems": 1,
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "observed"
+                },
+                "coverage": {
+                  "const": "complete"
+                }
+              }
+            }
+          },
+          "metrics": {
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "observed"
+                }
+              }
+            }
+          },
+          "actions": {
+            "minItems": 1,
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "verified"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "空白だけではない文字列。"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "記録全体と外部根拠カタログを通して一意な ID。一意かどうかは validate_run.py が確かめる。"
+    },
+    "ids": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "fraction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "checked_at",
+        "locator",
+        "summary"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "first_party",
+            "technical_check",
+            "search_capture",
+            "provider_report",
+            "other"
+          ]
+        },
+        "checked_at": {
+          "type": "string",
+          "description": "タイムゾーン付きの ISO 8601 日時。"
+        },
+        "locator": {
+          "$ref": "#/$defs/text",
+          "description": "実際に確かめた URL か、証跡の出所。first_party は本人の公開発信の公開 HTTPS URL に限る（資格情報を含まないことは validate_run.py が確かめる）。"
+        },
+        "summary": {
+          "$ref": "#/$defs/text"
+        },
+        "snapshot": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^evidence(/(?!\\.\\.?(/|$))[^/\\\\]+)+$",
+          "description": "作業場所（run.json のフォルダ）に保存した証跡の写しの相対パス。evidence/ で始まり、「.」「..」の部分を含まない。ファイルがあるかは validate_run.py が確かめる。null は未保存で、complete にできない。"
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "first_party"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "locator": {
+            "pattern": "^https://"
+          }
+        }
+      }
+    },
+    "query": {
+      "type": "object",
+      "required": [
+        "id",
+        "brand",
+        "query",
+        "intent",
+        "target_url"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "brand": {
+          "enum": [
+            "branded",
+            "non_branded",
+            "unknown"
+          ]
+        },
+        "query": {
+          "$ref": "#/$defs/text"
+        },
+        "intent": {
+          "$ref": "#/$defs/text"
+        },
+        "target_url": {
+          "type": "string",
+          "description": "target_origin と同じオリジンの代表ページ。"
+        }
+      }
+    },
+    "conditions": {
+      "type": "object",
+      "required": [
+        "service",
+        "language",
+        "region",
+        "device",
+        "session",
+        "mode",
+        "model",
+        "depth"
+      ],
+      "additionalProperties": false,
+      "description": "観測の条件。不明は unknown。再観測は service・region・language・device・mode を基準の観測とそろえる。",
+      "properties": {
+        "service": {
+          "$ref": "#/$defs/text"
+        },
+        "language": {
+          "$ref": "#/$defs/text"
+        },
+        "region": {
+          "$ref": "#/$defs/text"
+        },
+        "device": {
+          "$ref": "#/$defs/text"
+        },
+        "session": {
+          "$ref": "#/$defs/text"
+        },
+        "mode": {
+          "$ref": "#/$defs/text"
+        },
+        "model": {
+          "$ref": "#/$defs/text"
+        },
+        "depth": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "required": [
+        "id",
+        "query_id",
+        "phase",
+        "surface",
+        "status",
+        "observed_at",
+        "conditions",
+        "evidence_id",
+        "feature_present",
+        "coverage",
+        "target_links",
+        "target_rank",
+        "mentioned"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "query_id": {
+          "$ref": "#/$defs/id"
+        },
+        "phase": {
+          "enum": [
+            "before",
+            "after",
+            "followup"
+          ]
+        },
+        "surface": {
+          "enum": [
+            "google_web",
+            "bing_web",
+            "other_web",
+            "google_ai_overview",
+            "google_ai_mode",
+            "chatgpt_search",
+            "bing_ai_summary",
+            "copilot",
+            "perplexity",
+            "other_ai"
+          ]
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "unavailable",
+            "error",
+            "not_observed"
+          ]
+        },
+        "observed_at": {
+          "type": "string",
+          "description": "タイムゾーン付きの ISO 8601 日時。"
+        },
+        "conditions": {
+          "$ref": "#/$defs/conditions"
+        },
+        "evidence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "feature_present": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "coverage": {
+          "enum": [
+            "complete",
+            "partial",
+            null
+          ]
+        },
+        "target_links": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "target_rank": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "mentioned": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "surface": {
+                "enum": [
+                  "google_web",
+                  "bing_web",
+                  "other_web"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "conditions": {
+                "properties": {
+                  "depth": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "conditions": {
+                "properties": {
+                  "depth": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidence_id": {
+                "type": "string"
+              },
+              "feature_present": {
+                "type": "boolean"
+              },
+              "coverage": {
+                "enum": [
+                  "complete",
+                  "partial"
+                ]
+              }
+            }
+          },
+          "else": {
+            "description": "取得できなかった観測は値をすべて null にし、理由を note に書く。ゼロや空のリストで埋めない。",
+            "required": [
+              "note"
+            ],
+            "properties": {
+              "feature_present": {
+                "type": "null"
+              },
+              "coverage": {
+                "type": "null"
+              },
+              "target_links": {
+                "type": "null"
+              },
+              "target_rank": {
+                "type": "null"
+              },
+              "mentioned": {
+                "type": "null"
+              },
+              "note": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "coverage": {
+                "const": "partial"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "note"
+            ],
+            "properties": {
+              "note": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "feature_present": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "description": "機能が出なかったと言えるのは、Google の AI Overview を全体まで確かめたときだけ。",
+            "properties": {
+              "surface": {
+                "const": "google_ai_overview"
+              },
+              "coverage": {
+                "const": "complete"
+              },
+              "target_links": {
+                "type": "null"
+              },
+              "target_rank": {
+                "type": "null"
+              },
+              "mentioned": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "feature_present": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target_links": {
+                "type": "array"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "feature_present": {
+                "const": true
+              },
+              "surface": {
+                "enum": [
+                  "google_web",
+                  "bing_web",
+                  "other_web"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "mentioned": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "feature_present": {
+                "const": true
+              },
+              "surface": {
+                "enum": [
+                  "google_web",
+                  "bing_web",
+                  "other_web"
+                ]
+              },
+              "target_rank": {
+                "type": "integer"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target_links": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "feature_present": {
+                "const": true
+              },
+              "surface": {
+                "enum": [
+                  "google_ai_overview",
+                  "google_ai_mode",
+                  "chatgpt_search",
+                  "bing_ai_summary",
+                  "copilot",
+                  "perplexity",
+                  "other_ai"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target_rank": {
+                "type": "null"
+              }
+            },
+            "if": {
+              "properties": {
+                "coverage": {
+                  "const": "complete"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "mentioned": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "mentioned": {
+                  "enum": [
+                    true,
+                    null
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "metric": {
+      "type": "object",
+      "required": [
+        "id",
+        "provider",
+        "scope",
+        "property",
+        "period_start",
+        "period_end",
+        "time_zone",
+        "dimensions",
+        "aggregation",
+        "data_state",
+        "status",
+        "values",
+        "evidence_id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "provider": {
+          "enum": [
+            "google_search_console",
+            "bing_webmaster_tools"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "overall",
+            "generativeAi",
+            "ai_performance"
+          ]
+        },
+        "property": {
+          "$ref": "#/$defs/text"
+        },
+        "period_start": {
+          "type": "string",
+          "description": "ISO 8601 の日付。period_end 以前。"
+        },
+        "period_end": {
+          "type": "string",
+          "description": "ISO 8601 の日付。"
+        },
+        "time_zone": {
+          "$ref": "#/$defs/text"
+        },
+        "dimensions": {
+          "type": "object"
+        },
+        "aggregation": {
+          "$ref": "#/$defs/text"
+        },
+        "data_state": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "unavailable",
+            "error",
+            "not_observed",
+            "empty_response"
+          ]
+        },
+        "values": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "evidence_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "google_search_console"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scope": {
+                "enum": [
+                  "overall",
+                  "generativeAi"
+                ]
+              },
+              "time_zone": {
+                "const": "America/Los_Angeles"
+              },
+              "dimensions": {
+                "required": [
+                  "type",
+                  "group",
+                  "filters"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "web",
+                      "webMultimodal",
+                      "discover"
+                    ]
+                  },
+                  "group": {
+                    "type": "object"
+                  },
+                  "filters": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scope": {
+                "const": "ai_performance"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "google_search_console"
+              },
+              "scope": {
+                "const": "generativeAi"
+              }
+            }
+          },
+          "then": {
+            "description": "GSC の生成AIデータにはクエリと平均順位がない。期間の開始は 2026-05-18 以降（validate_run.py が確かめる）。",
+            "properties": {
+              "dimensions": {
+                "properties": {
+                  "group": {
+                    "propertyNames": {
+                      "enum": [
+                        "page",
+                        "country",
+                        "device",
+                        "date"
+                      ]
+                    }
+                  },
+                  "filters": {
+                    "propertyNames": {
+                      "enum": [
+                        "page",
+                        "country",
+                        "device",
+                        "date"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidence_id": {
+                "type": "string"
+              },
+              "values": {
+                "type": "object"
+              }
+            }
+          },
+          "else": {
+            "description": "欠測とゼロを混同しない。",
+            "required": [
+              "note"
+            ],
+            "properties": {
+              "values": {
+                "type": "null"
+              },
+              "note": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "provider": {
+                "const": "google_search_console"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "values": {
+                "required": [
+                  "clicks",
+                  "impressions",
+                  "ctr"
+                ],
+                "properties": {
+                  "clicks": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "impressions": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "ctr": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "position": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            },
+            "if": {
+              "properties": {
+                "scope": {
+                  "const": "overall"
+                },
+                "dimensions": {
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "web",
+                        "webMultimodal"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "values": {
+                  "propertyNames": {
+                    "enum": [
+                      "clicks",
+                      "impressions",
+                      "ctr",
+                      "position"
+                    ]
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "values": {
+                  "propertyNames": {
+                    "enum": [
+                      "clicks",
+                      "impressions",
+                      "ctr"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "provider": {
+                "const": "bing_webmaster_tools"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "values": {
+                "minProperties": 1,
+                "propertyNames": {
+                  "enum": [
+                    "total_citations",
+                    "citation_share"
+                  ]
+                },
+                "properties": {
+                  "total_citations": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "citation_share": {
+                    "$ref": "#/$defs/fraction"
+                  }
+                }
+              }
+            },
+            "if": {
+              "properties": {
+                "values": {
+                  "required": [
+                    "citation_share"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "dimensions": {
+                  "required": [
+                    "grounding_query"
+                  ],
+                  "properties": {
+                    "grounding_query": {
+                      "$ref": "#/$defs/text"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "statement",
+        "evidence_ids"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "official_requirement",
+            "official_recommendation",
+            "research_hypothesis",
+            "first_party_fact",
+            "observation",
+            "hypothesis"
+          ]
+        },
+        "statement": {
+          "$ref": "#/$defs/text"
+        },
+        "evidence_ids": {
+          "$ref": "#/$defs/ids",
+          "minItems": 1
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "id",
+        "target_url",
+        "finding_ids",
+        "evidence_ids",
+        "change",
+        "verification",
+        "result",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "target_url": {
+          "type": "string"
+        },
+        "finding_ids": {
+          "$ref": "#/$defs/ids",
+          "minItems": 1
+        },
+        "evidence_ids": {
+          "$ref": "#/$defs/ids"
+        },
+        "change": {
+          "$ref": "#/$defs/text"
+        },
+        "verification": {
+          "$ref": "#/$defs/text"
+        },
+        "result": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "implemented",
+            "verified",
+            "blocked"
+          ]
+        }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "required": [
+        "id",
+        "action_id",
+        "evidence_ids",
+        "lesson",
+        "conditions",
+        "confidence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "action_id": {
+          "$ref": "#/$defs/id"
+        },
+        "evidence_ids": {
+          "$ref": "#/$defs/ids",
+          "minItems": 1
+        },
+        "lesson": {
+          "$ref": "#/$defs/text"
+        },
+        "conditions": {
+          "$ref": "#/$defs/text"
+        },
+        "confidence": {
+          "enum": [
+            "hypothesis",
+            "observed"
+          ]
+        }
+      }
+    }
+  }
+}

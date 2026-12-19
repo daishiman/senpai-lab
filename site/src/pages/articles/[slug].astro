@@ -9,7 +9,7 @@ import { articlePath, articles } from '../../data/articles'
 import { currentChallenge, hyogoAiEntity } from '../../data/works'
 import { getFaqGroup } from '../../data/faq'
 import Base from '../../layouts/Base.astro'
-import { canonicalUrl, person, servicePath, site } from '../../lib/site-data'
+import { canonicalUrl, pageOverrides, person, servicePath, site } from '../../lib/site-data'
 
 export function getStaticPaths() {
   return articles.map(article => ({ params: { slug: article.slug }, props: { article } }))
@@ -33,6 +33,8 @@ const entity = {
   dateModified: article.publishedOn ? article.updatedOn : undefined,
   mainEntityOfPage: canonicalUrl(articlePath(article.slug)),
   author: { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url },
+  publisher: { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url },
+  inLanguage: 'ja',
   about: article.slug === currentChallenge.articleSlug ? hyogoAiEntity :
     relatedPath && relatedService ? { '@type': 'Service', name: relatedService.title, url: canonicalUrl(relatedPath) } : undefined,
 }
@@ -44,6 +46,7 @@ const entity = {
     <header class="intro">
       <h1><PhraseText text={article.title} /></h1>
       <p class="reading-lede"><PhraseText text={article.description} /></p>
+      {pageOverrides[articlePath(article.slug)]?.intro && <p><PhraseText text={pageOverrides[articlePath(article.slug)]!.intro!} /></p>}
       {article.coreMessage && <p class="reading-core"><span>この記事で伝えたいこと</span><PhraseText text={article.coreMessage} /></p>}
       <p class="reading-author"><a href="/about/profile/#person">{person.name}</a></p>
       <ArticleDates draftedOn={article.draftedOn} publishedOn={article.publishedOn} updatedOn={article.updatedOn} revisedOn={article.revisedOn} />

@@ -17,20 +17,6 @@ const snapshot: {
   note: typeof publishing.note
 } = publishing
 
-// 発信元の原題・URLは保存したまま、サイト上の紹介題を読者に分かる言葉へ整える。
-function publicationDisplayTitle(originalTitle: string) {
-  const normalized = originalTitle.normalize('NFKC')
-  const title = normalized
-    .replace(/(?:AI\s*)?ハ\s*ー\s*ネ\s*ス\s*エンジニアリング|harness engineering/gi, 'AIで仕事を進める仕組みづくり')
-    .replace(/ハ\s*ー\s*ネ\s*ス\s*クリエイター|harness creator/gi, '仕組みづくりの道具')
-    .replace(/(?:AI\s*)?ハ\s*ー\s*ネ\s*ス\s*構築|(?:AI\s+)?harness design/gi, 'AIで仕事を進める仕組みづくり')
-    .replace(/(?:AI\s*)?ハ\s*ー\s*ネ\s*ス|(?:AI\s+)?\bharness\b/gi, 'AIの仕組み')
-    .replace(/g\s*i\s*t\s*h\s*u\s*b\s*actions/gi, '開発作業の自動化')
-    .replace(/g\s*i\s*t\s*h\s*u\s*b/gi, 'コード管理サービス')
-    .replace(/化\s*学\s*工\s*学/g, '以前の専門分野')
-  return title === normalized ? originalTitle : `${title}（紹介題）`
-}
-
 const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
   if (id === 'x') return []
   return [{
@@ -45,7 +31,6 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
 
 <section id="publishing" class:list={['publishing', { compact }]} aria-labelledby="publishing-title" data-interest-section="publishing">
   <h2 id="publishing-title">YouTubeとnoteの発信</h2>
-  <p><PhraseText text="仕事でAIを使って試したこと、うまくいかなかったこと、次にどう改善するかを発信しています。" /></p>
   <div class="channels">
     {channels.map(channel => (
       <div class="channel">
@@ -53,15 +38,14 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
         {channel.posts.length > 0 && (
           <ul>
             {channel.posts.map(post => {
-              const title = publicationDisplayTitle(post.title)
               const noteThumbnail = channel.id === 'note' && noteThumbnails[`../assets/note/${post.url.split('/').at(-1)}.jpg`]
               return (
               <li>
-                {channel.id === 'youtube' ? <VideoLink links={[{ url: post.url, title }]} publishedAt={post.publishedAt} /> : (
+                {channel.id === 'youtube' ? <VideoLink links={[{ url: post.url, title: post.title }]} publishedAt={post.publishedAt} /> : (
                   <a class:list={['note-link', { 'has-thumbnail': noteThumbnail }]} href={post.url} data-publication-channel={channel.id}>
                     {noteThumbnail && <img src={noteThumbnail} width="480" height="251" alt="" loading="lazy" decoding="async" />}
                     <span class="note-description">
-                      <span class="note-title"><PhraseText text={title} /></span>
+                      <span class="note-title"><PhraseText text={post.title} /></span>
                       <time datetime={post.publishedAt}>{formatSiteDate(post.publishedAt)}</time>
                     </span>
                   </a>

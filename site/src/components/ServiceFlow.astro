@@ -1,0 +1,53 @@
+---
+import PhraseText from './PhraseText.astro'
+
+interface Props {
+  steps: { title: string, description: string }[]
+  label: string
+  compact?: boolean
+}
+const { steps, label, compact = false } = Astro.props
+---
+
+<figure class:list={['service-flow', { compact }]}>
+  <figcaption class="flow-caption">{compact ? <h3><PhraseText text={label} /></h3> : <PhraseText text={label} />}</figcaption>
+  <ol class="flow-steps">
+    {steps.map((step, index) => (
+      <li>
+        <div class="flow-card">
+          {!compact && <span class="flow-order" aria-hidden="true">{index + 1}</span>}
+          <div class="flow-copy">
+            <h3><PhraseText text={step.title} /></h3>
+            <p><PhraseText text={step.description} /></p>
+          </div>
+        </div>
+        {index < steps.length - 1 && <span class="flow-arrow" aria-hidden="true"></span>}
+      </li>
+    ))}
+  </ol>
+</figure>
+
+<style>
+  .service-flow { margin: 0; container-type: inline-size; }
+  .flow-caption { font-size: var(--type-small, .9rem); color: var(--muted); font-weight: 600; margin-bottom: .6rem; }
+  .flow-caption h3 { color: var(--text); margin: 0; }
+  .flow-steps { display: grid; list-style: none; padding: 0; margin: 0; gap: 0; }
+  .flow-steps li { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+  .flow-card { min-width: 0; display: flex; align-items: flex-start; gap: .75rem; padding: .9rem 1rem; border: 1px solid var(--border); background: var(--surface); border-radius: .55rem; }
+  .flow-copy { min-width: 0; }
+  .flow-copy h3 { color: var(--text); margin: 0; font-size: var(--type-h4); line-height: 1.5; }
+  .flow-copy p { color: var(--muted); margin: .25rem 0 0; line-height: 1.7; overflow-wrap: anywhere; }
+  .flow-order { border-radius: 50%; width: 1.9rem; height: 1.9rem; flex: 0 0 auto; display: grid; place-items: center; background: var(--surface-alt); color: var(--accent); font-weight: 700; }
+  .flow-arrow { width: 1px; height: 1.15rem; position: relative; margin: .15rem auto; background: var(--accent); }
+  .flow-arrow::after { content: ''; position: absolute; bottom: 0; left: 50%; width: .45rem; height: .45rem; border-right: 1px solid var(--accent); border-bottom: 1px solid var(--accent); transform: translateX(-50%) rotate(45deg); }
+  .compact .flow-card { padding: .7rem .8rem; height: 100%; background: var(--page); }
+  .compact .flow-copy h3 { font-size: 1rem; }
+  .compact .flow-copy p { font-size: .92rem; }
+  @container (min-width: 37rem) {
+    .compact .flow-steps { display: flex; align-items: stretch; }
+    .compact .flow-steps li { flex: 1 1 0; flex-direction: row; }
+    .compact .flow-card { flex: 1 1 0; }
+    .compact .flow-arrow { width: 1rem; height: 1px; flex: 0 0 1rem; margin: auto .15rem; }
+    .compact .flow-arrow::after { left: auto; right: 0; bottom: 50%; transform: translateY(50%) rotate(-45deg); }
+  }
+</style>

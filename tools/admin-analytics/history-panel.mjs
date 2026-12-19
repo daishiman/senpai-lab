@@ -23,7 +23,7 @@ function link(view, range, metric) {
 }
 
 function options(items, active, view, range, metric, name) {
-  return `<div class="segment-control" aria-label="${name === 'range' ? '表示期間' : '表示指標'}">${items.map(([key, label]) => `<a href="${escape(link(view, name === 'range' ? key : range, name === 'metric' ? key : metric))}"${key === active ? ' aria-current="true"' : ''}>${escape(label)}</a>`).join('')}</div>`;
+  return `<div class="segment-control" role="group" aria-label="${name === 'range' ? '表示期間' : '表示指標'}">${items.map(([key, label]) => `<a href="${escape(link(view, name === 'range' ? key : range, name === 'metric' ? key : metric))}"${key === active ? ' aria-current="true"' : ''}>${escape(label)}</a>`).join('')}</div>`;
 }
 
 function read(trend, indices, key, day) {
@@ -97,7 +97,7 @@ export function trendPage(trend, params = new URLSearchParams(), view = 'trend')
   const chartTitle = `${metric.label}${buckets.size > 1 ? `・${buckets.size}日ごとの${metric.average ? '平均' : metric.ratio ? '率' : '合計'}` : 'の推移'}`;
   const chart = lineChart({ title: chartTitle, days: buckets.rows.map(row => row.day), values: buckets.rows.map(row => row.value), format: metric.ratio ? rate : number,
     note: `${start} 〜 ${end}`, showReference: buckets.size === 1, dateLabel: buckets.size === 1 ? '日付' : '期間終了日' });
-  const records = dataTable(['日付', metric.label], current.slice().reverse().map(row => [row.day, formatValue(row.value, metric)]));
+  const records = dataTable(['日付', metric.label], current.slice().reverse().map(row => [row.day, formatValue(row.value, metric)]), { caption: `${metric.label}の日別の記録（${start} 〜 ${end}）` });
   return `<section class="history-panel"><div class="panel-top"><div><h2>${escape(metric.label)}の推移</h2><p class="muted">保存済み ${escape(first)} 〜 ${escape(end)}</p></div>${options(RANGES, range, view, range, metricKey, 'range')}</div>
     ${options(metricKeys.map(key => [key, METRICS[key].label]), metricKey, view, range, metricKey, 'metric')}
     <div class="history-kpis"><div><span>${periodLabel}（取得分）</span><strong>${formatValue(now.value, metric)}</strong><small>${now.count}/${now.total}日取得</small></div><div><span>前の同期間</span><strong>${formatValue(before.value, metric)}</strong><small>${before.total ? `${before.count}/${before.total}日取得` : '比較期間なし'}</small></div><div><span>増減</span><strong class="${finite(difference) && difference > 0 ? 'trend-up' : finite(difference) && difference < 0 ? 'trend-down' : ''}">${escape(deltaText)}</strong><small>${range === 'all' ? '最初の記録から表示' : '同じ日数が取得済みの場合に比較'}</small></div></div>

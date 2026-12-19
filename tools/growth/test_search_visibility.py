@@ -1,190 +1,116 @@
-"""Googleの読み取りAPIと公開状態の日次履歴を実データや認証なしで検査する。"""
-
-from datetime import date
-from contextlib import ExitStack
-import io
+from datetime import date, datetime, timezone
 import json
-import os
 from pathlib import Path
-import sqlite3
-import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import call, patch
-from urllib.error import HTTPError
+from unittest.mock import patch
 
 import search_visibility as visibility
+from aio_observations import questions
 
 ORIGIN = 'https://senpai-lab.com'
-PROPERTY = 'sc-domain:senpai-lab.com'
-DAY = date(2026, 12, 19)
-SETTINGS = {'origin': ORIGIN, 'search_property': PROPERTY}
-TOKEN = 'synthetic-reader-token'
-ROUTES = {'/', '/services/'}
+TODAY = date(2026, 12, 19)
+NOW = datetime(2026, 12, 19, 10, tzinfo=timezone.utc)
 
 
-def inspection(verdict='NEUTRAL', **fields):
-    return {'inspectionResult': {'indexStatusResult': {'verdict': verdict, 'coverageState': 'fixture', **fields}}}
+def put(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False))
 
 
 class SearchVisibilityTest(unittest.TestCase):
     def setUp(self):
-        stack = ExitStack()
-        self.addCleanup(stack.close)
-        self.routes = stack.enter_context(patch.object(visibility, 'required_routes', return_value=ROUTES))
-        self.token = stack.enter_context(patch.object(visibility, 'search_token', return_value=TOKEN))
-        self.inspect = stack.enter_context(patch.object(visibility, 'request_api', return_value=inspection()))
-        self.sitemaps = stack.enter_context(patch.object(visibility, 'get', return_value={}))
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.history = Path(self.temp.name)
 
-    def test_unrecognized_urls_are_measured_zero_and_sitemap_absent(self):
-        result = visibility.observe(SETTINGS, DAY)
-        self.assertEqual(result, {'date': DAY.isoformat(), 'origin': ORIGIN, 'status': 'warning',
-            'detail': 'Google登録 0/2ページ・サイトマップ未登録', 'indexed_count': 0, 'total': 2,
-            'sitemap_registered': False, 'checks': [{'url': ORIGIN + route, 'verdict': 'NEUTRAL', 'coverage': 'fixture',
-                'google_canonical': None, 'user_canonical': None, 'last_crawl': None} for route in sorted(ROUTES)]})
-        self.token.assert_called_once_with(SETTINGS)
-        self.assertCountEqual(self.inspect.call_args_list, [call(visibility.INSPECTION, {
-            'inspectionUrl': ORIGIN + route, 'siteUrl': PROPERTY, 'languageCode': 'ja-JP'}, TOKEN) for route in sorted(ROUTES)])
-        self.sitemaps.assert_called_once_with(visibility.SITEMAPS + 'sc-domain%3Asenpai-lab.com/sitemaps', TOKEN)
+    def test_public_checks_verify_independent_requirements(self):
+        good = [(f'<title>senpai-lab</title><link rel="canonical" href="{ORIGIN}/">'.encode(), 'text/html', []),
+                (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', []),
+                (f'<urlset><url><loc>{ORIGIN}/</loc></url></urlset>'.encode(), 'application/xml', [])]
+        with patch.object(visibility, 'fetch', side_effect=good):
+            self.assertEqual([row['status'] for row in visibility.inspect_public(ORIGIN, ['/'])], ['ok']*3)
+        with patch.object(visibility, 'fetch', side_effect=[('<title>近日中に公開</title><meta name="robots" content="noindex">'.encode(), 'text/html', []), (b'User-agent: *\nDisallow: /', 'text/html', []), ValueError('/sitemap.xml HTTP 401')]):
+            rows = visibility.inspect_public(ORIGIN, ['/'])
+            self.assertEqual([r['status'] for r in rows], ['fail']*3)
+            self.assertIn('noindex', rows[0]['detail'])
+            self.assertIn('Googlebot', rows[1]['detail'])
+        with patch.object(visibility, 'fetch', side_effect=[(b'', 'text/plain', ['noindex']), OSError('offline'), (b'<urlset/>', 'text/html', [])]):
+            self.assertEqual([r['status'] for r in visibility.inspect_public(ORIGIN, ['/'])], ['fail','unknown','fail'])
+        with patch.object(visibility, 'fetch', side_effect=[*good[:2], (b'<html>', 'text/html', [])]):
+            self.assertEqual(visibility.inspect_public(ORIGIN, ['/'])[-1]['status'], 'unknown')
 
-    def test_indexed_canonical_and_sitemap_details(self):
-        self.inspect.side_effect = lambda endpoint, payload, token: inspection('PASS',
-            googleCanonical=payload['inspectionUrl'], userCanonical=payload['inspectionUrl'], lastCrawlTime='2026-12-18T01:30:00Z')
-        self.sitemaps.return_value = {'sitemap': [{'path': ORIGIN + '/sitemap.xml'}]}
-        result = visibility.observe({**SETTINGS, 'search_property': ORIGIN + '/'}, DAY)
-        self.assertEqual((result['status'], result['indexed_count'], result['sitemap_registered']), ('ok', 2, True))
-        self.assertEqual(result['checks'][0]['google_canonical'], ORIGIN + '/')
-        self.assertEqual(result['checks'][0]['last_crawl'], '2026-12-18T01:30:00Z')
-        self.sitemaps.assert_called_once_with(visibility.SITEMAPS + 'https%3A%2F%2Fsenpai-lab.com%2F/sitemaps', TOKEN)
+    def test_url_inspection_preserves_unknown_and_sitemap_status(self):
+        def inspect(payload):
+            if payload['inspectionUrl'].endswith('/missing/'):
+                raise ValueError('no answer')
+            verdict = 'PASS' if payload['inspectionUrl'] == ORIGIN+'/' else 'NEUTRAL'
+            return {'inspectionResult': {'indexStatusResult': {'verdict': verdict, 'coverageState': 'state'}}}
+        checks, registered = visibility.inspect_index(ORIGIN, 'site', ['/', '/new/', '/missing/'], inspect, lambda: {'sitemap':[{'path':ORIGIN+'/sitemap.xml'}]})
+        self.assertTrue(registered)
+        self.assertEqual([row['verdict'] for row in checks], ['PASS',None,'NEUTRAL'])
+        self.assertFalse(visibility.inspect_index(ORIGIN, 'site', ['/'], inspect, lambda: {})[1])
+        self.assertIsNone(visibility.inspect_index(ORIGIN, 'site', ['/'], inspect, lambda: None)[1])
+        self.assertIsNone(visibility.inspect_index(ORIGIN, 'site', ['/'], lambda _: {'inspectionResult':{'indexStatusResult':{}}}, lambda: {})[0][0]['verdict'])
 
-    def test_indexed_but_wrong_canonical_is_warning(self):
-        self.inspect.return_value = inspection('PASS', googleCanonical='https://another.example/')
-        self.sitemaps.return_value = {'sitemap': [{'path': ORIGIN + '/sitemap.xml'}]}
-        result = visibility.observe(SETTINGS, DAY)
-        self.assertEqual(result['indexed_count'], 2)
-        self.assertEqual(result['status'], 'warning')
-        self.assertIn('Google選択canonical', result['detail'])
+    def test_capture_unknown_is_distinct_from_zero_and_success_is_cached(self):
+        all_ok = [{'path': '/', 'status': 'ok', 'detail': 'ok'}]
+        with patch.object(visibility, 'required_routes', return_value={'/'}), patch.object(visibility, 'inspect_public', return_value=all_ok):
+            unknown = visibility.capture(self.history, ORIGIN, None, NOW)
+            self.assertEqual((unknown['status'], unknown['indexed_count']), ('unknown', None))
+            # Use already-authenticated test token. No network is accessed.
+            with patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN':'fixture'}), patch.object(visibility, 'inspect_index', return_value=([{'url':ORIGIN+'/', 'verdict':'PASS'}],True)):
+                ok = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW, force=True)
+                self.assertEqual((ok['status'],ok['indexed_count']), ('ok',1))
+                self.assertEqual(visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW), ok)
+            with patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN':'fixture'}), patch.object(visibility, 'inspect_index', return_value=([{'url':ORIGIN+'/', 'verdict':'NEUTRAL'}],False)):
+                bad = visibility.capture(self.history, ORIGIN, ORIGIN+'/', NOW, force=True)
+                self.assertEqual((bad['status'],bad['indexed_count']), ('warning',0))
+            with patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN':'fixture'}):
+                invalid = visibility.capture(self.history, ORIGIN, ORIGIN+'/', NOW, force=True, credentials_file=self.history/'missing')
+                self.assertIsNone(invalid['indexed_count'])
 
-    def test_partial_inspection_failure_is_unknown_and_keeps_successful_checks(self):
-        self.routes.return_value = ROUTES | {'/works/'}
-        def inspect_route(endpoint, payload, token):
-            if payload['inspectionUrl'] == ORIGIN + '/services/':
-                raise HTTPError(visibility.INSPECTION, 503, 'secret fixture', {}, None)
-            return inspection()
-        self.inspect.side_effect = inspect_route
-        result = visibility.observe(SETTINGS, DAY)
-        self.assertEqual(result['status'], 'failed')
-        self.assertIsNone(result['indexed_count'])
-        self.assertFalse(result['sitemap_registered'])
-        self.assertEqual(len(result['checks']), 3)
-        self.assertIsNone(result['checks'][1]['verdict'])
-        self.assertEqual(result['checks'][2]['verdict'], 'NEUTRAL')
-        self.assertIn('HTTP 503', result['detail'])
-        self.assertNotIn('secret fixture', result['detail'])
-        self.sitemaps.assert_called_once()
+    def test_observation_date_is_independent_of_delayed_search_metrics(self):
+        put(self.history/'search-visibility/2026-12-18.json', {'date':'2026-12-18','origin':ORIGIN,'total':1,'checks':[{'verdict':'NEUTRAL'}]})
+        put(self.history/'search-visibility/2026-12-19.json', {'date':'2026-12-19','origin':ORIGIN,'total':2,'checks':[{'verdict':'PASS'},{'verdict':None}]})
+        put(self.history/'search-visibility/2026-12-20.json', {'date':'2026-12-20','origin':ORIGIN,'total':3})
+        put(self.history/'search-visibility/wrong.json', {'date':'2026-12-19','origin':'https://other.example'})
+        q = questions()['Q211']
+        run = self.history/'aio/independent/run'
+        status = {'date':TODAY.isoformat(), 'origin':ORIGIN, 'questions':['Q211','Q999'], 'candidate_positions':{'grok-Q211':2}, 'leading_examples':{'grok-Q211':{'name':'別候補'}}}
+        put(run/'status.json',status)
+        base = {**q,'取得状態':'取得成功','検索状態':'確認済み','取得終了':'2026-12-19T10:00:00+09:00'}
+        put(run/'grok-Q211.json',{**base,'AI':'grok','回答':'万壽本の名のみ'})
+        put(run/'codex-Q211.json',{**base,'AI':'codex','回答':ORIGIN+'/services/training/'})
+        put(run/'claude-Q211.json',{**base,'AI':'claude','検索状態':'未確認','回答':ORIGIN})
+        put(self.history/'aio/google-overviews/new.json', {'origin':ORIGIN,'observed_at':TODAY.isoformat(),'observations':[]})
+        put(self.history/'search-visibility/findings/new.json', {'origin':ORIGIN,'date':TODAY.isoformat(),'items':[]})
+        result = visibility.summary(self.history,ORIGIN,TODAY)
+        self.assertEqual((result['index']['indexed_count'], result['index']['judged_count']), (1,1))
+        self.assertEqual([row['cited'] for row in result['independent'][0]['providers']],[None,True,False])
+        self.assertEqual(result['independent'][0]['providers'][2]['candidate_position'],2)
+        self.assertEqual(result['google_overviews']['observed_at'],TODAY.isoformat())
+        self.assertEqual(result['findings']['date'],TODAY.isoformat())
+        self.assertEqual(visibility.summary(self.history,ORIGIN,date(2026,12,18))['independent'],[])
+        self.assertEqual(visibility.summary(self.history,'https://other.com',TODAY)['index'],{})
+        with patch.object(visibility,'questions',side_effect=ValueError):
+            self.assertEqual(visibility.independent_summary(self.history,ORIGIN,TODAY),[])
 
-    def test_sitemap_failure_is_unknown_and_does_not_fabricate_total(self):
-        self.sitemaps.side_effect = OSError('secret fixture')
-        result = visibility.observe(SETTINGS, DAY)
-        self.assertEqual(result['status'], 'failed')
-        self.assertIsNone(result['indexed_count'])
-        self.assertIsNone(result['sitemap_registered'])
-        self.assertEqual(len(result['checks']), 2)
-        self.assertNotIn('secret fixture', result['detail'])
-
-    def test_unknown_or_malformed_inspection_is_not_zero(self):
-        for response in ({}, inspection('VERDICT_UNSPECIFIED'), inspection('PARTIAL'), inspection('PASS', googleCanonical=5)):
-            with self.subTest(response=response):
-                self.inspect.return_value = response
-                result = visibility.observe(SETTINGS, DAY)
-                self.assertEqual(result['status'], 'failed')
-                self.assertIsNone(result['indexed_count'])
-
-    def test_missing_or_wrong_property_and_invalid_origin_do_not_call_api(self):
-        for settings, expected in (({}, 'not_configured'), ({**SETTINGS, 'search_property': 'sc-domain:other.example'}, 'failed'),
-                                   ({**SETTINGS, 'origin': 'http://senpai-lab.com'}, 'failed'),
-                                   ({**SETTINGS, 'origin': 'https://p@senpai-lab.com'}, 'failed')):
-            with self.subTest(settings=settings):
-                result = visibility.observe(settings, DAY)
-                self.assertEqual(result['status'], expected)
-                self.assertIsNone(result['indexed_count'])
-                self.assertIsNone(result['sitemap_registered'])
-        self.routes.return_value = {f'/page{i}/' for i in range(2001)}
-        self.assertEqual(visibility.observe(SETTINGS, DAY)['status'], 'failed')
-        self.token.assert_not_called()
-        self.inspect.assert_not_called()
-        self.sitemaps.assert_not_called()
-
-    def test_credentials_failure_is_recorded_without_sensitive_message(self):
-        self.token.side_effect = ImportError('secret fixture')
-        record = visibility.observe(SETTINGS, DAY)
-        self.assertEqual(record['status'], 'failed')
-        self.assertIsNone(record['indexed_count'])
-        self.assertNotIn('secret fixture', record['detail'])
-        self.inspect.assert_not_called()
-
-    def test_sitemap_matching_and_malformed_response(self):
-        self.sitemaps.return_value = {'sitemap': [{'path': 'https://other.example/sitemap.xml'}]}
-        self.assertFalse(visibility.sitemap_registered(ORIGIN, PROPERTY, TOKEN))
-        for invalid in ([], {'error': {}}, {'sitemap': None}, {'sitemap': [4]}, {'sitemap': [{}]}):
-            with self.subTest(invalid=invalid):
-                self.sitemaps.return_value = invalid
-                with self.assertRaises(ValueError):
-                    visibility.sitemap_registered(ORIGIN, PROPERTY, TOKEN)
-
-    def test_collect_keeps_private_original_and_sqlite_summary(self):
-        with TemporaryDirectory() as folder:
-            history = Path(folder) / 'local'
-            original = visibility.collect(SETTINGS, DAY, history=history)
-            file = history / 'search-visibility' / f'{DAY}.json'
-            self.assertEqual(history.stat().st_mode & 0o777, 0o700)
-            self.assertEqual(file.parent.stat().st_mode & 0o777, 0o700)
-            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(json.loads(file.read_text()), original)
-            with sqlite3.connect(history / 'analytics-history.sqlite3') as db:
-                kind, payload = db.execute('SELECT kind,payload_json FROM monitor_snapshots').fetchone()
-            self.assertEqual(kind, 'search-visibility')
-            self.assertEqual(json.loads(payload)['indexed_count'], 0)
-            self.assertNotIn('checks', json.loads(payload))
-
-
-class SearchVisibilityCredentialAndCliTest(unittest.TestCase):
-    def test_search_token_reuses_reader_and_restores_environment(self):
-        with TemporaryDirectory() as folder:
-            credential = Path(folder) / 'credential.json'
-            credential.touch()
-            env_name = 'GOOGLE_APPLICATION_CREDENTIALS'
-            for original in (None, '/original'):
-                with self.subTest(original=original), patch.dict(os.environ, {}, clear=True), \
-                        patch.object(visibility, 'google_token', side_effect=lambda scope: os.environ[env_name]) as google:
-                    if original is not None:
-                        os.environ[env_name] = original
-                    self.assertEqual(visibility.search_token({'credentials_file': str(credential)}), str(credential.resolve()))
-                    google.assert_called_once_with('search')
-                    self.assertEqual(os.environ.get(env_name), original)
-            with patch.object(visibility, 'ROOT', Path(folder).resolve()), self.assertRaises(ValueError):
-                visibility.search_token({'credentials_file': str(credential)})
-            with patch.object(visibility, 'google_token', return_value=TOKEN) as google:
-                self.assertEqual(visibility.search_token({}), TOKEN)
-                google.assert_called_once_with('search')
-
-    def test_cli_missing_config_valid_config_and_failure_are_safe(self):
-        with TemporaryDirectory() as folder:
-            path = Path(folder) / 'analytics.json'
-            with patch.object(sys, 'argv', ['search_visibility.py', '--config', str(path)]), \
-                    patch('sys.stdout', new_callable=io.StringIO), patch('sys.stderr', new_callable=io.StringIO) as stderr, \
-                    patch.object(visibility, 'collect', return_value={'status': 'not_configured', 'detail': '設定待ち'}) as collect:
-                self.assertEqual(visibility.main(), 0)
-                self.assertEqual(collect.call_args.args[0], {})
-                path.write_text(json.dumps(SETTINGS))
-                collect.return_value = {'status': 'failed', 'detail': '取得失敗'}
-                self.assertEqual(visibility.main(), 1)
-                self.assertEqual(collect.call_args.args[0], SETTINGS)
-                collect.side_effect = OSError('secret fixture')
-                self.assertEqual(visibility.main(), 1)
-                path.write_text('[]')
-                self.assertEqual(visibility.main(), 1)
-                self.assertNotIn('secret fixture', stderr.getvalue())
+    def test_already_indexed_page_stays_ready_when_other_pages_are_pending(self):
+        url = ORIGIN+'/services/training/'
+        folder = self.history/'search-visibility'
+        timestamp = '2026-12-18T10:00:00+09:00'
+        base = {'origin':ORIGIN,'status':'warning','total':2,'public_checks':[{'status':'ok'}],
+                'checks':[{'url':url,'verdict':'PASS','google_canonical':url}, {'url':ORIGIN+'/','verdict':'NEUTRAL'}]}
+        put(folder/'2026-12-18.json', {**base,'date':'2026-12-18','checked_at':timestamp})
+        put(folder/'2026-12-19.json', {**base,'date':'2026-12-19','checked_at':'2026-12-19T11:00:00+09:00'})
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {url:timestamp})
+        put(folder/'2026-12-19T113000.json', {**base,'date':'2026-12-19','checked_at':'2026-12-19T11:30:00+09:00',
+            'public_checks':[{'path':'/', 'status':'ok'}, {'path':'/robots.txt','status':'ok'},
+                             {'path':'/sitemap.xml','status':'fail','published_urls':[url]}]})
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {url:timestamp})
+        put(folder/'2026-12-19T120000.json', {**base,'date':'2026-12-19','checked_at':'2026-12-19T12:00:00+09:00','public_checks':[{'status':'fail'}]})
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {})
 
 
 if __name__ == '__main__':

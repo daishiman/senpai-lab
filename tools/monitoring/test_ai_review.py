@@ -9,7 +9,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from ai_review import review, subscription_env, validate
+import ai_review
+from ai_review import launcher, review, subscription_env, validate
 from isolated_validation import GIT, SANDBOX, ValidationSandbox, available_loopback_port, browser_executable
 from monitor_common import JST
 
@@ -100,6 +101,72 @@ class AIReviewTest(unittest.TestCase):
                 self.assertEqual(Path(env["HOME"]), scratch.resolve() / "home")
                 self.assertFalse(set(env) & {"OPENAI_API_KEY", "CODEX_API_KEY", "CLOUDFLARE_API_TOKEN",
                                              "GOOGLE_APPLICATION_CREDENTIALS"})
+
+    def test_launcher_gate_checks_codex_and_marks_others_as_pending_user(self):
+        environ = {"PATH": "/bin", "OPENAI_API_KEY": "sk-fake-0000", "XAI_API_KEY": "fake", "LANG": "C"}
+        with patch.dict(os.environ, environ, clear=True):
+            denied = launcher.gate("codex", codex=lambda: (False, "利用上限に達しているためAIを停止"))
+            raised = launcher.gate("codex", codex=Mock(side_effect=RuntimeError("応答なし")))
+            allowed = launcher.gate("codex", codex=lambda: (True, "サブスク利用余裕を確認"))
+            others = [launcher.gate(agent) for agent in ("claude", "grok")]
+            unknown = launcher.gate("gemini")
+        self.assertEqual((denied["ok"], denied["method"], denied["reason"]),
+                         (False, "codex-app-server", "利用上限に達しているためAIを停止"))
+        self.assertEqual((raised["ok"], raised["reason"]), (False, "利用枠を確認できないためAIを停止（RuntimeError）"))
+        self.assertTrue(allowed["ok"])
+        for record in others:
+            self.assertEqual((record["ok"], record["method"], record["reason"], record["pending_user"]),
+                             (True, "none", launcher.UNCHECKED, True))
+            self.assertIn("利用者の判断待ち", record["reason"])
+        self.assertEqual((unknown["ok"], unknown["reason"]), (False, "未知の担当のため起動しません: gemini"))
+        # APIキーへの切替を防いだ記録には、外した変数の名前だけを残す（値は残さない）。
+        self.assertEqual(denied["removed_env"], ["OPENAI_API_KEY", "XAI_API_KEY"])
+        self.assertNotIn("sk-fake-0000", json.dumps([denied, raised, allowed, *others]))
+        self.assertEqual(datetime.fromisoformat(allowed["checked_at"]).utcoffset().total_seconds(), 0)
+
+    def test_review_stops_with_reason_when_shared_gate_refuses(self):
+        settings = {"ai_enabled": True, "auto_reload_off_confirmed": True}
+        with TemporaryDirectory() as directory, patch("ai_review.sys.platform", "darwin"), \
+                patch("ai_review.SANDBOX", Path(directory)), patch("ai_review.GIT", Path(directory)), \
+                patch.object(Path, "is_file", return_value=True), patch("ai_review.codex_run") as codex:
+            root = Path(directory)
+            with patch("ai_review.included_allowance", side_effect=RuntimeError("応答なし")):
+                result = review(root, root, [], settings, datetime.now(JST), False)
+            self.assertEqual(result, {"status": "deferred", "detail": "利用枠を確認できないためAIを停止（RuntimeError）"})
+            with patch("ai_review.included_allowance", return_value=(False, "利用枠に十分な余裕がないためAIを停止")):
+                result = review(root, root, [], settings, datetime.now(JST), False)
+            self.assertEqual(result["detail"], "利用枠に十分な余裕がないためAIを停止")
+            codex.assert_not_called()
+
+    def test_override_of_allowance_decision_still_applies_through_shared_check(self):
+        # scratchpad の上書き（ai_review.allowance_decision の差し替え）が、共通の確認の中でも効くこと。
+        usage = {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": 80}}}
+        proc = Mock()
+        proc.stdout = iter([json.dumps({"id": 1, "result": {}}) + "\n", json.dumps({"id": 2, "result": usage}) + "\n"])
+        login = subprocess.CompletedProcess([], 0, "Logged in using ChatGPT", "")
+        with patch("ai_review.shutil.which", return_value="codex"), \
+                patch("ai_review.subprocess.run", return_value=login), \
+                patch("ai_review.subprocess.Popen", return_value=proc):
+            self.assertEqual(ai_review.included_allowance(), (False, "利用枠に十分な余裕がないためAIを停止"))
+            proc.stdout = iter([json.dumps({"id": 1, "result": {}}) + "\n", json.dumps({"id": 2, "result": usage}) + "\n"])
+            with patch.object(ai_review, "allowance_decision", lambda value: (True, "上書きの判定")):
+                self.assertEqual(ai_review.included_allowance(), (True, "上書きの判定"))
+        self.assertEqual(launcher.USAGE_LIMIT, 60)
+        self.assertEqual(ai_review.allowance_decision(usage), launcher.allowance_decision(usage))
+
+    def test_codex_arguments_exclude_temporary_folders_and_network(self):
+        for write in (False, True):
+            args = launcher.codex_args(write, effort="low")
+            for setting in ("sandbox_workspace_write.network_access=false",
+                            "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                            "sandbox_workspace_write.exclude_slash_tmp=true"):
+                self.assertEqual(args[args.index(setting) - 1], "-c")
+            self.assertEqual(args[args.index("--sandbox") + 1], "workspace-write" if write else "read-only")
+            self.assertFalse([item for item in args if "writable_roots" in item])
+        self.assertIn('sandbox_workspace_write.writable_roots=["/private/x"]',
+                      launcher.codex_args(True, effort="low", writable=["/private/x"]))
+        self.assertFalse([item for item in launcher.codex_args(False, effort="low", writable=["/private/x"])
+                          if "writable_roots" in item])
 
     def test_changed_dependency_or_test_requires_manual_review(self):
         for name in ("site/package-lock.json", "tools/aio/test_aio.py", "tools/site-quality/quality.py"):

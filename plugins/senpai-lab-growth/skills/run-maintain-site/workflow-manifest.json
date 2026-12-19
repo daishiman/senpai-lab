@@ -121,7 +121,7 @@
         "db"
       ],
       "output": "knowledge/local/analytics-history.sqlite3",
-      "gate": "終了コード0。読めない記録があると1になるので、件数とファイルを報告の blocked に残して先へ進む",
+      "gate": "終了コード0。読めない記録か読めない行があると1になる。件数とファイルを報告の blocked に残して先へ進む",
       "failure_action": "record_and_continue"
     },
     {
@@ -239,8 +239,28 @@
         "${run_dir}"
       ],
       "schema": "../assign-growth-evaluator/schemas/verdict.schema.json",
-      "output": "評価者の verdict（会話への出力）",
+      "output": "評価者の verdict（${run_dir}/verdict.json に保存）",
       "gate": "verdict が pass。needs_work は report か weekly-essence へ戻し、blocked は利用者の判断を待つ",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "verdict-check",
+      "step": 13,
+      "dependsOn": [
+        "evaluate"
+      ],
+      "actor": "script",
+      "command": "../../scripts/check_verdict.py",
+      "args": [
+        "${run_dir}/verdict.json",
+        "--report",
+        "${run_dir}/report.json"
+      ],
+      "output": "stdout の検査結果",
+      "gate": "終了コード0（12規則が各1回、weekly が null のときだけ SLG-004・SLG-012 が not_applicable、機械検査の失敗と規則の対応が一致）。1 は evaluate からやり直す。2（入力の誤り）は止める",
+      "fatal_exit_codes": [
+        2
+      ],
       "failure_action": "record_and_continue"
     }
   ],
@@ -253,14 +273,15 @@
     {
       "command": "weekly --vault <Vault>",
       "owner": "tools/publishing/install-weekly.py の毎週月曜 8:00 の LaunchAgent",
-      "reason": "AI の実行と、条件がそろえば git commit と git push origin main を行う"
+      "reason": "AI の実行と、条件がそろえば機能ブランチへの git commit・push と main への PR 作成を行う（tools/growth/release.py の release()）"
     }
   ],
   "completion_signals": {
     "report_check_exit_code": 0,
     "invariants_exit_code": 0,
     "report_schema": "schemas/run-report.schema.json",
-    "evaluator_verdict": "pass"
+    "evaluator_verdict": "pass",
+    "verdict_check_exit_code": 0
   },
   "failure_modes": {
     "unconfigured_property": {
@@ -272,7 +293,7 @@
       "action": "AI の見解なしで報告し、blocked に書く"
     },
     "db_skipped_records": {
-      "trigger": "db の読めない記録が1件以上",
+      "trigger": "db の読めない記録か読めない行が1件以上",
       "action": "件数とファイルを報告に残し、記録そのものは書き換えない"
     },
     "protected_changed": {

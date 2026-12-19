@@ -43,7 +43,7 @@ function renderRuns(value, kind) {
     ...(deployment ? [] : [String(run.run_id).startsWith('cf-')?'Cloudflare監視':'定期監視']),
     statuses[run.status]??'不明', stages[run.stage]??'不明', String(run.commit_sha??'').slice(0,8), `${run.run_id}-${run.attempt}`,
   ]);
-  return dataTable(['確認日時',...(deployment?[]:['監視方式']),'結果','段階',deployment?'配信コミット':'監視実行の版','実行ID'],rows);
+  return dataTable(['確認日時',...(deployment?[]:['監視方式']),'結果','段階',deployment?'配信コミット':'監視実行の版','実行ID'],rows,{caption:deployment?'配信の実行履歴（直近30件）':'定期監視の実行履歴（直近30件）'});
 }
 
 export function renderOperationHistory(value) {
@@ -56,7 +56,7 @@ export function renderOperationHistory(value) {
   const initialOverdue = value.health?.status==='pending' && (value.deployment?.runs??[]).some(run=>run.status==='success' && run.stage==='complete' && Date.parse(run.checked_at)<=cutoff);
   let detail;
   if (health) {
-    detail = `<h3>Cloudflareの直近の定期点検</h3><p class="muted">${escape(health.date)}・${escape(health.origin)}${stale?'・75分以上新しい記録がありません':''}</p>${dataTable(['点検対象','HTTP','結果','応答時間（ms）','確認内容'],health.checks.map(check=>[check.label,check.http_status??'未取得',check.status==='ok'?'正常':'失敗',check.elapsed_ms,check.detail??'—']))}`;
+    detail = `<h3>Cloudflareの直近の定期点検</h3><p class="muted">${escape(health.date)}・${escape(health.origin)}${stale?'・75分以上新しい記録がありません':''}</p>${dataTable(['点検対象','HTTP','結果','応答時間（ms）','確認内容'],health.checks.map(check=>[check.label,check.http_status??'未取得',check.status==='ok'?'正常':'失敗',check.elapsed_ms,check.detail??'—']),{caption:'Cloudflareの直近の定期点検の結果'})}`;
   } else if (initialOverdue) {
     detail = '<p class="notice" role="status">本番配信の完了から75分以上、Cloudflareの初回定期点検の記録がありません。監視Workerの稼働状況を確認してください。</p>';
   } else {

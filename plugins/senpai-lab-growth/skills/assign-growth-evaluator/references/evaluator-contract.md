@@ -30,9 +30,46 @@
 
 終了コード2は判定の対象が読めないことを意味する。該当する規則を `skip` にし、`verdict` を `needs_work` にする。
 
+## `failed` と規則の対応
+
+- `mechanical[].failed` には、fail になった検査IDだけを書く。終了コード0と2では空にする。終了コード1では1件以上書く。
+- 検査IDと規則の対応は、`rubric.json` の `evaluation.mechanical` の `checks` にある。
+
+| スキル | スクリプト | 検査ID | 規則 |
+|---|---|---|---|
+| run-maintain-site | `check_invariants.py` | INV-protected | SLG-001 |
+| run-maintain-site | `check_invariants.py` | INV-reserved | SLG-002 |
+| run-maintain-site | `check_invariants.py` | INV-private | SLG-003 |
+| run-maintain-site | `check_report.py` | REP-shape | SLG-008 |
+| run-maintain-site | `check_report.py` | REP-actions | SLG-005 |
+| run-maintain-site | `check_report.py` | REP-sources | SLG-007 |
+| run-cross-review | `check_invariants.py` | INV-patch | SLG-001 |
+| run-cross-review | `check_invariants.py` | INV-reserved | SLG-002 |
+| run-cross-review | `check_invariants.py` | INV-private | SLG-003 |
+| run-cross-review | `cross_review.py gate` | （検査IDなし） | SLG-011 |
+
+- 規則は、受け持つ検査IDが `failed` にあるときだけ `fail` にする。同じスクリプトのほかの規則は、その検査の結果で決める。
+- `cross_review.py gate` には検査IDがない。`ok` が false のときは `reasons` の文を `failed` に書き、SLG-011 を `fail` にする。
+- `check_invariants.py` は、`--patch` を渡さないと INV-patch を実行しない。パッチがないときも INV-patch は skip のまま終了コード0になる。判定の記録だけでは、この skip を見分けられない。run-cross-review では `cross_review.py gate` がパッチの有無を確かめて補う。
+
+## 報告の `weekly` が null のとき
+
+- run-maintain-site の `report.json` の `weekly` が null なら、定期ジョブの集計を確かめていない。
+- このとき SLG-004（一次情報）と SLG-012（本質）は `not_applicable` にする。`rubric.json` の `not_applicable_when` がこの条件を表す。
+- `weekly` が null でないときは、この2つを `not_applicable` にしない。
+- `check_verdict.py` は、報告を渡されたときだけこの条件を確かめる。呼出元は `--report "$RUN/report.json"`（関数では `report=`）を渡す。報告を渡さないと、SLG-004・SLG-012 の `not_applicable` は拒否される。
+
+## SLG-009（利用枠）の `pass` の理由
+
+- Codex・Claude・Grok の3つすべてについて、起動の直前に利用枠を確かめた記録が要る。
+- Codex は利用枠が60%以上なら動かない。
+- Claude と Grok には、残量を確かめる方法がまだない。記録に「利用者の判断待ち」とあれば可とする。
+- `pass` の `reason` には、Codex・Claude・Grok の名前と「利用者の判断待ち」を書く。`check_verdict.py` は、この4つの語がない `pass` を拒否する。
+- 確認の記録なしに動いた担当や、API キーで動いた担当があれば `fail` にする。
+
 ## 判定の決め方
 
-- `pass`: 当てはまる規則がすべて `pass` か `not_applicable` で、機械検査の終了コードがすべて0。
+- `pass`: 当てはまる規則がすべて `pass` か `not_applicable` で、機械検査の終了コードがすべて0。`skip` が1件でもあれば `pass` にしない。
 - `blocked`: `return_to` が `user` の指摘が1件以上ある。呼出元は利用者の判断を待つ。
 - `needs_work`: 上のどちらでもない。呼出元は `return_to` の局面へ戻る。
 

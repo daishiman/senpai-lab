@@ -60,7 +60,7 @@ python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" db         #
 | `knowledge/monitoring/schema.sql` | 正規化した表の定義 | 管理する |
 | `knowledge/local/analytics-history.sqlite3` | 観測値（日次指標・検索語・処理結果・稼働監視・施策・相互レビュー） | 除外 |
 
-`collect` と `weekly` は終了後に自動でDBへ取り込みます。`db` は手動で取り込み直します。取り込みは記録ファイルごとに処理し、変更のないファイルは読み飛ばします。壊れた記録はその1件だけを飛ばし、件数を表示します。DBファイルは `tools/growth/analytics_history.py` の日次の生データと共有します。表名が重ならないので、両方の取り込みは互いに影響しません。
+`collect` と `weekly` は終了後に自動でDBへ取り込みます。`db` は手動で取り込み直します。取り込みは記録ファイルごとに処理し、変更のないファイルは読み飛ばします。読めない記録や行は飛ばして件数を表示し、正常な部分だけを取り込みます。飛ばしたものが残る記録ファイルは取り込み済みにせず、次回も読み直します。このとき `db` は終了コード 1 を返し、`weekly` の取り込みの段階は失敗として記録されます。DBファイルは `tools/growth/analytics_history.py` の日次の生データと共有します。表名が重ならないので、両方の取り込みは互いに影響しません。
 
 ## 3者の相互レビュー
 
@@ -98,3 +98,7 @@ python3 plugins/senpai-lab-growth/scripts/cross_review.py --repo-root "$PWD" app
 ```
 
 Googleの既定認証に読み取り権限がある場合は `--credentials` を省略できます。定期集計は未接続のプロパティを自動照合し、直近の未取得日を補完します。GA4の測定IDは照合済みの接続設定にも保存します。自社ドメインが設定済みの公開CIには測定IDを自動登録し、異なる測定IDが既に設定されていれば確認待ちにします。公開後は同意と測定を検査します。
+
+## 1日3回の検索・日次統合改善
+
+`python3 tools/publishing/install-search-cycle.py --subscription-only` でMacへ7時・13時・19時の検索と21時30分の一回の改善判断を登録する。Claude Code、Codex、Grok、Gemini CLI、Claude・Gemini・ChatGPTのWeb版と通常Web・Googleを媒体別に観測し、既存Search Console・GA4と合わせる。追加課金用のAPIへの切替はしない。利用枠やログインで取得できない観測は欠測。 [根拠・実行条件・検証](../../knowledge/aio/日次検索と改善.md) を参照。日次ジョブが有効な場合、従来週次の検索・小規模改善は移行済みとして扱い、週次の一次情報記事作成は保持する。

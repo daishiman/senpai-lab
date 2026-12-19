@@ -1,6 +1,6 @@
 // 問い合わせ・連絡者の HTML レンダリング。CSP で JavaScript を禁止しているため、
 // HTML とインライン CSS のみで動作する。全外部データを escape() でエスケープする。
-import { badge, escape, number, statTile } from './charts.mjs';
+import { badge, escape, number, statTile, tableFrame } from './charts.mjs';
 import intakeForm from './intake-form.json' with { type: 'json' };
 
 const STATUS_LABELS = { new: '新規', in_progress: '対応中', resolved: '対応済み', archived: 'アーカイブ' };
@@ -294,7 +294,7 @@ export function renderContactPage(context) {
   const summary = context.summary;
   return `<div class="contact-toolbar"><a class="contact-refresh" href="${escape(baseUrl + '&page=' + page)}">最新の受信記録を表示</a><a class="contact-primary" href="/admin/analytics/?view=contacts&mode=new">受信記録を追加</a></div>${summary ? `<section><h2>登録済みの受信記録</h2><div class="tiles">${statTile({label:'直近7日（昨日まで）',value:summary.received,previous:summary.receivedPrevious,comparable:true})}${statTile({label:'新規の連絡',value:summary.byStatus?.new??0,note:'対応状況'})}${statTile({label:'対応中',value:summary.byStatus?.in_progress??0,note:'対応状況'})}</div><p class="muted">受信元の設定：Googleフォーム ${context.sourceSettings?.google_form?'設定あり':'未設定'}・LINE ${context.sourceSettings?.line?'設定あり':'未設定'}・Gmail ${context.sourceSettings?.gmail?'設定あり':'未設定'}。集計はDBに登録済みの受信記録です。</p></section>` : ''}${filterForm}
     <p class="muted">${number(total)}件${currentStatus || currentSource || currentQ ? '（絞り込み結果）' : ''}</p>
-    ${contacts?.length ? `<div class="table-wrap contact-list"><table><thead><tr><th>日時</th><th>経路</th><th>連絡者・所属・返信用メール</th><th>件名・相談サービス・内容</th><th>状態</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p>${currentStatus || currentSource || currentQ ? '絞り込み条件に一致する受信記録はありません。' : '問い合わせはまだありません。'}</p>`}
+    ${contacts?.length ? tableFrame('受信記録の一覧', ['日時', '経路', '連絡者・所属・返信用メール', '件名・相談サービス・内容', '状態'], rows, { className: 'contact-list' }) : `<p>${currentStatus || currentSource || currentQ ? '絞り込み条件に一致する受信記録はありません。' : '問い合わせはまだありません。'}</p>`}
     ${pagination(page, totalPages, baseUrl)}`;
 }
 
@@ -371,7 +371,7 @@ export function renderPeoplePage(context) {
 
   return `<div class="contact-toolbar"><a class="contact-refresh" href="${escape(baseUrl + '&page=' + page)}">最新の連絡者を表示</a></div>${searchForm}
     <p class="muted">${number(total)}件の連絡者</p>
-    ${people?.length ? `<div class="table-wrap"><table><thead><tr><th>名前</th><th>メール</th><th>LINE名</th><th class="num">件数</th><th>最終連絡</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p>登録された連絡者はまだいません。</p>'}
+    ${people?.length ? tableFrame('連絡者の一覧', ['名前', 'メール', 'LINE名', '件数', '最終連絡'], rows, { numeric: [3] }) : '<p>登録された連絡者はまだいません。</p>'}
     ${pagination(page, totalPages, baseUrl)}`;
 }
 
@@ -390,7 +390,7 @@ function renderPersonDetail(person, contacts, context) {
         ${person.note ? `<div><dt>メモ</dt><dd>${escape(person.note)}</dd></div>` : ''}
       </dl>
       <h3>受信履歴</h3>
-      ${contacts?.length ? `<div class="table-wrap contact-history"><table><thead><tr><th>日時</th><th>経路</th><th>件名・内容</th><th>状態</th></tr></thead><tbody>${contacts.map(row=>`<tr><td>${shortDateTime(row.received_at)}</td><td>${sourceBadge(row.source)}</td><td><a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(truncate(row.subject || row.body,80)) || '（件名なし）'}</a>${row.source === 'google_form' ? `<details><summary>フォーム回答の詳細</summary>${formAnswers(row)}</details>` : ''}</td><td>${statusBadge(row.status)}</td></tr>`).join('')}</tbody></table></div>${pagination(context.historyPage,context.historyTotalPages,'/admin/analytics/?'+new URLSearchParams({view:'people',id:person.id}))}` : '<p class="muted">受信履歴はありません。</p>'}
+      ${contacts?.length ? `${tableFrame('受信履歴', ['日時', '経路', '件名・内容', '状態'], contacts.map(row=>`<tr><td>${shortDateTime(row.received_at)}</td><td>${sourceBadge(row.source)}</td><td><a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(truncate(row.subject || row.body,80)) || '（件名なし）'}</a>${row.source === 'google_form' ? `<details><summary>フォーム回答の詳細</summary>${formAnswers(row)}</details>` : ''}</td><td>${statusBadge(row.status)}</td></tr>`).join(''), { className: 'contact-history' })}${pagination(context.historyPage,context.historyTotalPages,'/admin/analytics/?'+new URLSearchParams({view:'people',id:person.id}))}` : '<p class="muted">受信履歴はありません。</p>'}
       <h3 id="reply-history">返信履歴</h3>${replyHistory(context.replies, null, person.id)}
     </section>`;
 }

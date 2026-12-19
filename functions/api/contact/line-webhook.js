@@ -79,18 +79,20 @@ export async function onRequest({ request, env }) {
       const userId = event.source?.userId;
       if (event.type === 'message' && event.message?.id) {
         const recorded = await upsertLineEvent(d1, event);
-        if (recorded.unsent) continue;
+        if (recorded.unsent) {
+          // 旧版で原文が残っていた場合も、正規の再送で取消状態へ収束させる。
+          await markLineUnsent(d1, event.message.id);
+          continue;
+        }
         // イベント保存だけ成功した場合も再送によって連絡を復旧できる。
         const displayName = await fetchDisplayName(userId, env.LINE_CHANNEL_ACCESS_TOKEN);
-        await upsertContact(d1, {
+        const saved = await upsertContact(d1, {
           source: 'line', source_id: event.message.id, name: displayName ?? '', email: null, subject: '',
           body: extractTextFromMessage(event.message).slice(0, 10000),
           received_at: Number.isFinite(event.timestamp) ? new Date(event.timestamp).toISOString() : new Date().toISOString(),
           metadata: { lineUserId: userId, lineMessageType: event.message.type },
         });
-        if (userId && displayName) await updateLineProfile(d1, userId, displayName);
-        const latest = await d1.prepare('SELECT unsent FROM line_events WHERE message_id=?').bind(event.message.id).first();
-        if (latest?.unsent === 1) await markLineUnsent(d1, event.message.id);
+        if (!saved.unsent && userId && displayName) await updateLineProfile(d1, userId, displayName);
       } else if (event.type === 'unsend' && event.unsend?.messageId) {
         await markLineUnsent(d1, event.unsend.messageId);
       } else if (['follow','unfollow'].includes(event.type)) await upsertLineEvent(d1,event);

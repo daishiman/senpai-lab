@@ -1,11 +1,38 @@
 #!/usr/bin/env python3
-"""AI検索改善の観測記録を照合し、観測範囲内の割合を別々に集計する。"""
+# /// script
+# name: validate_run
+# purpose: AI検索改善の実行記録（run.json）の形・根拠の参照・証跡の写し・欠測の扱い・再観測の条件を検査し、観測範囲内の割合を条件ごとに集計する
+# inputs:
+#   - argv: <run.json の絶対パス>
+#   - file: references/evidence.json（外部根拠カタログ。このスクリプトの位置から解決する）
+#   - file: <run.json のフォルダ>/evidence/ の下の証跡の写し（sources[].snapshot。あるかどうかだけを確かめ、中身は読まない）
+# outputs:
+#   - stdout: JSON。通れば {valid: true, run_json_sha256, run_state, unmet_checks, sample_groups, pending}、通らなければ {valid: false, run_json_sha256, error}（読めなければ run_json_sha256 は null）
+#   - exit: 0 は記録の形が通った（未達は unmet_checks に出る）、1 は記録が読めないか形が違う
+# requires-python: ">=3.10"
+# dependencies: []
+# contexts: [C, E]
+# network: false
+# write-scope: なし（読み取りだけ）
+# ///
+"""AI検索改善の観測記録を照合し、観測範囲内の割合を別々に集計する。
+
+一次情報（kind が first_party）は公開 HTTPS URL で確かめられる本人の発信に限る。
+URL が ANSWER_PAGES の表（AI の回答や検索結果のページのホストとパス）か Google の検索結果に当たる資料は、findings の有無に関係なく search_capture に限る。表に当たらない URL は評価者が読む。
+証跡の写し（sources[].snapshot）は run.json のフォルダの evidence/ の下の相対パスで、ファイルがあること。
+写しの無い資料が残るうちは complete にしない（unmet_checks に入れる）。
+
+再観測（phase が followup）は、同じ検索語・検索機能で実測済みの基準（before・after）と
+検索サービス・場所・言語・デバイス・モードが一致するかを確かめ、一致しなければ unmet_checks に入れる。
+"""
 import argparse
 from collections import Counter, defaultdict
 from datetime import date, datetime
+import hashlib
 import json
 import math
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 
 CATALOG = Path(__file__).resolve().parents[1] / 'references/evidence.json'
@@ -14,6 +41,30 @@ AI_SURFACES = {'google_ai_overview', 'google_ai_mode', 'chatgpt_search',
                'bing_ai_summary', 'copilot', 'perplexity', 'other_ai'}
 OBSERVATION_STATUSES = {'observed', 'unavailable', 'error', 'not_observed'}
 CONDITIONS = {'service', 'language', 'region', 'device', 'session', 'mode', 'model', 'depth'}
+REOBSERVATION_KEYS = ('service', 'region', 'language', 'device', 'mode')
+BASELINE_PHASES = {'before', 'after'}
+# evidence/ の下の相対パス。各部分は空・「.」・「..」でなく、区切りは / だけ（run.schema.json の snapshot と同じ）
+SNAPSHOT = re.compile(r'^evidence(/(?!\.\.?(/|$))[^/\\]+)+$')
+# URL を見れば AI の回答か検索結果だと分かるページ。この資料は findings の有無に関係なく search_capture に限る。
+# ホストは完全一致で照合し、サブドメインに広げない（developers.google.com・blogs.bing.com・docs.perplexity.ai などの公式資料に当てない）。
+# 値はパスの頭（'/' はすべてのパス）。表に当たらない URL と URL の無い写しは、評価者が AIO-006 で読む
+SEARCH_PATHS = ('/search', '/chat', '/copilotsearch')
+# Perplexity は回答と同じホストに公式資料（/hub/… のブログ、/help-center/… のヘルプ）があるため、回答のページのパスに限る
+PERPLEXITY_PATHS = ('/search', '/page', '/discover', '/spaces')
+ANSWER_PAGES = {
+    'chatgpt.com': ('/',), 'chat.openai.com': ('/',),
+    'gemini.google.com': ('/',), 'aistudio.google.com': ('/',), 'g.co': ('/gemini',),
+    'perplexity.ai': PERPLEXITY_PATHS, 'www.perplexity.ai': PERPLEXITY_PATHS,
+    'claude.ai': ('/',),
+    'copilot.microsoft.com': ('/',), 'copilot.cloud.microsoft': ('/',),
+    'grok.com': ('/',), 'x.com': ('/i/grok',),
+    'meta.ai': ('/',), 'www.meta.ai': ('/',), 'chat.deepseek.com': ('/',),
+    'bing.com': SEARCH_PATHS, 'www.bing.com': SEARCH_PATHS,
+    'search.yahoo.co.jp': ('/search',), 'search.yahoo.com': ('/search',),
+    'kagi.com': ('/search',), 'you.com': ('/search',),
+}
+# Google の検索結果は、パスがちょうど /search のときだけ（google.com/search/howsearchworks/ などの解説ページに当てない）
+GOOGLE = re.compile(r'(?:www\.)?google(?:\.[a-z]{2,3}){1,2}')
 
 
 def require(ok, message):
@@ -36,6 +87,17 @@ def origin(url):
     return ('https', parts.hostname.lower(), parts.port or 443)
 
 
+def answer_page(locator):
+    """locator の URL が ANSWER_PAGES の表か Google の検索結果に当たれば True。表に当たらない URL と URL でない locator は False（評価者が AIO-006 で読む）。"""
+    parts = urlsplit(locator)
+    host, path = (parts.hostname or '').lower().rstrip('.'), parts.path or '/'
+    if parts.scheme not in {'http', 'https'} or not host:
+        return False
+    if GOOGLE.fullmatch(host):
+        return path.rstrip('/') == '/search'
+    return any(prefix == '/' or path == prefix or path.startswith(prefix + '/') for prefix in ANSWER_PAGES.get(host, ()))
+
+
 def integer(value):
     return type(value) is int and value >= 0
 
@@ -53,6 +115,17 @@ def index(rows, label, ids):
         ids.add(key)
         result[key] = row
     return result
+
+
+def validate_snapshot(key, snapshot, base):
+    """証跡の写しが作業場所（run.json のフォルダ）の evidence/ の下にあることを確かめる。base が None なら形だけ。"""
+    if snapshot is None:
+        return
+    require(isinstance(snapshot, str) and SNAPSHOT.fullmatch(snapshot), f'{key}: 証跡の写しは evidence/ で始まる相対パス')
+    if base is not None:
+        folder = (base / 'evidence').resolve()
+        path = (base / snapshot).resolve()
+        require(path.is_relative_to(folder) and path.is_file(), f'{key}: 証跡の写しが作業場所の evidence/ にない: {snapshot}')
 
 
 def validate_catalog(catalog):
@@ -155,10 +228,36 @@ def completion_gaps(run):
         gaps.append('公式集計の未取得あり')
     if any(row['status'] != 'verified' for row in run['actions']):
         gaps.append('未検査の施策あり')
+    unsaved = [row['id'] for row in run['sources'] if row.get('snapshot') is None]
+    if unsaved:
+        gaps.append(f"証跡の写しが無い資料あり（{'・'.join(unsaved)}）")
+    return gaps + reobservation_gaps(run)
+
+
+def reobservation_gaps(run):
+    """再観測が、同じ検索語・検索機能で実測済みの基準の観測と同じ条件かを確かめる。"""
+    queries = {row['id']: row['query'] for row in run['queries']}
+    baselines = defaultdict(list)
+    for row in run['observations']:
+        if row['phase'] in BASELINE_PHASES and row['status'] == 'observed':
+            baselines[(queries[row['query_id']], row['surface'])].append(row['conditions'])
+    gaps = []
+    for row in run['observations']:
+        if row['phase'] != 'followup':
+            continue
+        candidates = baselines.get((queries[row['query_id']], row['surface']))
+        if not candidates:
+            gaps.append(f"{row['id']}: 再観測の基準となる同じ検索語・検索機能の実測がない")
+            continue
+        differences = min((tuple(key for key in REOBSERVATION_KEYS if base[key] != row['conditions'][key])
+                           for base in candidates), key=len)
+        if differences:
+            gaps.append(f"{row['id']}: 再観測の条件が基準と違う（{'・'.join(differences)}）")
     return gaps
 
 
-def validate(run, catalog):
+def validate(run, catalog, base=None):
+    """記録を検査する。base は run.json のフォルダで、証跡の写しの有無を確かめる（None なら形だけ）。"""
     require(run['version'] == 1 and nonempty(run['objective']), '記録の版と具体的な目的が必要')
     target = origin(run['target_origin'])
     parts = urlsplit(run['target_origin'])
@@ -180,6 +279,14 @@ def validate(run, catalog):
         require(row['brand'] in {'branded', 'non_branded', 'unknown'} and nonempty(row['query']) and nonempty(row['intent']) and origin(row['target_url']) == target, f'{key}: 検索語・意図・対象URLが不正')
     for key, row in sources.items():
         require(row['kind'] in {'first_party', 'technical_check', 'search_capture', 'provider_report', 'other'} and timestamp(row['checked_at']) and all(nonempty(row[k]) for k in ('locator', 'summary')), f'{key}: 現地資料の出所・時刻・内容が必要')
+        require(row['kind'] == 'search_capture' or not answer_page(row['locator']),
+                f'{key}: AI の回答や検索結果のページは search_capture にする（事実・要件・事業情報の根拠にしない）')
+        if row['kind'] == 'first_party':
+            try:
+                origin(row['locator'])
+            except ValueError as error:
+                raise ValueError(f'{key}: 一次情報は本人の公開発信の公開HTTPS URLに限る（未公開の資料は pending に残す）') from error
+        validate_snapshot(key, row.get('snapshot'), base)
     captures = set()
     for row in observations.values():
         validate_observation(row, target, queries, sources)
@@ -258,19 +365,32 @@ def summarize(observations):
     return results
 
 
-def main():
+def check(path):
+    """run.json を検査し、終了コードと出力を返す。check_verdict.py も同じ結果で照合する。
+
+    run_json_sha256 は読んだ run.json のバイト列の SHA-256。評価者は判定の target に写し、
+    check_verdict.py は判定が今の記録に当たるかをこの値で確かめる。
+    """
+    digest = None
+    try:
+        raw = Path(path).read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        run = json.loads(raw.decode('utf-8'))
+        catalog = json.loads(CATALOG.read_text(encoding='utf-8'))
+        results = validate(run, catalog, Path(path).resolve().parent)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        return 1, {'valid': False, 'run_json_sha256': digest, 'error': str(error)}
+    return 0, {'valid': True, 'run_json_sha256': digest, 'run_state': run['run_state'],
+               'unmet_checks': completion_gaps(run), 'sample_groups': results, 'pending': run['pending']}
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run', type=Path)
-    args = parser.parse_args()
-    try:
-        run = json.loads(args.run.read_text(encoding='utf-8'))
-        catalog = json.loads(CATALOG.read_text(encoding='utf-8'))
-        results = validate(run, catalog)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        print(json.dumps({'valid': False, 'error': str(error)}, ensure_ascii=False))
-        return 1
-    print(json.dumps({'valid': True, 'run_state': run['run_state'], 'unmet_checks': completion_gaps(run), 'sample_groups': results, 'pending': run['pending']}, ensure_ascii=False, indent=2))
-    return 0
+    args = parser.parse_args(argv)
+    code, report = check(args.run)
+    print(json.dumps(report, ensure_ascii=False, indent=2 if code == 0 else None))
+    return code
 
 
 if __name__ == '__main__':

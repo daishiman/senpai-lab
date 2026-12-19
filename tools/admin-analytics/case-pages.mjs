@@ -5,7 +5,7 @@ import { CASE_CHOICES, CASE_POST_ACTION } from './case-store.mjs';
 const RULE_TEXT = '条件外が1つでもあれば対象外、3つとも適合なら有効、それ以外は判定保留です。判定結果だけを直接選ぶことはできません。';
 const GUIDANCE = [
   ['地域と進め方', '初版の公開方針は、明石を拠点に神戸・加古川・姫路など兵庫県内と大阪市周辺の中小企業です。対面とオンラインで、訪問先と日程は個別に調整します。'],
-  ['主力サービスの対象', '主力はAI業務自動化支援です。あわせてAI導入・業務改善支援と、AIの使い方相談・研修があります。'],
+  ['主力サービスの対象', '主力はAIによる業務の仕組み化です。あわせてAI導入・業務改善支援と、AIの使い方相談・研修があります。'],
   ['次のやり取り', '返信、見積もり、訪問の日程調整など、次のやり取りができるかを記録します。'],
 ];
 
@@ -62,7 +62,7 @@ export function renderReachSummary(context, snapshot) {
   if (ready(context)) {
     const rows = context.inflows ?? [];
     const known = rows.filter(row=>row.label!=='不明').reduce((sum,row)=>sum+row.current.registered,0);
-    outcomes = `<section><h2>有効相談が届いた認知経路</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),change(row.current.valid-row.previous.valid)]))}<p class="muted">相談時に確認した経路を案件台帳から集計します。認知経路が分からない場合は「不明」として残します。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>`;
+    outcomes = `<section><h2>有効相談が届いた認知経路</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),change(row.current.valid-row.previous.valid)]),{caption:'有効相談が届いた認知経路（今期と前期）'})}<p class="muted">相談時に確認した経路を案件台帳から集計します。認知経路が分からない場合は「不明」として残します。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>`;
   }
   const campaignDays=ga?.current?.campaign_days??0, beforeDays=ga?.previous?.campaign_days??0;
   const compareCampaigns=campaignDays===7&&beforeDays===7;
@@ -72,7 +72,7 @@ export function renderReachSummary(context, snapshot) {
     const count=currentCampaigns[name]??0;
     const previous=compareCampaigns?(priorCampaigns[name]??0):null;
     return [name,number(count),number(previous),previous===null?'—':change(count-previous)];
-  }));
+  }),{caption:'発信ごとのサイト流入（直近7日と前の7日）'});
   return `<section><h2>認知から相談までの観測値</h2><div class="tiles">${tiles.map(statTile).join('')}</div><p class="muted">検索・訪問・リンク操作・相談は取得元と集計期間が異なります。個人単位の追跡や、これらの数値の割り算による成約率は行いません。</p><p><a href="/admin/analytics/?view=traffic">サイトの流入元と増減 →</a>　<a href="/admin/analytics/?view=destinations">リンクのクリック先 →</a></p></section>${outcomes}<section><h2>発信ごとのサイト流入</h2><p class="muted">GA4のUTM集計 ${number(campaignDays)}/7日取得・前の7日 ${number(beforeDays)}/7日取得。</p>${campaignDays?campaignTable:'<p class="notice">キャンペーン別の集計を待っています。</p>'}<p>発信リンクに UTM を付けると、動画・記事・投稿ごとの来訪を分析できます。</p></section><section><h2>発信媒体の到達範囲</h2><p>サイトへの流入はGA4で確認します。YouTube・note・Xの媒体内の表示や視聴は、各媒体の管理画面の集計が必要です。現時点でこの管理画面への取り込みは未設定です。</p></section>`;
 }
 
@@ -88,7 +88,7 @@ export function renderCaseSummary(context) {
   const recentLength = latest && earliest ? Math.min(90, Math.round((Date.parse(latest)-Date.parse(earliest))/86400000)+1) : 0;
   const recentDays = Array.from({length:recentLength},(_,index)=>new Date(Date.parse(latest)-(recentLength-1-index)*86400000).toISOString().slice(0,10));
   const byDay = new Map(timeline.map(row=>[row.date,row]));
-  const history = timeline.length ? `<h3>有効相談の推移（登録済み）</h3>${lineChart({title:'有効相談数',days:recentDays,values:recentDays.map(day=>byDay.get(day)?.valid??0),showReference:false,note:'最大90日の台帳登録分'})}<details class="more history-records"><summary>全ての受付日の記録</summary>${dataTable(['受付日','登録済み','有効','保留','対象外'],timeline.slice().reverse().map(row=>[row.date,number(row.registered),number(row.valid),number(row.pending),number(row.excluded)]))}</details>` : '<p class="muted">受付日が記録された相談案件がまだありません。</p>';
+  const history = timeline.length ? `<h3>有効相談の推移（登録済み）</h3>${lineChart({title:'有効相談数',days:recentDays,values:recentDays.map(day=>byDay.get(day)?.valid??0),showReference:false,note:'最大90日の台帳登録分'})}<details class="more history-records"><summary>全ての受付日の記録</summary>${dataTable(['受付日','登録済み','有効','保留','対象外'],timeline.slice().reverse().map(row=>[row.date,number(row.registered),number(row.valid),number(row.pending),number(row.excluded)]),{caption:'有効相談の受付日別の記録'})}</details>` : '<p class="muted">受付日が記録された相談案件がまだありません。</p>';
   return `<section class="case-summary"><h2>登録済みの相談</h2><p class="muted">日本時間の初回受付日で、登録した相談案件を数えています。同じ案件への再送や別窓口の連絡は1件です。受信メッセージの件数から実受付件数は推定していません。</p><h3>直近7日（${escape(current.start)}〜${escape(current.end)}）</h3>${tiles(context.current, 'current')}<h3>前の7日（${escape(previous.start)}〜${escape(previous.end)}）</h3>${tiles(context.previous, 'previous')}${undated}${heldOut}${history}${definitionList(context.definitions)}</section>`;
 }
 

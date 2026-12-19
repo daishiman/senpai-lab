@@ -2,6 +2,42 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [Unreleased]
+
+### Added
+
+- `scripts/check_verdict.py`: 評価者の判定が rubric の12規則すべてに理由を持ち、機械検査の結果と食い違わないかを確かめる。`run-cross-review` の `record-evaluation`・`apply` と、`run-maintain-site` の評価の直後（`check_verdict --report`）で使う。
+- `scripts/ai_launch.py`: AI を起動する直前の共通判定。Codex は通常の利用枠が60%未満のときだけ起動し、Claude と Grok は残量を確かめる方法がないので「利用者の判断待ち」と記録する。APIキーの類は子プロセスに渡さず、外した変数の名前だけを残す。読み書きの境界（実データ・秘密情報・他の担当のコピー・本物の作業ツリー）を保証できないときは起動しない。
+- `formal/`: 判定・評価・反映の結び付きの TLA+ モデル（`ElegantReview`、58,982 状態で違反なし）と、旧来の判定の反例（`LegacyGate`、9手）。`skills/run-cross-review/references/formal/` から移した。
+
+### Changed
+
+- `run-cross-review`: `apply` は判定に使ったバイト列を `apply/frozen.patch` に固定してそのまま当て、排他（`.apply.lock`）で1つずつ行う。作業ツリーに触る前に `applied.json`（`state: prepared`）を残す。`gate --final` で、独立評価との一致を含めた反映前の最終判定を確かめられる。
+- `run-cross-review`: `record-evaluation` は評価結果を `check_verdict` で確かめ、実行ID・対象スキル・`patch_sha256`・検証の入力・`checks.json` の識別値が一致するときだけ保存する。
+- `run-cross-review`: verify は基準版の写しでもテストを回し、パッチで新しく落ちた項目だけを不合格の理由にする（前からの失敗は要確認）。improve は基準版を写す直前300秒以内に変わったファイルを `base-recent.json` に記録する。起動直前の判定は段階・担当ごとに `allowance.json` に残す。Claude Code の改善には Bash を渡さない。
+- `run-maintain-site`: `weekly` の段階の結果を `RECORD_STATES`・`NOTIFY_STATES` に揃えた。DB への取り込みは読めない記録や行を飛ばして件数を表示し、正常な部分だけを取り込む。飛ばしたものが残る記録は次回も読み直し、`db` は終了コード1を返す。同期の再試行と `--as-of` の台帳を加えた。
+- 週次の改善の分析期間を、管理画面と同じ確定日に揃えた。記録の置き場所と1週1件の判定は、週の終わりのまま。
+- 施策IDで提案から効果測定まで追えるようにした。管理画面の最上位の提案と週次の改善対象を、同じ順位付け（`improvement_targets`）で決める。
+- 管理画面: Codex の定点質問と Search Console の生成AI面を分けて表示し、施策カードから改善記録へ移れるようにした。375px 幅の表示・キー操作の順序・読み上げ・データ欠けの表示を整え、各表に見出しと同じ名前を付けた。
+- `run-cross-review`（20261219-135511 の1回目の実測を受けた作り直し）。
+  - 担当の割り当て: 依存する課題（`depends_on` と、題・理由・確かめ方で言及された id）と、同じファイルを触る課題を1つのまとまりにし、まとまりごとに担当を1人に決める。統合結果の型に `depends_on` を加えた。
+  - `reassign` を加えた。保存済みの統合結果から、AI を動かさずに割り当て直せる。
+  - `improve --agent` を加えた。基準版と割り当てが前回と同じときに限り、1担当だけをやり直せる。
+  - 前回の記録を `rounds/` に写す。担当範囲の分だけ、前回の差分（報告前のものは `reported: false`）と抜け漏れ確認の指摘を `carried.json` で引き継ぐ。当て直せなかった差分は指示文に載せる。
+  - 改善の時間上限を割り当ての件数に比例させた。`min(5400, 900 + 450 × 件数)` で、`workflow-manifest.json` の `time_budget` が正本。
+  - `apply` の照合を、統合パッチが触るファイルだけに絞った（T21 の本人判断）。反映した後に、今の作業ツリーでテストをもう一度回す。不合格のときは、ファイルごとに `git apply -R --include` で統合パッチの部分だけを外す。別の作業の変更と重なって外せないファイルは、戻さずに `kept` に記録する。
+
+### Fixed
+
+- `run.py`: 実行ロックを、変数の削除に頼らず明示的に閉じる。
+- `tools/test-coverage.py`: どれかのスイートが落ちても全スイートを最後まで回し、失敗をまとめて終了コード1を返す。
+- `cross_review.py`: `apply` が不合格のときに backup を写して戻していたため、backup の後に別の作業が入れた変更まで消していた（TLA+ のモデル検査の反例、8 状態）。統合パッチの部分だけを外す方式にした（同じモデルで 69 状態を検査し成立）。
+- `run-maintain-site` の `workflow-manifest.json`: `weekly` の説明を `release.py` の実装（機能ブランチと PR）に合わせた。
+- `cross_review.py`: git が日本語のファイル名を引用符付きで返し、割り当てと照合できなかった。`core.quotePath=false` で実名のまま扱う。
+- `cross_review.py`: Grok の利用者フックが作業コピーに作る `.artifact-delivery/`（秘密の鍵を含む）を差分から外した。あった場合は `verify/checks.json` の `tool_state` に記録する。
+- `tools/monitoring/test_monitor.py`: 再試行の時間切れの試験が `ROOT/knowledge/local` を差し替えておらず、本物の監視記録と履歴 DB に試験の点検を書いていた。保存先を一時フォルダへ差し替え、書いた件数も確かめる。
+- `run-maintain-site` の `SKILL.md`: 呼び出し条件の数、説明の動詞、冒頭 30 行の禁則が採点基準を満たさず 77 点だった。説明と冒頭の禁則を直して 100 点にした。
+
 ## [1.6.7] - 2026-12-19
 
 ### Changed
@@ -19,12 +55,6 @@
 ### Changed
 
 - 活動紹介、過去の開催記録と今後の参加導線、勉強会の概要、重複ナビゲーション、公式動画サムネイル、導入に必要な時間と金額の目安、税抜の統一と日常業務・自動化を中心にした相談フォームを継続レビューの基準に追加する。
-
-## [1.6.4] - 2026-12-19
-
-### Changed
-
-- 読者の仕事・課題から、連絡や次の作業まで進むAI業務自動化の具体例を示す。本人の実践・公開発信・活動によって人となりと支援方針の根拠を伝える。旧専門用語の再混入、想定例と実績の混同、固定フッターの再導入を公開前検査で防ぐ。旧定点観測を保ち、業務語の新質問IDで比較する。
 
 ## [1.6.3] - 2026-12-19
 

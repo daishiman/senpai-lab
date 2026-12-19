@@ -63,10 +63,6 @@ export const evidence = {
     label: 'YouTube｜企業と個人で異なるAIプラン選び',
     url: 'https://www.youtube.com/watch?v=OGN9HEfzLFk&t=493s',
   },
-  'youtube-company-rules': {
-    label: 'YouTube｜AIに渡す情報の線引きと社内ルール',
-    url: 'https://www.youtube.com/watch?v=M8x16KCZelU&t=578s',
-  },
   'youtube-writing': {
     label: 'YouTube｜自分で直した文章を次の投稿に生かす',
     url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=269s',
@@ -83,21 +79,9 @@ export const evidence = {
     label: '明石じゃーなる｜明石商工会議所でのAI質問会の告知',
     url: 'https://akashi-journal.com/event/ai-workshop202606/',
   },
-  'akashi-prompt-workshop': {
-    label: '明石じゃーなる｜2026年2月21日・業務向けプロンプト実践講座の告知',
-    url: 'https://akashi-journal.com/event/ai-workshop202602/',
-  },
-  'akashi-business-workshop': {
-    label: '明石じゃーなる｜2026年5月16日・自分の業務でAIを試す勉強会の告知',
+  'akashi-workshop-may': {
+    label: '明石じゃーなる｜2026年5月16日のAIとの向き合い方 勉強会の告知',
     url: 'https://akashi-journal.com/event/ai-workshop202605/',
-  },
-  'soratoumi-ai-invitation': {
-    label: 'まいぷれ明石｜ソラトウミ明石によるAI交流会への招請告知',
-    url: 'https://akashi.mypl.net/shop/00000379298/news?d=3195055',
-  },
-  'note-claude-study': {
-    label: 'note（2026年11月7日）｜Claude Code勉強会の実践と質問の振り返り',
-    url: 'https://note.com/ishida_man/n/nc34eb73c3057',
   },
   'youtube-event': {
     label: 'YouTube｜交流会で話した研修・仕組みづくり・アプリ開発',
@@ -159,9 +143,33 @@ export const evidence = {
     label: 'note（2026年7月15日）｜仕組みづくりと改善で、作業の順序を整理する',
     url: 'https://note.com/ishida_man/n/nb85fbe7ed4d5',
   },
+  'youtube-company-rules': {
+    label: 'YouTube｜AIに渡す情報の線引きと社内ルール',
+    url: 'https://www.youtube.com/watch?v=M8x16KCZelU&t=578s',
+  },
   'note-harness-overevaluation': {
     label: 'note（2026年8月27日）｜評価工程が重くなった試行と見直し',
     url: 'https://note.com/ishida_man/n/n7fa18bdf7158',
+  },
+  'site-privacy': {
+    label: 'プライバシーポリシー｜相談時の情報の取り扱い',
+    url: '/privacy/',
+  },
+  'akashi-prompt-workshop': {
+    label: '明石じゃーなる｜2026年2月21日・業務向けプロンプト実践講座の告知',
+    url: 'https://akashi-journal.com/event/ai-workshop202602/',
+  },
+  'akashi-business-workshop': {
+    label: '明石じゃーなる｜2026年5月16日・自分の業務でAIを試す勉強会の告知',
+    url: 'https://akashi-journal.com/event/ai-workshop202605/',
+  },
+  'soratoumi-ai-invitation': {
+    label: 'まいぷれ明石｜ソラトウミ明石によるAI交流会への招請告知',
+    url: 'https://akashi.mypl.net/shop/00000379298/news?d=3195055',
+  },
+  'note-claude-study': {
+    label: 'note（2026年11月7日）｜Claude Code勉強会の実践と質問の振り返り',
+    url: 'https://note.com/ishida_man/n/nc34eb73c3057',
   },
   'note-adoption-expectations': {
     label: 'note（2026年7月3日）｜導入前の期待値を合わせるための振り返り',
@@ -182,10 +190,6 @@ export const evidence = {
   'google-calendar-events': {
     label: 'Google公式｜カレンダーへの予定登録・通知',
     url: 'https://developers.google.com/workspace/calendar/api/v3/reference/events/insert',
-  },
-  'site-privacy': {
-    label: 'プライバシーポリシー｜相談時の情報の取り扱い',
-    url: '/privacy/',
   },
 } as const
 

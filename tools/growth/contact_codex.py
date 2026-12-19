@@ -1,5 +1,6 @@
 """管理画面の返信下書き要求をChatGPTログイン済みCodex CLIで処理する。"""
 
+from datetime import datetime, timezone, timedelta
 import json
 from pathlib import Path
 import re
@@ -7,7 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+from integration_http import request_json
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
@@ -16,6 +17,7 @@ from monitor_common import write_json
 
 ENDPOINT = 'https://senpai-lab.com/api/contact/ai-draft-worker'
 MODEL = 'gpt-5.6-luna'
+GENERATION_TIMEOUT = 180
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['subject', 'body'],
           'properties': {'subject': {'type': 'string'}, 'body': {'type': 'string'}}}
 PROMPT = '''senpai-labの問い合わせへの日本語のメール返信下書きを作成してください。
@@ -23,11 +25,6 @@ PROMPT = '''senpai-labの問い合わせへの日本語のメール返信下書�
 guidanceは管理者からの返信方針です。個別に確認が必要な料金・成果・日程を作り上げず、丁寧に確認や次のやり取りを提案してください。
 ツール、ファイル、外部サービスは使用せず、メールも送信しないでください。宛先の補完や個人情報の復元は不要です。
 件名と、読みやすく簡潔な本文をJSONで返してください。'''
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def secret_at(path_value):
@@ -41,11 +38,9 @@ def secret_at(path_value):
 
 
 def post(secret, payload):
-    request = Request(ENDPOINT, data=json.dumps(payload, ensure_ascii=False).encode(),
-                      headers={'Content-Type': 'application/json', 'X-Contact-AI-Worker-Secret': secret})
-    with build_opener(NoRedirect()).open(request, timeout=20) as response:
-        data = json.loads(response.read(131073))
-    if not isinstance(data, dict) or data.get('ok') is not True:
+    data = request_json(ENDPOINT, {'Content-Type': 'application/json', 'X-Contact-AI-Worker-Secret': secret},
+                        json.dumps(payload, ensure_ascii=False).encode(), timeout=20, max_response_bytes=131072)
+    if data.get('ok') is not True:
         raise ValueError('下書き同期の受付を確認できません')
     return data
 
@@ -75,7 +70,7 @@ def generate_draft(data):
         try:
             result = subprocess.run(command, input=PROMPT + '\n\n入力JSON:\n' + json.dumps(data, ensure_ascii=False),
                                     text=True, env=subscription_env(), stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, timeout=180, check=False)
+                                    stderr=subprocess.DEVNULL, timeout=GENERATION_TIMEOUT, check=False)
         except subprocess.TimeoutExpired:
             return None, 'timeout', True
         if result.returncode or not output.is_file():
@@ -89,16 +84,29 @@ def generate_draft(data):
         return draft, None, False
 
 
+def lease_allows_generation(job):
+    try:
+        expiry = datetime.fromisoformat(job['leaseExpiresAt'])
+        return expiry - datetime.now(timezone.utc) > timedelta(seconds=GENERATION_TIMEOUT + 15)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def terminal_result(job):
     base = {'id': job['id'], 'leaseToken': job['leaseToken']}
     data = job.get('input')
     if not isinstance(data, dict) or any(not isinstance(data.get(key), str) or len(data[key]) > 10000
                                          for key in ('subject', 'inquiry', 'guidance')):
         return {**base, 'action': 'fail', 'errorCode': 'invalid_output', 'retryable': False}
+    expired_result = {**base, 'action': 'fail', 'errorCode': 'timeout', 'retryable': True}
+    if not lease_allows_generation(job):
+        return expired_result
     allowed, reason = included_allowance()
     if not allowed:
         code = 'auth' if 'ログイン' in reason or 'CLI' in reason else 'rate_limit'
         return {**base, 'action': 'fail', 'errorCode': code, 'retryable': False}
+    if not lease_allows_generation(job):
+        return expired_result
     try:
         draft, error, retryable = generate_draft({key: data[key] for key in ('subject', 'inquiry', 'guidance')})
     except OSError:

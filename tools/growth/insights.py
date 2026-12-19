@@ -6,16 +6,18 @@
 
 from datetime import date, timedelta
 import hashlib
-import ipaddress
 import json
+import os
+from pathlib import Path
 import re
-from urllib.parse import urlsplit
+from tempfile import NamedTemporaryFile
 
 import sys
 
-from knowledge import HISTORY, ROOT, save, search_data_state, safe_destination
-from analytics_history import summary as database_summary, upsert_analysis
-from monitor_common import atomic_write
+from knowledge import HISTORY, ROOT, save
+from analytics_history import saving_analysis
+from search_visibility import summary as search_visibility_summary
+from search_rounds import summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings
 
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
@@ -35,7 +37,7 @@ PRINCIPLES = [
     '事業方針・サービス・地域・料金は自動で変更しない',
     'AIの回答は観測として扱い、主張の根拠に使わない',
     'AIは定額の利用枠と追加料金の停止を確認した後だけ実行する',
-    '改善は1週1件まで、21日後に同じ指標で効果を確かめる',
+    '検索は1日3回、改善は1日1件まで。改善後に同じ条件で効果を確かめる',
 ]
 AI_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['summary', 'focus', 'actions', 'cloudflare_review'],
@@ -120,10 +122,13 @@ def audience_day(report, key, categories):
 
 
 def search_day(report):
-    if search_data_state(report) != 'observed':
+    rows = report.get('rows') if report else None
+    if not isinstance(rows, dict):
         return None, None
-    rows = report['rows']
-    return sum(values[0] for values in rows.values()), sum(values[1] for values in rows.values())
+    try:
+        return sum(values[0] for values in rows.values()), sum(values[1] for values in rows.values())
+    except (TypeError, IndexError):
+        return None, None
 
 
 def _saved_daily_dates(origin, history):
@@ -151,7 +156,6 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
                                   'impressions', 'clicks', 'ai_impressions', 'ai_clicks')}
     devices = {key: [] for key in ('desktop', 'mobile', 'tablet', 'other')}
     user_segments = {key: [] for key in ('new', 'returning', '(not set)')}
-    search_status = {scope: [] for scope in ('overall', 'generativeAi')}
     for label in labels:
         folder = history / 'daily' / label
         ga = valid_day(load(folder / 'ga4.json'), origin, label) if label <= ga_end.isoformat() else None
@@ -166,14 +170,15 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
             user_segments[key].append(segment_values[key])
         for prefix, scope in (('', 'overall'), ('ai_', 'generativeAi')):
             report = valid_day(load(folder / f'{scope}.json'), origin, label) if label <= end.isoformat() else None
-            search_status[scope].append(search_data_state(report, scope) if label <= end.isoformat() else 'not_due')
+            if report and report.get('limited'):
+                report = None
             impressions, clicks = search_day(report)
             series[prefix + 'impressions'].append(impressions)
             series[prefix + 'clicks'].append(clicks)
     return {'days': labels, 'ga_end': ga_end.isoformat(), 'search_end': end.isoformat(),
             'range': {'start': labels[0], 'end': labels[-1], 'ga_end': ga_end.isoformat(),
                       'search_end': end.isoformat(), 'calendar_days': len(labels)},
-            'devices': devices, 'new_returning': user_segments, 'search_status': search_status,
+            'devices': devices, 'new_returning': user_segments,
             'definitions': {'active_users': 'GA4の日別distinct activeUsers。複数日の合計は人数ではなくuser-days。',
                             'new_users': 'GA4の日別newUsers。日次合計は7日distinct active usersではありません。',
                             'devices': '日別activeUsersを端末区分で集計。区分間の重複を含む場合があります。',
@@ -182,7 +187,7 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
 
 
 def complete(scope):
-    return bool(scope) and not any(scope.get(key) for key in ('missing', 'previous_missing', 'no_data', 'previous_no_data'))
+    return bool(scope) and not scope.get('missing') and not scope.get('previous_missing')
 
 
 def acquisition(analysis):
@@ -205,154 +210,23 @@ def acquisition(analysis):
     search = {}
     for name in ('overall', 'generativeAi'):
         scope = scopes.get(name, {})
+        total = lambda rows, index: sum(values[index] for values in rows.values())
         current_rows, previous_rows = scope.get('current', {}), scope.get('previous', {})
-        current_impressions, current_clicks = search_day({'rows': current_rows})
-        previous_impressions, previous_clicks = search_day({'rows': previous_rows})
-        # 保存済みの旧集計は空なら0日、行があって日別の内訳がなければ観測日数不明。
-        def observed_days(period, prefix):
-            if not scope or not scope.get(period):
-                return 0
-            if prefix + 'no_data' not in scope:
-                return None
-            return 7 - len(scope.get(prefix + 'missing', [])) - len(scope[prefix + 'no_data'])
-        search[name] = {'impressions': current_impressions, 'clicks': current_clicks,
-                        'previous_impressions': previous_impressions if complete(scope) and current_rows else None,
-                        'previous_clicks': previous_clicks if complete(scope) and current_rows else None,
-                        'days': 7 - len(scope.get('missing', [])) if scope else 0,
-                        'observed_days': observed_days('current', ''),
-                        'previous_observed_days': observed_days('previous', 'previous_')}
+        search[name] = {'impressions': total(current_rows, 0), 'clicks': total(current_rows, 1),
+                        'previous_impressions': total(previous_rows, 0) if complete(scope) else None,
+                        'previous_clicks': total(previous_rows, 1) if complete(scope) else None,
+                        'days': 7 - len(scope.get('missing', [])) if scope else 0}
     return {'channels': sorted(channels, key=lambda item: (-item['sessions'], item['source']))[:10],
             'queries': sorted(queries, key=lambda item: (-item['impressions'], -item['clicks'], item['query']))[:20],
             'search': search}
 
 
-def google_overviews_summary(history, origin, root=ROOT):
-    """Google検索画面で観測した記録を、検索AIのCLI観測と独立して返す。"""
-    files = sorted((history / 'aio' / 'google-overviews').glob('????-??-??.json'), reverse=True)
-    if not files:
-        return None
-    from aio_observations import search_catalog
-    try:
-        catalog = search_catalog(root)
-    except (OSError, ValueError, KeyError):
-        catalog = {}
-    for file in files:
-        record = load(file)
-        if (not isinstance(record, dict) or record.get('origin') != origin
-                or not isinstance(record.get('observations'), list) or not isinstance(record.get('observed_at'), str)):
-            continue
-        observations = []
-        for row in record['observations']:
-            if not isinstance(row, dict) or not isinstance(row.get('query'), str) or not row['query'].strip():
-                continue
-            query = row['query']
-            query_id = row.get('query_id') if isinstance(row.get('query_id'), str) else None
-            overview = row.get('overview_seen') if isinstance(row.get('overview_seen'), bool) else None
-            official = row.get('official_link_observed')
-            references = []
-            for url in row.get('references', []) if isinstance(row.get('references'), list) else []:
-                if not isinstance(url, str):
-                    continue
-                try:
-                    parsed = urlsplit(url)
-                    hostname = parsed.hostname or ''
-                    if (parsed.scheme not in ('https', 'http') or '.' not in hostname or parsed.username is not None
-                            or hostname.endswith(('.local', '.localhost', '.internal'))):
-                        continue
-                    try:
-                        address = ipaddress.ip_address(hostname)
-                    except ValueError:
-                        address = None
-                    if address is not None and not address.is_global:
-                        continue
-                    safe = safe_destination(url)
-                except ValueError:
-                    continue
-                if safe and safe not in references:
-                    references.append(safe)
-            opening = row.get('opening_recommended')
-            opening = opening if overview is True and row.get('opening_checked') is True and isinstance(opening, bool) else None
-            first_reference = None
-            raw_first = row.get('first_reference')
-            if (overview is True and row.get('reference_order_checked') is True and isinstance(raw_first, str)
-                    and isinstance(row.get('references'), list) and raw_first in row['references']):
-                candidate = safe_destination(raw_first)
-                if candidate in references:
-                    first_reference = candidate
-            catalog_match = catalog.get(query_id, {}).get('検索語') == query if query_id else None
-            target_page = catalog[query_id]['照合先'] if catalog_match else None
-            target_url = f'{origin}{target_page}'.rstrip('/') if target_page else None
-            target_link = None
-            if overview is True and target_url:
-                if any(url.rstrip('/') == target_url for url in references):
-                    target_link = True
-                elif row.get('coverage') == 'complete':
-                    target_link = False
-            observations.append({'query': query, 'query_id': query_id, 'overview_seen': overview,
-                                 'official_link_observed': official if overview is True and isinstance(official, bool) else None,
-                                 'opening_recommended': opening,
-                                 'first_reference_is_target': urlsplit(first_reference).netloc == urlsplit(origin).netloc if first_reference else None,
-                                 'target_page': target_page, 'target_page_link_observed': target_link,
-                                 'first_reference_is_expected_page': first_reference.rstrip('/') == target_url if first_reference and target_url else None,
-                                 'coverage': row.get('coverage') if isinstance(row.get('coverage'), str) else None,
-                                 'references': references,
-                                 'catalog_match': catalog_match})
-        return {'origin': origin, 'surface': record.get('surface', 'google_overviews'),
-                'observed_at': record['observed_at'], 'observations': observations}
-    return None
-
-
-def search_visibility_summary(history, origin):
-    """検索への収録状況は検索流入実績やCLIの引用観測とは別の記録として扱う。"""
-    files = sorted((history / 'search-visibility').glob('????-??-??.json'), reverse=True)
-    for file in files:
-        record = load(file)
-        if (not isinstance(record, dict) or record.get('origin') != origin
-                or record.get('date') != file.stem or not isinstance(record.get('status'), str)):
-            continue
-        count, total = record.get('indexed_count'), record.get('total')
-        total = total if type(total) is int and total >= 0 else None
-        count = count if type(count) is int and total is not None and 0 <= count <= total else None
-        if record['status'] in ('failed', 'error', 'unavailable', 'not_configured', 'pending'):
-            count = None
-        registered = record.get('sitemap_registered')
-        return {'date': record['date'], 'origin': origin, 'status': record['status'],
-                'detail': record.get('detail', ''), 'indexed_count': count, 'total': total,
-                'sitemap_registered': registered if isinstance(registered, bool) else None}
-    return None
-
-
-def service_search_summary(history, origin, rows):
-    """手動の複数AIによる非指名サービス検索を、週次の定点観測と別に表示する。"""
-    from aio_observations import QUESTION_ROUTES, evidence
-    for folder in sorted((history / 'aio' / 'service-search').glob('????-??-??'), reverse=True):
-        status = load(folder / 'status.json', {}) or {}
-        if not isinstance(status, dict) or status.get('origin') != origin or not isinstance(status.get('questions'), list):
-            continue
-        leading_examples = status.get('leading_examples')
-        if not isinstance(leading_examples, dict):
-            leading_examples = {}
-        results = []
-        for identifier in status['questions']:
-            if not isinstance(identifier, str) or identifier not in rows or identifier not in QUESTION_ROUTES:
-                continue
-            for provider in ('claude', 'grok', 'codex'):
-                record = load(folder / f'{provider}-{identifier}.json', {}) or {}
-                observed = evidence(record, rows[identifier], origin) if isinstance(record, dict) and record.get('AI') == provider else None
-                reviewed = leading_examples.get(f'{provider}-{identifier}', {})
-                name = reviewed.get('name') if isinstance(reviewed, dict) else None
-                leading = name if observed and isinstance(name, str) and name in observed['answer'] else None
-                results.append({'provider': provider, 'question': rows[identifier]['質問'], 'target': QUESTION_ROUTES[identifier],
-                                'cited': observed['target_cited'] if observed else None, 'leading_example': leading})
-        return {'date': folder.name, 'observations': results}
-    return None
-
-
 def aio_summary(history, origin, end, root=ROOT):
     """保存した定点観測から直近の内訳と過去の引用数を算出する。"""
-    from aio_observations import QUESTION_ROUTES, candidates as verified_aio_candidates, evidence, questions
+    from aio_observations import QUESTION_ROUTES, evidence, questions
     folders = [folder for folder in sorted((history / 'aio').glob('????-??-??'), reverse=True) if folder.name <= end.isoformat()]
-    pending = {'end': None, 'status': 'pending', 'detail': '初回の観測待ち', 'questions': []}
+    if not folders:
+        return {'end': None, 'status': 'pending', 'detail': '初回の観測待ち', 'questions': [], 'history': []}
     rows = {}
     try:
         rows = questions(root)
@@ -362,31 +236,25 @@ def aio_summary(history, origin, end, root=ROOT):
     latest = None
     for folder in folders:
         status = load(folder / 'status.json', {}) or {}
-        if status.get('origin') != origin:
-            continue
         result = []
         for file in sorted(folder.glob('codex-Q*.json')):
             record = load(file, {}) or {}
             identifier = record.get('質問ID')
-            if identifier not in rows or identifier not in QUESTION_ROUTES:
+            if status.get('origin') != origin or identifier not in rows or identifier not in QUESTION_ROUTES:
                 continue
             observed = evidence(record, rows[identifier], origin)
             result.append({'id': identifier, 'question': rows[identifier]['質問'], 'target': QUESTION_ROUTES[identifier],
                            'cited': observed['target_cited'] if observed else None,
-                           'official_urls': len(observed['official_urls']) if observed else None,
+                           'official_urls': len(observed['official_urls']) if observed else 0,
                            'provider': observed['provider'] if observed else record.get('AI')})
         if latest is None:
             latest = {'end': folder.name, 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''), 'questions': result}
-        judged = [row for row in result if isinstance(row['cited'], bool)]
-        periods.append({'date': folder.name, 'questions':len(result), 'judged':len(judged),
-                        'cited':sum(row['cited'] is True for row in judged) if judged else None,
-                        'status': status.get('status','pending')})
-    latest = latest or pending
+        if status.get('origin') == origin:
+            judged = [row for row in result if isinstance(row['cited'], bool)]
+            periods.append({'date': folder.name, 'questions':len(result), 'judged':len(judged),
+                            'cited':sum(row['cited'] is True for row in judged) if judged else None,
+                            'status': status.get('status','pending')})
     latest['history'] = list(reversed(periods))
-    latest['google_overviews'] = google_overviews_summary(history, origin, root)
-    latest['search_visibility'] = search_visibility_summary(history, origin)
-    latest['service_search'] = service_search_summary(history, origin, rows)
-    latest['eligible_questions'] = [row['question_id'] for row in verified_aio_candidates(history, date.fromisoformat(latest['end']), origin, root)] if latest['end'] and latest['questions'] else []
     return latest
 
 
@@ -415,17 +283,50 @@ def improvement_history(history, limit=None):
         proposal = load(file.parent / 'draft' / 'result.json', {}) or {}
         review = load(file.parent / 'review' / 'result.json', {}) or {}
         after = status.get('after') or {}
-        effect_summary = {key: effect.get(key) for key in ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end')} if isinstance(effect, dict) else None
-        if effect_summary and effect_summary['scope'] == 'aio':
-            observation = effect.get('observation') or {}
-            effect_summary.update({key: observation.get(key) for key in ('question_id', 'provider', 'target_cited')})
-        result.append({'period_end': file.parent.name, 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
-                       'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
-                       'after': {key: after.get(key) for key in ('title', 'description', 'cta') if after.get(key)},
-                       'ai': {'decision': proposal.get('decision'), 'reason': proposal.get('reason'),
-                              'review_passed': review.get('passed'), 'review_reason': review.get('reason'),
-                              'checks': status.get('checks') or review.get('checks') or {}},
-                       'effect': effect_summary})
+        row = {'period_end': file.parent.name, 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
+               'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
+               'recommendation_id': status.get('recommendation_id'),
+               'after': {key: after.get(key) for key in ('title', 'description', 'cta', 'intro') if after.get(key)},
+               'ai': {'decision': proposal.get('decision'), 'reason': proposal.get('reason'),
+                      'review_passed': review.get('passed'), 'review_reason': review.get('reason'),
+                      'checks': status.get('checks') or review.get('checks') or {}},
+               'effect': _effect_record(effect) if isinstance(effect, dict) else None}
+        # 変更前・記録日時・効果測定の基準は、improve.run が記録したときだけ渡す。無い項目は作らない。
+        row.update({key: status[key] for key in RECORDED_CHANGE_KEYS if status.get(key) is not None})
+        if isinstance(row.get('baseline'), dict):
+            row['baseline'] = _baseline_record(row['baseline'])
+        result.append(row)
+    return result
+
+
+RECORDED_CHANGE_KEYS = ('before', 'before_display', 'recorded_at', 'baseline')
+EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id')
+OBSERVED_KEYS = ('target_cited', 'provider', 'official_hit')
+
+
+def _observed(observation, keys=OBSERVED_KEYS):
+    """AI引用の観測から、引用の判定と回答元だけを取り出す。第三者の回答本文は管理画面へ渡さない。"""
+    return {key: observation[key] for key in keys if observation.get(key) is not None}
+
+
+def _baseline_record(baseline):
+    """効果測定の基準（変更前の値）。AIOの基準は、観測ごとの質問IDと引用の判定と回答元だけにする。"""
+    observations = baseline.get('observations')
+    if baseline.get('scope') not in ('aio','web') or not isinstance(observations, list):
+        return baseline
+    return {**baseline, 'observations': [_observed(item, ('question_id', *OBSERVED_KEYS)) for item in observations
+                                         if isinstance(item, dict)]}
+
+
+def _effect_record(effect):
+    """効果測定の記録。変更した日と、AI引用の観測（引用の判定と回答元）は記録にあるときだけ渡す。"""
+    result = {key: effect.get(key) for key in EFFECT_KEYS}
+    if effect.get('change_date') is not None:
+        result['change_date'] = effect['change_date']
+    observation = effect.get('observation')
+    observed = _observed(observation) if isinstance(observation, dict) else {}
+    if observed:
+        result['observation'] = observed
     return result
 
 
@@ -469,10 +370,124 @@ def ident(*parts):
     return '-'.join([parts[0], hashlib.sha256('|'.join(map(str, parts[1:])).encode()).hexdigest()[:8]])
 
 
+def recommendation_id(candidate):
+    """improve.py の候補から insights.py の施策ID を導く。"""
+    scope = candidate.get('scope', '')
+    if scope == 'ga4':
+        return 'cta-home'
+    if scope in ('aio', 'web'):
+        return f'{scope}-{candidate.get("question_id", "")}'
+    return ident('ctr', scope, candidate.get('path', ''))
+
+
 def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, urgency, effort, automation):
     return {'id': id_, 'area': area, 'area_label': AREAS[area], 'title': title, 'why': why, 'how': how, 'metric': metric,
             'evidence': evidence, 'impact': round(impact, 2), 'confidence': round(confidence, 2), 'urgency': round(urgency, 2),
             'effort': effort, 'automation': automation, 'automation_label': AUTOMATION[automation]}
+
+
+# 週次の自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）は別に許可する。
+IMPROVABLE_PATHS = re.compile(r'^/(?:services/(?:workflows/|ai-adoption/|training/)?|articles/(?:[a-z0-9-]+/)?)$')
+# 改善したページは、効果測定が終わるまで次の自動改善の対象から外す。
+RECENT_UPDATE_DAYS = 21
+SEARCH_LABELS = {'ga4': 'GA4', 'overall': '検索全体', 'generativeAi': '生成AI面', 'queries': '検索語'}
+
+
+def week_end(day):
+    """週次の改善とAIO観測が使う週の終わり（日曜）。run.py の週次処理と同じ計算にする。"""
+    return day - timedelta(days=(day.weekday() + 1) % 7)
+
+
+def recent_paths(records, end):
+    """直近 RECENT_UPDATE_DAYS 日に更新したページ。効果測定を待つため自動改善しない。"""
+    since = (end - timedelta(days=RECENT_UPDATE_DAYS)).isoformat()
+    return {record['path'] for record in records if record.get('status') == 'updated' and record.get('path')
+            and record.get('period_end', '') >= since}
+
+
+def _blocked(scope, path, recent):
+    if not (IMPROVABLE_PATHS.fullmatch(path) or (scope == 'ga4' and path == '/')):
+        return 'not-allowed'
+    if path in recent:
+        return 'recent'
+    return None
+
+
+def _automation(blocked, how):
+    """実行可能性から担当を決める。自動で直せない理由は方法の欄に書く。"""
+    if blocked == 'recent':
+        return 'semi', f'直近{RECENT_UPDATE_DAYS}日に更新済みで効果測定待ちのため、自動改善は次の判定まで止めます。{how}'
+    if blocked == 'not-allowed':
+        return 'manual', f'このページは自動改善の対象外です。内容を確かめて手動で直します。{how}'
+    return 'auto', how
+
+
+def _opportunity_item(opportunity, blocked):
+    before = opportunity['previous_clicks'] / opportunity['previous_views']
+    after = opportunity['clicks'] / opportunity['views']
+    evidence = [f'表示 {opportunity["views"]:g}回・クリック {opportunity["clicks"]:g}回']
+    if opportunity['scope'] == 'ga4':
+        automation, how = _automation(blocked, '日次の自動改善でボタンの短いラベルを1件提案し、独立評価に合格した場合だけ反映します。')
+        return item('cta-home', 'content', 'トップの相談ボタンの文言を見直す',
+                    f'相談リンクのクリック率が{before:.1%}から{after:.1%}に下がりました。', how,
+                    '相談リンクのクリック率', evidence,
+                    impact=0.8, confidence=0.7, urgency=0.7, effort='small', automation=automation)
+    automation, how = _automation(blocked, '日次の自動改善でタイトルと説明文を1件提案し、独立評価に合格した場合だけ反映します。')
+    return item(recommendation_id(opportunity), 'search', f'{opportunity["path"]} の検索結果での見せ方を改善する',
+                f'{SEARCH_LABELS.get(opportunity["scope"])}でクリック率が{before:.1%}から{after:.1%}に下がりました。', how,
+                '検索結果のクリック率', evidence,
+                impact=min(1.0, opportunity['views'] / 1000 + 0.3), confidence=0.7, urgency=0.6, effort='small',
+                automation=automation)
+
+
+def _aio_item(signal, blocked, observed):
+    now = signal['observations'][-1]
+    provider = now.get('provider') or 'AI'
+    official = len(now.get('official_urls') or [])
+    question = plain(now.get('question') or signal['question_id'])
+    buyer = signal.get('purpose') == 'buyer-discovery'
+    if buyer:
+        title = f'「{question}」で自社の支援先情報を見つけてもらう'
+        why = f'{provider}の同じ依頼先探索で2回続けて公式URLを確認できませんでした。関連する自社ページは改善の検討先です。'
+    elif signal['scope'] == 'web':
+        title = f'Web検索で「{question}」の対象ページの掲載を改善する'
+        why = f'{provider}で同一検索語の確認範囲に対象ページが2回続けて掲載されませんでした。'
+    elif any(observation.get('target_cited') for observation in signal['observations']):
+        title = f'AI検索で「{question}」への説明を事実と照合する'
+        why = f'{provider}の回答で、専門性の説明が元ページの事実と一致するかを前回の観測と比べて確かめます。'
+    else:
+        title = f'AI検索で「{question}」の出典になる'
+        why = f'{provider}の回答で、2回続けて {signal["path"]} が出典として確認できませんでした。'
+    automation, how = _automation(blocked, '日次の自動改善で対象ページのタイトルと説明文を1件提案し、独立評価に合格した場合だけ反映します。'
+                                           '裏付けられる具体的な情報を冒頭に示すことも検討します。')
+    return item(recommendation_id(signal), 'search' if signal['scope'] == 'web' else 'aio', title, why, how, '同じ依頼先探索での公式URLの掲載' if buyer else '同じ検索条件での対象ページの掲載',
+                [f'観測 {observed}・前回と同じ質問を比較・公式URL {official}件'],
+                impact=0.7, confidence=0.5, urgency=0.5, effort='medium', automation=automation)
+
+
+def improvement_targets(opportunities, aio_signals, records, end):
+    """管理画面の推奨と週次の自動改善が共有する改善候補を作る。
+
+    opportunities は knowledge.analyze の比較結果、aio_signals は aio_observations.candidates の結果、
+    records は改善記録（status.json）の一覧、end は週の終わり。
+    各候補は施策ID（id）・対象（scope・path・question_id）・実行種別（change）・実行可能性（executable・blocked）と、
+    管理画面に表示する推奨（recommendation）を持つ。source は効果測定の基準に使う元の観測で、公開文の生成には渡さない。
+    """
+    recent = recent_paths(records, end)
+    result = []
+    for source in [*opportunities, *aio_signals]:
+        scope, path = source['scope'], source['path']
+        blocked = _blocked(scope, path, recent)
+        if scope in ('aio','web'):
+            recommendation = _aio_item(source, blocked, end.isoformat())
+        else:
+            recommendation = _opportunity_item(source, blocked)
+        change = 'cta' if scope == 'ga4' else 'title-description'
+        target = {'id': recommendation['id'], 'scope': scope, 'path': path, 'question_id': source.get('question_id'),
+                  'change': change, 'executable': blocked is None, 'blocked': blocked}
+        recommendation.update({key: target[key] for key in ('scope', 'path', 'change', 'executable', 'blocked')})
+        result.append({**target, 'source': source, 'recommendation': recommendation})
+    return result
 
 
 def cloudflare_observation(history):
@@ -510,15 +525,19 @@ def cloudflare_candidate(observation):
                 evidence, impact=0.8, confidence=1.0, urgency=0.8, effort='medium', automation='semi')
 
 
-def candidates(analysis, acquisition_data, aio, readings, improvements, status, end):
-    """観測データだけから施策候補を作る。各候補は impact・confidence・urgency を 0〜1 で持つ。"""
+def candidates(analysis, acquisition_data, targets, readings, improvements, status, end):
+    """観測データだけから施策候補を作る。各候補は impact・confidence・urgency を 0〜1 で持つ。
+
+    検索・相談導線・AI検索の改善候補は improvement_targets の結果（targets）をそのまま使う。
+    週次の自動改善も同じ関数で候補を作るため、施策IDと実行可能性が一致する。
+    """
     result = []
     for name, key in (('GA4', 'ga4'), ('Search Console', 'overall')):
         if name not in status['configured']:
             result.append(item(f'connect-{key}', 'measurement', f'{name}を接続する', f'{name}が未接続のため、流入・検索の比較ができません。',
                                '`~/.senpai-lab/analytics.json` にプロパティを設定すると、次回の日次収集で自動照合します。', '取得日数 7/7日',
                                [f'{name} 未設定'], impact=0.9, confidence=1.0, urgency=1.0, effort='small', automation='manual'))
-    labels = {'ga4': 'GA4', 'overall': '検索全体', 'generativeAi': '生成AI面', 'queries': '検索語'}
+    labels = SEARCH_LABELS
     for scope, data in analysis.get('scopes', {}).items():
         configured = ('GA4' if scope == 'ga4' else 'Search Console') in status['configured']
         if configured and data.get('missing'):
@@ -528,22 +547,7 @@ def candidates(analysis, acquisition_data, aio, readings, improvements, status, 
                                '日次収集（LaunchAgent）の稼働と認証を確認します。欠けた日は次回の収集で最大3日ずつ自動補完します。',
                                '取得日数 7/7日', [f'未取得 {", ".join(data["missing"][:7])}'],
                                impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi'))
-    for opportunity in analysis.get('opportunities', []):
-        before = opportunity['previous_clicks'] / opportunity['previous_views']
-        after = opportunity['clicks'] / opportunity['views']
-        if opportunity['scope'] == 'ga4':
-            result.append(item('cta-home', 'content', 'トップの相談ボタンの文言を見直す',
-                               f'相談リンクのクリック率が{before:.1%}から{after:.1%}に下がりました。',
-                               '週次の自動改善でボタンの短いラベルを1件提案し、独立評価に合格した場合だけ反映します。',
-                               '相談リンクのクリック率', [f'表示 {opportunity["views"]:g}回・クリック {opportunity["clicks"]:g}回'],
-                               impact=0.8, confidence=0.7, urgency=0.7, effort='small', automation='auto'))
-        else:
-            result.append(item(ident('ctr', opportunity['scope'], opportunity['path']), 'search',
-                               f'{opportunity["path"]} の検索結果での見せ方を改善する',
-                               f'{labels.get(opportunity["scope"])}でクリック率が{before:.1%}から{after:.1%}に下がりました。',
-                               '週次の自動改善でタイトルと説明文を1件提案し、独立評価に合格した場合だけ反映します。',
-                               '検索結果のクリック率', [f'表示 {opportunity["views"]:g}回・クリック {opportunity["clicks"]:g}回'],
-                               impact=min(1.0, opportunity['views'] / 1000 + 0.3), confidence=0.7, urgency=0.6, effort='small', automation='auto'))
+    result.extend(target['recommendation'] for target in targets)
     for query in acquisition_data['queries']:
         if query['impressions'] >= 50 and query['ctr'] is not None and query['ctr'] < 0.02:
             result.append(item(ident('query', query['query'], query['path']), 'search',
@@ -560,33 +564,23 @@ def candidates(analysis, acquisition_data, aio, readings, improvements, status, 
                                '最初の画面で「誰の・どんな判断に役立つか」を一文で示し、本文の節見出しを要点の順に並べます。',
                                '平均アクティブ時間・本文の20秒以上閲覧', [f'閲覧 {page["views"]:g}回'],
                                impact=min(1.0, page['views'] / 300), confidence=0.5, urgency=0.4, effort='medium', automation='manual'))
-    visibility = aio.get('search_visibility') or {}
-    indexed, expected = visibility.get('indexed_count'), visibility.get('total')
-    if (isinstance(indexed, int) and isinstance(expected, int) and indexed < expected) or visibility.get('sitemap_registered') is False:
-        result.append(item('search-index-visibility', 'search', '公開経路とGoogleへの登録状況を整える',
-                           '検索エンジンが認識できていないページ、または登録されていないサイトマップがあります。',
-                           '正規URLの公開、robots.txt・noindex・canonical、サイトマップ登録を確認し、URL Inspectionで再点検します。',
-                           'Google登録確認ページ数／点検対象数・サイトマップ登録', [f'URL Inspection {indexed if indexed is not None else "未確認"}/{expected if expected is not None else "未確認"}件', f'サイトマップ {"登録済み" if visibility.get("sitemap_registered") is True else "未登録" if visibility.get("sitemap_registered") is False else "取得待ち"}'],
-                           impact=1.0, confidence=1.0, urgency=1.0, effort='medium', automation='manual'))
-    for question in aio['questions']:
-        if question['cited'] is False and question['id'] in aio.get('eligible_questions', []):
-            result.append(item(f'aio-{question["id"]}', 'aio', f'AI検索で「{plain(question["question"])}」の出典になる',
-                               f'{question["provider"] or "AI"}の同じ質問で {question["target"]} の直接出典を2回確認できませんでした。',
-                               '質問への答えを本人の発信で裏付けた段落として対象ページに足します。週次記事の題材にも優先して渡します。',
-                               '同じ質問での直接出典', [f'観測 {aio["end"]}・公式URL {question["official_urls"]}件'],
-                               impact=0.7, confidence=0.5, urgency=0.5, effort='medium', automation='semi'))
     for record in improvements:
         effect = record.get('effect')
+        row = None
         if record['status'] == 'updated' and record.get('next_evaluation') and record['next_evaluation'] <= end.isoformat() and not effect:
-            result.append(item(f'evaluate-{record["period_end"]}', 'evaluation', f'{record["path"]} の改善効果を確かめる',
-                               f'{record["period_end"]}の改善から21日が経過しましたが、比較できる観測がまだありません。',
-                               '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率',
-                               [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto'))
+            row = item(f'evaluate-{record["period_end"]}', 'evaluation', f'{record["path"]} の改善効果を確かめる',
+                       f'{record["period_end"]}の改善から21日が経過しましたが、比較できる観測がまだありません。',
+                       '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率',
+                       [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto')
         elif effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
-            result.append(item(f'revisit-{record["period_end"]}', 'evaluation', f'{record["path"]} の改善を見直す',
-                               f'改善後のクリック率が{effect["baseline_rate"]:.1%}から{effect["observed_rate"]:.1%}に下がりました。',
-                               '変更前の表示に戻すか、別の仮説で1件だけ再提案します。', '改善前後のクリック率',
-                               [f'観測 {effect.get("observation_end")}'], impact=0.6, confidence=0.6, urgency=0.7, effort='small', automation='manual'))
+            row = item(f'revisit-{record["period_end"]}', 'evaluation', f'{record["path"]} の改善を見直す',
+                       f'改善後のクリック率が{effect["baseline_rate"]:.1%}から{effect["observed_rate"]:.1%}に下がりました。',
+                       '変更前の表示に戻すか、別の仮説で1件だけ再提案します。', '改善前後のクリック率',
+                       [f'観測 {effect.get("observation_end")}'], impact=0.6, confidence=0.6, urgency=0.7, effort='small', automation='manual')
+        if row is not None:
+            # 効果測定の施策は、提案・判断・変更と同じ施策IDで元の推奨へたどれるようにする。
+            row['recommendation_id'] = record.get('recommendation_id')
+            result.append(row)
     recent = readings[:2]
     if recent and all(item_['status'] != 'updated' for item_ in recent):
         gate = not (status['ai_enabled'] and status['auto_reload_off_confirmed'])
@@ -612,11 +606,10 @@ def score(candidate):
 def evidence_order(candidate):
     """既存の運用目標に沿った順番。同じ分類ではID順で安定させる。"""
     identifier = candidate.get('id', '')
+    if identifier == 'search-availability':
+        return -1, '公開と検索登録の阻害を最初に解消する'
     if identifier == 'cloudflare-review':
         return 1, '公式更新の影響と検収条件を確認する'
-
-    if identifier == 'search-index-visibility':
-        return -1, '検索エンジンがページを認識できる公開・インデックスの前提を整える'
     if candidate.get('area') in ('measurement', 'operations'):
         return 0, '計測・運用の前提を整える'
     if identifier.startswith(('evaluate-', 'revisit-')):
@@ -754,17 +747,53 @@ def latest_ai(history, end):
     return {'status': 'pending', 'detail': '週次のAI分析待ち'}
 
 
-def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=False, history=HISTORY, root=ROOT):
+def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=False, history=HISTORY, root=ROOT, observation_day=None):
     from history_view import monitor_timeline
     trend = daily_trend(origin, end, ga_end, history=history)
     acquisition_data = acquisition(analysis)
     aio = aio_summary(history, origin, end, root)
+    visibility = search_visibility_summary(history, origin, observation_day or date.today(), root)
+    aio['visibility'] = visibility
+    day = observation_day or date.today()
+    daily_enabled = search_cycle_settings(private).get('enabled') is True
+    if daily_enabled or (history / 'aio/intraday').is_dir():
+        aio['cycle'] = search_cycle_summary(history, origin, day, root)
     readings = reading_history(history, root)
     improvements = improvement_history(history)
     status = system_status(history, private, configured, analysis)
     monitoring = monitor_timeline(history)
     cloudflare = cloudflare_observation(history)
-    candidate_rows = candidates(analysis, acquisition_data, aio, readings, improvements, status, end)
+    # 週次の自動改善（improve.run）と同じ関数・同じ週の終わり・同じ登録の絞り込みで改善候補を作る。
+    week = week_end(end)
+    index = visibility['index']
+    signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
+    targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
+    candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end)
+    if index.get('status') == 'warning':
+        candidate_rows.append(item('search-availability', 'search', '公式サイトの公開・検索登録を整える',
+                                   index.get('detail', '検索掲載の前提に問題が確認されています'),
+                                   '正式ドメインの配信・robots・noindex・canonical・サイトマップを照合し、正常な公開後にSearch Consoleでサイトマップ登録とURL検査を確認する。登録後、同じ質問を3AIで再観測する。',
+                                   '公開検査の全項目合格・登録済みURL数・同一質問の直接出典',
+                                   [f'観測日 {index["date"]}・{index.get("detail", "")}', *[f'{row["path"]} {row["detail"]}' for row in index.get('public_checks', []) if row.get('status') != 'ok']],
+                                   impact=1, confidence=1, urgency=1, effort='medium', automation='manual'))
+    if ready := index.get('ready_since'):
+        missing = [row for row in visibility['independent'] if origin + row['target'] in ready and all(
+            provider['cited'] is False and provider['date'] >= ready[origin + row['target']] for provider in row['providers'])]
+        if missing:
+            candidate_rows.append(item('aio-independent-review', 'aio', '3AIで引用されなかった質問の掲載内容を再点検する',
+                                       f'3AIの検索確認済み・対象ページ未引用の質問 {len(missing)}件。',
+                                       '該当ページの検索意図・具体的な業務・料金条件・一次情報との対応を確認し、必要な箇所を改善する。同一質問を再観測する。',
+                                       '同一質問・AI別の対象ページ引用数',
+                                       [f'{row["id"]} {row["target"]}' for row in missing],
+                                       impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi'))
+    findings = visibility.get('findings', {})
+    unresolved = [row for row in findings.get('items', []) if row.get('status') == '対応必要' and row.get('title') != '公開経路と登録']
+    if unresolved:
+        candidate_rows.append(item('search-evidence-review', 'content', '検索の比較調査で不足した公開情報を整える',
+                                   f'{findings.get("reference", "参考サイト")}との照合で、公開情報の追加確認が必要な項目 {len(unresolved)}件。',
+                                   'AI引用画面の各項目から公開可能な事例・測定結果・第三者出典を揃え、根拠を確認してサービスページに反映する。',
+                                   '根拠と公開条件を確認した事例数・同一質問での引用',
+                                   [row['title'] for row in unresolved], impact=0.8, confidence=0.8, urgency=0.6, effort='medium', automation='manual'))
     candidate = cloudflare_candidate(cloudflare)
     if candidate:
         candidate_rows.append(candidate)
@@ -787,16 +816,82 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data,
               'aio': aio, 'readings': readings, 'improvements': improvements, 'essence': essence(root, readings),
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,
-              'history': {'database': database_summary(history), 'monitoring': monitoring}}
+              'history': {'database': None, 'monitoring': monitoring}}
     result['ai'] = ai_analysis(history, end, result, private, root=root) if use_ai else latest_ai(history, end)
-    save(history / 'insights' / f'{end.isoformat()}.json', result)
-    atomic_write(history / 'insights' / f'{end.isoformat()}.md', markdown(result))
-    upsert_analysis(history, end.isoformat(), origin, 'insights', result)
-    # DB件数を含む最終状態を分析JSON、SQLite双方に冪等保存する。
-    result['history']['database'] = database_summary(history)
-    save(history / 'insights' / f'{end.isoformat()}.json', result)
-    atomic_write(history / 'insights' / f'{end.isoformat()}.md', markdown(result))
-    upsert_analysis(history, end.isoformat(), origin, 'insights', result)
+    return persist(history, end, origin, result)
+
+
+def aio_signals(history, end, origin):
+    """週次の自動改善と同じAIO候補（同じ質問の2回の観測の比較）を読む。読めないときは候補なしとする。"""
+    from aio_observations import buyer_candidates as aio_candidates
+    try:
+        return aio_candidates(history, end, origin)
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def registered_aio_signals(signals, index, origin, observed):
+    """週次の AIO 候補から、観測の日（observed）より前に検索登録を確かめられていないページの候補を除く。
+
+    未登録のページが引用されないことを、本文の品質の問題として扱わない。
+    管理画面（build）と週次の自動改善（improve.run）が同じ条件で絞るために共有する。
+    index は search_visibility.summary の登録状況。記録が無い（空）ときは絞らない。
+    """
+    if not index:
+        return signals
+    ready = index.get('ready_since', {})
+    return [row for row in signals if origin + row['path'] in ready and observed.isoformat() > ready[origin + row['path']][:10]]
+
+
+def _stage(path, content):
+    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, prefix=f'.{path.name}.', delete=False) as file:
+        staged = Path(file.name)
+        file.write(content)
+    staged.chmod(0o600)
+    return staged
+
+
+def _put_back(path, content):
+    """失敗した保存の前の内容へ戻す。前の内容が無いときはファイルを消す。"""
+    if content is None:
+        path.unlink(missing_ok=True)
+        return
+    staged = _stage(path, '')
+    try:
+        staged.write_bytes(content)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def persist(history, end, origin, result):
+    """当日分を含むDB件数を入れた最終状態だけを、DB・JSON・Markdownへ1回ずつ書く。
+
+    DBの取り込み・登録・件数の確認は1つのトランザクションで行う。
+    JSONとMarkdownは一時ファイルへすべて書いてから os.replace で置き換える。
+    DBの確定（commit）を含め途中で失敗したときは、DBを取り消し、置き換えたファイルを元の内容へ戻す。
+    """
+    folder = history / 'insights'
+    paths = (folder / f'{end.isoformat()}.json', folder / f'{end.isoformat()}.md')
+    staged, before, replaced = [], {}, []
+    try:
+        with saving_analysis(history, end.isoformat(), origin, 'insights') as (counts, store):
+            result['history']['database'] = counts
+            store(result)
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for path, content in zip(paths, (json.dumps(result, ensure_ascii=False, indent=2) + '\n', markdown(result))):
+                staged.append(_stage(path, content))
+            for path, file in zip(paths, staged):
+                before[path] = path.read_bytes() if path.exists() else None
+                os.replace(file, path)
+                replaced.append(path)
+    except BaseException:
+        for path in reversed(replaced):
+            _put_back(path, before[path])
+        raise
+    finally:
+        for file in staged:
+            file.unlink(missing_ok=True)
     return result
 
 

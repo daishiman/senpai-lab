@@ -1,3 +1,4 @@
+-- migrations/contacts/0003_contact_replies.sql から生成。直接編集しないでください。
 -- 管理者の返信。1件は送信操作（UUID）。受付記録・相談件数とは独立。
 -- 日時は UTC ISO 8601。管理者限定の ADMIN_CONTACTS に保存する。
 CREATE TABLE IF NOT EXISTS contact_replies (

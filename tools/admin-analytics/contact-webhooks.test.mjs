@@ -8,6 +8,7 @@ import { onRequest as form } from '../../functions/api/contact/google-form.js';
 const SECRET = 'fixture-secret-not-a-real-credential';
 const at = Date.UTC(2026, 11, 19);
 const message = (id, text, userId = 'Unew-fixture') => ({type:'message', webhookEventId:`fixture-${id}`, timestamp:at, source:{type:'user',userId},message:{id,type:'text',text},replyToken:'must-not-save'});
+const cancellation = id => ({type:'unsend',timestamp:at+1,source:{type:'user',userId:'Unew-fixture'},unsend:{messageId:id}});
 
 function signedLineRequest(body, valid = true) {
   return new Request('https://senpai-lab.com/api/contact/line-webhook',{method:'POST',headers:{'x-line-signature':valid?createHmac('sha256',SECRET).update(body).digest('base64'):'invalid'},body});
@@ -34,6 +35,64 @@ test('署名検証、再送の冪等性、同じLINE連絡者への集約と取�
   const before={...unsend,unsend:{messageId:'new-003'}};
   await line({request:lineRequest([before,message('new-003','取消済みの文')]),env});
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE source_id='new-003'").first().n,0);
+});
+
+test('プロフィール取得中の取消は、受信処理が再開しても原文を書き込ませない', async t => {
+  const {env, db} = createContactFixtureDb();
+  env.LINE_CHANNEL_SECRET = SECRET;
+  env.LINE_CHANNEL_ACCESS_TOKEN = 'synthetic-profile-token';
+  let startProfile, releaseProfile;
+  const started = new Promise(resolve => { startProfile = resolve; });
+  const release = new Promise(resolve => { releaseProfile = resolve; });
+  t.mock.method(globalThis, 'fetch', async () => {
+    startProfile();
+    await release;
+    return Response.json({displayName:'合成プロフィール'});
+  });
+  const original = message('parallel-cancel', '取消対象の合成原文');
+  const pending = line({request:lineRequest([original]),env});
+  await started;
+  try {
+    assert.equal((await line({request:lineRequest([cancellation('parallel-cancel')]),env})).status,200);
+    assert.equal(db.prepare("SELECT unsent FROM line_events WHERE message_id='parallel-cancel'").first().unsent,1);
+  } finally {
+    releaseProfile();
+  }
+  assert.equal((await pending).status,200);
+  assert.equal((await line({request:lineRequest([original]),env})).status,200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE source_id='parallel-cancel'").first().n,0);
+  assert.equal(globalThis.fetch.mock.callCount(),1);
+});
+
+test('取消の消去中にDB障害が起きたら全書込を戻し、再送で原文を消去する',async()=>{
+  const {env,db,sqliteDb}=createContactFixtureDb();
+  env.LINE_CHANNEL_SECRET=SECRET;
+  const id='cancel-failure';
+  const original=message(id,'消去前の合成原文');
+  assert.equal((await line({request:lineRequest([original]),env})).status,200);
+  sqliteDb.exec(`CREATE TRIGGER fixture_unsend_failure BEFORE UPDATE OF body ON contacts
+    WHEN OLD.source_id='cancel-failure' BEGIN SELECT RAISE(ABORT,'synthetic storage failure'); END;`);
+  assert.equal((await line({request:lineRequest([cancellation(id)]),env})).status,503);
+  assert.equal(db.prepare('SELECT unsent FROM line_events WHERE message_id=?').bind(id).first().unsent,0);
+  assert.equal(db.prepare('SELECT body FROM contacts WHERE source_id=?').bind(id).first().body,'消去前の合成原文');
+  sqliteDb.exec('DROP TRIGGER fixture_unsend_failure');
+  assert.equal((await line({request:lineRequest([cancellation(id),original]),env})).status,200);
+  assert.equal(db.prepare('SELECT unsent FROM line_events WHERE message_id=?').bind(id).first().unsent,1);
+  assert.equal(db.prepare('SELECT body FROM contacts WHERE source_id=?').bind(id).first().body,'（送信取消されました）');
+});
+
+test('旧版の取消後に原文が残存した受信記録も、正規の再送で消去する', async()=>{
+  const {env,db}=createContactFixtureDb();
+  env.LINE_CHANNEL_SECRET=SECRET;
+  const id='legacy-restore';
+  const original=message(id,'旧版で残存した合成原文');
+  assert.equal((await line({request:lineRequest([original]),env})).status,200);
+  // 旧版の途中失敗に相当する合成状態。取消フラグだけ設定され、原文消去が失敗していた。
+  db.prepare('UPDATE line_events SET unsent=1 WHERE message_id=?').bind(id).run();
+  assert.equal((await line({request:lineRequest([original]),env})).status,200);
+  assert.deepEqual({...db.prepare('SELECT body,subject,metadata FROM contacts WHERE source_id=?').bind(id).first()},
+    {body:'（送信取消されました）',subject:'',metadata:'{}'});
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE source_id=?').bind(id).first().n,1);
 });
 
 test('LINEの認証、サイズ、署名後のJSON検査、対象経路の応答を維持する', async()=>{

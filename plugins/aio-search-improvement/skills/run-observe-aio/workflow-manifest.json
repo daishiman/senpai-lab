@@ -1,0 +1,62 @@
+{
+  "artifact_delivery_contract": {
+    "contract": "artifact-delivery-v1",
+    "phase_activation": "all-legacy-phases-after-semantic_evaluator_started"
+  },
+  "$schema": "https://harness/schemas/workflow-manifest.json",
+  "skill": "run-observe-aio",
+  "version": "0.2",
+  "runner": "../../scripts/validate_run.py",
+  "max_iterations": 1,
+  "vars": {
+    "plugin_root": "runtime_root_policy host-skill-path で解決したプラグインの絶対パス",
+    "run_json": "引数で受け取った既存の run.json の絶対パス（run-improve-aio が作ったもの）"
+  },
+  "phases": [
+    {"id": "prepare", "step": 0, "actor": "model", "input": ["run_json"], "output": "${run_json} の場所と、pending の次回の日時・条件・担当（会話の中）", "gate": "引数の run.json が存在して読め、記録のフォルダが Git の追跡外で公開する出力先の外と確かめられた。引数がなければ利用者に尋ね、推測で探さない", "failure_action": "abort"},
+    {"id": "validate-initial", "step": 1, "dependsOn": ["prepare"], "actor": "script", "command": "../../scripts/validate_run.py", "args": ["${run_json}"], "output": "stdout JSON {valid, run_json_sha256, run_state, unmet_checks, sample_groups, pending}", "gate": "終了コード0（unmet_checks と pending が見える）", "fatal_exit_codes": [1], "failure_action": "abort"},
+    {"id": "choice", "step": 2, "dependsOn": ["validate-initial"], "actor": "user", "input": ["${run_json}"], "output": "choice", "choices": ["accept-as-is", "diagnose"], "gate": "利用者が選んだ値だけを記録する。accept-as-is ならここで終える", "failure_action": "abort"},
+    {"id": "recall", "step": 3, "dependsOn": ["choice"], "actor": "model", "prompt": "prompts/R1-recall.md", "input": ["${run_json}", "../../references/measurement.md"], "output": "今回そろえる条件の一覧（会話の中）", "gate": "観測待ちのそれぞれに基準の観測 ID か、比べられない理由がある", "failure_action": "record_and_continue"},
+    {"id": "reobserve", "step": 4, "dependsOn": ["recall"], "actor": "model", "prompt": "prompts/R2-reobserve.md", "input": ["${run_json}", "../../references/measurement.md"], "output": "${run_json} の observations（phase は followup）・sources（search_capture）", "gate": "条件ごとに観測・取得不能・失敗・未観測のどれかがあり、そろえられない条件は note にある", "failure_action": "record_and_continue"},
+    {"id": "metrics", "step": 5, "dependsOn": ["recall"], "actor": "model", "prompt": "prompts/R3-metrics.md", "input": ["${run_json}", "../../references/measurement.md"], "output": "${run_json} の metrics・sources（provider_report）", "gate": "基準と同じ集計単位・期間の長さ・指名区分で、欠測の行は values が null", "failure_action": "record_and_continue"},
+    {"id": "update", "step": 6, "dependsOn": ["reobserve", "metrics"], "actor": "model", "prompt": "prompts/R4-update.md", "input": ["${run_json}"], "output": "${run_json} の knowledge・pending・run_state", "gate": "確度を変えた知見に今回の観測 ID があり、次の pending か complete のどちらかになっている", "failure_action": "record_and_continue"},
+    {"id": "validate", "step": 7, "dependsOn": ["update"], "actor": "script", "command": "../../scripts/validate_run.py", "args": ["${run_json}"], "output": "stdout JSON {valid, run_json_sha256, run_state, unmet_checks, sample_groups, pending}", "gate": "終了コード0。再観測の条件の不一致が unmet_checks に出たら、比べずに pending に理由を書く", "failure_action": "record_and_continue"},
+    {"id": "evaluate", "step": 8, "dependsOn": ["validate"], "actor": "assign-aio-evaluator", "input": ["run-observe-aio", "${run_json}"], "schema": "../assign-aio-evaluator/schemas/verdict.schema.json", "output": "評価者の verdict（会話への出力）", "gate": "verdict が pass。needs_work は return_to の局面へ戻して1回だけ直し、blocked は利用者の判断を待つ。skip だけの needs_work で return_to つきの指摘がなければ、skip の reason にある足りない証跡の写しを作る局面（reobserve・metrics）へ戻り、決められなければ利用者に尋ねる", "failure_action": "record_and_continue"}
+  ],
+  "handoff": {
+    "to": "run-improve-aio",
+    "input": "${run_json}",
+    "when": "再観測で新しい施策が要ると分かった（pending に施策の候補と理由がある）"
+  },
+  "completion_signals": {
+    "validate_exit_code": 0,
+    "run_schema": "../run-improve-aio/schemas/run.schema.json",
+    "evaluator_verdict": "pass"
+  },
+  "failure_modes": {
+    "run_json_missing": {
+      "trigger": "引数がないか、run.json が読めない",
+      "action": "利用者に絶対パスを尋ね、推測で探さない"
+    },
+    "work_not_private": {
+      "trigger": "記録のフォルダが Git の追跡外か、公開する出力先の外かを確かめられない",
+      "action": "書き込まずに利用者へ尋ねる"
+    },
+    "baseline_missing": {
+      "trigger": "followup の観測に、同じ検索語・同じ surface の実測済みの基準がない",
+      "action": "validate_run.py が unmet_checks に出す。前後で比べず、pending に基準を取り直す必要を書く"
+    },
+    "condition_mismatch": {
+      "trigger": "service・region・language・device・mode のどれかが基準と違う",
+      "action": "validate_run.py が unmet_checks に出す。比べずに note と pending に理由を書き、complete にしない"
+    },
+    "surface_unavailable": {
+      "trigger": "検索機能を実 UI で観測できない",
+      "action": "status を unavailable・error・not_observed にし、観測値を null、note に理由を書く"
+    },
+    "too_early": {
+      "trigger": "pending の予定の日時より前に観測しようとしている",
+      "action": "反映と再クロールが済んでいない可能性を利用者に伝え、続けるかを尋ねる"
+    }
+  }
+}

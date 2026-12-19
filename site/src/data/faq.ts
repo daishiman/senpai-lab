@@ -15,6 +15,9 @@ const workflowMinimumPeriod = minimumPeriods.length === 1
   ? `最低${minimumPeriods[0]}か月です。`
   : `${monthlyPlans.map(price => `${price.name}は最低${price.minimumMonths}か月`).join('、')}です。`
 
+const trainingPrice = site.services.find(service => service.slug === 'training')?.prices?.find(price => price.unit === 'two-hours')
+if (!trainingPrice) throw new Error('AI研修の料金目安を設定してください。')
+
 export interface FaqGroup {
   id: string
   title: string
@@ -269,6 +272,18 @@ export const faqGroups = {
     title: 'AI研修の受け方',
     directoryTitle: 'AI研修',
     questions: [
+      {
+        id: 'training-company-cost-and-format',
+        question: '明石・神戸の企業が社員向けAI研修を依頼するときの料金と開催方法は？',
+        answer: `料金は2時間${new Intl.NumberFormat('ja-JP').format(trainingPrice.amount)}円（税抜）からです。参加人数・開催方法・時間に応じて個別にお見積もりします。${site.contact.meeting}`,
+        references: [],
+      },
+      {
+        id: 'group-training-work',
+        question: 'グループ研修中に、自分の仕事やAIでの作業を進めてもよいですか？',
+        answer: 'はい。会場に参加しながら、自分の業務やAIで試したいことに取り組んでいただけます。他の方へのアドバイスから気づいたことも、その場で質問できます。聞き逃した内容は研修時間内に確認していただき、後からの個別の再説明は行いません。',
+        references: [],
+      },
       {
         id: 'training-format',
         question: 'AI研修では決まった内容を学びますか？',

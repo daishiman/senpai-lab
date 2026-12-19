@@ -110,40 +110,40 @@ async function boundedFetch(url, options) {
   return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(25000) });
 }
 
-async function deliverGmail(env, reply, sendDeadline) {
+async function deliverGmail(env, reply, sendDeadline, diagnose = () => {}) {
   let token;
   try {
     const auth = await boundedFetch('https://oauth2.googleapis.com/token', {
       method: 'POST', body: new URLSearchParams({ client_id: env.CONTACT_GMAIL_CLIENT_ID,
         client_secret: env.CONTACT_GMAIL_CLIENT_SECRET, refresh_token: env.CONTACT_GMAIL_REFRESH_TOKEN, grant_type: 'refresh_token' }),
     });
-    if (!auth.ok) return { status: 'failed' };
+    if (!auth.ok) { diagnose(`token-http-${auth.status}`); return { status: 'failed' }; }
     token = (await auth.json()).access_token;
-    if (!token) return { status: 'failed' };
+    if (!token) { diagnose('token-missing'); return { status: 'failed' }; }
     // 実際の認証先アカウントも照合し、別の Gmail から誤送信しない。
     const identity = await boundedFetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { Authorization: `Bearer ${token}` } });
-    if (!identity.ok) return { status: 'failed' };
+    if (!identity.ok) { diagnose(`identity-http-${identity.status}`); return { status: 'failed' }; }
     const account = await identity.json();
-    if (account.email !== SENDER || account.email_verified !== true) return { status: 'failed' };
-  } catch { return { status: 'failed' }; }
+    if (account.email !== SENDER || account.email_verified !== true) { diagnose('identity-mismatch'); return { status: 'failed' }; }
+  } catch { diagnose('token-or-identity-network'); return { status: 'failed' }; }
   // 中断から復帰した古い処理が、管理者の照合後に遅れて送信を開始することを防ぐ。
-  if (Date.now() >= sendDeadline) return { status: 'failed' };
+  if (Date.now() >= sendDeadline) { diagnose('send-deadline'); return { status: 'failed' }; }
   try {
     const result = await boundedFetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ raw: gmailRaw(reply), ...(reply.threadId ? {threadId:reply.threadId} : {}) }),
     });
-    if (!result.ok) return { status: result.status >= 500 || result.status === 408 ? 'uncertain' : 'failed' };
+    if (!result.ok) { diagnose(`gmail-http-${result.status}`); return { status: result.status >= 500 || result.status === 408 ? 'uncertain' : 'failed' }; }
     const sent = await result.json();
     return typeof sent.id === 'string' && sent.id ? { status: 'sent', providerId: sent.id,threadId:typeof sent.threadId==='string'?sent.threadId:null } : { status: 'uncertain' };
-  } catch { return { status: 'uncertain' }; }
+  } catch { diagnose('gmail-network'); return { status: 'uncertain' }; }
 }
 
 // 管理者本人への確認コードだけを既存の送信専用Gmailから送る。問い合わせ情報には保存しない。
-export async function sendAdministratorLoginCode(env, code) {
-  if (!gmailConfigured(env) || !/^[0-9]{8}$/.test(code)) return false;
+export async function sendAdministratorLoginCode(env, code, diagnose = () => {}) {
+  if (!gmailConfigured(env) || !/^[0-9]{8}$/.test(code)) { diagnose('configuration'); return false; }
   const result = await deliverGmail(env, { id: crypto.randomUUID(), recipient: SENDER,
-    subject: 'senpai-lab 管理画面の確認コード', body: `確認コード: ${code}\n有効期限は5分です。心当たりがなければ、このメールを無視してください。` }, Date.now()+60000);
+    subject: 'senpai-lab 管理画面の確認コード', body: `確認コード: ${code}\n有効期限は5分です。心当たりがなければ、このメールを無視してください。` }, Date.now()+60000, diagnose);
   return result.status === 'sent';
 }
 

@@ -1,10 +1,11 @@
+-- migrations/contacts/0002_consultation_cases.sql から生成。直接編集しないでください。
 -- 相談案件台帳を D1 の ADMIN_CONTACTS に追加する準備 SQL。
 -- contacts / people / line_events は contact-schema.sql のまま変更しない。
 -- 受信メッセージ 1 件は相談案件 1 件とは限らない。案件は管理者が登録し、
 -- case_links で複数の受信を同じ受付 ID にひも付ける。
 -- contact_id は同時に 1 案件だけ（再紐付けは移動）。二重には数えない。
 -- 定義版の適用開始日は管理者が入力する。このファイルは過去日を挿入しない。
--- 本番の版管理されたマイグレーションは migrations/contacts/ で管理する。
+-- 本番では main の検査・バックアップ後、アプリ配信より先に適用する。
 
 CREATE TABLE IF NOT EXISTS case_definitions (
   id TEXT PRIMARY KEY,

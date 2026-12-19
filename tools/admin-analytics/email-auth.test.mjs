@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { ADMIN_EMAIL, createEmailAuth, emailAdministrator, emailAuthReady, reserveLoginEmail } from './email-auth.mjs';
+import { ADMIN_EMAIL, createEmailAuth, emailAdministrator, emailAuthReady, reserveLoginEmail, finishLoginEmail } from './email-auth.mjs';
 import { sendAdministratorLoginCode } from './contact-replies.mjs';
 import { onRequest as login } from '../../functions/admin/login.js';
 import { onRequest as analytics } from '../../functions/admin/analytics.js';
@@ -15,6 +15,7 @@ const secret = 'fixture-secret-with-sufficient-entropy-0000000000000000000';
 function database() {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(new URL('../../migrations/contacts/0004_admin_auth.sql', import.meta.url), 'utf8'));
+  db.exec(readFileSync(new URL('../../migrations/contacts/0005_admin_login_delivery.sql', import.meta.url), 'utf8'));
   const d1 = {
     exec: async sql=>db.exec(sql),
     batch: async statements=>Promise.all(statements.map(stmt=>stmt.all())),
@@ -28,6 +29,7 @@ function database() {
           const result=stmt.run(...values); return {results:[],meta:{changes:result.changes,last_row_id:result.lastInsertRowid}};
         },
         async first() { return stmt.get(...values)??null; },
+        async run() { const result=stmt.run(...values); return {meta:{changes:result.changes,last_row_id:result.lastInsertRowid},success:true}; },
       };
     },
   };
@@ -69,7 +71,10 @@ test('唯一の管理者のみメール認証でき、コード再使用・匿�
     const send=await login({request:request('POST',{action:'send',email:ADMIN_EMAIL}),env});
     assert.equal(send.status,200,await send.text());
     assert.equal(sends,1);
-    assert.equal((await login({request:request('POST',{action:'send',email:ADMIN_EMAIL}),env})).status,429);
+    const waiting=await login({request:request('POST',{action:'send',email:ADMIN_EMAIL}),env});
+    assert.equal(waiting.status,429);
+    assert.match(await waiting.text(),/再送まであと/);
+    assert.ok(Number(waiting.headers.get('Retry-After'))>0);
     assert.equal((await login({request:request('POST',{action:'verify',otp:otp==='00000000'?'00000001':'00000000'}),env})).status,400);
     const verify=await login({request:request('POST',{action:'verify',otp}),env});
     assert.equal(verify.status,303,await verify.text());
@@ -99,13 +104,22 @@ test('送信回数の制限と翌日のリセット、未設定・送信失敗�
   const {db,d1,env}=database();
   try {
     const now=1_800_000_000_000;
-    assert.equal(await reserveLoginEmail(d1,now),true);
-    assert.equal(await reserveLoginEmail(d1,now+59_999),false);
-    for (let i=1;i<10;i++) assert.equal(await reserveLoginEmail(d1,now+i*60_000),true);
-    assert.equal(await reserveLoginEmail(d1,now+10*60_000),false);
-    assert.equal(await reserveLoginEmail(d1,now+86_400_000),true);
+    const first=await reserveLoginEmail(d1,now);
+    assert.equal(first.allowed,true);
+    assert.equal((await reserveLoginEmail(d1,now+1000)).reason,'sending');
+    await finishLoginEmail(d1,first,true,null,now+1000);
+    assert.equal((await reserveLoginEmail(d1,now+20_000)).reason,'wait');
+    for (let i=1;i<10;i++) {
+      const attempt=await reserveLoginEmail(d1,now+i*60_000);
+      assert.equal(attempt.allowed,true);
+      await finishLoginEmail(d1,attempt,true,null,now+i*60_000);
+    }
+    assert.equal((await reserveLoginEmail(d1,now+10*60_000)).reason,'daily');
+    assert.equal((await reserveLoginEmail(d1,now+86_400_000)).allowed,true);
     assert.equal(emailAuthReady(request(),{}),false);
     assert.equal(emailAuthReady(request(),{...env,ADMIN_AUTH_SECRET:'short'}),false);
+    assert.equal(emailAuthReady(request(),{...env,ADMIN_GMAIL_CLIENT_ID:'dedicated'}),false);
+    assert.equal(emailAuthReady(request(),{...env,ADMIN_GMAIL_CLIENT_ID:'dedicated',ADMIN_GMAIL_CLIENT_SECRET:'dedicated',ADMIN_GMAIL_REFRESH_TOKEN:'dedicated',CONTACT_GMAIL_REFRESH_TOKEN:undefined}),true);
     assert.equal(await sendAdministratorLoginCode({},'12345678'),false);
     assert.equal(await sendAdministratorLoginCode(env,'invalid'),false);
   } finally {db.close();}
@@ -136,7 +150,11 @@ test('Gmailの送信失敗時には確認コード送信成功と表示しない
   globalThis.fetch=async()=>new Response(null,{status:403});
   try {
     const result=await login({request:request('POST',{action:'send',email:ADMIN_EMAIL}),env});
-    assert.equal(result.status,400);
+    assert.equal(result.status,503);
     assert.match(await result.text(),/送信できませんでした/);
+    assert.equal(db.prepare('SELECT last_reason FROM admin_login_send_limit').get().last_reason,'token-http-403');
+    const state=db.prepare('SELECT sent_at,last_finished_at FROM admin_login_send_limit').get();
+    assert.equal((await reserveLoginEmail(env.ADMIN_CONTACTS,state.last_finished_at+9999)).reason,'wait');
+    assert.equal((await reserveLoginEmail(env.ADMIN_CONTACTS,state.last_finished_at+10000)).allowed,true);
   } finally {globalThis.fetch=old;db.close();}
 });

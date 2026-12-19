@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import unittest
+from datetime import datetime
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -57,7 +58,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.settings = self.private / 'weekly-readings.json'
         self.write_json(self.settings, {'ai_enabled': True, 'auto_reload_off_confirmed': True})
         self.write_transcript(self.TITLE, self.VIDEO)
-        self.write_transcript('別の公開動画', 'https://youtu.be/00000000000')
+        self.write_transcript('別の公開動画', 'https://www.youtube.com/watch?v=abcdefghijk')
         self.knowledge = self.root / 'knowledge'
         self.knowledge.mkdir()
         self.write_json(self.private / 'monitoring.json', {'knowledge_dir': str(self.knowledge)})
@@ -93,11 +94,28 @@ class WeeklyIntegrationTest(unittest.TestCase):
         stack.enter_context(redirect_stdout(StringIO()))
         stack.enter_context(redirect_stderr(StringIO()))
 
+        class FixedNow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                current = datetime(2026, 12, 19, 9, 0, tzinfo=weekly.JST)
+                return current.astimezone(tz) if tz else current.replace(tzinfo=None)
+
+        stack.enter_context(patch.object(weekly, 'datetime', FixedNow))
+
     def write_json(self, path, value):
         path.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
 
     def read_json(self, path):
         return json.loads(path.read_text(encoding='utf-8'))
+
+    def reading(self, week_end, sources=None):
+        """公開済みの週次記事と同じ項目を持つ試験データ。"""
+        return {
+            'weekEnd': week_end, 'draftedOn': '2026-12-01', 'target': None,
+            'slug': f'weekly-workflows-{week_end}', 'service': 'workflows', 'topic': '業務の仕組み化',
+            'title': f'既存の読みもの（{week_end}）', 'description': '確認済みの週次の読みものです。',
+            'coreMessage': '確認済みの既存の読みものの要点です。', 'sources': [] if sources is None else sources,
+        }
 
     def write_transcript(self, title, url, filename=None):
         (self.vault / weekly.NOTE_DIRS['youtube'] / (filename or title)).with_suffix('.md').write_text(
@@ -178,8 +196,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         return subprocess.CompletedProcess(command, 0)
 
     def run_weekly(self, *options):
-        with patch.object(sys, 'argv', ['weekly_readings.py', '--vault', str(self.vault),
-                                       '--as-of', self.END, *options]):
+        with patch.object(sys, 'argv', ['weekly_readings.py', '--vault', str(self.vault), *options]):
             return weekly.main()
 
     def assert_status(self, status):
@@ -200,6 +217,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assert_original()
 
     def test_prepare_checks_official_sources_and_period(self):
+        (self.vault / weekly.NOTE_DIRS['youtube'] / '別の公開動画.md').unlink()
         self.assertEqual(self.run_weekly('--prepare-only'), 0)
         report = self.read_json(self.run_dir / 'sources.json')
         self.assertEqual((report['start'], report['end']), ('2026-12-07', self.END))
@@ -216,6 +234,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assert_no_publish()
 
     def test_ambiguous_transcript_and_wrong_note_canonical_are_missing(self):
+        (self.vault / weekly.NOTE_DIRS['youtube'] / '別の公開動画.md').unlink()
         self.write_transcript(self.TITLE, self.VIDEO, '重複原稿')
         self.note_page = self.note_html(canonical='https://note.com/other/n/n123')
         self.assertEqual(self.run_weekly(), 0)
@@ -227,6 +246,104 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.allowance.assert_not_called()
         self.ai.assert_not_called()
         self.assert_no_publish()
+
+    def test_partial_primary_failure_holds_without_ai_attempt(self):
+        (self.vault / weekly.NOTE_DIRS['youtube'] / '別の公開動画.md').unlink()
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(len(self.read_json(self.run_dir / 'sources.json')['sources']), 2)
+        self.assert_status('pending')
+        self.assertFalse((self.run_dir / 'attempt.json').exists())
+        self.allowance.assert_not_called()
+        self.ai.assert_not_called()
+        self.assert_no_publish()
+
+    def test_prepare_preserves_final_status_and_history(self):
+        for state in ('updated', 'skipped', 'rejected', 'failed'):
+            for fail in (False, True):
+                with self.subTest(state=state, fail=fail):
+                    self.run_dir.mkdir(parents=True, exist_ok=True)
+                    review = self.run_dir / 'review'
+                    review.mkdir(exist_ok=True)
+                    self.write_json(self.run_dir / 'status.json', {'status': state, 'checks': {'essence': True}})
+                    self.write_json(self.run_dir / 'sources.json', {'original': True})
+                    self.write_json(review / 'result.json', {'passed': True})
+                    self.feed_open.side_effect = ValueError('失敗') if fail else self.open_feed
+                    self.assertEqual(self.run_weekly('--prepare-only'), 1 if fail else 0)
+                    self.assertEqual(self.read_json(self.run_dir / 'status.json'), {'status': state, 'checks': {'essence': True}})
+                    self.assertEqual(self.read_json(self.run_dir / 'sources.json'), {'original': True})
+                    self.assertEqual(self.read_json(review / 'result.json'), {'passed': True})
+                    self.assertEqual(self.read_json(self.run_dir / 'preparation/status.json')['status'], 'failed' if fail else 'pending')
+
+    def test_prepare_preserves_published_week_without_status(self):
+        self.write_json(self.readings, [self.reading(self.END)])
+        self.assertEqual(self.run_weekly('--prepare-only'), 0)
+        self.assertFalse((self.run_dir / 'status.json').exists())
+        self.assertEqual(self.read_json(self.run_dir / 'preparation/status.json')['status'], 'pending')
+
+    def test_x_failure_is_separate_from_primary_failure(self):
+        with patch.object(weekly, 'x_signals', side_effect=OSError('X取得失敗')):
+            self.assertEqual(self.run_weekly('--prepare-only'), 0)
+        report = self.read_json(self.run_dir / 'sources.json')
+        self.assertEqual(report['missing'], [])
+        self.assertEqual(report['signal_error'], 'X取得失敗')
+
+    def test_x_failure_does_not_hold_complete_primary(self):
+        with patch.object(weekly, 'x_signals', side_effect=OSError('X取得失敗')):
+            self.assertEqual(self.run_weekly(), 0)
+        report = self.read_json(self.run_dir / 'sources.json')
+        self.assertEqual(report['missing'], [])
+        self.assertEqual(report['signal_error'], 'X取得失敗')
+        self.assert_status('updated')
+        self.assertNotEqual(self.readings.read_text(), self.original)
+
+    def test_as_of_rejects_future_and_non_boundary_without_writing(self):
+        self.run_dir.mkdir(parents=True)
+        self.write_json(self.run_dir / 'status.json', {'status': 'updated'})
+        for value in ('2026-12-28', '2026-12-16', '2026-13-40'):
+            with self.subTest(value=value):
+                self.assertEqual(self.run_weekly('--as-of', value), 1)
+                self.assertEqual(self.read_json(self.run_dir / 'status.json'), {'status': 'updated'})
+                self.assertEqual(self.readings.read_text(), self.original)
+                self.feed_open.assert_not_called()
+        self.assertFalse((self.private / 'weekly-readings/verification').exists())
+
+    def test_as_of_verification_is_separate_from_production(self):
+        self.run_dir.mkdir(parents=True)
+        review = self.run_dir / 'review'
+        review.mkdir()
+        self.write_json(self.run_dir / 'status.json', {'status': 'updated', 'checks': {'essence': True}})
+        self.write_json(review / 'result.json', {'passed': True})
+        self.assertEqual(self.run_weekly('--as-of', '2026-12-07'), 0)
+        self.assertEqual(self.read_json(self.run_dir / 'status.json')['status'], 'updated')
+        self.assertEqual(self.read_json(review / 'result.json'), {'passed': True})
+        self.assertEqual(self.readings.read_text(), self.original)
+        verified = self.private / 'weekly-readings/verification/2026-12-07/status.json'
+        self.assertEqual(self.read_json(verified)['status'], 'pending')
+        self.assertIn('検証用', self.read_json(verified)['detail'])
+        self.assertFalse((self.run_dir / 'preparation').exists())
+        self.ai.assert_not_called()
+
+    def test_newer_complete_week_is_not_rejected(self):
+        self.original = json.dumps([self.reading('2026-12-07')]) + '\n'
+        self.readings.write_text(self.original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.read_json(self.readings)[-1]['weekEnd'], self.END)
+        self.feed_open.assert_called()
+
+    def test_overlapping_different_end_is_not_republished(self):
+        self.original = json.dumps([self.reading('2026-12-16')]) + '\n'
+        self.readings.write_text(self.original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.feed_open.assert_not_called()
+        self.assertEqual(self.readings.read_text(), self.original)
+        self.ai.assert_not_called()
+
+    def test_later_nonoverlapping_week_does_not_block_current(self):
+        self.original = json.dumps([self.reading('2026-12-28')]) + '\n'
+        self.readings.write_text(self.original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.read_json(self.readings)[-1]['weekEnd'], self.END)
+        self.feed_open.assert_called()
 
     def test_feed_failure_stops_before_ai(self):
         self.feed_open.side_effect = ValueError('公式フィード不一致')
@@ -281,10 +398,11 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assert_no_publish()
 
     def test_used_sources_excluded_by_normalized_url(self):
+        (self.vault / weekly.NOTE_DIRS['youtube'] / '別の公開動画.md').unlink()
         (self.data / 'evidence.ts').write_text(
             "'used-video': { label: '既存出典', url: 'https://youtu.be/12345678901' },\n"
         )
-        self.original = json.dumps([{'weekEnd': '2026-12-07', 'sources': [{'url': self.NOTE}]}]) + '\n'
+        self.original = json.dumps([self.reading('2026-12-07', [{'url': self.NOTE}])]) + '\n'
         self.readings.write_text(self.original)
         self.assertEqual(self.run_weekly(), 0)
         self.assertEqual(self.read_json(self.run_dir / 'sources.json')['candidates'], [])
@@ -322,7 +440,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assert_no_publish()
 
     def test_existing_week_prevents_reprocessing(self):
-        self.original = json.dumps([{'weekEnd': self.END}]) + '\n'
+        self.original = json.dumps([self.reading(self.END)]) + '\n'
         self.readings.write_text(self.original)
         self.assertEqual(self.run_weekly(), 0)
         self.feed_open.assert_not_called()

@@ -54,10 +54,11 @@ const structuredData = !site.preview && entity
     <title>{pageTitle}</title>
     <meta name="description" content={pageDescription} />
     <link rel="icon" type="image/svg+xml" href="/images/senpai-lab-mark.svg" />
-    {site.preview && <meta name="robots" content="noindex" />}
+    <meta name="robots" content={site.preview ? 'noindex' : 'index, follow, max-image-preview:large'} />
     {canonical && (
       <>
         <link rel="canonical" href={canonical} />
+        <link rel="describedby" href={canonicalUrl('/llms.txt')} type="text/plain" />
         <meta property="og:url" content={canonical} />
         <meta property="og:type" content={socialType} />
         <meta property="og:locale" content="ja_JP" />

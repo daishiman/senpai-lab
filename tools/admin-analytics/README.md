@@ -26,8 +26,8 @@ node tools/admin-analytics/browser-fixture.mjs --local-data --port 4380
 追加の認証サービス・支払情報登録を避けるため、Cloudflare Pages Functions・既存D1・既存のGmail送信専用OAuthを使用する。Better AuthのメールOTP方式。管理者は `manjumoto.daishi@senpai-lab.com` の1名に限る。公開HPは通常どおり配信する。
 
 - `https://senpai-lab.pages.dev/admin/analytics/?view=aio` または `https://senpai-lab.com/admin/analytics/?view=aio` を開くと、未ログインの場合は同一ホストの `/admin/login/` へ移る。
-- 管理者メールを入力し、メールで届いた8桁の確認コードを5分以内に入力する。再送は1分間隔、2ホスト合計1日10通まで。コード確認は最大5回。セッションは8時間、ログアウトで失効する。
-- 本番環境に32文字以上の高エントロピーの `ADMIN_AUTH_SECRET`（Cloudflare Secret）と既存のGmail送信用3項目を登録する。`nodejs_compat` をFunctionsのビルドと本番に適用し、`migrations/contacts/0004_admin_auth.sql` を通常のD1マイグレーションで適用する。値はGitやログに保存しない。
+- 管理者メールを入力し、メールで届いた8桁の確認コードを5分以内に入力する。送信成功後は30秒、送信失敗後は10秒の再送待ちを表示する。送信処理中の競合を防ぎ、2ホスト合計で日本時間の1日10回まで受付する。送信結果と失敗の段階はコードや資格情報を含めずD1に記録する。コード確認は最大5回。セッションは8時間、ログアウトで失効する。
+- 本番環境に32文字以上の高エントロピーの `ADMIN_AUTH_SECRET`（Cloudflare Secret）と既存のGmail送信用3項目、または管理者認証専用の `ADMIN_GMAIL_CLIENT_ID`・`ADMIN_GMAIL_CLIENT_SECRET`・`ADMIN_GMAIL_REFRESH_TOKEN` をSecretとして登録する。`nodejs_compat` をFunctionsのビルドと本番に適用し、`migrations/contacts/0004_admin_auth.sql` と `0005_admin_login_delivery.sql` を通常のD1マイグレーションで適用する。値はGitやログに保存しない。
 - 新規テーブルには認証レコードのみを保存し、既存の問い合わせ・分析データを変更しない。ログインページやメール認証のコードは検索・キャッシュの対象外。プレビューURLでは認証不可。別のメールは送信も認証も拒否する。
 - `auth.schema.mjs` と `npx auth@1.7.31 generate` により認証スキーマを生成した。実装・運用検査は `tools/admin-analytics/email-auth.test.mjs`、`tools/deployment/access-smoke.mjs` を参照。
 
@@ -43,9 +43,11 @@ node tools/admin-analytics/browser-fixture.mjs --local-data --port 4380
    |---|---|
    | `ADMIN_ACCESS_ISSUER` | Zero Trustのチームドメイン（例 `https://team-name.cloudflareaccess.com`。末尾スラッシュなし） |
    | `ADMIN_ACCESS_AUD` | 管理者用Accessアプリ固有のApplication Audience（AUD）タグ |
+   | `ADMIN_ACCESS_PAGES_AUD` | `senpai-lab.pages.dev` の管理画面を利用する場合、そのAccessアプリのAUDタグ。未設定ならこのホストでの認証は拒否する |
    | `ADMIN_EMAILS` | AccessのAllowポリシーと同じ管理者メールのカンマ区切り（シークレット推奨） |
 
-4. [GitHub Actionsの配信設定](../publishing/README.md) が揃った後、既存の配信処理でPages Functionsも同時に更新されます。管理者用ページは静的サイトマップに含みません。アクセス未認証・誤ったトークン・必要な設定の不足・別名URLではサーバー側で集計の読み出しを拒否します。実際の公開環境で管理者本人のログインを確認してください。
+4. `senpai-lab.pages.dev` でも閲覧する場合は、同じZero Trustチームで管理画面に対するAccessのポリシーを設定し、管理者メールを照合します。Cloudflareが管理するPagesドメインの設定方法は[公式手順](https://developers.cloudflare.com/pages/platform/known-issues/#enable-access-on-your-pagesdev-domain)に従います。公開HPの閲覧を妨げないよう、対象パスを確認します。
+5. [GitHub Actionsの配信設定](../publishing/README.md) が揃った後、既存の配信処理でPages Functionsも同時に更新されます。管理者用ページは静的サイトマップに含みません。未認証・誤ったトークン・必要な設定の不足・未登録ホストやプレビューURLではサーバー側で集計の読み出しを拒否します。いずれの本番ホストも管理者本人のログインを確認して利用を開始します。
 
 [Accessアプリの作成](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) · [Access JWTの公式検証手順](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) · [Pages FunctionsのKVバインディング](https://developers.cloudflare.com/pages/functions/bindings/)
 

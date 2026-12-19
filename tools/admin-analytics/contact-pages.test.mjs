@@ -97,6 +97,22 @@ test('連絡者詳細と受信履歴が表示される', async () => {
   assert.ok(html.includes('← 一覧に戻る'));
 });
 
+// dashboard.test.mjs の全画面の読み上げ検査（VIEWS）は問い合わせの画面を含まないため、ここで同じ条件を確かめる。
+test('読み上げ：受信記録・連絡者・受信履歴の表にも caption と th scope がある', async () => {
+  const { env } = createContactFixtureDb();
+  for (const [view, query, render] of [['contacts', '', renderContactPage], ['people', '', renderPeoplePage], ['people', 'id=p-001', renderPeoplePage]]) {
+    const context = await getContactContext(env, new URLSearchParams(query), view);
+    context.params = new URLSearchParams(query);
+    const html = render(context);
+    const name = `${view}?${query}`;
+    const tables = (html.match(/<table>/g) ?? []).length;
+    assert.ok(tables >= 1, `${name} に表がない`);
+    assert.equal((html.match(/<table><caption class="visually-hidden">[^<]+<\/caption>/g) ?? []).length, tables, `${name} に caption のない表がある`);
+    assert.doesNotMatch(html, /<th(?![a-z])(?![^>]*scope=)[^>]*>/, `${name} に scope のない th がある`);
+    assert.match(html, /role="region" tabindex="0" aria-label="[^"]+"/, `${name} の表の容器にキーボードで届かない`);
+  }
+});
+
 // ---- contactStyles ----
 
 test('contactStyles が空でない CSS 文字列を返す', () => {

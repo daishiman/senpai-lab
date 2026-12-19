@@ -236,21 +236,6 @@ class DailyReportTest(unittest.TestCase):
             self.assertIn("集計未実行", stdout.getvalue())
             self.assertEqual(list(Path(temp).iterdir()), [])
 
-    def test_search_empty_success_does_not_render_a_measured_zero(self):
-        args = ('sc-domain:example.com', 'https://example.com', '2026-01-01', '2026-01-01', 'overall')
-        empty = weekly.search_report(lambda *_: {}, *args)
-        self.assertFalse(empty.limited)
-        self.assertEqual(empty.rows, {})
-        self.assertIn('取得済み・データ行なし', daily.render_search(DAY, 'https://example.com', weekly.SEARCH, empty))
-        measured = weekly.search_report(lambda *_: {'rows': [
-            {'keys': ['https://example.com/'], 'impressions': 0, 'clicks': 0}]}, *args)
-        self.assertEqual(measured.rows, {'/': (0, 0)})
-        self.assertIn('| / | 0 | 0 |', daily.render_search(DAY, 'https://example.com', weekly.SEARCH, measured))
-        before = {weekly.SEARCH: measured}
-        self.assertIn('データ行のない期間', weekly.review_candidates({weekly.SEARCH: empty}, before))
-        with self.assertRaises(ValueError):
-            weekly.search_report(lambda *_: {'rows': None}, *args)
-
     def test_search_limit_and_private_output(self):
         with patch.object(weekly, "SEARCH_ROW_LIMIT", 1):
             data = weekly.search_report(lambda *_: {"rows": [

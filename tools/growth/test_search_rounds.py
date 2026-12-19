@@ -1,0 +1,162 @@
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import subprocess
+
+import search_rounds as r
+from monitor_common import JST, write_json
+
+ORIGIN = 'https://senpai-lab.com'
+DAY = date(2026, 12, 19)
+NOW = datetime(2026, 12, 19, 19, 1, tzinfo=JST)
+CONF = {'enabled': True, 'subscription_only': True}
+
+class SearchRoundsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.history = Path(tmp.name)
+        self.target = self.history / 'target'
+        self.target.mkdir()
+        self.rows = r.questions()
+        self.web = r.web_catalog()
+
+    def test_plan_is_broad_fixed_and_rotating(self):
+        seen_q, seen_s = set(), set()
+        for offset in range(6):
+            for hour in r.HOURS:
+                qs, ss = r.plan(r.ROOT, DAY+timedelta(days=offset), hour)
+                self.assertEqual((len(set(qs)),len(set(ss))), (8,12))
+                self.assertTrue(set(r.QUESTION_FIXED) <= set(qs))
+                self.assertTrue(set(r.WEB_FIXED) <= set(ss))
+                seen_q.update(qs)
+                seen_s.update(ss)
+        self.assertEqual(seen_q,r.BUYER_QUESTION_IDS)
+        self.assertEqual(seen_s,r.BUYER_WEB_IDS)
+        for identifier in seen_q:
+            self.assertRegex(self.rows[identifier]['質問'], '明石|神戸|兵庫')
+        for identifier in seen_s:
+            self.assertRegex(self.web[identifier]['検索語'], '明石|神戸|兵庫')
+        self.assertIsNone(r.slot(NOW.replace(hour=6)))
+        self.assertEqual(r.slot(NOW.replace(hour=14)),13)
+
+    def test_raw_web_results_use_executed_query_only(self):
+        events = [
+            {'message':{'content':[{'type':'tool_use','id':'a','name':'WebSearch','input':{'query':'明石 AI 研修'}},
+                                    {'type':'tool_use','id':'b','name':'WebSearch','input':{'query':'別の検索'}}]}},
+            {'message':{'content':[{'type':'tool_result','tool_use_id':'a','content':'Web search results\nLinks: [{"title":"研修","url":"https://senpai-lab.com/services/training/"}]\nその他'},
+                                    {'type':'tool_result','tool_use_id':'b','content':'Links: [{"title":"別","url":"https://other.example"}]'},
+                                    {'type':'tool_result','tool_use_id':'a','is_error':True,'content':'Links: []'}]}}
+        ]
+        links = r.claude_links('\n'.join(map(json.dumps,events)),['明石 AI 研修'])
+        result = r.web_result('S041','明石 AI 研修','web',links['明石 AI 研修']+[None,{'url':'javascript:bad'},{'url':'http://[bad'}],ORIGIN,NOW.isoformat())
+        self.assertEqual((result['status'],result['first_position'],result['displayed_source_count']),('observed',1,1))
+        self.assertTrue(r.official('https://www.senpai-lab.com/',ORIGIN))
+        self.assertFalse(r.official('https://senpai-lab.com.example/',ORIGIN))
+        self.assertEqual(r.web_result('S041','q','web',[],ORIGIN,NOW.isoformat())['official_link_observed'],None)
+        self.assertEqual(r.claude_links('not json\n'+json.dumps({'message':{'content':[{'type':'tool_result','tool_use_id':'a','content':'Links: bad'}]}}),['q']),{})
+
+    def test_subscription_gate(self):
+        with patch.object(r.shutil,'which',return_value='/bin/cli'):
+            self.assertFalse(r.allowed('claude',{})[0])
+            with patch.object(r,'included_allowance',return_value=(False,'上限')):
+                self.assertEqual(r.allowed('codex',CONF),(False,'上限'))
+            with patch.object(r.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout=json.dumps({'loggedIn':True,'authMethod':'claude.ai','subscriptionType':'max'}))):
+                self.assertTrue(r.allowed('claude',CONF)[0])
+            with patch.object(r.subprocess,'run',return_value=SimpleNamespace(returncode=1,stdout='')):
+                self.assertFalse(r.allowed('claude',CONF)[0])
+            with patch.object(r,'read',return_value={'security':{'auth':{'selectedType':'oauth-personal'}}}):
+                self.assertTrue(r.allowed('gemini',CONF)[0])
+            with patch.object(r,'read',return_value={'https://auth.x.ai::fixture':{}}):
+                self.assertTrue(r.allowed('grok',CONF)[0])
+            with patch.object(r,'cli_allowed',side_effect=ValueError()):
+                self.assertFalse(r.allowed('claude',CONF)[0])
+        with patch.object(r.shutil,'which',return_value=None):
+            self.assertFalse(r.allowed('codex',CONF)[0])
+
+    def put_ai(self, provider, row, target, hit=False):
+        record = {**row,'AI':provider,'取得状態':'取得成功','検索状態':'確認済み','取得終了':NOW.isoformat(),
+                  '回答':'候補 https://senpai-lab.com/services/training/' if hit else '候補 https://example.com/'}
+        write_json(target/f"{provider}-{row['質問ID']}.json",record)
+
+    def test_ai_records_resume_and_stop(self):
+        self.put_ai('claude',self.rows['Q221'],self.target)
+        write_json(self.target/'claude-Q222.json',{'取得状態':'取得失敗'})
+        with patch.object(r,'allowed',return_value=(True,'確認済み')),patch.object(r,'observe',side_effect=lambda provider,row,target,*args,**kw:self.put_ai(provider,row,target)) as observe:
+            self.assertEqual(r.observe_ai('claude',[self.rows['Q221'],self.rows['Q222']],self.target,CONF),{})
+            self.assertEqual(observe.call_count,1)
+            self.assertTrue((self.target/'attempts/claude-Q222.json').is_file())
+        with patch.object(r,'allowed',return_value=(False,'上限')),patch.object(r,'observe') as observe:
+            self.assertIn('Q223',r.observe_ai('claude',[self.rows['Q223']],self.target,CONF))
+            observe.assert_not_called()
+
+    def test_web_batches_preserve_actual_links(self):
+        row=self.web['S041']
+        def run(*args,**kwargs):
+            events=[{'message':{'content':[{'type':'tool_use','id':'a','name':'WebSearch','input':{'query':row['検索語']}}]}},
+                    {'message':{'content':[{'type':'tool_result','tool_use_id':'a','content':'Links: [{"title":"a","url":"https://example.com/"}]'}]}}]
+            return SimpleNamespace(returncode=0,stdout='\n'.join(map(json.dumps,events)))
+        with patch.object(r,'allowed',return_value=(True,'確認済み')),patch.object(r.subprocess,'run',side_effect=run):
+            self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
+            self.assertFalse(r.read(self.target/'web-S041.json')['official_link_observed'])
+            self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
+        with patch.object(r,'allowed',return_value=(False,'利用待ち')):
+            self.assertIn('web',r.observe_web([self.web['S044']],self.target,CONF,ORIGIN,NOW))
+        with patch.object(r,'allowed',return_value=(True,'確認済み')),patch.object(r.subprocess,'run',return_value=SimpleNamespace(returncode=1)):
+            self.assertIn('web',r.observe_web([self.web['S044']],self.target,CONF,ORIGIN,NOW))
+
+    def test_browser_batch_only_verified_records(self):
+        def browser(cmd,**kwargs):
+            out=Path(cmd[cmd.index('--output')+1])
+            record=r.web_result('S041',self.web['S041']['検索語'],'google',[{'title':'a','url':'https://example.com'}],ORIGIN,NOW.isoformat())
+            write_json(out,{'status':'ok','records':[record],'detail':'ok'})
+            return SimpleNamespace(returncode=0)
+        with patch.object(r.subprocess,'run',side_effect=browser):
+            self.assertEqual(r.browser_batch(r.ROOT,self.target,'google',[self.web['S041']],ORIGIN,CONF,self.history),{})
+            self.assertEqual(r.browser_batch(r.ROOT,self.target,'google',[self.web['S041']],ORIGIN,CONF,self.history),{})
+        self.assertIn('claude-web',r.browser_batch(r.ROOT,self.target,'claude-web',[self.rows['Q223']],ORIGIN,{},self.history))
+        with patch.object(r.subprocess,'run',side_effect=subprocess.TimeoutExpired('browser',1)):
+            self.assertIn('google',r.browser_batch(r.ROOT,self.target,'google',[self.web['S044']],ORIGIN,CONF,self.history))
+
+    def test_round_and_summary_partial_and_candidates(self):
+        def ai(provider,rows,target,config):
+            for row in rows:
+                if provider=='claude':
+                    self.put_ai(provider,row,target)
+            return {} if provider=='claude' else {'Q287':'利用枠'}
+        def web(rows,target,config,origin, now):
+            for row in rows:
+                write_json(target/f"web-{row['検索ID']}.json",r.web_result(row['検索ID'],row['検索語'],'web',[{'title':'a','url':'https://example.com'}],origin,now.isoformat()))
+            return {}
+        def save(path,value):
+            write_json(path,value)
+        with patch.object(r,'settings',return_value=CONF),patch.object(r,'observe_ai',side_effect=ai),patch.object(r,'observe_web',side_effect=web),patch.object(r,'browser_batch',return_value={'google':'本人確認'}),patch.object(r,'save',side_effect=save):
+            for hour in (7,13):
+                status=r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW.replace(hour=hour))
+                self.assertEqual(status['status'],'partial')
+            self.assertEqual(r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW.replace(hour=13))['status'],'partial')
+        result=r.summarize(self.history,ORIGIN,DAY)
+        self.assertEqual(len(result['runs']),2)
+        self.assertGreater(len(result['latest']),8)
+        self.assertTrue(any(x['id']=='Q287' and len(x['history'])==2 for x in result['latest']))
+        self.assertEqual(len(result['plan']['questions']),24)
+        self.assertEqual(len(result['plan']['web_queries']),36)
+        self.assertTrue(all(row['active'] for row in result['runs']))
+        ready={ORIGIN+'/services/training/':'2026-12-18T07:00:00+09:00'}
+        analysis={'scopes':{'ga4':{'current':{'pages':{'/services/training/': [10,2]},'sessions':20}}},'opportunities':[],'traffic':[]}
+        candidates=r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready)
+        self.assertTrue(any(x['scope']=='aio' and x['question_id']=='Q287' for x in candidates))
+        self.assertTrue(any(x['scope']=='web' and x['question_id']=='S131' for x in candidates))
+        choice,reason=r.select_improvement([{'scope':'aio','path':'/services/training/'}],candidates,analysis)
+        self.assertEqual(choice['path'],'/services/training/')
+        self.assertEqual(set(reason['basis']),{'aio','web'})
+        self.assertEqual(reason['metrics']['ga4']['current']['sessions'],20)
+        self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,{}),[])
+        self.assertIsNone(r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW.replace(hour=6)))
+
+if __name__=='__main__':
+    unittest.main()

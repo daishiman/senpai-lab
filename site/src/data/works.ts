@@ -42,15 +42,15 @@ export const hyogoTalkPhoto: WorkPhoto = {
 export const currentChallenge = {
   name: 'Hyogo AI',
   alternateNames: ['兵庫AI', '兵庫 AI'],
-  title: '仕事でAIに迷ったとき、気軽に聞ける場を広げたい',
+  title: 'AIの疑問を、気軽に聞ける場を広げる',
   targetParticipants: 120,
-  introduction: '2026年10月に万壽本大嗣が仲間と立ち上げた兵庫のAI交流コミュニティです。明石で、仕事で使ったAIの実例を聞き、分からないことを参加者同士で相談できる場を目指しています。',
+  introduction: '2026年10月に万壽本大嗣が仲間と立ち上げた、兵庫のAI交流コミュニティです。明石で、仕事でAIを使う人も、これから学ぶ人も、疑問や実践を持ち寄れる場を目指しています。',
   frequency: '約3か月に1回',
   attendance: 44,
   organizers: 4,
   groupUrl: 'https://hyogo-ai.peatix.com/',
   articleSlug: 'hyogo-ai-community',
-  reflection: '実例をもっと聞きたい、AIについて相談できる機会がほしいという参加者の声を、次の開催に生かしていきます。',
+  reflection: '参加者の声を次の開催に生かし、質問や情報交換ができる地域の場を育てていきます。',
   references: ['note-hyogo-origin', 'youtube-event-feedback'] satisfies EvidenceId[],
 }
 
@@ -155,6 +155,15 @@ export const works: Work[] = [
     references: ['youtube-training', 'youtube-training-demo'],
   },
   {
+    id: 'akashi-training-announcements',
+    group: 'practice',
+    category: '地域メディアの開催告知',
+    title: '明石商工会議所で案内されたAI勉強会・質問会',
+    services: ['training'],
+    description: '明石じゃーなるには、万壽本大嗣による2026年5月16日の体験型勉強会と6月13日のAI質問会の開催案内が掲載されています。AIへの指示や文章生成に関する質問を扱う公開の勉強会です。法人研修の提供内容と開催条件は、サービスページでご案内しています。',
+    references: ['akashi-workshop-may', 'akashi-workshop'],
+  },
+  {
     id: 'in-house-development',
     group: 'practice',
     category: '登壇で紹介した取り組み',
@@ -178,6 +187,19 @@ export const works: Work[] = [
       outcome: '公開動画では、この見直しを続けるうちに何度も直していた箇所が減ったと振り返っています。',
     },
     references: ['youtube-writing', 'youtube-use'],
+  },
+  {
+    id: 'ai-evaluation-practice',
+    group: 'practice',
+    category: '自身の開発・公開検証',
+    title: 'Claude Codeで成果物を評価する仕組みを試した記録',
+    services: ['workflows'],
+    details: {
+      context: '2026年7月4日の本人記事で、Claude Codeを使う仕組みづくりの中で、AIの成果物を評価して修正する工程を組み込んだ試行を紹介しました。',
+      approach: '決められた形式など自動で確かめられる項目と、目的に合っているかなど内容の評価を分けました。評価を増やせばよいと考えず、仕事の完了条件と検証にかかる負担の両方を確認します。',
+      outcome: '2026年8月27日の本人記事では、別の仕組みを作る試行で評価工程が重く、1日で進捗が約3割だったと報告しました。品質や効果はその時点で未確認で、動く試作品を先に作って確かめる進め方へ見直した記録です。',
+    },
+    references: ['note-harness-evaluation', 'note-harness-overevaluation'],
   },
 ]
 

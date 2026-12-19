@@ -35,6 +35,7 @@ test('直近30件の定期監視が埋まっても配信履歴を独立して取
     assert.equal(value.monitor.runs[0].run_id,'cf-47');
     const html=renderOperationHistory(value);
     for (const expected of ['成功','GitHub Actionsログ','Cloudflare監視','Cloudflareの直近の定期点検','正常','失敗','想定外のHTTP応答','定期監視の実行履歴','配信の実行履歴','監視実行の版','管理者本人のログイン']) assert.match(html,new RegExp(expected));
+    assert.doesNotMatch(html,/の表<\/caption>/);
   } finally {
     sqlite.close();
   }

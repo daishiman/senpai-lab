@@ -1,6 +1,4 @@
-import csv
 import json
-from shutil import copyfile
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,8 +19,6 @@ class AioObservationTest(unittest.TestCase):
         self.origin = 'https://senpai-lab.com'
         self.end = date(2026, 12, 13)
         self.rows = aio.questions()
-        for day in (self.end - timedelta(days=7), self.end):
-            save(self.history / 'search-visibility' / f'{day.isoformat()}.json', {'origin': self.origin, 'checks': [{'url': f'{self.origin}/services/workflows/', 'verdict': 'PASS', 'google_canonical': f'{self.origin}/services/workflows/'}]})
 
     def write(self, day, identifier, answer, *, searched=True, question=None, origin=None):
         folder = self.history / 'aio' / day.isoformat()
@@ -37,51 +33,6 @@ class AioObservationTest(unittest.TestCase):
         self.assertEqual(aio.QUESTION_ROUTES['Q108'], aio.QUESTION_ROUTES['Q214'])
         self.assertEqual(aio.QUESTION_ROUTES['Q210'], '/services/ai-adoption/')
         self.assertEqual(aio.QUESTION_ROUTES['Q211'], '/services/training/')
-
-
-    def test_fixed_search_catalog_has_unique_ids_and_existing_pages(self):
-        catalog = aio.search_catalog()
-        self.assertEqual(catalog['S008']['照合先'], '/services/ai-adoption/')
-        self.assertEqual(catalog['S027']['検索語'], '兵庫 ai')
-        self.assertEqual(len(catalog), 38)
-        self.assertEqual(catalog['S029']['照合先'], '/services/workflows/')
-        self.assertEqual(catalog['S032']['対応AI質問ID'], 'Q217')
-        self.assertEqual(catalog['S009']['対応AI質問ID'], 'Q204')
-        self.assertEqual(aio.QUESTION_ROUTES['Q218'], '/services/workflows/')
-        self.assertEqual(catalog['S034']['照合先'], aio.QUESTION_ROUTES['Q219'])
-        self.assertEqual(catalog['S036']['対応AI質問ID'], 'Q220')
-        self.assertEqual(catalog['S036']['照合先'], aio.QUESTION_ROUTES['Q220'])
-        self.assertEqual(set(aio.questions()), set(aio.QUESTION_ROUTES))
-
-    def test_search_catalog_rejects_duplicate_or_unmapped_entries(self):
-        root = self.history.parent / 'fixture'
-        folder = root / 'tools/aio'
-        folder.mkdir(parents=True)
-        for filename in ('senpai-lab-指名.csv', 'senpai-lab-非指名.csv', 'senpai-lab-検索語.csv'):
-            copyfile(aio.ROOT / 'tools/aio' / filename, folder / filename)
-        path = folder / 'senpai-lab-検索語.csv'
-        with path.open(newline='') as source:
-            rows = list(csv.DictReader(source))
-        for update in ({'検索ID': 'S008'}, {'検索ID': 'invalid'}, {'検索語': ''}, {'対応AI質問ID': 'Q999'}, {'照合先': '/unknown/'}):
-            with self.subTest(update=update):
-                records = [{**rows[0], **update}, *rows[1:]]
-                with path.open('w', newline='') as output:
-                    writer = csv.DictWriter(output, fieldnames=list(rows[0]))
-                    writer.writeheader()
-                    writer.writerows(records)
-                with self.assertRaises(ValueError):
-                    aio.search_catalog(root)
-        identified = folder / 'senpai-lab-指名.csv'
-        identified.write_text('質問ID,観点,質問\nQ999,試験,未対応の質問\n', encoding='utf-8')
-        with self.assertRaises(ValueError):
-            aio.questions(root)
-
-    def test_unindexed_page_has_no_automatic_improvement_candidate(self):
-        previous = self.end - timedelta(days=7)
-        self.write(previous, 'Q204', '引用なし')
-        self.write(self.end, 'Q204', '引用なし')
-        save(self.history / 'search-visibility' / f'{self.end.isoformat()}.json', {'origin': self.origin, 'checks': [{'url': f'{self.origin}/services/workflows/', 'verdict': 'NEUTRAL'}]})
-        self.assertEqual(aio.candidates(self.history,self.end,self.origin), [])
 
     def test_comparable_observations_are_required_for_improvement(self):
         previous = self.end - timedelta(days=7)
@@ -98,8 +49,11 @@ class AioObservationTest(unittest.TestCase):
         self.assertEqual(result['scope'], 'aio')
         self.assertEqual(result['path'], '/services/workflows/')
         self.assertEqual(len(result['observations']), 2)
+        self.assertEqual(aio.editorial_priorities(self.history, self.origin, self.end + timedelta(days=7)), [])
+        self.write(previous, 'Q265', '候補なし')
+        self.write(self.end, 'Q265', '候補なし')
         editorial, = aio.editorial_priorities(self.history, self.origin, self.end + timedelta(days=7))
-        self.assertEqual(editorial['question_id'], 'Q204')
+        self.assertEqual(editorial['question_id'], 'Q265')
         self.assertNotIn('answer', editorial)
         self.assertEqual(aio.editorial_priorities(self.history, self.origin, self.end + timedelta(days=40)), [])
 
@@ -122,8 +76,11 @@ class AioObservationTest(unittest.TestCase):
             self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
             public.return_value = (Check('public', '公開', 'ok', '確認済み'), True)
             allowance.return_value = (False, 'サブスク上限')
-            self.assertTrue(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
             observe.assert_not_called()
+            pending = json.loads((self.history / 'aio' / self.end.isoformat() / 'status.json').read_text())
+            self.assertEqual(pending['status'], 'pending')
+            self.assertEqual(pending.get('attempts') or {}, {})
 
     def test_weekly_uses_original_question_set_and_does_not_repeat(self):
         def observe(provider, row, folder, timeout, *, env):
@@ -138,10 +95,245 @@ class AioObservationTest(unittest.TestCase):
             self.assertTrue(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
             self.assertEqual(query.call_count, 3)
             self.assertEqual(allowed.call_count, 3)
-            self.assertEqual([call.args[1]['質問ID'] for call in query.call_args_list], ['Q217', 'Q210', 'Q211'])
             self.assertTrue(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
             self.assertEqual(query.call_count, 3)
             self.assertEqual(json.loads((self.history / 'aio' / self.end.isoformat() / 'status.json').read_text())['status'], 'ok')
+
+    def test_incomplete_records_retry_within_the_attempt_limit(self):
+        rotating = sorted((set(self.rows) & aio.BUYER_QUESTION_IDS) - set(aio.FIXED))
+        selected = [*aio.FIXED, rotating[(self.end.toordinal() // 7) % len(rotating)]]
+        first = selected[0]
+        folder = self.history / 'aio' / self.end.isoformat()
+        folder.mkdir(parents=True)
+        (folder / f'codex-{first}.json').write_text('{壊れた', encoding='utf-8')
+        calls = []
+
+        def observe(provider, row, output, timeout, *, env):
+            calls.append(row['質問ID'])
+            save(output / f"codex-{row['質問ID']}.json", {'取得状態': '取得成功', '検索状態': '未確認'})
+            return False
+
+        with patch('aio_observations.public_check', return_value=(Check('public', '公開', 'ok', '確認済み'), True)), \
+             patch('aio_observations.included_allowance', return_value=(True, '通常利用枠')) as allowed, \
+             patch('aio_observations.subscription_env', return_value={'PATH': '/fixture'}), \
+             patch('aio_observations.observe', side_effect=observe):
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+            self.assertEqual(calls, selected)
+            # 状態記録の無い観測はどのサイトの回答か確かめられないので、再利用せず消さずに退避する。
+            self.assertEqual((folder / 'attempts' / f'superseded-codex-{first}.json').read_text(encoding='utf-8'), '{壊れた')
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+            self.assertEqual(calls, selected + selected)
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+            self.assertEqual(calls, selected + selected)
+            self.assertEqual(allowed.call_count, len(selected) * aio.MAX_ATTEMPTS)
+        status = json.loads((folder / 'status.json').read_text())
+        self.assertEqual(status['status'], 'incomplete')
+        self.assertEqual(status['attempts'][first], aio.MAX_ATTEMPTS)
+        self.assertTrue((folder / f'codex-{first}.json').is_file())
+        (folder / f'codex-{first}.attempt-9.json').write_text('{壊れた', encoding='utf-8')
+        self.assertEqual(aio.candidates(self.history, self.end, self.origin), [])
+
+    def test_observe_exception_is_incomplete_and_keeps_attempts(self):
+        with patch('aio_observations.public_check', return_value=(Check('public', '公開', 'ok', '確認済み'), True)), \
+             patch('aio_observations.included_allowance', return_value=(True, '通常利用枠')), \
+             patch('aio_observations.subscription_env', return_value={'PATH': '/fixture'}), \
+             patch('aio_observations.observe', side_effect=RuntimeError('落ちた')):
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+        status = json.loads((self.history / 'aio' / self.end.isoformat() / 'status.json').read_text())
+        self.assertEqual(status['status'], 'incomplete')
+        self.assertEqual(status['attempts']['Q265'], 1)
+        self.assertFalse(aio.reusable(self.history / 'aio' / 'missing.json'))
+        folder = self.history / 'aio' / self.end.isoformat()
+        incomplete = {'取得状態': '取得成功', '検索状態': '確認済み', '質問ID': 'Q265', '質問': self.rows['Q265']['質問'], '回答': '   '}
+        save(folder / 'codex-Q265.json', incomplete)
+        self.assertFalse(aio.reusable(folder / 'codex-Q265.json', self.rows['Q265']))
+        save(folder / 'codex-Q265.json', {**incomplete, '回答': '本文', '質問': '別の質問'})
+        self.assertFalse(aio.reusable(folder / 'codex-Q265.json', self.rows['Q265']))
+
+    def test_public_check_keeps_attempts_and_other_origin_is_not_reused(self):
+        folder = self.history / 'aio' / self.end.isoformat()
+        save(folder / 'status.json', {'origin': self.origin, 'status': 'incomplete', 'attempts': {'Q265': aio.MAX_ATTEMPTS}})
+        with patch('aio_observations.public_check', return_value=(Check('public', '公開', 'pending', '未公開'), False)), \
+             patch('aio_observations.observe') as observe:
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+            observe.assert_not_called()
+        kept = json.loads((folder / 'status.json').read_text())
+        self.assertEqual(kept['attempts']['Q265'], aio.MAX_ATTEMPTS)
+        save(folder / 'codex-Q265.json', {'取得状態': '取得成功', '検索状態': '確認済み', '質問ID': 'Q265',
+                                          '質問': self.rows['Q265']['質問'], '回答': '別サイトの回答'})
+        save(folder / 'status.json', {'origin': 'https://other.invalid', 'status': 'ok', 'attempts': {'Q265': aio.MAX_ATTEMPTS}})
+        calls = []
+
+        def observe(provider, row, output, timeout, *, env):
+            calls.append(row['質問ID'])
+            self.write(self.end, row['質問ID'], '対象サイトの回答')
+            return True
+
+        with patch('aio_observations.public_check', return_value=(Check('public', '公開', 'ok', '確認済み'), True)), \
+             patch('aio_observations.included_allowance', return_value=(True, '通常利用枠')), \
+             patch('aio_observations.subscription_env', return_value={'PATH': '/fixture'}), \
+             patch('aio_observations.observe', side_effect=observe):
+            self.assertTrue(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+        self.assertIn('Q265', calls)
+        self.assertTrue(any(path.name.startswith('superseded-') for path in (folder / 'attempts').glob('*.json')))
+
+    def test_unreadable_or_siteless_status_keeps_attempt_cap_and_history(self):
+        folder = self.history / 'aio' / self.end.isoformat()
+        archive = folder / 'attempts'
+        answer = {'取得状態': '取得成功', '検索状態': '確認済み', '質問ID': 'Q104', '質問': self.rows['Q104']['質問'], '回答': '出所不明の回答'}
+        calls = []
+
+        def observe(provider, row, output, timeout, *, env):
+            calls.append(row['質問ID'])
+            return False
+
+        gates = (patch('aio_observations.public_check', return_value=(Check('public', '公開', 'ok', '確認済み'), True)),
+                 patch('aio_observations.included_allowance', return_value=(True, '通常利用枠')),
+                 patch('aio_observations.subscription_env', return_value={'PATH': '/fixture'}),
+                 patch('aio_observations.observe', side_effect=observe))
+        # 状態記録が壊れても、ディスクに残った2回分の試行から上限に達していると分かる。
+        save(folder / 'codex-Q104.json', answer)
+        save(archive / 'Q104.attempt-1.json', answer)
+        save(archive / 'superseded-codex-Q104.json', {'既存': '退避済み'})
+        (folder / 'status.json').write_text('{壊れた', encoding='utf-8')
+        with gates[0], gates[1], gates[2], gates[3]:
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+        self.assertNotIn('Q104', calls)
+        status = json.loads((folder / 'status.json').read_text())
+        self.assertEqual(status['attempts']['Q104'], aio.MAX_ATTEMPTS)
+        self.assertEqual(status['origin'], self.origin)
+        # 出所の分からない回答は候補集計の外へ移すだけで、既存の退避も壊れた状態記録も上書きしない。
+        self.assertFalse((folder / 'codex-Q104.json').exists())
+        self.assertEqual(json.loads((archive / 'superseded-codex-Q104.json').read_text()), {'既存': '退避済み'})
+        self.assertEqual(json.loads((archive / 'superseded-codex-Q104-1.json').read_text())['回答'], '出所不明の回答')
+        self.assertEqual((archive / 'superseded-status.json').read_text(encoding='utf-8'), '{壊れた')
+        self.assertEqual(aio.candidates(self.history, self.end, self.origin), [])
+
+        # 対象サイトの書かれていない状態記録も同じサイトとみなさず、回答を再利用しない。
+        calls.clear()
+        save(folder / 'codex-Q104.json', answer)
+        save(folder / 'status.json', {'status': 'ok', 'attempts': {'Q104': 1}})
+        with gates[0], gates[1], gates[2], gates[3]:
+            aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False)
+        self.assertNotIn('Q104', calls)
+        self.assertTrue((archive / 'superseded-status-1.json').is_file())
+        self.assertFalse((folder / 'codex-Q104.json').exists())
+
+    def selected(self):
+        rotating = sorted((set(self.rows) & aio.BUYER_QUESTION_IDS) - set(aio.FIXED))
+        return [*aio.FIXED, rotating[(self.end.toordinal() // 7) % len(rotating)]]
+
+    def gates(self, observe, allowance=(True, '通常利用枠')):
+        allowance = patch('aio_observations.included_allowance', side_effect=allowance) if callable(allowance) \
+            else patch('aio_observations.included_allowance', return_value=allowance)
+        return (patch('aio_observations.public_check', return_value=(Check('public', '公開', 'ok', '確認済み'), True)), allowance,
+                patch('aio_observations.subscription_env', return_value={'PATH': '/fixture'}),
+                patch('aio_observations.observe', side_effect=observe))
+
+    def test_only_fetched_and_search_confirmed_records_are_reused_on_the_same_site(self):
+        """T14: 同じサイトでも、欠損・破損・未確認・取得失敗の記録は再利用せず、履歴を残して未完了を返す。"""
+        fixed, rotating = aio.FIXED, self.selected()[2]
+        folder = self.history / 'aio' / self.end.isoformat()
+        self.write(self.end, fixed[0], '確認済みの回答')
+        (folder / f'codex-{fixed[1]}.json').write_text('{壊れた', encoding='utf-8')
+        save(folder / 'status.json', {'origin': self.origin, 'status': 'incomplete', 'attempts': {fixed[0]: 1, fixed[1]: 1}})
+        failed = {**self.rows[rotating], 'AI': 'codex', '回答': '途中まで', '取得状態': '取得失敗', '検索状態': '確認済み'}
+        calls = []
+
+        def observe(provider, row, output, timeout, *, env):
+            calls.append(row['質問ID'])
+            # 再観測しても検索の確認が取れない。
+            save(output / f"codex-{row['質問ID']}.json", {**self.rows[row['質問ID']], 'AI': 'codex', '回答': '未確認の回答',
+                                                       '取得状態': '取得成功', '検索状態': '未確認'})
+            return False
+
+        for case, prepare in (('missing', lambda: None), ('fetch-failed', lambda: save(folder / f'codex-{rotating}.json', failed))):
+            with self.subTest(case=case):
+                calls.clear()
+                prepare()
+                gates = self.gates(observe)
+                with gates[0], gates[1], gates[2], gates[3]:
+                    self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+                status = json.loads((folder / 'status.json').read_text())
+                self.assertEqual(status['status'], 'incomplete')
+                self.assertEqual(status['detail'], f'AIO検索確認 1/{len(self.selected())}件')
+                # 取得成功かつ検索確認済みの記録だけは再観測しない。
+                self.assertNotIn(fixed[0], calls)
+                self.assertEqual(json.loads((folder / f'codex-{fixed[0]}.json').read_text())['回答'], '確認済みの回答')
+                if case == 'missing':
+                    self.assertEqual(calls, [fixed[1], rotating])
+                    self.assertEqual(status['attempts'], {fixed[0]: 1, fixed[1]: 2, rotating: 1})
+                    # 壊れた記録は消さずに試行の履歴として残す。
+                    self.assertEqual((folder / 'attempts' / f'{fixed[1]}.attempt-2.json').read_text(encoding='utf-8'), '{壊れた')
+                else:
+                    # 上限に達した質問は再試行せず、未確認のまま未完了とする。
+                    self.assertEqual(calls, [rotating])
+                    self.assertEqual(status['attempts'], {fixed[0]: 1, fixed[1]: 2, rotating: 2})
+                    self.assertEqual(json.loads((folder / 'attempts' / f'{rotating}.attempt-2.json').read_text())['取得状態'], '取得失敗')
+        # 未確認の記録は効果測定の観測にも使わない。確認済みの記録だけを使う。
+        self.assertIsNone(aio.current_evidence(self.history, self.end, self.origin, rotating))
+        self.assertIsNone(aio.current_evidence(self.history, self.end, self.origin, fixed[1]))
+        self.assertEqual(aio.current_evidence(self.history, self.end, self.origin, fixed[0])['answer'], '確認済みの回答')
+
+    def test_allowance_shortage_after_an_attempt_keeps_files_and_attempts(self):
+        """T14: 前の試行の後で利用枠が足りないときは、観測を始めず、記録と試行回数をそのまま残す。"""
+        fixed = aio.FIXED
+        folder = self.history / 'aio' / self.end.isoformat()
+        unconfirmed = {**self.rows[fixed[0]], 'AI': 'codex', '回答': '前回の回答', '取得状態': '取得成功', '検索状態': '未確認'}
+        save(folder / f'codex-{fixed[0]}.json', unconfirmed)
+        save(folder / 'status.json', {'origin': self.origin, 'status': 'incomplete', 'attempts': {fixed[0]: 1}})
+        before = (folder / f'codex-{fixed[0]}.json').read_text()
+        gates = self.gates(lambda *args, **kwargs: self.fail('利用枠の確認前に観測した'), allowance=(False, '通常利用枠の残りが不足'))
+        with gates[0], gates[1] as allowed, gates[2], gates[3] as observe:
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+        observe.assert_not_called()
+        allowed.assert_called_once_with()
+        self.assertEqual((folder / f'codex-{fixed[0]}.json').read_text(), before)
+        self.assertFalse((folder / 'attempts').exists())
+        status = json.loads((folder / 'status.json').read_text())
+        self.assertEqual((status['status'], status['detail'], status['attempts']), ('pending', '通常利用枠の残りが不足', {fixed[0]: 1}))
+
+    def test_allowance_is_checked_before_each_retry_and_stops_midway(self):
+        """T14: 利用枠は再試行ごとに確かめ、途中で尽きたらそれ以上観測せず未完了を返す。"""
+        answers = iter([(True, '通常利用枠'), (False, '通常利用枠の残りが不足')])
+        calls = []
+
+        def observe(provider, row, output, timeout, *, env):
+            calls.append(row['質問ID'])
+            self.write(self.end, row['質問ID'], '確認済みの回答')
+            return True
+
+        gates = self.gates(observe, allowance=lambda: next(answers))
+        with gates[0], gates[1] as allowed, gates[2], gates[3]:
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+        self.assertEqual(calls, [aio.FIXED[0]])
+        self.assertEqual(allowed.call_count, 2)
+        status = json.loads((self.history / 'aio' / self.end.isoformat() / 'status.json').read_text())
+        self.assertEqual((status['status'], status['attempts']), ('pending', {aio.FIXED[0]: 1}))
+
+    def test_retry_after_unconfirmed_attempt_completes_and_keeps_the_first_attempt(self):
+        """T14: 未確認の後の再試行で確認できれば完了とし、前の試行は履歴に残す。"""
+        attempt = {}
+
+        def observe(provider, row, output, timeout, *, env):
+            identifier = row['質問ID']
+            attempt[identifier] = attempt.get(identifier, 0) + 1
+            save(output / f'codex-{identifier}.json', {**self.rows[identifier], 'AI': 'codex', '回答': f'回答{attempt[identifier]}',
+                                                       '取得状態': '取得成功', '検索状態': '確認済み' if attempt[identifier] > 1 else '未確認'})
+            return attempt[identifier] > 1
+
+        gates = self.gates(observe)
+        with gates[0], gates[1], gates[2], gates[3]:
+            self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+            self.assertTrue(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+            # 完了した週は再観測しない。
+            self.assertTrue(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
+        folder = self.history / 'aio' / self.end.isoformat()
+        status = json.loads((folder / 'status.json').read_text())
+        self.assertEqual((status['status'], status['attempts']), ('ok', {identifier: 2 for identifier in self.selected()}))
+        for identifier in self.selected():
+            self.assertEqual(json.loads((folder / 'attempts' / f'{identifier}.attempt-2.json').read_text())['回答'], '回答1')
+            self.assertEqual(json.loads((folder / f'codex-{identifier}.json').read_text())['回答'], '回答2')
 
     def test_new_unverified_claim_or_price_is_rejected_even_if_aio_suggests_it(self):
         quote = '中小企業の仕事の流れを確認してAIを使った業務の仕組みを設計します。'

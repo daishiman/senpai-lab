@@ -1,5 +1,6 @@
 ---
 import PhraseText from './PhraseText.astro'
+import { pageOverrides } from '../lib/site-data'
 
 interface Props {
   title: string
@@ -11,12 +12,14 @@ interface Props {
 
 const { title, titleParts, description, eyebrow, compact = false } = Astro.props
 const paragraphs = description?.split(/\n+/).filter(Boolean) ?? []
+const extra = pageOverrides[Astro.url.pathname]?.intro
 ---
 
 <div class:list={['intro', { compact }]}>
   {eyebrow && <p class="eyebrow intro-eyebrow"><PhraseText text={eyebrow} /></p>}
   <h1 class:list={{ 'phrase-title': titleParts }}>{titleParts ? titleParts.map(part => <span><PhraseText text={part} /></span>) : <PhraseText text={title} />}</h1>
   {paragraphs.map(paragraph => <p><PhraseText text={paragraph} /></p>)}
+  {extra && <p><PhraseText text={extra} /></p>}
   <slot />
 </div>
 

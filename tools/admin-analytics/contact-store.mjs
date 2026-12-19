@@ -182,7 +182,7 @@ async function upsertContact(d1, { source, source_id, name, email, subject, body
   const id = uuid();
   const statements = [];
   // バッチ内でも受信IDを確認することで、同時再送で連絡者だけを追加しない。
-  const newContact = 'NOT EXISTS (SELECT 1 FROM contacts WHERE source=? AND source_id=?)';
+  const newContact = 'NOT EXISTS (SELECT 1 FROM contacts WHERE source=? AND source_id=?) AND NOT EXISTS (SELECT 1 FROM line_events WHERE ?=\'line\' AND message_id=? AND unsent=1)';
   let personExpression = '?';
   let personBindings = [null];
   const hasPerson = Boolean(normalizedEmail || lineUserId || name);
@@ -193,7 +193,7 @@ async function upsertContact(d1, { source, source_id, name, email, subject, body
       `INSERT OR IGNORE INTO people (id,name,email,line_user_id,line_display_name,first_contact_at,last_contact_at,created_at,updated_at)
        SELECT ?,?,?,?,?,?,?,?,? WHERE ${newContact}`
     ).bind(personId, name ?? '', normalizedEmail, lineUserId, lineUserId ? name || null : null,
-      timestamp, timestamp, timestamp, timestamp, source, sourceId));
+      timestamp, timestamp, timestamp, timestamp, source, sourceId, source, sourceId));
     // LINE IDがあればLINE ID、なければメールを照合。未一致時は候補のIDを使用する。
     // 候補が保存されていなければ外部キー制約でバッチ全体が失敗する。
     personExpression = column ? `COALESCE((SELECT id FROM people WHERE ${column}=?), ?)` : '?';
@@ -203,7 +203,7 @@ async function upsertContact(d1, { source, source_id, name, email, subject, body
     `INSERT INTO contacts (id,source,source_id,person_id,name,email,subject,body,status,received_at,created_at,updated_at,metadata)
      SELECT ?,?,?,${personExpression},?,?,?,?,'new',?,?,?,? WHERE ${newContact}`
   ).bind(id, source, sourceId, ...personBindings, name ?? '', normalizedEmail, subject ?? '', body ?? '',
-    timestamp, now, now, JSON.stringify(metadata ?? {}), source, sourceId));
+    timestamp, now, now, JSON.stringify(metadata ?? {}), source, sourceId, source, sourceId));
   if (hasPerson) {
     // このバッチで新規作成された問い合わせの連絡者だけを更新する。
     statements.push(d1.prepare(`UPDATE people SET first_contact_at=MIN(first_contact_at,?),last_contact_at=MAX(last_contact_at,?),
@@ -214,7 +214,12 @@ async function upsertContact(d1, { source, source_id, name, email, subject, body
   await d1.batch(statements);
 
   const saved = sourceId !== null ? await loadExisting() : await d1.prepare('SELECT id,metadata FROM contacts WHERE id=?').bind(id).first();
-  if (!saved) throw new Error('問い合わせの保存に失敗しました');
+  if (!saved) {
+    if (source === 'line' && await d1.prepare('SELECT id FROM line_events WHERE message_id=? AND unsent=1').bind(sourceId).first()) {
+      return { id: null, created: false, unsent: true };
+    }
+    throw new Error('問い合わせの保存に失敗しました');
+  }
   const created = saved.id === id;
   if (!created) await completeContactMetadata(d1, saved, source, metadata, now);
   return { id: saved.id, created };
@@ -235,12 +240,15 @@ async function upsertLineEvent(d1, event) {
 }
 
 async function markLineUnsent(d1, messageId) {
-  // 取消が先に届いた場合も記録し、後から届く再送で本文を復元しない。
-  await d1.prepare(`INSERT OR IGNORE INTO line_events (id,message_id,event_type,user_id,timestamp,payload,unsent,created_at)
-    VALUES (?,?,'unsend','',?,'{}',1,?)`).bind(uuid(),messageId,Date.now(),new Date().toISOString()).run();
-  await d1.prepare("UPDATE line_events SET unsent=1,payload='{}',reply_token=NULL WHERE message_id=?").bind(messageId).run();
-  await d1.prepare("UPDATE contacts SET body='（送信取消されました）',subject='',metadata='{}',updated_at=? WHERE source='line' AND source_id=?")
-    .bind(new Date().toISOString(),messageId).run();
+  // 取消の記録と既存本文の消去を、途中の状態が残らない一つのトランザクションにする。
+  const now = new Date().toISOString();
+  await d1.batch([
+    d1.prepare(`INSERT OR IGNORE INTO line_events (id,message_id,event_type,user_id,timestamp,payload,unsent,created_at)
+      VALUES (?,?,'unsend','',?,'{}',1,?)`).bind(uuid(),messageId,Date.now(),now),
+    d1.prepare("UPDATE line_events SET unsent=1,payload='{}',reply_token=NULL WHERE message_id=?").bind(messageId),
+    d1.prepare("UPDATE contacts SET body='（送信取消されました）',subject='',metadata='{}',updated_at=? WHERE source='line' AND source_id=?")
+      .bind(now,messageId),
+  ]);
 }
 
 async function updateLineProfile(d1, userId, displayName) {

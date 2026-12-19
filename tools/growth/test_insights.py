@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import date, timedelta
 import json
 from pathlib import Path
@@ -22,6 +23,14 @@ def write(path, value):
 def scope(current, previous, missing=(), previous_missing=()):
     return {'end': END.isoformat(), 'missing': list(missing), 'previous_missing': list(previous_missing),
             'current': current, 'previous': previous}
+
+
+def aio_signal(question_id, path, question, cited=(False, False), provider='Codex'):
+    """aio_observations.candidates と同じ形の、同じ質問の2回の観測。"""
+    return {'scope': 'aio', 'path': path, 'question_id': question_id,
+            'reason': '同一質問の２回の直接出典未確認' if not any(cited) else '専門性の説明・事実の一致を比較',
+            'observations': [{'provider': provider, 'question': question, 'question_id': question_id, 'target_cited': value,
+                              'official_urls': [], 'answer': f'回答{index}'} for index, value in enumerate(cited)]}
 
 
 def ga(sources, **extra):
@@ -93,30 +102,6 @@ class InsightsTest(unittest.TestCase):
         self.assertIsNone(trend['new_returning']['returning'][0])
         self.assertEqual((trend['ga_end'], trend['search_end']), (ga_end.isoformat(), END.isoformat()))
 
-    def test_search_empty_zero_limited_and_missing_are_distinct(self):
-        for offset, rows, limited in [(4, {}, False), (3, {'/': [0, 0]}, False),
-                                      (2, {'/': [4, 1]}, True), (0, {'/': [10, 2]}, False)]:
-            day = (END - timedelta(days=offset)).isoformat()
-            write(self.history / 'daily' / day / 'overall.json', {
-                'date': day, 'origin': ORIGIN, 'rows': rows, 'limited': limited,
-            })
-        trend = insights.daily_trend(ORIGIN, END, END + timedelta(days=1), history=self.history)
-        self.assertEqual(trend['impressions'], [None, 0, None, None, 10, None])
-        self.assertEqual(trend['clicks'], [None, 0, None, None, 2, None])
-        self.assertEqual(trend['search_status']['overall'], ['no_data', 'observed', 'limited', 'missing', 'observed', 'not_due'])
-        all_empty = scope({}, {})
-        all_empty.update(no_data=['d'] * 7, previous_no_data=['d'] * 7)
-        partial = scope({'/': [0, 0]}, {'/': [5, 1]})
-        partial.update(no_data=['d'], previous_no_data=[])
-        result = insights.acquisition({'scopes': {'overall': all_empty, 'generativeAi': partial}})['search']
-        self.assertIsNone(result['overall']['impressions'])
-        self.assertIsNone(result['overall']['clicks'])
-        self.assertEqual((result['overall']['days'], result['overall']['observed_days']), (7, 0))
-        self.assertEqual((result['generativeAi']['impressions'], result['generativeAi']['clicks']), (0, 0))
-        self.assertEqual(result['generativeAi']['observed_days'], 6)
-        self.assertIsNone(result['generativeAi']['previous_impressions'])
-        self.assertIsNone(insights.acquisition({'scopes': {'overall': scope({}, {})}})['search']['overall']['impressions'])
-
     def test_acquisition_compares_only_complete_periods(self):
         analysis = {'scopes': {
             'ga4': scope(ga({'google / organic': 30, 'x.com / referral': 8}), ga({'google / organic': 20})),
@@ -163,80 +148,6 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(insights.aio_summary(self.history, 'https://example.com', END, rows)['questions'], [])
         with patch('aio_observations.questions', side_effect=OSError):
             self.assertEqual(insights.aio_summary(self.history, ORIGIN, END, rows)['questions'], [])
-
-    def test_google_overviews_are_separate_partial_observations_and_origin_specific(self):
-        folder = self.history / 'aio' / 'google-overviews'
-        base = {'origin': ORIGIN, 'surface': 'google_overviews', 'observed_at': '2026-12-19T12:00:00+09:00'}
-        write(folder / '2026-12-19.json', {**base, 'observations': [
-            {'query': '明石 AI導入支援 中小企業', 'query_id': 'S008', 'overview_seen': True,
-             'official_link_observed': False, 'coverage': 'visible_portion', 'opening_checked': True, 'opening_recommended': False,
-             'reference_order_checked': True, 'first_reference': 'https://example.com/article?tracking=secret#x', 'references': [
-                 'https://example.com/article?tracking=secret#x', 'https://127.0.0.1/admin', 'https://user:secret@example.com/private']},
-            {'query': '過去の観測語', 'query_id': 'S008', 'overview_seen': None, 'official_link_observed': False,
-             'coverage': 'visible_portion', 'references': []},
-            {'query': '明石 AIハーネス 構築', 'query_id': 'S009', 'overview_seen': True, 'official_link_observed': True,
-             'opening_checked': True, 'opening_recommended': True, 'reference_order_checked': True,
-             'first_reference': f'{ORIGIN}/services/workflows/', 'references': [f'{ORIGIN}/services/workflows/']},
-            {'query': '昔の記録', 'overview_seen': True, 'opening_recommended': False,
-             'reference_order_checked': True, 'first_reference': 'https://other.invalid/', 'references': [f'{ORIGIN}/']},
-        ]})
-        write(folder / '2026-12-20.json', {**base, 'origin': 'https://other.example', 'observations': []})
-        result = insights.aio_summary(self.history, ORIGIN, END)
-        self.assertEqual(result['questions'], [])
-        self.assertEqual(result['google_overviews']['observed_at'], base['observed_at'])
-        rows = result['google_overviews']['observations']
-        self.assertEqual(rows[0]['references'], ['https://example.com/article'])
-        self.assertFalse(rows[0]['official_link_observed'])
-        self.assertFalse(rows[0]['opening_recommended'])
-        self.assertFalse(rows[0]['first_reference_is_target'])
-        self.assertIsNone(rows[0]['target_page_link_observed'])
-        self.assertFalse(rows[0]['first_reference_is_expected_page'])
-        self.assertEqual(rows[0]['coverage'], 'visible_portion')
-        self.assertTrue(rows[0]['catalog_match'])
-        self.assertFalse(rows[1]['catalog_match'])
-        self.assertIsNone(rows[1]['official_link_observed'])
-        self.assertIsNone(rows[1]['opening_recommended'])
-        self.assertIsNone(rows[1]['first_reference_is_target'])
-        self.assertTrue(rows[2]['opening_recommended'])
-        self.assertTrue(rows[2]['first_reference_is_target'])
-        self.assertEqual(rows[2]['target_page'], '/services/workflows/')
-        self.assertTrue(rows[2]['target_page_link_observed'])
-        self.assertTrue(rows[2]['first_reference_is_expected_page'])
-        self.assertIsNone(rows[3]['opening_recommended'])
-        self.assertIsNone(rows[3]['first_reference_is_target'])
-        self.assertIsNone(insights.aio_summary(self.history, 'https://unrelated.example', END)['google_overviews'])
-
-    def test_service_search_keeps_providers_and_unobserved_results_separate(self):
-        from aio_observations import questions
-        question = questions()['Q204']
-        folder = self.history / 'aio' / 'service-search' / '2026-12-19'
-        write(folder / 'status.json', {'origin': ORIGIN, 'questions': ['Q204', 'unknown'],
-             'leading_examples': {'claude-Q204': {'name': '例示事業者'}, 'codex-Q204': {'name': '未確認の名称'}}})
-        base = {**question, '取得状態': '取得成功', '検索状態': '確認済み'}
-        write(folder / 'claude-Q204.json', {**base, 'AI': 'claude', '回答': f'例示事業者 {ORIGIN}/services/workflows/'})
-        write(folder / 'codex-Q204.json', {**base, 'AI': 'codex', '回答': '候補なし'})
-        results = insights.aio_summary(self.history, ORIGIN, END)['service_search']['observations']
-        self.assertEqual([row['provider'] for row in results], ['claude', 'grok', 'codex'])
-        self.assertEqual([row['cited'] for row in results], [True, None, False])
-        self.assertEqual([row['leading_example'] for row in results], ['例示事業者', None, None])
-
-    def test_search_visibility_preserves_known_unindexed_count_and_unknown_api_failure(self):
-        folder = self.history / 'search-visibility'
-        write(folder / '2026-12-19.json', {
-            'date': '2026-12-19', 'origin': ORIGIN, 'status': 'observed', 'detail': '24件点検済み',
-            'indexed_count': 0, 'total': 24, 'sitemap_registered': False, 'checks': [{'url': ORIGIN + '/'}],
-        })
-        write(folder / '2026-12-20.json', {'date': '2026-12-20', 'origin': 'https://other.example', 'status': 'ok'})
-        result = insights.aio_summary(self.history, ORIGIN, END)['search_visibility']
-        self.assertEqual(result, {'date': '2026-12-19', 'origin': ORIGIN, 'status': 'observed', 'detail': '24件点検済み',
-                                  'indexed_count': 0, 'total': 24, 'sitemap_registered': False})
-        write(folder / '2026-12-21.json', {'date': '2026-12-21', 'origin': ORIGIN, 'status': 'failed',
-                                            'detail': 'API取得失敗', 'indexed_count': 0, 'total': 24, 'sitemap_registered': None})
-        result = insights.aio_summary(self.history, ORIGIN, END)['search_visibility']
-        self.assertEqual(result['status'], 'failed')
-        self.assertIsNone(result['indexed_count'])
-        self.assertIsNone(result['sitemap_registered'])
-        self.assertIsNone(insights.aio_summary(self.history, 'https://unknown.example', END)['search_visibility'])
 
     def test_reading_improvement_essence_and_system_records_are_combined(self):
         week = self.history / 'readings' / '2026-12-14'
@@ -299,18 +210,18 @@ class InsightsTest(unittest.TestCase):
         acquisition = {'queries': [{'query': 'AI `研修` <b>', 'path': '/services/training/', 'impressions': 120, 'clicks': 1, 'ctr': 1 / 120},
                                    {'query': '多い', 'path': '/', 'impressions': 900, 'clicks': 90, 'ctr': 0.1},
                                    {'query': '少ない', 'path': '/', 'impressions': 0, 'clicks': 0, 'ctr': None}]}
-        aio = {'end': END.isoformat(), 'eligible_questions':['Q101'], 'questions': [{'id': 'Q101', 'question': '支援内容', 'target': '/services/', 'cited': False,
-                                                       'official_urls': 0, 'provider': None},
-                                                      {'id': 'Q102', 'question': '相談', 'target': '/contact/', 'cited': True,
-                                                       'official_urls': 1, 'provider': 'Codex'}]}
+        signals = [aio_signal('Q101', '/services/', '支援内容'), aio_signal('Q102', '/contact/', '相談')]
         readings = [{'weekEnd': '2026-12-14', 'status': 'pending', 'detail': 'AI実行は費用条件確認待ち'},
                     {'weekEnd': '2026-12-07', 'status': 'failed', 'detail': '取得失敗'}]
-        improvements = [{'period_end': '2026-11-15', 'status': 'updated', 'path': '/services/', 'next_evaluation': '2026-12-06', 'effect': None},
+        improvements = [{'period_end': '2026-11-15', 'status': 'updated', 'path': '/services/', 'next_evaluation': '2026-12-06', 'effect': None,
+                         'recommendation_id': 'ctr-11111111'},
                         {'period_end': '2026-11-08', 'status': 'updated', 'path': '/', 'next_evaluation': '2026-11-29',
+                         'recommendation_id': 'cta-home',
                          'effect': {'baseline_rate': 0.05, 'observed_rate': 0.03, 'difference': -0.02, 'observation_end': '2026-11-29'}},
                         {'period_end': '2026-11-01', 'status': 'updated', 'path': '/', 'next_evaluation': '2099-01-01', 'effect': None}]
         status = {'configured': ['GA4'], 'ai_enabled': False, 'auto_reload_off_confirmed': False}
-        values = dict(analysis=analysis, acquisition_data=acquisition, aio=aio, readings=readings,
+        targets = insights.improvement_targets(analysis['opportunities'], signals, improvements, insights.week_end(END))
+        values = dict(analysis=analysis, acquisition_data=acquisition, targets=targets, readings=readings,
                       improvements=improvements, status=status, end=END)
         values.update(overrides)
         return {row['id']: row for row in insights.candidates(**values)}
@@ -331,14 +242,14 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(len([key for key in items if key.startswith('query-')]), 1)
         self.assertEqual([row['title'] for key, row in items.items() if key.startswith('engage-')], ['/articles/ の冒頭で要点を示す'])
         self.assertIn('aio-Q101', items)
-        self.assertNotIn('aio-Q102', items)
-        gated = self.candidates(aio={'end': END.isoformat(), 'questions': [], 'search_visibility': {'indexed_count': 0, 'total': 24, 'sitemap_registered': False}})
-        self.assertIn('search-index-visibility', gated)
-        self.assertEqual(insights.rank(list(gated.values()))[0]['id'], 'search-index-visibility')
-        pending = self.candidates(aio={'end': END.isoformat(),'questions': [],'search_visibility':{'indexed_count':None,'total':24,'sitemap_registered':None}})
-        self.assertNotIn('search-index-visibility', pending)
+        self.assertEqual(items['aio-Q101']['automation'], 'auto')
+        self.assertIn('2回続けて /services/ が出典として確認できませんでした', items['aio-Q101']['why'])
+        # 自動改善の対象外のページは、同じIDのまま手動の施策として残す。
+        self.assertEqual((items['aio-Q102']['automation'], items['aio-Q102']['blocked']), ('manual', 'not-allowed'))
         self.assertIn('evaluate-2026-11-15', items)
         self.assertIn('revisit-2026-11-08', items)
+        self.assertEqual(items['evaluate-2026-11-15']['recommendation_id'], 'ctr-11111111')
+        self.assertEqual(items['revisit-2026-11-08']['recommendation_id'], 'cta-home')
         self.assertNotIn('evaluate-2026-11-01', items)
         self.assertEqual(items['article-resume']['automation'], 'manual')
         self.assertIn('ai_enabled', items['article-resume']['how'])
@@ -541,6 +452,265 @@ class InsightsTest(unittest.TestCase):
         with patch.object(insights, 'score', return_value=10), patch.object(insights, 'ai_analysis', return_value={'status': 'pending'}) as ai:
             insights.build(ORIGIN, END, analysis, configured=[], private=self.private, use_ai=True, history=self.history, root=self.root)
         ai.assert_called_once()
+
+    def test_recommendation_id_stable_for_same_candidate(self):
+        """T15: recommendation_id が同じ候補で安定した値を返す。"""
+        self.assertEqual(insights.recommendation_id({'scope': 'ga4', 'path': '/'}), 'cta-home')
+        self.assertEqual(insights.recommendation_id({'scope': 'aio', 'question_id': 'Q101'}), 'aio-Q101')
+        ctr_id = insights.recommendation_id({'scope': 'overall', 'path': '/services/'})
+        self.assertTrue(ctr_id.startswith('ctr-'))
+        self.assertEqual(ctr_id, insights.recommendation_id({'scope': 'overall', 'path': '/services/'}))
+        self.assertNotEqual(ctr_id, insights.recommendation_id({'scope': 'overall', 'path': '/about/'}))
+
+    def test_improvement_history_includes_recommendation_id(self):
+        """T15: 改善記録に recommendation_id が含まれる。"""
+        run = self.history / 'improvements' / '2026-12-01'
+        write(run / 'status.json', {'status': 'updated', 'path': '/services/', 'recommendation_id': 'ctr-abc12345',
+                                    'next_evaluation': '2026-12-22', 'after': {'title': '見出し'}})
+        result = insights.improvement_history(self.history)
+        self.assertEqual(result[0]['recommendation_id'], 'ctr-abc12345')
+
+    def test_improvement_history_passes_recorded_change_fields_only_when_present(self):
+        """T15: 変更前・記録日時・変更前の値・変更日・AI引用の観測結果を、記録にあるときだけ管理画面へ渡す。"""
+        full = self.history / 'improvements' / '2026-11-29'
+        baseline = {'scope': 'overall', 'path': '/services/', 'views': 120, 'clicks': 3, 'previous_views': 110, 'previous_clicks': 6}
+        write(full / 'status.json', {
+            'status': 'updated', 'path': '/services/', 'recommendation_id': 'aio-Q101', 'recorded_at': '2026-11-29T09:00:00+09:00',
+            'before': {'title': '偽の旧見出し'}, 'before_display': {'title': '偽の表示見出し | senpai-lab', 'description': '偽の表示説明'},
+            'after': {'title': '偽の新見出し'}, 'baseline': baseline, 'next_evaluation': '2026-12-20'})
+        aio_run = self.history / 'improvements' / '2026-11-22'
+        write(aio_run / 'status.json', {'status': 'updated', 'path': '/services/', 'baseline': {
+            'scope': 'aio', 'path': '/services/', 'question_id': 'Q101', 'reason': '偽の理由',
+            'observations': [{'provider': 'Codex', 'question_id': 'Q101', 'target_cited': False, 'answer': '偽の回答'}, '壊れた観測']}})
+        write(self.history / 'effects' / '2026-11-29' / '2026-12-20.json', {
+            'path': '/services/', 'scope': 'aio', 'change_date': '2026-11-29', 'observation_end': '2026-12-20',
+            'recommendation_id': 'aio-Q101',
+            'observation': {'provider': 'codex', 'target_cited': False, 'question': '偽の質問', 'answer': '偽の回答', 'official_urls': []}})
+        sparse = self.history / 'improvements' / '2026-12-06'
+        write(sparse / 'status.json', {'status': 'updated', 'path': '/services/training/', 'before': None, 'next_evaluation': '2026-12-27'})
+        write(self.history / 'effects' / '2026-12-06' / '2026-12-27.json', {'scope': 'aio', 'observation': '壊れた観測'})
+        latest, recorded, aio_record = insights.improvement_history(self.history)
+        self.assertEqual(aio_record['baseline'], {'scope': 'aio', 'path': '/services/', 'question_id': 'Q101', 'reason': '偽の理由',
+                                                  'observations': [{'question_id': 'Q101', 'target_cited': False, 'provider': 'Codex'}]})
+        self.assertEqual(recorded['before'], {'title': '偽の旧見出し'})
+        self.assertEqual(recorded['before_display'], {'title': '偽の表示見出し | senpai-lab', 'description': '偽の表示説明'})
+        self.assertEqual(recorded['recorded_at'], '2026-11-29T09:00:00+09:00')
+        self.assertEqual(recorded['baseline'], baseline)
+        self.assertEqual(recorded['effect']['change_date'], '2026-11-29')
+        # AI引用の効果は、引用の判定と回答元だけを渡す。第三者の回答本文は渡さない。
+        self.assertEqual(recorded['effect']['observation'], {'target_cited': False, 'provider': 'codex'})
+        # 記録に無い項目は作らない。値の無い変更前も省く。
+        for key in ('before', 'before_display', 'recorded_at', 'baseline'):
+            with self.subTest(key=key):
+                self.assertNotIn(key, latest)
+        self.assertNotIn('change_date', latest['effect'])
+        self.assertNotIn('observation', latest['effect'])
+
+    def seed_saved_history(self, history):
+        """DBに取り込まれる日次・期間分析・監視の記録を、偽の値で置く。"""
+        write(history / 'daily' / '2026-12-12' / 'overall.json', {'date': '2026-12-12', 'origin': ORIGIN, 'rows': {'/': [10, 1]}})
+        write(history / 'analysis' / f'{END}.json', {'end': END.isoformat(), 'origin': ORIGIN, 'scopes': {}})
+        write(history / 'collection' / '2026-12-13.json', {'date': '2026-12-13', 'detail': '集計完了', 'exit_code': 0})
+
+    def build_saved(self, history, analysis=None):
+        with patch.object(insights, 'score', side_effect=lambda row: row['impact'] * 100):
+            return insights.build(ORIGIN, END, analysis or {'scopes': {}, 'opportunities': [], 'traffic': []},
+                                  configured=[], private=self.private, ga_end=END, history=history, root=self.root)
+
+    def saved_state(self, history):
+        """JSON・Markdown・DBの件数・DBに登録した内容をまとめて読む。"""
+        folder = history / 'insights'
+        files = {suffix: (folder / f'{END}.{suffix}').read_text() if (folder / f'{END}.{suffix}').exists() else None
+                 for suffix in ('json', 'md')}
+        # DBが無いときは、空のDBと同じく0件として扱う。
+        counts, payload = {'daily_rows': 0, 'analysis_rows': 0, 'monitor_rows': 0}, None
+        database = history / 'analytics-history.sqlite3'
+        if database.exists():
+            with closing(sqlite3.connect(database)) as connection:
+                counts = {key: connection.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                          for key, table in (('daily_rows', 'daily_aggregates'), ('analysis_rows', 'analyses'),
+                                             ('monitor_rows', 'monitor_snapshots'))}
+                row = connection.execute("SELECT payload_json FROM analyses WHERE kind='insights' AND end=? AND origin=?",
+                                         (END.isoformat(), ORIGIN)).fetchone()
+                payload = json.loads(row[0]) if row else None
+        staged = sorted(path.name for path in folder.glob('.*')) if folder.exists() else []
+        return files, counts, payload, staged
+
+    def changed_analysis(self):
+        return {'scopes': {}, 'traffic': [], 'opportunities': [
+            {'scope': 'overall', 'path': '/services/', 'views': 400, 'clicks': 4, 'previous_views': 300, 'previous_clicks': 9}]}
+
+    def test_build_first_run_saves_once_with_counts_including_today(self):
+        """T17: 初回登録で、当日分を含むDB件数がJSON・Markdown・DBの内容と一致する。"""
+        self.settings(False)
+        self.seed_saved_history(self.history)
+        calls = []
+        original = insights.saving_analysis
+        with patch.object(insights, 'saving_analysis', side_effect=lambda *args, **kwargs: calls.append(args) or original(*args, **kwargs)):
+            result = self.build_saved(self.history)
+        files, counts, payload, staged = self.saved_state(self.history)
+        database = result['history']['database']
+        # DB保存は1回の保存処理（1トランザクション）にまとめる。
+        self.assertEqual(calls, [(self.history, END.isoformat(), ORIGIN, 'insights')])
+        # 件数は保存後のDBの実際の件数と一致し、当日の insights 行を含む。
+        self.assertEqual({key: database[key] for key in counts}, counts)
+        self.assertEqual(counts, {'daily_rows': 1, 'analysis_rows': 2, 'monitor_rows': 1})
+        self.assertEqual(database['status'], 'ready')
+        # JSON・DB・返り値は同じ最終状態で、Markdownも同じ状態から作る。
+        self.assertEqual(json.loads(files['json']), result)
+        self.assertEqual(payload, result)
+        self.assertEqual(files['md'], insights.markdown(result))
+        self.assertEqual(staged, [])
+        self.assertEqual(oct((self.history / 'insights' / f'{END}.json').stat().st_mode & 0o777), '0o600')
+
+    def test_build_same_day_rerun_keeps_counts_and_overwrites_content(self):
+        """T17: 同日の再実行で件数を保ち、DB・JSON・Markdownを最終状態へ揃える。"""
+        self.settings(False)
+        self.seed_saved_history(self.history)
+        first = self.build_saved(self.history)
+        second = self.build_saved(self.history, self.changed_analysis())
+        files, counts, payload, staged = self.saved_state(self.history)
+        self.assertEqual(second['history']['database'], first['history']['database'])
+        self.assertEqual(counts['analysis_rows'], 2)
+        self.assertNotEqual(second['recommendations'], first['recommendations'])
+        self.assertEqual(payload, second)
+        self.assertEqual(json.loads(files['json']), second)
+        self.assertEqual(files['md'], insights.markdown(second))
+        self.assertEqual(staged, [])
+
+    def test_build_failure_while_saving_keeps_db_and_files_consistent(self):
+        """T17: 保存途中の障害では、DBとファイルを実行前の状態に保ち、再実行で整合する。"""
+        import analytics_history
+
+        class FailingCommit:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+            def commit(self):
+                raise sqlite3.OperationalError('擬似的な書き込み失敗')
+
+        real_replace = insights.os.replace
+        real_connect = analytics_history._connect
+
+        def second_replace_fails():
+            calls = []
+
+            def replace(source, target):
+                calls.append(target)
+                if len(calls) == 2:
+                    raise OSError('擬似的な置き換え失敗')
+                return real_replace(source, target)
+            return patch.object(insights.os, 'replace', side_effect=replace)
+
+        faults = {
+            'markdown': lambda: patch.object(insights, 'markdown', side_effect=RuntimeError('擬似的な作成失敗')),
+            'replace': second_replace_fails,
+            'commit': lambda: patch.object(analytics_history, '_connect',
+                                           side_effect=lambda history: FailingCommit(real_connect(history))),
+        }
+        for name, fault in faults.items():
+            for initial in (True, False):
+                with self.subTest(fault=name, initial=initial):
+                    history = Path(self.folder.name) / f'history-{name}-{initial}'
+                    self.settings(False)
+                    self.seed_saved_history(history)
+                    if not initial:
+                        self.build_saved(history)
+                    before = self.saved_state(history)
+                    with fault(), self.assertRaises((RuntimeError, OSError, sqlite3.OperationalError)):
+                        self.build_saved(history, self.changed_analysis())
+                    self.assertEqual(self.saved_state(history), before)
+                    if initial:
+                        self.assertEqual(before[0], {'json': None, 'md': None})
+                        self.assertIsNone(before[2])
+                    # 障害が解消した後の再実行では、件数と内容が一致する。
+                    result = self.build_saved(history, self.changed_analysis())
+                    files, counts, payload, staged = self.saved_state(history)
+                    self.assertEqual({key: result['history']['database'][key] for key in counts}, counts)
+                    self.assertEqual((payload, json.loads(files['json']), staged), (result, result, []))
+
+    def test_improvement_targets_carry_id_target_change_and_executability(self):
+        """T15: 共通の改善候補は、安定した施策ID・対象・実行種別・実行可能性を持つ。"""
+        opportunities = [{'scope': 'ga4', 'path': '/', 'views': 200, 'clicks': 2, 'previous_views': 200, 'previous_clicks': 8},
+                         {'scope': 'overall', 'path': '/services/workflows/', 'views': 300, 'clicks': 3, 'previous_views': 300, 'previous_clicks': 9},
+                         {'scope': 'generativeAi', 'path': '/about/', 'views': 120, 'clicks': 1, 'previous_views': 120, 'previous_clicks': 4}]
+        signals = [aio_signal('Q104', '/services/', '仕組み化の専門家は誰か', cited=(True, False)),
+                   aio_signal('Q105', '/services/training/', '研修の相談先')]
+        records = [{'status': 'updated', 'path': '/services/workflows/', 'period_end': (END - timedelta(days=21)).isoformat()},
+                   {'status': 'updated', 'path': '/services/training/', 'period_end': (END - timedelta(days=22)).isoformat()},
+                   {'status': 'rejected', 'path': '/', 'period_end': END.isoformat()}]
+        targets = insights.improvement_targets(opportunities, signals, records, END)
+        again = insights.improvement_targets(opportunities, signals, records, END)
+        self.assertEqual([target['id'] for target in targets], [target['id'] for target in again])
+        view = {target['id']: (target['scope'], target['path'], target['question_id'], target['change'],
+                               target['executable'], target['blocked'], target['recommendation']['automation'])
+                for target in targets}
+        workflows = insights.recommendation_id(opportunities[1])
+        about = insights.recommendation_id(opportunities[2])
+        self.assertEqual(view, {
+            'cta-home': ('ga4', '/', None, 'cta', True, None, 'auto'),
+            # 21日以内に更新したページは、効果測定を待つため確認が必要な候補にする。
+            workflows: ('overall', '/services/workflows/', None, 'title-description', False, 'recent', 'semi'),
+            # 自動改善の対象外のページは、手動で対応する候補にする。
+            about: ('generativeAi', '/about/', None, 'title-description', False, 'not-allowed', 'manual'),
+            'aio-Q104': ('aio', '/services/', 'Q104', 'title-description', True, None, 'auto'),
+            'aio-Q105': ('aio', '/services/training/', 'Q105', 'title-description', True, None, 'auto')})
+        self.assertTrue(workflows.startswith('ctr-') and len(workflows) == 12)
+        rows = {target['id']: target['recommendation'] for target in targets}
+        self.assertIn('効果測定待ち', rows[workflows]['how'])
+        self.assertIn('自動改善の対象外', rows[about]['how'])
+        self.assertEqual(rows['aio-Q104']['title'], 'AI検索で「仕組み化の専門家は誰か」への説明を事実と照合する')
+        self.assertEqual(rows['aio-Q105']['title'], 'AI検索で「研修の相談先」の出典になる')
+        self.assertIn(f'観測 {END}', rows['aio-Q105']['evidence'][0])
+        # 公開文の生成に渡さない元の観測は、効果測定の基準として候補に残す。
+        self.assertIs(targets[0]['source'], opportunities[0])
+
+    def test_build_reads_aio_candidates_for_the_weekly_improvement_week(self):
+        """T15: 管理画面は、週次の自動改善と同じ週の終わりで AIO 候補を読む。"""
+        signal = aio_signal('Q265', '/services/ai-adoption/', '明石のAI導入の相談先')
+        with patch('aio_observations.candidates', return_value=[signal]) as observed:
+            result = insights.build(ORIGIN, END + timedelta(days=3), {'scopes': {}, 'opportunities': [], 'traffic': []},
+                                    configured=['GA4', 'Search Console'], private=self.private, history=self.history, root=self.root)
+        observed.assert_called_once_with(self.history, END, ORIGIN)
+        row = next(row for row in result['recommendations'] if row['id'] == 'aio-Q265')
+        self.assertEqual((row['executable'], row['automation'], row['evidence']),
+                         (True, 'auto', [f'観測 {END}・前回と同じ質問を比較・公式URL 0件']))
+
+    def test_aio_signals_fall_back_to_no_candidates_when_observations_are_unreadable(self):
+        """T15: AIO の観測が読めないときは、候補なしとして管理画面の推奨を止めない。"""
+        for error in (OSError('読めない'), ValueError('壊れた記録'), KeyError('質問')):
+            with self.subTest(error=type(error).__name__), patch('aio_observations.candidates', side_effect=error):
+                self.assertEqual(insights.aio_signals(self.history, END, ORIGIN), [])
+
+    def test_registered_aio_signals_keep_only_pages_observed_after_registration(self):
+        """管理画面と週次の自動改善は、検索登録を確かめた日より後の観測だけを AIO 候補に使う。"""
+        registered = aio_signal('Q265', '/services/ai-adoption/', '明石のAI導入の相談先')
+        same_day = aio_signal('Q271', '/services/training/', '明石のAI研修の相談先')
+        unregistered = aio_signal('Q267', '/services/workflows/', '明石の業務の仕組み化の相談先')
+        signals = [registered, same_day, unregistered]
+        index = {'ready_since': {f'{ORIGIN}/services/ai-adoption/': f'{END - timedelta(days=1)}T09:00:00+09:00',
+                                 f'{ORIGIN}/services/training/': f'{END}T09:00:00+09:00'}}
+        self.assertEqual(insights.registered_aio_signals(signals, index, ORIGIN, END), [registered])
+        # 登録状況の記録が無いときは絞らない。記録はあっても登録済みのページが無ければ、すべて除く。
+        self.assertEqual(insights.registered_aio_signals(signals, {}, ORIGIN, END), signals)
+        self.assertEqual(insights.registered_aio_signals(signals, {'ready_since': {}}, ORIGIN, END), [])
+
+    def test_build_hides_aio_candidates_for_pages_not_yet_registered(self):
+        """管理画面は週次の自動改善と同じ関数で、検索登録の前のページの AIO 候補を推奨から除く。"""
+        signals = [aio_signal('Q265', '/services/ai-adoption/', '明石のAI導入の相談先'),
+                   aio_signal('Q271', '/services/training/', '明石のAI研修の相談先')]
+        visibility = {'index': {'ready_since': {f'{ORIGIN}/services/ai-adoption/': f'{END - timedelta(days=1)}T09:00:00+09:00'}},
+                      'independent': [], 'findings': {}}
+        with patch('aio_observations.candidates', return_value=signals), \
+             patch('insights.search_visibility_summary', return_value=visibility):
+            result = insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []},
+                                    configured=['GA4', 'Search Console'], private=self.private, history=self.history, root=self.root)
+        ids = {row['id'] for row in result['recommendations']}
+        self.assertIn('aio-Q265', ids)
+        self.assertNotIn('aio-Q271', ids)
 
     def test_plain_text_is_single_line_and_escaped(self):
         self.assertEqual(insights.plain('a\n`b` <c> [d] *e* _f_', 100), 'a ｀b｀ ＜c＞ ［d］ ＊e＊ ＿f＿')

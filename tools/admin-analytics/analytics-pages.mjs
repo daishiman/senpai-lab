@@ -3,12 +3,7 @@ import interest from '../../site/src/data/interest.json' with { type: 'json' };
 import { badge, change, dataTable, escape, finite, number, rankedBars, rate, statTile } from './charts.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
-export function searchTotal(rows, index) {
-  const values = Object.values(rows ?? {}).map(row => row?.[index]).filter(finite);
-  return values.length ? values.reduce((result, value) => result + value, 0) : null;
-}
-export const searchComparable = scope => Boolean(scope && !scope.missing?.length && !scope.previous_missing?.length &&
-  !scope.no_data?.length && !scope.previous_no_data?.length && finite(searchTotal(scope.current, 0)) && finite(searchTotal(scope.previous, 0)));
+const sum = values => values.reduce((result, value) => result + value, 0);
 const complete = scope => scope && !scope.missing?.length && !scope.previous_missing?.length;
 const received = scope => scope && Array.isArray(scope.missing) && scope.missing.length < 7;
 const n = value => finite(value) ? number(value) : '未取得';
@@ -48,7 +43,7 @@ function comparisonBlock(title, rows, unit = '回', showPageNames = false) {
     const name = showPageNames ? pageName(row.label) : null;
     return name ? { ...row, label: name, detail: row.label } : row;
   });
-  return `<section class="comparison"><h3>${escape(title)}</h3>${rankedBars(ranked, { unit })}${rows.length ? `<details class="more"><summary>全${rows.length}件の比較表</summary>${dataTable(['項目', '直近7日', '前の7日', '増減'], rows.map(row => [row.label, n(row.value), n(row.previous), change(row.delta)]))}</details>` : ''}</section>`;
+  return `<section class="comparison"><h3>${escape(title)}</h3>${rankedBars(ranked, { unit })}${rows.length ? `<details class="more"><summary>全${rows.length}件の比較表</summary>${dataTable(['項目', '直近7日', '前の7日', '増減'], rows.map(row => [row.label, n(row.value), n(row.previous), change(row.delta)]), { caption: `${title}（直近7日と前の7日の比較）` })}</details>` : ''}</section>`;
 }
 
 export function trafficOverview(scope) {
@@ -57,18 +52,18 @@ export function trafficOverview(scope) {
   const pages = comparisonRows(current.pages, previous.pages, complete(scope), page => page?.views);
   const sources = comparisonRows(current.sources, previous.sources, complete(scope));
   const losses = pages.filter(row => finite(row.delta) && row.delta < 0).sort((a,b) => a.delta - b.delta).slice(0, 5);
-  return `<section><h2>どのページに人が集まっているか</h2><p class="muted">${escape(scope.end)}までの直近7日 ${7-scope.missing.length}/7日取得・前の7日 ${7-(scope.previous_missing?.length ?? 0)}/7日取得${complete(scope) ? '' : '（比較待ち）'}</p><div class="split">${comparisonBlock('閲覧されたページ', pages, '回', true)}${comparisonBlock('訪問につながった流入元', sources)}</div>${losses.length ? `<div class="attention"><h3>閲覧が減ったページ</h3>${dataTable(['ページ','閲覧','前の7日','減少'], losses.map(row => [row.label,n(row.value),n(row.previous),change(row.delta)]))}<p class="muted">流入の減少や編集記録をページの詳細で照合できます。</p></div>` : ''}</section>`;
+  return `<section><h2>どのページに人が集まっているか</h2><p class="muted">${escape(scope.end)}までの直近7日 ${7-scope.missing.length}/7日取得・前の7日 ${7-(scope.previous_missing?.length ?? 0)}/7日取得${complete(scope) ? '' : '（比較待ち）'}</p><div class="split">${comparisonBlock('閲覧されたページ', pages, '回', true)}${comparisonBlock('訪問につながった流入元', sources)}</div>${losses.length ? `<div class="attention"><h3>閲覧が減ったページ</h3>${dataTable(['ページ','閲覧','前の7日','減少'], losses.map(row => [row.label,n(row.value),n(row.previous),change(row.delta)]),{caption:'閲覧が減ったページ（直近7日と前の7日）'})}<p class="muted">流入の減少や編集記録をページの詳細で照合できます。</p></div>` : ''}</section>`;
 }
 
 export function searchOverview(scope) {
   if (!received(scope)) return '<section><h2>検索での発見</h2><p class="notice">Search Consoleの確定データを待っています。</p></section>';
   const current = scope.current, previous = scope.previous;
-  const impressions = rows => searchTotal(rows, 0);
-  const clicks = rows => searchTotal(rows, 1);
+  const impressions = rows => sum(Object.values(rows ?? {}).map(row => row[0]));
+  const clicks = rows => sum(Object.values(rows ?? {}).map(row => row[1]));
   const ratio = rows => impressions(rows) > 0 ? clicks(rows) / impressions(rows) : null;
-  const compare = searchComparable(scope);
+  const compare = complete(scope);
   const tiles = [['表示回数', impressions, 'count'], ['クリック数', clicks, 'count'], ['クリック率', ratio, 'rate']].map(([label, read, kind]) => statTile({ label, value: read(current), previous: read(previous), comparable: compare, kind }));
-  return `<section><h2>検索結果からどれだけ訪問されたか</h2><p class="muted">${escape(scope.end)}までの7日間・${7-scope.missing.length}/7日取得（取得行の合計）</p>${!finite(impressions(current)) ? '<p class="notice">取得済み・データ行なし。表示回数やクリック数は未確定です。</p>' : scope.no_data?.length ? `<p class="notice">${number(scope.no_data.length)}日はデータ行がなく、期間比較を待っています。</p>` : ''}<div class="tiles">${tiles.join('')}</div><div class="split">${comparisonBlock('ページ別の検索表示', comparisonRows(current, previous, compare, row => row?.[0]))}${comparisonBlock('ページ別の検索クリック', comparisonRows(current, previous, compare, row => row?.[1]))}</div></section>`;
+  return `<section><h2>検索結果からどれだけ訪問されたか</h2><p class="muted">${escape(scope.end)}までの7日間・${7-scope.missing.length}/7日取得（取得行の合計）</p><div class="tiles">${tiles.join('')}</div><div class="split">${comparisonBlock('ページ別の検索表示', comparisonRows(current, previous, compare, row => row?.[0]))}${comparisonBlock('ページ別の検索クリック', comparisonRows(current, previous, compare, row => row?.[1]))}</div></section>`;
 }
 
 // 現行の各リンク定義を説明する参照表。過去の実際の遷移先とは区別する。
@@ -122,9 +117,9 @@ export function destinationsPage(scope) {
     return { path, key, label: titleFor(path,key), destination: destinationCatalog[key] ?? '設定確認が必要', clicks: row.actions, views: row.views, rate: row.rate, prev: complete(scope) ? prior[name]?.actions ?? null : null };
   }).sort((a,b) => (b.clicks ?? 0) - (a.clicks ?? 0));
   return `<section><h2>実際にクリックされた遷移先</h2><p class="muted">直近7日 ${number(measuredDays)}/7日取得・前の7日 ${number(previousDays)}/7日取得。登録リンクはページごとに1回、その他のリンクはクリック操作ごとに記録します。</p>
-    ${destinations.length ? `${rankedBars(destinations.slice(0,8).map(row => ({label: row.destination, value: row.count, previous:row.prior})), {unit:'回'})}${dataTable(['クリック元','リンク','実測の遷移先','クリック','前期比'],destinations.map(row=>[row.source,interest.links[row.label]??(row.label==='site_link_click'?'その他のリンク':row.label),row.destination,n(row.count),change(row.delta)]),{text:[1,2]})}`:measuredDays>0?'<p class="notice">取得済みの日にクリック先の記録はありません。</p>':'<p class="notice">遷移先の計測結果はまだ取得できていません。計測が接続された後に表示されます。</p>'}</section>
-    <section><h2>リンクへの反応と現在の遷移先設定</h2><p class="muted">過去のリンク別クリック集計と、現在のサイトで設定されている遷移先を照合しています。実際に遷移したURLの記録とは別の情報です。</p>${legacy.length ? dataTable(['クリック元','リンク','現在の設定','クリック','表示','クリック率','前期比'],legacy.map(row=>[row.path,interest.links[row.key]??row.key,row.destination,n(row.clicks),n(row.views),rate(row.rate),finite(row.prev)&&finite(row.clicks)?change(row.clicks-row.prev):'—']),{text:[1,2]}) : '<p>リンク集計を待っています。</p>'}
-    <details class="more"><summary>現在の全リンク設定</summary>${dataTable(['リンク','遷移先'],Object.entries(destinationCatalog).map(([key,destination])=>[interest.links[key]??key,destination]),{text:[1]})}</details></section>`;
+    ${destinations.length ? `${rankedBars(destinations.slice(0,8).map(row => ({label: row.destination, value: row.count, previous:row.prior})), {unit:'回'})}${dataTable(['クリック元','リンク','実測の遷移先','クリック','前期比'],destinations.map(row=>[row.source,interest.links[row.label]??(row.label==='site_link_click'?'その他のリンク':row.label),row.destination,n(row.count),change(row.delta)]),{text:[1,2],caption:'リンクのクリック元と実測の遷移先'})}`:measuredDays>0?'<p class="notice">取得済みの日にクリック先の記録はありません。</p>':'<p class="notice">遷移先の計測結果はまだ取得できていません。計測が接続された後に表示されます。</p>'}</section>
+    <section><h2>リンクへの反応と現在の遷移先設定</h2><p class="muted">過去のリンク別クリック集計と、現在のサイトで設定されている遷移先を照合しています。実際に遷移したURLの記録とは別の情報です。</p>${legacy.length ? dataTable(['クリック元','リンク','現在の設定','クリック','表示','クリック率','前期比'],legacy.map(row=>[row.path,interest.links[row.key]??row.key,row.destination,n(row.clicks),n(row.views),rate(row.rate),finite(row.prev)&&finite(row.clicks)?change(row.clicks-row.prev):'—']),{text:[1,2],caption:'リンクへの反応と現在の遷移先設定'}) : '<p>リンク集計を待っています。</p>'}
+    <details class="more"><summary>現在の全リンク設定</summary>${dataTable(['リンク','遷移先'],Object.entries(destinationCatalog).map(([key,destination])=>[interest.links[key]??key,destination]),{text:[1],caption:'現在の全リンク設定'})}</details></section>`;
 }
 
 export function audienceBreakdown(scope) {

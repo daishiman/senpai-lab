@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "assign-aio-evaluator/verdict",
+  "title": "assign-aio-evaluator の判定",
+  "description": "形はこのスキーマが、規則の網羅・機械検査との一致・verdict の決め方は scripts/check_verdict.py が確かめる。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["target", "verdict", "mechanical", "rules", "findings", "summary"],
+  "properties": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["skill", "run_json", "run_json_sha256"],
+      "properties": {
+        "skill": {"type": "string", "enum": ["run-improve-aio", "run-observe-aio"]},
+        "run_json": {"type": "string", "minLength": 1, "description": "評価した run.json の絶対パス"},
+        "run_json_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "評価した run.json の SHA-256（validate_run.py の出力の run_json_sha256 を写す）。validate_run.py を実行できなかったときだけ null。check_verdict.py が今の run.json と照合する"}
+      }
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "needs_work", "blocked"],
+      "description": "rules がすべて pass か not_applicable で mechanical の exit_code がすべて0なら pass。return_to が user の finding があれば blocked。それ以外は needs_work"
+    },
+    "mechanical": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["script", "args", "exit_code", "unmet_checks", "error"],
+        "properties": {
+          "script": {"type": "string", "enum": ["validate_run"]},
+          "args": {"type": "array", "items": {"type": "string"}, "description": "validate_run.py に渡した引数（run.json の絶対パス）"},
+          "exit_code": {"type": ["integer", "null"], "enum": [0, 1, null], "description": "null は実行できなかったこと（Python がないなど）を表す"},
+          "unmet_checks": {"type": "array", "items": {"type": "string"}, "description": "終了コード0のときの unmet_checks。それ以外は空"},
+          "error": {"type": ["string", "null"], "description": "終了コード1のときの error。実行できなかったときはその理由"}
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "reason"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^AIO-[0-9]{3}$"},
+          "status": {"type": "string", "enum": ["pass", "fail", "skip", "not_applicable"]},
+          "reason": {"type": "string", "minLength": 1, "description": "すべての状態で必須。pass でも確かめた項目と ID を書く"}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "fail の規則には必須。skip の規則には、足りない証跡を作る局面を return_to に書いて付けてよい（呼出元の戻り先になる）。fail でも skip でもない規則には書かない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule_id", "severity", "location", "evidence", "suggested_fix", "return_to"],
+        "properties": {
+          "rule_id": {"type": "string", "pattern": "^AIO-[0-9]{3}$"},
+          "severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
+          "location": {"type": "string", "minLength": 1, "description": "run.json の JSON のキーと ID（例: observations[obs-3].conditions.device）か、証跡のパス"},
+          "evidence": {"type": "string", "minLength": 1, "description": "観測した内容。推測は書かない"},
+          "suggested_fix": {"type": "string", "minLength": 1},
+          "return_to": {
+            "type": "string",
+            "enum": ["diagnose", "observe", "evidence", "improve", "verify", "learn", "recall", "reobserve", "metrics", "update", "user"],
+            "description": "直す局面。対象のスキルの workflow-manifest.json の phases[].id か user"
+          }
+        }
+      }
+    },
+    "summary": {"type": "string", "minLength": 1, "description": "呼出元が利用者に伝える2〜3文"}
+  }
+}

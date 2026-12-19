@@ -39,7 +39,7 @@ python3 tools/deployment/provision.py --account-id '<対象のCloudflareアカ�
 
 ## 版管理されたD1マイグレーション
 
-`migrations/contacts/` と `migrations/analytics/` がD1の適用履歴です。PRで連番、既存ファイルの改変、SQLiteとWranglerのローカルD1による実行、既存スキーマとの整合性を検査します。自動適用は既存データを保持できるテーブル・索引・列の追加に対応しています。既存データを変更する必要がある場合は、用途に応じた移行SQLと移行前後の検査を用意します。既存のマイグレーションを書き換えるとCIが失敗します。
+`migrations/contacts/` と `migrations/analytics/` がD1スキーマの正本です。PRで連番、既存ファイルの改変、SQLiteとWranglerのローカルD1による実行、受信・送信・案件・AI・集計の一意制約を検査します。旧SQLパスは互換用生成ファイルです。正本からの差分はCIで検出し、再生成には `python3 tools/deployment/migrations.py --sync-compatibility` を使います。自動適用は既存データを保持できるテーブル・索引・列の追加に対応しています。既存データを変更する必要がある場合は、用途に応じた移行SQLと移行前後の検査を用意します。既存のマイグレーションを書き換えるとCIが失敗します。
 
 異常時にはPagesの配信履歴から直前版に戻せます。D1のTime Travelはアプリの版とは独立しているため、DB復元は対象時刻以降の受信・更新を確認してから行います。自動配信を一時停止する場合は `SENPAI_DEPLOY_ENABLED=false` を設定します。分析履歴D1を復元した場合は、Macで `python3 tools/growth/d1_history_sync.py --full-resync --config ~/.senpai-lab/admin-analytics.json --repo-root "$PWD"` を実行し、ローカルに保存済みの分析履歴を再同期します。問い合わせやクラウド側で記録された運用履歴は、この再同期の対象外です。
 

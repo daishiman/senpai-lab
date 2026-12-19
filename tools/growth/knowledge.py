@@ -2,7 +2,6 @@
 
 from datetime import date, timedelta
 import json
-import math
 from pathlib import Path
 import re
 import sys
@@ -108,35 +107,10 @@ def archive_ga(day, origin, data):
     upsert_daily(HISTORY, day.isoformat(), origin, 'ga4', report)
 
 
-def search_data_state(report, scope='overall'):
-    """正常な空応答と観測された数値、取得制限・欠測を区別する。旧記録も同じ規則で判定する。"""
-    if not isinstance(report, dict):
-        return 'missing'
-    if report.get('limited'):
-        return 'limited'
-    rows = report.get('rows')
-    if not isinstance(rows, dict):
-        return 'missing'
-    groups = rows.values() if scope == 'queries' else (rows,)
-    observed = False
-    for group in groups:
-        if not isinstance(group, dict):
-            return 'missing'
-        for counts in group.values():
-            if (not isinstance(counts, (list, tuple)) or len(counts) != 2
-                    or any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in counts)):
-                return 'missing'
-            observed = True
-    return 'observed' if observed else 'no_data'
-
-
 def archive_search(day, origin, scope, data):
     report = {
         'date': day.isoformat(), 'origin': origin, 'limited': data.limited, 'rows': data.rows,
     }
-    report['observation_status'] = search_data_state(report, scope)
-    if report['observation_status'] == 'missing':
-        raise ValueError('検索の集計形式が不正です')
     save(HISTORY / 'daily' / day.isoformat() / f'{scope}.json', report)
     upsert_daily(HISTORY, day.isoformat(), origin, scope, report)
 
@@ -154,8 +128,6 @@ def period(end, origin, scope):
                 raise ValueError('集計範囲不一致または取得制限')
             if scope == 'ga4' and not any(key and key[0] == day.strftime('%Y%m%d') for key, _ in report.get('totals', [])):
                 raise ValueError('GA4の日別集計行がありません')
-            if scope != 'ga4' and search_data_state(report, scope) == 'missing':
-                raise ValueError('検索の集計行が不正です')
             rows.append(report)
         except (OSError, ValueError, KeyError, TypeError):
             missing.append(day.isoformat())
@@ -322,8 +294,7 @@ def traffic_insights(scopes):
     current, previous = ga['current'], ga['previous']
     complete = not (ga['missing'] or ga['previous_missing'])
     attribution_complete = current['attribution_days'] == previous['attribution_days'] == 7
-    query_complete = not (queries['missing'] or queries['previous_missing']
-                          or queries.get('no_data') or queries.get('previous_no_data'))
+    query_complete = not (queries['missing'] or queries['previous_missing'])
     catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text())
     end = date.fromisoformat(ga['end'])
     changes = content_changes((end - timedelta(days=13)).isoformat(), ga['end'])
@@ -373,13 +344,7 @@ def analyze(origin, end, ga_end=None):
             current_total, previous_total = total(current), total(previous)
         result['scopes'][scope] = {'end': scope_end.isoformat(), 'missing': missing, 'previous_missing': previous_missing,
                                    'current': current_total, 'previous': previous_total}
-        if scope != 'ga4':
-            result['scopes'][scope].update(
-                no_data=[report['date'] for report in current if search_data_state(report, scope) == 'no_data'],
-                previous_no_data=[report['date'] for report in previous if search_data_state(report, scope) == 'no_data'],
-            )
-        if (missing or previous_missing or scope == 'queries'
-                or result['scopes'][scope].get('no_data') or result['scopes'][scope].get('previous_no_data')):
+        if missing or previous_missing or scope == 'queries':
             continue
         if scope == 'ga4':
             key = '/ / interest_view_home_contact'
@@ -404,8 +369,6 @@ def analyze(origin, end, ga_end=None):
     for key, label in (('ga4', 'GA4'), ('overall', '検索全体'), ('generativeAi', '生成AI面'), ('queries', '検索語とページ')):
         data = result['scopes'][key]
         summary.append(f'- {label}（終了日 {data["end"]}）　今回 {7-len(data["missing"])}/7日、前期 {7-len(data["previous_missing"])}/7日取得')
-        if key != 'ga4':
-            summary.append(f'  - 取得済み・データ行なし　今回 {len(data["no_data"])}日、前期 {len(data["previous_no_data"])}日')
     ga = result['scopes']['ga4']['current']
     summary.extend(['', '## 閲覧と反応', ''])
     if ga['pages']:
