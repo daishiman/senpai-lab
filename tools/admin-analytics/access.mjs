@@ -35,7 +35,8 @@ export async function isAdministrator(request, env, fetchKeys = fetch, now = Dat
         (claims.nbf !== undefined && (typeof claims.nbf !== 'number' || claims.nbf > now)) ||
         typeof claims.email !== 'string' || !allowed.includes(claims.email.toLowerCase())) return false;
     const result = await fetchKeys(`${issuer}/cdn-cgi/access/certs`, {
-      redirect: 'error', signal: AbortSignal.timeout(5000),
+      // 本番の互換日付でも認証用HTTPSリクエストの転送を追わない。
+      redirect: 'manual', signal: AbortSignal.timeout(5000),
       cf: { cacheEverything: true, cacheTtl: 300 },
     });
     if (!result.ok) return false;

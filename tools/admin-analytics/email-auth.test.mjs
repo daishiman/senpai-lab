@@ -48,6 +48,7 @@ test('唯一の管理者のみメール認証でき、コード再使用・匿�
   let sends=0;
   const old=globalThis.fetch;
   globalThis.fetch=async (url,options)=>{
+    assert.equal(options.redirect,'manual');
     if (url==='https://oauth2.googleapis.com/token') return Response.json({access_token:'fixture'});
     if (url==='https://openidconnect.googleapis.com/v1/userinfo') return Response.json({email:ADMIN_EMAIL,email_verified:true});
     assert.equal(url,'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
@@ -157,4 +158,28 @@ test('Gmailの送信失敗時には確認コード送信成功と表示しない
     assert.equal((await reserveLoginEmail(env.ADMIN_CONTACTS,state.last_finished_at+9999)).reason,'wait');
     assert.equal((await reserveLoginEmail(env.ADMIN_CONTACTS,state.last_finished_at+10000)).allowed,true);
   } finally {globalThis.fetch=old;db.close();}
+});
+
+
+test('Gmailの各認証・送信段階で転送を拒否し、転送先へ資格情報を渡さない',async t=>{
+  const {db,env}=database();
+  const urls=['https://oauth2.googleapis.com/token','https://openidconnect.googleapis.com/v1/userinfo','https://gmail.googleapis.com/gmail/v1/users/me/messages/send'];
+  try {
+    for (const [stage,reason] of ['token-http-302','identity-http-302','gmail-http-302'].entries()) {
+      const calls=[];
+      let failure;
+      const mock=t.mock.method(globalThis,'fetch',async (url,options)=>{
+        assert.equal(options.redirect,'manual');
+        const position=calls.push(url)-1;
+        assert.equal(url,urls[position]);
+        if (position===stage) return new Response(null,{status:302,headers:{Location:'https://other.example.invalid/'}});
+        return Response.json(position===0?{access_token:'fixture'}:{email:ADMIN_EMAIL,email_verified:true});
+      });
+      try {
+        assert.equal(await sendAdministratorLoginCode(env,'12345678',value=>{failure=value;}),false);
+        assert.equal(failure,reason);
+        assert.deepEqual(calls,urls.slice(0,stage+1));
+      } finally { mock.mock.restore(); }
+    }
+  } finally { db.close(); }
 });

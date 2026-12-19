@@ -41,6 +41,10 @@ test('許可された管理者の署名付きトークンのみ受け入れる',
   }
   assert.equal(await isAdministrator(valid, fixtureEnv, async () => { throw new Error('offline'); }), false);
   assert.equal(await isAdministrator(valid, fixtureEnv, async () => new Response(null, { status: 502 })), false);
+  assert.equal(await isAdministrator(valid, fixtureEnv, async (_url, options) => {
+    assert.equal(options.redirect, 'manual');
+    return new Response(null, { status: 302, headers: { Location: 'https://other.example.invalid/' } });
+  }), false);
 });
 
 test('匿名・非管理者はKVを読み込まず、キャッシュと検索掲載を拒否する', async () => {
