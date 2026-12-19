@@ -1,6 +1,11 @@
 import { loadDefaultJapaneseParser } from 'budoux'
 
 const parser = loadDefaultJapaneseParser()
+/** 句点で文を分ける。引用・括弧の閉じ記号は前の文と離さない。 */
+export function sentenceSegments(text: string): string[] {
+  return text.split(/(?<=。)(?![」』）】。])/u)
+}
+
 const words = new Intl.Segmenter('ja', { granularity: 'word' })
 
 /** 日本語の文節候補を使い、単語の内部にある候補は結合する。原文は変更しない。 */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { phraseSegments } from '../src/lib/phrase-text.ts'
+import { phraseSegments, sentenceSegments } from '../src/lib/phrase-text.ts'
 
 test('文章を変更せずに文節の候補を作る', () => {
   const text = 'Claude CodeというAIツールの勉強会で、AIに作業を分担させる方法を紹介しました。'
@@ -26,4 +26,21 @@ test('英語・数値・記号を含む原文もそのまま維持する', () =>
   const text = '月額300,000円〜（税抜）、最低3か月 / YouTube・note'
   assert.equal(phraseSegments(text).join(''), text)
   assert.equal(phraseSegments('').join(''), '')
+})
+
+
+test('本文の連続する文を句点で分け、原文の文字を保持する', () => {
+  const text = '会議が終了したら処理を開始します。文字起こしを取得します。 取得できない場合は担当者に通知します。'
+  const sentences = sentenceSegments(text)
+  assert.deepEqual(sentences, ['会議が終了したら処理を開始します。', '文字起こしを取得します。', ' 取得できない場合は担当者に通知します。'])
+  assert.equal(sentences.join(''), text)
+  assert.equal(sentences.map(sentence => phraseSegments(sentence).join('')).join(''), text)
+})
+
+test('閉じ記号や英数字を途中で分割しない', () => {
+  const text = '「完了しました。」と通知します。バージョン2.0を確認します。'
+  assert.deepEqual(sentenceSegments(text), ['「完了しました。」と通知します。', 'バージョン2.0を確認します。'])
+  for (const value of ['', 'AI業務自動化支援', '単文です。']) {
+    assert.deepEqual(sentenceSegments(value), [value])
+  }
 })
