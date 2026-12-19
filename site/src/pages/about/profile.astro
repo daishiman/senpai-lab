@@ -5,9 +5,11 @@ import PageOutline from '../../components/PageOutline.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ProfilePhoto from '../../components/ProfilePhoto.astro'
 import SectionCount from '../../components/SectionCount.astro'
+import SocialLinks from '../../components/SocialLinks.astro'
 import { challengePath, currentChallenge, hyogoAiLabel, workPath } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 import { aboutPages, canonicalUrl, person, profilePhoto, servicePath, site } from '../../lib/site-data'
+import { socialLinks } from '../../lib/social'
 
 const { url, label } = aboutPages.representative
 const description = `${site.brand}代表の${site.profile.name}。明石を拠点に、中小企業のAI業務自動化・AI導入・法人向けAI研修を支援し、仲間と${hyogoAiLabel}を立ち上げました。`
@@ -20,6 +22,8 @@ const outline = [
   { href: '#public-profiles', label: '日々の発信' },
   { href: '#consultation', label: 'ご相談' },
 ]
+// 「日々の発信」には、記事や動画を継続して出しているSNSだけを載せる。
+const publishingLinks = socialLinks.filter(({ id }) => id === 'youtube' || id === 'note' || id === 'x')
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'ProfilePage',
@@ -41,6 +45,9 @@ const entity = {
             <h2 id="person-name">{site.profile.name}</h2>
             <p class="reading subtle">{site.profile.reading}</p>
           </div>
+        </div>
+        <div class="person-social">
+          <SocialLinks label="代表のSNS" />
         </div>
         <div class="message">
           <h3>AIに助けられた経験を、次の人へ</h3>
@@ -107,11 +114,7 @@ const entity = {
       <section aria-labelledby="public-profiles">
         <h2 id="public-profiles">日々の発信</h2>
         <p><PhraseText text="仕事で試したAIの使い方や、勉強会での気づきを発信しています。" /></p>
-        <ul class="profiles">
-          {site.profile.profiles.map(profile => (
-            <li><a class="text-link" data-publication-channel={profile.id} href={profile.url}>{profile.label} <span aria-hidden="true">↗</span></a></li>
-          ))}
-        </ul>
+        <SocialLinks label="発信しているSNS" links={publishingLinks} />
       </section>
 
       <section aria-labelledby="consultation">
@@ -141,8 +144,7 @@ const entity = {
   .areas p { margin: 0; }
   .activity-name { margin-top: .8rem; }
   .participant-target { white-space: nowrap; }
-  .profiles { display: flex; flex-wrap: wrap; gap: .15rem 1.5rem; margin: 0; padding: 0; list-style: none; }
-  .profiles li { margin: 0; }
+  .person-social { margin-top: 1.1rem; }
   .consultation-links { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.1rem; }
   @media (max-width: 640px) {
     .identity h2 { font-size: var(--type-h2); }

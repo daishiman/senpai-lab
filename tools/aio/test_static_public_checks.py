@@ -1,8 +1,9 @@
 import copy
 import unittest
 
-from 公開前チェック import (Page, footer_content_issues, public_language_issues, required_routes, robots_issues,
-                       service_content_issues, sitemap_urls, workflow_description_issues, workflow_example_issues)
+from 公開前チェック import (Page, dock_content_issues, footer_content_issues, public_language_issues, required_routes,
+                       robots_issues, service_content_issues, sitemap_urls, workflow_description_issues,
+                       workflow_example_issues)
 
 
 class StaticPublicChecksTest(unittest.TestCase):
@@ -41,6 +42,33 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertFalse(footer_content_issues(Page(footer), '/'))
         self.assertTrue(footer_content_issues(Page(footer.replace('footer_contact', 'header_contact')), '/'))
         self.assertTrue(public_language_issues(Page(footer.replace('<footer>', '<footer class="fixed-footer">')), '/'))
+
+    def test_always_visible_social_dock_matches_site_profiles_and_stays_outside_footer(self):
+        profiles = [{"id": "youtube", "url": "https://www.youtube.com/channel/example"},
+                    {"id": "x", "url": "https://x.com/example"}]
+        social = ('<li><a href="https://www.youtube.com/channel/example" data-publication-channel="youtube">YouTube</a></li>'
+                  '<li><a href="https://x.com/example" data-publication-channel="x">X</a></li>'
+                  '<li><a href="https://example-group.peatix.com/" data-publication-channel="peatix">Peatix</a></li>')
+        dock = ('<nav class="social-dock" aria-label="SNSと相談"><div class="frame"><ul>' + social + '</ul>'
+                '<a href="/contact/" data-interest-link="dock_contact">相談する</a></div></nav>')
+        footer = '<footer class="site-footer"><a href="/contact/" data-interest-link="footer_contact">相談</a></footer>'
+        self.assertFalse(dock_content_issues(Page(footer + dock), '/', profiles))
+        broken = {
+            "フッターの中": '<footer class="site-footer">' + dock + '</footer>',
+            "SNS欄がない": footer,
+            "SNS欄が2つ": dock + dock,
+            "相談の計測名が違う": dock.replace('dock_contact', 'footer_contact'),
+            "相談がない": dock.replace('<a href="/contact/" data-interest-link="dock_contact">相談する</a>', ''),
+            "URLが設定と違う": dock.replace('https://x.com/example"', 'https://x.com/other"'),
+            "設定にないSNS": dock.replace('</ul>', '<li><a href="https://note.com/example" data-publication-channel="note">note</a></li></ul>'),
+            "SNSが欠けている": dock.replace('<li><a href="https://x.com/example" data-publication-channel="x">X</a></li>', ''),
+            "Peatixの宛先が違う": dock.replace('https://example-group.peatix.com/', 'https://peatix.example.com/'),
+            "Peatixにポート": dock.replace('https://example-group.peatix.com/', 'https://example-group.peatix.com:8443/'),
+            "閉じていない": dock.replace('</nav>', ''),
+        }
+        for name, html in broken.items():
+            with self.subTest(name=name):
+                self.assertTrue(dock_content_issues(Page(html), '/', profiles))
 
     def test_workflow_examples_match_every_rendered_step_and_customization(self):
         route = '/services/workflows/'

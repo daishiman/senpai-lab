@@ -11,26 +11,45 @@ from playwright.async_api import async_playwright, TimeoutError as PlaywrightTim
 
 
 FIXED_BARS = """() => {
+  // ヘッダーは上に固定、通常フッターは固定しない。常に見えるSNS欄は通常フッターの外に置き、
+  // 横長（スマホの下端の帯）なら本文とページ内移動の下端を帯の高さだけ空け、
+  // 縦長（PCの右端の列）なら本文の枠の外・ヘッダーの下に収める。
+  // 右端はclientWidthでなくヘッダーと比べる（scrollbar-gutterの分だけ固定要素の幅とclientWidthがずれるため）。
   const headerElement = document.querySelector('.site-header');
   const footerElement = document.querySelector('.site-footer');
+  const dockElement = document.querySelector('.social-dock');
   const header = headerElement?.getBoundingClientRect();
   const footer = footerElement?.getBoundingClientRect();
+  const dock = dockElement?.getBoundingClientRect();
   const style = getComputedStyle(document.documentElement);
   const headerHeight = style.getPropertyValue('--site-header-height');
   const scrollPaddingTop = style.scrollPaddingTop;
   const scrollPaddingBottom = style.scrollPaddingBottom;
+  const bodyPaddingBottom = getComputedStyle(document.body).paddingBottom;
   const headerPosition = headerElement && getComputedStyle(headerElement).position;
   const footerPosition = footerElement && getComputedStyle(footerElement).position;
+  const dockPosition = dockElement && getComputedStyle(dockElement).position;
   const footerLinks = footerElement && [...footerElement.querySelectorAll('a')].map(link => link.getAttribute('href'));
   const footerOverlay = footerElement && [footerElement, ...footerElement.querySelectorAll('*')].some(element => ['fixed', 'sticky'].includes(getComputedStyle(element).position));
+  const dockForm = !dock ? null : dock.width > dock.height ? 'bar' : 'rail';
+  const frameRight = Math.max(0, ...[...document.querySelectorAll('.frame')]
+    .filter(element => !element.closest('.social-dock') && element.checkVisibility())
+    .map(element => element.getBoundingClientRect().right));
+  const dockOK = !!dock && dockPosition === 'fixed' && !footerElement?.contains(dockElement)
+    && document.querySelectorAll('.social-dock').length === 1 && dockElement.checkVisibility()
+    && (dockForm === 'bar'
+      ? Math.abs(dock.bottom - innerHeight) <= 1 && dock.left <= 1 && Math.abs(dock.right - header.right) <= 1
+        && Math.abs(parseFloat(scrollPaddingBottom) - dock.height) <= 1 && parseFloat(bodyPaddingBottom) >= dock.height - 1
+      : ['auto', '0px'].includes(scrollPaddingBottom) && dock.top >= header.bottom && dock.bottom <= innerHeight
+        && dock.left >= frameRight && dock.right <= header.right + 1);
   const ok = !!header && !!footer && ['sticky', 'fixed'].includes(headerPosition) && header.top >= -1
     && header.bottom < innerHeight && Math.abs(parseFloat(scrollPaddingTop) - header.height) <= 1
-    && !footerOverlay && !document.querySelector('.fixed-footer')
-    && ['auto', '0px'].includes(scrollPaddingBottom)
+    && !footerOverlay && !document.querySelector('.fixed-footer') && dockOK
     && ['/faq/', '/privacy/', '/contact/'].every(path => footerLinks.includes(path))
     && !!footerElement.querySelector('a[href="/contact/"][data-interest-link="footer_contact"]');
-  return {ok, header: header?.toJSON(), footer: footer?.toJSON(), headerHeight, headerPosition, footerPosition,
-          scrollPaddingTop, scrollPaddingBottom, footerOverlay, viewportHeight: innerHeight};
+  return {ok, header: header?.toJSON(), footer: footer?.toJSON(), dock: dock?.toJSON(), dockForm, dockOK, frameRight,
+          headerHeight, headerPosition, footerPosition, dockPosition, scrollPaddingTop, scrollPaddingBottom,
+          bodyPaddingBottom, footerOverlay, viewportHeight: innerHeight};
 }"""
 
 
@@ -219,9 +238,9 @@ def main():
     for row in failures:
         print(f'{row["page"]} {row["width"]}px HTTP={row["status"]} 見出し={row["headingCount"]} 左端差={row["headingOffset"]} '
               f'横はみ出し={row["horizontalOverflow"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 文の連続={row["unbrokenSentences"]} 余分な空行={row["sentenceGaps"]} 操作領域が小さい項目={row["smallControls"]} '
-              f'固定ヘッダー・通常フッター={row["fixedBarsOK"]} エラー={row["errors"]}')
+              f'固定ヘッダー・SNS欄・通常フッター={row["fixedBarsOK"]} エラー={row["errors"]}')
         if not row["fixedBarsOK"]:
-            print(f'ヘッダー・フッター実測 {row["fixedBars"]}')
+            print(f'ヘッダー・SNS欄・フッター実測 {row["fixedBars"]}')
     print(f"{len(routes)}ページ・{len(options.widths)}幅を確認。要確認 {len(failures)}件。")
     return bool(failures)
 

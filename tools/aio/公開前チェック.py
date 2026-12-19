@@ -77,6 +77,10 @@ class Page(HTMLParser):
         self.public_attributes = []
         self._non_text = None
         self.fixed_footer = False
+        # 常に見えるSNS欄（.social-dock）。通常フッターの外にあるか、どのリンクを載せているかを記録する。
+        self.docks = []
+        self._dock = None
+        self._dock_depth = 0
         self.workflow_examples = []
         self.workflow_markup_invalid = False
         self._workflow_steps = None
@@ -91,6 +95,11 @@ class Page(HTMLParser):
             self._main = True
         if tag == "footer":
             self._footer = True
+        if self._dock is not None and tag == self._dock["tag"]:
+            self._dock_depth += 1
+        elif self._dock is None and "social-dock" in attrs.get("class", "").split():
+            self._dock = {"tag": tag, "in_footer": self._footer, "links": []}
+            self._dock_depth = 0
         if "data-workflow-example" in attrs:
             if tag != "ol" or not self._main or self._workflow_steps is not None or "hidden" in attrs or attrs.get("aria-hidden") == "true":
                 self.workflow_markup_invalid = True
@@ -125,6 +134,8 @@ class Page(HTMLParser):
                 self.footer_links.append(attrs["href"])
                 if attrs.get("data-interest-link"):
                     self.footer_interest_links.append((attrs["href"], attrs["data-interest-link"]))
+            if self._dock is not None:
+                self._dock["links"].append((attrs["href"], attrs.get("data-interest-link"), attrs.get("data-publication-channel")))
         if tag in {"script", "img", "source", "video", "audio", "track", "iframe", "embed"}:
             self.assets.update(attrs[key] for key in ("src", "data-src", "poster") if attrs.get(key))
         if tag == "object" and attrs.get("data"):
@@ -193,6 +204,12 @@ class Page(HTMLParser):
             self._main = False
         if tag == "footer":
             self._footer = False
+        if self._dock is not None and tag == self._dock["tag"]:
+            if self._dock_depth:
+                self._dock_depth -= 1
+            else:
+                self.docks.append(self._dock)
+                self._dock = None
         if tag == "h1" and self._heading is not None:
             self.heading_texts.append(re.sub(r"\s+", "", "".join(self._heading)))
             self._heading = None
@@ -353,6 +370,30 @@ def workflow_example_issues(page, route, service):
 def footer_content_issues(page, route):
     if not {"/faq/", "/privacy/", "/contact/"}.issubset(page.footer_links) or ("/contact/", "footer_contact") not in page.footer_interest_links:
         return [f"{route} 通常フッターのFAQ・プライバシー・相談リンクと計測を確認してください。"]
+    return []
+
+
+def peatix_group_url(href):
+    """Peatixのグループページ（https://<グループ>.peatix.com/）だけを受け付ける。"""
+    target = urlsplit(href)
+    host = target.hostname or ""
+    return (target.scheme == "https" and host.endswith(".peatix.com") and host.count(".") == 2
+            and not target.username and target.port is None and target.path in ("", "/") and not target.query)
+
+
+def dock_content_issues(page, route, profiles):
+    """常に見えるSNS欄が通常フッターの外に1つだけあり、正本のSNSと相談だけを載せているか確認する。"""
+    if len(page.docks) != 1 or page.docks[0]["in_footer"] or page._dock is not None:
+        return [f"{route} 常に見えるSNS欄を通常フッターの外に1つ置いてください。"]
+    expected = {profile["id"]: profile["url"] for profile in profiles}
+    links = page.docks[0]["links"]
+    contact = [link for link in links if link[1] is not None]
+    social = [(href, channel) for href, key, channel in links if key is None]
+    channels = [channel for _, channel in social]
+    valid = all(href == expected.get(channel) or channel == "peatix" and peatix_group_url(href) for href, channel in social)
+    if (contact != [("/contact/", "dock_contact", None)] or not valid
+            or sorted(channels) != sorted([*expected, "peatix"])):
+        return [f"{route} SNS欄のリンクがサイト設定のSNS・Peatix・相談と一致していません。"]
     return []
 
 
@@ -527,6 +568,7 @@ def verify(dist, origin, expected_routes=("/",)):
         failures.extend(service_content_issues(pages, config["services"]))
         for route, page in pages.items():
             failures.extend(footer_content_issues(page, route))
+            failures.extend(dock_content_issues(page, route, config["profile"]["profiles"]))
         for route in ("/", "/services/workflows/"):
             if route in pages:
                 failures.extend(workflow_description_issues(pages[route], route))

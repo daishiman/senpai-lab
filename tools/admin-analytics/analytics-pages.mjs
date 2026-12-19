@@ -68,7 +68,7 @@ export function searchOverview(scope) {
 
 // 現行の各リンク定義を説明する参照表。過去の実際の遷移先とは区別する。
 const destinationCatalog = {
-  header_contact: '/contact/', footer_contact: '/contact/', home_contact: '/contact/',
+  header_contact: '/contact/', footer_contact: '/contact/', dock_contact: '/contact/', home_contact: '/contact/',
   home_harness_detail: `/services/${site.mainService}/`, home_harness_price: `/services/${site.mainService}/#agreement`,
   home_services: '/#services', home_approach: '/about/approach/', home_challenge: '/works/hyogo-ai/#current-challenge',
   home_reading: '/articles/', contact_line: site.contact.lineUrl, contact_form: site.contact.formUrl,

@@ -28,13 +28,20 @@ const { measurementId } = Astro.props
     const w: Window & { dataLayer?: IArguments[] } = window
     const choices = [...settings.querySelectorAll<HTMLButtonElement>('[data-analytics-choice]')]
     const header = document.querySelector<HTMLElement>('.site-header')
+    const dock = document.querySelector<HTMLElement>('.social-dock')
     const pageLocation = location.origin + location.pathname
-    const publicationHosts = {
-      youtube: new Set(['youtube.com', 'www.youtube.com', 'youtu.be']),
-      note: new Set(['note.com', 'www.note.com']),
-      x: new Set(['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com']),
+    // SNSごとの正規ドメイン。www. やPeatixのグループなどのサブドメインも同じSNSとして数える。
+    const publicationDomains = {
+      youtube: ['youtube.com', 'youtu.be'],
+      note: ['note.com'],
+      x: ['x.com', 'twitter.com'],
+      peatix: ['peatix.com'],
+      facebook: ['facebook.com'],
+      threads: ['threads.com', 'threads.net'],
+      instagram: ['instagram.com'],
+      linkedin: ['linkedin.com'],
     }
-    type PublicationChannel = keyof typeof publicationHosts
+    type PublicationChannel = keyof typeof publicationDomains
     const seenPublicationChannels = new Set<PublicationChannel>()
     let publicationObserver: IntersectionObserver | undefined
     let preference: string | null = null
@@ -58,20 +65,32 @@ const { measurementId } = Astro.props
     }, canRecordVisibleContent)
 
     function isPublicationChannel(channel: string | undefined): channel is PublicationChannel {
-      return !!channel && Object.hasOwn(publicationHosts, channel)
+      return !!channel && Object.hasOwn(publicationDomains, channel)
     }
 
     function publicationChannel(link: HTMLAnchorElement) {
       const channel = link.dataset.publicationChannel
       const { protocol, hostname } = new URL(link.href)
-      if (protocol === 'https:' && isPublicationChannel(channel) && publicationHosts[channel].has(hostname)) return channel
+      if (protocol === 'https:' && isPublicationChannel(channel)
+        && publicationDomains[channel].some(domain => hostname === domain || hostname.endsWith(`.${domain}`))) return channel
+    }
+
+    // 画面下の帯になっているSNS欄の高さ。右端の縦列は本文に重ならないため0とする。
+    function dockHeight() {
+      if (!dock) return 0
+      const { top, width, height } = dock.getBoundingClientRect()
+      return width > height ? Math.max(0, Math.round(innerHeight - top)) : 0
     }
 
     function watchVisibleContent() {
-      interest.observe(header?.offsetHeight ?? 0, 0)
+      const top = header?.offsetHeight ?? 0
+      const bottom = dockHeight()
+      interest.observe(top, bottom)
       publicationObserver?.disconnect()
       if (!canRecordVisibleContent() || typeof IntersectionObserver === 'undefined') return
+      // 常に見えているSNS欄は表示の回数に数えず、本文とフッターのSNSリンクだけを数える。クリックはどこでも数える。
       const links = [...document.querySelectorAll<HTMLAnchorElement>('a[data-publication-channel][href]')]
+        .filter(link => !link.closest('.social-dock'))
       if (!links.length) return
       publicationObserver = new IntersectionObserver((entries, observer) => {
         if (observer !== publicationObserver || !canRecordVisibleContent()) return
@@ -86,7 +105,7 @@ const { measurementId } = Astro.props
         }
       }, {
         threshold: 0.5,
-        rootMargin: `-${header?.offsetHeight ?? 0}px 0px 0px 0px`,
+        rootMargin: `-${top}px 0px -${bottom}px 0px`,
       })
       for (const link of links) publicationObserver.observe(link)
     }
@@ -173,6 +192,7 @@ const { measurementId } = Astro.props
     if (typeof ResizeObserver !== 'undefined') {
       const barSizes = new ResizeObserver(watchVisibleContent)
       if (header) barSizes.observe(header)
+      if (dock) barSizes.observe(dock)
     }
 
     document.addEventListener('click', event => {
