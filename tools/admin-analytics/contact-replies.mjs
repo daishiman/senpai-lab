@@ -107,7 +107,8 @@ export function gmailRaw({ id, recipient: to, subject, body, bcc, reference }) {
 }
 
 async function boundedFetch(url, options) {
-  return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(25000) });
+  // 本番の互換日付でも転送を追わず、呼び出し元の response.ok 判定で3xxを拒否する。
+  return fetch(url, { ...options, redirect: 'manual', signal: AbortSignal.timeout(25000) });
 }
 
 async function deliverGmail(env, reply, sendDeadline, diagnose = () => {}) {
