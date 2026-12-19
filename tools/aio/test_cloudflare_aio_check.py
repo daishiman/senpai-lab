@@ -98,6 +98,22 @@ class CloudflareAioCheckTest(unittest.TestCase):
         self.assertFalse(any(path.startswith("/.well-known/search") for path, _, _ in calls))
         self.assertFalse(all(ok for ok, _ in verify(ORIGIN, require_markdown=True, fetcher=fetch)))
 
+    def test_pages_alias_keeps_the_canonical_sitemap_of_the_production_domain(self):
+        alias = 'https://senpai-lab.pages.dev'
+        def fixture(sitemap_origin):
+            def get(origin, path, accept, *, read_body=True):
+                if path == '/robots.txt':
+                    return response(mime='text/plain', body=f"User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nContent-signal: {SIGNALS}\nSitemap: {sitemap_origin}/sitemap.xml")
+                if path in ADMIN_PATHS:
+                    return response(403, body='')
+                if path in API_PATHS:
+                    return response(405, 'application/json', '', Cache_Control='no-store', X_Robots_Tag='noindex')
+                return response(Content_Signal=SIGNALS)
+            return get
+        for request_origin in (ORIGIN, alias):
+            self.assertTrue(all(ok for ok, _ in verify(request_origin, fetcher=fixture(ORIGIN))))
+            self.assertEqual(sum(not ok for ok, _ in verify(request_origin, fetcher=fixture(alias))), 1)
+
     def test_markdown_and_search_validate_discovery_variant_and_private_exclusion(self):
         def fetch(origin, path, accept, *, read_body=True):
             if path == "/robots.txt":

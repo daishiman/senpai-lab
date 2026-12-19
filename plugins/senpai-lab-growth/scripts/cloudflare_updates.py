@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from difflib import unified_diff
+from email.utils import parsedate_to_datetime
 import fcntl
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -233,7 +234,9 @@ def capture(history, now, writer, *, force=False, fetcher=fetch):
 def latest(history):
     folder = history / 'cloudflare-updates'
     report = read_json(folder / 'latest.json', None)
-    return {**report, 'pending': pending_changes(folder)} if report else None
+    if not report:
+        return None
+    return {**report, 'pending': pending_changes(folder), 'remote_import': read_json(folder / 'remote-import.json', None)}
 
 
 def prior_ai_reviews(history):
@@ -253,6 +256,13 @@ def prior_ai_reviews(history):
     return reviews
 
 
+def published_order(item):
+    try:
+        return parsedate_to_datetime(item.get('published_at', '')).timestamp()
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def review_context(history, *, prefer_code_reviews=False):
     """隔離レビューには公式情報の差分だけを渡し、ローカルの判断や設定値を渡さない。"""
     folder = history / 'cloudflare-updates'
@@ -269,13 +279,20 @@ def review_context(history, *, prefer_code_reviews=False):
     for item in pending[:30]:
         event = read_json(folder / 'changes' / f"{item['id']}.json", {})
         excerpt = event.get('entry', {}).get('description') or '\n'.join(event.get('diff', []))
-        if event.get('type') == 'document-baseline':
+        if event.get('type') in ('document-baseline', 'historical-observation'):
             snapshot = read_json(folder / event['snapshot'], {})
-            excerpt = snapshot.get('data', '')[:1200]
+            data = snapshot.get('data', '')
+            if isinstance(data, str):
+                excerpt = data[:1200]
+            else:
+                entries = sorted(data.values(), key=published_order, reverse=True)[:3]
+                excerpt = '\n'.join(f'{item["title"]}｜{item.get("description", "")}' for item in entries)[:1200]
         changes.append({key: item[key] for key in ('id', 'source_id', 'source_url', 'type', 'detected_at', 'title')}
                        | {'official_excerpt': excerpt[:1200], 'verification': event.get('verification', []),
                           'previous_ai_review': reviews.get(item['id'])})
+    remote = report.get('remote_import') or {}
     return {'status': report['status'], 'checked_at': report['checked_at'], 'errors': report['errors'],
+            'remote_import': {key: remote[key] for key in ('status', 'checked_at', 'errors', 'source_errors') if key in remote},
             'pending_count': len(report['pending']), 'changes': changes}
 
 
@@ -292,4 +309,6 @@ def render(report, now):
         lines.append(f"  要再評価 {item['id']} {item['title']} [{item['decision']}] {item['source_url']}")
     if len(pending) > 5:
         lines.append('  残りの要再評価項目は changes/ と decisions/ に記録')
+    if remote := report.get('remote_import'):
+        lines.append(f'  非公開D1取込: {remote["status"]}・確認 {remote["checked_at"]}・取込 {remote["imported"]}件・保留 {len(remote.get("failed", {}))}件・公式取得失敗観測 {remote.get("source_errors", 0)}件')
     return '\n'.join(lines)

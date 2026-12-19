@@ -8,7 +8,7 @@
 |---|---|---|---|
 | `status` | なし（読み取りだけ） | スキルが実行 | なし |
 | `insights` | なし（外部取得・AI実行なし） | スキルが実行 | `knowledge/local/analysis/<検索の確定日>.json`（期間比較）、`knowledge/local/insights/<検索の確定日>.json`・`.md`、`knowledge/local/analytics-history.sqlite3`（分析の行を上書き保存） |
-| `cloudflare [--force]` | Cloudflareの公開RSS・公式仕様・料金への無料のGETのみ | スキルと日次・週次の定期ジョブが同じ処理を使用 | `knowledge/local/cloudflare-updates/` |
+| `cloudflare [--force]` | Cloudflare公開RSS・公式仕様・料金への無料GETと、既存非公開D1の公式観測の読取り | スキルと日次・週次の定期ジョブが同じ処理を使用 | `knowledge/local/cloudflare-updates/` |
 | `db` | なし（外部取得・AI実行なし）。読めない記録があると終了コード1 | スキルが実行 | `knowledge/local/analytics-history.sqlite3` |
 | `weekly --prepare-only --vault <Vault>` | 公開済みの YouTube・note・X と検索結果を読むだけ。AI・push はしない | スキルが実行 | `knowledge/local/readings/`・`aio/`・`improvements/`、`~/.senpai-lab/weekly-readings/`。あわせて `insights` と同じ `analysis/`・`insights/` を作り直し、`analytics-history.sqlite3` に取り込む |
 | `collect` | GA4・Search Console の読み取りに加え、GitHub の変数設定（`connect.py --configure-ci`）・管理画面への同期・Gmail 通知を行うことがある | 毎日 10:30 の定期ジョブ | 上記に加えて外部サービス |

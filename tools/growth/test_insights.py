@@ -475,6 +475,9 @@ class InsightsTest(unittest.TestCase):
         self.assertIn('unreadable', insights.cloudflare_candidate(unreadable)['evidence'][0])
         candidate = insights.cloudflare_candidate({'status': 'partial', 'changes': [], 'errors': 2, 'checked_at': '2026-12-19'})
         self.assertIn('失敗 2件', candidate['evidence'][0])
+        remote = insights.cloudflare_candidate({'status': 'ok', 'changes': [], 'errors': 0,
+                                                'remote_import': {'status': 'partial', 'checked_at': '2026-12-19', 'errors': 1}})
+        self.assertIn('非公開D1の観測取込', remote['evidence'][0])
 
     def test_build_saves_ranked_knowledge_and_readable_summary(self):
         self.settings(False)

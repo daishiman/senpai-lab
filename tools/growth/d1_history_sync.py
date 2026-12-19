@@ -65,7 +65,7 @@ def sync_tables(path, endpoint, token, opener, progress):
             # Cloudflare側専用の記録は、Macへの取り込みがあっても書き戻さない。
             where = 'updated_at > ? AND updated_at <= ?'
             if table == 'monitor_snapshots':
-                where += " AND kind NOT IN ('cloudflare_health','deployment_restore')"
+                where += " AND kind NOT IN ('cloudflare_health','deployment_restore','cloudflare_official')"
             order = ','.join(('updated_at', *keys))
             after = (since, *('' for _ in keys))
             placeholders_after = ','.join('?' for _ in after)

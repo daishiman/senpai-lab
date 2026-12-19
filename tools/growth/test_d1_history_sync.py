@@ -67,9 +67,11 @@ class D1HistoryTest(unittest.TestCase):
             # MacのDBにクラウド専用レコードがあっても、クラウド側専用の履歴は書き戻さない。
             local.execute('INSERT INTO monitor_snapshots VALUES (?,?,?,?)', ('cloudflare_health', 'cf-1', '{"status":"local"}', '2025-01-01T00:00:00+00:00'))
             local.execute('INSERT INTO monitor_snapshots VALUES (?,?,?,?)', ('deployment_restore', 'd-1', '{"status":"local"}', '2025-01-01T00:00:00+00:00'))
+            local.execute('INSERT INTO monitor_snapshots VALUES (?,?,?,?)', ('cloudflare_official', 'obs-1', '{"status":"local"}', '2025-01-01T00:00:00+00:00'))
         remote_db.executemany('INSERT INTO monitor_snapshots VALUES (?,?,?,?)', [
             ('cloudflare_health', 'cf-1', '{"status":"cloud"}', '2025-01-01T00:00:00+00:00'),
             ('deployment_restore', 'd-1', '{"status":"cloud"}', '2025-01-01T00:00:00+00:00'),
+            ('cloudflare_official', 'obs-1', '{"status":"cloud"}', '2025-01-01T00:00:00+00:00'),
         ])
         # 同じD1を過去の地点に復元した状態を模擬する。現在のチェックポイントは新しい。
         (self.history / 'd1-sync.json').write_text(json.dumps({'database_id': self.database, 'updated_at': '2026-01-01T00:00:00+00:00'}))
@@ -78,9 +80,10 @@ class D1HistoryTest(unittest.TestCase):
         self.run_sync(full=True)
         self.assertEqual(remote_db.execute('SELECT COUNT(*) FROM daily_aggregates').fetchone()[0], 1)
         self.assertEqual(remote_db.execute('SELECT COUNT(*) FROM analyses').fetchone()[0], 1)
-        self.assertEqual(remote_db.execute('SELECT COUNT(*) FROM monitor_snapshots').fetchone()[0], 3)
+        self.assertEqual(remote_db.execute('SELECT COUNT(*) FROM monitor_snapshots').fetchone()[0], 4)
         self.assertEqual(remote_db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='cloudflare_health'").fetchone()[0], '{"status":"cloud"}')
         self.assertEqual(remote_db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='deployment_restore'").fetchone()[0], '{"status":"cloud"}')
+        self.assertEqual(remote_db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='cloudflare_official'").fetchone()[0], '{"status":"cloud"}')
 
     def remote_sqlite(self):
         db = sqlite3.connect(':memory:')

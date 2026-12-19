@@ -22,7 +22,8 @@ API_PATHS = (
     "/api/contact/gmail-inbound",
     "/api/contact/ai-draft-worker",
 )
-ORIGINS = {"https://senpai-lab.com", "https://senpai-lab.pages.dev"}
+CANONICAL_ORIGIN = "https://senpai-lab.com"
+ORIGINS = {CANONICAL_ORIGIN, "https://senpai-lab.pages.dev"}
 MAX_BODY = 6 * 1024 * 1024
 EXPECTED_SIGNALS = {"search=yes", "ai-input=yes"}
 
@@ -120,7 +121,7 @@ def verify(origin, *, require_markdown=False, search=False, fetcher=fetch):
             ok = not require_markdown and public_response_ok(markdown, "text/html")
             results.append((ok, f"{path} Markdown未提供（HTTP {markdown.status}）"))
     robots = fetcher(origin, "/robots.txt", "text/plain")
-    results.append((public_response_ok(robots, "text/plain") and not robots_issues(robots.body, origin),
+    results.append((public_response_ok(robots, "text/plain") and not robots_issues(robots.body, CANONICAL_ORIGIN),
                     "robots.txt 公開範囲・管理/API除外・サイトマップ"))
     results.append((content_signals_ok(robots_content_signals(robots.body)),
                     "robots.txt Content-signal search・ai-inputの許可のみ"))
