@@ -39,7 +39,7 @@ class SearchRoundsTest(unittest.TestCase):
                 seen_q.update(qs)
                 seen_s.update(ss)
         self.assertEqual(seen_q,r.BUYER_QUESTION_IDS)
-        self.assertEqual(seen_s,r.BUYER_WEB_IDS)
+        self.assertEqual(seen_s,r.MONITORED_WEB_IDS)
         for identifier in seen_q:
             self.assertRegex(self.rows[identifier]['質問'], '明石|神戸|兵庫')
         for identifier in seen_s:
@@ -147,7 +147,7 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertGreater(len(result['latest']),8)
         self.assertTrue(any(x['id']=='Q287' and len(x['history'])==2 for x in result['latest']))
         self.assertEqual(len(result['plan']['questions']),24)
-        self.assertEqual(len(result['plan']['web_queries']),39)
+        self.assertEqual(len(result['plan']['web_queries']),49)
         self.assertTrue(any(x['id']=='S137' and len(x['history'])==2 for x in result['latest']))
         self.assertTrue(all(row['active'] for row in result['runs']))
         ready={ORIGIN+'/services/training/':'2026-12-18T07:00:00+09:00'}

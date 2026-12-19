@@ -22,7 +22,9 @@ from aio調査 import observe, provider_command
 HOURS = (7, 13, 19)
 QUESTION_FIXED = ('Q265', 'Q267', 'Q273', 'Q287')
 WEB_FIXED = ('S135', 'S136', 'S137', 'S111', 'S123', 'S131')
-BUYER_WEB_IDS = frozenset(f'S{i:03}' for i in range(99, 138))
+BUYER_WEB_IDS = frozenset(f'S{i:03}' for i in range(99, 137)) | {'S041', 'S139', 'S140', 'S145'}
+REFERENCE_WEB_IDS = frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 'S146'})
+MONITORED_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
 PLAN_VERSION = 'regional-buyer-discovery-20261220'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('google-ai-mode', 'claude-web', 'gemini-web', 'chatgpt-web')
@@ -59,8 +61,8 @@ def plan(root, day, hour):
     # 発注者が支援先を発見・比較する場面を優先。自社の名称・特徴・個別提供手順は条件にしない。
     # 指名検索、旧い具体的なサービス仮説、サイト取得診断は別の比較用カタログに残す。
     buyer_questions = {q: row for q, row in qrows.items() if q in BUYER_QUESTION_IDS}
-    buyer_web = {q: row for q, row in wrows.items() if q in BUYER_WEB_IDS}
-    return selected(buyer_questions, QUESTION_FIXED, 4, day, hour), selected(buyer_web, WEB_FIXED, 6, day, hour)
+    monitored_web = {q: row for q, row in wrows.items() if q in MONITORED_WEB_IDS}
+    return selected(buyer_questions, QUESTION_FIXED, 4, day, hour), selected(monitored_web, WEB_FIXED, 6, day, hour)
 
 
 def slot(now):
@@ -256,7 +258,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     qs, ws = questions(root), web_catalog(root)
     previous = read(target / 'status.json', {}) or {}
     # 同じ時間帯の再試行は当時の質問だけを用いる。改版後の定期検索は次の時間帯から行う。
-    if previous and (set(previous.get('questions', [])) - BUYER_QUESTION_IDS or set(previous.get('web_queries', [])) - BUYER_WEB_IDS):
+    if previous and (set(previous.get('questions', [])) - BUYER_QUESTION_IDS or set(previous.get('web_queries', [])) - MONITORED_WEB_IDS):
         return previous
     if previous.get('questions') and previous.get('web_queries'):
         qids, sids = previous['questions'], previous['web_queries']
@@ -345,7 +347,7 @@ def summarize(history, origin, day, root=ROOT):
     question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED}
                      for identifier in sorted(BUYER_QUESTION_IDS)]
     web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in WEB_FIXED}
-                for identifier in sorted(BUYER_WEB_IDS)]
+                for identifier in sorted(MONITORED_WEB_IDS)]
     runs = []
     for _, status in round_records(history, origin, day):
         matching = [row for row in rows if row['date'] == status['date'] and row['slot'] == status['slot']]
@@ -356,7 +358,7 @@ def summarize(history, origin, day, root=ROOT):
             results.append({'provider': provider, 'planned': expected, 'observed': len(group),
                             'hits': sum(r['hit'] for r in group) if group else None})
         active = (status.get('plan_version') == PLAN_VERSION and set(status.get('questions', [])) <= BUYER_QUESTION_IDS
-                  and set(status.get('web_queries', [])) <= BUYER_WEB_IDS)
+                  and set(status.get('web_queries', [])) <= MONITORED_WEB_IDS)
         runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
                      'finished_at': status.get('finished_at'), 'detail': status.get('detail'), 'providers': results,
                      'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version')})
@@ -368,7 +370,7 @@ def summarize(history, origin, day, root=ROOT):
     for key, row in latest.items():
         row['history'] = timelines[key][-12:]
     daily = read(history / 'search-cycle' / day.isoformat() / 'status.json', {}) or {}
-    current = [row for row in latest.values() if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
+    current = [row for row in latest.values() if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else MONITORED_WEB_IDS)]
     legacy = [row for row in latest.values() if row not in current]
     verification = read(history / 'verification/regional-buyer-search-20261219/status.json', {}) or {}
     return {'date': day.isoformat(), 'scheduled_hours': list(HOURS), 'runs': runs,
@@ -382,9 +384,6 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
                if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
     grouped = {}
     for row in records:
-        if row['id'] == 'S137':
-            # 「明石 AI」は地域活動や一般情報の探索も含むため、表示実績は観測し、依頼先探索の自動改善候補から除く。
-            continue
         started = ready.get(origin + row['path'])
         if started and row['at'] >= started and row['date'] <= day.isoformat():
             grouped.setdefault((row['provider'], row['id'], row['path']), []).append(row)

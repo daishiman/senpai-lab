@@ -42,6 +42,7 @@ class GaReport(NamedTuple):
 class SearchReport(NamedTuple):
     rows: dict[str, tuple[int, int] | dict[str, tuple[int, int]]]
     limited: bool
+    extended: list[dict] | None = None
 
 
 def ga_limited(report):
