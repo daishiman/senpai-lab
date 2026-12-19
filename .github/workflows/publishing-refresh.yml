@@ -165,6 +165,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24.15.0'
+      - name: 配信Functionsの依存関係をインストール
+        run: npm ci
       - name: mainの最新コミットと配信先を確認
         id: target
         run: |
