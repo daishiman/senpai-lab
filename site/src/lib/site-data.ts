@@ -60,7 +60,7 @@ const service = z.object({
   supportItems: z.array(z.object({ title: text, description: text })).min(1),
   prices: z.array(servicePrice).optional(),
   scenarios: z.array(text).min(1),
-  example: z.object({ title: text, description: text }),
+  examples: z.array(z.object({ title: text, description: text })).min(1),
   approach: z.array(z.object({ title: text, description: text })).min(1),
   agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional() }),
 })

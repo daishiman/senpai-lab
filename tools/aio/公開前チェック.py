@@ -47,6 +47,8 @@ class Page(HTMLParser):
     def __init__(self, html):
         super().__init__()
         self.headings = 0
+        self.heading_texts = []
+        self._heading = None
         self.ids = []
         self.links = []
         self.canonicals = []
@@ -80,6 +82,7 @@ class Page(HTMLParser):
             self.ids.append(attrs["id"])
         if tag == "h1":
             self.headings += 1
+            self._heading = []
         if tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
         if tag in {"script", "img", "source", "video", "audio", "track", "iframe", "embed"}:
@@ -114,6 +117,8 @@ class Page(HTMLParser):
             self._structured_data = []
 
     def handle_data(self, data):
+        if self._heading is not None:
+            self._heading.append(data)
         if self._price_card is not None:
             self._price_card.append(data)
         if self._reading_common_price_term:
@@ -124,6 +129,9 @@ class Page(HTMLParser):
             self._title.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "h1" and self._heading is not None:
+            self.heading_texts.append(re.sub(r"\s+", "", "".join(self._heading)))
+            self._heading = None
         if tag == "p" and self._reading_common_price_term:
             self._reading_common_price_term = False
         if tag == "li" and self._pricing_depth == 1 and self._price_card is not None:
@@ -261,11 +269,16 @@ def service_content_issues(pages, services):
         route = f"/services/{service['slug']}/"
         expected_prices[route] = service.get("prices", [])
         if route in pages:
-            required = {"scenarios", "support", "approach", "deliverables", "agreement", "related"}
+            required = {"scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"}
             if missing := sorted(required.difference(pages[route].ids)):
                 issues.append(f"{route} サービス詳細の必須項目がありません。{', '.join(missing)}")
             if "/contact/" not in pages[route].links:
                 issues.append(f"{route} 相談窓口へのリンクがありません。")
+            expected_heading = re.sub(r"\s+", "", service["headline"])
+            if pages[route].heading_texts != [expected_heading]:
+                issues.append(f"{route} サービスの主見出しが正本と一致していません。")
+            if "#cases" not in pages[route].links:
+                issues.append(f"{route} 実践例・公開資料への案内がありません。")
     for route, prices in expected_prices.items():
         if route not in pages:
             continue  # 必須URL検査が報告する。
