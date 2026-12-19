@@ -135,6 +135,7 @@ class MonitoringTest(unittest.TestCase):
                   patch("monitor.editorial_check", return_value=Check("editorial", "更新", "fail", "前回の終了コード 1")),
                   patch("monitor.weekly_readings_check", return_value=Check("weekly-readings", "週次", "pending", "待ち")),
                   patch("monitor.analytics_check", return_value=Check("analytics", "計測", "pending", "待ち")),
+                  patch("monitor.PRIVATE", folder),
                   patch("monitor.browser_check", return_value=Check("browser", "操作", "ok", "正常"))):
                 run_monitor(settings, False, folder, now)
                 run_monitor(settings, False, folder, now + timedelta(minutes=30))

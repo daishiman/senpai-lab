@@ -150,7 +150,7 @@ export const adminLayoutStyles = `
 }
 .admin-shell a{color:var(--accent);text-underline-offset:.2em}
 .admin-shell a:hover{color:var(--accent-hover)}
-.admin-shell a:focus-visible,.admin-group > summary:focus-visible{
+.admin-shell a:focus-visible,.admin-shell summary:focus-visible{
   outline:3px solid var(--accent);outline-offset:3px
 }
 .admin-nav-wide{display:none}.admin-mobile-menu{display:block}.admin-mobile-menu>summary{min-height:44px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:700;padding:8px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer}.admin-mobile-menu>summary::after{content:"＋";font-weight:500}.admin-mobile-menu[open]>summary::after{content:"−"}.admin-mobile-menu>summary span{margin-left:auto;font-size:14px;color:var(--muted);font-weight:500}
@@ -182,13 +182,21 @@ export const adminLayoutStyles = `
 }
 .admin-workspace main{padding-top:8px;padding-bottom:max(28px,env(safe-area-inset-bottom))}
 .admin-kicker{margin:0 0 4px;color:var(--accent);font-size:.875rem;font-weight:700}
-.admin-header h1{margin:0;font-size:clamp(1.5rem,2.5vw,2rem);line-height:1.35;font-weight:700}
+.admin-header h1{margin:0;font-size:clamp(1.6rem,2.5vw,2.2rem);line-height:1.35;font-weight:750}
 .admin-lead{max-width:40rem;margin:8px 0 0}
 .admin-updated{margin:8px 0 0;color:var(--muted);font-size:.875rem;font-variant-numeric:tabular-nums}
 .admin-workspace :where(.num,.tile-value,.metric strong,.delta,.bar-value){font-variant-numeric:tabular-nums lining-nums}
-.admin-workspace :where(h2,h3){line-height:1.35}
-.admin-workspace h2{font-size:1.25rem;margin:0 0 .5rem}.admin-workspace section section{margin:16px 0}.admin-workspace main>section{margin:0 0 18px;border-radius:12px;padding:clamp(14px,2.4vw,24px)}
-.admin-workspace h3{font-size:1.0625rem;margin:1rem 0 .4rem}
+.admin-workspace :where(h2,h3,h4,h5){line-height:1.4;font-weight:700}
+.admin-workspace h2{font-size:1.5rem;margin:0 0 .65rem}.admin-workspace section section{margin:16px 0}.admin-workspace main>section{margin:0 0 18px;border-radius:12px;padding:clamp(14px,2.4vw,24px)}
+.admin-workspace h3{font-size:1.25rem;margin:1rem 0 .45rem}
+.admin-workspace h4{font-size:1.125rem;margin:.8rem 0 .4rem}
+.admin-workspace h5{font-size:.9375rem;margin:.75rem 0 .35rem}
+.admin-workspace p.muted,.admin-workspace .data-empty{font-size:.875rem;color:var(--muted);line-height:1.6}
+.admin-workspace .table-wrap table{font-size:.875rem}
+.admin-workspace .table-wrap th,.admin-workspace .table-wrap td{padding:.65rem .65rem;vertical-align:top}
+.admin-workspace .table-wrap thead th{font-size:.8125rem;line-height:1.45;color:var(--muted);font-weight:700}
+.admin-workspace .table-wrap tbody .num{font-size:.9375rem;font-weight:600;color:var(--ink)}
+.admin-workspace .more>summary{font-size:.9375rem;min-height:40px;padding-block:8px}
 .admin-workspace :where(img,svg,table){max-width:100%}
 @media (min-width:960px){
   .admin-shell{display:grid;grid-template-columns:16.5rem minmax(0,1fr);align-items:start}

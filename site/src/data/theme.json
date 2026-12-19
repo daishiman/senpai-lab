@@ -1,11 +1,11 @@
 {
-  "page": "#f7f4ee",
-  "surface": "#fffcf6",
-  "surfaceAlt": "#eee6d8",
-  "text": "#262922",
-  "muted": "#57594f",
-  "accent": "#315949",
-  "accentHover": "#1e4234",
+  "page": "#ffffff",
+  "surface": "#ffffff",
+  "surfaceAlt": "#eaf5f2",
+  "text": "#192d36",
+  "muted": "#516261",
+  "accent": "#205e58",
+  "accentHover": "#12443f",
   "accentText": "#ffffff",
-  "border": "#d9d2c5"
+  "border": "#d5e2df"
 }

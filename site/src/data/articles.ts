@@ -1,7 +1,46 @@
 import type { EvidenceId } from './evidence'
 import weeklyReadings from './weekly-readings.json'
+import { currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
 
 const baseArticles: Article[] = [
+  {
+    slug: 'hyogo-ai-community',
+    draftedOn: '2026-12-19',
+    topic: `地域活動・${hyogoAiLabel}`,
+    title: `${hyogoAiLabel}を立ち上げ、AIの疑問を相談できる場を育てたい`,
+    description: `明石でAI交流会を主催する${hyogoAiLabel}。立ち上げた理由、初回の交流会で得た気づき、兵庫でこれから育てたい学びの場について。`,
+    sections: [
+      {
+        title: 'AIを学べる仲間がいたから、仕事につながった',
+        outlineTitle: '立ち上げた理由',
+        paragraphs: [
+          '私自身、AIを学び始めた頃、疑問を相談できる人や、一緒に使い方を考える仲間がいました。情報交換や実践を重ねたことが、現在のAI活用支援につながっています。',
+          `同じように、兵庫でも、仕事で迷ったときに身近な人へ質問できる場をつくりたい。そう考え、2026年10月に仲間と${hyogoAiLabel}を立ち上げました。`,
+        ],
+      },
+      {
+        title: '明石で第1回の交流会を開催',
+        outlineTitle: '第1回の開催',
+        paragraphs: [
+          `2026年12月6日、ウィズあかしで「Hyogo AI vol.1」を主催しました。仕事でのAI活用例を共有するトークと、軽食を囲んだ交流を組み合わせ、参加者同士や登壇者と直接話せる機会を設けました。`,
+          `定員${currentChallenge.targetParticipants}人の会場での初挑戦でした。当日は運営${currentChallenge.organizers}名を含む${currentChallenge.attendance}名が集まりました。開催後の動画では、人に会って声をかけることの大切さや、次の企画に向けた改善点を振り返っています。`,
+        ],
+      },
+      {
+        title: '次は、もっと多くの方と一緒に学ぶ',
+        outlineTitle: '今後の開催',
+        paragraphs: [
+          `これからも${currentChallenge.frequency}を目安に、大きなAI交流イベントを開催していく予定です。実践例を聞くだけでなく、自分の仕事の疑問も持ち帰った学びも共有できる会を、一緒に育てていきたいと考えています。`,
+          `経営者や会社員、個人事業主、AIに興味を持ったばかりの方、学生の方も歓迎します。得意な人も初めての人も、お気軽にご参加ください。開催日や参加方法は${currentChallenge.name}のPeatixでご案内します。`,
+        ],
+      },
+    ],
+    references: ['note-hyogo-origin', 'youtube-hyogo-purpose', 'youtube-event-recap', 'youtube-hyogo-outreach', 'youtube-event-feedback', 'peatix-hyogo-vol1', 'akashi-event'],
+    relatedLinks: [
+      { href: hyogoAiPath, label: `${hyogoAiLabel}の活動・参加方法を見る` },
+      { href: currentChallenge.groupUrl, label: '今後の開催情報・参加案内（Peatix）' },
+    ],
+  },
   {
     slug: 'find-the-first-task',
     draftedOn: '2026-12-17',
@@ -171,7 +210,7 @@ interface Article {
   updatedOn?: string
   revisedOn?: string
   topic: string
-  service: string
+  service?: string
   title: string
   description: string
   /** 週次読みもので発信者が一番伝えたいことを一文で示す。手動記事では省略する。 */
@@ -179,7 +218,8 @@ interface Article {
   sections: Array<{ title: string; outlineTitle: string; paragraphs: string[]; points?: string[] }>
   references: EvidenceId[]
   sources?: { id: string; label: string; url: string }[]
-  faq: string
+  faq?: string
+  relatedLinks?: { href: string; label: string }[]
 }
 
 interface WeeklyReading {
@@ -203,6 +243,9 @@ const relatedFaqs: Record<string, string> = {
 }
 
 export const articles = [...baseArticles]
+if (!articles.some(article => article.slug === currentChallenge.articleSlug)) {
+  throw new Error('Hyogo AIの紹介記事が見つかりません。')
+}
 for (const reading of weeklyReadings as WeeklyReading[]) {
   if (reading.target) {
     const existing = articles.find(article => article.slug === reading.target)

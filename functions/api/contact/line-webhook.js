@@ -6,16 +6,9 @@
 //   https://developers.line.biz/en/docs/messaging-api/receiving-messages/
 
 import { upsertContact, upsertLineEvent, markLineUnsent, updateLineProfile } from '../../../tools/admin-analytics/contact-store.mjs';
+import { jsonResponder, parseJson } from '../../../tools/admin-analytics/contact-http.mjs';
 
-const HEADERS = {
-  'Content-Type': 'application/json',
-  'Cache-Control': 'no-store',
-  'X-Content-Type-Options': 'nosniff',
-};
-
-function json(body, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: HEADERS });
-}
+const json = jsonResponder();
 
 // LINE Webhook の署名検証（HMAC-SHA256）
 async function verifySignature(body, signature, channelSecret) {
@@ -74,9 +67,8 @@ export async function onRequest({ request, env }) {
   const rawBody = await request.arrayBuffer();
   if (rawBody.byteLength > 1_000_000) return json({ error: 'Request too large' }, 413);
   if (!await verifySignature(rawBody, request.headers.get('x-line-signature'), channelSecret)) return json({ error: 'Invalid signature' }, 401);
-  let parsed;
-  try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBody)); }
-  catch { return json({ error: 'Invalid JSON' }, 400); }
+  const { body: parsed, error, status } = parseJson(rawBody);
+  if (error) return json({ error }, status);
   if (!Array.isArray(parsed?.events)) return json({ error: 'Invalid events' }, 400);
   const d1 = env.ADMIN_CONTACTS;
   let failed = false;

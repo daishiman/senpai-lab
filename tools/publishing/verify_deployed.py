@@ -19,8 +19,8 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def verify_response(origin, route, expected, *, content_types):
-    body, content_type, robots = read_response(origin + route, len(expected))
+def verify_response(origin, route, expected, *, content_types, content_signal=None):
+    body, content_type, robots = read_response(origin + route, len(expected), content_signal=content_signal)
     if content_type not in content_types:
         raise ValueError(f"{route} Content-Typeが配信ファイルの形式と一致しません。")
     if "text/html" in content_types and any(BLOCKED_ROBOTS.search(header) for header in robots):
@@ -30,7 +30,7 @@ def verify_response(origin, route, expected, *, content_types):
     print(f"{route} HTTP 200・配信内容一致", flush=True)
 
 
-def read_response(url, limit):
+def read_response(url, limit, *, content_signal=None):
     """直接応答の検査と読み取り上限を配信後照合・定期監視で共有する。"""
     route = urlsplit(url).path
     request = Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "senpai-lab-health-check/1.0"})
@@ -46,6 +46,11 @@ def read_response(url, limit):
                 raise ValueError(f"{route} HTTP応答の長さが一致しません。")
             if not response.headers.get("Content-Type"):
                 raise ValueError(f"{route} HTTP応答にContent-Typeがありません。")
+            if content_signal is not None:
+                actual = {value.strip().lower() for header in response.headers.get_all("Content-Signal", []) for value in header.split(",")}
+                expected = {value.strip().lower() for value in content_signal.split(",")}
+                if actual != expected:
+                    raise ValueError(f"{route} Content-Signalが検査済みの公開設定と一致しません。")
             return body, response.headers.get_content_type(), response.headers.get_all("X-Robots-Tag", [])
     except HTTPError as error:
         raise ValueError(f"{route} HTTP {error.code} のため直接応答を確認できません。") from error
@@ -67,16 +72,24 @@ def verify(dist, origin):
     if not pages or not (dist / "index.html").is_file():
         raise ValueError("検査済みの配信ファイルがありません。")
     content_types = {"robots.txt": {"text/plain"}, "sitemap.xml": {"application/xml", "text/xml"}, "index.html": {"text/html"}}
+    headers_file = dist / "_headers"
+    # Pagesの設定ファイルはHTTP資産ではない。適用された公開レスポンスで設定値を確認する。
+    content_signal = None
+    if headers_file.is_file():
+        signal = re.search(r"^\s*Content-Signal:\s*([^\r\n]+)$", headers_file.read_text(encoding="utf-8"), re.MULTILINE | re.IGNORECASE)
+        if signal:
+            content_signal = signal.group(1)
     for file in [dist / "robots.txt", dist / "sitemap.xml", *pages]:
         route = "/" + file.relative_to(dist).as_posix().removesuffix("index.html")
-        verify_response(origin, route, file.read_bytes(), content_types=content_types[file.name])
+        verify_response(origin, route, file.read_bytes(), content_types=content_types[file.name],
+                        content_signal=content_signal if file.name == "index.html" else None)
 
     if (dist / "build-info.json").is_file():
         verify_response(origin, "/build-info.json", (dist / "build-info.json").read_bytes(), content_types={"application/json"})
     if (dist / "release-check.txt").is_file():
         verify_response(origin, "/release-check.txt", (dist / "release-check.txt").read_bytes(), content_types={"text/plain"})
 
-    verified = set(pages) | {dist / name for name in ("robots.txt", "sitemap.xml", "build-info.json", "release-check.txt")}
+    verified = set(pages) | {dist / name for name in ("robots.txt", "sitemap.xml", "build-info.json", "release-check.txt", "_headers")}
     assets = sorted(file for file in dist.rglob("*") if file.is_file() and file not in verified)
     for file in assets:
         route = "/" + quote(file.relative_to(dist).as_posix())

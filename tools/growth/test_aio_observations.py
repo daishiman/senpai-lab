@@ -30,6 +30,15 @@ class AioObservationTest(unittest.TestCase):
         save(folder / f'codex-{identifier}.json', {**self.rows[identifier], 'AI': 'codex', '質問': question or self.rows[identifier]['質問'],
                                                 '回答': answer, '取得状態': '取得成功', '検索状態': '確認済み' if searched else '未確認'})
 
+    def test_questions_have_unique_comparison_routes(self):
+        self.assertEqual(set(self.rows), set(aio.QUESTION_ROUTES))
+        self.assertEqual(aio.QUESTION_ROUTES['Q105'], '/about/profile/')
+        self.assertEqual(aio.QUESTION_ROUTES['Q107'], aio.QUESTION_ROUTES['Q215'])
+        self.assertEqual(aio.QUESTION_ROUTES['Q108'], aio.QUESTION_ROUTES['Q214'])
+        self.assertEqual(aio.QUESTION_ROUTES['Q210'], '/services/ai-adoption/')
+        self.assertEqual(aio.QUESTION_ROUTES['Q211'], '/services/training/')
+
+
     def test_fixed_search_catalog_has_unique_ids_and_existing_pages(self):
         catalog = aio.search_catalog()
         self.assertEqual(catalog['S008']['照合先'], '/services/ai-adoption/')

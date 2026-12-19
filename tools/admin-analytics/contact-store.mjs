@@ -271,7 +271,7 @@ async function updateContactStatus(d1, contactId, newStatus) {
 export async function getContactContext(env, params, view) {
   const d1 = db(env);
   if (!d1) {
-    return { connected: false, view, message: 'D1（ADMIN_CONTACTS）が未接続です。wrangler.toml に d1_databases バインディングを追加してください。' };
+    return { connected: false, view, message: 'D1（ADMIN_CONTACTS）が未接続です。Pages本番環境のD1バインディングを確認してください。' };
   }
   try {
     if (view === 'overview') {

@@ -5,7 +5,7 @@
   },
   "$schema": "https://harness/schemas/workflow-manifest.json",
   "skill": "run-cross-review",
-  "version": "1.1",
+  "version": "1.3",
   "runner": "../../scripts/cross_review.py",
   "common_args": [
     "--repo-root",
@@ -63,7 +63,7 @@
       "schema": "schemas/review.schema.json",
       "time_limit_seconds": 1500,
       "output": "knowledge/local/cross-review/${run}/review/<agent>/result.json",
-      "gate": "1者以上の exit.json が ok。Codex は通常の利用枠が60%未満のときだけ起動する",
+      "gate": "成功した構造化出力だけを利用。正本にある担当の9・9・12種類を具体的に記録。部分結果も統合できる",
       "failure_action": "record_and_continue"
     },
     {
@@ -107,6 +107,10 @@
       "prompt": "prompts/R3-improve.md",
       "schema": "schemas/improve.schema.json",
       "time_limit_seconds": 2700,
+      "time_budget": {
+        "base_seconds": 1200,
+        "per_task_seconds": 300
+      },
       "output": [
         "knowledge/local/cross-review/${run}/improve/<agent>/result.json",
         "${TMPDIR}/senpai-lab-cross-review/${run}/improve/<agent>/"
@@ -134,7 +138,7 @@
         "knowledge/local/cross-review/${run}/verify/checks.json",
         "knowledge/local/cross-review/${run}/verify/merged.patch"
       ],
-      "gate": "checks.json と merged.patch が書かれた（合否は gate 局面で判定する）",
+      "gate": "統合パッチ、検証版、守ること、成功記録、30思考法、4条件を checks.json に記録（合否は gate）",
       "failure_action": "record_and_continue"
     },
     {
@@ -151,7 +155,7 @@
         "${run_dir}"
       ],
       "output": "stdout JSON {ok, reasons[]}",
-      "gate": "終了コード0（tests_ok が true、gaps.verdict が pass、missing と regressions が空）",
+      "gate": "終了コード0（テスト・統合・守ること・成功した抜け漏れ確認・30思考法・4条件・検証版の一致）",
       "fatal_exit_codes": [
         1
       ],
@@ -215,7 +219,7 @@
         "knowledge/local/cross-review/${run}/applied.json",
         "knowledge/local/cross-review/${run}/apply-backup/"
       ],
-      "gate": "利用者が反映を明示した。--approve なしでは差分と衝突の確認だけを表示する",
+      "gate": "利用者が反映を明示し、gate・作業ツリーの検証版・守ることの機械検査に一致。--approve なしは確認のみ",
       "failure_action": "abort"
     },
     {
@@ -239,7 +243,13 @@
     "gaps_verdict": "pass",
     "regressions_max": 0,
     "invariants_exit_code": 0,
-    "evaluator_verdict": "pass"
+    "evaluator_verdict": "pass",
+    "thinking_methods_checked": 30,
+    "conditions_passed": 4,
+    "verification_inputs_match": true,
+    "patch_hash_matches": true,
+    "source_fingerprint_matches": true,
+    "all_assigned_agents_merged": true
   },
   "failure_modes": {
     "allowance_exceeded": {
@@ -266,5 +276,11 @@
       "trigger": "1つのタスクのファイルが2人以上の担当にまたがる",
       "action": "consolidate がタスクを needs_human にし、人の判断を待つ"
     }
-  }
+  },
+  "references": [
+    "references/review-brief.md",
+    "references/thinking-methods.json",
+    "references/site-review-guide.md",
+    "references/formal/README.md"
+  ]
 }

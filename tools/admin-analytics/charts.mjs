@@ -1,9 +1,10 @@
 // 管理者画面のグラフ部品。CSPでスクリプトを禁止しているため、SVGとCSSだけで表示・ホバー・表の切替を行う。
-// 色はデータの役割で決める。系列は検証済みの緑1色、前期は文脈のグレー、状態色はアイコンとラベルを必ず伴う。
+// 色はデータの役割で決める。前期は文脈のグレー、状態色はアイコンとラベルを必ず伴う。
+import theme from '../../site/src/data/theme.json' with { type: 'json' };
 
 export const colors = {
-  data: '#24855f', wash: 'rgba(36,133,95,.10)', context: '#b8b2a6',
-  grid: '#e7e7e7', axis: '#c2c2c2', ink: '#262922', muted: '#57594f', surface: '#fffcf6', lag: '#eee6d8',
+  data: theme.accent, wash: 'rgba(32,94,88,.10)', context: '#a5b5b4',
+  grid: theme.border, axis: '#a5b5b4', ink: theme.text, muted: theme.muted, surface: theme.surface, lag: theme.surfaceAlt,
 };
 
 export const statuses = {
@@ -35,7 +36,7 @@ export function meter(value, max, label) {
 }
 
 export function dataTable(columns, rows, { caption = '', text = [] } = {}) {
-  if (!rows.length) return '<p class="muted">取得済みのデータがありません。</p>';
+  if (!rows.length) return '<p class="data-empty muted">取得済みのデータがありません。</p>';
   const align = index => index && !text.includes(index) ? ' class="num"' : '';
   return `<div class="table-wrap"><table>${caption ? `<caption>${escape(caption)}</caption>` : ''}<thead><tr>${columns.map((col, index) => `<th scope="col"${align(index)}>${escape(col)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map((cell, index) => index ? `<td${align(index)}>${escape(cell)}</td>` : `<th scope="row">${escape(cell)}</th>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
@@ -139,15 +140,16 @@ export function lineChart({ title, days, values, format = number, pendingFrom = 
 
 /** 今期の棒（緑）と前期の目印（グレー）を同じ軸で並べる。数値は常に文字で添える。 */
 export function rankedBars(rows, { unit = '', previousLabel = '前の7日', format = number } = {}) {
-  if (!rows.length) return '<p class="muted">取得済みのデータがありません。</p>';
+  if (!rows.length) return '<p class="data-empty muted">取得済みのデータがありません。</p>';
   const max = niceMax(Math.max(...rows.flatMap(row => [row.value, row.previous]).filter(finite), 0));
   const hasPrevious = rows.some(row => finite(row.previous));
   const legend = hasPrevious ? `<p class="legend"><span><i class="swatch" style="background:${colors.data}"></i>直近7日</span><span><i class="swatch tick" style="background:${colors.context}"></i>${escape(previousLabel)}</span></p>` : '';
   return `${legend}<ol class="bars">${rows.map(row => {
     const width = finite(row.value) ? row.value / max * 100 : 0;
     const marker = finite(row.previous) ? `<i class="bar-previous" style="left:${(row.previous / max * 100).toFixed(1)}%;background:${colors.context}" title="${escape(`${previousLabel} ${format(row.previous)}${unit}`)}"></i>` : '';
-    const diff = finite(row.previous) && finite(row.value) ? `<small>${change(row.value - row.previous)}</small>` : '';
-    return `<li><span class="bar-label">${escape(row.label)}</span><span class="bar-track"><span class="bar" style="width:${width.toFixed(1)}%;background:${colors.data}"></span>${marker}</span><span class="bar-value">${format(row.value)}${escape(unit)}${diff}</span></li>`;
+    const diff = finite(row.previous) && finite(row.value) ? `<small>前期比 ${change(row.value - row.previous)}</small>` : '';
+    const value = finite(row.value) ? `<strong>${format(row.value)}</strong>${escape(unit)}` : '<span class="bar-unavailable">未取得</span>';
+    return `<li><span class="bar-label">${escape(row.label)}${row.detail ? `<small>${escape(row.detail)}</small>` : ''}</span><span class="bar-track"><span class="bar" style="width:${width.toFixed(1)}%;background:${colors.data}"></span>${marker}</span><span class="bar-value">${value}${diff}</span></li>`;
   }).join('')}</ol>`;
 }
 

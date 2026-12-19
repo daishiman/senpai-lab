@@ -3,7 +3,7 @@ import { hyogoTalkPhoto, works } from '../data/works'
 
 const studyPhoto = works.find(work => work.id === 'claude-code-study')?.photos?.[0]
 const slides = [
-  { label: '登壇', photo: hyogoTalkPhoto },
+  { label: '主催イベント', photo: hyogoTalkPhoto },
   ...(studyPhoto ? [{ label: '勉強会', photo: studyPhoto }] : []),
 ]
 ---
@@ -142,7 +142,7 @@ const slides = [
   .photo-viewer { width: min(100% - 1.5rem, 56rem); max-height: calc(100dvh - 1.5rem); }
   .photo-viewer-body { padding: clamp(.6rem, 2vw, 1.15rem); }
   .photo-viewer header { display: flex; gap: 1rem; align-items: center; justify-content: space-between; margin-bottom: .55rem; }
-  .photo-viewer h2 { margin: 0; font-size: clamp(1rem, 2vw, 1.4rem); }
+  .photo-viewer h2 { margin: 0; font-size: var(--type-h4); }
   .photo-viewer button { min-height: 44px; padding-inline: .75rem; background: var(--surface-alt); color: var(--accent); border: 0; border-radius: .45rem; font: inherit; font-size: .88rem; cursor: pointer; }
   .photo-viewer .photo-stage:has(img:not(.show-top)) { aspect-ratio: 4 / 3; }
   @media (max-width: 600px) {

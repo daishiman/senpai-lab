@@ -1,10 +1,18 @@
 // 問い合わせ・連絡者の HTML レンダリング。CSP で JavaScript を禁止しているため、
 // HTML とインライン CSS のみで動作する。全外部データを escape() でエスケープする。
-import { badge, change, dataTable, escape, number, statTile } from './charts.mjs';
+import { badge, escape, number, statTile } from './charts.mjs';
+import intakeForm from './intake-form.json' with { type: 'json' };
 
 const STATUS_LABELS = { new: '新規', in_progress: '対応中', resolved: '対応済み', archived: 'アーカイブ' };
 const STATUS_TONES = { new: 'warning', in_progress: 'serious', resolved: 'good', archived: 'neutral' };
 const SOURCE_LABELS = { google_form: 'Googleフォーム', line: 'LINE', gmail:'Gmail', manual: '手動' };
+const intakeFields = intakeForm.sections.flatMap((section, sectionIndex) =>
+  section.items.map((item, itemIndex) => ({ ...item, sectionIndex, itemIndex })));
+const intakeByTitle = new Map(intakeFields.map(field => [field.title, field]));
+const intakeById = new Map(intakeFields.flatMap(field =>
+  [field.verifiedId, field.existingId].filter(id => id != null).map(id => [String(id), field])));
+const intakeByKey = new Map(intakeFields.map(field => [field.key, field]));
+const metadataKeys = new Set(['timestamp', 'responseId', 'formTitle']);
 
 function statusBadge(status) {
   return badge(STATUS_TONES[status] ?? 'neutral', STATUS_LABELS[status] ?? status ?? '不明');
@@ -55,18 +63,83 @@ function parsedMetadata(contact) {
 }
 
 function answerValue(value) {
-  if (Array.isArray(value)) return value.map(item => Array.isArray(item) ? item.join('、') : String(item ?? '')).join('\n');
+  if (Array.isArray(value)) return value.map(item => Array.isArray(item) ? item.map(answerValue).join('、') : answerValue(item)).join('\n');
   if (value !== null && typeof value === 'object') return JSON.stringify(value, null, 2);
   return String(value ?? '');
 }
 
+function intakeField(answer) {
+  return intakeById.get(String(answer?.id ?? '')) ?? intakeByTitle.get(answer?.title);
+}
+
+function choiceList(values, className = 'contact-answer-choices') {
+  return `<ul class="${className}">${values.map(value => `<li>${escape(answerValue(value)) || '<span class="contact-answer-empty">（未回答）</span>'}</li>`).join('')}</ul>`;
+}
+
+function answerMarkup(value, field) {
+  if (Array.isArray(value) && value.length && (field?.type === 'CHECKBOX' || value.every(item => !Array.isArray(item)))) {
+    return choiceList(value);
+  }
+  const text = answerValue(value);
+  return text.trim() ? escape(text) : '<span class="contact-answer-empty">（未回答）</span>';
+}
+
+function answerRecord(answer) {
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
+    return { title: '項目名なし', value: answer };
+  }
+  const field = intakeField(answer);
+  return {
+    title: typeof answer.title === 'string' && answer.title.trim() ? answer.title : field?.title ?? (answer.id ? `項目ID ${answer.id}` : '項目名なし'),
+    value: answer.value,
+    field,
+  };
+}
+
+function formAnswerGroup(title, records) {
+  return `<section class="contact-answer-group"><h4>${escape(title)}</h4><dl class="facts contact-answer-fields">${records.map(record =>
+    `<div><dt>${escape(record.title)}</dt><dd>${answerMarkup(record.value, record.field)}</dd></div>`).join('')}</dl></section>`;
+}
+
 function formAnswers(contact) {
   const metadata = parsedMetadata(contact);
-  if (Array.isArray(metadata.answers)) {
-    return `<dl class="facts contact-answer-fields">${metadata.answers.map(answer => `<div><dt>${escape(answer.title)}</dt><dd>${escape(answerValue(answer.value)) || '（未回答）'}</dd></div>`).join('')}</dl>`;
+  const extra = Object.entries(metadata)
+    .filter(([key]) => !metadataKeys.has(key) && (key !== 'answers' || !Array.isArray(metadata.answers)))
+    .map(([title, value]) => ({ title, value }));
+  if (Array.isArray(metadata.answers) && metadata.answers.length) {
+    const groups = intakeForm.sections.map(section => ({ title: section.title, records: [] }));
+    const unknown = [];
+    for (const answer of metadata.answers) {
+      const record = answerRecord(answer);
+      if (record.field) groups[record.field.sectionIndex].records.push(record);
+      else unknown.push(record);
+    }
+    return `<div class="contact-answer-groups">${groups.filter(group => group.records.length).map(group =>
+      formAnswerGroup(group.title, group.records.sort((a, b) => a.field.itemIndex - b.field.itemIndex))).join('')}
+      ${unknown.length ? formAnswerGroup('その他の回答', unknown) : ''}
+      ${extra.length ? formAnswerGroup('追加情報', extra) : ''}</div>`;
   }
-  const extra = Object.entries(metadata).filter(([key]) => !['timestamp','responseId','formTitle'].includes(key));
-  return `<p class="muted">フォームの原本項目はまだ同期されていません。保存済みの内容とメールアドレスを表示しています。</p><dl class="facts contact-answer-fields"><div><dt>相談したいこと</dt><dd>${escape(contact.body) || '—'}</dd></div><div><dt>返信用メールアドレス</dt><dd>${escape(contact.email) || '—'}</dd></div>${extra.map(([key, value]) => `<div><dt>${escape(key)}</dt><dd>${escape(answerValue(value))}</dd></div>`).join('')}</dl>`;
+  return `<p class="muted">フォームの原本項目はまだ同期されていません。保存済みの内容とメールアドレスを表示しています。</p><div class="contact-answer-groups">${formAnswerGroup('保存済みの内容', [
+    { title: '相談したいこと', value: contact.body }, { title: '返信用メールアドレス', value: contact.email }, ...extra,
+  ])}</div>`;
+}
+
+function intakeSummary(contact) {
+  if (contact.source !== 'google_form') return { company: '', role: '', services: [] };
+  const metadata = parsedMetadata(contact);
+  const answers = Array.isArray(metadata.answers) ? metadata.answers : [];
+  const savedValue = key => {
+    const answer = answers.find(item => intakeField(item)?.key === key);
+    if (answer) return answer.value;
+    const title = intakeByKey.get(key)?.title;
+    return metadata[title] ?? (key === 'company' ? metadata['会社名'] : undefined);
+  };
+  const selectedServices = savedValue('services');
+  return {
+    company: answerValue(savedValue('company')).trim(),
+    role: answerValue(savedValue('role')).trim(),
+    services: (Array.isArray(selectedServices) ? selectedServices : [selectedServices]).map(answerValue).filter(value => value.trim()),
+  };
 }
 
 function replyHistory(replies, contactId, personId) {
@@ -79,7 +152,9 @@ function replyHistory(replies, contactId, personId) {
     const contactLink = personId ? `<a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(reply.contact_id))}">受信記録へ</a>` : '';
     const retryLink = reply.status === 'failed' ? `<a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(reply.contact_id))}&retry=${escape(encodeURIComponent(reply.id))}#reply">内容を再編集</a>` : '';
     const mode = reply.mode==='self' ? '自分への確認送信' : reply.mode==='both' ? '先方と自分へ送信' : '以前の返信';
-    return `<article class="reply-record"><div class="contact-detail-meta">${badge(tone,label)}<time>${shortDateTime(reply.created_at)}</time>${contactLink}${retryLink}</div><h4>${escape(reply.subject)}</h4><p class="muted">${mode}・宛先 ${escape(reply.recipient)}${reply.bcc?`・控え（Bcc） ${escape(reply.bcc)}`:''}</p><details><summary>送信内容を確認</summary><pre class="contact-pre">${escape(reply.body)}</pre>${reply.provider_id ? `<p class="muted">Gmail メッセージID ${escape(reply.provider_id)}</p>` : ''}</details>${['sending','uncertain'].includes(reply.status) ? `<p role="status" class="notice">Gmailの送信済みメールで確認してください。照合用のメールID ${escape(reply.id)}@senpai-lab.com</p>` : ''}</article>`;
+    const receiptMissing = reply.status==='sent' && !reply.provider_id;
+    const labelNote = receiptMissing && reply.mode!=='self' ? '<p class="muted">Gmailの受付IDが未復旧です。フォームの連絡者以外から返信が届いた場合は、そのメールに問い合わせ用ラベル（senpai-lab/お問い合わせ）を付けると同期対象になります。</p>' : '';
+    return `<article class="reply-record"><div class="contact-detail-meta">${badge(tone,label)}<time>${shortDateTime(reply.created_at)}</time>${contactLink}${retryLink}</div><h4>${escape(reply.subject)}</h4><p class="muted">${mode}・宛先 ${escape(reply.recipient)}${reply.bcc?`・控え（Bcc） ${escape(reply.bcc)}`:''}</p><details><summary>送信内容を確認</summary><pre class="contact-pre">${escape(reply.body)}</pre>${reply.provider_id ? `<p class="muted">Gmail メッセージID ${escape(reply.provider_id)}</p>` : ''}${receiptMissing?`<p class="muted">送信済みの確認記録 ${shortDateTime(reply.updated_at)}（Gmailの受付IDなし）</p>`:''}</details>${labelNote}${['sending','uncertain'].includes(reply.status) ? `<p role="status" class="notice">Gmailの送信済みメールで確認してください。照合用のメールID ${escape(reply.id)}@senpai-lab.com</p>` : ''}</article>`;
   }).join('');
   const totalPages = Math.ceil(replies.total / 50);
   const baseUrl = '/admin/analytics/?' + new URLSearchParams(personId ? {view:'people', id:personId} : {view:'contacts', id:contactId});
@@ -87,26 +162,50 @@ function replyHistory(replies, contactId, personId) {
   return rows + pager;
 }
 
+function replyReconciliation(contact, replies) {
+  const unresolved = replies.unresolved ?? [];
+  if (!unresolved.length) return '';
+  const gmail = `https://mail.google.com/mail/?${new URLSearchParams({authuser:replies.sender})}#sent`;
+  const rows = unresolved.map(reply => {
+    const reconcile = reply.canReconcile ? `<form class="contact-entry reply-entry" method="POST" action="/admin/analytics/?view=contacts">
+      <input type="hidden" name="operation" value="reply_reconcile">
+      <input type="hidden" name="id" value="${escape(contact.id)}">
+      <input type="hidden" name="reply_id" value="${escape(reply.id)}">
+      <label>照合結果<select name="reconcile_result" required><option value="">結果を選ぶ</option><option value="sent">送信済みを確認した</option><option value="failed">未送信を確認した</option></select></label>
+      <label class="reply-check"><input type="checkbox" name="reconcile_confirm" value="yes" required> 業務Gmailで照合し、結果を確定しました。</label>
+      <button type="submit">照合結果を記録する</button>
+    </form>` : '<p class="muted">送信処理中です。5分以上経過した場合は、画面を更新して送信済みメールを照合してください。</p>';
+    return `<div class="reply-record"><p><strong>${escape(reply.subject)}</strong> ${reply.mode==='self'?'（自分への確認送信）':''}</p>
+      <p class="muted">照合用のメールID <code>${escape(reply.id)}@senpai-lab.com</code></p>
+      <p class="muted">宛先 ${escape(reply.recipient)}${reply.bcc ? `・控え（Bcc） ${escape(reply.bcc)}` : ''}</p>
+      <details><summary>照合する本文を確認</summary><pre class="contact-pre">${escape(reply.body)}</pre></details>${reconcile}</div>`;
+  }).join('');
+  return `<section class="reply-reconciliation"><h4>送信結果の確認が必要です</h4><p role="alert" class="notice">照合が済むまで、この連絡からの新しいメール送信はできません。<a href="${escape(gmail)}" target="_blank" rel="noopener noreferrer">業務Gmailの送信済みメールを開く</a>。表示されたメールID・宛先・件名・本文を照合してください。結果が確認できない場合は、確定せずに状態を保ってください。</p>${rows}</section>`;
+}
+
 function renderReply(contact, replies) {
   if (!replies) return '';
   const { recipient, sender, draft, gmailReady, aiReady, ai, notice, noticeError, sendMode } = replies;
   const compose = (to,copy) => `https://mail.google.com/mail/?${new URLSearchParams({authuser:sender,view:'cm',fs:'1',to,su:draft.subject,...(copy?{bcc:sender}:{})})}`;
   const job=ai?.job;
+  const blocked = Boolean(replies.unresolved?.length || replies.error);
   const active=job && ['queued','running'].includes(job.status);
   const refresh='/admin/analytics/?'+new URLSearchParams({view:'contacts',id:contact.id,...(job?{ai_job:job.id}:{})})+'#reply';
   const stateLabels={queued:'Codexの作成待ち',running:'Codexで作成中',completed:'AI下書きの作成完了',failed:'AI下書きの作成失敗'};
-  const state = job ? `<p role="status" class="notice">${escape(stateLabels[job.status] ?? '確認中')}${job.status==='queued' && job.attempt>0?'（再試行待ち）':''}${job.status==='completed'?'。下の件名と本文を確認・編集してください。':job.status==='failed'?'。必要に応じ、もう一度作成するか手入力してください。':''}</p>${active?`<p><a class="contact-refresh" href="${escape(refresh)}">AI下書きの状況を更新</a></p>`:''}` : '';
+  const state = job ? `<p role="status" class="notice">${escape(stateLabels[job.status] ?? '確認中')}${job.status==='queued' && job.attempt>0?'（再試行待ち）':''}${job.status==='completed'?(replies.aiDraftSuppressed?'。この下書きの要求後に先方への返信を送信済みです。新しい返信を作成できます。':'。下の件名と本文を確認・編集してください。'):job.status==='failed'?'。必要に応じ、もう一度作成するか手入力してください。':''}</p>${active?`<p><a class="contact-refresh" href="${escape(refresh)}">AI下書きの状況を更新</a></p>`:''}` : '';
   return `<section id="reply" class="contact-reply"><h3>メール返信</h3><dl class="facts"><div><dt>差出人</dt><dd>${escape(sender)}</dd></div><div><dt>先方のメールアドレス</dt><dd>${escape(recipient) || '返信用メールアドレスなし'}</dd></div></dl>
     ${notice ? `<p role="${noticeError ? 'alert' : 'status'}" class="notice">${escape(notice)}</p>` : ''}
+    ${replies.lastSent ? `<p class="muted">直近の先方送信済み　${shortDateTime(replies.lastSent.updated_at)}・${escape(replies.lastSent.subject)} <a href="#reply-history">返信履歴を確認</a></p>` : ''}
+    ${replyReconciliation(contact,replies)}
     ${state}
     ${recipient ? '' : '<p class="notice">先方へのメールアドレスが登録されていません。自分だけに確認送信できます。</p>'}
     <form class="contact-entry reply-entry" method="POST" action="/admin/analytics/?view=contacts">
       <input type="hidden" name="id" value="${escape(contact.id)}"><input type="hidden" name="nonce" value="${escape(draft.nonce)}"><input type="hidden" name="ai_nonce" value="${escape(ai?.nonce)}">
       <label>件名<input name="subject" required maxlength="200" value="${escape(draft.subject)}"></label>
       <label>本文<textarea name="body" rows="10" required maxlength="10000" placeholder="お問い合わせへの返信を入力してください。">${escape(draft.body)}</textarea></label>
-      ${aiReady ? `<div class="reply-ai"><label>AIへの補足指示（任意）<textarea name="guidance" maxlength="1000" rows="2" placeholder="例：オンラインでの打ち合わせを提案する"></textarea></label><label class="reply-check"><input type="checkbox" name="ai_confirm" value="yes">問い合わせ内容の必要部分をMacのCodexへ渡して下書きを作成することを確認しました。</label><button type="submit" name="operation" value="reply_ai" formnovalidate class="reply-secondary"${active?' disabled':''}>AIで返信文を作成（Codex）</button></div>` : '<p class="muted">AI下書きはCodex連携設定後に利用できます。追加のAI API契約は不要です。</p>'}
-      ${gmailReady ? `<fieldset class="reply-destinations"><legend>送信先</legend>${recipient?`<label class="reply-check"><input type="radio" name="send_mode" value="both"${sendMode==='both'?' checked':''}>先方へ送信・自分へ控え${recipient.toLowerCase()===sender.toLowerCase()?'（同一アドレスのため1通）':`（Bcc ${escape(sender)}）`}</label>`:''}<label class="reply-check"><input type="radio" name="send_mode" value="self"${sendMode==='self'?' checked':''}>自分だけに確認送信（${escape(sender)}）</label></fieldset><label class="reply-check"><input type="checkbox" name="send_confirm" value="yes" required>宛先と本文を確認しました。</label><button type="submit" name="operation" value="reply_send">Gmailから送信する</button>` : '<p class="muted">管理画面から送信するにはGmailの認証設定が必要です。</p>'}
-      </form>${recipient?`<p><a href="${escape(compose(recipient,recipient.toLowerCase()!==sender.toLowerCase()))}" target="_blank" rel="noopener noreferrer">Gmailでメールを作成する（先方と自分へ）</a></p>`:''}<p><a href="${escape(compose(sender,false))}" target="_blank" rel="noopener noreferrer">Gmailで自分宛ての確認メールを作成する</a></p>
+      ${aiReady ? `<div class="reply-ai"><details open><summary>Codexへ渡す問い合わせ内容を確認</summary><dl class="facts"><div><dt>件名</dt><dd>${escape(replies.aiInput?.subject) || '—'}</dd></div><div><dt>本文</dt><dd><pre class="contact-pre">${escape(replies.aiInput?.inquiry) || '—'}</pre></dd></div></dl><p class="muted">保存済みの氏名・メール・電話番号などを伏せています。取引先名、住所など、残っている非公開情報はAI下書きの作成前に確認してください。必要な場合は手入力で返信できます。</p></details><label>AIへの補足指示（任意）<textarea name="guidance" maxlength="1000" rows="2" placeholder="例：オンラインでの打ち合わせを提案する"></textarea></label><p class="muted">補足指示もCodexへ渡されます。必要な指示だけを記入してください。</p><label class="reply-check"><input type="checkbox" name="ai_confirm" value="yes">問い合わせ内容の必要部分をMacのCodexへ渡して下書きを作成することを確認しました。</label><button type="submit" name="operation" value="reply_ai" formnovalidate class="reply-secondary"${active?' disabled':''}>AIで返信文を作成（Codex）</button></div>` : `<p class="muted">${escape(replies.aiError || 'AI下書きはCodex連携設定後に利用できます。追加のAI API契約は不要です。')}</p>`}
+      ${gmailReady ? `<fieldset class="reply-destinations"><legend>送信先</legend>${recipient?`<label class="reply-check"><input type="radio" name="send_mode" value="both"${sendMode==='both'?' checked':''}>先方へ送信・自分へ控え${recipient.toLowerCase()===sender.toLowerCase()?'（同一アドレスのため1通）':`（Bcc ${escape(sender)}）`}</label>`:''}<label class="reply-check"><input type="radio" name="send_mode" value="self"${sendMode==='self'?' checked':''}>自分だけに確認送信（${escape(sender)}）</label></fieldset><label class="reply-check"><input type="checkbox" name="send_confirm" value="yes" required>宛先と本文を確認しました。</label><button type="submit" name="operation" value="reply_send"${blocked?' disabled':''}>Gmailから送信する</button>` : `<p class="muted">${escape(replies.error || '管理画面から送信するにはGmailの認証設定が必要です。')}</p>`}
+      </form>${blocked?'':`${recipient?`<p><a href="${escape(compose(recipient,recipient.toLowerCase()!==sender.toLowerCase()))}" target="_blank" rel="noopener noreferrer">Gmailでメールを作成する（先方と自分へ）</a></p>`:''}<p><a href="${escape(compose(sender,false))}" target="_blank" rel="noopener noreferrer">Gmailで自分宛ての確認メールを作成する</a></p><p class="muted">Gmailの画面から直接送信した内容は、管理画面の返信履歴に保存されません。</p>`}
     ${ai?.usage ? `<details><summary>AIの今月の利用状況</summary><dl class="facts"><div><dt>作成要求</dt><dd>${number(ai.usage.requests)}</dd></div><div><dt>作成試行回数</dt><dd>${number(ai.usage.attempts)}</dd></div><div><dt>作成完了</dt><dd>${number(ai.usage.completed)}</dd></div></dl></details>` : ''}
     <h3 id="reply-history">返信履歴</h3>${replyHistory(replies, contact.id)}</section>`;
 }
@@ -117,8 +216,8 @@ function notConnected(context) {
   return `<section class="contact-notice"><h2>問い合わせデータベース</h2><p class="notice">${escape(context.message || 'D1（ADMIN_CONTACTS）が未接続です。')}</p>
     <p>設定手順は <a href="#setup">下記</a> を参照してください。</p>
     <details id="setup"><summary>接続手順</summary><ol>
-    <li>wrangler.toml に <code>[[d1_databases]]</code> バインディングを追加<br><code>binding = "ADMIN_CONTACTS"</code></li>
-    <li><code>wrangler d1 execute ADMIN_CONTACTS --file=tools/admin-analytics/contact-schema.sql</code> でテーブルを作成</li>
+    <li>Pagesの本番環境に問い合わせ専用D1を <code>ADMIN_CONTACTS</code> として紐付ける</li>
+    <li>本番用の版管理マイグレーション（<code>migrations/contacts/</code>）を適用する</li>
     <li>Google フォーム連携: tools/admin-analytics/google-forms-bridge.gs を Apps Script に設置</li>
     <li>LINE 連携: LINE Developers コンソールで Webhook URL を設定</li>
     </ol></details></section>`;
@@ -126,28 +225,6 @@ function notConnected(context) {
 
 function errorDisplay(context) {
   return `<section class="contact-notice"><p class="notice" role="alert">${escape(context.message || 'データの取得に失敗しました。')}</p></section>`;
-}
-
-// ---- 問い合わせサマリ（overview 用） ----
-
-export function renderContactSummary(context) {
-  if (!context.connected) return notConnected(context);
-  if (context.error) return errorDisplay(context);
-
-  const { totalContacts, totalPeople, byStatus, bySource, recent } = context;
-  const statusRows = Object.entries(STATUS_LABELS).map(([key, label]) => [label, number(byStatus?.[key] ?? 0)]);
-  const sourceRows = Object.entries(SOURCE_LABELS).map(([key, label]) => [label, number(bySource?.[key] ?? 0)]);
-
-  return `<section><h2>問い合わせの概況</h2>
-    <div class="contact-tiles">
-      <div class="contact-tile"><span class="contact-tile-label">総問い合わせ数</span><strong class="contact-tile-value">${number(totalContacts)}</strong></div>
-      <div class="contact-tile"><span class="contact-tile-label">登録済み連絡者</span><strong class="contact-tile-value">${number(totalPeople)}</strong></div>
-      <div class="contact-tile"><span class="contact-tile-label">未対応</span><strong class="contact-tile-value">${number(byStatus?.new ?? 0)}</strong></div>
-    </div>
-    <div class="split"><div>${dataTable(['ステータス', '件数'], statusRows)}</div><div>${dataTable(['経路', '件数'], sourceRows)}</div></div>
-    ${recent?.length ? `<h3>最近の問い合わせ</h3>${dataTable(['日時', '経路', '名前', '件名', '状態'], recent.map(row => [shortDateTime(row.received_at), sourceBadge(row.source), escape(truncate(row.name, 20)), escape(truncate(row.subject, 40)), statusBadge(row.status)]))}` : ''}
-    <p><a href="/admin/analytics/?view=contacts">問い合わせ一覧を見る →</a></p>
-    <p><a href="/admin/analytics/?view=people">連絡者一覧を見る →</a></p></section>`;
 }
 
 // ---- 問い合わせ一覧ページ ----
@@ -186,12 +263,16 @@ export function renderContactPage(context) {
   const baseUrl = '/admin/analytics/?' + new URLSearchParams({view:'contacts',...(currentStatus?{status:currentStatus}:{}),...(currentSource?{source:currentSource}:{}),...(currentQ?{q:currentQ}:{})});
 
   const rows = (contacts ?? []).map(row => {
-    const link = `<a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(truncate(row.subject || row.body, 80)) || '（件名なし）'}</a>`;
+    const { company, role, services } = intakeSummary(row);
+    const affiliation = [company, role].filter(Boolean).map(value => escape(truncate(value, 80))).join(' / ');
+    const subject = services.length && row.subject === services.join(', ') ? '相談内容を見る' : truncate(row.subject || row.body, 80);
+    const link = `<a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(subject) || '（件名なし）'}</a>`;
+    const serviceSummary = services.length ? `<div class="contact-list-services"><span>相談サービス</span>${choiceList(services.map(value => truncate(value, 120)), 'contact-summary-choices')}</div>` : '';
     return `<tr>
       <td>${shortDateTime(row.received_at)}</td>
       <td>${sourceBadge(row.source)}</td>
-      <td>${escape(truncate(row.name || row.person_name || row.line_display_name || row.email || '連絡者未確認', 80))}${row.email && (row.name || row.person_name || row.line_display_name) ? `<small class="contact-list-email muted">${escape(row.email)}</small>` : ''}</td>
-      <td>${link}${row.subject && row.body ? `<small class="contact-list-email muted">${escape(truncate(row.body,120))}</small>` : ''}</td>
+      <td>${escape(truncate(row.name || row.person_name || row.line_display_name || row.email || '連絡者未確認', 80))}${affiliation ? `<small class="contact-list-affiliation">${affiliation}</small>` : ''}${row.email && (row.name || row.person_name || row.line_display_name) ? `<small class="contact-list-email muted">${escape(row.email)}</small>` : ''}</td>
+      <td>${link}${serviceSummary}${row.subject && row.body ? `<small class="contact-list-email muted">${escape(truncate(row.body,120))}</small>` : ''}</td>
       <td>${statusBadge(row.status)}</td>
     </tr>`;
   }).join('');
@@ -199,7 +280,7 @@ export function renderContactPage(context) {
   const summary = context.summary;
   return `<div class="contact-toolbar"><a class="contact-refresh" href="${escape(baseUrl + '&page=' + page)}">最新の受信記録を表示</a><a class="contact-primary" href="/admin/analytics/?view=contacts&mode=new">受信記録を追加</a></div>${summary ? `<section><h2>登録済みの受信記録</h2><div class="tiles">${statTile({label:'直近7日（昨日まで）',value:summary.received,previous:summary.receivedPrevious,comparable:true})}${statTile({label:'新規の連絡',value:summary.byStatus?.new??0,note:'対応状況'})}${statTile({label:'対応中',value:summary.byStatus?.in_progress??0,note:'対応状況'})}</div><p class="muted">受信元の設定：Googleフォーム ${context.sourceSettings?.google_form?'設定あり':'未設定'}・LINE ${context.sourceSettings?.line?'設定あり':'未設定'}・Gmail ${context.sourceSettings?.gmail?'設定あり':'未設定'}。集計はDBに登録済みの受信記録です。</p></section>` : ''}${filterForm}
     <p class="muted">${number(total)}件${currentStatus || currentSource || currentQ ? '（絞り込み結果）' : ''}</p>
-    ${contacts?.length ? `<div class="table-wrap contact-list"><table><thead><tr><th>日時</th><th>経路</th><th>連絡者・返信用メール</th><th>件名・内容</th><th>状態</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p>問い合わせはまだありません。</p>'}
+    ${contacts?.length ? `<div class="table-wrap contact-list"><table><thead><tr><th>日時</th><th>経路</th><th>連絡者・所属・返信用メール</th><th>件名・相談サービス・内容</th><th>状態</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p>${currentStatus || currentSource || currentQ ? '絞り込み条件に一致する受信記録はありません。' : '問い合わせはまだありません。'}</p>`}
     ${pagination(page, totalPages, baseUrl)}`;
 }
 
@@ -307,9 +388,6 @@ export const contactStyles = `
 .contact-toolbar{gap:8px;flex-wrap:wrap}.contact-refresh{display:inline-flex;align-items:center;min-height:44px;border:1px solid var(--border);border-radius:8px;padding:9px 16px;text-decoration:none;font-weight:600;background:var(--surface)}
 .contact-list-email{display:block;margin-top:5px;font-size:13px;overflow-wrap:anywhere}.contact-answer-fields dd{white-space:pre-wrap;overflow-wrap:anywhere}.contact-answer-fields dt{overflow-wrap:anywhere}.contact-reply{margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}.reply-entry{grid-template-columns:1fr!important}.reply-entry p{margin:0}.reply-ai{display:grid;gap:10px;background:var(--alt);padding:12px;border-radius:10px}.reply-entry .reply-check{display:flex;align-items:start;gap:8px;font-weight:400}.reply-check input[type=checkbox]{width:20px;min-height:20px;flex:0 0 20px;margin-top:3px;accent-color:var(--accent)}.reply-entry button.reply-secondary{background:var(--surface);color:var(--accent)!important}.reply-record{padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}.reply-record h4,.reply-record p{margin:8px 0}.reply-record details summary{min-height:44px;display:flex;align-items:center}
 .contact-notice{margin:20px 0}
-.contact-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px;margin:16px 0}
-.contact-tile{display:grid;gap:4px;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
-.contact-tile-label{font-size:14px;color:var(--muted)}.contact-tile-value{font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}
 .contact-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:0 0 16px;padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
 .contact-filters label{display:grid;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
 .contact-filters select,.contact-filters input[type="search"]{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:15px;background:var(--page);color:var(--ink);min-height:44px}
@@ -320,6 +398,37 @@ export const contactStyles = `
 .contact-detail{background:var(--surface);padding:clamp(14px,3vw,24px);border:1px solid var(--border);border-radius:16px;margin:12px 0}
 .contact-detail-header{margin-bottom:16px}.contact-detail-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .contact-body{margin:16px 0}.contact-pre{white-space:pre-wrap;word-wrap:break-word;padding:14px;background:var(--alt);border-radius:10px;font-size:14px;line-height:1.6;max-height:400px;overflow:auto}
+.contact-answer-groups{display:grid;gap:12px;margin-top:12px;min-width:0}
+.admin-workspace .contact-answer-group{margin:0;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--page);min-width:0}
+.admin-workspace .contact-answer-group>h4{margin:0 0 8px;font-size:1.125rem;color:var(--accent)}
+.contact-answer-group .contact-answer-fields{gap:0;min-width:0}
+.contact-answer-group .contact-answer-fields>div{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,1fr);align-items:start;gap:8px 16px;padding:9px 0;border-top:1px solid var(--border)}
+.contact-answer-group .contact-answer-fields dt{font-size:.875rem;font-weight:650;line-height:1.55;color:var(--muted)}
+.contact-answer-group .contact-answer-fields dd{font-size:.9375rem;line-height:1.65;font-weight:500}
+.contact-answer-empty{font-size:.8125rem;color:var(--muted);font-weight:400}
+.contact-answer-choices,.contact-summary-choices{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0;white-space:normal;min-width:0}
+.contact-answer-choices li,.contact-summary-choices li{max-width:100%;padding:3px 9px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--ink);overflow-wrap:anywhere;line-height:1.5}
+.contact-answer-choices li{font-size:.875rem}
+.contact-list-affiliation{display:block;margin-top:4px;font-size:.8125rem;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.contact-list-services{margin-top:5px;min-width:0}
+.contact-list-services>span{display:block;font-size:.75rem;font-weight:650;color:var(--muted);margin-bottom:3px}
+.contact-summary-choices li{font-size:.75rem;font-weight:500}
+.contact-history .contact-answer-group{padding:12px}
+.contact-history .contact-answer-group .contact-answer-fields>div{grid-template-columns:minmax(0,1fr)}
+.contact-history td:nth-child(3){min-width:18rem}
+@media(max-width:650px){
+  .admin-workspace .contact-answer-group{padding:12px}
+  .contact-answer-group .contact-answer-fields>div{grid-template-columns:minmax(0,1fr);gap:3px}
+  .contact-history table{min-width:0}
+  .contact-history thead{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+  .contact-history tbody{display:grid;gap:10px}
+  .contact-history tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+  .admin-workspace .contact-history td{padding:0;border:0;min-width:0;overflow-wrap:anywhere}
+  .contact-history td:nth-child(1){grid-column:1;grid-row:1;color:var(--muted);font-size:.8125rem}
+  .contact-history td:nth-child(2){grid-column:1;grid-row:2}
+  .contact-history td:nth-child(3){grid-column:1/-1;grid-row:3;min-width:0}
+  .contact-history td:nth-child(4){grid-column:2;grid-row:1}
+}
 .contact-status-form{margin-top:20px;padding-top:16px;border-top:1px solid var(--border)}
 .contact-status-form form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .contact-status-form select{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:15px;min-height:44px}

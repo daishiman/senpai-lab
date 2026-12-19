@@ -2,6 +2,40 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [1.6.1] - 2026-12-19
+
+### Changed
+
+- 既存の週1回のAI施策分析にCloudflare公式差分の確認を含める。公式URL・取得日時と判断候補を記録し、未確認の差分を優先して、費用・権限・検収の確認先を示す。
+- AIの判断候補を確定済みの設定や適用実績と分け、既存の相互レビューに公式差分IDと判断の種類を渡す。AI呼び出しの回数・利用枠・費用の条件を維持する。
+
+## [1.6.0] - 2026-12-19
+
+### Added
+
+- Cloudflare公式RSS・仕様・料金の取得、前回差分、取得失敗と既存の成功記録、再評価・導入判断・検収結果を保存する。既存の日次収集と週次運用から同じ無料の公式情報取得処理を使う。
+- 本番の検索可読性、Cloudflareネイティブ機能と費用、固定検索語、問い合わせ4区分と管理同期の確認手順を運用・相互レビューに追加。
+- 実画面の余白・見出し階層・自然改行・スクロール・サービス、料金条件、AI製品選択、Hyogo AIの公開事実を同じ正本と照合する。
+
+## [1.5.0] - 2026-12-19
+
+### Added
+
+- `run-cross-review` に30種の思考法、4条件、ページ設計とヒアリングの確認基準、TLA+ の検証モデルを追加。
+- 思考法の適用記録と検証した版の照合を共通の実行記録に残す。
+
+### Fixed
+
+- 検査記録の欠損、担当の統合失敗、検証した版との不一致を合格として扱わないよう相互レビューの判定を強化。
+- 3スキルの独立評価（N1〜N12）の指摘を直した。
+  - `allowed-tools` の Bash 規則を `${CLAUDE_PLUGIN_ROOT}` で始まる形に固定し、記録の書き込みは `Edit(knowledge/local/**)` にした。
+  - `check_invariants.py`: 保護対象の判定を1つの関数にまとめ、入れ子の `.gitignore` も読むようにした。git の時間切れを失敗として扱う。`verify/merged.patch` がなければ `skip`（verify が終わっていない）、空なら `pass` にした。
+  - `check_report.py`: insights に施策があるのに `next_actions` が空なら不合格にした。
+  - 評価者: 作業前の状態（baseline）がないときの差し戻し先を `user` にした。対象リポジトリと記録フォルダを書き換えない範囲を `references/evaluator-contract.md` に明記した。
+  - `cross_review.py`: 担当へ渡す型で、レビューの `method` と抜け漏れ確認の `condition` を正本の id に絞った。Grok が表示名や4条件を書いて記録不完全になるのを防ぐ。
+  - `run-maintain-site`: 週次の準備の出力に `analysis/`・`insights/`・`analytics-history.sqlite3` を加え、`weekly --prepare-only --vault` の引数の順を揃えた。`check_report.py` の終了コード 1（記録して評価へ進む）と 2（止める）の扱いを書いた。
+- `cross_review.py`: macOS の一時領域（`/var` は `/private/var` への別名）で、基準版の対象ファイルが 0 件になり、指紋が空入力の SHA-256 のまま照合されていた。作業領域と照合の root を実体パスに揃え、対象 0 件では指紋を作らずに止めるようにした。
+
 ## [1.4.0] - 2026-12-19
 
 ### Added

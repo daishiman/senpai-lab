@@ -3,12 +3,13 @@ import ActivitySwitcher from '../components/ActivitySwitcher.astro'
 import ArticleList from '../components/ArticleList.astro'
 import FaqSection from '../components/FaqSection.astro'
 import NewsList from '../components/NewsList.astro'
+import PhraseText from '../components/PhraseText.astro'
 import ProfilePhoto from '../components/ProfilePhoto.astro'
 import PublishingFeed from '../components/PublishingFeed.astro'
 import SectionBand from '../components/SectionBand.astro'
 import SectionCount from '../components/SectionCount.astro'
 import ServiceGuide from '../components/ServiceGuide.astro'
-import { challengePath } from '../data/works'
+import { challengePath, hyogoAiLabel } from '../data/works'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
 import { aboutPages, canonicalUrl, mainService, pageOverrides, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
@@ -26,11 +27,11 @@ const entity = {
   <div class="hero-surface" data-interest-section="home_intro">
     <div class="frame hero">
       <div class="hero-copy">
-        <p class="hero-label">明石を拠点に、兵庫・大阪の中小企業を支援</p>
-        <h1><span>仕事の課題から、</span><span>解決策を考える。</span></h1>
+        <p class="hero-label">明石を拠点に、神戸など兵庫・大阪の中小企業を支援</p>
+        <h1><span>AIで手間を減らし、</span><span>チームで進める仕事へ。</span></h1>
         <div class="hero-lede">
-          <p>普段の仕事を伺い、課題に合う方法を一緒に考えます。</p>
-          <p>主力の<a href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</a>では、AIによる作業と人による確認をつなぎ、繰り返す仕事をチームで進められるようにします。</p>
+          <p><PhraseText text="日報や議事録の作成、二重入力など、普段の仕事から課題を探します。" /></p>
+          <p>主力の<a href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</a><PhraseText text="では、AIの作業と人の確認をつなぎ、担当者が変わっても使える形に整えます。" /></p>
         </div>
         <div class="hero-actions">
           <a class="action" href="/contact/" data-interest-link="home_contact">{pageOverrides['/']?.cta ?? '仕事のことを相談する'} <span class="motion-arrow" aria-hidden="true">→</span></a>
@@ -52,13 +53,15 @@ const entity = {
         <h2 id="services-title">困りごとから<br />支援を探す</h2>
         <p class="section-count"><SectionCount count={servicesInDisplayOrder.length} />つの支援</p>
         <ServiceGuide />
+        <a class="text-link" href="/services/">サービス一覧・料金の目安 <span class="motion-arrow" aria-hidden="true">→</span></a>
       </div>
       <ul class="service-links" data-motion-line>
         {servicesInDisplayOrder.map(item => (
           <li>
             <a href={servicePath(item.slug)} data-interest-link={`service_${item.slug.replaceAll('-', '_')}`}>
-              <h3>{item.concern}</h3>
-              <p>{item.title}</p>
+              <h3><PhraseText text={item.concern} /></h3>
+              <p class="service-title"><PhraseText text={item.title} /></p>
+              <p class="service-description"><PhraseText text={item.guideDescription} /></p>
               <span class="motion-arrow" aria-hidden="true">→</span>
             </a>
           </li>
@@ -73,11 +76,12 @@ const entity = {
       <div>
         <p class="profile-label">代表</p>
         <h2 id="profile-title">{site.profile.name}</h2>
-        <p>建設業の現場管理とソフトウェア開発を経て、事業者のAI活用を支援しています。</p>
+        <p><PhraseText text="建設業の現場管理とソフトウェア開発を経て、事業者のAI活用を支援しています。" /></p>
       </div>
       <div class="profile-links">
+        <a class="text-link" href={aboutPages.representative.url}>{aboutPages.representative.label} <span class="motion-arrow" aria-hidden="true">→</span></a>
         <a class="text-link" href={aboutPages.approach.url} data-interest-link="home_approach">{aboutPages.approach.label} <span class="motion-arrow" aria-hidden="true">→</span></a>
-        <a class="text-link" href={challengePath} data-interest-link="home_challenge">兵庫AIの活動 <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <a class="text-link" href={challengePath} data-interest-link="home_challenge">{hyogoAiLabel}の活動 <span class="motion-arrow" aria-hidden="true">→</span></a>
         <a class="text-link" href="/works/akashi-ai-lab/">明石AIラボの活動 <span class="motion-arrow" aria-hidden="true">→</span></a>
       </div>
     </section>
@@ -124,29 +128,30 @@ const entity = {
     grid-template-areas: "copy photo";
     align-items: center;
     gap: clamp(1.8rem, 3.5vw, 3.4rem);
-    padding-block: clamp(2rem, 4.5vw, 4.75rem);
+    padding-block: clamp(1.8rem, 2.6vw, 2.75rem);
   }
   .hero-copy { grid-area: copy; }
-  .hero-photo { grid-area: photo; min-width: 0; }
+  .hero-photo { grid-area: photo; min-width: 0; width: 100%; max-width: 36rem; justify-self: center; }
   .hero h1 {
     font-family: "Hiragino Mincho ProN", "Yu Mincho", "游明朝", serif;
-    font-size: clamp(2.05rem, 4.1vw, 3.7rem);
+    font-size: clamp(2.05rem, 4.1vw, 3.9rem);
     font-weight: 650;
-    line-height: 1.34;
+    line-height: 1.28;
     letter-spacing: -.035em;
   }
   .hero h1 span { display: block; }
-  .hero-label { font-size: .83rem; margin: 0 0 .8rem; color: var(--accent); font-weight: 700; }
-  .hero-lede { max-width: var(--prose-measure); margin: 1rem 0 1.4rem; font-size: clamp(1rem, 1.25vw, 1.12rem); color: var(--muted); }
+  .hero-label { font-size: var(--type-label); margin: 0 0 .8rem; color: var(--accent); font-weight: 700; }
+  .hero-lede { max-width: var(--prose-measure); margin: 1rem 0 1.4rem; margin-inline-start: var(--content-inset); font-size: var(--type-lead); color: var(--muted); }
   .hero-lede p { margin: 0; }
   .hero-lede p + p { margin-top: .55rem; }
-  .hero-actions { display: grid; justify-items: start; gap: .4rem; }
+  .hero-actions { display: grid; justify-items: start; gap: .4rem; margin-inline-start: var(--content-inset); }
   .hero-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: .15rem 1.25rem; }
   .hero-actions .action, .contact-panel .action { border-radius: .35rem; }
 
-  .services { display: grid; grid-template-columns: minmax(12rem, .75fr) minmax(0, 1.25fr); gap: clamp(1rem, 5vw, 5rem); }
+  .services { display: grid; grid-template-columns: clamp(12rem, 24vw, 22rem) minmax(0, 1fr); gap: clamp(1rem, 3vw, 3rem); }
+  .services-heading, .service-links { min-width: 0; }
   .services-heading h2 { margin-bottom: .5rem; }
-  .section-count { margin: 0 0 .35rem; color: var(--muted); font-size: .92rem; }
+  .section-count { margin: 0 0 .35rem; color: var(--muted); font-size: var(--type-small); }
   .service-links { position: relative; list-style: none; padding: 0; margin: 0; border-bottom: 1px solid var(--border); }
   .service-links::before {
     position: absolute;
@@ -170,9 +175,11 @@ const entity = {
   }
   .service-links a:is(:hover, :focus-visible) { background: var(--surface); }
   .service-links a:hover h3 { color: var(--accent); text-decoration: underline; }
-  .service-links h3 { font-size: clamp(1.05rem, 1.6vw, 1.35rem); }
-  .service-links p { grid-row: 2; margin: 0; font-size: .9rem; color: var(--muted); }
-  .service-links span { grid-area: 1 / 2 / 3 / 3; align-self: center; color: var(--accent); }
+  .service-links h3 { grid-area: 1 / 1; font-size: var(--type-h3); }
+  .service-links p { margin: 0; }
+  .service-title { grid-area: 2 / 1; font-size: var(--type-small); font-weight: 650; color: var(--accent); }
+  .service-description { grid-area: 3 / 1; font-size: var(--type-body); color: var(--muted); }
+  .service-links .motion-arrow { grid-area: 1 / 2 / 4 / 3; align-self: center; color: var(--accent); }
 
   .profile {
     display: grid;
@@ -182,14 +189,16 @@ const entity = {
   }
   .profile h2 { margin-bottom: .35rem; }
   .profile p { margin: 0; }
-  .profile-label { font-size: .82rem; color: var(--muted); }
-  .profile-links { display: grid; justify-items: start; }
+  .profile-label { font-size: var(--type-label); color: var(--muted); }
+  .profile-links { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); column-gap: 1.5rem; justify-items: start; }
 
   .home-columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); gap: clamp(1.25rem, 4vw, 3.75rem); }
   .home-columns > :global(*) { min-width: 0; }
   .home-columns > :global(:last-child) { border-inline-start: 1px solid var(--border); padding-inline-start: clamp(1.25rem, 4vw, 3.75rem); }
   .home-columns > :global(section), .home-columns > div > :global(section) { padding-block: 0; border-top: 0; }
-  .home-columns :global(h2) { font-size: clamp(1.4rem, 2.6vw, 2rem); }
+  .home-columns :global(h2) { font-size: var(--type-h2); }
+  .home-columns :global(.article-list h3) { font-size: var(--type-h3); }
+  .home-columns :global(.news-list h3) { font-size: var(--type-h4); }
   .section-link { margin-top: .4rem; }
   .contact-panel {
     display: flex;
@@ -201,15 +210,20 @@ const entity = {
     border-radius: .45rem;
   }
   .contact-panel[aria-labelledby] { padding: clamp(1.4rem, 4vw, 2.5rem); }
-  .contact-panel h2 { margin: 0; color: var(--accent-text); font-size: clamp(1.35rem, 3vw, 2rem); }
+  .contact-panel h2 { margin: 0; color: var(--accent-text); font-size: var(--type-h2); }
   .contact-panel .action { background: var(--surface); color: var(--accent-hover); }
   .contact-panel .action:hover { background: var(--surface-alt); }
   .contact-panel .action:focus-visible { outline-color: var(--accent-text); }
 
 
+  @media (min-width: 1200px) {
+    .service-links a { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; column-gap: 1.3rem; }
+    .service-description { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+    .service-links .motion-arrow { grid-area: 1 / 3 / 3 / 4; }
+  }
   @media (max-width: 899px) {
     .profile { grid-template-columns: clamp(5rem, 17vw, 7.75rem) minmax(0, 1fr); }
-    .profile-links { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 1.35rem; }
+    .profile-links { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 1.35rem; }
   }
   @media (max-width: 1023px) {
     .home-columns { grid-template-columns: 1fr; }
@@ -223,9 +237,9 @@ const entity = {
       gap: 1.5rem;
       padding-block: 1.65rem 1.25rem;
     }
-    .hero h1 { font-size: clamp(2rem, 7.7vw, 3.8rem); }
+    .hero h1 { font-size: clamp(1.65rem, 8vw, 3.9rem); }
     .hero-lede { margin: .75rem 0 1rem; }
-    .hero-photo { max-width: 40rem; }
+    .hero-photo { justify-self: start; }
     .services { grid-template-columns: 1fr; }
     .services-heading h2 br { display: none; }
   }

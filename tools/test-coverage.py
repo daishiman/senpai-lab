@@ -10,7 +10,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITES = ('publishing', 'analytics', 'aio', 'monitoring', 'growth')
+SUITES = ('publishing', 'analytics', 'aio', 'monitoring', 'growth', 'deployment')
 SOURCES = tuple(f'tools/{suite}' for suite in SUITES) + ('plugins/senpai-lab-growth/scripts',)
 MINIMUM = 80
 # ブラウザー点検スクリプト自身は検査基盤であり、実ブラウザーで実行する。

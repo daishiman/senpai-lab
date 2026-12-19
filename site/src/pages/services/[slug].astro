@@ -4,7 +4,10 @@ import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import PageOutline from '../../components/PageOutline.astro'
 import PageSubnav from '../../components/PageSubnav.astro'
+import PhraseText from '../../components/PhraseText.astro'
 import ServicePricing from '../../components/ServicePricing.astro'
+import ServiceSection from '../../components/ServiceSection.astro'
+import ToolPolicy from '../../components/ToolPolicy.astro'
 import { articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { workPath, works } from '../../data/works'
@@ -37,102 +40,142 @@ const entity = {
   '@context': 'https://schema.org',
   '@type': 'Service',
   name: service.title,
+  serviceType: service.title,
   description,
   url: canonicalUrl(servicePath(service.slug)),
   areaServed: site.profile.serviceArea ?? undefined,
-  provider: { '@type': person['@type'], '@id': person['@id'], name: person.name },
+  provider: { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url },
+  audience: { '@type': 'BusinessAudience', audienceType: '中小企業' },
 }
 ---
 
-<Base title={service.title} searchTitle={`${service.title}｜明石・神戸・兵庫・大阪`} {description} entity={entity} layout="wide">
-  <PageIntro title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の中小企業向け｜${service.title}`} description={service.description} compact>
-    <div class="intro-actions">
-      <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
-      <a class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></a>
+<Base title={service.title} searchTitle={`${service.title}｜明石・神戸など兵庫・大阪の中小企業向け`} {description} entity={entity} layout="wide">
+  <div class="service-layout content-split with-outline">
+    <div class="service-intro">
+      <PageIntro title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の中小企業向け｜${service.title}`} description={service.description} compact>
+        <div class="intro-actions">
+          <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <a class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></a>
+        </div>
+      </PageIntro>
+      <PageSubnav label="サービスのページ" links={serviceNavLinks} />
     </div>
-  </PageIntro>
-  <PageSubnav label="サービスのページ" links={serviceNavLinks} />
-  <div class="content-split with-outline">
     <PageOutline label="このページの内容" links={outline} />
     <div class="content-column">
-      <section aria-labelledby="scenarios">
-        <h2 id="scenarios">こんな困りごとから</h2>
-        <ul class="scenarios">{service.scenarios.map(scenario => <li>{scenario}</li>)}</ul>
-      </section>
-      <section aria-labelledby="support">
-        <h2 id="support">できること</h2>
+      <ServiceSection id="scenarios" title="こんな困りごとから">
+        <ul class="scenarios">{service.scenarios.map(scenario => <li><PhraseText text={scenario} /></li>)}</ul>
+      </ServiceSection>
+      <ServiceSection id="support" title="できること">
         <ul class="support-items">
-          {service.supportItems.map(item => <li><h3>{item.title}</h3><p>{item.description}</p></li>)}
+          {service.supportItems.map(item => <li><h3><PhraseText text={item.title} /></h3><p><PhraseText text={item.description} /></p></li>)}
         </ul>
+        <ToolPolicy />
         <div class="panel example">
-          <h3>{service.example.title}</h3>
-          <p>{service.example.description}</p>
+          <h3><PhraseText text={service.example.title} /></h3>
+          <p><PhraseText text={service.example.description} /></p>
         </div>
-      </section>
-      <section aria-labelledby="approach">
-        <h2 id="approach">進め方</h2>
+      </ServiceSection>
+      <ServiceSection id="approach" title="進め方">
         <ol class="approach">
-          {service.approach.map(step => <li><h3>{step.title}</h3><p>{step.description}</p></li>)}
+          {service.approach.map(step => <li><h3><PhraseText text={step.title} /></h3><p><PhraseText text={step.description} /></p></li>)}
         </ol>
-      </section>
-      <section aria-labelledby="deliverables">
-        <h2 id="deliverables">支援でお渡しするもの</h2>
-        {service.agreement.deliverables.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p>{paragraph}</p>)}
-      </section>
+      </ServiceSection>
+      <ServiceSection id="deliverables" title="支援でお渡しするもの">
+        {service.agreement.deliverables.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p><PhraseText text={paragraph} /></p>)}
+      </ServiceSection>
       {cases.length > 0 && (
-        <section aria-labelledby="cases">
-          <h2 id="cases">実践例・活動</h2>
+        <ServiceSection id="cases" title="実践例・活動">
           <div class="case-list">
             {cases.map(item => <article class="service-case">
               <p class="eyebrow">{item.category}</p>
-              <h3>{item.title}</h3>
-              {(item.details?.context || item.description) && <p>{item.details?.context ?? item.description}</p>}
-              {item.details?.approach && <p>{item.details.approach}</p>}
-              {item.details?.outcome && <p>{item.details.outcome}</p>}
+              <h3><PhraseText text={item.title} /></h3>
+              {(item.details?.context ?? item.description)?.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p><PhraseText text={paragraph} /></p>)}
+              {item.details?.approach && <p><PhraseText text={item.details.approach} /></p>}
+              {item.details?.outcome && <p><PhraseText text={item.details.outcome} /></p>}
               <a class="text-link" href={workPath(item.id)}>取り組みの詳細を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
             </article>)}
           </div>
-        </section>
+        </ServiceSection>
       )}
-      <section aria-labelledby="agreement">
-        <h2 id="agreement">料金と契約条件</h2>
-        <dl class="agreement">
-          <dt>見積もりの考え方</dt>
-          <dd>{service.agreement.estimate}</dd>
-          {service.agreement.duration && <>
-            <dt>ご契約期間と改善の進め方</dt>
-            <dd>{service.agreement.duration.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p>{paragraph}</p>)}</dd>
-          </>}
-        </dl>
-        {service.prices && <ServicePricing prices={service.prices} />}
+      <ServiceSection id="agreement" title="料金と契約条件">
+        {!service.prices && <p><PhraseText text={service.agreement.estimate} /></p>}
+        {service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} />}
+        {service.agreement.duration && <div class="agreement">
+          <h3>契約期間中の改善</h3>
+          <p><PhraseText text={service.agreement.duration} /></p>
+        </div>}
         <div class="agreement-actions">
           <a class="action" href="/contact/">費用について相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
           <a class="text-link" href="/contact/#consultation-conditions">初回相談のご案内 <span class="motion-arrow" aria-hidden="true">→</span></a>
         </div>
-      </section>
-      {faq && <FaqSection group={faq} />}
-      <section aria-labelledby="related">
-        <h2 id="related">関連するサービス</h2>
+      </ServiceSection>
+      {faq && <FaqSection group={faq} serviceLayout />}
+      <ServiceSection id="related" title="関連するサービス">
         <ul class="related-services">
-          {relatedServices.map(item => <li><a href={servicePath(item.slug)}><strong>{item.title}</strong><span class="motion-arrow" aria-hidden="true">→</span></a><p>{item.guideDescription}</p></li>)}
+          {relatedServices.map(item => <li><a href={servicePath(item.slug)}><strong><PhraseText text={item.title} /></strong><span class="motion-arrow" aria-hidden="true">→</span></a><p><PhraseText text={item.guideDescription} /></p></li>)}
         </ul>
         {reading.length > 0 && <details class="related-sources">
           <summary>関連する読みもの</summary>
-          <ul class="case-list">{reading.map(article => <li><a class="text-link" href={articlePath(article.slug)}>{article.title}</a></li>)}</ul>
+          <ul class="case-list">{reading.map(article => <li><a class="text-link" href={articlePath(article.slug)}><PhraseText text={article.title} /></a></li>)}</ul>
         </details>}
-      </section>
-      {site.profile.serviceArea && <section aria-labelledby="service-area"><h2 id="service-area">対応地域</h2><p>{site.profile.serviceArea}</p></section>}
+      </ServiceSection>
+      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p></ServiceSection>}
       <a class="action" href="/contact/">仕事のことを相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
     </div>
   </div>
 </Base>
 
 <style>
+  .service-layout { row-gap: 0; }
+  .service-intro { grid-column: 1; grid-row: 1; }
+  .service-layout.content-split.with-outline > :global(.page-outline) { grid-row: 1 / 3; margin-top: .75rem; }
+  .service-layout.content-split.with-outline > .content-column { grid-row: 2; }
+  .service-layout :global(.service-section-content) { min-width: 0; }
+  .service-layout :global(.service-section-content > p:first-child) { margin-top: 0; }
+  @media (min-width: 1280px) {
+    .service-layout.content-split.with-outline > .content-column { width: calc(100% - var(--content-inset)); }
+    .service-layout :global(.service-section) {
+      display: grid;
+      grid-template-columns: minmax(9.5rem, 23%) minmax(0, 1fr);
+      align-items: start;
+      max-width: none;
+      gap: 1.4rem;
+    }
+    .service-layout :global(.service-section-title) {
+      position: sticky;
+      top: calc(var(--site-header-height) + 1.5rem);
+      align-self: start;
+      font-size: var(--type-side-title);
+      padding-block: .35rem;
+      color: var(--accent);
+      margin: 0;
+    }
+    .service-layout :global(.service-section-content .service-pricing) {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    }
+  }
+  @media (max-width: 1023px) {
+    .service-layout.content-split.with-outline > :global(.page-outline) { grid-row: 2; margin: 0 0 1.15rem; }
+    .service-layout.content-split.with-outline > .content-column { grid-row: 3; }
+  }
+  @media (max-width: 1279px) and (min-height: 650px) {
+    .service-layout :global(.service-section-title) {
+      position: sticky;
+      top: var(--site-header-height);
+      z-index: 2;
+      background: var(--page);
+      padding-block: .35rem;
+    }
+  }
   .intro-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; margin-top: 1rem; }
   .intro-actions :global(.action) { margin-top: 0; }
   .agreement-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: 1rem; }
-  .scenarios { margin: 0; padding-inline-start: 1.3rem; }
-  .scenarios li + li { margin-top: .55rem; }
+  .scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; margin: 0; padding: 0; list-style: none; }
+  .scenarios li { margin: 0; padding: .8rem 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: .45rem; font-weight: 600; }
+  .scenarios li + li { margin: 0; }
+  @media (min-width: 640px) {
+    .scenarios:has(> li:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .support-items, .related-services { list-style: none; padding: 0; margin: 0; }
   .support-items li, .related-services li { margin: 0; border-top: 1px solid var(--border); padding-block: .8rem; }
   .support-items li:last-child, .related-services li:last-child { border-bottom: 1px solid var(--border); }
@@ -145,12 +188,8 @@ const entity = {
   .approach p { margin: .16rem 0 0; color: var(--muted); }
   .example { max-width: 46rem; margin: 1.3rem 0 0; background: var(--surface-alt); }
   .example p { margin: .35rem 0 0; }
-  .agreement { max-width: 43rem; margin: 0; }
-  .agreement dt { font-weight: 700; }
-  .agreement dt:not(:first-child) { margin-top: .85rem; }
-  .agreement dd { margin: .15rem 0 0; color: var(--muted); }
-  .agreement dd p { margin: 0; }
-  .agreement dd p + p { margin-top: .5rem; }
+  .agreement { max-width: 43rem; margin: 1.4rem 0 0; }
+  .agreement p { margin: .35rem 0 0; color: var(--muted); }
   .case-list { padding: 0; margin: 0; list-style: none; }
   .case-list li { margin: 0; }
   .service-case { border-top: 1px solid var(--border); padding-block: 1rem; }

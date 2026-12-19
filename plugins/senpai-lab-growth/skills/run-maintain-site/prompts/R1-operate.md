@@ -11,9 +11,10 @@
 
 ## 完了条件
 
-- 選ぶのは `status`・`insights`・`db`・`weekly --vault <Vault> --prepare-only`・`check_invariants baseline`・`check_invariants check` の中からだけにする。
+- 選ぶのは `status`・`insights`・`db`・`cloudflare`・`weekly --prepare-only --vault <Vault>`・`check_invariants baseline`・`check_invariants check` の中からだけにする。
 - `collect` と準備だけでない `weekly` は選ばない。依頼がそれを求めている場合は、利用者が自分で実行するコマンド（`! python3 ...`）と、外部へ書き込む内容を `blocked` に書く。
 - 組の最初に `check_invariants baseline --out knowledge/local/maintain-site/<実行ID>/baseline.json` を入れ、最後に同じファイルで `check` を入れる。選ぶ前に実行した `status`・`insights` は `knowledge/local/` にだけ書き、保護対象に触れないので、baseline より前でよい。
 - `weekly --prepare-only` は Vault のパスが分かっている場合だけ選ぶ。分からなければ選ばず、`blocked` に「Vault のパス未指定」と書く。
 - 各コマンドについて、選んだ理由を1文で、書き込むファイルを `references/operations.md` の表どおりに書く。
+- Cloudflareの最新情報・設定・費用に関する依頼は `cloudflare` と `references/cloudflare-operations.md` を使用する。設定への書き込みと課金機能は判断済みの権限・費用条件に従う。
 - `~/.senpai-lab/` の中身は読まない。設定の有無は `status` の表示だけで判断する。

@@ -39,7 +39,7 @@ const CHANNEL_VALUES = CASE_CHOICES.channels.map(item => item.value);
 const SERVICE_VALUES = CASE_CHOICES.services.map(item => item.value);
 
 const UNBOUND_MESSAGE = 'D1（ADMIN_CONTACTS）が未接続です。相談台帳の件数は出していません。';
-const SCHEMA_MESSAGE = '相談台帳のテーブルが未作成です。tools/admin-analytics/case-schema.sql を ADMIN_CONTACTS に適用すると登録できます。件数は出していません。';
+const SCHEMA_MESSAGE = '相談台帳のテーブルが未作成です。migrations/contacts/ の版管理マイグレーションを ADMIN_CONTACTS に適用すると登録できます。件数は出していません。';
 const READ_MESSAGE = '相談台帳を読めませんでした。件数は出していません。';
 
 export function judgeVerdict(region, service, next) {
@@ -151,6 +151,7 @@ function unavailable(contactId, message, reason) {
     undated: null,
     heldOut: null,
     definitions: null,
+    pendingCases: null,
     contact: null,
     linkedCase: null,
     cases: null,
@@ -245,8 +246,14 @@ async function summarize(d1, now) {
   let heldOut = 0;
   const timeline = new Map();
   const inflows = new Map();
+  const pendingCases = [];
   const rows = await d1.prepare(
-    'SELECT status, countable, verdict, first_received_at, inflow FROM consultation_cases'
+    `SELECT k.id, k.status, k.countable, k.verdict, k.first_received_at, k.inflow, k.service_class,
+      CASE WHEN k.status='active' AND k.countable=1 AND k.verdict='pending' THEN
+        (SELECT c.id FROM case_links l JOIN contacts c ON c.id=l.contact_id
+         WHERE l.case_id=k.id ORDER BY c.received_at, c.id LIMIT 1)
+      END AS representative_contact_id
+      FROM consultation_cases k ORDER BY k.first_received_at, k.id`
   ).all();
   for (const row of rows.results ?? []) {
     if (row.status !== 'active') continue;
@@ -255,6 +262,12 @@ async function summarize(d1, now) {
       continue;
     }
     const day = row.first_received_at ? tokyoDate(row.first_received_at) : null;
+    if (row.verdict === 'pending' && row.representative_contact_id) {
+      pendingCases.push({
+        id: row.id, contactId: row.representative_contact_id,
+        label: `${labelOf(CASE_CHOICES.services, row.service_class)} ${day || '受付日未確定'}（${row.id.slice(0, 8)}）`,
+      });
+    }
     if (!day) {
       undated += 1;
       continue;
@@ -279,6 +292,7 @@ async function summarize(d1, now) {
     previous,
     undated,
     heldOut,
+    pendingCases,
     inflows: [...inflows.entries()].map(([label, counts]) => ({label, ...counts})).sort((a,b)=>b.current.registered-a.current.registered || a.label.localeCompare(b.label,'ja')),
     timeline: [...timeline.entries()].sort(([left],[right])=>left.localeCompare(right)).map(([date,counts])=>({date,...counts})),
     definitions: (definitions.results ?? []).map(row => ({

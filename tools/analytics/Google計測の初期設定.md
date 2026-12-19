@@ -247,7 +247,7 @@ launchctl kickstart "gui/$(id -u)/jp.senpai-lab.analytics"
 
 [イベントスコープのカスタムディメンション作成手順](https://support.google.com/analytics/answer/14240153?hl=ja) · [Data APIのカスタムディメンション名と未登録時の動作](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema) · [activeUsers / newUsers と端末区分の公式定義](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema)
 
-日次JSONの原本は従来通り `knowledge/local/daily/` に保持します。日別集計、期間分析、collectionやAIO・記事・改善などの状態JSONは、冪等なSQLite DB `knowledge/local/analytics-history.sqlite3` にも蓄積します。`knowledge/local/` とDB実データはGit管理外です。Cloudflare D1向けの同一スキーマは `tools/growth/analytics_history_d1.sql` に用意していますが、binding `ANALYTICS_HISTORY_DB` は未接続の状態です。
+日次JSONの原本は従来通り `knowledge/local/daily/` に保持します。日別集計、期間分析、collectionやAIO・記事・改善などの状態JSONは、冪等なSQLite DB `knowledge/local/analytics-history.sqlite3` にも蓄積します。`knowledge/local/` とDB実データはGit管理外です。Cloudflare D1と共通のスキーマ正本は `migrations/analytics/0001_analytics_history.sql` です。`ANALYTICS_HISTORY_DB` の接続と版管理マイグレーションの適用は [本番CI/CDの手順](../deployment/README.md#版管理されたd1マイグレーション) で確認します。
 
 管理者画面の接続後は `/admin/analytics/` でも全保存期間の連続推移を確認できます。GA4のクリック先レポートはイベントスコープのカスタムディメンションが登録済みで、APIから取得できる場合にのみ数値を出します。
 

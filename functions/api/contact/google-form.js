@@ -3,16 +3,9 @@
 // 認証: 共有シークレット（CONTACT_FORM_SECRET）をヘッダーで検証する。
 // 参照: https://developers.google.com/apps-script/reference/forms/form-response
 import { upsertContact } from '../../../tools/admin-analytics/contact-store.mjs';
+import { jsonResponder, sharedSecretConfigured, matchesSharedSecret, isJsonObject, readJson } from '../../../tools/admin-analytics/contact-http.mjs';
 
-const HEADERS = {
-  'Content-Type': 'application/json',
-  'Cache-Control': 'no-store',
-  'X-Content-Type-Options': 'nosniff',
-};
-
-function json(body, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: HEADERS });
-}
+const json = jsonResponder();
 
 export async function onRequest({ request, env }) {
   if (request.method !== 'POST') {
@@ -21,18 +14,11 @@ export async function onRequest({ request, env }) {
 
   // 共有シークレットによる認証
   const secret = env.CONTACT_FORM_SECRET;
-  if (!secret || typeof secret !== 'string' || secret.length < 32) {
+  if (!sharedSecretConfigured(secret)) {
     return json({ error: 'Server configuration error' }, 503);
   }
 
-  const provided = request.headers.get('X-Form-Secret');
-  let mismatch = !provided || provided.length !== secret.length;
-  if (!mismatch) {
-    let difference = 0;
-    for (let index = 0; index < secret.length; index++) difference |= provided.charCodeAt(index) ^ secret.charCodeAt(index);
-    mismatch = difference !== 0;
-  }
-  if (mismatch) {
+  if (!matchesSharedSecret(secret, request.headers.get('X-Form-Secret'))) {
     return json({ error: 'Unauthorized' }, 401);
   }
 
@@ -41,10 +27,8 @@ export async function onRequest({ request, env }) {
   }
 
   try {
-    const content = await request.arrayBuffer();
-    if (content.byteLength > 200_000) return json({ error: 'Request too large' }, 413);
-    let body;
-    try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(content)); } catch { return json({ error: 'Invalid JSON' }, 400); }
+    const { body, error, status } = await readJson(request, 200_000);
+    if (error) return json({ error }, status);
     if (!body || typeof body !== 'object') {
       return json({ error: 'Invalid request body' }, 400);
     }
@@ -57,7 +41,7 @@ export async function onRequest({ request, env }) {
       return json({ error: 'responseId and timestamp are required' }, 400);
     }
 
-    const fields = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {};
+    const fields = isJsonObject(metadata) ? metadata : {};
     if ('answers' in fields && (!Array.isArray(fields.answers) || fields.answers.some(answer =>
       !answer || typeof answer.id !== 'string' || typeof answer.title !== 'string' || !Object.hasOwn(answer, 'value')))) {
       return json({ error: 'Invalid form answers' }, 400);

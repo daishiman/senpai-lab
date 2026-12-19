@@ -1,10 +1,23 @@
 ---
 import PageIntro from '../components/PageIntro.astro'
+import PageOutline from '../components/PageOutline.astro'
+import PhraseText from '../components/PhraseText.astro'
+import ProfilePhoto from '../components/ProfilePhoto.astro'
+import { hyogoAiLabel, hyogoAiPath, workPath } from '../data/works'
 import Base from '../layouts/Base.astro'
 import { aboutPages, canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const { overview, approach, representative } = aboutPages
 const description = '明石を拠点に、兵庫・大阪の中小企業の業務改善と人材育成を支援します。主力はAIを使った業務の仕組みづくりです。'
+const outline = [
+  { href: '#who-we-support', label: 'このような仕事の課題から' },
+  { href: '#how-we-support', label: '支援の進め方' },
+  { href: '#our-services', label: '3つの支援' },
+  { href: '#our-activities', label: '実践と地域の活動' },
+  { href: '#more-about', label: '代表' },
+  { href: '#business-details', label: '基本情報' },
+  { href: '#consultation', label: 'ご相談' },
+]
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'AboutPage',
@@ -14,56 +27,106 @@ const entity = {
 }
 ---
 
-<Base title={overview.label} {description} {entity}>
-  <PageIntro title={overview.label} {description} />
+<Base title={overview.label} searchTitle="事業概要｜明石・兵庫のAI活用・業務改善支援" {description} {entity} layout="wide">
+  <PageIntro title={overview.label} {description} compact />
+  <div class="content-split with-outline">
+    <PageOutline label="このページの内容" links={outline} />
+    <div class="content-column">
+      <section aria-labelledby="who-we-support">
+        <h2 id="who-we-support">このような仕事の課題から</h2>
+        <ul>
+          <li><PhraseText text="時間や手間がかかる業務を見直したい" /></li>
+          <li><PhraseText text="担当者による手順や仕上がりの違いを減らしたい" /></li>
+          <li><PhraseText text="社員が自分の仕事でAIを使えるようになりたい" /></li>
+        </ul>
+      </section>
 
-  <section aria-labelledby="business-details">
-    <h2 id="business-details">基本情報</h2>
-    <dl class="business-details">
-      <div><dt>事業名</dt><dd>{site.brand}</dd></div>
-      <div><dt>代表</dt><dd><a href={representative.url}>{site.profile.name}</a></dd></div>
-      {site.profile.serviceArea && <div><dt>活動地域</dt><dd>{site.profile.serviceArea}</dd></div>}
-      <div>
-        <dt>主なサービス</dt>
-        <dd><ul>{servicesInDisplayOrder.map(service => <li><a href={servicePath(service.slug)}>{service.title}</a></li>)}</ul></dd>
-      </div>
-      <div>
-        <dt>ご相談</dt>
-        <dd>対面・オンラインでお受けしています。<br /><a href="/contact/">相談方法と訪問について</a></dd>
-      </div>
-    </dl>
-  </section>
+      <section aria-labelledby="how-we-support">
+        <h2 id="how-we-support">支援の進め方</h2>
+        <p><PhraseText text="現場の仕事を聞き、AIや今ある道具、作業手順の見直しから課題に合う方法を選びます。" /></p>
+        <p><PhraseText text="試した結果は担当者と確認し、日々の業務で使い続けられるように整えます。" /></p>
+        <a id="message" class="text-link" href={approach.url}>{approach.label}を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+      </section>
 
-  <section aria-labelledby="more-about">
-    <h2 id="more-about">senpai-labについて</h2>
-    <div class="about-topics">
-      <a id="message" class="panel topic" href={approach.url}>
-        <span><strong>{approach.label}</strong><span>課題を見つけ、現場に合う支援の進め方</span></span>
-        <span class="motion-arrow" aria-hidden="true">→</span>
-      </a>
-      <a id="person" class="panel topic" href={representative.url}>
-        <span><strong>{representative.label}</strong><span>これまでの経験、事業への思い、現在の挑戦</span></span>
-        <span class="motion-arrow" aria-hidden="true">→</span>
-      </a>
+      <section aria-labelledby="our-services">
+        <h2 id="our-services">3つの支援</h2>
+        <ul class="service-links">
+          {servicesInDisplayOrder.map(service => (
+            <li>
+              <h3><a class="text-link" href={servicePath(service.slug)}>{service.title} <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
+              <p><PhraseText text={service.guideDescription} /></p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="our-activities">
+        <h2 id="our-activities">実践と地域の活動</h2>
+        <ul class="activity-links">
+          <li>
+            <h3><a class="text-link" href={workPath('sns-writing')}>SNS原稿を作る仕組みの見直し <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
+            <p><PhraseText text="自身のAI活用で試した改善方法を、公開動画で紹介しています。" /></p>
+          </li>
+          <li>
+            <h3><a class="text-link" href={hyogoAiPath}>{hyogoAiLabel} <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
+            <p><PhraseText text="仲間と立ち上げた地域のAI交流コミュニティとして、明石でAI交流会を主催しています。" /></p>
+          </li>
+          <li>
+            <h3><a class="text-link" href="/works/akashi-ai-lab/">明石AIラボ <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
+            <p><PhraseText text="勉強会でAIに作業を分担させる方法を紹介しました。" /></p>
+          </li>
+        </ul>
+        <a class="text-link" href="/works/">活動・発信の概要を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+      </section>
+
+      <section aria-labelledby="more-about">
+        <h2 id="more-about">代表</h2>
+        <div class="representative">
+          <ProfilePhoto sizes="112px" />
+          <div>
+            <h3>{site.profile.name}</h3>
+            <p class="reading">{site.profile.reading}</p>
+            <a id="person" class="text-link" href={representative.url}>{representative.label}を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+          </div>
+        </div>
+        <p><PhraseText text="建設業の現場管理とソフトウェア開発を経て、事業者のAI活用を支援しています。" /></p>
+      </section>
+
+      <section aria-labelledby="business-details">
+        <h2 id="business-details">基本情報</h2>
+        <dl class="business-details">
+          <div><dt>事業名</dt><dd>{site.brand}</dd></div>
+          {site.profile.serviceArea && <div><dt>活動地域</dt><dd><PhraseText text={site.profile.serviceArea} /></dd></div>}
+          <div>
+            <dt>ご相談</dt>
+            <dd>対面・オンライン</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="consultation">
+        <h2 id="consultation">ご相談</h2>
+        <p><PhraseText text="どの業務から改善すればよいか分からない場合も、普段の仕事や困っていることをお聞かせください。" /></p>
+        <a class="action" href="/contact/">仕事の課題を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+      </section>
     </div>
-  </section>
+  </div>
 </Base>
 
 <style>
-  .business-details { max-width: 58rem; margin: 0; }
-  .business-details > div { display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr); padding-block: 1rem; gap: .4rem 1.5rem; border-bottom: 1px solid var(--border); }
+  .business-details { margin: 0; }
+  .business-details > div { display: grid; grid-template-columns: minmax(5rem, 7rem) minmax(0, 1fr); padding-block: .65rem; gap: .25rem 1rem; border-bottom: 1px solid var(--border); }
   dt { font-weight: 650; color: var(--muted); }
   dd { margin: 0; }
-  dd ul { display: flex; flex-wrap: wrap; gap: .1rem 1rem; margin: 0; padding: 0; list-style: none; }
-  dd li { margin: 0; }
   dd a { display: inline-flex; align-items: center; min-height: 44px; }
-  .about-topics { display: grid; max-width: 58rem; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-  .topic { display: flex; justify-content: space-between; align-items: center; gap: .75rem; text-decoration: none; }
-  .topic strong { display: block; color: var(--accent); font-size: 1.15rem; }
-  .topic strong + span { display: block; margin-top: .3rem; color: var(--muted); font-size: 1rem; }
-  .topic:hover { border-color: var(--accent); }
+  .service-links, .activity-links { margin: 0; padding: 0; list-style: none; }
+  .service-links li, .activity-links li { padding-block: .4rem .7rem; margin: 0; }
+  .service-links li + li, .activity-links li + li { border-top: 1px solid var(--border); }
+  .service-links p, .activity-links p { margin: 0; color: var(--muted); }
+  .representative { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: 1rem; }
+  .reading { color: var(--muted); margin: 0; }
+  .representative + p { margin-bottom: 0; }
   @media (max-width: 640px) {
-    .business-details > div, .about-topics { grid-template-columns: minmax(0, 1fr); }
-    .business-details > div { padding-block: .85rem; }
+    .business-details > div { grid-template-columns: minmax(0, 1fr); }
   }
 </style>

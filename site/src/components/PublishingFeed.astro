@@ -2,6 +2,7 @@
 import publishing from '../data/publishing.json'
 import { formatSiteDate, site } from '../lib/site-data'
 import VideoLink from './VideoLink.astro'
+import PhraseText from './PhraseText.astro'
 
 interface Props {
   compact?: boolean
@@ -44,7 +45,7 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
                   <a class:list={['note-link', { 'has-thumbnail': noteThumbnail }]} href={post.url} data-publication-channel={channel.id}>
                     {noteThumbnail && <img src={noteThumbnail} width="480" height="251" alt="" loading="lazy" decoding="async" />}
                     <span class="note-description">
-                      <span class="note-title">{post.title}</span>
+                      <span class="note-title"><PhraseText text={post.title} /></span>
                       <time datetime={post.publishedAt}>{formatSiteDate(post.publishedAt)}</time>
                     </span>
                   </a>

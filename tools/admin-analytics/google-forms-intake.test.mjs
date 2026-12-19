@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import vm from 'node:vm';
+import schema from './intake-form.json' with { type: 'json' };
+
+const formId = '1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A';
+
+test('公開フォームの設定コードを生成し、旧質問を保持して4区分を設定・再実行できる', async () => {
+  let script = '';
+  const originalWrite = process.stdout.write;
+  try {
+    process.stdout.write = (chunk) => { script += String(chunk); return true; };
+    await import('./google-forms-intake.mjs');
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+  assert.ok(script.startsWith('/** @OnlyCurrentDoc */'));
+  assert.doesNotMatch(script, /\/\* INTAKE_SCHEMA \*\//);
+
+  const items = [];
+  const properties = new Map();
+  let nextId = 100;
+  let released = 0;
+  const add = (type, id = nextId++, title = '') => {
+    const item = {
+      id, title, type, help: '', required: false,
+      getId() { return this.id; }, getTitle() { return this.title; }, getType() { return this.type; },
+      getIndex() { return items.indexOf(this); },
+      setTitle(value) { this.title = value; return this; },
+      setHelpText(value) { this.help = value; return this; },
+      setRequired(value) { this.required = value; return this; },
+      setValidation(value) { this.validation = value; return this; },
+      setChoiceValues(value) { this.choices = Array.from(value); return this; },
+      showOtherOption(value) { this.other = value; return this; },
+      asTextItem() { return this; }, asParagraphTextItem() { return this; },
+      asCheckboxItem() { return this; }, asMultipleChoiceItem() { return this; },
+    };
+    items.push(item);
+    return item;
+  };
+  add('PARAGRAPH_TEXT', 1360116114, '相談したいこと');
+  add('TEXT', 1860346062, '返信用メールアドレス');
+  const form = {
+    getId: () => formId, getItems: () => [...items], getItemById: id => items.find(item => item.id === id),
+    addSectionHeaderItem: () => add('SECTION_HEADER'), addPageBreakItem: () => add('PAGE_BREAK'),
+    addTextItem: () => add('TEXT'), addParagraphTextItem: () => add('PARAGRAPH_TEXT'),
+    addCheckboxItem: () => add('CHECKBOX'), addMultipleChoiceItem: () => add('MULTIPLE_CHOICE'),
+    moveItem(from, to) { assert.equal(typeof from, 'number'); items.splice(to, 0, items.splice(from, 1)[0]); },
+    setDescription(value) { this.description = value; return this; },
+    setShuffleQuestions(value) { this.shuffle = value; return this; },
+    setProgressBar(value) { this.progress = value; return this; },
+    setConfirmationMessage(value) { this.confirmation = value; return this; },
+  };
+  const sandbox = {
+    FormApp: {
+      getActiveForm: () => form,
+      createTextValidation: () => ({
+        requireTextIsEmail() { this.kind = 'email'; return this; },
+        requireTextIsUrl() { this.kind = 'url'; return this; },
+        build() { return this.kind; },
+      }),
+    },
+    PropertiesService: { getScriptProperties: () => ({
+      getProperty: key => properties.get(key) ?? null,
+      setProperty: (key, value) => properties.set(key, value),
+      setProperties: entries => Object.entries(entries).forEach(([key, value]) => properties.set(key, value)),
+    }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => { released++; } }) },
+    Logger: { log: () => {} }, listFormFields: () => {},
+  };
+  vm.runInNewContext(script, sandbox);
+  const expected = schema.sections.flatMap((section, index) => [
+    { title: section.title, type: index ? 'PAGE_BREAK' : 'SECTION_HEADER' }, ...section.items,
+  ]);
+  assert.equal(expected.length, 21);
+  sandbox.configureIntakeForm();
+  assert.equal(items.length, expected.length);
+  for (const [index, spec] of expected.entries()) {
+    const item = items[index];
+    assert.equal(item.type, spec.type);
+    assert.equal(item.title, spec.title);
+    assert.equal(item.required, Boolean(spec.required));
+    if (spec.existingId) assert.equal(item.id, spec.existingId);
+    if (spec.options) {
+      assert.deepEqual(item.choices, spec.options);
+      assert.equal(item.other, Boolean(spec.other));
+    }
+    if (spec.validation) assert.equal(item.validation, spec.validation);
+  }
+  assert.equal(properties.get('EMAIL_ITEM_ID'), '1860346062');
+  assert.equal(properties.get('MESSAGE_ITEM_ID'), '1360116114');
+  assert.equal(properties.get('NAME_ITEM_ID'), String(items[1].id));
+  assert.equal(properties.get('SUBJECT_ITEM_ID'), String(items[7].id));
+  assert.equal(form.description, schema.description);
+  assert.equal(form.shuffle, false);
+  assert.equal(form.progress, true);
+  const ids = items.map(item => item.id);
+  sandbox.configureIntakeForm();
+  assert.deepEqual(items.map(item => item.id), ids);
+  assert.equal(released, 2);
+
+  add('TEXT', 999, '未確認の既存項目');
+  assert.throws(() => sandbox.configureIntakeForm(), /未対応の既存項目/);
+  assert.deepEqual(items.slice(0, -1).map(item => item.id), ids);
+  assert.equal(released, 3);
+});

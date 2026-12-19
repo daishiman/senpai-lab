@@ -104,7 +104,7 @@ class SkillResolutionTest(unittest.TestCase):
         source = RUN_PY.read_text()
         for word in ("'collect'", "'weekly'", "'status'", "'--vault'", "'--prepare-only'", "'--repo-root'"):
             self.assertIn(word, source)
-        for word in ('collect', 'weekly --vault', '--prepare-only', 'status', '--repo-root'):
+        for word in ('collect', 'weekly --prepare-only --vault', 'status', '--repo-root'):
             self.assertIn(word, text)
 
 

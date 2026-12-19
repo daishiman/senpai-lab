@@ -1,0 +1,217 @@
+{
+  "official_feed_index": "https://developers.cloudflare.com/fundamentals/new-features/available-rss-feeds/",
+  "areas": {
+    "aio": {
+      "verification": [
+        "tools/deployment/CloudflareのAI検索向け設定と検収.md",
+        "tools/aio/cloudflare_aio_check.py",
+        "tools/aio/公開前チェック.py"
+      ],
+      "cost_access": "対象ゾーンの有効化、適用プラン・機能の利用条件、検索利用量と追加料金、検索・学習の公開方針を確認する。"
+    },
+    "deployment": {
+      "verification": [
+        "tools/deployment/CloudflareのAI検索向け設定と検収.md",
+        "tools/publishing/verify_deployed.py",
+        "tools/monitoring/public_checks.py"
+      ],
+      "cost_access": "対象のPagesプロジェクト・ゾーン、プラン、権限、DNS/メール/証明書への影響を確認する。"
+    },
+    "infrastructure": {
+      "verification": [
+        "tools/monitoring/public_checks.py",
+        "tools/deployment/access-probe.mjs",
+        "tools/publishing/verify_deployed.py"
+      ],
+      "cost_access": "現在のWorker・D1・KV・Access・キャッシュ構成、利用枠、追加料金、権限を確認する。"
+    }
+  },
+  "sources": [
+    {
+      "id": "agent-readiness-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/agent-readiness.xml",
+      "area": "aio"
+    },
+    {
+      "id": "ai-crawl-control-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/ai-crawl-control.xml",
+      "area": "aio"
+    },
+    {
+      "id": "ai-search-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/ai-search.xml",
+      "area": "aio"
+    },
+    {
+      "id": "bots-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/bots.xml",
+      "area": "aio"
+    },
+    {
+      "id": "fundamentals-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/fundamentals.xml",
+      "area": "aio"
+    },
+    {
+      "id": "pages-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/pages.xml",
+      "area": "deployment"
+    },
+    {
+      "id": "dns-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/dns.xml",
+      "area": "deployment"
+    },
+    {
+      "id": "cache-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/cache.xml",
+      "area": "infrastructure"
+    },
+    {
+      "id": "workers-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/workers.xml",
+      "area": "infrastructure"
+    },
+    {
+      "id": "d1-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/d1.xml",
+      "area": "infrastructure"
+    },
+    {
+      "id": "kv-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/kv.xml",
+      "area": "infrastructure"
+    },
+    {
+      "id": "access-changelog",
+      "kind": "rss",
+      "url": "https://developers.cloudflare.com/changelog/rss/access.xml",
+      "area": "infrastructure"
+    },
+    {
+      "id": "agent-readiness-diagnostics",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/agent-readiness/features/diagnostics/",
+      "area": "aio"
+    },
+    {
+      "id": "ai-crawlers",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/ai-crawl-control/features/manage-ai-crawlers/",
+      "area": "aio"
+    },
+    {
+      "id": "bot-blocking",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/bots/additional-configurations/block-ai-bots/",
+      "area": "aio"
+    },
+    {
+      "id": "managed-robots",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/bots/additional-configurations/managed-robots-txt/",
+      "area": "aio"
+    },
+    {
+      "id": "content-signals",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/ai-crawl-control/features/track-robots-txt/",
+      "area": "aio"
+    },
+    {
+      "id": "crawler-hints",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/cache/advanced-configuration/crawler-hints/",
+      "area": "aio"
+    },
+    {
+      "id": "markdown-for-agents",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/fundamentals/reference/markdown-for-agents/",
+      "area": "aio"
+    },
+    {
+      "id": "search-for-agents",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/ai-search/how-to/search-for-agents/",
+      "area": "aio"
+    },
+    {
+      "id": "ai-search-pricing",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/ai-search/platform/limits-pricing/",
+      "area": "aio"
+    },
+    {
+      "id": "pages-custom-domains",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/pages/configuration/custom-domains/",
+      "area": "deployment"
+    },
+    {
+      "id": "pages-pricing",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/pages/functions/pricing/",
+      "area": "deployment"
+    },
+    {
+      "id": "workers-pricing",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/workers/platform/pricing/",
+      "area": "infrastructure"
+    },
+    {
+      "id": "d1-pricing",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/d1/platform/pricing/",
+      "area": "infrastructure"
+    },
+    {
+      "id": "kv-pricing",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/kv/platform/pricing/",
+      "area": "infrastructure"
+    },
+    {
+      "id": "plans",
+      "kind": "document",
+      "url": "https://www.cloudflare.com/plans/",
+      "area": "deployment"
+    },
+    {
+      "id": "page-insights",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/agent-readiness/features/page-insights/",
+      "area": "aio"
+    },
+    {
+      "id": "billing-usage",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/billing/understand/usage-based-billing/",
+      "area": "infrastructure"
+    },
+    {
+      "id": "billing-plans",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/billing/understand/how-billing-works/",
+      "area": "deployment"
+    },
+    {
+      "id": "official-feed-index",
+      "kind": "document",
+      "url": "https://developers.cloudflare.com/fundamentals/new-features/available-rss-feeds/",
+      "area": "deployment"
+    }
+  ]
+}

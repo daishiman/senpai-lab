@@ -29,6 +29,9 @@ const formUrl = httpsUrl.refine(value => {
 const priceFields = {
   name: text,
   detail: text,
+  audience: text.optional(),
+  supportExamples: z.array(text).min(1).optional(),
+  estimateNote: text.optional(),
   amount: z.number().int().positive(),
   tax: z.enum(['exclusive', 'included', 'unspecified']),
 }
@@ -59,7 +62,7 @@ const service = z.object({
   scenarios: z.array(text).min(1),
   example: z.object({ title: text, description: text }),
   approach: z.array(z.object({ title: text, description: text })).min(1),
-  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional() }),
+  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional() }),
 })
 
 const configuredOrigin = import.meta.env.SITE ? new URL(import.meta.env.SITE).origin : null
@@ -84,6 +87,7 @@ export const site = z.object({
     ),
   }),
   mainService: slug,
+  toolPolicy: z.object({ statement: text, tools: z.array(text).min(1) }),
   services: z.array(service).min(1).refine(
     items => new Set(items.map(item => item.slug)).size === items.length,
     'サービスのURLが重複しています。',

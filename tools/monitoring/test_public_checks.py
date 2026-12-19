@@ -31,7 +31,7 @@ class PublicChecksTest(unittest.TestCase):
     def respond(self, url):
         route = url.removeprefix(self.origin)
         if route == "/robots.txt":
-            return f"User-agent: *\nAllow: /\nSitemap: {self.origin}/sitemap.xml\n".encode(), "text/plain", []
+            return f"User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {self.origin}/sitemap.xml\n".encode(), "text/plain", []
         if route == "/sitemap.xml":
             return ("<urlset>" + "".join(f"<url><loc>{self.origin + path}</loc></url>" for path in sorted(self.routes)) + "</urlset>").encode(), "text/xml", []
         if route in self.routes:
