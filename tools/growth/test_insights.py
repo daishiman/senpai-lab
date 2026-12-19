@@ -93,6 +93,30 @@ class InsightsTest(unittest.TestCase):
         self.assertIsNone(trend['new_returning']['returning'][0])
         self.assertEqual((trend['ga_end'], trend['search_end']), (ga_end.isoformat(), END.isoformat()))
 
+    def test_search_empty_zero_limited_and_missing_are_distinct(self):
+        for offset, rows, limited in [(4, {}, False), (3, {'/': [0, 0]}, False),
+                                      (2, {'/': [4, 1]}, True), (0, {'/': [10, 2]}, False)]:
+            day = (END - timedelta(days=offset)).isoformat()
+            write(self.history / 'daily' / day / 'overall.json', {
+                'date': day, 'origin': ORIGIN, 'rows': rows, 'limited': limited,
+            })
+        trend = insights.daily_trend(ORIGIN, END, END + timedelta(days=1), history=self.history)
+        self.assertEqual(trend['impressions'], [None, 0, None, None, 10, None])
+        self.assertEqual(trend['clicks'], [None, 0, None, None, 2, None])
+        self.assertEqual(trend['search_status']['overall'], ['no_data', 'observed', 'limited', 'missing', 'observed', 'not_due'])
+        all_empty = scope({}, {})
+        all_empty.update(no_data=['d'] * 7, previous_no_data=['d'] * 7)
+        partial = scope({'/': [0, 0]}, {'/': [5, 1]})
+        partial.update(no_data=['d'], previous_no_data=[])
+        result = insights.acquisition({'scopes': {'overall': all_empty, 'generativeAi': partial}})['search']
+        self.assertIsNone(result['overall']['impressions'])
+        self.assertIsNone(result['overall']['clicks'])
+        self.assertEqual((result['overall']['days'], result['overall']['observed_days']), (7, 0))
+        self.assertEqual((result['generativeAi']['impressions'], result['generativeAi']['clicks']), (0, 0))
+        self.assertEqual(result['generativeAi']['observed_days'], 6)
+        self.assertIsNone(result['generativeAi']['previous_impressions'])
+        self.assertIsNone(insights.acquisition({'scopes': {'overall': scope({}, {})}})['search']['overall']['impressions'])
+
     def test_acquisition_compares_only_complete_periods(self):
         analysis = {'scopes': {
             'ga4': scope(ga({'google / organic': 30, 'x.com / referral': 8}), ga({'google / organic': 20})),
@@ -139,6 +163,47 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(insights.aio_summary(self.history, 'https://example.com', END, rows)['questions'], [])
         with patch('aio_observations.questions', side_effect=OSError):
             self.assertEqual(insights.aio_summary(self.history, ORIGIN, END, rows)['questions'], [])
+
+    def test_google_overviews_are_separate_partial_observations_and_origin_specific(self):
+        folder = self.history / 'aio' / 'google-overviews'
+        base = {'origin': ORIGIN, 'surface': 'google_overviews', 'observed_at': '2026-12-19T12:00:00+09:00'}
+        write(folder / '2026-12-19.json', {**base, 'observations': [
+            {'query': '明石 AI導入支援 中小企業', 'query_id': 'S008', 'overview_seen': True,
+             'official_link_observed': False, 'coverage': 'visible_portion', 'references': [
+                 'https://example.com/article?tracking=secret#x', 'https://127.0.0.1/admin', 'https://user:secret@example.com/private']},
+            {'query': '過去の観測語', 'query_id': 'S008', 'overview_seen': None, 'official_link_observed': False,
+             'coverage': 'visible_portion', 'references': []},
+        ]})
+        write(folder / '2026-12-20.json', {**base, 'origin': 'https://other.example', 'observations': []})
+        result = insights.aio_summary(self.history, ORIGIN, END)
+        self.assertEqual(result['questions'], [])
+        self.assertEqual(result['google_overviews']['observed_at'], base['observed_at'])
+        rows = result['google_overviews']['observations']
+        self.assertEqual(rows[0]['references'], ['https://example.com/article'])
+        self.assertFalse(rows[0]['official_link_observed'])
+        self.assertEqual(rows[0]['coverage'], 'visible_portion')
+        self.assertTrue(rows[0]['catalog_match'])
+        self.assertFalse(rows[1]['catalog_match'])
+        self.assertIsNone(rows[1]['official_link_observed'])
+        self.assertIsNone(insights.aio_summary(self.history, 'https://unrelated.example', END)['google_overviews'])
+
+    def test_search_visibility_preserves_known_unindexed_count_and_unknown_api_failure(self):
+        folder = self.history / 'search-visibility'
+        write(folder / '2026-12-19.json', {
+            'date': '2026-12-19', 'origin': ORIGIN, 'status': 'observed', 'detail': '24件点検済み',
+            'indexed_count': 0, 'total': 24, 'sitemap_registered': False, 'checks': [{'url': ORIGIN + '/'}],
+        })
+        write(folder / '2026-12-20.json', {'date': '2026-12-20', 'origin': 'https://other.example', 'status': 'ok'})
+        result = insights.aio_summary(self.history, ORIGIN, END)['search_visibility']
+        self.assertEqual(result, {'date': '2026-12-19', 'origin': ORIGIN, 'status': 'observed', 'detail': '24件点検済み',
+                                  'indexed_count': 0, 'total': 24, 'sitemap_registered': False})
+        write(folder / '2026-12-21.json', {'date': '2026-12-21', 'origin': ORIGIN, 'status': 'failed',
+                                            'detail': 'API取得失敗', 'indexed_count': 0, 'total': 24, 'sitemap_registered': None})
+        result = insights.aio_summary(self.history, ORIGIN, END)['search_visibility']
+        self.assertEqual(result['status'], 'failed')
+        self.assertIsNone(result['indexed_count'])
+        self.assertIsNone(result['sitemap_registered'])
+        self.assertIsNone(insights.aio_summary(self.history, 'https://unknown.example', END)['search_visibility'])
 
     def test_reading_improvement_essence_and_system_records_are_combined(self):
         week = self.history / 'readings' / '2026-12-14'
@@ -201,7 +266,7 @@ class InsightsTest(unittest.TestCase):
         acquisition = {'queries': [{'query': 'AI `研修` <b>', 'path': '/services/training/', 'impressions': 120, 'clicks': 1, 'ctr': 1 / 120},
                                    {'query': '多い', 'path': '/', 'impressions': 900, 'clicks': 90, 'ctr': 0.1},
                                    {'query': '少ない', 'path': '/', 'impressions': 0, 'clicks': 0, 'ctr': None}]}
-        aio = {'end': END.isoformat(), 'questions': [{'id': 'Q101', 'question': '支援内容', 'target': '/services/', 'cited': False,
+        aio = {'end': END.isoformat(), 'eligible_questions':['Q101'], 'questions': [{'id': 'Q101', 'question': '支援内容', 'target': '/services/', 'cited': False,
                                                        'official_urls': 0, 'provider': None},
                                                       {'id': 'Q102', 'question': '相談', 'target': '/contact/', 'cited': True,
                                                        'official_urls': 1, 'provider': 'Codex'}]}
@@ -234,6 +299,11 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual([row['title'] for key, row in items.items() if key.startswith('engage-')], ['/articles/ の冒頭で要点を示す'])
         self.assertIn('aio-Q101', items)
         self.assertNotIn('aio-Q102', items)
+        gated = self.candidates(aio={'end': END.isoformat(), 'questions': [], 'search_visibility': {'indexed_count': 0, 'total': 24, 'sitemap_registered': False}})
+        self.assertIn('search-index-visibility', gated)
+        self.assertEqual(insights.rank(list(gated.values()))[0]['id'], 'search-index-visibility')
+        pending = self.candidates(aio={'end': END.isoformat(),'questions': [],'search_visibility':{'indexed_count':None,'total':24,'sitemap_registered':None}})
+        self.assertNotIn('search-index-visibility', pending)
         self.assertIn('evaluate-2026-11-15', items)
         self.assertIn('revisit-2026-11-08', items)
         self.assertNotIn('evaluate-2026-11-01', items)

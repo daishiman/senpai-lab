@@ -6,12 +6,14 @@
 
 from datetime import date, timedelta
 import hashlib
+import ipaddress
 import json
 import re
+from urllib.parse import urlsplit
 
 import sys
 
-from knowledge import HISTORY, ROOT, save
+from knowledge import HISTORY, ROOT, save, search_data_state, safe_destination
 from analytics_history import summary as database_summary, upsert_analysis
 from monitor_common import atomic_write
 
@@ -106,13 +108,10 @@ def audience_day(report, key, categories):
 
 
 def search_day(report):
-    rows = report.get('rows') if report else None
-    if not isinstance(rows, dict):
+    if search_data_state(report) != 'observed':
         return None, None
-    try:
-        return sum(values[0] for values in rows.values()), sum(values[1] for values in rows.values())
-    except (TypeError, IndexError):
-        return None, None
+    rows = report['rows']
+    return sum(values[0] for values in rows.values()), sum(values[1] for values in rows.values())
 
 
 def _saved_daily_dates(origin, history):
@@ -140,6 +139,7 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
                                   'impressions', 'clicks', 'ai_impressions', 'ai_clicks')}
     devices = {key: [] for key in ('desktop', 'mobile', 'tablet', 'other')}
     user_segments = {key: [] for key in ('new', 'returning', '(not set)')}
+    search_status = {scope: [] for scope in ('overall', 'generativeAi')}
     for label in labels:
         folder = history / 'daily' / label
         ga = valid_day(load(folder / 'ga4.json'), origin, label) if label <= ga_end.isoformat() else None
@@ -154,15 +154,14 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
             user_segments[key].append(segment_values[key])
         for prefix, scope in (('', 'overall'), ('ai_', 'generativeAi')):
             report = valid_day(load(folder / f'{scope}.json'), origin, label) if label <= end.isoformat() else None
-            if report and report.get('limited'):
-                report = None
+            search_status[scope].append(search_data_state(report, scope) if label <= end.isoformat() else 'not_due')
             impressions, clicks = search_day(report)
             series[prefix + 'impressions'].append(impressions)
             series[prefix + 'clicks'].append(clicks)
     return {'days': labels, 'ga_end': ga_end.isoformat(), 'search_end': end.isoformat(),
             'range': {'start': labels[0], 'end': labels[-1], 'ga_end': ga_end.isoformat(),
                       'search_end': end.isoformat(), 'calendar_days': len(labels)},
-            'devices': devices, 'new_returning': user_segments,
+            'devices': devices, 'new_returning': user_segments, 'search_status': search_status,
             'definitions': {'active_users': 'GA4の日別distinct activeUsers。複数日の合計は人数ではなくuser-days。',
                             'new_users': 'GA4の日別newUsers。日次合計は7日distinct active usersではありません。',
                             'devices': '日別activeUsersを端末区分で集計。区分間の重複を含む場合があります。',
@@ -171,7 +170,7 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
 
 
 def complete(scope):
-    return bool(scope) and not scope.get('missing') and not scope.get('previous_missing')
+    return bool(scope) and not any(scope.get(key) for key in ('missing', 'previous_missing', 'no_data', 'previous_no_data'))
 
 
 def acquisition(analysis):
@@ -194,23 +193,106 @@ def acquisition(analysis):
     search = {}
     for name in ('overall', 'generativeAi'):
         scope = scopes.get(name, {})
-        total = lambda rows, index: sum(values[index] for values in rows.values())
         current_rows, previous_rows = scope.get('current', {}), scope.get('previous', {})
-        search[name] = {'impressions': total(current_rows, 0), 'clicks': total(current_rows, 1),
-                        'previous_impressions': total(previous_rows, 0) if complete(scope) else None,
-                        'previous_clicks': total(previous_rows, 1) if complete(scope) else None,
-                        'days': 7 - len(scope.get('missing', [])) if scope else 0}
+        current_impressions, current_clicks = search_day({'rows': current_rows})
+        previous_impressions, previous_clicks = search_day({'rows': previous_rows})
+        # 保存済みの旧集計は空なら0日、行があって日別の内訳がなければ観測日数不明。
+        def observed_days(period, prefix):
+            if not scope or not scope.get(period):
+                return 0
+            if prefix + 'no_data' not in scope:
+                return None
+            return 7 - len(scope.get(prefix + 'missing', [])) - len(scope[prefix + 'no_data'])
+        search[name] = {'impressions': current_impressions, 'clicks': current_clicks,
+                        'previous_impressions': previous_impressions if complete(scope) and current_rows else None,
+                        'previous_clicks': previous_clicks if complete(scope) and current_rows else None,
+                        'days': 7 - len(scope.get('missing', [])) if scope else 0,
+                        'observed_days': observed_days('current', ''),
+                        'previous_observed_days': observed_days('previous', 'previous_')}
     return {'channels': sorted(channels, key=lambda item: (-item['sessions'], item['source']))[:10],
             'queries': sorted(queries, key=lambda item: (-item['impressions'], -item['clicks'], item['query']))[:20],
             'search': search}
 
 
+def google_overviews_summary(history, origin, root=ROOT):
+    """Google検索画面で観測した記録を、検索AIのCLI観測と独立して返す。"""
+    files = sorted((history / 'aio' / 'google-overviews').glob('????-??-??.json'), reverse=True)
+    if not files:
+        return None
+    from aio_observations import search_catalog
+    try:
+        catalog = search_catalog(root)
+    except (OSError, ValueError, KeyError):
+        catalog = {}
+    for file in files:
+        record = load(file)
+        if (not isinstance(record, dict) or record.get('origin') != origin
+                or not isinstance(record.get('observations'), list) or not isinstance(record.get('observed_at'), str)):
+            continue
+        observations = []
+        for row in record['observations']:
+            if not isinstance(row, dict) or not isinstance(row.get('query'), str) or not row['query'].strip():
+                continue
+            query = row['query']
+            query_id = row.get('query_id') if isinstance(row.get('query_id'), str) else None
+            overview = row.get('overview_seen') if isinstance(row.get('overview_seen'), bool) else None
+            official = row.get('official_link_observed')
+            references = []
+            for url in row.get('references', []) if isinstance(row.get('references'), list) else []:
+                if not isinstance(url, str):
+                    continue
+                try:
+                    parsed = urlsplit(url)
+                    hostname = parsed.hostname or ''
+                    if (parsed.scheme not in ('https', 'http') or '.' not in hostname or parsed.username is not None
+                            or hostname.endswith(('.local', '.localhost', '.internal'))):
+                        continue
+                    try:
+                        address = ipaddress.ip_address(hostname)
+                    except ValueError:
+                        address = None
+                    if address is not None and not address.is_global:
+                        continue
+                    safe = safe_destination(url)
+                except ValueError:
+                    continue
+                if safe and safe not in references:
+                    references.append(safe)
+            observations.append({'query': query, 'query_id': query_id, 'overview_seen': overview,
+                                 'official_link_observed': official if overview is True and isinstance(official, bool) else None,
+                                 'coverage': row.get('coverage') if isinstance(row.get('coverage'), str) else None,
+                                 'references': references,
+                                 'catalog_match': catalog.get(query_id, {}).get('検索語') == query if query_id else None})
+        return {'origin': origin, 'surface': record.get('surface', 'google_overviews'),
+                'observed_at': record['observed_at'], 'observations': observations}
+    return None
+
+
+def search_visibility_summary(history, origin):
+    """検索への収録状況は検索流入実績やCLIの引用観測とは別の記録として扱う。"""
+    files = sorted((history / 'search-visibility').glob('????-??-??.json'), reverse=True)
+    for file in files:
+        record = load(file)
+        if (not isinstance(record, dict) or record.get('origin') != origin
+                or record.get('date') != file.stem or not isinstance(record.get('status'), str)):
+            continue
+        count, total = record.get('indexed_count'), record.get('total')
+        total = total if type(total) is int and total >= 0 else None
+        count = count if type(count) is int and total is not None and 0 <= count <= total else None
+        if record['status'] in ('failed', 'error', 'unavailable', 'not_configured', 'pending'):
+            count = None
+        registered = record.get('sitemap_registered')
+        return {'date': record['date'], 'origin': origin, 'status': record['status'],
+                'detail': record.get('detail', ''), 'indexed_count': count, 'total': total,
+                'sitemap_registered': registered if isinstance(registered, bool) else None}
+    return None
+
+
 def aio_summary(history, origin, end, root=ROOT):
     """保存した定点観測から直近の内訳と過去の引用数を算出する。"""
-    from aio_observations import QUESTION_ROUTES, evidence, questions
+    from aio_observations import QUESTION_ROUTES, candidates as verified_aio_candidates, evidence, questions
     folders = [folder for folder in sorted((history / 'aio').glob('????-??-??'), reverse=True) if folder.name <= end.isoformat()]
-    if not folders:
-        return {'end': None, 'status': 'pending', 'detail': '初回の観測待ち', 'questions': [], 'history': []}
+    pending = {'end': None, 'status': 'pending', 'detail': '初回の観測待ち', 'questions': []}
     rows = {}
     try:
         rows = questions(root)
@@ -220,25 +302,30 @@ def aio_summary(history, origin, end, root=ROOT):
     latest = None
     for folder in folders:
         status = load(folder / 'status.json', {}) or {}
+        if status.get('origin') != origin:
+            continue
         result = []
         for file in sorted(folder.glob('codex-Q*.json')):
             record = load(file, {}) or {}
             identifier = record.get('質問ID')
-            if status.get('origin') != origin or identifier not in rows or identifier not in QUESTION_ROUTES:
+            if identifier not in rows or identifier not in QUESTION_ROUTES:
                 continue
             observed = evidence(record, rows[identifier], origin)
             result.append({'id': identifier, 'question': rows[identifier]['質問'], 'target': QUESTION_ROUTES[identifier],
                            'cited': observed['target_cited'] if observed else None,
-                           'official_urls': len(observed['official_urls']) if observed else 0,
+                           'official_urls': len(observed['official_urls']) if observed else None,
                            'provider': observed['provider'] if observed else record.get('AI')})
         if latest is None:
             latest = {'end': folder.name, 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''), 'questions': result}
-        if status.get('origin') == origin:
-            judged = [row for row in result if isinstance(row['cited'], bool)]
-            periods.append({'date': folder.name, 'questions':len(result), 'judged':len(judged),
-                            'cited':sum(row['cited'] is True for row in judged) if judged else None,
-                            'status': status.get('status','pending')})
+        judged = [row for row in result if isinstance(row['cited'], bool)]
+        periods.append({'date': folder.name, 'questions':len(result), 'judged':len(judged),
+                        'cited':sum(row['cited'] is True for row in judged) if judged else None,
+                        'status': status.get('status','pending')})
+    latest = latest or pending
     latest['history'] = list(reversed(periods))
+    latest['google_overviews'] = google_overviews_summary(history, origin, root)
+    latest['search_visibility'] = search_visibility_summary(history, origin)
+    latest['eligible_questions'] = [row['question_id'] for row in verified_aio_candidates(history, date.fromisoformat(latest['end']), origin, root)] if latest['end'] and latest['questions'] else []
     return latest
 
 
@@ -267,13 +354,17 @@ def improvement_history(history, limit=None):
         proposal = load(file.parent / 'draft' / 'result.json', {}) or {}
         review = load(file.parent / 'review' / 'result.json', {}) or {}
         after = status.get('after') or {}
+        effect_summary = {key: effect.get(key) for key in ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end')} if isinstance(effect, dict) else None
+        if effect_summary and effect_summary['scope'] == 'aio':
+            observation = effect.get('observation') or {}
+            effect_summary.update({key: observation.get(key) for key in ('question_id', 'provider', 'target_cited')})
         result.append({'period_end': file.parent.name, 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
                        'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
                        'after': {key: after.get(key) for key in ('title', 'description', 'cta') if after.get(key)},
                        'ai': {'decision': proposal.get('decision'), 'reason': proposal.get('reason'),
                               'review_passed': review.get('passed'), 'review_reason': review.get('reason'),
                               'checks': status.get('checks') or review.get('checks') or {}},
-                       'effect': {key: effect.get(key) for key in ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end')} if isinstance(effect, dict) else None})
+                       'effect': effect_summary})
     return result
 
 
@@ -373,10 +464,18 @@ def candidates(analysis, acquisition_data, aio, readings, improvements, status, 
                                '最初の画面で「誰の・どんな判断に役立つか」を一文で示し、本文の節見出しを要点の順に並べます。',
                                '平均アクティブ時間・本文の20秒以上閲覧', [f'閲覧 {page["views"]:g}回'],
                                impact=min(1.0, page['views'] / 300), confidence=0.5, urgency=0.4, effort='medium', automation='manual'))
+    visibility = aio.get('search_visibility') or {}
+    indexed, expected = visibility.get('indexed_count'), visibility.get('total')
+    if (isinstance(indexed, int) and isinstance(expected, int) and indexed < expected) or visibility.get('sitemap_registered') is False:
+        result.append(item('search-index-visibility', 'search', '公開経路とGoogleへの登録状況を整える',
+                           '検索エンジンが認識できていないページ、または登録されていないサイトマップがあります。',
+                           '正規URLの公開、robots.txt・noindex・canonical、サイトマップ登録を確認し、URL Inspectionで再点検します。',
+                           'Google登録確認ページ数／点検対象数・サイトマップ登録', [f'URL Inspection {indexed if indexed is not None else "未確認"}/{expected if expected is not None else "未確認"}件', f'サイトマップ {"登録済み" if visibility.get("sitemap_registered") is True else "未登録" if visibility.get("sitemap_registered") is False else "取得待ち"}'],
+                           impact=1.0, confidence=1.0, urgency=1.0, effort='medium', automation='manual'))
     for question in aio['questions']:
-        if question['cited'] is False:
+        if question['cited'] is False and question['id'] in aio.get('eligible_questions', []):
             result.append(item(f'aio-{question["id"]}', 'aio', f'AI検索で「{plain(question["question"])}」の出典になる',
-                               f'{question["provider"] or "AI"}の回答で {question["target"]} が出典として確認できませんでした。',
+                               f'{question["provider"] or "AI"}の同じ質問で {question["target"]} の直接出典を2回確認できませんでした。',
                                '質問への答えを本人の発信で裏付けた段落として対象ページに足します。週次記事の題材にも優先して渡します。',
                                '同じ質問での直接出典', [f'観測 {aio["end"]}・公式URL {question["official_urls"]}件'],
                                impact=0.7, confidence=0.5, urgency=0.5, effort='medium', automation='semi'))
@@ -417,6 +516,8 @@ def score(candidate):
 def evidence_order(candidate):
     """既存の運用目標に沿った順番。同じ分類ではID順で安定させる。"""
     identifier = candidate.get('id', '')
+    if identifier == 'search-index-visibility':
+        return -1, '検索エンジンがページを認識できる公開・インデックスの前提を整える'
     if candidate.get('area') in ('measurement', 'operations'):
         return 0, '計測・運用の前提を整える'
     if identifier.startswith(('evaluate-', 'revisit-')):

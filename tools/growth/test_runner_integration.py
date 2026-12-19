@@ -27,6 +27,7 @@ import insights  # noqa: E402
 import knowledge  # noqa: E402
 import monitor_common  # noqa: E402
 import release as release_mod  # noqa: E402
+import search_visibility  # noqa: E402
 
 RUN_PY = REPO / 'plugins/senpai-lab-growth/scripts/run.py'
 SKILL = REPO / 'plugins/senpai-lab-growth/skills/run-maintain-site/SKILL.md'
@@ -69,6 +70,9 @@ class Sandbox(unittest.TestCase):
         self.stack.enter_context(patch.object(knowledge, 'HISTORY', self.history))
         self.stack.enter_context(patch.object(release_mod, 'HISTORY', self.history))
         self.stack.enter_context(patch.object(release_mod, 'ROOT', self.root))
+        self.real_visibility_collect = search_visibility.collect
+        self.visibility = self.stack.enter_context(patch.object(search_visibility, 'collect', return_value={
+            'status': 'not_configured', 'detail': 'Search Consoleの接続待ち'}))
         self.stack.enter_context(patch('subprocess.Popen', side_effect=forbid_process))
         # 配線の検証に優先度の式は関係しないため、影響度だけで並べる。
         self.stack.enter_context(patch.object(insights, 'score', side_effect=lambda item: item['impact'] * 100))
@@ -162,6 +166,31 @@ class CollectTest(Sandbox):
         record = self.read('collection/2026-12-19.json')
         self.assertEqual(record['exit_code'], 1)
         self.assertEqual(record['detail'], '取得失敗・既存記録を保持')
+        self.visibility.assert_called_once_with({'ga_property': 'p'}, FIXED_NOW.date(), history=self.history)
+
+    def test_daily_inspection_is_recorded_before_admin_summary(self):
+        self.config(ga_property='p', search_property='sc-domain:senpai-lab.com')
+        self.visibility.side_effect = self.real_visibility_collect
+        observation = {'date': FIXED_NOW.date().isoformat(), 'origin': ORIGIN, 'status': 'warning',
+                       'detail': 'Google登録 0/24ページ・サイトマップ未登録', 'indexed_count': 0,
+                       'total': 24, 'sitemap_registered': False, 'checks': []}
+        with patch('subprocess.call', return_value=0), patch.object(search_visibility, 'observe', return_value=observation), \
+                patch('admin_analytics.sync', return_value=True) as sync:
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual(self.read('search-visibility/2026-12-19.json'), observation)
+        summary = sync.call_args.args[7]['aio']['search_visibility']
+        self.assertEqual(summary['indexed_count'], 0)
+        self.assertFalse(summary['sitemap_registered'])
+
+    def test_visibility_failure_does_not_discard_access_collection(self):
+        self.config(ga_property='p')
+        self.visibility.side_effect = OSError('private-error-fixture')
+        with patch('subprocess.call', return_value=0):
+            code, out = self.main('collect')
+        self.assertEqual(code, 0)
+        self.assertIn('公開状態の点検記録に失敗しました', out)
+        self.assertNotIn('private-error-fixture', out)
+        self.assertEqual(self.read('collection/2026-12-19.json')['exit_code'], 0)
 
     def test_backfill_stops_at_first_failure(self):
         self.config(ga_property='p')

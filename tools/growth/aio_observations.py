@@ -1,5 +1,6 @@
 """既存の自社AIO質問セットを定点観測し、公開ページの改善根拠を抽出する。"""
 
+import csv
 import json
 import re
 import sys
@@ -16,14 +17,38 @@ from aio調査 import observe, read_questions
 
 QUESTION_ROUTES = {
     'Q101': '/services/', 'Q102': '/contact/', 'Q103': '/works/', 'Q104': '/services/workflows/',
+    'Q105': '/about/profile/', 'Q106': '/services/workflows/',
+    'Q107': '/works/hyogo-ai/', 'Q108': '/works/akashi-ai-lab/',
     'Q201': '/services/ai-adoption/', 'Q202': '/services/workflows/', 'Q203': '/services/training/',
     **{f'Q{number}': '/services/workflows/' for number in range(204, 210)},
+    'Q210': '/services/ai-adoption/', 'Q211': '/services/training/', 'Q212': '/services/ai-adoption/',
+    'Q213': '/services/workflows/', 'Q214': '/works/akashi-ai-lab/', 'Q215': '/works/hyogo-ai/',
+    'Q216': '/services/ai-adoption/',
 }
 FIXED = ('Q104', 'Q204')
 
 
 def questions(root=ROOT):
-    return {row['質問ID']: row for kind in ('指名', '非指名') for row in read_questions(root / 'tools/aio' / f'senpai-lab-{kind}.csv', None)}
+    rows = [row for kind in ('指名', '非指名') for row in read_questions(root / 'tools/aio' / f'senpai-lab-{kind}.csv', None)]
+    result = {row['質問ID']: row for row in rows}
+    if len(result) != len(rows) or set(result) != set(QUESTION_ROUTES):
+        raise ValueError('定点質問IDと照合先を確認してください')
+    return result
+
+
+def search_catalog(root=ROOT):
+    """検索語とAI質問、照合先の対応を一度に検査する。"""
+    with (root / 'tools/aio/senpai-lab-検索語.csv').open(encoding='utf-8-sig', newline='') as source:
+        rows = list(csv.DictReader(source))
+    catalog = {row['検索ID']: row for row in rows}
+    known = questions(root)
+    if len(catalog) != len(rows) or any(
+        not re.fullmatch(r'S[0-9]{3}', identifier) or not row['検索語'].strip() or
+        row['対応AI質問ID'] not in known or row['照合先'] not in {'/', *QUESTION_ROUTES.values()}
+        for identifier, row in catalog.items()
+    ):
+        raise ValueError('固定検索語のID、質問、照合先を確認してください')
+    return catalog
 
 
 def observe_week(root, history, origin, end, *, prepare_only):
@@ -72,8 +97,26 @@ def evidence(record, question, origin):
             'target_cited': cited, 'official_urls': official[:8], 'answer': answer[:6000]}
 
 
-def candidates(history, end, origin):
-    rows = questions()
+def indexed_for_observation(history, day, origin, route):
+    """観測前7日以内のGoogle登録結果で、対象の正規URLを確認する。"""
+    earliest = (day - timedelta(days=7)).isoformat()
+    expected = f'{origin}{route}'
+    for path in sorted((history / 'search-visibility').glob('????-??-??.json'), reverse=True):
+        if not earliest <= path.stem <= day.isoformat():
+            continue
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if record.get('origin') != origin:
+            continue
+        return any(check.get('url') == expected and check.get('verdict') == 'PASS' and
+                   check.get('google_canonical') == expected for check in record.get('checks', []))
+    return False
+
+
+def candidates(history, end, origin, root=ROOT):
+    rows = questions(root)
     current_folder = history / 'aio' / end.isoformat()
     if not same_origin_run(current_folder, origin):
         return []
@@ -84,7 +127,7 @@ def candidates(history, end, origin):
         if identifier not in rows or identifier not in QUESTION_ROUTES:
             continue
         now = evidence(record, rows[identifier], origin)
-        if now is None:
+        if now is None or not indexed_for_observation(history, end, origin, QUESTION_ROUTES[identifier]):
             continue
         # 直前の同一質問・同一プロバイダーの有効観測と比較する。
         previous = None
@@ -92,8 +135,9 @@ def candidates(history, end, origin):
             if past.parent.name >= end.isoformat() or not same_origin_run(past.parent, origin):
                 continue
             previous = evidence(json.loads(past.read_text()), rows[identifier], origin)
-            if previous and previous['provider'] == now['provider']:
+            if previous and previous['provider'] == now['provider'] and indexed_for_observation(history, date.fromisoformat(past.parent.name), origin, QUESTION_ROUTES[identifier]):
                 break
+            previous = None
         if not previous or previous['provider'] != now['provider']:
             continue
         missing_citation = not now['target_cited'] and not previous['target_cited']

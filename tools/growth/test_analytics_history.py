@@ -63,6 +63,24 @@ class AnalyticsHistoryTest(unittest.TestCase):
             self.assertEqual(row[:2], ('improvements', 'improvements/2026-12-19/status.json'))
             self.assertEqual(json.loads(row[2])['status'], 'updated')
 
+    def test_search_visibility_summary_is_idempotent_and_excludes_page_details(self):
+        with TemporaryDirectory() as folder:
+            history = Path(folder) / 'local'
+            path = history / 'search-visibility' / '2026-12-19.json'
+            path.parent.mkdir(parents=True)
+            payload = {'date': '2026-12-19', 'origin': 'https://example.com', 'status': 'warning',
+                       'detail': 'Google登録0/24', 'indexed_count': 0, 'total': 24, 'sitemap_registered': False,
+                       'checks': [{'url': 'https://example.com/', 'google_canonical': None}]}
+            path.write_text(json.dumps(payload, ensure_ascii=False))
+            self.assertTrue(analytics_history.record_file(history, path, payload))
+            self.assertEqual(analytics_history.summary(history)['monitor_rows'], 1)
+            self.assertEqual(analytics_history.summary(history)['monitor_rows'], 1)
+            with sqlite3.connect(history / 'analytics-history.sqlite3') as connection:
+                kind, key, stored = connection.execute('SELECT kind, record_key, payload_json FROM monitor_snapshots').fetchone()
+            self.assertEqual((kind, key), ('search-visibility', 'search-visibility/2026-12-19.json'))
+            self.assertEqual(json.loads(stored), {name: value for name, value in payload.items() if name != 'checks'})
+            self.assertEqual(json.loads(path.read_text()), payload)
+
     def test_d1_schema_matches_local_history_tables_without_configuring_a_binding(self):
         schema = analytics_history.HISTORY_SCHEMA.read_text(encoding='utf-8')
         with sqlite3.connect(':memory:') as connection:

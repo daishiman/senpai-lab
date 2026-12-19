@@ -64,7 +64,7 @@ export const works: Work[] = [
     announcementTitle: '明石の「Hyogo AI vol.1」で登壇しました',
     date: '2026-12-06',
     services: ['ai-adoption'],
-    description: 'ウィズあかしでのAI交流会で、仕事の疑問を一人ずつ聞く研修、AIを使った仕組みづくり、アプリ開発の取り組みを紹介しました。',
+    description: 'ウィズあかしでのAI交流会で、仕事の疑問を一人ずつ聞く研修、AIを使った仕組みづくり、アプリ開発の取り組みを紹介しました。実践例を聞き、登壇者や参加者と直接話せる交流の場でした。',
     references: ['youtube-event', 'x-event-photo', 'akashi-event', 'youtube-event-recap'],
     photos: [
       hyogoTalkPhoto,
@@ -130,8 +130,9 @@ export const works: Work[] = [
     title: 'SNS原稿を作る仕組みの見直し',
     services: ['workflows'],
     details: {
-      context: '自分の動画をもとに作るSNS原稿について、下書きの見直しを公開動画で紹介しました。',
-      approach: '自分で直した箇所とその理由を、次の投稿を作るときの指示に反映する方法を紹介しています。',
+      context: '毎日のSNS発信で、自分の思いが伝わっていないと指摘を受けたことがきっかけでした。自分がYouTubeで話した内容を文字起こしし、SNS原稿の材料にする方法を公開動画で紹介しました。',
+      approach: 'AIの下書きを本人が読み、自分の言葉で手直しして公開します。直す前と後の違い、その理由を分析し、次の投稿の指示に反映しています。',
+      outcome: '公開動画では、この見直しを続けるうちに繰り返し修正していた箇所が減ったと話しています。',
     },
     references: ['youtube-writing', 'youtube-use'],
   },

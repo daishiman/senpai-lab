@@ -1,6 +1,21 @@
 {
   "name": "senpai-lab-local",
-  "owner": { "name": "senpai-lab" },
-  "metadata": { "description": "senpai-labのローカル運用プラグイン" },
-  "plugins": [{ "name": "senpai-lab-growth", "source": "./plugins/senpai-lab-growth", "description": "senpai-labのサイト運用と継続改善" }]
+  "owner": {
+    "name": "senpai-lab"
+  },
+  "metadata": {
+    "description": "senpai-labのローカル運用プラグイン"
+  },
+  "plugins": [
+    {
+      "name": "senpai-lab-growth",
+      "source": "./plugins/senpai-lab-growth",
+      "description": "senpai-labのサイト運用と継続改善"
+    },
+    {
+      "name": "aio-search-improvement",
+      "source": "./plugins/aio-search-improvement",
+      "description": "公式資料・一次情報・実観測に基づく汎用のAI検索・SEO改善。"
+    }
+  ]
 }

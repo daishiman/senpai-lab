@@ -116,6 +116,28 @@ class MonitoringDbTest(unittest.TestCase):
         self.assertEqual(self.query('SELECT COUNT(*) FROM search_pages'), [(0,)])
         self.assertEqual(self.query('SELECT COUNT(*) FROM recommendations'), [(0,)])
 
+    def test_empty_responses_remove_legacy_false_zeros_and_preserve_observed_zeros(self):
+        file = self.local / 'daily/2026-12-01/overall.json'
+        write(file, {'date': '2026-12-01', 'limited': False, 'rows': {}})
+        explicit = self.local / 'daily/2026-12-02/overall.json'
+        write(explicit, {'date': '2026-12-02', 'limited': False, 'rows': {'/': [0, 0]}})
+        db = mdb.connect(self.root)
+        try:
+            # 旧版の集計値と取り込み済みの原本ダイジェストを再現する。
+            db.execute('INSERT INTO ingested_files VALUES (?, ?, ?)',
+                       ('daily/2026-12-01/overall.json', mdb.digest(file), '2026-12-01'))
+            for metric in ('impressions', 'clicks'):
+                db.execute('INSERT INTO daily_metrics VALUES (?, ?, ?, ?)', ('2026-12-01', 'search', metric, 0))
+            db.commit()
+        finally:
+            db.close()
+        counts = mdb.ingest(self.root, self.root / 'none.jsonl')
+        self.assertEqual(counts['imported'], 2)
+        self.assertEqual(self.query('SELECT day, metric, value FROM daily_metrics ORDER BY day, metric'),
+                         [('2026-12-02', 'clicks', 0.0), ('2026-12-02', 'impressions', 0.0)])
+        self.assertEqual(mdb.ingest(self.root, self.root / 'none.jsonl')['imported'], 0)
+        self.assertTrue(file.is_file())
+
     def test_review_without_verification_keeps_unknowns(self):
         run = self.local / 'cross-review/20261203-090000'
         write(run / 'run.json', {'stamp': '20261203-090000', 'created': '2026-12-03T09:00:00+09:00', 'files': 3})

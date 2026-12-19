@@ -19,6 +19,7 @@ MONITOR_PATHS = (
     ('releases', 'releases/*.json'),
     ('effects', 'effects/*/*.json'),
     ('insights', 'insights/*/ai.json'),
+    ('search-visibility', 'search-visibility/????-??-??.json'),
 )
 STATUS_KEYS = (
     'date', 'origin', 'status', 'detail', 'exit_code', 'admin_sync', 'configured', 'opportunities',
@@ -26,6 +27,7 @@ STATUS_KEYS = (
     'auto_reload_off_confirmed', 'scope', 'baseline_rate', 'observed_rate', 'difference', 'views',
     'observation_end', 'release', 'updated_at',
 )
+SEARCH_VISIBILITY_KEYS = ('date', 'origin', 'status', 'detail', 'indexed_count', 'total', 'sitemap_registered')
 
 
 def _json(value):
@@ -96,10 +98,11 @@ def upsert_analysis(history, end, origin, kind, payload):
         _upsert_analysis(connection, end, origin, kind, _json(payload), _now())
 
 
-def _status_payload(payload):
+def _status_payload(payload, kind=None):
     if not isinstance(payload, dict):
         return {'status': 'invalid'}
-    return {key: payload[key] for key in STATUS_KEYS if key in payload}
+    keys = SEARCH_VISIBILITY_KEYS if kind == 'search-visibility' else STATUS_KEYS
+    return {key: payload[key] for key in keys if key in payload}
 
 
 def _upsert_monitor(connection, kind, record_key, payload_json, updated_at):
@@ -112,7 +115,7 @@ def _upsert_monitor(connection, kind, record_key, payload_json, updated_at):
 
 def upsert_monitor(history, kind, record_key, payload):
     with _database(history) as connection:
-        _upsert_monitor(connection, kind, record_key, _json(_status_payload(payload)), _now())
+        _upsert_monitor(connection, kind, record_key, _json(_status_payload(payload, kind)), _now())
 
 
 def record_file(history, path, payload):
@@ -148,7 +151,7 @@ def ingest_monitor_files(history):
                 except (OSError, ValueError):
                     continue
                 relative = path.relative_to(history).as_posix()
-                _upsert_monitor(connection, kind, relative, _json(_status_payload(payload)), updated_at)
+                _upsert_monitor(connection, kind, relative, _json(_status_payload(payload, kind)), updated_at)
                 count += 1
     return count
 

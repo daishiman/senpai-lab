@@ -145,6 +145,13 @@ def main():
                 code = subprocess.call([*daily_cmd, '--date', day.isoformat()], cwd=root)
                 if code:
                     break
+        # URL Inspectionは現在の状態を返すため、検索集計の欠測補完とは別に当日の点検を残す。
+        try:
+            from search_visibility import collect as collect_visibility
+            visibility = collect_visibility(settings, now.date(), history=HISTORY)
+            print(visibility['detail'], flush=True)
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ImportError):
+            print('公開状態の点検記録に失敗しました。アクセス集計は保持します。', flush=True)
         analysis = analyze(origin, search_end, now.date() - timedelta(days=1))
         configured = [name for name, key in (('GA4', 'ga_property'), ('Search Console', 'search_property')) if settings.get(key)]
         insight = refresh(analysis)

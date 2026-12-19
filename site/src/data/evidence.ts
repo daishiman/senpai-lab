@@ -104,16 +104,24 @@ export const evidence = {
     url: 'https://note.com/ishida_man/n/n3ba041f7a842',
   },
   'note-harness-package': {
-    label: 'note｜業務に必要な手順や機能をまとめて共有する',
+    label: 'note（2026年6月28日）｜業務に必要な手順や機能をまとめて共有する',
     url: 'https://note.com/ishida_man/n/n064f479fc412',
   },
   'note-harness-evaluation': {
-    label: 'note｜機械とAIで評価を分け、検証の流れを組み込む',
+    label: 'note（2026年7月4日）｜機械とAIで評価を分け、検証の流れを組み込む',
     url: 'https://note.com/ishida_man/n/na919df9a154b',
   },
   'note-harness-improvement': {
-    label: 'note｜仕組みづくりと改善で、作業の順序を整理する',
+    label: 'note（2026年7月15日）｜仕組みづくりと改善で、作業の順序を整理する',
     url: 'https://note.com/ishida_man/n/nb85fbe7ed4d5',
+  },
+  'note-harness-overevaluation': {
+    label: 'note（2026年8月27日）｜評価工程が重くなった試行と見直し',
+    url: 'https://note.com/ishida_man/n/n7fa18bdf7158',
+  },
+  'note-adoption-expectations': {
+    label: 'note（2026年7月3日）｜導入前の期待値を合わせるための振り返り',
+    url: 'https://note.com/ishida_man/n/necb8a22fb290',
   },
   'site-privacy': {
     label: 'プライバシーポリシー｜相談時の情報の取り扱い',
