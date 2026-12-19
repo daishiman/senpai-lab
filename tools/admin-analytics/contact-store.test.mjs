@@ -27,6 +27,8 @@ test('overview ビューで問い合わせの概況を返す', async () => {
   assert.ok(result.byStatus.new >= 1);
   assert.ok(result.bySource.google_form >= 1);
   assert.ok(result.recent.length <= 5);
+  assert.ok(Number.isInteger(result.received));
+  assert.ok(Number.isInteger(result.receivedPrevious));
 });
 
 // ---- getContactContext: contacts 一覧 ----
