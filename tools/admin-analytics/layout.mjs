@@ -60,7 +60,7 @@ export const ADMIN_PAGES = [
     label: 'AI引用',
     group: '検索とクリック',
     title: 'AI引用',
-    description: '生成AI検索の表示・クリックと定点質問での引用を確認します。',
+    description: '地域の依頼先を探すAI・Web検索の日次観測と、Googleの生成AI面の表示・クリックを確認します。',
   },
   {
     id: 'audience',
