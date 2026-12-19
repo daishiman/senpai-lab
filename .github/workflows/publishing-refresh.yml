@@ -21,7 +21,8 @@ jobs:
   verify:
     name: サイトの検査
     if: github.event_name != 'schedule' || vars.SENPAI_DEPLOY_ENABLED == 'true'
-    runs-on: ubuntu-latest
+    # Playwright 1.58 is compatible with Ubuntu 24.04; runner labels must not silently change OS.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       production: ${{ steps.plan.outputs.production }}
@@ -135,7 +136,7 @@ jobs:
     name: Cloudflare Pagesへ配信
     needs: verify
     if: needs.verify.outputs.production == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: production
     concurrency:
