@@ -1,0 +1,9 @@
+{
+  "output_language": "ja",
+  "interface": {
+    "displayName": "senpai-lab 継続改善",
+    "shortDescription": "一次情報を使ったサイト分析・継続改善",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

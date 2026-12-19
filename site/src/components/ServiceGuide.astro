@@ -1,0 +1,72 @@
+---
+import { servicePath, servicesInDisplayOrder } from '../lib/site-data'
+---
+
+<service-guide>
+  <a data-open-guide class="text-link" href="#faq-choose-service">支援の選び方を開く <span aria-hidden="true">＋</span></a>
+  <dialog id="service-guide-dialog" class="floating-panel service-guide" aria-labelledby="guide-title">
+    <div class="guide-body">
+      <header>
+        <h2 id="guide-title">どの段階から相談しますか？</h2>
+        <form method="dialog">
+          <button autofocus>閉じる</button>
+        </form>
+      </header>
+      <ul>
+        {servicesInDisplayOrder.map(service => (
+          <li><a href={servicePath(service.slug)}>
+            <strong>{service.title}</strong>
+            <span>{service.guideDescription}</span>
+            <span class="guide-arrow motion-arrow" aria-hidden="true">→</span>
+          </a></li>
+        ))}
+      </ul>
+      <a class="text-link guide-contact" href="/contact/">まだ決まっていない場合も相談できます <span class="motion-arrow" aria-hidden="true">→</span></a>
+    </div>
+  </dialog>
+</service-guide>
+
+<script>
+  class ServiceGuide extends HTMLElement {
+    connectedCallback() {
+      const dialog = this.querySelector('dialog')
+      const trigger = this.querySelector<HTMLAnchorElement>('[data-open-guide]')
+      if (!dialog || !trigger || typeof dialog.showModal !== 'function') return
+
+      trigger.setAttribute('aria-haspopup', 'dialog')
+      trigger.setAttribute('aria-controls', dialog.id)
+      trigger.addEventListener('click', event => {
+        event.preventDefault()
+        trigger.focus()
+        dialog.showModal()
+      })
+      dialog.addEventListener('click', event => {
+        if (event.target === dialog) dialog.close()
+      })
+    }
+  }
+
+  customElements.define('service-guide', ServiceGuide)
+</script>
+
+<style>
+  service-guide { display: inline-block; }
+  .service-guide { width: min(100% - 2rem, 33rem); max-height: calc(100dvh - 2rem); }
+  .guide-body { padding: clamp(1rem, 4vw, 2rem); }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; margin-bottom: .8rem; }
+  header h2 { font-size: clamp(1.2rem, 3vw, 1.6rem); margin: .35rem 0; }
+  header button { min-height: 44px; padding: .35rem .65rem; font: inherit; font-size: .85rem; color: var(--accent); background: var(--surface-alt); border: 0; border-radius: .45rem; white-space: nowrap; cursor: pointer; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
+  li { margin: 0; }
+  li a { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .75rem; padding: .76rem .85rem; border: 1px solid var(--border); border-radius: .7rem; color: var(--text); text-decoration: none; transition: background-color var(--motion-quick); }
+  li a:hover { background: var(--surface-alt); }
+  li a:hover strong { text-decoration: underline; }
+  li a strong { line-height: 1.55; word-break: auto-phrase; }
+  li a > span:not(.guide-arrow) { grid-column: 1; font-size: .88rem; color: var(--muted); }
+  .guide-arrow { grid-area: 1 / 2 / 3; align-self: center; }
+  .guide-contact { margin-top: .55rem; font-size: .9rem; }
+  @media (max-width: 600px) {
+    .service-guide { --closed-panel-transform: translateY(1.5rem); inset: auto 0 0; width: 100%; max-width: none; max-height: min(85dvh, 32rem); margin: 0; border-radius: 1rem 1rem 0 0; }
+    .guide-body { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  }
+</style>

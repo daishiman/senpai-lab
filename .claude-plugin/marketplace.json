@@ -1,0 +1,6 @@
+{
+  "name": "senpai-lab-local",
+  "owner": { "name": "senpai-lab" },
+  "metadata": { "description": "senpai-labのローカル運用プラグイン" },
+  "plugins": [{ "name": "senpai-lab-growth", "source": "./plugins/senpai-lab-growth", "description": "senpai-labのサイト運用と継続改善" }]
+}

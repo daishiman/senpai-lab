@@ -1,0 +1,30 @@
+---
+interface Props {
+  title: string
+  titleParts?: string[]
+  description?: string
+  eyebrow?: string
+  compact?: boolean
+}
+
+const { title, titleParts, description, eyebrow, compact = false } = Astro.props
+const paragraphs = description?.split(/(?<=。)\s*/).filter(Boolean) ?? []
+---
+
+<div class:list={['intro', { compact }]}>
+  {eyebrow && <p class="eyebrow intro-eyebrow">{eyebrow}</p>}
+  <h1 class:list={{ 'phrase-title': titleParts }}>{titleParts ? titleParts.map(part => <span>{part}</span>) : title}</h1>
+  {paragraphs.map(paragraph => <p>{paragraph}</p>)}
+  <slot />
+</div>
+
+<style>
+  .compact { padding-top: .75rem; }
+  .intro .intro-eyebrow { color: var(--accent); font-weight: 700; }
+  .phrase-title span { display: inline-block; max-width: 100%; }
+  .compact .phrase-title span { display: block; }
+  .intro :global(.action) { margin-top: 1rem; }
+  @media (max-width: 639px) {
+    .phrase-title { font-size: clamp(1.4rem, 7vw, 2rem); }
+  }
+</style>

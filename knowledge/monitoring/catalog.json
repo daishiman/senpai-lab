@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "description": "senpai-labで監視・分析する項目の定義。値そのものは公開リポジトリに入れず、knowledge/local/analytics-history.sqlite3（schema.sql）に日ごとに蓄積する。",
+  "database": "knowledge/local/analytics-history.sqlite3",
+  "items": [
+    {"key": "ga4_sessions", "label": "セッション数", "group": "アクセス", "source": "GA4 Data API（同意済みの集計）", "cadence": "毎日", "lag": "前日まで確定", "table": "daily_metrics", "time": "day", "filter": {"source": "ga4", "metric": "sessions"}, "use": "日々の推移・前の7日比"},
+    {"key": "ga4_views", "label": "ページ閲覧数", "group": "アクセス", "source": "GA4 Data API（同意済みの集計）", "cadence": "毎日", "lag": "前日まで確定", "table": "daily_metrics", "time": "day", "filter": {"source": "ga4", "metric": "views"}, "use": "日々の推移・ページ別の読まれ方"},
+    {"key": "traffic_sources", "label": "流入元", "group": "アクセス", "source": "GA4 Data API（参照元 / メディア）", "cadence": "毎日", "lag": "前日まで確定", "table": "traffic_sources", "time": "day", "filter": {}, "use": "どこから来たか・流入の偏り"},
+    {"key": "search_impressions", "label": "検索の表示回数", "group": "検索", "source": "Search Console（ウェブ検索）", "cadence": "毎日", "lag": "約3日遅れで確定", "table": "daily_metrics", "time": "day", "filter": {"source": "search", "metric": "impressions"}, "use": "検索での露出の推移"},
+    {"key": "search_clicks", "label": "検索のクリック数", "group": "検索", "source": "Search Console（ウェブ検索）", "cadence": "毎日", "lag": "約3日遅れで確定", "table": "daily_metrics", "time": "day", "filter": {"source": "search", "metric": "clicks"}, "use": "クリック率・タイトル改善の効果測定"},
+    {"key": "search_pages", "label": "検索のページ別", "group": "検索", "source": "Search Console（ページ別）", "cadence": "毎日", "lag": "約3日遅れで確定", "table": "search_pages", "time": "day", "filter": {}, "use": "伸びているページ・落ちているページ"},
+    {"key": "search_queries", "label": "検索語", "group": "検索", "source": "Search Console（検索語×ページ）", "cadence": "毎日", "lag": "約3日遅れで確定", "table": "search_queries", "time": "day", "filter": {}, "use": "どの言葉で見つかったか・記事テーマの候補"},
+    {"key": "ai_impressions", "label": "生成AI面の表示回数", "group": "AI検索", "source": "Search Console（生成AIの検索面）", "cadence": "毎日", "lag": "約3日遅れで確定", "table": "daily_metrics", "time": "day", "filter": {"source": "ai_search", "metric": "impressions"}, "use": "GoogleのAI回答面での露出"},
+    {"key": "ai_clicks", "label": "生成AI面のクリック数", "group": "AI検索", "source": "Search Console（生成AIの検索面）", "cadence": "毎日", "lag": "約3日遅れで確定", "table": "daily_metrics", "time": "day", "filter": {"source": "ai_search", "metric": "clicks"}, "use": "AI回答面からの来訪"},
+    {"key": "aio_observations", "label": "AIOの定点観測", "group": "AI検索", "source": "決めた質問への検索AI回答（観測であって根拠ではない）", "cadence": "週1回", "lag": "当日", "table": "job_runs", "time": "run_key", "filter": {"kind": "aio"}, "use": "引用されているか・されていない質問"},
+    {"key": "daily_collection", "label": "日次収集", "group": "運用", "source": "plugins/senpai-lab-growth/scripts/run.py collect", "cadence": "毎日", "lag": "当日", "table": "job_runs", "time": "run_key", "filter": {"kind": "collection"}, "use": "取得の成否・管理画面への同期"},
+    {"key": "weekly_reading", "label": "週次の記事", "group": "発信", "source": "YouTube・note・Xの本人の公開発信", "cadence": "週1回", "lag": "当日", "table": "job_runs", "time": "run_key", "filter": {"kind": "reading"}, "use": "本質メッセージ1つの記事が出たか・止まった理由"},
+    {"key": "improvements", "label": "サイト改善", "group": "改善", "source": "tools/growth/improve.py（提案→独立評価→反映→効果測定）", "cadence": "週1回", "lag": "当日", "table": "job_runs", "time": "run_key", "filter": {"kind": "improvement"}, "use": "何を変えて、どう効いたか"},
+    {"key": "releases", "label": "公開処理", "group": "運用", "source": "tools/growth/release.py", "cadence": "更新時", "lag": "当日", "table": "job_runs", "time": "run_key", "filter": {"kind": "release"}, "use": "公開待ち・送信済み"},
+    {"key": "recommendations", "label": "次の施策", "group": "改善", "source": "tools/growth/insights.py（観測データから算出。AIの見立ては別扱い）", "cadence": "毎日", "lag": "当日", "table": "recommendations", "time": "generated_on", "filter": {}, "use": "優先順位の移り変わり"},
+    {"key": "site_health", "label": "稼働監視", "group": "運用", "source": "tools/monitoring/monitor.py（30分ごと）", "cadence": "30分ごと", "lag": "当日", "table": "monitor_checks", "time": "checked_at", "filter": {}, "use": "公開先・ビルド・CI・保存領域・ブラウザー検査の異常"},
+    {"key": "cross_review", "label": "相互レビュー", "group": "改善", "source": "Claude Code・Codex・Grok（plugins/senpai-lab-growth/scripts/cross_review.py）", "cadence": "依頼時", "lag": "当日", "table": "review_findings", "time": "stamp", "filter": {}, "use": "見つかった問題と対応状況"}
+  ]
+}

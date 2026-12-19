@@ -1,0 +1,260 @@
+name: サイトの検査と配信
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # 日本時間22:17
+    - cron: '17 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: senpai-site-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: サイトの検査
+    if: github.event_name != 'schedule' || vars.SENPAI_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      production: ${{ steps.plan.outputs.production }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - id: plan
+        name: 配信対象の確認
+        env:
+          DEPLOY_ENABLED: ${{ vars.SENPAI_DEPLOY_ENABLED }}
+        run: |
+          if [[ "$GITHUB_REF" == 'refs/heads/main' && "$DEPLOY_ENABLED" == 'true' ]]; then
+            echo 'production=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'production=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: 依存関係をインストール
+        run: npm --prefix site ci
+      - name: D1マイグレーション・配信設定を検査
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 tools/deployment/migrations.py --base "$BASE_SHA"
+          python3 -m unittest discover -s tools/deployment -p 'test_*.py'
+          python3 tools/deployment/check_local_migrations.py --output "$RUNNER_TEMP/senpai-d1"
+      - name: 発信・計測・AIO・監視のテストとカバレッジ検査
+        run: |
+          python3 -m venv "$RUNNER_TEMP/senpai-test-venv"
+          "$RUNNER_TEMP/senpai-test-venv/bin/python" -m pip install coverage==7.15.2
+          "$RUNNER_TEMP/senpai-test-venv/bin/python" tools/test-coverage.py --output "$RUNNER_TEMP/senpai-coverage"
+      - name: カバレッジ検査結果を保存
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: senpai-coverage
+          path: |
+            ${{ runner.temp }}/senpai-coverage/coverage.json
+            ${{ runner.temp }}/senpai-coverage/gate.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: 管理者画面の機能と全本番JavaScriptのカバレッジを検査
+        run: |
+          python3 tools/admin-analytics/test_coverage_gate.py
+          python3 tools/test-admin-coverage.py --output "$RUNNER_TEMP/senpai-admin-coverage"
+          npm exec --yes --package=wrangler@4.84.1 -- wrangler pages functions build functions \
+            --outdir "$RUNNER_TEMP/senpai-admin-function" --output-routes-path "$RUNNER_TEMP/senpai-admin-routes.json" \
+            --compatibility-date 2026-04-28
+      - name: 管理者画面のカバレッジ検査結果を保存
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: senpai-admin-coverage
+          path: |
+            ${{ runner.temp }}/senpai-admin-coverage/coverage.lcov
+            ${{ runner.temp }}/senpai-admin-coverage/gate.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: プレビューを組み立てて検査
+        if: steps.plan.outputs.production == 'false'
+        run: |
+          npm --prefix site run check
+          npm --prefix site run build
+          python3 tools/aio/公開前チェック.py
+      - name: 公式の新着を反映した本番用サイトを検査
+        if: steps.plan.outputs.production == 'true'
+        env:
+          SENPAI_SITE_ORIGIN: ${{ vars.SENPAI_SITE_ORIGIN }}
+          GA4_MEASUREMENT_ID: ${{ vars.GA4_MEASUREMENT_ID }}
+        run: |
+          npm --prefix site run build:production
+          printf '%s\n' "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > site/dist/release-check.txt
+      - name: 検査済みHTMLでブラウザー操作を確認
+        run: |
+          python3 -m venv "$RUNNER_TEMP/senpai-quality-venv"
+          "$RUNNER_TEMP/senpai-quality-venv/bin/python" -m pip install -r tools/site-quality/requirements.txt
+          "$RUNNER_TEMP/senpai-quality-venv/bin/python" -m playwright install --with-deps chromium
+          "$RUNNER_TEMP/senpai-quality-venv/bin/python" tools/site-quality/quality.py --dist site/dist --output "$RUNNER_TEMP/senpai-quality"
+          "$RUNNER_TEMP/senpai-quality-venv/bin/python" tools/admin-analytics/browser-check.py
+      - name: ブラウザー点検結果を保存
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: senpai-site-quality
+          path: ${{ runner.temp }}/senpai-quality/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: 仮測定IDによる分析イベントと同意フローの検査
+        env:
+          SENPAI_SITE_ORIGIN: https://senpai-lab.com
+          GA4_MEASUREMENT_ID: G-LOCALTEST
+        run: |
+          npm --prefix site run build -- --outDir "$RUNNER_TEMP/senpai-ga-fixture"
+          "$RUNNER_TEMP/senpai-quality-venv/bin/python" tools/analytics/ブラウザー計測点検.py --dist "$RUNNER_TEMP/senpai-ga-fixture"
+      - name: 合格した配信ファイルを保存
+        if: steps.plan.outputs.production == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: senpai-site
+          path: site/dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy:
+    name: Cloudflare Pagesへ配信
+    needs: verify
+    if: needs.verify.outputs.production == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: senpai-production
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      PAGES_PROJECT: ${{ vars.SENPAI_PAGES_PROJECT }}
+      CONTACTS_DATABASE_ID: ${{ vars.SENPAI_CONTACTS_DATABASE_ID }}
+      HISTORY_DATABASE_ID: ${{ vars.SENPAI_HISTORY_DATABASE_ID }}
+      ANALYTICS_KV_ID: ${{ vars.SENPAI_ANALYTICS_KV_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: senpai-site
+          path: site-dist
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24.15.0'
+      - name: mainの最新コミットと配信先を確認
+        id: target
+        run: |
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo '最新のmainに更新済みです。古い版は配信しません。'
+            echo 'current=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo 'current=true' >> "$GITHUB_OUTPUT"
+          python3 tools/deployment/cloudflare.py prepare --output "$RUNNER_TEMP/senpai-d1.json"
+      - name: 本番D1の復元地点を記録し、マイグレーションを適用
+        if: steps.target.outputs.current == 'true'
+        id: migration
+        run: |
+          set -o pipefail
+          for binding in ADMIN_CONTACTS ANALYTICS_HISTORY_DB; do
+            npm exec --yes --package=wrangler@4.84.1 -- wrangler d1 time-travel info "$binding" --config "$RUNNER_TEMP/senpai-d1.json" --json | tee -a "$RUNNER_TEMP/d1-migration.log"
+            npm exec --yes --package=wrangler@4.84.1 -- wrangler d1 migrations apply "$binding" --config "$RUNNER_TEMP/senpai-d1.json" --remote | tee -a "$RUNNER_TEMP/d1-migration.log"
+          done
+      - name: 検査済みのファイルを直接配信
+        if: steps.target.outputs.current == 'true'
+        id: upload
+        run: |
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" || -z "$PAGES_PROJECT" ]]; then
+            echo 'Cloudflare Pagesの配信先と資格情報が未設定です。' >&2
+            exit 1
+          fi
+          npm exec --yes --package=wrangler@4.84.1 -- wrangler pages deploy site-dist \
+            --project-name "$PAGES_PROJECT" --branch main --commit-hash "$GITHUB_SHA"
+      - name: 本番URLで反映を確認
+        if: steps.target.outputs.current == 'true'
+        id: smoke
+        env:
+          SITE_ORIGIN: ${{ vars.SENPAI_SITE_ORIGIN }}
+          DOMAIN_CONNECTED: ${{ vars.SENPAI_CUSTOM_DOMAIN_CONNECTED }}
+        run: |
+          # 独自ドメインの切替前は、本番Pagesの既定URLを使用して配信結果を照合する。
+          if [[ "$DOMAIN_CONNECTED" != 'true' ]]; then
+            SITE_ORIGIN="https://$PAGES_PROJECT.pages.dev"
+          fi
+          for attempt in {1..8}; do
+            deployed=$(curl --max-time 8 --proto '=https' -fsS "$SITE_ORIGIN/release-check.txt?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true)
+            if [[ "$deployed" == "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]; then
+              python3 tools/publishing/verify_deployed.py --dist site-dist --origin "$SITE_ORIGIN"
+              exit 0
+            fi
+            echo "配信反映を待っています（$attempt/8）"
+            sleep 8
+          done
+          echo '本番URLで今回の配信版を確認できませんでした。' >&2
+          exit 1
+      - name: 管理者画面への未認証アクセスを確認
+        if: steps.target.outputs.current == 'true'
+        id: auth_check
+        env:
+          SITE_ORIGIN: ${{ vars.SENPAI_SITE_ORIGIN }}
+          DOMAIN_CONNECTED: ${{ vars.SENPAI_CUSTOM_DOMAIN_CONNECTED }}
+        run: |
+          origins=("https://$PAGES_PROJECT.pages.dev")
+          if [[ "$DOMAIN_CONNECTED" == 'true' ]]; then origins+=("$SITE_ORIGIN"); fi
+          for origin in "${origins[@]}"; do
+            for route in /admin/analytics /admin/analytics/; do
+              status=$(curl --max-time 12 --proto '=https' -sS -o /dev/null -w '%{http_code}' "$origin$route")
+              case "$status" in
+                302|303|401|403) ;;
+                *) echo "管理者画面のアクセス拒否を確認できませんでした（HTTP $status）。" >&2; exit 1 ;;
+              esac
+            done
+          done
+      - name: 本番配信の結果をDBへ記録
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          CURRENT: ${{ steps.target.outputs.current }}
+          TARGET: ${{ steps.target.outcome }}
+          MIGRATION: ${{ steps.migration.outcome }}
+          UPLOAD: ${{ steps.upload.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          AUTH_CHECK: ${{ steps.auth_check.outcome }}
+        run: |
+          if [[ "$CURRENT" == false ]]; then JOB_STATUS=skipped; stage=verification
+          elif [[ "$TARGET" != success ]]; then stage=verification
+          elif [[ "$MIGRATION" != success ]]; then stage=migration
+          elif [[ "$UPLOAD" != success ]]; then stage=upload
+          elif [[ "$SMOKE" != success || "$AUTH_CHECK" != success ]]; then stage=smoke
+          else stage=complete; fi
+          python3 tools/deployment/cloudflare.py record --kind deployment --status "$JOB_STATUS" --stage "$stage" --output "$RUNNER_TEMP/deployment.json"
+      - name: 配信記録を保存
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: senpai-deployment-log
+          path: |
+            ${{ runner.temp }}/deployment.json
+            ${{ runner.temp }}/d1-migration.log
+          if-no-files-found: warn
+          retention-days: 30

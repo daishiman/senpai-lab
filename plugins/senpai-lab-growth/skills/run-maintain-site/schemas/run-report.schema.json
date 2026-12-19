@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run-maintain-site/run-report",
+  "title": "run-maintain-site の運用報告",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "commands",
+    "observed",
+    "ai_views",
+    "next_actions",
+    "blocked",
+    "weekly"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "利用者が最初に読む2〜3文。観測の要点と次にやることを書く"
+    },
+    "commands": {
+      "type": "array",
+      "description": "このスキルが実行したコマンド。定期ジョブの処理は含めない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command",
+          "exit_code",
+          "writes"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "status",
+              "insights",
+              "db",
+              "weekly --prepare-only",
+              "check_invariants baseline",
+              "check_invariants check"
+            ]
+          },
+          "exit_code": {
+            "type": "integer"
+          },
+          "writes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "書き込んだファイル（knowledge/local/ の下か、check_invariants の --out）"
+          }
+        }
+      }
+    },
+    "observed": {
+      "type": "array",
+      "description": "記録から読んだ事実。AI の見解を混ぜない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metric",
+          "value",
+          "period",
+          "source"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "記録どおりの値。欠測は「欠測」、取得制限は「取得制限」と書き分ける"
+          },
+          "period": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "値を読んだファイルのリポジトリ相対パス"
+          }
+        }
+      }
+    },
+    "ai_views": {
+      "type": "array",
+      "description": "AI による解釈や外部 AI の回答。観測であって根拠ではないことを残す",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "view",
+          "source",
+          "basis"
+        ],
+        "properties": {
+          "view": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "insights-ai",
+              "aio-observation",
+              "weekly-review"
+            ]
+          }
+        }
+      }
+    },
+    "next_actions": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "priority",
+          "evidence",
+          "source",
+          "metric",
+          "owner"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "insights の recommendations[].id。新しく作った施策は使わない"
+          },
+          "title": {
+            "type": "string",
+            "description": "記録の title をそのまま写す"
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "記録の priority をそのまま写す"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "記録の evidence をそのまま写す。言い換えや追記をしない"
+          },
+          "source": {
+            "type": "string",
+            "description": "施策を読んだ insights のファイル（リポジトリ相対パス）"
+          },
+          "metric": {
+            "type": "string",
+            "description": "記録の metric（効果を確かめる指標）をそのまま写す"
+          },
+          "owner": {
+            "type": "string",
+            "enum": [
+              "scheduled-job",
+              "user"
+            ],
+            "description": "記録の automation から決まる担当。auto は定期ジョブ、semi と manual は利用者"
+          }
+        }
+      },
+      "description": "最新の insights の recommendations を上位から記録の順に最大5件写す"
+    },
+    "blocked": {
+      "type": "array",
+      "description": "未設定・利用枠・人の判断待ちなど、進められない理由",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item",
+          "reason",
+          "unblock"
+        ],
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "unblock": {
+            "type": "string",
+            "description": "利用者が行う操作。外部へ書き込むコマンドは利用者が自分で実行する形で示す"
+          }
+        }
+      }
+    },
+    "weekly": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "R3 で週次の読みもの候補を確かめた結果。確かめていなければ null",
+      "additionalProperties": false,
+      "required": [
+        "week",
+        "essence",
+        "primary_sources",
+        "verdict",
+        "issues"
+      ],
+      "properties": {
+        "week": {
+          "type": "string"
+        },
+        "essence": {
+          "type": "string",
+          "description": "候補が言いたい本質を1文で"
+        },
+        "primary_sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "本人の公開発信の URL か記録のパス"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "needs_work",
+            "skip"
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

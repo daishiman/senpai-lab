@@ -1,0 +1,57 @@
+---
+import Base from '../../layouts/Base.astro'
+import FaqSection from '../../components/FaqSection.astro'
+import PageIntro from '../../components/PageIntro.astro'
+import ServicePricing from '../../components/ServicePricing.astro'
+import { faqGroups } from '../../data/faq'
+import { servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
+
+const description = ['AIを使った仕組みづくり、仕事の進め方の見直し、社員向けの研修を提供します。', site.profile.serviceArea].filter(Boolean).join('')
+---
+
+<Base title="AI活用支援のサービス一覧" searchTitle="AI活用支援のサービス一覧｜明石・神戸・兵庫・大阪" description={description} layout="wide">
+  <PageIntro title="AI活用支援のサービス一覧" {description} />
+  {servicesInDisplayOrder.map(service => (
+    <section class="service-entry content-split" aria-labelledby={`service-${service.slug}`}>
+      <div class="service-description">
+        <p class="service-concern">{service.concern}</p>
+        <h2 id={`service-${service.slug}`}>
+          <a href={servicePath(service.slug)}>{service.title} <span class="motion-arrow" aria-hidden="true">→</span></a>
+        </h2>
+        {service.description.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p>{paragraph}</p>)}
+        <a class="text-link service-detail" href={servicePath(service.slug)}>詳しい支援内容と進め方 <span class="motion-arrow" aria-hidden="true">→</span></a>
+      </div>
+      <div class="service-aside">
+        {service.prices ? <>
+          <ServicePricing prices={service.prices} compact />
+          <a class="text-link" href={`${servicePath(service.slug)}#agreement`}>料金・依頼条件の詳細 <span class="motion-arrow" aria-hidden="true">→</span></a>
+        </> : <div class="estimate-note">
+          <h3>料金の考え方</h3>
+          <p>{service.agreement.estimate}</p>
+          <a class="text-link" href={`${servicePath(service.slug)}#agreement`}>見積もりについて <span class="motion-arrow" aria-hidden="true">→</span></a>
+        </div>}
+      </div>
+    </section>
+  ))}
+  <div class="content-column">
+    <FaqSection group={faqGroups['/services/']} />
+    <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+  </div>
+</Base>
+
+<style>
+  .service-entry { padding-block: clamp(1rem, 3vw, 1.65rem); }
+  .service-entry h2 { margin: 0 0 .35rem; }
+  .service-entry h2 a { display: inline-flex; gap: .65rem; align-items: center; min-height: 44px; }
+  .service-entry p { margin: 0; }
+  .service-entry p + p { margin-top: .5rem; }
+  .service-concern { color: var(--muted); font-size: .9rem; font-weight: 650; }
+  .service-detail { margin-top: .55rem; }
+  .service-aside :global(.service-pricing) { margin-top: 0; grid-template-columns: minmax(0, 1fr); }
+  .estimate-note { background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; padding: .9rem 1rem; }
+  .estimate-note p { margin-top: .35rem; font-size: .9rem; }
+  @media (max-width: 1023px) {
+    .service-entry { gap: .9rem; }
+    .service-aside :global(.service-pricing) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+  }
+</style>

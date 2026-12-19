@@ -1,0 +1,166 @@
+import { z } from 'astro/zod'
+import config from '../data/site.json'
+import theme from '../data/theme.json'
+import overrides from '../data/seo-overrides.json'
+
+const text = z.string().trim().min(1)
+export const pageOverrides = z.record(z.string(), z.strictObject({
+  title: text.max(65).optional(),
+  description: text.max(130).optional(),
+  cta: text.max(18).optional(),
+})).parse(overrides)
+const slug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+const origin = z.url().refine(value => {
+  const parsed = new URL(value)
+  return parsed.protocol === 'https:' && value === parsed.origin
+}, '末尾スラッシュなしの HTTPS オリジンを指定してください。')
+const httpsUrl = z.url({ protocol: /^https$/ })
+const lineUrl = httpsUrl.refine(value => {
+  const { hostname, pathname } = new URL(value)
+  return (hostname === 'lin.ee' && pathname.length > 1)
+    || (hostname === 'line.me' && pathname.startsWith('/R/ti/p/'))
+}, 'LINE公式アカウントの友だち追加URLを指定してください。')
+const formUrl = httpsUrl.refine(value => {
+  const { hostname, pathname } = new URL(value)
+  return (hostname === 'forms.gle' && pathname.length > 1)
+    || (hostname === 'docs.google.com' && /^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?[^/]+\/viewform\/?$/.test(pathname))
+}, 'Googleフォームの回答用URLを指定してください。')
+
+const priceFields = {
+  name: text,
+  detail: text,
+  amount: z.number().int().positive(),
+  tax: z.enum(['exclusive', 'included', 'unspecified']),
+}
+const servicePrice = z.discriminatedUnion('unit', [
+  z.object({
+    ...priceFields,
+    unit: z.literal('month'),
+    minimumMonths: z.number().int().positive().optional(),
+  }),
+  z.object({
+    ...priceFields,
+    unit: z.literal('two-hours'),
+    minimumMonths: z.never().optional(),
+  }),
+])
+
+export type ServicePrice = z.infer<typeof servicePrice>
+
+const service = z.object({
+  slug,
+  concern: text,
+  guideDescription: text,
+  title: text,
+  headline: text,
+  description: text,
+  supportItems: z.array(z.object({ title: text, description: text })).min(1),
+  prices: z.array(servicePrice).optional(),
+  scenarios: z.array(text).min(1),
+  example: z.object({ title: text, description: text }),
+  approach: z.array(z.object({ title: text, description: text })).min(1),
+  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional() }),
+})
+
+const configuredOrigin = import.meta.env.SITE ? new URL(import.meta.env.SITE).origin : null
+
+export const site = z.object({
+  brand: text,
+  preview: z.boolean(),
+  origin: origin.nullable(),
+  profile: z.object({
+    name: text,
+    reading: text,
+    description: text,
+    serviceArea: text.nullable(),
+    activity: text,
+    profiles: z.array(z.object({
+      id: z.enum(['youtube', 'x', 'note']),
+      label: text,
+      url: z.url({ protocol: /^https$/ }),
+    })).refine(
+      items => new Set(items.map(item => item.id)).size === items.length,
+      '外部発信のIDが重複しています。',
+    ),
+  }),
+  mainService: slug,
+  services: z.array(service).min(1).refine(
+    items => new Set(items.map(item => item.slug)).size === items.length,
+    'サービスのURLが重複しています。',
+  ),
+  contact: z.object({
+    meeting: text,
+    lineUrl: lineUrl.nullable(),
+    formUrl: formUrl.nullable(),
+    preparation: z.array(text).min(1),
+  }),
+}).parse({ ...config, origin: configuredOrigin, preview: !configuredOrigin })
+
+if (!site.preview && (!site.origin || (!site.contact.lineUrl && !site.contact.formUrl))) {
+  throw new Error('公開設定では本番オリジンと相談先を指定してください。')
+}
+
+const configuredMainService = site.services.find(item => item.slug === site.mainService)
+if (!configuredMainService) {
+  throw new Error('主力サービスは services に含まれるスラッグを指定してください。')
+}
+export const mainService = configuredMainService
+export const servicesInDisplayOrder = [mainService, ...site.services.filter(item => item.slug !== mainService.slug)]
+
+const configuredMeasurementId = import.meta.env.GA4_MEASUREMENT_ID
+export const analyticsId = !site.preview && configuredMeasurementId
+  ? z.string().regex(/^G-[A-Z0-9]+$/, 'GA4の測定IDは G- から始まります。').parse(configuredMeasurementId)
+  : undefined
+
+const color = z.string().regex(/^#[0-9a-f]{6}$/i)
+export const palette = z.object({
+  page: color,
+  surface: color,
+  surfaceAlt: color,
+  text: color,
+  muted: color,
+  accent: color,
+  accentHover: color,
+  accentText: color,
+  border: color,
+}).parse(theme)
+
+export function servicePath(slug: string) {
+  return `/services/${slug}/`
+}
+
+export const serviceNavLinks = servicesInDisplayOrder.map(item => ({
+  href: servicePath(item.slug), label: item.title.replace(/^AI(?:による|の)?/, ''),
+}))
+
+const dateFormat = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'long', timeZone: 'Asia/Tokyo' })
+
+export function formatSiteDate(date: string) {
+  return dateFormat.format(new Date(date))
+}
+
+export function canonicalUrl(path: string) {
+  return !site.preview && site.origin ? new URL(path, site.origin).href : undefined
+}
+
+export const aboutPages = {
+  overview: { url: '/about/', label: '事業概要' },
+  approach: { url: '/about/approach/', label: '支援方針' },
+  representative: { url: '/about/profile/', label: '代表紹介' },
+} as const
+
+export const profilePhoto = {
+  src: '/images/manjumoto-sns-profile-768.webp',
+  width: 768,
+  height: 768,
+  alt: `${site.profile.name}のプロフィール写真`,
+}
+
+export const person = {
+  '@type': 'Person',
+  '@id': canonicalUrl('/about/profile/#person'),
+  name: site.profile.name,
+  url: canonicalUrl('/about/profile/'),
+  image: canonicalUrl(profilePhoto.src),
+  sameAs: site.profile.profiles.map(profile => profile.url),
+}

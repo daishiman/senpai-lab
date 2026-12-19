@@ -1,0 +1,21 @@
+---
+import { profilePhoto } from '../lib/site-data'
+
+interface Props {
+  sizes: string
+  eager?: boolean
+}
+
+const { sizes, eager = false } = Astro.props
+---
+
+<img
+  {...profilePhoto}
+  srcset="/images/manjumoto-sns-profile-256.webp 256w, /images/manjumoto-sns-profile-480.webp 480w, /images/manjumoto-sns-profile-768.webp 768w"
+  {sizes}
+  loading={eager ? 'eager' : 'lazy'}
+/>
+
+<style>
+  img { width: 100%; height: auto; border-radius: .8rem; }
+</style>

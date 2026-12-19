@@ -1,0 +1,42 @@
+---
+import { canonicalUrl } from '../lib/site-data'
+
+interface Props {
+  parent: { url: string; label: string }
+  current: string
+}
+
+const { parent, current } = Astro.props
+const items = [{ url: '/', label: 'トップ' }, parent, { url: Astro.url.pathname, label: current }]
+const structuredData = canonicalUrl(Astro.url.pathname) && JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: items.map((item, index) => ({
+    '@type': 'ListItem',
+    position: index + 1,
+    name: item.label,
+    item: canonicalUrl(item.url),
+  })),
+}).replace(/</g, '\\u003c')
+---
+
+<nav class="breadcrumbs" aria-label="パンくずリスト">
+  <ol>
+    {items.map((item, index) => (
+      <li>
+        {index === items.length - 1
+          ? <span aria-current="page">{item.label}</span>
+          : <a href={item.url}>{item.label}</a>}
+      </li>
+    ))}
+  </ol>
+</nav>
+{structuredData && <script type="application/ld+json" set:html={structuredData} />}
+
+<style>
+  ol { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .55rem; margin: 0; padding: 0; list-style: none; font-size: .85rem; }
+  li { display: inline-flex; align-items: center; gap: .55rem; margin: 0; min-width: 0; color: var(--muted); }
+  li + li::before { content: ''; width: .35rem; height: .35rem; flex: 0 0 auto; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); }
+  a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+  span { text-wrap: pretty; }
+</style>

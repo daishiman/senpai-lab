@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "senpai-lab-growth/run-cross-review/improve.schema.json",
+  "title": "割り当てタスクの改善報告",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "done",
+    "skipped"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "done": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "change",
+          "files",
+          "tests"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tests": {
+            "type": "string",
+            "description": "実行したテストと結果"
+          }
+        }
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "reason"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,86 @@
+"""同意済みの日次集計結果を管理者画面専用の非公開KVへ同期する。"""
+
+import json
+import re
+import sqlite3
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import URLError
+
+
+INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'aio', 'readings', 'improvements', 'essence', 'system', 'ai', 'history')
+
+
+def sync(config_path, root, origin, now, analysis, configured, collection_failed, insights=None):
+    """未設定なら None、成功時 True、失敗時 False。実績や資格情報はログに出さない。
+
+    insights（tools/growth/insights.py の統合結果）があれば、全日推移・集計履歴情報を含む version 3 を送る。
+    """
+    if not config_path.exists():
+        return None
+    try:
+        config_path = config_path.resolve(strict=True)
+        if config_path.is_relative_to(root.resolve()) or config_path.stat().st_mode & 0o077:
+            raise ValueError('非公開設定ではありません')
+        config = json.loads(config_path.read_text(encoding='utf-8'))
+        if origin != 'https://senpai-lab.com' or config['origin'] != origin or analysis['origin'] != origin:
+            raise ValueError('対象ドメイン不一致')
+        account, namespace = config['account_id'], config['namespace_id']
+        if not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{32}', value) for value in (account, namespace)):
+            raise ValueError('同期先の設定不正')
+        token_path = Path(config['token_file']).expanduser().resolve(strict=True)
+        if not token_path.is_file() or token_path.is_relative_to(root.resolve()) or token_path.stat().st_mode & 0o077:
+            raise ValueError('秘密の保存先を確認してください')
+        token = token_path.read_text(encoding='utf-8').strip()
+        if not token or '\n' in token or '\r' in token:
+            raise ValueError('同期資格情報が不正')
+        # 既存の集計済み比較値だけを送信し、日次の生ファイルや認証情報は含めない。
+        snapshot = {
+            'version': 3 if insights else 1, 'origin': origin, 'updated_at': now.isoformat(),
+            'configured': configured, 'collection_failed': bool(collection_failed),
+            'scopes': {},
+        }
+        for source in ('ga4', 'overall', 'generativeAi', 'queries'):
+            if source not in analysis['scopes'] and source == 'queries':
+                continue
+            scope = analysis['scopes'][source]
+            snapshot['scopes'][source] = {key: scope[key] for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
+            if source == 'ga4':
+                for period in ('current', 'previous'):
+                    metrics = snapshot['scopes'][source][period]
+                    if 'GA4' not in configured:
+                        metrics['destination_status'] = 'not_configured'
+                        metrics['click_destinations'] = None
+                    else:
+                        metrics.setdefault('destination_status', 'unregistered_or_unavailable')
+                        metrics.setdefault('click_destinations', None)
+                        metrics.setdefault('click_destination_days', 0)
+        snapshot['traffic'] = analysis.get('traffic', [])
+        if insights:
+            if insights['origin'] != origin:
+                raise ValueError('対象ドメイン不一致')
+            # 日次推移と施策・記録の要約だけを送る。第三者AIの回答本文や一次情報の本文は含めない。
+            snapshot['trend'] = insights['trend']
+            snapshot['insights'] = {key: insights[key] for key in INSIGHT_KEYS if key in insights}
+        # D1には非公開SQLiteの匿名集計・期間分析・監視状態を履歴として同期する。
+        # KVは画面の最新スナップショットを提供する。
+        if config.get('history_database_id'):
+            from d1_history_sync import sync_history
+            sync_history(root / 'knowledge/local', account, config['history_database_id'], token, urlopen)
+            if insights and isinstance(snapshot['insights'].get('history', {}).get('database'), dict):
+                snapshot['insights']['history'] = {**snapshot['insights']['history'], 'database': {**snapshot['insights']['history']['database'], 'd1_status': '同期済み'}}
+        body = json.dumps(snapshot, ensure_ascii=False, allow_nan=False).encode('utf-8')
+        if len(body) > 5_000_000:
+            raise ValueError('管理画面用の集計が大きすぎます')
+        endpoint = f'https://api.cloudflare.com/client/v4/accounts/{account}/storage/kv/namespaces/{namespace}/values/latest'
+        request = Request(endpoint, data=body, method='PUT', headers={
+            'Authorization': 'Bearer ' + token, 'Content-Type': 'application/octet-stream',
+        })
+        with urlopen(request, timeout=20) as result:
+            if not json.load(result).get('success'):
+                raise ValueError('同期に失敗')
+    except (OSError, URLError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        print('管理者画面への集計同期に失敗しました。既存の集計記録を保持します。', flush=True)
+        return False
+    print('管理者画面への集計を同期しました。', flush=True)
+    return True

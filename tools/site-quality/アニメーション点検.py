@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""静的サイトでスクロール、写真、展開操作の実アニメーションと軽減設定を確認する。"""
+
+import argparse
+import json
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+PROBE = """() => {
+  const probe = window.motionProbe = { css: [], headings: [], counts: {} };
+  for (const type of ['animationstart', 'transitionrun']) {
+    document.addEventListener(type, event => {
+      probe.css.push({
+        name: event.animationName ?? event.propertyName,
+        target: event.target.tagName,
+        pseudo: event.pseudoElement
+      });
+    }, true);
+  }
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (frames, options) {
+    if (this.tagName === 'H2') probe.headings.push(this.id || this.textContent.trim());
+    return animate.call(this, frames, options);
+  };
+  function sample() {
+    for (const number of document.querySelectorAll('[data-count-up]')) {
+      const key = number.dataset.countUp;
+      const values = probe.counts[key] ??= [];
+      const value = number.querySelector('[data-count-animation]').textContent || number.querySelector('[data-count-value]').textContent;
+      if (!values.includes(value)) values.push(value);
+    }
+    requestAnimationFrame(sample);
+  }
+  requestAnimationFrame(sample);
+}"""
+
+
+def motion_resource(page):
+    return page.evaluate("performance.getEntriesByType('resource').some(r => /mini[._-]/.test(r.name))")
+
+
+def probe(page):
+    return page.evaluate("window.motionProbe")
+
+
+def wait_css(page, name):
+    page.wait_for_function("(name) => window.motionProbe.css.some(e => e.name === name)", arg=name)
+
+
+def render_frames(page):
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))")
+
+
+def wait_active_element(page, locator):
+    # Playwrightのto_be_focusedは文書全体がOS上でアクティブかも判定する。
+    # バックグラウンド検査ではDOMのフォーカス先を確認し、実際のキー操作で移動を検証する。
+    element = locator.element_handle(timeout=10000)
+    try:
+        page.wait_for_function("element => element.ownerDocument.activeElement === element", arg=element, timeout=10000)
+    except Exception:
+        print(page.evaluate("""() => ({
+          documentFocused: document.hasFocus(), visibility: document.visibilityState,
+          activeElement: document.activeElement?.outerHTML.slice(0, 250)
+        })"""), flush=True)
+        raise
+    finally:
+        element.dispose()
+    if not page.evaluate("document.hasFocus()"):
+        print("バックグラウンドの文書内でフォーカス先を確認しました。", flush=True)
+
+
+def visible_count(page, value, reduce):
+    number = page.locator(f'[data-count-up="{value}"]').first
+    number.evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
+    if reduce:
+        render_frames(page)
+    else:
+        page.wait_for_function("value => window.motionProbe.counts[value]?.length > 1", arg=str(value))
+    page.wait_for_function("""value => {
+      const number = document.querySelector(`[data-count-up="${value}"]`);
+      return !number.hasAttribute('data-counting') && !number.querySelector('[data-count-animation]').textContent;
+    }""", arg=str(value))
+    assert number.inner_text() == str(value)
+    assert not number.evaluate("element => element.hasAttribute('data-counting')")
+
+
+def check_home(page, origin, reduce):
+    page.goto(origin + "/", wait_until="load")
+    render_frames(page)
+    if reduce:
+        assert page.locator('.hero h1 span').first.evaluate("element => getComputedStyle(element).animationName === 'none'")
+    else:
+        wait_css(page, "title-arrive")
+    assert not motion_resource(page), "初期表示でMotionを取得している"
+    assert page.locator('[data-display-photo]').nth(1).get_attribute("src") is None
+    services = page.locator('#services')
+    services.evaluate("(element) => element.scrollIntoView({block:'start',behavior:'instant'})")
+    visible_count(page, 3, reduce)
+    if reduce:
+        assert not motion_resource(page)
+        assert probe(page)["counts"].get("3") == ["3"]
+        assert not probe(page)["headings"]
+    else:
+        wait_css(page, "reveal-band")
+        wait_css(page, "draw-line")
+        page.wait_for_function("window.motionProbe.headings.length > 0")
+        assert motion_resource(page)
+        assert len(probe(page)["counts"]["3"]) > 1, probe(page)
+
+    page.locator('[data-open-guide]').click()
+    dialog = page.locator('#service-guide-dialog')
+    assert dialog.evaluate("(element) => element.open")
+    if not reduce:
+        wait_css(page, "transform")
+    else:
+        assert dialog.evaluate("(element) => getComputedStyle(element).transitionDuration.split(',').every(v => parseFloat(v) === 0)")
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.querySelector('#service-guide-dialog').open")
+    dialog.wait_for(state="hidden")
+    page.wait_for_function("document.activeElement.matches('[data-open-guide]')")
+
+    photo = page.locator('[data-display-photo]').nth(1)
+    page.get_by_role("button", name="勉強会", exact=True).click()
+    page.wait_for_function("document.querySelectorAll('[data-display-photo]')[1].hasAttribute('data-active')")
+    assert photo.evaluate("(element) => element.complete && element.naturalWidth > 0")
+    if not reduce:
+        page.wait_for_function("window.motionProbe.css.some(e => e.target === 'IMG' && e.name === 'opacity')")
+    page.wait_for_function("getComputedStyle(document.querySelectorAll('[data-display-photo]')[1]).opacity === '1'")
+
+    page.locator('.photo-enlarge').click()
+    assert page.locator('#activity-photo-dialog').evaluate("(element) => element.open")
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.querySelector('#activity-photo-dialog').open")
+    page.locator('#activity-photo-dialog').wait_for(state="hidden")
+    page.wait_for_function("document.activeElement.matches('.photo-enlarge')")
+    study_button = page.get_by_role("button", name="勉強会", exact=True)
+    talk_button = page.get_by_role("button", name="登壇", exact=True)
+    page.bring_to_front()
+    study_button.focus()
+    wait_active_element(page, study_button)
+    page.keyboard.press("ArrowLeft")
+    expect(talk_button).to_have_attribute("aria-pressed", "true", timeout=10000)
+    wait_active_element(page, talk_button)
+    expect(page.locator('[data-display-photo]').first).to_have_attribute("data-active", "", timeout=10000)
+    page.keyboard.press("ArrowRight")
+    expect(study_button).to_have_attribute("aria-pressed", "true", timeout=10000)
+    wait_active_element(page, study_button)
+    expect(photo).to_have_attribute("data-active", "", timeout=10000)
+
+
+def check_sections(page, origin, reduce):
+    page.goto(origin + "/services/workflows/", wait_until="load")
+    page.locator('#agreement').evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
+    if not reduce:
+        wait_css(page, "reveal-rule")
+    page.goto(origin + "/articles/", wait_until="load")
+    page.locator('[data-motion-item]').last.evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
+    if not reduce:
+        wait_css(page, "reveal-rule")
+    page.goto(origin + "/articles/find-the-first-task/", wait_until="load")
+    video = page.locator('section[aria-labelledby="article-evidence"] .video-link-card')
+    assert video.count() == 1
+    expect(video.locator('[data-source-id="youtube-hearing"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=xNku461riB8&t=692s')
+    expect(video.locator('[data-source-id="youtube-method"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=xNku461riB8&t=857s')
+    video.scroll_into_view_if_needed()
+    page.wait_for_function("document.querySelector('section[aria-labelledby=article-evidence] .video-thumbnail img')?.naturalWidth > 0")
+    page.goto(origin + "/faq/", wait_until="load")
+    question = page.locator('details.question').first
+    references = question.locator('.reference-body a[data-source-id]')
+    assert references.count() > 0
+    expect(question.locator('summary .video-mark')).to_be_visible()
+    expect(question.locator('.reference-body .video-link-card')).to_be_hidden()
+    expect(references.first).to_be_hidden()
+    question.locator(':scope > summary').click()
+    assert question.evaluate("(element) => element.open")
+    assert question.locator('details').count() == 0
+    expect(question.locator('.reference-body .video-link-card')).to_be_visible()
+    for reference in references.all():
+        expect(reference).to_be_visible()
+    if not reduce:
+        wait_css(page, "disclose-content")
+    for route in ("/works/", "/about/profile/"):
+        page.goto(origin + route, wait_until="load")
+        visible_count(page, 120, reduce)
+        if reduce:
+            assert probe(page)["counts"].get("120") == ["120"]
+        else:
+            assert len(probe(page)["counts"]["120"]) > 1, probe(page)
+        if reduce:
+            assert not motion_resource(page)
+            assert not probe(page)["headings"]
+            assert not probe(page)["css"]
+
+
+def check_motion_changes(page, origin):
+    # 最初から軽減する場合も、解除後にまだ読んでいない箇所で演出が動く。
+    page.emulate_media(reduced_motion="reduce")
+    page.goto(origin + "/", wait_until="load")
+    visible_count(page, 3, True)
+    assert not motion_resource(page) and not probe(page)["headings"]
+    page.emulate_media(reduced_motion="no-preference")
+    render_frames(page)
+    assert not motion_resource(page), "軽減中に通過したセクションが再演出された"
+
+    page.locator('#next-step').evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
+    page.wait_for_function("window.motionProbe.headings.includes('next-step')")
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_function("!document.querySelector('[data-revealed]') && !document.querySelector('#next-step').getAnimations().length")
+    before = probe(page)
+    page.emulate_media(reduced_motion="no-preference")
+    render_frames(page)
+    assert probe(page)["headings"] == before["headings"]
+    assert sum(e["name"] == "reveal-band" for e in probe(page)["css"]) == sum(e["name"] == "reveal-band" for e in before["css"])
+
+    # カウントアップの途中で軽減した場合は確定値へ直ちに戻り、解除しても再開しない。
+    page.goto(origin + "/", wait_until="load")
+    # 混雑したテスト環境でも途中変更を再現できるよう、この検査中だけ長めに動かす。
+    page.evaluate("document.documentElement.style.setProperty('--motion-count', '2000ms')")
+    number = page.locator('[data-count-up="3"]').first
+    number.evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
+    page.wait_for_function("document.querySelector('[data-count-up=\"3\"]').hasAttribute('data-counting')")
+    page.emulate_media(reduced_motion="reduce")
+    page.wait_for_function("!document.querySelector('[data-count-up=\"3\"]').hasAttribute('data-counting')")
+    assert number.inner_text() == "3"
+    page.emulate_media(reduced_motion="no-preference")
+    render_frames(page)
+    assert number.inner_text() == "3"
+    assert not number.evaluate("element => element.hasAttribute('data-counting')")
+
+    # 開いたままのFAQも設定解除だけで動かない。次に開く操作では通常の演出を行う。
+    page.emulate_media(reduced_motion="reduce")
+    page.goto(origin + "/faq/", wait_until="load")
+    question = page.locator('details.question > summary').first
+    question.click()
+    page.wait_for_function("document.querySelector('details.question').open")
+    render_frames(page)
+    page.emulate_media(reduced_motion="no-preference")
+    render_frames(page)
+    assert not any(event["name"] == "disclose-content" for event in probe(page)["css"])
+    question.click()
+    page.wait_for_function("!document.querySelector('details.question').open")
+    question.click()
+    wait_css(page, "disclose-content")
+
+
+def in_reading_area(element):
+    return element.evaluate("""element => {
+      const rect = element.getBoundingClientRect();
+      const header = document.querySelector('.site-header').getBoundingClientRect();
+      const footer = document.querySelector('.fixed-footer').getBoundingClientRect();
+      const center = Math.min(rect.bottom - 2, Math.max(rect.top + 2, (rect.top + rect.bottom) / 2));
+      return center >= header.bottom && center <= footer.top;
+    }""")
+
+
+def check_navigation(page, origin, touch=False):
+    page.goto(origin + "/services/", wait_until="load")
+    services, activities, about = page.locator('.primary-nav .nav-group').all()
+    trigger = services.locator('summary')
+    panel = services.locator('.nav-panel')
+    header_height = page.locator('.site-header').bounding_box()['height']
+    expect(panel).to_be_hidden()
+
+    if touch:
+        trigger.tap()
+    else:
+        trigger.hover()
+        expect(panel).to_be_visible()
+        page.locator('main h1').hover()
+        expect(panel).to_be_hidden()
+        trigger.focus()
+        page.keyboard.press('Enter')
+    expect(panel).to_be_visible()
+    assert panel.locator('a').count() == 3
+    assert panel.locator('a[href="/services/"]').count() == 0
+    assert page.locator('.site-header').bounding_box()['height'] == header_height
+    bounds = panel.bounding_box()
+    assert bounds['x'] >= 0 and bounds['x'] + bounds['width'] <= page.viewport_size['width']
+    assert bounds['y'] >= trigger.bounding_box()['y'] + trigger.bounding_box()['height'] - 1
+    assert bounds['y'] + bounds['height'] <= page.locator('.fixed-footer').bounding_box()['y'] + 1
+    if touch:
+        page.touchscreen.tap(5, int(bounds['y'] + 20))
+        expect(panel).to_be_hidden()
+        trigger.tap()
+        about.locator('summary').tap()
+    else:
+        page.keyboard.press('Tab')
+        wait_active_element(page, panel.locator('a').first)
+        page.keyboard.press('Escape')
+        expect(panel).to_be_hidden()
+        wait_active_element(page, trigger)
+        about.locator('summary').hover()
+    expect(panel).to_be_hidden()
+    expect(about.locator('.nav-panel')).to_be_visible()
+    expect(about.locator('.nav-panel a[href="/about/profile/"]')).to_be_visible()
+    if touch:
+        about.locator('.nav-panel a[href="/about/profile/"]').tap()
+    else:
+        about.locator('.nav-panel a[href="/about/profile/"]').click()
+    expect(page).to_have_url(origin + '/about/profile/')
+    activities = page.locator('.primary-nav .nav-group').nth(1)
+    if touch:
+        activities.locator('summary').tap()
+    else:
+        activities.locator('summary').hover()
+    expect(activities.locator('.nav-panel')).to_be_visible()
+    expect(activities.locator('a[href="/works/hyogo-ai/"]')).to_be_visible()
+    expect(activities.locator('a[href="/works/akashi-ai-lab/"]')).to_be_visible()
+    if touch:
+        activities.locator('a[href="/works/hyogo-ai/"]').tap()
+    else:
+        activities.locator('a[href="/works/hyogo-ai/"]').click()
+    expect(page).to_have_url(origin + '/works/hyogo-ai/')
+
+
+def check_short_viewport(page, origin):
+    page.goto(origin + "/", wait_until="load")
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.matches('.skip')")
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id === 'main'")
+    page.goto(origin + "/services/workflows/", wait_until="load")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator('.intro-actions a[href="#agreement"]').focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("location.hash === '#agreement'")
+    assert in_reading_area(page.locator('#agreement')), "固定バーが料金見出しを遮っている"
+
+    page.goto(origin + "/services/workflows/#faq-skills-harness-plugins", wait_until="load")
+    question = page.locator('#faq-skills-harness-plugins')
+    assert question.evaluate("element => element.open")
+    assert in_reading_area(question.locator(':scope > summary')), "固定バーがFAQを遮っている"
+    page.locator('.fixed-footer a[href="/faq/"]').focus()
+    page.keyboard.press("Enter")
+    page.wait_for_url(origin + "/faq/")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default="http://127.0.0.1:4378")
+    parser.add_argument("--chrome", help="Chromeの実行ファイル")
+    parser.add_argument("--output", type=Path, help="点検条件の記録先")
+    args = parser.parse_args()
+    origin = args.url.rstrip("/")
+    if urlsplit(origin).scheme not in {"http", "https"}:
+        parser.error("HTTPまたはHTTPSのURLを指定してください。")
+    report = {"conditions": [], "auxiliary_checks": [], "routes": ["/", "/services/workflows/", "/articles/", "/faq/", "/works/", "/about/profile/"]}
+    with sync_playwright() as engine:
+        browser = engine.chromium.launch(executable_path=args.chrome)
+
+        def with_page(width, height, motion, check, touch=False):
+            context = browser.new_context(viewport={"width": width, "height": height}, reduced_motion=motion, service_workers="block", has_touch=touch)
+            try:
+                context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
+                context.add_init_script(f"({PROBE})()")
+                page = context.new_page()
+                page.set_default_timeout(10000)
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                check(page, origin)
+                assert not errors, errors
+            finally:
+                context.close()
+
+        try:
+            for motion in ("no-preference", "reduce"):
+                for width, height in ((1280, 760), (375, 812)):
+                    def check(page, origin):
+                        check_home(page, origin, motion == "reduce")
+                        check_sections(page, origin, motion == "reduce")
+
+                    with_page(width, height, motion, check)
+                    report["conditions"].append({"width": width, "height": height, "motion": motion})
+                    print(f"{width}px/{motion} 背景色、線、見出し、数値、写真の切り替え、ダイアログ、FAQを確認しました。", flush=True)
+            with_page(1280, 760, "reduce", check_motion_changes)
+            report["auxiliary_checks"].append("軽減設定の双方向変更・再演出の抑制")
+            print("軽減設定の双方向変更・再演出の抑制を確認しました。", flush=True)
+            with_page(320, 568, "reduce", check_short_viewport)
+            report["auxiliary_checks"].append("320×568pxの固定ナビ・キーボード操作・FAQ遷移")
+            print("320×568pxの固定ナビ・キーボード操作・FAQ遷移を確認しました。", flush=True)
+            with_page(1280, 760, "reduce", check_navigation)
+            with_page(320, 568, "reduce", lambda page, origin: check_navigation(page, origin, touch=True), touch=True)
+            report["auxiliary_checks"].append("ヘッダーメニューのホバー・キーボード・タッチ操作")
+            print("ヘッダーメニューのホバー・キーボード・タッチ操作を確認しました。", flush=True)
+        finally:
+            browser.close()
+            if args.output:
+                args.output.mkdir(parents=True, exist_ok=True)
+                (args.output / "animation-result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

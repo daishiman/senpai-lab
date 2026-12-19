@@ -1,0 +1,191 @@
+---
+name: run-maintain-site
+description: senpai-labのアクセス計測・検索語・AIO観測・週次の読みものの状況を確かめて次の施策を決めたいとき、記録をDBへ取り込み根拠つきの運用報告を残したいときに使う。
+disable-model-invocation: false
+user-invocable: true
+argument-hint: "[status|insights|db|weekly-prepare|report] [--vault <Vault>]"
+arguments: [request, vault]
+allowed-tools:
+  - Read
+  - Glob
+  - Grep
+  - Write
+  - Skill
+  - "Bash(python3 *run.py* status*)"
+  - "Bash(python3 *run.py* insights*)"
+  - "Bash(python3 *run.py* db*)"
+  - "Bash(python3 *run.py* weekly *--prepare-only*)"
+  - "Bash(python3 *check_invariants.py*)"
+  - "Bash(python3 *check_report.py*)"
+  - "Bash(shasum -a 256 *)"
+kind: run
+prefix: run
+effect: local-artifact
+owner: senpai-lab
+since: 2026-12-19
+version: 1.1.0
+manifest: workflow-manifest.json
+combinators:
+  - with-goal-seek
+  - with-feedback-contract
+goal_seek:
+  activation_state: semantic_evaluator_started
+  engine: inline
+  fork: inline
+  max_loops: 3
+pair: assign-growth-evaluator
+contract:
+  intent: 公開発信・アクセス計測・検索傾向・AIO観測の記録から、観測と AI の見解を分けた根拠つきの運用報告と次の施策を、外部へ書き込まずに作る。
+  interface:
+    command: "python3 $PLUGIN_ROOT/scripts/run.py --repo-root <repo> {status|insights|db|weekly --vault <Vault> --prepare-only}"
+    input: 対象リポジトリのルート、利用者の依頼、週次の候補を作る場合は Vault のパス
+    output: knowledge/local/maintain-site/<実行ID>/report.json（schemas/run-report.schema.json）と knowledge/local/ の記録
+  invariant:
+    - collect と準備だけでない weekly は定期ジョブが受け持ち、このスキルは実行しない
+    - site.json の事業方針・サービス・地域・料金と法的ページを変えない
+    - 根拠のない成果・料金・導入事例を作らず、一次情報は本人の公開発信に限る
+responsibility_refs:
+  - prompts/R1-operate.md
+  - prompts/R2-report.md
+  - prompts/R3-weekly-essence.md
+schema_refs:
+  - schemas/run-report.schema.json
+reference_refs:
+  - references/operations.md
+  - references/resource-map.yaml
+  - ../../references/invariants.json
+script_refs:
+  - ../../scripts/run.py
+  - ../../scripts/check_invariants.py
+  - ../../scripts/check_report.py
+source: 利用者の依頼（分析結果をナレッジとして貯め、週1回の本質的な読みもの、管理画面で次の施策が分かる運用）と scripts/run.py のサブコマンド
+source-tier: internal
+last-audited: 2026-12-19
+audit-trigger: on-change
+feedback_contract:
+  activation_state: semantic_evaluator_started
+  max_iterations: 3
+  criteria:
+    - id: IN1
+      loop_scope: inner
+      text: check_invariants.py check --baseline に作業前の baseline を渡すと終了コード0で、保護対象・score() の予約・管理データの除外を守っている。
+      verify_by: script
+    - id: IN2
+      loop_scope: inner
+      text: check_report.py に report.json を渡すと終了コード0で、next_actions の id・priority・evidence が最新の insights の記録と一致し、source のパスが実在する。
+      verify_by: script
+    - id: OUT1
+      loop_scope: outer
+      text: assign-growth-evaluator が報告と記録を読み取り専用の別文脈で確かめ、観測と AI の見解が分かれ、一次情報だけを根拠にし、作られた成果・料金・事例がないと判定する。
+      verify_by: evaluator
+runtime_root_policy: host-skill-path
+artifact_delivery: artifact-delivery-v1
+---
+
+# run-maintain-site
+
+senpai-lab のサイトを継続運用するためのスキル。GA4・Search Console の日次集計、Google の検索語と到達ページ、AIO の定点観測、YouTube・note の公開発信と文字起こし（X の投稿は題材候補）を、`knowledge/local/` の記録と共有DBから読み、次の施策と週次の読みものの状況を根拠つきで報告する。外部へ書き込む収集と配信は定期ジョブが受け持ち、このスキルはローカルの4つのサブコマンドと検査だけを実行する。
+
+## 目的と出力契約
+
+- **ゴール**: 利用者が、いま何が観測されていて、次に何をするか（誰が・どの根拠で・どの指標で確かめるか）を報告1つで決められる状態。
+- **出力**: `knowledge/local/maintain-site/<実行ID>/` に `baseline.json`（作業前の保護対象のハッシュ値）と `report.json`（`schemas/run-report.schema.json`）。あわせて `insights`・`db`・`weekly --prepare-only` が `knowledge/local/` の下に書く記録。どれも Git の外に置く。
+- **境界**: 実行するのは `status`・`insights`・`db`・`weekly --prepare-only` と `check_invariants.py` だけ。`collect` と準備だけでない `weekly` は、GitHub の変数・管理画面・メール・公開サイトへ書き込むため定期ジョブ（毎日 10:30・毎週月曜 8:00）に任せる。詳しくは `references/operations.md`。
+- **事業の前提**: 主力は AI による業務の仕組み化。明石を拠点とした兵庫県内・大阪市周辺の中小企業支援、課題解決を重視する事業方針、料金、個人情報の扱い、公開できる実績は `site/src/data/site.json` などの確認済みデータを正本とする。
+
+<!-- runtime-root-contract:v1 -->
+## 実行時のルートの決め方
+
+- `runtime_root_policy: host-skill-path` を適用する。
+- Claude Code では、プラグインのルートとして `CLAUDE_PLUGIN_ROOT` を使う。
+- Claude Code 以外（Codex・Antigravity・Grok）では、ホストが示したこの `SKILL.md` の絶対パスから上の階層へたどり、プラグインの定義ファイル（`.claude-plugin/`・`.codex-plugin/`・`.antigravity-plugin/` のどれかの `plugin.json`）を持つ最も近い祖先を、論理上の `PLUGIN_ROOT` とする。
+- 作業ディレクトリ（`cwd`）からプラグインのルートを推測しない。置き換える前のプレースホルダをそのままシェルへ渡さない。シェルを呼ぶたびに、その中で解決済みの絶対パスを `PLUGIN_ROOT` に入れる。
+- `prompts/` の下のファイルも、このスキルの決まりに従う。
+<!-- /runtime-root-contract:v1 -->
+
+対象リポジトリは `${CLAUDE_PROJECT_DIR:-$PWD}` を絶対パスに解決し、`--repo-root` に明示する（以下 `$REPO`）。`site/src/data/site.json` がないフォルダはスクリプトが拒否する。
+
+## 選ぶ前の実成果物の作成
+
+「目的と出力契約」の最小の実成果物を親コンテキストで作る。`python3 "$PLUGIN_ROOT/scripts/run.py" --repo-root "$REPO" status` と `insights` だけを実行し、接続の状態と、`knowledge/local/insights/<日付>.md` に書かれた次の施策の上位を表示する。外部取得・AI・push はしない。effect に応じた最低限の検査（読み込めて開けるか・秘密情報・取り消せない操作・壊れたファイル）だけを行い、`check_invariants.py --repo-root "$REPO" check` の結果とともに、現物のパス・ハッシュ値・開き方を見せたうえで、現状で試すか診断するかを記録する（記録する値は順に `accept-as-is`・`diagnose`）。現状で試すならその場で引き継ぎを完了とし、後続の節を実行しない。
+
+## 選んだ深さでの改善の実行
+
+以下の既存の節（局面カタログ・ゴールシーク・評価・修正）は、「診断する」が記録されて `semantic_evaluator_started` へ遷移したときだけ実行する。リリースと完全監査は別イベントとして明示されたときだけ行う。`collect` と準備だけでない `weekly` は、この節でも実行しない。
+
+## 局面カタログ（順序は都度判断）
+
+`workflow-manifest.json` の `phases[].id` と対応する。`$RUN` は `knowledge/local/maintain-site/<YYYYMMDD-HHMMSS>/`。
+
+| 局面 | 実行するもの | 出力 | 次へ進む条件 |
+|---|---|---|---|
+| baseline | `check_invariants.py --repo-root "$REPO" baseline --out "$RUN/baseline.json"` | `baseline.json` | ファイルができた |
+| operate | `prompts/R1-operate.md` で依頼に要るコマンドを選ぶ | 実行するコマンドの組 | `collect` と準備だけでない `weekly` を含まない |
+| db | `run.py --repo-root "$REPO" db` | `knowledge/local/analytics-history.sqlite3` と監視項目ごとの最新状況 | 終了コード0。読めない記録があると終了コード1になるので、件数とファイルを報告の `blocked` に残して先へ進む。DB に書けないときも1で、そのときは理由を残す |
+| weekly-prepare | `run.py --repo-root "$REPO" weekly --vault "$VAULT" --prepare-only` | `knowledge/local/readings/`・`aio/`・`improvements/` | Vault のパスが分かっている |
+| weekly-essence | `prompts/R3-weekly-essence.md` で今週の候補を確かめる（`{{week}}` は今週の月曜日。JST の `YYYY-MM-DD` で、`readings/` のフォルダ名と同じ） | 報告の `weekly` | `ready`・`needs_work`・`skip` のどれかに決まった |
+| report | `prompts/R2-report.md` で `$RUN/report.json` を書く | `report.json` | `schemas/run-report.schema.json` の形で書けた |
+| report-check | `check_report.py --repo-root "$REPO" "$RUN/report.json"` | 検査結果の JSON | 終了コード0（入れ子までスキーマどおり、施策が最新の insights の上位から記録の順・文言どおり、担当が automation と対応、`source` が実在） |
+| invariants | `check_invariants.py --repo-root "$REPO" check --baseline "$RUN/baseline.json"` | 検査結果の JSON | 終了コード0 |
+| evaluate | assign-growth-evaluator に `$RUN` を渡す | 評価者の verdict | `pass` |
+
+## ゴールシーク実行
+
+固定の手順を順に消化するのではなく、下のゴールと完了チェックリストを満たすまで、未達の項目を埋める局面をその都度選んで実行する（`engine=inline`・`fork=inline`・`max_loops=3`）。
+
+### ゴール
+
+`$RUN/report.json` が `schemas/run-report.schema.json` の形で、観測・AI の見解・次の施策・進められない理由が分かれており、守ることの機械検査と評価者の `pass` がそろい、利用者に要点を報告した状態。
+
+### 目的・背景
+
+計測・検索・AIO・公開発信の記録は日々増えるが、見るたびに解釈が変わると次の施策が決まらない。記録どおりの値と AI の見解を分け、施策ごとに根拠のファイルと確かめる指標を付けることで、日々の変化と過去の判断を次の改善に使える。外部へ書き込む処理を定期ジョブに寄せるのは、会話の中で取り消しにくい操作を走らせないため。
+
+### 完了チェックリスト
+
+- [ ] `$RUN/baseline.json` があり、`check --baseline` が終了コード0
+- [ ] `report.json` の `commands` に `collect` と準備だけでない `weekly` がない
+- [ ] `ai_views` の各項目に `basis` があり、外部 AI の回答が `observed` に入っていない
+- [ ] `check_report.py --repo-root "$REPO" "$RUN/report.json"` が終了コード0（施策が記録と一致し、`source` のパスが実在する）
+- [ ] `blocked` に、未設定のプロパティ・AI の自動実行の停止・`score()` の未実装のうち当てはまるものが入っている
+- [ ] 週次の候補を確かめた場合、`weekly.primary_sources` が本人の公開発信だけでできている
+- [ ] assign-growth-evaluator の `verdict` が `pass`
+
+### ゴールシーク配線を持たない理由
+
+周回をまたぐ状態は `$RUN/baseline.json`・`$RUN/report.json` と、`run.py` が `knowledge/local/` に書く記録・共有DBが持つ。周回ごとに `report.json` を書き直し、同じ情報を別の中間ファイルへ写さない。`max_loops` に達したら合格扱いにせず、未達の項目と理由を利用者に報告する。
+
+## 評価者による完了検査
+
+report-check と invariants が終了コード0になったら、[assign-growth-evaluator](../assign-growth-evaluator/SKILL.md) を読み取り専用の別文脈で1回起動し、`$RUN` を渡す。評価者は `check_invariants.py`・`check_report.py` の機械検査と `../assign-growth-evaluator/references/rubric.json` の意味判定を行い、`../assign-growth-evaluator/schemas/verdict.schema.json` の形で返す。`needs_work` の指摘は次の周回の report か weekly-essence に戻し、`blocked` は利用者の判断を待つ。
+
+## 守ること
+
+- `site/src/data/site.json` の事業方針・サービス・地域・料金と、法的ページ（プライバシー・AI の利用方針・カスタマーハラスメント方針）を変えない。
+- 根拠のない成果・料金・導入事例を作らない。一次情報は本人の公開発信に限る。X の投稿は題材の候補として扱う。
+- 外部 AI の回答は検索時の観測として扱い、根拠にしない。
+- AI を使う処理は、料金の条件と利用枠を確かめたうえで定期ジョブが行う。API キーでは動かさない。
+- 計測値・管理データ・AI の実行記録は `knowledge/local/` に置き、Git・公開 HTML・会話への貼り付けで外に出さない。リポジトリは公開されている。
+- `tools/growth/insights.py` の `score()` は本人が実装する箇所。TODO(human) を残す。
+- `allowed-tools` で事前に許可しているのは、`status`・`insights`・`db`・`weekly --prepare-only`・2つの検査・ハッシュ値の計算だけ。`collect` と準備だけでない `weekly` は許可していないので、Claude Code では実行しようとすると利用者の確認が出る。
+
+## つまずきやすい点
+
+- GA4 や Search Console が未設定のときは、`status` が「未設定」と表示し、`insights` は保存済みの記録だけで施策を作る。数値がないことを成果がないことと取り違えない。
+- Search Console の値は3日前までしか確定しない。`insights` の日付は検索の確定日で、今日の日付ではない。
+- 欠測（取得していない日）と取得制限（取得したが値が伏せられた）を書き分ける。
+- 期間比較で見えるのは相関。因果を確かめるには、変更の効果を観測する期間を設けて追加の検証をする。
+- `weekly --prepare-only` は Vault のパスが必要。分からないときは推測せず、`blocked` に書いて利用者に尋ねる。
+- `score()` が未実装の間、施策は根拠の強さによる暫定の並び（`priority_method: evidence_order`）になる。報告ではそのことを `blocked` に書く。
+
+## 関連資料
+
+- `prompts/R1-operate.md` — 実行するコマンドの選択（R1）
+- `prompts/R2-report.md` — 運用報告の作成（R2）
+- `prompts/R3-weekly-essence.md` — 週次の読みもの候補の確認（R3）
+- `schemas/run-report.schema.json` — 運用報告の形
+- `references/operations.md` — サブコマンドごとの外部への影響・実行する主体・書き込む場所
+- `references/resource-map.yaml` — 必要な分だけ開くための索引
+- `../../references/invariants.json` — 保護対象と `score()` の予約の正本
+- `../../scripts/run.py`・`../../scripts/check_invariants.py`・`../../scripts/check_report.py`
+- 操作例とローカルの定期実行の設定は、プラグインの `README.md` を参照する

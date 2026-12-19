@@ -1,0 +1,222 @@
+---
+interface Props {
+  measurementId: string
+}
+
+const { measurementId } = Astro.props
+---
+
+<details id="analytics-settings" class="frame analytics" data-analytics={measurementId} hidden>
+  <summary>アクセス計測の設定</summary>
+  <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。許可後のクリック先はURLのクエリと#以降を除いて記録します。</p>
+  <div class="choices" role="group" aria-label="アクセス計測" aria-describedby="analytics-description">
+    <button type="button" data-analytics-choice="allow" aria-pressed="false">許可する</button>
+    <button type="button" data-analytics-choice="deny" aria-pressed="false">許可しない</button>
+  </div>
+</details>
+
+<script>
+  import { createInterestRecorder, safeInterestDestination } from '../lib/interest'
+
+  const settings = document.querySelector<HTMLDetailsElement>('[data-analytics]')
+  const id = settings?.dataset.analytics
+
+  if (settings && id) {
+    const storageKey = 'analytics-consent'
+    const measurementId = id
+    const disabledKey = `ga-disable-${measurementId}`
+    const w: Window & { dataLayer?: IArguments[] } = window
+    const choices = [...settings.querySelectorAll<HTMLButtonElement>('[data-analytics-choice]')]
+    const header = document.querySelector<HTMLElement>('.site-header')
+    const footer = document.querySelector<HTMLElement>('.fixed-footer')
+    const pageLocation = location.origin + location.pathname
+    const publicationHosts = {
+      youtube: new Set(['youtube.com', 'www.youtube.com', 'youtu.be']),
+      note: new Set(['note.com', 'www.note.com']),
+      x: new Set(['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com']),
+    }
+    type PublicationChannel = keyof typeof publicationHosts
+    const seenPublicationChannels = new Set<PublicationChannel>()
+    let publicationObserver: IntersectionObserver | undefined
+    let preference: string | null = null
+    let started = false
+
+    try {
+      preference = localStorage.getItem(storageKey)
+    } catch {
+      // The current visit can still use the visitor's choice.
+    }
+
+    function gtag(..._args: unknown[]) {
+      w.dataLayer ??= []
+      w.dataLayer.push(arguments)
+    }
+    const canRecordVisibleContent = () => preference === 'allow' && document.visibilityState === 'visible'
+      && document.hasFocus() && !document.querySelector('dialog[open]')
+    const interest = createInterestRecorder((event, parameters) => {
+      if (parameters) gtag('event', event, parameters)
+      else gtag('event', event)
+    }, canRecordVisibleContent)
+
+    function isPublicationChannel(channel: string | undefined): channel is PublicationChannel {
+      return !!channel && Object.hasOwn(publicationHosts, channel)
+    }
+
+    function publicationChannel(link: HTMLAnchorElement) {
+      const channel = link.dataset.publicationChannel
+      const { protocol, hostname } = new URL(link.href)
+      if (protocol === 'https:' && isPublicationChannel(channel) && publicationHosts[channel].has(hostname)) return channel
+    }
+
+    function watchVisibleContent() {
+      interest.observe(header?.offsetHeight ?? 0, footer?.offsetHeight ?? 0)
+      publicationObserver?.disconnect()
+      if (!canRecordVisibleContent() || typeof IntersectionObserver === 'undefined') return
+      const links = [...document.querySelectorAll<HTMLAnchorElement>('a[data-publication-channel][href]')]
+      if (!links.length) return
+      publicationObserver = new IntersectionObserver((entries, observer) => {
+        if (observer !== publicationObserver || !canRecordVisibleContent()) return
+        for (const entry of entries) {
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || !(entry.target instanceof HTMLAnchorElement)) continue
+          const channel = publicationChannel(entry.target)
+          observer.unobserve(entry.target)
+          if (channel && !seenPublicationChannels.has(channel)) {
+            seenPublicationChannels.add(channel)
+            gtag('event', `${channel}_link_impression`)
+          }
+        }
+      }, {
+        threshold: 0.5,
+        rootMargin: `-${header?.offsetHeight ?? 0}px 0px -${footer?.offsetHeight ?? 0}px 0px`,
+      })
+      for (const link of links) publicationObserver.observe(link)
+    }
+
+    function update(next: 'allow' | 'deny') {
+      preference = next
+      Object.assign(w, { [disabledKey]: next === 'deny' })
+      for (const choice of choices) {
+        choice.setAttribute('aria-pressed', String(choice.dataset.analyticsChoice === next))
+      }
+
+      if (started) {
+        gtag('consent', 'update', { analytics_storage: next === 'allow' ? 'granted' : 'denied' })
+        watchVisibleContent()
+        return
+      }
+      if (next !== 'allow') return
+
+      started = true
+      const referrer = document.referrer ? new URL(document.referrer).origin : ''
+      const source = new URLSearchParams(location.search).get('utm_source') ?? undefined
+      const campaign = isPublicationChannel(source)
+        ? { campaign_source: source, campaign_medium: 'social' }
+        : {}
+
+      gtag('consent', 'default', {
+        analytics_storage: 'granted',
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+      })
+      gtag('js', new Date())
+      gtag('config', measurementId, {
+        send_page_view: false,
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+        page_location: pageLocation,
+        page_referrer: referrer,
+        ...campaign,
+      })
+      gtag('event', 'page_view')
+      watchVisibleContent()
+
+      const tag = document.createElement('script')
+      tag.async = true
+      tag.referrerPolicy = 'origin'
+      tag.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(measurementId)
+      document.head.append(tag)
+    }
+
+    settings.hidden = false
+    if (preference === 'allow' || preference === 'deny') {
+      update(preference)
+    } else {
+      settings.open = true
+    }
+
+    for (const choice of choices) {
+      choice.addEventListener('click', () => {
+        const next = choice.dataset.analyticsChoice === 'allow' ? 'allow' : 'deny'
+        try {
+          localStorage.setItem(storageKey, next)
+        } catch {
+          // The current visit can still use the visitor's choice.
+        }
+        update(next)
+      })
+    }
+
+    window.addEventListener('storage', event => {
+      if (event.key !== storageKey) return
+      update(event.newValue === 'allow' ? 'allow' : 'deny')
+    })
+
+    document.addEventListener('visibilitychange', watchVisibleContent)
+    window.addEventListener('resize', watchVisibleContent)
+    window.addEventListener('focus', watchVisibleContent)
+    window.addEventListener('blur', watchVisibleContent)
+    // ダイアログの背後は幾何学的には画面内でも閲覧できないため、開閉ごとに観測を更新する。
+    const dialogObserver = new MutationObserver(records => {
+      if (records.some(record => record.target instanceof HTMLDialogElement)) watchVisibleContent()
+    })
+    dialogObserver.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] })
+    if (typeof ResizeObserver !== 'undefined') {
+      const barSizes = new ResizeObserver(watchVisibleContent)
+      if (header) barSizes.observe(header)
+      if (footer) barSizes.observe(footer)
+    }
+
+    document.addEventListener('click', event => {
+      if (preference !== 'allow' || !(event.target instanceof Element)) return
+      if (document.querySelector('dialog[open]') && !event.target.closest('dialog[open]')) return
+      const question = event.target.closest('[data-faq-id] > summary')?.parentElement
+      if (question instanceof HTMLDetailsElement && !question.open) {
+        gtag('event', 'faq_select', { faq_id: question.dataset.faqId, destination_path: location.pathname })
+        return
+      }
+
+      const link = event.target.closest('a[href]')
+      if (!(link instanceof HTMLAnchorElement)) return
+      const tracked = interest.click(link)
+      if (!tracked && canRecordVisibleContent()) {
+        const destination = safeInterestDestination(link.href, location.href)
+        if (destination) gtag('event', 'site_link_click', { link_destination: destination })
+      }
+
+      const target = new URL(link.href)
+      const faqId = link.closest<HTMLElement>('[data-faq-id]')?.dataset.faqId
+      const channel = publicationChannel(link)
+      if (link.dataset.contactChannel) {
+        gtag('event', 'contact_channel_click', { contact_channel: link.dataset.contactChannel })
+      } else if (channel) {
+        gtag('event', `${channel}_outbound_click`)
+      } else if (target.origin === location.origin && target.pathname === '/contact/' && location.pathname !== '/contact/') {
+        gtag('event', 'contact_guide_click')
+      } else if (target.origin === location.origin && /^#faq-[a-z0-9-]+$/.test(target.hash)) {
+        gtag('event', 'faq_select', { faq_id: target.hash.slice(5), destination_path: target.pathname })
+      } else if (faqId && link.dataset.sourceId) {
+        gtag('event', 'faq_source_click', { faq_id: faqId, source_id: link.dataset.sourceId })
+      }
+    })
+  }
+</script>
+
+<style>
+  .analytics { margin-bottom: 1.5rem; color: var(--muted); font-size: .9rem; }
+  summary { display: list-item; width: fit-content; min-height: 44px; padding-block: .6rem; cursor: pointer; text-decoration: underline; }
+  p { margin: 0 0 .5rem; }
+  .choices { display: flex; flex-wrap: wrap; gap: .5rem; }
+  button { min-height: 44px; padding: .35rem .7rem; color: var(--text); background: var(--surface); border: 1px solid var(--accent); border-radius: .35rem; font: inherit; }
+  button[aria-pressed="true"] { font-weight: 750; text-decoration: underline; }
+</style>

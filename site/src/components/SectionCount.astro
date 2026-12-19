@@ -1,0 +1,23 @@
+---
+interface Props {
+  count: number
+}
+
+const { count } = Astro.props
+const formatted = count.toLocaleString('ja-JP')
+---
+
+<span class="visible-count" data-count-up={count} style={`min-width: ${formatted.length}ch`}><span data-count-value>{formatted}</span><span data-count-animation aria-hidden="true"></span></span>
+
+<style>
+  .visible-count {
+    display: inline-block;
+    position: relative;
+    color: var(--accent);
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+  [data-counting] [data-count-value] { color: transparent; }
+  [data-count-animation] { position: absolute; inset: 0; pointer-events: none; }
+</style>

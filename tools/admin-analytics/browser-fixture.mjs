@@ -1,0 +1,83 @@
+// localhost専用。署名検証を含む実際の管理ハンドラに、合成集計を渡す。
+import http from 'node:http';
+import { chmodSync, mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { onRequest } from '../../functions/admin/analytics.js';
+import { fetchKeys, mockEnv, token } from './fixture.mjs';
+import { previewSnapshot } from './preview-snapshot.mjs';
+import { readLocalSnapshot } from './local-snapshot.mjs';
+import { createContactFixtureDb } from './contact-fixture.mjs';
+
+const preview = process.argv.includes('--preview');
+const localData = process.argv.includes('--local-data');
+if (preview && localData) throw new Error('プレビューとローカル実績のモードは同時に指定できません');
+const portOption = process.argv.indexOf('--port');
+const port = portOption >= 0 ? Number(process.argv[portOption + 1]) : 0;
+globalThis.fetch = fetchKeys;
+const demo = preview ? previewSnapshot() : null;
+const previewFolder = fileURLToPath(new URL('../../knowledge/local/', import.meta.url));
+if (preview || localData) mkdirSync(previewFolder, { recursive: true, mode: 0o700 });
+const previewFile = preview ? `${previewFolder}admin-preview-contacts.sqlite3` : localData ? `${previewFolder}admin-local-contacts.sqlite3` : undefined;
+const fixture = await createContactFixtureDb(previewFile, {seed:!localData});
+if (previewFile) chmodSync(previewFile, 0o600);
+if (preview) {
+  fixture.db.prepare("UPDATE contacts SET name='確認用サンプル',subject='業務改善についての相談',body='自社の作業をAIで効率化したいです。',metadata='{}' WHERE id='c-007' AND name LIKE '<script>%'").run();
+  const example = fixture.db.prepare("SELECT body,email,metadata FROM contacts WHERE id='c-001'").first();
+  if (example) {
+    const metadata = JSON.parse(example.metadata || '{}');
+    if (!Array.isArray(metadata.answers)) {
+      metadata.answers = [
+        { id: 'sample-message', title: '相談したいこと', value: example.body },
+        { id: 'sample-email', title: '返信用メールアドレス', value: example.email },
+      ];
+      fixture.db.prepare("UPDATE contacts SET metadata=? WHERE id='c-001'").bind(JSON.stringify(metadata)).run();
+    }
+  }
+  // 合成台帳を一度だけ作成し、以後のプレビュー内での変更はDBに保持する。
+  if (fixture.db.prepare('SELECT COUNT(*) AS n FROM consultation_cases').first().n===0 && fixture.db.prepare('SELECT COUNT(*) AS n FROM case_definitions').first().n===0) {
+    const stamp=new Date().toISOString();
+    fixture.db.prepare("INSERT INTO case_definitions(id,version_label,effective_from,created_at,updated_at) VALUES ('demo-v1','サンプル定義 v1','2026-11-01',?,?)").bind(stamp,stamp).run();
+    const groups=[['demo-case-1',['c-001','c-004'],'mixed','valid'],['demo-case-2',['c-003'],'line','pending'],['demo-case-3',['c-006'],'manual','valid'],['demo-case-4',['c-007'],'google_form','pending']];
+    for(const [caseId,contactIds,channel,verdict] of groups){
+      const initial=fixture.db.prepare('SELECT received_at FROM contacts WHERE id=?').bind(contactIds[0]).first();
+      if(!initial)continue;
+      const condition=verdict==='valid'?'fit':'unknown';
+      fixture.db.prepare(`INSERT INTO consultation_cases(id,channel,service_class,inflow,condition_region,condition_service,condition_next,verdict,definition_id,definition_version,definition_effective_from,first_received_at,created_at,updated_at)
+        VALUES (?,?,'workflows','不明',?,?,?,?, 'demo-v1','サンプル定義 v1','2026-11-01',?,?,?)`).bind(caseId,channel,condition,condition,condition,verdict,initial.received_at,stamp,stamp).run();
+      for(const id of contactIds)fixture.db.prepare('INSERT INTO case_links(id,case_id,contact_id,linked_at) VALUES (?,?,?,?)').bind(`demo-link-${id}`,caseId,id,stamp).run();
+    }
+  }
+
+}
+const localAnalytics = { get: async () => readLocalSnapshot() };
+const env = { ...mockEnv, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
+const server = http.createServer(async (incoming, outgoing) => {
+  try {
+    const url = new URL(incoming.url, 'https://senpai-lab.com');
+    if (url.pathname === '/') {
+      outgoing.writeHead(302, { Location: (preview || localData) ? 'http://127.0.0.1:4378/' : '/admin/analytics/' });
+      outgoing.end();
+      return;
+    }
+    const headers = new Headers();
+    if (preview || localData || incoming.headers['x-test-identity'] === 'admin') headers.set('Cf-Access-Jwt-Assertion', await token());
+    if (incoming.headers['content-type']) headers.set('Content-Type', incoming.headers['content-type']);
+    if (incoming.headers.origin === `http://127.0.0.1:${server.address().port}`) headers.set('Origin', 'https://senpai-lab.com');
+    const chunks = [];
+    if (!['GET','HEAD'].includes(incoming.method)) {
+      for await (const chunk of incoming) chunks.push(chunk);
+    }
+    const request = new Request(url, { headers, method: incoming.method, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
+    // ブラウザー自動検査時のみ設定済み画面を再現する。fetchは合成鍵のモックのため実送信・外部実行しない。
+    const integrationTest = !preview && !localData && incoming.headers['x-test-contact-integrations'] === 'enabled';
+    const requestEnv = integrationTest ? {...env, CONTACT_GMAIL_CLIENT_ID:'synthetic',CONTACT_GMAIL_CLIENT_SECRET:'synthetic',CONTACT_GMAIL_REFRESH_TOKEN:'synthetic',CONTACT_AI_WORKER_SECRET:'synthetic-browser-worker-secret-for-test'} : env;
+    const response = await onRequest({ request, env:requestEnv });
+    outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+    outgoing.end(await response.text());
+  } catch (error) {
+    console.error(error);
+    outgoing.writeHead(500);
+    outgoing.end('プレビューを表示できません。');
+  }
+});
+server.listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${server.address().port}`));

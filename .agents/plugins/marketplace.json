@@ -1,0 +1,20 @@
+{
+  "name": "senpai-lab-local",
+  "plugins": [
+    {
+      "name": "senpai-lab-growth",
+      "source": {
+        "source": "local",
+        "path": "./plugins/senpai-lab-growth"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Development Tools"
+    }
+  ],
+  "interface": {
+    "displayName": "Senpai Lab Local"
+  }
+}

@@ -1,0 +1,160 @@
+---
+import Base from '../../layouts/Base.astro'
+import FaqSection from '../../components/FaqSection.astro'
+import PageIntro from '../../components/PageIntro.astro'
+import PageOutline from '../../components/PageOutline.astro'
+import PageSubnav from '../../components/PageSubnav.astro'
+import ServicePricing from '../../components/ServicePricing.astro'
+import { articlePath, articles } from '../../data/articles'
+import { getFaqGroup } from '../../data/faq'
+import { workPath, works } from '../../data/works'
+import { canonicalUrl, person, serviceNavLinks, servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
+import type { InferGetStaticPropsType } from 'astro'
+
+export function getStaticPaths() {
+  return site.services.map(item => ({ params: { slug: item.slug }, props: { service: item } }))
+}
+
+type Props = InferGetStaticPropsType<typeof getStaticPaths>
+const { service } = Astro.props
+const faq = getFaqGroup(servicePath(service.slug))
+const reading = articles.filter(article => article.service === service.slug)
+const cases = works.filter(item => item.services.includes(service.slug))
+const relatedServices = servicesInDisplayOrder.filter(item => item.slug !== service.slug)
+const outline = [
+  { href: '#scenarios', label: 'こんな困りごとから' },
+  { href: '#support', label: 'できること' },
+  { href: '#approach', label: '進め方' },
+  { href: '#deliverables', label: '支援でお渡しするもの' },
+  ...(cases.length ? [{ href: '#cases', label: '実践例・活動' }] : []),
+  { href: '#agreement', label: '料金と契約条件' },
+  ...(faq ? [{ href: `#${faq.id}`, label: 'よくある質問' }] : []),
+  { href: '#related', label: '関連するサービス' },
+  { href: '#service-area', label: '対応地域' },
+]
+const description = [service.description, site.profile.serviceArea].filter(Boolean).join('')
+const entity = {
+  '@context': 'https://schema.org',
+  '@type': 'Service',
+  name: service.title,
+  description,
+  url: canonicalUrl(servicePath(service.slug)),
+  areaServed: site.profile.serviceArea ?? undefined,
+  provider: { '@type': person['@type'], '@id': person['@id'], name: person.name },
+}
+---
+
+<Base title={service.title} searchTitle={`${service.title}｜明石・神戸・兵庫・大阪`} {description} entity={entity} layout="wide">
+  <PageIntro title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の中小企業向け｜${service.title}`} description={service.description} compact>
+    <div class="intro-actions">
+      <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+      <a class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></a>
+    </div>
+  </PageIntro>
+  <PageSubnav label="サービスのページ" links={serviceNavLinks} />
+  <div class="content-split with-outline">
+    <PageOutline label="このページの内容" links={outline} />
+    <div class="content-column">
+      <section aria-labelledby="scenarios">
+        <h2 id="scenarios">こんな困りごとから</h2>
+        <ul class="scenarios">{service.scenarios.map(scenario => <li>{scenario}</li>)}</ul>
+      </section>
+      <section aria-labelledby="support">
+        <h2 id="support">できること</h2>
+        <ul class="support-items">
+          {service.supportItems.map(item => <li><h3>{item.title}</h3><p>{item.description}</p></li>)}
+        </ul>
+        <div class="panel example">
+          <h3>{service.example.title}</h3>
+          <p>{service.example.description}</p>
+        </div>
+      </section>
+      <section aria-labelledby="approach">
+        <h2 id="approach">進め方</h2>
+        <ol class="approach">
+          {service.approach.map(step => <li><h3>{step.title}</h3><p>{step.description}</p></li>)}
+        </ol>
+      </section>
+      <section aria-labelledby="deliverables">
+        <h2 id="deliverables">支援でお渡しするもの</h2>
+        {service.agreement.deliverables.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p>{paragraph}</p>)}
+      </section>
+      {cases.length > 0 && (
+        <section aria-labelledby="cases">
+          <h2 id="cases">実践例・活動</h2>
+          <div class="case-list">
+            {cases.map(item => <article class="service-case">
+              <p class="eyebrow">{item.category}</p>
+              <h3>{item.title}</h3>
+              {(item.details?.context || item.description) && <p>{item.details?.context ?? item.description}</p>}
+              {item.details?.approach && <p>{item.details.approach}</p>}
+              {item.details?.outcome && <p>{item.details.outcome}</p>}
+              <a class="text-link" href={workPath(item.id)}>取り組みの詳細を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+            </article>)}
+          </div>
+        </section>
+      )}
+      <section aria-labelledby="agreement">
+        <h2 id="agreement">料金と契約条件</h2>
+        <dl class="agreement">
+          <dt>見積もりの考え方</dt>
+          <dd>{service.agreement.estimate}</dd>
+          {service.agreement.duration && <>
+            <dt>ご契約期間と改善の進め方</dt>
+            <dd>{service.agreement.duration.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p>{paragraph}</p>)}</dd>
+          </>}
+        </dl>
+        {service.prices && <ServicePricing prices={service.prices} />}
+        <div class="agreement-actions">
+          <a class="action" href="/contact/">費用について相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <a class="text-link" href="/contact/#consultation-conditions">初回相談のご案内 <span class="motion-arrow" aria-hidden="true">→</span></a>
+        </div>
+      </section>
+      {faq && <FaqSection group={faq} />}
+      <section aria-labelledby="related">
+        <h2 id="related">関連するサービス</h2>
+        <ul class="related-services">
+          {relatedServices.map(item => <li><a href={servicePath(item.slug)}><strong>{item.title}</strong><span class="motion-arrow" aria-hidden="true">→</span></a><p>{item.guideDescription}</p></li>)}
+        </ul>
+        {reading.length > 0 && <details class="related-sources">
+          <summary>関連する読みもの</summary>
+          <ul class="case-list">{reading.map(article => <li><a class="text-link" href={articlePath(article.slug)}>{article.title}</a></li>)}</ul>
+        </details>}
+      </section>
+      {site.profile.serviceArea && <section aria-labelledby="service-area"><h2 id="service-area">対応地域</h2><p>{site.profile.serviceArea}</p></section>}
+      <a class="action" href="/contact/">仕事のことを相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+    </div>
+  </div>
+</Base>
+
+<style>
+  .intro-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; margin-top: 1rem; }
+  .intro-actions :global(.action) { margin-top: 0; }
+  .agreement-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: 1rem; }
+  .scenarios { margin: 0; padding-inline-start: 1.3rem; }
+  .scenarios li + li { margin-top: .55rem; }
+  .support-items, .related-services { list-style: none; padding: 0; margin: 0; }
+  .support-items li, .related-services li { margin: 0; border-top: 1px solid var(--border); padding-block: .8rem; }
+  .support-items li:last-child, .related-services li:last-child { border-bottom: 1px solid var(--border); }
+  .support-items p, .related-services p { margin: .25rem 0 0; color: var(--muted); }
+  .related-services a { display: flex; justify-content: space-between; align-items: center; gap: .75rem; min-height: 44px; }
+  .approach { display: grid; gap: 1rem; max-width: 40rem; margin: 0; padding-left: 1.5rem; }
+  .approach li { margin: 0; padding-left: .35rem; }
+  .approach li::marker { color: var(--accent); font-weight: 700; }
+  .approach h3 { display: inline; }
+  .approach p { margin: .16rem 0 0; color: var(--muted); }
+  .example { max-width: 46rem; margin: 1.3rem 0 0; background: var(--surface-alt); }
+  .example p { margin: .35rem 0 0; }
+  .agreement { max-width: 43rem; margin: 0; }
+  .agreement dt { font-weight: 700; }
+  .agreement dt:not(:first-child) { margin-top: .85rem; }
+  .agreement dd { margin: .15rem 0 0; color: var(--muted); }
+  .agreement dd p { margin: 0; }
+  .agreement dd p + p { margin-top: .5rem; }
+  .case-list { padding: 0; margin: 0; list-style: none; }
+  .case-list li { margin: 0; }
+  .service-case { border-top: 1px solid var(--border); padding-block: 1rem; }
+  .service-case:last-child { border-bottom: 1px solid var(--border); }
+  .service-case p { margin: .4rem 0; }
+  .service-case .eyebrow { margin: 0 0 .35rem; }
+</style>

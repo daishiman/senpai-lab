@@ -1,0 +1,47 @@
+# 発信欄を更新する
+
+ホームページの「YouTubeとnoteの発信」には、媒体ごとに直近2本の見出し、公開日、公式リンクが表示されます。YouTubeとnoteは公式サムネイルを日次更新時に取得し、`site/src/assets/youtube/` と `site/src/assets/note/` に保存します。画像を取得できなかった場合も投稿へのリンクを表示できます。表示データと取得元は `site/src/data/publishing.json` に保存します。投稿を取得したアカウントが現在のプロフィール設定と異なる場合は、その媒体の一覧へのリンクだけを表示します。閲覧時に外部の画像、動画、フィードを読み込みません。
+
+公開フィードには `site/src/data/site.json` のYouTubeチャンネルURLとnoteクリエイターページURLを使います。YouTubeの動画概要欄に同じnoteへのリンクがあります。［[YouTubeの動画一覧](https://www.youtube.com/@manjumoto_daishi/videos)、[相互の紐付けを確認した動画](https://www.youtube.com/watch?v=f3j9xW2U-vA)、[noteのRSSの案内](https://www.help-note.com/hc/ja/articles/4402395202841)］
+
+## 手動更新と公開時の運用
+
+リポジトリのルートで下記を実行すると、公開フィードの取得と静的ページの再生成を続けて行います。
+
+```sh
+npm --prefix site run build:publishing
+```
+
+表示データだけ更新する場合は `npm --prefix site run refresh:publishing` です。一時的な通信障害は2秒後に1回再試行します。確認用設定でフィードを取得できないときは、失敗した媒体の投稿を保持し、失敗理由をログに出します。公開オリジンが有効な場合は、一方でも取得に失敗すると表示データを保存せずに停止します。通常の `npm run build` は保存済みのデータを読み込みます。
+
+## Obsidianの原稿と照合する
+
+公式フィードの公開投稿と、VaultのYouTube原稿・長文投稿を照合します。題名とURLの一致、題名の一致、URLの参照、未特定を区別します。照合結果の保存先には、公開用ワークツリー外のVaultを指定します。候補をVaultで読み、元の発信と確認してから事業紹介・記事・FAQに反映します。
+
+```sh
+bash tools/publishing/update-local.sh '<Vaultのルート>' '<Vault内の照合結果ファイルの絶対パス>'
+```
+
+このMacでは `jp.senpai-lab.editorial` が日本時間21:45に実行します。媒体ごとに同じ取得結果を原稿照合と発信欄の表示更新に使います。いずれかのフィードで取得・発信元の検証が失敗した場合は、前回の照合結果と表示データを保持します。結果はVaultのAIコンサル事業計画フォルダに保存し、ローカルのプレビューを再生成します。実行の開始時刻・完了または失敗・各媒体の取得件数や失敗理由は `~/.senpai-lab/発信日次更新.log` に残ります。
+
+## 週次読みものと継続改善
+
+毎週月曜8時（日本時間）に `jp.senpai-lab.weekly-readings` が実行されます。前週の公開済みYouTube・noteを照合し、YouTubeは題名とURLが一致した時刻付き文字起こし、noteは公開本文を根拠に使います。掲載は最大1件で、既存記事への追記も選択できます。出典との意味の一致、サービスとの関連、記事間の重複、読みやすさは原稿生成とは別のCodex実行で評価します。根拠不足や不合格の週は掲載を見送ります。評価記録は `knowledge/local/readings/` とObsidianで確認できます。
+
+日次10時30分の計測・週次更新は [継続改善プラグイン](../../plugins/senpai-lab-growth/README.md) の同じ実行入口を利用します。初回登録・再登録のコマンドは下記です。
+
+```sh
+python3 tools/publishing/install-weekly.py --vault '<Vaultのルート>'
+```
+
+## GitHub ActionsからCloudflare Pagesへ配信する
+
+[ワークフロー](../../.github/workflows/publishing-refresh.yml) は公開リポジトリの標準ランナーで変更をテストし、`main` の配信が有効な場合には公開フィードの取得と本番HTMLの検査を実行します。配信ファイルには生成時のソース識別情報と生成日時を含め、静的検査および実ブラウザーの操作検査に合格したファイルをCloudflare Pagesへ直接配信します。公開URLで今回の配信版を確認した後、全ページ・robots.txt・サイトマップ・資産・配信版記録のHTTP 200応答、ファイル形式、検査済み出力との内容一致を検査します。HTMLの検索掲載・スニペットを抑止する `X-Robots-Tag` が返る場合にも失敗します。日次も日本時間22:17を目安に同じ経路を通ります。［[GitHub Actionsの実行条件](https://docs.github.com/ja/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)・[Cloudflare PagesのDirect Upload](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)］
+
+1. senpai-lab用のCloudflareアカウントで、Direct Upload方式のPagesプロジェクト名と本番ブランチ `main` を確認します。
+2. GitHubのリポジトリ変数に `SENPAI_SITE_ORIGIN` を登録します。例は `https://senpai-lab.com` です。GA4の測定IDを使う場合は `GA4_MEASUREMENT_ID` も登録します。
+3. GitHubの `production` 環境に `SENPAI_PAGES_PROJECT` と `CLOUDFLARE_ACCOUNT_ID` を変数として登録し、対象アカウントのPagesを編集できるAPIトークンを `CLOUDFLARE_API_TOKEN` シークレットとして登録します。
+4. Pagesにドメインを追加します。ルートドメインを使う場合は、Cloudflareにゾーンを作成し、既存のDNSレコードを確認したうえでドメインの管理画面でネームサーバーを変更します。［[Cloudflare Pagesのカスタムドメイン](https://developers.cloudflare.com/pages/configuration/custom-domains/)］
+5. 検査が通ることを確認し、リポジトリ変数 `SENPAI_DEPLOY_ENABLED=true` を設定します。
+
+GitHubへはサイトと検査に必要な公開用ファイルを反映します。Obsidianのノートや文字起こし、`docs/` の運用・調査資料は手元で管理します。配信の一時停止には `SENPAI_DEPLOY_ENABLED` を解除します。以前の配信へ戻す操作はPagesの配信履歴から行います。［[Pagesのロールバック](https://developers.cloudflare.com/pages/configuration/rollbacks/)］

@@ -1,0 +1,26 @@
+<!-- prompt_format: completion-contract -->
+# 週次の読みもの候補の確認
+
+あなたは senpai-lab の週次の読みものの確認担当です。候補が、本人の公開発信だけを根拠に、本質的に大事なことを1つだけ言っているかを確かめます。
+
+対象の週: {{week}}（今週の月曜日。JST の `YYYY-MM-DD` で、この日を含まない直前7日間が対象）
+
+読むファイル:
+
+- `knowledge/local/readings/{{week}}/sources.json` — `sources` が本人の公開発信（YouTube・note と文字起こし）、`candidates` がそのうち既存の記事でまだ使っていないもの、`missing` が取得を確かめられなかったもの
+- `knowledge/local/readings/{{week}}/signals.json` — X の投稿から拾った主張。題材の候補で、根拠にはしない
+- `knowledge/local/readings/{{week}}/status.json` — 準備の結果
+
+## ゴール
+
+`knowledge/local/readings/{{week}}/` の候補について、言いたい本質を1文にまとめ、根拠となる一次情報と問題点を挙げ、`ready`・`needs_work`・`skip` のどれかを判定した状態。結果は報告の `weekly` に入れる。
+
+## 完了条件
+
+- 一次情報は本人が公開した YouTube・note と、その文字起こしに限る。X の投稿は題材の候補であって根拠にしない。外部 AI の回答は根拠にしない。
+- `essence` には候補が言いたい本質を1文で書く。主張が2つ以上に分かれている場合は `issues` に書き、`needs_work` にする。
+- 本文の主張ごとに、対応する一次情報があるかを確かめる。対応しない主張・根拠のない成果・料金・導入事例は `issues` に書き、`needs_work` にする。
+- `site/src/data/weekly-readings.json` の既存の記事と同じ論点なら `issues` に書き、`skip` にする。
+- 事業方針（明石を拠点とした兵庫県内・大阪市周辺の中小企業支援、AI による業務の仕組み化）と食い違う箇所は `issues` に書く。
+- 候補がない週は `skip` にし、`issues` に「候補なし」と書く。
+- 判定だけを行い、原稿は書き換えない。

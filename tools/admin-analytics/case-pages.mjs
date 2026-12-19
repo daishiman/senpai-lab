@@ -1,0 +1,266 @@
+// 相談案件の HTML。スクリプトは出さない。値は escape してから出す。
+import { escape, number, dataTable, lineChart, rankedBars, statTile, change } from './charts.mjs';
+import { CASE_CHOICES, CASE_POST_ACTION } from './case-store.mjs';
+
+const RULE_TEXT = '条件外が1つでもあれば対象外、3つとも適合なら有効、それ以外は判定保留です。判定結果だけを直接選ぶことはできません。';
+const GUIDANCE = [
+  ['地域と進め方', '初版の公開方針は、明石を拠点に神戸・加古川・姫路など兵庫県内と大阪市周辺の中小企業です。対面とオンラインで、訪問先と日程は個別に調整します。'],
+  ['主力サービスの対象', '主力はAIによる業務の仕組み化です。あわせてAI導入・業務改善支援と、AIの使い方相談・研修があります。'],
+  ['次のやり取り', '返信、見積もり、訪問の日程調整など、次のやり取りができるかを記録します。'],
+];
+
+function ready(context) {
+  return Boolean(context?.connected && context.ready && context.current && context.previous && context.windows?.current && context.windows?.previous);
+}
+
+function notice(context) {
+  const message = context?.message || '相談台帳は未接続です。件数は出していません。';
+  return `<section class="case-summary"><h2>相談台帳</h2><p class="case-note">${escape(message)}</p><p class="muted">受信メッセージの件数から実受付件数は推定しません。D1（ADMIN_CONTACTS）に tools/admin-analytics/case-schema.sql を適用すると、登録した案件だけを初回受付日で数えます。</p></section>`;
+}
+
+function formatWhen(iso) {
+  if (!iso) return '未確定';
+  const date = new Date(iso);
+  if (Number.isNaN(date.valueOf())) return '未確定';
+  return date.toLocaleString('ja-JP', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+function tiles(counts, period) {
+  const items = [
+    ['登録済み相談', counts.registered],
+    ['有効相談', counts.valid],
+    ['判定保留', counts.pending],
+    ['対象外', counts.excluded],
+  ];
+  const cells = items.map(([label, value]) => `<div class="case-tile"><span class="case-tile-label">${escape(label)}</span><strong class="case-tile-value">${number(value)}</strong></div>`).join('');
+  return `<div class="case-tiles" data-period="${escape(period)}">${cells}</div>`;
+}
+
+function definitionList(definitions) {
+  if (!definitions?.length) return '<p class="muted">定義版はまだありません。適用開始日は管理者が入力し、空のまま過去の案件へは適用しません。</p>';
+  const items = definitions.map(item => `<li>${escape(item.versionLabel)}（適用開始日 ${escape(item.effectiveFrom)}）</li>`).join('');
+  return `<h3>記録済みの定義版</h3><ul class="case-definitions">${items}</ul>`;
+}
+
+export function renderReachSummary(context, snapshot) {
+  const scopes = snapshot?.scopes ?? {};
+  const ga = scopes.ga4;
+  const search = scopes.overall;
+  const got = scope => Array.isArray(scope?.missing) ? 7 - scope.missing.length : 0;
+  const sumSearch = index => Object.values(search?.current ?? {}).reduce((sum,row)=>sum+row[index],0);
+  const events = Object.entries(ga?.current?.events ?? {}).filter(([key]) => / \/ interest_click_contact_(?:line|form)$/.test(key));
+  const clicks = events.reduce((sum,[,value])=>sum+value,0);
+  const tiles = [
+    {label:'Google検索の表示',value:got(search)?sumSearch(0):null,note:`${got(search)}/7日取得${search?.end? `・${search.end}まで`:''}`},
+    {label:'訪問セッション',value:got(ga)?ga.current.sessions:null,note:`${got(ga)}/7日取得${ga?.end? `・${ga.end}まで`:''}`},
+    {label:'LINE・フォームへのクリック',value:got(ga)&&events.length?clicks:null,note:events.length?'計測済みリンクイベント':'対象イベント未取得'},
+    {label:'登録済みの有効相談',value:ready(context)?context.current.valid:null,note:'初回受付日で集計'},
+  ];
+  let outcomes = notice(context);
+  if (ready(context)) {
+    const rows = context.inflows ?? [];
+    const known = rows.filter(row=>row.label!=='不明').reduce((sum,row)=>sum+row.current.registered,0);
+    outcomes = `<section><h2>有効相談が届いた認知経路</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),change(row.current.valid-row.previous.valid)]))}<p class="muted">相談時に確認した経路を案件台帳から集計します。認知経路が分からない場合は「不明」として残します。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>`;
+  }
+  const campaignDays=ga?.current?.campaign_days??0, beforeDays=ga?.previous?.campaign_days??0;
+  const compareCampaigns=campaignDays===7&&beforeDays===7;
+  const currentCampaigns=ga?.current?.campaigns??{}, priorCampaigns=ga?.previous?.campaigns??{};
+  const campaigns=[...new Set([...Object.keys(currentCampaigns),...(compareCampaigns?Object.keys(priorCampaigns):[])])].sort((a,b)=>(currentCampaigns[b]??0)-(currentCampaigns[a]??0));
+  const campaignTable=dataTable(['媒体 / 経路 / 発信名','訪問','前の7日','増減'],campaigns.map(name=>{
+    const count=currentCampaigns[name]??0;
+    const previous=compareCampaigns?(priorCampaigns[name]??0):null;
+    return [name,number(count),number(previous),previous===null?'—':change(count-previous)];
+  }));
+  return `<section><h2>認知から相談までの観測値</h2><div class="tiles">${tiles.map(statTile).join('')}</div><p class="muted">検索・訪問・リンク操作・相談は取得元と集計期間が異なります。個人単位の追跡や、これらの数値の割り算による成約率は行いません。</p><p><a href="/admin/analytics/?view=traffic">サイトの流入元と増減 →</a>　<a href="/admin/analytics/?view=destinations">リンクのクリック先 →</a></p></section>${outcomes}<section><h2>発信ごとのサイト流入</h2><p class="muted">GA4のUTM集計 ${number(campaignDays)}/7日取得・前の7日 ${number(beforeDays)}/7日取得。</p>${campaignDays?campaignTable:'<p class="notice">キャンペーン別の集計を待っています。</p>'}<p>発信リンクに UTM を付けると、動画・記事・投稿ごとの来訪を分析できます。</p></section><section><h2>発信媒体の到達範囲</h2><p>サイトへの流入はGA4で確認します。YouTube・note・Xの媒体内の表示や視聴は、各媒体の管理画面の集計が必要です。現時点でこの管理画面への取り込みは未設定です。</p></section>`;
+}
+
+export function renderCaseSummary(context) {
+  if (!ready(context)) return notice(context);
+  const current = context.windows.current;
+  const previous = context.windows.previous;
+  const undated = context.undated > 0 ? `<p>受付日が未確定の登録済み案件が ${number(context.undated)} 件あります。連絡を紐づけると、その最古の受信日時を初回受付日にします。</p>` : '';
+  const heldOut = context.heldOut > 0 ? `<p>社内テスト・プレビューとして集計から外している案件が ${number(context.heldOut)} 件あります。</p>` : '';
+  const timeline = Array.isArray(context.timeline) ? context.timeline : [];
+  const latest = timeline.at(-1)?.date;
+  const earliest = timeline[0]?.date;
+  const recentLength = latest && earliest ? Math.min(90, Math.round((Date.parse(latest)-Date.parse(earliest))/86400000)+1) : 0;
+  const recentDays = Array.from({length:recentLength},(_,index)=>new Date(Date.parse(latest)-(recentLength-1-index)*86400000).toISOString().slice(0,10));
+  const byDay = new Map(timeline.map(row=>[row.date,row]));
+  const history = timeline.length ? `<h3>有効相談の推移（登録済み）</h3>${lineChart({title:'有効相談数',days:recentDays,values:recentDays.map(day=>byDay.get(day)?.valid??0),showReference:false,note:'最大90日の台帳登録分'})}<details class="more history-records"><summary>全ての受付日の記録</summary>${dataTable(['受付日','登録済み','有効','保留','対象外'],timeline.slice().reverse().map(row=>[row.date,number(row.registered),number(row.valid),number(row.pending),number(row.excluded)]))}</details>` : '<p class="muted">受付日が記録された相談案件がまだありません。</p>';
+  return `<section class="case-summary"><h2>登録済みの相談</h2><p class="muted">日本時間の初回受付日で、登録した相談案件を数えています。同じ案件への再送や別窓口の連絡は1件です。受信メッセージの件数から実受付件数は推定していません。</p><h3>直近7日（${escape(current.start)}〜${escape(current.end)}）</h3>${tiles(context.current, 'current')}<h3>前の7日（${escape(previous.start)}〜${escape(previous.end)}）</h3>${tiles(context.previous, 'previous')}${undated}${heldOut}${history}${definitionList(context.definitions)}</section>`;
+}
+
+function hidden(name, value) {
+  return `<input type="hidden" name="${escape(name)}" value="${escape(value)}">`;
+}
+
+function options(items, current = '', placeholder = '') {
+  const head = placeholder ? `<option value="">${escape(placeholder)}</option>` : '';
+  return head + items.map(item => `<option value="${escape(item.value)}"${item.value === current ? ' selected' : ''}>${escape(item.label)}</option>`).join('');
+}
+
+function form({ operation, contactId, caseId = '', linkContactId = '', title, body, submit, quiet = false }) {
+  return `<form method="POST" action="${CASE_POST_ACTION}" class="case-form">${hidden('operation', operation)}${hidden('contact_id', contactId)}${caseId ? hidden('case_id', caseId) : ''}${linkContactId ? hidden('link_contact_id', linkContactId) : ''}<h3>${escape(title)}</h3>${body}<button type="submit"${quiet ? ' class="quiet"' : ''}>${escape(submit)}</button></form>`;
+}
+
+function guidance() {
+  const rows = GUIDANCE.map(([title, text]) => `<div><dt>${escape(title)}</dt><dd>${escape(text)}</dd></div>`).join('');
+  return `<dl class="case-guidance">${rows}</dl><p class="muted">${escape(RULE_TEXT)} 公開方針は目安です。三条件は管理者が選び、自動では判定しません。</p>`;
+}
+
+function classifyForm(context, linked) {
+  const conditions = linked.conditions ?? {};
+  const definitions = context.definitions ?? [];
+  const definitionOptions = definitions.map(item => ({
+    value: item.id,
+    label: `${item.versionLabel}（${item.effectiveFrom}〜）`,
+  }));
+  return form({
+    operation: 'case_classify',
+    contactId: context.contactId,
+    caseId: linked.id,
+    title: '三条件を記録する',
+    submit: '判定を記録する',
+    body: `<p class="muted">${escape(RULE_TEXT)}</p><div class="case-conditions"><label>地域と進め方<select name="condition_region">${options(CASE_CHOICES.conditions, conditions.region)}</select></label><label>主力サービスの対象<select name="condition_service">${options(CASE_CHOICES.conditions, conditions.service)}</select></label><label>次のやり取り<select name="condition_next">${options(CASE_CHOICES.conditions, conditions.next)}</select></label></div><label>既存の定義版<select name="definition_id">${options(definitionOptions, linked.definitionId || '', '新しい定義版を記録する')}</select></label><label>新しい定義版の名前<input name="version_label" maxlength="80" autocomplete="off"></label><label>適用開始日<input type="date" name="effective_from" autocomplete="off"></label><p class="muted">既存の定義版を選ばないときは、名前と適用開始日が必要です。開始日は空欄のまま保存しません。</p>`,
+  });
+}
+
+function updateForm(context, linked) {
+  return form({
+    operation: 'case_update',
+    contactId: context.contactId,
+    caseId: linked.id,
+    title: '受付の記録を修正する',
+    submit: '修正を保存する',
+    body: `<label>窓口<select name="channel">${options(CASE_CHOICES.channels, linked.channel)}</select></label><label>サービス分類<select name="service_class">${options(CASE_CHOICES.services, linked.serviceClass)}</select></label><label>確認できた流入元<input name="inflow" maxlength="120" value="${escape(linked.inflow || '不明')}"></label><label>メモ<textarea name="note" maxlength="2000">${escape(linked.note || '')}</textarea></label><label>集計<select name="countable"><option value="1"${linked.countable ? ' selected' : ''}>実受付に含める</option><option value="0"${linked.countable ? '' : ' selected'}>社内テスト・プレビューとして外す</option></select></label>`,
+  });
+}
+
+function linkActions(context, linked) {
+  const others = (context.cases ?? []).filter(item => item.id !== linked.id);
+  const transfer = others.length ? `<label>付け替え先<select name="case_id" required>${options(others.map(item => ({ value: item.id, label: item.label })), '', '案件を選ぶ')}</select></label>` : '<p class="muted">付け替え先の案件はまだありません。</p>';
+  const rows = (linked.links ?? []).map(link => {
+    const detach = form({
+      operation: 'case_detach',
+      contactId: context.contactId,
+      caseId: linked.id,
+      linkContactId: link.contactId,
+      title: '紐付けを外す',
+      submit: '外す',
+      quiet: true,
+      body: '',
+    });
+    const move = others.length ? form({
+      operation: 'case_transfer',
+      contactId: context.contactId,
+      linkContactId: link.contactId,
+      title: '別の案件へ付け替える',
+      submit: '付け替える',
+      quiet: true,
+      body: transfer,
+    }) : '';
+    return `<li class="case-link"><a href="/admin/analytics/?view=contacts&id=${escape(link.contactId)}">${escape(link.label)}</a>${link.current ? ' <span class="muted">この連絡</span>' : ''}${detach}${move}</li>`;
+  }).join('');
+  return `<h3>紐づいている連絡</h3><ul class="case-links">${rows}</ul>`;
+}
+
+function attachAnother(context, linked) {
+  const choices = context.unlinked ?? [];
+  if (!choices.length) return '';
+  return form({
+    operation: 'case_attach',
+    contactId: context.contactId,
+    caseId: linked.id,
+    title: '同じ案件に別の受信を紐づける',
+    submit: 'この案件に紐づける',
+    body: `<label>未紐付けの連絡<select name="link_contact_id" required>${options(choices.map(item => ({ value: item.id, label: item.label })), '', '連絡を選ぶ')}</select></label>`,
+  });
+}
+
+function linkedPanel(context, linked) {
+  const conditions = linked.conditions ?? {};
+  const verdict = CASE_CHOICES.verdicts.find(item => item.value === linked.verdict)?.label ?? linked.verdict;
+  const definition = linked.definitionVersion
+    ? `${linked.definitionVersion}（適用開始日 ${linked.definitionEffectiveFrom || '未記録'}）`
+    : '未記録';
+  const held = linked.countable ? '' : '<p class="case-note">この案件は社内テスト・プレビューとして集計に入っていません。</p>';
+  const withdraw = form({
+    operation: 'case_withdraw',
+    contactId: context.contactId,
+    caseId: linked.id,
+    title: '案件の登録を解除する',
+    submit: '登録を解除する',
+    quiet: true,
+    body: '<label class="case-check"><input type="checkbox" name="confirm" value="yes" required> 紐付けをすべて外し、集計から外す</label>',
+  });
+  return `<p>受付ID <code>${escape(linked.id)}</code></p><dl class="case-facts"><div><dt>現状</dt><dd>${escape(verdict)}</dd></div><div><dt>初回受付</dt><dd>${escape(formatWhen(linked.firstReceivedAt))}</dd></div><div><dt>窓口</dt><dd>${escape(CASE_CHOICES.channels.find(item => item.value === linked.channel)?.label ?? linked.channel)}</dd></div><div><dt>サービス分類</dt><dd>${escape(CASE_CHOICES.services.find(item => item.value === linked.serviceClass)?.label ?? linked.serviceClass)}</dd></div><div><dt>流入元</dt><dd>${escape(linked.inflow || '不明')}</dd></div><div><dt>定義版</dt><dd>${escape(definition)}</dd></div><div><dt>地域と進め方</dt><dd>${escape(CASE_CHOICES.conditions.find(item => item.value === conditions.region)?.label ?? '')}</dd></div><div><dt>主力サービスの対象</dt><dd>${escape(CASE_CHOICES.conditions.find(item => item.value === conditions.service)?.label ?? '')}</dd></div><div><dt>次のやり取り</dt><dd>${escape(CASE_CHOICES.conditions.find(item => item.value === conditions.next)?.label ?? '')}</dd></div></dl>${held}${classifyForm(context, linked)}<details class="more"><summary>同じ案件の連絡履歴・紐付け</summary>${linkActions(context, linked)}${attachAnother(context, linked)}</details><details class="more"><summary>受付情報を変更・案件登録を解除</summary>${updateForm(context, linked)}${withdraw}</details>`;
+}
+
+function unlinkedPanel(context) {
+  const cases = (context.cases ?? []).filter(item => item.id);
+  const attach = cases.length ? form({
+    operation: 'case_attach',
+    contactId: context.contactId,
+    title: '既存の案件に紐づける',
+    submit: '選んだ案件に紐づける',
+    body: `<label>案件<select name="case_id" required>${options(cases.map(item => ({ value: item.id, label: item.label })), '', '案件を選ぶ')}</select></label>`,
+  }) : '<p class="muted">紐づけ先にできる案件はまだありません。</p>';
+  const create = form({
+    operation: 'case_create',
+    contactId: context.contactId,
+    title: 'この連絡で案件を登録する',
+    submit: '案件として登録する',
+    body: `<label>窓口<select name="channel" required>${options(CASE_CHOICES.channels, '', '窓口を選ぶ')}</select></label><label>サービス分類<select name="service_class" required>${options(CASE_CHOICES.services, '', 'サービスを選ぶ')}</select></label><label>確認できた流入元<input name="inflow" maxlength="120" value="不明"></label><label>メモ<textarea name="note" maxlength="2000"></textarea></label>`,
+  });
+  return `<p>この連絡は、まだ相談案件に紐づいていません。メッセージ1件を1案件とは数えません。</p>${create}${attach}`;
+}
+
+function defineForm(context) {
+  return form({
+    operation: 'case_define',
+    contactId: context.contactId,
+    title: '定義版だけを登録する',
+    submit: '定義版を登録する',
+    quiet: true,
+    body: '<p class="muted">登録だけでは既存の案件に適用しません。</p><label>定義版の名前<input name="version_label" maxlength="80" autocomplete="off"></label><label>適用開始日<input type="date" name="effective_from" autocomplete="off"></label>',
+  });
+}
+
+export function renderCasePanel(context) {
+  if (!context?.connected || !context.ready) return notice(context);
+  if (!context.contact && !context.message) {
+    return '<section class="case-panel"><h2>相談案件</h2><p>問い合わせを開くと、案件の登録と紐付けができます。</p><p><a href="/admin/analytics/?view=contacts">問い合わせ一覧</a></p></section>';
+  }
+  if (!context.contact) {
+    return `<section class="case-panel"><h2>相談案件</h2><p class="case-note">${escape(context.message || '問い合わせが見つかりません。')}</p></section>`;
+  }
+  const body = context.linkedCase ? linkedPanel(context, context.linkedCase) : unlinkedPanel(context);
+  return `<section class="case-panel"><h2>この連絡の相談案件</h2><details class="more"><summary>有効相談の3条件と判定ルール</summary>${guidance()}</details>${body}<details class="more"><summary>判定基準の定義版を管理</summary>${defineForm(context)}</details></section>`;
+}
+
+export const caseStyles = `
+.case-summary,.case-panel{margin:20px 0}
+.case-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px;margin:12px 0 20px}
+.case-tile{display:grid;gap:4px;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+.case-tile-label{font-size:14px;color:var(--muted)}
+.case-tile-value{font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}
+.case-note{background:var(--alt);border-left:4px solid var(--accent);padding:12px}
+.case-form{display:grid;gap:12px;margin:16px 0;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--page)}
+.case-form h3{margin:0}
+.case-form label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.case-form input,.case-form select,.case-form textarea{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;background:var(--surface);color:var(--ink);min-height:44px}
+.case-form textarea{min-height:88px}
+.case-form button{justify-self:start;padding:8px 20px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent,#fff);font-weight:700;min-height:44px}
+.case-form button.quiet{background:transparent;color:var(--ink);border:1px solid var(--border)}
+.case-check{font-weight:500}
+.case-conditions{display:grid;gap:12px}
+.case-links{display:grid;gap:12px;padding:0;list-style:none}
+.case-link{padding:12px;border:1px solid var(--border);border-radius:10px}
+.case-facts,.case-guidance{display:grid;gap:8px;margin:12px 0}
+.case-facts div,.case-guidance div{display:grid;gap:2px}
+.case-facts dt,.case-guidance dt{font-size:13px;color:var(--muted)}
+.case-definitions{padding-left:1.2em}
+@media (min-width:720px){.case-conditions{grid-template-columns:repeat(3,minmax(0,1fr))}}
+`;

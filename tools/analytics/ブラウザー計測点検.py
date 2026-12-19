@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""仮の測定IDで作成した静的HTMLの計測を、通信を遮断して検証する。"""
+
+import argparse
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.sync_api import sync_playwright
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def events(page):
+    return page.evaluate("() => (window.dataLayer ?? []).filter(e => e[0] === 'event').map(e => e[1])")
+
+
+def event_parameters(page, name):
+    return page.evaluate("""(name) => {
+      const event = (window.dataLayer ?? []).find(item => item[0] === 'event' && item[1] === name);
+      return event?.[2] ?? {};
+    }""", name)
+
+
+def expect_once(page, name):
+    page.wait_for_function("(name) => window.dataLayer?.some(e => e[0] === 'event' && e[1] === name)", arg=name)
+    assert events(page).count(name) == 1, (name, events(page))
+
+
+def check_links(page, url):
+    page.goto(url + "/", wait_until="load")
+    assert page.locator('[data-analytics]').get_attribute("data-analytics") == "G-LOCALTEST"
+    assert not events(page)
+    page.locator('[data-analytics-choice="deny"]').click()
+    assert not events(page)
+    # 本文中の未観測リンクを固定バーの下に移動し、見えない範囲を除外できるか確認する。
+    hidden_link = page.locator('[data-interest-link="home_reading"]')
+    hidden_link.evaluate("(link) => { link.style.cssText = 'position:fixed;top:0;left:40px;z-index:1' }")
+    page.locator('[data-analytics-choice="allow"]').click()
+    page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
+    for key in ("header_contact", "footer_contact"):
+        expect_once(page, "interest_view_" + key)
+        assert "interest_click_" + key not in events(page)
+    for key in ("home_harness_detail", "home_harness_price"):
+        page.locator(f'[data-interest-link="{key}"]').evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
+        expect_once(page, "interest_view_" + key)
+        assert "interest_click_" + key not in events(page)
+    assert "interest_view_home_reading" not in events(page)
+    hidden_link.evaluate("(link) => { link.style.top = '50vh' }")
+    expect_once(page, "interest_view_home_reading")
+    hidden_link.evaluate("(link) => link.removeAttribute('style')")
+    # 実際のキーボード・ポインター操作を記録し、ページ遷移だけを抑止する。
+    page.evaluate("""() => document.addEventListener('click', event => {
+      if (event.target.closest('a[href]')) event.preventDefault()
+    })""")
+    header = page.locator('[data-interest-link="header_contact"]')
+    header.focus()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Enter")
+    assert header.evaluate("(link) => document.activeElement === link")
+    footer = page.locator('[data-interest-link="footer_contact"]')
+    footer.click()
+    footer.click()
+    for key in ("header_contact", "footer_contact"):
+        expect_once(page, "interest_view_" + key)
+        expect_once(page, "interest_click_" + key)
+        assert event_parameters(page, "interest_click_" + key).get("link_destination") == "/contact/"
+    # クエリ・fragment・userinfoや個人情報に見えるpath要素はGA4へ送らない。
+    tracked = page.locator('[data-interest-link="home_harness_detail"]')
+    tracked.evaluate("link => { link.href = 'https://example.test/users/test%40example.com/12345678?email=person%40example.com#account' }")
+    tracked.click()
+    params = event_parameters(page, "interest_click_home_harness_detail")
+    assert params.get("link_destination") == "https://example.test/users/:redacted/:redacted", params
+    assert "person" not in str(params) and "?" not in str(params) and "#" not in str(params)
+    # 個別の集計対象リンク以外も、同意済みの遷移先イベントを取得する。
+    generic = page.locator('.fixed-footer a[href="/faq/"]').first
+    generic.click()
+    assert event_parameters(page, "site_link_click").get("link_destination") == "/faq/"
+    page.locator('[data-analytics-choice="deny"]').click()
+    before = events(page)
+    header.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(150)
+    assert events(page) == before
+
+
+def check_article(page, url, route):
+    page.clock.install()
+    page.goto(url + route, wait_until="load")
+    page.locator('[data-analytics-choice="allow"]').click()
+    sections = page.locator('[data-interest-section^="article_part_"]')
+    assert sections.count() >= 4
+    for i in range(sections.count()):
+        section = sections.nth(i)
+        key = section.get_attribute("data-interest-section")
+        section.evaluate("(section) => section.scrollIntoView({block:'center', behavior:'instant'})")
+        expect_once(page, "interest_section_view_" + key)
+        # 記事の第4節を含め、20秒の経過までフォーカスが連続している場合だけ記録する。
+        if i == 0:
+            page.evaluate("""() => {
+              Object.defineProperty(document, 'hasFocus', { configurable:true, value:() => false });
+              window.dispatchEvent(new Event('blur'));
+            }""")
+            page.clock.fast_forward(21_000)
+            assert "interest_20s_" + key not in events(page)
+            page.evaluate("""() => {
+              delete document.hasFocus;
+              window.dispatchEvent(new Event('focus'));
+            }""")
+            # フォーカス回復後、画面中央で再観測を開始する。
+            page.wait_for_timeout(250)
+        page.clock.fast_forward(20_100)
+        expect_once(page, "interest_20s_" + key)
+        page.clock.fast_forward(20_100)
+        assert events(page).count("interest_20s_" + key) == 1
+
+
+def check_dialogs(page, url):
+    page.add_init_script("localStorage.setItem('analytics-consent', 'deny')")
+    page.clock.install()
+    for key, trigger_selector, dialog_id in (
+        ("home_intro", ".photo-enlarge", "activity-photo-dialog"),
+        ("home_services", "[data-open-guide]", "service-guide-dialog"),
+    ):
+        page.goto(url + "/", wait_until="load")
+        page.locator('[data-analytics]').evaluate("(settings) => { settings.open = true }")
+        # 同意時は未表示にしておき、ダイアログで覆われてから画面内に戻す。
+        barred = page.locator('[data-interest-link="header_contact"], [data-interest-link="footer_contact"]')
+        for link in barred.all():
+            link.evaluate("(link) => { link.style.display = 'none' }")
+        body_link = page.locator('[data-interest-link="home_reading"]')
+        body_link.evaluate("(link) => { link.style.display = 'none' }")
+        page.locator('[data-analytics-choice="allow"]').click()
+        trigger = page.locator(trigger_selector)
+        trigger.evaluate("(trigger) => trigger.scrollIntoView({block:'center', behavior:'instant'})")
+        expect_once(page, "interest_section_view_" + key)
+        page.clock.fast_forward(10_000)
+        assert "interest_20s_" + key not in events(page)
+
+        trigger.click()
+        dialog = page.locator("#" + dialog_id)
+        assert dialog.evaluate("(dialog) => dialog.open")
+        for link in barred.all():
+            link.evaluate("(link) => link.removeAttribute('style')")
+        body_link.evaluate("(link) => { link.style.cssText = 'position:fixed;top:50vh;left:40px;z-index:1' }")
+        page.clock.fast_forward(21_000)
+        page.wait_for_timeout(250)
+        assert "interest_20s_" + key not in events(page)
+        for link_key in ("header_contact", "footer_contact", "home_reading"):
+            assert "interest_view_" + link_key not in events(page)
+
+        page.keyboard.press("Escape")
+        assert not dialog.evaluate("(dialog) => dialog.open")
+        trigger.evaluate("(trigger) => trigger.scrollIntoView({block:'center', behavior:'instant'})")
+        for link_key in ("header_contact", "footer_contact", "home_reading"):
+            expect_once(page, "interest_view_" + link_key)
+        page.wait_for_timeout(250)
+        page.clock.fast_forward(10_000)
+        assert "interest_20s_" + key not in events(page)
+        page.clock.fast_forward(10_100)
+        expect_once(page, "interest_20s_" + key)
+        assert events(page).count("interest_section_view_" + key) == 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist", type=Path, required=True, help="G-LOCALTESTでビルドした静的HTMLのフォルダ")
+    parser.add_argument("--chrome", help="Chromeの実行ファイル")
+    args = parser.parse_args()
+    route = next(("/" + file.relative_to(args.dist).as_posix().removesuffix("index.html")
+                  for file in sorted((args.dist / "articles").glob("*/index.html"))
+                  if 'data-interest-section="article_part_4"' in file.read_text(encoding="utf-8")), None)
+    if not route:
+        parser.error("第4節を含む記事の静的出力がありません。")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=args.dist))
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        with sync_playwright() as engine:
+            browser = engine.chromium.launch(executable_path=args.chrome) if args.chrome else engine.chromium.launch()
+            try:
+                for motion in ("reduce", "no-preference"):
+                    for width in (1280, 375):
+                        context = browser.new_context(viewport={"width": width, "height": 900}, reduced_motion=motion)
+                        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+                        page = context.new_page()
+                        page.set_default_timeout(10000)
+                        check_links(page, url)
+                        print(f"{width}px・{motion} リンク計測確認済み。", flush=True)
+                        context.close()
+                        context = browser.new_context(viewport={"width": width, "height": 900}, reduced_motion=motion)
+                        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+                        page = context.new_page()
+                        page.set_default_timeout(10000)
+                        check_article(page, url, route)
+                        context.close()
+                        context = browser.new_context(viewport={"width": width, "height": 900}, reduced_motion=motion)
+                        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+                        page = context.new_page()
+                        page.set_default_timeout(10000)
+                        check_dialogs(page, url)
+                        context.close()
+                        print(f"{width}px・{motion} 固定バー、本文リンク、クリック、記事の全節、同意・フォーカス・ダイアログを確認しました。", flush=True)
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+if __name__ == "__main__":
+    main()

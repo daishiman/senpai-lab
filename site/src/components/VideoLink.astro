@@ -1,0 +1,59 @@
+---
+import { formatSiteDate } from '../lib/site-data'
+import { youtubeVideo } from '../lib/youtube'
+
+interface VideoReference { url: string; title: string; sourceId?: string }
+interface Props { links: VideoReference[]; publishedAt?: string }
+
+const { links, publishedAt } = Astro.props
+const [first, ...additional] = links
+const video = youtubeVideo(first.url)
+if (!video) throw new Error(`YouTube動画のURLを確認してください: ${first.url}`)
+const chapters = additional.map(link => ({ ...link, timestamp: youtubeVideo(link.url)?.timestamp }))
+const thumbnails = import.meta.glob<string>('../assets/youtube/*.jpg', { eager: true, query: '?url', import: 'default' })
+const thumbnail = thumbnails[`../assets/youtube/${video.id}.jpg`]
+---
+
+<div class="video-link-card">
+  <a class="video-link" href={first.url} data-source-id={first.sourceId} data-publication-channel="youtube">
+    <span class="video-thumbnail" aria-hidden="true">
+      {thumbnail && <img src={thumbnail} width="320" height="180" alt="" loading="lazy" decoding="async" />}
+      <span class="play-icon"></span>
+    </span>
+    <span class="video-description">
+      <span class="video-meta">YouTubeで見る {video.timestamp && <span>・{video.timestamp}〜</span>}</span>
+      <span class="video-title">{first.title}</span>
+      {publishedAt && <time datetime={publishedAt}>{formatSiteDate(publishedAt)}</time>}
+    </span>
+  </a>
+  {chapters.length > 0 && (
+    <ul class="video-chapters" aria-label="同じ動画の関連箇所">
+      {chapters.map(link => (
+        <li><a href={link.url} data-source-id={link.sourceId} data-publication-channel="youtube">
+          <span>{link.title}</span>{link.timestamp && <span class="chapter-time">{link.timestamp}〜</span>}
+        </a></li>
+      ))}
+    </ul>
+  )}
+</div>
+
+<style>
+  .video-link-card { min-width: 0; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); }
+  .video-link { display: grid; grid-template-columns: min(42%, 9.5rem) minmax(0, 1fr); gap: .65rem; align-items: center; padding: .55rem; min-height: 44px; color: var(--text); text-decoration: none; border-radius: .65rem; }
+  .video-thumbnail { position: relative; display: grid; place-items: center; overflow: hidden; aspect-ratio: 16 / 9; border-radius: .35rem; background: var(--surface-alt); }
+  .video-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .play-icon { position: relative; display: grid; place-items: center; width: 2.2rem; height: 1.65rem; border-radius: .38rem; background: #c52a2a; box-shadow: 0 .15rem .55rem #0005; }
+  .play-icon::before { content: ''; width: 0; height: 0; border-top: .34rem solid transparent; border-bottom: .34rem solid transparent; border-left: .55rem solid #fff; margin-left: .13rem; }
+  .video-description { display: grid; gap: .15rem; min-width: 0; line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; }
+  .video-meta { color: var(--accent); font-size: .78rem; font-weight: 650; }
+  .video-title { font-size: .93rem; font-weight: 650; }
+  .video-link:hover .video-title { color: var(--accent); text-decoration: underline; text-underline-offset: .22em; }
+  time { color: var(--muted); font-size: .8rem; }
+  .video-chapters { margin: 0 .55rem; padding: 0; list-style: none; }
+  .video-chapters li { border-top: 1px solid var(--border); margin: 0; }
+  .video-chapters a { display: flex; align-items: center; justify-content: space-between; gap: .45rem; min-height: 44px; padding: .45rem 0; font-size: .87rem; line-height: 1.55; }
+  .chapter-time { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+  @media (max-width: 375px) {
+    .video-link { grid-template-columns: 5.3rem minmax(0, 1fr); gap: .45rem; }
+  }
+</style>

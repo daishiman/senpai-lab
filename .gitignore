@@ -1,0 +1,22 @@
+/site/node_modules/
+/site/dist/
+/site/.site-rollback-*/
+/site/.astro/
+/site/docs/product/design-conformance.json
+/site/.env
+/site/.env.*
+!/site/.env.example
+/.wrangler/
+__pycache__/
+/tools/aio/results/
+/docs/
+/knowledge/local/
+.coverage
+.coverage.*
+/.build/antigravity/
+
+# Pages開発用の資格情報
+/.dev.vars
+/.dev.vars.*
+/.env
+/.env.*

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "senpai-lab-growth/run-cross-review/review.schema.json",
+  "title": "独立レビューの結果",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "findings"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "全体の所見"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "severity",
+          "category",
+          "file",
+          "line",
+          "problem",
+          "evidence",
+          "fix"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "R1のような通し番号"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "security",
+              "privacy",
+              "policy",
+              "ux",
+              "data",
+              "test",
+              "docs",
+              "automation"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "リポジトリ相対パス"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string",
+            "description": "確認した根拠。推測なら未確認と書く"
+          },
+          "fix": {
+            "type": "string",
+            "description": "具体的な直し方"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,260 @@
+---
+import Analytics from '../components/Analytics.astro'
+import '../styles/motion.css'
+import Breadcrumbs from '../components/Breadcrumbs.astro'
+import SiteNavigation from '../components/SiteNavigation.astro'
+import { works } from '../data/works'
+import { analyticsId, canonicalUrl, pageOverrides, palette, site } from '../lib/site-data'
+
+interface Props {
+  title: string
+  searchTitle?: string
+  description: string
+  entity?: Record<string, unknown>
+  shareImage?: { src: string; alt: string; width: number; height: number }
+  fullWidth?: boolean
+  layout?: 'standard' | 'wide' | 'reading'
+}
+
+const { title, searchTitle, description, entity, shareImage, fullWidth = false, layout = 'standard' } = Astro.props
+const pathname = Astro.url.pathname
+const seo = pageOverrides[pathname]
+const pageTitle = `${seo?.title ?? searchTitle ?? title} | ${site.brand}`
+const pageDescription = seo?.description ?? description
+const canonical = canonicalUrl(pathname)
+const services = { url: '/services/', label: 'サービス' }
+const articles = { url: '/articles/', label: '読みもの' }
+const activities = { url: '/works/', label: '活動・発信' }
+const parent = [services, articles, activities].find(({ url }) => url !== pathname && pathname.startsWith(url))
+const socialImage = shareImage ?? works.find(work => work.id === 'akashi-ai-meetup')?.photos?.[0]
+const socialImageUrl = socialImage && canonicalUrl(socialImage.src)
+const socialType = entity?.['@type'] === 'Article' ? 'article' : 'website'
+const themeStyle = {
+  '--page': palette.page,
+  '--surface': palette.surface,
+  '--surface-alt': palette.surfaceAlt,
+  '--text': palette.text,
+  '--muted': palette.muted,
+  '--accent': palette.accent,
+  '--accent-hover': palette.accentHover,
+  '--accent-text': palette.accentText,
+  '--border': palette.border,
+}
+const structuredData = !site.preview && entity
+  ? JSON.stringify(entity).replace(/</g, '\\u003c')
+  : null
+---
+
+<!doctype html>
+<html lang="ja" style={themeStyle}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={pageDescription} />
+    <link rel="icon" type="image/svg+xml" href="/images/senpai-lab-mark.svg" />
+    {site.preview && <meta name="robots" content="noindex" />}
+    {canonical && (
+      <>
+        <link rel="canonical" href={canonical} />
+        <meta property="og:url" content={canonical} />
+        <meta property="og:type" content={socialType} />
+        <meta property="og:locale" content="ja_JP" />
+        <meta property="og:site_name" content={site.brand} />
+        <meta property="og:title" content={pageTitle} />
+        <meta property="og:description" content={pageDescription} />
+        <meta name="twitter:card" content={socialImage && socialImage.width > socialImage.height ? 'summary_large_image' : 'summary'} />
+        {socialImageUrl && socialImage && (
+          <>
+            <meta property="og:image" content={socialImageUrl} />
+            <meta property="og:image:alt" content={socialImage.alt} />
+            <meta property="og:image:width" content={String(socialImage.width)} />
+            <meta property="og:image:height" content={String(socialImage.height)} />
+          </>
+        )}
+      </>
+    )}
+    {structuredData && <script type="application/ld+json" set:html={structuredData} />}
+  </head>
+  <body>
+    <a class="skip" href="#main">本文へ移動</a>
+    <header class="site-header">
+      <div class="frame masthead">
+        <div class="brand-line">
+          <a class="brand" href="/" aria-current={pathname === '/' ? 'page' : undefined}>
+            <img src="/images/senpai-lab-mark.svg" width="30" height="36" alt="" />
+            <span class="brand-wordmark">{site.brand}</span>
+          </a>
+          {site.preview && <span class="preview-note">確認用プレビュー</span>}
+        </div>
+        <SiteNavigation {pathname} />
+      </div>
+    </header>
+    <main class={fullWidth ? 'full-width-main' : `frame content-${layout}`} id="main" tabindex="-1">
+      {parent && <Breadcrumbs {parent} current={title} />}
+      {fullWidth || layout !== 'standard' ? <slot /> : <div class="content-column"><slot /></div>}
+    </main>
+    <footer class="site-footer">
+      <ul class="frame footer-links" aria-label="発信と運営方針">
+        <li><a href="/news/">お知らせ</a></li>
+        <li><a href="/#publishing">YouTube・note</a></li>
+        <li><a href="/ai-policy/">AI活用方針</a></li>
+        <li><a href="/customer-harassment-policy/">カスタマーハラスメントに対する基本方針</a></li>
+      </ul>
+      {analyticsId && <Analytics measurementId={analyticsId} />}
+      <div class="fixed-footer">
+        <nav class="frame footer-bar" aria-label="フッターの主なリンク">
+          <a class="text-link" href="/faq/">よくある質問</a>
+          <a class="text-link" href="/privacy/">プライバシー</a>
+          <a class="text-link" href="/contact/" data-interest-link="footer_contact">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
+
+<script>
+  import { initSiteMotion } from '../lib/site-motion'
+
+  initSiteMotion()
+  const analytics = document.querySelector<HTMLDetailsElement>('#analytics-settings')
+  if (analytics) {
+    const openLinkedAnalytics = () => {
+      if (location.hash !== '#analytics-settings') return
+      analytics.open = true
+      analytics.querySelector('summary')?.focus()
+    }
+    openLinkedAnalytics()
+    window.addEventListener('hashchange', openLinkedAnalytics)
+    document.querySelector('main a[href="#analytics-settings"]')?.addEventListener('click', () => {
+      analytics.open = true
+    })
+  }
+</script>
+
+<style is:global>
+  *, *::before, *::after { box-sizing: border-box; }
+  html {
+    --site-header-height: calc(4.8rem + 1px);
+    --site-footer-height: calc(3.5rem + 1px + env(safe-area-inset-bottom));
+    --prose-measure: 38ic;
+    --site-frame: 68rem;
+    --reading-column: 42rem;
+    --column-gap: clamp(1.5rem, 3vw, 2.5rem);
+    --frame-gutter: clamp(1rem, 2.5vw, 1.75rem);
+    scrollbar-gutter: stable;
+    scroll-padding-block: var(--site-header-height) var(--site-footer-height);
+  }
+  html:has(dialog[open]) { overflow: hidden; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding-block-end: var(--site-footer-height);
+    background: var(--page);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif;
+    line-height: 1.85;
+    line-break: strict;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+  a { color: var(--accent); text-underline-offset: .24em; text-decoration-thickness: .06em; }
+  a:hover { color: var(--accent-hover); text-decoration-thickness: .11em; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+  img { display: block; max-width: 100%; }
+  .frame { width: min(calc(100% - var(--frame-gutter) * 2), var(--site-frame)); margin-inline: auto; }
+  .content-column { width: min(100%, var(--reading-column)); }
+  .content-split {
+    display: grid;
+    grid-template-columns: minmax(0, var(--reading-column)) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--column-gap);
+  }
+  .content-split > * { min-width: 0; }
+  .content-split.with-outline > .page-outline { grid-column: 2; grid-row: 1; }
+  .content-split.with-outline > .content-column { grid-column: 1; grid-row: 1; }
+  .site-header { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .masthead { display: flex; align-items: center; justify-content: space-between; gap: .65rem 1.5rem; min-height: 4.8rem; padding-block: .65rem; }
+  .brand { display: inline-flex; align-items: center; gap: .6rem; min-height: 44px; color: var(--text); line-height: 1.18; text-decoration: none; white-space: nowrap; }
+  .brand-wordmark { font-weight: 750; font-size: 1.55rem; letter-spacing: -.035em; }
+  .brand-line { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .9rem; }
+  main { min-height: 68vh; padding-block: 1.15rem clamp(3rem, 6vw, 6rem); font-size: 1.0625rem; }
+  main.full-width-main { padding-block: 0; }
+  .preview-note { color: var(--muted); font-size: .72rem; white-space: nowrap; }
+  .intro { padding-block: clamp(1.7rem, 5vw, 3.5rem) clamp(1.65rem, 4vw, 2.9rem); }
+  .intro p { margin-block: .8rem 0; color: var(--muted); font-size: clamp(1rem, 1.45vw, 1.1rem); }
+  .intro p + p { margin-block-start: .55rem; }
+  .intro .eyebrow { margin: 0 0 .65rem; font-size: .85rem; }
+  h1, h2, h3 { color: var(--text); font-feature-settings: "palt"; word-break: auto-phrase; }
+  h1 { margin: 0; font-size: clamp(2.05rem, 5.2vw, 4.25rem); line-height: 1.22; text-wrap: balance; }
+  .intro h1 { font-size: clamp(2rem, 4.6vw, 3.3rem); }
+  h2 { margin: 0 0 1.15rem; font-size: clamp(1.5rem, 2.9vw, 2.45rem); line-height: 1.38; }
+  h3 { margin: 0; font-size: 1.13rem; line-height: 1.55; }
+  main :where(p, dd, li:not(:has(*))) {
+    max-inline-size: 38em;
+    max-inline-size: var(--prose-measure);
+    word-break: auto-phrase;
+    text-wrap: pretty;
+  }
+  main section { padding-block: clamp(1.75rem, 4vw, 3rem); border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
+  li + li { margin-top: .3rem; }
+  .subtle { color: var(--muted); }
+  .eyebrow { margin: 0 0 .45rem; color: var(--muted); font-size: .82rem; font-weight: 700; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; padding: clamp(1rem, 3vw, 1.5rem); }
+  .action { display: inline-flex; justify-content: center; align-items: center; gap: .7rem; min-height: 48px; padding: .6rem 1.25rem; border-radius: 2rem; background: var(--accent); color: var(--accent-text); font-weight: 700; text-decoration: none; }
+  .action:hover { background: var(--accent-hover); color: var(--accent-text); }
+  .action-secondary { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); }
+  .action-secondary:hover { background: var(--surface-alt); color: var(--accent-hover); }
+  .text-link { display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; min-width: 44px; font-weight: 650; }
+  .back-link, .bottom-link { margin-top: 1.6rem; }
+  .related-sources { max-width: 42rem; margin-top: 1rem; border-top: 1px solid var(--border); }
+  .related-sources:not(details) { padding-block-start: .65rem; }
+  .related-sources summary { cursor: pointer; padding-block: .65rem; min-height: 44px; color: var(--accent); font-weight: 650; }
+  .site-footer { background: var(--surface); border-top: 1px solid var(--border); }
+  .fixed-footer { position: fixed; z-index: 10; inset: auto 0 0; padding-bottom: env(safe-area-inset-bottom); background: var(--surface-alt); border-top: 1px solid var(--border); }
+  .footer-bar { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; min-height: 3.5rem; }
+  .footer-bar a { font-size: clamp(.8rem, 3.5vw, .95rem); }
+  .footer-links { display: flex; align-items: center; flex-wrap: wrap; gap: .1rem 1.25rem; padding: .75rem 0; list-style: none; }
+  .footer-links li { margin: 0; }
+  .footer-links a { display: inline-flex; align-items: center; min-height: 44px; font-size: .9rem; }
+  .skip { position: fixed; top: .5rem; left: .5rem; z-index: 11; background: var(--surface); padding: .5rem; transform: translateY(-200%); }
+  .skip:focus { transform: none; }
+  dialog.floating-panel {
+    --closed-panel-transform: translateY(1rem) scale(.94);
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 1.15rem;
+    padding: 0;
+    opacity: 0;
+    transform: var(--closed-panel-transform);
+    transition: opacity var(--motion-reveal) ease, transform var(--motion-panel) var(--motion-ease), display var(--motion-panel) allow-discrete, overlay var(--motion-panel) allow-discrete;
+    box-shadow: 0 1.6rem 5rem #17292545;
+  }
+  dialog.floating-panel[open] { opacity: 1; transform: none; }
+  dialog.floating-panel::backdrop {
+    background: #172925a0;
+    opacity: 0;
+    transition: opacity var(--motion-reveal) ease, display var(--motion-panel) allow-discrete, overlay var(--motion-panel) allow-discrete;
+  }
+  dialog.floating-panel[open]::backdrop { opacity: 1; }
+  @starting-style {
+    dialog.floating-panel[open] { opacity: 0; transform: var(--closed-panel-transform); }
+    dialog.floating-panel[open]::backdrop { opacity: 0; }
+  }
+  @media (max-width: 800px) {
+    html { --site-header-height: calc(6.65rem + 1px); }
+    .masthead { align-items: flex-start; flex-direction: column; gap: .15rem; padding-block: .65rem .35rem; }
+    .brand-line { width: 100%; justify-content: space-between; }
+    main { font-size: 1rem; }
+    main :where(p, dd, li:not(:has(*))) { word-break: normal; }
+  }
+  @media (max-width: 1023px) {
+    .content-split { grid-template-columns: minmax(0, 1fr); width: min(100%, var(--reading-column)); }
+    .content-split.with-outline > .page-outline { grid-column: 1; grid-row: 1; }
+    .content-split.with-outline > .content-column { grid-column: 1; grid-row: 2; }
+  }
+  @media (max-width: 370px) {
+    html { scrollbar-gutter: auto; }
+  }
+</style>

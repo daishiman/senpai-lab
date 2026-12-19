@@ -1,0 +1,107 @@
+"""本番URLから取得したHTTP応答を、検査済みの配信ファイルと照合する。"""
+
+import argparse
+from http.client import HTTPException
+from mimetypes import guess_type
+from pathlib import Path
+import re
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+BLOCKED_ROBOTS = re.compile(r"\b(?:noindex|none|nosnippet)\b|\bmax-snippet\s*:\s*0\b", re.IGNORECASE)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def verify_response(origin, route, expected, *, content_types):
+    body, content_type, robots = read_response(origin + route, len(expected))
+    if content_type not in content_types:
+        raise ValueError(f"{route} Content-Typeが配信ファイルの形式と一致しません。")
+    if "text/html" in content_types and any(BLOCKED_ROBOTS.search(header) for header in robots):
+        raise ValueError(f"{route} X-Robots-Tagに検索掲載・スニペットを抑止する指定があります。")
+    if body != expected:
+        raise ValueError(f"{route} 本番の応答が今回の検査済みファイルと一致していません。")
+    print(f"{route} HTTP 200・配信内容一致", flush=True)
+
+
+def read_response(url, limit):
+    """直接応答の検査と読み取り上限を配信後照合・定期監視で共有する。"""
+    route = urlsplit(url).path
+    request = Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "senpai-lab-health-check/1.0"})
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=8) as response:
+            if response.status != 200 or response.geturl() != url:
+                raise ValueError(f"{route} 本番URLの直接応答がHTTP 200になっていません。")
+            body = response.read(limit + 1)
+            if len(body) > limit:
+                raise ValueError(f"{route} 応答が確認可能な容量を超えています。")
+            length = response.headers.get("Content-Length")
+            if length is not None and (not str(length).isdigit() or len(body) != int(length)):
+                raise ValueError(f"{route} HTTP応答の長さが一致しません。")
+            if not response.headers.get("Content-Type"):
+                raise ValueError(f"{route} HTTP応答にContent-Typeがありません。")
+            return body, response.headers.get_content_type(), response.headers.get_all("X-Robots-Tag", [])
+    except HTTPError as error:
+        raise ValueError(f"{route} HTTP {error.code} のため直接応答を確認できません。") from error
+    except (URLError, HTTPException, OSError) as error:
+        raise ValueError(f"{route} HTTP応答を確認できません（{type(error).__name__}）。") from error
+
+
+def asset_content_types(path):
+    mime, _ = guess_type(path)
+    if Path(path).suffix.lower() in {".js", ".mjs"}:
+        return {"text/javascript", "application/javascript"}
+    if Path(path).suffix.lower() == ".ico":
+        return {"image/vnd.microsoft.icon", "image/x-icon"}
+    return {mime} if mime else set()
+
+
+def verify(dist, origin):
+    pages = sorted(dist.rglob("index.html"))
+    if not pages or not (dist / "index.html").is_file():
+        raise ValueError("検査済みの配信ファイルがありません。")
+    content_types = {"robots.txt": {"text/plain"}, "sitemap.xml": {"application/xml", "text/xml"}, "index.html": {"text/html"}}
+    for file in [dist / "robots.txt", dist / "sitemap.xml", *pages]:
+        route = "/" + file.relative_to(dist).as_posix().removesuffix("index.html")
+        verify_response(origin, route, file.read_bytes(), content_types=content_types[file.name])
+
+    if (dist / "build-info.json").is_file():
+        verify_response(origin, "/build-info.json", (dist / "build-info.json").read_bytes(), content_types={"application/json"})
+    if (dist / "release-check.txt").is_file():
+        verify_response(origin, "/release-check.txt", (dist / "release-check.txt").read_bytes(), content_types={"text/plain"})
+
+    verified = set(pages) | {dist / name for name in ("robots.txt", "sitemap.xml", "build-info.json", "release-check.txt")}
+    assets = sorted(file for file in dist.rglob("*") if file.is_file() and file not in verified)
+    for file in assets:
+        route = "/" + quote(file.relative_to(dist).as_posix())
+        allowed = asset_content_types(file.name)
+        if not allowed:
+            raise ValueError(f"{route} 配信ファイルの形式を判別できません。")
+        verify_response(origin, route, file.read_bytes(), content_types=allowed)
+    print(f"本番の{len(pages)}ページ・robots.txt・サイトマップ・資産{len(assets)}件の反映を確認しました。")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--dist", required=True, type=Path)
+    cli.add_argument("--origin", required=True)
+    args = cli.parse_args()
+    parsed = urlsplit(args.origin)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or args.origin != f"https://{parsed.netloc}":
+        cli.error("本番オリジンは末尾スラッシュなしのHTTPS URLを指定してください。")
+    try:
+        verify(args.dist, args.origin)
+    except (URLError, HTTPException, OSError, ValueError) as error:
+        print(f"本番URLの確認に失敗しました。{error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

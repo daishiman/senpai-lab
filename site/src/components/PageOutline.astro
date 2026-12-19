@@ -1,0 +1,38 @@
+---
+interface Props {
+  label: string
+  links: { href: string; label: string; interest?: string }[]
+}
+
+const { label, links } = Astro.props
+---
+
+<details class="page-outline" data-page-outline>
+  <summary>{label}</summary>
+  <nav aria-label={label}>
+    <ul>
+      {links.map(link => <li><a href={link.href} data-interest-link={link.interest}>{link.label}</a></li>)}
+    </ul>
+  </nav>
+</details>
+
+<script>
+  const desktop = matchMedia('(min-width: 1024px)')
+  for (const outline of document.querySelectorAll<HTMLDetailsElement>('[data-page-outline]')) {
+    const setInitialState = () => { outline.open = desktop.matches }
+    setInitialState()
+    desktop.addEventListener('change', setInitialState)
+  }
+</script>
+
+<style>
+  .page-outline { border-radius: .65rem; border: 1px solid var(--border); background: var(--surface); padding: .65rem 1rem; }
+  .page-outline summary { min-height: 44px; cursor: pointer; padding-block: .45rem; color: var(--text); font-size: .95rem; font-weight: 700; }
+  .page-outline ul { padding: 0; margin: .15rem 0; list-style: none; }
+  .page-outline li { margin: 0; border-top: 1px solid var(--border); }
+  .page-outline a { display: flex; align-items: center; min-height: 44px; padding: .35rem 0; font-size: .92rem; line-height: 1.55; color: var(--accent); transition: color var(--motion-quick) ease; }
+  .page-outline a:hover { color: var(--accent-hover); }
+  @media (min-width: 1024px) {
+    .page-outline { position: sticky; top: calc(var(--site-header-height) + 1rem); max-height: calc(100dvh - var(--site-header-height) - var(--site-footer-height) - 2rem); overflow: auto; }
+  }
+</style>

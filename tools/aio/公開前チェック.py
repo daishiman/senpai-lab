@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""静的ビルドの検索向け公開設定と、サイト内の参照先を検査する。"""
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import unquote, urljoin, urlsplit
+from xml.etree import ElementTree
+
+
+SITE_CONFIG = Path(__file__).resolve().parents[2] / "site" / "src" / "data" / "site.json"
+INTEREST_CATALOG = SITE_CONFIG.with_name("interest.json")
+ARTICLE_SOURCE = SITE_CONFIG.with_name("articles.ts")
+WEEKLY_SOURCE = SITE_CONFIG.with_name("weekly-readings.json")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publishing"))
+from verify_deployed import BLOCKED_ROBOTS
+
+REQUIRED_PAGES = {
+    "/", "/about/", "/about/approach/", "/about/profile/", "/ai-policy/", "/articles/", "/contact/",
+    "/customer-harassment-policy/", "/faq/", "/news/", "/privacy/", "/services/", "/works/",
+}
+
+
+def required_routes():
+    config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
+    services = config.get("services") if isinstance(config, dict) else None
+    if not isinstance(services, list) or not services or any(
+        not isinstance(service, dict) or not isinstance(service.get("slug"), str) or not service["slug"]
+        for service in services
+    ):
+        raise ValueError("サイト設定からサービスのスラッグを取得できません。")
+    # articles.ts は getStaticPaths が利用する公開記事の正本。
+    articles = [match[1] for match in re.findall(r"^\s*slug:\s*(['\"])([^'\"\r\n]+)\1\s*,", ARTICLE_SOURCE.read_text(encoding="utf-8"), re.MULTILINE)]
+    weekly = json.loads(WEEKLY_SOURCE.read_text(encoding="utf-8"))
+    articles.extend(item["slug"] for item in weekly if not item.get("target"))
+    if not articles or len(set(articles)) != len(articles):
+        raise ValueError("記事データから公開記事のスラッグを取得できません。")
+    return REQUIRED_PAGES | {f"/services/{service['slug']}/" for service in services} | {f"/articles/{slug}/" for slug in articles}
+
+
+class Page(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.headings = 0
+        self.ids = []
+        self.links = []
+        self.canonicals = []
+        self.robots = []
+        self.descriptions = []
+        self.titles = []
+        self.social = {}
+        self.entities = []
+        self.assets = set()
+        self.interest_links = []
+        self.interest_sections = []
+        self._structured_data = None
+        self._title = None
+        self.feed(html)
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        if attrs.get("id"):
+            self.ids.append(attrs["id"])
+        if tag == "h1":
+            self.headings += 1
+        if tag == "a" and attrs.get("href"):
+            self.links.append(attrs["href"])
+        if tag in {"script", "img", "source", "video", "audio", "track", "iframe", "embed"}:
+            self.assets.update(attrs[key] for key in ("src", "data-src", "poster") if attrs.get(key))
+        if tag == "object" and attrs.get("data"):
+            self.assets.add(attrs["data"])
+        if tag == "link" and set(attrs.get("rel", "").lower().split()) & {"stylesheet", "modulepreload", "preload", "icon", "manifest", "apple-touch-icon"} and attrs.get("href"):
+            self.assets.add(attrs["href"])
+        if tag in {"img", "source"}:
+            for key in ("srcset", "data-srcset"):
+                self.assets.update(part.strip().split()[0] for part in attrs.get(key, "").split(",") if part.strip())
+        if "data-interest-link" in attrs:
+            self.interest_links.append((tag, attrs.get("href"), attrs["data-interest-link"]))
+        if "data-interest-section" in attrs:
+            self.interest_sections.append(attrs["data-interest-section"])
+        if tag == "link" and "canonical" in attrs.get("rel", "").lower().split():
+            self.canonicals.append(attrs.get("href"))
+        if tag == "meta":
+            name = attrs.get("name", "").lower()
+            prop = attrs.get("property", "").lower()
+            if name in {"robots", "googlebot"}:
+                self.robots.extend(attrs.get("content", "").lower().replace(",", " ").split())
+            if name == "description":
+                self.descriptions.append(attrs.get("content", "").strip())
+            if prop.startswith("og:") or name == "twitter:card":
+                self.social.setdefault(prop or name, []).append(attrs.get("content", "").strip())
+            if prop == "og:image" and attrs.get("content"):
+                self.assets.add(attrs["content"].strip())
+        if tag == "title":
+            self._title = []
+        if tag == "script" and attrs.get("type") == "application/ld+json":
+            self._structured_data = []
+
+    def handle_data(self, data):
+        if self._structured_data is not None:
+            self._structured_data.append(data)
+        if self._title is not None:
+            self._title.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "title" and self._title is not None:
+            self.titles.append("".join(self._title).strip())
+            self._title = None
+        if tag == "script" and self._structured_data is not None:
+            self.entities.append(json.loads("".join(self._structured_data)))
+            self._structured_data = None
+
+
+def verify_public_page(page, route, origin):
+    issues = []
+    canonical = origin + route
+    expected = {
+        "og:url": [canonical],
+        "og:title": page.titles,
+        "og:description": page.descriptions,
+        "og:locale": ["ja_JP"],
+    }
+    for key, values in expected.items():
+        if page.social.get(key) != values:
+            issues.append(f"{route} {key} がHTMLの内容と一致していません。")
+    for key in ("og:image", "og:image:alt", "og:image:width", "og:image:height"):
+        values = page.social.get(key, [])
+        if len(values) != 1 or not values[0]:
+            issues.append(f"{route} {key} を1件設定してください。")
+    for image in page.social.get("og:image", []):
+        if not image.startswith(origin + "/"):
+            issues.append(f"{route} 共有画像が同一オリジンにありません。")
+
+    types = {entity.get("@type") for entity in page.entities if isinstance(entity, dict)}
+    nested = route.startswith(("/articles/", "/services/")) and route.strip("/").count("/") == 1
+    if route.startswith("/articles/") and nested:
+        expected_type = "Article"
+    elif route.startswith("/services/") and nested:
+        expected_type = "Service"
+    else:
+        expected_type = {"/": "WebSite", "/about/": "AboutPage", "/about/profile/": "ProfilePage"}.get(route)
+    if expected_type and expected_type not in types:
+        issues.append(f"{route} {expected_type} の構造化データがありません。")
+    if nested:
+        breadcrumbs = next((item.get("itemListElement", []) for item in page.entities
+                            if isinstance(item, dict) and item.get("@type") == "BreadcrumbList"), [])
+        if not isinstance(breadcrumbs, list) or any(not isinstance(item, dict) for item in breadcrumbs):
+            breadcrumbs = []
+        parent = route.rsplit("/", 2)[0] + "/"
+        if [item.get("item") for item in breadcrumbs] != [origin + "/", origin + parent, canonical]:
+            issues.append(f"{route} パンくずリストの階層を確認してください。")
+        if [item.get("position") for item in breadcrumbs] != [1, 2, 3] or parent not in page.links:
+            issues.append(f"{route} パンくずリストの順番とページ内のリンクを確認してください。")
+    return issues
+
+
+def page_issues(page, route, origin, catalog):
+    issues = []
+    duplicate_ids = [key for key, count in Counter(page.ids).items() if count > 1]
+    if page.headings != 1 or len(page.titles) != 1 or not all(page.titles) or len(page.descriptions) != 1 or not all(page.descriptions):
+        issues.append(f"{route} タイトル・主見出し・ページ説明を各1件設定してください。")
+    if duplicate_ids:
+        issues.append(f"{route} IDが重複しています。{', '.join(duplicate_ids)}")
+    article_section = re.compile(re.escape(catalog["articleSectionPrefix"]) + r"[1-9][0-9]*")
+    for tag, href, key in page.interest_links:
+        if tag != "a" or not href or key not in catalog["links"]:
+            issues.append(f"{route} 計測リンクの識別子またはリンク先が未定義です。{key}")
+    for key in page.interest_sections:
+        if key not in catalog["sections"] and not (key and article_section.fullmatch(key)):
+            issues.append(f"{route} 計測セクションの識別子が未定義です。{key}")
+    if origin:
+        if BLOCKED_ROBOTS.search(" ".join(page.robots)):
+            issues.append(f"{route} 検索掲載・スニペットを抑止する指定があります。")
+        if page.canonicals != [origin + route]:
+            issues.append(f"{route} 本番の正規URLが一致していません。")
+        issues.extend(verify_public_page(page, route, origin))
+    elif "noindex" not in page.robots or page.canonicals or page.entities or page.social:
+        issues.append(f"{route} プレビューの検索除外と公開用データを確認してください。")
+    return issues
+
+
+def same_origin_reference(origin, route, reference):
+    """同一オリジンの相対・絶対参照を共通形式にそろえる。"""
+    base = origin or "https://preview.invalid"
+    target = urlsplit(urljoin(base + route, reference))
+    source = urlsplit(base)
+    if (target.scheme == source.scheme and target.hostname == source.hostname and not target.username
+            and (target.port or 443) == (source.port or 443)):
+        return target._replace(netloc=source.netloc)
+    return None
+
+
+def link_issues(pages, origin, file_exists):
+    issues = []
+    for route, page in pages.items():
+        for link in page.links:
+            target = same_origin_reference(origin, route, link)
+            if target is None:
+                continue
+            path = unquote(target.path)
+            if path in pages:
+                if target.fragment and unquote(target.fragment) not in pages[path].ids:
+                    issues.append(f"{route} リンク先のIDが見つかりません。{link}")
+            elif not file_exists(target):
+                issues.append(f"{route} リンク先が見つかりません。{link}")
+    return issues
+
+
+def robots_issues(content, origin):
+    directives = []
+    for line in content.splitlines():
+        key, separator, value = line.split("#", 1)[0].partition(":")
+        if separator:
+            directives.append((key.strip().lower(), value.strip()))
+    if (("user-agent", "*") not in directives or ("allow", "/") not in directives
+            or any(key == "disallow" and value for key, value in directives)):
+        return ["robots.txtのアクセス指定を確認してください。"]
+    sitemaps = [value for key, value in directives if key == "sitemap"]
+    if sitemaps != ([f"{origin}/sitemap.xml"] if origin else []):
+        return ["robots.txtのサイトマップ指定が公開モードと一致していません。"]
+    return []
+
+
+def sitemap_urls(content):
+    root = ElementTree.fromstring(content)
+    if root.tag.split("}")[-1] != "urlset":
+        raise ValueError("サイトマップのルート要素がurlsetではありません。")
+    urls = []
+    for entry in root:
+        locations = entry.findall("{*}loc")
+        if entry.tag.split("}")[-1] != "url" or len(locations) != 1 or not (locations[0].text or "").strip():
+            raise ValueError("サイトマップのURL要素に不備があります。")
+        urls.append(locations[0].text.strip())
+    if len(set(urls)) != len(urls):
+        raise ValueError("サイトマップのURLが重複しています。")
+    return urls
+
+
+def verify(dist, origin, expected_routes=("/",)):
+    pages = {}
+    emitted_routes = set()
+    failures = []
+    catalog = json.loads(INTEREST_CATALOG.read_text(encoding="utf-8"))
+    for file in sorted(dist.rglob("index.html")):
+        route = "/" + file.relative_to(dist).as_posix().removesuffix("index.html")
+        emitted_routes.add(route)
+        try:
+            page = Page(file.read_text(encoding="utf-8"))
+        except ValueError as error:
+            failures.append(f"{route} 構造化データのJSONを読めません。{error}")
+            continue
+
+        pages[route] = page
+        failures.extend(page_issues(page, route, origin, catalog))
+
+    if "/" not in emitted_routes:
+        failures.append("トップの静的HTMLが見つかりません。先にサイトをビルドしてください。")
+    for route in sorted(set(expected_routes).difference(emitted_routes, {"/"})):
+        failures.append(f"{route} 必須ページの静的HTMLが見つかりません。")
+    titles = Counter(title for page in pages.values() for title in page.titles)
+    for title, count in titles.items():
+        if count > 1:
+            failures.append(f"ページのタイトルが重複しています。{title}")
+
+    def file_exists(target):
+        file = (dist / unquote(target.path).lstrip("/")).resolve()
+        return file.is_relative_to(dist.resolve()) and file.is_file()
+    failures.extend(link_issues(pages, origin, file_exists))
+    for route, page in pages.items():
+        for reference in page.assets:
+            target = same_origin_reference(origin, route, reference)
+            if target is not None and not file_exists(target):
+                failures.append(f"{route} 資産が静的出力にありません。{reference}")
+
+    robots = dist / "robots.txt"
+    sitemap = dist / "sitemap.xml"
+    if not robots.is_file() or not sitemap.is_file():
+        return failures + ["robots.txtとサイトマップをビルドに含めてください。"], len(pages)
+    failures.extend(robots_issues(robots.read_text(encoding="utf-8"), origin))
+
+    try:
+        urls = sitemap_urls(sitemap.read_bytes())
+    except (ElementTree.ParseError, ValueError) as error:
+        failures.append(f"サイトマップを読み込めません。{error}")
+    else:
+        expected = [origin + route for route in pages] if origin else []
+        if sorted(urls) != sorted(expected):
+            failures.append("サイトマップのURLと静的HTMLの出力が一致していません。")
+
+    return failures, len(pages)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--dist", type=Path, default=Path("site/dist"))
+    cli.add_argument("--origin", help="本番ビルドのHTTPSオリジン。省略時はプレビューを検査します。")
+    args = cli.parse_args()
+    if args.origin:
+        parsed = urlsplit(args.origin)
+        if parsed.scheme != "https" or not parsed.hostname or args.origin != f"https://{parsed.netloc}":
+            cli.error("本番オリジンは末尾スラッシュなしのHTTPS URLを指定してください。")
+    try:
+        expected_routes = required_routes()
+    except (OSError, ValueError) as error:
+        cli.exit(1, f"必須ページを検査するためのサイト設定を確認してください。{error}\n")
+    issues, count = verify(args.dist, args.origin, expected_routes)
+    if issues:
+        print("\n".join(issues), file=sys.stderr)
+        return 1
+    mode = "本番設定" if args.origin else "プレビュー設定"
+    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・サイトマップ・内部リンク・計測識別子は正常です。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

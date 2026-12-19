@@ -1,0 +1,24 @@
+{
+  "name": "senpai-lab-growth",
+  "version": "1.4.0",
+  "description": "senpai-labの一次情報、アクセス計測、SEO・AIO改善を継続的に運用する。",
+  "author": {
+    "name": "senpai-lab"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "senpai-lab 継続改善",
+    "shortDescription": "一次情報を使ったサイト分析・継続改善",
+    "longDescription": "senpai-labの一次情報、アクセス計測、SEO・AIO改善を継続的に運用する。",
+    "developerName": "senpai-lab",
+    "category": "Development Tools",
+    "capabilities": [
+      "Skills"
+    ],
+    "defaultPrompt": [
+      "Senpai Lab Growthの使い方を手伝って"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

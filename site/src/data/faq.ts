@@ -1,0 +1,390 @@
+import type { EvidenceId } from './evidence'
+
+export interface FaqGroup {
+  id: string
+  title: string
+  directoryTitle?: string
+  questions: Array<{
+    id: string
+    question: string
+    answer: string
+    points?: string[]
+    example?: string
+    sourceContext?: string
+    references: EvidenceId[]
+  }>
+}
+
+export const faqGroups = {
+  '/': {
+    id: 'questions',
+    title: 'サービスの選び方',
+    directoryTitle: 'サービスの選び方',
+    questions: [
+      {
+        id: 'choose-service',
+        question: '3つのサービスは、どのように選べばよいですか？',
+        answer: "いま困っていることに近い支援から選べます。",
+        points: [
+          "AI導入・業務改善支援は、自社の仕事を調べ、どの業務にAIを使うか決めたい企業向けです。",
+          "AIによる業務の仕組み化は、AIを使う仕事が決まり、チームで繰り返し使える仕組みを作りたい企業向けです。",
+          "AIの使い方相談・研修は、社員や担当者が、自分の仕事でAIを使う方法を学びたいときにご利用いただけます。",
+        ],
+        sourceContext: "登壇では、研修、仕組みづくり、アプリ開発の仕事を紹介しています。",
+        references: ['youtube-event'],
+      },
+      {
+        id: 'akashi-activity',
+        question: '明石ではどのようなAIの活動をしていますか？',
+        answer: "明石の勉強会や交流会で、仕事でのAI活用を紹介しています。",
+        example: "2026年12月6日の「Hyogo AI vol.1」では、研修、仕組みづくり、アプリ開発について話しました。",
+        sourceContext: "Xは開催報告です。本人が紹介した支援内容は登壇映像で確認できます。",
+        references: ['x-event-photo', 'youtube-event'],
+      },
+    ],
+  },
+  '/services/': {
+    id: 'service-selection-questions',
+    title: '支援の組み合わせ',
+    directoryTitle: '支援の組み合わせ',
+    questions: [
+      {
+        id: 'combining-services',
+        question: 'AI導入支援とAIの使い方研修は、どう違いますか？',
+        answer: "導入支援は企業の業務改善を進めるための支援、研修は社員や担当者がAIの使い方を身につけるための支援です。両方合わせてご相談いただけます。",
+        points: [
+          "導入支援では、普段の仕事を調べ、改善する箇所と試す方法を決めます。",
+          "研修では、参加者の疑問に合わせて、操作や結果の確認方法をお伝えします。",
+        ],
+        example: "例えば日報なら、下書きの作成と、提出前の内容確認を取り上げます。",
+        sourceContext: "登壇では、AI活用支援として相談型研修や仕組みづくりを紹介しています。",
+        references: ['youtube-event', 'youtube-training'],
+      },
+    ],
+  },
+  '/services/ai-adoption/': {
+    id: 'getting-started',
+    title: 'AI導入のポイント',
+    directoryTitle: 'AI導入',
+    questions: [
+      {
+        id: 'before-choosing',
+        question: '何をAIに任せるか決まっていなくても相談できますか？',
+        answer: "はい。見直したい仕事が一つあれば、そこから相談できます。",
+        points: [
+          "普段は誰が、何を使って進めているか。",
+          "どの場面で時間や手間がかかるか。",
+        ],
+        sourceContext: "Xでは、アプリの提案より先に解決したい課題を聞く方針を説明しています。",
+        references: ['x-discovery', 'youtube-hearing'],
+      },
+      {
+        id: 'fit-for-ai',
+        question: '今の仕事にAIが向いているか、どう判断しますか？',
+        answer: "先に、減らしたい手間やミスを一つ決めます。",
+        example: "入力漏れが課題なら、今の確認手順を変える方法と、AIを使う方法を比べます。",
+        sourceContext: "発信では、Excelや手書きも業務を改善する手段として取り上げています。",
+        references: ['youtube-method', 'x-discovery'],
+      },
+      {
+        id: 'choose-ai-plan',
+        question: '業務でAIを試すときに有料プランは必要ですか？',
+        answer: "個人と企業では、見るポイントが違います。",
+        points: [
+          "個人で使うなら、まず無料枠で試し、必要な機能があるときや、利用上限で作業が止まるときに有料を検討する。",
+          "企業で使うなら、設定管理や一括請求のしやすさから、有料のチーム向けプランを勧めています。",
+        ],
+        sourceContext: "本人が個人利用と企業利用を分けて述べた判断です。",
+        references: ['x-ai-plan', 'x-company-plan', 'youtube-ai-plan'],
+      },
+      {
+        id: 'measure-first-trial',
+        question: 'AIを試した結果は、何を見て判断しますか？',
+        answer: "改善したいことに合わせ、今の方法と試した方法を比べます。",
+        points: [
+          "時間を比べるなら、出力の確認や手直しも含める。",
+          "ミスを減らしたいなら、誤りが出た入力を記録する。",
+        ],
+        sourceContext: "動画で扱うのは、試作品で完成の基準を合わせる考え方です。",
+        references: ['youtube-prototype'],
+      },
+      {
+        id: 'no-ai-specialist',
+        question: '社内にAIに詳しい人がいない場合、誰が相談に参加するとよいですか？',
+        answer: "普段その仕事をしている方が参加すると、具体的な流れを確認できます。",
+        example: "別の方が成果物を確認している場合は、その方が何を見ているかも材料になります。",
+        sourceContext: "登壇では、現場の一日の仕事を聞き、改善する箇所を見つける進め方を説明しています。",
+        references: ['youtube-hearing'],
+      },
+      {
+        id: 'choose-a-small-trial',
+        question: 'いくつか困りごとがあるとき、どの業務から試すと判断しやすいですか？',
+        answer: "普段の入力を一件用意でき、担当者が結果を確かめられる作業から始めます。",
+        example: "例えば日報なら、一日分のメモで下書きを作り、確認にかかる手間を今の方法と比べます。",
+        sourceContext: "動画では、最初に簡単な形を作り、相手と認識を合わせる方法を紹介しています。",
+        references: ['youtube-prototype'],
+      },
+    ],
+  },
+  '/services/workflows/': {
+    id: 'building-workflows',
+    title: 'AIによる業務の仕組み化と改善',
+    directoryTitle: '業務の仕組み化',
+    questions: [
+      {
+        id: 'try-a-prototype',
+        question: '本格的に作る前に、使えるか試せますか？',
+        answer: "はい。小さな試作品を作り、どこまでできたら仕事で使えるかを合わせます。",
+        points: [
+          "普段の入力から、欲しい結果が出るか。",
+          "情報が足りない場合に、人が確認できるか。",
+        ],
+        sourceContext: "本人が動画で説明するのは、デモを見ながら完成の基準をそろえ、使いながら直す方法です。",
+        references: ['youtube-prototype'],
+      },
+      {
+        id: 'skills-harness-plugins',
+        question: 'チームで使うAIの仕組みは、どのようなものですか？',
+        answer: "資料の確認、AIによる作業、結果の確認までをつなぎ、毎回同じ基準で仕事を進められる仕組みです。このような仕組みはAIハーネスとも呼ばれます。",
+        points: [
+          "一つの業務に必要な指示や資料をまとめたものを、スキルと呼びます。",
+          "複数の作業を組み合わせ、仕事全体の進め方を整えることで、チームで使える仕組みになります。",
+          "こうした作業手順や機能をまとめて共有できるようにしたものを、プラグインと呼びます。",
+        ],
+        sourceContext: "登壇では、同じ手順や基準で使える仕組みづくりを紹介しています。noteでは作業手順をまとめて共有し、結果を確認する方法を説明しています。",
+        references: ['youtube-skill', 'note-harness-package', 'note-harness-evaluation'],
+      },
+      {
+        id: 'minimum-service-period',
+        question: '仕組みづくりの契約期間はどのくらいですか？',
+        answer: "3か月からです。仕組みを作った直後は十分な精度が出ないこともあるため、実際の業務で使い、結果を確かめながら改善します。",
+        example: "3か月を目安に仕上がりを一緒に確認し、さらに精度を高める必要があれば、その後の調整についてご相談します。",
+        references: [],
+      },
+      {
+        id: 'requirements-before-building',
+        question: '繰り返し作業を仕組みにするとき、最初に何を決めますか？',
+        answer: "仕事の目的と、仕上がりの基準を決めます。",
+        points: [
+          "何のために行い、どんな結果が必要か。",
+          "使う資料と、結果を確認する人。",
+        ],
+        sourceContext: "動画では、背景・目的・目標・完了条件をAIに伝える方法を解説しています。",
+        references: ['youtube-workflow'],
+      },
+      {
+        id: 'improve-after-launch',
+        question: '使い始めた後に期待した結果が出ないとき、何を見直しますか？',
+        answer: "うまくいかなかった入力と出力を一組残して、見直します。",
+        points: [
+          "目的や完了条件が伝わっていたか。",
+          "指示の重複や食い違いがないか。",
+          "手順を直したら、同じ入力で確かめる。",
+        ],
+        sourceContext: "動画では、目的・完了条件の伝え方、確認工程、重複する指示を見直す考え方を話しています。",
+        references: ['youtube-workflow'],
+      },
+      {
+        id: 'review-ai-writing',
+        question: 'AIで下書きを作るとき、自分の言葉をどう残しますか？',
+        answer: "自分が話した内容から下書きを作り、公開前に自分の言葉で手直しします。",
+        example: "下書きと公開した文章を見比べ、繰り返す修正とその理由を次の指示に反映します。",
+        sourceContext: "本人がSNS原稿で行っている手直しと、次の投稿への反映を説明しています。",
+        references: ['youtube-writing'],
+      },
+      {
+        id: 'handover-for-team',
+        question: 'チームで使い始めるとき、担当者に何を引き継ぎますか？',
+        answer: "チームで再現できるように、実行と確認の担当を決めます。",
+        points: [
+          "何を入力し、どこを確かめるか。",
+          "結果が想定と違ったときに、誰がどう対応するか。",
+          "試作で使った入力と、判断の手本になる出力例。",
+        ],
+        sourceContext: "登壇では、社内のメンバーが開発できるようキットを提供し、一緒に作っていく方法を紹介しています。",
+        references: ['youtube-in-house'],
+      },
+    ],
+  },
+  '/services/training/': {
+    id: 'practical-training',
+    title: 'AI研修の受け方',
+    directoryTitle: 'AI研修',
+    questions: [
+      {
+        id: 'training-format',
+        question: 'AI研修では決まった内容を学びますか？',
+        answer: "当日の質問に合わせて取り上げる内容を決める相談型です。参加者が仕事で疑問に思っていることを持ち寄っていただき、その場でお答えします。",
+        sourceContext: "登壇では、一人ずつ相談を聞く形式に変更した経緯と、その場で実演や操作を組み立てる進め方を説明しています。",
+        references: ['youtube-training', 'youtube-training-demo'],
+      },
+      {
+        id: 'training-with-own-work',
+        question: 'AI研修で、自分の仕事を題材にできますか？',
+        answer: "はい。日々の仕事で困っている場面を題材にできます。",
+        example: "例えば報告書なら、元の資料と必要な項目をAIに伝え、出てきた下書きと見比べます。",
+        sourceContext: "登壇では、グループ研修の中で一人ずつ相談を聞く形に変えた経緯を説明しています。",
+        references: ['youtube-training'],
+      },
+      {
+        id: 'interactive-training',
+        question: '研修は実演を見る形式ですか、自分でも操作しますか？',
+        answer: "実演と参加者による操作を、質問に応じて使い分けます。",
+        sourceContext: "登壇映像で、質問に応じてその場で実演したり本人に試してもらったりする進め方を説明しています。",
+        references: ['youtube-training-demo'],
+      },
+      {
+        id: 'ask-ai-more-clearly',
+        question: 'AIの回答がずれたとき、研修ではどう直しますか？',
+        answer: "欲しかった結果とAIの回答を並べて、指示に足りなかった情報を探します。",
+        example: "例えば報告書の提出先や長さが伝わっていなければ、その条件を足してもう一度試します。",
+        sourceContext: "動画では、AIに背景・目的・目標・完了条件を伝える考え方を説明しています。",
+        references: ['youtube-workflow'],
+      },
+      {
+        id: 'in-house-app',
+        question: '自社のメンバーでAIアプリを作りたい場合も相談できますか？',
+        answer: "社内でアプリを作りたい場合は、作りたいものと担当者の経験を伺います。",
+        sourceContext: "登壇では、開発用キットを使い、一緒に作りながら進める方法を紹介しています。",
+        references: ['youtube-in-house'],
+      },
+      {
+        id: 'different-training-levels',
+        question: '研修の参加者で、AIの使用経験に差がある場合はどう進めますか？',
+        answer: "経験に差がある場合は、一人ひとりの仕事の質問を聞きます。",
+        sourceContext: "登壇では、理解度の差から研修の進め方を見直し、質問に応じて実演や操作を組み立てるようにしたと説明しています。",
+        references: ['youtube-training', 'youtube-training-demo'],
+      },
+      {
+        id: 'use-after-training',
+        question: '相談会で解決した疑問を、職場でどう活用しますか？',
+        answer: "相談した内容をもとに、職場で試せる仕事を一つ選びます。",
+        points: [
+          "使った指示と、確認する箇所を残しておく。",
+          "次に同じ仕事をしたら、修正した箇所を見比べる。",
+          "何度も同じ修正をするなら、指示に反映する。",
+        ],
+        sourceContext: "SNS原稿を例に、AIの下書きと手直し後の文章の差分を分析し、次の投稿に反映する方法を紹介しています。",
+        references: ['youtube-writing'],
+      },
+    ],
+  },
+  '/works/hyogo-ai/': {
+    id: 'work-questions',
+    title: '活動・公開発信について',
+    directoryTitle: '活動・公開発信',
+    questions: [
+      {
+        id: 'event-feedback',
+        question: '明石のAI交流会で、参加者からどんな要望がありましたか？',
+        answer: "実例トークをもっと長く聞きたいという要望が最も多く、相談できる時間や場所がほしいという声が続きました。",
+        sourceContext: "アンケートの結果と、次回は登壇の合間に質疑応答を設けたいという案を話しています。",
+        references: ['youtube-event-feedback'],
+      },
+    ],
+  },
+  '/contact/': {
+    id: 'contact-questions',
+    title: '相談前に確認したいこと',
+    directoryTitle: '相談準備',
+    questions: [
+      {
+        id: 'consultation-preparation',
+        question: '相談したいことがまだ漠然としていても大丈夫ですか？',
+        answer: 'はい。例えば毎週の報告書づくりなど、手間に感じる仕事を一つ挙げてください。普段の手順を聞きながら、見直す箇所を整理します。',
+        sourceContext: "登壇では、普段の仕事の流れを聞いてから、業務に合う手段を選ぶ考え方を説明しています。",
+        references: ['youtube-hearing', 'youtube-method'],
+      },
+      {
+        id: 'sensitive-materials',
+        question: '普段の作業を説明するとき、社内資料を共有する必要はありますか？',
+        answer: "最初は、作業の流れと困っている箇所を説明できれば十分です。",
+        example: "具体例を用意する場合は、社内の共有ルールを確認し、個人名や取引先名を伏せたサンプルを使います。",
+        references: ['site-privacy'],
+      },
+      {
+        id: 'discuss-scope-and-cost',
+        question: '費用や期間を聞く前に、どんな条件を整理するとよいですか？',
+        answer: "どこまで支援が必要かと、おおまかな対象を整理しておくと話しやすくなります。",
+        points: [
+          "相談、試作品、運用に使う仕組み、研修のどこまで必要か。",
+          "対象とする仕事、参加する人数、希望する時期。",
+        ],
+        sourceContext: "動画では、仕組みづくりの着手前に目標や完成の基準を共有し、試作品で期待値を合わせる方法を紹介しています。",
+        references: ['youtube-prototype'],
+      },
+    ],
+  },
+  '/faq/': {
+    id: 'overview-questions',
+    title: 'AI活用を考え始めた方へ',
+    directoryTitle: 'はじめに',
+    questions: [
+      {
+        id: 'first-task',
+        question: 'AIを試すなら、どの仕事から見直しますか？',
+        answer: "手間が重なっている場面を一つ書き出し、いつ誰が困るかを確認します。",
+        example: "例えば、同じ情報の転記、文章の下書き、担当者ごとに異なる確認手順です。",
+        sourceContext: "発信では、何を作るかの前に、仕事の流れと解決したい課題を聞くと説明しています。",
+        references: ['x-discovery', 'youtube-hearing'],
+      },
+      {
+        id: 'first-ai-request',
+        question: 'AIへの指示に、どんな情報を入れますか？',
+        answer: "作る目的、元の資料、できあがりの条件をAIに伝えます。",
+        example: "議事メモなら、発言の要約に加えて、担当者と次の作業を抜き出す必要があるかを伝えます。",
+        sourceContext: "動画で挙げているのは、背景、目的、目標、完了条件です。",
+        references: ['youtube-workflow'],
+      },
+    ],
+  },
+  '/articles/find-the-first-task/': {
+    id: 'article-discovery-questions',
+    title: '業務の聞き取り方',
+    questions: [
+      {
+        id: 'who-to-interview',
+        question: '同じ業務を複数人で担当している場合、誰に聞けばよいですか？',
+        answer: "まず、普段その作業をする方に、直近の一件を順に説明してもらいます。",
+        example: "結果を次に受け取る人にも、確認や差し戻しに時間がかかる場面を聞きます。",
+        sourceContext: "登壇で説明している出発点は、普段の一日の仕事を聞くことです。",
+        references: ['youtube-hearing'],
+      },
+    ],
+  },
+  '/articles/set-a-finish-line/': {
+    id: 'article-prototype-questions',
+    title: '試作品の確かめ方',
+    questions: [
+      {
+        id: 'choose-test-inputs',
+        question: '試作品を確かめるとき、どんな入力を選べばよいですか？',
+        answer: "例として、普段よく来る入力と、情報が欠けた入力を一件ずつ用意します。",
+        points: [
+          "普段の入力で、必要な項目がそろうか。",
+          "情報が欠けた入力で、AIが推測した箇所や人が確認する箇所を見分けられるか。",
+        ],
+        sourceContext: "動画では、簡単な試作品を作り、相手と仕上がりの基準を合わせながら改善する考え方を紹介しています。",
+        references: ['youtube-prototype'],
+      },
+    ],
+  },
+  '/articles/review-an-ai-workflow/': {
+    id: 'article-review-questions',
+    title: 'AIへの指示の見直し方',
+    questions: [
+      {
+        id: 'isolate-a-change',
+        question: '指示のどこを直すと変わったか、どう確かめますか？',
+        answer: "一度に一つの指示を変え、同じ入力で修正前後を比べます。",
+        example: "どの箇所が変わり、必要な条件を満たせたかを残すと、次の変更を決めやすくなります。",
+        sourceContext: "動画では、SNS原稿でAIの出力と自分で修正した文章を見比べ、差分を次の投稿に反映する方法を紹介しています。",
+        references: ['youtube-writing'],
+      },
+    ],
+  },
+} satisfies Record<string, FaqGroup>
+
+export function getFaqGroup(path: string) {
+  return Object.entries(faqGroups).find(([page]) => page === path)?.[1]
+}

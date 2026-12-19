@@ -1,0 +1,80 @@
+# HPの管理者専用アクセス分析
+
+公開後の管理者画面は [https://senpai-lab.com/admin/analytics/](https://senpai-lab.com/admin/analytics/) です。Google Analytics・Search Consoleの直近7日間と前の7日間の比較、7日・28日・90日・1年・全期間の履歴、クリック先、問い合わせ・顧客・相談案件、施策と監視履歴を用途別に確認できます。Google Analyticsの閲覧ページ、流入元、入口ページ、リンク・本文への反応と、Search Consoleのページ別表示・クリック、検索語を確認できます。ページ別の閲覧増減、流入元、検索語、本文の反応を照合できます。未取得の日を数値ゼロとして扱わず、集計日数を表示します。
+
+管理者だけが閲覧できる共有の業務データです。集計の単位は日本時間または検索確定日の1日で、既存の日次収集と2つの7日間比較を利用します。自動処理が非公開KVに集計を同期し、画面はCloudflare Pages Functionから直接取得します。公開用HTML、Git、ブラウザーのストレージやキャッシュには分析結果・資格情報を含めません。HPで一般閲覧者が許可した計測は従来通りです。
+
+## ローカル起動
+
+表示確認用の合成データ:
+
+```sh
+node tools/admin-analytics/browser-fixture.mjs --preview --port 4379
+```
+
+保存済みの実績・監視情報と手動受信登録:
+
+```sh
+python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" insights
+node tools/admin-analytics/browser-fixture.mjs --local-data --port 4380
+```
+
+[合成データ画面](http://127.0.0.1:4379/admin/analytics/)・[保存済み情報画面](http://127.0.0.1:4380/admin/analytics/)。両サーバーは127.0.0.1に限定します。実運用の接続は [問い合わせ連携](contacts-README.md) と以下の公開設定を使用します。情報設計と根拠は [設計と検証](設計と検証.md) を参照してください。
+
+## 公開時の初回設定
+
+1. HPを配信する**senpai-labのCloudflareアカウント**のZero Trustで、自社ホストの管理者用Accessアプリを作成します。対象は `senpai-lab.com/admin/analytics` と `senpai-lab.com/admin/analytics/*` です。Allowポリシーの対象に、HP管理者本人のメールアドレスのみを指定します。ログイン方法は利用可能なGoogleなどのIDプロバイダーまたはワンタイムPINを選びます。公開HP全体へのAccess適用は不要です。
+2. 同じアカウントで専用のWorkers KV名前空間（例 `senpai-lab-admin-analytics`）を作り、Pagesプロジェクトの「設定」→「バインディング」の**本番環境**に `ADMIN_ANALYTICS` という名前で紐付けます。プレビュー環境には本番KVを紐付けません。
+3. 同じPagesプロジェクトの本番環境の「変数とシークレット」に以下を設定します。設定値はコードやGitHubの公開ファイルに記録せず、Cloudflareに保存します。
+
+   | 設定名 | 内容 |
+   |---|---|
+   | `ADMIN_ACCESS_ISSUER` | Zero Trustのチームドメイン（例 `https://team-name.cloudflareaccess.com`。末尾スラッシュなし） |
+   | `ADMIN_ACCESS_AUD` | 管理者用Accessアプリ固有のApplication Audience（AUD）タグ |
+   | `ADMIN_EMAILS` | AccessのAllowポリシーと同じ管理者メールのカンマ区切り（シークレット推奨） |
+
+4. [GitHub Actionsの配信設定](../publishing/README.md) が揃った後、既存の配信処理でPages Functionsも同時に更新されます。管理者用ページは静的サイトマップに含みません。アクセス未認証・誤ったトークン・必要な設定の不足・別名URLではサーバー側で集計の読み出しを拒否します。実際の公開環境で管理者本人のログインを確認してください。
+
+[Accessアプリの作成](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) · [Access JWTの公式検証手順](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) · [Pages FunctionsのKVバインディング](https://developers.cloudflare.com/pages/functions/bindings/)
+
+## 日次集計から画面への同期
+
+[Google計測の初回接続](../../plugins/senpai-lab-growth/README.md#google計測の初回接続) と日次処理の準備を済ませてください。Cloudflareの対象アカウントで、KVと分析D1への書き込み権限を付与したトークンをMacの非公開フォルダに保管します。設定ファイルとトークンファイルは公開作業ツリー外に置き、パーミッションを600にします。[本番接続の一括設定](../deployment/README.md) でも生成できます。
+
+`~/.senpai-lab/admin-analytics.json` の内容は次の形式です。
+
+```json
+{
+  "origin": "https://senpai-lab.com",
+  "account_id": "<CloudflareアカウントID>",
+  "namespace_id": "<専用KV名前空間ID>",
+  "history_database_id": "<分析履歴D1のUUID>",
+  "token_file": "~/.senpai-lab/admin-analytics-token"
+}
+```
+
+`admin-analytics-token` ファイルにはトークンを1行だけ保存します。ファイルを配置した後に以下を実行します。
+
+```sh
+chmod 600 ~/.senpai-lab/admin-analytics.json ~/.senpai-lab/admin-analytics-token
+```
+
+以後、毎日10:30の既存の集計処理から画面へ自動同期します。`history_database_id` を設定すると、匿名の日次集計・期間分析・監視の履歴もD1に差分同期します。初回確認のために同じ処理を手動起動できます。
+
+```sh
+~/.senpai-lab/analytics-venv/bin/python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" collect
+```
+
+同期に失敗した場合は従来のローカル集計と前回同期済みの画面データを保持し、監視記録に失敗を残します。画面では同期日時と欠測・未接続・古い集計を確認できます。集計の閲覧認可はAccessアプリのJWTをサーバーで署名・対象・期限・管理者メールと照合します。管理者の交代時はAccessのAllowポリシーと `ADMIN_EMAILS` の両方を更新します。
+
+## 公開前の検査
+
+```sh
+python3 tools/test-admin-coverage.py --output /tmp/senpai-admin-coverage
+python3 -m unittest discover -s tools/growth -p 'test_admin_analytics.py'
+python3 tools/admin-analytics/browser-check.py
+```
+
+合成データと署名付きテスト用JWTで認証成功・偽造/期限切れ/許可外アカウント/プレビューURL/未認証拒否を確認します。管理者画面と問い合わせ受信APIの本番JavaScriptを自動探索し、各ファイルの行・分岐カバレッジをそれぞれ80%以上とします。未計測ファイルも検査失敗になり、LCOVと判定結果JSONをCIに保存します。実ブラウザーで375px・768px・1280px・1600pxの13ページ、期間と指標の切替、アクセス拒否、キャッシュ禁止、XSS対策を確認します。公開用の配信処理にも自動検査を組み込みました。
+
+画面はHPの既存配色（生成りと深緑）を `site/src/data/theme.json` から共有しています。既存のブランドを維持するため、デザイン規約の移行検査は現状確認に留めています。

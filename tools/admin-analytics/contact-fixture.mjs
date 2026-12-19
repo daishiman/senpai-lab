@@ -1,0 +1,141 @@
+// テスト用 D1 互換データベースと合成データ。実際の個人情報は一切使用しない。
+// Node.js 22+ の node:sqlite を使用してインメモリ（またはファイル）で動作する。
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const SCHEMA_PATH = join(__dirname, 'contact-schema.sql');
+const CASE_SCHEMA_PATH = join(__dirname, 'case-schema.sql');
+
+// D1 互換の prepare().bind().all() / .first() / .run() インターフェースを提供する
+function createD1Wrapper(sqliteDb) {
+  return {
+    batch(statements) {
+      sqliteDb.exec('BEGIN');
+      try {
+        const result = statements.map(statement=>statement.run());
+        sqliteDb.exec('COMMIT');
+        return result;
+      } catch(error) {sqliteDb.exec('ROLLBACK');throw error;}
+    },
+    prepare(sql) {
+      return {
+        _sql: sql,
+        _bindings: [],
+        bind(...args) {
+          this._bindings = args;
+          return this;
+        },
+        all() {
+          try {
+            const stmt = sqliteDb.prepare(this._sql);
+            const results = stmt.all(...this._bindings);
+            return { results, success: true };
+          } catch (error) {
+            throw new Error(`D1 query failed: ${error.message}\nSQL: ${this._sql}`);
+          }
+        },
+        first(column) {
+          try {
+            const stmt = sqliteDb.prepare(this._sql);
+            const row = stmt.get(...this._bindings);
+            if (!row) return null;
+            if (column) return row[column];
+            return row;
+          } catch (error) {
+            throw new Error(`D1 query failed: ${error.message}\nSQL: ${this._sql}`);
+          }
+        },
+        run() {
+          try {
+            const stmt = sqliteDb.prepare(this._sql);
+            stmt.run(...this._bindings);
+            return { success: true };
+          } catch (error) {
+            throw new Error(`D1 query failed: ${error.message}\nSQL: ${this._sql}`);
+          }
+        },
+      };
+    },
+  };
+}
+
+// ---- 合成データ ----
+
+const FIXTURE_PEOPLE = [
+  { id: 'p-001', name: '山田 太郎', email: 'taro@example.invalid', line_user_id: 'U0001test', line_display_name: 'タロウ', note: '初回相談済み' },
+  { id: 'p-002', name: '佐藤 花子', email: 'hanako@example.invalid', line_user_id: null, line_display_name: null, note: '' },
+  { id: 'p-003', name: '', email: null, line_user_id: 'U0003test', line_display_name: 'LINE太郎', note: 'LINEからの問い合わせのみ' },
+];
+
+const FIXTURE_CONTACTS = [
+  { id: 'c-001', source: 'google_form', source_id: 'gf-resp-001', person_id: 'p-001', name: '山田 太郎', email: 'taro@example.invalid', subject: 'AI導入の相談', body: '中小企業向けのAI導入について相談したいです。現在の業務フローの見直しを検討しています。', status: 'resolved', received_at: '2026-12-01T10:30:00Z', metadata: { formTitle: '相談フォーム', 会社名: '山田商事' } },
+  { id: 'c-002', source: 'google_form', source_id: 'gf-resp-002', person_id: 'p-002', name: '佐藤 花子', email: 'hanako@example.invalid', subject: '料金について', body: 'サービスの料金体系を教えてください。', status: 'in_progress', received_at: '2026-12-05T14:00:00Z', metadata: { formTitle:'senpai-lab｜AI活用のご相談', answers:[{id:'fixture-1',title:'相談したいこと',value:'サービスの料金体系を教えてください。'},{id:'fixture-2',title:'返信用メールアドレス',value:'hanako@example.invalid'}] } },
+  { id: 'c-003', source: 'line', source_id: 'line-msg-003', person_id: 'p-003', name: '', email: null, subject: '', body: 'はじめまして。AI構築支援について詳しく知りたいです。', status: 'new', received_at: '2026-12-10T09:15:00Z', metadata: {} },
+  { id: 'c-004', source: 'line', source_id: 'line-msg-004', person_id: 'p-001', name: '山田 太郎', email: 'taro@example.invalid', subject: '', body: '先日の相談の続きです。見積もりをお願いできますか？', status: 'new', received_at: '2026-12-15T16:45:00Z', metadata: {} },
+  { id: 'c-005', source: 'google_form', source_id: 'gf-resp-005', person_id: 'p-002', name: '佐藤 花子', email: 'hanako@example.invalid', subject: '導入事例', body: '他社の導入事例があれば教えてください。', status: 'archived', received_at: '2026-11-20T11:00:00Z', metadata: { formTitle: '相談フォーム' } },
+  { id: 'c-006', source: 'manual', source_id: null, person_id: null, name: '電話問い合わせ', email: null, subject: '折り返し希望', body: '午後に折り返し電話を希望。', status: 'resolved', received_at: '2026-12-18T13:00:00Z', metadata: {} },
+  // XSS テスト用
+  { id: 'c-007', source: 'google_form', source_id: 'gf-xss-007', person_id: null, name: '<script>alert(1)</script>', email: null, subject: '<img src=x onerror=alert(2)>', body: 'テスト<b>太字</b>本文', status: 'new', received_at: '2026-12-19T00:00:00Z', metadata: { '<key>': '<value>' } },
+];
+
+const FIXTURE_LINE_EVENTS = [
+  { id: 'le-001', message_id: 'line-msg-003', event_type: 'message', user_id: 'U0003test', reply_token: 'rt-001', timestamp: 1733821500000, payload: '{}', unsent: 0 },
+  { id: 'le-002', message_id: 'line-msg-004', event_type: 'message', user_id: 'U0001test', reply_token: 'rt-002', timestamp: 1734281100000, payload: '{}', unsent: 0 },
+  { id: 'le-003', message_id: 'line-msg-unsent', event_type: 'message', user_id: 'U0003test', reply_token: null, timestamp: 1734300000000, payload: '{}', unsent: 1 },
+];
+
+function insertFixtureData(d1) {
+  const now = new Date().toISOString();
+  for (const p of FIXTURE_PEOPLE) {
+    d1.prepare(
+      `INSERT OR IGNORE INTO people (id, name, email, line_user_id, line_display_name, note, first_contact_at, last_contact_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(p.id, p.name, p.email, p.line_user_id, p.line_display_name, p.note, '2026-11-01T00:00:00Z', '2026-12-15T16:45:00Z', now, now).run();
+  }
+  for (const c of FIXTURE_CONTACTS) {
+    d1.prepare(
+      `INSERT OR IGNORE INTO contacts (id, source, source_id, person_id, name, email, subject, body, status, received_at, created_at, updated_at, metadata)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(c.id, c.source, c.source_id, c.person_id, c.name, c.email, c.subject, c.body, c.status, c.received_at, now, now, JSON.stringify(c.metadata)).run();
+  }
+  for (const le of FIXTURE_LINE_EVENTS) {
+    d1.prepare(
+      `INSERT OR IGNORE INTO line_events (id, message_id, event_type, user_id, reply_token, timestamp, payload, unsent, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(le.id, le.message_id, le.event_type, le.user_id, le.reply_token, le.timestamp, le.payload, le.unsent, now).run();
+  }
+}
+
+// ---- 公開 API ----
+
+/**
+ * D1 互換のインメモリ SQLite データベースを合成データ付きで作成する。
+ * テスト用。実際の個人情報は含まない。
+ * @param {string} [filePath] - ファイルパス指定でローカル永続 SQLite を使用
+ * @returns {{ db: object, env: object }} D1 wrapper と env オブジェクト
+ */
+export function createContactFixtureDb(filePath, { seed = true } = {}) {
+  const sqliteDb = filePath ? new DatabaseSync(filePath) : new DatabaseSync(':memory:');
+
+  // スキーマ適用
+  const schema = readFileSync(SCHEMA_PATH, 'utf-8');
+  // node:sqlite の exec はセミコロン区切りの複数文を処理できる
+  sqliteDb.exec(schema);
+  sqliteDb.exec(readFileSync(CASE_SCHEMA_PATH,'utf-8'));
+  sqliteDb.exec(readFileSync(join(__dirname, 'contact-reply-schema.sql'), 'utf-8'));
+  sqliteDb.exec('PRAGMA foreign_keys=ON');
+
+  const d1 = createD1Wrapper(sqliteDb);
+
+  // 合成データ挿入
+  if (seed) insertFixtureData(d1);
+
+  const env = { ADMIN_CONTACTS: d1 };
+  return { db: d1, env, sqliteDb };
+}
+
+// テストデータの参照用エクスポート
+export { FIXTURE_PEOPLE, FIXTURE_CONTACTS, FIXTURE_LINE_EVENTS };

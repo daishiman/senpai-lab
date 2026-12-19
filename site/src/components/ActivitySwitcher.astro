@@ -1,0 +1,160 @@
+---
+import { hyogoTalkPhoto, works } from '../data/works'
+
+const studyPhoto = works.find(work => work.id === 'claude-code-study')?.photos?.[0]
+const slides = [
+  { label: '登壇', photo: hyogoTalkPhoto },
+  ...(studyPhoto ? [{ label: '勉強会', photo: studyPhoto }] : []),
+]
+---
+
+<activity-switcher>
+  <div class="photo-stage">
+    {slides.map(({ label, photo }, index) => (
+      <img
+        data-display-photo
+        data-photo-label={label}
+        data-active={index === 0 ? '' : undefined}
+        aria-hidden={index === 0 ? undefined : 'true'}
+        src={index === 0 ? photo.src : undefined}
+        srcset={index === 0 ? `${photo.smallSrc} 640w, ${photo.src} ${photo.width}w` : undefined}
+        data-src={photo.src}
+        data-srcset={index > 0 ? `${photo.smallSrc} 640w, ${photo.src} ${photo.width}w` : undefined}
+        sizes="(min-width: 1150px) 510px, (min-width: 900px) 45vw, (min-width: 672px) 640px, calc(100vw - 2rem)"
+        width={photo.width}
+        height={photo.height}
+        alt={photo.alt}
+        fetchpriority={index === 0 ? 'high' : undefined}
+      />
+    ))}
+  </div>
+  {slides.length > 1 && (
+    <div class="photo-controls-slot">
+      <div class="photo-controls" role="group" aria-label="表示する活動写真" hidden>
+        <span class="photo-label" aria-hidden="true">活動の様子</span>
+        {slides.map(({ label }, index) => (
+          <button type="button" aria-pressed={index === 0 ? 'true' : 'false'}>{label}</button>
+        ))}
+        <button class="photo-enlarge" type="button" aria-haspopup="dialog" aria-controls="activity-photo-dialog">写真を拡大</button>
+      </div>
+    </div>
+  )}
+  <dialog id="activity-photo-dialog" class="floating-panel photo-viewer" aria-labelledby="photo-viewer-title">
+    <div class="photo-viewer-body">
+      <header>
+        <h2 id="photo-viewer-title">活動の写真</h2>
+        <form method="dialog"><button type="submit" autofocus>閉じる</button></form>
+      </header>
+      <div class="photo-stage"><img data-viewer-photo alt="" /></div>
+    </div>
+  </dialog>
+</activity-switcher>
+
+<script>
+  class ActivitySwitcher extends HTMLElement {
+    connectedCallback() {
+      const controls = this.querySelector<HTMLElement>('.photo-controls')
+      if (!controls) return
+
+      const photos = this.querySelectorAll<HTMLImageElement>('[data-display-photo]')
+      const buttons = controls.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
+      controls.hidden = false
+
+      let activeIndex = 0
+      let requestedIndex = 0
+      const select = async (index: number) => {
+        requestedIndex = index
+        const selected = photos[index]
+        if (!selected.hasAttribute('src')) {
+          if (selected.dataset.srcset) selected.srcset = selected.dataset.srcset
+          if (selected.dataset.src) selected.src = selected.dataset.src
+        }
+        if (!selected.complete) {
+          try {
+            await selected.decode()
+          } catch {
+            return
+          }
+        }
+        if (requestedIndex !== index || !selected.naturalWidth) return
+        activeIndex = index
+        photos.forEach((photo, photoIndex) => {
+          const active = photoIndex === index
+          photo.toggleAttribute('data-active', active)
+          photo.setAttribute('aria-hidden', String(!active))
+          buttons[photoIndex].setAttribute('aria-pressed', String(active))
+        })
+      }
+      buttons.forEach((button, index) => {
+        button.addEventListener('click', () => select(index))
+        button.addEventListener('keydown', event => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          event.preventDefault()
+          const direction = event.key === 'ArrowRight' ? 1 : -1
+          const next = (index + direction + buttons.length) % buttons.length
+          select(next)
+          buttons[next].focus()
+        })
+      })
+
+      const viewer = this.querySelector('dialog')
+      const viewerPhoto = viewer?.querySelector<HTMLImageElement>('[data-viewer-photo]')
+      const viewerTitle = viewer?.querySelector('h2')
+      const enlarge = controls.querySelector<HTMLButtonElement>('.photo-enlarge')
+      if (!viewer || !viewerPhoto || !viewerTitle || !enlarge || typeof viewer.showModal !== 'function') {
+        if (enlarge) enlarge.hidden = true
+        return
+      }
+
+      enlarge.addEventListener('click', () => {
+        const photo = photos[activeIndex]
+        viewerTitle.textContent = photo.dataset.photoLabel ?? '活動の写真'
+        viewerPhoto.src = photo.dataset.src ?? photo.src
+        viewerPhoto.alt = photo.alt
+        viewerPhoto.classList.toggle('show-top', activeIndex === 0)
+        enlarge.focus()
+        viewer.showModal()
+      })
+      viewer.addEventListener('click', event => {
+        if (event.target === viewer) viewer.close()
+      })
+    }
+  }
+
+  customElements.define('activity-switcher', ActivitySwitcher)
+</script>
+
+<style>
+  activity-switcher { display: block; min-width: 0; }
+  .photo-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); aspect-ratio: 4 / 3; overflow: hidden; border-radius: .35rem; background: var(--surface-alt); }
+  .photo-stage img { grid-area: 1 / 1; width: 100%; height: 100%; min-height: 0; object-fit: cover; object-position: center 45%; }
+  img[data-display-photo] { opacity: 0; transform: scale(1.025); transition: opacity var(--motion-photo) ease-out, transform var(--motion-photo) var(--motion-ease); }
+  img[data-display-photo]:first-child, .photo-viewer .show-top { object-position: center top; }
+  img[data-display-photo][data-active] { opacity: 1; transform: none; }
+  .photo-controls-slot { min-height: 44px; margin-top: .5rem; }
+  .photo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .45rem; }
+  .photo-controls[hidden] { display: none; }
+  .photo-label { color: var(--muted); margin-inline-end: .4rem; font-size: .78rem; }
+  .photo-controls button { border: 1px solid transparent; border-radius: 2rem; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: .85rem; min-height: 44px; padding: .4rem .8rem; }
+  .photo-controls button:hover { border-color: var(--border); }
+  .photo-controls button[aria-pressed="true"] { background: var(--surface-alt); border-color: var(--border); color: var(--text); font-weight: 700; }
+  .photo-controls button.photo-enlarge { margin-inline-start: auto; text-decoration: underline; text-underline-offset: .22em; }
+  .photo-viewer { width: min(100% - 1.5rem, 56rem); max-height: calc(100dvh - 1.5rem); }
+  .photo-viewer-body { padding: clamp(.6rem, 2vw, 1.15rem); }
+  .photo-viewer header { display: flex; gap: 1rem; align-items: center; justify-content: space-between; margin-bottom: .55rem; }
+  .photo-viewer h2 { margin: 0; font-size: clamp(1rem, 2vw, 1.4rem); }
+  .photo-viewer button { min-height: 44px; padding-inline: .75rem; background: var(--surface-alt); color: var(--accent); border: 0; border-radius: .45rem; font: inherit; font-size: .88rem; cursor: pointer; }
+  .photo-viewer .photo-stage:has(img:not(.show-top)) { aspect-ratio: 4 / 3; }
+  @media (max-width: 600px) {
+    .photo-viewer { width: 100%; max-width: 100%; border-inline: 0; }
+    .photo-viewer-body { padding: 0 0 .65rem; }
+    .photo-viewer header { padding: .45rem .8rem 0; }
+    .photo-viewer .photo-stage { border-radius: 0; }
+  }
+  @media (max-width: 360px) {
+    .photo-label { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    img[data-display-photo] { transform: none; }
+  }
+</style>
