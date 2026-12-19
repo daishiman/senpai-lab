@@ -6,7 +6,7 @@ import { workPageLinks, works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
 const title = '明石AIラボ'
-const description = '勉強会で紹介したAIの使い方や、AIに作業を分担させる方法の記録をご覧いただけます。'
+const description = '自分の仕事や作りたいものにAIをどう生かすか。作業をAIに分担させる方法を、勉強会で紹介し、一緒に試した記録を公開しています。'
 const events = works.filter(work => work.group === 'akashi-ai-lab')
 const shareImage = events[0]?.photos?.[0]
 ---
@@ -18,7 +18,7 @@ const shareImage = events[0]?.photos?.[0]
   {events.map(work => <ActivityRecord {work} />)}
 
   <div class="bottom-actions">
-    <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+    <a class="action" href="/contact/">AIの使い方を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
     <a class="text-link" href="/works/">活動の概要に戻る</a>
   </div>
 </Base>

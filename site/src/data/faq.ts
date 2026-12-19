@@ -6,7 +6,7 @@ const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
 const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
 const minimumPeriods = [...new Set(monthlyPlans.map(price => price.minimumMonths))]
-if (!workflowAgreementDuration || !monthlyPlans.length || minimumPeriods.includes(undefined)) throw new Error('業務の仕組み化の契約期間を設定してください。')
+if (!workflowAgreementDuration || !monthlyPlans.length || minimumPeriods.includes(undefined)) throw new Error('AI業務自動化支援の契約期間を設定してください。')
 const workflowMinimumPeriod = minimumPeriods.length === 1
   ? `最低${minimumPeriods[0]}か月です。`
   : `${monthlyPlans.map(price => `${price.name}は最低${price.minimumMonths}か月`).join('、')}です。`
@@ -38,7 +38,7 @@ export const faqGroups = {
         answer: "いま困っていることに近い支援から選べます。どの支援が合うか決まっていなくてもご相談いただけます。",
         points: [
           "AI導入・業務改善支援は、自社の仕事を調べ、どの業務にAIを使うか決めたい企業向けです。",
-          "AIによる業務の仕組み化は、AIを使う仕事が決まり、チームで繰り返し使える仕組みを作りたい企業向けです。",
+          `${workflow.title}は、繰り返す仕事の準備から作成、関係者への共有、次の作業までをつなぎたい企業向けです。`,
           "AIの使い方相談・研修は、社員や担当者が、自分の仕事でAIを使う方法を学びたいときにご利用いただけます。",
         ],
         sourceContext: "登壇では、研修、仕組みづくり、アプリ開発の仕事を紹介しています。",
@@ -61,7 +61,7 @@ export const faqGroups = {
     questions: [
       {
         id: 'preferred-ai-tools',
-        question: '現在使っているAIで、仕組みづくりや研修を相談できますか？',
+        question: '現在使っているAIで、業務自動化や研修を相談できますか？',
         answer: `はい。${site.toolPolicy.statement}`,
         example: `${site.toolPolicy.tools.join('、')}など、仕事の内容や希望する使い方に合わせてご相談いただけます。`,
         sourceContext: '登壇では、課題を把握して仕事に合う手段を選ぶ考え方を説明しています。',
@@ -75,13 +75,14 @@ export const faqGroups = {
       },
       {
         id: 'combining-services',
-        question: 'AI導入支援とAIの使い方研修は、どう違いますか？',
-        answer: "導入支援は企業の業務改善を進めるための支援、研修は社員や担当者がAIの使い方を身につけるための支援です。両方合わせてご相談いただけます。",
+        question: 'AI導入・業務自動化・研修を組み合わせて相談できますか？',
+        answer: "はい。改善する仕事の整理から、実際に使える仕組みの構築、社員が使い方を学ぶ研修まで、必要な範囲を組み合わせてご相談いただけます。",
         points: [
           "導入支援では、普段の仕事を調べ、改善する箇所と試す方法を決めます。",
+          "業務自動化支援では、決めた仕事をチームで使える手順につなぎます。",
           "研修では、参加者の疑問に合わせて、操作や結果の確認方法をお伝えします。",
         ],
-        example: "例えば日報なら、下書きの作成と、提出前の内容確認を取り上げます。",
+        example: "例えば日報なら、負担の大きい作業を選び、下書きから確認・提出までを試す方法と、その使い方を社員が学ぶ方法を考えます。",
         sourceContext: "登壇では、AI活用支援として相談型研修や仕組みづくりを紹介しています。",
         references: ['youtube-event', 'youtube-training'],
       },
@@ -106,7 +107,7 @@ export const faqGroups = {
       {
         id: 'fit-for-ai',
         question: '今の仕事にAIが向いているか、どう判断しますか？',
-        answer: "先に、減らしたい手間やミスを一つ決めます。",
+        answer: "減らしたい手間やミスを一つ決め、今のやり方と試した方法を比べます。",
         example: "入力漏れが課題なら、今の確認手順を変える方法と、AIを使う方法を比べます。",
         sourceContext: "発信では、Excelや手書きも業務を改善する手段として取り上げています。",
         references: ['youtube-method', 'x-discovery'],
@@ -153,35 +154,35 @@ export const faqGroups = {
   },
   '/services/workflows/': {
     id: 'building-workflows',
-    title: 'AIによる業務の仕組み化と改善',
-    directoryTitle: '業務の仕組み化',
+    title: 'AI業務自動化支援について',
+    directoryTitle: 'AI業務自動化',
     questions: [
       {
         id: 'try-a-prototype',
         question: '本格的に作る前に、使えるか試せますか？',
-        answer: "はい。小さな試作品を作り、どこまでできたら仕事で使えるかを合わせます。",
+        answer: "はい。小さな試作品を実際の担当者と見ながら、仕事で使える状態を決めます。",
         points: [
-          "普段使っている資料や情報から、欲しい結果が出るか。",
-          "情報が足りない場合に、人が確認できるか。",
+          "普段の資料から、必要な内容がそろうか。",
+          "資料に不足がある場合に、担当者が確認する箇所を見つけられるか。",
         ],
         sourceContext: "本人が動画で説明するのは、デモを見ながら完成の基準をそろえ、使いながら直す方法です。",
         references: ['youtube-prototype'],
       },
       {
         id: 'skills-harness-plugins',
-        question: 'チームで使うAIの仕組み（AIハーネス）とは、どのようなものですか？',
-        answer: "仕事に使う資料を用意し、AIが行う作業と人が確かめる箇所を決めて、仕上がりまでの流れをまとめます。担当者が変わっても同じ手順や基準で仕事を進められるようにしたもので、AIハーネスとも呼ばれます。",
+        question: '議事録から関係者への連絡、次の作業までまとめて相談できますか？',
+        answer: "はい。例えば会議の決定事項や担当者を整理し、内容を確認したうえでメールやメッセージで共有し、次の作業につなげる仕組みを一緒に考えます。利用できるAIや連携先の仕様・権限、社内ルールによっては、ご希望の自動化を構築できない場合があります。実現できる範囲や別の進め方を相談します。",
         points: [
-          "一つの仕事に必要なAIへの頼み方や使う資料をまとめたものを、スキルと呼びます。",
-          "資料の準備や下書きなど複数の作業をつなげ、情報が足りないときに人が確認する箇所も分かるようにします。",
-          "こうした作業の手順や機能を一つにまとめ、共有して使えるようにしたものを、プラグインと呼びます。",
+          "関係者や担当者ごとに必要な情報を整理する。",
+          "確定していない内容や宛先を、送付前に担当者が確認できるようにする。",
+          "送付した結果と、担当者・期限・次の作業を確認できるようにする。",
         ],
-        sourceContext: "登壇では、同じ手順や基準で使える仕組みづくりを紹介しています。noteでは作業手順をまとめて共有し、結果を確認する方法を説明しています。",
-        references: ['youtube-skill', 'note-harness-package', 'note-harness-evaluation'],
+        sourceContext: "会議後の作業は導入を検討する際の想定例です。YouTube「AIに渡す情報の線引き」では、社内で情報の扱いを決め、そのルールに沿って仕組みを作る考え方を話しています。登壇とnoteでも手順をまとめ、実行結果を確かめて改善する方法を紹介しています。",
+        references: ['youtube-company-rules', 'youtube-skill', 'note-harness-package', 'note-harness-evaluation'],
       },
       {
         id: 'minimum-service-period',
-        question: '仕組みづくりの契約期間はどのくらいですか？',
+        question: 'AI業務自動化支援の契約期間はどのくらいですか？',
         answer: `${workflowMinimumPeriod}${workflowAgreementDuration}`,
         references: [],
       },
@@ -195,25 +196,26 @@ export const faqGroups = {
       },
       {
         id: 'requirements-before-building',
-        question: '繰り返し作業を仕組みにするとき、最初に何を決めますか？',
-        answer: "仕事の目的と、仕上がりの基準を決めます。",
+        question: '業務の自動化を依頼する前に、何を決めればよいですか？',
+        answer: "まず、対象となる仕事と、どんな状態になれば仕事を終えられるかを確認します。",
         points: [
-          "何のために行い、どんな結果が必要か。",
-          "使う資料と、結果を確認する人。",
+          "普段使う資料や道具、結果を受け取る人。",
+          "AIに使わせる情報と操作の権限、社内で承認が必要な範囲。",
+          "結果を確認する人と、不足する情報があったときの連絡先。",
         ],
         sourceContext: "動画では、背景・目的・目標・完了条件をAIに伝える方法を解説しています。",
         references: ['youtube-workflow'],
       },
       {
         id: 'improve-after-launch',
-        question: '使い始めた後に期待した結果が出ないとき、何を見直しますか？',
-        answer: "どんな資料や情報をAIに渡し、どんな結果が返ってきたかを一組残して、見直します。",
+        question: '自動化した仕事が途中で止まったとき、どう見直しますか？',
+        answer: "使った資料、実行した作業、止まった箇所を残し、原因と対応方法を確認します。",
         points: [
-          "何のために仕事をするのか、何ができれば完成かが伝わっていたか。",
-          "指示の重複や食い違いがないか。",
-          "手順を直したら、同じ資料や情報を渡して確かめる。",
+          "必要な情報が足りていたか、利用できる権限や承認がそろっていたか。",
+          "送付する作業では、送付済みと失敗・確認待ちを区別し、同じ連絡を重ねて送らない方法を決める。",
+          "手順を直したら、確認用の同じ資料を使い、以前の問題が解消したか確かめる。",
         ],
-        sourceContext: "動画では、目的・完了条件の伝え方、確認工程、重複する指示を見直す考え方を話しています。",
+        sourceContext: "送付時の扱いは設計時の確認例です。動画では、目的や仕上がりの条件、確認する工程、重複した指示の見直し方を話しています。",
         references: ['youtube-workflow'],
       },
       {
@@ -227,13 +229,13 @@ export const faqGroups = {
       {
         id: 'handover-for-team',
         question: 'チームで使い始めるとき、担当者に何を引き継ぎますか？',
-        answer: "担当者が変わっても同じように仕事を進められるように、作業と確認を誰が担当するか決めます。",
+        answer: "新しい担当者でも仕事を進められるよう、操作手順と結果の確認方法を共有します。",
         points: [
-          "AIに何を渡し、結果のどこを確かめるか。",
-          "結果が想定と違ったときに、誰がどう対応するか。",
-          "試しに使った資料や情報と、仕上がりの手本になる結果の例。",
+          "使う資料と、操作・承認・結果確認を担当する人。",
+          "作業の状況をどこで確認し、失敗したときに誰が対応するか。",
+          "試作で使った資料と、期待する結果の見本。",
         ],
-        sourceContext: "登壇では、社内のメンバーが開発できるようキットを提供し、一緒に作っていく方法を紹介しています。",
+        sourceContext: "登壇では、社内のメンバーが自分たちで開発を続けられるように、必要な道具や手順を用意して一緒に作る方法を紹介しています。",
         references: ['youtube-in-house'],
       },
     ],
@@ -352,8 +354,8 @@ export const faqGroups = {
         question: '費用や期間を聞く前に、どんな条件を整理するとよいですか？',
         answer: "どこまで支援が必要かと、おおまかな対象を整理しておくと話しやすくなります。",
         points: [
-          "相談、試作品、運用に使う仕組み、研修のどこまで必要か。",
-          "対象とする仕事、参加する人数、希望する時期。",
+          "相談、試作品、実際の業務自動化、研修のどこまで必要か。",
+          "対象とする仕事、使っている道具、参加する人数、希望する時期。",
         ],
         sourceContext: "動画では、仕組みづくりの着手前に目標や完成の基準を共有し、試作品で期待値を合わせる方法を紹介しています。",
         references: ['youtube-prototype'],
@@ -377,7 +379,7 @@ export const faqGroups = {
         id: 'first-ai-request',
         question: 'AIへの指示に、どんな情報を入れますか？',
         answer: "作る目的、元の資料、できあがりの条件をAIに伝えます。",
-        example: "議事メモなら、発言の要約に加えて、担当者と次の作業を抜き出す必要があるかを伝えます。",
+        example: "議事録なら、誰が読むのか、決定事項・担当者・期限など何が必要なのか、未確定の内容をどう扱うかを伝えます。",
         sourceContext: "動画で挙げているのは、背景、目的、目標、完了条件です。",
         references: ['youtube-workflow'],
       },

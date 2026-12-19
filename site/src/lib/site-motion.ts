@@ -1,25 +1,19 @@
 export function initSiteMotion() {
   const preference = matchMedia('(prefers-reduced-motion: reduce)')
   const header = document.querySelector<HTMLElement>('.site-header')
-  const footer = document.querySelector<HTMLElement>('.fixed-footer')
   const numberFormat = new Intl.NumberFormat('ja-JP')
   let motion: Promise<typeof import('motion/mini')> | undefined
   let observer: IntersectionObserver | undefined
   let headerHeight = 0
-  let footerHeight = 0
   let inset = 0
   let generation = 0
-  const pending = new Set<HTMLElement>()
+  const pending = new Map<HTMLElement, HTMLElement>()
 
   function barSizes() {
     const top = header?.offsetHeight ?? 0
-    const bottom = footer?.offsetHeight ?? 0
-    if (header && footer) {
-      document.documentElement.style.setProperty('--site-header-height', `${top}px`)
-      document.documentElement.style.setProperty('--site-footer-height', `${bottom}px`)
-    }
-    const edge = Math.min(112, Math.floor(Math.max(0, innerHeight - top - bottom) / 5))
-    return { top, bottom, edge }
+    if (header) document.documentElement.style.setProperty('--site-header-height', `${top}px`)
+    const edge = Math.min(112, Math.floor(Math.max(0, innerHeight - top) / 5))
+    return { top, edge }
   }
 
   function countUp(number: HTMLElement) {
@@ -62,7 +56,7 @@ export function initSiteMotion() {
     void motion.then(({ animate }) => {
       const position = target.getBoundingClientRect()
       if (currentGeneration !== generation || preference.matches || document.querySelector('dialog[open]')) return
-      if (position.bottom <= headerHeight || position.top >= innerHeight - footerHeight) return
+      if (position.bottom <= headerHeight || position.top >= innerHeight) return
       const duration = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-reveal')) / 1000
       for (const heading of headings) {
         animate(heading, { opacity: [.8, 1], transform: ['translateY(8px)', 'none'] }, { duration, ease: 'easeOut' })
@@ -73,44 +67,46 @@ export function initSiteMotion() {
   }
 
   // 軽減中も既に読んだ箇所を記録し、解除後に再演出しない。
-  // 固定バーの実測値は本文のスクロール位置と観測範囲で共有する。
+  // 固定ヘッダーの実測値は本文のスクロール位置と観測範囲で共有する。
   function observe() {
-    const { top, bottom, edge } = barSizes()
+    const { top, edge } = barSizes()
     if (!('IntersectionObserver' in window) || document.querySelector('dialog[open]')) return
-    if (observer && top === headerHeight && bottom === footerHeight && edge === inset) return
+    if (observer && top === headerHeight && edge === inset) return
     observer?.disconnect()
     headerHeight = top
-    footerHeight = bottom
     inset = edge
     observer = new IntersectionObserver((entries, current) => {
       if (current !== observer || document.querySelector('dialog[open]')) return
       for (const entry of entries) {
         if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue
-        const target = entry.target
-        observer?.unobserve(target)
-        pending.delete(target)
+        const target = pending.get(entry.target)
+        if (!target) continue
+        observer?.unobserve(entry.target)
+        pending.delete(entry.target)
         if (preference.matches) continue
         if (target.hasAttribute('data-count-up')) countUp(target)
         else reveal(target)
       }
-    }, { rootMargin: `-${top}px 0px -${bottom + edge}px 0px` })
-    for (const target of pending) observer.observe(target)
+    }, { rootMargin: `-${top}px 0px -${edge}px 0px` })
+    for (const element of pending.keys()) observer.observe(element)
   }
 
   // ホームは背景帯、詳細はセクション、一覧は独立した項目を観測する。
   // 数字は表示されるタイミングで動かし、最初の見出しは共通CSSで一度だけ演出する。
-  const { bottom, edge } = barSizes()
+  const { edge } = barSizes()
   for (const target of document.querySelectorAll<HTMLElement>('main [data-section-band], main section, main .work-list > article, main [data-motion-item], main [data-count-up]')) {
     const isNumber = target.hasAttribute('data-count-up')
     if (!isNumber && !target.hasAttribute('data-section-band') && target.closest('[data-section-band]')) continue
-    if (isNumber || target.getBoundingClientRect().top >= innerHeight - bottom - edge) pending.add(target)
+    const element = target.hasAttribute('data-section-band')
+      ? target.querySelector<HTMLElement>('.band-content') ?? target
+      : target
+    if (isNumber || element.getBoundingClientRect().top >= innerHeight - edge) pending.set(element, target)
   }
   observe()
   window.addEventListener('resize', observe)
   if ('ResizeObserver' in window) {
     const observer = new ResizeObserver(observe)
     if (header) observer.observe(header)
-    if (footer) observer.observe(footer)
   }
   for (const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('close', () => {

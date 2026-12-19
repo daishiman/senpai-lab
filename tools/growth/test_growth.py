@@ -202,6 +202,17 @@ class GrowthTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate({**proposal, 'quote': 'この主張は元ページには存在しません'}, page, '/services/workflows/')
 
+    def test_public_copy_rejects_legacy_words_in_description_and_cta(self):
+        page = Page('<title>明石のAIによる業務の仕組み化 | senpai-lab</title><main>AIを使う業務では、必要な資料を用意して仕事の流れを確認します。</main>')
+        proposal = {'decision': 'apply', 'title': '明石のAIによる業務の仕組み化',
+                    'description': '必要な資料を用意し、AIを使いながらチームの仕事の流れを確認します。',
+                    'quote': '必要な資料を用意して仕事の流れを確認します。', 'cta': '業務について相談する'}
+        for term in ('ハーネス', '化学工学', 'GitHub'):
+            with self.assertRaises(ValueError):
+                validate({**proposal, 'description': proposal['description'] + term}, page, '/services/workflows/')
+            with self.assertRaises(ValueError):
+                validate({**proposal, 'cta': term + 'の相談をする'}, page, '/', 'ga4')
+
     def test_release_holds_preexisting_changes(self):
         with patch('release.command') as shell, patch('release.save') as record:
             release(False, 'https://example.com', date(2026, 12, 19))

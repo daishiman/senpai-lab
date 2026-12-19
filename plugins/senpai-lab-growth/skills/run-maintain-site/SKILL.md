@@ -95,7 +95,7 @@ senpai-lab のサイトを継続運用するためのスキル。GA4・Search Co
 - **ゴール**: 利用者が、いま何が観測されていて、次に何をするか（誰が・どの根拠で・どの指標で確かめるか）を報告1つで決められる状態。
 - **出力**: `knowledge/local/maintain-site/<実行ID>/` に `baseline.json`（作業前の保護対象のハッシュ値）と `report.json`（`schemas/run-report.schema.json`）。あわせて `insights`・`db`・`weekly --prepare-only` が `knowledge/local/` の下に書く記録。どれも Git の外に置く。
 - **境界**: 実行するのは `status`・`insights`・`db`・`cloudflare`・`weekly --prepare-only` と `check_invariants.py`・`check_report.py` だけ。`collect` と準備だけでない `weekly` は、GitHub の変数・管理画面・メール・公開サイトへ書き込むため定期ジョブ（毎日 10:30・毎週月曜 8:00）に任せる。詳しくは `references/operations.md`。
-- **事業の前提**: 主力は AI による業務の仕組み化。明石を拠点とした兵庫県内・大阪市周辺の中小企業支援、課題解決を重視する事業方針、料金、個人情報の扱い、公開できる実績は `site/src/data/site.json` などの確認済みデータを正本とする。
+- **事業の前提**: 主力は AI業務自動化支援（情報整理から関係者への連絡・次の作業・結果確認まで）。明石を拠点とした兵庫県内・大阪市周辺の中小企業支援、課題解決を重視する事業方針、料金、個人情報の扱い、公開できる実績は `site/src/data/site.json` などの確認済みデータを正本とする。
 
 <!-- runtime-root-contract:v1 -->
 ## 実行時のルートの決め方

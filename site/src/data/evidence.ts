@@ -63,6 +63,10 @@ export const evidence = {
     label: 'YouTube｜企業と個人で異なるAIプラン選び',
     url: 'https://www.youtube.com/watch?v=OGN9HEfzLFk&t=493s',
   },
+  'youtube-company-rules': {
+    label: 'YouTube｜AIに渡す情報の線引きと社内ルール',
+    url: 'https://www.youtube.com/watch?v=M8x16KCZelU&t=578s',
+  },
   'youtube-writing': {
     label: 'YouTube｜自分で直した文章を次の投稿に生かす',
     url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=269s',
@@ -173,8 +177,8 @@ export const serviceEvidence: Record<string, { description: string; references: 
     references: ['youtube-hearing', 'akashi-workshop', 'soratoumi-ai-invitation'],
   },
   'workflows': {
-    description: 'AIへの指示や必要な機能をまとめ、結果を検証して改善する方法を公開記事で説明しています。また、地域メディアで開催案内が掲載された2026年12月6日のHyogo AIの登壇で、業務の仕組みづくりを紹介しました。',
-    references: ['note-harness-package', 'note-harness-evaluation', 'akashi-event', 'youtube-event'],
+    description: '業務に必要な作業の順序を整理し、試した結果や問題を記録して改善する方法を公開記事で説明しています。YouTubeでは、AIに渡す情報の線引きと社内ルールに沿って仕組みを作る考え方も紹介しています。また、地域メディアで開催案内が掲載された2026年12月6日のHyogo AIの登壇で、業務の仕組みづくりを紹介しました。',
+    references: ['note-harness-package', 'youtube-company-rules', 'note-harness-evaluation', 'akashi-event', 'youtube-event'],
   },
   'training': {
     description: '明石の地域メディアには、仕事に合うプロンプトを作る講座や、参加者自身の業務でAIを試す勉強会の開催案内が掲載されています。実際のClaude Code勉強会についても、質問や作業の様子を振り返った記事を公開しています。',

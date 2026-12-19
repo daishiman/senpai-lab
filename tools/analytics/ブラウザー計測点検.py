@@ -37,14 +37,20 @@ def check_links(page, url):
     assert not events(page)
     page.locator('[data-analytics-choice="deny"]').click()
     assert not events(page)
-    # 本文中の未観測リンクを固定バーの下に移動し、見えない範囲を除外できるか確認する。
+    # 本文中の未観測リンクを固定ヘッダーの下に移動し、見えない範囲を除外できるか確認する。
     hidden_link = page.locator('[data-interest-link="home_reading"]')
     hidden_link.evaluate("(link) => { link.style.cssText = 'position:fixed;top:0;left:40px;z-index:1' }")
+    footer = page.locator('[data-interest-link="footer_contact"]')
+    footer.evaluate("link => { link.style.display = 'none' }")
     page.locator('[data-analytics-choice="allow"]').click()
     page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
-    for key in ("header_contact", "footer_contact"):
-        expect_once(page, "interest_view_" + key)
-        assert "interest_click_" + key not in events(page)
+    footer.evaluate("link => link.removeAttribute('style')")
+    expect_once(page, "interest_view_header_contact")
+    assert "interest_view_footer_contact" not in events(page)
+    assert "interest_click_header_contact" not in events(page)
+    footer.evaluate("link => link.scrollIntoView({block:'center', behavior:'instant'})")
+    expect_once(page, "interest_view_footer_contact")
+    assert "interest_click_footer_contact" not in events(page)
     for key in ("home_harness_detail", "home_harness_price"):
         page.locator(f'[data-interest-link="{key}"]').evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
         expect_once(page, "interest_view_" + key)
@@ -62,7 +68,6 @@ def check_links(page, url):
     page.keyboard.press("Enter")
     page.keyboard.press("Enter")
     assert header.evaluate("(link) => document.activeElement === link")
-    footer = page.locator('[data-interest-link="footer_contact"]')
     footer.click()
     footer.click()
     for key in ("header_contact", "footer_contact"):
@@ -77,7 +82,7 @@ def check_links(page, url):
     assert params.get("link_destination") == "https://example.test/users/:redacted/:redacted", params
     assert "person" not in str(params) and "?" not in str(params) and "#" not in str(params)
     # 個別の集計対象リンク以外も、同意済みの遷移先イベントを取得する。
-    generic = page.locator('.fixed-footer a[href="/faq/"]').first
+    generic = page.locator('.site-footer a[href="/faq/"]').first
     generic.click()
     assert event_parameters(page, "site_link_click").get("link_destination") == "/faq/"
     page.locator('[data-analytics-choice="deny"]').click()
@@ -130,6 +135,7 @@ def check_dialogs(page, url):
         page.locator('[data-analytics]').evaluate("(settings) => { settings.open = true }")
         # 同意時は未表示にしておき、ダイアログで覆われてから画面内に戻す。
         barred = page.locator('[data-interest-link="header_contact"], [data-interest-link="footer_contact"]')
+        footer = page.locator('[data-interest-link="footer_contact"]')
         for link in barred.all():
             link.evaluate("(link) => { link.style.display = 'none' }")
         body_link = page.locator('[data-interest-link="home_reading"]')
@@ -146,6 +152,8 @@ def check_dialogs(page, url):
         assert dialog.evaluate("(dialog) => dialog.open")
         for link in barred.all():
             link.evaluate("(link) => link.removeAttribute('style')")
+        # 通常フッターのリンクもダイアログ背面に移し、遮蔽中に露出計測しないことを検証する。
+        footer.evaluate("link => { link.style.cssText = 'position:fixed;top:65vh;left:40px;z-index:1' }")
         body_link.evaluate("(link) => { link.style.cssText = 'position:fixed;top:50vh;left:40px;z-index:1' }")
         page.clock.fast_forward(21_000)
         page.wait_for_timeout(250)
@@ -158,6 +166,7 @@ def check_dialogs(page, url):
         trigger.evaluate("(trigger) => trigger.scrollIntoView({block:'center', behavior:'instant'})")
         for link_key in ("header_contact", "footer_contact", "home_reading"):
             expect_once(page, "interest_view_" + link_key)
+        footer.evaluate("link => link.removeAttribute('style')")
         page.wait_for_timeout(250)
         page.clock.fast_forward(10_000)
         assert "interest_20s_" + key not in events(page)

@@ -8,9 +8,9 @@ import Base from '../layouts/Base.astro'
 import { aboutPages, canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const { overview, approach, representative } = aboutPages
-const description = '明石を拠点に、兵庫・大阪の中小企業の業務改善と人材育成を支援します。主力はAIを使った業務の仕組みづくりです。'
+const description = '明石を拠点に、兵庫・大阪の中小企業を支援しています。日々の繰り返し作業をAIでつなぎ、必要な人に情報が届き、次の仕事が進む仕組みを作ります。'
 const outline = [
-  { href: '#who-we-support', label: 'このような仕事の課題から' },
+  { href: '#who-we-support', label: 'こんな仕事で困っていませんか' },
   { href: '#how-we-support', label: '支援の進め方' },
   { href: '#our-services', label: '3つの支援' },
   { href: '#our-activities', label: '実践と地域の活動' },
@@ -33,18 +33,18 @@ const entity = {
     <PageOutline label="このページの内容" links={outline} />
     <div class="content-column">
       <section aria-labelledby="who-we-support">
-        <h2 id="who-we-support">このような仕事の課題から</h2>
+        <h2 id="who-we-support">こんな仕事で困っていませんか</h2>
         <ul>
-          <li><PhraseText text="時間や手間がかかる業務を見直したい" /></li>
-          <li><PhraseText text="担当者による手順や仕上がりの違いを減らしたい" /></li>
-          <li><PhraseText text="社員が自分の仕事でAIを使えるようになりたい" /></li>
+          <li><PhraseText text="同じ情報を何度も入力し、連絡や確認に時間がかかる" /></li>
+          <li><PhraseText text="担当者が休むと仕事が止まり、引き継ぎが大変になる" /></li>
+          <li><PhraseText text="社員がAIを試しても、実際の仕事でどう使うか分からない" /></li>
         </ul>
       </section>
 
       <section aria-labelledby="how-we-support">
         <h2 id="how-we-support">支援の進め方</h2>
-        <p><PhraseText text="現場の仕事を聞き、AIや今ある道具、作業手順の見直しから課題に合う方法を選びます。" /></p>
-        <p><PhraseText text="試した結果は担当者と確認し、日々の業務で使い続けられるように整えます。" /></p>
+        <p><PhraseText text="まず普段の仕事をお聞きし、どこで手間がかかり、次に誰が動くのかを整理します。AIや今お使いの道具を組み合わせ、課題に合う方法を選びます。" /></p>
+        <p><PhraseText text="例えば会議後の情報整理、関係者への連絡、次に取り組む仕事の登録までをつなげることも検討できます。実務で試し、必要な確認を含めて使い続けられる形に整えます。" /></p>
         <a id="message" class="text-link" href={approach.url}>{approach.label}を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 
@@ -65,7 +65,7 @@ const entity = {
         <ul class="activity-links">
           <li>
             <h3><a class="text-link" href={workPath('sns-writing')}>SNS原稿を作る仕組みの見直し <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
-            <p><PhraseText text="自身のAI活用で試した改善方法を、公開動画で紹介しています。" /></p>
+            <p><PhraseText text="自分の動画から投稿原稿を作り、手直しした理由を次の指示に反映しています。その見直し方をYouTubeで公開しています。" /></p>
           </li>
           <li>
             <h3><a class="text-link" href={hyogoAiPath}>{hyogoAiLabel} <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
@@ -73,7 +73,7 @@ const entity = {
           </li>
           <li>
             <h3><a class="text-link" href="/works/akashi-ai-lab/">明石AIラボ <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
-            <p><PhraseText text="勉強会でAIに作業を分担させる方法を紹介しました。" /></p>
+            <p><PhraseText text="勉強会では、複数の作業をAIに任せる方法を紹介し、参加者が自分で試しながら質問できる時間を設けました。" /></p>
           </li>
         </ul>
         <a class="text-link" href="/works/">活動・発信の概要を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
@@ -89,7 +89,7 @@ const entity = {
             <a id="person" class="text-link" href={representative.url}>{representative.label}を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
           </div>
         </div>
-        <p><PhraseText text="建設業の現場管理とソフトウェア開発を経て、事業者のAI活用を支援しています。" /></p>
+        <p><PhraseText text="建設業で現場の仕事を経験し、ソフトウェア開発や品質管理にも携わってきました。その経験を生かし、仕事の流れから改善を考えます。" /></p>
       </section>
 
       <section aria-labelledby="business-details">
@@ -106,7 +106,7 @@ const entity = {
 
       <section aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
-        <p><PhraseText text="どの業務から改善すればよいか分からない場合も、普段の仕事や困っていることをお聞かせください。" /></p>
+        <p><PhraseText text="何から始めるか決まっていなくても、毎回時間がかかっている作業を一つお聞かせください。普段の仕事を整理するところからご相談いただけます。" /></p>
         <a class="action" href="/contact/">仕事の課題を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
     </div>
