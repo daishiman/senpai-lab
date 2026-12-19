@@ -21,3 +21,6 @@ __pycache__/
 /.dev.vars.*
 /.env
 /.env.*
+
+# 外部への変更を確かめる仕組み（guard）の受領票と署名の鍵。checkout ごとの秘密なので公開リポジトリに載せない
+/.artifact-delivery/

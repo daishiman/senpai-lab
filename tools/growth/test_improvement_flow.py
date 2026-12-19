@@ -606,17 +606,24 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual((record['recommendation_id'], record['baseline']), ('aio-Q204', self.signals[0]))
 
     def test_improvement_follows_rank_when_score_is_implemented(self):
-        """T15: score() を実装したときも、自動改善は管理画面と同じ rank() の順位に従う。score() 自体は変えない。"""
+        """T15: score() の点が変わっても、自動改善は管理画面と同じ rank() の順位に従う。
+
+        rank() は evidence_order の段を先に守るので、点の高い AIO（段4）が検索クリック率（段3）を追い越さない。
+        score() 自体は変えず、点の付け方だけをこのテストの中で差し替える。
+        """
         self.enabled()
         self.shared_fixture()
-        priority = lambda row: 95 if row['area'] == 'aio' else row['impact'] * 50
+        ctr = insights.recommendation_id(self.candidate)
+        priority = lambda row: 95 if row['area'] == 'aio' else 5
         with patch.object(insights, 'score', side_effect=priority):
-            first = next(row for row in self.dashboard() if row.get('executable'))
-            model = self.improve_week()
-        self.assertEqual(first['id'], 'aio-Q204')
+            rows = self.dashboard()
+            first = next(row for row in rows if row.get('executable'))
+            self.improve_week()
+        points = {row['id']: row['priority'] for row in rows}
+        self.assertEqual((points['aio-Q204'], points[ctr]), (95, 5))
+        self.assertEqual(first['id'], ctr)
         record = json.loads(self.status_file.read_text())
-        self.assertEqual((record['recommendation_id'], record['path'], record['baseline']), ('aio-Q204', self.AIO_PATH, self.signals[0]))
-        self.assertEqual(json.loads(model.call_args_list[0].args[1].split('\n', 1)[1])['question_id'], 'Q204')
+        self.assertEqual((record['status'], record['recommendation_id'], record['path']), ('updated', ctr, first['path']))
 
     def test_pending_candidates_are_light_executable_rows_in_dashboard_order(self):
         """T15: 設定確認待ちの記録は、更新可能な候補だけを管理画面と同じ順・同じIDで軽く残す。"""

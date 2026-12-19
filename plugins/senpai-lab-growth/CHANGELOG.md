@@ -26,6 +26,10 @@
   - 前回の記録を `rounds/` に写す。担当範囲の分だけ、前回の差分（報告前のものは `reported: false`）と抜け漏れ確認の指摘を `carried.json` で引き継ぐ。当て直せなかった差分は指示文に載せる。
   - 改善の時間上限を割り当ての件数に比例させた。`min(5400, 900 + 450 × 件数)` で、`workflow-manifest.json` の `time_budget` が正本。
   - `apply` の照合を、統合パッチが触るファイルだけに絞った（T21 の本人判断）。反映した後に、今の作業ツリーでテストをもう一度回す。不合格のときは、ファイルごとに `git apply -R --include` で統合パッチの部分だけを外す。別の作業の変更と重なって外せないファイルは、戻さずに `kept` に記録する。
+- 施策の優先度 `score()` を実装した（利用者が式の実装を委ね、写しで試験に合格した版を反映することを承認した）。効果・確かさ・急ぎ度の重み（急ぎ度0でも半分残す）・工数による着手しやすさ・人の手の要る度合いを掛け合わせ、0〜100 の整数にする。読めない値は上に出しすぎない側に倒す。
+- `rank()`: `evidence_order` の段を先に守り、同じ段の中を `score()` の高い順、同点は ID 順に並べる。`priority_method` は `evidence_order+score`、`priority_reason` に段と段の中の優先度を書く。
+- INV-reserved: `score()` の TODO(human) と NotImplementedError の目印を確かめる検査から、人の承認した版の sha256（`references/invariants.json` の `reserved.sha256`）と照合する検査に変えた。モジュールの最上位で `score` を2回以上定義・代入・import したときも fail にする。`check_invariants.py digest` で今の値を出せる。式を変えるのは人だけで、変えたら値を `reserved.sha256` に写す。
+- `assign-growth-evaluator` の rubric を 1.3.1 にした（SLG-002 の説明の文言だけ。判定は INV-reserved の結果のまま）。
 
 ### Fixed
 

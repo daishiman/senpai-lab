@@ -27,6 +27,7 @@ from unittest.mock import patch
 GROWTH = Path(__file__).resolve().parent
 REPO = GROWTH.parents[1]
 SCRIPT = REPO / 'plugins/senpai-lab-growth/scripts/cross_review.py'
+RESERVED_SCORE = 'def score(item):\n    return 0\n'
 
 
 def load():
@@ -113,7 +114,7 @@ class Base(unittest.TestCase):
         write(root / 'site/src/data/site.json', '{"name": "senpai-lab"}\n')
         write(root / 'plugins/p/a.py', 'x = 1\n')
         write(root / 'plugins/p/b.py', 'y = 1\n')
-        write(root / 'tools/growth/insights.py', 'def score(item):\n    # TODO(human): 実装する\n    raise NotImplementedError\n')
+        write(root / 'tools/growth/insights.py', RESERVED_SCORE)
         write(root / 'functions/admin/analytics.js', 'export default {}\n')
         write(root / 'knowledge/local/private.json', '{"clicks": 3}\n')
         write(root / 'tools/.env.local', 'TOKEN=x\n')
@@ -125,6 +126,8 @@ class Base(unittest.TestCase):
         shutil.copytree(REPO / 'knowledge/monitoring', root / 'knowledge/monitoring')
         subprocess.run(['git', 'init', '-q', str(root)], check=True)
         self.stack = ExitStack()
+        # 照合の仕組みは小さな関数で試す。承認値はテストの間だけこの関数の sha256 に差し替える。
+        self.stack.enter_context(patch.dict(xr.INVARIANTS['reserved'], sha256=xr.inv.reserved_digest(RESERVED_SCORE)))
         self.stack.enter_context(patch.object(xr, 'SPACE', Path(self.tmp.name).resolve() / 'space'))
         self.stack.enter_context(patch.object(xr, 'codex_allowance', return_value=(True, '利用枠あり')))
         # 担当へ渡す環境は本物の許可リストを通す。Codex の OS 隔離は、実行する OS によらず有りとして扱う。
@@ -694,7 +697,7 @@ class FlowTest(Base):
             self.assertTrue((rounds[0] / name).is_file(), name)
         self.assertFalse(any(path.name == '.guard-key-local' for path in rounds[0].rglob('*')))
 
-    def test_guard_rejects_protected_unassigned_and_removed_todo(self):
+    def test_guard_rejects_protected_unassigned_and_changed_score(self):
         work = xr.space(self.run_dir) / 'snapshot'
         names = ['plugins/p/a.py', 'plugins/p/test_a.py', 'tools/admin-analytics/x.test.mjs', 'plugins/p/b.py',
                  'functions/admin/analytics.js']
@@ -707,8 +710,15 @@ class FlowTest(Base):
                          ['管理データを含めています: knowledge/local/x.json'])
         (work / xr.RESERVED).write_text('def score(item):\n    return 1\n')
         self.assertEqual(xr.guard([], work, set()), [])
+        problems = xr.guard([xr.RESERVED], work, {xr.RESERVED})
+        self.assertEqual(len(problems), 1)
+        self.assertIn('score() が承認した版から変わっています', problems[0])
+        self.assertIn('式を変えるのは人だけです', problems[0])
+        (work / xr.RESERVED).write_text(RESERVED_SCORE + 'score = lambda item: 100\n')
         self.assertEqual(xr.guard([xr.RESERVED], work, {xr.RESERVED}),
-                         ['score() の TODO(human) か NotImplementedError が消えています'])
+                         ['score を 2 か所で定義・代入しています。承認した版の1か所だけにします'])
+        (work / xr.RESERVED).write_text(RESERVED_SCORE + '\n\ndef rank(items):\n    return items\n')
+        self.assertEqual(xr.guard([xr.RESERVED], work, {xr.RESERVED}), [])
         self.assertEqual(xr.guard(['.gitignore'], work, {'.gitignore'}), [])
         (work / '.gitignore').write_text('/dist/\n')
         self.assertEqual(xr.guard(['.gitignore'], work, {'.gitignore'}),

@@ -158,7 +158,7 @@ Claude Code の事前許可（`allowed-tools`）に一致するのは、`python3
 - [ ] `report.json` の `commands` に `collect` と準備だけでない `weekly` がない
 - [ ] `ai_views` の各項目に `basis` があり、外部 AI の回答が `observed` に入っていない
 - [ ] `check_report.py --repo-root "$REPO" "$RUN/report.json"` が終了コード0（施策が記録と一致し、`source` のパスが実在する）
-- [ ] `blocked` に、未設定のプロパティ・AI の自動実行の停止・`score()` の未実装のうち当てはまるものが入っている
+- [ ] `blocked` に、未設定のプロパティ・AI の自動実行の停止のうち当てはまるものが入っている
 - [ ] Cloudflareを確認した場合は公式資料のURL・取得日時・変更・適用条件・費用・権限と本番検収を実記録と照合し、未完了のものは `blocked` に記載した
 - [ ] 週次の候補を確かめた場合、`weekly.primary_sources` が本人の公開発信だけでできている
 - [ ] assign-growth-evaluator の `verdict` が `pass` で、`$RUN/verdict.json` を `check_verdict.py --report "$RUN/report.json"` に渡すと終了コード0
@@ -180,7 +180,7 @@ report-check と invariants が終了コード0になったら、[assign-growth-
 - 外部 AI の回答は検索時の観測として扱い、根拠にしない。
 - AI を使う処理は、料金の条件と利用枠を確かめたうえで定期ジョブが行う。API キーでは動かさない。
 - 計測値・管理データ・AI の実行記録は `knowledge/local/` に置き、Git・公開 HTML・会話への貼り付けで外に出さない。リポジトリは公開されている。
-- `tools/growth/insights.py` の `score()` は本人が実装する箇所。TODO(human) を残す。
+- `tools/growth/insights.py` の `score()` は人が承認した式。変えない（`check_invariants.py` の INV-reserved が `invariants.json` の `reserved.sha256` と照合する）。
 - `allowed-tools` で事前に許可しているのは、`status`・`insights`・`db`・`cloudflare`・`weekly --prepare-only`・2つの検査・ハッシュ値の計算だけ。`collect` と準備だけでない `weekly` は許可していないので、Claude Code では実行しようとすると利用者の確認が出る。
 
 ## つまずきやすい点
@@ -190,7 +190,7 @@ report-check と invariants が終了コード0になったら、[assign-growth-
 - 欠測（取得していない日）と取得制限（取得したが値が伏せられた）を書き分ける。
 - 期間比較で見えるのは相関。因果を確かめるには、変更の効果を観測する期間を設けて追加の検証をする。
 - `weekly --prepare-only` は Vault のパスが必要。分からないときは推測せず、`blocked` に書いて利用者に尋ねる。
-- `score()` が未実装の間、施策は根拠の強さによる暫定の並び（`priority_method: evidence_order`）になる。報告ではそのことを `blocked` に書く。
+- 施策の並びは、運用の前提を直す段（`evidence_order`）が先で、`priority` はその段の中の順を決める。段が上の施策は `priority` が低くても先に来る。報告で並べ替えない。
 
 ## 関連資料
 
