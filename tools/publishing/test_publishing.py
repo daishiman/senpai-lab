@@ -62,6 +62,18 @@ class PublishingTest(unittest.TestCase):
             self.assertEqual((Path(directory) / "12345678901.jpg").read_bytes(), image)
             self.assertEqual(fetch.call_count, 1)
 
+    def test_reference_thumbnails_cover_evidence_and_weekly_readings(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "evidence.ts").write_text("url: 'https://www.youtube.com/watch?v=ABCDEFGHIJK&t=10s'", encoding="utf-8")
+            (root / "weekly-readings.json").write_text(json.dumps({"url": "https://www.youtube.com/watch?v=12345678901"}), encoding="utf-8")
+            with patch.object(refresh, "SNAPSHOT", root / "publishing.json"), patch.object(refresh, "cache_video_thumbnails") as cache:
+                refresh.cache_reference_video_thumbnails()
+            cache.assert_called_once_with([
+                {"url": "https://www.youtube.com/watch?v=12345678901"},
+                {"url": "https://www.youtube.com/watch?v=ABCDEFGHIJK"},
+            ])
+
     def test_thumbnail_failure_keeps_video_available(self):
         with TemporaryDirectory() as directory, patch.object(refresh, "VIDEO_THUMBNAILS", Path(directory)), \
                 patch.object(refresh, "urlopen", side_effect=URLError("取得失敗")):

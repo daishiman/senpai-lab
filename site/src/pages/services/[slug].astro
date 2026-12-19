@@ -4,7 +4,6 @@ import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import PageOutline from '../../components/PageOutline.astro'
-import PageSubnav from '../../components/PageSubnav.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ServicePricing from '../../components/ServicePricing.astro'
 import ServiceSection from '../../components/ServiceSection.astro'
@@ -13,7 +12,7 @@ import { articlePath, articles } from '../../data/articles'
 import { serviceEvidence } from '../../data/evidence'
 import { getFaqGroup } from '../../data/faq'
 import { workPath, works } from '../../data/works'
-import { canonicalUrl, person, serviceNavLinks, servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
 import type { InferGetStaticPropsType } from 'astro'
 
 export function getStaticPaths() {
@@ -41,7 +40,7 @@ const outline = [
 const description = `${site.brand}は明石を拠点に、兵庫・大阪の中小企業向けに${service.title}を提供します。${service.description}`
 const headline = service.headline.replace('\n', '')
 const startingPrice = service.prices?.[0]
-const priceLabel = startingPrice ? `${startingPrice.unit === 'month' ? '月額' : '2時間'}${new Intl.NumberFormat('ja-JP').format(startingPrice.amount)}円〜${startingPrice.tax === 'exclusive' ? '（税抜）' : startingPrice.tax === 'included' ? '（税込）' : ''}${startingPrice.minimumMonths ? `・${startingPrice.minimumMonths}か月から` : ''}` : null
+const priceLabel = startingPrice ? `${startingPrice.unit === 'month' ? '月額' : startingPrice.unit === 'two-hours' ? '2時間' : ''}${new Intl.NumberFormat('ja-JP').format(startingPrice.amount)}円〜（税抜）${startingPrice.minimumMonths ? `・${startingPrice.minimumMonths}か月から` : ''}` : null
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'Service',
@@ -66,7 +65,6 @@ const entity = {
           {(cases.length > 0 || publicEvidence) && <a class="text-link" href="#cases">実践例・公開資料 <span aria-hidden="true">↓</span></a>}
         </div>
       </PageIntro>
-      <PageSubnav label="サービスのページ" links={serviceNavLinks} />
     </div>
     <PageOutline label="このページの内容" links={outline} />
     <div class="content-column">
@@ -114,7 +112,7 @@ const entity = {
         {!service.prices && <p><PhraseText text={service.agreement.estimate} /></p>}
         {service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} />}
         {service.agreement.duration && <div class="agreement">
-          <h3>契約期間中の改善</h3>
+          <h3>{service.slug === 'workflows' ? '契約期間中の改善' : '導入・改善に必要な期間'}</h3>
           <p><PhraseText text={service.agreement.duration} /></p>
         </div>}
         <div class="agreement-actions">

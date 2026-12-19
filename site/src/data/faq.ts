@@ -1,7 +1,11 @@
 import type { EvidenceId } from './evidence'
 import { site } from '../lib/site-data'
-import { currentChallenge, hyogoAiLabel } from './works'
+import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 
+const adoption = site.services.find(service => service.slug === 'ai-adoption')
+const adoptionPrice = adoption?.prices?.find(price => price.unit === 'project')
+if (!adoptionPrice) throw new Error('AI導入支援の費用目安を設定してください。')
+const adoptionPriceLabel = `${new Intl.NumberFormat('ja-JP').format(adoptionPrice.amount)}円（税抜）から`
 const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
 const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
@@ -47,10 +51,10 @@ export const faqGroups = {
       {
         id: 'akashi-activity',
         question: '明石ではどのようなAIの活動をしていますか？',
-        answer: `${hyogoAiLabel}を仲間と立ち上げ、明石でAI交流イベントを主催しています。明石AIラボでも勉強会を開催しています。`,
+        answer: `${hyogoAiLabel}を仲間と立ち上げ、明石でAI交流イベントを主催しています。${akashiAiLab.name}では${akashiAiLab.frequency}、AI活用の質問会や実際に手を動かす勉強会を明石市内で開いています。`,
         example: "2026年12月6日にウィズあかしで「Hyogo AI vol.1」を開催しました。今後も約3か月に1回、大型交流会を開いていく予定です。",
         sourceContext: "初回の開催経緯と振り返りは本人の公開発信でご覧いただけます。",
-        references: ['note-hyogo-origin', 'youtube-event-recap', 'peatix-hyogo-group', 'akashi-event'],
+        references: ['note-hyogo-origin', 'youtube-event-recap', 'peatix-hyogo-group', 'peatix-akashi-ai-lab', 'akashi-event'],
       },
     ],
   },
@@ -103,6 +107,12 @@ export const faqGroups = {
         ],
         sourceContext: "Xでは、アプリの提案より先に解決したい課題を聞く方針を説明しています。",
         references: ['x-discovery', 'youtube-hearing'],
+      },
+      {
+        id: 'adoption-price-and-duration',
+        question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
+        answer: `${adoptionPriceLabel}が費用の目安です。対象業務や支援内容によって異なります。仕事の流れを確認し、試作した結果を確かめてから改善するため、必要な期間は個別にご相談します。利用するAIもお客様の業務や環境に合わせて検討します。`,
+        references: [],
       },
       {
         id: 'fit-for-ai',

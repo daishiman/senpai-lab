@@ -58,6 +58,13 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertTrue(service_content_issues({"/services/": Page(card.replace("（税抜）", "（税抜）税込330,000円〜"))}, [service]))
         self.assertTrue(service_content_issues({"/services/": Page("")}, [service]))
 
+    def test_project_price_uses_a_starting_amount_without_a_time_unit(self):
+        price = {"name": "AI導入・業務改善支援", "amount": 200000, "unit": "project", "tax": "exclusive"}
+        service = {"slug": "ai-adoption", "prices": [price]}
+        card = '<ul class="service-pricing"><li>AI導入・業務改善支援<strong>200,000円〜</strong>（税抜）</li></ul>'
+        self.assertFalse(service_content_issues({"/services/": Page(card)}, [service]))
+        self.assertTrue(service_content_issues({"/services/": Page(card.replace("200,000円", "50,000円"))}, [service]))
+
     def test_common_contract_period_is_scoped_to_its_price_group(self):
         first = {"name": "手順づくり", "amount": 300000, "unit": "month", "tax": "exclusive", "minimumMonths": 3}
         second = {**first, "name": "機能連携", "amount": 600000}
