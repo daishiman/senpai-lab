@@ -10,10 +10,11 @@ const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
 const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
 const minimumPeriods = [...new Set(monthlyPlans.map(price => price.minimumMonths))]
-if (!workflowAgreementDuration || !monthlyPlans.length || minimumPeriods.includes(undefined)) throw new Error('業務の仕組み化の契約期間を設定してください。')
+if (!workflowAgreementDuration || !monthlyPlans.length || minimumPeriods.includes(undefined)) throw new Error('AI業務自動化支援の契約期間を設定してください。')
 const workflowMinimumPeriod = minimumPeriods.length === 1
   ? `最低${minimumPeriods[0]}か月です。`
   : `${monthlyPlans.map(price => `${price.name}は最低${price.minimumMonths}か月`).join('、')}です。`
+
 const trainingPrice = site.services.find(service => service.slug === 'training')?.prices?.find(price => price.unit === 'two-hours')
 if (!trainingPrice) throw new Error('AI研修の料金目安を設定してください。')
 
@@ -44,7 +45,7 @@ export const faqGroups = {
         answer: "いま困っていることに近い支援から選べます。どの支援が合うか決まっていなくてもご相談いただけます。",
         points: [
           "AI導入・業務改善支援は、自社の仕事を調べ、どの業務にAIを使うか決めたい企業向けです。",
-          "AIによる業務の仕組み化は、AIを使う仕事が決まり、チームで繰り返し使える仕組みを作りたい企業向けです。",
+          `${workflow.title}は、会議終了や指定時刻などをきっかけに、情報整理、関係者への連絡、次の作業・予定登録までを自動でつなぎたい企業向けです。`,
           "AIの使い方相談・研修は、社員や担当者が、自分の仕事でAIを使う方法を学びたいときにご利用いただけます。",
         ],
         sourceContext: "登壇では、研修、仕組みづくり、アプリ開発の仕事を紹介しています。",
@@ -54,9 +55,9 @@ export const faqGroups = {
         id: 'akashi-activity',
         question: '明石ではどのようなAIの活動をしていますか？',
         answer: `${hyogoAiLabel}を仲間と立ち上げ、明石でAI交流イベントを主催しています。${akashiAiLab.name}では${akashiAiLab.frequency}、AI活用の質問会や実際に手を動かす勉強会を明石市内で開いています。`,
-        example: "2026年12月6日に「Hyogo AI vol.1」を開催しました。今後も約3か月に1回、大型交流会を開いていく予定です。",
+        example: "2026年12月6日にウィズあかしで「Hyogo AI vol.1」を開催しました。今後も約3か月に1回、大型交流会を開いていく予定です。",
         sourceContext: "初回の開催経緯と振り返りは本人の公開発信でご覧いただけます。",
-        references: ['note-hyogo-origin', 'youtube-event-recap', 'peatix-hyogo-group', 'peatix-akashi-ai-lab'],
+        references: ['note-hyogo-origin', 'youtube-event-recap', 'peatix-hyogo-group', 'peatix-akashi-ai-lab', 'akashi-event'],
       },
     ],
   },
@@ -67,7 +68,7 @@ export const faqGroups = {
     questions: [
       {
         id: 'preferred-ai-tools',
-        question: '現在使っているAIで、仕組みづくりや研修を相談できますか？',
+        question: '現在使っているAIで、業務自動化や研修を相談できますか？',
         answer: `はい。${site.toolPolicy.statement}`,
         example: `${site.toolPolicy.tools.join('、')}など、仕事の内容や希望する使い方に合わせてご相談いただけます。`,
         sourceContext: '登壇では、課題を把握して仕事に合う手段を選ぶ考え方を説明しています。',
@@ -81,13 +82,14 @@ export const faqGroups = {
       },
       {
         id: 'combining-services',
-        question: 'AI導入支援とAIの使い方研修は、どう違いますか？',
-        answer: "導入支援は企業の業務改善を進めるための支援、研修は社員や担当者がAIの使い方を身につけるための支援です。両方合わせてご相談いただけます。",
+        question: 'AI導入・業務自動化・研修を組み合わせて相談できますか？',
+        answer: "はい。改善する仕事の整理から、実際に使える仕組みの構築、社員が使い方を学ぶ研修まで、必要な範囲を組み合わせてご相談いただけます。",
         points: [
           "導入支援では、普段の仕事を調べ、改善する箇所と試す方法を決めます。",
+          "業務自動化支援では、仕事が始まる条件から、AIによる処理・他の道具への連絡や登録・結果の確認までをつなぎます。",
           "研修では、参加者の疑問に合わせて、操作や結果の確認方法をお伝えします。",
         ],
-        example: "例えば日報なら、下書きの作成と、提出前の内容確認を取り上げます。",
+        example: "例えば日報なら、導入支援で負担が大きい作業を選び、業務自動化支援で作成から共有・引き継ぎまでをつなぎ、研修では社員が使い方を学ぶことができます。",
         sourceContext: "登壇では、AI活用支援として相談型研修や仕組みづくりを紹介しています。",
         references: ['youtube-event', 'youtube-training'],
       },
@@ -118,7 +120,7 @@ export const faqGroups = {
       {
         id: 'fit-for-ai',
         question: '今の仕事にAIが向いているか、どう判断しますか？',
-        answer: "先に、減らしたい手間やミスを一つ決めます。",
+        answer: "減らしたい手間やミスを一つ決め、今のやり方と試した方法を比べます。",
         example: "入力漏れが課題なら、今の確認手順を変える方法と、AIを使う方法を比べます。",
         sourceContext: "発信では、Excelや手書きも業務を改善する手段として取り上げています。",
         references: ['youtube-method', 'x-discovery'],
@@ -136,11 +138,11 @@ export const faqGroups = {
       },
       {
         id: 'measure-first-trial',
-        question: 'AIを試した結果は、何を見て判断しますか？',
-        answer: "改善したいことに合わせ、今の方法と試した方法を比べます。",
+        question: 'AI導入・業務自動化を試した結果は、何を見て判断しますか？',
+        answer: "減らしたい手間やミスを決め、同じ業務で今の方法と試した方法を比べます。",
         points: [
-          "時間を比べるなら、AIが作った内容を確認したり、手直ししたりする時間も含める。",
-          "ミスを減らしたいなら、どんな情報を渡したときに誤りや記入漏れが出たかを記録する。",
+          "時間を比べるなら、AIが作った内容の確認、手直し、提出・共有までにかかる時間も含める。",
+          "ミスを減らしたいなら、誤りや記入漏れが出た資料と、後の作業に伝わらなかった情報を記録する。",
         ],
         sourceContext: "動画で扱うのは、試作品で完成の基準を合わせる考え方です。",
         references: ['youtube-prototype'],
@@ -157,7 +159,7 @@ export const faqGroups = {
         id: 'choose-a-small-trial',
         question: 'いくつか困りごとがあるとき、どの業務から試すと判断しやすいですか？',
         answer: "仕事で普段使っている資料を一つ用意でき、担当者が結果を確かめられる作業から始めます。",
-        example: "例えば日報なら、一日分のメモで下書きを作り、確認にかかる手間を今の方法と比べます。",
+        example: "例えば日報なら、一日分のメモで下書きを作り、確認・共有までにかかる手間を今の方法と比べます。試した結果をもとに、日報の提出や引き継ぎを自動化する範囲を考えます。",
         sourceContext: "動画では、最初に簡単な形を作り、相手と認識を合わせる方法を紹介しています。",
         references: ['youtube-prototype'],
       },
@@ -165,35 +167,36 @@ export const faqGroups = {
   },
   '/services/workflows/': {
     id: 'building-workflows',
-    title: 'AIによる業務の仕組み化と改善',
-    directoryTitle: '業務の仕組み化',
+    title: 'AI業務自動化支援について',
+    directoryTitle: 'AI業務自動化',
     questions: [
       {
         id: 'try-a-prototype',
         question: '本格的に作る前に、使えるか試せますか？',
-        answer: "はい。小さな試作品を作り、どこまでできたら仕事で使えるかを合わせます。",
+        answer: "はい。小さな試作品を実際の担当者と見ながら、現時点でできることと目指す状態を確認します。完成の基準と改善が必要な点をすり合わせます。",
         points: [
-          "普段使っている資料や情報から、欲しい結果が出るか。",
-          "情報が足りない場合に、人が確認できるか。",
+          "普段の資料から、必要な内容がそろうか。",
+          "資料に不足がある場合に、担当者が確認する箇所を見つけられるか。",
+          "連絡や予定登録を含む場合は、確認用の宛先・予定で処理結果と再実行時の動作を確かめられるか。",
         ],
         sourceContext: "本人が動画で説明するのは、デモを見ながら完成の基準をそろえ、使いながら直す方法です。",
         references: ['youtube-prototype'],
       },
       {
         id: 'skills-harness-plugins',
-        question: 'チームで使うAIの仕組み（AIハーネス）とは、どのようなものですか？',
-        answer: "仕事に使う資料を用意し、AIが行う作業と人が確かめる箇所を決めて、仕上がりまでの流れをまとめます。担当者が変わっても同じ手順や基準で仕事を進められるようにしたもので、AIハーネスとも呼ばれます。",
+        question: '会議が終わったら、議事録の送付や予定登録、リマインドまで自動化できますか？',
+        answer: "はい。例えばGoogle Meetでは、会議後に文字起こしが利用できるようになった時点を起点にできます。議事録の作成、関係者へのメール、予定や次の仕事の登録までをつなぐ方法を検討します。利用できる機能や権限、社内ルールに合わせて実現可能な範囲を相談します。",
         points: [
-          "一つの仕事に必要なAIへの頼み方や使う資料をまとめたものを、スキルと呼びます。",
-          "資料の準備や下書きなど複数の作業をつなげ、情報が足りないときに人が確認する箇所も分かるようにします。",
-          "こうした作業の手順や機能を一つにまとめ、共有して使えるようにしたものを、プラグインと呼びます。",
+          "決定事項・担当者・期限を議事録にまとめ、確定していない内容や宛先を承認する人が確認できるようにする。",
+          "合意した範囲でメールを送り、確定した予定や次の仕事を利用中のカレンダーやタスク管理に登録する。",
+          "仕事の完了状況を連携できる場合は、期限前や次の会議前に未完了の仕事だけを担当者へ通知する。",
         ],
-        sourceContext: "登壇では、同じ手順や基準で使える仕組みづくりを紹介しています。noteでは作業手順をまとめて共有し、結果を確認する方法を説明しています。",
-        references: ['youtube-skill', 'note-harness-package', 'note-harness-evaluation'],
+        sourceContext: "会議後の作業は想定例です。Google公式の資料で会議・文字起こし・メール・予定登録の機能を確認できます。YouTube「AIに渡す情報の線引き」やnoteでは、社内ルールに沿って手順をまとめ、実行結果を確かめて改善する考え方を紹介しています。",
+        references: ['youtube-company-rules', 'youtube-skill', 'note-harness-package', 'note-harness-evaluation', 'google-meet-events', 'google-meet-artifacts', 'google-gmail-sending', 'google-calendar-events'],
       },
       {
         id: 'minimum-service-period',
-        question: '仕組みづくりの契約期間はどのくらいですか？',
+        question: 'AI業務自動化支援の契約期間はどのくらいですか？',
         answer: `${workflowMinimumPeriod}${workflowAgreementDuration}`,
         references: [],
       },
@@ -207,19 +210,20 @@ export const faqGroups = {
       },
       {
         id: 'requirements-before-building',
-        question: '繰り返し作業を仕組みにするとき、最初に何を決めますか？',
-        answer: "仕事の目的と、仕上がりの基準を決めます。",
+        question: '業務の自動化を依頼する前に、何を決めればよいですか？',
+        answer: "期待する成果と現時点で実現できる範囲をすり合わせます。いつ仕事が始まり、何ができれば完了か、実行する範囲と人が判断する範囲を決めます。",
         points: [
-          "何のために行い、どんな結果が必要か。",
-          "使う資料と、結果を確認する人。",
+          "会議終了・フォーム送信・指定時刻など、仕事が始まる条件と普段使う資料・道具。",
+          "AIに使わせる情報と操作の権限、社内で承認が必要な範囲。",
+          "結果を受け取る人と、完了状況を確認する方法、期限や通知の条件。",
         ],
-        sourceContext: "動画では、背景・目的・目標・完了条件をAIに伝える方法を解説しています。",
-        references: ['youtube-workflow'],
+        sourceContext: "動画では、背景・目的・目標・完了条件をAIに伝える方法を解説しています。noteでは、導入前にお客様と成果の認識をそろえる大切さを実際の支援経験から振り返っています。",
+        references: ['youtube-workflow', 'note-adoption-expectations'],
       },
       {
         id: 'improve-ai-accuracy',
         question: '業務で使うAIの精度を上げるには何が必要ですか？',
-        answer: '仕事で必要な結果の基準、正しい参照資料、AIへの指示、検証する方法を整えます。実際の業務で誤りや抜け、手直しの原因を確認し、使いながら精度を高めます。',
+        answer: '精度を高めるには、実務で継続してお使いいただき、誤りや抜け、手直しした点を共有いただくことが必要です。必要な結果の基準、参照資料、AIへの指示、検証方法を整えます。使った結果と修正前後を比較しながら改善します。',
         points: [
           '元の資料と照らして事実、数値、必要な項目を確かめます。',
           '決まった形式は自動で検査し、内容の判断や重要な操作は担当者による確認を組み込みます。',
@@ -230,14 +234,15 @@ export const faqGroups = {
       },
       {
         id: 'improve-after-launch',
-        question: '使い始めた後に期待した結果が出ないとき、何を見直しますか？',
-        answer: "どんな資料や情報をAIに渡し、どんな結果が返ってきたかを一組残して、見直します。",
+        question: '自動化した仕事が途中で止まったとき、どう見直しますか？',
+        answer: "使った資料、実行した作業、止まった箇所を残し、原因と対応方法を確認します。",
         points: [
-          "何のために仕事をするのか、何ができれば完成かが伝わっていたか。",
-          "指示の重複や食い違いがないか。",
-          "手順を直したら、同じ資料や情報を渡して確かめる。",
+          "必要な情報が足りていたか、利用できる権限や承認がそろっていたか。",
+          "メール送付、予定・タスク登録などの結果を個別に記録し、失敗や結果が不明な工程を担当者が確認できるようにする。",
+          "再実行する前に、送付済みのメールや登録済みの予定を照合して重複を防ぐ。期限の変更や取消、通知の要否も確認する。",
+          "手順を直したら、確認用の同じ資料を使い、以前の問題が解消したか確かめる。",
         ],
-        sourceContext: "動画では、目的・完了条件の伝え方、確認工程、重複する指示を見直す考え方を話しています。",
+        sourceContext: "送付・登録時の扱いは設計時の確認例です。動画では、目的や仕上がりの条件、確認する工程、重複した指示の見直し方を話しています。",
         references: ['youtube-workflow'],
       },
       {
@@ -245,19 +250,19 @@ export const faqGroups = {
         question: 'AIで下書きを作るとき、自分の言葉をどう残しますか？',
         answer: "自分が話した内容から下書きを作り、公開前に自分の言葉で手直しします。",
         example: "下書きと公開した文章を見比べ、繰り返す修正とその理由を次の指示に反映します。",
-        sourceContext: "本人がSNS原稿で行っている手直しと、次の投稿への反映を説明しています。",
+        sourceContext: "動画では、自分のSNS原稿でこの改善を続け、手直しが必要な箇所が減ったと振り返っています。",
         references: ['youtube-writing'],
       },
       {
         id: 'handover-for-team',
         question: 'チームで使い始めるとき、担当者に何を引き継ぎますか？',
-        answer: "担当者が変わっても同じように仕事を進められるように、作業と確認を誰が担当するか決めます。",
+        answer: "新しい担当者でも仕事を進められるよう、操作手順と結果の確認方法を共有します。",
         points: [
-          "AIに何を渡し、結果のどこを確かめるか。",
-          "結果が想定と違ったときに、誰がどう対応するか。",
-          "試しに使った資料や情報と、仕上がりの手本になる結果の例。",
+          "使う資料と、操作・承認・結果確認を担当する人。",
+          "送付・登録の結果と次の仕事の完了状況をどこで確認し、失敗や未完了のときに誰が対応するか。",
+          "試作で使った資料と、期待する結果の見本。",
         ],
-        sourceContext: "登壇では、社内のメンバーが開発できるようキットを提供し、一緒に作っていく方法を紹介しています。",
+        sourceContext: "登壇では、社内のメンバーが自分たちで開発を続けられるように、必要な道具や手順を用意して一緒に作る方法を紹介しています。",
         references: ['youtube-in-house'],
       },
     ],
@@ -274,6 +279,12 @@ export const faqGroups = {
         references: [],
       },
       {
+        id: 'group-training-work',
+        question: 'グループ研修中に、自分の仕事やAIでの作業を進めてもよいですか？',
+        answer: 'はい。会場に参加しながら、自分の業務やAIで試したいことに取り組んでいただけます。他の方へのアドバイスから気づいたことも、その場で質問できます。聞き逃した内容は研修時間内に確認していただき、後からの個別の再説明は行いません。',
+        references: [],
+      },
+      {
         id: 'training-format',
         question: 'AI研修では決まった内容を学びますか？',
         answer: "当日の質問に合わせて取り上げる内容を決める相談型です。参加者が仕事で疑問に思っていることを持ち寄っていただき、その場でお答えします。",
@@ -282,8 +293,8 @@ export const faqGroups = {
       },
       {
         id: 'training-with-own-work',
-        question: 'AI研修で、自分の仕事を題材にできますか？',
-        answer: "はい。日々の仕事で困っている場面を題材にできます。",
+        question: '企業向けAI研修で、自社の仕事を題材にできますか？',
+        answer: "はい。社員や業務担当者が日々の仕事で困っている場面を題材にできます。",
         example: "例えば報告書なら、元の資料と必要な項目をAIに伝え、出てきた下書きと見比べます。",
         sourceContext: "登壇では、グループ研修の中で一人ずつ相談を聞く形に変えた経緯を説明しています。",
         references: ['youtube-training'],
@@ -313,15 +324,9 @@ export const faqGroups = {
       {
         id: 'different-training-levels',
         question: '研修の参加者で、AIの使用経験に差がある場合はどう進めますか？',
-        answer: "AIを使った経験や担当業務、知りたいことに合わせて、参加者一人ひとりの質問を伺います。自分の疑問をその場で解決することを目指し、他の方への説明も自分の業務に置き換えて学べます。",
+        answer: "経験に差がある場合は、一人ひとりの仕事の質問を聞きます。",
         sourceContext: "登壇では、理解度の差から研修の進め方を見直し、質問に応じて実演や操作を組み立てるようにしたと説明しています。",
         references: ['youtube-training', 'youtube-training-demo'],
-      },
-      {
-        id: 'group-training-work',
-        question: 'グループ研修中に、自分の仕事やAIでの作業を進めてもよいですか？',
-        answer: 'はい。会場に参加しながら、自分の業務やAIで試したいことに取り組んでいただけます。他の方へのアドバイスから気づいたことも、その場で質問できます。聞き逃した内容は研修時間内に確認していただき、後からの個別の再説明は行いません。',
-        references: [],
       },
       {
         id: 'use-after-training',
@@ -386,10 +391,10 @@ export const faqGroups = {
       {
         id: 'discuss-scope-and-cost',
         question: '費用や期間を聞く前に、どんな条件を整理するとよいですか？',
-        answer: "どこまで支援が必要かと、おおまかな対象を整理しておくと話しやすくなります。",
+        answer: "期待する成果と、どこまで支援が必要かを整理しておくと話しやすくなります。ご依頼前に、実現できる範囲や必要な改善期間について認識を合わせます。",
         points: [
-          "相談、試作品、運用に使う仕組み、研修のどこまで必要か。",
-          "対象とする仕事、参加する人数、希望する時期。",
+          "相談、試作品、実際の業務自動化、研修のどこまで必要か。",
+          "対象とする仕事、使っているメールやカレンダーなどの道具、参加する人数、希望する時期。",
         ],
         sourceContext: "動画では、仕組みづくりの着手前に目標や完成の基準を共有し、試作品で期待値を合わせる方法を紹介しています。",
         references: ['youtube-prototype'],
@@ -413,7 +418,7 @@ export const faqGroups = {
         id: 'first-ai-request',
         question: 'AIへの指示に、どんな情報を入れますか？',
         answer: "作る目的、元の資料、できあがりの条件をAIに伝えます。",
-        example: "議事メモなら、発言の要約に加えて、担当者と次の作業を抜き出す必要があるかを伝えます。",
+        example: "議事録なら、誰が読むのか、決定事項・担当者・期限など何が必要なのか、未確定の内容をどう扱うかを伝えます。",
         sourceContext: "動画で挙げているのは、背景、目的、目標、完了条件です。",
         references: ['youtube-workflow'],
       },

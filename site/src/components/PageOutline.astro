@@ -76,6 +76,6 @@ const { label, links } = Astro.props
   .page-outline a:hover { color: var(--accent-hover); }
   .page-outline a[aria-current="location"] { background: var(--surface-alt); color: var(--accent-hover); box-shadow: inset 2px 0 var(--accent); }
   @media (min-width: 1024px) {
-    .page-outline { position: sticky; top: calc(var(--site-header-height) + 1rem); max-height: calc(100dvh - var(--site-header-height) - var(--site-footer-height) - 2rem); overflow: auto; }
+    .page-outline { position: sticky; top: calc(var(--site-header-height) + 1rem); max-height: calc(100dvh - var(--site-header-height) - 2rem); overflow: auto; }
   }
 </style>

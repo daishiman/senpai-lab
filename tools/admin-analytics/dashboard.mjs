@@ -582,7 +582,7 @@ export function validAnalyticsSnapshot(snapshot) {
   return object(snapshot) && [1, 2, 3].includes(snapshot.version) && snapshot.origin === 'https://senpai-lab.com' && object(snapshot.scopes) && Array.isArray(snapshot.configured);
 }
 
-export function adminDashboard(input, params = new URLSearchParams(), contacts = null, message = '', cases = null, operations = null) {
+export function adminDashboard(input, params = new URLSearchParams(), contacts = null, message = '', cases = null, operations = null, emailLogin = false) {
   const snapshot = input ?? { version: 1, origin: 'https://senpai-lab.com', configured: [], scopes: {} };
   if (!validAnalyticsSnapshot(snapshot)) throw new Error('集計形式が不正');
   const requested = params.get('view');
@@ -615,7 +615,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'system': body = systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations) + monitorHistory(snapshot.history ?? insights.history); break;
     default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases);
   }
-  return renderAdminShell({ ...dashboardHeader(input, view, message), body });
+  return renderAdminShell({ ...dashboardHeader(input, view, message), body, emailLogin });
 }
 
 export function document(title, body, workspace = false) {

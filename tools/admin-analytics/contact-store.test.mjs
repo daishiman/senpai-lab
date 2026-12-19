@@ -22,11 +22,11 @@ test('overview ビューで問い合わせの概況を返す', async () => {
   const result = await getContactContext(env, new URLSearchParams(), 'overview');
   assert.equal(result.connected, true);
   assert.equal(result.view, 'overview');
-  assert.equal(Object.values(result.byStatus).reduce((sum,n)=>sum+n,0), FIXTURE_CONTACTS.length);
+  assert.equal(result.totalContacts, FIXTURE_CONTACTS.length);
   assert.equal(result.totalPeople, FIXTURE_PEOPLE.length);
   assert.ok(result.byStatus.new >= 1);
-  assert.ok(Number.isInteger(result.received));
-  assert.ok(Number.isInteger(result.receivedPrevious));
+  assert.ok(result.bySource.google_form >= 1);
+  assert.ok(result.recent.length <= 5);
 });
 
 // ---- getContactContext: contacts 一覧 ----
@@ -183,6 +183,90 @@ test('新しい source_id で挿入され、連絡者が関連付けられる', 
   const contact = d1.prepare('SELECT * FROM contacts WHERE id = ?').bind(result.id).first();
   assert.equal(contact.source, 'google_form');
   assert.ok(contact.person_id);
+});
+
+test('問い合わせの挿入に失敗した場合、連絡者の新規作成・更新を取り消す', async () => {
+  const { db, sqliteDb } = createContactFixtureDb();
+  const before = db.prepare("SELECT * FROM people WHERE id='p-001'").first();
+  sqliteDb.exec(`CREATE TRIGGER reject_contact BEFORE INSERT ON contacts
+    WHEN NEW.source_id LIKE 'reject-%' BEGIN SELECT RAISE(ABORT, 'fixture contact failure'); END`);
+  const send = (source_id, email) => upsertContact(db, {
+    source: 'google_form', source_id, email, name: 'テスト', received_at: '2025-01-01T00:00:00Z',
+  });
+  await assert.rejects(send('reject-new', 'rollback@example.invalid'), /fixture contact failure/);
+  await assert.rejects(send('reject-existing', 'taro@example.invalid'), /fixture contact failure/);
+  assert.equal(db.prepare("SELECT * FROM people WHERE email='rollback@example.invalid'").first(), null);
+  assert.deepEqual(db.prepare("SELECT * FROM people WHERE id='p-001'").first(), before);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM contacts WHERE source_id LIKE 'reject-%'").first().count, 0);
+});
+
+test('連絡者の更新に失敗した場合、同じバッチの問い合わせも取り消す', async () => {
+  const { db, sqliteDb } = createContactFixtureDb();
+  sqliteDb.exec(`CREATE TRIGGER reject_person_update BEFORE UPDATE ON people
+    BEGIN SELECT RAISE(ABORT, 'fixture person failure'); END`);
+  await assert.rejects(upsertContact(db, {
+    source: 'google_form', source_id: 'person-failure', email: 'rollback@example.invalid',
+  }), /fixture person failure/);
+  assert.equal(db.prepare("SELECT * FROM contacts WHERE source_id='person-failure'").first(), null);
+  assert.equal(db.prepare("SELECT * FROM people WHERE email='rollback@example.invalid'").first(), null);
+});
+
+test('同じ受信IDの同時再送で別の連絡者を作成・更新せず、問い合わせIDを共有する', async () => {
+  const { db } = createContactFixtureDb();
+  const before = db.prepare("SELECT * FROM people WHERE id='p-001'").first();
+  const source = { source: 'google_form', source_id: 'concurrent' };
+  const results = await Promise.all([
+    upsertContact(db, { ...source, email: before.email, received_at: '2025-01-01T00:00:00Z' }),
+    upsertContact(db, { ...source, email: 'second@example.invalid' }),
+  ]);
+  assert.equal(results.filter(result => result.created).length, 1);
+  assert.equal(results[0].id, results[1].id);
+  const saved = db.prepare('SELECT person_id,email FROM contacts WHERE id=?').bind(results[0].id).first();
+  const people = db.prepare('SELECT id,email FROM people').all().results;
+  assert.equal(people.length, FIXTURE_PEOPLE.length + (results[1].created ? 1 : 0));
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM contacts').first().count, FIXTURE_CONTACTS.length + 1);
+  assert.equal(people.find(person => person.id === saved.person_id).email, saved.email);
+  if (!results[0].created) {
+    assert.deepEqual(db.prepare("SELECT * FROM people WHERE id='p-001'").first(), before);
+  }
+});
+
+test('原本項目を含むフォーム回答の同時再送で欠落項目が補完される', async () => {
+  const { db } = createContactFixtureDb(undefined, { seed: false });
+  const source = { source: 'google_form', source_id: 'concurrent-answers', email: 'test@example.invalid' };
+  const answers = [{ id: '1', title: '相談内容', value: '原文' }];
+  const results = await Promise.all([
+    upsertContact(db, { ...source, metadata: { formTitle: 'フォーム' } }),
+    upsertContact(db, { ...source, metadata: { answers } }),
+  ]);
+  assert.equal(results[0].id, results[1].id);
+  const saved = db.prepare('SELECT metadata FROM contacts WHERE id=?').bind(results[0].id).first();
+  assert.deepEqual(JSON.parse(saved.metadata).answers, answers);
+});
+
+test('同じメールの異なる問い合わせを並行保存しても同じ連絡者に関連付ける', async () => {
+  const { db } = createContactFixtureDb(undefined, { seed: false });
+  const email = 'unique@example.invalid';
+  await Promise.all([
+    upsertContact(db, { source: 'google_form', source_id: 'first', email, received_at: '2025-01-01T00:00:00Z' }),
+    upsertContact(db, { source: 'manual', source_id: 'second', email, received_at: '2026-01-01T00:00:00Z' }),
+  ]);
+  const people = db.prepare('SELECT * FROM people').all().results;
+  const contacts = db.prepare('SELECT person_id FROM contacts').all().results;
+  assert.equal(people.length, 1);
+  assert.equal(contacts.length, 2);
+  assert.ok(contacts.every(contact => contact.person_id === people[0].id));
+  assert.equal(people[0].first_contact_at, '2025-01-01T00:00:00.000Z');
+  assert.equal(people[0].last_contact_at, '2026-01-01T00:00:00.000Z');
+});
+
+test('LINE IDをメールより優先し、既存の人物識別を維持する', async () => {
+  const { db } = createContactFixtureDb();
+  const result = await upsertContact(db, {
+    source: 'line', source_id: 'line-priority', email: 'hanako@example.invalid', metadata: { lineUserId: 'U0001test' },
+  });
+  assert.equal(db.prepare('SELECT person_id FROM contacts WHERE id=?').bind(result.id).first().person_id, 'p-001');
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM people').first().count, FIXTURE_PEOPLE.length);
 });
 
 // ---- LINE イベント: 冪等性と送信取消 ----

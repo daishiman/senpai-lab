@@ -115,9 +115,17 @@ async function contactSummary(d1) {
   const statusCounts = await d1.prepare(
     `SELECT status, COUNT(*) as count FROM contacts GROUP BY status`
   ).all();
+  const sourceCounts = await d1.prepare(
+    `SELECT ${sourceExpression('c')} AS source, COUNT(*) as count FROM contacts c GROUP BY ${sourceExpression('c')}`
+  ).all();
   const totalPeople = await d1.prepare('SELECT COUNT(*) as total FROM people').first();
+  const recentContacts = await d1.prepare(
+    `SELECT c.id, ${sourceExpression('c')} AS source, c.name, c.subject, c.status, c.received_at FROM contacts c ORDER BY c.received_at DESC LIMIT 5`
+  ).all();
 
   const byStatus = Object.fromEntries((statusCounts.results ?? []).map(row => [row.status, row.count]));
+  const bySource = Object.fromEntries((sourceCounts.results ?? []).map(row => [row.source, row.count]));
+  const totalContacts = Object.values(byStatus).reduce((sum, count) => sum + count, 0);
   const localToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date());
   const midnight = Date.parse(`${localToday}T00:00:00+09:00`);
   const iso = offset => new Date(midnight - offset * 86400000).toISOString();
@@ -127,9 +135,11 @@ async function contactSummary(d1) {
 
 
   return {
-    received, receivedPrevious,
+    totalContacts, received, receivedPrevious,
     totalPeople: totalPeople?.total ?? 0,
     byStatus,
+    bySource,
+    recent: recentContacts.results ?? [],
   };
 }
 
@@ -140,25 +150,15 @@ async function stableId(value) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function findOrCreatePerson(d1, { name, email, lineUserId, source, sourceId, now }) {
-  if (!email && !lineUserId && !name) return null;
-  const column = lineUserId ? 'line_user_id' : email ? 'email' : null;
-  const identity = lineUserId ?? email;
-  const lookup = async () => column ? d1.prepare(`SELECT id FROM people WHERE ${column} = ?`).bind(identity).first() : null;
-  let existing = await lookup();
-  if (!existing) {
-    const id = sourceId ? await stableId(`person:${source}:${sourceId}`) : uuid();
-    await d1.prepare(
-      `INSERT OR IGNORE INTO people (id,name,email,line_user_id,line_display_name,first_contact_at,last_contact_at,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?)`
-    ).bind(id, name ?? '', email, lineUserId, lineUserId ? name || null : null, now, now, now, now).run();
-    existing = await lookup() ?? await d1.prepare('SELECT id FROM people WHERE id = ?').bind(id).first();
+// 旧版のフォーム連携で省かれていた原本項目だけ補完。受信IDと対応履歴は維持する。
+async function completeContactMetadata(d1, existing, source, metadata, now) {
+  if (source !== 'google_form' || !Array.isArray(metadata?.answers)) return;
+  let previous = {};
+  try { previous = JSON.parse(existing.metadata || '{}') ?? {}; } catch {}
+  if (!Array.isArray(previous.answers)) {
+    await d1.prepare('UPDATE contacts SET metadata=?,updated_at=? WHERE id=? AND metadata IS ?')
+      .bind(JSON.stringify({ ...previous, ...metadata }), now, existing.id, existing.metadata).run();
   }
-  if (!existing) throw new Error('連絡者の保存に失敗しました');
-  await d1.prepare(`UPDATE people SET first_contact_at=MIN(first_contact_at,?),last_contact_at=MAX(last_contact_at,?),
-    name=CASE WHEN name='' AND ?<>'' THEN ? ELSE name END, updated_at=? WHERE id=?`)
-    .bind(now,now,name??'',name??'',new Date().toISOString(),existing.id).run();
-  return existing.id;
 }
 
 async function upsertContact(d1, { source, source_id, name, email, subject, body, received_at, metadata }) {
@@ -169,36 +169,60 @@ async function upsertContact(d1, { source, source_id, name, email, subject, body
   const timestamp = received.toISOString();
   const normalizedEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
   const lineUserId = source === 'line' && typeof metadata?.lineUserId === 'string' && metadata.lineUserId ? metadata.lineUserId : null;
-  if (source_id) {
-    const existing = await d1.prepare('SELECT id,metadata FROM contacts WHERE source = ? AND source_id = ?').bind(source, source_id).first();
+  const sourceId = source_id ?? null;
+  const loadExisting = () => d1.prepare('SELECT id,metadata FROM contacts WHERE source=? AND source_id=?').bind(source, sourceId).first();
+  if (sourceId !== null) {
+    const existing = await loadExisting();
     if (existing) {
-      // 旧版のフォーム連携で省かれていた原本項目だけ補完。受信IDと対応履歴は維持する。
-      if (source === 'google_form' && Array.isArray(metadata?.answers)) {
-        let previous = {};
-        try { previous = JSON.parse(existing.metadata || '{}') ?? {}; } catch {}
-        if (!Array.isArray(previous.answers)) {
-          await d1.prepare('UPDATE contacts SET metadata=?,updated_at=? WHERE id=? AND metadata IS ?')
-            .bind(JSON.stringify({ ...previous, ...metadata }), now, existing.id, existing.metadata).run();
-        }
-      }
+      await completeContactMetadata(d1, existing, source, metadata, now);
       return { id: existing.id, created: false };
     }
   }
-  const personId = await findOrCreatePerson(d1, { name, email: normalizedEmail, lineUserId, source, sourceId: source_id, now: timestamp });
+
   const id = uuid();
-  // LINEの取消は、プロフィール取得や連絡者保存の間にも届く。原文を書き込むSQL内で取消を判定する。
-  await d1.prepare(`INSERT OR IGNORE INTO contacts (id, source, source_id, person_id, name, email, subject, body, status, received_at, created_at, updated_at, metadata)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?
-    WHERE NOT EXISTS (SELECT 1 FROM line_events WHERE ?='line' AND message_id=? AND unsent=1)`)
-    .bind(id, source, source_id ?? null, personId, name ?? '', normalizedEmail, subject ?? '', body ?? '', timestamp, now, now, JSON.stringify(metadata ?? {}), source, source_id ?? null).run();
-  const saved = source_id ? await d1.prepare('SELECT id FROM contacts WHERE source=? AND source_id=?').bind(source, source_id).first() : await d1.prepare('SELECT id FROM contacts WHERE id=?').bind(id).first();
+  const statements = [];
+  // バッチ内でも受信IDを確認することで、同時再送で連絡者だけを追加しない。
+  const newContact = 'NOT EXISTS (SELECT 1 FROM contacts WHERE source=? AND source_id=?) AND NOT EXISTS (SELECT 1 FROM line_events WHERE ?=\'line\' AND message_id=? AND unsent=1)';
+  let personExpression = '?';
+  let personBindings = [null];
+  const hasPerson = Boolean(normalizedEmail || lineUserId || name);
+  if (hasPerson) {
+    const personId = sourceId ? await stableId(`person:${source}:${sourceId}`) : uuid();
+    const column = lineUserId ? 'line_user_id' : normalizedEmail ? 'email' : null;
+    statements.push(d1.prepare(
+      `INSERT OR IGNORE INTO people (id,name,email,line_user_id,line_display_name,first_contact_at,last_contact_at,created_at,updated_at)
+       SELECT ?,?,?,?,?,?,?,?,? WHERE ${newContact}`
+    ).bind(personId, name ?? '', normalizedEmail, lineUserId, lineUserId ? name || null : null,
+      timestamp, timestamp, timestamp, timestamp, source, sourceId, source, sourceId));
+    // LINE IDがあればLINE ID、なければメールを照合。未一致時は候補のIDを使用する。
+    // 候補が保存されていなければ外部キー制約でバッチ全体が失敗する。
+    personExpression = column ? `COALESCE((SELECT id FROM people WHERE ${column}=?), ?)` : '?';
+    personBindings = column ? [lineUserId ?? normalizedEmail, personId] : [personId];
+  }
+  statements.push(d1.prepare(
+    `INSERT INTO contacts (id,source,source_id,person_id,name,email,subject,body,status,received_at,created_at,updated_at,metadata)
+     SELECT ?,?,?,${personExpression},?,?,?,?,'new',?,?,?,? WHERE ${newContact}`
+  ).bind(id, source, sourceId, ...personBindings, name ?? '', normalizedEmail, subject ?? '', body ?? '',
+    timestamp, now, now, JSON.stringify(metadata ?? {}), source, sourceId, source, sourceId));
+  if (hasPerson) {
+    // このバッチで新規作成された問い合わせの連絡者だけを更新する。
+    statements.push(d1.prepare(`UPDATE people SET first_contact_at=MIN(first_contact_at,?),last_contact_at=MAX(last_contact_at,?),
+      name=CASE WHEN name='' AND ?<>'' THEN ? ELSE name END, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE id=(SELECT person_id FROM contacts WHERE id=?)`)
+      .bind(timestamp, timestamp, name ?? '', name ?? '', id));
+  }
+  await d1.batch(statements);
+
+  const saved = sourceId !== null ? await loadExisting() : await d1.prepare('SELECT id,metadata FROM contacts WHERE id=?').bind(id).first();
   if (!saved) {
-    if (source === 'line' && await d1.prepare('SELECT id FROM line_events WHERE message_id=? AND unsent=1').bind(source_id ?? null).first()) {
+    if (source === 'line' && await d1.prepare('SELECT id FROM line_events WHERE message_id=? AND unsent=1').bind(sourceId).first()) {
       return { id: null, created: false, unsent: true };
     }
     throw new Error('問い合わせの保存に失敗しました');
   }
-  return { id: saved.id, created: saved.id === id };
+  const created = saved.id === id;
+  if (!created) await completeContactMetadata(d1, saved, source, metadata, now);
+  return { id: saved.id, created };
 }
 
 // LINE イベントは受信確認に必要な識別子だけを保存する。返信用トークンや本文の複製は保存しない。

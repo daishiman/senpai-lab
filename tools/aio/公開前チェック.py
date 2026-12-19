@@ -18,6 +18,7 @@ ARTICLE_SOURCE = SITE_CONFIG.with_name("articles.ts")
 WEEKLY_SOURCE = SITE_CONFIG.with_name("weekly-readings.json")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publishing"))
 from verify_deployed import BLOCKED_ROBOTS
+from public_language import github_profile_or_repository, prohibited_terms
 
 REQUIRED_PAGES = {
     "/", "/about/", "/about/approach/", "/about/profile/", "/ai-policy/", "/articles/", "/contact/",
@@ -47,6 +48,8 @@ class Page(HTMLParser):
     def __init__(self, html):
         super().__init__()
         self.headings = 0
+        self.heading_texts = []
+        self._heading = None
         self.ids = []
         self.links = []
         self.canonicals = []
@@ -65,10 +68,45 @@ class Page(HTMLParser):
         self._reading_common_price_term = False
         self._structured_data = None
         self._title = None
+        self.public_text = []
+        self.main_text = []
+        self.footer_links = []
+        self.footer_interest_links = []
+        self._main = False
+        self._footer = False
+        self.public_attributes = []
+        self._non_text = None
+        self.fixed_footer = False
+        self.workflow_examples = []
+        self.workflow_markup_invalid = False
+        self._workflow_steps = None
+        self._workflow_step = None
         self.feed(html)
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if "fixed-footer" in attrs.get("class", "").split():
+            self.fixed_footer = True
+        if tag == "main":
+            self._main = True
+        if tag == "footer":
+            self._footer = True
+        if "data-workflow-example" in attrs:
+            if tag != "ol" or not self._main or self._workflow_steps is not None or "hidden" in attrs or attrs.get("aria-hidden") == "true":
+                self.workflow_markup_invalid = True
+            else:
+                self._workflow_steps = []
+        if "data-workflow-step" in attrs and (tag != "li" or self._workflow_steps is None):
+            self.workflow_markup_invalid = True
+        if tag == "li" and self._workflow_steps is not None:
+            if self._workflow_step is not None or not attrs.get("data-workflow-step") or "hidden" in attrs or attrs.get("aria-hidden") == "true":
+                self.workflow_markup_invalid = True
+            else:
+                self._workflow_step = (attrs["data-workflow-step"], [])
+        if tag in ("style", "script"):
+            self._non_text = tag
+        self.public_attributes.extend(value for key, value in attrs.items()
+                                      if key in {"alt", "aria-label", "aria-description", "placeholder", "title"} and value)
         if tag == "p" and "common-plan-term" in attrs.get("class", "").split():
             self._common_price_term = []
             self._reading_common_price_term = True
@@ -80,8 +118,13 @@ class Page(HTMLParser):
             self.ids.append(attrs["id"])
         if tag == "h1":
             self.headings += 1
+            self._heading = []
         if tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
+            if self._footer:
+                self.footer_links.append(attrs["href"])
+                if attrs.get("data-interest-link"):
+                    self.footer_interest_links.append((attrs["href"], attrs["data-interest-link"]))
         if tag in {"script", "img", "source", "video", "audio", "track", "iframe", "embed"}:
             self.assets.update(attrs[key] for key in ("src", "data-src", "poster") if attrs.get(key))
         if tag == "object" and attrs.get("data"):
@@ -102,6 +145,8 @@ class Page(HTMLParser):
             prop = attrs.get("property", "").lower()
             if name in {"robots", "googlebot"}:
                 self.robots.extend(attrs.get("content", "").lower().replace(",", " ").split())
+            if name in {"description", "keywords", "author", "twitter:title", "twitter:description", "twitter:image:alt"} or prop in {"og:title", "og:description", "og:image:alt"}:
+                self.public_attributes.append(attrs.get("content", ""))
             if name == "description":
                 self.descriptions.append(attrs.get("content", "").strip())
             if prop.startswith("og:") or name == "twitter:card":
@@ -114,6 +159,14 @@ class Page(HTMLParser):
             self._structured_data = []
 
     def handle_data(self, data):
+        if self._non_text is None:
+            self.public_text.append(data)
+            if self._main:
+                self.main_text.append(data)
+            if self._workflow_step is not None:
+                self._workflow_step[1].append(data)
+        if self._heading is not None:
+            self._heading.append(data)
         if self._price_card is not None:
             self._price_card.append(data)
         if self._reading_common_price_term:
@@ -124,6 +177,25 @@ class Page(HTMLParser):
             self._title.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "li" and self._workflow_step is not None:
+            kind, text = self._workflow_step
+            self._workflow_steps.append((kind, "".join(text)))
+            self._workflow_step = None
+        if tag == "ol" and self._workflow_steps is not None:
+            if self._workflow_step is not None:
+                self.workflow_markup_invalid = True
+                self._workflow_step = None
+            self.workflow_examples.append(self._workflow_steps)
+            self._workflow_steps = None
+        if tag == self._non_text:
+            self._non_text = None
+        if tag == "main":
+            self._main = False
+        if tag == "footer":
+            self._footer = False
+        if tag == "h1" and self._heading is not None:
+            self.heading_texts.append(re.sub(r"\s+", "", "".join(self._heading)))
+            self._heading = None
         if tag == "p" and self._reading_common_price_term:
             self._reading_common_price_term = False
         if tag == "li" and self._pricing_depth == 1 and self._price_card is not None:
@@ -184,8 +256,108 @@ def verify_public_page(page, route, origin):
     return issues
 
 
-def page_issues(page, route, origin, catalog):
+def structured_text(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key not in {"@id", "@type", "@context", "url", "sameAs", "item", "image", "logo", "identifier"}:
+                yield from structured_text(item)
+            elif isinstance(item, (dict, list)):
+                yield from structured_text(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from structured_text(item)
+    elif isinstance(value, str) and not value.startswith(("https://", "http://", "/")):
+        yield value
+
+
+def structured_links(value):
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from structured_links(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from structured_links(item)
+    elif isinstance(value, str) and github_profile_or_repository(value):
+        yield value
+
+
+def public_language_issues(page, route):
+    values = ["".join(page.public_text), *page.public_attributes]
+    for entity in page.entities:
+        values.extend(structured_text(entity))
+    found = sorted({term for value in values for term in prohibited_terms(value)})
+    issues = [f"{route} 公開文章に掲載しない語句があります。{', '.join(found)}"] if found else []
+    if any(github_profile_or_repository(link) for link in page.links) or any(link for entity in page.entities for link in structured_links(entity)):
+        issues.append(f"{route} 公開しないGitHubプロフィール・リポジトリへのリンクがあります。")
+    if page.fixed_footer:
+        issues.append(f"{route} 固定フッターの帯が残っています。")
+    return issues
+
+
+def workflow_description_issues(page, route):
+    """議事録作成から関係者への通知、次の作業までつながる説明を確認する。"""
+    visible = re.sub(r"\s+", "", "".join(page.main_text))
+    requirements = (("議事録",), ("メール", "メッセージ"), ("関係者", "参加者", "メンバー", "担当者"),
+                    ("次の作業", "次のアクション", "次の対応", "次にやること", "タスク"))
+    if not all(any(word in visible for word in group) for group in requirements):
+        return [f"{route} 議事録作成・関係者への通知・次の作業までの業務自動化を説明してください。"]
+    return []
+
+
+WORKFLOW_PHASES = ("trigger", "process", "handoff", "followup")
+WORKFLOW_PHASES_WITH_CONFIRMATION = ("trigger", "process", "confirm", "handoff", "followup")
+
+
+def workflow_example_issues(page, route, service):
+    """業務例ごとに、起点から次工程・追跡までの正本と順序リストの表示を照合する。"""
+    examples = service.get("examples", [])
+    if not isinstance(examples, list) or len(examples) < 3:
+        return [f"{route} 主力サービスには3件以上の業務自動化の想定例が必要です。"]
+
+    def compact(text):
+        return re.sub(r"\s+", "", text)
+
+    expected = []
+    for example in examples:
+        if not isinstance(example, dict):
+            return [f"{route} 業務自動化の想定例の定義を確認してください。"]
+        steps = example.get("steps", [])
+        if not isinstance(steps, list) or any(not isinstance(step, dict) or not isinstance(step.get("text"), str) or not step["text"].strip() for step in steps):
+            return [f"{route} 業務自動化の想定例に工程がありません。"]
+        kinds = tuple(step.get("kind") for step in steps)
+        if kinds not in (WORKFLOW_PHASES, WORKFLOW_PHASES_WITH_CONFIRMATION):
+            return [f"{route} 業務自動化の工程は起点・処理・（確認）・連携・追跡の順にしてください。"]
+        expected.append([(step["kind"], compact(step["text"])) for step in steps])
+        if not isinstance(example.get("description"), str) or "想定例" not in example["description"]:
+            return [f"{route} 業務自動化の説明が想定例であることを明記してください。"]
+
+    actual = [[(kind, compact(text)) for kind, text in steps] for steps in page.workflow_examples]
     issues = []
+    if page.workflow_markup_invalid or page._workflow_steps is not None or actual != expected:
+        issues.append(f"{route} 業務自動化の想定例・工程の順序・表示内容が正本と一致していません。")
+
+    visible = compact("".join(page.main_text))
+    position = 0
+    for example in examples:
+        for text in (example.get("title", ""), example.get("description", "")):
+            if not isinstance(text, str) or not text.strip() or (start := visible.find(compact(text), position)) == -1:
+                issues.append(f"{route} 業務自動化の想定例の見出し・説明・順序を確認してください。")
+                break
+            position = start + len(compact(text))
+    scope = service.get("agreement", {}).get("scopeNote", "")
+    if not isinstance(scope, str) or not scope.strip() or compact(scope) not in visible:
+        issues.append(f"{route} 顧客ごとの連携条件・権限・業務内容に合わせる説明を確認してください。")
+    return issues
+
+
+def footer_content_issues(page, route):
+    if not {"/faq/", "/privacy/", "/contact/"}.issubset(page.footer_links) or ("/contact/", "footer_contact") not in page.footer_interest_links:
+        return [f"{route} 通常フッターのFAQ・プライバシー・相談リンクと計測を確認してください。"]
+    return []
+
+
+def page_issues(page, route, origin, catalog):
+    issues = public_language_issues(page, route)
     duplicate_ids = [key for key, count in Counter(page.ids).items() if count > 1]
     if page.headings != 1 or len(page.titles) != 1 or not all(page.titles) or len(page.descriptions) != 1 or not all(page.descriptions):
         issues.append(f"{route} タイトル・主見出し・ページ説明を各1件設定してください。")
@@ -261,11 +433,16 @@ def service_content_issues(pages, services):
         route = f"/services/{service['slug']}/"
         expected_prices[route] = service.get("prices", [])
         if route in pages:
-            required = {"scenarios", "support", "approach", "deliverables", "agreement", "related"}
+            required = {"scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"}
             if missing := sorted(required.difference(pages[route].ids)):
                 issues.append(f"{route} サービス詳細の必須項目がありません。{', '.join(missing)}")
             if "/contact/" not in pages[route].links:
                 issues.append(f"{route} 相談窓口へのリンクがありません。")
+            expected_heading = re.sub(r"\s+", "", service["headline"])
+            if pages[route].heading_texts != [expected_heading]:
+                issues.append(f"{route} サービスの主見出しが正本と一致していません。")
+            if "#cases" not in pages[route].links:
+                issues.append(f"{route} 実践例・公開資料への案内がありません。")
     for route, prices in expected_prices.items():
         if route not in pages:
             continue  # 必須URL検査が報告する。
@@ -348,6 +525,15 @@ def verify(dist, origin, expected_routes=("/",)):
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         failures.extend(service_content_issues(pages, config["services"]))
+        for route, page in pages.items():
+            failures.extend(footer_content_issues(page, route))
+        for route in ("/", "/services/workflows/"):
+            if route in pages:
+                failures.extend(workflow_description_issues(pages[route], route))
+        workflow_route = "/services/workflows/"
+        if workflow_route in pages:
+            workflow = next(service for service in config["services"] if service["slug"] == "workflows")
+            failures.extend(workflow_example_issues(pages[workflow_route], workflow_route, workflow))
     for route, page in pages.items():
         for reference in page.assets:
             target = same_origin_reference(origin, route, reference)
@@ -390,7 +576,7 @@ def main():
         print("\n".join(issues), file=sys.stderr)
         return 1
     mode = "本番設定" if args.origin else "プレビュー設定"
-    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・サイトマップ・内部リンク・計測識別子・サービス構成と料金表示は正常です。")
+    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・公開文章・サイトマップ・内部リンク・計測識別子・サービス構成と料金表示は正常です。")
     return 0
 
 

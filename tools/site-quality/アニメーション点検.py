@@ -254,9 +254,8 @@ def in_reading_area(element):
     return element.evaluate("""element => {
       const rect = element.getBoundingClientRect();
       const header = document.querySelector('.site-header').getBoundingClientRect();
-      const footer = document.querySelector('.fixed-footer').getBoundingClientRect();
       const center = Math.min(rect.bottom - 2, Math.max(rect.top + 2, (rect.top + rect.bottom) / 2));
-      return center >= header.bottom && center <= footer.top;
+      return center >= header.bottom && center <= innerHeight;
     }""")
 
 
@@ -284,7 +283,7 @@ def check_navigation(page, origin, touch=False):
     bounds = panel.bounding_box()
     assert bounds['x'] >= 0 and bounds['x'] + bounds['width'] <= page.viewport_size['width']
     assert bounds['y'] >= trigger.bounding_box()['y'] + trigger.bounding_box()['height'] - 1
-    assert bounds['y'] + bounds['height'] <= page.locator('.fixed-footer').bounding_box()['y'] + 1
+    assert bounds['y'] + bounds['height'] <= page.viewport_size['height'] + 1
     if touch:
         page.touchscreen.tap(5, int(bounds['y'] + 20))
         expect(panel).to_be_hidden()
@@ -331,13 +330,13 @@ def check_short_viewport(page, origin):
     page.locator('.intro-actions a[href="#agreement"]').focus()
     page.keyboard.press("Enter")
     page.wait_for_function("location.hash === '#agreement'")
-    assert in_reading_area(page.locator('#agreement')), "固定バーが料金見出しを遮っている"
+    assert in_reading_area(page.locator('#agreement')), "固定ヘッダーが料金見出しを遮っている"
 
     page.goto(origin + "/services/workflows/#faq-skills-harness-plugins", wait_until="load")
     question = page.locator('#faq-skills-harness-plugins')
     assert question.evaluate("element => element.open")
-    assert in_reading_area(question.locator(':scope > summary')), "固定バーがFAQを遮っている"
-    page.locator('.fixed-footer a[href="/faq/"]').focus()
+    assert in_reading_area(question.locator(':scope > summary')), "固定ヘッダーがFAQを遮っている"
+    page.locator('.site-footer a[href="/faq/"]').focus()
     page.keyboard.press("Enter")
     page.wait_for_url(origin + "/faq/")
 

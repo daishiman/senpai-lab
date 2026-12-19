@@ -97,20 +97,41 @@ const structuredData = !site.preview && entity
       {fullWidth || layout !== 'standard' ? <slot /> : <div class="content-column"><slot /></div>}
     </main>
     <footer class="site-footer">
-      <ul class="frame footer-links" aria-label="発信と運営方針">
-        <li><a href="/news/">お知らせ</a></li>
-        <li><a href="/#publishing">YouTube・note</a></li>
-        <li><a href="/ai-policy/">AI活用方針</a></li>
-        <li><a href="/customer-harassment-policy/">カスタマーハラスメントに対する基本方針</a></li>
-      </ul>
-      {analyticsId && <Analytics measurementId={analyticsId} />}
-      <div class="fixed-footer">
-        <nav class="frame footer-bar" aria-label="フッターの主なリンク">
-          <a class="text-link" href="/faq/">よくある質問</a>
-          <a class="text-link" href="/privacy/">プライバシー</a>
-          <a class="text-link" href="/contact/" data-interest-link="footer_contact">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
-        </nav>
+      <nav class="frame footer-nav" aria-label="フッターナビゲーション">
+        <div class="footer-group">
+          <h2>サービス・相談</h2>
+          <ul>
+            <li><a href="/services/">サービス・料金</a></li>
+            <li><a href="/faq/">よくある質問</a></li>
+            <li><a class="footer-contact" href="/contact/" data-interest-link="footer_contact">相談する <span class="motion-arrow" aria-hidden="true">→</span></a></li>
+          </ul>
+        </div>
+        <div class="footer-group">
+          <h2>活動・発信</h2>
+          <ul>
+            <li><a href="/about/profile/">代表紹介</a></li>
+            <li><a href="/works/">活動・発信</a></li>
+            <li><a href="/#publishing">YouTube・note</a></li>
+            <li><a href="/articles/">読みもの</a></li>
+            <li><a href="/news/">お知らせ</a></li>
+          </ul>
+        </div>
+        <div class="footer-group footer-policies">
+          <h2>運営方針</h2>
+          <ul>
+            <li><a href="/privacy/">プライバシー</a></li>
+            <li><a href="/ai-policy/">AI活用方針</a></li>
+            <li><a href="/customer-harassment-policy/">カスタマーハラスメントに対する基本方針</a></li>
+          </ul>
+        </div>
+      </nav>
+      <div class="frame footer-brand">
+        <a class="brand" href="/">
+          <img src="/images/senpai-lab-mark.svg" width="23" height="28" alt="" />
+          <span>{site.brand}</span>
+        </a>
       </div>
+      {analyticsId && <Analytics measurementId={analyticsId} />}
     </footer>
   </body>
 </html>
@@ -138,7 +159,6 @@ const structuredData = !site.preview && entity
   *, *::before, *::after { box-sizing: border-box; }
   html {
     --site-header-height: calc(4.8rem + 1px);
-    --site-footer-height: calc(3.5rem + 1px + env(safe-area-inset-bottom));
     --prose-measure: 40ic;
     --site-frame: 108rem;
     --reading-column: 42rem;
@@ -159,13 +179,12 @@ const structuredData = !site.preview && entity
     --font-ui: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", sans-serif;
     --font-display: "IBM Plex Sans JP", var(--font-ui);
     scrollbar-gutter: stable;
-    scroll-padding-block: var(--site-header-height) var(--site-footer-height);
+    scroll-padding-block-start: var(--site-header-height);
   }
   html:has(dialog[open]) { overflow: hidden; }
   body {
     margin: 0;
     min-height: 100vh;
-    padding-block-end: var(--site-footer-height);
     background: var(--page);
     color: var(--text);
     font-family: var(--font-ui);
@@ -235,18 +254,29 @@ const structuredData = !site.preview && entity
   .action:hover { background: var(--accent-hover); color: var(--accent-text); }
   .action-secondary { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); }
   .action-secondary:hover { background: var(--surface-alt); color: var(--accent-hover); }
-  .text-link { display: inline-flex; align-items: center; gap: .5rem; min-height: 44px; min-width: 44px; font-weight: 600; }
+  .text-link { display: inline-flex; align-items: center; gap: .25rem; min-height: 44px; min-width: 44px; font-weight: 600; }
+  .text-link:has(> .motion-arrow) { text-decoration: none; }
+  .text-link > .motion-arrow { flex-shrink: 0; }
   .back-link, .bottom-link { margin-top: 1.6rem; }
   .related-sources { max-width: calc(var(--prose-measure) + 1.5rem); margin-top: 1rem; border-top: 1px solid var(--border); }
   .related-sources:not(details) { padding-block-start: .65rem; }
   .related-sources summary { cursor: pointer; padding-block: .65rem; min-height: 44px; color: var(--accent); font-weight: 650; }
-  .site-footer { background: var(--surface); border-top: 1px solid var(--border); }
-  .fixed-footer { position: fixed; z-index: 10; inset: auto 0 0; padding-bottom: env(safe-area-inset-bottom); background: var(--surface-alt); border-top: 1px solid var(--border); }
-  .footer-bar { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; min-height: 3.5rem; }
-  .footer-bar a { font-size: clamp(.8rem, 3.5vw, .95rem); }
-  .footer-links { display: flex; align-items: center; flex-wrap: wrap; gap: .1rem 1.25rem; padding: .75rem 0; list-style: none; }
-  .footer-links li { margin: 0; }
-  .footer-links a { display: inline-flex; align-items: center; min-height: 44px; font-size: .9rem; }
+  .site-footer { background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
+  .footer-nav { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: clamp(1.25rem, 4vw, 3.5rem); padding-block: clamp(1.5rem, 3vw, 2.75rem); }
+  .footer-group { min-width: 0; }
+  .footer-group h2 { font: 650 .95rem/1.5 var(--font-ui); margin: 0 0 .35rem; }
+  .footer-group ul { list-style: none; padding: 0; margin: 0; }
+  .footer-group li { margin: 0; }
+  .footer-group a { display: inline-flex; align-items: center; gap: .25rem; min-height: 44px; color: var(--muted); font-size: .9rem; text-decoration: none; }
+  .footer-group a:is(:hover, :focus-visible) { color: var(--text); text-decoration: underline; }
+  .footer-group .footer-contact { color: var(--text); font-weight: 650; }
+  .footer-contact .motion-arrow { flex-shrink: 0; }
+  .footer-brand { border-top: 1px solid var(--border); padding-block: .75rem; }
+  .footer-brand .brand { font-size: 1rem; gap: .45rem; min-height: 44px; }
+  @media (max-width: 680px) {
+    .footer-nav { grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .footer-policies { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: .85rem; }
+  }
   .skip { position: fixed; top: .5rem; left: .5rem; z-index: 11; background: var(--surface); padding: .5rem; transform: translateY(-200%); }
   .skip:focus { transform: none; }
   dialog.floating-panel {

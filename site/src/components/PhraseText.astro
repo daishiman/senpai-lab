@@ -1,13 +1,21 @@
 ---
-import { phraseSegments } from '../lib/phrase-text'
+import { phraseSegments, sentenceSegments } from '../lib/phrase-text'
 
-interface Props { text: string }
-const { text } = Astro.props
-const segments = phraseSegments(text)
+interface Props { text: string; sentenceBreaks?: boolean }
+const { text, sentenceBreaks = false } = Astro.props
+const sentences = sentenceSegments(text).map(phraseSegments)
 ---
 
-<span class="phrase-text">{segments.map((phrase, index) => <>{index > 0 && <wbr />}{phrase}</>)}</span>
+<span class:list={['phrase-text', { 'sentence-breaks': sentenceBreaks }]}>{sentences.map((segments, index) => <>{index > 0 && <wbr />}<span class="sentence">{segments.map((phrase, phraseIndex) => <>{phraseIndex > 0 && <wbr />}{phrase}</>)}</span></>)}</span>
 
 <style>
   .phrase-text { word-break: keep-all; overflow-wrap: anywhere; }
+  /* 本文は文ごとにブロック表示するため、文の間の折り返し候補が空行を作らないようにする。 */
+  :global(:is(p, dd, li)) > .phrase-text > wbr,
+  .sentence-breaks > wbr { display: none; }
+  :global(:is(p, dd, li)) > .phrase-text > .sentence ~ .sentence,
+  .sentence-breaks > .sentence ~ .sentence {
+    display: block;
+    margin-block-start: .25em;
+  }
 </style>

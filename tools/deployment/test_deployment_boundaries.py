@@ -97,7 +97,7 @@ class CloudflareBoundaryTest(LocalFixtureTest):
             {'name': 'senpai-lab-analytics-history', 'uuid': ENV['HISTORY_DATABASE_ID']},
             {'title': 'senpai-lab-admin-analytics', 'id': ENV['ANALYTICS_KV_ID']},
             {'name':'senpai-lab','production_branch': 'main', 'deployment_configs': {'production': {
-                'compatibility_date': cf.COMPATIBILITY_DATE,
+                'compatibility_date': cf.COMPATIBILITY_DATE, 'compatibility_flags': ['nodejs_compat'],
                 'd1_databases': {
                     'ADMIN_CONTACTS': {'id': ENV['CONTACTS_DATABASE_ID']},
                     'ANALYTICS_HISTORY_DB': {'id': ENV['HISTORY_DATABASE_ID']},

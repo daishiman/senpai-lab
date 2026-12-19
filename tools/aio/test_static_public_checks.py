@@ -1,11 +1,89 @@
+import copy
 import unittest
 
-from 公開前チェック import Page, required_routes, robots_issues, service_content_issues, sitemap_urls
+from 公開前チェック import (Page, footer_content_issues, public_language_issues, required_routes, robots_issues,
+                       service_content_issues, sitemap_urls, workflow_description_issues, workflow_example_issues)
 
 
 class StaticPublicChecksTest(unittest.TestCase):
+    def test_service_intent_and_evidence_are_visible_in_service_heading(self):
+        service = {"slug": "workflows", "headline": "AIによる業務の\n業務自動化支援"}
+        route = "/services/workflows/"
+        sections = ''.join(f'<section id="{id}"></section>' for id in ("scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"))
+        view = '<h1><span>AIによる業務の</span><span>業務自動化支援</span></h1><a href="/contact/">相談</a><a href="#cases">公開資料</a>' + sections
+        self.assertFalse(service_content_issues({route: Page(view)}, [service]))
+        self.assertTrue(service_content_issues({route: Page(view.replace("AIによる業務の", "一般的な見出し"))}, [service]))
+        self.assertTrue(service_content_issues({route: Page(view.replace('href="#cases"', 'href="#related"'))}, [service]))
+
+    def test_public_language_checks_visible_text_meta_attributes_and_structured_data(self):
+        for html in ('<main><span>ハー</span><span>ネス</span></main>',
+                     '<meta name="description" content="ハーネス構築">',
+                     '<meta property="og:description" content="GitHubの経験">',
+                     '<img alt="化学工学の経験">', '<button aria-label="ＧｉｔＨｕｂ">相談</button>',
+                     '<script type="application/ld+json">{"description":"化学工学の経験"}</script>',
+                     '<a href="https://github.com/example/old">過去の資料</a>',
+                     '<script type="application/ld+json">{"sameAs":["https://github.com/example"]}</script>'):
+            with self.subTest(html=html):
+                self.assertTrue(public_language_issues(Page(html), '/'))
+        clean = ('<a href="/articles/ai-harness-design/" id="skills-harness-plugins">業務自動化</a>'
+                 '<script>const internalId = "ハーネス";</script><p>GitHub Copilot</p>'
+                 '<a href="https://github.com/features/copilot">GitHub Copilot</a>'
+                 '<script type="application/ld+json">{"@id":"https://example.invalid/ハーネス", "name":"業務自動化"}</script>')
+        self.assertFalse(public_language_issues(Page(clean), '/'))
+
+    def test_workflow_description_and_normal_footer_are_required(self):
+        full = '<main>議事録を作成し、関係者へメールで共有し、次の作業につなげます。</main>'
+        self.assertFalse(workflow_description_issues(Page(full), '/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('メール', '書類')), '/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('次の作業', '資料整理')), '/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('main', 'footer')), '/'))
+        footer = '<footer><a href="/faq/">質問</a><a href="/privacy/">情報管理</a><a href="/contact/" data-interest-link="footer_contact">相談</a></footer>'
+        self.assertFalse(footer_content_issues(Page(footer), '/'))
+        self.assertTrue(footer_content_issues(Page(footer.replace('footer_contact', 'header_contact')), '/'))
+        self.assertTrue(public_language_issues(Page(footer.replace('<footer>', '<footer class="fixed-footer">')), '/'))
+
+    def test_workflow_examples_match_every_rendered_step_and_customization(self):
+        route = '/services/workflows/'
+        phase_labels = [('trigger', '受信'), ('process', '内容を整理'), ('handoff', '連絡と登録'), ('followup', '未完了を確認')]
+        examples = []
+        for i in range(3):
+            labels = phase_labels[:2] + [('confirm', '人が確認')] + phase_labels[2:] if i == 0 else phase_labels
+            examples.append({'title': f'仕事{i}の例', 'description': f'仕事{i}の想定例です。',
+                             'steps': [{'kind': kind, 'text': f'仕事{i}：{text}'} for kind, text in labels]})
+        note = '環境・権限と仕事の進め方に応じ、顧客ごとに連携条件を調整します。'
+        service = {'examples': examples, 'agreement': {'scopeNote': note}}
+
+        def view(records):
+            panels = []
+            for example in records:
+                steps = ''.join(f'<li data-workflow-step="{step["kind"]}"><span>{step["text"]}</span></li>'
+                                for step in example['steps'])
+                panels.append(f'<h3>{example["title"]}</h3><p>{example["description"]}</p><ol data-workflow-example>{steps}</ol>')
+            return '<main>' + ''.join(panels) + f'<p>{note}</p></main>'
+
+        valid = view(examples)
+        self.assertFalse(workflow_example_issues(Page(valid), route, service))
+        for html in (valid.replace('仕事0：内容を整理', '別の工程'),
+                     valid.replace('data-workflow-step="handoff"', 'data-workflow-step="followup"', 1),
+                     valid.replace('data-workflow-step="trigger"', 'hidden data-workflow-step="trigger"', 1),
+                     valid.replace('<ol data-workflow-example>', '<ul data-workflow-example>', 1),
+                     valid.replace('仕事1の想定例です。', '仕事1の例です。'),
+                     valid.replace(note, ''), view(examples[1:]), view([examples[1], examples[0], examples[2]])):
+            with self.subTest(html=html):
+                self.assertTrue(workflow_example_issues(Page(html), route, service))
+        changed = copy.deepcopy(service)
+        changed['examples'][0]['steps'].reverse()
+        self.assertTrue(workflow_example_issues(Page(view(changed['examples'])), route, changed))
+        changed = copy.deepcopy(service)
+        changed['examples'][0]['steps'].pop()
+        self.assertTrue(workflow_example_issues(Page(view(changed['examples'])), route, changed))
+        changed = copy.deepcopy(service)
+        changed['examples'][0]['description'] = '実際の成果です。'
+        self.assertTrue(workflow_example_issues(Page(view(changed['examples'])), route, changed))
+
     def test_required_routes_include_article_pages(self):
         self.assertIn("/articles/ai-harness-design/", required_routes())
+        self.assertTrue({"/works/akashi-ai-lab/", "/works/hyogo-ai/", "/works/practice/"} <= required_routes())
 
     def test_required_routes_include_all_activity_pages(self):
         self.assertTrue({"/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/"} <= required_routes())

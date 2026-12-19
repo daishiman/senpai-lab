@@ -81,11 +81,11 @@ export function createInterestRecorder(record: (event: string, parameters?: Reco
         }
       }, { threshold: 0.5, rootMargin })
     }
-    // 固定バー内のリンクは画面全体で、その他はバーに覆われない範囲で判定する。
+    // 固定ヘッダーのリンクは画面全体で、その他はヘッダーに覆われない範囲で判定する。
     barLinks = watchLinks('0px')
     bodyLinks = watchLinks(`-${top}px 0px -${bottom}px 0px`)
     for (const link of document.querySelectorAll('a[data-interest-link][href]')) {
-      const observer = link.closest('.site-header, .fixed-footer') ? barLinks : bodyLinks
+      const observer = link.closest('.site-header') ? barLinks : bodyLinks
       observer.observe(link)
     }
 

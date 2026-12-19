@@ -132,15 +132,15 @@ export const evidence = {
     url: 'https://hyogo-ai.peatix.com/',
   },
   'note-harness-package': {
-    label: 'note｜業務に必要な手順や機能をまとめて共有する',
+    label: 'note（2026年6月28日）｜業務に必要な手順や機能をまとめて共有する',
     url: 'https://note.com/ishida_man/n/n064f479fc412',
   },
   'note-harness-evaluation': {
-    label: 'note｜機械とAIで評価を分け、検証の流れを組み込む',
+    label: 'note（2026年7月4日）｜機械とAIで評価を分け、検証の流れを組み込む',
     url: 'https://note.com/ishida_man/n/na919df9a154b',
   },
   'note-harness-improvement': {
-    label: 'note｜仕組みづくりと改善で、作業の順序を整理する',
+    label: 'note（2026年7月15日）｜仕組みづくりと改善で、作業の順序を整理する',
     url: 'https://note.com/ishida_man/n/nb85fbe7ed4d5',
   },
   'youtube-company-rules': {
@@ -155,6 +155,57 @@ export const evidence = {
     label: 'プライバシーポリシー｜相談時の情報の取り扱い',
     url: '/privacy/',
   },
+  'akashi-prompt-workshop': {
+    label: '明石じゃーなる｜2026年2月21日・業務向けプロンプト実践講座の告知',
+    url: 'https://akashi-journal.com/event/ai-workshop202602/',
+  },
+  'akashi-business-workshop': {
+    label: '明石じゃーなる｜2026年5月16日・自分の業務でAIを試す勉強会の告知',
+    url: 'https://akashi-journal.com/event/ai-workshop202605/',
+  },
+  'soratoumi-ai-invitation': {
+    label: 'まいぷれ明石｜ソラトウミ明石によるAI交流会への招請告知',
+    url: 'https://akashi.mypl.net/shop/00000379298/news?d=3195055',
+  },
+  'note-claude-study': {
+    label: 'note（2026年11月7日）｜Claude Code勉強会の実践と質問の振り返り',
+    url: 'https://note.com/ishida_man/n/nc34eb73c3057',
+  },
+  'note-adoption-expectations': {
+    label: 'note（2026年7月3日）｜導入前の期待値を合わせるための振り返り',
+    url: 'https://note.com/ishida_man/n/necb8a22fb290',
+  },
+  'google-meet-events': {
+    label: 'Google公式｜Meetの会議終了・文字起こし生成の通知',
+    url: 'https://developers.google.com/workspace/events/guides/events-meet',
+  },
+  'google-meet-artifacts': {
+    label: 'Google公式｜Meetの文字起こしの取得条件',
+    url: 'https://developers.google.com/workspace/meet/api/guides/artifacts',
+  },
+  'google-gmail-sending': {
+    label: 'Google公式｜Gmailによるメール送信',
+    url: 'https://developers.google.com/workspace/gmail/api/guides/sending',
+  },
+  'google-calendar-events': {
+    label: 'Google公式｜カレンダーへの予定登録・通知',
+    url: 'https://developers.google.com/workspace/calendar/api/v3/reference/events/insert',
+  },
 } as const
 
 export type EvidenceId = keyof typeof evidence
+
+export const serviceEvidence: Record<string, { description: string; references: EvidenceId[] }> = {
+  'ai-adoption': {
+    description: '業務の流れを聞いて、AIを試す仕事を選ぶ進め方を公開しています。明石での社内AI導入や文章作成の質問会の告知、ソラトウミ明石がAIコンサルタントとして招くことを紹介した交流会告知も確認できます。',
+    references: ['youtube-hearing', 'akashi-workshop', 'soratoumi-ai-invitation'],
+  },
+  'workflows': {
+    description: '導入前に期待する成果をすり合わせる大切さや、実際の利用結果をもとに仕組みを改善する方法を公開記事で説明しています。YouTubeでは、AIに渡す情報の線引きと社内ルールに沿って仕組みを作る考え方も紹介しています。また、地域メディアで開催案内が掲載された2026年12月6日のHyogo AIの登壇で、業務の仕組みづくりを紹介しました。',
+    references: ['note-adoption-expectations', 'note-harness-package', 'youtube-company-rules', 'note-harness-evaluation', 'akashi-event', 'youtube-event'],
+  },
+  'training': {
+    description: '明石の地域メディアには、仕事に合うプロンプトを作る講座や、参加者自身の業務でAIを試す勉強会の開催案内が掲載されています。実際のClaude Code勉強会についても、質問や作業の様子を振り返った記事を公開しています。',
+    references: ['akashi-prompt-workshop', 'akashi-business-workshop', 'note-claude-study'],
+  },
+}

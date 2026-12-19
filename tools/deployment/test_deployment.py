@@ -56,7 +56,7 @@ class DeploymentTest(unittest.TestCase):
         self.assertNotIn('env_vars', patch)
 
     def updated_project(self):
-        return {'deployment_configs': {'production': {'compatibility_date': COMPATIBILITY_DATE,
+        return {'deployment_configs': {'production': {'compatibility_date': COMPATIBILITY_DATE, 'compatibility_flags': ['nodejs_compat'],
                                                       'always_use_latest_compatibility_date': False}}}
 
     def test_deployed_compatibility_conflicts_stop_before_mutation(self):
@@ -64,7 +64,7 @@ class DeploymentTest(unittest.TestCase):
             ({'canonical_deployment': {'id': 'fixture'}}, {'compatibility_date': '2026-01-01'}),
             ({'latest_deployment': {'environment': 'production'}}, {'compatibility_date': COMPATIBILITY_DATE,
                  'always_use_latest_compatibility_date': True}),
-            ({}, {'compatibility_date': COMPATIBILITY_DATE, 'compatibility_flags': ['nodejs_compat']}),
+            ({}, {'compatibility_date': COMPATIBILITY_DATE, 'compatibility_flags': ['unsupported_flag']}),
         ):
             with self.subTest(production=production):
                 self.client.reset_mock()
@@ -140,6 +140,18 @@ class DeploymentTest(unittest.TestCase):
         project['deployment_configs']['production']['env_vars']['ADMIN_ACCESS_ISSUER'] = {'type':'plain_text','value':issuer}
         self.client.request.side_effect = [*self.resource_responses(), project, self.updated_project()]
         self.assertEqual(deployment_config(env, self.client, self.output),issuer)
+
+    def test_email_auth_configuration_allows_domain_without_access_subscription(self):
+        env = {**self.env, 'DOMAIN_CONNECTED':'true', 'SITE_ORIGIN':'https://senpai-lab.com'}
+        project = {'name':'senpai-lab','production_branch':'main','deployment_configs': {'production': {
+            'compatibility_date': COMPATIBILITY_DATE, 'compatibility_flags': ['nodejs_compat'],
+            'env_vars': {name: {'type':'secret_text'} for name in ('ADMIN_AUTH_SECRET','CONTACT_GMAIL_CLIENT_ID','CONTACT_GMAIL_CLIENT_SECRET','CONTACT_GMAIL_REFRESH_TOKEN')}}}}
+        self.client.request.side_effect = [*self.resource_responses(), project, self.updated_project()]
+        self.assertEqual(deployment_config(env, self.client, self.output), 'email-otp')
+        monitor_config(env,self.output,access_issuer='email-otp')
+        result=json.loads(self.output.read_text())
+        self.assertTrue(result['vars']['ADMIN_EMAIL_AUTH'])
+        self.assertEqual(result['vars']['ACCESS_ISSUER'],'')
 
     def test_record_is_idempotent_and_does_not_include_secrets(self):
         record(self.env, self.client, self.output, kind='deployment', status='success', stage='complete')

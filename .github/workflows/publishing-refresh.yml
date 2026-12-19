@@ -47,7 +47,9 @@ jobs:
             echo 'production=false' >> "$GITHUB_OUTPUT"
           fi
       - name: 依存関係をインストール
-        run: npm --prefix site ci
+        run: |
+          npm ci
+          npm --prefix site ci
       - name: D1マイグレーション・配信設定を検査
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -59,6 +61,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/senpai-test-venv"
           "$RUNNER_TEMP/senpai-test-venv/bin/python" -m pip install coverage==7.15.2
           "$RUNNER_TEMP/senpai-test-venv/bin/python" tools/test-coverage.py --output "$RUNNER_TEMP/senpai-coverage"
+          python3 -m unittest discover -s plugins/aio-search-improvement/scripts -p 'test_*.py'
       - name: カバレッジ検査結果を保存
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -75,7 +78,7 @@ jobs:
           python3 tools/test-admin-coverage.py --output "$RUNNER_TEMP/senpai-admin-coverage"
           npm exec --yes --package=wrangler@4.84.1 -- wrangler pages functions build functions \
             --outdir "$RUNNER_TEMP/senpai-admin-function" --output-routes-path "$RUNNER_TEMP/senpai-admin-routes.json" \
-            --compatibility-date "$(python3 -c 'from tools.deployment.cloudflare import COMPATIBILITY_DATE; print(COMPATIBILITY_DATE)')"
+            --compatibility-date "$(python3 -c 'from tools.deployment.cloudflare import COMPATIBILITY_DATE; print(COMPATIBILITY_DATE)')" --compatibility-flags nodejs_compat
       - name: 管理者画面のカバレッジ検査結果を保存
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -162,6 +165,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24.15.0'
+      - name: 配信Functionsの依存関係をインストール
+        run: npm ci
       - name: mainの最新コミットと配信先を確認
         id: target
         run: |

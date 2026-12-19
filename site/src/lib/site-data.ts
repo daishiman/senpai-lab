@@ -68,7 +68,9 @@ const service = z.object({
   supportItems: z.array(z.object({ title: text, description: text })).min(1),
   prices: z.array(servicePrice).optional(),
   scenarios: z.array(text).min(1),
-  example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }),
+  example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
+  examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(['trigger','process','confirm','handoff','followup']), text})).min(2).optional() })).optional(),
+  additionalExamples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
   approach: z.array(z.object({ title: text, description: text })).min(1),
   agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional() }),
 })

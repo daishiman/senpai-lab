@@ -8,7 +8,7 @@ const { measurementId } = Astro.props
 
 <details id="analytics-settings" class="frame analytics" data-analytics={measurementId} hidden>
   <summary>アクセス計測の設定</summary>
-  <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。許可後のクリック先はURLのクエリと#以降を除いて記録します。</p>
+  <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。<br />許可後のクリック先はURLのクエリと#以降を除いて記録します。</p>
   <div class="choices" role="group" aria-label="アクセス計測" aria-describedby="analytics-description">
     <button type="button" data-analytics-choice="allow" aria-pressed="false">許可する</button>
     <button type="button" data-analytics-choice="deny" aria-pressed="false">許可しない</button>
@@ -28,7 +28,6 @@ const { measurementId } = Astro.props
     const w: Window & { dataLayer?: IArguments[] } = window
     const choices = [...settings.querySelectorAll<HTMLButtonElement>('[data-analytics-choice]')]
     const header = document.querySelector<HTMLElement>('.site-header')
-    const footer = document.querySelector<HTMLElement>('.fixed-footer')
     const pageLocation = location.origin + location.pathname
     const publicationHosts = {
       youtube: new Set(['youtube.com', 'www.youtube.com', 'youtu.be']),
@@ -69,7 +68,7 @@ const { measurementId } = Astro.props
     }
 
     function watchVisibleContent() {
-      interest.observe(header?.offsetHeight ?? 0, footer?.offsetHeight ?? 0)
+      interest.observe(header?.offsetHeight ?? 0, 0)
       publicationObserver?.disconnect()
       if (!canRecordVisibleContent() || typeof IntersectionObserver === 'undefined') return
       const links = [...document.querySelectorAll<HTMLAnchorElement>('a[data-publication-channel][href]')]
@@ -87,7 +86,7 @@ const { measurementId } = Astro.props
         }
       }, {
         threshold: 0.5,
-        rootMargin: `-${header?.offsetHeight ?? 0}px 0px -${footer?.offsetHeight ?? 0}px 0px`,
+        rootMargin: `-${header?.offsetHeight ?? 0}px 0px 0px 0px`,
       })
       for (const link of links) publicationObserver.observe(link)
     }
@@ -174,7 +173,6 @@ const { measurementId } = Astro.props
     if (typeof ResizeObserver !== 'undefined') {
       const barSizes = new ResizeObserver(watchVisibleContent)
       if (header) barSizes.observe(header)
-      if (footer) barSizes.observe(footer)
     }
 
     document.addEventListener('click', event => {

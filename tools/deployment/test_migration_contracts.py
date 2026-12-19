@@ -48,7 +48,7 @@ class MigrationContractsTest(unittest.TestCase):
             migrations.verify(self.root)
 
     def test_incomplete_and_out_of_order_migrations(self):
-        path = self.root / 'migrations/contacts/0005_later.sql'
+        path = self.root / 'migrations/contacts/9999_later.sql'
         path.write_text('CREATE TABLE IF NOT EXISTS extra (id TEXT);')
         with self.assertRaisesRegex(ValueError, '連番が欠けています'):
             migrations.verify(self.root)

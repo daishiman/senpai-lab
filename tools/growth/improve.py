@@ -14,6 +14,8 @@ from aio_observations import buyer_candidates as aio_candidates, current_evidenc
 from insights import IMPROVABLE_PATHS, improvement_targets, rank, registered_aio_signals
 from search_visibility import summary as search_visibility_summary
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
+sys.path.insert(0, str(ROOT / 'tools/aio'))
+from public_language import validate_public_copy
 from weekly_readings import ai_json, object_schema, normalize, STRING, TECHNICAL_HEADING_TERMS
 from publish_data import publish_data
 from monitor_common import PRIVATE, JST
@@ -159,6 +161,7 @@ def validate(proposal, page, path, scope='overall', public_text=None):
             raise ValueError('相談ボタンの変更範囲が不正です')
         if _new_numbers(label, source):
             raise ValueError('元ページにない数値を追加できません')
+        validate_public_copy(label)
         return {'cta': label}
     if not ALLOWED.fullmatch(path) or not 10 <= len(title) <= 65 or not 30 <= len(description) <= 130:
         raise ValueError('改善対象または文章の長さが不正です')
@@ -169,13 +172,14 @@ def validate(proposal, page, path, scope='overall', public_text=None):
         raise ValueError('変更する内容がありません')
     if any(term in title for term in TECHNICAL_HEADING_TERMS):
         raise ValueError('見出しの専門用語を分かりやすい言葉に置き換えてください')
-    for term in ('AIによる業務の仕組み化', 'AI導入・業務改善支援', 'AIの使い方相談・研修', '明石', '神戸', '兵庫', '大阪'):
+    for term in ('AI業務自動化支援', 'AI導入・業務改善支援', 'AIの使い方相談・研修', '明石', '神戸', '兵庫', '大阪'):
         if path.startswith('/services/') and term in old_title and term not in title + description:
             raise ValueError('既存のサービス・地域情報と整合しません')
     if any(term in title + description and term not in source for term in ('必ず', '最安', 'No.1', '保証', '無料', '業界唯一')):
         raise ValueError('元ページにない強い主張を追加できません')
     if _new_numbers(title + description, source):
         raise ValueError('元ページにない数値を追加できません')
+    validate_public_copy(title, description)
     return {'title': title, 'description': description}
 
 
@@ -342,6 +346,7 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
                 raise ValueError('元ページにない強い主張を追加できません')
             if normalize(intro) in normalize(''.join(page.content)):
                 raise ValueError('既存本文と同じ追加説明です')
+            validate_public_copy(intro)
             changed['intro'] = intro
         # 公開テキストに管理者固有の文字列が混入していないか検査する。
         # 公開済みの本文・事業情報にある語は、検索語と同じ文字列でも一般語として扱う。

@@ -23,10 +23,12 @@ DATA = ROOT / 'site/src/data'
 READINGS = DATA / 'weekly-readings.json'
 EDITORIAL_GUIDE = ROOT / 'knowledge/aio/記事とAIOの根拠.md'
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
+sys.path.insert(0, str(ROOT / 'tools/aio'))
+from public_language import prohibited_terms, validate_public_copy
 from ai_review import included_allowance, codex_run
 from monitor_common import PRIVATE, atomic_write, write_json
 
-SERVICES = {'workflows': '業務の仕組み化', 'ai-adoption': 'AI導入・業務改善支援', 'training': 'AIの使い方相談・研修'}
+SERVICES = {'workflows': 'AI業務自動化', 'ai-adoption': 'AI導入・業務改善支援', 'training': 'AIの使い方相談・研修'}
 TECHNICAL_HEADING_TERMS = ('ハーネス', 'サブエージェント', 'プラグイン', 'スキル構築')
 LIMIT = 15_000
 X_NAME = re.compile(r'^X長文投稿.*? - (\d{4}-\d{2}-\d{2})_(.+)\.md$')
@@ -226,6 +228,16 @@ REVIEW_SCHEMA = object_schema({'passed': {'type': 'boolean'}, 'reason': STRING,
                                'checks': object_schema({name: {'type': 'boolean'} for name in CHECK_NAMES})})
 
 
+def source_label(source):
+    medium = 'YouTube' if source['medium'] == 'youtube' else 'note'
+    if not prohibited_terms(source['title']):
+        return f'{medium}｜{source["title"]}'
+    # 取得した原題・URLは非公開のsourcesに保持し、公開上は内容をねつ造しない出典ラベルを使う。
+    published = source.get('publishedAt')
+    day = f'（{datetime.fromisoformat(published).astimezone(JST).date().isoformat()}）' if published else ''
+    return f'{medium}{day}｜関連する本人の発信'
+
+
 def validate_draft(draft, sources, context, end, recorded):
     """モデル出力は構造化データとして受け取り、根拠の実在・長さ・重複を機械検査する。"""
     if draft.get('decision') == 'skip':
@@ -243,6 +255,7 @@ def validate_draft(draft, sources, context, end, recorded):
     if any(term in title for term in TECHNICAL_HEADING_TERMS):
         raise ValueError('見出しの専門用語を分かりやすい言葉に置き換えてください')
     core = draft.get('coreMessage', '').strip() if isinstance(draft.get('coreMessage'), str) else ''
+    validate_public_copy(title, description, core)
     # 本質メッセージは一文で言い切る。複数の主張や箇条書きを混ぜない。
     if not 12 <= len(core) <= 80 or '\n' in core or core.count('。') > 1:
         raise ValueError('本質メッセージは12〜80文字の一文にしてください')
@@ -259,6 +272,7 @@ def validate_draft(draft, sources, context, end, recorded):
         heading, paragraph = section['title'].strip(), section['paragraph'].strip()
         if not 4 <= len(heading) <= 44 or not 60 <= len(paragraph) <= 280 or not section['evidence']:
             raise ValueError('本文の長さまたは根拠を確認してください')
+        validate_public_copy(heading, paragraph)
         if any(term in heading for term in TECHNICAL_HEADING_TERMS):
             raise ValueError('節の見出しの専門用語を分かりやすい言葉に置き換えてください')
         for proof in section['evidence']:
@@ -274,7 +288,7 @@ def validate_draft(draft, sources, context, end, recorded):
             'slug': f'weekly-{draft["service"]}-{end.isoformat()}', 'title': title,
             'description': description, 'coreMessage': core, 'topic': SERVICES[draft['service']], 'service': draft['service'],
             'sections': published_sections, 'sources': [
-                {'id': 'weekly-' + re.sub(r'[^a-zA-Z0-9_-]', '-', key), 'label': f'{"YouTube" if s["medium"] == "youtube" else "note"}｜{s["title"]}', 'url': s['url']}
+                {'id': 'weekly-' + re.sub(r'[^a-zA-Z0-9_-]', '-', key), 'label': source_label(s), 'url': s['url']}
                 for key, s in selected.items()]}
 
 
