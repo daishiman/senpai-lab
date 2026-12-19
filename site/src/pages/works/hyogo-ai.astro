@@ -12,7 +12,7 @@ import Base from '../../layouts/Base.astro'
 
 const title = hyogoAiLabel
 const searchTitle = `${hyogoAiLabel}｜明石のAI交流会・参加案内`
-const description = `仕事でAIを使っていて困ったことを、地域で気軽に聞けるように。万壽本大嗣が仲間と立ち上げた${hyogoAiLabel}の明石での交流会と参加案内です。`
+const description = `仕事でAIを使っていて困ったことを地域で気軽に聞けるように、万壽本大嗣が仲間と立ち上げた${hyogoAiLabel}。兵庫県明石市でのAI交流会の開催記録、参加方法、今後の活動を紹介します。`
 const entity = { '@context': 'https://schema.org', ...hyogoAiEntity }
 const events = works.filter(work => work.group === 'hyogo-ai')
 const faq = getFaqGroup('/works/hyogo-ai/') ?? getFaqGroup('/works/')

@@ -23,6 +23,7 @@ test('overview ビューで問い合わせの概況を返す', async () => {
   assert.equal(result.connected, true);
   assert.equal(result.view, 'overview');
   assert.equal(result.totalContacts, FIXTURE_CONTACTS.length);
+  assert.equal(Object.values(result.byStatus).reduce((sum, count) => sum + count, 0), result.totalContacts);
   assert.equal(result.totalPeople, FIXTURE_PEOPLE.length);
   assert.ok(result.byStatus.new >= 1);
   assert.ok(result.bySource.google_form >= 1);

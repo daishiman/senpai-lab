@@ -324,7 +324,7 @@ export const faqGroups = {
       {
         id: 'different-training-levels',
         question: '研修の参加者で、AIの使用経験に差がある場合はどう進めますか？',
-        answer: "経験に差がある場合は、一人ひとりの仕事の質問を聞きます。",
+        answer: "AIを使った経験や担当業務、知りたいことに合わせて、一人ひとりの質問を伺います。自分の疑問をその場で解決することを目指し、他の方への説明も自分の業務に置き換えて学べます。",
         sourceContext: "登壇では、理解度の差から研修の進め方を見直し、質問に応じて実演や操作を組み立てるようにしたと説明しています。",
         references: ['youtube-training', 'youtube-training-demo'],
       },
