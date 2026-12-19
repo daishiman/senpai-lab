@@ -8,7 +8,9 @@ import { previewSnapshot } from './preview-snapshot.mjs';
 import { readLocalSnapshot } from './local-snapshot.mjs';
 import { createContactFixtureDb } from './contact-fixture.mjs';
 
-const preview = process.argv.includes('--preview');
+// 新しい画面の確認時は、既存の永続プレビューDBを開かない合成データのモードを選べる。
+const memoryPreview = process.argv.includes('--memory-preview');
+const preview = process.argv.includes('--preview') || memoryPreview;
 const localData = process.argv.includes('--local-data');
 if (preview && localData) throw new Error('プレビューとローカル実績のモードは同時に指定できません');
 const portOption = process.argv.indexOf('--port');
@@ -16,8 +18,8 @@ const port = portOption >= 0 ? Number(process.argv[portOption + 1]) : 0;
 globalThis.fetch = fetchKeys;
 const demo = preview ? previewSnapshot() : null;
 const previewFolder = fileURLToPath(new URL('../../knowledge/local/', import.meta.url));
-if (preview || localData) mkdirSync(previewFolder, { recursive: true, mode: 0o700 });
-const previewFile = preview ? `${previewFolder}admin-preview-contacts.sqlite3` : localData ? `${previewFolder}admin-local-contacts.sqlite3` : undefined;
+const previewFile = memoryPreview ? undefined : preview ? `${previewFolder}admin-preview-contacts.sqlite3` : localData ? `${previewFolder}admin-local-contacts.sqlite3` : undefined;
+if (previewFile) mkdirSync(previewFolder, { recursive: true, mode: 0o700 });
 const fixture = await createContactFixtureDb(previewFile, {seed:!localData});
 if (previewFile) chmodSync(previewFile, 0o600);
 if (preview) {

@@ -2,9 +2,10 @@
 import NewsList from '../components/NewsList.astro'
 import PageIntro from '../components/PageIntro.astro'
 import Base from '../layouts/Base.astro'
+import { hyogoAiLabel } from '../data/works'
 
 const title = 'お知らせ'
-const description = 'senpai-labの登壇や勉強会、活動についてのお知らせです。'
+const description = `${hyogoAiLabel}の主催イベントや明石AIラボの勉強会の開催記録、活動の更新情報です。`
 ---
 
 <Base {title} {description}>

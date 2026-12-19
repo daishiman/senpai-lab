@@ -87,7 +87,7 @@ def build_site(dist, origin, pages=None, robots=None, sitemap=None):
     for asset in ("og.png", "app.js", "img.png", "img2.png"):
         (dist / asset).write_bytes(b"x")
     if robots is None:
-        robots = "# 検索向け\nUser-agent: *\nAllow: /\n" +(f"Sitemap: {origin}/sitemap.xml\n" if origin else "")
+        robots = "# 検索向け\nUser-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\n" +(f"Sitemap: {origin}/sitemap.xml\n" if origin else "")
     if sitemap is None:
         urls = "".join(f"<url><loc>{origin}{route}</loc></url>" for route in contents
                        if origin and contents[route] is not None)
@@ -189,7 +189,7 @@ class PublicCheckVerifyTest(PublicCheckFixture):
             ({"robots": False}, "robots.txtとサイトマップをビルドに含めてください。"),
             ({"sitemap": False}, "robots.txtとサイトマップをビルドに含めてください。"),
             ({"robots": "User-agent: *\nAllow: /\nDisallow: /private\n"}, "robots.txtのアクセス指定を確認してください。"),
-            ({"robots": "User-agent: *\nAllow: /\n"}, "robots.txtのサイトマップ指定が公開モードと一致していません。"),
+            ({"robots": "User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\n"}, "robots.txtのサイトマップ指定が公開モードと一致していません。"),
             ({"sitemap": "<urlset><url><loc>x"}, "サイトマップを読み込めません。"),
             ({"sitemap": "<sitemapindex/>"}, "サイトマップを読み込めません。"),
             ({"sitemap": f"<urlset><url><loc>{ORIGIN}/</loc></url></urlset>"},
@@ -203,7 +203,7 @@ class PublicCheckVerifyTest(PublicCheckFixture):
                 self.assertTrue(any(failure.startswith(expected) for failure in failures), failures)
 
     def test_preview_must_not_publish_sitemap_entry(self):
-        failures, _ = self.run_verify(None, robots=f"User-agent: *\nAllow: /\nSitemap: {ORIGIN}/sitemap.xml\n")
+        failures, _ = self.run_verify(None, robots=f"User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {ORIGIN}/sitemap.xml\n")
         self.assertIn("robots.txtのサイトマップ指定が公開モードと一致していません。", failures)
         failures, _ = self.run_verify(None, sitemap=f"<urlset><url><loc>{ORIGIN}/</loc></url></urlset>")
         self.assertIn("サイトマップのURLと静的HTMLの出力が一致していません。", failures)

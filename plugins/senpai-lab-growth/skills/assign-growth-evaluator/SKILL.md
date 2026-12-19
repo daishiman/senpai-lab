@@ -4,7 +4,13 @@ description: run-maintain-siteやrun-cross-reviewの成果物を書き手と別�
 user-invocable: false
 context: fork
 agent: general-purpose
-allowed-tools: [Read, Glob, Grep, "Bash(python3 *check_invariants.py* check*)", "Bash(python3 *check_report.py*)", "Bash(python3 *cross_review.py* gate *)"]
+allowed-tools:
+  - Read
+  - Glob
+  - Grep
+  - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check_invariants.py" --repo-root "${CLAUDE_PROJECT_DIR}" check*)'
+  - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check_report.py" --repo-root "${CLAUDE_PROJECT_DIR}" *)'
+  - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cross_review.py" --repo-root "${CLAUDE_PROJECT_DIR}" gate*)'
 pair: run-maintain-site
 kind: assign
 prefix: assign
@@ -64,6 +70,8 @@ run-maintain-site と run-cross-review が最後に1回だけ起動する評価�
 - `prompts/` の下のファイルも、このスキルの決まりに従う。
 <!-- /runtime-root-contract:v1 -->
 
+Claude Code の事前許可（`allowed-tools`）に一致するのは、`python3 "<プラグインの絶対パス>/scripts/<名前>.py" --repo-root "<CLAUDE_PROJECT_DIR の値>" <サブコマンド>` の形だけである。シェル変数のままにせず、解決した値を引用符で囲み、この順に書く。それ以外の形のコマンドは確認を求められ、安全側に倒れる。許可の照合は最初の `*` より前だけが文字どおりなので、スクリプト・対象リポジトリ・サブコマンドまでを `*` の前に置いている（[権限の書き方](https://code.claude.com/docs/en/permissions.md)）。
+
 ## 機械検査と意味判定の分担
 
 | 規則 | 方法 | 根拠 |
@@ -109,9 +117,9 @@ run-maintain-site と run-cross-review が最後に1回だけ起動する評価�
 
 ## つまずきやすい点
 
-- run-maintain-site で `--baseline` に渡した `baseline.json` がない・読めない・`protected` がないときは、INV-protected が `fail` になる。作業前の状態を記録できていないので SLG-001 を `fail` にし、`return_to` を `report` にする（呼出元が baseline から取り直す）。
+- run-maintain-site で `--baseline` に渡した `baseline.json` がない・読めない・`protected` がないときは、INV-protected が `fail` になる。作業前の状態を記録できていないので SLG-001 を `fail` にし、`return_to` を `user` にする。作業の後で取り直した baseline は、変えた後の状態どうしを比べるだけで必ず一致するため、保護対象を守った根拠にならない。利用者が作業前の状態（`git status` と保護対象の差分）を確かめるまで、合格にしない。
 - run-cross-review は baseline を渡さないので INV-protected は `skip` が正常。SLG-001 は INV-patch で決める。
-- run-cross-review の `verify/merged.patch` がないと INV-patch は `skip` になる。統合できる差分がなかったか verify が終わっていないかは、`cross_review.py gate` の `reasons` で区別する。
+- run-cross-review の verify は、統合できる差分がなくても空の `verify/merged.patch` を書く。空なら INV-patch は `pass`、ファイルがなければ verify が終わっていないので `skip` になり、`cross_review.py gate` も `reasons` に理由を出して通さない。
 - SLG-008 の機械検査が見るのは報告の `commands` だけ。定期ジョブも同じ記録フォルダに書くので、ファイルからはどちらが実行したかを区別できない。この限界は SLG-008 の `reason` に書く。
 - 報告の `observed` が「欠測」でも誤りではない。記録に値がないことを正しく書いていれば SLG-006 は `pass`。
 

@@ -1,5 +1,6 @@
 ---
 import ArticleDates from './ArticleDates.astro'
+import PhraseText from './PhraseText.astro'
 import { articlePath, articles } from '../data/articles'
 import { works } from '../data/works'
 
@@ -31,8 +32,8 @@ const cover = works.find(item => item.id === 'akashi-ai-meetup')?.photos?.[0]
           )}
           <div class="article-copy">
             <p class="eyebrow">{item.topic}</p>
-            <Heading>{item.title}</Heading>
-            <p class="article-description">{item.description}</p>
+            <Heading><PhraseText text={item.title} /></Heading>
+            <p class="article-description"><PhraseText text={item.description} /></p>
             {!nested && <ArticleDates draftedOn={item.draftedOn} publishedOn={item.publishedOn} updatedOn={item.updatedOn} revisedOn={item.revisedOn} />}
           </div>
           <span class="article-arrow motion-arrow" aria-hidden="true">→</span>
@@ -48,13 +49,13 @@ const cover = works.find(item => item.id === 'akashi-ai-meetup')?.photos?.[0]
   .article-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .8rem 1.5rem; color: var(--text); padding: 1.05rem 0; text-decoration: none; }
   .article-list a:hover :is(h2, h3) { color: var(--accent); text-decoration: underline; }
   .article-copy { min-width: 0; }
-  :is(h2, h3) { font-size: clamp(1.1rem, 2.15vw, 1.55rem); margin: 0; }
+  :is(h2, h3) { font-size: var(--type-h3); margin: 0; }
   .article-description { margin: .35rem 0 0; color: var(--muted); font-size: .94rem; }
   .article-arrow { color: var(--accent); }
   .article-list-featured li:first-child { border-top: 0; margin-bottom: .7rem; }
   .article-list a.article-feature { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto; background: var(--surface-alt); border-radius: 1rem; padding: clamp(.7rem, 2.4vw, 1.5rem); }
   .article-feature img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; object-position: center 55%; border-radius: .65rem; }
-  .article-feature h2 { font-size: clamp(1.25rem, 3vw, 2.2rem); }
+  .article-feature h2 { font-size: var(--type-panel-title); }
   @media (max-width: 767px) {
     .article-list a.article-feature { grid-template-columns: minmax(0, 1fr) auto; }
     .article-feature img { grid-column: 1 / -1; }

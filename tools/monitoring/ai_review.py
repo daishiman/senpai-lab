@@ -107,7 +107,12 @@ def snapshot_project(root, target):
     root = root.resolve()
     listed = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
     for item in sorted(set(listed.decode().split("\0"))):
-        if not item or not (item in {"README.md", ".gitignore"} or item.startswith(("site/", ".github/workflows/", "tools/"))):
+        path = Path(item)
+        migration_sql = path.parent.as_posix() in {"migrations/contacts", "migrations/analytics"} and path.suffix == ".sql"
+        if not item or not (item in {"README.md", ".gitignore", "knowledge/README.md"}
+                            or item.startswith(("site/", ".github/workflows/", "tools/", "functions/",
+                                                "plugins/senpai-lab-growth/", "knowledge/monitoring/"))
+                            or migration_sql):
             continue
         source = root / item
         if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(root):
@@ -186,9 +191,10 @@ def candidate_diff(snapshot, scratch, git_dir):
 
 def validate(snapshot, output, source_root, changed_paths):
     protected = {".gitignore", "site/package.json", "site/package-lock.json",
-                 "tools/aio/公開前チェック.py"}
+                 "tools/aio/公開前チェック.py", "tools/test-coverage.py", "tools/test-admin-coverage.py"}
     validation_changed = any(
-        name in protected or name.startswith((".github/", "tools/site-quality/", "tools/monitoring/"))
+        name in protected or name.startswith((".github/", "tools/site-quality/", "tools/monitoring/",
+                                             "tools/deployment/", "migrations/"))
         or Path(name).name.startswith("test_")
         for name in changed_paths
     )
@@ -217,7 +223,9 @@ def validate(snapshot, output, source_root, changed_paths):
                     [sys.executable, "tools/aio/公開前チェック.py", "--dist", "site/dist"],
                 ]
                 commands.extend([sys.executable, "-m", "unittest", "discover", "-s", f"tools/{name}"]
-                                for name in ("analytics", "publishing", "aio", "monitoring", "growth"))
+                                for name in ("analytics", "publishing", "aio", "monitoring", "growth", "deployment"))
+                commands.append([sys.executable, "tools/test-admin-coverage.py", "--node", str(sandbox.node),
+                                 "--output", str(Path(directory) / "admin-coverage")])
                 for cmd in commands:
                     log.write("$ " + " ".join(cmd) + "\n")
                     log.flush()

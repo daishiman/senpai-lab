@@ -36,6 +36,7 @@
               "status",
               "insights",
               "db",
+              "cloudflare",
               "weekly --prepare-only",
               "check_invariants baseline",
               "check_invariants check"

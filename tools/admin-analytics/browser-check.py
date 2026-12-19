@@ -49,6 +49,18 @@ def main():
                     page.get_by_role('link', name='検索クリック率',exact=True).click()
                     assert 'metric=ctr' in page.url
                     open_view('traffic','閲覧の増減')
+                    traffic_card = page.locator('.traffic-page').first
+                    assert traffic_card.get_by_role('heading', name='サービス一覧', exact=True).is_visible()
+                    assert traffic_card.locator('.traffic-path').inner_text() == '/services/'
+                    assert traffic_card.locator('.traffic-metric-value strong').all_text_contents() == ['120', '+10', '32']
+                    records = traffic_card.locator('.traffic-records')
+                    assert records.get_attribute('open') is None
+                    assert not records.get_by_role('heading', name='流入元', exact=True).is_visible()
+                    records.locator('summary').click()
+                    assert records.get_by_role('heading', name='流入元', exact=True).is_visible()
+                    assert records.get_by_text('取得・記録済みの行がない項目',exact=True).is_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 関連情報の展開時に横にあふれます'
+                    records.locator('summary').click()
                     page.get_by_text('Google Analyticsの集計表を見る',exact=True).click()
                     assert page.get_by_text('<img src=x onerror=alert(1)>',exact=True).first.is_visible()
                     assert not page.locator('img[src=x]').count()

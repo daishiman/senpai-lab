@@ -103,6 +103,26 @@ export const evidence = {
     label: 'note｜120人を目標にしたAI交流会の振り返り',
     url: 'https://note.com/ishida_man/n/n3ba041f7a842',
   },
+  'note-hyogo-origin': {
+    label: 'note｜兵庫AIを始めた理由と継続開催への挑戦',
+    url: 'https://note.com/ishida_man/n/nf81d15bc3caa',
+  },
+  'youtube-hyogo-outreach': {
+    label: 'YouTube｜第1回の大型交流会を開催して得た課題',
+    url: 'https://www.youtube.com/watch?v=T1GniLIq4Xw',
+  },
+  'youtube-hyogo-purpose': {
+    label: 'YouTube｜会って話す場を続ける理由',
+    url: 'https://www.youtube.com/watch?v=0JIlkVk7zPU',
+  },
+  'peatix-hyogo-vol1': {
+    label: 'Peatix｜Hyogo AI vol.1 開催時の案内',
+    url: 'https://peatix.com/event/5231530',
+  },
+  'peatix-hyogo-group': {
+    label: 'Peatix｜Hyogo AI の開催情報',
+    url: 'https://hyogo-ai.peatix.com/',
+  },
   'note-harness-package': {
     label: 'note（2026年6月28日）｜業務に必要な手順や機能をまとめて共有する',
     url: 'https://note.com/ishida_man/n/n064f479fc412',

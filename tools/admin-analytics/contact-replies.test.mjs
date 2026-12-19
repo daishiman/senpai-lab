@@ -78,7 +78,7 @@ test('管理画面の一覧再読込は新着Webhookを即時反映し検索条�
   const get=()=>admin({env,request:new Request(url,{headers})});
   const before=await get();
   assert.match(before.headers.get('cache-control'),/no-store/);
-  assert.match(await before.text(),/問い合わせはまだありません/);
+  assert.match(await before.text(),/絞り込み条件に一致する受信記録はありません/);
   const data={responseId:'timely-fixture-id',timestamp:new Date().toISOString(),email:'timely-fixture@example.invalid',body:'新着の合成相談',metadata:{answers:[{id:'1',title:'相談したいこと',value:'新着の合成相談'}]}};
   assert.equal((await importForm(env,data)).status,200);
   const after=await get();
@@ -258,6 +258,109 @@ test('Gmailの拒否・不完全な応答を処理し、送信済みとして表
     const data=fields();
     assert.equal((await post(env,data)).status,303);
     assert.equal(db.prepare('SELECT status FROM contact_replies WHERE id=?').bind(data.nonce).first().status,expected);
+    if (expected === 'uncertain') {
+      // 次の独立したエラー条件を試す前に、送信結果を管理者が照合した状態にする。
+      const resolved=await post(env,{operation:'reply_reconcile',id:data.id,reply_id:data.nonce,reconcile_result:'failed',reconcile_confirm:'yes'});
+      assert.equal(resolved.status,303);
+    }
   }
   assert.equal(gmailCount,3);
+});
+
+test('同じ連絡の別nonceを原子的に止め、管理者による照合後だけ新たな返信を許す',async t=>{
+  const fixture=createContactFixtureDb();
+  const {db,env:base}=fixture;
+  const env={...base,...fixtureEnv,...credentials};
+  let sends=0;
+  let releaseSend,enteredSend;
+  const entered=new Promise(resolve=>{enteredSend=resolve;});
+  const held=new Promise(resolve=>{releaseSend=resolve;});
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'fake'});
+    if(url==='https://openidconnect.googleapis.com/v1/userinfo')return Response.json({email:sender,email_verified:true});
+    if(url==='https://gmail.googleapis.com/gmail/v1/users/me/messages/send'){
+      sends++;
+      if(sends===1){enteredSend();await held;throw new Error('結果不明');}
+      return Response.json({id:'fixture-delivered'});
+    }
+    return fetchKeys();
+  });
+  const first=fields();
+  const firstResponse=post(env,first);
+  await entered;
+  try {
+    const other=fields();
+    assert.equal((await post(env,other)).status,400);
+    assert.equal((await post(env,first)).status,303);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM contact_replies').first().n,1);
+    const reconcile={operation:'reply_reconcile',id:first.id,reply_id:first.nonce,reconcile_result:'sent',reconcile_confirm:'yes'};
+    const running=renderContactPage(await getContactContext(env,new URLSearchParams('id=c-001'),'contacts'));
+    assert.match(running,/送信処理中です。5分以上経過/);
+    assert.doesNotMatch(running,/照合結果を記録する/);
+    assert.equal((await post(env,reconcile)).status,400);
+    releaseSend();
+    assert.equal((await firstResponse).status,303);
+    assert.equal(sends,1);
+    assert.equal(db.prepare('SELECT status FROM contact_replies WHERE id=?').bind(first.nonce).first().status,'uncertain');
+    const detail=await getContactContext(env,new URLSearchParams('id=c-001'),'contacts');
+    const html=renderContactPage(detail);
+    assert.match(html,/照合結果を記録する/);
+    assert.match(html,/value="reply_send" disabled/);
+    assert.doesNotMatch(html,/Gmailでメールを作成する（先方と自分へ）/);
+    assert.ok(html.indexOf('送信結果の確認が必要です')<html.indexOf('Gmailから送信する'));
+    assert.equal((await post(env,other)).status,400);
+    for(const invalid of [{reconcile_confirm:''},{reconcile_result:'uncertain'},{id:'c-002'},{reply_id:'not-a-uuid'}])assert.equal((await post(env,{...reconcile,...invalid})).status,400);
+    assert.equal((await post(env,reconcile,{authorized:false})).status,403);
+    assert.equal((await post(env,reconcile,{requestOrigin:'https://other.invalid'})).status,403);
+    assert.equal((await post(env,reconcile)).status,303);
+    assert.equal(db.prepare('SELECT status FROM contact_replies WHERE id=?').bind(first.nonce).first().status,'sent');
+    assert.equal((await post(env,reconcile)).status,400);
+    const restored=renderContactPage(await getContactContext(env,new URLSearchParams('id=c-001'),'contacts'));
+    assert.match(restored,/送信済みの確認記録/);
+    assert.doesNotMatch(restored,/value="reply_send" disabled/);
+    assert.equal((await post(env,other)).status,303);
+    assert.equal(sends,2);
+    const stale=crypto.randomUUID();
+    db.prepare("INSERT INTO contact_replies(id,contact_id,recipient,subject,body,status,created_at,updated_at) VALUES (?,'c-001','fixture@example.invalid','古い処理','本文','sending',?,?)").bind(stale,'2000-01-01T00:00:00.000Z','2000-01-01T00:00:00.000Z').run();
+    assert.match(renderContactPage(await getContactContext(env,new URLSearchParams('id=c-001'),'contacts')),/照合結果を記録する/);
+    assert.equal((await post(env,{...reconcile,reply_id:stale,reconcile_result:'failed'})).status,303);
+    assert.equal(db.prepare('SELECT status FROM contact_replies WHERE id=?').bind(stale).first().status,'failed');
+  }finally{releaseSend();await firstResponse;fixture.sqliteDb.close();}
+});
+
+test('旧AI案は先方送信後に自動反映せず、自分への確認送信では保持し、AI障害時もGmail履歴と送信を維持する',async()=>{
+  const fixture=createContactFixtureDb();
+  const {db,env:base}=fixture;
+  const env={...base,...credentials};
+  const old='2026-12-18T00:00:00.000Z',later='2026-12-19T00:00:00.000Z';
+  try{
+    const job=crypto.randomUUID();
+    db.prepare("INSERT INTO contact_ai_requests(id,contact_id,status,input_json,draft_subject,draft_body,available_at,expires_at,created_at,updated_at) VALUES (?,'c-001','completed','{}','旧AI件名','旧AI本文',?,?,?,?)").bind(job,old,later,old,old).run();
+    db.prepare("UPDATE contacts SET body='山田 太郎とtaro@example.invalidについて相談' WHERE id='c-001'").run();
+    const insertReply=mode=>{
+      const id=crypto.randomUUID();
+      db.prepare("INSERT INTO contact_replies(id,contact_id,recipient,subject,body,status,provider_id,created_at,updated_at) VALUES (?,'c-001',?,'編集後件名','編集後本文','sent','fixture-id',?,?)").bind(id,mode==='self'?sender:'taro@example.invalid',later,later).run();
+      db.prepare('INSERT INTO contact_reply_delivery(reply_id,mode) VALUES (?,?)').bind(id,mode).run();
+    };
+    insertReply('self');
+    const get=()=>getContactContext(env,new URLSearchParams('id=c-001'),'contacts');
+    let detail=await get();
+    assert.equal(detail.replies.draft.body,'旧AI本文');
+    assert.doesNotMatch(detail.replies.aiInput.inquiry,/山田 太郎|taro@example.invalid/);
+    assert.match(renderContactPage(detail),/Codexへ渡す問い合わせ内容を確認/);
+    insertReply('both');
+    detail=await get();
+    assert.equal(detail.replies.draft.body,'');
+    assert.equal(detail.replies.aiDraftSuppressed,true);
+    assert.match(renderContactPage(detail),/この下書きの要求後に先方への返信を送信済み/);
+    db.prepare('DROP TABLE contact_ai_requests').run();
+    detail=await get();
+    assert.equal(detail.replies.gmailReady,true);
+    assert.equal(detail.replies.aiReady,false);
+    assert.equal(detail.replies.history.length,2);
+    const html=renderContactPage(detail);
+    assert.match(html,/AI下書きの履歴または保存先を読み込めません/);
+    assert.match(html,/Gmailから送信する/);
+    assert.match(html,/編集後件名/);
+  }finally{fixture.sqliteDb.close();}
 });

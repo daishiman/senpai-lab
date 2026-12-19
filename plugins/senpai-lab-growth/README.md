@@ -23,11 +23,12 @@ Claude Code 2.1.275 以降では、このリポジトリのマーケットプレ
 - `scripts/check_invariants.py`: 保護対象（事業方針・料金・法務・`site/src/data/site.json`）が変わっていないか、`score()` の TODO(human) が残っているか、`knowledge/local/` が Git に入っていないかを確かめます。正本は `references/invariants.json` です。
 - `scripts/check_report.py`: 運用報告の施策の id・priority・evidence が最新の insights の記録と一字一句一致するか、引用したファイルが実在するかを確かめます。記録にない施策や数値を作ると失敗します。
 
-スキルから実行するのは `status`・`insights`・`db`・`weekly --prepare-only` と検査スクリプトだけです。`collect` と `weekly` は公開CIの変数の登録・通知・機能ブランチへのpushとPR作成を含むため、定期ジョブ（`tools/publishing/install-weekly.py` が登録する LaunchAgent）で実行します。
+スキルから実行するのは `status`・`insights`・`db`・`cloudflare`・`weekly --prepare-only` と検査スクリプトだけです。`collect` と `weekly` は公開CIの変数の登録・通知・機能ブランチへのpushとPR作成を含むため、定期ジョブ（`tools/publishing/install-weekly.py` が登録する LaunchAgent）で実行します。
 
 | 処理 | 実行頻度 | 確認する情報 |
 |---|---|---|
 | 日次集計 | 毎日10時30分 | GA4のページ別流入元・閲覧反応、Search Consoleの検索語・検索全体・生成AI面、過去７日との比較、未取得日の補完 |
+| Cloudflare公式情報 | 日次・週次、手動 | 公式RSS、仕様、料金、前回との差分、費用・権限・導入判断・検収の記録 |
 | 週次読みもの | 月曜8時 | 公開YouTube・noteと文字起こし、出典評価、既存記事との重複 |
 | AIO定点観測 | 週次 | 既存の指名・非指名質問セット、Web検索確認済み回答、公式ページの出典、同一質問の比較 |
 | 検索改善 | 週次 | AIO観測を優先し、２つの確定７日間の実績、過去の判断、本文に沿うメタ情報も利用 |
@@ -41,10 +42,13 @@ Claude Code 2.1.275 以降では、このリポジトリのマーケットプレ
 
 ```sh
 python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" status
-python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" weekly --vault '/path/to/vault' --prepare-only
+python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" cloudflare  # 公式情報を無料で取得・比較
+python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" weekly --prepare-only --vault '/path/to/vault'
 python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" insights   # 保存済みの集計から次の施策を作り直す
 python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" db         # 記録をDBへ取り込み、監視項目ごとの最新状況を表示
 ```
+
+毎日の公式Cloudflare情報は `knowledge/local/cloudflare-updates/` に保存し、既存の週1回のAI施策分析で公式差分を最大6件判断し、必要なコード・運用規約を既存の確認と相互レビューで改善します。AI分析の呼び出しと費用条件を維持し、判断候補・公式出典・確認日時を取得済みの事実や適用検収結果と分けて保存します。`cloudflare` は公式資料だけを取得し、当日に成功した記録を再利用します。対象の一覧は `references/cloudflare-sources.json`、判断・費用・権限・適用・検収の記録方法は [継続運用規約](skills/run-maintain-site/references/cloudflare-operations.md) です。
 
 ## 監視項目とDB
 
@@ -73,6 +77,8 @@ python3 plugins/senpai-lab-growth/scripts/cross_review.py --repo-root "$PWD" app
 - レビュー中の道具は読み取り系だけです。Claude Code は利用者設定・MCP・スラッシュコマンドを読み込みません。Grok は外部ツールの入口を塞ぎます。両者とも認証情報のフォルダと `knowledge/local/` の読み取りを拒否します。
 - Codex は通常の利用枠が60%未満の場合だけ動かします。どのAIもAPIキーを外した環境で実行します。
 - 本体への反映は、テストが合格し、Codexの抜け漏れ確認が `pass` で退行がない場合に限ります。保護対象（事業方針・料金・法務・`site/src/data/site.json`）の変更、割り当て外のファイル、`score()` の TODO(human) の削除を含む差分は統合しません。
+- 独立レビューは[30思考法の正本](skills/run-cross-review/references/thinking-methods.json)を9・9・12件に分担し、具体的な適用・根拠・結論を保存します。最終確認は矛盾なし、漏れなし、整合性あり、依存関係整合の4条件を判定します。[公開サイトの再確認ガイド](skills/run-cross-review/references/site-review-guide.md)を共通で使います。
+- gate は各担当の成功、統合結果、4条件、30思考法、守ることの検査、検証記録とパッチの識別値を確かめます。反映時は作業ツリーの版も照合します。旧形式の記録は再検証が必要です。
 
 日次実行には `~/.senpai-lab/analytics-venv/bin/python3` を使用します。Google認証を接続した後に `tools/analytics/connect.py` で自社サイトに一致するプロパティを確認します。週次AI実行の有効化には追加クレジット自動購入がオフであることの確認が必要です。
 

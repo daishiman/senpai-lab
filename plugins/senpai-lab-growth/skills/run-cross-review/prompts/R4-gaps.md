@@ -13,7 +13,8 @@
 
 - 直っていないもの・確認できないものは missing に入れます。
 - 統合後に壊れた箇所や守ることの違反は、ファイルと内容を regressions に入れます。
-- missing と regressions が空で、テストが合格している場合だけ verdict=pass にします。それ以外は needs_work にします。
+- coverage にある30種類の思考法と、統合後のファイル・テストを確認します。正本の4条件を conditions に一度ずつ記録し、判定と具体的な根拠を記載します。
+- missing と regressions が空で、テストが合格し、思考法に未実施・未確認がなく、4条件のすべてが pass の場合だけ verdict=pass にします。それ以外は needs_work にします。
 - 次に直すべきことを next に書きます。
 - 出力は `schemas/gaps.schema.json` の形だけにします。
 

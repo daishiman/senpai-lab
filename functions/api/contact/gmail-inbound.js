@@ -1,12 +1,12 @@
 // 別の読み取り専用OAuthを使用するMacランナーから、問い合わせ関連の受信だけを取り込む。
 import { upsertContact } from '../../../tools/admin-analytics/contact-store.mjs';
+import { jsonResponder, sharedSecretConfigured, matchesSharedSecret, isJsonObject, readJson } from '../../../tools/admin-analytics/contact-http.mjs';
 
 const SENDER='manjumoto.daishi@senpai-lab.com';
 const ID=/^[A-Za-z0-9_-]{1,300}$/;
 const EMAIL=/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 const REF=/^<[^<>\s\x00-\x1f\x7f]{1,500}>$/;
-const HEADERS={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
-const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:HEADERS});
+const json = jsonResponder('application/json; charset=utf-8');
 const ignored=()=>json({ok:true,ignored:true});
 const sourceId=id=>`gmail:${id}`;
 
@@ -35,18 +35,12 @@ export async function onRequest({request,env}) {
   if (request.method!=='POST') return json({error:'Method not allowed'},405);
   const secret=env.CONTACT_GMAIL_INBOUND_SECRET;
   const labelId=env.CONTACT_GMAIL_INBOUND_LABEL_ID;
-  if (typeof secret!=='string' || secret.length<32 || typeof labelId!=='string' || !labelId || !env.ADMIN_CONTACTS?.prepare) return json({error:'Gmail inbound not configured'},503);
-  const provided=request.headers.get('X-Contact-Gmail-Inbound-Secret');
-  if (typeof provided!=='string' || provided.length!==secret.length) return json({error:'Unauthorized'},401);
-  let difference=0;
-  for(let i=0;i<secret.length;i++) difference|=secret.charCodeAt(i)^provided.charCodeAt(i);
-  if(difference) return json({error:'Unauthorized'},401);
+  if (!sharedSecretConfigured(secret) || typeof labelId!=='string' || !labelId || !env.ADMIN_CONTACTS?.prepare) return json({error:'Gmail inbound not configured'},503);
+  if (!matchesSharedSecret(secret, request.headers.get('X-Contact-Gmail-Inbound-Secret'))) return json({error:'Unauthorized'},401);
   try {
-    const bytes=await request.arrayBuffer();
-    if(bytes.byteLength>100000) return json({error:'Request too large'},413);
-    let body;
-    try {body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));} catch {return json({error:'Invalid JSON'},400);}
-    if(!body || typeof body!=='object' || Array.isArray(body)) return json({error:'Invalid request'},400);
+    const {body,error,status}=await readJson(request,100000);
+    if(error) return json({error},status);
+    if(!isJsonObject(body)) return json({error:'Invalid request'},400);
     const d1=env.ADMIN_CONTACTS;
     if(body.action==='targets') return await targets(d1);
     const message=body.message;

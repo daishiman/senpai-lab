@@ -1,6 +1,7 @@
 """Macから問い合わせ用CodexとGmailの連携を定期実行する。"""
 
 import argparse
+from datetime import datetime
 import fcntl
 import json
 import os
@@ -12,10 +13,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
-from monitor_common import PRIVATE, write_json
+from monitor_common import PRIVATE, JST, CONTACT_CONFIG_NAME, CONTACT_JOBS, write_json
 
-MODES = {'codex': 30, 'gmail': 60}
-CONFIG_NAME = 'contact-integrations.json'
+MODES = {mode: interval for mode, (interval, _) in CONTACT_JOBS.items()}
+CONFIG_NAME = CONTACT_CONFIG_NAME
 
 
 def configure(private, activation=None, confirmed=False):
@@ -52,7 +53,9 @@ def run_job(mode, private=PRIVATE):
         config = private / CONFIG_NAME
         if not config.is_file():
             return 0
-        settings = json.loads(config.read_text())
+        with config.open() as handle:
+            settings = json.load(handle)
+            config_version = os.fstat(handle.fileno()).st_mtime_ns
         if not isinstance(settings, dict):
             raise ValueError('問い合わせ連携の設定形式を確認してください')
         if settings.get(mode + '_enabled') is not True:
@@ -68,7 +71,14 @@ def run_job(mode, private=PRIVATE):
                 from contact_codex import run
             else:
                 from gmail_inbound import run
-            return run(private, settings)
+            if mode == 'codex' and settings.get('codex_auto_reload_off_confirmed') is not True:
+                return 1
+            code = run(private, settings)
+            write_json(private / f'contact-{mode}-heartbeat.json', {
+                'checked_at': datetime.now(JST).isoformat(timespec='seconds'), 'exit_code': code,
+                'config_version': config_version,
+            })
+            return code
     except (OSError, ValueError, TypeError):
         print('問い合わせ連携の設定を確認してください。', flush=True)
         return 1

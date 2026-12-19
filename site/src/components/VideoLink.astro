@@ -1,6 +1,7 @@
 ---
 import { formatSiteDate } from '../lib/site-data'
 import { youtubeVideo } from '../lib/youtube'
+import PhraseText from './PhraseText.astro'
 
 interface VideoReference { url: string; title: string; sourceId?: string }
 interface Props { links: VideoReference[]; publishedAt?: string }
@@ -22,7 +23,7 @@ const thumbnail = thumbnails[`../assets/youtube/${video.id}.jpg`]
     </span>
     <span class="video-description">
       <span class="video-meta">YouTubeで見る {video.timestamp && <span>・{video.timestamp}〜</span>}</span>
-      <span class="video-title">{first.title}</span>
+      <span class="video-title"><PhraseText text={first.title} /></span>
       {publishedAt && <time datetime={publishedAt}>{formatSiteDate(publishedAt)}</time>}
     </span>
   </a>
@@ -30,7 +31,7 @@ const thumbnail = thumbnails[`../assets/youtube/${video.id}.jpg`]
     <ul class="video-chapters" aria-label="同じ動画の関連箇所">
       {chapters.map(link => (
         <li><a href={link.url} data-source-id={link.sourceId} data-publication-channel="youtube">
-          <span>{link.title}</span>{link.timestamp && <span class="chapter-time">{link.timestamp}〜</span>}
+          <span><PhraseText text={link.title} /></span>{link.timestamp && <span class="chapter-time">{link.timestamp}〜</span>}
         </a></li>
       ))}
     </ul>

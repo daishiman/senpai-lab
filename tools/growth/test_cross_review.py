@@ -45,6 +45,22 @@ def task(id, files, assignee='claude', severity='high', decision='accept'):
             'assignee': assignee, 'acceptance': 'テストが通る'}
 
 
+def coverage(agent):
+    return [{'method': method, 'status': 'checked', 'application': '照合した',
+             'evidence': 'plugins/p/a.py:1', 'conclusion': '確認済み'} for method in sorted(xr.METHODS[agent])]
+
+
+def conditions(verdict='pass'):
+    return [{'condition': condition, 'verdict': verdict, 'evidence': '検証された'}
+            for condition in sorted(xr.CONDITIONS)]
+
+
+def finish_result(run, phase, agent, data):
+    write(run / phase / agent / 'result.json', data)
+    write(run / phase / agent / 'exit.json', {'code': 0, 'ok': True})
+    return {'ok': True}
+
+
 class Proc:
     """subprocess.Popen の代わり。waits の順に wait() の結果を返す（'timeout' は時間切れ）。"""
 
@@ -117,7 +133,7 @@ class Base(unittest.TestCase):
         return value
 
     def review_result(self, run, agent, count=1):
-        write(run / 'review' / agent / 'result.json', {'summary': '所見', 'findings': [
+        finish_result(run, 'review', agent, {'summary': '所見', 'coverage': coverage(agent), 'findings': [
             {'id': f'R{n}', 'severity': 'high', 'category': 'bug', 'file': 'plugins/p/a.py', 'line': 1,
              'problem': '止まる', 'evidence': '読んだ', 'fix': '直す'} for n in range(1, count + 1)]})
 
@@ -127,6 +143,10 @@ class SnapshotTest(Base):
         self.assertTrue(xr.selected('plugins/p/a.py'))
         self.assertTrue(xr.selected('README.md'))
         self.assertTrue(xr.selected('knowledge/monitoring/catalog.json'))
+        self.assertTrue(xr.selected('plugins/p/references/formal/Review.tla'))
+        self.assertTrue(xr.selected('plugins/p/references/formal/Review.cfg'))
+        self.assertTrue(xr.selected('migrations/contacts/0001_contacts.sql'))
+        self.assertTrue(xr.selected('migrations/analytics/0001_analytics_history.sql'))
         self.assertFalse(xr.selected('knowledge/local/private.json'))
         self.assertFalse(xr.selected('notes/memo.md'))
         self.assertFalse(xr.selected('tools/image.png'))
@@ -134,8 +154,15 @@ class SnapshotTest(Base):
         self.assertFalse(xr.selected('site/src/node_modules/x/index.js'))
         self.assertFalse(xr.selected('tools/service-account.json'))
         self.assertFalse(xr.selected('tools/my-secret.md'))
+        self.assertFalse(xr.selected('migrations/contacts/secret.sql'))
+        self.assertFalse(xr.selected('migrations/analytics/private.json'))
 
     def test_prepare_copies_public_scope_into_private_committed_snapshot(self):
+        migration_files = ('migrations/contacts/0001_contacts.sql', 'migrations/analytics/0001_analytics_history.sql')
+        for name in migration_files:
+            write(self.root / name, 'CREATE TABLE fixture (id TEXT);\n')
+        write(self.root / 'migrations/contacts/secret.sql', 'synthetic private content\n')
+        (self.root / 'migrations/contacts/0002_link.sql').symlink_to(self.root / 'knowledge/local/private.json')
         run = self.quiet(xr.prepare, self.root)
         self.assertFalse((run / 'snapshot').exists())
         snap = xr.space(run) / 'snapshot'
@@ -144,8 +171,12 @@ class SnapshotTest(Base):
         self.assertIn('site/src/data/site.json', copied)
         self.assertIn('knowledge/monitoring/schema.sql', copied)
         self.assertIn('.gitignore', copied)
+        for name in migration_files:
+            self.assertIn(name, copied)
+            self.assertEqual((snap / name).read_text(), (self.root / name).read_text())
         for name in ('knowledge/local/private.json', 'tools/.env.local', 'tools/big.txt', 'tools/link.py',
-                     'tools/image.png', 'notes/memo.md', 'tools/service-account.json'):
+                     'tools/image.png', 'notes/memo.md', 'tools/service-account.json',
+                     'migrations/contacts/secret.sql', 'migrations/contacts/0002_link.sql'):
             self.assertNotIn(name, copied)
         meta = json.loads((run / 'run.json').read_text())
         self.assertEqual((meta['stamp'], meta['files']), (run.name, len(copied)))
@@ -163,6 +194,18 @@ class SnapshotTest(Base):
         subprocess.run(['git', 'init', '-q', str(empty)], check=True)
         self.assertEqual(xr.snapshot(empty, empty / 'out' / 'nested'), 0)
         self.assertEqual(xr.git(empty / 'out' / 'nested', 'log', '--format=%s'), 'snapshot\n')
+
+    def test_fingerprint_matches_through_alias_path_and_rejects_empty_scope(self):
+        # macOS の一時領域（/var → /private/var）と同じ「別名で同じ実体を指す」状況をリンクで作る。
+        alias = Path(self.tmp.name).resolve() / 'alias'
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.assertTrue(list(xr.selected_files(self.root)))
+        self.assertEqual(list(xr.selected_files(alias)), list(xr.selected_files(self.root)))
+        self.assertEqual(xr.source_fingerprint(alias), xr.source_fingerprint(self.root))
+        empty = Path(self.tmp.name) / 'empty'
+        subprocess.run(['git', 'init', '-q', str(empty)], check=True)
+        with self.assertRaises(SystemExit):
+            xr.source_fingerprint(empty)
 
 
 class CommandTest(Base):
@@ -211,7 +254,7 @@ class CommandTest(Base):
         self.assertEqual(xr.SEVERITY, ('critical', 'high', 'medium', 'low'))
         staged = json.loads((xr.stage(self.run_dir, 'review', 'claude') / 'schema.json').read_text(encoding='utf-8'))
         self.assertFalse(set(staged) & set(xr.META_KEYS))
-        self.assertEqual(staged, xr.SCHEMAS['review'])
+        self.assertEqual(staged, xr.agent_schema('review', 'claude'))
 
     def test_workspace_per_phase(self):
         run = self.run_dir
@@ -262,7 +305,16 @@ class CommandTest(Base):
         xr.stage(self.run_dir, 'review', 'claude')
         self.assertFalse((folder / 'exit.json').exists())
         self.assertFalse((folder / 'result.json').exists())
-        self.assertEqual(json.loads((folder / 'schema.json').read_text())['required'], ['summary', 'findings'])
+        self.assertEqual(json.loads((folder / 'schema.json').read_text())['required'], ['summary', 'findings', 'coverage'])
+
+    def test_agent_schema_limits_record_names_to_catalog_ids(self):
+        # Grok が表示名（KJ法）や4条件を coverage に書いて記録不完全になったため、型で id に絞る。
+        method = xr.agent_schema('review', 'grok')['properties']['coverage']['items']['properties']['method']
+        self.assertEqual(method['enum'], sorted(xr.METHODS['grok']))
+        condition = xr.agent_schema('gaps', 'codex')['properties']['conditions']['items']['properties']['condition']
+        self.assertEqual(condition['enum'], sorted(xr.CONDITIONS))
+        self.assertNotIn('enum', xr.SCHEMAS['review']['properties']['coverage']['items']['properties']['method'])
+        self.assertEqual(xr.agent_schema('improve', 'claude'), xr.SCHEMAS['improve'])
 
     def test_structured_reads_each_cli_format(self):
         raw = self.run_dir / 'raw.json'
@@ -287,6 +339,9 @@ class CommandTest(Base):
                 check(node['items'])
         for schema in xr.SCHEMAS.values():
             check(schema)
+        self.assertEqual([len(xr.METHODS[agent]) for agent in xr.AGENTS], [9, 9, 12])
+        self.assertEqual(len(set.union(*xr.METHODS.values())), 30)
+        self.assertEqual(len(xr.CONDITIONS), 4)
 
 
 class AgentRunTest(Base):
@@ -297,7 +352,7 @@ class AgentRunTest(Base):
     def test_claude_success_streams_prompt_and_saves_result(self):
         xr.stage(self.run_dir, 'review', 'claude')
         calls = []
-        result = {'summary': 's', 'findings': []}
+        result = {'summary': 's', 'findings': [], 'coverage': coverage('claude')}
         with patch.object(xr.subprocess, 'Popen', popen({'structured_output': result}, ('timeout', 0), calls)):
             status = self.quiet(xr.agent_run, self.root, self.run_dir, 'review', 'claude', beat=0)
         self.assertTrue(status['ok'])
@@ -310,7 +365,8 @@ class AgentRunTest(Base):
     def test_grok_uses_prompt_file_without_stdin(self):
         xr.stage(self.run_dir, 'review', 'grok')
         calls = []
-        with patch.object(xr.subprocess, 'Popen', popen({'structuredOutput': {'summary': 's', 'findings': []}}, (0,), calls)):
+        result = {'summary': 's', 'findings': [], 'coverage': coverage('grok')}
+        with patch.object(xr.subprocess, 'Popen', popen({'structuredOutput': result}, (0,), calls)):
             self.assertTrue(self.quiet(xr.agent_run, self.root, self.run_dir, 'review', 'grok')['ok'])
         self.assertEqual(calls[0]['stdin'], subprocess.DEVNULL)
 
@@ -342,6 +398,13 @@ class AgentRunTest(Base):
             status = self.quiet(xr.agent_run, self.root, self.run_dir, 'review', 'claude')
         self.assertFalse(status['ok'])
         self.assertFalse((self.run_dir / 'review/claude/result.json').exists())
+        result = {'summary': 's', 'findings': [], 'coverage': coverage('claude')}
+        with patch.object(xr.subprocess, 'Popen', popen({'structured_output': result}, (1,))):
+            self.assertFalse(self.quiet(xr.agent_run, self.root, self.run_dir, 'review', 'claude')['ok'])
+        self.assertFalse((self.run_dir / 'review/claude/result.json').exists())
+        with patch.object(xr.subprocess, 'Popen', popen({'structured_output': {**result, 'coverage': []}}, (0,))):
+            self.assertFalse(self.quiet(xr.agent_run, self.root, self.run_dir, 'review', 'claude')['ok'])
+        self.assertFalse((self.run_dir / 'review/claude/result.json').exists())
 
     def test_real_launch_and_alive_call_tmux(self):
         self.stack.close()
@@ -359,6 +422,20 @@ class AgentRunTest(Base):
         with patch.dict(sys.modules, {'ai_review': fake}):
             self.assertEqual(xr.subscription_env(self.root), {'HOME': '/h'})
             self.assertEqual(xr.codex_allowance(self.root), (False, '上限'))
+
+
+class PhaseLimitsTest(unittest.TestCase):
+    def test_phase_limits_match_manifest_and_cap_assigned_work(self):
+        self.assertEqual(xr.LIMITS, {'review': 1500, 'improve': 2700, 'consolidate': 1200, 'gaps': 1200})
+        self.assertEqual(xr.improve_limit(1), 1500)
+        self.assertEqual(xr.improve_limit(4), 2400)
+        self.assertEqual(xr.improve_limit(5), 2700)
+        self.assertEqual(xr.improve_limit(20), 2700)
+        manifest = json.loads((xr.SKILL / 'workflow-manifest.json').read_text())
+        improve = next(item for item in manifest['phases'] if item['id'] == 'improve')
+        del improve['time_budget']['base_seconds']
+        with self.assertRaises(SystemExit):
+            xr.phase_limits(manifest)
 
 
 class FlowTest(Base):
@@ -418,10 +495,9 @@ class FlowTest(Base):
             xr.consolidate(self.root, self.run_dir)
 
         def finish(root, run, phase, agent):
-            write(run / phase / agent / 'result.json', {'summary': '統合', 'tasks': [
+            return finish_result(run, phase, agent, {'summary': '統合', 'tasks': [
                 task('T1', ['plugins/p/a.py'], 'claude'), task('T2', ['plugins/p/a.py'], 'grok', 'low')],
                 'gaps': [{'area': 'X', 'detail': '未確認'}]})
-            return {'ok': True}
 
         with patch.object(xr, 'agent_run', side_effect=finish):
             tasks = xr.consolidate(self.root, self.run_dir)
@@ -483,12 +559,13 @@ class FlowTest(Base):
         write(work / 'claude/plugins/p/test_a.py', 'assert True\n')
         write(work / 'codex/plugins/p/a.py', 'x = 3\n')
         write(work / 'grok/functions/admin/analytics.js', 'export default 1\n')
+        for agent in xr.AGENTS:
+            finish_result(self.run_dir, 'improve', agent, {'summary': '修正', 'done': [], 'skipped': []})
 
         def gaps(root, run, phase, agent):
-            write(run / phase / agent / 'result.json', {'summary': '確認', 'verdict': 'needs_work',
+            return finish_result(run, phase, agent, {'summary': '確認', 'verdict': 'needs_work',
                                                         'missing': [{'task_id': 'T2', 'detail': '未統合'}],
-                                                        'regressions': [], 'next': []})
-            return {'ok': True}
+                                                        'regressions': [], 'next': [], 'conditions': conditions('needs_work')})
 
         ok = [{'command': 'test', 'code': 0, 'tail': ''}]
         with patch.object(xr, 'tests', return_value=ok), patch.object(xr, 'agent_run', side_effect=gaps):
@@ -516,10 +593,36 @@ class FlowTest(Base):
         write(record, saved)
         with self.assertRaises(SystemExit):
             xr.apply(self.root, self.run_dir, True)
-        self.assertEqual(xr.gate(self.run_dir)['reasons'], ['抜け漏れが 1 件残っています', '後退が 1 件残っています'])
+        self.assertIn('抜け漏れが 1 件残っています', xr.gate(self.run_dir)['reasons'])
+        self.assertIn('後退が 1 件残っています', xr.gate(self.run_dir)['reasons'])
         saved['gaps'].update(missing=[], regressions=[])
         write(record, saved)
+        self.assertIn('担当の改善または統合が完了していません', xr.gate(self.run_dir)['reasons'])
+        self.assertFalse(xr.gate(self.run_dir)['ok'])
+
+    def verified(self):
+        for agent in xr.AGENTS:
+            self.review_result(self.run_dir, agent)
+        write(self.run_dir / 'tasks.json', [task('T1', ['plugins/p/a.py'], 'claude')])
+        self.quiet(xr.improve, self.root, self.run_dir)
+        work = xr.space(self.run_dir) / 'improve/claude'
+        write(work / 'plugins/p/a.py', 'x = 2\n')
+        write(work / 'plugins/p/test_a.py', 'assert True\n')
+        finish_result(self.run_dir, 'improve', 'claude', {'summary': '修正', 'done': [], 'skipped': []})
+
+        def gaps(root, run, phase, agent):
+            return finish_result(run, phase, agent, {'summary': '確認', 'verdict': 'pass', 'missing': [],
+                                                    'regressions': [], 'next': [], 'conditions': conditions()})
+
+        with patch.object(xr, 'tests', return_value=[{'command': 'test', 'code': 0, 'tail': ''}]), \
+                patch.object(xr, 'agent_run', side_effect=gaps):
+            return xr.verify(self.root, self.run_dir)
+
+    def test_verified_patch_applies_with_approval(self):
+        self.verified()
         self.assertEqual(xr.gate(self.run_dir), {'ok': True, 'reasons': []})
+        self.assertIn('思考法: 確認済み 30/30', xr.status(self.run_dir))
+        self.assertIn('4条件: 4/4 合格', xr.status(self.run_dir))
         self.assertFalse(self.quiet(xr.apply, self.root, self.run_dir, False))
         self.assertEqual((self.root / 'plugins/p/a.py').read_text(), 'x = 1\n')
         self.assertTrue(self.quiet(xr.apply, self.root, self.run_dir, True))
@@ -530,7 +633,64 @@ class FlowTest(Base):
                                                                   ['plugins/p/test_a.py']))
         with self.assertRaises(SystemExit) as stopped:
             self.quiet(xr.apply, self.root, self.run_dir, True)
-        self.assertIn('今の作業ツリーに当たらない', str(stopped.exception))
+        self.assertIn('版が変わった', str(stopped.exception))
+
+    def test_gate_rejects_missing_records_failed_exit_and_changed_patch(self):
+        checks = self.verified()
+        record = self.run_dir / 'verify/checks.json'
+        for key in ('missing', 'regressions'):
+            changed = {**checks, 'gaps': {k: v for k, v in checks['gaps'].items() if k != key}}
+            write(record, changed)
+            self.assertFalse(xr.gate(self.run_dir)['ok'])
+        write(record, checks)
+        gaps_exit = self.run_dir / 'gaps/codex/exit.json'
+        write(gaps_exit, {'code': 1, 'ok': False})
+        self.assertIn('抜け漏れ確認の成功記録が一致しません', xr.gate(self.run_dir)['reasons'])
+        self.verified()
+        (self.run_dir / 'verify/merged.patch').write_text('変更されたパッチ')
+        self.assertIn('検証済みパッチの識別値が一致しません', xr.gate(self.run_dir)['reasons'])
+
+    def test_gate_rejects_unverified_method_and_changed_base(self):
+        self.verified()
+        review = self.run_dir / 'review/grok/result.json'
+        data = json.loads(review.read_text())
+        data['coverage'][0]['status'] = 'unverified'
+        write(review, data)
+        self.assertIn('30思考法に未実施または未確認の項目が残っています', xr.gate(self.run_dir)['reasons'])
+        self.assertIn('検証後に段階の記録が変わりました', xr.gate(self.run_dir)['reasons'])
+        write(xr.space(self.run_dir) / 'base/README.md', '検証後の変更')
+        self.assertIn('検証した改善対象の版が一致しません', xr.gate(self.run_dir)['reasons'])
+
+    def test_verify_ignores_failed_improvement_result(self):
+        self.verified()
+        write(self.run_dir / 'improve/claude/exit.json', {'code': 1, 'ok': False})
+        with patch.object(xr, 'tests', return_value=[{'command': 'test', 'code': 0, 'tail': ''}]):
+            xr.codex_allowance.return_value = (False, '上限')
+            checks = xr.verify(self.root, self.run_dir)
+        self.assertEqual(checks['agents']['claude']['problems'], ['改善の成功記録がありません'])
+        self.assertEqual((self.run_dir / 'verify/merged.patch').read_text(), '')
+        self.assertFalse(xr.gate(self.run_dir)['ok'])
+
+    def test_verify_rejects_changed_tasks_and_mutation_during_tests(self):
+        self.verified()
+        tasks = self.run_dir / 'tasks.json'
+        write(tasks, [task('T2', ['plugins/p/a.py'], 'claude')])
+        with self.assertRaises(SystemExit):
+            xr.verify(self.root, self.run_dir)
+        self.verified()
+
+        def changed(folder, output):
+            write(folder / 'plugins/p/a.py', '検証中の変更\n')
+            return [{'command': 'test', 'code': 0, 'tail': ''}]
+
+        def gaps(root, run, phase, agent):
+            return finish_result(run, phase, agent, {'summary': '確認', 'verdict': 'pass', 'missing': [],
+                                                    'regressions': [], 'next': [], 'conditions': conditions()})
+
+        with patch.object(xr, 'tests', side_effect=changed), patch.object(xr, 'agent_run', side_effect=gaps):
+            checks = xr.verify(self.root, self.run_dir)
+        self.assertFalse(checks['tested_patch_matches'])
+        self.assertIn('検証済みパッチの識別値が一致しません', xr.gate(self.run_dir)['reasons'])
 
     def test_verify_without_allowance_skips_gap_check(self):
         write(self.run_dir / 'tasks.json', [])
@@ -541,8 +701,8 @@ class FlowTest(Base):
             checks = xr.verify(self.root, self.run_dir)
         self.assertEqual((checks['tests_ok'], checks['gaps'], checks['agents']), (False, None, {}))
         self.assertEqual(json.loads((self.run_dir / 'gaps/codex/exit.json').read_text())['detail'], '上限')
-        self.assertEqual(xr.gate(self.run_dir)['reasons'], ['統合後のテストが不合格です',
-                                                            'Codexの抜け漏れ確認が通っていません（未実施）'])
+        self.assertIn('統合後のテストが不合格です', xr.gate(self.run_dir)['reasons'])
+        self.assertIn('Codexの抜け漏れ確認が通っていません（未実施）', xr.gate(self.run_dir)['reasons'])
         with self.assertRaises(SystemExit):
             xr.apply(self.root, self.run_dir, True)
         (self.run_dir / 'verify/merged.patch').write_text('')
@@ -619,8 +779,8 @@ class MainTest(Base):
         self.assertEqual(sync.call_count, 2)
         self.assertEqual(self.main('gate'), 1)
         write(run / 'verify/checks.json', {'tests_ok': True, 'gaps': {'verdict': 'pass', 'missing': [], 'regressions': []}})
-        self.assertEqual(self.main('gate', '--run', str(run)), 0)
-        self.assertIn('"ok": true', self.output)
+        self.assertEqual(self.main('gate', '--run', str(run)), 1)
+        self.assertIn('"ok": false', self.output)
         with patch.object(xr, 'apply', side_effect=[False, True]):
             self.main('apply')
             self.assertIn('確認のみ', self.output)

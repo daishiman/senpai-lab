@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
@@ -706,7 +707,8 @@ class ValidationFlowTest(IsolatedTest):
         return ai_review.validate(self.snapshot, self.log, self.root, {"README.md"} if changes is None else changes)
 
     def test_protected_publication_and_monitoring_changes_stop_before_execution(self):
-        for name in (".github/workflows/deploy.yml", "tools/monitoring/monitor.py", "tools/aio/公開前チェック.py", ".gitignore", "site/package.json"):
+        for name in (".github/workflows/deploy.yml", "tools/monitoring/monitor.py", "tools/aio/公開前チェック.py", ".gitignore", "site/package.json",
+                     "tools/deployment/cloudflare.py", "migrations/contacts/0001_contacts.sql", "tools/test-admin-coverage.py"):
             with self.subTest(name=name):
                 self.assertFalse(self.validate({name}))
                 self.assertIn("独立した確認", self.log.read_text())
@@ -735,7 +737,7 @@ class ValidationFlowTest(IsolatedTest):
         self.port.assert_not_called()
 
     def test_browser_validation_uses_only_reserved_loopback_port(self):
-        self.runner.side_effect = [subprocess.CompletedProcess([], 0) for _ in range(9)] + [subprocess.CompletedProcess([], 1)]
+        self.runner.side_effect = [subprocess.CompletedProcess([], 0) for _ in range(11)] + [subprocess.CompletedProcess([], 1)]
         self.assertFalse(self.validate())
         self.assertIn("隔離ブラウザー検査は不合格", self.log.read_text())
         self.port.assert_called_once_with()
@@ -756,17 +758,27 @@ class ValidationFlowTest(IsolatedTest):
 
     def test_validation_success_requires_all_checks(self):
         self.assertTrue(self.validate())
-        self.assertEqual(self.runner.call_count, 10)
-        for index, name in enumerate(("analytics", "publishing", "aio", "monitoring", "growth"), start=4):
+        self.assertEqual(self.runner.call_count, 12)
+        for index, name in enumerate(("analytics", "publishing", "aio", "monitoring", "growth", "deployment"), start=4):
             self.assertEqual(self.runner.call_args_list[index].args[0][-1], f"tools/{name}")
+        js_gate = self.runner.call_args_list[10].args[0]
+        self.assertEqual(js_gate[:4], [sys.executable, "tools/test-admin-coverage.py", "--node", str(self.sandbox.return_value.node)])
+        self.assertEqual(js_gate[-2], "--output")
+        self.assertEqual(Path(js_gate[-1]).name, "admin-coverage")
 
 
 class SnapshotSafetyTest(IsolatedTest):
     def test_snapshot_excludes_private_files_and_symlinks_and_disables_hooks(self):
-        allowed = ("README.md", ".gitignore", "site/src/index.astro", "tools/monitoring/monitor.py", ".github/workflows/test.yml")
+        allowed = ("README.md", ".gitignore", "site/src/index.astro", "tools/monitoring/monitor.py", ".github/workflows/test.yml",
+                   "migrations/contacts/0001_contacts.sql", "migrations/analytics/0001_analytics_history.sql",
+                   "functions/admin/analytics.js", "plugins/senpai-lab-growth/scripts/run.py",
+                   "knowledge/monitoring/schema.sql", "knowledge/README.md")
         forbidden = ("knowledge/local/collection/private.json", "site/.env.local", "site/.env", "site/.npmrc",
                      "site/node_modules/pkg/index.js", "site/dist/index.html", "site/.wrangler/config.json",
-                     "tools/.codex/config.toml", "tools/service-account.json", "tools/secret.json", "tools/token.pem")
+                     "tools/.codex/config.toml", "tools/service-account.json", "tools/secret.json", "tools/token.pem",
+                     "migrations/contacts/secret.sql", "migrations/analytics/.env", "migrations/contacts/private.json",
+                     "plugins/other/private.py", "plugins/senpai-lab-growth/secret.json", "knowledge/monitoring/service-account.json",
+                     "functions/.env", "functions/private.key")
         for name in allowed + forbidden:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -775,7 +787,9 @@ class SnapshotSafetyTest(IsolatedTest):
         outside.write_text("個人情報", encoding="utf-8")
         (self.root / "site/link").symlink_to(outside)
         (self.root / "tools/linked-directory").symlink_to(self.directory, target_is_directory=True)
-        listed = (*allowed, *forbidden, "site/link", "tools/linked-directory/private-record", "tools/deleted.py", "README.md")
+        (self.root / "migrations/contacts/0002_link.sql").symlink_to(outside)
+        listed = (*allowed, *forbidden, "site/link", "tools/linked-directory/private-record", "tools/deleted.py", "README.md",
+                  "migrations/contacts/0002_link.sql")
         self.check_output.side_effect = None
         self.check_output.return_value = ("\0".join(listed) + "\0").encode()
         self.run_command.side_effect = None

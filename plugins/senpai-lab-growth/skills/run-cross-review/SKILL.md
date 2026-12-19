@@ -25,7 +25,7 @@ prefix: run
 effect: local-artifact
 owner: senpai-lab
 since: 2026-12-19
-version: 1.1.0
+version: 1.3.1
 manifest: workflow-manifest.json
 combinators:
   - with-goal-seek
@@ -59,6 +59,9 @@ schema_refs:
   - schemas/gaps.schema.json
 reference_refs:
   - references/review-brief.md
+  - references/thinking-methods.json
+  - references/site-review-guide.md
+  - references/formal/README.md
   - references/resource-map.yaml
   - ../../references/invariants.json
 script_refs:
@@ -125,11 +128,11 @@ senpai-lab のリポジトリを Claude Code・Codex・Grok の3者が独立に�
 
 | 局面 | 引数 | 出力 | 次へ進む条件 |
 |---|---|---|---|
-| review | `review --run "$RUN" --wait` | `review/<担当>/result.json` | 1者以上が成功。Codex は通常の利用枠が60%未満のときだけ動く |
+| review | `review --run "$RUN" --wait` | `review/<担当>/result.json` | 成功した構造化出力を使用。担当ごとの9・9・12思考法を記録。Codex は通常の利用枠が60%未満のときだけ動く |
 | consolidate | `consolidate --run "$RUN"` | `tasks.json`・`consolidated.md` | Codex の構造化出力が取れた |
 | improve | `improve --run "$RUN" --wait` | `improve/<担当>/result.json` と作業コピーの差分 | 割り当てのある担当がすべて終了した |
 | verify | `verify --run "$RUN"` | `verify/checks.json`・`verify/merged.patch` | 統合パッチができた（合否は次の gate で見る） |
-| gate | `gate --run "$RUN"` | 判定の JSON（`ok`・`reasons`） | 終了コード0（テスト合格・抜け漏れ確認 `pass`・抜け漏れと退行が0件） |
+| gate | `gate --run "$RUN"` | 判定の JSON（`ok`・`reasons`） | 終了コード0（テスト・統合・守ること・30思考法・4条件・検証版の一致） |
 | invariants | `python3 "$PLUGIN_ROOT/scripts/check_invariants.py" --repo-root "$REPO" check --patch "$RUN/verify/merged.patch"` | 検査結果の JSON | 終了コード0 |
 | status | `status --run "$RUN"` | 段階ごとの状態表 | いつでも実行できる |
 | apply | `apply --run "$RUN"`（確認だけ）。利用者が明示したら `--approve` を付ける | 作業ツリーと `apply-backup/` | 利用者の承認 |
@@ -153,6 +156,8 @@ senpai-lab のリポジトリを Claude Code・Codex・Grok の3者が独立に�
 - [ ] `review/<担当>/exit.json` が3者分あり、成功しなかった担当には理由（利用枠・時間上限・停止）が記録されている
 - [ ] `tasks.json` の accept はすべて担当が1人で、同じファイルを2人が受け持っていない
 - [ ] `gate --run "$RUN"` が終了コード0（`tests_ok` が `true`、抜け漏れ確認の `verdict` が `pass`、`missing` と `regressions` が空）
+- [ ] 思考法の正本 [thinking-methods.json](references/thinking-methods.json) の30件を具体的な適用・根拠・結論で確認し、4条件のすべてに合格した
+- [ ] 各担当の成功記録と統合結果、守ることの検査、検証対象版・パッチの識別値が一致した
 - [ ] `check_invariants.py check --patch` が終了コード0
 - [ ] assign-growth-evaluator の `verdict` が `pass`
 - [ ] 利用者への報告に、採用件数・担当・テスト結果・needs_human のタスク・反映コマンドが入っている
@@ -162,6 +167,8 @@ senpai-lab のリポジトリを Claude Code・Codex・Grok の3者が独立に�
 周回をまたぐ状態は `cross_review.py` が記録フォルダに書く `run.json`・`exit.json`・`tasks.json`・`verify/checks.json` が持ち、`status` がそれを読み直す。同じ情報を別の中間ファイルへ写さない。`max_loops` に達したら合格扱いにせず、`status` の表示と未達の項目を利用者に報告する。
 
 ## 評価者による完了検査
+
+公開サイトの再確認と未確定事項のヒアリングは [site-review-guide.md](references/site-review-guide.md) に沿う。レビューの状態遷移と検証条件を変更する際は [形式検証](references/formal/README.md) を参照する。旧形式の記録は参照できるが、30種・4条件・識別値がない場合は完全合格まで再検証を要する。
 
 gate と invariants が終了コード0になったら、[assign-growth-evaluator](../assign-growth-evaluator/SKILL.md) を読み取り専用の別文脈で1回起動し、記録フォルダのパスを渡す。評価者は `check_invariants.py` の機械検査と `../assign-growth-evaluator/references/rubric.json` の意味判定を行い、`../assign-growth-evaluator/schemas/verdict.schema.json` の形で返す。`needs_work` の指摘は次の周回の consolidate か improve に戻し、`blocked` は利用者の判断を待つ。
 

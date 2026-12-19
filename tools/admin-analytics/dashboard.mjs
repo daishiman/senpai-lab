@@ -1,9 +1,9 @@
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
 import interest from '../../site/src/data/interest.json' with { type: 'json' };
-import { badge, change, chartStyles, dataTable, escape, finite, lineChart, meter, number, rankedBars, rate, shortDate, statTile, tableView } from './charts.mjs';
+import { badge, change, chartStyles, dataTable, escape, finite, lineChart, meter, number, rankedBars, rate, shortDate, statTile } from './charts.mjs';
 import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles } from './layout.mjs';
 import { trendPage, historyStyles } from './history-panel.mjs';
-import { trafficOverview, searchOverview, searchTotal, destinationsPage, audienceBreakdown, analyticsPageStyles } from './analytics-pages.mjs';
+import { trafficOverview, searchOverview, searchTotal, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationHistory } from './operation-history.mjs';
@@ -44,8 +44,15 @@ const AUTOMATION = { auto: 'good', semi: 'warning', manual: 'serious' };
 const EFFORT = { small: '工数 小', medium: '工数 中', large: '工数 大' };
 const state = (status, labels) => badge(TONE[status] ?? 'neutral', labels[status] ?? '記録なし');
 
-function table(title, columns, rows) {
-  return `<section><h3>${escape(title)}</h3>${dataTable(columns, rows)}</section>`;
+function table(title, columns, rows, level = 3) {
+  return `<section class="analytics-table-group"><h${level}>${escape(title)}</h${level}>${dataTable(columns, rows)}</section>`;
+}
+
+function groupedTables(groups, level, emptyLabel = '取得済みの行がない項目') {
+  const tables = groups.filter(([, , rows]) => rows.length);
+  const missing = groups.filter(([, , rows]) => !rows.length).map(([title]) => title);
+  return `${tables.length ? `<div class="analytics-table-stack">${tables.map(([title, columns, rows]) => table(title, columns, rows, level)).join('')}</div>` : ''}
+    ${missing.length ? `<p class="data-empty data-empty-group"><strong>${escape(emptyLabel)}</strong><span>${escape(missing.join('、'))}</span></p>` : ''}`;
 }
 
 function sorted(entries, value) {
@@ -83,15 +90,18 @@ function interestLabel(key, prefix, labels) {
 function ga(scope) {
   const recent = scope.current;
   const earlier = scope.previous;
-  return `<section id="ga4"><h2>Google Analytics</h2>${period(scope)}<div class="metrics">${metric('セッション数', recent.sessions, earlier.sessions, scope)}${metric('ページ閲覧数', views(recent.pages), views(earlier.pages), scope)}</div>
-    ${table('閲覧されたページ', ['ページ', '閲覧回数', '平均アクティブ時間（秒）'], sorted(recent.pages, item => item.views).map(([path, item]) => [path, number(item.views), number(item.seconds_per_view)]))}
-    ${table('流入元', ['経路', 'セッション'], sorted(recent.sources, item => item).map(([key, count]) => [key, number(count)]))}
-    ${table('入口ページ', ['ページ', 'セッション'], sorted(recent.entries, item => item).map(([key, count]) => [key, number(count)]))}
+  const groups = [
+    ['閲覧されたページ', ['ページ', '閲覧回数', '平均アクティブ時間（秒）'], sorted(recent.pages, item => item.views).map(([path, item]) => [path, number(item.views), number(item.seconds_per_view)])],
+    ['流入元', ['経路', 'セッション'], sorted(recent.sources, item => item).map(([key, count]) => [key, number(count)])],
+    ['入口ページ', ['ページ', 'セッション'], sorted(recent.entries, item => item).map(([key, count]) => [key, number(count)])],
+    ['入口ページ別の流入元', ['ページ・経路', 'セッション'], attributionRows(recent.landing_sources)],
+    ['閲覧ページ別の流入元', ['ページ・経路', '閲覧回数'], attributionRows(recent.page_sources)],
+    ['リンクへの反応', ['リンク', '表示', 'クリック', 'クリック率'], sorted(recent.link_rates, item => item.views).map(([key, item]) => [interestLabel(key, 'interest_view_', interest.links), number(item.views), number(item.actions), rate(item.rate)])],
+    ['本文の閲覧', ['セクション', '表示', '20秒以上閲覧', '割合'], sorted(recent.section_rates, item => item.views).map(([key, item]) => [interestLabel(key, 'interest_section_view_', interest.sections), number(item.views), number(item.actions), rate(item.rate)])],
+  ];
+  return `<section id="ga4" class="analytics-detail-panel"><h3>Google Analytics</h3>${period(scope)}<div class="metrics">${metric('セッション数', recent.sessions, earlier.sessions, scope)}${metric('ページ閲覧数', views(recent.pages), views(earlier.pages), scope)}</div>
     <p class="muted">ページ別流入元の取得状況 ${number(recent.attribution_days)}/7日。セッションの開始経路で集計しています。</p>
-    ${table('入口ページ別の流入元', ['ページ・経路', 'セッション'], attributionRows(recent.landing_sources))}
-    ${table('閲覧ページ別の流入元', ['ページ・経路', '閲覧回数'], attributionRows(recent.page_sources))}
-    ${table('リンクへの反応', ['リンク', '表示', 'クリック', 'クリック率'], sorted(recent.link_rates, item => item.views).map(([key, item]) => [interestLabel(key, 'interest_view_', interest.links), number(item.views), number(item.actions), rate(item.rate)]))}
-    ${table('本文の閲覧', ['セクション', '表示', '20秒以上閲覧', '割合'], sorted(recent.section_rates, item => item.views).map(([key, item]) => [interestLabel(key, 'interest_section_view_', interest.sections), number(item.views), number(item.actions), rate(item.rate)]))}</section>`;
+    ${groupedTables(groups, 4)}</section>`;
 }
 
 function attributionRows(grouped) {
@@ -108,8 +118,43 @@ function querySearch(scope) {
   return `<section id="search-queries"><h2>検索語と訪問先</h2>${period(scope)}${table('Google検索で使われた語句', ['検索語・ページ', '表示', 'クリック', 'クリック率', '前期比クリック'], rows.map(([path, query, counts, delta]) => [`${query} / ${path}`, number(counts[0]), number(counts[1]), rate(counts[0] ? counts[1] / counts[0] : null), change(delta)]))}<p class="muted">匿名化された語句と取得上限外の行を含みません。前期比は両期間で取得された語句を対象とします。</p></section>`;
 }
 
+function trafficMetric(label, value, unit, comparison = false) {
+  const available = finite(value) && (comparison || value >= 0);
+  const text = available ? (comparison ? change(value) : number(value)) : comparison ? '比較待ち' : '未取得';
+  const direction = comparison && available ? value > 0 ? ' trend-up' : value < 0 ? ' trend-down' : '' : '';
+  return `<div><dt>${escape(label)}</dt><dd class="traffic-metric-value${available ? '' : ' unavailable'}${direction}"><strong>${escape(text)}</strong>${available ? `<small>${escape(unit)}</small>` : ''}</dd></div>`;
+}
+
+function trafficGroups(page) {
+  return [
+    ['流入元', ['経路', '閲覧', '前期比'], list(page.sources).map(item => [item.source, number(item.views), change(item.change)])],
+    ['検索語', ['検索語', '表示', 'クリック', '前期比クリック'], list(page.queries).map(item => [item.query, number(item.impressions), number(item.clicks), change(item.change)])],
+    ['注目された内容', ['本文の内容', '表示', '20秒以上', '割合', '前期比20秒以上'], list(page.sections).map(item => [item.label, number(item.views), number(item.actions), rate(item.rate), change(item.change)])],
+    ['期間中の編集記録（公開日は別途確認）', ['内容', '日付'], list(page.changes).map(item => [`${item.kind}・${item.label}`, item.date])],
+  ];
+}
+
+function trafficPageCard(page, groups, hasRelatedRecords) {
+  const name = pageName(page.path);
+  const recordedCount = groups.filter(([, , rows]) => rows.length).length;
+  const details = recordedCount
+    ? `<details class="traffic-records"><summary>関連情報を見る <span>${recordedCount}項目</span></summary><div class="traffic-records-content">${groupedTables(groups, 5, '取得・記録済みの行がない項目')}</div></details>`
+    : hasRelatedRecords ? '<p class="traffic-records-empty">取得・記録済みの関連情報なし</p>' : '';
+  return `<article class="traffic-page">
+    <div class="traffic-page-row"><div class="traffic-page-label"><h4>${escape(name ?? page.path)}</h4>${name ? `<p class="traffic-path">${escape(page.path)}</p>` : ''}</div>
+    <dl class="traffic-metrics">${trafficMetric('閲覧', page.views, '回')}${trafficMetric('前期比', page.change, '回', true)}${trafficMetric('平均アクティブ時間', page.seconds_per_view, '秒')}</dl></div>
+    ${details}</article>`;
+}
+
 function traffic(pages) {
-  return `<section id="traffic"><h2>閲覧の増減と関連する情報</h2><p class="muted">流入元・検索語・本文の反応をページごとに比較します。因果関係は追加検証が必要です。各集計の対象日と計測条件は異なります。</p>${pages.length ? pages.slice(0, 15).map(page => `<section><h3>${escape(page.path)}</h3><p>閲覧 ${number(page.views)}回・前期比 ${change(page.change)}回・平均アクティブ時間 ${number(page.seconds_per_view)}秒</p>${table('流入元', ['経路', '閲覧', '前期比'], page.sources.map(item => [item.source, number(item.views), change(item.change)]))}${table('検索語', ['検索語', '表示', 'クリック', '前期比クリック'], page.queries.map(item => [item.query, number(item.impressions), number(item.clicks), change(item.change)]))}${table('注目された内容', ['本文の内容', '表示', '20秒以上', '割合', '前期比20秒以上'], page.sections.map(item => [item.label, number(item.views), number(item.actions), rate(item.rate), change(item.change)]))}${table('期間中の編集記録（公開日は別途確認）', ['内容', '日付'], (page.changes ?? []).map(item => [`${item.kind}・${item.label}`, item.date]))}</section>`).join('') : '<p>集計を待っています。</p>'}</section>`;
+  const cards = list(pages).slice(0, 15).map(page => ({ page, groups: trafficGroups(page) }));
+  const hasRelatedRecords = cards.some(({ groups }) => groups.some(([, , rows]) => rows.length));
+  const unavailable = cards.length && !hasRelatedRecords
+    ? '<p class="data-empty data-empty-group"><strong>各ページの関連記録</strong><span>流入元・検索語・本文の反応・期間中の編集記録の取得・記録済みの行がありません。</span></p>' : '';
+  return `<section id="traffic" class="analytics-detail-panel"><h3>閲覧の増減と関連する情報</h3>
+    <p class="muted">流入元・検索語・本文の反応をページごとに比較します。各集計の対象日と計測条件は異なります。因果関係は追加検証が必要です。</p>
+    ${cards.length ? `<div class="traffic-list">${cards.map(({ page, groups }) => trafficPageCard(page, groups, hasRelatedRecords)).join('')}</div>${unavailable}`
+      : '<p class="data-empty">集計を待っています。</p>'}</section>`;
 }
 
 function search(scope, title, id) {
@@ -118,16 +163,16 @@ function search(scope, title, id) {
     <p class="muted">検索全体と生成AI面には重複があります。取得行の合計です。</p></section>`;
 }
 
-// ---- v2: 今日の要点・次の施策・日々の推移・流入・AIO・本質メッセージ・改善・稼働状況 ----
+// ---- 用途別画面の共通描画 ----
 
-function tile(label, scope, read, spark, kind = 'count') {
+function tile(label, scope, read, spark) {
   if (!scope) return statTile({ label, value: null, note: '未接続' });
   checkScope(scope);
   const value = dayCount(scope.missing) ? read(scope.current) : null;
   const previous = dayCount(scope.previous_missing) ? read(scope.previous) : null;
   const comparable = !scope.missing.length && !scope.previous_missing.length && !scope.no_data?.length && !scope.previous_no_data?.length && finite(value) && finite(previous);
   const note = comparable ? '' : dayCount(scope.missing) && !finite(value) ? '取得済み・データ行なし' : `${dayCount(scope.missing)}/7日取得・比較待ち`;
-  return statTile({ label, value, previous, comparable, spark, kind, note });
+  return statTile({ label, value, previous, comparable, spark, note });
 }
 
 function series(trend, key) {
@@ -135,12 +180,6 @@ function series(trend, key) {
   return list(trend.days).map((_, index) => finite(values[index]) ? values[index] : null);
 }
 
-function ctrSeries(trend) {
-  const clicks = series(trend, 'clicks');
-  return series(trend, 'impressions').map((impressions, index) => ratio(clicks[index], impressions));
-}
-
-const level = value => !finite(value) ? '—' : value >= 0.7 ? '高' : value >= 0.4 ? '中' : '低';
 const anchor = id => typeof id === 'string' && /^[a-z0-9-]+$/i.test(id) ? `action-${id}` : null;
 
 function aiNote(note) {
@@ -149,105 +188,36 @@ function aiNote(note) {
       .filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl></aside>`;
 }
 
-function actionCard(rec, note, rankNumber = null) {
+function actionCard(rec, note, rankNumber) {
   const id = anchor(rec.id);
-  const scores = [['効果', rec.impact], ['確かさ', rec.confidence], ['急ぎ度', rec.urgency]]
-    .map(([label, value]) => `<div><dt>${label}</dt><dd>${meter(value, 1, `${label} ${level(value)}`)}<span>${level(value)}</span></dd></div>`).join('');
   return `<article class="action"${id ? ` id="${id}"` : ''}>
-    <div class="action-head">${rankNumber !== null ? `<span class="priority"><strong>${number(rankNumber)}</strong><small>優先順</small></span><span class="muted">${escape(rec.priority_reason ?? '観測された課題から順に確認')}</span>` : `<span class="priority"><strong>${number(rec.priority)}</strong><small>優先度</small></span>${meter(rec.priority, 100, `優先度 ${number(rec.priority)}／100`)}`}</div>
+    <div class="action-head"><span class="priority"><strong>${number(rankNumber)}</strong><small>優先順</small></span><span class="muted">${escape(rec.priority_reason ?? '観測された課題から順に確認')}</span></div>
     <p class="chips"><span class="chip">${escape(rec.area_label)}</span>${badge(AUTOMATION[rec.automation] ?? 'neutral', rec.automation_label ?? '対応方法 不明')}<span class="chip">${escape(EFFORT[rec.effort] ?? '工数 不明')}</span></p>
     <h3>${escape(rec.title)}</h3>
     <dl class="facts"><div><dt>なぜ</dt><dd>${escape(rec.why)}</dd></div><div><dt>どう進める</dt><dd>${escape(rec.how)}</dd></div><div><dt>成果の見方</dt><dd>${escape(rec.metric)}</dd></div><div><dt>根拠（観測データ）</dt><dd>${list(rec.evidence).map(escape).join('<br>') || '—'}</dd></div></dl>
-    ${rankNumber === null ? `<dl class="scores">${scores}</dl>` : ''}
     ${note ? aiNote(note) : ''}</article>`;
 }
 
-function hero(rec, notes, showRank = false) {
+function hero(rec, notes) {
   if (!rec) return '<div class="hero"><p class="hero-label">いま最優先の施策</p><p>現在のデータから優先すべき施策はありません。</p></div>';
   const note = notes[rec.id];
   const id = anchor(rec.id);
-  return `<div class="hero"><p class="hero-label">いま最優先の施策</p><div class="hero-body"><span class="priority"><strong>${showRank ? '1' : number(rec.priority)}</strong><small>${showRank ? '優先順' : '優先度'}</small></span><div>
+  return `<div class="hero"><p class="hero-label">いま最優先の施策</p><div class="hero-body"><span class="priority"><strong>1</strong><small>優先順</small></span><div>
     <p class="chips"><span class="chip">${escape(rec.area_label)}</span>${badge(AUTOMATION[rec.automation] ?? 'neutral', rec.automation_label ?? '対応方法 不明')}</p>
     <h3>${escape(rec.title)}</h3><p>${escape(rec.why)}</p>
     <p class="next-step"><strong>${note?.first_step ? '最初の一歩（AIの見立て）' : '進め方'}</strong>${escape(note?.first_step || rec.how)}</p>
     ${id ? `<a href="/admin/analytics/?view=actions#${id}">施策の詳細を見る</a>` : ''}</div></div></div>`;
 }
 
-function upcoming(recs) {
-  if (!recs.length) return '';
-  return `<h3>続く施策</h3><ol class="queue">${recs.map(rec => {
-    const id = anchor(rec.id);
-    const title = id ? `<a href="/admin/analytics/?view=actions#${id}">${escape(rec.title)}</a>` : escape(rec.title);
-    return `<li><span class="queue-score">${number(rec.priority)}</span>${meter(rec.priority, 100, `優先度 ${number(rec.priority)}／100`)}<span class="queue-title">${title}</span><span class="chip">${escape(rec.area_label)}</span></li>`;
-  }).join('')}</ol>`;
-}
-
-function today(snapshot, trend, recs, notes) {
-  const { scopes, configured } = snapshot;
-  const gaScope = configured.includes('GA4') ? scopes.ga4 : null;
-  const overall = configured.includes('Search Console') ? scopes.overall : null;
-  const generative = configured.includes('Search Console') ? scopes.generativeAi : null;
-  const tiles = [
-    tile('セッション数', gaScope, rows => rows.sessions, series(trend, 'sessions')),
-    tile('ページ閲覧数', gaScope, rows => views(rows.pages), series(trend, 'views')),
-    tile('検索の表示回数', overall, rows => total(rows, 0), series(trend, 'impressions')),
-    tile('検索のクリック数', overall, rows => total(rows, 1), series(trend, 'clicks')),
-    tile('検索のクリック率', overall, rows => ratio(total(rows, 1), total(rows, 0)), ctrSeries(trend), 'rate'),
-    tile('生成AI面の表示回数', generative, rows => total(rows, 0), series(trend, 'ai_impressions')),
-  ];
-  return `<section id="today"><h2>今日の要点</h2><p class="muted">数値は直近7日の合計、矢印は前の7日との比較、小さな線は28日の推移です。検索は確定済みの${escape(shortDate(trend.search_end) || '—')}までを集計します。</p>
-    <div class="tiles">${tiles.join('')}</div>${hero(recs[0], notes)}${upcoming(recs.slice(1, 5))}</section>`;
-}
-
-function actions(recs, ai, notes, showRank = false) {
+function actions(recs, ai, notes) {
   const summary = ai.status === 'generated'
     ? `<aside class="ai-note ai-summary"><p class="ai-label"><span class="ai-mark" aria-hidden="true">AI</span>AIの見立て（推論・未検証）${ai.end ? `<small>分析日 ${escape(ai.end)}</small>` : ''}</p><p>${escape(ai.summary)}</p><p class="next-step"><strong>今週の重点</strong>${escape(ai.focus)}</p></aside>`
     : `<p class="ai-pending">${badge('neutral', 'AIの見立て')}${escape(ai.detail || '週次のAI分析待ち')}</p>`;
-  const cards = (items, offset = 0) => items.map((rec, index) => actionCard(rec, notes[rec.id], showRank ? index + 1 + offset : null)).join('');
+  const cards = (items, offset = 0) => items.map((rec, index) => actionCard(rec, notes[rec.id], index + 1 + offset)).join('');
   const rest = recs.slice(3);
   return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データだけから優先度を算出しています。AIの見立ては週1回の推論で、根拠には使いません。料金・サービス内容・成果の表現は自動で変更しません。</p>${summary}
     ${recs.length ? `<div class="actions">${cards(recs.slice(0, 3))}</div>` : '<p>現在のデータから優先すべき施策はありません。</p>'}
     ${rest.length ? `<details class="more"><summary>ほかの施策 ${rest.length}件</summary><div class="actions">${cards(rest, 3)}</div></details>` : ''}</section>`;
-}
-
-function weeks(trend) {
-  const days = list(trend.days);
-  const keys = [['sessions', 'セッション'], ['views', '閲覧'], ['impressions', '検索表示'], ['clicks', '検索クリック']];
-  const rows = [];
-  for (let end = days.length; end > 0; end -= 7) {
-    const start = Math.max(0, end - 7);
-    rows.push([`${shortDate(days[start])}〜${shortDate(days[end - 1])}`, ...keys.map(([key]) => {
-      const values = series(trend, key).slice(start, end).filter(finite);
-      return values.length ? `${number(values.reduce((sum, value) => sum + value, 0))}${values.length < end - start ? `（${values.length}/${end - start}日）` : ''}` : '未取得';
-    })]);
-  }
-  return dataTable(['期間', ...keys.map(([, label]) => label)], rows);
-}
-
-function trendSection(trend) {
-  const days = list(trend.days);
-  if (!days.length) return '<section id="trend"><h2>日々の推移</h2><p>推移の記録を待っています。</p></section>';
-  const search = { pendingFrom: date(trend.search_end) ? trend.search_end : null, note: `検索・${shortDate(trend.search_end) || '—'}まで確定` };
-  const gaNote = { note: `GA4・${shortDate(trend.ga_end) || '—'}まで` };
-  return `<section id="trend"><h2>日々の推移</h2><p class="muted">直近28日の日ごとの値です。線が途切れた日は未取得またはデータ行がない日です。破線は直近7日の平均、網掛けは検索データの確定待ち（約3日）です。グラフに触れると日ごとの値を表示します。</p>
-    <div class="charts">
-      ${lineChart({ title: 'セッション数', days, values: series(trend, 'sessions'), ...gaNote })}
-      ${lineChart({ title: 'ページ閲覧数', days, values: series(trend, 'views'), ...gaNote })}
-      ${lineChart({ title: '検索の表示回数', days, values: series(trend, 'impressions'), ...search })}
-      ${lineChart({ title: '検索のクリック数', days, values: series(trend, 'clicks'), ...search })}
-      ${lineChart({ title: '検索のクリック率', days, values: ctrSeries(trend), format: rate, ...search })}
-      ${lineChart({ title: '生成AI面の表示回数', days, values: series(trend, 'ai_impressions'), ...search })}
-    </div><h3>週ごとの合計</h3><div class="weeks">${weeks(trend)}</div></section>`;
-}
-
-function acquisitionSection(acquisition) {
-  const channels = list(acquisition.channels);
-  const queries = list(acquisition.queries);
-  return `<section id="acquisition"><h2>流入と検索</h2><div class="split split-wide">
-    <div><h3>どこから来たか</h3><p class="muted">流入元別のセッション（直近7日）</p>${rankedBars(channels.map(row => ({ label: row.source, value: row.sessions, previous: row.previous })))}
-      ${tableView(['流入元', 'セッション', '前の7日', '増減'], channels.map(row => [row.source, number(row.sessions), number(row.previous), change(row.change)]))}</div>
-    <div><h3>どんな言葉で見つかったか</h3><p class="muted">検索語別（表示回数の多い順・直近7日）</p>${dataTable(['検索語', 'ページ', '表示', 'クリック', 'クリック率', '前期比'], queries.map(row => [row.query, row.path, number(row.impressions), number(row.clicks), rate(row.ctr), change(row.change)]), { text: [1] })}</div>
-  </div></section>`;
 }
 
 function aioSection(aio) {
@@ -324,48 +294,14 @@ function systemSection(system, snapshot) {
     ${days ? `<h3>直近7日の取得日数</h3><ul class="coverage">${days}</ul>` : ''}</section>`;
 }
 
-const NAV = [['today', '今日の要点'], ['actions', '次の施策'], ['trend', '日々の推移'], ['acquisition', '流入と検索'], ['aio', 'AI検索'], ['essence', '記事と本質'], ['improvements', '改善の記録'], ['system', '稼働状況'], ['details', '詳細データ']];
-
-function overview(snapshot) {
-  const insights = snapshot.insights;
-  const trend = snapshot.trend;
-  if (!object(insights) || !object(trend) || !Array.isArray(insights.recommendations)) throw new Error('集計形式が不正');
-  const recs = insights.recommendations.filter(object);
-  const ai = object(insights.ai) ? insights.ai : {};
-  const notes = ai.status === 'generated' && object(ai.actions) ? ai.actions : {};
-  return `<nav class="jump" aria-label="ページ内の移動"><ul>${NAV.map(([id, label]) => `<li><a href="#${id}">${label}</a></li>`).join('')}</ul></nav>
-    ${today(snapshot, trend, recs, notes)}${actions(recs, ai, notes)}${trendSection(trend)}
-    ${acquisitionSection(object(insights.acquisition) ? insights.acquisition : {})}${aioSection(object(insights.aio) ? insights.aio : {})}
-    ${essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object))}
-    ${improvementSection(list(insights.improvements).filter(object))}${systemSection(object(insights.system) ? insights.system : {}, snapshot)}
-    <h2 id="details" class="divider">詳細データ</h2>`;
-}
-
-export function dashboard(snapshot) {
-  if (!object(snapshot) || ![1, 2, 3].includes(snapshot.version) || snapshot.origin !== 'https://senpai-lab.com' ||
-      !object(snapshot.scopes) || !Array.isArray(snapshot.configured) || typeof snapshot.updated_at !== 'string') throw new Error('集計形式が不正');
-  const { scopes, configured } = snapshot;
-  const updated = new Date(snapshot.updated_at);
-  if (Number.isNaN(updated.valueOf())) throw new Error('更新日時が不正');
-  const age = Date.now() - updated.valueOf();
-  const updateLabel = updated.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
-  const status = age > 48 * 3600 * 1000 || snapshot.collection_failed;
-  const details = `${configured.includes('GA4') ? ga(scopes.ga4) : '<section><h2>Google Analytics</h2><p>初回接続を待っています。</p></section>'}
-    ${configured.includes('Search Console') ? search(scopes.overall, 'Search Console（検索全体）', 'search') + search(scopes.generativeAi, 'Search Console（生成AI面）', 'search-ai') + (scopes.queries ? querySearch(scopes.queries) : '') : '<section><h2>Search Console</h2><p>初回接続を待っています。</p></section>'}
-    ${configured.includes('GA4') ? traffic(snapshot.traffic ?? []) : ''}`;
-  const top = snapshot.version >= 2 ? overview(snapshot) : '<p role="status" class="notice">次の施策と日々の推移は、次回の日次集計から表示されます。</p>';
-  return `<h1>アクセス分析</h1><p class="muted">最終同期 ${escape(updateLabel)}（日本時間）</p>${status ? '<p role="status" class="notice">最新の集計を確認できていません。日次集計の稼働状況をご確認ください。</p>' : ''}
-    ${top}${details}
-    <footer class="muted">アクセス分析は計測に同意した閲覧のみを対象としています。</footer>`;
-}
-
 function dashboardHeader(snapshot, view, message) {
   const currentPage = ADMIN_PAGES.find(page => page.id === view) ?? ADMIN_PAGES[0];
   const update = snapshot?.updated_at ? new Date(snapshot.updated_at) : null;
-  const updatedLabel = update && !Number.isNaN(update.valueOf()) ? update.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '同期待ち';
+  const contactView = ['contacts', 'people'].includes(view);
+  const updatedLabel = contactView ? '' : update && !Number.isNaN(update.valueOf()) ? update.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '同期待ち';
   const stale = !update || Number.isNaN(update.valueOf()) || Date.now() - update.valueOf() > 48 * 3600 * 1000 || snapshot?.collection_failed;
   const dataMode = snapshot?.demo ? '<p class="preview-mode" role="status">表示確認用のサンプルデータ</p>' : snapshot?.local ? '<p class="local-mode" role="status">このMacに保存済みの実績と監視記録</p>' : '';
-  const statusHtml = dataMode + (!['contacts', 'people'].includes(view) && (message || stale) ? `<p role="status" class="notice">${escape(message || '最新の分析データは同期待ちです。')} <a href="/admin/analytics/?view=system">稼働状況を確認</a></p>` : '');
+  const statusHtml = dataMode + (!contactView && (message || stale) ? `<p role="status" class="notice">${escape(message || '最新の分析データは同期待ちです。')} <a href="/admin/analytics/?view=system">稼働状況を確認</a></p>` : '');
   return { view, heading: currentPage.title ?? currentPage.label, description: currentPage.description, updatedLabel, statusHtml };
 }
 
@@ -386,15 +322,21 @@ function summaryPage(snapshot, trend, recs, notes, contacts, cases) {
     tile('検索クリック', searchScope, rows => total(rows, 1), recent('clicks')),
   ];
   return `<section class="overview-focus"><div class="panel-top"><div><h2>直近7日の成果</h2><p class="muted">前の7日と比較・小さな線は28日の推移${gaScope ? `・訪問 ${shortDate(gaScope.end)}まで` : ''}${searchScope ? `・検索 ${shortDate(searchScope.end)}まで` : ''}</p></div><a href="/admin/analytics/?view=trend">過去の推移を見る →</a></div><div class="tiles">${tiles.join('')}</div></section>
-  <div class="overview-next">${compactContactSummary(contacts)}<section><div class="panel-top"><h2>優先して取り組むこと</h2><a href="/admin/analytics/?view=actions">施策をすべて見る →</a></div>${hero(recs[0], notes, true)}</section></div>`;
+  <div class="overview-next">${compactContactSummary(contacts)}<section><div class="panel-top"><h2>優先して取り組むこと</h2><a href="/admin/analytics/?view=actions">施策をすべて見る →</a></div>${hero(recs[0], notes)}</section></div>`;
 }
 
 function contactAction(contacts, cases) {
-  const count = contacts?.byStatus?.new;
-  const inProgress = contacts?.byStatus?.in_progress;
-  const pending = cases?.ready ? cases.current?.pending ?? 0 : null;
-  if (!contacts?.connected || contacts.error || !(count > 0 || inProgress > 0 || pending > 0)) return '';
-  return `<section><h2>受信した連絡への対応</h2><p>記録された新規連絡 ${number(count ?? 0)}件・対応中 ${number(inProgress ?? 0)}件${pending>0?`・直近7日の判定保留案件 ${number(pending)}件`: ''}</p><p class="muted">根拠は問い合わせDBの現在の対応状況です。</p><a href="/admin/analytics/?view=contacts&status=new">新規の受信内容を確認する →</a></section>`;
+  if (!contacts?.connected || contacts.error) return '';
+  const count = contacts.byStatus?.new ?? 0;
+  const inProgress = contacts.byStatus?.in_progress ?? 0;
+  const pending = list(cases?.pendingCases);
+  if (!(count > 0 || inProgress > 0 || pending.length)) return '';
+  const links = [
+    ['new', '新規の受信内容を確認する', count],
+    ['in_progress', '対応中の受信内容を確認する', inProgress],
+  ].filter(([, , value]) => value > 0).map(([status, label]) => `<li><a href="/admin/analytics/?view=contacts&amp;status=${status}">${label} →</a></li>`).join('');
+  const pendingList = pending.map(item => `<li><a href="/admin/analytics/?view=contacts&amp;id=${escape(encodeURIComponent(item.contactId))}#case-panel">${escape(item.label)}</a></li>`).join('');
+  return `<section><h2>受信した連絡への対応</h2><p>記録された新規連絡 ${number(count)}件・対応中 ${number(inProgress)}件${pending.length ? `・判定保留案件 ${number(pending.length)}件` : ''}</p><p class="muted">問い合わせDBの現在の対応状況（全期間）です。</p>${links ? `<ul>${links}</ul>` : ''}${pendingList ? `<details class="more"><summary>判定保留案件を確認する（${number(pending.length)}件）</summary><ul>${pendingList}</ul></details>` : ''}</section>`;
 }
 
 function monitorHistory(history) {
@@ -422,9 +364,13 @@ function historyDatabaseSection(history) {
 }
 
 // 認証済み管理者が利用する用途別の画面。旧スナップショットも利用できる。
+export function validAnalyticsSnapshot(snapshot) {
+  return object(snapshot) && [1, 2, 3].includes(snapshot.version) && snapshot.origin === 'https://senpai-lab.com' && object(snapshot.scopes) && Array.isArray(snapshot.configured);
+}
+
 export function adminDashboard(input, params = new URLSearchParams(), contacts = null, message = '', cases = null, operations = null) {
   const snapshot = input ?? { version: 1, origin: 'https://senpai-lab.com', configured: [], scopes: {} };
-  if (!object(snapshot) || ![1, 2, 3].includes(snapshot.version) || snapshot.origin !== 'https://senpai-lab.com' || !object(snapshot.scopes) || !Array.isArray(snapshot.configured)) throw new Error('集計形式が不正');
+  if (!validAnalyticsSnapshot(snapshot)) throw new Error('集計形式が不正');
   const requested = params.get('view');
   const view = ADMIN_PAGES.some(page => page.id === requested) ? requested : 'overview';
   const insights = object(snapshot.insights) ? snapshot.insights : {};
@@ -436,7 +382,11 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
   let body;
   switch (view) {
     case 'trend': body = trendPage(trend, params); break;
-    case 'traffic': body = trafficOverview(scopes.ga4) + (snapshot.configured.includes('GA4') && scopes.ga4 ? `<section><h2>ページ・流入の詳しい記録</h2><details class="more"><summary>Google Analyticsの集計表を見る</summary>${ga(scopes.ga4)}</details><details class="more"><summary>ページ別の変化と関連情報を見る</summary>${traffic(snapshot.traffic ?? [])}</details></section>` : ''); break;
+    case 'traffic':
+      body = trafficOverview(scopes.ga4) + (snapshot.configured.includes('GA4') && scopes.ga4 ? `<section class="traffic-details"><h2>ページ・流入の詳しい記録</h2>
+        <details class="more analytics-disclosure" open><summary>ページ別の変化と関連情報を見る</summary>${traffic(snapshot.traffic ?? [])}</details>
+        <details class="more analytics-disclosure"><summary>Google Analyticsの集計表を見る</summary>${ga(scopes.ga4)}</details></section>` : '');
+      break;
     case 'reach': body = renderReachSummary(cases, snapshot); break;
     case 'destinations': body = destinationsPage(scopes.ga4); break;
     case 'search': body = searchOverview(scopes.overall) + (scopes.queries ? querySearch(scopes.queries) : ''); break;
@@ -444,7 +394,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'audience': body = trendPage(trend, params, 'audience') + audienceBreakdown(scopes.ga4); break;
     case 'contacts': body = (contacts?.view==='contacts' && cases?.ready ? `<section><h2>相談案件の集計</h2><div class="tiles">${[['実受付（登録済み）', 'registered'],['有効相談','valid'],['判定保留','pending']].map(([label,key])=>statTile({label,value:cases.current?.[key],previous:cases.previous?.[key],comparable:true})).join('')}</div><details class="more"><summary>期間別の判定内訳を見る</summary>${renderCaseSummary(cases)}</details></section>` : '') + renderContactPage(contacts) + (contacts?.view==='contact_detail'?renderCasePanel(cases):''); break;
     case 'people': body = renderPeoplePage(contacts); break;
-    case 'actions': body = contactAction(contacts, cases) + actions(recs, ai, notes, true); break;
+    case 'actions': body = contactAction(contacts, cases) + actions(recs, ai, notes); break;
     case 'essence': body = essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object)); break;
     case 'improvements': body = improvementSection(list(insights.improvements).filter(object)); break;
     case 'system': body = systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations) + monitorHistory(snapshot.history ?? insights.history); break;
@@ -456,19 +406,15 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
 export function document(title, body, workspace = false) {
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escape(title)} | senpai-lab</title><style>
 :root{color-scheme:light;--page:${theme.page};--surface:${theme.surface};--alt:${theme.surfaceAlt};--ink:${theme.text};--muted:${theme.muted};--accent:${theme.accent};--border:${theme.border}}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:64px}body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans",Meiryo,sans-serif;background:var(--page);color:var(--ink);line-height:1.6}header{background:var(--surface);border-bottom:1px solid var(--border)}header nav{max-width:1120px;margin:auto;padding:14px clamp(16px,4vw,32px);display:flex;align-items:center;justify-content:space-between;gap:16px}a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}main{max-width:1120px;margin:auto;padding:clamp(16px,4vw,32px)}h1,h2,h3,h4{line-height:1.35;margin:0 0 12px}h1{font-size:clamp(28px,5vw,38px)}h2{font-size:23px}h3{font-size:17px}h4{font-size:15px;margin-top:16px}main>section{background:var(--surface);padding:clamp(14px,3vw,28px);border:1px solid var(--border);border-radius:16px;margin:24px 0}section section{margin:24px 0}.muted,small{color:var(--muted)}.notice{background:var(--alt);border-left:4px solid var(--accent);padding:12px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;margin:16px 0}.metric{border:1px solid var(--border);border-radius:12px;padding:16px;display:grid;gap:3px}.metric strong{font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:300px}th,td{text-align:left;border-bottom:1px solid var(--border);padding:10px;overflow-wrap:anywhere}thead th{background:var(--alt)}tbody th{font-weight:normal}.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}footer{padding:12px 0;font-size:14px}
-.jump{position:sticky;top:0;z-index:2;margin:16px calc(-1*clamp(16px,4vw,32px)) 0;padding:8px clamp(16px,4vw,32px);background:color-mix(in srgb,var(--page) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--border);overflow-x:auto}.jump ul{list-style:none;margin:0;padding:0;display:flex;gap:6px;white-space:nowrap}.jump a{display:inline-block;padding:6px 12px;border-radius:999px;text-decoration:none;font-size:14px;border:1px solid var(--border);background:var(--surface)}.jump a:hover{background:var(--alt)}
-.divider{margin:40px 0 0;padding-top:16px;border-top:2px solid var(--border)}
 .hero{margin-top:16px;padding:18px;border-radius:14px;border:2px solid var(--accent);background:var(--surface)}.hero-label{margin:0 0 8px;font-size:13px;font-weight:700;color:var(--accent);letter-spacing:.04em}.hero-body{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start}.hero h3{font-size:20px}.hero p{margin:6px 0}
 .priority{display:grid;justify-items:center;min-width:64px;padding:8px;border-radius:12px;background:var(--alt)}.priority strong{font-size:30px;line-height:1;font-variant-numeric:tabular-nums}.priority small{font-size:11px}
 .next-step{display:grid;gap:2px;padding:10px 12px;border-radius:10px;background:var(--alt)}.next-step strong{font-size:13px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:0;list-style:none}.chip{display:inline-block;padding:2px 10px;border:1px solid var(--border);border-radius:999px;font-size:13px;background:var(--surface)}
-.queue{list-style:none;margin:0;padding:0;display:grid;gap:8px}.queue li{display:grid;grid-template-columns:2.5em 80px 1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)}.queue-score{font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
 .actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;margin-top:14px}.action{padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--surface);display:grid;gap:8px;align-content:start}.action-head{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center}
 .facts{margin:0;display:grid;gap:8px}.facts div{display:grid;gap:2px}.facts dt{font-size:12px;font-weight:700;color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
-.scores{margin:0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-top:8px;border-top:1px dashed var(--border)}.scores dt{font-size:12px;color:var(--muted)}.scores dd{margin:0;display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;font-size:13px}
 .ai-note{margin-top:4px;padding:12px 14px;border:1.5px dashed var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 5%,var(--surface))}.ai-label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;font-size:13px;font-weight:700}.ai-label small{font-weight:normal}.ai-mark{display:inline-grid;place-items:center;padding:0 6px;height:20px;border-radius:6px;background:var(--accent);color:#fff;font-size:11px;letter-spacing:.05em}.ai-summary{margin:12px 0}.ai-pending{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .more{margin-top:14px}.more>summary{cursor:pointer;color:var(--accent);font-weight:700}
-.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px}.split>div{min-width:0}.split-wide{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}@media (min-width:960px){.split-wide{grid-template-columns:2fr 3fr}}.split-wide td,.split-wide th{padding:8px;font-size:14px}main>section>h3,.split h3{margin-top:20px}
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:24px}.split>div{min-width:0}main>section>h3,.split h3{margin-top:20px}
 .aio-summary{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center;padding:12px 0}.aio-summary strong{font-size:36px;line-height:1}.aio-summary strong small{font-size:15px}.aio-summary div{display:grid;gap:6px}
 .aio{list-style:none;margin:0;padding:0;display:grid;gap:10px}.aio li{display:grid;justify-items:start;grid-template-columns:7.5em 1fr;gap:12px;align-items:start;padding:10px 0;border-bottom:1px solid var(--border)}.aio p{margin:0}
 .timeline{list-style:none;margin:0;padding:0 0 0 16px;border-left:2px solid var(--border);display:grid;gap:16px}.timeline li{position:relative}.timeline li::before{content:"";position:absolute;left:-23px;top:8px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--accent)}.when{margin:0 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -477,8 +423,8 @@ export function document(title, body, workspace = false) {
 .improvement{padding:14px 0;border-bottom:1px solid var(--border)}.improvement code{font-size:13px;overflow-wrap:anywhere}.steps{list-style:none;margin:8px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:8px}.steps li{display:grid;gap:4px;justify-items:start;align-content:start;padding:8px;border:1px solid var(--border);border-radius:10px}.steps small{font-size:12px;overflow-wrap:anywhere}
 .effect{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;font-variant-numeric:tabular-nums}.effect strong{font-size:20px}.effect small{flex-basis:100%}
 .status-list{margin:0;display:grid;gap:0}.status-list div{display:grid;grid-template-columns:10em 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}.status-list dt{font-weight:700}.status-list dd{margin:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.status-list small{flex-basis:100%}
-.weeks th,.weeks td{white-space:nowrap;overflow-wrap:normal}.coverage{list-style:none;margin:0;padding:0;display:grid;gap:8px}.coverage li{display:grid;grid-template-columns:8em 1fr 4em;gap:10px;align-items:center}
-@media (max-width:520px){.hero-body{grid-template-columns:1fr}.queue li{grid-template-columns:2.5em 1fr}.queue li .meter,.queue li .chip{display:none}.aio li{grid-template-columns:1fr}.status-list div{grid-template-columns:1fr}.scores{grid-template-columns:1fr}}
+.coverage{list-style:none;margin:0;padding:0;display:grid;gap:8px}.coverage li{display:grid;grid-template-columns:8em 1fr 4em;gap:10px;align-items:center}
+@media (max-width:520px){.hero-body{grid-template-columns:1fr}.aio li{grid-template-columns:1fr}.status-list div{grid-template-columns:1fr}}
 ${chartStyles}
 ${workspace ? `${adminLayoutStyles}\n${historyStyles}\n${analyticsPageStyles}\n${contactStyles}\n${caseStyles}\n.overview-next{display:grid;grid-template-columns:1fr 1.5fr;gap:16px;align-items:stretch}.overview-next>section{background:var(--surface);padding:20px;border:1px solid var(--border);border-radius:12px;min-width:0}.overview-next .tiles{grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px}.overview-next .tile{padding:12px}.overview-next .tile-value{font-size:25px}.overview-next .hero{margin:8px 0 0;padding:12px;border-width:1px}.overview-next .hero-label{display:none}@media(max-width:1090px){.overview-next{grid-template-columns:1fr}.overview-next>section{padding:16px}}\n.local-mode{margin:8px 0 0;padding:6px 12px;background:#e7efe7;border:1px solid var(--border);border-radius:6px;color:var(--accent)}.preview-mode{margin:12px 0 0;padding:8px 12px;background:#f7eacb;border:1px solid #b4904d;border-radius:6px;font-weight:600;color:#664912}` : ''}
 </style></head><body>${workspace ? body : `<header><nav><strong>senpai-lab 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}</body></html>`;

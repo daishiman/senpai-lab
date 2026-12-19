@@ -15,7 +15,7 @@ function ready(context) {
 
 function notice(context) {
   const message = context?.message || '相談台帳は未接続です。件数は出していません。';
-  return `<section class="case-summary"><h2>相談台帳</h2><p class="case-note">${escape(message)}</p><p class="muted">受信メッセージの件数から実受付件数は推定しません。D1（ADMIN_CONTACTS）に tools/admin-analytics/case-schema.sql を適用すると、登録した案件だけを初回受付日で数えます。</p></section>`;
+  return `<section class="case-summary"><h2>相談台帳</h2><p class="case-note">${escape(message)}</p><p class="muted">受信メッセージの件数から実受付件数は推定しません。D1（ADMIN_CONTACTS）に本番用の版管理マイグレーションを適用すると、登録した案件だけを初回受付日で数えます。</p></section>`;
 }
 
 function formatWhen(iso) {
@@ -237,7 +237,7 @@ export function renderCasePanel(context) {
     return `<section class="case-panel"><h2>相談案件</h2><p class="case-note">${escape(context.message || '問い合わせが見つかりません。')}</p></section>`;
   }
   const body = context.linkedCase ? linkedPanel(context, context.linkedCase) : unlinkedPanel(context);
-  return `<section class="case-panel"><h2>この連絡の相談案件</h2><details class="more"><summary>有効相談の3条件と判定ルール</summary>${guidance()}</details>${body}<details class="more"><summary>判定基準の定義版を管理</summary>${defineForm(context)}</details></section>`;
+  return `<section id="case-panel" class="case-panel"><h2>この連絡の相談案件</h2><details class="more"><summary>有効相談の3条件と判定ルール</summary>${guidance()}</details>${body}<details class="more"><summary>判定基準の定義版を管理</summary>${defineForm(context)}</details></section>`;
 }
 
 export const caseStyles = `
@@ -247,10 +247,11 @@ export const caseStyles = `
 .case-tile-label{font-size:14px;color:var(--muted)}
 .case-tile-value{font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}
 .case-note{background:var(--alt);border-left:4px solid var(--accent);padding:12px}
-.case-form{display:grid;gap:12px;margin:16px 0;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--page)}
+.case-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:16px 0;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--page)}
 .case-form h3{margin:0}
-.case-form label{display:grid;gap:4px;font-size:14px;font-weight:600}
-.case-form input,.case-form select,.case-form textarea{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;background:var(--surface);color:var(--ink);min-height:44px}
+.case-form label{display:grid;gap:4px;font-size:14px;font-weight:600;min-width:0}
+.case-form input,.case-form select,.case-form textarea{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;background:var(--surface);color:var(--ink);min-height:44px;min-width:0}
+.case-form select{width:100%;max-width:100%}
 .case-form textarea{min-height:88px}
 .case-form button{justify-self:start;padding:8px 20px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent,#fff);font-weight:700;min-height:44px}
 .case-form button.quiet{background:transparent;color:var(--ink);border:1px solid var(--border)}

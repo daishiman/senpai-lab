@@ -24,7 +24,7 @@
 
 | スクリプト | 0 | 1 | 2 |
 |---|---|---|---|
-| `check_invariants.py check` | すべて pass か skip | fail が1件以上（`--baseline` に渡したファイルがない・読めないときも fail） | 入力の誤り（リポジトリでない・引数の不足） |
+| `check_invariants.py check` | すべて pass か skip | fail が1件以上（`--baseline` に渡したファイルがない・読めないときも fail。作業前の状態が分からないので、SLG-001 の `return_to` は `user`） | 入力の誤り（リポジトリでない・引数の不足） |
 | `check_report.py` | すべて pass | fail が1件以上 | 入力の誤り（リポジトリでない・報告が JSON として読めない） |
 | `cross_review.py gate` | `ok` が true | `ok` が false（`reasons` に理由） | 入力の誤り（リポジトリでない・引数の不足） |
 
@@ -38,7 +38,7 @@
 
 ## 製品ごとの起動
 
-- Claude Code: frontmatter の `context: fork` と `agent: general-purpose` で別文脈になる。道具は `Read`・`Glob`・`Grep` と、`check_invariants.py check`・`check_report.py`・`cross_review.py gate` を呼ぶ `Bash` だけ。3つとも読み取りだけで、ファイルを書かない。
+- Claude Code: frontmatter の `context: fork` と `agent: general-purpose` で別文脈になる。道具は `Read`・`Glob`・`Grep` と、`check_invariants.py check`・`check_report.py`・`cross_review.py gate` を呼ぶ `Bash` だけ。3つとも対象リポジトリと記録フォルダを書き換えない。`check_invariants.py` は統合パッチを確かめるとき、OS の一時フォルダに使い捨ての Git リポジトリを作って消す。
 - Codex・Grok: 呼出元が新しいセッションを読み取り専用で起動し、`prompts/R1-evaluate.md` に入力の3つを埋めて渡す。
 
 ## 機械検査の限界

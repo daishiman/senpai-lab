@@ -53,10 +53,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           python3 tools/deployment/migrations.py --base "$BASE_SHA"
-          python3 -m unittest discover -s tools/deployment -p 'test_*.py'
-          node --test tools/deployment/*.test.mjs
           python3 tools/deployment/check_local_migrations.py --output "$RUNNER_TEMP/senpai-d1"
-      - name: 発信・計測・AIO・監視のテストとカバレッジ検査
+      - name: 発信・計測・AIO・監視・配信のテストとカバレッジ検査
         run: |
           python3 -m venv "$RUNNER_TEMP/senpai-test-venv"
           "$RUNNER_TEMP/senpai-test-venv/bin/python" -m pip install coverage==7.15.2
@@ -72,7 +70,7 @@ jobs:
             ${{ runner.temp }}/senpai-coverage/gate.json
           if-no-files-found: warn
           retention-days: 7
-      - name: 管理者画面の機能と全本番JavaScriptのカバレッジを検査
+      - name: 管理者画面・受信API・監視Workerのテストとカバレッジ検査
         run: |
           python3 tools/admin-analytics/test_coverage_gate.py
           python3 tools/test-admin-coverage.py --output "$RUNNER_TEMP/senpai-admin-coverage"

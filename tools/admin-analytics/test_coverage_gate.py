@@ -36,6 +36,8 @@ class CoverageGateTests(unittest.TestCase):
         self.assertIn('functions/admin/analytics/[[path]].js', required)
         self.assertIn('functions/api/contact/google-form.js', required)
         self.assertIn('tools/admin-analytics/contact-store.mjs', required)
+        self.assertIn('tools/deployment/health-worker.mjs', required)
+        self.assertNotIn('tools/deployment/health-worker.test.mjs', required)
         self.assertNotIn('tools/admin-analytics/contact-store.test.mjs', required)
         self.assertNotIn('tools/admin-analytics/browser-fixture.mjs', required)
 

@@ -5,7 +5,7 @@ import PageOutline from '../components/PageOutline.astro'
 import { faqGroups, type FaqGroup } from '../data/faq'
 import Base from '../layouts/Base.astro'
 
-const description = 'AI導入、業務の仕組みづくり、研修、相談準備のよくある質問です。'
+const description = 'AI導入、仕組みづくり、研修、相談準備について分野別に確認できます。'
 const groups: [string, FaqGroup][] = Object.entries(faqGroups)
 const topics: FaqGroup[] = [
   faqGroups['/faq/'],
@@ -36,7 +36,7 @@ const sourcePaths = Object.fromEntries(groups
 
 <style>
   .faq-directory :global(.faq-section) { padding-block: 1.35rem 1.6rem; border-top: 0; }
-  .faq-directory :global(.faq-section h2) { margin-bottom: .65rem; font-size: clamp(1.15rem, 2.25vw, 1.6rem); }
+  .faq-directory :global(.faq-section h2) { margin-bottom: .65rem; font-size: var(--type-h2); }
   @media (max-width: 639px) {
     .faq-directory :global(.faq-section) { padding-block: 1rem 1.25rem; }
   }

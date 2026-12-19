@@ -1,7 +1,11 @@
 // 管理者専用。受信記録から返信先を取得し、確認済みのメールだけを送信する。
-import { enqueueAiDraft, getAiDraftContext, workerConfigured, isUuid, validSubject, validBody } from './contact-ai-drafts.mjs';
+import { enqueueAiDraft, getAiDraftContext, draftInput, workerConfigured, isUuid, validSubject, validBody } from './contact-ai-drafts.mjs';
 const SENDER = 'manjumoto.daishi@senpai-lab.com';
 const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+// 通信の各上限は25秒。処理を開始できる時間と、人が照合できる時間に余裕を持たせる。
+const SEND_START_LIMIT_MS = 3 * 60 * 1000;
+const RECONCILE_WAIT_MS = 5 * 60 * 1000;
+const reconcileCutoff = () => new Date(Date.now() - RECONCILE_WAIT_MS).toISOString();
 
 function recipient(contact) {
   const address = contact?.email || contact?.person_email || '';
@@ -21,26 +25,43 @@ export async function getReplyContext(env, contact, params) {
   if (!contact) return null;
   const d1 = env.ADMIN_CONTACTS;
   const to = recipient(contact);
-  const result = { sender: SENDER, recipient: to, draft: defaultDraft(contact), sendMode: to?'both':'self', gmailReady: false, aiReady: false, history: [], total: 0 };
+  const result = { sender: SENDER, recipient: to, draft: defaultDraft(contact), sendMode: to?'both':'self', gmailReady: false, aiReady: false, history: [], total: 0, unresolved: [] };
+  let retry = null;
   try {
     const page = Math.max(1, Math.min(10000, parseInt(params.get('reply_page'), 10) || 1));
     result.page = page;
     result.total = (await d1.prepare('SELECT COUNT(*) AS n FROM contact_replies WHERE contact_id=?').bind(contact.id).first()).n;
     result.history = (await d1.prepare('SELECT r.*,d.mode,d.bcc,d.thread_id FROM contact_replies r LEFT JOIN contact_reply_delivery d ON d.reply_id=r.id WHERE r.contact_id=? ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET ?')
       .bind(contact.id, (page - 1) * 50).all()).results ?? [];
-    const ai = await getAiDraftContext(d1,contact.id,params);
-    result.ai = ai;
-    if (ai.job?.status === 'completed') result.draft = {...result.draft,subject:ai.job.draft_subject,body:ai.job.draft_body};
+    result.lastSent = await d1.prepare(`SELECT r.id,r.subject,r.updated_at,r.created_at FROM contact_replies r LEFT JOIN contact_reply_delivery d ON d.reply_id=r.id
+      WHERE r.contact_id=? AND r.status='sent' AND (d.mode='both' OR (d.mode IS NULL AND r.recipient<>?)) ORDER BY r.created_at DESC,r.id DESC LIMIT 1`).bind(contact.id,SENDER).first();
+    const unresolved = await d1.prepare(`SELECT r.id,r.subject,r.body,r.recipient,r.status,r.updated_at,d.mode,d.bcc FROM contact_replies r LEFT JOIN contact_reply_delivery d ON d.reply_id=r.id
+      WHERE r.contact_id=? AND r.status IN ('sending','uncertain') ORDER BY r.created_at DESC,r.id DESC`).bind(contact.id).all();
+    const cutoff = reconcileCutoff();
+    result.unresolved = (unresolved.results ?? []).map(row => ({...row, canReconcile: row.status === 'uncertain' || row.updated_at <= cutoff}));
     result.gmailReady = gmailConfigured(env);
-    result.aiReady = workerConfigured(env);
     const retryId = params.get('retry');
     if (retryId) {
-      const retry = await d1.prepare("SELECT r.subject,r.body,d.mode FROM contact_replies r LEFT JOIN contact_reply_delivery d ON d.reply_id=r.id WHERE r.id=? AND r.contact_id=? AND r.status='failed'").bind(retryId, contact.id).first();
-      if (retry) { result.draft = { ...result.draft,subject:retry.subject,body:retry.body }; result.sendMode = retry.mode ?? result.sendMode; }
+      retry = await d1.prepare("SELECT r.subject,r.body,d.mode FROM contact_replies r LEFT JOIN contact_reply_delivery d ON d.reply_id=r.id WHERE r.id=? AND r.contact_id=? AND r.status='failed'").bind(retryId, contact.id).first();
     }
   } catch {
     result.error = '返信履歴の保存先が未設定です。管理者が設定を完了すると返信機能を利用できます。';
+    result.gmailReady = false;
   }
+  // 下書きキューの障害を返信履歴・Gmail送信に伝播させない。
+  try {
+    result.ai = await getAiDraftContext(d1,contact.id,params);
+    result.aiReady = workerConfigured(env);
+    if (result.aiReady) result.aiInput = draftInput(contact);
+    const job = result.ai.job;
+    if (job?.status === 'completed') {
+      result.aiDraftSuppressed = Boolean(result.lastSent && result.lastSent.created_at >= job.created_at);
+      if (!result.error && !result.aiDraftSuppressed) result.draft = {...result.draft,subject:job.draft_subject,body:job.draft_body};
+    }
+  } catch {
+    result.aiError = 'AI下書きの履歴または保存先を読み込めません。本文を手入力できます。';
+  }
+  if (retry) { result.draft = { ...result.draft,subject:retry.subject,body:retry.body }; result.sendMode = retry.mode ?? result.sendMode; }
   return result;
 }
 
@@ -89,7 +110,7 @@ async function boundedFetch(url, options) {
   return fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(25000) });
 }
 
-async function deliverGmail(env, reply) {
+async function deliverGmail(env, reply, sendDeadline) {
   let token;
   try {
     const auth = await boundedFetch('https://oauth2.googleapis.com/token', {
@@ -105,6 +126,8 @@ async function deliverGmail(env, reply) {
     const account = await identity.json();
     if (account.email !== SENDER || account.email_verified !== true) return { status: 'failed' };
   } catch { return { status: 'failed' }; }
+  // 中断から復帰した古い処理が、管理者の照合後に遅れて送信を開始することを防ぐ。
+  if (Date.now() >= sendDeadline) return { status: 'failed' };
   try {
     const result = await boundedFetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -128,6 +151,14 @@ export async function handleContactReply(form, env) {
     const result = await enqueueAiDraft(d1, contact, form);
     return { ...result, id, ai: true };
   }
+  if (operation === 'reply_reconcile') {
+    const replyId = form.get('reply_id');
+    const status = form.get('reconcile_result');
+    if (!isUuid(replyId) || !['sent','failed'].includes(status) || form.get('reconcile_confirm') !== 'yes') return {ok:false,error:'Gmailの送信済みメールを照合し、確認結果を選択してください。'};
+    const saved = await d1.prepare(`UPDATE contact_replies SET status=?,updated_at=? WHERE id=? AND contact_id=?
+      AND (status='uncertain' OR (status='sending' AND updated_at<=?)) RETURNING id`).bind(status,new Date().toISOString(),replyId,id,reconcileCutoff()).first();
+    return saved ? {ok:true,id} : {ok:false,error:'送信処理中、または照合済みの操作です。返信履歴を更新して確認してください。'};
+  }
   if (operation !== 'reply_send' || !gmailConfigured(env)) return { ok: false, error: 'Gmailの送信設定が必要です。' };
   const nonce = form.get('nonce');
   const subject = form.get('subject');
@@ -136,7 +167,8 @@ export async function handleContactReply(form, env) {
   const to = mode === 'self' ? SENDER : recipient(contact);
   if (!['both','self'].includes(mode) || !to) return {ok:false,error:'有効な返信先と送信方法を確認してください。'};
   if (!isUuid(nonce) || !validSubject(subject) || !validBody(body) || form.get('send_confirm') !== 'yes') return { ok: false, error: '件名・本文・送信の確認を入力してください。' };
-  const now = new Date().toISOString();
+  const timestamp = Date.now();
+  const now = new Date(timestamp).toISOString();
   const bcc = mode === 'both' && to.toLowerCase() !== SENDER ? SENDER : null;
   const reply = { id: nonce, recipient: to, subject: subject.trim(), body, bcc };
   if (mode === 'both' && contact.source_id?.startsWith('gmail:')) {
@@ -146,11 +178,14 @@ export async function handleContactReply(form, env) {
       reply.threadId=meta.gmailThreadId;reply.reference=meta.rfcMessageId;
     }
   }
+  // 未確定の送信がある連絡は、別nonceでも予約させない。判定と登録を単一SQLにする。
   const claim = await d1.prepare(`INSERT OR IGNORE INTO contact_replies(id,contact_id,recipient,subject,body,status,created_at,updated_at)
-    VALUES (?,?,?,?,?,'sending',?,?) RETURNING id`).bind(nonce,id,reply.recipient,reply.subject,body,now,now).first();
+    SELECT ?,?,?,?,?,'sending',?,? WHERE NOT EXISTS (SELECT 1 FROM contact_replies WHERE contact_id=? AND status IN ('sending','uncertain'))
+    RETURNING id`).bind(nonce,id,reply.recipient,reply.subject,body,now,now,id).first();
   if (!claim) {
     const existing = await d1.prepare('SELECT contact_id FROM contact_replies WHERE id=?').bind(nonce).first();
-    return existing?.contact_id === id ? { ok:true,id } : { ok:false,error:'送信操作をやり直してください。' };
+    if (existing?.contact_id === id) return { ok:true,id };
+    return { ok:false,error:existing?'送信操作をやり直してください。':'送信結果が未確定の返信があります。Gmailの送信済みメールを照合してから新しい返信を行ってください。' };
   }
   // 配送詳細を先に保存できた場合にだけ外部送信する。途中で止まっても再送しない。
   try { await d1.prepare('INSERT INTO contact_reply_delivery(reply_id,mode,bcc) VALUES (?,?,?)').bind(nonce,mode,bcc).run(); }
@@ -158,7 +193,7 @@ export async function handleContactReply(form, env) {
     await d1.prepare("UPDATE contact_replies SET status='failed',updated_at=? WHERE id=?").bind(new Date().toISOString(),nonce).run();
     return {ok:true,id};
   }
-  const delivered = await deliverGmail(env, reply);
+  const delivered = await deliverGmail(env, reply, timestamp + SEND_START_LIMIT_MS);
   await d1.batch([
     d1.prepare('UPDATE contact_replies SET status=?,provider_id=?,updated_at=? WHERE id=? AND status=\'sending\'')
       .bind(delivered.status, delivered.providerId ?? null, new Date().toISOString(), nonce),

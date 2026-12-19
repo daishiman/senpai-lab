@@ -42,14 +42,30 @@ class IntegrationsTest(unittest.TestCase):
         self.assertEqual(integrations.run_job('gmail',self.private),0)
         integrations.configure(self.private)
         self.assertEqual(integrations.run_job('codex',self.private),0)
+        self.assertFalse((self.private / 'contact-codex-heartbeat.json').exists())
         integrations.configure(self.private,True,True)
         with patch('contact_codex.run',return_value=0) as codex, patch('gmail_inbound.run',return_value=1) as gmail:
             self.assertEqual(integrations.run_job('codex',self.private),0)
             self.assertEqual(integrations.run_job('gmail',self.private),1)
             codex.assert_called_once()
             gmail.assert_called_once()
+        for mode, code in (('codex', 0), ('gmail', 1)):
+            heartbeat = self.private / f'contact-{mode}-heartbeat.json'
+            result = json.loads(heartbeat.read_text())
+            self.assertEqual(result['exit_code'], code)
+            self.assertEqual(result['config_version'], (self.private / integrations.CONFIG_NAME).stat().st_mtime_ns)
+            self.assertEqual(heartbeat.stat().st_mode & 0o777, 0o600)
+        heartbeat = self.private / 'contact-codex-heartbeat.json'
+        previous = heartbeat.read_bytes()
         with patch.object(integrations.fcntl,'flock',side_effect=BlockingIOError),patch('contact_codex.run') as codex:
             self.assertEqual(integrations.run_job('codex',self.private),0)
+            codex.assert_not_called()
+        self.assertEqual(heartbeat.read_bytes(), previous)
+        config = self.private / integrations.CONFIG_NAME
+        settings = json.loads(config.read_text())
+        config.write_text(json.dumps({**settings, 'codex_auto_reload_off_confirmed': False}))
+        with patch('contact_codex.run') as codex:
+            self.assertEqual(integrations.run_job('codex',self.private),1)
             codex.assert_not_called()
         config = self.private / integrations.CONFIG_NAME
         for malformed in ('[]','not json'):

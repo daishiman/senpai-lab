@@ -1,0 +1,13 @@
+---
+import { phraseSegments } from '../lib/phrase-text'
+
+interface Props { text: string }
+const { text } = Astro.props
+const segments = phraseSegments(text)
+---
+
+<span class="phrase-text">{segments.map((phrase, index) => <>{index > 0 && <wbr />}{phrase}</>)}</span>
+
+<style>
+  .phrase-text { word-break: keep-all; overflow-wrap: anywhere; }
+</style>

@@ -21,14 +21,14 @@ baseline は作業の前に保護対象の sha256 を記録する。check は作
 - INV-private: knowledge/local/ が .gitignore で除外され、Git に1件も入っていない
 - INV-protected: baseline と比べて保護対象が変わっていない（--baseline を渡さないときは skip、渡したファイルがないときは fail）
 - INV-patch: 統合パッチが保護対象と管理データに触れず、当てた後も score() の予約と .gitignore の除外が残る
-  （--patch を渡さないときは検査しない。渡したファイルがないときは、統合する差分がないものとして skip）
+  （--patch を渡さないときは検査しない。渡したファイルがないときは verify が終わっていないものとして skip）
 """
 
 import argparse
 import ast
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
@@ -74,11 +74,15 @@ def patch_paths(work, patch):
 
     git apply --numstat は改名の新しいパスしか出さないため、逆向き（-R）でも数えて旧パスを足す。
     git apply は下位フォルダから動かすとその外のパスを無視するため、空の一時リポジトリの直下で動かす。
+    読めないパッチと、時間内に読み終わらないパッチは None。
     """
     names = set()
     for direction in ([], ['-R']):
-        listed = subprocess.run(['git', '-C', str(work), 'apply', *direction, '--numstat', '-z', str(patch.resolve())],
-                                capture_output=True, timeout=30)
+        try:
+            listed = subprocess.run(['git', '-C', str(work), 'apply', *direction, '--numstat', '-z', str(patch.resolve())],
+                                    capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            return None
         if listed.returncode:
             return None
         # 1件は「追加\t削除\tパス」。
@@ -86,32 +90,54 @@ def patch_paths(work, patch):
     return sorted(names)
 
 
+def ignore_file(name):
+    return name.rpartition('/')[2] == '.gitignore'
+
+
+def violations(names, after=None):
+    """変えたファイルの名前と、変えた後の状態のフォルダから、守ることを破っている点を返す。
+
+    cross_review.py の guard（担当ごとの差分）と INV-patch（統合パッチ）が共用する。after を渡さないときは名前だけを見る。
+    """
+    found = [f'保護対象に触れています: {name}' for name in names if protected(name)]
+    found += [f'管理データを含めています: {name}' for name in names if private(name)]
+    if after is None:
+        return found
+    if INVARIANTS['reserved']['path'] in names:
+        reserved = check_reserved(after)
+        if reserved['status'] == 'fail':
+            found.append('変えた後は ' + reserved['detail'])
+    # 下位フォルダの .gitignore でも、上位の除外を打ち消せる。
+    if any(ignore_file(name) for name in names):
+        excluded = check_private(after)
+        if excluded['status'] == 'fail':
+            found.append('変えた後は ' + excluded['detail'])
+    return found
+
+
 def after_patch(root, work, patch, names):
-    """score() のファイルと .gitignore だけを一時リポジトリに写してパッチを当て、当てた後の状態を確かめる。"""
-    targets = [name for name in (INVARIANTS['reserved']['path'], '.gitignore') if name in names]
+    """score() のファイルと .gitignore を一時リポジトリに写してパッチを当てる。当てられなければ理由を返す。
+
+    除外の判定には、パッチが触れない上位の .gitignore（ルートと管理データの親フォルダ）も効くので一緒に写す。
+    """
+    targets = [name for name in names if name == INVARIANTS['reserved']['path'] or ignore_file(name)]
     if not targets:
-        return []
-    for name in targets:
+        return None
+    context = {'.gitignore'} | {f'{parent}/.gitignore' for item in INVARIANTS['private']
+                                for parent in PurePosixPath(item.rstrip('/')).parents if parent.name}
+    for name in sorted(set(targets) | context):
         if (root / name).is_file():
             (work / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / name, work / name)
     applied = git(work, 'apply', *(f'--include={name}' for name in targets), str(patch.resolve()))
     if applied.returncode:
-        return [f'パッチを当てられません: {applied.stderr.strip()[:200]}']
-    problems = []
-    reserved = check_reserved(work) if INVARIANTS['reserved']['path'] in targets else None
-    if reserved and reserved['status'] == 'fail':
-        problems.append('パッチを当てると ' + reserved['detail'])
-    if '.gitignore' in targets:
-        for item in INVARIANTS['private']:
-            if git(work, 'check-ignore', '-q', '--no-index', item.rstrip('/') + '/probe.json').returncode:
-                problems.append(f'パッチを当てると {item} が .gitignore で除外されなくなります')
-    return problems
+        return f'パッチを当てられません: {applied.stderr.strip()[:200]}'
+    return None
 
 
 def check_patch(root, patch):
     if not patch.is_file():
-        return result('INV-patch', 'skip', f'統合パッチ {patch} がありません（統合する差分がないか、verify が終わっていない）')
+        return result('INV-patch', 'skip', f'統合パッチ {patch} がありません（verify が終わっていない）')
     if not patch.read_text(encoding='utf-8', errors='replace').strip():
         return result('INV-patch', 'pass', '統合パッチは空です')
     with tempfile.TemporaryDirectory() as folder:
@@ -120,9 +146,8 @@ def check_patch(root, patch):
         names = patch_paths(work, patch)
         if names is None:
             return result('INV-patch', 'fail', '統合パッチを読み取れません')
-        problems = [f'保護対象に触れています: {name}' for name in names if protected(name)]
-        problems += [f'管理データを含めています: {name}' for name in names if private(name)]
-        problems += after_patch(root, work, patch, names)
+        failed = after_patch(root, work, patch, names)
+        problems = violations(names, None if failed else work) + ([failed] if failed else [])
     if problems:
         return result('INV-patch', 'fail', '。'.join(problems))
     return result('INV-patch', 'pass', f'統合パッチの {len(names)} 件は保護対象・管理データに触れず、予約と除外も残ります')
@@ -155,7 +180,10 @@ def check_reserved(root):
 
 
 def git(root, *args):
-    return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True, timeout=30)
+    try:
+        return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, '', 'git が30秒以内に終わりませんでした')
 
 
 def check_private(root):

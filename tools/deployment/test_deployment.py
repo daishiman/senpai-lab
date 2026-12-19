@@ -1,11 +1,15 @@
 import json
 from pathlib import Path
 import sqlite3
+import runpy
+import shutil
+import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from cloudflare import Cloudflare, COMPATIBILITY_DATE, CompatibilityError, deployment_config, record, monitor_config
+import migrations
 from migrations import ROOT, apply_migrations, verify
 from provision import find_or_create, resources
 
@@ -37,6 +41,47 @@ class DeploymentTest(unittest.TestCase):
             sql.write_text('DROP TABLE people;')
             with self.assertRaises(ValueError):
                 apply_migrations(db, [sql])
+
+    def test_migration_gate_checks_incomplete_sql_sequence_schema_and_prior_versions(self):
+        with self.assertRaisesRegex(ValueError, '未完了'):
+            list(migrations.statements("CREATE TABLE IF NOT EXISTS extra (id TEXT)"))
+        sql = Path(self.tmp.name) / 'required.sql'
+        with sqlite3.connect(':memory:') as db:
+            db.execute('CREATE TABLE people (id TEXT)')
+            sql.write_text('ALTER TABLE people ADD COLUMN required TEXT NOT NULL;')
+            with self.assertRaisesRegex(ValueError, '既存行を保持'):
+                apply_migrations(db, [sql])
+        root = Path(self.tmp.name) / 'migration-fixture'
+        shutil.copytree(ROOT / 'migrations', root / 'migrations')
+        for sources in migrations.SOURCES.values():
+            for source in sources:
+                target = root / source
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / source, target)
+        extra = root / 'migrations/contacts/0005_extra.sql'
+        extra.write_text('CREATE TABLE IF NOT EXISTS extra (id TEXT);')
+        with self.assertRaisesRegex(ValueError, '連番が欠けています'):
+            verify(root)
+        invalid = extra.with_name('wrong.sql')
+        extra.rename(invalid)
+        with self.assertRaisesRegex(ValueError, '連番を確認'):
+            verify(root)
+        invalid.unlink()
+        expected = root / migrations.SOURCES['contacts'][0]
+        expected.write_text(expected.read_text() + '\nCREATE TABLE fixture_extra (id TEXT);\n')
+        with self.assertRaisesRegex(ValueError, '実装とマイグレーションが一致しません'):
+            verify(root)
+        with patch.object(migrations.subprocess, 'check_output') as git:
+            migrations.verify_immutable('', root)
+            migrations.verify_immutable('0' * 40, root)
+            git.assert_not_called()
+            git.return_value = 'A\tmigrations/contacts/0004_new.sql\n'
+            migrations.verify_immutable('base', root)
+            git.return_value = 'M\tmigrations/contacts/0001_contacts.sql\n'
+            with self.assertRaisesRegex(ValueError, '適用済み'):
+                migrations.verify_immutable('base', root)
+        with patch.object(sys, 'argv', ['migrations.py']):
+            runpy.run_path(str(ROOT / 'tools/deployment/migrations.py'), run_name='__main__')
 
     def test_existing_bindings_preserved_and_new_ones_added(self):
         self.client.request.side_effect = [*self.resource_responses(),

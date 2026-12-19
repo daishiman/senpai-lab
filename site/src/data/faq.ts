@@ -1,4 +1,15 @@
 import type { EvidenceId } from './evidence'
+import { site } from '../lib/site-data'
+import { currentChallenge, hyogoAiLabel } from './works'
+
+const workflow = site.services.find(service => service.slug === 'workflows')
+const workflowAgreementDuration = workflow?.agreement.duration
+const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
+const minimumPeriods = [...new Set(monthlyPlans.map(price => price.minimumMonths))]
+if (!workflowAgreementDuration || !monthlyPlans.length || minimumPeriods.includes(undefined)) throw new Error('業務の仕組み化の契約期間を設定してください。')
+const workflowMinimumPeriod = minimumPeriods.length === 1
+  ? `最低${minimumPeriods[0]}か月です。`
+  : `${monthlyPlans.map(price => `${price.name}は最低${price.minimumMonths}か月`).join('、')}です。`
 
 export interface FaqGroup {
   id: string
@@ -36,10 +47,10 @@ export const faqGroups = {
       {
         id: 'akashi-activity',
         question: '明石ではどのようなAIの活動をしていますか？',
-        answer: "明石の勉強会や交流会で、仕事でのAI活用を紹介しています。",
-        example: "2026年12月6日、ウィズあかしで開催した「Hyogo AI vol.1」では、研修、仕組みづくり、アプリ開発について話しました。",
-        sourceContext: "明石じゃーなるには開催案内が掲載されました。当日の内容は開催報告と登壇映像で確認できます。",
-        references: ['akashi-event', 'x-event-photo', 'youtube-event'],
+        answer: `${hyogoAiLabel}を仲間と立ち上げ、明石でAI交流イベントを主催しています。明石AIラボでも勉強会を開催しています。`,
+        example: "2026年12月6日にウィズあかしで「Hyogo AI vol.1」を開催しました。今後も約3か月に1回、大型交流会を開いていく予定です。",
+        sourceContext: "初回の開催経緯と振り返りは本人の公開発信でご覧いただけます。",
+        references: ['note-hyogo-origin', 'youtube-event-recap', 'peatix-hyogo-group', 'akashi-event'],
       },
     ],
   },
@@ -48,6 +59,20 @@ export const faqGroups = {
     title: '支援の組み合わせ',
     directoryTitle: '支援の組み合わせ',
     questions: [
+      {
+        id: 'preferred-ai-tools',
+        question: '現在使っているAIで、仕組みづくりや研修を相談できますか？',
+        answer: `はい。${site.toolPolicy.statement}`,
+        example: `${site.toolPolicy.tools.join('、')}などに対応します。`,
+        sourceContext: '登壇では、課題を把握して仕事に合う手段を選ぶ考え方を説明しています。',
+        references: ['youtube-method', 'youtube-workflow', 'youtube-training'],
+      },
+      {
+        id: 'regional-consultation',
+        question: '明石や神戸以外の兵庫県内、大阪でもAI活用の相談はできますか？',
+        answer: [site.profile.serviceArea, site.contact.meeting].filter(Boolean).join(''),
+        references: [],
+      },
       {
         id: 'combining-services',
         question: 'AI導入支援とAIの使い方研修は、どう違いますか？',
@@ -157,8 +182,15 @@ export const faqGroups = {
       {
         id: 'minimum-service-period',
         question: '仕組みづくりの契約期間はどのくらいですか？',
-        answer: "3か月からです。仕組みを作った直後は十分な精度が出ないこともあるため、実際の業務で使い、結果を確かめながら改善します。",
-        example: "3か月を目安に仕上がりを一緒に確認し、さらに精度を高める必要があれば、その後の調整についてご相談します。",
+        answer: `${workflowMinimumPeriod}${workflowAgreementDuration}`,
+        references: [],
+      },
+      {
+        id: 'included-workflow-support',
+        question: '月額料金には、どのような対応が含まれますか？',
+        answer: '仕組みの構築と契約期間中の改善に加え、次の対応が含まれます。',
+        points: workflow.agreement.conditions,
+        example: workflow.agreement.scopeNote,
         references: [],
       },
       {
@@ -271,9 +303,22 @@ export const faqGroups = {
   },
   '/works/hyogo-ai/': {
     id: 'work-questions',
-    title: '活動・公開発信について',
-    directoryTitle: '活動・公開発信',
+    title: `${hyogoAiLabel}について`,
+    directoryTitle: 'AI交流会・参加について',
     questions: [
+      {
+        id: 'hyogo-ai-community',
+        question: `${hyogoAiLabel}はどのようなコミュニティですか？`,
+        answer: currentChallenge.introduction,
+        sourceContext: "立ち上げた経緯や、学び合う地域の場を目指す理由を発信しています。",
+        references: ['note-hyogo-origin', 'youtube-hyogo-purpose'],
+      },
+      {
+        id: 'hyogo-ai-participation',
+        question: 'AIを学び始めたばかりでも、明石のHyogo AI交流会に参加できますか？',
+        answer: 'AIに興味を持ち始めた方、仕事でAIを使う方、学生の方も歓迎しています。開催日や参加方法はHyogo AIのPeatixで確認できます。',
+        references: ['peatix-hyogo-group'],
+      },
       {
         id: 'event-feedback',
         question: '明石のAI交流会で、参加者からどんな要望がありましたか？',

@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isAdministrator } from './access.mjs';
-import { adminDashboard, dashboard } from './dashboard.mjs';
+import { adminDashboard } from './dashboard.mjs';
 import { average, badge, delta, lineChart, meter, rankedBars, shortDate, sparkline } from './charts.mjs';
 import { onRequest } from '../../functions/admin/analytics.js';
 import { fixtureEnv, fetchKeys, mockEnv, now, request, snapshot, snapshotV2 } from './fixture.mjs';
+
+const page = (data, view = 'overview', extra = {}) => adminDashboard(data, new URLSearchParams({view, ...extra}));
 
 test('許可された管理者の署名付きトークンのみ受け入れる', async () => {
   assert.equal(await isAdministrator(await request(), fixtureEnv, fetchKeys), true);
@@ -97,12 +99,11 @@ test('欠測をゼロと見せず、接続準備と古い集計を伝える', ()
   const input = structuredClone(snapshot);
   input.scopes.ga4.missing = Array(7).fill('2026-12-01');
   input.collection_failed = true;
-  const html = dashboard(input);
-  assert.match(html, /0\/7日取得/);
-  assert.match(html, /<strong>—<\/strong>/);
-  assert.match(html, /最新の集計を確認できていません/);
-  assert.match(dashboard({ ...input, configured: [] }), /初回接続を待っています/);
-  assert.throws(() => dashboard({ ...input, origin: 'https://other.invalid' }));
+  const html = page(input);
+  assert.match(html, /訪問セッション<\/span><strong class="tile-value">—<\/strong><span class="delta muted">0\/7日取得・比較待ち/);
+  assert.match(html, /最新の分析データは同期待ちです/);
+  assert.match(page({...input, configured:[]}), /訪問セッション<\/span><strong class="tile-value">—<\/strong><span class="delta muted">未接続/);
+  assert.throws(() => page({ ...input, origin: 'https://other.invalid' }));
 });
 
 test('概要では取得済みの日数と集計終了日が分かり、全欠測はゼロにしない', () => {
@@ -120,42 +121,64 @@ test('検索語と流入元は欠測時に変化を算出せず、旧集計も�
   const input = structuredClone(snapshot);
   input.scopes.queries.missing = ['2026-12-15'];
   input.scopes.queries.current['/new/'] = { '未取得の比較対象': [0, 0] };
-  const partial = dashboard(input);
+  const partial = page(input, 'search');
   assert.match(partial, /未取得の比較対象/);
   assert.match(partial, /6\/7日取得/);
+  const queryRow = partial.match(/<tr>[^<]*<[^>]*>AI 構築[^>]*<\/[^>]*>.*?<\/tr>/)?.[0];
+  assert.ok(queryRow?.includes('—'), '欠測時に検索語の前期比クリックを算出しない');
+  input.scopes.ga4.previous_missing = ['2026-12-15'];
+  assert.match(page(input,'traffic'), /比較待ち|未取得/);
   delete input.scopes.queries;
   delete input.scopes.ga4.current.attribution_days;
   delete input.scopes.ga4.current.page_sources;
   delete input.scopes.ga4.current.landing_sources;
   delete input.traffic;
-  const old = dashboard(input);
-  assert.ok(!old.includes('検索語と訪問先'));
-  assert.match(old, /集計を待っています/);
+  assert.doesNotMatch(page(input,'search'), /検索語と訪問先/);
+  assert.match(page(input,'traffic'), /集計を待っています/);
 });
 
-test('v2は次の施策・AIの見立て・日々の推移を、観測とAI推論を分けて表示する', () => {
-  const html = dashboard(snapshotV2);
-  for (const text of ['今日の要点', 'いま最優先の施策', '次の施策', '日々の推移', '週ごとの合計', '流入と検索', 'AI検索での引用（AIO）', '記事と本質メッセージ', '改善の記録', '稼働状況', '詳細データ', 'Google Analytics', '検索語と訪問先']) assert.ok(html.includes(text), text);
-  assert.ok(html.indexOf('/services/ の検索結果の見出しを見直す') < html.indexOf('週次記事を再開する'));
-  assert.match(html, /AIの見立て（推論・未検証）/);
-  assert.match(html, /最初の一歩（AIの見立て）/);
-  assert.match(html, /今週の重点/);
-  assert.match(html, /▲<\/span>\+8（\+20%）/);
-  assert.match(html, /\+0\.7pt/);
-  assert.match(html, /未取得/);
-  assert.match(html, /確定待ち/);
-  assert.match(html, /直近7日平均/);
-  assert.match(html, /1<small>\/2問/);
-  assert.match(html, /\+1\.2pt/);
-  assert.match(html, /href="\/articles\/weekly-2026-12-13\/"/);
-  assert.ok(!html.includes('../evil'));
-  assert.match(html, /id="action-ctr-1a2b3c4d"/);
-  assert.match(html, /ほかの施策 2件/);
-  for (const raw of ['<script>', '<img src', '<b>相談', '<i>小さく', '<a href=x']) assert.ok(!html.includes(raw), raw);
-  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+test('v2の各現行画面で施策、AI推論、取得済みデータの推移を分けて表示する', () => {
+  const overview = page(snapshotV2);
+  assert.match(overview, /今日の要点/);
+  assert.match(overview, /いま最優先の施策/);
+  assert.match(overview, /最初の一歩（AIの見立て）/);
+  assert.match(overview, /▲<\/span>\+8（\+20%）/);
+  const actions = page(snapshotV2,'actions');
+  assert.ok(actions.indexOf('/services/ の検索結果の見出しを見直す') < actions.indexOf('週次記事を再開する'));
+  assert.match(actions, /AIの見立て（推論・未検証）/);
+  assert.match(actions, /今週の重点/);
+  assert.match(actions, /id="action-ctr-1a2b3c4d"/);
+  assert.match(actions, /ほかの施策 2件/);
+  assert.match(actions, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  const trend = page(snapshotV2,'trend');
+  assert.match(trend, /セッションの推移/);
+  assert.match(trend, /未取得/);
+  assert.match(trend, /直近7日平均/);
+  assert.match(page(snapshotV2,'trend',{metric:'impressions'}), /保存済み 2026-11-21 〜 2026-12-15/);
+  const traffic = page(snapshotV2,'traffic');
+  assert.match(traffic, /Google Analytics/);
+  assert.match(traffic, /入口ページ別の流入元/);
+  const search = page(snapshotV2,'search');
+  assert.match(search, /検索語と訪問先/);
+  assert.match(search, /\+0\.7pt/);
+  const aio = page(snapshotV2,'aio');
+  assert.match(aio, /AI検索での引用（AIO）/);
+  assert.match(aio, /1<small>\/2問/);
+  const essence = page(snapshotV2,'essence');
+  assert.match(essence, /記事と本質メッセージ/);
+  assert.match(essence, /href="\/articles\/weekly-2026-12-13\/"/);
+  assert.doesNotMatch(essence, /\.\.\/evil/);
+  const improvements = page(snapshotV2,'improvements');
+  assert.match(improvements, /改善の記録/);
+  assert.match(improvements, /\+1\.2pt/);
+  const system = page(snapshotV2,'system');
+  assert.match(system, /稼働状況/);
+  for (const html of [overview,actions,trend,traffic,search,aio,essence,improvements,system]) {
+    for (const raw of ['<script>', '<img src', '<i>小さく', '<a href=x']) assert.ok(!html.includes(raw), raw);
+  }
 });
 
-test('v2は欠測・未接続・未分析・不正データでも誤った数値を出さない', () => {
+test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正データを区別する', () => {
   const input = structuredClone(snapshotV2);
   input.scopes.ga4.previous_missing = ['2026-12-05'];
   input.configured = ['GA4'];
@@ -166,31 +189,34 @@ test('v2は欠測・未接続・未分析・不正データでも誤った数値
     system: { collection: { exit_code: 1, admin_sync: '失敗' }, release: { status: 'submitted' }, ai_enabled: true, auto_reload_off_confirmed: true },
   });
   input.trend = { days: [] };
-  const html = dashboard(input);
-  assert.match(html, /比較待ち/);
-  assert.match(html, /未接続/);
-  assert.match(html, /AIの自動実行は停止中です/);
-  assert.match(html, /初回の観測待ち/);
-  assert.match(html, /推移の記録を待っています/);
-  assert.match(html, /週次記事の記録はまだありません/);
-  assert.match(html, /改善の記録はまだありません/);
-  assert.match(html, /有効（定額枠の確認後に実行）/);
-  assert.match(html, /公開処理済み/);
-  assert.ok(!html.includes('id="action-bad'));
-  assert.ok(!html.includes('ほかの施策'));
+  const overview=page(input);
+  assert.match(overview, /比較待ち/);
+  assert.match(overview, /未接続/);
+  const actions=page(input,'actions');
+  assert.match(actions, /AIの自動実行は停止中です/);
+  assert.doesNotMatch(actions, /id="action-bad|ほかの施策/);
+  assert.match(page(input,'aio'), /初回の観測待ち/);
+  assert.match(page(input,'trend'), /日次集計の初回保存を待っています/);
+  assert.match(page(input,'essence'), /週次記事の記録はまだありません/);
+  assert.match(page(input,'improvements'), /改善の記録はまだありません/);
+  const system=page(input,'system');
+  assert.match(system, /有効（定額枠の確認後に実行）/);
+  assert.match(system, /公開処理済み/);
   input.insights.recommendations = [];
   input.insights.aio = { end: '2026-12-14', detail: '', questions: [] };
   input.insights.system = {};
   input.configured = [];
-  const empty = dashboard(input);
-  assert.match(empty, /現在のデータから優先すべき施策はありません/);
-  assert.match(empty, /判定できた質問がありません/);
-  assert.match(empty, /記録なし/);
-  assert.throws(() => dashboard({ ...snapshotV2, insights: null }));
-  assert.throws(() => dashboard({ ...snapshotV2, version: 4 }));
-  const legacy = dashboard(snapshot);
-  assert.match(legacy, /次回の日次集計から表示されます/);
-  assert.ok(!legacy.includes('今日の要点'));
+  assert.match(page(input,'actions'), /現在のデータから優先すべき施策はありません/);
+  assert.match(page(input,'aio'), /判定できた質問がありません/);
+  assert.match(page(input,'system'), /記録なし/);
+  // 旧版に無い分析項目も同期待ちとして扱う。版やサイトが不正な場合は拒否する。
+  assert.match(page({...snapshotV2, insights:null},'actions'), /週次のAI分析待ち/);
+  assert.throws(() => page({ ...snapshotV2, version:4 }));
+  assert.match(page(snapshot,'overview'), /今日の要点/);
+  assert.match(page(snapshot,'trend'), /日次集計の初回保存を待っています/);
+  const v3={...snapshotV2,version:3,history:{database:{daily_rows:4,analysis_rows:2,monitor_rows:1,status:'保存済み',d1_status:'未接続'}}};
+  assert.match(page(v3,'system'), /蓄積された履歴/);
+  assert.match(page(v3,'system'), /日次集計<\/span><strong class="tile-value">4<\/strong>/);
 });
 
 test('グラフ部品は欠測を線の途切れにし、表で同じ値を確認できる', () => {
@@ -212,6 +238,36 @@ test('グラフ部品は欠測を線の途切れにし、表で同じ値を確�
   assert.equal(shortDate('bad'), '');
   assert.match(badge('unknown', 'x'), /–/);
 });
+
+test('ページ別の閲覧一覧は名称・値・欠測を区別し、関連記録をまとめる', () => {
+  const input = structuredClone(snapshot);
+  const empty = { sources: [], queries: [], sections: [], changes: [] };
+  input.traffic = [
+    { path: '/about/', views: 0, change: 0, seconds_per_view: null, ...empty },
+    { path: '/contact/', views: null, change: null, seconds_per_view: 0, ...empty },
+    { path: '/unknown/<img>', views: 7, change: -2, seconds_per_view: 10, ...empty },
+  ];
+  const html = page(input, 'traffic');
+  assert.match(html, /<h4>事業概要<\/h4><p class="traffic-path">\/about\/<\/p>/);
+  assert.match(html, /<h4>ご相談<\/h4><p class="traffic-path">\/contact\/<\/p>/);
+  assert.match(html, /<h4>\/unknown\/&lt;img&gt;<\/h4>/);
+  assert.match(html, /<dt>閲覧<\/dt><dd class="traffic-metric-value"><strong>0<\/strong><small>回/);
+  assert.match(html, /<dt>閲覧<\/dt><dd class="traffic-metric-value unavailable"><strong>未取得<\/strong><\/dd>/);
+  assert.match(html, /<dt>前期比<\/dt><dd class="traffic-metric-value unavailable"><strong>比較待ち<\/strong><\/dd>/);
+  assert.match(html, /<dt>平均アクティブ時間<\/dt><dd class="traffic-metric-value"><strong>0<\/strong><small>秒/);
+  assert.match(html, /<strong>各ページの関連記録<\/strong>/);
+  assert.equal((html.match(/<strong>各ページの関連記録<\/strong>/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /<details class="traffic-records">/);
+  input.traffic[0].sources = [{ source: '<test>', views: 0, change: null }];
+  const populated = page(input, 'traffic');
+  assert.match(populated, /<details class="traffic-records"><summary>関連情報を見る/);
+  assert.equal((populated.match(/<details class="traffic-records">/g) ?? []).length, 1);
+  assert.match(populated, /<h5>流入元<\/h5>/);
+  assert.match(populated, /&lt;test&gt;/);
+  assert.match(populated, /取得・記録済みの行がない項目/);
+  assert.doesNotMatch(populated, /<strong>各ページの関連記録<\/strong>/);
+});
+
 
 test('生成AI面の空応答・明示ゼロ・Google手動観測を区別する', () => {
   const input = structuredClone(snapshotV2);
@@ -254,7 +310,7 @@ test('AIOの改善効果はクリック率でなく同じ定点質問の直接�
     {period_end:'2026-12-12',status:'updated',path:'/services/workflows/',effect:{scope:'aio',target_cited:false,question_id:'Q205',provider:'codex'}},
     {period_end:'2026-12-05',status:'updated',path:'/services/workflows/',effect:{scope:'aio',target_cited:null}},
   ];
-  const html=dashboard(input);
+  const html=adminDashboard(input,new URLSearchParams('view=improvements'));
   assert.match(html,/定点質問での直接出典 確認済み/);
   assert.match(html,/定点質問での直接出典 未確認/);
   assert.match(html,/定点質問での直接出典 判定待ち/);

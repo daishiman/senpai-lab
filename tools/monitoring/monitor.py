@@ -18,7 +18,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from monitor_common import Check, JST, PRIVATE, ROOT, FOLDER, atomic_write, knowledge_dir, write_json, launch_job, notify, load_state
+from monitor_common import Check, JST, PRIVATE, ROOT, FOLDER, CONTACT_CONFIG_NAME, CONTACT_JOBS, atomic_write, knowledge_dir, write_json, launch_job, notify, load_state
 from public_checks import public_check, github_check
 
 sys.path.insert(0, str(ROOT / "tools/aio"))
@@ -97,6 +97,46 @@ def editorial_check(now, running):
         return Check("editorial", result.label, "warning" if old else "ok", f"{result.detail}。最新公開投稿 {freshness}" + ("。48時間以上未更新の媒体あり" if old else ""))
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         return Check("editorial", result.label, "fail", "公式フィードの出典または最新保存データが不整合")
+
+
+def contact_job_check(mode, now):
+    key = f'contact-{mode}'
+    label = CONTACT_JOBS[mode][1]
+    config = PRIVATE / CONTACT_CONFIG_NAME
+    try:
+        if not config.is_file():
+            return Check(key, label, 'pending', '連携設定待ち')
+        with config.open() as handle:
+            settings = json.load(handle)
+            config_stat = os.fstat(handle.fileno())
+        if not isinstance(settings, dict):
+            raise ValueError('設定形式')
+        if settings.get(mode + '_enabled') is not True:
+            return Check(key, label, 'pending', '連携停止中。起動待ち')
+        if mode == 'codex' and settings.get('codex_auto_reload_off_confirmed') is not True:
+            return Check(key, label, 'fail', 'Codexの追加購入設定を確認してください')
+        state, code = launch_job('jp.senpai-lab.' + key)
+        if state is None:
+            return Check(key, label, 'fail', '定期ジョブが未登録です')
+        heartbeat = PRIVATE / f'{key}-heartbeat.json'
+        result = json.loads(heartbeat.read_text()) if heartbeat.is_file() else {}
+        if not isinstance(result, dict):
+            raise ValueError('実行記録形式')
+        if result.get('config_version') != config_stat.st_mtime_ns:
+            recent = now.timestamp() - config_stat.st_mtime <= 600
+            return Check(key, label, 'pending' if recent else 'fail', '現行設定での連携結果待ち' if recent else '現行設定の連携結果が届いていません')
+        if state != 'running' and code not in (0, None):
+            return Check(key, label, 'fail', f'前回の終了コード {code}')
+        age = now - datetime.fromisoformat(result['checked_at'])
+        if not -timedelta(minutes=1) <= age <= timedelta(minutes=10):
+            return Check(key, label, 'fail', '連携結果の最終更新を確認してください')
+        if state == 'running':
+            return Check(key, label, 'running', '連携を実行中')
+        if result['exit_code'] != 0:
+            return Check(key, label, 'fail', '前回の連携に失敗しました')
+        return Check(key, label, 'ok', '定期連携正常（直近10分以内）')
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        return Check(key, label, 'fail', '連携設定・実行記録を確認してください')
 
 
 def weekly_readings_check(now):
@@ -383,6 +423,8 @@ def run_monitor(settings, report_only, folder, now):
               capture("analytics", "GA4・Search Console日次集計", lambda: analytics_check(now, running, bool(last_ok.get("analytics")), origin)),
               capture("growth", "アクセス分析・継続改善", growth_check),
               capture("browser", "ブラウザー操作・アニメーション", lambda: browser_check(settings, state, folder, now, local))]
+    checks.extend(capture(f'contact-{mode}', label, lambda: contact_job_check(mode, now))
+                  for mode, (_, label) in CONTACT_JOBS.items())
     if knowledge:
         checks.append(knowledge)
     if recovered_state:

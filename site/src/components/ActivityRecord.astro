@@ -1,6 +1,7 @@
 ---
 import ActivityPhoto from './ActivityPhoto.astro'
 import EvidenceLinks from './EvidenceLinks.astro'
+import PhraseText from './PhraseText.astro'
 import type { Work } from '../data/works'
 import { formatSiteDate, servicePath, site } from '../lib/site-data'
 
@@ -18,15 +19,15 @@ const services = site.services.filter(service => work.services.includes(service.
     {work.category}
     {work.date && <time datetime={work.date}>{formatSiteDate(work.date)}</time>}
   </p>
-  <h2 id={`${work.id}-title`}>{work.title}</h2>
+  <h2 id={`${work.id}-title`}><PhraseText text={work.title} /></h2>
   <div class="content-split record-grid">
     <div class="record-copy">
-      {work.description && <p>{work.description}</p>}
+      {work.description?.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p><PhraseText text={paragraph} /></p>)}
       {work.details && (
         <dl class="case-details">
-          <dt>紹介した背景</dt><dd>{work.details.context}</dd>
-          <dt>紹介した進め方</dt><dd>{work.details.approach}</dd>
-          {work.details.outcome && <><dt>確認した変化</dt><dd>{work.details.outcome}</dd></>}
+          <dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd>
+          <dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd>
+          {work.details.outcome && <><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} /></dd></>}
         </dl>
       )}
       {hasPhotos && work.references.length > 0 && (
@@ -38,7 +39,7 @@ const services = site.services.filter(service => work.services.includes(service.
       {services.length > 0 && (
         <div class="record-services">
           {services.map(service => (
-            <a class="text-link" href={servicePath(service.slug)}>{service.title}を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+            <a class="text-link" href={servicePath(service.slug)}><PhraseText text={`${service.title}を見る`} /> <span class="motion-arrow" aria-hidden="true">→</span></a>
           ))}
         </div>
       )}
@@ -59,11 +60,11 @@ const services = site.services.filter(service => work.services.includes(service.
 <style>
   .activity-record { scroll-margin-top: 1rem; }
   :global(.section-nav) + .activity-record { border-top: 0; padding-block-start: 1rem; }
-  .activity-record h2 { max-width: var(--reading-column); font-size: clamp(1.35rem, 2.8vw, 2rem); margin-bottom: .9rem; }
+  .activity-record h2 { max-width: var(--reading-column); font-size: var(--type-h2); margin-bottom: .9rem; }
   .activity-record time { margin-inline-start: .75rem; font-weight: 400; }
   .record-copy > p:first-child { margin-top: 0; }
   .record-photos { display: grid; gap: 1rem; }
-  .record-references h3 { margin: 0 0 .35rem; font-size: 1rem; }
+  .record-references h3 { margin: 0 0 .35rem; font-size: var(--type-h4); }
   .record-copy .record-references { margin-top: 1.1rem; }
   .case-details { margin: 0 0 .75rem; }
   .case-details dt { font-weight: 700; }
