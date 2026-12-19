@@ -76,6 +76,7 @@ const entity = {
           {service.supportItems.map(item => <li><h3><PhraseText text={item.title} /></h3><p><PhraseText text={item.description} /></p></li>)}
         </ul>
         {service.slug === 'workflows' && <p class="example-context">使うツール、処理を始める条件、承認や通知のタイミングは、お客様の仕事と社内ルールに合わせて設計します。</p>}
+        {service.slug === 'workflows' && <p><a class="text-link" href={articlePath('review-an-ai-workflow')}>業務で使うAIの精度を上げる方法 <span class="motion-arrow" aria-hidden="true">→</span></a></p>}
         {service.examples.map(example => <div class="panel example">
           <h3><PhraseText text={example.title} /></h3>
           <p><PhraseText text={example.description} /></p>

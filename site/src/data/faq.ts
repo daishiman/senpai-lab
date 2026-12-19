@@ -218,6 +218,18 @@ export const faqGroups = {
         references: ['youtube-workflow'],
       },
       {
+        id: 'improve-ai-accuracy',
+        question: '業務で使うAIの精度を上げるには何が必要ですか？',
+        answer: '仕事で必要な結果の基準、正しい参照資料、AIへの指示、検証する方法を整えます。実際の業務で誤りや抜け、手直しの原因を確認し、使いながら精度を高めます。',
+        points: [
+          '元の資料と照らして事実、数値、必要な項目を確かめます。',
+          '決まった形式は自動で検査し、内容の判断や重要な操作は担当者による確認を組み込みます。',
+          '普段と例外の両方で試し、同じ記録から修正前後の結果、時間や費用を比較します。',
+        ],
+        sourceContext: '本人のnoteでは、評価の基準を機械で確認できるものとAIが判断するものに分ける試行、確認の工程を増やしすぎた経験から使いながら改善する方法を紹介しています。',
+        references: ['note-harness-evaluation', 'note-harness-overevaluation', 'youtube-workflow'],
+      },
+      {
         id: 'improve-after-launch',
         question: '自動化した仕事が途中で止まったとき、どう見直しますか？',
         answer: "使った資料、実行した作業、止まった箇所を残し、原因と対応方法を確認します。",
@@ -282,7 +294,7 @@ export const faqGroups = {
       {
         id: 'ask-ai-more-clearly',
         question: 'AIの回答がずれたとき、研修ではどう直しますか？',
-        answer: "欲しかった結果とAIの回答を並べて、指示に足りなかった情報を探します。",
+        answer: "欲しかった結果とAIの回答を並べて、必要な資料、指示、確認項目のどこに原因があるかを探します。",
         example: "例えば報告書の提出先や長さが伝わっていなければ、その条件を足してもう一度試します。",
         sourceContext: "動画では、AIに背景・目的・目標・完了条件を伝える考え方を説明しています。",
         references: ['youtube-workflow'],

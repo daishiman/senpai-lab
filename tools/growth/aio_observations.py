@@ -25,6 +25,7 @@ QUESTION_ROUTES = {
     'Q213': '/services/workflows/', 'Q214': '/works/akashi-ai-lab/', 'Q215': '/works/hyogo-ai/',
     'Q216': '/services/ai-adoption/',
     'Q217': '/services/workflows/', 'Q218': '/services/workflows/',
+    'Q219': '/articles/review-an-ai-workflow/', 'Q220': '/services/workflows/',
 }
 FIXED = ('Q217', 'Q210', 'Q211')
 
