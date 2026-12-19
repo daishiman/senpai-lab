@@ -253,7 +253,7 @@ export const caseStyles = `
 .case-form input,.case-form select,.case-form textarea{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;background:var(--surface);color:var(--ink);min-height:44px;min-width:0}
 .case-form select{width:100%;max-width:100%}
 .case-form textarea{min-height:88px}
-.case-form button{justify-self:start;padding:8px 20px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent,#fff);font-weight:700;min-height:44px}
+.case-form button{justify-self:start;padding:8px 20px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent);font-weight:700;min-height:44px}
 .case-form button.quiet{background:transparent;color:var(--ink);border:1px solid var(--border)}
 .case-check{font-weight:500}
 .case-conditions{display:grid;gap:12px}

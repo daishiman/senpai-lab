@@ -7,5 +7,9 @@
   "accent": "#205e58",
   "accentHover": "#12443f",
   "accentText": "#ffffff",
-  "border": "#d5e2df"
+  "border": "#d5e2df",
+  "chartContext": "#617b77",
+  "warning": "#855a11",
+  "serious": "#92512f",
+  "danger": "#963741"
 }

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isAdministrator } from './access.mjs';
 import { adminDashboard } from './dashboard.mjs';
-import { average, badge, delta, lineChart, meter, rankedBars, shortDate, sparkline } from './charts.mjs';
+import { average, badge, colors, delta, lineChart, meter, rankedBars, shortDate, sparkline, statuses } from './charts.mjs';
+import theme from '../../site/src/data/theme.json' with { type: 'json' };
 import { onRequest } from '../../functions/admin/analytics.js';
 import { fixtureEnv, fetchKeys, mockEnv, now, request, snapshot, snapshotV2 } from './fixture.mjs';
 
@@ -237,6 +238,30 @@ test('グラフ部品は欠測を線の途切れにし、表で同じ値を確�
   assert.equal(average([null, null]), null);
   assert.equal(shortDate('bad'), '');
   assert.match(badge('unknown', 'x'), /–/);
+});
+
+test('管理のグラフと状態色を共通テーマから参照し、アイコンのコントラストを確保する', () => {
+  const luminance = hex => {
+    const rgb = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+    const linear = rgb.map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+  };
+  const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+  assert.equal(colors.data, theme.accent);
+  assert.equal(colors.wash, theme.surfaceAlt);
+  assert.equal(colors.context, theme.chartContext);
+  assert.equal(colors.axis, theme.chartContext);
+  for (const [kind, expected] of Object.entries({ good: theme.accent, warning: theme.warning, serious: theme.serious, critical: theme.danger, neutral: theme.muted })) {
+    assert.equal(statuses[kind].color, expected);
+    assert.ok(contrast(expected, theme.accentText) >= 4.5, `${kind} のアイコン`);
+    assert.ok(contrast(expected, theme.surfaceAlt) >= 4.5, `${kind} の状態表示`);
+    assert.ok(badge(kind, '状態').includes(`--status:${expected}`));
+    assert.ok(badge(kind, '状態').includes(`${statuses[kind].icon}</span>状態`));
+  }
+  assert.ok(contrast(colors.context, theme.surfaceAlt) >= 3);
+  assert.ok(contrast(colors.data, theme.surfaceAlt) >= 3);
+  assert.ok(contrast(theme.text, theme.surfaceAlt) >= 4.5);
+  assert.ok(contrast(theme.muted, theme.surfaceAlt) >= 4.5);
 });
 
 test('ページ別の閲覧一覧は名称・値・欠測を区別し、関連記録をまとめる', () => {

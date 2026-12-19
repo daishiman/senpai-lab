@@ -12,7 +12,7 @@
 # requires-python: ">=3.11"
 # dependencies: []
 # contexts: [C, E]
-# network: true（collect・weekly・cloudflare。cloudflare は公式公開情報の読み取りだけ）
+# network: true（collect・weekly・cloudflare。cloudflare は公式公開情報と非公開D1の公式観測読み取りだけ）
 # write-scope: knowledge/local/ と ~/.senpai-lab/。collect は公開CIの変数と通知、weekly は main へのコミットと push を含むため定期ジョブだけが実行する
 # ///
 """リポジトリの収集・評価・改善を既存の定期ジョブから呼び出す。"""
@@ -89,7 +89,11 @@ def main():
 
     def collect_cloudflare(force=False):
         try:
-            report = cloudflare_updates.capture(HISTORY, now, write_json, force=force)
+            from cloudflare_official_d1 import sync_from_d1
+            remote = sync_from_d1(root, HISTORY, PRIVATE / 'admin-analytics.json', now, write_json)
+            report = cloudflare_updates.capture(HISTORY, now, write_json, force=force or bool(remote and remote.get('imported')))
+            if remote:
+                report = {**report, 'remote_import': remote}
             print(cloudflare_updates.render(report, now), flush=True)
             return report
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -98,7 +102,7 @@ def main():
 
     if args.command == 'cloudflare':
         report = collect_cloudflare(args.force)
-        return int(report is None or report['status'] != 'ok')
+        return int(report is None or report['status'] != 'ok' or (report.get('remote_import') or {}).get('status', 'ok') != 'ok')
 
     if args.command == 'status':
         print('GA4: ' + ('設定済み' if settings.get('ga_property') else '未設定'))
@@ -209,6 +213,8 @@ def main():
                 'status': cloudflare_result['status'], 'checked_at': cloudflare_result['checked_at'],
                 'errors': cloudflare_result['errors'], 'changed': cloudflare_result['changed'],
                 'pending': len(cloudflare_result['pending']), 'source': 'knowledge/local/cloudflare-updates/latest.json'}
+            if cloudflare_result and (remote := cloudflare_result.get('remote_import')):
+                collection['cloudflare_updates']['remote_import'] = {key: remote.get(key) for key in ('status', 'checked_at', 'imported', 'errors', 'source_errors')}
         save(HISTORY / 'collection' / f'{now.date()}.json', collection)
         record()
         if settings.get('gmail_daily_notification') is True:

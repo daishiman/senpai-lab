@@ -25,7 +25,7 @@ prefix: run
 effect: local-artifact
 owner: senpai-lab
 since: 2026-12-19
-version: 1.2.1
+version: 1.2.2
 manifest: workflow-manifest.json
 combinators:
   - with-goal-seek

@@ -445,11 +445,15 @@ def cloudflare_candidate(observation):
         return None
     changes = observation['changes']
     errors = observation.get('errors', 0)
-    if not changes and not errors and observation['status'] != 'unreadable':
+    remote = observation.get('remote_import') or {}
+    remote_failed = remote.get('status', 'ok') != 'ok' or remote.get('source_errors', 0) > 0
+    if not changes and not errors and observation['status'] != 'unreadable' and not remote_failed:
         return None
     evidence = [f'公式 {row["source_url"]}・取得 {row["detected_at"]}・差分 {row["id"]}' for row in changes]
     if observation['status'] == 'unreadable' or errors:
         evidence.append(f'公式情報の取得状態 {observation["status"]}・確認 {observation.get("checked_at", "不明")}・失敗 {errors}件')
+    if remote_failed:
+        evidence.append(f'非公開D1の観測取込 {remote["status"]}・確認 {remote.get("checked_at", "不明")}・取込失敗 {remote.get("errors", 0)}件・公式取得失敗観測 {remote.get("source_errors", 0)}件')
     return item('cloudflare-review', 'operations', 'Cloudflare公式の更新内容を確認し、施策を再評価する',
                 f'公式仕様・料金・更新履歴の未判断項目 {observation.get("pending_count", 0)}件、取得失敗 {errors}件。',
                 '公式資料の差分と現在の構成を照合し、費用・権限・利用条件を確認する。コードや規約の改善候補はrun-cross-reviewへ渡し、既存の公開検収で確かめる。',

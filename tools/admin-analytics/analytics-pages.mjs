@@ -167,7 +167,7 @@ export const analyticsPageStyles = `
 .traffic-metric-value strong{font-size:1.3rem;line-height:1.15;font-weight:750;overflow-wrap:anywhere}
 .traffic-metrics>div:first-child strong{font-size:1.5rem}
 .traffic-metric-value small{font-size:.75rem;font-weight:500;color:var(--muted)}
-.traffic-metric-value.trend-up{color:#156548}.traffic-metric-value.trend-down{color:#a33131}
+.traffic-metric-value.trend-up{color:var(--accent)}.traffic-metric-value.trend-down{color:var(--danger)}
 .traffic-metrics .traffic-metric-value.unavailable strong{font-size:.875rem;color:var(--muted);font-weight:500}
 .traffic-records{margin-top:10px;border-top:1px solid var(--border)}
 .traffic-records>summary{min-height:44px;padding:9px 0;color:var(--accent);font-size:.875rem;cursor:pointer;font-weight:650}

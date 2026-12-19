@@ -95,3 +95,15 @@ python3 tools/aio/cloudflare_aio_check.py --origin https://senpai-lab.com --requ
 ```
 
 HTTP検収は公開HTMLのContent-Signal、Markdown応答とVary・Content-Signal、robots.txtの公開範囲およびContent-signal、未認証の管理/API応答を確認する。受信APIは拒否応答とあわせてnoindex/no-storeを確認する。Search for Agentsの検収は`--search`指定時だけ公開クエリを1回送る。管理/APIの本文やAccess転送先の値は出力しない。2026年12月19日の既存Pages配信の検収では8項目が未反映（robots.txtの除外1件、受信APIのnoindex 4件、Content Signals 3件）。新しい配信で再確認する。独自ドメイン接続後は既存の配信後検査とAccess検査にも通し、Cloudflareの実クローラー観測、検索枠・索引状況、Search Consoleと既存AIO定点調査で効果を追う。
+
+
+### 2026年12月19日 15:52〜15:53 JST 配信の検収結果
+
+PR #5のCI/CDが成功し、Pagesの本番配信版 `50456384325-1`（main `d5ef2b38b6be8556949dd4a9b3db5105a587bc2e`）を `https://senpai-lab.pages.dev` で確認した。CIと実HTTP検査の結果、次のすべてが合格した。
+
+- 公開25ページはHTTP 200で検査済みHTMLとの内容が一致し、全ページで `Content-Signal: search=yes, ai-input=yes` を確認。robots.txtの管理/API除外、Content-signal、正式ドメインを指す25URLのサイトマップと資産260件も一致。
+- サービスの月額30万円・60万円、契約3か月、月2回の打ち合わせ、主催イベントおよびHyogo AI・兵庫AIの表記と新規記事を確認。公開GA4の計測識別子は接続済みの値と一致。
+- 管理の2経路は未認証HTTP 403。受信API4経路のGETは405、未認証POSTはGoogleフォーム・Gmail・AI下書きが401、LINEは未接続のため503。管理・APIとも `noindex`・`no-store` を確認。Markdownとしての応答はなし。
+- 配信対象のアカウント・既存Pages、問い合わせD1・分析履歴D1・分析KVの接続と互換設定を読み取り照合。監視Worker更新と配信成功のDB記録もCIで完了。
+
+旧版の8未反映項目は解消。Pagesの検収時にも正式canonicalへのサイトマップを要求するよう検収スクリプトを修正し、14項目がすべて合格した。独自ドメインのネームサーバー切替・証明書・Access認証の実接続、Markdown変換、AI Search、Crawler Hints、Agent Readinessは別途検証する。[本番CI/CD実行](https://github.com/daishiman/senpai-lab/actions/runs/50456384325)

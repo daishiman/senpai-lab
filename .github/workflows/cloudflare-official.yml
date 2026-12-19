@@ -1,0 +1,35 @@
+name: Cloudflare公式情報の定期取得
+
+on:
+  schedule:
+    # 既存の定期CIと同じ日本時間22:17。配信とは独立して実行する。
+    - cron: '17 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: senpai-cloudflare-official
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main' && github.repository == 'daishiman/senpai-lab'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: production
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      HISTORY_DATABASE_ID: ${{ secrets.SENPAI_HISTORY_DATABASE_ID }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: 公式RSS・仕様・料金を非公開D1へ保存
+        if: github.event_name == 'schedule'
+        run: python3 plugins/senpai-lab-growth/scripts/cloudflare_official_d1.py --repo-root "$GITHUB_WORKSPACE"
+      - name: 手動検証で再取得しD1へ保存
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 plugins/senpai-lab-growth/scripts/cloudflare_official_d1.py --repo-root "$GITHUB_WORKSPACE" --verify-fetch

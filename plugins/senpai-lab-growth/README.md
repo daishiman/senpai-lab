@@ -48,7 +48,7 @@ python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" insights   #
 python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" db         # 記録をDBへ取り込み、監視項目ごとの最新状況を表示
 ```
 
-毎日の公式Cloudflare情報は `knowledge/local/cloudflare-updates/` に保存し、既存の週1回のAI施策分析で公式差分を最大6件判断し、必要なコード・運用規約を既存の確認と相互レビューで改善します。AI分析の呼び出しと費用条件を維持し、判断候補・公式出典・確認日時を取得済みの事実や適用検収結果と分けて保存します。`cloudflare` は公式資料だけを取得し、当日に成功した記録を再利用します。対象の一覧は `references/cloudflare-sources.json`、判断・費用・権限・適用・検収の記録方法は [継続運用規約](skills/run-maintain-site/references/cloudflare-operations.md) です。
+毎日の公式Cloudflare情報は `knowledge/local/cloudflare-updates/` に保存し、既存定期CIと同時刻の独立したGitHubジョブでMac停止中の公式観測も非公開D1に保持します。Macの日次・週次が新しい観測を既存台帳へ統合し、既存の週1回のAI施策分析で公式差分を最大6件判断し、必要なコード・運用規約を既存の確認と相互レビューで改善します。AI分析の呼び出しと費用条件を維持し、判断候補・公式出典・確認日時を取得済みの事実や適用検収結果と分けて保存します。`cloudflare` は公式資料だけを取得し、当日に成功した記録を再利用します。対象の一覧は `references/cloudflare-sources.json`、判断・費用・権限・適用・検収の記録方法は [継続運用規約](skills/run-maintain-site/references/cloudflare-operations.md) です。
 
 ## 監視項目とDB
 

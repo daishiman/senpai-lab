@@ -3,16 +3,16 @@
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
 
 export const colors = {
-  data: theme.accent, wash: 'rgba(32,94,88,.10)', context: '#a5b5b4',
-  grid: theme.border, axis: '#a5b5b4', ink: theme.text, muted: theme.muted, surface: theme.surface, lag: theme.surfaceAlt,
+  data: theme.accent, wash: theme.surfaceAlt, context: theme.chartContext,
+  grid: theme.border, axis: theme.chartContext, ink: theme.text, muted: theme.muted, surface: theme.surface, lag: theme.surfaceAlt,
 };
 
 export const statuses = {
-  good: { color: '#0aac23', icon: '✓' },
-  warning: { color: '#fbb315', icon: '!' },
-  serious: { color: '#f18a59', icon: '▲' },
-  critical: { color: '#dc3c3d', icon: '✕' },
-  neutral: { color: '#8a857a', icon: '–' },
+  good: { color: theme.accent, icon: '✓' },
+  warning: { color: theme.warning, icon: '!' },
+  serious: { color: theme.serious, icon: '▲' },
+  critical: { color: theme.danger, icon: '✕' },
+  neutral: { color: theme.muted, icon: '–' },
 };
 
 export function escape(value) {
@@ -155,7 +155,7 @@ export function rankedBars(rows, { unit = '', previousLabel = '前の7日', form
 
 export const chartStyles = `
 .badge{display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 4px;border:1px solid var(--status);border-radius:999px;background:color-mix(in srgb,var(--status) 12%,var(--surface));font-size:13px;line-height:1.6;white-space:nowrap;color:var(--ink)}
-.badge-icon{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--status);color:#fff;font-size:11px;font-weight:700}
+.badge-icon{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--status);color:var(--on-accent);font-size:11px;font-weight:700}
 .meter{display:block;height:8px;border-radius:4px;background:${colors.grid};overflow:hidden;min-width:60px}.meter span{display:block;height:100%;border-radius:0 4px 4px 0;background:${colors.data}}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px}
 .tile{display:grid;gap:4px;align-content:start;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--surface)}

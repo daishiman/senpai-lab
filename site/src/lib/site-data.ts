@@ -127,6 +127,10 @@ export const palette = z.object({
   accentHover: color,
   accentText: color,
   border: color,
+  chartContext: color,
+  warning: color,
+  serious: color,
+  danger: color,
 }).parse(theme)
 
 export function servicePath(slug: string) {

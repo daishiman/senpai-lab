@@ -135,6 +135,7 @@ export const adminLayoutStyles = `
 .admin-shell{
   --page:${theme.page};--surface:${theme.surface};--alt:${theme.surfaceAlt};--ink:${theme.text};--muted:${theme.muted};
   --accent:${theme.accent};--accent-hover:${theme.accentHover};--on-accent:${theme.accentText};--border:${theme.border};
+  --warning:${theme.warning};--danger:${theme.danger};
   color-scheme:light;background:var(--page);color:var(--ink);
   font-family:system-ui,-apple-system,"Hiragino Sans",Meiryo,sans-serif;
   font-size:16px;line-height:1.6;min-height:100vh;position:relative
