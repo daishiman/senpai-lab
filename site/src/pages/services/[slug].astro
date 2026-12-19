@@ -75,12 +75,16 @@ const entity = {
         <ul class="support-items">
           {service.supportItems.map(item => <li><h3><PhraseText text={item.title} /></h3><p><PhraseText text={item.description} /></p></li>)}
         </ul>
-        <ToolPolicy />
+        {service.slug === 'workflows' && <p class="example-context">使うツール、処理を始める条件、承認や通知のタイミングは、お客様の仕事と社内ルールに合わせて設計します。</p>}
         {service.slug === 'workflows' && <p><a class="text-link" href={articlePath('review-an-ai-workflow')}>業務で使うAIの精度を上げる方法 <span class="motion-arrow" aria-hidden="true">→</span></a></p>}
         {service.examples.map(example => <div class="panel example">
           <h3><PhraseText text={example.title} /></h3>
           <p><PhraseText text={example.description} /></p>
+          {example.steps && <ol class="example-steps" data-workflow-example>
+            {example.steps.map(step => <li data-workflow-step={step.kind}><PhraseText text={step.text} /></li>)}
+          </ol>}
         </div>)}
+        <ToolPolicy />
       </ServiceSection>
       <ServiceSection id="approach" title="進め方">
         <ol class="approach">
@@ -200,6 +204,11 @@ const entity = {
   .approach p { margin: .16rem 0 0; color: var(--muted); }
   .example { max-width: 46rem; margin: 1.3rem 0 0; background: var(--surface-alt); }
   .example p { margin: .35rem 0 0; }
+  .example-context { margin: 1.15rem 0 0; color: var(--muted); }
+  .example-steps { margin: .75rem 0 0; padding-inline-start: 1.5rem; }
+  .example-steps li { padding-inline-start: .2rem; }
+  .example-steps li + li { margin-top: .55rem; }
+  .example-steps li::marker { color: var(--accent); font-weight: 700; }
   .agreement { max-width: 43rem; margin: 1.4rem 0 0; }
   .agreement p { margin: .35rem 0 0; color: var(--muted); }
   .case-list { padding: 0; margin: 0; list-style: none; }
