@@ -40,11 +40,13 @@ def check_links(page, url):
     # 本文中の未観測リンクを固定バーの下に移動し、見えない範囲を除外できるか確認する。
     hidden_link = page.locator('[data-interest-link="home_reading"]')
     hidden_link.evaluate("(link) => { link.style.cssText = 'position:fixed;top:0;left:40px;z-index:1' }")
-    page.locator('[data-analytics-choice="allow"]').click()
     page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
-    for key in ("header_contact", "footer_contact"):
-        expect_once(page, "interest_view_" + key)
-        assert "interest_click_" + key not in events(page)
+    # 同意ボタンはフッターにあるため、クリック処理だけを実行して初期表示の位置を保つ。
+    page.locator('[data-analytics-choice="allow"]').evaluate("button => button.click()")
+    expect_once(page, "interest_view_header_contact")
+    assert "interest_click_header_contact" not in events(page)
+    # 通常のフッターは、画面外では表示として記録しない。
+    assert "interest_view_footer_contact" not in events(page)
     for key in ("home_harness_detail", "home_harness_price"):
         page.locator(f'[data-interest-link="{key}"]').evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
         expect_once(page, "interest_view_" + key)
@@ -63,6 +65,10 @@ def check_links(page, url):
     page.keyboard.press("Enter")
     assert header.evaluate("(link) => document.activeElement === link")
     footer = page.locator('[data-interest-link="footer_contact"]')
+    assert "interest_view_footer_contact" not in events(page)
+    footer.evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
+    expect_once(page, "interest_view_footer_contact")
+    assert "interest_click_footer_contact" not in events(page)
     footer.click()
     footer.click()
     for key in ("header_contact", "footer_contact"):
@@ -77,7 +83,7 @@ def check_links(page, url):
     assert params.get("link_destination") == "https://example.test/users/:redacted/:redacted", params
     assert "person" not in str(params) and "?" not in str(params) and "#" not in str(params)
     # 個別の集計対象リンク以外も、同意済みの遷移先イベントを取得する。
-    generic = page.locator('.fixed-footer a[href="/faq/"]').first
+    generic = page.locator('.site-footer a[href="/faq/"]').first
     generic.click()
     assert event_parameters(page, "site_link_click").get("link_destination") == "/faq/"
     page.locator('[data-analytics-choice="deny"]').click()
@@ -156,14 +162,17 @@ def check_dialogs(page, url):
         page.keyboard.press("Escape")
         assert not dialog.evaluate("(dialog) => dialog.open")
         trigger.evaluate("(trigger) => trigger.scrollIntoView({block:'center', behavior:'instant'})")
-        for link_key in ("header_contact", "footer_contact", "home_reading"):
+        for link_key in ("header_contact", "home_reading"):
             expect_once(page, "interest_view_" + link_key)
+        assert "interest_view_footer_contact" not in events(page)
         page.wait_for_timeout(250)
         page.clock.fast_forward(10_000)
         assert "interest_20s_" + key not in events(page)
         page.clock.fast_forward(10_100)
         expect_once(page, "interest_20s_" + key)
         assert events(page).count("interest_section_view_" + key) == 1
+        page.locator('[data-interest-link="footer_contact"]').evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
+        expect_once(page, "interest_view_footer_contact")
 
 
 def main():
@@ -205,7 +214,7 @@ def main():
                         page.set_default_timeout(10000)
                         check_dialogs(page, url)
                         context.close()
-                        print(f"{width}px・{motion} 固定バー、本文リンク、クリック、記事の全節、同意・フォーカス・ダイアログを確認しました。", flush=True)
+                        print(f"{width}px・{motion} 固定ヘッダー、通常フッター、本文リンク、クリック、記事の全節、同意・フォーカス・ダイアログを確認しました。", flush=True)
             finally:
                 browser.close()
     finally:

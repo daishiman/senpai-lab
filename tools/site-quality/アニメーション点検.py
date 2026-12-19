@@ -166,11 +166,22 @@ def check_sections(page, origin, reduce):
         wait_css(page, "reveal-rule")
     page.goto(origin + "/articles/find-the-first-task/", wait_until="load")
     video = page.locator('section[aria-labelledby="article-evidence"] .video-link-card')
-    assert video.count() == 1
-    expect(video.locator('[data-source-id="youtube-hearing"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=xNku461riB8&t=692s')
-    expect(video.locator('[data-source-id="youtube-method"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=xNku461riB8&t=857s')
-    video.scroll_into_view_if_needed()
-    page.wait_for_function("document.querySelector('section[aria-labelledby=article-evidence] .video-thumbnail img')?.naturalWidth > 0")
+    # 依頼先比較の一次情報を追加したため、同じ動画の2箇所は1カード、試作品の別動画は別カードにする。
+    assert video.count() == 2
+    hearing = video.filter(has=page.locator('[data-source-id="youtube-hearing"]'))
+    prototype = video.filter(has=page.locator('[data-source-id="youtube-prototype"]'))
+    expect(hearing).to_have_count(1)
+    expect(prototype).to_have_count(1)
+    expect(hearing.locator('[data-source-id="youtube-hearing"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=xNku461riB8&t=692s')
+    expect(hearing.locator('[data-source-id="youtube-method"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=xNku461riB8&t=857s')
+    expect(prototype.locator('[data-source-id="youtube-prototype"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=nBNrpuMliV0&t=501s')
+    for card in (hearing, prototype):
+        card.scroll_into_view_if_needed()
+        expect(card.locator('.video-thumbnail img')).to_be_visible()
+        page.wait_for_function(
+            "element => element.complete && element.naturalWidth > 0",
+            arg=card.locator('.video-thumbnail img').element_handle(),
+        )
     page.goto(origin + "/faq/", wait_until="load")
     question = page.locator('details.question').first
     references = question.locator('.reference-body a[data-source-id]')
