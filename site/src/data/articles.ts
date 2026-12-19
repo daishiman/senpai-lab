@@ -130,7 +130,7 @@ const baseArticles: Article[] = [
         outlineTitle: '議事録から次の仕事へ',
         paragraphs: [
           '会議が終わった後、記録をまとめて関係者に連絡し、誰が何をするかを整理する作業にも時間がかかります。自動化を考えるなら、この一連の流れを見ていきます。',
-          '例えば、会議記録を次の仕事につなげる仕組みは次のように設計できます。実際に対応できる範囲は、利用する道具や社内ルールに合わせて決めることが必要です。',
+          '例えば、会議記録を次の仕事につなげる仕組みは次のように設計できます。実際に対応できる範囲は、利用する道具や社内ルールに合わせて決めます。利用できないAIや、社外サービスへの情報連携が禁止されている場合などは、希望どおりの自動化を構築できないこともあります。',
         ],
         points: ['AIが会議の文字起こしから議事録を作り、決定事項・担当者・期限を整理する。', '担当者が元の記録と照らし、連絡する相手と内容を確認して承認する。', '確認した議事録を関係者にメールやメッセージで送付し、担当者ごとの次の作業を確認できるようにまとめる。'],
       },
@@ -161,7 +161,7 @@ const baseArticles: Article[] = [
         ],
       },
     ],
-    references: ['note-harness-package', 'note-harness-evaluation', 'note-harness-improvement', 'note-harness-overevaluation'],
+    references: ['note-harness-package', 'youtube-company-rules', 'note-harness-evaluation', 'note-harness-improvement', 'note-harness-overevaluation'],
     faq: 'skills-harness-plugins',
   },
   {

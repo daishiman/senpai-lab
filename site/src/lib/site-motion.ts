@@ -7,7 +7,7 @@ export function initSiteMotion() {
   let headerHeight = 0
   let inset = 0
   let generation = 0
-  const pending = new Set<HTMLElement>()
+  const pending = new Map<HTMLElement, HTMLElement>()
 
   function barSizes() {
     const top = header?.offsetHeight ?? 0
@@ -79,15 +79,16 @@ export function initSiteMotion() {
       if (current !== observer || document.querySelector('dialog[open]')) return
       for (const entry of entries) {
         if (!entry.isIntersecting || !(entry.target instanceof HTMLElement)) continue
-        const target = entry.target
-        observer?.unobserve(target)
-        pending.delete(target)
+        const target = pending.get(entry.target)
+        if (!target) continue
+        observer?.unobserve(entry.target)
+        pending.delete(entry.target)
         if (preference.matches) continue
         if (target.hasAttribute('data-count-up')) countUp(target)
         else reveal(target)
       }
     }, { rootMargin: `-${top}px 0px -${edge}px 0px` })
-    for (const target of pending) observer.observe(target)
+    for (const element of pending.keys()) observer.observe(element)
   }
 
   // ホームは背景帯、詳細はセクション、一覧は独立した項目を観測する。
@@ -96,7 +97,10 @@ export function initSiteMotion() {
   for (const target of document.querySelectorAll<HTMLElement>('main [data-section-band], main section, main .work-list > article, main [data-motion-item], main [data-count-up]')) {
     const isNumber = target.hasAttribute('data-count-up')
     if (!isNumber && !target.hasAttribute('data-section-band') && target.closest('[data-section-band]')) continue
-    if (isNumber || target.getBoundingClientRect().top >= innerHeight - edge) pending.add(target)
+    const element = target.hasAttribute('data-section-band')
+      ? target.querySelector<HTMLElement>('.band-content') ?? target
+      : target
+    if (isNumber || element.getBoundingClientRect().top >= innerHeight - edge) pending.set(element, target)
   }
   observe()
   window.addEventListener('resize', observe)

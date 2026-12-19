@@ -171,14 +171,14 @@ export const faqGroups = {
       {
         id: 'skills-harness-plugins',
         question: '議事録から関係者への連絡、次の作業までまとめて相談できますか？',
-        answer: "はい。例えば会議の決定事項や担当者を整理し、内容を確認したうえでメールやメッセージで共有し、次の作業につなげる仕組みを一緒に考えます。利用中のサービスや権限、社内ルールによって対応できる範囲は変わります。",
+        answer: "はい。例えば会議の決定事項や担当者を整理し、内容を確認したうえでメールやメッセージで共有し、次の作業につなげる仕組みを一緒に考えます。利用できるAIや連携先の仕様・権限、社内ルールによっては、ご希望の自動化を構築できない場合があります。実現できる範囲や別の進め方を相談します。",
         points: [
           "関係者や担当者ごとに必要な情報を整理する。",
           "確定していない内容や宛先を、送付前に担当者が確認できるようにする。",
           "送付した結果と、担当者・期限・次の作業を確認できるようにする。",
         ],
-        sourceContext: "会議後の作業は導入を検討する際の想定例です。登壇とnoteでは、チームで使う手順をまとめ、結果を確かめて改善する考え方を紹介しています。",
-        references: ['youtube-skill', 'note-harness-package', 'note-harness-evaluation'],
+        sourceContext: "会議後の作業は導入を検討する際の想定例です。YouTube「AIに渡す情報の線引き」では、社内で情報の扱いを決め、そのルールに沿って仕組みを作る考え方を話しています。登壇とnoteでも手順をまとめ、実行結果を確かめて改善する方法を紹介しています。",
+        references: ['youtube-company-rules', 'youtube-skill', 'note-harness-package', 'note-harness-evaluation'],
       },
       {
         id: 'minimum-service-period',
