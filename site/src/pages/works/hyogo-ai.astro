@@ -13,7 +13,7 @@ import Base from '../../layouts/Base.astro'
 
 const title = hyogoAiLabel
 const searchTitle = `${hyogoAiLabel}｜明石のAI交流会・参加案内`
-const description = `${hyogoAiLabel}は、万壽本大嗣が仲間と立ち上げ、兵庫県明石市でAI交流会を主催するコミュニティです。開催記録、参加方法、今後の活動を紹介します。`
+const description = `仕事でAIを使っていて困ったことを、地域で気軽に聞けるように。万壽本大嗣が仲間と立ち上げた${hyogoAiLabel}の明石での交流会と参加案内です。`
 const entity = { '@context': 'https://schema.org', ...hyogoAiEntity }
 const events = works.filter(work => work.group === 'hyogo-ai')
 const faq = getFaqGroup('/works/hyogo-ai/') ?? getFaqGroup('/works/')
@@ -27,7 +27,7 @@ const faq = getFaqGroup('/works/hyogo-ai/') ?? getFaqGroup('/works/')
     <div>
       <h2 id="join-hyogo">明石でAIを学び、相談できる仲間と出会う</h2>
       <p><PhraseText text={`${currentChallenge.name}（${currentChallenge.alternateNames.join('・')}）は、${currentChallenge.introduction}`} /></p>
-      <p>仕事でAIを使う方、これから活用したい方、学生の方まで歓迎します。次の開催情報はPeatixでご確認ください。</p>
+      <p>仕事で使うAIについて聞いてみたい方も、これから学ぶ方も、学生の方も歓迎します。次の開催情報はPeatixでご確認ください。</p>
       <a class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></a>
       <a class="text-link" href={articlePath(currentChallenge.articleSlug)}>{hyogoAiLabel}を立ち上げた思い <span aria-hidden="true">→</span></a>
     </div>
@@ -46,7 +46,7 @@ const faq = getFaqGroup('/works/hyogo-ai/') ?? getFaqGroup('/works/')
     <h2 id="current-challenge-title">{currentChallenge.title}</h2>
     <div class="content-split challenge-content">
       <div>
-        <p><span class="participant-target"><SectionCount count={currentChallenge.targetParticipants} />人規模</span><PhraseText text="の交流イベントを目指し、実践例や質問を持ち寄れる機会を増やします。" /></p>
+        <p><span class="participant-target"><SectionCount count={currentChallenge.targetParticipants} />人規模</span><PhraseText text="の交流イベントを目指し、実際に仕事で試したことや困っていることを持ち寄れる機会を増やします。" /></p>
         <p><PhraseText text={currentChallenge.reflection} /></p>
       </div>
       <div class="challenge-links">

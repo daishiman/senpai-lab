@@ -36,6 +36,28 @@ class WeeklyReadingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '専門用語'):
             self.validate()
 
+    def test_public_paragraphs_description_and_core_message_reject_removed_vocabulary(self):
+        for field in ('description', 'coreMessage'):
+            original = self.draft[field]
+            for term in ('ハーネス', '化学工学', 'GitHub'):
+                self.draft[field] = original + term
+                with self.assertRaises(ValueError):
+                    self.validate()
+            self.draft[field] = original
+        self.draft['sections'][0]['paragraph'] += 'GitHub Copilotの利用も検討します。'
+        self.validate()
+        self.draft['sections'][0]['paragraph'] += 'ハーネスを使った話です。'
+        with self.assertRaises(ValueError):
+            self.validate()
+
+    def test_source_label_preserves_original_title_as_evidence_without_republishing_removed_words(self):
+        original = 'AIハーネスについて公開した記事'
+        self.source.update(title=original, publishedAt='2026-12-18T23:00:00+00:00')
+        record = self.validate()
+        self.assertEqual(self.source['title'], original)
+        self.assertEqual(record['sources'][0]['url'], self.source['url'])
+        self.assertEqual(record['sources'][0]['label'], 'YouTube（2026-12-19）｜関連する本人の発信')
+
     def test_invented_quote_and_unknown_source_are_rejected(self):
         self.draft['sections'][0]['evidence'][0]['quote'] = '成果が確実に向上すると言い切ることができます'
         with self.assertRaises(ValueError):

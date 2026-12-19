@@ -173,7 +173,7 @@ export const serviceEvidence: Record<string, { description: string; references: 
     references: ['youtube-hearing', 'akashi-workshop', 'soratoumi-ai-invitation'],
   },
   'workflows': {
-    description: 'AIへの指示や必要な機能をまとめ、結果を検証して改善する方法を公開記事で説明しています。また、地域メディアで開催案内が掲載された2026年12月6日のHyogo AIの登壇で、業務の仕組みづくりを紹介しました。',
+    description: '業務に必要な作業の順序を整理し、試した結果や問題を記録して改善する方法を公開記事で説明しています。また、地域メディアで開催案内が掲載された2026年12月6日のHyogo AIの登壇で、業務の仕組みづくりを紹介しました。',
     references: ['note-harness-package', 'note-harness-evaluation', 'akashi-event', 'youtube-event'],
   },
   'training': {

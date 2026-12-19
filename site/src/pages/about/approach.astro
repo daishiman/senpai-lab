@@ -7,7 +7,7 @@ import Base from '../../layouts/Base.astro'
 import { aboutPages, servicePath } from '../../lib/site-data'
 
 const { label } = aboutPages.approach
-const description = '現場の仕事を伺い、手順の見直しやAIの活用を含め、担当者が続けられる方法を一緒に考えます。'
+const description = 'どの仕事をAIに任せれば負担が減るか、現場の仕事をたどりながら考えます。使い始めた後も担当者自身が確認・改善できることを大切にします。'
 const outline = [
   { href: '#why', label: '仕事の流れから課題を見つける' },
   { href: '#practice', label: '日々の業務に合う方法を選ぶ' },
@@ -24,30 +24,30 @@ const outline = [
     <div class="content-column">
       <section id="why" aria-labelledby="why-title" data-interest-section="approach">
         <h2 id="why-title">仕事の流れから課題を見つける</h2>
-        <p><PhraseText text="経営者や現場の担当者と一日の仕事をたどり、引き継ぎの手間や担当者に集中する負担など、改善する課題を整理します。" /></p>
+        <p><PhraseText text="経営者や現場の担当者と、仕事を受け取ってから次の人に渡すまでを一緒にたどります。同じ情報を何度も入力していないか、確認や連絡で仕事が止まっていないかを見ていきます。" /></p>
         <p><PhraseText text="直接お会いすると、普段の会話や現場の状況から困りごとに気づくこともあります。対面で話せる機会も大切にしています。" /></p>
       </section>
 
       <section id="practice" aria-labelledby="practice-title">
         <h2 id="practice-title">日々の業務に合う方法を選ぶ</h2>
-        <p><PhraseText text="今ある道具やAI、作業手順の見直しから、課題に合う方法を小さく試します。" /></p>
+        <p><PhraseText text="今あるExcelやメールの使い方、作業手順の見直しも含めて検討します。AIを使う場合は、まず実際の仕事の一部を試し、どこまで任せると負担が減るかを確かめます。" /></p>
         <a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 
       <section aria-labelledby="trial-title">
         <h2 id="trial-title">実際の仕事で確かめる</h2>
-        <p><PhraseText text="普段使っている資料や入力をもとに、何ができれば仕事で使えるかを担当者と確認します。" /></p>
-        <p><PhraseText text="試した結果を見比べ、うまくいかない場合の扱いや仕上がりの基準も合わせながら、改善を重ねます。" /></p>
-        <a class="text-link" href={servicePath('workflows')}>AIによる業務の仕組み化を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <p><PhraseText text="例えば会議後の仕事なら、参加者への共有、担当者への連絡、次の作業の登録までを想定し、何ができれば完了かを担当者と決めます。" /></p>
+        <p><PhraseText text="普段の資料で試し、情報が不足した場合や送信前に人の確認が必要な場合も確かめます。実際の仕事で使えるよう、結果を見ながら改善を重ねます。" /></p>
+        <a class="text-link" href={servicePath('workflows')}>AI業務自動化支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 
       <section aria-labelledby="continue-title">
         <h2 id="continue-title">自分たちで続けられることを大切に</h2>
-        <p><PhraseText text="相談型の研修では、参加する方の疑問にその場でお答えします。" /></p>
-        <p><PhraseText text="仕組みづくりでは、使う資料、作業の手順、結果を確認する方法などを整理し、担当者が使い続けたり、次の人へ引き継いだりできる形を一緒に考えます。" /></p>
+        <p><PhraseText text="相談型の研修では、参加する方が自分の仕事を題材にその場で試し、疑問を解決するお手伝いをします。" /></p>
+        <p><PhraseText text="AIに任せる作業と人が判断する場面を整理します。使う資料や確認の仕方も残し、担当者が変わっても仕事を進められる形を一緒に考えます。" /></p>
         <a class="text-link" href={servicePath('training')}>AIの使い方相談・研修を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
         <div class="related-sources">
-          <p class="eyebrow">この考え方について話した記事・動画</p>
+          <p class="eyebrow">支援の進め方を話した記事・動画</p>
           <EvidenceLinks references={['note-ai-listening', 'x-discovery', 'youtube-hearing', 'youtube-prototype', 'youtube-training']} />
         </div>
       </section>
@@ -55,7 +55,7 @@ const outline = [
       <section aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="見直したい仕事や、普段の流れ、時間や手間がかかる場面をお聞かせください。" /></p>
-        <p><PhraseText text="その仕事を担当する方や、結果を確認する方にもお話を伺えると、具体的な方法を一緒に考えやすくなります。" /></p>
+        <p><PhraseText text="その仕事を担当する方や次の作業を受け取る方にもお話を伺えると、仕事全体をどう進めるか、一緒に考えやすくなります。" /></p>
         <div class="consultation-links">
           <a class="action" href="/contact/">仕事の課題を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
           <a class="text-link" href="/services/">3つの支援を比較する <span class="motion-arrow" aria-hidden="true">→</span></a>

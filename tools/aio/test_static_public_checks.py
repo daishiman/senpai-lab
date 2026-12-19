@@ -1,17 +1,45 @@
 import unittest
 
-from 公開前チェック import Page, required_routes, robots_issues, service_content_issues, sitemap_urls
+from 公開前チェック import (Page, footer_content_issues, public_language_issues, required_routes, robots_issues,
+                       service_content_issues, sitemap_urls, workflow_description_issues)
 
 
 class StaticPublicChecksTest(unittest.TestCase):
     def test_service_intent_and_evidence_are_visible_in_service_heading(self):
-        service = {"slug": "workflows", "headline": "AIハーネス構築・\n業務自動化支援"}
+        service = {"slug": "workflows", "headline": "AIによる業務の\n業務自動化支援"}
         route = "/services/workflows/"
         sections = ''.join(f'<section id="{id}"></section>' for id in ("scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"))
-        view = '<h1><span>AIハーネス構築・</span><span>業務自動化支援</span></h1><a href="/contact/">相談</a><a href="#cases">公開資料</a>' + sections
+        view = '<h1><span>AIによる業務の</span><span>業務自動化支援</span></h1><a href="/contact/">相談</a><a href="#cases">公開資料</a>' + sections
         self.assertFalse(service_content_issues({route: Page(view)}, [service]))
-        self.assertTrue(service_content_issues({route: Page(view.replace("AIハーネス構築・", "一般的な見出し"))}, [service]))
+        self.assertTrue(service_content_issues({route: Page(view.replace("AIによる業務の", "一般的な見出し"))}, [service]))
         self.assertTrue(service_content_issues({route: Page(view.replace('href="#cases"', 'href="#related"'))}, [service]))
+
+    def test_public_language_checks_visible_text_meta_attributes_and_structured_data(self):
+        for html in ('<main><span>ハー</span><span>ネス</span></main>',
+                     '<meta name="description" content="ハーネス構築">',
+                     '<meta property="og:description" content="GitHubの経験">',
+                     '<img alt="化学工学の経験">', '<button aria-label="ＧｉｔＨｕｂ">相談</button>',
+                     '<script type="application/ld+json">{"description":"化学工学の経験"}</script>',
+                     '<a href="https://github.com/example/old">過去の資料</a>',
+                     '<script type="application/ld+json">{"sameAs":["https://github.com/example"]}</script>'):
+            with self.subTest(html=html):
+                self.assertTrue(public_language_issues(Page(html), '/'))
+        clean = ('<a href="/articles/ai-harness-design/" id="skills-harness-plugins">業務自動化</a>'
+                 '<script>const internalId = "ハーネス";</script><p>GitHub Copilot</p>'
+                 '<a href="https://github.com/features/copilot">GitHub Copilot</a>'
+                 '<script type="application/ld+json">{"@id":"https://example.invalid/ハーネス", "name":"業務自動化"}</script>')
+        self.assertFalse(public_language_issues(Page(clean), '/'))
+
+    def test_workflow_description_and_normal_footer_are_required(self):
+        full = '<main>議事録を作成し、関係者へメールで共有し、次の作業につなげます。</main>'
+        self.assertFalse(workflow_description_issues(Page(full), '/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('メール', '書類')), '/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('次の作業', '資料整理')), '/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('main', 'footer')), '/'))
+        footer = '<footer><a href="/faq/">質問</a><a href="/privacy/">情報管理</a><a href="/contact/" data-interest-link="footer_contact">相談</a></footer>'
+        self.assertFalse(footer_content_issues(Page(footer), '/'))
+        self.assertTrue(footer_content_issues(Page(footer.replace('footer_contact', 'header_contact')), '/'))
+        self.assertTrue(public_language_issues(Page(footer.replace('<footer>', '<footer class="fixed-footer">')), '/'))
 
     def test_required_routes_include_article_pages(self):
         self.assertIn("/articles/ai-harness-design/", required_routes())

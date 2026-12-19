@@ -11,19 +11,26 @@ from playwright.async_api import async_playwright, TimeoutError as PlaywrightTim
 
 
 FIXED_BARS = """() => {
-  const header = document.querySelector('.site-header')?.getBoundingClientRect();
-  const footer = document.querySelector('.fixed-footer')?.getBoundingClientRect();
+  const headerElement = document.querySelector('.site-header');
+  const footerElement = document.querySelector('.site-footer');
+  const header = headerElement?.getBoundingClientRect();
+  const footer = footerElement?.getBoundingClientRect();
   const style = getComputedStyle(document.documentElement);
   const headerHeight = style.getPropertyValue('--site-header-height');
-  const footerHeight = style.getPropertyValue('--site-footer-height');
-  // カスタムプロパティはcalc(...)のままでも、実際のスクロール余白は解決済みの長さになる。
   const scrollPaddingTop = style.scrollPaddingTop;
   const scrollPaddingBottom = style.scrollPaddingBottom;
-  const ok = !!header && !!footer && header.top >= -1 && Math.abs(footer.bottom - innerHeight) <= 1 && header.bottom < footer.top
-    && Math.abs(parseFloat(scrollPaddingTop) - header.height) <= 1
-    && Math.abs(parseFloat(scrollPaddingBottom) - footer.height) <= 1;
-  return {ok, header: header?.toJSON(), footer: footer?.toJSON(), headerHeight, footerHeight,
-          scrollPaddingTop, scrollPaddingBottom, viewportHeight: innerHeight};
+  const headerPosition = headerElement && getComputedStyle(headerElement).position;
+  const footerPosition = footerElement && getComputedStyle(footerElement).position;
+  const footerLinks = footerElement && [...footerElement.querySelectorAll('a')].map(link => link.getAttribute('href'));
+  const footerOverlay = footerElement && [footerElement, ...footerElement.querySelectorAll('*')].some(element => ['fixed', 'sticky'].includes(getComputedStyle(element).position));
+  const ok = !!header && !!footer && ['sticky', 'fixed'].includes(headerPosition) && header.top >= -1
+    && header.bottom < innerHeight && Math.abs(parseFloat(scrollPaddingTop) - header.height) <= 1
+    && !footerOverlay && !document.querySelector('.fixed-footer')
+    && ['auto', '0px'].includes(scrollPaddingBottom)
+    && ['/faq/', '/privacy/', '/contact/'].every(path => footerLinks.includes(path))
+    && !!footerElement.querySelector('a[href="/contact/"][data-interest-link="footer_contact"]');
+  return {ok, header: header?.toJSON(), footer: footer?.toJSON(), headerHeight, headerPosition, footerPosition,
+          scrollPaddingTop, scrollPaddingBottom, footerOverlay, viewportHeight: innerHeight};
 }"""
 
 
@@ -127,9 +134,7 @@ async def inspect(browser, options, route, width, limiter):
                 }""")
                 viewport_name = f"{slug}-{width}-viewport.jpg"
                 await page.screenshot(path=options.output / viewport_name, type="jpeg", quality=76, timeout=90000)
-                # 長いページでは固定フッターが途中の本文を覆うため、全体撮影時だけ末尾に置く。
-                await page.screenshot(path=options.output / name, type="jpeg", quality=76, full_page=True, timeout=90000,
-                                      style=".fixed-footer { position: static !important; } body { padding-block-end: 0 !important; }")
+                await page.screenshot(path=options.output / name, type="jpeg", quality=76, full_page=True, timeout=90000)
                 result["screenshot"] = name
                 result["viewportScreenshot"] = viewport_name
             return {
@@ -189,9 +194,9 @@ def main():
     for row in failures:
         print(f'{row["page"]} {row["width"]}px HTTP={row["status"]} 見出し={row["headingCount"]} 左端差={row["headingOffset"]} '
               f'横はみ出し={row["horizontalOverflow"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 操作領域が小さい項目={row["smallControls"]} '
-              f'固定バー={row["fixedBarsOK"]} エラー={row["errors"]}')
+              f'固定ヘッダー・通常フッター={row["fixedBarsOK"]} エラー={row["errors"]}')
         if not row["fixedBarsOK"]:
-            print(f'固定バー実測 {row["fixedBars"]}')
+            print(f'ヘッダー・フッター実測 {row["fixedBars"]}')
     print(f"{len(routes)}ページ・{len(options.widths)}幅を確認。要確認 {len(failures)}件。")
     return bool(failures)
 
