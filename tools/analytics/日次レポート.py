@@ -14,6 +14,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from search_extended import collect_extended, render_extended
+
 from 週次レポート import (
     PAGE_EVENTS, SEARCH, SEARCH_AI, SEARCH_QUERIES, ga_limited, private_directory, private_output,
     request_api, safe_cell, search_report, write_report,
@@ -299,6 +301,8 @@ def render_search(day, origin, label, data):
         lines.append("取得行なし。この日の検索結果は確認できていません。")
     lines.extend(["", "検索APIは上位の行を返す仕様で全件取得は保証されません。",
                   "検索全体には生成AI面の表示とクリックも含まれます。"])
+    if data.extended is not None:
+        lines.append(render_extended(data.extended, safe_cell))
     if label == SEARCH_QUERIES:
         lines.append("匿名化された検索語は取得できません。検索語別の合計はページ別の合計と一致しない場合があります。")
     return "\n".join(lines)
@@ -389,7 +393,12 @@ def main():
             def load_search():
                 if not isinstance(search_property, str):
                     raise ValueError("Search Consoleのプロパティ識別子を確認してください。")
-                data = search_report(fetcher("search"), search_property, origin, search_day.isoformat(), search_day.isoformat(), scope)
+                fetch = fetcher("search")
+                data = search_report(fetch, search_property, origin, search_day.isoformat(), search_day.isoformat(), scope)
+                if scope == 'overall' and config.get('search_extended') is True:
+                    extended = collect_extended(fetch, search_property, origin, search_day.isoformat(),
+                                                config.get('search_platform_properties', {}))
+                    data = data._replace(extended=extended)
                 report = render_search(search_day, origin, label, data)
                 if args.archive:
                     sys.path.insert(0, str(CATALOG.parents[3] / 'tools/growth'))

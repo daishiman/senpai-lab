@@ -4,6 +4,54 @@ import { currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
 
 const baseArticles: Article[] = [
   {
+    slug: 'akashi-ai-consultation',
+    draftedOn: '2026-12-20',
+    topic: '明石のAI活用・相談・研修',
+    title: '明石でAI活用を相談したいとき｜勉強会・法人研修・業務改善の選び方',
+    description: '明石で生成AIを学びたい方、会社の業務効率化やAI導入を考えている方へ。明石での勉強会・交流会の開催と、仕事の相談を伺った経験から、目的に合う学び方・相談方法を紹介します。',
+    sections: [
+      {
+        title: 'AIについて気軽に質問できる場を探している方へ',
+        outlineTitle: '勉強会・交流会',
+        paragraphs: [
+          '私自身、AIを使い始めたときは、コミュニティで仲間と情報交換をしながら学びました。疑問を聞ける相手がいることの大切さを感じ、明石でAIの質問会や交流会を企画してきました。',
+          '2026年6月13日の明石商工会議所でのAI質問会は、社内でAIを使う際の困りごとや文章の作り方などを相談できる会として地域メディアで案内されました。12月6日にはウィズあかしでHyogo AIの交流会を主催し、仕事での活用例について話し合う場を設けました。',
+          '個人でAIを学んでいる方や、業務の悩みを他の方にも聞いてみたい方は、明石AIラボやHyogo AIの最新の開催案内をご覧ください。各回のテーマや参加条件は案内ページで確認できます。',
+        ],
+      },
+      {
+        title: '社員が自分の仕事でAIを使えるようにしたい場合',
+        outlineTitle: '法人向けAI研修',
+        paragraphs: [
+          '登壇で紹介した法人研修では、参加者の担当業務や利用経験に応じて質問に答え、操作や結果の確認を一緒に試す形をとっています。例えば報告書を作る方なら、誰に何を伝えるか、元の資料をどう渡すか、どこを確認するかが相談の材料になります。',
+          '社内で利用しているAIや、情報管理のルールも踏まえて研修内容を相談します。仕事で試したいことが少しでもあれば、それを扱うことで、日々の業務につなげやすくなります。',
+        ],
+      },
+      {
+        title: '会社の業務効率化やAI導入を依頼したい場合',
+        outlineTitle: '業務改善・AI導入',
+        paragraphs: [
+          'AIを導入する相談であっても、最初に普段の仕事を聞くことを大切にしています。2026年12月12日のnoteでも、業務の課題を洗い出したうえで、AIやいま使っている道具、仕事の手順を見直す方法から考える理由を書きました。',
+          '相談する前に、日報の転記、議事録の整理、報告の作成など、手間がかかる仕事を一つ思い浮かべてみてください。実際に行う作業、確認する人、目指す仕上がりを整理できると、どこから試すかを一緒に考えやすくなります。',
+          '12月19日のnoteでは、AIを使った簡単な自動化と、人の確認を減らして継続的に使える仕組みにする難しさについて、自分の開発経験から振り返りました。業務に合わせて試作し、実際に使った結果を確認しながら改善するため、範囲・費用・期間は相談して決めています。',
+        ],
+      },
+    ],
+    references: ['akashi-workshop', 'akashi-event', 'youtube-event-recap', 'youtube-training', 'youtube-method', 'note-ai-listening', 'x-discovery'],
+    sources: [
+      { id: 'note-task-discovery-20261212', label: 'note｜業務の課題を先に洗い出す理由', url: 'https://note.com/ishida_man/n/n6ae300a02a73' },
+      { id: 'note-realistic-automation-20261219', label: 'note｜AIによる自動化を業務で使える仕組みにする難しさ', url: 'https://note.com/ishida_man/n/n8bfcf248233d' },
+    ],
+    relatedLinks: [
+      { href: '/works/akashi-ai-lab/', label: '明石AIラボの勉強会・質問会' },
+      { href: hyogoAiPath, label: `${hyogoAiLabel}の交流会・参加案内` },
+      { href: '/services/training/', label: '法人向けAI研修の内容と費用' },
+      { href: '/services/ai-adoption/', label: 'AI導入・業務改善支援の内容と費用' },
+      { href: '/services/workflows/', label: 'AI業務自動化の支援内容と費用' },
+      { href: '/contact/', label: '仕事のAI活用について相談する' },
+    ],
+  },
+  {
     slug: 'training-by-individual-questions',
     draftedOn: '2026-12-19',
     topic: '法人向けAI研修・社員のAI活用',

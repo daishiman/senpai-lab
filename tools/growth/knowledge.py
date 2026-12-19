@@ -111,6 +111,8 @@ def archive_search(day, origin, scope, data):
     report = {
         'date': day.isoformat(), 'origin': origin, 'limited': data.limited, 'rows': data.rows,
     }
+    if getattr(data, 'extended', None) is not None:
+        report['extended'] = data.extended
     save(HISTORY / 'daily' / day.isoformat() / f'{scope}.json', report)
     upsert_daily(HISTORY, day.isoformat(), origin, scope, report)
 

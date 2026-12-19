@@ -254,3 +254,11 @@ launchctl kickstart "gui/$(id -u)/jp.senpai-lab.analytics"
 公開後、実サイトのフッターから計測に同意して操作し、GA4のリアルタイムレポートとSearch Consoleの取得状況を確認します。実装の検証は仮の測定IDで実施済みです。定点観測と自動改善は、[継続改善プラグインの手順](../../plugins/senpai-lab-growth/README.md) に従います。
 
 管理者画面への表示は [HP管理者画面の公開と初回設定](../admin-analytics/README.md) に沿って、Cloudflareの管理者認証と非公開KVを接続し、本人のログインと許可されていないアクセスの拒否を確認します。
+
+## Search Consoleの追加観測（Web・SNS）
+
+非公開の日次設定 `~/.senpai-lab/analytics.json` に `"search_extended": true` を設定すると、通常検索・生成AI面の表示/クリックに加え、国と端末、検索結果の表示形式、指名・非指名の分類、検索語とページ別の平均掲載順位、画像・動画・ニュース・Discover・マルチモーダル検索を日次集計します。生成AI面はWeb、マルチモーダル、Discoverで観測し、検索語と平均掲載順位を求めません。
+
+Search ConsoleでYouTube・X・Instagram・TikTokの対象プロパティを本人が確認・接続後、Sites APIが返す `sc-creator-profile:` から始まる正確な識別子を `"search_platform_properties": {"youtube": "<確認済みID>"}` へ指定します。追加観測はWebサイトとSNSを混ぜず、確定日別に既存の `overall.json` の `extended` 項目へ保存します。日次のSearch Console全体レポートにも取得状況・通常検索の検索語と掲載順位を表示します。検索語が匿名化されている場合や取得行がない場合、表示回数0と判定しません。
+
+公式仕様：[検索パフォーマンスAPI](https://developers.google.com/webmaster-tools/v1/searchanalytics/query)、[生成AI・プラットフォームAPI](https://developers.google.com/search/blog/2026/12/search-console-api-ai-platforms)。
