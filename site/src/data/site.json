@@ -14,14 +14,34 @@
         "url": "https://www.youtube.com/channel/UCzNFiHvnU5fTaEga3vREb2w"
       },
       {
+        "id": "note",
+        "label": "note",
+        "url": "https://note.com/ishida_man"
+      },
+      {
         "id": "x",
         "label": "X",
         "url": "https://x.com/ManjumotoDaishi"
       },
       {
-        "id": "note",
-        "label": "note",
-        "url": "https://note.com/ishida_man"
+        "id": "facebook",
+        "label": "Facebook",
+        "url": "https://www.facebook.com/daishi.manjumoto/"
+      },
+      {
+        "id": "threads",
+        "label": "Threads",
+        "url": "https://www.threads.com/@manjumoto_daishi"
+      },
+      {
+        "id": "instagram",
+        "label": "Instagram",
+        "url": "https://www.instagram.com/manjumoto_daishi/"
+      },
+      {
+        "id": "linkedin",
+        "label": "LinkedIn",
+        "url": "https://www.linkedin.com/in/manjumoto-daishi-a63256219/"
       }
     ],
     "reading": "まんじゅもと だいし"

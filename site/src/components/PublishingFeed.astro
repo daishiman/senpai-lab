@@ -18,7 +18,8 @@ const snapshot: {
 } = publishing
 
 const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
-  if (id === 'x') return []
+  // 記事・動画の一覧を取得しているのはYouTubeとnoteだけ。ほかのSNSは代表紹介とSNS欄に載せる。
+  if (id !== 'youtube' && id !== 'note') return []
   return [{
     id,
     label,

@@ -47,6 +47,15 @@ def check_links(page, url):
     assert "interest_click_header_contact" not in events(page)
     # 通常のフッターは、画面外では表示として記録しない。
     assert "interest_view_footer_contact" not in events(page)
+    # 常に見えるSNS欄：下端の帯の相談は見えた時に1回だけ記録し、右端の列では相談を出さないので記録しない。
+    # SNSのアイコンは常に見えるため、表示だけでは記録しない（押した時だけ記録する）。
+    dock_is_bar = page.locator('.social-dock').evaluate(
+        "(dock) => { const box = dock.getBoundingClientRect(); return box.width > box.height }")
+    if dock_is_bar:
+        expect_once(page, "interest_view_dock_contact")
+    else:
+        assert "interest_view_dock_contact" not in events(page)
+    assert not {"linkedin_link_impression", "facebook_link_impression"} & set(events(page)), events(page)
     for key in ("home_harness_detail", "home_harness_price"):
         page.locator(f'[data-interest-link="{key}"]').evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
         expect_once(page, "interest_view_" + key)
@@ -86,6 +95,14 @@ def check_links(page, url):
     generic = page.locator('.site-footer a[href="/faq/"]').first
     generic.click()
     assert event_parameters(page, "site_link_click").get("link_destination") == "/faq/"
+    # 常に見えるSNS欄のアイコンと相談は、押した時に記録する。
+    dock_youtube = page.locator('.social-dock a[data-publication-channel="youtube"]')
+    dock_youtube.click()
+    expect_once(page, "youtube_outbound_click")
+    if dock_is_bar:
+        page.locator('[data-interest-link="dock_contact"]').click()
+        expect_once(page, "interest_click_dock_contact")
+        assert event_parameters(page, "interest_click_dock_contact").get("link_destination") == "/contact/"
     page.locator('[data-analytics-choice="deny"]').click()
     before = events(page)
     header.focus()
@@ -214,7 +231,7 @@ def main():
                         page.set_default_timeout(10000)
                         check_dialogs(page, url)
                         context.close()
-                        print(f"{width}px・{motion} 固定ヘッダー、通常フッター、本文リンク、クリック、記事の全節、同意・フォーカス・ダイアログを確認しました。", flush=True)
+                        print(f"{width}px・{motion} 固定ヘッダー、SNS欄、通常フッター、本文リンク、クリック、記事の全節、同意・フォーカス・ダイアログを確認しました。", flush=True)
             finally:
                 browser.close()
     finally:

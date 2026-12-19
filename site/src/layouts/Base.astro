@@ -4,8 +4,11 @@ import '../styles/motion.css'
 import '@fontsource/ibm-plex-sans-jp/600.css'
 import Breadcrumbs from '../components/Breadcrumbs.astro'
 import SiteNavigation from '../components/SiteNavigation.astro'
+import SocialDock from '../components/SocialDock.astro'
+import SocialLinks from '../components/SocialLinks.astro'
 import { works } from '../data/works'
 import { analyticsId, canonicalUrl, pageOverrides, palette, site } from '../lib/site-data'
+import { primarySocialLinks } from '../lib/social'
 
 interface Props {
   title: string
@@ -130,9 +133,11 @@ const structuredData = !site.preview && entity
           <img src="/images/senpai-lab-mark.svg" width="23" height="28" alt="" />
           <span>{site.brand}</span>
         </a>
+        <SocialLinks label="SNS" links={primarySocialLinks} variant="icons" />
       </div>
       {analyticsId && <Analytics measurementId={analyticsId} />}
     </footer>
+    <SocialDock {pathname} />
   </body>
 </html>
 
@@ -178,13 +183,17 @@ const structuredData = !site.preview && entity
     --type-label: .825rem;
     --font-ui: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", sans-serif;
     --font-display: "IBM Plex Sans JP", var(--font-ui);
+    /* 画面下のSNS欄（SocialDock）の高さ。右端の縦列にする幅では0にする。 */
+    --dock-block: calc(3.5rem + 1px + env(safe-area-inset-bottom));
     scrollbar-gutter: stable;
     scroll-padding-block-start: var(--site-header-height);
+    scroll-padding-block-end: var(--dock-block);
   }
   html:has(dialog[open]) { overflow: hidden; }
   body {
     margin: 0;
     min-height: 100vh;
+    padding-block-end: var(--dock-block);
     background: var(--page);
     color: var(--text);
     font-family: var(--font-ui);
@@ -271,7 +280,7 @@ const structuredData = !site.preview && entity
   .footer-group a:is(:hover, :focus-visible) { color: var(--text); text-decoration: underline; }
   .footer-group .footer-contact { color: var(--text); font-weight: 650; }
   .footer-contact .motion-arrow { flex-shrink: 0; }
-  .footer-brand { border-top: 1px solid var(--border); padding-block: .75rem; }
+  .footer-brand { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1.5rem; border-top: 1px solid var(--border); padding-block: .75rem; }
   .footer-brand .brand { font-size: 1rem; gap: .45rem; min-height: 44px; }
   @media (max-width: 680px) {
     .footer-nav { grid-template-columns: 1fr 1fr; gap: 1rem; }
@@ -311,6 +320,13 @@ const structuredData = !site.preview && entity
   }
   @media (min-width: 1200px) {
     html { --frame-gutter: clamp(1rem, 3vw, 3.25rem); }
+  }
+  /* SNS欄を右端の縦列（幅45px）にする範囲。本文とヘッダーが列の下に入らない余白を取る。 */
+  @media (min-width: 1200px) and (min-height: 600px) {
+    html { --dock-block: 0px; --frame-gutter: 4rem; }
+  }
+  @media print {
+    html { --dock-block: 0px; }
   }
   @media (max-width: 800px) {
     html {

@@ -75,6 +75,19 @@ const service = z.object({
   agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional() }),
 })
 
+// 代表本人のアカウントだけを持つ。Peatixはグループ（団体）のページなので works.ts で管理する。
+export const personalProfileIds = ['youtube', 'note', 'x', 'facebook', 'threads', 'instagram', 'linkedin'] as const
+export type PersonalProfileId = typeof personalProfileIds[number]
+const profileHosts: Record<PersonalProfileId, string[]> = {
+  youtube: ['www.youtube.com'],
+  note: ['note.com'],
+  x: ['x.com'],
+  facebook: ['www.facebook.com'],
+  threads: ['www.threads.com'],
+  instagram: ['www.instagram.com'],
+  linkedin: ['www.linkedin.com'],
+}
+
 const configuredOrigin = import.meta.env.SITE ? new URL(import.meta.env.SITE).origin : null
 
 export const site = z.object({
@@ -88,10 +101,14 @@ export const site = z.object({
     serviceArea: text.nullable(),
     activity: text,
     profiles: z.array(z.object({
-      id: z.enum(['youtube', 'x', 'note']),
+      id: z.enum(personalProfileIds),
       label: text,
       url: z.url({ protocol: /^https$/ }),
-    })).refine(
+    }).refine(
+      // 取り違えを防ぐため、各IDのURLはそのサービスの公式ドメインに限る。
+      ({ id, url }) => profileHosts[id].includes(new URL(url).hostname),
+      'SNSのIDとURLのドメインが一致していません。',
+    )).refine(
       items => new Set(items.map(item => item.id)).size === items.length,
       '外部発信のIDが重複しています。',
     ),
