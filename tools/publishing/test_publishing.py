@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 from email.message import Message
+from html import escape
 from io import BytesIO
 from urllib.error import HTTPError, URLError
 from xml.etree import ElementTree
@@ -186,6 +187,98 @@ class RefreshTest(unittest.TestCase):
             self.assertEqual(refresh.main(), 1)
         self.assertEqual(fetch.call_count, 2)
         self.assertEqual(self.snapshot.read_bytes(), self.original)
+
+    def test_production_transient_failure_uses_latest_deployed_json(self):
+        deployed = {**self.previous, "youtube": [{**self.posts["youtube"][0],
+            "url": "https://www.youtube.com/watch?v=abcdefghijk", "title": "配信済みの最新動画"}]}
+        unavailable = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
+        with patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": "https://example.invalid"}), \
+                patch.object(refresh, "fetch_posts", side_effect=[unavailable, unavailable, self.posts["note"]]), \
+                patch.object(refresh, "sleep"), patch.object(refresh, "read_response", return_value=(
+                    json.dumps(deployed).encode(), "application/json", [])) as read:
+            self.assertEqual(refresh.main(), 0)
+        self.assertEqual(json.loads(self.snapshot.read_text()), {**deployed, "note": self.posts["note"]})
+        read.assert_called_once_with(refresh.PUBLISHED_ORIGIN + refresh.PUBLISHED_SNAPSHOT, refresh.LIMIT)
+
+    def test_terminal_feed_failure_does_not_use_deployed_cache(self):
+        for error in (HTTPError(self.profiles["youtube"], 403, "fixture", {}, None), ValueError("出典違い")):
+            with self.subTest(error=error), patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": "https://example.invalid"}), \
+                    patch.object(refresh, "fetch_posts", side_effect=error), patch.object(refresh, "read_response") as read:
+                self.assertEqual(refresh.main(), 1)
+            read.assert_not_called()
+            self.assertEqual(self.snapshot.read_bytes(), self.original)
+
+    def legacy_html(self, snapshot=None):
+        data = snapshot or self.previous
+        parts = ['<section id="other"><a data-publication-channel="youtube" href="invalid">外部</a></section>',
+                 '<section id="publishing"><section></section>']
+        for key, profile in data["sources"].items():
+            label = "video" if key == "youtube" else "note"
+            link = profile + "/videos" if key == "youtube" else profile
+            for post in data[key]:
+                parts.append(f'<a data-publication-channel="{key}" class="{label}-link" href="{escape(post["url"])}">'
+                             f'<span class="{label}-title"><span>{escape(post["title"])}</span></span>'
+                             f'<time datetime="{escape(post["publishedAt"])}"></time></a>')
+            parts.append(f'<a data-publication-channel="{key}" class="text-link" href="{link}">一覧</a>')
+        return ("".join(parts) + "</section>").encode()
+
+    def test_initial_deploy_uses_matching_legacy_html_for_failed_media(self):
+        html = self.legacy_html()
+        unavailable = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
+        legacy_missing = ValueError("HTTP 404")
+        legacy_missing.__cause__ = HTTPError(refresh.PUBLISHED_ORIGIN + refresh.PUBLISHED_SNAPSHOT, 404, "fixture", {}, None)
+        for response in (legacy_missing, (html, "text/html", [])):
+            self.snapshot.write_bytes(self.original)
+            with self.subTest(response=type(response)), patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": "https://example.invalid"}), \
+                    patch.object(refresh, "fetch_posts", side_effect=[unavailable, unavailable, self.posts["note"]]), \
+                    patch.object(refresh, "sleep"), patch.object(refresh, "read_response", side_effect=[response, (html, "text/html", [])]) as read:
+                self.assertEqual(refresh.main(), 0)
+            self.assertEqual(json.loads(self.snapshot.read_text()), {**self.previous, "note": self.posts["note"]})
+            self.assertEqual(read.call_count, 2)
+
+    def test_deployed_json_rejects_invalid_posts_and_source(self):
+        row = self.previous["youtube"][0]
+        invalid_rows = [[], [row, row], [dict(row, url="https://example.invalid/watch?v=12345678901")],
+                        [dict(row, title=" ")], [dict(row, publishedAt="bad")],
+                        [dict(row, publishedAt="2026-12-17T09:05:00")], [dict(row, title=None)],
+                        [dict(row, private_body="fixture")], [dict(row, publishedAt="2026-12-17T09:05:00+00:00"),
+                            dict(row, publishedAt="2026-12-18T09:05:00+00:00", url="https://www.youtube.com/watch?v=abcdefghijk")]]
+        invalid = [{**self.previous, "youtube": rows} for rows in invalid_rows]
+        invalid.extend([[], {**self.previous, "sources": {}}, {**self.previous, "sources": {**self.profiles, "youtube": "wrong"}}])
+        for value in invalid:
+            with self.subTest(snapshot=value), patch.object(refresh, "read_response", return_value=(
+                    json.dumps(value).encode(), "application/json", [])), self.assertRaises(ValueError):
+                refresh.published_fallback(self.profiles, ["youtube"])
+        self.assertEqual(self.snapshot.read_bytes(), self.original)
+
+    def test_deployed_note_rejects_other_author_and_thumbnail_source(self):
+        row = self.previous["note"][0]
+        for invalid in (dict(row, url="https://note.com/other/n/new"), dict(row, thumbnailUrl="https://other.invalid/image.jpg")):
+            with self.subTest(post=invalid), self.assertRaises(ValueError):
+                refresh.validated_snapshot_posts({**self.previous, "note": [invalid]}, "note", self.profiles["note"])
+        valid = dict(row, thumbnailUrl="https://assets.st-note.com/production/image.jpg")
+        self.assertEqual(refresh.validated_snapshot_posts({**self.previous, "note": [valid]}, "note", self.profiles["note"]), [valid])
+
+    def test_invalid_legacy_html_and_unavailable_snapshot_stop_production(self):
+        html = self.legacy_html()
+        unavailable = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
+        bad_html = [html.replace(b'id="publishing"', b'id="none"'),
+                    html.replace(b'12345678901', b'abcdefghijk'), html.replace(b'2026-12-17T09:05:00', b'2026-12-16T09:05:00'),
+                    html.replace(self.profiles['youtube'].encode(), b'https://www.youtube.com/channel/other'),
+                    html.replace('前回'.encode(), '別タイトル'.encode()),
+                    html.replace(b'<time datetime=', b'<time datetime="duplicate"></time><time datetime='),
+                    html.replace(b'class="video-link"', b'class="other"')]
+        for body in bad_html:
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                refresh.legacy_published_posts(body, self.profiles, ["youtube"])
+        for responses in ([(html, "text/html", []), (b'other', "text/html", [])],
+                          [(b'{}', "text/plain", [])], [(b'{', "application/json", [])],
+                          [ValueError("公開先の接続失敗")], [(b'{"sources":{}}', "application/json", [])]):
+            with self.subTest(responses=responses), patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": "https://example.invalid"}), \
+                    patch.object(refresh, "fetch_posts", side_effect=[unavailable, unavailable, self.posts["note"]]), \
+                    patch.object(refresh, "sleep"), patch.object(refresh, "read_response", side_effect=responses):
+                self.assertEqual(refresh.main(), 1)
+            self.assertEqual(self.snapshot.read_bytes(), self.original)
 
     def test_preview_preserves_failed_medium(self):
         with patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": ""}), \

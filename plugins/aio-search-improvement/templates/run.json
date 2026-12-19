@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "run_state": "pending",
+  "target_origin": null,
+  "objective": "",
+  "sources": [],
+  "queries": [],
+  "observations": [],
+  "metrics": [],
+  "findings": [],
+  "actions": [],
+  "knowledge": [],
+  "pending": [
+    "対象・検索意図・現地観測と検査は未記録"
+  ]
+}

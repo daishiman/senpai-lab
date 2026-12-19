@@ -1,4 +1,6 @@
+import csv
 import json
+from shutil import copyfile
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,12 +21,51 @@ class AioObservationTest(unittest.TestCase):
         self.origin = 'https://senpai-lab.com'
         self.end = date(2026, 12, 13)
         self.rows = aio.questions()
+        for day in (self.end - timedelta(days=7), self.end):
+            save(self.history / 'search-visibility' / f'{day.isoformat()}.json', {'origin': self.origin, 'checks': [{'url': f'{self.origin}/services/workflows/', 'verdict': 'PASS', 'google_canonical': f'{self.origin}/services/workflows/'}]})
 
     def write(self, day, identifier, answer, *, searched=True, question=None, origin=None):
         folder = self.history / 'aio' / day.isoformat()
         save(folder / 'status.json', {'origin': origin or self.origin, 'status': 'ok'})
         save(folder / f'codex-{identifier}.json', {**self.rows[identifier], 'AI': 'codex', '質問': question or self.rows[identifier]['質問'],
                                                 '回答': answer, '取得状態': '取得成功', '検索状態': '確認済み' if searched else '未確認'})
+
+    def test_fixed_search_catalog_has_unique_ids_and_existing_pages(self):
+        catalog = aio.search_catalog()
+        self.assertEqual(catalog['S008']['照合先'], '/services/ai-adoption/')
+        self.assertEqual(catalog['S027']['検索語'], '兵庫 ai')
+        self.assertEqual(len(catalog), 27)
+        self.assertEqual(set(aio.questions()), set(aio.QUESTION_ROUTES))
+
+    def test_search_catalog_rejects_duplicate_or_unmapped_entries(self):
+        root = self.history.parent / 'fixture'
+        folder = root / 'tools/aio'
+        folder.mkdir(parents=True)
+        for filename in ('senpai-lab-指名.csv', 'senpai-lab-非指名.csv', 'senpai-lab-検索語.csv'):
+            copyfile(aio.ROOT / 'tools/aio' / filename, folder / filename)
+        path = folder / 'senpai-lab-検索語.csv'
+        with path.open(newline='') as source:
+            rows = list(csv.DictReader(source))
+        for update in ({'検索ID': 'S008'}, {'検索ID': 'invalid'}, {'検索語': ''}, {'対応AI質問ID': 'Q999'}, {'照合先': '/unknown/'}):
+            with self.subTest(update=update):
+                records = [{**rows[0], **update}, *rows[1:]]
+                with path.open('w', newline='') as output:
+                    writer = csv.DictWriter(output, fieldnames=list(rows[0]))
+                    writer.writeheader()
+                    writer.writerows(records)
+                with self.assertRaises(ValueError):
+                    aio.search_catalog(root)
+        identified = folder / 'senpai-lab-指名.csv'
+        identified.write_text('質問ID,観点,質問\nQ999,試験,未対応の質問\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            aio.questions(root)
+
+    def test_unindexed_page_has_no_automatic_improvement_candidate(self):
+        previous = self.end - timedelta(days=7)
+        self.write(previous, 'Q204', '引用なし')
+        self.write(self.end, 'Q204', '引用なし')
+        save(self.history / 'search-visibility' / f'{self.end.isoformat()}.json', {'origin': self.origin, 'checks': [{'url': f'{self.origin}/services/workflows/', 'verdict': 'NEUTRAL'}]})
+        self.assertEqual(aio.candidates(self.history,self.end,self.origin), [])
 
     def test_comparable_observations_are_required_for_improvement(self):
         previous = self.end - timedelta(days=7)

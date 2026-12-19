@@ -112,7 +112,7 @@ test('概要では取得済みの日数と集計終了日が分かり、全欠�
   input.scopes.overall.current = {};
   const html = adminDashboard(input);
   assert.match(html, /訪問セッション<\/span><strong class="tile-value">—<\/strong><span class="delta muted">0\/7日取得・比較待ち/);
-  assert.match(html, /検索表示<\/span><strong class="tile-value">0<\/strong><span class="delta muted">1\/7日取得・比較待ち/);
+  assert.match(html, /検索表示<\/span><strong class="tile-value">—<\/strong><span class="delta muted">取得済み・データ行なし/);
   assert.match(html, /検索 \d+\/\d+まで/);
 });
 
@@ -211,4 +211,51 @@ test('グラフ部品は欠測を線の途切れにし、表で同じ値を確�
   assert.equal(average([null, null]), null);
   assert.equal(shortDate('bad'), '');
   assert.match(badge('unknown', 'x'), /–/);
+});
+
+test('生成AI面の空応答・明示ゼロ・Google手動観測を区別する', () => {
+  const input = structuredClone(snapshotV2);
+  input.scopes.overall.current = {};
+  input.scopes.overall.no_data = ['2026-12-15'];
+  input.scopes.overall.previous_no_data = ['2026-12-08'];
+  input.scopes.generativeAi.current = {};
+  input.scopes.generativeAi.no_data = ['2026-12-15'];
+  input.insights.aio = { end: '2026-12-19', questions: [], search_visibility:{date:'2026-12-19',status:'warning',detail:'点検済み',indexed_count:0,total:24,sitemap_registered:false},google_overviews: {
+    observed_at: '2026-12-19', observations: [
+      { query: '明石 AI導入支援', overview_seen: true, official_link_observed: false, coverage: 'visible_portion', references: ['https://example.invalid/'] },
+      { query: '明石 AIハーネス', overview_seen: true, official_link_observed: true, coverage: 'complete', references: [] },
+      { query: '別の検索語', overview_seen: false, official_link_observed: null, coverage: 'visible_portion' },
+      { query: '未観測', overview_seen: null, official_link_observed: null },
+    ] } };
+  const aio = adminDashboard(input, new URLSearchParams('view=aio'));
+  assert.match(aio, /取得済み・データ行なし/);
+  assert.match(aio, /0 \/ 24ページ/);
+  assert.match(aio, /サイトマップ<\/dt><dd>未登録/);
+  assert.match(aio, /表示範囲で未確認/);
+  assert.match(aio, /公式URLを確認/);
+  assert.match(aio, /表示なし/);
+  assert.match(aio, /引用の判定を待っています/);
+  assert.doesNotMatch(aio, /0<small>\/0問/);
+  input.insights.aio.search_visibility.indexed_count = null;
+  input.insights.aio.search_visibility.sitemap_registered = null;
+  assert.match(adminDashboard(input,new URLSearchParams('view=aio')), /Googleの登録確認<\/dt><dd>確認待ち/);
+  input.insights.aio.search_visibility.indexed_count = 24;
+  input.insights.aio.search_visibility.sitemap_registered = true;
+  assert.match(adminDashboard(input,new URLSearchParams('view=aio')), /サイトマップ<\/dt><dd>登録済み/);
+  input.scopes.generativeAi.current = { '/': [0, 0] };
+  input.scopes.generativeAi.no_data = [];
+  assert.match(adminDashboard(input, new URLSearchParams('view=aio')), /表示回数（取得行合計）<\/span><strong>0<\/strong>/);
+});
+
+test('AIOの改善効果はクリック率でなく同じ定点質問の直接出典を表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.improvements = [
+    {period_end:'2026-12-19',status:'updated',path:'/services/workflows/',effect:{scope:'aio',target_cited:true,question_id:'Q204',provider:'codex',observation_end:'2027-01-09'}},
+    {period_end:'2026-12-12',status:'updated',path:'/services/workflows/',effect:{scope:'aio',target_cited:false,question_id:'Q205',provider:'codex'}},
+    {period_end:'2026-12-05',status:'updated',path:'/services/workflows/',effect:{scope:'aio',target_cited:null}},
+  ];
+  const html=dashboard(input);
+  assert.match(html,/定点質問での直接出典 確認済み/);
+  assert.match(html,/定点質問での直接出典 未確認/);
+  assert.match(html,/定点質問での直接出典 判定待ち/);
 });

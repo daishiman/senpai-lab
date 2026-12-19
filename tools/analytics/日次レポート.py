@@ -296,7 +296,8 @@ def render_search(day, origin, label, data):
         lines.extend(f"| {safe_cell(path)} | {impressions} | {clicks} |"
                      for path, (impressions, clicks) in sorted(data.rows.items()))
     else:
-        lines.append("取得行なし。この日の検索結果は確認できていません。")
+        lines.append("取得制限・データ行なし。" if data.limited else
+                     "取得済み・データ行なし。表示・クリックの数値は確認できません。")
     lines.extend(["", "検索APIは上位の行を返す仕様で全件取得は保証されません。",
                   "検索全体には生成AI面の表示とクリックも含まれます。"])
     if label == SEARCH_QUERIES:

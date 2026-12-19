@@ -61,6 +61,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/senpai-test-venv"
           "$RUNNER_TEMP/senpai-test-venv/bin/python" -m pip install coverage==7.15.2
           "$RUNNER_TEMP/senpai-test-venv/bin/python" tools/test-coverage.py --output "$RUNNER_TEMP/senpai-coverage"
+          python3 -m unittest discover -s plugins/aio-search-improvement/scripts -p 'test_*.py'
       - name: カバレッジ検査結果を保存
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

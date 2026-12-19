@@ -3,7 +3,7 @@ import interest from '../../site/src/data/interest.json' with { type: 'json' };
 import { badge, change, chartStyles, dataTable, escape, finite, lineChart, meter, number, rankedBars, rate, shortDate, statTile, tableView } from './charts.mjs';
 import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles } from './layout.mjs';
 import { trendPage, historyStyles } from './history-panel.mjs';
-import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles } from './analytics-pages.mjs';
+import { trafficOverview, searchOverview, searchTotal, destinationsPage, audienceBreakdown, analyticsPageStyles } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationHistory } from './operation-history.mjs';
@@ -31,7 +31,7 @@ const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(va
 const list = value => Array.isArray(value) ? value : [];
 const dayCount = list => 7 - list.length;
 const views = pages => Object.values(pages ?? {}).reduce((sum, page) => sum + page.views, 0);
-const total = (rows, index) => Object.values(rows ?? {}).reduce((sum, values) => sum + values[index], 0);
+const total = searchTotal;
 const ratio = (part, whole) => finite(part) && finite(whole) && whole > 0 ? part / whole : null;
 const points = value => finite(value) ? `${change(Math.round(value * 1000) / 10)}pt` : '—';
 
@@ -62,7 +62,7 @@ function checkScope(scope) {
 
 function period(scope) {
   checkScope(scope);
-  return `<p class="muted">終了日 ${escape(scope.end)}・直近7日（${dayCount(scope.missing)}/7日取得）・前の7日（${dayCount(scope.previous_missing)}/7日取得）</p>${scope.missing.length || scope.previous_missing.length ? '<p role="status" class="notice">取得が完了していない日を含みます。欠けた日数は集計に含めていません。</p>' : ''}`;
+  return `<p class="muted">終了日 ${escape(scope.end)}・直近7日（${dayCount(scope.missing)}/7日取得）・前の7日（${dayCount(scope.previous_missing)}/7日取得）</p>${scope.missing.length || scope.previous_missing.length ? '<p role="status" class="notice">取得が完了していない日を含みます。欠けた日数は集計に含めていません。</p>' : ''}${scope.no_data?.length || scope.previous_no_data?.length ? `<p class="muted">データ行がない日：直近${number(scope.no_data?.length ?? 0)}日・前期${number(scope.previous_no_data?.length ?? 0)}日。期間比較待ちです。</p>` : ''}`;
 }
 
 function metric(label, current, previous, scope) {
@@ -113,7 +113,7 @@ function traffic(pages) {
 }
 
 function search(scope, title, id) {
-  return `<section id="${id}"><h2>${title}</h2>${period(scope)}<div class="metrics">${metric('表示回数（取得行合計）', total(scope.current, 0), total(scope.previous, 0), scope)}${metric('クリック数（取得行合計）', total(scope.current, 1), total(scope.previous, 1), scope)}</div>
+  return `<section id="${id}"><h2>${title}</h2>${period(scope)}${dayCount(scope.missing) && !finite(total(scope.current,0)) ? '<p class="notice">取得済み・データ行なし。表示回数やクリック数は未確定です。</p>' : ''}<div class="metrics">${metric('表示回数（取得行合計）', total(scope.current, 0), total(scope.previous, 0), scope)}${metric('クリック数（取得行合計）', total(scope.current, 1), total(scope.previous, 1), scope)}</div>
     ${table('ページ別の検索結果', ['ページ', '表示回数', 'クリック数', 'クリック率'], sorted(scope.current, item => item[0]).map(([path, counts]) => [path, number(counts[0]), number(counts[1]), rate(counts[0] ? counts[1] / counts[0] : null)]))}
     <p class="muted">検索全体と生成AI面には重複があります。取得行の合計です。</p></section>`;
 }
@@ -125,8 +125,8 @@ function tile(label, scope, read, spark, kind = 'count') {
   checkScope(scope);
   const value = dayCount(scope.missing) ? read(scope.current) : null;
   const previous = dayCount(scope.previous_missing) ? read(scope.previous) : null;
-  const comparable = !scope.missing.length && !scope.previous_missing.length;
-  const note = comparable ? '' : `${dayCount(scope.missing)}/7日取得・比較待ち`;
+  const comparable = !scope.missing.length && !scope.previous_missing.length && !scope.no_data?.length && !scope.previous_no_data?.length && finite(value) && finite(previous);
+  const note = comparable ? '' : dayCount(scope.missing) && !finite(value) ? '取得済み・データ行なし' : `${dayCount(scope.missing)}/7日取得・比較待ち`;
   return statTile({ label, value, previous, comparable, spark, kind, note });
 }
 
@@ -229,7 +229,7 @@ function trendSection(trend) {
   if (!days.length) return '<section id="trend"><h2>日々の推移</h2><p>推移の記録を待っています。</p></section>';
   const search = { pendingFrom: date(trend.search_end) ? trend.search_end : null, note: `検索・${shortDate(trend.search_end) || '—'}まで確定` };
   const gaNote = { note: `GA4・${shortDate(trend.ga_end) || '—'}まで` };
-  return `<section id="trend"><h2>日々の推移</h2><p class="muted">直近28日の日ごとの値です。線が途切れた日は未取得で、ゼロとは扱いません。破線は直近7日の平均、網掛けは検索データの確定待ち（約3日）です。グラフに触れると日ごとの値を表示します。</p>
+  return `<section id="trend"><h2>日々の推移</h2><p class="muted">直近28日の日ごとの値です。線が途切れた日は未取得またはデータ行がない日です。破線は直近7日の平均、網掛けは検索データの確定待ち（約3日）です。グラフに触れると日ごとの値を表示します。</p>
     <div class="charts">
       ${lineChart({ title: 'セッション数', days, values: series(trend, 'sessions'), ...gaNote })}
       ${lineChart({ title: 'ページ閲覧数', days, values: series(trend, 'views'), ...gaNote })}
@@ -254,13 +254,20 @@ function aioSection(aio) {
   const questions = list(aio.questions);
   const judged = questions.filter(row => typeof row.cited === 'boolean');
   const cited = judged.filter(row => row.cited).length;
-  const body = aio.end ? `<div class="aio-summary"><strong>${cited}<small>/${judged.length}問</small></strong><div><span>当サイトが引用された質問（判定できた質問のうち）</span>${meter(cited, judged.length, `引用 ${cited}/${judged.length}問`)}</div></div>
+  const body = aio.end ? `${judged.length ? `<div class="aio-summary"><strong>${cited}<small>/${judged.length}問</small></strong><div><span>当サイトが引用された質問（判定できた質問のうち）</span>${meter(cited, judged.length, `引用 ${cited}/${judged.length}問`)}</div></div>` : '<p class="notice">引用の判定を待っています。</p>'}
     <p class="muted">観測日 ${escape(aio.end)}・${escape(aio.detail)}</p>
     ${questions.length ? `<ul class="aio">${questions.map(row => `<li>${row.cited === true ? badge('good', '引用あり') : row.cited === false ? badge('critical', '引用なし') : badge('neutral', '判定できず')}<div><p>${escape(row.question)}</p><small>想定ページ ${escape(row.target)}・公式URL ${number(row.official_urls)}件・${escape(row.provider ?? '—')}</small></div></li>`).join('')}</ul>` : '<p class="muted">判定できた質問がありません。</p>'}`
     : `<p>${escape(aio.detail || '初回の観測待ち')}</p>`;
   const observations = list(aio.history);
   const past = observations.length ? `<details class="more"><summary>過去の引用観測（${observations.length}回）</summary>${rankedBars(observations.slice(-8).map(row=>({label:row.date,value:row.cited,previous:null})),{unit:'問'})}${dataTable(['観測日','判定できた質問','引用あり','引用割合'],observations.slice().reverse().map(row=>[row.date,number(row.judged),number(row.cited),rate(ratio(row.cited,row.judged))]))}<p class="muted">判定できた質問の数を併記しています。</p></details>` : '';
-  return `<section id="aio"><h2>AI検索での引用（AIO）</h2><p class="muted">定点の質問を生成AIに尋ね、当サイトが引用されたかを記録しています。第三者AIの回答は観測記録として扱います。</p>${body}${past}</section>`;
+  const visibility = object(aio.search_visibility) ? aio.search_visibility : null;
+  const visibilitySection = visibility ? `<section><h3>Googleの公開・インデックス状況</h3><p class="muted">点検日 ${escape(visibility.date)}・${escape(visibility.detail)}</p><dl class="status-list"><div><dt>Googleの登録確認</dt><dd>${finite(visibility.indexed_count) ? `${number(visibility.indexed_count)} / ${number(visibility.total)}ページ` : '確認待ち'}</dd></div><div><dt>サイトマップ</dt><dd>${visibility.sitemap_registered === true ? '登録済み' : visibility.sitemap_registered === false ? '未登録' : '確認待ち'}</dd></div></dl></section>` : '<p class="muted">Googleへの登録状況は初回点検待ちです。</p>';
+  const google = object(aio.google_overviews) ? aio.google_overviews : null;
+  const googleRows = list(google?.observations).map(row => [row.query, row.overview_seen === true ? '表示あり' : row.overview_seen === false ? '表示なし' : '未確認',
+    row.official_link_observed === true ? '公式URLを確認' : row.official_link_observed === false && row.coverage === 'visible_portion' ? '表示範囲で未確認' : row.official_link_observed === false ? '引用なし' : '判定待ち',
+    list(row.references).join('、') || '—']);
+  const googleSection = google ? `<section><h3>GoogleのAIによる概要（手動観測）</h3><p class="muted">観測日 ${escape(google.observed_at)}。検索画面の確認範囲を記録します。</p>${dataTable(['検索語','AI概要','当サイトのURL','表示された出典'],googleRows,{text:[1,2,3]})}</section>` : '<p class="muted">GoogleのAI概要は手動観測待ちです。</p>';
+  return `<section id="aio"><h2>AI検索での引用（AIO）</h2>${visibilitySection}${googleSection}<section><h3>生成AIへの定点質問</h3><p class="muted">同一質問と条件で観測し、対象ページへの直接引用を確認します。</p>${body}${past}</section></section>`;
 }
 
 function essenceSection(essence, readings) {
@@ -292,10 +299,10 @@ function improvementSection(items) {
     const after = object(row.after) ? Object.entries(row.after) : [];
     return `<article class="improvement"><p class="when"><strong>${escape(row.period_end)}</strong> ${state(row.status, IMPROVEMENT)} <code>${escape(row.path ?? 'ページ未選定')}</code></p>
       <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('反映', row.status === 'updated' ? 'good' : 'neutral', row.status === 'updated' ? '' : row.detail)}${step('効果測定', measured, effect ? '' : row.next_evaluation ? `${row.next_evaluation}に測定予定` : '')}</ol>
-      ${effect ? `<p class="effect">クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} <strong>${points(effect.difference)}</strong><small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。因果関係は追加検証が必要です。</small></p>` : ''}
+      ${effect?.scope === 'aio' ? `<p class="effect">定点質問での直接出典 ${effect.target_cited === true ? '確認済み' : effect.target_cited === false ? '未確認' : '判定待ち'}<small>${escape(effect.question_id ?? '—')}・${escape(effect.provider ?? '—')}・観測日 ${escape(effect.observation_end ?? '—')}</small></p>` : effect ? `<p class="effect">クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} <strong>${points(effect.difference)}</strong><small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。因果関係は追加検証が必要です。</small></p>` : ''}
       ${after.length ? `<details class="table-view"><summary>反映した内容</summary><dl class="facts">${after.map(([key, value]) => `<div><dt>${escape({ title: 'タイトル', description: '説明文', cta: '行動の呼びかけ' }[key] ?? key)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl></details>` : ''}</article>`;
   }).join('');
-  return `<section id="improvements"><h2>改善の記録</h2><p class="muted">AIの提案 → 独立評価 → 反映 → 効果測定の順に進みます。効果は反映前後のクリック率の差です。</p>${cards || '<p class="muted">改善の記録はまだありません。</p>'}</section>`;
+  return `<section id="improvements"><h2>改善の記録</h2><p class="muted">AIの提案 → 独立評価 → 反映 → 効果測定の順に進みます。検索や導線の効果はクリック率、AIOは同じ質問での直接出典を確認します。</p>${cards || '<p class="muted">改善の記録はまだありません。</p>'}</section>`;
 }
 
 function systemSection(system, snapshot) {

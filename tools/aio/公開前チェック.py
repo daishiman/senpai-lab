@@ -22,6 +22,7 @@ from verify_deployed import BLOCKED_ROBOTS
 REQUIRED_PAGES = {
     "/", "/about/", "/about/approach/", "/about/profile/", "/ai-policy/", "/articles/", "/contact/",
     "/customer-harassment-policy/", "/faq/", "/news/", "/privacy/", "/services/", "/works/",
+    "/works/akashi-ai-lab/", "/works/hyogo-ai/", "/works/practice/",
 }
 
 

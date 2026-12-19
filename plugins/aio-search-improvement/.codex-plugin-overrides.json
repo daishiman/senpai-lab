@@ -1,0 +1,10 @@
+{
+  "output_language": "ja",
+  "portable_manifest": true,
+  "interface": {
+    "displayName": "AI検索・SEO改善",
+    "shortDescription": "根拠と実測に基づくサイト改善",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

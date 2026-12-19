@@ -18,6 +18,8 @@ import sqlite3
 import sys
 from zoneinfo import ZoneInfo
 
+from knowledge import search_data_state
+
 ROOT = Path(__file__).resolve().parents[2]
 JST = ZoneInfo('Asia/Tokyo')
 DATABASE = 'analytics-history.sqlite3'
@@ -45,8 +47,8 @@ def connect(root=ROOT):
     return db
 
 
-def digest(*files):
-    value = hashlib.sha256()
+def digest(*files, salt=b''):
+    value = hashlib.sha256(salt)
     for file in files:
         value.update(file.name.encode() + b'\0' + (file.read_bytes() if file.is_file() else b''))
     return value.hexdigest()
@@ -86,6 +88,11 @@ def search(db, day, scope, data):
     db.execute('DELETE FROM daily_metrics WHERE day = ? AND source = ?', (day, source))
     db.execute('DELETE FROM search_pages WHERE day = ? AND scope = ?', (day, scope))
     if not valid(data, day):
+        return
+    state = search_data_state(data, scope)
+    if state == 'missing':
+        raise ValueError('検索の集計行が不正です')
+    if state != 'observed':
         return
     rows = data['rows']
     put_metric(db, day, source, 'impressions', sum(values[0] for values in rows.values()))
@@ -199,7 +206,9 @@ def ingest(root=ROOT, monitor_file=None):
     counts = {'imported': 0, 'unchanged': 0, 'skipped': []}
     try:
         for label, files, handler in units(history, monitor_file):
-            value = digest(*files)
+            # 旧版が空応答を0と記録した日を、原本を保持したまま一度だけ再集計する。
+            search_daily = label.startswith('daily/') and label.endswith(('/overall.json', '/generativeAi.json'))
+            value = digest(*files, salt=b'search-empty-v1\0' if search_daily else b'')
             if not fresh(db, label, value):
                 counts['unchanged'] += 1
                 continue

@@ -54,6 +54,8 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
                 continue
             scope = analysis['scopes'][source]
             snapshot['scopes'][source] = {key: scope[key] for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
+            if source != 'ga4':
+                snapshot['scopes'][source].update({key: scope[key] for key in ('no_data', 'previous_no_data') if key in scope})
             if source == 'ga4':
                 for period in ('current', 'previous'):
                     metrics = snapshot['scopes'][source][period]

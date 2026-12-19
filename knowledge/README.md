@@ -6,4 +6,6 @@
 
 監視する項目の定義は [monitoring/](monitoring/README.md) で Git 管理します。観測値は `local/analytics-history.sqlite3` に貯めます。
 
+[AI検索・SEOの改善ナレッジ](aio/README.md)
+
 [実行方法](../plugins/senpai-lab-growth/README.md)

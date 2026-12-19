@@ -1,0 +1,50 @@
+# 観測記録と測定方法
+
+`../templates/run.json` は空の記録用テンプレート。対象プロジェクトの非公開保存先にコピーし、実測と根拠を追記する。下記の項目名・識別子は `../scripts/validate_run.py` の契約と一致する。文字列の例示や選択肢はそのまま実測として保存しない。
+
+## 実行記録
+
+- `version` = `1`、`target_origin` は公開HTTPSオリジン（末尾スラッシュなし）、`objective` は利用者の具体的な目的。`run_state` は `complete` / `pending`。完了は検索語・完全観測・発見事項・検査済み施策・知見がそろい、宣言された `pending` が空の状態。公式計測を利用する場合は取得状態も照合する。観測がない、部分観測、検査未実施、データ取得不能の場合は `pending` として実際の理由と次回確認事項を記録する。改善不要と判断した場合も、その判断に至った確認を検査済み施策として記録する。
+- `sources` は `{id, kind, locator, checked_at, summary}` のリスト。`kind` は `first_party`（本人の発信・正本・公式企業資料）、`technical_check`（公開レスポンスや検査）、`search_capture`（実際の検索UI・応答証跡）、`provider_report`（検索事業者の集計）、`other`（その他現地資料）。`locator` は実際に確認したURL、または証跡ファイルへの参照。日付と時刻はISO 8601、タイムゾーン付き。本文を転載せず必要な要約と判定範囲を保持する。
+- `queries` は `{id, query, brand, intent, target_url}` のリスト。`brand` は `branded` / `non_branded` / `unknown`、`intent` は調査者が根拠を付けた意図、`target_url` は対象サイトの代表ページ。ブランドの有無は集計事業者の独自分類と区別する。
+- `findings` は `{id, kind, statement, evidence_ids}` のリスト。`kind` は `official_requirement` / `official_recommendation` / `research_hypothesis` / `first_party_fact` / `observation` / `hypothesis`。外部カタログの根拠IDと現地資料・観測・公式レポートのIDを参照する。公式要件・推奨と研究仮説にはカタログの該当種別を必ず関連付ける。`observation` には `technical_check` の資料ID、実測済み `observations` または `metrics` のIDが必要。
+- `actions` は `{id, target_url, finding_ids, change, verification, status, result, evidence_ids}` のリスト。`verification` は事前に決めた検査・観測条件、`status` は `planned` / `implemented` / `verified` / `blocked`。`verified` は `technical_check` の資料IDまたは実測済み `observations` / `metrics` のIDを参照する。一次資料のみや未観測のレコードを検査結果として扱わず、公開後の事業効果を含めるのは実際にその効果を観測した場合とする。
+- `knowledge` は `{id, action_id, lesson, conditions, confidence, evidence_ids}` のリスト。`confidence` は `hypothesis` / `observed`。`observed` には技術検査または実測済みの観測・公式集計の根拠IDが必要。証拠のない成果を追加しない。`pending` は観測待ち・制約・未接続などの文字列のリスト。
+
+## 個別の検索観測
+
+`observations` の項目は次の通り。
+
+| 項目 | 内容 |
+|---|---|
+| `id`, `query_id` | 一意な測定IDと既存の検索語ID |
+| `surface` | `google_web`、`google_ai_overview`、`google_ai_mode`、`chatgpt_search`、`bing_web`、`bing_ai_summary`、`copilot`、`perplexity`、`other_web`、`other_ai` のいずれか |
+| `phase` | `before` / `after` / `followup` |
+| `observed_at` | タイムゾーン付きISO 8601日時 |
+| `conditions` | `{service, language, region, device, session, mode, model, depth}`。すべて文字列（不明は `unknown`）、`depth` は通常検索で確認した自然検索順位の件数（正整数）、AI応答では `null`。モデル名やログイン状態が不明なら記録上も不明。個人名・アカウントIDは含めない |
+| `status` | `observed` / `unavailable` / `error` / `not_observed` |
+| `feature_present` | 実際に検索結果または対象検索機能の回答を確認できたら `true`。Googleの実検索にAIOが出なかった場合に限り `false`。取得不能・未観測は `null` |
+| `coverage` | 観測範囲の全体を確認した `complete`、一部しか見ていない `partial`、観測できない場合は `null`。AIO非表示を確定する場合は `complete` が必要。部分観測では `note` に実際に確認した範囲を書く。 |
+| `target_links` | 指定サービスの観測範囲内で表示された対象サイトのURLのリスト。機能が無い・未観測では `null`。観測範囲内にリンクなしを `[]` とする。部分観測では回答全体にリンクがないとの結論に使えない |
+| `target_rank` | 通常検索の自然検索順位。対象サイトが観測範囲にない場合や順位を確認できない場合は `null`。AI応答も `null` |
+| `mentioned` | AI本文で対象の言及を確認したら `true`、完全観測で言及なしなら `false`。部分観測で言及が確認できない場合、通常検索、機能なし、未観測は `null` |
+| `evidence_id` | `search_capture` の資料ID（観測済みは必須。失敗・未観測は `null` 可） |
+| `note` | 観測に関する条件や取得不能の理由 |
+
+`target_links` を各サービス間で混ぜない。キャプチャを開いて対象ページへのリンクか確認し、別ドメインの転載やリンクを数えない。AIでの言及のみとリンク付き出典は別。特定製品の実UIで確認できなかったときは `other_web` / `other_ai` や `not_observed` を使う。直接Googleの通常検索を確認できない場合、`google_web` としない。
+
+同じ検索語・検索機能・条件の観測のみ前後で比較する。機能出現率はAIO表示ありの回数÷実際にGoogleで確認した回数、引用付き回答の割合は完全に確認した回答のうち対象サイトへのリンクがあった回答数÷完全に確認した回答数とする。部分観測ではリンクがあったことは記録できるが、完全回答の分母・分子には混ぜず別の件数で示す。完全回答がゼロなら割合は `null`。機能出現率は表示を確認できた部分観測も含め、AIO非表示を全体確認した検索と合わせて集計する。分母と失敗・未観測を併記する。1回の回答に対象サイトのリンクが複数あっても、回答の割合では1回。同じキャプチャの同じ検索語・検索機能の組は、別IDや別フェーズにして再計上しない。通常検索の観測は順位と確認した件数を使用し、AIの表示・引用割合へ加えない。`unknown` を含む条件の比較は参考値であり、同じと断定しない。検索結果は時間や個人化・モデル変更で変わるため、独立した複数回の観測と変更の反映日を記録する。
+
+## 検索事業者の集計
+
+`metrics` は個別検索記録とは別のリスト。各行を `{id, provider, scope, property, period_start, period_end, time_zone, dimensions, aggregation, data_state, status, values, evidence_id, note}` として記録する。
+
+- `provider: google_search_console`、`scope: overall` または `generativeAi`。`dimensions` は `{type, group, filters}` で実際の取得条件を残す。`type` は `web`、`webMultimodal`、`discover`、`group` は対象ディメンション名から行の値へのマッピング、`filters` もマッピング。`aggregation` はAPIが返した集計単位、`data_state` は `final` / `all` など。期間はPT日付で記録する。`generativeAi` では `page`、`country`、`device`、`date` またはグループなしを利用し、クエリ、平均順位は含めない。`values` は `clicks`、`impressions`、`ctr`（0〜1、表示ゼロなら `null`）、`overall` かつ `type` が `discover` 以外の場合のみ任意の `position`。`overall` は生成AIの表示・クリックも含むため、単純合算しない。ページ集計とプロパティ集計は別に扱う。
+- `provider: bing_webmaster_tools`、`scope: ai_performance`。`dimensions` には対象機能・期間・グラウンディングクエリ・ページ等の条件を、`aggregation` は公式レポートの単位を記録する。`values` は `total_citations`、任意の `citation_share`（0〜1）。引用占有率は同一グラウンディングクエリの全サイトの引用本数を分母とする。`citation_share` 単独の行も記録できるが、`dimensions.grounding_query` が必須。Googleの回答割合やCTRに合算しない。
+- `status: observed` は実際に公式取得で値が得られた行。`empty_response`、`unavailable`、`error`、`not_observed` は `values: null` とし、ゼロで補わない。取得した証跡は `provider_report` の `evidence_id` に紐付ける。正式なGSC AI検索APIは2026-05-18以降の履歴、`web` の `generativeAi` はAIOとAI Modeの合計で区別できない。GSC Insightsのクエリグループ別表示割合はUIの区間表示のため、観測根拠として別途保存しAPIのクエリ値に変換しない。
+
+## 判定
+
+- `validate_run.py` は構造整合、根拠の参照、分母、欠測値、比較条件を検査する。出力はサンプルの集計であり順位・検索エンジン全体の成果を証明しない。
+- 実際の検索結果・引用先やページ品質は保存した証跡から人または独立した読み取り専用レビューで照合する。
+- `valid: true` は記録構造の整合を示す。`run_state: pending` の場合、`unmet_checks` と `pending` が残る。観測・施策・知見がそろい、未達を解消してから `complete` とする。実測前後の数値から因果関係を断定しない。

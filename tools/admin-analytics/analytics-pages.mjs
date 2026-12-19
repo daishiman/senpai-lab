@@ -3,7 +3,12 @@ import interest from '../../site/src/data/interest.json' with { type: 'json' };
 import { badge, change, dataTable, escape, finite, number, rankedBars, rate, statTile } from './charts.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
-const sum = values => values.reduce((result, value) => result + value, 0);
+export function searchTotal(rows, index) {
+  const values = Object.values(rows ?? {}).map(row => row?.[index]).filter(finite);
+  return values.length ? values.reduce((result, value) => result + value, 0) : null;
+}
+export const searchComparable = scope => Boolean(scope && !scope.missing?.length && !scope.previous_missing?.length &&
+  !scope.no_data?.length && !scope.previous_no_data?.length && finite(searchTotal(scope.current, 0)) && finite(searchTotal(scope.previous, 0)));
 const complete = scope => scope && !scope.missing?.length && !scope.previous_missing?.length;
 const received = scope => scope && Array.isArray(scope.missing) && scope.missing.length < 7;
 const n = value => finite(value) ? number(value) : '未取得';
@@ -33,12 +38,12 @@ export function trafficOverview(scope) {
 export function searchOverview(scope) {
   if (!received(scope)) return '<section><h2>検索での発見</h2><p class="notice">Search Consoleの確定データを待っています。</p></section>';
   const current = scope.current, previous = scope.previous;
-  const impressions = rows => sum(Object.values(rows ?? {}).map(row => row[0]));
-  const clicks = rows => sum(Object.values(rows ?? {}).map(row => row[1]));
+  const impressions = rows => searchTotal(rows, 0);
+  const clicks = rows => searchTotal(rows, 1);
   const ratio = rows => impressions(rows) > 0 ? clicks(rows) / impressions(rows) : null;
-  const compare = complete(scope);
+  const compare = searchComparable(scope);
   const tiles = [['表示回数', impressions, 'count'], ['クリック数', clicks, 'count'], ['クリック率', ratio, 'rate']].map(([label, read, kind]) => statTile({ label, value: read(current), previous: read(previous), comparable: compare, kind }));
-  return `<section><h2>検索結果からどれだけ訪問されたか</h2><p class="muted">${escape(scope.end)}までの7日間・${7-scope.missing.length}/7日取得（取得行の合計）</p><div class="tiles">${tiles.join('')}</div><div class="split">${comparisonBlock('ページ別の検索表示', comparisonRows(current, previous, compare, row => row?.[0]))}${comparisonBlock('ページ別の検索クリック', comparisonRows(current, previous, compare, row => row?.[1]))}</div></section>`;
+  return `<section><h2>検索結果からどれだけ訪問されたか</h2><p class="muted">${escape(scope.end)}までの7日間・${7-scope.missing.length}/7日取得（取得行の合計）</p>${!finite(impressions(current)) ? '<p class="notice">取得済み・データ行なし。表示回数やクリック数は未確定です。</p>' : scope.no_data?.length ? `<p class="notice">${number(scope.no_data.length)}日はデータ行がなく、期間比較を待っています。</p>` : ''}<div class="tiles">${tiles.join('')}</div><div class="split">${comparisonBlock('ページ別の検索表示', comparisonRows(current, previous, compare, row => row?.[0]))}${comparisonBlock('ページ別の検索クリック', comparisonRows(current, previous, compare, row => row?.[1]))}</div></section>`;
 }
 
 // 現行の各リンク定義を説明する参照表。過去の実際の遷移先とは区別する。

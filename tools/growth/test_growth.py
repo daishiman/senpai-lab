@@ -102,6 +102,24 @@ class GrowthTest(unittest.TestCase):
             with sqlite3.connect(Path(folder) / 'analytics-history.sqlite3') as connection:
                 self.assertEqual(connection.execute("SELECT count(*) FROM analyses WHERE kind='period'").fetchone()[0], 1)
 
+    def test_successful_empty_days_are_not_missing_or_measured_zero(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder)):
+            end = date(2026, 12, 13)
+            origin = 'https://example.com'
+            for offset in range(14):
+                day = end - timedelta(days=offset)
+                rows = {'/services/workflows/': [200, 1 if offset < 7 else 20]} if offset != 1 else {}
+                knowledge.save(Path(folder) / 'daily' / day.isoformat() / 'overall.json', {
+                    'date': day.isoformat(), 'origin': origin, 'limited': False, 'rows': rows,
+                })
+            scope = knowledge.analyze(origin, end)
+            overall = scope['scopes']['overall']
+            self.assertEqual(overall['missing'], [])
+            self.assertEqual(overall['no_data'], [(end - timedelta(days=1)).isoformat()])
+            self.assertEqual(overall['previous_no_data'], [])
+            self.assertEqual(overall['current']['/services/workflows/'], [1200, 6])
+            self.assertEqual(scope['opportunities'], [])
+
     def test_two_complete_periods_identify_ctr_decline(self):
         with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder)):
             end = date(2026, 12, 13)
