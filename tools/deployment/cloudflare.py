@@ -85,7 +85,23 @@ def deployment_config(env, client, output):
     print('本番Pagesと2つのD1、分析KVの設定を照合しました。')
 
 
-def record(env, client, output, *, kind, status, stage):
+def monitor_config(env, output):
+    project = required(env, 'PAGES_PROJECT', PROJECT)
+    database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
+    domain_ready = env.get('DOMAIN_CONNECTED') == 'true'
+    origin = env.get('SITE_ORIGIN') if domain_ready else f'https://{project}.pages.dev'
+    if domain_ready and origin != 'https://senpai-lab.com':
+        raise ValueError('監視する独自ドメインを確認してください')
+    config = {'name': f'{project}-monitor', 'main': str(ROOT / 'tools/deployment/health-worker.mjs'),
+              'compatibility_date': '2026-04-28', 'account_id': required(env,'CLOUDFLARE_ACCOUNT_ID',IDENTIFIER),
+              'workers_dev': False, 'preview_urls': False, 'triggers': {'crons': ['*/30 * * * *']},
+              'observability': {'enabled': True},
+              'vars': {'PUBLIC_ORIGIN': origin, 'RELEASE_SHA': required(env,'GITHUB_SHA',re.compile(r'[0-9a-f]{40}'))},
+              'd1_databases': [{'binding': 'ANALYTICS_HISTORY_DB', 'database_id': database, 'database_name': 'senpai-lab-analytics-history'}]}
+    output.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
+
+
+def record(env, client, output, *, kind, status, stage, restore_folder=None):
     run_id = required(env, 'GITHUB_RUN_ID', re.compile(r'\d+'))
     attempt = int(required(env, 'GITHUB_RUN_ATTEMPT', re.compile(r'\d+')))
     commit = required(env, 'GITHUB_SHA', re.compile(r'[0-9a-f]{40}'))
@@ -99,6 +115,18 @@ def record(env, client, output, *, kind, status, stage):
         client.query(database, '''INSERT INTO operation_runs(run_id,attempt,kind,commit_sha,status,stage,run_url,checked_at)
           VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(run_id,attempt,kind) DO UPDATE SET
           status=excluded.status,stage=excluded.stage,checked_at=excluded.checked_at''', list(entry.values()))
+        restore = {}
+        if restore_folder:
+            for binding in DATABASES:
+                path = restore_folder / f'{binding}.json'
+                if path.is_file():
+                    # 復元地点だけを抽出する。CLIの詳細ログや資格情報は公開成果物に含めない。
+                    found = re.search(r'\b(?:[0-9a-f]{8}-){2,3}[0-9a-f]{24,64}\b',path.read_text(),re.I)
+                    if found:
+                        restore[binding] = found.group(0)
+        if restore:
+            client.query(database, "INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES('deployment_restore',?,?,?) ON CONFLICT(kind,record_key) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at",
+                         [f'{run_id}-{attempt}',json.dumps(restore),entry['checked_at']])
     print(f'{kind} {status} の記録を保存しました。')
 
 
@@ -107,21 +135,25 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     prepare = sub.add_parser('prepare')
     prepare.add_argument('--output', type=Path, required=True)
+    prepare.add_argument('--monitor-output', type=Path)
     log = sub.add_parser('record')
     log.add_argument('--output', type=Path, required=True)
     log.add_argument('--kind', choices=['deployment', 'health'], required=True)
     log.add_argument('--status', choices=['success', 'failure', 'cancelled', 'skipped'], required=True)
-    log.add_argument('--stage', choices=['verification', 'migration', 'upload', 'smoke', 'complete', 'public-check'], required=True)
+    log.add_argument('--stage', choices=['verification', 'migration', 'upload', 'smoke', 'monitor', 'complete', 'public-check'], required=True)
     log.add_argument('--artifact-only', action='store_true')
+    log.add_argument('--restore-folder', type=Path)
     args = parser.parse_args()
     try:
         if args.action == 'prepare':
             deployment_config(os.environ, Cloudflare(), args.output)
+            if args.monitor_output:
+                monitor_config(os.environ,args.monitor_output)
         else:
             # D1が未準備の初回失敗でも、GitHub側のログは保持する。
             record(os.environ, None, args.output, kind=args.kind, status=args.status, stage=args.stage)
             if not args.artifact_only:
-                record(os.environ, Cloudflare(), args.output, kind=args.kind, status=args.status, stage=args.stage)
+                record(os.environ, Cloudflare(), args.output, kind=args.kind, status=args.status, stage=args.stage, restore_folder=args.restore_folder)
     except (OSError, URLError, ValueError, KeyError, TypeError) as error:
         print(f'Cloudflare連携の処理に失敗しました（{type(error).__name__}）。設定とGitHub実行記録を確認してください。', file=sys.stderr)
         return 1

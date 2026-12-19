@@ -5,12 +5,12 @@
 このMacの `jp.senpai-lab.monitor` は30分間隔、独立した `jp.senpai-lab.monitor-watchdog` は15分間隔で実行します。監視結果が75分以上更新されない場合は停止を検知し、登録済みで実行中でない監視を一度だけ再実行します。
 
 - 公開先のHTML、正規URL、検索除外設定、robots.txt、サイトマップ、主要資産、相談窓口へのリンクを確認します。公開前は接続待ちとして表示し、本番公開が確認できた後の不達を障害として扱います。
-- ローカルの静的ビルドは生成時の `build-info.json` と現行ソースの識別情報を比較します。GitHub Actionsは配信と公開監視の定期実行の両方を、日次更新は取得結果と公開投稿の鮮度、アクセス集計は予定対象日と実際の保存結果を確認します。
+- ローカルの静的ビルドは生成時の `build-info.json` と現行ソースの識別情報を比較します。GitHub Actionsは配信、Cloudflare Cronは公開監視、日次更新は取得結果と公開投稿の鮮度、アクセス集計は予定対象日と実際の保存結果を確認します。
 - 常駐プレビューの有無にかかわらず、有効な静的出力を一時ローカルサーバーで配信し、出力または検査の変更後と1日1回、全ページ×2幅・代表操作（通常/軽減モーション・設定切替等）を確認します。古いビルドしかない場合には再生成待ちと表示します。
 - 定期ジョブが失敗した場合は、同一障害について一度だけ再実行を依頼します。継続する障害は原因確認の対象として残します。観測結果と試行日時を先に保存し、再実行の途中中断や結果不明でも重複を防ぎます。新規障害と復旧時にはMacのローカル通知を出します。
 - 最新の状況は `~/.senpai-lab/monitoring/監視状況.md`、状態変化は同じフォルダーの `history.jsonl`、実行ログは `scheduler.log` に保存します。設定した場合はObsidianにも監視状況とAI改善記録を保存します。
 
-[本番監視ワークフロー](../../.github/workflows/site-health.yml) は、公開リポジトリで配信が有効になった後、1時間ごとに公開URLを点検します。Macの稼働に依存しません。GitHub Actionsの公開リポジトリ向け標準ランナーを使います。［[GitHub Actionsの利用料金](https://docs.github.com/en/actions/concepts/billing-and-usage)］
+[Cloudflareの本番監視Worker](../deployment/health-worker.mjs) は30分ごとに公開URLを点検し、結果を非公開D1およびWorkers Logsに保持します。Macの稼働に依存せず、GitHub Actionsはテストと配信に使用します。[無料枠と本番CI/CD](../deployment/README.md)
 
 ## AIによる改善
 
@@ -39,4 +39,4 @@ python3 tools/monitoring/install-local.py \
   --origin https://senpai-lab.com --repo daishiman/senpai-lab
 ```
 
-契約設定で追加クレジットの自動購入がオフと確認した場合、同じコマンドに `--enable-ai` を追加します。停止するときは `--disable-ai` を追加します。Macがスリープ・停止中は監視とCodexのローカル実行は遅延します。公開後はGitHub Actionsによる監視が補います。
+契約設定で追加クレジットの自動購入がオフと確認した場合、同じコマンドに `--enable-ai` を追加します。停止するときは `--disable-ai` を追加します。Macがスリープ・停止中はローカルの監視とCodexの実行は遅延します。公開後はCloudflare Cronの監視が補います。

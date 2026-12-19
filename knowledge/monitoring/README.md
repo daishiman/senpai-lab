@@ -25,4 +25,4 @@ python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" db
 
 同じDBファイルには、`tools/growth/analytics_history.py` が日次の生データ（`daily_aggregates` など）も保存します。この定義の表とは名前が重ならないので、互いに影響しません。
 
-本番では匿名の日次集計・期間分析・監視を分析履歴D1へ差分同期します。GitHub Actionsの配信と毎時監視の実行結果はD1の `operation_runs` に保存し、管理画面の稼働状況で確認します。項目・定義は `migrations/analytics/`、同期処理は `tools/growth/d1_history_sync.py` と `tools/deployment/cloudflare.py` で管理します。[CI/CDと履歴の運用](../../tools/deployment/README.md)
+本番では匿名の日次集計・期間分析・監視を分析履歴D1へ差分同期します。GitHub Actionsの配信結果とCloudflare Cronの30分間隔の監視はD1の `operation_runs` と `monitor_snapshots` に保存し、管理画面の稼働状況で確認します。項目・定義は `migrations/analytics/`、同期処理は `tools/growth/d1_history_sync.py` と `tools/deployment/cloudflare.py` で管理します。[CI/CDと履歴の運用](../../tools/deployment/README.md)

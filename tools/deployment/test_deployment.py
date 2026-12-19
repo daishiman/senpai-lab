@@ -5,10 +5,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock
 
-from cloudflare import Cloudflare, deployment_config, record
+from cloudflare import Cloudflare, deployment_config, record, monitor_config
 from migrations import ROOT, apply_migrations, verify
 from provision import find_or_create, resources
-from pages_health import check as pages_health_check
 
 
 class DeploymentTest(unittest.TestCase):
@@ -70,6 +69,14 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(database, self.env['HISTORY_DATABASE_ID'])
         self.assertIn('ON CONFLICT', sql)
         self.assertEqual(params[0], self.env['GITHUB_RUN_ID'])
+        self.client.query.reset_mock()
+        folder=Path(self.tmp.name)
+        bookmark='00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683'
+        (folder/'ADMIN_CONTACTS.json').write_text(json.dumps({'bookmark':bookmark}))
+        record(self.env,self.client,self.output,kind='deployment',status='success',stage='complete',restore_folder=folder)
+        self.assertEqual(self.client.query.call_count,2)
+        self.assertIn(bookmark,self.client.query.call_args.args[2][1])
+        self.assertNotIn(bookmark,self.output.read_text())
 
     def test_invalid_token_and_account_rejected(self):
         with self.assertRaises(ValueError):
@@ -91,15 +98,12 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(find_or_create(self.client,'d1/database','name','new',{'name':'new'}),{'name':'new'})
         self.assertEqual(self.client.request.call_args.args[:2], ('POST','d1/database'))
 
-    def test_pages_health_checks_marker_and_unauthenticated_admin(self):
-        def response(status, text):
-            result=MagicMock(status=status)
-            result.__enter__.return_value=result
-            result.read.return_value=text
-            return result
-        opener=MagicMock(side_effect=[response(200,b'123-1'),response(200,b'senpai-lab'),response(403,b''),response(403,b'')])
-        pages_health_check('senpai-lab',opener)
-        self.assertEqual(opener.call_count,4)
-        opener.side_effect=[response(200,b'old')]
-        with self.assertRaises(ValueError):
-            pages_health_check('senpai-lab',opener)
+    def test_monitor_worker_has_no_public_endpoint_and_runs_twice_hourly(self):
+        monitor_config(self.env,self.output)
+        result=json.loads(self.output.read_text())
+        self.assertFalse(result['workers_dev'])
+        self.assertFalse(result['preview_urls'])
+        self.assertEqual(result['triggers']['crons'],['*/30 * * * *'])
+        self.assertEqual(result['vars']['PUBLIC_ORIGIN'],'https://senpai-lab.pages.dev')
+        monitor_config({**self.env,'DOMAIN_CONNECTED':'true','SITE_ORIGIN':'https://senpai-lab.com'},self.output)
+        self.assertEqual(json.loads(self.output.read_text())['vars']['PUBLIC_ORIGIN'],'https://senpai-lab.com')

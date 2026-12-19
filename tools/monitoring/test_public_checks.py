@@ -117,15 +117,15 @@ class GithubChecksTest(unittest.TestCase):
 
     def enabled_workflows(self):
         return self.response({"workflows": [{"path": f".github/workflows/{name}", "state": "active"}
-                                            for name in ("publishing-refresh.yml", "site-health.yml")]})
+                                            for name in ("publishing-refresh.yml",)]})
 
     def scheduled(self, hours=0, conclusion="success", status="completed"):
         return self.response([{"status": status, "conclusion": conclusion,
                                "createdAt": (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()}])
 
     def test_fresh_and_stale_scheduled_runs(self):
-        for hours, expected in ((0, "ok"), (4, "fail")):
-            responses = [self.enabled_workflows(), self.response({"value": "true"}), self.scheduled(), self.scheduled(hours)]
+        for hours, expected in ((0, "ok"), (48, "fail")):
+            responses = [self.enabled_workflows(), self.response({"value": "true"}), self.scheduled(hours)]
             with patch("public_checks.subprocess.run", side_effect=responses) as gh:
                 result = checks.github_check("repo/example")
                 self.assertEqual(result.status, expected)

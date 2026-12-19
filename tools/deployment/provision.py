@@ -81,10 +81,12 @@ def configure_github(repo, values, token, *, enable):
         raise ValueError('本番環境の既存ブランチポリシーを確認してください')
     if not policies:
         api(repo, f'{environment}/deployment-branch-policies', 'POST', {'name': 'main', 'type': 'branch'})
-    variables(repo, f'{environment}/variables', values)
+    variables(repo, f'{environment}/variables', {'SENPAI_PAGES_PROJECT': values['SENPAI_PAGES_PROJECT']})
     # ghは標準入力から値を読み、Secretの暗号化・登録を行う。コマンド引数へは載せない。
-    subprocess.run(['gh', 'secret', 'set', 'CLOUDFLARE_API_TOKEN', '--repo', repo, '--env', 'production'],
-                   input=token, text=True, check=True, timeout=30)
+    secrets = {'CLOUDFLARE_API_TOKEN': token, **{name:value for name,value in values.items() if name!='SENPAI_PAGES_PROJECT'}}
+    for name,value in secrets.items():
+        subprocess.run(['gh', 'secret', 'set', name, '--repo', repo, '--env', 'production'],
+                       input=value, text=True, check=True, timeout=30)
     variables(repo, 'actions/variables', {'SENPAI_SITE_ORIGIN': 'https://senpai-lab.com'})
     existing = {item['name']: item['value'] for item in api(repo, 'actions/variables')['variables']}
     if 'SENPAI_CUSTOM_DOMAIN_CONNECTED' not in existing:

@@ -40,7 +40,7 @@ python3 tools/publishing/install-weekly.py --vault '<Vaultのルート>'
 
 1. senpai-lab用のCloudflareアカウントで、Direct Upload方式のPagesプロジェクト名と本番ブランチ `main` を確認します。
 2. GitHubのリポジトリ変数に `SENPAI_SITE_ORIGIN` を登録します。例は `https://senpai-lab.com` です。GA4の測定IDを使う場合は `GA4_MEASUREMENT_ID` も登録します。
-3. GitHubの `production` 環境に `SENPAI_PAGES_PROJECT` と `CLOUDFLARE_ACCOUNT_ID` を変数として登録し、対象アカウントのPagesを編集できるAPIトークンを `CLOUDFLARE_API_TOKEN` シークレットとして登録します。
+3. [本番接続ツール](../deployment/README.md) で、GitHubの `production` 環境にPages名を変数として登録し、アカウントID、D1・KVの識別子、対象アカウントのPages・D1・KV・Workers Scriptsを編集できるAPIトークンをシークレットとして登録します。
 4. Pagesにドメインを追加します。ルートドメインを使う場合は、Cloudflareにゾーンを作成し、既存のDNSレコードを確認したうえでドメインの管理画面でネームサーバーを変更します。［[Cloudflare Pagesのカスタムドメイン](https://developers.cloudflare.com/pages/configuration/custom-domains/)］
 5. 検査が通ることを確認し、リポジトリ変数 `SENPAI_DEPLOY_ENABLED=true` を設定します。
 

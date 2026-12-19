@@ -153,15 +153,14 @@ def github_check(repo, previously_active=False):
         if response.returncode:
             return Check("ci", label, waiting, "リモートのワークフローを読み取れません")
         workflows = {Path(row["path"]).name: row["state"] for row in json.loads(response.stdout)["workflows"]}
-        expected = {"publishing-refresh.yml": ("配信", timedelta(hours=36), timedelta(minutes=45)),
-                    "site-health.yml": ("本番監視", timedelta(hours=3), timedelta(minutes=20))}
+        expected = {"publishing-refresh.yml": ("配信", timedelta(hours=36), timedelta(minutes=45))}
         if not any(name in workflows for name in expected):
-            return Check("ci", label, waiting, "配信・本番監視ワークフローが未登録")
+            return Check("ci", label, waiting, "配信ワークフローが未登録")
         response = gh("api", f"repos/{repo}/actions/variables/SENPAI_DEPLOY_ENABLED")
         if response.returncode:
             return Check("ci", label, waiting, "配信有効化の設定を確認できません")
         if json.loads(response.stdout).get("value") != "true":
-            return Check("ci", label, "pending", "配信・本番監視の有効化待ち")
+            return Check("ci", label, "pending", "配信の有効化待ち")
         now = datetime.now(timezone.utc)
         details = []
         statuses = []

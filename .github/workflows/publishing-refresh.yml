@@ -21,7 +21,7 @@ jobs:
   verify:
     name: サイトの検査
     if: github.event_name != 'schedule' || vars.SENPAI_DEPLOY_ENABLED == 'true'
-    # Playwright 1.58 is compatible with Ubuntu 24.04; runner labels must not silently change OS.
+    # Playwright 1.58の対応OSに固定する。
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -54,6 +54,7 @@ jobs:
         run: |
           python3 tools/deployment/migrations.py --base "$BASE_SHA"
           python3 -m unittest discover -s tools/deployment -p 'test_*.py'
+          node --test tools/deployment/*.test.mjs
           python3 tools/deployment/check_local_migrations.py --output "$RUNNER_TEMP/senpai-d1"
       - name: 発信・計測・AIO・監視のテストとカバレッジ検査
         run: |
@@ -143,12 +144,14 @@ jobs:
       group: senpai-production
       cancel-in-progress: false
     env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       PAGES_PROJECT: ${{ vars.SENPAI_PAGES_PROJECT }}
-      CONTACTS_DATABASE_ID: ${{ vars.SENPAI_CONTACTS_DATABASE_ID }}
-      HISTORY_DATABASE_ID: ${{ vars.SENPAI_HISTORY_DATABASE_ID }}
-      ANALYTICS_KV_ID: ${{ vars.SENPAI_ANALYTICS_KV_ID }}
+      CONTACTS_DATABASE_ID: ${{ secrets.SENPAI_CONTACTS_DATABASE_ID }}
+      HISTORY_DATABASE_ID: ${{ secrets.SENPAI_HISTORY_DATABASE_ID }}
+      ANALYTICS_KV_ID: ${{ secrets.SENPAI_ANALYTICS_KV_ID }}
+      SITE_ORIGIN: ${{ vars.SENPAI_SITE_ORIGIN }}
+      DOMAIN_CONNECTED: ${{ vars.SENPAI_CUSTOM_DOMAIN_CONNECTED }}
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -171,15 +174,18 @@ jobs:
             exit 0
           fi
           echo 'current=true' >> "$GITHUB_OUTPUT"
-          python3 tools/deployment/cloudflare.py prepare --output "$RUNNER_TEMP/senpai-d1.json"
+          python3 tools/deployment/cloudflare.py prepare --output "$RUNNER_TEMP/senpai-d1.json" --monitor-output "$RUNNER_TEMP/senpai-monitor.json"
       - name: 本番D1の復元地点を記録し、マイグレーションを適用
         if: steps.target.outputs.current == 'true'
         id: migration
         run: |
           set -o pipefail
+          mkdir -p "$RUNNER_TEMP/senpai-restore"
           for binding in ADMIN_CONTACTS ANALYTICS_HISTORY_DB; do
-            npm exec --yes --package=wrangler@4.84.1 -- wrangler d1 time-travel info "$binding" --config "$RUNNER_TEMP/senpai-d1.json" --json | tee -a "$RUNNER_TEMP/d1-migration.log"
-            npm exec --yes --package=wrangler@4.84.1 -- wrangler d1 migrations apply "$binding" --config "$RUNNER_TEMP/senpai-d1.json" --remote | tee -a "$RUNNER_TEMP/d1-migration.log"
+            echo "$binding の復元地点とマイグレーションを確認します。"
+            npm exec --yes --package=wrangler@4.84.1 -- wrangler d1 time-travel info "$binding" --config "$RUNNER_TEMP/senpai-d1.json" --json > "$RUNNER_TEMP/senpai-restore/$binding.json" 2> "$RUNNER_TEMP/senpai-restore/$binding-error.log"
+            npm exec --yes --package=wrangler@4.84.1 -- wrangler d1 migrations apply "$binding" --config "$RUNNER_TEMP/senpai-d1.json" --remote > "$RUNNER_TEMP/senpai-restore/$binding-migration.log" 2>&1
+            echo "$binding のマイグレーションが完了しました。"
           done
       - name: 検査済みのファイルを直接配信
         if: steps.target.outputs.current == 'true'
@@ -231,6 +237,10 @@ jobs:
               esac
             done
           done
+      - name: Cloudflareの定期監視Workerを更新
+        if: steps.target.outputs.current == 'true'
+        id: monitor
+        run: npm exec --yes --package=wrangler@4.84.1 -- wrangler deploy --config "$RUNNER_TEMP/senpai-monitor.json"
       - name: 本番配信の結果をDBへ記録
         if: always()
         env:
@@ -241,21 +251,21 @@ jobs:
           UPLOAD: ${{ steps.upload.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
           AUTH_CHECK: ${{ steps.auth_check.outcome }}
+          MONITOR: ${{ steps.monitor.outcome }}
         run: |
           if [[ "$CURRENT" == false ]]; then JOB_STATUS=skipped; stage=verification
           elif [[ "$TARGET" != success ]]; then stage=verification
           elif [[ "$MIGRATION" != success ]]; then stage=migration
           elif [[ "$UPLOAD" != success ]]; then stage=upload
           elif [[ "$SMOKE" != success || "$AUTH_CHECK" != success ]]; then stage=smoke
+          elif [[ "$MONITOR" != success ]]; then stage=monitor
           else stage=complete; fi
-          python3 tools/deployment/cloudflare.py record --kind deployment --status "$JOB_STATUS" --stage "$stage" --output "$RUNNER_TEMP/deployment.json"
+          python3 tools/deployment/cloudflare.py record --kind deployment --status "$JOB_STATUS" --stage "$stage" --output "$RUNNER_TEMP/deployment.json" --restore-folder "$RUNNER_TEMP/senpai-restore"
       - name: 配信記録を保存
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: senpai-deployment-log
-          path: |
-            ${{ runner.temp }}/deployment.json
-            ${{ runner.temp }}/d1-migration.log
+          path: ${{ runner.temp }}/deployment.json
           if-no-files-found: warn
           retention-days: 30
