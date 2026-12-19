@@ -25,6 +25,16 @@ test('許可された管理者の署名付きトークンのみ受け入れる',
   parts[2] = (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1);
   assert.equal(await isAdministrator(new Request(valid.url, { headers: { 'Cf-Access-Jwt-Assertion': parts.join('.') } }), fixtureEnv, fetchKeys), false);
   assert.equal(await isAdministrator(await request({}, {}, 'https://senpai.pages.dev/admin/analytics/'), fixtureEnv, fetchKeys), false);
+  const pagesUrl = 'https://senpai-lab.pages.dev/admin/analytics/?view=aio';
+  const pagesEnv = { ...fixtureEnv, ADMIN_ACCESS_PAGES_AUD: 'pages-aud' };
+  const pagesRequest = await request({ aud: ['pages-aud'] }, {}, pagesUrl);
+  assert.equal(await isAdministrator(pagesRequest, fixtureEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(pagesRequest, pagesEnv, fetchKeys), true);
+  assert.equal(await isAdministrator(await request({}, {}, pagesUrl), pagesEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(await request({ aud: ['pages-aud'] }), pagesEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(await request({ aud: ['pages-aud'] }, {}, 'https://preview.senpai-lab.pages.dev/admin/analytics/'), pagesEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(await request({ aud: ['pages-aud'], email: 'other@example.invalid' }, {}, pagesUrl), pagesEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(new Request(pagesUrl), pagesEnv, fetchKeys), false);
   assert.equal(await isAdministrator(new Request(valid.url), fixtureEnv, fetchKeys), false);
   for (const env of [{}, { ...fixtureEnv, ADMIN_EMAILS: '*' }, { ...fixtureEnv, ADMIN_ACCESS_ISSUER: 'https://invalid.com' }]) {
     assert.equal(await isAdministrator(valid, env, fetchKeys), false);
@@ -351,4 +361,42 @@ test('AIOの改善効果はクリック率でなく同じ定点質問の直接�
   assert.match(html,/定点質問での直接出典 確認済み/);
   assert.match(html,/定点質問での直接出典 未確認/);
   assert.match(html,/定点質問での直接出典 判定待ち/);
+});
+
+test('検索の公開・登録、独立AI観測、比較による不足情報を分けて表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.visibility = {
+    index: { date: '2026-12-19', status: 'warning', indexed_count: 1, judged_count: 2, total: 3, sitemap_registered: true,
+      detail: '登録検査と公開状態が異なる', public_checks: [{path:'/',status:'fail',detail:'noindex'},{path:'/robots.txt',status:'ok',detail:'取得'},{path:'/sitemap.xml',status:'unknown',detail:'応答なし'}],
+      checks:[{url:'https://senpai-lab.com/',verdict:'PASS',coverage:'登録済み'},{url:'https://senpai-lab.com/services/',verdict:'NEUTRAL',coverage:'検出'},{url:'https://senpai-lab.com/faq/',verdict:null,coverage:'未取得'}]},
+    independent:[{id:'Q211',question:'法人研修',target:'/services/training/',providers:[{provider:'claude',cited:true,date:'2026-12-19',official_urls:1},{provider:'codex',cited:false,date:'2026-12-19',official_urls:0,mentioned:false},{provider:'grok',cited:false,date:'2026-12-19',official_urls:0,mentioned:true,candidate_position:2,leading_example:'他社<script>'}]},
+      {id:'Q212',question:'AI導入',target:'/services/ai-adoption/',providers:[{provider:'claude',cited:null,date:'2026-12-19'},{provider:'codex',cited:false,date:'2026-12-19',official_urls:1}]}],
+    google_overviews:{observed_at:'2026-12-19',condition:'初期表示',observations:[{query_id:'S1',query:'AI',overview_seen:true,official_link_observed:false},{query_id:'S2',query:'AI導入',overview_seen:null,official_link_observed:null}]},
+    web_search:{observed_at:'2026-12-19',condition:'公開検索',observations:[{query_id:'S3',query:'AI',displayed_source_count:3,official_link_observed:true}]},
+    findings:{date:'2026-12-19',reference:'セルフアチーブ',items:[{status:'対応必要',title:'顧客事例',observation:'公開例',gap:'測定条件',action:'根拠整理',validation:'再観測',sources:['https://selfachieve.jp/']},{status:'ローカル反映済み',title:'研修',observation:'名称'}]}
+  };
+  const rendered = page(input,'aio');
+  for (const label of ['Google登録済みURL','判定 2 / 対象 3ページ','サイトマップ登録','要対応','未登録','未確認','対象URLの出典あり','他の公式URLあり','本人の候補順 2番','名称の言及あり・公式URLなし','未観測','セルフアチーブ','測定条件','Google AIによる概要','確認範囲に表示なし']) assert.ok(rendered.includes(label),label);
+  assert.match(rendered,/他社&lt;script&gt;/);
+  assert.doesNotMatch(rendered,/他社<script>/);
+  assert.match(page(input,'search'),/通常のWeb検索ツール観測/);
+  input.insights.aio.visibility.index.status='ok';
+  input.insights.aio.visibility.index.sitemap_registered=false;
+  input.insights.aio.visibility.index.public_checks=[];
+  input.insights.aio.visibility.index.checks=[];
+  assert.match(page(input,'search'),/公開HTTPの個別検査は未取得/);
+  input.insights.aio.visibility.index.status='unknown';
+  input.insights.aio.visibility.index.sitemap_registered=null;
+  input.insights.aio.visibility.independent=[{id:'Q1',question:'欠測',providers:[]}];
+  assert.match(page(input,'aio'),/予定 3観測/);
+});
+
+
+test('地域の依頼先検索の現行条件・実測と旧条件を表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.cycle = {date:'2026-12-19',scheduled_hours:[7,13,19],plan:{questions:[{id:'Q265',text:'明石でAI導入を相談できる会社はありますか。',fixed:true}],web_queries:[{id:'S111',text:'神戸 AI導入支援',fixed:false}]},
+    runs:[{date:'2026-12-19',slot:7,status:'partial',active:false,providers:[{provider:'claude',planned:8,observed:4,hits:0}],failures:{codex:'通常利用枠待ち'}}],
+    latest:[],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
+  const rendered = page(input,'aio');
+  for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
 });

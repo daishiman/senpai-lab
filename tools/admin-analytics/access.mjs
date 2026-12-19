@@ -10,14 +10,16 @@ function parse(segment) {
 
 export async function isAdministrator(request, env, fetchKeys = fetch, now = Date.now() / 1000) {
   const issuer = env.ADMIN_ACCESS_ISSUER;
-  const audience = env.ADMIN_ACCESS_AUD;
+  const origin = new URL(request.url).origin;
+  const audience = origin === 'https://senpai-lab.com' ? env.ADMIN_ACCESS_AUD
+    : origin === 'https://senpai-lab.pages.dev' ? env.ADMIN_ACCESS_PAGES_AUD : undefined;
   const allowed = typeof env.ADMIN_EMAILS === 'string'
     ? env.ADMIN_EMAILS.split(',').map(email => email.trim().toLowerCase()).filter(Boolean) : [];
   if (!/^https:\/\/[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/.test(issuer ?? '') ||
       typeof audience !== 'string' || !audience.trim() || !allowed.length ||
       allowed.some(email => !/^[^\s@*]+@[^\s@*]+\.[^\s@*]+$/.test(email))) return false;
-  // Cloudflare の別名・プレビュー URL からの直接アクセスも拒否する。
-  if (new URL(request.url).origin !== 'https://senpai-lab.com') return false;
+  // 本番の2ホストのみ、各Accessアプリに明示的に設定されたAUDで認可する。
+  // 任意の別名・プレビューURLにはAUDが存在せず、上の検証で拒否される。
   const token = request.headers.get('Cf-Access-Jwt-Assertion');
   if (!token || token.length > 16_384) return false;
   try {

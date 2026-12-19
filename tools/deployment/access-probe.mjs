@@ -16,7 +16,7 @@ export function headRequestOptions(userAgent = 'senpai-lab-cloud-health/1.0') {
 
 const redirectStatus = [301, 302, 303, 307, 308];
 
-export async function probeAdminAccess(origin, path, { issuer = '', fetcher = fetch, userAgent } = {}) {
+export async function probeAdminAccess(origin, path, { issuer = '', emailAuth = false, fetcher = fetch, userAgent } = {}) {
   const started = Date.now();
   const customDomain = origin === 'https://senpai-lab.com';
   const result = (ok, httpStatus, detail) => ({
@@ -26,14 +26,14 @@ export async function probeAdminAccess(origin, path, { issuer = '', fetcher = fe
       (issuer !== '' && (typeof issuer !== 'string' || !/^https:\/\/[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/.test(issuer)))) {
     return result(false, null, '管理者ページの点検設定が不正です');
   }
-  if (customDomain && !issuer) return result(false, null, '独自ドメインのAccess発行者の設定を確認してください');
+  if (customDomain && !issuer && !emailAuth) return result(false, null, '独自ドメインのAccess発行者の設定を確認してください');
 
   let current = path;
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await fetcher(origin + current, headRequestOptions(userAgent));
       if ([401, 403].includes(response.status)) {
-        return customDomain
+        return customDomain || emailAuth
           ? result(false, response.status, '未認証アクセスの拒否を確認済み。Accessログイン要求の確認待ちです')
           : result(true, response.status, '未認証アクセスの拒否を確認済み');
       }
@@ -50,6 +50,11 @@ export async function probeAdminAccess(origin, path, { issuer = '', fetcher = fe
       }
       if (target.protocol !== 'https:' || target.username || target.password || target.hash) {
         return result(false, response.status, '許可されていない転送先です');
+      }
+      if (emailAuth && [302, 303].includes(response.status) && target.origin === origin && target.pathname === '/admin/login/' && !target.search) {
+        const login = await fetcher(origin + '/admin/login/', headRequestOptions(userAgent));
+        const privatePage = login.status === 200 && /no-store/i.test(login.headers.get('Cache-Control') ?? '') && /noindex/i.test(login.headers.get('X-Robots-Tag') ?? '');
+        return result(privatePage, response.status, privatePage ? 'メール認証のログイン要求を確認済み' : 'ログイン画面の取得・公開除外を確認できません');
       }
       if (customDomain && [302, 303].includes(response.status) &&
           target.origin === issuer && /^\/cdn-cgi\/access\/login(?:\/|$)/.test(target.pathname)) {

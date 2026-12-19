@@ -13,7 +13,7 @@ export async function main(args, fetcher = fetch) {
     const config = JSON.parse(await readFile(values.config, 'utf8'));
     const issuer = config.vars?.ACCESS_ISSUER ?? '';
     const results = await Promise.all(ADMIN_ROUTES.map(path => probeAdminAccess(values.origin, path, {
-      issuer, fetcher, userAgent: 'senpai-lab-deployment-smoke/1.0',
+      issuer, emailAuth: config.vars?.ADMIN_EMAIL_AUTH === true, fetcher, userAgent: 'senpai-lab-deployment-smoke/1.0',
     })));
     for (const result of results) console.log(`${result.label} ${result.http_status ?? '未取得'} ${result.detail}`);
     if (results.some(result => result.status !== 'ok')) return 1;
