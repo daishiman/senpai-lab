@@ -7,7 +7,7 @@ import Base from '../../layouts/Base.astro'
 import { aboutPages, servicePath } from '../../lib/site-data'
 
 const { label } = aboutPages.approach
-const description = 'どの仕事をAIに任せれば負担が減るか、現場の仕事をたどりながら考えます。使い始めた後も担当者自身が確認・改善できることを大切にします。'
+const description = '仕事が始まるきっかけから次の担当者へ渡すまでをたどり、自動化によって負担を減らせる場面を考えます。使い始めた後も担当者自身が確認・改善できることを大切にします。'
 const outline = [
   { href: '#why', label: '仕事の流れから課題を見つける' },
   { href: '#practice', label: '日々の業務に合う方法を選ぶ' },
@@ -24,20 +24,20 @@ const outline = [
     <div class="content-column">
       <section id="why" aria-labelledby="why-title" data-interest-section="approach">
         <h2 id="why-title">仕事の流れから課題を見つける</h2>
-        <p><PhraseText text="経営者や現場の担当者と、仕事を受け取ってから次の人に渡すまでを一緒にたどります。同じ情報を何度も入力していないか、確認や連絡で仕事が止まっていないかを見ていきます。" /></p>
+        <p><PhraseText text="経営者や現場の担当者と、仕事が始まってから次の人に渡すまでを一緒にたどります。メールの受信や資料の到着、決めた時刻など、仕事が始まるきっかけを確認します。毎回AIに指示を入力したり、別の道具に情報を移したりする手間も見ていきます。" /></p>
         <p><PhraseText text="直接お会いすると、普段の会話や現場の状況から困りごとに気づくこともあります。対面で話せる機会も大切にしています。" /></p>
       </section>
 
       <section id="practice" aria-labelledby="practice-title">
         <h2 id="practice-title">日々の業務に合う方法を選ぶ</h2>
-        <p><PhraseText text="今あるExcelやメールの使い方、作業手順の見直しも含めて検討します。AIを使う場合は、社内ルールと利用環境を確かめ、許可された範囲で仕事の一部を試します。希望する自動化が難しい場合は、できる範囲や別の進め方を一緒に考えます。" /></p>
+        <p><PhraseText text="今あるExcelやメールの使い方、作業手順の見直しも含めて検討します。社内ルールと利用環境を確かめ、AIによる情報整理や、道具同士の連携でできる転記・通知を組み合わせます。希望する自動化が難しい場合は、できる範囲や別の進め方を一緒に考えます。" /></p>
         <a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 
       <section aria-labelledby="trial-title">
         <h2 id="trial-title">実際の仕事で確かめる</h2>
-        <p><PhraseText text="例えば会議後の仕事なら、参加者への共有、担当者への連絡、次の作業の登録までを想定し、何ができれば完了かを担当者と決めます。" /></p>
-        <p><PhraseText text="普段の資料で試し、情報が不足した場合や送信前に人の確認が必要な場合も確かめます。実際の仕事で使えるよう、結果を見ながら改善を重ねます。" /></p>
+        <p><PhraseText text="例えば会議録が共有フォルダに届いたら、決定事項を関係者に知らせ、担当者ごとのタスクや予定を登録し、期日前に通知する流れを想定します。どこまで自動で進めるか、何ができれば完了かを担当者と決めます。" /></p>
+        <p><PhraseText text="普段の資料で、決めたきっかけから実行され、連絡や登録まで進むかを確かめます。情報不足や送信失敗、承認を待つ場合、同じ資料を再度受け取る場合も試し、結果を見ながら改善を重ねます。" /></p>
         <a class="text-link" href={servicePath('workflows')}>AI業務自動化支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 

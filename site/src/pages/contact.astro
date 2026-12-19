@@ -7,20 +7,20 @@ import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
 import { servicesInDisplayOrder, site } from '../lib/site-data'
 
-const description = '会議後の連絡や確認、繰り返す作業など、仕事の困りごとをお聞かせください。AI業務自動化支援、AI導入・業務改善、使い方相談・研修についてご相談いただけます。'
+const description = '会議後の連絡や確認、何度も同じ情報を入力する仕事など、困りごとをお聞かせください。連絡や次の仕事までつなぐAI業務自動化支援、AI導入・業務改善、使い方相談・研修についてご相談いただけます。'
 const { lineUrl, formUrl, preparation } = site.contact
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
 const messageTemplate = [
   'ウェブサイトを見て相談します。',
   '［お名前・会社名または屋号（ある方）］',
   '［相談したい仕事］',
-  '［今の仕事の流れ・時間がかかるところ］',
-  '［AIに任せたい作業・利用中のAI・希望時期（決まっていれば）］',
+  '［今の仕事の流れ・時間がかかるところ（何がきっかけで始まり、次に誰が動くか）］',
+  '［自動化したい作業・利用中の道具やAI・希望時期（決まっていれば）］',
 ].join('\n\n')
 ---
 
 <Base title="ご相談" description={description} layout="wide">
-  <PageIntro title="ご相談" description="何から始めるか決まっていなくても大丈夫です。時間がかかる仕事や、AIでこうしたいという希望を、LINEまたはフォームでお聞かせください。" />
+  <PageIntro title="ご相談" description="何から始めるか決まっていなくても大丈夫です。毎回繰り返している仕事や、どこまで自動で進めたいかという希望を、LINEまたはフォームでお聞かせください。" />
 
   <div class="content-split contact-start">
   <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
@@ -60,7 +60,7 @@ const messageTemplate = [
   <section aria-labelledby="consultation-flow">
     <h2 id="consultation-flow"><PhraseText text={"相談の流れ"} /></h2>
     <ol class="flow">
-      <li><h3>相談内容を送る</h3><p><PhraseText text={"例えば会議後の連絡や資料確認など、毎回時間がかかる仕事を一つ教えてください。"} /></p></li>
+      <li><h3>相談内容を送る</h3><p><PhraseText text={"会議後の連絡やタスク登録など、毎回時間がかかる仕事を一つ教えてください。何がきっかけで始まるか、次に何をするかも、分かる範囲でお聞かせください。"} /></p></li>
       <li><h3>内容を確認する</h3><p><PhraseText text={"お送りいただいた内容を確認し、ご連絡方法に応じて返信します。"} /></p></li>
       <li><h3>面談の日程を調整する</h3><p><PhraseText text={"仕事の詳しい状況を伺う面談が必要な場合は、候補日をお送りします。"} /></p></li>
     </ol>
