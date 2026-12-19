@@ -8,7 +8,7 @@ const { measurementId } = Astro.props
 
 <details id="analytics-settings" class="frame analytics" data-analytics={measurementId} hidden>
   <summary>アクセス計測の設定</summary>
-  <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。許可後のクリック先はURLのクエリと#以降を除いて記録します。</p>
+  <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。<br />許可後のクリック先はURLのクエリと#以降を除いて記録します。</p>
   <div class="choices" role="group" aria-label="アクセス計測" aria-describedby="analytics-description">
     <button type="button" data-analytics-choice="allow" aria-pressed="false">許可する</button>
     <button type="button" data-analytics-choice="deny" aria-pressed="false">許可しない</button>

@@ -137,6 +137,17 @@ async def inspect(browser, options, route, width, limiter):
                 await page.screenshot(path=options.output / name, type="jpeg", quality=76, full_page=True, timeout=90000)
                 result["screenshot"] = name
                 result["viewportScreenshot"] = viewport_name
+            # 展開したFAQも含め、本文の複数文が同じ行に連続していないことを確認する。
+            result["unbrokenSentences"] = await page.evaluate(r"""() => {
+              const closedFaqs = [...document.querySelectorAll('details[data-faq-id]:not([open])')];
+              closedFaqs.forEach(details => details.open = true);
+              const violations = [...document.querySelectorAll('main p, main dd, main li')]
+                .filter(element => !element.querySelector('p, dd, li, ul, ol') && element.checkVisibility())
+                .filter(element => /。(?![」』）】。])[^\r\n]+。/u.test(element.innerText))
+                .map(element => element.textContent.trim().slice(0, 80));
+              closedFaqs.forEach(details => details.open = false);
+              return violations;
+            }""")
             return {
                 "page": route, "width": width, "status": response.status if response else None, "errors": errors, **result,
             }
@@ -189,11 +200,11 @@ def main():
     failures = [
         row for row in results
         if (row["status"] != 200 or row["headingCount"] != 1 or row["headingOffset"] is None or row["headingOffset"] > 2 or row["horizontalOverflow"]
-            or row["cardOverflow"] or row["longProse"] or row["smallControls"] or not row["fixedBarsOK"] or row["errors"])
+            or row["cardOverflow"] or row["longProse"] or row["unbrokenSentences"] or row["smallControls"] or not row["fixedBarsOK"] or row["errors"])
     ]
     for row in failures:
         print(f'{row["page"]} {row["width"]}px HTTP={row["status"]} 見出し={row["headingCount"]} 左端差={row["headingOffset"]} '
-              f'横はみ出し={row["horizontalOverflow"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 操作領域が小さい項目={row["smallControls"]} '
+              f'横はみ出し={row["horizontalOverflow"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 文の連続={row["unbrokenSentences"]} 操作領域が小さい項目={row["smallControls"]} '
               f'固定ヘッダー・通常フッター={row["fixedBarsOK"]} エラー={row["errors"]}')
         if not row["fixedBarsOK"]:
             print(f'ヘッダー・フッター実測 {row["fixedBars"]}')

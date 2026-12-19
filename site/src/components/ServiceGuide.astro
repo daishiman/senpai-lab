@@ -17,7 +17,7 @@ import PhraseText from './PhraseText.astro'
         {servicesInDisplayOrder.map(service => (
           <li><a href={servicePath(service.slug)}>
             <strong><PhraseText text={service.title} /></strong>
-            <span><PhraseText text={service.guideDescription} /></span>
+            <span><PhraseText text={service.guideDescription} sentenceBreaks /></span>
             <span class="guide-arrow motion-arrow" aria-hidden="true">→</span>
           </a></li>
         ))}

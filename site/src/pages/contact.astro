@@ -47,7 +47,7 @@ const messageTemplate = [
       <div class="channel">
         <div>
           <h3>Googleフォーム</h3>
-          <p>希望する支援や利用中のAI、面談希望をフォームで選択できます。ご入力のメールアドレスへ返信します。</p>
+          <p><PhraseText text="希望する支援や利用中のAI、面談希望をフォームで選択できます。ご入力のメールアドレスへ返信します。" /></p>
         </div>
         <a class:list={['action', { 'action-secondary': lineUrl }]} href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">フォームで相談する <span aria-hidden="true">↗</span></a>
       </div>
@@ -91,7 +91,7 @@ const messageTemplate = [
       </div>
       <div>
         <dt>支援の範囲と費用</dt>
-        <dd>対象業務・支援範囲・希望時期を確認し、依頼前に費用をご案内します。継続相談や構築後の調整もご相談いただけます。</dd>
+        <dd><PhraseText text="対象業務・支援範囲・希望時期を確認し、依頼前に費用をご案内します。継続相談や構築後の調整もご相談いただけます。" /></dd>
       </div>
     </dl>
     {pricedServices.length > 0 && (
