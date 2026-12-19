@@ -167,6 +167,22 @@ export const evidence = {
     label: 'note（2026年7月3日）｜導入前の期待値を合わせるための振り返り',
     url: 'https://note.com/ishida_man/n/necb8a22fb290',
   },
+  'google-meet-events': {
+    label: 'Google公式｜Meetの会議終了・文字起こし生成の通知',
+    url: 'https://developers.google.com/workspace/events/guides/events-meet',
+  },
+  'google-meet-artifacts': {
+    label: 'Google公式｜Meetの文字起こしの取得条件',
+    url: 'https://developers.google.com/workspace/meet/api/guides/artifacts',
+  },
+  'google-gmail-sending': {
+    label: 'Google公式｜Gmailによるメール送信',
+    url: 'https://developers.google.com/workspace/gmail/api/guides/sending',
+  },
+  'google-calendar-events': {
+    label: 'Google公式｜カレンダーへの予定登録・通知',
+    url: 'https://developers.google.com/workspace/calendar/api/v3/reference/events/insert',
+  },
   'site-privacy': {
     label: 'プライバシーポリシー｜相談時の情報の取り扱い',
     url: '/privacy/',

@@ -1,7 +1,8 @@
+import copy
 import unittest
 
 from 公開前チェック import (Page, footer_content_issues, public_language_issues, required_routes, robots_issues,
-                       service_content_issues, sitemap_urls, workflow_description_issues)
+                       service_content_issues, sitemap_urls, workflow_description_issues, workflow_example_issues)
 
 
 class StaticPublicChecksTest(unittest.TestCase):
@@ -40,6 +41,45 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertFalse(footer_content_issues(Page(footer), '/'))
         self.assertTrue(footer_content_issues(Page(footer.replace('footer_contact', 'header_contact')), '/'))
         self.assertTrue(public_language_issues(Page(footer.replace('<footer>', '<footer class="fixed-footer">')), '/'))
+
+    def test_workflow_examples_match_every_rendered_step_and_customization(self):
+        route = '/services/workflows/'
+        phase_labels = [('trigger', '受信'), ('process', '内容を整理'), ('handoff', '連絡と登録'), ('followup', '未完了を確認')]
+        examples = []
+        for i in range(3):
+            labels = phase_labels[:2] + [('confirm', '人が確認')] + phase_labels[2:] if i == 0 else phase_labels
+            examples.append({'title': f'仕事{i}の例', 'description': f'仕事{i}の想定例です。',
+                             'steps': [{'kind': kind, 'text': f'仕事{i}：{text}'} for kind, text in labels]})
+        note = '環境・権限と仕事の進め方に応じ、顧客ごとに連携条件を調整します。'
+        service = {'examples': examples, 'agreement': {'scopeNote': note}}
+
+        def view(records):
+            panels = []
+            for example in records:
+                steps = ''.join(f'<li data-workflow-step="{step["kind"]}"><span>{step["text"]}</span></li>'
+                                for step in example['steps'])
+                panels.append(f'<h3>{example["title"]}</h3><p>{example["description"]}</p><ol data-workflow-example>{steps}</ol>')
+            return '<main>' + ''.join(panels) + f'<p>{note}</p></main>'
+
+        valid = view(examples)
+        self.assertFalse(workflow_example_issues(Page(valid), route, service))
+        for html in (valid.replace('仕事0：内容を整理', '別の工程'),
+                     valid.replace('data-workflow-step="handoff"', 'data-workflow-step="followup"', 1),
+                     valid.replace('data-workflow-step="trigger"', 'hidden data-workflow-step="trigger"', 1),
+                     valid.replace('<ol data-workflow-example>', '<ul data-workflow-example>', 1),
+                     valid.replace('仕事1の想定例です。', '仕事1の例です。'),
+                     valid.replace(note, ''), view(examples[1:]), view([examples[1], examples[0], examples[2]])):
+            with self.subTest(html=html):
+                self.assertTrue(workflow_example_issues(Page(html), route, service))
+        changed = copy.deepcopy(service)
+        changed['examples'][0]['steps'].reverse()
+        self.assertTrue(workflow_example_issues(Page(view(changed['examples'])), route, changed))
+        changed = copy.deepcopy(service)
+        changed['examples'][0]['steps'].pop()
+        self.assertTrue(workflow_example_issues(Page(view(changed['examples'])), route, changed))
+        changed = copy.deepcopy(service)
+        changed['examples'][0]['description'] = '実際の成果です。'
+        self.assertTrue(workflow_example_issues(Page(view(changed['examples'])), route, changed))
 
     def test_required_routes_include_article_pages(self):
         self.assertIn("/articles/ai-harness-design/", required_routes())

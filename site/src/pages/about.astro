@@ -8,7 +8,7 @@ import Base from '../layouts/Base.astro'
 import { aboutPages, canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const { overview, approach, representative } = aboutPages
-const description = '明石を拠点に、兵庫・大阪の中小企業を支援しています。日々の繰り返し作業をAIでつなぎ、必要な人に情報が届き、次の仕事が進む仕組みを作ります。'
+const description = '明石を拠点に、兵庫・大阪の中小企業を支援しています。メールの受信や資料の到着、決めた時刻をきっかけに、AIと普段使う道具をつなぎ、次の仕事まで自動で進む仕組みを作ります。'
 const outline = [
   { href: '#who-we-support', label: 'こんな仕事で困っていませんか' },
   { href: '#how-we-support', label: '支援の進め方' },
@@ -35,7 +35,7 @@ const entity = {
       <section aria-labelledby="who-we-support">
         <h2 id="who-we-support">こんな仕事で困っていませんか</h2>
         <ul>
-          <li><PhraseText text="同じ情報を何度も入力し、連絡や確認に時間がかかる" /></li>
+          <li><PhraseText text="毎回同じ指示や情報入力を繰り返し、連絡や確認に時間がかかる" /></li>
           <li><PhraseText text="担当者が休むと仕事が止まり、引き継ぎが大変になる" /></li>
           <li><PhraseText text="社員がAIを試しても、実際の仕事でどう使うか分からない" /></li>
         </ul>
@@ -43,8 +43,8 @@ const entity = {
 
       <section aria-labelledby="how-we-support">
         <h2 id="how-we-support">支援の進め方</h2>
-        <p><PhraseText text="まず普段の仕事をお聞きし、どこで手間がかかり、次に誰が動くのかを整理します。AIや今お使いの道具を組み合わせ、課題に合う方法を選びます。" /></p>
-        <p><PhraseText text="例えば会議後の情報整理、関係者への連絡、次に取り組む仕事の登録までをつなげることも検討できます。実務で試し、必要な確認を含めて使い続けられる形に整えます。" /></p>
+        <p><PhraseText text="まず仕事が何をきっかけに始まり、どこで手間がかかり、次に誰が動くのかを整理します。AIや今お使いの道具を組み合わせ、課題に合う方法を選びます。" /></p>
+        <p><PhraseText text="例えば会議録が保存されたら決定事項や期限を整理し、メールでの連絡、タスクや予定の登録、期日前の通知へと進めます。これらを自動で実行できる条件を確かめ、必要な承認や確認を組み込んで実務で試します。" /></p>
         <a id="message" class="text-link" href={approach.url}>{approach.label}を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 

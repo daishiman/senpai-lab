@@ -77,6 +77,10 @@ class Page(HTMLParser):
         self.public_attributes = []
         self._non_text = None
         self.fixed_footer = False
+        self.workflow_examples = []
+        self.workflow_markup_invalid = False
+        self._workflow_steps = None
+        self._workflow_step = None
         self.feed(html)
 
     def handle_starttag(self, tag, attributes):
@@ -87,6 +91,18 @@ class Page(HTMLParser):
             self._main = True
         if tag == "footer":
             self._footer = True
+        if "data-workflow-example" in attrs:
+            if tag != "ol" or not self._main or self._workflow_steps is not None or "hidden" in attrs or attrs.get("aria-hidden") == "true":
+                self.workflow_markup_invalid = True
+            else:
+                self._workflow_steps = []
+        if "data-workflow-step" in attrs and (tag != "li" or self._workflow_steps is None):
+            self.workflow_markup_invalid = True
+        if tag == "li" and self._workflow_steps is not None:
+            if self._workflow_step is not None or not attrs.get("data-workflow-step") or "hidden" in attrs or attrs.get("aria-hidden") == "true":
+                self.workflow_markup_invalid = True
+            else:
+                self._workflow_step = (attrs["data-workflow-step"], [])
         if tag in ("style", "script"):
             self._non_text = tag
         self.public_attributes.extend(value for key, value in attrs.items()
@@ -147,6 +163,8 @@ class Page(HTMLParser):
             self.public_text.append(data)
             if self._main:
                 self.main_text.append(data)
+            if self._workflow_step is not None:
+                self._workflow_step[1].append(data)
         if self._heading is not None:
             self._heading.append(data)
         if self._price_card is not None:
@@ -159,6 +177,16 @@ class Page(HTMLParser):
             self._title.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "li" and self._workflow_step is not None:
+            kind, text = self._workflow_step
+            self._workflow_steps.append((kind, "".join(text)))
+            self._workflow_step = None
+        if tag == "ol" and self._workflow_steps is not None:
+            if self._workflow_step is not None:
+                self.workflow_markup_invalid = True
+                self._workflow_step = None
+            self.workflow_examples.append(self._workflow_steps)
+            self._workflow_steps = None
         if tag == self._non_text:
             self._non_text = None
         if tag == "main":
@@ -274,6 +302,52 @@ def workflow_description_issues(page, route):
     if not all(any(word in visible for word in group) for group in requirements):
         return [f"{route} 議事録作成・関係者への通知・次の作業までの業務自動化を説明してください。"]
     return []
+
+
+WORKFLOW_PHASES = ("trigger", "process", "handoff", "followup")
+WORKFLOW_PHASES_WITH_CONFIRMATION = ("trigger", "process", "confirm", "handoff", "followup")
+
+
+def workflow_example_issues(page, route, service):
+    """業務例ごとに、起点から次工程・追跡までの正本と順序リストの表示を照合する。"""
+    examples = service.get("examples", [])
+    if not isinstance(examples, list) or len(examples) < 3:
+        return [f"{route} 主力サービスには3件以上の業務自動化の想定例が必要です。"]
+
+    def compact(text):
+        return re.sub(r"\s+", "", text)
+
+    expected = []
+    for example in examples:
+        if not isinstance(example, dict):
+            return [f"{route} 業務自動化の想定例の定義を確認してください。"]
+        steps = example.get("steps", [])
+        if not isinstance(steps, list) or any(not isinstance(step, dict) or not isinstance(step.get("text"), str) or not step["text"].strip() for step in steps):
+            return [f"{route} 業務自動化の想定例に工程がありません。"]
+        kinds = tuple(step.get("kind") for step in steps)
+        if kinds not in (WORKFLOW_PHASES, WORKFLOW_PHASES_WITH_CONFIRMATION):
+            return [f"{route} 業務自動化の工程は起点・処理・（確認）・連携・追跡の順にしてください。"]
+        expected.append([(step["kind"], compact(step["text"])) for step in steps])
+        if not isinstance(example.get("description"), str) or "想定例" not in example["description"]:
+            return [f"{route} 業務自動化の説明が想定例であることを明記してください。"]
+
+    actual = [[(kind, compact(text)) for kind, text in steps] for steps in page.workflow_examples]
+    issues = []
+    if page.workflow_markup_invalid or page._workflow_steps is not None or actual != expected:
+        issues.append(f"{route} 業務自動化の想定例・工程の順序・表示内容が正本と一致していません。")
+
+    visible = compact("".join(page.main_text))
+    position = 0
+    for example in examples:
+        for text in (example.get("title", ""), example.get("description", "")):
+            if not isinstance(text, str) or not text.strip() or (start := visible.find(compact(text), position)) == -1:
+                issues.append(f"{route} 業務自動化の想定例の見出し・説明・順序を確認してください。")
+                break
+            position = start + len(compact(text))
+    scope = service.get("agreement", {}).get("scopeNote", "")
+    if not isinstance(scope, str) or not scope.strip() or compact(scope) not in visible:
+        issues.append(f"{route} 顧客ごとの連携条件・権限・業務内容に合わせる説明を確認してください。")
+    return issues
 
 
 def footer_content_issues(page, route):
@@ -456,6 +530,10 @@ def verify(dist, origin, expected_routes=("/",)):
         for route in ("/", "/services/workflows/"):
             if route in pages:
                 failures.extend(workflow_description_issues(pages[route], route))
+        workflow_route = "/services/workflows/"
+        if workflow_route in pages:
+            workflow = next(service for service in config["services"] if service["slug"] == "workflows")
+            failures.extend(workflow_example_issues(pages[workflow_route], workflow_route, workflow))
     for route, page in pages.items():
         for reference in page.assets:
             target = same_origin_reference(origin, route, reference)
