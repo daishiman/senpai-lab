@@ -113,7 +113,7 @@ class PublicChecksTest(unittest.TestCase):
 
 class GithubChecksTest(unittest.TestCase):
     def response(self, data):
-        return subprocess.CompletedProcess([], 0, json.dumps(data), "")
+        return subprocess.CompletedProcess([], 0, json.dumps({"workflow_runs": data} if isinstance(data, list) else data), "")
 
     def enabled_workflows(self):
         return self.response({"workflows": [{"path": f".github/workflows/{name}", "state": "active"}
@@ -121,7 +121,7 @@ class GithubChecksTest(unittest.TestCase):
 
     def scheduled(self, hours=0, conclusion="success", status="completed"):
         return self.response([{"status": status, "conclusion": conclusion,
-                               "createdAt": (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()}])
+                               "created_at": (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()}])
 
     def test_fresh_and_stale_scheduled_runs(self):
         for hours, expected in ((0, "ok"), (48, "fail")):
@@ -130,8 +130,7 @@ class GithubChecksTest(unittest.TestCase):
                 result = checks.github_check("repo/example")
                 self.assertEqual(result.status, expected)
                 for call, event in zip(gh.call_args_list[2:], ("schedule", "push", "workflow_dispatch")):
-                    self.assertIn("main", call.args[0])
-                    self.assertIn(event, call.args[0])
+                    self.assertEqual(call.args[0], ["gh", "api", f"repos/repo/example/actions/workflows/publishing-refresh.yml/runs?branch=main&event={event}&per_page=1"])
 
     def test_latest_main_push_or_dispatch_failure_is_not_hidden_by_daily_success(self):
         success = self.scheduled(hours=2)
@@ -162,7 +161,7 @@ class GithubChecksTest(unittest.TestCase):
     def test_setting_waiting_and_previously_active_failure(self):
         with patch("public_checks.subprocess.run", side_effect=[self.enabled_workflows(), self.response({"value": "false"}), self.response([]), self.response([])]) as gh:
             self.assertEqual(checks.github_check("repo/example").status, "pending")
-            self.assertTrue(all('schedule' not in call.args[0] for call in gh.call_args_list[2:]))
+            self.assertTrue(all('event=schedule' not in call.args[0][-1] for call in gh.call_args_list[2:]))
         with patch("public_checks.subprocess.run", side_effect=[self.enabled_workflows(), self.response({"value": "false"}), self.scheduled(conclusion='failure'), self.response([])]):
             result = checks.github_check("repo/example")
             self.assertEqual(result.status, "fail")

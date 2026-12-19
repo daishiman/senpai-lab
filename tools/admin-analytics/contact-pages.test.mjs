@@ -210,9 +210,11 @@ test('新フォームの回答は4セクションで整理し、選択肢と未�
   assert.match(html, /現在利用しているAI（複数選択可）<\/dt><dd><ul class="contact-answer-choices"><li>ChatGPT<\/li><li>Gemini<\/li><\/ul>/);
   assert.match(html, /会社ホームページのURL<\/dt><dd><span class="contact-answer-empty">（未回答）<\/span>/);
   assert.match(html, /導入・利用に関する希望や条件（複数選択可）<\/dt><dd><span class="contact-answer-empty">（未回答）<\/span>/);
+  assert.match(html, /希望する相談方法<\/dt><dd>オンラインで相談したい（地域を問わず）<\/dd>/);
+  assert.match(html, /その他のご質問・ご要望（任意）<\/dt><dd>研修の参加人数についても相談したいです。<\/dd>/);
   const listing = renderContactPage(await getContactContext(env, new URLSearchParams('source=google_form'), 'contacts'));
   assert.match(listing, /<small class="contact-list-affiliation">佐藤企画（サンプル） \/ 部門責任者・マネージャー<\/small>/);
-  assert.match(listing, /<ul class="contact-summary-choices"><li>AI導入・業務改善支援<\/li><li>AIの使い方相談・研修<\/li><\/ul>/);
+  assert.match(listing, /<ul class="contact-summary-choices"><li>自社の仕事にAIを取り入れ、業務を見直したい<\/li><li>AIの使い方を学びたい・社員向け研修をお願いしたい<\/li><\/ul>/);
   const history = renderPeoplePage(await getContactContext(env, new URLSearchParams('id=p-002'), 'people'));
   assert.match(history, /フォーム回答の詳細/);
   assert.match(history, /現在のAI活用状況/);
@@ -230,6 +232,15 @@ test('過去の質問ID・未知項目・回答の原文・明示的な未回答
   assert.match(oldHtml, /連絡先・所属/);
   assert.match(oldHtml, /相談したい支援と目的/);
   assert.doesNotMatch(oldHtml, /現在のAI活用状況/);
+  const beforeAdditionalQuestion = await upsertContact(db, {
+    source:'google_form', source_id:'before-additional-question', metadata:{ answers:[
+      { id:'1607681467', title:'希望する相談方法', value:'オンラインで相談したい' },
+      { id:'1313540028', title:'希望日時・対面の場合の希望地域', value:'' },
+    ]},
+  });
+  const previousForm = renderContactPage(await getContactContext(env, new URLSearchParams({id:beforeAdditionalQuestion.id}), 'contacts'));
+  assert.match(previousForm, /希望する相談方法<\/dt><dd>オンラインで相談したい<\/dd>/);
+  assert.match(previousForm, /その他のご質問・ご要望（任意）<\/dt><dd><span class="contact-answer-empty">（未回答）<\/span><\/dd>/);
   const unknown = await upsertContact(db, {
     source:'google_form', source_id:'legacy-questions', metadata:{ answers:[
       {id:'1360116114',title:'以前の相談内容',value:'原文\n2行目'},

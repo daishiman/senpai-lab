@@ -2,6 +2,12 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [1.6.3] - 2026-12-19
+
+### Changed
+
+- 相談フォームと一般サービスの説明を顧客の課題・成果・相談目的で表現し、既存回答ID、管理と公開の整合、AI製品の提供元・公式の名称/改称確認を継続レビューの基準に追加する。
+
 ## [1.6.2] - 2026-12-19
 
 ### Added

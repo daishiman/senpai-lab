@@ -6,7 +6,7 @@
       "items": [
         {"key":"name","verifiedId":801904043,"title":"お名前","type":"TEXT","required":true},
         {"key":"company","verifiedId":151996843,"title":"会社名・屋号","type":"TEXT","required":true,"help":"個人でご相談の場合は個人・なしなどとご記入ください。"},
-        {"key":"role","verifiedId":518760718,"title":"担当者の役職・立場","type":"MULTIPLE_CHOICE","required":true,"options":["経営者・代表","役員・管理職","部門責任者・マネージャー","AI・DX・IT担当","現場・業務担当","個人事業主・フリーランス","個人・学生"],"other":true},
+        {"key":"role","verifiedId":518760718,"title":"担当者の役職・立場","type":"MULTIPLE_CHOICE","required":true,"options":["経営者・代表","役員・管理職","部門責任者・マネージャー","AI・ITや業務改善の担当","現場・業務担当","個人事業主・フリーランス","個人・学生"],"other":true},
         {"key":"email","verifiedId":1860346062,"title":"返信用メールアドレス","type":"TEXT","required":true,"validation":"email","existingId":1860346062,"help":"ご相談への返信や日程調整に使用します。"},
         {"key":"website","verifiedId":404802316,"title":"会社ホームページのURL","type":"TEXT","required":false,"validation":"url","help":"お持ちの場合は https:// からご入力ください。"}
       ]
@@ -14,28 +14,29 @@
     {
       "title": "相談したい支援と目的",
       "items": [
-        {"key":"services","verifiedId":676977975,"title":"相談したいサービス・プラン（複数選択可）","type":"CHECKBOX","required":true,"options":["AIによる業務の仕組み化（スキル構築）","AIによる業務の仕組み化（プラグイン構築）","AI導入・業務改善支援","AIの使い方相談・研修","複数の支援を相談したい","どの支援が必要か相談したい"],"other":true},
-        {"key":"intent","verifiedId":1772435024,"title":"相談したいこと（複数選択可）","type":"CHECKBOX","required":true,"options":["サービス内容・依頼できる範囲","料金・契約・継続支援","AIの導入方法・ツール選び","業務の自動化・仕組み化","新しい業務・アプリ・サービスの実現","社員研修・質問対応","現在の仕組みの改善","まず話を聞いてみたい"],"other":true},
-        {"key":"tasks","verifiedId":2117293512,"title":"対象の業務・実現したいこと（複数選択可）","type":"CHECKBOX","required":false,"options":["事務・書類・日報・議事録","情報収集・調査・分析","営業・顧客対応","SNS・広報・コンテンツ制作","採用・人材育成","社内手順・引き継ぎ","アプリ・システム連携","まだ決まっていない"],"other":true},
-        {"key":"message","verifiedId":1360116114,"title":"相談したいこと","type":"PARAGRAPH_TEXT","required":true,"existingId":1360116114,"help":"困っていること・試したいことを分かる範囲で具体的に。未定の場合は「相談しながら決めたい」で構いません。個人名や機密情報は記載しないでください。"}
+        {"key":"services","verifiedId":676977975,"title":"相談したい支援（複数選択可）","type":"CHECKBOX","required":true,"options":["AIで繰り返す仕事を楽にし、手順を整えたい","自社の仕事にAIを取り入れ、業務を見直したい","AIの使い方を学びたい・社員向け研修をお願いしたい","何を依頼できるか一緒に相談したい"],"other":true},
+        {"key":"intent","verifiedId":1772435024,"title":"知りたいこと・確認したいこと（複数選択可）","type":"CHECKBOX","required":true,"options":["どんなことを依頼できるか知りたい","料金・契約期間・続けて相談できるか知りたい","どのAIを選び、どう使い始めるか相談したい","毎回の作業を楽にしたい・同じ手順で進めたい","新しい仕事の方法やアプリを作りたい","社員へのAIの教え方や質問対応を相談したい","今使っている仕組みをより使いやすくしたい","まず話を聞いてみたい"],"other":true},
+        {"key":"tasks","verifiedId":2117293512,"title":"対象の業務・実現したいこと（複数選択可）","type":"CHECKBOX","required":false,"options":["事務・書類づくり・日報・議事録","調べもの・情報整理・分析","営業・お客様対応","SNS投稿・広報・記事や画像などの制作","採用・社員育成","仕事の手順づくり・引き継ぎ","アプリや今使っているシステムをつなぐ","まだ決まっていない"],"other":true},
+        {"key":"message","verifiedId":1360116114,"title":"具体的に相談したいこと（任意）","type":"PARAGRAPH_TEXT","required":false,"existingId":1360116114,"help":"困っていることや試したいことがあれば、分かる範囲でご記入ください。空欄でも送信できます。個人名や機密情報は記載しないでください。"}
       ]
     },
     {
       "title": "現在のAI活用状況",
       "items": [
-        {"key":"ai_tools","verifiedId":166644751,"title":"現在利用しているAI（複数選択可）","type":"CHECKBOX","required":true,"options":["Claude Code","Codex","ChatGPT","Gemini","Antigravity","Groq","Copilot（Microsoft・GitHubなど）","現在AIを利用していない","分からない"],"other":true,"help":"利用しているものをすべて選んでください。未利用・分からない場合はその項目だけを選んでください。"},
+        {"key":"ai_tools","verifiedId":166644751,"title":"現在利用しているAI（複数選択可）","type":"CHECKBOX","required":true,"options":["ChatGPT","Codex","Dots（ChatGPT）","Claude","Claude Code","Claude Cowork","Gemini","Google Antigravity","NotebookLM","Microsoft Copilot","GitHub Copilot","Grok","Grok Bot","Grok Build（旧Cursor）","Muse（Meta）","Manus","Genspark","Perplexity","Notion AI","現在AIを利用していない","分からない"],"other":true,"help":"利用しているものをすべて選んでください。未利用・分からない場合はその項目だけを選んでください。"},
         {"key":"ai_stage","verifiedId":684678340,"title":"組織でのAI利用状況","type":"MULTIPLE_CHOICE","required":true,"options":["まだ利用していない","個人・一部担当者が試している","業務で一部利用している","チーム・会社で利用している","導入済みだが課題がある","分からない"],"other":true},
-        {"key":"conditions","verifiedId":1826642109,"title":"導入・利用に関する希望や条件（複数選択可）","type":"CHECKBOX","required":false,"options":["今のAI・ツールを継続して使いたい","ツールの選定から相談したい","社内ルール・データ管理を確認したい","人による確認・承認を残したい","利用コスト・契約を整理したい","社内で運用・改善できるようにしたい","特になし・未定"],"other":true}
+        {"key":"conditions","verifiedId":1826642109,"title":"導入・利用に関する希望や条件（複数選択可）","type":"CHECKBOX","required":false,"options":["今使っているAIや道具をそのまま使いたい","どのAIを使うかから相談したい","社内ルールや情報の取り扱いを決めたい","AIの結果を人が確認してから使いたい","利用料金や契約内容を整理したい","自社で使い続け、見直せるようにしたい","特になし・未定"],"other":true}
       ]
     },
     {
       "title": "ご相談の進め方・日程",
       "items": [
-        {"key":"meeting","verifiedId":1607681467,"title":"希望する相談方法","type":"MULTIPLE_CHOICE","required":true,"options":["対面で相談したい","オンラインで相談したい","どちらでもよい","まずはメールで相談したい"],"other":true},
+        {"key":"meeting","verifiedId":1607681467,"title":"希望する相談方法","type":"MULTIPLE_CHOICE","required":true,"options":["対面で相談したい（兵庫県内・大阪市周辺）","オンラインで相談したい（地域を問わず）","対面・オンラインどちらでもよい（対面の対象地域内）","まずはメールで相談したい"],"other":true,"help":"対面は兵庫県内（明石・神戸・加古川・姫路など）と大阪市周辺でご相談を受け付けています。それ以外の地域はオンラインでご相談ください。"},
         {"key":"timing","verifiedId":1228828479,"title":"相談・導入の希望時期","type":"MULTIPLE_CHOICE","required":false,"options":["できるだけ早く","1か月以内","3か月以内","半年以内","時期は未定"],"other":true},
         {"key":"days","verifiedId":1165904230,"title":"面談しやすい曜日（複数選択可）","type":"CHECKBOX","required":false,"options":["月","火","水","木","金","土","日","特に指定なし"],"other":false},
         {"key":"times","verifiedId":1590480719,"title":"面談しやすい時間帯（複数選択可）","type":"CHECKBOX","required":false,"options":["午前","午後","夕方以降","特に指定なし"],"other":true},
-        {"key":"schedule","verifiedId":1313540028,"title":"希望日時・対面の場合の希望地域","type":"PARAGRAPH_TEXT","required":false,"help":"具体的な候補日、訪問先の市区町村・オンライン希望などが決まっていればご記入ください。"}
+        {"key":"schedule","verifiedId":1313540028,"title":"希望日時・対面の場合の希望地域","type":"PARAGRAPH_TEXT","required":false,"help":"具体的な候補日時、対面の場合は兵庫県内・大阪市周辺の希望する市区町村などが決まっていればご記入ください。"},
+        {"key":"additional_questions","verifiedId":968896357,"title":"その他のご質問・ご要望（任意）","type":"PARAGRAPH_TEXT","required":false,"help":"ほかに確認したいことやご希望があればご記入ください。個人名や機密情報は記載しないでください。"}
       ]
     }
   ]

@@ -173,17 +173,17 @@ def github_check(repo, previously_active=False):
         # PRの検査と区別し、mainのマージ・手動実行・日次配信のいずれも確認する。
         events = ("schedule", "push", "workflow_dispatch") if deploy_enabled else ("push", "workflow_dispatch")
         for event in events:
-            response = gh("run", "list", "--repo", repo, "--workflow", name, "--branch", "main", "--event", event,
-                          "--limit", "1", "--json", "status,conclusion,createdAt")
+            # gh 2.20などの旧版でもイベント指定が可能なGitHub Actions REST APIを使う。
+            response = gh("api", f"repos/{repo}/actions/workflows/{name}/runs?branch=main&event={event}&per_page=1")
             if response.returncode:
                 statuses.append("fail")
                 details.append(f"配信（{event}）の実行履歴を取得できません")
                 continue
-            runs = json.loads(response.stdout)
+            runs = json.loads(response.stdout)["workflow_runs"]
 
             if runs:
                 run = runs[0]
-                created = datetime.fromisoformat(run["createdAt"].replace("Z", "+00:00"))
+                created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
                 latest_runs.append((created, event, run))
                 if event == "schedule":
                     scheduled = (created, event, run)
@@ -205,7 +205,7 @@ def github_check(repo, previously_active=False):
             else:
                 status, detail = "ok", "成功確認"
             statuses.append(status)
-            details.append(f"{description} {detail}（{run['createdAt']}）")
+            details.append(f"{description} {detail}（{run['created_at']}）")
 
         if deploy_enabled:
             assess(scheduled, "日次配信", timedelta(hours=36))

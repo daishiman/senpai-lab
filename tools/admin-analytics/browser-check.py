@@ -75,7 +75,8 @@ def main():
                     page.get_by_role('link', name='料金について',exact=True).click()
                     assert not page.get_by_role('link',name='最新の受信記録を表示',exact=True).count()
                     assert page.get_by_role('heading', name='Googleフォームの回答').is_visible()
-                    assert page.get_by_text('相談したいこと',exact=True).is_visible()
+                    assert page.get_by_text('具体的に相談したいこと（任意）',exact=True).is_visible()
+                    assert page.get_by_text('その他のご質問・ご要望（任意）',exact=True).is_visible()
                     assert page.get_by_role('heading', name='メール返信').is_visible()
                     assert page.get_by_label('本文',exact=True).is_visible()
                     assert page.get_by_text('管理画面から送信するにはGmailの認証設定が必要です。',exact=True).is_visible()
@@ -85,7 +86,8 @@ def main():
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 問い合わせ詳細で横にあふれます'
                     page.get_by_role('link',name='佐藤 花子',exact=True).click()
                     page.get_by_text('フォーム回答の詳細',exact=True).first.click()
-                    assert page.get_by_text('相談したいこと',exact=True).first.is_visible()
+                    assert page.get_by_text('具体的に相談したいこと（任意）',exact=True).first.is_visible()
+                    assert page.get_by_text('その他のご質問・ご要望（任意）',exact=True).is_visible()
                     assert page.get_by_role('heading',name='返信履歴',exact=True).is_visible()
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 顧客詳細で横にあふれます'
                     context.close()

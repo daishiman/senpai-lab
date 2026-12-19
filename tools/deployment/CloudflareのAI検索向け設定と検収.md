@@ -107,3 +107,10 @@ PR #5のCI/CDが成功し、Pagesの本番配信版 `50456384325-1`（main `d5ef
 - 配信対象のアカウント・既存Pages、問い合わせD1・分析履歴D1・分析KVの接続と互換設定を読み取り照合。監視Worker更新と配信成功のDB記録もCIで完了。
 
 旧版の8未反映項目は解消。Pagesの検収時にも正式canonicalへのサイトマップを要求するよう検収スクリプトを修正し、14項目がすべて合格した。独自ドメインのネームサーバー切替・証明書・Access認証の実接続、Markdown変換、AI Search、Crawler Hints、Agent Readinessは別途検証する。[本番CI/CD実行](https://github.com/daishiman/senpai-lab/actions/runs/50456384325)
+
+
+### 2026年12月19日 16:02〜16:05 JST 継続観測・配信の検収
+
+PR #6の本番配信 `50457512295-1`（main `b58d2fa6dce84e46101d5deb7f9f28a877706575`）について、公開25ページの内容、robots.txt、サイトマップ、各Content Signalsと既存GA4、4受信API・管理の未認証拒否、既存D1・KV・Pagesの互換設定の一致を再確認した。AIO向けHTTP検査14項目すべて合格。管理の配色統一は合成データによる14画面×4幅で認証・各画面の操作・横幅・XSS対策を確認した。[本番CI/CD実行](https://github.com/daishiman/senpai-lab/actions/runs/50457512295)
+
+Cloudflare公式情報の独立したGitHub実行（16:02 JST）で31ソースを実取得、失敗0件、非公開D1の公式記録62件を確認した。16:02:45 JSTにMacで当該31観測を取り込み、保留・失敗0件、差分台帳の19件と既存の未判断17件を保持した。日次定期実行は22:17 JSTの設定である。[公式情報の取得実行](https://github.com/daishiman/senpai-lab/actions/runs/50457523568)
