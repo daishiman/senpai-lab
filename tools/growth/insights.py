@@ -322,6 +322,32 @@ def search_visibility_summary(history, origin):
     return None
 
 
+def service_search_summary(history, origin, rows):
+    """手動の複数AIによる非指名サービス検索を、週次の定点観測と別に表示する。"""
+    from aio_observations import QUESTION_ROUTES, evidence
+    for folder in sorted((history / 'aio' / 'service-search').glob('????-??-??'), reverse=True):
+        status = load(folder / 'status.json', {}) or {}
+        if not isinstance(status, dict) or status.get('origin') != origin or not isinstance(status.get('questions'), list):
+            continue
+        leading_examples = status.get('leading_examples')
+        if not isinstance(leading_examples, dict):
+            leading_examples = {}
+        results = []
+        for identifier in status['questions']:
+            if not isinstance(identifier, str) or identifier not in rows or identifier not in QUESTION_ROUTES:
+                continue
+            for provider in ('claude', 'grok', 'codex'):
+                record = load(folder / f'{provider}-{identifier}.json', {}) or {}
+                observed = evidence(record, rows[identifier], origin) if isinstance(record, dict) and record.get('AI') == provider else None
+                reviewed = leading_examples.get(f'{provider}-{identifier}', {})
+                name = reviewed.get('name') if isinstance(reviewed, dict) else None
+                leading = name if observed and isinstance(name, str) and name in observed['answer'] else None
+                results.append({'provider': provider, 'question': rows[identifier]['質問'], 'target': QUESTION_ROUTES[identifier],
+                                'cited': observed['target_cited'] if observed else None, 'leading_example': leading})
+        return {'date': folder.name, 'observations': results}
+    return None
+
+
 def aio_summary(history, origin, end, root=ROOT):
     """保存した定点観測から直近の内訳と過去の引用数を算出する。"""
     from aio_observations import QUESTION_ROUTES, candidates as verified_aio_candidates, evidence, questions
@@ -359,6 +385,7 @@ def aio_summary(history, origin, end, root=ROOT):
     latest['history'] = list(reversed(periods))
     latest['google_overviews'] = google_overviews_summary(history, origin, root)
     latest['search_visibility'] = search_visibility_summary(history, origin)
+    latest['service_search'] = service_search_summary(history, origin, rows)
     latest['eligible_questions'] = [row['question_id'] for row in verified_aio_candidates(history, date.fromisoformat(latest['end']), origin, root)] if latest['end'] and latest['questions'] else []
     return latest
 

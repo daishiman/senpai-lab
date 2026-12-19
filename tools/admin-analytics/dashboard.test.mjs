@@ -317,6 +317,15 @@ test('生成AI面の空応答・明示ゼロ・Google手動観測を区別する
   assert.match(aio, /冒頭候補なし・先頭出典は他サイト/);
   assert.match(aio, /冒頭候補あり・先頭出典が当サイト/);
   assert.match(aio, /冒頭の判定待ち・先頭出典は判定待ち/);
+  input.insights.aio.service_search = {date:'2026-12-19',observations:[
+    {question:'AIハーネス構築を相談できる専門家',provider:'claude',cited:false,leading_example:'例示事業者'},
+    {question:'AIハーネス構築を相談できる専門家',provider:'grok',cited:null},
+    {question:'AIハーネス構築を相談できる専門家',provider:'codex',cited:true},
+  ]};
+  const comparison = adminDashboard(input,new URLSearchParams('view=aio'));
+  assert.match(comparison,/サービス検索のAI比較/);
+  assert.match(comparison,/例示事業者/);
+  assert.match(comparison,/AIハーネス構築を相談できる専門家/);
   assert.match(aio, /表示なし/);
   assert.match(aio, /引用の判定を待っています/);
   assert.doesNotMatch(aio, /0<small>\/0問/);

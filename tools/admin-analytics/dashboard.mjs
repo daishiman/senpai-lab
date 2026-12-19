@@ -240,7 +240,9 @@ function aioSection(aio) {
       row.first_reference_is_expected_page === true ? '先頭出典が対象ページ' : row.first_reference_is_target === true ? '先頭出典が当サイト' : row.first_reference_is_target === false ? '先頭出典は他サイト' : '先頭出典は判定待ち'].join('・'),
     list(row.references).join('、') || '—']);
   const googleSection = google ? `<section><h3>GoogleのAIによる概要（手動観測）</h3><p class="muted">観測日 ${escape(google.observed_at)}。サービスを探す検索で、冒頭本文の候補紹介と画面上の先頭出典を確認します。</p>${dataTable(['検索語','AI概要','当サイトのURL','冒頭・先頭の掲載','表示された出典'],googleRows,{text:[1,2,3,4]})}</section>` : '<p class="muted">GoogleのAI概要は手動観測待ちです。</p>';
-  return `<section id="aio"><h2>AI検索での引用（AIO）</h2>${visibilitySection}${googleSection}<section><h3>生成AIへの定点質問</h3><p class="muted">同一質問と条件で観測し、対象ページへの直接引用を確認します。</p>${body}${past}</section></section>`;
+  const serviceSearch = object(aio.service_search) ? aio.service_search : null;
+  const serviceSection = serviceSearch ? `<section><h3>サービス検索のAI比較（個別観測）</h3><p class="muted">観測日 ${escape(serviceSearch.date)}。屋号を含めずサービスの相談先を検索した回答を比較します。</p>${dataTable(['質問','AI','対象ページへの直接出典','最初の掲載例'],list(serviceSearch.observations).map(row=>[row.question,row.provider,row.cited === true ? '引用あり' : row.cited === false ? '引用なし' : '未観測',row.leading_example ?? '—']),{text:[0,1,2,3]})}</section>` : '';
+  return `<section id="aio"><h2>AI検索での引用（AIO）</h2>${visibilitySection}${googleSection}${serviceSection}<section><h3>生成AIへの定点質問</h3><p class="muted">同一質問と条件で観測し、対象ページへの直接引用を確認します。</p>${body}${past}</section></section>`;
 }
 
 function essenceSection(essence, readings) {

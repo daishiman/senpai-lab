@@ -206,6 +206,20 @@ class InsightsTest(unittest.TestCase):
         self.assertIsNone(rows[3]['first_reference_is_target'])
         self.assertIsNone(insights.aio_summary(self.history, 'https://unrelated.example', END)['google_overviews'])
 
+    def test_service_search_keeps_providers_and_unobserved_results_separate(self):
+        from aio_observations import questions
+        question = questions()['Q204']
+        folder = self.history / 'aio' / 'service-search' / '2026-12-19'
+        write(folder / 'status.json', {'origin': ORIGIN, 'questions': ['Q204', 'unknown'],
+             'leading_examples': {'claude-Q204': {'name': '例示事業者'}, 'codex-Q204': {'name': '未確認の名称'}}})
+        base = {**question, '取得状態': '取得成功', '検索状態': '確認済み'}
+        write(folder / 'claude-Q204.json', {**base, 'AI': 'claude', '回答': f'例示事業者 {ORIGIN}/services/workflows/'})
+        write(folder / 'codex-Q204.json', {**base, 'AI': 'codex', '回答': '候補なし'})
+        results = insights.aio_summary(self.history, ORIGIN, END)['service_search']['observations']
+        self.assertEqual([row['provider'] for row in results], ['claude', 'grok', 'codex'])
+        self.assertEqual([row['cited'] for row in results], [True, None, False])
+        self.assertEqual([row['leading_example'] for row in results], ['例示事業者', None, None])
+
     def test_search_visibility_preserves_known_unindexed_count_and_unknown_api_failure(self):
         folder = self.history / 'search-visibility'
         write(folder / '2026-12-19.json', {

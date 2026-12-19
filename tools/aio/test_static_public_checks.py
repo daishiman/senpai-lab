@@ -4,6 +4,15 @@ from 公開前チェック import Page, required_routes, robots_issues, service_
 
 
 class StaticPublicChecksTest(unittest.TestCase):
+    def test_service_intent_and_evidence_are_visible_in_service_heading(self):
+        service = {"slug": "workflows", "headline": "AIハーネス構築・\n業務自動化支援"}
+        route = "/services/workflows/"
+        sections = ''.join(f'<section id="{id}"></section>' for id in ("scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"))
+        view = '<h1><span>AIハーネス構築・</span><span>業務自動化支援</span></h1><a href="/contact/">相談</a><a href="#cases">公開資料</a>' + sections
+        self.assertFalse(service_content_issues({route: Page(view)}, [service]))
+        self.assertTrue(service_content_issues({route: Page(view.replace("AIハーネス構築・", "一般的な見出し"))}, [service]))
+        self.assertTrue(service_content_issues({route: Page(view.replace('href="#cases"', 'href="#related"'))}, [service]))
+
     def test_required_routes_include_article_pages(self):
         self.assertIn("/articles/ai-harness-design/", required_routes())
         self.assertTrue({"/works/akashi-ai-lab/", "/works/hyogo-ai/", "/works/practice/"} <= required_routes())

@@ -173,8 +173,8 @@ export const serviceEvidence: Record<string, { description: string; references: 
     references: ['youtube-hearing', 'akashi-workshop', 'soratoumi-ai-invitation'],
   },
   'workflows': {
-    description: 'AIへの指示や必要な機能をまとめて共有し、実行した結果を検証して改善する方法を公開記事で説明しています。自身のSNS原稿作成でも、下書きと手直しの記録を次の指示に反映しています。',
-    references: ['note-harness-package', 'note-harness-evaluation', 'youtube-writing'],
+    description: 'AIへの指示や必要な機能をまとめ、結果を検証して改善する方法を公開記事で説明しています。また、地域メディアで開催案内が掲載された2026年12月6日のHyogo AIの登壇で、業務の仕組みづくりを紹介しました。',
+    references: ['note-harness-package', 'note-harness-evaluation', 'akashi-event', 'youtube-event'],
   },
   'training': {
     description: '明石の地域メディアには、仕事に合うプロンプトを作る講座や、参加者自身の業務でAIを試す勉強会の開催案内が掲載されています。実際のClaude Code勉強会についても、質問や作業の様子を振り返った記事を公開しています。',
