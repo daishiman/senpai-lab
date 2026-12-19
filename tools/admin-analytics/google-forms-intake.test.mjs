@@ -72,7 +72,9 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   const expected = schema.sections.flatMap((section, index) => [
     { title: section.title, type: index ? 'PAGE_BREAK' : 'SECTION_HEADER' }, ...section.items,
   ]);
-  assert.equal(expected.length, 21);
+  assert.equal(expected.length, 22);
+  assert.equal(expected.at(-1).key, 'additional_questions');
+  assert.equal(expected.at(-1).required, false);
   sandbox.configureIntakeForm();
   assert.equal(items.length, expected.length);
   for (const [index, spec] of expected.entries()) {

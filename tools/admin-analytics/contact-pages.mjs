@@ -8,7 +8,14 @@ const STATUS_TONES = { new: 'warning', in_progress: 'serious', resolved: 'good',
 const SOURCE_LABELS = { google_form: 'Googleフォーム', line: 'LINE', gmail:'Gmail', manual: '手動' };
 const intakeFields = intakeForm.sections.flatMap((section, sectionIndex) =>
   section.items.map((item, itemIndex) => ({ ...item, sectionIndex, itemIndex })));
-const intakeByTitle = new Map(intakeFields.map(field => [field.title, field]));
+// 質問名を変更する前に保存された、IDのない回答も同じ区分で表示する。
+const previousTitles = {
+  services: ['相談したいサービス・プラン（複数選択可）'],
+  intent: ['相談したいこと（複数選択可）'],
+  message: ['相談したいこと'],
+};
+const intakeByTitle = new Map(intakeFields.flatMap(field =>
+  [field.title, ...(previousTitles[field.key] ?? [])].map(title => [title, field])));
 const intakeById = new Map(intakeFields.flatMap(field =>
   [field.verifiedId, field.existingId].filter(id => id != null).map(id => [String(id), field])));
 const intakeByKey = new Map(intakeFields.map(field => [field.key, field]));
@@ -114,6 +121,12 @@ function formAnswers(contact) {
       if (record.field) groups[record.field.sectionIndex].records.push(record);
       else unknown.push(record);
     }
+    // 既存4区分の回答で後から追加された質問が欠けている場合も、未回答として表示する。
+    const additional = intakeByKey.get('additional_questions');
+    const finalRecords = groups[additional.sectionIndex].records;
+    if (finalRecords.length && !finalRecords.some(record => record.field.key === additional.key)) {
+      finalRecords.push({ title: additional.title, value: '', field: additional });
+    }
     return `<div class="contact-answer-groups">${groups.filter(group => group.records.length).map(group =>
       formAnswerGroup(group.title, group.records.sort((a, b) => a.field.itemIndex - b.field.itemIndex))).join('')}
       ${unknown.length ? formAnswerGroup('その他の回答', unknown) : ''}
@@ -132,7 +145,8 @@ function intakeSummary(contact) {
     const answer = answers.find(item => intakeField(item)?.key === key);
     if (answer) return answer.value;
     const title = intakeByKey.get(key)?.title;
-    return metadata[title] ?? (key === 'company' ? metadata['会社名'] : undefined);
+    const previous = (previousTitles[key] ?? []).map(oldTitle => metadata[oldTitle]).find(value => value != null);
+    return metadata[title] ?? previous ?? (key === 'company' ? metadata['会社名'] : undefined);
   };
   const selectedServices = savedValue('services');
   return {
