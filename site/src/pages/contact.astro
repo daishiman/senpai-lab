@@ -96,7 +96,7 @@ const messageTemplate = [
     </dl>
     {pricedServices.length > 0 && (
       <details class="related-sources">
-        <summary>仕組みづくり・研修の料金の目安を見る</summary>
+        <summary>各サービスの料金の目安を見る</summary>
         {pricedServices.map(service => service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} compact />)}
       </details>
     )}

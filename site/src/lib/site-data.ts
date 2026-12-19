@@ -46,6 +46,11 @@ const servicePrice = z.discriminatedUnion('unit', [
     unit: z.literal('two-hours'),
     minimumMonths: z.never().optional(),
   }),
+  z.object({
+    ...priceFields,
+    unit: z.literal('project'),
+    minimumMonths: z.never().optional(),
+  }),
 ])
 
 export type ServicePrice = z.infer<typeof servicePrice>

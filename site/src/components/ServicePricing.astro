@@ -31,7 +31,7 @@ const taxText = (price: ServicePrice) => {
         {price.audience && <p class="price-audience"><PhraseText text={price.audience} /></p>}
       </div>
       <div class="price-amount">
-        <p class="rate"><strong>{format(price.amount)}</strong><span class="rate-unit">／{price.unit === 'month' ? '月' : '2時間'}</span>{price.tax !== 'unspecified' && <span class="tax-note">（{taxText(price)}）</span>}</p>
+        <p class="rate"><strong>{format(price.amount)}</strong>{price.unit !== 'project' && <span class="rate-unit">／{price.unit === 'month' ? '月' : '2時間'}</span>}{price.tax !== 'unspecified' && <span class="tax-note">（{taxText(price)}）</span>}</p>
         {price.tax === 'unspecified' && <p class="tax-note">{taxText(price)}</p>}
         {price.unit === 'month' && price.minimumMonths && !commonMinimum && (
           <p class="minimum-period">最低契約期間 {price.minimumMonths}か月</p>

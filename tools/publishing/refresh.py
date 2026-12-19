@@ -329,6 +329,16 @@ def cache_video_thumbnails(posts: list[dict[str, str]]) -> None:
             print(f"YouTubeサムネイル {video_id}: {error}。動画リンクを表示します。", file=sys.stderr, flush=True)
 
 
+def cache_reference_video_thumbnails() -> None:
+    """公開済みの資料・読みものから参照される動画も、公式の画像を取得する。"""
+    video_urls = set()
+    for source in (SNAPSHOT.with_name("evidence.ts"), SNAPSHOT.with_name("weekly-readings.json")):
+        if source.is_file():
+            video_urls.update(re.findall(r"https://www\.youtube\.com/watch\?v=[a-zA-Z0-9_-]{11}(?![a-zA-Z0-9_-])", source.read_text(encoding="utf-8")))
+    if video_urls:
+        cache_video_thumbnails([{"url": url} for url in sorted(video_urls)])
+
+
 def cache_note_thumbnails(posts: list[dict[str, str]]) -> None:
     """noteの公式フィードに掲載された記事サムネイルを保存する。"""
     for post in posts:
@@ -388,6 +398,7 @@ def main() -> int:
             published.update(published_fallback(profiles, failed))
             print(f"{', '.join(failed)}: 配信済み発信内容を照合して保持します。", flush=True)
         save_snapshot(profiles, published)
+        cache_reference_video_thumbnails()
     except (*FEED_ERRORS, OSError, KeyError, TypeError) as error:
         print(f"発信欄の更新に失敗しました。{error}", file=sys.stderr)
         return 1

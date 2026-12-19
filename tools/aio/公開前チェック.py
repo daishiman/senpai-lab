@@ -247,9 +247,9 @@ def link_issues(pages, origin, file_exists):
 def required_price_text(price):
     """正本の金額・単位・税区分・最低期間を実際の表示文と照合する。"""
     amount = price["amount"]
-    unit = "月" if price["unit"] == "month" else "2時間"
+    unit = {"month": "／月", "two-hours": "／2時間", "project": ""}[price["unit"]]
     tax = price["tax"]
-    text = [price["name"], f"{amount:,}円〜／{unit}"]
+    text = [price["name"], f"{amount:,}円〜{unit}"]
     if tax == "exclusive":
         text.append("（税抜）")
     elif tax == "included":

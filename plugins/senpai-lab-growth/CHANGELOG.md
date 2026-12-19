@@ -2,6 +2,12 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [1.6.4] - 2026-12-19
+
+### Changed
+
+- 活動紹介、過去の開催記録と今後の参加導線、勉強会の概要、重複ナビゲーション、公式動画サムネイル、導入に必要な時間と金額の目安を継続レビューの基準に追加する。
+
 ## [1.6.3] - 2026-12-19
 
 ### Changed

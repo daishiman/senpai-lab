@@ -49,10 +49,32 @@ export const currentChallenge = {
   attendance: 44,
   organizers: 4,
   groupUrl: 'https://hyogo-ai.peatix.com/',
-  eventUrl: 'https://peatix.com/event/5231530',
   articleSlug: 'hyogo-ai-community',
   reflection: '参加者の声を次の開催に生かし、質問や情報交換ができる地域の場を育てていきます。',
-  references: ['note-hyogo-origin', 'youtube-event-recap', 'youtube-event-feedback', 'peatix-hyogo-vol1'] satisfies EvidenceId[],
+  references: ['note-hyogo-origin', 'youtube-event-feedback'] satisfies EvidenceId[],
+}
+
+export const akashiAiLab = {
+  name: '明石AIラボ',
+  introduction: '兵庫県明石市で、AIの使い方を学び、自分の仕事や身近な課題を題材に手を動かす勉強会を開いています。',
+  frequency: '月2回ほど',
+  groupUrl: 'https://akashi-ai-lab.peatix.com/',
+  formats: [
+    {
+      title: 'AI活用の質問会',
+      description: 'AIの始め方、指示の出し方、料金や仕事を任せる範囲など、参加者の疑問に画面を見せながら答えます。他の方の質問からも自分の仕事に役立つ考え方を学べます。',
+    },
+    {
+      title: 'Claude Codeなどの実践勉強会',
+      description: '自分の仕事や作りたいものを題材に、AIへの頼み方を試し、結果を確かめて手直しします。各自で作業しながら、行き詰まったところを相談できる回もあります。',
+    },
+  ],
+  topics: [
+    '狙った答えになるように、AIへの頼み方を見直す',
+    'うまくいった会話を、毎回使える仕事の手順にまとめる',
+    '役割を分けてAIに複数の作業を任せる',
+    '自分の題材で試作し、結果を見て改善する',
+  ],
 }
 
 export const hyogoAiPath = '/works/hyogo-ai/'

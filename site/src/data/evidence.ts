@@ -135,6 +135,10 @@ export const evidence = {
     label: 'Peatix｜Hyogo AI vol.1 開催時の案内',
     url: 'https://peatix.com/event/5231530',
   },
+  'peatix-akashi-ai-lab': {
+    label: 'Peatix｜明石AIラボの開催情報',
+    url: 'https://akashi-ai-lab.peatix.com/',
+  },
   'peatix-hyogo-group': {
     label: 'Peatix｜Hyogo AI の開催情報',
     url: 'https://hyogo-ai.peatix.com/',
