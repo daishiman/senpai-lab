@@ -169,10 +169,16 @@ class InsightsTest(unittest.TestCase):
         base = {'origin': ORIGIN, 'surface': 'google_overviews', 'observed_at': '2026-12-19T12:00:00+09:00'}
         write(folder / '2026-12-19.json', {**base, 'observations': [
             {'query': '明石 AI導入支援 中小企業', 'query_id': 'S008', 'overview_seen': True,
-             'official_link_observed': False, 'coverage': 'visible_portion', 'references': [
+             'official_link_observed': False, 'coverage': 'visible_portion', 'opening_checked': True, 'opening_recommended': False,
+             'reference_order_checked': True, 'first_reference': 'https://example.com/article?tracking=secret#x', 'references': [
                  'https://example.com/article?tracking=secret#x', 'https://127.0.0.1/admin', 'https://user:secret@example.com/private']},
             {'query': '過去の観測語', 'query_id': 'S008', 'overview_seen': None, 'official_link_observed': False,
              'coverage': 'visible_portion', 'references': []},
+            {'query': '明石 AIハーネス 構築', 'query_id': 'S009', 'overview_seen': True, 'official_link_observed': True,
+             'opening_checked': True, 'opening_recommended': True, 'reference_order_checked': True,
+             'first_reference': f'{ORIGIN}/services/workflows/', 'references': [f'{ORIGIN}/services/workflows/']},
+            {'query': '昔の記録', 'overview_seen': True, 'opening_recommended': False,
+             'reference_order_checked': True, 'first_reference': 'https://other.invalid/', 'references': [f'{ORIGIN}/']},
         ]})
         write(folder / '2026-12-20.json', {**base, 'origin': 'https://other.example', 'observations': []})
         result = insights.aio_summary(self.history, ORIGIN, END)
@@ -181,10 +187,23 @@ class InsightsTest(unittest.TestCase):
         rows = result['google_overviews']['observations']
         self.assertEqual(rows[0]['references'], ['https://example.com/article'])
         self.assertFalse(rows[0]['official_link_observed'])
+        self.assertFalse(rows[0]['opening_recommended'])
+        self.assertFalse(rows[0]['first_reference_is_target'])
+        self.assertIsNone(rows[0]['target_page_link_observed'])
+        self.assertFalse(rows[0]['first_reference_is_expected_page'])
         self.assertEqual(rows[0]['coverage'], 'visible_portion')
         self.assertTrue(rows[0]['catalog_match'])
         self.assertFalse(rows[1]['catalog_match'])
         self.assertIsNone(rows[1]['official_link_observed'])
+        self.assertIsNone(rows[1]['opening_recommended'])
+        self.assertIsNone(rows[1]['first_reference_is_target'])
+        self.assertTrue(rows[2]['opening_recommended'])
+        self.assertTrue(rows[2]['first_reference_is_target'])
+        self.assertEqual(rows[2]['target_page'], '/services/workflows/')
+        self.assertTrue(rows[2]['target_page_link_observed'])
+        self.assertTrue(rows[2]['first_reference_is_expected_page'])
+        self.assertIsNone(rows[3]['opening_recommended'])
+        self.assertIsNone(rows[3]['first_reference_is_target'])
         self.assertIsNone(insights.aio_summary(self.history, 'https://unrelated.example', END)['google_overviews'])
 
     def test_search_visibility_preserves_known_unindexed_count_and_unknown_api_failure(self):

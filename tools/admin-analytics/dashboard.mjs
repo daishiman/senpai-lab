@@ -234,9 +234,12 @@ function aioSection(aio) {
   const visibilitySection = visibility ? `<section><h3>Googleの公開・インデックス状況</h3><p class="muted">点検日 ${escape(visibility.date)}・${escape(visibility.detail)}</p><dl class="status-list"><div><dt>Googleの登録確認</dt><dd>${finite(visibility.indexed_count) ? `${number(visibility.indexed_count)} / ${number(visibility.total)}ページ` : '確認待ち'}</dd></div><div><dt>サイトマップ</dt><dd>${visibility.sitemap_registered === true ? '登録済み' : visibility.sitemap_registered === false ? '未登録' : '確認待ち'}</dd></div></dl></section>` : '<p class="muted">Googleへの登録状況は初回点検待ちです。</p>';
   const google = object(aio.google_overviews) ? aio.google_overviews : null;
   const googleRows = list(google?.observations).map(row => [row.query, row.overview_seen === true ? '表示あり' : row.overview_seen === false ? '表示なし' : '未確認',
-    row.official_link_observed === true ? '公式URLを確認' : row.official_link_observed === false && row.coverage === 'visible_portion' ? '表示範囲で未確認' : row.official_link_observed === false ? '引用なし' : '判定待ち',
+    [row.official_link_observed === true ? '公式URLを確認' : row.official_link_observed === false && row.coverage === 'visible_portion' ? '表示範囲で未確認' : row.official_link_observed === false ? '引用なし' : '判定待ち',
+      ...(row.target_page ? [row.target_page_link_observed === true ? '対象ページの出典あり' : row.target_page_link_observed === false ? '対象ページの出典なし' : '対象ページは判定待ち', row.target_page] : [])].join('・'),
+    [row.opening_recommended === true ? '冒頭候補あり' : row.opening_recommended === false ? '冒頭候補なし' : '冒頭の判定待ち',
+      row.first_reference_is_expected_page === true ? '先頭出典が対象ページ' : row.first_reference_is_target === true ? '先頭出典が当サイト' : row.first_reference_is_target === false ? '先頭出典は他サイト' : '先頭出典は判定待ち'].join('・'),
     list(row.references).join('、') || '—']);
-  const googleSection = google ? `<section><h3>GoogleのAIによる概要（手動観測）</h3><p class="muted">観測日 ${escape(google.observed_at)}。検索画面の確認範囲を記録します。</p>${dataTable(['検索語','AI概要','当サイトのURL','表示された出典'],googleRows,{text:[1,2,3]})}</section>` : '<p class="muted">GoogleのAI概要は手動観測待ちです。</p>';
+  const googleSection = google ? `<section><h3>GoogleのAIによる概要（手動観測）</h3><p class="muted">観測日 ${escape(google.observed_at)}。サービスを探す検索で、冒頭本文の候補紹介と画面上の先頭出典を確認します。</p>${dataTable(['検索語','AI概要','当サイトのURL','冒頭・先頭の掲載','表示された出典'],googleRows,{text:[1,2,3,4]})}</section>` : '<p class="muted">GoogleのAI概要は手動観測待ちです。</p>';
   return `<section id="aio"><h2>AI検索での引用（AIO）</h2>${visibilitySection}${googleSection}<section><h3>生成AIへの定点質問</h3><p class="muted">同一質問と条件で観測し、対象ページへの直接引用を確認します。</p>${body}${past}</section></section>`;
 }
 

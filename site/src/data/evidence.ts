@@ -79,6 +79,22 @@ export const evidence = {
     label: '明石じゃーなる｜明石商工会議所でのAI質問会の告知',
     url: 'https://akashi-journal.com/event/ai-workshop202606/',
   },
+  'akashi-prompt-workshop': {
+    label: '明石じゃーなる｜2026年2月21日・業務向けプロンプト実践講座の告知',
+    url: 'https://akashi-journal.com/event/ai-workshop202602/',
+  },
+  'akashi-business-workshop': {
+    label: '明石じゃーなる｜2026年5月16日・自分の業務でAIを試す勉強会の告知',
+    url: 'https://akashi-journal.com/event/ai-workshop202605/',
+  },
+  'soratoumi-ai-invitation': {
+    label: 'まいぷれ明石｜ソラトウミ明石によるAI交流会への招請告知',
+    url: 'https://akashi.mypl.net/shop/00000379298/news?d=3195055',
+  },
+  'note-claude-study': {
+    label: 'note（2026年11月7日）｜Claude Code勉強会の実践と質問の振り返り',
+    url: 'https://note.com/ishida_man/n/nc34eb73c3057',
+  },
   'youtube-event': {
     label: 'YouTube｜交流会で話した研修・仕組みづくり・アプリ開発',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=477s',
@@ -150,3 +166,18 @@ export const evidence = {
 } as const
 
 export type EvidenceId = keyof typeof evidence
+
+export const serviceEvidence: Record<string, { description: string; references: EvidenceId[] }> = {
+  'ai-adoption': {
+    description: '業務の流れを聞いて、AIを試す仕事を選ぶ進め方を公開しています。明石での社内AI導入や文章作成の質問会の告知、ソラトウミ明石がAIコンサルタントとして招くことを紹介した交流会告知も確認できます。',
+    references: ['youtube-hearing', 'akashi-workshop', 'soratoumi-ai-invitation'],
+  },
+  'workflows': {
+    description: 'AIへの指示や必要な機能をまとめて共有し、実行した結果を検証して改善する方法を公開記事で説明しています。自身のSNS原稿作成でも、下書きと手直しの記録を次の指示に反映しています。',
+    references: ['note-harness-package', 'note-harness-evaluation', 'youtube-writing'],
+  },
+  'training': {
+    description: '明石の地域メディアには、仕事に合うプロンプトを作る講座や、参加者自身の業務でAIを試す勉強会の開催案内が掲載されています。実際のClaude Code勉強会についても、質問や作業の様子を振り返った記事を公開しています。',
+    references: ['akashi-prompt-workshop', 'akashi-business-workshop', 'note-claude-study'],
+  },
+}

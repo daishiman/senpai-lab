@@ -270,11 +270,33 @@ def google_overviews_summary(history, origin, root=ROOT):
                     continue
                 if safe and safe not in references:
                     references.append(safe)
+            opening = row.get('opening_recommended')
+            opening = opening if overview is True and row.get('opening_checked') is True and isinstance(opening, bool) else None
+            first_reference = None
+            raw_first = row.get('first_reference')
+            if (overview is True and row.get('reference_order_checked') is True and isinstance(raw_first, str)
+                    and isinstance(row.get('references'), list) and raw_first in row['references']):
+                candidate = safe_destination(raw_first)
+                if candidate in references:
+                    first_reference = candidate
+            catalog_match = catalog.get(query_id, {}).get('検索語') == query if query_id else None
+            target_page = catalog[query_id]['照合先'] if catalog_match else None
+            target_url = f'{origin}{target_page}'.rstrip('/') if target_page else None
+            target_link = None
+            if overview is True and target_url:
+                if any(url.rstrip('/') == target_url for url in references):
+                    target_link = True
+                elif row.get('coverage') == 'complete':
+                    target_link = False
             observations.append({'query': query, 'query_id': query_id, 'overview_seen': overview,
                                  'official_link_observed': official if overview is True and isinstance(official, bool) else None,
+                                 'opening_recommended': opening,
+                                 'first_reference_is_target': urlsplit(first_reference).netloc == urlsplit(origin).netloc if first_reference else None,
+                                 'target_page': target_page, 'target_page_link_observed': target_link,
+                                 'first_reference_is_expected_page': first_reference.rstrip('/') == target_url if first_reference and target_url else None,
                                  'coverage': row.get('coverage') if isinstance(row.get('coverage'), str) else None,
                                  'references': references,
-                                 'catalog_match': catalog.get(query_id, {}).get('検索語') == query if query_id else None})
+                                 'catalog_match': catalog_match})
         return {'origin': origin, 'surface': record.get('surface', 'google_overviews'),
                 'observed_at': record['observed_at'], 'observations': observations}
     return None
