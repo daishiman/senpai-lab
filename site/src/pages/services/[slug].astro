@@ -37,6 +37,9 @@ const outline = [
   { href: '#related', label: '関連するサービス' },
   { href: '#service-area', label: '対応地域' },
 ]
+const searchTitle = service.slug === 'ai-adoption'
+  ? '明石のAI導入支援・業務改善｜中小企業向け'
+  : `${service.searchName}｜明石・神戸・兵庫・大阪`
 const description = [service.description, site.profile.serviceArea].filter(Boolean).join('')
 const entity = {
   '@context': 'https://schema.org',
@@ -66,7 +69,7 @@ const entity = {
 }
 ---
 
-<Base title={service.title} searchTitle={`${service.searchName}｜明石・神戸・兵庫・大阪`} {description} entity={entity} layout="wide">
+<Base title={service.title} {searchTitle} {description} entity={entity} layout="wide">
   <div class="service-layout content-split with-outline">
     <div class="service-intro">
       <PageIntro title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の企業向け｜${service.searchName}`} description={service.description} compact>

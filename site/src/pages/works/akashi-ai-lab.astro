@@ -11,7 +11,7 @@ const events = works.filter(work => work.group === 'akashi-ai-lab')
 const shareImage = events[0]?.photos?.[0]
 ---
 
-<Base {title} {description} {shareImage} layout="wide">
+<Base {title} searchTitle="明石AIラボ｜明石市のAI勉強会・質問会" {description} {shareImage} layout="wide">
   <PageIntro {title} {description} compact />
 
   <section class="lab-overview content-split" aria-labelledby="lab-format-title">

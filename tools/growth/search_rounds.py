@@ -20,10 +20,10 @@ sys.path.insert(0, str(ROOT / 'tools/aio'))
 from aio調査 import observe, provider_command
 
 HOURS = (7, 13, 19)
-QUESTION_FIXED = ('Q265', 'Q273', 'Q283', 'Q287')
-WEB_FIXED = ('S099', 'S111', 'S123', 'S103', 'S116', 'S131')
-BUYER_WEB_IDS = frozenset(f'S{i:03}' for i in range(99, 135))
-PLAN_VERSION = 'regional-buyer-discovery-20261219'
+QUESTION_FIXED = ('Q265', 'Q267', 'Q273', 'Q287')
+WEB_FIXED = ('S135', 'S136', 'S137', 'S111', 'S123', 'S131')
+BUYER_WEB_IDS = frozenset(f'S{i:03}' for i in range(99, 138))
+PLAN_VERSION = 'regional-buyer-discovery-20261220'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('google-ai-mode', 'claude-web', 'gemini-web', 'chatgpt-web')
 PROVIDERS = CLI_PROVIDERS + BROWSER_PROVIDERS
@@ -382,6 +382,9 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
                if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
     grouped = {}
     for row in records:
+        if row['id'] == 'S137':
+            # 「明石 AI」は地域活動や一般情報の探索も含むため、表示実績は観測し、依頼先探索の自動改善候補から除く。
+            continue
         started = ready.get(origin + row['path'])
         if started and row['at'] >= started and row['date'] <= day.isoformat():
             grouped.setdefault((row['provider'], row['id'], row['path']), []).append(row)

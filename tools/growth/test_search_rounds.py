@@ -26,6 +26,9 @@ class SearchRoundsTest(unittest.TestCase):
         self.web = r.web_catalog()
 
     def test_plan_is_broad_fixed_and_rotating(self):
+        self.assertIn('Q267', r.QUESTION_FIXED)
+        self.assertEqual({self.web[key]['検索語'] for key in r.WEB_FIXED if key in ('S135', 'S136', 'S137')},
+                         {'明石 AI 業務効率化', '明石 AI 導入支援', '明石 AI'})
         seen_q, seen_s = set(), set()
         for offset in range(6):
             for hour in r.HOURS:
@@ -144,13 +147,18 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertGreater(len(result['latest']),8)
         self.assertTrue(any(x['id']=='Q287' and len(x['history'])==2 for x in result['latest']))
         self.assertEqual(len(result['plan']['questions']),24)
-        self.assertEqual(len(result['plan']['web_queries']),36)
+        self.assertEqual(len(result['plan']['web_queries']),39)
+        self.assertTrue(any(x['id']=='S137' and len(x['history'])==2 for x in result['latest']))
         self.assertTrue(all(row['active'] for row in result['runs']))
         ready={ORIGIN+'/services/training/':'2026-12-18T07:00:00+09:00'}
         analysis={'scopes':{'ga4':{'current':{'pages':{'/services/training/': [10,2]},'sessions':20}}},'opportunities':[],'traffic':[]}
         candidates=r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready)
         self.assertTrue(any(x['scope']=='aio' and x['question_id']=='Q287' for x in candidates))
         self.assertTrue(any(x['scope']=='web' and x['question_id']=='S131' for x in candidates))
+        home_ready = {ORIGIN+'/':'2026-12-18T07:00:00+09:00'}
+        home_candidates = r.daily_candidates(self.history,ORIGIN,DAY,analysis,home_ready)
+        self.assertTrue(any(x['question_id']=='S135' for x in home_candidates))
+        self.assertFalse(any(x['question_id']=='S137' for x in home_candidates))
         choice,reason=r.select_improvement([{'scope':'aio','path':'/services/training/'}],candidates,analysis)
         self.assertEqual(choice['path'],'/services/training/')
         self.assertEqual(set(reason['basis']),{'aio','web'})
