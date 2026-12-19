@@ -40,7 +40,7 @@ const outline = [
 const description = `${site.brand}は明石を拠点に、兵庫・大阪の中小企業向けに${service.title}を提供します。${service.description}`
 const headline = service.headline.replace('\n', '')
 const startingPrice = service.prices?.[0]
-const priceLabel = startingPrice ? `${startingPrice.unit === 'month' ? '月額' : startingPrice.unit === 'two-hours' ? '2時間' : ''}${new Intl.NumberFormat('ja-JP').format(startingPrice.amount)}円〜${startingPrice.tax === 'exclusive' ? '（税抜）' : startingPrice.tax === 'included' ? '（税込）' : ''}${startingPrice.minimumMonths ? `・${startingPrice.minimumMonths}か月から` : ''}` : null
+const priceLabel = startingPrice ? `${startingPrice.unit === 'month' ? '月額' : startingPrice.unit === 'two-hours' ? '2時間' : ''}${new Intl.NumberFormat('ja-JP').format(startingPrice.amount)}円〜（税抜）${startingPrice.minimumMonths ? `・${startingPrice.minimumMonths}か月から` : ''}` : null
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'Service',

@@ -15,11 +15,6 @@ const commonEstimateNote = prices.length > 1 && prices.every(price => price.esti
 const firstPrice = prices[0]
 const commonMinimum = prices.length > 1 && firstPrice?.unit === 'month' && firstPrice.minimumMonths && prices.every(price => price.unit === 'month' && price.minimumMonths === firstPrice.minimumMonths) ? firstPrice.minimumMonths : undefined
 const format = (amount: number) => `${yen.format(amount)}円〜`
-const taxText = (price: ServicePrice) => {
-  if (price.tax === 'exclusive') return '税抜'
-  if (price.tax === 'included') return '税込'
-  return '税の扱いは見積もり時にご案内'
-}
 ---
 
 {commonMinimum && <p class="common-plan-term">共通の最低契約期間 {commonMinimum}か月</p>}
@@ -31,8 +26,7 @@ const taxText = (price: ServicePrice) => {
         {price.audience && <p class="price-audience"><PhraseText text={price.audience} /></p>}
       </div>
       <div class="price-amount">
-        <p class="rate"><strong>{format(price.amount)}</strong>{price.unit !== 'project' && <span class="rate-unit">／{price.unit === 'month' ? '月' : '2時間'}</span>}{price.tax !== 'unspecified' && <span class="tax-note">（{taxText(price)}）</span>}</p>
-        {price.tax === 'unspecified' && <p class="tax-note">{taxText(price)}</p>}
+        <p class="rate"><strong>{format(price.amount)}</strong>{price.unit !== 'project' && <span class="rate-unit">／{price.unit === 'month' ? '月' : '2時間'}</span>}<span class="tax-note">（税抜）</span></p>
         {price.unit === 'month' && price.minimumMonths && !commonMinimum && (
           <p class="minimum-period">最低契約期間 {price.minimumMonths}か月</p>
         )}

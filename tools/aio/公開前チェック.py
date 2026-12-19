@@ -18,6 +18,7 @@ ARTICLE_SOURCE = SITE_CONFIG.with_name("articles.ts")
 WEEKLY_SOURCE = SITE_CONFIG.with_name("weekly-readings.json")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publishing"))
 from verify_deployed import BLOCKED_ROBOTS
+from public_language import github_profile_or_repository, prohibited_terms
 
 REQUIRED_PAGES = {
     "/", "/about/", "/about/approach/", "/about/profile/", "/ai-policy/", "/articles/", "/contact/",
@@ -67,10 +68,29 @@ class Page(HTMLParser):
         self._reading_common_price_term = False
         self._structured_data = None
         self._title = None
+        self.public_text = []
+        self.main_text = []
+        self.footer_links = []
+        self.footer_interest_links = []
+        self._main = False
+        self._footer = False
+        self.public_attributes = []
+        self._non_text = None
+        self.fixed_footer = False
         self.feed(html)
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if "fixed-footer" in attrs.get("class", "").split():
+            self.fixed_footer = True
+        if tag == "main":
+            self._main = True
+        if tag == "footer":
+            self._footer = True
+        if tag in ("style", "script"):
+            self._non_text = tag
+        self.public_attributes.extend(value for key, value in attrs.items()
+                                      if key in {"alt", "aria-label", "aria-description", "placeholder", "title"} and value)
         if tag == "p" and "common-plan-term" in attrs.get("class", "").split():
             self._common_price_term = []
             self._reading_common_price_term = True
@@ -85,6 +105,10 @@ class Page(HTMLParser):
             self._heading = []
         if tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
+            if self._footer:
+                self.footer_links.append(attrs["href"])
+                if attrs.get("data-interest-link"):
+                    self.footer_interest_links.append((attrs["href"], attrs["data-interest-link"]))
         if tag in {"script", "img", "source", "video", "audio", "track", "iframe", "embed"}:
             self.assets.update(attrs[key] for key in ("src", "data-src", "poster") if attrs.get(key))
         if tag == "object" and attrs.get("data"):
@@ -105,6 +129,8 @@ class Page(HTMLParser):
             prop = attrs.get("property", "").lower()
             if name in {"robots", "googlebot"}:
                 self.robots.extend(attrs.get("content", "").lower().replace(",", " ").split())
+            if name in {"description", "keywords", "author", "twitter:title", "twitter:description", "twitter:image:alt"} or prop in {"og:title", "og:description", "og:image:alt"}:
+                self.public_attributes.append(attrs.get("content", ""))
             if name == "description":
                 self.descriptions.append(attrs.get("content", "").strip())
             if prop.startswith("og:") or name == "twitter:card":
@@ -117,6 +143,10 @@ class Page(HTMLParser):
             self._structured_data = []
 
     def handle_data(self, data):
+        if self._non_text is None:
+            self.public_text.append(data)
+            if self._main:
+                self.main_text.append(data)
         if self._heading is not None:
             self._heading.append(data)
         if self._price_card is not None:
@@ -129,6 +159,12 @@ class Page(HTMLParser):
             self._title.append(data)
 
     def handle_endtag(self, tag):
+        if tag == self._non_text:
+            self._non_text = None
+        if tag == "main":
+            self._main = False
+        if tag == "footer":
+            self._footer = False
         if tag == "h1" and self._heading is not None:
             self.heading_texts.append(re.sub(r"\s+", "", "".join(self._heading)))
             self._heading = None
@@ -192,8 +228,62 @@ def verify_public_page(page, route, origin):
     return issues
 
 
+def structured_text(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key not in {"@id", "@type", "@context", "url", "sameAs", "item", "image", "logo", "identifier"}:
+                yield from structured_text(item)
+            elif isinstance(item, (dict, list)):
+                yield from structured_text(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from structured_text(item)
+    elif isinstance(value, str) and not value.startswith(("https://", "http://", "/")):
+        yield value
+
+
+def structured_links(value):
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from structured_links(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from structured_links(item)
+    elif isinstance(value, str) and github_profile_or_repository(value):
+        yield value
+
+
+def public_language_issues(page, route):
+    values = ["".join(page.public_text), *page.public_attributes]
+    for entity in page.entities:
+        values.extend(structured_text(entity))
+    found = sorted({term for value in values for term in prohibited_terms(value)})
+    issues = [f"{route} 公開文章に掲載しない語句があります。{', '.join(found)}"] if found else []
+    if any(github_profile_or_repository(link) for link in page.links) or any(link for entity in page.entities for link in structured_links(entity)):
+        issues.append(f"{route} 公開しないGitHubプロフィール・リポジトリへのリンクがあります。")
+    if page.fixed_footer:
+        issues.append(f"{route} 固定フッターの帯が残っています。")
+    return issues
+
+
+def workflow_description_issues(page, route):
+    """議事録作成から関係者への通知、次の作業までつながる説明を確認する。"""
+    visible = re.sub(r"\s+", "", "".join(page.main_text))
+    requirements = (("議事録",), ("メール", "メッセージ"), ("関係者", "参加者", "メンバー", "担当者"),
+                    ("次の作業", "次のアクション", "次の対応", "次にやること", "タスク"))
+    if not all(any(word in visible for word in group) for group in requirements):
+        return [f"{route} 議事録作成・関係者への通知・次の作業までの業務自動化を説明してください。"]
+    return []
+
+
+def footer_content_issues(page, route):
+    if not {"/faq/", "/privacy/", "/contact/"}.issubset(page.footer_links) or ("/contact/", "footer_contact") not in page.footer_interest_links:
+        return [f"{route} 通常フッターのFAQ・プライバシー・相談リンクと計測を確認してください。"]
+    return []
+
+
 def page_issues(page, route, origin, catalog):
-    issues = []
+    issues = public_language_issues(page, route)
     duplicate_ids = [key for key, count in Counter(page.ids).items() if count > 1]
     if page.headings != 1 or len(page.titles) != 1 or not all(page.titles) or len(page.descriptions) != 1 or not all(page.descriptions):
         issues.append(f"{route} タイトル・主見出し・ページ説明を各1件設定してください。")
@@ -361,6 +451,11 @@ def verify(dist, origin, expected_routes=("/",)):
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         failures.extend(service_content_issues(pages, config["services"]))
+        for route, page in pages.items():
+            failures.extend(footer_content_issues(page, route))
+        for route in ("/", "/services/workflows/"):
+            if route in pages:
+                failures.extend(workflow_description_issues(pages[route], route))
     for route, page in pages.items():
         for reference in page.assets:
             target = same_origin_reference(origin, route, reference)
@@ -403,7 +498,7 @@ def main():
         print("\n".join(issues), file=sys.stderr)
         return 1
     mode = "本番設定" if args.origin else "プレビュー設定"
-    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・サイトマップ・内部リンク・計測識別子・サービス構成と料金表示は正常です。")
+    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・公開文章・サイトマップ・内部リンク・計測識別子・サービス構成と料金表示は正常です。")
     return 0
 
 

@@ -5,7 +5,7 @@ import { works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
 const title = '仕事に関する取り組み'
-const description = '登壇や公開動画で紹介した研修、アプリ開発支援、自身のAI活用の取り組みを紹介します。'
+const description = '仕事の疑問に合わせたAI研修や、社内でアプリを作る支援、自身のSNS発信の改善について、登壇や動画で紹介した実践方法をご覧いただけます。'
 const practice = works.filter(work => work.group === 'practice')
 ---
 
@@ -15,7 +15,7 @@ const practice = works.filter(work => work.group === 'practice')
   {practice.map(work => <ActivityRecord {work} />)}
 
   <div class="bottom-actions">
-    <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+    <a class="action" href="/contact/">自社の仕事について相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
     <a class="text-link" href="/works/">活動の概要に戻る</a>
   </div>
 </Base>

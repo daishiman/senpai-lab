@@ -33,7 +33,7 @@ const priceFields = {
   supportExamples: z.array(text).min(1).optional(),
   estimateNote: text.optional(),
   amount: z.number().int().positive(),
-  tax: z.enum(['exclusive', 'included', 'unspecified']),
+  tax: z.literal('exclusive'),
 }
 const servicePrice = z.discriminatedUnion('unit', [
   z.object({

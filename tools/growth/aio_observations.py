@@ -24,8 +24,9 @@ QUESTION_ROUTES = {
     'Q210': '/services/ai-adoption/', 'Q211': '/services/training/', 'Q212': '/services/ai-adoption/',
     'Q213': '/services/workflows/', 'Q214': '/works/akashi-ai-lab/', 'Q215': '/works/hyogo-ai/',
     'Q216': '/services/ai-adoption/',
+    'Q217': '/services/workflows/', 'Q218': '/services/workflows/',
 }
-FIXED = ('Q204', 'Q210', 'Q211')
+FIXED = ('Q217', 'Q210', 'Q211')
 
 
 def questions(root=ROOT):
@@ -65,7 +66,7 @@ def observe_week(root, history, origin, end, *, prepare_only):
         save(status_file, {'status': 'pending', 'origin': origin, 'detail': '本番URLの公開・検索取得を確認できるまで観測を待機'})
         return False
     rows = questions(root)
-    # 主力のハーネス構築、地域の導入支援、法人研修を毎週同じ条件で比較する。
+    # 主力の業務自動化支援、地域の導入支援、法人研修を毎週同じ条件で比較する。
     selected = list(FIXED)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     for identifier in selected:

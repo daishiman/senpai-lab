@@ -23,21 +23,21 @@ const entity = {
 }
 ---
 
-<Base title="明石・神戸・兵庫・大阪のAI活用・業務改善支援" description={site.profile.description} entity={entity} fullWidth>
+<Base title="明石・神戸・兵庫・大阪のAI業務自動化・業務改善支援" description={site.profile.description} entity={entity} fullWidth>
   <div class="hero-surface" data-interest-section="home_intro">
     <div class="frame hero">
       <div class="hero-copy">
         <p class="hero-label">明石を拠点に、神戸など兵庫・大阪の中小企業を支援</p>
-        <h1><span>AIで手間を減らし、</span><span>チームで進める仕事へ。</span></h1>
+        <h1><span>AIで仕事をつなぎ、</span><span>人が考える時間を増やす。</span></h1>
         <div class="hero-lede">
-          <p><PhraseText text="日報や議事録の作成、二重入力など、普段の仕事から課題を探します。" /></p>
-          <p>主力の<a href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</a><PhraseText text="では、AIの作業と人の確認をつなぎ、担当者が変わっても使える形に整えます。実際の仕事で使えるようにするには、試作と検証、改善を重ねる時間が必要です。" /></p>
+          <p><PhraseText text="会議の後の連絡やタスク登録、日報の共有、何度も同じ情報を入力する仕事に時間を取られていませんか。" /></p>
+          <p>主力の<a href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</a><PhraseText text="では、普段の仕事を一緒にたどり、資料の作成から必要な確認、関係者へのメール・チャット連絡、次の作業の登録までつなぎます。実際の仕事で使えるようにするには、試作と検証、改善を重ねる時間が必要です。" /></p>
         </div>
         <div class="hero-actions">
           <a class="action" href="/contact/" data-interest-link="home_contact">{pageOverrides['/']?.cta ?? '仕事のことを相談する'} <span class="motion-arrow" aria-hidden="true">→</span></a>
           <div class="hero-secondary">
             <a class="text-link" href="#services" data-interest-link="home_services">支援内容を見る <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">仕組みづくりの料金 <span class="motion-arrow" aria-hidden="true">→</span></a>
+            <a class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">業務自動化の料金 <span class="motion-arrow" aria-hidden="true">→</span></a>
           </div>
         </div>
       </div>
@@ -76,7 +76,7 @@ const entity = {
       <div>
         <p class="profile-label">代表</p>
         <h2 id="profile-title">{site.profile.name}</h2>
-        <p><PhraseText text="建設業の現場管理とソフトウェア開発を経て、事業者のAI活用を支援しています。" /></p>
+        <p><PhraseText text="建設業の現場管理とソフトウェア開発を経験してきました。普段の仕事でAIを試し、うまくいかなかった理由まで振り返り、改善の過程をYouTubeやnoteで発信しています。" /></p>
       </div>
       <div class="profile-links">
         <a class="text-link" href={aboutPages.representative.url}>{aboutPages.representative.label} <span class="motion-arrow" aria-hidden="true">→</span></a>
@@ -90,7 +90,7 @@ const entity = {
   <SectionBand tone="page">
     <div class="home-columns">
       <section aria-labelledby="reading" data-interest-section="home_reading">
-        <h2 id="reading">AI活用の読みもの</h2>
+        <h2 id="reading">仕事でAIを使うヒント</h2>
         <ArticleList nested />
         <a class="text-link section-link" href="/articles/" data-interest-link="home_reading">読みもの一覧 <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
@@ -114,7 +114,7 @@ const entity = {
 
   <SectionBand tone="page">
     <section class="contact-panel" aria-labelledby="next-step">
-      <h2 id="next-step">見直したい仕事を相談する</h2>
+      <h2 id="next-step">まず、困っている仕事を一つお聞かせください</h2>
       <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
     </section>
   </SectionBand>
