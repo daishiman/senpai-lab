@@ -9,6 +9,7 @@ import sqlite3
 
 SCHEMA_VERSION = 1
 D1_BINDING = 'ANALYTICS_HISTORY_DB'
+HISTORY_SCHEMA = Path(__file__).resolve().parents[2] / 'migrations/analytics/0001_analytics_history.sql'
 MONITOR_PATHS = (
     ('collection', 'collection/*.json'),
     ('monitor', 'monitor/*.json'),
@@ -36,6 +37,7 @@ def _now():
 
 
 def _connect(history):
+    schema = HISTORY_SCHEMA.read_text(encoding='utf-8')
     history = Path(history)
     history.mkdir(parents=True, exist_ok=True, mode=0o700)
     history.chmod(0o700)
@@ -46,31 +48,7 @@ def _connect(history):
         connection.close()
         raise ValueError('分析履歴DBのschema versionが新しいため、この処理では更新できません')
     connection.execute('PRAGMA foreign_keys = ON')
-    connection.executescript('''
-        CREATE TABLE IF NOT EXISTS daily_aggregates (
-            day TEXT NOT NULL,
-            origin TEXT NOT NULL,
-            scope TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (day, origin, scope)
-        );
-        CREATE TABLE IF NOT EXISTS analyses (
-            end TEXT NOT NULL,
-            origin TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (end, origin, kind)
-        );
-        CREATE TABLE IF NOT EXISTS monitor_snapshots (
-            kind TEXT NOT NULL,
-            record_key TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (kind, record_key)
-        );
-    ''')
+    connection.executescript(schema)
     if version < SCHEMA_VERSION:
         connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
     path.chmod(0o600)

@@ -4,7 +4,7 @@ import { runHealth } from './health-worker.mjs';
 
 function fixture() {
   const writes=[];
-  return {writes,env:{PUBLIC_ORIGIN:'https://senpai-lab.com',RELEASE_SHA:'a'.repeat(40),ANALYTICS_HISTORY_DB:{
+  return {writes,env:{PUBLIC_ORIGIN:'https://senpai-lab.pages.dev',RELEASE_SHA:'a'.repeat(40),ANALYTICS_HISTORY_DB:{
     prepare(sql){return {bind(...params){return {sql,params}}}},
     async batch(rows){writes.push(rows);return rows.map(()=>({success:true}))},
   }}};
@@ -37,4 +37,20 @@ test('公開ページの異常・管理者ページの露出・通信障害を�
   assert.equal(result.checks.filter(check=>check.status==='fail').length,5);
   assert.doesNotMatch(writes[0][1].params[1],/private error/);
   await assert.rejects(runHealth({scheduledTime:0},{...env,PUBLIC_ORIGIN:'https://invalid.example'},fetch));
+});
+
+test('共有Access点検の発行者をCron監視でも確認する',async()=>{
+  const {env,writes}=fixture();
+  env.PUBLIC_ORIGIN='https://senpai-lab.com';
+  const issuer='https://senpai-test.cloudflareaccess.com';
+  const source=async url=>url.includes('/admin/')?new Response(null,{status:302,headers:{Location:`${issuer}/cdn-cgi/access/login/senpai-lab.com?private=synthetic`}}):new Response(null,{status:200});
+  const safe=await runHealth({scheduledTime:0},{...env,ACCESS_ISSUER:issuer},source);
+  assert.equal(safe.status,'success');
+  assert.match(safe.checks.at(-1).detail,/Accessのログイン要求/);
+  const unsafe=await runHealth({scheduledTime:1},{...env,ACCESS_ISSUER:'https://other.cloudflareaccess.com'},source);
+  assert.equal(unsafe.status,'failure');
+  const denied=await runHealth({scheduledTime:2},{...env,ACCESS_ISSUER:issuer},async url=>new Response(null,{status:url.includes('/admin/')?403:200}));
+  assert.equal(denied.status,'failure');
+  assert.match(denied.checks.at(-1).detail,/Accessログイン要求の確認待ち/);
+  assert.doesNotMatch(writes[0][1].params[1],/synthetic|private=/);
 });

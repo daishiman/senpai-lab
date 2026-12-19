@@ -6,11 +6,21 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
-from cloudflare import Cloudflare, ROOT, deployment_config
+from cloudflare import (Cloudflare, ROOT, PROJECT_NAME, PUBLIC_SITE_ORIGIN,
+                        DATABASES, ANALYTICS_KV_NAME, COMPATIBILITY_DATE,
+                        CompatibilityError, compatibility_changes, deployment_config, verify_database, verify_namespace)
 
-PROJECT = 'senpai-lab'
+ACTIVE_RUN_STATUSES = ('queued', 'in_progress', 'waiting', 'requested', 'pending')
+
+
+class DeploymentActiveError(ValueError):
+    """本番配信の停止と既に開始した配信の完了が必要な状態。"""
+
+
+class SyncTokenError(ValueError):
+    """Mac同期の認証を配信権限から分離できていない状態。"""
 
 
 def read_token(path):
@@ -26,11 +36,12 @@ def read_token(path):
 def find_or_create(client, route, field, name, payload):
     # ページング対象のアカウントでも同名の既存リソースがあれば再利用する。
     page = 1
+    per_page = 10 if route == 'pages/projects' else 100
     matches = []
     while True:
-        rows = client.request('GET', f'{route}?page={page}&per_page=100')
+        rows = client.request('GET', f'{route}?page={page}&per_page={per_page}')
         matches.extend(row for row in rows if row.get(field) == name)
-        if len(rows) < 100:
+        if len(rows) < per_page:
             break
         page += 1
     if len(matches) > 1:
@@ -39,15 +50,33 @@ def find_or_create(client, route, field, name, payload):
 
 
 def resources(client):
-    project = find_or_create(client, 'pages/projects', 'name', PROJECT, {'name': PROJECT, 'production_branch': 'main'})
+    project = find_or_create(client, 'pages/projects', 'name', PROJECT_NAME, {
+        'name': PROJECT_NAME, 'production_branch': 'main', 'deployment_configs': {'production': {
+            'compatibility_date': COMPATIBILITY_DATE, 'always_use_latest_compatibility_date': False}}})
     if project.get('production_branch') != 'main' or project.get('source'):
         raise ValueError('既存Pagesの配信経路を確認してください')
-    contact = find_or_create(client, 'd1/database', 'name', 'senpai-lab-contacts', {'name': 'senpai-lab-contacts'})
-    history = find_or_create(client, 'd1/database', 'name', 'senpai-lab-analytics-history', {'name': 'senpai-lab-analytics-history'})
-    kv = find_or_create(client, 'storage/kv/namespaces', 'title', 'senpai-lab-admin-analytics', {'title': 'senpai-lab-admin-analytics'})
-    return {'CLOUDFLARE_ACCOUNT_ID': client.account, 'SENPAI_PAGES_PROJECT': PROJECT,
-            'SENPAI_CONTACTS_DATABASE_ID': contact['uuid'], 'SENPAI_HISTORY_DATABASE_ID': history['uuid'],
+    compatibility_changes(project, (project.get('deployment_configs') or {}).get('production') or {})
+    databases = {f'SENPAI_{key}': find_or_create(client, 'd1/database', 'name', name, {'name': name})['uuid']
+                 for key, _, name in DATABASES.values()}
+    kv = find_or_create(client, 'storage/kv/namespaces', 'title', ANALYTICS_KV_NAME, {'title': ANALYTICS_KV_NAME})
+    return {'CLOUDFLARE_ACCOUNT_ID': client.account, 'SENPAI_PAGES_PROJECT': PROJECT_NAME,
+            **databases,
             'SENPAI_ANALYTICS_KV_ID': kv['id']}
+
+
+def verify_sync_token(client, values):
+    # データを書き換えずに、同期用のトークンで対象資源にアクセスできることを照合する。
+    database = values['SENPAI_HISTORY_DATABASE_ID']
+    verify_database(client, 'ANALYTICS_HISTORY_DB', database)
+    verify_namespace(client, values['SENPAI_ANALYTICS_KV_ID'])
+    client.query(database, 'SELECT 1', [])
+    try:
+        client.request('GET', f'pages/projects/{PROJECT_NAME}')
+    except HTTPError as error:
+        if error.code in (401, 403):
+            return
+        raise
+    raise SyncTokenError('Mac同期にはPagesへのアクセス権限を含まない専用APIトークンを指定してください')
 
 
 def api(repo, route, method='GET', body=None):
@@ -70,10 +99,26 @@ def variables(repo, route, values, *, replace=False):
             api(repo, route, 'POST', {'name': name, 'value': value})
 
 
-def configure_github(repo, values, token, *, enable):
+def assert_provision_allowed(repo):
+    """有効な配信や既に開始済みの配信がある間は資源・秘密の再設定を拒否する。"""
     repository = api(repo, '')
     if repository['full_name'] != repo or repository['default_branch'] != 'main':
         raise ValueError('公開リポジトリを確認してください')
+    existing = {item['name']: item['value'] for item in api(repo, 'actions/variables')['variables']}
+    if existing.get('SENPAI_DEPLOY_ENABLED', 'false') != 'false':
+        raise DeploymentActiveError('再設定前に SENPAI_DEPLOY_ENABLED=false を設定してください。')
+    if existing.get('SENPAI_SITE_ORIGIN', PUBLIC_SITE_ORIGIN) != PUBLIC_SITE_ORIGIN:
+        raise ValueError('公開サイトの既存設定と一致しません')
+    for status in ACTIVE_RUN_STATUSES:
+        runs = api(repo, f'actions/workflows/publishing-refresh.yml/runs?branch=main&status={status}&per_page=1')
+        if runs['total_count'] > 0:
+            raise DeploymentActiveError('mainの配信ワークフローが完了するまで待ってください。')
+    return existing
+
+
+def configure_github(repo, values, token, *, enable):
+    # 資源準備の途中で有効化または配信開始された場合も、Secret更新の直前で止める。
+    assert_provision_allowed(repo)
     environment = 'environments/production'
     api(repo, environment, 'PUT', {'deployment_branch_policy': {'protected_branches': False, 'custom_branch_policies': True}})
     policies = api(repo, f'{environment}/deployment-branch-policies')['branch_policies']
@@ -87,7 +132,7 @@ def configure_github(repo, values, token, *, enable):
     for name,value in secrets.items():
         subprocess.run(['gh', 'secret', 'set', name, '--repo', repo, '--env', 'production'],
                        input=value, text=True, check=True, timeout=30)
-    variables(repo, 'actions/variables', {'SENPAI_SITE_ORIGIN': 'https://senpai-lab.com'})
+    variables(repo, 'actions/variables', {'SENPAI_SITE_ORIGIN': PUBLIC_SITE_ORIGIN})
     existing = {item['name']: item['value'] for item in api(repo, 'actions/variables')['variables']}
     if 'SENPAI_CUSTOM_DOMAIN_CONNECTED' not in existing:
         variables(repo, 'actions/variables', {'SENPAI_CUSTOM_DOMAIN_CONNECTED': 'false'})
@@ -101,7 +146,7 @@ def local_config(values, token_path):
     folder = Path.home() / '.senpai-lab'
     folder.mkdir(mode=0o700, exist_ok=True)
     path = folder / 'admin-analytics.json'
-    data = {'origin': 'https://senpai-lab.com', 'account_id': values['CLOUDFLARE_ACCOUNT_ID'],
+    data = {'origin': PUBLIC_SITE_ORIGIN, 'account_id': values['CLOUDFLARE_ACCOUNT_ID'],
             'namespace_id': values['SENPAI_ANALYTICS_KV_ID'], 'history_database_id': values['SENPAI_HISTORY_DATABASE_ID'],
             'token_file': str(token_path.expanduser().resolve())}
     if path.exists():
@@ -119,30 +164,45 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--account-id', required=True)
     parser.add_argument('--token-file', required=True, type=Path)
-    parser.add_argument('--sync-token-file', type=Path, help='Macの日次同期用の別のKV・D1編集トークン')
+    parser.add_argument('--sync-token-file', type=Path, help='Macの日次同期用の別のKV・D1編集トークン（省略時は同期設定を行わない）')
     parser.add_argument('--repo', required=True)
     parser.add_argument('--enable', action='store_true', help='接続設定の完了後、本番mainの自動配信を有効化する')
     args = parser.parse_args()
     try:
         if args.repo != 'daishiman/senpai-lab':
             raise ValueError('senpai-labの公開リポジトリを指定してください')
-        sync_path = args.sync_token_file or args.token_file
-        read_token(sync_path)
+        # 外部資源を作成・接続する前に、現在の本番配信が停止していることを照合する。
+        existing = assert_provision_allowed(args.repo)
         token = read_token(args.token_file)
-        env = {**os.environ, 'CLOUDFLARE_ACCOUNT_ID': args.account_id, 'CLOUDFLARE_API_TOKEN': token}
+        sync_token = read_token(args.sync_token_file) if args.sync_token_file else None
+        if sync_token == token:
+            raise SyncTokenError('Mac同期には配信用とは異なる専用APIトークンを指定してください')
+        env = {**os.environ, 'CLOUDFLARE_ACCOUNT_ID': args.account_id, 'CLOUDFLARE_API_TOKEN': token,
+               'DOMAIN_CONNECTED': existing.get('SENPAI_CUSTOM_DOMAIN_CONNECTED', 'false'),
+               'SITE_ORIGIN': existing.get('SENPAI_SITE_ORIGIN', PUBLIC_SITE_ORIGIN)}
         client = Cloudflare(env)
         values = resources(client)
+        if sync_token is not None:
+            verify_sync_token(Cloudflare({**env, 'CLOUDFLARE_API_TOKEN': sync_token}), values)
         with TemporaryDirectory() as directory:
             deployment_config({**env, 'PAGES_PROJECT':values['SENPAI_PAGES_PROJECT'],
                                'CONTACTS_DATABASE_ID':values['SENPAI_CONTACTS_DATABASE_ID'],
                                'HISTORY_DATABASE_ID':values['SENPAI_HISTORY_DATABASE_ID'],
                                'ANALYTICS_KV_ID':values['SENPAI_ANALYTICS_KV_ID']}, client, Path(directory) / 'd1.json')
-        local_config(values, sync_path)
+        if args.sync_token_file:
+            local_config(values, args.sync_token_file)
         configure_github(args.repo, values, token, enable=args.enable)
+    except (DeploymentActiveError, CompatibilityError, SyncTokenError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except (OSError, URLError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
         print(f'本番接続の設定が完了しませんでした（{type(error).__name__}）。既存の資源とトークンの権限を確認してください。', file=sys.stderr)
         return 1
-    print('本番Pages・D1・KVとGitHub Actions、Macの集計同期を設定しました。')
+    print('本番Pages・D1・KVとGitHub Actionsを設定しました。')
+    if args.sync_token_file:
+        print('専用APIトークンでMacの集計同期を設定しました。')
+    else:
+        print('Macの集計同期を新たに設定する場合は専用APIトークンを指定してください。')
     return 0
 
 

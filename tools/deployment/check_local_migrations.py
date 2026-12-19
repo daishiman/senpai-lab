@@ -5,14 +5,14 @@ from pathlib import Path
 import subprocess
 
 from migrations import ROOT
-from cloudflare import monitor_config
+from cloudflare import COMPATIBILITY_DATE, monitor_config
 
 
 def check(output):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     config = output / 'wrangler.json'
-    config.write_text(json.dumps({'name': 'senpai-migration-check', 'compatibility_date': '2026-04-28',
+    config.write_text(json.dumps({'name': 'senpai-migration-check', 'compatibility_date': COMPATIBILITY_DATE,
         'd1_databases': [
             {'binding': 'ADMIN_CONTACTS', 'database_name': 'local-contacts',
              'database_id': '00000000-0000-4000-8000-000000000001', 'migrations_dir': str(ROOT / 'migrations/contacts')},

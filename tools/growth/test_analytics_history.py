@@ -64,7 +64,7 @@ class AnalyticsHistoryTest(unittest.TestCase):
             self.assertEqual(json.loads(row[2])['status'], 'updated')
 
     def test_d1_schema_matches_local_history_tables_without_configuring_a_binding(self):
-        schema = Path(__file__).with_name('analytics_history_d1.sql').read_text(encoding='utf-8')
+        schema = analytics_history.HISTORY_SCHEMA.read_text(encoding='utf-8')
         with sqlite3.connect(':memory:') as connection:
             connection.executescript(schema)
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
