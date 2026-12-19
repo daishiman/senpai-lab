@@ -1,0 +1,89 @@
+---
+import EvidenceLinks from './EvidenceLinks.astro'
+import type { FaqGroup } from '../data/faq'
+import { evidence } from '../data/evidence'
+import { youtubeVideo } from '../lib/youtube'
+
+interface Props {
+  group: FaqGroup
+  title?: string
+  sourcePaths?: Record<string, string>
+}
+
+const { group, title = group.title, sourcePaths } = Astro.props
+---
+
+<section class="faq-section" aria-labelledby={group.id}>
+  <h2 id={group.id}>{title}</h2>
+  <div class="questions">
+    {group.questions.map(entry => {
+      const hasVideo = entry.references.some(id => youtubeVideo(evidence[id].url))
+      return (
+        <details class="question" id={`faq-${entry.id}`} data-faq-id={entry.id}>
+          <summary>
+            <span class="question-heading">
+              <span class="question-text">{entry.question}</span>
+              {entry.references.length > 0 && <span class:list={['source-mark', { 'video-mark': hasVideo }]}>{hasVideo ? <><span class="video-mark-play" aria-hidden="true"></span>動画あり</> : '関連情報あり'}</span>}
+            </span>
+            <span class="indicator" aria-hidden="true"></span>
+          </summary>
+          <div class="answer">
+            <p>{entry.answer}</p>
+            {entry.points && <ul class="answer-points">{entry.points.map(item => <li>{item}</li>)}</ul>}
+            {entry.example && <p class="answer-example">{entry.example}</p>}
+            {entry.references.length > 0 && (
+              <div class="reference-body">
+                <p class="reference-label">{hasVideo ? '関連する発信' : '関連情報'}</p>
+                {entry.sourceContext && <p>{entry.sourceContext}</p>}
+                <EvidenceLinks references={entry.references} />
+              </div>
+            )}
+            {sourcePaths?.[entry.id] && (
+              <a class="text-link" href={`${sourcePaths[entry.id]}#faq-${entry.id}`}>関連ページを見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+            )}
+          </div>
+        </details>
+      )
+    })}
+  </div>
+</section>
+
+<script>
+  function openLinkedAnswer() {
+    const id = location.hash.slice(1)
+    if (!id.startsWith('faq-')) return
+    const question = document.getElementById(id)
+    if (question instanceof HTMLDetailsElement && question.hasAttribute('data-faq-id')) question.open = true
+  }
+
+  openLinkedAnswer()
+  window.addEventListener('hashchange', openLinkedAnswer)
+</script>
+
+<style>
+  .faq-section { max-width: 52rem; }
+  .faq-section h2 { scroll-margin-top: 1rem; }
+  .questions { border-bottom: 1px solid var(--border); }
+  .question { border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
+  .question > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; cursor: pointer; min-height: 48px; padding: .8rem clamp(.35rem, 2vw, .85rem); font-weight: 700; line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; }
+  .question > summary::-webkit-details-marker { display: none; }
+  .question:target > summary { background: var(--surface-alt); }
+  .source-mark { display: inline-flex; align-items: center; gap: .25rem; margin-inline-start: .45rem; padding: .1rem .35rem; border-radius: .25rem; background: var(--surface-alt); color: var(--accent); font-size: .72rem; font-weight: 650; white-space: nowrap; vertical-align: .12em; }
+  .video-mark-play { width: 0; height: 0; border-block: .24rem solid transparent; border-inline-start: .36rem solid currentColor; }
+  .indicator { position: relative; width: 1rem; height: 1rem; color: var(--accent); }
+  .indicator::before, .indicator::after { content: ''; position: absolute; inset: calc(50% - 1px) 0 auto; height: 2px; background: currentColor; }
+  .indicator::after { transform: rotate(90deg); transition: transform var(--motion-quick) ease; }
+  .question[open] > summary .indicator::after { transform: rotate(0); }
+  .answer { padding: .25rem clamp(.35rem, 2vw, .85rem) 1rem; }
+  .answer p { margin: 0; }
+  .answer-points { margin: .55rem 0 0; max-width: 39rem; padding-inline-start: 1.35rem; }
+  .answer-points li + li { margin-top: .35rem; }
+  .answer .answer-example { margin-top: .6rem; color: var(--muted); }
+  .reference-body { margin-top: .85rem; padding: .75rem .9rem; background: var(--surface-alt); border-radius: .65rem; }
+  .reference-body p { font-size: .9rem; color: var(--muted); }
+  .reference-body .reference-label { margin-bottom: .25rem; color: var(--text); font-weight: 650; }
+  .answer > .text-link { font-size: .9rem; }
+  @media (hover: hover) {
+    .question > summary:hover .question-text { color: var(--accent); text-decoration: underline; }
+  }
+</style>

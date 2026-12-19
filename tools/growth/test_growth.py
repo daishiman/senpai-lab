@@ -1,0 +1,195 @@
+from datetime import date, timedelta
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import knowledge
+from improve import Page, validate
+from release import release
+
+
+class GrowthTest(unittest.TestCase):
+    def test_editorial_history_uses_actual_recorded_date(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder)):
+            base = Path(folder) / 'improvements'
+            knowledge.save(base / '2026-12-01/status.json', {'status': 'updated', 'path': '/services/workflows/',
+                           'recorded_at': '2026-12-19T08:00:00+09:00'})
+            knowledge.save(base / '2026-12-02/status.json', {'status': 'updated', 'path': '/services/training/'})
+            knowledge.save(base / '2026-12-03/status.json', {'status': 'pending', 'recorded_at': '2026-12-19'})
+            invalid = base / '2026-12-04/status.json'
+            invalid.parent.mkdir(parents=True)
+            invalid.write_text('invalid')
+            changes = knowledge.content_changes('2026-12-18', '2026-12-20')
+            self.assertEqual(changes['/services/workflows/'][0]['date'], '2026-12-19')
+            self.assertNotIn('/services/training/', changes)
+
+    def test_analytics_archive_is_private_even_if_existing_directory_was_public(self):
+        with TemporaryDirectory() as folder:
+            history = Path(folder) / 'local'
+            history.mkdir(mode=0o755)
+            report = history / 'daily' / 'report.json'
+            with patch.object(knowledge, 'HISTORY', history):
+                knowledge.save(report, {'sessions': 3})
+            self.assertEqual(history.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(report.stat().st_mode & 0o777, 0o600)
+
+    def test_ga_archive_retains_only_sanitized_click_destinations_and_upserts_sqlite(self):
+        with TemporaryDirectory() as folder:
+            history = Path(folder) / 'local'
+            day = date(2026, 12, 19)
+            data = {'totals': [([day.strftime('%Y%m%d')], [4, 3, 2])], 'sources': [], 'entry': [], 'pages': [],
+                    'events': [(['/services/', 'interest_click_home_contact'], [2])], 'limited': [],
+                    'timezones': {'Asia/Tokyo'}, 'audience_status': 'available',
+                    'devices': [(['mobile'], [3, 2])], 'new_returning': [(['returning'], [3, 2])],
+                    'destination_status': 'available',
+                    'campaign_status': 'available', 'campaigns': [(['youtube','social','ai-intro'],[3]), (['note','social','person@example.com'],[1])],
+                    'click_destinations': [(['/services/?email=private@example.com', 'interest_click_home_contact',
+                                             'https://senpai-lab.com/contact/?email=private@example.com#form'], [2]),
+                                           (['/services/', 'interest_click_contact_mail', 'mailto:person@example.com'], [1])]}
+            with patch.object(knowledge, 'HISTORY', history):
+                knowledge.archive_ga(day, 'https://senpai-lab.com', data)
+                knowledge.archive_ga(day, 'https://senpai-lab.com', data)
+            archived = json.loads((history / 'daily' / day.isoformat() / 'ga4.json').read_text())
+            self.assertEqual(archived['totals'][0][1], [4, 3, 2])
+            self.assertEqual(archived['click_destinations'][0][0][2], '/contact/')
+            self.assertEqual(archived['click_destinations'][1][0][2], 'mailto:')
+            self.assertEqual(archived['campaigns'], [[['youtube','social','ai-intro'],[3]]])
+            self.assertEqual(knowledge.sum_ga([archived])['campaigns'], {'youtube / social / ai-intro': 3})
+            self.assertEqual(knowledge.sum_ga([archived])['campaign_days'], 1)
+            self.assertNotIn('private@example.com', json.dumps(archived))
+            with sqlite3.connect(history / 'analytics-history.sqlite3') as connection:
+                count, = connection.execute('SELECT count(*) FROM daily_aggregates WHERE scope="ga4"').fetchone()
+                payload, = connection.execute('SELECT payload_json FROM daily_aggregates WHERE scope="ga4"').fetchone()
+            self.assertEqual(count, 1)
+            self.assertNotIn('private@example.com', payload)
+
+    def test_click_destination_comparison_never_treats_uninstrumented_history_as_zero(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder) / 'local'):
+            end = date(2026, 12, 19)
+            origin = 'https://example.com'
+            first_measured = end - timedelta(days=6)
+            for offset in range(14):
+                day = end - timedelta(days=offset)
+                destinations = ([(['/services/', 'interest_click_home_contact', '/contact/'], [1])]
+                                 if day == first_measured else [])
+                knowledge.archive_ga(day, origin, {
+                    'totals': [([day.strftime('%Y%m%d')], [3, 2, 1])], 'sources': [], 'entry': [], 'pages': [],
+                    'events': [], 'limited': [], 'timezones': {'Asia/Tokyo'},
+                    'destination_status': 'available', 'click_destinations': destinations,
+                })
+            result = knowledge.analyze(origin, end)
+            current, previous = result['scopes']['ga4']['current'], result['scopes']['ga4']['previous']
+            self.assertEqual(current['click_destination_days'], 7)
+            self.assertEqual(current['click_destinations'], [
+                {'source': '/services/', 'event': 'interest_click_home_contact', 'destination': '/contact/', 'clicks': 1},
+            ])
+            self.assertEqual(previous['click_destination_days'], 0)
+            self.assertEqual(previous['destination_status'], 'unregistered_or_unavailable')
+            self.assertIsNone(previous['click_destinations'])
+
+    def test_incomplete_history_does_not_create_search_optimization(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder)):
+            end = date(2026, 12, 13)
+            knowledge.save(Path(folder) / 'daily' / end.isoformat() / 'overall.json', {
+                'date': end.isoformat(), 'origin': 'https://example.com', 'limited': False, 'rows': {'/services/workflows/': [1000, 1]},
+            })
+            result = knowledge.analyze('https://example.com', end)
+            self.assertEqual(result['opportunities'], [])
+            self.assertEqual(len(result['scopes']['overall']['missing']), 6)
+            with sqlite3.connect(Path(folder) / 'analytics-history.sqlite3') as connection:
+                self.assertEqual(connection.execute("SELECT count(*) FROM analyses WHERE kind='period'").fetchone()[0], 1)
+
+    def test_two_complete_periods_identify_ctr_decline(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder)):
+            end = date(2026, 12, 13)
+            for offset in range(14):
+                day = end - timedelta(days=offset)
+                knowledge.save(Path(folder) / 'daily' / day.isoformat() / 'overall.json', {
+                    'date': day.isoformat(), 'origin': 'https://example.com', 'limited': False,
+                    'rows': {'/services/workflows/': [100, 1 if offset < 7 else 5]},
+                })
+            result = knowledge.analyze('https://example.com', end)
+            self.assertEqual(result['opportunities'][0]['clicks'], 7)
+            self.assertEqual(result['opportunities'][0]['previous_clicks'], 35)
+
+    def test_metric_aggregation_and_link_rate(self):
+        result = knowledge.sum_ga([{'pages': [[['/'], [10, 50]]], 'sources': [[['note', 'referral'], [3]]], 'entry': [[['/'], [4]]],
+                                    'events': [[['/', 'interest_view_home_contact'], [8]], [['/', 'interest_click_home_contact'], [2]]]}])
+        self.assertEqual(result['pages']['/']['seconds_per_view'], 5)
+        self.assertEqual(result['link_rates']['/ / interest_view_home_contact']['rate'], 0.25)
+
+    def test_active_users_are_daily_user_days_and_average_not_weekly_unique_people(self):
+        reports = [
+            {'date': '2026-12-18', 'totals': [[['20261218'], [4, 3, 2]]], 'pages': [], 'sources': [], 'entry': [], 'events': [],
+             'audience_status': 'available', 'devices': [[['mobile'], [3, 2]]],
+             'new_returning': [[['new'], [2, 2]], [['returning'], [2, 1]]]},
+            {'date': '2026-12-19', 'totals': [[['20261219'], [5, 4, 1]]], 'pages': [], 'sources': [], 'entry': [], 'events': [],
+             'audience_status': 'available', 'devices': [[['desktop'], [5, 4]]],
+             'new_returning': [[['new'], [1, 1]], [['returning'], [4, 3]]]},
+        ]
+        result = knowledge.sum_ga(reports)
+        self.assertEqual(result['active_user_days'], 7)
+        self.assertEqual(result['active_users_daily_average'], 3.5)
+        self.assertEqual(result['new_users'], 3)
+        self.assertEqual(result['devices'], {'mobile': 3, 'desktop': 5})
+        self.assertEqual(result['new_returning'], {'new': 3, 'returning': 6})
+        self.assertEqual(result['device_active_user_days'], {'mobile': 2, 'desktop': 4})
+
+    def test_page_attribution_and_search_terms_compare_only_complete_periods(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder)):
+            end = date(2026, 12, 13)
+            origin = 'https://example.com'
+            for offset in range(14):
+                day = end - timedelta(days=offset)
+                views = 10 if offset < 7 else 4
+                data = {'totals': [([day.strftime('%Y%m%d')], [views, views])], 'sources': [], 'entry': [],
+                        'pages': [(['/works/'], [views, 30])], 'events': [(['/works/', 'interest_section_view_article_part_4'], [3]),
+                                                                          (['/works/', 'interest_20s_article_part_4'], [2])],
+                        'limited': [], 'timezones': {'Asia/Tokyo'}, 'attribution_limited': [],
+                        'landing_sources': [(['/works/?private=value', 'google', 'organic'], [views])],
+                        'page_sources': [(['/works/#fragment', 'google', 'organic'], [views]), (['(not set)', 'x', 'none'], [1])]}
+                knowledge.archive_ga(day, origin, data)
+                knowledge.save(Path(folder) / 'daily' / day.isoformat() / 'queries.json',
+                               {'date': day.isoformat(), 'origin': origin, 'limited': False,
+                                'rows': {'/works/': {'AI`<検索>': [views, 2 if offset < 7 else 1]}}})
+            result = knowledge.analyze(origin, end)
+            item = result['traffic'][0]
+            self.assertEqual(item['change'], 42)
+            self.assertEqual(item['sources'][0]['change'], 42)
+            self.assertEqual(item['queries'][0]['change'], 7)
+            self.assertEqual(item['sections'][0]['label'], '記事本文の第4節')
+            self.assertNotIn('private=value', (Path(folder) / 'daily' / end.isoformat() / 'ga4.json').read_text())
+            report = (Path(folder) / 'analysis' / f'{end.isoformat()}.md').read_text()
+            self.assertIn('AI｀＜検索＞', report)
+            (Path(folder) / 'daily' / end.isoformat() / 'ga4.json').unlink()
+            (Path(folder) / 'daily' / end.isoformat() / 'queries.json').unlink()
+            partial = knowledge.analyze(origin, end)['traffic'][0]
+            self.assertIsNone(partial['change'])
+            self.assertIsNone(partial['sources'][0]['change'])
+            self.assertIsNone(partial['queries'][0]['change'])
+
+    def test_public_copy_cannot_change_unrelated_page_or_drop_business(self):
+        page = Page('<title>AIによる業務の仕組み化｜明石 | senpai-lab</title><main>AIによる業務の仕組み化では仕事の流れを聞いて進めます。</main>')
+        proposal = {'decision': 'apply', 'title': '明石のAIによる業務の仕組み化の支援', 'description': '業務の流れを聞き、仕事に合う使い方を確認してAIを使った業務の仕組みを整備します。', 'quote': 'AIによる業務の仕組み化では仕事の流れを聞いて進めます。'}
+        self.assertEqual(validate(proposal, page, '/services/workflows/')['title'], proposal['title'])
+        with self.assertRaises(ValueError):
+            validate(proposal, page, '/privacy/')
+        with self.assertRaises(ValueError):
+            validate({**proposal, 'title': '業務の流れを聞く方法を考えます'}, page, '/services/workflows/')
+        with self.assertRaises(ValueError):
+            validate({**proposal, 'cta': '無料で相談する'}, page, '/', 'ga4')
+        with self.assertRaises(ValueError):
+            validate({**proposal, 'quote': 'この主張は元ページには存在しません'}, page, '/services/workflows/')
+
+    def test_release_holds_preexisting_changes(self):
+        with patch('release.command') as shell, patch('release.save') as record:
+            release(False, 'https://example.com', date(2026, 12, 19))
+            shell.assert_not_called()
+            self.assertEqual(record.call_args.args[1]['status'], 'pending')
+
+
+if __name__ == '__main__':
+    unittest.main()

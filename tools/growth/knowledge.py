@@ -1,0 +1,406 @@
+"""公開サイトの集計・改善履歴をリポジトリ内の非公開領域に蓄積する。"""
+
+from datetime import date, timedelta
+import json
+from pathlib import Path
+import re
+import sys
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+HISTORY = ROOT / 'knowledge/local'
+sys.path.insert(0, str(ROOT / 'tools/monitoring'))
+from monitor_common import atomic_write, write_json
+from analytics_history import record_file, upsert_analysis, upsert_daily
+
+
+def save(path, value):
+    if path.resolve().is_relative_to(HISTORY.resolve()):
+        HISTORY.mkdir(parents=True, exist_ok=True, mode=0o700)
+        HISTORY.chmod(0o700)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_json(path, value)
+    record_file(HISTORY, path, value)
+
+
+def safe_path(value):
+    """URLからquery/fragmentを落として、GA4ページパスだけを残す。"""
+    return str(value).split('?', 1)[0].split('#', 1)[0]
+
+
+def safe_destination(value, origin=None):
+    """実測リンク先をURL識別に必要な部分だけにし、個人識別になりやすい値を伏せる。"""
+    if not isinstance(value, str) or not value:
+        return None
+    lowered = value.lower()
+    if lowered.startswith('mailto:'):
+        return 'mailto:'
+    if lowered.startswith('tel:'):
+        return 'tel:'
+    try:
+        parsed = urlsplit(value)
+        path = parsed.path or ('/' if parsed.netloc else '')
+        if value.startswith('/') and not value.startswith('//'):
+            destination = path
+        elif parsed.scheme in ('http', 'https') and parsed.hostname:
+            origin_parts = urlsplit(origin) if origin else None
+            target_port = parsed.port if parsed.port != (443 if parsed.scheme == 'https' else 80) else None
+            origin_port = (origin_parts.port if origin_parts and origin_parts.port !=
+                           (443 if origin_parts.scheme == 'https' else 80) else None) if origin_parts else None
+            same_origin = (origin_parts and parsed.scheme == origin_parts.scheme
+                           and parsed.hostname.lower() == (origin_parts.hostname or '').lower()
+                           and target_port == origin_port)
+            if same_origin:
+                destination = path
+            else:
+                destination = parsed.scheme + '://' + parsed.hostname.lower() + path
+        else:
+            return None
+    except ValueError:
+        return None
+    segments = []
+    for segment in destination.split('/'):
+        try:
+            decoded = unquote(segment)
+        except ValueError:
+            decoded = segment
+        sensitive = (
+            re.search(r'(?i)[\w.+-]+@[\w.-]+\.[a-z]{2,}', decoded)
+            or re.search(r'(?<!\w)\+?\d[\d ()-]{7,}\d(?!\w)', decoded)
+            or re.fullmatch(r'(?i)[0-9a-f]{8}-[0-9a-f-]{27,}', decoded)
+            or re.fullmatch(r'[A-Za-z0-9_-]{24,}', decoded)
+        )
+        segments.append(':redacted' if sensitive else segment[:100])
+    return '/'.join(segments)[:240]
+
+
+def archive_ga(day, origin, data):
+    # 同意済みの集計指標。個別ユーザーや閲覧URLのクエリは保存しない。
+    content = {key: data[key] for key in ('totals', 'sources', 'entry', 'pages', 'events', 'limited')}
+    for key in ('entry', 'pages', 'events', 'landing_sources', 'page_sources'):
+        if key in data:
+            content[key] = [((safe_path(dims[0]), *dims[1:]), metrics) for dims, metrics in data[key]]
+    if 'attribution_limited' in data:
+        content['attribution_limited'] = data['attribution_limited']
+    for key in ('devices', 'new_returning'):
+        if key in data:
+            content[key] = data[key]
+    content['audience_status'] = data.get('audience_status', 'unavailable')
+    content['campaign_status'] = data.get('campaign_status', 'unavailable')
+    # 本人が発信リンクに付与する公開用のキャンペーン名だけを保持する。
+    content['campaigns'] = [(dimensions, metrics) for dimensions, metrics in data.get('campaigns', [])
+                            if len(dimensions) == 3 and all(re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', value) for value in dimensions)]
+    destinations = []
+    for dimensions, metrics in data.get('click_destinations', []):
+        if len(dimensions) != 3:
+            continue
+        destination = safe_destination(dimensions[2], origin)
+        if destination:
+            destinations.append(((safe_path(dimensions[0]), dimensions[1], destination), metrics))
+    content['click_destinations'] = destinations
+    content['destination_status'] = data.get('destination_status', 'unregistered_or_unavailable')
+    content['destination_limited'] = bool(data.get('destination_limited', False))
+    content['timezones'] = sorted(data['timezones'])
+    report = {'date': day.isoformat(), 'origin': origin, **content}
+    path = HISTORY / 'daily' / day.isoformat() / 'ga4.json'
+    save(path, report)
+    upsert_daily(HISTORY, day.isoformat(), origin, 'ga4', report)
+
+
+def archive_search(day, origin, scope, data):
+    report = {
+        'date': day.isoformat(), 'origin': origin, 'limited': data.limited, 'rows': data.rows,
+    }
+    save(HISTORY / 'daily' / day.isoformat() / f'{scope}.json', report)
+    upsert_daily(HISTORY, day.isoformat(), origin, scope, report)
+
+
+def period(end, origin, scope):
+    """終了日を含む７日分。行制限・未取得の日を数値のゼロに変換しない。"""
+    rows = []
+    missing = []
+    for offset in range(6, -1, -1):
+        day = end - timedelta(days=offset)
+        path = HISTORY / 'daily' / day.isoformat() / f'{scope}.json'
+        try:
+            report = json.loads(path.read_text())
+            if report['origin'] != origin or report['date'] != day.isoformat() or report['limited']:
+                raise ValueError('集計範囲不一致または取得制限')
+            if scope == 'ga4' and not any(key and key[0] == day.strftime('%Y%m%d') for key, _ in report.get('totals', [])):
+                raise ValueError('GA4の日別集計行がありません')
+            rows.append(report)
+        except (OSError, ValueError, KeyError, TypeError):
+            missing.append(day.isoformat())
+    return rows, missing
+
+
+def sum_search(reports):
+    totals = {}
+    for report in reports:
+        for path, (views, clicks) in report['rows'].items():
+            total = totals.setdefault(path, [0, 0])
+            total[0] += views
+            total[1] += clicks
+    return totals
+
+
+def first_measured_destination_day(origin):
+    days = []
+    for path in (HISTORY / 'daily').glob('????-??-??/ga4.json'):
+        try:
+            report = json.loads(path.read_text(encoding='utf-8'))
+            if (report.get('origin') == origin and report.get('destination_status') == 'available'
+                    and not report.get('destination_limited') and report.get('click_destinations')):
+                days.append(path.parent.name)
+        except (OSError, ValueError, AttributeError):
+            continue
+    return min(days) if days else None
+
+
+def sum_ga(reports, destination_since=None):
+    pages, sources, events, entries = {}, {}, {}, {}
+    attribution = {'landing_sources': {}, 'page_sources': {}}
+    attribution_days = 0
+    sessions = 0
+    active_user_days = 0
+    active_users_days = 0
+    new_users = 0
+    new_users_days = 0
+    devices, new_returning = {}, {}
+    device_active_user_days, new_returning_active_user_days = {}, {}
+    audience_days = 0
+    campaigns, campaign_days = {}, 0
+    destination_totals = {}
+    destination_days = 0
+    for report in reports:
+        day_key = report.get('date', '').replace('-', '')
+        for key, metrics in report.get('totals', []):
+            if key[0] != day_key:
+                continue
+            sessions += metrics[0]
+            if len(metrics) > 1:
+                active_user_days += metrics[1]
+                active_users_days += 1
+            if len(metrics) > 2:
+                new_users += metrics[2]
+                new_users_days += 1
+        for key, metrics in report['pages']:
+            views, seconds = pages.setdefault(key[0], [0, 0])
+            pages[key[0]] = [views + metrics[0], seconds + metrics[1]]
+        for key, metrics in report['sources']:
+            name = ' / '.join(key)
+            sources[name] = sources.get(name, 0) + metrics[0]
+        if report.get('campaign_status') == 'available':
+            campaign_days += 1
+            for dimensions, metrics in report.get('campaigns', []):
+                label = ' / '.join(dimensions)
+                campaigns[label] = campaigns.get(label, 0) + metrics[0]
+        for key, metrics in report['entry']:
+            entries[key[0]] = entries.get(key[0], 0) + metrics[0]
+        for key, metrics in report['events']:
+            name = ' / '.join(key)
+            events[name] = events.get(name, 0) + metrics[0]
+        if report.get('audience_status') == 'available':
+            audience_days += 1
+            for (device,), metrics in report.get('devices', []):
+                name = device if device in ('desktop', 'mobile', 'tablet') else 'other'
+                devices[name] = devices.get(name, 0) + metrics[0]
+                if len(metrics) > 1:
+                    device_active_user_days[name] = device_active_user_days.get(name, 0) + metrics[1]
+            for (segment,), metrics in report.get('new_returning', []):
+                name = segment if segment in ('new', 'returning') else '(not set)'
+                new_returning[name] = new_returning.get(name, 0) + metrics[0]
+                if len(metrics) > 1:
+                    new_returning_active_user_days[name] = new_returning_active_user_days.get(name, 0) + metrics[1]
+        if (destination_since is not None and report.get('destination_status') == 'available'
+                and not report.get('destination_limited') and report.get('date', '') >= destination_since):
+            destination_days += 1
+            for (path, event, destination), metrics in report.get('click_destinations', []):
+                key = (path, event, destination)
+                destination_totals[key] = destination_totals.get(key, 0) + metrics[0]
+        if all(key in report for key in attribution) and not report.get('attribution_limited'):
+            attribution_days += 1
+            for key, grouped in attribution.items():
+                for (path, source, medium), metrics in report[key]:
+                    if path.startswith('/'):
+                        values = grouped.setdefault(path, {})
+                        name = ' / '.join((source, medium))
+                        values[name] = values.get(name, 0) + metrics[0]
+    link_rates, section_rates = {}, {}
+    for key, displays in events.items():
+        for prefix, action, target in (('interest_view_', 'interest_click_', link_rates),
+                                       ('interest_section_view_', 'interest_20s_', section_rates)):
+            if ' / ' + prefix in key and displays > 0:
+                count = events.get(key.replace(' / ' + prefix, ' / ' + action), 0)
+                if count <= displays:
+                    target[key] = {'views': displays, 'actions': count, 'rate': count / displays}
+    return {'pages': {path: {'views': values[0], 'engagement_seconds': values[1],
+                             'seconds_per_view': values[1] / values[0] if values[0] else None}
+                      for path, values in pages.items()}, 'sources': sources, 'events': events, 'entries': entries,
+            'link_rates': link_rates, 'section_rates': section_rates, 'sessions': sessions,
+            'active_user_days': active_user_days if active_users_days else None,
+            'active_users_covered_days': active_users_days,
+            'active_users_daily_average': active_user_days / active_users_days if active_users_days else None,
+            'new_users': new_users if new_users_days else None, 'new_users_covered_days': new_users_days,
+            'devices': devices if audience_days else {}, 'new_returning': new_returning if audience_days else {},
+            'device_active_user_days': device_active_user_days if audience_days else {},
+            'new_returning_active_user_days': new_returning_active_user_days if audience_days else {},
+            'audience_days': audience_days,
+            'campaigns': campaigns, 'campaign_days': campaign_days,
+            'click_destinations': ([{'source': path, 'event': event, 'destination': destination, 'clicks': count}
+                                    for (path, event, destination), count in sorted(destination_totals.items())]
+                                   if destination_days else None),
+            'click_destination_days': destination_days,
+            'destination_status': 'available' if destination_days == len(reports) and reports else
+                                  'partial' if destination_days else 'unregistered_or_unavailable',
+            'attribution_days': attribution_days, **attribution}
+
+
+def sum_queries(reports):
+    totals = {}
+    for report in reports:
+        for path, queries in report['rows'].items():
+            output = totals.setdefault(path, {})
+            for query, (impressions, clicks) in queries.items():
+                counts = output.setdefault(query, [0, 0])
+                counts[0] += impressions
+                counts[1] += clicks
+    return totals
+
+
+def content_changes(start, end):
+    """既存の編集・検索改善の履歴から期間中のページ別更新を取得する。"""
+    changes = {}
+    weekly = json.loads((ROOT / 'site/src/data/weekly-readings.json').read_text())
+    for record in weekly:
+        day = record['draftedOn']
+        if start <= day <= end:
+            path = '/articles/' + (record.get('target') or record['slug']) + '/'
+            changes.setdefault(path, []).append({'date': day, 'label': record['title'], 'kind': '読みもの原稿'})
+    for file in (HISTORY / 'improvements').glob('*/status.json'):
+        try:
+            record = json.loads(file.read_text())
+            day = record.get('recorded_at', '')[:10]
+            if record['status'] == 'updated' and start <= day <= end:
+                changes.setdefault(record['path'], []).append({'date': day, 'label': '検索表示・相談導線の改善', 'kind': '改善記録'})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return changes
+
+
+def traffic_insights(scopes):
+    """ページ成長・流入元・検索意図・本文の反応を同じページで照合する。"""
+    ga, queries = scopes['ga4'], scopes['queries']
+    current, previous = ga['current'], ga['previous']
+    complete = not (ga['missing'] or ga['previous_missing'])
+    attribution_complete = current['attribution_days'] == previous['attribution_days'] == 7
+    query_complete = not (queries['missing'] or queries['previous_missing'])
+    catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text())
+    end = date.fromisoformat(ga['end'])
+    changes = content_changes((end - timedelta(days=13)).isoformat(), ga['end'])
+    result = []
+    for path, metrics in current['pages'].items():
+        old_views = previous['pages'].get(path, {}).get('views', 0)
+        delta = metrics['views'] - old_views if complete else None
+        sources = []
+        for source, count in current['page_sources'].get(path, {}).items():
+            old = previous['page_sources'].get(path, {}).get(source, 0)
+            sources.append({'source': source, 'views': count, 'change': count - old if attribution_complete else None})
+        terms = []
+        old_terms = queries['previous'].get(path, {})
+        for query, (impressions, clicks) in queries['current'].get(path, {}).items():
+            old = old_terms.get(query)
+            terms.append({'query': query, 'impressions': impressions, 'clicks': clicks,
+                          'change': clicks - old[1] if query_complete and old else None})
+        sections = []
+        for key, value in current['section_rates'].items():
+            prefix = path + ' / interest_section_view_'
+            if key.startswith(prefix):
+                code = key[len(prefix):]
+                article_prefix = catalog['articleSectionPrefix']
+                label = catalog['sections'].get(code, f'記事本文の第{code[len(article_prefix):]}節' if code.startswith(article_prefix) else code)
+                old = previous['section_rates'].get(key)
+                sections.append({'label': label, **value, 'change': value['actions'] - old['actions'] if complete and old else None})
+        result.append({'path': path, 'views': metrics['views'], 'previous_views': old_views if complete else None,
+                       'change': delta, 'seconds_per_view': metrics['seconds_per_view'], 'changes': changes.get(path, []),
+                       'sources': sorted(sources, key=lambda item: (-(item['change'] if item['change'] is not None else item['views']), -item['views'], item['source']))[:10],
+                       'queries': sorted(terms, key=lambda item: (-(item['change'] if item['change'] is not None else item['clicks']), -item['clicks'], -item['impressions'], item['query']))[:10],
+                       'sections': sorted(sections, key=lambda item: (-item['actions'], -item['views']))[:5]})
+    return sorted(result, key=lambda item: (-(item['change'] if item['change'] is not None else item['views']), -item['views'], item['path']))
+
+
+def analyze(origin, end, ga_end=None):
+    result = {'origin': origin, 'end': end.isoformat(), 'scopes': {}, 'opportunities': []}
+    for scope in ('overall', 'generativeAi', 'ga4', 'queries'):
+        scope_end = (ga_end or end) if scope == 'ga4' else end
+        current, missing = period(scope_end, origin, scope)
+        previous, previous_missing = period(scope_end - timedelta(days=7), origin, scope)
+        if scope == 'ga4':
+            measured_since = first_measured_destination_day(origin)
+            current_total = sum_ga(current, measured_since)
+            previous_total = sum_ga(previous, measured_since)
+        else:
+            total = {'queries': sum_queries}.get(scope, sum_search)
+            current_total, previous_total = total(current), total(previous)
+        result['scopes'][scope] = {'end': scope_end.isoformat(), 'missing': missing, 'previous_missing': previous_missing,
+                                   'current': current_total, 'previous': previous_total}
+        if missing or previous_missing or scope == 'queries':
+            continue
+        if scope == 'ga4':
+            key = '/ / interest_view_home_contact'
+            current_link = result['scopes'][scope]['current']['link_rates'].get(key)
+            previous_link = result['scopes'][scope]['previous']['link_rates'].get(key)
+            if current_link and previous_link and min(current_link['views'], previous_link['views']) >= 100 and previous_link['rate'] - current_link['rate'] >= 0.02:
+                result['opportunities'].append({'scope': 'ga4', 'path': '/', 'views': current_link['views'], 'clicks': current_link['actions'],
+                                                'previous_views': previous_link['views'], 'previous_clicks': previous_link['actions']})
+            continue
+        past = total(previous)
+        for path, (views, clicks) in total(current).items():
+            old_views, old_clicks = past.get(path, (0, 0))
+            # ２期間に十分な表示があり、低下している候補だけを抽出する。
+            if views >= 100 and old_views >= 100 and old_clicks / old_views - clicks / views >= 0.01:
+                result['opportunities'].append({'scope': scope, 'path': path, 'views': views, 'clicks': clicks,
+                                                'previous_views': old_views, 'previous_clicks': old_clicks})
+    result['opportunities'].sort(key=lambda item: item['views'], reverse=True)
+    result['traffic'] = traffic_insights(result['scopes'])
+    save(HISTORY / 'analysis' / f'{end.isoformat()}.json', result)
+    upsert_analysis(HISTORY, end.isoformat(), origin, 'period', result)
+    summary = ['# サイト改善の観測記録', '', f'検索確定日 {end.isoformat()}　対象 {origin}', '', '## 集計状況', '']
+    for key, label in (('ga4', 'GA4'), ('overall', '検索全体'), ('generativeAi', '生成AI面'), ('queries', '検索語とページ')):
+        data = result['scopes'][key]
+        summary.append(f'- {label}（終了日 {data["end"]}）　今回 {7-len(data["missing"])}/7日、前期 {7-len(data["previous_missing"])}/7日取得')
+    ga = result['scopes']['ga4']['current']
+    summary.extend(['', '## 閲覧と反応', ''])
+    if ga['pages']:
+        for path, metric in sorted(ga['pages'].items(), key=lambda row: row[1]['views'], reverse=True)[:5]:
+            seconds = metric['seconds_per_view']
+            summary.append(f'- {path}　閲覧 {metric["views"]:g}回、平均アクティブ時間 {seconds:.1f}秒' if seconds is not None else f'- {path}　閲覧 {metric["views"]:g}回')
+        for label, metric in sorted(ga['link_rates'].items(), key=lambda row: row[1]['rate'], reverse=True)[:5]:
+            summary.append(f'- {label}　クリック率 {metric["rate"]:.1%}（{metric["actions"]:g}/{metric["views"]:g}）')
+    else:
+        summary.append('取得済みの閲覧データがありません。')
+    summary.extend(['', '## ページ別の流入・検索意図・閲覧の変化', '',
+                    f'ページ別流入元は直近 {ga["attribution_days"]}/7日取得。検索語とGA4は集計対象日と計測条件が異なります。',
+                    '検索語・流入元・本文の反応と閲覧増加の関連を比較します。因果関係は追加検証が必要です。', ''])
+    for page in result['traffic'][:10]:
+        delta = f'{page["change"]:+g}回' if page['change'] is not None else '比較待ち'
+        summary.append(f'- {page["path"]}　閲覧 {page["views"]:g}回（前期比 {delta}）')
+        for item in page['sources'][:3]:
+            change = f'、前期比 {item["change"]:+g}回' if item['change'] is not None else ''
+            summary.append(f'  - 流入元 {item["source"]}　閲覧 {item["views"]:g}回{change}')
+        for item in page['queries'][:3]:
+            # Markdownとして解釈されない形で検索語を記載する。
+            term = item['query'].replace('\n', ' ').replace('\r', ' ').replace('`', '｀').replace('<', '＜').replace('>', '＞')
+            change = f'、前期比 {item["change"]:+g}回' if item['change'] is not None else ''
+            summary.append(f'  - 検索語 `{term}`　検索結果からのクリック {item["clicks"]:g}回{change}')
+        for item in page['sections'][:3]:
+            summary.append(f'  - {item["label"]}　20秒以上表示 {item["actions"]:g}回／表示 {item["views"]:g}回')
+        for item in page['changes']:
+            summary.append(f'  - {item["date"]} {item["kind"]}　{item["label"]}（編集記録。公開日は別途確認）')
+    summary.extend(['', '## 改善候補', ''])
+    for item in result['opportunities'][:5]:
+        summary.append(f'- {item["scope"]} {item["path"]}　今回 {item["clicks"]/item["views"]:.1%}、前期 {item["previous_clicks"]/item["previous_views"]:.1%}')
+    if not result['opportunities']:
+        summary.append('比較できる十分なデータまたは改善根拠を待機しています。')
+    atomic_write(HISTORY / 'analysis' / f'{end.isoformat()}.md', '\n'.join(summary) + '\n')
+    return result

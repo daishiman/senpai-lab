@@ -1,0 +1,446 @@
+"""週次更新の入口からローカル反映までを、外部接続なしで検証する。"""
+
+import json
+import subprocess
+import sys
+import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock, Mock, patch
+
+import publish_data as publishing
+import refresh
+import weekly_readings as weekly
+
+
+class WeeklyIntegrationTest(unittest.TestCase):
+    END = '2026-12-14'
+    CHANNEL = 'UC' + 'a' * 22
+    VIDEO = 'https://www.youtube.com/watch?v=12345678901'
+    NOTE = 'https://note.com/example/n/n123'
+    TITLE = '仕事の流れを確認する方法'
+    QUOTE = '必要な成果物や完成条件を確認してから仕組みづくりを始めます'
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(TemporaryDirectory())).resolve()
+        self.repo = self.root / 'repo'
+        self.data = self.repo / 'site/src/data'
+        self.data.mkdir(parents=True)
+        self.private = self.root / 'private'
+        self.private.mkdir()
+        self.vault = self.root / 'vault'
+        for directory in (*weekly.NOTE_DIRS.values(), '05_Project/X/旧'):
+            (self.vault / directory).mkdir(parents=True, exist_ok=True)
+        self.readings = self.data / 'weekly-readings.json'
+        self.original = '[]\n'
+        self.readings.write_text(self.original)
+        (self.data / 'articles.ts').write_text("references: ['used-video'],\n")
+        (self.data / 'evidence.ts').write_text(
+            "'used-video': { label: '既存出典', url: 'https://youtu.be/abcdefghijk' },\n"
+        )
+        self.profiles = {'youtube': f'https://www.youtube.com/channel/{self.CHANNEL}',
+                         'note': 'https://note.com/example'}
+        self.write_json(self.data / 'site.json', {
+            'services': [], 'profile': {'profiles': [
+                {'id': key, 'url': url} for key, url in self.profiles.items()
+            ]}
+        })
+        self.write_json(self.repo / 'site/package.json', {'volta': {'node': '24', 'npm': '11'}})
+        self.live = self.repo / 'site/dist'
+        self.live.mkdir()
+        (self.live / 'old.txt').write_text('旧プレビュー')
+        self.run_dir = self.private / 'weekly-readings' / self.END
+        self.settings = self.private / 'weekly-readings.json'
+        self.write_json(self.settings, {'ai_enabled': True, 'auto_reload_off_confirmed': True})
+        self.write_transcript(self.TITLE, self.VIDEO)
+        self.write_transcript('別の公開動画', 'https://youtu.be/00000000000')
+        self.knowledge = self.root / 'knowledge'
+        self.knowledge.mkdir()
+        self.write_json(self.private / 'monitoring.json', {'knowledge_dir': str(self.knowledge)})
+        self.note_page = self.note_html()
+        self.draft = {
+            'decision': 'publish', 'reason': '新しい論点', 'target': None,
+            'service': 'workflows', 'title': '完成条件を確認する仕組みづくり',
+            'description': '仕事の流れと完成条件を揃えて設計する方法を紹介します。',
+            'coreMessage': '仕組みは、完成条件を確認してから作り始める。',
+            'sections': [{'title': '最初に確認する内容',
+                          'paragraph': self.QUOTE + '。' + self.QUOTE + '。仕事の流れも整理します。',
+                          'evidence': [{'key': 'youtube:12345678901', 'quote': self.QUOTE}]}],
+        }
+        self.review = {'passed': True, 'reason': '評価結果',
+                       'checks': dict.fromkeys(weekly.CHECK_NAMES, True)}
+        for module, values in (
+            (weekly, {'ROOT': self.repo, 'DATA': self.data, 'READINGS': self.readings,
+                      'PRIVATE': self.private}),
+            (publishing, {'ROOT': self.repo, 'PRIVATE': self.private}),
+            (refresh, {'SITE_CONFIG': self.data / 'site.json'}),
+        ):
+            stack.enter_context(patch.multiple(module, **values))
+        # 未定義の外部呼び出しは即座に失敗させる。
+        self.feed_open = stack.enter_context(patch.object(refresh, 'urlopen', side_effect=self.open_feed))
+        self.note_open = stack.enter_context(patch.object(weekly, 'urlopen', side_effect=self.open_note))
+        self.thumbnails = stack.enter_context(patch.object(weekly, 'cache_video_thumbnails'))
+        self.allowance = stack.enter_context(patch.object(weekly, 'included_allowance', return_value=(True, '利用可')))
+        self.ai = stack.enter_context(patch.object(weekly, 'codex_run', side_effect=self.model_result))
+        stack.enter_context(patch.object(publishing.shutil, 'which', return_value=None))
+        self.commands = stack.enter_context(patch.object(subprocess, 'run', side_effect=self.build_command))
+        self.fingerprint = stack.enter_context(patch.object(subprocess, 'check_output', return_value='fingerprint\n'))
+        stack.enter_context(patch.object(subprocess, 'Popen', side_effect=AssertionError('実プロセス起動は禁止')))
+        stack.enter_context(redirect_stdout(StringIO()))
+        stack.enter_context(redirect_stderr(StringIO()))
+
+    def write_json(self, path, value):
+        path.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+
+    def read_json(self, path):
+        return json.loads(path.read_text(encoding='utf-8'))
+
+    def write_transcript(self, title, url, filename=None):
+        (self.vault / weekly.NOTE_DIRS['youtube'] / (filename or title)).with_suffix('.md').write_text(
+            f'# {title}\n{url}\n## 文字起こし\n00:01 {self.QUOTE * 6}\n'
+            '## 非公開メモ\n00:02 非公開の内容\n', encoding='utf-8'
+        )
+
+    def note_html(self, canonical=None, title=None):
+        return (f'<link rel="canonical" href="{canonical or self.NOTE}">'
+                f'<meta property="og:title" content="{title or "公開noteの題名"}">'
+                f'<div id="note-body"><p>{self.QUOTE * 6}</p>'
+                '<script>非公開のスクリプト</script></div><p>本文の範囲外</p>')
+
+    def response(self, url, content):
+        response = Mock()
+        response.geturl.return_value = url
+        response.read.return_value = content.encode('utf-8')
+        manager = MagicMock()
+        manager.__enter__.return_value = response
+        return manager
+
+    def open_feed(self, request, **kwargs):
+        url = request.full_url
+        if url == f'https://www.youtube.com/feeds/videos.xml?channel_id={self.CHANNEL}':
+            # JSTの開始境界、終了境界、同題だがURLの異なる原稿を含める。
+            entries = [
+                ('12345678901', self.TITLE, '2026-12-06T15:00:00+00:00'),
+                ('abcdefghijk', '別の公開動画', '2026-12-10T00:00:00+00:00'),
+                ('11111111111', self.TITLE, '2026-12-13T15:00:00+00:00'),
+            ]
+            body = ''.join(f'<entry><yt:videoId>{video}</yt:videoId><yt:channelId>{self.CHANNEL}</yt:channelId>'
+                           f'<title>{title}</title><published>{day}</published></entry>'
+                           for video, title, day in entries)
+            return self.response(url, '<feed xmlns="http://www.w3.org/2005/Atom" '
+                                 'xmlns:yt="http://www.youtube.com/xml/schemas/2015">'
+                                 f'<link rel="alternate" href="{self.profiles["youtube"]}"/>{body}</feed>')
+        if url == self.profiles['note'] + '/rss':
+            return self.response(url, f'<rss><channel><link>{self.profiles["note"]}</link>'
+                                 f'<item><title>公開noteの題名</title><link>{self.NOTE}</link>'
+                                 '<pubDate>Thu, 10 Dec 2026 00:00:00 GMT</pubDate></item></channel></rss>')
+        raise AssertionError(f'未定義のフィード取得: {url}')
+
+    def open_note(self, request, **kwargs):
+        self.assertEqual(request.full_url, self.NOTE)
+        return self.response(self.NOTE, self.note_page)
+
+    def model_result(self, workspace, prompt, output, *, schema):
+        self.assertNotIn('vaultPath', prompt)
+        self.assertTrue(workspace.is_dir())
+        self.assertFalse(workspace.is_relative_to(self.repo))
+        self.assertFalse(workspace.is_relative_to(self.vault))
+        if output.parent.name == 'draft':
+            self.assertEqual(self.read_json(schema), weekly.DRAFT_SCHEMA)
+            result = self.draft
+        else:
+            self.assertEqual(output.parent.name, 'review')
+            self.assertEqual(self.read_json(schema), weekly.REVIEW_SCHEMA)
+            result = self.review
+        self.write_json(output, result)
+        return True
+
+    def build_command(self, command, **kwargs):
+        self.assertEqual(kwargs['cwd'], self.repo)
+        self.assertTrue(kwargs['check'])
+        self.assertNotEqual(self.readings.read_text(), self.original)
+        if command[:4] == ['npm', '--prefix', 'site', 'run']:
+            if command[4] == 'build':
+                staging = Path(command[command.index('--outDir') + 1])
+                self.assertTrue(staging.is_relative_to(self.repo / 'site'))
+                staging.mkdir()
+                self.write_json(staging / 'build-info.json', {'sourceFingerprint': 'fingerprint'})
+                (staging / 'new.txt').write_text('新プレビュー')
+            else:
+                self.assertEqual(command[4], 'check')
+        else:
+            self.assertIn(command[1], ['tools/aio/公開前チェック.py', 'tools/site-quality/quality.py'])
+            self.assertTrue(Path(command[command.index('--dist') + 1]).is_dir())
+        return subprocess.CompletedProcess(command, 0)
+
+    def run_weekly(self, *options):
+        with patch.object(sys, 'argv', ['weekly_readings.py', '--vault', str(self.vault),
+                                       '--as-of', self.END, *options]):
+            return weekly.main()
+
+    def assert_status(self, status):
+        result = self.read_json(self.run_dir / 'status.json')
+        self.assertEqual(result['status'], status)
+        return result
+
+    def assert_original(self):
+        self.assertEqual(self.readings.read_text(), self.original)
+        self.assertEqual(list(self.live.iterdir()), [self.live / 'old.txt'])
+        self.assertEqual((self.live / 'old.txt').read_text(), '旧プレビュー')
+        self.assertFalse(list((self.repo / 'site').glob('.site-build-*')))
+
+    def assert_no_publish(self):
+        self.thumbnails.assert_not_called()
+        self.commands.assert_not_called()
+        self.fingerprint.assert_not_called()
+        self.assert_original()
+
+    def test_prepare_checks_official_sources_and_period(self):
+        self.assertEqual(self.run_weekly('--prepare-only'), 0)
+        report = self.read_json(self.run_dir / 'sources.json')
+        self.assertEqual((report['start'], report['end']), ('2026-12-07', self.END))
+        self.assertEqual([s['url'] for s in report['sources']], [self.VIDEO, self.NOTE])
+        self.assertEqual(len(report['candidates']), 2)
+        self.assertEqual(len(report['missing']), 1)
+        self.assertIn('一意', report['missing'][0]['reason'])
+        self.assertNotIn('非公開', report['sources'][0]['text'])
+        self.assertNotIn('非公開', report['sources'][1]['text'])
+        self.assertNotIn('本文の範囲外', report['sources'][1]['text'])
+        self.assert_status('pending')
+        self.allowance.assert_not_called()
+        self.ai.assert_not_called()
+        self.assert_no_publish()
+
+    def test_ambiguous_transcript_and_wrong_note_canonical_are_missing(self):
+        self.write_transcript(self.TITLE, self.VIDEO, '重複原稿')
+        self.note_page = self.note_html(canonical='https://note.com/other/n/n123')
+        self.assertEqual(self.run_weekly(), 0)
+        report = self.read_json(self.run_dir / 'sources.json')
+        self.assertEqual(report['sources'], [])
+        self.assertEqual(len(report['missing']), 3)
+        self.assertIn('公開本文', report['missing'][-1]['reason'])
+        self.assert_status('pending')
+        self.allowance.assert_not_called()
+        self.ai.assert_not_called()
+        self.assert_no_publish()
+
+    def test_feed_failure_stops_before_ai(self):
+        self.feed_open.side_effect = ValueError('公式フィード不一致')
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertIn('一次情報の取得に失敗', self.assert_status('failed')['detail'])
+        self.allowance.assert_not_called()
+        self.ai.assert_not_called()
+        self.assert_no_publish()
+
+    def test_cost_settings_each_required(self):
+        for flag in ('ai_enabled', 'auto_reload_off_confirmed'):
+            with self.subTest(flag=flag):
+                self.write_json(self.settings, {'ai_enabled': True, 'auto_reload_off_confirmed': True, flag: False})
+                self.assertEqual(self.run_weekly(), 0)
+                self.assertIn('費用条件', self.assert_status('pending')['detail'])
+                self.assertFalse((self.run_dir / 'attempt.json').exists())
+        self.allowance.assert_not_called()
+        self.ai.assert_not_called()
+        self.assert_no_publish()
+
+    def test_allowance_denied_before_attempt(self):
+        self.allowance.return_value = (False, '利用枠不足')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('pending')['detail'], '利用枠不足')
+        self.assertFalse((self.run_dir / 'attempt.json').exists())
+        self.ai.assert_not_called()
+        self.assert_no_publish()
+
+    def test_allowance_denied_before_review_and_no_retry(self):
+        self.allowance.side_effect = [(True, '利用可'), (True, '利用可'), (False, '利用枠不足')]
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual(self.assert_status('failed')['detail'], '利用枠不足')
+        self.assertTrue((self.run_dir / 'attempt.json').exists())
+        self.assertEqual(self.run_weekly(), 0)
+        self.ai.assert_called_once()
+        self.assertEqual(self.allowance.call_count, 3)
+        self.assert_no_publish()
+
+    def test_invalid_quote_stops_before_review(self):
+        self.draft['sections'][0]['evidence'][0]['quote'] = '一次情報に存在しない架空の引用です'
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertIn('原文に存在しない', self.assert_status('failed')['detail'])
+        self.ai.assert_called_once()
+        self.assert_no_publish()
+
+    def test_rejected_review_does_not_publish_or_retry(self):
+        self.review['checks']['novelty'] = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertFalse(self.assert_status('rejected')['checks']['novelty'])
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.ai.call_count, 2)
+        self.assert_no_publish()
+
+    def test_used_sources_excluded_by_normalized_url(self):
+        (self.data / 'evidence.ts').write_text(
+            "'used-video': { label: '既存出典', url: 'https://youtu.be/12345678901' },\n"
+        )
+        self.original = json.dumps([{'weekEnd': '2026-12-07', 'sources': [{'url': self.NOTE}]}]) + '\n'
+        self.readings.write_text(self.original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.read_json(self.run_dir / 'sources.json')['candidates'], [])
+        self.assert_status('pending')  # 未確認の動画が残るため再確認可能。
+        self.allowance.assert_not_called()
+        self.ai.assert_not_called()
+        self.assert_no_publish()
+
+    def test_duplicate_article_title_rejected_before_review(self):
+        (self.data / 'articles.ts').write_text(f"title: '{self.draft['title']}',\n")
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertIn('同じ見出し', self.assert_status('failed')['detail'])
+        self.ai.assert_called_once()
+        self.assert_no_publish()
+
+    def test_model_skip_is_persisted_and_prevents_retry(self):
+        self.draft.update(decision='skip', reason='新しい論点なし')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('skipped')['detail'], '新しい論点なし')
+        self.assertEqual(self.run_weekly(), 0)
+        self.ai.assert_called_once()
+        self.assert_no_publish()
+
+    def test_ai_failure_stops_before_publish(self):
+        self.ai.side_effect = None
+        self.ai.return_value = False
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertIn('終了しません', self.assert_status('failed')['detail'])
+        self.ai.assert_called_once()
+        self.assert_no_publish()
+
+    def test_publish_record_duplicate_guard(self):
+        with self.assertRaisesRegex(ValueError, '当週の読みものは反映済み'):
+            weekly.publish_record({'weekEnd': self.END}, [{'weekEnd': self.END}], self.run_dir)
+        self.assert_no_publish()
+
+    def test_existing_week_prevents_reprocessing(self):
+        self.original = json.dumps([{'weekEnd': self.END}]) + '\n'
+        self.readings.write_text(self.original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.feed_open.assert_not_called()
+        self.ai.assert_not_called()
+        self.assert_no_publish()
+
+    def test_success_replaces_preview_and_prevents_duplicate_week(self):
+        (self.vault / weekly.NOTE_DIRS['note'] / 'X長文投稿-prompt作成 - 2026-12-10_作る前に確認すること.md').write_text(
+            '# 投稿文（短文）\n## 投稿1｜型\n**テーマ**: 完成条件を先に決める\n# 投稿文（長文）\n## 目的を先に言葉にする\n', encoding='utf-8')
+        prompts = []
+        original = self.model_result
+        self.ai.side_effect = lambda workspace, prompt, output, *, schema: (prompts.append(prompt), original(workspace, prompt, output, schema=schema))[1]
+        self.assertEqual(self.run_weekly(), 0)
+        record, = self.read_json(self.readings)
+        self.assertEqual(record['weekEnd'], self.END)
+        self.assertEqual(record['coreMessage'], self.draft['coreMessage'])
+        self.assertIn('目的を先に言葉にする', prompts[0])
+        self.assertEqual(self.read_json(self.run_dir / 'sources.json')['signals'][0]['themes'], ['完成条件を先に決める'])
+        self.assertIn(self.draft['coreMessage'], (self.knowledge / 'senpai-lab 週次読みもの.md').read_text())
+        self.assertEqual([source['url'] for source in record['sources']], [self.VIDEO])
+        self.assertEqual(self.assert_status('updated')['sources'], record['sources'])
+        self.assertIn(self.VIDEO, (self.knowledge / 'senpai-lab 週次読みもの.md').read_text())
+        self.assertEqual((self.live / 'new.txt').read_text(), '新プレビュー')
+        self.assertFalse((self.live / 'old.txt').exists())
+        self.assertFalse(list((self.repo / 'site').glob('.site-build-*')))
+        self.assertEqual(self.commands.call_count, 4)
+        self.assertEqual(self.ai.call_count, 2)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.ai.call_count, 2)
+        self.assertEqual(self.read_json(self.readings), [record])
+        self.thumbnails.assert_called_once_with([{'url': self.VIDEO}])
+
+    def test_quality_failure_restores_original_data_and_preview(self):
+        def fail_quality(command, **kwargs):
+            if 'tools/site-quality/quality.py' in command:
+                raise subprocess.CalledProcessError(1, command)
+            return self.build_command(command, **kwargs)
+
+        self.commands.side_effect = fail_quality
+        self.assertEqual(self.run_weekly(), 1)
+        self.assert_status('failed')
+        self.assertEqual(self.commands.call_count, 4)
+        self.fingerprint.assert_not_called()
+        self.assert_original()
+
+    def test_each_build_stage_failure_restores_original(self):
+        for stage in ('check', 'build', 'tools/aio/公開前チェック.py'):
+            with self.subTest(stage=stage):
+                def fail_stage(command, **kwargs):
+                    if stage in command:
+                        raise subprocess.CalledProcessError(1, command)
+                    return self.build_command(command, **kwargs)
+
+                self.commands.side_effect = fail_stage
+                with self.assertRaises(subprocess.CalledProcessError):
+                    publishing.publish_data(self.readings, [], [{'new': True}], self.run_dir)
+                self.assert_original()
+        self.fingerprint.assert_not_called()
+
+    def test_fingerprint_mismatch_restores_original(self):
+        self.fingerprint.return_value = 'changed\n'
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertIn('ソースが変更', self.assert_status('failed')['detail'])
+        self.assert_original()
+
+    def test_preview_replacement_failure_restores_backup_and_data(self):
+        rename = Path.rename
+
+        def fail_replacement(path, target):
+            if path.name == 'dist' and path.parent.name.startswith('.site-build-'):
+                raise OSError('プレビュー差し替え失敗')
+            return rename(path, target)
+
+        with patch.object(Path, 'rename', fail_replacement):
+            self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual(self.assert_status('failed')['detail'], 'プレビュー差し替え失敗')
+        self.assert_original()
+
+    def test_failed_backup_restore_preserves_previous_preview_for_recovery(self):
+        rename = Path.rename
+
+        def fail_replacement_and_restore(path, target):
+            if (path.name == 'dist' and path.parent.name.startswith('.site-build-')) or path.name.startswith('.site-rollback-'):
+                raise OSError('差し替えと復元が失敗')
+            return rename(path, target)
+
+        with patch.object(Path, 'rename', fail_replacement_and_restore):
+            self.assertEqual(self.run_weekly(), 1)
+        backup, = (self.repo / 'site').glob('.site-rollback-*')
+        self.assertEqual((backup / 'old.txt').read_text(), '旧プレビュー')
+        self.assertEqual(self.readings.read_text(), self.original)
+        self.assertIn(str(backup), self.assert_status('failed')['detail'])
+
+    def test_first_build_succeeds_without_previous_preview(self):
+        (self.live / 'old.txt').unlink()
+        self.live.rmdir()
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual((self.live / 'new.txt').read_text(), '新プレビュー')
+        self.assertFalse(list((self.repo / 'site').glob('.site-rollback-*')))
+
+    def test_concurrent_data_change_is_preserved(self):
+        changed = '[{"other": true}]\n'
+
+        def change_data(*args, **kwargs):
+            self.readings.write_text(changed)
+            return 'fingerprint\n'
+
+        self.fingerprint.side_effect = change_data
+        self.assertEqual(self.run_weekly(), 1)
+        self.assert_status('failed')
+        self.assertEqual(self.readings.read_text(), changed)
+        self.assertEqual((self.live / 'old.txt').read_text(), '旧プレビュー')
+
+    def test_stale_previous_data_rejected_before_build(self):
+        with self.assertRaisesRegex(ValueError, '反映対象のデータが変更'):
+            publishing.publish_data(self.readings, [{'stale': True}], [{'new': True}], self.run_dir)
+        self.assert_no_publish()
+
+
+if __name__ == '__main__':
+    unittest.main()

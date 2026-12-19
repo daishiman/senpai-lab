@@ -1,0 +1,9 @@
+# senpai-lab 改善ナレッジ
+
+`local/` に日次のアクセス・検索集計、期間比較、週次読みものの出典評価、改善の判断と結果を保存します。公開リポジトリからは除外する管理者用の記録です。認証情報は `~/.senpai-lab/` またはGoogleの認証環境で管理します。
+
+日付・取得元ごとに記録し、取得できた期間を比較します。接続前、取得失敗、取得制限はそれぞれ状態として記録します。過去の改善理由と結果を次回の分析に使用します。
+
+監視する項目の定義は [monitoring/](monitoring/README.md) で Git 管理します。観測値は `local/analytics-history.sqlite3` に貯めます。
+
+[実行方法](../plugins/senpai-lab-growth/README.md)

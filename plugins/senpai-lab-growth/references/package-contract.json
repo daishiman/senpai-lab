@@ -1,0 +1,11 @@
+{
+  "package_mode": "bundle",
+  "plugin_name": "senpai-lab-growth",
+  "entry_points": { "skills": ["run-maintain-site", "run-cross-review", "assign-growth-evaluator"], "agents": [], "commands": [], "hooks": [] },
+  "distribution": { "distributable": true, "bundle_targets": ["local"], "category": "productivity", "tags": ["site-maintenance", "analytics"] },
+  "depends_on": [],
+  "runtime_dependencies": [],
+  "codex_alternatives": { "commands": {}, "agents": {}, "hook_omissions": {} },
+  "mcp_distribution": { "route": "excluded", "reason": "対象リポジトリと利用者のローカル計測環境に依存する専用運用プラグインであるため。" },
+  "pkg_checks": {}
+}

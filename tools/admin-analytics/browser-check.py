@@ -1,0 +1,103 @@
+"""合成集計と署名付きテスト鍵を使い、管理画面のページ切替・狭い幅・認証を実ブラウザーで確認する。"""
+import argparse
+import subprocess
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--node', default='node')
+    parser.add_argument('--chrome')
+    args = parser.parse_args()
+    server = subprocess.Popen([args.node, str(Path(__file__).with_name('browser-fixture.mjs'))], stdout=subprocess.PIPE, text=True)
+    try:
+        url = server.stdout.readline().strip()
+        if not url.startswith('http://127.0.0.1:'):
+            raise RuntimeError('ブラウザー検査サーバーを起動できません')
+        with sync_playwright() as engine:
+            browser = engine.chromium.launch(executable_path=args.chrome) if args.chrome else engine.chromium.launch()
+            try:
+                for width in (375, 768, 1280, 1600):
+                    context = browser.new_context(viewport={'width': width, 'height': 900})
+                    page = context.new_page()
+                    rejected = page.goto(url + '/admin/analytics/')
+                    assert rejected.status == 403
+                    assert page.get_by_role('heading', name='管理者専用').is_visible()
+                    assert not page.get_by_role('heading', name='今日の要点').count()
+                    context.close()
+                    context = browser.new_context(viewport={'width': width, 'height': 900}, extra_http_headers={'X-Test-Identity': 'admin'})
+                    page = context.new_page()
+                    allowed = page.goto(url + '/admin/analytics/')
+                    assert allowed.status == 200
+                    assert page.get_by_role('heading', name='今日の要点', exact=True).is_visible()
+                    assert page.get_by_role('heading', name='直近7日の成果').is_visible()
+                    assert not page.get_by_role('heading', name='Google Analytics', exact=True).count()
+                    assert 'no-store' in allowed.headers['cache-control']
+                    def open_view(view, expected):
+                        loaded = page.goto(url + '/admin/analytics/?view=' + view)
+                        assert loaded.status == 200, view
+                        assert page.get_by_role('heading', name=expected, exact=True).first.is_visible(), view
+                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px {view}で横にあふれます'
+                        assert page.locator('nav a[aria-current="page"]').count() >= 1
+                    for view, heading in [('trend','過去の推移'), ('traffic','閲覧の増減'), ('reach','認知と相談'), ('destinations','クリック先'), ('search','検索'), ('aio','AI引用'), ('audience','閲覧の様子'), ('contacts','問い合わせ'), ('people','顧客'), ('actions','次の施策'), ('essence','記事と本質'), ('improvements','改善の記録'), ('system','稼働状況')]:
+                        open_view(view, heading)
+                    open_view('trend','過去の推移')
+                    page.get_by_role('link', name='90日',exact=True).click()
+                    assert 'range=90' in page.url
+                    assert page.locator('figure.chart svg[role="img"]').count() == 1
+                    page.get_by_role('link', name='検索クリック率',exact=True).click()
+                    assert 'metric=ctr' in page.url
+                    open_view('traffic','閲覧の増減')
+                    page.get_by_text('Google Analyticsの集計表を見る',exact=True).click()
+                    assert page.get_by_text('<img src=x onerror=alert(1)>',exact=True).first.is_visible()
+                    assert not page.locator('img[src=x]').count()
+                    open_view('search','検索')
+                    assert page.get_by_role('heading', name='検索語と訪問先').is_visible()
+                    assert not page.locator('script').count()
+                    open_view('contacts','問い合わせ')
+                    page.get_by_label('経路',exact=True).select_option('google_form')
+                    page.get_by_role('button',name='絞り込む',exact=True).click()
+                    page.get_by_role('link',name='最新の受信記録を表示',exact=True).click()
+                    assert 'source=google_form' in page.url
+                    page.get_by_role('link', name='料金について',exact=True).click()
+                    assert not page.get_by_role('link',name='最新の受信記録を表示',exact=True).count()
+                    assert page.get_by_role('heading', name='Googleフォームの回答').is_visible()
+                    assert page.get_by_text('相談したいこと',exact=True).is_visible()
+                    assert page.get_by_role('heading', name='メール返信').is_visible()
+                    assert page.get_by_label('本文',exact=True).is_visible()
+                    assert page.get_by_text('管理画面から送信するにはGmailの認証設定が必要です。',exact=True).is_visible()
+                    assert page.get_by_role('link', name='Gmailでメールを作成する（先方と自分へ）').is_visible()
+                    assert page.get_by_role('link', name='Gmailで自分宛ての確認メールを作成する').is_visible()
+                    assert not page.get_by_role('button', name='Gmailから送信する').count()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 問い合わせ詳細で横にあふれます'
+                    page.get_by_role('link',name='佐藤 花子',exact=True).click()
+                    page.get_by_text('フォーム回答の詳細',exact=True).first.click()
+                    assert page.get_by_text('相談したいこと',exact=True).first.is_visible()
+                    assert page.get_by_role('heading',name='返信履歴',exact=True).is_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 顧客詳細で横にあふれます'
+                    context.close()
+                    configured = browser.new_context(viewport={'width': width, 'height': 900}, extra_http_headers={'X-Test-Identity': 'admin','X-Test-Contact-Integrations':'enabled'})
+                    page = configured.new_page()
+                    assert page.goto(url + '/admin/analytics/?view=contacts&id=c-002').status == 200
+                    assert page.get_by_role('radio',name='先方へ送信・自分へ控え',exact=False).is_checked()
+                    page.get_by_role('radio',name='自分だけに確認送信',exact=False).check()
+                    assert page.get_by_role('button',name='Gmailから送信する').is_visible()
+                    if width == 375:
+                        page.get_by_label('問い合わせ内容の必要部分をMacのCodexへ渡して下書きを作成することを確認しました。').check()
+                        page.get_by_role('button',name='AIで返信文を作成（Codex）').click()
+                        assert page.get_by_text('Codexの作成待ち',exact=True).is_visible()
+                        page.get_by_role('link',name='AI下書きの状況を更新').click()
+                        assert page.get_by_role('button',name='AIで返信文を作成（Codex）').is_disabled()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 返信機能の設定済み画面で横にあふれます'
+                    configured.close()
+                    print(f'{width}px 認証・14ページ・期間/指標切替・表の展開・横幅・XSS対策を確認しました。', flush=True)
+            finally:
+                browser.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+
+if __name__ == '__main__':
+    main()

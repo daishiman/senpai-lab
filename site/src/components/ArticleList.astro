@@ -1,0 +1,62 @@
+---
+import ArticleDates from './ArticleDates.astro'
+import { articlePath, articles } from '../data/articles'
+import { works } from '../data/works'
+
+interface Props {
+  nested?: boolean
+}
+
+const { nested = false } = Astro.props
+const Heading = nested ? 'h3' : 'h2'
+const cover = works.find(item => item.id === 'akashi-ai-meetup')?.photos?.[0]
+---
+
+<ul class:list={['article-list', { 'article-list-featured': !nested }]}>
+  {articles.map((item, index) => {
+    const photo = !nested && index === 0 && item.slug === 'find-the-first-task' ? cover : undefined
+    return (
+      <li data-motion-item={!nested ? '' : undefined}>
+        <a href={articlePath(item.slug)} class:list={{ 'article-feature': photo }}>
+          {photo && (
+            <img
+              src={photo.src}
+              srcset={`${photo.smallSrc} 640w, ${photo.src} ${photo.width}w`}
+              sizes="(min-width: 1240px) 540px, (min-width: 768px) 44vw, calc(100vw - 4rem)"
+              width={photo.width}
+              height={photo.height}
+              alt=""
+              loading="lazy"
+            />
+          )}
+          <div class="article-copy">
+            <p class="eyebrow">{item.topic}</p>
+            <Heading>{item.title}</Heading>
+            <p class="article-description">{item.description}</p>
+            {!nested && <ArticleDates draftedOn={item.draftedOn} publishedOn={item.publishedOn} updatedOn={item.updatedOn} revisedOn={item.revisedOn} />}
+          </div>
+          <span class="article-arrow motion-arrow" aria-hidden="true">→</span>
+        </a>
+      </li>
+    )
+  })}
+</ul>
+
+<style>
+  .article-list { list-style: none; padding: 0; margin: 0; }
+  li { margin: 0; border-top: 1px solid var(--border); }
+  .article-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .8rem 1.5rem; color: var(--text); padding: 1.05rem 0; text-decoration: none; }
+  .article-list a:hover :is(h2, h3) { color: var(--accent); text-decoration: underline; }
+  .article-copy { min-width: 0; }
+  :is(h2, h3) { font-size: clamp(1.1rem, 2.15vw, 1.55rem); margin: 0; }
+  .article-description { margin: .35rem 0 0; color: var(--muted); font-size: .94rem; }
+  .article-arrow { color: var(--accent); }
+  .article-list-featured li:first-child { border-top: 0; margin-bottom: .7rem; }
+  .article-list a.article-feature { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto; background: var(--surface-alt); border-radius: 1rem; padding: clamp(.7rem, 2.4vw, 1.5rem); }
+  .article-feature img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; object-position: center 55%; border-radius: .65rem; }
+  .article-feature h2 { font-size: clamp(1.25rem, 3vw, 2.2rem); }
+  @media (max-width: 767px) {
+    .article-list a.article-feature { grid-template-columns: minmax(0, 1fr) auto; }
+    .article-feature img { grid-column: 1 / -1; }
+  }
+</style>

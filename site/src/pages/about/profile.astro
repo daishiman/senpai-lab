@@ -1,0 +1,86 @@
+---
+import EvidenceLinks from '../../components/EvidenceLinks.astro'
+import PageIntro from '../../components/PageIntro.astro'
+import ProfilePhoto from '../../components/ProfilePhoto.astro'
+import SectionCount from '../../components/SectionCount.astro'
+import { currentChallenge } from '../../data/works'
+import Base from '../../layouts/Base.astro'
+import { challengePath } from '../../data/works'
+import { aboutPages, canonicalUrl, person, profilePhoto, site } from '../../lib/site-data'
+
+const { url, label } = aboutPages.representative
+const description = `${site.brand}の代表、${site.profile.name}のこれまでの経験と、事業への思いをご紹介します。`
+const entity = {
+  '@context': 'https://schema.org',
+  '@type': 'ProfilePage',
+  url: canonicalUrl(url),
+  mainEntity: person,
+}
+---
+
+<Base title={label} {description} {entity} shareImage={profilePhoto}>
+  <PageIntro title={label} {description} />
+
+  <section id="person" class="profile" aria-labelledby="person-name">
+    <div class="portrait"><ProfilePhoto sizes="(max-width: 640px) 128px, 208px" eager /></div>
+    <div class="identity">
+      <p class="eyebrow">代表</p>
+      <h2 id="person-name">{site.profile.name}</h2>
+      <p class="reading subtle">{site.profile.reading}</p>
+    </div>
+    <div class="message">
+      <h3>AIに助けられた経験を、次の人へ</h3>
+      <p>以前は仕事が思うように進まない時期があり、AIもどう使えばいいか分かりませんでした。AIとのやり取りを重ねるうちに、困っていることを整理し、少しずつ手順を改善できるようになりました。</p>
+      <p>その経験から、仕事に困っている人の力になりたいと思い、AIの活用支援や研修に取り組んでいます。</p>
+      <div class="related-sources">
+        <p class="eyebrow">この経験について話した記事・動画</p>
+        <EvidenceLinks references={['note-learning-ai', 'youtube-ai-reflection']} />
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="career-title">
+    <h2 id="career-title">これまでの経験</h2>
+    <dl class="career">
+      <div><dt>建設業</dt><dd>工事を進める現場の管理に携わり、業務の流れや仕事の負担を経験しました。</dd></div>
+      <div><dt>ソフトウェア開発</dt><dd>システム開発や品質管理に携わり、AIを使いながら開発の方法を試してきました。</dd></div>
+      <div><dt>現在</dt><dd>中小企業の業務の仕組み化、AI導入・業務改善支援、AIの使い方相談・研修に取り組んでいます。</dd></div>
+    </dl>
+  </section>
+
+  <section aria-labelledby="challenge-title">
+    <h2 id="challenge-title">現在の挑戦</h2>
+    <p>Hyogo AIでは、AIについて気軽に質問できる場を広げています。<SectionCount count={currentChallenge.targetParticipants} />人規模の交流会の開催に向けて、仲間と準備を進めています。</p>
+    <a class="text-link" href={challengePath}>取り組みを見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+  </section>
+
+  <section aria-labelledby="public-profiles">
+    <h2 id="public-profiles">日々の発信</h2>
+    <p>仕事で試したAIの使い方や、勉強会での気づきを発信しています。</p>
+    <ul class="profiles">
+      {site.profile.profiles.map(profile => (
+        <li><a class="text-link" data-publication-channel={profile.id} href={profile.url}>{profile.label} <span aria-hidden="true">↗</span></a></li>
+      ))}
+    </ul>
+  </section>
+</Base>
+
+<style>
+  .profile { display: grid; max-width: 60rem; grid-template-columns: clamp(8rem, 18vw, 13rem) minmax(0, 1fr); grid-template-areas: 'portrait identity' 'portrait message'; gap: .7rem clamp(1.5rem, 5vw, 4rem); align-items: start; }
+  .portrait { grid-area: portrait; }
+  .identity { grid-area: identity; }
+  .message { grid-area: message; }
+  .profile h2 { margin-bottom: 0; }
+  .reading { margin: .25rem 0 0; }
+  .career { max-width: 52rem; margin: 0; }
+  .career > div { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr); gap: .35rem 1.35rem; padding-block: .9rem; border-bottom: 1px solid var(--border); }
+  .career dt { font-weight: 700; }
+  .career dd { margin: 0; }
+  .profiles { display: flex; flex-wrap: wrap; gap: .15rem 1.5rem; margin: 0; padding: 0; list-style: none; }
+  .profiles li { margin: 0; }
+  @media (max-width: 640px) {
+    .profile { grid-template-columns: clamp(5.5rem, 30vw, 8rem) minmax(0, 1fr); grid-template-areas: 'portrait identity' 'message message'; gap: 1.35rem 1rem; align-items: center; }
+    .profile h2 { font-size: clamp(1.25rem, 5.5vw, 1.65rem); }
+    .career > div { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

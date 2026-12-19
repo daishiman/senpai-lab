@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""静的ビルドの各ページを端末幅別に点検し、画像と計測値を保存する。"""
+
+import argparse
+import asyncio
+import json
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
+
+
+FIXED_BARS = """() => {
+  const header = document.querySelector('.site-header')?.getBoundingClientRect();
+  const footer = document.querySelector('.fixed-footer')?.getBoundingClientRect();
+  const style = getComputedStyle(document.documentElement);
+  const headerHeight = style.getPropertyValue('--site-header-height');
+  const footerHeight = style.getPropertyValue('--site-footer-height');
+  // カスタムプロパティはcalc(...)のままでも、実際のスクロール余白は解決済みの長さになる。
+  const scrollPaddingTop = style.scrollPaddingTop;
+  const scrollPaddingBottom = style.scrollPaddingBottom;
+  const ok = !!header && !!footer && header.top >= -1 && Math.abs(footer.bottom - innerHeight) <= 1 && header.bottom < footer.top
+    && Math.abs(parseFloat(scrollPaddingTop) - header.height) <= 1
+    && Math.abs(parseFloat(scrollPaddingBottom) - footer.height) <= 1;
+  return {ok, header: header?.toJSON(), footer: footer?.toJSON(), headerHeight, footerHeight,
+          scrollPaddingTop, scrollPaddingBottom, viewportHeight: innerHeight};
+}"""
+
+
+async def inspect(browser, options, route, width, limiter):
+    async with limiter:
+        context = await browser.new_context(
+            viewport={"width": width, "height": 900},
+            device_scale_factor=1,
+            reduced_motion="reduce",
+            service_workers="block",
+        )
+        try:
+            await context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(options.url + "/") else route.abort())
+            page = await context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("response", lambda response: errors.append(f"HTTP {response.status}: {urlsplit(response.url).path}")
+                    if response.url.startswith(options.url + "/") and response.status >= 400 else None)
+            page.on("requestfailed", lambda request: errors.append(f"通信失敗 {request.failure}: {urlsplit(request.url).path}")
+                    if request.url.startswith(options.url + "/") and request.resource_type in ("stylesheet", "script") else None)
+            await page.add_init_script("""(() => {
+              window.siteAudit = { lcp: null, layoutShift: 0 };
+              new PerformanceObserver(list => {
+                for (const entry of list.getEntries()) window.siteAudit.lcp = entry.startTime;
+              }).observe({ type: 'largest-contentful-paint', buffered: true });
+              let previousTime = null, firstTime = 0, session = 0;
+              new PerformanceObserver(list => {
+                for (const entry of list.getEntries()) {
+                  if (entry.hadRecentInput) continue;
+                  if (previousTime === null || entry.startTime - previousTime > 1000 || entry.startTime - firstTime > 5000) {
+                    firstTime = entry.startTime;
+                    session = 0;
+                  }
+                  previousTime = entry.startTime;
+                  session += entry.value;
+                  window.siteAudit.layoutShift = Math.max(session, window.siteAudit.layoutShift);
+                }
+              }).observe({ type: 'layout-shift', buffered: true });
+            })()""")
+            response = await page.goto(options.url + route, wait_until="load")
+            await page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            result = await page.evaluate("""() => {
+              const resources = performance.getEntriesByType('resource');
+              const navigation = performance.getEntriesByType('navigation')[0];
+              const heading = document.querySelector('main h1');
+              const brand = document.querySelector('.brand');
+              const headingOffset = heading && brand ? Math.abs(heading.getBoundingClientRect().left - brand.getBoundingClientRect().left) : null;
+              return {
+                headingCount: document.querySelectorAll('main h1').length,
+                headingOffset,
+                horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
+                smallControls: [...document.querySelectorAll('nav a, nav summary, main .action, main button, main summary')]
+                  .filter(element => {
+                    if (!element.checkVisibility({ checkVisibilityCSS: true })) return false;
+                    const bounds = element.getBoundingClientRect();
+                    return bounds.height < 44 || bounds.width < 44;
+                  })
+                  .map(element => element.textContent.trim()),
+                initialImageBytes: resources.filter(resource => resource.initiatorType === 'img')
+                  .reduce((total, resource) => total + resource.decodedBodySize, 0),
+                initialImages: resources.filter(resource => resource.initiatorType === 'img')
+                  .map(resource => new URL(resource.name).pathname),
+                documentBytes: navigation.decodedBodySize,
+                fcpMs: performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null,
+                lcpMs: window.siteAudit?.lcp ?? null,
+                cls: window.siteAudit?.layoutShift ?? null
+              };
+            }""")
+            # フォントとResizeObserverによる寸法確定を待ち、その時点の判定と寸法を記録する。
+            await page.evaluate("() => document.fonts.ready")
+            try:
+                measurement = await page.wait_for_function(
+                    f"() => {{ const measurement = ({FIXED_BARS})(); return measurement.ok ? measurement : false; }}",
+                    timeout=10000,
+                )
+                bars = await measurement.json_value()
+                await measurement.dispose()
+            except PlaywrightTimeout:
+                bars = await page.evaluate(FIXED_BARS)
+            result["fixedBarsOK"] = bars["ok"]
+            result["fixedBars"] = bars
+            if options.images:
+                slug = route.strip("/").replace("/", "--") or "home"
+                name = f"{slug}-{width}.jpg"
+                await page.evaluate("""async () => {
+                  const images = [...document.images].filter(img => img.getAttribute('src') && img.checkVisibility());
+                  images.forEach(img => img.loading = 'eager');
+                  await Promise.allSettled(images.map(img => img.decode()));
+                }""")
+                viewport_name = f"{slug}-{width}-viewport.jpg"
+                await page.screenshot(path=options.output / viewport_name, type="jpeg", quality=76)
+                # 長いページでは固定フッターが途中の本文を覆うため、全体撮影時だけ末尾に置く。
+                await page.screenshot(path=options.output / name, type="jpeg", quality=76, full_page=True,
+                                      style=".fixed-footer { position: static !important; } body { padding-block-end: 0 !important; }")
+                result["screenshot"] = name
+                result["viewportScreenshot"] = viewport_name
+            return {
+                "page": route, "width": width, "status": response.status if response else None, "errors": errors, **result,
+            }
+        finally:
+            await context.close()
+
+
+async def run(options, routes):
+    limiter = asyncio.Semaphore(3)
+    async with async_playwright() as engine:
+        browser = await engine.chromium.launch(executable_path=options.chrome)
+        try:
+            return await asyncio.gather(*(
+                inspect(browser, options, route, width, limiter)
+                for route in routes
+                for width in options.widths
+            ))
+        finally:
+            await browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default="http://127.0.0.1:4378")
+    parser.add_argument("--dist", type=Path, default=Path("site/dist"))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--widths", type=int, nargs="+", default=[375, 1280])
+    parser.add_argument("--images", action="store_true")
+    parser.add_argument("--chrome", help="Chromeを標準以外の場所に入れている場合の実行ファイル")
+    options = parser.parse_args()
+    if urlsplit(options.url).scheme not in {"https", "http"}:
+        parser.error("--url に HTTP または HTTPS のオリジンを指定してください。")
+    options.url = options.url.rstrip("/")
+    routes = [
+        "/" + file.relative_to(options.dist).as_posix().removesuffix("index.html")
+        for file in sorted(options.dist.rglob("index.html"))
+    ]
+    if not routes:
+        parser.error("静的HTMLがありません。先にビルドしてください。")
+    options.output.mkdir(parents=True, exist_ok=True)
+    results = asyncio.run(run(options, routes))
+    report = {
+        "conditions": "各ページを新規Chromeコンテキストで開いたローカル検査。実利用者の集計とは別。",
+        "pages": results,
+    }
+    (options.output / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    failures = [
+        row for row in results
+        if (row["status"] != 200 or row["headingCount"] != 1 or row["headingOffset"] is None or row["headingOffset"] > 2 or row["horizontalOverflow"]
+            or row["smallControls"] or not row["fixedBarsOK"] or row["errors"])
+    ]
+    for row in failures:
+        print(f'{row["page"]} {row["width"]}px HTTP={row["status"]} 見出し={row["headingCount"]} 左端差={row["headingOffset"]} '
+              f'横はみ出し={row["horizontalOverflow"]} 操作領域が小さい項目={row["smallControls"]} '
+              f'固定バー={row["fixedBarsOK"]} エラー={row["errors"]}')
+        if not row["fixedBarsOK"]:
+            print(f'固定バー実測 {row["fixedBars"]}')
+    print(f"{len(routes)}ページ・{len(options.widths)}幅を確認。要確認 {len(failures)}件。")
+    return bool(failures)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

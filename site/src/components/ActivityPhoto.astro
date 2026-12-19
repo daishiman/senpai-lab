@@ -1,0 +1,28 @@
+---
+import type { WorkPhoto } from '../data/works'
+
+interface Props {
+  photo: WorkPhoto
+}
+
+const { photo } = Astro.props
+---
+
+<figure class="activity-photo">
+  <img
+    src={photo.src}
+    srcset={`${photo.smallSrc} 640w, ${photo.src} ${photo.width}w`}
+    sizes="(min-width: 1200px) 560px, (min-width: 768px) 46vw, calc(100vw - 2rem)"
+    width={photo.width}
+    height={photo.height}
+    alt={photo.alt}
+    loading="lazy"
+  />
+  {photo.caption && <figcaption>{photo.caption}</figcaption>}
+</figure>
+
+<style>
+  .activity-photo { margin: 0; min-width: 0; }
+  .activity-photo img { display: block; width: 100%; height: auto; border-radius: .85rem; }
+  .activity-photo figcaption { margin-top: .45rem; color: var(--muted); font-size: .82rem; }
+</style>

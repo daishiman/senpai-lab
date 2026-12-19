@@ -1,0 +1,29 @@
+{
+  "links": {
+    "header_contact": "ヘッダーの相談",
+    "footer_contact": "フッターの相談",
+    "home_contact": "トップの相談ボタン",
+    "home_harness_detail": "トップの主力サービス詳細",
+    "home_harness_price": "トップの主力サービス料金",
+    "home_services": "トップの支援内容を見る",
+    "service_ai_adoption": "AI導入・業務改善支援",
+    "service_workflows": "AIによる業務の仕組み化",
+    "service_training": "AIの使い方相談・研修",
+    "home_approach": "トップの支援方針",
+    "home_challenge": "トップの今取り組んでいること",
+    "home_reading": "トップの読みもの一覧",
+    "article_toc": "記事の目次",
+    "contact_line": "LINEによる相談",
+    "contact_form": "フォームによる相談"
+  },
+  "sections": {
+    "home_intro": "トップの紹介",
+    "home_services": "トップの支援一覧",
+    "home_reading": "トップの読みもの",
+    "publishing": "YouTube・noteの発信",
+    "approach": "支援方針",
+    "challenge": "Hyogo AIでの挑戦",
+    "contact_options": "相談の入口"
+  },
+  "articleSectionPrefix": "article_part_"
+}

@@ -1,0 +1,43 @@
+# resource-map.yaml — run-maintain-site の段階的開示の索引。
+# 必要な局面で必要なファイルだけを開くために使う。正本は各ファイルで、ここには要約だけを書く。
+version: 1
+last_updated: 2026-12-19
+resources:
+  - file: operations.md
+    topic: サブコマンドごとの外部への影響・実行する主体（スキル／定期ジョブ）・書き込む場所、非公開設定の中身、記録の読み方
+    read_when: 最初に読む。依頼が collect や配信を求めているとき / 記録のどこを読めばよいか迷ったとき
+  - file: ../prompts/R1-operate.md
+    topic: 依頼に必要なローカルのコマンドだけを選ぶ規則
+    read_when: operate 局面
+  - file: ../prompts/R2-report.md
+    topic: 観測・AI の見解・次の施策・進められない理由を分けた報告の書き方
+    read_when: report 局面
+  - file: ../prompts/R3-weekly-essence.md
+    topic: 週次の読みもの候補が一次情報だけを根拠に本質を1つ言っているかの確認
+    read_when: weekly-essence 局面
+  - file: ../schemas/run-report.schema.json
+    topic: 運用報告の形（summary・commands・observed・ai_views・next_actions・blocked・weekly）
+    read_when: report.json を書くとき / check_report.py の失敗を直すとき
+  - file: ../../../references/invariants.json
+    topic: 保護対象・score() の予約・Git に入れない管理データの正本
+    read_when: baseline と invariants の局面 / 評価者に渡す前
+machine_readable:
+  - ../workflow-manifest.json
+  - ../schemas/run-report.schema.json
+  - ../../../references/invariants.json
+human_readable:
+  - operations.md
+  - ../prompts/R1-operate.md
+  - ../prompts/R2-report.md
+  - ../prompts/R3-weekly-essence.md
+scripts:
+  - path: ../../../scripts/run.py
+    purpose: status・insights・db・weekly --prepare-only（collect と準備だけでない weekly は定期ジョブ）
+  - path: ../../../scripts/check_report.py
+    purpose: 報告の施策が記録と一致し、source が実在するかの機械検査
+  - path: ../../../scripts/check_invariants.py
+    purpose: 保護対象・score() の予約・管理データの除外の機械検査
+completion_evaluation:
+  skill: assign-growth-evaluator
+reference_skills:
+  - run-cross-review

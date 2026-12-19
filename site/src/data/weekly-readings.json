@@ -1,0 +1,40 @@
+[
+  {
+    "weekEnd": "2026-12-21",
+    "draftedOn": "2026-12-19",
+    "target": null,
+    "slug": "weekly-workflows-2026-12-21",
+    "title": "AIの仕組みを作る前に、考える材料を広げる",
+    "description": "AIにすぐ成果物を作らせる前に、考えや選択肢を広げ、必要な情報を整理します。私自身も仕組みづくりに取り入れている進め方です。",
+    "topic": "業務の仕組み化",
+    "service": "workflows",
+    "sections": [
+      {
+        "title": "作る前に、考えを広げる",
+        "outlineTitle": "作る前に、考えを広げる",
+        "paragraphs": [
+          "AIにすぐ成果物を作らせると、ありきたりな仕上がりになることがあります。僕はまず、頭の中にある考えと、思い描いていなかった情報を集めます。AIとの壁打ちを通じて、思い込みや見落としていた観点にも気づけるようにしています。"
+        ]
+      },
+      {
+        "title": "広げた情報を整理し、仕組みの形を決める",
+        "outlineTitle": "広げた情報を整理し、仕組みの形を決める",
+        "paragraphs": [
+          "集めた情報を、目指す成果物に合わせて整理し、必要なものに絞ります。新しい気づきが出たら再び選択肢を広げ、もう一度整理します。AIで仕事を進める手順や必要な機能を作るときにも、この繰り返しで内容を磨いています。"
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "id": "weekly-note--ishida_man-n-n11128a20875b",
+        "label": "note｜なぜAIに作らせると、パッと見はいい感じでも薄っぺらいのか。作る前に足りないこと",
+        "url": "https://note.com/ishida_man/n/n11128a20875b"
+      },
+      {
+        "id": "weekly-youtube-_CsuidzNBHA",
+        "label": "YouTube｜AIで作るものに、自分の考えを乗せるには",
+        "url": "https://www.youtube.com/watch?v=_CsuidzNBHA"
+      }
+    ]
+  }
+]

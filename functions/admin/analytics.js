@@ -1,0 +1,93 @@
+import { isAdministrator } from '../../tools/admin-analytics/access.mjs';
+import { adminDashboard, document, response } from '../../tools/admin-analytics/dashboard.mjs';
+import { escape } from '../../tools/admin-analytics/charts.mjs';
+import { loadCaseContext, handleCaseAction } from '../../tools/admin-analytics/case-store.mjs';
+import { getContactContext, handleContactStatus, handleManualContact } from '../../tools/admin-analytics/contact-store.mjs';
+import { handleContactReply } from '../../tools/admin-analytics/contact-replies.mjs';
+import { loadOperationHistory } from '../../tools/admin-analytics/operation-history.mjs';
+
+export async function onRequest({ request, env }) {
+  const url = new URL(request.url);
+  const view = url.searchParams.get('view') ?? 'overview';
+  const statusUpdate = request.method === 'POST' && view === 'contacts';
+  if (!['GET', 'HEAD'].includes(request.method) && !statusUpdate) {
+    return response('許可されていない操作です。', 405, { Allow: 'GET, HEAD' });
+  }
+  if (!await isAdministrator(request, env)) {
+    return response(document('管理者専用', '<h1>管理者専用</h1><p>許可された管理者アカウントでアクセスしてください。</p>'), 403);
+  }
+  if (!['/admin/analytics', '/admin/analytics/'].includes(url.pathname)) {
+    return response('管理者画面のページが見つかりません。', 404);
+  }
+  if (statusUpdate) {
+    if (request.headers.get('Origin') !== url.origin) {
+      return response('この画面から操作してください。', 403);
+    }
+    let submitted;
+    try { submitted = await request.clone().formData(); } catch { return response('入力内容を読み取れません。', 400); }
+    const operation = submitted.get('operation');
+    const replyOperation = operation === 'reply_send' || operation === 'reply_ai';
+    let result;
+    try {
+      result = replyOperation ? await handleContactReply(submitted, env) : typeof operation === 'string' && operation.startsWith('case_') ? await handleCaseAction(request,env,submitted) : operation === 'manual_contact' ? await handleManualContact(submitted,env) : await handleContactStatus(request, env);
+    } catch {
+      result = { ok:false, error: replyOperation ? '返信処理を完了できませんでした。送信履歴を確認してください。' : '変更を保存できませんでした。' };
+    }
+    if (operation === 'reply_ai' && result?.ok) {
+      const params = new URLSearchParams({view:'contacts',id:result.id,ai_job:result.jobId});
+      return response(null,303,{Location:`/admin/analytics/?${params}#reply`});
+    }
+    if (replyOperation && !result?.ok) {
+      // 下書きやエラーの本文をURLや外部保存先に載せず、同じ管理者画面に戻す。
+      const id = submitted.get('id');
+      const params = new URLSearchParams({view:'contacts', id: typeof id === 'string' ? id : ''});
+      const contacts = await getContactContext(env, params, 'contacts');
+      if (contacts.replies) {
+        const draft = contacts.replies.draft;
+        for (const key of ['subject', 'body']) {
+          const value = submitted.get(key);
+          if (typeof value === 'string') draft[key] = value.slice(0, key === 'subject' ? 200 : 10000);
+        }
+        // 送信済み・結果不明の可能性がある操作の識別子は更新しない。
+        if (operation === 'reply_send' && typeof submitted.get('nonce') === 'string') draft.nonce = submitted.get('nonce').slice(0, 36);
+        if (['both','self'].includes(submitted.get('send_mode'))) contacts.replies.sendMode=submitted.get('send_mode');
+        contacts.replies.notice = result?.error;
+        contacts.replies.noticeError = true;
+      }
+      const cases = await loadCaseContext(env, params.get('id'), new Date(Date.now()-86400000));
+      return response(document('問い合わせへの返信', adminDashboard(null, params, contacts, '', cases), true), 400);
+    }
+    if (result instanceof Response) {
+      const location = result.headers.get('Location');
+      return response(await result.text(), result.status, location ? { Location: location } : {});
+    }
+    if (!result?.ok) return response(document('変更を保存できません', `<h1>変更を保存できませんでした</h1><p>${escape(result?.error || '問い合わせ画面を開き直してお試しください。')}</p><p><a href="/admin/analytics/?view=contacts">問い合わせに戻る</a></p>`), 400);
+    const destination = '/admin/analytics/?' + new URLSearchParams({ view: 'contacts', ...(result.id ? { id: result.id } : {}) });
+    return response(null, 303, { Location: destination });
+  }
+  const contactView = ['contacts', 'people'].includes(view);
+  let snapshot = null;
+  let status = 200;
+  let message = '';
+  if (!env.ADMIN_ANALYTICS) {
+    status = contactView ? 200 : 503;
+    message = '集計の保存先が未設定です。';
+  } else {
+    try {
+      snapshot = await env.ADMIN_ANALYTICS.get('latest', 'json');
+      if (!snapshot) message = '初回の日次集計を待っています。';
+    } catch {
+      status = contactView ? 200 : 503;
+      message = '集計を読み込めません。時間をおいてもう一度お試しください。';
+    }
+  }
+  try {
+    const contacts = ['overview', 'contacts', 'people', 'actions'].includes(view) ? await getContactContext(env, url.searchParams, view === 'actions' ? 'overview' : view) : null;
+    const cases = ['overview','actions','contacts','reach'].includes(view) ? await loadCaseContext(env, view === 'contacts' ? url.searchParams.get('id') : null, new Date(Date.now()-86400000)) : null;
+    const operations = view === 'system' ? await loadOperationHistory(env) : null;
+    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations);
+    return response(request.method === 'HEAD' ? null : document('管理者ダッシュボード', body, true), status);
+  } catch {
+    return response(document('アクセス分析', '<h1>アクセス分析</h1><p role="alert">集計を読み込めません。時間をおいてもう一度お試しください。</p>'), 503);
+  }
+}

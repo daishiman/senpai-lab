@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""senpai-lab の配信・定期処理・計測を点検し、非公開の記録を更新する。"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict
+from datetime import datetime, timedelta
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+from monitor_common import Check, JST, PRIVATE, ROOT, FOLDER, atomic_write, knowledge_dir, write_json, launch_job, notify, load_state
+from public_checks import public_check, github_check
+
+sys.path.insert(0, str(ROOT / "tools/aio"))
+sys.path.insert(0, str(ROOT / "tools/analytics"))
+from 公開前チェック import Page, required_routes, verify
+from 日次レポート import reporting_dates
+from 週次レポート import SEARCH, SEARCH_AI
+
+def local_check(expected_origin=None):
+    dist = ROOT / "site/dist"
+    if not (dist / "index.html").is_file():
+        return Check("local", "静的ビルド", "pending", "ビルド出力が未生成")
+    try:
+        page = Page((dist / "index.html").read_text(encoding="utf-8"))
+        origin = page.canonicals[0].removesuffix("/") if len(page.canonicals) == 1 else None
+        if expected_origin and origin and origin != expected_origin:
+            return Check("local", "静的ビルド", "fail", "本番生成URLが監視の公開オリジンと一致しません")
+        failures, count = verify(dist, origin, required_routes())
+        if failures:
+            return Check("local", "静的ビルド", "fail", f"{len(failures)}件の公開前検査失敗（{failures[0][:180]}）")
+        manifest = dist / "build-info.json"
+        if not manifest.is_file():
+            return Check("local", "静的ビルド", "warning", f"{count}ページの既存出力は正常。ソースとの照合には再生成が必要")
+        info = json.loads(manifest.read_text(encoding="utf-8"))
+        digest = subprocess.check_output(["node", "scripts/build-fingerprint.mjs"], cwd=ROOT / "site", text=True, timeout=20).strip()
+        built = info["sourceFingerprint"]
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or info.get("origin") != origin:
+            return Check("local", "静的ビルド", "fail", "生成時のソース識別情報を確認")
+        if digest != built:
+            return Check("local", "静的ビルド", "warning", f"{count}ページの既存出力は正常。ソースが更新され再生成待ち（生成版 {built[:12]}）")
+        return Check("local", "静的ビルド", "ok", f"{count}ページ・現行ソース {built[:12]} の検査正常")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        return Check("local", "静的ビルド", "fail", f"検査できません（{type(error).__name__}）")
+
+
+def job_check(key, label, log_path, now, configured=True, running=None):
+    running = running if running is not None else {}
+    try:
+        state, code = launch_job("jp.senpai-lab." + key)
+        if state is None:
+            return Check(key, label, "fail", "定期ジョブが登録されていません")
+        if not configured:
+            return Check(key, label, "pending", "接続設定未登録。実データの取得は未実行")
+        if state == "running":
+            started = running.setdefault(key, now.isoformat())
+            if now - datetime.fromisoformat(started) > timedelta(hours=2):
+                return Check(key, label, "fail", "定期処理が2時間以上実行中")
+            return Check(key, label, "running", "定期処理を実行中")
+        running.pop(key, None)
+        if code is None:
+            return Check(key, label, "pending", "初回実行待ち")
+        if code != 0:
+            return Check(key, label, "fail", f"前回の終了コード {code}")
+        if not log_path.is_file() or now.timestamp() - log_path.stat().st_mtime > 32 * 3600:
+            return Check(key, label, "fail", "直近32時間に実行ログの更新がありません")
+        observed = datetime.fromtimestamp(log_path.stat().st_mtime, JST).strftime("%m/%d %H:%M")
+        return Check(key, label, "ok", f"定期処理終了正常・ログ最終更新 {observed}")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return Check(key, label, "fail", "定期ジョブの状態を確認できません")
+
+
+def editorial_check(now, running):
+    result = job_check("editorial", "YouTube・note日次更新", PRIVATE / "発信日次更新.log", now, running=running)
+    if result.status != "ok":
+        return result
+    try:
+        from importlib import import_module
+        sys.path.insert(0, str(ROOT / "tools/publishing"))
+        profiles = import_module("refresh").publication_profiles()
+        snapshot = json.loads((ROOT / "site/src/data/publishing.json").read_text())
+        if snapshot["sources"] != profiles:
+            raise ValueError("発信元が一致しない")
+        latest = {key: datetime.fromisoformat(snapshot[key][0]["publishedAt"]) for key in ("youtube", "note")}
+        freshness = "、".join(f"{key} {value.astimezone(JST):%m/%d %H:%M}" for key, value in latest.items())
+        old = any(now - value > timedelta(hours=48) for value in latest.values())
+        return Check("editorial", result.label, "warning" if old else "ok", f"{result.detail}。最新公開投稿 {freshness}" + ("。48時間以上未更新の媒体あり" if old else ""))
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return Check("editorial", result.label, "fail", "公式フィードの出典または最新保存データが不整合")
+
+
+def weekly_readings_check(now):
+    label = "週次読みもの・一次情報評価"
+    config = PRIVATE / "weekly-readings.json"
+    if not config.is_file():
+        return Check("weekly-readings", label, "pending", "週次ジョブの設定待ち")
+    try:
+        settings = json.loads(config.read_text())
+        job, code = launch_job("jp.senpai-lab.weekly-readings")
+        if job is None:
+            return Check("weekly-readings", label, "fail", "週次ジョブが登録されていません")
+        if job == "running":
+            return Check("weekly-readings", label, "running", "一次情報の照合・評価を実行中")
+        if code not in (None, 0):
+            return Check("weekly-readings", label, "fail", f"週次ジョブの終了コード {code}")
+        reports = sorted((PRIVATE / "weekly-readings").glob("????-??-??/status.json"), reverse=True)
+        if not reports:
+            return Check("weekly-readings", label, "pending", "初回の週次照合待ち")
+        report = reports[0]
+        status = json.loads(report.read_text())
+        due = now.date() - timedelta(days=now.weekday())
+        if report.parent.name < due.isoformat() and (now.weekday() > 0 or now.hour >= 12):
+            return Check("weekly-readings", label, "fail", "当週の一次情報評価が記録されていません")
+        if status["status"] == "failed":
+            return Check("weekly-readings", label, "fail", status["detail"])
+        if status["status"] == "rejected":
+            return Check("weekly-readings", label, "warning", "一次情報評価が不合格のため掲載を見送り")
+        if settings.get("ai_enabled") is not True or settings.get("auto_reload_off_confirmed") is not True:
+            return Check("weekly-readings", label, "pending", f"一次情報の照合を登録済み。AI評価は費用条件確認待ち（最新 {report.parent.name}）")
+        return Check("weekly-readings", label, "pending" if status["status"] == "pending" else "ok", status["detail"])
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return Check("weekly-readings", label, "fail", "週次ジョブの記録を確認できません")
+
+
+def growth_check():
+    label = 'アクセス分析・継続改善'
+    folder = ROOT / 'knowledge/local'
+    try:
+        daily = sorted((folder / 'collection').glob('*.json'))
+        weekly = sorted((folder / 'improvements').glob('*/status.json'))
+        if not daily or not weekly:
+            return Check('growth', label, 'pending', '初回の集計と改善記録を待機')
+        collection = json.loads(daily[-1].read_text())
+        improvement = json.loads(weekly[-1].read_text())
+        if collection['exit_code'] or improvement['status'] == 'failed':
+            return Check('growth', label, 'fail', collection['detail'] + '。' + improvement['detail'])
+        state = 'warning' if improvement['status'] == 'rejected' else 'pending' if not collection['configured'] or improvement['status'] == 'pending' else 'ok'
+        detail = collection['detail'] + '。' + improvement['detail']
+        aio_records = sorted((folder / 'aio').glob('*/status.json'))
+        if aio_records:
+            aio = json.loads(aio_records[-1].read_text())
+            detail += '。AIO: ' + aio['detail']
+            if aio['status'] == 'warning':
+                state = 'warning'
+            elif aio['status'] == 'pending' and state == 'ok':
+                state = 'pending'
+        return Check('growth', label, state, detail)
+    except (OSError, ValueError, KeyError, TypeError):
+        return Check('growth', label, 'fail', '集計・改善履歴を確認できません')
+
+
+def due_time(now, hour, minute):
+    scheduled = now.astimezone(JST).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return scheduled if now >= scheduled + timedelta(hours=1) else scheduled - timedelta(days=1)
+
+
+def report_matches(output, date_expected, date_latest, label, origin):
+    for path in output.glob(f"日次 - * - {label}.md"):
+        try:
+            target = datetime.strptime(path.name.split(" - ")[1], "%Y-%m-%d").date()
+            if not date_expected <= target <= date_latest:
+                continue
+            lines = path.read_text(encoding="utf-8").splitlines()[:6]
+            if str(target) in lines[0] and f"対象 {origin}" in lines:
+                return True
+        except (OSError, ValueError, IndexError):
+            continue
+    return False
+
+
+def analytics_check(now, running, previously_ok=False, origin=None):
+    config_path = PRIVATE / "analytics.json"
+    result = job_check("analytics", "GA4・Search Console日次集計", PRIVATE / "アクセス日次集計.log", now, config_path.is_file(), running)
+    if not config_path.is_file() and previously_ok:
+        return Check("analytics", result.label, "fail", "以前の接続設定がなくなりました")
+    if result.status != "ok" or not config_path.is_file():
+        return result
+    try:
+        config = json.loads(config_path.read_text())
+        if origin is not None and config.get("origin") != origin:
+            return Check("analytics", result.label, "fail", "計測の対象URLが監視の公開オリジンと一致しません")
+        output = knowledge_dir(config["output_dir"])
+        timezone = config.get("timezone", "Asia/Tokyo")
+        ga, search = reporting_dates(due_time(now, 10, 30), timezone)
+        newest_ga, newest_search = reporting_dates(now, timezone)
+        expected = []
+        if config.get("ga_property"):
+            expected.append((ga, newest_ga, "senpai-labアクセス分析"))
+        if config.get("search_property"):
+            expected.extend((search, newest_search, f"Search Console（{label}）") for label in (SEARCH, SEARCH_AI))
+        if not expected:
+            return Check("analytics", result.label, "pending", "GA4・Search Consoleのプロパティが未設定")
+        missing = [label for lo, hi, label in expected if not report_matches(output, lo, hi, label, config["origin"])]
+        if missing:
+            fresh_config = now.timestamp() - config_path.stat().st_mtime < 32 * 3600
+            return Check("analytics", result.label, "pending" if fresh_config and not previously_ok else "fail", f"日付・対象URLの一致する日次集計がありません（{'、'.join(missing)}）")
+        return Check("analytics", result.label, "ok" if len(expected) == 3 else "pending", f"設定済み{len(expected)}項目の対象日付・URLを確認" + ("。一部未接続" if len(expected) < 3 else ""))
+    except (OSError, ValueError, KeyError, TypeError):
+        return Check("analytics", result.label, "fail", "アクセス集計の設定・保存先を確認")
+
+
+def disk_check():
+    available = shutil.disk_usage(ROOT).free / (1024 ** 3)
+    status = "fail" if available < 1 else "warning" if available < 5 else "ok"
+    return Check("disk", "ローカル保存領域", status, f"空き {available:.1f}GiB。5GiB未満は容量を確認")
+
+
+def browser_signature(dist):
+    digest = hashlib.sha256()
+    for directory in (dist, ROOT / "tools/site-quality"):
+        for file in sorted(directory.rglob("*")):
+            if not file.is_file() or "__pycache__" in file.parts:
+                continue
+            digest.update(file.relative_to(directory).as_posix().encode() + b"\0")
+            digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def browser_check(settings, state, folder, now, local):
+    label = "ブラウザー操作・アニメーション"
+    dist = ROOT / "site/dist"
+    if local.status in ("pending", "fail") or not (dist / "index.html").is_file():
+        return Check("browser", label, "pending", "有効なビルド出力の確認待ち")
+    try:
+        signature = browser_signature(dist)
+        last = state.get("browser_check", {})
+        if not isinstance(last, dict):
+            last = {}
+        same_run = (last.get("signature") == signature and last.get("date") == now.date().isoformat()
+                    and last.get("status") in ("ok", "fail") and isinstance(last.get("detail"), str))
+        attempts = last.get("attempts", 1) if same_run else 0
+        if type(attempts) is not int or attempts < 0:
+            attempts = 0
+            same_run = False
+        last_time = last.get("checked_at_iso") if same_run else None
+        try:
+            retry_due = not last_time or now - datetime.fromisoformat(last_time) >= timedelta(minutes=30)
+        except (TypeError, ValueError):
+            retry_due = True
+        if same_run and (last["status"] == "ok" or attempts >= 2 or not retry_due):
+            status = last["status"]
+            return Check("browser", label, "warning" if status == "ok" and local.status == "warning" else status,
+                         f"{last['detail']}。実行 {last.get('checked_at', '当日')}（保存結果）" + ("。ソース再生成待ち" if local.status == "warning" else ""))
+        chrome = Path(settings.get("chrome_path", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"))
+        if not chrome.is_file():
+            return Check("browser", label, "pending", "検証用ブラウザーが見つかりません")
+        output = folder / "browser" / now.strftime("%Y%m%d-%H%M%S")
+        output.mkdir(mode=0o700, parents=True, exist_ok=True)
+        cmd = [sys.executable, str(ROOT / "tools/site-quality/quality.py"), "--dist", str(dist), "--output", str(output), "--chrome", str(chrome)]
+        try:
+            with (output / "browser.log").open("w", encoding="utf-8") as log:
+                completed = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=270)
+            summary = json.loads((output / "summary.json").read_text()) if (output / "summary.json").is_file() else {}
+            status = "ok" if completed.returncode == 0 and summary.get("status") == "ok" and signature == browser_signature(dist) else "fail"
+            layout = summary.get("layout", {})
+            animation = summary.get("animation", {})
+            detail = f"{layout.get('pages')}ページ・{layout.get('conditions')}画面、アニメーション{animation.get('conditions')}条件合格（出力 {signature[:12]}）" if status == "ok" else "操作検査または検査中の出力変更を検知。browser.log を確認"
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+            status, detail = "fail", f"ブラウザー検査の実行失敗（{type(error).__name__}）。browser.log を確認"
+        log_path = output / "browser.log"
+        try:
+            if log_path.is_file():
+                atomic_write(folder / "browser.log", log_path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            detail += "。共通ログへの転記に失敗"
+        state["browser_check"] = {"signature": signature, "date": now.date().isoformat(), "checked_at": now.strftime("%m/%d %H:%M"), "checked_at_iso": now.isoformat(), "attempts": attempts + 1, "status": status, "detail": detail}
+        return Check("browser", label, "warning" if status == "ok" and local.status == "warning" else status,
+                     detail + f"。実行 {now:%m/%d %H:%M}" + ("。ソース再生成待ち" if local.status == "warning" else ""))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return Check("browser", label, "fail", "ブラウザー操作検査を実行できません。browser.log を確認")
+
+
+def render(report):
+    labels = {"ok": "正常", "pending": "設定・実行待ち", "running": "実行中", "warning": "注意", "fail": "要対応"}
+    counts = {key: sum(item["status"] == key for item in report["checks"]) for key in labels}
+    lines = ["# senpai-lab 監視状況", "", f"最終確認 {report['checked_at']}（日本時間）", "",
+             "・".join(f"{labels[key]} {count}件" for key, count in counts.items() if count), "",
+             "| 対象 | 状態 | 詳細 |", "|---|---|---|"]
+    for item in report["checks"]:
+        detail = item["detail"].replace("|", "｜").replace("\n", " ")
+        lines.append(f"| {item['label']} | {labels[item['status']]} | {detail} |")
+    lines += ["", "## 自動対応・AI改善", "", f"- {report['repair']}", f"- {report['review']}", "",
+              "監視結果は30分ごとに更新します。設定待ちは実データ0件や稼働正常とは区別します。"]
+    return "\n".join(lines) + "\n"
+
+
+def capture(key, label, callback):
+    try:
+        return callback()
+    except Exception as error:
+        # 個別の検査に失敗しても他の点検結果は必ず記録する。
+        return Check(key, label, "fail", f"検査処理に失敗（{type(error).__name__}）")
+
+
+def archive_monitor_report(report, history=None):
+    """点検時刻を主キーとしてリポジトリ内の非公開記録と履歴DBを更新する。"""
+    history = Path(history) if history is not None else ROOT / "knowledge/local"
+    observed = datetime.fromisoformat(report["checked_at"])
+    if observed.tzinfo is None:
+        raise ValueError("監視時刻にタイムゾーンがありません")
+    key = observed.astimezone(JST).strftime("%Y-%m-%dT%H-%M-%S")
+    directory = history / "monitor"
+    history.mkdir(parents=True, exist_ok=True, mode=0o700)
+    history.chmod(0o700)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    record = {
+        "date": observed.isoformat(),
+        "status": "fail" if any(item["status"] == "fail" for item in report["checks"]) else "checked",
+        "checks": report["checks"],
+        "detail": " / ".join((report.get("repair", ""), report.get("review", ""))),
+    }
+    path = directory / f"{key}.json"
+    write_json(path, record)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "growth"))
+    from analytics_history import upsert_monitor
+    upsert_monitor(history, "monitor", f"monitor/{key}.json", record)
+    return path
+
+
+def save_report(folder, report, notes=None):
+    report["checks"] = [item for item in report["checks"] if item["key"] not in ("knowledge-write", "history-db")]
+    write_json(folder / "latest.json", report)
+    atomic_write(folder / "監視状況.md", render(report))
+    if notes:
+        try:
+            atomic_write(notes / "senpai-lab 監視状況.md", render(report))
+        except OSError:
+            report["checks"].append(asdict(Check("knowledge-write", "Obsidian記録", "warning", "書き込み失敗。ローカルに監視結果を保存")))
+            write_json(folder / "latest.json", report)
+            atomic_write(folder / "監視状況.md", render(report))
+    try:
+        archive_monitor_report(report)
+    except (OSError, ValueError, KeyError, TypeError, ImportError, RuntimeError, sqlite3.Error) as error:
+        report["checks"].append(asdict(Check("history-db", "監視履歴DB", "warning", f"履歴同期に失敗（{type(error).__name__}）")))
+        write_json(folder / "latest.json", report)
+        atomic_write(folder / "監視状況.md", render(report))
+
+
+def run_monitor(settings, report_only, folder, now):
+    state_file = folder / "state.json"
+    state, recovered_state = load_state(state_file, now)
+    if recovered_state:
+        state["last_ai_attempt"] = now.date().isoformat()
+    origin = settings["origin"].rstrip("/")
+    repo = settings.get("repo")
+    if state.get("origin", origin) != origin:
+        state["previously_live"] = False
+        for name in ("failures", "reviewed_failures", "last_ok"):
+            state.get(name, {}).pop("public", None)
+    if state.get("repo", repo) != repo:
+        for name in ("failures", "reviewed_failures", "last_ok"):
+            state.get(name, {}).pop("ci", None)
+    try:
+        notes = knowledge_dir(settings.get("knowledge_dir"))
+        knowledge = None
+    except (ValueError, OSError):
+        notes = None
+        knowledge = Check("knowledge", "Obsidian記録", "warning", "保存先未確認。ローカルに監視結果を保存")
+    running = state.setdefault("running_jobs", {})
+    last_ok = state.setdefault("last_ok", {})
+    try:
+        config = json.loads((ROOT / "site/src/data/site.json").read_text())
+        public, live = public_check(origin, state.get("previously_live", False), config)
+    except Exception as error:
+        public = Check("public", "独自ドメイン", "fail", f"公開検査処理に失敗（{type(error).__name__}）")
+        live = state.get("previously_live", False)
+    local = capture("local", "静的ビルド", lambda: local_check(origin))
+    checks = [public, local,
+              capture("ci", "GitHub Actions", lambda: github_check(repo, previously_active=bool(last_ok.get("ci")))),
+              capture("disk", "ローカル保存領域", disk_check),
+              capture("editorial", "YouTube・note日次更新", lambda: editorial_check(now, running)),
+              capture("weekly-readings", "週次読みもの・一次情報評価", lambda: weekly_readings_check(now)),
+              capture("analytics", "GA4・Search Console日次集計", lambda: analytics_check(now, running, bool(last_ok.get("analytics")), origin)),
+              capture("growth", "アクセス分析・継続改善", growth_check),
+              capture("browser", "ブラウザー操作・アニメーション", lambda: browser_check(settings, state, folder, now, local))]
+    if knowledge:
+        checks.append(knowledge)
+    if recovered_state:
+        checks.append(Check("state", "監視状態記録", "warning", "破損記録を保全して状態を復元。今回の自動対応を見送り"))
+    try:
+        watchdog_state = json.loads((folder / "watchdog.json").read_text(encoding="utf-8"))
+        age = now - datetime.fromisoformat(watchdog_state["checked_at"])
+        checks.append(Check("watchdog", "監視停止の点検", "ok" if age <= timedelta(minutes=45) else "warning", "独立した定期監視の確認" if age <= timedelta(minutes=45) else "停止点検の記録が45分以上更新されていません"))
+    except (ValueError, OSError, KeyError, TypeError):
+        checks.append(Check("watchdog", "監視停止の点検", "pending", "独立した停止点検の初回実行待ち"))
+    failures = {item.key: item.detail for item in checks if item.status == "fail"}
+    previous = state.get("failures", {})
+    reviewed = state.get("reviewed_failures", {})
+    attempts = {key: value for key, value in state.get("retry_attempts", {}).items() if key in failures or any(item.key == key and item.status == "running" for item in checks)}
+    report = {"checked_at": now.isoformat(timespec="seconds"), "checks": [asdict(item) for item in checks],
+              "repair": "今回の追加再実行なし", "review": "点検モード（AI・再実行なし）" if report_only else state.get("last_review_detail", "AI自動実行は費用条件の確認待ち")}
+    if report_only:
+        save_report(folder, report, notes)
+        return int(bool(failures))
+
+    last_ok.update((item.key, report["checked_at"]) for item in checks if item.status == "ok")
+    state.update(origin=origin, repo=repo, previously_live=live, failures=failures, retry_attempts=attempts,
+                 reviewed_failures={key: value for key, value in reviewed.items() if key in failures})
+    # 先に観測結果を保存して、再実行やAIの途中で中断しても点検記録を保持。
+    if recovered_state:
+        attempts.update((key, now.isoformat()) for key in failures if key in ("editorial", "analytics"))
+    write_json(state_file, state)
+    save_report(folder, report, notes)
+    write_json(folder / "heartbeat.json", {"checked_at": datetime.now(JST).isoformat(timespec="seconds")})
+    actions = []
+    if not recovered_state:
+        for key in ("editorial", "analytics"):
+            if key in failures and failures[key].startswith("前回の終了コード") and key not in attempts:
+                attempts[key] = now.isoformat()
+                write_json(state_file, state)
+                try:
+                    result = subprocess.run(["/bin/launchctl", "kickstart", f"gui/{os.getuid()}/jp.senpai-lab.{key}"], capture_output=True, timeout=10)
+                    actions.append(f"{key} の再実行{'を依頼' if result.returncode == 0 else 'に失敗'}（同一障害1回）")
+                except (OSError, subprocess.SubprocessError):
+                    actions.append(f"{key} の再実行依頼結果不明（重複防止のため再依頼を保留）")
+        new_labels = [item.label for item in checks if item.key in failures and item.key not in previous]
+        recovered = [item.label for item in checks if item.status == "ok" and item.key in previous]
+        if new_labels:
+            notify("要対応 " + "、".join(new_labels))
+        if recovered:
+            notify("復旧確認 " + "、".join(recovered))
+    report["repair"] = "、".join(actions) or "今回の追加再実行なし"
+
+    outstanding = {key: value for key, value in failures.items() if key in previous and reviewed.get(key) != value}
+    week = now.strftime("%G-W%V")
+    weekly_due = state.get("last_review_week") != week and now.hour >= 11
+    ai_enabled = settings.get("ai_enabled") is True and settings.get("auto_reload_off_confirmed") is True
+    if not ai_enabled:
+        report["review"] = "AI自動実行は費用条件の確認待ち"
+    elif (outstanding or weekly_due) and not recovered_state and state.get("last_ai_attempt") != now.date().isoformat():
+        state["last_ai_attempt"] = now.date().isoformat()
+        report["review"] = "Codexによる隔離レビューを実行中"
+        write_json(state_file, state)
+        save_report(folder, report, notes)
+        try:
+            from ai_review import review
+            result = review(ROOT, folder, checks, settings, now, weekly_due)
+            report["review"] = result["detail"]
+            state["last_review_detail"] = report["review"]
+            if result["status"] == "completed":
+                state["reviewed_failures"] = failures
+                state["last_review_week"] = week
+                notify("Codexの調査・改善候補を保存しました")
+        except Exception as error:
+            report["review"] = f"AIレビュー処理失敗（{type(error).__name__}）。次回の確認対象"
+            state["last_review_detail"] = report["review"]
+    elif state.get("last_ai_attempt"):
+        report["review"] = f"直近のAI実行試行日 {state['last_ai_attempt']}。{state.get('last_review_detail', '同一障害の重複実行を抑制')}"
+
+    save_report(folder, report, notes)
+    fingerprint = [[item["key"], item["status"], item["detail"] if item["key"] != "disk" else "空き容量"] for item in report["checks"]]
+    fingerprint.append(["review", "", state.get("last_review_detail", "")])
+    if state.get("last_checks") != fingerprint:
+        history = folder / "history.jsonl"
+        if history.exists() and history.stat().st_size > 5_000_000:
+            history.rename(folder / f"history-{now:%Y%m%d-%H%M%S}.jsonl")
+        with history.open("a", encoding="utf-8") as log:
+            log.write(json.dumps(report, ensure_ascii=False) + "\n")
+        history.chmod(0o600)
+    state["last_checks"] = fingerprint
+    write_json(state_file, state)
+    write_json(folder / "heartbeat.json", {"checked_at": datetime.now(JST).isoformat(timespec="seconds")})
+    print(now.isoformat(timespec="seconds"), " / ".join(f"{x.label}={x.status}" for x in checks))
+    return 0
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--config", type=Path, default=PRIVATE / "monitoring.json")
+    cli.add_argument("--report-only", action="store_true", help="通知、再実行、AIレビューを行わず点検する")
+    cli.add_argument("--public-only", metavar="HTTPS_ORIGIN", help="公開済みサイトのHTTP検査だけを実行する（CI用）")
+    args = cli.parse_args()
+    now = datetime.now(JST)
+    settings = {} if args.public_only else json.loads(args.config.expanduser().read_text())
+    origin = (args.public_only or settings["origin"]).rstrip("/")
+    parsed = urlsplit(origin)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or origin != f"https://{parsed.netloc}":
+        cli.error("監視する公開オリジンを確認してください")
+    if args.public_only:
+        result, _ = public_check(origin, True, json.loads((ROOT / "site/src/data/site.json").read_text()))
+        print(result.label, result.status, result.detail)
+        return int(result.status != "ok")
+    FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)
+    FOLDER.chmod(0o700)
+    with (FOLDER / "run.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("先行する監視処理が実行中です")
+            return 0
+        return run_monitor(settings, args.report_only, FOLDER, now)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

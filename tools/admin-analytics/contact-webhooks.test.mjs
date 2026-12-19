@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { createContactFixtureDb } from './contact-fixture.mjs';
+import { onRequest as line } from '../../functions/api/contact/line-webhook.js';
+import { onRequest as form } from '../../functions/api/contact/google-form.js';
+
+const SECRET = 'fixture-secret-not-a-real-credential';
+const at = Date.UTC(2026, 11, 19);
+const message = (id, text, userId = 'Unew-fixture') => ({type:'message', webhookEventId:`fixture-${id}`, timestamp:at, source:{type:'user',userId},message:{id,type:'text',text},replyToken:'must-not-save'});
+function lineRequest(events, valid = true) {
+  const body = JSON.stringify({events});
+  return new Request('https://senpai-lab.com/api/contact/line-webhook',{method:'POST',headers:{'x-line-signature':valid?createHmac('sha256',SECRET).update(body).digest('base64'):'invalid'},body});
+}
+
+test('署名検証、再送の冪等性、同じLINE連絡者への集約と取消', async () => {
+  const {env,db} = createContactFixtureDb();
+  env.LINE_CHANNEL_SECRET=SECRET;
+  const first=message('new-001','相談内容の原文');
+  assert.equal((await line({request:lineRequest([first],false),env})).status,401);
+  assert.equal((await line({request:lineRequest([first]),env})).status,200);
+  assert.equal((await line({request:lineRequest([first,message('new-002','続けて相談します')]),env})).status,200);
+  const contacts=db.prepare("SELECT person_id,body FROM contacts WHERE source_id IN ('new-001','new-002')").all().results;
+  assert.equal(contacts.length,2); assert.ok(contacts[0].person_id); assert.equal(contacts[0].person_id,contacts[1].person_id);
+  const event=db.prepare("SELECT payload,reply_token FROM line_events WHERE message_id='new-001'").first();
+  assert.equal(event.payload,'{}'); assert.equal(event.reply_token,null);
+  const unsend={type:'unsend',timestamp:at+1,source:{type:'user',userId:'Unew-fixture'},unsend:{messageId:'new-001'}};
+  assert.equal((await line({request:lineRequest([unsend,first]),env})).status,200);
+  assert.equal(db.prepare("SELECT body FROM contacts WHERE source_id='new-001'").first().body,'（送信取消されました）');
+  const before={...unsend,unsend:{messageId:'new-003'}};
+  await line({request:lineRequest([before,message('new-003','取消済みの文')]),env});
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE source_id='new-003'").first().n,0);
+});
+
+test('Googleフォームは共有秘密・日時を検証し再送で件数を重複させない',async()=>{
+  const {env,db}=createContactFixtureDb(); env.CONTACT_FORM_SECRET=SECRET;
+  const data={responseId:'response-new-1',timestamp:new Date(at).toISOString(),email:'fixture@example.invalid',body:'相談したい'};
+  const req=(secret,payload=data)=>new Request('https://senpai-lab.com/api/contact/google-form',{method:'POST',headers:{'X-Form-Secret':secret,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  assert.equal((await form({request:req('bad'),env})).status,401);
+  assert.equal((await form({request:req(SECRET,{...data,timestamp:'invalid'}),env})).status,400);
+  for(let i=0;i<2;i++)assert.equal((await form({request:req(SECRET),env})).status,200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE source_id='response-new-1'").first().n,1);
+});
+
+test('Googleフォーム受信の未認証・異常入力・設定不足・保存障害を成功として扱わない',async()=>{
+  const {env,db}=createContactFixtureDb();
+  env.CONTACT_FORM_SECRET=SECRET;
+  const url='https://senpai-lab.com/api/contact/google-form';
+  const payload={responseId:'invalid-test-response',timestamp:new Date(at).toISOString()};
+  const request=(body=JSON.stringify(payload),secret=SECRET)=>new Request(url,{method:'POST',headers:{'X-Form-Secret':secret,'Content-Type':'application/json'},body});
+  const before=db.prepare('SELECT COUNT(*) AS n FROM contacts').first().n;
+  const cases=[
+    [new Request(url),env,405], [request(),{},503], [request(),{...env,CONTACT_FORM_SECRET:42},503],
+    [request(),{...env,CONTACT_FORM_SECRET:'short'},503], [request(undefined,'x'.repeat(SECRET.length)),env,401],
+    [request(),{CONTACT_FORM_SECRET:SECRET},503], [request('x'.repeat(200001)),env,413], [request('{broken'),env,400],
+    [request('null'),env,400], [request('123'),env,400], [request(JSON.stringify({...payload,responseId:''})),env,400],
+    [request(JSON.stringify({...payload,responseId:'x'.repeat(301)})),env,400], [request(JSON.stringify({...payload,timestamp:99})),env,400],
+    [request(JSON.stringify({...payload,metadata:{answers:'invalid'}})),env,400],
+    [request(JSON.stringify({...payload,metadata:{answers:[{id:17,title:'質問',value:'回答'}]}})),env,400],
+    [request(JSON.stringify({...payload,metadata:{answers:[{id:'id',title:1,value:'回答'}]}})),env,400],
+    [request(JSON.stringify({...payload,metadata:{answers:[{id:'id',title:'質問'}]}})),env,400],
+    [request(),{...env,ADMIN_CONTACTS:{prepare(){throw new Error('private database failure');}}},500],
+  ];
+  for(const [req,context,status] of cases){
+    const response=await form({request:req,env:context});
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal((await response.json()).ok,undefined);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM contacts').first().n,before);
+});
+
+test('Googleフォーム受信は旧形式の任意項目を許容し、長文や型の異なる値を安全に保存する',async()=>{
+  const {env,db}=createContactFixtureDb();env.CONTACT_FORM_SECRET=SECRET;
+  const url='https://senpai-lab.com/api/contact/google-form';
+  const send=body=>form({request:new Request(url,{method:'POST',headers:{'X-Form-Secret':SECRET},body:JSON.stringify(body)}),env});
+  const payload={responseId:'old-format',timestamp:new Date(at).toISOString(),name:'名'.repeat(501),email:' FIXTURE@example.invalid ',subject:'件'.repeat(501),body:'文'.repeat(10001),metadata:['旧形式']};
+  assert.equal((await send(payload)).status,200);
+  const old=db.prepare("SELECT * FROM contacts WHERE source_id='old-format'").first();
+  assert.equal(old.name.length,500);assert.equal(old.subject.length,500);assert.equal(old.body.length,10000);
+  assert.equal(old.email,'fixture@example.invalid');assert.equal(old.metadata,'{}');
+  const missing=await send({...payload,responseId:'optional-missing',name:5,email:{},subject:null,body:false,metadata:'旧形式'});
+  assert.equal(missing.status,200);
+  const record=db.prepare("SELECT * FROM contacts WHERE source_id='optional-missing'").first();
+  assert.equal(record.person_id,null);assert.equal(record.name,'');assert.equal(record.email,null);assert.equal(record.subject,'');assert.equal(record.body,'');
+});

@@ -1,0 +1,51 @@
+---
+import type { ServicePrice } from '../lib/site-data'
+
+interface Props {
+  prices: ServicePrice[]
+  compact?: boolean
+}
+
+const { prices, compact = false } = Astro.props
+const yen = new Intl.NumberFormat('ja-JP')
+const format = (amount: number) => `${yen.format(amount)}円〜`
+const taxText = (price: ServicePrice) => {
+  if (price.tax === 'exclusive') return `上記は税抜、税込${format(Math.round(price.amount * 1.1))}`
+  if (price.tax === 'included') return '税込'
+  return '税の扱いは見積もり時にご案内'
+}
+---
+
+<ul class:list={['service-pricing', { compact }]} aria-label="料金の目安">
+  {prices.map(price => (
+    <li>
+      <h3>{price.name}</h3>
+      <p class="rate"><strong>{format(price.amount)}</strong><span>／{price.unit === 'month' ? '月' : '2時間'}</span></p>
+      <p class="tax-note">{taxText(price)}</p>
+      {price.unit === 'month' && price.minimumMonths && (
+        <>
+          <p class="minimum-period">最低契約期間 {price.minimumMonths}か月</p>
+          <p class="reference-price">{price.minimumMonths}か月の料金目安 <span>{price.tax === 'exclusive' && '税抜'}{format(price.amount * price.minimumMonths)}</span>{price.tax === 'exclusive' && <span>（税込{format(Math.round(price.amount * price.minimumMonths * 1.1))}）</span>}</p>
+        </>
+      )}
+      {!compact && <p class="price-detail">{price.detail}</p>}
+    </li>
+  ))}
+</ul>
+
+<style>
+  .service-pricing { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .9rem; max-width: 58rem; margin: 1.3rem 0; padding: 0; list-style: none; }
+  li { margin: 0; padding: clamp(1rem, 2.5vw, 1.5rem); border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); }
+  p { margin: .35rem 0 0; }
+  .rate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .rate strong { font-size: clamp(1.45rem, 3.4vw, 2rem); line-height: 1.35; }
+  .rate span { font-size: .88rem; font-weight: 600; white-space: nowrap; }
+  .tax-note, .reference-price { color: var(--muted); font-size: .9rem; }
+  .reference-price span { white-space: nowrap; }
+  .minimum-period { font-weight: 700; color: var(--accent); }
+  .price-detail { margin-top: .75rem; }
+  .compact { max-width: 100%; gap: .6rem; margin: .75rem 0 0; }
+  .compact li { padding: .75rem 1rem; }
+  .compact h3 { font-size: 1rem; }
+  .compact .rate strong { font-size: 1.15rem; }
+</style>

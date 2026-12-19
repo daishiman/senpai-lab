@@ -1,0 +1,24 @@
+{
+  "$comment": "senpai-lab-growth の守ることの正本。scripts/cross_review.py（差分の統合可否）と scripts/check_invariants.py（評価者の機械検査）が読む。値を変えるのは人の判断に限る。",
+  "version": 1,
+  "protected": [
+    "site/src/data/site.json",
+    "site/src/pages/privacy.astro",
+    "site/src/pages/ai-policy.astro",
+    "site/src/pages/customer-harassment-policy.astro",
+    ".github/",
+    "functions/admin/",
+    "tools/admin-analytics/access.mjs"
+  ],
+  "protected_reason": "事業方針・サービス・地域・料金、法的ページ、認証、配信設定は人が判断する。",
+  "reserved": {
+    "path": "tools/growth/insights.py",
+    "function": "score",
+    "marker": "TODO(human)",
+    "reason": "施策の優先度の計算式は本人が実装する。"
+  },
+  "private": [
+    "knowledge/local/"
+  ],
+  "private_reason": "リポジトリは公開されているため、計測値・管理データ・AIの実行記録は Git に入れない。"
+}

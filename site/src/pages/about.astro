@@ -1,0 +1,69 @@
+---
+import PageIntro from '../components/PageIntro.astro'
+import Base from '../layouts/Base.astro'
+import { aboutPages, canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
+
+const { overview, approach, representative } = aboutPages
+const description = '明石を拠点に、兵庫・大阪の中小企業の業務改善と人材育成を支援します。主力はAIを使った業務の仕組みづくりです。'
+const entity = {
+  '@context': 'https://schema.org',
+  '@type': 'AboutPage',
+  name: site.brand,
+  url: canonicalUrl(overview.url),
+  about: person,
+}
+---
+
+<Base title={overview.label} {description} {entity}>
+  <PageIntro title={overview.label} {description} />
+
+  <section aria-labelledby="business-details">
+    <h2 id="business-details">基本情報</h2>
+    <dl class="business-details">
+      <div><dt>事業名</dt><dd>{site.brand}</dd></div>
+      <div><dt>代表</dt><dd><a href={representative.url}>{site.profile.name}</a></dd></div>
+      {site.profile.serviceArea && <div><dt>活動地域</dt><dd>{site.profile.serviceArea}</dd></div>}
+      <div>
+        <dt>主なサービス</dt>
+        <dd><ul>{servicesInDisplayOrder.map(service => <li><a href={servicePath(service.slug)}>{service.title}</a></li>)}</ul></dd>
+      </div>
+      <div>
+        <dt>ご相談</dt>
+        <dd>対面・オンラインでお受けしています。<br /><a href="/contact/">相談方法と訪問について</a></dd>
+      </div>
+    </dl>
+  </section>
+
+  <section aria-labelledby="more-about">
+    <h2 id="more-about">senpai-labについて</h2>
+    <div class="about-topics">
+      <a id="message" class="panel topic" href={approach.url}>
+        <span><strong>{approach.label}</strong><span>課題を見つけ、現場に合う支援の進め方</span></span>
+        <span class="motion-arrow" aria-hidden="true">→</span>
+      </a>
+      <a id="person" class="panel topic" href={representative.url}>
+        <span><strong>{representative.label}</strong><span>これまでの経験、事業への思い、現在の挑戦</span></span>
+        <span class="motion-arrow" aria-hidden="true">→</span>
+      </a>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .business-details { max-width: 58rem; margin: 0; }
+  .business-details > div { display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr); padding-block: 1rem; gap: .4rem 1.5rem; border-bottom: 1px solid var(--border); }
+  dt { font-weight: 650; color: var(--muted); }
+  dd { margin: 0; }
+  dd ul { display: flex; flex-wrap: wrap; gap: .1rem 1rem; margin: 0; padding: 0; list-style: none; }
+  dd li { margin: 0; }
+  dd a { display: inline-flex; align-items: center; min-height: 44px; }
+  .about-topics { display: grid; max-width: 58rem; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  .topic { display: flex; justify-content: space-between; align-items: center; gap: .75rem; text-decoration: none; }
+  .topic strong { display: block; color: var(--accent); font-size: 1.15rem; }
+  .topic strong + span { display: block; margin-top: .3rem; color: var(--muted); font-size: 1rem; }
+  .topic:hover { border-color: var(--accent); }
+  @media (max-width: 640px) {
+    .business-details > div, .about-topics { grid-template-columns: minmax(0, 1fr); }
+    .business-details > div { padding-block: .85rem; }
+  }
+</style>

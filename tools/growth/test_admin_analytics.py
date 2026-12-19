@@ -1,0 +1,140 @@
+"""非公開の同期構成、同期対象と失敗時の動作を固定する。"""
+from datetime import datetime, timezone
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from urllib.error import URLError
+
+from admin_analytics import sync
+
+
+class SyncTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.root = self.base / 'repo'
+        self.root.mkdir()
+        self.config = self.base / 'config.json'
+        self.token = self.base / 'token'
+        self.token.write_text('test-value')
+        self.token.chmod(0o600)
+        self.settings = {'origin': 'https://senpai-lab.com', 'account_id': 'a' * 32,
+                         'namespace_id': 'b' * 32, 'token_file': str(self.token)}
+        self.analysis = {'origin': self.settings['origin'], 'scopes': {name: {
+            'end': '2026-12-01', 'missing': [], 'previous_missing': [], 'current': {'views': 1}, 'previous': {'views': 2},
+            'private_extra': 'never upload',
+        } for name in ('ga4', 'overall', 'generativeAi')}, 'internal_notes': 'never upload'}
+
+    def save_config(self):
+        self.config.write_text(json.dumps(self.settings))
+        self.config.chmod(0o600)
+
+    def run_sync(self, **kwargs):
+        return sync(self.config, self.root, kwargs.get('origin', self.settings['origin']),
+                    datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False, kwargs.get('insights'))
+
+    @patch('admin_analytics.urlopen')
+    def test_version_three_adds_full_trend_database_status_and_actions_only(self, opened):
+        self.save_config()
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        insights = {'origin': self.settings['origin'], 'trend': {'days': ['2026-12-01'], 'sessions': [None]},
+                    'notes': 'never upload', **{key: {'key': key} for key in ('end', 'recommendations', 'acquisition', 'aio',
+                                                                         'readings', 'improvements', 'essence', 'system', 'ai', 'history')}}
+        self.assertTrue(self.run_sync(insights=insights))
+        snapshot = json.loads(opened.call_args.args[0].data)
+        self.assertEqual(snapshot['version'], 3)
+        self.assertEqual(snapshot['trend']['sessions'], [None])
+        self.assertEqual(snapshot['insights']['ai'], {'key': 'ai'})
+        self.assertEqual(snapshot['insights']['history'], {'key': 'history'})
+        self.assertNotIn('notes', snapshot['insights'])
+        self.assertNotIn('origin', snapshot['insights'])
+        opened.reset_mock()
+        self.assertFalse(self.run_sync(insights={**insights, 'origin': 'https://other.invalid'}))
+        opened.assert_not_called()
+
+    @patch('admin_analytics.urlopen')
+    def test_optional_config(self, opened):
+        self.assertIsNone(self.run_sync())
+        opened.assert_not_called()
+
+    @patch('d1_history_sync.sync_history')
+    @patch('admin_analytics.urlopen')
+    def test_optional_history_sync_is_required_before_latest_kv(self, opened, history_sync):
+        self.settings['history_database_id'] = '12345678-1234-1234-1234-123456789012'
+        self.save_config()
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        insight = {'origin': self.settings['origin'], 'trend': {}, 'history': {'database': {'status': 'ready'}}}
+        self.assertTrue(self.run_sync(insights=insight))
+        history_sync.assert_called_once()
+        snapshot = json.loads(opened.call_args.args[0].data)
+        self.assertEqual(snapshot['insights']['history']['database']['d1_status'], '同期済み')
+        opened.reset_mock()
+        history_sync.side_effect = ValueError('failed')
+        self.assertFalse(self.run_sync(insights=insight))
+        opened.assert_not_called()
+
+    @patch('admin_analytics.urlopen')
+    def test_only_aggregates_sent(self, opened):
+        self.save_config()
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        self.assertTrue(self.run_sync())
+        request = opened.call_args.args[0]
+        self.assertEqual(request.get_method(), 'PUT')
+        self.assertTrue(request.full_url.endswith('/values/latest'))
+        self.assertEqual(request.get_header('Authorization'), 'Bearer test-value')
+        snapshot = json.loads(request.data)
+        self.assertEqual(snapshot['version'], 1)
+        self.assertNotIn('trend', snapshot)
+        self.assertEqual(snapshot['configured'], ['GA4'])
+        self.assertEqual(snapshot['scopes']['ga4']['current'], {
+            'views': 1, 'destination_status': 'unregistered_or_unavailable',
+            'click_destinations': None, 'click_destination_days': 0,
+        })
+        self.assertEqual(snapshot['scopes']['ga4']['previous']['destination_status'], 'unregistered_or_unavailable')
+        self.assertNotIn('internal_notes', snapshot)
+        self.assertNotIn('private_extra', snapshot['scopes']['ga4'])
+        self.assertNotIn('test-value', request.data.decode())
+
+    @patch('admin_analytics.urlopen')
+    def test_reject_invalid_or_public_configuration(self, opened):
+        for key, value in [('origin', 'https://other.invalid'), ('account_id', 'wrong'), ('namespace_id', None)]:
+            with self.subTest(key=key):
+                old = self.settings[key]
+                self.settings[key] = value
+                self.save_config()
+                self.assertFalse(self.run_sync(origin='https://senpai-lab.com'))
+                self.settings[key] = old
+        self.save_config()
+        self.assertFalse(self.run_sync(origin='https://other.invalid'))
+        self.config.chmod(0o644)
+        self.assertFalse(self.run_sync())
+        self.save_config()
+        self.token.chmod(0o644)
+        self.assertFalse(self.run_sync())
+        self.token.chmod(0o600)
+        public = self.root / 'secret'
+        public.write_text('test-value')
+        public.chmod(0o600)
+        self.settings['token_file'] = str(public)
+        self.save_config()
+        self.assertFalse(self.run_sync())
+        opened.assert_not_called()
+
+    @patch('admin_analytics.urlopen')
+    def test_failures_do_not_raise_or_log_secrets(self, opened):
+        self.save_config()
+        opened.side_effect = URLError('private secret')
+        self.assertFalse(self.run_sync())
+        opened.side_effect = None
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":false}')
+        self.assertFalse(self.run_sync())
+        self.token.write_text('')
+        self.assertFalse(self.run_sync())
+        self.token.write_text('one\ntwo')
+        self.assertFalse(self.run_sync())
+        self.config.write_text('not json')
+        self.assertFalse(self.run_sync())

@@ -1,0 +1,53 @@
+---
+import { evidence } from '../data/evidence'
+import type { EvidenceId } from '../data/evidence'
+import { youtubeVideo } from '../lib/youtube'
+import VideoLink from './VideoLink.astro'
+
+interface Props {
+  references?: EvidenceId[]
+  sources?: { id: string; label: string; url: string }[]
+}
+
+const { references = [], sources = [] } = Astro.props
+type Source = { id: string; label: string; url: string }
+type VideoReference = { url: string; title: string; sourceId: string }
+type EvidenceRow = { kind: 'video'; links: VideoReference[] } | { kind: 'link'; source: Source }
+const rows: EvidenceRow[] = []
+const videos = new Map<string, VideoReference[]>()
+const seen = new Set<string>()
+
+for (const source of [...references.map(id => ({ id, ...evidence[id] })), ...sources]) {
+  if (seen.has(source.url)) continue
+  seen.add(source.url)
+  const video = youtubeVideo(source.url)
+  if (!video) {
+    rows.push({ kind: 'link', source })
+    continue
+  }
+  const link = { url: source.url, title: source.label.replace(/^YouTube｜/, ''), sourceId: source.id }
+  const existing = videos.get(video.id)
+  if (existing) existing.push(link)
+  else {
+    const links = [link]
+    videos.set(video.id, links)
+    rows.push({ kind: 'video', links })
+  }
+}
+---
+
+<ul aria-label="関連する発信・出典">
+  {rows.map(row => row.kind === 'video' ? (
+    <li class="video-evidence"><VideoLink links={row.links} /></li>
+  ) : (
+    <li class="text-evidence"><a href={row.source.url} data-source-id={row.source.id}>{row.source.label}</a></li>
+  ))}
+</ul>
+
+<style>
+  ul { margin: .55rem 0 0; padding: 0; font-size: .94rem; list-style: none; }
+  li { margin: 0; }
+  .video-evidence { margin-block: .4rem; }
+  .text-evidence { padding-inline-start: .65rem; }
+  .text-evidence a { display: inline-flex; align-items: center; min-height: 44px; padding-block: .35rem; line-height: 1.65; }
+</style>

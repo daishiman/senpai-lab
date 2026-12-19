@@ -1,0 +1,57 @@
+# resource-map.yaml — run-cross-review の段階的開示の索引。
+# 必要な局面で必要なファイルだけを開くために使う。正本は各ファイルで、ここには要約だけを書く。
+version: 1
+last_updated: 2026-12-19
+resources:
+  - file: review-brief.md
+    topic: 3者の相互レビューで守ること（保護対象・score() の予約・公開リポジトリ）と見てほしい観点
+    read_when: どの局面でも。cross_review.py が全段階のプロンプトに差し込むので、内容を変えたらテストを実行する
+  - file: ../prompts/R1-review.md
+    topic: 独立レビューの指示（読み取り専用・最大15件・根拠と修正案）
+    read_when: review 局面の指摘の質を確かめるとき
+  - file: ../prompts/R2-consolidate.md
+    topic: 3者の統合（重複・採否・担当1人・未確認の領域・人が判断するタスク）
+    read_when: consolidate 局面の結果を読むとき / 担当の割り振り規則を確かめるとき
+  - file: ../prompts/R3-improve.md
+    topic: 割り当てタスクの改善（割り当てファイルと対応するテストだけ・外部通信なし）
+    read_when: improve 局面の差分が割り当て外に出たとき
+  - file: ../prompts/R4-gaps.md
+    topic: 抜け漏れ確認（missing・regressions・verdict の基準）
+    read_when: verify 局面の gaps を読むとき
+  - file: ../schemas/review.schema.json
+    topic: review 局面の構造化出力（summary・findings）
+    read_when: result.json の形を確かめるとき
+  - file: ../schemas/consolidate.schema.json
+    topic: consolidate 局面の構造化出力（summary・tasks・gaps。sources と assignee は担当の列挙）
+    read_when: tasks.json の形を確かめるとき
+  - file: ../schemas/improve.schema.json
+    topic: improve 局面の構造化出力（summary・done・skipped）
+    read_when: 担当の報告を読むとき
+  - file: ../schemas/gaps.schema.json
+    topic: 抜け漏れ確認の構造化出力（summary・verdict・missing・regressions・next）
+    read_when: verify/checks.json の gaps を読むとき
+  - file: ../../../references/invariants.json
+    topic: 保護対象・score() の予約・Git に入れない管理データの正本
+    read_when: 差分が統合されなかった理由を確かめるとき / 評価者に渡す前
+machine_readable:
+  - ../workflow-manifest.json
+  - ../schemas/review.schema.json
+  - ../schemas/consolidate.schema.json
+  - ../schemas/improve.schema.json
+  - ../schemas/gaps.schema.json
+  - ../../../references/invariants.json
+human_readable:
+  - review-brief.md
+  - ../prompts/R1-review.md
+  - ../prompts/R2-consolidate.md
+  - ../prompts/R3-improve.md
+  - ../prompts/R4-gaps.md
+scripts:
+  - path: ../../../scripts/cross_review.py
+    purpose: prepare から apply までの段階の実行と記録
+  - path: ../../../scripts/check_invariants.py
+    purpose: 保護対象・score() の予約・管理データの除外の機械検査
+completion_evaluation:
+  skill: assign-growth-evaluator
+reference_skills:
+  - run-maintain-site

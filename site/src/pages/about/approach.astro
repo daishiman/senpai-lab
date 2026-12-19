@@ -1,0 +1,35 @@
+---
+import EvidenceLinks from '../../components/EvidenceLinks.astro'
+import PageIntro from '../../components/PageIntro.astro'
+import Base from '../../layouts/Base.astro'
+import { aboutPages } from '../../lib/site-data'
+
+const { label } = aboutPages.approach
+const description = '現場の仕事を伺い、手順の見直しやAIの活用を含め、担当者が続けられる方法を一緒に考えます。'
+---
+
+<Base title={label} {description}>
+  <PageIntro title={label} {description} />
+
+  <section id="why" aria-labelledby="why-title" data-interest-section="approach">
+    <h2 id="why-title">仕事の流れから課題を見つける</h2>
+    <p>経営者や現場の担当者から、一日の仕事の流れを伺います。引き継ぎに時間がかかる業務や、担当者に負担が集中している仕事など、まず何を解決したいのかを整理します。</p>
+    <p>直接お会いすると、普段の会話や現場の状況から困りごとに気づくこともあります。対面で話せる機会も大切にしています。</p>
+  </section>
+
+  <section id="practice" aria-labelledby="practice-title">
+    <h2 id="practice-title">日々の業務に合う方法を選ぶ</h2>
+    <p>今ある道具で手順を見直す方法から、AIを使った業務改善や仕組みづくりまで、課題に応じて考えます。試した結果を担当者と確認し、使いやすい形へ調整します。</p>
+    <a class="text-link" href="/services/">支援内容を確認する <span class="motion-arrow" aria-hidden="true">→</span></a>
+  </section>
+
+  <section aria-labelledby="continue-title">
+    <h2 id="continue-title">自分たちで続けられることを大切に</h2>
+    <p>相談型の研修では、参加する方の疑問にその場でお答えします。仕組みづくりでは、担当者が使い続けたり、次の人へ引き継いだりできる形を一緒に考えます。</p>
+    <div class="related-sources">
+      <p class="eyebrow">この考え方について話した記事・動画</p>
+      <EvidenceLinks references={['note-ai-listening', 'x-discovery', 'youtube-hearing', 'youtube-training']} />
+    </div>
+  </section>
+  <a class="action" href="/contact/">仕事の課題を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+</Base>

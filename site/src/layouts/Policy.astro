@@ -1,0 +1,28 @@
+---
+import PageIntro from '../components/PageIntro.astro'
+import Base from './Base.astro'
+
+interface Props {
+  title: string
+  titleParts?: string[]
+  description: string
+}
+
+const { title, titleParts, description } = Astro.props
+---
+
+<Base {title} {description}>
+  <PageIntro {title} {titleParts} {description} />
+  <div class="policy-content">
+    <slot />
+  </div>
+</Base>
+
+<style>
+  .policy-content { max-width: 43rem; }
+  .policy-content :global(section) { padding-block: 1.25rem 1.65rem; }
+  .policy-content :global(h2) { font-size: clamp(1.25rem, 2.6vw, 1.7rem); }
+  .policy-content :global(p) { margin: .5rem 0 .9rem; }
+  .policy-content :global(ul) { padding-inline-start: 1.4rem; }
+  .policy-content :global(li + li) { margin-top: .4rem; }
+</style>

@@ -1,0 +1,32 @@
+---
+import { formatSiteDate, site } from '../lib/site-data'
+
+interface Props {
+  draftedOn: string
+  publishedOn?: string
+  updatedOn?: string
+  revisedOn?: string
+}
+
+const { draftedOn, publishedOn, updatedOn, revisedOn } = Astro.props
+---
+
+{(publishedOn || site.preview) && (
+  <p class="article-dates">
+    {publishedOn
+      ? <span>公開日 <time datetime={publishedOn}>{formatSiteDate(publishedOn)}</time></span>
+      : <span>原稿作成 <time datetime={draftedOn}>{formatSiteDate(draftedOn)}</time></span>}
+    {publishedOn && updatedOn && updatedOn !== publishedOn && (
+      <span>更新日 <time datetime={updatedOn}>{formatSiteDate(updatedOn)}</time></span>
+    )}
+    {site.preview && revisedOn && revisedOn !== draftedOn && (
+      <span>原稿更新 <time datetime={revisedOn}>{formatSiteDate(revisedOn)}</time></span>
+    )}
+  </p>
+)}
+
+<style>
+  .article-dates { display: flex; flex-wrap: wrap; gap: 0 1rem; margin: .4rem 0 0; color: var(--muted); font-size: .85rem; }
+  .article-dates span { white-space: nowrap; }
+  time { font-variant-numeric: tabular-nums; }
+</style>

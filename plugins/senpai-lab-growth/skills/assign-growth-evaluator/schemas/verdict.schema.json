@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "assign-growth-evaluator/verdict",
+  "title": "assign-growth-evaluator の判定",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["target", "verdict", "mechanical", "rules", "findings", "summary"],
+  "properties": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["skill", "run_dir"],
+      "properties": {
+        "skill": {"type": "string", "enum": ["run-maintain-site", "run-cross-review"]},
+        "run_dir": {"type": "string", "description": "評価した記録フォルダ（リポジトリ相対パス）"}
+      }
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "needs_work", "blocked"],
+      "description": "rules がすべて pass か not_applicable で mechanical の終了コードがすべて0なら pass。return_to が user の finding があれば blocked。それ以外は needs_work"
+    },
+    "mechanical": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["script", "args", "exit_code", "failed"],
+        "properties": {
+          "script": {"type": "string", "enum": ["check_invariants", "check_report", "cross_review_gate"]},
+          "args": {"type": "array", "items": {"type": "string"}},
+          "exit_code": {"type": "integer"},
+          "failed": {"type": "array", "items": {"type": "string"}, "description": "status が fail の checks[].id"}
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "reason"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^SLG-[0-9]{3}$"},
+          "status": {"type": "string", "enum": ["pass", "fail", "skip", "not_applicable"]},
+          "reason": {"type": "string", "description": "skip と not_applicable では理由が必須。pass でも確かめたファイルを書く"}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule_id", "severity", "location", "evidence", "suggested_fix", "return_to"],
+        "properties": {
+          "rule_id": {"type": "string", "pattern": "^SLG-[0-9]{3}$"},
+          "severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
+          "location": {"type": "string", "description": "ファイルのパスと、分かれば :行番号 か JSON のキー"},
+          "evidence": {"type": "string", "description": "観測した内容。推測は書かない"},
+          "suggested_fix": {"type": "string"},
+          "return_to": {"type": "string", "enum": ["consolidate", "improve", "report", "weekly-essence", "user"]}
+        }
+      }
+    },
+    "summary": {"type": "string", "description": "呼出元が利用者に伝える2〜3文"}
+  }
+}

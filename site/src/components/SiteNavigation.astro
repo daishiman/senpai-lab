@@ -1,0 +1,143 @@
+---
+import { aboutPages, servicePath, servicesInDisplayOrder } from '../lib/site-data'
+import { workPageLinks } from '../data/works'
+
+interface Props { pathname: string }
+interface NavLink { url: string; label: string; description?: string }
+interface NavItem extends NavLink { children?: NavLink[] }
+
+const { pathname } = Astro.props
+const links: NavItem[] = [
+  {
+    url: '/services/', label: 'サービス', children: [
+      ...servicesInDisplayOrder.map(service => ({ url: servicePath(service.slug), label: service.title, description: service.concern })),
+    ],
+  },
+  {
+    url: '/works/', label: '活動・発信', children: [
+      ...workPageLinks.map(link => ({ url: link.href, label: link.label })),
+      { url: '/articles/#publishing', label: 'YouTube・noteの発信' },
+    ],
+  },
+  { url: '/articles/', label: '読みもの' },
+  { url: aboutPages.overview.url, label: '事業紹介', children: Object.values(aboutPages) },
+]
+---
+
+<nav class="primary-nav" aria-label="主なページ">
+  {links.map(({ url, label, children }) => children ? (
+    <details class="nav-group">
+      <summary aria-current={pathname.startsWith(url) ? 'location' : undefined}>
+        {label}<span class="nav-chevron" aria-hidden="true"></span>
+      </summary>
+      <ul class="nav-panel" aria-label={`${label}のサブメニュー`}>
+        {children.map(child => (
+          <li><a href={child.url} aria-current={child.url === pathname ? 'page' : undefined}>
+            <span>{child.label}{child.description && <small>{child.description}</small>}</span><span class="motion-arrow" aria-hidden="true">→</span>
+          </a></li>
+        ))}
+      </ul>
+    </details>
+  ) : (
+    <a href={url} aria-current={url === pathname ? 'page' : pathname.startsWith(url) ? 'location' : undefined}>{label}</a>
+  ))}
+  <a class="nav-contact" href="/contact/" data-interest-link="header_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>相談</a>
+</nav>
+
+<script>
+  const groups = [...document.querySelectorAll<HTMLDetailsElement>('.primary-nav .nav-group')]
+  const pointerHover = matchMedia('(hover: hover) and (pointer: fine)')
+  let hovered: HTMLDetailsElement | undefined
+
+  function openGroup(group?: HTMLDetailsElement, viaHover = false) {
+    for (const item of groups) item.open = item === group
+    hovered = viaHover ? group : undefined
+  }
+
+  for (const group of groups) {
+    const trigger = group.querySelector('summary')!
+    group.addEventListener('pointerenter', event => {
+      if (!pointerHover.matches || event.pointerType !== 'mouse' || group.open) return
+      if (groups.some(item => item !== group && item.open && item.contains(document.activeElement))) return
+      openGroup(group, true)
+    })
+    group.addEventListener('pointerleave', () => {
+      if (hovered === group && !group.contains(document.activeElement)) openGroup()
+    })
+    trigger.addEventListener('click', event => {
+      event.preventDefault()
+      openGroup(!group.open || hovered === group ? group : undefined)
+    })
+    group.addEventListener('focusout', event => {
+      if (group.open && !group.contains(event.relatedTarget as Node | null)) openGroup()
+    })
+  }
+
+  document.addEventListener('pointerdown', event => {
+    const open = groups.find(group => group.open)
+    if (open && !open.contains(event.target as Node)) openGroup()
+  })
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return
+    const open = groups.find(group => group.open)
+    if (!open) return
+    if (open.contains(document.activeElement)) {
+      open.querySelector('summary')?.focus()
+      event.preventDefault()
+    }
+    openGroup()
+  })
+</script>
+
+<style>
+  .primary-nav { display: flex; flex-wrap: wrap; gap: .15rem clamp(.5rem, 1.5vw, 1.25rem); align-items: center; }
+  .primary-nav > a, .nav-group > summary {
+    display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+    min-width: 44px; min-height: 44px; padding: .35rem .3rem; color: var(--text);
+    font-size: .9rem; font-weight: 600; text-decoration: none; white-space: nowrap;
+  }
+  .primary-nav > a:is(:hover, [aria-current]), .nav-group > summary:is(:hover, [aria-current]), .nav-group[open] > summary {
+    color: var(--accent); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .24em;
+  }
+  .primary-nav .nav-contact { min-width: 4.6rem; background: var(--surface-alt); border-radius: 2rem; color: var(--accent); }
+  .nav-group { position: relative; }
+  .nav-group > summary { cursor: pointer; list-style: none; }
+  .nav-group > summary::-webkit-details-marker { display: none; }
+  .nav-chevron { width: .42rem; height: .42rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform var(--motion-quick) ease; }
+  .nav-group[open] .nav-chevron { transform: translateY(1px) rotate(225deg); }
+  .nav-panel {
+    position: absolute; z-index: 1; inset-block-start: 100%; inset-inline-end: 0;
+    width: max-content; min-width: 15rem; max-width: min(25rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - var(--site-header-height) - var(--site-footer-height)); overflow-y: auto;
+    margin: 0; padding: .4rem; list-style: none; border: 1px solid var(--border); border-radius: .7rem;
+    background: var(--surface); box-shadow: 0 .75rem 2rem #17292526;
+  }
+  .nav-group:first-child .nav-panel { inset-inline-start: 0; inset-inline-end: auto; }
+  .nav-panel li { margin: 0; }
+  .nav-panel li + li { border-top: 1px solid var(--border); }
+  .nav-panel a { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 44px; padding: .45rem .7rem; border-radius: .3rem; color: var(--text); font-size: .9rem; font-weight: 600; text-decoration: none; line-height: 1.5; }
+  .nav-panel a span:first-child { word-break: auto-phrase; }
+  .nav-panel a small { display: block; color: var(--muted); margin-top: .2rem; font-size: .78rem; font-weight: 400; }
+  .nav-panel a .motion-arrow { color: var(--accent); flex-shrink: 0; }
+  .nav-panel a[aria-current="page"], .nav-panel a:hover, .nav-panel a:focus-visible { color: var(--accent); background: var(--surface-alt); }
+  @media (prefers-reduced-motion: no-preference) {
+    .nav-group[open] .nav-panel { animation: nav-reveal var(--motion-quick) var(--motion-ease); }
+  }
+  @keyframes nav-reveal { from { opacity: 0; transform: translateY(-.25rem); } to { opacity: 1; transform: none; } }
+  @media (max-width: 800px) {
+    .primary-nav { position: relative; width: 100%; justify-content: space-between; gap: .1rem; }
+    .primary-nav > a, .nav-group > summary { font-size: .83rem; padding-inline: .18rem; gap: .2rem; }
+    .primary-nav .nav-contact { min-width: 2.85rem; }
+    .nav-group { position: static; }
+    .nav-panel, .nav-group:first-child .nav-panel { inset-inline: 0; width: 100%; max-width: none; min-width: 0; }
+  }
+  @media (max-width: 400px) {
+    .primary-nav > a, .nav-group > summary { font-size: .78rem; gap: .12rem; padding-inline: .1rem; }
+    .nav-chevron { width: .35rem; height: .35rem; }
+  }
+  @media (max-width: 370px) {
+    .primary-nav { gap: 0; flex-wrap: nowrap; }
+    .primary-nav > a, .nav-group > summary { font-size: .75rem; padding-inline: .1rem; }
+    .primary-nav .nav-contact { min-width: 44px; }
+  }
+</style>

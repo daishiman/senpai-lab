@@ -1,0 +1,43 @@
+---
+import FaqSection from '../components/FaqSection.astro'
+import PageIntro from '../components/PageIntro.astro'
+import PageOutline from '../components/PageOutline.astro'
+import { faqGroups, type FaqGroup } from '../data/faq'
+import Base from '../layouts/Base.astro'
+
+const description = 'AI導入、業務の仕組みづくり、研修、相談準備のよくある質問です。'
+const groups: [string, FaqGroup][] = Object.entries(faqGroups)
+const topics: FaqGroup[] = [
+  faqGroups['/faq/'],
+  ...groups.filter(([path]) => path !== '/faq/' && !path.startsWith('/articles/')).map(([, group]) => group),
+  {
+    id: 'reading-questions',
+    title: '読みもの',
+    questions: groups.filter(([path]) => path.startsWith('/articles/')).flatMap(([, group]) => group.questions),
+  },
+]
+const sourcePaths = Object.fromEntries(groups
+  .filter(([path]) => path !== '/faq/')
+  .flatMap(([path, group]) => group.questions.map(entry => [entry.id, path])))
+---
+
+<Base title="よくある質問" description={description} layout="wide">
+  <PageIntro title="よくある質問" {description} />
+  <div class="content-split with-outline">
+    <PageOutline label="分野から探す" links={topics.map(group => ({href: `#${group.id}`, label: group.directoryTitle ?? group.title}))} />
+    <div class="content-column faq-directory">
+      {topics.map(group => (
+        <FaqSection {group} title={group.directoryTitle} {sourcePaths} />
+      ))}
+      <a class="action" href="/contact/">相談のご案内を見る</a>
+    </div>
+  </div>
+</Base>
+
+<style>
+  .faq-directory :global(.faq-section) { padding-block: 1.35rem 1.6rem; border-top: 0; }
+  .faq-directory :global(.faq-section h2) { margin-bottom: .65rem; font-size: clamp(1.15rem, 2.25vw, 1.6rem); }
+  @media (max-width: 639px) {
+    .faq-directory :global(.faq-section) { padding-block: 1rem 1.25rem; }
+  }
+</style>

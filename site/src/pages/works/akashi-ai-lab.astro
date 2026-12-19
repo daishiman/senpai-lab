@@ -1,0 +1,28 @@
+---
+import ActivityRecord from '../../components/ActivityRecord.astro'
+import PageIntro from '../../components/PageIntro.astro'
+import PageSubnav from '../../components/PageSubnav.astro'
+import { workPageLinks, works } from '../../data/works'
+import Base from '../../layouts/Base.astro'
+
+const title = '明石AIラボ'
+const description = '勉強会で紹介したAIの使い方や、AIに作業を分担させる方法の記録をご覧いただけます。'
+const events = works.filter(work => work.group === 'akashi-ai-lab')
+const shareImage = events[0]?.photos?.[0]
+---
+
+<Base {title} {description} {shareImage} layout="wide">
+  <PageIntro {title} {description} compact />
+  <PageSubnav label="活動のページ" links={workPageLinks} />
+
+  {events.map(work => <ActivityRecord {work} />)}
+
+  <div class="bottom-actions">
+    <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+    <a class="text-link" href="/works/">活動の概要に戻る</a>
+  </div>
+</Base>
+
+<style>
+  .bottom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
+</style>

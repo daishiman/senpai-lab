@@ -1,0 +1,42 @@
+---
+interface Props {
+  label: string
+  links: { href: string; label: string }[]
+}
+
+const { label, links } = Astro.props
+const pathname = Astro.url.pathname
+---
+
+<nav class="section-nav" aria-label={label}>
+  <ul>
+    {links.map(link => (
+      <li><a href={link.href} aria-current={link.href === pathname ? 'page' : undefined}>{link.label}</a></li>
+    ))}
+  </ul>
+</nav>
+
+<style>
+  .section-nav { margin: 0 0 1.5rem; border-bottom: 1px solid var(--border); }
+  .section-nav ul { display: flex; flex-wrap: wrap; gap: 0 clamp(.55rem, 2vw, 1.45rem); padding: 0; margin: 0; list-style: none; }
+  .section-nav li { margin: 0; }
+  .section-nav a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: .5rem .15rem .65rem;
+    border-block-end: 2px solid transparent;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: .9rem;
+    font-weight: 650;
+    transition: color var(--motion-quick) ease, border-color var(--motion-quick) ease;
+  }
+  .section-nav a:is(:hover, [aria-current]) { color: var(--accent); border-color: var(--accent); }
+  .section-nav a[aria-current] { font-weight: 750; }
+  @media (max-width: 639px) {
+    .section-nav { margin-bottom: 1.15rem; }
+    .section-nav ul { gap: 0 .7rem; }
+    .section-nav a { font-size: .82rem; }
+  }
+</style>

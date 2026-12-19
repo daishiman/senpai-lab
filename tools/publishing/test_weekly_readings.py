@@ -1,0 +1,93 @@
+import unittest
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import weekly_readings as weekly
+
+
+class WeeklyReadingTest(unittest.TestCase):
+    def setUp(self):
+        self.source = {'key': 'youtube:12345678901', 'medium': 'youtube', 'title': '仕組みづくりの公開動画',
+                       'url': 'https://www.youtube.com/watch?v=12345678901',
+                       'text': 'まずは仕事の流れを聞き、必要な成果物や完成条件を確認してから仕組みづくりを始めます。'}
+        self.context = {'articles': "slug: 'existing',\n draftedOn: '2026-12-17',\n topic: 'AI',\n service: 'workflows',\n title: '既存の記事です',", 'weekly': []}
+        self.draft = {'decision': 'publish', 'service': 'workflows', 'target': None, 'reason': '新しい論点',
+                      'title': 'AIの仕組みの作り方を確認する', 'description': '目的と完成条件を揃えてから仕組みを設計する考え方を紹介します。',
+                      'coreMessage': '仕組みを作る前に、必要な成果物と完成条件を確認する。',
+                      'sections': [{'title': '最初に確認する内容', 'paragraph': '仕事の流れを聞いて、必要な成果物や完成条件を確認します。その上で仕組みづくりを始める進め方です。仕事の流れと成果物を整理しておきます。',
+                                    'evidence': [{'key': self.source['key'], 'quote': '必要な成果物や完成条件を確認してから仕組みづくりを始めます'}]}]}
+
+    def validate(self):
+        return weekly.validate_draft(self.draft, [self.source], self.context, date(2026, 12, 21), date(2026, 12, 19))
+
+    def test_validated_source_is_the_official_url(self):
+        record = self.validate()
+        self.assertEqual(record['sources'][0]['url'], self.source['url'])
+        self.assertEqual(record['slug'], 'weekly-workflows-2026-12-21')
+
+    def test_technical_terms_are_kept_out_of_headings(self):
+        original = self.draft['title']
+        self.draft['title'] = 'AIハーネスの作り方を確認する'
+        with self.assertRaisesRegex(ValueError, '専門用語'):
+            self.validate()
+        self.draft['title'] = original
+        self.draft['sections'][0]['title'] = 'プラグインの作り方'
+        with self.assertRaisesRegex(ValueError, '専門用語'):
+            self.validate()
+
+    def test_invented_quote_and_unknown_source_are_rejected(self):
+        self.draft['sections'][0]['evidence'][0]['quote'] = '成果が確実に向上すると言い切ることができます'
+        with self.assertRaises(ValueError):
+            self.validate()
+        self.draft['sections'][0]['evidence'][0]['key'] = 'note:not-a-source'
+        with self.assertRaises(ValueError):
+            self.validate()
+
+    def test_wrong_service_for_append_is_rejected(self):
+        self.draft.update(target='existing', service='training')
+        with self.assertRaises(ValueError):
+            self.validate()
+
+    def test_semantic_evaluation_requires_all_four_checks(self):
+        checks = {name: True for name in weekly.CHECK_NAMES}
+        self.assertTrue(weekly.review_passed({'passed': True, 'checks': checks}))
+        self.assertFalse(weekly.review_passed({'passed': True, 'checks': {**checks, 'source_alignment': False}}))
+        self.assertFalse(weekly.review_passed({'passed': 'true', 'checks': checks}))
+        self.assertFalse(weekly.review_passed({'passed': True, 'checks': []}))
+
+    def test_core_message_is_one_sentence_and_recorded(self):
+        self.assertEqual(self.validate()['coreMessage'], self.draft['coreMessage'])
+        for invalid in ('短すぎる。', '一つ目の主張です。二つ目の主張も入れます。', '一行目の主張です\n二行目の主張です', None, 'あ' * 81):
+            self.draft['coreMessage'] = invalid
+            with self.assertRaises(ValueError, msg=repr(invalid)):
+                self.validate()
+
+    def test_x_signals_use_dated_manuscripts_only_as_hints(self):
+        with TemporaryDirectory() as tmp:
+            vault = Path(tmp)
+            folder = vault / weekly.NOTE_DIRS['note']
+            folder.mkdir(parents=True)
+            body = ('# Idea Compass\n# 投稿文（短文）\n## 投稿1｜型\n**テーマ**: 作る前に目的を言葉にする\n```\n本文\n```\n'
+                    '## 投稿2｜型\n**テーマ**：完成条件を先に決める\n# 投稿文（長文）\n## Aパターン（文脈改行型）\n'
+                    '# 記事の題名\n## 目的が曖昧だと薄い成果物になる\n## 完成条件を先に決める\n# タイトル\n## 制作メモの見出し\n')
+            (folder / 'X長文投稿-prompt作成 - 2026-12-16_作る前に足りないこと.md').write_text(body)
+            (folder / 'X長文投稿-prompt作成 - 2026-12-01_対象外の週.md').write_text(body)
+            (folder / 'X長文投稿-prompt作成 - 2026-99-99_未確定稿.md').write_text(body)
+            (folder / '無関係なメモ.md').write_text(body)
+            signals = weekly.x_signals(vault, date(2026, 12, 14), date(2026, 12, 21))
+        self.assertEqual(len(signals), 1)
+        self.assertEqual(signals[0]['title'], '作る前に足りないこと')
+        self.assertEqual(signals[0]['themes'], ['作る前に目的を言葉にする', '完成条件を先に決める'])
+        self.assertEqual(signals[0]['claims'], ['目的が曖昧だと薄い成果物になる', '完成条件を先に決める'])
+        self.assertNotIn('url', signals[0])
+        self.assertEqual(weekly.long_post('長文なし'), '')
+        self.assertEqual(weekly.x_signals(Path(tmp) / 'missing', date(2026, 12, 14), date(2026, 12, 21)), [])
+
+    def test_no_material_update_returns_no_article(self):
+        self.draft['decision'] = 'skip'
+        self.assertIsNone(self.validate())
+
+
+if __name__ == '__main__':
+    unittest.main()

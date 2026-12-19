@@ -1,0 +1,24 @@
+---
+interface Props {
+  tone: 'page' | 'surface' | 'surface-alt'
+}
+
+const { tone } = Astro.props
+---
+
+<div class="section-band" data-section-band style={`--band-color: var(--${tone}); --band-enter-color: var(--${tone === 'surface-alt' ? 'page' : 'surface-alt'})`}>
+  <div class="frame band-content"><slot /></div>
+</div>
+
+<style>
+  .section-band {
+    --band-space: clamp(2.2rem, 5vw, 4.5rem);
+    padding-block: var(--band-space);
+    background-color: var(--band-color);
+  }
+  .band-content > :global(section) {
+    padding-block: 0;
+    border-top: 0;
+    scroll-margin-top: calc(var(--band-space) + .75rem);
+  }
+</style>

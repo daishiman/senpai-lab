@@ -1,0 +1,81 @@
+"""監視・AIレビュー・登録で共有する状態と非公開ファイルの扱い。"""
+
+from dataclasses import dataclass
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[2]
+PRIVATE = Path.home() / ".senpai-lab"
+JST = ZoneInfo("Asia/Tokyo")
+FOLDER = PRIVATE / "monitoring"
+MONITOR_LABEL = "jp.senpai-lab.monitor"
+WATCHDOG_LABEL = MONITOR_LABEL + "-watchdog"
+
+
+@dataclass(frozen=True)
+class Check:
+    key: str
+    label: str
+    status: str
+    detail: str
+
+
+def atomic_write(path, content):
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        tmp = Path(file.name)
+        file.write(content)
+    try:
+        tmp.chmod(0o600)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_json(path, data):
+    atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def knowledge_dir(value):
+    if not value:
+        return None
+    path = Path(value).expanduser().resolve()
+    if not path.is_dir() or path.is_relative_to(ROOT):
+        raise ValueError("監視記録の保存先は公開ワークツリー外の既存フォルダーを指定")
+    return path
+
+
+def launch_job(label):
+    result = subprocess.run(["/bin/launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, text=True, timeout=5)
+    if result.returncode:
+        return None, None
+    match = re.search(r"^\s*state = (.+)$", result.stdout, re.MULTILINE)
+    code = re.search(r"^\s*last exit code = (-?\d+)", result.stdout, re.MULTILINE)
+    return match.group(1) if match else "unknown", int(code.group(1)) if code else None
+
+
+def load_state(path, now):
+    if not path.exists():
+        return {}, False
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or any(not isinstance(state.get(key, {}), dict) for key in ("failures", "retry_attempts", "reviewed_failures", "browser_check", "running_jobs", "last_ok")):
+            raise ValueError("状態形式")
+        return state, False
+    except (OSError, ValueError, TypeError):
+        # 元の記録を保全し、新しい状態を作る。復元直後は再試行やAI起動を抑制。
+        atomic_write(path.with_name(f"{path.stem}.invalid-{now:%Y%m%d-%H%M%S}.json"), path.read_text(encoding="utf-8", errors="replace"))
+        return {}, True
+
+
+def notify(message):
+    # OSのローカル通知のみ。
+    try:
+        safe = json.dumps(message, ensure_ascii=False)
+        subprocess.run(["/usr/bin/osascript", "-e", f'display notification {safe} with title "senpai-lab 監視"'], capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass

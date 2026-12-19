@@ -1,0 +1,13 @@
+---
+import NewsList from '../components/NewsList.astro'
+import PageIntro from '../components/PageIntro.astro'
+import Base from '../layouts/Base.astro'
+
+const title = 'お知らせ'
+const description = 'senpai-labの登壇や勉強会、活動についてのお知らせです。'
+---
+
+<Base {title} {description}>
+  <PageIntro {title} {description} />
+  <NewsList />
+</Base>

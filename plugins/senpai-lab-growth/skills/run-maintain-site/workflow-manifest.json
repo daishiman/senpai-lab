@@ -1,0 +1,265 @@
+{
+  "artifact_delivery_contract": {
+    "contract": "artifact-delivery-v1",
+    "phase_activation": "all-legacy-phases-after-semantic_evaluator_started"
+  },
+  "$schema": "https://harness/schemas/workflow-manifest.json",
+  "skill": "run-maintain-site",
+  "version": "1.1",
+  "runner": "../../scripts/run.py",
+  "common_args": [
+    "--repo-root",
+    "${repo}"
+  ],
+  "max_iterations": 3,
+  "phases": [
+    {
+      "id": "status",
+      "step": 0,
+      "actor": "script",
+      "command": "../../scripts/run.py",
+      "args": [
+        "status"
+      ],
+      "output": "stdout（接続の状態・最新の記録・次の施策の上位3件）",
+      "gate": "site/src/data/site.json がある",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "insights",
+      "step": 1,
+      "actor": "script",
+      "command": "../../scripts/run.py",
+      "args": [
+        "insights"
+      ],
+      "output": [
+        "knowledge/local/insights/${search_end}.json",
+        "knowledge/local/insights/${search_end}.md"
+      ],
+      "gate": "外部取得と AI を使わずに施策の記録ができた",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "choice",
+      "step": 2,
+      "dependsOn": [
+        "status",
+        "insights"
+      ],
+      "actor": "user",
+      "input": [
+        "knowledge/local/insights/${search_end}.md"
+      ],
+      "output": "choice",
+      "choices": [
+        "accept-as-is",
+        "diagnose"
+      ],
+      "gate": "利用者が選んだ値だけを記録する。accept-as-is ならここで終える",
+      "failure_action": "abort"
+    },
+    {
+      "id": "baseline",
+      "step": 3,
+      "dependsOn": [
+        "choice"
+      ],
+      "actor": "script",
+      "command": "../../scripts/check_invariants.py",
+      "args": [
+        "--repo-root",
+        "${repo}",
+        "baseline",
+        "--out",
+        "${run_dir}/baseline.json"
+      ],
+      "output": "${run_dir}/baseline.json",
+      "gate": "ファイルができた",
+      "failure_action": "abort"
+    },
+    {
+      "id": "operate",
+      "step": 4,
+      "dependsOn": [
+        "baseline"
+      ],
+      "actor": "model",
+      "prompt": "prompts/R1-operate.md",
+      "input": [
+        "request",
+        "references/operations.md"
+      ],
+      "output": "実行するコマンドの組",
+      "gate": "collect と準備だけでない weekly を含まない",
+      "failure_action": "abort"
+    },
+    {
+      "id": "db",
+      "step": 5,
+      "dependsOn": [
+        "operate"
+      ],
+      "actor": "script",
+      "command": "../../scripts/run.py",
+      "args": [
+        "db"
+      ],
+      "output": "knowledge/local/analytics-history.sqlite3",
+      "gate": "終了コード0。読めない記録があると1になるので、件数とファイルを報告の blocked に残して先へ進む",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "weekly-prepare",
+      "step": 6,
+      "dependsOn": [
+        "operate"
+      ],
+      "actor": "script",
+      "command": "../../scripts/run.py",
+      "args": [
+        "weekly",
+        "--prepare-only",
+        "--vault",
+        "${vault}"
+      ],
+      "output": [
+        "knowledge/local/readings/",
+        "knowledge/local/aio/",
+        "knowledge/local/improvements/"
+      ],
+      "gate": "Vault のパスが分かっている。分からなければ実行せず blocked に書く",
+      "env_skip_condition": "vault が未指定",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "weekly-essence",
+      "step": 7,
+      "dependsOn": [
+        "weekly-prepare"
+      ],
+      "actor": "model",
+      "prompt": "prompts/R3-weekly-essence.md",
+      "input": [
+        "knowledge/local/readings/${week}/sources.json",
+        "knowledge/local/readings/${week}/signals.json",
+        "knowledge/local/readings/${week}/status.json",
+        "site/src/data/weekly-readings.json"
+      ],
+      "output": "report.weekly",
+      "gate": "verdict が ready・needs_work・skip のどれかに決まった",
+      "failure_action": "record_and_continue",
+      "vars": {
+        "week": "今週の月曜日（JST・YYYY-MM-DD）。weekly_readings.py の期間の終端（この日を含まない）で、readings/ のフォルダ名と同じ"
+      }
+    },
+    {
+      "id": "report",
+      "step": 8,
+      "dependsOn": [
+        "db",
+        "weekly-essence"
+      ],
+      "actor": "model",
+      "prompt": "prompts/R2-report.md",
+      "schema": "schemas/run-report.schema.json",
+      "output": "${run_dir}/report.json",
+      "gate": "schemas/run-report.schema.json の形で書けた",
+      "failure_action": "abort"
+    },
+    {
+      "id": "report-check",
+      "step": 9,
+      "dependsOn": [
+        "report"
+      ],
+      "actor": "script",
+      "command": "../../scripts/check_report.py",
+      "args": [
+        "--repo-root",
+        "${repo}",
+        "${run_dir}/report.json"
+      ],
+      "output": "stdout JSON {ok, checks[]}",
+      "gate": "終了コード0（入れ子までスキーマどおり、施策が最新の insights の上位から記録の順・文言どおり、担当が automation と対応、source が実在）",
+      "fatal_exit_codes": [
+        2
+      ],
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "invariants",
+      "step": 10,
+      "dependsOn": [
+        "report-check"
+      ],
+      "actor": "script",
+      "command": "../../scripts/check_invariants.py",
+      "args": [
+        "--repo-root",
+        "${repo}",
+        "check",
+        "--baseline",
+        "${run_dir}/baseline.json"
+      ],
+      "output": "stdout JSON {ok, checks[]}",
+      "gate": "終了コード0",
+      "fatal_exit_codes": [
+        1,
+        2
+      ],
+      "failure_action": "abort"
+    },
+    {
+      "id": "evaluate",
+      "step": 11,
+      "dependsOn": [
+        "invariants"
+      ],
+      "actor": "assign-growth-evaluator",
+      "input": [
+        "${run_dir}"
+      ],
+      "schema": "../assign-growth-evaluator/schemas/verdict.schema.json",
+      "output": "評価者の verdict（会話への出力）",
+      "gate": "verdict が pass。needs_work は report か weekly-essence へ戻し、blocked は利用者の判断を待つ",
+      "failure_action": "record_and_continue"
+    }
+  ],
+  "scheduled_only": [
+    {
+      "command": "collect",
+      "owner": "tools/publishing/install-weekly.py の毎日 10:30 の LaunchAgent",
+      "reason": "GitHub の変数設定・管理画面への同期・Gmail 通知を行うことがある"
+    },
+    {
+      "command": "weekly --vault <Vault>",
+      "owner": "tools/publishing/install-weekly.py の毎週月曜 8:00 の LaunchAgent",
+      "reason": "AI の実行と、条件がそろえば git commit と git push origin main を行う"
+    }
+  ],
+  "completion_signals": {
+    "report_check_exit_code": 0,
+    "invariants_exit_code": 0,
+    "report_schema": "schemas/run-report.schema.json",
+    "evaluator_verdict": "pass"
+  },
+  "failure_modes": {
+    "unconfigured_property": {
+      "trigger": "GA4 か Search Console が未設定",
+      "action": "保存済みの記録だけで報告し、blocked に設定の手順を書く"
+    },
+    "ai_disabled": {
+      "trigger": "weekly-readings.json の ai_enabled か auto_reload_off_confirmed が true でない",
+      "action": "AI の見解なしで報告し、blocked に書く"
+    },
+    "db_skipped_records": {
+      "trigger": "db の読めない記録が1件以上",
+      "action": "件数とファイルを報告に残し、記録そのものは書き換えない"
+    },
+    "protected_changed": {
+      "trigger": "check --baseline で INV-protected が fail",
+      "action": "作業を止めて利用者に報告する。差分を戻すかは利用者が決める"
+    }
+  }
+}

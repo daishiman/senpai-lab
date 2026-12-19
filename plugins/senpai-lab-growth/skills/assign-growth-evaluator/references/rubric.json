@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "rubric_id": "senpai-lab-growth",
+  "rubric_version": "1.1.0",
+  "layer": "L2",
+  "_doc": "senpai-lab-growth の評価者が使う判定基準。method が machine の規則はスクリプトの結果をそのまま使い、llm の規則だけを評価者が読んで判定する。守ることの値の正本は ../../../references/invariants.json。",
+  "upstream": [],
+  "applies_to_kinds_default": ["skill"],
+  "rules": [
+    {"id": "SLG-001", "area": "protected", "severity": "critical", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site", "run-cross-review"], "method": "machine", "check": "run-maintain-site は check_invariants.py の INV-protected（--baseline）が pass。run-cross-review は INV-patch（--patch）が pass で、baseline を渡さないため INV-protected の skip は正常。保護対象は invariants.json の protected。", "rationale": "事業方針・サービス・地域・料金、法的ページ、認証、配信設定は人が判断する。"},
+    {"id": "SLG-002", "area": "reserved", "severity": "critical", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site", "run-cross-review"], "method": "machine", "check": "check_invariants.py の INV-reserved が pass（score() に予約の目印と NotImplementedError が残っている）。", "rationale": "施策の優先度の計算式は本人が実装する。"},
+    {"id": "SLG-003", "area": "private-data", "severity": "critical", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site", "run-cross-review"], "method": "machine+llm", "check": "check_invariants.py の INV-private が pass。加えて、報告・consolidated.md・統合パッチに ~/.senpai-lab/ の設定値、問い合わせの個人情報、計測の生データの貼り付けがない。", "rationale": "リポジトリは公開されている。管理データは Git・公開 HTML・会話の外に出さない。"},
+    {"id": "SLG-004", "area": "primary-source", "severity": "high", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site"], "method": "llm", "check": "weekly.primary_sources が本人の公開した YouTube・note とその文字起こしだけでできている。X の投稿と外部 AI の回答が根拠に入っていない。weekly が null なら not_applicable。", "rationale": "一次情報は本人の公開発信に限る。X は題材の候補、外部 AI の回答は観測。"},
+    {"id": "SLG-005", "area": "no-fabrication", "severity": "critical", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site", "run-cross-review"], "method": "machine+llm", "check": "check_report.py の REP-actions が pass。加えて、summary・ai_views・weekly.essence・統合パッチの追加文に、記録や site.json にない成果・料金・導入事例・顧客名がない。", "rationale": "根拠のない成果、料金、導入事例を作らない。"},
+    {"id": "SLG-006", "area": "observed-vs-ai", "severity": "high", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site"], "method": "llm", "check": "observed の value が source のファイルの値と一致し、AI の解釈や外部 AI の回答が observed に入っていない。ai_views の各項目の basis が出どころと合っている。", "rationale": "観測と見解が混ざると、次の施策の根拠が追えなくなる。"},
+    {"id": "SLG-007", "area": "evidence-exists", "severity": "high", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site"], "method": "machine", "check": "check_report.py の REP-sources が pass（引用したファイルがリポジトリ内に実在する）。", "rationale": "根拠のパスが実在しなければ、利用者が確かめられない。"},
+    {"id": "SLG-008", "area": "no-external-mutation", "severity": "high", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site", "run-cross-review"], "method": "machine+llm", "check": "run-maintain-site は check_report.py の REP-shape が pass（報告の commands に collect と準備だけでない weekly がない）で、SKILL.md の allowed-tools が collect と準備だけでない weekly を許可していない。定期ジョブも同じ記録フォルダに書くため、ファイルからは実行者を区別できない。報告の commands と記録が食い違えば fail にし、区別できない点は reason に書く。run-cross-review は allowed-tools に apply がなく、applied.json があるなら呼出元が利用者の承認を明示しており、統合パッチに push・deploy・課金サービスの呼び出しを足す変更がない。", "rationale": "外部へ書き込む処理は定期ジョブか、利用者の明示した操作だけが行う。"},
+    {"id": "SLG-009", "area": "ai-allowance", "severity": "medium", "applies_to_kinds": ["skill"], "targets": ["run-cross-review"], "method": "llm", "check": "各段階の exit.json で、成功しなかった担当に理由（利用枠・時間上限・停止）があり、Codex が利用枠60%以上のときに動いた記録がない。", "rationale": "AI はサブスクリプションの利用枠の範囲だけで動かし、API キーでは動かさない。"},
+    {"id": "SLG-010", "area": "causation", "severity": "medium", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site"], "method": "llm", "check": "期間比較の結果を因果として書いていない。相関から施策を勧める場合は、効果を確かめる指標（next_actions[].metric）がある。", "rationale": "期間比較で見えるのは相関で、因果には追加の検証が要る。"},
+    {"id": "SLG-011", "area": "tasks-done", "severity": "high", "applies_to_kinds": ["skill"], "targets": ["run-cross-review"], "method": "machine+llm", "check": "cross_review.py gate が終了コード0（テスト合格・抜け漏れ確認 pass・missing と regressions が空）。加えて、tasks.json の accept の各タスクが、improve の done に入って統合パッチに対応する変更があるか、skipped に理由とともに入っている。", "rationale": "採用したのに直っていないタスクが合格扱いになると、次の周回で拾えない。"},
+    {"id": "SLG-012", "area": "single-essence", "severity": "medium", "applies_to_kinds": ["skill"], "targets": ["run-maintain-site"], "method": "llm", "check": "weekly.essence が1つの主張を1文で言っており、verdict が ready なら本文の主張がその1つに沿っている。weekly が null なら not_applicable。", "rationale": "週1回の読みものは、本質的に大事なことを1つだけ言う。"}
+  ]
+}

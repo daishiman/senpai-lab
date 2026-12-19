@@ -1,0 +1,270 @@
+{
+  "artifact_delivery_contract": {
+    "contract": "artifact-delivery-v1",
+    "phase_activation": "all-legacy-phases-after-semantic_evaluator_started"
+  },
+  "$schema": "https://harness/schemas/workflow-manifest.json",
+  "skill": "run-cross-review",
+  "version": "1.1",
+  "runner": "../../scripts/cross_review.py",
+  "common_args": [
+    "--repo-root",
+    "${repo}"
+  ],
+  "max_iterations": 3,
+  "phases": [
+    {
+      "id": "prepare",
+      "step": 0,
+      "actor": "script",
+      "command": "../../scripts/cross_review.py",
+      "args": [
+        "prepare"
+      ],
+      "output": [
+        "knowledge/local/cross-review/${run}/brief.md",
+        "knowledge/local/cross-review/${run}/run.json",
+        "${TMPDIR}/senpai-lab-cross-review/${run}/snapshot/"
+      ],
+      "gate": "site/src/data/site.json があり、作業コピーに knowledge/local/ と秘密情報らしいファイルが入っていない",
+      "failure_action": "abort"
+    },
+    {
+      "id": "choice",
+      "step": 1,
+      "actor": "user",
+      "input": [
+        "knowledge/local/cross-review/${run}/brief.md"
+      ],
+      "output": "choice",
+      "choices": [
+        "accept-as-is",
+        "diagnose"
+      ],
+      "gate": "利用者が選んだ値だけを記録する。accept-as-is ならここで終える",
+      "failure_action": "abort"
+    },
+    {
+      "id": "review",
+      "step": 2,
+      "dependsOn": [
+        "choice"
+      ],
+      "actor": "claude,codex,grok",
+      "parallel": true,
+      "command": "../../scripts/cross_review.py",
+      "args": [
+        "review",
+        "--run",
+        "${run_dir}",
+        "--wait"
+      ],
+      "prompt": "prompts/R1-review.md",
+      "schema": "schemas/review.schema.json",
+      "time_limit_seconds": 1500,
+      "output": "knowledge/local/cross-review/${run}/review/<agent>/result.json",
+      "gate": "1者以上の exit.json が ok。Codex は通常の利用枠が60%未満のときだけ起動する",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "consolidate",
+      "step": 3,
+      "dependsOn": [
+        "review"
+      ],
+      "actor": "codex",
+      "command": "../../scripts/cross_review.py",
+      "args": [
+        "consolidate",
+        "--run",
+        "${run_dir}"
+      ],
+      "prompt": "prompts/R2-consolidate.md",
+      "schema": "schemas/consolidate.schema.json",
+      "time_limit_seconds": 1200,
+      "output": [
+        "knowledge/local/cross-review/${run}/tasks.json",
+        "knowledge/local/cross-review/${run}/consolidated.md"
+      ],
+      "gate": "accept のタスクはすべて担当が1人で、同じファイルを2人が受け持っていない",
+      "failure_action": "abort"
+    },
+    {
+      "id": "improve",
+      "step": 4,
+      "dependsOn": [
+        "consolidate"
+      ],
+      "actor": "claude,codex,grok",
+      "parallel": true,
+      "command": "../../scripts/cross_review.py",
+      "args": [
+        "improve",
+        "--run",
+        "${run_dir}",
+        "--wait"
+      ],
+      "prompt": "prompts/R3-improve.md",
+      "schema": "schemas/improve.schema.json",
+      "time_limit_seconds": 2700,
+      "output": [
+        "knowledge/local/cross-review/${run}/improve/<agent>/result.json",
+        "${TMPDIR}/senpai-lab-cross-review/${run}/improve/<agent>/"
+      ],
+      "gate": "割り当てのある担当がすべて終了した",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "verify",
+      "step": 5,
+      "dependsOn": [
+        "improve"
+      ],
+      "actor": "script,codex",
+      "command": "../../scripts/cross_review.py",
+      "args": [
+        "verify",
+        "--run",
+        "${run_dir}"
+      ],
+      "prompt": "prompts/R4-gaps.md",
+      "schema": "schemas/gaps.schema.json",
+      "time_limit_seconds": 1200,
+      "output": [
+        "knowledge/local/cross-review/${run}/verify/checks.json",
+        "knowledge/local/cross-review/${run}/verify/merged.patch"
+      ],
+      "gate": "checks.json と merged.patch が書かれた（合否は gate 局面で判定する）",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "gate",
+      "step": 6,
+      "dependsOn": [
+        "verify"
+      ],
+      "actor": "script",
+      "command": "../../scripts/cross_review.py",
+      "args": [
+        "gate",
+        "--run",
+        "${run_dir}"
+      ],
+      "output": "stdout JSON {ok, reasons[]}",
+      "gate": "終了コード0（tests_ok が true、gaps.verdict が pass、missing と regressions が空）",
+      "fatal_exit_codes": [
+        1
+      ],
+      "failure_action": "abort"
+    },
+    {
+      "id": "invariants",
+      "step": 7,
+      "dependsOn": [
+        "gate"
+      ],
+      "actor": "script",
+      "command": "../../scripts/check_invariants.py",
+      "args": [
+        "--repo-root",
+        "${repo}",
+        "check",
+        "--patch",
+        "${run_dir}/verify/merged.patch"
+      ],
+      "output": "stdout JSON {ok, checks[]}",
+      "gate": "終了コード0",
+      "fatal_exit_codes": [
+        1,
+        2
+      ],
+      "failure_action": "abort"
+    },
+    {
+      "id": "evaluate",
+      "step": 8,
+      "dependsOn": [
+        "invariants"
+      ],
+      "actor": "assign-growth-evaluator",
+      "input": [
+        "${run_dir}"
+      ],
+      "schema": "../assign-growth-evaluator/schemas/verdict.schema.json",
+      "output": "評価者の verdict（会話への出力）",
+      "gate": "verdict が pass。needs_work は consolidate か improve へ戻し、blocked は利用者の判断を待つ",
+      "failure_action": "record_and_continue"
+    },
+    {
+      "id": "apply",
+      "step": 9,
+      "dependsOn": [
+        "evaluate"
+      ],
+      "actor": "user",
+      "command": "../../scripts/cross_review.py",
+      "args": [
+        "apply",
+        "--run",
+        "${run_dir}",
+        "--approve"
+      ],
+      "requires_explicit_approval": true,
+      "output": [
+        "作業ツリー",
+        "knowledge/local/cross-review/${run}/applied.json",
+        "knowledge/local/cross-review/${run}/apply-backup/"
+      ],
+      "gate": "利用者が反映を明示した。--approve なしでは差分と衝突の確認だけを表示する",
+      "failure_action": "abort"
+    },
+    {
+      "id": "status",
+      "step": 10,
+      "actor": "script",
+      "command": "../../scripts/cross_review.py",
+      "args": [
+        "status",
+        "--run",
+        "${run_dir}"
+      ],
+      "output": "stdout の状態表",
+      "gate": "いつでも実行できる",
+      "failure_action": "record_and_continue"
+    }
+  ],
+  "completion_signals": {
+    "gate_exit_code": 0,
+    "tests_ok": true,
+    "gaps_verdict": "pass",
+    "regressions_max": 0,
+    "invariants_exit_code": 0,
+    "evaluator_verdict": "pass"
+  },
+  "failure_modes": {
+    "allowance_exceeded": {
+      "trigger": "Codex の通常の利用枠が60%以上",
+      "action": "Codex 分を止めて exit.json に理由を残し、同じ --run で後から再実行する"
+    },
+    "time_limit": {
+      "trigger": "time_limit_seconds を超えた",
+      "action": "処理グループごと停止し exit.json に理由を残す"
+    },
+    "session_closed": {
+      "trigger": "tmux セッションが閉じられた",
+      "action": "status で中断と表示し、その担当だけをやり直す"
+    },
+    "out_of_scope_change": {
+      "trigger": "保護対象・管理データ・割り当て外のファイルに触れる差分、score() の TODO(human) か .gitignore の除外を消す差分",
+      "action": "その担当の差分を丸ごと統合しない"
+    },
+    "patch_stale": {
+      "trigger": "apply の時点で統合パッチが作業ツリーに当たらない",
+      "action": "反映せずに止め、improve と verify をやり直す"
+    },
+    "multi_owner_task": {
+      "trigger": "1つのタスクのファイルが2人以上の担当にまたがる",
+      "action": "consolidate がタスクを needs_human にし、人の判断を待つ"
+    }
+  }
+}
