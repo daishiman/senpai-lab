@@ -303,8 +303,8 @@ test('生成AI面の空応答・明示ゼロ・Google手動観測を区別する
   input.scopes.generativeAi.no_data = ['2026-12-15'];
   input.insights.aio = { end: '2026-12-19', questions: [], search_visibility:{date:'2026-12-19',status:'warning',detail:'点検済み',indexed_count:0,total:24,sitemap_registered:false},google_overviews: {
     observed_at: '2026-12-19', observations: [
-      { query: '明石 AI導入支援', overview_seen: true, official_link_observed: false, coverage: 'visible_portion', references: ['https://example.invalid/'] },
-      { query: '明石 AIハーネス', overview_seen: true, official_link_observed: true, coverage: 'complete', references: [] },
+      { query: '明石 AI導入支援', overview_seen: true, official_link_observed: false, coverage: 'visible_portion', opening_recommended: false, first_reference_is_target: false, references: ['https://example.invalid/'] },
+      { query: '明石 AIハーネス', overview_seen: true, official_link_observed: true, coverage: 'complete', opening_recommended: true, first_reference_is_target: true, references: [] },
       { query: '別の検索語', overview_seen: false, official_link_observed: null, coverage: 'visible_portion' },
       { query: '未観測', overview_seen: null, official_link_observed: null },
     ] } };
@@ -314,6 +314,18 @@ test('生成AI面の空応答・明示ゼロ・Google手動観測を区別する
   assert.match(aio, /サイトマップ<\/dt><dd>未登録/);
   assert.match(aio, /表示範囲で未確認/);
   assert.match(aio, /公式URLを確認/);
+  assert.match(aio, /冒頭候補なし・先頭出典は他サイト/);
+  assert.match(aio, /冒頭候補あり・先頭出典が当サイト/);
+  assert.match(aio, /冒頭の判定待ち・先頭出典は判定待ち/);
+  input.insights.aio.service_search = {date:'2026-12-19',observations:[
+    {question:'AIハーネス構築を相談できる専門家',provider:'claude',cited:false,leading_example:'例示事業者'},
+    {question:'AIハーネス構築を相談できる専門家',provider:'grok',cited:null},
+    {question:'AIハーネス構築を相談できる専門家',provider:'codex',cited:true},
+  ]};
+  const comparison = adminDashboard(input,new URLSearchParams('view=aio'));
+  assert.match(comparison,/サービス検索のAI比較/);
+  assert.match(comparison,/例示事業者/);
+  assert.match(comparison,/AIハーネス構築を相談できる専門家/);
   assert.match(aio, /表示なし/);
   assert.match(aio, /引用の判定を待っています/);
   assert.doesNotMatch(aio, /0<small>\/0問/);

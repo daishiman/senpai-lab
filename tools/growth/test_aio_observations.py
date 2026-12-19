@@ -43,7 +43,8 @@ class AioObservationTest(unittest.TestCase):
         catalog = aio.search_catalog()
         self.assertEqual(catalog['S008']['照合先'], '/services/ai-adoption/')
         self.assertEqual(catalog['S027']['検索語'], '兵庫 ai')
-        self.assertEqual(len(catalog), 27)
+        self.assertEqual(len(catalog), 31)
+        self.assertEqual(catalog['S029']['照合先'], '/services/workflows/')
         self.assertEqual(set(aio.questions()), set(aio.QUESTION_ROUTES))
 
     def test_search_catalog_rejects_duplicate_or_unmapped_entries(self):
@@ -131,6 +132,7 @@ class AioObservationTest(unittest.TestCase):
             self.assertTrue(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
             self.assertEqual(query.call_count, 3)
             self.assertEqual(allowed.call_count, 3)
+            self.assertEqual([call.args[1]['質問ID'] for call in query.call_args_list], ['Q204', 'Q210', 'Q211'])
             self.assertTrue(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=False))
             self.assertEqual(query.call_count, 3)
             self.assertEqual(json.loads((self.history / 'aio' / self.end.isoformat() / 'status.json').read_text())['status'], 'ok')

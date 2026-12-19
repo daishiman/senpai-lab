@@ -107,8 +107,8 @@ export const works: Work[] = [
     announcementTitle: '勉強会でAIに作業を分担させる方法を紹介しました',
     date: '2026-10-30',
     services: ['training'],
-    description: 'Claude Codeの勉強会で、役割を決めてAIに個別の作業を任せる「サブエージェント」を紹介しました。',
-    references: [],
+    description: 'Claude Codeの勉強会で、役割を決めてAIに個別の作業を任せる「サブエージェント」を紹介しました。開催後の記事では、参加者が自分の仕組みを作りながら質問する作業会を振り返っています。',
+    references: ['note-claude-study'],
     photos: [
       {
         src: '/images/claude-code-study.webp',
