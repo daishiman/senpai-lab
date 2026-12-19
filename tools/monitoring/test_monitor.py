@@ -135,12 +135,16 @@ class MonitoringTest(unittest.TestCase):
                   patch("monitor.editorial_check", return_value=Check("editorial", "更新", "fail", "前回の終了コード 1")),
                   patch("monitor.weekly_readings_check", return_value=Check("weekly-readings", "週次", "pending", "待ち")),
                   patch("monitor.analytics_check", return_value=Check("analytics", "計測", "pending", "待ち")),
+                  patch("monitor.PRIVATE", folder),
+                  # 履歴の保存先は ROOT/knowledge/local。差し替えないと本物の監視記録と履歴DBに試験の点検が入る。
+                  patch("monitor.ROOT", folder),
                   patch("monitor.browser_check", return_value=Check("browser", "操作", "ok", "正常"))):
                 run_monitor(settings, False, folder, now)
                 run_monitor(settings, False, folder, now + timedelta(minutes=30))
             retry.assert_called_once()
             self.assertTrue((folder / "latest.json").is_file())
             self.assertIn("editorial", json.loads((folder / "state.json").read_text())["retry_attempts"])
+            self.assertEqual(len(list((folder / "knowledge/local/monitor").glob("*.json"))), 2)
 
     @patch("monitor.launch_job", return_value=("not running", 1))
     def test_job_failure_and_unconfigured(self, _):

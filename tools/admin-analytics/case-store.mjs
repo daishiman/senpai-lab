@@ -39,7 +39,7 @@ const CHANNEL_VALUES = CASE_CHOICES.channels.map(item => item.value);
 const SERVICE_VALUES = CASE_CHOICES.services.map(item => item.value);
 
 const UNBOUND_MESSAGE = 'D1（ADMIN_CONTACTS）が未接続です。相談台帳の件数は出していません。';
-const SCHEMA_MESSAGE = '相談台帳のテーブルが未作成です。tools/admin-analytics/case-schema.sql を ADMIN_CONTACTS に適用すると登録できます。件数は出していません。';
+const SCHEMA_MESSAGE = '相談台帳のテーブルが未作成です。migrations/contacts/ の版管理マイグレーションを ADMIN_CONTACTS に適用すると登録できます。件数は出していません。';
 const READ_MESSAGE = '相談台帳を読めませんでした。件数は出していません。';
 
 export function judgeVerdict(region, service, next) {
@@ -124,12 +124,6 @@ function normalizeIso(value) {
   return new Date(time).toISOString();
 }
 
-function earlierIso(left, right) {
-  if (!left) return right ?? null;
-  if (!right) return left;
-  return Date.parse(left) <= Date.parse(right) ? left : right;
-}
-
 function truncate(value, max = 40) {
   const text = String(value ?? '').replace(/\s+/g, ' ').trim();
   if (!text) return '（件名なし）';
@@ -151,6 +145,7 @@ function unavailable(contactId, message, reason) {
     undated: null,
     heldOut: null,
     definitions: null,
+    pendingCases: null,
     contact: null,
     linkedCase: null,
     cases: null,
@@ -184,9 +179,8 @@ async function schemaReady(d1) {
 
 async function runBatch(d1, statements) {
   const prepared = statements.map(({ sql, binds }) => d1.prepare(sql).bind(...binds.map(value => value === undefined ? null : value)));
-  if (typeof d1.batch === 'function') return d1.batch(prepared);
-  for (const statement of prepared) await statement.run();
-  return [];
+  // 複数の書き込みが一部だけ成功すると案件と連絡の関係が破損する。
+  return d1.batch(prepared);
 }
 
 async function getContact(d1, id) {
@@ -203,28 +197,29 @@ async function getLink(d1, contactId) {
   return d1.prepare('SELECT id, case_id, contact_id FROM case_links WHERE contact_id = ?').bind(contactId).first();
 }
 
-async function oldestExcept(d1, caseId, exceptContactId = null) {
-  const rows = await d1.prepare(
-    `SELECT l.contact_id, c.received_at
-     FROM case_links l JOIN contacts c ON c.id = l.contact_id
-     WHERE l.case_id = ?`
-  ).bind(caseId).all();
-  let oldest = null;
-  for (const row of rows.results ?? []) {
-    if (exceptContactId && row.contact_id === exceptContactId) continue;
-    oldest = earlierIso(oldest, normalizeIso(row.received_at));
-  }
-  return oldest;
+// 受付日時の旧形式もUTCのISO表記にそろえてから最古日時を求める。
+function oldestLinked(caseIdSql) {
+  return `(SELECT MIN(strftime('%Y-%m-%dT%H:%M:%fZ', c.received_at))
+    FROM case_links l JOIN contacts c ON c.id = l.contact_id
+    WHERE l.case_id = ${caseIdSql})`;
 }
 
-function blocksDefinition(caseRow, oldestIso) {
-  if (!caseRow?.definition_effective_from || !oldestIso) return null;
-  const day = tokyoDate(oldestIso);
-  if (day && day < caseRow.definition_effective_from) {
-    return '初回受付日が定義版の適用開始日より前になるため、保存しません。定義を過去の受付へ自動適用しません。';
-  }
-  return null;
+function allowsDefinition(receivedSql, effectiveSql) {
+  // NULL（受付日や定義版が未確定）は従来と同様に許可する。日付の比較は日本時間。
+  return `COALESCE(date(${receivedSql}, '+9 hours') >= ${effectiveSql}, 1)`;
 }
+
+function refreshFirstReceived(caseId, stamp) {
+  return {
+    sql: `UPDATE consultation_cases
+      SET first_received_at = ${oldestLinked('consultation_cases.id')}, updated_at = ?
+      WHERE id = ? AND first_received_at IS NOT ${oldestLinked('consultation_cases.id')}`,
+    binds: [stamp, caseId],
+  };
+}
+
+const definitionDateError = '初回受付日が定義版の適用開始日より前になるため、保存しません。定義を過去の受付へ自動適用しません。';
+const changedCaseError = '案件や連絡の紐づけが変更されました。画面を更新してから操作してください。';
 
 function inWindow(day, window) {
   return Boolean(day) && day >= window.start && day <= window.end;
@@ -245,8 +240,14 @@ async function summarize(d1, now) {
   let heldOut = 0;
   const timeline = new Map();
   const inflows = new Map();
+  const pendingCases = [];
   const rows = await d1.prepare(
-    'SELECT status, countable, verdict, first_received_at, inflow FROM consultation_cases'
+    `SELECT k.id, k.status, k.countable, k.verdict, k.first_received_at, k.inflow, k.service_class,
+      CASE WHEN k.status='active' AND k.countable=1 AND k.verdict='pending' THEN
+        (SELECT c.id FROM case_links l JOIN contacts c ON c.id=l.contact_id
+         WHERE l.case_id=k.id ORDER BY c.received_at, c.id LIMIT 1)
+      END AS representative_contact_id
+      FROM consultation_cases k ORDER BY k.first_received_at, k.id`
   ).all();
   for (const row of rows.results ?? []) {
     if (row.status !== 'active') continue;
@@ -255,6 +256,12 @@ async function summarize(d1, now) {
       continue;
     }
     const day = row.first_received_at ? tokyoDate(row.first_received_at) : null;
+    if (row.verdict === 'pending' && row.representative_contact_id) {
+      pendingCases.push({
+        id: row.id, contactId: row.representative_contact_id,
+        label: `${labelOf(CASE_CHOICES.services, row.service_class)} ${day || '受付日未確定'}（${row.id.slice(0, 8)}）`,
+      });
+    }
     if (!day) {
       undated += 1;
       continue;
@@ -279,6 +286,7 @@ async function summarize(d1, now) {
     previous,
     undated,
     heldOut,
+    pendingCases,
     inflows: [...inflows.entries()].map(([label, counts]) => ({label, ...counts})).sort((a,b)=>b.current.registered-a.current.registered || a.label.localeCompare(b.label,'ja')),
     timeline: [...timeline.entries()].sort(([left],[right])=>left.localeCompare(right)).map(([date,counts])=>({date,...counts})),
     definitions: (definitions.results ?? []).map(row => ({
@@ -473,20 +481,23 @@ async function attachCase(d1, form, contactId, stamp) {
   const existing = await getLink(d1, linkContactId);
   if (existing?.case_id === caseId) return succeed(contactId, caseId);
   if (existing) return fail(contactId, 'この連絡は別の案件に紐づいています。付け替えを使うと二重に数えません');
-  const oldest = earlierIso(caseRow.first_received_at, normalizeIso(contact.received_at));
-  const blocked = blocksDefinition(caseRow, oldest);
-  if (blocked) return fail(contactId, blocked);
-  await runBatch(d1, [
+  const [inserted] = await runBatch(d1, [
     {
-      sql: 'INSERT INTO case_links (id, case_id, contact_id, linked_at) VALUES (?, ?, ?, ?)',
-      binds: [crypto.randomUUID(), caseId, linkContactId, stamp],
+      sql: `INSERT INTO case_links (id, case_id, contact_id, linked_at)
+        SELECT ?, k.id, c.id, ? FROM consultation_cases k JOIN contacts c ON c.id=?
+        WHERE k.id=? AND k.status='active'
+          AND ${allowsDefinition(oldestLinked('k.id'), 'k.definition_effective_from')}
+          AND ${allowsDefinition('c.received_at', 'k.definition_effective_from')}
+        ON CONFLICT(contact_id) DO NOTHING`,
+      binds: [crypto.randomUUID(), stamp, linkContactId, caseId],
     },
-    {
-      sql: 'UPDATE consultation_cases SET first_received_at = ?, updated_at = ? WHERE id = ?',
-      binds: [oldest, stamp, caseId],
-    },
+    refreshFirstReceived(caseId, stamp),
   ]);
-  return succeed(contactId, caseId);
+  if (inserted.meta.changes) return succeed(contactId, caseId);
+  const latest = await getLink(d1, linkContactId);
+  if (latest?.case_id === caseId) return succeed(contactId, caseId);
+  if (latest) return fail(contactId, 'この連絡は別の案件に紐づいています。付け替えを使うと二重に数えません');
+  return fail(contactId, `${changedCaseError} ${definitionDateError}`);
 }
 
 async function transferCase(d1, form, contactId, stamp) {
@@ -498,28 +509,22 @@ async function transferCase(d1, form, contactId, stamp) {
   if (existing.case_id === destinationId) return succeed(contactId, destinationId);
   const destination = await getCase(d1, destinationId);
   if (!destination || destination.status !== 'active') return fail(contactId, '付け替え先の案件が見つかりません');
-  const contact = await getContact(d1, linkContactId);
-  const incoming = normalizeIso(contact?.received_at);
-  const destinationOldest = earlierIso(await oldestExcept(d1, destinationId), incoming);
-  const blocked = blocksDefinition(destination, destinationOldest);
-  if (blocked) return fail(contactId, blocked);
-  const sourceOldest = await oldestExcept(d1, existing.case_id, linkContactId);
-  await runBatch(d1, [
-    { sql: 'DELETE FROM case_links WHERE contact_id = ? AND case_id = ?', binds: [linkContactId, existing.case_id] },
+  const [moved] = await runBatch(d1, [
     {
-      sql: 'INSERT INTO case_links (id, case_id, contact_id, linked_at) VALUES (?, ?, ?, ?)',
-      binds: [crypto.randomUUID(), destinationId, linkContactId, stamp],
+      sql: `UPDATE case_links SET id=?, case_id=?, linked_at=?
+        WHERE id=? AND contact_id=? AND case_id=? AND EXISTS (
+          SELECT 1 FROM consultation_cases k JOIN contacts c ON c.id=case_links.contact_id
+          WHERE k.id=? AND k.status='active'
+            AND ${allowsDefinition(oldestLinked('k.id'), 'k.definition_effective_from')}
+            AND ${allowsDefinition('c.received_at', 'k.definition_effective_from')}
+        )`,
+      binds: [crypto.randomUUID(), destinationId, stamp, existing.id, linkContactId, existing.case_id, destinationId],
     },
-    {
-      sql: 'UPDATE consultation_cases SET first_received_at = ?, updated_at = ? WHERE id = ?',
-      binds: [destinationOldest, stamp, destinationId],
-    },
-    {
-      sql: 'UPDATE consultation_cases SET first_received_at = ?, updated_at = ? WHERE id = ?',
-      binds: [sourceOldest, stamp, existing.case_id],
-    },
+    refreshFirstReceived(destinationId, stamp),
+    refreshFirstReceived(existing.case_id, stamp),
   ]);
-  return succeed(contactId, destinationId);
+  if (moved.meta.changes) return succeed(contactId, destinationId);
+  return fail(contactId, `${changedCaseError} ${definitionDateError}`);
 }
 
 async function detachCase(d1, form, contactId, stamp) {
@@ -528,15 +533,11 @@ async function detachCase(d1, form, contactId, stamp) {
   if (!caseId) return fail(contactId, '案件が指定されていません');
   const existing = await getLink(d1, linkContactId);
   if (!existing || existing.case_id !== caseId) return fail(contactId, 'その連絡はこの案件に紐づいていません');
-  const oldest = await oldestExcept(d1, caseId, linkContactId);
-  await runBatch(d1, [
-    { sql: 'DELETE FROM case_links WHERE contact_id = ? AND case_id = ?', binds: [linkContactId, caseId] },
-    {
-      sql: 'UPDATE consultation_cases SET first_received_at = ?, updated_at = ? WHERE id = ?',
-      binds: [oldest, stamp, caseId],
-    },
+  const [removed] = await runBatch(d1, [
+    { sql: 'DELETE FROM case_links WHERE id=? AND contact_id=? AND case_id=?', binds: [existing.id, linkContactId, caseId] },
+    refreshFirstReceived(caseId, stamp),
   ]);
-  return succeed(contactId, caseId);
+  return removed.meta.changes ? succeed(contactId, caseId) : fail(contactId, changedCaseError);
 }
 
 function definitionDraft(form) {
@@ -565,16 +566,33 @@ async function definitionById(d1, definitionId) {
   return { id: row.id, versionLabel: row.version_label, effectiveFrom: row.effective_from };
 }
 
-async function insertDefinition(d1, draft, stamp) {
+async function newDefinition(d1, draft) {
   const duplicate = await d1.prepare('SELECT id FROM case_definitions WHERE version_label = ?').bind(draft.versionLabel).first();
   if (duplicate) return { error: '同じ名前の定義版が既にあります。一覧から選んでください。適用開始日は書き換えません' };
-  const id = crypto.randomUUID();
-  await d1.prepare(
-    `INSERT INTO case_definitions
+  return { ...draft, id: crypto.randomUUID() };
+}
+
+function definitionInsert(definition, stamp, caseId = null) {
+  const { id, versionLabel, effectiveFrom, regionCriteria, formCriteria, serviceCriteria, note } = definition;
+  // 分類と同時に新設する場合、分類できる案件が存在する時だけ定義を作る。
+  const guard = caseId ? `WHERE EXISTS (SELECT 1 FROM consultation_cases k
+    WHERE k.id=? AND k.status='active' AND ${allowsDefinition(oldestLinked('k.id'), '?')})` : '';
+  const binds = [id, versionLabel, effectiveFrom, regionCriteria, formCriteria, serviceCriteria, note, stamp, stamp];
+  if (caseId) binds.push(caseId, effectiveFrom);
+  return {
+    sql: `INSERT INTO case_definitions
       (id, version_label, effective_from, region_criteria, form_criteria, service_criteria, note, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(id, draft.versionLabel, draft.effectiveFrom, draft.regionCriteria, draft.formCriteria, draft.serviceCriteria, draft.note, stamp, stamp).run();
-  return { id, versionLabel: draft.versionLabel, effectiveFrom: draft.effectiveFrom };
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? ${guard}`,
+    binds,
+  };
+}
+
+async function insertDefinition(d1, draft, stamp) {
+  const definition = await newDefinition(d1, draft);
+  if (definition.error) return definition;
+  const statement = definitionInsert(definition, stamp);
+  await d1.prepare(statement.sql).bind(...statement.binds).run();
+  return definition;
 }
 
 async function classifyCase(d1, form, contactId, stamp) {
@@ -592,23 +610,22 @@ async function classifyCase(d1, form, contactId, stamp) {
   if (draft.error) return fail(contactId, draft.error);
   const existing = draft.definitionId ? await definitionById(d1, draft.definitionId) : null;
   if (existing?.error) return fail(contactId, existing.error);
-  const effectiveFrom = existing ? existing.effectiveFrom : draft.insert.effectiveFrom;
-  if (caseRow.first_received_at) {
-    const day = tokyoDate(caseRow.first_received_at);
-    if (day && day < effectiveFrom) {
-      return fail(contactId, '初回受付日が定義版の適用開始日より前です。この定義を過去の受付へは適用しません');
-    }
-  }
-  const definition = existing ?? await insertDefinition(d1, draft.insert, stamp);
+  const definition = existing ?? await newDefinition(d1, draft.insert);
   if (definition.error) return fail(contactId, definition.error);
   const verdict = judgeVerdict(region, service, next);
-  await d1.prepare(
-    `UPDATE consultation_cases
+  const update = {
+    sql: `UPDATE consultation_cases
      SET condition_region = ?, condition_service = ?, condition_next = ?, verdict = ?,
-         definition_id = ?, definition_version = ?, definition_effective_from = ?, classified_at = ?, updated_at = ?
-     WHERE id = ?`
-  ).bind(region, service, next, verdict, definition.id, definition.versionLabel, definition.effectiveFrom, stamp, stamp, caseId).run();
-  return succeed(contactId, caseId);
+         definition_id = ?, definition_version = ?, definition_effective_from = ?, classified_at = ?, updated_at = ?,
+         first_received_at = ${oldestLinked('consultation_cases.id')}
+     WHERE id = ? AND status='active'
+       AND ${allowsDefinition(oldestLinked('consultation_cases.id'), '?')}
+       AND EXISTS (SELECT 1 FROM case_definitions WHERE id=?)`,
+    binds: [region, service, next, verdict, definition.id, definition.versionLabel, definition.effectiveFrom, stamp, stamp, caseId, definition.effectiveFrom, definition.id],
+  };
+  const statements = existing ? [update] : [definitionInsert(definition, stamp, caseId), update];
+  const results = await runBatch(d1, statements);
+  return results.at(-1).meta.changes ? succeed(contactId, caseId) : fail(contactId, definitionDateError);
 }
 
 async function updateCase(d1, form, contactId, stamp) {
@@ -624,12 +641,13 @@ async function updateCase(d1, form, contactId, stamp) {
   const countable = field(form, 'countable') === '0' ? 0 : 1;
   const inflow = cleanText(field(form, 'inflow'), 120) || '不明';
   const note = cleanText(field(form, 'note'), 2000, true);
-  await d1.prepare(
+  const saved = await d1.prepare(
     `UPDATE consultation_cases
-     SET channel = ?, service_class = ?, inflow = ?, note = ?, countable = ?, updated_at = ?
-     WHERE id = ?`
-  ).bind(channel, serviceClass, inflow, note, countable, stamp, caseId).run();
-  return succeed(contactId, caseId);
+     SET channel = COALESCE(NULLIF(?, ''), channel), service_class = COALESCE(NULLIF(?, ''), service_class),
+         inflow = ?, note = ?, countable = ?, updated_at = ?
+     WHERE id = ? AND status='active' RETURNING id`
+  ).bind(field(form, 'channel'), field(form, 'service_class'), inflow, note, countable, stamp, caseId).first();
+  return saved ? succeed(contactId, caseId) : fail(contactId, changedCaseError);
 }
 
 async function withdrawCase(d1, form, contactId, stamp) {
@@ -639,16 +657,16 @@ async function withdrawCase(d1, form, contactId, stamp) {
   const caseRow = await getCase(d1, caseId);
   if (!caseRow) return fail(contactId, '案件が見つかりません');
   if (caseRow.status === 'withdrawn') return fail(contactId, 'すでに登録解除済みです');
-  await runBatch(d1, [
+  const [, withdrawn] = await runBatch(d1, [
     { sql: 'DELETE FROM case_links WHERE case_id = ?', binds: [caseId] },
     {
       sql: `UPDATE consultation_cases
             SET status = 'withdrawn', first_received_at = NULL, updated_at = ?
-            WHERE id = ?`,
+            WHERE id = ? AND status='active'`,
       binds: [stamp, caseId],
     },
   ]);
-  return succeed(contactId, caseId);
+  return withdrawn.meta.changes ? succeed(contactId, caseId) : fail(contactId, changedCaseError);
 }
 
 async function defineOnly(d1, form, contactId, stamp) {

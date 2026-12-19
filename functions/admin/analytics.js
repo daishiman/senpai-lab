@@ -1,5 +1,5 @@
 import { isAdministrator } from '../../tools/admin-analytics/access.mjs';
-import { adminDashboard, document, response } from '../../tools/admin-analytics/dashboard.mjs';
+import { adminDashboard, validAnalyticsSnapshot, document, response } from '../../tools/admin-analytics/dashboard.mjs';
 import { escape } from '../../tools/admin-analytics/charts.mjs';
 import { loadCaseContext, handleCaseAction } from '../../tools/admin-analytics/case-store.mjs';
 import { getContactContext, handleContactStatus, handleManualContact } from '../../tools/admin-analytics/contact-store.mjs';
@@ -26,7 +26,7 @@ export async function onRequest({ request, env }) {
     let submitted;
     try { submitted = await request.clone().formData(); } catch { return response('入力内容を読み取れません。', 400); }
     const operation = submitted.get('operation');
-    const replyOperation = operation === 'reply_send' || operation === 'reply_ai';
+    const replyOperation = ['reply_send', 'reply_ai', 'reply_reconcile'].includes(operation);
     let result;
     try {
       result = replyOperation ? await handleContactReply(submitted, env) : typeof operation === 'string' && operation.startsWith('case_') ? await handleCaseAction(request,env,submitted) : operation === 'manual_contact' ? await handleManualContact(submitted,env) : await handleContactStatus(request, env);
@@ -75,7 +75,12 @@ export async function onRequest({ request, env }) {
   } else {
     try {
       snapshot = await env.ADMIN_ANALYTICS.get('latest', 'json');
-      if (!snapshot) message = '初回の日次集計を待っています。';
+      if (snapshot == null) message = '初回の日次集計を待っています。';
+      else if (!validAnalyticsSnapshot(snapshot)) {
+        snapshot = null;
+        status = contactView ? 200 : 503;
+        message = '分析データの形式が不正です。集計の稼働状況を確認してください。';
+      }
     } catch {
       status = contactView ? 200 : 503;
       message = '集計を読み込めません。時間をおいてもう一度お試しください。';

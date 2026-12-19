@@ -126,13 +126,17 @@ def checks(db, checked_at, items):
 
 
 def monitor(db, file):
-    """~/.senpai-lab の30分ごとの点検履歴。壊れた行だけ飛ばす。"""
-    for line in file.read_text(encoding='utf-8').splitlines():
+    """~/.senpai-lab の30分ごとの点検履歴。正常な行は取り込み、壊れた行の番号を返す。"""
+    broken = []
+    for number, line in enumerate(file.read_text(encoding='utf-8').splitlines(), 1):
+        if not line.strip():
+            continue
         try:
             entry = json.loads(line)
             checks(db, entry['checked_at'], entry['checks'])
         except ERRORS:
-            continue
+            broken.append(number)
+    return broken
 
 
 def load(file):
@@ -196,7 +200,8 @@ def ingest(root=ROOT, monitor_file=None):
         monitor_file = Path.home() / '.senpai-lab/monitoring/history.jsonl'
     history, _ = paths(root)
     db = connect(root)
-    counts = {'imported': 0, 'unchanged': 0, 'skipped': []}
+    # partial: 正常な部分は取り込んだが、壊れた行が残る単位。取り込み済みにせず、次回も再処理する。
+    counts = {'imported': 0, 'unchanged': 0, 'skipped': [], 'partial': []}
     try:
         for label, files, handler in units(history, monitor_file):
             value = digest(*files)
@@ -205,11 +210,15 @@ def ingest(root=ROOT, monitor_file=None):
                 continue
             db.execute('SAVEPOINT unit')
             try:
-                handler(db)
+                broken = handler(db)
             except ERRORS + (OSError,):
                 db.execute('ROLLBACK TO unit')
                 counts['skipped'].append(label)
             else:
+                if broken:
+                    counts['partial'].append({'label': label, 'lines': broken})
+                    db.execute('RELEASE unit')
+                    continue
                 db.execute('INSERT OR REPLACE INTO ingested_files VALUES (?, ?, ?)',
                            (label, value, datetime.now(JST).isoformat(timespec='seconds')))
                 counts['imported'] += 1
@@ -259,12 +268,17 @@ def main(argv=None, root=ROOT, monitor_file=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('ingest', 'summary'))
     args = parser.parse_args(argv)
+    code = 0
     if args.command == 'ingest':
         counts = ingest(root, monitor_file)
         print(f"取り込み {counts['imported']}件・変更なし {counts['unchanged']}件"
-              + (f"・読めない記録 {len(counts['skipped'])}件: {', '.join(counts['skipped'])}" if counts['skipped'] else ''))
+              + (f"・読めない記録 {len(counts['skipped'])}件: {', '.join(counts['skipped'])}" if counts['skipped'] else '')
+              + ''.join(f"・読めない行 {len(item['lines'])}件: {item['label']}（{', '.join(map(str, item['lines']))}行目）"
+                        for item in counts['partial']))
+        if counts['skipped'] or counts['partial']:
+            code = 1
     print(render(summary(root)))
-    return 0
+    return code
 
 
 if __name__ == '__main__':

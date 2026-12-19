@@ -1,19 +1,43 @@
 ---
 import ActivityRecord from '../../components/ActivityRecord.astro'
 import PageIntro from '../../components/PageIntro.astro'
-import PageSubnav from '../../components/PageSubnav.astro'
-import { workPageLinks, works } from '../../data/works'
+import PhraseText from '../../components/PhraseText.astro'
+import { akashiAiLab, works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
-const title = '明石AIラボ'
-const description = '勉強会で紹介したAIの使い方や、AIに作業を分担させる方法の記録をご覧いただけます。'
+const title = akashiAiLab.name
+const description = akashiAiLab.introduction
 const events = works.filter(work => work.group === 'akashi-ai-lab')
 const shareImage = events[0]?.photos?.[0]
 ---
 
 <Base {title} {description} {shareImage} layout="wide">
   <PageIntro {title} {description} compact />
-  <PageSubnav label="活動のページ" links={workPageLinks} />
+
+  <section class="lab-overview content-split" aria-labelledby="lab-format-title">
+    <div>
+      <h2 id="lab-format-title">どんな勉強会を開いているか</h2>
+      <p>明石市内で、<strong>{akashiAiLab.frequency}</strong>対面の勉強会を開催しています。AIを使い始めた方から、仕事に使える仕組みを自分で作りたい方まで参加できます。</p>
+      <p>参加費や持ち物は回によって異なります。最新の開催情報はPeatixでご確認ください。</p>
+      <a class="action" href={akashiAiLab.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></a>
+    </div>
+    <div class="lab-formats">
+      {akashiAiLab.formats.map(format => (
+        <div class="panel">
+          <h3><PhraseText text={format.title} /></h3>
+          <p><PhraseText text={format.description} /></p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="lab-topics content-split" aria-labelledby="lab-topics-title">
+    <div>
+      <h2 id="lab-topics-title">勉強会のテーマ例</h2>
+      <p>AIとの向き合い方から、仕事に使える仕組みづくりまで、回ごとにテーマを設けています。</p>
+    </div>
+    <ul>{akashiAiLab.topics.map(topic => <li><PhraseText text={topic} /></li>)}</ul>
+  </section>
 
   {events.map(work => <ActivityRecord {work} />)}
 
@@ -24,5 +48,10 @@ const shareImage = events[0]?.photos?.[0]
 </Base>
 
 <style>
+  .lab-formats { display: grid; gap: .8rem; }
+  .lab-formats h3 { margin-bottom: .35rem; font-size: var(--type-h3); }
+  .lab-formats p { margin: 0; }
+  .lab-topics ul { margin: 0; padding-inline-start: 1.25rem; }
+  .lab-topics li { margin: 0 0 .55rem; }
   .bottom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
 </style>

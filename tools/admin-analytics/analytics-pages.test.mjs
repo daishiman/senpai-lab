@@ -14,6 +14,8 @@ test('アクセスと検索の前期比較は未取得・ゼロ・増減を区�
   const traffic = period({ pages: { '/lost': { views: 2 }, '/new': { views: 5 } }, sources: { direct: 4 } },
     { pages: { '/lost': { views: 10 }, '/old': { views: 5 } }, sources: { search: 5 } });
   assert.match(trafficOverview(traffic), /閲覧が減ったページ/);
+  // 表だけを読み上げたときも内容が分かるよう、列名を並べただけの既定の名前にしない。
+  assert.doesNotMatch(trafficOverview(traffic), /の表<\/caption>/);
   assert.match(trafficOverview({ ...traffic, previous_missing: ['欠測'] }), /未取得/);
   assert.doesNotMatch(trafficOverview({ ...traffic, previous_missing: ['欠測'] }), /閲覧が減ったページ/);
   const search = period({ '/new': [120, 3], '/same': [10, 0] }, { '/old': [50, 4], '/same': [10, 1] });
@@ -47,6 +49,7 @@ test('リンクの実測値と現行定義は別々に表示し、古い集計�
   assert.match(html, /その他のリンク/);
   assert.match(html, /設定確認が必要/);
   assert.doesNotMatch(html, /\/invalid/);
+  assert.doesNotMatch(html, /の表<\/caption>/);
   assert.match(destinationsPage(period({ ...current, click_destination_days: 4 }, previous)), /未取得/);
   assert.match(destinationsPage(period(current, { ...previous, click_destination_days: 4 })), /未取得/);
   assert.match(destinationsPage(period({ ...current, click_destination_days: undefined }, { ...previous, click_destination_days: undefined })), /実測の遷移先/);

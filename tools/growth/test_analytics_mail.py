@@ -2,14 +2,18 @@
 
 from base64 import urlsafe_b64decode
 from email import message_from_bytes, policy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
 import unittest
-from unittest.mock import patch
-from urllib.error import URLError
+from unittest.mock import patch, Mock
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs
 
 import analytics_mail as mail
+import integration_http
 
 
 class AnalyticsMailTest(unittest.TestCase):
@@ -37,9 +41,12 @@ class AnalyticsMailTest(unittest.TestCase):
 
     def test_send_is_to_verified_business_account_and_only_once(self):
         with patch.object(mail, 'request_json', side_effect=[{'access_token': 'test'}, self.identity, {'id': 'sent-id'}]) as request:
-            mail.notify(self.private, self.day, '集計完了', None)
-            mail.notify(self.private, self.day, '集計完了', None)
+            self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'sent')
+            self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'sent')
         self.assertEqual(request.call_count, 3)
+        scopes = parse_qs(request.call_args_list[0].args[2].decode())['scope'][0]
+        self.assertIn('gmail.send', scopes)
+        self.assertNotIn('gmail.readonly', scopes)
         self.assertEqual(json.loads(self.marker.read_text()), {'status': '送信済み', 'message_id': 'sent-id'})
         self.assertEqual(self.marker.stat().st_mode & 0o777, 0o600)
         url, headers, data = request.call_args.args
@@ -52,33 +59,85 @@ class AnalyticsMailTest(unittest.TestCase):
     def test_wrong_or_unverified_account_fails_before_send(self):
         for identity in ({'email': 'other@example.com', 'verified_email': True}, {'email': mail.OWNER, 'verified_email': False}):
             with patch.object(mail, 'request_json', side_effect=[{'access_token': 'test'}, identity]) as request:
-                mail.notify(self.private, self.day, '集計完了', None)
+                self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'failed')
             self.assertEqual(request.call_count, 2)
             self.assertFalse(self.marker.exists())
 
     def test_missing_credential_is_retriable(self):
         (self.private / 'google-contact-gmail-user.json').unlink()
-        mail.notify(self.private, self.day, '集計完了', None)
+        self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'failed')
         self.assertFalse(self.marker.exists())
 
     def test_unknown_delivery_does_not_resend(self):
         with patch.object(mail, 'request_json', side_effect=[{'access_token': 'test'}, self.identity, URLError('timeout')]) as request:
-            mail.notify(self.private, self.day, '集計完了', None)
-            mail.notify(self.private, self.day, '集計完了', None)
+            self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'pending')
+            self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'pending')
         self.assertEqual(request.call_count, 3)
         self.assertEqual(json.loads(self.marker.read_text())['status'], '送信確認待ち')
 
     def test_missing_message_id_and_concurrent_claim(self):
         with patch.object(mail, 'request_json', side_effect=[{'access_token': 'test'}, self.identity, {}]):
-            mail.notify(self.private, self.day, '集計完了', None)
+            self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'pending')
         self.assertEqual(json.loads(self.marker.read_text())['status'], '送信確認待ち')
         self.marker.unlink()
         with patch.object(mail, 'authenticate', return_value={}), patch.object(mail.os, 'open', side_effect=FileExistsError):
-            mail.notify(self.private, self.day, '集計完了', None)
+            self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'pending')
         self.assertFalse(self.marker.exists())
+
+    def test_unreadable_marker_waits_for_owner_without_resend(self):
+        self.marker.write_text('{壊れた目印')
+        with patch.object(mail, 'request_json') as request:
+            self.assertEqual(mail.notify(self.private, self.day, '集計完了', None), 'pending')
+        request.assert_not_called()
 
     def test_request_json_uses_network_response(self):
         from io import BytesIO
-        with patch.object(mail, 'urlopen', return_value=BytesIO(b'{"id":"mock"}')) as open_url:
+        opener = Mock()
+        opener.open.return_value = BytesIO(b'{"id":"mock"}')
+        with patch.object(integration_http, 'build_opener', return_value=opener) as make:
             self.assertEqual(mail.request_json('https://example.com/', {}, b'{}'), {'id': 'mock'})
-        self.assertEqual(open_url.call_args.args[0].get_method(), 'POST')
+        self.assertEqual(opener.open.call_args.args[0].get_method(), 'POST')
+        self.assertEqual(opener.open.call_args.kwargs['timeout'], 25)
+        self.assertIsInstance(make.call_args.args[0], integration_http.NoRedirect)
+
+    def test_redirect_does_not_forward_bearer_to_another_origin(self):
+        source_requests, redirected_requests = [], []
+
+        class Destination(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                redirected_requests.append(self.headers.get('Authorization'))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+
+        class Source(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                source_requests.append(self.headers.get('Authorization'))
+                self.send_response(int(self.path.strip('/')))
+                self.send_header('Location', f'http://127.0.0.1:{destination.server_port}/received')
+                self.end_headers()
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Destination) as destination, \
+             ThreadingHTTPServer(('127.0.0.1', 0), Source) as source:
+            threads = [Thread(target=server.serve_forever, daemon=True) for server in (source, destination)]
+            for thread in threads:
+                thread.start()
+            try:
+                for status in (301, 302, 303, 307, 308):
+                    with self.assertRaises(HTTPError) as error:
+                        mail.request_json(f'http://127.0.0.1:{source.server_port}/{status}',
+                                          {'Authorization': 'Bearer synthetic-test-token'})
+                    self.assertEqual(error.exception.code, status)
+                self.assertEqual(source_requests, ['Bearer synthetic-test-token'] * 5)
+                self.assertEqual(redirected_requests, [])
+            finally:
+                for server in (source, destination):
+                    server.shutdown()
+                for thread in threads:
+                    thread.join()

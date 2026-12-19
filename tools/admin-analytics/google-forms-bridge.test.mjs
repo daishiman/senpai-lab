@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import schema from './intake-form.json' with { type: 'json' };
+import site from '../../site/src/data/site.json' with { type: 'json' };
 
 test('Webhookは受信APIの受付IDまで確認し、停泊ページや不完全な応答を同期済みにしない', () => {
   const item = (id, title) => ({ getId: () => id, getTitle: () => title, getType: () => 'TEXT' });
@@ -31,4 +33,71 @@ test('Webhookは受信APIの受付IDまで確認し、停泊ページや不完�
   status = 200;
   content = JSON.stringify({ ok: true, id: 'record' });
   assert.doesNotThrow(send);
+});
+
+test('公開フォームの質問IDに対応し、複数選択と未回答を保持して管理画面に送る', () => {
+  const specs = schema.sections.flatMap(section => section.items);
+  const spec = key => specs.find(item => item.key === key);
+  assert.equal(schema.sections.length, 4);
+  assert.equal(specs.length, 18);
+  assert.equal(new Set(specs.map(item => item.verifiedId)).size, 18);
+  assert.ok(specs.every(item => Number.isInteger(item.verifiedId)));
+  assert.equal(spec('services').options.length, 4);
+  assert.equal(spec('services').type, 'CHECKBOX');
+  assert.equal(spec('services').other, true);
+  assert.equal(spec('message').required, false);
+  assert.deepEqual(spec('ai_tools').options, [...site.toolPolicy.tools, '現在AIを利用していない', '分からない']);
+  assert.equal(spec('ai_tools').other, true);
+  assert.doesNotMatch(site.toolPolicy.tools.join('、'), /\bGroq\b/i);
+  assert.equal(specs.at(-1).key, 'additional_questions');
+  assert.equal(spec('additional_questions').type, 'PARAGRAPH_TEXT');
+  assert.equal(spec('additional_questions').required, false);
+  assert.equal(spec('additional_questions').verifiedId, 968896357);
+  assert.match(spec('meeting').help, /兵庫県内（明石・神戸・加古川・姫路など）と大阪市周辺/);
+  assert.match(spec('meeting').help, /それ以外の地域はオンライン/);
+  assert.match(spec('schedule').help, /兵庫県内・大阪市周辺/);
+  const fixture = {
+    name: '確認用担当者', company: '確認用事業者', role: 'AI・ITや業務改善の担当',
+    email: 'sample@example.invalid', message: '日報の改善について相談したい',
+    services: [spec('services').options[1], spec('services').options[2]],
+    ai_tools: ['Claude Code', 'Codex', '自社開発ツール'],
+    meeting: spec('meeting').options[1], intent: [spec('intent').options[3]],
+    ai_stage: '業務で一部利用している',
+    additional_questions: '社員研修の参加人数について知りたい',
+  };
+  const items = specs.map(spec => ({
+    getId: () => spec.verifiedId ?? spec.existingId,
+    getTitle: () => spec.title,
+    getType: () => spec.type,
+  }));
+  const itemResponses = specs.flatMap((spec, index) => spec.key in fixture ? [{
+    getItem: () => items[index], getResponse: () => fixture[spec.key],
+  }] : []);
+  const sandbox = { FormApp: { getActiveForm: () => ({ getItems: () => items, getTitle: () => '確認用フォーム' }) } };
+  vm.runInNewContext(readFileSync(new URL('./google-forms-bridge.gs', import.meta.url), 'utf8'), sandbox);
+  const id = key => String(specs.find(spec => spec.key === key).verifiedId ?? specs.find(spec => spec.key === key).existingId);
+  const extract = () => JSON.parse(JSON.stringify(sandbox.extractPayload_({
+    getItemResponses: () => itemResponses, getId: () => 'sample-intake', getTimestamp: () => new Date('2026-12-19T00:00:00Z'),
+  }, { emailId: id('email'), bodyId: id('message'), nameId: id('name'), subjectId: id('services') })));
+  const payload = extract();
+  assert.equal(payload.name, fixture.name);
+  assert.equal(payload.email, fixture.email);
+  assert.equal(payload.subject, fixture.services.join(', '));
+  assert.match(payload.body, /日報の改善について相談したい/);
+  assert.deepEqual(payload.metadata.answers.map(answer => answer.id), specs.map(spec => id(spec.key)));
+  assert.deepEqual(payload.metadata.answers.find(answer => answer.id === id('ai_tools')).value, fixture.ai_tools);
+  assert.equal(payload.metadata.answers.find(answer => answer.id === id('schedule')).value, '');
+  assert.equal(payload.metadata.answers.find(answer => answer.id === id('additional_questions')).value, fixture.additional_questions);
+  assert.ok(payload.body.includes(fixture.additional_questions));
+
+  // Apps Scriptは未回答の段落項目を空文字で返す。必須の選択項目から相談本文を生成できる。
+  fixture.message = '';
+  fixture.additional_questions = '';
+  const selectionOnly = extract();
+  assert.equal(selectionOnly.subject, fixture.services.join(', '));
+  assert.equal(selectionOnly.metadata.answers.find(answer => answer.id === id('message')).value, '');
+  assert.equal(selectionOnly.metadata.answers.find(answer => answer.id === id('additional_questions')).value, '');
+  assert.ok(selectionOnly.body.trim());
+  assert.ok(selectionOnly.body.includes(`${spec('intent').title}：${fixture.intent[0]}`));
+  assert.doesNotMatch(selectionOnly.body, /日報の改善について相談したい/);
 });

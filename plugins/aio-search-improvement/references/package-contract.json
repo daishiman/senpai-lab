@@ -1,0 +1,11 @@
+{
+  "package_mode": "bundle",
+  "plugin_name": "aio-search-improvement",
+  "entry_points": { "skills": ["run-improve-aio", "run-observe-aio", "assign-aio-evaluator"], "agents": [], "commands": [], "hooks": [] },
+  "distribution": { "distributable": true, "bundle_targets": ["local"], "category": "Development Tools", "tags": ["seo", "ai-search"] },
+  "depends_on": [],
+  "runtime_dependencies": [],
+  "codex_alternatives": { "commands": {}, "agents": {}, "hook_omissions": {} },
+  "mcp_distribution": { "route": "excluded", "reason": "対象サイトのリポジトリと利用者の手元の実行記録を読み書きして動く改善プラグインであり、認証付き MCP の経路で配る部品を持たないため。" },
+  "pkg_checks": {}
+}

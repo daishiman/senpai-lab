@@ -1,16 +1,14 @@
 """サブスクの利用状況を確認し、必要時のみ隔離コピーでCodexに改善を依頼する。"""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
-import queue
 import shutil
 import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Thread
-from time import monotonic
 
 from monitor_common import PRIVATE, atomic_write, knowledge_dir
 from isolated_validation import SANDBOX, GIT, ValidationSandbox, available_loopback_port
@@ -22,92 +20,45 @@ GA4・Search Console、Cloudflare、GitHubの設定待ちや外部障害は実�
 """
 
 
+def _load_launcher():
+    """起動直前の共通判定（plugins/senpai-lab-growth/scripts/ai_launch.py）を読み込む。
+
+    sys.path には足さない。scripts には監視側と同名のモジュールがあり、取り違えを防ぐため。
+    """
+    path = Path(__file__).resolve().parents[2] / "plugins/senpai-lab-growth/scripts/ai_launch.py"
+    spec = importlib.util.spec_from_file_location("senpai_ai_launch", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+launcher = _load_launcher()
+
+
 def subscription_env():
-    # ChatGPTログインを使う。APIキーや独自接続先による自動実行を防ぐ。
-    allowed = {"HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE",
-               "TMPDIR", "SHELL", "TERM"}
-    return {key: value for key, value in os.environ.items() if key in allowed}
+    # ChatGPTログインを使う。APIキーや独自接続先による自動実行を防ぐ（許可する名前は共通の判定が正本）。
+    return launcher.subscription_env()
 
 
 def included_allowance():
-    env = subscription_env()
-    if not shutil.which("codex"):
-        return False, "Codex CLIが見つかりません"
-    try:
-        login = subprocess.run(["codex", "login", "status"], env=env, capture_output=True, text=True, timeout=12)
-        if login.returncode or "Logged in using ChatGPT" not in login.stdout + login.stderr:
-            return False, "ChatGPTログインではありません"
-        proc = subprocess.Popen(["codex", "app-server", "--listen", "stdio://", "-c", 'model_provider="openai"'],
-                                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    except (OSError, subprocess.SubprocessError):
-        return False, "サブスク利用状況を確認できません"
-    messages = queue.Queue()
-
-    def reader():
-        for line in proc.stdout:
-            messages.put(line)
-        messages.put(None)
-
-    Thread(target=reader, daemon=True).start()
-
-    def exchange(message):
-        proc.stdin.write(json.dumps(message) + "\n")
-        proc.stdin.flush()
-
-    def result(identifier):
-        deadline = monotonic() + 15
-        while True:
-            remaining = deadline - monotonic()
-            if remaining <= 0:
-                raise queue.Empty
-            line = messages.get(timeout=remaining)
-            if line is None:
-                raise ValueError("利用状況の応答なし")
-            message = json.loads(line)
-            if message.get("id") == identifier:
-                return message["result"]
-
-    try:
-        exchange({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "senpai-lab-monitor", "title": "senpai-lab monitor", "version": "1.0.0"}}})
-        result(1)
-        exchange({"method": "initialized"})
-        exchange({"id": 2, "method": "account/rateLimits/read", "params": {"excludeResetCreditDetails": True}})
-        usage = result(2)
-        return allowance_decision(usage)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, queue.Empty):
-        return False, "利用枠を確認できないためAIを停止"
-    finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+    # 判定は呼ぶ時点の allowance_decision を使う。運用で判定だけを差し替える仕組みを残すため。
+    return launcher.codex_allowance(lambda usage: allowance_decision(usage), subscription_env())
 
 
 def allowance_decision(usage):
-    if not isinstance(usage, dict) or usage.get("ordinaryUsageAllowed") is not True:
-        return False, "通常のサブスク利用枠が利用できないためAIを停止"
-    limits = usage.get("rateLimitsByLimitId") or {}
-    if not isinstance(limits, dict):
-        return False, "サブスク利用枠の応答形式を確認できないためAIを停止"
-    limit = limits.get("codex") or usage.get("rateLimits") or {}
-    if not isinstance(limit, dict):
-        return False, "サブスク利用枠の応答形式を確認できないためAIを停止"
-    if limit.get("spendControlReached") is True or limit.get("rateLimitReachedType") is not None:
-        return False, "利用上限に達しているためAIを停止"
-    windows = [window for window in (limit.get("primary"), limit.get("secondary")) if window]
-    if not windows or any(not isinstance(window, dict) or type(window.get("usedPercent")) not in (float, int)
-                          or not 0 <= window["usedPercent"] < 60 for window in windows):
-        return False, "利用枠に十分な余裕がないためAIを停止"
-    return True, "サブスク利用余裕を確認"
+    return launcher.allowance_decision(usage)
 
 
 def snapshot_project(root, target):
     root = root.resolve()
     listed = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
     for item in sorted(set(listed.decode().split("\0"))):
-        if not item or not (item in {"README.md", ".gitignore"} or item.startswith(("site/", ".github/workflows/", "tools/"))):
+        path = Path(item)
+        migration_sql = path.parent.as_posix() in {"migrations/contacts", "migrations/analytics"} and path.suffix == ".sql"
+        if not item or not (item in {"README.md", ".gitignore", "knowledge/README.md"}
+                            or item.startswith(("site/", ".github/workflows/", "tools/", "functions/",
+                                                "plugins/senpai-lab-growth/", "knowledge/monitoring/"))
+                            or migration_sql):
             continue
         source = root / item
         if not source.is_file() or source.is_symlink() or not source.resolve().is_relative_to(root):
@@ -151,12 +102,8 @@ def aggregate_context():
 
 def codex_run(snapshot, message, output, *, schema=None):
     env = subscription_env()
-    cmd = ["codex", "exec", "--ignore-user-config", "--sandbox", "read-only" if schema is not None else "workspace-write", "--ephemeral",
-           "-c", 'model_provider="openai"', "-c", 'approval_policy="never"', "-c", 'model_reasoning_effort="low"',
-           "-c", "sandbox_workspace_write.network_access=false",
-           "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
-           "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-           "-C", str(snapshot), "-o", str(output)]
+    # 通信の遮断と一時領域（$TMPDIR・/tmp）を書き込み先から外す指定は、相互レビューと同じ共通の引数を使う。
+    cmd = [*launcher.codex_args(schema is None, effort="low"), "-C", str(snapshot), "-o", str(output)]
     if schema is not None:
         cmd.extend(["--output-schema", str(schema)])
     cmd.append("-")
@@ -186,9 +133,11 @@ def candidate_diff(snapshot, scratch, git_dir):
 
 def validate(snapshot, output, source_root, changed_paths):
     protected = {".gitignore", "site/package.json", "site/package-lock.json",
-                 "tools/aio/公開前チェック.py"}
+                 "tools/aio/公開前チェック.py", "tools/test-coverage.py", "tools/test-admin-coverage.py",
+                 "plugins/senpai-lab-growth/scripts/ai_launch.py"}
     validation_changed = any(
-        name in protected or name.startswith((".github/", "tools/site-quality/", "tools/monitoring/"))
+        name in protected or name.startswith((".github/", "tools/site-quality/", "tools/monitoring/",
+                                             "tools/deployment/", "migrations/"))
         or Path(name).name.startswith("test_")
         for name in changed_paths
     )
@@ -217,7 +166,9 @@ def validate(snapshot, output, source_root, changed_paths):
                     [sys.executable, "tools/aio/公開前チェック.py", "--dist", "site/dist"],
                 ]
                 commands.extend([sys.executable, "-m", "unittest", "discover", "-s", f"tools/{name}"]
-                                for name in ("analytics", "publishing", "aio", "monitoring", "growth"))
+                                for name in ("analytics", "publishing", "aio", "monitoring", "growth", "deployment"))
+                commands.append([sys.executable, "tools/test-admin-coverage.py", "--node", str(sandbox.node),
+                                 "--output", str(Path(directory) / "admin-coverage")])
                 for cmd in commands:
                     log.write("$ " + " ".join(cmd) + "\n")
                     log.flush()
@@ -249,9 +200,10 @@ def review(root, folder, checks, settings, now, weekly_due):
         return {"status": "deferred", "detail": "保存領域が少ないため隔離レビューを見送り"}
     if sys.platform != "darwin" or not SANDBOX.is_file() or not GIT.is_file():
         return {"status": "deferred", "detail": "OS隔離による検証が利用できないためAIレビューを見送り"}
-    permitted, detail = included_allowance()
-    if not permitted:
-        return {"status": "deferred", "detail": detail}
+    # 起動直前の共通判定。確認中の例外も止める側に倒し、理由を残す。
+    decision = launcher.gate("codex", codex=lambda: included_allowance())
+    if not decision["ok"]:
+        return {"status": "deferred", "detail": decision["reason"]}
     summary = "\n".join(f"- {item.label} [{item.status}] {item.detail}" for item in checks)
     prompt = PROMPT + "\n点検結果\n" + summary
     if weekly_due:

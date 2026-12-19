@@ -15,7 +15,7 @@ import sys
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, HTTPRedirectHandler, build_opener
+from integration_http import google_gmail_headers, request_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from monitor_common import PRIVATE, write_json
@@ -36,36 +36,11 @@ BACKFILL = 30 * 86400
 OVERLAP = 300
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        # 共有秘密やOAuthトークンを別の接続先に転送しない。
-        return None
-
-
-def request_json(url, headers, data=None):
-    opener = build_opener(NoRedirect())
-    with opener.open(Request(url, headers=headers, data=data), timeout=25) as response:
-        result = json.load(response)
-    if not isinstance(result, dict):
-        raise ValueError('API応答形式が不正')
-    return result
-
-
 def authenticate(private):
     credentials = json.loads((private / 'google-contact-gmail-reader-user.json').read_text())
     if credentials.get('type') != 'authorized_user' or set(credentials.get('scopes', ())) != set(SCOPES):
         raise ValueError('Gmail読み取り専用認証が必要')
-    fields = {key: credentials[key] for key in ('client_id', 'client_secret', 'refresh_token')}
-    fields.update(grant_type='refresh_token', scope=' '.join(SCOPES))
-    token = request_json('https://oauth2.googleapis.com/token', {'Content-Type': 'application/x-www-form-urlencoded'},
-                         urlencode(fields).encode())['access_token']
-    if not isinstance(token, str) or not token:
-        raise ValueError('読み取り認証に失敗')
-    headers = {'Authorization': 'Bearer ' + token}
-    identity = request_json('https://www.googleapis.com/oauth2/v2/userinfo', headers)
-    if identity.get('email', '').lower() != OWNER or identity.get('verified_email') is not True:
-        raise ValueError('業務Gmailの確認に失敗')
-    return headers
+    return google_gmail_headers(credentials, SCOPES, OWNER, request_json, case_insensitive=True)
 
 
 def gmail_get(headers, resource, params=()):

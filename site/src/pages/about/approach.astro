@@ -1,35 +1,72 @@
 ---
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import PageIntro from '../../components/PageIntro.astro'
+import PageOutline from '../../components/PageOutline.astro'
+import PhraseText from '../../components/PhraseText.astro'
 import Base from '../../layouts/Base.astro'
-import { aboutPages } from '../../lib/site-data'
+import { aboutPages, servicePath } from '../../lib/site-data'
 
 const { label } = aboutPages.approach
 const description = '現場の仕事を伺い、手順の見直しやAIの活用を含め、担当者が続けられる方法を一緒に考えます。'
+const outline = [
+  { href: '#why', label: '仕事の流れから課題を見つける' },
+  { href: '#practice', label: '日々の業務に合う方法を選ぶ' },
+  { href: '#trial-title', label: '実際の仕事で確かめる' },
+  { href: '#continue-title', label: '自分たちで続けられること' },
+  { href: '#consultation', label: 'ご相談' },
+]
 ---
 
-<Base title={label} {description}>
-  <PageIntro title={label} {description} />
+<Base title={label} {description} layout="wide">
+  <PageIntro title={label} {description} compact />
+  <div class="content-split with-outline">
+    <PageOutline label="このページの内容" links={outline} />
+    <div class="content-column">
+      <section id="why" aria-labelledby="why-title" data-interest-section="approach">
+        <h2 id="why-title">仕事の流れから課題を見つける</h2>
+        <p><PhraseText text="経営者や現場の担当者と一日の仕事をたどり、引き継ぎの手間や担当者に集中する負担など、改善する課題を整理します。" /></p>
+        <p><PhraseText text="直接お会いすると、普段の会話や現場の状況から困りごとに気づくこともあります。対面で話せる機会も大切にしています。" /></p>
+      </section>
 
-  <section id="why" aria-labelledby="why-title" data-interest-section="approach">
-    <h2 id="why-title">仕事の流れから課題を見つける</h2>
-    <p>経営者や現場の担当者から、一日の仕事の流れを伺います。引き継ぎに時間がかかる業務や、担当者に負担が集中している仕事など、まず何を解決したいのかを整理します。</p>
-    <p>直接お会いすると、普段の会話や現場の状況から困りごとに気づくこともあります。対面で話せる機会も大切にしています。</p>
-  </section>
+      <section id="practice" aria-labelledby="practice-title">
+        <h2 id="practice-title">日々の業務に合う方法を選ぶ</h2>
+        <p><PhraseText text="今ある道具やAI、作業手順の見直しから、課題に合う方法を小さく試します。" /></p>
+        <a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+      </section>
 
-  <section id="practice" aria-labelledby="practice-title">
-    <h2 id="practice-title">日々の業務に合う方法を選ぶ</h2>
-    <p>今ある道具で手順を見直す方法から、AIを使った業務改善や仕組みづくりまで、課題に応じて考えます。試した結果を担当者と確認し、使いやすい形へ調整します。</p>
-    <a class="text-link" href="/services/">支援内容を確認する <span class="motion-arrow" aria-hidden="true">→</span></a>
-  </section>
+      <section aria-labelledby="trial-title">
+        <h2 id="trial-title">実際の仕事で確かめる</h2>
+        <p><PhraseText text="普段使っている資料や入力をもとに、何ができれば仕事で使えるかを担当者と確認します。" /></p>
+        <p><PhraseText text="試した結果を見比べ、うまくいかない場合の扱いや仕上がりの基準も合わせながら、改善を重ねます。" /></p>
+        <p><PhraseText text="元資料との一致、必要な項目の有無、実行結果と費用・時間を確かめます。用途によって機械的な検査と人による確認を組み合わせ、AIの精度と業務の安定性を改善します。" /></p>
+        <p><a class="text-link" href="/articles/review-an-ai-workflow/">AIの精度を上げるための観点と改善方法 <span class="motion-arrow" aria-hidden="true">→</span></a></p>
+        <a class="text-link" href={servicePath('workflows')}>AIによる業務の仕組み化を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+      </section>
 
-  <section aria-labelledby="continue-title">
-    <h2 id="continue-title">自分たちで続けられることを大切に</h2>
-    <p>相談型の研修では、参加する方の疑問にその場でお答えします。仕組みづくりでは、担当者が使い続けたり、次の人へ引き継いだりできる形を一緒に考えます。</p>
-    <div class="related-sources">
-      <p class="eyebrow">この考え方について話した記事・動画</p>
-      <EvidenceLinks references={['note-ai-listening', 'x-discovery', 'youtube-hearing', 'youtube-training']} />
+      <section aria-labelledby="continue-title">
+        <h2 id="continue-title">自分たちで続けられることを大切に</h2>
+        <p><PhraseText text="相談型の研修では、参加する方の疑問にその場でお答えします。" /></p>
+        <p><PhraseText text="仕組みづくりでは、使う資料、作業の手順、結果を確認する方法などを整理し、担当者が使い続けたり、次の人へ引き継いだりできる形を一緒に考えます。" /></p>
+        <a class="text-link" href={servicePath('training')}>AIの使い方相談・研修を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <div class="related-sources">
+          <p class="eyebrow">この考え方について話した記事・動画</p>
+          <EvidenceLinks references={['note-ai-listening', 'x-discovery', 'youtube-hearing', 'youtube-prototype', 'youtube-training']} />
+        </div>
+      </section>
+
+      <section aria-labelledby="consultation">
+        <h2 id="consultation">ご相談</h2>
+        <p><PhraseText text="見直したい仕事や、普段の流れ、時間や手間がかかる場面をお聞かせください。" /></p>
+        <p><PhraseText text="その仕事を担当する方や、結果を確認する方にもお話を伺えると、具体的な方法を一緒に考えやすくなります。" /></p>
+        <div class="consultation-links">
+          <a class="action" href="/contact/">仕事の課題を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <a class="text-link" href="/services/">3つの支援を比較する <span class="motion-arrow" aria-hidden="true">→</span></a>
+        </div>
+      </section>
     </div>
-  </section>
-  <a class="action" href="/contact/">仕事の課題を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+  </div>
 </Base>
+
+<style>
+  .consultation-links { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.1rem; }
+</style>

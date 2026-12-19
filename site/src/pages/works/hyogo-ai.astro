@@ -3,54 +3,59 @@ import ActivityRecord from '../../components/ActivityRecord.astro'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
-import PageSubnav from '../../components/PageSubnav.astro'
+import PhraseText from '../../components/PhraseText.astro'
 import SectionCount from '../../components/SectionCount.astro'
 import { getFaqGroup } from '../../data/faq'
-import { currentChallenge, hyogoTalkPhoto, workPageLinks, works } from '../../data/works'
+import { currentChallenge, hyogoAiEntity, hyogoAiLabel, hyogoTalkPhoto, works } from '../../data/works'
+import { articlePath } from '../../data/articles'
 import Base from '../../layouts/Base.astro'
 
-const title = '兵庫AI（Hyogo AI）'
-const description = '明石で開催したAI交流会での登壇と、AIについて気軽に質問できる場を広げる取り組みを紹介します。'
+const title = hyogoAiLabel
+const searchTitle = `${hyogoAiLabel}｜明石のAI交流会・参加案内`
+const description = `${hyogoAiLabel}は、万壽本大嗣が仲間と立ち上げ、兵庫県明石市でAI交流会を主催するコミュニティです。開催記録、参加方法、今後の活動を紹介します。`
+const entity = { '@context': 'https://schema.org', ...hyogoAiEntity }
 const events = works.filter(work => work.group === 'hyogo-ai')
 const faq = getFaqGroup('/works/hyogo-ai/') ?? getFaqGroup('/works/')
 ---
 
-<Base {title} {description} layout="wide" shareImage={hyogoTalkPhoto}>
+<Base {title} {searchTitle} {description} {entity} layout="wide" shareImage={hyogoTalkPhoto}>
   <PageIntro {title} {description} compact />
-  <PageSubnav label="活動のページ" links={workPageLinks} />
+
+  <section id="community" class="content-split challenge-content" aria-labelledby="join-hyogo">
+    <div>
+      <h2 id="join-hyogo">明石でAIを学び、相談できる仲間と出会う</h2>
+      <p><PhraseText text={currentChallenge.introduction} /></p>
+      <p>仕事でAIを使う方、これから活用したい方、学生の方まで歓迎します。活用事例を聞き、参加者同士で質問や情報交換ができます。</p>
+      <a class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></a>
+    </div>
+    <div class="panel" id="current-challenge" data-interest-section="challenge">
+      <h2 id="current-challenge-title">これからの開催</h2>
+      <p><span class="participant-target"><SectionCount count={currentChallenge.targetParticipants} />人規模の交流会</span><PhraseText text={`を${currentChallenge.frequency}の頻度で開催することを目指しています。`} /></p>
+      <p><PhraseText text={currentChallenge.reflection} /></p>
+      <a class="text-link" href={articlePath(currentChallenge.articleSlug)}>{hyogoAiLabel}を立ち上げた思い <span aria-hidden="true">→</span></a>
+    </div>
+  </section>
 
   {events.map(work => <ActivityRecord {work} />)}
 
-  <section id="current-challenge" aria-labelledby="current-challenge-title" data-interest-section="challenge">
-    <p class="eyebrow">今取り組んでいること</p>
-    <h2 id="current-challenge-title">{currentChallenge.title}</h2>
-    <div class="content-split challenge-content">
-      <div>
-        <p>{currentChallenge.introduction}</p>
-        <p>明石での交流会や勉強会を重ね、<span class="participant-target"><SectionCount count={currentChallenge.targetParticipants} />人規模</span>で実践例や質問を持ち寄れるイベントの開催に挑戦しています。</p>
-        <p>{currentChallenge.reflection}</p>
-      </div>
-      <div class="challenge-links">
-        <h3>関連する発信</h3>
-        <EvidenceLinks references={currentChallenge.references} />
-      </div>
-    </div>
+  <section aria-labelledby="community-references-title">
+    <h2 id="community-references-title">活動に関する発信</h2>
+    <EvidenceLinks references={currentChallenge.references} />
   </section>
 
   {faq && <div class="content-column detail-faq"><FaqSection group={faq} /></div>}
   <div class="bottom-actions">
-    <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+    <a class="action" href="/contact/">仕事のAI活用を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
     <a class="text-link" href="/works/">活動の概要に戻る</a>
   </div>
 </Base>
 
 <style>
-  #current-challenge h2 { max-width: var(--reading-column); font-size: clamp(1.35rem, 2.8vw, 2rem); }
-  .detail-faq :global(h2) { font-size: clamp(1.35rem, 2.8vw, 2rem); }
+  #current-challenge h2 { max-width: var(--reading-column); font-size: var(--type-h2); }
+  .detail-faq :global(h2) { font-size: var(--type-h2); }
   .challenge-content p:first-child { margin-top: 0; }
   .challenge-content p:last-child { margin-bottom: 0; }
   .participant-target { white-space: nowrap; }
-  .challenge-links h3 { font-size: 1rem; }
   .bottom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
   @media (max-width: 1023px) {
     .challenge-content { gap: 1rem; }

@@ -8,6 +8,7 @@ export const pageOverrides = z.record(z.string(), z.strictObject({
   title: text.max(65).optional(),
   description: text.max(130).optional(),
   cta: text.max(18).optional(),
+  intro: text.max(180).optional(),
 })).parse(overrides)
 const slug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 const origin = z.url().refine(value => {
@@ -29,8 +30,11 @@ const formUrl = httpsUrl.refine(value => {
 const priceFields = {
   name: text,
   detail: text,
+  audience: text.optional(),
+  supportExamples: z.array(text).min(1).optional(),
+  estimateNote: text.optional(),
   amount: z.number().int().positive(),
-  tax: z.enum(['exclusive', 'included', 'unspecified']),
+  tax: z.literal('exclusive'),
 }
 const servicePrice = z.discriminatedUnion('unit', [
   z.object({
@@ -43,6 +47,11 @@ const servicePrice = z.discriminatedUnion('unit', [
     unit: z.literal('two-hours'),
     minimumMonths: z.never().optional(),
   }),
+  z.object({
+    ...priceFields,
+    unit: z.literal('project'),
+    minimumMonths: z.never().optional(),
+  }),
 ])
 
 export type ServicePrice = z.infer<typeof servicePrice>
@@ -52,14 +61,16 @@ const service = z.object({
   concern: text,
   guideDescription: text,
   title: text,
+  searchName: text,
   headline: text,
   description: text,
+  rationale: z.array(text).min(1).optional(),
   supportItems: z.array(z.object({ title: text, description: text })).min(1),
   prices: z.array(servicePrice).optional(),
   scenarios: z.array(text).min(1),
-  example: z.object({ title: text, description: text }),
+  example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }),
   approach: z.array(z.object({ title: text, description: text })).min(1),
-  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional() }),
+  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional() }),
 })
 
 const configuredOrigin = import.meta.env.SITE ? new URL(import.meta.env.SITE).origin : null
@@ -84,6 +95,7 @@ export const site = z.object({
     ),
   }),
   mainService: slug,
+  toolPolicy: z.object({ statement: text, tools: z.array(text).min(1) }),
   services: z.array(service).min(1).refine(
     items => new Set(items.map(item => item.slug)).size === items.length,
     'サービスのURLが重複しています。',
@@ -123,6 +135,10 @@ export const palette = z.object({
   accentHover: color,
   accentText: color,
   border: color,
+  chartContext: color,
+  warning: color,
+  serious: color,
+  danger: color,
 }).parse(theme)
 
 export function servicePath(slug: string) {
@@ -160,6 +176,8 @@ export const person = {
   '@type': 'Person',
   '@id': canonicalUrl('/about/profile/#person'),
   name: site.profile.name,
+  alternateName: site.profile.reading,
+  jobTitle: `${site.brand}代表`,
   url: canonicalUrl('/about/profile/'),
   image: canonicalUrl(profilePhoto.src),
   sameAs: site.profile.profiles.map(profile => profile.url),

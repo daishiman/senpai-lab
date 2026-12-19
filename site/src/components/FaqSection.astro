@@ -1,40 +1,60 @@
 ---
 import EvidenceLinks from './EvidenceLinks.astro'
+import PhraseText from './PhraseText.astro'
 import type { FaqGroup } from '../data/faq'
 import { evidence } from '../data/evidence'
 import { youtubeVideo } from '../lib/youtube'
+import { canonicalUrl } from '../lib/site-data'
 
 interface Props {
   group: FaqGroup
   title?: string
   sourcePaths?: Record<string, string>
+  serviceLayout?: boolean
 }
 
-const { group, title = group.title, sourcePaths } = Astro.props
+const { group, title = group.title, sourcePaths, serviceLayout = false } = Astro.props
+const canonical = canonicalUrl(Astro.url.pathname)
+// 一覧ページへの再掲を除き、実際の質問・回答と同じデータを機械可読にする。
+const faqData = canonical && !sourcePaths ? {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  '@id': `${canonical}#${group.id}`,
+  url: canonical,
+  inLanguage: 'ja',
+  mainEntity: group.questions.map(entry => ({
+    '@type': 'Question',
+    '@id': `${canonical}#faq-${entry.id}`,
+    name: entry.question,
+    acceptedAnswer: { '@type': 'Answer', text: [entry.answer, ...(entry.points ?? []), entry.example, entry.references.length ? entry.sourceContext : undefined].filter(Boolean).join('\n') },
+  })),
+} : null
 ---
 
-<section class="faq-section" aria-labelledby={group.id}>
-  <h2 id={group.id}>{title}</h2>
-  <div class="questions">
+{faqData && <script type="application/ld+json" set:html={JSON.stringify(faqData).replace(/</g, '\\u003c')} />}
+
+<section class:list={['faq-section', {'service-section': serviceLayout}]} aria-labelledby={group.id}>
+  <h2 id={group.id} class:list={{'service-section-title': serviceLayout}}><PhraseText text={title} /></h2>
+  <div class:list={['questions', {'service-section-content': serviceLayout}]}>
     {group.questions.map(entry => {
       const hasVideo = entry.references.some(id => youtubeVideo(evidence[id].url))
       return (
         <details class="question" id={`faq-${entry.id}`} data-faq-id={entry.id}>
           <summary>
             <span class="question-heading">
-              <span class="question-text">{entry.question}</span>
+              <span class="question-text"><PhraseText text={entry.question} /></span>
               {entry.references.length > 0 && <span class:list={['source-mark', { 'video-mark': hasVideo }]}>{hasVideo ? <><span class="video-mark-play" aria-hidden="true"></span>動画あり</> : '関連情報あり'}</span>}
             </span>
             <span class="indicator" aria-hidden="true"></span>
           </summary>
           <div class="answer">
-            <p>{entry.answer}</p>
-            {entry.points && <ul class="answer-points">{entry.points.map(item => <li>{item}</li>)}</ul>}
-            {entry.example && <p class="answer-example">{entry.example}</p>}
+            <p><PhraseText text={entry.answer} /></p>
+            {entry.points && <ul class="answer-points">{entry.points.map(item => <li><PhraseText text={item} /></li>)}</ul>}
+            {entry.example && <p class="answer-example"><PhraseText text={entry.example} /></p>}
             {entry.references.length > 0 && (
               <div class="reference-body">
                 <p class="reference-label">{hasVideo ? '関連する発信' : '関連情報'}</p>
-                {entry.sourceContext && <p>{entry.sourceContext}</p>}
+                {entry.sourceContext && <p><PhraseText text={entry.sourceContext} /></p>}
                 <EvidenceLinks references={entry.references} />
               </div>
             )}
@@ -65,7 +85,7 @@ const { group, title = group.title, sourcePaths } = Astro.props
   .faq-section h2 { scroll-margin-top: 1rem; }
   .questions { border-bottom: 1px solid var(--border); }
   .question { border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
-  .question > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; cursor: pointer; min-height: 48px; padding: .8rem clamp(.35rem, 2vw, .85rem); font-weight: 700; line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; }
+  .question > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; cursor: pointer; min-height: 48px; padding: .8rem clamp(.35rem, 2vw, .85rem); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; }
   .question > summary::-webkit-details-marker { display: none; }
   .question:target > summary { background: var(--surface-alt); }
   .source-mark { display: inline-flex; align-items: center; gap: .25rem; margin-inline-start: .45rem; padding: .1rem .35rem; border-radius: .25rem; background: var(--surface-alt); color: var(--accent); font-size: .72rem; font-weight: 650; white-space: nowrap; vertical-align: .12em; }

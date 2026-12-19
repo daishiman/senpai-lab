@@ -90,10 +90,10 @@ def latest_insights(root):
 
 def check_actions(root, report):
     actions = items(report, 'next_actions')
-    if not actions:
-        return result('REP-actions', 'pass', '次の施策なし')
     latest = latest_insights(root)
     if latest is None:
+        if not actions:
+            return result('REP-actions', 'pass', '施策の記録がなく、次の施策もなし')
         return result('REP-actions', 'fail', '施策の記録（knowledge/local/insights/）がないのに next_actions があります')
     try:
         ordered = [item for item in json.loads(latest.read_text(encoding='utf-8'))['recommendations'] if item['id']]
@@ -101,6 +101,11 @@ def check_actions(root, report):
         return result('REP-actions', 'fail', f'{latest.relative_to(root)} を読み取れません')
     records = {item['id']: item for item in ordered}
     source = latest.relative_to(root).as_posix()
+    if not actions:
+        # 施策があるのに空で報告すると、利用者は「次にやることがない」と読み違える。
+        if ordered:
+            return result('REP-actions', 'fail', f'{source} に施策が {len(ordered)} 件あるのに next_actions が空です')
+        return result('REP-actions', 'pass', f'{source} に施策がなく、次の施策もなし')
     problems = []
     # 並べ替えと取捨選択は優先度の判断（score() の役目）なので、報告では上位から順に写すだけにする。
     expected = [item['id'] for item in ordered[:len(actions)]]

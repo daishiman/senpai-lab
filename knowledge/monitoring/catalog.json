@@ -18,7 +18,7 @@
     {"key": "improvements", "label": "サイト改善", "group": "改善", "source": "tools/growth/improve.py（提案→独立評価→反映→効果測定）", "cadence": "週1回", "lag": "当日", "table": "job_runs", "time": "run_key", "filter": {"kind": "improvement"}, "use": "何を変えて、どう効いたか"},
     {"key": "releases", "label": "公開処理", "group": "運用", "source": "tools/growth/release.py", "cadence": "更新時", "lag": "当日", "table": "job_runs", "time": "run_key", "filter": {"kind": "release"}, "use": "公開待ち・送信済み"},
     {"key": "recommendations", "label": "次の施策", "group": "改善", "source": "tools/growth/insights.py（観測データから算出。AIの見立ては別扱い）", "cadence": "毎日", "lag": "当日", "table": "recommendations", "time": "generated_on", "filter": {}, "use": "優先順位の移り変わり"},
-    {"key": "site_health", "label": "稼働監視", "group": "運用", "source": "tools/monitoring/monitor.py（30分ごと）", "cadence": "30分ごと", "lag": "当日", "table": "monitor_checks", "time": "checked_at", "filter": {}, "use": "公開先・ビルド・CI・保存領域・ブラウザー検査の異常"},
+    {"key": "site_health", "label": "稼働監視", "group": "運用", "source": "tools/monitoring/monitor.py（30分ごと）", "cadence": "30分ごと", "lag": "当日", "table": "monitor_checks", "time": "checked_at", "filter": {}, "use": "公開先・ビルド・CI・保存領域・ブラウザー検査・問い合わせ連携の異常"},
     {"key": "cross_review", "label": "相互レビュー", "group": "改善", "source": "Claude Code・Codex・Grok（plugins/senpai-lab-growth/scripts/cross_review.py）", "cadence": "依頼時", "lag": "当日", "table": "review_findings", "time": "stamp", "filter": {}, "use": "見つかった問題と対応状況"}
   ]
 }

@@ -15,7 +15,7 @@ function ready(context) {
 
 function notice(context) {
   const message = context?.message || '相談台帳は未接続です。件数は出していません。';
-  return `<section class="case-summary"><h2>相談台帳</h2><p class="case-note">${escape(message)}</p><p class="muted">受信メッセージの件数から実受付件数は推定しません。D1（ADMIN_CONTACTS）に tools/admin-analytics/case-schema.sql を適用すると、登録した案件だけを初回受付日で数えます。</p></section>`;
+  return `<section class="case-summary"><h2>相談台帳</h2><p class="case-note">${escape(message)}</p><p class="muted">受信メッセージの件数から実受付件数は推定しません。D1（ADMIN_CONTACTS）に本番用の版管理マイグレーションを適用すると、登録した案件だけを初回受付日で数えます。</p></section>`;
 }
 
 function formatWhen(iso) {
@@ -62,7 +62,7 @@ export function renderReachSummary(context, snapshot) {
   if (ready(context)) {
     const rows = context.inflows ?? [];
     const known = rows.filter(row=>row.label!=='不明').reduce((sum,row)=>sum+row.current.registered,0);
-    outcomes = `<section><h2>有効相談が届いた認知経路</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),change(row.current.valid-row.previous.valid)]))}<p class="muted">相談時に確認した経路を案件台帳から集計します。認知経路が分からない場合は「不明」として残します。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>`;
+    outcomes = `<section><h2>有効相談が届いた認知経路</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),change(row.current.valid-row.previous.valid)]),{caption:'有効相談が届いた認知経路（今期と前期）'})}<p class="muted">相談時に確認した経路を案件台帳から集計します。認知経路が分からない場合は「不明」として残します。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>`;
   }
   const campaignDays=ga?.current?.campaign_days??0, beforeDays=ga?.previous?.campaign_days??0;
   const compareCampaigns=campaignDays===7&&beforeDays===7;
@@ -72,7 +72,7 @@ export function renderReachSummary(context, snapshot) {
     const count=currentCampaigns[name]??0;
     const previous=compareCampaigns?(priorCampaigns[name]??0):null;
     return [name,number(count),number(previous),previous===null?'—':change(count-previous)];
-  }));
+  }),{caption:'発信ごとのサイト流入（直近7日と前の7日）'});
   return `<section><h2>認知から相談までの観測値</h2><div class="tiles">${tiles.map(statTile).join('')}</div><p class="muted">検索・訪問・リンク操作・相談は取得元と集計期間が異なります。個人単位の追跡や、これらの数値の割り算による成約率は行いません。</p><p><a href="/admin/analytics/?view=traffic">サイトの流入元と増減 →</a>　<a href="/admin/analytics/?view=destinations">リンクのクリック先 →</a></p></section>${outcomes}<section><h2>発信ごとのサイト流入</h2><p class="muted">GA4のUTM集計 ${number(campaignDays)}/7日取得・前の7日 ${number(beforeDays)}/7日取得。</p>${campaignDays?campaignTable:'<p class="notice">キャンペーン別の集計を待っています。</p>'}<p>発信リンクに UTM を付けると、動画・記事・投稿ごとの来訪を分析できます。</p></section><section><h2>発信媒体の到達範囲</h2><p>サイトへの流入はGA4で確認します。YouTube・note・Xの媒体内の表示や視聴は、各媒体の管理画面の集計が必要です。現時点でこの管理画面への取り込みは未設定です。</p></section>`;
 }
 
@@ -88,7 +88,7 @@ export function renderCaseSummary(context) {
   const recentLength = latest && earliest ? Math.min(90, Math.round((Date.parse(latest)-Date.parse(earliest))/86400000)+1) : 0;
   const recentDays = Array.from({length:recentLength},(_,index)=>new Date(Date.parse(latest)-(recentLength-1-index)*86400000).toISOString().slice(0,10));
   const byDay = new Map(timeline.map(row=>[row.date,row]));
-  const history = timeline.length ? `<h3>有効相談の推移（登録済み）</h3>${lineChart({title:'有効相談数',days:recentDays,values:recentDays.map(day=>byDay.get(day)?.valid??0),showReference:false,note:'最大90日の台帳登録分'})}<details class="more history-records"><summary>全ての受付日の記録</summary>${dataTable(['受付日','登録済み','有効','保留','対象外'],timeline.slice().reverse().map(row=>[row.date,number(row.registered),number(row.valid),number(row.pending),number(row.excluded)]))}</details>` : '<p class="muted">受付日が記録された相談案件がまだありません。</p>';
+  const history = timeline.length ? `<h3>有効相談の推移（登録済み）</h3>${lineChart({title:'有効相談数',days:recentDays,values:recentDays.map(day=>byDay.get(day)?.valid??0),showReference:false,note:'最大90日の台帳登録分'})}<details class="more history-records"><summary>全ての受付日の記録</summary>${dataTable(['受付日','登録済み','有効','保留','対象外'],timeline.slice().reverse().map(row=>[row.date,number(row.registered),number(row.valid),number(row.pending),number(row.excluded)]),{caption:'有効相談の受付日別の記録'})}</details>` : '<p class="muted">受付日が記録された相談案件がまだありません。</p>';
   return `<section class="case-summary"><h2>登録済みの相談</h2><p class="muted">日本時間の初回受付日で、登録した相談案件を数えています。同じ案件への再送や別窓口の連絡は1件です。受信メッセージの件数から実受付件数は推定していません。</p><h3>直近7日（${escape(current.start)}〜${escape(current.end)}）</h3>${tiles(context.current, 'current')}<h3>前の7日（${escape(previous.start)}〜${escape(previous.end)}）</h3>${tiles(context.previous, 'previous')}${undated}${heldOut}${history}${definitionList(context.definitions)}</section>`;
 }
 
@@ -237,7 +237,7 @@ export function renderCasePanel(context) {
     return `<section class="case-panel"><h2>相談案件</h2><p class="case-note">${escape(context.message || '問い合わせが見つかりません。')}</p></section>`;
   }
   const body = context.linkedCase ? linkedPanel(context, context.linkedCase) : unlinkedPanel(context);
-  return `<section class="case-panel"><h2>この連絡の相談案件</h2><details class="more"><summary>有効相談の3条件と判定ルール</summary>${guidance()}</details>${body}<details class="more"><summary>判定基準の定義版を管理</summary>${defineForm(context)}</details></section>`;
+  return `<section id="case-panel" class="case-panel"><h2>この連絡の相談案件</h2><details class="more"><summary>有効相談の3条件と判定ルール</summary>${guidance()}</details>${body}<details class="more"><summary>判定基準の定義版を管理</summary>${defineForm(context)}</details></section>`;
 }
 
 export const caseStyles = `
@@ -247,12 +247,13 @@ export const caseStyles = `
 .case-tile-label{font-size:14px;color:var(--muted)}
 .case-tile-value{font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}
 .case-note{background:var(--alt);border-left:4px solid var(--accent);padding:12px}
-.case-form{display:grid;gap:12px;margin:16px 0;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--page)}
+.case-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:16px 0;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--page)}
 .case-form h3{margin:0}
-.case-form label{display:grid;gap:4px;font-size:14px;font-weight:600}
-.case-form input,.case-form select,.case-form textarea{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;background:var(--surface);color:var(--ink);min-height:44px}
+.case-form label{display:grid;gap:4px;font-size:14px;font-weight:600;min-width:0}
+.case-form input,.case-form select,.case-form textarea{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font:inherit;background:var(--surface);color:var(--ink);min-height:44px;min-width:0}
+.case-form select{width:100%;max-width:100%}
 .case-form textarea{min-height:88px}
-.case-form button{justify-self:start;padding:8px 20px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent,#fff);font-weight:700;min-height:44px}
+.case-form button{justify-self:start;padding:8px 20px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent);font-weight:700;min-height:44px}
 .case-form button.quiet{background:transparent;color:var(--ink);border:1px solid var(--border)}
 .case-check{font-weight:500}
 .case-conditions{display:grid;gap:12px}

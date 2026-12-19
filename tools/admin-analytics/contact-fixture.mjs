@@ -1,13 +1,13 @@
 // テスト用 D1 互換データベースと合成データ。実際の個人情報は一切使用しない。
 // Node.js 22+ の node:sqlite を使用してインメモリ（またはファイル）で動作する。
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import intakeForm from './intake-form.json' with { type: 'json' };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const SCHEMA_PATH = join(__dirname, 'contact-schema.sql');
-const CASE_SCHEMA_PATH = join(__dirname, 'case-schema.sql');
+const MIGRATIONS = join(__dirname, '../../migrations/contacts');
 
 // D1 互換の prepare().bind().all() / .first() / .run() インターフェースを提供する
 function createD1Wrapper(sqliteDb) {
@@ -51,8 +51,8 @@ function createD1Wrapper(sqliteDb) {
         run() {
           try {
             const stmt = sqliteDb.prepare(this._sql);
-            stmt.run(...this._bindings);
-            return { success: true };
+            const { changes } = stmt.run(...this._bindings);
+            return { success: true, meta: { changes } };
           } catch (error) {
             throw new Error(`D1 query failed: ${error.message}\nSQL: ${this._sql}`);
           }
@@ -70,9 +70,36 @@ const FIXTURE_PEOPLE = [
   { id: 'p-003', name: '', email: null, line_user_id: 'U0003test', line_display_name: 'LINE太郎', note: 'LINEからの問い合わせのみ' },
 ];
 
+const intakeValues = {
+  name: '佐藤 花子',
+  company: '佐藤企画（サンプル）',
+  role: '部門責任者・マネージャー',
+  email: 'hanako@example.invalid',
+  website: '',
+  services: ['自社の仕事にAIを取り入れ、業務を見直したい', 'AIの使い方を学びたい・社員向け研修をお願いしたい'],
+  intent: ['料金・契約期間・続けて相談できるか知りたい', '社員へのAIの教え方や質問対応を相談したい'],
+  tasks: ['事務・書類づくり・日報・議事録', '仕事の手順づくり・引き継ぎ'],
+  message: 'サービスの料金体系を教えてください。',
+  ai_tools: ['ChatGPT', 'Gemini'],
+  ai_stage: '個人・一部担当者が試している',
+  conditions: [],
+  meeting: 'オンラインで相談したい（地域を問わず）',
+  timing: '1か月以内',
+  days: ['火', '木'],
+  times: ['午前', '午後'],
+  schedule: '',
+  additional_questions: '研修の参加人数についても相談したいです。',
+};
+const intakeAnswers = intakeForm.sections.flatMap(section => section.items.map(item => ({
+  id: String(item.verifiedId ?? item.existingId ?? `fixture-${item.key}`),
+  title: item.title,
+  value: intakeValues[item.key] ?? '',
+})));
+
 const FIXTURE_CONTACTS = [
   { id: 'c-001', source: 'google_form', source_id: 'gf-resp-001', person_id: 'p-001', name: '山田 太郎', email: 'taro@example.invalid', subject: 'AI導入の相談', body: '中小企業向けのAI導入について相談したいです。現在の業務フローの見直しを検討しています。', status: 'resolved', received_at: '2026-12-01T10:30:00Z', metadata: { formTitle: '相談フォーム', 会社名: '山田商事' } },
-  { id: 'c-002', source: 'google_form', source_id: 'gf-resp-002', person_id: 'p-002', name: '佐藤 花子', email: 'hanako@example.invalid', subject: '料金について', body: 'サービスの料金体系を教えてください。', status: 'in_progress', received_at: '2026-12-05T14:00:00Z', metadata: { formTitle:'senpai-lab｜AI活用のご相談', answers:[{id:'fixture-1',title:'相談したいこと',value:'サービスの料金体系を教えてください。'},{id:'fixture-2',title:'返信用メールアドレス',value:'hanako@example.invalid'}] } },
+  // 既存の合成受信件数を保ち、新フォーム回答の表示を検証する。
+  { id: 'c-002', source: 'google_form', source_id: 'gf-resp-002', person_id: 'p-002', name: intakeValues.name, email: intakeValues.email, subject: '料金について', body: intakeValues.message, status: 'in_progress', received_at: '2026-12-05T14:00:00Z', metadata: { formTitle:'senpai-lab｜AI活用のご相談', answers: intakeAnswers } },
   { id: 'c-003', source: 'line', source_id: 'line-msg-003', person_id: 'p-003', name: '', email: null, subject: '', body: 'はじめまして。AI構築支援について詳しく知りたいです。', status: 'new', received_at: '2026-12-10T09:15:00Z', metadata: {} },
   { id: 'c-004', source: 'line', source_id: 'line-msg-004', person_id: 'p-001', name: '山田 太郎', email: 'taro@example.invalid', subject: '', body: '先日の相談の続きです。見積もりをお願いできますか？', status: 'new', received_at: '2026-12-15T16:45:00Z', metadata: {} },
   { id: 'c-005', source: 'google_form', source_id: 'gf-resp-005', person_id: 'p-002', name: '佐藤 花子', email: 'hanako@example.invalid', subject: '導入事例', body: '他社の導入事例があれば教えてください。', status: 'archived', received_at: '2026-11-20T11:00:00Z', metadata: { formTitle: '相談フォーム' } },
@@ -120,12 +147,10 @@ function insertFixtureData(d1) {
 export function createContactFixtureDb(filePath, { seed = true } = {}) {
   const sqliteDb = filePath ? new DatabaseSync(filePath) : new DatabaseSync(':memory:');
 
-  // スキーマ適用
-  const schema = readFileSync(SCHEMA_PATH, 'utf-8');
-  // node:sqlite の exec はセミコロン区切りの複数文を処理できる
-  sqliteDb.exec(schema);
-  sqliteDb.exec(readFileSync(CASE_SCHEMA_PATH,'utf-8'));
-  sqliteDb.exec(readFileSync(join(__dirname, 'contact-reply-schema.sql'), 'utf-8'));
+  // 本番と同じ版管理マイグレーションを順番に適用する。
+  for (const file of readdirSync(MIGRATIONS).filter(name => name.endsWith('.sql')).sort()) {
+    sqliteDb.exec(readFileSync(join(MIGRATIONS, file), 'utf8'));
+  }
   sqliteDb.exec('PRAGMA foreign_keys=ON');
 
   const d1 = createD1Wrapper(sqliteDb);

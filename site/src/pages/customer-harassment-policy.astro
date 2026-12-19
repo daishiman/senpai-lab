@@ -1,4 +1,5 @@
 ---
+import PhraseText from '../components/PhraseText.astro'
 import Policy from '../layouts/Policy.astro'
 
 const titleParts = ['カスタマーハラスメント', 'に対する基本方針']
@@ -8,21 +9,21 @@ const description = 'ご意見やご指摘を確認し、相談や支援のや�
 
 <Policy {title} {titleParts} {description}>
   <section>
-    <h2>ご意見・ご指摘への対応</h2>
-    <p>説明や提供内容についてのご指摘を受けたときは、経緯と事実を確認し、必要な説明や対応を行います。</p>
+    <h2><PhraseText text={"ご意見・ご指摘への対応"} /></h2>
+    <p><PhraseText text={"説明や提供内容についてのご指摘を受けたときは、経緯と事実を確認し、必要な説明や対応を行います。"} /></p>
   </section>
   <section>
-    <h2>対応を見直す場合</h2>
-    <p>次のような行為があり、相談や支援を続けることが難しい場合は、やり取りの経緯や状況を確認します。</p>
+    <h2><PhraseText text={"対応を見直す場合"} /></h2>
+    <p><PhraseText text={"次のような行為があり、相談や支援を続けることが難しい場合は、やり取りの経緯や状況を確認します。"} /></p>
     <ul>
-      <li>脅迫、威圧、人格を傷つける発言</li>
-      <li>説明を行った後も続く、過度に長時間の拘束や執拗な連絡</li>
-      <li>事前に合意した範囲を大きく超える対応の強要</li>
+      <li><PhraseText text={"脅迫、威圧、人格を傷つける発言"} /></li>
+      <li><PhraseText text={"説明を行った後も続く、過度に長時間の拘束や執拗な連絡"} /></li>
+      <li><PhraseText text={"事前に合意した範囲を大きく超える対応の強要"} /></li>
     </ul>
-    <p>状況に応じて連絡方法を見直し、やむを得ない場合は対応を中断します。安全を確保する必要があるときは、関係機関に相談します。</p>
+    <p><PhraseText text={"状況に応じて連絡方法を見直し、やむを得ない場合は対応を中断します。安全を確保する必要があるときは、関係機関に相談します。"} /></p>
   </section>
   <section>
-    <h2>ご連絡先</h2>
+    <h2><PhraseText text={"ご連絡先"} /></h2>
     <p>支援内容や対応についてのお問い合わせは、<a href="/contact/">相談窓口</a>で受け付けます。</p>
   </section>
 </Policy>

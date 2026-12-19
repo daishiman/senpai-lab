@@ -6,7 +6,8 @@
   "additionalProperties": false,
   "required": [
     "summary",
-    "findings"
+    "findings",
+    "coverage"
   ],
   "properties": {
     "summary": {
@@ -73,6 +74,41 @@
           "fix": {
             "type": "string",
             "description": "具体的な直し方"
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "method",
+          "status",
+          "application",
+          "evidence",
+          "conclusion"
+        ],
+        "properties": {
+          "method": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "checked",
+              "unverified"
+            ]
+          },
+          "application": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "conclusion": {
+            "type": "string"
           }
         }
       }

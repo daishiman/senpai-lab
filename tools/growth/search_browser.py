@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""専用ブラウザでGoogle検索・サブスクのWebアプリの公開検索を観測する。"""
+import argparse
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+from time import monotonic
+from urllib.parse import urlencode, urlsplit, parse_qs
+from zoneinfo import ZoneInfo
+
+from search_rounds import web_result
+from aio調査 import BUYER_QUESTION_IDS, BUYER_INSTRUCTIONS
+from monitor_common import write_json
+
+JST = ZoneInfo('Asia/Tokyo')
+APPS = {
+    'claude-web': ('https://claude.ai/new', '[data-testid="assistant-message"], [data-is-streaming="false"] .standard-markdown, .font-claude-message'),
+    'gemini-web': ('https://gemini.google.com/app', 'model-response, [data-test-id="model-response"]'),
+    'chatgpt-web': ('https://chatgpt.com/', '[data-message-author-role="assistant"]'),
+}
+SEARCH_MARK = re.compile(r'Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|[Ss]ources|[Cc]itations|出典|ソース')
+LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login|/sorry/|challenge', re.I)
+PROMPT = 'Web検索を実際に実行し、質問に合う候補と、根拠になる参照先の直接URLを示してください。確認できない項目は未確認としてください。\n'
+
+
+def timestamp():
+    return datetime.now(JST).isoformat()
+
+
+def direct_url(url):
+    parts = urlsplit(url)
+    if (parts.hostname or '').endswith('google.com') and parts.path == '/url':
+        return parse_qs(parts.query).get('q', parse_qs(parts.query).get('url', ['']))[0]
+    return url
+
+
+def browser_blocked(page):
+    if LOGIN_MARK.search(page.url):
+        return 'ログインまたは検索サービスの本人確認が必要です'
+    title = page.title()
+    if re.search(r'Google.*(確認|異常なトラフィック)|Just a moment|Access denied|Verify you are human', title, re.I):
+        return '検索サービスが本人確認またはアクセス制限を要求しています'
+    return None
+
+
+def google_search(page, row, origin):
+    page.goto('https://www.google.com/search?' + urlencode({'q': row['検索語'], 'hl': 'ja', 'gl': 'jp'}),
+              wait_until='domcontentloaded', timeout=25000)
+    if reason := browser_blocked(page):
+        return None, reason
+    # 実画面に表示された見出し付きリンクのみ。広告や別検索リンクは加えない。
+    links = page.locator('#search h3').evaluate_all("""nodes => nodes.map(node => {
+        const a = node.closest('a');
+        return a && node.getClientRects().length && {title: node.innerText, url: a.href};
+    }).filter(Boolean)""")
+    links = [{**item, 'url': direct_url(item['url'])} for item in links[:20]]
+    record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）', links, origin, timestamp())
+    if record['status'] != 'observed':
+        return None, 'Google通常検索の結果リンクが確認できません'
+    overview = page.get_by_text(re.compile(r'^AI\s*による概要$|^AI Overview$'))
+    record['overview_seen'] = True if overview.count() and overview.first.is_visible() else None
+    # AI概要の出典一覧は自動的に全件取得できるとは限らないため独立の未確認値にする。
+    record['overview_official_link_observed'] = None
+    if record['overview_seen']:
+        region = overview.first.locator('xpath=ancestor::*[self::section or @role="region"][1]')
+        if region.count():
+            sources = region.locator('a[href^="http"]').evaluate_all('nodes => nodes.filter(a => a.getClientRects().length).map(a => ({url:a.href,title:a.innerText}))')
+            observed = web_result(row['検索ID'],row['検索語'],'Google AI概要（見える出典）',sources,origin,timestamp())
+            record['overview_official_link_observed'] = observed['official_link_observed']
+    return record, None
+
+
+def google_ai_mode_search(page, row):
+    page.goto('https://www.google.com/search?' + urlencode({'q': row['質問'], 'hl': 'ja', 'gl': 'jp'}),
+              wait_until='domcontentloaded', timeout=25000)
+    if reason := browser_blocked(page):
+        return None, reason
+    tab = page.get_by_role('link', name=re.compile(r'^AI\s*モード$|^AI Mode$'))
+    if not tab.count():
+        tab = page.get_by_role('button', name=re.compile(r'^AI\s*モード$|^AI Mode$'))
+    if not tab.count():
+        return None, 'Google AIモードへの移動を確認できません'
+    tab.first.click()
+    page.wait_for_timeout(2000)
+    if reason := browser_blocked(page):
+        return None, reason
+    answer = page.locator('main, [role="main"]').first
+    try:
+        answer.wait_for(state='visible', timeout=30000)
+    except Exception:
+        return None, 'Google AIモードの回答本文を確認できません'
+    # GoogleのAIモードへの遷移と、回答領域の参照リンクの両方を確認する。
+    if 'udm=50' not in page.url:
+        return None, 'Google AIモードの画面を確認できません'
+    deadline = monotonic()+75
+    last, stable = '', 0
+    while monotonic() < deadline:
+        text = answer.inner_text().strip()
+        stable = stable+1 if text and text == last else 0
+        last = text
+        if stable >= 5 and len(last) >= 80:
+            break
+        page.wait_for_timeout(1000)
+    links = answer.locator('a[href^="http"]').evaluate_all('nodes => nodes.filter(a=>a.getClientRects().length).map(a=>a.href)')
+    links = [direct_url(link) for link in links]
+    links = [u for u in links if urlsplit(u).hostname and not (urlsplit(u).hostname or '').endswith('google.com')]
+    if stable < 5 or not links:
+        return None, 'Google AIモードの出典・回答完了を確認できません'
+    return {'AI':'google-ai-mode', **row, '取得状態':'取得成功','検索状態':'確認済み',
+            '検索操作記録':['Google AIモード実画面・回答領域の参照リンク'],
+            '取得終了':timestamp(),'回答':last+'\n参照リンク: '+'\n'.join(dict.fromkeys(links))}, None
+
+
+def app_search(page, provider, row):
+    url, response_selector = APPS[provider]
+    page.goto(url, wait_until='domcontentloaded', timeout=25000)
+    if reason := browser_blocked(page):
+        return None, reason
+    box = page.locator('[contenteditable="true"], textarea').filter(visible=True).first
+    try:
+        box.wait_for(state='visible', timeout=12000)
+    except Exception:
+        return None, 'サブスクリプションのWebアプリへのログインまたは入力画面を確認できません'
+    box.fill(row['質問'] + '\n\n' + BUYER_INSTRUCTIONS if row['質問ID'] in BUYER_QUESTION_IDS else PROMPT + row['質問'])
+    box.press('Enter')
+    response = page.locator(response_selector).last
+    try:
+        response.wait_for(state='visible', timeout=35000)
+    except Exception:
+        return None, '回答本文を確認できません'
+    deadline = monotonic() + 110
+    last, stable = '', 0
+    while monotonic() < deadline:
+        text = response.inner_text().strip()
+        if text and text == last:
+            stable += 1
+        else:
+            stable = 0
+        last = text
+        if stable >= 5 and not page.get_by_role('button', name=re.compile('生成を停止|Stop generating|Stop response', re.I)).count():
+            break
+        page.wait_for_timeout(1000)
+    else:
+        return None, '回答完了を確認できません'
+    links = response.locator('a[href^="http"]').evaluate_all('nodes => nodes.map(a => a.href)')
+    # モデルが述べただけのURLは検索実行の証明にしない。表示された参照リンクと検索表示を確認。
+    # ユーザー自身の検索指示やAIの自己申告は検索実行の証拠にしない。Web検索の実UIコントロールを照合する。
+    search_visible = page.get_by_role('button', name=SEARCH_MARK).count() or page.locator('[data-testid*="search"], [data-test-id*="search"]').filter(has_text=SEARCH_MARK).count()
+    if not links or not search_visible:
+        return None, 'Web検索操作または出典リンクを確認できません'
+    return {'AI': provider, **row, '取得状態': '取得成功', '検索状態': '確認済み',
+            '検索操作記録': ['Webアプリの検索表示・参照リンクを確認'],
+            '取得終了': timestamp(), '回答': last + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}, None
+
+
+def execute(input_rows, provider, profile, origin, *, signin=False, headed=False):
+    from playwright.sync_api import sync_playwright
+    profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+    profile.chmod(0o700)
+    with sync_playwright() as engine:
+        browser = engine.chromium.launch_persistent_context(str(profile), headless=not (signin or headed),
+                                                              **({'channel':'chrome'} if Path('/Applications/Google Chrome.app').is_dir() else {}),
+                                                              locale='ja-JP', viewport={'width': 1280, 'height': 900})
+        try:
+            page = browser.pages[0] if browser.pages else browser.new_page()
+            if signin:
+                page.goto('https://www.google.com/')
+                for url, _ in APPS.values():
+                    browser.new_page().goto(url)
+                print('専用ブラウザにサブスクのアカウントでログインし、確認後にブラウザを閉じてください。', flush=True)
+                while browser.pages:
+                    page = browser.pages[0]
+                    page.wait_for_timeout(1000)
+                return {'status': 'ok', 'records': [], 'detail': 'ログイン用ブラウザ終了'}
+            records = []
+            for row in input_rows:
+                record, reason = google_search(page, row, origin) if provider == 'google' else google_ai_mode_search(page, row) if provider == 'google-ai-mode' else app_search(page, provider, row)
+                if reason:
+                    return {'status': 'partial', 'records': records, 'detail': reason}
+                records.append(record)
+                page.wait_for_timeout(1200)
+            return {'status': 'ok', 'records': records, 'detail': '検索結果取得済み'}
+        finally:
+            browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--provider', choices=['google','google-ai-mode', *APPS], default='google')
+    parser.add_argument('--profile', type=Path, required=True)
+    parser.add_argument('--origin', default='https://senpai-lab.com')
+    parser.add_argument('--input', type=Path)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--signin', action='store_true')
+    parser.add_argument('--headed', action='store_true')
+    args = parser.parse_args()
+    if not args.signin and (args.input is None or args.output is None):
+        parser.error('入力と結果ファイルを指定してください')
+    try:
+        rows = [] if args.signin else json.loads(args.input.read_text())
+        result = execute(rows, args.provider, args.profile, args.origin, signin=args.signin, headed=args.headed)
+    except Exception as error:
+        result = {'status': 'partial', 'records': [], 'detail': f'ブラウザ接続・検索確認待ち（{type(error).__name__}）'}
+    if args.output:
+        write_json(args.output, result)
+    return int(result['status'] != 'ok')
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

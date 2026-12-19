@@ -1,6 +1,7 @@
 ---
 import FaqSection from '../components/FaqSection.astro'
 import PageIntro from '../components/PageIntro.astro'
+import PhraseText from '../components/PhraseText.astro'
 import ServicePricing from '../components/ServicePricing.astro'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
@@ -8,96 +9,95 @@ import { servicesInDisplayOrder, site } from '../lib/site-data'
 
 const description = 'AIによる業務の仕組み化、AI導入・業務改善支援、AIの使い方相談・研修についてのご相談を受け付けています。'
 const { lineUrl, formUrl, preparation } = site.contact
-const servicePrices = servicesInDisplayOrder.flatMap(service => service.prices ?? [])
+const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
 const messageTemplate = [
   'ウェブサイトを見て相談します。',
+  '［お名前・会社名］',
   '［相談したい仕事］',
-  '［いま困っていること］',
-  '［希望時期・決まっていれば］',
+  '［困っていること・希望する支援］',
+  '［利用中のAI・希望時期（決まっていれば）］',
 ].join('\n\n')
 ---
 
 <Base title="ご相談" description={description} layout="wide">
-  <PageIntro title="ご相談" description="見直したい仕事や、AIに関する疑問をお聞かせください。ご相談の内容に合わせて進め方を一緒に考えます。" />
+  <PageIntro title="ご相談" description="見直したい業務やAIに関する疑問を、LINEまたはフォームでお聞かせください。" />
 
   <div class="content-split contact-start">
   <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
-    <h2 id="intake-title">相談の入口</h2>
+    <h2 id="intake-title"><PhraseText text={"相談の入口"} /></h2>
     {lineUrl && (
       <div class="channel">
         <div>
           <h3>LINE公式アカウント</h3>
-          <p>友だち追加して、トークに相談内容を送ってください。</p>
-          <p class="subtle desktop-qr">パソコンでは、リンク先のQRコードをスマートフォンのLINEで読み取れます。</p>
+          <p><PhraseText text={"友だち追加して、トークに相談内容を送ってください。"} /></p>
+          <p class="subtle desktop-qr"><PhraseText text={"パソコンでは、リンク先のQRコードをスマートフォンのLINEで読み取れます。"} /></p>
         </div>
         <a class="action" href={lineUrl} data-contact-channel="line" data-interest-link="contact_line">LINEで相談する <span aria-hidden="true">↗</span></a>
+        <details class="message-example">
+          <summary>LINEで送る文例</summary>
+          <div class="example-body">
+            <pre id="contact-message">{messageTemplate}</pre>
+            <button id="copy-contact-message" type="button" hidden>文例をコピー</button>
+            <p id="copy-contact-status" role="status"></p>
+          </div>
+        </details>
       </div>
     )}
     {formUrl && (
       <div class="channel">
         <div>
           <h3>Googleフォーム</h3>
-          <p>{lineUrl && 'LINEを使わない方はこちらから。'}相談内容を確認し、ご入力のメールアドレスへ返信します。</p>
+          <p>希望する支援や利用中のAI、面談希望を選択できます。ご入力のメールアドレスへ返信します。</p>
         </div>
         <a class:list={['action', { 'action-secondary': lineUrl }]} href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">フォームで相談する <span aria-hidden="true">↗</span></a>
       </div>
     )}
     <p class="subtle">ご連絡いただいた内容は、相談への返信や日程調整に使います。<a href="/privacy/">プライバシーポリシー</a></p>
-    {!lineUrl && !formUrl && <p class="subtle">相談窓口の公開準備中です。</p>}
-    {lineUrl && (
-      <details class="message-example">
-        <summary>LINEで送る文例</summary>
-        <div class="example-body">
-          <pre id="contact-message">{messageTemplate}</pre>
-          <button id="copy-contact-message" type="button" hidden>文例をコピー</button>
-          <p id="copy-contact-status" role="status"></p>
-        </div>
-      </details>
-    )}
+    {!lineUrl && !formUrl && <p class="subtle"><PhraseText text={"相談窓口の公開準備中です。"} /></p>}
   </section>
 
   <div class="contact-guide">
   <section aria-labelledby="consultation-flow">
-    <h2 id="consultation-flow">相談の流れ</h2>
+    <h2 id="consultation-flow"><PhraseText text={"相談の流れ"} /></h2>
     <ol class="flow">
-      <li><h3>相談内容を送る</h3><p>困っている仕事や、時間がかかる場面をお送りください。</p></li>
-      <li><h3>内容を確認する</h3><p>ご連絡いただいた方法に応じて返信します。</p></li>
-      <li><h3>必要に応じて日程を決める</h3><p>お話しする場合は、候補の日程をお送りします。</p></li>
+      <li><h3>相談内容を送る</h3><p><PhraseText text={"困っている仕事や、時間がかかる場面をお送りください。"} /></p></li>
+      <li><h3>内容を確認する</h3><p><PhraseText text={"ご連絡いただいた方法に応じて返信します。"} /></p></li>
+      <li><h3>面談の日程を調整する</h3><p><PhraseText text={"面談が必要な場合は候補日をお送りします。"} /></p></li>
     </ol>
   </section>
   <section aria-labelledby="before-contact">
-    <h2 id="before-contact">相談前に用意すること</h2>
-    <ul>{preparation.map(item => <li>{item}</li>)}</ul>
-    <p>具体例を添えるときは、個人名や取引先名を伏せたサンプルをお使いください。</p>
+    <h2 id="before-contact"><PhraseText text={"相談前に用意すること"} /></h2>
+    <ul>{preparation.map(item => <li><PhraseText text={item} /></li>)}</ul>
+    <p><PhraseText text={"具体例を添えるときは、個人名や取引先名を伏せたサンプルをお使いください。"} /></p>
   </section>
   </div>
   </div>
 
   <div class="content-column">
   <section aria-labelledby="consultation-conditions">
-    <h2 id="consultation-conditions">初回相談のご案内</h2>
+    <h2 id="consultation-conditions"><PhraseText text={"初回相談のご案内"} /></h2>
     <dl class="consultation-details">
       <div>
         <dt>返信と日程調整</dt>
-        <dd>受け付けた順に返信します。面談が必要な場合は、候補日と所要時間、費用の有無を事前にご案内します。</dd>
+        <dd>受け付けた順に返信し、初回相談の所要時間・費用の有無を事前にお伝えします。</dd>
       </div>
       <div>
         <dt>訪問・オンライン</dt>
         <dd>
-          {site.profile.serviceArea && <p>{site.profile.serviceArea}</p>}
-          <p>{site.contact.meeting}</p>
-          <p>訪問をご希望の場合は市区町村を、オンラインをご希望の場合はその旨をお知らせください。</p>
+          {site.profile.serviceArea && <p><PhraseText text={site.profile.serviceArea} /></p>}
+          <p><PhraseText text={site.contact.meeting} /></p>
+          <p><PhraseText text={"対象地域内で対面をご希望の場合は市区町村を、オンラインをご希望の場合はその旨をお知らせください。"} /></p>
         </dd>
       </div>
       <div>
         <dt>支援の見積もり</dt>
-        <dd>対象業務、支援の範囲、希望時期を確認し、ご依頼前に作業内容と費用をご案内します。</dd>
+        <dd>対象業務・支援範囲・希望時期を確認し、依頼前に費用をご案内します。継続相談や構築後の調整もご相談いただけます。</dd>
       </div>
     </dl>
-    {servicePrices.length > 0 && (
+    {pricedServices.length > 0 && (
       <details class="related-sources">
-        <summary>仕組みづくり・研修の料金の目安を見る</summary>
-        <ServicePricing prices={servicePrices} compact />
+        <summary>各サービスの料金の目安を見る</summary>
+        {pricedServices.map(service => service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} compact />)}
       </details>
     )}
   </section>
@@ -136,10 +136,10 @@ const messageTemplate = [
   .channel > a { justify-self: end; white-space: nowrap; }
   .contact-guide section { padding-block: 1rem 1.25rem; }
   .contact-guide section:first-child { padding-top: 0; border-top: 0; }
-  .contact-guide h2 { font-size: clamp(1.2rem, 2.3vw, 1.55rem); margin-bottom: .65rem; }
+  .contact-guide h2 { font-size: var(--type-panel-title); margin-bottom: .65rem; }
   .contact-guide ul { padding-inline-start: 1.2rem; }
-  .contact-guide p { font-size: .94rem; }
-  .message-example { margin-top: .9rem; }
+  .contact-guide p { font-size: var(--type-body); }
+  .message-example { grid-column: 1 / -1; margin-top: .2rem; }
   .message-example summary { min-height: 44px; padding-block: .5rem; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
   .example-body { padding: .75rem 1rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); }
   .example-body pre { margin: 0 0 .45rem; font: inherit; white-space: pre-wrap; line-height: 1.7; }

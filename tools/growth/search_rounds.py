@@ -1,0 +1,451 @@
+"""サブスクリプションで企業の相談意図を1日3回観測し、原記録を保存する。"""
+from concurrent.futures import ThreadPoolExecutor
+import csv
+from datetime import date, datetime, timedelta
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+from aio_observations import questions, QUESTION_ROUTES, BUYER_QUESTION_IDS, reusable, free_name
+from knowledge import ROOT, save
+from monitor_common import PRIVATE, JST, write_json
+from ai_review import included_allowance, subscription_env
+
+sys.path.insert(0, str(ROOT / 'tools/aio'))
+from aio調査 import observe, provider_command
+
+HOURS = (7, 13, 19)
+QUESTION_FIXED = ('Q265', 'Q273', 'Q283', 'Q287')
+WEB_FIXED = ('S099', 'S111', 'S123', 'S103', 'S116', 'S131')
+BUYER_WEB_IDS = frozenset(f'S{i:03}' for i in range(99, 135))
+PLAN_VERSION = 'regional-buyer-discovery-20261219'
+CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
+BROWSER_PROVIDERS = ('google-ai-mode', 'claude-web', 'gemini-web', 'chatgpt-web')
+PROVIDERS = CLI_PROVIDERS + BROWSER_PROVIDERS
+CONFIG = 'search-cycle.json'
+
+
+def read(path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, UnicodeError, ValueError):
+        return default
+
+
+def settings(private=PRIVATE):
+    data = read(private / CONFIG, {})
+    return data if isinstance(data, dict) else {}
+
+
+def web_catalog(root=ROOT):
+    with (root / 'tools/aio/senpai-lab-検索語.csv').open(newline='', encoding='utf-8-sig') as stream:
+        return {row['検索ID']: row for row in csv.DictReader(stream)}
+
+
+def selected(rows, fixed, count, day, hour):
+    remaining = sorted(set(rows) - set(fixed))
+    offset = (day.toordinal() * len(HOURS) + HOURS.index(hour)) * count
+    return [*fixed, *[remaining[(offset + i) % len(remaining)] for i in range(min(count, len(remaining)))]]
+
+
+def plan(root, day, hour):
+    qrows = questions(root)
+    wrows = web_catalog(root)
+    # 発注者が支援先を発見・比較する場面を優先。自社の名称・特徴・個別提供手順は条件にしない。
+    # 指名検索、旧い具体的なサービス仮説、サイト取得診断は別の比較用カタログに残す。
+    buyer_questions = {q: row for q, row in qrows.items() if q in BUYER_QUESTION_IDS}
+    buyer_web = {q: row for q, row in wrows.items() if q in BUYER_WEB_IDS}
+    return selected(buyer_questions, QUESTION_FIXED, 4, day, hour), selected(buyer_web, WEB_FIXED, 6, day, hour)
+
+
+def slot(now):
+    return max((hour for hour in HOURS if hour <= now.hour), default=None)
+
+
+def folder_for(history, day, hour):
+    return history / 'aio/intraday' / day.isoformat() / f'{hour:02d}'
+
+
+def official(url, origin):
+    try:
+        parts, base = urlsplit(url), urlsplit(origin)
+        return parts.hostname in (base.hostname, 'www.' + str(base.hostname)) and parts.scheme in ('https','http')
+    except (ValueError, TypeError):
+        return False
+
+
+def web_result(identifier, query, provider, links, origin, at):
+    usable = []
+    for row in links:
+        try:
+            if isinstance(row, dict) and isinstance(row.get('url'), str) and urlsplit(row['url']).scheme in ('http','https') and urlsplit(row['url']).hostname:
+                usable.append(row)
+        except ValueError:
+            continue
+    urls = list(dict.fromkeys(row['url'] for row in usable))[:25]
+    rows = [{'url': url, 'title': str(next(row.get('title', '') for row in usable if row['url'] == url))[:160]} for url in urls]
+    positions = [i for i, row in enumerate(rows, 1) if official(row['url'], origin)]
+    return {'query_id': identifier, 'query': query, 'provider': provider, 'observed_at': at,
+            'status': 'observed' if rows else 'unconfirmed', 'displayed_source_count': len(rows) if rows else None,
+            'official_link_observed': bool(positions) if rows else None, 'first_position': positions[0] if positions else None,
+            'results': rows}
+
+
+def claude_links(stdout, expected):
+    """WebSearchのtool_resultを対応するtool_useの検索語で照合。モデル回答に依存しない。"""
+    calls, results = {}, {}
+    for line in stdout.splitlines():
+        if not line.startswith('{'):
+            continue
+        event = json.loads(line)
+        for part in event.get('message', {}).get('content', []):
+            if not isinstance(part, dict):
+                continue
+            if part.get('type') == 'tool_use' and part.get('name') == 'WebSearch':
+                query = part.get('input', {}).get('query')
+                if query in expected:
+                    calls[part['id']] = query
+            elif part.get('type') == 'tool_result' and not part.get('is_error'):
+                query = calls.get(part.get('tool_use_id'))
+                content = part.get('content')
+                if query is None or not isinstance(content, str):
+                    continue
+                match = re.search(r'^Links:\s*', content, re.M)
+                if not match:
+                    continue
+                try:
+                    links, _ = json.JSONDecoder().raw_decode(content[match.end():])
+                except ValueError:
+                    continue
+                if isinstance(links, list) and links and query not in results:
+                    results[query] = links
+    return results
+
+
+def cli_allowed(provider, config):
+    if config.get('subscription_only') is not True:
+        return False, '通常サブスクリプション利用の設定待ち'
+    if not shutil.which(provider):
+        return False, f'{provider} CLIが未接続'
+    if provider == 'codex':
+        return included_allowance()
+    env = subscription_env()
+    if provider == 'claude':
+        proc = subprocess.run(['claude', 'auth', 'status', '--json'], env=env, capture_output=True, text=True, timeout=15)
+        auth = json.loads(proc.stdout) if proc.returncode == 0 else {}
+        ok = auth.get('loggedIn') is True and auth.get('authMethod') == 'claude.ai' and auth.get('subscriptionType') in ('pro', 'max', 'team', 'enterprise')
+        return ok, 'Claudeのサブスクリプション認証' if ok else 'Claudeのサブスクリプション認証を確認できません'
+    if provider == 'gemini':
+        auth = read(Path.home() / '.gemini/settings.json', {})
+        method = auth.get('security', {}).get('auth', {}).get('selectedType') or auth.get('selectedAuthType')
+        return method == 'oauth-personal', 'Googleアカウント認証（利用枠・モデル利用可否は実行時に確認）'
+    # Grokの既存OAuthログインのみ。APIキー環境は共通のsubscription_envで除去する。
+    auth = read(Path.home() / '.grok/auth.json', {})
+    oauth = isinstance(auth, dict) and any(key.startswith('https://auth.x.ai::') for key in auth)
+    return oauth, 'Grok OAuth認証（残量はCLIが提供しないため利用制限応答で停止）' if oauth else 'GrokのOAuth認証を確認できません'
+
+
+def allowed(provider, config):
+    try:
+        return cli_allowed(provider, config)
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        return False, '通常利用枠の確認に失敗'
+
+
+def observe_ai(provider, rows, target, config):
+    failures = {}
+    for row in rows:
+        identifier = row['質問ID']
+        result = target / f'{provider}-{identifier}.json'
+        if reusable(result, row):
+            continue
+        ok, reason = allowed(provider, config)
+        if not ok:
+            failures[identifier] = reason
+            break
+        if result.is_file():
+            archive = target / 'attempts'
+            archive.mkdir(exist_ok=True, mode=0o700)
+            result.rename(free_name(archive, result.name))
+        observe(provider, row, target, 165, env=subscription_env())
+        if not reusable(result, row):
+            failures[identifier] = (read(result, {}) or {}).get('失敗理由', '検索未確認')
+            # 認証・利用上限・モデルエラーで残りの全質問を繰り返さない。単発タイムアウトは別質問を続行。
+            if '制限時間内' not in failures[identifier]:
+                break
+    return failures
+
+
+def observe_web(rows, target, config, origin, now):
+    wanted = {row['検索語']: row for row in rows if (read(target / f"web-{row['検索ID']}.json", {}) or {}).get('status') != 'observed'}
+    if not wanted:
+        return {}
+    ok, reason = allowed('claude', config)
+    if not ok:
+        return {'web': reason}
+    missing = {}
+    keys = list(wanted)
+    for start in range(0, len(keys), 4):
+        batch = keys[start:start+4]
+        prompt = '各検索語を変えずにWebSearchを1回ずつ実行してください。別のツールは使わず、検索完了とだけ回答してください。\n' + json.dumps(batch, ensure_ascii=False)
+        try:
+            with TemporaryDirectory(prefix='senpai-web-') as temp:
+                cmd, message = provider_command('claude', prompt, Path(temp))
+                proc = subprocess.run(cmd, input=message, text=True, cwd=temp, env=subscription_env(), capture_output=True, timeout=210)
+            if proc.returncode:
+                return {'web': 'WebSearchの検索結果を取得できません', **missing}
+            links = claude_links(proc.stdout, batch)
+            observed_at = datetime.now(JST).isoformat()
+            for query, results in links.items():
+                row = wanted[query]
+                record = web_result(row['検索ID'], query, 'Claude WebSearch・検索結果リンク一覧', results, origin, observed_at)
+                write_json(target / f"web-{row['検索ID']}.json", record)
+            missing.update({f"web-{wanted[q]['検索ID']}": '完全一致の検索結果を取得できません' for q in batch if q not in links})
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            return {'web': 'WebSearchの検索操作または応答を確認できません', **missing}
+    return missing
+
+
+def browser_batch(root, target, mode, rows, origin, config, private):
+    """ブラウザは専用の認証プロファイルを使用。検証・ログイン要求に遭遇したらその場で終了。"""
+    tool = root / 'tools/growth/search_browser.py'
+    path = target / f'{mode}-request.json'
+    result = target / f'{mode}-result.json'
+    if mode in ('google', 'web'):
+        pending = [row for row in rows if (read(target / f"{mode}-{row['検索ID']}.json", {}) or {}).get('status') != 'observed']
+    else:
+        pending = [row for row in rows if not reusable(target / f"{mode}-{row['質問ID']}.json", row)]
+    if not pending:
+        return {}
+    if mode not in ('google','google-ai-mode') and config.get('subscription_only') is not True:
+        return {mode: '通常利用枠の設定待ち'}
+    if mode not in ('google','google-ai-mode') and config.get('browser_subscription_confirmed') is not True:
+        return {mode: '専用ブラウザに通常サブスクリプションのアカウントでログイン・確認待ち'}
+    write_json(path, pending)
+    try:
+        python = shutil.which('python3')
+        if not python:
+            raise ValueError('ブラウザ実行環境未接続')
+        run = subprocess.run([python, str(tool), '--provider', mode, '--input', str(path), '--output', str(result),
+                              '--profile', str(private / 'search-browser'), '--origin', origin, *(['--headed'] if config.get('browser_visible') is True else [])],
+                             capture_output=True, text=True, timeout=1500, check=False)
+        response = read(result, {}) or {}
+        for record in response.get('records', []):
+            identifier = record.get('query_id' if mode == 'google' else '質問ID')
+            if identifier in {row['検索ID' if mode == 'google' else '質問ID'] for row in pending}:
+                write_json(target / f'{mode}-{identifier}.json', record)
+        return {} if run.returncode == 0 and response.get('status') == 'ok' else {mode: response.get('detail', 'ブラウザ検索未確認')}
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return {mode: 'ブラウザ実行または結果取得を確認できません'}
+
+
+def round_capture(root, history, private, origin, now, *, hour=None, retry_missing=False):
+    hour = slot(now) if hour is None else hour
+    if hour not in HOURS:
+        return None
+    day = now.date()
+    target = folder_for(history, day, hour)
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    qids, sids = plan(root, day, hour)
+    config = settings(private)
+    qs, ws = questions(root), web_catalog(root)
+    previous = read(target / 'status.json', {}) or {}
+    # 同じ時間帯の再試行は当時の質問だけを用いる。改版後の定期検索は次の時間帯から行う。
+    if previous and (set(previous.get('questions', [])) - BUYER_QUESTION_IDS or set(previous.get('web_queries', [])) - BUYER_WEB_IDS):
+        return previous
+    if previous.get('questions') and previous.get('web_queries'):
+        qids, sids = previous['questions'], previous['web_queries']
+    qrows, wrows = [qs[q] for q in qids], [ws[s] for s in sids]
+    if previous.get('status') == 'ok' or (previous.get('status') == 'partial' and not retry_missing):
+        return previous
+    if previous and retry_missing:
+        archive = target / 'attempts'
+        archive.mkdir(exist_ok=True, mode=0o700)
+        (target/'status.json').rename(free_name(archive,'previous-status.json'))
+    status = {'origin': origin, 'date': day.isoformat(), 'slot': hour, 'questions': qids, 'web_queries': sids,
+              'started_at': previous.get('started_at') or now.isoformat(), 'status': 'running', 'providers': list(PROVIDERS), 'plan_version': (previous.get('plan_version') or '以前の質問条件') if previous else PLAN_VERSION}
+    save(target / 'status.json', status)
+    failures = {}
+    # Claudeの検索結果取得を先にまとめ、同じサブスクリプションのAI回答は後から行う。
+    failures.update(observe_web(wrows, target, config, origin, now))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = {provider: pool.submit(observe_ai, provider, qrows, target, config) for provider in CLI_PROVIDERS}
+        for provider, future in jobs.items():
+            try:
+                failures.update({f'{provider}-{key}': value for key, value in future.result().items()})
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+                failures[provider] = f'検索実行失敗（{type(error).__name__}）'
+    # 専用ブラウザプロフィールを共有するのでブラウザ各媒体は逐次実行。
+    for mode, rows in [('google', wrows), *[(p, qrows) for p in BROWSER_PROVIDERS]]:
+        if mode == 'google-ai-mode' and 'google' in failures and any(term in failures['google'] for term in ('本人確認','アクセス制限')):
+            failures[mode] = 'Google通常検索が本人確認を要求したため当回は未確認'
+            continue
+        failures.update(browser_batch(root, target, mode, rows, origin, config, private))
+    observed_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider in PROVIDERS for qid in qids)
+    observed_web = sum((read(target / f'{mode}-{sid}.json', {}) or {}).get('status') == 'observed' for mode in ('web', 'google') for sid in sids)
+    total = len(PROVIDERS) * len(qids) + 2 * len(sids)
+    status.update(status='ok' if observed_ai + observed_web == total else 'partial',
+                  finished_at=datetime.now(JST).isoformat(), failures=failures,
+                  detail=f'AI検索 {observed_ai}/{len(PROVIDERS)*len(qids)}、Web検索 {observed_web}/{2*len(sids)}')
+    save(target / 'status.json', status)
+    return status
+
+
+def round_records(history, origin, day, *, days=7):
+    start = day - timedelta(days=days-1)
+    for path in sorted((history / 'aio/intraday').glob('*/*/status.json')):
+        status = read(path, {}) or {}
+        if status.get('origin') != origin or not start.isoformat() <= status.get('date', '') <= day.isoformat():
+            continue
+        yield path.parent, status
+
+
+def observations(history, origin, day, root=ROOT, days=7):
+    """非公開の原記録から、判定できた検索だけを媒体・質問・日時別に返す。"""
+    qs, ws = questions(root), web_catalog(root)
+    for folder, status in round_records(history, origin, day, days=days):
+        for provider in status.get('providers', []):
+            for qid in status.get('questions', []):
+                path = folder / f'{provider}-{qid}.json'
+                if qid not in qs or not reusable(path, qs[qid]):
+                    continue
+                record = read(path)
+                answer = record['回答']
+                urls = re.findall(r'https?://[^\s<>\[\]()「」]+', answer)
+                official_urls = [u.rstrip('。、.,;:') for u in urls if official(u, origin)]
+                target = QUESTION_ROUTES[qid]
+                yield {'provider': provider, 'kind': 'ai', 'id': qid, 'query': qs[qid]['質問'], 'path': target,
+                       'date': status['date'], 'slot': status['slot'], 'at': record.get('取得終了') or status['started_at'],
+                       'hit': bool(official_urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in official_urls),
+                       'mentioned': bool(re.search(r'senpai[- ]lab|万[壽寿]本', answer, re.I)),
+                       'official_urls': official_urls[:8], 'answer': answer[:4000]}
+        for provider in ('web', 'google'):
+            for sid in status.get('web_queries', []):
+                record = read(folder / f'{provider}-{sid}.json', {}) or {}
+                if sid not in ws or record.get('query') != ws[sid]['検索語'] or record.get('status') != 'observed':
+                    continue
+                target = ws[sid]['照合先']
+                urls = [row['url'] for row in record.get('results', []) if official(row['url'], origin)]
+                yield {'provider': provider, 'kind': 'web', 'id': sid, 'query': ws[sid]['検索語'], 'path': target,
+                       'date': status['date'], 'slot': status['slot'], 'at': record['observed_at'],
+                       'hit': bool(urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in urls),
+                       'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
+                       'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
+                       'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed')}
+
+
+def summarize(history, origin, day, root=ROOT):
+    rows = list(observations(history, origin, day, root))
+    qs, ws = questions(root), web_catalog(root)
+    question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED}
+                     for identifier in sorted(BUYER_QUESTION_IDS)]
+    web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in WEB_FIXED}
+                for identifier in sorted(BUYER_WEB_IDS)]
+    runs = []
+    for _, status in round_records(history, origin, day):
+        matching = [row for row in rows if row['date'] == status['date'] and row['slot'] == status['slot']]
+        results = []
+        for provider in (*status.get('providers', PROVIDERS), 'web', 'google'):
+            group = [r for r in matching if r['provider'] == provider]
+            expected = len(status.get('questions' if provider in PROVIDERS else 'web_queries', []))
+            results.append({'provider': provider, 'planned': expected, 'observed': len(group),
+                            'hits': sum(r['hit'] for r in group) if group else None})
+        active = (status.get('plan_version') == PLAN_VERSION and set(status.get('questions', [])) <= BUYER_QUESTION_IDS
+                  and set(status.get('web_queries', [])) <= BUYER_WEB_IDS)
+        runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
+                     'finished_at': status.get('finished_at'), 'detail': status.get('detail'), 'providers': results,
+                     'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version')})
+    latest, timelines = {}, {}
+    for row in rows:
+        key = (row['provider'],row['id'])
+        latest[key] = {key: value for key, value in row.items() if key not in ('answer', 'official_urls')}
+        timelines.setdefault(key, []).append({k:row[k] for k in ('date','slot','hit','target_hit','position') if k in row})
+    for key, row in latest.items():
+        row['history'] = timelines[key][-12:]
+    daily = read(history / 'search-cycle' / day.isoformat() / 'status.json', {}) or {}
+    current = [row for row in latest.values() if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
+    legacy = [row for row in latest.values() if row not in current]
+    verification = read(history / 'verification/regional-buyer-search-20261219/status.json', {}) or {}
+    return {'date': day.isoformat(), 'scheduled_hours': list(HOURS), 'runs': runs,
+            'plan': {'version': PLAN_VERSION, 'questions': question_plan, 'web_queries': web_plan},
+            'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
+
+
+def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
+    """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。"""
+    records = [row for row in observations(history, origin, day, root, days=7)
+               if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
+    grouped = {}
+    for row in records:
+        started = ready.get(origin + row['path'])
+        if started and row['at'] >= started and row['date'] <= day.isoformat():
+            grouped.setdefault((row['provider'], row['id'], row['path']), []).append(row)
+    candidates = []
+    for (provider, identifier, path), group in grouped.items():
+        if len({(r['date'], r['slot']) for r in group}) < 2 or any(r['hit'] for r in group[-2:]):
+            continue
+        row = group[-1]
+        related = [r for r in records if r['path'] == path]
+        comparison = []
+        for kind in ('ai','web'):
+            sample = [r for r in related if r['kind'] == kind]
+            comparison.append({'kind': kind, 'observed': len(sample), 'hits': sum(r['hit'] for r in sample)})
+        metrics = aggregate_metrics(analysis, path)
+        traffic = next((r for r in analysis.get('traffic', []) if r.get('path') == path), {})
+        candidates.append({'scope':'aio' if row['kind']=='ai' else 'web', 'path': path, 'question_id': identifier,
+                           'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'purpose': 'buyer-discovery',
+                           'observations': [{'provider': r['provider'], 'question_id': identifier,'question': r['query'],
+                                             'target_cited': r['target_hit'], 'official_hit': r['hit'], 'official_urls':r['official_urls'],
+                                             'answer':r.get('answer') or '検索結果の冒頭: '+ '、'.join(r.get('leading', []))}
+                                            for r in group[-2:]],
+                           'combined': {'search': comparison, 'metrics': metrics,
+                                        'traffic': {k: traffic[k] for k in ('views','seconds_per_view','sessions','engaged_sessions') if k in traffic}}})
+    return candidates
+
+
+def aggregate_metrics(analysis, path):
+    """集計の欠測をゼロにしない。ページ、利用者、相談導線の前後を同時に比較する。"""
+    result = {}
+    for key in ('overall', 'generativeAi', 'ga4', 'queries'):
+        scope = analysis.get('scopes', {}).get(key, {})
+        entry = {'end': scope.get('end'), 'missing': scope.get('missing'), 'previous_missing': scope.get('previous_missing')}
+        for period in ('current', 'previous'):
+            data = scope.get(period, {})
+            if key == 'ga4':
+                entry[period] = {
+                    'page': data.get('pages', {}).get(path),
+                    'sessions': data.get('sessions'), 'new_users': data.get('new_users'),
+                    'active_users_daily_average': data.get('active_users_daily_average'),
+                    'contact_link': data.get('link_rates', {}).get('/ / interest_view_home_contact'),
+                    'contact_events': {k: v for k, v in data.get('events', {}).items() if 'contact' in k or 'consult' in k},
+                }
+            else:
+                entry[period] = data.get(path)
+                if key in ('overall','generativeAi'):
+                    measured = [v for v in data.values() if isinstance(v,(tuple,list)) and len(v)==2 and all(isinstance(x,(int,float)) for x in v)]
+                    entry[f'{period}_total'] = [sum(v[i] for v in measured) for i in (0,1)] if measured else None
+        result[key] = entry
+    return result
+
+
+def select_improvement(candidates, signals, analysis):
+    """相談導線の実測後退、複数種類の証拠の一致、既存の順位の順に採用理由を決める。"""
+    scores = []
+    for index, target in enumerate(candidates):
+        path = target['path']
+        scopes = {row['scope'] for row in signals if row['path'] == path}
+        scopes.update(row['scope'] for row in analysis.get('opportunities', []) if row['path'] == path)
+        traffic = next((r for r in analysis.get('traffic', []) if r.get('path') == path), {})
+        seconds = traffic.get('seconds_per_view')
+        if isinstance(traffic.get('views'), (int,float)) and traffic['views'] >= 30 and isinstance(seconds, (int,float)) and seconds < 15:
+            scopes.add('engagement')
+        reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path),
+                  'explanation': '実際の相談導線の低下を優先し、次に異なる観測が同じページに改善必要性を示した件数を比較。同順位は既存の施策の順序。'}
+        scores.append(((target['scope'] == 'ga4', len(scopes), -index), target, reason))
+    _, target, reason = max(scores, key=lambda row: row[0])
+    return target, reason

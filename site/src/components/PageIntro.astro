@@ -1,4 +1,7 @@
 ---
+import PhraseText from './PhraseText.astro'
+import { pageOverrides } from '../lib/site-data'
+
 interface Props {
   title: string
   titleParts?: string[]
@@ -8,23 +11,22 @@ interface Props {
 }
 
 const { title, titleParts, description, eyebrow, compact = false } = Astro.props
-const paragraphs = description?.split(/(?<=。)\s*/).filter(Boolean) ?? []
+const paragraphs = description?.split(/\n+/).filter(Boolean) ?? []
+const extra = pageOverrides[Astro.url.pathname]?.intro
 ---
 
 <div class:list={['intro', { compact }]}>
-  {eyebrow && <p class="eyebrow intro-eyebrow">{eyebrow}</p>}
-  <h1 class:list={{ 'phrase-title': titleParts }}>{titleParts ? titleParts.map(part => <span>{part}</span>) : title}</h1>
-  {paragraphs.map(paragraph => <p>{paragraph}</p>)}
+  {eyebrow && <p class="eyebrow intro-eyebrow"><PhraseText text={eyebrow} /></p>}
+  <h1 class:list={{ 'phrase-title': titleParts }}>{titleParts ? titleParts.map(part => <span><PhraseText text={part} /></span>) : <PhraseText text={title} />}</h1>
+  {paragraphs.map(paragraph => <p><PhraseText text={paragraph} /></p>)}
+  {extra && <p><PhraseText text={extra} /></p>}
   <slot />
 </div>
 
 <style>
   .compact { padding-top: .75rem; }
   .intro .intro-eyebrow { color: var(--accent); font-weight: 700; }
-  .phrase-title span { display: inline-block; max-width: 100%; }
-  .compact .phrase-title span { display: block; }
+  .phrase-title > span { display: inline-block; max-width: 100%; }
+  .compact .phrase-title > span { display: block; }
   .intro :global(.action) { margin-top: 1rem; }
-  @media (max-width: 639px) {
-    .phrase-title { font-size: clamp(1.4rem, 7vw, 2rem); }
-  }
 </style>

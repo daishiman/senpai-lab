@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock
 
-from cloudflare import Cloudflare, deployment_config, record, monitor_config
+from cloudflare import Cloudflare, COMPATIBILITY_DATE, CompatibilityError, deployment_config, record, monitor_config
 from migrations import ROOT, apply_migrations, verify
 from provision import find_or_create, resources
 
@@ -39,14 +39,48 @@ class DeploymentTest(unittest.TestCase):
                 apply_migrations(db, [sql])
 
     def test_existing_bindings_preserved_and_new_ones_added(self):
-        self.client.request.side_effect = [{'name': 'contacts'}, {'name': 'history'}, {'title': 'kv'},
-            {'production_branch': 'main', 'deployment_configs': {'production': {'d1_databases': {'EXISTING': {'id': 'other'}}}}}, {}]
+        self.client.request.side_effect = [*self.resource_responses(),
+            {'name': 'senpai-lab', 'production_branch': 'main', 'deployment_configs': {'production': {
+                'd1_databases': {'EXISTING': {'id': 'other'}}, 'env_vars': {'EXISTING': {'type': 'secret_text'}},
+                'compatibility_date': '2026-01-01', 'always_use_latest_compatibility_date': True}}},
+            self.updated_project()]
         deployment_config(self.env, self.client, self.output)
         config = json.loads(self.output.read_text())
         self.assertEqual([row['binding'] for row in config['d1_databases']], ['ADMIN_CONTACTS', 'ANALYTICS_HISTORY_DB'])
+        self.assertEqual(config['compatibility_date'], COMPATIBILITY_DATE)
         patch = self.client.request.call_args.args[2]['deployment_configs']['production']
         self.assertEqual(patch['d1_databases']['EXISTING']['id'], 'other')
         self.assertEqual(patch['kv_namespaces']['ADMIN_ANALYTICS']['namespace_id'], self.env['ANALYTICS_KV_ID'])
+        self.assertEqual(patch['compatibility_date'], COMPATIBILITY_DATE)
+        self.assertIs(patch['always_use_latest_compatibility_date'], False)
+        self.assertNotIn('env_vars', patch)
+
+    def updated_project(self):
+        return {'deployment_configs': {'production': {'compatibility_date': COMPATIBILITY_DATE,
+                                                      'always_use_latest_compatibility_date': False}}}
+
+    def test_deployed_compatibility_conflicts_stop_before_mutation(self):
+        for deployment, production in (
+            ({'canonical_deployment': {'id': 'fixture'}}, {'compatibility_date': '2026-01-01'}),
+            ({'latest_deployment': {'environment': 'production'}}, {'compatibility_date': COMPATIBILITY_DATE,
+                 'always_use_latest_compatibility_date': True}),
+            ({}, {'compatibility_date': COMPATIBILITY_DATE, 'compatibility_flags': ['nodejs_compat']}),
+        ):
+            with self.subTest(production=production):
+                self.client.reset_mock()
+                self.client.request.side_effect = [*self.resource_responses(), {'name': 'senpai-lab',
+                    'production_branch': 'main', **deployment, 'deployment_configs': {'production': production}}]
+                with self.assertRaises(CompatibilityError):
+                    deployment_config(self.env, self.client, self.output)
+                self.assertTrue(all(call.args[0] == 'GET' for call in self.client.request.call_args_list))
+                self.assertFalse(self.output.exists())
+
+    def test_date_rejected_when_patch_does_not_reflect_runtime_setting(self):
+        self.client.request.side_effect = [*self.resource_responses(), {'name': 'senpai-lab',
+            'production_branch': 'main'}, {'deployment_configs': {'production': {'compatibility_date': '2026-01-01'}}}]
+        with self.assertRaises(CompatibilityError):
+            deployment_config(self.env, self.client, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_reject_conflicting_binding_or_git_integration(self):
         for project in [
@@ -55,10 +89,57 @@ class DeploymentTest(unittest.TestCase):
             {'production_branch': 'main', 'deployment_configs': {'production': {'d1_databases': {'ADMIN_CONTACTS': {'id': 'wrong'}}}}},
         ]:
             self.client.reset_mock()
-            self.client.request.side_effect = [{'name': 'contacts'}, {'name': 'history'}, {'title': 'kv'}, project]
+            self.client.request.side_effect = [*self.resource_responses(), {'name': 'senpai-lab', **project}]
             with self.assertRaises(ValueError):
                 deployment_config(self.env, self.client, self.output)
             self.assertTrue(all(call.args[0] == 'GET' for call in self.client.request.call_args_list))
+
+    def resource_responses(self):
+        return [
+            {'name': 'senpai-lab-contacts', 'uuid': self.env['CONTACTS_DATABASE_ID']},
+            {'name': 'senpai-lab-analytics-history', 'uuid': self.env['HISTORY_DATABASE_ID']},
+            {'title': 'senpai-lab-admin-analytics', 'id': self.env['ANALYTICS_KV_ID']},
+        ]
+
+    def test_reject_existing_but_unrelated_database_namespace_or_project(self):
+        for index, patch in ((0, {'name': 'other-contacts'}), (0, {'uuid': self.env['HISTORY_DATABASE_ID']}),
+                             (1, {'name': 'other-history'}), (1, {'uuid': self.env['CONTACTS_DATABASE_ID']}),
+                             (2, {'title': 'other-kv'}), (2, {'id': 'c' * 32}),
+                             (3, {'name': 'other-project'})):
+            with self.subTest(index=index, patch=patch):
+                self.client.reset_mock()
+                results = [*self.resource_responses(), {'name': 'senpai-lab', 'production_branch': 'main'}]
+                results[index].update(patch)
+                self.client.request.side_effect = results
+                with self.assertRaises(ValueError):
+                    deployment_config(self.env, self.client, self.output)
+                self.assertTrue(all(call.args[0] == 'GET' for call in self.client.request.call_args_list))
+                self.assertFalse(self.output.exists())
+        self.client.reset_mock()
+        with self.assertRaises(ValueError):
+            deployment_config({**self.env, 'PAGES_PROJECT': 'other-project'}, self.client, self.output)
+        self.client.request.assert_not_called()
+        with self.assertRaises(ValueError):
+            deployment_config({**self.env, 'DOMAIN_CONNECTED':'true','SITE_ORIGIN':'https://other.invalid'}, self.client, self.output)
+        self.client.request.assert_not_called()
+
+    def test_validate_plain_text_access_issuer_before_modify_bindings(self):
+        env = {**self.env, 'DOMAIN_CONNECTED':'true','SITE_ORIGIN':'https://senpai-lab.com'}
+        issuer = 'https://example-test.cloudflareaccess.com'
+        for value in (None, {'type':'secret_text','value':issuer},
+                      {'type':'plain_text','value':'https://evil.example.com'},
+                      {'type':'plain_text','value':issuer + '/'}):
+            with self.subTest(value=value):
+                self.client.reset_mock()
+                project = {'name':'senpai-lab','production_branch':'main','deployment_configs': {'production': {'env_vars': {'ADMIN_ACCESS_ISSUER':value}}}}
+                self.client.request.side_effect = [*self.resource_responses(), project]
+                with self.assertRaises(ValueError):
+                    deployment_config(env, self.client, self.output)
+                self.assertTrue(all(call.args[0] == 'GET' for call in self.client.request.call_args_list))
+                self.assertFalse(self.output.exists())
+        project['deployment_configs']['production']['env_vars']['ADMIN_ACCESS_ISSUER'] = {'type':'plain_text','value':issuer}
+        self.client.request.side_effect = [*self.resource_responses(), project, self.updated_project()]
+        self.assertEqual(deployment_config(env, self.client, self.output),issuer)
 
     def test_record_is_idempotent_and_does_not_include_secrets(self):
         record(self.env, self.client, self.output, kind='deployment', status='success', stage='complete')
@@ -98,12 +179,28 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(find_or_create(self.client,'d1/database','name','new',{'name':'new'}),{'name':'new'})
         self.assertEqual(self.client.request.call_args.args[:2], ('POST','d1/database'))
 
+    def test_provision_does_not_create_databases_if_deployed_pages_date_conflicts(self):
+        self.client.request.side_effect = [[{'name': 'senpai-lab', 'production_branch': 'main',
+            'canonical_deployment': {'id': 'fixture'}, 'deployment_configs': {'production': {
+                'compatibility_date': '2026-01-01'}}}]]
+        with self.assertRaises(CompatibilityError):
+            resources(self.client)
+        self.client.request.assert_called_once_with('GET', 'pages/projects?page=1&per_page=10')
+
     def test_monitor_worker_has_no_public_endpoint_and_runs_twice_hourly(self):
         monitor_config(self.env,self.output)
         result=json.loads(self.output.read_text())
+        self.assertEqual(result['compatibility_date'], COMPATIBILITY_DATE)
         self.assertFalse(result['workers_dev'])
         self.assertFalse(result['preview_urls'])
         self.assertEqual(result['triggers']['crons'],['*/30 * * * *'])
         self.assertEqual(result['vars']['PUBLIC_ORIGIN'],'https://senpai-lab.pages.dev')
-        monitor_config({**self.env,'DOMAIN_CONNECTED':'true','SITE_ORIGIN':'https://senpai-lab.com'},self.output)
-        self.assertEqual(json.loads(self.output.read_text())['vars']['PUBLIC_ORIGIN'],'https://senpai-lab.com')
+        self.assertEqual(result['vars']['ACCESS_ISSUER'],'')
+        env = {**self.env,'DOMAIN_CONNECTED':'true','SITE_ORIGIN':'https://senpai-lab.com'}
+        with self.assertRaises(ValueError):
+            monitor_config(env,self.output)
+        issuer = 'https://example-test.cloudflareaccess.com'
+        monitor_config(env,self.output,access_issuer=issuer)
+        result = json.loads(self.output.read_text())
+        self.assertEqual(result['vars']['PUBLIC_ORIGIN'],'https://senpai-lab.com')
+        self.assertEqual(result['vars']['ACCESS_ISSUER'],issuer)

@@ -6,6 +6,12 @@ resources:
   - file: operations.md
     topic: サブコマンドごとの外部への影響・実行する主体（スキル／定期ジョブ）・書き込む場所、非公開設定の中身、記録の読み方
     read_when: 最初に読む。依頼が collect や配信を求めているとき / 記録のどこを読めばよいか迷ったとき
+  - file: cloudflare-operations.md
+    topic: Cloudflare公式情報の取得、施策の再評価・適用・検収、費用と権限
+    read_when: Cloudflare公式情報・検索露出や公開状況を調べるとき / 日次と週次の更新内容を判断するとき
+  - file: ../../../references/cloudflare-sources.json
+    topic: 取得する公式RSS・仕様・料金と検収先の正本
+    read_when: 取得対象や製品の確認範囲を更新するとき
   - file: ../prompts/R1-operate.md
     topic: 依頼に必要なローカルのコマンドだけを選ぶ規則
     read_when: operate 局面
@@ -25,14 +31,16 @@ machine_readable:
   - ../workflow-manifest.json
   - ../schemas/run-report.schema.json
   - ../../../references/invariants.json
+  - ../../../references/cloudflare-sources.json
 human_readable:
   - operations.md
+  - cloudflare-operations.md
   - ../prompts/R1-operate.md
   - ../prompts/R2-report.md
   - ../prompts/R3-weekly-essence.md
 scripts:
   - path: ../../../scripts/run.py
-    purpose: status・insights・db・weekly --prepare-only（collect と準備だけでない weekly は定期ジョブ）
+    purpose: status・insights・db・cloudflare・weekly --prepare-only（collect と準備だけでない weekly は定期ジョブ）
   - path: ../../../scripts/check_report.py
     purpose: 報告の施策が記録と一致し、source が実在するかの機械検査
   - path: ../../../scripts/check_invariants.py

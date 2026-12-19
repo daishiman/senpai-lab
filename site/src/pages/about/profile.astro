@@ -1,15 +1,25 @@
 ---
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import PageIntro from '../../components/PageIntro.astro'
+import PageOutline from '../../components/PageOutline.astro'
+import PhraseText from '../../components/PhraseText.astro'
 import ProfilePhoto from '../../components/ProfilePhoto.astro'
 import SectionCount from '../../components/SectionCount.astro'
-import { currentChallenge } from '../../data/works'
+import { challengePath, currentChallenge, hyogoAiLabel, workPath } from '../../data/works'
 import Base from '../../layouts/Base.astro'
-import { challengePath } from '../../data/works'
-import { aboutPages, canonicalUrl, person, profilePhoto, site } from '../../lib/site-data'
+import { aboutPages, canonicalUrl, person, profilePhoto, servicePath, site } from '../../lib/site-data'
 
 const { url, label } = aboutPages.representative
-const description = `${site.brand}の代表、${site.profile.name}のこれまでの経験と、事業への思いをご紹介します。`
+const description = `${site.brand}代表の${site.profile.name}。明石を拠点に、中小企業のAI業務自動化・AI導入・法人向けAI研修を支援し、仲間と${hyogoAiLabel}を立ち上げました。`
+const outline = [
+  { href: '#person', label: '代表メッセージ' },
+  { href: '#career-title', label: 'これまでの経験' },
+  { href: '#areas-title', label: '取り組んできた領域' },
+  { href: '#principles-title', label: '支援で大切にすること' },
+  { href: '#challenge-title', label: '現在の挑戦と地域の活動' },
+  { href: '#public-profiles', label: '日々の発信' },
+  { href: '#consultation', label: 'ご相談' },
+]
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'ProfilePage',
@@ -18,69 +28,123 @@ const entity = {
 }
 ---
 
-<Base title={label} {description} {entity} shareImage={profilePhoto}>
-  <PageIntro title={label} {description} />
+<Base title={label} searchTitle={`代表紹介｜${site.profile.name}のAI活用支援と地域活動`} {description} {entity} shareImage={profilePhoto} layout="wide">
+  <PageIntro title={label} {description} compact />
+  <div class="content-split with-outline">
+    <PageOutline label="このページの内容" links={outline} />
+    <div class="content-column">
+      <section id="person" class="profile" aria-labelledby="person-name">
+        <div class="identity-row">
+          <ProfilePhoto sizes="(max-width: 640px) 25vw, 144px" eager />
+          <div class="identity">
+            <p class="eyebrow">{site.brand} 代表</p>
+            <h2 id="person-name">{site.profile.name}</h2>
+            <p class="reading subtle">{site.profile.reading}</p>
+          </div>
+        </div>
+        <div class="message">
+          <h3>AIに助けられた経験を、次の人へ</h3>
+          <p><PhraseText text="以前は仕事が思うように進まない時期があり、AIもどう使えばいいか分かりませんでした。" /></p>
+          <p><PhraseText text="AIとのやり取りを重ねるうちに、困っていることを整理し、少しずつ手順を改善できるようになりました。" /></p>
+          <p><PhraseText text="その経験から、仕事に困っている人の力になりたいと思い、AIの活用支援や研修に取り組んでいます。" /></p>
+          <div class="related-sources">
+            <p class="eyebrow">この経験について話した記事・動画</p>
+            <EvidenceLinks references={['note-learning-ai', 'youtube-ai-reflection']} />
+          </div>
+        </div>
+      </section>
 
-  <section id="person" class="profile" aria-labelledby="person-name">
-    <div class="portrait"><ProfilePhoto sizes="(max-width: 640px) 128px, 208px" eager /></div>
-    <div class="identity">
-      <p class="eyebrow">代表</p>
-      <h2 id="person-name">{site.profile.name}</h2>
-      <p class="reading subtle">{site.profile.reading}</p>
+      <section aria-labelledby="career-title">
+        <h2 id="career-title">これまでの経験</h2>
+        <dl class="career">
+          <div><dt>建設業</dt><dd><PhraseText text="工事の現場管理を経験し、業務の流れや担当者の負担を知りました。" /></dd></div>
+          <div><dt>ソフトウェア開発</dt><dd><PhraseText text="システム開発や品質管理に携わり、AIを使いながら開発の方法を試してきました。" /></dd></div>
+          <div><dt>現在</dt><dd><PhraseText text="中小企業のAI活用・業務改善を支援しています。" /></dd></div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="areas-title">
+        <h2 id="areas-title">取り組んできた領域</h2>
+        <ul class="areas">
+          <li>
+            <h3><a class="text-link" href={servicePath('workflows')}>AIによる業務の仕組み化 <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
+            <p><PhraseText text="自分の動画をもとにSNS原稿を作り、原稿を手直しした箇所とその理由を次のAIへの指示に反映する方法を公開しています。" /></p>
+            <a class="text-link" href={workPath('sns-writing')}>SNS原稿での取り組み <span class="motion-arrow" aria-hidden="true">→</span></a>
+          </li>
+          <li>
+            <h3><a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援 <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
+            <p><PhraseText text="現場の仕事を聞いて改善する箇所を見つけ、社内の担当者と業務に使うアプリを作っていく支援の方法を登壇で紹介しました。" /></p>
+            <a class="text-link" href={workPath('in-house-development')}>社内でのアプリ開発を支援する方法 <span class="motion-arrow" aria-hidden="true">→</span></a>
+          </li>
+          <li>
+            <h3><a class="text-link" href={servicePath('training')}>AIの使い方相談・研修 <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
+            <p><PhraseText text="参加者一人ひとりから仕事の疑問を聞き、その場の質問に合わせて実演や操作を行う研修の進め方を紹介しました。" /></p>
+            <a class="text-link" href={workPath('individual-training')}>仕事の疑問を一人ずつ聞く研修 <span class="motion-arrow" aria-hidden="true">→</span></a>
+          </li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="principles-title">
+        <h2 id="principles-title">支援で大切にすること</h2>
+        <p><PhraseText text="仕事の状況を伺い、実際に試した結果をもとに、担当者が続けやすい形へ整えます。" /></p>
+        <a class="text-link" href={aboutPages.approach.url}>支援方針を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+      </section>
+
+      <section aria-labelledby="challenge-title">
+        <h2 id="challenge-title">現在の挑戦と地域の活動</h2>
+        <h3>{hyogoAiLabel}</h3>
+        <p><PhraseText text="仲間と立ち上げたAI交流コミュニティで、明石でのAI交流会を主催しています。" /></p>
+        <p><span class="participant-target"><SectionCount count={currentChallenge.targetParticipants} />人規模の交流会</span><PhraseText text={`を${currentChallenge.frequency}の目安で開催していくことを目指しています。`} /></p>
+        <a class="text-link" href={challengePath}>{hyogoAiLabel}での取り組みを見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <h3 class="activity-name">明石AIラボ</h3>
+        <p><PhraseText text="AIの勉強会で、役割を決めてAIに作業を分担させる使い方を紹介しました。" /></p>
+        <a class="text-link" href="/works/akashi-ai-lab/">明石AIラボの活動を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <h3 class="activity-name">地域メディアで案内された勉強会・質問会</h3>
+        <p>2026年5月と6月に、明石商工会議所で万壽本大嗣が担当するAI勉強会・質問会の開催案内が掲載されました。</p>
+        <EvidenceLinks references={['akashi-workshop-may', 'akashi-workshop']} />
+      </section>
+
+      <section aria-labelledby="public-profiles">
+        <h2 id="public-profiles">日々の発信</h2>
+        <p><PhraseText text="仕事で試したAIの使い方や、勉強会での気づきを発信しています。" /></p>
+        <ul class="profiles">
+          {site.profile.profiles.map(profile => (
+            <li><a class="text-link" data-publication-channel={profile.id} href={profile.url}>{profile.label} <span aria-hidden="true">↗</span></a></li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="consultation">
+        <h2 id="consultation">ご相談</h2>
+        <p><PhraseText text="見直したい業務やAIの使い方について、仕事の状況からお聞かせください。" /></p>
+        <div class="consultation-links">
+          <a class="action" href="/contact/">仕事の課題を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <a class="text-link" href={aboutPages.overview.url}>事業概要を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        </div>
+      </section>
     </div>
-    <div class="message">
-      <h3>AIに助けられた経験を、次の人へ</h3>
-      <p>以前は仕事が思うように進まない時期があり、AIもどう使えばいいか分かりませんでした。AIとのやり取りを重ねるうちに、困っていることを整理し、少しずつ手順を改善できるようになりました。</p>
-      <p>その経験から、仕事に困っている人の力になりたいと思い、AIの活用支援や研修に取り組んでいます。</p>
-      <div class="related-sources">
-        <p class="eyebrow">この経験について話した記事・動画</p>
-        <EvidenceLinks references={['note-learning-ai', 'youtube-ai-reflection']} />
-      </div>
-    </div>
-  </section>
-
-  <section aria-labelledby="career-title">
-    <h2 id="career-title">これまでの経験</h2>
-    <dl class="career">
-      <div><dt>建設業</dt><dd>工事を進める現場の管理に携わり、業務の流れや仕事の負担を経験しました。</dd></div>
-      <div><dt>ソフトウェア開発</dt><dd>システム開発や品質管理に携わり、AIを使いながら開発の方法を試してきました。</dd></div>
-      <div><dt>現在</dt><dd>中小企業の業務の仕組み化、AI導入・業務改善支援、AIの使い方相談・研修に取り組んでいます。</dd></div>
-    </dl>
-  </section>
-
-  <section aria-labelledby="challenge-title">
-    <h2 id="challenge-title">現在の挑戦</h2>
-    <p>Hyogo AIでは、AIについて気軽に質問できる場を広げています。<SectionCount count={currentChallenge.targetParticipants} />人規模の交流会の開催に向けて、仲間と準備を進めています。</p>
-    <a class="text-link" href={challengePath}>取り組みを見る <span class="motion-arrow" aria-hidden="true">→</span></a>
-  </section>
-
-  <section aria-labelledby="public-profiles">
-    <h2 id="public-profiles">日々の発信</h2>
-    <p>仕事で試したAIの使い方や、勉強会での気づきを発信しています。</p>
-    <ul class="profiles">
-      {site.profile.profiles.map(profile => (
-        <li><a class="text-link" data-publication-channel={profile.id} href={profile.url}>{profile.label} <span aria-hidden="true">↗</span></a></li>
-      ))}
-    </ul>
-  </section>
+  </div>
 </Base>
 
 <style>
-  .profile { display: grid; max-width: 60rem; grid-template-columns: clamp(8rem, 18vw, 13rem) minmax(0, 1fr); grid-template-areas: 'portrait identity' 'portrait message'; gap: .7rem clamp(1.5rem, 5vw, 4rem); align-items: start; }
-  .portrait { grid-area: portrait; }
-  .identity { grid-area: identity; }
-  .message { grid-area: message; }
-  .profile h2 { margin-bottom: 0; }
+  .identity-row { display: grid; grid-template-columns: clamp(6rem, 24vw, 9rem) minmax(0, 1fr); gap: clamp(1rem, 3vw, 1.7rem); align-items: center; }
+  .message { margin-top: 1.1rem; }
+  .identity h2 { margin-bottom: 0; }
   .reading { margin: .25rem 0 0; }
-  .career { max-width: 52rem; margin: 0; }
-  .career > div { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr); gap: .35rem 1.35rem; padding-block: .9rem; border-bottom: 1px solid var(--border); }
+  .career { margin: 0; }
+  .career > div { padding-block: .65rem; border-bottom: 1px solid var(--border); }
   .career dt { font-weight: 700; }
-  .career dd { margin: 0; }
+  .career dd { margin: .2rem 0 0; }
+  .areas { list-style: none; margin: 0; padding: 0; }
+  .areas li { margin: 0; padding-block: .4rem .7rem; }
+  .areas li + li { border-top: 1px solid var(--border); }
+  .areas p { margin: 0; }
+  .activity-name { margin-top: .8rem; }
+  .participant-target { white-space: nowrap; }
   .profiles { display: flex; flex-wrap: wrap; gap: .15rem 1.5rem; margin: 0; padding: 0; list-style: none; }
   .profiles li { margin: 0; }
+  .consultation-links { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.1rem; }
   @media (max-width: 640px) {
-    .profile { grid-template-columns: clamp(5.5rem, 30vw, 8rem) minmax(0, 1fr); grid-template-areas: 'portrait identity' 'message message'; gap: 1.35rem 1rem; align-items: center; }
-    .profile h2 { font-size: clamp(1.25rem, 5.5vw, 1.65rem); }
-    .career > div { grid-template-columns: minmax(0, 1fr); }
+    .identity h2 { font-size: var(--type-h2); }
   }
 </style>

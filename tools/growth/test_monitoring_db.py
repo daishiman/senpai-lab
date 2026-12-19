@@ -100,6 +100,7 @@ class MonitoringDbTest(unittest.TestCase):
         self.assertEqual(self.query('SELECT task_id, files FROM review_tasks'), [('T1', '["a.py"]')])
         self.assertEqual(self.query('SELECT checked_at, check_key, status FROM monitor_checks ORDER BY checked_at'), [
             ('2026-12-01T09:00:00+09:00', 'public', 'ok'), ('2026-12-01T09:30:00+09:00', 'browser', 'fail')])
+        self.assertEqual(counts['partial'], [{'label': 'monitoring/history.jsonl', 'lines': [2, 3]}])
         self.assertEqual(oct((self.local / 'analytics-history.sqlite3').stat().st_mode & 0o777), '0o600')
 
     def test_ingest_is_idempotent_and_replaces_changed_days(self):
@@ -132,11 +133,12 @@ class MonitoringDbTest(unittest.TestCase):
         self.assertEqual(rows['site_health']['count'], 2)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            self.assertEqual(mdb.main(['ingest'], self.root, self.monitor), 0)
+            self.assertEqual(mdb.main(['ingest'], self.root, self.monitor), 1)
             self.assertEqual(mdb.main(['summary'], self.root), 0)
         text = output.getvalue()
         self.assertIn('取り込み 0件', text)
         self.assertIn('読めない記録 3件', text)
+        self.assertIn('読めない行 2件: monitoring/history.jsonl（2, 3行目）', text)
         self.assertIn('| アクセス | セッション数 | 毎日 | 2026-12-01 | 1 | 12 |', text)
         self.assertIn('| AI検索 | 生成AI面の表示回数 | 毎日 | 記録なし | 0 |  |', text)
         catalog = self.root / 'knowledge/monitoring/catalog.json'
@@ -182,6 +184,52 @@ class MonitoringDbTest(unittest.TestCase):
         finally:
             mdb.units = original
         self.assertEqual(seen, [Path.home() / '.senpai-lab/monitoring/history.jsonl'])
+
+    def test_skipped_units_fail_and_only_those_units_are_imported_again(self):
+        self.seed()
+        self.assertEqual(mdb.main(['ingest'], self.root, self.monitor), 1)
+        self.assertEqual(self.query("SELECT value FROM daily_metrics WHERE metric = 'sessions'"), [(12.0,)])
+        write(self.local / 'daily/2026-12-02/overall.json', {'date': '2026-12-02', 'limited': False, 'rows': {'/': [2, 1]}})
+        write(self.local / 'aio/2026-12-06/status.json', {'status': 'ok', 'detail': '確認'})
+        run = self.local / 'cross-review/20261202-090000'
+        write(run / 'run.json', {'stamp': '20261202-090000', 'created': '2026-12-02T09:00:00+09:00', 'files': 1})
+        write(run / 'verify/checks.json', {'tests_ok': True, 'gaps': {'verdict': 'pass', 'missing': []}})
+        write(run / 'tasks.json', [])
+        write(self.monitor, json.dumps({'checked_at': '2026-12-01T09:00:00+09:00', 'checks': [
+            {'key': 'public', 'label': '独自ドメイン', 'status': 'ok', 'detail': '正常'}]}) + '\n')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(mdb.main(['ingest'], self.root, self.monitor), 0)
+        self.assertIn('取り込み 4件', output.getvalue())
+        self.assertNotIn('読めない記録', output.getvalue())
+        self.assertNotIn('読めない行', output.getvalue())
+        self.assertEqual(self.query("SELECT value FROM daily_metrics WHERE metric = 'sessions'"), [(12.0,)])
+        self.assertEqual(self.query("SELECT status FROM job_runs WHERE kind = 'aio'"), [('ok',)])
+
+    def test_broken_monitor_lines_keep_good_rows_and_stay_for_retry(self):
+        good = {'checked_at': '2026-12-01T09:00:00+09:00',
+                'checks': [{'key': 'public', 'label': '独自ドメイン', 'status': 'ok', 'detail': '正常'}]}
+        later = {'checked_at': '2026-12-01T10:00:00+09:00',
+                 'checks': [{'key': 'public', 'label': '独自ドメイン', 'status': 'fail', 'detail': '応答なし'}]}
+        write(self.monitor, '\n'.join([json.dumps(good), '', '{途中で切れた行', json.dumps(later)]) + '\n')
+        counts = mdb.ingest(self.root, self.monitor)
+        self.assertEqual(counts['partial'], [{'label': 'monitoring/history.jsonl', 'lines': [3]}])
+        self.assertEqual(counts['imported'], 0)
+        self.assertEqual(self.query('SELECT checked_at, status FROM monitor_checks ORDER BY checked_at'),
+                         [('2026-12-01T09:00:00+09:00', 'ok'), ('2026-12-01T10:00:00+09:00', 'fail')])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM ingested_files WHERE path = 'monitoring/history.jsonl'"), [(0,)])
+        again = mdb.ingest(self.root, self.monitor)
+        self.assertEqual(again['partial'], counts['partial'])
+        self.assertEqual(again['unchanged'], 0)
+        self.assertEqual(self.query('SELECT COUNT(*) FROM monitor_checks'), [(2,)])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(mdb.main(['ingest'], self.root, self.monitor), 1)
+        self.assertIn('読めない行 1件: monitoring/history.jsonl（3行目）', output.getvalue())
+        write(self.monitor, '\n'.join([json.dumps(good), json.dumps(later)]) + '\n')
+        fixed = mdb.ingest(self.root, self.monitor)
+        self.assertEqual((fixed['partial'], fixed['imported']), ([], 1))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM ingested_files WHERE path = 'monitoring/history.jsonl'"), [(1,)])
 
 
 if __name__ == '__main__':

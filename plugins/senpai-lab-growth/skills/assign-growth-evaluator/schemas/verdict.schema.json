@@ -12,38 +12,55 @@
       "required": ["skill", "run_dir"],
       "properties": {
         "skill": {"type": "string", "enum": ["run-maintain-site", "run-cross-review"]},
-        "run_dir": {"type": "string", "description": "評価した記録フォルダ（リポジトリ相対パス）"}
+        "run_dir": {"type": "string", "minLength": 1, "description": "評価した記録フォルダ（リポジトリ相対パス）"}
       }
     },
     "verdict": {
       "type": "string",
       "enum": ["pass", "needs_work", "blocked"],
-      "description": "rules がすべて pass か not_applicable で mechanical の終了コードがすべて0なら pass。return_to が user の finding があれば blocked。それ以外は needs_work"
+      "description": "findings が空で rules がすべて pass か not_applicable で mechanical の終了コードがすべて0なら pass。return_to が user の finding があれば blocked。それ以外は needs_work"
     },
     "mechanical": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["script", "args", "exit_code", "failed"],
         "properties": {
           "script": {"type": "string", "enum": ["check_invariants", "check_report", "cross_review_gate"]},
-          "args": {"type": "array", "items": {"type": "string"}},
-          "exit_code": {"type": "integer"},
-          "failed": {"type": "array", "items": {"type": "string"}, "description": "status が fail の checks[].id"}
+          "args": {"type": "array", "items": {"type": "string", "minLength": 1}},
+          "exit_code": {"type": "integer", "enum": [0, 1, 2]},
+          "failed": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "status が fail の checks[].id（検査ID）。cross_review_gate には検査IDがないので reasons の文を書く。終了コード0と2では空、1では1件以上。検査IDと規則の対応は rubric.json の evaluation.mechanical[].checks にある"}
         }
       }
     },
     "rules": {
       "type": "array",
+      "minItems": 12,
+      "maxItems": 12,
+      "allOf": [
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-001"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-002"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-003"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-004"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-005"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-006"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-007"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-008"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-009"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-010"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-011"}}}},
+        {"contains": {"type": "object", "required": ["id"], "properties": {"id": {"const": "SLG-012"}}}}
+      ],
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["id", "status", "reason"],
         "properties": {
-          "id": {"type": "string", "pattern": "^SLG-[0-9]{3}$"},
+          "id": {"type": "string", "pattern": "^SLG-0(0[1-9]|1[0-2])$"},
           "status": {"type": "string", "enum": ["pass", "fail", "skip", "not_applicable"]},
-          "reason": {"type": "string", "description": "skip と not_applicable では理由が必須。pass でも確かめたファイルを書く"}
+          "reason": {"type": "string", "minLength": 1, "description": "判定の理由。空ではいけない"}
         }
       }
     },
@@ -54,15 +71,42 @@
         "additionalProperties": false,
         "required": ["rule_id", "severity", "location", "evidence", "suggested_fix", "return_to"],
         "properties": {
-          "rule_id": {"type": "string", "pattern": "^SLG-[0-9]{3}$"},
+          "rule_id": {"type": "string", "pattern": "^SLG-0(0[1-9]|1[0-2])$"},
           "severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
-          "location": {"type": "string", "description": "ファイルのパスと、分かれば :行番号 か JSON のキー"},
-          "evidence": {"type": "string", "description": "観測した内容。推測は書かない"},
-          "suggested_fix": {"type": "string"},
+          "location": {"type": "string", "minLength": 1, "description": "ファイルのパスと、分かれば :行番号 か JSON のキー"},
+          "evidence": {"type": "string", "minLength": 1, "description": "観測した内容。推測は書かない"},
+          "suggested_fix": {"type": "string", "minLength": 1},
           "return_to": {"type": "string", "enum": ["consolidate", "improve", "report", "weekly-essence", "user"]}
         }
       }
     },
     "summary": {"type": "string", "description": "呼出元が利用者に伝える2〜3文"}
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"verdict": {"const": "pass"}},
+        "required": ["verdict"]
+      },
+      "then": {
+        "properties": {
+          "rules": {
+            "items": {
+              "properties": {"status": {"enum": ["pass", "not_applicable"]}}
+            }
+          },
+          "findings": {
+            "items": {
+              "properties": {"return_to": {"enum": ["consolidate", "improve", "report", "weekly-essence"]}}
+            }
+          },
+          "mechanical": {
+            "items": {
+              "properties": {"exit_code": {"const": 0}, "failed": {"maxItems": 0}}
+            }
+          }
+        }
+      }
+    }
+  ]
 }

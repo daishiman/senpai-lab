@@ -22,6 +22,7 @@ from verify_deployed import BLOCKED_ROBOTS
 REQUIRED_PAGES = {
     "/", "/about/", "/about/approach/", "/about/profile/", "/ai-policy/", "/articles/", "/contact/",
     "/customer-harassment-policy/", "/faq/", "/news/", "/privacy/", "/services/", "/works/",
+    "/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/",
 }
 
 
@@ -57,12 +58,24 @@ class Page(HTMLParser):
         self.assets = set()
         self.interest_links = []
         self.interest_sections = []
+        self.price_cards = []
+        self._pricing_depth = 0
+        self._price_card = None
+        self._common_price_term = []
+        self._reading_common_price_term = False
         self._structured_data = None
         self._title = None
         self.feed(html)
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if tag == "p" and "common-plan-term" in attrs.get("class", "").split():
+            self._common_price_term = []
+            self._reading_common_price_term = True
+        if tag == "ul" and (self._pricing_depth or "service-pricing" in attrs.get("class", "").split()):
+            self._pricing_depth += 1
+        if self._pricing_depth == 1 and tag == "li":
+            self._price_card = []
         if attrs.get("id"):
             self.ids.append(attrs["id"])
         if tag == "h1":
@@ -101,12 +114,25 @@ class Page(HTMLParser):
             self._structured_data = []
 
     def handle_data(self, data):
+        if self._price_card is not None:
+            self._price_card.append(data)
+        if self._reading_common_price_term:
+            self._common_price_term.append(data)
         if self._structured_data is not None:
             self._structured_data.append(data)
         if self._title is not None:
             self._title.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "p" and self._reading_common_price_term:
+            self._reading_common_price_term = False
+        if tag == "li" and self._pricing_depth == 1 and self._price_card is not None:
+            self.price_cards.append(re.sub(r"\s+", "", "".join(self._price_card + self._common_price_term)))
+            self._price_card = None
+        if tag == "ul" and self._pricing_depth:
+            self._pricing_depth -= 1
+            if self._pricing_depth == 0:
+                self._common_price_term = []
         if tag == "title" and self._title is not None:
             self.titles.append("".join(self._title).strip())
             self._title = None
@@ -210,14 +236,63 @@ def link_issues(pages, origin, file_exists):
     return issues
 
 
+def required_price_text(price):
+    """正本の金額・単位・税区分・最低期間を実際の表示文と照合する。"""
+    amount = price["amount"]
+    unit = {"month": "／月", "two-hours": "／2時間", "project": ""}[price["unit"]]
+    tax = price["tax"]
+    text = [price["name"], f"{amount:,}円〜{unit}"]
+    if tax == "exclusive":
+        text.append("（税抜）")
+    elif tax == "included":
+        text.append("（税込）")
+    else:
+        text.append("税の扱いは見積もり時にご案内")
+    if months := price.get("minimumMonths"):
+        text.append(f"最低契約期間{months}か月")
+    return [re.sub(r"\s+", "", item) for item in text]
+
+
+def service_content_issues(pages, services):
+    issues = []
+    all_prices = [price for service in services for price in service.get("prices", [])]
+    expected_prices = {"/services/": all_prices, "/contact/": all_prices}
+    for service in services:
+        route = f"/services/{service['slug']}/"
+        expected_prices[route] = service.get("prices", [])
+        if route in pages:
+            required = {"scenarios", "support", "approach", "deliverables", "agreement", "related"}
+            if missing := sorted(required.difference(pages[route].ids)):
+                issues.append(f"{route} サービス詳細の必須項目がありません。{', '.join(missing)}")
+            if "/contact/" not in pages[route].links:
+                issues.append(f"{route} 相談窓口へのリンクがありません。")
+    for route, prices in expected_prices.items():
+        if route not in pages:
+            continue  # 必須URL検査が報告する。
+        cards = pages[route].price_cards.copy()
+        for price in prices:
+            expected = required_price_text(price)
+            match = next((card for card in cards if all(part in card for part in expected)
+                          and len(re.findall(r"\d[\d,]*円〜", card)) == 1), None)
+            if match is None:
+                issues.append(f"{route} 料金・契約期間の表示が正本と一致していません。{price['name']}")
+            else:
+                cards.remove(match)
+        if cards:
+            issues.append(f"{route} 正本に対応しない料金表示があります。")
+    return issues
+
+
 def robots_issues(content, origin):
     directives = []
     for line in content.splitlines():
         key, separator, value = line.split("#", 1)[0].partition(":")
         if separator:
             directives.append((key.strip().lower(), value.strip()))
-    if (("user-agent", "*") not in directives or ("allow", "/") not in directives
-            or any(key == "disallow" and value for key, value in directives)):
+    access = [(key, value) for key, value in directives if key in {"user-agent", "allow", "disallow"}]
+    public_rules = {("allow", "/"), ("disallow", "/admin"), ("disallow", "/api")}
+    if (not access or access[0] != ("user-agent", "*")
+            or len(access) != 4 or set(access[1:]) != public_rules):
         return ["robots.txtのアクセス指定を確認してください。"]
     sitemaps = [value for key, value in directives if key == "sitemap"]
     if sitemaps != ([f"{origin}/sitemap.xml"] if origin else []):
@@ -270,6 +345,9 @@ def verify(dist, origin, expected_routes=("/",)):
         file = (dist / unquote(target.path).lstrip("/")).resolve()
         return file.is_relative_to(dist.resolve()) and file.is_file()
     failures.extend(link_issues(pages, origin, file_exists))
+    if {"/services/", "/contact/"}.issubset(expected_routes):
+        config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
+        failures.extend(service_content_issues(pages, config["services"]))
     for route, page in pages.items():
         for reference in page.assets:
             target = same_origin_reference(origin, route, reference)
@@ -312,7 +390,7 @@ def main():
         print("\n".join(issues), file=sys.stderr)
         return 1
     mode = "本番設定" if args.origin else "プレビュー設定"
-    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・サイトマップ・内部リンク・計測識別子は正常です。")
+    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・サイトマップ・内部リンク・計測識別子・サービス構成と料金表示は正常です。")
     return 0
 
 

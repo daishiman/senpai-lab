@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit, parse_qs
 
 import gmail_inbound as inbound
+import integration_http
 
 
 NOW = int(datetime(2026, 12, 19, tzinfo=timezone.utc).timestamp())
@@ -41,13 +42,14 @@ def not_found():
 
 class CoreTest(unittest.TestCase):
     def test_request_uses_no_redirect_and_validates_json(self):
-        self.assertIsNone(inbound.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://unrelated.invalid'))
+        self.assertIsNone(integration_http.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://unrelated.invalid'))
         opener = MagicMock()
-        with patch.object(inbound, 'build_opener', return_value=opener) as make:
+        with patch.object(integration_http, 'build_opener', return_value=opener) as make:
             opener.open.return_value = BytesIO(b'{"ok":true}')
             self.assertEqual(inbound.request_json('https://example.invalid', {'X-secret': 'example'}, b'{}'), {'ok': True})
-            self.assertIsInstance(make.call_args.args[0], inbound.NoRedirect)
+            self.assertIsInstance(make.call_args.args[0], integration_http.NoRedirect)
             self.assertEqual(opener.open.call_args.args[0].get_method(), 'POST')
+            self.assertEqual(opener.open.call_args.kwargs['timeout'], 25)
             opener.open.return_value = BytesIO(b'[]')
             with self.assertRaises(ValueError):
                 inbound.request_json('https://example.invalid', {})

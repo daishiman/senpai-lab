@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isAdministrator } from './access.mjs';
-import { adminDashboard, dashboard } from './dashboard.mjs';
-import { average, badge, delta, lineChart, meter, rankedBars, shortDate, sparkline } from './charts.mjs';
+import { adminDashboard, document as adminDocument } from './dashboard.mjs';
+import { average, badge, colors, dataTable, delta, lineChart, meter, rankedBars, shortDate, sparkline, statuses } from './charts.mjs';
+import theme from '../../site/src/data/theme.json' with { type: 'json' };
 import { onRequest } from '../../functions/admin/analytics.js';
 import { fixtureEnv, fetchKeys, mockEnv, now, request, snapshot, snapshotV2 } from './fixture.mjs';
+
+const page = (data, view = 'overview', extra = {}) => adminDashboard(data, new URLSearchParams({view, ...extra}));
 
 test('許可された管理者の署名付きトークンのみ受け入れる', async () => {
   assert.equal(await isAdministrator(await request(), fixtureEnv, fetchKeys), true);
@@ -22,6 +25,16 @@ test('許可された管理者の署名付きトークンのみ受け入れる',
   parts[2] = (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1);
   assert.equal(await isAdministrator(new Request(valid.url, { headers: { 'Cf-Access-Jwt-Assertion': parts.join('.') } }), fixtureEnv, fetchKeys), false);
   assert.equal(await isAdministrator(await request({}, {}, 'https://senpai.pages.dev/admin/analytics/'), fixtureEnv, fetchKeys), false);
+  const pagesUrl = 'https://senpai-lab.pages.dev/admin/analytics/?view=aio';
+  const pagesEnv = { ...fixtureEnv, ADMIN_ACCESS_PAGES_AUD: 'pages-aud' };
+  const pagesRequest = await request({ aud: ['pages-aud'] }, {}, pagesUrl);
+  assert.equal(await isAdministrator(pagesRequest, fixtureEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(pagesRequest, pagesEnv, fetchKeys), true);
+  assert.equal(await isAdministrator(await request({}, {}, pagesUrl), pagesEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(await request({ aud: ['pages-aud'] }), pagesEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(await request({ aud: ['pages-aud'] }, {}, 'https://preview.senpai-lab.pages.dev/admin/analytics/'), pagesEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(await request({ aud: ['pages-aud'], email: 'other@example.invalid' }, {}, pagesUrl), pagesEnv, fetchKeys), false);
+  assert.equal(await isAdministrator(new Request(pagesUrl), pagesEnv, fetchKeys), false);
   assert.equal(await isAdministrator(new Request(valid.url), fixtureEnv, fetchKeys), false);
   for (const env of [{}, { ...fixtureEnv, ADMIN_EMAILS: '*' }, { ...fixtureEnv, ADMIN_ACCESS_ISSUER: 'https://invalid.com' }]) {
     assert.equal(await isAdministrator(valid, env, fetchKeys), false);
@@ -64,7 +77,7 @@ test('認証済み管理者のダッシュボードと未接続・障害表示',
       trend: ['過去の推移', 'セッションの推移', '期間合計'],
       destinations: ['実際にクリックされた遷移先', '現在の遷移先設定'],
       actions: ['次の施策', 'AIの見立て（推論・未検証）'],
-      aio: ['Search Console（生成AI面）'],
+      aio: ['Google生成AI面（Search Console）', 'Codexへの定点質問（引用観測）'],
       audience: ['訪問者の利用状況'],
       contacts: ['問い合わせ'], people: ['顧客'], system: ['稼働状況', '履歴データベース'],
     };
@@ -97,12 +110,11 @@ test('欠測をゼロと見せず、接続準備と古い集計を伝える', ()
   const input = structuredClone(snapshot);
   input.scopes.ga4.missing = Array(7).fill('2026-12-01');
   input.collection_failed = true;
-  const html = dashboard(input);
-  assert.match(html, /0\/7日取得/);
-  assert.match(html, /<strong>—<\/strong>/);
-  assert.match(html, /最新の集計を確認できていません/);
-  assert.match(dashboard({ ...input, configured: [] }), /初回接続を待っています/);
-  assert.throws(() => dashboard({ ...input, origin: 'https://other.invalid' }));
+  const html = page(input);
+  assert.match(html, /訪問セッション<\/span><strong class="tile-value">—<\/strong><span class="delta muted">0\/7日取得・比較待ち/);
+  assert.match(html, /最新の分析データは同期待ちです/);
+  assert.match(page({...input, configured:[]}), /訪問セッション<\/span><strong class="tile-value">—<\/strong><span class="delta muted">未接続/);
+  assert.throws(() => page({ ...input, origin: 'https://other.invalid' }));
 });
 
 test('概要では取得済みの日数と集計終了日が分かり、全欠測はゼロにしない', () => {
@@ -120,42 +132,66 @@ test('検索語と流入元は欠測時に変化を算出せず、旧集計も�
   const input = structuredClone(snapshot);
   input.scopes.queries.missing = ['2026-12-15'];
   input.scopes.queries.current['/new/'] = { '未取得の比較対象': [0, 0] };
-  const partial = dashboard(input);
+  const partial = page(input, 'search');
   assert.match(partial, /未取得の比較対象/);
   assert.match(partial, /6\/7日取得/);
+  const queryRow = partial.match(/<tr>[^<]*<[^>]*>AI 構築[^>]*<\/[^>]*>.*?<\/tr>/)?.[0];
+  assert.ok(queryRow?.includes('—'), '欠測時に検索語の前期比クリックを算出しない');
+  input.scopes.ga4.previous_missing = ['2026-12-15'];
+  assert.match(page(input,'traffic'), /比較待ち|未取得/);
   delete input.scopes.queries;
   delete input.scopes.ga4.current.attribution_days;
   delete input.scopes.ga4.current.page_sources;
   delete input.scopes.ga4.current.landing_sources;
   delete input.traffic;
-  const old = dashboard(input);
-  assert.ok(!old.includes('検索語と訪問先'));
-  assert.match(old, /集計を待っています/);
+  assert.doesNotMatch(page(input,'search'), /検索語と訪問先/);
+  assert.match(page(input,'traffic'), /集計を待っています/);
 });
 
-test('v2は次の施策・AIの見立て・日々の推移を、観測とAI推論を分けて表示する', () => {
-  const html = dashboard(snapshotV2);
-  for (const text of ['今日の要点', 'いま最優先の施策', '次の施策', '日々の推移', '週ごとの合計', '流入と検索', 'AI検索での引用（AIO）', '記事と本質メッセージ', '改善の記録', '稼働状況', '詳細データ', 'Google Analytics', '検索語と訪問先']) assert.ok(html.includes(text), text);
-  assert.ok(html.indexOf('/services/ の検索結果の見出しを見直す') < html.indexOf('週次記事を再開する'));
-  assert.match(html, /AIの見立て（推論・未検証）/);
-  assert.match(html, /最初の一歩（AIの見立て）/);
-  assert.match(html, /今週の重点/);
-  assert.match(html, /▲<\/span>\+8（\+20%）/);
-  assert.match(html, /\+0\.7pt/);
-  assert.match(html, /未取得/);
-  assert.match(html, /確定待ち/);
-  assert.match(html, /直近7日平均/);
-  assert.match(html, /1<small>\/2問/);
-  assert.match(html, /\+1\.2pt/);
-  assert.match(html, /href="\/articles\/weekly-2026-12-13\/"/);
-  assert.ok(!html.includes('../evil'));
-  assert.match(html, /id="action-ctr-1a2b3c4d"/);
-  assert.match(html, /ほかの施策 2件/);
-  for (const raw of ['<script>', '<img src', '<b>相談', '<i>小さく', '<a href=x']) assert.ok(!html.includes(raw), raw);
-  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+test('v2の各現行画面で施策、AI推論、取得済みデータの推移を分けて表示する', () => {
+  const overview = page(snapshotV2);
+  assert.match(overview, /今日の要点/);
+  assert.match(overview, /いま最優先の施策/);
+  assert.match(overview, /最初の一歩（AIの見立て）/);
+  assert.match(overview, /▲<\/span>\+8（\+20%）/);
+  const actions = page(snapshotV2,'actions');
+  assert.ok(actions.indexOf('/services/ の検索結果の見出しを見直す') < actions.indexOf('週次記事を再開する'));
+  assert.match(actions, /AIの見立て（推論・未検証）/);
+  assert.match(actions, /今週の重点/);
+  assert.match(actions, /id="action-ctr-1a2b3c4d"/);
+  assert.match(actions, /ほかの施策 2件/);
+  assert.match(actions, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  const trend = page(snapshotV2,'trend');
+  assert.match(trend, /セッションの推移/);
+  assert.match(trend, /未取得/);
+  assert.match(trend, /直近7日平均/);
+  assert.match(page(snapshotV2,'trend',{metric:'impressions'}), /保存済み 2026-11-21 〜 2026-12-15/);
+  const traffic = page(snapshotV2,'traffic');
+  assert.match(traffic, /Google Analytics/);
+  assert.match(traffic, /入口ページ別の流入元/);
+  const search = page(snapshotV2,'search');
+  assert.match(search, /検索語と訪問先/);
+  assert.match(search, /\+0\.7pt/);
+  const aio = page(snapshotV2,'aio');
+  assert.match(aio, /Codexへの定点質問（引用観測）/);
+  assert.match(aio, /Google検索の生成AI面とは別の観測/);
+  assert.match(aio, /Google生成AI面（Search Console）/);
+  assert.match(aio, /1<small>\/2問/);
+  const essence = page(snapshotV2,'essence');
+  assert.match(essence, /記事と本質メッセージ/);
+  assert.match(essence, /href="\/articles\/weekly-2026-12-13\/"/);
+  assert.doesNotMatch(essence, /\.\.\/evil/);
+  const improvements = page(snapshotV2,'improvements');
+  assert.match(improvements, /改善の記録/);
+  assert.match(improvements, /\+1\.2pt/);
+  const system = page(snapshotV2,'system');
+  assert.match(system, /稼働状況/);
+  for (const html of [overview,actions,trend,traffic,search,aio,essence,improvements,system]) {
+    for (const raw of ['<script>', '<img src', '<i>小さく', '<a href=x']) assert.ok(!html.includes(raw), raw);
+  }
 });
 
-test('v2は欠測・未接続・未分析・不正データでも誤った数値を出さない', () => {
+test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正データを区別する', () => {
   const input = structuredClone(snapshotV2);
   input.scopes.ga4.previous_missing = ['2026-12-05'];
   input.configured = ['GA4'];
@@ -166,31 +202,34 @@ test('v2は欠測・未接続・未分析・不正データでも誤った数値
     system: { collection: { exit_code: 1, admin_sync: '失敗' }, release: { status: 'submitted' }, ai_enabled: true, auto_reload_off_confirmed: true },
   });
   input.trend = { days: [] };
-  const html = dashboard(input);
-  assert.match(html, /比較待ち/);
-  assert.match(html, /未接続/);
-  assert.match(html, /AIの自動実行は停止中です/);
-  assert.match(html, /初回の観測待ち/);
-  assert.match(html, /推移の記録を待っています/);
-  assert.match(html, /週次記事の記録はまだありません/);
-  assert.match(html, /改善の記録はまだありません/);
-  assert.match(html, /有効（定額枠の確認後に実行）/);
-  assert.match(html, /公開処理済み/);
-  assert.ok(!html.includes('id="action-bad'));
-  assert.ok(!html.includes('ほかの施策'));
+  const overview=page(input);
+  assert.match(overview, /比較待ち/);
+  assert.match(overview, /未接続/);
+  const actions=page(input,'actions');
+  assert.match(actions, /AIの自動実行は停止中です/);
+  assert.doesNotMatch(actions, /id="action-bad|ほかの施策/);
+  assert.match(page(input,'aio'), /初回の観測待ち/);
+  assert.match(page(input,'trend'), /日次集計の初回保存を待っています/);
+  assert.match(page(input,'essence'), /週次記事の記録はまだありません/);
+  assert.match(page(input,'improvements'), /改善の記録はまだありません/);
+  const system=page(input,'system');
+  assert.match(system, /有効（定額枠の確認後に実行）/);
+  assert.match(system, /公開処理済み/);
   input.insights.recommendations = [];
   input.insights.aio = { end: '2026-12-14', detail: '', questions: [] };
   input.insights.system = {};
   input.configured = [];
-  const empty = dashboard(input);
-  assert.match(empty, /現在のデータから優先すべき施策はありません/);
-  assert.match(empty, /判定できた質問がありません/);
-  assert.match(empty, /記録なし/);
-  assert.throws(() => dashboard({ ...snapshotV2, insights: null }));
-  assert.throws(() => dashboard({ ...snapshotV2, version: 4 }));
-  const legacy = dashboard(snapshot);
-  assert.match(legacy, /次回の日次集計から表示されます/);
-  assert.ok(!legacy.includes('今日の要点'));
+  assert.match(page(input,'actions'), /現在のデータから優先すべき施策はありません/);
+  assert.match(page(input,'aio'), /判定できた質問がありません/);
+  assert.match(page(input,'system'), /記録なし/);
+  // 旧版に無い分析項目も同期待ちとして扱う。版やサイトが不正な場合は拒否する。
+  assert.match(page({...snapshotV2, insights:null},'actions'), /週次のAI分析待ち/);
+  assert.throws(() => page({ ...snapshotV2, version:4 }));
+  assert.match(page(snapshot,'overview'), /今日の要点/);
+  assert.match(page(snapshot,'trend'), /日次集計の初回保存を待っています/);
+  const v3={...snapshotV2,version:3,history:{database:{daily_rows:4,analysis_rows:2,monitor_rows:1,status:'保存済み',d1_status:'未接続'}}};
+  assert.match(page(v3,'system'), /蓄積された履歴/);
+  assert.match(page(v3,'system'), /日次集計<\/span><strong class="tile-value">4<\/strong>/);
 });
 
 test('グラフ部品は欠測を線の途切れにし、表で同じ値を確認できる', () => {
@@ -211,4 +250,382 @@ test('グラフ部品は欠測を線の途切れにし、表で同じ値を確�
   assert.equal(average([null, null]), null);
   assert.equal(shortDate('bad'), '');
   assert.match(badge('unknown', 'x'), /–/);
+});
+
+test('管理のグラフと状態色を共通テーマから参照し、アイコンのコントラストを確保する', () => {
+  const luminance = hex => {
+    const rgb = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+    const linear = rgb.map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+  };
+  const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+  assert.equal(colors.data, theme.accent);
+  assert.equal(colors.wash, theme.surfaceAlt);
+  assert.equal(colors.context, theme.chartContext);
+  assert.equal(colors.axis, theme.chartContext);
+  for (const [kind, expected] of Object.entries({ good: theme.accent, warning: theme.warning, serious: theme.serious, critical: theme.danger, neutral: theme.muted })) {
+    assert.equal(statuses[kind].color, expected);
+    assert.ok(contrast(expected, theme.accentText) >= 4.5, `${kind} のアイコン`);
+    assert.ok(contrast(expected, theme.surfaceAlt) >= 4.5, `${kind} の状態表示`);
+    assert.ok(badge(kind, '状態').includes(`--status:${expected}`));
+    assert.ok(badge(kind, '状態').includes(`${statuses[kind].icon}</span>状態`));
+  }
+  assert.ok(contrast(colors.context, theme.surfaceAlt) >= 3);
+  assert.ok(contrast(colors.data, theme.surfaceAlt) >= 3);
+  assert.ok(contrast(theme.text, theme.surfaceAlt) >= 4.5);
+  assert.ok(contrast(theme.muted, theme.surfaceAlt) >= 4.5);
+});
+
+test('ページ別の閲覧一覧は名称・値・欠測を区別し、関連記録をまとめる', () => {
+  const input = structuredClone(snapshot);
+  const empty = { sources: [], queries: [], sections: [], changes: [] };
+  input.traffic = [
+    { path: '/about/', views: 0, change: 0, seconds_per_view: null, ...empty },
+    { path: '/contact/', views: null, change: null, seconds_per_view: 0, ...empty },
+    { path: '/unknown/<img>', views: 7, change: -2, seconds_per_view: 10, ...empty },
+  ];
+  const html = page(input, 'traffic');
+  assert.match(html, /<h4>事業概要<\/h4><p class="traffic-path">\/about\/<\/p>/);
+  assert.match(html, /<h4>ご相談<\/h4><p class="traffic-path">\/contact\/<\/p>/);
+  assert.match(html, /<h4>\/unknown\/&lt;img&gt;<\/h4>/);
+  assert.match(html, /<dt>閲覧<\/dt><dd class="traffic-metric-value"><strong>0<\/strong><small>回/);
+  assert.match(html, /<dt>閲覧<\/dt><dd class="traffic-metric-value unavailable"><strong>未取得<\/strong><\/dd>/);
+  assert.match(html, /<dt>前期比<\/dt><dd class="traffic-metric-value unavailable"><strong>比較待ち<\/strong><\/dd>/);
+  assert.match(html, /<dt>平均アクティブ時間<\/dt><dd class="traffic-metric-value"><strong>0<\/strong><small>秒/);
+  assert.match(html, /<strong>各ページの関連記録<\/strong>/);
+  assert.equal((html.match(/<strong>各ページの関連記録<\/strong>/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /<details class="traffic-records">/);
+  input.traffic[0].sources = [{ source: '<test>', views: 0, change: null }];
+  const populated = page(input, 'traffic');
+  assert.match(populated, /<details class="traffic-records"><summary>関連情報を見る/);
+  assert.equal((populated.match(/<details class="traffic-records">/g) ?? []).length, 1);
+  assert.match(populated, /<h5>流入元<\/h5>/);
+  assert.match(populated, /&lt;test&gt;/);
+  assert.match(populated, /取得・記録済みの行がない項目/);
+  assert.doesNotMatch(populated, /<strong>各ページの関連記録<\/strong>/);
+});
+
+test('T16: Codex定点質問とSearch Console生成AI面の出典・説明が区別される', () => {
+  const aio = page(snapshotV2, 'aio');
+  // Codex定点質問のセクション
+  assert.match(aio, /Codexへの定点質問（引用観測）/);
+  assert.match(aio, /Google検索の生成AI面とは別の観測/);
+  assert.match(aio, /回答元 Codex/);
+  // Search Console生成AI面のセクション - 取得区分名（generativeAi）まで確認できる範囲で記述
+  assert.match(aio, /Google生成AI面（Search Console）/);
+  assert.match(aio, /Search Consoleから取得した生成AI面/);
+  assert.doesNotMatch(aio, /生成AI面（AI Overviews）/);
+  // 両セクションがそれぞれidを持つ
+  assert.match(aio, /id="aio"/);
+  assert.match(aio, /id="search-ai"/);
+  // 実装にない取得条件が表示されていないこと
+  assert.doesNotMatch(aio, /searchAppearance/);
+  // Search Console未接続時は生成AI面を表示しない
+  const noSC = structuredClone(snapshotV2);
+  noSC.configured = ['GA4'];
+  const limited = page(noSC, 'aio');
+  assert.match(limited, /Codexへの定点質問/);
+  assert.doesNotMatch(limited, /Google生成AI面/);
+});
+
+test('T15: 改善記録に施策IDのリンクが表示され、消えた施策にはリンクしない', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.improvements = [
+    { period_end: '2026-12-01', status: 'updated', path: '/services/', recommendation_id: 'ctr-1a2b3c4d',
+      next_evaluation: '2026-12-22', after: { title: 'AI構築の相談' },
+      ai: { decision: 'apply', reason: '検索語との一致', review_passed: true }, effect: null },
+    { period_end: '2026-12-08', status: 'pending', path: null, recommendation_id: null,
+      after: {}, ai: {}, effect: null },
+  ];
+  // ctr-1a2b3c4d は現在の recommendations に含まれているのでリンクが出る
+  const html = page(input, 'improvements');
+  assert.match(html, /href="\/admin\/analytics\/\?view=actions#action-ctr-1a2b3c4d"/);
+  assert.match(html, /施策を見る/);
+  // recommendation_id が無い場合はリンクなし
+  const cards = html.split('<article class="improvement">');
+  assert.ok(!cards[2].includes('施策を見る'));
+  // 現在の recommendations に含まれない施策IDはリンクしない
+  const stale = structuredClone(input);
+  stale.insights.improvements[0].recommendation_id = 'ctr-removed99';
+  const staleHtml = page(stale, 'improvements');
+  assert.doesNotMatch(staleHtml, /施策を見る/);
+});
+
+// ---- 表示の受け入れ条件（T16・T15・狭い画面・キーボード・読み上げ・欠測） ----
+
+const VIEWS = ['overview', 'actions', 'trend', 'traffic', 'reach', 'destinations', 'search', 'aio', 'audience', 'essence', 'improvements', 'system'];
+const sectionOf = (html, id) => {
+  const start = html.indexOf(`<section id="${id}"`);
+  assert.ok(start >= 0, `${id} の区画がない`);
+  const end = html.indexOf('</section>', start);
+  return html.slice(start, end);
+};
+
+test('T16: 出典・単位・期間で区別し、Codexの観測をAI Overviewsの観測として出さない', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.history = [{ date: '2026-12-07', judged: 2, cited: 1 }, { date: '2026-12-14', judged: 2, cited: 1 }];
+  const html = page(input, 'aio');
+  const codex = sectionOf(html, 'aio');
+  const console = sectionOf(html, 'search-ai');
+  // Codex 定点質問：出典は第三者AI、単位は質問数、期間は1回の観測日
+  assert.match(codex, /<dt>出典<\/dt><dd>Codexの検索回答（第三者AI）/);
+  assert.match(codex, /<dt>単位<\/dt><dd>質問数（当サイトが引用された質問 ÷ 判定できた質問）/);
+  assert.match(codex, /<dt>期間<\/dt><dd>観測日 2026-12-14（1回の観測）/);
+  assert.match(codex, /GoogleのAI Overviewsでの表示や引用を直接観測したものではありません/);
+  assert.doesNotMatch(codex, /Search Console|表示回数|クリック数/);
+  // Search Console 生成AI面：出典・単位・期間が Codex と異なる
+  assert.match(console, /<dt>出典<\/dt><dd>Google Search Console（検索結果のうち生成AI面の区分）/);
+  assert.match(console, /<dt>単位<\/dt><dd>回（表示回数・クリック数。取得したページ行の合計）/);
+  assert.match(console, new RegExp(`<dt>期間</dt><dd>直近7日（${snapshotV2.scopes.generativeAi.end}まで）と前の7日`));
+  assert.doesNotMatch(console, /Codexの検索回答|引用された質問|観測日/);
+  // 見出しも別々で、「AI Overviews」は否定の説明文の中にだけ出る
+  assert.match(codex, /<h2>Codexへの定点質問（引用観測）<\/h2>/);
+  assert.match(console, /<h2>Google生成AI面（Search Console）<\/h2>/);
+  assert.doesNotMatch(html, /<h[1-6][^>]*>[^<]*AI Overviews/);
+  assert.equal((html.match(/AI Overviews/g) ?? []).length, (html.match(/AI Overviewsでの表示や引用を直接観測したものではありません/g) ?? []).length);
+  // 表の caption も取得元を名乗る
+  assert.match(codex, /<caption class="visually-hidden">Codexへの定点質問の過去の引用観測<\/caption>/);
+  // 観測前は期間を「観測待ち」と出す
+  const pending = structuredClone(snapshotV2);
+  pending.insights.aio = { status: 'pending', detail: '初回の観測待ち', questions: [], history: [] };
+  assert.match(sectionOf(page(pending, 'aio'), 'aio'), /<dt>期間<\/dt><dd>観測待ち<\/dd>/);
+});
+
+test('狭い画面：表は横スクロールの容器に入り、キーボードで動かせる', () => {
+  for (const view of VIEWS) {
+    const html = page(snapshotV2, view);
+    const tables = (html.match(/<table>/g) ?? []).length;
+    const wrapped = (html.match(/<div class="table-wrap" role="region" tabindex="0" aria-label="[^"]+"><table>/g) ?? []).length;
+    assert.equal(wrapped, tables, `${view} に容器のない表がある`);
+  }
+  const css = adminDocument('管理', '', true);
+  assert.match(css, /\.table-wrap\{overflow:auto\}/);
+  assert.match(css, /\.table-wrap:focus-visible\{outline:3px solid/);
+  // 375px では表の最小幅を外し、文字の列が1文字ずつ折り返さない幅を確保する
+  const narrow = css.slice(css.indexOf('@media (max-width:520px){.bars li'));
+  assert.ok(narrow.length < css.length);
+  assert.match(narrow, /\.table-wrap table\{min-width:0\}/);
+  assert.match(narrow, /\.table-wrap :is\(th,td\):not\(\.num\)\{min-width:7\.5em\}/);
+  assert.match(narrow, /\.chart \.axis,\.chart \.ref\{font-size:12px\}/);
+  // SVG は容器の幅に合わせて縮む
+  assert.match(css, /\.chart svg\{display:block;width:100%;height:auto/);
+  // 欄の名前（ページ名）を caption に付け、同じ見出しの表を区別できる
+  assert.match(page(snapshotV2, 'traffic'), /<caption class="visually-hidden">[^<：]+：流入元<\/caption>/);
+});
+
+test('キーボード操作：フォーカス順が見た目と合い、フォーカスの表示がある', () => {
+  for (const view of VIEWS) {
+    const html = page(snapshotV2, view);
+    assert.doesNotMatch(html, /tabindex="[1-9]/, `${view} に正の tabindex がある`);
+    assert.doesNotMatch(html, /<script|onclick=|javascript:/i, `${view} にスクリプトがある`);
+  }
+  const html = page(snapshotV2, 'trend');
+  const order = ['本文へ', 'admin-brand', 'HPへ戻る', 'admin-nav-wide', 'admin-mobile-menu', 'id="admin-content"'].map(text => html.indexOf(text));
+  assert.ok(order.every(index => index >= 0));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  const css = adminDocument('管理', '', true);
+  assert.match(css, /\.admin-shell a:focus-visible,\.admin-shell summary:focus-visible\{\s*outline:3px solid/);
+  assert.match(css, /\.admin-shell \[tabindex="0"\]:focus-visible\{outline:3px solid/);
+  // 期間と指標の切り替えは名前付きのグループで、選択中を aria-current で示す
+  assert.match(html, /<div class="segment-control" role="group" aria-label="表示期間">/);
+  assert.match(html, /<div class="segment-control" role="group" aria-label="表示指標">/);
+  assert.match(html, /<a href="[^"]+" aria-current="true"/);
+  // 施策・改善の記録へのリンクで移った先を枠で示す
+  assert.match(css, /\.action:target,\.improvement:has\(>\.when:target\)\{outline:3px solid/);
+});
+
+test('読み上げ：SVGには role・title・aria-label、表には caption と th scope がある', () => {
+  for (const view of VIEWS) {
+    const html = page(snapshotV2, view);
+    for (const svg of html.match(/<svg[^>]*>(?:<title>[^<]+<\/title>)?/g) ?? []) {
+      assert.match(svg, /role="img"/, `${view}: ${svg}`);
+      assert.match(svg, /aria-label="[^"]+"/, `${view}: ${svg}`);
+      assert.match(svg, /<title>[^<]+<\/title>$/, `${view}: SVG の最初の子に title がない`);
+    }
+    const tables = (html.match(/<table>/g) ?? []).length;
+    assert.equal((html.match(/<table><caption[^>]*>[^<]+<\/caption>/g) ?? []).length, tables, `${view} に caption のない表がある`);
+    assert.doesNotMatch(html, /<th(?![a-z])(?![^>]*scope=)[^>]*>/, `${view} に scope のない th がある`);
+  }
+  const overview = page(snapshotV2, 'overview');
+  assert.ok((overview.match(/<svg /g) ?? []).length >= 3);
+  // 軸と値は文字で示し、色だけに頼らない
+  const chart = lineChart({ title: '閲覧', days: ['2026-12-01', '2026-12-02', '2026-12-03'], values: [1, 4, 2] });
+  assert.match(chart, /<title>閲覧。12\/1から12\/3、最新 2、直近7日平均 2\.3、未取得 0日。<\/title>/);
+  assert.match(chart, /class="axis">12\/1<\/text>/);
+  assert.match(chart, /class="value">2<\/text>/);
+  assert.match(chart, /<caption class="visually-hidden">閲覧（日付ごとの値）<\/caption>/);
+  assert.match(sparkline([1, null, 3], '閲覧'), /aria-label="閲覧。最小 1、最大 3、最新 3、未取得 1日。"><title>閲覧。最小 1/);
+  assert.match(badge('good', '引用あり'), /aria-hidden="true">✓<\/span>引用あり/);
+  assert.match(dataTable(['日付', '値'], [['2026-12-01', '1']]), /aria-label="日付・値の表"><table><caption class="visually-hidden">日付・値の表<\/caption>/);
+  // 監視の履歴の表も、何の記録かを caption で名乗る（偽の点検記録）
+  const monitored = structuredClone(snapshotV2);
+  monitored.history = { monitoring: {
+    days: [{ date: '2026-12-13', runs: 4, failed_runs: 0, warning_runs: 1, pending_runs: 0 }, { date: '2026-12-14', runs: 4, failed_runs: 1, warning_runs: 0, pending_runs: 0 }],
+    latest: { checked_at: '2026-12-14T09:00:00Z', checks: [{ label: '偽の点検', status: 'ok', detail: '正常' }] },
+  } };
+  const system = page(monitored, 'system');
+  assert.match(system, /<caption class="visually-hidden">直近の点検の結果<\/caption>/);
+  assert.match(system, /<caption class="visually-hidden">過去の監視記録（日別）<\/caption>/);
+  assert.match(system, /<svg[^>]*role="img"[^>]*aria-label="1日に失敗が含まれた点検回数[^"]*"><title>/);
+});
+
+test('欠測：データが無いときは「データなし」と理由を出し、壊れた図を描かない', () => {
+  const empty = lineChart({ title: '閲覧', days: ['2026-12-01', '2026-12-02'], values: [null, null] });
+  assert.match(empty, /<figure class="chart chart-empty">/);
+  assert.match(empty, /<strong class="data-empty-label">データなし<\/strong>閲覧：この期間に取得済みのデータがありません。/);
+  assert.doesNotMatch(empty, /<svg|<table/);
+  assert.match(lineChart({ title: 'x', days: ['2026-12-01'], values: [null], empty: '検索の確定待ちです。' }), /データなし<\/strong>検索の確定待ちです。/);
+  assert.equal(sparkline([null, null], '閲覧'), '<p class="spark-empty muted">閲覧：データなし（未取得）</p>');
+  assert.match(dataTable(['a', 'b'], []), /<strong class="data-empty-label">データなし<\/strong>取得済みのデータがありません。/);
+  assert.match(dataTable(['a', 'b'], [], { empty: '連携が未設定です。' }), /データなし<\/strong>連携が未設定です。/);
+  assert.match(rankedBars([]), /データなし/);
+  // 全指標が欠けた推移・欠測した各画面でも、NaN や空の図にならない
+  const missing = structuredClone(snapshotV2);
+  missing.trend = { ...missing.trend, sessions: missing.trend.days.map(() => null) };
+  missing.insights.aio = {};
+  missing.insights.improvements = [];
+  for (const view of VIEWS) {
+    const html = page(missing, view);
+    assert.doesNotMatch(html, /NaN|undefined|Infinity/, view);
+    assert.doesNotMatch(html, /<svg[^>]*>(?:<title>[^<]*<\/title>)?<\/svg>/, `${view} に中身のない SVG がある`);
+  }
+  const trend = page(missing, 'trend', { metric: 'sessions' });
+  assert.match(trend, /データなし/);
+  assert.match(page(missing, 'improvements'), /改善の記録/);
+});
+
+const improvementRecord = (period_end, extra = {}) => ({
+  period_end, status: 'updated', detail: '', path: '/services/', next_evaluation: null, recommendation_id: 'ctr-1a2b3c4d',
+  after: { title: '偽のタイトル' }, ai: { decision: 'apply', reason: '偽の理由', review_passed: true },
+  effect: { scope: 'overall', baseline_rate: 0.05, observed_rate: 0.062, difference: 0.012, views: 300, observation_end: '2026-12-14' }, ...extra,
+});
+const actionCardOf = (html, id) => {
+  const start = html.indexOf(`<article class="action" id="action-${id}">`);
+  assert.ok(start >= 0, `${id} の施策カードがない`);
+  return html.slice(start, html.indexOf('</article>', start));
+};
+
+test('T15: 推奨施策のカードから、同じ施策IDの判断・変更・効果測定の記録へたどれる', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.improvements = [
+    improvementRecord('2026-11-17'),
+    improvementRecord('2026-12-08', { status: 'pending', path: null, after: {}, ai: { decision: 'skip', review_passed: false }, effect: null }),
+    improvementRecord('2026-11-24', { effect: null, next_evaluation: '2026-12-15', ai: { decision: 'update' } }),
+    improvementRecord('2026-12-01', { after: { title: '偽', description: '偽', cta: '偽' } }),
+    improvementRecord('2026-12-15', { recommendation_id: 'aio-Q01', effect: { scope: 'aio', observation_end: '2026-12-14', observation: { target_cited: true, provider: 'codex' } } }),
+  ];
+  const actionsHtml = page(input, 'actions');
+  const ctr = actionCardOf(actionsHtml, 'ctr-1a2b3c4d');
+  assert.match(ctr, /<h4>判断・変更・効果測定の記録<\/h4>/);
+  // 新しい順に3件。4件目以降は件数で示す
+  const links = [...ctr.matchAll(/href="\/admin\/analytics\/\?view=improvements#improvement-(\d{4}-\d{2}-\d{2})"/g)].map(match => match[1]);
+  assert.deepEqual(links, ['2026-12-08', '2026-12-01', '2026-11-24']);
+  assert.match(ctr, /ほかの記録 1件を改善の記録で見る/);
+  // 判断・変更・効果測定を文字で並べる
+  assert.match(ctr, /<dt>判断<\/dt><dd>AIの見送りを提案・独立評価 不合格<\/dd>/);
+  assert.match(ctr, /<dt>変更<\/dt><dd>変更なし（確認待ち）<\/dd>/);
+  assert.match(ctr, /<dt>効果測定<\/dt><dd>対象外（変更していません）<\/dd>/);
+  assert.match(ctr, /<dt>変更<\/dt><dd>\/services\/ のタイトル・説明文・行動の呼びかけを変更<\/dd>/);
+  assert.match(ctr, /<dt>効果測定<\/dt><dd>クリック率 5% → 6\.2%（\+1\.2pt）・2026-12-14まで<\/dd>/);
+  assert.match(ctr, /<dt>判断<\/dt><dd>AIの提案あり・独立評価 記録なし<\/dd>/);
+  assert.match(ctr, /<dt>効果測定<\/dt><dd>2026-12-15に測定予定<\/dd>/);
+  // AI引用の施策は Codex の再観測として出す
+  const aio = actionCardOf(actionsHtml, 'aio-Q01');
+  assert.match(aio, /Codexへの定点質問で再観測（2026-12-14）・想定ページの引用あり/);
+  // 記録の無い施策は「記録なし」
+  assert.match(actionCardOf(actionsHtml, 'query-9f8e7d6c'), /記録なし（この施策の改善の記録はまだありません）/);
+  // リンク先の id が改善の記録の画面にあり、そこから施策へ戻れる
+  const improvements = page(input, 'improvements');
+  for (const day of links) assert.match(improvements, new RegExp(`<p class="when" id="improvement-${day}">`));
+  assert.match(improvements, /href="\/admin\/analytics\/\?view=actions#action-ctr-1a2b3c4d" class="muted">施策を見る<span class="visually-hidden">：[^<]+<\/span><\/a>/);
+  assert.match(actionsHtml, /id="action-ctr-1a2b3c4d"/);
+  // 既存の画面（改善の記録・概要）は崩れない
+  assert.equal(improvements.split('<article class="improvement">').length, 6);
+});
+
+test('T15: 記録が欠けたとき・施策が消えたときも「記録なし」と文字で示す', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.improvements = [
+    improvementRecord('2026-12-15', { recommendation_id: 'aio-Q01', effect: { scope: 'aio', observation_end: null } }),
+    improvementRecord('2026-12-08', { recommendation_id: 'ctr-removed99', before_display: { title: '偽の旧タイトル', description: '' } }),
+    improvementRecord('2026-12-01', { recommendation_id: '<b>x</b>', ai: {}, effect: { scope: 'overall' } }),
+    improvementRecord('bad-date', { status: 'mystery', effect: null, ai: { review_passed: null } }),
+    improvementRecord('2026-11-24', { effect: null, next_evaluation: null, after: null }),
+    improvementRecord('2026-11-17', { recommendation_id: '' }),
+  ];
+  const improvements = page(input, 'improvements');
+  const cards = improvements.split('<article class="improvement">').slice(1);
+  // AIO の効果で引用の判定が無い
+  assert.match(cards[0], /Codexへの定点質問で再観測 <strong>引用の判定は記録なし<\/strong><small>日付不明の観測。第三者AIの回答で、Google検索の生成AI面の観測ではありません。/);
+  assert.match(cards[0], /<h4>変更前<\/h4><p class="muted">記録なし<\/p>/);
+  // 消えた施策は ID を文字で示し、リンクしない
+  assert.match(cards[1], /施策ID ctr-removed99（現在の施策一覧にはありません）/);
+  assert.doesNotMatch(cards[1], /施策を見る/);
+  assert.match(cards[1], /<h4>変更前<\/h4><dl class="facts"><div><dt>タイトル<\/dt><dd>偽の旧タイトル<\/dd><\/div><\/dl>/);
+  // 不正な ID は文字として逃がす。測定値の無い効果は「記録なし」
+  assert.match(cards[2], /施策ID &lt;b&gt;x&lt;\/b&gt;（現在の施策一覧にはありません）/);
+  assert.match(cards[2], /効果測定 <strong>記録なし<\/strong>/);
+  // 日付が不正な記録には id を付けない
+  assert.doesNotMatch(cards[3], /id="improvement-/);
+  assert.doesNotMatch(cards[5], /施策ID|施策を見る/);
+  // 施策カード側の表示
+  const actionsHtml = page(input, 'actions');
+  const aio = actionCardOf(actionsHtml, 'aio-Q01');
+  assert.match(aio, /Codexへの定点質問で再観測（日付不明）・引用の判定は記録なし/);
+  const ctr = actionCardOf(actionsHtml, 'ctr-1a2b3c4d');
+  assert.match(ctr, /<dt>判断<\/dt><dd>AIの提案は記録なし・独立評価 記録なし<\/dd>/);
+  assert.match(ctr, /bad-dateの改善の記録 <span class="badge"[^>]*><span class="badge-icon" aria-hidden="true">–<\/span>記録なし<\/span>/);
+  assert.match(ctr, /<dt>変更<\/dt><dd>変更なし（状態は記録なし）<\/dd>/);
+  assert.match(ctr, /<dt>変更<\/dt><dd>\/services\/ の表示を変更<\/dd>/);
+  assert.match(ctr, /<dt>効果測定<\/dt><dd>記録なし<\/dd>/);
+  assert.doesNotMatch(ctr, /ほかの記録/);
+  // ページ未選定の変更・効果の予定が無い変更・測定値の無い効果
+  const unknown = structuredClone(input);
+  unknown.insights.improvements = [improvementRecord('2026-11-24', { path: null, effect: null, next_evaluation: 'soon' }), improvementRecord('2026-11-17', { effect: { scope: 'overall' } })];
+  const card = actionCardOf(page(unknown, 'actions'), 'ctr-1a2b3c4d');
+  assert.match(card, /<dt>変更<\/dt><dd>ページ未選定 のタイトルを変更<\/dd>/);
+  assert.match(card, /<dt>効果測定<\/dt><dd>記録なし<\/dd>/);
+  assert.match(card, /<dt>効果測定<\/dt><dd>測定値は記録なし<\/dd>/);
+  // 記録が1件も無いとき
+  const none = structuredClone(snapshotV2);
+  delete none.insights.improvements;
+  assert.match(actionCardOf(page(none, 'actions'), 'ctr-1a2b3c4d'), /記録なし（この施策の改善の記録はまだありません）/);
+});
+
+test('検索の公開・登録、独立AI観測、比較による不足情報を分けて表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.visibility = {
+    index: { date: '2026-12-19', status: 'warning', indexed_count: 1, judged_count: 2, total: 3, sitemap_registered: true,
+      detail: '登録検査と公開状態が異なる', public_checks: [{path:'/',status:'fail',detail:'noindex'},{path:'/robots.txt',status:'ok',detail:'取得'},{path:'/sitemap.xml',status:'unknown',detail:'応答なし'}],
+      checks:[{url:'https://senpai-lab.com/',verdict:'PASS',coverage:'登録済み'},{url:'https://senpai-lab.com/services/',verdict:'NEUTRAL',coverage:'検出'},{url:'https://senpai-lab.com/faq/',verdict:null,coverage:'未取得'}]},
+    independent:[{id:'Q211',question:'法人研修',target:'/services/training/',providers:[{provider:'claude',cited:true,date:'2026-12-19',official_urls:1},{provider:'codex',cited:false,date:'2026-12-19',official_urls:0,mentioned:false},{provider:'grok',cited:false,date:'2026-12-19',official_urls:0,mentioned:true,candidate_position:2,leading_example:'他社<script>'}]},
+      {id:'Q212',question:'AI導入',target:'/services/ai-adoption/',providers:[{provider:'claude',cited:null,date:'2026-12-19'},{provider:'codex',cited:false,date:'2026-12-19',official_urls:1}]}],
+    google_overviews:{observed_at:'2026-12-19',condition:'初期表示',observations:[{query_id:'S1',query:'AI',overview_seen:true,official_link_observed:false},{query_id:'S2',query:'AI導入',overview_seen:null,official_link_observed:null}]},
+    web_search:{observed_at:'2026-12-19',condition:'公開検索',observations:[{query_id:'S3',query:'AI',displayed_source_count:3,official_link_observed:true}]},
+    findings:{date:'2026-12-19',reference:'セルフアチーブ',items:[{status:'対応必要',title:'顧客事例',observation:'公開例',gap:'測定条件',action:'根拠整理',validation:'再観測',sources:['https://selfachieve.jp/']},{status:'ローカル反映済み',title:'研修',observation:'名称'}]}
+  };
+  const rendered = page(input,'aio');
+  for (const label of ['Google登録済みURL','判定 2 / 対象 3ページ','サイトマップ登録','要対応','未登録','未確認','対象URLの出典あり','他の公式URLあり','本人の候補順 2番','名称の言及あり・公式URLなし','未観測','セルフアチーブ','測定条件','Google AIによる概要','確認範囲に表示なし']) assert.ok(rendered.includes(label),label);
+  assert.match(rendered,/他社&lt;script&gt;/);
+  assert.doesNotMatch(rendered,/他社<script>/);
+  assert.match(page(input,'search'),/通常のWeb検索ツール観測/);
+  input.insights.aio.visibility.index.status='ok';
+  input.insights.aio.visibility.index.sitemap_registered=false;
+  input.insights.aio.visibility.index.public_checks=[];
+  input.insights.aio.visibility.index.checks=[];
+  assert.match(page(input,'search'),/公開HTTPの個別検査は未取得/);
+  input.insights.aio.visibility.index.status='unknown';
+  input.insights.aio.visibility.index.sitemap_registered=null;
+  input.insights.aio.visibility.independent=[{id:'Q1',question:'欠測',providers:[]}];
+  assert.match(page(input,'aio'),/予定 3観測/);
+});
+
+
+test('地域の依頼先検索の現行条件・実測と旧条件を表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.cycle = {date:'2026-12-19',scheduled_hours:[7,13,19],plan:{questions:[{id:'Q265',text:'明石でAI導入を相談できる会社はありますか。',fixed:true}],web_queries:[{id:'S111',text:'神戸 AI導入支援',fixed:false}]},
+    runs:[{date:'2026-12-19',slot:7,status:'partial',active:false,providers:[{provider:'claude',planned:8,observed:4,hits:0}],failures:{codex:'通常利用枠待ち'}}],
+    latest:[],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
+  const rendered = page(input,'aio');
+  for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
 });

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""管理画面の本番JavaScript全件を測定し、各ファイルの行・分岐を検査する。"""
+"""管理画面・受信API・監視Workerの本番JavaScriptを測定し、各ファイルの行・分岐を検査する。"""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 MINIMUM = 80
-SOURCE_DIRS = ('functions/admin', 'functions/api/contact', 'tools/admin-analytics')
+SOURCE_DIRS = ('functions/admin', 'functions/api/contact', 'tools/admin-analytics', 'tools/deployment')
 TEST_TOOLS = {
     'tools/admin-analytics/browser-fixture.mjs',
     'tools/admin-analytics/contact-fixture.mjs',
@@ -86,7 +86,7 @@ def main():
     lcov.unlink(missing_ok=True)
     required = required_files()
     tests = sorted(str(path.relative_to(ROOT))
-                   for path in (ROOT / 'tools/admin-analytics').rglob('*')
+                   for folder in SOURCE_DIRS for path in (ROOT / folder).rglob('*')
                    if path.suffix in ('.js', '.mjs') and path.stem.endswith('.test'))
     result = subprocess.run([
         args.node, '--test', '--experimental-test-coverage',

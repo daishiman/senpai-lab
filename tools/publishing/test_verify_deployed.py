@@ -73,8 +73,14 @@ class VerifyDeployedTest(unittest.TestCase):
                 body = b"\x00\xff" + file.encode() if mime.startswith("image/") else file.encode()
                 path.write_bytes(body)
                 responses[self.origin + route] = self.response(self.origin + route, body, mime)
+                if mime == 'text/html':
+                    responses[self.origin + route].headers['Content-Signal'] = 'search=yes, ai-input=yes'
+            (dist / '_headers').write_text('/*\n  Content-Signal: search=yes, ai-input=yes\n')
             opener.return_value.open.side_effect = lambda request, **kwargs: responses[request.full_url]
             verify(dist, self.origin)
+            del responses[self.origin + '/'].headers['Content-Signal']
+            with self.assertRaisesRegex(ValueError, 'Content-Signal'):
+                verify(dist, self.origin)
         self.assertEqual({call.args[0].full_url for call in opener.return_value.open.call_args_list}, set(responses))
 
     @patch("verify_deployed.build_opener")

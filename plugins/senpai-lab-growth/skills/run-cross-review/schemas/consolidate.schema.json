@@ -29,7 +29,8 @@
           "decision",
           "reason",
           "assignee",
-          "acceptance"
+          "acceptance",
+          "depends_on"
         ],
         "properties": {
           "id": {
@@ -108,6 +109,13 @@
           "acceptance": {
             "type": "string",
             "description": "完了の確かめ方"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "先に、または一緒に直す必要がある課題の id（T1など）。なければ空"
           }
         }
       }

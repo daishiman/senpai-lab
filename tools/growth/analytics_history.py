@@ -9,6 +9,7 @@ import sqlite3
 
 SCHEMA_VERSION = 1
 D1_BINDING = 'ANALYTICS_HISTORY_DB'
+HISTORY_SCHEMA = Path(__file__).resolve().parents[2] / 'migrations/analytics/0001_analytics_history.sql'
 MONITOR_PATHS = (
     ('collection', 'collection/*.json'),
     ('monitor', 'monitor/*.json'),
@@ -23,7 +24,7 @@ STATUS_KEYS = (
     'date', 'origin', 'status', 'detail', 'exit_code', 'admin_sync', 'configured', 'opportunities',
     'insights', 'recorded_at', 'path', 'next_evaluation', 'checks', 'sources', 'ai_enabled',
     'auto_reload_off_confirmed', 'scope', 'baseline_rate', 'observed_rate', 'difference', 'views',
-    'observation_end', 'release', 'updated_at',
+    'observation_end', 'release', 'updated_at', 'recommendation_id',
 )
 
 
@@ -36,6 +37,7 @@ def _now():
 
 
 def _connect(history):
+    schema = HISTORY_SCHEMA.read_text(encoding='utf-8')
     history = Path(history)
     history.mkdir(parents=True, exist_ok=True, mode=0o700)
     history.chmod(0o700)
@@ -46,31 +48,7 @@ def _connect(history):
         connection.close()
         raise ValueError('分析履歴DBのschema versionが新しいため、この処理では更新できません')
     connection.execute('PRAGMA foreign_keys = ON')
-    connection.executescript('''
-        CREATE TABLE IF NOT EXISTS daily_aggregates (
-            day TEXT NOT NULL,
-            origin TEXT NOT NULL,
-            scope TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (day, origin, scope)
-        );
-        CREATE TABLE IF NOT EXISTS analyses (
-            end TEXT NOT NULL,
-            origin TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (end, origin, kind)
-        );
-        CREATE TABLE IF NOT EXISTS monitor_snapshots (
-            kind TEXT NOT NULL,
-            record_key TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            PRIMARY KEY (kind, record_key)
-        );
-    ''')
+    connection.executescript(schema)
     if version < SCHEMA_VERSION:
         connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
     path.chmod(0o600)
@@ -158,71 +136,116 @@ def record_file(history, path, payload):
     return True
 
 
+def _ingest_monitor(connection, history, updated_at):
+    count = 0
+    for kind, pattern in MONITOR_PATHS:
+        for path in sorted(history.glob(pattern)):
+            try:
+                payload = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            relative = path.relative_to(history).as_posix()
+            _upsert_monitor(connection, kind, relative, _json(_status_payload(payload)), updated_at)
+            count += 1
+    return count
+
+
 def ingest_monitor_files(history):
     history = Path(history)
-    count = 0
-    updated_at = _now()
     with _database(history) as connection:
-        for kind, pattern in MONITOR_PATHS:
-            for path in sorted(history.glob(pattern)):
-                try:
-                    payload = json.loads(path.read_text(encoding='utf-8'))
-                except (OSError, ValueError):
+        return _ingest_monitor(connection, history, _now())
+
+
+def _ingest_saved(connection, history, updated_at):
+    imported = {'daily': 0, 'period': 0, 'insights': 0}
+    for folder in sorted((history / 'daily').glob('????-??-??')):
+        for scope in ('ga4', 'overall', 'generativeAi', 'queries'):
+            path = folder / f'{scope}.json'
+            try:
+                payload = json.loads(path.read_text(encoding='utf-8'))
+                if (not isinstance(payload, dict) or payload.get('date') != folder.name
+                        or not isinstance(payload.get('origin'), str)):
                     continue
-                relative = path.relative_to(history).as_posix()
-                _upsert_monitor(connection, kind, relative, _json(_status_payload(payload)), updated_at)
-                count += 1
-    return count
+            except (OSError, ValueError):
+                continue
+            _upsert_daily(connection, folder.name, payload['origin'], scope, _json(payload), updated_at)
+            imported['daily'] += 1
+    for kind, pattern in (('period', 'analysis/????-??-??.json'), ('insights', 'insights/????-??-??.json')):
+        for path in sorted(history.glob(pattern)):
+            try:
+                payload = json.loads(path.read_text(encoding='utf-8'))
+                if (not isinstance(payload, dict) or payload.get('end') != path.stem
+                        or not isinstance(payload.get('origin'), str)):
+                    continue
+            except (OSError, ValueError):
+                continue
+            _upsert_analysis(connection, path.stem, payload['origin'], kind, _json(payload), updated_at)
+            imported[kind] += 1
+    return imported
 
 
 def ingest_saved_history(history):
     """保持された非公開JSONをDBへ初回・差分取り込みする。JSON原本は変更しない。"""
     history = Path(history)
-    imported = {'daily': 0, 'period': 0, 'insights': 0}
-    updated_at = _now()
     with _database(history) as connection:
-        for folder in sorted((history / 'daily').glob('????-??-??')):
-            for scope in ('ga4', 'overall', 'generativeAi', 'queries'):
-                path = folder / f'{scope}.json'
-                try:
-                    payload = json.loads(path.read_text(encoding='utf-8'))
-                    if (not isinstance(payload, dict) or payload.get('date') != folder.name
-                            or not isinstance(payload.get('origin'), str)):
-                        continue
-                except (OSError, ValueError):
-                    continue
-                _upsert_daily(connection, folder.name, payload['origin'], scope, _json(payload), updated_at)
-                imported['daily'] += 1
-        for kind, pattern in (('period', 'analysis/????-??-??.json'), ('insights', 'insights/????-??-??.json')):
-            for path in sorted(history.glob(pattern)):
-                try:
-                    payload = json.loads(path.read_text(encoding='utf-8'))
-                    if (not isinstance(payload, dict) or payload.get('end') != path.stem
-                            or not isinstance(payload.get('origin'), str)):
-                        continue
-                except (OSError, ValueError):
-                    continue
-                _upsert_analysis(connection, path.stem, payload['origin'], kind, _json(payload), updated_at)
-                imported[kind] += 1
-    return imported
+        return _ingest_saved(connection, history, _now())
 
 
-def summary(history, *, d1_status='not_configured'):
-    history = Path(history)
-    ingest_saved_history(history)
-    ingest_monitor_files(history)
-    with _database(history) as connection:
-        daily_rows = connection.execute('SELECT COUNT(*) FROM daily_aggregates').fetchone()[0]
-        analysis_rows = connection.execute('SELECT COUNT(*) FROM analyses').fetchone()[0]
-        monitor_rows = connection.execute('SELECT COUNT(*) FROM monitor_snapshots').fetchone()[0]
-        schema_version = connection.execute('PRAGMA user_version').fetchone()[0]
+def _counts(connection, d1_status):
     return {
         'path': 'knowledge/local/analytics-history.sqlite3',
-        'schema_version': schema_version,
+        'schema_version': connection.execute('PRAGMA user_version').fetchone()[0],
         'status': 'ready',
-        'daily_rows': daily_rows,
-        'analysis_rows': analysis_rows,
-        'monitor_rows': monitor_rows,
+        'daily_rows': connection.execute('SELECT COUNT(*) FROM daily_aggregates').fetchone()[0],
+        'analysis_rows': connection.execute('SELECT COUNT(*) FROM analyses').fetchone()[0],
+        'monitor_rows': connection.execute('SELECT COUNT(*) FROM monitor_snapshots').fetchone()[0],
         'd1_status': d1_status,
         'd1_binding': D1_BINDING,
     }
+
+
+def summary(history, *, d1_status='not_configured'):
+    """保存済みの記録を取り込み、件数を返す。取り込みと集計は1つのトランザクションで行う。"""
+    history = Path(history)
+    with _database(history) as connection:
+        updated_at = _now()
+        _ingest_saved(connection, history, updated_at)
+        _ingest_monitor(connection, history, updated_at)
+        return _counts(connection, d1_status)
+
+
+@contextmanager
+def saving_analysis(history, end, origin, kind, *, d1_status='not_configured'):
+    """分析の保存を1つのトランザクションで行う。
+
+    保存済みの記録を取り込み、当日分を含む件数（counts）を先に求める。
+    store(payload) は最終の内容を1回だけ登録し、件数が counts と一致することを確かめる。
+    with の中で例外が起きたとき、または store を呼ばなかったときは、取り込みも登録も取り消す。
+    呼び出し側は with の中でファイルを書けば、DB とファイルの失敗をまとめて扱える。
+    """
+    if kind not in ('period', 'insights'):
+        raise ValueError('分析履歴のkindが不正です')
+    history = Path(history)
+    with _database(history) as connection:
+        updated_at = _now()
+        _ingest_saved(connection, history, updated_at)
+        _ingest_monitor(connection, history, updated_at)
+        counts = _counts(connection, d1_status)
+        exists = connection.execute('SELECT 1 FROM analyses WHERE end = ? AND origin = ? AND kind = ?',
+                                    (str(end), origin, kind)).fetchone()
+        if exists is None:
+            # 当日分はまだ無いので、これから登録する1行を件数に含める。
+            counts['analysis_rows'] += 1
+        stored = []
+
+        def store(payload):
+            if stored:
+                raise ValueError('同じ分析を1回の保存で2回登録できません')
+            _upsert_analysis(connection, end, origin, kind, _json(payload), _now())
+            if _counts(connection, d1_status) != counts:
+                raise ValueError('分析履歴DBの件数が保存する内容と一致しません')
+            stored.append(True)
+
+        yield counts, store
+        if not stored:
+            raise ValueError('分析の内容を登録しないまま保存を終えられません')

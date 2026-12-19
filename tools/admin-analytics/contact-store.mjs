@@ -115,17 +115,9 @@ async function contactSummary(d1) {
   const statusCounts = await d1.prepare(
     `SELECT status, COUNT(*) as count FROM contacts GROUP BY status`
   ).all();
-  const sourceCounts = await d1.prepare(
-    `SELECT ${sourceExpression('c')} AS source, COUNT(*) as count FROM contacts c GROUP BY ${sourceExpression('c')}`
-  ).all();
   const totalPeople = await d1.prepare('SELECT COUNT(*) as total FROM people').first();
-  const recentContacts = await d1.prepare(
-    `SELECT c.id, ${sourceExpression('c')} AS source, c.name, c.subject, c.status, c.received_at FROM contacts c ORDER BY c.received_at DESC LIMIT 5`
-  ).all();
 
   const byStatus = Object.fromEntries((statusCounts.results ?? []).map(row => [row.status, row.count]));
-  const bySource = Object.fromEntries((sourceCounts.results ?? []).map(row => [row.source, row.count]));
-  const totalContacts = Object.values(byStatus).reduce((sum, count) => sum + count, 0);
   const localToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date());
   const midnight = Date.parse(`${localToday}T00:00:00+09:00`);
   const iso = offset => new Date(midnight - offset * 86400000).toISOString();
@@ -135,11 +127,9 @@ async function contactSummary(d1) {
 
 
   return {
-    totalContacts, received, receivedPrevious,
+    received, receivedPrevious,
     totalPeople: totalPeople?.total ?? 0,
     byStatus,
-    bySource,
-    recent: recentContacts.results ?? [],
   };
 }
 
@@ -196,11 +186,18 @@ async function upsertContact(d1, { source, source_id, name, email, subject, body
   }
   const personId = await findOrCreatePerson(d1, { name, email: normalizedEmail, lineUserId, source, sourceId: source_id, now: timestamp });
   const id = uuid();
+  // LINEの取消は、プロフィール取得や連絡者保存の間にも届く。原文を書き込むSQL内で取消を判定する。
   await d1.prepare(`INSERT OR IGNORE INTO contacts (id, source, source_id, person_id, name, email, subject, body, status, received_at, created_at, updated_at, metadata)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)`)
-    .bind(id, source, source_id ?? null, personId, name ?? '', normalizedEmail, subject ?? '', body ?? '', timestamp, now, now, JSON.stringify(metadata ?? {})).run();
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM line_events WHERE ?='line' AND message_id=? AND unsent=1)`)
+    .bind(id, source, source_id ?? null, personId, name ?? '', normalizedEmail, subject ?? '', body ?? '', timestamp, now, now, JSON.stringify(metadata ?? {}), source, source_id ?? null).run();
   const saved = source_id ? await d1.prepare('SELECT id FROM contacts WHERE source=? AND source_id=?').bind(source, source_id).first() : await d1.prepare('SELECT id FROM contacts WHERE id=?').bind(id).first();
-  if (!saved) throw new Error('問い合わせの保存に失敗しました');
+  if (!saved) {
+    if (source === 'line' && await d1.prepare('SELECT id FROM line_events WHERE message_id=? AND unsent=1').bind(source_id ?? null).first()) {
+      return { id: null, created: false, unsent: true };
+    }
+    throw new Error('問い合わせの保存に失敗しました');
+  }
   return { id: saved.id, created: saved.id === id };
 }
 
@@ -219,12 +216,15 @@ async function upsertLineEvent(d1, event) {
 }
 
 async function markLineUnsent(d1, messageId) {
-  // 取消が先に届いた場合も記録し、後から届く再送で本文を復元しない。
-  await d1.prepare(`INSERT OR IGNORE INTO line_events (id,message_id,event_type,user_id,timestamp,payload,unsent,created_at)
-    VALUES (?,?,'unsend','',?,'{}',1,?)`).bind(uuid(),messageId,Date.now(),new Date().toISOString()).run();
-  await d1.prepare("UPDATE line_events SET unsent=1,payload='{}',reply_token=NULL WHERE message_id=?").bind(messageId).run();
-  await d1.prepare("UPDATE contacts SET body='（送信取消されました）',subject='',metadata='{}',updated_at=? WHERE source='line' AND source_id=?")
-    .bind(new Date().toISOString(),messageId).run();
+  // 取消の記録と既存本文の消去を、途中の状態が残らない一つのトランザクションにする。
+  const now = new Date().toISOString();
+  await d1.batch([
+    d1.prepare(`INSERT OR IGNORE INTO line_events (id,message_id,event_type,user_id,timestamp,payload,unsent,created_at)
+      VALUES (?,?,'unsend','',?,'{}',1,?)`).bind(uuid(),messageId,Date.now(),now),
+    d1.prepare("UPDATE line_events SET unsent=1,payload='{}',reply_token=NULL WHERE message_id=?").bind(messageId),
+    d1.prepare("UPDATE contacts SET body='（送信取消されました）',subject='',metadata='{}',updated_at=? WHERE source='line' AND source_id=?")
+      .bind(now,messageId),
+  ]);
 }
 
 async function updateLineProfile(d1, userId, displayName) {
@@ -255,7 +255,7 @@ async function updateContactStatus(d1, contactId, newStatus) {
 export async function getContactContext(env, params, view) {
   const d1 = db(env);
   if (!d1) {
-    return { connected: false, view, message: 'D1（ADMIN_CONTACTS）が未接続です。wrangler.toml に d1_databases バインディングを追加してください。' };
+    return { connected: false, view, message: 'D1（ADMIN_CONTACTS）が未接続です。Pages本番環境のD1バインディングを確認してください。' };
   }
   try {
     if (view === 'overview') {

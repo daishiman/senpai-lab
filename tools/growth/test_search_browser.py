@@ -1,0 +1,128 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch, MagicMock
+import unittest
+
+import search_browser as browser
+
+ORIGIN='https://senpai-lab.com'
+class SearchBrowserTest(unittest.TestCase):
+    def test_google_result_and_challenge(self):
+        page=Mock()
+        page.url='https://www.google.com/search?q=test'
+        page.title.return_value='Google 検索'
+        page.locator.return_value.evaluate_all.return_value=[{'title':'公式','url':'https://www.google.com/url?q=https%3A%2F%2Fsenpai-lab.com%2F'}]
+        page.get_by_text.return_value.count.return_value=1
+        page.get_by_text.return_value.first.is_visible.return_value=True
+        page.get_by_text.return_value.first.locator.return_value.count.return_value=0
+        row={'検索ID':'S041','検索語':'明石 AI 研修'}
+        result,error=browser.google_search(page,row,ORIGIN)
+        self.assertIsNone(error)
+        self.assertTrue(result['official_link_observed'])
+        self.assertTrue(result['overview_seen'])
+        page.url='https://www.google.com/sorry/index'
+        self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
+        page.url='https://www.google.com/search?q=test'
+        page.title.return_value='Access denied'
+        self.assertTrue(browser.browser_blocked(page))
+        page.title.return_value='Google検索'
+        page.locator.return_value.evaluate_all.return_value=[]
+        self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
+        self.assertEqual(browser.direct_url('https://example.com/a'),'https://example.com/a')
+
+    def test_google_ai_mode_gives_actual_links_or_stops(self):
+        page=Mock()
+        page.url='https://www.google.com/search?udm=50'
+        page.title.return_value='Google AI Mode'
+        page.get_by_role.return_value.count.return_value=1
+        page.locator.return_value.first.inner_text.return_value='実際の検索結果に基づく説明。'*10
+        page.locator.return_value.first.locator.return_value.evaluate_all.return_value=['https://example.com/work','https://www.google.com/settings']
+        row={'質問ID':'Q223','観点':'研修','質問':'会社のAI研修先について'}
+        record,error=browser.google_ai_mode_search(page,row)
+        self.assertIsNone(error)
+        self.assertEqual(record['AI'],'google-ai-mode')
+        self.assertIn('https://example.com/work',record['回答'])
+        page.url='https://www.google.com/sorry/index'
+        self.assertTrue(browser.google_ai_mode_search(page,row)[1])
+        page.url='https://www.google.com/search?udm=50'
+        page.get_by_role.return_value.count.return_value=0
+        self.assertIn('移動',browser.google_ai_mode_search(page,row)[1])
+        page.get_by_role.return_value.count.return_value=1
+        page.locator.return_value.first.wait_for.side_effect=TimeoutError()
+        self.assertIn('回答本文',browser.google_ai_mode_search(page,row)[1])
+        page.locator.return_value.first.wait_for.side_effect=None
+        page.url='https://www.google.com/search'
+        self.assertIn('画面',browser.google_ai_mode_search(page,row)[1])
+        page.url='https://www.google.com/search?udm=50'
+        page.locator.return_value.first.locator.return_value.evaluate_all.return_value=[]
+        self.assertIn('出典',browser.google_ai_mode_search(page,row)[1])
+
+    def test_app_requires_source_control(self):
+        page=Mock()
+        page.url='https://claude.ai/new'
+        page.title.return_value='Claude'
+        loc=Mock()
+        page.locator.return_value=loc
+        response=loc.last
+        response.inner_text.return_value='公開検索で候補を確認しました。'
+        response.locator.return_value.evaluate_all.return_value=['https://example.com/']
+        page.get_by_role.side_effect=lambda *args,**kw:Mock(count=Mock(return_value=0 if 'Stop' in str(kw.get('name')) else 1))
+        row={'質問ID':'Q223','質問':'会社のAI研修先は？','観点':'研修'}
+        record,error=browser.app_search(page,'claude-web',row)
+        self.assertEqual(record['検索状態'],'確認済み')
+        self.assertIsNone(error)
+        page.get_by_role.return_value.count.return_value=0
+        page.get_by_role.side_effect=None
+        page.locator.return_value.filter.return_value.count.return_value=0
+        self.assertIsNone(browser.app_search(page,'claude-web',row)[0])
+        page.url='https://claude.ai/login'
+        self.assertIsNone(browser.app_search(page,'claude-web',row)[0])
+
+    def test_parse_cli_and_browser_failure(self):
+        with TemporaryDirectory() as temp:
+            path=Path(temp)
+            inp=path/'input.json'
+            inp.write_text('[]')
+            out=path/'out.json'
+            args=['search_browser','--profile',temp,'--input',str(inp),'--output',str(out)]
+            with patch('sys.argv',args),patch.object(browser,'execute',return_value={'status':'ok','records':[]}):
+                self.assertEqual(browser.main(),0)
+            with patch('sys.argv',args),patch.object(browser,'execute',side_effect=ValueError()):
+                self.assertEqual(browser.main(),1)
+            self.assertEqual(json.loads(out.read_text())['status'],'partial')
+
+    def test_browser_input_and_answer_failures(self):
+        page=Mock();page.url='https://claude.ai/new';page.title.return_value='Claude'
+        row={'質問ID':'Q223','質問':'会社のAI研修','観点':'研修'}
+        page.locator.return_value.filter.return_value.first.wait_for.side_effect=TimeoutError()
+        self.assertIn('ログイン',browser.app_search(page,'claude-web',row)[1])
+        page.locator.return_value.filter.return_value.first.wait_for.side_effect=None
+        page.locator.return_value.last.wait_for.side_effect=TimeoutError()
+        self.assertIn('回答本文',browser.app_search(page,'claude-web',row)[1])
+        page.locator.return_value.last.wait_for.side_effect=None
+        page.locator.return_value.last.inner_text.return_value='本文'
+        with patch.object(browser,'monotonic',side_effect=[0,111]):
+            self.assertIn('回答完了',browser.app_search(page,'claude-web',row)[1])
+        with patch('sys.argv',['search_browser','--profile','/tmp/profile']):
+            with self.assertRaises(SystemExit):browser.main()
+
+    def test_execute_records_completed_rows_before_block(self):
+        from playwright import sync_api
+        with TemporaryDirectory() as temp:
+            engine=MagicMock()
+            mock=Mock()
+            mock.__enter__=Mock(return_value=engine)
+            mock.__exit__=Mock(return_value=False)
+            page=Mock()
+            engine.chromium.launch_persistent_context.return_value.pages=[page]
+            with patch.object(sync_api,'sync_playwright',return_value=mock),                  patch.object(browser,'google_search',side_effect=[({'query_id':'S041'},None),(None,'本人確認')]):
+                result=browser.execute([{},{}],'google',Path(temp),ORIGIN)
+                self.assertEqual(result['records'],[{'query_id':'S041'}])
+                self.assertEqual(result['status'],'partial')
+            mock=MagicMock();mock.__enter__.return_value=engine
+            with patch.object(sync_api,'sync_playwright',return_value=mock),patch.object(browser,'google_search',return_value=({'query_id':'S041'},None)):
+                self.assertEqual(browser.execute([{}],'google',Path(temp),ORIGIN)['status'],'ok')
+
+if __name__=='__main__':
+    unittest.main()

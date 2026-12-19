@@ -1,0 +1,42 @@
+{
+  "name": "aio-search-improvement",
+  "description": "公式資料・一次情報・実観測に基づく汎用のAI検索・SEO改善。",
+  "version": "0.2.0",
+  "kind": "plugin-composition",
+  "owner": "senpai-lab",
+  "contract": {
+    "intent": "検索の掲載可否、引用の実測、仮説の効果を混同すると施策を誤るため。",
+    "interface": {
+      "entrypoints": [
+        "skills/run-improve-aio",
+        "skills/run-observe-aio"
+      ]
+    },
+    "invariant": [
+      "外部へ変更を送る場合は対象と承認を確かめる。意図しない通知や公開を避けるため。",
+      "秘密を扱う場合はホストの資格情報機構に置き、成果物とログへの転記を避ける。配布先から値に触れられないようにするため。",
+      "取り消せない操作の前には、対象と人の承認を確かめる。作業を復元できないため。",
+      "run-observe-aio はサイトのファイルを編集しない。施策の変更は run-improve-aio が受け持つため。",
+      "管理用データ（run.json と証跡の写し）を公開リポジトリと公開 HTML に出さない。個社の記録を配布物や公開ページに混ぜないため。",
+      "AI はサブスクリプションのログインの範囲だけで動かし、API キーでは動かさない。利用者の知らない従量課金を起こさないため。"
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "skill",
+      "ref": "skills/run-improve-aio",
+      "tier": "core"
+    },
+    {
+      "kind": "skill",
+      "ref": "skills/run-observe-aio",
+      "tier": "core"
+    },
+    {
+      "kind": "skill",
+      "ref": "skills/assign-aio-evaluator",
+      "tier": "core"
+    }
+  ],
+  "dependencies": []
+}

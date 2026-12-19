@@ -11,6 +11,26 @@ from urllib.error import URLError
 INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'aio', 'readings', 'improvements', 'essence', 'system', 'ai', 'history')
 
 
+def load_sync_credentials(config_path, root, origin):
+    """日次同期と復元後の同期で、同じ非公開設定・認証情報を照合する。"""
+    config_path = config_path.resolve(strict=True)
+    if config_path.is_relative_to(root.resolve()) or config_path.stat().st_mode & 0o077:
+        raise ValueError('非公開設定ではありません')
+    config = json.loads(config_path.read_text(encoding='utf-8'))
+    if origin != 'https://senpai-lab.com' or config['origin'] != origin:
+        raise ValueError('対象ドメイン不一致')
+    account, namespace = config['account_id'], config['namespace_id']
+    if not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{32}', value) for value in (account, namespace)):
+        raise ValueError('同期先の設定不正')
+    token_path = Path(config['token_file']).expanduser().resolve(strict=True)
+    if not token_path.is_file() or token_path.is_relative_to(root.resolve()) or token_path.stat().st_mode & 0o077:
+        raise ValueError('秘密の保存先を確認してください')
+    token = token_path.read_text(encoding='utf-8').strip()
+    if not token or '\n' in token or '\r' in token:
+        raise ValueError('同期資格情報が不正')
+    return config, token
+
+
 def sync(config_path, root, origin, now, analysis, configured, collection_failed, insights=None):
     """未設定なら None、成功時 True、失敗時 False。実績や資格情報はログに出さない。
 
@@ -19,21 +39,10 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
     if not config_path.exists():
         return None
     try:
-        config_path = config_path.resolve(strict=True)
-        if config_path.is_relative_to(root.resolve()) or config_path.stat().st_mode & 0o077:
-            raise ValueError('非公開設定ではありません')
-        config = json.loads(config_path.read_text(encoding='utf-8'))
-        if origin != 'https://senpai-lab.com' or config['origin'] != origin or analysis['origin'] != origin:
+        if analysis['origin'] != origin:
             raise ValueError('対象ドメイン不一致')
+        config, token = load_sync_credentials(config_path, root, origin)
         account, namespace = config['account_id'], config['namespace_id']
-        if not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{32}', value) for value in (account, namespace)):
-            raise ValueError('同期先の設定不正')
-        token_path = Path(config['token_file']).expanduser().resolve(strict=True)
-        if not token_path.is_file() or token_path.is_relative_to(root.resolve()) or token_path.stat().st_mode & 0o077:
-            raise ValueError('秘密の保存先を確認してください')
-        token = token_path.read_text(encoding='utf-8').strip()
-        if not token or '\n' in token or '\r' in token:
-            raise ValueError('同期資格情報が不正')
         # 既存の集計済み比較値だけを送信し、日次の生ファイルや認証情報は含めない。
         snapshot = {
             'version': 3 if insights else 1, 'origin': origin, 'updated_at': now.isoformat(),

@@ -71,10 +71,22 @@ async def inspect(browser, options, route, width, limiter):
               const heading = document.querySelector('main h1');
               const brand = document.querySelector('.brand');
               const headingOffset = heading && brand ? Math.abs(heading.getBoundingClientRect().left - brand.getBoundingClientRect().left) : null;
+              const proseWidths = [...document.querySelectorAll('main p, main dd, main li:not(:has(*)), main li:has(> .phrase-text):not(:has(> ul, > ol))')]
+                .filter(element => element.checkVisibility({ checkVisibilityCSS: true }))
+                .map(element => {
+                  const style = getComputedStyle(element);
+                  const contentWidth = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                  return { text: element.textContent.trim().slice(0, 35), characters: contentWidth / parseFloat(style.fontSize) };
+                });
               return {
                 headingCount: document.querySelectorAll('main h1').length,
                 headingOffset,
                 horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
+                cardOverflow: [...document.querySelectorAll('.price-card, .price-amount, .service-section-content, .question-heading')]
+                  .filter(element => element.checkVisibility({checkVisibilityCSS: true}) && element.scrollWidth > element.clientWidth + 1)
+                  .map(element => element.className),
+                maxProseCharacters: Math.max(0, ...proseWidths.map(item => item.characters)),
+                longProse: proseWidths.filter(item => item.characters > 40.5),
                 smallControls: [...document.querySelectorAll('nav a, nav summary, main .action, main button, main summary')]
                   .filter(element => {
                     if (!element.checkVisibility({ checkVisibilityCSS: true })) return false;
@@ -114,9 +126,9 @@ async def inspect(browser, options, route, width, limiter):
                   await Promise.allSettled(images.map(img => img.decode()));
                 }""")
                 viewport_name = f"{slug}-{width}-viewport.jpg"
-                await page.screenshot(path=options.output / viewport_name, type="jpeg", quality=76)
+                await page.screenshot(path=options.output / viewport_name, type="jpeg", quality=76, timeout=90000)
                 # 長いページでは固定フッターが途中の本文を覆うため、全体撮影時だけ末尾に置く。
-                await page.screenshot(path=options.output / name, type="jpeg", quality=76, full_page=True,
+                await page.screenshot(path=options.output / name, type="jpeg", quality=76, full_page=True, timeout=90000,
                                       style=".fixed-footer { position: static !important; } body { padding-block-end: 0 !important; }")
                 result["screenshot"] = name
                 result["viewportScreenshot"] = viewport_name
@@ -128,7 +140,7 @@ async def inspect(browser, options, route, width, limiter):
 
 
 async def run(options, routes):
-    limiter = asyncio.Semaphore(3)
+    limiter = asyncio.Semaphore(options.jobs)
     async with async_playwright() as engine:
         browser = await engine.chromium.launch(executable_path=options.chrome)
         try:
@@ -148,8 +160,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--widths", type=int, nargs="+", default=[375, 1280])
     parser.add_argument("--images", action="store_true")
+    parser.add_argument("--jobs", type=int, default=3, help="ブラウザー点検の同時実行数")
     parser.add_argument("--chrome", help="Chromeを標準以外の場所に入れている場合の実行ファイル")
     options = parser.parse_args()
+    if options.jobs < 1:
+        parser.error("--jobs は1以上を指定してください。")
     if urlsplit(options.url).scheme not in {"https", "http"}:
         parser.error("--url に HTTP または HTTPS のオリジンを指定してください。")
     options.url = options.url.rstrip("/")
@@ -169,11 +184,11 @@ def main():
     failures = [
         row for row in results
         if (row["status"] != 200 or row["headingCount"] != 1 or row["headingOffset"] is None or row["headingOffset"] > 2 or row["horizontalOverflow"]
-            or row["smallControls"] or not row["fixedBarsOK"] or row["errors"])
+            or row["cardOverflow"] or row["longProse"] or row["smallControls"] or not row["fixedBarsOK"] or row["errors"])
     ]
     for row in failures:
         print(f'{row["page"]} {row["width"]}px HTTP={row["status"]} 見出し={row["headingCount"]} 左端差={row["headingOffset"]} '
-              f'横はみ出し={row["horizontalOverflow"]} 操作領域が小さい項目={row["smallControls"]} '
+              f'横はみ出し={row["horizontalOverflow"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 操作領域が小さい項目={row["smallControls"]} '
               f'固定バー={row["fixedBarsOK"]} エラー={row["errors"]}')
         if not row["fixedBarsOK"]:
             print(f'固定バー実測 {row["fixedBars"]}')

@@ -7,10 +7,44 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 FOLDERS = ('contacts', 'analytics')
-SOURCES = {
-    'contacts': ('tools/admin-analytics/contact-schema.sql', 'tools/admin-analytics/case-schema.sql', 'tools/admin-analytics/contact-reply-schema.sql'),
-    'analytics': ('tools/growth/analytics_history_d1.sql',),
+# 旧パスを使うツールとの互換性を維持する。SQLの正本は migrations/ のみ。
+COMPATIBILITY_FILES = {
+    'tools/admin-analytics/contact-schema.sql': 'migrations/contacts/0001_contacts.sql',
+    'tools/admin-analytics/case-schema.sql': 'migrations/contacts/0002_consultation_cases.sql',
+    'tools/admin-analytics/contact-reply-schema.sql': 'migrations/contacts/0003_contact_replies.sql',
+    'tools/growth/analytics_history_d1.sql': 'migrations/analytics/0001_analytics_history.sql',
 }
+# 受信・紐付け・作成・送信・集計の冪等性を成立させる必須の一意制約。
+UNIQUE_CONTRACTS = {
+    'contacts': (
+        ('people', ('email',), 'email is not null'),
+        ('people', ('line_user_id',), 'line_user_id is not null'),
+        ('contacts', ('source', 'source_id'), 'source_id is not null'),
+        ('line_events', ('message_id',), ''),
+        ('case_definitions', ('version_label',), ''),
+        ('case_links', ('contact_id',), ''),
+        ('contact_replies', ('id',), ''),
+        ('contact_reply_delivery', ('reply_id',), ''),
+        ('contact_ai_requests', ('contact_id',), "status in ('queued','running')"),
+        ('contact_gmail_messages', ('message_id',), ''),
+        ('contact_gmail_messages', ('contact_id',), ''),
+    ),
+    'analytics': (
+        ('daily_aggregates', ('day', 'origin', 'scope'), ''),
+        ('analyses', ('end', 'origin', 'kind'), ''),
+        ('monitor_snapshots', ('kind', 'record_key'), ''),
+        ('operation_runs', ('run_id', 'attempt', 'kind'), ''),
+    ),
+}
+
+
+def compatibility_sql(root, source):
+    return f'-- {source} から生成。直接編集しないでください。\n' + (root / source).read_text(encoding='utf-8')
+
+
+def sync_compatibility(root=ROOT):
+    for target, source in COMPATIBILITY_FILES.items():
+        (root / target).write_text(compatibility_sql(root, source), encoding='utf-8')
 
 
 def statements(sql):
@@ -34,31 +68,43 @@ def apply_migrations(connection, files):
             add_column = re.match(r'^ALTER\s+TABLE\s+[a-z_][a-z0-9_]*\s+ADD\s+(?:COLUMN\s+)?[a-z_][a-z0-9_]*\s+', statement, re.I)
             if not (create or add_column):
                 raise ValueError(f'{file.name}: 自動適用できないSQLです')
-            if add_column and re.search(r'\bNOT\s+NULL\b', statement, re.I) and not re.search(r'\bDEFAULT\b', statement, re.I):
-                raise ValueError(f'{file.name}: 既存行を保持できる列の初期値を指定してください')
+            if add_column and re.search(r'\bNOT\s+NULL\b', statement, re.I):
+                has_default = re.search(r'\bDEFAULT\b', statement, re.I)
+                null_default = re.search(r'\bDEFAULT\s*(?:\(\s*)*NULL\b', statement, re.I)
+                if not has_default or null_default:
+                    raise ValueError(f'{file.name}: 既存行を保持できる列の初期値を指定してください')
             connection.execute(statement)
 
 
-def structure(connection):
-    return {name: tuple(connection.execute(f'PRAGMA table_info("{name}")'))
-            for name, in connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+def assert_unique_contracts(connection, folder):
+    for table, columns, predicate in UNIQUE_CONTRACTS[folder]:
+        observed = set()
+        for name, partial in connection.execute("SELECT name, partial FROM pragma_index_list(?) WHERE [unique]=1", (table,)):
+            indexed = tuple(row[0] for row in connection.execute('SELECT name FROM pragma_index_info(?) ORDER BY seqno', (name,)))
+            where = ''
+            if partial:
+                sql = connection.execute('SELECT sql FROM sqlite_master WHERE name=?', (name,)).fetchone()[0]
+                where = re.split(r'\bWHERE\b', sql, maxsplit=1, flags=re.I)[1]
+                where = ' '.join(where.lower().strip().rstrip(';').split())
+            observed.add((indexed, where))
+        if (columns, predicate) not in observed:
+            raise ValueError(f'{folder}: {table} の一意制約 {columns} が一致しません')
 
 
 def verify(root=ROOT):
+    for target, source in COMPATIBILITY_FILES.items():
+        path = root / target
+        if not path.is_file() or path.read_text(encoding='utf-8') != compatibility_sql(root, source):
+            raise ValueError(f'{target}: 正本との差分があります。--sync-compatibility で再生成してください')
     for folder in FOLDERS:
         files = sorted((root / 'migrations' / folder).glob('*.sql'))
         if not files or any(not re.fullmatch(r'\d{4}_[a-z0-9_]+\.sql', file.name) for file in files):
             raise ValueError(f'{folder}: マイグレーションの連番を確認してください')
         if [int(file.name[:4]) for file in files] != list(range(1, len(files) + 1)):
             raise ValueError(f'{folder}: マイグレーションの連番が欠けています')
-        with sqlite3.connect(':memory:') as actual, sqlite3.connect(':memory:') as expected:
+        with sqlite3.connect(':memory:') as actual:
             apply_migrations(actual, files)
-            for source in SOURCES[folder]:
-                expected.executescript((root / source).read_text(encoding='utf-8'))
-            observed = structure(actual)
-            for table, columns in structure(expected).items():
-                if observed.get(table) != columns:
-                    raise ValueError(f'{folder}: {table} の実装とマイグレーションが一致しません')
+            assert_unique_contracts(actual, folder)
             # 実際の適用済み版の再実行はD1のマイグレーション台帳を使う統合検査で確認する。
         print(f'{folder}: {len(files)}件のマイグレーションを確認しました。')
 
@@ -76,6 +122,9 @@ def verify_immutable(base, root=ROOT):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', default='')
+    parser.add_argument('--sync-compatibility', action='store_true')
     args = parser.parse_args()
     verify_immutable(args.base)
+    if args.sync_compatibility:
+        sync_compatibility()
     verify()

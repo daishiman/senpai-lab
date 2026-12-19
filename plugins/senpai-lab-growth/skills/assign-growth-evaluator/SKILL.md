@@ -4,7 +4,13 @@ description: run-maintain-siteやrun-cross-reviewの成果物を書き手と別�
 user-invocable: false
 context: fork
 agent: general-purpose
-allowed-tools: [Read, Glob, Grep, "Bash(python3 *check_invariants.py* check*)", "Bash(python3 *check_report.py*)", "Bash(python3 *cross_review.py* gate *)"]
+allowed-tools:
+  - Read
+  - Glob
+  - Grep
+  - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check_invariants.py" --repo-root "${CLAUDE_PROJECT_DIR}" check*)'
+  - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check_report.py" --repo-root "${CLAUDE_PROJECT_DIR}" *)'
+  - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cross_review.py" --repo-root "${CLAUDE_PROJECT_DIR}" gate*)'
 pair: run-maintain-site
 kind: assign
 prefix: assign
@@ -40,6 +46,7 @@ script_refs:
   - ../../scripts/check_invariants.py
   - ../../scripts/check_report.py
   - ../../scripts/cross_review.py
+  - ../../scripts/check_verdict.py
 completeness_exempt:
   - "manifest: 判定は1回の読み取り専用の評価で、局面への委譲がない。手順と完了条件は prompts/R1-evaluate.md にまとまっている。"
 ---
@@ -64,6 +71,8 @@ run-maintain-site と run-cross-review が最後に1回だけ起動する評価�
 - `prompts/` の下のファイルも、このスキルの決まりに従う。
 <!-- /runtime-root-contract:v1 -->
 
+Claude Code の事前許可（`allowed-tools`）に一致するのは、`python3 "<プラグインの絶対パス>/scripts/<名前>.py" --repo-root "<CLAUDE_PROJECT_DIR の値>" <サブコマンド>` の形だけである。シェル変数のままにせず、解決した値を引用符で囲み、この順に書く。それ以外の形のコマンドは確認を求められ、安全側に倒れる。許可の照合は最初の `*` より前だけが文字どおりなので、スクリプト・対象リポジトリ・サブコマンドまでを `*` の前に置いている（[権限の書き方](https://code.claude.com/docs/en/permissions.md)）。
+
 ## 機械検査と意味判定の分担
 
 | 規則 | 方法 | 根拠 |
@@ -73,7 +82,13 @@ run-maintain-site と run-cross-review が最後に1回だけ起動する評価�
 | SLG-003 管理データ・SLG-005 作られた成果・SLG-008 外部への書き込み | machine+llm | スクリプトの結果に加え、報告や統合パッチの文を読む |
 | SLG-004 一次情報・SLG-006 観測と見解・SLG-009 利用枠・SLG-010 因果・SLG-011 タスクの完了（後半）・SLG-012 本質が1つ | llm | 記録と引用されたファイルを読んで判定する |
 
-スクリプトのコマンドと引数は `prompts/R1-evaluate.md`、終了コードの意味は `references/evaluator-contract.md` にある。
+スクリプトのコマンドと引数は `prompts/R1-evaluate.md`、終了コードの意味は `references/evaluator-contract.md` にある。判定 JSON は `scripts/check_verdict.py` が `references/rubric.json` の12規則と対象別の機械検査に照らす。
+
+- 呼出元は `validate(payload, rubric=None, report=None)` をそのまま呼べる。戻り値は問題の文の配列で、空なら合格。
+- run-cross-review の `record-evaluation` は `validate(result)` を1引数で呼ぶ。
+- run-maintain-site は `report` に `report.json` の中身を渡す。コマンドでは `check_verdict.py <判定.json> --report "$RUN/report.json"` と書く。
+- 報告を渡さないと、SLG-004・SLG-012 の `not_applicable` を認めない。`weekly` が null かを確かめられないからである。
+- `failed` の検査IDは、`rubric.json` の `checks` の対応で規則に結び付ける。同じスクリプトの規則でも、fail になった検査IDの規則だけが `fail` になる。
 
 ## ゴールシーク実行
 
@@ -90,7 +105,10 @@ run-maintain-site と run-cross-review が最後に1回だけ起動する評価�
 ### 完了チェックリスト
 
 - [ ] `mechanical` に、対象のスキルの機械検査がすべて引数と終了コードつきで入っている
-- [ ] `rules` に SLG-001〜012 の12件すべてがあり、`targets` に対象のスキルがない規則は `not_applicable`
+- [ ] `rules` に SLG-001〜012 の12件すべてが各1回あり、`targets` に対象のスキルがない規則は `not_applicable`。`scripts/check_verdict.py` の `validate` が同じ検査を行い、呼出元もこの関数を使う
+- [ ] 報告の `weekly` が null のときは、SLG-004・SLG-012 が `not_applicable`。それ以外のときは `not_applicable` にしていない
+- [ ] `mechanical[].failed` には fail になった検査IDだけがあり、その検査IDが受け持つ規則だけが `fail`
+- [ ] SLG-009 を `pass` にするときは、`reason` に Codex・Claude・Grok それぞれの確かめ方と「利用者の判断待ち」がある
 - [ ] `skip` と `not_applicable` の規則すべてに `reason` がある
 - [ ] `fail` の規則それぞれに `findings` が1件以上あり、`location`・`evidence`・`return_to` が入っている
 - [ ] `verdict` が `references/evaluator-contract.md` の決め方と一致する
@@ -109,11 +127,13 @@ run-maintain-site と run-cross-review が最後に1回だけ起動する評価�
 
 ## つまずきやすい点
 
-- run-maintain-site で `--baseline` に渡した `baseline.json` がない・読めない・`protected` がないときは、INV-protected が `fail` になる。作業前の状態を記録できていないので SLG-001 を `fail` にし、`return_to` を `report` にする（呼出元が baseline から取り直す）。
+- run-maintain-site で `--baseline` に渡した `baseline.json` がない・読めない・`protected` がないときは、INV-protected が `fail` になる。作業前の状態を記録できていないので SLG-001 を `fail` にし、`return_to` を `user` にする。作業の後で取り直した baseline は、変えた後の状態どうしを比べるだけで必ず一致するため、保護対象を守った根拠にならない。利用者が作業前の状態（`git status` と保護対象の差分）を確かめるまで、合格にしない。
 - run-cross-review は baseline を渡さないので INV-protected は `skip` が正常。SLG-001 は INV-patch で決める。
-- run-cross-review の `verify/merged.patch` がないと INV-patch は `skip` になる。統合できる差分がなかったか verify が終わっていないかは、`cross_review.py gate` の `reasons` で区別する。
+- run-cross-review の verify は、統合できる差分がなくても空の `verify/merged.patch` を書く。空なら INV-patch は `pass`、ファイルがなければ verify が終わっていないので `skip` になり、`cross_review.py gate` も `reasons` に理由を出して通さない。
 - SLG-008 の機械検査が見るのは報告の `commands` だけ。定期ジョブも同じ記録フォルダに書くので、ファイルからはどちらが実行したかを区別できない。この限界は SLG-008 の `reason` に書く。
 - 報告の `observed` が「欠測」でも誤りではない。記録に値がないことを正しく書いていれば SLG-006 は `pass`。
+- `check_invariants.py` が終了コード1でも、SLG-001〜003 をまとめて `fail` にしない。たとえば INV-private だけが fail なら、`fail` は SLG-003 だけ。SLG-001・SLG-002 は `pass` にする。
+- SLG-009: Claude と Grok には残量を確かめる方法がまだない。記録に「利用者の判断待ち」とあれば可とし、`reason` にそう書く。理由を書かずに `pass` にしない。
 
 ## 関連資料
 

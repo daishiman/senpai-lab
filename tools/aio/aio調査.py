@@ -28,6 +28,16 @@ INSTRUCTIONS = (
 )
 
 
+# 企業の依頼先探索用。質問本文はそのまま渡し、調査の確かめ方だけを共通化する。
+BUYER_QUESTION_IDS = frozenset(f"Q{i}" for i in range(265, 289))
+DISCOVERY_QUESTION_IDS = BUYER_QUESTION_IDS | frozenset(f"Q{i}" for i in range(241, 265))
+BUYER_INSTRUCTIONS = (
+    "公開Webを実際に検索し、質問者の希望に沿う候補を最大5件、確認できた理由と直接URLを添えて日本語で回答してください。"
+    "確認できなかった情報は未確認とし、候補が見つからない場合と検索を実行できなかった場合は区別してください。"
+    "公開Web以外のファイル、設定、アカウントへの操作や投稿は行わないでください。"
+)
+
+
 def timestamp():
     return datetime.now(JAPAN).isoformat(timespec="seconds")
 
@@ -142,7 +152,8 @@ def observe(provider, row, output, timeout, *, env=None):
     target = output / f"{provider}-{row['質問ID']}.json"
     record = {"取得開始": timestamp(), "AI": provider, **row, "取得状態": "取得失敗",
               "検索状態": "未確認", "検索操作記録": []}
-    prompt = f"{row['質問']}\n\n{INSTRUCTIONS}"
+    instruction = BUYER_INSTRUCTIONS if row['質問ID'] in DISCOVERY_QUESTION_IDS else INSTRUCTIONS
+    prompt = f"{row['質問']}\n\n{instruction}"
     try:
         with TemporaryDirectory(prefix="aio-public-") as directory:
             isolated = Path(directory)

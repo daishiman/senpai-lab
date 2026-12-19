@@ -1,6 +1,6 @@
 import { defineConfig } from 'astro/config'
 import { writeFile } from 'node:fs/promises'
-import { resolveSiteOrigin } from './scripts/site-origin.mjs'
+import { publicContentSignal, resolveSiteOrigin } from './scripts/site-origin.mjs'
 import { sourceFingerprint } from './scripts/build-fingerprint.mjs'
 
 const publicOrigin = resolveSiteOrigin()
@@ -34,6 +34,7 @@ export default defineConfig({
         await Promise.all([
           writeFile(new URL('sitemap.xml', dir), makeSitemap(pages)),
           writeFile(new URL('build-info.json', dir), JSON.stringify({ sourceFingerprint: fingerprint, builtAt: new Date().toISOString(), origin: publicOrigin ?? null }) + '\n'),
+          ...(publicOrigin ? [writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n`)] : []),
         ])
       },
     },

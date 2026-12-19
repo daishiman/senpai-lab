@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import date
 from pathlib import Path
@@ -87,6 +88,25 @@ class WeeklyReadingTest(unittest.TestCase):
     def test_no_material_update_returns_no_article(self):
         self.draft['decision'] = 'skip'
         self.assertIsNone(self.validate())
+
+    def test_week_bounds_allow_the_next_complete_week_only(self):
+        today = date(2026, 12, 19)
+        self.assertEqual(weekly.week_end(today), date(2026, 12, 14))
+        self.assertEqual(weekly.week_end(date(2026, 12, 21)), date(2026, 12, 21))
+        self.assertIsNone(weekly.week_rejection(date(2026, 12, 14), today))
+        self.assertEqual(weekly.week_rejection(date(2026, 12, 21), today), '未来の週は公開できません')
+        self.assertEqual(weekly.week_rejection(date(2026, 12, 16), today), '週の境界（月曜日）ではありません')
+        previous = [{'weekEnd': '2026-12-07'}, {'weekEnd': 'not-a-date'}, 'invalid', {'weekEnd': '2026-12-28'}]
+        self.assertFalse(weekly.overlaps_published(date(2026, 12, 14), previous))
+        self.assertTrue(weekly.overlaps_published(date(2026, 12, 14), [{'weekEnd': '2026-12-14'}]))
+        self.assertTrue(weekly.overlaps_published(date(2026, 12, 16), [{'weekEnd': '2026-12-14'}]))
+        self.assertEqual(weekly.read_json_object(Path('missing-status.json')), {})
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'status.json'
+            path.write_text('{壊れた', encoding='utf-8')
+            self.assertEqual(weekly.read_json_object(path), {})
+            path.write_text(json.dumps(['not-object']), encoding='utf-8')
+            self.assertEqual(weekly.read_json_object(path), {})
 
 
 if __name__ == '__main__':

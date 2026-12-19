@@ -1,18 +1,16 @@
 ---
 import ActivityRecord from '../../components/ActivityRecord.astro'
 import PageIntro from '../../components/PageIntro.astro'
-import PageSubnav from '../../components/PageSubnav.astro'
-import { workPageLinks, works } from '../../data/works'
+import { works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
 const title = '仕事に関する取り組み'
-const description = '登壇や公開動画で紹介した研修、アプリ開発支援、自身のAI活用の取り組みを紹介します。'
+const description = '登壇・公開動画で紹介した研修、アプリ開発支援、自身のAI活用の取り組みと、地域メディアの開催案内を紹介します。'
 const practice = works.filter(work => work.group === 'practice')
 ---
 
 <Base {title} {description} layout="wide">
   <PageIntro {title} {description} compact />
-  <PageSubnav label="活動のページ" links={workPageLinks} />
 
   {practice.map(work => <ActivityRecord {work} />)}
 

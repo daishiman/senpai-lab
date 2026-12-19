@@ -49,6 +49,18 @@ def main():
                     page.get_by_role('link', name='検索クリック率',exact=True).click()
                     assert 'metric=ctr' in page.url
                     open_view('traffic','閲覧の増減')
+                    traffic_card = page.locator('.traffic-page').first
+                    assert traffic_card.get_by_role('heading', name='サービス一覧', exact=True).is_visible()
+                    assert traffic_card.locator('.traffic-path').inner_text() == '/services/'
+                    assert traffic_card.locator('.traffic-metric-value strong').all_text_contents() == ['120', '+10', '32']
+                    records = traffic_card.locator('.traffic-records')
+                    assert records.get_attribute('open') is None
+                    assert not records.get_by_role('heading', name='流入元', exact=True).is_visible()
+                    records.locator('summary').click()
+                    assert records.get_by_role('heading', name='流入元', exact=True).is_visible()
+                    assert records.get_by_text('取得・記録済みの行がない項目',exact=True).is_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 関連情報の展開時に横にあふれます'
+                    records.locator('summary').click()
                     page.get_by_text('Google Analyticsの集計表を見る',exact=True).click()
                     assert page.get_by_text('<img src=x onerror=alert(1)>',exact=True).first.is_visible()
                     assert not page.locator('img[src=x]').count()
@@ -63,7 +75,8 @@ def main():
                     page.get_by_role('link', name='料金について',exact=True).click()
                     assert not page.get_by_role('link',name='最新の受信記録を表示',exact=True).count()
                     assert page.get_by_role('heading', name='Googleフォームの回答').is_visible()
-                    assert page.get_by_text('相談したいこと',exact=True).is_visible()
+                    assert page.get_by_text('具体的に相談したいこと（任意）',exact=True).is_visible()
+                    assert page.get_by_text('その他のご質問・ご要望（任意）',exact=True).is_visible()
                     assert page.get_by_role('heading', name='メール返信').is_visible()
                     assert page.get_by_label('本文',exact=True).is_visible()
                     assert page.get_by_text('管理画面から送信するにはGmailの認証設定が必要です。',exact=True).is_visible()
@@ -73,7 +86,8 @@ def main():
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 問い合わせ詳細で横にあふれます'
                     page.get_by_role('link',name='佐藤 花子',exact=True).click()
                     page.get_by_text('フォーム回答の詳細',exact=True).first.click()
-                    assert page.get_by_text('相談したいこと',exact=True).first.is_visible()
+                    assert page.get_by_text('具体的に相談したいこと（任意）',exact=True).first.is_visible()
+                    assert page.get_by_text('その他のご質問・ご要望（任意）',exact=True).is_visible()
                     assert page.get_by_role('heading',name='返信履歴',exact=True).is_visible()
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 顧客詳細で横にあふれます'
                     context.close()

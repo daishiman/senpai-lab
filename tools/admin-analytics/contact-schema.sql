@@ -1,3 +1,4 @@
+-- migrations/contacts/0001_contacts.sql から生成。直接編集しないでください。
 -- 問い合わせ・連絡者の蓄積スキーマ（D1 ADMIN_CONTACTS バインディング）
 -- 分析用の ADMIN_ANALYTICS（KV）とは完全に分離する。
 -- 個人情報を含むため、公開ページや AI 分析には混入させない。

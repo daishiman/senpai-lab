@@ -31,9 +31,11 @@ node tools/admin-analytics/browser-fixture.mjs --local-data --port 4380
    |---|---|
    | `ADMIN_ACCESS_ISSUER` | Zero Trustのチームドメイン（例 `https://team-name.cloudflareaccess.com`。末尾スラッシュなし） |
    | `ADMIN_ACCESS_AUD` | 管理者用Accessアプリ固有のApplication Audience（AUD）タグ |
+   | `ADMIN_ACCESS_PAGES_AUD` | `senpai-lab.pages.dev` の管理画面を利用する場合、そのAccessアプリのAUDタグ。未設定ならこのホストでの認証は拒否する |
    | `ADMIN_EMAILS` | AccessのAllowポリシーと同じ管理者メールのカンマ区切り（シークレット推奨） |
 
-4. [GitHub Actionsの配信設定](../publishing/README.md) が揃った後、既存の配信処理でPages Functionsも同時に更新されます。管理者用ページは静的サイトマップに含みません。アクセス未認証・誤ったトークン・必要な設定の不足・別名URLではサーバー側で集計の読み出しを拒否します。実際の公開環境で管理者本人のログインを確認してください。
+4. `senpai-lab.pages.dev` でも閲覧する場合は、同じZero Trustチームで管理画面に対するAccessのポリシーを設定し、管理者メールを照合します。Cloudflareが管理するPagesドメインの設定方法は[公式手順](https://developers.cloudflare.com/pages/platform/known-issues/#enable-access-on-your-pagesdev-domain)に従います。公開HPの閲覧を妨げないよう、対象パスを確認します。
+5. [GitHub Actionsの配信設定](../publishing/README.md) が揃った後、既存の配信処理でPages Functionsも同時に更新されます。管理者用ページは静的サイトマップに含みません。未認証・誤ったトークン・必要な設定の不足・未登録ホストやプレビューURLではサーバー側で集計の読み出しを拒否します。いずれの本番ホストも管理者本人のログインを確認して利用を開始します。
 
 [Accessアプリの作成](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) · [Access JWTの公式検証手順](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) · [Pages FunctionsのKVバインディング](https://developers.cloudflare.com/pages/functions/bindings/)
 
@@ -77,4 +79,4 @@ python3 tools/admin-analytics/browser-check.py
 
 合成データと署名付きテスト用JWTで認証成功・偽造/期限切れ/許可外アカウント/プレビューURL/未認証拒否を確認します。管理者画面と問い合わせ受信APIの本番JavaScriptを自動探索し、各ファイルの行・分岐カバレッジをそれぞれ80%以上とします。未計測ファイルも検査失敗になり、LCOVと判定結果JSONをCIに保存します。実ブラウザーで375px・768px・1280px・1600pxの13ページ、期間と指標の切替、アクセス拒否、キャッシュ禁止、XSS対策を確認します。公開用の配信処理にも自動検査を組み込みました。
 
-画面はHPの既存配色（生成りと深緑）を `site/src/data/theme.json` から共有しています。既存のブランドを維持するため、デザイン規約の移行検査は現状確認に留めています。
+画面はHPと共通の配色を `site/src/data/theme.json` から共有しています。白い背景、濃い文字色、青緑のアクセントと淡い補助色を使用し、主要数値・見出し・本文・補足の大きさを区別します。

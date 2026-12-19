@@ -138,10 +138,16 @@ class InvariantTest(Base):
         self.assertEqual(ci.check_patch(self.root, kept)['status'], 'pass')
         done = self.diff({'tools/growth/insights.py': 'def score(item):\n    return 1\n'})
         detail = ci.check_patch(self.root, done)['detail']
-        self.assertIn('パッチを当てると score() の TODO(human) か NotImplementedError が消えています', detail)
+        self.assertIn('変えた後は score() の TODO(human) か NotImplementedError が消えています', detail)
         dropped = self.diff({'.gitignore': '/dist/\n'})
-        self.assertIn('パッチを当てると knowledge/local/ が .gitignore で除外されなくなります',
+        self.assertIn('変えた後は knowledge/local/ が .gitignore で除外されていません',
                       ci.check_patch(self.root, dropped)['detail'])
+        # 下位フォルダの .gitignore で打ち消しても、上位の .gitignore と合わせて判定する。
+        negated = self.diff({'knowledge/.gitignore': '!local/\n'})
+        self.assertIn('変えた後は knowledge/local/ が .gitignore で除外されていません',
+                      ci.check_patch(self.root, negated)['detail'])
+        unrelated = self.diff({'site/.gitignore': 'dist/\n'})
+        self.assertEqual(ci.check_patch(self.root, unrelated)['status'], 'pass')
         added = self.diff({'.gitignore': '/knowledge/local/\n/dist/\n'})
         self.assertEqual(ci.check_patch(self.root, added)['status'], 'pass')
         write(self.root / 'tools/growth/insights.py', 'def score(item):\n    # TODO(human): 別の行\n    raise NotImplementedError\n')
@@ -149,10 +155,17 @@ class InvariantTest(Base):
         self.assertEqual(detail['status'], 'fail')
         self.assertIn('パッチを当てられません', detail['detail'])
 
+    def test_git_timeouts_are_reported_instead_of_raised(self):
+        slow = subprocess.TimeoutExpired(['git'], 30)
+        with patch.object(ci.subprocess, 'run', side_effect=slow):
+            self.assertEqual(ci.git(self.root, 'status').returncode, 124)
+            self.assertIsNone(ci.patch_paths(self.root, Path(self.tmp.name) / 'any.patch'))
+            self.assertEqual(ci.check_private(self.root)['detail'], 'Git の状態を確認できません')
+
     def test_missing_empty_and_unreadable_patches(self):
         missing = ci.check_patch(self.root, Path(self.tmp.name) / 'none.patch')
         self.assertEqual(missing['status'], 'skip')
-        self.assertIn('統合する差分がないか', missing['detail'])
+        self.assertIn('verify が終わっていない', missing['detail'])
         empty = write(Path(self.tmp.name) / 'empty.patch', '\n')
         self.assertEqual(ci.check_patch(self.root, empty), ci.result('INV-patch', 'pass', '統合パッチは空です'))
         broken = write(Path(self.tmp.name) / 'broken.patch', 'これはパッチではありません\n')

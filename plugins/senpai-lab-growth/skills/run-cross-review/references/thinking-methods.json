@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "agent": "claude",
+      "methods": [
+        {
+          "id": "critical",
+          "name": "批判的思考",
+          "practice": "主張と証拠、反証を照合する"
+        },
+        {
+          "id": "deduction",
+          "name": "演繹思考",
+          "practice": "仕様・前提から必要な結果を導く"
+        },
+        {
+          "id": "induction",
+          "name": "帰納的思考",
+          "practice": "複数の観測から共通する傾向を抽出する"
+        },
+        {
+          "id": "abduction",
+          "name": "アブダクション",
+          "practice": "観測を説明する原因候補を比較する"
+        },
+        {
+          "id": "vertical",
+          "name": "垂直思考",
+          "practice": "問題の前提から結果まで掘り下げる"
+        },
+        {
+          "id": "decomposition",
+          "name": "要素分解",
+          "practice": "構成要素と責任を分解する"
+        },
+        {
+          "id": "mece",
+          "name": "MECE",
+          "practice": "重複と漏れを確認する"
+        },
+        {
+          "id": "two-axis",
+          "name": "2軸思考",
+          "practice": "二つの軸で条件を組み合わせる"
+        },
+        {
+          "id": "process",
+          "name": "プロセス思考",
+          "practice": "開始から完了までの順序を追う"
+        }
+      ]
+    },
+    {
+      "agent": "codex",
+      "methods": [
+        {
+          "id": "meta",
+          "name": "メタ思考",
+          "practice": "評価基準自体の妥当性を調べる"
+        },
+        {
+          "id": "abstraction",
+          "name": "抽象化思考",
+          "practice": "共通する原則と変更可能な差異を整理する"
+        },
+        {
+          "id": "double-loop",
+          "name": "ダブル・ループ思考",
+          "practice": "改善方法と目的・指標の両方を見直す"
+        },
+        {
+          "id": "brainstorming",
+          "name": "ブレインストーミング",
+          "practice": "複数の改善案を比較する"
+        },
+        {
+          "id": "lateral",
+          "name": "水平思考",
+          "practice": "異なる経路から目的を達成する案を考える"
+        },
+        {
+          "id": "paradox",
+          "name": "逆説思考",
+          "practice": "一見反する方法で問題が解けるかを考える"
+        },
+        {
+          "id": "analogy",
+          "name": "類推思考",
+          "practice": "別の仕組みとの類似点と限界を確認する"
+        },
+        {
+          "id": "if",
+          "name": "if思考",
+          "practice": "条件変更・失敗・例外を想定する"
+        },
+        {
+          "id": "novice",
+          "name": "素人思考",
+          "practice": "前提知識のない利用者の視点でたどる"
+        }
+      ]
+    },
+    {
+      "agent": "grok",
+      "methods": [
+        {
+          "id": "system",
+          "name": "システム思考",
+          "practice": "全体の構成・依存・波及を追う"
+        },
+        {
+          "id": "causation",
+          "name": "因果関係分析",
+          "practice": "原因候補と結果を分け、根拠を確かめる"
+        },
+        {
+          "id": "causal-loop",
+          "name": "因果ループ",
+          "practice": "効果が次の行動へ戻る循環を追う"
+        },
+        {
+          "id": "trade-on",
+          "name": "トレードオン思考",
+          "practice": "複数の目的を両立する条件を探す"
+        },
+        {
+          "id": "plus-sum",
+          "name": "プラスサム思考",
+          "practice": "関係者双方の利益を生む案を考える"
+        },
+        {
+          "id": "value-proposition",
+          "name": "価値提案思考",
+          "practice": "対象者の課題、得られる便益、根拠を対応させる"
+        },
+        {
+          "id": "strategic",
+          "name": "戦略的思考",
+          "practice": "目的から優先順位と資源配分を決める"
+        },
+        {
+          "id": "why",
+          "name": "why思考",
+          "practice": "原因を5段階で問い、未確認を示す"
+        },
+        {
+          "id": "improvement",
+          "name": "改善思考",
+          "practice": "現状と期待の差を測り改善・再検証する"
+        },
+        {
+          "id": "hypothesis",
+          "name": "仮説思考",
+          "practice": "反証可能な仮説と検証方法を立てる"
+        },
+        {
+          "id": "issue",
+          "name": "論点思考",
+          "practice": "意思決定に必要な論点と確認条件を定める"
+        },
+        {
+          "id": "kj",
+          "name": "KJ法",
+          "practice": "発見事項の親和性から群を作り関係を整理する"
+        }
+      ]
+    }
+  ],
+  "conditions": [
+    {
+      "id": "contradictions",
+      "name": "矛盾なし",
+      "practice": "事実・仕様・説明の相互矛盾を照合する"
+    },
+    {
+      "id": "completeness",
+      "name": "漏れなし",
+      "practice": "思考法・対象領域・採用タスクの網羅性を確認する"
+    },
+    {
+      "id": "consistency",
+      "name": "整合性あり",
+      "practice": "正本・各表示・テスト・検証結果の一致を確認する"
+    },
+    {
+      "id": "dependencies",
+      "name": "依存関係整合",
+      "practice": "ページ・データ・段階・実行結果の依存を確認する"
+    }
+  ]
+}

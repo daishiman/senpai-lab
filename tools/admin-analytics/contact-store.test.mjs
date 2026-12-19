@@ -22,11 +22,11 @@ test('overview ビューで問い合わせの概況を返す', async () => {
   const result = await getContactContext(env, new URLSearchParams(), 'overview');
   assert.equal(result.connected, true);
   assert.equal(result.view, 'overview');
-  assert.equal(result.totalContacts, FIXTURE_CONTACTS.length);
+  assert.equal(Object.values(result.byStatus).reduce((sum,n)=>sum+n,0), FIXTURE_CONTACTS.length);
   assert.equal(result.totalPeople, FIXTURE_PEOPLE.length);
   assert.ok(result.byStatus.new >= 1);
-  assert.ok(result.bySource.google_form >= 1);
-  assert.ok(result.recent.length <= 5);
+  assert.ok(Number.isInteger(result.received));
+  assert.ok(Number.isInteger(result.receivedPrevious));
 });
 
 // ---- getContactContext: contacts 一覧 ----

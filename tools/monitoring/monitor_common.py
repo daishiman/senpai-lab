@@ -15,6 +15,8 @@ JST = ZoneInfo("Asia/Tokyo")
 FOLDER = PRIVATE / "monitoring"
 MONITOR_LABEL = "jp.senpai-lab.monitor"
 WATCHDOG_LABEL = MONITOR_LABEL + "-watchdog"
+CONTACT_CONFIG_NAME = 'contact-integrations.json'
+CONTACT_JOBS = {'codex': (30, '問い合わせのCodex下書き'), 'gmail': (60, '問い合わせのGmail受信')}
 
 
 @dataclass(frozen=True)

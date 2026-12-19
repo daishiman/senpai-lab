@@ -6,6 +6,18 @@ resources:
   - file: review-brief.md
     topic: 3者の相互レビューで守ること（保護対象・score() の予約・公開リポジトリ）と見てほしい観点
     read_when: どの局面でも。cross_review.py が全段階のプロンプトに差し込むので、内容を変えたらテストを実行する
+  - file: thinking-methods.json
+    topic: 30思考法の定義と担当（9・9・12）、4条件の判定基準
+    read_when: 独立レビュー・統合・抜け漏れ確認で使用する。ブリーフに自動で展開する
+  - file: site-review-guide.md
+    topic: 事業紹介・代表・サービス・契約条件・実績・相談の確認とヒアリング、参考サイトの情報設計
+    read_when: 公開サイトをレビューするとき。ブリーフに自動で展開する
+  - file: formal.md
+    topic: 形式検証の場所（正本はプラグイン直下の formal/README.md）、評価結果の保存（record-evaluation）、反映の前の照合
+    read_when: 検証ゲート・状態遷移・評価の記録を変更するとき
+  - file: ../../../formal/README.md
+    topic: TLA+ モデル（ElegantReview.tla）の実行方法・期待結果・実際の結果（状態数・反例）
+    read_when: record-evaluation か apply の照合を変更したとき。TLC で検査し直す
   - file: ../prompts/R1-review.md
     topic: 独立レビューの指示（読み取り専用・最大15件・根拠と修正案）
     read_when: review 局面の指摘の質を確かめるとき
@@ -19,7 +31,7 @@ resources:
     topic: 抜け漏れ確認（missing・regressions・verdict の基準）
     read_when: verify 局面の gaps を読むとき
   - file: ../schemas/review.schema.json
-    topic: review 局面の構造化出力（summary・findings）
+    topic: review 局面の構造化出力（summary・findings・coverage）
     read_when: result.json の形を確かめるとき
   - file: ../schemas/consolidate.schema.json
     topic: consolidate 局面の構造化出力（summary・tasks・gaps。sources と assignee は担当の列挙）
@@ -28,12 +40,13 @@ resources:
     topic: improve 局面の構造化出力（summary・done・skipped）
     read_when: 担当の報告を読むとき
   - file: ../schemas/gaps.schema.json
-    topic: 抜け漏れ確認の構造化出力（summary・verdict・missing・regressions・next）
+    topic: 抜け漏れ確認の構造化出力（summary・verdict・missing・regressions・next・conditions）
     read_when: verify/checks.json の gaps を読むとき
   - file: ../../../references/invariants.json
     topic: 保護対象・score() の予約・Git に入れない管理データの正本
     read_when: 差分が統合されなかった理由を確かめるとき / 評価者に渡す前
 machine_readable:
+  - thinking-methods.json
   - ../workflow-manifest.json
   - ../schemas/review.schema.json
   - ../schemas/consolidate.schema.json
@@ -42,6 +55,9 @@ machine_readable:
   - ../../../references/invariants.json
 human_readable:
   - review-brief.md
+  - site-review-guide.md
+  - formal.md
+  - ../../../formal/README.md
   - ../prompts/R1-review.md
   - ../prompts/R2-consolidate.md
   - ../prompts/R3-improve.md
@@ -51,6 +67,8 @@ scripts:
     purpose: prepare から apply までの段階の実行と記録
   - path: ../../../scripts/check_invariants.py
     purpose: 保護対象・score() の予約・管理データの除外の機械検査
+  - path: ../../../scripts/check_verdict.py
+    purpose: 評価者の判定の検査（12規則・機械検査の結果との一致）。record-evaluation と apply が validate を呼ぶ
 completion_evaluation:
   skill: assign-growth-evaluator
 reference_skills:

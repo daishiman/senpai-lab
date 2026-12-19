@@ -18,20 +18,63 @@ const { label, links } = Astro.props
 
 <script>
   const desktop = matchMedia('(min-width: 1024px)')
+  const header = document.querySelector<HTMLElement>('.site-header')
+  const main = document.querySelector('main')
   for (const outline of document.querySelectorAll<HTMLDetailsElement>('[data-page-outline]')) {
     const setInitialState = () => { outline.open = desktop.matches }
     setInitialState()
     desktop.addEventListener('change', setInitialState)
+
+    const sections = Array.from(outline.querySelectorAll<HTMLAnchorElement>('a[href]')).flatMap(link => {
+      const url = new URL(link.href)
+      if (url.origin !== location.origin || url.pathname !== location.pathname || url.search !== location.search || !url.hash) return []
+      const target = document.getElementById(decodeURIComponent(url.hash.slice(1)))
+      return target ? [{ link, section: target.closest('section') ?? target }] : []
+    })
+    if (!sections.length) continue
+
+    let current: HTMLAnchorElement | undefined
+    let pending = false
+    const updateCurrent = () => {
+      pending = false
+      const marker = (header?.getBoundingClientRect().bottom ?? 0) + 32
+      let active: HTMLAnchorElement | undefined
+      let nearestTop = -Infinity
+      for (const { link, section } of sections) {
+        const top = section.getBoundingClientRect().top
+        if (top <= marker && top > nearestTop) {
+          active = link
+          nearestTop = top
+        }
+      }
+      const atBottom = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2
+      if (atBottom) active = sections.at(-1)?.link
+      if (current === active) return
+      current?.removeAttribute('aria-current')
+      active?.setAttribute('aria-current', 'location')
+      current = active
+    }
+    const queueUpdate = () => {
+      if (pending) return
+      pending = true
+      requestAnimationFrame(updateCurrent)
+    }
+    window.addEventListener('scroll', queueUpdate, { passive: true })
+    window.addEventListener('resize', queueUpdate)
+    window.addEventListener('hashchange', queueUpdate)
+    if (main && 'ResizeObserver' in window) new ResizeObserver(queueUpdate).observe(main)
+    queueUpdate()
   }
 </script>
 
 <style>
-  .page-outline { border-radius: .65rem; border: 1px solid var(--border); background: var(--surface); padding: .65rem 1rem; }
-  .page-outline summary { min-height: 44px; cursor: pointer; padding-block: .45rem; color: var(--text); font-size: .95rem; font-weight: 700; }
+  .page-outline { min-width: 0; border-radius: .65rem; border: 1px solid var(--border); background: var(--surface); padding: .65rem clamp(.65rem, 1vw, 1rem); }
+  .page-outline summary { min-height: 44px; cursor: pointer; padding-block: .45rem; color: var(--text); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.4; }
   .page-outline ul { padding: 0; margin: .15rem 0; list-style: none; }
   .page-outline li { margin: 0; border-top: 1px solid var(--border); }
-  .page-outline a { display: flex; align-items: center; min-height: 44px; padding: .35rem 0; font-size: .92rem; line-height: 1.55; color: var(--accent); transition: color var(--motion-quick) ease; }
+  .page-outline a { display: flex; align-items: center; min-height: 44px; padding: .35rem .45rem; font-size: var(--type-small); line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; color: var(--accent); transition: color var(--motion-quick) ease; }
   .page-outline a:hover { color: var(--accent-hover); }
+  .page-outline a[aria-current="location"] { background: var(--surface-alt); color: var(--accent-hover); box-shadow: inset 2px 0 var(--accent); }
   @media (min-width: 1024px) {
     .page-outline { position: sticky; top: calc(var(--site-header-height) + 1rem); max-height: calc(100dvh - var(--site-header-height) - var(--site-footer-height) - 2rem); overflow: auto; }
   }

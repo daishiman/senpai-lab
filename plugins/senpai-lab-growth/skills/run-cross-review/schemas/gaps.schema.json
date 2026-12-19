@@ -9,7 +9,8 @@
     "verdict",
     "missing",
     "regressions",
-    "next"
+    "next",
+    "conditions"
   ],
   "properties": {
     "summary": {
@@ -64,6 +65,33 @@
       "type": "array",
       "items": {
         "type": "string"
+      }
+    },
+    "conditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "condition",
+          "verdict",
+          "evidence"
+        ],
+        "properties": {
+          "condition": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "needs_work"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
       }
     }
   }

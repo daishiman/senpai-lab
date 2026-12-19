@@ -60,7 +60,7 @@ export const ADMIN_PAGES = [
     label: 'AI引用',
     group: '検索とクリック',
     title: 'AI引用',
-    description: '生成AI検索の表示・クリックと定点質問での引用を確認します。',
+    description: '地域の依頼先を探すAI・Web検索の日次観測と、Googleの生成AI面の表示・クリックを確認します。',
   },
   {
     id: 'audience',
@@ -128,13 +128,16 @@ export function renderAdminShell({ view, heading, description, updatedLabel, sta
   const lead = escape(description || current?.description || '');
   const updated = updatedLabel ? `<p class="admin-updated">最終同期 ${escape(updatedLabel)}</p>` : '';
   const kicker = current ? `<p class="admin-kicker">${escape(current.group)}</p>` : '';
-  return `<div class="admin-shell"><a class="admin-skip" href="#admin-content">本文へ</a><aside class="admin-sidebar"><p class="admin-brand"><a href="/admin/analytics/?view=overview">senpai-lab</a><span>管理者画面</span></p><nav class="admin-nav-wide" aria-label="管理ページ">${navigation(view)}</nav><details class="admin-mobile-menu"><summary>管理メニュー <span>${escape(current?.label ?? '今日の要点')}</span></summary><nav aria-label="管理ページ">${navigation(view, true)}</nav></details><p class="admin-side-foot"><a href="/">HPへ戻る</a></p></aside><div class="admin-workspace"><header class="admin-header">${kicker}<h1>${title}</h1>${lead ? `<p class="admin-lead">${lead}</p>` : ''}${updated}${html(statusHtml)}</header><main id="admin-content">${html(body)}</main></div></div>`;
+  // 「HPへ戻る」は見た目でブランドの隣（狭い画面）または直下（広い画面）にあるため、
+  // フォーカスの順序もブランドの次、メニューの前に置く。
+  return `<div class="admin-shell"><a class="admin-skip" href="#admin-content">本文へ</a><aside class="admin-sidebar"><p class="admin-brand"><a href="/admin/analytics/?view=overview">senpai-lab</a><span>管理者画面</span></p><p class="admin-side-foot"><a href="/">HPへ戻る</a></p><nav class="admin-nav-wide" aria-label="管理ページ">${navigation(view)}</nav><details class="admin-mobile-menu"><summary>管理メニュー <span>${escape(current?.label ?? '今日の要点')}</span></summary><nav aria-label="管理ページ">${navigation(view, true)}</nav></details></aside><div class="admin-workspace"><header class="admin-header">${kicker}<h1>${title}</h1>${lead ? `<p class="admin-lead">${lead}</p>` : ''}${updated}${html(statusHtml)}</header><main id="admin-content">${html(body)}</main></div></div>`;
 }
 
 export const adminLayoutStyles = `
 .admin-shell{
   --page:${theme.page};--surface:${theme.surface};--alt:${theme.surfaceAlt};--ink:${theme.text};--muted:${theme.muted};
   --accent:${theme.accent};--accent-hover:${theme.accentHover};--on-accent:${theme.accentText};--border:${theme.border};
+  --warning:${theme.warning};--danger:${theme.danger};
   color-scheme:light;background:var(--page);color:var(--ink);
   font-family:system-ui,-apple-system,"Hiragino Sans",Meiryo,sans-serif;
   font-size:16px;line-height:1.6;min-height:100vh;position:relative
@@ -150,7 +153,7 @@ export const adminLayoutStyles = `
 }
 .admin-shell a{color:var(--accent);text-underline-offset:.2em}
 .admin-shell a:hover{color:var(--accent-hover)}
-.admin-shell a:focus-visible,.admin-group > summary:focus-visible{
+.admin-shell a:focus-visible,.admin-shell summary:focus-visible{
   outline:3px solid var(--accent);outline-offset:3px
 }
 .admin-nav-wide{display:none}.admin-mobile-menu{display:block}.admin-mobile-menu>summary{min-height:44px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:700;padding:8px 12px;border:1px solid var(--border);border-radius:7px;cursor:pointer}.admin-mobile-menu>summary::after{content:"＋";font-weight:500}.admin-mobile-menu[open]>summary::after{content:"−"}.admin-mobile-menu>summary span{margin-left:auto;font-size:14px;color:var(--muted);font-weight:500}
@@ -174,21 +177,30 @@ export const adminLayoutStyles = `
 .admin-group a[aria-current="page"]{
   background:var(--alt);font-weight:700;text-decoration:none;box-shadow:inset 4px 0 0 var(--accent)
 }
-.admin-side-foot{margin:8px 0 0}
+.admin-side-foot{margin:-4px 0 8px}
 .admin-side-foot a{display:inline-flex;align-items:center;min-height:44px}
+.admin-shell [tabindex="0"]:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .admin-workspace{min-width:0}
 .admin-header,.admin-workspace main{
   padding:16px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left))
 }
 .admin-workspace main{padding-top:8px;padding-bottom:max(28px,env(safe-area-inset-bottom))}
 .admin-kicker{margin:0 0 4px;color:var(--accent);font-size:.875rem;font-weight:700}
-.admin-header h1{margin:0;font-size:clamp(1.5rem,2.5vw,2rem);line-height:1.35;font-weight:700}
+.admin-header h1{margin:0;font-size:clamp(1.6rem,2.5vw,2.2rem);line-height:1.35;font-weight:750}
 .admin-lead{max-width:40rem;margin:8px 0 0}
 .admin-updated{margin:8px 0 0;color:var(--muted);font-size:.875rem;font-variant-numeric:tabular-nums}
 .admin-workspace :where(.num,.tile-value,.metric strong,.delta,.bar-value){font-variant-numeric:tabular-nums lining-nums}
-.admin-workspace :where(h2,h3){line-height:1.35}
-.admin-workspace h2{font-size:1.25rem;margin:0 0 .5rem}.admin-workspace section section{margin:16px 0}.admin-workspace main>section{margin:0 0 18px;border-radius:12px;padding:clamp(14px,2.4vw,24px)}
-.admin-workspace h3{font-size:1.0625rem;margin:1rem 0 .4rem}
+.admin-workspace :where(h2,h3,h4,h5){line-height:1.4;font-weight:700}
+.admin-workspace h2{font-size:1.5rem;margin:0 0 .65rem}.admin-workspace section section{margin:16px 0}.admin-workspace main>section{margin:0 0 18px;border-radius:12px;padding:clamp(14px,2.4vw,24px)}
+.admin-workspace h3{font-size:1.25rem;margin:1rem 0 .45rem}
+.admin-workspace h4{font-size:1.125rem;margin:.8rem 0 .4rem}
+.admin-workspace h5{font-size:.9375rem;margin:.75rem 0 .35rem}
+.admin-workspace p.muted,.admin-workspace .data-empty{font-size:.875rem;color:var(--muted);line-height:1.6}
+.admin-workspace .table-wrap table{font-size:.875rem}
+.admin-workspace .table-wrap th,.admin-workspace .table-wrap td{padding:.65rem .65rem;vertical-align:top}
+.admin-workspace .table-wrap thead th{font-size:.8125rem;line-height:1.45;color:var(--muted);font-weight:700}
+.admin-workspace .table-wrap tbody .num{font-size:.9375rem;font-weight:600;color:var(--ink)}
+.admin-workspace .more>summary{font-size:.9375rem;min-height:40px;padding-block:8px}
 .admin-workspace :where(img,svg,table){max-width:100%}
 @media (min-width:960px){
   .admin-shell{display:grid;grid-template-columns:16.5rem minmax(0,1fr);align-items:start}

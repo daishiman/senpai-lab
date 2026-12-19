@@ -1,4 +1,6 @@
+import copy
 import json
+import re
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import improve
+import insights
 import knowledge
 
 
@@ -52,6 +55,51 @@ class ImprovementFlowTest(unittest.TestCase):
     def status(self):
         return json.loads(self.status_file.read_text())['status']
 
+    def test_publication_needs_the_actual_changed_html(self):
+        item={'path':self.path,'after':{'title':'仕事の仕組み','description':'確認された説明','intro':'具体的な手順','cta':'相談'}}
+        html=b'<title>old</title><main>old</main>'
+        with patch('improve.fetch',return_value=(html,'text/html',[])):
+            self.assertFalse(improve.published_change(item,self.origin))
+        html='<title>仕事の仕組み | senpai-lab</title><meta name="description" content="確認された説明"><main>具体的な手順、相談</main>'.encode()
+        with patch('improve.fetch',return_value=(html,'text/html',[])):
+            self.assertTrue(improve.published_change(item,self.origin))
+        with patch('improve.fetch',side_effect=OSError()):
+            self.assertFalse(improve.published_change(item,self.origin))
+
+    def test_daily_selection_and_visible_intro_applied_once(self):
+        intro='仕事の流れと、仕組みに必要な確認項目を整理し、実際に業務を進める際の仕上がりを確かめながら改善方法を考えます。'
+        proposal={**self.proposal,'intro':intro}
+        generated=unittest.mock.Mock(side_effect=[proposal,self.review])
+        daily={'analysis':self.analysis,'signals':[],'settings':{'subscription_only':True},'generator':generated}
+        with patch('improve.publish_data') as publish:
+            improve.run(self.origin,self.end,daily=daily)
+            improve.run(self.origin,self.end,daily=daily)
+        self.assertEqual(generated.call_count,2)
+        self.assertEqual(publish.call_count,1)
+        self.assertEqual(publish.call_args.args[2][self.path]['intro'],intro)
+        self.assertTrue((self.status_file.parent/'selection.json').is_file())
+
+    def test_daily_effect_waits_for_real_publication_and_full_period(self):
+        old=self.history/'improvements'/self.end.isoformat()/'status.json'
+        old.parent.mkdir(parents=True)
+        baseline={**self.candidate}
+        old.write_text(json.dumps({'scope':'overall','period_end':self.end.isoformat(),'status':'updated','path':self.path,
+                                   'baseline':baseline,'after':{'title':'実際の公開タイトル'},'next_evaluation':(self.end+timedelta(days=21)).isoformat()}))
+        later=self.end+timedelta(days=35)
+        self.analysis['opportunities']=[]
+        daily={'analysis':self.analysis,'signals':[],'settings':{'subscription_only':True}}
+        with patch('improve.published_change',return_value=False):
+            improve.run(self.origin,later,daily=daily)
+        effect=self.history/'effects'/self.end.isoformat()/f'{later.isoformat()}.json'
+        self.assertFalse(effect.is_file())
+        next_day=later+timedelta(days=1)
+        publish=self.history/'search-cycle'/'publication'/f'{self.end.isoformat()}.json'
+        publish.parent.mkdir(parents=True)
+        publish.write_text(json.dumps({'verified_at':'2026-12-21T08:00:00+09:00'}))
+        with patch('improve.published_change',return_value=True):
+            improve.run(self.origin,next_day,daily=daily)
+        self.assertTrue((effect.parent/f'{next_day.isoformat()}.json').is_file())
+
     def test_no_credits_and_insufficient_data_prevent_model_and_publish(self):
         with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai, patch('improve.publish_data') as publish:
             improve.run(self.origin, self.end)
@@ -95,6 +143,28 @@ class ImprovementFlowTest(unittest.TestCase):
             effect = self.history / 'effects' / self.end.isoformat() / (self.end + timedelta(days=28)).isoformat()
             self.assertEqual(json.loads(effect.with_suffix('.json').read_text())['observed_rate'], 0.05)
 
+    def test_analysis_period_matches_dashboard_while_record_stays_weekly(self):
+        """管理画面と同じ確定期間で比べ、記録の置き場所と1週1件の判定は週の終わりのまま残す。"""
+        self.enabled()
+        confirmed, ga_end = self.end + timedelta(days=2), self.end + timedelta(days=5)
+        with patch('improve.analyze', return_value=dict(self.analysis, end=confirmed.isoformat())) as analyze, \
+                patch('improve.ai_json', side_effect=[self.proposal, self.review]), patch('improve.publish_data'):
+            improve.run(self.origin, self.end, analysis_end=confirmed, ga_end=ga_end)
+            self.assertEqual(analyze.call_args.args, (self.origin, confirmed, ga_end))
+            result = json.loads(self.status_file.read_text())
+            self.assertEqual((result['status'], result['period_end']), ('updated', self.end.isoformat()))
+            later = self.end + timedelta(days=28)
+            self.analysis['opportunities'] = []
+            analyze.return_value = dict(self.analysis, end=(later + timedelta(days=2)).isoformat())
+            improve.run(self.origin, later, analysis_end=later + timedelta(days=2))
+        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
+        self.assertEqual(effect['observation_end'], (later + timedelta(days=2)).isoformat())
+
+    def test_without_analysis_end_the_week_end_is_analyzed(self):
+        with patch('improve.analyze', return_value=self.analysis) as analyze:
+            improve.run(self.origin, self.end, prepare_only=True)
+        self.assertEqual(analyze.call_args.args, (self.origin, self.end, None))
+
     def test_model_skip_and_publish_failure_are_recorded(self):
         self.enabled()
         with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', return_value={'decision': 'skip', 'reason': '根拠不足'}), patch('improve.publish_data') as publish:
@@ -136,6 +206,24 @@ class ImprovementFlowTest(unittest.TestCase):
             self.assertIn('Q204', model.call_args_list[0].args[1])
             publish.assert_called_once()
 
+    def test_weekly_run_skips_aio_candidates_for_pages_not_yet_registered(self):
+        """週次の自動改善は、管理画面と同じく検索登録の前のページの AIO 候補を選ばない。"""
+        self.analysis['opportunities'] = []
+        observations = [{'answer': '候補が見つからず'}, {'answer': '該当なし'}]
+        unregistered = {'scope': 'aio', 'path': '/services/training/', 'question_id': 'Q271',
+                        'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'observations': observations}
+        registered = {'scope': 'aio', 'path': self.path, 'question_id': 'Q267',
+                      'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'observations': observations}
+        visibility = {'index': {'ready_since': {self.origin + self.path: f'{self.end - timedelta(days=1)}T09:00:00+09:00'}}}
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.aio_candidates', return_value=[unregistered, registered]), \
+             patch('improve.search_visibility_summary', return_value=visibility) as visible, patch('improve.ai_json') as model:
+            improve.run(self.origin, self.end, prepare_only=True)
+        record = json.loads(self.status_file.read_text())
+        self.assertEqual((record['status'], [row['recommendation_id'] for row in record['candidates']]), ('pending', ['aio-Q267']))
+        self.assertEqual(visible.call_args.args[:2], (self.history, self.origin))
+        model.assert_not_called()
+
     def test_business_source_changed_during_review_requires_new_evaluation(self):
         self.enabled()
         site = self.root / 'site/src/data/site.json'
@@ -149,6 +237,506 @@ class ImprovementFlowTest(unittest.TestCase):
                 improve.run(self.origin, self.end)
             self.assertEqual(self.status(), 'failed')
             publish.assert_not_called()
+
+
+    def test_generation_input_excludes_search_queries_and_analytics(self):
+        """T7: 生成AIの入力に検索語・GA4集計値・流入元が含まれないことを確認する。"""
+        self.enabled()
+        self.analysis['scopes']['queries'] = {'missing': [], 'previous_missing': [], 'current': {
+            self.path: {'secret_query_term': [100, 10], 'もう一つの秘密': [50, 5]}}}
+        self.analysis['scopes']['ga4']['current'] = {
+            'sessions': 999, 'sources': {'private_referrer / organic': 42},
+            'link_rates': {}, 'pages': {}, 'events': {}, 'entries': {}}
+        self.analysis['traffic'] = [{'path': self.path, 'queries': [
+            {'query': 'admin_search_term', 'clicks': 5, 'impressions': 100}],
+            'sources': [{'source': 'secret_source', 'views': 20}]}]
+        prompts = []
+        def capture_prompt(folder, prompt, schema):
+            prompts.append(prompt)
+            if folder.name == 'draft':
+                return self.proposal
+            return self.review
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', side_effect=capture_prompt), \
+             patch('improve.publish_data'):
+            improve.run(self.origin, self.end)
+        for prompt in prompts:
+            self.assertNotIn('secret_query_term', prompt)
+            self.assertNotIn('もう一つの秘密', prompt)
+            self.assertNotIn('private_referrer', prompt)
+            self.assertNotIn('admin_search_term', prompt)
+            self.assertNotIn('secret_source', prompt)
+            self.assertNotIn('999', prompt.split('"page_content"')[0] if '"page_content"' in prompt else prompt)
+
+    def test_admin_data_in_generated_output_is_rejected(self):
+        """T7: 生成後の公開テキストに管理者固有の文字列が混入した場合に拒否する。"""
+        self.enabled()
+        self.analysis['scopes']['queries'] = {'missing': [], 'previous_missing': [], 'current': {
+            self.path: {'leaked_admin_query_xyz': [100, 10]}}}
+        leaked_proposal = {**self.proposal, 'title': 'leaked_admin_query_xyzを含む見出し',
+                           'description': '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。'}
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', side_effect=[leaked_proposal, self.review]), \
+             patch('improve.publish_data') as publish:
+            with self.assertRaises(ValueError):
+                improve.run(self.origin, self.end)
+            publish.assert_not_called()
+
+    def test_public_service_name_in_search_query_is_not_rejected(self):
+        """T7: 公開済みサービス名が検索語にも出現する場合、誤って拒否しない。"""
+        self.enabled()
+        service_name = 'AI導入・業務改善支援'
+        page_html = f'<title>AIによる業務の仕組み化｜明石 | senpai-lab</title><meta name="description" content="概要"><main>{self.quote}{service_name}を提供しています。</main>'
+        for route in ('/', self.path):
+            page_path = self.root / 'site/dist' / route.lstrip('/') / 'index.html'
+            page_path.write_text(page_html)
+        self.analysis['scopes']['queries'] = {'missing': [], 'previous_missing': [], 'current': {
+            self.path: {service_name: [100, 10]}}}
+        proposal = {**self.proposal, 'description': f'仕事の流れを聞き取り、{service_name}として進めます。'}
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', side_effect=[proposal, self.review]), \
+             patch('improve.publish_data'):
+            improve.run(self.origin, self.end)
+        result = json.loads(self.status_file.read_text())
+        self.assertEqual(result['status'], 'updated')
+
+    def test_short_admin_query_is_caught(self):
+        """T7: 4〜5文字の検索語が公開テキストに混入した場合も拒否する。"""
+        self.enabled()
+        short_query = 'AI秘密'  # 4文字
+        self.analysis['scopes']['queries'] = {'missing': [], 'previous_missing': [], 'current': {
+            self.path: {short_query: [100, 10]}}}
+        leaked_proposal = {**self.proposal, 'title': f'{short_query}の活用支援',
+                           'description': '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。'}
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', side_effect=[leaked_proposal, self.review]), \
+             patch('improve.publish_data') as publish:
+            with self.assertRaises(ValueError):
+                improve.run(self.origin, self.end)
+            publish.assert_not_called()
+
+    def test_consultation_content_string_blocked_in_output(self):
+        """T7: 相談内容を模した固有文字列が公開テキストに混入した場合に拒否する。"""
+        self.enabled()
+        consultation_term = 'consulting_case_xyz'
+        self.analysis['traffic'] = [{'path': self.path, 'queries': [
+            {'query': consultation_term, 'clicks': 3, 'impressions': 50}], 'sources': []}]
+        leaked_proposal = {**self.proposal, 'description': f'{consultation_term}の事例をもとに支援します。'}
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', side_effect=[leaked_proposal, self.review]), \
+             patch('improve.publish_data') as publish:
+            with self.assertRaises(ValueError):
+                improve.run(self.origin, self.end)
+            publish.assert_not_called()
+
+    def test_published_json_does_not_contain_admin_data(self):
+        """T7: publish_data に渡される公開JSONに管理者データが含まれないことを確認する。"""
+        self.enabled()
+        self.analysis['scopes']['queries'] = {'missing': [], 'previous_missing': [], 'current': {
+            self.path: {'secret_query_term': [100, 10]}}}
+        self.analysis['traffic'] = [{'path': self.path, 'queries': [
+            {'query': 'admin_search_term', 'clicks': 5, 'impressions': 100}], 'sources': []}]
+        published = {}
+        def capture_publish(path, old, new, run_dir):
+            published.update(new)
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', side_effect=[self.proposal, self.review]), \
+             patch('improve.publish_data', side_effect=capture_publish):
+            improve.run(self.origin, self.end)
+        for value in published.values():
+            text = json.dumps(value, ensure_ascii=False)
+            self.assertNotIn('secret_query_term', text)
+            self.assertNotIn('admin_search_term', text)
+
+    # 管理者データを模した偽の固有文字列。短い検索語・計測値・流入元・キャンペーン名・相談内容を含む。
+    FAKE_QUERY = '鴨税'
+    FAKE_CONSULTATION = '山田商店の在庫見積もり相談'
+    FAKE_SOURCE = 'qvzref'
+    FAKE_CAMPAIGN = '冬の秘匿施策'
+    FAKE_METRICS = ('4271', '9173', '3901')
+
+    def admin_fixture(self):
+        """検索語・計測値・流入元・相談内容を、候補選択の根拠（分析と改善記録）にだけ置く。"""
+        self.candidate.update({'views': 4271, 'clicks': 17, 'previous_views': 3901, 'previous_clicks': 88})
+        self.analysis['scopes']['queries'] = {'missing': [], 'previous_missing': [], 'current': {
+            self.path: {self.FAKE_QUERY: [4271, 17], self.FAKE_CONSULTATION: [9173, 3]}}, 'previous': {}}
+        self.analysis['scopes']['ga4']['current'] = {
+            'link_rates': {}, 'pages': {self.path: {'views': 4271}}, 'sessions': 9173,
+            'sources': {f'{self.FAKE_SOURCE} / referral': 4271, 'google / organic': 3901},
+            'campaigns': {f'{self.FAKE_SOURCE} / cpc / {self.FAKE_CAMPAIGN}': 9173},
+            'page_sources': {self.path: {f'{self.FAKE_SOURCE} / referral': 4271}},
+            'click_destinations': [{'source': self.path, 'event': 'interest_click_contact',
+                                    'destination': f'https://example.invalid/{self.FAKE_CONSULTATION}', 'clicks': 9173}]}
+        self.analysis['traffic'] = [{'path': self.path, 'views': 4271,
+                                     'queries': [{'query': self.FAKE_CONSULTATION, 'clicks': 3, 'impressions': 9173}],
+                                     'sources': [{'source': f'{self.FAKE_SOURCE} / referral', 'views': 4271}]}]
+        # 前回の改善記録にも、相談内容と計測値を模した文字列を置く（生成には渡さない）。
+        record = self.history / 'improvements' / '2026-10-04' / 'status.json'
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps({'status': 'updated', 'path': self.path, 'period_end': '2026-10-04',
+                                      'detail': f'{self.FAKE_CONSULTATION}を受けて{self.FAKE_QUERY}を反映',
+                                      'next_evaluation': '2099-01-01', 'recommendation_id': 'ctr-00000000',
+                                      'baseline': {'scope': 'overall', 'path': self.path, 'views': 9173, 'clicks': 3}},
+                                     ensure_ascii=False))
+
+    def fake_strings(self):
+        return (self.FAKE_QUERY, self.FAKE_CONSULTATION, self.FAKE_SOURCE, self.FAKE_CAMPAIGN, *self.FAKE_METRICS)
+
+    def test_generation_input_is_limited_to_public_text_and_fixed_instruction(self):
+        """T7: 生成と評価の入力は公開本文・事業情報・固定の変更指示だけで、管理者データの偽文字列を含まない。"""
+        self.enabled()
+        self.admin_fixture()
+        prompts = []
+
+        def capture(folder, prompt, schema):
+            prompts.append((folder.name, prompt))
+            return self.proposal if folder.name == 'draft' else self.review
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=capture), \
+             patch('improve.publish_data'):
+            improve.run(self.origin, self.end)
+        self.assertEqual(self.status(), 'updated')
+        self.assertEqual([name for name, _ in prompts], ['draft', 'review'])
+        for name, prompt in prompts:
+            for fake in self.fake_strings():
+                with self.subTest(prompt=name, fake=fake):
+                    self.assertNotIn(fake, prompt)
+        context = json.loads(prompts[0][1].split('\n', 1)[1])
+        self.assertEqual(set(context), {'scope', 'page_path', 'change', 'instruction', 'page_title', 'page_description',
+                                        'page_content', 'business', 'previous_changes'})
+        self.assertEqual(context['instruction'], improve.INSTRUCTIONS['title-description'])
+        self.assertEqual(context['previous_changes'], [{'path': self.path, 'status': 'updated', 'period_end': '2026-10-04'}])
+        # 効果測定の基準（非公開の記録）には、選択の根拠の計測値を残す。
+        self.assertEqual(json.loads(self.status_file.read_text())['baseline']['views'], 4271)
+
+    def test_aio_generation_input_keeps_only_observation_fields(self):
+        """T7: AIOの生成入力は同じ質問の観測の必要な項目だけにする。"""
+        self.enabled()
+        signal = {'scope': 'aio', 'path': self.path, 'question_id': 'Q204', 'reason': '同一質問の２回の直接出典未確認',
+                  'observations': [{'provider': 'Codex', 'question': '業務の仕組み化を相談できる先', 'question_id': 'Q204',
+                                    'target_cited': False, 'official_urls': ['https://senpai-lab.com/x'], 'answer': '回答A',
+                                    'private_note': self.FAKE_CONSULTATION}]}
+        self.analysis['opportunities'] = []
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.aio_candidates', return_value=[signal]), \
+             patch('improve.ai_json', side_effect=[self.proposal, self.review]) as model, patch('improve.publish_data'):
+            improve.run(self.origin, self.end)
+        context = json.loads(model.call_args_list[0].args[1].split('\n', 1)[1])
+        self.assertEqual(context['observations'], [{'provider': 'Codex', 'question': '業務の仕組み化を相談できる先',
+                                                    'question_id': 'Q204', 'target_cited': False, 'answer': '回答A'}])
+        self.assertEqual((context['question_id'], context['reason']), ('Q204', signal['reason']))
+        self.assertNotIn(self.FAKE_CONSULTATION, model.call_args_list[1].args[1])
+
+    def test_admin_strings_in_generated_text_are_rejected_before_publish(self):
+        """T7: 生成文に短い検索語・全角の計測値・流入元・キャンペーン名・相談内容が混ざると公開しない。"""
+        self.enabled()
+        self.admin_fixture()
+        description = '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。'
+        admin, number = '管理者データが公開テキストに混入しています', '元ページにない数値を追加できません'
+        leaks = {
+            'short-query': ({'title': f'明石で{self.FAKE_QUERY}にも使えるAIによる業務の仕組み化'}, admin),
+            'full-width-metric': ({'description': description + '実績は４２７１件です。'}, number),
+            'source-case': ({'description': description + 'QVZREFの読者に向けて説明します。'}, admin),
+            'campaign': ({'description': description + f'{self.FAKE_CAMPAIGN}の案内です。'}, admin),
+            'consultation': ({'description': description + f'{self.FAKE_CONSULTATION}にも対応します。'}, admin),
+        }
+        for name, (change, message) in leaks.items():
+            with self.subTest(leak=name):
+                if self.status_file.exists():
+                    self.status_file.unlink()
+                with patch('improve.analyze', return_value=self.analysis), \
+                     patch('improve.ai_json', side_effect=[{**self.proposal, **change}, self.review]) as model, \
+                     patch('improve.publish_data') as publish:
+                    with self.assertRaisesRegex(ValueError, message):
+                        improve.run(self.origin, self.end)
+                publish.assert_not_called()
+                self.assertEqual(model.call_count, 1)
+                self.assertEqual(self.status(), 'failed')
+                self.assertEqual(self.overrides.read_text(), '{}')
+
+    def test_cta_with_new_or_full_width_number_is_rejected(self):
+        """T7: 相談ボタンの文言にも、元ページにない数値（全角を含む）を入れない。"""
+        self.enabled()
+        self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
+        for label in ('9173件の実績から相談', '９１７３件の実績から相談'):
+            with self.subTest(label=label):
+                if self.status_file.exists():
+                    self.status_file.unlink()
+                proposal = {**self.proposal, 'title': '', 'description': '', 'cta': label}
+                with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', return_value=proposal), \
+                     patch('improve.publish_data') as publish:
+                    with self.assertRaisesRegex(ValueError, '元ページにない数値を追加できません'):
+                        improve.run(self.origin, self.end)
+                publish.assert_not_called()
+                self.assertEqual(self.status(), 'failed')
+
+    def test_public_general_words_matching_admin_terms_are_not_rejected(self):
+        """T7: 公開済みの一般語・数値が検索語や流入元と同じでも、単純な一致だけでは拒否しない。"""
+        self.enabled()
+        self.admin_fixture()
+        # 2文字の検索語「業務」と流入元「google」は、公開本文と事業情報にある一般語。
+        self.analysis['scopes']['queries']['current'][self.path]['業務'] = [500, 5]
+        (self.root / 'site/src/data/site.json').write_text(json.dumps(
+            {'services': [{'slug': 'workflows', 'title': 'Google Workspaceを使う業務の仕組み化'}]}, ensure_ascii=False))
+        html = ('<title>AIによる業務の仕組み化｜明石 | senpai-lab</title><meta name="description" content="概要"><main>'
+                + self.quote + '進め方は3つの段階です。</main>')
+        (self.root / 'site/dist' / self.path.lstrip('/') / 'index.html').write_text(html)
+        proposal = {**self.proposal, 'description': '仕事の流れを聞き取り、3つの段階でGoogleなどのAIを使った業務の仕組みを整備します。'}
+        published = {}
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[proposal, self.review]), \
+             patch('improve.publish_data', side_effect=lambda path, old, new, run_dir: published.update(new)):
+            improve.run(self.origin, self.end)
+        self.assertEqual(self.status(), 'updated')
+        self.assertEqual(published[self.path]['description'], proposal['description'])
+
+    def test_published_json_and_rendered_html_exclude_admin_strings(self):
+        """T7: 公開JSONと、それを使うHTMLの箇所に管理者データの偽文字列が残らない。
+
+        Astro の build は重いので、テンプレートが公開JSONから読む項目を検査し、同じ対応でHTMLを組み立てて確かめる。
+        """
+        from html import escape
+        source = Path(__file__).resolve().parents[2] / 'site/src'
+        schema = (source / 'lib/site-data.ts').read_text(encoding='utf-8')
+        layout = (source / 'layouts/Base.astro').read_text(encoding='utf-8')
+        home = (source / 'pages/index.astro').read_text(encoding='utf-8')
+        # 公開JSONに許すのは検証済みの公開文言4項目だけ。
+        block = re.search(r'pageOverrides = z\.record\(z\.string\(\), z\.strictObject\(\{(.*?)\}\)\)', schema, re.S).group(1)
+        self.assertEqual(re.findall(r'^\s*(\w+):', block, re.M), ['title', 'description', 'cta', 'intro'])
+        # テンプレートが使う公開JSONの項目は、ページの title・description とトップの cta だけ。
+        self.assertEqual(sorted(set(re.findall(r'seo\?\.(\w+)', layout))), ['description', 'title'])
+        self.assertEqual(re.findall(r"pageOverrides\['/'\]\?\.(\w+)", home), ['cta'])
+        self.assertEqual(len(re.findall(r'pageOverrides', layout + home)), 4)
+        self.enabled()
+        self.admin_fixture()
+        self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}, self.candidate]
+        published = {}
+        cta = {**self.proposal, 'title': '', 'description': '', 'cta': '業務の進め方を相談する'}
+
+        def answer(folder, prompt, schema):
+            if folder.name == 'review':
+                return self.review
+            return cta if json.loads(prompt.split('\n', 1)[1])['scope'] == 'ga4' else self.proposal
+
+        def publish(path, old, new, run_dir):
+            published.update(new)
+            self.overrides.write_text(json.dumps(published, ensure_ascii=False))
+        # 1週目に1件、2週目に直近更新を除いた次の1件を公開し、両方の公開文を集める。
+        for end in (self.end, self.end + timedelta(days=7)):
+            with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=answer), \
+                 patch('improve.publish_data', side_effect=publish):
+                improve.run(self.origin, end)
+            record = json.loads((self.history / 'improvements' / end.isoformat() / 'status.json').read_text())
+            self.assertEqual(record['status'], 'updated')
+        self.assertEqual(set(published), {'/', self.path})
+        pages = []
+        for path, seo in published.items():
+            title = escape(f'{seo.get("title", "元の見出し")} | senpai-lab')
+            description = escape(seo.get('description', '元の説明'))
+            pages.append(f'<title>{title}</title><meta name="description" content="{description}">'
+                         f'<meta property="og:title" content="{title}"><meta property="og:description" content="{description}">')
+        pages.append(f'<a class="action" href="/contact/">{escape(published["/"].get("cta", "仕事のことを相談する"))}</a>')
+        text = json.dumps(published, ensure_ascii=False) + '\n'.join(pages)
+        for fake in self.fake_strings():
+            with self.subTest(fake=fake):
+                self.assertNotIn(fake, text)
+
+    # T15: 管理画面の推奨（insights.build）と週次の自動改善（improve.run）を同じ候補・同じ施策IDでつなぐ。
+    AIO_PATH = '/services/ai-adoption/'
+
+    def shared_fixture(self):
+        """相談導線・検索・対象外ページ・AIOの候補と、トップを直近に更新した記録を置く。"""
+        self.analysis['opportunities'] = [
+            {'scope': 'ga4', 'path': '/', 'views': 300, 'clicks': 3, 'previous_views': 300, 'previous_clicks': 12},
+            self.candidate,
+            {'scope': 'overall', 'path': '/works/', 'views': 400, 'clicks': 2, 'previous_views': 400, 'previous_clicks': 20}]
+        self.signals = [{'scope': 'aio', 'path': self.AIO_PATH, 'question_id': 'Q204', 'reason': '同一質問の２回の直接出典未確認',
+                         'observations': [{'provider': 'Codex', 'question': '業務にAIを入れる相談先', 'question_id': 'Q204',
+                                           'target_cited': False, 'official_urls': [], 'answer': f'回答{index}'}
+                                          for index in range(2)]}]
+        page = self.root / 'site/dist' / self.AIO_PATH.lstrip('/') / 'index.html'
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text((self.root / 'site/dist' / self.path.lstrip('/') / 'index.html').read_text())
+        recent = self.history / 'improvements' / '2026-12-06' / 'status.json'
+        recent.parent.mkdir(parents=True, exist_ok=True)
+        recent.write_text(json.dumps({'status': 'updated', 'path': '/', 'period_end': '2026-12-06', 'recommendation_id': 'cta-home',
+                                      'next_evaluation': '2026-12-27', 'baseline': {'scope': 'ga4', 'path': '/', 'views': 300, 'clicks': 12}}))
+
+    def dashboard(self, end=None):
+        """管理画面の推奨を作る。AIOの観測は週次の改善と同じ候補を返す。"""
+        with patch('aio_observations.buyer_candidates', return_value=self.signals) as observed:
+            result = insights.build(self.origin, end or self.end, self.analysis, configured=['GA4', 'Search Console'],
+                                    private=self.private, history=self.history, root=self.root)
+        observed.assert_called_once_with(self.history, insights.week_end(end or self.end), self.origin)
+        return result['recommendations']
+
+    def improve_week(self, end=None):
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.aio_candidates', return_value=self.signals), \
+             patch('improve.ai_json', side_effect=[self.proposal, self.review]) as model, patch('improve.publish_data'):
+            improve.run(self.origin, end or self.end)
+        return model
+
+    def test_dashboard_top_executable_recommendation_is_the_one_improved(self):
+        """T15: 管理画面で更新可能な最優先の推奨が、そのまま自動改善の対象になり、同じIDで記録される。"""
+        self.enabled()
+        self.shared_fixture()
+        rows = {row['id']: row for row in self.dashboard()}
+        ctr = insights.recommendation_id(self.candidate)
+        works = insights.recommendation_id({'scope': 'overall', 'path': '/works/'})
+        # 対象・実行種別・実行可能性を推奨に持つ。直近に更新したトップと対象外のページは自動にしない。
+        self.assertEqual({key: rows['cta-home'][key] for key in ('scope', 'path', 'change', 'executable', 'blocked', 'automation')},
+                         {'scope': 'ga4', 'path': '/', 'change': 'cta', 'executable': False, 'blocked': 'recent', 'automation': 'semi'})
+        self.assertEqual((rows[works]['executable'], rows[works]['blocked'], rows[works]['automation']), (False, 'not-allowed', 'manual'))
+        self.assertEqual((rows[ctr]['change'], rows[ctr]['executable'], rows[ctr]['automation']), ('title-description', True, 'auto'))
+        self.assertEqual((rows['aio-Q204']['path'], rows['aio-Q204']['executable']), (self.AIO_PATH, True))
+        first = next(row for row in self.dashboard() if row.get('executable'))
+        self.improve_week()
+        record = json.loads(self.status_file.read_text())
+        self.assertEqual((record['status'], record['recommendation_id'], record['path']), ('updated', first['id'], first['path']))
+        self.assertEqual(first['id'], ctr)
+        # 変更後の管理画面では、同じIDの推奨が効果測定待ちに変わり、改善記録からたどれる。
+        after = self.dashboard()
+        changed = next(row for row in after if row['id'] == record['recommendation_id'])
+        self.assertEqual((changed['blocked'], changed['automation'], changed['executable']), ('recent', 'semi', False))
+        saved = json.loads((self.history / 'insights' / f'{self.end}.json').read_text())
+        self.assertIn(record['recommendation_id'], [item['recommendation_id'] for item in saved['improvements']])
+        # 次の週は、残った更新可能な最優先の推奨（AIO）を選ぶ。
+        following = self.end + timedelta(days=7)
+        expected = next(row for row in self.dashboard(following) if row.get('executable'))
+        self.assertEqual(expected['id'], 'aio-Q204')
+        self.improve_week(following)
+        record = json.loads((self.history / 'improvements' / following.isoformat() / 'status.json').read_text())
+        self.assertEqual((record['recommendation_id'], record['baseline']), ('aio-Q204', self.signals[0]))
+
+    def test_improvement_follows_rank_when_score_is_implemented(self):
+        """T15: score() を実装したときも、自動改善は管理画面と同じ rank() の順位に従う。score() 自体は変えない。"""
+        self.enabled()
+        self.shared_fixture()
+        priority = lambda row: 95 if row['area'] == 'aio' else row['impact'] * 50
+        with patch.object(insights, 'score', side_effect=priority):
+            first = next(row for row in self.dashboard() if row.get('executable'))
+            model = self.improve_week()
+        self.assertEqual(first['id'], 'aio-Q204')
+        record = json.loads(self.status_file.read_text())
+        self.assertEqual((record['recommendation_id'], record['path'], record['baseline']), ('aio-Q204', self.AIO_PATH, self.signals[0]))
+        self.assertEqual(json.loads(model.call_args_list[0].args[1].split('\n', 1)[1])['question_id'], 'Q204')
+
+    def test_pending_candidates_are_light_executable_rows_in_dashboard_order(self):
+        """T15: 設定確認待ちの記録は、更新可能な候補だけを管理画面と同じ順・同じIDで軽く残す。"""
+        self.shared_fixture()
+        executable = [row for row in self.dashboard() if row.get('executable')]
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.aio_candidates', return_value=self.signals), \
+             patch('improve.ai_json') as model:
+            improve.run(self.origin, self.end)
+        model.assert_not_called()
+        record = json.loads(self.status_file.read_text())
+        self.assertEqual(record['status'], 'pending')
+        self.assertEqual(record['candidates'], [
+            {'recommendation_id': row['id'], 'scope': row['scope'], 'path': row['path'],
+             'question_id': 'Q204' if row['scope'] == 'aio' else None, 'change': row['change']} for row in executable])
+        self.assertNotIn('views', json.dumps(record['candidates']))
+
+    def test_effect_measurement_keeps_the_same_recommendation_id(self):
+        """T15: 提案・判断・変更・効果測定を同じ施策IDで追える。"""
+        self.enabled()
+        self.shared_fixture()
+        self.analysis['opportunities'] = [self.candidate]
+        self.signals = []
+        self.improve_week()
+        record = json.loads(self.status_file.read_text())
+        later = self.end + timedelta(days=28)
+        later_analysis = {'opportunities': [], 'scopes': {
+            'ga4': {'missing': ['未取得'], 'previous_missing': [], 'current': {'link_rates': {}}},
+            'overall': {'missing': [], 'previous_missing': [], 'current': {self.path: (200, 1)}, 'previous': {self.path: (180, 10)}}}}
+        with patch('improve.analyze', return_value=later_analysis), patch('improve.aio_candidates', return_value=[]):
+            improve.run(self.origin, later)
+        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
+        self.assertEqual(effect['recommendation_id'], record['recommendation_id'])
+        self.analysis = later_analysis
+        rows = self.dashboard(later)
+        revisit = next(row for row in rows if row['id'] == f'revisit-{self.end}')
+        self.assertEqual(revisit['recommendation_id'], record['recommendation_id'])
+        saved = json.loads((self.history / 'insights' / f'{later}.json').read_text())
+        tracked = next(item for item in saved['improvements'] if item['period_end'] == self.end.isoformat())
+        self.assertEqual((tracked['recommendation_id'], tracked['effect']['recommendation_id']),
+                         (record['recommendation_id'], record['recommendation_id']))
+
+    def test_recorded_change_fields_reach_the_dashboard_records(self):
+        """T15: improve.run が保存した変更前・記録日時・基準・変更日・AI引用の観測を、管理画面の改善記録へ渡す。"""
+        self.enabled()
+        self.shared_fixture()
+        self.analysis['opportunities'] = []
+        self.improve_week()
+        status = json.loads(self.status_file.read_text())
+        later = self.end + timedelta(days=21)
+        observation = {'provider': 'codex', 'question': '業務にAIを入れる相談先', 'question_id': 'Q204', 'target_cited': True,
+                       'official_urls': [f'{self.origin}{self.AIO_PATH}'], 'answer': '偽の回答本文'}
+        later_analysis = {'opportunities': [], 'scopes': {'ga4': {'missing': ['未取得'], 'previous_missing': [], 'current': {}}}}
+        with patch('improve.analyze', return_value=later_analysis), patch('improve.aio_candidates', return_value=[]), \
+             patch('improve.current_evidence', return_value=observation):
+            improve.run(self.origin, later)
+        self.analysis = later_analysis
+        self.signals = []
+        self.dashboard(later)
+        saved = json.loads((self.history / 'insights' / f'{later}.json').read_text())
+        record = next(item for item in saved['improvements'] if item['period_end'] == self.end.isoformat())
+        self.assertEqual(record['recommendation_id'], 'aio-Q204')
+        self.assertEqual((record['before_display'], record['recorded_at']), (status['before_display'], status['recorded_at']))
+        # AIOの基準は、観測ごとの質問IDと引用の判定と回答元だけを渡し、第三者の回答本文は渡さない。
+        self.assertEqual(status['baseline']['observations'][0]['answer'], '回答0')
+        self.assertEqual(record['baseline'], {**status['baseline'], 'observations': [
+            {'question_id': 'Q204', 'target_cited': False, 'provider': 'Codex'}] * 2})
+        # トップ以外の初めての変更なので、変更前の公開設定は無く、項目を作らない。
+        self.assertIsNone(status['before'])
+        self.assertNotIn('before', record)
+        self.assertEqual(record['effect']['change_date'], self.end.isoformat())
+        self.assertEqual(record['effect']['observation'], {'target_cited': True, 'provider': 'codex'})
+        for answer in ('偽の回答本文', '回答0', '回答1'):
+            self.assertNotIn(answer, json.dumps(saved['improvements'], ensure_ascii=False))
+
+    def test_recommendation_id_recorded_in_status(self):
+        """T15: 改善の状態に施策IDが記録されることを確認する。"""
+        self.enabled()
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', side_effect=[self.proposal, self.review]), \
+             patch('improve.publish_data'):
+            improve.run(self.origin, self.end)
+        result = json.loads(self.status_file.read_text())
+        self.assertEqual(result['status'], 'updated')
+        self.assertIn('recommendation_id', result)
+        self.assertTrue(result['recommendation_id'].startswith('ctr-'))
+
+    def test_recommendation_id_in_skip_and_effect(self):
+        """T15: 見送りと効果測定にも施策IDが記録されることを確認する。"""
+        self.enabled()
+        # ga4スコープのCTAで同じデフォルト値のためスキップ
+        self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
+        same_cta = {**self.proposal, 'title': '', 'description': '', 'cta': '仕事のことを相談する'}
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', return_value=same_cta), \
+             patch('improve.publish_data'):
+            improve.run(self.origin, self.end)
+        result = json.loads(self.status_file.read_text())
+        self.assertEqual(result['status'], 'skipped')
+        self.assertIn('recommendation_id', result)
+        self.assertEqual(result['recommendation_id'], 'cta-home')
+        # 効果測定にも recommendation_id を含む
+        self.status_file.unlink()
+        self.analysis['opportunities'] = [self.candidate]
+        with patch('improve.analyze', return_value=self.analysis), \
+             patch('improve.ai_json', side_effect=[self.proposal, self.review]), \
+             patch('improve.publish_data'):
+            improve.run(self.origin, self.end)
+        self.assertEqual(json.loads(self.status_file.read_text())['status'], 'updated')
+        # 28日後に効果測定を実行する
+        later = self.end + timedelta(days=28)
+        later_analysis = copy.deepcopy(self.analysis)
+        later_analysis['opportunities'] = []
+        later_analysis['scopes'] = {'overall': {'missing': [], 'previous_missing': [],
+            'current': {self.path: (200, 15)}, 'previous': {self.path: (180, 10)}}}
+        with patch('improve.analyze', return_value=later_analysis):
+            improve.run(self.origin, later)
+        effect_file = self.history / 'effects' / self.end.isoformat() / f'{later.isoformat()}.json'
+        self.assertTrue(effect_file.exists())
+        effect = json.loads(effect_file.read_text())
+        self.assertIn('recommendation_id', effect)
 
 
 class KnowledgeFlowTest(unittest.TestCase):

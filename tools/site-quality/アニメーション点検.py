@@ -28,8 +28,12 @@ PROBE = """() => {
   function sample() {
     for (const number of document.querySelectorAll('[data-count-up]')) {
       const key = number.dataset.countUp;
+      // HTMLの解析途中では、親の属性が先に作られ、数値を表示する子要素はまだ存在しないことがある。
+      const animation = number.querySelector('[data-count-animation]');
+      const valueElement = number.querySelector('[data-count-value]');
+      if (!animation || !valueElement) continue;
       const values = probe.counts[key] ??= [];
-      const value = number.querySelector('[data-count-animation]').textContent || number.querySelector('[data-count-value]').textContent;
+      const value = animation.textContent || valueElement.textContent;
       if (!values.includes(value)) values.push(value);
     }
     requestAnimationFrame(sample);
@@ -137,13 +141,13 @@ def check_home(page, origin, reduce):
     page.locator('#activity-photo-dialog').wait_for(state="hidden")
     page.wait_for_function("document.activeElement.matches('.photo-enlarge')")
     study_button = page.get_by_role("button", name="勉強会", exact=True)
-    talk_button = page.get_by_role("button", name="登壇", exact=True)
+    event_button = page.get_by_role("button", name="主催イベント", exact=True)
     page.bring_to_front()
     study_button.focus()
     wait_active_element(page, study_button)
     page.keyboard.press("ArrowLeft")
-    expect(talk_button).to_have_attribute("aria-pressed", "true", timeout=10000)
-    wait_active_element(page, talk_button)
+    expect(event_button).to_have_attribute("aria-pressed", "true", timeout=10000)
+    wait_active_element(page, event_button)
     expect(page.locator('[data-display-photo]').first).to_have_attribute("data-active", "", timeout=10000)
     page.keyboard.press("ArrowRight")
     expect(study_button).to_have_attribute("aria-pressed", "true", timeout=10000)
@@ -338,6 +342,58 @@ def check_short_viewport(page, origin):
     page.wait_for_url(origin + "/faq/")
 
 
+def check_service_reading(page, origin):
+    page.goto(origin + "/services/training/", wait_until="load")
+    outline = page.locator('.page-outline')
+    if not outline.evaluate("element => element.open"):
+        outline.locator('summary').click()
+    link = outline.locator('a[href="#cases"]')
+    link.focus()
+    page.keyboard.press('Enter')
+    page.wait_for_function("location.hash === '#cases'")
+    expect(link).to_have_attribute('aria-current', 'location')
+    check_bounded_heading(page, '#cases')
+
+    assert page.locator('.service-case').filter(has_text='方法').first.evaluate("""element => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        const start = node.data.indexOf('方法');
+        if (start < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 2);
+        return range.getClientRects().length === 1;
+      }
+      return false;
+    }"""), '実践例で「方法」が語の途中で改行されています'
+
+
+def check_bounded_heading(page, selector):
+    heading = page.locator(selector).first
+    heading.evaluate("element => element.closest('section').scrollIntoView({block:'start',behavior:'instant'})")
+    scroll = heading.evaluate("""element => {
+      const section = element.closest('section');
+      const sectionRect = section.getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
+      const top = parseFloat(getComputedStyle(element).top);
+      const end = sectionRect.bottom + scrollY - parseFloat(getComputedStyle(section).paddingBottom) - rect.height - top;
+      return {start: Math.max(scrollY + 1, rect.top + scrollY - top), end, top,
+        sectionEnd: sectionRect.bottom + scrollY, sticky: getComputedStyle(element).position === 'sticky'};
+    }""")
+    assert scroll['sticky'] and scroll['end'] > scroll['start'], scroll
+    page.evaluate("y => window.scrollTo({top:y,behavior:'instant'})", (scroll['start'] + scroll['end']) / 2)
+    page.wait_for_function("""({selector, top}) => Math.abs(document.querySelector(selector).getBoundingClientRect().top - top) < 3""", arg={'selector': selector, 'top': scroll['top']})
+    page.evaluate("y => window.scrollTo({top:y,behavior:'instant'})", scroll['sectionEnd'] + 20)
+    page.wait_for_function("""selector => document.querySelector(selector).getBoundingClientRect().bottom <= document.querySelector('.site-header').getBoundingClientRect().bottom""", arg=selector)
+
+
+def check_service_list_reading(page, origin):
+    page.goto(origin + '/services/', wait_until='load')
+    selector = '.service-entry .service-description' if page.viewport_size['width'] >= 1024 else '.service-entry h2'
+    check_bounded_heading(page, selector)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:4378")
@@ -385,6 +441,12 @@ def main():
             with_page(320, 568, "reduce", lambda page, origin: check_navigation(page, origin, touch=True), touch=True)
             report["auxiliary_checks"].append("ヘッダーメニューのホバー・キーボード・タッチ操作")
             print("ヘッダーメニューのホバー・キーボード・タッチ操作を確認しました。", flush=True)
+            with_page(1600, 900, "reduce", check_service_reading)
+            with_page(375, 812, "reduce", check_service_reading)
+            with_page(1280, 760, "reduce", check_service_list_reading)
+            with_page(375, 812, "reduce", check_service_list_reading)
+            report["auxiliary_checks"].append("サービス詳細・一覧の区間内見出し固定と解除・目次の現在位置・文脈に沿う改行")
+            print("サービス詳細・一覧で区間内の見出し固定と解除、目次の現在位置、文脈に沿う改行を確認しました。", flush=True)
         finally:
             browser.close()
             if args.output:

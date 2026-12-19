@@ -115,6 +115,11 @@ class CheckReportTest(unittest.TestCase):
                 check = cr.check(self.root, self.report(next_actions=[action]))['checks'][1]
                 self.assertEqual(check['status'], 'fail')
                 self.assertIn(expected, check['detail'])
+        # 記録に施策があるのに空で報告すると、次にやることがないと読み違えるので通さない。
+        empty = cr.check(self.root, self.report(next_actions=[]))['checks'][1]
+        self.assertEqual(empty['status'], 'fail')
+        self.assertIn('施策が 2 件あるのに next_actions が空です', empty['detail'])
+        (self.insights / '2026-12-15.json').write_text(json.dumps({'recommendations': []}), encoding='utf-8')
         self.assertEqual(self.statuses(self.report(next_actions=[]))['REP-actions'], 'pass')
 
     def test_actions_follow_record_order_and_owner_mapping(self):

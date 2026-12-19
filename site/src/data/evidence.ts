@@ -79,6 +79,10 @@ export const evidence = {
     label: '明石じゃーなる｜明石商工会議所でのAI質問会の告知',
     url: 'https://akashi-journal.com/event/ai-workshop202606/',
   },
+  'akashi-workshop-may': {
+    label: '明石じゃーなる｜2026年5月16日のAIとの向き合い方 勉強会の告知',
+    url: 'https://akashi-journal.com/event/ai-workshop202605/',
+  },
   'youtube-event': {
     label: 'YouTube｜交流会で話した研修・仕組みづくり・アプリ開発',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=477s',
@@ -103,6 +107,30 @@ export const evidence = {
     label: 'note｜120人を目標にしたAI交流会の振り返り',
     url: 'https://note.com/ishida_man/n/n3ba041f7a842',
   },
+  'note-hyogo-origin': {
+    label: 'note｜兵庫AIを始めた理由と継続開催への挑戦',
+    url: 'https://note.com/ishida_man/n/nf81d15bc3caa',
+  },
+  'youtube-hyogo-outreach': {
+    label: 'YouTube｜第1回の大型交流会を開催して得た課題',
+    url: 'https://www.youtube.com/watch?v=T1GniLIq4Xw',
+  },
+  'youtube-hyogo-purpose': {
+    label: 'YouTube｜会って話す場を続ける理由',
+    url: 'https://www.youtube.com/watch?v=0JIlkVk7zPU',
+  },
+  'peatix-hyogo-vol1': {
+    label: 'Peatix｜Hyogo AI vol.1 開催時の案内',
+    url: 'https://peatix.com/event/5231530',
+  },
+  'peatix-akashi-ai-lab': {
+    label: 'Peatix｜明石AIラボの開催情報',
+    url: 'https://akashi-ai-lab.peatix.com/',
+  },
+  'peatix-hyogo-group': {
+    label: 'Peatix｜Hyogo AI の開催情報',
+    url: 'https://hyogo-ai.peatix.com/',
+  },
   'note-harness-package': {
     label: 'note｜業務に必要な手順や機能をまとめて共有する',
     url: 'https://note.com/ishida_man/n/n064f479fc412',
@@ -114,6 +142,14 @@ export const evidence = {
   'note-harness-improvement': {
     label: 'note｜仕組みづくりと改善で、作業の順序を整理する',
     url: 'https://note.com/ishida_man/n/nb85fbe7ed4d5',
+  },
+  'youtube-company-rules': {
+    label: 'YouTube｜AIに渡す情報の線引きと社内ルール',
+    url: 'https://www.youtube.com/watch?v=M8x16KCZelU&t=578s',
+  },
+  'note-harness-overevaluation': {
+    label: 'note（2026年8月27日）｜評価工程が重くなった試行と見直し',
+    url: 'https://note.com/ishida_man/n/n7fa18bdf7158',
   },
   'site-privacy': {
     label: 'プライバシーポリシー｜相談時の情報の取り扱い',

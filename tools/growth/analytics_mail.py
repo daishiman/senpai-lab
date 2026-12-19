@@ -6,9 +6,8 @@ import json
 import os
 from pathlib import Path
 import sys
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 from urllib.error import URLError
+from integration_http import google_gmail_headers, request_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from monitor_common import write_json
@@ -36,22 +35,9 @@ def summary(day, detail, insights):
     return '\n'.join(lines)
 
 
-def request_json(url, headers, data=None):
-    with urlopen(Request(url, headers=headers, data=data), timeout=25) as response:
-        return json.load(response)
-
-
 def authenticate(private):
     credentials = json.loads((private / 'google-contact-gmail-user.json').read_text())
-    fields = {key: credentials[key] for key in ('client_id', 'client_secret', 'refresh_token')}
-    fields.update(grant_type='refresh_token', scope=' '.join(SCOPES))
-    token = request_json('https://oauth2.googleapis.com/token', {'Content-Type': 'application/x-www-form-urlencoded'},
-                         urlencode(fields).encode())['access_token']
-    headers = {'Authorization': 'Bearer ' + token}
-    identity = request_json('https://www.googleapis.com/oauth2/v2/userinfo', headers)
-    if identity.get('email') != OWNER or identity.get('verified_email') is not True:
-        raise ValueError('業務Gmailとの一致確認失敗')
-    return headers
+    return google_gmail_headers(credentials, SCOPES, OWNER, request_json)
 
 
 def deliver(headers, day, body):
@@ -69,11 +55,26 @@ def deliver(headers, day, body):
     return message_id
 
 
+def marker_status(marker):
+    try:
+        data = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return None
+    return data.get('status') if isinstance(data, dict) else None
+
+
 def notify(private, day, detail, insights):
-    """同日の再集計で重複送信しない。結果不明なら管理者が送信済みを確認する。"""
+    """同日の再集計で重複送信しない。結果不明なら管理者が送信済みを確認する。
+
+    戻り値は次の3つ。
+    'sent': 送信済み。
+    'pending': 送信結果の確認待ち。再送しない。管理者が送信済みを確認する。
+    'failed': 送信前に失敗した。目印を作っていないので再試行できる。
+    """
     marker = private / f'analytics-mail-{day}.json'
     if marker.exists():
-        return
+        return 'sent' if marker_status(marker) == '送信済み' else 'pending'
+    claimed = False
     try:
         body = summary(day, detail, insights)
         headers = authenticate(private)
@@ -81,11 +82,14 @@ def notify(private, day, detail, insights):
         try:
             fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
-            return
-        with os.fdopen(fd, 'w') as claimed:
-            claimed.write('{"status":"送信確認待ち"}\n')
+            return 'pending'
+        claimed = True
+        with os.fdopen(fd, 'w') as claim:
+            claim.write('{"status":"送信確認待ち"}\n')
         message_id = deliver(headers, day, body)
         write_json(marker, {'status': '送信済み', 'message_id': message_id})
         print('日次集計のGmail通知を送信しました。', flush=True)
+        return 'sent'
     except (OSError, ValueError, URLError, KeyError, TypeError, IndexError):
         print('日次集計のGmail通知に失敗しました。送信状況と認証を確認してください。', flush=True)
+        return 'pending' if claimed else 'failed'

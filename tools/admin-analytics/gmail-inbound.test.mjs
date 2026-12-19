@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createContactFixtureDb } from './contact-fixture.mjs';
 import { onRequest as inbound } from '../../functions/api/contact/gmail-inbound.js';
 import { getContactContext } from './contact-store.mjs';
+import { handleContactReply } from './contact-replies.mjs';
 import { loadCaseContext } from './case-store.mjs';
 import { renderContactPage, renderPeoplePage } from './contact-pages.mjs';
 
@@ -60,4 +61,28 @@ test('Gmail受信APIの設定・認証・入力境界・保存障害を検証す
   for(const invalid of [{id:'bad!'},{threadId:'bad!'},{fromEmail:'a\r\nb@example.invalid'},{receivedAt:'invalid'},{labels:'INBOX'},{labels:[3]},{body:5},{body:'x'.repeat(10001)}])assert.equal((await receive(message(invalid))).status,400);
   const odd=await receive(message({subject:5,fromName:null,relatedMessageId:'invalid!'}));assert.equal(odd.status,200);
   assert.equal((await inbound({request:req({action:'targets'}),env:{...env,ADMIN_CONTACTS:{prepare(){throw new Error('db outage');}}}})).status,500);
+});
+
+test('フォーム外の照合済み送信は返信に問い合わせラベルを付けるとスレッド同期へつながる',async()=>{
+  const {db,env,post,receive}=setup();
+  const email='manual-reconciliation@example.invalid';
+  const nonce=crypto.randomUUID();
+  db.prepare("UPDATE contacts SET email=? WHERE id='c-006'").bind(email).run();
+  db.prepare("INSERT INTO contact_replies(id,contact_id,recipient,subject,body,status,created_at,updated_at) VALUES (?,'c-006',?,'合成件名','合成本文','uncertain',?,?)").bind(nonce,email,timestamp,timestamp).run();
+  db.prepare("INSERT INTO contact_reply_delivery(reply_id,mode) VALUES (?,'both')").bind(nonce).run();
+  const reconciled=await handleContactReply(new URLSearchParams({id:'c-006',operation:'reply_reconcile',reply_id:nonce,reconcile_result:'sent',reconcile_confirm:'yes'}),env);
+  assert.equal(reconciled.ok,true);
+  const html=renderContactPage(await getContactContext(env,new URLSearchParams('id=c-006'),'contacts'));
+  assert.match(html,/Gmailの受付IDが未復旧.*問い合わせ用ラベル/);
+
+  const first=message({fromEmail:email,threadId:'reconciled-thread'});
+  let targets=await(await post({action:'targets'})).json();
+  assert.equal(targets.emails.includes(email),false);
+  assert.equal(targets.threadIds.includes(first.threadId),false);
+  assert.deepEqual(await(await receive(first)).json(),{ok:true,ignored:true});
+  assert.equal((await(await receive({...first,labels:[label]})).json()).created,true);
+  targets=await(await post({action:'targets'})).json();
+  assert.ok(targets.threadIds.includes(first.threadId));
+  const next=message({fromEmail:email,threadId:first.threadId});
+  assert.equal((await(await receive(next)).json()).created,true);
 });

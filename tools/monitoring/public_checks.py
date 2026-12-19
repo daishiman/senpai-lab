@@ -153,46 +153,65 @@ def github_check(repo, previously_active=False):
         if response.returncode:
             return Check("ci", label, waiting, "リモートのワークフローを読み取れません")
         workflows = {Path(row["path"]).name: row["state"] for row in json.loads(response.stdout)["workflows"]}
-        expected = {"publishing-refresh.yml": ("配信", timedelta(hours=36), timedelta(minutes=45))}
-        if not any(name in workflows for name in expected):
+        name = "publishing-refresh.yml"
+        if name not in workflows:
             return Check("ci", label, waiting, "配信ワークフローが未登録")
         response = gh("api", f"repos/{repo}/actions/variables/SENPAI_DEPLOY_ENABLED")
         if response.returncode:
             return Check("ci", label, waiting, "配信有効化の設定を確認できません")
-        if json.loads(response.stdout).get("value") != "true":
-            return Check("ci", label, "pending", "配信の有効化待ち")
+        deploy_enabled = json.loads(response.stdout).get("value") == "true"
+        if workflows[name] != "active":
+            return Check("ci", label, "fail", "配信ワークフローが無効です")
         now = datetime.now(timezone.utc)
         details = []
         statuses = []
-        for name, (description, freshness, running_limit) in expected.items():
-            if workflows.get(name) != "active":
-                statuses.append("fail")
-                details.append(f"{description}は未登録または無効")
-                continue
-            response = gh("run", "list", "--repo", repo, "--workflow", name, "--branch", "main", "--event", "schedule",
-                          "--limit", "1", "--json", "status,conclusion,createdAt")
+        latest_runs = []
+        scheduled = None
+        if not deploy_enabled:
+            statuses.append("pending")
+            details.append("本番配信の有効化待ち")
+        # PRの検査と区別し、mainのマージ・手動実行・日次配信のいずれも確認する。
+        events = ("schedule", "push", "workflow_dispatch") if deploy_enabled else ("push", "workflow_dispatch")
+        for event in events:
+            # gh 2.20などの旧版でもイベント指定が可能なGitHub Actions REST APIを使う。
+            response = gh("api", f"repos/{repo}/actions/workflows/{name}/runs?branch=main&event={event}&per_page=1")
             if response.returncode:
                 statuses.append("fail")
-                details.append(f"{description}の定期実行を取得できません")
+                details.append(f"配信（{event}）の実行履歴を取得できません")
                 continue
-            runs = json.loads(response.stdout)
-            if not runs:
+            runs = json.loads(response.stdout)["workflow_runs"]
+
+            if runs:
+                run = runs[0]
+                created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+                latest_runs.append((created, event, run))
+                if event == "schedule":
+                    scheduled = (created, event, run)
+
+        def assess(entry, description, freshness=None):
+            if entry is None:
                 statuses.append(waiting)
-                details.append(f"{description}の初回定期実行待ち")
-                continue
-            run = runs[0]
-            age = now - datetime.fromisoformat(run["createdAt"].replace("Z", "+00:00"))
+                details.append(f"{description}の初回実行待ち")
+                return
+            created, _, run = entry
+            age = now - created
             if run["status"] != "completed":
-                status = "fail" if age > running_limit else "pending"
+                status = "fail" if age > timedelta(minutes=45) else "pending"
                 detail = "実行の時間超過" if status == "fail" else "実行中"
             elif run["conclusion"] != "success":
                 status, detail = "fail", f"終了結果 {run['conclusion']}"
-            elif age > freshness:
+            elif freshness is not None and age > freshness:
                 status, detail = "fail", "定期成功記録が古い"
             else:
-                status, detail = "ok", "定期成功確認"
+                status, detail = "ok", "成功確認"
             statuses.append(status)
-            details.append(f"{description} {detail}（{run['createdAt']}）")
+            details.append(f"{description} {detail}（{run['created_at']}）")
+
+        if deploy_enabled:
+            assess(scheduled, "日次配信", timedelta(hours=36))
+        latest = max(latest_runs, key=lambda entry: entry[0], default=None)
+        description = f"最新main（{latest[1]}）" if latest else "最新main"
+        assess(latest, description)
         status = "fail" if "fail" in statuses else "pending" if "pending" in statuses else "ok"
         return Check("ci", label, status, "、".join(details))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):

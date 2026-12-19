@@ -8,6 +8,27 @@ const complete = scope => scope && !scope.missing?.length && !scope.previous_mis
 const received = scope => scope && Array.isArray(scope.missing) && scope.missing.length < 7;
 const n = value => finite(value) ? number(value) : '未取得';
 const titleFor = (path, name) => `${interest.links[name] ?? name ?? 'リンク'}（${path}）`;
+const pageNames = new Map([
+  ['/', 'トップページ'],
+  ['/services/', 'サービス一覧'],
+  ...site.services.map(service => [`/services/${service.slug}/`, service.title]),
+  ['/about/', '事業概要'],
+  ['/about/approach/', '支援方針'],
+  ['/about/profile/', '代表紹介'],
+  ['/works/', '活動・発信'],
+  ['/works/hyogo-ai/', '兵庫AI（Hyogo AI）'],
+  ['/works/akashi-ai-lab/', '明石AIラボ'],
+  ['/works/practice/', '仕事に関する取り組み'],
+  ['/articles/', '読みもの'],
+  ['/news/', 'お知らせ'],
+  ['/faq/', 'よくある質問'],
+  ['/contact/', 'ご相談'],
+  ['/privacy/', 'プライバシーポリシー'],
+  ['/ai-policy/', 'AI活用方針'],
+  ['/customer-harassment-policy/', 'カスタマーハラスメントに対する基本方針'],
+]);
+
+export const pageName = path => pageNames.get(path);
 
 function comparisonRows(current = {}, previous = {}, comparable, read = value => value) {
   return [...new Set([...Object.keys(current), ...Object.keys(previous)])].map(label => {
@@ -17,8 +38,12 @@ function comparisonRows(current = {}, previous = {}, comparable, read = value =>
   }).sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || (b.previous ?? 0) - (a.previous ?? 0));
 }
 
-function comparisonBlock(title, rows, unit = '回') {
-  return `<section class="comparison"><h3>${escape(title)}</h3>${rankedBars(rows.slice(0, 8), { unit })}${rows.length ? `<details class="more"><summary>全${rows.length}件の比較表</summary>${dataTable(['項目', '直近7日', '前の7日', '増減'], rows.map(row => [row.label, n(row.value), n(row.previous), change(row.delta)]))}</details>` : ''}</section>`;
+function comparisonBlock(title, rows, unit = '回', showPageNames = false) {
+  const ranked = rows.slice(0, 8).map(row => {
+    const name = showPageNames ? pageName(row.label) : null;
+    return name ? { ...row, label: name, detail: row.label } : row;
+  });
+  return `<section class="comparison"><h3>${escape(title)}</h3>${rankedBars(ranked, { unit })}${rows.length ? `<details class="more"><summary>全${rows.length}件の比較表</summary>${dataTable(['項目', '直近7日', '前の7日', '増減'], rows.map(row => [row.label, n(row.value), n(row.previous), change(row.delta)]), { caption: `${title}（直近7日と前の7日の比較）` })}</details>` : ''}</section>`;
 }
 
 export function trafficOverview(scope) {
@@ -27,7 +52,7 @@ export function trafficOverview(scope) {
   const pages = comparisonRows(current.pages, previous.pages, complete(scope), page => page?.views);
   const sources = comparisonRows(current.sources, previous.sources, complete(scope));
   const losses = pages.filter(row => finite(row.delta) && row.delta < 0).sort((a,b) => a.delta - b.delta).slice(0, 5);
-  return `<section><h2>どのページに人が集まっているか</h2><p class="muted">${escape(scope.end)}までの7日間・${7-scope.missing.length}/7日取得</p><div class="split">${comparisonBlock('閲覧されたページ', pages)}${comparisonBlock('訪問につながった流入元', sources)}</div>${losses.length ? `<div class="attention"><h3>閲覧が減ったページ</h3>${dataTable(['ページ','閲覧','前の7日','減少'], losses.map(row => [row.label,n(row.value),n(row.previous),change(row.delta)]))}<p class="muted">流入の減少や編集記録をページの詳細で照合できます。</p></div>` : ''}</section>`;
+  return `<section><h2>どのページに人が集まっているか</h2><p class="muted">${escape(scope.end)}までの直近7日 ${7-scope.missing.length}/7日取得・前の7日 ${7-(scope.previous_missing?.length ?? 0)}/7日取得${complete(scope) ? '' : '（比較待ち）'}</p><div class="split">${comparisonBlock('閲覧されたページ', pages, '回', true)}${comparisonBlock('訪問につながった流入元', sources)}</div>${losses.length ? `<div class="attention"><h3>閲覧が減ったページ</h3>${dataTable(['ページ','閲覧','前の7日','減少'], losses.map(row => [row.label,n(row.value),n(row.previous),change(row.delta)]),{caption:'閲覧が減ったページ（直近7日と前の7日）'})}<p class="muted">流入の減少や編集記録をページの詳細で照合できます。</p></div>` : ''}</section>`;
 }
 
 export function searchOverview(scope) {
@@ -92,9 +117,9 @@ export function destinationsPage(scope) {
     return { path, key, label: titleFor(path,key), destination: destinationCatalog[key] ?? '設定確認が必要', clicks: row.actions, views: row.views, rate: row.rate, prev: complete(scope) ? prior[name]?.actions ?? null : null };
   }).sort((a,b) => (b.clicks ?? 0) - (a.clicks ?? 0));
   return `<section><h2>実際にクリックされた遷移先</h2><p class="muted">直近7日 ${number(measuredDays)}/7日取得・前の7日 ${number(previousDays)}/7日取得。登録リンクはページごとに1回、その他のリンクはクリック操作ごとに記録します。</p>
-    ${destinations.length ? `${rankedBars(destinations.slice(0,8).map(row => ({label: row.destination, value: row.count, previous:row.prior})), {unit:'回'})}${dataTable(['クリック元','リンク','実測の遷移先','クリック','前期比'],destinations.map(row=>[row.source,interest.links[row.label]??(row.label==='site_link_click'?'その他のリンク':row.label),row.destination,n(row.count),change(row.delta)]),{text:[1,2]})}`:measuredDays>0?'<p class="notice">取得済みの日にクリック先の記録はありません。</p>':'<p class="notice">遷移先の計測結果はまだ取得できていません。計測が接続された後に表示されます。</p>'}</section>
-    <section><h2>リンクへの反応と現在の遷移先設定</h2><p class="muted">過去のリンク別クリック集計と、現在のサイトで設定されている遷移先を照合しています。実際に遷移したURLの記録とは別の情報です。</p>${legacy.length ? dataTable(['クリック元','リンク','現在の設定','クリック','表示','クリック率','前期比'],legacy.map(row=>[row.path,interest.links[row.key]??row.key,row.destination,n(row.clicks),n(row.views),rate(row.rate),finite(row.prev)&&finite(row.clicks)?change(row.clicks-row.prev):'—']),{text:[1,2]}) : '<p>リンク集計を待っています。</p>'}
-    <details class="more"><summary>現在の全リンク設定</summary>${dataTable(['リンク','遷移先'],Object.entries(destinationCatalog).map(([key,destination])=>[interest.links[key]??key,destination]),{text:[1]})}</details></section>`;
+    ${destinations.length ? `${rankedBars(destinations.slice(0,8).map(row => ({label: row.destination, value: row.count, previous:row.prior})), {unit:'回'})}${dataTable(['クリック元','リンク','実測の遷移先','クリック','前期比'],destinations.map(row=>[row.source,interest.links[row.label]??(row.label==='site_link_click'?'その他のリンク':row.label),row.destination,n(row.count),change(row.delta)]),{text:[1,2],caption:'リンクのクリック元と実測の遷移先'})}`:measuredDays>0?'<p class="notice">取得済みの日にクリック先の記録はありません。</p>':'<p class="notice">遷移先の計測結果はまだ取得できていません。計測が接続された後に表示されます。</p>'}</section>
+    <section><h2>リンクへの反応と現在の遷移先設定</h2><p class="muted">過去のリンク別クリック集計と、現在のサイトで設定されている遷移先を照合しています。実際に遷移したURLの記録とは別の情報です。</p>${legacy.length ? dataTable(['クリック元','リンク','現在の設定','クリック','表示','クリック率','前期比'],legacy.map(row=>[row.path,interest.links[row.key]??row.key,row.destination,n(row.clicks),n(row.views),rate(row.rate),finite(row.prev)&&finite(row.clicks)?change(row.clicks-row.prev):'—']),{text:[1,2],caption:'リンクへの反応と現在の遷移先設定'}) : '<p>リンク集計を待っています。</p>'}
+    <details class="more"><summary>現在の全リンク設定</summary>${dataTable(['リンク','遷移先'],Object.entries(destinationCatalog).map(([key,destination])=>[interest.links[key]??key,destination]),{text:[1],caption:'現在の全リンク設定'})}</details></section>`;
 }
 
 export function audienceBreakdown(scope) {
@@ -111,4 +136,55 @@ export function audienceBreakdown(scope) {
   return `<section><h2>訪問者の利用状況</h2><p class="muted">直近7日 ${number(current.audience_days ?? 0)}/7日取得・前の7日 ${number(previous.audience_days ?? 0)}/7日取得。同意済みの訪問セッションを端末と初回・再訪で集計します。</p>${current.audience_days > 0 ? `<div class="split">${comparisonBlock('使用端末別の訪問（セッション）',comparisonRows(labels(device,mappedDevices),labels(previousDevice,mappedDevices),compareDevices),'')}${comparisonBlock('初回・再訪（セッション）',comparisonRows(labels(returning,mappedReturning),labels(previousReturning,mappedReturning),compareReturning),'')}</div>` : '<p class="notice">訪問者属性の集計を待っています。</p>'}<p><a href="/admin/analytics/?view=people">連絡者の登録・相談履歴を見る →</a></p></section>`;
 }
 
-export const analyticsPageStyles = `.comparison{min-width:0}.attention{margin-top:20px;padding:16px;background:var(--alt);border-radius:8px}.comparison h3{margin:0 0 12px}.split>section{min-width:0}.comparison .bar-label{overflow-wrap:anywhere}.comparison .bar-value{min-width:50px}.comparison>.more{margin-top:12px}.bar-value small{font-weight:600}`;
+export const analyticsPageStyles = `
+.comparison{min-width:0}.attention{margin-top:20px;padding:16px;background:var(--alt);border-radius:8px}
+.comparison h3{margin:0 0 12px}.split>section{min-width:0}
+.comparison .bar-label{overflow-wrap:anywhere}.comparison .bar-value{min-width:50px}.comparison>.more{margin-top:12px}
+.bar-label{font-weight:600;line-height:1.45}
+.bar-label small{display:block;font-size:.75rem;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+.bar-value strong{font-size:1.06rem;font-weight:750}
+.bar-value small{font-weight:500;font-size:.75rem;color:var(--muted)}
+.bar-unavailable{font-size:.8125rem;color:var(--muted)}
+.analytics-disclosure{border:1px solid var(--border);border-radius:10px;background:var(--page)}
+.admin-workspace .analytics-disclosure>summary{min-height:44px;padding:11px 14px;font-weight:700}
+.analytics-disclosure[open]>summary{border-bottom:1px solid var(--border)}
+.admin-workspace .analytics-detail-panel{margin:0;padding:clamp(12px,2vw,18px)}
+.analytics-detail-panel>h3{margin:0 0 .5rem}.analytics-detail-panel>p{margin:.4rem 0 1rem}
+.traffic-list{display:grid;gap:10px}
+.traffic-page{min-width:0;padding:12px 14px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}
+.traffic-page-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);align-items:center;gap:16px}
+.traffic-page-label{min-width:0}.admin-workspace .traffic-page-label h4{font-size:1.125rem;margin:0 0 3px;overflow-wrap:anywhere}
+.traffic-path{font-size:.8125rem;color:var(--muted);margin:0;overflow-wrap:anywhere}
+.traffic-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0;gap:8px;font-variant-numeric:tabular-nums lining-nums}
+.traffic-metrics>div{min-width:0;display:flex;flex-direction:column;justify-content:space-between;padding-inline-start:10px;border-inline-start:1px solid var(--border)}
+.traffic-metrics dt{font-size:.75rem;font-weight:600;color:var(--muted);line-height:1.5}
+.traffic-metric-value{margin:4px 0 0;display:flex;align-items:baseline;gap:3px;flex-wrap:wrap}
+.traffic-metric-value strong{font-size:1.3rem;line-height:1.15;font-weight:750;overflow-wrap:anywhere}
+.traffic-metrics>div:first-child strong{font-size:1.5rem}
+.traffic-metric-value small{font-size:.75rem;font-weight:500;color:var(--muted)}
+.traffic-metric-value.trend-up{color:var(--accent)}.traffic-metric-value.trend-down{color:var(--danger)}
+.traffic-metrics .traffic-metric-value.unavailable strong{font-size:.875rem;color:var(--muted);font-weight:500}
+.traffic-records{margin-top:10px;border-top:1px solid var(--border)}
+.traffic-records>summary{min-height:44px;padding:9px 0;color:var(--accent);font-size:.875rem;cursor:pointer;font-weight:650}
+.traffic-records>summary>span{font-size:.75rem;color:var(--muted);margin-inline-start:.4rem;font-weight:400}
+.traffic-records-content{padding-bottom:4px}
+.traffic-records-empty{font-size:.75rem;color:var(--muted);margin:6px 0 0}
+.analytics-table-stack{display:grid;gap:14px}
+.admin-workspace .analytics-table-stack>section{min-width:0;margin:0;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+.analytics-table-stack h4,.analytics-table-stack h5{margin:0 0 .6rem}
+.admin-workspace .data-empty-group{display:grid;gap:3px;margin:12px 0 0;padding:10px 12px;border:1px dashed var(--border);border-radius:8px;background:var(--page);font-size:.8125rem}
+.data-empty-group strong{font-size:.8125rem;font-weight:650;color:var(--muted)}
+@media(max-width:780px){
+  .traffic-page-row{grid-template-columns:minmax(0,1fr);gap:10px}
+  .traffic-metrics>div:first-child{border:0;padding-inline-start:0}
+}
+@media(max-width:520px){
+  .traffic-page{padding:11px}
+  .traffic-metrics{gap:5px}
+  .traffic-metrics>div{padding-inline-start:6px}
+  .traffic-metrics dt{font-size:.7rem}
+  .traffic-metric-value strong{font-size:1.15rem}
+  .traffic-metrics>div:first-child strong{font-size:1.3rem}
+  .traffic-metric-value small{font-size:.7rem}
+}
+`;
