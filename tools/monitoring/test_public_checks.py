@@ -125,17 +125,49 @@ class GithubChecksTest(unittest.TestCase):
 
     def test_fresh_and_stale_scheduled_runs(self):
         for hours, expected in ((0, "ok"), (48, "fail")):
-            responses = [self.enabled_workflows(), self.response({"value": "true"}), self.scheduled(hours)]
+            responses = [self.enabled_workflows(), self.response({"value": "true"}), self.scheduled(hours), self.response([]), self.response([])]
             with patch("public_checks.subprocess.run", side_effect=responses) as gh:
                 result = checks.github_check("repo/example")
                 self.assertEqual(result.status, expected)
-                for call in gh.call_args_list[2:]:
+                for call, event in zip(gh.call_args_list[2:], ("schedule", "push", "workflow_dispatch")):
                     self.assertIn("main", call.args[0])
-                    self.assertIn("schedule", call.args[0])
+                    self.assertIn(event, call.args[0])
+
+    def test_latest_main_push_or_dispatch_failure_is_not_hidden_by_daily_success(self):
+        success = self.scheduled(hours=2)
+        failure = self.scheduled(conclusion='failure')
+        for event, push, dispatch in (("push", failure, self.response([])), ("workflow_dispatch", self.response([]), failure)):
+            with self.subTest(event=event), patch("public_checks.subprocess.run", side_effect=[self.enabled_workflows(), self.response({"value": "true"}), success, push, dispatch]):
+                result = checks.github_check("repo/example")
+                self.assertEqual(result.status, 'fail')
+                self.assertIn(f'最新main（{event}） 終了結果 failure', result.detail)
+                self.assertIn('日次配信 成功確認', result.detail)
+
+    def test_newer_success_recovers_latest_main_but_daily_freshness_is_independent(self):
+        for daily_hours, expected in ((1, 'ok'), (48, 'fail')):
+            responses = [self.enabled_workflows(), self.response({"value": "true"}), self.scheduled(hours=daily_hours), self.scheduled(hours=2, conclusion='failure'), self.scheduled()]
+            with self.subTest(daily_hours=daily_hours), patch("public_checks.subprocess.run", side_effect=responses):
+                result = checks.github_check("repo/example")
+                self.assertEqual(result.status, expected)
+                self.assertIn('最新main（workflow_dispatch） 成功確認', result.detail)
+
+    def test_stalled_latest_main_runs_and_disabled_workflow(self):
+        workflow_disabled = self.response({'workflows': [{'path': '.github/workflows/publishing-refresh.yml', 'state': 'disabled_manually'}]})
+        with patch("public_checks.subprocess.run", side_effect=[workflow_disabled, self.response({"value": "true"})]):
+            self.assertEqual(checks.github_check("repo/example").status, 'fail')
+        for hours, expected in ((0.1, 'pending'), (1, 'fail')):
+            with self.subTest(hours=hours), patch("public_checks.subprocess.run", side_effect=[self.enabled_workflows(), self.response({"value": "true"}), self.scheduled(hours=2), self.scheduled(hours=hours, status='in_progress'), self.response([])]):
+                self.assertEqual(checks.github_check("repo/example").status, expected)
 
     def test_setting_waiting_and_previously_active_failure(self):
-        with patch("public_checks.subprocess.run", side_effect=[self.enabled_workflows(), self.response({"value": "false"})]):
+        with patch("public_checks.subprocess.run", side_effect=[self.enabled_workflows(), self.response({"value": "false"}), self.response([]), self.response([])]) as gh:
             self.assertEqual(checks.github_check("repo/example").status, "pending")
+            self.assertTrue(all('schedule' not in call.args[0] for call in gh.call_args_list[2:]))
+        with patch("public_checks.subprocess.run", side_effect=[self.enabled_workflows(), self.response({"value": "false"}), self.scheduled(conclusion='failure'), self.response([])]):
+            result = checks.github_check("repo/example")
+            self.assertEqual(result.status, "fail")
+            self.assertIn('本番配信の有効化待ち', result.detail)
+            self.assertIn('最新main（push） 終了結果 failure', result.detail)
         with patch("public_checks.subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "error")):
             self.assertEqual(checks.github_check("repo/example").status, "pending")
             self.assertEqual(checks.github_check("repo/example", previously_active=True).status, "fail")
@@ -145,10 +177,11 @@ class GithubChecksTest(unittest.TestCase):
         cases = [
             ([self.response({'workflows': []})], 'pending'),
             ([self.enabled_workflows(), subprocess.CompletedProcess([], 1, '', 'error')], 'pending'),
-            ([self.enabled_workflows(), self.response({'value': 'true'}), self.response([]), self.scheduled()], 'pending'),
-            ([self.enabled_workflows(), self.response({'value': 'true'}), self.scheduled(status='in_progress'), self.scheduled()], 'pending'),
-            ([self.enabled_workflows(), self.response({'value': 'true'}), self.scheduled(conclusion='failure'), self.scheduled()], 'fail'),
-            ([self.enabled_workflows(), self.response({'value': 'true'}), subprocess.CompletedProcess([], 1, '', 'error'), self.scheduled()], 'fail'),
+            ([self.enabled_workflows(), self.response({'value': 'true'}), self.response([]), self.scheduled(), self.response([])], 'pending'),
+            ([self.enabled_workflows(), self.response({'value': 'true'}), self.scheduled(status='in_progress'), self.scheduled(), self.response([])], 'pending'),
+            ([self.enabled_workflows(), self.response({'value': 'true'}), self.scheduled(conclusion='failure'), self.scheduled(), self.response([])], 'fail'),
+            ([self.enabled_workflows(), self.response({'value': 'true'}), subprocess.CompletedProcess([], 1, '', 'error'), self.scheduled(), self.response([])], 'fail'),
+            ([self.enabled_workflows(), self.response({'value': 'true'}), self.response([]), self.response([]), self.response([])], 'pending'),
         ]
         for responses, expected in cases:
             with self.subTest(expected=expected), patch('public_checks.subprocess.run', side_effect=responses):

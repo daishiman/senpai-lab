@@ -13,8 +13,20 @@ ROOT = Path(__file__).resolve().parents[2]
 API = 'https://api.cloudflare.com/client/v4'
 IDENTIFIER = re.compile(r'^[0-9a-f]{32}$')
 DATABASE = re.compile(r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
-PROJECT = re.compile(r'^[a-z0-9-]{1,58}$')
-DATABASES = {'ADMIN_CONTACTS': ('CONTACTS_DATABASE_ID', 'contacts'), 'ANALYTICS_HISTORY_DB': ('HISTORY_DATABASE_ID', 'analytics')}
+PROJECT_NAME = 'senpai-lab'
+PROJECT = re.compile(re.escape(PROJECT_NAME))
+PUBLIC_SITE_ORIGIN = 'https://senpai-lab.com'
+ANALYTICS_KV_NAME = 'senpai-lab-admin-analytics'
+COMPATIBILITY_DATE = '2026-04-28'
+DATABASES = {
+    'ADMIN_CONTACTS': ('CONTACTS_DATABASE_ID', 'contacts', 'senpai-lab-contacts'),
+    'ANALYTICS_HISTORY_DB': ('HISTORY_DATABASE_ID', 'analytics', 'senpai-lab-analytics-history'),
+}
+ACCESS_ISSUER = re.compile(r'https://[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com')
+
+
+class CompatibilityError(ValueError):
+    """ビルドと既存の本番ランタイムが一致しない状態。"""
 
 
 def required(env, key, pattern):
@@ -48,24 +60,60 @@ class Cloudflare:
             raise ValueError('D1の書き込みを確認できません')
 
 
+def verify_database(client, binding, database):
+    existing = client.request('GET', f'd1/database/{database}')
+    if existing.get('uuid') != database or existing.get('name') != DATABASES[binding][2]:
+        raise ValueError(f'{binding} のDB名とIDが一致しません')
+
+
+def verify_namespace(client, namespace):
+    existing = client.request('GET', f'storage/kv/namespaces/{namespace}')
+    if existing.get('id') != namespace or existing.get('title') != ANALYTICS_KV_NAME:
+        raise ValueError('分析KVの名前とIDが一致しません')
+
+
+def compatibility_changes(info, production):
+    # Functionsのビルドと本番ランタイムで互換設定を一致させる。
+    if production.get('compatibility_flags'):
+        raise CompatibilityError('本番Pagesの既存互換フラグとFunctionsのビルド設定を確認してください')
+    if (production.get('compatibility_date') == COMPATIBILITY_DATE
+            and not production.get('always_use_latest_compatibility_date')):
+        return {}
+    # 本番配信済みの設定変更は利用者への影響を伴うため、明示的な確認が必要。
+    if info.get('canonical_deployment') or (info.get('latest_deployment') or {}).get('environment') == 'production':
+        raise CompatibilityError(f'本番Pagesの互換日付を {COMPATIBILITY_DATE} に固定してから再実行してください')
+    return {'compatibility_date': COMPATIBILITY_DATE, 'always_use_latest_compatibility_date': False}
+
+
 def deployment_config(env, client, output):
     project = required(env, 'PAGES_PROJECT', PROJECT)
     namespace = required(env, 'ANALYTICS_KV_ID', IDENTIFIER)
-    ids = {binding: required(env, key, DATABASE) for binding, (key, _) in DATABASES.items()}
+    ids = {binding: required(env, key, DATABASE) for binding, (key, _, _) in DATABASES.items()}
     if len(set(ids.values())) != len(ids):
         raise ValueError('問い合わせDBと分析DBのIDが重複しています')
-    # IDが設定したAccount内に存在することを、配信やDB変更に先立って照合する。
-    existing = {binding: client.request('GET', f'd1/database/{database}') for binding, database in ids.items()}
-    client.request('GET', f'storage/kv/namespaces/{namespace}')
+    if env.get('DOMAIN_CONNECTED') == 'true' and env.get('SITE_ORIGIN') != PUBLIC_SITE_ORIGIN:
+        raise ValueError('本番の独自ドメインを確認してください')
+    # 同じアカウント内の他の資源への誤接続も防ぐため、IDと用途ごとの名前を照合する。
+    for binding, database in ids.items():
+        verify_database(client, binding, database)
+    verify_namespace(client, namespace)
     path = f'pages/projects/{project}'
     info = client.request('GET', path)
-    if info.get('production_branch') != 'main' or info.get('source'):
+    if info.get('name') != project or info.get('production_branch') != 'main' or info.get('source'):
         raise ValueError('PagesをDirect Upload・本番ブランチmainに設定してください')
     production = info.get('deployment_configs', {}).get('production') or {}
+    access_issuer = ''
+    if env.get('DOMAIN_CONNECTED') == 'true':
+        issuer_config = (production.get('env_vars') or {}).get('ADMIN_ACCESS_ISSUER')
+        if not isinstance(issuer_config, dict) or issuer_config.get('type') != 'plain_text':
+            raise ValueError('本番PagesのADMIN_ACCESS_ISSUERに平文のAccessチームURLを設定してください')
+        access_issuer = issuer_config.get('value', '')
+        if not isinstance(access_issuer, str) or not ACCESS_ISSUER.fullmatch(access_issuer):
+            raise ValueError('本番PagesのADMIN_ACCESS_ISSUERが不正です')
     wanted = {'d1_databases': {binding: {'id': database} for binding, database in ids.items()},
               'kv_namespaces': {'ADMIN_ANALYTICS': {'namespace_id': namespace}}}
     # 既存の接続を勝手に別DBへ切り替えない。未設定の接続だけを追加する。
-    changed = {}
+    changed = compatibility_changes(info, production)
     for kind, bindings in wanted.items():
         merged = dict(production.get(kind) or {})
         for binding, value in bindings.items():
@@ -75,29 +123,39 @@ def deployment_config(env, client, output):
         if merged != (production.get(kind) or {}):
             changed[kind] = merged
     if changed:
-        client.request('PATCH', path, {'deployment_configs': {'production': changed}})
-    config = {'name': project, 'account_id': client.account, 'compatibility_date': '2026-04-28',
+        updated = client.request('PATCH', path, {'deployment_configs': {'production': changed}})
+        updated_production = (updated.get('deployment_configs') or {}).get('production') or {}
+        if compatibility_changes(updated, updated_production):
+            raise CompatibilityError('本番Pagesの互換日付の反映を確認できません')
+    config = {'name': project, 'account_id': client.account, 'compatibility_date': COMPATIBILITY_DATE,
               'd1_databases': [{'binding': binding, 'database_id': database,
-                                'database_name': existing[binding]['name'],
+                                'database_name': DATABASES[binding][2],
                                 'migrations_dir': str(ROOT / 'migrations' / DATABASES[binding][1])}
                                for binding, database in ids.items()]}
     output.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
     print('本番Pagesと2つのD1、分析KVの設定を照合しました。')
+    return access_issuer
 
 
-def monitor_config(env, output):
+def monitor_config(env, output, *, access_issuer=''):
     project = required(env, 'PAGES_PROJECT', PROJECT)
     database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
     domain_ready = env.get('DOMAIN_CONNECTED') == 'true'
     origin = env.get('SITE_ORIGIN') if domain_ready else f'https://{project}.pages.dev'
-    if domain_ready and origin != 'https://senpai-lab.com':
-        raise ValueError('監視する独自ドメインを確認してください')
+    if domain_ready:
+        if origin != PUBLIC_SITE_ORIGIN:
+            raise ValueError('監視する独自ドメインを確認してください')
+        if not isinstance(access_issuer, str) or not ACCESS_ISSUER.fullmatch(access_issuer):
+            raise ValueError('監視するAccessチームURLを確認してください')
+    else:
+        access_issuer = ''
     config = {'name': f'{project}-monitor', 'main': str(ROOT / 'tools/deployment/health-worker.mjs'),
-              'compatibility_date': '2026-04-28', 'account_id': required(env,'CLOUDFLARE_ACCOUNT_ID',IDENTIFIER),
+              'compatibility_date': COMPATIBILITY_DATE, 'account_id': required(env,'CLOUDFLARE_ACCOUNT_ID',IDENTIFIER),
               'workers_dev': False, 'preview_urls': False, 'triggers': {'crons': ['*/30 * * * *']},
               'observability': {'enabled': True},
-              'vars': {'PUBLIC_ORIGIN': origin, 'RELEASE_SHA': required(env,'GITHUB_SHA',re.compile(r'[0-9a-f]{40}'))},
-              'd1_databases': [{'binding': 'ANALYTICS_HISTORY_DB', 'database_id': database, 'database_name': 'senpai-lab-analytics-history'}]}
+              'vars': {'PUBLIC_ORIGIN': origin, 'ACCESS_ISSUER': access_issuer,
+                       'RELEASE_SHA': required(env,'GITHUB_SHA',re.compile(r'[0-9a-f]{40}'))},
+              'd1_databases': [{'binding': 'ANALYTICS_HISTORY_DB', 'database_id': database, 'database_name': DATABASES['ANALYTICS_HISTORY_DB'][2]}]}
     output.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
 
 
@@ -146,14 +204,17 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == 'prepare':
-            deployment_config(os.environ, Cloudflare(), args.output)
+            access_issuer = deployment_config(os.environ, Cloudflare(), args.output)
             if args.monitor_output:
-                monitor_config(os.environ,args.monitor_output)
+                monitor_config(os.environ,args.monitor_output,access_issuer=access_issuer)
         else:
             # D1が未準備の初回失敗でも、GitHub側のログは保持する。
             record(os.environ, None, args.output, kind=args.kind, status=args.status, stage=args.stage)
             if not args.artifact_only:
                 record(os.environ, Cloudflare(), args.output, kind=args.kind, status=args.status, stage=args.stage, restore_folder=args.restore_folder)
+    except CompatibilityError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     except (OSError, URLError, ValueError, KeyError, TypeError) as error:
         print(f'Cloudflare連携の処理に失敗しました（{type(error).__name__}）。設定とGitHub実行記録を確認してください。', file=sys.stderr)
         return 1

@@ -77,7 +77,7 @@ jobs:
           python3 tools/test-admin-coverage.py --output "$RUNNER_TEMP/senpai-admin-coverage"
           npm exec --yes --package=wrangler@4.84.1 -- wrangler pages functions build functions \
             --outdir "$RUNNER_TEMP/senpai-admin-function" --output-routes-path "$RUNNER_TEMP/senpai-admin-routes.json" \
-            --compatibility-date 2026-04-28
+            --compatibility-date "$(python3 -c 'from tools.deployment.cloudflare import COMPATIBILITY_DATE; print(COMPATIBILITY_DATE)')"
       - name: 管理者画面のカバレッジ検査結果を保存
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -187,8 +187,19 @@ jobs:
             npm exec --yes --package=wrangler@4.84.1 -- wrangler d1 migrations apply "$binding" --config "$RUNNER_TEMP/senpai-d1.json" --remote > "$RUNNER_TEMP/senpai-restore/$binding-migration.log" 2>&1
             echo "$binding のマイグレーションが完了しました。"
           done
-      - name: 検査済みのファイルを直接配信
+      - name: D1更新後にmainの最新コミットを再確認
         if: steps.target.outputs.current == 'true'
+        id: upload_target
+        run: |
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo 'mainが更新されたため今回の配信を見送ります。'
+            echo 'current=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: 検査済みのファイルを直接配信
+        if: steps.upload_target.outputs.current == 'true'
         id: upload
         run: |
           if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" || -z "$PAGES_PROJECT" ]]; then
@@ -198,7 +209,7 @@ jobs:
           npm exec --yes --package=wrangler@4.84.1 -- wrangler pages deploy site-dist \
             --project-name "$PAGES_PROJECT" --branch main --commit-hash "$GITHUB_SHA"
       - name: 本番URLで反映を確認
-        if: steps.target.outputs.current == 'true'
+        if: steps.upload_target.outputs.current == 'true'
         id: smoke
         env:
           SITE_ORIGIN: ${{ vars.SENPAI_SITE_ORIGIN }}
@@ -220,7 +231,7 @@ jobs:
           echo '本番URLで今回の配信版を確認できませんでした。' >&2
           exit 1
       - name: 管理者画面への未認証アクセスを確認
-        if: steps.target.outputs.current == 'true'
+        if: steps.upload_target.outputs.current == 'true'
         id: auth_check
         env:
           SITE_ORIGIN: ${{ vars.SENPAI_SITE_ORIGIN }}
@@ -229,16 +240,10 @@ jobs:
           origins=("https://$PAGES_PROJECT.pages.dev")
           if [[ "$DOMAIN_CONNECTED" == 'true' ]]; then origins+=("$SITE_ORIGIN"); fi
           for origin in "${origins[@]}"; do
-            for route in /admin/analytics /admin/analytics/; do
-              status=$(curl --max-time 12 --proto '=https' -sS -o /dev/null -w '%{http_code}' "$origin$route")
-              case "$status" in
-                302|303|401|403) ;;
-                *) echo "管理者画面のアクセス拒否を確認できませんでした（HTTP $status）。" >&2; exit 1 ;;
-              esac
-            done
+            node tools/deployment/access-smoke.mjs --config "$RUNNER_TEMP/senpai-monitor.json" --origin "$origin"
           done
       - name: Cloudflareの定期監視Workerを更新
-        if: steps.target.outputs.current == 'true'
+        if: steps.upload_target.outputs.current == 'true'
         id: monitor
         run: npm exec --yes --package=wrangler@4.84.1 -- wrangler deploy --config "$RUNNER_TEMP/senpai-monitor.json"
       - name: 本番配信の結果をDBへ記録
@@ -248,6 +253,8 @@ jobs:
           CURRENT: ${{ steps.target.outputs.current }}
           TARGET: ${{ steps.target.outcome }}
           MIGRATION: ${{ steps.migration.outcome }}
+          UPLOAD_CURRENT: ${{ steps.upload_target.outputs.current }}
+          UPLOAD_TARGET: ${{ steps.upload_target.outcome }}
           UPLOAD: ${{ steps.upload.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
           AUTH_CHECK: ${{ steps.auth_check.outcome }}
@@ -256,7 +263,8 @@ jobs:
           if [[ "$CURRENT" == false ]]; then JOB_STATUS=skipped; stage=verification
           elif [[ "$TARGET" != success ]]; then stage=verification
           elif [[ "$MIGRATION" != success ]]; then stage=migration
-          elif [[ "$UPLOAD" != success ]]; then stage=upload
+          elif [[ "$UPLOAD_CURRENT" == false ]]; then JOB_STATUS=skipped; stage=verification
+          elif [[ "$UPLOAD_TARGET" != success || "$UPLOAD" != success ]]; then stage=upload
           elif [[ "$SMOKE" != success || "$AUTH_CHECK" != success ]]; then stage=smoke
           elif [[ "$MONITOR" != success ]]; then stage=monitor
           else stage=complete; fi

@@ -27,7 +27,7 @@
 
 本番公開先はCloudflareのアカウントを事前に確認してから接続します。Pages・D1・KV・Workers Scriptsを編集できる対象アカウント限定のAPIトークンを作成し、Macの作業ツリー外の権限600のファイルに保存します。APIトークンとアカウント・DB・KV識別子はGitHubのproductionシークレットに登録します。Access、受信API、Gmail、LINEの認証情報は既存の [管理画面設定](../admin-analytics/README.md) に従って本番Pagesへ登録します。
 
-初回接続は次のコマンドで行います。同じ名前の資源がある場合は再利用し、既存の別DBへの接続やGit連携型Pagesと衝突した場合は処理を止めます。専用のMac同期トークンを用意した場合は `--sync-token-file` も使用できます。
+初回接続は次のコマンドで行います。同じ名前の資源がある場合は再利用し、既存の別DBへの接続やGit連携型Pagesと衝突した場合は処理を止めます。Mac同期も設定する場合は、D1とKVの編集権限に限定した専用トークンを `--sync-token-file` で指定します。省略した場合は本番接続のみ行い、Macの既存同期設定は維持されます。
 
 ```sh
 python3 tools/deployment/provision.py --account-id '<対象のCloudflareアカウントID>' \
@@ -41,7 +41,7 @@ python3 tools/deployment/provision.py --account-id '<対象のCloudflareアカ�
 
 `migrations/contacts/` と `migrations/analytics/` がD1の適用履歴です。PRで連番、既存ファイルの改変、SQLiteとWranglerのローカルD1による実行、既存スキーマとの整合性を検査します。自動適用は既存データを保持できるテーブル・索引・列の追加に対応しています。既存データを変更する必要がある場合は、用途に応じた移行SQLと移行前後の検査を用意します。既存のマイグレーションを書き換えるとCIが失敗します。
 
-異常時にはPagesの配信履歴から直前版に戻せます。D1のTime Travelはアプリの版とは独立しているため、DB復元は対象時刻以降の受信・更新を確認してから行います。自動配信を一時停止する場合は `SENPAI_DEPLOY_ENABLED=false` を設定します。
+異常時にはPagesの配信履歴から直前版に戻せます。D1のTime Travelはアプリの版とは独立しているため、DB復元は対象時刻以降の受信・更新を確認してから行います。自動配信を一時停止する場合は `SENPAI_DEPLOY_ENABLED=false` を設定します。分析履歴D1を復元した場合は、Macで `python3 tools/growth/d1_history_sync.py --full-resync --config ~/.senpai-lab/admin-analytics.json --repo-root "$PWD"` を実行し、ローカルに保存済みの分析履歴を再同期します。問い合わせやクラウド側で記録された運用履歴は、この再同期の対象外です。
 
 ## 根拠となる仕様
 
