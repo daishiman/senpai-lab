@@ -1,11 +1,41 @@
 {
   "version": 1,
-  "source": "2026-12-20の非指名検索実測・ユーザー提供ラッコキーワード候補（検索数未取得）",
+  "source": "2026-12-20の非指名検索実測・地域別の相談意図・利用者の地域優先方針",
   "updatedOn": "2026-12-20",
+  "regionalRotation": {
+    "神戸": {
+      "ai": [
+        "Q273",
+        "Q275",
+        "Q276",
+        "Q279"
+      ],
+      "web": [
+        "S115",
+        "S198",
+        "S119",
+        "S202"
+      ]
+    },
+    "兵庫県": {
+      "ai": [
+        "Q281",
+        "Q283",
+        "Q284",
+        "Q287"
+      ],
+      "web": [
+        "S127",
+        "S197",
+        "S131",
+        "S027"
+      ]
+    }
+  },
   "clusters": [
     {
       "id": "regional-automation",
-      "intent": "明石・兵庫の事業者が具体的な業務をAIで自動化したい",
+      "intent": "明石を第一優先に、神戸・兵庫県内の事業者が具体的な業務をAIで自動化したい",
       "queries": [
         "明石 AI 議事録 タスク管理",
         "明石 AI 業務自動化",
@@ -21,7 +51,9 @@
         "兵庫県 AI 業務自動化",
         "神戸 AI 業務自動化",
         "加古川 AI 業務自動化",
-        "姫路 AI 業務自動化"
+        "姫路 AI 業務自動化",
+        "神戸 AI 業務効率化 支援",
+        "兵庫県 AI 業務効率化 支援"
       ],
       "primaryPath": "/services/workflows/",
       "relatedPaths": [
@@ -35,7 +67,7 @@
         "/contact/"
       ],
       "priority": "high",
-      "nextAction": "議事録・日報の作成から、提出・上司の判断・確認済みの予定やタスク登録、引き継ぎと改善まで説明する。具体例から主力サービスと相談へ案内する。明石から県内に広げる。",
+      "nextAction": "明石を起点に、神戸・兵庫県内での対応地域と具体的な業務、確認・判断・次の行動までの支援を伝える。",
       "focus": {
         "purpose": "consultation",
         "goal": "AIで作った成果を確認・判断・共有し、確定した予定・タスクを次の担当者の行動につなげる。業務全体を継続して改善する。",
@@ -53,14 +85,18 @@
           "S197": "rotation",
           "S198": "rotation",
           "S199": "rotation",
-          "S200": "rotation"
+          "S200": "rotation",
+          "S115": "rotation",
+          "S127": "rotation"
         },
         "ai": {
           "Q305": "fixed",
           "Q268": "rotation",
           "Q276": "rotation",
           "Q284": "rotation",
-          "Q307": "rotation"
+          "Q307": "rotation",
+          "Q275": "rotation",
+          "Q283": "rotation"
         }
       }
     },
@@ -119,7 +155,7 @@
     },
     {
       "id": "regional-training",
-      "intent": "明石・兵庫の法人が社員の実務に合うAI研修を探している",
+      "intent": "明石を第一優先に、神戸・兵庫県内の法人が社員の実務に合うAI研修を探している",
       "queries": [
         "兵庫県 法人 AI研修",
         "明石 AI 研修",
@@ -145,11 +181,12 @@
           "S192": "rotation",
           "S119": "rotation",
           "S184": "rotation",
-          "S188": "rotation"
+          "S188": "rotation",
+          "S131": "rotation"
         },
         "ai": {
-          "Q287": "fixed",
-          "Q271": "rotation",
+          "Q287": "rotation",
+          "Q271": "fixed",
           "Q279": "rotation",
           "Q303": "rotation",
           "Q304": "rotation"
@@ -158,14 +195,16 @@
     },
     {
       "id": "regional-learning",
-      "intent": "明石・兵庫でAI活用の相談や学び・交流の機会を探している",
+      "intent": "明石を第一優先に、神戸・兵庫でAI活用の相談や学び・交流の機会を探している",
       "queries": [
         "明石 AI",
         "明石 AI 相談",
         "明石 AI 勉強会",
         "明石 AI セミナー",
         "明石 AI 交流会",
-        "明石 AI 質問会"
+        "明石 AI 質問会",
+        "神戸 AI",
+        "兵庫 ai"
       ],
       "primaryPath": "/works/akashi-ai-lab/",
       "relatedPaths": [
@@ -188,7 +227,9 @@
           "S142": "rotation",
           "S143": "rotation",
           "S144": "rotation",
-          "S201": "rotation"
+          "S201": "rotation",
+          "S202": "rotation",
+          "S027": "rotation"
         },
         "ai": {
           "Q306": "rotation"

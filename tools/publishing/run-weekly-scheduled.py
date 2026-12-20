@@ -9,10 +9,11 @@ import re
 import shutil
 import subprocess
 import sys
+from time import monotonic, sleep
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
-from monitor_common import write_json
+from monitor_common import PRIVATE, write_json
 from reconcile import JST
 
 REPO = 'daishiman/senpai-lab'
@@ -68,11 +69,162 @@ def merge_article_pr(record_path):
     synchronize()
 
 
+def merge_daily_pr(record_path):
+    """日次の検収済みSEO変更だけをCI合格後に統合し、実公開まで照合する。"""
+    record = json.loads(record_path.read_text(encoding='utf-8'))
+    if record.get('status') == 'published' and record.get('verified_at'):
+        if not record.get('admin_synced'):
+            verify_daily_publication(record_path, record)
+        return
+    if record.get('status') not in ('submitted', 'awaiting_push'):
+        return
+    day, branch, commit = (record.get(key) for key in ('date', 'branch', 'commit'))
+    if not isinstance(day, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) or branch != f'feat/daily-{day}' or not commit or record.get('origin') != 'https://senpai-lab.com':
+        raise ValueError('日次公開の記録・対象ドメインを確認してください')
+    if record['status'] == 'awaiting_push':
+        if command('git', 'rev-parse', f'refs/heads/{branch}') != commit:
+            raise ValueError('再送するコミットが一致しません')
+        command('git', 'push', 'origin', branch)
+        existing = json.loads(command('gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch, '--base', 'main', '--json', 'url,headRefOid,state'))
+        if existing:
+            if len(existing) != 1 or existing[0]['headRefOid'] != commit or existing[0]['state'] == 'CLOSED':
+                raise ValueError('再送するPRが一致しません')
+            pr = existing[0]['url']
+        else:
+            pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
+                         '--title', '日次の検索改善', '--body', '検証済みのSEO変更をCIの合格後に統合します。')
+        record.update(status='submitted', pr=pr)
+        write_json(record_path, record)
+    pr = record.get('pr')
+    if not isinstance(pr, str) or not re.fullmatch(r'https://github\.com/daishiman/senpai-lab/pull/\d+', pr):
+        raise ValueError('日次改善のPRを確認してください')
+    fields = 'state,headRefOid,headRefName,baseRefName,files,mergedAt'
+    info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
+    if (info.get('headRefOid') != commit or info.get('headRefName') != branch or info.get('baseRefName') != 'main'
+            or [item['path'] for item in info.get('files', [])] != ['site/src/data/seo-overrides.json']):
+        raise ValueError('検収した日次改善PRの差分・コミットと一致しません')
+    if info['state'] in ('OPEN', 'MERGED'):
+        command('gh', 'pr', 'checks', pr, '--repo', REPO, '--required', '--watch', '--interval', '15', timeout=1200)
+    if info['state'] == 'OPEN':
+        command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
+        info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
+    if info['state'] != 'MERGED' or not info.get('mergedAt'):
+        raise ValueError('日次改善のCI合格後の統合を確認できません')
+    record.update(mergedAt=info['mergedAt'], detail='日次改善をmainへ統合済み。本番反映の確認待ち。')
+    write_json(record_path, record)
+    synchronize()
+    verify_daily_publication(record_path, record)
+
+
+def verify_daily_publication(record_path, record):
+    sys.path.insert(0, str(ROOT / 'tools/growth'))
+    from improve import published_change
+    from search_cycle import sync_dashboard
+    day, origin = record['date'], record['origin']
+    history = ROOT / 'knowledge/local'
+    improvement = history / 'improvements' / day
+    item = json.loads((improvement / 'status.json').read_text())
+    if item.get('status') != 'updated' or not item.get('path') or not item.get('after'):
+        raise ValueError('検収済みの日次改善の変更値を確認できません')
+    publication = improvement / 'publication.json'
+    prior = json.loads(publication.read_text()) if publication.is_file() else {}
+    evidence = {'origin': origin, 'path': item['path'], 'commit': record['commit'], 'after': item['after']}
+    verified = prior.get('verified_at') if all(prior.get(key) == value for key, value in evidence.items()) else None
+    if not verified:
+        deadline = monotonic() + 900
+        while not published_change(item, origin):
+            if monotonic() >= deadline:
+                raise ValueError('main統合済み。本番反映の再確認待ちです')
+            sleep(15)
+        verified = datetime.now(JST).isoformat()
+        write_json(publication, {**evidence, 'verified_at': verified})
+    record.update(status='published', detail='CI合格後に統合し、独自ドメインの変更内容を確認しました。', verified_at=verified, admin_synced=False)
+    cycle = history / 'search-cycle' / day / 'status.json'
+    if cycle.is_file():
+        data = json.loads(cycle.read_text())
+        data['release'] = {key: record[key] for key in ('status', 'detail', 'verified_at', 'pr')}
+        write_json(cycle, data)
+    write_json(record_path, record)
+    _, synced = sync_dashboard(ROOT, history, PRIVATE, origin, datetime.now(JST))
+    if not synced:
+        raise ValueError('日次改善は公開済み。管理画面の同期を再試行します')
+    record['admin_synced'] = True
+    write_json(record_path, record)
+
+
+def recover_daily_branch(history):
+    """日次コミットの前後に中断した場合、検収済みの差分だけを再開する。"""
+    branch = command('git', 'branch', '--show-current')
+    if branch == 'main':
+        preparing = [path for path in sorted(history.glob('*-daily.json'))
+                     if json.loads(path.read_text()).get('status') == 'preparing']
+        if not preparing:
+            return
+        if len(preparing) != 1:
+            raise ValueError('日次公開の準備記録が重複しています')
+        path = preparing[0]
+    else:
+        match = re.fullmatch(r'feat/daily-(\d{4}-\d{2}-\d{2})', branch)
+        if not match:
+            raise ValueError('日次公開用の作業状態を確認してください')
+        path = history / f'{match[1]}-daily.json'
+    record = json.loads(path.read_text())
+    expected = f"feat/daily-{record.get('date')}"
+    if (record.get('branch') != expected or branch not in ('main', expected)
+            or path.name != f"{record.get('date')}-daily.json" or record.get('origin') != 'https://senpai-lab.com'):
+        raise ValueError('日次公開の準備記録が一致しません')
+    changes = command('git', 'status', '--porcelain')
+    head = command('git', 'rev-parse', 'HEAD')
+    if record.get('status') == 'preparing':
+        seo = 'site/src/data/seo-overrides.json'
+        if head == record['base']:
+            if (changes not in (f'M {seo}', f'M  {seo}', f'MM {seo}')
+                    or command('git', 'hash-object', seo) != record['blob']):
+                raise ValueError('検収済みの日次変更が一致しません')
+            if branch == 'main':
+                command('git', 'switch', '-c', expected)
+            command('git', 'add', '--', seo)
+            command('git', 'commit', '-m', '日次の検索改善を反映')
+            head = command('git', 'rev-parse', 'HEAD')
+            changes = command('git', 'status', '--porcelain')
+        if (changes or command('git', 'rev-parse', f'{head}^') != record['base']
+                or command('git', 'diff-tree', '--no-commit-id', '--name-only', '-r', head) != seo
+                or command('git', 'rev-parse', f'{head}:{seo}') != record['blob']):
+            raise ValueError('検収済みの日次コミットが一致しません')
+        record.update(status='awaiting_push', commit=head, detail='検収済みの日次コミットを復旧しました。')
+        write_json(path, record)
+        branch = expected
+    elif (changes or record.get('commit') != head or record.get('status') not in ('awaiting_push', 'submitted')):
+        raise ValueError('中断した日次PRのコミットが一致しません')
+    if branch != 'main':
+        command('git', 'switch', 'main')
+
+
+def daily_publication():
+    history = ROOT / 'knowledge/local/releases'
+    recover_daily_branch(history)
+    synchronize()
+    # 以前のPRがCI待ちや公開確認待ちなら先に再開する。更新を重ねない。
+    for path in sorted(history.glob('*-daily.json')):
+        merge_daily_pr(path)
+    subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
+                    '--repo-root', str(ROOT), 'search-improve'], cwd=ROOT, check=True)
+    today = history / f'{datetime.now(JST).date()}-daily.json'
+    if today.is_file():
+        merge_daily_pr(today)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--vault', type=Path, required=True)
+    cli.add_argument('--vault', type=Path)
+    cli.add_argument('--daily', action='store_true', help='日次検索改善の公開を実行する')
     args = cli.parse_args()
+    if not args.daily and args.vault is None:
+        cli.error('週次記事にはVaultを指定してください')
     try:
+        if args.daily:
+            daily_publication()
+            return 0
         synchronize()
         history = ROOT / 'knowledge/local/releases'
         # 前回CIの待機中にMacが中断された場合も、記事PRを一度だけ扱う。
@@ -84,7 +236,7 @@ def main():
         if today.is_file():
             merge_article_pr(today)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        print(f'週次公開処理を保留しました（{type(error).__name__}）: {error}', file=sys.stderr)
+        print(f'公開処理を保留しました（{type(error).__name__}）: {error}', file=sys.stderr)
         return 1
     return 0
 

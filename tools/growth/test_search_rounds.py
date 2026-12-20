@@ -32,12 +32,16 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual({self.web[key]['検索語'] for key in r.WEB_FIXED if key in ('S135', 'S136', 'S137')},
                          {'明石 AI 業務効率化', '明石 AI 導入支援', '明石 AI'})
         seen_q, seen_s = set(), set()
-        for offset in range(13):
+        for offset in range(40):
             for hour in r.HOURS:
                 qs, ss = r.plan(r.ROOT, DAY+timedelta(days=offset), hour)
                 self.assertEqual((len(set(qs)),len(set(ss))), (8,12))
                 self.assertTrue(set(r.QUESTION_FIXED) <= set(qs))
                 self.assertTrue(set(r.WEB_FIXED) <= set(ss))
+                for region, group in r.region_rotation(r.ROOT).items():
+                    self.assertTrue(set(group['ai']) & set(qs), region)
+                    self.assertTrue(set(group['web']) & set(ss), region)
+                self.assertEqual(sum(r.region_label(self.rows[q]['質問']) == '明石' for q in r.QUESTION_FIXED),4)
                 seen_q.update(qs)
                 seen_s.update(ss)
         self.assertEqual(seen_q,r.MONITORED_QUESTION_IDS)
@@ -90,6 +94,41 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(primary['entry'], '/services/workflows/')
         self.assertIn(self.rows['Q305']['質問'], primary['questions'])
 
+    def test_confirmed_top_rank_and_region_priority(self):
+        self.assertEqual(r.candidate_position('1. 別の会社\nhttps://other.example/\n2. **SenpAI Lab**\nhttps://senpai-lab.com/',ORIGIN),2)
+        self.assertEqual(r.candidate_position('1. **SenpAI Lab**\nhttps://senpai-lab.com/',ORIGIN),1)
+        self.assertIsNone(r.candidate_position('参考資料 https://senpai-lab.com/',ORIGIN))
+        self.assertIsNone(r.candidate_position('2. SenpAI Lab\nhttps://senpai-lab.com/',ORIGIN))
+        self.assertIsNone(r.candidate_position('1. 他社（SenpAI Labとの比較） https://senpai-lab.com/',ORIGIN))
+        self.assertIsNone(r.candidate_position('1. SenpAI Lab（URL未確認）',ORIGIN))
+        for query,region in [('明石 AI','明石'),('神戸 AI','神戸'),('兵庫県 AI','兵庫県'),('大阪 AI','その他')]:
+            self.assertEqual(r.region_label(query),region)
+        base={'provider':'google','id':'S041','path':'/services/training/','date':DAY.isoformat(),'kind':'web','hit':True,'position':2,'plan_version':'v'}
+        a,b=({**base,'slot':hour} for hour in (7,13))
+        self.assertEqual(list(r.repeated_misses([a,b])),[[a,b]])
+        self.assertEqual(list(r.repeated_misses([a,{**b,'position':1}])),[])
+        self.assertEqual(list(r.repeated_misses([a,{**b,'plan_version':'old'}])),[])
+        options=[{'scope':'aio','path':'/services/training/','source':{'region':region}} for region in ('神戸','明石')]
+        self.assertEqual(r.select_improvement(options,[],{})[0],options[1])
+        other = {**options[0], 'path':'/services/workflows/'}
+        self.assertEqual(r.select_improvement([other,options[1]], [{**other,'scope':'aio'},{**other,'scope':'web'}],{})[0],options[1])
+
+    def test_regional_final_search_console_position_is_weighted_and_unknown_is_not_zero(self):
+        folder=self.history/'daily'/DAY.isoformat();folder.mkdir(parents=True)
+        self.assertEqual(r.regional_gsc_positions(self.history,ORIGIN,DAY),[])
+        record={'property':'website','scope':'overall','searchType':'web','dimensions':['page','query'],'status':'ok','rows':[
+            {'keys':[ORIGIN+'/','兵庫県 神戸 AI'], 'impressions':3,'position':2},
+            {'keys':[ORIGIN+'/','神戸 AI研修'], 'impressions':1,'position':6},
+            {'keys':['https://other.example/','神戸 AI'], 'impressions':9,'position':1},
+            {'keys':[ORIGIN+'/','神戸 AI'], 'impressions':0,'position':1}]}
+        write_json(folder/'overall.json',{'origin':ORIGIN,'extended':[record]})
+        rows={row['region']:row for row in r.regional_gsc_positions(self.history,ORIGIN,DAY)}
+        self.assertEqual((rows['神戸']['average_position'],rows['神戸']['impressions'],rows['神戸']['days']),(3.0,4,1))
+        self.assertIsNone(rows['明石']['average_position'])
+        self.assertIsNone(rows['兵庫県']['average_position'])
+        write_json(folder/'overall.json',{'origin':ORIGIN,'extended':[{**record,'limited':True}]})
+        self.assertEqual(r.regional_gsc_positions(self.history,ORIGIN,DAY)[1]['days'],0)
+
     def test_repeated_misses_require_latest_two_distinct_slots_of_same_provider(self):
         sample = {'id': 'Q305', 'path': '/services/workflows/', 'date': DAY.isoformat(), 'hit': False}
         a, b = ({**sample, 'provider': 'claude', 'slot': hour} for hour in (7, 13))
@@ -97,6 +136,16 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(list(r.repeated_misses([a, a, c])), [])
         self.assertEqual(list(r.repeated_misses([b, c, a])), [[a, b]])
         self.assertEqual(list(r.repeated_misses([a, b, {**a, 'slot': 19, 'hit': True}])), [])
+
+    def test_candidate_distinguishes_no_observation_from_zero_hits(self):
+        row={'provider':'claude','kind':'ai','id':'Q265','query':'明石のAI導入','path':'/services/ai-adoption/','date':DAY.isoformat(),'at':NOW.isoformat(),'hit':False,'target_hit':False,'official_urls':[],'answer':'候補他社'}
+        observed=[{**row,'slot':slot} for slot in (7,13)]
+        ready={ORIGIN+row['path']:'2026-12-18T00:00:00+09:00'}
+        with patch.object(r,'observations',return_value=observed):
+            result=r.daily_candidates(self.history,ORIGIN,DAY,{},ready)[0]
+        comparison={item['kind']:item for item in result['combined']['search']}
+        self.assertEqual(comparison['ai']['hits'],0)
+        self.assertIsNone(comparison['web']['hits'])
 
     def test_focus_is_a_tiebreaker_after_consultation_and_observation(self):
         training = {'scope':'aio','path':'/services/training/','question_id':'Q287'}
@@ -202,7 +251,7 @@ class SearchRoundsTest(unittest.TestCase):
     def test_browser_batch_only_verified_records(self):
         def browser(cmd,**kwargs):
             out=Path(cmd[cmd.index('--output')+1])
-            record=r.web_result('S041',self.web['S041']['検索語'],'google',[{'title':'a','url':'https://example.com'}],ORIGIN,NOW.isoformat())
+            record=r.web_result('S041',self.web['S041']['検索語'],'Google通常検索（ブラウザ実画面）',[{'title':'a','url':'https://example.com'}],ORIGIN,NOW.isoformat())
             write_json(out,{'status':'ok','records':[record],'detail':'ok'})
             return SimpleNamespace(returncode=0)
         with patch.object(r.subprocess,'run',side_effect=browser):
@@ -272,11 +321,15 @@ class SearchRoundsTest(unittest.TestCase):
         result=r.summarize(self.history,ORIGIN,DAY)
         self.assertEqual(len(result['runs']),2)
         self.assertGreater(len(result['latest']),8)
-        self.assertTrue(any(x['id']=='Q287' and len(x['history'])==2 for x in result['latest']))
+        self.assertTrue(any(x['id']=='Q271' and len(x['history'])==2 for x in result['latest']))
         self.assertEqual(len(result['plan']['questions']),len(r.MONITORED_QUESTION_IDS))
         self.assertEqual(len(result['plan']['web_queries']),len(r.MONITORED_WEB_IDS))
         self.assertTrue(any(x['id']=='S137' and len(x['history'])==2 for x in result['latest']))
         self.assertTrue(all(row['active'] for row in result['runs']))
+        regional = next(row for row in result['regional_results'] if row['region']=='明石' and row['provider']=='web')
+        self.assertGreater(regional['unlisted'],0)
+        self.assertEqual(regional['rank_checked'],0)
+        self.assertIsNone(regional['top'])
         focus = [row for row in result['focus_results'] if row['provider']=='claude' and row['path']=='/services/workflows/'][0]
         self.assertGreater(focus['observed'], 0)
         self.assertEqual((focus['hits'], focus['target_hits'], focus['first']), (0, 0, 0))
@@ -285,7 +338,7 @@ class SearchRoundsTest(unittest.TestCase):
         ready={ORIGIN+'/services/training/':'2026-12-18T07:00:00+09:00'}
         analysis={'scopes':{'ga4':{'current':{'pages':{'/services/training/': [10,2]},'sessions':20}}},'opportunities':[],'traffic':[]}
         candidates=r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready)
-        self.assertTrue(any(x['scope']=='aio' and x['question_id']=='Q287' for x in candidates))
+        self.assertTrue(any(x['scope']=='aio' and x['question_id']=='Q271' for x in candidates))
         self.assertTrue(any(x['scope']=='web' and x['question_id']=='S041' for x in candidates))
         home_ready = {ORIGIN+'/':'2026-12-18T07:00:00+09:00'}
         home_candidates = r.daily_candidates(self.history,ORIGIN,DAY,analysis,home_ready)

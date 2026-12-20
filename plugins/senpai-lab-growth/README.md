@@ -101,7 +101,7 @@ Googleの既定認証に読み取り権限がある場合は `--credentials` を
 
 ## 1日3回の検索・日次統合改善
 
-`python3 tools/publishing/install-search-cycle.py --subscription-only` でMacへ7時・13時・19時の検索と21時30分の一回の改善判断を登録する。Claude Code、Codex、Grok、Gemini CLI、Claude・Gemini・ChatGPTのWeb版と通常Web・Googleを媒体別に観測し、既存Search Console・GA4と合わせる。追加課金用のAPIへの切替はしない。利用枠やログインで取得できない観測は欠測。 [根拠・実行条件・検証](../../knowledge/aio/日次検索と改善.md) を参照。日次ジョブが有効な場合、従来週次の検索・小規模改善は移行済みとして扱い、週次の一次情報記事作成は保持する。
+`python3 tools/publishing/install-search-cycle.py --subscription-only` でMacへ7時・13時・19時の検索と21時30分の一回の改善判断を登録する。Claude Code、Codex、Grok、Gemini CLI、Claude・Gemini・ChatGPTのWeb版と通常Web・Googleを媒体別に観測し、既存Search Console・GA4と合わせる。追加課金用のAPIへの切替はしない。利用枠やログインで取得できない観測は欠測。 [根拠・実行条件・検証](../../knowledge/aio/日次検索と改善.md) を参照。日次ジョブが有効な場合、従来週次の検索・小規模改善は移行済みとして扱い、週次の一次情報記事作成は保持する。 明石を第一優先にし、神戸・兵庫県の依頼先探索を毎回観測する。日次公開専用コピーから検収済みSEO差分のPRを作成し、必須CI合格後に自動統合・独自ドメインの反映を確認する。
 
 ## 本人の指摘を次の制作・改善に再利用する手順
 

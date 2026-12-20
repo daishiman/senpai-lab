@@ -79,7 +79,7 @@ REGIONAL_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
 MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS
 REGIONAL_QUESTION_IDS = BUYER_QUESTION_IDS | FOCUSED_QUESTION_IDS
 MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS
-PLAN_VERSION = 'regional-focus-20261220'
+PLAN_VERSION = 'akashi-first-kobe-hyogo-20261220'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode')
 CLI_FALLBACK = {'chatgpt-web': 'codex', 'gemini-web': 'gemini', 'claude-web': 'claude', 'grok-web': 'grok'}
@@ -125,29 +125,40 @@ def selected(rows, fixed, count, day, hour):
     return [*fixed, *[remaining[(offset + i) % len(remaining)] for i in range(min(count, len(remaining)))]]
 
 
-def regional_selection(rows, fixed, focus, day, hour):
-    """入れ替え3件のうち重点から2件、その他から1件を選び、どちらも巡回する。"""
-    priority = set(rows) & focus
-    others = set(rows) - priority
-    priority_count = min(2, len(priority - set(fixed)))
-    other_count = min(3 - priority_count, len(others))
-    priority_count = min(3 - other_count, len(priority - set(fixed)))
-    return selected(priority, fixed, priority_count, day, hour) + selected(others, (), other_count, day, hour)
+def region_rotation(root):
+    """神戸・兵庫県を毎回観測する入れ替え対象。設定と実際の観測IDを照合する。"""
+    data = json.loads((root / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))['regionalRotation']
+    if set(data) != {'神戸', '兵庫県'}:
+        raise ValueError('神戸と兵庫県の観測対象を設定してください')
+    for kind, catalog, text, focused, fixed in (
+            ('ai', questions(root), '質問', FOCUSED_QUESTION_IDS, QUESTION_FIXED),
+            ('web', web_catalog(root), '検索語', FOCUSED_WEB_IDS, WEB_FIXED)):
+        for region, rotation in data.items():
+            ids = rotation[kind]
+            prefix = '兵庫' if region == '兵庫県' else region
+            if not ids or len(set(ids)) != len(ids) or any(identifier not in focused or identifier in fixed or
+                    not catalog[identifier][text].startswith(prefix) for identifier in ids):
+                raise ValueError(f'{region}の重点検索IDを確認してください')
+    return data
+
+
+def regional_selection(rows, fixed, rotations, day, hour):
+    """明石の固定観測を優先し、神戸・兵庫を各1件、他の地域・意図を1件巡回する。"""
+    dedicated = {identifier for group in rotations for identifier in group}
+    remaining = set(rows) - set(fixed) - dedicated
+    return [*fixed, *[selected(group, (), 1, day, hour)[0] for group in rotations],
+            *selected(remaining, (), 1, day, hour)]
 
 
 def plan(root, day, hour):
-    qrows = questions(root)
-    wrows = web_catalog(root)
-    # 発注者が支援先を発見・比較する場面を優先。自社の名称・特徴・個別提供手順は条件にしない。
-    # 指名検索、旧い具体的なサービス仮説、サイト取得診断は別の比較用カタログに残す。
-    regional_questions = {q: row for q, row in qrows.items() if q in REGIONAL_QUESTION_IDS}
-    regional_web = {q: row for q, row in wrows.items() if q in REGIONAL_WEB_IDS}
-    topic_questions = set(qrows) & TOPIC_QUESTION_IDS
-    topic_web = set(wrows) & TOPIC_WEB_IDS
-    # 定点数は従来と同じ。地域の依頼先探索を中心に、一つの課題別検索を加える。
+    qrows, wrows = questions(root), web_catalog(root)
+    regional = region_rotation(root)
+    # 毎回の件数を維持しながら明石の定点と神戸・兵庫県の重点質問を比較する。
     return (
-        regional_selection(regional_questions, QUESTION_FIXED, FOCUSED_QUESTION_IDS, day, hour) + selected(topic_questions, (), 1, day, hour),
-        regional_selection(regional_web, WEB_FIXED, FOCUSED_WEB_IDS, day, hour) + selected(topic_web, (), 1, day, hour),
+        regional_selection(set(qrows) & REGIONAL_QUESTION_IDS, QUESTION_FIXED,
+            [group['ai'] for group in regional.values()], day, hour) + selected(set(qrows) & TOPIC_QUESTION_IDS, (), 1, day, hour),
+        regional_selection(set(wrows) & REGIONAL_WEB_IDS, WEB_FIXED,
+            [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour),
     )
 
 
@@ -322,7 +333,7 @@ def retain_browser_records(target, mode, rows, response):
     provider_key = 'provider' if is_web else 'AI'
     expected = {row[identifier_key]: row for row in rows}
     for record in response.get('records', []):
-        if not isinstance(record, dict) or record.get(provider_key) != mode or not isinstance(record.get(result_key), str):
+        if not isinstance(record, dict) or record.get(provider_key) not in ({'google', 'Google通常検索（ブラウザ実画面）'} if mode == 'google' else {mode}) or not isinstance(record.get(result_key), str):
             continue
         identifier = record.get(result_key)
         row = expected.get(identifier)
@@ -478,6 +489,41 @@ def round_records(history, origin, day, *, days=7):
         yield path.parent, status
 
 
+def region_label(query):
+    if query.startswith('明石'):
+        return '明石'
+    if query.startswith('神戸'):
+        return '神戸'
+    if query.startswith('兵庫'):
+        return '兵庫県'
+    return 'その他'
+
+
+def candidate_position(answer, origin):
+    """明示された候補番号・候補名・同じ段の公式URLからのみ候補順を確かめる。"""
+    headings = list(re.finditer(r'(?m)^\s*(?:#{1,6}\s*)?(?:\*\*)?([1-5])[.．、)）]\s+([^\n]+)', answer))
+    expected = 1
+    for index, match in enumerate(headings):
+        position = int(match[1])
+        if position != expected:
+            return None
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(answer)
+        urls = answer_urls(answer[match.start():end])
+        if not urls:
+            return None
+        name = re.sub(r'https?://\S+', '', match[2])
+        if official(urls[0], origin) and re.match(r'^\s*[*\[ ]*(?:senpai\s*[- ]?\s*lab|万[壽寿]本)', name, re.I):
+            return position
+        expected += 1
+    return None
+
+
+def observed_rank(row):
+    """通常検索の取得順と、AIの明示された候補順を混同しない。"""
+    position = row.get('position' if row.get('kind') == 'web' else 'candidate_position')
+    return position if type(position) is int and position > 0 else None
+
+
 def observations(history, origin, day, root=ROOT, days=7):
     """非公開の原記録から、判定できた検索だけを媒体・質問・日時別に返す。"""
     qs, ws = questions(root), web_catalog(root)
@@ -493,9 +539,10 @@ def observations(history, origin, day, root=ROOT, days=7):
                 official_urls = [u for u in urls if official(u, origin)]
                 target = QUESTION_ROUTES[qid]
                 yield {'provider': provider, 'kind': 'ai', 'id': qid, 'query': qs[qid]['質問'], 'path': target,
-                       'date': status['date'], 'slot': status['slot'], 'at': record.get('取得終了') or status['started_at'],
+                       'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record.get('取得終了') or status['started_at'],
                        'hit': bool(official_urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in official_urls),
                        'citation_position': urls.index(official_urls[0]) + 1 if official_urls else None,
+                       'candidate_position': candidate_position(answer, origin),
                        'mentioned': bool(re.search(r'senpai[- ]lab|万[壽寿]本', answer, re.I)),
                        'official_urls': official_urls[:8], 'answer': answer[:4000]}
         for provider, identifiers in status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')}).items():
@@ -506,11 +553,48 @@ def observations(history, origin, day, root=ROOT, days=7):
                 target = ws[sid]['照合先']
                 urls = [row['url'] for row in record.get('results', []) if official(row['url'], origin)]
                 yield {'provider': provider, 'kind': 'web', 'id': sid, 'query': ws[sid]['検索語'], 'path': target,
-                       'date': status['date'], 'slot': status['slot'], 'at': record['observed_at'],
+                       'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record['observed_at'],
                        'hit': bool(urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in urls),
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
                        'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
                        'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed')}
+
+
+def regional_gsc_positions(history, origin, day):
+    """確定した直近7日間の自社ページ×検索語の平均掲載順位を表示回数で加重する。"""
+    files = sorted((history / 'daily').glob('????-??-??/overall.json'))
+    files = [path for path in files if path.parent.name <= day.isoformat()]
+    if not files:
+        return []
+    end = date.fromisoformat(files[-1].parent.name)
+    start = end - timedelta(days=6)
+    data = {region: [] for region in ('明石', '神戸', '兵庫県')}
+    days = 0
+    for path in files:
+        if not start.isoformat() <= path.parent.name <= end.isoformat():
+            continue
+        observed = read(path, {}) or {}
+        if observed.get('origin') != origin or observed.get('limited'):
+            continue
+        report = next((row for row in observed.get('extended', [])
+                       if row.get('property') == 'website' and row.get('scope') == 'overall' and row.get('searchType') == 'web'
+                       and row.get('dimensions') == ['page', 'query'] and row.get('status') in ('ok', 'no_rows') and not row.get('limited')), None)
+        if report is None:
+            continue
+        days += 1
+        for row in report.get('rows', []):
+            keys, impressions, position = row.get('keys', []), row.get('impressions'), row.get('position')
+            if len(keys) != 2 or not official(keys[0], origin) or not re.search(r'ai|人工知能', keys[1], re.I):
+                continue
+            if type(impressions) not in (int, float) or impressions <= 0 or type(position) not in (int, float) or position < 1:
+                continue
+            region = next((region for region in data if ('兵庫' if region == '兵庫県' else region) in keys[1]), None)
+            if region:
+                data[region].append((impressions, position))
+    return [{'region': region, 'start': start.isoformat(), 'end': end.isoformat(), 'days': days,
+             'impressions': sum(row[0] for row in rows) if rows else None,
+             'average_position': round(sum(n * position for n, position in rows) / sum(n for n, _ in rows), 2) if rows else None}
+            for region, rows in data.items()]
 
 
 def summarize(history, origin, day, root=ROOT):
@@ -533,8 +617,9 @@ def summarize(history, origin, day, root=ROOT):
             results.append({'provider': provider, 'planned': expected, 'observed': len(group),
                             'hits': sum(r['hit'] for r in group) if group else None,
                             'role': ('primary' if provider in status.get('primary_providers', []) or provider == 'google' else 'fallback') if 'primary_providers' in status else 'legacy'})
-        active = (status.get('plan_version') == PLAN_VERSION and set(status.get('questions', [])) <= MONITORED_QUESTION_IDS
-                  and set(status.get('web_queries', [])) <= MONITORED_WEB_IDS)
+        expected_questions, expected_web = plan(root, date.fromisoformat(status['date']), status['slot']) if status['slot'] in HOURS else (None, None)
+        active = (status.get('plan_version') == PLAN_VERSION and status.get('questions') == expected_questions
+                  and status.get('web_queries') == expected_web)
         runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
                      'finished_at': status.get('finished_at'), 'detail': status.get('detail'), 'providers': results,
                      'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version')})
@@ -542,7 +627,7 @@ def summarize(history, origin, day, root=ROOT):
     for row in rows:
         key = (row['provider'],row['id'])
         latest[key] = {key: value for key, value in row.items() if key not in ('answer', 'official_urls')}
-        timelines.setdefault(key, []).append({k:row[k] for k in ('date','slot','hit','target_hit','position','citation_position') if k in row})
+        timelines.setdefault(key, []).append({k:row[k] for k in ('date','slot','hit','target_hit','position','citation_position','candidate_position') if k in row})
     for key, row in latest.items():
         row['history'] = timelines[key][-12:]
     daily = read(history / 'search-cycle' / day.isoformat() / 'status.json', {}) or {}
@@ -558,9 +643,19 @@ def summarize(history, origin, day, root=ROOT):
                                   'observed': len(group), 'hits': sum(row['hit'] for row in group) if group else None,
                                   'target_hits': sum(row['target_hit'] for row in group) if group else None,
                                   'first': sum(row.get('position' if row['kind'] == 'web' else 'citation_position') == 1 for row in group) if group else None})
+    regional_results = []
+    for region in ('明石', '神戸', '兵庫県'):
+        for provider in ('google', 'web', *PROVIDERS):
+            group = [row for row in rows if row['provider'] == provider and region_label(row['query']) == region]
+            ranked = [observed_rank(row) for row in group]
+            checked = [rank for rank in ranked if rank is not None]
+            regional_results.append({'region': region, 'provider': provider, 'observed': len(group),
+                'hits': sum(row['hit'] for row in group) if group else None,
+                'rank_checked': len(checked), 'unlisted': sum(not row['hit'] for row in group) if group else None,
+                'top': sum(rank == 1 for rank in checked) if checked else None})
     return {'date': day.isoformat(), 'scheduled_hours': list(HOURS), 'runs': runs,
             'plan': {'version': PLAN_VERSION, 'questions': question_plan, 'web_queries': web_plan},
-            'focus_results': focus_results, 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
+            'focus_results': focus_results, 'regional_results': regional_results, 'regional_gsc': regional_gsc_positions(history, origin, day), 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
 
 
 def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
@@ -569,6 +664,7 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
                if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
     registered = [row for row in records if (started := ready.get(origin + row['path'])) and row['at'] >= started and row['date'] <= day.isoformat()]
     candidates = []
+    positions = {row['region']: row for row in regional_gsc_positions(history, origin, day)}
     for group in repeated_misses(registered):
         row = group[-1]
         identifier, path = row['id'], row['path']
@@ -576,31 +672,35 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
         comparison = []
         for kind in ('ai','web'):
             sample = [r for r in related if r['kind'] == kind]
-            comparison.append({'kind': kind, 'observed': len(sample), 'hits': sum(r['hit'] for r in sample)})
+            comparison.append({'kind': kind, 'observed': len(sample), 'hits': sum(r['hit'] for r in sample) if sample else None})
         metrics = aggregate_metrics(analysis, path)
         traffic = next((r for r in analysis.get('traffic', []) if r.get('path') == path), {})
         candidates.append({'scope':'aio' if row['kind']=='ai' else 'web', 'path': path, 'question_id': identifier,
-                           'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'purpose': 'buyer-discovery',
+                           'reason': '同じ依頼先探索で公式URLが2回連続未掲載' if not any(r['hit'] for r in group) else '同じ依頼先探索で2回続けて最上位未達', 'purpose': 'buyer-discovery',
+                           'rank_gap': any(r['hit'] for r in group), 'region': region_label(row['query']),
                            'registered_since': ready[origin + path],
                            'observations': [{'provider': r['provider'], 'question_id': identifier,'question': r['query'],
                                              'observed_on': r['date'],
                                              'target_cited': r['target_hit'], 'official_hit': r['hit'], 'official_urls':r['official_urls'],
                                              'answer':r.get('answer') or '検索結果の冒頭: '+ '、'.join(r.get('leading', []))}
                                             for r in group],
-                           'combined': {'search': comparison, 'metrics': metrics,
+                           'combined': {'search': comparison, 'metrics': metrics, 'regional_search_console': positions.get(region_label(row['query']), {}),
                                         'traffic': {k: traffic[k] for k in ('views','seconds_per_view','sessions','engaged_sessions') if k in traffic}}})
     return candidates
 
 
 def repeated_misses(rows):
-    """同じ媒体・同じ質問の最新2時間帯が未掲載の場合のみ、比較する観測を返す。"""
+    """同じ媒体・同じ質問の最新2時間帯で未掲載、または確認済みの順位が2番以降の観測を返す。"""
     grouped = {}
     for row in rows:
         grouped.setdefault((row['provider'], row['id'], row['path']), {})[(row['date'], row['slot'])] = row
     for observations_by_slot in grouped.values():
         slots = sorted(observations_by_slot)[-2:]
         group = [observations_by_slot[slot] for slot in slots]
-        if len(group) == 2 and not any(row['hit'] for row in group):
+        if len(group) != 2:
+            continue
+        if not any(row['hit'] for row in group) or (group[0].get('plan_version') == group[1].get('plan_version')
+                and all(not row['hit'] or (observed_rank(row) or 0) > 1 for row in group)):
             yield group
 
 
@@ -630,7 +730,7 @@ def aggregate_metrics(analysis, path):
 
 
 def select_improvement(candidates, signals, analysis):
-    """相談導線の実測後退、複数種類の証拠の一致、既存の順位の順に採用理由を決める。"""
+    """相談導線の実測後退、優先地域、複数種類の証拠の一致の順に採用理由を決める。"""
     scores = []
     for index, target in enumerate(candidates):
         path = target['path']
@@ -642,8 +742,10 @@ def select_improvement(candidates, signals, analysis):
             scopes.add('engagement')
         focus_id = FOCUS_BY_ID.get(target.get('question_id'))
         priority = focus_rank(target.get('question_id'))
-        reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id,
-                  'explanation': '実際の相談導線の低下を優先し、異なる観測が同じページに改善必要性を示した件数を比較。同条件では重点検索意図の順、さらに既存の施策の順に判断する。'}
-        scores.append(((target['scope'] == 'ga4', len(scopes), -priority, -index), target, reason))
+        region = target.get('source', {}).get('region')
+        region_priority = {'明石': 0, '神戸': 1, '兵庫県': 1}.get(region, 2)
+        reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region,
+                  'explanation': '実際の相談導線の低下を優先します。検索改善は明石、神戸・兵庫県、その他の順に採用し、同じ地域優先度では根拠の一致件数、重点検索意図、既存施策の順に判断します。'}
+        scores.append(((target['scope'] == 'ga4', -region_priority, len(scopes), -priority, -index), target, reason))
     _, target, reason = max(scores, key=lambda row: row[0])
     return target, reason
