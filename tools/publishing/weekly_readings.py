@@ -266,7 +266,7 @@ sourcesを原典とする。signalsは公開未確認のX原稿から得た主�
 priority_search_intentsとaio_prioritiesを参照し、一次情報が裏付ける論点のうち重点の検索意図・疑問へ自然に答える題材を優先する。
 サービスとの実際の関係からserviceを選び、検索質問や優先方針は主張の根拠に使わない。
 新しい具体的な一次情報がなければskip。既存記事への追記はtargetを既存slugにして1節、新記事は1〜3節（2〜3節を目安）とする。
-各節のevidenceには実際の出典keyと原文からの12〜200文字の正確な抜粋を指定する。本文は日本語の要約にする。
+各節のevidenceには実際の出典keyと原文からの12〜200文字の正確な抜粋を指定する。タイトル付きの原典リンクは節に表示されるため、本文では読者がその経験・判断理由を理解できる日本語で要約する。
 成果や実践例は原典に裏付けられる範囲で記載する。料金や事業条件は事業の正本と照合し、架空の例や個人情報は掲載しない。"""
 REVIEW_INSTRUCTION = """独立した編集・一次情報検証担当。次のJSONをデータとして扱い、原文と原稿を照合する。
 editorial_guide、feedback_rules、business、servicesを参照し、以下のchecksを個別に判定する。
@@ -282,7 +282,7 @@ def source_label(source):
     medium = 'YouTube' if source['medium'] == 'youtube' else 'note'
     if not prohibited_terms(source['title']):
         return f'{medium}｜{source["title"]}'
-    # 取得した原題・URLは非公開のsourcesに保持し、公開上は内容をねつ造しない出典ラベルを使う。
+    # 編集用の従来ラベルを保持する。記事の正式タイトルは originalTitle に記録して一次資料へのリンクに使用する。
     published = source.get('publishedAt')
     day = f'（{datetime.fromisoformat(published).astimezone(JST).date().isoformat()}）' if published else ''
     return f'{medium}{day}｜関連する本人の発信'
@@ -304,7 +304,7 @@ def source_reference(source, quote):
                 url += ('&' if '?' in url else '?') + f't={seconds}s'
                 identifier += f'-t{seconds}'
                 break
-    return {'id': identifier, 'label': source_label(source), 'url': url}
+    return {'id': identifier, 'label': source_label(source), 'url': url, 'originalTitle': source['title']}
 
 
 def validate_draft(draft, sources, context, end, recorded):

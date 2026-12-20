@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import EvidenceLinks from './EvidenceLinks.astro'
 import PhraseText from './PhraseText.astro'
 import type { FaqGroup } from '../data/faq'
@@ -40,7 +41,7 @@ const faqData = canonical && !sourcePaths ? {
       const sources = resolveEvidenceSources(entry.references, entry.sources)
       const hasVideo = sources.some(source => youtubeVideo(source.url))
       return (
-        <details class="question" id={`faq-${entry.id}`} data-faq-id={entry.id}>
+        <details class="question" data-motion-disclosure id={`faq-${entry.id}`} data-faq-id={entry.id}>
           <summary>
             <span class="question-heading">
               <span class="question-text"><PhraseText text={entry.question} /></span>
@@ -59,9 +60,9 @@ const faqData = canonical && !sourcePaths ? {
                 <EvidenceLinks sources={sources} />
               </div>
             )}
-            {entry.relatedLinks?.map(link => <p class="faq-related"><a class="text-link" href={link.href}>{link.label} <span class="motion-arrow" aria-hidden="true">→</span></a></p>)}
+            {entry.relatedLinks?.map(link => <p class="faq-related"><SiteLink class="text-link" href={link.href}>{link.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
             {sourcePaths?.[entry.id] && (
-              <a class="text-link" href={`${sourcePaths[entry.id]}#faq-${entry.id}`}>関連ページを見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+              <SiteLink class="text-link" href={`${sourcePaths[entry.id]}#faq-${entry.id}`}>関連ページを見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             )}
           </div>
         </details>

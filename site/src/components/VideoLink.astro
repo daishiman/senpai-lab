@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import { formatSiteDate } from '../lib/site-data'
 import { youtubeVideo } from '../lib/youtube'
 import PhraseText from './PhraseText.astro'
@@ -16,7 +17,7 @@ const thumbnail = thumbnails[`../assets/youtube/${video.id}.jpg`]
 ---
 
 <div class="video-link-card">
-  <a class:list={['video-link', { 'video-link-text': !thumbnail }]} href={first.url} data-source-id={first.sourceId} data-publication-channel="youtube">
+  <SiteLink class:list={['video-link', { 'video-link-text': !thumbnail }]} href={first.url} data-source-id={first.sourceId} data-publication-channel="youtube">
     {thumbnail && <span class="video-thumbnail" aria-hidden="true">
       <img src={thumbnail} width="320" height="180" alt="" loading="lazy" decoding="async" />
       <span class="play-icon"></span>
@@ -26,13 +27,13 @@ const thumbnail = thumbnails[`../assets/youtube/${video.id}.jpg`]
       <span class="video-title"><PhraseText text={first.title} /></span>
       {publishedAt && <time datetime={publishedAt}>{formatSiteDate(publishedAt)}</time>}
     </span>
-  </a>
+  </SiteLink>
   {chapters.length > 0 && (
     <ul class="video-chapters" aria-label="同じ動画の関連箇所">
       {chapters.map(link => (
-        <li><a href={link.url} data-source-id={link.sourceId} data-publication-channel="youtube">
+        <li><SiteLink href={link.url} data-source-id={link.sourceId} data-publication-channel="youtube">
           <span><PhraseText text={link.title} /></span>{link.timestamp && <span class="chapter-time">{link.timestamp}〜</span>}
-        </a></li>
+        </SiteLink></li>
       ))}
     </ul>
   )}

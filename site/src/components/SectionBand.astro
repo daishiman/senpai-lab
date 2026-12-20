@@ -1,13 +1,14 @@
 ---
 interface Props {
   tone: 'page' | 'surface' | 'surface-alt'
+  motion?: boolean
 }
 
-const { tone } = Astro.props
+const { tone, motion = false } = Astro.props
 ---
 
-<div class="section-band" data-section-band style={`--band-color: var(--${tone}); --band-enter-color: var(--${tone === 'surface-alt' ? 'page' : 'surface-alt'})`}>
-  <div class="frame band-content"><slot /></div>
+<div class="section-band" data-section-band data-motion-band={motion ? '' : undefined} style={`--band-color: var(--${tone}); --band-enter-color: var(--${tone === 'surface-alt' ? 'page' : 'surface-alt'})`}>
+  <div class="frame band-content" data-motion-anchor={motion ? '' : undefined}><slot /></div>
 </div>
 
 <style>

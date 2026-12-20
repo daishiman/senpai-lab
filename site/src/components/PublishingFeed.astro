@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import publishing from '../data/publishing.json'
 import { formatSiteDate, site } from '../lib/site-data'
 import VideoLink from './VideoLink.astro'
@@ -44,26 +45,26 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
               return (
               <li>
                 {channel.id === 'youtube' ? <VideoLink links={[{ url: post.url, title: post.title }]} publishedAt={post.publishedAt} /> : (
-                  <a class:list={['note-link', { 'has-thumbnail': noteThumbnail }]} href={post.url} data-publication-channel={channel.id}>
+                  <SiteLink class:list={['note-link', { 'has-thumbnail': noteThumbnail }]} href={post.url} data-publication-channel={channel.id}>
                     {noteThumbnail && <img src={noteThumbnail} width="480" height="251" alt="" loading="lazy" decoding="async" />}
                     <span class="note-description">
                       <span class="note-title"><PhraseText text={post.title} /></span>
                       <time datetime={post.publishedAt}>{formatSiteDate(post.publishedAt)}</time>
                     </span>
-                  </a>
+                  </SiteLink>
                 )}
               </li>
               )
             })}
           </ul>
         )}
-        <a class="text-link" href={channel.url} data-publication-channel={channel.id}>
+        <SiteLink class="text-link" href={channel.url} data-publication-channel={channel.id}>
           {channel.linkLabel} <span aria-hidden="true">↗</span>
-        </a>
+        </SiteLink>
       </div>
     ))}
   </div>
-  {!expanded && <p class="more-publishing"><a class="text-link" href="/works/publishing/">テーマ別・新着の発信を見る <span aria-hidden="true">→</span></a></p>}
+  {!expanded && <p class="more-publishing"><SiteLink class="text-link" href="/works/publishing/">テーマ別・新着の発信を見る <span aria-hidden="true">→</span></SiteLink></p>}
 </section>
 
 <style>

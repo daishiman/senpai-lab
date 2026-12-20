@@ -1,0 +1,12 @@
+---
+import type { HTMLAttributes } from 'astro/types'
+
+type Props = HTMLAttributes<'h1'> & (
+  | { as: 'h1'; motion?: 'arrive' | 'stagger' }
+  | { as: 'h2'; motion?: 'reveal' }
+)
+
+const { as: Heading, motion, ...attributes } = Astro.props
+---
+
+<Heading {...attributes} data-text-motion={motion}><slot /></Heading>

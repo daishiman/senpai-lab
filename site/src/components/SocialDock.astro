@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import { site } from '../lib/site-data'
 import SocialLinks from './SocialLinks.astro'
 import { primarySocialLinks } from '../lib/social'
@@ -15,7 +16,7 @@ const { pathname } = Astro.props
 <nav class="social-dock" aria-label="SNSと相談">
   <div class="frame dock-inner">
     <SocialLinks label="SNS" links={primarySocialLinks} variant="dock" />
-    <a class="dock-contact" href="/contact/" data-interest-link="dock_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>{site.contact.label}</a>
+    <SiteLink class="dock-contact" href="/contact/" data-interest-link="dock_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>{site.contact.label}</SiteLink>
   </div>
 </nav>
 

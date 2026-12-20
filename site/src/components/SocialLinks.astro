@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import SocialIcon from './SocialIcon.astro'
 import { socialLinks, type SocialLink } from '../lib/social'
 
@@ -15,10 +16,10 @@ const { label, links = socialLinks, variant = 'text' } = Astro.props
 <ul class:list={['social-links', variant === 'dock' ? 'dock-links' : variant]} aria-label={label}>
   {links.map(link => (
     <li>
-      <a href={link.url} data-publication-channel={link.id} rel={link.personal ? 'me' : undefined}>
+      <SiteLink href={link.url} data-publication-channel={link.id} rel={link.personal ? 'me' : undefined}>
         {variant !== 'text' && <SocialIcon id={link.id} />}
         <span class="social-name">{link.label}</span>
-      </a>
+      </SiteLink>
     </li>
   ))}
 </ul>

@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import { aboutPages, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 import { workPageLinks } from '../data/works'
 
@@ -31,16 +32,16 @@ const links: NavItem[] = [
       </summary>
       <ul class="nav-panel" aria-label={`${label}のサブメニュー`}>
         {children.map(child => (
-          <li><a href={child.url} aria-current={child.url === pathname ? 'page' : undefined}>
+          <li><SiteLink href={child.url} aria-current={child.url === pathname ? 'page' : undefined}>
             <span>{child.label}{child.description && <small>{child.description}</small>}</span><span class="motion-arrow" aria-hidden="true">→</span>
-          </a></li>
+          </SiteLink></li>
         ))}
       </ul>
     </details>
   ) : (
-    <a href={url} aria-current={url === pathname ? 'page' : pathname.startsWith(url) ? 'location' : undefined}>{label}</a>
+    <SiteLink href={url} aria-current={url === pathname ? 'page' : pathname.startsWith(url) ? 'location' : undefined}>{label}</SiteLink>
   ))}
-  <a class="nav-contact" href="/contact/" data-interest-link="header_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>{site.contact.label}</a>
+  <SiteLink class="nav-contact" href="/contact/" data-interest-link="header_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>{site.contact.label}</SiteLink>
 </nav>
 
 <script>
@@ -66,6 +67,12 @@ const links: NavItem[] = [
     trigger.addEventListener('click', event => {
       event.preventDefault()
       openGroup(!group.open || hovered === group ? group : undefined)
+    })
+    group.addEventListener('click', event => {
+      if (!(event.target instanceof Element) || !event.target.closest('a[target="_blank"]')) return
+      // 元のタブへ戻った際に閉じたメニューから次の操作を始められるようにする。
+      trigger.focus({ preventScroll: true })
+      openGroup()
     })
     group.addEventListener('focusout', event => {
       if (group.open && !group.contains(event.relatedTarget as Node | null)) openGroup()

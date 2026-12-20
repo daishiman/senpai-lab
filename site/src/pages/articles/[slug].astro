@@ -1,15 +1,17 @@
 ---
 import type { InferGetStaticPropsType } from 'astro'
 import ArticleDates from '../../components/ArticleDates.astro'
+import ArticleParagraph from '../../components/ArticleParagraph.astro'
+import SiteLink from '../../components/SiteLink.astro'
 import ActivityPhoto from '../../components/ActivityPhoto.astro'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
-import { articleLink, articlePath, articles, sectionSources } from '../../data/articles'
+import { articleLink, articlePath, articles, sectionSources, sectionInlineSources } from '../../data/articles'
 import { nextReadings } from '../../data/content-journey'
-import { resolveEvidenceSources } from '../../data/evidence'
+import { articleEvidenceLabel, resolveEvidenceSources } from '../../data/evidence'
 import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/works'
 import { getFaqGroup } from '../../data/faq'
 import Base from '../../layouts/Base.astro'
@@ -27,11 +29,20 @@ const relatedPath = relatedService && servicePath(relatedService.slug)
 const question = relatedPath ? getFaqGroup(relatedPath)?.questions.find(item => item.id === article.faq) : undefined
 if (article.faq && !question) throw new Error(`記事に関連するFAQが見つかりません: ${article.slug}`)
 const faq = getFaqGroup(articlePath(article.slug))
-const contextualReferences = article.sections.flatMap(section => section.references ?? [])
-const contextualSources = article.sections.flatMap(section => sectionSources(article, section))
-const contextualUrls = new Set(resolveEvidenceSources(contextualReferences, contextualSources).map(source => source.url))
-const additionalSources = resolveEvidenceSources(article.references, article.sources).filter(source => !contextualUrls.has(source.url))
-const citations = resolveEvidenceSources([...contextualReferences, ...article.references], article.sources)
+const sectionEvidence = article.sections.map(section => {
+  const inline = sectionInlineSources(article, section)
+  const inlineUrls = new Set(inline.map(source => source.url))
+  const all = resolveEvidenceSources(section.references, [...sectionSources(article, section), ...inline])
+  const remaining = all.filter(source => !inlineUrls.has(source.url))
+    .map(source => ({ ...source, label: articleEvidenceLabel(source) }))
+  return { inline, all, remaining }
+})
+const contextualSources = sectionEvidence.flatMap(section => section.all)
+const contextualUrls = new Set(contextualSources.map(source => source.url))
+const additionalSources = resolveEvidenceSources(article.references, article.sources)
+  .filter(source => !contextualUrls.has(source.url))
+  .map(source => ({ ...source, label: articleEvidenceLabel(source) }))
+const citations = resolveEvidenceSources(article.references, [...(article.sources ?? []), ...contextualSources])
 const contextualLinks = new Set(article.sections.flatMap(section => (section.relatedArticles ?? []).map(articlePath)))
 const next = nextReadings(article)
 const nextPaths = new Set(next.map(item => articlePath(item.slug)))
@@ -81,7 +92,7 @@ const entity = {
       {article.sections.map((section, index) => (
         <section aria-labelledby={`article-section-${index + 1}`} data-interest-section={`article_part_${index + 1}`}>
           <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>
-          {section.paragraphs.map(paragraph => <p><PhraseText text={paragraph} /></p>)}
+          {section.paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph} sources={sectionEvidence[index].inline} /></p>)}
           {index === 0 && workPhoto && <ActivityPhoto photo={workPhoto} />}
           {section.table && (
             <table class="reading-table">
@@ -92,15 +103,15 @@ const entity = {
           )}
           {section.points && <ul class="reading-points">{section.points.map(point => <li><PhraseText text={point} /></li>)}</ul>}
           {section.flow && <ServiceFlow steps={section.flow} label={section.title} />}
-          {(!!section.references?.length || !!section.sourceIds?.length) && <EvidenceLinks references={section.references} sources={sectionSources(article, section)} compact />}
+          {sectionEvidence[index].remaining.length > 0 && <EvidenceLinks sources={sectionEvidence[index].remaining} compact officialTitles />}
           {!!section.relatedArticles?.length && <ul class="reading-related">
-            {section.relatedArticles.map(articleLink).map(link => <li><a class="text-link" href={link.href} data-journey="related-reading"><PhraseText text={link.label} /> <span aria-hidden="true">→</span></a></li>)}
+            {section.relatedArticles.map(articleLink).map(link => <li><SiteLink class="text-link" href={link.href} data-journey="related-reading"><PhraseText text={link.label} /> <span aria-hidden="true">→</span></SiteLink></li>)}
           </ul>}
         </section>
       ))}
       {additionalSources.length > 0 && <section aria-labelledby="article-evidence">
         <h2 id="article-evidence">関連する動画・記事・資料</h2>
-        <EvidenceLinks sources={additionalSources} />
+        <EvidenceLinks sources={additionalSources} compact officialTitles />
       </section>}
       {faq && <FaqSection group={faq} title="よくある質問" />}
       <section class="reading-consultation" aria-labelledby="article-consultation">
@@ -109,24 +120,24 @@ const entity = {
           <p><PhraseText text={site.workflowPrinciple} /></p>
           <p>関連する支援内容や依頼条件をご確認ください。</p>
           <ul class="reading-related">
-            {serviceLinks.map(link => <li><a class="text-link" href={link.href} data-interest-link={link.interest}><PhraseText text={link.label} /> <span aria-hidden="true">→</span></a></li>)}
+            {serviceLinks.map(link => <li><SiteLink class="text-link" href={link.href} data-interest-link={link.interest}><PhraseText text={link.label} /> <span aria-hidden="true">→</span></SiteLink></li>)}
           </ul>
         </> : <p>AIの使い方や、日々の仕事で気になることをお聞かせください。</p>}
         <p><PhraseText text={site.contact.initialConsultation} /></p>
-        <a class="action" href="/contact/" data-interest-link="article_contact" data-journey="consultation">{site.contact.label}を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <SiteLink class="action" href="/contact/" data-interest-link="article_contact" data-journey="consultation">{site.contact.label}を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
       {next.length > 0 && <section aria-labelledby="next-reading">
         <h2 id="next-reading">次に読む</h2>
         <ul class="next-readings">
-          {next.map((item, index) => <li><a href={articlePath(item.slug)} data-interest-link={`related_reading_${index + 1}`} data-journey="related-reading"><h3><PhraseText text={item.title} /></h3><p><PhraseText text={item.description} /></p></a></li>)}
+          {next.map((item, index) => <li><SiteLink href={articlePath(item.slug)} data-interest-link={`related_reading_${index + 1}`} data-journey="related-reading"><h3><PhraseText text={item.title} /></h3><p><PhraseText text={item.description} /></p></SiteLink></li>)}
         </ul>
       </section>}
       {(question || relatedWork || otherLinks.length > 0) && <section aria-labelledby="article-next">
         <h2 id="article-next">サービス・活動の関連情報</h2>
         <ul>
-          {relatedPath && question && <li><a href={`${relatedPath}#faq-${question.id}`}>{question.question}</a></li>}
-          {relatedWork && <li><a href={relatedWorkPath}>活動記録{relatedWork.photos?.length ? '・写真' : ''}を見る</a></li>}
-          {otherLinks.map(link => <li><a href={link.href}>{link.label}</a></li>)}
+          {relatedPath && question && <li><SiteLink href={`${relatedPath}#faq-${question.id}`}>{question.question}</SiteLink></li>}
+          {relatedWork && <li><SiteLink href={relatedWorkPath}>活動記録{relatedWork.photos?.length ? '・写真' : ''}を見る</SiteLink></li>}
+          {otherLinks.map(link => <li><SiteLink href={link.href}>{link.label}</SiteLink></li>)}
         </ul>
       </section>}
     </div>

@@ -183,9 +183,18 @@ async def inspect(browser, options, route, width, limiter):
             sentence_layout = await page.evaluate(r"""() => {
               const closedFaqs = [...document.querySelectorAll('details[data-faq-id]:not([open])')];
               closedFaqs.forEach(details => details.open = true);
+              // 正式な出典タイトルには原文の句点を保持する。本文自体の文区切りだけを確認する。
+              const proseText = element => {
+                let text = element.innerText;
+                for (const source of element.querySelectorAll('a[data-source-title][data-source-id]')) {
+                  const title = source.innerText;
+                  if (title) text = text.replace(title, title.replaceAll('。', ''));
+                }
+                return text;
+              };
               const violations = [...document.querySelectorAll('main p, main dd, main li')]
                 .filter(element => !element.querySelector('p, dd, li, ul, ol') && element.checkVisibility())
-                .filter(element => /。(?![」』）】。])[^\r\n]+。/u.test(element.innerText))
+                .filter(element => /。(?![」』）】。])[^\r\n]+。/u.test(proseText(element)))
                 .map(element => element.textContent.trim().slice(0, 80));
               const excessGaps = [...document.querySelectorAll('main .phrase-text')]
                 .filter(element => element.checkVisibility())

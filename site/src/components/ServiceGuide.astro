@@ -1,10 +1,11 @@
 ---
+import SiteLink from './SiteLink.astro'
 import { servicePath, servicesInDisplayOrder } from '../lib/site-data'
 import PhraseText from './PhraseText.astro'
 ---
 
 <service-guide>
-  <a data-open-guide class="text-link" href="#faq-choose-service">支援の選び方を開く <span aria-hidden="true">＋</span></a>
+  <SiteLink data-open-guide class="text-link" href="#faq-choose-service">支援の選び方を開く <span aria-hidden="true">＋</span></SiteLink>
   <dialog id="service-guide-dialog" class="floating-panel service-guide" aria-labelledby="guide-title">
     <div class="guide-body">
       <header>
@@ -15,14 +16,14 @@ import PhraseText from './PhraseText.astro'
       </header>
       <ul>
         {servicesInDisplayOrder.map(service => (
-          <li><a href={servicePath(service.slug)}>
+          <li><SiteLink href={servicePath(service.slug)}>
             <strong><PhraseText text={service.title} /></strong>
             <span><PhraseText text={service.guideDescription} /></span>
             <span class="guide-arrow motion-arrow" aria-hidden="true">→</span>
-          </a></li>
+          </SiteLink></li>
         ))}
       </ul>
-      <a class="text-link guide-contact" href="/contact/"><PhraseText text="まだ決まっていない場合も無料で相談できます" /> <span class="motion-arrow" aria-hidden="true">→</span></a>
+      <SiteLink class="text-link guide-contact" href="/contact/"><PhraseText text="まだ決まっていない場合も無料で相談できます" /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
     </div>
   </dialog>
 </service-guide>

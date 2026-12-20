@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import { news } from '../data/news'
 import { formatSiteDate } from '../lib/site-data'
 import PhraseText from './PhraseText.astro'
@@ -13,10 +14,10 @@ const Heading = compact ? 'h3' : 'h2'
 
 <ul class:list={['news-list', { compact }]}>
   {news.map(item => (
-    <li data-motion-item={!compact ? '' : undefined}>
+    <li>
       <time datetime={item.date}>{formatSiteDate(item.date)}</time>
       <div>
-        <Heading><a href={item.href}><PhraseText text={item.title} /></a></Heading>
+        <Heading><SiteLink href={item.href}><PhraseText text={item.title} /></SiteLink></Heading>
         {!compact && item.summary && <p><PhraseText text={item.summary} /></p>}
       </div>
     </li>

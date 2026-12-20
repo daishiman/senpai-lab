@@ -1,11 +1,12 @@
 ---
 import PhraseText from './PhraseText.astro'
+import MotionHeading from './MotionHeading.astro'
 
-interface Props { id: string; title: string }
-const { id, title } = Astro.props
+interface Props { id: string; title: string; reveal?: boolean }
+const { id, title, reveal = false } = Astro.props
 ---
 
 <section class="service-section" aria-labelledby={id}>
-  <h2 id={id} class="service-section-title"><PhraseText text={title} /></h2>
+  <MotionHeading as="h2" id={id} class="service-section-title" motion={reveal ? 'reveal' : undefined}><PhraseText text={title} /></MotionHeading>
   <div class="service-section-content"><slot /></div>
 </section>

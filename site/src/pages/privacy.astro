@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import PhraseText from '../components/PhraseText.astro'
 import Policy from '../layouts/Policy.astro'
 import { analyticsId, site } from '../lib/site-data'
@@ -18,7 +19,7 @@ const links = [
 <Policy {links}>
   <section id="information">
     <h2><PhraseText text="事業者と取り扱う情報" /></h2>
-    <p>事業者名は{site.brand}、代表者は{site.profile.name.replace(/\s/g, '')}（{site.profile.reading}）です。<br />事業者の住所は<a href="#privacy-contact">個人情報に関するお問い合わせ</a>からご請求いただければ、遅滞なくお知らせします。</p>
+    <p>事業者名は{site.brand}、代表者は{site.profile.name.replace(/\s/g, '')}（{site.profile.reading}）です。<br />事業者の住所は<SiteLink href="#privacy-contact">個人情報に関するお問い合わせ</SiteLink>からご請求いただければ、遅滞なくお知らせします。</p>
     <p><PhraseText text="相談窓口では、氏名・所属・役職・返信先、会社のウェブサイト、相談内容、AIの利用状況、希望する支援、面談日時や面談場所などを取り扱います。ご依頼を受けた場合は、契約、請求、支援の実施に必要な情報も取り扱います。" /></p>
   </section>
   <section id="purpose">
@@ -33,16 +34,16 @@ const links = [
   </section>
   <section id="external-services">
     <h2><PhraseText text={"相談窓口と外部サービス"} /></h2>
-    {formUrl && <p>相談フォームにはGoogleフォームを使います。<br />Google側の情報の取り扱いは、<a href="https://policies.google.com/privacy?hl=ja">Googleのプライバシーポリシー</a>をご覧ください。</p>}
+    {formUrl && <p>相談フォームにはGoogleフォームを使います。<br />Google側の情報の取り扱いは、<SiteLink href="https://policies.google.com/privacy?hl=ja">Googleのプライバシーポリシー</SiteLink>をご覧ください。</p>}
     <p><PhraseText text="お問い合わせ内容の管理にはGoogleのサービスやCloudflareを、返信にはGmailを利用します。返信文の下書きを作るため、相談内容の一部を外部AIサービス（OpenAIのCodex）に送信する場合があります。データの保存や学習への利用に関する条件を踏まえ、送信する情報を業務に必要な範囲に絞ります。氏名・連絡先などの伏せ字や入力内容の確認といった対策を講じます。返信内容と送信先は人が確認します。" /></p>
-    <p>各サービスの情報の取り扱いは、<a href="https://www.cloudflare.com/privacypolicy/">Cloudflareのプライバシーポリシー</a>、<a href="https://openai.com/ja-JP/policies/row-privacy-policy/">OpenAIのプライバシーポリシー</a>でも確認できます。</p>
+    <p>各サービスの情報の取り扱いは、<SiteLink href="https://www.cloudflare.com/privacypolicy/">Cloudflareのプライバシーポリシー</SiteLink>、<SiteLink href="https://openai.com/ja-JP/policies/row-privacy-policy/">OpenAIのプライバシーポリシー</SiteLink>でも確認できます。</p>
     <p><PhraseText text="最初のご連絡は、困っている仕事と状況が分かる範囲で十分です。詳しい資料が必要な場合は、相談内容に応じて共有方法をご案内します。" /></p>
-    <p>AIの利用については<a href="/ai-policy/">AI活用方針</a>をご覧ください。</p>
+    <p>AIの利用については<SiteLink href="/ai-policy/">AI活用方針</SiteLink>をご覧ください。</p>
   </section>
   <section id="storage">
     <h2><PhraseText text="安全管理と保管" /></h2>
     <p><PhraseText text="問い合わせ情報の管理画面には認証を設け、アクセス権限を管理しています。認証情報は公開用のファイルと分けて管理します。取り扱う情報や利用環境に応じて必要かつ適切な安全管理措置を講じ、情報の漏えい・紛失・改ざん等のリスク低減に努めます。情報の保管は法令・契約や利用サービスの条件を踏まえて管理し、不要となった個人データの消去に努めます。" /></p>
-    <p>安全管理の取り組みは<a href="/security-policy/">情報セキュリティ基本方針</a>をご覧ください。<br />具体的な措置についても、お問い合わせに応じて安全管理に支障のない範囲で遅滞なくお知らせします。</p>
+    <p>安全管理の取り組みは<SiteLink href="/security-policy/">情報セキュリティ基本方針</SiteLink>をご覧ください。<br />具体的な措置についても、お問い合わせに応じて安全管理に支障のない範囲で遅滞なくお知らせします。</p>
   </section>
   <section id="third-party">
     <h2><PhraseText text="委託と第三者への提供" /></h2>
@@ -56,9 +57,9 @@ const links = [
       <>
         <p><PhraseText text="このサイトでは、閲覧の傾向を把握し改善に役立てるため、Google Analyticsを使います。計測が有効な場合、閲覧したページ、表示時間、案内リンクの表示・クリック、流入元、端末やブラウザーに関する情報、Cookieによる識別子、IPアドレスなどがGoogleへ送信されます。Googleでは閲覧状況の計測、アクセス元の地域の把握、計測サービスの提供などに利用します。当サイトでは広告向けの機能を無効にしています。" /></p>
         <p><PhraseText text={"日本国内からの閲覧では初期設定をオンにしています。海外からの閲覧や接続地域を確認できない場合は、利用者が計測を有効にするまで停止します。接続地域の判定にはCloudflareの情報を使用し、その判定結果をタブ内で一時的に保持します。"} /></p>
-        <p><a href="#analytics-settings">アクセス計測の設定</a>で「計測しない」を選ぶと、以降の計測を停止できます。</p>
+        <p><SiteLink href="#analytics-settings">アクセス計測の設定</SiteLink>で「計測しない」を選ぶと、以降の計測を停止できます。</p>
         <p><PhraseText text="選んだ設定はブラウザーに保存され、いつでも変更できます。" /></p>
-        <p>詳しくは<a href="https://policies.google.com/technologies/partner-sites?hl=ja">Googleによる情報の利用</a>と<a href="https://support.google.com/analytics/answer/6004245?hl=ja">Google Analyticsのデータの取り扱い</a>をご覧ください。</p>
+        <p>詳しくは<SiteLink href="https://policies.google.com/technologies/partner-sites?hl=ja">Googleによる情報の利用</SiteLink>と<SiteLink href="https://support.google.com/analytics/answer/6004245?hl=ja">Google Analyticsのデータの取り扱い</SiteLink>をご覧ください。</p>
       </>
     ) : (
       <p><PhraseText text={"現在、このサイトではGoogle Analyticsによるアクセス計測を行っていません。"} /></p>
@@ -66,7 +67,7 @@ const links = [
   </section>
   <section id="privacy-contact">
     <h2><PhraseText text={"個人情報に関するお問い合わせ"} /></h2>
-    <p>個人情報に関するご質問や苦情、事業者の住所・利用目的の通知、保有個人データや第三者提供記録の開示、訂正、利用停止、消去、第三者提供の停止などのご請求は、<a href="/contact/#intake-title">相談窓口</a>へご連絡ください。</p>
+    <p>個人情報に関するご質問や苦情、事業者の住所・利用目的の通知、保有個人データや第三者提供記録の開示、訂正、利用停止、消去、第三者提供の停止などのご請求は、<SiteLink href="/contact/#intake-title">相談窓口</SiteLink>へご連絡ください。</p>
     <p><PhraseText text="ご請求の場合は、個人情報に関するご連絡である旨を相談内容欄に記載してください。初回のご連絡では身分証明書などの送付は不要です。本人確認方法と手続は個別にご案内し、請求内容や本人確認資料を返信文作成用のAIに入力しません。開示等の手数料を定める場合は、事前に金額をご案内します。法令に従って遅滞なく対応します。" /></p>
     <p><PhraseText text={"窓口や使うサービスが変わったときは、このページの内容を更新します。"} /></p>
   </section>

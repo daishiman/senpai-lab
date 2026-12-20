@@ -63,6 +63,13 @@ class StaticPublicChecksTest(unittest.TestCase):
                  '<script type="application/ld+json">{"@id":"https://example.invalid/ハーネス", "name":"業務自動化"}</script>')
         self.assertFalse(public_language_issues(Page(clean), '/'))
 
+    def test_official_source_title_is_preserved_but_ordinary_copy_is_checked(self):
+        cite = '<a href="https://note.com/example/n/article" data-source-id="note-a" data-source-title><span>ハーネスの評価記録</span></a>'
+        self.assertFalse(public_language_issues(Page(cite), '/articles/example/'))
+        self.assertTrue(public_language_issues(Page(cite + '<p>ハーネスの構築</p>'), '/articles/example/'))
+        self.assertTrue(public_language_issues(Page(cite.replace(' data-source-id="note-a"', '')), '/articles/example/'))
+        self.assertTrue(public_language_issues(Page(cite.replace('https://note.com/example/n/article', '/contact/')), '/articles/example/'))
+
     def test_workflow_description_and_normal_footer_are_required(self):
         full = '<main>議事録を作成し、関係者へメールで共有し、次の作業につなげます。</main>'
         self.assertFalse(workflow_description_issues(Page(full), '/'))

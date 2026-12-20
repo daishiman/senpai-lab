@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import Analytics from '../components/Analytics.astro'
 import '../styles/motion.css'
 import '@fontsource/ibm-plex-sans-jp/600.css'
@@ -84,14 +85,15 @@ const structuredData = !site.preview && entity
     {structuredData && <script type="application/ld+json" set:html={structuredData} />}
   </head>
   <body>
-    <a class="skip" href="#main">本文へ移動</a>
+    <span id="new-tab-description" hidden>新しいタブで開きます</span>
+    <SiteLink class="skip" href="#main">本文へ移動</SiteLink>
     <header class="site-header">
       <div class="frame masthead">
         <div class="brand-line">
-          <a class="brand" href="/" aria-current={pathname === '/' ? 'page' : undefined}>
+          <SiteLink class="brand" href="/" aria-current={pathname === '/' ? 'page' : undefined}>
             <img src="/images/senpai-lab-mark.svg?v=20261220" width="30" height="36" alt="" />
             <span class="brand-wordmark">{site.brand}</span>
-          </a>
+          </SiteLink>
           {site.preview && <span class="preview-note">確認用プレビュー</span>}
         </div>
         <SiteNavigation {pathname} />
@@ -106,33 +108,33 @@ const structuredData = !site.preview && entity
         <div class="footer-group">
           <h2>サービス・相談</h2>
           <ul>
-            <li><a href="/services/">サービス・料金</a></li>
-            <li><a href="/faq/">よくある質問</a></li>
-            <li><a class="footer-contact" href="/contact/" data-interest-link="footer_contact">{site.contact.label} <span class="motion-arrow" aria-hidden="true">→</span></a></li>
+            <li><SiteLink href="/services/">サービス・料金</SiteLink></li>
+            <li><SiteLink href="/faq/">よくある質問</SiteLink></li>
+            <li><SiteLink class="footer-contact" href="/contact/" data-interest-link="footer_contact">{site.contact.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>
           </ul>
         </div>
         <div class="footer-group">
           <h2>活動・発信</h2>
           <ul>
-            <li><a href="/about/profile/">代表紹介</a></li>
-            <li><a href="/works/">活動・発信</a></li>
-            <li><a href="/works/publishing/">YouTube・note</a></li>
-            <li><a href="/articles/">読みもの</a></li>
-            <li><a href="/news/">お知らせ</a></li>
+            <li><SiteLink href="/about/profile/">代表紹介</SiteLink></li>
+            <li><SiteLink href="/works/">活動・発信</SiteLink></li>
+            <li><SiteLink href="/works/publishing/">YouTube・note</SiteLink></li>
+            <li><SiteLink href="/articles/">読みもの</SiteLink></li>
+            <li><SiteLink href="/news/">お知らせ</SiteLink></li>
           </ul>
         </div>
         <div class="footer-group footer-policies">
           <h2>運営方針</h2>
           <ul>
-            {policyPages.map(policy => <li><a href={policy.path}>{policy.title}</a></li>)}
+            {policyPages.map(policy => <li><SiteLink href={policy.path}>{policy.title}</SiteLink></li>)}
           </ul>
         </div>
       </nav>
       <div class="frame footer-brand">
-        <a class="brand" href="/">
+        <SiteLink class="brand" href="/">
           <img src="/images/senpai-lab-mark.svg?v=20261220" width="23" height="28" alt="" />
           <span>{site.brand}</span>
-        </a>
+        </SiteLink>
         <p class="footer-principle"><PhraseText text={site.workflowPrinciple} /></p>
         <SocialLinks label="SNS" links={primarySocialLinks} variant="icons" />
       </div>
