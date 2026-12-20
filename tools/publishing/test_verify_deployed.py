@@ -136,6 +136,42 @@ class VerifyDeployedTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_response(self.origin, "/contact/", b"new", content_types={"text/html"})
 
+    @patch("verify_deployed.build_opener")
+    def test_accepts_only_the_cloudflare_analytics_insertion(self, opener):
+        url = self.origin + "/contact/"
+        expected = b"<html><body>new</body></html>"
+        beacon = (b'<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/version123" '
+                  b'integrity="sha512-' + b'A' * 86 + b'==" '
+                  b'''data-cf-beacon='{"version":"2024.11.0","token":"''' + b'a' * 32 +
+                  b'''","r":1,"spa":2}' crossorigin="anonymous"></script>\n''')
+        injected = expected.replace(b"</body>", beacon + b"</body>")
+        fetch = opener.return_value.open
+        fetch.return_value = self.response(url, injected)
+        verify_response(self.origin, "/contact/", expected, content_types={"text/html"})
+
+        for body in (
+            injected.replace(b"new", b"old"),
+            injected.replace(b"static.cloudflareinsights.com", b"other.invalid"),
+            injected.replace(b'crossorigin=', b'onload="alert(1)" crossorigin='),
+            injected.replace(beacon, beacon + beacon),
+            injected.replace(beacon, beacon + b"<script>alert(1)</script>"),
+            expected.replace(b"<body>", b"<body>" + beacon),
+            b"x" * (len(expected) + 2049),
+        ):
+            fetch.return_value = self.response(url, body)
+            with self.subTest(body=body[:60]), self.assertRaises(ValueError):
+                verify_response(self.origin, "/contact/", expected, content_types={"text/html"})
+
+        fetch.return_value = self.response(url, injected, robots="noindex")
+        with self.assertRaisesRegex(ValueError, "X-Robots-Tag"):
+            verify_response(self.origin, "/contact/", expected, content_types={"text/html"})
+        fetch.return_value = self.response(url, injected, mime="text/plain")
+        with self.assertRaises(ValueError):
+            verify_response(self.origin, "/contact/", expected, content_types={"text/plain"})
+        fetch.return_value = self.response(url, injected.replace(beacon, beacon + beacon))
+        with self.assertRaises(ValueError):
+            verify_response(self.origin, "/contact/", injected, content_types={"text/html"})
+
 
 if __name__ == "__main__":
     unittest.main()
