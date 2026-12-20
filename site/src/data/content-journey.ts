@@ -1,4 +1,5 @@
 import { articlePath, articles } from './articles'
+import searchIntents from './search-intents.json'
 
 type Article = (typeof articles)[number]
 
@@ -23,8 +24,12 @@ export function nextReadings(article: Article) {
     ...(article.relatedLinks ?? []).map(link => link.href),
     ...article.sections.flatMap(section => (section.relatedArticles ?? []).map(articlePath)),
   ]
+  const path = articlePath(article.slug)
+  const intentPaths = searchIntents.clusters.filter(cluster => cluster.primaryPath === path || cluster.relatedPaths.includes(path))
+    .flatMap(cluster => [cluster.primaryPath, ...cluster.relatedPaths])
   const relevant = [
     ...explicit.map(path => articles.find(item => articlePath(item.slug) === path)),
+    ...intentPaths.map(path => articles.find(item => articlePath(item.slug) === path)),
     ...articles.filter(item => item.topic === article.topic),
     ...articles.filter(item => article.service && item.service === article.service),
   ]

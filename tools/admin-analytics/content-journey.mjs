@@ -35,7 +35,8 @@ export function renderContentJourney(graph, scope) {
   const measuredDays = scope?.current?.click_destination_days ?? 0;
   const pages = nodes.filter(node => node.path !== 'google-form');
   const accessible = pages.filter(node => node.path === '/contact/' || edges.some(edge => edge.from === node.path && edge.to === '/contact/')).length;
-  const stages = [...new Set(pages.map(node => node.stage))];
+  const stageOrder = ['入口','知る・学ぶ','活動・信頼を確認する','支援を検討する','疑問・条件を確認する','無料相談'];
+  const stages = [...new Set([...stageOrder, ...pages.map(node => node.stage)])].filter(stage => pages.some(node => node.stage === stage));
   const timestamp = new Date(graph.builtAt);
   const builtAt = Number.isNaN(timestamp.valueOf()) ? '不明' : timestamp.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
   const clusterData = array(graph.searchIntents?.clusters);

@@ -1,6 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro'
 import { serviceEvidence } from '../../data/evidence'
+import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
@@ -144,6 +145,7 @@ const entity = {
         {service.agreement.duration && <div class="agreement">
           <h3>{service.slug === 'workflows' ? '契約期間中の改善' : '導入・改善に必要な期間'}</h3>
           <p><PhraseText text={service.agreement.duration} /></p>
+          {service.slug === 'workflows' && <EvidenceLinks references={['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period']} />}
         </div>}
         <div class="agreement-actions">
           <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>

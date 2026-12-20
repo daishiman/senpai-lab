@@ -71,6 +71,14 @@ export const evidence = {
     label: 'YouTube｜SNS原稿の仕組みを使いながら見直した経験',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=760s',
   },
+  'youtube-workflow-feedback-cycle': {
+    label: 'YouTube｜使いながらフィードバックを重ね、仕組みを改善する',
+    url: 'https://www.youtube.com/watch?v=zaVJ0dz01a0&t=308s',
+  },
+  'youtube-workflow-improvement-period': {
+    label: 'YouTube｜数か月かけて実務で使える仕組みに近づける理由',
+    url: 'https://www.youtube.com/watch?v=zaVJ0dz01a0&t=354s',
+  },
   'youtube-workflow': {
     label: 'YouTube｜仕組みを見直す3つのポイント',
     url: 'https://www.youtube.com/watch?v=F9J5w58dq9U&t=94s',
