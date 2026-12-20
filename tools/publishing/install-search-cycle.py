@@ -33,6 +33,13 @@ def publication_root(destination):
         link.symlink_to(shared, target_is_directory=True)
     if link.resolve() != shared.resolve():
         raise ValueError('公開用コピーの観測記録の共有先が一致しません')
+    # .gitignoreのディレクトリ指定はシンボリックリンクには適用されない。
+    # 専用コピーだけで共有リンクを未追跡扱いから外す。
+    exclude = target / '.git/info/exclude'
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    rules = exclude.read_text() if exclude.is_file() else ''
+    if '/knowledge/local' not in rules.splitlines():
+        exclude.write_text(rules.rstrip('\n') + '\n/knowledge/local\n')
     return target
 
 
