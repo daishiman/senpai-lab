@@ -2,7 +2,6 @@
 import SiteLink from '../components/SiteLink.astro'
 import Analytics from '../components/Analytics.astro'
 import '../styles/motion.css'
-import '@fontsource/ibm-plex-sans-jp/600.css'
 import Breadcrumbs from '../components/Breadcrumbs.astro'
 import PhraseText from '../components/PhraseText.astro'
 import SiteNavigation from '../components/SiteNavigation.astro'
@@ -189,7 +188,7 @@ const structuredData = !site.preview && entity
     --type-small: .9rem;
     --type-label: .825rem;
     --font-ui: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", sans-serif;
-    --font-display: "IBM Plex Sans JP", var(--font-ui);
+    --font-display: var(--font-ui);
     /* 画面下のSNS欄（SocialDock）の高さ。右端の縦列にする幅では0にする。 */
     --dock-block: calc(3.5rem + 1px + env(safe-area-inset-bottom));
     scrollbar-gutter: stable;

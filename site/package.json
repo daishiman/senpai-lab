@@ -20,7 +20,6 @@
     "npm": "10.9.4"
   },
   "dependencies": {
-    "@fontsource/ibm-plex-sans-jp": "5.3.2",
     "astro": "7.5.2",
     "budoux": "0.11.0",
     "htmlparser2": "10.1.0",

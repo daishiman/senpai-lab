@@ -273,6 +273,61 @@ export const evidence = {
     label: 'Google公式｜カレンダーへの予定登録・通知',
     url: 'https://developers.google.com/workspace/calendar/api/v3/reference/events/insert',
   },
+  "youtube-compare-manual-time": {
+    label: "YouTube｜AIで手直しするときに、かかる時間を比べる",
+    url: "https://www.youtube.com/watch?v=5Dolldy7Rnw&t=176s",
+    originalTitle: "AIで楽をする仕組みを作って、時間を使いすぎた⋯結局自分でやったほうが早い？僕が決めた区切り",
+  },
+  "youtube-small-recurring-task": {
+    label: "YouTube｜繰り返す仕事を小さく分け、AIに任せる箇所を決める",
+    url: "https://www.youtube.com/watch?v=fq0QS_uIEkM&t=303s",
+    originalTitle: "AIでブログの仕組みを作ったのに、使わなかった。僕が見落としていたこと",
+  },
+  "youtube-daily-report-input": {
+    label: "YouTube｜日報作成のためにAIと人の分担を考える",
+    url: "https://www.youtube.com/watch?v=fq0QS_uIEkM&t=342s",
+    originalTitle: "AIでブログの仕組みを作ったのに、使わなかった。僕が見落としていたこと",
+  },
+  "youtube-daily-report-missing": {
+    label: "YouTube｜日報に必要な情報がないときに人が補う",
+    url: "https://www.youtube.com/watch?v=fq0QS_uIEkM&t=397s",
+    originalTitle: "AIでブログの仕組みを作ったのに、使わなかった。僕が見落としていたこと",
+  },
+  "youtube-daily-report-criteria": {
+    label: "YouTube｜日報の形式・書く内容・読み手を決める",
+    url: "https://www.youtube.com/watch?v=fq0QS_uIEkM&t=442s",
+    originalTitle: "AIでブログの仕組みを作ったのに、使わなかった。僕が見落としていたこと",
+  },
+  "note-prototype-expectations": {
+    label: "note｜完成のイメージを見える形ですり合わせる",
+    url: "https://note.com/ishida_man/n/n5d07282cf831",
+    originalTitle: "「あれもこれもできます」と伝えすぎると、なぜ期待に届かないのか。見える形でそろえること",
+  },
+  "note-own-words-edit": {
+    label: "note｜話した言葉をAIで整え、自分の言葉で直す",
+    url: "https://note.com/ishida_man/n/n9f1c9a1b0d92",
+    originalTitle: "毎日投稿しているのに「ポエムになってる」と言われた。喋った言葉をAIに整えてもらうやり方",
+  },
+  "note-remove-contradictions": {
+    label: "note｜指示や蓄積した情報の矛盾を整理する",
+    url: "https://note.com/ishida_man/n/n4843067455e2",
+    originalTitle: "AIを使っていても、なかなか思うような回答が出てこない。矛盾をなくして答えが変わった理由",
+  },
+  "note-event-survey-results": {
+    label: "note｜AI交流会アンケートで分かった参加者の要望",
+    url: "https://note.com/ishida_man/n/na77f9bb0504f",
+    originalTitle: "やる前に思っていたことと、アンケートの結果がずれていた。次の会の形を決めたきっかけ",
+  },
+  "note-parent-game-relay": {
+    label: "note｜親子が順番にAIへ指示し、ゲームを試す",
+    url: "https://note.com/ishida_man/n/n7b5962de3d8e",
+    originalTitle: "やりたいイメージはあるのに、なかなか言葉にできない。「もっとAI触りたい」と言われた理由",
+  },
+  "note-info-sharing-boundaries": {
+    label: "note｜AIに入れてよい情報の線引きを決める",
+    url: "https://note.com/ishida_man/n/nd8df827ee4f2",
+    originalTitle: "情報漏洩がちょっと不安で、AIをなかなか仕事に使えない。100%は不可能だから決める線引き",
+  },
 } as const
 
 // 元の公開タイトルは、本人の公開フィード、YouTube公式oEmbed、参照ページのog:titleで確認したものを保持する。

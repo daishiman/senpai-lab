@@ -123,7 +123,8 @@ const curatedFaqGroups = {
         question: '今の仕事にAIが向いているか、どう判断しますか？',
         answer: "減らしたい手間やミスを一つ決め、今のやり方と試した方法を比べます。",
         example: "入力漏れが課題なら、今の確認手順を変える方法と、AIを使う方法を比べます。",
-        references: ['youtube-method', 'x-discovery'],
+        sourceContext: "noteでは、課題を洗い出した後、Excelや手書きも含めて解決手段を話し合う進め方を紹介しています。",
+        references: ['youtube-method', 'x-discovery', 'note-task-discovery-20261212'],
       },
       {
         id: 'choose-ai-plan',
@@ -143,7 +144,8 @@ const curatedFaqGroups = {
           "時間を比べるなら、AIが作った内容の確認、手直し、提出・共有までにかかる時間も含める。",
           "ミスを減らしたいなら、誤りや記入漏れが出た資料と、後の作業に伝わらなかった情報を記録する。",
         ],
-        references: [],
+        sourceContext: "動画では、AIとのやり取りに時間を使いすぎた経験を振り返り、手直しにかかる時間も比べる考え方を話しています。",
+        references: ['youtube-compare-manual-time'],
       },
       {
         id: 'no-ai-specialist',
@@ -158,7 +160,8 @@ const curatedFaqGroups = {
         question: 'いくつか困りごとがあるとき、どの業務から試すと判断しやすいですか？',
         answer: "仕事で普段使っている資料を一つ用意でき、担当者が結果を確かめられる作業から始めます。",
         example: "例えば日報なら、一日分のメモで下書きを作ります。提出・上司の判断・翌日の予定や対応事項へつなぐ方法を試し、手間を比べます。",
-        references: [],
+        sourceContext: "動画では、日々繰り返す仕事を小さく分け、人が行う部分とAIに任せる部分を決める進め方を紹介しています。",
+        references: ['youtube-small-recurring-task'],
       },
     ],
   },
@@ -176,7 +179,8 @@ const curatedFaqGroups = {
           "資料に不足がある場合に、担当者が確認する箇所を見つけられるか。",
           "連絡や予定登録を含む場合は、確認用の宛先・予定で処理結果と再実行時の動作を確かめられるか。",
         ],
-        references: ['youtube-prototype'],
+        sourceContext: "動画とnoteでは、作る前に完成の基準を試作品で見える形にして合わせる考え方を紹介しています。",
+        references: ['youtube-prototype', 'note-prototype-expectations'],
       },
       {
         id: 'skills-harness-plugins',
@@ -201,7 +205,8 @@ const curatedFaqGroups = {
         id: 'daily-report-next-action',
         question: '日報をAIで作成した後、上司への提出や翌日の予定登録まで効率化できますか？',
         answer: 'はい、必要な機能・権限や承認条件がそろえば可能です。AIで進捗・課題・対応案を日報にまとめます。上司が確認して決めた予定はカレンダーへ登録します。担当・期限はタスクにして関係者に共有します。未確定の項目は確認待ちにします。',
-        references: [],
+        sourceContext: "動画では、カレンダーなどから日報の元になる情報を集め、足りない情報を人が補う考え方を紹介しています。",
+        references: ['youtube-daily-report-input'],
       },
       {
         id: 'included-workflow-support',
@@ -232,8 +237,8 @@ const curatedFaqGroups = {
           '実行結果や人が修正した内容・理由を記録する。',
           '確認した知見でナレッジを更新し、次の業務で効率や精度を確かめる。',
         ],
-        sourceContext: '動画はSNS原稿の手直しを次の指示へ生かす実践を、noteは手順や資料をまとめる仕組みと、問題を解決するタスクを作る構想を紹介しています。',
-        references: ['note-harness-package', 'note-harness-improvement', 'youtube-writing'],
+        sourceContext: "参考資料は、業務の手順・資料をまとめる考え方、問題への対応、SNS原稿の修正差分の再利用、蓄積した情報の矛盾解消をそれぞれ紹介しています。",
+        references: ['note-harness-package', 'note-harness-improvement', 'youtube-writing', 'note-remove-contradictions'],
       },
       {
         id: 'improve-ai-accuracy',
@@ -257,14 +262,16 @@ const curatedFaqGroups = {
           "手順を直したら、確認用の同じ資料を使い、以前の問題が解消したか確かめる。",
         ],
         example: "送付・登録時の扱いは設計時の確認例です。",
-        references: [],
+        sourceContext: "noteでは、処理の進捗を記録し、問題が起きたときに対応するタスクにつなぐ開発中の構想を紹介しています。",
+        references: ['note-harness-improvement'],
       },
       {
         id: 'review-ai-writing',
         question: 'AIで下書きを作るとき、自分の言葉をどう残しますか？',
         answer: "自分が話した内容から下書きを作り、公開前に自分の言葉で手直しします。",
         example: "下書きと公開した文章を見比べ、繰り返す修正とその理由を次の指示に反映します。",
-        references: ['youtube-writing'],
+        sourceContext: "noteでは、自分の話した言葉をAIで整え、本人が修正して発信する進め方を紹介しています。",
+        references: ['youtube-writing', 'note-own-words-edit'],
       },
       {
         id: 'handover-for-team',
@@ -336,8 +343,8 @@ const curatedFaqGroups = {
         question: 'AIの回答がずれたとき、研修ではどう直しますか？',
         answer: "欲しかった結果とAIの回答を並べて、必要な資料、指示、確認項目のどこに原因があるかを探します。",
         example: "例えば報告書の提出先や長さが伝わっていなければ、その条件を足してもう一度試します。",
-        sourceContext: '動画ではAIに背景、目的、目標、完了条件を伝える考え方を説明しています。',
-        references: ['youtube-workflow-criteria'],
+        sourceContext: "動画では背景・目的・目標・完了条件の伝え方を、noteでは指示や蓄積した情報の矛盾を解消する考え方を紹介しています。",
+        references: ['youtube-workflow-criteria', 'note-remove-contradictions'],
       },
       {
         id: 'in-house-app',
@@ -386,7 +393,8 @@ const curatedFaqGroups = {
         id: 'event-feedback',
         question: '明石のAI交流会で、参加者からどんな要望がありましたか？',
         answer: "実例トークをもっと長く聞きたいという要望が最も多くありました。相談できる時間や場所がほしいという声が続きました。",
-        references: ['youtube-event-feedback'],
+        sourceContext: 'noteには12月6日に開いたAIイベントのアンケート結果が記録されています。',
+        references: ['youtube-event-feedback', 'note-event-survey-results'],
       },
     ],
   },
@@ -413,7 +421,8 @@ const curatedFaqGroups = {
         question: '普段の作業を説明するとき、社内資料を共有する必要はありますか？',
         answer: "初回相談では社内資料の共有は必須ではありません。作業の流れと困っている箇所を説明できれば十分です。",
         example: "具体例を用意する場合は、社内の共有ルールを確認し、個人名や取引先名を伏せたサンプルを使います。",
-        references: ['site-privacy'],
+        sourceContext: "noteでは、会社でAIに渡せる情報の範囲を決める考え方を紹介しています。",
+        references: ['site-privacy', 'note-info-sharing-boundaries'],
       },
       {
         id: 'discuss-scope-and-cost',
@@ -445,8 +454,8 @@ const curatedFaqGroups = {
         question: 'AIへの指示に、どんな情報を入れますか？',
         answer: "作る目的、元の資料、できあがりの条件をAIに伝えます。",
         example: "議事録なら、読む人と必要な決定事項・担当者・期限を伝えます。未確定の内容をどう扱うかも決めます。",
-        sourceContext: "動画で挙げているのは、背景、目的、目標、完了条件です。",
-        references: ['youtube-workflow-criteria'],
+        sourceContext: "背景・目的・目標・完了条件を伝える解説動画と、日報の形式・必要な内容・読み手を決める実例の動画です。",
+        references: ['youtube-workflow-criteria', 'youtube-daily-report-criteria'],
       },
     ],
   },
@@ -476,7 +485,8 @@ const curatedFaqGroups = {
           "普段の入力で、必要な項目がそろうか。",
           "情報が欠けた入力で、AIが推測した箇所や人が確認する箇所を見分けられるか。",
         ],
-        references: [],
+        sourceContext: "動画の日報の例では、カレンダーに記録されていない情報は人がAIに伝える必要があると説明しています。",
+        references: ['youtube-daily-report-missing'],
       },
     ],
   },
@@ -906,7 +916,8 @@ const curatedFaqGroups = {
         id: "policy-ai-review",
         question: "AIで作った成果物は誰が確認しますか？",
         answer: "人が確認する手順を設けます。元の資料との違い、数字・固有名詞・抜けている項目を照合します。",
-        references: []
+        sourceContext: "noteでは、人が成果物を確認する工程が必要だという考え方を紹介しています。",
+        references: ['note-realistic-automation-20261219']
       }
     ]
   },
@@ -1018,7 +1029,8 @@ const curatedFaqGroups = {
         id: "article-examples-review",
         question: "AIの出力をそのまま使ってもよいですか？",
         answer: "重要な業務では、出力内容を確認してから使います。数字、必要な項目、送信先などの確認手順を決め、使った結果をもとに改善します。",
-        references: [],
+        sourceContext: "noteでは、AIが作った成果を人が確かめてから業務で使うことの重要性を説明しています。",
+        references: ['note-realistic-automation-20261219'],
         relatedLinks: [
           {
             href: "/articles/review-an-ai-workflow/",
@@ -1037,9 +1049,7 @@ const curatedFaqGroups = {
         id: "article-game-method",
         question: "親子でどんな方法でゲームを作りましたか？",
         answer: "親子が順番に希望を伝えるリレー形式で進めました。AIが作ったゲームで遊び、次の人が変更したいことを伝えます。",
-        references: [
-          "youtube-parent-game-process"
-        ]
+        references: ['youtube-parent-game-process', 'note-parent-game-relay']
       },
       {
         id: "article-game-events",
@@ -1217,6 +1227,11 @@ const curatedFaqGroups = {
   }
 } satisfies Record<string, FaqGroup>
 
+// 週次記事の総括に直接関係すると確認した資料だけを選ぶ。記事の出典を一括流用しない。
+const takeawaySourceIds: Record<string, string[]> = {
+  'weekly-workflows-2026-12-21': ['weekly-note--ishida_man-n-n11128a20875b', 'weekly-youtube-_CsuidzNBHA'],
+}
+
 export const faqGroups: Record<string, FaqGroup> = { ...curatedFaqGroups }
 for (const article of articles) {
   const path = articlePath(article.slug)
@@ -1230,7 +1245,9 @@ for (const article of articles) {
       answer: article.coreMessage ?? article.description,
       points: last?.points,
       references: article.references,
-      sources: article.sections.some(section => section.sourceIds?.length) ? undefined : article.sources,
+      sources: article.sections.some(section => section.sourceIds?.length)
+        ? article.sources?.filter(source => takeawaySourceIds[article.slug]?.includes(source.id))
+        : article.sources,
       relatedLinks: article.service ? [{ href: `/services/${article.service}/`, label: '関連する支援を見る' }] : undefined,
     }],
   }
