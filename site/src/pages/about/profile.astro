@@ -1,4 +1,5 @@
 ---
+import ProfileName from "../../components/ProfileName.astro"
 import ChallengeInvitation from '../../components/ChallengeInvitation.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import { getFaqGroup } from '../../data/faq'
@@ -43,8 +44,7 @@ const entity = {
           <ProfilePhoto sizes="(max-width: 640px) 25vw, 144px" eager />
           <div class="identity">
             <p class="eyebrow">{site.brand} 代表</p>
-            <h2 id="person-name">{site.profile.name}</h2>
-            <p class="reading subtle">{site.profile.reading}</p>
+            <h2 id="person-name"><ProfileName /></h2>
           </div>
         </div>
         <div class="profile-affiliations">
@@ -56,7 +56,7 @@ const entity = {
           <p><PhraseText text="以前は仕事が思うように進まない時期があり、AIもどう使えばいいか分かりませんでした。" /></p>
           <p><PhraseText text="AIとのやり取りを重ねるうちに、困っていることを整理し、少しずつ手順を改善できるようになりました。" /></p>
           <p><PhraseText text="その経験から、仕事に困っている人の力になりたいと思い、AIの活用支援や研修に取り組んでいます。" /></p>
-          <EvidenceDisclosure label="この経験について話した記事・動画" references={['note-learning-ai', 'youtube-ai-reflection']} />
+          <EvidenceDisclosure label="AIを使い始めた経緯と、使い続けて考えたこと" description="noteはAIで解決する課題を見つけた経緯、動画は毎日の利用を通じて考える力について振り返った内容です。" references={['note-learning-ai', 'youtube-ai-reflection']} />
         </div>
       </section>
 
@@ -141,7 +141,6 @@ const entity = {
   .profile-affiliations h3 { margin: 0 0 .1rem; font-size: var(--type-h4); }
   .message { margin-top: 1.1rem; }
   .identity h2 { margin-bottom: 0; }
-  .reading { margin: .25rem 0 0; }
   .career { margin: 0; }
   .career > div { padding-block: .65rem; border-bottom: 1px solid var(--border); }
   .career dt { font-weight: 700; }

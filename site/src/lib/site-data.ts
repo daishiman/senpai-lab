@@ -62,6 +62,7 @@ const service = z.object({
   slug,
   concern: text,
   guideDescription: text,
+  comparison: z.object({ outcome: text, example: text }).optional(),
   title: text,
   searchName: text,
   headline: text,

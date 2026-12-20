@@ -5,7 +5,7 @@ import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
 const adoptionPrice = adoption?.prices?.find(price => price.unit === 'project')
-if (!adoptionPrice) throw new Error('AI導入支援の費用目安を設定してください。')
+if (!adoption || !adoptionPrice) throw new Error('AI導入支援の費用目安を設定してください。')
 const adoptionPriceLabel = `${new Intl.NumberFormat('ja-JP').format(adoptionPrice.amount)}円（税抜）から`
 const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
@@ -49,8 +49,8 @@ const curatedFaqGroups = {
         question: 'AIで業務効率化を進めたいとき、どのサービスを選べばよいですか？',
         answer: "改善する業務を見つけたい場合はAI導入・業務改善支援です。繰り返す仕事にはAI業務自動化支援が適しています。社員の活用力を高めたい場合はAI研修です。迷っている段階でもご相談いただけます。",
         points: [
-          "AI導入・業務改善支援は、自社の仕事を調べ、どの業務にAIを使うか決めたい企業向けです。",
-          `${workflow.title}は、会議終了や指定時刻などをきっかけに、情報整理、関係者への連絡、次の作業・予定登録までを自動でつなぎたい企業向けです。`,
+          `AI導入・業務改善支援では、${adoption.guideDescription}`,
+          `${workflow.title}では、${workflow.guideDescription}`,
           "AIの使い方相談・研修は、社員や担当者が、自分の仕事でAIを使う方法を学びたいときにご利用いただけます。",
         ],
         sourceContext: '交流会で、研修・仕組みづくり・アプリ開発などの支援内容を紹介しました。',
@@ -86,12 +86,12 @@ const curatedFaqGroups = {
       },
       {
         id: 'combining-services',
-        question: 'AI導入・業務自動化・研修を組み合わせて相談できますか？',
-        answer: "はい、3つの支援を組み合わせてご相談いただけます。仕事の整理、仕組みの構築、社員研修を必要に応じて組み合わせます。",
+        question: 'AI業務自動化支援とAI導入・業務改善支援の違いは何ですか？',
+        answer: "AI業務自動化支援は実際に自動処理する仕組みを構築する支援です。AI導入・業務改善支援では、課題の整理から、AIをどこでどう使うかを検討し、実務に取り入れるための進め方を整えます。必要に応じて研修も含め、組み合わせて相談いただけます。",
         points: [
-          "導入支援では、普段の仕事を調べ、改善する箇所と試す方法を決めます。",
-          "業務自動化支援では、仕事が始まる条件から、AIによる処理・他の道具への連絡や登録・結果の確認までをつなぎます。",
-          "研修では、参加者の疑問に合わせて、操作や結果の確認方法をお伝えします。",
+          `AI導入・業務改善支援で得られるものは、${adoption.comparison?.outcome ?? adoption.agreement.deliverables}`,
+          `AI業務自動化支援で得られるものは、${workflow.comparison?.outcome ?? workflow.agreement.deliverables}`,
+          "社員のAI活用方法を学びたい場合は、使い方相談・研修をご利用いただけます。",
         ],
         example: "例えば日報なら、導入支援で負担が大きい作業を選びます。業務自動化支援で作成・共有・引き継ぎをつなぎます。研修では社員が使い方を学びます。",
         sourceContext: '交流会で説明した支援内容と、一人ずつ相談を聞く研修の進め方です。日報は組み合わせ方の例です。',
@@ -295,13 +295,14 @@ const curatedFaqGroups = {
         question: 'グループ研修中に、自分の仕事やAIでの作業を進めてもよいですか？',
         answer: 'はい。2時間を自分の業務に充てていただくことを前提としています。仕事を進める中で疑問が生じたら質問し、必要に応じて助言や実演を受け、その場で試すことができます。他の方への回答も参考にできます。',
         sourceContext: '動画では、待ち時間に業務を進め、必要なときに相談できるグループ研修の進め方を紹介しています。',
-        references: ['youtube-training-work-time', 'youtube-training-consultation-format'],
+        references: ['youtube-training-work-time'],
       },
       {
         id: 'training-format',
         question: 'AI研修では決まった内容を学びますか？',
         answer: "現在は固定カリキュラムを設けていません。担当業務やAIの経験により、必要な知識が異なるためです。各自の実務を進めながら、困りごとに合わせて質問・相談できます。",
-        references: ['youtube-training-consultation-format', 'youtube-training-demo'],
+        sourceContext: '動画では、固定の研修内容から一人ひとりの仕事の相談へ切り替えた理由を話しています。',
+        references: ['youtube-training-consultation-format'],
       },
       {
         id: 'group-training-rules',
@@ -626,10 +627,9 @@ const curatedFaqGroups = {
         id: "practice-sns",
         question: "SNS原稿の改善では何を工夫しましたか？",
         answer: "動画から原稿の下書きを作り、自分で直した箇所と理由を次の指示に反映しました。",
-        sourceContext: '文章を手直しし、差分を次回に生かす方法を動画で説明しています。仕組みを実用できるまで改善した経験も紹介しています。',
+        sourceContext: '動画では、文章を手直しして差分と理由を次回に生かす方法を説明しています。',
         references: [
-          "youtube-writing",
-          "youtube-use"
+          "youtube-writing"
         ],
         relatedLinks: [
           {

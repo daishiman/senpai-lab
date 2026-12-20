@@ -1,4 +1,5 @@
 ---
+import ProfileName from "../components/ProfileName.astro"
 import ActivitySwitcher from '../components/ActivitySwitcher.astro'
 import ArticleList from '../components/ArticleList.astro'
 import FaqSection from '../components/FaqSection.astro'
@@ -78,7 +79,7 @@ const entity = {
       <ProfilePhoto sizes="(max-width: 560px) 80px, (max-width: 900px) 124px, 152px" />
       <div>
         <p class="profile-label">代表</p>
-        <h2 id="profile-title">{site.profile.name}</h2>
+        <h2 id="profile-title"><ProfileName /></h2>
         <p><PhraseText text="建設業の現場管理とソフトウェア開発を経験してきました。普段の仕事でAIを試し、うまくいかなかった理由まで振り返り、改善の過程をYouTubeやnoteで発信しています。" /></p>
       </div>
       <div class="profile-links">

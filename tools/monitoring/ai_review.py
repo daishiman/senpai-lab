@@ -105,7 +105,9 @@ def codex_run(snapshot, message, output, *, schema=None):
     # 通信の遮断と一時領域（$TMPDIR・/tmp）を書き込み先から外す指定は、相互レビューと同じ共通の引数を使う。
     cmd = [*launcher.codex_args(schema is None, effort="low"), "-C", str(snapshot), "-o", str(output)]
     if schema is not None:
-        cmd.extend(["--output-schema", str(schema)])
+        # 構造化された原稿を一時フォルダーで作る場合、gitリポジトリは不要。
+        # read-onlyサンドボックスとサブスクリプション認証は共通の指定を維持する。
+        cmd.extend(["--skip-git-repo-check", "--output-schema", str(schema)])
     cmd.append("-")
     with (output.parent / "codex.log").open("w", encoding="utf-8") as log:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True, env=env, start_new_session=True)

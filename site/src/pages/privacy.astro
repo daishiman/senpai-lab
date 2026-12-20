@@ -19,7 +19,7 @@ const links = [
 <Policy {title} {description} {links}>
   <section id="information">
     <h2><PhraseText text={"代表と取り扱う情報"} /></h2>
-    <p>{site.brand}の代表は{site.profile.name}です。</p>
+    <p>{site.brand}の代表は{site.profile.name.replace(/\s/g, '')}（{site.profile.reading}）です。</p>
     <p><PhraseText text="相談窓口では、やり取りと支援の準備に必要な情報を取り扱います。氏名・所属・役職・返信先、会社のウェブサイト、相談内容、AIの利用状況、希望する支援や面談日時などです。" /></p>
   </section>
   <section id="purpose">
