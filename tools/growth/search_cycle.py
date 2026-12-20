@@ -46,7 +46,7 @@ def daily_ai_json(folder, prompt, schema, config):
 
 def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False):
     from improve import run
-    from release import clean_start, release
+    from release import clean_start, release, daily_release_path
     day = now.date()
     folder = history / 'search-cycle' / day.isoformat()
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -86,8 +86,8 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
                        selection=selected, next_evaluation=improvement.get('next_evaluation'))
         if payload['status'] == 'updated' and not prepare_only:
             # 公開は既存のクリーンmain・検証済みビルド・CIの条件でのみ進む。
-            release(clean, origin, day)
-            record = read(history / 'releases' / f'{day.isoformat()}.json', {}) or {}
+            release(clean, origin, day, daily=True)
+            record = read(daily_release_path(history, day), {}) or {}
             payload['release'] = {'status': record.get('status'), 'detail': record.get('detail')}
     payload['finished_at'] = datetime.now(JST).isoformat()
     save(status_file, payload)

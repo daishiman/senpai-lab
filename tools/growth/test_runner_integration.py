@@ -1190,6 +1190,7 @@ class ReleaseBranchTest(Sandbox):
             ('gh', 'api', 'repos/daishiman/senpai-lab/actions/variables/SENPAI_SITE_ORIGIN'): json.dumps({'value':ORIGIN}),
             ('gh', 'pr', 'create'): 'https://github.com/daishiman/senpai-lab/pull/1',
             ('git', 'rev-parse'): 'abc123',
+            ('git', 'hash-object'): 'blob123',
             ('git', 'ls-remote'): 'abc123\trefs/heads/main',
             ('node',): 'fingerprint-1',
             ('git', 'branch'): 'main',
@@ -1292,6 +1293,18 @@ class ReleaseBranchTest(Sandbox):
         self.assertEqual(calls[2][:2], ['git', 'commit'])
         self.assertEqual(calls[3], ['git', 'push', '-u', 'origin', 'feat/weekly-2026-12-19'])
         self.assertEqual(calls[4], ['git','switch','main'])
+
+    def test_daily_release_is_separate_and_preserves_weekly(self):
+        self.build_info()
+        day=date(2026,12,19)
+        with patch.object(release_mod,'command',side_effect=self.fake_command({('git','status'):' M site/src/data/seo-overrides.json'})),patch.object(release_mod.subprocess,'run') as run:
+            release_mod.release(True,ORIGIN,day,daily=True)
+        path=release_mod.daily_release_path(self.history,day)
+        record=json.loads(path.read_text());self.assertEqual(record['branch'],'feat/daily-2026-12-19');self.assertEqual(record['status'],'submitted');self.assertEqual(record['origin'],ORIGIN)
+        self.assertFalse((self.history/'releases/2026-12-19.json').exists());self.assertIn(['git','add','--','site/src/data/seo-overrides.json'],[call.args[0] for call in run.call_args_list])
+        with patch.object(release_mod,'command',side_effect=self.fake_command()),patch.object(release_mod.subprocess,'run') as run:
+            release_mod.release(True,ORIGIN,day,daily=True)
+        self.assertEqual(json.loads(path.read_text())['status'],'pending');run.assert_not_called()
 
     def test_push_failure_keeps_local_commit_pending(self):
         self.build_info()

@@ -40,8 +40,8 @@ class CycleTest(unittest.TestCase):
             path=self.history/'improvements'/day.isoformat()/'status.json'
             path.parent.mkdir(parents=True,exist_ok=True)
             write_json(path,{'status':'updated','path':'/services/training/','detail':'改善','next_evaluation':'2027-01-09'})
-        def release(*args):
-            p=self.history/'releases'/'2026-12-19.json';p.parent.mkdir()
+        def release(*args, **kwargs):
+            p=self.history/'releases'/'2026-12-19-daily.json';p.parent.mkdir()
             write_json(p,{'status':'pending','detail':'変更はローカル'})
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}),              patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',return_value={'runs':[]}),              patch.object(c,'allowed',return_value=(True,'通常枠')),patch.object(improve,'run',side_effect=run) as actual,              patch('release.clean_start',return_value=False),patch('release.release',side_effect=release):
             result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis)

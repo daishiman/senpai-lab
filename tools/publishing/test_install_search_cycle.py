@@ -16,25 +16,41 @@ class InstallerTest(unittest.TestCase):
             private=Path(temp)
             config=private/mod.CONFIG
             config.write_text('{"preserve":"yes"}')
-            with patch.object(mod,'PRIVATE',private),patch.object(mod.install,'register') as register,patch.object(sys,'argv',['install-search-cycle','--subscription-only']):
+            with patch.object(mod,'PRIVATE',private),patch.object(mod,'publication_root',return_value=private/'daily-site'),patch.object(mod.install,'register') as register,patch.object(sys,'argv',['install-search-cycle','--subscription-only']):
                 mod.main()
             self.assertEqual(register.call_count,2)
             self.assertEqual(register.call_args_list[0].args[1][:2], ['/usr/bin/caffeinate','-i'])
             self.assertEqual(register.call_args_list[0].args[2],[{'Hour':7,'Minute':0},{'Hour':13,'Minute':0},{'Hour':19,'Minute':0}])
             self.assertEqual(register.call_args_list[1].args[2],{'Hour':21,'Minute':30})
+            self.assertEqual(register.call_args_list[1].args[1][-1], '--daily')
+            self.assertEqual(register.call_args_list[1].kwargs['workdir'],private/'daily-site')
             self.assertTrue(json.loads(config.read_text())['subscription_only'])
             self.assertEqual(json.loads(config.read_text())['preserve'],'yes')
             config.unlink()
-            with patch.object(mod,'PRIVATE',private),patch.object(mod.install,'register'),patch.object(sys,'argv',['install-search-cycle','--subscription-only']):
+            with patch.object(mod,'PRIVATE',private),patch.object(mod,'publication_root',return_value=private/'daily-site'),patch.object(mod.install,'register'),patch.object(sys,'argv',['install-search-cycle','--subscription-only']):
                 mod.main()
             self.assertTrue(json.loads(config.read_text())['enabled'])
+
+    def test_publication_root_creates_shared_history_and_refuses_wrong_copy(self):
+        with TemporaryDirectory() as temp:
+            base=Path(temp);source=base/'root';source.mkdir(); target=base/'daily'
+            with patch.object(mod,'ROOT',source), self.assertRaises(ValueError):
+                mod.publication_root(source)
+            def clone(*args,**kwargs):
+                target.mkdir();(target/'.git').mkdir(); file=target/'tools/publishing/run-weekly-scheduled.py';file.parent.mkdir(parents=True);file.touch()
+            with patch.object(mod,'ROOT',source),patch.object(mod.subprocess,'run',side_effect=clone) as git:
+                self.assertEqual(mod.publication_root(target),target.resolve());git.assert_called_once()
+                self.assertEqual((target/'knowledge/local').resolve(),(source/'knowledge/local').resolve())
+                self.assertEqual(mod.publication_root(target),target.resolve())
+                (target/'knowledge/local').unlink();(target/'knowledge/local').mkdir()
+                with self.assertRaises(ValueError):mod.publication_root(target)
 
     def test_script_entry_with_fake_launchctl(self):
         import runpy
         import subprocess
         import monitor_common
         with TemporaryDirectory() as temp:
-            directory=Path(temp);private=directory/'private'
+            directory=Path(temp);private=directory/'private'; target=private/'daily-site'; target.mkdir(parents=True); (target/'.git').mkdir(); script=target/'tools/publishing/run-weekly-scheduled.py';script.parent.mkdir(parents=True);script.touch(); link=target/'knowledge/local';link.parent.mkdir();link.symlink_to(mod.ROOT/'knowledge/local',target_is_directory=True)
             with patch.object(monitor_common,'PRIVATE',private),patch('pathlib.Path.home',return_value=directory),                  patch.object(sys,'argv',['install-search-cycle','--subscription-only']),                  patch('subprocess.run',return_value=subprocess.CompletedProcess([],1)) as launch:
                 # launchctl print may fail for a new job; lint and bootstrap succeed.
                 launch.side_effect=[subprocess.CompletedProcess([],1),subprocess.CompletedProcess([],0),subprocess.CompletedProcess([],0)]*2

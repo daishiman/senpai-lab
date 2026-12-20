@@ -480,7 +480,8 @@ def _aio_item(signal, blocked, observed):
     if buyer:
         title = f'「{question}」で自社の支援先情報を見つけてもらう'
         label = {'web': '補完Web検索', 'google': 'Google検索', 'codex': 'Codex', 'claude': 'Claude', 'grok': 'Grok'}.get(provider, provider)
-        why = f'{label}の同じ依頼先探索で2回続けて公式URLを確認できませんでした。'
+        why = (f'{label}の同じ依頼先探索で2回続けて最上位の条件を満たしていません。' if signal.get('rank_gap')
+               else f'{label}の同じ依頼先探索で2回続けて公式URLを確認できませんでした。')
     elif signal['scope'] == 'web':
         title = f'Web検索で「{question}」の対象ページの掲載を改善する'
         why = f'{provider}で同一検索語の確認範囲に対象ページが2回続けて掲載されませんでした。'
@@ -495,7 +496,10 @@ def _aio_item(signal, blocked, observed):
     evidence = [f'{provider}の観測 {observed}・前回と同じ質問を比較・公式URL {official}件', f'改善検討先 {signal["path"]}']
     if signal.get('registered_since'):
         evidence.append(f'登録確認 {signal["registered_since"]}')
-    return item(recommendation_id(signal), 'search' if signal['scope'] == 'web' else 'aio', title, why, f'{signal["path"]} の内容を確認します。{how}', '同じ依頼先探索での公式URLの掲載' if buyer else '同じ検索条件での対象ページの掲載',
+        earliest = date.fromisoformat(signal['registered_since'][:10]) + timedelta(days=REGISTRATION_OBSERVATION_DAYS)
+        if blocked == 'registration-wait':
+            evidence.append(f'{earliest.isoformat()}以降の同じ条件の有効な2観測で再判定')
+    return item(recommendation_id(signal), 'search' if signal['scope'] == 'web' else 'aio', title, why, f'{signal["path"]} の内容を確認します。{how}', '同じ依頼先探索での公式URLの掲載・確認できた上位掲載' if buyer else '同じ検索条件での対象ページの掲載',
                 evidence,
                 impact=0.7, confidence=0.5, urgency=0.5, effort='medium', automation=automation)
 

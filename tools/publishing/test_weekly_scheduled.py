@@ -51,6 +51,107 @@ class WeeklyScheduledTest(unittest.TestCase):
             weekly.merge_article_pr(self.path)
             cmd.assert_called_once()
 
+    def daily_record(self, **extra):
+        record={**self.record,'branch':'feat/daily-2026-12-20','date':'2026-12-20','origin':'https://senpai-lab.com',**extra}
+        self.path.write_text(json.dumps(record))
+        return record
+
+    def test_daily_merge_and_required_CI(self):
+        rec=self.daily_record();info={**self.info,'headRefName':rec['branch'],'files':[{'path':'site/src/data/seo-overrides.json'}]};merged={**info,'state':'MERGED','mergedAt':'2026-12-20T00:00:00Z'}
+        with patch.object(weekly,'command',side_effect=[json.dumps(info),'','',json.dumps(merged)]) as cmd, \
+             patch.object(weekly,'synchronize'),patch.object(weekly,'verify_daily_publication') as verify:
+            weekly.merge_daily_pr(self.path)
+        self.assertIn('--required',cmd.call_args_list[1].args);self.assertIn('--match-head-commit',cmd.call_args_list[2].args)
+        verify.assert_called_once();self.assertEqual(json.loads(self.path.read_text())['mergedAt'],merged['mergedAt'])
+        self.daily_record()
+        with patch.object(weekly,'command',side_effect=[json.dumps(info),subprocess.CalledProcessError(1,'checks')]) as cmd, self.assertRaises(subprocess.CalledProcessError):
+            weekly.merge_daily_pr(self.path)
+        self.assertEqual(cmd.call_count,2)
+        for invalid in ({'files':[{'path':'site/src/data/site.json'}]},{'headRefOid':'different'}):
+            with patch.object(weekly,'command',return_value=json.dumps({**info,**invalid})),self.assertRaises(ValueError):weekly.merge_daily_pr(self.path)
+        with patch.object(weekly,'command',return_value=json.dumps({**info,'state':'CLOSED'})),self.assertRaises(ValueError):weekly.merge_daily_pr(self.path)
+        self.daily_record(origin='https://other.example');self.assertRaises(ValueError,weekly.merge_daily_pr,self.path)
+        self.daily_record(status='published');weekly.merge_daily_pr(self.path)
+
+    def test_retry_daily_push_reuses_or_creates_the_exact_PR(self):
+        for existing in ([],[{'url':self.record['pr'],'headRefOid':'abcd','state':'OPEN'}]):
+            rec=self.daily_record(status='awaiting_push'); info={**self.info,'headRefName':rec['branch'],'files':[{'path':'site/src/data/seo-overrides.json'}],'state':'MERGED','mergedAt':'t'}
+            values=['abcd','',json.dumps(existing)]+([] if existing else [rec['pr']])+[json.dumps(info),'']
+            with patch.object(weekly,'command',side_effect=values),patch.object(weekly,'synchronize'),patch.object(weekly,'verify_daily_publication'):
+                weekly.merge_daily_pr(self.path)
+            self.assertEqual(json.loads(self.path.read_text())['status'],'submitted')
+        self.daily_record(status='awaiting_push')
+        with patch.object(weekly,'command',return_value='wrong'),self.assertRaises(ValueError):weekly.merge_daily_pr(self.path)
+        with patch.object(weekly,'command',side_effect=['abcd','',json.dumps([{'url':self.record['pr'],'headRefOid':'wrong'}])]),self.assertRaises(ValueError):weekly.merge_daily_pr(self.path)
+
+    def test_daily_verifies_actual_publication_and_updates_cycle(self):
+        base=Path(self.temp.name);rec=self.daily_record(); history=base/'knowledge/local';improvement=history/'improvements/2026-12-20';improvement.mkdir(parents=True)
+        (improvement/'status.json').write_text(json.dumps({'status':'updated','path':'/services/training/','after':{'title':'研修'}}))
+        cycle=history/'search-cycle/2026-12-20/status.json';cycle.parent.mkdir(parents=True);cycle.write_text('{}')
+        sys.path.insert(0,str(weekly.ROOT / 'tools/growth'))
+        import improve,search_cycle
+        with patch.object(weekly,'ROOT',base),patch.object(improve,'published_change',side_effect=[False,True]),patch.object(weekly,'sleep'),patch.object(search_cycle,'sync_dashboard',return_value=({},True)) as sync:
+            weekly.verify_daily_publication(self.path,rec)
+        self.assertEqual(json.loads(self.path.read_text())['status'],'published');self.assertTrue((improvement/'publication.json').exists());self.assertTrue(json.loads(self.path.read_text())['admin_synced']);self.assertEqual(json.loads(cycle.read_text())['release']['status'],'published');sync.assert_called_once()
+        # 本番確認完了後に同期が止まっても、確認日を上書きせず再試行する。
+        verified=json.loads((improvement/'publication.json').read_text())['verified_at']
+        with patch.object(weekly,'ROOT',base),patch.object(improve,'published_change') as fetch,patch.object(search_cycle,'sync_dashboard',return_value=({},False)),self.assertRaises(ValueError):weekly.verify_daily_publication(self.path,rec)
+        self.assertFalse(json.loads(self.path.read_text())['admin_synced']);fetch.assert_not_called()
+        with patch.object(weekly,'ROOT',base),patch.object(search_cycle,'sync_dashboard',return_value=({},True)):
+            weekly.merge_daily_pr(self.path)
+        self.assertTrue(json.loads(self.path.read_text())['admin_synced']);self.assertEqual(json.loads(self.path.read_text())['verified_at'],verified)
+        (improvement/'publication.json').unlink()
+        with patch.object(weekly,'ROOT',base),patch.object(improve,'published_change',return_value=False),patch.object(weekly,'monotonic',side_effect=[0,901]),self.assertRaises(ValueError):weekly.verify_daily_publication(self.path,rec)
+        (improvement/'status.json').write_text('{}')
+        with patch.object(weekly,'ROOT',base),self.assertRaises(ValueError):weekly.verify_daily_publication(self.path,rec)
+
+    def test_daily_entry_and_recovery(self):
+        base=Path(self.temp.name); history=base/'knowledge/local/releases';history.mkdir(parents=True); rec=self.daily_record();(history/'2026-12-20-daily.json').write_text(json.dumps(rec))
+        with patch.object(weekly,'command',side_effect=[rec['branch'],'', 'abcd','']) as cmd:
+            weekly.recover_daily_branch(history);self.assertEqual(cmd.call_args_list[-1].args,('git','switch','main'))
+        with patch.object(weekly,'command',return_value='other'),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
+        with patch.object(weekly,'command',side_effect=[rec['branch'],'','wrong']),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
+        with patch.object(weekly,'ROOT',base),patch.object(weekly,'recover_daily_branch'),patch.object(weekly,'synchronize'),patch.object(weekly,'merge_daily_pr') as merge,patch.object(weekly.subprocess,'run') as run:
+            weekly.daily_publication();self.assertIn('search-improve',run.call_args.args[0]);self.assertTrue(merge.called)
+        with patch.object(sys,'argv',['scheduled','--daily']),patch.object(weekly,'daily_publication') as run:
+            self.assertEqual(weekly.main(),0);run.assert_called_once()
+
+    def test_resume_before_and_after_daily_commit(self):
+        for boundary in ('main-dirty', 'branch-staged', 'committed'):
+            with self.subTest(boundary=boundary), TemporaryDirectory() as directory:
+                base = Path(directory)
+                history = base / '.git/releases'
+                seo = 'site/src/data/seo-overrides.json'
+                path = base / seo
+                path.parent.mkdir(parents=True)
+                path.write_text('{}')
+                with patch.object(weekly, 'ROOT', base):
+                    cmd = weekly.command
+                    cmd('git', 'init', '-b', 'main')
+                    cmd('git', 'config', 'user.name', 'Test')
+                    cmd('git', 'config', 'user.email', 'test@example.com')
+                    cmd('git', 'add', '--', seo)
+                    cmd('git', 'commit', '-m', 'Base')
+                    parent = cmd('git', 'rev-parse', 'HEAD')
+                    path.write_text('{"title":"改善"}')
+                    blob = cmd('git', 'hash-object', seo)
+                    history.mkdir()
+                    journal = history / '2026-12-20-daily.json'
+                    branch = 'feat/daily-2026-12-20'
+                    journal.write_text(json.dumps({'status': 'preparing', 'date': '2026-12-20', 'origin': 'https://senpai-lab.com', 'branch': branch, 'base': parent, 'blob': blob}))
+                    if boundary != 'main-dirty':
+                        cmd('git', 'switch', '-c', branch)
+                        cmd('git', 'add', '--', seo)
+                    if boundary == 'committed':
+                        cmd('git', 'commit', '-m', 'Daily')
+                    weekly.recover_daily_branch(history)
+                    record = json.loads(journal.read_text())
+                    self.assertEqual(record['status'], 'awaiting_push')
+                    self.assertEqual(record['commit'], cmd('git', 'rev-parse', branch))
+                    self.assertEqual(cmd('git', 'rev-parse', f'{branch}:{seo}'), blob)
+                    self.assertEqual(cmd('git', 'branch', '--show-current'), 'main')
+                    self.assertEqual(cmd('git', 'status', '--porcelain'), '')
+
     def test_sync_does_not_overwrite_dirty_workspace(self):
         with patch.object(weekly, 'command', side_effect=['main', ' M file']) as cmd:
             with self.assertRaises(ValueError):

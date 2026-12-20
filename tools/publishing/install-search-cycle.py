@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/growth'))
@@ -16,11 +17,32 @@ install = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(install)
 
 
+def publication_root(destination):
+    """検索観測の記録を共有する、日次公開専用のクリーンなコピーを用意する。"""
+    target = destination.expanduser().resolve()
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(['git', 'clone', '--branch', 'main', 'https://github.com/daishiman/senpai-lab.git', str(target)], check=True)
+    if target == ROOT.resolve() or not (target / '.git').is_dir() or not (target / 'tools/publishing/run-weekly-scheduled.py').is_file():
+        raise ValueError('日次公開専用のリポジトリを確認してください')
+    shared = ROOT / 'knowledge/local'
+    shared.mkdir(parents=True, exist_ok=True, mode=0o700)
+    link = target / 'knowledge/local'
+    if not link.exists() and not link.is_symlink():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(shared, target_is_directory=True)
+    if link.resolve() != shared.resolve():
+        raise ValueError('公開用コピーの観測記録の共有先が一致しません')
+    return target
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--subscription-only', action='store_true', required=True,
                         help='通常のサブスク利用のみ。APIキー・追加有料サービスは使用しない')
+    parser.add_argument('--publication-repo', type=Path, default=PRIVATE / 'daily-site')
     args = parser.parse_args()
+    daily_root = publication_root(args.publication_repo)
     PRIVATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     config = PRIVATE / CONFIG
     previous = json.loads(config.read_text()) if config.is_file() else {}
@@ -30,8 +52,9 @@ def main():
     folder.mkdir(mode=0o700, exist_ok=True)
     install.register('jp.senpai-lab.search-round', [*script, 'search-round'],
                      [{'Hour': h, 'Minute': 0} for h in HOURS], folder / 'search.log')
-    install.register('jp.senpai-lab.search-improve', [*script, 'search-improve'],
-                     {'Hour': 21, 'Minute': 30}, folder / 'improve.log')
+    install.register('jp.senpai-lab.search-improve', ['/usr/bin/caffeinate', '-i', sys.executable,
+                     str(daily_root / 'tools/publishing/run-weekly-scheduled.py'), '--daily'],
+                     {'Hour': 21, 'Minute': 30}, folder / 'improve.log', workdir=daily_root)
     print('検索 7時・13時・19時、統合改善 21時30分を登録しました。')
 
 
