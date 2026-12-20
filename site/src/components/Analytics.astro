@@ -152,16 +152,21 @@ const { measurementId } = Astro.props
         ad_user_data: 'denied',
         ad_personalization: 'denied',
       })
+      // 自動ページビューの生成前にも、URLや流入元の共通設定を適用する。
+      gtag('set', {
+        page_location: pageLocation,
+        page_referrer: referrer,
+        ...campaign,
+      })
       gtag('js', new Date())
       gtag('config', measurementId, {
-        send_page_view: false,
+        send_page_view: true,
         allow_google_signals: false,
         allow_ad_personalization_signals: false,
         page_location: pageLocation,
         page_referrer: referrer,
         ...campaign,
       })
-      gtag('event', 'page_view')
       watchVisibleContent()
 
       const tag = document.createElement('script')
