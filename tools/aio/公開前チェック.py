@@ -69,6 +69,7 @@ class Page(HTMLParser):
         self.social = {}
         self.entities = []
         self.assets = set()
+        self.favicons = []
         self.interest_links = []
         self.interest_sections = []
         self.price_cards = []
@@ -162,6 +163,8 @@ class Page(HTMLParser):
             self.assets.add(attrs["data"])
         if tag == "link" and set(attrs.get("rel", "").lower().split()) & {"stylesheet", "modulepreload", "preload", "icon", "manifest", "apple-touch-icon"} and attrs.get("href"):
             self.assets.add(attrs["href"])
+        if tag == "link" and "icon" in attrs.get("rel", "").lower().split():
+            self.favicons.append((attrs.get("href"), attrs.get("type"), attrs.get("sizes")))
         if tag in {"img", "source"}:
             for key in ("srcset", "data-srcset"):
                 self.assets.update(part.strip().split()[0] for part in attrs.get(key, "").split(",") if part.strip())
@@ -632,7 +635,10 @@ def verify(dist, origin, expected_routes=("/",)):
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"]))
+        icon = ("/apple-touch-icon.png", "image/png", "180x180")
         for route, page in pages.items():
+            if page.favicons != [icon]:
+                failures.append(f"{route} 180×180の共通ファビコンを1件指定してください。")
             failures.extend(footer_content_issues(page, route, config["workflowPrinciple"]))
             failures.extend(dock_content_issues(page, route, config["profile"]["profiles"]))
         for route in ("/", "/services/workflows/"):
