@@ -10,6 +10,7 @@ const baseArticles: Article[] = [
     service: 'workflows',
     title: '企業のAI業務効率化・自動化の具体例｜事務・営業・経理・建設業',
     description: '生成AIやAIエージェントで何を自動化できるのか。部門別の具体例、Excelや業務ツールの活用、導入方法、効果と注意点を紹介します。',
+    coreMessage: '仕事の入力から確認・共有・次の作業までをつなぎ、使った結果や修正理由を蓄積して業務全体を改善する。',
     sections: [
       {
         title: 'AI業務効率化とは？ 部門別に見る自動化の具体例',
@@ -159,6 +160,7 @@ const baseArticles: Article[] = [
     topic: '明石のAI活用・相談・研修',
     title: '明石でAI活用を相談したいとき｜勉強会・法人研修・業務改善の選び方',
     description: '明石で生成AIを学びたい方、会社の業務効率化やAI導入を考えている方へ。明石での勉強会・交流会の開催と、仕事の相談を伺った経験から、目的に合う学び方・相談方法を紹介します。',
+    coreMessage: 'AIを学ぶ場、社員が実務で質問する研修、会社の業務改善・自動化から、今の課題に合う進み方を選ぶ。',
     sections: [
       {
         title: 'AIについて気軽に質問できる場を探している方へ',
@@ -206,6 +208,7 @@ const baseArticles: Article[] = [
     service: 'training',
     title: '法人向けAI研修｜社員の担当業務・利用経験に合わせた質問形式',
     description: 'グループでのAI研修を、一人ひとりの質問や仕事の悩みに応じる形式へ見直した理由と、研修中の進め方を実践経験から紹介します。',
+    coreMessage: '社員が自分の仕事でAIを活用できるよう、実際の業務を進めながら、その人が直面する疑問を一緒に解決する。',
     sections: [
       {
         title: '同じ内容を一緒に学ぶ研修で感じた課題',
@@ -331,6 +334,7 @@ const baseArticles: Article[] = [
     service: 'ai-adoption',
     title: '企業のAI導入・業務効率化の相談｜最初に何を依頼するか',
     description: '明石・神戸などで会社のAI導入支援を検討している方へ。実際に事業者を訪ねて仕事の流れを伺った経験から、相談する業務と支援先を選ぶ際の確認事項を紹介します。',
+    coreMessage: '普段の仕事の流れから負担の原因を見つけ、自社の課題に合う改善方法を実際に試して選ぶ。',
     sections: [
       {
         title: '担当者と一日の流れをたどる',
@@ -420,6 +424,7 @@ const baseArticles: Article[] = [
     service: 'workflows',
     title: 'AI議事録の自動化｜Google Meetからメール・予定・タスク登録まで',
     description: 'Google Meet後の議事録作成、関係者へのメール、カレンダー登録、未完了時の通知をつなぐ想定例と、自身の試行から、仕事を自動化する際の確認事項を紹介します。',
+    coreMessage: '会議の記録を作り、確認された決定事項を担当者の次の仕事へつなぎ、実行結果まで確かめられる仕組みを整える。',
     sections: [
       {
         title: 'AIワークフローで会議終了から次の仕事へつなぐ',
@@ -471,6 +476,7 @@ const baseArticles: Article[] = [
     service: 'workflows',
     title: '業務で使うAIの精度を上げる方法｜プロンプト・ナレッジ・検証',
     description: '生成AIの回答に誤りや抜けがある、毎回仕上がりが違う。業務でAIの精度を上げるために、目的、参照資料、AIへの指示、評価基準、実務での検証と改善をどう整えるかを紹介します。',
+    coreMessage: '仕事で使える結果の基準を決め、利用結果と判断理由を残しながら、AIへの指示や参照資料を改善する。',
     sections: [
       {
         title: 'AIの精度を上げるには、仕事で使える結果の基準を決める',
@@ -561,7 +567,7 @@ interface Article {
   service?: string
   title: string
   description: string
-  /** 週次読みもので発信者が一番伝えたいことを一文で示す。手動記事では省略する。 */
+  /** 読みもので発信者が一番伝えたいことを一文で示す。 */
   coreMessage?: string
   sections: ArticleSection[]
   references: EvidenceId[]

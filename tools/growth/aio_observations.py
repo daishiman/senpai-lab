@@ -105,6 +105,9 @@ QUESTION_ROUTES = {
     'Q302': '/services/ai-adoption/',
     'Q303': '/services/training/',
     'Q304': '/services/training/',
+    'Q305': '/services/workflows/',
+    'Q306': '/works/akashi-ai-lab/',
+    'Q307': '/services/workflows/',
 }
 # 現行の依頼先探索。旧質問は同一条件での過去記録照合用に保持する。
 FIXED = ('Q265', 'Q287')
@@ -346,7 +349,8 @@ def current_evidence(history, end, origin, question_id):
 
 def editorial_priorities(history, origin, today):
     """AIの他社回答を原稿の出典にせず、確認済みの検索質問だけを記事選定へ渡す。"""
-    from search_rounds import observations
+    from search_rounds import observations, FOCUS_BY_ID, PRIORITY_INTENTS
+    order = {cluster['id']: index for index, cluster in enumerate(PRIORITY_INTENTS)}
     recent = {}
     for row in observations(history, origin, today):
         if row['kind'] == 'ai' and row['id'] in BUYER_QUESTION_IDS and not row['hit']:
@@ -354,6 +358,7 @@ def editorial_priorities(history, origin, today):
     priorities = [{'question_id':identifier, 'question':question, 'target':path, 'reason':'依頼先探索で複数の時間帯に公式URLが未確認'}
                   for (identifier, path, question), times in recent.items() if len(times) >= 2]
     if priorities:
+        priorities.sort(key=lambda item: order.get(FOCUS_BY_ID.get(item['question_id']), len(order)))
         return priorities[:3]
     for folder in sorted((history / 'aio').glob('????-??-??'), reverse=True):
         try:
@@ -364,6 +369,7 @@ def editorial_priorities(history, origin, today):
             continue
         selected = buyer_candidates(history, end, origin)
         if selected:
+            selected.sort(key=lambda item: order.get(FOCUS_BY_ID.get(item['question_id']), len(order)))
             return [{'question_id': item['question_id'], 'question': item['observations'][-1]['question'], 'target': item['path'],
                      'reason': item['reason']} for item in selected[:3]]
     return []

@@ -27,6 +27,8 @@ class SearchRoundsTest(unittest.TestCase):
 
     def test_plan_is_broad_fixed_and_rotating(self):
         self.assertIn('Q267', r.QUESTION_FIXED)
+        self.assertIn('Q305', r.QUESTION_FIXED)
+        self.assertTrue({'S139', 'S190'} <= set(r.WEB_FIXED))
         self.assertEqual({self.web[key]['検索語'] for key in r.WEB_FIXED if key in ('S135', 'S136', 'S137')},
                          {'明石 AI 業務効率化', '明石 AI 導入支援', '明石 AI'})
         seen_q, seen_s = set(), set()
@@ -40,12 +42,64 @@ class SearchRoundsTest(unittest.TestCase):
                 seen_s.update(ss)
         self.assertEqual(seen_q,r.MONITORED_QUESTION_IDS)
         self.assertEqual(seen_s,r.MONITORED_WEB_IDS)
+        self.assertTrue({'Q305','Q306','Q307'} <= seen_q)
+        self.assertTrue({'S190','S191','S201'} <= seen_s)
+        self.assertNotIn('Q306', r.BUYER_QUESTION_IDS)
+        self.assertNotIn('S201', r.BUYER_WEB_IDS)
         for identifier in seen_q & r.BUYER_QUESTION_IDS:
             self.assertRegex(self.rows[identifier]['質問'], '明石|神戸|兵庫|加古川|姫路')
         for identifier in seen_s & r.REGIONAL_WEB_IDS:
             self.assertRegex(self.web[identifier]['検索語'], '明石|神戸|兵庫|加古川|姫路')
         self.assertIsNone(r.slot(NOW.replace(hour=6)))
         self.assertEqual(r.slot(NOW.replace(hour=14)),13)
+
+    def test_focus_rejects_unknown_ids_and_wrong_targets(self):
+        priority_file = self.history / 'site/src/data/search-intents.json'
+        priority_file.parent.mkdir(parents=True)
+        original = json.loads((r.ROOT / 'site/src/data/search-intents.json').read_text())
+        for invalid in ('unknown', 'target', 'fixed', 'duplicate', 'goal', 'purpose'):
+            source = json.loads(json.dumps(original))
+            cluster = source['clusters'][0]
+            if invalid == 'unknown':
+                cluster['focus']['web']['S999'] = 'rotation'
+            elif invalid == 'target':
+                cluster['relatedPaths'].remove('/services/ai-adoption/')
+            elif invalid == 'fixed':
+                cluster['focus']['web']['S190'] = 'rotation'
+            elif invalid == 'duplicate':
+                source['clusters'][1]['focus']['web']['S190'] = 'rotation'
+            elif invalid == 'goal':
+                cluster['focus']['goal'] = ''
+            else:
+                cluster['focus']['purpose'] = 'recognition'
+            write_json(priority_file, source)
+            with patch.object(r, 'web_catalog', return_value=self.web), patch.object(r, 'questions', return_value=self.rows):
+                with self.assertRaises(ValueError):
+                    r.priority_intents(self.history)
+
+    def test_focus_is_a_tiebreaker_after_consultation_and_observation(self):
+        training = {'scope':'aio','path':'/services/training/','question_id':'Q287'}
+        workflow = {'scope':'aio','path':'/services/workflows/','question_id':'Q305'}
+        contact = {'scope':'ga4','path':'/','question_id':None}
+        result, reason = r.select_improvement([training, workflow], [], {})
+        self.assertEqual(result, workflow)
+        self.assertEqual(reason['focus'], 'regional-automation')
+        result, _ = r.select_improvement([workflow, training, contact], [], {})
+        self.assertEqual(result, contact)
+
+    def test_ai_url_sequence_uses_distinct_links_in_answer(self):
+        folder = r.folder_for(self.history, DAY, 19)
+        folder.mkdir(parents=True)
+        write_json(folder/'status.json', {'origin':ORIGIN,'date':DAY.isoformat(),'slot':19,'providers':['claude'],
+                                         'questions':['Q305'],'web_queries':[],'started_at':NOW.isoformat()})
+        self.put_ai('claude', self.rows['Q305'], folder)
+        file = folder/'claude-Q305.json'
+        record = json.loads(file.read_text())
+        record['回答'] = 'https://example.com/ https://example.com/ https://senpai-lab.com/services/workflows/。'
+        write_json(file, record)
+        row = next(r.observations(self.history, ORIGIN, DAY))
+        self.assertTrue(row['target_hit'])
+        self.assertEqual(row['citation_position'], 2)
 
     def test_raw_web_results_use_executed_query_only(self):
         events = [
@@ -150,6 +204,11 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(len(result['plan']['web_queries']),len(r.MONITORED_WEB_IDS))
         self.assertTrue(any(x['id']=='S137' and len(x['history'])==2 for x in result['latest']))
         self.assertTrue(all(row['active'] for row in result['runs']))
+        focus = [row for row in result['focus_results'] if row['provider']=='claude' and row['path']=='/services/workflows/'][0]
+        self.assertGreater(focus['observed'], 0)
+        self.assertEqual((focus['hits'], focus['target_hits'], focus['first']), (0, 0, 0))
+        missing = next(row for row in result['focus_results'] if row['provider']=='gemini' and row['path']=='/services/workflows/')
+        self.assertEqual((missing['observed'], missing['hits'], missing['first']), (0, None, None))
         ready={ORIGIN+'/services/training/':'2026-12-18T07:00:00+09:00'}
         analysis={'scopes':{'ga4':{'current':{'pages':{'/services/training/': [10,2]},'sessions':20}}},'opportunities':[],'traffic':[]}
         candidates=r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready)

@@ -228,6 +228,11 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual(self.run_weekly('--prepare-only'), 0)
         report = self.read_json(self.run_dir / 'sources.json')
         self.assertEqual((report['start'], report['end']), ('2026-12-07', self.END))
+        focus = report['priority_search_intents'][0]
+        self.assertEqual(focus['entry'], '/services/workflows/')
+        self.assertIn('明石 AI 議事録 自動化', focus['queries'])
+        self.assertIn('明石で会議の議事録作成からタスク登録までAIで自動化したいです。相談できる事業者を教えてください。', focus['questions'])
+        self.assertIn('aio_priorities', report)
         self.assertEqual([s['url'] for s in report['sources']], [self.VIDEO, self.NOTE])
         self.assertEqual(len(report['candidates']), 2)
         self.assertEqual(len(report['missing']), 1)

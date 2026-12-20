@@ -29,7 +29,7 @@ INSTRUCTIONS = (
 
 
 # 企業の依頼先探索用。質問本文はそのまま渡し、調査の確かめ方だけを共通化する。
-BUYER_QUESTION_IDS = frozenset(f"Q{i}" for i in range(265, 289)) | frozenset(f"Q{i}" for i in range(301, 305))
+BUYER_QUESTION_IDS = frozenset(f"Q{i}" for i in range(265, 289)) | frozenset(f"Q{i}" for i in range(301, 306)) | {'Q307'}
 DISCOVERY_QUESTION_IDS = BUYER_QUESTION_IDS | frozenset(f"Q{i}" for i in range(241, 265))
 BUYER_INSTRUCTIONS = (
     "公開Webを実際に検索し、質問者の希望に沿う候補を最大5件、確認できた理由と直接URLを添えて日本語で回答してください。"
