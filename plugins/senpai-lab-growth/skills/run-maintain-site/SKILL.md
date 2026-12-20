@@ -54,6 +54,7 @@ responsibility_refs:
 schema_refs:
   - schemas/run-report.schema.json
 reference_refs:
+  - ../../references/editorial-feedback.json
   - references/operations.md
   - references/keyword-intent.md
   - references/resource-map.yaml
@@ -208,3 +209,7 @@ report-check と invariants が終了コード0になったら、[assign-growth-
 - 操作例とローカルの定期実行の設定は、プラグインの `README.md` を参照する
 
 サイトの検索・読みもの・無料相談の導線を改善する作業では、[検索意図とキーワードの継続運用](references/keyword-intent.md) を確認し、地域の検索意図、記事、公開版の情報のつながり、実測クリックを同じ更新サイクルで検証する。
+
+## 本人の指摘の再発防止
+
+記事・公開文・サイトの変更時は `../../references/editorial-feedback.json` の最新版を対象リポジトリで確認する。本人が確定した新しい指摘を受けたら、該当する規則を更新または一意のIDで追加し、適用の検証も実行する。既存の事業情報の正本と照合し、各基準の具体的な根拠を記録する。再発防止基準の変更は本人の確認済み指示に基づく。生成時の未確認の見解を規則へ自動昇格させない。

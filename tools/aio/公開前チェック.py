@@ -18,6 +18,8 @@ INTEREST_CATALOG = SITE_CONFIG.with_name("interest.json")
 ARTICLE_SOURCE = SITE_CONFIG.with_name("articles.ts")
 WEEKLY_SOURCE = SITE_CONFIG.with_name("weekly-readings.json")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publishing"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins/senpai-lab-growth/scripts"))
+from editorial_feedback import load_rules
 from verify_deployed import BLOCKED_ROBOTS
 from public_language import github_profile_or_repository, prohibited_terms
 
@@ -513,13 +515,18 @@ def required_price_text(price):
     return [re.sub(r"\s+", "", item) for item in text]
 
 
-def service_content_issues(pages, services, usage_fee_note=None):
+def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None):
     issues = []
     all_prices = [price for service in services for price in service.get("prices", [])]
     expected_prices = {"/services/": all_prices, "/contact/": all_prices}
     for service in services:
         route = f"/services/{service['slug']}/"
         expected_prices[route] = service.get("prices", [])
+        delivery_note = service.get("agreement", {}).get("deliveryNote")
+        if delivery_note:
+            for target in (route, "/services/", "/contact/", "/faq/"):
+                if target in pages and re.sub(r"\s+", "", delivery_note) not in re.sub(r"\s+", "", "".join(pages[target].main_text)):
+                    issues.append(f"{target} 研修の開催条件・別途出張費が事業情報の正本と一致していません。")
         if route in pages:
             required = {"scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"}
             if missing := sorted(required.difference(pages[route].ids)):
@@ -553,6 +560,10 @@ def service_content_issues(pages, services, usage_fee_note=None):
                 issues.append(f"{route} お客様が契約するAIの別途利用料の案内がありません。")
             if "AI導入にかかるAI利用料" in text:
                 issues.append(f"{route} 訂正前のAI利用料の案内が残っています。")
+    if initial_consultation:
+        for target in ("/contact/", "/faq/"):
+            if target in pages and re.sub(r"\s+", "", initial_consultation) not in re.sub(r"\s+", "", "".join(pages[target].main_text)):
+                issues.append(f"{target} 初回無料相談と交通費の案内を確認してください。")
     return issues
 
 
@@ -634,7 +645,8 @@ def verify(dist, origin, expected_routes=("/",)):
     failures.extend(link_issues(pages, origin, file_exists))
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
-        failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"]))
+        load_rules(Path(__file__).resolve().parents[2], "site")
+        failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"], config["contact"]["initialConsultation"]))
         icon = ("/apple-touch-icon.png", "image/png", "180x180")
         for route, page in pages.items():
             if page.favicons != [icon]:

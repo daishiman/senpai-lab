@@ -41,7 +41,12 @@ class ImprovementFlowTest(unittest.TestCase):
         }}
         self.proposal = {'decision': 'apply', 'reason': '実績に基づく改善', 'title': '明石の中小企業向けAIによる業務の仕組み化',
                          'description': '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。', 'quote': self.quote, 'cta': ''}
-        self.review = {'passed': True, 'reason': '根拠あり', 'checks': {key: True for key in improve.CHECKS}}
+        feedback = self.root / improve.editorial_feedback.RULES_PATH
+        feedback.parent.mkdir(parents=True)
+        feedback.write_bytes((improve.ROOT / improve.editorial_feedback.RULES_PATH).read_bytes())
+        self.rules = improve.editorial_feedback.load_rules(self.root, 'copy')
+        self.review = {'passed': True, 'reason': '根拠あり', 'checks': {key: True for key in improve.CHECKS},
+                       'feedback_checks': {rule['id']: {'passed': True, 'evidence': '公開本文と事業情報を確認した'} for rule in self.rules}}
         self.status_file = self.history / 'improvements' / self.end.isoformat() / 'status.json'
         self.origin = 'https://senpai-lab.com'
         for name, value in {'ROOT': self.root, 'HISTORY': self.history, 'PRIVATE': self.private, 'OVERRIDES': self.overrides}.items():
@@ -404,7 +409,7 @@ class ImprovementFlowTest(unittest.TestCase):
                     self.assertNotIn(fake, prompt)
         context = json.loads(prompts[0][1].split('\n', 1)[1])
         self.assertEqual(set(context), {'scope', 'page_path', 'change', 'instruction', 'page_title', 'page_description',
-                                        'page_content', 'business', 'previous_changes'})
+                                        'page_content', 'business', 'previous_changes', 'feedback_rules'})
         self.assertEqual(context['instruction'], improve.INSTRUCTIONS['title-description'])
         self.assertEqual(context['previous_changes'], [{'path': self.path, 'status': 'updated', 'period_end': '2026-10-04'}])
         # 効果測定の基準（非公開の記録）には、選択の根拠の計測値を残す。

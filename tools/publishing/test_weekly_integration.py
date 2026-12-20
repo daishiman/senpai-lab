@@ -72,8 +72,13 @@ class WeeklyIntegrationTest(unittest.TestCase):
                           'paragraph': self.QUOTE + '。' + self.QUOTE + '。仕事の流れも整理します。',
                           'evidence': [{'key': 'youtube:12345678901', 'quote': self.QUOTE}]}],
         }
+        feedback = self.repo / weekly.editorial_feedback.RULES_PATH
+        feedback.parent.mkdir(parents=True)
+        feedback.write_bytes((weekly.ROOT / weekly.editorial_feedback.RULES_PATH).read_bytes())
+        self.rules = weekly.editorial_feedback.load_rules(self.repo, 'article')
         self.review = {'passed': True, 'reason': '評価結果',
-                       'checks': dict.fromkeys(weekly.CHECK_NAMES, True)}
+                       'checks': dict.fromkeys(weekly.CHECK_NAMES, True),
+                       'feedback_checks': {rule['id']: {'passed': True, 'evidence': '原典・事業情報・適用条件を確認した'} for rule in self.rules}}
         for module, values in (
             (weekly, {'ROOT': self.repo, 'DATA': self.data, 'READINGS': self.readings,
                       'PRIVATE': self.private}),
@@ -173,7 +178,9 @@ class WeeklyIntegrationTest(unittest.TestCase):
             result = self.draft
         else:
             self.assertEqual(output.parent.name, 'review')
-            self.assertEqual(self.read_json(schema), weekly.REVIEW_SCHEMA)
+            self.assertEqual(self.read_json(schema), weekly.editorial_feedback.review_schema(weekly.REVIEW_SCHEMA, self.rules))
+            self.assertIn('feedback_rules', prompt)
+            self.assertIn('feedback_checks', prompt)
             result = self.review
         self.write_json(output, result)
         return True

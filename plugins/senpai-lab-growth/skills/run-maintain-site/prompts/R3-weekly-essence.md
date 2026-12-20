@@ -17,6 +17,8 @@
 
 ## 完了条件
 
+- `sources.json` の `feedback_rules` とプラグインの現行 `references/editorial-feedback.json` を照合し、該当する各基準の適用・未確認を記録する。
+
 - 一次情報は本人が公開した YouTube・note と、その文字起こしに限る。X の投稿は題材の候補であって根拠にしない。外部 AI の回答は根拠にしない。
 - `essence` には候補が言いたい本質を1文で書く。主張が2つ以上に分かれている場合は `issues` に書き、`needs_work` にする。
 - 本文の主張ごとに、対応する一次情報があるかを確かめる。対応しない主張・根拠のない成果・料金・導入事例は `issues` に書き、`needs_work` にする。

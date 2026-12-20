@@ -109,7 +109,7 @@ const entity = {
             {serviceLinks.map(link => <li><a class="text-link" href={link.href} data-interest-link={`service_${link.href.split('/')[2].replaceAll('-', '_')}`}><PhraseText text={link.label} /> <span aria-hidden="true">→</span></a></li>)}
           </ul>
         </> : <p>AIの使い方や、日々の仕事で気になることをお聞かせください。</p>}
-        <p>{site.contact.initialConsultation}</p>
+        <p><PhraseText text={site.contact.initialConsultation} /></p>
         <a class="action" href="/contact/" data-interest-link="article_contact" data-journey="consultation">{site.contact.label}を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
       {next.length > 0 && <section aria-labelledby="next-reading">

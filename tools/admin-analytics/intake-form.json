@@ -31,13 +31,21 @@
     {
       "title": "ご相談の進め方・日程",
       "items": [
-        {"key":"meeting","verifiedId":1607681467,"title":"希望する相談方法","type":"MULTIPLE_CHOICE","required":true,"options":["対面で相談したい（兵庫県内・大阪市周辺）","オンラインで相談したい（地域を問わず）","対面・オンラインどちらでもよい（対面の対象地域内）","まずはメールで相談したい"],"other":true,"help":"対面は兵庫県内（明石・神戸・加古川・姫路など）と大阪市周辺でご相談を受け付けています。それ以外の地域はオンラインでご相談ください。"},
+        {"key":"meeting","verifiedId":1607681467,"title":"希望する相談方法","type":"MULTIPLE_CHOICE","required":true,"options":["対面で相談したい（兵庫県内・大阪市周辺）","オンラインで相談したい（地域を問わず）","対面・オンラインどちらでもよい（対面の対象地域内）","まずはメールで相談したい"],"other":true,"help":"初回相談は無料で、初回打ち合わせの交通費もいただきません。対面は兵庫県内（明石・神戸・加古川・姫路など）と大阪市周辺で受け付けています。その他の地域はオンラインでご相談ください。"},
         {"key":"timing","verifiedId":1228828479,"title":"相談・導入の希望時期","type":"MULTIPLE_CHOICE","required":false,"options":["できるだけ早く","1か月以内","3か月以内","半年以内","時期は未定"],"other":true},
-        {"key":"days","verifiedId":1165904230,"title":"面談しやすい曜日（複数選択可）","type":"CHECKBOX","required":false,"options":["月","火","水","木","金","土","日","特に指定なし"],"other":false},
-        {"key":"times","verifiedId":1590480719,"title":"面談しやすい時間帯（複数選択可）","type":"CHECKBOX","required":false,"options":["午前","午後","夕方以降","特に指定なし"],"other":true},
-        {"key":"schedule","verifiedId":1313540028,"title":"希望日時・対面の場合の希望地域","type":"PARAGRAPH_TEXT","required":false,"help":"具体的な候補日時、対面の場合は兵庫県内・大阪市周辺の希望する市区町村などが決まっていればご記入ください。"},
+        {"key":"candidate_1","title":"面談候補日時（第1希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"日本時間で1時間の候補枠をご記入ください。例：2026/12/22 10:00〜11:00（年月日と開始・終了時刻）。最大5件、未定の場合は空欄で送信できます。"},
+        {"key":"candidate_2","title":"面談候補日時（第2希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"例：2026/12/23 14:00〜15:00。日本時間の1時間枠でご記入ください。"},
+        {"key":"candidate_3","title":"面談候補日時（第3希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"例：2026/12/23 14:00〜15:00。日本時間の1時間枠でご記入ください。"},
+        {"key":"candidate_4","title":"面談候補日時（第4希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"例：2026/12/23 14:00〜15:00。日本時間の1時間枠でご記入ください。"},
+        {"key":"candidate_5","title":"面談候補日時（第5希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"例：2026/12/23 14:00〜15:00。日本時間の1時間枠でご記入ください。"},
+        {"key":"meeting_location","title":"対面の場合のご希望場所（住所・最寄り駅など）","type":"PARAGRAPH_TEXT","required":false,"help":"対面をご希望の場合は、訪問先の住所、施設名、または駅周辺など具体的な希望場所をご記入ください。例：明石市〇〇町〇番地、またはJR明石駅周辺。オンライン・メールのみの場合は空欄で構いません。"},
         {"key":"additional_questions","verifiedId":968896357,"title":"その他のご質問・ご要望（任意）","type":"PARAGRAPH_TEXT","required":false,"help":"ほかに確認したいことやご希望があればご記入ください。個人名や機密情報は記載しないでください。"}
       ]
     }
+  ],
+  "retiredItems": [
+    {"key":"days","verifiedId":1165904230,"title":"面談しやすい曜日（複数選択可）","type":"CHECKBOX","required":false,"options":["月","火","水","木","金","土","日","特に指定なし"],"other":false},
+    {"key":"times","verifiedId":1590480719,"title":"面談しやすい時間帯（複数選択可）","type":"CHECKBOX","required":false,"options":["午前","午後","夕方以降","特に指定なし"],"other":true},
+    {"key":"schedule","verifiedId":1313540028,"title":"希望日時・対面の場合の希望地域","type":"PARAGRAPH_TEXT","required":false,"help":"具体的な候補日時、対面の場合は兵庫県内・大阪市周辺の希望する市区町村などが決まっていればご記入ください。"}
   ]
 }

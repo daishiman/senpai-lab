@@ -61,6 +61,7 @@ schema_refs:
   - schemas/improve.schema.json
   - schemas/gaps.schema.json
 reference_refs:
+  - ../../references/editorial-feedback.json
   - references/review-brief.md
   - references/thinking-methods.json
   - references/site-review-guide.md
@@ -267,3 +268,7 @@ python3 "$PLUGIN_ROOT/scripts/cross_review.py" --repo-root "$REPO" record-evalua
 - `references/resource-map.yaml` — 必要な分だけ開くための索引
 - `../../references/invariants.json` — 保護対象と `score()` の予約の正本
 - `../../scripts/cross_review.py`・`../../scripts/check_invariants.py`・`../../scripts/check_verdict.py`（`record-evaluation` と `apply` が判定を確かめる）
+
+## 本人の指摘の再発防止
+
+記事・公開文・サイトの変更時は `../../references/editorial-feedback.json` の最新版を対象リポジトリで確認する。本人が確定した新しい指摘を受けたら、該当する規則を更新または一意のIDで追加し、適用の検証も実行する。既存の事業情報の正本と照合し、各基準の具体的な根拠を記録する。再発防止基準の変更は本人の確認済み指示に基づく。生成時の未確認の見解を規則へ自動昇格させない。

@@ -18,7 +18,8 @@ const workflowMinimumPeriod = minimumPeriods.length === 1
 
 const training = site.services.find(service => service.slug === 'training')
 const trainingPrice = training?.prices?.find(price => price.unit === 'two-hours')
-if (!trainingPrice) throw new Error('AI研修の料金目安を設定してください。')
+const trainingDeliveryNote = training?.agreement.deliveryNote
+if (!trainingPrice || !trainingDeliveryNote) throw new Error('AI研修の料金目安と開催条件を設定してください。')
 
 export interface FaqGroup {
   id: string
@@ -290,7 +291,7 @@ const curatedFaqGroups = {
       {
         id: 'training-company-cost-and-format',
         question: '明石・神戸の企業が社員向けAI研修を依頼するときの料金と開催方法は？',
-        answer: `料金は2時間${new Intl.NumberFormat('ja-JP').format(trainingPrice.amount)}円（税抜）からです。開催方法は対面またはオンラインでご相談いただけます。参加人数・開催方法・時間に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}${site.contact.meeting}`,
+        answer: `料金は2時間${new Intl.NumberFormat('ja-JP').format(trainingPrice.amount)}円（税抜）からです。${trainingDeliveryNote}参加人数・開催時間に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}`,
         references: [],
       },
       {
@@ -401,7 +402,7 @@ const curatedFaqGroups = {
       {
         id: 'initial-consultation-cost',
         question: '初回相談に費用はかかりますか？',
-        answer: '初回相談は無料です。具体的な支援のご依頼については、内容と費用を事前にご案内します。',
+        answer: `${site.contact.initialConsultation}具体的な支援のご依頼については、内容と費用を事前にご案内します。`,
         references: [],
       },
       {
