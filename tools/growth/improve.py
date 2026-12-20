@@ -22,6 +22,7 @@ from monitor_common import PRIVATE, JST
 from public_checks import fetch
 
 OVERRIDES = ROOT / 'site/src/data/seo-overrides.json'
+SITE_BRAND = json.loads((ROOT / 'site/src/data/site.json').read_text(encoding='utf-8'))['brand']
 ALLOWED = IMPROVABLE_PATHS
 # 公開文の生成に渡す変更指示。検索語・計測値・相談内容を含めない固定文にする。
 INSTRUCTIONS = {
@@ -147,6 +148,11 @@ def _new_numbers(text, public_text):
     return set(NUMBER.findall(_plain_text(text))) - set(NUMBER.findall(_plain_text(public_text)))
 
 
+def without_brand(title):
+    heading, separator, suffix = title.rpartition(' | ')
+    return heading if separator and suffix.casefold() in {SITE_BRAND.casefold(), 'senpai-lab'} else title
+
+
 def validate(proposal, page, path, scope='overall', public_text=None):
     if proposal.get('decision') != 'apply':
         raise ValueError('改善判断が不正です')
@@ -167,7 +173,7 @@ def validate(proposal, page, path, scope='overall', public_text=None):
         raise ValueError('改善対象または文章の長さが不正です')
     if any(c in title + description for c in '<>\n\r'):
         raise ValueError('ページの根拠との照合に失敗しました')
-    old_title = page.title.removesuffix(' | SenpAI-lab').removesuffix(' | senpai-lab')
+    old_title = without_brand(page.title)
     if title == old_title and description == page.description and not proposal.get('intro'):
         raise ValueError('変更する内容がありません')
     if any(term in title for term in TECHNICAL_HEADING_TERMS):
@@ -194,7 +200,7 @@ def published_change(item, origin):
             return False
         page = Page(body.decode('utf-8'))
         content = normalize(''.join(page.content))
-        return ((not after.get('title') or page.title.removesuffix(' | senpai-lab') == after['title'])
+        return ((not after.get('title') or without_brand(page.title) == after['title'])
                 and (not after.get('description') or page.description == after['description'])
                 and (not after.get('intro') or normalize(after['intro']) in content)
                 and (not after.get('cta') or normalize(after['cta']) in content))

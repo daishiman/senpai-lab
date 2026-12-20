@@ -5,7 +5,7 @@ import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
-import PageOutline from '../../components/PageOutline.astro'
+import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ServicePricing from '../../components/ServicePricing.astro'
 import ServiceSection from '../../components/ServiceSection.astro'
@@ -83,16 +83,13 @@ const entity = {
 ---
 
 <Base title={service.title} {searchTitle} {description} entity={entity} layout="wide">
-  <div class="service-layout content-split with-outline">
-    <div class="service-intro">
-      <PageIntro title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の企業向け｜${service.searchName}`} description={service.description} compact>
+  <OutlineLayout class="service-layout" links={outline}>
+      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の企業向け｜${service.searchName}`} description={service.description} compact>
         <div class="intro-actions">
           <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
           <a class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></a>
         </div>
       </PageIntro>
-    </div>
-    <PageOutline label="このページの内容" links={outline} />
     <div class="content-column">
       <ServiceSection id="scenarios" title="こんな困りごとから">
         <ul class="scenarios">{service.scenarios.map(scenario => <li><PhraseText text={scenario} /></li>)}</ul>
@@ -165,26 +162,22 @@ const entity = {
       {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p><p><PhraseText text={site.contact.meeting} /></p></ServiceSection>}
       <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
     </div>
-  </div>
+  </OutlineLayout>
 </Base>
 
 <style>
-  .service-layout { row-gap: 0; }
-  .service-intro { grid-column: 1; grid-row: 1; }
-  .service-layout.content-split.with-outline > :global(.page-outline) { grid-row: 1 / 3; margin-top: .75rem; }
-  .service-layout.content-split.with-outline > .content-column { grid-row: 2; }
-  .service-layout :global(.service-section-content) { min-width: 0; }
-  .service-layout :global(.service-section-content > p:first-child) { margin-top: 0; }
+  :global(.service-layout) :global(.service-section-content) { min-width: 0; }
+  :global(.service-layout) :global(.service-section-content > p:first-child) { margin-top: 0; }
   @media (min-width: 1280px) {
-    .service-layout.content-split.with-outline > .content-column { width: calc(100% - var(--content-inset)); }
-    .service-layout :global(.service-section) {
+    :global(.service-layout.content-split.with-outline) > .content-column { width: calc(100% - var(--content-inset)); }
+    :global(.service-layout) :global(.service-section) {
       display: grid;
       grid-template-columns: minmax(9.5rem, 23%) minmax(0, 1fr);
       align-items: start;
       max-width: none;
       gap: clamp(1.4rem, 2.4vw, 2.5rem);
     }
-    .service-layout :global(.service-section-title) {
+    :global(.service-layout) :global(.service-section-title) {
       position: sticky;
       top: calc(var(--site-header-height) + 1.5rem);
       align-self: start;
@@ -193,16 +186,12 @@ const entity = {
       color: var(--accent);
       margin: 0;
     }
-    .service-layout :global(.service-section-content .service-pricing) {
+    :global(.service-layout) :global(.service-section-content .service-pricing) {
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
     }
   }
-  @media (max-width: 1023px) {
-    .service-layout.content-split.with-outline > :global(.page-outline) { grid-row: 2; margin: 0 0 1.15rem; }
-    .service-layout.content-split.with-outline > .content-column { grid-row: 3; }
-  }
   @media (max-width: 1279px) and (min-height: 650px) {
-    .service-layout :global(.service-section-title) {
+    :global(.service-layout) :global(.service-section-title) {
       position: sticky;
       top: var(--site-header-height);
       z-index: 2;

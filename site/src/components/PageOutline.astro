@@ -84,8 +84,8 @@ const pageLinks = faq && Astro.url.pathname !== '/faq/' && !links.some(link => l
   .page-outline a:hover { color: var(--accent-hover); }
   .page-outline a[aria-current="location"] { background: var(--surface-alt); color: var(--accent-hover); box-shadow: inset 2px 0 var(--accent); }
   .outline-consultation { border-top: 1px solid var(--border); padding-top: .65rem; margin-top: .15rem; }
-  .outline-consultation a { justify-content: space-between; gap: .5rem; border: 1px solid var(--border); border-radius: .35rem; padding-inline: .7rem; font-weight: 550; text-decoration: none; }
-  .outline-consultation a:hover { background: var(--surface-alt); border-color: var(--accent); }
+  .outline-consultation a { justify-content: space-between; gap: .5rem; background: var(--surface-alt); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border)); border-radius: .35rem; padding-inline: .7rem; font-weight: 600; text-decoration: none; }
+  .outline-consultation a:hover { background: color-mix(in srgb, var(--surface-alt) 88%, var(--accent)); border-color: var(--accent); }
   @media (min-width: 1024px) {
     .page-outline { position: sticky; top: calc(var(--site-header-height) + 1rem); max-height: calc(100dvh - var(--site-header-height) - 2rem); overflow: auto; }
     .page-outline:has(.outline-consultation) nav { max-height: max(4rem, calc(100dvh - var(--site-header-height) - 11rem)); overflow-y: auto; }

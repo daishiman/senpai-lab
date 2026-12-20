@@ -1,5 +1,6 @@
 // 管理者専用。受信記録から返信先を取得し、確認済みのメールだけを送信する。
 import { enqueueAiDraft, getAiDraftContext, draftInput, workerConfigured, isUuid, validSubject, validBody } from './contact-ai-drafts.mjs';
+import site from '../../site/src/data/site.json' with { type: 'json' };
 const SENDER = 'manjumoto.daishi@senpai-lab.com';
 const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 // 通信の各上限は25秒。処理を開始できる時間と、人が照合できる時間に余裕を持たせる。
@@ -144,7 +145,7 @@ async function deliverGmail(env, reply, sendDeadline, diagnose = () => {}) {
 export async function sendAdministratorLoginCode(env, code, diagnose = () => {}) {
   if (!gmailConfigured(env) || !/^[0-9]{8}$/.test(code)) { diagnose('configuration'); return false; }
   const result = await deliverGmail(env, { id: crypto.randomUUID(), recipient: SENDER,
-    subject: 'senpai-lab 管理画面の確認コード', body: `確認コード: ${code}\n有効期限は5分です。心当たりがなければ、このメールを無視してください。` }, Date.now()+60000, diagnose);
+    subject: `${site.brand} 管理画面の確認コード`, body: `確認コード: ${code}\n有効期限は5分です。心当たりがなければ、このメールを無視してください。` }, Date.now()+60000, diagnose);
   return result.status === 'sent';
 }
 

@@ -63,6 +63,8 @@ class ImprovementFlowTest(unittest.TestCase):
         html='<title>仕事の仕組み | senpai-lab</title><meta name="description" content="確認された説明"><main>具体的な手順、相談</main>'.encode()
         with patch('improve.fetch',return_value=(html,'text/html',[])):
             self.assertTrue(improve.published_change(item,self.origin))
+        with patch('improve.fetch',return_value=(html.replace(b'senpai-lab', b'SenpAI Lab'),'text/html',[])):
+            self.assertTrue(improve.published_change(item,self.origin))
         with patch('improve.fetch',side_effect=OSError()):
             self.assertFalse(improve.published_change(item,self.origin))
 

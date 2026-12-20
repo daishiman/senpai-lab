@@ -1,4 +1,5 @@
 ---
+import ChallengeInvitation from '../../components/ChallengeInvitation.astro'
 import ActivityRecord from '../../components/ActivityRecord.astro'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import FaqSection from '../../components/FaqSection.astro'
@@ -32,6 +33,7 @@ const faq = getFaqGroup('/works/hyogo-ai/') ?? getFaqGroup('/works/')
       <h2 id="current-challenge-title">これからの開催</h2>
       <p><span class="participant-target"><SectionCount count={currentChallenge.targetParticipants} />人規模の交流会</span><PhraseText text={`を${currentChallenge.frequency}の頻度で開催することを目指しています。`} /></p>
       <p><PhraseText text={currentChallenge.reflection} /></p>
+      <ChallengeInvitation />
       <a class="text-link" href={articlePath(currentChallenge.articleSlug)}>{hyogoAiLabel}を立ち上げた思い <span aria-hidden="true">→</span></a>
     </div>
   </section>

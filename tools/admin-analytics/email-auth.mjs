@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth';
 import { emailOTP } from 'better-auth/plugins/email-otp';
 import { APIError } from 'better-auth/api';
 import { sendAdministratorLoginCode } from './contact-replies.mjs';
+import site from '../../site/src/data/site.json' with { type: 'json' };
 
 export const ADMIN_EMAIL = 'manjumoto.daishi@senpai-lab.com';
 const LOGIN_MAIL_KEYS = ['CLIENT_ID', 'CLIENT_SECRET', 'REFRESH_TOKEN'];
@@ -26,7 +27,7 @@ export function createEmailAuth(database, secret, origin, sendCode = sendAdminis
     if (user.email !== ADMIN_EMAIL || user.emailVerified !== true) throw new APIError('FORBIDDEN');
   };
   return betterAuth({
-    appName: 'senpai-lab 管理画面',
+    appName: `${site.brand} 管理画面`,
     baseURL: origin,
     secret,
     database,
