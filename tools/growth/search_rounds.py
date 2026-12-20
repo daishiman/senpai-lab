@@ -17,7 +17,7 @@ from monitor_common import PRIVATE, JST, write_json
 from ai_review import included_allowance, subscription_env
 
 sys.path.insert(0, str(ROOT / 'tools/aio'))
-from aio調査 import observe, provider_command
+from aio調査 import SEARCH_MODELS, observe, provider_command
 
 
 def web_catalog(root=ROOT):
@@ -265,6 +265,7 @@ def observe_web(rows, target, config, origin, now):
             for query, results in links.items():
                 row = wanted[query]
                 record = web_result(row['検索ID'], query, 'Claude WebSearch・検索結果リンク一覧', results, origin, observed_at)
+                record.update(requested_model=SEARCH_MODELS['claude'], reasoning_effort='low')
                 write_json(target / f"web-{row['検索ID']}.json", record)
             missing.update({f"web-{wanted[q]['検索ID']}": '完全一致の検索結果を取得できません' for q in batch if q not in links})
         except (OSError, ValueError, TypeError, subprocess.SubprocessError):

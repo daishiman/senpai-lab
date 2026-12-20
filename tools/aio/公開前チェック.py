@@ -505,7 +505,7 @@ def required_price_text(price):
     return [re.sub(r"\s+", "", item) for item in text]
 
 
-def service_content_issues(pages, services):
+def service_content_issues(pages, services, usage_fee_note=None):
     issues = []
     all_prices = [price for service in services for price in service.get("prices", [])]
     expected_prices = {"/services/": all_prices, "/contact/": all_prices}
@@ -537,6 +537,14 @@ def service_content_issues(pages, services):
                 cards.remove(match)
         if cards:
             issues.append(f"{route} 正本に対応しない料金表示があります。")
+    if usage_fee_note:
+        required_routes = {route for route, prices in expected_prices.items() if prices} | {"/faq/"}
+        for route, page in pages.items():
+            text = re.sub(r"\s+", "", "".join(page.main_text))
+            if route in required_routes and re.sub(r"\s+", "", usage_fee_note) not in text:
+                issues.append(f"{route} お客様が契約するAIの別途利用料の案内がありません。")
+            if "AI導入にかかるAI利用料" in text:
+                issues.append(f"{route} 訂正前のAI利用料の案内が残っています。")
     return issues
 
 
@@ -618,7 +626,7 @@ def verify(dist, origin, expected_routes=("/",)):
     failures.extend(link_issues(pages, origin, file_exists))
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
-        failures.extend(service_content_issues(pages, config["services"]))
+        failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"]))
         for route, page in pages.items():
             failures.extend(footer_content_issues(page, route))
             failures.extend(dock_content_issues(page, route, config["profile"]["profiles"]))

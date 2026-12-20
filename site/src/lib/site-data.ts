@@ -121,7 +121,7 @@ export const site = z.object({
     ),
   }),
   mainService: slug,
-  toolPolicy: z.object({ statement: text, tools: z.array(text).min(1) }),
+  toolPolicy: z.object({ statement: text, usageFeeNote: text, tools: z.array(text).min(1) }),
   services: z.array(service).min(1).refine(
     items => new Set(items.map(item => item.slug)).size === items.length,
     'サービスのURLが重複しています。',

@@ -159,7 +159,9 @@ class SearchRoundsTest(unittest.TestCase):
             return SimpleNamespace(returncode=0,stdout='\n'.join(map(json.dumps,events)))
         with patch.object(r,'allowed',return_value=(True,'確認済み')),patch.object(r.subprocess,'run',side_effect=run):
             self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
-            self.assertFalse(r.read(self.target/'web-S041.json')['official_link_observed'])
+            recorded=r.read(self.target/'web-S041.json')
+            self.assertFalse(recorded['official_link_observed'])
+            self.assertEqual((recorded['requested_model'],recorded['reasoning_effort']),('sonnet','low'))
             self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
         with patch.object(r,'allowed',return_value=(False,'利用待ち')):
             self.assertIn('web',r.observe_web([self.web['S044']],self.target,CONF,ORIGIN,NOW))

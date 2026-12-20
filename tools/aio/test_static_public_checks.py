@@ -147,6 +147,17 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertTrue(service_content_issues({"/services/": Page(card.replace("（税抜）", "（税抜）税込330,000円〜"))}, [service]))
         self.assertTrue(service_content_issues({"/services/": Page("")}, [service]))
 
+    def test_separate_ai_usage_fee_is_required_and_old_fee_text_is_rejected(self):
+        note = "お客様が契約するAIサービスの利用料は、支援料金とは別にお客様にご負担いただきます。"
+        price = {"name": "支援", "amount": 300000, "unit": "project", "tax": "exclusive"}
+        services = [{"slug": "workflows", "prices": [price]}]
+        card = '<ul class="service-pricing"><li>支援300,000円〜（税抜）</li></ul>'
+        valid = Page(f'<main>{card}<p>{note}</p></main>')
+        self.assertFalse(service_content_issues({"/services/": valid, "/faq/": Page(f"<main>{note}</main>")}, services, note))
+        self.assertTrue(service_content_issues({"/services/": Page(f"<main>{card}</main>")}, services, note))
+        self.assertTrue(service_content_issues({"/faq/": Page("<main></main>")}, services, note))
+        self.assertTrue(service_content_issues({"/services/": Page(f"<main>{card}{note}<li>AI導入にかかるAI利用料</li></main>")}, services, note))
+
     def test_project_price_uses_a_starting_amount_without_a_time_unit(self):
         price = {"name": "AI導入・業務改善支援", "amount": 200000, "unit": "project", "tax": "exclusive"}
         service = {"slug": "ai-adoption", "prices": [price]}
