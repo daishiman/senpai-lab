@@ -74,7 +74,7 @@ const entity = {
     '@type': 'Offer',
     name: price.name,
     url: canonicalUrl(`${servicePath(service.slug)}#agreement`),
-    description: [price.detail, service.agreement.sharedPlanSupport, price.unit === 'month' && price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', price.estimateNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
+    description: [price.detail, service.agreement.sharedPlanSupport, price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', service.agreement.conditions?.join('。'), price.estimateNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
     priceSpecification: {
       '@type': 'UnitPriceSpecification',
       minPrice: price.amount,
