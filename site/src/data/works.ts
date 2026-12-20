@@ -45,6 +45,7 @@ export const currentChallenge = {
   alternateNames: ['兵庫AI', '兵庫 AI'],
   title: 'AIの疑問を、気軽に聞ける場を広げる',
   targetParticipants: 120,
+  firstEventCapacity: 120,
   introduction: '2026年10月に万壽本大嗣が仲間と立ち上げた、兵庫のAI交流コミュニティです。明石で、仕事でAIを使う人も、これから学ぶ人も、疑問や実践を持ち寄れる場を目指しています。',
   frequency: '約3か月に1回',
   attendance: 44,
@@ -238,9 +239,9 @@ export const works: Work[] = [
     details: {
       context: 'SNS発信を続ける中で、自分の思いが伝わっていないと指摘を受けたことがきっかけでした。YouTubeで話した内容を文字起こしし、SNS原稿の材料にしました。',
       approach: 'AIに下書きを作ってもらい、自分の言葉で手直ししてから公開します。修正前後の文章を見比べ、直した理由を次の投稿の指示に反映しています。',
-      outcome: 'この見直しを続けるうちに、何度も直していた箇所が減りました。',
+      outcome: 'この見直しを続けるうちに、何度も直していた箇所が減りました。満足できる形になるまでには約1年かかったと振り返っています。',
     },
-    references: ['youtube-writing', 'youtube-use'],
+    references: ['youtube-writing-background', 'youtube-writing', 'youtube-use'],
   },
   {
     id: 'ai-evaluation-practice',

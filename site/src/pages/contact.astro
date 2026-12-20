@@ -1,6 +1,7 @@
 ---
 import FaqSection from '../components/FaqSection.astro'
 import PageIntro from '../components/PageIntro.astro'
+import OutlineLayout from '../components/OutlineLayout.astro'
 import PhraseText from '../components/PhraseText.astro'
 import ServiceFlow from '../components/ServiceFlow.astro'
 import ServicePricing from '../components/ServicePricing.astro'
@@ -18,77 +19,81 @@ const consultationSteps = [
   { title: '面談の日程を調整する', description: '必要に応じて面談の候補日をお送りします。' },
 ]
 
+const outline = [
+  { href: '#intake-title', label: 'お問い合わせ窓口' },
+  { href: '#consultation-flow', label: '相談の流れ' },
+  { href: '#before-contact', label: '分かる範囲で教えていただきたいこと' },
+  { href: '#consultation-conditions', label: '初回無料相談のご案内' },
+]
 ---
 
 <Base title="初回無料相談" description={description} layout="wide">
-  <PageIntro title="初回無料相談" description={intro} />
+  <OutlineLayout links={outline}>
+    <PageIntro slot="intro" title="初回無料相談" description={intro} />
+    <div class="content-column">
+      <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
+        <h2 id="intake-title">お問い合わせ窓口</h2>
+        <p><PhraseText text="AI活用のご相談や、地域活動へのご協力・一緒に取り組みたいというご連絡もお待ちしています。" /></p>
+        {formUrl && (
+          <div class="channel">
+            <div>
+              <h3>Googleフォーム</h3>
+              <p><PhraseText text="支援内容や面談希望などを選択できます。メールで返信します。" /></p>
+            </div>
+            <a class="action" href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">無料相談を申し込む <span aria-hidden="true">↗</span></a>
+          </div>
+        )}
+        <p class="subtle">ご連絡いただいた内容は、相談への返信や日程調整に使います。<a href="/privacy/">プライバシーポリシー</a></p>
+        {!formUrl && <p class="subtle"><PhraseText text={"相談窓口の公開準備中です。"} /></p>}
+      </section>
 
-  <div class="content-split contact-start">
-  <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
-    <h2 id="intake-title">お問い合わせ窓口</h2>
-    <p><PhraseText text="AI活用のご相談や、地域活動へのご協力・一緒に取り組みたいというご連絡もお待ちしています。" /></p>
-    {formUrl && (
-      <div class="channel">
-        <div>
-          <h3>Googleフォーム</h3>
-          <p><PhraseText text="支援内容や面談希望などを選択できます。メールで返信します。" /></p>
-        </div>
-        <a class="action" href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">無料相談を申し込む <span aria-hidden="true">↗</span></a>
+      <div class="contact-guide">
+        <section aria-labelledby="consultation-flow">
+          <h2 id="consultation-flow"><PhraseText text={"相談の流れ"} /></h2>
+          <ServiceFlow steps={consultationSteps} label="相談の流れ" />
+        </section>
+        <section aria-labelledby="before-contact">
+          <h2 id="before-contact"><PhraseText text={"分かる範囲で教えていただきたいこと"} /></h2>
+          <ul>{preparation.map(item => <li><PhraseText text={item} /></li>)}</ul>
+          <p><PhraseText text={"具体例を添えるときは、個人名や取引先名を伏せたサンプルをお使いください。"} /></p>
+        </section>
       </div>
-    )}
-    <p class="subtle">ご連絡いただいた内容は、相談への返信や日程調整に使います。<a href="/privacy/">プライバシーポリシー</a></p>
-    {!formUrl && <p class="subtle"><PhraseText text={"相談窓口の公開準備中です。"} /></p>}
-  </section>
 
-  <div class="contact-guide">
-  <section aria-labelledby="consultation-flow">
-    <h2 id="consultation-flow"><PhraseText text={"相談の流れ"} /></h2>
-    <ServiceFlow steps={consultationSteps} label="相談の流れ" />
-  </section>
-  <section aria-labelledby="before-contact">
-    <h2 id="before-contact"><PhraseText text={"分かる範囲で教えていただきたいこと"} /></h2>
-    <ul>{preparation.map(item => <li><PhraseText text={item} /></li>)}</ul>
-    <p><PhraseText text={"具体例を添えるときは、個人名や取引先名を伏せたサンプルをお使いください。"} /></p>
-  </section>
-  </div>
-  </div>
+      <section aria-labelledby="consultation-conditions">
+        <h2 id="consultation-conditions"><PhraseText text={"初回無料相談のご案内"} /></h2>
+        <dl class="consultation-details">
+          <div>
+            <dt>返信と日程調整</dt>
+            <dd><p>{site.contact.initialConsultation}</p><p>受付順にメールで返信し、所要時間をお伝えします。</p></dd>
+          </div>
+          <div>
+            <dt>訪問・オンライン</dt>
+            <dd>
+              <p><PhraseText text={site.contact.meeting} /></p>
+              <p><PhraseText text={"対面をご希望の場合は市区町村を、オンラインをご希望の場合はその旨をお知らせください。"} /></p>
+            </dd>
+          </div>
+          <div>
+            <dt>支援の範囲と費用</dt>
+            <dd><PhraseText text="対象業務・目指す成果・希望時期を確認し、依頼前に支援範囲と費用をご案内します。構築後は、実際の利用結果や改善点を伺い、必要な調整・継続支援をご相談いただけます。" /></dd>
+          </div>
+        </dl>
+        {pricedServices.length > 0 && (
+          <details class="related-sources">
+            <summary>各サービスの料金の目安を見る</summary>
+            {pricedServices.map(service => service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} compact />)}
+          </details>
+        )}
+      </section>
 
-  <div class="content-column">
-  <section aria-labelledby="consultation-conditions">
-    <h2 id="consultation-conditions"><PhraseText text={"初回無料相談のご案内"} /></h2>
-    <dl class="consultation-details">
-      <div>
-        <dt>返信と日程調整</dt>
-        <dd><p>{site.contact.initialConsultation}</p><p>受付順にメールで返信し、所要時間をお伝えします。</p></dd>
-      </div>
-      <div>
-        <dt>訪問・オンライン</dt>
-        <dd>
-          <p><PhraseText text={site.contact.meeting} /></p>
-          <p><PhraseText text={"対面をご希望の場合は市区町村を、オンラインをご希望の場合はその旨をお知らせください。"} /></p>
-        </dd>
-      </div>
-      <div>
-        <dt>支援の範囲と費用</dt>
-        <dd><PhraseText text="対象業務・目指す成果・希望時期を確認し、依頼前に支援範囲と費用をご案内します。構築後は、実際の利用結果や改善点を伺い、必要な調整・継続支援をご相談いただけます。" /></dd>
-      </div>
-    </dl>
-    {pricedServices.length > 0 && (
-      <details class="related-sources">
-        <summary>各サービスの料金の目安を見る</summary>
-        {pricedServices.map(service => service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} compact />)}
-      </details>
-    )}
-  </section>
-
-  <FaqSection group={faqGroups['/contact/']} title="よくある質問" />
-  <a class="text-link" href="/faq/">質問を分野別に探す <span class="motion-arrow" aria-hidden="true">→</span></a>
-  </div>
+      <FaqSection group={faqGroups['/contact/']} title="よくある質問" />
+      <a class="text-link" href="/faq/">質問を分野別に探す <span class="motion-arrow" aria-hidden="true">→</span></a>
+    </div>
+  </OutlineLayout>
 </Base>
 
 <style>
-  .contact-start { margin-bottom: clamp(1.25rem, 3vw, 2rem); }
-  .intake { padding: var(--space-card); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-alt); }
+  .intake { margin-bottom: var(--space-group); padding: var(--space-card); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-alt); }
   .intake h2 { margin-bottom: .7rem; }
   .channel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .7rem 1.1rem; padding-block: var(--space-group); }
   .channel p { margin: .25rem 0 0; }

@@ -2,6 +2,7 @@
 import PageFaq from '../components/PageFaq.astro'
 import NewsList from '../components/NewsList.astro'
 import PageIntro from '../components/PageIntro.astro'
+import OutlineLayout from '../components/OutlineLayout.astro'
 import Base from '../layouts/Base.astro'
 import { hyogoAiLabel } from '../data/works'
 
@@ -9,8 +10,12 @@ const title = 'お知らせ'
 const description = `${hyogoAiLabel}の主催イベントや明石AIラボの勉強会の開催記録、活動の更新情報です。`
 ---
 
-<Base {title} {description}>
-  <PageIntro {title} {description} />
-  <NewsList />
-  <PageFaq />
+<Base {title} {description} layout="wide">
+  <OutlineLayout links={[{ href: '#news-list', label: 'お知らせ一覧' }]}>
+    <PageIntro slot="intro" {title} {description} />
+    <div class="content-column">
+      <div id="news-list"><NewsList /></div>
+      <PageFaq />
+    </div>
+  </OutlineLayout>
 </Base>

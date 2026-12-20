@@ -21,6 +21,9 @@
           "何をきっかけに議事録を作るか",
           "議事録を誰に送るか",
           "次回の予定や対応する仕事をどこに登録するか"
+        ],
+        "sourceIds": [
+          "weekly-note--ishida_man-n-n11128a20875b"
         ]
       },
       {
@@ -28,12 +31,15 @@
         "outlineTitle": "必要な情報を選ぶ",
         "paragraphs": [
           "集めた情報を目的に合わせて整理し、新しい気づきがあれば選び直します。依頼された仕事の道具や手順を作るときにも、この進め方を取り入れています。",
-          "まずは一つの仕事を選び、以下を整理してみてください。"
+          "この考え方を業務自動化に応用する例として、まずは一つの仕事を選び、以下を整理してみてください。"
         ],
         "points": [
           "手間がかかる場面と、受け取る人に必要な成果",
           "AIを取り入れる手順",
           "連絡・登録の結果と、次の仕事の完了を確かめる方法"
+        ],
+        "sourceIds": [
+          "weekly-youtube-_CsuidzNBHA"
         ]
       }
     ],
@@ -45,8 +51,8 @@
       },
       {
         "id": "weekly-youtube-_CsuidzNBHA",
-        "label": "YouTube｜AIで作るものに、自分の考えを乗せるには",
-        "url": "https://www.youtube.com/watch?v=_CsuidzNBHA"
+        "label": "YouTube｜集めた情報を整理し、気づきから見直す",
+        "url": "https://www.youtube.com/watch?v=_CsuidzNBHA&t=140s"
       }
     ]
   }

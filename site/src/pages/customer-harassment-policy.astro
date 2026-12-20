@@ -5,14 +5,19 @@ import Policy from '../layouts/Policy.astro'
 const titleParts = ['カスタマーハラスメント', 'に対する基本方針']
 const title = titleParts.join('')
 const description = 'ご意見やご指摘を確認し、相談や支援のやり取りを続けられるよう、対応の考え方を示します。'
+const links = [
+  { href: '#feedback', label: 'ご意見・ご指摘への対応' },
+  { href: '#response-policy', label: '対応を見直す場合' },
+  { href: '#policy-contact', label: 'ご連絡先' },
+]
 ---
 
-<Policy {title} {titleParts} {description}>
-  <section>
+<Policy {title} {titleParts} {description} {links}>
+  <section id="feedback">
     <h2><PhraseText text={"ご意見・ご指摘への対応"} /></h2>
     <p><PhraseText text={"説明や提供内容についてのご指摘を受けたときは、経緯と事実を確認し、必要な説明や対応を行います。"} /></p>
   </section>
-  <section>
+  <section id="response-policy">
     <h2><PhraseText text={"対応を見直す場合"} /></h2>
     <p><PhraseText text={"次のような行為があり、相談や支援を続けることが難しい場合は、やり取りの経緯や状況を確認します。"} /></p>
     <ul>
@@ -22,7 +27,7 @@ const description = 'ご意見やご指摘を確認し、相談や支援のや�
     </ul>
     <p><PhraseText text={"状況に応じて連絡方法を見直し、やむを得ない場合は対応を中断します。安全を確保する必要があるときは、関係機関に相談します。"} /></p>
   </section>
-  <section>
+  <section id="policy-contact">
     <h2><PhraseText text={"ご連絡先"} /></h2>
     <p>支援内容や対応についてのお問い合わせは、<a href="/contact/">相談窓口</a>で受け付けます。</p>
   </section>

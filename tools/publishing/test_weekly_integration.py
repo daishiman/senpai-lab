@@ -87,6 +87,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.thumbnails = stack.enter_context(patch.object(weekly, 'cache_video_thumbnails'))
         self.allowance = stack.enter_context(patch.object(weekly, 'included_allowance', return_value=(True, '利用可')))
         self.ai = stack.enter_context(patch.object(weekly, 'codex_run', side_effect=self.model_result))
+        self.source_review = stack.enter_context(patch.object(weekly, 'review_section_sources', return_value=True))
         stack.enter_context(patch.object(publishing.shutil, 'which', return_value=None))
         self.commands = stack.enter_context(patch.object(subprocess, 'run', side_effect=self.build_command))
         self.fingerprint = stack.enter_context(patch.object(subprocess, 'check_output', return_value='fingerprint\n'))
@@ -215,6 +216,12 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.commands.assert_not_called()
         self.fingerprint.assert_not_called()
         self.assert_original()
+
+    def test_source_review_disagreement_holds_publication(self):
+        self.source_review.return_value = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertIn('出典照合', self.assert_status('rejected')['detail'])
+        self.assert_no_publish()
 
     def test_prepare_checks_official_sources_and_period(self):
         (self.vault / weekly.NOTE_DIRS['youtube'] / '別の公開動画.md').unlink()
@@ -460,7 +467,8 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertIn('目的を先に言葉にする', prompts[0])
         self.assertEqual(self.read_json(self.run_dir / 'sources.json')['signals'][0]['themes'], ['完成条件を先に決める'])
         self.assertIn(self.draft['coreMessage'], (self.knowledge / 'senpai-lab 週次読みもの.md').read_text())
-        self.assertEqual([source['url'] for source in record['sources']], [self.VIDEO])
+        self.assertEqual([source['url'] for source in record['sources']], [self.VIDEO + '&t=1s'])
+        self.assertEqual(record['sections'][0]['sourceIds'], [record['sources'][0]['id']])
         self.assertEqual(self.assert_status('updated')['sources'], record['sources'])
         self.assertIn(self.VIDEO, (self.knowledge / 'senpai-lab 週次読みもの.md').read_text())
         self.assertEqual((self.live / 'new.txt').read_text(), '新プレビュー')
@@ -471,7 +479,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual(self.run_weekly(), 0)
         self.assertEqual(self.ai.call_count, 2)
         self.assertEqual(self.read_json(self.readings), [record])
-        self.thumbnails.assert_called_once_with([{'url': self.VIDEO}])
+        self.thumbnails.assert_called_once_with([{'url': self.VIDEO + '&t=1s'}])
 
     def test_quality_failure_restores_original_data_and_preview(self):
         def fail_quality(command, **kwargs):

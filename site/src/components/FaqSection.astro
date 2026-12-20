@@ -44,7 +44,7 @@ const faqData = canonical && !sourcePaths ? {
           <summary>
             <span class="question-heading">
               <span class="question-text"><PhraseText text={entry.question} /></span>
-              {sources.length > 0 && <span class:list={['source-mark', { 'video-mark': hasVideo }]}>{hasVideo ? <><span class="video-mark-play" aria-hidden="true"></span>動画あり</> : '関連情報あり'}</span>}
+              {sources.length > 0 && <span class:list={['source-mark', { 'video-mark': hasVideo }]}>{hasVideo ? <><span class="video-mark-play" aria-hidden="true"></span>関連動画あり</> : '関連情報あり'}</span>}
             </span>
             <span class="indicator" aria-hidden="true"></span>
           </summary>
@@ -54,7 +54,7 @@ const faqData = canonical && !sourcePaths ? {
             {entry.example && <p class="answer-example"><PhraseText text={entry.example} /></p>}
             {sources.length > 0 && (
               <div class="reference-body">
-                <p class="reference-label">{hasVideo ? '関連する発信' : '関連情報'}</p>
+                <p class="reference-label">回答に関連する参考情報</p>
                 {entry.sourceContext && <p><PhraseText text={entry.sourceContext} /></p>}
                 <EvidenceLinks sources={sources} />
               </div>

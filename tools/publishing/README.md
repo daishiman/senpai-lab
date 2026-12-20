@@ -26,13 +26,26 @@ bash tools/publishing/update-local.sh '<Vaultのルート>' '<Vault内の照合�
 
 ## 週次読みものと継続改善
 
-毎週月曜8時（日本時間）に `jp.senpai-lab.weekly-readings` が実行されます。前週の公開済みYouTube・noteを照合し、YouTubeは題名とURLが一致した時刻付き文字起こし、noteは公開本文を根拠に使います。掲載は最大1件で、既存記事への追記も選択できます。出典との意味の一致、サービスとの関連、記事間の重複、読みやすさは原稿生成とは別のCodex実行で評価します。根拠不足や不合格の週は掲載を見送ります。評価記録は `knowledge/local/readings/` とObsidianで確認できます。
+毎週月曜8時（日本時間）に `jp.senpai-lab.weekly-readings` が実行されます。前週の公開済みYouTube・noteを照合し、YouTubeは題名とURLが一致した時刻付き文字起こし、noteは公開本文を根拠に使います。掲載は最大1件で、既存記事への追記も選択できます。サービスとの関連、記事間の重複、読みやすさは原稿生成とは別のCodex実行で評価します。さらにClaude Code・Codex・Grokの独立したtmuxセッションで各節の主張と原典を照合します。節ごとの出典IDを保存し、読者が対応する箇所から原典へ進めるようにします。根拠不足、判定不一致、利用枠不足の場合は掲載を見送ります。評価記録は非公開の週次実行記録とObsidianで確認できます。
 
 日次10時30分の計測・週次更新は [継続改善プラグイン](../../plugins/senpai-lab-growth/README.md) の同じ実行入口を利用します。初回登録・再登録のコマンドは下記です。
 
 ```sh
 python3 tools/publishing/install-weekly.py --vault '<Vaultのルート>'
 ```
+
+## 掲載文と発信元の全件照合
+
+サービス、活動、代表紹介、読みもの、FAQなどの公開文や出典を変更した際は、ビルドしたHTMLから全YouTube・noteリンクを抽出して確認します。同じ主張・URLの再掲は掲載位置を保ってまとめます。新着一覧と媒体の入口は題名・公開情報・リンク先を照合し、解説やFAQの出典は文意・条件・対象者・時刻まで確認します。
+
+```sh
+npm --prefix site run build
+python3 tools/publishing/evidence_inventory.py --dist site/dist --vault '<Vaultのルート>' --output knowledge/local/evidence-audit/corpus.json
+python3 tools/publishing/evidence_review.py start --corpus knowledge/local/evidence-audit/corpus.json --run knowledge/local/evidence-audit/review-<実行ID>
+python3 tools/publishing/evidence_review.py status --run knowledge/local/evidence-audit/review-<実行ID>
+```
+
+三者は同じ公開原典・掲載文を別々に照合し、主張ごとの判定、理由、原文抜粋、修正候補を記録します。確認対象の原典と掲載文をハッシュで固定します。`comparison.json` の `review` と `unverified` は根拠を読み、適切な内容・リンク先へ修正して再照合します。AIの見解に差がある箇所は原文と照らして採否を判断し、原文・掲載位置・判定を記録します。新着の自動表示には公式フィードを使い、記事・FAQなどの解説の変更にはこの照合を行います。原文、実行ログ、私用Vaultの情報は公開リポジトリへ反映しません。
 
 ## GitHub ActionsからCloudflare Pagesへ配信する
 

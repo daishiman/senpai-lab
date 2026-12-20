@@ -33,7 +33,7 @@ CLOUDFLARE_REVIEW_LIMIT = 6
 CLOUDFLARE_DECISIONS = ('review-code', 'verify-conditions', 'no-change')
 # 公開記録や運用設計（README・docs）に明記された、このシステムの運用原則。
 PRINCIPLES = [
-    '一次情報は本人の公開発信（YouTube・note・X）に限る',
+    '週次読みものの根拠には本人の公開YouTubeの文字起こしとnote本文を使い、Xの投稿は題材の候補に使う',
     '根拠のない成果・料金・導入事例を作らない',
     '事業方針・サービス・地域・料金は自動で変更しない',
     'AIの回答は観測として扱い、主張の根拠に使わない',

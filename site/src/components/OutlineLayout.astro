@@ -6,13 +6,21 @@ interface Props {
   label?: string
   class?: string
   as?: 'div' | 'article'
+  wide?: boolean
 }
 
-const { links, label = 'このページの内容', class: className, as: Tag = 'div', ...rest } = Astro.props
+const { links, label = 'このページの内容', class: className, as: Tag = 'div', wide = false, ...rest } = Astro.props
 ---
 
-<Tag class:list={['content-split', 'with-outline', className]} data-outline-layout {...rest}>
+<Tag class:list={['content-split', 'with-outline', { 'wide-outline': wide }, className]} data-outline-layout {...rest}>
   <div class="outline-intro" data-outline-intro><slot name="intro" /></div>
   <PageOutline {label} {links} />
   <slot />
 </Tag>
+
+<style>
+  @media (min-width: 1024px) {
+    .wide-outline > :global(.content-column) { width: calc(100% - var(--content-inset)); }
+    .wide-outline :global(.content-split:not(.with-outline)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>

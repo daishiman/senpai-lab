@@ -7,7 +7,7 @@ import FaqSection from '../../components/FaqSection.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
-import { articleLink, articlePath, articles } from '../../data/articles'
+import { articleLink, articlePath, articles, sectionSources } from '../../data/articles'
 import { nextReadings } from '../../data/content-journey'
 import { resolveEvidenceSources } from '../../data/evidence'
 import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/works'
@@ -28,7 +28,8 @@ const question = relatedPath ? getFaqGroup(relatedPath)?.questions.find(item => 
 if (article.faq && !question) throw new Error(`記事に関連するFAQが見つかりません: ${article.slug}`)
 const faq = getFaqGroup(articlePath(article.slug))
 const contextualReferences = article.sections.flatMap(section => section.references ?? [])
-const contextualUrls = new Set(resolveEvidenceSources(contextualReferences).map(source => source.url))
+const contextualSources = article.sections.flatMap(section => sectionSources(article, section))
+const contextualUrls = new Set(resolveEvidenceSources(contextualReferences, contextualSources).map(source => source.url))
 const additionalSources = resolveEvidenceSources(article.references, article.sources).filter(source => !contextualUrls.has(source.url))
 const citations = resolveEvidenceSources([...contextualReferences, ...article.references], article.sources)
 const contextualLinks = new Set(article.sections.flatMap(section => (section.relatedArticles ?? []).map(articlePath)))
@@ -83,7 +84,7 @@ const entity = {
           )}
           {section.points && <ul class="reading-points">{section.points.map(point => <li><PhraseText text={point} /></li>)}</ul>}
           {section.flow && <ServiceFlow steps={section.flow} label={section.title} />}
-          {!!section.references?.length && <EvidenceLinks references={section.references} compact />}
+          {(!!section.references?.length || !!section.sourceIds?.length) && <EvidenceLinks references={section.references} sources={sectionSources(article, section)} compact />}
           {!!section.relatedArticles?.length && <ul class="reading-related">
             {section.relatedArticles.map(articleLink).map(link => <li><a class="text-link" href={link.href} data-journey="related-reading"><PhraseText text={link.label} /> <span aria-hidden="true">→</span></a></li>)}
           </ul>}

@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
 
+OUTLINE_POLICY = json.loads((Path(__file__).resolve().parents[2] / "site/src/data/outline-policy.json").read_text(encoding="utf-8"))
+
 
 FIXED_BARS = """() => {
   // ヘッダーは上に固定、通常フッターは固定しない。常に見えるSNS欄は通常フッターの外に置き、
@@ -91,21 +93,27 @@ async def inspect(browser, options, route, width, limiter):
             })()""")
             response = await page.goto(options.url + route, wait_until="load")
             await page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-            result = await page.evaluate("""() => {
+            result = await page.evaluate("""({outlineCount, consultationExpected}) => {
               const resources = performance.getEntriesByType('resource');
               const navigation = performance.getEntriesByType('navigation')[0];
               const heading = document.querySelector('main h1');
               const brand = document.querySelector('.brand');
               const headingOffset = heading && brand ? Math.abs(heading.getBoundingClientRect().left - brand.getBoundingClientRect().left) : null;
-              const outlineLayoutOK = [...document.querySelectorAll('[data-page-outline]')].every(outline => {
+              const outlines = [...document.querySelectorAll('[data-page-outline]')];
+              const outlineLayoutOK = outlines.length === outlineCount && outlines.every(outline => {
                 const layout = outline.closest('[data-outline-layout]');
-                const intro = layout?.querySelector('[data-outline-intro]');
-                const body = layout?.querySelector('.content-column');
-                if (!intro || !body) return false;
+                const intro = layout?.querySelector(':scope > [data-outline-intro]');
+                const body = layout?.querySelector(':scope > .content-column');
+                const navigation = outline.querySelector(':scope > nav');
+                if (!intro?.querySelector('h1') || !body || !navigation) return false;
+                const anchors = [...navigation.querySelectorAll('a')].map(link => link.getAttribute('href'));
+                if (!anchors.length || new Set(anchors).size !== anchors.length || anchors.some(anchor => !anchor?.startsWith('#') || !body.contains(document.getElementById(decodeURIComponent(anchor.slice(1)))))) return false;
                 const top = outline.getBoundingClientRect();
                 const start = intro.getBoundingClientRect();
-                const consultation = outline.querySelector('[data-interest-link="outline_contact"]');
-                if (consultation && getComputedStyle(consultation).backgroundColor === 'rgba(0, 0, 0, 0)') return false;
+                const consultations = [...outline.querySelectorAll('[data-interest-link="outline_contact"]')];
+                if (consultations.length !== (consultationExpected ? 1 : 0)) return false;
+                const consultation = consultations[0];
+                if (consultation && (consultation.getAttribute('href') !== '/contact/' || navigation.nextElementSibling !== consultation.parentElement || getComputedStyle(consultation).backgroundColor === 'rgba(0, 0, 0, 0)')) return false;
                 return innerWidth >= 1024
                   ? top.top >= start.top - 1 && top.top <= start.top + 24
                   : top.top >= start.bottom - 1 && body.getBoundingClientRect().top >= top.bottom - 1;
@@ -143,7 +151,8 @@ async def inspect(browser, options, route, width, limiter):
                 lcpMs: window.siteAudit?.lcp ?? null,
                 cls: window.siteAudit?.layoutShift ?? null
               };
-            }""")
+            }""", {"outlineCount": 0 if route in OUTLINE_POLICY["exemptPaths"] else 1,
+                   "consultationExpected": route != "/contact/"})
             # フォントとResizeObserverによる寸法確定を待ち、その時点の判定と寸法を記録する。
             await page.evaluate("() => document.fonts.ready")
             try:

@@ -1,23 +1,27 @@
 ---
 import PageFaq from '../components/PageFaq.astro'
 import PageIntro from '../components/PageIntro.astro'
+import OutlineLayout from '../components/OutlineLayout.astro'
 import Base from './Base.astro'
 
 interface Props {
   title: string
   titleParts?: string[]
   description: string
+  links: { href: string; label: string }[]
 }
 
-const { title, titleParts, description } = Astro.props
+const { title, titleParts, description, links } = Astro.props
 ---
 
-<Base {title} {description}>
-  <PageIntro {title} {titleParts} {description} />
-  <div class="policy-content">
-    <slot />
-    <PageFaq />
-  </div>
+<Base {title} {description} layout="wide">
+  <OutlineLayout {links}>
+    <PageIntro slot="intro" {title} {titleParts} {description} />
+    <div class="content-column policy-content">
+      <slot />
+      <PageFaq />
+    </div>
+  </OutlineLayout>
 </Base>
 
 <style>

@@ -4,27 +4,34 @@ import Policy from '../layouts/Policy.astro'
 
 const title = 'AI活用方針'
 const description = '業務支援や研修でAIを使うときに、事前に決めることと、人が確認することをお伝えします。'
+const links = [
+  { href: '#ai-scope', label: 'AIを使う目的と範囲' },
+  { href: '#supplied-materials', label: 'お預かりする資料の扱い' },
+  { href: '#human-review', label: '結果は人が確認する' },
+  { href: '#approval', label: '自動処理と承認' },
+  { href: '#policy-contact', label: 'ご相談' },
+]
 ---
 
-<Policy {title} {description}>
-  <section>
+<Policy {title} {description} {links}>
+  <section id="ai-scope">
     <h2><PhraseText text={"AIを使う目的と範囲を決める"} /></h2>
     <p><PhraseText text={"最初に普段の業務と困っている箇所を伺い、整理、下書き、手順の補助などにAIが役立つかを確認します。試す作業と、仕上がりを判断する基準を先に決めます。"} /></p>
   </section>
-  <section>
+  <section id="supplied-materials">
     <h2><PhraseText text={"お預かりする資料を扱う"} /></h2>
     <p><PhraseText text={"お客様の資料を使う必要があるときは、利用目的、使うAIサービス、入力する範囲を事前に確認します。試作や研修では、個人名や取引先名を伏せたサンプルを優先します。"} /></p>
     <p><PhraseText text={"実データが必要な場合は、お客様の社内ルールと、利用サービスによる入力データの保存・学習への利用条件を確認し、合意した環境と範囲で取り扱います。社内ルールや利用できる環境・権限によっては、ご希望の仕組みを構築できない場合があります。"} /></p>
   </section>
-  <section>
+  <section id="human-review">
     <h2><PhraseText text={"結果は人が確認する"} /></h2>
     <p><PhraseText text={"そのまま業務で使う前に、元の資料との食い違い、数字や固有名詞、抜けている項目を、人が確認する手順を設けます。公開用の資料は、引用元や第三者の権利も確認します。"} /></p>
   </section>
-  <section>
+  <section id="approval">
     <h2><PhraseText text={"自動で行う処理と承認の場所を決める"} /></h2>
     <p><PhraseText text={"送信・公開や社内データの更新を含む仕組みでは、自動で行える範囲、確認する担当者、承認が必要な操作を実装前に決めます。引き渡し時にも、その確認手順を共有します。"} /></p>
   </section>
-  <section>
+  <section id="policy-contact">
     <h2><PhraseText text={"ご相談"} /></h2>
     <p>社内ルールに沿って進められるか確認したい場合は、<a href="/contact/">相談窓口</a>へ。</p>
     <p>ご連絡時の情報の取り扱いは<a href="/privacy/">プライバシーポリシー</a>をご覧ください。</p>

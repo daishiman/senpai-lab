@@ -15,7 +15,7 @@
 
 ## Googleフォーム
 
-対象は [senpai-lab｜AI活用のご相談](https://docs.google.com/forms/d/1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A/edit) です。[回答シート](https://docs.google.com/spreadsheets/d/1P6U2UCHw0HsxBwQ7uzZyaRWSK4X8MMHvdD-NpGVwb8o/edit) に連携済みです。フォームと回答シートは業務アカウント `manjumoto.daishi@senpai-lab.com` に編集共有し、同アカウントの「新しい回答についてのメール通知を受け取る」を有効にしました。実際のテスト回答を送信し、回答シートの行追加と業務Gmailの受信を確認済みです。回答シートの「ツール → 通知設定 → 編集通知」も、変更時に業務Gmailへその都度通知する設定を保存済みです。
+対象は [SenpAI Lab｜初回無料相談・お問い合わせ](https://docs.google.com/forms/d/1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A/edit) です。[回答シート](https://docs.google.com/spreadsheets/d/1P6U2UCHw0HsxBwQ7uzZyaRWSK4X8MMHvdD-NpGVwb8o/edit) に連携済みです。フォームと回答シートは業務アカウント `manjumoto.daishi@senpai-lab.com` に編集共有し、同アカウントの「新しい回答についてのメール通知を受け取る」を有効にしました。実際のテスト回答を送信し、回答シートの行追加と業務Gmailの受信を確認済みです。回答シートの「ツール → 通知設定 → 編集通知」も、変更時に業務Gmailへその都度通知する設定を保存済みです。
 
 フォーム編集画面で「︙」→「Apps Script」を開き、[google-forms-bridge.gs](google-forms-bridge.gs) を設置・保存します。実際のフォームに紐づく [senpai-lab 問い合わせ同期](https://script.google.com/u/0/home/projects/1YANQY7KRdqG_wuWeIKRXbeaXSxojiYO6jFvuE-5BBNh0ilMCilc4SXJk/edit) を作成し、コードの保存と対象フォームに限定した権限の認可を完了しました。
 
