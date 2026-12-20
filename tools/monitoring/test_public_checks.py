@@ -54,6 +54,14 @@ class PublicChecksTest(unittest.TestCase):
         self.assertTrue({self.origin + name for name in ("/favicon.svg", "/logo.svg", "/background.svg", "/late.js")} <= {call.args[0] for call in fetch.call_args_list})
 
     @patch("public_checks.required_routes", return_value=routes)
+    def test_new_sitemap_page_is_checked_without_local_route_list_entry(self, _):
+        self.routes = self.routes | {"/new-page/"}
+        with patch("public_checks.fetch", side_effect=self.respond) as fetch:
+            result, activated = checks.public_check(self.origin, False, self.config)
+        self.assertEqual((result.status, activated), ("ok", True), result.detail)
+        self.assertIn(self.origin + "/new-page/", {call.args[0] for call in fetch.call_args_list})
+
+    @patch("public_checks.required_routes", return_value=routes)
     def test_partial_publication_does_not_mark_live(self, _):
         issues = {
             "/robots.txt": (b"User-agent: *\nAllow: /\nDisallow: /  # comment\n", "text/plain", []),

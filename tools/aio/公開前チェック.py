@@ -605,17 +605,30 @@ def sitemap_urls(content):
     return urls
 
 
-def llms_issues(content, origin, routes, policies=()):
-    """AI向けの参照先に、正規URLのサービスと読みものが掲載されているか確認する。"""
+def public_sitemap_routes(urls, origin):
+    """公開サイトマップから同一オリジンの正規ページだけを抽出する。"""
+    routes = set()
+    for url in urls:
+        if not url.startswith(origin + "/"):
+            raise ValueError("サイトマップのURLが公開オリジンと一致しません。")
+        route = url.removeprefix(origin)
+        parsed = urlsplit(route)
+        path = unquote(parsed.path)
+        if (route != parsed.path or not route.endswith("/") or parsed.netloc
+                or "//" in path or "\\" in path or any(part in {".", ".."} for part in path.split("/"))
+                or path.startswith(("/admin", "/api")) or path == "/404/"):
+            raise ValueError("サイトマップに公開対象外または正規形式でないURLがあります。")
+        routes.add(route)
+    return routes
+
+
+def llms_issues(content, origin, routes):
+    """AI向けの参照先とビルドした全公開ページの正規URLを照合する。"""
     if not origin:
         return [] if content.strip() == "確認用プレビュー" else ["プレビューのllms.txtに公開情報があります。"]
     links = re.findall(r"(?m)^- \[[^\]]+\]\(([^)\s]+)\)", content)
     available = {origin + route for route in routes}
-    required = {origin + route for route in routes if route.startswith(("/services/", "/articles/"))
-                and route.strip("/").count("/") == 1}
-    required.update(origin + route for route in ("/about/profile/", "/contact/", "/faq/", "/works/", "/works/practice/") if route in routes)
-    required.update(origin + route for route in policies)
-    if len(links) != len(set(links)) or not required.issubset(links) or not set(links).issubset(available):
+    if len(links) != len(set(links)) or set(links) != available:
         return ["llms.txtの正規URLに欠落・重複・公開ページとの不一致があります。"]
     return []
 
@@ -682,7 +695,7 @@ def verify(dist, origin, expected_routes=("/",)):
     if "/articles/" in expected_routes:
         llms = dist / "llms.txt"
         if llms.is_file():
-            failures.extend(llms_issues(llms.read_text(encoding="utf-8"), origin, pages, policies))
+            failures.extend(llms_issues(llms.read_text(encoding="utf-8"), origin, pages))
         else:
             failures.append("llms.txtをビルドに含めてください。")
 

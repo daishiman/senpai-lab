@@ -14,8 +14,8 @@ from xml.etree import ElementTree
 from aio_observations import QUESTION_ROUTES, evidence, questions
 from knowledge import ROOT
 from monitor_common import write_json
-from public_checks import fetch
-from 公開前チェック import Page, required_routes, robots_issues, sitemap_urls
+from public_checks import MAX_ROUTES, fetch
+from 公開前チェック import Page, public_sitemap_routes, required_routes, robots_issues, sitemap_urls
 from verify_deployed import BLOCKED_ROBOTS
 
 PROVIDERS = ('claude', 'codex', 'grok')
@@ -74,10 +74,18 @@ def inspect_public(origin, routes):
                 problems = []
                 if mime not in ('application/xml', 'text/xml'):
                     problems.append('サイトマップがXML形式ではありません')
-                elif urls:
-                    extra['published_urls'] = sorted(urls)
-                if urls != expected:
-                    problems.append(f'公開サイトマップ {len(urls)}ページ／公開予定 {len(expected)}ページ・未収録 {len(expected - urls)}件・予定外 {len(urls - expected)}件')
+                else:
+                    try:
+                        published = public_sitemap_routes(urls, origin)
+                        if len(published) > MAX_ROUTES:
+                            raise ValueError('サイトマップの確認対象が上限を超えています')
+                    except ValueError as error:
+                        problems.append(str(error))
+                    else:
+                        if published:
+                            extra['published_urls'] = sorted(urls)
+                        if expected - urls:
+                            problems.append(f'公開サイトマップ {len(urls)}ページ／公開予定 {len(expected)}ページ・未収録 {len(expected - urls)}件')
             checks.append({'path': path, 'status': 'fail' if problems else 'ok', 'detail': '・'.join(problems) or '確認済み', **extra})
         except (OSError, ValueError, ElementTree.ParseError) as error:
             # 明示的なHTTPエラー等をそのまま表示し、取得不能も欠測として扱う。
@@ -113,12 +121,16 @@ def capture(history, origin, property_url, now, *, force=False, credentials_file
     folder = history / 'search-visibility'
     previous = latest_record(folder.glob('*.json'), origin, now.date())
     routes = required_routes()
+    public = inspect_public(origin, routes)
+    # 実行元のコピーより本番公開が新しい場合も、新設ページを検査対象に加える。
+    sitemap = next((row for row in public if row['path'] == '/sitemap.xml'), {})
+    routes = set(routes) | {url.removeprefix(origin) for url in sitemap.get('published_urls', [])}
     observed_urls = {row.get('url') for row in previous.get('checks', [])}
     if (not force and previous.get('date') == now.date().isoformat() and previous.get('public_checks')
             and previous.get('judged_count') == previous.get('total') and previous.get('sitemap_registered') is not None
+            and previous['public_checks'] == public
             and observed_urls == {origin + route for route in routes}):
         return previous
-    public = inspect_public(origin, routes)
     checks, registered = [], None
     if property_url in (f'sc-domain:{urlsplit(origin).hostname}', origin + '/'):
         sys.path.insert(0, str(ROOT / 'tools/analytics'))

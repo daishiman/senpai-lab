@@ -5,7 +5,7 @@ import interest from '../../site/src/data/interest.json' with { type: 'json' };
 import { badge, change, chartStyles, dataTable, escape, finite, lineChart, meter, number, rankedBars, rate, shortDate, statTile } from './charts.mjs';
 import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles } from './layout.mjs';
 import { trendPage, historyStyles } from './history-panel.mjs';
-import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName } from './analytics-pages.mjs';
+import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, publishedPageRows, publishedPagesSummary } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationHistory } from './operation-history.mjs';
@@ -140,8 +140,8 @@ function trafficGroups(page) {
   ];
 }
 
-function trafficPageCard(page, groups, hasRelatedRecords) {
-  const name = pageName(page.path);
+function trafficPageCard(page, groups, hasRelatedRecords, catalog) {
+  const name = pageName(page.path, catalog);
   const recordedCount = groups.filter(([, , rows]) => rows.length).length;
   const details = recordedCount
     ? `<details class="traffic-records"><summary>関連情報を見る <span>${recordedCount}項目</span></summary><div class="traffic-records-content">${groupedTables(groups, 5, '取得・記録済みの行がない項目', name ?? page.path)}</div></details>`
@@ -152,14 +152,18 @@ function trafficPageCard(page, groups, hasRelatedRecords) {
     ${details}</article>`;
 }
 
-function traffic(pages) {
-  const cards = list(pages).slice(0, 15).map(page => ({ page, groups: trafficGroups(page) }));
+function traffic(pages, publicRows, catalog) {
+  // 公開ページは全件。過去に観測されたページも従来の上位15件を残す。
+  const observed = list(pages).filter((page, index) => index < 15 || catalog.has(pageKey(page.path)));
+  const known = new Set(observed.map(page => pageKey(page.path)));
+  const cards = [...observed, ...publicRows.filter(page => !known.has(page.path))]
+    .map(page => ({ page, groups: trafficGroups(page) }));
   const hasRelatedRecords = cards.some(({ groups }) => groups.some(([, , rows]) => rows.length));
   const unavailable = cards.length && !hasRelatedRecords
     ? '<p class="data-empty data-empty-group"><strong>各ページの関連記録</strong><span>流入元・検索語・本文の反応・期間中の編集記録の取得・記録済みの行がありません。</span></p>' : '';
   return `<section id="traffic" class="analytics-detail-panel"><h3>閲覧の増減と関連する情報</h3>
     <p class="muted">流入元・検索語・本文の反応をページごとに比較します。各集計の対象日と計測条件は異なります。因果関係は追加検証が必要です。</p>
-    ${cards.length ? `<div class="traffic-list">${cards.map(({ page, groups }) => trafficPageCard(page, groups, hasRelatedRecords)).join('')}</div>${unavailable}`
+    ${cards.length ? `<div class="traffic-list">${cards.map(({ page, groups }) => trafficPageCard(page, groups, hasRelatedRecords, catalog)).join('')}</div>${unavailable}`
       : '<p class="data-empty">集計を待っています。</p>'}</section>`;
 }
 
@@ -545,7 +549,7 @@ function compactContactSummary(contacts) {
   return `<section><div class="panel-top"><h2>受信した連絡</h2><a href="/admin/analytics/?view=contacts">受信一覧へ →</a></div><div class="tiles compact-tiles">${tiles.map(([label,value])=>statTile({label,value,note:'台帳登録済み'})).join('')}</div></section>`;
 }
 
-function summaryPage(snapshot, trend, recs, notes, contacts, cases) {
+function summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows) {
   const gaScope = snapshot.configured.includes('GA4') ? snapshot.scopes.ga4 : null;
   const searchScope = snapshot.configured.includes('Search Console') ? snapshot.scopes.overall : null;
   const recent = key => series(trend, key).slice(-28);
@@ -556,7 +560,7 @@ function summaryPage(snapshot, trend, recs, notes, contacts, cases) {
     tile('検索クリック', searchScope, rows => total(rows, 1), recent('clicks')),
   ];
   return `<section class="overview-focus"><div class="panel-top"><div><h2>直近7日の成果</h2><p class="muted">前の7日と比較・小さな線は28日の推移${gaScope ? `・訪問 ${shortDate(gaScope.end)}まで` : ''}${searchScope ? `・検索 ${shortDate(searchScope.end)}まで` : ''}</p></div><a href="/admin/analytics/?view=trend">過去の推移を見る →</a></div><div class="tiles">${tiles.join('')}</div></section>
-  <div class="overview-next">${compactContactSummary(contacts)}<section><div class="panel-top"><h2>優先して取り組むこと</h2><a href="/admin/analytics/?view=actions">施策をすべて見る →</a></div>${hero(recs[0], notes)}</section></div>`;
+  <div class="overview-next">${compactContactSummary(contacts)}<section><div class="panel-top"><h2>優先して取り組むこと</h2><a href="/admin/analytics/?view=actions">施策をすべて見る →</a></div>${hero(recs[0], notes)}</section></div>${publishedPagesSummary(publicRows, gaScope)}`;
 }
 
 function contactAction(contacts, cases) {
@@ -614,13 +618,16 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
   const ai = object(insights.ai) ? insights.ai : {};
   const notes = ai.status === 'generated' && object(ai.actions) ? ai.actions : {};
   const scopes = snapshot.scopes;
+  const catalog = publishedPageCatalog(journey);
+  const gaScope = snapshot.configured.includes('GA4') ? scopes.ga4 : null;
+  const publicRows = publishedPageRows(catalog, gaScope);
   let body;
   switch (view) {
     case 'trend': body = trendPage(trend, params); break;
     case 'traffic':
-      body = trafficOverview(scopes.ga4) + (snapshot.configured.includes('GA4') && scopes.ga4 ? `<section class="traffic-details"><h2>ページ・流入の詳しい記録</h2>
-        <details class="more analytics-disclosure" open><summary>ページ別の変化と関連情報を見る</summary>${traffic(snapshot.traffic ?? [])}</details>
-        <details class="more analytics-disclosure"><summary>Google Analyticsの集計表を見る</summary>${ga(scopes.ga4)}</details></section>` : '');
+      body = trafficOverview(gaScope, catalog) + (gaScope || publicRows.length ? `<section class="traffic-details"><h2>ページ・流入の詳しい記録</h2>
+        <details class="more analytics-disclosure" open><summary>ページ別の変化と関連情報を見る</summary>${traffic(gaScope ? snapshot.traffic ?? [] : [], publicRows, catalog)}</details>
+        ${gaScope ? `<details class="more analytics-disclosure"><summary>Google Analyticsの集計表を見る</summary>${ga(gaScope)}</details>` : ''}</section>` : '');
       break;
     case 'reach': body = renderReachSummary(cases, snapshot); break;
     case 'destinations': body = destinationsPage(scopes.ga4); break;
@@ -634,7 +641,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'journey': body = renderContentJourney(journey, scopes.ga4); break;
     case 'improvements': body = improvementSection(list(insights.improvements).filter(object), recs); break;
     case 'system': body = systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations) + monitorHistory(snapshot.history ?? insights.history); break;
-    default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases);
+    default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows);
   }
   return renderAdminShell({ ...dashboardHeader(input, view, message), body, emailLogin });
 }

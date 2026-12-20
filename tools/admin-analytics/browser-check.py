@@ -32,6 +32,11 @@ def main():
                     assert allowed.status == 200
                     assert page.get_by_role('heading', name='今日の要点', exact=True).is_visible()
                     assert page.get_by_role('heading', name='直近7日の成果').is_visible()
+                    page.get_by_text('公開ページ一覧（4件）', exact=True).click()
+                    public_pages = page.get_by_role('table', name='現在の公開ページと取得済みの閲覧記録')
+                    assert public_pages.is_visible()
+                    assert '未取得' in public_pages.get_by_role('row').filter(has_text='業務の具体例').inner_text()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 公開ページ一覧で横にあふれます'
                     assert not page.get_by_role('heading', name='Google Analytics', exact=True).count()
                     assert 'no-store' in allowed.headers['cache-control']
                     def open_view(view, expected):
@@ -108,7 +113,11 @@ def main():
                     page.get_by_role('radio',name='自分だけに確認送信',exact=False).check()
                     assert page.get_by_role('button',name='Gmailから送信する').is_visible()
                     if width == 375:
-                        page.get_by_label('問い合わせ内容の必要部分をMacのCodexへ渡して下書きを作成することを確認しました。').check()
+                        consent = page.locator('input[name="ai_confirm"]')
+                        consent_label = consent.locator('xpath=..').inner_text()
+                        assert '個人情報に関する請求や本人確認資料を含まない' in consent_label
+                        assert 'MacのCodexへ渡します' in consent_label
+                        consent.check()
                         page.get_by_role('button',name='AIで返信文を作成（Codex）').click()
                         assert page.get_by_text('Codexの作成待ち',exact=True).is_visible()
                         page.get_by_role('link',name='AI下書きの状況を更新').click()

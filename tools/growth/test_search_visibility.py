@@ -53,6 +53,43 @@ class SearchVisibilityTest(unittest.TestCase):
         self.assertIsNone(visibility.inspect_index(ORIGIN, 'site', ['/'], inspect, lambda: None)[1])
         self.assertIsNone(visibility.inspect_index(ORIGIN, 'site', ['/'], lambda _: {'inspectionResult':{'indexStatusResult':{}}}, lambda: {})[0][0]['verdict'])
 
+    def test_new_public_routes_are_discovered_without_local_registration(self):
+        home = (f'<title>senpai-lab</title><link rel="canonical" href="{ORIGIN}/">'.encode(), 'text/html', [])
+        robots = (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', [])
+
+        def sitemap(*urls):
+            return ('<urlset>' + ''.join(f'<url><loc>{url}</loc></url>' for url in urls) + '</urlset>').encode(), 'application/xml', []
+
+        routes = ['/', '/new-page/', '/articles/new-reading/']
+        urls = [ORIGIN + route for route in routes]
+        with patch.object(visibility, 'fetch', side_effect=[home, robots, sitemap(*urls)]):
+            public = visibility.inspect_public(ORIGIN, {'/'})
+        self.assertEqual(public[-1]['status'], 'ok')
+        self.assertEqual(set(public[-1]['published_urls']), set(urls))
+        with patch.object(visibility, 'fetch', side_effect=[home, robots, sitemap(*urls)]):
+            missing = visibility.inspect_public(ORIGIN, {'/', '/planned/'})
+        self.assertEqual(missing[-1]['status'], 'fail')
+        self.assertIn('未収録 1件', missing[-1]['detail'])
+        with patch.object(visibility, 'fetch', side_effect=[home, robots, sitemap(*urls, 'https://other.invalid/')]):
+            invalid = visibility.inspect_public(ORIGIN, {'/'})
+        self.assertEqual(invalid[-1]['status'], 'fail')
+        self.assertNotIn('published_urls', invalid[-1])
+
+        def inspected(origin, property_url, routes, *_args):
+            return [{'url': origin + route, 'verdict': 'PASS'} for route in sorted(routes)], True
+
+        with patch.object(visibility, 'required_routes', return_value={'/'}), \
+                patch.object(visibility, 'inspect_public', side_effect=[public[:2] + [{**public[-1], 'published_urls': [urls[0]]}], public, public]), \
+                patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN': 'fixture'}), \
+                patch.object(visibility, 'inspect_index', side_effect=inspected) as inspect:
+            first = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW)
+            self.assertEqual(first['total'], 1)
+            newer = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW)
+            self.assertEqual((newer['status'], newer['total']), ('ok', 3))
+            self.assertEqual({row['url'] for row in newer['checks']}, set(urls))
+            self.assertEqual(visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW), newer)
+            self.assertEqual(inspect.call_count, 2)
+
     def test_capture_unknown_is_distinct_from_zero_and_success_is_cached(self):
         all_ok = [{'path': '/', 'status': 'ok', 'detail': 'ok'}]
         with patch.object(visibility, 'required_routes', return_value={'/'}), patch.object(visibility, 'inspect_public', return_value=all_ok):
