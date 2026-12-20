@@ -77,7 +77,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'regional-consultation',
-        question: '明石・神戸以外の兵庫県内や大阪市周辺、その他の地域でもAI活用の相談はできますか？',
+        question: '兵庫県内やほかの地域でもAI導入・業務効率化を相談できますか？',
         answer: `はい。${site.contact.meeting}`,
         references: [],
       },
@@ -103,7 +103,7 @@ const curatedFaqGroups = {
     questions: [
       {
         id: 'before-choosing',
-        question: '明石でAI導入を検討していますが、何をAIに任せるか決まっていなくても相談できますか？',
+        question: '明石・兵庫県内でAI導入を検討しています。何をAIに任せるか決まっていなくても相談できますか？',
         answer: "はい。明石や兵庫県内・大阪市周辺では、対面またはオンラインでご相談いただけます。見直したい仕事が一つあれば、そこから相談できます。",
         points: [
           "普段は誰が、何を使って進めているか。",

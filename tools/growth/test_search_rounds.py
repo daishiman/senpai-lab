@@ -28,14 +28,24 @@ class SearchRoundsTest(unittest.TestCase):
     def test_plan_is_broad_fixed_and_rotating(self):
         self.assertIn('Q267', r.QUESTION_FIXED)
         self.assertIn('Q305', r.QUESTION_FIXED)
-        self.assertTrue({'S139', 'S190'} <= set(r.WEB_FIXED))
+        self.assertTrue({'S139', 'S190', 'S203', 'S204'} <= set(r.WEB_FIXED))
+        self.assertIn('Q308', r.QUESTION_FIXED)
+        self.assertEqual(r.QUESTION_ROUTES['Q308'], '/')
+        self.assertEqual(r.QUESTION_ROUTES['Q283'], '/services/workflows/')
+        self.assertEqual(r.focus_for('Q308')['primaryPath'], '/')
+        self.assertTrue({'S139','S190','S135','S136','S111','S123','S041','S137'} <= set(r.WEB_FIXED))
+        self.assertTrue({'Q305','Q265','Q267','Q271'} <= set(r.QUESTION_FIXED))
+        self.assertEqual(self.web['S203']['検索語'], '兵庫 AI 業務効率化')
+        self.assertEqual(self.web['S203']['照合先'], '/')
+        self.assertEqual(self.web['S204']['検索語'], '兵庫 AI 業務効率化 導入支援')
+        self.assertEqual(self.web['S204']['照合先'], '/services/ai-adoption/')
         self.assertEqual({self.web[key]['検索語'] for key in r.WEB_FIXED if key in ('S135', 'S136', 'S137')},
                          {'明石 AI 業務効率化', '明石 AI 導入支援', '明石 AI'})
         seen_q, seen_s = set(), set()
         for offset in range(40):
             for hour in r.HOURS:
                 qs, ss = r.plan(r.ROOT, DAY+timedelta(days=offset), hour)
-                self.assertEqual((len(set(qs)),len(set(ss))), (8,12))
+                self.assertEqual((len(set(qs)),len(set(ss))), (9,14))
                 self.assertTrue(set(r.QUESTION_FIXED) <= set(qs))
                 self.assertTrue(set(r.WEB_FIXED) <= set(ss))
                 for region, group in r.region_rotation(r.ROOT).items():
@@ -108,6 +118,8 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(list(r.repeated_misses([a,b])),[[a,b]])
         self.assertEqual(list(r.repeated_misses([a,{**b,'position':1}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'plan_version':'old'}])),[])
+        self.assertEqual(list(r.repeated_misses([{**a,'hit':False},{**b,'hit':False,'plan_version':'old'}])),[])
+        self.assertEqual(len(list(r.repeated_misses([{**a,'hit':False},{**b,'hit':False}]))),1)
         options=[{'scope':'aio','path':'/services/training/','source':{'region':region}} for region in ('神戸','明石')]
         self.assertEqual(r.select_improvement(options,[],{})[0],options[1])
         other = {**options[0], 'path':'/services/workflows/'}

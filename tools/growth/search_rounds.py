@@ -56,8 +56,8 @@ def priority_intents(root=ROOT):
                     raise ValueError(f'AI質問の相談・認知区分を確認してください: {identifier}')
                 seen[kind].add(identifier)
                 fixed[kind] += frequency == 'fixed'
-    if fixed != {'web': 8, 'ai': 4}:
-        raise ValueError('固定観測はWeb検索8語・AI質問4問にしてください')
+    if fixed != {'web': 10, 'ai': 5}:
+        raise ValueError('固定観測はWeb検索10語・AI質問5問にしてください')
     return clusters
 
 
@@ -79,7 +79,7 @@ REGIONAL_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
 MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS
 REGIONAL_QUESTION_IDS = BUYER_QUESTION_IDS | FOCUSED_QUESTION_IDS
 MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS
-PLAN_VERSION = 'akashi-first-kobe-hyogo-20261220'
+PLAN_VERSION = 'akashi-first-hyogo-efficiency-20261221'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode')
 CLI_FALLBACK = {'chatgpt-web': 'codex', 'gemini-web': 'gemini', 'claude-web': 'claude', 'grok-web': 'grok'}
@@ -153,7 +153,7 @@ def regional_selection(rows, fixed, rotations, day, hour):
 def plan(root, day, hour):
     qrows, wrows = questions(root), web_catalog(root)
     regional = region_rotation(root)
-    # 毎回の件数を維持しながら明石の定点と神戸・兵庫県の重点質問を比較する。
+    # 明石の定点を維持し、兵庫県の業務効率化・導入支援を固定して地域別の重点質問を比較する。
     return (
         regional_selection(set(qrows) & REGIONAL_QUESTION_IDS, QUESTION_FIXED,
             [group['ai'] for group in regional.values()], day, hour) + selected(set(qrows) & TOPIC_QUESTION_IDS, (), 1, day, hour),
@@ -697,10 +697,9 @@ def repeated_misses(rows):
     for observations_by_slot in grouped.values():
         slots = sorted(observations_by_slot)[-2:]
         group = [observations_by_slot[slot] for slot in slots]
-        if len(group) != 2:
+        if len(group) != 2 or group[0].get('plan_version') != group[1].get('plan_version'):
             continue
-        if not any(row['hit'] for row in group) or (group[0].get('plan_version') == group[1].get('plan_version')
-                and all(not row['hit'] or (observed_rank(row) or 0) > 1 for row in group)):
+        if all(not row['hit'] or (observed_rank(row) or 0) > 1 for row in group):
             yield group
 
 

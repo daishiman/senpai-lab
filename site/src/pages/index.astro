@@ -33,7 +33,7 @@ const entity = {
   <div class="hero-surface" data-interest-section="home_intro">
     <div class="frame hero">
       <div class="hero-copy">
-        <p class="hero-label">明石を拠点に、兵庫県内・大阪市周辺を中心にAI業務効率化を支援</p>
+        <p class="hero-label">明石を拠点に、神戸など兵庫県内・大阪市周辺を中心に企業のAI業務効率化を支援</p>
         <MotionHeading as="h1" motion="stagger"><span class="motion-phrase">AIを活かし、人が育つ。</span><span class="motion-phrase">会社が変わる。</span></MotionHeading>
         <div class="hero-lede">
           <p><PhraseText text={`人手不足、仕事の偏り、対応の遅れなど、現場の課題を一緒に整理します。${site.workflowPrinciple}`} /></p>
@@ -57,9 +57,10 @@ const entity = {
     <section id="services" class="services" aria-labelledby="services-title" tabindex="-1" data-interest-section="home_services">
       <div class="services-heading">
         <MotionHeading as="h2" motion="reveal" id="services-title">業務の困りごとから<br />支援を探す</MotionHeading>
+        <p class="subtle"><PhraseText text="AI導入・業務改善、業務自動化、社員向けAI研修から、今の仕事に合う支援を選べます。" /></p>
         <p class="section-count"><SectionCount count={servicesInDisplayOrder.length} />つの支援</p>
         <ServiceGuide />
-        <SiteLink class="text-link" href="/services/">サービス一覧・料金の目安 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/services/">AI業務効率化の支援内容・料金 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
       <ul class="service-links" data-motion-line>
         {servicesInDisplayOrder.map(item => (
