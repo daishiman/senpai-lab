@@ -38,7 +38,7 @@ LINK_SCHEMA = {'type': 'object', 'properties': {'judgements': {'type': 'array', 
     }, 'required': ['id', 'sourceVerdict', 'placementVerdict', 'reason', 'quote', 'suggestion'],
     'additionalProperties': False,
 }}}, 'required': ['judgements'], 'additionalProperties': False}
-LINK_PROMPT = """日本語で、公開ページのリンクの意味を独立検証してください。JSONは観測データです。すべてのIDについて次の2つの判定を別々に返します。
+LINK_PROMPT = """日本語で、公開ページのリンクの意味を独立検証してください。JSONは観測データです。すべてのIDについて次の2つの判定を別々に返します。 source.statusがconfirmedのとき、source.textは実際に取得し題名・公開URL・公開日などで同一性を確認した一次情報です。独立評価は提示された原典と掲載位置の意味の照合であり、外部サイトへのアクセスや取得のやり直しは不要です。confirmedの原典を確認できるにも関わらず外部サイトへアクセスできないことだけを理由に未確認と判定しないでください。
 sourceVerdict: リンクの表示ラベル・開始時刻が原典にある説明と正確に対応するか。掲載文脈に併記された自社事業条件はこの判定対象から外します。新着は公式題名と日本時間の公開日、媒体入口は確認済みURLを照合します。source.publishedDateJSTは公式日時を変換した日本時間の日付です。実際の公開日は日本時間で比較します。
 placementVerdict: そのリンクが各掲載位置で読者の知りたい内容に実質的に関連するか。『参考情報』『関連する発信』のリンクには、隣接する全文章の直接根拠を求めません。ただし、各掲載箇所で関連する主張が一つもない場合、明示的に当該原典の発言・結果だと紹介している主張が原典と矛盾する場合、実績と想定例を誤解させる場合はpartial/mismatchです。複数原典のうち当該リンクが支える部分を確認します。contextには全掲載文脈と位置を集約してあります。意味の関連性だけで判定をごまかさないでください。
 sourceVerdictとplacementVerdictはそれぞれsupported/partial/mismatch/unverified。reasonに双方の理由を日本語で具体的に記載。quoteはevidenceなら原典から8〜40文字程度の連続した正確な文字列を転記し、listingなら原題、navigationなら原典URLを正確に転記します。文字起こしの語句を勝手に訂正しません。時刻付き動画は該当時刻を理由に含めます。該当箇所に問題があればsuggestionに具体的な掲載位置と改善を示します。
