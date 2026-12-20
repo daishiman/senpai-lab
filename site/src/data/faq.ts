@@ -116,7 +116,7 @@ const curatedFaqGroups = {
       {
         id: 'adoption-price-and-duration',
         question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
-        answer: `${adoptionPriceLabel}が費用の目安です。対象業務や支援内容によって異なります。仕事の流れを確認し、試作した結果を確かめてから改善するため、必要な期間は個別にご相談します。利用するAIもお客様の業務や環境に合わせて検討します。`,
+        answer: `${adoptionPriceLabel}が費用の目安です。対象業務や支援内容によって異なります。${site.toolPolicy.usageFeeNote}仕事の流れを確認し、試作した結果を確かめてから改善するため、必要な期間は個別にご相談します。利用するAIもお客様の業務や環境に合わせて検討します。`,
         references: [],
       },
       {
@@ -201,7 +201,7 @@ const curatedFaqGroups = {
       {
         id: 'included-workflow-support',
         question: '月額料金には、どのような対応が含まれますか？',
-        answer: '構築した仕組みを実務で使っていただいた結果や改善点をもとに、調整を重ねる支援に加え、次の対応が含まれます。',
+        answer: `構築した仕組みを実務で使っていただいた結果や改善点をもとに、調整を重ねる支援に加え、次の対応が含まれます。${site.toolPolicy.usageFeeNote}`,
         points: workflow.agreement.conditions,
         example: workflow.agreement.scopeNote,
         references: [],
@@ -280,7 +280,7 @@ const curatedFaqGroups = {
       {
         id: 'training-company-cost-and-format',
         question: '明石・神戸の企業が社員向けAI研修を依頼するときの料金と開催方法は？',
-        answer: `料金は2時間${new Intl.NumberFormat('ja-JP').format(trainingPrice.amount)}円（税抜）からです。参加人数・開催方法・時間に応じて個別にお見積もりします。${site.contact.meeting}`,
+        answer: `料金は2時間${new Intl.NumberFormat('ja-JP').format(trainingPrice.amount)}円（税抜）からです。参加人数・開催方法・時間に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}${site.contact.meeting}`,
         references: [],
       },
       {
