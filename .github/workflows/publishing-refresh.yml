@@ -225,8 +225,11 @@ jobs:
           for attempt in {1..8}; do
             deployed=$(curl --max-time 8 --proto '=https' -fsS "$SITE_ORIGIN/release-check.txt?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true)
             if [[ "$deployed" == "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]; then
-              python3 tools/publishing/verify_deployed.py --dist site-dist --origin "$SITE_ORIGIN"
-              exit 0
+              # 配信マーカーと各HTML・資産は反映時刻が異なることがある。
+              # 一時的な不一致でも検査を省略せず、全件一致するまで再確認する。
+              if python3 tools/publishing/verify_deployed.py --dist site-dist --origin "$SITE_ORIGIN"; then
+                exit 0
+              fi
             fi
             echo "配信反映を待っています（$attempt/8）"
             sleep 8
