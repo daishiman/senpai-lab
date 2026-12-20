@@ -9,9 +9,10 @@ interface Props {
   conditions?: string[]
   scopeNote?: string
   sharedPlanSupport?: string
+  deliveryNote?: string
 }
 
-const { prices, compact = false, conditions, scopeNote, sharedPlanSupport } = Astro.props
+const { prices, compact = false, conditions, scopeNote, sharedPlanSupport, deliveryNote } = Astro.props
 const yen = new Intl.NumberFormat('ja-JP')
 const commonEstimateNote = prices.length > 1 && prices.every(price => price.estimateNote === prices[0].estimateNote) ? prices[0].estimateNote : undefined
 const firstPrice = prices[0]
@@ -51,6 +52,7 @@ const format = (amount: number) => `${yen.format(amount)}円〜`
   ))}
 </ul>
 {commonEstimateNote && <p class="common-estimate-note"><PhraseText text={commonEstimateNote} /></p>}
+{deliveryNote && <div class="delivery-note"><strong>研修の開催方法と出張費</strong><p><PhraseText text={deliveryNote} /></p></div>}
 <p class="separate-usage-fee"><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
 {conditions && <details class="price-conditions" open={!compact}>
   <summary>契約に含まれるもの</summary>
@@ -92,6 +94,8 @@ const format = (amount: number) => `${yen.format(amount)}円〜`
   .compact .price-amount { padding-top: .65rem; }
   .compact .rate strong { font-size: clamp(1.4rem, 2.5vw, 1.8rem); font-size: clamp(1.4rem, 11cqi, 1.8rem); }
   .common-estimate-note { margin: .6rem 0 0; color: var(--muted); font-size: var(--type-small); }
+  .delivery-note { margin: .8rem 0; font-size: var(--type-small); }
+  .delivery-note p { margin: .3rem 0 0; }
   .separate-usage-fee { margin: .65rem 0 0; color: var(--text); font-size: var(--type-small); font-weight: 600; }
   .common-plan-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; margin: .5rem 0 .65rem; padding: .7rem 1rem; border-left: .25rem solid var(--accent); border-radius: .35rem; background: var(--surface-alt); font-size: var(--type-body); font-weight: 650; color: var(--accent); }
   .common-plan-term strong { font-size: 1.35em; font-weight: 750; white-space: nowrap; }

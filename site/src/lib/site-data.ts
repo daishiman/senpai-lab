@@ -75,7 +75,7 @@ const service = z.object({
   examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
   additionalExamples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
   approach: z.array(z.object({ title: text, description: text })).min(1),
-  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional() }),
+  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional(), deliveryNote: text.optional() }),
 })
 
 // 代表本人のアカウントだけを持つ。Peatixはグループ（団体）のページなので works.ts で管理する。

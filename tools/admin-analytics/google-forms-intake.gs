@@ -16,11 +16,15 @@ function configureIntakeForm() {
       specs.push({ key:'section_'+index, title:section.title, type:index ? 'PAGE_BREAK' : 'SECTION_HEADER' });
       specs = specs.concat(section.items);
     });
+    // 旧日程項目は回答を保持するため送信後に到達できない末尾の区分へ移す。
+    specs.push({key:'section_retired_schedule',title:'旧日程項目（回答履歴保存用）',type:'PAGE_BREAK',retiredSection:true});
+    specs = specs.concat(INTAKE_FORM_SCHEMA.retiredItems.map(function(spec){return Object.assign({},spec,{retired:true});}));
     var resolved = {}, used = {};
     specs.forEach(function(spec) {
       var storedId = props.getProperty('INTAKE_ITEM_'+spec.key);
-      var targetId = spec.existingId || storedId;
+      var targetId = spec.existingId || storedId || (spec.retired && spec.verifiedId);
       var matches = old.filter(function(item) { return targetId ? String(item.getId()) === String(targetId) : item.getTitle() === spec.title; });
+      if (spec.retired && !matches.length && !storedId) return;
       if ((targetId && matches.length !== 1) || matches.length > 1) throw new Error('質問を確認してください: '+spec.title);
       if (matches.length) {
         var item = matches[0];
@@ -30,7 +34,7 @@ function configureIntakeForm() {
     });
     var unrecognized = old.filter(function(item) { return !used[item.getId()]; });
     if (unrecognized.length) throw new Error('未対応の既存項目があります: '+unrecognized.map(function(item){return item.getTitle();}).join(' / '));
-    specs.forEach(function(spec, index) {
+    specs.filter(function(spec){return !spec.retired || resolved[spec.key];}).forEach(function(spec, index) {
       var item = resolved[spec.key];
       if (!item) {
         if (spec.type === 'SECTION_HEADER') item = form.addSectionHeaderItem();
@@ -45,6 +49,11 @@ function configureIntakeForm() {
         props.setProperty('INTAKE_ITEM_'+spec.key,String(item.getId()));
         item = form.getItemById(item.getId());
       }
+      if (spec.retired) {
+        form.moveItem(item.getIndex(),index);
+        props.setProperty('INTAKE_ITEM_'+spec.key,String(item.getId()));
+        return;
+      }
       item.setTitle(spec.title).setHelpText(spec.help || '');
       var field = null;
       if (spec.type === 'TEXT') {
@@ -53,6 +62,12 @@ function configureIntakeForm() {
           var validation = FormApp.createTextValidation();
           if (spec.validation === 'email') validation.requireTextIsEmail();
           if (spec.validation === 'url') validation.requireTextIsUrl();
+          if (spec.validation === 'hour-slot') {
+            var slots=[];
+            for (var hour=0;hour<24;hour++) slots.push(String(hour).padStart(2,'0')+':00[〜～-]'+String(hour+1).padStart(2,'0')+':00');
+            validation.requireTextMatchesPattern('^20[0-9]{2}/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01]) ('+slots.join('|')+')$')
+              .setHelpText('例：2026/12/22 10:00〜11:00 のように、日本時間で1時間の候補枠をご記入ください。');
+          }
           field.setValidation(validation.build());
         }
       } else if (spec.type === 'PARAGRAPH_TEXT') field = item.asParagraphTextItem();
@@ -65,6 +80,7 @@ function configureIntakeForm() {
       props.setProperty('INTAKE_ITEM_'+spec.key,String(item.getId()));
       resolved[spec.key]=item;
     });
+    resolved.section_retired_schedule.asPageBreakItem().setGoToPage(FormApp.PageNavigationType.SUBMIT);
     props.setProperties({EMAIL_ITEM_ID:String(resolved.email.getId()),MESSAGE_ITEM_ID:String(resolved.message.getId()),NAME_ITEM_ID:String(resolved.name.getId()),SUBJECT_ITEM_ID:String(resolved.services.getId())});
     form.setDescription(INTAKE_FORM_SCHEMA.description);
     form.setShuffleQuestions(false).setProgressBar(true);

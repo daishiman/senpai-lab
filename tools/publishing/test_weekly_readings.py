@@ -98,10 +98,14 @@ class WeeklyReadingTest(unittest.TestCase):
 
     def test_semantic_evaluation_requires_all_four_checks(self):
         checks = {name: True for name in weekly.CHECK_NAMES}
-        self.assertTrue(weekly.review_passed({'passed': True, 'checks': checks}))
-        self.assertFalse(weekly.review_passed({'passed': True, 'checks': {**checks, 'source_alignment': False}}))
-        self.assertFalse(weekly.review_passed({'passed': 'true', 'checks': checks}))
-        self.assertFalse(weekly.review_passed({'passed': True, 'checks': []}))
+        rules = weekly.editorial_feedback.load_rules(weekly.ROOT, 'article')
+        feedback = {rule['id']: {'passed': True, 'evidence': '原文を確認した'} for rule in rules}
+        valid = {'passed': True, 'checks': checks, 'feedback_checks': feedback}
+        self.assertTrue(weekly.review_passed(valid, rules))
+        self.assertFalse(weekly.review_passed({**valid, 'checks': {**checks, 'source_alignment': False}}, rules))
+        self.assertFalse(weekly.review_passed({**valid, 'passed': 'true'}, rules))
+        self.assertFalse(weekly.review_passed({**valid, 'checks': []}, rules))
+        self.assertFalse(weekly.review_passed({**valid, 'feedback_checks': {}}, rules))
 
     def test_core_message_is_one_sentence_and_recorded(self):
         self.assertEqual(self.validate()['coreMessage'], self.draft['coreMessage'])

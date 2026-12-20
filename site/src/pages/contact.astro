@@ -16,7 +16,7 @@ const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.
 const consultationSteps = [
   { title: '相談内容を送る', description: '困っている仕事と現在の流れをお聞かせください。' },
   { title: '内容を確認する', description: 'メールで返信します。' },
-  { title: '面談の日程を調整する', description: '必要に応じて面談の候補日をお送りします。' },
+  { title: '面談の日程を調整する', description: '候補日時をもとに面談日を調整します。' },
 ]
 
 const outline = [
@@ -38,7 +38,7 @@ const outline = [
           <div class="channel">
             <div>
               <h3>Googleフォーム</h3>
-              <p><PhraseText text="支援内容や面談希望などを選択できます。メールで返信します。" /></p>
+              <p><PhraseText text="支援内容と面談の候補日時を入力できます。メールで返信します。" /></p>
             </div>
             <a class="action" href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">無料相談を申し込む <span aria-hidden="true">↗</span></a>
           </div>
@@ -65,13 +65,13 @@ const outline = [
         <dl class="consultation-details">
           <div>
             <dt>返信と日程調整</dt>
-            <dd><p>{site.contact.initialConsultation}</p><p>受付順にメールで返信し、所要時間をお伝えします。</p></dd>
+            <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>受付順にメールで返信し、所要時間をお伝えします。</p></dd>
           </div>
           <div>
-            <dt>訪問・オンライン</dt>
+            <dt>初回相談の訪問・オンライン</dt>
             <dd>
               <p><PhraseText text={site.contact.meeting} /></p>
-              <p><PhraseText text={"対面をご希望の場合は市区町村を、オンラインをご希望の場合はその旨をお知らせください。"} /></p>
+              <p><PhraseText text={"面談の候補日時は1時間の枠で最大5件お知らせください。対面をご希望の場合は住所・施設名・最寄り駅などをお知らせください。"} /></p>
             </dd>
           </div>
           <div>
@@ -82,7 +82,7 @@ const outline = [
         {pricedServices.length > 0 && (
           <details class="related-sources">
             <summary>各サービスの料金の目安を見る</summary>
-            {pricedServices.map(service => service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} compact />)}
+            {pricedServices.map(service => service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} deliveryNote={service.agreement.deliveryNote} compact />)}
           </details>
         )}
       </section>

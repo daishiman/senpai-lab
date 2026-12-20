@@ -74,7 +74,7 @@ const entity = {
     '@type': 'Offer',
     name: price.name,
     url: canonicalUrl(`${servicePath(service.slug)}#agreement`),
-    description: [price.detail, service.agreement.sharedPlanSupport, price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', service.agreement.conditions?.join('。'), price.estimateNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
+    description: [price.detail, service.agreement.sharedPlanSupport, price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', service.agreement.conditions?.join('。'), price.estimateNote, service.agreement.deliveryNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
     priceSpecification: {
       '@type': 'UnitPriceSpecification',
       minPrice: price.amount,
@@ -146,7 +146,7 @@ const entity = {
       )}
       <ServiceSection id="agreement" title="料金と契約条件">
         {!service.prices && <p><PhraseText text={service.agreement.estimate} /></p>}
-        {service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} sharedPlanSupport={service.agreement.sharedPlanSupport} />}
+        {service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} sharedPlanSupport={service.agreement.sharedPlanSupport} deliveryNote={service.agreement.deliveryNote} />}
         {service.agreement.duration && <div class="agreement">
           <h3>{service.slug === 'workflows' ? '契約期間中の改善' : '導入・改善に必要な期間'}</h3>
           <p><PhraseText text={service.agreement.duration} /></p>
@@ -167,7 +167,7 @@ const entity = {
           <ul class="case-list">{reading.map(article => <li><a class="text-link" href={articlePath(article.slug)}><PhraseText text={article.title} /></a></li>)}</ul>
         </details>}
       </ServiceSection>
-      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p><p><PhraseText text={site.contact.meeting} /></p></ServiceSection>}
+      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p><p><PhraseText text={service.agreement.deliveryNote ?? site.contact.meeting} /></p></ServiceSection>}
       <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
     </div>
   </OutlineLayout>

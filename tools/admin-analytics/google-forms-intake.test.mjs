@@ -34,12 +34,15 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
       showOtherOption(value) { this.other = value; return this; },
       asTextItem() { return this; }, asParagraphTextItem() { return this; },
       asCheckboxItem() { return this; }, asMultipleChoiceItem() { return this; },
+      asPageBreakItem() { return this; },
+      setGoToPage(value) { this.navigation = value; return this; },
     };
     items.push(item);
     return item;
   };
   add('PARAGRAPH_TEXT', 1360116114, '相談したいこと');
   add('TEXT', 1860346062, '返信用メールアドレス');
+  for (const spec of schema.retiredItems) add(spec.type, spec.verifiedId, spec.title);
   const form = {
     getId: () => formId, getItems: () => [...items], getItemById: id => items.find(item => item.id === id),
     addSectionHeaderItem: () => add('SECTION_HEADER'), addPageBreakItem: () => add('PAGE_BREAK'),
@@ -54,10 +57,13 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   const sandbox = {
     FormApp: {
       getActiveForm: () => form,
+      PageNavigationType: { SUBMIT: 'SUBMIT' },
       createTextValidation: () => ({
         requireTextIsEmail() { this.kind = 'email'; return this; },
         requireTextIsUrl() { this.kind = 'url'; return this; },
-        build() { return this.kind; },
+        requireTextMatchesPattern(pattern) { this.kind = 'hour-slot'; this.pattern = pattern; return this; },
+        setHelpText(value) { this.help = value; return this; },
+        build() { return this.pattern ? {kind:this.kind,pattern:this.pattern} : this.kind; },
       }),
     },
     PropertiesService: { getScriptProperties: () => ({
@@ -72,11 +78,11 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   const expected = schema.sections.flatMap((section, index) => [
     { title: section.title, type: index ? 'PAGE_BREAK' : 'SECTION_HEADER' }, ...section.items,
   ]);
-  assert.equal(expected.length, 22);
+  assert.equal(expected.length, 25);
   assert.equal(expected.at(-1).key, 'additional_questions');
   assert.equal(expected.at(-1).required, false);
   sandbox.configureIntakeForm();
-  assert.equal(items.length, expected.length);
+  assert.equal(items.length, expected.length + 1 + schema.retiredItems.length);
   for (const [index, spec] of expected.entries()) {
     const item = items[index];
     assert.equal(item.type, spec.type);
@@ -87,7 +93,13 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
       assert.deepEqual(item.choices, spec.options);
       assert.equal(item.other, Boolean(spec.other));
     }
-    if (spec.validation) assert.equal(item.validation, spec.validation);
+    if (spec.validation === 'hour-slot') {
+      assert.equal(item.validation.kind, 'hour-slot');
+      const pattern = new RegExp(item.validation.pattern);
+      assert.ok(pattern.test('2026/12/22 10:00〜11:00'));
+      assert.ok(!pattern.test('2026/12/22 10:30〜11:30'));
+      assert.ok(!pattern.test('2026/12/22 10:00〜12:00'));
+    } else if (spec.validation) assert.equal(item.validation, spec.validation);
   }
   assert.equal(properties.get('EMAIL_ITEM_ID'), '1860346062');
   assert.equal(properties.get('MESSAGE_ITEM_ID'), '1360116114');
@@ -96,6 +108,8 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   assert.equal(form.description, schema.description);
   assert.equal(form.shuffle, false);
   assert.equal(form.progress, true);
+  assert.equal(items[expected.length].navigation,'SUBMIT');
+  assert.deepEqual(items.slice(expected.length+1).map(item=>item.id),schema.retiredItems.map(spec=>spec.verifiedId));
   const ids = items.map(item => item.id);
   sandbox.configureIntakeForm();
   assert.deepEqual(items.map(item => item.id), ids);

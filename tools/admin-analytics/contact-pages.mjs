@@ -7,7 +7,8 @@ const STATUS_LABELS = { new: '新規', in_progress: '対応中', resolved: '対�
 const STATUS_TONES = { new: 'warning', in_progress: 'serious', resolved: 'good', archived: 'neutral' };
 const SOURCE_LABELS = { google_form: 'Googleフォーム', line: 'LINE', gmail:'Gmail', manual: '手動' };
 const intakeFields = intakeForm.sections.flatMap((section, sectionIndex) =>
-  section.items.map((item, itemIndex) => ({ ...item, sectionIndex, itemIndex })));
+  section.items.map((item, itemIndex) => ({ ...item, sectionIndex, itemIndex })))
+  .concat(intakeForm.retiredItems.map((item,itemIndex) => ({ ...item, sectionIndex: intakeForm.sections.length-1, itemIndex: itemIndex+100, retired: true })));
 // 質問名を変更する前に保存された、IDのない回答も同じ区分で表示する。
 const previousTitles = {
   services: ['相談したいサービス・プラン（複数選択可）'],
@@ -118,6 +119,7 @@ function formAnswers(contact) {
     const unknown = [];
     for (const answer of metadata.answers) {
       const record = answerRecord(answer);
+      if (record.field?.retired && !answerValue(record.value).trim()) continue;
       if (record.field) groups[record.field.sectionIndex].records.push(record);
       else unknown.push(record);
     }

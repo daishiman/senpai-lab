@@ -56,7 +56,9 @@ def task(id, files, assignee='claude', severity='high', decision='accept', depen
 
 def gaps_result(verdict='pass', missing=(), regressions=(), next_lines=()):
     return {'summary': '確認', 'verdict': verdict, 'missing': list(missing), 'regressions': list(regressions),
-            'next': list(next_lines), 'conditions': conditions('pass' if verdict == 'pass' else 'needs_work')}
+            'next': list(next_lines), 'conditions': conditions('pass' if verdict == 'pass' else 'needs_work'),
+            'feedback_checks': {rule['id']: {'passed': verdict == 'pass', 'evidence': '確定ルールと変更内容を照合した'}
+                                for rule in xr.editorial_feedback.load_rules(REPO, 'site')}}
 
 
 def coverage(agent):
@@ -114,6 +116,7 @@ class Base(unittest.TestCase):
         write(root / 'site/src/data/site.json', '{"name": "senpai-lab"}\n')
         write(root / 'plugins/p/a.py', 'x = 1\n')
         write(root / 'plugins/p/b.py', 'y = 1\n')
+        write(root / xr.editorial_feedback.RULES_PATH, (REPO / xr.editorial_feedback.RULES_PATH).read_text())
         write(root / 'tools/growth/insights.py', RESERVED_SCORE)
         write(root / 'functions/admin/analytics.js', 'export default {}\n')
         write(root / 'knowledge/local/private.json', '{"clicks": 3}\n')
@@ -740,9 +743,7 @@ class FlowTest(Base):
             finish_result(self.run_dir, 'improve', agent, {'summary': '修正', 'done': [], 'skipped': []})
 
         def gaps(root, run, phase, agent, **_):
-            return finish_result(run, phase, agent, {'summary': '確認', 'verdict': 'needs_work',
-                                                        'missing': [{'task_id': 'T2', 'detail': '未統合'}],
-                                                        'regressions': [], 'next': [], 'conditions': conditions('needs_work')})
+            return finish_result(run, phase, agent, gaps_result('needs_work', missing=[{'task_id': 'T2', 'detail': '未統合'}]))
 
         ok = [{'command': 'test', 'code': 0, 'tail': ''}]
         with patch.object(xr, 'tests', return_value=ok), patch.object(xr, 'agent_run', side_effect=gaps):
