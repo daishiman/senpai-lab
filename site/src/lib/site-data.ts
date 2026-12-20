@@ -50,7 +50,7 @@ const servicePrice = z.discriminatedUnion('unit', [
   z.object({
     ...priceFields,
     unit: z.literal('project'),
-    minimumMonths: z.never().optional(),
+    minimumMonths: z.number().int().positive().optional(),
   }),
 ])
 

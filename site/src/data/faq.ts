@@ -5,7 +5,7 @@ import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
 const adoptionPrice = adoption?.prices?.find(price => price.unit === 'project')
-if (!adoption || !adoptionPrice) throw new Error('AI導入支援の費用目安を設定してください。')
+if (!adoption || !adoptionPrice?.minimumMonths || !adoption.agreement.duration || !adoption.agreement.conditions?.length) throw new Error('AI導入支援の料金・最低契約期間・契約条件を設定してください。')
 const adoptionPriceLabel = `${new Intl.NumberFormat('ja-JP').format(adoptionPrice.amount)}円（税抜）から`
 const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
@@ -117,7 +117,8 @@ const curatedFaqGroups = {
       {
         id: 'adoption-price-and-duration',
         question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
-        answer: `費用の目安は${adoptionPriceLabel}です。期間は対象業務や支援内容に応じて個別に決めます。${site.toolPolicy.usageFeeNote}仕事の流れを確認し、試作した結果を確かめてから改善します。利用するAIもお客様の業務や環境に合わせて検討します。`,
+        answer: `費用の目安は${adoptionPriceLabel}、最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}${adoption.agreement.duration}`,
+        points: adoption.agreement.conditions,
         references: [],
       },
       {

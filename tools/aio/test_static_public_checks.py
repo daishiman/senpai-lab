@@ -167,6 +167,11 @@ class StaticPublicChecksTest(unittest.TestCase):
         card = '<ul class="service-pricing"><li>AI導入・業務改善支援<strong>200,000円〜</strong>（税抜）</li></ul>'
         self.assertFalse(service_content_issues({"/services/": Page(card)}, [service]))
         self.assertTrue(service_content_issues({"/services/": Page(card.replace("200,000円", "50,000円"))}, [service]))
+        price["minimumMonths"] = 3
+        self.assertTrue(service_content_issues({"/services/": Page(card)}, [service]))
+        card = card.replace("（税抜）", "（税抜）<p>最低契約期間 3か月</p>")
+        self.assertFalse(service_content_issues({"/services/": Page(card)}, [service]))
+        self.assertTrue(service_content_issues({"/services/": Page(card.replace("3か月", "1か月"))}, [service]))
 
     def test_common_contract_period_is_scoped_to_its_price_group(self):
         first = {"name": "手順づくり", "amount": 300000, "unit": "month", "tax": "exclusive", "minimumMonths": 3}
