@@ -22,7 +22,7 @@ def register(label, program, calendar, log, *, at_load=False, workdir=ROOT):
         subprocess.run(['/bin/launchctl', 'bootout', f'{domain}/{label}'], check=True)
     plist = {
         'Label': label, 'ProgramArguments': program, 'WorkingDirectory': str(workdir),
-        'EnvironmentVariables': {'PATH': '/usr/local/bin:/opt/homebrew/bin:' + str(Path.home() / '.volta/bin') + ':' + str(Path.home() / '.grok/bin') + ':/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/bin:/bin:/usr/sbin:/sbin'},
+        'EnvironmentVariables': {'PATH': os.pathsep.join([str(Path.home() / directory) for directory in ('.volta/bin', '.grok/bin', '.local/bin')] + ['/usr/local/bin', '/opt/homebrew/bin', '/Library/Frameworks/Python.framework/Versions/3.11/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])},
         'StartCalendarInterval': calendar, 'RunAtLoad': at_load,
         'StandardOutPath': str(log), 'StandardErrorPath': str(log),
     }

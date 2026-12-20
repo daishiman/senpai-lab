@@ -44,6 +44,7 @@ class InstallWeeklyTest(unittest.TestCase):
                 plist = plistlib.loads(path.read_bytes())
                 self.assertEqual(plist['StartCalendarInterval']['Hour'], hour)
                 self.assertEqual(plist['StartCalendarInterval']['Minute'], minute)
+                self.assertEqual(plist['EnvironmentVariables']['PATH'].split(':')[:3], [str(home / directory) for directory in ('.volta/bin', '.grok/bin', '.local/bin')])
             self.assertEqual(sum('bootout' in call.args[0] for call in commands.call_args_list), 2)
 
     def test_dedicated_weekly_repository_registers_without_immediate_ai_run(self):

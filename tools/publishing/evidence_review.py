@@ -74,7 +74,7 @@ def batches(corpus):
             item = {'sources': [source], 'claims': selected}
             existing = pending['claims']
             if existing and (len(existing) + len(selected) > 60 or
-                             len(json.dumps(pending, ensure_ascii=False)) + len(json.dumps(item, ensure_ascii=False)) > 90_000):
+                             len(json.dumps(pending, ensure_ascii=False)) + len(json.dumps(item, ensure_ascii=False)) > 42_000):
                 yield pending
                 pending = {'sources': [], 'claims': []}
             if source not in pending['sources']:
