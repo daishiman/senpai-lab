@@ -207,7 +207,10 @@ class DeploymentTest(unittest.TestCase):
         self.assertFalse(result['preview_urls'])
         self.assertEqual(result['triggers']['crons'],['*/30 * * * *'])
         self.assertEqual(result['vars']['PUBLIC_ORIGIN'],'https://senpai-lab.pages.dev')
+        self.assertEqual(result['vars']['CANONICAL_ORIGIN'],'https://senpai-lab.com')
         self.assertEqual(result['vars']['ACCESS_ISSUER'],'')
+        with self.assertRaises(ValueError):
+            monitor_config({**self.env,'SITE_ORIGIN':'https://other.pages.dev'},self.output)
         env = {**self.env,'DOMAIN_CONNECTED':'true','SITE_ORIGIN':'https://senpai-lab.com'}
         with self.assertRaises(ValueError):
             monitor_config(env,self.output)
@@ -215,4 +218,5 @@ class DeploymentTest(unittest.TestCase):
         monitor_config(env,self.output,access_issuer=issuer)
         result = json.loads(self.output.read_text())
         self.assertEqual(result['vars']['PUBLIC_ORIGIN'],'https://senpai-lab.com')
+        self.assertEqual(result['vars']['CANONICAL_ORIGIN'],'https://senpai-lab.com')
         self.assertEqual(result['vars']['ACCESS_ISSUER'],issuer)

@@ -57,7 +57,7 @@ async function sitemapRoutes(response, origin) {
   return [...routes].sort();
 }
 
-async function probe(origin, path, fetcher) {
+async function probe(origin, path, fetcher, canonicalOrigin) {
   const started = Date.now();
   const sitemap = path === SITEMAP_PATH;
   const result = (status,http_status,detail,routes=null) => ({check:{label:path,status,http_status,elapsed_ms:Date.now()-started,detail},routes});
@@ -70,7 +70,7 @@ async function probe(origin, path, fetcher) {
     }
     if (sitemap) {
       try {
-        const routes = await sitemapRoutes(response,origin);
+        const routes = await sitemapRoutes(response,canonicalOrigin);
         return result('ok',response.status,`公開ページ ${routes.length}件の一覧を確認済み`,routes);
       } catch {
         return result('fail',response.status,'公開ページ一覧の形式・URL・件数を確認できません');
@@ -82,10 +82,10 @@ async function probe(origin, path, fetcher) {
   }
 }
 
-async function probePages(origin, paths, fetcher) {
+async function probePages(origin, paths, fetcher, canonicalOrigin=origin) {
   const results = [];
   for (let start=0;start<paths.length;start+=CONCURRENCY) {
-    results.push(...await Promise.all(paths.slice(start,start+CONCURRENCY).map(path=>probe(origin,path,fetcher))));
+    results.push(...await Promise.all(paths.slice(start,start+CONCURRENCY).map(path=>probe(origin,path,fetcher,canonicalOrigin))));
   }
   return results;
 }
@@ -95,9 +95,12 @@ export async function runHealth(controller,env,fetcher=fetch) {
   const checkedAt = new Date(controller.scheduledTime).toISOString();
   const runId = `cf-${controller.scheduledTime}`;
   const origin = env.PUBLIC_ORIGIN;
-  if (!isPublicOrigin(origin)) throw Error('公開先の設定を確認してください');
+  const canonicalOrigin = env.CANONICAL_ORIGIN ?? origin;
+  // Pagesの先行配信でも、サイトマップは独自ドメインで生成される。
+  const pagesFallback = origin === 'https://senpai-lab.pages.dev' && canonicalOrigin === 'https://senpai-lab.com';
+  if (!isPublicOrigin(origin) || (canonicalOrigin !== origin && !pagesFallback)) throw Error('公開先と正規URLの設定を確認してください');
   // 固定の公開点検は毎回行い、サイトマップの新規ページを重複なく巡回する。
-  const core = await probePages(origin,PUBLIC_ROUTES,fetcher);
+  const core = await probePages(origin,PUBLIC_ROUTES,fetcher,canonicalOrigin);
   const checks = core.map(result=>result.check);
   const routes = core.find(result=>result.check.label===SITEMAP_PATH).routes;
   let coverage = {status:'unavailable'};
