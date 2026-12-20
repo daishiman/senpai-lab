@@ -37,8 +37,9 @@ const { formUrl } = site.contact
     <h2><PhraseText text={"アクセス計測"} /></h2>
     {analyticsId ? (
       <>
-        <p><PhraseText text={"このサイトでは、閲覧の傾向を把握し改善に役立てるため、Google Analyticsを使います。許可した場合に、閲覧したページや表示時間、主な案内リンクの表示・クリックなどがGoogleへ送信されます。Google AnalyticsはCookieを使用することがあります。"} /></p>
-        <p><a href="#analytics-settings">アクセス計測の設定</a>で選択を変更できます。<br />詳しくは<a href="https://policies.google.com/technologies/partner-sites?hl=ja">Googleによる情報の利用</a>をご覧ください。</p>
+        <p><PhraseText text={"このサイトでは、閲覧の傾向を把握し改善に役立てるため、Google Analyticsを使います。計測が有効な場合、閲覧したページ、表示時間、案内リンクの表示・クリック、端末やブラウザーに関する情報、Cookieによる識別子などがGoogleへ送信されます。広告向けの機能は無効にしています。"} /></p>
+        <p><PhraseText text={"日本国内からの閲覧では初期設定をオンにしています。海外からの閲覧や接続地域を確認できない場合は、利用者が計測を有効にするまで停止します。接続地域の判定にはCloudflareの情報を使用し、その判定結果をタブ内で一時的に保持します。"} /></p>
+        <p><a href="#analytics-settings">アクセス計測の設定</a>で「計測しない」を選ぶと、以降の計測を停止できます。選んだ設定はブラウザーに保存され、いつでも変更できます。<br />詳しくは<a href="https://policies.google.com/technologies/partner-sites?hl=ja">Googleによる情報の利用</a>をご覧ください。</p>
       </>
     ) : (
       <p><PhraseText text={"現在、このサイトではGoogle Analyticsによるアクセス計測を行っていません。"} /></p>

@@ -234,18 +234,25 @@ class PublicCheckHelpersTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             site, articles, weekly = root / "site.json", root / "articles.ts", root / "weekly.json"
+            pages = root / "pages"
+            (pages / "works").mkdir(parents=True)
+            for name in ("works/new-activity.astro", "works/[slug].astro", "404.astro", "index.astro"):
+                (pages / name).touch()
 
             def run(services, article_text, weekly_items):
                 site.write_text(json.dumps(services), encoding="utf-8")
                 articles.write_text(article_text, encoding="utf-8")
                 weekly.write_text(json.dumps(weekly_items), encoding="utf-8")
-                with patch.multiple(check, SITE_CONFIG=site, ARTICLE_SOURCE=articles, WEEKLY_SOURCE=weekly):
+                with patch.multiple(check, SITE_CONFIG=site, ARTICLE_SOURCE=articles, WEEKLY_SOURCE=weekly, PAGES_SOURCE=pages):
                     return check.required_routes()
 
             routes = run({"services": [{"slug": "s1"}]}, "  slug: 'a1',\n    slug: \"a2\",\n",
                          [{"slug": "w1", "target": None}, {"slug": "draft", "target": "2027-01-01"}])
             self.assertTrue({"/services/s1/", "/articles/a1/", "/articles/a2/", "/articles/w1/", "/faq/"} <= routes)
             self.assertNotIn("/articles/draft/", routes)
+            self.assertIn("/works/new-activity/", routes)
+            self.assertNotIn("/404/", routes)
+            self.assertNotIn("/works/[slug]/", routes)
             for services in ([], {"services": []}, {"services": [{"slug": ""}]}, {"services": ["x"]}):
                 with self.subTest(services=services), self.assertRaisesRegex(ValueError, "サービスのスラッグ"):
                     run(services, "slug: 'a',\n", [])

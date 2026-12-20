@@ -13,6 +13,7 @@ from xml.etree import ElementTree
 
 
 SITE_CONFIG = Path(__file__).resolve().parents[2] / "site" / "src" / "data" / "site.json"
+PAGES_SOURCE = SITE_CONFIG.parent.parent / "pages"
 INTEREST_CATALOG = SITE_CONFIG.with_name("interest.json")
 ARTICLE_SOURCE = SITE_CONFIG.with_name("articles.ts")
 WEEKLY_SOURCE = SITE_CONFIG.with_name("weekly-readings.json")
@@ -23,11 +24,20 @@ from public_language import github_profile_or_repository, prohibited_terms
 REQUIRED_PAGES = {
     "/", "/about/", "/about/approach/", "/about/profile/", "/ai-policy/", "/articles/", "/contact/",
     "/customer-harassment-policy/", "/faq/", "/news/", "/privacy/", "/services/", "/works/",
-    "/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/",
+    "/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/", "/works/publishing/",
 }
 
 
 def required_routes():
+    # 新しい固定ページは公開ソースから検出し、既存ページの削除漏れも検査する。
+    static_routes = set()
+    for file in PAGES_SOURCE.rglob("*.astro"):
+        parts = file.relative_to(PAGES_SOURCE).with_suffix("").parts
+        if parts == ("404",) or any("[" in part for part in parts):
+            continue
+        if parts[-1] == "index":
+            parts = parts[:-1]
+        static_routes.add("/" + "/".join(parts) + "/" if parts else "/")
     config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
     services = config.get("services") if isinstance(config, dict) else None
     if not isinstance(services, list) or not services or any(
@@ -41,7 +51,7 @@ def required_routes():
     articles.extend(item["slug"] for item in weekly if not item.get("target"))
     if not articles or len(set(articles)) != len(articles):
         raise ValueError("記事データから公開記事のスラッグを取得できません。")
-    return REQUIRED_PAGES | {f"/services/{service['slug']}/" for service in services} | {f"/articles/{slug}/" for slug in articles}
+    return REQUIRED_PAGES | static_routes | {f"/services/{service['slug']}/" for service in services} | {f"/articles/{slug}/" for slug in articles}
 
 
 class Page(HTMLParser):

@@ -135,7 +135,7 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertTrue({"/works/akashi-ai-lab/", "/works/hyogo-ai/", "/works/practice/"} <= required_routes())
 
     def test_required_routes_include_all_activity_pages(self):
-        self.assertTrue({"/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/"} <= required_routes())
+        self.assertTrue({"/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/", "/works/publishing/"} <= required_routes())
 
     def test_generated_prices_are_checked_against_the_service_data(self):
         price = {"name": "手順づくり", "amount": 300000, "unit": "month", "tax": "exclusive", "minimumMonths": 3}
