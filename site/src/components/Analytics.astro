@@ -7,11 +7,11 @@ const { measurementId } = Astro.props
 ---
 
 <details id="analytics-settings" class="frame analytics" data-analytics={measurementId} hidden>
-  <summary>アクセス計測の設定</summary>
-  <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。<br />許可後のクリック先はURLのクエリと#以降を除いて記録します。</p>
+  <summary>アクセス計測の設定<span data-analytics-status></span></summary>
+  <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。日本国内からの閲覧では計測が有効になります。いつでも停止できます。<br />詳しくは<a href="/privacy/">プライバシーポリシー</a>をご覧ください。</p>
   <div class="choices" role="group" aria-label="アクセス計測" aria-describedby="analytics-description">
-    <button type="button" data-analytics-choice="allow" aria-pressed="false">許可する</button>
-    <button type="button" data-analytics-choice="deny" aria-pressed="false">許可しない</button>
+    <button type="button" data-analytics-choice="allow" aria-pressed="false">計測する</button>
+    <button type="button" data-analytics-choice="deny" aria-pressed="false">計測しない</button>
   </div>
 </details>
 
@@ -24,10 +24,12 @@ const { measurementId } = Astro.props
 
   if (settings && id) {
     const storageKey = 'analytics-consent'
+    const regionStorageKey = 'analytics-default-region'
     const measurementId = id
     const disabledKey = `ga-disable-${measurementId}`
     const w: Window & { dataLayer?: IArguments[] } = window
     const choices = [...settings.querySelectorAll<HTMLButtonElement>('[data-analytics-choice]')]
+    const status = settings.querySelector<HTMLElement>('[data-analytics-status]')
     const header = document.querySelector<HTMLElement>('.site-header')
     const dock = document.querySelector<HTMLElement>('.social-dock')
     const pageLocation = location.origin + location.pathname
@@ -45,13 +47,32 @@ const { measurementId } = Astro.props
     type PublicationChannel = keyof typeof publicationDomains
     const seenPublicationChannels = new Set<PublicationChannel>()
     let publicationObserver: IntersectionObserver | undefined
-    let preference: string | null = null
+    let preference: 'allow' | 'deny' | null = null
+    let canRememberChoice = true
     let started = false
 
     try {
-      preference = localStorage.getItem(storageKey)
+      const saved = localStorage.getItem(storageKey)
+      if (saved === 'allow' || saved === 'deny') preference = saved
     } catch {
-      // The current visit can still use the visitor's choice.
+      canRememberChoice = false
+    }
+
+    async function defaultEnabled() {
+      if (!canRememberChoice || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl) return false
+      try {
+        // 明示的な選択がなければ、同じタブ内で地域の判定を再利用する。
+        const cached = sessionStorage.getItem(regionStorageKey)
+        if (cached === 'yes' || cached === 'no') return cached === 'yes'
+        const response = await fetch('/api/analytics-default', { cache: 'no-store', signal: AbortSignal.timeout(3000) })
+        if (!response.ok) return false
+        const data = await response.json()
+        const enabled = data.enabled === true
+        sessionStorage.setItem(regionStorageKey, enabled ? 'yes' : 'no')
+        return enabled
+      } catch {
+        return false
+      }
     }
 
     function gtag(..._args: unknown[]) {
@@ -106,6 +127,7 @@ const { measurementId } = Astro.props
     function update(next: 'allow' | 'deny') {
       preference = next
       Object.assign(w, { [disabledKey]: next === 'deny' })
+      if (status) status.textContent = next === 'allow' ? '（オン）' : '（オフ）'
       for (const choice of choices) {
         choice.setAttribute('aria-pressed', String(choice.dataset.analyticsChoice === next))
       }
@@ -154,6 +176,12 @@ const { measurementId } = Astro.props
       update(preference)
     } else {
       settings.open = true
+      Object.assign(w, { [disabledKey]: true })
+      if (status) status.textContent = '（オフ）'
+      void defaultEnabled().then(enabled => {
+        // 判定中に利用者が選択した場合は、その選択を優先する。
+        if (preference === null) update(enabled ? 'allow' : 'deny')
+      })
     }
 
     for (const choice of choices) {

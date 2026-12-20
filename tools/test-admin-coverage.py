@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 MINIMUM = 80
-SOURCE_DIRS = ('functions/admin', 'functions/api/contact', 'tools/admin-analytics', 'tools/deployment')
+SOURCE_DIRS = ('functions/admin', 'functions/api', 'tools/admin-analytics', 'tools/deployment')
 TEST_TOOLS = {
     'tools/admin-analytics/browser-fixture.mjs',
     'tools/admin-analytics/contact-fixture.mjs',

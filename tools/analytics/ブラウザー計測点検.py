@@ -31,6 +31,43 @@ def expect_once(page, name):
     assert events(page).count(name) == 1, (name, events(page))
 
 
+def check_default(browser, url, enabled):
+    context = browser.new_context()
+    context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+    lookups = []
+    def lookup(route):
+        lookups.append(route.request.url)
+        route.fulfill(json={"enabled": enabled})
+    context.route("**/api/analytics-default", lookup)
+    try:
+        page = context.new_page()
+        page.goto(url + "/", wait_until="load")
+        expected = "allow" if enabled else "deny"
+        expect(page.locator(f'[data-analytics-choice="{expected}"]')).to_have_attribute("aria-pressed", "true")
+        assert bool(events(page)) == enabled
+        assert page.evaluate("localStorage.getItem('analytics-consent')") is None
+        if enabled:
+            expect_once(page, "page_view")
+        page.reload(wait_until="load")
+        expect(page.locator(f'[data-analytics-choice="{expected}"]')).to_have_attribute("aria-pressed", "true")
+        assert len(lookups) == 1
+        page.locator('[data-analytics-choice="deny"]').click()
+        expect(page.locator('[data-analytics-choice="deny"]')).to_have_attribute("aria-pressed", "true")
+        assert page.evaluate("window['ga-disable-G-LOCALTEST']") is True
+        page.goto(url + "/about/profile/", wait_until="load")
+        expect(page.locator('[data-analytics-choice="deny"]')).to_have_attribute("aria-pressed", "true")
+        assert not events(page)
+        assert len(lookups) == 1
+        page.locator('[data-analytics]').evaluate("(settings) => { settings.open = true }")
+        page.locator('[data-analytics-choice="allow"]').click()
+        expect_once(page, "page_view")
+        page.reload(wait_until="load")
+        expect_once(page, "page_view")
+        assert len(lookups) == 1
+    finally:
+        context.close()
+
+
 def check_links(page, url):
     page.goto(url + "/", wait_until="load")
     assert page.locator('[data-analytics]').get_attribute("data-analytics") == "G-LOCALTEST"
@@ -222,6 +259,9 @@ def main():
         with sync_playwright() as engine:
             browser = engine.chromium.launch(executable_path=args.chrome) if args.chrome else engine.chromium.launch()
             try:
+                for enabled in (True, False):
+                    check_default(browser, url, enabled)
+                print("国内・その他の地域の初期設定と、停止・再設定・ページ移動後の選択維持を確認しました。", flush=True)
                 for motion in ("reduce", "no-preference"):
                     for width in (1280, 375):
                         context = browser.new_context(viewport={"width": width, "height": 900}, reduced_motion=motion)
