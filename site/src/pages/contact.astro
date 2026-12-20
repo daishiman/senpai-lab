@@ -38,7 +38,7 @@ const outline = [
           <div class="channel">
             <div>
               <h3>Googleフォーム</h3>
-              <p><PhraseText text="支援内容と面談の候補日時を入力できます。メールで返信します。" /></p>
+              <p><PhraseText text="支援内容と面談の候補日時を入力できます。送信後は自動受付メールをお送りします。" /></p>
             </div>
             <a class="action" href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">無料相談を申し込む <span aria-hidden="true">↗</span></a>
           </div>
@@ -65,7 +65,7 @@ const outline = [
         <dl class="consultation-details">
           <div>
             <dt>返信と日程調整</dt>
-            <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>受付順にメールで返信し、所要時間をお伝えします。</p></dd>
+            <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>自動受付メールの後、受付順にメールで返信し、所要時間をお伝えします。</p></dd>
           </div>
           <div>
             <dt>初回相談の訪問・オンライン</dt>

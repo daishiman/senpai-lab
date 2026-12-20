@@ -71,6 +71,12 @@ Gmail認証未設定時は「Gmailでメールを作成する（先方と自分�
 
 [Gmail APIの送信](https://developers.google.com/workspace/gmail/api/guides/sending) ・ [OAuthの本人照合](https://developers.google.com/identity/openid-connect/reference)
 
+### 初回相談フォームの受付メール
+
+フォーム回答は管理画面へ保存し、ご入力のメールアドレスにお礼と入力内容の控えを自動送信します。送信元・管理者へのBccは `manjumoto.daishi@senpai-lab.com` です。本人と管理者のアドレスが同じ場合は1通です。返信先が無効な場合は業務Gmailのみに通知します。
+
+本番の受付メール機能の配信後、既存のフォームにバインドした `google-forms-bridge.gs` を更新し、`enableFormReceipts` を一度実行します。開始時刻 `FORM_RECEIPT_FROM` を保持し、開始前の回答の再同期は通知の対象外です。送信完了画面にお礼と次の連絡を案内します。受付IDと固定した配送IDで同一回答の再送を排除し、Gmailの配送結果・控え・本文を管理画面の返信履歴に保存します。送信失敗は管理者が再編集して送信できます。結果不明は送信済みメールを照合します。
+
 ## CodexのサブスクリプションでAI返信文を作成する
 
 既存のChatGPT Pro/Codexサブスクリプションで返信文を作成します。管理画面のボタンはD1に作成要求を登録し、Macの専用Codexランナーが30秒間隔で取得・作成し、完成した内容を管理画面に返します。APIキーや追加の従量課金契約は不要です。Codexの通常利用枠と自動購入オフの状態を確認済みで、専用ランナーはAPIキーを使いません。

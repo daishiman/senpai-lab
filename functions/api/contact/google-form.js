@@ -2,6 +2,7 @@
 // Apps Script (google-forms-bridge.gs) から POST で呼ばれる。
 // 認証: 共有シークレット（CONTACT_FORM_SECRET）をヘッダーで検証する。
 // 参照: https://developers.google.com/apps-script/reference/forms/form-response
+import { sendFormReceipt } from '../../../tools/admin-analytics/contact-replies.mjs';
 import { upsertContact } from '../../../tools/admin-analytics/contact-store.mjs';
 import { jsonResponder, sharedSecretConfigured, matchesSharedSecret, isJsonObject, readJson } from '../../../tools/admin-analytics/contact-http.mjs';
 
@@ -57,6 +58,12 @@ export async function onRequest({ request, env }) {
       metadata: fields,
     });
 
+    // 新しい受付控えの対象は、フォーム側で有効化後の回答に指定されたものに限る。
+    // 保存と配送の状態は別々に保持し、同じ回答IDの再送で控えが重複しない。
+    if (body.sendReceipt === true) {
+      const receipt = await sendFormReceipt(env, result.id);
+      if (!receipt.ok) return json({ error: 'Receipt pending' }, 503);
+    }
     return json({ ok: true, ...result });
   } catch (error) {
     return json({ error: 'Internal error' }, 500);

@@ -106,6 +106,8 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   assert.equal(properties.get('NAME_ITEM_ID'), String(items[1].id));
   assert.equal(properties.get('SUBJECT_ITEM_ID'), String(items[7].id));
   assert.equal(form.description, schema.description);
+  assert.match(form.confirmation, /お問い合わせいただき、ありがとうございます/);
+  assert.match(form.confirmation, /メールアドレスへ受付内容の控え/);
   assert.equal(form.shuffle, false);
   assert.equal(form.progress, true);
   assert.equal(items[expected.length].navigation,'SUBMIT');
