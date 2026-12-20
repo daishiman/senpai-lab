@@ -5,12 +5,14 @@ import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ServicePricing from '../../components/ServicePricing.astro'
+import ServiceComparison from '../../components/ServiceComparison.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
 import { faqGroups } from '../../data/faq'
 import { servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
 
 const description = ['仕組み化・業務改善・社員研修から、課題に合う支援をお選びください。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean).join('')
 const outline = [
+  { href: '#service-difference', label: '2つの支援の違い' },
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
   { href: '#tools', label: '利用するAI' },
 ]
@@ -20,6 +22,10 @@ const outline = [
   <OutlineLayout links={outline} wide>
     <PageIntro slot="intro" title="AI活用支援のサービス一覧" {description} />
     <div class="content-column">
+      <section class="service-entry" aria-labelledby="service-difference">
+        <h2 id="service-difference">AI業務自動化とAI導入支援の違い</h2>
+        <ServiceComparison />
+      </section>
       {servicesInDisplayOrder.map(service => (
         <section class="service-entry content-split" aria-labelledby={`service-${service.slug}`}>
           <div class="service-description">

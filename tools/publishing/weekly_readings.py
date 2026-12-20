@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 from publish_data import publish_data
 from refresh import read_feed, publication_profiles, youtube_posts, note_posts, FEED_ERRORS, cache_video_thumbnails
 from reconcile import JST, NOTE_DIRS, title_key, post_key, note_index
+from source_identity import checked_video, read_youtube_transcript, studio_records, transcript_candidates
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / 'site/src/data'
@@ -97,29 +98,26 @@ def note_text(post):
     return source['text'][:LIMIT]
 
 
-def read_youtube_transcript(file):
-    """保管済み公開動画からタイムコード付き文字起こし部分だけを取り出す。"""
-    original = file.read_text(encoding='utf-8-sig')
-    match = re.search(r'^#{1,6}\s*文字起こし\s*$([\s\S]*?)(?=^#{1,6}\s+|\Z)', original, re.MULTILINE)
-    if not match:
-        raise ValueError('文字起こしの範囲を確認できません')
-    lines = [line for line in match.group(1).splitlines() if re.match(r'^\s*\d{1,2}:\d{2}', line)]
-    text = '\n'.join(lines)
-    if len(text) < 150:
-        raise ValueError('公開動画の時刻付き文字起こしを確認できません')
-    return text
-
-
 def youtube_text(post, vault, by_title):
     matches = by_title.get(title_key(post['title']), {})
     identifier = post_key(post['url'])
     paths = [path for path, urls in matches.items() if identifier in urls]
-    if len(paths) != 1:
+    if len(paths) == 1:
+        file = (vault / (paths[0] + '.md')).resolve()
+        if not file.is_relative_to(vault.resolve()):
+            raise ValueError('原稿の参照先が範囲外です')
+        return read_youtube_transcript(file)[:LIMIT], paths[0]
+    # 公開URLを旧原稿へ直接記録していない場合、リンク監査で実績のある
+    # Studioの動画ID・公式題名・公開日・動画長を使った同一性確認を利用する。
+    if not identifier or not identifier.startswith('youtube:'):
+        raise ValueError('公開動画IDを確認できません')
+    studio = studio_records(vault, {identifier.split(':', 1)[1]})
+    if not studio:
         raise ValueError('題名・公開URLが一致する文字起こしを一意に確認できません')
-    file = (vault / (paths[0] + '.md')).resolve()
-    if not file.is_relative_to(vault.resolve()):
-        raise ValueError('原稿の参照先が範囲外です')
-    return read_youtube_transcript(file)[:LIMIT], paths[0]
+    urls, dates = transcript_candidates(vault)
+    source = {'id': identifier, 'url': post['url']}
+    path = checked_video(source, vault, urls, dates, studio, {post['url']: post})
+    return source['text'][:LIMIT], str(path.relative_to(vault.resolve()).with_suffix(''))
 
 
 def collect(vault, start, end):
@@ -360,7 +358,7 @@ def review_section_sources(run, record, sources):
     for index, section in enumerate(record['sections'], 1):
         for identifier in section['sourceIds']:
             source = references[identifier]
-            claims.append({'id': f'{index}-{identifier}', 'sourceId': identifier, 'kind': 'evidence',
+            claims.append({'id': f'{index}-{identifier}', 'sourceId': identifier, 'kind': 'evidence', 'scope': 'section',
                            'url': source['url'], 'label': source['label'],
                            'context': '\n'.join([section['title'], *section['paragraphs']])})
     corpus = run / 'source-corpus.json'

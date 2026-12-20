@@ -286,7 +286,7 @@ const baseArticles: Article[] = [
         ],
       },
     ],
-    references: ['akashi-workshop-may', 'akashi-workshop', 'note-harness-evaluation', 'note-harness-overevaluation'],
+    references: ['akashi-workshop-may', 'akashi-workshop'],
     relatedLinks: [{ href: '/articles/review-an-ai-workflow/', label: '業務で使うAIの精度を確かめる方法' }],
   },
   {
@@ -342,7 +342,7 @@ const baseArticles: Article[] = [
         outlineTitle: '仕事の流れを聞く',
         paragraphs: [
           '以前、AIの導入支援で「次はどんなアプリを作りますか？」と先に聞いたことがあります。何を作るかに目が向いていたと、Xで振り返りました。',
-          '2026年11月22日のnoteでは、事業者を訪ね、お店を一緒に見ながら一日の仕事の流れを伺った経験を紹介しました。仕事で使っている情報について話し合う中で、AIでの活用方法についても会話が広がりました。',
+          '2026年11月22日のnoteでは、事業者を訪ね、お店を一緒に見る中で、一日の作業で情報をうまく使いきれないという困りごとを聞いた経験を紹介しました。そこからAIを使った情報の生かし方について考えました。',
           '今は、解決したいことを伺い、担当者と普段の一日を順にたどります。現場や使用する資料も見ながら、時間がかかる作業や、作ったものを次に受け取る人からも、改善したい場面を探します。',
         ],
       },

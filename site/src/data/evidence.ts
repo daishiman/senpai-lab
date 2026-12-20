@@ -48,7 +48,7 @@ export const evidence = {
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=692s',
   },
   'youtube-training-work-time': {
-    label: 'YouTube｜研修中の時間を実務に使い、質問する',
+    label: 'YouTube｜研修の待ち時間を業務に使う例',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=625s',
   },
   'youtube-method': {
@@ -73,7 +73,7 @@ export const evidence = {
   },
   'youtube-training-demo': {
     label: 'YouTube｜実演と参加者による操作を使い分ける研修',
-    url: 'https://www.youtube.com/watch?v=xNku461riB8&t=649s',
+    url: 'https://www.youtube.com/watch?v=xNku461riB8&t=657s',
   },
   'youtube-training-consultation-format': {
     label: 'YouTube｜AI研修を一人ひとりの仕事の相談に変えた理由',
@@ -93,7 +93,7 @@ export const evidence = {
   },
   'youtube-akashi-peer-learning': {
     label: 'YouTube｜周りで聞く参加者も自分の仕事に生かす',
-    url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=592s',
+    url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=610s',
   },
   'youtube-akashi-frequency': {
     label: 'YouTube｜明石で定期的に開催するAI勉強会',
@@ -224,7 +224,7 @@ export const evidence = {
     url: 'https://note.com/ishida_man/n/nb85fbe7ed4d5',
   },
   'youtube-company-rules': {
-    label: 'YouTube｜AIに渡す情報の線引きと社内ルール',
+    label: 'YouTube｜AIに渡せる情報の範囲を社内ルールで決める',
     url: 'https://www.youtube.com/watch?v=M8x16KCZelU&t=578s',
   },
   'note-harness-overevaluation': {
@@ -293,7 +293,7 @@ export const serviceEvidence: Record<string, { description: string; references: 
   },
   'workflows': {
     description: '成果のすり合わせ、社内ルールに沿った仕組みづくり、ナレッジの蓄積と活用、利用結果からの改善について公開記事・動画で紹介しています。',
-    references: ['note-adoption-expectations', 'note-harness-package', 'note-harness-improvement', 'youtube-company-rules', 'note-harness-evaluation', 'akashi-event', 'youtube-event'],
+    references: ['note-adoption-expectations', 'note-harness-package', 'note-harness-improvement', 'youtube-company-rules', 'note-harness-evaluation', 'akashi-event'],
   },
   'training': {
     description: '明石の地域メディアには、仕事に合うプロンプトを作る講座や、参加者自身の業務でAIを試す勉強会の開催案内が掲載されています。実際のClaude Code勉強会についても、質問や作業の様子を振り返った記事を公開しています。',

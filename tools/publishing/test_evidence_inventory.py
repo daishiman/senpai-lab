@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import patch
 
 import evidence_inventory as review
-from weekly_readings import read_youtube_transcript
+import source_identity as identity
+from weekly_readings import read_youtube_transcript, youtube_text
 
 
 class EvidenceInventoryTests(unittest.TestCase):
@@ -114,7 +115,7 @@ class EvidenceSourcesTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name).resolve()
         self.vault = self.root / 'vault'
-        self.video_dir = self.vault / review.NOTE_DIRS['youtube']
+        self.video_dir = self.vault / identity.NOTE_DIRS['youtube']
         self.video_dir.mkdir(parents=True)
         self.archive = self.video_dir / '旧'
         self.archive.mkdir()
@@ -171,6 +172,7 @@ class EvidenceSourcesTests(unittest.TestCase):
         with patch.object(review, 'publication_profiles', return_value=self.profiles), \
              patch.object(review, 'collect_posts', return_value=(feeds, [])), \
              patch.object(review, 'urlopen', side_effect=fake_urlopen), \
+             patch.object(identity, 'urlopen', side_effect=fake_urlopen), \
              patch.object(review, 'read_note_source', return_value={'title': 'note原題', 'text': '記事本文', 'publishedAt': None}):
             corpus = review.audit(dist, self.vault)
         sources = {source['url']: source for source in corpus['sources']}
@@ -183,9 +185,9 @@ class EvidenceSourcesTests(unittest.TestCase):
         self.assertIn('発信者本人', next(source['reason'] for source in sources.values() if source['status'] == 'unverified'))
 
     def test_metadata_and_account_fail_closed(self):
-        with patch.object(review, 'urlopen', return_value=self.response(self.video_url, {'title': '原題'})):
+        with patch.object(identity, 'urlopen', return_value=self.response(self.video_url, {'title': '原題'})):
             with self.assertRaisesRegex(ValueError, '公式YouTube'):
-                review.video_metadata(self.video_url)
+                identity.video_metadata(self.video_url)
         invalid = {'id': 'account:wrong', 'url': 'https://note.com/wrong', 'kind': 'account', 'medium': 'note'}
         source = review.collect_source(invalid, self.vault, {}, {}, {}, self.profiles, {})
         self.assertEqual(source['status'], 'unverified')
@@ -196,7 +198,7 @@ class EvidenceSourcesTests(unittest.TestCase):
 
     def test_video_identity_and_transcript_fail_closed(self):
         source = self.source(self.video_id)
-        with patch.object(review, 'video_metadata', return_value={'title': '公開動画'}):
+        with patch.object(identity, 'video_metadata', return_value={'title': '公開動画'}):
             with self.assertRaisesRegex(ValueError, '動画ID・題名'):
                 review.checked_video(source, self.vault, {}, {}, {}, {})
             feeds = {self.video_url: {'title': '公開動画', 'publishedAt': '2026-12-19T16:00:00+00:00'}}
@@ -212,6 +214,18 @@ class EvidenceSourcesTests(unittest.TestCase):
             correct_b = self.transcript('録画B', last='4:21')
             with self.assertRaisesRegex(ValueError, '一意'):
                 review.checked_video(source, self.vault, {}, {'2026-12-20': {correct_a, correct_b}}, record, {})
+
+    def test_weekly_uses_same_confirmed_studio_fallback(self):
+        source = self.transcript('旧録画', date='2026-12-19', folder=self.archive)
+        self.studio_csv([(self.fallback_id, '旧録画', 'Dec 19, 2026', 280)])
+        post = {'title': '旧録画', 'url': self.fallback_url, 'publishedAt': '2026-12-19T00:00:00+00:00'}
+        with patch.object(identity, 'video_metadata', return_value={'title': '旧録画'}):
+            text, path = youtube_text(post, self.vault, {})
+            self.assertEqual(text, read_youtube_transcript(source))
+            self.assertEqual(path, str(source.relative_to(self.vault).with_suffix('')))
+            self.transcript('同じ長さの別録画', date='2026-12-19', folder=self.archive)
+            with self.assertRaisesRegex(ValueError, '一意'):
+                youtube_text(post, self.vault, {})
 
     def test_studio_record_and_transcript_paths_are_scoped(self):
         self.studio_csv([(self.video_id, '公開題名', 'Dec 20, 2026', 280)])

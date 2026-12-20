@@ -1,0 +1,9 @@
+---
+import { site } from '../lib/site-data'
+---
+<ruby class="profile-name">{site.profile.name.replace(/\s/g, '')}<rp>（</rp><rt>{site.profile.reading}</rt><rp>）</rp></ruby>
+
+<style>
+  .profile-name { ruby-align: center; }
+  .profile-name rt { color: var(--muted); font-weight: 500; font-size: .48em; }
+</style>

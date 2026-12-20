@@ -1,0 +1,34 @@
+---
+import { servicePath, servicesInDisplayOrder } from '../lib/site-data'
+import PhraseText from './PhraseText.astro'
+
+interface Props { current?: string }
+const { current } = Astro.props
+const services = servicesInDisplayOrder.filter(service => service.comparison)
+---
+<div class="service-comparison">
+  {services.map(service => (
+    <article class:list={['comparison-card', { 'current-service': service.slug === current }]}>
+      <h3>
+        {service.slug === current ? <PhraseText text={service.title} /> :
+          <a class="text-link" href={servicePath(service.slug)}><PhraseText text={service.title} /> <span aria-hidden="true">→</span></a>}
+      </h3>
+      <dl>
+        <dt>こんなとき</dt><dd><PhraseText text={service.concern} /></dd>
+        <dt>支援内容</dt><dd><PhraseText text={service.guideDescription} /></dd>
+        <dt>支援で得られるもの</dt><dd><PhraseText text={service.comparison!.outcome} /></dd>
+        <dt>例えば日報なら</dt><dd><PhraseText text={service.comparison!.example} /></dd>
+      </dl>
+    </article>
+  ))}
+</div>
+
+<style>
+  .service-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .85rem; }
+  .comparison-card { min-width: 0; padding: clamp(.8rem, 2vw, 1.1rem); background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; }
+  .current-service { border-color: var(--accent); }
+  h3 { margin: 0 0 .55rem; font-size: var(--type-h4); }
+  dl { margin: 0; }
+  dt { color: var(--muted); font-size: .85rem; font-weight: 650; margin-top: .6rem; border-top: 1px solid var(--border); padding-top: .6rem; }
+  dd { margin: .15rem 0 .4rem; line-height: 1.7; }
+</style>

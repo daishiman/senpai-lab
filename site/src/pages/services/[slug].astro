@@ -8,6 +8,7 @@ import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ServicePricing from '../../components/ServicePricing.astro'
+import ServiceComparison from '../../components/ServiceComparison.astro'
 import ServiceSection from '../../components/ServiceSection.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
@@ -37,6 +38,7 @@ const reading = articles.filter(article => article.service === service.slug && !
 const cases = works.filter(item => item.services.includes(service.slug))
 const relatedServices = servicesInDisplayOrder.filter(item => item.slug !== service.slug)
 const outline = [
+  ...(service.comparison ? [{ href: '#service-difference', label: '2つの支援の違い' }] : []),
   { href: '#scenarios', label: 'こんな困りごとから' },
   ...(service.rationale ? [{ href: '#why-this-format', label: '研修形式の理由' }] : []),
   { href: '#support', label: 'できること' },
@@ -93,6 +95,9 @@ const entity = {
         </div>
       </PageIntro>
     <div class="content-column">
+      {service.comparison && <ServiceSection id="service-difference" title="2つの支援の違い">
+        <ServiceComparison current={service.slug} />
+      </ServiceSection>}
       <ServiceSection id="scenarios" title="こんな困りごとから">
         <ul class="scenarios">{service.scenarios.map(scenario => <li><PhraseText text={scenario} /></li>)}</ul>
       </ServiceSection>
@@ -126,7 +131,7 @@ const entity = {
       </ServiceSection>
       <ServiceSection id="deliverables" title="支援でお渡しするもの">
         {sentenceSegments(service.agreement.deliverables).filter(paragraph => paragraph.trim()).map(paragraph => <p><PhraseText text={paragraph.trim()} /></p>)}
-        {serviceEvidence[service.slug] && <EvidenceDisclosure label="支援内容の根拠・関連する発信を見る" references={serviceEvidence[service.slug].references} description={serviceEvidence[service.slug].description} />}
+        {serviceEvidence[service.slug] && <EvidenceDisclosure label="支援の考え方に関連する発信を見る" references={serviceEvidence[service.slug].references} description={serviceEvidence[service.slug].description} />}
       </ServiceSection>
       {cases.length > 0 && (
         <ServiceSection id="cases" title="実践例・活動">
