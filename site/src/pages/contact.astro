@@ -50,7 +50,7 @@ const outline = [
       <div class="contact-guide">
         <section aria-labelledby="consultation-flow">
           <h2 id="consultation-flow"><PhraseText text={"相談の流れ"} /></h2>
-          <ServiceFlow steps={consultationSteps} label="相談の流れ" />
+          <ServiceFlow steps={consultationSteps} label="相談の流れ" motion />
         </section>
         <section aria-labelledby="before-contact">
           <h2 id="before-contact"><PhraseText text={"分かる範囲で教えていただきたいこと"} /></h2>
@@ -80,7 +80,7 @@ const outline = [
           </div>
         </dl>
         {pricedServices.length > 0 && (
-          <details class="related-sources">
+          <details class="related-sources" data-motion-disclosure>
             <summary>各サービスの料金の目安を見る</summary>
             <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
             {pricedServices.map(service => <ServicePricing {service} compact />)}

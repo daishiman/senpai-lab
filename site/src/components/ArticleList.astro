@@ -15,7 +15,7 @@ const items = nested ? articles.slice(0, 3) : articles
 
 <ul class:list={['article-list', { 'article-list-directory': !nested }]}>
   {items.map(item => (
-      <li data-motion-item={!nested ? '' : undefined}>
+      <li>
         <a href={articlePath(item.slug)}>
           <div class="article-copy">
             <p class="eyebrow">{item.topic}</p>

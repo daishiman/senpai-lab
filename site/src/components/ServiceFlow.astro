@@ -6,8 +6,9 @@ interface Props {
   steps: { title: string, description: string }[] | { kind: WorkflowKind, text: string }[]
   label: string
   compact?: boolean
+  motion?: boolean
 }
-const { steps, label, compact = false } = Astro.props
+const { steps, label, compact = false, motion = false } = Astro.props
 const workflowLabels: Record<WorkflowKind, string> = { trigger: '開始', process: 'AI処理', confirm: '確認・承認', handoff: '連携・共有', followup: 'フォロー' }
 const workflow = steps.some(step => 'kind' in step)
 const numbered = !compact && !workflow
@@ -20,7 +21,7 @@ const flowSteps = steps.map(step => 'kind' in step
   {compact && <figcaption class="flow-caption"><h3><PhraseText text={label} /></h3></figcaption>}
   <ol class="flow-steps" data-workflow-example={workflow ? '' : undefined}>
     {flowSteps.map((step, index) => (
-      <li data-workflow-step={step.kind}>
+      <li data-workflow-step={step.kind} data-motion-flow-step={motion && numbered && index < flowSteps.length - 1 ? '' : undefined}>
         {numbered && <span class="flow-order" aria-hidden="true">{index + 1}</span>}
         <div class="flow-card">
           <div class="flow-copy">

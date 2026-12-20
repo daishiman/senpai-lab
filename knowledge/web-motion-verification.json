@@ -1,0 +1,765 @@
+{
+  "調査日": "2026-12-20",
+  "対象ビルド": {
+    "sourceFingerprint": "324d488c82b92cd18845da530659d222cb0d4c8612e281829166d4a9f79b6fdd",
+    "builtAt": "2026-12-20T13:18:39.587Z",
+    "origin": null
+  },
+  "型検査": {
+    "ファイル": 78,
+    "エラー": 0,
+    "警告": 0,
+    "文節テスト合格": 5
+  },
+  "静的ビルド": {
+    "ページ数": 34,
+    "結果": "PASS"
+  },
+  "本文・リンクの照合": {
+    "一致件数": 34,
+    "差分": [],
+    "ルート": [
+      "about/approach/index.html",
+      "about/index.html",
+      "about/profile/index.html",
+      "ai-policy/index.html",
+      "anti-social-forces-policy/index.html",
+      "articles/ai-business-efficiency-examples/index.html",
+      "articles/ai-harness-design/index.html",
+      "articles/akashi-ai-consultation/index.html",
+      "articles/compare-ai-research-results/index.html",
+      "articles/find-the-first-task/index.html",
+      "articles/hyogo-ai-community/index.html",
+      "articles/index.html",
+      "articles/parent-child-ai-game-workshop/index.html",
+      "articles/review-an-ai-workflow/index.html",
+      "articles/set-a-finish-line/index.html",
+      "articles/training-by-individual-questions/index.html",
+      "articles/weekly-workflows-2026-12-21/index.html",
+      "contact/index.html",
+      "customer-harassment-policy/index.html",
+      "faq/index.html",
+      "index.html",
+      "news/index.html",
+      "privacy/index.html",
+      "security-policy/index.html",
+      "services/ai-adoption/index.html",
+      "services/index.html",
+      "services/training/index.html",
+      "services/workflows/index.html",
+      "terms/index.html",
+      "works/akashi-ai-lab/index.html",
+      "works/hyogo-ai/index.html",
+      "works/index.html",
+      "works/practice/index.html",
+      "works/publishing/index.html"
+    ]
+  },
+  "ブラウザーの全ページ検査": {
+    "Playwright": "1.58.0",
+    "変更前": {
+      "375": {
+        "pages": 34,
+        "LCP中央値ミリ秒": 86.0,
+        "CLS最大": 0.14894883950617285,
+        "CLSが0.1以上のページ": [
+          {
+            "ルート": "/articles/review-an-ai-workflow/",
+            "CLS": 0.13374641975308643
+          },
+          {
+            "ルート": "/articles/training-by-individual-questions/",
+            "CLS": 0.14894883950617285
+          }
+        ],
+        "横溢れ件数": 0,
+        "エラーあり": 0,
+        "固定バーNG": 0
+      },
+      "1280": {
+        "pages": 34,
+        "LCP中央値ミリ秒": 96.0,
+        "CLS最大": 0.05217732844882541,
+        "CLSが0.1以上のページ": [],
+        "横溢れ件数": 0,
+        "エラーあり": 0,
+        "固定バーNG": 0
+      }
+    },
+    "変更後": {
+      "375": {
+        "pages": 34,
+        "LCP中央値ミリ秒": 72.0,
+        "CLS最大": 0.14894883950617285,
+        "CLSが0.1以上のページ": [
+          {
+            "ルート": "/articles/review-an-ai-workflow/",
+            "CLS": 0.13319148971193417
+          },
+          {
+            "ルート": "/articles/training-by-individual-questions/",
+            "CLS": 0.14894883950617285
+          }
+        ],
+        "横溢れ件数": 0,
+        "エラーあり": 0,
+        "固定バーNG": 0
+      },
+      "1280": {
+        "pages": 34,
+        "LCP中央値ミリ秒": 80.0,
+        "CLS最大": 0.05217732844882541,
+        "CLSが0.1以上のページ": [],
+        "横溢れ件数": 0,
+        "エラーあり": 0,
+        "固定バーNG": 0
+      }
+    }
+  },
+  "実アニメーション検査": {
+    "conditions": [
+      {
+        "width": 1280,
+        "height": 760,
+        "motion": "no-preference"
+      },
+      {
+        "width": 375,
+        "height": 812,
+        "motion": "no-preference"
+      },
+      {
+        "width": 1280,
+        "height": 760,
+        "motion": "reduce"
+      },
+      {
+        "width": 375,
+        "height": 812,
+        "motion": "reduce"
+      }
+    ],
+    "auxiliary_checks": [
+      "軽減設定の双方向変更・再演出の抑制",
+      "全公開ページのテキスト演出指定・遅延読込・静的表示・JavaScript無効時の見出し",
+      "320×568pxの固定ナビ・キーボード操作・FAQ遷移",
+      "SNSの表示境界・フッターへのフォーカス移管・全アカウントの到達性",
+      "ヘッダーメニューのホバー・キーボード・タッチ操作",
+      "サービス詳細・一覧の区間内見出し固定と解除・目次の現在位置・文脈に沿う改行",
+      "高さ400pxの目次・無料相談・キーボードによる項目移動",
+      "サービス・相談・読みものの番号付き工程図・矢印の整列・相談窓口の設定と優先順"
+    ],
+    "routes": [
+      "/",
+      "/about/",
+      "/about/approach/",
+      "/about/profile/",
+      "/ai-policy/",
+      "/anti-social-forces-policy/",
+      "/articles/",
+      "/articles/ai-business-efficiency-examples/",
+      "/articles/ai-harness-design/",
+      "/articles/akashi-ai-consultation/",
+      "/articles/compare-ai-research-results/",
+      "/articles/find-the-first-task/",
+      "/articles/hyogo-ai-community/",
+      "/articles/parent-child-ai-game-workshop/",
+      "/articles/review-an-ai-workflow/",
+      "/articles/set-a-finish-line/",
+      "/articles/training-by-individual-questions/",
+      "/articles/weekly-workflows-2026-12-21/",
+      "/contact/",
+      "/customer-harassment-policy/",
+      "/faq/",
+      "/news/",
+      "/privacy/",
+      "/security-policy/",
+      "/services/",
+      "/services/ai-adoption/",
+      "/services/training/",
+      "/services/workflows/",
+      "/terms/",
+      "/works/",
+      "/works/akashi-ai-lab/",
+      "/works/hyogo-ai/",
+      "/works/practice/",
+      "/works/publishing/"
+    ],
+    "text_motion": [
+      {
+        "route": "/",
+        "entry": "stagger",
+        "revealed": [
+          "services-title",
+          "reading",
+          "next-step"
+        ],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/about/",
+        "entry": "arrive",
+        "revealed": [
+          "how-we-support"
+        ],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/about/approach/",
+        "entry": "arrive",
+        "revealed": [
+          "trial-title",
+          "continue-title"
+        ],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/about/profile/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/ai-policy/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/anti-social-forces-policy/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/ai-business-efficiency-examples/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/ai-harness-design/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/akashi-ai-consultation/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/compare-ai-research-results/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/find-the-first-task/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/hyogo-ai-community/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/parent-child-ai-game-workshop/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/review-an-ai-workflow/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/set-a-finish-line/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/training-by-individual-questions/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/articles/weekly-workflows-2026-12-21/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/contact/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/customer-harassment-policy/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/faq/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/news/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/privacy/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/security-policy/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/services/",
+        "entry": "arrive",
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/services/ai-adoption/",
+        "entry": "stagger",
+        "revealed": [
+          "support",
+          "approach"
+        ],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/services/training/",
+        "entry": "stagger",
+        "revealed": [
+          "support",
+          "approach"
+        ],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/services/workflows/",
+        "entry": "arrive",
+        "revealed": [
+          "support",
+          "approach"
+        ],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/terms/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/works/",
+        "entry": "arrive",
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/works/akashi-ai-lab/",
+        "entry": "arrive",
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/works/hyogo-ai/",
+        "entry": "arrive",
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/works/practice/",
+        "entry": "arrive",
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/works/publishing/",
+        "entry": null,
+        "revealed": [],
+        "viewport": {
+          "width": 1280,
+          "height": 760
+        }
+      },
+      {
+        "route": "/works/akashi-ai-lab/",
+        "entry": "arrive",
+        "revealed": [
+          "lab-format-title"
+        ],
+        "viewport": {
+          "width": 375,
+          "height": 568
+        }
+      },
+      {
+        "route": "/works/hyogo-ai/",
+        "entry": "arrive",
+        "revealed": [
+          "join-hyogo"
+        ],
+        "viewport": {
+          "width": 375,
+          "height": 568
+        }
+      }
+    ]
+  },
+  "工程説明4ルートの検査条件": {
+    "routes": [
+      "/services/workflows/",
+      "/services/ai-adoption/",
+      "/services/training/",
+      "/contact/"
+    ],
+    "各幅": [
+      375,
+      1280
+    ],
+    "reduced_motion": [
+      "no-preference",
+      "reduce"
+    ],
+    "確認": "接続線の一度だけの演出・軽減時の停止・最終行以外の明示指定・原文保持"
+  },
+  "5幅の代表画面確認": [
+    {
+      "width": 320,
+      "route": "/",
+      "overflow": 0,
+      "visible": true,
+      "markers": 0,
+      "motion": []
+    },
+    {
+      "width": 320,
+      "route": "/services/workflows/",
+      "overflow": 0,
+      "visible": true,
+      "markers": 3,
+      "motion": [
+        "none",
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 320,
+      "route": "/contact/",
+      "overflow": 0,
+      "visible": true,
+      "markers": 2,
+      "motion": [
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 375,
+      "route": "/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 0,
+      "motion": []
+    },
+    {
+      "width": 375,
+      "route": "/services/workflows/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 3,
+      "motion": [
+        "none",
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 375,
+      "route": "/contact/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 2,
+      "motion": [
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 768,
+      "route": "/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 0,
+      "motion": []
+    },
+    {
+      "width": 768,
+      "route": "/services/workflows/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 3,
+      "motion": [
+        "none",
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 768,
+      "route": "/contact/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 2,
+      "motion": [
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 1280,
+      "route": "/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 0,
+      "motion": []
+    },
+    {
+      "width": 1280,
+      "route": "/services/workflows/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 3,
+      "motion": [
+        "none",
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 1280,
+      "route": "/contact/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 2,
+      "motion": [
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 1600,
+      "route": "/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 0,
+      "motion": []
+    },
+    {
+      "width": 1600,
+      "route": "/services/workflows/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 3,
+      "motion": [
+        "none",
+        "none",
+        "none"
+      ]
+    },
+    {
+      "width": 1600,
+      "route": "/contact/",
+      "overflow": -15,
+      "visible": true,
+      "markers": 2,
+      "motion": [
+        "none",
+        "none"
+      ]
+    }
+  ],
+  "圧縮JSバイト": {
+    "変更前": {
+      "共通JS gzipバイト": 2310,
+      "Motion mini gzipバイト": 5123
+    },
+    "変更後": {
+      "共通JS gzipバイト": 2416,
+      "Motion mini gzipバイト": 5123
+    }
+  },
+  "サイト外の移植検査": {
+    "型検査": {
+      "ファイル": 5,
+      "エラー": 0,
+      "警告": 0
+    },
+    "ビルド": "PASS",
+    "ブラウザー": [
+      {
+        "condition": "通常",
+        "status": "PASS"
+      },
+      {
+        "condition": "軽減",
+        "status": "PASS"
+      },
+      {
+        "condition": "JS無効",
+        "status": "PASS"
+      },
+      {
+        "condition": "監視APIなし",
+        "status": "PASS"
+      },
+      {
+        "condition": "Motion取得失敗",
+        "status": "PASS"
+      }
+    ]
+  },
+  "スキル": {
+    "quick_validate": "PASS",
+    "リポジトリとインストール済み実ファイルの一致": {
+      "SKILL.md": true,
+      "assets/MotionHeading.astro": true,
+      "assets/SectionCount.astro": true,
+      "assets/motion-primitives.css": true,
+      "assets/motion-primitives.ts": true,
+      "references/library-catalog.md": true,
+      "references/text-animation-catalog.md": true,
+      "references/usage.md": true
+    }
+  },
+  "制約": "ローカルのChrome系ブラウザーでの検査。実利用者の理解度・本番の実測値は未取得。"
+}

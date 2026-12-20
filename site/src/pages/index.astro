@@ -1,5 +1,6 @@
 ---
 import ProfileName from "../components/ProfileName.astro"
+import MotionHeading from '../components/MotionHeading.astro'
 import ActivitySwitcher from '../components/ActivitySwitcher.astro'
 import ArticleList from '../components/ArticleList.astro'
 import FaqSection from '../components/FaqSection.astro'
@@ -32,7 +33,7 @@ const entity = {
     <div class="frame hero">
       <div class="hero-copy">
         <p class="hero-label">明石を拠点に、兵庫県内・大阪市周辺を中心にAI業務効率化を支援</p>
-        <h1><span>AIを活かし、人が育つ。</span><span>会社が変わる。</span></h1>
+        <MotionHeading as="h1" motion="stagger"><span class="motion-phrase">AIを活かし、人が育つ。</span><span class="motion-phrase">会社が変わる。</span></MotionHeading>
         <div class="hero-lede">
           <p><PhraseText text={`人手不足、仕事の偏り、対応の遅れなど、現場の課題を一緒に整理します。${site.workflowPrinciple}`} /></p>
           <p>主力の<a href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</a><PhraseText text="では、議事録や日報を作成し、確認した内容を共有します。承認された内容を関係者へのメール・予定・タスク登録につなぎます。自社のナレッジを蓄積し、使いながら改善します。" /></p>
@@ -51,10 +52,10 @@ const entity = {
     </div>
   </div>
 
-  <SectionBand tone="page">
+  <SectionBand tone="page" motion>
     <section id="services" class="services" aria-labelledby="services-title" tabindex="-1" data-interest-section="home_services">
       <div class="services-heading">
-        <h2 id="services-title">業務の困りごとから<br />支援を探す</h2>
+        <MotionHeading as="h2" motion="reveal" id="services-title">業務の困りごとから<br />支援を探す</MotionHeading>
         <p class="section-count"><SectionCount count={servicesInDisplayOrder.length} />つの支援</p>
         <ServiceGuide />
         <a class="text-link" href="/services/">サービス一覧・料金の目安 <span class="motion-arrow" aria-hidden="true">→</span></a>
@@ -95,7 +96,7 @@ const entity = {
   <SectionBand tone="page">
     <div class="home-columns">
       <section aria-labelledby="reading" data-interest-section="home_reading">
-        <h2 id="reading">AI業務効率化・自動化のヒント</h2>
+        <MotionHeading as="h2" motion="reveal" id="reading">AI業務効率化・自動化のヒント</MotionHeading>
         <ArticleList nested />
         <a class="text-link section-link" href="/articles/" data-interest-link="home_reading">読みもの一覧 <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
@@ -119,7 +120,7 @@ const entity = {
 
   <SectionBand tone="page">
     <section class="contact-panel" aria-labelledby="next-step">
-      <h2 id="next-step">まず、困っている仕事を一つお聞かせください</h2>
+      <MotionHeading as="h2" motion="reveal" id="next-step">まず、困っている仕事を一つお聞かせください</MotionHeading>
       <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
     </section>
   </SectionBand>

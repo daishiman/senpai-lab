@@ -14,7 +14,7 @@ const outline = practice.map(work => ({ href: `#${work.id}`, label: work.title }
 
 <Base {title} searchTitle="AI勉強会・登壇・実践活動｜明石商工会議所・業務改善" {description} layout="wide">
   <OutlineLayout links={outline} wide>
-    <PageIntro slot="intro" {title} {description} compact />
+    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact />
     <div class="content-column">
 
       {practice.map(work => <ActivityRecord {work} />)}

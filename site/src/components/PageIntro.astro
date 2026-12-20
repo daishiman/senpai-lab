@@ -1,5 +1,6 @@
 ---
 import PhraseText from './PhraseText.astro'
+import MotionHeading from './MotionHeading.astro'
 import { pageOverrides } from '../lib/site-data'
 
 interface Props {
@@ -8,16 +9,18 @@ interface Props {
   description?: string
   eyebrow?: string
   compact?: boolean
+  textMotion?: 'arrive' | 'stagger'
 }
 
-const { title, titleParts, description, eyebrow, compact = false } = Astro.props
+const { title, titleParts, description, eyebrow, compact = false, textMotion } = Astro.props
+const headingMotion = textMotion === 'stagger' && titleParts?.length !== 2 ? 'arrive' : textMotion
 const paragraphs = description?.split(/\n+/).filter(Boolean) ?? []
 const extra = pageOverrides[Astro.url.pathname]?.intro
 ---
 
 <div class:list={['intro', { compact }]}>
   {eyebrow && <p class="eyebrow intro-eyebrow"><PhraseText text={eyebrow} /></p>}
-  <h1 class:list={{ 'phrase-title': titleParts }}>{titleParts ? titleParts.map(part => <span><PhraseText text={part} /></span>) : <PhraseText text={title} />}</h1>
+  <MotionHeading as="h1" motion={headingMotion} class:list={{ 'phrase-title': titleParts }}>{titleParts ? titleParts.map(part => <span class:list={{ 'motion-phrase': headingMotion === 'stagger' }}><PhraseText text={part} /></span>) : <PhraseText text={title} />}</MotionHeading>
   {paragraphs.map(paragraph => <p><PhraseText text={paragraph} /></p>)}
   {extra && <p><PhraseText text={extra} /></p>}
   <slot />

@@ -2,6 +2,7 @@
 import PageFaq from '../../components/PageFaq.astro'
 import ActivityRecord from '../../components/ActivityRecord.astro'
 import PageIntro from '../../components/PageIntro.astro'
+import MotionHeading from '../../components/MotionHeading.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import { akashiAiLab, workPath, works } from '../../data/works'
@@ -20,12 +21,12 @@ const outline = [
 
 <Base {title} searchTitle="明石AIラボ｜明石市のAI勉強会・質問会" {description} {shareImage} layout="wide">
   <OutlineLayout links={outline} wide>
-    <PageIntro slot="intro" {title} {description} compact />
+    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact />
     <div class="content-column">
 
       <section class="lab-overview content-split" aria-labelledby="lab-format-title">
         <div>
-          <h2 id="lab-format-title">どんな勉強会を開いているか</h2>
+          <MotionHeading as="h2" motion="reveal" id="lab-format-title">どんな勉強会を開いているか</MotionHeading>
           <p>明石市内で、<strong>{akashiAiLab.frequency}</strong>対面の勉強会を継続して開催しています。</p>
           <p><PhraseText text="AIを使い始めた方から、身近なテーマや仕事に使えるものを自分で作りたい方まで参加できます。親子で一つのゲームを作る勉強会も開催しました。" /></p>
           <p><PhraseText text="参加費や持ち物は回によって異なります。最新の開催情報はPeatixでご確認ください。" /></p>

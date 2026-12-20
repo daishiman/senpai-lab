@@ -12,7 +12,7 @@ interface Props {
 const { label, references, description } = Astro.props
 ---
 
-<details class="related-sources">
+<details class="related-sources" data-motion-disclosure>
   <summary>{label}</summary>
   {description && <p><PhraseText text={description} /></p>}
   <EvidenceLinks {references} />
