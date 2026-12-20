@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises'
 import { parseDocument, DomUtils } from 'htmlparser2'
 import site from '../src/data/site.json' with { type: 'json' }
 import outlinePolicy from '../src/data/outline-policy.json' with { type: 'json' }
+import { resolveSiteOrigin } from './site-origin.mjs'
 
-const origin = 'https://senpai-lab.com'
+const origin = resolveSiteOrigin() ?? 'https://senpai-lab.com'
 const stageOf = path => {
   if (path === '/') return '入口'
   if (path === '/contact/') return '無料相談'
@@ -14,6 +15,7 @@ const stageOf = path => {
 }
 const find = (element, tag) => DomUtils.findAll(node => node.name === tag, element.children)
 const clean = value => value.replace(/\s+/g, ' ').trim()
+const hasClass = (node, name) => node.attribs?.class?.split(/\s+/).includes(name)
 const labelOf = element => clean(DomUtils.textContent(element).replace(/[→↗↓]/g, ''))
 const normalize = pathname => pathname === '/' ? '/' : pathname.replace(/\/$/, '') + '/'
 const relationOf = (path, target, link, location) => {
@@ -40,7 +42,8 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
     const document = parseDocument(html)
     const main = find(document, 'main')[0]
     const heading = find(main ?? document, 'h1')[0]
-    if (main && DomUtils.findAll(node => node.attribs?.class?.split(/\s+/).includes('reading-core') && clean(DomUtils.textContent(node)).length > 12, main.children).length) {
+    const core = DomUtils.findAll(node => hasClass(node, 'reading-core'), main?.children ?? [])
+    if (core.length === 1 && core[0].children.some(node => hasClass(node, 'phrase-text') && clean(DomUtils.textContent(node)).length >= 12)) {
       articlesWithCore.add(path)
     }
     nodes.push({ path, title: heading ? labelOf(heading) : path, stage: stageOf(path) })
@@ -59,7 +62,8 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
         const destination = form ? href : target.pathname + target.search + target.hash
         const relation = form ? 'Googleフォームへ進む' : relationOf(path, to, link, location)
         const key = to + (location === '本文' ? target.hash : '')
-        if (outgoing.has(key)) continue
+        // 同じリンク先が本文と関連記事にある場合、具体的な導線の意味を残す。
+        if (outgoing.has(key) && link.attribs['data-journey'] !== 'related-reading') continue
         outgoing.set(key, { from: path, to, href: destination, label: labelOf(link), relation, location })
       }
     }
@@ -74,7 +78,7 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
     for (const outline of outlines) {
       const layout = outline.parent
       const intro = layout?.children.find(node => Object.hasOwn(node.attribs ?? {}, 'data-outline-intro'))
-      const body = layout?.children.find(node => node.attribs?.class?.split(/\s+/).includes('content-column'))
+      const body = layout?.children.find(node => hasClass(node, 'content-column'))
       if (!Object.hasOwn(layout?.attribs ?? {}, 'data-outline-layout') || !intro || !body || !find(intro, 'h1').length) {
         throw new Error(`目次はページ冒頭を含む共通レイアウトに配置してください: ${path}`)
       }
@@ -89,7 +93,7 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
           throw new Error(`目次の移動先が本文内の一意なIDを参照していません: ${path} ${anchor}`)
         }
       }
-      const faqSections = find(body, 'section').filter(section => section.attribs.class?.split(/\s+/).includes('faq-section'))
+      const faqSections = find(body, 'section').filter(section => hasClass(section, 'faq-section'))
       if (faqSections.some(section => !anchors.includes(`#${section.attribs['aria-labelledby']}`))) {
         throw new Error(`目次からよくある質問へ移動できません: ${path}`)
       }

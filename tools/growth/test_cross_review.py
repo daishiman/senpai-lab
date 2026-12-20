@@ -163,6 +163,7 @@ class SnapshotTest(Base):
         self.assertTrue(xr.selected('plugins/p/a.py'))
         self.assertTrue(xr.selected('README.md'))
         self.assertTrue(xr.selected('knowledge/monitoring/catalog.json'))
+        self.assertTrue(xr.selected('knowledge/aio/記事とAIOの根拠.md'))
         self.assertTrue(xr.selected('plugins/p/formal/Review.tla'))
         self.assertTrue(xr.selected('plugins/p/formal/Review.cfg'))
         self.assertTrue(xr.selected('migrations/contacts/0001_contacts.sql'))
@@ -932,6 +933,26 @@ class FlowTest(Base):
         self.assertIn('検証後に段階の記録が変わりました', xr.gate(self.run_dir)['reasons'])
         write(xr.space(self.run_dir) / 'base/README.md', '検証後の変更')
         self.assertIn('検証した改善対象の版が一致しません', xr.gate(self.run_dir)['reasons'])
+
+    def test_feedback_is_required_for_gate_and_bound_to_prepared_and_current_rules(self):
+        checks = self.verified()
+        metadata = self.run_dir / 'run.json'
+        original = xr.read_json(metadata)
+        rules_path = xr.editorial_feedback.RULES_PATH
+        updated = xr.read_json(self.root / rules_path)
+        updated['rules'][0]['requirement'] += '追加の確認。'
+        with patch.object(xr, 'evaluation_problems', return_value=[]):
+            write(self.root / rules_path, updated)
+            self.assertFalse(xr.final_decision(self.root, self.run_dir)['ok'])
+        base_rules = xr.space(self.run_dir) / 'base' / rules_path
+        write(base_rules, updated)
+        self.assertIn('準備時と改善対象の再発防止基準が一致しません。prepare から再実行してください',
+                      xr.gate(self.run_dir)['reasons'])
+        # 旧形式の実行記録でも、ハッシュを取り直すだけでは基準の検証を省略できない。
+        write(metadata, {key: value for key, value in original.items() if key != 'feedback_rules'})
+        write(self.run_dir / 'verify/checks.json', {**checks, 'inputs': xr.verification_inputs(self.run_dir)})
+        self.assertIn('再発防止基準の準備記録を確認できません。prepare から再実行してください',
+                      xr.gate(self.run_dir)['reasons'])
 
     def test_verify_ignores_failed_improvement_result(self):
         self.verified()

@@ -3,6 +3,12 @@
   "version": 1,
   "protected": [
     "site/src/data/site.json",
+    "site/src/data/policies.json",
+    "site/src/pages/terms.astro",
+    "site/src/pages/security-policy.astro",
+    "site/src/pages/anti-social-forces-policy.astro",
+    "plugins/senpai-lab-growth/references/editorial-feedback.json",
+    "plugins/senpai-lab-growth/references/invariants.json",
     "site/src/pages/privacy.astro",
     "site/src/pages/ai-policy.astro",
     "site/src/pages/customer-harassment-policy.astro",
@@ -10,7 +16,7 @@
     "functions/admin/",
     "tools/admin-analytics/access.mjs"
   ],
-  "protected_reason": "事業方針・サービス・地域・料金、法的ページ、認証、配信設定は人が判断する。",
+  "protected_reason": "事業方針・サービス・地域・料金、法的ページ、認証、配信設定、本人確定の基準は人が判断する。",
   "reserved": {
     "path": "tools/growth/insights.py",
     "function": "score",

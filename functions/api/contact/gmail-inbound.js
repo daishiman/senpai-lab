@@ -2,7 +2,7 @@
 import { upsertContact } from '../../../tools/admin-analytics/contact-store.mjs';
 import { jsonResponder, sharedSecretConfigured, matchesSharedSecret, isJsonObject, readJson } from '../../../tools/admin-analytics/contact-http.mjs';
 
-const SENDER='manjumoto.daishi@senpai-lab.com';
+import { SENDER } from '../../../tools/admin-analytics/contact-replies.mjs';
 const ID=/^[A-Za-z0-9_-]{1,300}$/;
 const EMAIL=/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 const REF=/^<[^<>\s\x00-\x1f\x7f]{1,500}>$/;

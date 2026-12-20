@@ -3,15 +3,16 @@ import PageFaq from '../components/PageFaq.astro'
 import PageIntro from '../components/PageIntro.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
 import Base from './Base.astro'
+import { policyPages } from '../lib/site-data'
 
 interface Props {
-  title: string
-  titleParts?: string[]
-  description: string
   links: { href: string; label: string }[]
 }
 
-const { title, titleParts, description, links } = Astro.props
+const { links } = Astro.props
+const policy = policyPages.find(item => item.path === Astro.url.pathname)
+if (!policy) throw new Error(`運営方針のページ情報がありません: ${Astro.url.pathname}`)
+const { title, titleParts, description } = policy
 ---
 
 <Base {title} {description} layout="wide">

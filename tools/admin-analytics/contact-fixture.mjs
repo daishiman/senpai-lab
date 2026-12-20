@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import intakeForm from './intake-form.json' with { type: 'json' };
+import { intakeForm } from './intake-form.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = join(__dirname, '../../migrations/contacts');
@@ -85,9 +85,8 @@ const intakeValues = {
   conditions: [],
   meeting: 'オンラインで相談したい（地域を問わず）',
   timing: '1か月以内',
-  days: ['火', '木'],
-  times: ['午前', '午後'],
-  schedule: '',
+  candidate_1: '2026/12/22 10:00〜11:00',
+  candidate_2: '2026/12/23 14:00〜15:00',
   additional_questions: '研修の参加人数についても相談したいです。',
 };
 const intakeAnswers = intakeForm.sections.flatMap(section => section.items.map(item => ({

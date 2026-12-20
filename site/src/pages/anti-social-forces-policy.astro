@@ -1,0 +1,26 @@
+---
+import PhraseText from '../components/PhraseText.astro'
+import Policy from '../layouts/Policy.astro'
+
+const links = [
+  { href: '#relationships', label: '関係の遮断' },
+  { href: '#response', label: '不当要求への対応' },
+  { href: '#cooperation', label: '関係機関との連携' },
+]
+---
+
+<Policy {links}>
+  <section id="relationships">
+    <h2><PhraseText text="関係の遮断" /></h2>
+    <p><PhraseText text="SenpAI Labは、暴力団、暴力団関係者その他の反社会的勢力との取引その他一切の関係を持たず、資金提供や便宜供与を行いません。取引にあたり、必要に応じて相手方の確認を行います。" /></p>
+  </section>
+  <section id="response">
+    <h2><PhraseText text="不当要求への対応" /></h2>
+    <p><PhraseText text="反社会的勢力による不当な要求には応じず、裏取引を行いません。代表者が関係者の安全を優先して対応します。取引の相手方が反社会的勢力に該当することが判明した場合や関係が認められた場合は、法令や契約に従い、取引の拒否や契約解除など、関係を解消するために必要な措置を講じます。" /></p>
+  </section>
+  <section id="cooperation">
+    <h2><PhraseText text="関係機関との連携" /></h2>
+    <p><PhraseText text="必要に応じて警察、暴力追放運動推進センター、弁護士などの関係機関や専門家と連携し、民事上・刑事上の適切な対応を行います。" /></p>
+    <p>取引に関するお問い合わせは、<a href="/contact/#intake-title">相談窓口</a>へご連絡ください。</p>
+  </section>
+</Policy>

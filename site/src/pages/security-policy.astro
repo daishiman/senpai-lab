@@ -1,0 +1,42 @@
+---
+import PhraseText from '../components/PhraseText.astro'
+import Policy from '../layouts/Policy.astro'
+
+const links = [
+  { href: '#management', label: '情報の管理と責任' },
+  { href: '#access', label: '情報へのアクセスと保管' },
+  { href: '#services', label: '外部サービス・AIの利用' },
+  { href: '#incident', label: '事故や不具合への対応' },
+  { href: '#review', label: '法令の遵守と改善' },
+]
+---
+
+<Policy {links}>
+  <section id="management">
+    <h2><PhraseText text="情報の管理と責任" /></h2>
+    <p><PhraseText text="SenpAI Labは、事業の内容、取り扱う情報の重要性、利用する環境に応じて必要かつ適切な情報セキュリティ対策を講じ、リスクの低減に努めます。代表者が情報管理を担い、関係する人と必要なルールを共有します。" /></p>
+  </section>
+  <section id="access">
+    <h2><PhraseText text="情報へのアクセスと保管" /></h2>
+    <ul>
+      <li><PhraseText text="お客様の資料や機密情報は、合意した業務の目的と範囲で利用し、情報の重要性に応じてアクセス権限を管理します。" /></li>
+      <li><PhraseText text="認証やアクセス制御、通信の保護など、利用環境に適した安全管理措置を講じます。" /></li>
+      <li><PhraseText text="端末やソフトウェアの管理、把握した脆弱性への対応、バックアップなどは、業務の必要性やリスクに応じて取り組みます。" /></li>
+      <li><PhraseText text="資料の保管、返却、削除は、法令・契約、業務上の必要性や利用サービスの仕様を踏まえて適切に対応します。" /></li>
+    </ul>
+  </section>
+  <section id="services">
+    <h2><PhraseText text="外部サービス・AIの利用" /></h2>
+    <p><PhraseText text="クラウドやAIサービスの安全性や利用可能な機能は、提供元の運用や利用環境にも影響されます。利用条件、安全管理の内容、取り扱う情報の重要性を踏まえてサービスを選び、必要な対策を講じます。個人データの取り扱いを委託する場合は必要かつ適切な監督を行い、お客様との合意に沿って利用します。" /></p>
+    <p>個人情報の取り扱いは<a href="/privacy/">プライバシーポリシー</a>、AIの利用は<a href="/ai-policy/">AI活用方針</a>をご覧ください。</p>
+  </section>
+  <section id="incident">
+    <h2><PhraseText text="事故や不具合への対応" /></h2>
+    <p><PhraseText text="情報の漏えいや不正アクセスなどが疑われる場合は、状況の確認や被害の拡大防止を優先し、影響や原因に応じて必要な対応と再発防止に取り組みます。法令上の報告・通知が必要な事態については、個人情報保護委員会への報告やご本人への通知を行います。お客様への連絡・報告は、法令や契約に従って対応します。" /></p>
+  </section>
+  <section id="review">
+    <h2><PhraseText text="法令の遵守と改善" /></h2>
+    <p><PhraseText text="情報セキュリティと個人情報保護に関する法令や契約を遵守し、事業内容や技術の変化に合わせて対策を見直します。" /></p>
+    <p>情報の取り扱いに関するご質問や、セキュリティ上の問題にお気づきの場合は、<a href="/contact/#intake-title">相談窓口</a>へご連絡ください。</p>
+  </section>
+</Policy>

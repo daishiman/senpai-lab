@@ -1,0 +1,36 @@
+[
+  {
+    "path": "/privacy/",
+    "title": "プライバシーポリシー",
+    "description": "SenpAI Labが事業とウェブサイトの運営にあたり取り扱う個人情報についてご案内します。"
+  },
+  {
+    "path": "/ai-policy/",
+    "title": "AI活用方針",
+    "description": "業務支援、研修、SenpAI Labの事業運営におけるAIの利用範囲と、情報の取り扱い・確認の方針をお伝えします。"
+  },
+  {
+    "path": "/security-policy/",
+    "title": "情報セキュリティ基本方針",
+    "description": "業務資料やデータの適切な管理と、情報セキュリティ上のリスク低減に向けた方針です。"
+  },
+  {
+    "path": "/customer-harassment-policy/",
+    "title": "カスタマーハラスメントに対する基本方針",
+    "description": "お客様のご意見を受け止めながら、関係する人の安全と尊厳を守り、安心して相談・支援を続けるための方針です。",
+    "titleParts": [
+      "カスタマーハラスメント",
+      "に対する基本方針"
+    ]
+  },
+  {
+    "path": "/terms/",
+    "title": "サイト利用規約・免責事項",
+    "description": "SenpAI Labのウェブサイトに掲載する情報や資料の利用に関する条件をご案内します。"
+  },
+  {
+    "path": "/anti-social-forces-policy/",
+    "title": "反社会的勢力に対する基本方針",
+    "description": "安心して取引できる環境と、事業に関わる人の安全を守るための方針です。"
+  }
+]

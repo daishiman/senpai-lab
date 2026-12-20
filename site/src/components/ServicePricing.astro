@@ -1,24 +1,20 @@
 ---
 import PhraseText from './PhraseText.astro'
-import type { ServicePrice } from '../lib/site-data'
-import { site } from '../lib/site-data'
+import { formatYen, priceUnitLabels, sharedMinimumMonths, site, type Service } from '../lib/site-data'
 
 interface Props {
-  prices: ServicePrice[]
+  service: Service
   compact?: boolean
-  conditions?: string[]
-  scopeNote?: string
-  sharedPlanSupport?: string
-  deliveryNote?: string
 }
 
-const { prices, compact = false, conditions, scopeNote, sharedPlanSupport, deliveryNote } = Astro.props
-const yen = new Intl.NumberFormat('ja-JP')
-const commonEstimateNote = prices.length > 1 && prices.every(price => price.estimateNote === prices[0].estimateNote) ? prices[0].estimateNote : undefined
-const firstPrice = prices[0]
-const commonMinimum = prices.length > 1 && firstPrice?.unit === 'month' && firstPrice.minimumMonths && prices.every(price => price.unit === 'month' && price.minimumMonths === firstPrice.minimumMonths) ? firstPrice.minimumMonths : undefined
+const { service, compact = false } = Astro.props
+const { prices, agreement } = service
+if (!prices?.length) throw new Error(`料金が設定されていません: ${service.slug}`)
+const { conditions, scopeNote, sharedPlanSupport, deliveryNote } = agreement
+const commonMinimum = prices.length > 1 ? sharedMinimumMonths(prices) : undefined
+const estimateNotes = prices.map(price => price.estimateNote ?? agreement.estimate)
+const commonEstimateNote = estimateNotes.every(note => note === estimateNotes[0]) ? estimateNotes[0] : undefined
 const comparePlans = prices.length > 1 && prices.every(price => price.supportExamples)
-const format = (amount: number) => `${yen.format(amount)}円〜`
 ---
 
 {commonMinimum && <p class="common-plan-term">共通の最低契約期間 <strong>{commonMinimum}か月</strong></p>}
@@ -31,11 +27,11 @@ const format = (amount: number) => `${yen.format(amount)}円〜`
         {price.audience && <p class="price-audience"><PhraseText text={price.audience} /></p>}
       </div>
       <div class="price-amount">
-        <p class="rate"><strong>{format(price.amount)}</strong>{price.unit !== 'project' && <span class="rate-unit">／{price.unit === 'month' ? '月' : '2時間'}</span>}<span class="tax-note">（税抜）</span></p>
+        <p class="rate"><strong>{formatYen(price.amount)}〜</strong>{price.unit !== 'project' && <span class="rate-unit">／{priceUnitLabels[price.unit]}</span>}<span class="tax-note">（税抜）</span></p>
         {price.minimumMonths && !commonMinimum && (
           <p class="minimum-period">最低契約期間 {price.minimumMonths}か月</p>
         )}
-        {price.estimateNote && !commonEstimateNote && <p class="estimate-note"><PhraseText text={price.estimateNote} /></p>}
+        {!commonEstimateNote && <p class="estimate-note"><PhraseText text={price.estimateNote ?? agreement.estimate} /></p>}
       </div>
       {!compact && <>
         <p class="price-detail"><PhraseText text={price.detail} /></p>
@@ -53,10 +49,10 @@ const format = (amount: number) => `${yen.format(amount)}円〜`
 </ul>
 {commonEstimateNote && <p class="common-estimate-note"><PhraseText text={commonEstimateNote} /></p>}
 {deliveryNote && <div class="delivery-note"><strong>研修の開催方法と出張費</strong><p><PhraseText text={deliveryNote} /></p></div>}
-<p class="separate-usage-fee"><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
-{conditions && <details class="price-conditions" open={!compact}>
+{!compact && <p class="separate-usage-fee"><PhraseText text={site.toolPolicy.usageFeeNote} /></p>}
+{(conditions || scopeNote) && <details class="price-conditions" open={!compact}>
   <summary>契約に含まれるもの</summary>
-  <ul>{conditions.map(item => <li><PhraseText text={item} /></li>)}</ul>
+  {conditions && <ul>{conditions.map(item => <li><PhraseText text={item} /></li>)}</ul>}
   {scopeNote && <p class="common-estimate-note"><PhraseText text={scopeNote} /></p>}
 </details>}
 

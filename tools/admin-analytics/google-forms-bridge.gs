@@ -101,14 +101,18 @@ function installSyncTriggers() {
 
 // 受付メールを本番に接続した後、初回のみ開始時刻を保存する。過去回答の再同期で通知を送らない。
 function enableFormReceipts() {
-  var form = FormApp.getActiveForm();
-  if (!form || form.getId() !== '1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A') throw new Error('対象の相談フォームを確認してください。');
+  // 案内文・対象フォームの判定には、同じプロジェクトに生成した相談フォーム項目設定.gsを使う。
+  var form = activeIntakeForm_();
   getConfig_();
-  var props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('FORM_RECEIPT_FROM')) props.setProperty('FORM_RECEIPT_FROM', new Date().toISOString());
-  var notice = '送信後は、ご入力のメールアドレスへ回答内容の控えをお送りします。';
-  var description = form.getDescription();
-  if (description.indexOf(notice) === -1) form.setDescription(description + notice);
-  form.setConfirmationMessage('お問い合わせいただき、ありがとうございます。\nご相談を受け付けました。ご入力のメールアドレスへ受付内容の控えをお送りします。内容を確認のうえ、順次ご連絡いたします。');
-  Logger.log('受付メールを有効化しました。開始時刻: ' + props.getProperty('FORM_RECEIPT_FROM'));
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new Error('別の設定処理が実行中です。');
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var storedStart = props.getProperty('FORM_RECEIPT_FROM');
+    var start = storedStart || new Date().toISOString();
+    // 案内の保存に失敗した場合は自動送信を新規有効化しない。
+    applyIntakePresentation_(form, true);
+    if (!storedStart) props.setProperty('FORM_RECEIPT_FROM', start);
+    Logger.log('受付メールを有効化しました。開始時刻: ' + props.getProperty('FORM_RECEIPT_FROM'));
+  } finally { lock.releaseLock(); }
 }

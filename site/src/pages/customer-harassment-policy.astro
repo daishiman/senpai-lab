@@ -2,30 +2,36 @@
 import PhraseText from '../components/PhraseText.astro'
 import Policy from '../layouts/Policy.astro'
 
-const titleParts = ['カスタマーハラスメント', 'に対する基本方針']
-const title = titleParts.join('')
-const description = 'ご意見やご指摘を確認し、相談や支援のやり取りを続けられるよう、対応の考え方を示します。'
 const links = [
   { href: '#feedback', label: 'ご意見・ご指摘への対応' },
-  { href: '#response-policy', label: '対応を見直す場合' },
+  { href: '#response-policy', label: '対象となる行為' },
+  { href: '#response', label: '該当する行為への対応' },
   { href: '#policy-contact', label: 'ご連絡先' },
 ]
 ---
 
-<Policy {title} {titleParts} {description} {links}>
+<Policy {links}>
   <section id="feedback">
     <h2><PhraseText text={"ご意見・ご指摘への対応"} /></h2>
     <p><PhraseText text={"説明や提供内容についてのご指摘を受けたときは、経緯と事実を確認し、必要な説明や対応を行います。"} /></p>
+    <p><PhraseText text="正当な苦情、契約上の権利の行使、障害特性などに応じた合理的配慮の申し出を尊重します。内容と伝え方、行為の経緯や状況を踏まえて、個別に判断します。" /></p>
   </section>
   <section id="response-policy">
-    <h2><PhraseText text={"対応を見直す場合"} /></h2>
-    <p><PhraseText text={"次のような行為があり、相談や支援を続けることが難しい場合は、やり取りの経緯や状況を確認します。"} /></p>
+    <h2><PhraseText text="対象となる行為" /></h2>
+    <p><PhraseText text="お客様・取引先その他の関係者からの言動のうち、社会通念上許容される範囲を超え、事業に関わる人の安全・尊厳や就業環境を害するものをカスタマーハラスメントとして捉えます。具体例は次のとおりです。" /></p>
     <ul>
-      <li><PhraseText text={"脅迫、威圧、人格を傷つける発言"} /></li>
+      <li><PhraseText text="暴力、脅迫、威圧、侮辱、差別的・性的な言動" /></li>
       <li><PhraseText text={"説明を行った後も続く、過度に長時間の拘束や執拗な連絡"} /></li>
       <li><PhraseText text={"事前に合意した範囲を大きく超える対応の強要"} /></li>
+      <li><PhraseText text="不当な金銭・返金・謝罪の要求や、無償での業務の強要" /></li>
+      <li><PhraseText text="つきまとい、SNS等での誹謗中傷、個人情報の不当な公開" /></li>
     </ul>
-    <p><PhraseText text={"状況に応じて連絡方法を見直し、やむを得ない場合は対応を中断します。安全を確保する必要があるときは、関係機関に相談します。"} /></p>
+  </section>
+  <section id="response">
+    <h2><PhraseText text="該当する行為への対応" /></h2>
+    <p><PhraseText text="事実確認や安全確保のため、必要に応じてやり取りの記録を保管します。状況に応じて改善を求め、連絡方法を見直し、対応の中断や新たな取引のお断りをする場合があります。すでに契約している支援の停止・解除は、契約条件と法令に従って対応します。" /></p>
+    <p>記録に含まれる個人情報は、<a href="/privacy/">プライバシーポリシー</a>に従って取り扱います。</p>
+    <p><PhraseText text="危険がある場合や悪質な行為が続く場合は、安全を優先し、警察や弁護士などの関係機関・専門家に相談します。この方針を事業に関わる人に周知します。カスタマーハラスメントの相談は代表者が受け、プライバシーに配慮して事実を確認し、必要な支援と再発防止に取り組みます。相談したことや事実確認に協力したことを理由に不利益な取り扱いは行いません。" /></p>
   </section>
   <section id="policy-contact">
     <h2><PhraseText text={"ご連絡先"} /></h2>

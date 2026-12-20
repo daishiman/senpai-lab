@@ -152,23 +152,25 @@ def collect_posts(profiles: dict[str, str], *, transient_failures: set[str] | No
     return published, failed
 
 
-def published_snapshot_unchanged(origin: str, profiles: dict[str, str], failed: list[str]) -> bool:
+def published_snapshot_unchanged(origin: str, profiles: dict[str, str], failed: list[str], previous: dict) -> bool:
     """一時障害の媒体について、保存済みの一覧と現在の公開一覧が完全一致する場合だけ保全できる。"""
-    url = f"{origin}/publishing-snapshot.json"
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; SenpAI-Lab-Publishing/1.0)",
-                                    "Cache-Control": "no-cache"})
     try:
+        parsed = urlsplit(origin)
+        if parsed.scheme != "https" or not parsed.hostname or origin != f"https://{parsed.netloc}" or parsed.username is not None:
+            return False
+        url = f"{origin}/publishing-snapshot.json"
+        request = Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; SenpAI-Lab-Publishing/1.0)",
+                                        "Cache-Control": "no-cache"})
         with urlopen(request, timeout=8) as response:
-            if response.geturl() != url or urlsplit(url).scheme != "https":
+            if response.geturl() != url:
                 return False
             body = response.read(LIMIT + 1)
         if len(body) > LIMIT:
             return False
         current = json.loads(body)
-        previous = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
         return all(
             current["sources"][key] == previous["sources"][key] == profiles[key]
-            and bool(previous[key]) and current[key] == previous[key]
+            and isinstance(previous[key], list) and bool(previous[key]) and current[key] == previous[key]
             for key in failed
         )
     except (*FEED_ERRORS, OSError, KeyError, TypeError):
@@ -237,10 +239,13 @@ def cache_note_thumbnails(posts: list[dict[str, str]]) -> None:
             print(f"noteサムネイル {article_id}: {error}。記事リンクを表示します。", file=sys.stderr, flush=True)
 
 
-def save_snapshot(profiles: dict[str, str], published: dict[str, list[dict[str, str]]]) -> None:
+def save_snapshot(profiles: dict[str, str], published: dict[str, list[dict[str, str]]], *,
+                  expected_previous: dict | None = None) -> None:
     if publication_profiles() != profiles:
         raise ValueError("発信元の設定が取得中に変更されました。再取得してください。")
     previous = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    if expected_previous is not None and expected_previous != previous:
+        raise ValueError("公開一覧の照合後に保存済みのデータが変わりました。再取得してください。")
     updated = previous.copy()
     previous_sources = previous.get("sources", {})
     sources = previous_sources.copy()
@@ -254,9 +259,10 @@ def save_snapshot(profiles: dict[str, str], published: dict[str, list[dict[str, 
         cache_video_thumbnails(updated["youtube"])
     if "note" in published:
         cache_note_thumbnails(updated["note"])
-    if published:
-        if publication_profiles() != profiles:
-            raise ValueError("発信元の設定が取得中に変更されました。再取得してください。")
+    if publication_profiles() != profiles:
+        raise ValueError("発信元の設定が取得中に変更されました。再取得してください。")
+    if json.loads(SNAPSHOT.read_text(encoding="utf-8")) != previous:
+        raise ValueError("保存済みの発信一覧が更新中に変更されました。再取得してください。")
     if updated == previous:
         return
     with NamedTemporaryFile(
@@ -278,12 +284,14 @@ def main() -> int:
         transient_failures: set[str] = set()
         published, failed = collect_posts(profiles, transient_failures=transient_failures)
         origin = os.environ.get("SENPAI_SITE_ORIGIN")
+        expected_previous = None
         if failed and origin:
-            if set(failed) != transient_failures or not published_snapshot_unchanged(origin, profiles, failed):
+            expected_previous = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+            if set(failed) != transient_failures or not published_snapshot_unchanged(origin, profiles, failed, expected_previous):
                 print("公開済みの新着を古い版で上書きしないよう、再配信を止めました。", file=sys.stderr)
                 return 1
             print("一時障害の媒体は現在の公開一覧と保存済み一覧が完全一致しました。投稿を保全して配信を続けます。", flush=True)
-        save_snapshot(profiles, published)
+        save_snapshot(profiles, published, expected_previous=expected_previous)
         cache_reference_video_thumbnails()
     except (*FEED_ERRORS, OSError, KeyError, TypeError) as error:
         print(f"発信欄の更新に失敗しました。{error}", file=sys.stderr)

@@ -1,5 +1,7 @@
 {
-  "description": "日常業務の改善・自動化、AIを使う仕組みづくり、研修のご相談を受け付けています。選択項目を中心に、分かる範囲でお答えください。いただいた情報はご相談への返信・日程調整・提案の準備に利用します。送信後は、ご入力のメールアドレスへ回答内容の控えをお送りします。",
+  "description": "日常業務の改善・自動化、AIを使う仕組みづくり、研修のご相談を受け付けています。選択項目を中心に、分かる範囲でお答えください。いただいた情報はご相談への返信・日程調整・提案の準備などに利用します。返信文の下書きにAIを利用する場合があります。情報の取り扱いは次の方針をご覧ください。\nプライバシーポリシー https://senpai-lab.com/privacy/\nAI活用方針 https://senpai-lab.com/ai-policy/",
+  "receiptNotice": "送信後は、ご入力のメールアドレスへ回答内容の控えをお送りします。",
+  "confirmation": "お問い合わせいただき、ありがとうございます。\nご相談を受け付けました。内容を確認のうえ、順次ご連絡いたします。",
   "sections": [
     {
       "title": "連絡先・所属",
@@ -14,16 +16,16 @@
     {
       "title": "相談したい支援と目的",
       "items": [
-        {"key":"services","verifiedId":676977975,"title":"相談したい支援（複数選択可）","type":"CHECKBOX","required":true,"options":["AIで繰り返す仕事を自動化し、連絡や次の作業までつなげたい","自社の仕事にAIを取り入れ、業務を見直したい","AIの使い方を学びたい・社員向け研修をお願いしたい","何を依頼できるか一緒に相談したい"],"other":true},
-        {"key":"intent","verifiedId":1772435024,"title":"知りたいこと・確認したいこと（複数選択可）","type":"CHECKBOX","required":true,"options":["どんなことを依頼できるか知りたい","料金・契約期間・続けて相談できるか知りたい","どのAIを選び、どう使い始めるか相談したい","毎回の作業を楽にしたい・同じ手順で進めたい","新しい仕事の方法やアプリを作りたい","社員へのAIの教え方や質問対応を相談したい","今使っている仕組みをより使いやすくしたい","まず話を聞いてみたい"],"other":true},
+        {"key":"services","previousTitles":["相談したいサービス・プラン（複数選択可）"],"verifiedId":676977975,"title":"相談したい支援（複数選択可）","type":"CHECKBOX","required":true,"options":["AIで繰り返す仕事を自動化し、連絡や次の作業までつなげたい","自社の仕事にAIを取り入れ、業務を見直したい","AIの使い方を学びたい・社員向け研修をお願いしたい","何を依頼できるか一緒に相談したい"],"other":true},
+        {"key":"intent","previousTitles":["相談したいこと（複数選択可）"],"verifiedId":1772435024,"title":"知りたいこと・確認したいこと（複数選択可）","type":"CHECKBOX","required":true,"options":["どんなことを依頼できるか知りたい","料金・契約期間・続けて相談できるか知りたい","どのAIを選び、どう使い始めるか相談したい","毎回の作業を楽にしたい・同じ手順で進めたい","新しい仕事の方法やアプリを作りたい","社員へのAIの教え方や質問対応を相談したい","今使っている仕組みをより使いやすくしたい","まず話を聞いてみたい"],"other":true},
         {"key":"tasks","verifiedId":2117293512,"title":"対象の業務・実現したいこと（複数選択可）","type":"CHECKBOX","required":false,"options":["事務・書類づくり・日報・議事録","データ入力・転記・集計","調べもの・情報整理・分析","毎日・毎週繰り返す作業の自動化","営業事務・お客様対応","採用・社員育成","仕事の手順づくり・引き継ぎ","アプリや今使っているシステムをつなぐ","まだ決まっていない"],"other":true},
-        {"key":"message","verifiedId":1360116114,"title":"具体的に相談したいこと（任意）","type":"PARAGRAPH_TEXT","required":false,"existingId":1360116114,"help":"困っていることや試したいことがあれば、分かる範囲でご記入ください。空欄でも送信できます。個人名や機密情報は記載しないでください。"}
+        {"key":"message","previousTitles":["相談したいこと"],"verifiedId":1360116114,"title":"具体的に相談したいこと（任意）","type":"PARAGRAPH_TEXT","required":false,"existingId":1360116114,"help":"困っていることや試したいことがあれば、分かる範囲でご記入ください。空欄でも送信できます。個人名や機密情報は記載しないでください。"}
       ]
     },
     {
       "title": "現在のAI活用状況",
       "items": [
-        {"key":"ai_tools","verifiedId":166644751,"title":"現在利用しているAI（複数選択可）","type":"CHECKBOX","required":true,"options":["ChatGPT","Codex","Dots（ChatGPT）","Claude","Claude Code","Claude Cowork","Gemini","Google Antigravity","NotebookLM","Microsoft Copilot","GitHub Copilot","Grok","Grok Bot","Grok Build（旧Cursor）","Muse（Meta）","Manus","Genspark","Perplexity","Notion AI","現在AIを利用していない","分からない"],"other":true,"help":"利用しているものをすべて選んでください。未利用・分からない場合はその項目だけを選んでください。"},
+        {"key":"ai_tools","verifiedId":166644751,"title":"現在利用しているAI（複数選択可）","type":"CHECKBOX","required":true,"additionalOptions":["現在AIを利用していない","分からない"],"other":true,"help":"利用しているものをすべて選んでください。未利用・分からない場合はその項目だけを選んでください。"},
         {"key":"ai_stage","verifiedId":684678340,"title":"組織でのAI利用状況","type":"MULTIPLE_CHOICE","required":true,"options":["まだ利用していない","個人・一部担当者が試している","業務で一部利用している","チーム・会社で利用している","導入済みだが課題がある","分からない"],"other":true},
         {"key":"conditions","verifiedId":1826642109,"title":"導入・利用に関する希望や条件（複数選択可）","type":"CHECKBOX","required":false,"options":["今使っているAIや道具をそのまま使いたい","どのAIを使うかから相談したい","社内ルールや情報の取り扱いを決めたい","AIの結果を人が確認してから使いたい","利用料金や契約内容を整理したい","自社で使い続け、見直せるようにしたい","特になし・未定"],"other":true}
       ]
@@ -31,14 +33,14 @@
     {
       "title": "ご相談の進め方・日程",
       "items": [
-        {"key":"meeting","verifiedId":1607681467,"title":"希望する相談方法","type":"MULTIPLE_CHOICE","required":true,"options":["対面で相談したい（兵庫県内・大阪市周辺）","オンラインで相談したい（地域を問わず）","対面・オンラインどちらでもよい（対面の対象地域内）","まずはメールで相談したい"],"other":true,"help":"初回相談は無料で、初回打ち合わせの交通費もいただきません。対面は兵庫県内（明石・神戸・加古川・姫路など）と大阪市周辺で受け付けています。その他の地域はオンラインでご相談ください。"},
+        {"key":"meeting","verifiedId":1607681467,"title":"希望する相談方法","type":"MULTIPLE_CHOICE","required":true,"options":["対面で相談したい（兵庫県内・大阪市周辺）","オンラインで相談したい（地域を問わず）","対面・オンラインどちらでもよい（対面の対象地域内）","まずはメールで相談したい"],"other":true},
         {"key":"timing","verifiedId":1228828479,"title":"相談・導入の希望時期","type":"MULTIPLE_CHOICE","required":false,"options":["できるだけ早く","1か月以内","3か月以内","半年以内","時期は未定"],"other":true},
-        {"key":"candidate_1","verifiedId":1768509996,"title":"面談候補日時（第1希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"日本時間で1時間の候補枠をご記入ください。例：2026/12/22 10:00〜11:00（年月日と開始・終了時刻）。最大5件、未定の場合は空欄で送信できます。"},
-        {"key":"candidate_2","verifiedId":1330594763,"title":"面談候補日時（第2希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"例：2026/12/23 14:00〜15:00。日本時間の1時間枠でご記入ください。"},
-        {"key":"candidate_3","verifiedId":162023127,"title":"面談候補日時（第3希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"例：2026/12/23 14:00〜15:00。日本時間の1時間枠でご記入ください。"},
-        {"key":"candidate_4","verifiedId":386020711,"title":"面談候補日時（第4希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"例：2026/12/23 14:00〜15:00。日本時間の1時間枠でご記入ください。"},
-        {"key":"candidate_5","verifiedId":273836568,"title":"面談候補日時（第5希望）","type":"TEXT","required":false,"validation":"hour-slot","help":"例：2026/12/23 14:00〜15:00。日本時間の1時間枠でご記入ください。"},
-        {"key":"meeting_location","verifiedId":1411229494,"title":"対面の場合のご希望場所（住所・最寄り駅など）","type":"PARAGRAPH_TEXT","required":false,"help":"対面をご希望の場合は、訪問先の住所、施設名、または駅周辺など具体的な希望場所をご記入ください。例：明石市〇〇町〇番地、またはJR明石駅周辺。オンライン・メールのみの場合は空欄で構いません。"},
+        {"key":"candidate_1","verifiedId":1768509996,"title":"面談候補日時（第1希望）","type":"TEXT","required":false,"validation":"hour-slot"},
+        {"key":"candidate_2","verifiedId":1330594763,"title":"面談候補日時（第2希望）","type":"TEXT","required":false,"validation":"hour-slot"},
+        {"key":"candidate_3","verifiedId":162023127,"title":"面談候補日時（第3希望）","type":"TEXT","required":false,"validation":"hour-slot"},
+        {"key":"candidate_4","verifiedId":386020711,"title":"面談候補日時（第4希望）","type":"TEXT","required":false,"validation":"hour-slot"},
+        {"key":"candidate_5","verifiedId":273836568,"title":"面談候補日時（第5希望）","type":"TEXT","required":false,"validation":"hour-slot"},
+        {"key":"meeting_location","verifiedId":1411229494,"title":"対面の場合のご希望場所（住所・最寄り駅など）","type":"PARAGRAPH_TEXT","required":false},
         {"key":"additional_questions","verifiedId":968896357,"title":"その他のご質問・ご要望（任意）","type":"PARAGRAPH_TEXT","required":false,"help":"ほかに確認したいことやご希望があればご記入ください。個人名や機密情報は記載しないでください。"}
       ]
     }

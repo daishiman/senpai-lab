@@ -1,25 +1,25 @@
 import type { EvidenceId, EvidenceSource } from './evidence'
 import { articlePath, articles } from './articles'
-import { site } from '../lib/site-data'
+import { formatYen, priceUnitLabels, sharedMinimumMonths, site } from '../lib/site-data'
 import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
 const adoptionPrice = adoption?.prices?.find(price => price.unit === 'project')
 if (!adoption || !adoptionPrice?.minimumMonths || !adoption.agreement.duration || !adoption.agreement.conditions?.length) throw new Error('AI導入支援の料金・最低契約期間・契約条件を設定してください。')
-const adoptionPriceLabel = `${new Intl.NumberFormat('ja-JP').format(adoptionPrice.amount)}円（税抜）から`
+const adoptionPriceLabel = `${formatYen(adoptionPrice.amount)}（税抜）から`
 const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
 const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
-const minimumPeriods = [...new Set(monthlyPlans.map(price => price.minimumMonths))]
-if (!workflowAgreementDuration || !monthlyPlans.length || minimumPeriods.includes(undefined)) throw new Error('AI業務自動化支援の契約期間を設定してください。')
-const workflowMinimumPeriod = minimumPeriods.length === 1
-  ? `最低${minimumPeriods[0]}か月です。`
+if (!workflowAgreementDuration || !monthlyPlans.length || monthlyPlans.some(price => !price.minimumMonths)) throw new Error('AI業務自動化支援の契約期間を設定してください。')
+const commonWorkflowMinimum = sharedMinimumMonths(monthlyPlans)
+const workflowMinimumPeriod = commonWorkflowMinimum
+  ? `最低${commonWorkflowMinimum}か月です。`
   : `${monthlyPlans.map(price => `${price.name}は最低${price.minimumMonths}か月`).join('、')}です。`
 
 const training = site.services.find(service => service.slug === 'training')
 const trainingPrice = training?.prices?.find(price => price.unit === 'two-hours')
 const trainingDeliveryNote = training?.agreement.deliveryNote
-if (!trainingPrice || !trainingDeliveryNote) throw new Error('AI研修の料金目安と開催条件を設定してください。')
+if (!training || !trainingPrice || !trainingDeliveryNote) throw new Error('AI研修の料金目安と開催条件を設定してください。')
 
 export interface FaqGroup {
   id: string
@@ -48,12 +48,8 @@ const curatedFaqGroups = {
       {
         id: 'choose-service',
         question: 'AIで業務効率化を進めたいとき、どのサービスを選べばよいですか？',
-        answer: "改善する業務を見つけたい場合はAI導入・業務改善支援です。繰り返す仕事にはAI業務自動化支援が適しています。社員の活用力を高めたい場合はAI研修です。迷っている段階でもご相談いただけます。",
-        points: [
-          `AI導入・業務改善支援では、${adoption.guideDescription}`,
-          `${workflow.title}では、${workflow.guideDescription}`,
-          "AIの使い方相談・研修は、社員や担当者が、自分の仕事でAIを使う方法を学びたいときにご利用いただけます。",
-        ],
+        answer: `どの仕事にAIをどう導入するか決めたい場合は${adoption.title}です。繰り返す仕事を自動化する仕組みを構築するなら${workflow.title}が適しています。社員や担当者が自分の仕事でAIを使う方法を学ぶなら${training.title}です。迷っている段階でもご相談いただけます。`,
+        example: "業務自動化では会議終了や指定時刻をきっかけに、情報整理、関係者への連絡、次の作業・予定登録までをつなげます。",
         sourceContext: '交流会で、研修・仕組みづくり・アプリ開発などの支援内容を紹介しました。',
         references: ['youtube-event'],
       },
@@ -82,7 +78,7 @@ const curatedFaqGroups = {
       {
         id: 'regional-consultation',
         question: '明石・神戸以外の兵庫県内や大阪市周辺、その他の地域でもAI活用の相談はできますか？',
-        answer: `はい。${site.contact.meeting}${site.profile.serviceArea}`,
+        answer: `はい。${site.contact.meeting}`,
         references: [],
       },
       {
@@ -291,7 +287,7 @@ const curatedFaqGroups = {
       {
         id: 'training-company-cost-and-format',
         question: '明石・神戸の企業が社員向けAI研修を依頼するときの料金と開催方法は？',
-        answer: `料金は2時間${new Intl.NumberFormat('ja-JP').format(trainingPrice.amount)}円（税抜）からです。${trainingDeliveryNote}参加人数・開催時間に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}`,
+        answer: `料金は${priceUnitLabels[trainingPrice.unit]}${formatYen(trainingPrice.amount)}（税抜）からです。${trainingDeliveryNote}${training.agreement.estimate}${site.toolPolicy.usageFeeNote}`,
         references: [],
       },
       {
@@ -312,7 +308,7 @@ const curatedFaqGroups = {
         id: 'group-training-rules',
         question: '研修中の入退室や会話、参加時のルールはありますか？',
         answer: 'はい。研修時間中の入退室や会話には基本ルールがあります。各自が仕事に集中でき、質問や回答を共有できる場を目指します。開催前に企業のルールに合わせて協議します。',
-        points: training?.agreement.conditions,
+        points: training.agreement.conditions,
         references: [],
       },
       {
@@ -631,7 +627,7 @@ const curatedFaqGroups = {
         id: "practice-sns",
         question: "SNS原稿の改善では何を工夫しましたか？",
         answer: "動画から原稿の下書きを作り、自分で直した箇所と理由を次の指示に反映しました。",
-        sourceContext: '動画では、文章を手直しして差分と理由を次回に生かす方法を説明しています。',
+        sourceContext: '文章を手直しし、差分を次回に生かす方法を動画で説明しています。仕組みを実用できるまで改善した経験も紹介しています。',
         references: [
           "youtube-writing"
         ],
@@ -957,6 +953,47 @@ const curatedFaqGroups = {
         ]
       }
     ]
+  },
+  '/security-policy/': {
+    id: 'security-policy-questions',
+    title: 'よくある質問',
+    directoryTitle: '情報セキュリティ',
+    questions: [
+      {
+        id: 'security-incident-contact',
+        question: '情報の漏えいやセキュリティ上の問題に気づいた場合は？',
+        answer: '相談窓口へご連絡ください。状況を確認し、影響に応じて被害の拡大防止など必要な対応に取り組みます。法令や契約に従って必要な報告を行います。',
+        references: [],
+        relatedLinks: [{ href: '/contact/#intake-title', label: '相談窓口' }],
+      },
+    ],
+  },
+  '/terms/': {
+    id: 'site-terms-questions',
+    title: 'よくある質問',
+    directoryTitle: 'サイトの利用条件',
+    questions: [
+      {
+        id: 'site-terms-citation',
+        question: 'サイトの記事を引用したり、リンクを紹介したりできますか？',
+        answer: '法律で認められる引用や当サイトへの通常のリンクは可能です。SenpAI Labが権利を持つ記事や教材の転載・配布などで許諾が必要な場合は、事前に運営者であるSenpAI Labの許諾を得てください。第三者の著作物については、許諾が必要な場合にその権利者の許諾を得てください。',
+        references: [],
+        relatedLinks: [{ href: '/contact/#intake-title', label: '掲載内容の利用について相談する' }],
+      },
+    ],
+  },
+  '/anti-social-forces-policy/': {
+    id: 'anti-social-forces-policy-questions',
+    title: 'よくある質問',
+    directoryTitle: '反社会的勢力への対応',
+    questions: [
+      {
+        id: 'anti-social-forces-transaction',
+        question: '契約後に反社会的勢力との関係が判明した場合は？',
+        answer: '法令や契約に従い、契約解除など関係を解消するために必要な対応を行います。必要に応じて関係機関や専門家に相談します。',
+        references: [],
+      },
+    ],
   },
   '/articles/ai-business-efficiency-examples/': {
     id: "efficiency-example-questions",

@@ -15,7 +15,7 @@ import ToolPolicy from '../../components/ToolPolicy.astro'
 import { articleLink, articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { workPath, works } from '../../data/works'
-import { canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { canonicalUrl, person, priceUnitLabels, servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
 import { sentenceSegments } from '../../lib/phrase-text'
 import type { InferGetStaticPropsType } from 'astro'
 
@@ -26,11 +26,12 @@ export function getStaticPaths() {
 type Props = InferGetStaticPropsType<typeof getStaticPaths>
 const { service } = Astro.props
 const faq = getFaqGroup(servicePath(service.slug))
-const supportReadingSlugs = [
-  ...(service.slug === 'workflows' ? ['ai-harness-design', 'ai-business-efficiency-examples', 'review-an-ai-workflow'] : []),
-  ...(service.slug === 'ai-adoption' ? ['find-the-first-task', 'akashi-ai-consultation', 'ai-business-efficiency-examples'] : []),
-  ...(service.slug === 'training' ? ['akashi-ai-consultation'] : []),
-]
+const supportReadingByService: Record<string, string[]> = {
+  workflows: ['ai-harness-design', 'ai-business-efficiency-examples', 'review-an-ai-workflow'],
+  'ai-adoption': ['find-the-first-task', 'akashi-ai-consultation', 'ai-business-efficiency-examples'],
+  training: ['akashi-ai-consultation'],
+}
+const supportReadingSlugs = supportReadingByService[service.slug] ?? []
 const supportReadings = supportReadingSlugs.map(articleLink)
 const rationaleReading = service.rationale ? 'training-by-individual-questions' : undefined
 const linkedReadings = new Set([rationaleReading, ...supportReadingSlugs])
@@ -48,7 +49,7 @@ const outline = [
   { href: '#agreement', label: '料金と契約条件' },
   ...(faq ? [{ href: `#${faq.id}`, label: 'よくある質問' }] : []),
   { href: '#related', label: '関連するサービス' },
-  { href: '#service-area', label: '対応地域' },
+  ...(site.profile.serviceArea ? [{ href: '#service-area', label: '対応地域' }] : []),
 ]
 const searchTitle = service.slug === 'ai-adoption'
   ? '明石のAI導入支援・業務改善｜企業・事業者向け'
@@ -74,13 +75,13 @@ const entity = {
     '@type': 'Offer',
     name: price.name,
     url: canonicalUrl(`${servicePath(service.slug)}#agreement`),
-    description: [price.detail, service.agreement.sharedPlanSupport, price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', service.agreement.conditions?.join('。'), price.estimateNote, service.agreement.deliveryNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
+    description: [price.detail, service.agreement.sharedPlanSupport, price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', service.agreement.conditions?.join('。'), price.estimateNote ?? service.agreement.estimate, service.agreement.deliveryNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
     priceSpecification: {
       '@type': 'UnitPriceSpecification',
       minPrice: price.amount,
       priceCurrency: 'JPY',
       valueAddedTaxIncluded: false,
-      unitText: price.unit === 'month' ? '月' : price.unit === 'two-hours' ? '2時間' : '案件',
+      unitText: priceUnitLabels[price.unit],
     },
   })),
 }
@@ -146,7 +147,7 @@ const entity = {
       )}
       <ServiceSection id="agreement" title="料金と契約条件">
         {!service.prices && <p><PhraseText text={service.agreement.estimate} /></p>}
-        {service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} sharedPlanSupport={service.agreement.sharedPlanSupport} deliveryNote={service.agreement.deliveryNote} />}
+        {service.prices && <ServicePricing {service} />}
         {service.agreement.duration && <div class="agreement">
           <h3>{service.slug === 'workflows' ? '契約期間中の改善' : '導入・改善に必要な期間'}</h3>
           <p><PhraseText text={service.agreement.duration} /></p>
@@ -167,7 +168,7 @@ const entity = {
           <ul class="case-list">{reading.map(article => <li><a class="text-link" href={articlePath(article.slug)}><PhraseText text={article.title} /></a></li>)}</ul>
         </details>}
       </ServiceSection>
-      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p><p><PhraseText text={service.agreement.deliveryNote ?? site.contact.meeting} /></p></ServiceSection>}
+      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p>{service.agreement.deliveryNote ? <p><a href="#agreement">開催方法・出張費・その他地域への対応</a>をご確認ください。</p> : <p><PhraseText text={site.contact.meeting} /></p>}</ServiceSection>}
       <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
     </div>
   </OutlineLayout>

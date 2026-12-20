@@ -405,7 +405,7 @@ function searchCycleSection(cycle) {
   const questionRows = list(catalog.questions);
   const webRows = list(catalog.web_queries);
   const catalogTable = values => dataTable(['検索ID','質問・検索語','実行条件','照合先'], values.map(row=>[row.id,row.text,`${row.focus ? '重点・' : ''}${row.fixed ? '毎回' : '入れ替え'}`,row.path ?? '—']),{text:[1,2,3]});
-  const focusResults = list(cycle.focus_results).filter(row => row.observed > 0);
+  const focusResults = list(cycle.focus_results);
   const verification = list(cycle.verification?.results);
   const improvement = cycle.improvement || {};
   const stateLabels = {pending:'比較・利用条件待ち',updated:'反映済み',skipped:'変更見送り',rejected:'評価不合格',failed:'実行失敗',running:'実行中'};
@@ -426,7 +426,7 @@ function searchCycleSection(cycle) {
   return `<section id="search-cycle"><h2>1日3回の検索と日次改善</h2>
   <p>ChatGPT・Gemini・Claude・Grok・Google AIモードを優先。通常検索はGoogleで観測し、未取得分は既存の利用枠で補完します。</p>
   ${dataTable(['時刻','検索の状態','Web版AI 確認/予定','Google検索 確認/予定','補完 確認/予定'],slots,{text:[1,2,3,4]})}
-  ${focusResults.length ? `<details class="more"><summary>重点検索の直近7日間の掲載状況</summary><p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は通常検索の取得順またはAI回答内のURL出現順です。同じ検索IDで推移を比較できます。</p>${dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],focusResults.map(row=>[row.cluster,providerName(row.provider),number(row.observed),number(row.hits),number(row.target_hits),number(row.first)]),{text:[0,1]})}</details>` : list(cycle.focus_results).length ? '<p class="muted">重点検索の直近7日間の観測は未確認です。</p>' : ''}
+  ${focusResults.length ? `<details class="more"><summary>重点検索の直近7日間の掲載状況</summary><p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は通常検索の取得順またはAI回答内のURL出現順です。同じ検索IDで推移を比較できます。</p>${dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],focusResults.map(row=>[row.cluster,providerName(row.provider),row.observed > 0 ? number(row.observed) : '未確認',number(row.hits),number(row.target_hits),number(row.first)]),{text:[0,1]})}</details>` : ''}
   ${questionRows.length ? `<details class="more"><summary>現在のAI質問（文章・${questionRows.length}問）</summary>${catalogTable(questionRows)}</details>` : ''}
   ${webRows.length ? `<details class="more"><summary>現在のWeb検索語（短語・${webRows.length}語）</summary>${catalogTable(webRows)}</details>` : ''}
   ${verification.length ? `<details class="more"><summary>改版後の別途確認（${verification.length}件）</summary><p class="muted">${escape(cycle.verification.date)}・定期観測の集計とは別の確認です。</p>${dataTable(['媒体','質問・検索語','公式URL','確認内容'],verification.map(row=>[providerName(row.provider),row.query ?? row.id,row.hit === true ? '掲載あり' : row.hit === false ? '確認範囲に表示なし' : '未確認',row.detail ?? '—']),{text:[1,2,3]})}</details>` : ''}

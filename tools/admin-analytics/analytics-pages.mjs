@@ -1,5 +1,6 @@
 import site from '../../site/src/data/site.json' with { type: 'json' };
 import interest from '../../site/src/data/interest.json' with { type: 'json' };
+import policies from '../../site/src/data/policies.json' with { type: 'json' };
 import { badge, change, dataTable, escape, finite, number, rankedBars, rate, statTile } from './charts.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
@@ -23,9 +24,7 @@ const pageNames = new Map([
   ['/news/', 'お知らせ'],
   ['/faq/', 'よくある質問'],
   ['/contact/', 'ご相談'],
-  ['/privacy/', 'プライバシーポリシー'],
-  ['/ai-policy/', 'AI活用方針'],
-  ['/customer-harassment-policy/', 'カスタマーハラスメントに対する基本方針'],
+  ...policies.map(policy => [policy.path, policy.title]),
 ]);
 
 export const pageName = path => pageNames.get(path);

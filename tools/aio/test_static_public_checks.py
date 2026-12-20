@@ -63,6 +63,8 @@ class StaticPublicChecksTest(unittest.TestCase):
         principle = 'AIで作った成果を次の仕事につなげます。'
         self.assertFalse(footer_content_issues(Page(footer.replace('</footer>', f'<p>{principle}</p></footer>')), '/', principle))
         self.assertTrue(footer_content_issues(Page(footer), '/', principle))
+        self.assertTrue(footer_content_issues(Page(footer), '/', policies={'/terms/'}))
+        self.assertFalse(footer_content_issues(Page(footer.replace('</footer>', '<a href="/terms/">利用規約</a></footer>')), '/', policies={'/terms/'}))
         self.assertTrue(public_language_issues(Page(footer.replace('<footer>', '<footer class="fixed-footer">')), '/'))
 
     def test_always_visible_social_dock_matches_site_profiles_and_stays_outside_footer(self):
@@ -139,6 +141,10 @@ class StaticPublicChecksTest(unittest.TestCase):
 
     def test_required_routes_include_all_activity_pages(self):
         self.assertTrue({"/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/", "/works/publishing/"} <= required_routes())
+
+    def test_required_routes_include_all_policy_pages(self):
+        self.assertTrue({"/privacy/", "/ai-policy/", "/security-policy/", "/customer-harassment-policy/",
+                         "/terms/", "/anti-social-forces-policy/"} <= required_routes())
 
     def test_generated_prices_are_checked_against_the_service_data(self):
         price = {"name": "手順づくり", "amount": 300000, "unit": "month", "tax": "exclusive", "minimumMonths": 3}

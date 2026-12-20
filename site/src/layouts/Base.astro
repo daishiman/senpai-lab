@@ -8,7 +8,7 @@ import SiteNavigation from '../components/SiteNavigation.astro'
 import SocialDock from '../components/SocialDock.astro'
 import SocialLinks from '../components/SocialLinks.astro'
 import { works } from '../data/works'
-import { analyticsId, canonicalUrl, pageOverrides, palette, site } from '../lib/site-data'
+import { analyticsId, canonicalUrl, pageOverrides, palette, policyPages, site } from '../lib/site-data'
 import { primarySocialLinks } from '../lib/social'
 
 interface Props {
@@ -124,9 +124,7 @@ const structuredData = !site.preview && entity
         <div class="footer-group footer-policies">
           <h2>運営方針</h2>
           <ul>
-            <li><a href="/privacy/">プライバシー</a></li>
-            <li><a href="/ai-policy/">AI活用方針</a></li>
-            <li><a href="/customer-harassment-policy/">カスタマーハラスメントに対する基本方針</a></li>
+            {policyPages.map(policy => <li><a href={policy.path}>{policy.title}</a></li>)}
           </ul>
         </div>
       </nav>

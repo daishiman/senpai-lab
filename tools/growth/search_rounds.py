@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-from aio_observations import questions, QUESTION_ROUTES, BUYER_QUESTION_IDS, reusable, free_name
+from aio_observations import questions, QUESTION_ROUTES, BUYER_QUESTION_IDS, reusable, free_name, answer_urls, official
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
 from ai_review import included_allowance, subscription_env
@@ -22,13 +22,20 @@ from aio調査 import SEARCH_MODELS, observe, provider_command
 
 def web_catalog(root=ROOT):
     with (root / 'tools/aio/senpai-lab-検索語.csv').open(newline='', encoding='utf-8-sig') as stream:
-        return {row['検索ID']: row for row in csv.DictReader(stream)}
+        rows = list(csv.DictReader(stream))
+    catalog = {row['検索ID']: row for row in rows}
+    if len(catalog) != len(rows) or not rows:
+        raise ValueError('Web検索IDは一意にしてください')
+    return catalog
 
 
 def priority_intents(root=ROOT):
     """公開する検索意図と観測IDを照合し、編集・観測で共通の優先方針を使う。"""
     data = json.loads((root / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))
     web, ai = web_catalog(root), questions(root)
+    cluster_ids = [cluster['id'] for cluster in data['clusters']]
+    if data.get('version') != 1 or len(set(cluster_ids)) != len(cluster_ids):
+        raise ValueError('検索意図の版とクラスタIDを確認してください')
     clusters = [cluster for cluster in data['clusters'] if 'focus' in cluster]
     seen = {'web': set(), 'ai': set()}
     fixed = {'web': 0, 'ai': 0}
@@ -62,7 +69,7 @@ QUESTION_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier
 WEB_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, frequency in cluster['focus']['web'].items() if frequency == 'fixed')
 FOCUSED_WEB_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['web'])
 FOCUSED_QUESTION_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['ai'])
-REFERENCE_WEB_IDS = frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 'S146'}) | frozenset(
+REFERENCE_WEB_IDS = (frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 'S146'}) - FOCUSED_WEB_IDS) | frozenset(
     identifier for cluster in PRIORITY_INTENTS if cluster['focus']['purpose'] == 'recognition' for identifier in cluster['focus']['web'])
 BUYER_WEB_IDS = (frozenset(f'S{i:03}' for i in range(99, 137)) | {'S041', 'S139', 'S140', 'S145'} |
                  frozenset(f'S{i:03}' for i in range(182, 192)) | FOCUSED_WEB_IDS) - REFERENCE_WEB_IDS
@@ -78,6 +85,26 @@ BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'goo
 CLI_FALLBACK = {'chatgpt-web': 'codex', 'gemini-web': 'gemini', 'claude-web': 'claude', 'grok-web': 'grok'}
 PROVIDERS = BROWSER_PROVIDERS + CLI_PROVIDERS
 CONFIG = 'search-cycle.json'
+
+
+def focus_for(identifier):
+    return next((cluster for cluster in PRIORITY_INTENTS if cluster['id'] == FOCUS_BY_ID.get(identifier)), None)
+
+
+def focus_rank(identifier):
+    return FOCUS_ORDER.get(FOCUS_BY_ID.get(identifier), len(FOCUS_ORDER))
+
+
+def editorial_intents():
+    """週次編集と観測で共通の検索意図・質問・入口を利用する。"""
+    catalog = questions()
+    return [
+        {'id': cluster['id'], 'intent': cluster['intent'], 'goal': cluster['focus']['goal'],
+         'queries': cluster['queries'], 'entry': cluster['primaryPath'], 'related': cluster['relatedPaths'],
+         'questions': [catalog[identifier]['質問'] for identifier in cluster['focus']['ai']],
+         'next_action': cluster['nextAction']}
+        for cluster in PRIORITY_INTENTS
+    ]
 
 
 def read(path, default=None):
@@ -132,14 +159,6 @@ def folder_for(history, day, hour):
     return history / 'aio/intraday' / day.isoformat() / f'{hour:02d}'
 
 
-def official(url, origin):
-    try:
-        parts, base = urlsplit(url), urlsplit(origin)
-        return parts.hostname in (base.hostname, 'www.' + str(base.hostname)) and parts.scheme in ('https','http')
-    except (ValueError, TypeError):
-        return False
-
-
 def web_result(identifier, query, provider, links, origin, at):
     usable = []
     for row in links:
@@ -155,6 +174,16 @@ def web_result(identifier, query, provider, links, origin, at):
             'status': 'observed' if rows else 'unconfirmed', 'displayed_source_count': len(rows) if rows else None,
             'official_link_observed': bool(positions) if rows else None, 'first_position': positions[0] if positions else None,
             'results': rows}
+
+
+def observed_web_record(path, row):
+    """検索語とIDが一致し、結果を取得できた保存済み観測だけを使う。"""
+    record = read(path, {})
+    if (isinstance(record, dict) and record.get('status') == 'observed'
+            and record.get('query_id') == row['検索ID'] and record.get('query') == row['検索語']
+            and record.get('results') and record.get('observed_at')):
+        return record
+    return None
 
 
 def claude_links(stdout, expected):
@@ -218,6 +247,14 @@ def allowed(provider, config):
         return False, '通常利用枠の確認に失敗'
 
 
+def archive_record(path):
+    """再試行時に既存の原記録を退避し、上書きで消さない。"""
+    if path.is_file():
+        archive = path.parent / 'attempts'
+        archive.mkdir(exist_ok=True, mode=0o700)
+        path.rename(free_name(archive, path.name))
+
+
 def observe_ai(provider, rows, target, config):
     failures = {}
     for row in rows:
@@ -229,10 +266,7 @@ def observe_ai(provider, rows, target, config):
         if not ok:
             failures[identifier] = reason
             break
-        if result.is_file():
-            archive = target / 'attempts'
-            archive.mkdir(exist_ok=True, mode=0o700)
-            result.rename(free_name(archive, result.name))
+        archive_record(result)
         observe(provider, row, target, 165, env=subscription_env())
         if not reusable(result, row):
             failures[identifier] = (read(result, {}) or {}).get('失敗理由', '検索未確認')
@@ -243,7 +277,10 @@ def observe_ai(provider, rows, target, config):
 
 
 def observe_web(rows, target, config, origin, now):
-    wanted = {row['検索語']: row for row in rows if (read(target / f"web-{row['検索ID']}.json", {}) or {}).get('status') != 'observed'}
+    wanted = {}
+    for row in rows:
+        if not observed_web_record(target / f"web-{row['検索ID']}.json", row):
+            wanted.setdefault(row['検索語'], []).append(row)
     if not wanted:
         return {}
     ok, reason = allowed('claude', config)
@@ -263,11 +300,13 @@ def observe_web(rows, target, config, origin, now):
             links = claude_links(proc.stdout, batch)
             observed_at = datetime.now(JST).isoformat()
             for query, results in links.items():
-                row = wanted[query]
-                record = web_result(row['検索ID'], query, 'Claude WebSearch・検索結果リンク一覧', results, origin, observed_at)
-                record.update(requested_model=SEARCH_MODELS['claude'], reasoning_effort='low')
-                write_json(target / f"web-{row['検索ID']}.json", record)
-            missing.update({f"web-{wanted[q]['検索ID']}": '完全一致の検索結果を取得できません' for q in batch if q not in links})
+                for row in wanted[query]:
+                    record = web_result(row['検索ID'], query, 'Claude WebSearch・検索結果リンク一覧', results, origin, observed_at)
+                    record.update(requested_model=SEARCH_MODELS['claude'], reasoning_effort='low')
+                    path = target / f"web-{row['検索ID']}.json"
+                    archive_record(path)
+                    write_json(path, record)
+            missing.update({f"web-{row['検索ID']}": '完全一致の検索結果を取得できません' for q in batch if q not in links for row in wanted[q]})
         except (OSError, ValueError, TypeError, subprocess.SubprocessError):
             return {'web': 'WebSearchの検索操作または応答を確認できません', **missing}
     return missing
@@ -279,7 +318,7 @@ def browser_batch(root, target, mode, rows, origin, config, private):
     path = target / f'{mode}-request.json'
     result = target / f'{mode}-result.json'
     if mode in ('google', 'web'):
-        pending = [row for row in rows if (read(target / f"{mode}-{row['検索ID']}.json", {}) or {}).get('status') != 'observed']
+        pending = [row for row in rows if not observed_web_record(target / f"{mode}-{row['検索ID']}.json", row)]
     else:
         pending = [row for row in rows if not reusable(target / f"{mode}-{row['質問ID']}.json", row)]
     if not pending:
@@ -288,6 +327,7 @@ def browser_batch(root, target, mode, rows, origin, config, private):
         return {mode: '通常利用枠の設定待ち'}
     write_json(path, pending)
     try:
+        archive_record(result)
         python = shutil.which('python3')
         if not python:
             raise ValueError('ブラウザ実行環境未接続')
@@ -298,7 +338,9 @@ def browser_batch(root, target, mode, rows, origin, config, private):
         for record in response.get('records', []):
             identifier = record.get('query_id' if mode == 'google' else '質問ID')
             if identifier in {row['検索ID' if mode == 'google' else '質問ID'] for row in pending}:
-                write_json(target / f'{mode}-{identifier}.json', record)
+                observation = target / f'{mode}-{identifier}.json'
+                archive_record(observation)
+                write_json(observation, record)
         return {} if run.returncode == 0 and response.get('status') == 'ok' else {mode: response.get('detail', 'ブラウザ検索未確認')}
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         return {mode: 'ブラウザ実行または結果取得を確認できません'}
@@ -345,7 +387,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
             continue
         failures.update(browser_batch(root, target, mode, rows, origin, config, private))
     # Web版で確認できなかった質問だけ、既存の通常利用枠で補完する。媒体別の原記録を保つ。
-    pending_web = [row for row in wrows if (read(target / f"google-{row['検索ID']}.json", {}) or {}).get('status') != 'observed']
+    pending_web = [row for row in wrows if not observed_web_record(target / f"google-{row['検索ID']}.json", row)]
     fallback_rows = {fallback: [row for row in qrows if not reusable(target / f"{primary}-{row['質問ID']}.json", row)]
                      for primary, fallback in CLI_FALLBACK.items()}
     fallback_rows = {provider: rows for provider, rows in fallback_rows.items() if rows}
@@ -363,10 +405,10 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
             except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
                 failures[provider] = f'検索実行失敗（{type(error).__name__}）'
     observed_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider in BROWSER_PROVIDERS for qid in qids)
-    observed_web = sum((read(target / f'google-{sid}.json', {}) or {}).get('status') == 'observed' for sid in sids)
+    observed_web = sum(observed_web_record(target / f'google-{sid}.json', ws[sid]) is not None for sid in sids)
     supplement_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider, rows in provider_questions.items()
                         if provider in CLI_PROVIDERS for qid in rows)
-    supplement_web = sum((read(target / f'web-{sid}.json', {}) or {}).get('status') == 'observed' for sid in web_provider_queries.get('web', []))
+    supplement_web = sum(observed_web_record(target / f'web-{sid}.json', ws[sid]) is not None for sid in web_provider_queries.get('web', []))
     primary_total = len(BROWSER_PROVIDERS) * len(qids)
     status.update(status='ok' if observed_ai == primary_total and observed_web == len(sids) else 'partial',
                   finished_at=datetime.now(JST).isoformat(), failures=failures,
@@ -395,7 +437,7 @@ def observations(history, origin, day, root=ROOT, days=7):
                     continue
                 record = read(path)
                 answer = record['回答']
-                urls = list(dict.fromkeys(u.rstrip('。、.,;:') for u in re.findall(r'https?://[^\s<>\[\]()「」]+', answer)))
+                urls = answer_urls(answer)
                 official_urls = [u for u in urls if official(u, origin)]
                 target = QUESTION_ROUTES[qid]
                 yield {'provider': provider, 'kind': 'ai', 'id': qid, 'query': qs[qid]['質問'], 'path': target,
@@ -406,8 +448,8 @@ def observations(history, origin, day, root=ROOT, days=7):
                        'official_urls': official_urls[:8], 'answer': answer[:4000]}
         for provider, identifiers in status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')}).items():
             for sid in identifiers:
-                record = read(folder / f'{provider}-{sid}.json', {}) or {}
-                if sid not in ws or record.get('query') != ws[sid]['検索語'] or record.get('status') != 'observed':
+                record = observed_web_record(folder / f'{provider}-{sid}.json', ws[sid]) if sid in ws else None
+                if record is None:
                     continue
                 target = ws[sid]['照合先']
                 urls = [row['url'] for row in record.get('results', []) if official(row['url'], origin)]
@@ -473,16 +515,11 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
     """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。"""
     records = [row for row in observations(history, origin, day, root, days=7)
                if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
-    grouped = {}
-    for row in records:
-        started = ready.get(origin + row['path'])
-        if started and row['at'] >= started and row['date'] <= day.isoformat():
-            grouped.setdefault((row['provider'], row['id'], row['path']), []).append(row)
+    registered = [row for row in records if (started := ready.get(origin + row['path'])) and row['at'] >= started and row['date'] <= day.isoformat()]
     candidates = []
-    for (provider, identifier, path), group in grouped.items():
-        if len({(r['date'], r['slot']) for r in group}) < 2 or any(r['hit'] for r in group[-2:]):
-            continue
+    for group in repeated_misses(registered):
         row = group[-1]
+        identifier, path = row['id'], row['path']
         related = [r for r in records if r['path'] == path]
         comparison = []
         for kind in ('ai','web'):
@@ -495,10 +532,22 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
                            'observations': [{'provider': r['provider'], 'question_id': identifier,'question': r['query'],
                                              'target_cited': r['target_hit'], 'official_hit': r['hit'], 'official_urls':r['official_urls'],
                                              'answer':r.get('answer') or '検索結果の冒頭: '+ '、'.join(r.get('leading', []))}
-                                            for r in group[-2:]],
+                                            for r in group],
                            'combined': {'search': comparison, 'metrics': metrics,
                                         'traffic': {k: traffic[k] for k in ('views','seconds_per_view','sessions','engaged_sessions') if k in traffic}}})
     return candidates
+
+
+def repeated_misses(rows):
+    """同じ媒体・同じ質問の最新2時間帯が未掲載の場合のみ、比較する観測を返す。"""
+    grouped = {}
+    for row in rows:
+        grouped.setdefault((row['provider'], row['id'], row['path']), {})[(row['date'], row['slot'])] = row
+    for observations_by_slot in grouped.values():
+        slots = sorted(observations_by_slot)[-2:]
+        group = [observations_by_slot[slot] for slot in slots]
+        if len(group) == 2 and not any(row['hit'] for row in group):
+            yield group
 
 
 def aggregate_metrics(analysis, path):
@@ -538,7 +587,7 @@ def select_improvement(candidates, signals, analysis):
         if isinstance(traffic.get('views'), (int,float)) and traffic['views'] >= 30 and isinstance(seconds, (int,float)) and seconds < 15:
             scopes.add('engagement')
         focus_id = FOCUS_BY_ID.get(target.get('question_id'))
-        priority = FOCUS_ORDER.get(focus_id, len(FOCUS_ORDER))
+        priority = focus_rank(target.get('question_id'))
         reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id,
                   'explanation': '実際の相談導線の低下を優先し、異なる観測が同じページに改善必要性を示した件数を比較。同条件では重点検索意図の順、さらに既存の施策の順に判断する。'}
         scores.append(((target['scope'] == 'ga4', len(scopes), -priority, -index), target, reason))

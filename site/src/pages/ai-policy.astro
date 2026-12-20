@@ -2,18 +2,18 @@
 import PhraseText from '../components/PhraseText.astro'
 import Policy from '../layouts/Policy.astro'
 
-const title = 'AI活用方針'
-const description = '業務支援や研修でAIを使うときに、事前に決めることと、人が確認することをお伝えします。'
 const links = [
   { href: '#ai-scope', label: 'AIを使う目的と範囲' },
   { href: '#supplied-materials', label: 'お預かりする資料の扱い' },
   { href: '#human-review', label: '結果は人が確認する' },
   { href: '#approval', label: '自動処理と承認' },
+  { href: '#operation', label: '事業運営でのAI利用' },
+  { href: '#responsible-use', label: '適切な利用と責任範囲' },
   { href: '#policy-contact', label: 'ご相談' },
 ]
 ---
 
-<Policy {title} {description} {links}>
+<Policy {links}>
   <section id="ai-scope">
     <h2><PhraseText text={"AIを使う目的と範囲を決める"} /></h2>
     <p><PhraseText text={"最初に普段の業務と困っている箇所を伺い、整理、下書き、手順の補助などにAIが役立つかを確認します。試す作業と、仕上がりを判断する基準を先に決めます。"} /></p>
@@ -22,14 +22,28 @@ const links = [
     <h2><PhraseText text={"お預かりする資料を扱う"} /></h2>
     <p><PhraseText text={"お客様の資料を使う必要があるときは、利用目的、使うAIサービス、入力する範囲を事前に確認します。試作や研修では、個人名や取引先名を伏せたサンプルを優先します。"} /></p>
     <p><PhraseText text={"実データが必要な場合は、お客様の社内ルールと、利用サービスによる入力データの保存・学習への利用条件を確認し、合意した環境と範囲で取り扱います。社内ルールや利用できる環境・権限によっては、ご希望の仕組みを構築できない場合があります。"} /></p>
+    <p><PhraseText text="お客様からお預かりした機密情報や個人情報を、合意した目的を超えて利用したり、独自のAI学習に流用したりしません。外部サービスへの入力は、そのサービスの契約・設定・保存条件を確認し、お客様の権限と法令に沿って行います。" /></p>
   </section>
   <section id="human-review">
     <h2><PhraseText text={"結果は人が確認する"} /></h2>
-    <p><PhraseText text={"そのまま業務で使う前に、元の資料との食い違い、数字や固有名詞、抜けている項目を、人が確認する手順を設けます。公開用の資料は、引用元や第三者の権利も確認します。"} /></p>
+    <p><PhraseText text="AIの出力には誤りや偏りが含まれる場合があります。利用目的や内容に応じて、元の資料との食い違い、数字や固有名詞、抜けている項目などを確認する手順を設けます。公開用の資料では、出典や第三者の著作権・肖像権などにも配慮します。" /></p>
+    <p><PhraseText text="AIを利用して作成する文章、画像、コードなどの成果物の権利関係や利用可能な範囲は、著作権の成立、第三者の権利、利用サービスの条件を踏まえて個別の契約で取り決めます。" /></p>
   </section>
   <section id="approval">
     <h2><PhraseText text={"自動で行う処理と承認の場所を決める"} /></h2>
     <p><PhraseText text={"送信・公開や社内データの更新を含む仕組みでは、自動で行える範囲、確認する担当者、承認が必要な操作を実装前に決めます。引き渡し時にも、その確認手順を共有します。"} /></p>
+    <p><PhraseText text="誤動作が起きた場合に備え、停止方法、連絡先、復旧時の確認手順についても、対象業務やリスクに応じて取り決めます。" /></p>
+  </section>
+  <section id="operation">
+    <h2><PhraseText text="事業運営でのAI利用" /></h2>
+    <p><PhraseText text="SenpAI Labでは、問い合わせ返信の下書き、情報整理、記事や資料の作成、ウェブサイトの改善にもAIを利用する場合があります。問い合わせ内容の入力は必要な範囲に絞り、返信は人が内容と送信先を確認して行います。記事や資料は、用途に応じて出典や事実関係、権利に関する確認を行います。" /></p>
+    <p>個人情報の取り扱いについては<a href="/privacy/">プライバシーポリシー</a>をご覧ください。</p>
+  </section>
+  <section id="responsible-use">
+    <h2><PhraseText text="適切な利用と責任範囲" /></h2>
+    <p><PhraseText text="違法行為、詐欺、差別、プライバシーや第三者の権利の侵害を目的としたAIの利用や仕組みづくりには対応しません。重大な影響が生じ得る判断には、利用分野に求められる法令や専門家の確認、適切な人の関与を考慮します。" /></p>
+    <p><PhraseText text="外部AIサービスの機能・料金・利用条件は変更される場合があります。AIによる出力の完全性や特定の改善効果を一律に保証することはできません。お客様との間で定めた成果物、確認・検収、運用・保守、障害への対応などの条件に従って支援を行います。" /></p>
+    <p>AIの利用状況や技術、法令の変化に応じて、この方針を見直します。</p>
   </section>
   <section id="policy-contact">
     <h2><PhraseText text={"ご相談"} /></h2>

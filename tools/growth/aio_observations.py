@@ -116,7 +116,11 @@ OBSERVATION_FILE = re.compile(r'^codex-Q\d+\.json$')
 
 
 def questions(root=ROOT):
-    return {row['質問ID']: row for kind in ('指名', '非指名') for row in read_questions(root / 'tools/aio' / f'senpai-lab-{kind}.csv', None)}
+    rows = [row for kind in ('指名', '非指名') for row in read_questions(root / 'tools/aio' / f'senpai-lab-{kind}.csv', None)]
+    catalog = {row['質問ID']: row for row in rows}
+    if len(rows) != len(catalog):
+        raise ValueError('指名・非指名の質問IDは全体で一意にしてください')
+    return catalog
 
 
 def load_json(path):
@@ -278,12 +282,24 @@ def evidence(record, question, origin):
     if not isinstance(answer, str) or not answer.strip():
         return None
     target = QUESTION_ROUTES[question['質問ID']]
-    urls = [url.rstrip('。、.,;:') for url in re.findall(r'https://[^\s<>\[\]()「」]+', answer)]
-    official = [url for url in urls if urlsplit(url).netloc == urlsplit(origin).netloc]
-    cited = any(urlsplit(url).path.rstrip('/') == target.rstrip('/') for url in official)
+    official_urls = [url for url in answer_urls(answer) if official(url, origin)]
+    cited = any(urlsplit(url).path.rstrip('/') == target.rstrip('/') for url in official_urls)
     return {'provider': record.get('AI'), 'question': question['質問'], 'question_id': question['質問ID'],
-            'target_cited': cited, 'official_urls': official[:8], 'answer': answer[:6000],
-            **({'official_hit': bool(official)} if question['質問ID'] in BUYER_QUESTION_IDS else {})}
+            'target_cited': cited, 'official_urls': official_urls[:8], 'answer': answer[:6000],
+            **({'official_hit': bool(official_urls)} if question['質問ID'] in BUYER_QUESTION_IDS else {})}
+
+
+def answer_urls(answer):
+    """回答のURL出現順を保ち、同じURLの反復は一件として数える。"""
+    return list(dict.fromkeys(url.rstrip('。、.,;:') for url in re.findall(r'https?://[^\s<>\[\]()「」]+', answer)))
+
+
+def official(url, origin):
+    try:
+        parts, base = urlsplit(url), urlsplit(origin)
+        return parts.hostname in (base.hostname, 'www.' + str(base.hostname)) and parts.scheme in ('https', 'http')
+    except (ValueError, TypeError):
+        return False
 
 
 def candidates(history, end, origin):
@@ -349,17 +365,15 @@ def current_evidence(history, end, origin, question_id):
 
 def editorial_priorities(history, origin, today):
     """AIの他社回答を原稿の出典にせず、確認済みの検索質問だけを記事選定へ渡す。"""
-    from search_rounds import observations, FOCUS_BY_ID, PRIORITY_INTENTS
-    order = {cluster['id']: index for index, cluster in enumerate(PRIORITY_INTENTS)}
-    recent = {}
-    for row in observations(history, origin, today):
-        if row['kind'] == 'ai' and row['id'] in BUYER_QUESTION_IDS and not row['hit']:
-            recent.setdefault((row['id'], row['path'], row['query']), set()).add((row['date'], row['slot']))
-    priorities = [{'question_id':identifier, 'question':question, 'target':path, 'reason':'依頼先探索で複数の時間帯に公式URLが未確認'}
-                  for (identifier, path, question), times in recent.items() if len(times) >= 2]
+    from search_rounds import observations, repeated_misses, focus_rank
+    recent = [row for row in observations(history, origin, today) if row['kind'] == 'ai' and row['id'] in BUYER_QUESTION_IDS]
+    priorities = {}
+    for group in repeated_misses(recent):
+        row = group[-1]
+        priorities[row['id']] = {'question_id': row['id'], 'question': row['query'], 'target': row['path'],
+                                 'reason': '同じ媒体で依頼先探索の公式URLが2回連続未掲載'}
     if priorities:
-        priorities.sort(key=lambda item: order.get(FOCUS_BY_ID.get(item['question_id']), len(order)))
-        return priorities[:3]
+        return sorted(priorities.values(), key=lambda item: focus_rank(item['question_id']))[:3]
     for folder in sorted((history / 'aio').glob('????-??-??'), reverse=True):
         try:
             end = date.fromisoformat(folder.name)
@@ -367,9 +381,10 @@ def editorial_priorities(history, origin, today):
             continue
         if not today - timedelta(days=28) <= end <= today:
             continue
-        selected = buyer_candidates(history, end, origin)
+        selected = [item for item in buyer_candidates(history, end, origin)
+                    if not any(row['id'] == item['question_id'] for row in recent)]
         if selected:
-            selected.sort(key=lambda item: order.get(FOCUS_BY_ID.get(item['question_id']), len(order)))
+            selected.sort(key=lambda item: focus_rank(item['question_id']))
             return [{'question_id': item['question_id'], 'question': item['observations'][-1]['question'], 'target': item['path'],
                      'reason': item['reason']} for item in selected[:3]]
     return []

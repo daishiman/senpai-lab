@@ -37,3 +37,11 @@ export async function readJson(request, maxBytes) {
   if (bytes.byteLength > maxBytes) return { error: 'Request too large', status: 413 };
   return parseJson(bytes);
 }
+
+// 保存済みメタデータの旧形式・欠損は共通の読み取り処理で扱う。
+export function parsedMetadata(contact) {
+  try {
+    const value = JSON.parse(contact.metadata || '{}');
+    return isJsonObject(value) ? value : {};
+  } catch { return {}; }
+}

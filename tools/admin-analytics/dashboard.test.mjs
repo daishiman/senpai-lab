@@ -636,7 +636,7 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
   for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
   assert.match(rendered,/重点検索の直近7日間の掲載状況/);
   assert.match(rendered,/公式URL 2番目（回答内URL順）/);
-  assert.doesNotMatch(rendered,/未観測の重点/);
+  assert.match(rendered,/未観測の重点.*Gemini.*未確認/);
 });
 
 test('認証済み情報のつながり画面は公開版の資産を取得し、失敗時も表示できる', async t => {

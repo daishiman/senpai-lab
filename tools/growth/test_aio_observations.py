@@ -68,6 +68,19 @@ class AioObservationTest(unittest.TestCase):
         self.assertTrue(aio.current_evidence(self.history, self.end, self.origin, 'Q104')['target_cited'])
         self.assertIsNone(aio.current_evidence(self.history, self.end, self.origin, 'Q209'))
 
+    def test_editorial_priorities_share_daily_comparison_and_deduplicate_questions(self):
+        sample = {'kind': 'ai', 'id': 'Q305', 'path': '/services/workflows/', 'query': '業務の相談',
+                  'date': self.end.isoformat(), 'hit': False}
+        a, b = ({**sample, 'provider': 'claude', 'slot': hour} for hour in (7, 13))
+        c, d = ({**sample, 'provider': 'codex', 'slot': hour} for hour in (7, 13))
+        with patch('search_rounds.observations', return_value=[a, d]):
+            self.assertEqual(aio.editorial_priorities(self.history, self.origin, self.end), [])
+        with patch('search_rounds.observations', return_value=[a, b, c, d]):
+            result, = aio.editorial_priorities(self.history, self.origin, self.end)
+            self.assertEqual(result['question_id'], 'Q305')
+        with patch('search_rounds.observations', return_value=[a, b, {**a, 'slot': 19, 'hit': True}]):
+            self.assertEqual(aio.editorial_priorities(self.history, self.origin, self.end), [])
+
     def test_cost_and_publication_gate_before_any_model(self):
         with patch('aio_observations.public_check') as public, patch('aio_observations.observe') as observe, patch('aio_observations.included_allowance') as allowance:
             self.assertFalse(aio.observe_week(aio.ROOT, self.history, self.origin, self.end, prepare_only=True))

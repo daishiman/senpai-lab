@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import schema from './intake-form.json' with { type: 'json' };
+import { intakeForm as schema } from './intake-form.mjs';
 import site from '../../site/src/data/site.json' with { type: 'json' };
 
 test('Webhookは受信APIの受付IDまで確認し、停泊ページや不完全な応答を同期済みにしない', () => {
@@ -57,8 +57,11 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.equal(spec('additional_questions').verifiedId, 968896357);
   assert.match(spec('meeting').help, /兵庫県内（明石・神戸・加古川・姫路など）と大阪市周辺/);
   assert.match(spec('meeting').help, /その他の地域はオンライン/);
-  assert.match(spec('meeting').help, /初回打ち合わせの交通費もいただきません/);
-  assert.match(spec('meeting_location').help, /住所、施設名、または駅周辺/);
+  assert.ok(spec('meeting').help.includes(site.contact.initialConsultation));
+  assert.ok(spec('meeting').help.includes(site.contact.meeting));
+  assert.match(spec('meeting').help, /交通費もいただきません/);
+  assert.ok(spec('meeting_location').help.includes(site.contact.schedule.locationInstruction));
+  assert.ok(spec('candidate_1').help.includes(site.contact.schedule.candidateInstruction));
   assert.equal(active.filter(item => item.validation === 'hour-slot').length, 5);
   const fixture = {
     name: '確認用担当者', company: '確認用事業者', role: 'AI・ITや業務改善の担当',
@@ -117,14 +120,20 @@ test('受付メールの有効化は開始日時を維持し、開始前の回�
   const props = new Map([['WEBHOOK_URL','https://senpai-lab.com/api/contact/google-form'],['FORM_SECRET','x'.repeat(32)],['EMAIL_ITEM_ID','2'],['MESSAGE_ITEM_ID','1']]);
   const fields = [{getId:()=>1,getTitle:()=> '相談内容',getType:()=> 'TEXT'},{getId:()=>2,getTitle:()=> '返信メール',getType:()=> 'TEXT'}];
   const form = {description:'ご相談を受け付けています。',getId:()=> '1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A',getItems:()=>fields,getTitle:()=> 'フォーム',getDescription(){return this.description;},setDescription(value){this.description=value;},setConfirmationMessage(value){this.message=value;}};
-  const sandbox = {FormApp:{getActiveForm:()=>form},PropertiesService:{getScriptProperties:()=>({getProperty:key=>props.get(key),setProperty:(key,value)=>props.set(key,value)})},Logger:{log:()=>{}}};
+  const sandbox = {FormApp:{getActiveForm:()=>form},PropertiesService:{getScriptProperties:()=>({getProperty:key=>props.get(key),setProperty:(key,value)=>props.set(key,value)})},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},Logger:{log:()=>{}}};
+  vm.runInNewContext(readFileSync(new URL('./google-forms-intake.gs', import.meta.url),'utf8').replace('/* INTAKE_SCHEMA */',JSON.stringify(schema)),sandbox);
   vm.runInNewContext(readFileSync(new URL('./google-forms-bridge.gs',import.meta.url),'utf8'),sandbox);
+  const setMessage=form.setConfirmationMessage;
+  form.setConfirmationMessage=()=>{throw new Error('設定の保存失敗');};
+  assert.throws(()=>sandbox.enableFormReceipts(),/設定の保存失敗/);
+  assert.equal(props.has('FORM_RECEIPT_FROM'),false);
+  form.setConfirmationMessage=setMessage;
   sandbox.enableFormReceipts();
   const started=props.get('FORM_RECEIPT_FROM');
   sandbox.enableFormReceipts();
   assert.equal(props.get('FORM_RECEIPT_FROM'),started);
   assert.equal(form.description.split('回答内容の控え').length,2);
-  assert.match(form.message,/ありがとうございます/);
+  assert.equal(form.message, schema.confirmation+'\n'+schema.receiptNotice);
   const payload=timestamp=>sandbox.extractPayload_({getItemResponses:()=>fields.map(item=>({getItem:()=>item,getResponse:()=> '回答'})),getId:()=> 'id',getTimestamp:()=>new Date(timestamp)},sandbox.getConfig_());
   assert.equal(payload(Date.parse(started)-1).sendReceipt,false);
   assert.equal(payload(Date.parse(started)).sendReceipt,true);
