@@ -127,6 +127,10 @@ export const evidence = {
     label: 'YouTube｜自分で直した文章を次の投稿に生かす',
     url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=269s',
   },
+  'youtube-writing-background': {
+    label: 'YouTube｜発信に自分の思いを乗せるために見直した経緯',
+    url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=142s',
+  },
   'youtube-event-feedback': {
     label: 'YouTube｜参加者の声から次のAIイベントを見直す',
     url: 'https://www.youtube.com/watch?v=zeeK-gRb-5I&t=321s',

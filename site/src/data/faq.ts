@@ -144,7 +144,7 @@ const curatedFaqGroups = {
           "時間を比べるなら、AIが作った内容の確認、手直し、提出・共有までにかかる時間も含める。",
           "ミスを減らしたいなら、誤りや記入漏れが出た資料と、後の作業に伝わらなかった情報を記録する。",
         ],
-        references: ['youtube-prototype'],
+        references: [],
       },
       {
         id: 'no-ai-specialist',
@@ -159,7 +159,7 @@ const curatedFaqGroups = {
         question: 'いくつか困りごとがあるとき、どの業務から試すと判断しやすいですか？',
         answer: "仕事で普段使っている資料を一つ用意でき、担当者が結果を確かめられる作業から始めます。",
         example: "例えば日報なら、一日分のメモで下書きを作り、確認・共有までにかかる手間を今の方法と比べます。試した結果をもとに、日報の提出や引き継ぎを自動化する範囲を考えます。",
-        references: ['youtube-prototype'],
+        references: [],
       },
     ],
   },
@@ -468,7 +468,7 @@ const curatedFaqGroups = {
           "普段の入力で、必要な項目がそろうか。",
           "情報が欠けた入力で、AIが推測した箇所や人が確認する箇所を見分けられるか。",
         ],
-        references: ['youtube-prototype'],
+        references: [],
       },
     ],
   },
@@ -637,8 +637,7 @@ const curatedFaqGroups = {
         answer: "形式や必須項目と内容の良し悪しを分けて確認し、評価にかかる負担も見ながら改善します。",
         references: [
           "note-harness-evaluation",
-          "note-harness-overevaluation",
-          "youtube-workflow-feedback-cycle"
+          "note-harness-overevaluation"
         ]
       }
     ]
@@ -1161,9 +1160,9 @@ const curatedFaqGroups = {
         id: "article-harness-test",
         question: "業務の仕組みをどのように確かめますか？",
         answer: "実際の入力、完成基準、承認条件、処理の失敗時の対応を決めて試し、結果から改善します。",
+        sourceContext: '動画では、試作品を見せて完成の基準をすり合わせる進め方を紹介しています。',
         references: [
-          "youtube-prototype",
-          "youtube-workflow-improvement-period"
+          "youtube-prototype"
         ]
       }
     ]

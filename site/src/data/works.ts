@@ -239,9 +239,9 @@ export const works: Work[] = [
     details: {
       context: 'SNS発信を続ける中で、自分の思いが伝わっていないと指摘を受けたことがきっかけでした。YouTubeで話した内容を文字起こしし、SNS原稿の材料にしました。',
       approach: 'AIに下書きを作ってもらい、自分の言葉で手直ししてから公開します。修正前後の文章を見比べ、直した理由を次の投稿の指示に反映しています。',
-      outcome: 'この見直しを続けるうちに、何度も直していた箇所が減りました。',
+      outcome: 'この見直しを続けるうちに、何度も直していた箇所が減りました。満足できる形になるまでには約1年かかったと振り返っています。',
     },
-    references: ['youtube-writing', 'youtube-use'],
+    references: ['youtube-writing-background', 'youtube-writing', 'youtube-use'],
   },
   {
     id: 'ai-evaluation-practice',
