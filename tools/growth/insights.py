@@ -349,15 +349,25 @@ def essence(root, readings):
 
 
 def system_status(history, private, configured, analysis):
+    from measurements import started_on
     settings = load(private / 'weekly-readings.json', {}) or {}
+    start = started_on(load(private / 'analytics.json', {}) or {}, history, analysis.get('origin'))
     latest = lambda pattern: load(sorted(history.glob(pattern))[-1], {}) if sorted(history.glob(pattern)) else None
     collection = latest('collection/*.json') or {}
     release = latest('releases/*.json') or {}
-    return {'configured': list(configured),
+    result = {'configured': list(configured),
             'ai_enabled': settings.get('ai_enabled') is True, 'auto_reload_off_confirmed': settings.get('auto_reload_off_confirmed') is True,
             'collection': {key: collection.get(key) for key in ('date', 'detail', 'exit_code', 'admin_sync')},
             'release': {key: release.get(key) for key in ('status', 'detail')},
             'days': {name: 7 - len(scope.get('missing', [])) for name, scope in analysis.get('scopes', {}).items()}}
+    if start:
+        result['measurement_started_on'] = start.isoformat()
+        scope_ends = [data.get('end') for data in analysis.get('scopes', {}).values() if data.get('end')]
+        result['measurement_warming'] = bool(scope_ends and min(scope_ends) < (start + timedelta(days=13)).isoformat())
+    diagnostics = sorted((history / 'measurement-checks').glob('????-??-??T??????.json'))
+    if diagnostics:
+        result['measurement_diagnosis'] = load(diagnostics[-1], {}) or {}
+    return result
 
 
 def plain(text, limit=40):
@@ -392,6 +402,7 @@ def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, ur
 IMPROVABLE_PATHS = re.compile(r'^/(?:services/(?:workflows/|ai-adoption/|training/)?|articles/(?:[a-z0-9-]+/)?)$')
 # 改善したページは、効果測定が終わるまで次の自動改善の対象から外す。
 RECENT_UPDATE_DAYS = 21
+REGISTRATION_OBSERVATION_DAYS = 7
 SEARCH_LABELS = {'ga4': 'GA4', 'overall': '検索全体', 'generativeAi': '生成AI面', 'queries': '検索語'}
 
 
@@ -418,9 +429,11 @@ def _blocked(scope, path, recent):
 def _automation(blocked, how):
     """実行可能性から担当を決める。自動で直せない理由は方法の欄に書く。"""
     if blocked == 'recent':
-        return 'semi', f'直近{RECENT_UPDATE_DAYS}日に更新済みで効果測定待ちのため、自動改善は次の判定まで止めます。{how}'
+        return 'semi', f'直近{RECENT_UPDATE_DAYS}日に更新済みで効果測定待ちです。同じ条件で効果を測定し、次の改善判定を待ちます。'
+    if blocked == 'registration-wait':
+        return 'semi', f'Google登録確認日の{REGISTRATION_OBSERVATION_DAYS}日後以降に、同じ条件で2回の有効な観測を取得します。その結果と現行の説明を照合して改善を判断します。'
     if blocked == 'not-allowed':
-        return 'manual', f'このページは自動改善の対象外です。内容を確かめて手動で直します。{how}'
+        return 'manual', 'このページは自動改善の対象外です。検索意図、現行のタイトル・説明文・冒頭の記載を照合し、裏付けのある不足があれば手動で改善します。'
     return 'auto', how
 
 
@@ -446,11 +459,12 @@ def _aio_item(signal, blocked, observed):
     now = signal['observations'][-1]
     provider = now.get('provider') or 'AI'
     official = len(now.get('official_urls') or [])
-    question = plain(now.get('question') or signal['question_id'])
+    question = plain(now.get('question') or signal['question_id'], limit=100)
     buyer = signal.get('purpose') == 'buyer-discovery'
     if buyer:
         title = f'「{question}」で自社の支援先情報を見つけてもらう'
-        why = f'{provider}の同じ依頼先探索で2回続けて公式URLを確認できませんでした。関連する自社ページは改善の検討先です。'
+        label = {'web': '補完Web検索', 'google': 'Google検索', 'codex': 'Codex', 'claude': 'Claude', 'grok': 'Grok'}.get(provider, provider)
+        why = f'{label}の同じ依頼先探索で2回続けて公式URLを確認できませんでした。'
     elif signal['scope'] == 'web':
         title = f'Web検索で「{question}」の対象ページの掲載を改善する'
         why = f'{provider}で同一検索語の確認範囲に対象ページが2回続けて掲載されませんでした。'
@@ -461,9 +475,12 @@ def _aio_item(signal, blocked, observed):
         title = f'AI検索で「{question}」の出典になる'
         why = f'{provider}の回答で、2回続けて {signal["path"]} が出典として確認できませんでした。'
     automation, how = _automation(blocked, '日次の自動改善で対象ページのタイトルと説明文を1件提案し、独立評価に合格した場合だけ反映します。'
-                                           '裏付けられる具体的な情報を冒頭に示すことも検討します。')
-    return item(recommendation_id(signal), 'search' if signal['scope'] == 'web' else 'aio', title, why, how, '同じ依頼先探索での公式URLの掲載' if buyer else '同じ検索条件での対象ページの掲載',
-                [f'{provider}の観測 {observed}・前回と同じ質問を比較・公式URL {official}件'],
+                                           '登録後の観測と現行本文を照合し、裏付けのある不足が見つかった場合に改善します。')
+    evidence = [f'{provider}の観測 {observed}・前回と同じ質問を比較・公式URL {official}件', f'改善検討先 {signal["path"]}']
+    if signal.get('registered_since'):
+        evidence.append(f'登録確認 {signal["registered_since"]}')
+    return item(recommendation_id(signal), 'search' if signal['scope'] == 'web' else 'aio', title, why, f'{signal["path"]} の内容を確認します。{how}', '同じ依頼先探索での公式URLの掲載' if buyer else '同じ検索条件での対象ページの掲載',
+                evidence,
                 impact=0.7, confidence=0.5, urgency=0.5, effort='medium', automation=automation)
 
 
@@ -481,6 +498,12 @@ def improvement_targets(opportunities, aio_signals, records, end):
         scope, path = source['scope'], source['path']
         blocked = _blocked(scope, path, recent)
         if scope in ('aio','web'):
+            if blocked is None and source.get('registered_since'):
+                registered = date.fromisoformat(source['registered_since'][:10])
+                earliest = (registered + timedelta(days=REGISTRATION_OBSERVATION_DAYS)).isoformat()
+                observations = source['observations'][-2:]
+                if len(observations) != 2 or not all(earliest <= (row.get('observed_on') or '') <= end.isoformat() for row in observations):
+                    blocked = 'registration-wait'
             recommendation = _aio_item(source, blocked, end.isoformat())
         else:
             recommendation = _opportunity_item(source, blocked)
@@ -516,12 +539,13 @@ def cloudflare_candidate(observation):
     if not changes and not errors and observation['status'] != 'unreadable' and not remote_failed:
         return None
     evidence = [f'公式 {row["source_url"]}・取得 {row["detected_at"]}・差分 {row["id"]}' for row in changes]
+    deferred = observation.get('deferred_count', sum(row.get('decision') == 'defer' for row in changes))
     if observation['status'] == 'unreadable' or errors:
         evidence.append(f'公式情報の取得状態 {observation["status"]}・確認 {observation.get("checked_at", "不明")}・失敗 {errors}件')
     if remote_failed:
         evidence.append(f'非公開D1の観測取込 {remote["status"]}・確認 {remote.get("checked_at", "不明")}・取込失敗 {remote.get("errors", 0)}件・公式取得失敗観測 {remote.get("source_errors", 0)}件')
     return item('cloudflare-review', 'operations', 'Cloudflare公式の更新内容を確認し、施策を再評価する',
-                f'公式仕様・料金・更新履歴の未判断項目 {observation.get("pending_count", 0)}件、取得失敗 {errors}件。',
+                f'公式仕様・料金・更新履歴の未完了項目 {observation.get("pending_count", 0)}件（適用保留 {deferred}件）、取得失敗 {errors}件。',
                 '公式資料の差分と現在の構成を照合し、費用・権限・利用条件を確認する。コードや規約の改善候補はrun-cross-reviewへ渡し、既存の公開検収で確かめる。',
                 '未判断項目数・検収済みの記録・公式資料の取得状態',
                 evidence, impact=0.8, confidence=1.0, urgency=0.8, effort='medium', automation='semi')
@@ -534,6 +558,30 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     週次の自動改善も同じ関数で候補を作るため、施策IDと実行可能性が一致する。
     """
     result = []
+    start = status.get('measurement_started_on')
+    warming = status.get('measurement_warming', False)
+    diagnosis = status.get('measurement_diagnosis') or {}
+    checks = diagnosis.get('checks') or {}
+    if warming:
+        evidence = [f'{SEARCH_LABELS.get(scope, scope)} 終了日 {data.get("end", "未確認")}' for scope, data in analysis.get('scopes', {}).items()]
+        visits = checks.get('recent_visits', {})
+        if visits.get('status') == 'ok' and isinstance(visits.get('value'), list):
+            evidence.append(f'直近のGA4対象ドメインの訪問集計行 {len(visits["value"])}日・診断 {diagnosis.get("checked_at", "未確認")}')
+        if checks.get('click_dimension_registered', {}).get('value') is True:
+            evidence.append('GA4クリック先のカスタムディメンション登録を確認済み')
+        result.append(item('measurement-warmup', 'measurement', '運用開始後の観測を蓄積する',
+                           f'比較の基準日は{start}です。7日間と前の7日間の比較対象となる2週間が経過するまで観測を続けます。',
+                           'GA4とSearch Consoleの日次取得を継続し、運用開始後の欠損は補完します。公開・登録状況と実測イベントを照合してから変更の効果を評価します。',
+                           '運用開始後の取得日数・同じ条件の14日間の比較',
+                           evidence,
+                           impact=0.5, confidence=1.0, urgency=0.3, effort='small', automation='auto'))
+    diagnostic_issues = [name for name, check in checks.items() if check.get('status') != 'ok' or check.get('value') is False]
+    if diagnostic_issues:
+        result.append(item('measurement-diagnosis', 'measurement', '計測APIと公開設定の確認項目を解消する',
+                           f'読み取り診断で確認が必要な項目 {len(diagnostic_issues)}件。',
+                           '継続改善プラグインのmeasurement-refreshで照合し、失敗した設定・権限・APIだけを再点検します。',
+                           '読み取り診断の全項目確認', diagnostic_issues,
+                           impact=0.8, confidence=1.0, urgency=0.8, effort='small', automation='manual'))
     for name, key in (('GA4', 'ga4'), ('Search Console', 'overall')):
         if name not in status['configured']:
             result.append(item(f'connect-{key}', 'measurement', f'{name}を接続する', f'{name}が未接続のため、流入・検索の比較ができません。',
@@ -543,18 +591,19 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     for scope, data in analysis.get('scopes', {}).items():
         configured = ('GA4' if scope == 'ga4' else 'Search Console') in status['configured']
         empty = data.get('collection', {}).get('empty_days', []) if scope == 'ga4' else []
-        uncollected = [day for day in data.get('missing', []) if day not in empty]
+        uncollected = [day for day in dict.fromkeys([*data.get('missing', []), *data.get('previous_missing', [])])
+                       if day not in empty and day not in data.get('previous_collection', {}).get('empty_days', []) and (not start or day >= start)]
         if configured and uncollected:
             count = len(uncollected)
             result.append(item(f'gap-{scope}', 'measurement', f'{labels.get(scope, scope)}の欠損日を補完する',
-                               f'直近7日のうち{count}日が未取得のため、前期との比較を止めています。',
-                               '日次収集（LaunchAgent）の稼働と認証を確認します。欠けた日は次回の収集で最大3日ずつ自動補完します。',
+                               f'比較対象期間のうち{count}日が未取得または取得制限中です。',
+                               '日次収集（LaunchAgent）の稼働と認証を確認します。正常な収集後に最大3日ずつ補完し、検索の定期観測でも追加の確定対象日を取り込みます。',
                                '取得日数 7/7日', [f'未取得 {", ".join(uncollected[:7])}'],
                                impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi'))
-        if configured and empty:
+        if configured and empty and not warming:
             result.append(item('ga4-empty-days', 'measurement', 'GA4で訪問の計測記録を確認する',
-                               f'直近7日のうち{len(empty)}日はデータ取得に成功していますが、対象ドメインの訪問記録が返りません。',
-                               '計測IDと同意後のイベント送信を検査します。実際の訪問や操作が日別集計に反映されるか確認します。',
+                               f'直近7日のうち{len(empty)}日はAPI取得済みですが、対象ドメインの訪問行がありません。訪問の有無や集計の遅延を確認します。',
+                               'measurement-refreshで測定ID・実測値を確認し、同意後のイベント送信と24〜48時間後の日別集計を照合します。',
                                '実際の訪問記録がある日数', [f'取得済み・行なし {", ".join(empty[:7])}'],
                                impact=0.6, confidence=1.0, urgency=0.6, effort='small', automation='manual'))
     result.extend(target['recommendation'] for target in targets)
@@ -793,12 +842,15 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end)
     if index.get('status') == 'warning':
-        candidate_rows.append(item('search-availability', 'search', '公式サイトの公開・検索登録を整える',
+        public_ready = bool(index.get('public_checks')) and all(row.get('status') == 'ok' for row in index['public_checks']) and index.get('sitemap_registered') is True
+        registration_wait = public_ready and status.get('measurement_warming') and index.get('judged_count') == index.get('total')
+        candidate_rows.append(item('search-availability', 'search', 'Googleの登録状況を観測する' if registration_wait else 'Googleの未登録URLの状態を確認する' if public_ready else '公式サイトの公開・検索登録を整える',
                                    index.get('detail', '検索掲載の前提に問題が確認されています'),
-                                   '正式ドメインの配信・robots・noindex・canonical・サイトマップを照合し、正常な公開後にSearch Consoleでサイトマップ登録とURL検査を確認する。登録後、同じ質問を3AIで再観測する。',
+                                   '公開経路とサイトマップ登録は確認済みです。日次のURL検査で未登録ページと理由、クロール・登録状況を自動記録します。公開不備や継続する問題が見つかった場合は個別の対応を判断します。' if registration_wait else '公開経路とサイトマップ登録は確認済みです。URL検査で未登録のページと理由を確認し、公開後のクロール・登録を観測します。問題が確認されたページだけを改善し、登録後に同じ質問を再観測します。' if public_ready else '正式ドメインの配信・robots・noindex・canonical・サイトマップを照合し、正常な公開後にSearch Consoleでサイトマップ登録とURL検査を確認する。登録後、同じ質問を3AIで再観測する。',
                                    '公開検査の全項目合格・登録済みURL数・同一質問の直接出典',
-                                   [f'観測日 {index["date"]}・{index.get("detail", "")}', *[f'{row["path"]} {row["detail"]}' for row in index.get('public_checks', []) if row.get('status') != 'ok']],
-                                   impact=1, confidence=1, urgency=1, effort='medium', automation='manual'))
+                                   [f'観測日 {index["date"]}・{index.get("detail", "")}', *[f'{row["path"]} {row["detail"]}' for row in index.get('public_checks', []) if row.get('status') != 'ok'],
+                                    *[f'{row.get("url", "")}・{row.get("coverage", "未確認")}' for row in index.get('checks', []) if row.get('verdict') != 'PASS']],
+                                   impact=1, confidence=1, urgency=0.4 if registration_wait else 1, effort='small' if registration_wait else 'medium', automation='auto' if registration_wait else 'manual'))
     if ready := index.get('ready_since'):
         missing = [row for row in visibility['independent'] if origin + row['target'] in ready and all(
             provider['cited'] is False and provider['date'] >= ready[origin + row['target']] for provider in row['providers'])]
@@ -814,12 +866,23 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     if unresolved:
         candidate_rows.append(item('search-evidence-review', 'content', '検索の比較調査で不足した公開情報を整える',
                                    f'{findings.get("reference", "参考サイト")}との照合で、公開情報の追加確認が必要な項目 {len(unresolved)}件。',
-                                   'AI引用画面の各項目から公開可能な事例・測定結果・第三者出典を揃え、根拠を確認してサービスページに反映する。',
+                                   '公開可能な実例・測定条件・第三者の開催情報を照合し、公開許可と根拠が揃ったものをサービスや実践記録に反映します。検索登録後に同一質問と相談の実測を比較します。',
                                    '根拠と公開条件を確認した事例数・同一質問での引用',
                                    [row['title'] for row in unresolved], impact=0.8, confidence=0.8, urgency=0.6, effort='medium', automation='manual'))
     candidate = cloudflare_candidate(cloudflare)
     if candidate:
         candidate_rows.append(candidate)
+    active_runs = [row for row in aio.get('cycle', {}).get('runs', []) if row.get('active') and row.get('date') == day.isoformat() and row.get('status') in ('ok', 'partial')]
+    if active_runs:
+        latest = max(active_runs, key=lambda row: row.get('slot', 0))
+        incomplete = [row for row in latest.get('providers', []) if row.get('role') == 'primary' and row.get('observed', 0) < row.get('planned', 0)]
+        if incomplete:
+            candidate_rows.append(item('search-observation-recovery', 'operations', '検索観測の一次媒体を再確認する',
+                                       f'直近の定点観測で一次媒体 {len(incomplete)}件に未確認の質問があります。補完検索の結果は媒体別に記録しています。',
+                                       '専用ブラウザーのログイン・本人確認・接続状態を確認し、未確認だった同じ質問だけ再試行します。',
+                                       'Web版AI・Google検索の取得済み質問数',
+                                       [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in incomplete],
+                                       impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='semi'))
     latest_checks = (monitoring.get('latest') or {}).get('checks', [])
     failures = [check for check in latest_checks if check.get('status') == 'fail']
     if failures:
@@ -829,12 +892,12 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    [f'{check["label"]}: {check["detail"]}' for check in failures[:8]],
                                    impact=1,confidence=1,urgency=1,effort='small',automation='manual'))
     destination = analysis.get('scopes',{}).get('ga4',{}).get('current',{})
-    if 'GA4' in configured and destination.get('destination_status') == 'unregistered_or_unavailable':
+    if 'GA4' in configured and destination.get('destination_status') == 'unregistered_or_unavailable' and not status.get('measurement_warming'):
         api_days = analysis.get('scopes',{}).get('ga4',{}).get('collection',{}).get('destination_api_days',0)
         candidate_rows.append(item('connect-destinations','measurement',
                                    'クリック先の実測記録を確認する' if api_days else 'クリック先の計測設定を確認する',
                                    f'遷移先のAPI取得は{api_days}/7日成功しましたが、実際のクリック先の行は未確認です。' if api_days else 'GA4の実際のクリック先の取得ができていません。',
-                                   '同意後の実際のクリックを確認し、次の日次集計と照合します。' if api_days else 'GA4でイベントスコープのlink_destinationを登録し、テストクリック後に集計を確認します。', '遷移先の取得日数',
+                                   'カスタムディメンションの登録状態と同意後のクリックを確認し、24〜48時間後の日別集計と照合します。' if api_days else 'GA4のイベントスコープのlink_destinationの登録・権限・API応答を確認し、実測の反映まで観測します。', 'API取得日数・実際のクリック先がある日数',
                                    [f'API取得 {api_days}/7日・実測 {destination.get("click_destination_days",0)}/7日'],
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
     recommendations = rank(candidate_rows)
@@ -865,7 +928,8 @@ def registered_aio_signals(signals, index, origin, observed):
     if not index:
         return signals
     ready = index.get('ready_since', {})
-    return [row for row in signals if origin + row['path'] in ready and observed.isoformat() > ready[origin + row['path']][:10]]
+    return [{**row, 'registered_since': ready[origin + row['path']]} for row in signals
+            if origin + row['path'] in ready and observed.isoformat() > ready[origin + row['path']][:10]]
 
 
 def _stage(path, content):

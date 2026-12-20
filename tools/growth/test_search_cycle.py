@@ -74,5 +74,13 @@ class CycleTest(unittest.TestCase):
             result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis)
             self.assertEqual(result['status'],'failed')
 
+    def test_failed_search_refresh_does_not_use_stale_data_for_improvement(self):
+        with patch.object(c, 'settings', return_value=CONF), patch('measurements.refresh_search', return_value=1), \
+                patch.object(c, 'sync_dashboard', return_value=(self.analysis, True)), patch.object(c, 'improve_day') as improve_day:
+            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve'), 1)
+            improve_day.assert_not_called()
+        status = json.loads((self.history / 'search-cycle' / NOW.date().isoformat() / 'status.json').read_text())
+        self.assertEqual(status['status'], 'pending')
+
 if __name__=='__main__':
     unittest.main()

@@ -116,6 +116,9 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
     if config.get('enabled') is not True:
         print('日次検索改善は設定待ち')
         return 1
+    from measurements import refresh_search
+    # 検索の確定対象日が日次集計後に切り替わっても、古い保存値だけで施策を作らない。
+    measurement_code = refresh_search(root, history, private, origin, now)
     if command == 'search-round':
         status = round_capture(root, history, private, origin, now, retry_missing=retry_missing)
         if status is None:
@@ -126,7 +129,15 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         folder = history / 'aio/intraday' / now.date().isoformat() / f"{status.get('slot', now.hour):02d}"
         if folder.is_dir():
             write_json(folder / 'sync.json', {'date': now.isoformat(), 'status': '未実施・未設定' if synchronized is None else '成功' if synchronized else '失敗'})
-        return int(status['status'] != 'ok')
+        return int(status['status'] != 'ok' or measurement_code != 0)
+    if measurement_code:
+        path = history / 'search-cycle' / now.date().isoformat() / 'status.json'
+        previous = read(path, {}) or {}
+        if previous.get('status') not in ('updated', 'skipped', 'rejected', 'failed'):
+            save(path, {'origin': origin, 'date': now.date().isoformat(), 'status': 'pending',
+                        'detail': '検索集計の再取得待ち。取得結果を確かめてから改善を再判定します。'})
+        sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
+        return 1
     analysis, _ = sync_dashboard(root, history, private, origin, now, do_sync=False)
     result = improve_day(root, history, private, origin, now, analysis, prepare_only=prepare_only)
     print(result['detail'], flush=True)
@@ -134,4 +145,4 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
     folder = history / 'search-cycle' / now.date().isoformat()
     if folder.is_dir():
         write_json(folder / 'sync.json', {'date': now.isoformat(), 'status': '未実施・未設定' if synchronized is None else '成功' if synchronized else '失敗'})
-    return int(result['status'] not in ('updated','skipped'))
+    return int(result['status'] not in ('updated','skipped') or measurement_code != 0)

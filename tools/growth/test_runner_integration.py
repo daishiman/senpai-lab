@@ -165,6 +165,32 @@ class StageRuleTest(unittest.TestCase):
 
 
 class EntryPointTest(Sandbox):
+    def test_measurement_refresh_reuses_collection_and_records_diagnostics(self):
+        self.config(ga_property='123', search_property='sc-domain:senpai-lab.com')
+        observation = {'status': 'warning', 'detail': '登録待ち', 'indexed_count': 1, 'judged_count': 2, 'total': 2,
+                       'sitemap_registered': True, 'public_checks': [{'status': 'ok'}]}
+        diagnosis = {'origin': ORIGIN, 'checked_at': FIXED_NOW.isoformat(), 'checks': {'ga_stream_match': {'status': 'ok', 'value': True}}}
+        with patch('subprocess.call', return_value=0), patch('search_visibility.capture', return_value=observation), \
+                patch('measurements.diagnose', return_value=diagnosis), patch('admin_analytics.sync', return_value=True) as sync:
+            code, output = self.main('measurement-refresh')
+            self.assertEqual(code, 0)
+            self.assertIn('GA4ストリーム照合', output)
+            sync.assert_not_called()
+            self.assertEqual(self.main('measurement-refresh', '--sync')[0], 0)
+            sync.assert_called_once()
+        record = self.read('measurement-checks/2026-12-19T100000.json')
+        self.assertEqual(record['visibility']['indexed_count'], 1)
+        self.assertIn('backfill', record)
+
+    def test_measurement_refresh_reports_failure_and_never_sends_mail(self):
+        self.config(ga_property='123')
+        with patch('subprocess.call', return_value=1), patch('measurements.diagnose', side_effect=OSError), \
+                patch('analytics_mail.notify') as notify, patch('admin_analytics.sync', return_value=False):
+            self.assertEqual(self.main('measurement-refresh', '--sync')[0], 1)
+            notify.assert_not_called()
+        with patch.object(self.run_mod, 'acquire', side_effect=BlockingIOError):
+            self.assertEqual(self.main('measurement-refresh')[0], 75)
+
     def test_search_visibility_command_uses_read_only_capture(self):
         self.config(search_property='sc-domain:senpai-lab.com', credentials_file='/fixture/private.json')
         with patch('search_visibility.capture', return_value={'status':'ok','detail':'全件登録'}) as capture:

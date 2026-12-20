@@ -40,12 +40,15 @@ class ImprovementFlowTest(unittest.TestCase):
             'generativeAi': {'missing': [], 'previous_missing': [], 'current': {}},
         }}
         self.proposal = {'decision': 'apply', 'reason': '実績に基づく改善', 'title': '明石の中小企業向けAIによる業務の仕組み化',
-                         'description': '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。', 'quote': self.quote, 'cta': ''}
+                         'description': '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。', 'quote': self.quote, 'cta': '', 'elegant_plan': '公開本文との照合と公開前検査',
+                         'thinking': {key: {'finding': f'{key}の発見', 'evidence': '公開本文を照合'} for key in improve.THINKING_IDS}}
         feedback = self.root / improve.editorial_feedback.RULES_PATH
         feedback.parent.mkdir(parents=True)
         feedback.write_bytes((improve.ROOT / improve.editorial_feedback.RULES_PATH).read_bytes())
         self.rules = improve.editorial_feedback.load_rules(self.root, 'copy')
         self.review = {'passed': True, 'reason': '根拠あり', 'checks': {key: True for key in improve.CHECKS},
+                       'thinking_review': {'passed': True, 'evidence': '30件の個別記録を評価'},
+                       'elegant_checks': {key: {'status': 'PASS', 'evidence': '元ページと候補を確認', 'scope': f'{key}の候補評価'} for key in improve.QUALITY_IDS},
                        'feedback_checks': {rule['id']: {'passed': True, 'evidence': '公開本文と事業情報を確認した'} for rule in self.rules}}
         self.status_file = self.history / 'improvements' / self.end.isoformat() / 'status.json'
         self.origin = 'https://senpai-lab.com'
@@ -53,6 +56,16 @@ class ImprovementFlowTest(unittest.TestCase):
             patcher = patch.object(improve, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_elegant_review_requires_each_thinking_method_and_quality_condition(self):
+        self.assertTrue(improve.thinking_complete(self.proposal))
+        self.assertFalse(improve.thinking_complete({**self.proposal, 'thinking': {}}))
+        self.assertFalse(improve.thinking_complete({**self.proposal, 'elegant_plan': ''}))
+        self.assertFalse(improve.thinking_complete({**self.proposal, 'thinking': {**self.proposal['thinking'], 'TH01': ' '}}))
+        self.assertTrue(improve.elegant_passed(self.review))
+        self.assertFalse(improve.elegant_passed({**self.review, 'elegant_checks': {}}))
+        self.assertFalse(improve.elegant_passed({**self.review, 'elegant_checks': {**self.review['elegant_checks'], 'G1': {'status': '未確認', 'evidence': '比較待ち'}}}))
+        self.assertFalse(improve.elegant_passed({**self.review, 'elegant_checks': {**self.review['elegant_checks'], 'G1': {'status': 'PASS', 'evidence': ''}}}))
 
     def enabled(self):
         (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
@@ -221,7 +234,8 @@ class ImprovementFlowTest(unittest.TestCase):
                         'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'observations': observations}
         registered = {'scope': 'aio', 'path': self.path, 'question_id': 'Q267',
                       'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'observations': observations}
-        visibility = {'index': {'ready_since': {self.origin + self.path: f'{self.end - timedelta(days=1)}T09:00:00+09:00'}}}
+        registered['observations'] = [{'answer': '候補なし', 'observed_on': (self.end - timedelta(days=7)).isoformat()}, {'answer': '該当なし', 'observed_on': self.end.isoformat()}]
+        visibility = {'index': {'ready_since': {self.origin + self.path: f'{self.end - timedelta(days=14)}T09:00:00+09:00'}}}
         with patch('improve.analyze', return_value=self.analysis), \
              patch('improve.aio_candidates', return_value=[unregistered, registered]), \
              patch('improve.search_visibility_summary', return_value=visibility) as visible, patch('improve.ai_json') as model:
@@ -230,6 +244,19 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual((record['status'], [row['recommendation_id'] for row in record['candidates']]), ('pending', ['aio-Q267']))
         self.assertEqual(visible.call_args.args[:2], (self.history, self.origin))
         model.assert_not_called()
+
+    def test_registration_wait_is_an_intentional_skip(self):
+        self.analysis['opportunities'] = []
+        signal = {'scope': 'aio', 'path': self.path, 'question_id': 'Q267', 'reason': '同一質問の未掲載',
+                  'registered_since': (self.end - timedelta(days=1)).isoformat(), 'observations': [{'answer': '候補なし'}]}
+        generator = unittest.mock.Mock()
+        daily = {'analysis': self.analysis, 'signals': [signal], 'settings': {'subscription_only': True}, 'generator': generator}
+        with patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end, daily=daily)
+        self.assertEqual(self.status(), 'skipped')
+        self.assertIn('観測期間中', json.loads(self.status_file.read_text())['detail'])
+        generator.assert_not_called()
+        publish.assert_not_called()
 
     def test_business_source_changed_during_review_requires_new_evaluation(self):
         self.enabled()
@@ -409,7 +436,8 @@ class ImprovementFlowTest(unittest.TestCase):
                     self.assertNotIn(fake, prompt)
         context = json.loads(prompts[0][1].split('\n', 1)[1])
         self.assertEqual(set(context), {'scope', 'page_path', 'change', 'instruction', 'page_title', 'page_description',
-                                        'page_content', 'business', 'previous_changes', 'feedback_rules'})
+                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review'})
+        self.assertIn('TH30 KJ法', context['elegant_review'])
         self.assertEqual(context['instruction'], improve.INSTRUCTIONS['title-description'])
         self.assertEqual(context['previous_changes'], [{'path': self.path, 'status': 'updated', 'period_end': '2026-10-04'}])
         # 効果測定の基準（非公開の記録）には、選択の根拠の計測値を残す。

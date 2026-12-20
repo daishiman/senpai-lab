@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -117,17 +118,56 @@ def archive_search(day, origin, scope, data):
     upsert_daily(HISTORY, day.isoformat(), origin, scope, report)
 
 
+def numeric_values(values, minimum, *, exact=False):
+    return (isinstance(values, list) and (len(values) == minimum if exact else len(values) >= minimum)
+            and all(type(value) in (int, float) and math.isfinite(value) and value >= 0 for value in values))
+
+
+def ga_rows(rows, dimensions, metrics):
+    return isinstance(rows, list) and all(
+        isinstance(row, list) and len(row) == 2 and isinstance(row[0], list) and len(row[0]) == dimensions
+        and all(isinstance(value, str) for value in row[0]) and numeric_values(row[1], metrics)
+        for row in rows)
+
+
+def daily_report(history, day, origin, scope):
+    """補完・期間比較で共通の、取得済み集計の判定。成功した空の応答も保持する。"""
+    path = history / 'daily' / day.isoformat() / f'{scope}.json'
+    report = json.loads(path.read_text())
+    if (not isinstance(report, dict) or report.get('origin') != origin
+            or report.get('date') != day.isoformat() or (report.get('limited') is not False and report.get('limited') != [])):
+        raise ValueError('集計範囲不一致または取得制限')
+    if scope == 'ga4':
+        if not ga_rows(report.get('totals'), 1, 1):
+            raise ValueError('GA4の集計形式不一致')
+        if report['totals']:
+            required = {'pages': (1, 2), 'sources': (2, 1), 'entry': (1, 1), 'events': (2, 1)}
+            optional = {'devices': (1, 1), 'new_returning': (1, 1), 'campaigns': (3, 1),
+                        'click_destinations': (3, 1), 'landing_sources': (3, 1), 'page_sources': (3, 1)}
+            if not all(ga_rows(report.get(key), *shape) for key, shape in required.items()) or not all(
+                    ga_rows(report[key], *shape) for key, shape in optional.items() if key in report):
+                raise ValueError('GA4の集計行が不正です')
+    else:
+        rows = report.get('rows')
+        if not isinstance(rows, dict):
+            raise ValueError('検索の集計形式不一致')
+        if scope == 'queries':
+            valid = all(isinstance(queries, dict) and all(numeric_values(values, 2, exact=True) for values in queries.values()) for queries in rows.values())
+        else:
+            valid = all(numeric_values(values, 2, exact=True) for values in rows.values())
+        if not valid:
+            raise ValueError('検索の集計行が不正です')
+    return report
+
+
 def period(end, origin, scope, collection=None):
     """終了日を含む７日分。行制限・未取得の日を数値のゼロに変換しない。"""
     rows = []
     missing = []
     for offset in range(6, -1, -1):
         day = end - timedelta(days=offset)
-        path = HISTORY / 'daily' / day.isoformat() / f'{scope}.json'
         try:
-            report = json.loads(path.read_text())
-            if report['origin'] != origin or report['date'] != day.isoformat() or report['limited']:
-                raise ValueError('集計範囲不一致または取得制限')
+            report = daily_report(HISTORY, day, origin, scope)
             if scope == 'ga4':
                 if collection is not None and report.get('destination_status') == 'available' and not report.get('destination_limited'):
                     collection['destination_api_days'] += 1

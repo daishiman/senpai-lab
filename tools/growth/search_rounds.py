@@ -529,7 +529,9 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
         traffic = next((r for r in analysis.get('traffic', []) if r.get('path') == path), {})
         candidates.append({'scope':'aio' if row['kind']=='ai' else 'web', 'path': path, 'question_id': identifier,
                            'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'purpose': 'buyer-discovery',
+                           'registered_since': ready[origin + path],
                            'observations': [{'provider': r['provider'], 'question_id': identifier,'question': r['query'],
+                                             'observed_on': r['date'],
                                              'target_cited': r['target_hit'], 'official_hit': r['hit'], 'official_urls':r['official_urls'],
                                              'answer':r.get('answer') or '検索結果の冒頭: '+ '、'.join(r.get('leading', []))}
                                             for r in group],

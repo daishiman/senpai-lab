@@ -173,6 +173,8 @@ def main():
     sub.add_parser('db', help='監視・分析の記録をDBへ取り込み、監視項目ごとの最新状況を表示する（外部取得・AI実行なし）')
     visibility = sub.add_parser('search-visibility', help='公開要件とSearch Consoleの登録状態を読み取り検査する')
     visibility.add_argument('--force', action='store_true')
+    measurement = sub.add_parser('measurement-refresh', help='Google計測の読み取り診断・日次取得・欠損補完・施策の再計算')
+    measurement.add_argument('--sync', action='store_true', help='再計算した集計を既存の非公開管理画面へ同期する')
     round_command = sub.add_parser('search-round', help='当日の定期検索を実行する')
     round_command.add_argument('--no-sync', action='store_true')
     round_command.add_argument('--retry-missing', action='store_true', help='当回に未確認だった媒体・質問だけ再試行する')
@@ -331,6 +333,47 @@ def main():
         result = collect_visibility(args.force)
         return int(result is None or result['status'] != 'ok')
 
+    if args.command == 'measurement-refresh':
+        from measurements import backfill, daily_command, diagnose
+        try:
+            with acquire(PRIVATE):
+                command = daily_command(root, config)
+                code = subprocess.call(command, cwd=root)
+                attempts = []
+                if not code:
+                    code, attempts = backfill(root, HISTORY, origin, settings, now, command)
+                visibility_result = collect_visibility(force=True) if settings.get('search_property') else None
+                try:
+                    diagnosis = diagnose(root, origin, settings, now)
+                except (OSError, ValueError, KeyError, TypeError, ImportError) as error:
+                    diagnosis = {'origin': origin, 'checked_at': now.isoformat(), 'checks': {}, 'error': type(error).__name__}
+                diagnosis.update(exit_code=code, backfill=attempts,
+                                 visibility={key: visibility_result.get(key) for key in ('status', 'indexed_count', 'judged_count', 'total', 'sitemap_registered')} if visibility_result else None)
+                destination = HISTORY / 'measurement-checks' / (now.strftime('%Y-%m-%dT%H%M%S') + '.json')
+                save(destination, diagnosis)
+                labels = {'ga_stream_match': 'GA4ストリーム照合', 'public_measurement_match': '本番測定ID照合',
+                          'click_dimension_registered': 'クリック先の定義', 'recent_visits': '対象ドメインの訪問集計行',
+                          'property_realtime_events': 'プロパティのリアルタイムイベント種別', 'search_property_match': 'Search Consoleのプロパティ照合'}
+                for name, check in diagnosis['checks'].items():
+                    value = check.get('value')
+                    detail = f'{len(value)}件' if isinstance(value, list) else '一致・確認済み' if value is True else '不一致・未確認' if value is False else '未確認'
+                    print(f'計測診断 {labels.get(name, name)}: {detail}', flush=True)
+                print(f'計測診断の根拠: {destination.relative_to(root)}', flush=True)
+                analysis = analyze(origin, search_end, now.date() - timedelta(days=1))
+                insight = refresh(analysis)
+                if args.sync and insight is not None:
+                    from admin_analytics import sync
+                    synchronized = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(code), insight)
+                    if synchronized is not True:
+                        return 1
+                return int(bool(code or insight is None or diagnosis.get('error') or not configured or
+                                any(check['status'] != 'ok' or check.get('value') is False for check in diagnosis['checks'].values()) or
+                                (settings.get('search_property') and (not visibility_result or visibility_result['judged_count'] != visibility_result['total'] or
+                                 visibility_result.get('sitemap_registered') is not True or any(row.get('status') != 'ok' for row in visibility_result.get('public_checks', []))))))
+        except BlockingIOError:
+            print(BUSY, flush=True)
+            return 75
+
     if args.command in ('search-round', 'search-improve'):
         from search_cycle import run_cycle
         try:
@@ -386,18 +429,9 @@ def main():
             daily_cmd = [sys.executable, str(root / 'tools/analytics/日次レポート.py'), '--config', str(config), '--skip-unconfigured', '--archive']
             daily_code = subprocess.call(daily_cmd, cwd=root)
             # スリープや接続復旧で欠けた日付を補完し、比較用の２週間を揃える。
-            missing_days = []
-            day = now.date() - timedelta(days=2)
-            while day >= search_end - timedelta(days=13):
-                scopes = (['ga4'] if settings.get('ga_property') else []) + (['overall', 'generativeAi', 'queries'] if settings.get('search_property') and day <= search_end else [])
-                if any(not (HISTORY / 'daily' / day.isoformat() / f'{scope}.json').is_file() for scope in scopes):
-                    missing_days.append(day)
-                day -= timedelta(days=1)
             if not daily_code:
-                for day in missing_days[:3]:
-                    daily_code = subprocess.call([*daily_cmd, '--date', day.isoformat()], cwd=root)
-                    if daily_code:
-                        break
+                from measurements import backfill
+                daily_code, _ = backfill(root, HISTORY, origin, settings, now, daily_cmd)
             analysis = analyze(origin, search_end, now.date() - timedelta(days=1))
             configured = [name for name, key in (('GA4', 'ga_property'), ('Search Console', 'search_property')) if settings.get(key)]
             if (root / 'tools/growth/search_visibility.py').is_file():

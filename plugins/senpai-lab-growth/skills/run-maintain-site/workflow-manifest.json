@@ -95,6 +95,21 @@
       "failure_action": "abort"
     },
     {
+      "id": "measurement-refresh",
+      "step": 5,
+      "dependsOn": [
+        "operate"
+      ],
+      "actor": "script",
+      "command": "../../scripts/run.py",
+      "args": [
+        "measurement-refresh"
+      ],
+      "output": "knowledge/local/measurement-checks/・日次集計・分析・施策",
+      "gate": "Google読み取り取得と診断結果を記録する。開始前・集計待ち・欠損を区別する",
+      "failure_action": "record_and_continue"
+    },
+    {
       "id": "cloudflare",
       "actor": "script",
       "command": "../../scripts/run.py",
@@ -104,14 +119,14 @@
       "output": "knowledge/local/cloudflare-updates/latest.json と差分・判断記録",
       "gate": "公式URL・取得時刻・失敗・未判断を記録し、利用条件・費用の確認結果を保存する",
       "failure_action": "record_and_continue",
-      "step": 5,
+      "step": 6,
       "dependsOn": [
         "operate"
       ]
     },
     {
       "id": "db",
-      "step": 6,
+      "step": 7,
       "dependsOn": [
         "operate"
       ],
@@ -126,7 +141,7 @@
     },
     {
       "id": "weekly-prepare",
-      "step": 7,
+      "step": 8,
       "dependsOn": [
         "operate"
       ],
@@ -152,7 +167,7 @@
     },
     {
       "id": "weekly-essence",
-      "step": 8,
+      "step": 9,
       "dependsOn": [
         "weekly-prepare"
       ],
@@ -173,7 +188,7 @@
     },
     {
       "id": "report",
-      "step": 9,
+      "step": 10,
       "dependsOn": [
         "db",
         "weekly-essence"
@@ -187,7 +202,7 @@
     },
     {
       "id": "report-check",
-      "step": 10,
+      "step": 11,
       "dependsOn": [
         "report"
       ],
@@ -207,7 +222,7 @@
     },
     {
       "id": "invariants",
-      "step": 11,
+      "step": 12,
       "dependsOn": [
         "report-check"
       ],
@@ -230,7 +245,7 @@
     },
     {
       "id": "evaluate",
-      "step": 12,
+      "step": 13,
       "dependsOn": [
         "invariants"
       ],
@@ -245,7 +260,7 @@
     },
     {
       "id": "verdict-check",
-      "step": 13,
+      "step": 14,
       "dependsOn": [
         "evaluate"
       ],

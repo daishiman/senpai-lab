@@ -331,6 +331,7 @@ def main():
     cli.add_argument("--date", type=date.fromisoformat, help="省略時はGA4のタイムゾーンで前日")
     cli.add_argument("--skip-unconfigured", action="store_true", help="定期実行で計測設定がまだない場合は未設定として終了する")
     cli.add_argument("--archive", action="store_true", help="リポジトリ内の非公開ナレッジに集計値を蓄積する")
+    cli.add_argument("--source", choices=("ga4", "search"), help="指定した計測だけを再取得する")
     args = cli.parse_args()
     if args.skip_unconfigured and not args.config.expanduser().is_file():
         print("接続設定が未設定です。GA4・Search Consoleとも集計未実行です。")
@@ -360,8 +361,8 @@ def main():
         print(f"日次集計の設定を確認してください。{error}", file=sys.stderr)
         return 1
 
-    ga_property = config.get("ga_property")
-    search_property = config.get("search_property")
+    ga_property = config.get("ga_property") if args.source != "search" else None
+    search_property = config.get("search_property") if args.source != "ga4" else None
     if not ga_property and not search_property:
         print("GA4・Search Consoleのプロパティが未設定です。集計未実行です。")
         return 0 if args.skip_unconfigured else 1
@@ -386,7 +387,7 @@ def main():
     success = []
     if ga_property:
         success.append(save_source("GA4", folder / f"日次 - {day} - senpai-labアクセス分析.md", load_ga))
-    else:
+    elif args.source != "search":
         print("GA4は未設定です。集計未実行です。")
     if search_property:
         for label, scope in ((SEARCH, "overall"), (SEARCH_AI, "generativeAi"), (SEARCH_QUERIES, "queries")):
@@ -408,7 +409,7 @@ def main():
 
             output = folder / f"日次 - {search_day} - Search Console（{label}）.md"
             success.append(save_source(f"Search Console（{label}）", output, load_search))
-    else:
+    elif args.source != "ga4":
         print("Search Consoleは未設定です。集計未実行です。")
     return 0 if all(success) else 1
 
