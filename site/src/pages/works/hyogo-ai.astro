@@ -4,8 +4,8 @@ import ActivityRecord from '../../components/ActivityRecord.astro'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
+import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
-import SectionCount from '../../components/SectionCount.astro'
 import { getFaqGroup } from '../../data/faq'
 import { currentChallenge, hyogoAiEntity, hyogoAiLabel, hyogoTalkPhoto, works } from '../../data/works'
 import { articlePath } from '../../data/articles'
@@ -17,47 +17,52 @@ const description = `仕事でAIを使っていて困ったことを地域で気
 const entity = { '@context': 'https://schema.org', ...hyogoAiEntity }
 const events = works.filter(work => work.group === 'hyogo-ai')
 const faq = getFaqGroup('/works/hyogo-ai/') ?? getFaqGroup('/works/')
+const outline = [
+  { href: '#community', label: '交流会の概要・今後の開催' },
+  ...events.map(work => ({ href: `#${work.id}`, label: work.title })),
+  { href: '#community-references-title', label: '活動に関する発信' },
+]
 ---
 
 <Base {title} {searchTitle} {description} {entity} layout="wide" shareImage={hyogoTalkPhoto}>
-  <PageIntro {title} {description} compact />
+  <OutlineLayout links={outline} wide>
+    <PageIntro slot="intro" {title} {description} compact />
+    <div class="content-column">
 
-  <section id="community" class="content-split challenge-content" aria-labelledby="join-hyogo">
-    <div>
-      <h2 id="join-hyogo">明石でAIを学び、相談できる仲間と出会う</h2>
-      <p><PhraseText text={currentChallenge.introduction} /></p>
-      <p><PhraseText text="仕事でAIを使う方、これから活用したい方、学生の方まで歓迎します。活用事例を聞き、参加者同士で質問や情報交換ができます。" /></p>
-      <a class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></a>
+      <section id="community" class="content-split challenge-content" aria-labelledby="join-hyogo">
+        <div>
+          <h2 id="join-hyogo">明石でAIを学び、相談できる仲間と出会う</h2>
+          <p><PhraseText text={currentChallenge.introduction} /></p>
+          <p><PhraseText text="仕事でAIを使う方、これから活用したい方、学生の方まで歓迎します。活用事例を聞き、参加者同士で質問や情報交換ができます。" /></p>
+          <a class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="panel" id="current-challenge" data-interest-section="challenge">
+          <h2 id="current-challenge-title">これからの開催</h2>
+          <ChallengeInvitation><p><PhraseText text={currentChallenge.reflection} /></p></ChallengeInvitation>
+          <a class="text-link" href={articlePath(currentChallenge.articleSlug)}>{hyogoAiLabel}を立ち上げた思い <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
+
+      {events.map(work => <ActivityRecord {work} />)}
+
+      <section aria-labelledby="community-references-title">
+        <h2 id="community-references-title">活動に関する発信</h2>
+        <EvidenceLinks references={currentChallenge.references} />
+      </section>
+
+      {faq && <FaqSection group={faq} title="よくある質問" />}
+      <div class="bottom-actions">
+        <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <a class="text-link" href="/works/">活動の概要に戻る</a>
+      </div>
     </div>
-    <div class="panel" id="current-challenge" data-interest-section="challenge">
-      <h2 id="current-challenge-title">これからの開催</h2>
-      <p><span class="participant-target"><SectionCount count={currentChallenge.targetParticipants} />人規模の交流会</span><PhraseText text={`を${currentChallenge.frequency}の頻度で開催することを目指しています。`} /></p>
-      <p><PhraseText text={currentChallenge.reflection} /></p>
-      <ChallengeInvitation />
-      <a class="text-link" href={articlePath(currentChallenge.articleSlug)}>{hyogoAiLabel}を立ち上げた思い <span aria-hidden="true">→</span></a>
-    </div>
-  </section>
-
-  {events.map(work => <ActivityRecord {work} />)}
-
-  <section aria-labelledby="community-references-title">
-    <h2 id="community-references-title">活動に関する発信</h2>
-    <EvidenceLinks references={currentChallenge.references} />
-  </section>
-
-  {faq && <div class="content-column detail-faq"><FaqSection group={faq} title="よくある質問" /></div>}
-  <div class="bottom-actions">
-    <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
-    <a class="text-link" href="/works/">活動の概要に戻る</a>
-  </div>
+  </OutlineLayout>
 </Base>
 
 <style>
   #current-challenge h2 { max-width: var(--reading-column); font-size: var(--type-h2); }
-  .detail-faq :global(h2) { font-size: var(--type-h2); }
   .challenge-content p:first-child { margin-top: 0; }
   .challenge-content p:last-child { margin-bottom: 0; }
-  .participant-target { white-space: nowrap; }
   .bottom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
   @media (max-width: 1023px) {
     .challenge-content { gap: 1rem; }

@@ -34,11 +34,13 @@ const outline = [
           <li>受け取る人・その後の仕事</li>
         </ul>
         <p><PhraseText text="対面でお話を伺う機会も大切にしています。" /></p>
+        <EvidenceDisclosure label="仕事を聞き、課題を見つける考え方" references={['youtube-hearing', 'note-ai-listening']} />
       </section>
 
       <section id="practice" aria-labelledby="practice-title">
         <h2 id="practice-title">日々の業務に合う方法を選ぶ</h2>
         <p><PhraseText text="目的や課題を整理してから、AI、アプリ、Excel、メール、作業手順を組み合わせます。実際に業務が改善されるかを確かめながら、方法を選びます。" /></p>
+        <EvidenceDisclosure label="業務改善のために手段を選ぶ考え方" references={['youtube-method']} />
         <a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 
@@ -51,6 +53,7 @@ const outline = [
           <li>実務での利用結果や改善点を、お客様から共有いただく</li>
           <li>フィードバックをもとに仕組みを改良し、再び使って確認する</li>
         </ul>
+        <EvidenceDisclosure label="試作品とフィードバックで改善する考え方" references={['youtube-prototype', 'youtube-workflow-feedback-cycle']} />
         <p><a class="text-link" href="/articles/review-an-ai-workflow/">AIの精度を上げるための観点と改善方法 <span class="motion-arrow" aria-hidden="true">→</span></a></p>
         <a class="text-link" href={servicePath('workflows')}>AI業務自動化支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
@@ -60,7 +63,7 @@ const outline = [
         <p><PhraseText text="相談型の研修では、参加する方が自分の仕事を題材にその場で試し、疑問を解決するお手伝いをします。" /></p>
         <p><PhraseText text="AIに任せる作業と人が判断する場面を整理します。使う資料や確認の仕方も残し、担当者が変わっても仕事を進められる形を一緒に考えます。" /></p>
         <a class="text-link" href={servicePath('training')}>AIの使い方相談・研修を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
-        <EvidenceDisclosure label="支援の進め方を話した記事・動画" references={['youtube-method', 'youtube-hearing', 'note-ai-listening', 'youtube-company-rules', 'youtube-prototype', 'youtube-training-work-time']} />
+        <EvidenceDisclosure label="実務で試す研修と社内の情報管理" references={['youtube-training-work-time', 'youtube-company-rules']} />
       </section>
 
       <PageFaq />

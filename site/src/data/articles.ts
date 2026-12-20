@@ -180,6 +180,7 @@ const baseArticles: Article[] = [
       {
         title: '会社の業務効率化やAI導入を依頼したい場合',
         outlineTitle: '業務改善・AI導入',
+        references: ['note-task-discovery-20261212', 'note-realistic-automation-20261219'],
         paragraphs: [
           'AIを導入する相談であっても、最初に普段の仕事を聞くことを大切にしています。2026年12月12日のnoteでも、業務の課題を洗い出したうえで、AIやいま使っている道具、仕事の手順を見直す方法から考える理由を書きました。',
           '相談する前に、日報の転記、議事録の整理、報告の作成など、手間がかかる仕事を一つ思い浮かべてみてください。実際に行う作業、確認する人、目指す仕上がりを整理できると、どこから試すかを一緒に考えやすくなります。',
@@ -188,10 +189,6 @@ const baseArticles: Article[] = [
       },
     ],
     references: ['akashi-workshop', 'akashi-event', 'youtube-event-recap', 'youtube-training', 'youtube-method', 'note-ai-listening', 'x-discovery'],
-    sources: [
-      { id: 'note-task-discovery-20261212', label: 'note｜業務の課題を先に洗い出す理由', url: 'https://note.com/ishida_man/n/n6ae300a02a73' },
-      { id: 'note-realistic-automation-20261219', label: 'note｜AIによる自動化を業務で使える仕組みにする難しさ', url: 'https://note.com/ishida_man/n/n8bfcf248233d' },
-    ],
     relatedLinks: [
       { href: '/works/akashi-ai-lab/', label: '明石AIラボの勉強会・質問会' },
       { href: hyogoAiPath, label: `${hyogoAiLabel}の交流会・参加案内` },
@@ -308,7 +305,7 @@ const baseArticles: Article[] = [
         outlineTitle: '第1回の開催',
         paragraphs: [
           `2026年12月6日、ウィズあかしで「Hyogo AI vol.1」を主催しました。仕事でのAI活用例を共有するトークと、軽食を囲んだ交流を組み合わせ、参加者同士や登壇者と直接話せる機会を設けました。`,
-          `定員${currentChallenge.targetParticipants}人の会場での初挑戦でした。当日は運営${currentChallenge.organizers}名を含む${currentChallenge.attendance}名が集まりました。開催後の動画では、人に会って声をかけることの大切さや、次の企画に向けた改善点を振り返っています。`,
+          `定員${currentChallenge.firstEventCapacity}人の会場での初挑戦でした。当日は運営${currentChallenge.organizers}名を含む${currentChallenge.attendance}名が集まりました。開催後の動画では、人に会って声をかけることの大切さや、次の企画に向けた改善点を振り返っています。`,
         ],
       },
       {
@@ -550,6 +547,7 @@ interface ArticleSection {
   table?: { caption: string; headers: [string, string]; rows: [string, string][] }
   flow?: { title: string; description: string }[]
   references?: EvidenceId[]
+  sourceIds?: string[]
   relatedArticles?: string[]
 }
 
@@ -616,6 +614,14 @@ for (const reading of weeklyReadings as WeeklyReading[]) {
 
 export function articlePath(slug: string) {
   return `/articles/${slug}/`
+}
+
+export function sectionSources(article: Article, section: ArticleSection): EvidenceSource[] {
+  return (section.sourceIds ?? []).map(id => {
+    const source = article.sources?.find(item => item.id === id)
+    if (!source) throw new Error(`読みものの節に対応する出典が見つかりません: ${article.slug}/${id}`)
+    return source
+  })
 }
 
 export function articleLink(slug: string) {

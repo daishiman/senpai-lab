@@ -2,24 +2,30 @@
 import PageFaq from '../../components/PageFaq.astro'
 import ActivityRecord from '../../components/ActivityRecord.astro'
 import PageIntro from '../../components/PageIntro.astro'
+import OutlineLayout from '../../components/OutlineLayout.astro'
 import { practiceTitle, works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
 const title = practiceTitle
 const description = '明石市内で毎月2回ほど継続するAI勉強会や質問会、地域での登壇、業務改善・アプリ開発に関する実践活動を紹介します。'
 const practice = works.filter(work => work.group === 'practice')
+const outline = practice.map(work => ({ href: `#${work.id}`, label: work.title }))
 ---
 
 <Base {title} searchTitle="AI勉強会・登壇・実践活動｜明石商工会議所・業務改善" {description} layout="wide">
-  <PageIntro {title} {description} compact />
+  <OutlineLayout links={outline} wide>
+    <PageIntro slot="intro" {title} {description} compact />
+    <div class="content-column">
 
-  {practice.map(work => <ActivityRecord {work} />)}
+      {practice.map(work => <ActivityRecord {work} />)}
 
-  <PageFaq />
-  <div class="bottom-actions">
-    <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
-    <a class="text-link" href="/works/">活動の概要に戻る</a>
-  </div>
+      <PageFaq />
+      <div class="bottom-actions">
+        <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <a class="text-link" href="/works/">活動の概要に戻る</a>
+      </div>
+    </div>
+  </OutlineLayout>
 </Base>
 
 <style>

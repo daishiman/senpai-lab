@@ -472,6 +472,25 @@ def check_service_list_reading(page, origin):
     check_bounded_heading(page, selector)
 
 
+def check_short_outline(page, origin):
+    for route in ('/about/profile/', '/services/workflows/', '/works/practice/', '/articles/', '/contact/'):
+        page.goto(origin + route, wait_until='load')
+        page.wait_for_function("document.fonts.status === 'loaded'")
+        outline = page.locator('[data-page-outline]')
+        expect(outline).to_have_count(1)
+        assert outline.evaluate('element => element.open')
+        assert outline.evaluate('''element => {
+          const box = element.getBoundingClientRect();
+          const contact = element.querySelector('[data-interest-link="outline_contact"]');
+          return box.bottom <= innerHeight + 1 && (!contact || contact.getBoundingClientRect().bottom <= box.bottom);
+        }'''), f'高さ400pxの目次または相談案内が表示範囲から外れています: {route}'
+        nav_last = outline.locator('nav a').last
+        nav_last.focus()
+        expect(nav_last).to_be_in_viewport()
+        if route != '/contact/':
+            expect(outline.locator('[data-interest-link="outline_contact"]')).to_be_in_viewport()
+
+
 def check_numbered_flows(page, origin):
     routes = [(f'/services/{slug}/', 'section[aria-labelledby="approach"]') for slug in ('workflows', 'ai-adoption', 'training')]
     routes.extend([
@@ -579,6 +598,9 @@ def main():
             with_page(375, 812, "reduce", check_service_list_reading)
             report["auxiliary_checks"].append("サービス詳細・一覧の区間内見出し固定と解除・目次の現在位置・文脈に沿う改行")
             print("サービス詳細・一覧で区間内の見出し固定と解除、目次の現在位置、文脈に沿う改行を確認しました。", flush=True)
+            with_page(1280, 400, "reduce", check_short_outline)
+            report["auxiliary_checks"].append("高さ400pxの目次・無料相談・キーボードによる項目移動")
+            print("高さ400pxのデスクトップで目次と無料相談の見え方を確認しました。", flush=True)
             for width, height in ((320, 568), (375, 812), (1280, 760), (1600, 900)):
                 with_page(width, height, "reduce", check_numbered_flows)
             report["auxiliary_checks"].append("サービス・相談・読みものの番号付き工程図・矢印の整列・相談窓口の設定と優先順")

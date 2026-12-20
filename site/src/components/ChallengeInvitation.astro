@@ -1,9 +1,12 @@
 ---
 import PhraseText from './PhraseText.astro'
+import SectionCount from './SectionCount.astro'
 import { currentChallenge } from '../data/works'
 ---
 
 <div class="challenge-invitation">
+  <p><span class="participant-target"><SectionCount count={currentChallenge.targetParticipants} />人規模のAI交流会</span><PhraseText text={`を${currentChallenge.frequency}の目安で開催していくことを目指しています。`} /></p>
+  <slot />
   <p><PhraseText text={currentChallenge.invitation} /></p>
   <a class="text-link" href="/contact/#intake-title">活動について連絡する <span class="motion-arrow" aria-hidden="true">→</span></a>
 </div>
@@ -11,4 +14,5 @@ import { currentChallenge } from '../data/works'
 <style>
   .challenge-invitation { margin-block: .9rem; }
   .challenge-invitation p { margin: 0 0 .4rem; }
+  .participant-target { white-space: nowrap; }
 </style>

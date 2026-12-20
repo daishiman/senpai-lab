@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { parseDocument, DomUtils } from 'htmlparser2'
 import site from '../src/data/site.json' with { type: 'json' }
+import outlinePolicy from '../src/data/outline-policy.json' with { type: 'json' }
 
 const origin = 'https://senpai-lab.com'
 const stageOf = path => {
@@ -62,21 +63,39 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
       throw new Error(`よくある質問がないページ: ${path}`)
     }
     const outlines = DomUtils.findAll(node => Object.hasOwn(node.attribs ?? {}, 'data-page-outline'), main?.children ?? [])
-    if (path !== '/contact/') {
-      for (const outline of outlines) {
-        const layout = outline.parent
-        const intro = layout?.children.find(node => Object.hasOwn(node.attribs ?? {}, 'data-outline-intro'))
-        if (!Object.hasOwn(layout?.attribs ?? {}, 'data-outline-layout') || !intro || !find(intro, 'h1').length) {
-          throw new Error(`目次はページ冒頭を含む共通レイアウトに配置してください: ${path}`)
+    const expectedOutlines = outlinePolicy.exemptPaths.includes(path) ? 0 : 1
+    if (outlines.length !== expectedOutlines) {
+      throw new Error(`共通目次の設置数が想定と異なります (${outlines.length}/${expectedOutlines}): ${path}`)
+    }
+    for (const outline of outlines) {
+      const layout = outline.parent
+      const intro = layout?.children.find(node => Object.hasOwn(node.attribs ?? {}, 'data-outline-intro'))
+      const body = layout?.children.find(node => node.attribs?.class?.split(/\s+/).includes('content-column'))
+      if (!Object.hasOwn(layout?.attribs ?? {}, 'data-outline-layout') || !intro || !body || !find(intro, 'h1').length) {
+        throw new Error(`目次はページ冒頭を含む共通レイアウトに配置してください: ${path}`)
+      }
+      const navigation = find(outline, 'nav')[0]
+      const anchors = navigation ? find(navigation, 'a').map(link => link.attribs.href) : []
+      if (!anchors.length || new Set(anchors).size !== anchors.length) {
+        throw new Error(`目次の項目が空または重複しています: ${path}`)
+      }
+      for (const anchor of anchors) {
+        const matches = DomUtils.findAll(node => node.attribs?.id === anchor?.slice(1), body.children)
+        if (!anchor?.startsWith('#') || matches.length !== 1) {
+          throw new Error(`目次の移動先が本文内の一意なIDを参照していません: ${path} ${anchor}`)
         }
-        const navigation = find(outline, 'nav')[0]
-        const consultation = find(outline, 'a').filter(link =>
-          link.attribs.href === '/contact/' && link.attribs['data-interest-link'] === 'outline_contact')
-        if (!navigation || consultation.length !== 1 ||
-            !consultation[0].parent || consultation[0].parent.parent !== outline ||
-            outline.children.indexOf(consultation[0].parent) <= outline.children.indexOf(navigation)) {
-          throw new Error(`目次のナビゲーションより後に無料相談の案内を配置してください: ${path}`)
-        }
+      }
+      const faqSections = find(body, 'section').filter(section => section.attribs.class?.split(/\s+/).includes('faq-section'))
+      if (faqSections.some(section => !anchors.includes(`#${section.attribs['aria-labelledby']}`))) {
+        throw new Error(`目次からよくある質問へ移動できません: ${path}`)
+      }
+      const consultation = find(outline, 'a').filter(link => link.attribs['data-interest-link'] === 'outline_contact')
+      if (path === '/contact/') {
+        if (consultation.length) throw new Error(`無料相談ページの目次に自身への案内があります: ${path}`)
+      } else if (consultation.length !== 1 || consultation[0].attribs.href !== '/contact/' ||
+          !consultation[0].parent || consultation[0].parent.parent !== outline ||
+          outline.children.indexOf(consultation[0].parent) <= outline.children.indexOf(navigation)) {
+        throw new Error(`目次のナビゲーションより後に無料相談の案内を配置してください: ${path}`)
       }
     }
     if (path !== '/contact/' && ![...mainLinks, ...commonLinks].some(link => link.attribs.href === '/contact/' && labelOf(link).includes(site.contact.label))) {

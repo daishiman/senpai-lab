@@ -3,6 +3,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import weekly_readings as weekly
 
@@ -26,6 +27,29 @@ class WeeklyReadingTest(unittest.TestCase):
         record = self.validate()
         self.assertEqual(record['sources'][0]['url'], self.source['url'])
         self.assertEqual(record['slug'], 'weekly-workflows-2026-12-21')
+        self.assertEqual(record['sections'][0]['sourceIds'], [record['sources'][0]['id']])
+
+    def test_direct_article_source_is_already_used(self):
+        self.context['articles'] += "\n sources: [{id: 'direct', url: 'https://note.com/ishida_man/n/n6ae300a02a73'}]"
+        self.assertIn('note:/ishida_man/n/n6ae300a02a73', weekly.used_keys(self.context))
+
+    def test_timestamp_and_three_reviewer_gate(self):
+        self.source['text'] = '1:251 分 25 秒' + self.source['text']
+        record = self.validate()
+        self.assertTrue(record['sources'][0]['url'].endswith('&t=85s'))
+        with TemporaryDirectory() as directory:
+            run = Path(directory)
+            with patch('evidence_review.start') as launch, patch('evidence_review.wait_for') as wait, \
+                    patch('evidence_review.summarize') as summarize:
+                summarize.return_value = {'counts': {'supported': 1}, 'status': {name: {'ok': True} for name in ('claude', 'codex', 'grok')}}
+                self.assertTrue(weekly.review_section_sources(run, record, [self.source]))
+                corpus = json.loads((run / 'source-corpus.json').read_text())
+                self.assertEqual(corpus['claims'][0]['sourceId'], record['sections'][0]['sourceIds'][0])
+                self.assertEqual(corpus['sources'][0]['text'], self.source['text'])
+                launch.assert_called_once()
+                wait.assert_called_once()
+                summarize.return_value['status']['grok']['ok'] = False
+                self.assertFalse(weekly.review_section_sources(run, record, [self.source]))
 
     def test_technical_terms_are_kept_out_of_headings(self):
         original = self.draft['title']

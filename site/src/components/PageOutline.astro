@@ -90,4 +90,8 @@ const pageLinks = faq && Astro.url.pathname !== '/faq/' && !links.some(link => l
     .page-outline { position: sticky; top: calc(var(--site-header-height) + 1rem); max-height: calc(100dvh - var(--site-header-height) - 2rem); overflow: auto; }
     .page-outline:has(.outline-consultation) nav { max-height: max(4rem, calc(100dvh - var(--site-header-height) - 11rem)); overflow-y: auto; }
   }
+  @media (min-width: 1024px) and (max-height: 480px) {
+    .page-outline { max-height: max(7rem, calc(100dvh - var(--site-header-height) - 6rem)); }
+    .page-outline:has(.outline-consultation) nav { max-height: max(3rem, calc(100dvh - var(--site-header-height) - 15rem)); }
+  }
 </style>

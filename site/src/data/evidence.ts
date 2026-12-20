@@ -1,4 +1,12 @@
 export const evidence = {
+  'note-task-discovery-20261212': {
+    label: 'note（2026年12月12日）｜業務の課題を先に洗い出す理由',
+    url: 'https://note.com/ishida_man/n/n6ae300a02a73',
+  },
+  'note-realistic-automation-20261219': {
+    label: 'note（2026年12月19日）｜AIによる自動化を業務で使える仕組みにする難しさ',
+    url: 'https://note.com/ishida_man/n/n8bfcf248233d',
+  },
   'x-discovery': {
     label: 'X｜作る前に、解決したい課題を聞く',
     url: 'https://x.com/ManjumotoDaishi/status/2109933665954193791',
@@ -147,6 +155,10 @@ export const evidence = {
     label: 'YouTube｜交流会で話した研修・仕組みづくり・アプリ開発',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=477s',
   },
+  'youtube-career': {
+    label: 'YouTube｜建設業の現場監督からソフトウェア開発へ進んだ経緯',
+    url: 'https://www.youtube.com/watch?v=xNku461riB8&t=326s',
+  },
   'youtube-event-recap': {
     label: 'YouTube｜明石のAI交流会を開催した振り返り',
     url: 'https://www.youtube.com/watch?v=g1XiQOGNx70',
@@ -176,8 +188,8 @@ export const evidence = {
     url: 'https://www.youtube.com/watch?v=T1GniLIq4Xw',
   },
   'youtube-hyogo-purpose': {
-    label: 'YouTube｜会って話す場を続ける理由',
-    url: 'https://www.youtube.com/watch?v=0JIlkVk7zPU',
+    label: 'YouTube｜AI勉強会・交流会を続け、信頼関係を築く理由',
+    url: 'https://www.youtube.com/watch?v=0JIlkVk7zPU&t=554s',
   },
   'peatix-hyogo-vol1': {
     label: 'Peatix｜Hyogo AI vol.1 開催時の案内',

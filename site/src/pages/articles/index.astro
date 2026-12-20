@@ -2,6 +2,7 @@
 import PageFaq from '../../components/PageFaq.astro'
 import ArticleList from '../../components/ArticleList.astro'
 import PageIntro from '../../components/PageIntro.astro'
+import OutlineLayout from '../../components/OutlineLayout.astro'
 import PublishingFeed from '../../components/PublishingFeed.astro'
 import Base from '../../layouts/Base.astro'
 import { site } from '../../lib/site-data'
@@ -9,30 +10,30 @@ import { hyogoAiLabel } from '../../data/works'
 
 const description = `日々の実践と公開発信から、企業のAI業務効率化・自動化の具体例、導入方法、AIの精度改善、${hyogoAiLabel}など明石・兵庫のAI活動を紹介します。`
 const xProfile = site.profile.profiles.find(({ id }) => id === 'x')
+const outline = [
+  { href: '#reading-list', label: '読みもの一覧' },
+  { href: '#publishing', label: 'YouTubeとnoteの発信' },
+]
 ---
 
 <Base title="AI活用の読みもの" searchTitle="AI業務効率化・自動化の具体例と導入方法｜読みもの" description={description} layout="reading">
-  <PageIntro title="AI活用の読みもの" {description}>
-    <div class="publishing-links">
-      <a class="text-link" href="/works/publishing/">YouTube・noteの発信へ <span aria-hidden="true">→</span></a>
-      {xProfile && <a class="text-link" href={xProfile.url} data-publication-channel={xProfile.id}>Xの投稿一覧 <span aria-hidden="true">↗</span></a>}
-    </div>
-  </PageIntro>
-  <div class="content-split reading-directory">
-    <div>
-      <ArticleList />
+  <OutlineLayout links={outline}>
+    <PageIntro slot="intro" title="AI活用の読みもの" {description}>
+      <div class="publishing-links">
+        <a class="text-link" href="/works/publishing/">YouTube・noteの発信へ <span aria-hidden="true">→</span></a>
+        {xProfile && <a class="text-link" href={xProfile.url} data-publication-channel={xProfile.id}>Xの投稿一覧 <span aria-hidden="true">↗</span></a>}
+      </div>
+    </PageIntro>
+    <div class="content-column">
+      <div id="reading-list"><ArticleList /></div>
+      <PublishingFeed compact />
       <PageFaq />
       <p class="bottom-link"><a href="/faq/">よくある質問を見る</a></p>
     </div>
-    <PublishingFeed compact />
-  </div>
+  </OutlineLayout>
 </Base>
 
 <style>
   .publishing-links { display: flex; flex-wrap: wrap; gap: .15rem 1.25rem; }
-  .reading-directory > :global(.publishing) { border-top: 0; border-inline-start: 1px solid var(--border); padding: 0 0 0 1.2rem; }
-  .reading-directory :global(.publishing h2) { font-size: var(--type-panel-title); }
-  @media (max-width: 1023px) {
-    .reading-directory > :global(.publishing) { border-inline-start: 0; border-top: 1px solid var(--border); padding: 1.25rem 0 0; }
-  }
+  #reading-list { scroll-margin-top: 1rem; }
 </style>

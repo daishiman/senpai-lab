@@ -45,6 +45,7 @@ export const currentChallenge = {
   alternateNames: ['兵庫AI', '兵庫 AI'],
   title: 'AIの疑問を、気軽に聞ける場を広げる',
   targetParticipants: 120,
+  firstEventCapacity: 120,
   introduction: '2026年10月に万壽本大嗣が仲間と立ち上げた、兵庫のAI交流コミュニティです。明石で、仕事でAIを使う人も、これから学ぶ人も、疑問や実践を持ち寄れる場を目指しています。',
   frequency: '約3か月に1回',
   attendance: 44,
