@@ -18,6 +18,8 @@ import sqlite3
 import sys
 from zoneinfo import ZoneInfo
 
+from recommendation_rows import merge_recommendations
+
 ROOT = Path(__file__).resolve().parents[2]
 JST = ZoneInfo('Asia/Tokyo')
 DATABASE = 'analytics-history.sqlite3'
@@ -113,11 +115,16 @@ def job(db, kind, key, data):
 
 
 def recommendations(db, day, data):
+    # 過去の記録には同じ施策IDのAI別観測が複数行ある。元JSONはそのまま保持し、DBの施策単位で統合する。
+    rows = merge_recommendations(dict(item) for item in data['recommendations'])
+    for rank, row in enumerate(rows, 1):
+        if 'priority_rank' in row:
+            row['priority_rank'] = rank
     db.execute('DELETE FROM recommendations WHERE generated_on = ?', (day,))
     db.executemany('INSERT INTO recommendations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [
         (day, rank, item['id'], item['area'], item['title'], item.get('priority'), item['effort'], item['automation'],
          json.dumps(item, ensure_ascii=False, sort_keys=True))
-        for rank, item in enumerate(data['recommendations'], 1)])
+        for rank, item in enumerate(rows, 1)])
 
 
 def checks(db, checked_at, items):

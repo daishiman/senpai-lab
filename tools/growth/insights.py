@@ -16,6 +16,7 @@ from tempfile import NamedTemporaryFile
 import sys
 
 from knowledge import HISTORY, ROOT, save
+from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
 from search_visibility import summary as search_visibility_summary
 from search_rounds import summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings
@@ -462,7 +463,7 @@ def _aio_item(signal, blocked, observed):
     automation, how = _automation(blocked, '日次の自動改善で対象ページのタイトルと説明文を1件提案し、独立評価に合格した場合だけ反映します。'
                                            '裏付けられる具体的な情報を冒頭に示すことも検討します。')
     return item(recommendation_id(signal), 'search' if signal['scope'] == 'web' else 'aio', title, why, how, '同じ依頼先探索での公式URLの掲載' if buyer else '同じ検索条件での対象ページの掲載',
-                [f'観測 {observed}・前回と同じ質問を比較・公式URL {official}件'],
+                [f'{provider}の観測 {observed}・前回と同じ質問を比較・公式URL {official}件'],
                 impact=0.7, confidence=0.5, urgency=0.5, effort='medium', automation=automation)
 
 
@@ -654,7 +655,7 @@ def rank(items):
     """
     for candidate in items:
         candidate['priority'] = max(0, min(100, int(score(candidate))))
-    ranked = sorted(items, key=lambda candidate: (evidence_order(candidate)[0], -candidate['priority'], candidate['id']))
+    ranked = merge_recommendations(sorted(items, key=lambda candidate: (evidence_order(candidate)[0], -candidate['priority'], candidate['id'])))
     for index, candidate in enumerate(ranked, 1):
         candidate['priority_rank'] = index
         candidate['priority_reason'] = f"{evidence_order(candidate)[1]}（段の中の優先度 {candidate['priority']}）"

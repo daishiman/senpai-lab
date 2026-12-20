@@ -65,7 +65,7 @@ export const evidence = {
   },
   'youtube-prototype-background': {
     label: 'YouTube｜相手が求める仕上がりを聞ききれなかった経験',
-    url: 'https://www.youtube.com/watch?v=nBNrpuMliV0&t=341s',
+    url: 'https://www.youtube.com/watch?v=nBNrpuMliV0&t=469s',
   },
   'youtube-training': {
     label: 'YouTube｜一人ずつ仕事の相談を聞く研修',
@@ -119,13 +119,17 @@ export const evidence = {
     label: 'YouTube｜仕組みを見直す3つのポイント',
     url: 'https://www.youtube.com/watch?v=F9J5w58dq9U&t=94s',
   },
+  'youtube-workflow-criteria': {
+    label: 'YouTube｜AIに背景・目的・目標・完了条件を伝える',
+    url: 'https://www.youtube.com/watch?v=F9J5w58dq9U&t=150s',
+  },
   'youtube-ai-plan': {
     label: 'YouTube｜企業と個人で異なるAIプラン選び',
     url: 'https://www.youtube.com/watch?v=OGN9HEfzLFk&t=493s',
   },
   'youtube-writing': {
-    label: 'YouTube｜自分で直した文章を次の投稿に生かす',
-    url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=269s',
+    label: 'YouTube｜AIの下書きと自分で直した文章の差分を次の投稿に生かす',
+    url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=318s',
   },
   'youtube-writing-background': {
     label: 'YouTube｜発信に自分の思いを乗せるために見直した経緯',
