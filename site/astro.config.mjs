@@ -32,6 +32,8 @@ async function completeLlms(dir, nodes) {
 
 export default defineConfig({
   output: 'static',
+  // 初回訪問時のCSS取得待ちをなくし、本文と同じ応答で描画できるようにする。
+  build: { inlineStylesheets: 'always' },
   trailingSlash: 'always',
   site: publicOrigin,
   integrations: [{
@@ -52,7 +54,7 @@ export default defineConfig({
           writeFile(new URL('sitemap.xml', dir), makeSitemap(nodes)),
           writeFile(new URL('build-info.json', dir), JSON.stringify({ sourceFingerprint: fingerprint, builtAt, origin: publicOrigin ?? null }) + '\n'),
           ...(publicOrigin ? [completeLlms(dir, nodes)] : []),
-          ...(publicOrigin ? [writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\n`)] : []),
+          ...(publicOrigin ? [writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\n`)] : []),
         ])
       },
     },

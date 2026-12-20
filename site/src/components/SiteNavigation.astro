@@ -69,8 +69,8 @@ const links: NavItem[] = [
       openGroup(!group.open || hovered === group ? group : undefined)
     })
     group.addEventListener('click', event => {
-      if (!(event.target instanceof Element) || !event.target.closest('a[target="_blank"]')) return
-      // 元のタブへ戻った際に閉じたメニューから次の操作を始められるようにする。
+      if (!(event.target instanceof Element) || !event.target.closest('a[href]')) return
+      // リンク選択後にメニューを閉じ、戻った際も次の操作を始められるようにする。
       trigger.focus({ preventScroll: true })
       openGroup()
     })

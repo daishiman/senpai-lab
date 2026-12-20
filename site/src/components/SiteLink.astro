@@ -4,10 +4,9 @@ import type { HTMLAttributes } from 'astro/types'
 type Props = HTMLAttributes<'a'>
 const { href, rel, 'aria-describedby': describedBy, download, ...attributes } = Astro.props
 
-// 同じ画面の目次・スキップ・操作は現在のタブで移動する。
+// 自社サイト内は現在のタブで移動し、外部サイトだけを新しいタブで開く。
 const destination = typeof href === 'string' && href.trim() ? new URL(href, Astro.url) : undefined
-const samePage = typeof href === 'string' && href.startsWith('#') || !!destination && destination.origin === Astro.url.origin && destination.pathname === Astro.url.pathname && destination.search === Astro.url.search && Boolean(destination.hash)
-const opensNewTab = !!destination && ['http:', 'https:'].includes(destination.protocol) && !samePage && download === undefined
+const opensNewTab = !!destination && ['http:', 'https:'].includes(destination.protocol) && destination.origin !== Astro.url.origin && download === undefined
 const linkRel = opensNewTab ? [...new Set([...(rel ?? '').split(/\s+/).filter(Boolean), 'noopener'])].join(' ') : rel
 const description = opensNewTab ? [describedBy, 'new-tab-description'].filter(Boolean).join(' ') : describedBy
 ---
