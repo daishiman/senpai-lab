@@ -227,6 +227,30 @@ class RefreshTest(unittest.TestCase):
                 self.assertEqual(refresh.main(), 1)
                 self.assertEqual(self.snapshot.read_bytes(), self.original)
 
+    def test_production_preserves_newer_local_snapshot_during_public_check(self):
+        origin = "https://example.invalid"
+        error = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
+        response = BytesIO(json.dumps(self.previous).encode())
+        response.geturl = lambda: origin + "/publishing-snapshot.json"
+        changed = {**self.previous, "youtube": self.posts["youtube"]}
+
+        def concurrent_update(*_args, **_kwargs):
+            self.snapshot.write_text(json.dumps(changed), encoding="utf-8")
+            return response
+
+        with patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": origin}), \
+                patch.object(refresh, "fetch_posts", side_effect=[error, error, self.posts["note"]]), \
+                patch.object(refresh, "sleep"), patch.object(refresh, "urlopen", side_effect=concurrent_update):
+            self.assertEqual(refresh.main(), 1)
+        self.assertEqual(json.loads(self.snapshot.read_text()), changed)
+
+    def test_production_rejects_non_https_origin_before_fetching_snapshot(self):
+        with patch.object(refresh, "urlopen") as connection:
+            for origin in ("http://example.invalid", "https://example.invalid/path", "https://user@example.invalid"):
+                with self.subTest(origin=origin):
+                    self.assertFalse(refresh.published_snapshot_unchanged(origin, self.profiles, ["youtube"], self.previous))
+            connection.assert_not_called()
+
     def test_preview_preserves_failed_medium(self):
         with patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": ""}), \
                 patch.object(refresh, "fetch_posts", side_effect=[ValueError("出典違い"), self.posts["note"]]):

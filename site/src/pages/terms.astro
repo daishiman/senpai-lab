@@ -1,0 +1,50 @@
+---
+import PhraseText from '../components/PhraseText.astro'
+import Policy from '../layouts/Policy.astro'
+
+const links = [
+  { href: '#information', label: '掲載情報の利用' },
+  { href: '#rights', label: '著作権・第三者の権利' },
+  { href: '#prohibited', label: '禁止する行為' },
+  { href: '#external', label: '外部サービス・リンク' },
+  { href: '#liability', label: '責任範囲・免責事項' },
+  { href: '#contract', label: '個別の支援・契約' },
+]
+---
+
+<Policy {links}>
+  <section id="information">
+    <h2><PhraseText text="掲載情報の利用" /></h2>
+    <p><PhraseText text="当サイトは、提供するサービスやAI活用の考え方、活動・事例などをご案内するものです。情報を正確に保つよう努めますが、AIサービスの仕様や利用条件などは変わる場合があります。掲載情報を実際の業務に適用するときは、最新の提供元の情報や利用する環境をご確認ください。" /></p>
+  </section>
+  <section id="rights">
+    <h2><PhraseText text="著作権・第三者の権利" /></h2>
+    <p><PhraseText text="法令で認められる引用や当サイトへの通常のリンクは可能です。SenpAI Labが権利を持つ記事、教材、画像などの転載・配布・改変等で許諾が必要となる場合は、事前に運営者であるSenpAI Labの許諾を得てください。" /></p>
+    <p><PhraseText text="当サイトで紹介している第三者の著作物や商標などの権利は、それぞれの権利者に帰属します。それらを利用する際に許諾が必要となる場合は、その権利者の許諾を得てください。" /></p>
+    <p>掲載内容が権利を侵害していると思われる場合は、<a href="/contact/#intake-title">相談窓口</a>へご連絡ください。</p>
+  </section>
+  <section id="prohibited">
+    <h2><PhraseText text="禁止する行為" /></h2>
+    <ul>
+      <li><PhraseText text="法令に違反する行為、当方や第三者の権利・プライバシーを侵害する行為" /></li>
+      <li><PhraseText text="不正アクセス、認証の回避、悪意あるプログラムの送信、サイトの運営を妨げる過度なアクセス" /></li>
+      <li><PhraseText text="虚偽の名義による申し込み、迷惑行為、サイトを利用した詐欺や他者への嫌がらせ" /></li>
+    </ul>
+    <p><PhraseText text="該当する行為が確認された場合は、必要かつ合理的な範囲でアクセス制限や対応の中断などを行う場合があります。" /></p>
+  </section>
+  <section id="external">
+    <h2><PhraseText text="外部サービス・リンク" /></h2>
+    <p><PhraseText text="当サイトからリンクする外部サイトやサービスの内容、使い方、情報の取り扱いには、それぞれの提供元が定める条件が適用されます。外部サービスの利用に際しては、その提供元の情報をご確認ください。" /></p>
+  </section>
+  <section id="liability">
+    <h2><PhraseText text="責任範囲・免責事項" /></h2>
+    <p><PhraseText text="当サイトの掲載情報は、個別の事情に応じた成果や適用可能性を一律に保証するものではありません。通信や外部サービスの障害などにより、当サイトの閲覧や一部機能の利用が難しくなる場合があります。" /></p>
+    <p><PhraseText text="掲載情報の利用やサイトの中断に伴う損害のうち、当方の責めに帰すことができない事由によるものについては、法令に別段の定めがある場合を除き、責任を負いません。当方が責任を負う場合の範囲は、適用される法令や個別契約の条件に従います。" /></p>
+  </section>
+  <section id="contract">
+    <h2><PhraseText text="個別の支援・契約" /></h2>
+    <p><PhraseText text="有償の業務支援や研修の内容、料金、契約期間、成果物とその利用条件、解約や保守の条件は、ご依頼時に個別の見積もり・契約等で取り決めます。個別契約の内容については、合意した条件と適用される法令に従います。" /></p>
+    <p>掲載情報や利用条件に関しては、<a href="/contact/#intake-title">相談窓口</a>へお問い合わせください。</p>
+    <p><PhraseText text="法令やサービス内容の変更に合わせて、必要に応じてこのページの内容を見直します。" /></p>
+  </section>
+</Policy>

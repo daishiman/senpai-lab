@@ -1,12 +1,23 @@
 import copy
 import unittest
 
-from 公開前チェック import (Page, article_citation_issues, dock_content_issues, footer_content_issues, llms_issues, public_language_issues, required_routes,
+from 公開前チェック import (Page, article_citation_issues, dock_content_issues, footer_content_issues, llms_issues, public_language_issues, public_sitemap_routes, required_routes,
                        robots_issues, service_content_issues, sitemap_urls, workflow_description_issues,
                        workflow_example_issues)
 
 
 class StaticPublicChecksTest(unittest.TestCase):
+    def test_public_sitemap_routes_accept_new_pages_and_exclude_private_or_noncanonical_urls(self):
+        origin = "https://example.invalid"
+        routes = {"/", "/new-page/", "/articles/new-reading/"}
+        self.assertEqual(public_sitemap_routes([origin + route for route in routes], origin), routes)
+        for url in ("https://other.invalid/new-page/", origin + "/new-page", origin + "/new-page/?q=1",
+                    origin + "/new-page/#fragment", origin + "/admin/", origin + "/api/",
+                    origin + "/%61dmin/", origin + "/404/", origin + "//new-page/",
+                    origin + "/a/../b/", origin + "/a%5Cb/"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                public_sitemap_routes([url], origin)
+
     def test_article_citations_match_visible_source_links(self):
         source = "https://note.com/example/n/article"
         link = f'<main><a href="{source}">出典</a></main>'
@@ -18,12 +29,13 @@ class StaticPublicChecksTest(unittest.TestCase):
 
     def test_llms_references_match_public_pages_and_preview(self):
         origin = "https://example.invalid"
-        routes = {"/articles/example/", "/services/workflows/", "/about/profile/", "/contact/", "/faq/", "/works/", "/works/practice/"}
+        routes = {"/", "/articles/example/", "/services/workflows/", "/about/profile/", "/contact/", "/faq/", "/works/", "/works/practice/", "/new-page/"}
         content = "\n".join(f"- [案内]({origin}{route})" for route in sorted(routes))
         self.assertFalse(llms_issues(content, origin, routes))
         self.assertFalse(llms_issues("確認用プレビュー\n", None, routes))
         self.assertTrue(llms_issues(content, None, routes))
         self.assertTrue(llms_issues(content.replace("/articles/example/", "/articles/missing/"), origin, routes))
+        self.assertTrue(llms_issues(content.replace(f"- [案内]({origin}/new-page/)", ""), origin, routes))
         self.assertTrue(llms_issues(content + f"\n- [重複]({origin}/contact/)", origin, routes))
 
     def test_service_intent_and_evidence_are_visible_in_service_heading(self):
@@ -63,6 +75,8 @@ class StaticPublicChecksTest(unittest.TestCase):
         principle = 'AIで作った成果を次の仕事につなげます。'
         self.assertFalse(footer_content_issues(Page(footer.replace('</footer>', f'<p>{principle}</p></footer>')), '/', principle))
         self.assertTrue(footer_content_issues(Page(footer), '/', principle))
+        self.assertTrue(footer_content_issues(Page(footer), '/', policies={'/terms/'}))
+        self.assertFalse(footer_content_issues(Page(footer.replace('</footer>', '<a href="/terms/">利用規約</a></footer>')), '/', policies={'/terms/'}))
         self.assertTrue(public_language_issues(Page(footer.replace('<footer>', '<footer class="fixed-footer">')), '/'))
 
     def test_always_visible_social_dock_matches_site_profiles_and_stays_outside_footer(self):
@@ -139,6 +153,10 @@ class StaticPublicChecksTest(unittest.TestCase):
 
     def test_required_routes_include_all_activity_pages(self):
         self.assertTrue({"/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/", "/works/publishing/"} <= required_routes())
+
+    def test_required_routes_include_all_policy_pages(self):
+        self.assertTrue({"/privacy/", "/ai-policy/", "/security-policy/", "/customer-harassment-policy/",
+                         "/terms/", "/anti-social-forces-policy/"} <= required_routes())
 
     def test_generated_prices_are_checked_against_the_service_data(self):
         price = {"name": "手順づくり", "amount": 300000, "unit": "month", "tax": "exclusive", "minimumMonths": 3}

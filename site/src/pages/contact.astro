@@ -11,7 +11,7 @@ import { servicesInDisplayOrder, site } from '../lib/site-data'
 
 const description = '初回相談は無料です。会議後の連絡や確認、何度も同じ情報を入力する仕事など、困りごとをお聞かせください。連絡や次の仕事までつなぐAI業務自動化支援、AI導入・業務改善、使い方相談・研修についてご相談いただけます。'
 const { formUrl, preparation } = site.contact
-const intro = site.contact.initialConsultation + '仕事やAI活用で気になっていることをお聞かせください。' + (formUrl ? 'Googleフォームからご相談ください。' : '')
+const intro = '仕事やAI活用で気になっていることをお聞かせください。' + (formUrl ? 'Googleフォームからご相談ください。' : '')
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
 const consultationSteps = [
   { title: '相談内容を送る', description: '困っている仕事と現在の流れをお聞かせください。' },
@@ -43,7 +43,7 @@ const outline = [
             <a class="action" href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">無料相談を申し込む <span aria-hidden="true">↗</span></a>
           </div>
         )}
-        <p class="subtle">ご連絡いただいた内容は、相談への返信や日程調整に使います。<a href="/privacy/">プライバシーポリシー</a></p>
+        <p class="subtle">ご連絡いただいた内容は、相談への返信、日程調整、支援内容や見積もりのご案内などに使います。<br />返信文の下書きにAIを利用する場合があります。<br /><a href="/privacy/">プライバシーポリシー</a>・<a href="/ai-policy/">AI活用方針</a></p>
         {!formUrl && <p class="subtle"><PhraseText text={"相談窓口の公開準備中です。"} /></p>}
       </section>
 
@@ -71,7 +71,7 @@ const outline = [
             <dt>初回相談の訪問・オンライン</dt>
             <dd>
               <p><PhraseText text={site.contact.meeting} /></p>
-              <p><PhraseText text={"面談の候補日時は1時間の枠で最大5件お知らせください。対面をご希望の場合は住所・施設名・最寄り駅などをお知らせください。"} /></p>
+              <p><PhraseText text={site.contact.schedule.candidateInstruction + site.contact.schedule.locationInstruction} /></p>
             </dd>
           </div>
           <div>
@@ -82,7 +82,8 @@ const outline = [
         {pricedServices.length > 0 && (
           <details class="related-sources">
             <summary>各サービスの料金の目安を見る</summary>
-            {pricedServices.map(service => service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} deliveryNote={service.agreement.deliveryNote} compact />)}
+            <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
+            {pricedServices.map(service => <ServicePricing {service} compact />)}
           </details>
         )}
       </section>

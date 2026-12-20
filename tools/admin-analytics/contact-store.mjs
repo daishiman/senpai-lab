@@ -3,6 +3,7 @@
 // 参照: https://developers.cloudflare.com/d1/best-practices/use-d1-from-pages/
 import { getReplyContext, getPersonReplies } from './contact-replies.mjs';
 import { sourceExpression } from './contact-source.mjs';
+import { parsedMetadata } from './contact-http.mjs';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const STATUSES = ['new', 'in_progress', 'resolved', 'archived'];
@@ -153,8 +154,7 @@ async function stableId(value) {
 // 旧版のフォーム連携で省かれていた原本項目だけ補完。受信IDと対応履歴は維持する。
 async function completeContactMetadata(d1, existing, source, metadata, now) {
   if (source !== 'google_form' || !Array.isArray(metadata?.answers)) return;
-  let previous = {};
-  try { previous = JSON.parse(existing.metadata || '{}') ?? {}; } catch {}
+  const previous = parsedMetadata(existing);
   if (!Array.isArray(previous.answers)) {
     await d1.prepare('UPDATE contacts SET metadata=?,updated_at=? WHERE id=? AND metadata IS ?')
       .bind(JSON.stringify({ ...previous, ...metadata }), now, existing.id, existing.metadata).run();

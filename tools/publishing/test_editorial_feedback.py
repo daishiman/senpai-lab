@@ -28,6 +28,7 @@ class EditorialFeedbackTest(unittest.TestCase):
         result = {'feedback_checks': checks}
         self.assertTrue(feedback.review_passed(result, rules))
         self.assertFalse(feedback.review_passed(None, rules))
+        self.assertFalse(feedback.review_passed({'feedback_checks': {}}, []))
         new = copy.deepcopy(self.document)
         new['rules'].append({**new['rules'][0], 'id': 'added-rule'})
         self.write(new)
@@ -50,9 +51,12 @@ class EditorialFeedbackTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             feedback.load_rules(self.root, 'unknown')
         for change in (
-            {'schema_version': 2}, {'rules': []}, {'rules': [{}]},
+            {'schema_version': 2}, {'schema_version': True}, {'rules': []}, {'rules': [{}]},
             {'rules': [self.document['rules'][0]] * 2},
             {'rules': [{**self.document['rules'][0], 'scopes': ['unknown']}]},
+            {'rules': [{**self.document['rules'][0], 'scopes': [{}]}]},
+            {'rules': [{**self.document['rules'][0], 'updated_on': 20261220}]},
+            {'rules': [{**self.document['rules'][0], 'updated_on': '20261220'}]},
             {'rules': [{**self.document['rules'][0], 'requirement': ''}]},
             {'rules': [{**self.document['rules'][0], 'scopes': ['article']}]},
         ):

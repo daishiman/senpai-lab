@@ -30,7 +30,7 @@ export async function onRequest({ request, env }) {
   try {
     const { body, error, status } = await readJson(request, 200_000);
     if (error) return json({ error }, status);
-    if (!body || typeof body !== 'object') {
+    if (!isJsonObject(body)) {
       return json({ error: 'Invalid request body' }, 400);
     }
 

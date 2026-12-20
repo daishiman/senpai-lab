@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown } from './analytics-pages.mjs';
+import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, publishedPageCatalog, publishedPageRows, publishedPagesSummary } from './analytics-pages.mjs';
 import { trendPage } from './history-panel.mjs';
 import { renderAdminShell } from './layout.mjs';
 
@@ -101,4 +101,33 @@ test('管理画面のフォールバックとエスケープを検証する', ()
   assert.match(html, /&lt;日付&gt;/);
   assert.doesNotMatch(html, /\[object Object\]/);
   assert.match(renderAdminShell({ view: 'people', statusHtml: '<p>接続済み</p>', body: '<p>本文</p>' }), /<p>本文<\/p>/);
+});
+
+test('公開ページとGA計測はカタログで照合し、未取得・0・過去観測・URL表記差を区別する', () => {
+  const nodes = [
+    { path: '/new/', title: '新しく公開したページ' },
+    { path: '/measured/', title: '計測ページ' },
+    { path: '/zero/', title: '取得済み0' },
+    { path: '/404/', title: '存在しないページ' },
+    { path: 'google-form', title: '外部フォーム' },
+    { path: '//outside.example.invalid/', title: '外部URL' },
+    null, { path: '/invalid/', title: '' },
+  ];
+  const catalog = publishedPageCatalog({version:1,nodes});
+  assert.equal(catalog.size,3);
+  const scope=period({pages:{'/measured':{views:3,seconds_per_view:10},'/measured/':{views:2,seconds_per_view:20},'/zero/':{views:0,seconds_per_view:0},'/invalid/':{views:null}}},{pages:{'/measured/':{views:2,seconds_per_view:5}}});
+  const rows = publishedPageRows(catalog,scope);
+  assert.deepEqual(rows.map(row=>[row.path,row.views,row.previous_views,row.change,row.seconds_per_view]),[
+    ['/new/',null,null,null,null],['/measured/',5,2,3,14],['/zero/',0,null,null,0]
+  ]);
+  const summary=publishedPagesSummary(rows,scope);
+  assert.match(summary,/現在の公開ページ 3件・閲覧データあり 2件/);
+  assert.match(summary,/新しく公開したページ.*未取得/);
+  assert.doesNotMatch(summary,/外部フォーム|存在しないページ|外部URL/);
+  assert.equal(publishedPageRows(catalog,{...scope,previous_missing:['欠測']})[1].change,null);
+  assert.equal(publishedPageRows(catalog,{...scope,missing:Array(7).fill('欠測')})[1].views,null);
+  assert.equal(publishedPageRows(catalog,undefined)[0].views,null);
+  assert.equal(publishedPageCatalog({version:2,nodes}).size,0);
+  assert.equal(publishedPageCatalog({version:1,nodes:null}).size,0);
+  assert.match(publishedPagesSummary([],scope),/公開版のページ一覧を取得できません/);
 });

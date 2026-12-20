@@ -105,3 +105,21 @@ test('配信履歴のみ取得不能でも正常な定期監視を確認でき�
   const unsafe=await loadOperationHistory(mockEnvironment({deployment:[{...run,run_url:'javascript:alert(1)'}]}));
   assert.doesNotMatch(renderOperationHistory(unsafe),/javascript:/);
 });
+
+test('直近の公開ページ巡回範囲を表示し、旧記録・未確認の巡回も読める',async()=>{
+  for (const [coverage,expected] of [
+    [undefined,/旧版の記録/],
+    [{status:'unavailable'},/巡回対象は未確認/],
+    [{status:'ready',sitemap_pages:28,checked_pages:15,batch:2,batch_count:3},/公開ページ 28件のうち今回 15件を点検（巡回 2\/3回）/],
+    [{status:'ready',sitemap_pages:3,checked_pages:3,batch:0,batch_count:0},/公開ページ 3件のうち今回 3件を点検/],
+    [{status:'ready',sitemap_pages:3,checked_pages:4,batch:1,batch_count:1},/巡回対象は未確認/],
+    [{status:'ready',sitemap_pages:'<script>',checked_pages:3,batch:1,batch_count:1},/巡回対象は未確認/],
+  ]) {
+    const html=renderOperationHistory(await loadOperationHistory(mockEnvironment({payload:JSON.stringify({...health,coverage})})));
+    assert.match(html,expected);
+    assert.match(html,/想定外のHTTP応答/);
+    assert.doesNotMatch(html,/<script>/);
+    if(coverage?.batch_count===3)assert.match(html,/今回の点検対象外のページは、この記録では未確認/);
+    if(coverage?.batch_count===0)assert.doesNotMatch(html,/今回の点検対象外/);
+  }
+});

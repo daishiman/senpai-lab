@@ -16,7 +16,7 @@ from monitor_common import Check, ROOT
 sys.path.insert(0, str(ROOT / "tools/aio"))
 sys.path.insert(0, str(ROOT / "tools/publishing"))
 from 公開前チェック import (INTEREST_CATALOG, Page, link_issues, page_issues,
-                    required_routes, robots_issues, same_origin_reference, sitemap_urls)
+                    public_sitemap_routes, required_routes, robots_issues, same_origin_reference, sitemap_urls)
 from verify_deployed import BLOCKED_ROBOTS, asset_content_types, read_response
 
 
@@ -104,9 +104,8 @@ def public_check(origin, previously_live, config):
         if mime not in {"application/xml", "text/xml"}:
             raise ValueError("サイトマップの形式")
         urls = sitemap_urls(xml)
-        routes = {url.removeprefix(origin) for url in urls if url.startswith(origin + "/")}
-        if (len(routes) != len(urls) or len(routes) > MAX_ROUTES or not required_routes() <= routes
-                or any(not r.endswith("/") or urlsplit(r).netloc or urlsplit(r).query or urlsplit(r).fragment for r in routes)):
+        routes = public_sitemap_routes(urls, origin)
+        if len(routes) > MAX_ROUTES or not required_routes() <= routes:
             raise ValueError("サイトマップのURLまたは必須ページ（記事を含む）")
         remaining = sorted(routes - {"/"})
         with ThreadPoolExecutor(max_workers=5) as pool:

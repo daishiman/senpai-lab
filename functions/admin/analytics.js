@@ -94,7 +94,7 @@ export async function onRequest({ request, env }) {
     const cases = ['overview','actions','contacts','reach'].includes(view) ? await loadCaseContext(env, view === 'contacts' ? url.searchParams.get('id') : null, new Date(Date.now()-86400000)) : null;
     const operations = view === 'system' ? await loadOperationHistory(env) : null;
     let journey = null;
-    if (view === 'journey' && env.ASSETS) {
+    if (['overview', 'traffic', 'journey'].includes(view) && env.ASSETS) {
       try {
         const asset = await env.ASSETS.fetch(new Request(new URL('/content-journey.json', url)));
         if (asset.ok) journey = await asset.json();

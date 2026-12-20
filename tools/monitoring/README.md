@@ -11,7 +11,7 @@
 - 定期ジョブが失敗した場合は、同一障害について一度だけ再実行を依頼します。継続する障害は原因確認の対象として残します。観測結果と試行日時を先に保存し、再実行の途中中断や結果不明でも重複を防ぎます。新規障害と復旧時にはMacのローカル通知を出します。
 - 最新の状況は `~/.senpai-lab/monitoring/監視状況.md`、状態変化は同じフォルダーの `history.jsonl`、実行ログは `scheduler.log` に保存します。設定した場合はObsidianにも監視状況とAI改善記録を保存します。
 
-[Cloudflareの本番監視Worker](../deployment/health-worker.mjs) は30分ごとに公開URLを点検し、結果を非公開D1およびWorkers Logsに保持します。Macの稼働に依存せず、GitHub Actionsはテストと配信に使用します。[無料枠と本番CI/CD](../deployment/README.md)
+[Cloudflareの本番監視Worker](../deployment/health-worker.mjs) は30分ごとに主要ページ・管理者のアクセス制限を点検し、公開サイトマップの全ページを巡回します。ページ追加後は個別登録なしに対象となり、結果と今回の巡回範囲を非公開D1およびWorkers Logsに保持します。Macの稼働に依存せず、GitHub Actionsはテストと配信に使用します。[巡回条件・無料枠と本番CI/CD](../deployment/README.md)
 
 ## AIによる改善
 

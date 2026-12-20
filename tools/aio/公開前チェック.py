@@ -17,6 +17,7 @@ PAGES_SOURCE = SITE_CONFIG.parent.parent / "pages"
 INTEREST_CATALOG = SITE_CONFIG.with_name("interest.json")
 ARTICLE_SOURCE = SITE_CONFIG.with_name("articles.ts")
 WEEKLY_SOURCE = SITE_CONFIG.with_name("weekly-readings.json")
+POLICY_CATALOG = SITE_CONFIG.with_name("policies.json")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publishing"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins/senpai-lab-growth/scripts"))
 from editorial_feedback import load_rules
@@ -24,10 +25,14 @@ from verify_deployed import BLOCKED_ROBOTS
 from public_language import github_profile_or_repository, prohibited_terms
 
 REQUIRED_PAGES = {
-    "/", "/about/", "/about/approach/", "/about/profile/", "/ai-policy/", "/articles/", "/contact/",
-    "/customer-harassment-policy/", "/faq/", "/news/", "/privacy/", "/services/", "/works/",
+    "/", "/about/", "/about/approach/", "/about/profile/", "/articles/", "/contact/",
+    "/faq/", "/news/", "/services/", "/works/",
     "/works/hyogo-ai/", "/works/akashi-ai-lab/", "/works/practice/", "/works/publishing/",
 }
+
+
+def policy_routes():
+    return {policy["path"] for policy in json.loads(POLICY_CATALOG.read_text(encoding="utf-8"))}
 
 
 def required_routes():
@@ -53,7 +58,11 @@ def required_routes():
     articles.extend(item["slug"] for item in weekly if not item.get("target"))
     if not articles or len(set(articles)) != len(articles):
         raise ValueError("記事データから公開記事のスラッグを取得できません。")
-    return REQUIRED_PAGES | static_routes | {f"/services/{service['slug']}/" for service in services} | {f"/articles/{slug}/" for slug in articles}
+    return REQUIRED_PAGES | static_routes | policy_routes() | {f"/services/{service['slug']}/" for service in services} | {f"/articles/{slug}/" for slug in articles}
+
+
+def compact(text):
+    return re.sub(r"\s+", "", text)
 
 
 class Page(HTMLParser):
@@ -243,12 +252,12 @@ class Page(HTMLParser):
                 self.docks.append(self._dock)
                 self._dock = None
         if tag == "h1" and self._heading is not None:
-            self.heading_texts.append(re.sub(r"\s+", "", "".join(self._heading)))
+            self.heading_texts.append(compact("".join(self._heading)))
             self._heading = None
         if tag == "p" and self._reading_common_price_term:
             self._reading_common_price_term = False
         if tag == "li" and self._pricing_depth == 1 and self._price_card is not None:
-            self.price_cards.append(re.sub(r"\s+", "", "".join(self._price_card + self._common_price_term)))
+            self.price_cards.append(compact("".join(self._price_card + self._common_price_term)))
             self._price_card = None
         if tag == "ul" and self._pricing_depth:
             self._pricing_depth -= 1
@@ -360,7 +369,7 @@ def public_language_issues(page, route):
 
 def workflow_description_issues(page, route):
     """議事録作成から関係者への通知、次の作業までつながる説明を確認する。"""
-    visible = re.sub(r"\s+", "", "".join(page.main_text))
+    visible = compact("".join(page.main_text))
     requirements = (("議事録",), ("メール", "メッセージ"), ("関係者", "参加者", "メンバー", "担当者"),
                     ("次の作業", "次のアクション", "次の対応", "次にやること", "タスク"))
     if not all(any(word in visible for word in group) for group in requirements):
@@ -377,9 +386,6 @@ def workflow_example_issues(page, route, service):
     examples = service.get("examples", [])
     if not isinstance(examples, list) or len(examples) < 3:
         return [f"{route} 主力サービスには3件以上の業務自動化の想定例が必要です。"]
-
-    def compact(text):
-        return re.sub(r"\s+", "", text)
 
     expected = []
     for example in examples:
@@ -414,10 +420,10 @@ def workflow_example_issues(page, route, service):
     return issues
 
 
-def footer_content_issues(page, route, workflow_principle=None):
-    if not {"/faq/", "/privacy/", "/contact/"}.issubset(page.footer_links) or ("/contact/", "footer_contact") not in page.footer_interest_links:
-        return [f"{route} 通常フッターのFAQ・プライバシー・相談リンクと計測を確認してください。"]
-    if workflow_principle and re.sub(r"\s+", "", workflow_principle) not in re.sub(r"\s+", "", "".join(page.footer_text)):
+def footer_content_issues(page, route, workflow_principle=None, policies=()):
+    if not {"/faq/", "/privacy/", "/contact/", *policies}.issubset(page.footer_links) or ("/contact/", "footer_contact") not in page.footer_interest_links:
+        return [f"{route} 通常フッターのFAQ・運営方針・相談リンクと計測を確認してください。"]
+    if workflow_principle and compact(workflow_principle) not in compact("".join(page.footer_text)):
         return [f"{route} 次の業務につなげる共通の支援方針が表示されていません。"]
     return []
 
@@ -512,7 +518,7 @@ def required_price_text(price):
         text.append("税の扱いは見積もり時にご案内")
     if months := price.get("minimumMonths"):
         text.append(f"最低契約期間{months}か月")
-    return [re.sub(r"\s+", "", item) for item in text]
+    return [compact(item) for item in text]
 
 
 def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None):
@@ -525,7 +531,7 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
         delivery_note = service.get("agreement", {}).get("deliveryNote")
         if delivery_note:
             for target in (route, "/services/", "/contact/", "/faq/"):
-                if target in pages and re.sub(r"\s+", "", delivery_note) not in re.sub(r"\s+", "", "".join(pages[target].main_text)):
+                if target in pages and compact(delivery_note) not in compact("".join(pages[target].main_text)):
                     issues.append(f"{target} 研修の開催条件・別途出張費が事業情報の正本と一致していません。")
         if route in pages:
             required = {"scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"}
@@ -533,7 +539,7 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
                 issues.append(f"{route} サービス詳細の必須項目がありません。{', '.join(missing)}")
             if "/contact/" not in pages[route].links:
                 issues.append(f"{route} 相談窓口へのリンクがありません。")
-            expected_heading = re.sub(r"\s+", "", service["headline"])
+            expected_heading = compact(service["headline"])
             if pages[route].heading_texts != [expected_heading]:
                 issues.append(f"{route} サービスの主見出しが正本と一致していません。")
             if "#cases" not in pages[route].links:
@@ -555,14 +561,14 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
     if usage_fee_note:
         required_routes = {route for route, prices in expected_prices.items() if prices} | {"/faq/"}
         for route, page in pages.items():
-            text = re.sub(r"\s+", "", "".join(page.main_text))
-            if route in required_routes and re.sub(r"\s+", "", usage_fee_note) not in text:
+            text = compact("".join(page.main_text))
+            if route in required_routes and compact(usage_fee_note) not in text:
                 issues.append(f"{route} お客様が契約するAIの別途利用料の案内がありません。")
             if "AI導入にかかるAI利用料" in text:
                 issues.append(f"{route} 訂正前のAI利用料の案内が残っています。")
     if initial_consultation:
         for target in ("/contact/", "/faq/"):
-            if target in pages and re.sub(r"\s+", "", initial_consultation) not in re.sub(r"\s+", "", "".join(pages[target].main_text)):
+            if target in pages and compact(initial_consultation) not in compact("".join(pages[target].main_text)):
                 issues.append(f"{target} 初回無料相談と交通費の案内を確認してください。")
     return issues
 
@@ -599,16 +605,30 @@ def sitemap_urls(content):
     return urls
 
 
+def public_sitemap_routes(urls, origin):
+    """公開サイトマップから同一オリジンの正規ページだけを抽出する。"""
+    routes = set()
+    for url in urls:
+        if not url.startswith(origin + "/"):
+            raise ValueError("サイトマップのURLが公開オリジンと一致しません。")
+        route = url.removeprefix(origin)
+        parsed = urlsplit(route)
+        path = unquote(parsed.path)
+        if (route != parsed.path or not route.endswith("/") or parsed.netloc
+                or "//" in path or "\\" in path or any(part in {".", ".."} for part in path.split("/"))
+                or path.startswith(("/admin", "/api")) or path == "/404/"):
+            raise ValueError("サイトマップに公開対象外または正規形式でないURLがあります。")
+        routes.add(route)
+    return routes
+
+
 def llms_issues(content, origin, routes):
-    """AI向けの参照先に、正規URLのサービスと読みものが掲載されているか確認する。"""
+    """AI向けの参照先とビルドした全公開ページの正規URLを照合する。"""
     if not origin:
         return [] if content.strip() == "確認用プレビュー" else ["プレビューのllms.txtに公開情報があります。"]
     links = re.findall(r"(?m)^- \[[^\]]+\]\(([^)\s]+)\)", content)
     available = {origin + route for route in routes}
-    required = {origin + route for route in routes if route.startswith(("/services/", "/articles/"))
-                and route.strip("/").count("/") == 1}
-    required.update(origin + route for route in ("/about/profile/", "/contact/", "/faq/", "/works/", "/works/practice/") if route in routes)
-    if len(links) != len(set(links)) or not required.issubset(links) or not set(links).issubset(available):
+    if len(links) != len(set(links)) or set(links) != available:
         return ["llms.txtの正規URLに欠落・重複・公開ページとの不一致があります。"]
     return []
 
@@ -643,6 +663,7 @@ def verify(dist, origin, expected_routes=("/",)):
         file = (dist / unquote(target.path).lstrip("/")).resolve()
         return file.is_relative_to(dist.resolve()) and file.is_file()
     failures.extend(link_issues(pages, origin, file_exists))
+    policies = set(expected_routes) & policy_routes()
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         load_rules(Path(__file__).resolve().parents[2], "site")
@@ -651,7 +672,7 @@ def verify(dist, origin, expected_routes=("/",)):
         for route, page in pages.items():
             if page.favicons != [icon]:
                 failures.append(f"{route} 180×180の共通ファビコンを1件指定してください。")
-            failures.extend(footer_content_issues(page, route, config["workflowPrinciple"]))
+            failures.extend(footer_content_issues(page, route, config["workflowPrinciple"], policies))
             failures.extend(dock_content_issues(page, route, config["profile"]["profiles"]))
         for route in ("/", "/services/workflows/"):
             if route in pages:

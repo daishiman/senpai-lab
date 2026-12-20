@@ -416,6 +416,28 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual(self.ai.call_count, 2)
         self.assert_no_publish()
 
+    def test_feedback_failure_stops_publication(self):
+        check = next(iter(self.review['feedback_checks'].values()))
+        check['passed'] = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('rejected')['feedback_checks'], self.review['feedback_checks'])
+        self.source_review.assert_not_called()
+        self.assert_no_publish()
+
+    def test_feedback_changed_during_verification_stops_publication(self):
+        rules_path = self.repo / weekly.editorial_feedback.RULES_PATH
+
+        def updated_rules(*_args):
+            document = self.read_json(rules_path)
+            document['rules'][0]['requirement'] += '新しい条件。'
+            self.write_json(rules_path, document)
+            return True
+
+        self.source_review.side_effect = updated_rules
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertIn('再評価', self.assert_status('failed')['detail'])
+        self.assert_no_publish()
+
     def test_used_sources_excluded_by_normalized_url(self):
         (self.vault / weekly.NOTE_DIRS['youtube'] / '別の公開動画.md').unlink()
         (self.data / 'evidence.ts').write_text(

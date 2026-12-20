@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
-import schema from './intake-form.json' with { type: 'json' };
+import { intakeForm as schema } from './intake-form.mjs';
 
 const formId = '1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A';
 
@@ -42,6 +42,8 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   };
   add('PARAGRAPH_TEXT', 1360116114, '相談したいこと');
   add('TEXT', 1860346062, '返信用メールアドレス');
+  const renamed = schema.sections[1].items[0];
+  add(renamed.type, renamed.verifiedId, renamed.previousTitles[0]);
   for (const spec of schema.retiredItems) add(spec.type, spec.verifiedId, spec.title);
   const form = {
     getId: () => formId, getItems: () => [...items], getItemById: id => items.find(item => item.id === id),
@@ -107,13 +109,35 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   assert.equal(properties.get('SUBJECT_ITEM_ID'), String(items[7].id));
   assert.equal(form.description, schema.description);
   assert.match(form.confirmation, /お問い合わせいただき、ありがとうございます/);
-  assert.match(form.confirmation, /メールアドレスへ受付内容の控え/);
+  assert.doesNotMatch(form.confirmation, /回答内容の控え/);
+  assert.doesNotMatch(form.description, /回答内容の控え/);
+  assert.equal(items[7].id, renamed.verifiedId);
   assert.equal(form.shuffle, false);
   assert.equal(form.progress, true);
   assert.equal(items[expected.length].navigation,'SUBMIT');
   assert.deepEqual(items.slice(expected.length+1).map(item=>item.id),schema.retiredItems.map(spec=>spec.verifiedId));
+  const pattern = new RegExp(items.find(item=>item.validation?.kind==='hour-slot').validation.pattern);
+  // 対象年の全日付候補と時刻枠を検証する。
+  for (let year=2000; year<=2099; year++) {
+    for (let month=1; month<=12; month++) {
+      for (let day=1; day<=31; day++) {
+        const date = [year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('/');
+        const valid = day <= new Date(Date.UTC(year,month,0)).getUTCDate();
+        assert.equal(pattern.test(date+' 10:00〜11:00'), valid, date);
+      }
+    }
+  }
+  for(let hour=0;hour<24;hour++){
+    const pad=n=>String(n).padStart(2,'0');
+    assert.ok(pattern.test(`2026/12/22 ${pad(hour)}:00〜${pad(hour+1)}:00`));
+    assert.ok(!pattern.test(`2026/12/22 ${pad(hour)}:00〜${pad(hour+2)}:00`));
+  }
+  assert.ok(!pattern.test('2026/12/22 24:00〜25:00'));
   const ids = items.map(item => item.id);
+  properties.set('FORM_RECEIPT_FROM','2026-12-20T00:00:00.000Z');
   sandbox.configureIntakeForm();
+  assert.equal(form.confirmation, schema.confirmation+'\n'+schema.receiptNotice);
+  assert.equal(form.description, schema.description+'\n'+schema.receiptNotice);
   assert.deepEqual(items.map(item => item.id), ids);
   assert.equal(released, 2);
 

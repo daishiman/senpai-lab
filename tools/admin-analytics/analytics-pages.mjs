@@ -1,5 +1,6 @@
 import site from '../../site/src/data/site.json' with { type: 'json' };
 import interest from '../../site/src/data/interest.json' with { type: 'json' };
+import policies from '../../site/src/data/policies.json' with { type: 'json' };
 import { badge, change, dataTable, escape, finite, number, rankedBars, rate, statTile } from './charts.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
@@ -8,7 +9,8 @@ const complete = scope => scope && !scope.missing?.length && !scope.previous_mis
 const received = scope => scope && Array.isArray(scope.missing) && scope.missing.length < 7;
 const n = value => finite(value) ? number(value) : '未取得';
 const titleFor = (path, name) => `${interest.links[name] ?? name ?? 'リンク'}（${path}）`;
-const pageNames = new Map([
+// 公開版カタログを取得できない場合や過去ページの表示名だけを補う。
+const fallbackPageNames = new Map([
   ['/', 'トップページ'],
   ['/services/', 'サービス一覧'],
   ...site.services.map(service => [`/services/${service.slug}/`, service.title]),
@@ -23,12 +25,68 @@ const pageNames = new Map([
   ['/news/', 'お知らせ'],
   ['/faq/', 'よくある質問'],
   ['/contact/', 'ご相談'],
-  ['/privacy/', 'プライバシーポリシー'],
-  ['/ai-policy/', 'AI活用方針'],
-  ['/customer-harassment-policy/', 'カスタマーハラスメントに対する基本方針'],
+  ...policies.map(policy => [policy.path, policy.title]),
 ]);
 
-export const pageName = path => pageNames.get(path);
+export function pageKey(path) {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || /[?#\\\s]/.test(path)) return null;
+  return path === '/' ? path : path.replace(/\/$/, '') + '/';
+}
+
+export function publishedPageCatalog(graph) {
+  if (graph?.version !== 1 || !Array.isArray(graph.nodes)) return new Map();
+  const pages = new Map();
+  for (const node of graph.nodes) {
+    const path = pageKey(node?.path);
+    if (!path || path === '/404/' || typeof node.title !== 'string' || !node.title.trim()) continue;
+    pages.set(path, node.title.trim());
+  }
+  return pages;
+}
+
+export const pageName = (path, catalog) => catalog?.get(pageKey(path)) ?? fallbackPageNames.get(pageKey(path));
+
+// 公開ページを現在のGA集計に照合する。ページ行がなければ、取得済みの0と区別する。
+function pageMetrics(pages) {
+  const metrics = new Map();
+  for (const [path, row] of Object.entries(pages ?? {})) {
+    const key = pageKey(path);
+    if (!key || !finite(row?.views) || row.views < 0) continue;
+    const previous = metrics.get(key);
+    const seconds = finite(row.seconds_per_view) && row.seconds_per_view >= 0 ? row.seconds_per_view : null;
+    if (!previous) {
+      metrics.set(key, { views: row.views, seconds_per_view: seconds });
+      continue;
+    }
+    const views = previous.views + row.views;
+    const time = previous.seconds_per_view !== null && seconds !== null && views > 0
+      ? (previous.seconds_per_view * previous.views + seconds * row.views) / views : null;
+    metrics.set(key, { views, seconds_per_view: time });
+  }
+  return metrics;
+}
+
+export function publishedPageRows(catalog, scope) {
+  if (!catalog.size) return [];
+  const current = pageMetrics(received(scope) ? scope.current?.pages : null);
+  const previous = pageMetrics(scope?.previous_missing?.length < 7 ? scope.previous?.pages : null);
+  return [...catalog].map(([path, title]) => {
+    const views = current.get(path)?.views ?? null;
+    const previousViews = previous.get(path)?.views ?? null;
+    return { path, title, views, previous_views: previousViews,
+      seconds_per_view: current.get(path)?.seconds_per_view ?? null,
+      change: complete(scope) && finite(views) && finite(previousViews) ? views - previousViews : null };
+  });
+}
+
+export function publishedPagesSummary(rows, scope) {
+  if (!rows.length) return '<section><h2>公開ページの閲覧状況</h2><p class="notice">公開版のページ一覧を取得できません。</p></section>';
+  const measured = rows.filter(row => finite(row.views)).length;
+  const period = received(scope) ? `終了日 ${escape(scope.end)}・直近7日（${7-scope.missing.length}/7日取得）` : '直近7日の計測待ち';
+  const previousPeriod = scope?.previous_missing?.length < 7
+    ? `・前の7日（${7-scope.previous_missing.length}/7日取得）` : '・前の7日の計測待ち';
+  return `<section><div class="panel-top"><h2>公開ページの閲覧状況</h2><a href="/admin/analytics/?view=traffic">閲覧の増減を見る →</a></div><p class="muted">現在の公開ページ ${number(rows.length)}件・閲覧データあり ${number(measured)}件。 ${period}${previousPeriod}。取得したページ行がない場合は未取得と表示します。</p><details class="more"><summary>公開ページ一覧（${number(rows.length)}件）</summary>${dataTable(['ページ名','URLパス','閲覧回数','前の7日'],rows.map(row=>[row.title,row.path,n(row.views),n(row.previous_views)]),{text:[0,1],caption:'現在の公開ページと取得済みの閲覧記録'})}</details></section>`;
+}
 
 function comparisonRows(current = {}, previous = {}, comparable, read = value => value) {
   return [...new Set([...Object.keys(current), ...Object.keys(previous)])].map(label => {
@@ -38,21 +96,21 @@ function comparisonRows(current = {}, previous = {}, comparable, read = value =>
   }).sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || (b.previous ?? 0) - (a.previous ?? 0));
 }
 
-function comparisonBlock(title, rows, unit = '回', showPageNames = false) {
+function comparisonBlock(title, rows, unit = '回', catalog = null) {
   const ranked = rows.slice(0, 8).map(row => {
-    const name = showPageNames ? pageName(row.label) : null;
+    const name = catalog ? pageName(row.label, catalog) : null;
     return name ? { ...row, label: name, detail: row.label } : row;
   });
   return `<section class="comparison"><h3>${escape(title)}</h3>${rankedBars(ranked, { unit })}${rows.length ? `<details class="more"><summary>全${rows.length}件の比較表</summary>${dataTable(['項目', '直近7日', '前の7日', '増減'], rows.map(row => [row.label, n(row.value), n(row.previous), change(row.delta)]), { caption: `${title}（直近7日と前の7日の比較）` })}</details>` : ''}</section>`;
 }
 
-export function trafficOverview(scope) {
+export function trafficOverview(scope, catalog = new Map()) {
   if (!received(scope)) return '<section><h2>ページと流入元</h2><p class="notice">Google Analyticsの集計を待っています。</p></section>';
   const current = scope.current, previous = scope.previous;
   const pages = comparisonRows(current.pages, previous.pages, complete(scope), page => page?.views);
   const sources = comparisonRows(current.sources, previous.sources, complete(scope));
   const losses = pages.filter(row => finite(row.delta) && row.delta < 0).sort((a,b) => a.delta - b.delta).slice(0, 5);
-  return `<section><h2>どのページに人が集まっているか</h2><p class="muted">${escape(scope.end)}までの直近7日 ${7-scope.missing.length}/7日取得・前の7日 ${7-(scope.previous_missing?.length ?? 0)}/7日取得${complete(scope) ? '' : '（比較待ち）'}</p><div class="split">${comparisonBlock('閲覧されたページ', pages, '回', true)}${comparisonBlock('訪問につながった流入元', sources)}</div>${losses.length ? `<div class="attention"><h3>閲覧が減ったページ</h3>${dataTable(['ページ','閲覧','前の7日','減少'], losses.map(row => [row.label,n(row.value),n(row.previous),change(row.delta)]),{caption:'閲覧が減ったページ（直近7日と前の7日）'})}<p class="muted">流入の減少や編集記録をページの詳細で照合できます。</p></div>` : ''}</section>`;
+  return `<section><h2>どのページに人が集まっているか</h2><p class="muted">${escape(scope.end)}までの直近7日 ${7-scope.missing.length}/7日取得・前の7日 ${7-(scope.previous_missing?.length ?? 0)}/7日取得${complete(scope) ? '' : '（比較待ち）'}</p><div class="split">${comparisonBlock('閲覧されたページ', pages, '回', catalog)}${comparisonBlock('訪問につながった流入元', sources)}</div>${losses.length ? `<div class="attention"><h3>閲覧が減ったページ</h3>${dataTable(['ページ','閲覧','前の7日','減少'], losses.map(row => [row.label,n(row.value),n(row.previous),change(row.delta)]),{caption:'閲覧が減ったページ（直近7日と前の7日）'})}<p class="muted">流入の減少や編集記録をページの詳細で照合できます。</p></div>` : ''}</section>`;
 }
 
 export function searchOverview(scope) {

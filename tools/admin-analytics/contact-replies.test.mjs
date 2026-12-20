@@ -337,17 +337,19 @@ test('旧AI案は先方送信後に自動反映せず、自分への確認送信
     const job=crypto.randomUUID();
     db.prepare("INSERT INTO contact_ai_requests(id,contact_id,status,input_json,draft_subject,draft_body,available_at,expires_at,created_at,updated_at) VALUES (?,'c-001','completed','{}','旧AI件名','旧AI本文',?,?,?,?)").bind(job,old,later,old,old).run();
     db.prepare("UPDATE contacts SET body='山田 太郎とtaro@example.invalidについて相談' WHERE id='c-001'").run();
-    const insertReply=mode=>{
-      const id=crypto.randomUUID();
+    const insertReply=(mode,id=crypto.randomUUID())=>{
       db.prepare("INSERT INTO contact_replies(id,contact_id,recipient,subject,body,status,provider_id,created_at,updated_at) VALUES (?,'c-001',?,'編集後件名','編集後本文','sent','fixture-id',?,?)").bind(id,mode==='self'?sender:'taro@example.invalid',later,later).run();
       db.prepare('INSERT INTO contact_reply_delivery(reply_id,mode) VALUES (?,?)').bind(id,mode).run();
     };
     insertReply('self');
+    insertReply('both','c-001'); // 自動受付メールは手動返信の代わりにはならない。
     const get=()=>getContactContext(env,new URLSearchParams('id=c-001'),'contacts');
     let detail=await get();
     assert.equal(detail.replies.draft.body,'旧AI本文');
     assert.doesNotMatch(detail.replies.aiInput.inquiry,/山田 太郎|taro@example.invalid/);
     assert.match(renderContactPage(detail),/Codexへ渡す問い合わせ内容を確認/);
+    assert.match(renderContactPage(detail),/個人情報の開示・訂正・利用停止等の請求や本人確認資料はAIに渡さず/);
+    assert.match(renderContactPage(detail),/自動受付メール/);
     insertReply('both');
     detail=await get();
     assert.equal(detail.replies.draft.body,'');
@@ -357,7 +359,7 @@ test('旧AI案は先方送信後に自動反映せず、自分への確認送信
     detail=await get();
     assert.equal(detail.replies.gmailReady,true);
     assert.equal(detail.replies.aiReady,false);
-    assert.equal(detail.replies.history.length,2);
+    assert.equal(detail.replies.history.length,3);
     const html=renderContactPage(detail);
     assert.match(html,/AI下書きの履歴または保存先を読み込めません/);
     assert.match(html,/Gmailから送信する/);

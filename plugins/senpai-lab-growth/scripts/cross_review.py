@@ -51,7 +51,7 @@ AGENTS = ('claude', 'codex', 'grok')
 LABELS = {'claude': 'Claude Code', 'codex': 'Codex', 'grok': 'Grok'}
 JST = ZoneInfo('Asia/Tokyo')
 INCLUDE =('plugins/', 'tools/', 'functions/', 'site/src/', '.github/workflows/', '.claude-plugin/', '.agents/',
-           'knowledge/monitoring/')
+           'knowledge/monitoring/', 'knowledge/aio/')
 INCLUDE_FILES = {'README.md', '.gitignore', 'knowledge/README.md', 'site/package.json', 'site/astro.config.mjs'}
 TEXT = {'.py', '.mjs', '.js', '.ts', '.astro', '.json', '.md', '.yaml', '.yml', '.css', '.toml', '.html', '.txt',
         '.sh', '.svg', '.sql', '.jsonl', '.csv', '.gs', '.tla', '.cfg'}
@@ -203,7 +203,15 @@ def complete_records(records, key, expected, fields):
 
 
 def feedback_rules(run):
-    return (read_json(run / 'run.json') or {}).get('feedback_rules', [])
+    """準備時の基準を隔離コピーの正本と照合する。古い実行記録は表示できるが、検証ゲートでは通さない。"""
+    meta = read_json(run / 'run.json')
+    if not isinstance(meta, dict):
+        return []
+    try:
+        rules = editorial_feedback.load_rules(space(run) / 'snapshot', 'site')
+    except (OSError, ValueError, TypeError):
+        return []
+    return rules if rules == meta.get('feedback_rules') else []
 
 
 def valid_result(phase, agent, data, rules=()):
@@ -395,7 +403,7 @@ def prompt(run, phase, agent):
         data = {'tasks': assigned_tasks(run, agent), 'carried': read_json(run / 'improve' / agent / 'carried.json', {})}
     elif phase == 'gaps':
         if feedback_rules(run):
-            text += '\n' + editorial_feedback.REVIEW_INSTRUCTION.replace('passed=false', 'verdict=needs_work')
+            text += '\n' + editorial_feedback.REVIEW_INSTRUCTION
         data = {'tasks': read_json(run / 'tasks.json', []),
                 'reports': {name: successful_result(run, 'improve', name) for name in AGENTS},
                 'verify': read_json(run / 'verify' / 'checks.json')}
@@ -1096,7 +1104,10 @@ def gate(run):
         reasons.append('抜け漏れ確認の成功記録が一致しません')
     elif any(item['verdict'] != 'pass' for item in result['conditions']):
         reasons.append('4条件に不合格が残っています')
-    if feedback_rules(run) and not editorial_feedback.review_passed(gaps, feedback_rules(run)):
+    rules = feedback_rules(run)
+    if not rules:
+        reasons.append('再発防止基準の準備記録を確認できません。prepare から再実行してください')
+    elif not editorial_feedback.review_passed(gaps, rules):
         reasons.append('再発防止基準に未検証または不合格の項目が残っています')
     coverage = review_coverage(run)
     if coverage['missing'] or coverage['unverified']:
@@ -1123,6 +1134,11 @@ def gate(run):
     base = space(run) / 'base'
     if not base.is_dir() or checks.get('source') != source_fingerprint(base):
         reasons.append('検証した改善対象の版が一致しません')
+    if rules:
+        try:
+            editorial_feedback.require_unchanged(base, 'site', rules)
+        except (OSError, ValueError, TypeError):
+            reasons.append('準備時と改善対象の再発防止基準が一致しません。prepare から再実行してください')
     return {'ok': not reasons, 'reasons': reasons}
 
 
@@ -1208,9 +1224,10 @@ def evaluation_ok(root, run):
 def final_decision(root, run, digest=None):
     """反映前の最終判定。評価前の機械ゲート（gate）に加えて、独立評価がこの版への pass かを確かめる。"""
     decision = gate(run)
-    if feedback_rules(run):
+    rules = feedback_rules(run)
+    if rules:
         try:
-            editorial_feedback.require_unchanged(root, 'site', feedback_rules(run))
+            editorial_feedback.require_unchanged(root, 'site', rules)
         except (OSError, ValueError, TypeError) as error:
             decision['ok'] = False
             decision['reasons'].append(str(error))

@@ -1,7 +1,9 @@
 // 管理者専用。受信記録から返信先を取得し、確認済みのメールだけを送信する。
 import { enqueueAiDraft, getAiDraftContext, draftInput, workerConfigured, isUuid, validSubject, validBody } from './contact-ai-drafts.mjs';
 import site from '../../site/src/data/site.json' with { type: 'json' };
-const SENDER = 'manjumoto.daishi@senpai-lab.com';
+import { parsedMetadata } from './contact-http.mjs';
+import { answerRecord, answerValue } from './intake-form.mjs';
+export const SENDER = 'manjumoto.daishi@senpai-lab.com';
 const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 // 通信の各上限は25秒。処理を開始できる時間と、人が照合できる時間に余裕を持たせる。
 const SEND_START_LIMIT_MS = 3 * 60 * 1000;
@@ -11,6 +13,10 @@ const reconcileCutoff = () => new Date(Date.now() - RECONCILE_WAIT_MS).toISOStri
 function recipient(contact) {
   const address = contact?.email || contact?.person_email || '';
   return address.length <= 254 && EMAIL.test(address) ? address : '';
+}
+
+function replyBcc(mode, to) {
+  return mode === 'both' && to.toLowerCase() !== SENDER ? SENDER : null;
 }
 
 function gmailConfigured(env) {
@@ -35,7 +41,7 @@ export async function getReplyContext(env, contact, params) {
     result.history = (await d1.prepare('SELECT r.*,d.mode,d.bcc,d.thread_id FROM contact_replies r LEFT JOIN contact_reply_delivery d ON d.reply_id=r.id WHERE r.contact_id=? ORDER BY r.created_at DESC,r.id DESC LIMIT 50 OFFSET ?')
       .bind(contact.id, (page - 1) * 50).all()).results ?? [];
     result.lastSent = await d1.prepare(`SELECT r.id,r.subject,r.updated_at,r.created_at FROM contact_replies r LEFT JOIN contact_reply_delivery d ON d.reply_id=r.id
-      WHERE r.contact_id=? AND r.status='sent' AND (d.mode='both' OR (d.mode IS NULL AND r.recipient<>?)) ORDER BY r.created_at DESC,r.id DESC LIMIT 1`).bind(contact.id,SENDER).first();
+      WHERE r.contact_id=? AND r.id<>r.contact_id AND r.status='sent' AND (d.mode='both' OR (d.mode IS NULL AND r.recipient<>?)) ORDER BY r.created_at DESC,r.id DESC LIMIT 1`).bind(contact.id,SENDER).first();
     const unresolved = await d1.prepare(`SELECT r.id,r.subject,r.body,r.recipient,r.status,r.updated_at,d.mode,d.bcc FROM contact_replies r LEFT JOIN contact_reply_delivery d ON d.reply_id=r.id
       WHERE r.contact_id=? AND r.status IN ('sending','uncertain') ORDER BY r.created_at DESC,r.id DESC`).bind(contact.id).all();
     const cutoff = reconcileCutoff();
@@ -176,12 +182,11 @@ export async function handleContactReply(form, env) {
   const mode = form.get('send_mode') ?? 'both';
   const to = mode === 'self' ? SENDER : recipient(contact);
   if (!['both','self'].includes(mode) || !to) return {ok:false,error:'有効な返信先と送信方法を確認してください。'};
-  if (!isUuid(nonce) || !validSubject(subject) || !validBody(body) || form.get('send_confirm') !== 'yes') return { ok: false, error: '件名・本文・送信の確認を入力してください。' };
-  const bcc = mode === 'both' && to.toLowerCase() !== SENDER ? SENDER : null;
+  if (!isUuid(nonce) || nonce === id || !validSubject(subject) || !validBody(body) || form.get('send_confirm') !== 'yes') return { ok: false, error: '件名・本文・送信の確認を入力してください。' };
+  const bcc = replyBcc(mode, to);
   const reply = { id: nonce, recipient: to, subject: subject.trim(), body, bcc };
   if (mode === 'both' && contact.source_id?.startsWith('gmail:')) {
-    let meta;
-    try { meta=JSON.parse(contact.metadata || '{}'); } catch {}
+    const meta = parsedMetadata(contact);
     if (typeof meta?.gmailThreadId === 'string' && /^[A-Za-z0-9_-]{1,300}$/.test(meta.gmailThreadId) && typeof meta.rfcMessageId === 'string' && /^<[^<>\s\x00-\x1f\x7f]{1,500}>$/.test(meta.rfcMessageId)) {
       reply.threadId=meta.gmailThreadId;reply.reference=meta.rfcMessageId;
     }
@@ -221,15 +226,15 @@ async function reserveAndDeliver(env, id, reply, mode) {
 
 // フォームに保存された原本から受付控えを組み立てる。再送で回答・宛先を書き換えない。
 function formReceiptBody(contact, hasRecipient) {
-  const metadata = JSON.parse(contact.metadata || '{}');
-  const details = (Array.isArray(metadata.answers) ? metadata.answers : []).map(answer => {
-    const value = Array.isArray(answer.value) ? answer.value.join('、') : String(answer.value ?? '');
+  const metadata = parsedMetadata(contact);
+  const details = (Array.isArray(metadata.answers) ? metadata.answers : []).map(answerRecord).map(answer => {
+    const value = answerValue(answer.value, '、');
     return value.trim() ? `${answer.title}\n${value}` : '';
   }).filter(Boolean).join('\n\n');
   const opening = hasRecipient
-    ? 'このたびはSenpAI Labへお問い合わせいただき、誠にありがとうございます。\nご相談を受け付けました。内容を確認のうえ、順次メールでご連絡いたします。\n入力内容の修正や追加がございましたら、このメールにご返信ください。'
+    ? `このたびは${site.brand}へお問い合わせいただき、誠にありがとうございます。\nご相談を受け付けました。内容を確認のうえ、順次メールでご連絡いたします。\n入力内容の修正や追加がございましたら、このメールにご返信ください。`
     : '新しいフォームのお問い合わせを受け付けました。返信用メールアドレスが有効でないため、申込者への控えは送信できません。';
-  return `${opening}\n\n【ご入力内容の控え】\n${details || contact.body || '（記入内容なし）'}\n\nSenpAI Lab\nhttps://senpai-lab.com/`;
+  return `${opening}\n\n【ご入力内容の控え】\n${details || contact.body || '（記入内容なし）'}\n\n${site.brand}\nhttps://senpai-lab.com/`;
 }
 
 export async function sendFormReceipt(env, id) {
@@ -237,8 +242,8 @@ export async function sendFormReceipt(env, id) {
   if (!contact) throw new Error('フォームの受信記録が見つかりません。');
   const to = recipient(contact);
   const mode = to ? 'both' : 'self';
-  const bcc = to && to.toLowerCase() !== SENDER ? SENDER : null;
+  const bcc = replyBcc(mode, to);
   // 受付記録IDを固定の送信操作IDとして使い、トリガーの再実行や同時受信を冪等にする。
   return reserveAndDeliver(env, id, { id, recipient: to || SENDER, bcc,
-    subject: '【SenpAI Lab】お問い合わせを受け付けました（回答内容の控え）', body: formReceiptBody(contact, Boolean(to)) }, mode);
+    subject: `【${site.brand}】お問い合わせを受け付けました（回答内容の控え）`, body: formReceiptBody(contact, Boolean(to)) }, mode);
 }

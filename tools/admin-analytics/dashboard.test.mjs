@@ -49,7 +49,7 @@ test('許可された管理者の署名付きトークンのみ受け入れる',
 });
 
 test('匿名・非管理者はKVを読み込まず、キャッシュと検索掲載を拒否する', async () => {
-  const env = { ...mockEnv, ADMIN_ANALYTICS: { get() { assert.fail('未認証でKV読み取り'); } } };
+  const env = { ...mockEnv, ADMIN_ANALYTICS: { get() { assert.fail('未認証でKV読み取り'); } }, ASSETS:{ fetch(){ assert.fail('未認証で公開カタログを取得'); } } };
   for (const request of [new Request('https://senpai-lab.com/admin/analytics/'), new Request('https://senpai-lab.com/admin/analytics/', { headers: { 'Cf-Access-Authenticated-User-Email': fixtureEnv.ADMIN_EMAILS } })]) {
     const response = await onRequest({ request, env });
     assert.equal(response.status, 403);
@@ -636,7 +636,7 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
   for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
   assert.match(rendered,/重点検索の直近7日間の掲載状況/);
   assert.match(rendered,/公式URL 2番目（回答内URL順）/);
-  assert.doesNotMatch(rendered,/未観測の重点/);
+  assert.match(rendered,/未観測の重点.*Gemini.*未確認/);
 });
 
 test('認証済み情報のつながり画面は公開版の資産を取得し、失敗時も表示できる', async t => {
@@ -655,4 +655,56 @@ test('認証済み情報のつながり画面は公開版の資産を取得し�
     assert.equal(result.status,200);
     assert.match(await result.text(),/情報のつながり/);
   }
+});
+
+test('新しい公開ページは集計前でも概要・閲覧一覧へ自動掲載され、名前は公開版に追従する', async t => {
+  t.mock.method(globalThis,'fetch',fetchKeys);
+  const graph = structuredClone(journeyFixture);
+  graph.nodes.push(
+    ...Array.from({length:20},(_,i)=>({path:`/additional-${i}/`,title:`新規公開ページ${i}`,stage:'疑問・条件を確認する'})),
+    {path:'/alias/',title:'新しいページ名 <img>',stage:'入口'},
+    {path:'/zero/',title:'取得済みゼロ',stage:'入口'}
+  );
+  const data=structuredClone(snapshotV2);
+  data.scopes.ga4.current.pages['/alias']={views:5,seconds_per_view:10};
+  data.scopes.ga4.current.pages['/zero/']={views:0,seconds_per_view:0};
+  data.traffic.push({path:'/alias',views:5,change:null,seconds_per_view:10,sources:[],queries:[],sections:[],changes:[]});
+  let calls=0;
+  const env={...mockEnv,ASSETS:{fetch:async req=>{
+    assert.equal(new URL(req.url).pathname,'/content-journey.json');
+    calls++;
+    return Response.json(graph);
+  }},ADMIN_ANALYTICS:{get:async()=>data}};
+  for(const view of ['overview','traffic']){
+    const result=await onRequest({request:await request({}, {}, `https://senpai-lab.com/admin/analytics/?view=${view}`),env});
+    assert.equal(result.status,200);
+    const html=await result.text();
+    assert.match(html,/新規公開ページ19/);
+    assert.match(html,/新しいページ名 &lt;img&gt;/);
+    assert.match(html,/新規公開ページ19[\s\S]*?未取得/);
+    assert.match(html,/取得済みゼロ/);
+    if(view==='traffic'){
+      const card=html.match(/<article class="traffic-page">[\s\S]*?<\/article>/g);
+      assert.equal(card.filter(row=>row.includes('新しいページ名')).length,1);
+      assert.match(card.find(row=>row.includes('新規公開ページ19')),/<dt>閲覧<\/dt><dd class="traffic-metric-value unavailable"><strong>未取得/);
+      assert.match(card.find(row=>row.includes('取得済みゼロ')),/<dt>閲覧<\/dt><dd class="traffic-metric-value"><strong>0/);
+    } else {
+      assert.match(html,/公開ページ一覧（26件）/);
+      assert.match(html,/新規公開ページ19<\/th>|新規公開ページ19<\/td>/);
+    }
+  }
+  assert.equal(calls,2);
+  // GA4初回集計前にも公開ページと未取得表示が使える。既存の認証・KV状態は維持する。
+  const noSnapshot={...env,ADMIN_ANALYTICS:{get:async()=>null}};
+  for(const view of ['overview','traffic']){
+    const result=await onRequest({request:await request({}, {}, `https://senpai-lab.com/admin/analytics/?view=${view}`),env:noSnapshot});
+    assert.equal(result.status,200);
+    const html=await result.text();
+    assert.match(html,/新規公開ページ19/);
+    assert.match(html,/未取得/);
+  }
+  const unavailable={...env,ASSETS:{fetch:async()=>{throw Error('asset unavailable')}}};
+  const result=await onRequest({request:await request({}, {}, 'https://senpai-lab.com/admin/analytics/'),env:unavailable});
+  assert.equal(result.status,200);
+  assert.match(await result.text(),/公開版のページ一覧を取得できません/);
 });

@@ -45,6 +45,7 @@ class WeeklyReadingTest(unittest.TestCase):
                 self.assertTrue(weekly.review_section_sources(run, record, [self.source]))
                 corpus = json.loads((run / 'source-corpus.json').read_text())
                 self.assertEqual(corpus['claims'][0]['sourceId'], record['sections'][0]['sourceIds'][0])
+                self.assertEqual(corpus['claims'][0]['scope'], 'section')
                 self.assertEqual(corpus['sources'][0]['text'], self.source['text'])
                 launch.assert_called_once()
                 wait.assert_called_once()

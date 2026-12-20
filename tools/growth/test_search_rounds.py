@@ -57,7 +57,7 @@ class SearchRoundsTest(unittest.TestCase):
         priority_file = self.history / 'site/src/data/search-intents.json'
         priority_file.parent.mkdir(parents=True)
         original = json.loads((r.ROOT / 'site/src/data/search-intents.json').read_text())
-        for invalid in ('unknown', 'target', 'fixed', 'duplicate', 'goal', 'purpose'):
+        for invalid in ('unknown', 'target', 'fixed', 'duplicate', 'goal', 'purpose', 'cluster-id', 'version'):
             source = json.loads(json.dumps(original))
             cluster = source['clusters'][0]
             if invalid == 'unknown':
@@ -70,12 +70,33 @@ class SearchRoundsTest(unittest.TestCase):
                 source['clusters'][1]['focus']['web']['S190'] = 'rotation'
             elif invalid == 'goal':
                 cluster['focus']['goal'] = ''
-            else:
+            elif invalid == 'purpose':
                 cluster['focus']['purpose'] = 'recognition'
+            elif invalid == 'cluster-id':
+                source['clusters'][1]['id'] = cluster['id']
+            else:
+                source['version'] = 2
             write_json(priority_file, source)
             with patch.object(r, 'web_catalog', return_value=self.web), patch.object(r, 'questions', return_value=self.rows):
                 with self.assertRaises(ValueError):
                     r.priority_intents(self.history)
+
+    def test_focus_resolution_and_recognition_policy_share_catalog(self):
+        self.assertEqual(r.focus_for('S138')['focus']['purpose'], 'recognition')
+        self.assertNotIn('S138', r.BUYER_WEB_IDS)
+        self.assertIn('S138', r.REFERENCE_WEB_IDS)
+        self.assertIsNone(r.focus_for('S001'))
+        primary, *_ = r.editorial_intents()
+        self.assertEqual(primary['entry'], '/services/workflows/')
+        self.assertIn(self.rows['Q305']['質問'], primary['questions'])
+
+    def test_repeated_misses_require_latest_two_distinct_slots_of_same_provider(self):
+        sample = {'id': 'Q305', 'path': '/services/workflows/', 'date': DAY.isoformat(), 'hit': False}
+        a, b = ({**sample, 'provider': 'claude', 'slot': hour} for hour in (7, 13))
+        c = {**a, 'provider': 'codex'}
+        self.assertEqual(list(r.repeated_misses([a, a, c])), [])
+        self.assertEqual(list(r.repeated_misses([b, c, a])), [[a, b]])
+        self.assertEqual(list(r.repeated_misses([a, b, {**a, 'slot': 19, 'hit': True}])), [])
 
     def test_focus_is_a_tiebreaker_after_consultation_and_observation(self):
         training = {'scope':'aio','path':'/services/training/','question_id':'Q287'}
@@ -163,6 +184,16 @@ class SearchRoundsTest(unittest.TestCase):
             self.assertFalse(recorded['official_link_observed'])
             self.assertEqual((recorded['requested_model'],recorded['reasoning_effort']),('sonnet','low'))
             self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
+            # 同じIDで異なる検索語の原記録は再利用せず、退避して取得し直す。
+            path = self.target / 'web-S041.json'
+            write_json(path, {**recorded, 'query': '旧検索語'})
+            self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
+            self.assertEqual(r.read(self.target / 'attempts/web-S041.json')['query'], '旧検索語')
+            self.assertEqual(r.read(path)['query'], row['検索語'])
+            # 過去のIDを保ったまま、同じ検索語は一度の検索で複数IDに記録する。
+            path.unlink()
+            self.assertEqual(r.observe_web([row, {**row, '検索ID': 'S999'}],self.target,CONF,ORIGIN,NOW),{})
+            self.assertEqual(r.read(path)['results'], r.read(self.target / 'web-S999.json')['results'])
         with patch.object(r,'allowed',return_value=(False,'利用待ち')):
             self.assertIn('web',r.observe_web([self.web['S044']],self.target,CONF,ORIGIN,NOW))
         with patch.object(r,'allowed',return_value=(True,'確認済み')),patch.object(r.subprocess,'run',return_value=SimpleNamespace(returncode=1)):

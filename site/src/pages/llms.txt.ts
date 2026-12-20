@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro'
 import { articlePath, articles } from '../data/articles'
-import { canonicalUrl, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
+import { canonicalUrl, policyPages, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 // 公開本文と同じデータからAIエージェント向けの参照先を案内する。
 export const GET: APIRoute = () => {
@@ -29,8 +29,7 @@ export const GET: APIRoute = () => {
     ...articles.map(article => `- [${article.title}](${canonicalUrl(articlePath(article.slug))}): ${article.description}`),
     '',
     '## サイトの方針',
-    `- [AI活用方針](${canonicalUrl('/ai-policy/')})`,
-    `- [プライバシーポリシー](${canonicalUrl('/privacy/')})`,
+    ...policyPages.map(policy => `- [${policy.title}](${canonicalUrl(policy.path)})`),
     '',
   ]
   return new Response(links.join('\n'), { headers })

@@ -252,9 +252,13 @@ test('過去の質問ID・未知項目・回答の原文・明示的な未回答
     source:'google_form', source_id:'before-additional-question', metadata:{ answers:[
       { id:'1607681467', title:'希望する相談方法', value:'オンラインで相談したい' },
       { id:'1313540028', title:'希望日時・対面の場合の希望地域', value:'' },
+      { id:'1165904230', title:'面談しやすい曜日（複数選択可）', value:['火','木'] },
     ]},
   });
   const previousForm = renderContactPage(await getContactContext(env, new URLSearchParams({id:beforeAdditionalQuestion.id}), 'contacts'));
+  assert.doesNotMatch(previousForm, /希望日時・対面の場合の希望地域/);
+  assert.match(previousForm, /面談しやすい曜日/);
+  assert.match(previousForm, /<li>火<\/li><li>木<\/li>/);
   assert.match(previousForm, /希望する相談方法<\/dt><dd>オンラインで相談したい<\/dd>/);
   assert.match(previousForm, /その他のご質問・ご要望（任意）<\/dt><dd><span class="contact-answer-empty">（未回答）<\/span><\/dd>/);
   const unknown = await upsertContact(db, {

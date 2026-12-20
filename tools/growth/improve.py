@@ -337,8 +337,8 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
                                                   for observation in candidate.get('observations', [])]
         if daily:
             generation_context['editorial_goal'] = '実際の相談者が知りたい情報を、元ページの本人の経験・具体的な判断・手順・条件から明確にする。検索語を羅列せず、必要な場合だけ冒頭の補足文introを提案する。'
-            from search_rounds import FOCUS_BY_ID, PRIORITY_INTENTS
-            focus = next((cluster for cluster in PRIORITY_INTENTS if cluster['id'] == FOCUS_BY_ID.get(target['question_id'])), None)
+            from search_rounds import focus_for
+            focus = focus_for(target['question_id'])
             if focus:
                 generation_context['editorial_goal'] += focus['focus']['goal'] + ' この目的に沿って既存の支援内容へつなげる。'
         payload = json.dumps(generation_context, ensure_ascii=False)

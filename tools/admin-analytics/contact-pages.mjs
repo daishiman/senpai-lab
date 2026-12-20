@@ -1,25 +1,12 @@
 // 問い合わせ・連絡者の HTML レンダリング。CSP で JavaScript を禁止しているため、
 // HTML とインライン CSS のみで動作する。全外部データを escape() でエスケープする。
 import { badge, escape, number, statTile, tableFrame } from './charts.mjs';
-import intakeForm from './intake-form.json' with { type: 'json' };
+import { intakeForm, intakeByKey, intakeField, answerValue, answerRecord } from './intake-form.mjs';
+import { parsedMetadata } from './contact-http.mjs';
 
 const STATUS_LABELS = { new: '新規', in_progress: '対応中', resolved: '対応済み', archived: 'アーカイブ' };
 const STATUS_TONES = { new: 'warning', in_progress: 'serious', resolved: 'good', archived: 'neutral' };
 const SOURCE_LABELS = { google_form: 'Googleフォーム', line: 'LINE', gmail:'Gmail', manual: '手動' };
-const intakeFields = intakeForm.sections.flatMap((section, sectionIndex) =>
-  section.items.map((item, itemIndex) => ({ ...item, sectionIndex, itemIndex })))
-  .concat(intakeForm.retiredItems.map((item,itemIndex) => ({ ...item, sectionIndex: intakeForm.sections.length-1, itemIndex: itemIndex+100, retired: true })));
-// 質問名を変更する前に保存された、IDのない回答も同じ区分で表示する。
-const previousTitles = {
-  services: ['相談したいサービス・プラン（複数選択可）'],
-  intent: ['相談したいこと（複数選択可）'],
-  message: ['相談したいこと'],
-};
-const intakeByTitle = new Map(intakeFields.flatMap(field =>
-  [field.title, ...(previousTitles[field.key] ?? [])].map(title => [title, field])));
-const intakeById = new Map(intakeFields.flatMap(field =>
-  [field.verifiedId, field.existingId].filter(id => id != null).map(id => [String(id), field])));
-const intakeByKey = new Map(intakeFields.map(field => [field.key, field]));
 const metadataKeys = new Set(['timestamp', 'responseId', 'formTitle']);
 
 function statusBadge(status) {
@@ -63,23 +50,6 @@ function truncate(text, max = 120) {
   return clean.length > max ? clean.slice(0, max) + '…' : clean;
 }
 
-function parsedMetadata(contact) {
-  try {
-    const value = JSON.parse(contact.metadata || '{}');
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  } catch { return {}; }
-}
-
-function answerValue(value) {
-  if (Array.isArray(value)) return value.map(item => Array.isArray(item) ? item.map(answerValue).join('、') : answerValue(item)).join('\n');
-  if (value !== null && typeof value === 'object') return JSON.stringify(value, null, 2);
-  return String(value ?? '');
-}
-
-function intakeField(answer) {
-  return intakeById.get(String(answer?.id ?? '')) ?? intakeByTitle.get(answer?.title);
-}
-
 function choiceList(values, className = 'contact-answer-choices') {
   return `<ul class="${className}">${values.map(value => `<li>${escape(answerValue(value)) || '<span class="contact-answer-empty">（未回答）</span>'}</li>`).join('')}</ul>`;
 }
@@ -90,18 +60,6 @@ function answerMarkup(value, field) {
   }
   const text = answerValue(value);
   return text.trim() ? escape(text) : '<span class="contact-answer-empty">（未回答）</span>';
-}
-
-function answerRecord(answer) {
-  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
-    return { title: '項目名なし', value: answer };
-  }
-  const field = intakeField(answer);
-  return {
-    title: typeof answer.title === 'string' && answer.title.trim() ? answer.title : field?.title ?? (answer.id ? `項目ID ${answer.id}` : '項目名なし'),
-    value: answer.value,
-    field,
-  };
 }
 
 function formAnswerGroup(title, records) {
@@ -146,15 +104,15 @@ function intakeSummary(contact) {
   const savedValue = key => {
     const answer = answers.find(item => intakeField(item)?.key === key);
     if (answer) return answer.value;
-    const title = intakeByKey.get(key)?.title;
-    const previous = (previousTitles[key] ?? []).map(oldTitle => metadata[oldTitle]).find(value => value != null);
-    return metadata[title] ?? previous ?? (key === 'company' ? metadata['会社名'] : undefined);
+    const field = intakeByKey.get(key);
+    const previous = (field?.previousTitles ?? []).map(oldTitle => metadata[oldTitle]).find(value => value != null);
+    return metadata[field?.title] ?? previous ?? (key === 'company' ? metadata['会社名'] : undefined);
   };
   const selectedServices = savedValue('services');
   return {
     company: answerValue(savedValue('company')).trim(),
     role: answerValue(savedValue('role')).trim(),
-    services: (Array.isArray(selectedServices) ? selectedServices : [selectedServices]).map(answerValue).filter(value => value.trim()),
+    services: (Array.isArray(selectedServices) ? selectedServices : [selectedServices]).map(value => answerValue(value)).filter(value => value.trim()),
   };
 }
 
@@ -167,7 +125,9 @@ function replyHistory(replies, contactId, personId) {
     const [tone, label] = states[reply.status] ?? ['neutral','不明'];
     const contactLink = personId ? `<a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(reply.contact_id))}">受信記録へ</a>` : '';
     const retryLink = reply.status === 'failed' ? `<a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(reply.contact_id))}&retry=${escape(encodeURIComponent(reply.id))}#reply">内容を再編集</a>` : '';
-    const mode = reply.mode==='self' ? '自分への確認送信' : reply.mode==='both' ? '先方と自分へ送信' : '以前の返信';
+    const receipt = reply.id === reply.contact_id;
+    const destination = reply.mode==='self' ? '自分への確認送信' : reply.mode==='both' ? '先方と自分へ送信' : '以前の返信';
+    const mode = receipt ? '自動受付メール・' + destination : destination;
     const receiptMissing = reply.status==='sent' && !reply.provider_id;
     const labelNote = receiptMissing && reply.mode!=='self' ? '<p class="muted">Gmailの受付IDが未復旧です。フォームの連絡者以外から返信が届いた場合は、そのメールに問い合わせ用ラベル（senpai-lab/お問い合わせ）を付けると同期対象になります。</p>' : '';
     return `<article class="reply-record"><div class="contact-detail-meta">${badge(tone,label)}<time>${shortDateTime(reply.created_at)}</time>${contactLink}${retryLink}</div><h4>${escape(reply.subject)}</h4><p class="muted">${mode}・宛先 ${escape(reply.recipient)}${reply.bcc?`・控え（Bcc） ${escape(reply.bcc)}`:''}</p><details><summary>送信内容を確認</summary><pre class="contact-pre">${escape(reply.body)}</pre>${reply.provider_id ? `<p class="muted">Gmail メッセージID ${escape(reply.provider_id)}</p>` : ''}${receiptMissing?`<p class="muted">送信済みの確認記録 ${shortDateTime(reply.updated_at)}（Gmailの受付IDなし）</p>`:''}</details>${labelNote}${['sending','uncertain'].includes(reply.status) ? `<p role="status" class="notice">Gmailの送信済みメールで確認してください。照合用のメールID ${escape(reply.id)}@senpai-lab.com</p>` : ''}</article>`;
@@ -219,7 +179,7 @@ function renderReply(contact, replies) {
       <input type="hidden" name="id" value="${escape(contact.id)}"><input type="hidden" name="nonce" value="${escape(draft.nonce)}"><input type="hidden" name="ai_nonce" value="${escape(ai?.nonce)}">
       <label>件名<input name="subject" required maxlength="200" value="${escape(draft.subject)}"></label>
       <label>本文<textarea name="body" rows="10" required maxlength="10000" placeholder="お問い合わせへの返信を入力してください。">${escape(draft.body)}</textarea></label>
-      ${aiReady ? `<div class="reply-ai"><details open><summary>Codexへ渡す問い合わせ内容を確認</summary><dl class="facts"><div><dt>件名</dt><dd>${escape(replies.aiInput?.subject) || '—'}</dd></div><div><dt>本文</dt><dd><pre class="contact-pre">${escape(replies.aiInput?.inquiry) || '—'}</pre></dd></div></dl><p class="muted">保存済みの氏名・メール・電話番号などを伏せています。取引先名、住所など、残っている非公開情報はAI下書きの作成前に確認してください。必要な場合は手入力で返信できます。</p></details><label>AIへの補足指示（任意）<textarea name="guidance" maxlength="1000" rows="2" placeholder="例：オンラインでの打ち合わせを提案する"></textarea></label><p class="muted">補足指示もCodexへ渡されます。必要な指示だけを記入してください。</p><label class="reply-check"><input type="checkbox" name="ai_confirm" value="yes">問い合わせ内容の必要部分をMacのCodexへ渡して下書きを作成することを確認しました。</label><button type="submit" name="operation" value="reply_ai" formnovalidate class="reply-secondary"${active?' disabled':''}>AIで返信文を作成（Codex）</button></div>` : `<p class="muted">${escape(replies.aiError || 'AI下書きはCodex連携設定後に利用できます。追加のAI API契約は不要です。')}</p>`}
+      ${aiReady ? `<div class="reply-ai"><details open><summary>Codexへ渡す問い合わせ内容を確認</summary><dl class="facts"><div><dt>件名</dt><dd>${escape(replies.aiInput?.subject) || '—'}</dd></div><div><dt>本文</dt><dd><pre class="contact-pre">${escape(replies.aiInput?.inquiry) || '—'}</pre></dd></div></dl><p class="muted">保存済みの氏名・メール・電話番号などを伏せています。取引先名、住所など、残っている非公開情報を確認してください。個人情報の開示・訂正・利用停止等の請求や本人確認資料はAIに渡さず、手入力で返信してください。</p></details><label>AIへの補足指示（任意）<textarea name="guidance" maxlength="1000" rows="2" placeholder="例：オンラインでの打ち合わせを提案する"></textarea></label><p class="muted">補足指示もCodexへ渡されます。必要な指示だけを記入してください。</p><label class="reply-check"><input type="checkbox" name="ai_confirm" value="yes">入力内容と補足指示を確認し、個人情報に関する請求や本人確認資料を含まない必要な情報だけをMacのCodexへ渡します。</label><button type="submit" name="operation" value="reply_ai" formnovalidate class="reply-secondary"${active?' disabled':''}>AIで返信文を作成（Codex）</button></div>` : `<p class="muted">${escape(replies.aiError || 'AI下書きはCodex連携設定後に利用できます。追加のAI API契約は不要です。')}</p>`}
       ${gmailReady ? `<fieldset class="reply-destinations"><legend>送信先</legend>${recipient?`<label class="reply-check"><input type="radio" name="send_mode" value="both"${sendMode==='both'?' checked':''}>先方へ送信・自分へ控え${recipient.toLowerCase()===sender.toLowerCase()?'（同一アドレスのため1通）':`（Bcc ${escape(sender)}）`}</label>`:''}<label class="reply-check"><input type="radio" name="send_mode" value="self"${sendMode==='self'?' checked':''}>自分だけに確認送信（${escape(sender)}）</label></fieldset><label class="reply-check"><input type="checkbox" name="send_confirm" value="yes" required>宛先と本文を確認しました。</label><button type="submit" name="operation" value="reply_send"${blocked?' disabled':''}>Gmailから送信する</button>` : `<p class="muted">${escape(replies.error || '管理画面から送信するにはGmailの認証設定が必要です。')}</p>`}
       </form>${blocked?'':`${recipient?`<p><a href="${escape(compose(recipient,recipient.toLowerCase()!==sender.toLowerCase()))}" target="_blank" rel="noopener noreferrer">Gmailでメールを作成する（先方と自分へ）</a></p>`:''}<p><a href="${escape(compose(sender,false))}" target="_blank" rel="noopener noreferrer">Gmailで自分宛ての確認メールを作成する</a></p><p class="muted">Gmailの画面から直接送信した内容は、管理画面の返信履歴に保存されません。</p>`}
     ${ai?.usage ? `<details><summary>AIの今月の利用状況</summary><dl class="facts"><div><dt>作成要求</dt><dd>${number(ai.usage.requests)}</dd></div><div><dt>作成試行回数</dt><dd>${number(ai.usage.attempts)}</dd></div><div><dt>作成完了</dt><dd>${number(ai.usage.completed)}</dd></div></dl></details>` : ''}

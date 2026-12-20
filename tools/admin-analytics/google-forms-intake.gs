@@ -2,9 +2,36 @@
 // google-forms-intake.mjs で質問定義を埋め込んでから、既存フォームのバインドスクリプトに追加する。
 var INTAKE_FORM_SCHEMA = /* INTAKE_SCHEMA */;
 
-function configureIntakeForm() {
+function activeIntakeForm_() {
   var form = FormApp.getActiveForm();
-  if (!form || form.getId() !== '1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A') throw new Error('対象の相談フォームを確認してください。');
+  if (!form || form.getId() !== INTAKE_FORM_SCHEMA.formId) throw new Error('対象の相談フォームを確認してください。');
+  return form;
+}
+
+// 配送の有効化と質問の更新で、同じ案内文を使う。
+function applyIntakePresentation_(form, receiptsEnabled) {
+  var notice = receiptsEnabled ? '\n' + INTAKE_FORM_SCHEMA.receiptNotice : '';
+  form.setDescription(INTAKE_FORM_SCHEMA.description + notice);
+  form.setConfirmationMessage(INTAKE_FORM_SCHEMA.confirmation + notice);
+}
+
+function intakeTextValidations_() {
+  var slots = [];
+  for (var hour = 0; hour < 24; hour++) {
+    slots.push(String(hour).padStart(2, '0') + ':00[〜～-]' + String(hour + 1).padStart(2, '0') + ':00');
+  }
+  // 月ごとの日数と2000〜2099年のうるう日を含め、実在する日付の1時間枠に限る。
+  var calendarDate = '(20[0-9]{2}/((0[13578]|1[02])/(0[1-9]|[12][0-9]|3[01])|(0[469]|11)/(0[1-9]|[12][0-9]|30)|02/(0[1-9]|1[0-9]|2[0-8]))|20(00|0[48]|[2468][048]|[13579][26])/02/29)';
+  return {
+    email: FormApp.createTextValidation().requireTextIsEmail().build(),
+    url: FormApp.createTextValidation().requireTextIsUrl().build(),
+    'hour-slot': FormApp.createTextValidation().requireTextMatchesPattern('^' + calendarDate + ' (' + slots.join('|') + ')$')
+      .setHelpText('例：2026/12/22 10:00〜11:00 のように、日本時間で1時間の候補枠をご記入ください。').build()
+  };
+}
+
+function configureIntakeForm() {
+  var form = activeIntakeForm_();
   var props = PropertiesService.getScriptProperties();
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) throw new Error('別の設定処理が実行中です。');
@@ -22,7 +49,9 @@ function configureIntakeForm() {
     var resolved = {}, used = {};
     specs.forEach(function(spec) {
       var storedId = props.getProperty('INTAKE_ITEM_'+spec.key);
-      var targetId = spec.existingId || storedId || (spec.retired && spec.verifiedId);
+      // プロパティ未設定でも確認済みIDが現存していれば名称変更前の質問を再利用する。
+      var verifiedExists = spec.verifiedId && old.some(function(item) { return String(item.getId()) === String(spec.verifiedId); });
+      var targetId = spec.existingId || storedId || ((verifiedExists || spec.retired) && spec.verifiedId);
       var matches = old.filter(function(item) { return targetId ? String(item.getId()) === String(targetId) : item.getTitle() === spec.title; });
       if (spec.retired && !matches.length && !storedId) return;
       if ((targetId && matches.length !== 1) || matches.length > 1) throw new Error('質問を確認してください: '+spec.title);
@@ -34,6 +63,7 @@ function configureIntakeForm() {
     });
     var unrecognized = old.filter(function(item) { return !used[item.getId()]; });
     if (unrecognized.length) throw new Error('未対応の既存項目があります: '+unrecognized.map(function(item){return item.getTitle();}).join(' / '));
+    var validations = intakeTextValidations_();
     specs.filter(function(spec){return !spec.retired || resolved[spec.key];}).forEach(function(spec, index) {
       var item = resolved[spec.key];
       if (!item) {
@@ -59,16 +89,8 @@ function configureIntakeForm() {
       if (spec.type === 'TEXT') {
         field = item.asTextItem();
         if (spec.validation) {
-          var validation = FormApp.createTextValidation();
-          if (spec.validation === 'email') validation.requireTextIsEmail();
-          if (spec.validation === 'url') validation.requireTextIsUrl();
-          if (spec.validation === 'hour-slot') {
-            var slots=[];
-            for (var hour=0;hour<24;hour++) slots.push(String(hour).padStart(2,'0')+':00[〜～-]'+String(hour+1).padStart(2,'0')+':00');
-            validation.requireTextMatchesPattern('^20[0-9]{2}/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01]) ('+slots.join('|')+')$')
-              .setHelpText('例：2026/12/22 10:00〜11:00 のように、日本時間で1時間の候補枠をご記入ください。');
-          }
-          field.setValidation(validation.build());
+          if (!validations[spec.validation]) throw new Error('未対応の入力検査: ' + spec.validation);
+          field.setValidation(validations[spec.validation]);
         }
       } else if (spec.type === 'PARAGRAPH_TEXT') field = item.asParagraphTextItem();
       else if (spec.type === 'CHECKBOX' || spec.type === 'MULTIPLE_CHOICE') {
@@ -82,9 +104,8 @@ function configureIntakeForm() {
     });
     resolved.section_retired_schedule.asPageBreakItem().setGoToPage(FormApp.PageNavigationType.SUBMIT);
     props.setProperties({EMAIL_ITEM_ID:String(resolved.email.getId()),MESSAGE_ITEM_ID:String(resolved.message.getId()),NAME_ITEM_ID:String(resolved.name.getId()),SUBJECT_ITEM_ID:String(resolved.services.getId())});
-    form.setDescription(INTAKE_FORM_SCHEMA.description);
+    applyIntakePresentation_(form, Boolean(props.getProperty('FORM_RECEIPT_FROM')));
     form.setShuffleQuestions(false).setProgressBar(true);
-    form.setConfirmationMessage('お問い合わせいただき、ありがとうございます。\nご相談を受け付けました。ご入力のメールアドレスへ受付内容の控えをお送りします。内容を確認のうえ、順次ご連絡いたします。');
     Logger.log('相談フォームの項目を設定しました。質問数: '+INTAKE_FORM_SCHEMA.sections.reduce(function(n,s){return n+s.items.length;},0));
     listFormFields();
   } finally { lock.releaseLock(); }

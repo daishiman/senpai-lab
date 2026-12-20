@@ -2,6 +2,7 @@ import { z } from 'astro/zod'
 import config from '../data/site.json'
 import theme from '../data/theme.json'
 import overrides from '../data/seo-overrides.json'
+import policies from '../data/policies.json'
 
 const text = z.string().trim().min(1)
 export const pageOverrides = z.record(z.string(), z.strictObject({
@@ -11,6 +12,16 @@ export const pageOverrides = z.record(z.string(), z.strictObject({
   intro: text.max(180).optional(),
 })).parse(overrides)
 const slug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+export const policyPages = z.array(z.strictObject({
+  path: z.string().regex(/^\/[a-z0-9]+(?:-[a-z0-9]+)*\/$/),
+  title: text,
+  description: text,
+  titleParts: z.array(text).min(2).optional(),
+}).refine(policy => !policy.titleParts || policy.titleParts.join('') === policy.title,
+  '運営方針のタイトルと表示用の分割が一致していません。')).min(1).refine(
+  items => new Set(items.map(item => item.path)).size === items.length,
+  '運営方針のURLが重複しています。',
+).parse(policies)
 const origin = z.url().refine(value => {
   const parsed = new URL(value)
   return parsed.protocol === 'https:' && value === parsed.origin
@@ -69,7 +80,7 @@ const service = z.object({
   description: text,
   rationale: z.array(text).min(1).optional(),
   supportItems: z.array(z.object({ title: text, description: text })).min(1),
-  prices: z.array(servicePrice).optional(),
+  prices: z.array(servicePrice).min(1).optional(),
   scenarios: z.array(text).min(1),
   example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
   examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
@@ -77,6 +88,19 @@ const service = z.object({
   approach: z.array(z.object({ title: text, description: text })).min(1),
   agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional(), deliveryNote: text.optional() }),
 })
+export type Service = z.infer<typeof service>
+
+export const priceUnitLabels = { month: '月', 'two-hours': '2時間', project: '案件' } as const
+const yenFormat = new Intl.NumberFormat('ja-JP')
+
+export function formatYen(amount: number) {
+  return `${yenFormat.format(amount)}円`
+}
+
+export function sharedMinimumMonths(prices: ServicePrice[]) {
+  const months = prices[0]?.minimumMonths
+  return months && prices.every(price => price.minimumMonths === months) ? months : undefined
+}
 
 // 代表本人のアカウントだけを持つ。Peatixはグループ（団体）のページなので works.ts で管理する。
 export const personalProfileIds = ['youtube', 'note', 'x', 'facebook', 'threads', 'instagram', 'linkedin'] as const
@@ -132,6 +156,7 @@ export const site = z.object({
     label: text,
     initialConsultation: text,
     meeting: text,
+    schedule: z.object({ candidateInstruction: text, locationInstruction: text }),
     lineUrl: lineUrl.nullable(),
     formUrl: formUrl.nullable(),
     preparation: z.array(text).min(1),
