@@ -177,8 +177,6 @@ export async function handleContactReply(form, env) {
   const to = mode === 'self' ? SENDER : recipient(contact);
   if (!['both','self'].includes(mode) || !to) return {ok:false,error:'有効な返信先と送信方法を確認してください。'};
   if (!isUuid(nonce) || !validSubject(subject) || !validBody(body) || form.get('send_confirm') !== 'yes') return { ok: false, error: '件名・本文・送信の確認を入力してください。' };
-  const timestamp = Date.now();
-  const now = new Date(timestamp).toISOString();
   const bcc = mode === 'both' && to.toLowerCase() !== SENDER ? SENDER : null;
   const reply = { id: nonce, recipient: to, subject: subject.trim(), body, bcc };
   if (mode === 'both' && contact.source_id?.startsWith('gmail:')) {
@@ -188,6 +186,15 @@ export async function handleContactReply(form, env) {
       reply.threadId=meta.gmailThreadId;reply.reference=meta.rfcMessageId;
     }
   }
+  return reserveAndDeliver(env, id, reply, mode);
+}
+
+// 受付確認と管理者の返信で、同じ配送予約・履歴・不確定時の扱いを共用する。
+async function reserveAndDeliver(env, id, reply, mode) {
+  const d1 = env.ADMIN_CONTACTS;
+  const timestamp = Date.now();
+  const now = new Date(timestamp).toISOString();
+  const { id: nonce, body, bcc } = reply;
   // 未確定の送信がある連絡は、別nonceでも予約させない。判定と登録を単一SQLにする。
   const claim = await d1.prepare(`INSERT OR IGNORE INTO contact_replies(id,contact_id,recipient,subject,body,status,created_at,updated_at)
     SELECT ?,?,?,?,?,'sending',?,? WHERE NOT EXISTS (SELECT 1 FROM contact_replies WHERE contact_id=? AND status IN ('sending','uncertain'))
@@ -203,11 +210,35 @@ export async function handleContactReply(form, env) {
     await d1.prepare("UPDATE contact_replies SET status='failed',updated_at=? WHERE id=?").bind(new Date().toISOString(),nonce).run();
     return {ok:true,id};
   }
-  const delivered = await deliverGmail(env, reply, timestamp + SEND_START_LIMIT_MS);
+  const delivered = gmailConfigured(env) ? await deliverGmail(env, reply, timestamp + SEND_START_LIMIT_MS) : { status: 'failed' };
   await d1.batch([
     d1.prepare('UPDATE contact_replies SET status=?,provider_id=?,updated_at=? WHERE id=? AND status=\'sending\'')
       .bind(delivered.status, delivered.providerId ?? null, new Date().toISOString(), nonce),
     d1.prepare('UPDATE contact_reply_delivery SET thread_id=? WHERE reply_id=?').bind(delivered.threadId ?? null,nonce),
   ]);
   return { ok:true, id };
+}
+
+// フォームに保存された原本から受付控えを組み立てる。再送で回答・宛先を書き換えない。
+function formReceiptBody(contact, hasRecipient) {
+  const metadata = JSON.parse(contact.metadata || '{}');
+  const details = (Array.isArray(metadata.answers) ? metadata.answers : []).map(answer => {
+    const value = Array.isArray(answer.value) ? answer.value.join('、') : String(answer.value ?? '');
+    return value.trim() ? `${answer.title}\n${value}` : '';
+  }).filter(Boolean).join('\n\n');
+  const opening = hasRecipient
+    ? 'このたびはSenpAI Labへお問い合わせいただき、誠にありがとうございます。\nご相談を受け付けました。内容を確認のうえ、順次メールでご連絡いたします。\n入力内容の修正や追加がございましたら、このメールにご返信ください。'
+    : '新しいフォームのお問い合わせを受け付けました。返信用メールアドレスが有効でないため、申込者への控えは送信できません。';
+  return `${opening}\n\n【ご入力内容の控え】\n${details || contact.body || '（記入内容なし）'}\n\nSenpAI Lab\nhttps://senpai-lab.com/`;
+}
+
+export async function sendFormReceipt(env, id) {
+  const contact = await env.ADMIN_CONTACTS.prepare("SELECT id,email,body,metadata FROM contacts WHERE id=? AND source='google_form'").bind(id).first();
+  if (!contact) throw new Error('フォームの受信記録が見つかりません。');
+  const to = recipient(contact);
+  const mode = to ? 'both' : 'self';
+  const bcc = to && to.toLowerCase() !== SENDER ? SENDER : null;
+  // 受付記録IDを固定の送信操作IDとして使い、トリガーの再実行や同時受信を冪等にする。
+  return reserveAndDeliver(env, id, { id, recipient: to || SENDER, bcc,
+    subject: '【SenpAI Lab】お問い合わせを受け付けました（回答内容の控え）', body: formReceiptBody(contact, Boolean(to)) }, mode);
 }

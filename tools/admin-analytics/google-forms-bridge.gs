@@ -10,7 +10,7 @@ function getConfig_() {
   var props = PropertiesService.getScriptProperties();
   var config = { url: props.getProperty('WEBHOOK_URL'), secret: props.getProperty('FORM_SECRET'),
     emailId: props.getProperty('EMAIL_ITEM_ID'), bodyId: props.getProperty('MESSAGE_ITEM_ID'),
-    nameId: props.getProperty('NAME_ITEM_ID'), subjectId: props.getProperty('SUBJECT_ITEM_ID') };
+    nameId: props.getProperty('NAME_ITEM_ID'), subjectId: props.getProperty('SUBJECT_ITEM_ID'), receiptFrom: props.getProperty('FORM_RECEIPT_FROM') };
   if (config.url !== 'https://senpai-lab.com/api/contact/google-form' || !config.secret || config.secret.length < 32) {
     throw new Error('WEBHOOK_URL と FORM_SECRET を確認してください');
   }
@@ -46,7 +46,7 @@ function extractPayload_(response, config) {
   });
   var order = form.getItems().map(function(item) { return String(item.getId()); });
   answers.sort(function(a,b) { return order.indexOf(a.id) - order.indexOf(b.id); });
-  return { responseId: response.getId(), timestamp: response.getTimestamp().toISOString(), name: name, email: email, subject: subject, body: body.join('\n'), metadata: { formTitle: form.getTitle(), answers: answers } };
+  return { responseId: response.getId(), timestamp: response.getTimestamp().toISOString(), sendReceipt: Boolean(config.receiptFrom && response.getTimestamp().getTime() >= Date.parse(config.receiptFrom)), name: name, email: email, subject: subject, body: body.join('\n'), metadata: { formTitle: form.getTitle(), answers: answers } };
 }
 
 function sendToWebhook_(response, config) {
@@ -97,4 +97,18 @@ function installSyncTriggers() {
   var handlers = ScriptApp.getProjectTriggers().map(function(t) { return t.getHandlerFunction(); });
   if (handlers.indexOf('onFormSubmit') === -1) ScriptApp.newTrigger('onFormSubmit').forForm(FormApp.getActiveForm()).onFormSubmit().create();
   if (handlers.indexOf('syncResponses') === -1) ScriptApp.newTrigger('syncResponses').timeBased().everyHours(1).create();
+}
+
+// 受付メールを本番に接続した後、初回のみ開始時刻を保存する。過去回答の再同期で通知を送らない。
+function enableFormReceipts() {
+  var form = FormApp.getActiveForm();
+  if (!form || form.getId() !== '1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A') throw new Error('対象の相談フォームを確認してください。');
+  getConfig_();
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('FORM_RECEIPT_FROM')) props.setProperty('FORM_RECEIPT_FROM', new Date().toISOString());
+  var notice = '送信後は、ご入力のメールアドレスへ回答内容の控えをお送りします。';
+  var description = form.getDescription();
+  if (description.indexOf(notice) === -1) form.setDescription(description + notice);
+  form.setConfirmationMessage('お問い合わせいただき、ありがとうございます。\nご相談を受け付けました。ご入力のメールアドレスへ受付内容の控えをお送りします。内容を確認のうえ、順次ご連絡いたします。');
+  Logger.log('受付メールを有効化しました。開始時刻: ' + props.getProperty('FORM_RECEIPT_FROM'));
 }

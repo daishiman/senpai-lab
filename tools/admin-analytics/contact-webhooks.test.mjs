@@ -178,3 +178,50 @@ test('Googleフォーム受信は旧形式の任意項目を許容し、長文�
   const record=db.prepare("SELECT * FROM contacts WHERE source_id='optional-missing'").first();
   assert.equal(record.person_id,null);assert.equal(record.name,'');assert.equal(record.email,null);assert.equal(record.subject,'');assert.equal(record.body,'');
 });
+
+test('受付控えを回答者・業務Gmailへ一度だけ配送し、全回答と結果を管理画面に保存する', async t => {
+  const {env,db}=createContactFixtureDb();
+  Object.assign(env,{CONTACT_FORM_SECRET:SECRET,CONTACT_GMAIL_CLIENT_ID:'synthetic',CONTACT_GMAIL_CLIENT_SECRET:'synthetic',CONTACT_GMAIL_REFRESH_TOKEN:'synthetic'});
+  const sender='manjumoto.daishi@senpai-lab.com', sent=[];
+  let sendStatus=200;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if (url==='https://oauth2.googleapis.com/token') return Response.json({access_token:'synthetic'});
+    if (url==='https://openidconnect.googleapis.com/v1/userinfo') return Response.json({email:sender,email_verified:true});
+    assert.equal(url,'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+    const mime=Buffer.from(JSON.parse(options.body).raw,'base64url').toString('utf8');
+    sent.push({mime,body:Buffer.from(mime.split('\r\n\r\n')[1].replace(/\s/g,''),'base64').toString('utf8')});
+    return Response.json({id:'synthetic-mail',threadId:'synthetic-thread'},{status:sendStatus});
+  });
+  const data={responseId:'receipt-new',timestamp:new Date(at).toISOString(),email:'applicant@example.invalid',name:'合成の相談者',body:'相談本文',metadata:{answers:[{id:'1',title:'相談内容',value:'日報を改善したい'},{id:'2',title:'希望する支援',value:['研修','自動化']},{id:'3',title:'候補日時',value:'2026/12/22 10:00〜11:00'},{id:'4',title:'空欄',value:''}]}};
+  const send=payload=>form({request:new Request('https://senpai-lab.com/api/contact/google-form',{method:'POST',headers:{'X-Form-Secret':SECRET,'Content-Type':'application/json'},body:JSON.stringify(payload)}),env});
+  assert.equal((await send({...data,responseId:'old-no-receipt'})).status,200);
+  assert.equal((await send({...data,responseId:'string-flag',sendReceipt:'true'})).status,200);
+  assert.equal(sent.length,0);
+  const results=await Promise.all([send({...data,sendReceipt:true}),send({...data,sendReceipt:true})]);
+  assert.deepEqual(results.map(r=>r.status),[200,200]);
+  assert.equal(sent.length,1);
+  assert.match(sent[0].mime,/From: manjumoto\.daishi@senpai-lab\.com\r\nTo: applicant@example\.invalid\r\nBcc: manjumoto\.daishi@senpai-lab\.com/);
+  assert.match(sent[0].body,/お問い合わせいただき、誠にありがとうございます/);
+  assert.match(sent[0].body,/日報を改善したい/); assert.match(sent[0].body,/研修、自動化/);
+  assert.match(sent[0].body,/2026\/12\/22 10:00〜11:00/); assert.doesNotMatch(sent[0].body,/空欄/);
+  const id=(await results[0].json()).id;
+  assert.equal(db.prepare('SELECT status FROM contact_replies WHERE id=?').bind(id).first().status,'sent');
+  assert.equal(db.prepare('SELECT bcc FROM contact_reply_delivery WHERE reply_id=?').bind(id).first().bcc,sender);
+  // 再送された内容や返信先が変わっても、確定済みの控えをもう一度送らない。
+  assert.equal((await send({...data,sendReceipt:true,email:'different@example.invalid'})).status,200);
+  assert.equal(sent.length,1);
+  await send({...data,responseId:'receipt-self',email:sender,sendReceipt:true});
+  assert.match(sent.at(-1).mime,/To: manjumoto\.daishi@senpai-lab\.com/); assert.doesNotMatch(sent.at(-1).mime,/Bcc:/);
+  await send({...data,responseId:'receipt-no-email',email:'invalid',sendReceipt:true,metadata:{},body:'合成の問合せ'});
+  assert.match(sent.at(-1).body,/有効でない/); assert.match(sent.at(-1).body,/合成の問合せ/);
+  sendStatus=500;
+  const uncertain=await send({...data,responseId:'receipt-uncertain',sendReceipt:true});
+  const unknownId=(await uncertain.json()).id;
+  assert.equal(db.prepare('SELECT status FROM contact_replies WHERE id=?').bind(unknownId).first().status,'uncertain');
+  const count=sent.length;
+  await send({...data,responseId:'receipt-uncertain',sendReceipt:true}); assert.equal(sent.length,count);
+  delete env.CONTACT_GMAIL_REFRESH_TOKEN;
+  const failed=await send({...data,responseId:'receipt-failed',sendReceipt:true});
+  assert.equal(db.prepare('SELECT status FROM contact_replies WHERE id=?').bind((await failed.json()).id).first().status,'failed');
+  assert.equal(sent.length,count);
+});

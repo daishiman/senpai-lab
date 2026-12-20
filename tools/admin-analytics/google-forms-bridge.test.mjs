@@ -85,6 +85,7 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
     getItemResponses: () => itemResponses, getId: () => 'sample-intake', getTimestamp: () => new Date('2026-12-19T00:00:00Z'),
   }, { emailId: id('email'), bodyId: id('message'), nameId: id('name'), subjectId: id('services') })));
   const payload = extract();
+  assert.equal(payload.sendReceipt, false);
   assert.equal(payload.name, fixture.name);
   assert.equal(payload.email, fixture.email);
   assert.equal(payload.subject, fixture.services.join(', '));
@@ -109,4 +110,25 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.ok(selectionOnly.body.trim());
   assert.ok(selectionOnly.body.includes(`${spec('intent').title}：${fixture.intent[0]}`));
   assert.doesNotMatch(selectionOnly.body, /日報の改善について相談したい/);
+});
+
+
+test('受付メールの有効化は開始日時を維持し、開始前の回答は自動送信しない', () => {
+  const props = new Map([['WEBHOOK_URL','https://senpai-lab.com/api/contact/google-form'],['FORM_SECRET','x'.repeat(32)],['EMAIL_ITEM_ID','2'],['MESSAGE_ITEM_ID','1']]);
+  const fields = [{getId:()=>1,getTitle:()=> '相談内容',getType:()=> 'TEXT'},{getId:()=>2,getTitle:()=> '返信メール',getType:()=> 'TEXT'}];
+  const form = {description:'ご相談を受け付けています。',getId:()=> '1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A',getItems:()=>fields,getTitle:()=> 'フォーム',getDescription(){return this.description;},setDescription(value){this.description=value;},setConfirmationMessage(value){this.message=value;}};
+  const sandbox = {FormApp:{getActiveForm:()=>form},PropertiesService:{getScriptProperties:()=>({getProperty:key=>props.get(key),setProperty:(key,value)=>props.set(key,value)})},Logger:{log:()=>{}}};
+  vm.runInNewContext(readFileSync(new URL('./google-forms-bridge.gs',import.meta.url),'utf8'),sandbox);
+  sandbox.enableFormReceipts();
+  const started=props.get('FORM_RECEIPT_FROM');
+  sandbox.enableFormReceipts();
+  assert.equal(props.get('FORM_RECEIPT_FROM'),started);
+  assert.equal(form.description.split('回答内容の控え').length,2);
+  assert.match(form.message,/ありがとうございます/);
+  const payload=timestamp=>sandbox.extractPayload_({getItemResponses:()=>fields.map(item=>({getItem:()=>item,getResponse:()=> '回答'})),getId:()=> 'id',getTimestamp:()=>new Date(timestamp)},sandbox.getConfig_());
+  assert.equal(payload(Date.parse(started)-1).sendReceipt,false);
+  assert.equal(payload(Date.parse(started)).sendReceipt,true);
+  assert.equal(payload(Date.parse(started)+1).sendReceipt,true);
+  form.getId=()=> 'unrelated';
+  assert.throws(()=>sandbox.enableFormReceipts(),/対象の相談フォーム/);
 });

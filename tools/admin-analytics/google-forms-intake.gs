@@ -84,7 +84,7 @@ function configureIntakeForm() {
     props.setProperties({EMAIL_ITEM_ID:String(resolved.email.getId()),MESSAGE_ITEM_ID:String(resolved.message.getId()),NAME_ITEM_ID:String(resolved.name.getId()),SUBJECT_ITEM_ID:String(resolved.services.getId())});
     form.setDescription(INTAKE_FORM_SCHEMA.description);
     form.setShuffleQuestions(false).setProgressBar(true);
-    form.setConfirmationMessage('ご相談を受け付けました。内容を確認し、ご入力のメールアドレスへご連絡します。');
+    form.setConfirmationMessage('お問い合わせいただき、ありがとうございます。\nご相談を受け付けました。ご入力のメールアドレスへ受付内容の控えをお送りします。内容を確認のうえ、順次ご連絡いたします。');
     Logger.log('相談フォームの項目を設定しました。質問数: '+INTAKE_FORM_SCHEMA.sections.reduce(function(n,s){return n+s.items.length;},0));
     listFormFields();
   } finally { lock.releaseLock(); }
