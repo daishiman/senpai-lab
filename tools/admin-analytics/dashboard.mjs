@@ -327,6 +327,8 @@ function searchVisibilitySection(visibility) {
   const index = visibility.index;
   if (!index?.date) return '<section><h2>検索に掲載されるための公開・登録状態</h2><p class="notice">公開・登録状態の初回検査待ち</p></section>';
   const publicChecks = list(index.public_checks);
+  const favicon = publicChecks.find(row => row.path === '/')?.favicon;
+  const displayChecks = favicon ? [...publicChecks, { path: '検索結果ロゴ（公開画像）', ...favicon }] : publicChecks;
   const urls = list(index.checks);
   const published = publicChecks.find(row => row.path === '/sitemap.xml')?.published_urls;
   const registration = index.sitemap_registered === true ? '登録済み' : index.sitemap_registered === false ? '未登録' : '未確認';
@@ -369,7 +371,7 @@ function searchVisibilitySection(visibility) {
   return `<section id="search-availability"><h2>検索に掲載されるための公開・登録状態</h2>
     <p>${stateLabel} ${escape(index.detail)}</p><p class="muted">観測 ${escape(index.checked_at ?? index.date)}・Search Console URL検査の対象範囲${Array.isArray(published) ? `・公開サイトマップ ${published.length}ページ／公開予定 ${number(index.total)}ページ` : ''}</p>
     <div class="tiles">${statTile({label:'Google登録済みURL',value:index.indexed_count,note:`判定 ${number(index.judged_count)} / 対象 ${number(index.total)}ページ`})}<div class="tile"><span class="tile-label">サイトマップ登録</span><strong class="tile-value">${registration}</strong><span class="delta muted">Search Consoleで確認</span></div></div>
-    ${publicChecks.length ? dataTable(['公開検査','状態','詳細'], publicChecks.map(row => [row.path, row.status === 'ok' ? '確認済み' : row.status === 'fail' ? '要対応' : '未確認', row.detail]), {text:[1,2]}) : '<p class="muted">公開HTTPの個別検査は未取得です。</p>'}
+    ${displayChecks.length ? dataTable(['公開検査','状態','詳細'], displayChecks.map(row => [row.path, row.status === 'ok' ? '確認済み' : row.status === 'fail' ? '要対応' : '未確認', row.detail]), {text:[1,2]}) : '<p class="muted">公開HTTPの個別検査は未取得です。</p>'}
     ${hasUnregisteredBreakdown ? `<h4>未登録・判定待ちの理由</h4>${unregisteredSummary}` : ''}
     ${urls.length ? `<details class="more"><summary>URLごとの検索登録状態（${urls.length}件）</summary>${dataTable(['URL','登録状態','Googleの判定','インデックス可否','robots.txt','ページ取得'],urls.map(row=>[row.url,row.verdict === 'PASS' ? '登録済み' : ['FAIL','NEUTRAL'].includes(row.verdict) ? '未登録' : '未確認',row.coverage,inspectionState(row.indexing_state),inspectionState(row.robots_txt_state),inspectionState(row.page_fetch_state)]),{text:[1,2,3,4,5]})}</details>` : ''}
     ${index.status === 'warning' ? '<p><a href="/admin/analytics/?view=actions#action-search-availability">公開・登録の改善施策を確認する →</a></p>' : ''}</section>`;

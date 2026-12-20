@@ -45,6 +45,40 @@ class SearchVisibilityTest(unittest.TestCase):
         with patch.object(visibility, 'fetch', side_effect=[*good[:2], (b'<html>', 'text/html', [])]):
             self.assertEqual(visibility.inspect_public(ORIGIN, ['/'])[-1]['status'], 'unknown')
 
+    def test_favicon_public_image_is_checked_without_claiming_search_display(self):
+        page = visibility.Page('<title>SenpAI Lab</title><link rel="icon" href="/apple-touch-icon.png" type="image/png" sizes="180x180">')
+        robots = visibility.RobotFileParser()
+        robots.parse(['User-agent: *', 'Allow: /'])
+        image = (Path(__file__).resolve().parents[2] / 'site/public/apple-touch-icon.png').read_bytes()
+        with patch.object(visibility, 'read_response', return_value=(image, 'image/png', [])) as fetch:
+            self.assertEqual(visibility.inspect_favicon(ORIGIN, page, robots)['status'], 'ok')
+            fetch.assert_called_once_with(ORIGIN + '/apple-touch-icon.png', 1_000_000, user_agent='Googlebot-Image/1.0')
+        self.assertEqual(visibility.inspect_favicon(ORIGIN, None, robots)['status'], 'unknown')
+        self.assertEqual(visibility.inspect_favicon(ORIGIN, page, None)['status'], 'unknown')
+        self.assertEqual(visibility.inspect_favicon(ORIGIN, visibility.Page('<title>未設定</title>'), robots)['status'], 'fail')
+        for agent, path in [('Googlebot', '/'), ('Googlebot-Image', '/apple-touch-icon.png')]:
+            blocked = visibility.RobotFileParser()
+            blocked.parse(['User-agent: ' + agent, 'Disallow: ' + path])
+            self.assertEqual(visibility.inspect_favicon(ORIGIN, page, blocked)['status'], 'fail')
+        for error, expected in [(ValueError('HTTP 403'), 'fail'), (ValueError('HTTP応答を確認できません'), 'unknown')]:
+            with patch.object(visibility, 'read_response', side_effect=error):
+                self.assertEqual(visibility.inspect_favicon(ORIGIN, page, robots)['status'], expected)
+        for response in [(image, 'text/html', []), (b'bad', 'image/png', []),
+                         (image[:16], 'image/png', []), (image[:16] + bytes(8) + image[24:], 'image/png', []),
+                         (image, 'image/png', ['noindex'])]:
+            with patch.object(visibility, 'read_response', return_value=response):
+                self.assertEqual(visibility.inspect_favicon(ORIGIN, page, robots)['status'], 'fail')
+
+    def test_favicon_warning_does_not_invalidate_indexing_requirements(self):
+        home = (f'<title>SenpAI Lab</title><link rel="canonical" href="{ORIGIN}/"><link rel="icon" href="/apple-touch-icon.png" type="image/png" sizes="180x180">'.encode(), 'text/html', [])
+        robots = (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', [])
+        sitemap = (f'<urlset><url><loc>{ORIGIN}/</loc></url></urlset>'.encode(), 'application/xml', [])
+        with patch.object(visibility, 'fetch', side_effect=[home, robots, sitemap]), \
+                patch.object(visibility, 'read_response', side_effect=ValueError('HTTP 403')):
+            checks = visibility.inspect_public(ORIGIN, ['/'])
+        self.assertEqual(checks[0]['favicon']['status'], 'fail')
+        self.assertEqual(visibility.confirmed_public_urls(checks, ORIGIN), {ORIGIN + '/'})
+
     def test_url_inspection_preserves_unknown_and_sitemap_status(self):
         def inspect(payload):
             if payload['inspectionUrl'].endswith('/missing/'):

@@ -52,10 +52,10 @@ def verify_response(origin, route, expected, *, content_types, content_signal=No
     print(f"{route} HTTP 200・配信内容一致{detail}", flush=True)
 
 
-def read_response(url, limit, *, content_signal=None):
+def read_response(url, limit, *, content_signal=None, user_agent="senpai-lab-health-check/1.0"):
     """直接応答の検査と読み取り上限を配信後照合・定期監視で共有する。"""
     route = urlsplit(url).path
-    request = Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "senpai-lab-health-check/1.0"})
+    request = Request(url, headers={"Accept-Encoding": "identity", "User-Agent": user_agent})
     try:
         with build_opener(NoRedirect()).open(request, timeout=8) as response:
             if response.status != 200 or response.geturl() != url:

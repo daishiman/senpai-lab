@@ -24,6 +24,8 @@ from editorial_feedback import load_rules
 from verify_deployed import BLOCKED_ROBOTS
 from public_language import github_profile_or_repository, prohibited_terms
 
+SITE_FAVICON = ("/apple-touch-icon.png", "image/png", "180x180")
+
 REQUIRED_PAGES = {
     "/", "/about/", "/about/approach/", "/about/profile/", "/articles/", "/contact/",
     "/faq/", "/news/", "/services/", "/works/",
@@ -675,9 +677,8 @@ def verify(dist, origin, expected_routes=("/",)):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         load_rules(Path(__file__).resolve().parents[2], "site")
         failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"], config["contact"]["initialConsultation"]))
-        icon = ("/apple-touch-icon.png", "image/png", "180x180")
         for route, page in pages.items():
-            if page.favicons != [icon]:
+            if page.favicons != [SITE_FAVICON]:
                 failures.append(f"{route} 180×180の共通ファビコンを1件指定してください。")
             failures.extend(footer_content_issues(page, route, config["workflowPrinciple"], policies))
             failures.extend(dock_content_issues(page, route, config["profile"]["profiles"]))

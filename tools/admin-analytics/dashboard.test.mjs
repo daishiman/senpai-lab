@@ -75,7 +75,7 @@ test('検索登録状態の表示で NEUTRAL の区別と未登録理由別の�
       total: 5,
       sitemap_registered: true,
       public_checks: [
-        { path: '/', status: 'ok', detail: '確認済み' },
+        { path: '/', status: 'ok', detail: '確認済み', favicon: { status: 'ok', detail: '180×180 PNG・Google検索結果への反映は未確認です。' } },
         { path: '/robots.txt', status: 'ok', detail: '確認済み' },
         { path: '/sitemap.xml', status: 'ok', detail: '確認済み', published_urls: ['https://senpai-lab.com/', 'https://senpai-lab.com/article/', 'https://senpai-lab.com/policy/', 'https://senpai-lab.com/faq/', 'https://senpai-lab.com/blog/'] },
       ],
@@ -98,6 +98,8 @@ test('検索登録状態の表示で NEUTRAL の区別と未登録理由別の�
   };
   const html = page(input, 'aio');
   assert.match(html, /Google登録 2\/5件/);
+  assert.match(html, /検索結果ロゴ（公開画像）/);
+  assert.match(html, /Google検索結果への反映は未確認です/);
   assert.match(html, /送信して登録されました/);
   assert.match(html, /URL が Google に認識されていません/);
   assert.match(html, /検出 - インデックス未登録/);
