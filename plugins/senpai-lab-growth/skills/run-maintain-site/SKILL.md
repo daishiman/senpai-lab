@@ -3,7 +3,7 @@ name: run-maintain-site
 description: senpai-labのアクセスと検索語とAIO観測と週次の読みものの状況を評価して次の施策を決めたいとき、記録をDBへ取り込み根拠つきの運用報告を残したいときに使う。
 disable-model-invocation: false
 user-invocable: true
-argument-hint: "[status|insights|db|cloudflare|weekly-prepare|report] [--vault <Vault>]"
+argument-hint: "[status|measurement-refresh|insights|db|cloudflare|weekly-prepare|report] [--vault <Vault>]"
 arguments: [request, vault]
 allowed-tools:
   - Read
@@ -12,6 +12,7 @@ allowed-tools:
   - Edit(knowledge/local/**)
   - Skill
   - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run.py" --repo-root "${CLAUDE_PROJECT_DIR}" status*)'
+  - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run.py" --repo-root "${CLAUDE_PROJECT_DIR}" measurement-refresh)'
   - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run.py" --repo-root "${CLAUDE_PROJECT_DIR}" insights*)'
   - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run.py" --repo-root "${CLAUDE_PROJECT_DIR}" db*)'
   - 'Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/run.py" --repo-root "${CLAUDE_PROJECT_DIR}" cloudflare*)'
@@ -26,7 +27,7 @@ prefix: run
 effect: local-artifact
 owner: senpai-lab
 since: 2026-12-19
-version: 1.3.0
+version: 1.4.0
 manifest: workflow-manifest.json
 combinators:
   - with-goal-seek
@@ -40,7 +41,7 @@ pair: assign-growth-evaluator
 contract:
   intent: 公開発信・アクセス計測・検索傾向・AIO観測の記録から、観測と AI の見解を分けた根拠つきの運用報告と次の施策を、外部へ書き込まずに作る。
   interface:
-    command: "python3 $PLUGIN_ROOT/scripts/run.py --repo-root <repo> {status|insights|db|cloudflare|weekly --prepare-only --vault <Vault>}"
+    command: "python3 $PLUGIN_ROOT/scripts/run.py --repo-root <repo> {status|measurement-refresh|insights|db|cloudflare|weekly --prepare-only --vault <Vault>}"
     input: 対象リポジトリのルート、利用者の依頼、週次の候補を作る場合は Vault のパス
     output: knowledge/local/maintain-site/<実行ID>/report.json（schemas/run-report.schema.json）と knowledge/local/ の記録
   invariant:
@@ -61,6 +62,7 @@ reference_refs:
   - references/cloudflare-operations.md
   - ../../references/cloudflare-sources.json
   - ../../references/invariants.json
+  - ../../references/elegant-review.md
 script_refs:
   - ../../scripts/run.py
   - ../../scripts/check_invariants.py
@@ -92,14 +94,14 @@ artifact_delivery: artifact-delivery-v1
 
 # run-maintain-site
 
-senpai-lab のサイトを継続運用するためのスキル。GA4・Search Console の日次集計、Google の検索語と到達ページ、AIO の定点観測、YouTube・note の公開発信と文字起こし（X の投稿は題材候補）を、`knowledge/local/` の記録と共有DBから読み、次の施策と週次の読みものの状況を根拠つきで報告する。外部へ書き込む収集と配信は定期ジョブが受け持ち、このスキルは記録を読むサブコマンド・無料のCloudflare公式資料取得と検査を実行する。
+senpai-lab のサイトを継続運用するためのスキル。GA4・Search Console の日次集計、Google の検索語と到達ページ、AIO の定点観測、YouTube・note の公開発信と文字起こし（X の投稿は題材候補）を、`knowledge/local/` の記録と共有DBから読み、次の施策と週次の読みものの状況を根拠つきで報告する。外部へ書き込む収集と配信は定期ジョブが受け持ち、このスキルは記録を読むサブコマンド・無料のCloudflare公式資料取得と検査を実行する。Googleの実データの確認が求められた場合は、読み取り専用の `measurement-refresh` で取得・補完・設定照合・URL検査・施策再計算を一括実行する。比較基準日は明示設定または最初の正常な収集記録から決め、集計待ちと取得障害を区別する。
 
 ## 目的と出力契約
 
 - **禁則**: 事業の事実を書き換えない、根拠のない成果・料金・事例を作らない、外部 AI の回答を根拠にしない、API キーで AI を動かさない、管理データを Git・公開 HTML に出さない。全項目は「守ること」にある。
 - **ゴール**: 利用者が、いま何が観測されていて、次に何をするか（誰が・どの根拠で・どの指標で確かめるか）を報告1つで決められる状態。
 - **出力**: `knowledge/local/maintain-site/<実行ID>/` に `baseline.json`（作業前の保護対象のハッシュ値）と `report.json`（`schemas/run-report.schema.json`）。あわせて `insights`・`db`・`weekly --prepare-only` が `knowledge/local/` の下に書く記録。どれも Git の外に置く。
-- **境界**: 実行するのは `status`・`insights`・`db`・`cloudflare`・`weekly --prepare-only` と `check_invariants.py`・`check_report.py` だけ。`collect` と準備だけでない `weekly` は定期ジョブ（毎日 10:30・毎週月曜 8:00）が受け持つ。外部への影響（準備・通常実行・機能ブランチ・PR・配信の保留・X の原稿が公開未確認であること）と検証用の `--as-of` は、`references/operations.md` にまとめてある。
+- **境界**: 実行するのは `status`・`measurement-refresh`・`insights`・`db`・`cloudflare`・`weekly --prepare-only` と `check_invariants.py`・`check_report.py` だけ。`collect` と準備だけでない `weekly` は定期ジョブ（毎日 10:30・毎週月曜 8:00）が受け持つ。外部への影響（準備・通常実行・機能ブランチ・PR・配信の保留・X の原稿が公開未確認であること）と検証用の `--as-of` は、`references/operations.md` にまとめてある。
 - **事業の前提**: 主力は AI による業務の仕組み化。明石を拠点とした兵庫県内・大阪市周辺の中小企業支援、課題解決を重視する事業方針、料金、個人情報の扱い、公開できる実績は `site/src/data/site.json` などの確認済みデータを正本とする。
 
 <!-- runtime-root-contract:v1 -->
@@ -132,6 +134,7 @@ Claude Code の事前許可（`allowed-tools`）に一致するのは、`python3
 |---|---|---|---|
 | baseline | `check_invariants.py --repo-root "$REPO" baseline --out "$RUN/baseline.json"` | `baseline.json` | operate より前に1回だけ取り、ファイルができた（作業の後で取り直さない） |
 | operate | `prompts/R1-operate.md` で依頼に要るコマンドを選ぶ | 実行するコマンドの組 | `collect` と準備だけでない `weekly` を含まない |
+| measurement-refresh | `run.py --repo-root "$REPO" measurement-refresh`（Google読み取り認証が必要。管理画面同期なし） | `knowledge/local/measurement-checks/`・日次集計・分析・施策 | API応答、取得日、実測行、登録状態を記録。集計待ちは正常な待機として報告 |
 | db | `run.py --repo-root "$REPO" db` | `knowledge/local/analytics-history.sqlite3` と監視項目ごとの最新状況 | 終了コード0。読めない記録か読めない行があると終了コード1になる。件数とファイルを報告の `blocked` に残して先へ進む。DB に書けないときも1で、そのときは理由を残す |
 | cloudflare | `run.py --repo-root "$REPO" cloudflare` で公式資料の更新・未判断項目を確認する。当日正常取得済みなら再利用する | `knowledge/local/cloudflare-updates/` | URL・日時・適用条件・費用・権限・未検収の理由を記録する |
 | weekly-prepare | `run.py --repo-root "$REPO" weekly --prepare-only --vault "$VAULT"` | `knowledge/local/readings/`・`aio/`・`improvements/`・`analysis/`・`insights/` と `analytics-history.sqlite3` | Vault のパスが分かっている |
@@ -184,7 +187,7 @@ report-check と invariants が終了コード0になったら、[assign-growth-
 - AI を使う処理は、料金の条件と利用枠を確かめたうえで定期ジョブが行う。API キーでは動かさない。
 - 計測値・管理データ・AI の実行記録は `knowledge/local/` に置き、Git・公開 HTML・会話への貼り付けで外に出さない。リポジトリは公開されている。
 - `tools/growth/insights.py` の `score()` は人が承認した式。変えない（`check_invariants.py` の INV-reserved が `invariants.json` の `reserved.sha256` と照合する）。
-- `allowed-tools` で事前に許可しているのは、`status`・`insights`・`db`・`cloudflare`・`weekly --prepare-only`・2つの検査・ハッシュ値の計算だけ。`collect` と準備だけでない `weekly` は許可していないので、Claude Code では実行しようとすると利用者の確認が出る。
+- `allowed-tools` で事前に許可しているのは、`status`・`measurement-refresh`・`insights`・`db`・`cloudflare`・`weekly --prepare-only`・2つの検査・ハッシュ値の計算だけ。`collect` と準備だけでない `weekly` は許可していないので、Claude Code では実行しようとすると利用者の確認が出る。
 
 ## つまずきやすい点
 

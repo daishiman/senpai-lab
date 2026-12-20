@@ -287,13 +287,13 @@ def review_context(history, *, prefer_code_reviews=False):
             else:
                 entries = sorted(data.values(), key=published_order, reverse=True)[:3]
                 excerpt = '\n'.join(f'{item["title"]}｜{item.get("description", "")}' for item in entries)[:1200]
-        changes.append({key: item[key] for key in ('id', 'source_id', 'source_url', 'type', 'detected_at', 'title')}
+        changes.append({key: item[key] for key in ('id', 'source_id', 'source_url', 'type', 'detected_at', 'title', 'decision')}
                        | {'official_excerpt': excerpt[:1200], 'verification': event.get('verification', []),
                           'previous_ai_review': reviews.get(item['id'])})
     remote = report.get('remote_import') or {}
     return {'status': report['status'], 'checked_at': report['checked_at'], 'errors': report['errors'],
             'remote_import': {key: remote[key] for key in ('status', 'checked_at', 'errors', 'source_errors') if key in remote},
-            'pending_count': len(report['pending']), 'changes': changes}
+            'pending_count': len(report['pending']), 'deferred_count': sum(item.get('decision') == 'defer' for item in report['pending']), 'changes': changes}
 
 
 def render(report, now):

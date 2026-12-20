@@ -769,6 +769,8 @@ class InsightsTest(unittest.TestCase):
         rows = {target['id']: target['recommendation'] for target in targets}
         self.assertIn('効果測定待ち', rows[workflows]['how'])
         self.assertIn('自動改善の対象外', rows[about]['how'])
+        self.assertNotIn('日次の自動改善で', rows[workflows]['how'])
+        self.assertNotIn('日次の自動改善で', rows[about]['how'])
         self.assertEqual(rows['aio-Q104']['title'], 'AI検索で「仕組み化の専門家は誰か」への説明を事実と照合する')
         self.assertEqual(rows['aio-Q105']['title'], 'AI検索で「研修の相談先」の出典になる')
         self.assertIn(f'観測 {END}', rows['aio-Q105']['evidence'][0])
@@ -784,7 +786,7 @@ class InsightsTest(unittest.TestCase):
         observed.assert_called_once_with(self.history, END, ORIGIN)
         row = next(row for row in result['recommendations'] if row['id'] == 'aio-Q265')
         self.assertEqual((row['executable'], row['automation'], row['evidence']),
-                         (True, 'auto', [f'Codexの観測 {END}・前回と同じ質問を比較・公式URL 0件']))
+                         (True, 'auto', [f'Codexの観測 {END}・前回と同じ質問を比較・公式URL 0件', '改善検討先 /services/ai-adoption/']))
 
     def test_aio_signals_fall_back_to_no_candidates_when_observations_are_unreadable(self):
         """T15: AIO の観測が読めないときは、候補なしとして管理画面の推奨を止めない。"""
@@ -800,10 +802,34 @@ class InsightsTest(unittest.TestCase):
         signals = [registered, same_day, unregistered]
         index = {'ready_since': {f'{ORIGIN}/services/ai-adoption/': f'{END - timedelta(days=1)}T09:00:00+09:00',
                                  f'{ORIGIN}/services/training/': f'{END}T09:00:00+09:00'}}
-        self.assertEqual(insights.registered_aio_signals(signals, index, ORIGIN, END), [registered])
+        self.assertEqual(insights.registered_aio_signals(signals, index, ORIGIN, END), [{**registered, 'registered_since': index['ready_since'][ORIGIN + registered['path']]}])
         # 登録状況の記録が無いときは絞らない。記録はあっても登録済みのページが無ければ、すべて除く。
         self.assertEqual(insights.registered_aio_signals(signals, {}, ORIGIN, END), signals)
         self.assertEqual(insights.registered_aio_signals(signals, {'ready_since': {}}, ORIGIN, END), [])
+
+    def test_newly_registered_page_waits_before_automatic_edit(self):
+        signal = aio_signal('Q105', '/services/training/', '研修の相談先')
+        signal['registered_since'] = f'{END - timedelta(days=1)}T09:00:00+09:00'
+        row = insights.improvement_targets([], [signal], [], END)[0]
+        self.assertEqual((row['blocked'], row['executable'], row['recommendation']['automation']), ('registration-wait', False, 'semi'))
+        self.assertIn('7日後', row['recommendation']['how'])
+        self.assertFalse(insights.improvement_targets([], [signal], [], END + timedelta(days=6))[0]['executable'])
+        signal['observations'][0]['observed_on'] = (END + timedelta(days=6)).isoformat()
+        signal['observations'][1]['observed_on'] = (END + timedelta(days=7)).isoformat()
+        self.assertTrue(insights.improvement_targets([], [signal], [], END + timedelta(days=7))[0]['executable'])
+
+    def test_initial_observation_hides_expected_prestart_shortage_but_keeps_actual_gap(self):
+        info = {'origin': ORIGIN, 'scopes': {'overall': scope({}, {}, missing=['2026-12-10', '2026-12-13']),
+                                            'ga4': {**scope({}, {}, missing=['2026-12-13']), 'collection': {'empty_days': ['2026-12-13'], 'destination_api_days': 1}}}}
+        write(self.history / 'collection/2026-12-12.json', {'date': '2026-12-12', 'origin': ORIGIN, 'configured': ['GA4', 'Search Console'], 'exit_code': 0})
+        write(self.history / 'measurement-checks/2026-12-13T100000.json', {'checks': {'recent_visits': {'status': 'ok', 'value': []}, 'click_dimension_registered': {'status': 'ok', 'value': True}}})
+        status = insights.system_status(self.history, self.private, ['GA4', 'Search Console'], info)
+        self.assertTrue(status['measurement_warming'])
+        rows = {row['id']: row for row in insights.candidates(info, {'queries': []}, [], [], [], status, END)}
+        self.assertIn('measurement-warmup', rows)
+        self.assertIn('gap-overall', rows)
+        self.assertNotIn('2026-12-10', rows['gap-overall']['evidence'][0])
+        self.assertNotIn('ga4-empty-days', rows)
 
     def test_build_hides_aio_candidates_for_pages_not_yet_registered(self):
         """管理画面は週次の自動改善と同じ関数で、検索登録の前のページの AIO 候補を推奨から除く。"""

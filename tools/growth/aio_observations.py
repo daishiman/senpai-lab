@@ -320,6 +320,7 @@ def candidates(history, end, origin):
         now = evidence(record, rows[identifier], origin)
         if now is None:
             continue
+        now['observed_on'] = end.isoformat()
         # 直前の同一質問・同一プロバイダーの有効観測と比較する。
         previous = None
         for past in sorted((history / 'aio').glob(f'*/{file.name}'), reverse=True):
@@ -330,6 +331,7 @@ def candidates(history, end, origin):
                 continue
             previous = evidence(past_record, rows[identifier], origin)
             if previous and previous['provider'] == now['provider']:
+                previous['observed_on'] = past.parent.name
                 break
         if not previous or previous['provider'] != now['provider']:
             continue

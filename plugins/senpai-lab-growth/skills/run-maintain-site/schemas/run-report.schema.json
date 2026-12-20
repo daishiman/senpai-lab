@@ -34,6 +34,7 @@
             "type": "string",
             "enum": [
               "status",
+              "measurement-refresh",
               "insights",
               "db",
               "cloudflare",

@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "tools/aio"))
 sys.path.insert(0, str(ROOT / "tools/analytics"))
 from 公開前チェック import Page, required_routes, verify
 from 日次レポート import reporting_dates
-from 週次レポート import SEARCH, SEARCH_AI
+from 週次レポート import SEARCH, SEARCH_AI, SEARCH_QUERIES
 
 def local_check(expected_origin=None):
     dist = ROOT / "site/dist"
@@ -237,14 +237,14 @@ def analytics_check(now, running, previously_ok=False, origin=None):
         if config.get("ga_property"):
             expected.append((ga, newest_ga, "senpai-labアクセス分析"))
         if config.get("search_property"):
-            expected.extend((search, newest_search, f"Search Console（{label}）") for label in (SEARCH, SEARCH_AI))
+            expected.extend((search, newest_search, f"Search Console（{label}）") for label in (SEARCH, SEARCH_AI, SEARCH_QUERIES))
         if not expected:
             return Check("analytics", result.label, "pending", "GA4・Search Consoleのプロパティが未設定")
         missing = [label for lo, hi, label in expected if not report_matches(output, lo, hi, label, config["origin"])]
         if missing:
             fresh_config = now.timestamp() - config_path.stat().st_mtime < 32 * 3600
             return Check("analytics", result.label, "pending" if fresh_config and not previously_ok else "fail", f"日付・対象URLの一致する日次集計がありません（{'、'.join(missing)}）")
-        return Check("analytics", result.label, "ok" if len(expected) == 3 else "pending", f"設定済み{len(expected)}項目の対象日付・URLを確認" + ("。一部未接続" if len(expected) < 3 else ""))
+        return Check("analytics", result.label, "ok" if len(expected) == 4 else "pending", f"設定済み{len(expected)}項目の対象日付・URLを確認" + ("。一部未接続" if len(expected) < 4 else ""))
     except (OSError, ValueError, KeyError, TypeError):
         return Check("analytics", result.label, "fail", "アクセス集計の設定・保存先を確認")
 

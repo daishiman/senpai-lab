@@ -272,3 +272,7 @@ python3 "$PLUGIN_ROOT/scripts/cross_review.py" --repo-root "$REPO" record-evalua
 ## 本人の指摘の再発防止
 
 [本人の指摘を次の制作・改善に再利用する手順](../../README.md#本人の指摘を次の制作改善に再利用する手順) と [再発防止基準の正本](../../references/editorial-feedback.json) を使う。対象リポジトリの現行版を確認し、成果物ごとに該当する基準と検証結果を記録する。
+
+## 利用者指定の elegant-review
+
+[共通の改善基準](../../references/elegant-review.md) を参照し、30種の思考法を具体的な根拠で適用する。G1〜G8と対象固有の検証を結果に対応づけ、確認した範囲を明示する。実際の検収を実行した対象だけを合格とする。
