@@ -213,7 +213,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         today.write_text('{}')
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
-             patch.object(weekly, 'merge_article_pr') as merge, patch.object(weekly.subprocess, 'run') as run, \
+             patch.object(weekly, 'merge_article_pr', return_value=False) as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
             current.now.return_value = datetime(2026, 12, 24, 8, tzinfo=weekly.JST)
             self.assertEqual(weekly.main(), 0)
@@ -231,6 +231,24 @@ class WeeklyScheduledTest(unittest.TestCase):
         with patch.object(weekly, 'synchronize', side_effect=ValueError('not clean')), \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
             self.assertEqual(weekly.main(), 1)
+
+    def test_does_not_publish_another_article_on_recovery_day(self):
+        base = Path(self.temp.name)
+        history = base / 'knowledge/local/releases'; history.mkdir(parents=True)
+        previous = history / '2026-12-21.json'; previous.write_text(json.dumps(self.record))
+        second = history / '2026-12-24.json'; second.write_text(json.dumps(self.record))
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
+             patch.object(weekly, 'datetime', wraps=datetime) as current, \
+             patch.object(weekly, 'merge_article_pr', return_value=True) as merge, patch.object(weekly.subprocess, 'run') as run, \
+             patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
+            current.now.return_value = datetime(2026, 12, 24, 8, tzinfo=weekly.JST)
+            self.assertEqual(weekly.main(), 0)
+            merge.assert_called_once_with(previous)
+            run.assert_not_called()
+            previous.write_text(json.dumps({**self.record, 'mergedAt': '2026-12-23T23:00:00Z'}))
+            merge.reset_mock()
+            self.assertEqual(weekly.main(), 0)
+            merge.assert_not_called()
 
     def test_command_returns_stripped_output(self):
         with patch.object(weekly.subprocess, 'check_output', return_value=' ok\n') as command:

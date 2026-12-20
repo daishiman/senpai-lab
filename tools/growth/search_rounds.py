@@ -172,8 +172,8 @@ def plan_version_for(day):
     return PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
 
 
-def supplemental_plan(history, origin, day, root=ROOT):
-    """当日の固定語・質問で実測の掲載または最上位が変動したものを追加確認する。"""
+def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
+    """当日の固定語・質問の変動と、一時障害による未取得分を最大2件ずつ確認する。"""
     by_query = {}
     for row in observations(history, origin, day, root):
         if row['id'] not in (*QUESTION_FIXED, *WEB_FIXED) or row['slot'] != DAILY_HOUR:
@@ -189,6 +189,23 @@ def supplemental_plan(history, origin, day, root=ROOT):
         if before['hit'] != after['hit'] or (old_rank is not None and new_rank is not None and
                 ((old_rank == 1) != (new_rank == 1) or abs(old_rank - new_rank) >= 3)):
             changed[after['kind']].add(after['id'])
+    # 認証・本人確認・利用枠などの継続的な制約に対して同日中の自動再送を増やさない。
+    if regular and regular.get('status') == 'partial':
+        folder = folder_for(history, day, DAILY_HOUR)
+        qs, ws = questions(root), web_catalog(root)
+        for provider, reason in regular.get('failures', {}).items():
+            if not isinstance(reason, str) or not any(word in reason for word in ('TimeoutError', '制限時間', '接続', '途中', '一時')) or any(
+                    word in reason for word in ('本人確認', 'ログイン', 'アクセス制限', '認証', '利用枠', '設定待ち')):
+                continue
+            if provider == 'google':
+                for identifier in set(regular.get('web_queries', [])) & set(WEB_FIXED):
+                    if not any(observed_web_record(folder / f'{mode}-{identifier}.json', ws[identifier]) for mode in ('google', 'web')):
+                        changed['web'].add(identifier)
+            elif provider in BROWSER_PROVIDERS:
+                for identifier in set(regular.get('questions', [])) & set(QUESTION_FIXED):
+                    modes = (provider, CLI_FALLBACK[provider]) if provider in CLI_FALLBACK else (provider,)
+                    if not any(reusable(folder / f'{mode}-{identifier}.json', qs[identifier]) for mode in modes):
+                        changed['ai'].add(identifier)
     # 調査を増やす場合も明石の優先順と固定IDを使い、各種最大2件に絞る。
     return tuple(sorted(changed[kind], key=lambda identifier: (focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
 
@@ -434,7 +451,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
             qids, sids = plan(root, day, DAILY_HOUR)
         else:
             mode = 'supplemental'
-            qids, sids = supplemental_plan(history, origin, day, root)
+            qids, sids = supplemental_plan(history, origin, day, root, regular=regular)
             if not qids and not sids:
                 return None
     else:
@@ -662,7 +679,8 @@ def summarize(history, origin, day, root=ROOT):
                             'role': ('primary' if provider in status.get('primary_providers', []) or provider == 'google' else 'fallback') if 'primary_providers' in status else 'legacy'})
         run_day = date.fromisoformat(status['date'])
         mode = status.get('mode', 'routine')
-        expected_questions, expected_web = plan(root, run_day, status['slot']) if status['slot'] in HOURS else (None, None)
+        expected_hour = DAILY_HOUR if mode == 'catchup' else status['slot']
+        expected_questions, expected_web = plan(root, run_day, expected_hour) if expected_hour in HOURS else (None, None)
         if mode == 'supplemental':
             qids, sids = status.get('questions', []), status.get('web_queries', [])
             matches = (status['slot'] == 19 and bool(qids or sids)

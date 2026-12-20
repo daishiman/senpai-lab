@@ -433,7 +433,7 @@ def week_end(today):
 def week_rejection(end, today):
     """未来日と、編集予定日以外を公開・検証の対象にしない。"""
     if not article_due(end):
-        return '週の境界（月曜日）ではありません'
+        return '編集予定日ではありません'
     if end > today:
         return '未来の週は公開できません'
     return None

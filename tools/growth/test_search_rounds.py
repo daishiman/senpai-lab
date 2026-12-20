@@ -105,6 +105,10 @@ class SearchRoundsTest(unittest.TestCase):
             seen_s.update(ss)
         self.assertEqual(seen_q, r.MONITORED_QUESTION_IDS)
         self.assertEqual(seen_s, r.MONITORED_WEB_IDS)
+        for region in r.region_rotation(r.ROOT).values():
+            for kind, index in [('ai', 0), ('web', 1)]:
+                sequence = [set(region[kind]) & set(r.plan(r.ROOT, day + timedelta(days=offset), 13)[index]) for offset in range(len(region[kind]))]
+                self.assertEqual(set().union(*sequence), set(region[kind]))
         now = datetime(2026, 12, 28, 7, tzinfo=JST)
         self.assertIsNone(r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now))
         regular = r.folder_for(self.history, day, 13)
@@ -137,6 +141,17 @@ class SearchRoundsTest(unittest.TestCase):
         summary = r.summarize(self.history, ORIGIN, day)
         self.assertEqual(summary['scheduled_hours'], [13])
         self.assertTrue(summary['runs'][0]['active'])
+
+    def test_supplemental_limits_transient_unfulfilled_primary_and_fallback(self):
+        day = date(2026, 12, 28)
+        regular = {'status': 'partial', 'questions': ['Q308', 'Q305', 'Q265'], 'web_queries': ['S203','S204','S135'],
+                   'failures': {'google': 'TimeoutError', 'grok-web': '接続が一時失敗', 'claude-web': '本人確認とログインが必要'}}
+        with patch.object(r, 'observations', return_value=iter([])), \
+             patch.object(r, 'observed_web_record', side_effect=lambda path, row: path.name == 'web-S203.json'), \
+             patch.object(r, 'reusable', side_effect=lambda path, row: path.name == 'grok-Q305.json'):
+            qids, sids = r.supplemental_plan(self.history, ORIGIN, day, regular=regular)
+        self.assertEqual(set(qids), {'Q308', 'Q265'})
+        self.assertEqual(set(sids), {'S204','S135'})
 
     def test_focus_resolution_and_recognition_policy_share_catalog(self):
         self.assertEqual(r.focus_for('S138')['focus']['purpose'], 'recognition')
