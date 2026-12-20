@@ -117,18 +117,17 @@ def check_text_markers(page, route):
 
 
 def check_link_contract(page, route):
-    # HTMLに新しいタブの動作を記述し、JSが無効でもページ内移動は現在のタブで行う。
+    # JSが無効でも自社リンクは現在のタブ、外部Webリンクは新しいタブで開く。
     errors = page.locator('a[href]').evaluate_all("""links => links.flatMap(link => {
       const href = link.getAttribute('href');
       const url = new URL(href, document.baseURI);
-      const samePage = href.startsWith('#') || url.origin === location.origin && url.pathname === location.pathname
-        && url.search === location.search && !!url.hash;
-      const expectedNewTab = href.trim() && ['http:', 'https:'].includes(url.protocol) && !samePage && !link.hasAttribute('download');
+      const expectedNewTab = href.trim() && ['http:', 'https:'].includes(url.protocol)
+        && url.origin !== location.origin && !link.hasAttribute('download');
       const description = link.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
       const correct = expectedNewTab
         ? link.target === '_blank' && link.relList.contains('noopener') && description.includes('new-tab-description')
           && !!document.getElementById('new-tab-description')
-        : !link.target || link.target === '_self';
+        : (!link.target || link.target === '_self') && !description.includes('new-tab-description');
       return correct ? [] : [{href, target: link.target, rel: link.rel}];
     })""")
     assert not errors, (route, errors)
@@ -202,6 +201,7 @@ def check_text_without_javascript(page, origin, original_text):
         page.emulate_media(reduced_motion="no-preference")
         page.goto(origin + route, wait_until="load")
         check_text_markers(page, route)
+        check_link_contract(page, route)
         assert page.locator('main h1, main h2').all_text_contents() == headings, route
         page.emulate_media(reduced_motion="reduce")
         assert page.locator('main').evaluate('''element => {
@@ -354,6 +354,17 @@ def check_sections(page, origin, reduce):
     expect(cite).to_have_attribute('target', '_blank')
     expect(cite).to_be_visible()
     assert len(cite.inner_text()) > 12
+    destination = cite.get_attribute('href')
+    page.context.route(destination, lambda route: route.fulfill(status=200, content_type="text/html", body="<title>外部記事</title>"))
+    try:
+        with page.expect_popup() as new_tab:
+            cite.click()
+        article = new_tab.value
+        expect(article).to_have_url(destination)
+        expect(page).to_have_url(origin + "/articles/ai-harness-design/")
+        article.close()
+    finally:
+        page.context.unroute(destination)
     page.goto(origin + "/faq/", wait_until="load")
     question = page.locator('details.question').first
     references = question.locator('.reference-body a[data-source-id]')
@@ -522,17 +533,16 @@ def check_navigation(page, origin, touch=False):
     expect(panel).to_be_hidden()
     expect(about.locator('.nav-panel')).to_be_visible()
     expect(about.locator('.nav-panel a[href="/about/profile/"]')).to_be_visible()
-    with page.expect_popup() as new_tab:
-        if touch:
-            about.locator('.nav-panel a[href="/about/profile/"]').tap()
-        else:
-            about.locator('.nav-panel a[href="/about/profile/"]').click()
-    profile = new_tab.value
-    expect(profile).to_have_url(origin + '/about/profile/')
+    tabs = len(page.context.pages)
+    if touch:
+        about.locator('.nav-panel a[href="/about/profile/"]').tap()
+    else:
+        about.locator('.nav-panel a[href="/about/profile/"]').click()
+    expect(page).to_have_url(origin + '/about/profile/')
+    assert len(page.context.pages) == tabs
+    # ブラウザーで戻った後も同じタブで次のページを開ける。
+    page.go_back(wait_until="load")
     expect(page).to_have_url(origin + '/services/')
-    # 別タブを閉じた後に、元のページから次のリンクを開ける。
-    profile.close()
-    page.bring_to_front()
     activities = page.locator('.primary-nav .nav-group').nth(1)
     if touch:
         activities.locator('summary').tap()
@@ -541,15 +551,12 @@ def check_navigation(page, origin, touch=False):
     expect(activities.locator('.nav-panel')).to_be_visible()
     expect(activities.locator('a[href="/works/hyogo-ai/"]')).to_be_visible()
     expect(activities.locator('a[href="/works/akashi-ai-lab/"]')).to_be_visible()
-    with page.expect_popup() as new_tab:
-        if touch:
-            activities.locator('a[href="/works/hyogo-ai/"]').tap()
-        else:
-            activities.locator('a[href="/works/hyogo-ai/"]').click()
-    work = new_tab.value
-    expect(work).to_have_url(origin + '/works/hyogo-ai/')
-    expect(page).to_have_url(origin + '/services/')
-    work.close()
+    if touch:
+        activities.locator('a[href="/works/hyogo-ai/"]').tap()
+    else:
+        activities.locator('a[href="/works/hyogo-ai/"]').click()
+    expect(page).to_have_url(origin + '/works/hyogo-ai/')
+    assert len(page.context.pages) == tabs
 
 
 def check_short_viewport(page, origin):
@@ -570,12 +577,10 @@ def check_short_viewport(page, origin):
     assert question.evaluate("element => element.open")
     assert in_reading_area(question.locator(':scope > summary')), "固定ヘッダーがFAQを遮っている"
     page.locator('.site-footer a[href="/faq/"]').focus()
-    with page.expect_popup() as new_tab:
-        page.keyboard.press("Enter")
-    faq = new_tab.value
-    faq.wait_for_url(origin + "/faq/")
-    expect(page).to_have_url(origin + "/services/workflows/#faq-skills-harness-plugins")
-    faq.close()
+    tabs = len(page.context.pages)
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(origin + "/faq/")
+    assert len(page.context.pages) == tabs
 
 
 def check_social_switch(page, origin):
