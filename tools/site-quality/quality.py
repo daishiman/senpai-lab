@@ -15,6 +15,19 @@ DIRECTORY = Path(__file__).resolve().parent
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/api/analytics-default':
+            # 静的検査サーバーにはCloudflareの接続地域情報がないため、判定不能を返す。
+            body = b'{"enabled":false}'
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
     def log_message(self, format, *args):
         pass
 
