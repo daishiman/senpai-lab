@@ -74,6 +74,43 @@ test('追加ページが公開サイトマップから取り込まれ、各回12
   assert.equal(failed.checks.find(check=>check.label==='/new-policy/').http_status,404);
 });
 
+test('Pagesの先行配信は独自ドメインのサイトマップを照合し、点検先はPagesのまま維持する',async()=>{
+  const {env}=fixture();
+  env.CANONICAL_ORIGIN='https://senpai-lab.com';
+  const paths=[...CORE_PAGES,'/articles/new/'];
+  const calls=[];
+  const source=async url=>{
+    calls.push(url);
+    return url.endsWith('/sitemap.xml')?sitemap(env.CANONICAL_ORIGIN,paths):normalResponse(url,env.PUBLIC_ORIGIN);
+  };
+  const result=await runHealth({scheduledTime:0},env,source);
+  assert.equal(result.status,'success');
+  assert.equal(result.coverage.sitemap_pages,paths.length);
+  assert.ok(calls.includes(env.PUBLIC_ORIGIN+'/articles/new/'));
+  assert.ok(calls.every(url=>url.startsWith(env.PUBLIC_ORIGIN+'/')));
+
+  // 独自ドメインとPagesの混在・別ドメイン・クエリは受け付けない。
+  const xml=await sitemap(env.CANONICAL_ORIGIN,paths).text();
+  for(const invalid of [
+    xml.replace(env.CANONICAL_ORIGIN+'/articles/',env.PUBLIC_ORIGIN+'/articles/'),
+    xml.replaceAll(env.CANONICAL_ORIGIN,env.PUBLIC_ORIGIN),
+    xml.replaceAll(env.CANONICAL_ORIGIN,'https://other.pages.dev'),
+    xml.replace('/articles/new/','/articles/new/?q=private'),
+  ]) {
+    calls.length=0;
+    const failed=await runHealth({scheduledTime:0},env,async url=>url.endsWith('/sitemap.xml')
+      ? new Response(invalid,{headers:{'Content-Type':'application/xml'}}):source(url));
+    assert.equal(failed.status,'failure');
+    assert.equal(failed.coverage.status,'unavailable');
+    assert.equal(calls.length,7);
+    assert.ok(calls.every(url=>url.startsWith(env.PUBLIC_ORIGIN+'/')));
+  }
+  for(const canonical of ['https://other.pages.dev','https://senpai-lab.com.invalid','https://senpai-lab.com/']) {
+    await assert.rejects(runHealth({scheduledTime:0},{...env,CANONICAL_ORIGIN:canonical},source),/公開先と正規URL/);
+  }
+  await assert.rejects(runHealth({scheduledTime:0},{...env,PUBLIC_ORIGIN:'https://other.pages.dev'},source),/公開先と正規URL/);
+});
+
 test('不正・過大なサイトマップや取得失敗は巡回を中止して固定点検と失敗記録を維持する',async()=>{
   const {env,writes}=fixture();
   const wrap=text=>new Response(text,{headers:{'Content-Type':'text/xml'}});

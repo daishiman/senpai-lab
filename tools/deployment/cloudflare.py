@@ -150,6 +150,9 @@ def monitor_config(env, output, *, access_issuer=''):
     database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
     domain_ready = env.get('DOMAIN_CONNECTED') == 'true'
     origin = env.get('SITE_ORIGIN') if domain_ready else f'https://{project}.pages.dev'
+    canonical_origin = env.get('SITE_ORIGIN') or PUBLIC_SITE_ORIGIN
+    if canonical_origin != PUBLIC_SITE_ORIGIN:
+        raise ValueError('サイトマップの正規オリジンを確認してください')
     email_auth = access_issuer == 'email-otp'
     if domain_ready:
         if origin != PUBLIC_SITE_ORIGIN:
@@ -162,7 +165,7 @@ def monitor_config(env, output, *, access_issuer=''):
               'compatibility_date': COMPATIBILITY_DATE, 'account_id': required(env,'CLOUDFLARE_ACCOUNT_ID',IDENTIFIER),
               'workers_dev': False, 'preview_urls': False, 'triggers': {'crons': ['*/30 * * * *']},
               'observability': {'enabled': True},
-              'vars': {'PUBLIC_ORIGIN': origin, 'ACCESS_ISSUER': '' if email_auth else access_issuer, 'ADMIN_EMAIL_AUTH': email_auth,
+              'vars': {'PUBLIC_ORIGIN': origin, 'CANONICAL_ORIGIN': canonical_origin, 'ACCESS_ISSUER': '' if email_auth else access_issuer, 'ADMIN_EMAIL_AUTH': email_auth,
                        'RELEASE_SHA': required(env,'GITHUB_SHA',re.compile(r'[0-9a-f]{40}'))},
               'd1_databases': [{'binding': 'ANALYTICS_HISTORY_DB', 'database_id': database, 'database_name': DATABASES['ANALYTICS_HISTORY_DB'][2]}]}
     output.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
