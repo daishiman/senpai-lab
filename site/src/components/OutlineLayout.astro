@@ -1,0 +1,18 @@
+---
+import PageOutline from './PageOutline.astro'
+
+interface Props {
+  links: { href: string; label: string; interest?: string }[]
+  label?: string
+  class?: string
+  as?: 'div' | 'article'
+}
+
+const { links, label = 'このページの内容', class: className, as: Tag = 'div', ...rest } = Astro.props
+---
+
+<Tag class:list={['content-split', 'with-outline', className]} data-outline-layout {...rest}>
+  <div class="outline-intro" data-outline-intro><slot name="intro" /></div>
+  <PageOutline {label} {links} />
+  <slot />
+</Tag>

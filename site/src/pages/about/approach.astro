@@ -3,7 +3,7 @@ import PageFaq from '../../components/PageFaq.astro'
 import { getFaqGroup } from '../../data/faq'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
 import PageIntro from '../../components/PageIntro.astro'
-import PageOutline from '../../components/PageOutline.astro'
+import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import Base from '../../layouts/Base.astro'
 import { aboutPages, servicePath } from '../../lib/site-data'
@@ -22,9 +22,8 @@ const outline = [
 ---
 
 <Base title={label} {description} layout="wide">
-  <PageIntro title={label} {description} compact />
-  <div class="content-split with-outline">
-    <PageOutline label="このページの内容" links={outline} />
+  <OutlineLayout label="このページの内容" links={outline}>
+    <PageIntro slot="intro" title={label} {description} compact />
     <div class="content-column">
       <section id="why" aria-labelledby="why-title" data-interest-section="approach">
         <h2 id="why-title">仕事の流れから課題を見つける</h2>
@@ -75,7 +74,7 @@ const outline = [
         </div>
       </section>
     </div>
-  </div>
+  </OutlineLayout>
 </Base>
 
 <style>

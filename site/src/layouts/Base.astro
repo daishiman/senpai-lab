@@ -89,7 +89,7 @@ const structuredData = !site.preview && entity
       <div class="frame masthead">
         <div class="brand-line">
           <a class="brand" href="/" aria-current={pathname === '/' ? 'page' : undefined}>
-            <img src="/images/senpai-lab-mark.svg" width="30" height="36" alt="" />
+            <img src="/images/senpai-lab-mark.svg?v=20261220" width="30" height="36" alt="" />
             <span class="brand-wordmark">{site.brand}</span>
           </a>
           {site.preview && <span class="preview-note">確認用プレビュー</span>}
@@ -132,7 +132,7 @@ const structuredData = !site.preview && entity
       </nav>
       <div class="frame footer-brand">
         <a class="brand" href="/">
-          <img src="/images/senpai-lab-mark.svg" width="23" height="28" alt="" />
+          <img src="/images/senpai-lab-mark.svg?v=20261220" width="23" height="28" alt="" />
           <span>{site.brand}</span>
         </a>
         <SocialLinks label="SNS" links={primarySocialLinks} variant="icons" />
@@ -222,11 +222,12 @@ const structuredData = !site.preview && entity
     gap: var(--column-gap);
   }
   .content-split > * { min-width: 0; }
-  .content-split.with-outline { grid-template-columns: var(--outline-columns); }
-  .content-split.with-outline > .page-outline { grid-column: 2; grid-row: 1; }
+  .content-split.with-outline { grid-template-columns: var(--outline-columns); row-gap: 0; }
+  .content-split.with-outline > .outline-intro { grid-column: 1; grid-row: 1; }
+  .content-split.with-outline > .page-outline { grid-column: 2; grid-row: 1 / 3; margin-top: .75rem; }
   .content-split.with-outline > .content-column {
     grid-column: 1;
-    grid-row: 1;
+    grid-row: 2;
     width: min(calc(100% - var(--content-inset)), var(--reading-column));
     margin-inline-start: var(--content-inset);
   }
@@ -343,8 +344,8 @@ const structuredData = !site.preview && entity
   @media (max-width: 1023px) {
     .content-split { grid-template-columns: minmax(0, 1fr); width: min(100%, var(--reading-column)); }
     .content-split.with-outline { grid-template-columns: minmax(0, 1fr); }
-    .content-split.with-outline > .page-outline { grid-column: 1; grid-row: 1; }
-    .content-split.with-outline > .content-column { grid-column: 1; grid-row: 2; }
+    .content-split.with-outline > .page-outline { grid-column: 1; grid-row: 2; margin: 0 0 1.15rem; }
+    .content-split.with-outline > .content-column { grid-column: 1; grid-row: 3; }
   }
   @media (max-width: 639px) {
     html { --type-h1: clamp(1.8rem, 8vw, 2.05rem); }

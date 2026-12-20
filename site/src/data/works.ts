@@ -52,6 +52,7 @@ export const currentChallenge = {
   groupUrl: 'https://hyogo-ai.peatix.com/',
   articleSlug: 'hyogo-ai-community',
   reflection: '参加者の声を次の開催に生かし、質問や情報交換ができる地域の場を育てていきます。',
+  invitation: 'この挑戦を応援してくださる方、一緒に挑戦したい方からのご連絡をお待ちしています。',
   references: ['note-hyogo-origin', 'youtube-event-feedback'] satisfies EvidenceId[],
 }
 

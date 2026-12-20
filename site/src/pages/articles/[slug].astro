@@ -4,7 +4,7 @@ import ArticleDates from '../../components/ArticleDates.astro'
 import ActivityPhoto from '../../components/ActivityPhoto.astro'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import FaqSection from '../../components/FaqSection.astro'
-import PageOutline from '../../components/PageOutline.astro'
+import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
 import { articleLink, articlePath, articles } from '../../data/articles'
@@ -57,7 +57,8 @@ const entity = {
 ---
 
 <Base title={article.title} description={article.description} entity={entity} shareImage={workPhoto} layout="reading">
-  <article class="reading">
+  <OutlineLayout as="article" class="reading" label="目次" links={article.sections.map((section, index) => ({ href: `#article-section-${index + 1}`, label: section.outlineTitle, interest: 'article_toc' }))}>
+    <Fragment slot="intro">
     <p class="eyebrow reading-topic">{article.topic}</p>
     <header class="intro">
       <h1><PhraseText text={article.title} /></h1>
@@ -66,11 +67,8 @@ const entity = {
       {article.coreMessage && <p class="reading-core"><span>この記事で伝えたいこと</span><PhraseText text={article.coreMessage} /></p>}
       <ArticleDates draftedOn={article.draftedOn} publishedOn={article.publishedOn} updatedOn={article.updatedOn} revisedOn={article.revisedOn} />
     </header>
-
-    <div class="reading-outline">
-      <PageOutline label="目次" links={article.sections.map((section, index) => ({ href: `#article-section-${index + 1}`, label: section.outlineTitle, interest: 'article_toc' }))} />
-    </div>
-    <div class="reading-body">
+    </Fragment>
+    <div class="content-column reading-body">
       {article.sections.map((section, index) => (
         <section aria-labelledby={`article-section-${index + 1}`} data-interest-section={`article_part_${index + 1}`}>
           <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>
@@ -118,20 +116,13 @@ const entity = {
         </ul>
       </section>
     </div>
-  </article>
+  </OutlineLayout>
 </Base>
 
 <style>
-  .reading {
-    display: grid;
-    grid-template-columns: var(--outline-columns);
-    grid-template-areas: "topic topic" "intro outline" "body outline";
-    align-items: start;
-    column-gap: var(--column-gap);
-    padding-top: clamp(.9rem, 2.5vw, 2rem);
-  }
-  .reading-topic { grid-area: topic; margin: 0 0 .65rem; }
-  .reading .intro { grid-area: intro; min-width: 0; width: min(100%, calc(var(--reading-column) + var(--content-inset))); padding-top: 0; }
+  :global(.reading.content-split.with-outline) { padding-top: clamp(.9rem, 2.5vw, 2rem); }
+  .reading-topic { margin: 0 0 .65rem; }
+  .intro { min-width: 0; width: min(100%, calc(var(--reading-column) + var(--content-inset))); padding-top: 0; }
   .intro h1 { font-size: clamp(1.85rem, 3.2vw, 2.65rem); line-height: 1.4; }
   .reading-lede { line-height: 1.75; }
   .reading-core {
@@ -144,14 +135,6 @@ const entity = {
     line-height: 1.7;
   }
   .reading-core > span:first-child { display: block; margin-bottom: .2rem; font-size: var(--type-label); font-weight: 650; color: var(--muted); }
-  .reading-outline {
-    grid-area: outline;
-    position: sticky;
-    top: calc(var(--site-header-height) + 1.25rem);
-    max-height: calc(100dvh - var(--site-header-height) - 2.5rem);
-    overflow: auto;
-  }
-  .reading-body { grid-area: body; min-width: 0; width: min(calc(100% - var(--content-inset)), var(--reading-column)); margin-inline-start: var(--content-inset); }
   .reading-body section { padding-block: clamp(1.8rem, 3.5vw, 3rem); }
   .reading-body section p { font-size: var(--type-body); line-height: 1.8; }
   .reading-body section p:last-child { margin-bottom: 0; }
@@ -174,8 +157,4 @@ const entity = {
   .reading-table thead { color: var(--text); background: var(--surface-alt); }
   .reading-table tbody th { color: var(--accent); font-weight: 650; }
   .reading-body h2 { font-size: clamp(1.4rem, 2.1vw, 1.85rem); margin-bottom: 1rem; line-height: 1.45; scroll-margin-top: 1.25rem; }
-  @media (max-width: 1023px) {
-    .reading { display: block; max-width: var(--reading-column); }
-    .reading-outline { position: static; max-height: none; margin-bottom: 1.5rem; }
-  }
 </style>

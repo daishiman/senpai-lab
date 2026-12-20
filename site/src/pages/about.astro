@@ -2,7 +2,7 @@
 import PageFaq from '../components/PageFaq.astro'
 import { getFaqGroup } from '../data/faq'
 import PageIntro from '../components/PageIntro.astro'
-import PageOutline from '../components/PageOutline.astro'
+import OutlineLayout from '../components/OutlineLayout.astro'
 import PhraseText from '../components/PhraseText.astro'
 import ProfilePhoto from '../components/ProfilePhoto.astro'
 import ProfileAffiliations from '../components/ProfileAffiliations.astro'
@@ -33,9 +33,8 @@ const entity = {
 ---
 
 <Base title={overview.label} searchTitle="事業概要｜明石・兵庫のAI活用・業務改善支援" {description} {entity} layout="wide">
-  <PageIntro title={overview.label} {description} compact />
-  <div class="content-split with-outline">
-    <PageOutline label="このページの内容" links={outline} />
+  <OutlineLayout label="このページの内容" links={outline}>
+    <PageIntro slot="intro" title={overview.label} {description} compact />
     <div class="content-column">
       <section aria-labelledby="who-we-support">
         <h2 id="who-we-support">このような仕事の課題から</h2>
@@ -117,7 +116,7 @@ const entity = {
         <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
     </div>
-  </div>
+  </OutlineLayout>
 </Base>
 
 <style>

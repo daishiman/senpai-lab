@@ -2,6 +2,10 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [1.7.4] - 2026-12-20
+
+- 屋号の表示を SenpAI Lab に統一し、目次の冒頭配置と控えめな無料相談案内を共通レイアウトで管理する。
+
 ## [1.7.3] - 2026-12-20
 
 - Googleタグの実通信を確認し、ページビューの二重送信を解消。共通のURL設定を初期化前に適用する運用手順を追加。

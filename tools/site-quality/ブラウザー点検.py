@@ -97,6 +97,19 @@ async def inspect(browser, options, route, width, limiter):
               const heading = document.querySelector('main h1');
               const brand = document.querySelector('.brand');
               const headingOffset = heading && brand ? Math.abs(heading.getBoundingClientRect().left - brand.getBoundingClientRect().left) : null;
+              const outlineLayoutOK = [...document.querySelectorAll('[data-page-outline]')].every(outline => {
+                const layout = outline.closest('[data-outline-layout]');
+                const intro = layout?.querySelector('[data-outline-intro]');
+                const body = layout?.querySelector('.content-column');
+                if (!intro || !body) return false;
+                const top = outline.getBoundingClientRect();
+                const start = intro.getBoundingClientRect();
+                const consultation = outline.querySelector('[data-interest-link="outline_contact"]');
+                if (consultation && getComputedStyle(consultation).backgroundColor === 'rgba(0, 0, 0, 0)') return false;
+                return innerWidth >= 1024
+                  ? top.top >= start.top - 1 && top.top <= start.top + 24
+                  : top.top >= start.bottom - 1 && body.getBoundingClientRect().top >= top.bottom - 1;
+              });
               const proseWidths = [...document.querySelectorAll('main p, main dd, main li:not(:has(*)), main li:has(> .phrase-text):not(:has(> ul, > ol))')]
                 .filter(element => element.checkVisibility({ checkVisibilityCSS: true }))
                 .map(element => {
@@ -107,6 +120,7 @@ async def inspect(browser, options, route, width, limiter):
               return {
                 headingCount: document.querySelectorAll('main h1').length,
                 headingOffset,
+                outlineLayoutOK,
                 horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
                 cardOverflow: [...document.querySelectorAll('.price-card, .price-amount, .service-section-content, .question-heading')]
                   .filter(element => element.checkVisibility({checkVisibilityCSS: true}) && element.scrollWidth > element.clientWidth + 1)
@@ -233,12 +247,12 @@ def main():
     failures = [
         row for row in results
         if (row["status"] != 200 or row["headingCount"] != 1 or row["headingOffset"] is None or row["headingOffset"] > 2 or row["horizontalOverflow"]
-            or row["cardOverflow"] or row["longProse"] or row["unbrokenSentences"] or row["sentenceGaps"] or row["smallControls"] or not row["fixedBarsOK"] or row["errors"])
+            or row["cardOverflow"] or row["longProse"] or row["unbrokenSentences"] or row["sentenceGaps"] or row["smallControls"] or not row["fixedBarsOK"] or not row["outlineLayoutOK"] or row["errors"])
     ]
     for row in failures:
         print(f'{row["page"]} {row["width"]}px HTTP={row["status"]} 見出し={row["headingCount"]} 左端差={row["headingOffset"]} '
               f'横はみ出し={row["horizontalOverflow"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 文の連続={row["unbrokenSentences"]} 余分な空行={row["sentenceGaps"]} 操作領域が小さい項目={row["smallControls"]} '
-              f'固定ヘッダー・SNS欄・通常フッター={row["fixedBarsOK"]} エラー={row["errors"]}')
+              f'固定ヘッダー・SNS欄・通常フッター={row["fixedBarsOK"]} 目次配置={row["outlineLayoutOK"]} エラー={row["errors"]}')
         if not row["fixedBarsOK"]:
             print(f'ヘッダー・SNS欄・フッター実測 {row["fixedBars"]}')
     print(f"{len(routes)}ページ・{len(options.widths)}幅を確認。要確認 {len(failures)}件。")

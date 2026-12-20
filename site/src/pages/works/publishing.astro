@@ -2,7 +2,7 @@
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import PageIntro from '../../components/PageIntro.astro'
-import PageOutline from '../../components/PageOutline.astro'
+import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import PublishingFeed from '../../components/PublishingFeed.astro'
 import type { EvidenceId } from '../../data/evidence'
@@ -44,9 +44,8 @@ const outline = [
 ---
 
 <Base {title} searchTitle="AI業務改善・自動化・地域活動の発信｜YouTube・note" {description} layout="wide">
-  <PageIntro {title} {description} compact />
-  <div class="content-split with-outline">
-    <PageOutline label="このページの内容" links={outline} />
+  <OutlineLayout label="このページの内容" links={outline}>
+    <PageIntro slot="intro" {title} {description} compact />
     <div class="content-column">
       <section id="featured" aria-labelledby="featured-title">
         <h2 id="featured-title">テーマ別のおすすめ</h2>
@@ -67,7 +66,7 @@ const outline = [
       <PageFaq />
       <p><a class="action" href="/contact/">無料相談を申し込む <span aria-hidden="true">→</span></a></p>
     </div>
-  </div>
+  </OutlineLayout>
 </Base>
 
 <style>

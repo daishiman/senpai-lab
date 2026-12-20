@@ -1,7 +1,7 @@
 ---
 import FaqSection from '../components/FaqSection.astro'
 import PageIntro from '../components/PageIntro.astro'
-import PageOutline from '../components/PageOutline.astro'
+import OutlineLayout from '../components/OutlineLayout.astro'
 import { faqGroups, type FaqGroup } from '../data/faq'
 import Base from '../layouts/Base.astro'
 
@@ -22,16 +22,15 @@ const sourcePaths = Object.fromEntries(groups
 ---
 
 <Base title="よくある質問" description={description} layout="wide">
-  <PageIntro title="よくある質問" {description} />
-  <div class="content-split with-outline">
-    <PageOutline label="分野から探す" links={topics.map(group => ({href: `#${group.id}`, label: group.directoryTitle ?? group.title}))} />
+  <OutlineLayout label="分野から探す" links={topics.map(group => ({href: `#${group.id}`, label: group.directoryTitle ?? group.title}))}>
+    <PageIntro slot="intro" title="よくある質問" {description} />
     <div class="content-column faq-directory">
       {topics.map(group => (
         <FaqSection {group} title={group.directoryTitle} {sourcePaths} />
       ))}
       <a class="action" href="/contact/">無料相談を申し込む</a>
     </div>
-  </div>
+  </OutlineLayout>
 </Base>
 
 <style>

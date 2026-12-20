@@ -64,6 +64,11 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
     const outlines = DomUtils.findAll(node => Object.hasOwn(node.attribs ?? {}, 'data-page-outline'), main?.children ?? [])
     if (path !== '/contact/') {
       for (const outline of outlines) {
+        const layout = outline.parent
+        const intro = layout?.children.find(node => Object.hasOwn(node.attribs ?? {}, 'data-outline-intro'))
+        if (!Object.hasOwn(layout?.attribs ?? {}, 'data-outline-layout') || !intro || !find(intro, 'h1').length) {
+          throw new Error(`目次はページ冒頭を含む共通レイアウトに配置してください: ${path}`)
+        }
         const navigation = find(outline, 'nav')[0]
         const consultation = find(outline, 'a').filter(link =>
           link.attribs.href === '/contact/' && link.attribs['data-interest-link'] === 'outline_contact')

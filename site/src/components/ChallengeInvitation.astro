@@ -1,0 +1,14 @@
+---
+import PhraseText from './PhraseText.astro'
+import { currentChallenge } from '../data/works'
+---
+
+<div class="challenge-invitation">
+  <p><PhraseText text={currentChallenge.invitation} /></p>
+  <a class="text-link" href="/contact/#intake-title">活動について連絡する <span class="motion-arrow" aria-hidden="true">→</span></a>
+</div>
+
+<style>
+  .challenge-invitation { margin-block: .9rem; }
+  .challenge-invitation p { margin: 0 0 .4rem; }
+</style>
