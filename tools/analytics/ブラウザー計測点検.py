@@ -31,6 +31,15 @@ def expect_once(page, name):
     assert events(page).count(name) == 1, (name, events(page))
 
 
+def check_pageview_configuration(page):
+    commands = page.evaluate("""() => (window.dataLayer ?? []).filter(e => e[0] === 'set' || e[0] === 'config').map(e => Array.from(e))""")
+    assert [command[0] for command in commands] == ['set', 'config'], commands
+    location = page.url.split('?', 1)[0].split('#', 1)[0]
+    assert commands[0][1]['page_location'] == commands[1][2]['page_location'] == location
+    assert commands[1][2]['send_page_view'] is True
+    assert events(page).count('page_view') == 0  # Googleタグがページごとに1件を自動生成する。
+
+
 def check_default(browser, url, enabled):
     context = browser.new_context()
     context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
@@ -41,13 +50,14 @@ def check_default(browser, url, enabled):
     context.route("**/api/analytics-default", lookup)
     try:
         page = context.new_page()
-        page.goto(url + "/", wait_until="load")
+        page.goto(url + "/?utm_source=youtube&qa=sample#main", wait_until="load")
         expected = "allow" if enabled else "deny"
         expect(page.locator(f'[data-analytics-choice="{expected}"]')).to_have_attribute("aria-pressed", "true")
-        assert bool(events(page)) == enabled
         assert page.evaluate("localStorage.getItem('analytics-consent')") is None
         if enabled:
-            expect_once(page, "page_view")
+            check_pageview_configuration(page)
+        else:
+            assert not events(page)
         page.reload(wait_until="load")
         expect(page.locator(f'[data-analytics-choice="{expected}"]')).to_have_attribute("aria-pressed", "true")
         assert len(lookups) == 1
@@ -60,9 +70,10 @@ def check_default(browser, url, enabled):
         assert len(lookups) == 1
         page.locator('[data-analytics]').evaluate("(settings) => { settings.open = true }")
         page.locator('[data-analytics-choice="allow"]').click()
-        expect_once(page, "page_view")
+        check_pageview_configuration(page)
         page.reload(wait_until="load")
-        expect_once(page, "page_view")
+        expect(page.locator('[data-analytics-choice="allow"]')).to_have_attribute("aria-pressed", "true")
+        check_pageview_configuration(page)
         assert len(lookups) == 1
     finally:
         context.close()
