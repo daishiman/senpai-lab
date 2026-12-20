@@ -10,7 +10,7 @@
 
 | ファイル | 役割 | 編集者 |
 |---|---|---|
-| `site/src/data/search-intents.json` | キーワードクラスタ→検索意図→ページ対応マップ | SEO/AIO担当 |
+| `site/src/data/search-intents.json` | キーワードクラスタ→検索意図→ページ対応マップ。重点クラスタの`focus`に本質的な伝達目的、固定・入れ替え観測IDを設定 | SEO/AIO担当・観測担当 |
 | `site/src/data/articles.ts` | 記事本文。検索意図に自然に応える情報の充実 | SEO/AIO担当 |
 | `tools/aio/senpai-lab-検索語.csv` | 検索語の観測カタログ（Google検索・WebSearch） | SEO/AIO担当 |
 | `tools/aio/senpai-lab-非指名.csv` | AI質問の観測カタログ（非指名の依頼者視点） | SEO/AIO担当 |
@@ -29,7 +29,9 @@ articles.ts の該当記事を確認・改善
   ↓
 senpai-lab-検索語.csv / 非指名.csv に観測用語を追加
   ↓
-search_rounds.py に観測IDを反映（観測担当へ依頼）
+search-intents.json の focus に関連する観測IDと頻度を設定
+  ↓
+search_rounds.py の照合・サイトビルドでID、入口、関連サービス・相談導線を確認
   ↓
 Search Console / AI検索観測で効果を確認（週次）
   ↓
@@ -43,12 +45,13 @@ Search Console / AI検索観測で効果を確認（週次）
 3. **照合先は実在するURL**。サービスページ・記事ページ・worksページのいずれか
 4. **対応AI質問IDは非指名CSVのIDに対応させる**
 5. **一度に追加する数は控えめに**。観測枠に過大負荷をかけないため、1回の更新で20件以内を目安にする
-6. **search_rounds.pyのMONITORED_WEB_IDSへの追加は観測担当に依頼する**（本ファイルの編集者は読み取りのみ）
+6. **重点の観測は `search-intents.json` の `focus.web` / `focus.ai` で設定する。** 初期調査や実測、相談者の意図を根拠とし、`focus.purpose` で依頼先探索（`consultation`）と認知・活動探索（`recognition`）を指定する。固定（`fixed`）のWeb8語・AI4問を維持して他は入れ替え（`rotation`）で観測する。観測担当と既存のカタログを照合する。既存の観測IDを変えない。
 
 ## 記事改善の原則
 
 - 検索語の羅列は本文に入れない。検索意図に対する自然な説明を書く
 - 一次情報（本人の経験・判断・実践記録）がない場合は次の機会を待つ
+- 非指名検索調査で定めた重点の伝達目的・入口・質問と実測の不足を週次記事の題材選びに利用する。記事の本質メッセージは一次情報に基づき、本文の具体例から関連サービスの内容・費用を確認して相談できる導線を設ける。勉強会や交流会の参加を探す人には参加情報を優先する。
 - 実績・数値・料金・資格・ランキングを創作しない
 - 無料は初回相談のみ。その後のサービスは料金がある
 - 個人名の著者欄は不要
@@ -70,7 +73,7 @@ Search Console / AI検索観測で効果を確認（週次）
 - [ ] search-intents.json のクラスタに新規候補語を分類したか
 - [ ] articles.ts の該当記事に自然な回答を追加したか（検索語の羅列でないか）
 - [ ] CSVのIDに重複がないか
-- [ ] search_rounds.py の観測IDの追加を観測担当に依頼したか
+- [ ] 重点の観測IDと頻度、照合先を search-intents.json の focus に反映し、観測計画とサイトビルドの検証に合格したか
 - [ ] Search Console で既存語への悪影響がないか（更新後1〜4週間で確認）
 
 ## 各ページの質問・相談導線と発信の更新

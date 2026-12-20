@@ -630,9 +630,13 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
   const input = structuredClone(snapshotV2);
   input.insights.aio.cycle = {date:'2026-12-19',scheduled_hours:[7,13,19],plan:{questions:[{id:'Q265',text:'明石でAI導入を相談できる会社はありますか。',fixed:true}],web_queries:[{id:'S111',text:'神戸 AI導入支援',fixed:false}]},
     runs:[{date:'2026-12-19',slot:7,status:'partial',active:false,providers:[{provider:'claude',planned:8,observed:4,hits:0}],failures:{codex:'通常利用枠待ち'}}],
-    latest:[],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
+    focus_results:[{cluster:'明石の業務自動化',path:'/services/workflows/',provider:'claude',observed:3,hits:1,target_hits:1,first:1},{cluster:'未観測の重点',provider:'gemini',observed:0,hits:null,target_hits:null,first:null}],
+    latest:[{id:'Q305',query:'業務自動化',provider:'claude',kind:'ai',hit:true,target_hit:true,citation_position:2,history:[]}],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
   const rendered = page(input,'aio');
   for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
+  assert.match(rendered,/重点検索の直近7日間の掲載状況/);
+  assert.match(rendered,/公式URL 2番目（回答内URL順）/);
+  assert.doesNotMatch(rendered,/未観測の重点/);
 });
 
 test('認証済み情報のつながり画面は公開版の資産を取得し、失敗時も表示できる', async t => {

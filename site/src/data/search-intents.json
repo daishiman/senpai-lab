@@ -1,36 +1,199 @@
 {
   "version": 1,
-  "source": "ラッコキーワード（ユーザー提供・検索数未取得）",
+  "source": "2026-12-20の非指名検索実測・ユーザー提供ラッコキーワード候補（検索数未取得）",
   "updatedOn": "2026-12-20",
   "clusters": [
     {
+      "id": "regional-automation",
+      "intent": "明石・兵庫の事業者が具体的な業務をAIで自動化したい",
+      "queries": [
+        "明石 AI 議事録 タスク管理",
+        "明石 AI 業務自動化",
+        "明石 AI 議事録 自動化",
+        "明石 日報 自動化 AI",
+        "明石 AI 業務自動化 会社",
+        "神戸 AI 業務自動化 会社",
+        "兵庫県 AI 業務自動化 会社",
+        "明石 AI エージェント 構築",
+        "明石 AI 社内ナレッジ",
+        "明石 Excel 転記 自動化",
+        "明石 問い合わせ AI 自動化",
+        "兵庫県 AI 業務自動化",
+        "神戸 AI 業務自動化",
+        "加古川 AI 業務自動化",
+        "姫路 AI 業務自動化"
+      ],
+      "primaryPath": "/services/workflows/",
+      "relatedPaths": [
+        "/",
+        "/services/",
+        "/services/ai-adoption/",
+        "/articles/ai-harness-design/",
+        "/articles/find-the-first-task/",
+        "/articles/ai-business-efficiency-examples/",
+        "/articles/review-an-ai-workflow/",
+        "/contact/"
+      ],
+      "priority": "high",
+      "nextAction": "議事録・日報などの入力から確認・共有・次の作業、ナレッジ蓄積と改善まで説明し、具体例から主力サービスと相談へ案内する。明石から県内に広げる。",
+      "focus": {
+        "purpose": "consultation",
+        "goal": "仕事の一工程をAIで効率化するところから、確認・連携・再利用を含む継続的な仕組みづくりへつなげる。",
+        "web": {
+          "S139": "fixed",
+          "S190": "fixed",
+          "S191": "rotation",
+          "S104": "rotation",
+          "S116": "rotation",
+          "S128": "rotation",
+          "S193": "rotation",
+          "S194": "rotation",
+          "S195": "rotation",
+          "S196": "rotation",
+          "S197": "rotation",
+          "S198": "rotation",
+          "S199": "rotation",
+          "S200": "rotation"
+        },
+        "ai": {
+          "Q305": "fixed",
+          "Q268": "rotation",
+          "Q276": "rotation",
+          "Q284": "rotation",
+          "Q307": "rotation"
+        }
+      }
+    },
+    {
       "id": "consulting-regional",
-      "intent": "明石・神戸・加古川・姫路・兵庫県でAI導入・業務効率化・研修を相談したい",
+      "intent": "明石・神戸・加古川・姫路・兵庫県の企業がAI導入や業務効率化を相談したい",
       "queries": [
         "明石 AI 導入支援",
         "明石 AI 業務効率化",
         "明石 AI 相談",
-        "明石 AI 研修",
         "神戸 AI 導入支援",
         "神戸 AI 業務効率化",
         "加古川 AI 導入支援",
         "加古川 AI 業務効率化",
-        "加古川 AI 研修",
         "姫路 AI 導入支援",
         "姫路 AI 業務効率化",
-        "姫路 AI 研修",
         "兵庫県 AI 導入支援",
-        "兵庫県 法人 AI研修",
-        "兵庫県 AI コンサル"
+        "兵庫県 AI コンサル",
+        "神戸 AI導入支援",
+        "兵庫県 AI導入支援",
+        "明石 AI 活用支援",
+        "明石 AI 業務改善"
       ],
-      "primaryPath": "/articles/akashi-ai-consultation/",
+      "primaryPath": "/services/ai-adoption/",
       "relatedPaths": [
+        "/",
+        "/articles/akashi-ai-consultation/",
         "/articles/find-the-first-task/",
-        "/services/ai-adoption/",
+        "/articles/ai-business-efficiency-examples/",
+        "/services/workflows/",
         "/contact/"
       ],
       "priority": "high",
-      "nextAction": "akashi-ai-consultation記事とfind-the-first-task記事で地域の相談先・依頼先比較を説明済み。初回相談無料の導線あり"
+      "nextAction": "業務の困りごと・今の仕事を聞く支援から試作・本導入・継続的な業務自動化へ案内する。未登録のページは登録状況を先に確認する。",
+      "focus": {
+        "purpose": "consultation",
+        "goal": "課題を聞き、仕事の流れを整理して、自社に合うAI活用と必要な支援を選べるようにする。",
+        "web": {
+          "S135": "fixed",
+          "S136": "fixed",
+          "S111": "fixed",
+          "S123": "fixed",
+          "S138": "rotation",
+          "S140": "rotation",
+          "S182": "rotation",
+          "S186": "rotation",
+          "S145": "rotation"
+        },
+        "ai": {
+          "Q265": "fixed",
+          "Q267": "fixed",
+          "Q273": "rotation",
+          "Q281": "rotation",
+          "Q301": "rotation",
+          "Q302": "rotation"
+        }
+      }
+    },
+    {
+      "id": "regional-training",
+      "intent": "明石・兵庫の法人が社員の実務に合うAI研修を探している",
+      "queries": [
+        "兵庫県 法人 AI研修",
+        "明石 AI 研修",
+        "明石 AI 研修 法人",
+        "神戸 法人 AI研修",
+        "加古川 AI 研修",
+        "姫路 AI 研修"
+      ],
+      "primaryPath": "/services/training/",
+      "relatedPaths": [
+        "/articles/training-by-individual-questions/",
+        "/articles/akashi-ai-consultation/",
+        "/works/akashi-ai-lab/",
+        "/contact/"
+      ],
+      "priority": "high",
+      "nextAction": "各社員が実際の仕事を進めながら質問できる2時間の法人研修と、相談・開催条件を明示する。",
+      "focus": {
+        "purpose": "consultation",
+        "goal": "学ぶだけで終わらず、社員の仕事でAIを使えるようにする。",
+        "web": {
+          "S041": "fixed",
+          "S192": "rotation",
+          "S119": "rotation",
+          "S184": "rotation",
+          "S188": "rotation"
+        },
+        "ai": {
+          "Q287": "fixed",
+          "Q271": "rotation",
+          "Q279": "rotation",
+          "Q303": "rotation",
+          "Q304": "rotation"
+        }
+      }
+    },
+    {
+      "id": "regional-learning",
+      "intent": "明石・兵庫で仕事にAIを使う方法や疑問を聞ける勉強会・交流会を探している",
+      "queries": [
+        "明石 AI",
+        "明石 AI 勉強会",
+        "明石 AI セミナー",
+        "明石 AI 交流会",
+        "明石 AI 質問会"
+      ],
+      "primaryPath": "/works/akashi-ai-lab/",
+      "relatedPaths": [
+        "/",
+        "/works/hyogo-ai/",
+        "/articles/akashi-ai-consultation/",
+        "/services/training/",
+        "/services/ai-adoption/",
+        "/services/workflows/",
+        "/contact/"
+      ],
+      "priority": "high",
+      "nextAction": "実際の勉強会・交流会・公開発信を案内し、会社の仕事や社員研修の相談を希望する方が該当サービスへ進めるようにする。",
+      "focus": {
+        "purpose": "recognition",
+        "goal": "AI活用を身近にし、地域で学んだ疑問や企業の仕事を改善する支援へ必要に応じてつなげる。",
+        "web": {
+          "S137": "fixed",
+          "S142": "rotation",
+          "S143": "rotation",
+          "S144": "rotation",
+          "S201": "rotation"
+        },
+        "ai": {
+          "Q306": "rotation"
+        }
+      }
     },
     {
       "id": "efficiency-examples",

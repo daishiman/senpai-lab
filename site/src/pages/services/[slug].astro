@@ -26,8 +26,9 @@ type Props = InferGetStaticPropsType<typeof getStaticPaths>
 const { service } = Astro.props
 const faq = getFaqGroup(servicePath(service.slug))
 const supportReadingSlugs = [
-  ...(['workflows', 'ai-adoption'].includes(service.slug) ? ['ai-business-efficiency-examples'] : []),
-  ...(service.slug === 'workflows' ? ['review-an-ai-workflow'] : []),
+  ...(service.slug === 'workflows' ? ['ai-harness-design', 'ai-business-efficiency-examples', 'review-an-ai-workflow'] : []),
+  ...(service.slug === 'ai-adoption' ? ['find-the-first-task', 'akashi-ai-consultation', 'ai-business-efficiency-examples'] : []),
+  ...(service.slug === 'training' ? ['akashi-ai-consultation'] : []),
 ]
 const supportReadings = supportReadingSlugs.map(articleLink)
 const rationaleReading = service.rationale ? 'training-by-individual-questions' : undefined
@@ -52,7 +53,10 @@ const searchTitle = service.slug === 'ai-adoption'
   : service.slug === 'workflows'
     ? 'AI業務自動化・AIエージェント構築支援｜明石・神戸・兵庫・大阪'
     : `${service.searchName}｜明石・神戸・兵庫・大阪`
-const description = [service.description, site.profile.serviceArea].filter(Boolean).join('')
+const introduction = service.slug === 'workflows'
+  ? '生成AIやAIエージェントを活用し、議事録作成や日報の共有、関係者への連絡、予定・タスク登録を確認・承認の条件に合わせて自動でつなぐ仕組みを構築します。自社のナレッジを蓄積・更新し、利用結果を確かめながら業務効率化を進めます。'
+  : service.description
+const description = [introduction, site.profile.serviceArea].filter(Boolean).join('')
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'Service',
@@ -84,7 +88,7 @@ const entity = {
 
 <Base title={service.title} {searchTitle} {description} entity={entity} layout="wide">
   <OutlineLayout class="service-layout" links={outline}>
-      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の企業向け｜${service.searchName}`} description={service.description} compact>
+      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の企業向け｜${service.searchName}`} description={introduction} compact>
         <div class="intro-actions">
           <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
           <a class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></a>

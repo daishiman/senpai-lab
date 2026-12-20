@@ -19,17 +19,60 @@ from ai_review import included_allowance, subscription_env
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from aio調査 import observe, provider_command
 
+
+def web_catalog(root=ROOT):
+    with (root / 'tools/aio/senpai-lab-検索語.csv').open(newline='', encoding='utf-8-sig') as stream:
+        return {row['検索ID']: row for row in csv.DictReader(stream)}
+
+
+def priority_intents(root=ROOT):
+    """公開する検索意図と観測IDを照合し、編集・観測で共通の優先方針を使う。"""
+    data = json.loads((root / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))
+    web, ai = web_catalog(root), questions(root)
+    clusters = [cluster for cluster in data['clusters'] if 'focus' in cluster]
+    seen = {'web': set(), 'ai': set()}
+    fixed = {'web': 0, 'ai': 0}
+    for cluster in clusters:
+        focus = cluster['focus']
+        paths = {cluster['primaryPath'], *cluster['relatedPaths']}
+        if not focus['goal'].strip() or focus['purpose'] not in ('consultation', 'recognition'):
+            raise ValueError(f"重点検索意図の目的を確認してください: {cluster['id']}")
+        for kind, catalog in [('web', web), ('ai', ai)]:
+            for identifier, frequency in focus[kind].items():
+                if identifier not in catalog or identifier in seen[kind] or frequency not in ('fixed', 'rotation'):
+                    raise ValueError(f'重点観測ID・頻度を確認してください: {identifier}')
+                row = catalog[identifier]
+                target = row['照合先'] if kind == 'web' else QUESTION_ROUTES.get(identifier)
+                if target not in paths or (kind == 'web' and row['検索語'] not in cluster['queries']):
+                    raise ValueError(f'重点観測と検索意図の対応がありません: {identifier}')
+                if kind == 'ai' and (identifier in BUYER_QUESTION_IDS) != (focus['purpose'] == 'consultation'):
+                    raise ValueError(f'AI質問の相談・認知区分を確認してください: {identifier}')
+                seen[kind].add(identifier)
+                fixed[kind] += frequency == 'fixed'
+    if fixed != {'web': 8, 'ai': 4}:
+        raise ValueError('固定観測はWeb検索8語・AI質問4問にしてください')
+    return clusters
+
+
+PRIORITY_INTENTS = priority_intents()
+FOCUS_BY_ID = {identifier: cluster['id'] for cluster in PRIORITY_INTENTS for kind in ('web', 'ai') for identifier in cluster['focus'][kind]}
+FOCUS_ORDER = {cluster['id']: index for index, cluster in enumerate(PRIORITY_INTENTS)}
 HOURS = (7, 13, 19)
-QUESTION_FIXED = ('Q265', 'Q267', 'Q273', 'Q287')
-WEB_FIXED = ('S135', 'S136', 'S137', 'S111', 'S123', 'S041', 'S182', 'S186')
-BUYER_WEB_IDS = frozenset(f'S{i:03}' for i in range(99, 137)) | {'S041', 'S139', 'S140', 'S145'} | frozenset(f'S{i:03}' for i in range(182, 190))
-REFERENCE_WEB_IDS = frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 'S146'})
+QUESTION_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, frequency in cluster['focus']['ai'].items() if frequency == 'fixed')
+WEB_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, frequency in cluster['focus']['web'].items() if frequency == 'fixed')
+FOCUSED_WEB_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['web'])
+FOCUSED_QUESTION_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['ai'])
+REFERENCE_WEB_IDS = frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 'S146'}) | frozenset(
+    identifier for cluster in PRIORITY_INTENTS if cluster['focus']['purpose'] == 'recognition' for identifier in cluster['focus']['web'])
+BUYER_WEB_IDS = (frozenset(f'S{i:03}' for i in range(99, 137)) | {'S041', 'S139', 'S140', 'S145'} |
+                 frozenset(f'S{i:03}' for i in range(182, 192)) | FOCUSED_WEB_IDS) - REFERENCE_WEB_IDS
 TOPIC_QUESTION_IDS = frozenset(f'Q{i}' for i in range(289, 301))
 TOPIC_WEB_IDS = frozenset(f'S{i:03}' for i in range(147, 182))
 REGIONAL_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
 MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS
-MONITORED_QUESTION_IDS = BUYER_QUESTION_IDS | TOPIC_QUESTION_IDS
-PLAN_VERSION = 'regional-journey-web-first-20261220'
+REGIONAL_QUESTION_IDS = BUYER_QUESTION_IDS | FOCUSED_QUESTION_IDS
+MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS
+PLAN_VERSION = 'regional-focus-20261220'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode')
 CLI_FALLBACK = {'chatgpt-web': 'codex', 'gemini-web': 'gemini', 'claude-web': 'claude', 'grok-web': 'grok'}
@@ -49,15 +92,20 @@ def settings(private=PRIVATE):
     return data if isinstance(data, dict) else {}
 
 
-def web_catalog(root=ROOT):
-    with (root / 'tools/aio/senpai-lab-検索語.csv').open(newline='', encoding='utf-8-sig') as stream:
-        return {row['検索ID']: row for row in csv.DictReader(stream)}
-
-
 def selected(rows, fixed, count, day, hour):
     remaining = sorted(set(rows) - set(fixed))
     offset = (day.toordinal() * len(HOURS) + HOURS.index(hour)) * count
     return [*fixed, *[remaining[(offset + i) % len(remaining)] for i in range(min(count, len(remaining)))]]
+
+
+def regional_selection(rows, fixed, focus, day, hour):
+    """入れ替え3件のうち重点から2件、その他から1件を選び、どちらも巡回する。"""
+    priority = set(rows) & focus
+    others = set(rows) - priority
+    priority_count = min(2, len(priority - set(fixed)))
+    other_count = min(3 - priority_count, len(others))
+    priority_count = min(3 - other_count, len(priority - set(fixed)))
+    return selected(priority, fixed, priority_count, day, hour) + selected(others, (), other_count, day, hour)
 
 
 def plan(root, day, hour):
@@ -65,14 +113,14 @@ def plan(root, day, hour):
     wrows = web_catalog(root)
     # 発注者が支援先を発見・比較する場面を優先。自社の名称・特徴・個別提供手順は条件にしない。
     # 指名検索、旧い具体的なサービス仮説、サイト取得診断は別の比較用カタログに残す。
-    buyer_questions = {q: row for q, row in qrows.items() if q in BUYER_QUESTION_IDS}
+    regional_questions = {q: row for q, row in qrows.items() if q in REGIONAL_QUESTION_IDS}
     regional_web = {q: row for q, row in wrows.items() if q in REGIONAL_WEB_IDS}
     topic_questions = set(qrows) & TOPIC_QUESTION_IDS
     topic_web = set(wrows) & TOPIC_WEB_IDS
     # 定点数は従来と同じ。地域の依頼先探索を中心に、一つの課題別検索を加える。
     return (
-        selected(buyer_questions, QUESTION_FIXED, 3, day, hour) + selected(topic_questions, (), 1, day, hour),
-        selected(regional_web, WEB_FIXED, 3, day, hour) + selected(topic_web, (), 1, day, hour),
+        regional_selection(regional_questions, QUESTION_FIXED, FOCUSED_QUESTION_IDS, day, hour) + selected(topic_questions, (), 1, day, hour),
+        regional_selection(regional_web, WEB_FIXED, FOCUSED_WEB_IDS, day, hour) + selected(topic_web, (), 1, day, hour),
     )
 
 
@@ -269,8 +317,10 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     # 同じ時間帯の再試行は当時の質問だけを用いる。改版後の定期検索は次の時間帯から行う。
     if previous and (set(previous.get('questions', [])) - MONITORED_QUESTION_IDS or set(previous.get('web_queries', [])) - MONITORED_WEB_IDS):
         return previous
+    plan_version = PLAN_VERSION
     if previous.get('questions') and previous.get('web_queries'):
         qids, sids = previous['questions'], previous['web_queries']
+        plan_version = previous.get('plan_version')
     qrows, wrows = [qs[q] for q in qids], [ws[s] for s in sids]
     if previous.get('status') == 'ok' or (previous.get('status') == 'partial' and not retry_missing):
         return previous
@@ -284,7 +334,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
               'started_at': previous.get('started_at') or now.isoformat(), 'status': 'running',
               'providers': list(BROWSER_PROVIDERS), 'primary_providers': list(BROWSER_PROVIDERS),
               'provider_questions': provider_questions, 'web_provider_queries': web_provider_queries,
-              'plan_version': PLAN_VERSION}
+              'plan_version': plan_version}
     save(target / 'status.json', status)
     failures = {}
     # 利用者が実際に使うWeb画面を優先。専用ブラウザプロフィールの競合を避けるため逐次実行する。
@@ -344,12 +394,13 @@ def observations(history, origin, day, root=ROOT, days=7):
                     continue
                 record = read(path)
                 answer = record['回答']
-                urls = re.findall(r'https?://[^\s<>\[\]()「」]+', answer)
-                official_urls = [u.rstrip('。、.,;:') for u in urls if official(u, origin)]
+                urls = list(dict.fromkeys(u.rstrip('。、.,;:') for u in re.findall(r'https?://[^\s<>\[\]()「」]+', answer)))
+                official_urls = [u for u in urls if official(u, origin)]
                 target = QUESTION_ROUTES[qid]
                 yield {'provider': provider, 'kind': 'ai', 'id': qid, 'query': qs[qid]['質問'], 'path': target,
                        'date': status['date'], 'slot': status['slot'], 'at': record.get('取得終了') or status['started_at'],
                        'hit': bool(official_urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in official_urls),
+                       'citation_position': urls.index(official_urls[0]) + 1 if official_urls else None,
                        'mentioned': bool(re.search(r'senpai[- ]lab|万[壽寿]本', answer, re.I)),
                        'official_urls': official_urls[:8], 'answer': answer[:4000]}
         for provider, identifiers in status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')}).items():
@@ -370,9 +421,11 @@ def observations(history, origin, day, root=ROOT, days=7):
 def summarize(history, origin, day, root=ROOT):
     rows = list(observations(history, origin, day, root))
     qs, ws = questions(root), web_catalog(root)
-    question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED}
+    question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED,
+                      'focus': FOCUS_BY_ID.get(identifier), 'path': QUESTION_ROUTES[identifier]}
                      for identifier in sorted(MONITORED_QUESTION_IDS)]
-    web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in WEB_FIXED}
+    web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in WEB_FIXED,
+                 'focus': FOCUS_BY_ID.get(identifier), 'path': ws[identifier]['照合先']}
                 for identifier in sorted(MONITORED_WEB_IDS)]
     runs = []
     for _, status in round_records(history, origin, day):
@@ -394,16 +447,25 @@ def summarize(history, origin, day, root=ROOT):
     for row in rows:
         key = (row['provider'],row['id'])
         latest[key] = {key: value for key, value in row.items() if key not in ('answer', 'official_urls')}
-        timelines.setdefault(key, []).append({k:row[k] for k in ('date','slot','hit','target_hit','position') if k in row})
+        timelines.setdefault(key, []).append({k:row[k] for k in ('date','slot','hit','target_hit','position','citation_position') if k in row})
     for key, row in latest.items():
         row['history'] = timelines[key][-12:]
     daily = read(history / 'search-cycle' / day.isoformat() / 'status.json', {}) or {}
     current = [row for row in latest.values() if row['id'] in (MONITORED_QUESTION_IDS if row['kind'] == 'ai' else MONITORED_WEB_IDS)]
     legacy = [row for row in latest.values() if row not in current]
     verification = read(history / 'verification/web-ui-search-20261220/status.json', {}) or read(history / 'verification/regional-buyer-search-20261219/status.json', {}) or {}
+    focus_results = []
+    for cluster in PRIORITY_INTENTS:
+        focus = cluster['focus']
+        for provider in ('google', 'web', *PROVIDERS):
+            group = [row for row in rows if row['provider'] == provider and row['id'] in focus['web' if row['kind'] == 'web' else 'ai']]
+            focus_results.append({'cluster': cluster['intent'], 'path': cluster['primaryPath'], 'provider': provider,
+                                  'observed': len(group), 'hits': sum(row['hit'] for row in group) if group else None,
+                                  'target_hits': sum(row['target_hit'] for row in group) if group else None,
+                                  'first': sum(row.get('position' if row['kind'] == 'web' else 'citation_position') == 1 for row in group) if group else None})
     return {'date': day.isoformat(), 'scheduled_hours': list(HOURS), 'runs': runs,
             'plan': {'version': PLAN_VERSION, 'questions': question_plan, 'web_queries': web_plan},
-            'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
+            'focus_results': focus_results, 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
 
 
 def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
@@ -474,8 +536,10 @@ def select_improvement(candidates, signals, analysis):
         seconds = traffic.get('seconds_per_view')
         if isinstance(traffic.get('views'), (int,float)) and traffic['views'] >= 30 and isinstance(seconds, (int,float)) and seconds < 15:
             scopes.add('engagement')
-        reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path),
-                  'explanation': '実際の相談導線の低下を優先し、次に異なる観測が同じページに改善必要性を示した件数を比較。同順位は既存の施策の順序。'}
-        scores.append(((target['scope'] == 'ga4', len(scopes), -index), target, reason))
+        focus_id = FOCUS_BY_ID.get(target.get('question_id'))
+        priority = FOCUS_ORDER.get(focus_id, len(FOCUS_ORDER))
+        reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id,
+                  'explanation': '実際の相談導線の低下を優先し、異なる観測が同じページに改善必要性を示した件数を比較。同条件では重点検索意図の順、さらに既存の施策の順に判断する。'}
+        scores.append(((target['scope'] == 'ga4', len(scopes), -priority, -index), target, reason))
     _, target, reason = max(scores, key=lambda row: row[0])
     return target, reason

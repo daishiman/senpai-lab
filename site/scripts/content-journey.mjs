@@ -34,11 +34,15 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
   const pathSet = new Set(paths)
   const nodes = []
   const edges = []
+  const articlesWithCore = new Set()
   for (const path of paths) {
     const html = await readFile(new URL(path.slice(1) + 'index.html', dir), 'utf8')
     const document = parseDocument(html)
     const main = find(document, 'main')[0]
     const heading = find(main ?? document, 'h1')[0]
+    if (main && DomUtils.findAll(node => node.attribs?.class?.split(/\s+/).includes('reading-core') && clean(DomUtils.textContent(node)).length > 12, main.children).length) {
+      articlesWithCore.add(path)
+    }
     nodes.push({ path, title: heading ? labelOf(heading) : path, stage: stageOf(path) })
     const mainLinks = main ? find(main, 'a') : []
     const commonLinks = find(document, 'a').filter(link => !mainLinks.includes(link))
@@ -120,8 +124,20 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
     throw new Error('検索意図データの形式を確認してください。')
   }
   for (const cluster of searchIntents.clusters) {
-    for (const path of [cluster.primaryPath, ...cluster.relatedPaths]) {
+    const paths = [cluster.primaryPath, ...cluster.relatedPaths]
+    for (const path of paths) {
       if (!pathSet.has(path)) throw new Error(`検索意図の対象ページが見つかりません: ${path}`)
+    }
+    if (!cluster.focus) continue
+    const services = paths.filter(path => /^\/services\/[^/]+\/$/.test(path))
+    if (!services.length) throw new Error(`重点検索意図に支援先を設定してください: ${cluster.id}`)
+    const hasMainLink = (from, targets) => edges.some(edge => edge.from === from && targets.includes(edge.to) && edge.location === '本文')
+    for (const path of paths.filter(path => /^\/(articles|works)\/[^/]+\/$/.test(path))) {
+      if (path.startsWith('/articles/') && !articlesWithCore.has(path)) throw new Error(`重点記事に本質メッセージがありません: ${path}`)
+      if (!hasMainLink(path, services)) throw new Error(`重点ページの本文から関連サービスへ進めません: ${path}`)
+    }
+    for (const path of services) {
+      if (!hasMainLink(path, ['/contact/'])) throw new Error(`重点サービスの本文から無料相談へ進めません: ${path}`)
     }
   }
   return { version: 1, sourceFingerprint: fingerprint, builtAt, nodes, edges, searchIntents }
