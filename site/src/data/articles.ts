@@ -1,3 +1,4 @@
+import { evidence } from './evidence'
 import type { EvidenceId, EvidenceSource } from './evidence'
 import weeklyReadings from './weekly-readings.json'
 import { akashiAiLab, currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
@@ -41,7 +42,7 @@ const baseArticles: Article[] = [
           '私自身は建設業の現場管理とソフトウェア開発を経験し、日々の仕事でAIを試しています。YouTubeの文字起こしをもとにSNS原稿を作り、手直しした内容と理由を次の指示へ反映しています。',
           '企業の業務でも、判断基準や対応例、修正理由を自社のナレッジとして残し、次の業務でAIが参照できるようにします。利用結果を確かめ、必要に応じて資料と手順を更新する仕組みを目指します。',
         ],
-        references: ['youtube-writing'],
+        references: ['youtube-writing', 'youtube-use'],
       },
       {
         title: '生成AI・AIエージェント・自動化ツールの選び方',
@@ -59,7 +60,7 @@ const baseArticles: Article[] = [
             ['定型作業・ツール間の連携', 'ExcelやGoogle Workspaceなどの既存ツール、APIやプログラムを使い、集計・転記・通知を自動化する。'],
           ],
         },
-        references: ['youtube-method', 'note-harness-evaluation'],
+        references: ['youtube-method', 'note-harness-evaluation', 'youtube-ai-plan'],
         relatedArticles: ['compare-ai-research-results'],
       },
       {
@@ -89,6 +90,7 @@ const baseArticles: Article[] = [
       {
         title: 'AI業務効率化を相談・学習したい方へ',
         outlineTitle: '相談・研修・勉強会',
+        references: ['note-claude-study'],
         paragraphs: [
           '法人向けのAI導入コンサルティング・業務自動化支援や、社員が自分の仕事を題材に質問できるAI研修・講座を行っています。明石AIラボの勉強会・AI業務効率化セミナーやHyogo AIの交流イベント、YouTube・noteの発信でも学べます。',
           '個人で試す場合は無料枠から始め、企業ではAI業務利用ガイドラインの整備や利用条件・管理のしやすさも確かめることを勧めています。社内にAIに詳しい担当者がいない場合や、業務改善の進め方が分からない場合も、初回相談から一緒に整理できます。',
@@ -117,10 +119,10 @@ const baseArticles: Article[] = [
         title: '親子でAIに触れるゲームづくりの勉強会',
         outlineTitle: '当日の様子',
         paragraphs: [
-          '子どものうちからAIに触れ、自分がやりたいことを形にする楽しさを知ってもらいたいと思ってきました。9月のnoteでも、親子でゲームを作れる場を開きたいと書きました。',
+          '子どものうちからAIに触れ、自分がやりたいことを形にする楽しさを知ってもらいたいと思ってきました。9月のnote「[[source:note-parent-ai-planning]]」でも、親子でゲームを作れる場を開きたいと書きました。',
           '10月17日の勉強会には子ども3名と保護者の方が参加し、みんなで一つの簡単なブラウザゲームを作りました。画面で実際に動きを確認しながら進めました。',
         ],
-        references: ['x-parent-game-workshop', 'note-parent-ai-planning'],
+        references: ['x-parent-game-workshop', 'note-parent-ai-planning', 'youtube-parent-game-workshop'],
       },
       {
         title: '伝える、遊ぶ、次の人が伝え直す',
@@ -166,15 +168,17 @@ const baseArticles: Article[] = [
       {
         title: 'AIについて気軽に質問できる場を探している方へ',
         outlineTitle: '勉強会・交流会',
+        references: ['akashi-workshop', 'akashi-event', 'youtube-event-recap'],
         paragraphs: [
           '私自身、AIを使い始めたときは、コミュニティで仲間と情報交換をしながら学びました。疑問を聞ける相手がいることの大切さを感じ、明石でAIの質問会や交流会を企画してきました。',
-          '2026年6月13日の明石商工会議所でのAI質問会は、社内でAIを使う際の困りごとや文章の作り方などを相談できる会として地域メディアで案内されました。12月6日にはウィズあかしでHyogo AIの交流会を主催し、仕事での活用例について話し合う場を設けました。',
+          '2026年6月13日の明石商工会議所でのAI質問会は、社内でAIを使う際の困りごとや文章の作り方などを相談できる会として、[[source:akashi-workshop]]で案内されました。12月6日にはウィズあかしでHyogo AIの交流会を主催し、仕事での活用例について話し合う場を設けました。',
           '個人でAIを学んでいる方や、業務の悩みを他の方にも聞いてみたい方は、明石AIラボやHyogo AIの最新の開催案内をご覧ください。各回のテーマや参加条件は案内ページで確認できます。',
         ],
       },
       {
         title: '社員が自分の仕事でAIを使えるようにしたい場合',
         outlineTitle: '法人向けAI研修',
+        references: ['youtube-training'],
         paragraphs: [
           '法人研修では、2時間を参加者自身の業務に充て、疑問が生じたときに助言や実演を交えて質問に答える形式です。例えば報告書を作る方なら、誰に何を伝えるか、元の資料をどう渡すか、どこを確認するかが相談の材料になります。',
           '社内で利用しているAIや、情報管理のルールも踏まえて研修内容を相談します。仕事で試したいことが少しでもあれば、それを扱うことで、日々の業務につなげやすくなります。',
@@ -183,11 +187,11 @@ const baseArticles: Article[] = [
       {
         title: '会社の業務効率化やAI導入を依頼したい場合',
         outlineTitle: '業務改善・AI導入',
-        references: ['note-task-discovery-20261212', 'note-realistic-automation-20261219'],
+        references: ['note-task-discovery-20261212', 'note-realistic-automation-20261219', 'youtube-method', 'note-ai-listening', 'x-discovery'],
         paragraphs: [
-          'AIを導入する相談であっても、最初に普段の仕事を聞くことを大切にしています。2026年12月12日のnoteでも、業務の課題を洗い出したうえで、AIやいま使っている道具、仕事の手順を見直す方法から考える理由を書きました。',
+          'AIを導入する相談であっても、最初に普段の仕事を聞くことを大切にしています。note「[[source:note-task-discovery-20261212]]」（2026年12月12日）でも、業務の課題を洗い出したうえで、AIやいま使っている道具、仕事の手順を見直す方法から考える理由を書きました。',
           '相談する前に、日報の転記、議事録の整理、報告の作成など、手間がかかる仕事を一つ思い浮かべてみてください。実際に行う作業、確認する人、目指す仕上がりを整理できると、どこから試すかを一緒に考えやすくなります。',
-          '12月19日のnoteでは、AIを使った簡単な自動化と、人の確認を減らして継続的に使える仕組みにする難しさについて、自分の開発経験から振り返りました。業務に合わせて試作し、実際に使った結果を確認しながら改善するため、範囲・費用・期間は相談して決めています。',
+          'note「[[source:note-realistic-automation-20261219]]」（2026年12月19日）では、AIを使った簡単な自動化と、人の確認を減らして継続的に使える仕組みにする難しさについて、自分の開発経験から振り返りました。業務に合わせて試作し、実際に使った結果を確認しながら改善するため、範囲・費用・期間は相談して決めています。',
         ],
       },
     ],
@@ -214,6 +218,7 @@ const baseArticles: Article[] = [
       {
         title: '同じ内容を一緒に学ぶ研修で感じた課題',
         outlineTitle: '研修で感じた課題',
+        references: ['youtube-training-consultation-format'],
         paragraphs: [
           '企業でAI研修をする際、参加者によって担当業務、AIを使ってきた経験、今知りたいことがそれぞれ違うと感じてきました。同じ説明でも、初めて聞く方には難しく、普段から使っている方には既に知っている内容である場合があります。',
           '会社で研修を受けるときは、普段の仕事の時間を調整して参加する方もいます。自分が今困っていることと内容が離れていると、せっかく確保した時間を仕事へ生かしづらいことがあります。',
@@ -223,6 +228,7 @@ const baseArticles: Article[] = [
       {
         title: '一人ひとりの質問から研修を組み立てる',
         outlineTitle: '質問から進める方法',
+        references: ['youtube-training-demo'],
         paragraphs: [
           '2時間を各自の実務に充てていただきます。作業中にAIの使い方や進め方で疑問が出たら質問してください。担当業務、利用経験、困りごとに応じて助言します。',
           '例えば、報告書の下書きが思うような内容にならないという質問なら、元の資料、報告先が必要な情報、出力の確認方法を一緒に整理します。画面で実演しながら、必要に応じて参加者本人にも操作していただきます。',
@@ -232,6 +238,7 @@ const baseArticles: Article[] = [
       {
         title: 'グループで学ぶからこそ、他の人の質問も役に立つ',
         outlineTitle: 'グループで学ぶ理由',
+        references: ['youtube-training-peer-learning'],
         paragraphs: [
           '一人ひとりに合わせる研修でも、複数の方に同じ会場で参加していただきます。ある方の質問に答えている話を他の方が聞いて、自分も同じところで困っていたと気づいたり、別の業務にも使えそうだと考えたりできるからです。',
           '参加中は、自分の業務やAIで試したいことを進めていただきます。原則として途中の入退室や私語を控え、質問・回答に必要な会話を行う形です。会社の勤務・情報管理などのルールに応じて、開催前に参加方法を協議します。',
@@ -271,6 +278,7 @@ const baseArticles: Article[] = [
       {
         title: '結果に名前が出たことと、根拠が確認できたことを分ける',
         outlineTitle: '回答と参照元を比べる',
+        references: ['akashi-workshop-may', 'akashi-workshop'],
         paragraphs: [
           '社員の利用経験や仕事の悩みに合わせて質問できる明石の研修先を調べた際には、Claude CodeとGrokの回答に私の名前が出ました。イベントの開催告知から見つけた情報でした。同じ質問でも、自社の公式サイトや研修の依頼条件まで確認できた回答はありませんでした。',
           'この経験から、調査結果を評価するときは、名前が挙がったか、どの資料を参照したか、知りたい条件まで裏付けられているかを、それぞれ確認しています。自社サイトの公開経路と検索登録も調べ、回答が変わらない理由を検討する材料にしました。',
@@ -299,6 +307,7 @@ const baseArticles: Article[] = [
       {
         title: 'AIを学べる仲間がいたから、仕事につながった',
         outlineTitle: '立ち上げた理由',
+        references: ['note-hyogo-origin', 'youtube-hyogo-purpose'],
         paragraphs: [
           '私自身、AIを学び始めた頃、疑問を相談できる人や、一緒に使い方を考える仲間がいました。情報交換や実践を重ねたことが、現在のAI活用支援につながっています。',
           `同じように、兵庫でも、仕事で迷ったときに身近な人へ質問できる場をつくりたい。そう考え、2026年10月に仲間と${hyogoAiLabel}を立ち上げました。`,
@@ -307,9 +316,10 @@ const baseArticles: Article[] = [
       {
         title: '明石で第1回の交流会を開催',
         outlineTitle: '第1回の開催',
+        references: ['youtube-event-recap', 'youtube-hyogo-outreach', 'youtube-event-feedback', 'peatix-hyogo-vol1', 'akashi-event'],
         paragraphs: [
           `2026年12月6日、ウィズあかしで「Hyogo AI vol.1」を主催しました。仕事でのAI活用例を共有するトークと、軽食を囲んだ交流を組み合わせ、参加者同士や登壇者と直接話せる機会を設けました。`,
-          `定員${currentChallenge.firstEventCapacity}人の会場での初挑戦でした。当日は運営${currentChallenge.organizers}名を含む${currentChallenge.attendance}名が集まりました。開催後の動画では、来場者数と集客方法を振り返り、次回も来てもらえるようイベントの価値を伝えることを課題に挙げています。参加者から寄せられた要望も紹介しました。`,
+          `定員${currentChallenge.firstEventCapacity}人の会場での初挑戦でした。当日は運営${currentChallenge.organizers}名を含む${currentChallenge.attendance}名が集まりました。開催後の動画「[[source:youtube-hyogo-outreach]]」では、来場者数と集客方法を振り返り、次回も来てもらえるようイベントの価値を伝えることを課題に挙げています。動画「[[source:youtube-event-feedback]]」では、参加者から寄せられた要望も紹介しました。`,
         ],
       },
       {
@@ -340,9 +350,10 @@ const baseArticles: Article[] = [
       {
         title: '担当者と一日の流れをたどる',
         outlineTitle: '仕事の流れを聞く',
+        references: ['x-discovery', 'note-ai-listening', 'youtube-hearing'],
         paragraphs: [
-          '以前、AIの導入支援で「次はどんなアプリを作りますか？」と先に聞いたことがあります。何を作るかに目が向いていたと、Xで振り返りました。',
-          '2026年11月22日のnoteでは、事業者を訪ね、お店を一緒に見る中で、一日の作業で情報をうまく使いきれないという困りごとを聞いた経験を紹介しました。そこからさまざまな話題に広がったと振り返りました。',
+          '以前、AIの導入支援で「次はどんなアプリを作りますか？」と先に聞いたことがあります。何を作るかに目が向いていたと、[[source:x-discovery]]で振り返りました。',
+          'note「[[source:note-ai-listening]]」（2026年11月22日）では、事業者を訪ね、お店を一緒に見る中で、一日の作業で情報をうまく使いきれないという困りごとを聞いた経験を紹介しました。そこからさまざまな話題に広がったと振り返りました。',
           '今は、解決したいことを伺い、担当者と普段の一日を順にたどります。現場や使用する資料も見ながら、時間がかかる作業や、作ったものを次に受け取る人からも、改善したい場面を探します。',
         ],
       },
@@ -355,8 +366,9 @@ const baseArticles: Article[] = [
       {
         title: '試す方法を一つ選ぶ',
         outlineTitle: '試す方法を選ぶ',
+        references: ['youtube-method'],
         paragraphs: [
-          '登壇では、仕事に合うならExcelや手書きも使えると話しました。',
+          '登壇動画「[[source:youtube-method]]」では、仕事に合うならExcelや手書きも使えると話しました。',
           '日報の転記が負担なら、今の表のつなぎ方を見直します。文章を考えることに時間がかかるなら、AIで下書きを作る方法を試せます。一日分の記録を用い、確認・共有・引き継ぎにかかる時間も含めて今のやり方と比べます。',
           'まずは最近の一件を選び、何がきっかけで仕事が始まり、どんな資料を使い、何を次の人へ渡すかを書き出してみてください。試した結果をもとに、定時の日報作成・共有や翌日の対応事項の通知など、自動化する範囲を考えられます。',
         ],
@@ -364,6 +376,7 @@ const baseArticles: Article[] = [
       {
         title: '依頼先を比較するときに聞いておくこと',
         outlineTitle: '依頼先を比較する',
+        references: ['youtube-prototype'],
         paragraphs: [
           '明石や神戸でAI活用のコンサルティングや導入支援を相談する場合、まずどの業務の困りごとを解消したいかを伝えます。業務の聞き取りから実際に使う仕組みの構築や社員の研修まで、どの範囲を依頼できるか確かめます。',
           '最初に小さな業務で試す場合は、何をもって使える状態と判断するか、試作と本導入それぞれの見積もり、導入後に現場で使う人への説明や修正の相談についても確認しておくと、依頼先を比較しやすくなります。',
@@ -385,9 +398,10 @@ const baseArticles: Article[] = [
       {
         title: '試作品を見ながら仕上がりを話す',
         outlineTitle: '試作品で話し合う',
+        references: ['youtube-prototype-background', 'youtube-prototype', 'x-prototype', 'note-adoption-expectations'],
         paragraphs: [
-          '動画では、提案でできることを広く伝えすぎて、相手が必要とする仕上がりを聞ききれなかった経験を話しました。',
-          '2026年7月3日のnoteでも、導入前の設定や運用ルールを決め切れず、目に見える成果を出せなかった経験を振り返りました。この経験を踏まえ、支援では導入前に期待する成果を共有することを重視しています。',
+          '動画「[[source:youtube-prototype-background]]」では、提案でできることを広く伝えすぎて、相手が必要とする仕上がりを聞ききれなかった経験を話しました。',
+          'note「[[source:note-adoption-expectations]]」（2026年7月3日）でも、導入前の設定や運用ルールを決め切れず、目に見える成果を出せなかった経験を振り返りました。この経験を踏まえ、支援では導入前に期待する成果を共有することを重視しています。',
           'その振り返りを生かし、最初に小さな試作品を作り、実物を見ながら完成の基準をそろえる方法を紹介しました。',
         ],
       },
@@ -430,17 +444,19 @@ const baseArticles: Article[] = [
       {
         title: 'AIワークフローで会議終了から次の仕事へつなぐ',
         outlineTitle: '会議終了から次の仕事へ',
+        references: ['google-meet-events', 'google-meet-artifacts', 'google-gmail-sending', 'google-calendar-events'],
         paragraphs: [
           '会議が終わった後、記録をまとめて関係者に連絡し、誰が何をするかを整理する作業にも時間がかかります。この一連の流れを自動化する想定例を紹介します。',
-          '例えばGoogle Meetで会議を行う場合、文字起こしを利用できる契約・設定を確認し、会議中に有効にします。会議終了後、文字起こしが利用できる状態になった時点をきっかけに、議事録作成を自動で始める仕組みを検討できます。Google公式の資料には、会議終了や文字起こしの生成を知るための機能があります。',
+          '例えばGoogle Meetで会議を行う場合、文字起こしを利用できる契約・設定を確認し、会議中に有効にします。会議終了後、文字起こしが利用できる状態になった時点をきっかけに、議事録作成を自動で始める仕組みを検討できます。Google公式の「[[source:google-meet-events]]」と「[[source:google-meet-artifacts]]」には、会議終了や文字起こしの生成・取得に関する機能があります。',
         ],
         points: ['AIが会議の文字起こしから議事録を作り、決定事項・担当者・期限・次回予定を整理する。', '元の記録との照合や事前に決めた確認を行い、承認が必要な内容や宛先を担当者が確認する。', '合意した条件を満たした議事録をGmailなどで関係者に送り、確定した次回予定・期限をGoogleカレンダーや利用中のタスク管理に登録する。', '登録結果と次の仕事の状況を記録する。完了状況を連携できる場合は、期限前や次回会議前に未完了の仕事を確認し、必要に応じて担当者へ通知する。'],
       },
       {
         title: '利用する道具と、人が確認する箇所を決める',
         outlineTitle: '連携先と承認条件',
+        references: ['note-harness-package', 'youtube-company-rules'],
         paragraphs: [
-          '仕組みを作り始めた頃は、相手の希望を正確に把握できず、意図と違うものを作ってしまうことがありました。2026年6月28日のnoteでは、依頼する人が欲しいものを聞き、必要な作業手順や資料、使う機能をまとめ、できるだけ扱いやすい形にする方法を紹介しました。',
+          '仕組みを作り始めた頃は、相手の希望を正確に把握できず、意図と違うものを作ってしまうことがありました。note「[[source:note-harness-package]]」（2026年6月28日）では、依頼する人が欲しいものを聞き、必要な作業手順や資料、使う機能をまとめ、できるだけ扱いやすい形にする方法を紹介しました。',
           '一つの指示に多くの作業を詰め込む方法も見直し、作業手順や機能、参考資料を分けてまとめるようになりました。使う方が毎回複雑な準備をしなくても、必要な仕事を進められる形を目指したためです。',
           '会議の例なら、利用できる文字起こしの機能、閲覧・送付・登録の権限、関係者に共有してよい情報、誰が内容や宛先を承認するかを先に確認します。利用するAIや外部サービスへの連携には、契約や社内の情報管理ルールによる制約もあります。',
           '文字起こしがまだ生成されていない場合は利用可能になるまで待ち、取得できない場合は担当者へ知らせます。未確定の担当者や期限は確認待ちとして残し、必要な権限や承認がそろわない送付・登録は保留します。',
@@ -449,8 +465,9 @@ const baseArticles: Article[] = [
       {
         title: '実行結果を記録し、期限前に未完了の仕事を確かめる',
         outlineTitle: '実行結果と次の仕事の追跡',
+        references: ['note-harness-evaluation', 'note-harness-improvement'],
         paragraphs: [
-          '2026年7月4日のnoteでは、必要な項目がそろっているかを自動で検査する方法と、内容の妥当性をAIで確かめる方法を分けて考えました。7月15日のnoteでは、作業を順序に沿って進め、問題が出たときに解決する作業へつなげる構想を紹介しています。',
+          'note「[[source:note-harness-evaluation]]」（2026年7月4日）では、必要な項目がそろっているかを自動で検査する方法と、内容の妥当性をAIで確かめる方法を分けて考えました。note「[[source:note-harness-improvement]]」（2026年7月15日）では、作業を順序に沿って進め、問題が出たときに解決する作業へつなげる構想を紹介しています。',
           '会議後の作業では、メールの送付、予定やタスクの登録、それぞれの結果を分けて記録します。失敗や結果が不明の場合は担当者に知らせ、既存の送付・登録記録を照合して必要な工程だけ再処理します。予定の変更や取消があった場合は、登録済みの予定を確認して更新します。',
           'カレンダーの通常のリマインドは指定した時刻に行う通知です。仕事が未完了の場合だけ知らせるには、利用するタスク管理などから完了状況を取得できる必要があります。確認する時刻、通知先、未完了の判定方法を先に決めます。完了済みの仕事や取り消された予定への通知を避け、状況を取得できない場合は確認待ちとして扱います。',
         ],
@@ -458,8 +475,9 @@ const baseArticles: Article[] = [
       {
         title: 'いつもの会議と、判断に迷う会議の両方で試す',
         outlineTitle: '実際の試行と改善',
+        references: ['note-harness-overevaluation'],
         paragraphs: [
-          '2026年8月27日のnoteでは、スライドとレポートを作るための仕組みをAIに任せ、評価と修正を細かい工程ごとに重ねた結果、一日経過しても進捗が約3割だったと振り返りました。',
+          'note「[[source:note-harness-overevaluation]]」（2026年8月27日）では、スライドとレポートを作るための仕組みをAIに任せ、評価と修正を細かい工程ごとに重ねた結果、一日経過しても進捗が約3割だったと振り返りました。',
           'その経験から、まず一通り動くものを作り、実際に使う側が確かめて改善する方針に変えました。会議後の仕事なら、普段の記録に加え、文字起こしが未生成の場合や、期限・宛先が未確定の場合も試します。承認待ち、メール送付や予定登録の失敗、同じ記録での再実行も確認します。',
           '完了状況を連携する場合は、通知直前に仕事が完了したときや、期限・次の会議が変更された場合も確かめます。議事録の修正から共有、予定登録、期限確認にかかった時間や漏れを今の方法と比べて、自動化を進めるか判断します。',
         ],
@@ -482,6 +500,7 @@ const baseArticles: Article[] = [
       {
         title: 'AIの精度を上げるには、仕事で使える結果の基準を決める',
         outlineTitle: '目的と完成の基準',
+        references: ['youtube-workflow'],
         paragraphs: [
           'AIの回答精度を高めるには、何を正しいと判断するかを決め、必要な情報を渡し、出てきた結果を実際の業務に照らして確かめ、問題が起きた原因を改善することが大切です。',
           '以前は手順を細かく指定していました。今は背景、目的、目標、完了条件を伝える形も使っています。例えば議事録なら、決定事項・担当者・期限が元の会議記録と一致し、未確定の内容を区別できるかを担当者と決めます。連絡や予定登録も含む仕事なら、いつ始め、どこまで進めば完了かも確かめます。',
@@ -500,8 +519,10 @@ const baseArticles: Article[] = [
       {
         title: '精度を測る観点を分け、同じ資料で検証する',
         outlineTitle: '評価方法とテスト',
+        references: ['note-harness-evaluation'],
+        sourceIds: ['openai-evaluation-practices'],
         paragraphs: [
-          '2026年7月4日のnoteでは、作成されたものを評価する際、決まった形式や数値のように機械で確認できる項目と、目的に合っているかなど内容を判断する項目を分けた仕組みを紹介しました。',
+          'note「[[source:note-harness-evaluation]]」（2026年7月4日）では、作成されたものを評価する際、決まった形式や数値のように機械で確認できる項目と、目的に合っているかなど内容を判断する項目を分けた仕組みを紹介しました。',
           '実務では普段の資料、情報不足や例外がある資料、調整に使っていない資料も用意します。期待する結果を担当者と決め、同じ条件で変更前後を比べます。',
         ],
         points: ['正確さ・網羅性：元資料の数値や事実と合うか、必須項目の欠落がないか。', '安定性：同じ条件で繰り返し使っても必要な基準を満たすか。', '業務の完了：所定の連絡や登録が成功したか、同じ処理が重複していないか。', '使い勝手：人の確認・修正にかかる時間と利用費用も含めて比べる。'],
@@ -509,6 +530,7 @@ const baseArticles: Article[] = [
       {
         title: 'ハルシネーション・誤出力・誤操作に対応する',
         outlineTitle: '誤回答・例外への対応',
+        references: ['youtube-company-rules'],
         paragraphs: [
           'AIの出力には事実と異なる内容（ハルシネーション）が含まれる場合があります。もっともらしく見える数字や文章でも、元の資料に記載がないことがあります。重要な数字や相手に送る内容は参照元を確認し、情報や権限が足りないときは未確認として残して担当者へ確認します。',
           '社内のAI業務利用ガイドラインでは、AIに渡してよい情報の範囲、出力を利用する前の確認手順、個人情報や機密情報の取り扱い、情報漏洩を防ぐための措置を定めます。ガイドラインが未整備の場合は、利用範囲を限定しながら段階的に整備します。',
@@ -520,11 +542,11 @@ const baseArticles: Article[] = [
         outlineTitle: '使いながら改善する',
         paragraphs: [
           '自分の公開原稿では、話した内容から下書きを作り、自分で修正した箇所と理由を次の指示に反映してきました。使った資料と修正前後の結果を残すと、繰り返し手直ししている部分を発見できます。',
-          '一方、2026年8月27日のnoteでは、AIによる評価・修正の工程を増やしすぎて、仕組みづくりが進まなかった経験を振り返りました。今は一通り使えるものを作って人が確かめ、必要な確認を組み込んで改善することを重視しています。',
+          '一方、note「[[source:note-harness-overevaluation]]」（2026年8月27日）では、AIによる評価・修正の工程を増やしすぎて、仕組みづくりが進まなかった経験を振り返りました。今は一通り使えるものを作って人が確かめ、必要な確認を組み込んで改善することを重視しています。',
           'AIを仕事で使える精度に近づけるには時間がかかります。問題を記録し、資料・指示・手順やAIの選定を見直して、修正した箇所が以前できていた仕事に影響していないかも確認します。',
           '実際の担当者が使うと、最初の試作では分からなかった改善点が見つかることがあります。業務自動化支援では、そのフィードバックを受けて調整し、再利用して確かめる過程を重ねます。',
         ],
-        references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period'],
+        references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
       },
       {
         title: '業務でのAIの精度改善を相談したい方へ',
@@ -621,6 +643,20 @@ for (const reading of weeklyReadings as WeeklyReading[]) {
 
 export function articlePath(slug: string) {
   return `/articles/${slug}/`
+}
+
+export const inlineSourcePattern = /\[\[source:([a-zA-Z0-9_-]+)\]\]/g
+
+export function sectionInlineSources(article: Article, section: ArticleSection): EvidenceSource[] {
+  const ids = new Set(section.paragraphs.flatMap(paragraph =>
+    [...paragraph.matchAll(inlineSourcePattern)].map(match => match[1]),
+  ))
+  return [...ids].map(id => {
+    const custom = article.sources?.find(source => source.id === id)
+    if (custom) return custom
+    if (Object.hasOwn(evidence, id)) return { id, ...evidence[id as EvidenceId] }
+    throw new Error(`読みものの本文に対応する出典が見つかりません: ${article.slug}/${id}`)
+  })
 }
 
 export function sectionSources(article: Article, section: ArticleSection): EvidenceSource[] {

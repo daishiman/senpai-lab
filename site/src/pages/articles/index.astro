@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../../components/SiteLink.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import ArticleList from '../../components/ArticleList.astro'
 import PageIntro from '../../components/PageIntro.astro'
@@ -20,15 +21,15 @@ const outline = [
   <OutlineLayout links={outline}>
     <PageIntro slot="intro" title="AI活用の読みもの" {description}>
       <div class="publishing-links">
-        <a class="text-link" href="/works/publishing/">YouTube・noteの発信へ <span aria-hidden="true">→</span></a>
-        {xProfile && <a class="text-link" href={xProfile.url} data-publication-channel={xProfile.id}>Xの投稿一覧 <span aria-hidden="true">↗</span></a>}
+        <SiteLink class="text-link" href="/works/publishing/">YouTube・noteの発信へ <span aria-hidden="true">→</span></SiteLink>
+        {xProfile && <SiteLink class="text-link" href={xProfile.url} data-publication-channel={xProfile.id}>Xの投稿一覧 <span aria-hidden="true">↗</span></SiteLink>}
       </div>
     </PageIntro>
     <div class="content-column">
       <div id="reading-list"><ArticleList /></div>
       <PublishingFeed compact />
       <PageFaq />
-      <p class="bottom-link"><a href="/faq/">よくある質問を見る</a></p>
+      <p class="bottom-link"><SiteLink href="/faq/">よくある質問を見る</SiteLink></p>
     </div>
   </OutlineLayout>
 </Base>

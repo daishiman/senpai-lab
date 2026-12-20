@@ -1,3 +1,5 @@
+import { youtubeVideo } from '../lib/youtube'
+
 export const evidence = {
   'note-task-discovery-20261212': {
     label: 'note（2026年12月12日）｜業務の課題を先に洗い出す理由',
@@ -273,12 +275,68 @@ export const evidence = {
   },
 } as const
 
+// 元の公開タイトルは、本人の公開フィード、YouTube公式oEmbed、参照ページのog:titleで確認したものを保持する。
+// 参照箇所の説明（label）と公開タイトルを分け、動画の開始位置はURLのまま使う。
+const publicationTitles: Record<string, string> = {
+  "https://note.com/ishida_man/n/n6ae300a02a73": "AIがあるから、AIを使わないといけない？まず課題を全部洗い出す理由",
+  "https://note.com/ishida_man/n/n8bfcf248233d": "SNSを見ていると、何でもAI化したら自動でできそうに見える。1ヶ月では簡単に作れない理由",
+  "https://www.youtube.com/watch?v=Rtz-Yw2F5v8": "AIが作った物が違う時、試してから一つ伝え直す？",
+  "https://note.com/ishida_man/n/ne4ef762504fa": "子供向けのAI勉強会を、開くことだけ決めていました。人数と金額を先に置いて組み直します",
+  "https://www.youtube.com/watch?v=xNku461riB8": "AIは手段、業務改善で僕が先に聞くこと",
+  "https://www.youtube.com/watch?v=nBNrpuMliV0": "AI導入で、完成の基準を試作品でそろえる理由",
+  "https://www.youtube.com/watch?v=1yN2LOHA7mU": "AI研修を仕事の相談に変えて、満足度が上がった理由",
+  "https://www.youtube.com/watch?v=zaVJ0dz01a0": "AIで仕事の仕組みを作るのが簡単じゃない理由",
+  "https://www.youtube.com/watch?v=F9J5w58dq9U": "AIが賢くなった今、仕組みを見直す3つのポイント",
+  "https://www.youtube.com/watch?v=OGN9HEfzLFk": "AIは無料枠と有料枠、どちらで使うべきか",
+  "https://www.youtube.com/watch?v=UZJ_awTyxM8": "AIでSNS発信しても、自分らしさは残せる",
+  "https://www.youtube.com/watch?v=zeeK-gRb-5I": "AIイベントのアンケートで見えた次回の改善点",
+  "https://akashi-journal.com/event/hyogo-ai202612/": "ウィズあかしで「AI活用の実例トーク＆交流会」が12月6日開催！仕事での活用事例を3人が紹介",
+  "https://akashi-journal.com/event/ai-workshop202606/": "明石商工会議所でAIを効率よく使いこなすための「AI質問会」が6月13日開催！",
+  "https://akashi-journal.com/event/ai-workshop202605/": "明石商工会議所で「AIとの向き合い方 勉強会」が5月16日開催！",
+  "https://www.youtube.com/watch?v=g1XiQOGNx70": "120人目標のAI交流会を開催して、結果は…",
+  "https://note.com/ishida_man/n/n88db55df3954": "AIを使いたいけど、なかなかちょっと使いきれていない。人に会って課題を見つける理由",
+  "https://note.com/ishida_man/n/nf81d15bc3caa": "集まりを開いても、来てくれるのは最大で10何人ぐらいでした。120人の会場を借りて変わった動き方",
+  "https://www.youtube.com/watch?v=T1GniLIq4Xw": "初めての大型AI交流会（来場44名）でやった集客方法と、次回に向けた課題",
+  "https://www.youtube.com/watch?v=0JIlkVk7zPU": "AIコンサルもAIに代わられる、信頼で選ばれる人へ",
+  "https://note.com/ishida_man/n/n064f479fc412": "履き違えたものばかり作っていた。相手の課題を自分の言葉に置き換えて、意識せず使えるパッケージに変えた",
+  "https://note.com/ishida_man/n/na919df9a154b": "評価基準を機械とAIで切り分け、評価ループと評価基準の自動生成までハーネスに組み込んだ",
+  "https://note.com/ishida_man/n/nb85fbe7ed4d5": "依存グラフを、ハーネス自身が組んで回す外側のループに広げた。問題が出たら解決タスクを勝手に生やす",
+  "https://www.youtube.com/watch?v=M8x16KCZelU": "AIに渡す情報の線引き",
+  "https://note.com/ishida_man/n/n7fa18bdf7158": "AIに1日まるごと任せて、進んだのは3割だった。評価の仕組みを外して、動くものを先に出す",
+  "https://note.com/ishida_man/n/nc34eb73c3057": "「この辺よくわからんなあ」と、なかなか手が動かないとき。2時間ずっと質問が飛び交う勉強会",
+  "https://note.com/ishida_man/n/necb8a22fb290": "仕組みは作れたのに、導入前の期待値合わせができていなかった。次からは認識の齟齬を揃えてから動き出す",
+  "https://developers.google.com/workspace/events/guides/events-meet": "Subscribe to Google Meet events",
+  "https://developers.google.com/workspace/meet/api/guides/artifacts": "Work with artifacts",
+  "https://developers.google.com/workspace/gmail/api/guides/sending": "Create and send email messages",
+  "https://developers.google.com/workspace/calendar/api/v3/reference/events/insert": "Events: insert",
+  "https://note.com/ishida_man/n/n11128a20875b": "なぜAIに作らせると、パッと見はいい感じでも薄っぺらいのか。作る前に足りないこと",
+  "https://www.youtube.com/watch?v=_CsuidzNBHA": "AIで作るものに、自分の考えを乗せるには",
+  "https://developers.openai.com/api/docs/guides/evaluation-best-practices": "Evaluation best practices",
+}
+
+export function evidenceTitle(source: EvidenceSource) {
+  const video = youtubeVideo(source.url)
+  const title = source.originalTitle || publicationTitles[video ? `https://www.youtube.com/watch?v=${video.id}` : source.url]
+  return title ? `${title}${video?.timestamp ? `（${video.timestamp}〜）` : ''}` : source.label
+}
+
+export function articleEvidenceLabel(source: EvidenceSource) {
+  const title = evidenceTitle(source)
+  if (title === source.label) return source.label
+  const media = source.label.split('｜')[0]
+  const video = youtubeVideo(source.url)
+  const context = source.label.split('｜').slice(1).join('｜')
+  const chapter = video?.timestamp && context ? ` ／ ${context}` : ''
+  return `${media}｜${title}${chapter}`
+}
+
 export type EvidenceId = keyof typeof evidence
 
 export interface EvidenceSource {
   id: string
   label: string
   url: string
+  originalTitle?: string
 }
 
 // 本文の出典表示と構造化データで、同じ公開URLを一度だけ使用する。

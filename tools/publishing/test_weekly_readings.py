@@ -83,6 +83,7 @@ class WeeklyReadingTest(unittest.TestCase):
         self.assertEqual(self.source['title'], original)
         self.assertEqual(record['sources'][0]['url'], self.source['url'])
         self.assertEqual(record['sources'][0]['label'], 'YouTube（2026-12-19）｜関連する本人の発信')
+        self.assertEqual(record['sources'][0]['originalTitle'], original)
 
     def test_invented_quote_and_unknown_source_are_rejected(self):
         self.draft['sections'][0]['evidence'][0]['quote'] = '成果が確実に向上すると言い切ることができます'

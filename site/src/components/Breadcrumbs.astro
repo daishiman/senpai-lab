@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import { canonicalUrl } from '../lib/site-data'
 
 interface Props {
@@ -26,7 +27,7 @@ const structuredData = canonicalUrl(Astro.url.pathname) && JSON.stringify({
       <li>
         {index === items.length - 1
           ? <span aria-current="page">{item.label}</span>
-          : <a href={item.url}>{item.label}</a>}
+          : <SiteLink href={item.url}>{item.label}</SiteLink>}
       </li>
     ))}
   </ol>
