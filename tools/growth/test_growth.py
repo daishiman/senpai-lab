@@ -66,6 +66,19 @@ class GrowthTest(unittest.TestCase):
             self.assertEqual(count, 1)
             self.assertNotIn('private@example.com', payload)
 
+    def test_ga_empty_reports_remain_unknown_and_show_successful_collection(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder) / 'local'):
+            day = date(2026, 12, 19)
+            origin = 'https://senpai-lab.com'
+            report = {'date':day.isoformat(),'origin':origin,'limited':[],'totals':[],
+                      'destination_status':'available','destination_limited':False}
+            knowledge.save(knowledge.HISTORY / 'daily' / day.isoformat() / 'ga4.json', report)
+            collection = {'empty_days':[],'destination_api_days':0}
+            rows, missing = knowledge.period(day, origin, 'ga4', collection)
+            self.assertEqual(rows, [])
+            self.assertIn(day.isoformat(), missing)
+            self.assertEqual(collection, {'empty_days':[day.isoformat()],'destination_api_days':1})
+
     def test_click_destination_comparison_never_treats_uninstrumented_history_as_zero(self):
         with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder) / 'local'):
             end = date(2026, 12, 19)

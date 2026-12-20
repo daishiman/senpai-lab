@@ -72,7 +72,10 @@ function checkScope(scope) {
 
 function period(scope) {
   checkScope(scope);
-  return `<p class="muted">終了日 ${escape(scope.end)}・直近7日（${dayCount(scope.missing)}/7日取得）・前の7日（${dayCount(scope.previous_missing)}/7日取得）</p>${scope.missing.length || scope.previous_missing.length ? '<p role="status" class="notice">取得が完了していない日を含みます。欠けた日数は集計に含めていません。</p>' : ''}`;
+  const empty = list(scope.collection?.empty_days).length;
+  const previousEmpty = list(scope.previous_collection?.empty_days).length;
+  const emptyNote = empty || previousEmpty ? `<p class="notice">API取得済み・訪問記録なし　今期${empty}日／前期${previousEmpty}日。実測値は未確認です。</p>` : '';
+  return `<p class="muted">終了日 ${escape(scope.end)}・直近7日（${dayCount(scope.missing)}/7日${empty ? '実測' : '取得'}）・前の7日（${dayCount(scope.previous_missing)}/7日${previousEmpty ? '実測' : '取得'}）</p>${emptyNote}${scope.missing.length > empty || scope.previous_missing.length > previousEmpty ? '<p role="status" class="notice">取得が完了していない日を含みます。欠けた日数は集計に含めていません。</p>' : ''}`;
 }
 
 function metric(label, current, previous, scope) {

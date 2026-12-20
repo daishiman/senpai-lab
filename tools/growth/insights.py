@@ -541,13 +541,21 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     labels = SEARCH_LABELS
     for scope, data in analysis.get('scopes', {}).items():
         configured = ('GA4' if scope == 'ga4' else 'Search Console') in status['configured']
-        if configured and data.get('missing'):
-            count = len(data['missing'])
+        empty = data.get('collection', {}).get('empty_days', []) if scope == 'ga4' else []
+        uncollected = [day for day in data.get('missing', []) if day not in empty]
+        if configured and uncollected:
+            count = len(uncollected)
             result.append(item(f'gap-{scope}', 'measurement', f'{labels.get(scope, scope)}の欠損日を補完する',
                                f'直近7日のうち{count}日が未取得のため、前期との比較を止めています。',
                                '日次収集（LaunchAgent）の稼働と認証を確認します。欠けた日は次回の収集で最大3日ずつ自動補完します。',
-                               '取得日数 7/7日', [f'未取得 {", ".join(data["missing"][:7])}'],
+                               '取得日数 7/7日', [f'未取得 {", ".join(uncollected[:7])}'],
                                impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi'))
+        if configured and empty:
+            result.append(item('ga4-empty-days', 'measurement', 'GA4で訪問の計測記録を確認する',
+                               f'直近7日のうち{len(empty)}日はデータ取得に成功していますが、対象ドメインの訪問記録が返りません。',
+                               '計測IDと同意後のイベント送信を検査します。実際の訪問や操作が日別集計に反映されるか確認します。',
+                               '実際の訪問記録がある日数', [f'取得済み・行なし {", ".join(empty[:7])}'],
+                               impact=0.6, confidence=1.0, urgency=0.6, effort='small', automation='manual'))
     result.extend(target['recommendation'] for target in targets)
     for query in acquisition_data['queries']:
         if query['impressions'] >= 50 and query['ctr'] is not None and query['ctr'] < 0.02:
@@ -821,10 +829,12 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    impact=1,confidence=1,urgency=1,effort='small',automation='manual'))
     destination = analysis.get('scopes',{}).get('ga4',{}).get('current',{})
     if 'GA4' in configured and destination.get('destination_status') == 'unregistered_or_unavailable':
-        candidate_rows.append(item('connect-destinations','measurement','クリック先の計測設定を確認する',
-                                   'GA4の実際のクリック先の取得ができていません。',
-                                   'GA4でイベントスコープのlink_destinationを登録し、テストクリック後に集計を確認します。', '遷移先の取得日数',
-                                   [f'取得日数 {destination.get("click_destination_days",0)}/7日'],
+        api_days = analysis.get('scopes',{}).get('ga4',{}).get('collection',{}).get('destination_api_days',0)
+        candidate_rows.append(item('connect-destinations','measurement',
+                                   'クリック先の実測記録を確認する' if api_days else 'クリック先の計測設定を確認する',
+                                   f'遷移先のAPI取得は{api_days}/7日成功しましたが、実際のクリック先の行は未確認です。' if api_days else 'GA4の実際のクリック先の取得ができていません。',
+                                   '同意後の実際のクリックを確認し、次の日次集計と照合します。' if api_days else 'GA4でイベントスコープのlink_destinationを登録し、テストクリック後に集計を確認します。', '遷移先の取得日数',
+                                   [f'API取得 {api_days}/7日・実測 {destination.get("click_destination_days",0)}/7日'],
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
     recommendations = rank(candidate_rows)
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data,
