@@ -132,6 +132,16 @@ export const works: Work[] = [
     ],
   },
   {
+    id: 'akashi-ai-question-media',
+    group: 'akashi-ai-lab',
+    category: '地域メディア掲載',
+    title: '明石AIラボのAI質問会 No.11 の開催案内掲載',
+    date: '2026-11-12',
+    services: ['training'],
+    description: '2026年11月14日のAI質問会について、地域メディア「はりまっぷ」に開催案内が掲載されました。自分の疑問を質問する枠と、他の参加者への回答から学ぶ枠が案内されています。',
+    references: ['harimap-akashi-ai-question'],
+  },
+  {
     id: 'claude-code-study',
     group: 'akashi-ai-lab',
     category: '勉強会',

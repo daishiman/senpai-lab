@@ -144,5 +144,66 @@ class SearchBrowserTest(unittest.TestCase):
             with patch.object(sync_api,'sync_playwright',return_value=mock), patch.object(browser,'google_search',return_value=({'query_id':'S041'},None)):
                 self.assertEqual(browser.execute([{}],'google',profile,ORIGIN)['status'],'ok')
 
+    def test_mid_execute_exception_keeps_partial_records(self):
+        from playwright import sync_api
+        with TemporaryDirectory() as temp:
+            profile=Path(temp)
+            engine=MagicMock()
+            context=MagicMock()
+            mock=Mock()
+            mock.__enter__=Mock(return_value=engine)
+            mock.__exit__=Mock(side_effect=RuntimeError('playwright-stop'))
+            context.pages=[Mock()]
+            context.close.side_effect=RuntimeError('close')
+            engine.chromium.launch_persistent_context.return_value=context
+            rows=[{'検索ID':'S041','検索語':'明石 AI 研修'},{'検索ID':'S044','検索語':'未取得'}]
+            done=({'query_id':'S041'},None)
+            with patch.object(sync_api,'sync_playwright',return_value=mock), \
+                 patch.object(browser,'google_search',side_effect=[done,ConnectionError('disconnected')]):
+                result=browser.execute(rows,'google',profile,ORIGIN)
+            self.assertEqual(result['status'],'partial')
+            self.assertEqual(result['records'],[{'query_id':'S041'}])
+            self.assertIn('ConnectionError',result['detail'])
+            out=profile/'out.json'
+            inp=profile/'in.json'
+            inp.write_text(json.dumps(rows))
+            args=['search_browser','--profile',str(profile),'--provider','google','--input',str(inp),'--output',str(out)]
+            with patch('sys.argv',args),patch.object(sync_api,'sync_playwright',return_value=mock), \
+                 patch.object(browser,'google_search',side_effect=[done,ConnectionError('disconnected')]):
+                self.assertEqual(browser.main(),1)
+            saved=json.loads(out.read_text())
+            self.assertEqual(saved['records'],[{'query_id':'S041'}])
+            self.assertNotIn('S044',{row.get('query_id') for row in saved['records']})
+            self.assertEqual(saved['status'],'partial')
+            with patch.object(sync_api,'sync_playwright',return_value=mock), \
+                 patch.object(browser,'google_search',return_value=done):
+                result=browser.execute(rows[:1],'google',profile,ORIGIN)
+            self.assertEqual(result['status'],'partial')
+            self.assertEqual(result['records'],[{'query_id':'S041'}])
+            self.assertIn('RuntimeError',result['detail'])
+            context.close.side_effect=None
+            with patch('sys.argv',args),patch.object(sync_api,'sync_playwright',return_value=mock), \
+                 patch.object(browser,'google_search',side_effect=ConnectionError('disconnected')):
+                self.assertEqual(browser.main(),1)
+            self.assertEqual(json.loads(out.read_text())['records'],[])
+            mock.__exit__.side_effect=ConnectionError('playwright stopped')
+            with patch.object(sync_api,'sync_playwright',return_value=mock), \
+                 patch.object(browser,'google_search',side_effect=[done,(None,'本人確認')]):
+                result=browser.execute(rows,'google',profile,ORIGIN)
+            self.assertEqual(result['records'],[{'query_id':'S041'}])
+            self.assertEqual(result['detail'],'本人確認')
+            mock.__exit__.side_effect=None
+            def checkpoint(page, row, origin):
+                if row['検索ID']=='S041':
+                    return done
+                saved=json.loads(out.read_text())
+                self.assertEqual(saved['records'],[{'query_id':'S041'}])
+                self.assertEqual(saved['status'],'partial')
+                raise ConnectionError('disconnected')
+            with patch.object(sync_api,'sync_playwright',return_value=mock), \
+                 patch.object(browser,'google_search',side_effect=checkpoint):
+                result=browser.execute(rows,'google',profile,ORIGIN,output=out)
+            self.assertEqual(result['records'],[{'query_id':'S041'}])
+
 if __name__=='__main__':
     unittest.main()

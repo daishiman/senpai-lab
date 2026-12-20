@@ -81,7 +81,9 @@ class SyncTest(unittest.TestCase):
     def test_only_aggregates_sent(self, opened):
         self.save_config()
         opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        before = json.loads(json.dumps(self.analysis))
         self.assertTrue(self.run_sync())
+        self.assertEqual(self.analysis, before)
         request = opened.call_args.args[0]
         self.assertEqual(request.get_method(), 'PUT')
         self.assertTrue(request.full_url.endswith('/values/latest'))

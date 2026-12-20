@@ -212,6 +212,46 @@ class SearchRoundsTest(unittest.TestCase):
         with patch.object(r.subprocess,'run',side_effect=subprocess.TimeoutExpired('browser',1)):
             self.assertIn('google',r.browser_batch(r.ROOT,self.target,'google',[self.web['S044']],ORIGIN,CONF,self.history))
 
+    def test_browser_timeout_imports_checkpoint_and_retries_only_missing_rows(self):
+        attempts=[]
+        def browser(cmd,**kwargs):
+            out=Path(cmd[cmd.index('--output')+1])
+            attempts.append(out)
+            row=self.web['S041']
+            record=r.web_result('S041',row['検索語'],'google',[{'title':'a','url':'https://example.com'}],ORIGIN,NOW.isoformat())
+            write_json(out,{'status':'partial','records':[record],'detail':'検索の途中経過'})
+            raise subprocess.TimeoutExpired('browser',1)
+        rows=[self.web['S041'],self.web['S044']]
+        with patch.object(r.subprocess,'run',side_effect=browser):
+            failure=r.browser_batch(r.ROOT,self.target,'google',rows,ORIGIN,CONF,self.history)
+        self.assertIn('制限時間',failure['google'])
+        self.assertIsNotNone(r.observed_web_record(self.target/'google-S041.json',rows[0]))
+        self.assertFalse((self.target/'google-S044.json').exists())
+        def retry(cmd,**kwargs):
+            pending=json.loads(Path(cmd[cmd.index('--input')+1]).read_text())
+            self.assertEqual(pending,[rows[1]])
+            new_out=Path(cmd[cmd.index('--output')+1])
+            self.assertNotEqual(new_out,attempts[0])
+            self.assertTrue(attempts[0].exists())
+            raise subprocess.TimeoutExpired('browser',1)
+        with patch.object(r.subprocess,'run',side_effect=retry):
+            self.assertIn('google',r.browser_batch(r.ROOT,self.target,'google',rows,ORIGIN,CONF,self.history))
+        self.assertIsNotNone(r.observed_web_record(self.target/'google-S041.json',rows[0]))
+
+    def test_browser_recovers_checkpoint_before_restarting_process(self):
+        row=self.rows['Q223']
+        self.put_ai('claude-web',row,self.target)
+        path=self.target/'claude-web-Q223.json'
+        observation=json.loads(path.read_text())
+        path.unlink()
+        checkpoint=self.target/'claude-web-result.json'
+        write_json(checkpoint,{'status':'partial','records':[None, {**observation,'AI':'grok-web'},
+                   {**observation,'質問':'旧質問'},observation]})
+        with patch.object(r.subprocess,'run') as run:
+            self.assertEqual(r.browser_batch(r.ROOT,self.target,'claude-web',[row],ORIGIN,CONF,self.history),{})
+            run.assert_not_called()
+        self.assertTrue(r.reusable(path,row))
+
     def test_round_and_summary_partial_and_candidates(self):
         def ai(provider,rows,target,config):
             for row in rows:
@@ -257,6 +297,61 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(reason['metrics']['ga4']['current']['sessions'],20)
         self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,{}),[])
         self.assertIsNone(r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW.replace(hour=6)))
+
+    def test_retry_keeps_fallback_when_primary_or_google_recovers(self):
+        folder=r.folder_for(self.history,DAY,19)
+        folder.mkdir(parents=True)
+        questions, queries=['Q305','Q287'],['S139','S041']
+        write_json(folder/'status.json',{'origin':ORIGIN,'date':DAY.isoformat(),'slot':19,'status':'partial',
+                                         'started_at':NOW.isoformat(),'plan_version':r.PLAN_VERSION,
+                                         'questions':questions,'web_queries':queries,
+                                         'provider_questions':{'codex':questions},
+                                         'web_provider_queries':{'google':queries,'web':queries},
+                                         'providers':['codex'],'primary_providers':list(r.BROWSER_PROVIDERS)})
+        kept=[]
+        for qid in questions:
+            self.put_ai('codex',self.rows[qid],folder)
+            path=folder/f'codex-{qid}.json'
+            record=json.loads(path.read_text())
+            record['回答']='保持する補完 '+qid
+            write_json(path,record)
+            kept.append(path.name)
+        for sid in queries:
+            row=self.web[sid]
+            record=r.web_result(sid,row['検索語'],'web',[{'title':'保持','url':'https://example.com/kept'}],ORIGIN,NOW.isoformat())
+            record['marker']='keep-'+sid
+            write_json(folder/f'web-{sid}.json',record)
+            kept.append(f'web-{sid}.json')
+        before={name:(folder/name).read_text() for name in kept}
+
+        def browser(root,target,mode,rows,origin,config,private):
+            if mode=='google':
+                row=next(row for row in rows if row['検索ID']=='S139')
+                write_json(target/'google-S139.json',r.web_result(row['検索ID'],row['検索語'],'google',[{'title':'公式','url':'https://senpai-lab.com/'}],origin,NOW.isoformat()))
+            if mode=='chatgpt-web':
+                row=next(row for row in rows if row['質問ID']=='Q305')
+                self.put_ai('chatgpt-web',row,target,hit=True)
+            return {}
+
+        with patch.object(r,'settings',return_value=CONF), \
+             patch.object(r,'save',side_effect=lambda path,value: write_json(path,value)), \
+             patch.object(r,'browser_batch',side_effect=browser), \
+             patch.object(r,'observe_ai',return_value={}) as observe_ai, \
+             patch.object(r,'observe_web',return_value={}) as observe_web:
+            status=r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW,hour=19,retry_missing=True)
+        sent={call.args[0]:{row['質問ID'] for row in call.args[1]} for call in observe_ai.call_args_list}
+        self.assertNotIn('codex',sent)
+        self.assertEqual(sent['gemini'],set(questions))
+        observe_web.assert_not_called()
+        self.assertEqual(status['provider_questions']['codex'],questions)
+        self.assertEqual(status['provider_questions']['chatgpt-web'],questions)
+        self.assertEqual(status['web_provider_queries']['web'],queries)
+        self.assertEqual(status['web_provider_queries']['google'],queries)
+        for name,text in before.items():
+            self.assertEqual((folder/name).read_text(),text)
+            self.assertFalse((folder/'attempts'/name).exists())
+        found={(row['provider'],row['id']) for row in r.observations(self.history,ORIGIN,DAY)}
+        self.assertTrue({('codex','Q305'),('codex','Q287'),('web','S139'),('web','S041'),('chatgpt-web','Q305'),('google','S139')}<=found)
 
 if __name__=='__main__':
     unittest.main()

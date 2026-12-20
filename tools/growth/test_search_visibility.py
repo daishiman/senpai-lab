@@ -18,6 +18,11 @@ def put(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False))
 
 
+def public_ok(*urls):
+    return [{'path': '/', 'status': 'ok'}, {'path': '/robots.txt', 'status': 'ok'},
+            {'path': '/sitemap.xml', 'status': 'ok', 'published_urls': list(urls)}]
+
+
 class SearchVisibilityTest(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
@@ -140,7 +145,7 @@ class SearchVisibilityTest(unittest.TestCase):
         url = ORIGIN+'/services/training/'
         folder = self.history/'search-visibility'
         timestamp = '2026-12-18T10:00:00+09:00'
-        base = {'origin':ORIGIN,'status':'warning','total':2,'public_checks':[{'status':'ok'}],
+        base = {'origin':ORIGIN,'status':'warning','total':2,'public_checks':public_ok(url, ORIGIN+'/'),
                 'checks':[{'url':url,'verdict':'PASS','google_canonical':url}, {'url':ORIGIN+'/','verdict':'NEUTRAL'}]}
         put(folder/'2026-12-18.json', {**base,'date':'2026-12-18','checked_at':timestamp})
         put(folder/'2026-12-19.json', {**base,'date':'2026-12-19','checked_at':'2026-12-19T11:00:00+09:00'})
@@ -151,6 +156,82 @@ class SearchVisibilityTest(unittest.TestCase):
         self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {url:timestamp})
         put(folder/'2026-12-19T120000.json', {**base,'date':'2026-12-19','checked_at':'2026-12-19T12:00:00+09:00','public_checks':[{'status':'fail'}]})
         self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {})
+
+    def test_neutral_verdicts_distinguish_unrecognized_from_unindexed(self):
+        folder = self.history/'search-visibility'
+        base_checks = [
+            {'url':ORIGIN+'/unrecognized/','verdict':'NEUTRAL','coverage':'URL が Google に認識されていません','google_canonical':None,'user_canonical':None,'last_crawl':None},
+            {'url':ORIGIN+'/unindexed/','verdict':'NEUTRAL','coverage':'検出 - インデックス未登録','google_canonical':None,'user_canonical':None,'last_crawl':None},
+            {'url':ORIGIN+'/indexed/','verdict':'PASS','coverage':'送信して登録されました','google_canonical':ORIGIN+'/indexed/','user_canonical':ORIGIN+'/indexed/','last_crawl':'2026-12-19T10:00:00Z'},
+        ]
+        base = {'origin':ORIGIN,'status':'warning','total':3,'judged_count':3,'indexed_count':1,'sitemap_registered':True,
+                'public_checks':[{'path':'/','status':'ok'},{'path':'/robots.txt','status':'ok'},{'path':'/sitemap.xml','status':'ok','published_urls':[u['url'] for u in base_checks]}],
+                'checks':base_checks}
+        put(folder/'2026-12-19.json', {**base,'date':'2026-12-19','checked_at':'2026-12-19T10:00:00+09:00'})
+        result = visibility.summary(self.history,ORIGIN,TODAY)
+        checks = result['index']['checks']
+        self.assertEqual(len(checks), 3)
+        self.assertEqual(checks[0]['verdict'], 'NEUTRAL')
+        self.assertEqual(checks[0]['coverage'], 'URL が Google に認識されていません')
+        self.assertEqual(checks[1]['verdict'], 'NEUTRAL')
+        self.assertEqual(checks[1]['coverage'], '検出 - インデックス未登録')
+        self.assertEqual(checks[2]['verdict'], 'PASS')
+        self.assertEqual(result['index']['indexed_count'], 1)
+        self.assertEqual(result['index']['judged_count'], 3)
+        self.assertNotIn(ORIGIN+'/unrecognized/', result['index'].get('ready_since', {}))
+        self.assertNotIn(ORIGIN+'/unindexed/', result['index'].get('ready_since', {}))
+        self.assertTrue(result['index']['registration_waiting'])
+
+    def test_registration_wait_does_not_hide_fetch_or_indexing_errors(self):
+        pending = {'url': ORIGIN + '/new/', 'verdict': 'NEUTRAL', 'coverage': '検出 - インデックス未登録',
+                   'indexing_state': 'INDEXING_ALLOWED', 'page_fetch_state': 'PAGE_FETCH_STATE_UNSPECIFIED'}
+        index = {'origin': ORIGIN, 'public_checks': public_ok(pending['url']), 'sitemap_registered': True, 'total': 1, 'checks': [pending]}
+        self.assertTrue(visibility.registration_waiting(index))
+        for changed in ({'indexing_state': 'BLOCKED_BY_META_TAG'}, {'robots_txt_state': 'DISALLOWED'},
+                        {'page_fetch_state': 'SERVER_ERROR'}, {'coverage': 'noindex'}, {'verdict': None}, {'verdict': 'FAIL'}):
+            self.assertFalse(visibility.registration_waiting({**index, 'checks': [{**pending, **changed}]}), changed)
+        self.assertFalse(visibility.registration_waiting({**index, 'total': 2}))
+        self.assertFalse(visibility.registration_waiting({**index, 'sitemap_registered': False}))
+        self.assertFalse(visibility.registration_waiting({**index, 'total': 2, 'public_checks': public_ok(pending['url'], ORIGIN+'/old/'), 'checks': [pending,
+            {'url': ORIGIN + '/old/', 'verdict': 'PASS', 'google_canonical': ORIGIN + '/other/'}]}))
+        for public in ([{'status': 'ok'}], public_ok(pending['url'])[:2],
+                       [*public_ok(pending['url']), {'path':'/','status':'ok'}],
+                       public_ok(), public_ok(pending['url'],pending['url']), public_ok('https://other.invalid/'),
+                       public_ok(ORIGIN+'/wrong/'), public_ok(None)):
+            self.assertFalse(visibility.registration_waiting({**index, 'public_checks':public}), public)
+
+    def test_transition_from_neutral_to_pass_updates_ready_since(self):
+        folder = self.history/'search-visibility'
+        url = ORIGIN+'/new-article/'
+        timestamp_pass = '2026-12-19T14:00:00+09:00'
+        checks_neutral = [{'url':url,'verdict':'NEUTRAL','coverage':'検出 - インデックス未登録','google_canonical':None,'user_canonical':None,'last_crawl':None}]
+        checks_pass = [{'url':url,'verdict':'PASS','coverage':'送信して登録されました','google_canonical':url,'user_canonical':url,'last_crawl':'2026-12-19T14:30:00Z'}]
+        base = lambda checks: {'origin':ORIGIN,'status':'warning' if any(c['verdict']!='PASS' for c in checks) else 'ok','total':1,'judged_count':1,'indexed_count':sum(1 for c in checks if c['verdict']=='PASS'),
+                               'sitemap_registered':True,'public_checks':[{'path':'/','status':'ok'},{'path':'/robots.txt','status':'ok'},{'path':'/sitemap.xml','status':'ok','published_urls':[url]}],'checks':checks}
+        put(folder/'2026-12-19T100000.json', {**base(checks_neutral),'date':'2026-12-19','checked_at':'2026-12-19T10:00:00+09:00'})
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index'].get('ready_since',{}), {})
+        put(folder/'2026-12-19T140000.json', {**base(checks_pass),'date':'2026-12-19','checked_at':timestamp_pass})
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index'].get('ready_since',{}), {url:timestamp_pass})
+
+    def test_unknown_observation_pauses_eligibility_without_resetting_registration_date(self):
+        folder = self.history/'search-visibility'
+        url = ORIGIN+'/services/training/'
+        passed = {'url':url, 'verdict':'PASS', 'google_canonical':url}
+        base = {'origin':ORIGIN, 'date':TODAY.isoformat(), 'total':1, 'public_checks':public_ok(url)}
+        def observe(hour, checks, **extra):
+            stamp = f'{TODAY.isoformat()}T{hour}:00:00+09:00'
+            put(folder/f'{TODAY.isoformat()}T{hour}0000.json', {**base, 'checked_at':stamp, 'checks':checks, **extra})
+            return stamp
+        first = observe('10',[passed])
+        observe('11',[])
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {})
+        observe('12',[passed])
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {url:first})
+        observe('12',[passed], public_checks=public_ok())
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {})
+        observe('13',[{**passed, 'verdict':'NEUTRAL'}])
+        recovered = observe('14',[passed])
+        self.assertEqual(visibility.summary(self.history,ORIGIN,TODAY)['index']['ready_since'], {url:recovered})
 
 
 if __name__ == '__main__':

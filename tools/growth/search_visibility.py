@@ -20,6 +20,46 @@ from verify_deployed import BLOCKED_ROBOTS
 
 PROVIDERS = ('claude', 'codex', 'grok')
 VERDICTS = {'PASS', 'FAIL', 'NEUTRAL'}
+WAITING_COVERAGE = {
+    'URL が Google に認識されていません', '検出 - インデックス未登録', 'クロール済み - インデックス未登録',
+    'URL is unknown to Google', 'Discovered - currently not indexed', 'Crawled - currently not indexed',
+}
+
+
+def confirmed_public_urls(public, origin, *, allow_missing=False):
+    """公開の必須3経路を照合し、有効なサイトマップで確認したURLを返す。"""
+    rows = {row.get('path'): row for row in public}
+    if len(public) != 3 or set(rows) != {'/', '/robots.txt', '/sitemap.xml'}:
+        return set()
+    sitemap = rows['/sitemap.xml']
+    if any(rows[path].get('status') != 'ok' for path in ('/', '/robots.txt')) or sitemap.get('status') not in (('ok', 'fail') if allow_missing else ('ok',)):
+        return set()
+    urls = sitemap.get('published_urls')
+    if not isinstance(urls, list) or not urls or not all(isinstance(url, str) for url in urls) or len(set(urls)) != len(urls):
+        return set()
+    try:
+        return {origin + route for route in public_sitemap_routes(urls, origin)}
+    except ValueError:
+        return set()
+
+
+def registration_waiting(index):
+    """公開が正常で、実際に判定された未登録URLがクロール・登録待ちの状態に限られる場合。"""
+    checks = index.get('checks') or []
+    public = index.get('public_checks') or []
+    published = confirmed_public_urls(public, index.get('origin', ''))
+    if (not checks or len(checks) != index.get('total') or index.get('sitemap_registered') is not True
+            or len(published) != len(checks) or published != {row.get('url') for row in checks}):
+        return False
+    if any(row.get('google_canonical') and row['google_canonical'] != row.get('url') for row in checks):
+        return False
+    pending = [row for row in checks if row.get('verdict') != 'PASS']
+    return bool(pending) and all(
+        row.get('verdict') == 'NEUTRAL' and row.get('coverage') in WAITING_COVERAGE
+        and row.get('indexing_state') in (None, 'INDEXING_ALLOWED', 'INDEXING_STATE_UNSPECIFIED')
+        and row.get('robots_txt_state') in (None, 'ALLOWED', 'ROBOTS_TXT_STATE_UNSPECIFIED')
+        and row.get('page_fetch_state') in (None, 'SUCCESSFUL', 'PAGE_FETCH_STATE_UNSPECIFIED')
+        for row in pending)
 
 
 def read(path):
@@ -103,7 +143,9 @@ def inspect_index(origin, property_url, routes, request, list_sitemaps):
             verdict = result.get('verdict')
             return {'url': url, 'verdict': verdict if verdict in VERDICTS else None,
                     'coverage': result.get('coverageState'), 'google_canonical': result.get('googleCanonical'),
-                    'user_canonical': result.get('userCanonical'), 'last_crawl': result.get('lastCrawlTime')}
+                    'user_canonical': result.get('userCanonical'), 'last_crawl': result.get('lastCrawlTime'),
+                    'indexing_state': result.get('indexingState'), 'robots_txt_state': result.get('robotsTxtState'),
+                    'page_fetch_state': result.get('pageFetchState')}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {'url': url, 'verdict': None, 'coverage': 'URL検査を取得できません'}
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -212,25 +254,37 @@ def summary(history, origin, today, root=ROOT):
         checks = index.get('checks', [])
         judged = sum(row.get('verdict') in VERDICTS for row in checks)
         index = {**index, 'judged_count': judged, 'indexed_count': sum(row.get('verdict') == 'PASS' for row in checks) if judged else None}
+        published = confirmed_public_urls(index.get('public_checks', []), origin)
+        index['public_ready'] = bool(published) and len(published) == index.get('total')
+        if not index['public_ready'] and index.get('status') == 'ok':
+            index['status'] = 'unknown'
+        index['registration_waiting'] = registration_waiting(index)
         # ページごとの公開・登録確認時点を残す。新規記事の登録待ちで既存ページの改善まで止めない。
         ready_since = {}
+        passed = set()
         for record in index_records:
             public = record.get('public_checks', [])
-            passed = {row['url'] for row in record.get('checks', [])
+            inspected = record.get('checks', [])
+            passed = {row['url'] for row in inspected
                       if row.get('verdict') == 'PASS' and isinstance(row.get('url'), str)
                       and row.get('google_canonical') == row['url']}
-            if not public:
-                passed = set()
+            verified = confirmed_public_urls(public, origin, allow_missing=True)
+            passed.intersection_update(verified)
+            # 未取得は以前の登録確認日を取り消す証拠にならない。未登録やcanonical相違で取り消す。
+            for row in inspected:
+                if row.get('verdict') in ('FAIL', 'NEUTRAL') or (row.get('google_canonical') and row['google_canonical'] != row.get('url')):
+                    ready_since.pop(row.get('url'), None)
             for row in public:
-                if row.get('status') != 'ok':
-                    # 未公開の追加ページがあるだけなら、公開サイトマップで確認できた登録済みURLを保持する。
-                    if row.get('path') == '/sitemap.xml' and row.get('published_urls'):
-                        passed.intersection_update(row['published_urls'])
-                    else:
-                        passed = set()
+                if row.get('status') == 'fail' and (row.get('path') != '/sitemap.xml' or not verified):
+                    ready_since.clear()
+            if verified:
+                # 未公開の追加ページがあるだけなら、公開サイトマップで確認できた登録済みURLを保持する。
+                ready_since = {url: since for url, since in ready_since.items() if url in verified}
             observed_at = record.get('checked_at') or record['date']
-            ready_since = {url: ready_since.get(url, observed_at) for url in passed}
-        index['ready_since'] = ready_since
+            for url in passed:
+                ready_since.setdefault(url, observed_at)
+        # 最新の実測で確認できたURLだけを改善判定に渡す。
+        index['ready_since'] = {url: ready_since[url] for url in passed}
     google = latest_record((history / 'aio/google-overviews').glob('*.json'), origin, today, 'observed_at')
     web = latest_record((history / 'aio/web-search').glob('*.json'), origin, today, 'observed_at')
     google_mode = latest_record((history / 'aio/google-ai-mode').glob('*.json'), origin, today, 'observed_at')

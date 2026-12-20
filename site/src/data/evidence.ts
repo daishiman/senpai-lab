@@ -159,6 +159,10 @@ export const evidence = {
     label: '明石じゃーなる｜2026年7月25日・AIで文章を作るひな型の講座の開催案内',
     url: 'https://akashi-journal.com/event/ai-workshop202607/',
   },
+  'harimap-akashi-ai-question': {
+    label: 'はりまっぷ｜2026年11月14日・明石AIラボのAI質問会 No.11 の開催案内',
+    url: 'https://harimap.com/akashi-ai-shitsumonkai-20261114/',
+  },
   'youtube-event': {
     label: 'YouTube｜交流会で話した研修・仕組みづくり・アプリ開発',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=477s',

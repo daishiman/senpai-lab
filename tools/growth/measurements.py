@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -100,6 +101,25 @@ def refresh_search(root, history, private, origin, now):
     return code
 
 
+DIAGNOSIS_CHECKS = {
+    'GA4': {'ga_stream_match': bool, 'public_measurement_match': bool, 'click_dimension_registered': bool,
+            'recent_visits': list, 'property_realtime_events': list},
+    'Search Console': {'search_property_match': bool},
+}
+DIAGNOSIS_LABELS = {
+    'ga_stream_match': 'GA4ストリーム照合', 'public_measurement_match': '本番測定ID照合',
+    'click_dimension_registered': 'クリック先の定義', 'recent_visits': '対象ドメインの訪問集計行',
+    'property_realtime_events': 'プロパティのリアルタイムイベント種別',
+    'search_property_match': 'Search Consoleのプロパティ照合',
+}
+
+
+def diagnosis_configuration(settings):
+    """診断時の設定変更を検出し、設定値そのものは診断に保存しない。"""
+    values = [settings.get(key) for key in ('origin', 'ga_property', 'measurement_id', 'search_property')]
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+
+
 def diagnose(root, origin, settings, now):
     """認証・プロパティ・本番測定ID・カスタム定義・実測値を読み取り確認する。"""
     sys.path.insert(0, str(root / 'tools/analytics'))
@@ -108,7 +128,8 @@ def diagnose(root, origin, settings, now):
     from 週次レポート import ga_limited, request_api
     from public_checks import fetch
 
-    result = {'origin': origin, 'checked_at': now.isoformat(), 'checks': {}}
+    result = {'origin': origin, 'checked_at': now.isoformat(),
+              'configuration': diagnosis_configuration(settings), 'checks': {}}
     checks = result['checks']
 
     def check(name, action):

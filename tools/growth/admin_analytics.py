@@ -1,6 +1,7 @@
 """同意済みの日次集計結果を管理者画面専用の非公開KVへ同期する。"""
 
 import json
+from copy import deepcopy
 import re
 import sqlite3
 from pathlib import Path
@@ -53,7 +54,7 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
             if source not in analysis['scopes'] and source == 'queries':
                 continue
             scope = analysis['scopes'][source]
-            snapshot['scopes'][source] = {key: scope[key] for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
+            snapshot['scopes'][source] = {key: deepcopy(scope[key]) for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
             for collection_key in ('collection', 'previous_collection'):
                 if collection_key in scope:
                     snapshot['scopes'][source][collection_key] = {key: scope[collection_key][key] for key in ('empty_days', 'destination_api_days')}
