@@ -1,3 +1,4 @@
+import { journeyFixture } from './fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isAdministrator } from './access.mjs';
@@ -632,4 +633,22 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
     latest:[],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
   const rendered = page(input,'aio');
   for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
+});
+
+test('認証済み情報のつながり画面は公開版の資産を取得し、失敗時も表示できる', async t => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = fetchKeys;
+  t.after(() => { globalThis.fetch = previous; });
+  const original = await request({}, {}, 'https://senpai-lab.com/admin/analytics/?view=journey');
+  for (const asset of [
+    async req => { assert.equal(new URL(req.url).pathname,'/content-journey.json'); return Response.json(journeyFixture); },
+    async () => new Response(null,{status:404}),
+    async () => { throw Error('asset unavailable'); },
+    null,
+  ]) {
+    const env = {...mockEnv, ...(asset ? {ASSETS:{fetch:asset}} : {})};
+    const result = await onRequest({request:original,env});
+    assert.equal(result.status,200);
+    assert.match(await result.text(),/情報のつながり/);
+  }
 });

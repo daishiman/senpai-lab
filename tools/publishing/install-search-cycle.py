@@ -25,7 +25,7 @@ def main():
     config = PRIVATE / CONFIG
     previous = json.loads(config.read_text()) if config.is_file() else {}
     write_json(config, {**previous, 'enabled': True, 'subscription_only': args.subscription_only})
-    script = [sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'), '--repo-root', str(ROOT)]
+    script = ['/usr/bin/caffeinate', '-i', sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'), '--repo-root', str(ROOT)]
     folder = PRIVATE / 'search-cycle'
     folder.mkdir(mode=0o700, exist_ok=True)
     install.register('jp.senpai-lab.search-round', [*script, 'search-round'],

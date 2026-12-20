@@ -197,6 +197,14 @@ class InsightsTest(unittest.TestCase):
         self.assertTrue(status['ai_enabled'] and status['auto_reload_off_confirmed'])
         self.assertEqual(status['days'], {'ga4': 5})
 
+    def test_collected_empty_days_are_not_retries(self):
+        data = {'scopes':{'ga4':{**scope({}, {}, missing=['2026-12-12','2026-12-13']),
+                                'collection':{'empty_days':['2026-12-12'],'destination_api_days':1}}}}
+        rows = insights.candidates(data, {'queries':[]}, [], [], [], {'configured':['GA4','Search Console']}, date(2026,12,19))
+        by_id = {row['id']:row for row in rows}
+        self.assertIn('2026-12-13', by_id['gap-ga4']['evidence'][0])
+        self.assertIn('2026-12-12', by_id['ga4-empty-days']['evidence'][0])
+
     def candidates(self, **overrides):
         analysis = {
             'scopes': {'ga4': scope(ga({}), ga({}), missing=['2026-12-12']), 'overall': scope({}, {}),

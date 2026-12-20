@@ -26,7 +26,7 @@ prefix: run
 effect: local-artifact
 owner: senpai-lab
 since: 2026-12-19
-version: 1.2.2
+version: 1.3.0
 manifest: workflow-manifest.json
 combinators:
   - with-goal-seek
@@ -55,6 +55,7 @@ schema_refs:
   - schemas/run-report.schema.json
 reference_refs:
   - references/operations.md
+  - references/keyword-intent.md
   - references/resource-map.yaml
   - references/cloudflare-operations.md
   - ../../references/cloudflare-sources.json
@@ -204,3 +205,5 @@ report-check と invariants が終了コード0になったら、[assign-growth-
 - `../../references/invariants.json` — 保護対象と `score()` の予約の正本
 - `../../scripts/run.py`・`../../scripts/check_invariants.py`・`../../scripts/check_report.py`
 - 操作例とローカルの定期実行の設定は、プラグインの `README.md` を参照する
+
+サイトの検索・読みもの・無料相談の導線を改善する作業では、[検索意図とキーワードの継続運用](references/keyword-intent.md) を確認し、地域の検索意図、記事、公開版の情報のつながり、実測クリックを同じ更新サイクルで検証する。

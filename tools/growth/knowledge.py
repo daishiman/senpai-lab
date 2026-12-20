@@ -117,7 +117,7 @@ def archive_search(day, origin, scope, data):
     upsert_daily(HISTORY, day.isoformat(), origin, scope, report)
 
 
-def period(end, origin, scope):
+def period(end, origin, scope, collection=None):
     """終了日を含む７日分。行制限・未取得の日を数値のゼロに変換しない。"""
     rows = []
     missing = []
@@ -128,8 +128,13 @@ def period(end, origin, scope):
             report = json.loads(path.read_text())
             if report['origin'] != origin or report['date'] != day.isoformat() or report['limited']:
                 raise ValueError('集計範囲不一致または取得制限')
-            if scope == 'ga4' and not any(key and key[0] == day.strftime('%Y%m%d') for key, _ in report.get('totals', [])):
-                raise ValueError('GA4の日別集計行がありません')
+            if scope == 'ga4':
+                if collection is not None and report.get('destination_status') == 'available' and not report.get('destination_limited'):
+                    collection['destination_api_days'] += 1
+                if not any(key and key[0] == day.strftime('%Y%m%d') for key, _ in report.get('totals', [])):
+                    if collection is not None:
+                        collection['empty_days'].append(day.isoformat())
+                    raise ValueError('GA4の日別集計行がありません')
             rows.append(report)
         except (OSError, ValueError, KeyError, TypeError):
             missing.append(day.isoformat())
@@ -335,8 +340,10 @@ def analyze(origin, end, ga_end=None):
     result = {'origin': origin, 'end': end.isoformat(), 'scopes': {}, 'opportunities': []}
     for scope in ('overall', 'generativeAi', 'ga4', 'queries'):
         scope_end = (ga_end or end) if scope == 'ga4' else end
-        current, missing = period(scope_end, origin, scope)
-        previous, previous_missing = period(scope_end - timedelta(days=7), origin, scope)
+        collection = {'empty_days': [], 'destination_api_days': 0}
+        previous_collection = {'empty_days': [], 'destination_api_days': 0}
+        current, missing = period(scope_end, origin, scope, collection)
+        previous, previous_missing = period(scope_end - timedelta(days=7), origin, scope, previous_collection)
         if scope == 'ga4':
             measured_since = first_measured_destination_day(origin)
             current_total = sum_ga(current, measured_since)
@@ -346,6 +353,8 @@ def analyze(origin, end, ga_end=None):
             current_total, previous_total = total(current), total(previous)
         result['scopes'][scope] = {'end': scope_end.isoformat(), 'missing': missing, 'previous_missing': previous_missing,
                                    'current': current_total, 'previous': previous_total}
+        if scope == 'ga4':
+            result['scopes'][scope].update(collection=collection, previous_collection=previous_collection)
         if missing or previous_missing or scope == 'queries':
             continue
         if scope == 'ga4':

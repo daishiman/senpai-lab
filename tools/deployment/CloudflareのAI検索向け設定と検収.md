@@ -144,3 +144,11 @@ PR #8のCI/CDが成功し、Pagesの本番配信版 `50458814969-1`（main `42ab
 - 21:33の操作では認証コード送信の受付件数は1回、60秒以内の再送は拒否されていた。1日の上限到達ではなかった。管理者Gmailの本人照合と該当メールのメタデータ検索では確認コードのメール到着を確認できず、認証そのものは未完了。送信専用の既存ローカルOAuthはアクセストークン更新と指定管理者の本人照合に成功した。
 - 再送待ち（残り秒数）・処理中・日本時間の日次上限を別々に表示する。正常送信後30秒、失敗後10秒の待機と、競合送信を防ぐ期限付き受付を採用する。メール送信成否と失敗段階だけをD1に記録し、コードやトークンは記録しない。管理者認証専用のSecret設定で、問い合わせ返信用の資格情報を変更せず、確認済みの送信専用資格情報を利用する。実メール到着と管理者本人のログインは再配信後の検収対象とする。
 - 2026-12-19 22:19（JST）の本番は4回目の受付で、通信段階の失敗をD1で確認した。本番の互換日付2026-04-28では `fetch` の `redirect: "error"` が通信前にTypeErrorとなり、同じworkerd実行環境で再現した。`redirect: "manual"` と既存のHTTP成功判定を組み合わせて転送先に認証情報を送らず、ローカルworkerdで確認済みOAuthの実トークン更新HTTP 200・本人照合HTTP 200・指定メール一致と確認済み属性を実測した。各3xxの拒否を回帰テストし、実メールの到着と本人ログインは本番で検収する。根拠は[Cloudflare Request仕様](https://developers.cloudflare.com/workers/runtime-apis/request/)のRedirect handling。
+
+## 2026年12月20日の再確認
+
+独自ドメインはActive、ゾーンはFree。apex・wwwのHTTPS応答は200、wwwの正規URLはapexを指す。管理画面のAI Crawl Controlで主要検索・AI取得のクローラーが許可されていることを確認した。Googlebot・OAI-SearchBotのUAによる公開ページの取得も200。Agent Readinessのスキャンはrobots.txtとsitemap.xmlの形式、およびContent Signalsを検出した。管理者ログインへの303にはnoindex・no-storeが付くことを検収に含める。
+
+Crawler Hintsは有効。12月19日改訂の公式仕様によると、通知には訪問者のリクエスト、キャッシュMISSと200応答、クエリなし、Worker経由でないことが必要で、除外にはHTTPのX-Robots-Tagが必要。公開用の情報のつながりとビルド情報はnoindexヘッダーを付ける。 [Crawler Hints公式仕様](https://developers.cloudflare.com/cache/advanced-configuration/crawler-hints/)
+
+Markdown for Agentsは現行のゾーンFreeでは提供対象外。Search for Agentsは無料枠があるものの超過利用による料金の可能性があるため、費用上限を確実に制御できるまで導入対象から外す。現行HTML、サイトマップ、実際の関連情報と公開検索の観測を優先する。 [Markdown for Agents](https://developers.cloudflare.com/fundamentals/reference/markdown-for-agents/)・[AI Searchの料金](https://developers.cloudflare.com/ai-search/platform/limits-pricing/)

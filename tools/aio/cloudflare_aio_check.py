@@ -84,9 +84,13 @@ def private_response_ok(origin, path, response):
                         for value in response.headers.get_all("X-Robots-Tag", [])))
     if response.status in {401, 403}:
         return True
-    # 管理ページの末尾スラッシュ補正とCloudflare Accessのログイン要求だけを許容する。
+    # 管理ページの末尾スラッシュ補正と設定済みのログイン経路だけを許容する。
     if response.status in {301, 302, 303, 307, 308}:
         location = response.headers.get("Location", "")
+        if response.status == 303 and location == "/admin/login/":
+            return ("no-store" in response.headers.get("Cache-Control", "").lower()
+                    and any(re.search(r"\bnoindex\b", value, re.IGNORECASE)
+                            for value in response.headers.get_all("X-Robots-Tag", [])))
         if location in ADMIN_PATHS:
             return location != path
         target = urlsplit(location)

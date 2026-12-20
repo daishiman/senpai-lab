@@ -1,12 +1,31 @@
 import copy
 import unittest
 
-from 公開前チェック import (Page, dock_content_issues, footer_content_issues, public_language_issues, required_routes,
+from 公開前チェック import (Page, article_citation_issues, dock_content_issues, footer_content_issues, llms_issues, public_language_issues, required_routes,
                        robots_issues, service_content_issues, sitemap_urls, workflow_description_issues,
                        workflow_example_issues)
 
 
 class StaticPublicChecksTest(unittest.TestCase):
+    def test_article_citations_match_visible_source_links(self):
+        source = "https://note.com/example/n/article"
+        link = f'<main><a href="{source}">出典</a></main>'
+        data = f'<script type="application/ld+json">{{"@type":"Article","citation":["{source}"]}}</script>'
+        self.assertFalse(article_citation_issues(Page(link + data), "/articles/test/"))
+        self.assertTrue(article_citation_issues(Page(data), "/articles/test/"))
+        self.assertTrue(article_citation_issues(Page(link + data.replace(f'"{source}"]', f'"{source}","{source}"]')), "/articles/test/"))
+        self.assertTrue(article_citation_issues(Page(link + data.replace(f'"{source}"', 'null')), "/articles/test/"))
+
+    def test_llms_references_match_public_pages_and_preview(self):
+        origin = "https://example.invalid"
+        routes = {"/articles/example/", "/services/workflows/", "/about/profile/", "/contact/", "/faq/", "/works/", "/works/practice/"}
+        content = "\n".join(f"- [案内]({origin}{route})" for route in sorted(routes))
+        self.assertFalse(llms_issues(content, origin, routes))
+        self.assertFalse(llms_issues("確認用プレビュー\n", None, routes))
+        self.assertTrue(llms_issues(content, None, routes))
+        self.assertTrue(llms_issues(content.replace("/articles/example/", "/articles/missing/"), origin, routes))
+        self.assertTrue(llms_issues(content + f"\n- [重複]({origin}/contact/)", origin, routes))
+
     def test_service_intent_and_evidence_are_visible_in_service_heading(self):
         service = {"slug": "workflows", "headline": "AIによる業務の\n業務自動化支援"}
         route = "/services/workflows/"
@@ -84,7 +103,7 @@ class StaticPublicChecksTest(unittest.TestCase):
         def view(records):
             panels = []
             for example in records:
-                steps = ''.join(f'<li data-workflow-step="{step["kind"]}"><span>{step["text"]}</span></li>'
+                steps = ''.join(f'<li data-workflow-step="{step["kind"]}"><h3>{step["kind"]}</h3><p data-workflow-description>{step["text"]}</p></li>'
                                 for step in example['steps'])
                 panels.append(f'<h3>{example["title"]}</h3><p>{example["description"]}</p><ol data-workflow-example>{steps}</ol>')
             return '<main>' + ''.join(panels) + f'<p>{note}</p></main>'
@@ -94,6 +113,8 @@ class StaticPublicChecksTest(unittest.TestCase):
         for html in (valid.replace('仕事0：内容を整理', '別の工程'),
                      valid.replace('data-workflow-step="handoff"', 'data-workflow-step="followup"', 1),
                      valid.replace('data-workflow-step="trigger"', 'hidden data-workflow-step="trigger"', 1),
+                     valid.replace('data-workflow-description', '', 1),
+                     valid.replace('data-workflow-description', 'data-workflow-description hidden', 1),
                      valid.replace('<ol data-workflow-example>', '<ul data-workflow-example>', 1),
                      valid.replace('仕事1の想定例です。', '仕事1の例です。'),
                      valid.replace(note, ''), view(examples[1:]), view([examples[1], examples[0], examples[2]])):

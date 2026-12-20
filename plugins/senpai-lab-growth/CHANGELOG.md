@@ -2,7 +2,9 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
-## [Unreleased]
+## [1.7.0] - 2026-12-20
+
+- 地域検索と検索意図ごとのページ対応をデータ化し、公開ビルドで情報のつながり・無料相談への導線を更新する。管理画面で実測クリックと照合する。Web版のAI検索を優先し、CLIは確認できない対象の補完として記録する。
 
 ### Added
 

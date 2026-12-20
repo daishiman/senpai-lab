@@ -198,12 +198,13 @@ export const faqGroups = {
         id: 'minimum-service-period',
         question: 'AI業務自動化支援の契約期間はどのくらいですか？',
         answer: `${workflowMinimumPeriod}${workflowAgreementDuration}`,
-        references: [],
+        sourceContext: '動画では、自分の原稿作成を例に、フィードバックを反映して使い直す流れや、数か月単位で調整する必要性について説明しています。',
+        references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period'],
       },
       {
         id: 'included-workflow-support',
         question: '月額料金には、どのような対応が含まれますか？',
-        answer: '仕組みづくりと契約期間中の手直しに加え、次の対応が含まれます。',
+        answer: '構築した仕組みを実務で使っていただいた結果や改善点をもとに、調整を重ねる支援に加え、次の対応が含まれます。',
         points: workflow.agreement.conditions,
         example: workflow.agreement.scopeNote,
         references: [],
@@ -219,6 +220,18 @@ export const faqGroups = {
         ],
         sourceContext: "動画では、背景・目的・目標・完了条件をAIに伝える方法を解説しています。noteでは、導入前にお客様と成果の認識をそろえる大切さを実際の支援経験から振り返っています。",
         references: ['youtube-workflow', 'note-adoption-expectations'],
+      },
+      {
+        id: 'build-company-knowledge',
+        question: '自社のナレッジを蓄積し、業務自動化に活用できますか？',
+        answer: '一つの業務でも複数の工程でも、業務知識や実務で得た知見を蓄積し、AIが次の仕事で参照できる仕組みを構築します。',
+        points: [
+          '既存の業務手順・判断基準・対応例を整理する。',
+          '実行結果や人が修正した内容・理由を記録する。',
+          '確認した知見でナレッジを更新し、次の業務で効率や精度を確かめる。',
+        ],
+        sourceContext: '本人のnoteでは、ナレッジを業務の仕組みに組み込む方法と、過去の作業記録を活用して各社の仕組みを育てる構想を紹介しています。YouTubeでは、自身のSNS原稿の手直しを次の指示に生かした実践を紹介しています。',
+        references: ['note-harness-package', 'note-harness-improvement', 'youtube-writing'],
       },
       {
         id: 'improve-ai-accuracy',
@@ -374,6 +387,12 @@ export const faqGroups = {
     title: '相談前に確認したいこと',
     directoryTitle: '相談準備',
     questions: [
+      {
+        id: 'initial-consultation-cost',
+        question: '初回相談に費用はかかりますか？',
+        answer: '初回相談は無料です。具体的な支援のご依頼については、内容と費用を事前にご案内します。',
+        references: [],
+      },
       {
         id: 'consultation-preparation',
         question: '相談したいことがまだ漠然としていても大丈夫ですか？',

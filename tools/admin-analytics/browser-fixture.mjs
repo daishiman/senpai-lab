@@ -3,7 +3,7 @@ import http from 'node:http';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { onRequest } from '../../functions/admin/analytics.js';
-import { fetchKeys, mockEnv, token } from './fixture.mjs';
+import { fetchKeys, mockEnv, token, journeyFixture } from './fixture.mjs';
 import { previewSnapshot } from './preview-snapshot.mjs';
 import { readLocalSnapshot } from './local-snapshot.mjs';
 import { createContactFixtureDb } from './contact-fixture.mjs';
@@ -52,7 +52,7 @@ if (preview) {
 
 }
 const localAnalytics = { get: async () => readLocalSnapshot() };
-const env = { ...mockEnv, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
+const env = { ...mockEnv, ASSETS: { fetch: async () => Response.json(journeyFixture) }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
 const server = http.createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, 'https://senpai-lab.com');

@@ -45,6 +45,7 @@ BODIES = {
           '<a href="/app.js">ファイル</a>'),
     "/articles/": '<a href="/">トップ</a>',
     "/articles/a/": ('<a href="/articles/">記事一覧</a>'
+                     '<a href="https://other.example/article">記事の出典</a>'
                      '<section id="part" data-interest-section="article_part_2"></section>'),
 }
 
@@ -62,7 +63,7 @@ def page_html(route, origin):
         if route == "/":
             entities.append({"@type": "WebSite"})
         if route == "/articles/a/":
-            entities.append({"@type": "Article"})
+            entities.append({"@type": "Article", "citation": ["https://other.example/article"]})
             entities.append({"@type": "BreadcrumbList", "itemListElement": [
                 {"position": 1, "item": origin + "/"},
                 {"position": 2, "item": origin + "/articles/"},
@@ -96,6 +97,9 @@ def build_site(dist, origin, pages=None, robots=None, sitemap=None):
         (dist / "robots.txt").write_text(robots, encoding="utf-8")
     if sitemap is not False:
         (dist / "sitemap.xml").write_text(sitemap, encoding="utf-8")
+    llms = "\n".join(f"- [案内]({origin}{route})" for route in contents
+                     if origin and contents[route] is not None) if origin else "確認用プレビュー\n"
+    (dist / "llms.txt").write_text(llms, encoding="utf-8")
 
 
 class PublicCheckFixture(unittest.TestCase):
@@ -136,7 +140,7 @@ class PublicCheckVerifyTest(PublicCheckFixture):
             ("/", f'content="{ORIGIN}/og.png"', 'content="https://cdn.invalid/og.png"', "共有画像が同一オリジンにありません"),
             ("/", '<meta property="og:image:alt" content="画像">', "", "og:image:alt を1件設定"),
             ("/", '{"@type": "WebSite"}', '{"@type": "Thing"}', "WebSite の構造化データがありません"),
-            ("/articles/a/", '{"@type": "Article"}', '{"@type": "Thing"}', "Article の構造化データがありません"),
+            ("/articles/a/", '"@type": "Article"', '"@type": "Thing"', "Article の構造化データがありません"),
             ("/articles/a/", f'"{ORIGIN}/articles/"', f'"{ORIGIN}/wrong/"', "パンくずリストの階層"),
             ("/articles/a/", '"position": 1', '"position": 9', "パンくずリストの順番"),
             ("/articles/a/", '"itemListElement": [', '"itemListElement": ["bad", ', "パンくずリストの階層"),

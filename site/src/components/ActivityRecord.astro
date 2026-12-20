@@ -2,6 +2,7 @@
 import ActivityPhoto from './ActivityPhoto.astro'
 import EvidenceLinks from './EvidenceLinks.astro'
 import PhraseText from './PhraseText.astro'
+import { articleLink } from '../data/articles'
 import type { Work } from '../data/works'
 import { formatSiteDate, servicePath, site } from '../lib/site-data'
 
@@ -12,6 +13,8 @@ interface Props {
 const { work } = Astro.props
 const hasPhotos = Boolean(work.photos?.length)
 const services = site.services.filter(service => work.services.includes(service.slug))
+const summary = work.description ?? work.details?.context
+const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
 ---
 
 <section id={work.id} class="activity-record" aria-labelledby={`${work.id}-title`}>
@@ -22,13 +25,17 @@ const services = site.services.filter(service => work.services.includes(service.
   <h2 id={`${work.id}-title`}><PhraseText text={work.title} /></h2>
   <div class="content-split record-grid">
     <div class="record-copy">
-      {work.description?.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p><PhraseText text={paragraph} /></p>)}
+      {summary && <p><PhraseText text={summary} /></p>}
+      {reading && <p><a class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></a></p>}
       {work.details && (
-        <dl class="case-details">
-          <dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd>
-          <dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd>
-          {work.details.outcome && <><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} /></dd></>}
-        </dl>
+        <details class="related-sources">
+          <summary>取り組みの詳細を見る</summary>
+          <dl class="case-details">
+            {work.description && <><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></>}
+            <dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd>
+            {work.details.outcome && <><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} /></dd></>}
+          </dl>
+        </details>
       )}
       {hasPhotos && work.references.length > 0 && (
         <div class="record-references">

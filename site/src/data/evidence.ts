@@ -19,6 +19,22 @@ export const evidence = {
     label: 'X｜2026年12月6日のAI交流会の開催報告と写真',
     url: 'https://x.com/ManjumotoDaishi/status/2129582597210886310',
   },
+  'x-parent-game-workshop': {
+    label: 'X｜2026年10月17日・親子でAIゲームを作った勉強会の開催報告と写真',
+    url: 'https://x.com/ManjumotoDaishi/status/2111385974240604179',
+  },
+  'youtube-parent-game-workshop': {
+    label: 'YouTube｜親子でAIゲームを作った勉強会の振り返り',
+    url: 'https://www.youtube.com/watch?v=Rtz-Yw2F5v8&t=184s',
+  },
+  'youtube-parent-game-process': {
+    label: 'YouTube｜一人ずつ指示を出し、ゲームを試して改善する進め方',
+    url: 'https://www.youtube.com/watch?v=Rtz-Yw2F5v8&t=290s',
+  },
+  'note-parent-ai-planning': {
+    label: 'note｜子どもと親子でAIに触れる場を作りたいと思った理由',
+    url: 'https://note.com/ishida_man/n/ne4ef762504fa',
+  },
   'youtube-hearing': {
     label: 'YouTube｜現場の一日の流れを聞く',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=692s',
@@ -55,6 +71,14 @@ export const evidence = {
     label: 'YouTube｜SNS原稿の仕組みを使いながら見直した経験',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=760s',
   },
+  'youtube-workflow-feedback-cycle': {
+    label: 'YouTube｜使いながらフィードバックを重ね、仕組みを改善する',
+    url: 'https://www.youtube.com/watch?v=zaVJ0dz01a0&t=308s',
+  },
+  'youtube-workflow-improvement-period': {
+    label: 'YouTube｜数か月かけて実務で使える仕組みに近づける理由',
+    url: 'https://www.youtube.com/watch?v=zaVJ0dz01a0&t=354s',
+  },
   'youtube-workflow': {
     label: 'YouTube｜仕組みを見直す3つのポイント',
     url: 'https://www.youtube.com/watch?v=F9J5w58dq9U&t=94s',
@@ -76,12 +100,20 @@ export const evidence = {
     url: 'https://akashi-journal.com/event/hyogo-ai202612/',
   },
   'akashi-workshop': {
-    label: '明石じゃーなる｜明石商工会議所でのAI質問会の告知',
+    label: '明石じゃーなる｜2026年6月13日・AI質問会の開催案内',
     url: 'https://akashi-journal.com/event/ai-workshop202606/',
   },
   'akashi-workshop-may': {
-    label: '明石じゃーなる｜2026年5月16日のAIとの向き合い方 勉強会の告知',
+    label: '明石じゃーなる｜2026年5月16日・自分の業務でAIを試す勉強会の開催案内',
     url: 'https://akashi-journal.com/event/ai-workshop202605/',
+  },
+  'akashi-workshop-march': {
+    label: '明石じゃーなる｜2026年3月14日・AI質問会の開催案内',
+    url: 'https://akashi-journal.com/event/ai-workshop202603/',
+  },
+  'akashi-writing-workshop-july': {
+    label: '明石じゃーなる｜2026年7月25日・AIで文章を作るひな型の講座の開催案内',
+    url: 'https://akashi-journal.com/event/ai-workshop202607/',
   },
   'youtube-event': {
     label: 'YouTube｜交流会で話した研修・仕組みづくり・アプリ開発',
@@ -132,7 +164,7 @@ export const evidence = {
     url: 'https://hyogo-ai.peatix.com/',
   },
   'note-harness-package': {
-    label: 'note（2026年6月28日）｜業務に必要な手順や機能をまとめて共有する',
+    label: 'note（2026年6月28日）｜業務の手順・機能・ナレッジを一つにまとめる',
     url: 'https://note.com/ishida_man/n/n064f479fc412',
   },
   'note-harness-evaluation': {
@@ -140,7 +172,7 @@ export const evidence = {
     url: 'https://note.com/ishida_man/n/na919df9a154b',
   },
   'note-harness-improvement': {
-    label: 'note（2026年7月15日）｜仕組みづくりと改善で、作業の順序を整理する',
+    label: 'note（2026年7月15日）｜作業記録を蓄積し、次の業務で活用する構想',
     url: 'https://note.com/ishida_man/n/nb85fbe7ed4d5',
   },
   'youtube-company-rules': {
@@ -156,12 +188,8 @@ export const evidence = {
     url: '/privacy/',
   },
   'akashi-prompt-workshop': {
-    label: '明石じゃーなる｜2026年2月21日・業務向けプロンプト実践講座の告知',
+    label: '明石じゃーなる｜2026年2月21日・業務向けプロンプト実践講座の開催案内',
     url: 'https://akashi-journal.com/event/ai-workshop202602/',
-  },
-  'akashi-business-workshop': {
-    label: '明石じゃーなる｜2026年5月16日・自分の業務でAIを試す勉強会の告知',
-    url: 'https://akashi-journal.com/event/ai-workshop202605/',
   },
   'soratoumi-ai-invitation': {
     label: 'まいぷれ明石｜ソラトウミ明石によるAI交流会への招請告知',
@@ -195,17 +223,32 @@ export const evidence = {
 
 export type EvidenceId = keyof typeof evidence
 
+export interface EvidenceSource {
+  id: string
+  label: string
+  url: string
+}
+
+// 本文の出典表示と構造化データで、同じ公開URLを一度だけ使用する。
+export function resolveEvidenceSources(references: readonly EvidenceId[] = [], sources: readonly EvidenceSource[] = []) {
+  const unique = new Map<string, EvidenceSource>()
+  for (const source of [...references.map(id => ({ id, ...evidence[id] })), ...sources]) {
+    if (!unique.has(source.url)) unique.set(source.url, source)
+  }
+  return [...unique.values()]
+}
+
 export const serviceEvidence: Record<string, { description: string; references: EvidenceId[] }> = {
   'ai-adoption': {
     description: '業務の流れを聞いて、AIを試す仕事を選ぶ進め方を公開しています。明石での社内AI導入や文章作成の質問会の告知、ソラトウミ明石がAIコンサルタントとして招くことを紹介した交流会告知も確認できます。',
     references: ['youtube-hearing', 'akashi-workshop', 'soratoumi-ai-invitation'],
   },
   'workflows': {
-    description: '導入前に期待する成果をすり合わせる大切さや、実際の利用結果をもとに仕組みを改善する方法を公開記事で説明しています。YouTubeでは、AIに渡す情報の線引きと社内ルールに沿って仕組みを作る考え方も紹介しています。また、地域メディアで開催案内が掲載された2026年12月6日のHyogo AIの登壇で、業務の仕組みづくりを紹介しました。',
-    references: ['note-adoption-expectations', 'note-harness-package', 'youtube-company-rules', 'note-harness-evaluation', 'akashi-event', 'youtube-event'],
+    description: '成果のすり合わせ、社内ルールに沿った仕組みづくり、ナレッジの蓄積と活用、利用結果からの改善について公開記事・動画で紹介しています。',
+    references: ['note-adoption-expectations', 'note-harness-package', 'note-harness-improvement', 'youtube-company-rules', 'note-harness-evaluation', 'akashi-event', 'youtube-event'],
   },
   'training': {
     description: '明石の地域メディアには、仕事に合うプロンプトを作る講座や、参加者自身の業務でAIを試す勉強会の開催案内が掲載されています。実際のClaude Code勉強会についても、質問や作業の様子を振り返った記事を公開しています。',
-    references: ['akashi-prompt-workshop', 'akashi-business-workshop', 'note-claude-study'],
+    references: ['akashi-prompt-workshop', 'akashi-workshop-may', 'note-claude-study'],
   },
 }

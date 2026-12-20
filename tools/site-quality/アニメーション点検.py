@@ -160,6 +160,17 @@ def check_sections(page, origin, reduce):
     page.locator('#agreement').evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
     if not reduce:
         wait_css(page, "reveal-rule")
+    examples = page.locator('details.workflow-example')
+    assert examples.count() >= 3
+    for example in examples.all():
+        expect(example.locator('summary')).to_contain_text('想定例')
+        if not example.evaluate("element => element.open"):
+            example.locator('summary').click()
+        steps = example.locator('[data-workflow-step]')
+        assert steps.count() in (4, 5)
+        for step in steps.all():
+            expect(step.locator('h3')).to_be_visible()
+            expect(step.locator('[data-workflow-description]')).to_be_visible()
     page.goto(origin + "/articles/", wait_until="load")
     page.locator('[data-motion-item]').last.evaluate("(element) => element.scrollIntoView({block:'center',behavior:'instant'})")
     if not reduce:
@@ -352,6 +363,63 @@ def check_short_viewport(page, origin):
     page.wait_for_url(origin + "/faq/")
 
 
+def check_social_switch(page, origin):
+    page.goto(origin + "/about/", wait_until="load")
+    footer = page.locator('.footer-brand > .social-links')
+    dock = page.locator('.social-dock')
+    dock_links = dock.locator('[data-publication-channel]')
+    footer_links = footer.locator('[data-publication-channel]')
+    contact = dock.locator('[data-interest-link="dock_contact"]')
+    destinations = lambda links: links.evaluate_all("items => items.map(link => link.href)")
+    assert destinations(dock_links) == destinations(footer_links)
+    expect(dock_links.first).to_be_visible()
+    width, height = page.viewport_size['width'], page.viewport_size['height']
+    if width >= 1200 and height >= 600:
+        expect(footer).to_be_hidden()
+        expect(contact).to_be_hidden()
+        assert dock_links.count() == dock.locator('[data-publication-channel]:visible').count()
+    else:
+        # フッターの先頭が固定帯の背後にあっても、固定SNSを使い続けられる。
+        footer.evaluate("""element => {
+          const dockTop = document.querySelector('.social-dock').getBoundingClientRect().top;
+          scrollTo({top: scrollY + element.getBoundingClientRect().top - dockTop - 10, behavior:'instant'});
+        }""")
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        expect(dock_links.first).to_be_visible()
+        dock_links.first.focus()
+        footer.evaluate("element => element.scrollIntoView({block:'center', behavior:'instant'})")
+        expect(dock_links.first).to_be_hidden()
+        expect(footer_links.first).to_be_focused()
+        expect(footer_links.first).to_be_in_viewport()
+        expect(contact).to_be_visible()
+        assert footer_links.count() == footer.locator('[data-publication-channel]:visible').count()
+        if width == 375:
+            page.set_viewport_size({"width": 1200, "height": 600})
+            expect(footer).to_be_hidden()
+            expect(contact).to_be_hidden()
+            expect(dock_links.last).to_be_visible()
+            expect(dock_links.first).to_be_focused()
+            page.set_viewport_size({"width": width, "height": height})
+            expect(contact).to_be_visible()
+        page.evaluate("scrollTo({top: 0, behavior:'instant'})")
+        expect(dock_links.first).to_be_visible()
+
+
+def check_social_directory(page, origin):
+    page.goto(origin + "/", wait_until="load")
+    expect(page.locator('main .social-links .social-icon')).to_have_count(0)
+    page.goto(origin + "/about/profile/", wait_until="load")
+    directory = page.locator('section[aria-labelledby="public-profiles"] details')
+    expect(directory).to_have_count(1)
+    expect(directory.locator('.social-links')).to_be_hidden()
+    directory.locator('summary').click()
+    expect(directory.locator('.social-links')).to_be_visible()
+    expect(page.locator('main .social-links .social-icon')).to_have_count(0)
+    urls = directory.locator('[data-publication-channel]').evaluate_all("links => links.map(link => link.href)")
+    primary_urls = page.locator('.social-dock [data-publication-channel]').evaluate_all("links => links.map(link => link.href)")
+    assert len(set(urls)) == len(urls) and set(primary_urls) < set(urls), (urls, primary_urls)
+
+
 def check_service_reading(page, origin):
     page.goto(origin + "/services/training/", wait_until="load")
     outline = page.locator('.page-outline')
@@ -404,6 +472,55 @@ def check_service_list_reading(page, origin):
     check_bounded_heading(page, selector)
 
 
+def check_numbered_flows(page, origin):
+    routes = [(f'/services/{slug}/', 'section[aria-labelledby="approach"]') for slug in ('workflows', 'ai-adoption', 'training')]
+    routes.extend([
+        ('/contact/', 'section[aria-labelledby="consultation-flow"]'),
+        ('/articles/parent-child-ai-game-workshop/', '.reading-body'),
+    ])
+    for route, parent in routes:
+        page.goto(origin + route, wait_until='load')
+        flow = page.locator(f'{parent} .service-flow.numbered')
+        expect(flow).to_have_count(1)
+        page.wait_for_function("document.fonts.status === 'loaded'")
+        result = flow.evaluate("""element => {
+          const steps = Array.from(element.querySelectorAll('.flow-steps > li'));
+          return steps.map((step, index) => {
+            const marker = step.querySelector('.flow-order');
+            const card = step.querySelector('.flow-card').getBoundingClientRect();
+            const circle = marker.getBoundingClientRect();
+            const row = step.getBoundingClientRect();
+            const connector = getComputedStyle(step, '::before');
+            const arrow = getComputedStyle(step, '::after');
+            const next = steps[index + 1]?.querySelector('.flow-order').getBoundingClientRect();
+            const center = circle.left + circle.width / 2;
+            const lineEnd = row.bottom - parseFloat(connector.bottom);
+            return {
+              number: Number(marker.textContent),
+              cardFits: card.left >= circle.right && card.right <= row.right + 1,
+              connected: next
+                ? Math.abs(row.left + parseFloat(connector.left) - center) < 1
+                  && Math.abs(row.left + parseFloat(arrow.left) - center) < 1
+                  && Math.abs(next.left + next.width / 2 - center) < 1
+                  && row.top + parseFloat(connector.top) >= circle.bottom
+                  && lineEnd > circle.bottom && next.top - lineEnd > 0
+                : connector.content === 'none' && arrow.content === 'none',
+            };
+          });
+        }""")
+        assert len(result) >= 2 and all(step['number'] == index and step['cardFits'] and step['connected']
+                                        for index, step in enumerate(result, 1)), (route, result)
+        if route == '/contact/':
+            channels = page.locator('[data-contact-channel]').evaluate_all("""links => links.map(link => ({
+              channel: link.dataset.contactChannel, href: link.getAttribute('href'), secondary: link.classList.contains('action-secondary')
+            }))""")
+            contact = json.loads((Path(__file__).resolve().parents[2] / 'site/src/data/site.json').read_text())['contact']
+            expected = []
+            if contact['formUrl']:
+                expected.append({'channel': 'google-form', 'href': contact['formUrl'], 'secondary': False})
+            assert channels == expected, channels
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:4378")
@@ -447,6 +564,11 @@ def main():
             with_page(320, 568, "reduce", check_short_viewport)
             report["auxiliary_checks"].append("320×568pxの固定ナビ・キーボード操作・FAQ遷移")
             print("320×568pxの固定ナビ・キーボード操作・FAQ遷移を確認しました。", flush=True)
+            for width, height in ((320, 568), (375, 812), (1199, 600), (1200, 599), (1200, 600), (1600, 900)):
+                with_page(width, height, "reduce", check_social_switch)
+            with_page(1600, 900, "reduce", check_social_directory)
+            report["auxiliary_checks"].append("SNSの表示境界・フッターへのフォーカス移管・全アカウントの到達性")
+            print("SNSの表示切替・フォーカス・全アカウントの到達性を確認しました。", flush=True)
             with_page(1280, 760, "reduce", check_navigation)
             with_page(320, 568, "reduce", lambda page, origin: check_navigation(page, origin, touch=True), touch=True)
             report["auxiliary_checks"].append("ヘッダーメニューのホバー・キーボード・タッチ操作")
@@ -457,6 +579,10 @@ def main():
             with_page(375, 812, "reduce", check_service_list_reading)
             report["auxiliary_checks"].append("サービス詳細・一覧の区間内見出し固定と解除・目次の現在位置・文脈に沿う改行")
             print("サービス詳細・一覧で区間内の見出し固定と解除、目次の現在位置、文脈に沿う改行を確認しました。", flush=True)
+            for width, height in ((320, 568), (375, 812), (1280, 760), (1600, 900)):
+                with_page(width, height, "reduce", check_numbered_flows)
+            report["auxiliary_checks"].append("サービス・相談・読みものの番号付き工程図・矢印の整列・相談窓口の設定と優先順")
+            print("サービス・相談・読みものの工程図の整列、Googleフォームを優先する相談窓口を確認しました。", flush=True)
         finally:
             browser.close()
             if args.output:

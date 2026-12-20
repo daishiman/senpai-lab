@@ -1,5 +1,5 @@
 ---
-import { aboutPages, servicePath, servicesInDisplayOrder } from '../lib/site-data'
+import { aboutPages, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 import { workPageLinks } from '../data/works'
 
 interface Props { pathname: string }
@@ -41,7 +41,7 @@ const links: NavItem[] = [
   ) : (
     <a href={url} aria-current={url === pathname ? 'page' : pathname.startsWith(url) ? 'location' : undefined}>{label}</a>
   ))}
-  <a class="nav-contact" href="/contact/" data-interest-link="header_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>相談</a>
+  <a class="nav-contact" href="/contact/" data-interest-link="header_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>{site.contact.label}</a>
 </nav>
 
 <script>
@@ -99,7 +99,7 @@ const links: NavItem[] = [
   .primary-nav > a:is(:hover, [aria-current]), .nav-group > summary:is(:hover, [aria-current]), .nav-group[open] > summary {
     color: var(--accent); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .24em;
   }
-  .primary-nav .nav-contact { min-width: 4.6rem; background: var(--surface-alt); border-radius: 2rem; color: var(--accent); }
+  .primary-nav .nav-contact { min-width: 5.5rem; padding-inline: .6rem; background: var(--surface-alt); border-radius: 2rem; color: var(--accent); }
   .nav-group { position: relative; }
   .nav-group > summary { cursor: pointer; list-style: none; }
   .nav-group > summary::-webkit-details-marker { display: none; }
@@ -127,7 +127,7 @@ const links: NavItem[] = [
   @media (max-width: 800px) {
     .primary-nav { position: relative; width: 100%; justify-content: space-between; gap: .1rem; }
     .primary-nav > a, .nav-group > summary { font-size: .83rem; padding-inline: .18rem; gap: .2rem; }
-    .primary-nav .nav-contact { min-width: 2.85rem; }
+    .primary-nav .nav-contact { min-width: 3.5rem; padding-inline: .25rem; }
     .nav-group { position: static; }
     .nav-panel, .nav-group:first-child .nav-panel { inset-inline: 0; width: 100%; max-width: none; min-width: 0; }
   }

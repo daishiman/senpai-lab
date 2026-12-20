@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "source": "ラッコキーワード（ユーザー提供・検索数未取得）",
+  "updatedOn": "2026-12-20",
+  "clusters": [
+    {
+      "id": "consulting-regional",
+      "intent": "明石・神戸・加古川・姫路・兵庫県でAI導入・業務効率化・研修を相談したい",
+      "queries": [
+        "明石 AI 導入支援",
+        "明石 AI 業務効率化",
+        "明石 AI 相談",
+        "明石 AI 研修",
+        "神戸 AI 導入支援",
+        "神戸 AI 業務効率化",
+        "加古川 AI 導入支援",
+        "加古川 AI 業務効率化",
+        "加古川 AI 研修",
+        "姫路 AI 導入支援",
+        "姫路 AI 業務効率化",
+        "姫路 AI 研修",
+        "兵庫県 AI 導入支援",
+        "兵庫県 法人 AI研修",
+        "兵庫県 AI コンサル"
+      ],
+      "primaryPath": "/articles/akashi-ai-consultation/",
+      "relatedPaths": [
+        "/articles/find-the-first-task/",
+        "/services/ai-adoption/",
+        "/contact/"
+      ],
+      "priority": "high",
+      "nextAction": "akashi-ai-consultation記事とfind-the-first-task記事で地域の相談先・依頼先比較を説明済み。初回相談無料の導線あり"
+    },
+    {
+      "id": "efficiency-examples",
+      "intent": "AI業務効率化の具体例や事例を知りたい。部門別に何ができるか調べている",
+      "queries": [
+        "AI業務効率化",
+        "AI業務効率化事例",
+        "AI業務効率化 事務",
+        "AI業務効率化 営業",
+        "AI業務効率化 経理",
+        "AI業務効率化 建設業",
+        "生成AI業務活用事例",
+        "バックオフィスAI活用",
+        "AI業務効率化 総務",
+        "AI業務効率化 Excel"
+      ],
+      "primaryPath": "/articles/ai-business-efficiency-examples/",
+      "relatedPaths": [
+        "/services/workflows/",
+        "/services/ai-adoption/"
+      ],
+      "priority": "high",
+      "nextAction": "記事の部門別テーブルと本文で自然に回答。事例が追加されたら実践セクションに反映"
+    },
+    {
+      "id": "communication-knowledge",
+      "intent": "報連相・議事録・メール・業務引き継ぎなど社内コミュニケーション業務のAI活用を知りたい",
+      "queries": [
+        "AI 報連相",
+        "AI 議事録",
+        "AI メール",
+        "AI 業務引継ぎ",
+        "議事録 AI 自動化"
+      ],
+      "primaryPath": "/articles/ai-harness-design/",
+      "relatedPaths": [
+        "/articles/ai-business-efficiency-examples/",
+        "/services/workflows/"
+      ],
+      "priority": "high",
+      "nextAction": "ai-harness-design記事で会議後の連絡・引き継ぎフローを説明済み。ai-business-efficiency-examplesのテーブルに報連相・メールを追加済み"
+    },
+    {
+      "id": "document-ocr",
+      "intent": "AI OCR・受発注・見積書など紙や定型書類のAI活用方法を調べている",
+      "queries": [
+        "AI OCR",
+        "AI 受発注",
+        "AI 見積",
+        "AI Excel"
+      ],
+      "primaryPath": "/articles/ai-business-efficiency-examples/",
+      "relatedPaths": [
+        "/services/ai-adoption/"
+      ],
+      "priority": "medium",
+      "nextAction": "部門テーブルにAI OCR・受発注・見積を追加済み。自社の実践事例が得られたら具体例セクションに反映"
+    },
+    {
+      "id": "improvement-method",
+      "intent": "AI業務改善の方法・プロンプトの作り方・AIの効率的な使い方を学びたい",
+      "queries": [
+        "AI業務改善",
+        "AI業務改善事例",
+        "AI業務改善プロンプト",
+        "AI業務活用方法",
+        "AI効率的な使い方"
+      ],
+      "primaryPath": "/articles/review-an-ai-workflow/",
+      "relatedPaths": [
+        "/articles/ai-business-efficiency-examples/",
+        "/services/workflows/"
+      ],
+      "priority": "high",
+      "nextAction": "review-an-ai-workflow記事にプロンプト設計・業務改善プロンプトの言及を強化済み"
+    },
+    {
+      "id": "risks-guidelines",
+      "intent": "AI業務効率化のデメリット・できない場合・セキュリティ・情報漏洩・ガイドラインを確認したい",
+      "queries": [
+        "AI業務効率化できない",
+        "AI業務効率化 デメリット",
+        "AI業務効率化 注意点",
+        "AI業務利用ガイドライン",
+        "AI セキュリティ",
+        "AI 情報漏洩",
+        "AI ハルシネーション"
+      ],
+      "primaryPath": "/articles/ai-business-efficiency-examples/",
+      "relatedPaths": [
+        "/articles/review-an-ai-workflow/"
+      ],
+      "priority": "high",
+      "nextAction": "ai-business-efficiency-examplesの効果・デメリットセクションとreview-an-ai-workflowの誤回答セクションにガイドライン・ハルシネーション・情報漏洩の言及を追加済み"
+    },
+    {
+      "id": "automation-workflow",
+      "intent": "AI業務自動化やAIエージェントの仕組み・ワークフロー事例を知りたい",
+      "queries": [
+        "AI業務自動化",
+        "AIエージェント業務自動化",
+        "AIエージェント業務効率化",
+        "AIエージェント活用事例",
+        "AIワークフロー事例",
+        "AI業務アプリ開発",
+        "AI業務アシスタント",
+        "AI業務に組み込む"
+      ],
+      "primaryPath": "/articles/ai-harness-design/",
+      "relatedPaths": [
+        "/articles/ai-business-efficiency-examples/",
+        "/articles/set-a-finish-line/",
+        "/services/workflows/"
+      ],
+      "priority": "high",
+      "nextAction": "ai-harness-design記事とworkflowsサービスで回答。AIエージェントの活用はツール選定テーブルで言及済み"
+    },
+    {
+      "id": "workflow-design",
+      "intent": "業務フローの作成・可視化・設計・整理・棚卸し、業務マニュアル作成・標準化の方法を知りたい",
+      "queries": [
+        "業務フロー作成",
+        "業務フロー可視化",
+        "業務フロー設計",
+        "業務フロー整理",
+        "業務フロー棚卸し",
+        "業務マニュアル作成",
+        "業務標準化"
+      ],
+      "primaryPath": "/articles/ai-business-efficiency-examples/",
+      "relatedPaths": [
+        "/articles/find-the-first-task/",
+        "/services/ai-adoption/"
+      ],
+      "priority": "medium",
+      "nextAction": "ai-business-efficiency-examplesの導入方法セクションに業務フロー棚卸しの視点を追加済み。find-the-first-task記事で一日の流れをたどる方法を説明済み"
+    },
+    {
+      "id": "tools-comparison",
+      "intent": "AIツールの選び方・無料のおすすめ・ChatGPT/Claude/Gemini/Copilotの比較を調べている",
+      "queries": [
+        "AIツール 無料 おすすめ",
+        "ChatGPT 業務活用",
+        "Claude 業務活用",
+        "Gemini 業務活用",
+        "Copilot 業務活用",
+        "AI業務効率化 効果"
+      ],
+      "primaryPath": "/articles/ai-business-efficiency-examples/",
+      "relatedPaths": [
+        "/articles/compare-ai-research-results/",
+        "/faq/"
+      ],
+      "priority": "medium",
+      "nextAction": "ツール選定テーブルで生成AI・AIエージェント・既存ツールの使い分けを説明済み。ツールの比較ランキングは創作しない"
+    },
+    {
+      "id": "training-learning",
+      "intent": "AI業務効率化のセミナー・研修・講座・勉強会を探している",
+      "queries": [
+        "AI業務効率化セミナー",
+        "AI研修",
+        "AI講座",
+        "AI勉強",
+        "AI業務活用研修",
+        "法人AI研修"
+      ],
+      "primaryPath": "/articles/training-by-individual-questions/",
+      "relatedPaths": [
+        "/services/training/",
+        "/works/akashi-ai-lab/"
+      ],
+      "priority": "high",
+      "nextAction": "training-by-individual-questions記事と研修サービスページで回答。ai-business-efficiency-examplesの相談セクションにセミナー・講座の言及を追加済み"
+    },
+    {
+      "id": "case-studies",
+      "intent": "AI事例集・AI活用事例・AI導入の成功/失敗事例を調べている",
+      "queries": [
+        "AI事例集",
+        "AI活用事例 企業",
+        "AI活用事例 中小企業",
+        "AI導入 成功",
+        "AI導入 失敗",
+        "生成AI事例",
+        "AI導入事例"
+      ],
+      "primaryPath": "/articles/ai-business-efficiency-examples/",
+      "relatedPaths": [
+        "/works/practice/",
+        "/articles/compare-ai-research-results/"
+      ],
+      "priority": "medium",
+      "nextAction": "部門別の想定例テーブルと自身の実践で回答。他社の成功事例や実績を創作しない。自社の事例が追加されたら反映"
+    },
+    {
+      "id": "ai-governance",
+      "intent": "AIガバナンス・AI導入のセキュリティ問題・プロンプト設計の基本を調べている",
+      "queries": [
+        "AIガバナンス",
+        "AI セキュリティ問題",
+        "プロンプト 業務",
+        "AI業務利用 セキュリティ"
+      ],
+      "primaryPath": "/articles/review-an-ai-workflow/",
+      "relatedPaths": [
+        "/articles/ai-business-efficiency-examples/"
+      ],
+      "priority": "low",
+      "nextAction": "review-an-ai-workflow記事にガイドライン・情報管理の言及を追加済み。AIガバナンス単体の専門記事は現時点では予定なし"
+    }
+  ]
+}
