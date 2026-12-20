@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import ProfileName from "../components/ProfileName.astro"
 import MotionHeading from '../components/MotionHeading.astro'
 import ActivitySwitcher from '../components/ActivitySwitcher.astro'
@@ -36,13 +37,13 @@ const entity = {
         <MotionHeading as="h1" motion="stagger"><span class="motion-phrase">AIを活かし、人が育つ。</span><span class="motion-phrase">会社が変わる。</span></MotionHeading>
         <div class="hero-lede">
           <p><PhraseText text={`人手不足、仕事の偏り、対応の遅れなど、現場の課題を一緒に整理します。${site.workflowPrinciple}`} /></p>
-          <p>主力の<a href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</a><PhraseText text="では、議事録や日報を作成し、確認した内容を共有します。承認された内容を関係者へのメール・予定・タスク登録につなぎます。自社のナレッジを蓄積し、使いながら改善します。" /></p>
+          <p>主力の<SiteLink href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</SiteLink><PhraseText text="では、議事録や日報を作成し、確認した内容を共有します。承認された内容を関係者へのメール・予定・タスク登録につなぎます。自社のナレッジを蓄積し、使いながら改善します。" /></p>
         </div>
         <div class="hero-actions">
-          <a class="action" href="/contact/" data-interest-link="home_contact">{consultationCta} <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <SiteLink class="action" href="/contact/" data-interest-link="home_contact">{consultationCta} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           <div class="hero-secondary">
-            <a class="text-link" href="#services" data-interest-link="home_services">支援内容を見る <span aria-hidden="true">↓</span></a>
-            <a class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">業務自動化の料金 <span class="motion-arrow" aria-hidden="true">→</span></a>
+            <SiteLink class="text-link" href="#services" data-interest-link="home_services">支援内容を見る <span aria-hidden="true">↓</span></SiteLink>
+            <SiteLink class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">業務自動化の料金 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </div>
         </div>
       </div>
@@ -58,17 +59,17 @@ const entity = {
         <MotionHeading as="h2" motion="reveal" id="services-title">業務の困りごとから<br />支援を探す</MotionHeading>
         <p class="section-count"><SectionCount count={servicesInDisplayOrder.length} />つの支援</p>
         <ServiceGuide />
-        <a class="text-link" href="/services/">サービス一覧・料金の目安 <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <SiteLink class="text-link" href="/services/">サービス一覧・料金の目安 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
       <ul class="service-links" data-motion-line>
         {servicesInDisplayOrder.map(item => (
           <li>
-            <a href={servicePath(item.slug)} data-interest-link={`service_${item.slug.replaceAll('-', '_')}`}>
+            <SiteLink href={servicePath(item.slug)} data-interest-link={`service_${item.slug.replaceAll('-', '_')}`}>
               <h3><PhraseText text={item.concern} /></h3>
               <p class="service-title"><PhraseText text={item.title} /></p>
               <p class="service-description"><PhraseText text={item.guideDescription} /></p>
               <span class="motion-arrow" aria-hidden="true">→</span>
-            </a>
+            </SiteLink>
           </li>
         ))}
       </ul>
@@ -84,11 +85,11 @@ const entity = {
         <p><PhraseText text="建設業の現場管理とソフトウェア開発を経験してきました。普段の仕事でAIを試し、うまくいかなかった理由まで振り返り、改善の過程をYouTubeやnoteで発信しています。" /></p>
       </div>
       <div class="profile-links">
-        <a class="text-link" href={aboutPages.representative.url}>{aboutPages.representative.label} <span class="motion-arrow" aria-hidden="true">→</span></a>
-        <a class="text-link" href={aboutPages.approach.url} data-interest-link="home_approach">{aboutPages.approach.label} <span class="motion-arrow" aria-hidden="true">→</span></a>
-        <a class="text-link" href={challengePath} data-interest-link="home_challenge">明石のAI交流会（{hyogoAiLabel}） <span class="motion-arrow" aria-hidden="true">→</span></a>
-        <a class="text-link" href="/works/akashi-ai-lab/">明石AIラボの勉強会 <span class="motion-arrow" aria-hidden="true">→</span></a>
-        <a class="text-link" href="/articles/akashi-ai-consultation/">明石でAI活用を相談・学ぶ方法 <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <SiteLink class="text-link" href={aboutPages.representative.url}>{aboutPages.representative.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href={aboutPages.approach.url} data-interest-link="home_approach">{aboutPages.approach.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href={challengePath} data-interest-link="home_challenge">明石のAI交流会（{hyogoAiLabel}） <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/works/akashi-ai-lab/">明石AIラボの勉強会 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石でAI活用を相談・学ぶ方法 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
     </section>
   </SectionBand>
@@ -98,7 +99,7 @@ const entity = {
       <section aria-labelledby="reading" data-interest-section="home_reading">
         <MotionHeading as="h2" motion="reveal" id="reading">AI業務効率化・自動化のヒント</MotionHeading>
         <ArticleList nested />
-        <a class="text-link section-link" href="/articles/" data-interest-link="home_reading">読みもの一覧 <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <SiteLink class="text-link section-link" href="/articles/" data-interest-link="home_reading">読みもの一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
       <PublishingFeed compact />
     </div>
@@ -108,12 +109,12 @@ const entity = {
     <div class="home-columns">
       <div>
         <FaqSection group={faqGroups['/']} title="よくある質問" />
-        <a class="text-link section-link" href="/faq/">よくある質問をすべて見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <SiteLink class="text-link section-link" href="/faq/">よくある質問をすべて見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
       <section aria-labelledby="news-title">
         <h2 id="news-title">お知らせ</h2>
         <NewsList compact />
-        <a class="text-link section-link" href="/news/">お知らせ一覧 <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <SiteLink class="text-link section-link" href="/news/">お知らせ一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
     </div>
   </SectionBand>
@@ -121,7 +122,7 @@ const entity = {
   <SectionBand tone="page">
     <section class="contact-panel" aria-labelledby="next-step">
       <MotionHeading as="h2" motion="reveal" id="next-step">まず、困っている仕事を一つお聞かせください</MotionHeading>
-      <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
+      <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
     </section>
   </SectionBand>
 </Base>

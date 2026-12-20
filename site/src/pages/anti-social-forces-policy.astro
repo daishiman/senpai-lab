@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import PhraseText from '../components/PhraseText.astro'
 import Policy from '../layouts/Policy.astro'
 
@@ -21,6 +22,6 @@ const links = [
   <section id="cooperation">
     <h2><PhraseText text="関係機関との連携" /></h2>
     <p><PhraseText text="必要に応じて警察、暴力追放運動推進センター、弁護士などの関係機関や専門家と連携し、民事上・刑事上の適切な対応を行います。" /></p>
-    <p>取引に関するお問い合わせは、<a href="/contact/#intake-title">相談窓口</a>へご連絡ください。</p>
+    <p>取引に関するお問い合わせは、<SiteLink href="/contact/#intake-title">相談窓口</SiteLink>へご連絡ください。</p>
   </section>
 </Policy>

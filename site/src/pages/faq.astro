@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import FaqSection from '../components/FaqSection.astro'
 import PageIntro from '../components/PageIntro.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
@@ -28,7 +29,7 @@ const sourcePaths = Object.fromEntries(groups
       {topics.map(group => (
         <FaqSection {group} title={group.directoryTitle} {sourcePaths} />
       ))}
-      <a class="action" href="/contact/">無料相談を申し込む</a>
+      <SiteLink class="action" href="/contact/">無料相談を申し込む</SiteLink>
     </div>
   </OutlineLayout>
 </Base>

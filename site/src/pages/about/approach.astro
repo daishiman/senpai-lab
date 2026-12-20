@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../../components/SiteLink.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import { getFaqGroup } from '../../data/faq'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
@@ -44,7 +45,7 @@ const outline = [
         <p><PhraseText text={site.workflowPrinciple} /></p>
         <p><PhraseText text="例えば日報では、上司が進捗・課題・対応案を判断できる形に整えます。確認された予定はカレンダーに、担当・期限はタスクに登録する方法を検討します。" /></p>
         <EvidenceDisclosure label="業務改善のために手段を選ぶ考え方" references={['youtube-method']} />
-        <a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <SiteLink class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
 
       <section aria-labelledby="trial-title">
@@ -57,15 +58,15 @@ const outline = [
           <li>フィードバックをもとに仕組みを改良し、再び使って確認する</li>
         </ul>
         <EvidenceDisclosure label="試作品とフィードバックで改善する考え方" references={['youtube-prototype', 'youtube-workflow-feedback-cycle']} />
-        <p><a class="text-link" href="/articles/review-an-ai-workflow/">AIの精度を上げるための観点と改善方法 <span class="motion-arrow" aria-hidden="true">→</span></a></p>
-        <a class="text-link" href={servicePath('workflows')}>AI業務自動化支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <p><SiteLink class="text-link" href="/articles/review-an-ai-workflow/">AIの精度を上げるための観点と改善方法 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>
+        <SiteLink class="text-link" href={servicePath('workflows')}>AI業務自動化支援を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
 
       <section aria-labelledby="continue-title">
         <MotionHeading as="h2" motion="reveal" id="continue-title">自分たちで続けられることを大切に</MotionHeading>
         <p><PhraseText text="相談型の研修では、参加する方が自分の仕事を題材にその場で試し、疑問を解決するお手伝いをします。" /></p>
         <p><PhraseText text="AIに任せる作業と人が判断する場面、AIに渡してよい情報の範囲を整理します。使う資料や確認の仕方も残し、担当者が変わっても仕事を進められる形を一緒に考えます。" /></p>
-        <a class="text-link" href={servicePath('training')}>AIの使い方相談・研修を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <SiteLink class="text-link" href={servicePath('training')}>AIの使い方相談・研修を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <EvidenceDisclosure label="実務で試す研修と社内の情報管理" description="交流会での登壇動画では、グループ研修で待ち時間に業務を進める例と、実演・参加者による操作を紹介しています。情報管理の動画では、AIに渡せる情報の範囲を社内で決める考え方を紹介しています。" references={['youtube-training-work-time', 'youtube-training-demo', 'youtube-company-rules']} />
       </section>
 
@@ -75,8 +76,8 @@ const outline = [
         <p><PhraseText text="見直したい仕事や、普段の流れ、時間や手間がかかる場面をお聞かせください。" /></p>
         <p><PhraseText text="その仕事を担当する方や次の作業を受け取る方にもお話を伺えると、仕事全体をどう進めるか、一緒に考えやすくなります。" /></p>
         <div class="consultation-links">
-          <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
-          <a class="text-link" href="/services/">3つの支援を比較する <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          <SiteLink class="text-link" href="/services/">3つの支援を比較する <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         </div>
       </section>
     </div>

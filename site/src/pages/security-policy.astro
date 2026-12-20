@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import PhraseText from '../components/PhraseText.astro'
 import Policy from '../layouts/Policy.astro'
 
@@ -28,7 +29,7 @@ const links = [
   <section id="services">
     <h2><PhraseText text="外部サービス・AIの利用" /></h2>
     <p><PhraseText text="クラウドやAIサービスの安全性や利用可能な機能は、提供元の運用や利用環境にも影響されます。利用条件、安全管理の内容、取り扱う情報の重要性を踏まえてサービスを選び、必要な対策を講じます。個人データの取り扱いを委託する場合は必要かつ適切な監督を行い、お客様との合意に沿って利用します。" /></p>
-    <p>個人情報の取り扱いは<a href="/privacy/">プライバシーポリシー</a>、AIの利用は<a href="/ai-policy/">AI活用方針</a>をご覧ください。</p>
+    <p>個人情報の取り扱いは<SiteLink href="/privacy/">プライバシーポリシー</SiteLink>、AIの利用は<SiteLink href="/ai-policy/">AI活用方針</SiteLink>をご覧ください。</p>
   </section>
   <section id="incident">
     <h2><PhraseText text="事故や不具合への対応" /></h2>
@@ -37,6 +38,6 @@ const links = [
   <section id="review">
     <h2><PhraseText text="法令の遵守と改善" /></h2>
     <p><PhraseText text="情報セキュリティと個人情報保護に関する法令や契約を遵守し、事業内容や技術の変化に合わせて対策を見直します。" /></p>
-    <p>情報の取り扱いに関するご質問や、セキュリティ上の問題にお気づきの場合は、<a href="/contact/#intake-title">相談窓口</a>へご連絡ください。</p>
+    <p>情報の取り扱いに関するご質問や、セキュリティ上の問題にお気づきの場合は、<SiteLink href="/contact/#intake-title">相談窓口</SiteLink>へご連絡ください。</p>
   </section>
 </Policy>

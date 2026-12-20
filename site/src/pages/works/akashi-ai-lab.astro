@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../../components/SiteLink.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import ActivityRecord from '../../components/ActivityRecord.astro'
 import PageIntro from '../../components/PageIntro.astro'
@@ -30,7 +31,7 @@ const outline = [
           <p>明石市内で、<strong>{akashiAiLab.frequency}</strong>対面の勉強会を継続して開催しています。</p>
           <p><PhraseText text="AIを使い始めた方から、身近なテーマや仕事に使えるものを自分で作りたい方まで参加できます。親子で一つのゲームを作る勉強会も開催しました。" /></p>
           <p><PhraseText text="参加費や持ち物は回によって異なります。最新の開催情報はPeatixでご確認ください。" /></p>
-          <a class="action" href={akashiAiLab.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></a>
+          <SiteLink class="action" href={akashiAiLab.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
         </div>
         <div class="lab-formats">
           {akashiAiLab.formats.map(format => (
@@ -46,7 +47,7 @@ const outline = [
         <div>
           <h2 id="lab-topics-title">勉強会のテーマ例</h2>
           <p>AIとの向き合い方から、仕事に使える仕組みづくりまで、回ごとにテーマを設けています。</p>
-          <a class="text-link" href={workPath('akashi-training-announcements')}>明石商工会議所での勉強会・メディア掲載を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <SiteLink class="text-link" href={workPath('akashi-training-announcements')}>明石商工会議所での勉強会・メディア掲載を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         </div>
         <ul>{akashiAiLab.topics.map(topic => <li><PhraseText text={topic} /></li>)}</ul>
       </section>
@@ -54,12 +55,12 @@ const outline = [
       {events.map(work => <ActivityRecord {work} />)}
 
       <PageFaq />
-      <p>会社の業務でAIを使う方法を学びたい方は、<a class="text-link" href="/services/training/" data-interest-link="service_training">社員向けのAI研修</a>の進め方もご覧ください。</p>
-      <p>AIで作った日報や議事録を、提出・共有・予定登録などの次の仕事につなげたい方は、<a class="text-link" href="/services/workflows/" data-interest-link="service_workflows">AI業務自動化の支援内容</a>をご確認いただけます。</p>
+      <p>会社の業務でAIを使う方法を学びたい方は、<SiteLink class="text-link" href="/services/training/" data-interest-link="service_training">社員向けのAI研修</SiteLink>の進め方もご覧ください。</p>
+      <p>AIで作った日報や議事録を、提出・共有・予定登録などの次の仕事につなげたい方は、<SiteLink class="text-link" href="/services/workflows/" data-interest-link="service_workflows">AI業務自動化の支援内容</SiteLink>をご確認いただけます。</p>
       <div class="bottom-actions">
-        <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
-        <a class="text-link" href="/articles/akashi-ai-consultation/">明石でのAIの学び方・仕事の相談先を知る</a>
-        <a class="text-link" href="/works/">活動の概要に戻る</a>
+        <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石でのAIの学び方・仕事の相談先を知る</SiteLink>
+        <SiteLink class="text-link" href="/works/">活動の概要に戻る</SiteLink>
       </div>
     </div>
   </OutlineLayout>

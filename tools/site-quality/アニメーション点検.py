@@ -116,12 +116,31 @@ def check_text_markers(page, route):
     assert main.evaluate('''element => element.innerText.trim().length > element.querySelector('h1').innerText.trim().length'''), route
 
 
+def check_link_contract(page, route):
+    # HTMLに新しいタブの動作を記述し、JSが無効でもページ内移動は現在のタブで行う。
+    errors = page.locator('a[href]').evaluate_all("""links => links.flatMap(link => {
+      const href = link.getAttribute('href');
+      const url = new URL(href, document.baseURI);
+      const samePage = href.startsWith('#') || url.origin === location.origin && url.pathname === location.pathname
+        && url.search === location.search && !!url.hash;
+      const expectedNewTab = href.trim() && ['http:', 'https:'].includes(url.protocol) && !samePage && !link.hasAttribute('download');
+      const description = link.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+      const correct = expectedNewTab
+        ? link.target === '_blank' && link.relList.contains('noopener') && description.includes('new-tab-description')
+          && !!document.getElementById('new-tab-description')
+        : !link.target || link.target === '_self';
+      return correct ? [] : [{href, target: link.target, rel: link.rel}];
+    })""")
+    assert not errors, (route, errors)
+
+
 def check_text_contract(page, origin, report, original_text, routes=None):
     # 実際の公開ページ一覧から毎回対象を取り直し、新しく追加された記事・規約にも静的表示の契約を適用する。
     for route in routes if routes is not None else published_routes(page, origin):
         entry, reveals = TEXT_MOTION.get(route, (None, ()))
         page.goto(origin + route, wait_until="domcontentloaded")
         check_text_markers(page, route)
+        check_link_contract(page, route)
         original_text[route] = page.locator('main h1, main h2').all_text_contents()
         if entry == "stagger":
             page.wait_for_function("window.motionProbe.css.filter(event => event.name === 'phrase-arrive').length >= 2")
@@ -316,23 +335,25 @@ def check_sections(page, origin, reduce):
     render_frames(page)
     assert not any(event["name"] in {"reveal-rule", "flow-connector"} for event in probe(page)["css"])
     page.goto(origin + "/articles/find-the-first-task/", wait_until="load")
-    video = page.locator('section[aria-labelledby="article-evidence"] .video-link-card')
-    # 依頼先比較の一次情報を追加したため、同じ動画の2箇所は1カード、試作品の別動画は別カードにする。
-    assert video.count() == 2
-    hearing = video.filter(has=page.locator('[data-source-id="youtube-hearing"]'))
-    prototype = video.filter(has=page.locator('[data-source-id="youtube-prototype"]'))
-    expect(hearing).to_have_count(1)
-    expect(prototype).to_have_count(1)
-    expect(hearing.locator('[data-source-id="youtube-hearing"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=xNku461riB8&t=692s')
-    expect(hearing.locator('[data-source-id="youtube-method"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=xNku461riB8&t=857s')
-    expect(prototype.locator('[data-source-id="youtube-prototype"]')).to_have_attribute('href', 'https://www.youtube.com/watch?v=nBNrpuMliV0&t=501s')
-    for card in (hearing, prototype):
-        card.scroll_into_view_if_needed()
-        expect(card.locator('.video-thumbnail img')).to_be_visible()
-        page.wait_for_function(
-            "element => element.complete && element.naturalWidth > 0",
-            arg=card.locator('.video-thumbnail img').element_handle(),
-        )
+    # 関連する発信は各段落・節に移動した。元のURLとYouTubeの該当時刻を保つ。
+    for source_id, url in (
+        ('youtube-hearing', 'https://www.youtube.com/watch?v=xNku461riB8&t=692s'),
+        ('youtube-method', 'https://www.youtube.com/watch?v=xNku461riB8&t=857s'),
+        ('youtube-prototype', 'https://www.youtube.com/watch?v=nBNrpuMliV0&t=501s'),
+    ):
+        links = page.locator(f'main a[data-source-id="{source_id}"]:visible')
+        assert links.count() >= 1
+        for link in links.all():
+            expect(link).to_have_attribute('href', url)
+            expect(link).to_have_attribute('target', '_blank')
+            expect(link).to_be_visible()
+    page.goto(origin + "/articles/ai-harness-design/", wait_until="load")
+    cite = page.locator('main p a[data-source-id="note-harness-overevaluation"]')
+    expect(cite).to_have_count(1)
+    expect(cite).to_have_attribute('href', 'https://note.com/ishida_man/n/n7fa18bdf7158')
+    expect(cite).to_have_attribute('target', '_blank')
+    expect(cite).to_be_visible()
+    assert len(cite.inner_text()) > 12
     page.goto(origin + "/faq/", wait_until="load")
     question = page.locator('details.question').first
     references = question.locator('.reference-body a[data-source-id]')
@@ -501,11 +522,17 @@ def check_navigation(page, origin, touch=False):
     expect(panel).to_be_hidden()
     expect(about.locator('.nav-panel')).to_be_visible()
     expect(about.locator('.nav-panel a[href="/about/profile/"]')).to_be_visible()
-    if touch:
-        about.locator('.nav-panel a[href="/about/profile/"]').tap()
-    else:
-        about.locator('.nav-panel a[href="/about/profile/"]').click()
-    expect(page).to_have_url(origin + '/about/profile/')
+    with page.expect_popup() as new_tab:
+        if touch:
+            about.locator('.nav-panel a[href="/about/profile/"]').tap()
+        else:
+            about.locator('.nav-panel a[href="/about/profile/"]').click()
+    profile = new_tab.value
+    expect(profile).to_have_url(origin + '/about/profile/')
+    expect(page).to_have_url(origin + '/services/')
+    # 別タブを閉じた後に、元のページから次のリンクを開ける。
+    profile.close()
+    page.bring_to_front()
     activities = page.locator('.primary-nav .nav-group').nth(1)
     if touch:
         activities.locator('summary').tap()
@@ -514,11 +541,15 @@ def check_navigation(page, origin, touch=False):
     expect(activities.locator('.nav-panel')).to_be_visible()
     expect(activities.locator('a[href="/works/hyogo-ai/"]')).to_be_visible()
     expect(activities.locator('a[href="/works/akashi-ai-lab/"]')).to_be_visible()
-    if touch:
-        activities.locator('a[href="/works/hyogo-ai/"]').tap()
-    else:
-        activities.locator('a[href="/works/hyogo-ai/"]').click()
-    expect(page).to_have_url(origin + '/works/hyogo-ai/')
+    with page.expect_popup() as new_tab:
+        if touch:
+            activities.locator('a[href="/works/hyogo-ai/"]').tap()
+        else:
+            activities.locator('a[href="/works/hyogo-ai/"]').click()
+    work = new_tab.value
+    expect(work).to_have_url(origin + '/works/hyogo-ai/')
+    expect(page).to_have_url(origin + '/services/')
+    work.close()
 
 
 def check_short_viewport(page, origin):
@@ -539,8 +570,12 @@ def check_short_viewport(page, origin):
     assert question.evaluate("element => element.open")
     assert in_reading_area(question.locator(':scope > summary')), "固定ヘッダーがFAQを遮っている"
     page.locator('.site-footer a[href="/faq/"]').focus()
-    page.keyboard.press("Enter")
-    page.wait_for_url(origin + "/faq/")
+    with page.expect_popup() as new_tab:
+        page.keyboard.press("Enter")
+    faq = new_tab.value
+    faq.wait_for_url(origin + "/faq/")
+    expect(page).to_have_url(origin + "/services/workflows/#faq-skills-harness-plugins")
+    faq.close()
 
 
 def check_social_switch(page, origin):

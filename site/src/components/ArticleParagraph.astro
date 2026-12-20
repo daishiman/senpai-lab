@@ -1,0 +1,28 @@
+---
+import { inlineSourcePattern } from '../data/articles'
+import { evidenceTitle } from '../data/evidence'
+import type { EvidenceSource } from '../data/evidence'
+import { sentenceSegments } from '../lib/phrase-text'
+import { youtubeVideo } from '../lib/youtube'
+import PhraseText from './PhraseText.astro'
+import SiteLink from './SiteLink.astro'
+
+interface Props { text: string; sources: EvidenceSource[] }
+const { text, sources } = Astro.props
+const byId = new Map(sources.map(source => [source.id, source]))
+const hasCitations = text.includes('[[source:')
+const sentences = hasCitations ? sentenceSegments(text).map(sentence =>
+  sentence.split(inlineSourcePattern).map((part, index) => {
+    if (index % 2 === 0) return { kind: 'text' as const, text: part }
+    const source = byId.get(part)
+    if (!source) throw new Error(`本文の出典を確認してください: ${part}`)
+    return { kind: 'source' as const, source }
+  }),
+) : []
+---
+{hasCitations ? <span class="phrase-text cited-text">{sentences.map(parts => <span class="sentence">{parts.map(part => part.kind === 'text' ? <PhraseText text={part.text} /> : <SiteLink class="inline-source" href={part.source.url} data-source-id={part.source.id} data-source-title data-publication-channel={youtubeVideo(part.source.url) ? 'youtube' : undefined}><PhraseText text={evidenceTitle(part.source)} /></SiteLink>)}</span>)}</span> : <PhraseText {text} />}
+<style>
+  .cited-text { word-break: keep-all; overflow-wrap: anywhere; }
+  .cited-text > .sentence ~ .sentence { display: block; margin-block-start: .25em; }
+  .inline-source { font-weight: 650; text-decoration: underline; text-underline-offset: .16em; overflow-wrap: anywhere; }
+</style>

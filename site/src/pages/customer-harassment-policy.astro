@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import PhraseText from '../components/PhraseText.astro'
 import Policy from '../layouts/Policy.astro'
 
@@ -30,11 +31,11 @@ const links = [
   <section id="response">
     <h2><PhraseText text="該当する行為への対応" /></h2>
     <p><PhraseText text="事実確認や安全確保のため、必要に応じてやり取りの記録を保管します。状況に応じて改善を求め、連絡方法を見直し、対応の中断や新たな取引のお断りをする場合があります。すでに契約している支援の停止・解除は、契約条件と法令に従って対応します。" /></p>
-    <p>記録に含まれる個人情報は、<a href="/privacy/">プライバシーポリシー</a>に従って取り扱います。</p>
+    <p>記録に含まれる個人情報は、<SiteLink href="/privacy/">プライバシーポリシー</SiteLink>に従って取り扱います。</p>
     <p><PhraseText text="危険がある場合や悪質な行為が続く場合は、安全を優先し、警察や弁護士などの関係機関・専門家に相談します。この方針を事業に関わる人に周知します。カスタマーハラスメントの相談は代表者が受け、プライバシーに配慮して事実を確認し、必要な支援と再発防止に取り組みます。相談したことや事実確認に協力したことを理由に不利益な取り扱いは行いません。" /></p>
   </section>
   <section id="policy-contact">
     <h2><PhraseText text={"ご連絡先"} /></h2>
-    <p>支援内容や対応についてのお問い合わせは、<a href="/contact/">相談窓口</a>で受け付けます。</p>
+    <p>支援内容や対応についてのお問い合わせは、<SiteLink href="/contact/">相談窓口</SiteLink>で受け付けます。</p>
   </section>
 </Policy>

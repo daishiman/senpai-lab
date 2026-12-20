@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import FaqSection from '../components/FaqSection.astro'
 import PageIntro from '../components/PageIntro.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
@@ -40,10 +41,10 @@ const outline = [
               <h3>Googleフォーム</h3>
               <p><PhraseText text="支援内容と面談の候補日時を入力できます。送信後は自動受付メールをお送りします。" /></p>
             </div>
-            <a class="action" href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">無料相談を申し込む <span aria-hidden="true">↗</span></a>
+            <SiteLink class="action" href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">無料相談を申し込む <span aria-hidden="true">↗</span></SiteLink>
           </div>
         )}
-        <p class="subtle">ご連絡いただいた内容は、相談への返信、日程調整、支援内容や見積もりのご案内などに使います。<br />返信文の下書きにAIを利用する場合があります。<br /><a href="/privacy/">プライバシーポリシー</a>・<a href="/ai-policy/">AI活用方針</a></p>
+        <p class="subtle">ご連絡いただいた内容は、相談への返信、日程調整、支援内容や見積もりのご案内などに使います。<br />返信文の下書きにAIを利用する場合があります。<br /><SiteLink href="/privacy/">プライバシーポリシー</SiteLink>・<SiteLink href="/ai-policy/">AI活用方針</SiteLink></p>
         {!formUrl && <p class="subtle"><PhraseText text={"相談窓口の公開準備中です。"} /></p>}
       </section>
 
@@ -89,7 +90,7 @@ const outline = [
       </section>
 
       <FaqSection group={faqGroups['/contact/']} title="よくある質問" />
-      <a class="text-link" href="/faq/">質問を分野別に探す <span class="motion-arrow" aria-hidden="true">→</span></a>
+      <SiteLink class="text-link" href="/faq/">質問を分野別に探す <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
     </div>
   </OutlineLayout>
 </Base>

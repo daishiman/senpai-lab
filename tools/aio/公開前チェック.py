@@ -99,6 +99,7 @@ class Page(HTMLParser):
         self._footer = False
         self.public_attributes = []
         self._non_text = None
+        self._source_title = False
         self.fixed_footer = False
         # 常に見えるSNS欄（.social-dock）。通常フッターの外にあるか、どのリンクを載せているかを記録する。
         self.docks = []
@@ -162,6 +163,9 @@ class Page(HTMLParser):
             self._heading = []
         if tag == "a" and attrs.get("href"):
             self.links.append(attrs["href"])
+            # 外部一次資料の正式タイトルは引用原文として保持する。本文、見出し、属性は従来の検査対象。
+            self._source_title = bool(attrs.get("data-source-id") and "data-source-title" in attrs
+                                      and attrs["href"].startswith("https://"))
             if self._footer:
                 self.footer_links.append(attrs["href"])
                 if attrs.get("data-interest-link"):
@@ -205,7 +209,8 @@ class Page(HTMLParser):
 
     def handle_data(self, data):
         if self._non_text is None:
-            self.public_text.append(data)
+            if not self._source_title:
+                self.public_text.append(data)
             if self._main:
                 self.main_text.append(data)
             if self._footer:
@@ -224,6 +229,8 @@ class Page(HTMLParser):
             self._title.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "a":
+            self._source_title = False
         if tag == "p" and self._workflow_description:
             self._workflow_description = False
         if tag == "li" and self._workflow_step is not None:

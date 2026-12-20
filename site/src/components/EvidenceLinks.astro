@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import { resolveEvidenceSources } from '../data/evidence'
 import type { EvidenceId, EvidenceSource } from '../data/evidence'
 import { youtubeVideo } from '../lib/youtube'
@@ -8,9 +9,10 @@ interface Props {
   references?: EvidenceId[]
   sources?: EvidenceSource[]
   compact?: boolean
+  officialTitles?: boolean
 }
 
-const { references = [], sources = [], compact = false } = Astro.props
+const { references = [], sources = [], compact = false, officialTitles = false } = Astro.props
 type VideoReference = { url: string; title: string; sourceId: string }
 type EvidenceRow = { kind: 'video'; links: VideoReference[] } | { kind: 'link'; source: EvidenceSource }
 const rows: EvidenceRow[] = []
@@ -37,7 +39,7 @@ for (const source of resolveEvidenceSources(references, sources)) {
   {rows.map(row => row.kind === 'video' ? (
     <li class="video-evidence"><VideoLink links={row.links} /></li>
   ) : (
-    <li class="text-evidence"><a href={row.source.url} data-source-id={row.source.id} data-publication-channel={compact && youtubeVideo(row.source.url) ? 'youtube' : undefined}>{row.source.label}</a></li>
+    <li class="text-evidence"><SiteLink href={row.source.url} data-source-id={row.source.id} data-source-title={officialTitles ? '' : undefined} data-publication-channel={compact && youtubeVideo(row.source.url) ? 'youtube' : undefined}>{row.source.label}</SiteLink></li>
   ))}
 </ul>
 

@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import ActivityPhoto from './ActivityPhoto.astro'
 import EvidenceLinks from './EvidenceLinks.astro'
 import PhraseText from './PhraseText.astro'
@@ -26,7 +27,7 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
   <div class="content-split record-grid">
     <div class="record-copy">
       {summary && <p><PhraseText text={summary} /></p>}
-      {reading && <p><a class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></a></p>}
+      {reading && <p><SiteLink class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
       {work.details && (
         <details class="related-sources" data-motion-disclosure>
           <summary>取り組みの詳細を見る</summary>
@@ -46,7 +47,7 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
       {services.length > 0 && (
         <div class="record-services">
           {services.map(service => (
-            <a class="text-link" href={servicePath(service.slug)}><PhraseText text={`${service.title}を見る`} /> <span class="motion-arrow" aria-hidden="true">→</span></a>
+            <SiteLink class="text-link" href={servicePath(service.slug)}><PhraseText text={`${service.title}を見る`} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           ))}
         </div>
       )}

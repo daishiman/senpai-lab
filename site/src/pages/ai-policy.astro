@@ -1,4 +1,5 @@
 ---
+import SiteLink from '../components/SiteLink.astro'
 import PhraseText from '../components/PhraseText.astro'
 import Policy from '../layouts/Policy.astro'
 
@@ -37,7 +38,7 @@ const links = [
   <section id="operation">
     <h2><PhraseText text="事業運営でのAI利用" /></h2>
     <p><PhraseText text="SenpAI Labでは、問い合わせ返信の下書き、情報整理、記事や資料の作成、ウェブサイトの改善にもAIを利用する場合があります。問い合わせ内容の入力は必要な範囲に絞り、返信は人が内容と送信先を確認して行います。記事や資料は、用途に応じて出典や事実関係、権利に関する確認を行います。" /></p>
-    <p>個人情報の取り扱いについては<a href="/privacy/">プライバシーポリシー</a>をご覧ください。</p>
+    <p>個人情報の取り扱いについては<SiteLink href="/privacy/">プライバシーポリシー</SiteLink>をご覧ください。</p>
   </section>
   <section id="responsible-use">
     <h2><PhraseText text="適切な利用と責任範囲" /></h2>
@@ -47,7 +48,7 @@ const links = [
   </section>
   <section id="policy-contact">
     <h2><PhraseText text={"ご相談"} /></h2>
-    <p>社内ルールに沿って進められるか確認したい場合は、<a href="/contact/">相談窓口</a>へ。</p>
-    <p>ご連絡時の情報の取り扱いは<a href="/privacy/">プライバシーポリシー</a>をご覧ください。</p>
+    <p>社内ルールに沿って進められるか確認したい場合は、<SiteLink href="/contact/">相談窓口</SiteLink>へ。</p>
+    <p>ご連絡時の情報の取り扱いは<SiteLink href="/privacy/">プライバシーポリシー</SiteLink>をご覧ください。</p>
   </section>
 </Policy>

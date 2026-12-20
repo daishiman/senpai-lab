@@ -1,4 +1,5 @@
 ---
+import SiteLink from './SiteLink.astro'
 import { servicePath, servicesInDisplayOrder } from '../lib/site-data'
 import PhraseText from './PhraseText.astro'
 
@@ -11,7 +12,7 @@ const services = servicesInDisplayOrder.filter(service => service.comparison)
     <article class:list={['comparison-card', { 'current-service': service.slug === current }]}>
       <h3>
         {service.slug === current ? <PhraseText text={service.title} /> :
-          <a class="text-link" href={servicePath(service.slug)}><PhraseText text={service.title} /> <span aria-hidden="true">→</span></a>}
+          <SiteLink class="text-link" href={servicePath(service.slug)}><PhraseText text={service.title} /> <span aria-hidden="true">→</span></SiteLink>}
       </h3>
       <dl>
         <dt>こんなとき</dt><dd><PhraseText text={service.concern} /></dd>
