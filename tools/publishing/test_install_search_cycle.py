@@ -45,6 +45,32 @@ class InstallerTest(unittest.TestCase):
                 (target/'knowledge/local').unlink();(target/'knowledge/local').mkdir()
                 with self.assertRaises(ValueError):mod.publication_root(target)
 
+    def test_publication_shared_link_is_git_ignored(self):
+        import subprocess
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            source = base / 'root'
+            source.mkdir()
+            target = base / 'daily'
+            target.mkdir()
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=target, text=True).strip()
+            git('init', '-b', 'main')
+            git('config', 'user.name', 'Test')
+            git('config', 'user.email', 'test@example.com')
+            script = target / 'tools/publishing/run-weekly-scheduled.py'
+            script.parent.mkdir(parents=True)
+            script.touch()
+            (target / '.gitignore').write_text('/knowledge/local/\n')
+            git('add', '.')
+            git('commit', '-m', 'Base')
+            with patch.object(mod, 'ROOT', source):
+                mod.publication_root(target)
+                mod.publication_root(target)
+            self.assertEqual(git('check-ignore', 'knowledge/local'), 'knowledge/local')
+            self.assertEqual(git('status', '--porcelain'), '')
+            self.assertEqual((target / '.git/info/exclude').read_text().splitlines().count('/knowledge/local'), 1)
+
     def test_script_entry_with_fake_launchctl(self):
         import runpy
         import subprocess
