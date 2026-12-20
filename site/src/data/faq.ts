@@ -179,7 +179,7 @@ const curatedFaqGroups = {
           "資料に不足がある場合に、担当者が確認する箇所を見つけられるか。",
           "連絡や予定登録を含む場合は、確認用の宛先・予定で処理結果と再実行時の動作を確かめられるか。",
         ],
-        sourceContext: "動画とnoteで、期待する成果を試作品で見える形にしてすり合わせる経験を紹介しています。",
+        sourceContext: "動画とnoteでは、作る前に完成の基準を試作品で見える形にして合わせる考え方を紹介しています。",
         references: ['youtube-prototype', 'note-prototype-expectations'],
       },
       {
