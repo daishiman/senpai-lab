@@ -183,7 +183,7 @@
       "gate": "verdict が ready・needs_work・skip のどれかに決まった",
       "failure_action": "record_and_continue",
       "vars": {
-        "week": "今週の月曜日（JST・YYYY-MM-DD）。weekly_readings.py の期間の終端（この日を含まない）で、readings/ のフォルダ名と同じ"
+        "week": "直近の編集期間終了日（JST・YYYY-MM-DD）。weekly_readings.py の期間の終端（この日を含まない）で、readings/ のフォルダ名と同じ"
       }
     },
     {
@@ -287,7 +287,7 @@
     },
     {
       "command": "weekly --vault <Vault>",
-      "owner": "tools/publishing/install-weekly.py の毎週月曜 8:00 の LaunchAgent",
+      "owner": "tools/publishing/install-weekly.py の編集予定日 8:00 の LaunchAgent",
       "reason": "AI の実行と、条件がそろえば機能ブランチへの git commit・push と main への PR 作成を行う（tools/growth/release.py の release()）"
     }
   ],

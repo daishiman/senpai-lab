@@ -14,7 +14,7 @@
 | `weekly --prepare-only --vault <Vault>` | 準備。下の「週次の外部への影響」を参照 | スキルが実行 | `knowledge/local/readings/`・`aio/`・`improvements/`・`operations/`、`~/.senpai-lab/weekly-readings/`。あわせて `insights` と同じ `analysis/`・`insights/` を作り直し、`analytics-history.sqlite3` に取り込む |
 | `weekly --as-of <日付> --vault <Vault>` | 検証。記事の照合だけを行う。下の「週次の検証（`--as-of`）」を参照 | 利用者が検証のときだけ実行 | `~/.senpai-lab/weekly-readings/verification/<日付>/` だけ。`knowledge/local/` には書かない |
 | `collect` | GA4・Search Console の読み取りに加え、接続の照合・管理画面への同期・Gmail 通知を行うことがある | 毎日 10:30 の定期ジョブ | 上記に加えて外部サービス |
-| `weekly --vault <Vault>`（準備だけでない） | 通常実行。下の「週次の外部への影響」を参照 | 毎週月曜 8:00 の定期ジョブ | 上記に加えてリモートの機能ブランチと PR |
+| `weekly --vault <Vault>`（準備だけでない） | 通常実行。下の「週次の外部への影響」を参照 | 編集予定日 8:00 の定期ジョブ（集中30日間は3日ごと、以降は毎週月曜） | 上記に加えてリモートの機能ブランチと PR |
 
 `check_invariants.py` は `baseline --out <ファイル>` で保護対象のハッシュ値を記録し、`check --baseline <ファイル>` で作業後に照合する。書き込むのは `--out` のファイルだけ。
 
@@ -32,7 +32,7 @@
 ## 週次の検証（`--as-of`）
 
 - `<日付>` は `YYYY-MM-DD` で書く。形が違うと終了コード2で止まり、何も実行しない。
-- 月曜日でない日付と未来の日付は、記事コマンドが拒否する。そのときは記事の段が `failed` になる。
+- 編集予定日でない日付と未来の日付は、記事コマンドが拒否する。そのときは記事の段が `failed` になる。
 - 記事の照合だけを行う。記事コマンドには `--prepare-only` と `--as-of` を付ける。`--prepare-only` を付けて実行しても同じ動作になる。
 - 読む外部は準備と同じ。AI・機能ブランチ・PR はしない。
 - 照合が成功すると記事の段は `prepared` になる。照合の失敗は `failed`、状態記録が無いときは `incomplete` になる。
@@ -58,7 +58,7 @@
 ## 外部へ書き込む処理を定期ジョブに残す理由
 
 - `collect` は接続の照合・管理画面への同期・メール通知を行うことがある。準備だけでない `weekly` は、条件がそろったとき機能ブランチと PR を作る（「週次の外部への影響」）。どちらも取り消しにくく、利用者の確認なしに会話の中で走らせない。
-- 定期ジョブは `tools/publishing/install-weekly.py` が LaunchAgent として登録する（毎日 10:30 の集計と、毎週月曜 8:00 の読みもの・改善）。実行条件（利用枠・追加料金の設定・公開データの変化・リモートと手元の一致・ビルドの指紋）はジョブ側で確かめる。
+- 定期ジョブは `tools/publishing/install-weekly.py` が LaunchAgent として登録する（毎日 10:30 の集計と、編集予定日 8:00 の読みもの・改善（集中30日間は3日ごと、以降は毎週月曜））。実行条件（利用枠・追加料金の設定・公開データの変化・リモートと手元の一致・ビルドの指紋）はジョブ側で確かめる。
 - 利用者が今すぐ実行したい場合は、利用者自身が `! python3 "$PLUGIN_ROOT/scripts/run.py" --repo-root "$REPO" collect` のように実行する。スキルはコマンドを示すだけにする。
 
 ## 非公開の設定（`~/.senpai-lab/`）

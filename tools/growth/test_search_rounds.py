@@ -95,6 +95,49 @@ class SearchRoundsTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     r.priority_intents(self.history)
 
+    def test_daily_rotation_and_only_needed_evening_observation(self):
+        day = date(2026, 12, 28)
+        seen_q, seen_s = set(), set()
+        for offset in range(120):
+            qs, ss = r.plan(r.ROOT, day + timedelta(days=offset), 13)
+            self.assertEqual((len(set(qs)), len(set(ss))), (9, 14))
+            seen_q.update(qs)
+            seen_s.update(ss)
+        self.assertEqual(seen_q, r.MONITORED_QUESTION_IDS)
+        self.assertEqual(seen_s, r.MONITORED_WEB_IDS)
+        now = datetime(2026, 12, 28, 7, tzinfo=JST)
+        self.assertIsNone(r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now))
+        regular = r.folder_for(self.history, day, 13)
+        regular.mkdir(parents=True)
+        write_json(regular / 'status.json', {'status': 'ok'})
+        with patch.object(r, 'supplemental_plan', return_value=([], [])):
+            self.assertIsNone(r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now.replace(hour=19)))
+        regular.joinpath('status.json').unlink()
+        with patch.object(r, 'browser_batch', return_value={}), patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
+            recovered = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now.replace(hour=19))
+        self.assertEqual((recovered['slot'], recovered['mode'], recovered['plan_version']), (19, 'catchup', r.DAILY_PLAN_VERSION))
+        self.assertEqual(recovered['questions'], r.plan(r.ROOT, day, 13)[0])
+
+    def test_supplemental_selects_only_changed_fixed_queries(self):
+        day = date(2026, 12, 28)
+        base = {'provider': 'google', 'kind': 'web', 'slot': 13, 'id': 'S203', 'hit': False, 'position': None, 'date': '2026-12-27'}
+        ai = {**base, 'kind': 'ai', 'provider': 'grok-web', 'id': 'Q308', 'hit': True, 'candidate_position': 1}
+        rows = [base, {**base, 'date': day.isoformat(), 'hit': True, 'position': 4}, ai, {**ai, 'date': day.isoformat(), 'candidate_position': 4},
+                {**base, 'id': 'S204'}, {**base, 'id': 'S204', 'date': day.isoformat()}, {**base, 'id': 'S205'}]
+        with patch.object(r, 'observations', return_value=iter(rows)):
+            self.assertEqual(r.supplemental_plan(self.history, ORIGIN, day), (['Q308'], ['S203']))
+        regular = r.folder_for(self.history, day, 13)
+        regular.mkdir(parents=True)
+        write_json(regular / 'status.json', {'status': 'ok'})
+        with patch.object(r, 'supplemental_plan', return_value=([], ['S203'])), patch.object(r, 'browser_batch', return_value={}), patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
+            record = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, tzinfo=JST))
+        self.assertEqual(record['mode'], 'supplemental')
+        self.assertEqual(record['web_queries'], ['S203'])
+        self.assertEqual(record['questions'], [])
+        summary = r.summarize(self.history, ORIGIN, day)
+        self.assertEqual(summary['scheduled_hours'], [13])
+        self.assertTrue(summary['runs'][0]['active'])
+
     def test_focus_resolution_and_recognition_policy_share_catalog(self):
         self.assertEqual(r.focus_for('S138')['focus']['purpose'], 'recognition')
         self.assertNotIn('S138', r.BUYER_WEB_IDS)

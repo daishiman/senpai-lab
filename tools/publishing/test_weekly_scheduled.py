@@ -1,4 +1,5 @@
 import importlib.util
+from datetime import datetime
 import json
 import subprocess
 import sys
@@ -208,20 +209,25 @@ class WeeklyScheduledTest(unittest.TestCase):
         base = Path(self.temp.name)
         history = base / 'knowledge/local/releases'
         history.mkdir(parents=True)
-        today = history / f'{weekly.datetime.now(weekly.JST).date().isoformat()}.json'
+        today = history / '2026-12-24.json'
         today.write_text('{}')
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
+             patch.object(weekly, 'datetime') as current, \
              patch.object(weekly, 'merge_article_pr') as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
+            current.now.return_value = datetime(2026, 12, 24, 8, tzinfo=weekly.JST)
             self.assertEqual(weekly.main(), 0)
             self.assertEqual(merge.call_count, 2)
             self.assertIn('weekly', run.call_args.args[0])
         today.unlink()
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
-             patch.object(weekly, 'merge_article_pr') as merge, patch.object(weekly.subprocess, 'run'), \
+             patch.object(weekly, 'datetime') as current, \
+             patch.object(weekly, 'merge_article_pr') as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
+            current.now.return_value = datetime(2026, 12, 25, 8, tzinfo=weekly.JST)
             self.assertEqual(weekly.main(), 0)
             merge.assert_not_called()
+            run.assert_not_called()
         with patch.object(weekly, 'synchronize', side_effect=ValueError('not clean')), \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
             self.assertEqual(weekly.main(), 1)

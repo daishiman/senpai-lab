@@ -1,4 +1,4 @@
-"""サブスクリプションで企業の相談意図を1日3回観測し、原記録を保存する。"""
+"""サブスクリプションで企業の相談意図を定点観測し、原記録を保存する。"""
 from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import date, datetime, timedelta
@@ -15,6 +15,7 @@ from aio_observations import questions, QUESTION_ROUTES, BUYER_QUESTION_IDS, reu
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
 from ai_review import included_allowance, subscription_env
+from operating_schedule import SEARCH_HOURS, SEARCH_DAILY_FROM, DAILY_HOUR, search_hours, search_rotation_index
 
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from aio調査 import SEARCH_MODELS, observe, provider_command
@@ -64,7 +65,7 @@ def priority_intents(root=ROOT):
 PRIORITY_INTENTS = priority_intents()
 FOCUS_BY_ID = {identifier: cluster['id'] for cluster in PRIORITY_INTENTS for kind in ('web', 'ai') for identifier in cluster['focus'][kind]}
 FOCUS_ORDER = {cluster['id']: index for index, cluster in enumerate(PRIORITY_INTENTS)}
-HOURS = (7, 13, 19)
+HOURS = SEARCH_HOURS
 QUESTION_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, frequency in cluster['focus']['ai'].items() if frequency == 'fixed')
 WEB_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, frequency in cluster['focus']['web'].items() if frequency == 'fixed')
 FOCUSED_WEB_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['web'])
@@ -80,6 +81,7 @@ MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS
 REGIONAL_QUESTION_IDS = BUYER_QUESTION_IDS | FOCUSED_QUESTION_IDS
 MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS
 PLAN_VERSION = 'akashi-first-hyogo-efficiency-20261221'
+DAILY_PLAN_VERSION = PLAN_VERSION + '-daily'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode')
 CLI_FALLBACK = {'chatgpt-web': 'codex', 'gemini-web': 'gemini', 'claude-web': 'claude', 'grok-web': 'grok'}
@@ -121,7 +123,7 @@ def settings(private=PRIVATE):
 
 def selected(rows, fixed, count, day, hour):
     remaining = sorted(set(rows) - set(fixed))
-    offset = (day.toordinal() * len(HOURS) + HOURS.index(hour)) * count
+    offset = search_rotation_index(day, hour) * count
     return [*fixed, *[remaining[(offset + i) % len(remaining)] for i in range(min(count, len(remaining)))]]
 
 
@@ -164,6 +166,31 @@ def plan(root, day, hour):
 
 def slot(now):
     return max((hour for hour in HOURS if hour <= now.hour), default=None)
+
+
+def plan_version_for(day):
+    return PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
+
+
+def supplemental_plan(history, origin, day, root=ROOT):
+    """当日の固定語・質問で実測の掲載または最上位が変動したものを追加確認する。"""
+    by_query = {}
+    for row in observations(history, origin, day, root):
+        if row['id'] not in (*QUESTION_FIXED, *WEB_FIXED) or row['slot'] != DAILY_HOUR:
+            continue
+        by_query.setdefault((row['provider'], row['id']), []).append(row)
+    changed = {'ai': set(), 'web': set()}
+    for group in by_query.values():
+        group.sort(key=lambda row: row['date'])
+        if len(group) < 2 or group[-1]['date'] != day.isoformat():
+            continue
+        before, after = group[-2:]
+        old_rank, new_rank = observed_rank(before), observed_rank(after)
+        if before['hit'] != after['hit'] or (old_rank is not None and new_rank is not None and
+                ((old_rank == 1) != (new_rank == 1) or abs(old_rank - new_rank) >= 3)):
+            changed[after['kind']].add(after['id'])
+    # 調査を増やす場合も明石の優先順と固定IDを使い、各種最大2件に絞る。
+    return tuple(sorted(changed[kind], key=lambda identifier: (focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
 
 
 def folder_for(history, day, hour):
@@ -393,18 +420,34 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         return None
     day = now.date()
     target = folder_for(history, day, hour)
-    target.mkdir(parents=True, exist_ok=True, mode=0o700)
-    qids, sids = plan(root, day, hour)
     config = settings(private)
     qs, ws = questions(root), web_catalog(root)
     previous = read(target / 'status.json', {}) or {}
+    mode = 'routine'
+    if hour not in search_hours(day) and not previous:
+        if hour != 19:
+            return None
+        regular = read(folder_for(history, day, DAILY_HOUR) / 'status.json', {}) or {}
+        if regular.get('status') not in ('ok', 'partial'):
+            # 13時が欠測なら19時の実行で当日の定点を補う。時刻は実際の19時を保存。
+            mode = 'catchup'
+            qids, sids = plan(root, day, DAILY_HOUR)
+        else:
+            mode = 'supplemental'
+            qids, sids = supplemental_plan(history, origin, day, root)
+            if not qids and not sids:
+                return None
+    else:
+        qids, sids = plan(root, day, hour)
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
     # 同じ時間帯の再試行は当時の質問だけを用いる。改版後の定期検索は次の時間帯から行う。
     if previous and (set(previous.get('questions', [])) - MONITORED_QUESTION_IDS or set(previous.get('web_queries', [])) - MONITORED_WEB_IDS):
         return previous
-    plan_version = PLAN_VERSION
-    if previous.get('questions') and previous.get('web_queries'):
+    plan_version = plan_version_for(day)
+    if 'questions' in previous and 'web_queries' in previous:
         qids, sids = previous['questions'], previous['web_queries']
         plan_version = previous.get('plan_version')
+        mode = previous.get('mode', 'routine')
     qrows, wrows = [qs[q] for q in qids], [ws[s] for s in sids]
     if previous.get('status') == 'ok' or (previous.get('status') == 'partial' and not retry_missing):
         return previous
@@ -418,7 +461,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
               'started_at': previous.get('started_at') or now.isoformat(), 'status': 'running',
               'providers': list(BROWSER_PROVIDERS), 'primary_providers': list(BROWSER_PROVIDERS),
               'provider_questions': provider_questions, 'web_provider_queries': web_provider_queries,
-              'plan_version': plan_version}
+              'plan_version': plan_version, 'mode': mode}
     save(target / 'status.json', status)
     failures = {}
     # 利用者が実際に使うWeb画面を優先。専用ブラウザプロフィールの競合を避けるため逐次実行する。
@@ -617,12 +660,20 @@ def summarize(history, origin, day, root=ROOT):
             results.append({'provider': provider, 'planned': expected, 'observed': len(group),
                             'hits': sum(r['hit'] for r in group) if group else None,
                             'role': ('primary' if provider in status.get('primary_providers', []) or provider == 'google' else 'fallback') if 'primary_providers' in status else 'legacy'})
-        expected_questions, expected_web = plan(root, date.fromisoformat(status['date']), status['slot']) if status['slot'] in HOURS else (None, None)
-        active = (status.get('plan_version') == PLAN_VERSION and status.get('questions') == expected_questions
-                  and status.get('web_queries') == expected_web)
+        run_day = date.fromisoformat(status['date'])
+        mode = status.get('mode', 'routine')
+        expected_questions, expected_web = plan(root, run_day, status['slot']) if status['slot'] in HOURS else (None, None)
+        if mode == 'supplemental':
+            qids, sids = status.get('questions', []), status.get('web_queries', [])
+            matches = (status['slot'] == 19 and bool(qids or sids)
+                       and len(qids) == len(set(qids)) <= 2 and set(qids) <= set(QUESTION_FIXED)
+                       and len(sids) == len(set(sids)) <= 2 and set(sids) <= set(WEB_FIXED))
+        else:
+            matches = status.get('questions') == expected_questions and status.get('web_queries') == expected_web
+        active = status.get('plan_version') == plan_version_for(run_day) and matches
         runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
                      'finished_at': status.get('finished_at'), 'detail': status.get('detail'), 'providers': results,
-                     'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version')})
+                     'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version'), 'mode': mode})
     latest, timelines = {}, {}
     for row in rows:
         key = (row['provider'],row['id'])
@@ -653,8 +704,8 @@ def summarize(history, origin, day, root=ROOT):
                 'hits': sum(row['hit'] for row in group) if group else None,
                 'rank_checked': len(checked), 'unlisted': sum(not row['hit'] for row in group) if group else None,
                 'top': sum(rank == 1 for rank in checked) if checked else None})
-    return {'date': day.isoformat(), 'scheduled_hours': list(HOURS), 'runs': runs,
-            'plan': {'version': PLAN_VERSION, 'questions': question_plan, 'web_queries': web_plan},
+    return {'date': day.isoformat(), 'scheduled_hours': list(search_hours(day)), 'runs': runs,
+            'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan},
             'focus_results': focus_results, 'regional_results': regional_results, 'regional_gsc': regional_gsc_positions(history, origin, day), 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
 
 

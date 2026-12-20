@@ -276,7 +276,7 @@ test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正デ�
   assert.doesNotMatch(actions, /id="action-bad|ほかの施策/);
   assert.match(page(input,'aio'), /初回の観測待ち/);
   assert.match(page(input,'trend'), /日次集計の初回保存を待っています/);
-  assert.match(page(input,'essence'), /週次記事の記録はまだありません/);
+  assert.match(page(input,'essence'), /読みものの記録はまだありません/);
   assert.match(page(input,'improvements'), /改善の記録はまだありません/);
   const system=page(input,'system');
   assert.match(system, /有効（定額枠の確認後に実行）/);

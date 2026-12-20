@@ -64,15 +64,15 @@ def main():
         weekly_command = [sys.executable, str(entry), '--vault', str(vault)]
     else:
         weekly_root = ROOT
-        weekly_command = [sys.executable, *script, 'weekly', '--vault', str(vault)]
-    register('jp.senpai-lab.weekly-readings', weekly_command, {'Weekday': 1, 'Hour': 8, 'Minute': 0},
+        weekly_command = [sys.executable, *script, 'weekly', '--vault', str(vault), '--scheduled']
+    register('jp.senpai-lab.weekly-readings', weekly_command, {'Hour': 8, 'Minute': 0},
              folder / 'scheduler.log', at_load=not bool(args.weekly_repo), workdir=weekly_root)
     python = PRIVATE / 'analytics-venv/bin/python3'
     if not python.is_file():
         cli.error('日次集計のPython環境を準備してください')
     register('jp.senpai-lab.analytics', [str(python), *script, 'collect'],
              {'Hour': 10, 'Minute': 30}, PRIVATE / 'アクセス日次集計.log', at_load=True)
-    print('毎日10時30分の集計と、毎週月曜8時の読みもの・改善ジョブを登録しました。')
+    print('毎日10時30分の集計と、編集予定日の8時の読みもの・改善ジョブを登録しました。')
 
 
 if __name__ == '__main__':

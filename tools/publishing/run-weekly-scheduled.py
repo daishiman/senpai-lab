@@ -13,8 +13,10 @@ from time import monotonic, sleep
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
+sys.path.insert(0, str(ROOT / 'tools/growth'))
 from monitor_common import PRIVATE, write_json
 from reconcile import JST
+from operating_schedule import article_due
 
 REPO = 'daishiman/senpai-lab'
 PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
@@ -228,10 +230,13 @@ def main():
         synchronize()
         history = ROOT / 'knowledge/local/releases'
         # 前回CIの待機中にMacが中断された場合も、記事PRを一度だけ扱う。
-        for path in sorted(history.glob('*.json'))[-3:]:
+        for path in sorted(history.glob('????-??-??.json')):
             merge_article_pr(path)
+        if not article_due(datetime.now(JST).date()):
+            print('本日は読みものの編集予定日ではありません。')
+            return 0
         subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
-                        '--repo-root', str(ROOT), 'weekly', '--vault', str(args.vault)], cwd=ROOT, check=True)
+                        '--repo-root', str(ROOT), 'weekly', '--vault', str(args.vault), '--scheduled'], cwd=ROOT, check=True)
         today = history / f'{datetime.now(JST).date().isoformat()}.json'
         if today.is_file():
             merge_article_pr(today)

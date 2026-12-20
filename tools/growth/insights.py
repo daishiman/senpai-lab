@@ -20,6 +20,7 @@ from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
 from search_visibility import summary as search_visibility_summary
 from search_rounds import summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings
+from operating_schedule import schedule_summary
 
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
@@ -34,12 +35,12 @@ CLOUDFLARE_REVIEW_LIMIT = 6
 CLOUDFLARE_DECISIONS = ('review-code', 'verify-conditions', 'no-change')
 # 公開記録や運用設計（README・docs）に明記された、このシステムの運用原則。
 PRINCIPLES = [
-    '週次読みものの根拠には本人の公開YouTubeの文字起こしとnote本文を使い、Xの投稿は題材の候補に使う',
+    '読みものの根拠には本人の公開YouTubeの文字起こしとnote本文を使い、Xの投稿は題材の候補に使う',
     '根拠のない成果・料金・導入事例を作らない',
     '事業方針・サービス・地域・料金は自動で変更しない',
     'AIの回答は観測として扱い、主張の根拠に使わない',
     'AIは定額の利用枠と追加料金の停止を確認した後だけ実行する',
-    '検索は1日3回、改善は1日1件まで。改善後に同じ条件で効果を確かめる',
+    '検索は最初の7日間は1日3回、以降は通常1日1回。改善は1日1件まで、同じ条件で効果を確かめる',
 ]
 AI_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['summary', 'focus', 'actions', 'cloudflare_review'],
@@ -676,11 +677,11 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     recent = readings[:2]
     if recent and all(item_['status'] != 'updated' for item_ in recent):
         gate = not (status['ai_enabled'] and status['auto_reload_off_confirmed'])
-        result.append(item('article-resume', 'article', '週次記事の更新を再開する',
-                           f'直近{len(recent)}週の週次記事が未更新です（{plain(recent[0]["detail"], 60)}）。',
+        result.append(item('article-resume', 'article', '記事の更新条件を確認する',
+                           f'直近{len(recent)}回の記事更新が見送りまたは未完了です（{plain(recent[0]["detail"], 60)}）。',
                            '`~/.senpai-lab/weekly-readings.json` で ai_enabled と auto_reload_off_confirmed を確認します。' if gate else
-                           '取得できなかった一次情報と独立評価の理由を確認し、次週の題材を残します。',
-                           '週1件の本質メッセージ記事', [f'最新 {recent[0]["weekEnd"]} {recent[0]["status"]}'],
+                           '取得できなかった一次情報と独立評価の理由を確認し、次の編集予定日に根拠のある題材を検討します。',
+                           '根拠を確認した読みものの更新', [f'最新 {recent[0]["weekEnd"]} {recent[0]["status"]}'],
                            impact=0.6, confidence=0.9, urgency=0.6, effort='small', automation='manual' if gate else 'semi'))
     return result
 
@@ -874,6 +875,15 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
     targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end)
+    schedule = schedule_summary(day)
+    due_reviews = [review for review in schedule['review_dates'] if review <= day.isoformat()]
+    if due_reviews:
+        review = due_reviews[-1]
+        candidate_rows.append(item(f'campaign-review-{review}', 'evaluation', '記事の更新頻度と検索効果を再評価する',
+                                   f'集中改善開始後の評価予定日 {review} を迎えています。',
+                                   '公開後の同条件の表示回数・クリック・AI公式URL掲載率・相談導線を照合します。確認した日数や標本数も記録し、記事の更新頻度を判断します。',
+                                   '公開後の検索・引用・相談の推移', [f'開始日 {schedule["start"]}', f'評価予定日 {review}'],
+                                   impact=0.6, confidence=0.8, urgency=0.7, effort='small', automation='semi'))
     if index.get('status') == 'warning':
         public_ready = index.get('public_ready') is True and index.get('sitemap_registered') is True
         registration_wait = public_ready and status.get('measurement_warming') and index.get('registration_waiting') is True
@@ -935,7 +945,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
     recommendations = rank(candidate_rows)
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data,
-              'aio': aio, 'readings': readings, 'improvements': improvements, 'essence': essence(root, readings),
+              'aio': aio, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,
               'history': {'database': None, 'monitoring': monitoring}}
     result['ai'] = ai_analysis(history, end, result, private, root=root) if use_ai else latest_ai(history, end)

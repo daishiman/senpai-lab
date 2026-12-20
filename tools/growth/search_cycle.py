@@ -6,6 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
+from operating_schedule import search_hours
 
 from knowledge import save
 from monitor_common import JST, write_json
@@ -63,11 +64,11 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
     today_runs = [row for row in observed['runs'] if row['date'] == day.isoformat()]
     # 施策判断の証跡は非公開。公開文章生成には公開済みの根拠だけを渡す。
     payload = {'origin': origin, 'date': day.isoformat(), 'started_at': now.isoformat(),
-               'rounds': [{k: row.get(k) for k in ('slot','status','detail','providers')} for row in today_runs],
-               'planned_rounds': 3, 'search_candidates': [{k:r[k] for k in ('path','scope','question_id','reason','combined')} for r in signals],
+               'rounds': [{k: row.get(k) for k in ('slot','status','detail','providers','mode')} for row in today_runs],
+               'planned_rounds': len(search_hours(day)), 'search_candidates': [{k:r[k] for k in ('path','scope','question_id','reason','combined')} for r in signals],
                'analytics_candidates': analysis.get('opportunities', []),
                'metrics': aggregate_metrics(analysis, '/'),
-               'detail': '3回の検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running'}
+               'detail': '定点検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running'}
     save(status_file, payload)
     clean = clean_start()
     # 出典や正本の評価、見た目の検収、直近の更新待ちは従来と同じ処理を使う。
@@ -117,19 +118,20 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         print('日次検索改善は設定待ち')
         return 1
     from measurements import refresh_search
-    # 検索の確定対象日が日次集計後に切り替わっても、古い保存値だけで施策を作らない。
-    measurement_code = refresh_search(root, history, private, origin, now)
     if command == 'search-round':
         status = round_capture(root, history, private, origin, now, retry_missing=retry_missing)
         if status is None:
-            print('当日の検索予定時刻前')
+            print('この時間帯は定点・追加検索の対象外です。')
             return 0
+        measurement_code = refresh_search(root, history, private, origin, now) if status.get('mode') != 'supplemental' else 0
         print(status['detail'], flush=True)
         _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         folder = history / 'aio/intraday' / now.date().isoformat() / f"{status.get('slot', now.hour):02d}"
         if folder.is_dir():
             write_json(folder / 'sync.json', {'date': now.isoformat(), 'status': '未実施・未設定' if synchronized is None else '成功' if synchronized else '失敗'})
         return int(status['status'] != 'ok' or measurement_code != 0)
+    # 検索の確定対象日が日次集計後に切り替わっても、古い保存値だけで施策を作らない。
+    measurement_code = refresh_search(root, history, private, origin, now)
     if measurement_code:
         path = history / 'search-cycle' / now.date().isoformat() / 'status.json'
         previous = read(path, {}) or {}
