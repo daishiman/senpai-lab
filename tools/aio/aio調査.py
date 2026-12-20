@@ -17,6 +17,11 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent
 PROVIDERS = ("claude", "grok", "gemini", "codex")
+# 定点検索には各CLIの軽量・標準高速モデルを使う。制作・品質評価の設定とは独立。
+SEARCH_MODELS = {
+    "claude": "sonnet", "grok": "grok-4.7-build-fast",
+    "gemini": "gemini-2.5-flash", "codex": "gpt-6-luna",
+}
 JAPAN = timezone(timedelta(hours=9))
 SEARCH_TOOLS = {"WebSearch", "WebFetch", "google_web_search", "web_fetch"}
 INSTRUCTIONS = (
@@ -62,11 +67,12 @@ def provider_command(provider, prompt, isolated):
     if provider == "codex":
         return [
             "codex", "--search", "-a", "never", "exec", "--skip-git-repo-check", "--ephemeral",
-            "--sandbox", "read-only", "--ignore-user-config", "--json", "--color", "never", "-",
+            "--sandbox", "read-only", "--ignore-user-config", "--model", SEARCH_MODELS[provider],
+            "-c", 'model_reasoning_effort="low"', "--json", "--color", "never", "-",
         ], prompt
     if provider == "claude":
         return [
-            "claude", "--print", "--model", "sonnet", "--effort", "low", "--no-chrome",
+            "claude", "--print", "--model", SEARCH_MODELS[provider], "--effort", "low", "--no-chrome",
             "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch", "WebFetch",
             "--permission-mode", "dontAsk", "--setting-sources", "", "--strict-mcp-config",
             "--mcp-config", '{"mcpServers":{}}', "--disable-slash-commands",
@@ -78,7 +84,7 @@ def provider_command(provider, prompt, isolated):
         return [
             "grok", "--cwd", str(isolated), "--no-memory", "--no-subagents",
             "--permission-mode", "dontAsk", "--tools", "web_search,web_fetch",
-            "--reasoning-effort", "low", "--max-turns", "5", "--output-format", "json",
+            "--model", SEARCH_MODELS[provider], "--reasoning-effort", "low", "--max-turns", "5", "--output-format", "json",
             "--prompt-file", str(prompt_path),
         ], None
     settings = isolated / ".gemini"
@@ -88,7 +94,7 @@ def provider_command(provider, prompt, isolated):
         "mcp": {"allowed": ["__no_mcp_servers_for_search__"]},
     }), encoding="utf-8")
     return [
-        "gemini", "--extensions=none", "--output-format", "json", "--prompt", prompt,
+        "gemini", "--model", SEARCH_MODELS[provider], "--extensions=none", "--output-format", "json", "--prompt", prompt,
     ], None
 
 
@@ -151,7 +157,8 @@ def decode_answer(provider, stdout, isolated):
 def observe(provider, row, output, timeout, *, env=None):
     target = output / f"{provider}-{row['質問ID']}.json"
     record = {"取得開始": timestamp(), "AI": provider, **row, "取得状態": "取得失敗",
-              "検索状態": "未確認", "検索操作記録": []}
+              "検索状態": "未確認", "検索操作記録": [], "指定モデル": SEARCH_MODELS[provider],
+              "推論設定": None if provider == "gemini" else "low"}
     instruction = BUYER_INSTRUCTIONS if row['質問ID'] in DISCOVERY_QUESTION_IDS else INSTRUCTIONS
     prompt = f"{row['質問']}\n\n{instruction}"
     try:

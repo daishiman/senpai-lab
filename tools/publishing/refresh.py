@@ -126,7 +126,7 @@ def fetch_posts(key: str, profile_url: str) -> list[dict[str, str]]:
     return sorted(distinct.values(), key=lambda item: item["publishedAt"], reverse=True)
 
 
-def collect_posts(profiles: dict[str, str]) -> tuple[dict[str, list[dict[str, str]]], list[str]]:
+def collect_posts(profiles: dict[str, str], *, transient_failures: set[str] | None = None) -> tuple[dict[str, list[dict[str, str]]], list[str]]:
     """照合と表示更新に共用する、その回の検証済み公開フィード。"""
     published = {}
     failed = []
@@ -144,10 +144,35 @@ def collect_posts(profiles: dict[str, str]) -> tuple[dict[str, list[dict[str, st
                     continue
                 print(f"{key}: {error}。前回確認した投稿を保持します。", file=sys.stderr, flush=True)
                 failed.append(key)
+                if transient and transient_failures is not None:
+                    transient_failures.add(key)
             else:
                 print(f"{key}: 公式フィードから{len(published[key])}件を取得しました。", flush=True)
             break
     return published, failed
+
+
+def published_snapshot_unchanged(origin: str, profiles: dict[str, str], failed: list[str]) -> bool:
+    """一時障害の媒体について、保存済みの一覧と現在の公開一覧が完全一致する場合だけ保全できる。"""
+    url = f"{origin}/publishing-snapshot.json"
+    request = Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; SenpAI-Lab-Publishing/1.0)",
+                                    "Cache-Control": "no-cache"})
+    try:
+        with urlopen(request, timeout=8) as response:
+            if response.geturl() != url or urlsplit(url).scheme != "https":
+                return False
+            body = response.read(LIMIT + 1)
+        if len(body) > LIMIT:
+            return False
+        current = json.loads(body)
+        previous = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+        return all(
+            current["sources"][key] == previous["sources"][key] == profiles[key]
+            and bool(previous[key]) and current[key] == previous[key]
+            for key in failed
+        )
+    except (*FEED_ERRORS, OSError, KeyError, TypeError):
+        return False
 
 
 def cache_jpeg_thumbnail(url: str, target: Path) -> None:
@@ -250,17 +275,21 @@ def save_snapshot(profiles: dict[str, str], published: dict[str, list[dict[str, 
 def main() -> int:
     try:
         profiles = publication_profiles()
-        published, failed = collect_posts(profiles)
-        if failed and os.environ.get("SENPAI_SITE_ORIGIN"):
-            print("公開済みの新着を古い版で上書きしないよう、再配信を止めました。", file=sys.stderr)
-            return 1
+        transient_failures: set[str] = set()
+        published, failed = collect_posts(profiles, transient_failures=transient_failures)
+        origin = os.environ.get("SENPAI_SITE_ORIGIN")
+        if failed and origin:
+            if set(failed) != transient_failures or not published_snapshot_unchanged(origin, profiles, failed):
+                print("公開済みの新着を古い版で上書きしないよう、再配信を止めました。", file=sys.stderr)
+                return 1
+            print("一時障害の媒体は現在の公開一覧と保存済み一覧が完全一致しました。投稿を保全して配信を続けます。", flush=True)
         save_snapshot(profiles, published)
         cache_reference_video_thumbnails()
     except (*FEED_ERRORS, OSError, KeyError, TypeError) as error:
         print(f"発信欄の更新に失敗しました。{error}", file=sys.stderr)
         return 1
     if failed:
-        print(f"発信欄の取得に失敗した媒体: {', '.join(failed)}。保存済みのデータで確認用ビルドを続けられます。", file=sys.stderr)
+        print(f"発信欄の取得に失敗した媒体: {', '.join(failed)}。保存済みのデータを維持します。", file=sys.stderr)
     else:
         print("発信欄の更新確認が完了しました。", flush=True)
     return 0

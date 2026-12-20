@@ -199,6 +199,34 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(fetch.call_count, 2)
         self.assertEqual(self.snapshot.read_bytes(), self.original)
 
+    def test_production_transient_failure_preserves_matching_public_media(self):
+        origin = "https://example.invalid"
+        error = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
+        response = BytesIO(json.dumps(self.previous).encode())
+        response.geturl = lambda: origin + "/publishing-snapshot.json"
+        with patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": origin}), \
+                patch.object(refresh, "fetch_posts", side_effect=[error, error, self.posts["note"]]), \
+                patch.object(refresh, "sleep"), patch.object(refresh, "urlopen", return_value=response):
+            self.assertEqual(refresh.main(), 0)
+        self.assertEqual(json.loads(self.snapshot.read_text()), {**self.previous, "note": self.posts["note"]})
+
+    def test_production_transient_failure_stops_on_unverified_public_media(self):
+        origin = "https://example.invalid"
+        url = origin + "/publishing-snapshot.json"
+        error = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
+        changed = {**self.previous, "youtube": self.posts["youtube"]}
+        for body, final in ((changed, url), ({}, url), (self.previous, "https://other.invalid/"),
+                            (self.previous, url)):
+            response = BytesIO(json.dumps(body).encode())
+            response.geturl = lambda: final
+            limit = 1 if body == self.previous and final == url else refresh.LIMIT
+            with self.subTest(body=body, final=final), patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": origin}), \
+                    patch.object(refresh, "fetch_posts", side_effect=[error, error, self.posts["note"]]), \
+                    patch.object(refresh, "sleep"), patch.object(refresh, "urlopen", return_value=response), \
+                    patch.object(refresh, "LIMIT", limit):
+                self.assertEqual(refresh.main(), 1)
+                self.assertEqual(self.snapshot.read_bytes(), self.original)
+
     def test_preview_preserves_failed_medium(self):
         with patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": ""}), \
                 patch.object(refresh, "fetch_posts", side_effect=[ValueError("出典違い"), self.posts["note"]]):
