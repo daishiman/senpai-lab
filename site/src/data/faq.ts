@@ -215,7 +215,7 @@ const curatedFaqGroups = {
           "AIに使わせる情報と操作の権限、社内で承認が必要な範囲。",
           "結果を受け取る人と、完了状況を確認する方法、期限や通知の条件。",
         ],
-        references: ['youtube-workflow', 'note-adoption-expectations'],
+        references: ['youtube-workflow-criteria', 'note-adoption-expectations'],
       },
       {
         id: 'build-company-knowledge',
@@ -329,7 +329,7 @@ const curatedFaqGroups = {
         answer: "欲しかった結果とAIの回答を並べて、必要な資料、指示、確認項目のどこに原因があるかを探します。",
         example: "例えば報告書の提出先や長さが伝わっていなければ、その条件を足してもう一度試します。",
         sourceContext: '動画ではAIに背景、目的、目標、完了条件を伝える考え方を説明しています。',
-        references: ['youtube-workflow'],
+        references: ['youtube-workflow-criteria'],
       },
       {
         id: 'in-house-app',
@@ -438,7 +438,7 @@ const curatedFaqGroups = {
         answer: "作る目的、元の資料、できあがりの条件をAIに伝えます。",
         example: "議事録なら、誰が読むのか、決定事項・担当者・期限など何が必要なのか、未確定の内容をどう扱うかを伝えます。",
         sourceContext: "動画で挙げているのは、背景、目的、目標、完了条件です。",
-        references: ['youtube-workflow'],
+        references: ['youtube-workflow-criteria'],
       },
     ],
   },

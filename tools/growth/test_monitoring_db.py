@@ -117,6 +117,29 @@ class MonitoringDbTest(unittest.TestCase):
         self.assertEqual(self.query('SELECT COUNT(*) FROM search_pages'), [(0,)])
         self.assertEqual(self.query('SELECT COUNT(*) FROM recommendations'), [(0,)])
 
+    def test_ingest_combines_historical_duplicate_recommendation_ids(self):
+        base = {'id': 'aio-Q267', 'area': 'aio', 'title': '地域の支援先情報', 'priority': 18,
+                'effort': 'medium', 'automation': 'auto', 'evidence': ['同じ質問で公式URL 0件']}
+        file = write(self.local / 'insights/2026-12-16.json', {'recommendations': [
+            {**base, 'why': 'codexの探索結果', 'priority_rank': 1},
+            {**base, 'why': 'claudeの探索結果', 'priority_rank': 2},
+            {**base, 'why': 'grokの探索結果', 'priority_rank': 3},
+            {**base, 'id': 'aio-Q287', 'why': '別の質問', 'priority_rank': 4},
+        ]})
+        original = file.read_bytes()
+        first = mdb.ingest(self.root, self.monitor)
+        self.assertEqual(first['imported'], 1)
+        self.assertEqual(first['skipped'], [])
+        rows = self.query('SELECT rank, rec_id, priority, payload FROM recommendations ORDER BY rank')
+        self.assertEqual([row[:3] for row in rows], [(1, 'aio-Q267', 18), (2, 'aio-Q287', 18)])
+        merged, other = (json.loads(row[3]) for row in rows)
+        self.assertEqual(merged['why_details'], ['codexの探索結果', 'claudeの探索結果', 'grokの探索結果'])
+        self.assertEqual(merged['why'], 'codexの探索結果 claudeの探索結果 grokの探索結果')
+        self.assertEqual(merged['evidence'], ['同じ質問で公式URL 0件'])
+        self.assertEqual(other['priority_rank'], 2)
+        self.assertEqual(file.read_bytes(), original)
+        self.assertEqual(mdb.ingest(self.root, self.monitor)['unchanged'], 1)
+
     def test_review_without_verification_keeps_unknowns(self):
         run = self.local / 'cross-review/20261203-090000'
         write(run / 'run.json', {'stamp': '20261203-090000', 'created': '2026-12-03T09:00:00+09:00', 'files': 3})

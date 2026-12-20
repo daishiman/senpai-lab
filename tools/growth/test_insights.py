@@ -369,6 +369,33 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual([row['id'] for row in ranked], ['c', 'a', 'b', 'd'])
         self.assertEqual((ranked[0]['priority'], ranked[-1]['priority']), (100, 0))
 
+    def test_rank_merges_provider_recommendations_without_changing_score(self):
+        base = {'id': 'aio-Q267', 'area': 'aio', 'impact': 0.7, 'confidence': 0.5, 'urgency': 0.5,
+                'effort': 'medium', 'automation': 'auto', 'title': '支援先情報を見つけてもらう'}
+        codex = {**base, 'why': 'codexの探索で公式URLを確認できませんでした。', 'evidence': ['codexの観測', '共通']}
+        claude = {**base, 'why': 'claudeの探索で公式URLを確認できませんでした。', 'evidence': ['claudeの観測', '共通']}
+        grok = {**base, 'why': 'grokの探索で公式URLを確認できませんでした。', 'evidence': ['grokの観測', '共通']}
+        # 高優先度の元オブジェクトを保持し、異なる順位でも計算式の結果は加点されない。
+        claude['impact'] = 0.8
+        expected_priority = insights.score(claude)
+        rows = [codex, claude, grok, {**base, 'id': 'aio-Q287'}]
+        ranked = insights.rank(rows)
+        self.assertEqual([row['id'] for row in ranked], ['aio-Q267', 'aio-Q287'])
+        self.assertIs(ranked[0], claude)
+        self.assertEqual(ranked[0]['priority'], expected_priority)
+        expected_reasons = ['claudeの探索で公式URLを確認できませんでした。', codex['why'], grok['why']]
+        self.assertEqual(ranked[0]['why_details'], expected_reasons)
+        self.assertEqual(ranked[0]['evidence'], ['claudeの観測', '共通', 'codexの観測', 'grokの観測'])
+        self.assertEqual([row['priority_rank'] for row in ranked], [1, 2])
+        self.assertEqual(insights.rank(rows)[0]['why_details'], expected_reasons)
+
+    def test_rank_merges_legacy_duplicates_without_optional_evidence(self):
+        rows = [{'id': 'aio-Q267'}, {'id': 'aio-Q267'}]
+        ranked = insights.rank(rows)
+        self.assertEqual(len(ranked), 1)
+        self.assertNotIn('why', ranked[0])
+        self.assertNotIn('evidence', ranked[0])
+
     def recommendations(self):
         return [{'id': 'connect-overall', 'priority': 90}, {'id': 'gap-ga4', 'priority': 60}]
 
@@ -757,7 +784,7 @@ class InsightsTest(unittest.TestCase):
         observed.assert_called_once_with(self.history, END, ORIGIN)
         row = next(row for row in result['recommendations'] if row['id'] == 'aio-Q265')
         self.assertEqual((row['executable'], row['automation'], row['evidence']),
-                         (True, 'auto', [f'観測 {END}・前回と同じ質問を比較・公式URL 0件']))
+                         (True, 'auto', [f'Codexの観測 {END}・前回と同じ質問を比較・公式URL 0件']))
 
     def test_aio_signals_fall_back_to_no_candidates_when_observations_are_unreadable(self):
         """T15: AIO の観測が読めないときは、候補なしとして管理画面の推奨を止めない。"""
