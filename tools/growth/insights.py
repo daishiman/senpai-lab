@@ -875,7 +875,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
     targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end)
-    schedule = schedule_summary(day)
+    article_decided_today = any(row.get('weekEnd') == day.isoformat() and row.get('status') in ('updated', 'skipped', 'rejected') for row in readings)
+    schedule = schedule_summary(day, article_decided_today=article_decided_today)
     due_reviews = [review for review in schedule['review_dates'] if review <= day.isoformat()]
     if due_reviews:
         review = due_reviews[-1]

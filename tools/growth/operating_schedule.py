@@ -49,8 +49,8 @@ def article_theme(day):
     return themes[min((day - START).days // 7, len(themes) - 1)]
 
 
-def schedule_summary(day):
-    next_article = day
+def schedule_summary(day, *, article_decided_today=False):
+    next_article = day + timedelta(days=1) if article_decided_today else day
     while not article_due(next_article):
         next_article += timedelta(days=1)
     return {

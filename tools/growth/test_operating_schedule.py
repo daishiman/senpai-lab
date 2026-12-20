@@ -36,6 +36,7 @@ class OperatingScheduleTest(unittest.TestCase):
         self.assertEqual(summary['article_interval'], 7)
         self.assertEqual(summary['next_article'], '2027-01-25')
         self.assertEqual(summary['review_dates'], ['2027-01-20', '2027-02-19', '2027-03-21'])
+        self.assertEqual(schedule.schedule_summary(start, article_decided_today=True)['next_article'], '2026-12-24')
 
 
 if __name__ == '__main__':

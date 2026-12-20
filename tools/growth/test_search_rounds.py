@@ -152,6 +152,17 @@ class SearchRoundsTest(unittest.TestCase):
             qids, sids = r.supplemental_plan(self.history, ORIGIN, day, regular=regular)
         self.assertEqual(set(qids), {'Q308', 'Q265'})
         self.assertEqual(set(sids), {'S204','S135'})
+        folder = r.folder_for(self.history, day, 13); folder.mkdir(parents=True)
+        regular['failures'].update({'google': '本人確認が必要', 'claude-Q308': '利用枠上限'})
+        write_json(folder / 'status.json', regular)
+        with patch.object(r, 'supplemental_plan', return_value=(['Q308'], ['S203'])), \
+             patch.object(r, 'browser_batch', return_value={}) as browser, patch.object(r, 'observe_web', return_value={}), \
+             patch.object(r, 'observe_ai', return_value={}) as cli:
+            status = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, tzinfo=JST))
+        self.assertEqual(set(status['blocked_providers']), {'google','claude-web','claude'})
+        self.assertFalse(any(call.args[2] in ('google','claude-web') for call in browser.call_args_list))
+        self.assertFalse(any(call.args[0] == 'claude' for call in cli.call_args_list))
+        self.assertNotIn('google', status['web_provider_queries'])
 
     def test_focus_resolution_and_recognition_policy_share_catalog(self):
         self.assertEqual(r.focus_for('S138')['focus']['purpose'], 'recognition')

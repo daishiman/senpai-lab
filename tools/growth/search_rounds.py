@@ -172,6 +172,17 @@ def plan_version_for(day):
     return PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
 
 
+def access_limited(reason):
+    return isinstance(reason, str) and any(word in reason for word in ('本人確認', 'ログイン', 'アクセス制限', '認証', '利用枠', '設定待ち', '上限'))
+
+
+def same_day_blocked(regular):
+    """追加観測で、定点の認証・利用枠の失敗を繰り返さない。"""
+    return {provider for provider in ('google', 'web', *PROVIDERS)
+            if any((key == provider or key.startswith((f'{provider}-Q', f'{provider}-S'))) and access_limited(reason)
+                   for key, reason in regular.get('failures', {}).items())}
+
+
 def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
     """当日の固定語・質問の変動と、一時障害による未取得分を最大2件ずつ確認する。"""
     by_query = {}
@@ -194,8 +205,7 @@ def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
         folder = folder_for(history, day, DAILY_HOUR)
         qs, ws = questions(root), web_catalog(root)
         for provider, reason in regular.get('failures', {}).items():
-            if not isinstance(reason, str) or not any(word in reason for word in ('TimeoutError', '制限時間', '接続', '途中', '一時')) or any(
-                    word in reason for word in ('本人確認', 'ログイン', 'アクセス制限', '認証', '利用枠', '設定待ち')):
+            if not isinstance(reason, str) or access_limited(reason) or not any(word in reason for word in ('TimeoutError', '制限時間', '接続', '途中', '一時')):
                 continue
             if provider == 'google':
                 for identifier in set(regular.get('web_queries', [])) & set(WEB_FIXED):
@@ -441,6 +451,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     qs, ws = questions(root), web_catalog(root)
     previous = read(target / 'status.json', {}) or {}
     mode = 'routine'
+    blocked = set()
     if hour not in search_hours(day) and not previous:
         if hour != 19:
             return None
@@ -454,6 +465,8 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
             qids, sids = supplemental_plan(history, origin, day, root, regular=regular)
             if not qids and not sids:
                 return None
+            blocked = {provider for provider in same_day_blocked(regular)
+                       if (qids and provider in PROVIDERS) or (sids and provider in ('google', 'web'))}
     else:
         qids, sids = plan(root, day, hour)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -465,6 +478,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         qids, sids = previous['questions'], previous['web_queries']
         plan_version = previous.get('plan_version')
         mode = previous.get('mode', 'routine')
+        blocked = set() if retry_missing else set(previous.get('blocked_providers', []))
     qrows, wrows = [qs[q] for q in qids], [ws[s] for s in sids]
     if previous.get('status') == 'ok' or (previous.get('status') == 'partial' and not retry_missing):
         return previous
@@ -472,17 +486,19 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         archive = target / 'attempts'
         archive.mkdir(exist_ok=True, mode=0o700)
         (target/'status.json').rename(free_name(archive,'previous-status.json'))
-    provider_questions = {provider: list(qids) for provider in BROWSER_PROVIDERS}
-    web_provider_queries = {'google': list(sids)}
+    primary_providers = tuple(provider for provider in BROWSER_PROVIDERS if provider not in blocked)
+    google_enabled = 'google' not in blocked
+    provider_questions = {provider: list(qids) for provider in primary_providers}
+    web_provider_queries = {'google': list(sids)} if google_enabled else {}
     status = {'origin': origin, 'date': day.isoformat(), 'slot': hour, 'questions': qids, 'web_queries': sids,
               'started_at': previous.get('started_at') or now.isoformat(), 'status': 'running',
-              'providers': list(BROWSER_PROVIDERS), 'primary_providers': list(BROWSER_PROVIDERS),
+              'providers': list(primary_providers), 'primary_providers': list(primary_providers),
               'provider_questions': provider_questions, 'web_provider_queries': web_provider_queries,
-              'plan_version': plan_version, 'mode': mode}
+              'plan_version': plan_version, 'mode': mode, 'blocked_providers': sorted(blocked)}
     save(target / 'status.json', status)
-    failures = {}
+    failures = {provider: '定点観測で認証または利用枠の制約があったため、同日の追加検索を保留' for provider in blocked}
     # 利用者が実際に使うWeb画面を優先。専用ブラウザプロフィールの競合を避けるため逐次実行する。
-    for mode, rows in [('google', wrows), *[(p, qrows) for p in BROWSER_PROVIDERS]]:
+    for mode, rows in ([('google', wrows)] if google_enabled else []) + [(p, qrows) for p in primary_providers]:
         if mode == 'google-ai-mode' and 'google' in failures and any(term in failures['google'] for term in ('本人確認','アクセス制限')):
             failures[mode] = 'Google通常検索が本人確認を要求したため当回は未確認'
             continue
@@ -491,6 +507,8 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     # 一次媒体やGoogleが回復しても有効な補完観測はstatusに残し、取得済みの質問は再送しない。
     fallback_missing = {}
     for primary, fallback in CLI_FALLBACK.items():
+        if fallback in blocked:
+            continue
         missing = []
         ids = []
         for row in qrows:
@@ -514,9 +532,9 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
             web_ids.append(sid)
         if not google_ready and not web_ready:
             web_missing.append(row)
-    if web_missing:
+    if web_missing and 'web' not in blocked:
         failures.update(observe_web(web_missing, target, config, origin, now))
-    if web_ids:
+    if web_ids and 'web' not in blocked:
         web_provider_queries['web'] = web_ids
     status['providers'] = list(provider_questions)
     save(target / 'status.json', status)
@@ -527,15 +545,16 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
                 failures.update({f'{provider}-{key}': value for key, value in future.result().items()})
             except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
                 failures[provider] = f'検索実行失敗（{type(error).__name__}）'
-    observed_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider in BROWSER_PROVIDERS for qid in qids)
-    observed_web = sum(observed_web_record(target / f'google-{sid}.json', ws[sid]) is not None for sid in sids)
+    observed_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider in primary_providers for qid in qids)
+    observed_web = sum(observed_web_record(target / f'google-{sid}.json', ws[sid]) is not None for sid in sids) if google_enabled else 0
     supplement_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider, rows in provider_questions.items()
                         if provider in CLI_PROVIDERS for qid in rows)
     supplement_web = sum(observed_web_record(target / f'web-{sid}.json', ws[sid]) is not None for sid in web_provider_queries.get('web', []))
-    primary_total = len(BROWSER_PROVIDERS) * len(qids)
-    status.update(status='ok' if observed_ai == primary_total and observed_web == len(sids) else 'partial',
+    primary_total = len(primary_providers) * len(qids)
+    google_total = len(sids) if google_enabled else 0
+    status.update(status='ok' if not blocked and observed_ai == primary_total and observed_web == google_total else 'partial',
                   finished_at=datetime.now(JST).isoformat(), failures=failures,
-                  detail=f'Web版AI {observed_ai}/{primary_total}、Google検索 {observed_web}/{len(sids)}、補完 AI {supplement_ai}・Web検索 {supplement_web}')
+                  detail=f'Web版AI {observed_ai}/{primary_total}、Google検索 {observed_web}/{google_total}、補完 AI {supplement_ai}・Web検索 {supplement_web}')
     save(target / 'status.json', status)
     return status
 
