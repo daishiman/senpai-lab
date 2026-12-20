@@ -1,4 +1,6 @@
 ---
+import PageFaq from '../../components/PageFaq.astro'
+import { getFaqGroup } from '../../data/faq'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import PageOutline from '../../components/PageOutline.astro'
@@ -7,12 +9,14 @@ import Base from '../../layouts/Base.astro'
 import { aboutPages, servicePath } from '../../lib/site-data'
 
 const { label } = aboutPages.approach
-const description = '仕事が始まるきっかけから次の担当者へ渡すまでをたどり、自動化によって負担を減らせる場面を考えます。使い始めた後も担当者自身が確認・改善できることを大切にします。'
+const description = '業務の問題や課題を解決できる仕組みをつくることを大切にしています。仕事が始まるきっかけから次の担当者へ渡すまでをたどり、負担を減らす方法を考えます。使い始めた後も担当者自身が確認・改善できることを大切にします。'
+const faq = getFaqGroup(Astro.url.pathname)
 const outline = [
   { href: '#why', label: '仕事の流れから課題を見つける' },
   { href: '#practice', label: '日々の業務に合う方法を選ぶ' },
   { href: '#trial-title', label: '実際の仕事で確かめる' },
   { href: '#continue-title', label: '自分たちで続けられること' },
+  ...(faq ? [{ href: `#${faq.id}`, label: 'よくある質問' }] : []),
   { href: '#consultation', label: 'ご相談' },
 ]
 ---
@@ -35,7 +39,7 @@ const outline = [
 
       <section id="practice" aria-labelledby="practice-title">
         <h2 id="practice-title">日々の業務に合う方法を選ぶ</h2>
-        <p><PhraseText text="社内ルールと利用環境を確かめ、AI・Excel・メール・作業手順を組み合わせます。実現できる範囲や方法を一緒に検討します。" /></p>
+        <p><PhraseText text="目的や課題を整理してから、AI、アプリ、Excel、メール、作業手順を組み合わせます。実際に業務が改善されるかを確かめながら、方法を選びます。" /></p>
         <a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 
@@ -57,9 +61,10 @@ const outline = [
         <p><PhraseText text="相談型の研修では、参加する方が自分の仕事を題材にその場で試し、疑問を解決するお手伝いをします。" /></p>
         <p><PhraseText text="AIに任せる作業と人が判断する場面を整理します。使う資料や確認の仕方も残し、担当者が変わっても仕事を進められる形を一緒に考えます。" /></p>
         <a class="text-link" href={servicePath('training')}>AIの使い方相談・研修を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
-        <EvidenceDisclosure label="支援の進め方を話した記事・動画" references={['note-ai-listening', 'x-discovery', 'youtube-hearing', 'youtube-company-rules', 'youtube-prototype', 'youtube-training']} />
+        <EvidenceDisclosure label="支援の進め方を話した記事・動画" references={['youtube-method', 'youtube-hearing', 'note-ai-listening', 'youtube-company-rules', 'youtube-prototype', 'youtube-training-work-time']} />
       </section>
 
+      <PageFaq />
       <section aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="見直したい仕事や、普段の流れ、時間や手間がかかる場面をお聞かせください。" /></p>

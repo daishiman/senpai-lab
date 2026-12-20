@@ -1,4 +1,5 @@
 ---
+import PageFaq from '../components/PageFaq.astro'
 import NewsList from '../components/NewsList.astro'
 import PageIntro from '../components/PageIntro.astro'
 import Base from '../layouts/Base.astro'
@@ -11,4 +12,5 @@ const description = `${hyogoAiLabel}の主催イベントや明石AIラボの勉
 <Base {title} {description}>
   <PageIntro {title} {description} />
   <NewsList />
+  <PageFaq />
 </Base>

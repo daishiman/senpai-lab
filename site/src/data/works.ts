@@ -55,9 +55,11 @@ export const currentChallenge = {
   references: ['note-hyogo-origin', 'youtube-event-feedback'] satisfies EvidenceId[],
 }
 
+export const practiceTitle = 'AI勉強会・登壇・実践活動'
+
 export const akashiAiLab = {
   name: '明石AIラボ',
-  introduction: '兵庫県明石市で、AIの使い方を学び、自分の仕事や身近な題材で手を動かす勉強会を開いています。親子でAIを使ったゲームづくりにも取り組みました。',
+  introduction: '兵庫県明石市で毎月2回ほど、AIの使い方を学び、自分の仕事や身近な題材で手を動かす勉強会を継続して開催しています。親子でAIを使ったゲームづくりにも取り組みました。',
   frequency: '月2回ほど',
   groupUrl: 'https://akashi-ai-lab.peatix.com/',
   formats: [
@@ -98,7 +100,8 @@ export const hyogoAiEntity = {
 export const workPageLinks = [
   { href: hyogoAiPath, label: hyogoAiLabel },
   { href: '/works/akashi-ai-lab/', label: '明石AIラボ' },
-  { href: '/works/practice/', label: '仕事に関する取り組み' },
+  { href: '/works/practice/', label: practiceTitle },
+  { href: '/works/publishing/', label: 'YouTube・noteの発信' },
 ]
 
 export const challengePath = `${hyogoAiPath}#current-challenge`
@@ -170,7 +173,7 @@ export const works: Work[] = [
         alt: '親子向けAI勉強会で、画面に映したカーレースゲームを参加者が確認している様子',
         width: 1280,
         height: 960,
-        caption: 'AIで作ったゲームを実際に試す様子（当日のX投稿より）',
+        caption: 'AIで作ったゲームを実際に試す様子',
       },
       {
         src: '/images/parent-game-workshop-group.webp',
@@ -178,21 +181,21 @@ export const works: Work[] = [
         alt: '親子でAIゲームを作る勉強会に参加した方々の集合写真',
         width: 1280,
         height: 960,
-        caption: '勉強会の集合写真（当日のX投稿より）',
+        caption: '勉強会の集合写真',
       },
     ],
   },
   {
     id: 'individual-training',
     group: 'practice',
-    category: '登壇で紹介した取り組み',
+    category: '登壇・実践活動',
     title: '仕事の疑問を一人ずつ聞くAI研修',
     services: ['training'],
     details: {
-      context: 'グループ研修で、一人ひとりが普段の仕事でAIをどのように使えばよいかという疑問を題材にする方法を紹介しました。',
-      approach: '一人ずつ質問を伺い、その場で実演し、参加者自身で操作してもらう方法です。職場でも自分で試せることを大切にしています。',
+      context: 'グループ研修では、2時間を一人ひとりの業務に充て、疑問や困りごとが生じたときに助言を受けられる形で進めています。',
+      approach: '各自の実務を進めながら、必要に応じて一人ずつ質問を伺います。その場で実演や操作を行い、他の方への回答も自分の仕事に生かしていただきます。',
     },
-    references: ['youtube-training', 'youtube-training-demo'],
+    references: ['youtube-training-consultation-format', 'youtube-training-peer-learning', 'youtube-training-demo'],
   },
   {
     id: 'akashi-training-announcements',
@@ -200,7 +203,7 @@ export const works: Work[] = [
     category: '勉強会・地域メディア掲載',
     title: '明石商工会議所でのAI勉強会・質問会',
     services: ['training'],
-    description: '明石商工会議所で、万壽本大嗣が講師を務めるAI勉強会や質問会を開催してきました。自分の仕事に合うプロンプトの作成、業務でのAI活用、SNS原稿づくりの実践などをテーマにしています。2026年2月から7月にかけて、地域メディアの明石じゃーなるにも複数回、開催案内が掲載されました。',
+    description: '明石商工会議所でAI勉強会や質問会を開催してきました。明石市内では毎月2回ほど継続して勉強会を開催しています。自分の仕事に合うプロンプトの作成、業務でのAI活用、SNS原稿づくりの実践などをテーマにしています。2026年2月から7月にかけて、地域メディアの明石じゃーなるにも複数回、開催案内が掲載されました。',
     references: ['akashi-prompt-workshop', 'akashi-workshop-march', 'akashi-workshop-may', 'akashi-workshop', 'akashi-writing-workshop-july'],
     photos: [
       {
@@ -216,11 +219,11 @@ export const works: Work[] = [
   {
     id: 'in-house-development',
     group: 'practice',
-    category: '登壇で紹介した取り組み',
+    category: '登壇・実践活動',
     title: '社内でアプリを作るための支援',
     services: ['ai-adoption'],
     details: {
-      context: '自社の業務に合うアプリを、社内のメンバー自身で開発したいときの支援方法を登壇で紹介しました。',
+      context: '社内のメンバー自身で業務に合うアプリを開発するための支援方法を考えています。',
       approach: '開発に必要な道具を使い、担当メンバーと一緒に作っていく進め方です。何を作るかも現場の仕事や困りごとから考えます。',
     },
     references: ['youtube-in-house'],
@@ -232,9 +235,9 @@ export const works: Work[] = [
     title: 'SNS原稿を作る仕組みの見直し',
     services: ['workflows'],
     details: {
-      context: 'SNS発信を続ける中で、自分の思いが伝わっていないと指摘を受けたことがきっかけでした。YouTubeで話した内容を文字起こしし、SNS原稿の材料にする方法を公開しました。',
+      context: 'SNS発信を続ける中で、自分の思いが伝わっていないと指摘を受けたことがきっかけでした。YouTubeで話した内容を文字起こしし、SNS原稿の材料にしました。',
       approach: 'AIに下書きを作ってもらい、自分の言葉で手直ししてから公開します。修正前後の文章を見比べ、直した理由を次の投稿の指示に反映しています。',
-      outcome: '公開動画では、この見直しを続けるうちに何度も直していた箇所が減ったと振り返っています。',
+      outcome: 'この見直しを続けるうちに、何度も直していた箇所が減りました。',
     },
     references: ['youtube-writing', 'youtube-use'],
   },
@@ -245,9 +248,9 @@ export const works: Work[] = [
     title: 'Claude Codeで成果物を評価する仕組みを試した記録',
     services: ['workflows'],
     details: {
-      context: '2026年7月4日の本人記事で、Claude Codeを使う仕組みづくりの中で、AIの成果物を評価して修正する工程を組み込んだ試行を紹介しました。',
+      context: 'Claude Codeで作る仕組みに、AIの成果物を評価・修正する工程を組み込んで試しました。',
       approach: '決められた形式など自動で確かめられる項目と、目的に合っているかなど内容の評価を分けました。評価を増やせばよいと考えず、仕事の完了条件と検証にかかる負担の両方を確認します。',
-      outcome: '2026年8月27日の本人記事では、別の仕組みを作る試行で評価工程が重く、1日で進捗が約3割だったと報告しました。品質や効果はその時点で未確認で、動く試作品を先に作って確かめる進め方へ見直した記録です。',
+      outcome: '別の試行では評価工程が重く、1日の進捗は約3割でした。動く試作品を先に作り、実際に確かめてから評価の方法を見直す進め方に改めました。',
     },
     references: ['note-harness-evaluation', 'note-harness-overevaluation'],
   },

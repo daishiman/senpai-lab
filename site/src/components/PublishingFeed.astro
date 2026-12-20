@@ -6,9 +6,10 @@ import PhraseText from './PhraseText.astro'
 
 interface Props {
   compact?: boolean
+  expanded?: boolean
 }
 
-const { compact = false } = Astro.props
+const { compact = false, expanded = false } = Astro.props
 const noteThumbnails = import.meta.glob<string>('../assets/note/*.jpg', { eager: true, query: '?url', import: 'default' })
 
 const snapshot: {
@@ -25,13 +26,13 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
     label,
     url: id === 'youtube' ? `${url.replace(/\/$/, '')}/videos` : url,
     linkLabel: `${label}の${id === 'youtube' ? '動画' : '記事'}一覧`,
-    posts: snapshot.sources?.[id] === url ? snapshot[id] : [],
+    posts: snapshot.sources?.[id] === url ? snapshot[id].slice(0, expanded ? 10 : 2) : [],
   }]
 })
 ---
 
 <section id="publishing" class:list={['publishing', { compact }]} aria-labelledby="publishing-title" data-interest-section="publishing">
-  <h2 id="publishing-title">YouTubeとnoteの発信</h2>
+  <h2 id="publishing-title">{expanded ? '最新の動画・記事' : 'YouTubeとnoteの発信'}</h2>
   <div class="channels">
     {channels.map(channel => (
       <div class="channel">
@@ -62,9 +63,11 @@ const channels = site.profile.profiles.flatMap(({ id, label, url }) => {
       </div>
     ))}
   </div>
+  {!expanded && <p class="more-publishing"><a class="text-link" href="/works/publishing/">テーマ別・新着の発信を見る <span aria-hidden="true">→</span></a></p>}
 </section>
 
 <style>
+  .more-publishing { margin: .65rem 0 0; }
   .channels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
   .channel { padding: clamp(1rem, 2.4vw, 1.5rem); border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); }
   .channel h3 { margin: 0 0 .55rem; }

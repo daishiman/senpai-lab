@@ -1,4 +1,6 @@
 ---
+import PageFaq from '../../components/PageFaq.astro'
+import { getFaqGroup } from '../../data/faq'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import PageOutline from '../../components/PageOutline.astro'
@@ -13,6 +15,7 @@ import { aboutPages, canonicalUrl, person, profilePhoto, servicePath, site } fro
 
 const { url, label } = aboutPages.representative
 const description = `${site.brand}代表の${site.profile.name}。明石を拠点に、企業や事業者のAI業務自動化・AI導入・法人向けAI研修を支援し、仲間と${hyogoAiLabel}を立ち上げました。`
+const faq = getFaqGroup(Astro.url.pathname)
 const outline = [
   { href: '#person', label: '代表メッセージ' },
   { href: '#career-title', label: 'これまでの経験' },
@@ -20,6 +23,7 @@ const outline = [
   { href: '#principles-title', label: '支援で大切にすること' },
   { href: '#challenge-title', label: '現在の挑戦と地域の活動' },
   { href: '#public-profiles', label: '日々の発信' },
+  ...(faq ? [{ href: `#${faq.id}`, label: 'よくある質問' }] : []),
   { href: '#consultation', label: 'ご相談' },
 ]
 const entity = {
@@ -76,12 +80,12 @@ const entity = {
           </li>
           <li>
             <h3><a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援 <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
-            <p><PhraseText text="現場の仕事を聞いて改善する箇所を見つけ、社内の担当者と業務に使うアプリを作っていく支援の方法を登壇で紹介しました。" /></p>
+            <p><PhraseText text="現場の仕事を聞いて改善する箇所を見つけ、社内の担当者と業務に使うアプリを作っていく支援に取り組んでいます。" /></p>
             <a class="text-link" href={workPath('in-house-development')}>社内でのアプリ開発を支援する方法 <span class="motion-arrow" aria-hidden="true">→</span></a>
           </li>
           <li>
             <h3><a class="text-link" href={servicePath('training')}>AIの使い方相談・研修 <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
-            <p><PhraseText text="参加者一人ひとりから仕事の疑問を聞き、その場の質問に合わせて実演や操作を行う研修の進め方を紹介しました。" /></p>
+            <p><PhraseText text="参加者一人ひとりから仕事の疑問を聞き、その場の質問に合わせて実演や操作を行う実務型の研修を行っています。" /></p>
             <a class="text-link" href={workPath('individual-training')}>仕事の疑問を一人ずつ聞く研修 <span class="motion-arrow" aria-hidden="true">→</span></a>
           </li>
         </ul>
@@ -89,7 +93,9 @@ const entity = {
 
       <section aria-labelledby="principles-title">
         <h2 id="principles-title">支援で大切にすること</h2>
-        <p><PhraseText text="仕事の状況を伺い、実際に試した結果をもとに、担当者が続けやすい形へ整えます。" /></p>
+        <p><PhraseText text="大切にしているのは、日々の業務で抱えている問題や課題を解決できる仕組みをつくることです。" /></p>
+        <p><PhraseText text="現場の仕事を聞き、何を改善したいのかを明確にします。AIやアプリ、Excel、既存の業務手順などを組み合わせ、実際に課題が解決できる方法を選びます。使った結果を確かめ、担当者が継続できるよう改善します。" /></p>
+        <EvidenceDisclosure label="業務の課題解決を大切にする理由" references={['youtube-method', 'youtube-hearing']} />
         <a class="text-link" href={aboutPages.approach.url}>支援方針を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
 
@@ -110,13 +116,14 @@ const entity = {
       <section aria-labelledby="public-profiles">
         <h2 id="public-profiles">日々の発信</h2>
         <p><PhraseText text="仕事で試したAIの使い方や、勉強会での気づきを発信しています。" /></p>
-        <a class="text-link" href="/articles/#publishing">YouTube・noteの新着を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <a class="text-link" href="/works/publishing/">YouTube・noteの新着を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
         <details class="related-sources">
           <summary>SNS・イベント参加先一覧</summary>
           <SocialLinks label="代表のSNSとイベント参加先" variant="text" />
         </details>
       </section>
 
+      <PageFaq />
       <section aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="見直したい業務やAIの使い方について、仕事の状況からお聞かせください。" /></p>

@@ -1,17 +1,25 @@
 ---
+import { getFaqGroup } from '../data/faq'
+
 interface Props {
   label: string
   links: { href: string; label: string; interest?: string }[]
 }
 
 const { label, links } = Astro.props
+const showConsultation = Astro.url.pathname !== '/contact/'
+const faq = getFaqGroup(Astro.url.pathname)
+const pageLinks = faq && Astro.url.pathname !== '/faq/' && !links.some(link => link.href === `#${faq.id}`)
+  ? [...links, { href: `#${faq.id}`, label: 'よくある質問', interest: undefined }]
+  : links
 ---
 
 <details class="page-outline" data-page-outline>
   <summary>{label}</summary>
+  {showConsultation && <div class="outline-consultation"><a class="action" href="/contact/" data-interest-link="outline_contact">無料相談を申し込む <span aria-hidden="true">→</span></a></div>}
   <nav aria-label={label}>
     <ul>
-      {links.map(link => <li><a href={link.href} data-interest-link={link.interest}>{link.label}</a></li>)}
+      {pageLinks.map(link => <li><a href={link.href} data-interest-link={link.interest}>{link.label}</a></li>)}
     </ul>
   </nav>
 </details>
@@ -71,6 +79,9 @@ const { label, links } = Astro.props
   .page-outline { min-width: 0; border-radius: .65rem; border: 1px solid var(--border); background: var(--surface); padding: .65rem clamp(.65rem, 1vw, 1rem); }
   .page-outline summary { min-height: 44px; cursor: pointer; padding-block: .45rem; color: var(--text); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.4; }
   .page-outline ul { padding: 0; margin: .15rem 0; list-style: none; }
+  .outline-consultation { position: sticky; top: 0; z-index: 1; background: var(--surface); padding-block: .35rem .55rem; }
+  .outline-consultation .action { justify-content: center; gap: .5rem; color: var(--accent-text); font-weight: 650; width: 100%; text-decoration: none; }
+  .outline-consultation .action:hover { color: var(--accent-text); }
   .page-outline li { margin: 0; border-top: 1px solid var(--border); }
   .page-outline a { display: flex; align-items: center; min-height: 44px; padding: .35rem .45rem; font-size: var(--type-small); line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; color: var(--accent); transition: color var(--motion-quick) ease; }
   .page-outline a:hover { color: var(--accent-hover); }

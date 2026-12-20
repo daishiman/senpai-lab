@@ -1,0 +1,77 @@
+---
+import EvidenceLinks from '../../components/EvidenceLinks.astro'
+import PageFaq from '../../components/PageFaq.astro'
+import PageIntro from '../../components/PageIntro.astro'
+import PageOutline from '../../components/PageOutline.astro'
+import PhraseText from '../../components/PhraseText.astro'
+import PublishingFeed from '../../components/PublishingFeed.astro'
+import type { EvidenceId } from '../../data/evidence'
+import Base from '../../layouts/Base.astro'
+
+const title = 'YouTube・noteの発信'
+const description = '日々の仕事でAIを使いながら、業務の課題を解決する方法、AIの仕組みを育てる工夫、学び方や地域での活動を発信しています。'
+const topics: { id: string; title: string; description: string; references: EvidenceId[]; href: string; link: string }[] = [
+  {
+    id: 'business-improvement', title: '業務改善・AI導入',
+    description: '現場の仕事を聞き、解決したい課題を整理するところから始めます。AIや既存の道具をどう使うか、一緒に考えるための発信です。',
+    references: ['youtube-method', 'note-ai-listening'],
+    href: '/articles/find-the-first-task/', link: 'AI導入の最初の仕事を選ぶ方法',
+  },
+  {
+    id: 'work-automation', title: '業務自動化・仕組みづくり',
+    description: '仕組みを実務で使い、使った結果や手直しを次の改善に生かしていく方法を紹介します。',
+    references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'note-harness-improvement'],
+    href: '/services/workflows/', link: 'AI業務自動化支援を見る',
+  },
+  {
+    id: 'learning', title: 'AIの使い方・学び方',
+    description: '一人ひとりの課題を題材に質問し、自分で手を動かして仕事に生かす。AIを使い続けるための学びについて考えます。',
+    references: ['youtube-training-consultation-format', 'youtube-training-peer-learning', 'note-learning-ai'],
+    href: '/services/training/', link: '実務型のAI研修を見る',
+  },
+  {
+    id: 'community', title: '明石・兵庫での活動',
+    description: 'AIの疑問を気軽に相談できる場所を育てています。明石で毎月2回ほど開催する勉強会や、親子でのゲームづくり、Hyogo AIの交流会について発信しています。',
+    references: ['youtube-akashi-question-format', 'youtube-parent-game-workshop', 'youtube-hyogo-purpose'],
+    href: '/works/akashi-ai-lab/', link: '明石AIラボの活動・参加案内',
+  },
+]
+const outline = [
+  { href: '#featured', label: 'テーマ別のおすすめ' },
+  ...topics.map(topic => ({ href: `#${topic.id}`, label: topic.title })),
+  { href: '#publishing', label: '最新の動画・記事' },
+]
+---
+
+<Base {title} searchTitle="AI業務改善・自動化・地域活動の発信｜YouTube・note" {description} layout="wide">
+  <PageIntro {title} {description} compact />
+  <div class="content-split with-outline">
+    <PageOutline label="このページの内容" links={outline} />
+    <div class="content-column">
+      <section id="featured" aria-labelledby="featured-title">
+        <h2 id="featured-title">テーマ別のおすすめ</h2>
+        <p>いま知りたいことに近いテーマからご覧ください。</p>
+        <div class="topic-nav">
+          {topics.map(topic => <a class="text-link" href={`#${topic.id}`}>{topic.title} <span aria-hidden="true">↓</span></a>)}
+        </div>
+      </section>
+      {topics.map(topic => (
+        <section id={topic.id} class="topic-section" aria-labelledby={`${topic.id}-title`}>
+          <h2 id={`${topic.id}-title`}>{topic.title}</h2>
+          <p><PhraseText text={topic.description} /></p>
+          <EvidenceLinks references={topic.references} />
+          <p><a class="text-link" href={topic.href}>{topic.link} <span aria-hidden="true">→</span></a></p>
+        </section>
+      ))}
+      <PublishingFeed expanded />
+      <PageFaq />
+      <p><a class="action" href="/contact/">無料相談を申し込む <span aria-hidden="true">→</span></a></p>
+    </div>
+  </div>
+</Base>
+
+<style>
+  .topic-nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; }
+  .topic-section :global(.video-evidence) { margin-block: .6rem; }
+  .content-column :global(.publishing .channels) { grid-template-columns: minmax(0, 1fr); }
+</style>

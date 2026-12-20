@@ -1,0 +1,7 @@
+---
+import FaqSection from './FaqSection.astro'
+import { getFaqGroup } from '../data/faq'
+
+const group = getFaqGroup(Astro.url.pathname)
+---
+{group && <FaqSection {group} title="よくある質問" />}

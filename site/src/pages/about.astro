@@ -1,4 +1,6 @@
 ---
+import PageFaq from '../components/PageFaq.astro'
+import { getFaqGroup } from '../data/faq'
 import PageIntro from '../components/PageIntro.astro'
 import PageOutline from '../components/PageOutline.astro'
 import PhraseText from '../components/PhraseText.astro'
@@ -10,6 +12,7 @@ import { aboutPages, canonicalUrl, person, servicePath, servicesInDisplayOrder, 
 
 const { overview, approach, representative } = aboutPages
 const description = '明石を拠点に、兵庫・大阪を中心に企業や事業者の業務改善と人材育成を支援します。主力はAIを使った業務の仕組みづくりです。'
+const faq = getFaqGroup(Astro.url.pathname)
 const outline = [
   { href: '#who-we-support', label: 'このような仕事の課題から' },
   { href: '#how-we-support', label: '支援の進め方' },
@@ -17,6 +20,7 @@ const outline = [
   { href: '#our-activities', label: '実践と地域の活動' },
   { href: '#more-about', label: '代表' },
   { href: '#business-details', label: '基本情報' },
+  ...(faq ? [{ href: `#${faq.id}`, label: 'よくある質問' }] : []),
   { href: '#consultation', label: 'ご相談' },
 ]
 const entity = {
@@ -44,7 +48,7 @@ const entity = {
 
       <section aria-labelledby="how-we-support">
         <h2 id="how-we-support">支援の進め方</h2>
-        <p><PhraseText text="現場の仕事を聞き、AIや今ある道具、作業手順の見直しから課題に合う方法を選びます。" /></p>
+        <p><PhraseText text="現場の業務の問題や課題を解決できる仕組みをつくることを大切にしています。AIや今ある道具、作業手順の見直しから課題に合う方法を選びます。" /></p>
         <p><PhraseText text="試した結果は担当者と確認し、日々の業務で使い続けられるように整えます。" /></p>
         <a id="message" class="text-link" href={approach.url}>{approach.label}を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
@@ -66,7 +70,7 @@ const entity = {
         <ul class="activity-links">
           <li>
             <h3><a class="text-link" href={workPath('sns-writing')}>SNS原稿を作る仕組みの見直し <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
-            <p><PhraseText text="自身のAI活用で試した改善方法を、公開動画で紹介しています。" /></p>
+            <p><PhraseText text="日々のAI活用で、原稿の手直しを次の改善に生かしています。" /></p>
           </li>
           <li>
             <h3><a class="text-link" href={hyogoAiPath}>{hyogoAiLabel} <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
@@ -106,6 +110,7 @@ const entity = {
         </dl>
       </section>
 
+      <PageFaq />
       <section aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="どの業務から改善すればよいか分からない場合も、普段の仕事や困っていることをお聞かせください。" /></p>
