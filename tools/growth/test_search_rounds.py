@@ -110,6 +110,8 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(list(r.repeated_misses([a,{**b,'plan_version':'old'}])),[])
         options=[{'scope':'aio','path':'/services/training/','source':{'region':region}} for region in ('神戸','明石')]
         self.assertEqual(r.select_improvement(options,[],{})[0],options[1])
+        other = {**options[0], 'path':'/services/workflows/'}
+        self.assertEqual(r.select_improvement([other,options[1]], [{**other,'scope':'aio'},{**other,'scope':'web'}],{})[0],options[1])
 
     def test_regional_final_search_console_position_is_weighted_and_unknown_is_not_zero(self):
         folder=self.history/'daily'/DAY.isoformat();folder.mkdir(parents=True)

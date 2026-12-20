@@ -100,6 +100,11 @@ class WeeklyScheduledTest(unittest.TestCase):
         with patch.object(weekly,'ROOT',base),patch.object(search_cycle,'sync_dashboard',return_value=({},True)):
             weekly.merge_daily_pr(self.path)
         self.assertTrue(json.loads(self.path.read_text())['admin_synced']);self.assertEqual(json.loads(self.path.read_text())['verified_at'],verified)
+        proof = json.loads((improvement/'publication.json').read_text())
+        (improvement/'publication.json').write_text(json.dumps({**proof, 'commit':'old'}))
+        with patch.object(weekly,'ROOT',base),patch.object(improve,'published_change',return_value=True) as fetch,patch.object(search_cycle,'sync_dashboard',return_value=({},True)):
+            weekly.verify_daily_publication(self.path,rec)
+        fetch.assert_called_once()
         (improvement/'publication.json').unlink()
         with patch.object(weekly,'ROOT',base),patch.object(improve,'published_change',return_value=False),patch.object(weekly,'monotonic',side_effect=[0,901]),self.assertRaises(ValueError):weekly.verify_daily_publication(self.path,rec)
         (improvement/'status.json').write_text('{}')

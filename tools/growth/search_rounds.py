@@ -730,7 +730,7 @@ def aggregate_metrics(analysis, path):
 
 
 def select_improvement(candidates, signals, analysis):
-    """相談導線の実測後退、複数種類の証拠の一致、既存の順位の順に採用理由を決める。"""
+    """相談導線の実測後退、優先地域、複数種類の証拠の一致の順に採用理由を決める。"""
     scores = []
     for index, target in enumerate(candidates):
         path = target['path']
@@ -745,7 +745,7 @@ def select_improvement(candidates, signals, analysis):
         region = target.get('source', {}).get('region')
         region_priority = {'明石': 0, '神戸': 1, '兵庫県': 1}.get(region, 2)
         reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region,
-                  'explanation': '実際の相談導線の低下を優先し、異なる観測が同じページに改善必要性を示した件数を比較。同条件では明石、神戸・兵庫県、その他の順と重点検索意図、既存の施策の順に判断する。'}
-        scores.append(((target['scope'] == 'ga4', len(scopes), -region_priority, -priority, -index), target, reason))
+                  'explanation': '実際の相談導線の低下を優先します。検索改善は明石、神戸・兵庫県、その他の順に採用し、同じ地域優先度では根拠の一致件数、重点検索意図、既存施策の順に判断します。'}
+        scores.append(((target['scope'] == 'ga4', -region_priority, len(scopes), -priority, -index), target, reason))
     _, target, reason = max(scores, key=lambda row: row[0])
     return target, reason

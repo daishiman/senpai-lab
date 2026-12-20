@@ -128,7 +128,8 @@ def verify_daily_publication(record_path, record):
         raise ValueError('検収済みの日次改善の変更値を確認できません')
     publication = improvement / 'publication.json'
     prior = json.loads(publication.read_text()) if publication.is_file() else {}
-    verified = prior.get('verified_at') if prior.get('origin') == origin and prior.get('path') == item['path'] else None
+    evidence = {'origin': origin, 'path': item['path'], 'commit': record['commit'], 'after': item['after']}
+    verified = prior.get('verified_at') if all(prior.get(key) == value for key, value in evidence.items()) else None
     if not verified:
         deadline = monotonic() + 900
         while not published_change(item, origin):
@@ -136,7 +137,7 @@ def verify_daily_publication(record_path, record):
                 raise ValueError('main統合済み。本番反映の再確認待ちです')
             sleep(15)
         verified = datetime.now(JST).isoformat()
-        write_json(publication, {'origin': origin, 'path': item['path'], 'verified_at': verified})
+        write_json(publication, {**evidence, 'verified_at': verified})
     record.update(status='published', detail='CI合格後に統合し、独自ドメインの変更内容を確認しました。', verified_at=verified, admin_synced=False)
     cycle = history / 'search-cycle' / day / 'status.json'
     if cycle.is_file():
