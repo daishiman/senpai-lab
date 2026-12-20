@@ -58,6 +58,14 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
         outgoing.set(key, { from: path, to, href: destination, label: labelOf(link), relation, location })
       }
     }
+    if (!DomUtils.findAll(node => Object.hasOwn(node.attribs ?? {}, 'data-faq-id'), main?.children ?? []).length) {
+      throw new Error(`よくある質問がないページ: ${path}`)
+    }
+    const outlines = DomUtils.findAll(node => Object.hasOwn(node.attribs ?? {}, 'data-page-outline'), main?.children ?? [])
+    if (path !== '/contact/' && outlines.some(outline => !find(outline, 'a').some(link =>
+      link.attribs.href === '/contact/' && link.attribs['data-interest-link'] === 'outline_contact'))) {
+      throw new Error(`目次の無料相談ボタンがありません: ${path}`)
+    }
     if (path !== '/contact/' && ![...mainLinks, ...commonLinks].some(link => link.attribs.href === '/contact/' && labelOf(link).includes(site.contact.label))) {
       throw new Error(`無料相談への導線がないページ: ${path}`)
     }

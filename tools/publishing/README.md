@@ -1,6 +1,6 @@
 # 発信欄を更新する
 
-ホームページの「YouTubeとnoteの発信」には、媒体ごとに直近2本の見出し、公開日、公式リンクが表示されます。YouTubeとnoteは公式サムネイルを日次更新時に取得し、`site/src/assets/youtube/` と `site/src/assets/note/` に保存します。画像を取得できなかった場合も投稿へのリンクを表示できます。表示データと取得元は `site/src/data/publishing.json` に保存します。投稿を取得したアカウントが現在のプロフィール設定と異なる場合は、その媒体の一覧へのリンクだけを表示します。閲覧時に外部の画像、動画、フィードを読み込みません。
+ホームページの「YouTubeとnoteの発信」には、媒体ごとに直近2本の見出し、公開日、公式リンクが表示されます。活動・発信内の専用ページでは最大10本ずつの新着とテーマ別のおすすめを表示します。YouTubeとnoteは公式サムネイルを日次更新時に取得し、`site/src/assets/youtube/` と `site/src/assets/note/` に保存します。画像を取得できなかった場合も投稿へのリンクを表示できます。表示データと取得元は `site/src/data/publishing.json` に保存します。投稿を取得したアカウントが現在のプロフィール設定と異なる場合は、その媒体の一覧へのリンクだけを表示します。閲覧時に外部の画像、動画、フィードを読み込みません。
 
 公開フィードには `site/src/data/site.json` のYouTubeチャンネルURLとnoteクリエイターページURLを使います。YouTubeの動画概要欄に同じnoteへのリンクがあります。［[YouTubeの動画一覧](https://www.youtube.com/@manjumoto_daishi/videos)、[相互の紐付けを確認した動画](https://www.youtube.com/watch?v=f3j9xW2U-vA)、[noteのRSSの案内](https://www.help-note.com/hc/ja/articles/4402395202841)］
 

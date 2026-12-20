@@ -1,4 +1,5 @@
 ---
+import PageFaq from '../components/PageFaq.astro'
 import PageIntro from '../components/PageIntro.astro'
 import Base from './Base.astro'
 
@@ -15,6 +16,7 @@ const { title, titleParts, description } = Astro.props
   <PageIntro {title} {titleParts} {description} />
   <div class="policy-content">
     <slot />
+    <PageFaq />
   </div>
 </Base>
 

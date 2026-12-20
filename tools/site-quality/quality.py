@@ -19,6 +19,11 @@ class QuietHandler(SimpleHTTPRequestHandler):
         pass
 
 
+class InspectionServer(ThreadingHTTPServer):
+    # 複数のページと画像・スクリプトを同時に読み込むため、接続待ちの列を確保する。
+    request_queue_size = 128
+
+
 def inspect(script, arguments):
     try:
         result = subprocess.run([sys.executable, str(DIRECTORY / script), *arguments], timeout=120)
@@ -56,7 +61,7 @@ def main():
         (output / name).unlink(missing_ok=True)
 
     handler = partial(QuietHandler, directory=str(dist))
-    with ThreadingHTTPServer(("127.0.0.1", options.port), handler) as server:
+    with InspectionServer(("127.0.0.1", options.port), handler) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()

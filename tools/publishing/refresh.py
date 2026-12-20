@@ -26,7 +26,7 @@ YOUTUBE = "{http://www.youtube.com/xml/schemas/2015}"
 MEDIA = "{http://search.yahoo.com/mrss/}"
 NOTE_THUMBNAIL_URL = re.compile(r"https://assets\.st-note\.com/[^\s]+")
 LIMIT = 1_048_576
-VISIBLE_POSTS = 2
+VISIBLE_POSTS = 10
 THUMBNAIL_LIMIT = 150_000
 PROFILE_URLS = {
     "youtube": r"https://www\.youtube\.com/channel/UC[a-zA-Z0-9_-]{22}",

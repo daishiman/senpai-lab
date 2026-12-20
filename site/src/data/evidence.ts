@@ -39,8 +39,12 @@ export const evidence = {
     label: 'YouTube｜現場の一日の流れを聞く',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=692s',
   },
+  'youtube-training-work-time': {
+    label: 'YouTube｜研修中の時間を実務に使い、質問する',
+    url: 'https://www.youtube.com/watch?v=xNku461riB8&t=625s',
+  },
   'youtube-method': {
-    label: 'YouTube｜仕事に合う手段を選ぶ',
+    label: 'YouTube｜業務の課題を解決することを目的に、手段を選ぶ',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=857s',
   },
   'youtube-skill': {
@@ -62,6 +66,30 @@ export const evidence = {
   'youtube-training-demo': {
     label: 'YouTube｜実演と参加者による操作を使い分ける研修',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=649s',
+  },
+  'youtube-training-consultation-format': {
+    label: 'YouTube｜AI研修を一人ひとりの仕事の相談に変えた理由',
+    url: 'https://www.youtube.com/watch?v=1yN2LOHA7mU&t=342s',
+  },
+  'youtube-training-peer-learning': {
+    label: 'YouTube｜他の参加者の質問から自分の業務に生かす',
+    url: 'https://www.youtube.com/watch?v=1yN2LOHA7mU&t=425s',
+  },
+  'youtube-akashi-question-format': {
+    label: 'YouTube｜講義中心から質問会へ変えた理由',
+    url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=391s',
+  },
+  'youtube-akashi-practice': {
+    label: 'YouTube｜自分で作りながら質問できる勉強会',
+    url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=359s',
+  },
+  'youtube-akashi-peer-learning': {
+    label: 'YouTube｜周りで聞く参加者も自分の仕事に生かす',
+    url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=592s',
+  },
+  'youtube-akashi-frequency': {
+    label: 'YouTube｜明石で定期的に開催するAI勉強会',
+    url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=142s',
   },
   'youtube-in-house': {
     label: 'YouTube｜社内で開発するための支援',
@@ -249,6 +277,6 @@ export const serviceEvidence: Record<string, { description: string; references: 
   },
   'training': {
     description: '明石の地域メディアには、仕事に合うプロンプトを作る講座や、参加者自身の業務でAIを試す勉強会の開催案内が掲載されています。実際のClaude Code勉強会についても、質問や作業の様子を振り返った記事を公開しています。',
-    references: ['akashi-prompt-workshop', 'akashi-workshop-may', 'note-claude-study'],
+    references: ['youtube-training-consultation-format', 'youtube-training-peer-learning', 'akashi-prompt-workshop', 'akashi-workshop-may', 'note-claude-study'],
   },
 }
