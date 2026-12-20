@@ -5,18 +5,18 @@ import { socialLinks, type SocialLink } from '../lib/social'
 interface Props {
   label: string
   links?: SocialLink[]
-  /** chips: ロゴと名前を並べる。icons: ロゴだけを並べ、名前は読み上げ用に持つ。 */
-  variant?: 'chips' | 'icons'
+  /** text: 名前付きリンク一覧、icons: フッター、dock: 固定SNS欄。 */
+  variant?: 'text' | 'icons' | 'dock'
 }
 
-const { label, links = socialLinks, variant = 'chips' } = Astro.props
+const { label, links = socialLinks, variant = 'text' } = Astro.props
 ---
 
-<ul class:list={['social-links', variant]} aria-label={label}>
+<ul class:list={['social-links', variant === 'dock' ? 'dock-links' : variant]} aria-label={label}>
   {links.map(link => (
     <li>
       <a href={link.url} data-publication-channel={link.id} rel={link.personal ? 'me' : undefined}>
-        <SocialIcon id={link.id} />
+        {variant !== 'text' && <SocialIcon id={link.id} />}
         <span class="social-name">{link.label}</span>
       </a>
     </li>
@@ -37,21 +37,12 @@ const { label, links = socialLinks, variant = 'chips' } = Astro.props
     transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease;
   }
   a :global(.social-icon) { flex-shrink: 0; width: 1.25rem; height: 1.25rem; object-fit: contain; }
-  .chips a {
-    gap: .5rem;
-    padding: .3rem .95rem .3rem .75rem;
-    border: 1px solid var(--border);
-    border-radius: 2rem;
-    background: var(--surface);
-    font-size: var(--type-small);
-    font-weight: 600;
-    line-height: 1.4;
-  }
-  .chips a:hover { border-color: var(--accent); background: var(--surface-alt); color: var(--text); }
+  .text a { padding-inline: .5rem; color: var(--accent); text-decoration: underline; text-underline-offset: .24em; }
+  .text a:hover { background: var(--surface-alt); }
   .icons { gap: .15rem; }
-  .icons a { border-radius: .6rem; }
-  .icons a:hover { background: var(--surface-alt); }
-  .icons a :global(.social-icon) { width: 1.375rem; height: 1.375rem; }
+  :is(.icons, .dock-links) a { border-radius: .6rem; }
+  :is(.icons, .dock-links) a:hover { background: var(--surface-alt); }
+  :is(.icons, .dock-links) a :global(.social-icon) { width: 1.375rem; height: 1.375rem; }
   .icons .social-name {
     position: absolute;
     width: 1px;
@@ -59,6 +50,29 @@ const { label, links = socialLinks, variant = 'chips' } = Astro.props
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+  .dock-links a { position: relative; width: 44px; height: 44px; }
+  .dock-links a:focus-visible { outline-offset: -3px; }
+  .dock-links .social-name {
+    position: absolute;
+    bottom: calc(100% + .35rem);
+    left: 50%;
+    translate: -50% 0;
+    padding: .15rem .6rem;
+    border-radius: 2rem;
+    background: var(--text);
+    color: var(--surface);
+    font-size: var(--type-label);
+    font-weight: 600;
+    line-height: 1.6;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-quick) ease;
+  }
+  .dock-links a:focus-visible .social-name { opacity: 1; }
+  @media (hover: hover) {
+    .dock-links a:hover .social-name { opacity: 1; }
   }
   a:focus-visible { outline-offset: 2px; }
   @media (forced-colors: active) {

@@ -1,0 +1,88 @@
+import { readFile } from 'node:fs/promises'
+import { parseDocument, DomUtils } from 'htmlparser2'
+import site from '../src/data/site.json' with { type: 'json' }
+
+const origin = 'https://senpai-lab.com'
+const stageOf = path => {
+  if (path === '/') return '入口'
+  if (path === '/contact/') return '無料相談'
+  if (path.startsWith('/articles/')) return '知る・学ぶ'
+  if (path.startsWith('/services/')) return '支援を検討する'
+  if (path.startsWith('/works/') || path.startsWith('/about/')) return '活動・信頼を確認する'
+  return '疑問・条件を確認する'
+}
+const find = (element, tag) => DomUtils.findAll(node => node.name === tag, element.children)
+const clean = value => value.replace(/\s+/g, ' ').trim()
+const labelOf = element => clean(DomUtils.textContent(element).replace(/[→↗↓]/g, ''))
+const normalize = pathname => pathname === '/' ? '/' : pathname.replace(/\/$/, '') + '/'
+const relationOf = (path, target, link, location) => {
+  if (target === '/contact/') return '無料相談'
+  if (link.attribs['data-journey'] === 'related-reading') return '次に読む'
+  if (location === '共通ナビ') return '共通ナビ'
+  if (target.startsWith('/articles/')) return path.startsWith('/articles/') ? '理解を深める' : '具体的な情報を読む'
+  if (target.startsWith('/services/')) return '支援内容・料金を検討する'
+  if (target.startsWith('/works/') || target.startsWith('/about/')) return '活動・信頼を確認する'
+  return '関連情報を確認する'
+}
+
+// 公開されたHTMLから実際に存在するリンクを抽出するため、
+// ページ追加・記事追記・導線変更のたびに情報のつながりが更新される。
+export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
+  const paths = pages.map(({ pathname }) => normalize('/' + pathname.split('/').filter(Boolean).join('/')))
+    .filter(path => path !== '/404/').sort()
+  const pathSet = new Set(paths)
+  const nodes = []
+  const edges = []
+  for (const path of paths) {
+    const html = await readFile(new URL(path.slice(1) + 'index.html', dir), 'utf8')
+    const document = parseDocument(html)
+    const main = find(document, 'main')[0]
+    const heading = find(main ?? document, 'h1')[0]
+    nodes.push({ path, title: heading ? labelOf(heading) : path, stage: stageOf(path) })
+    const mainLinks = main ? find(main, 'a') : []
+    const commonLinks = find(document, 'a').filter(link => !mainLinks.includes(link))
+    const outgoing = new Map()
+    for (const [location, links] of [['本文', mainLinks], ['共通ナビ', commonLinks]]) {
+      for (const link of links) {
+        const href = link.attribs.href
+        if (!href || href.startsWith('#')) continue
+        const target = new URL(href, origin + path)
+        const form = href === site.contact.formUrl
+        if (target.origin !== origin && !form) continue
+        const to = form ? 'google-form' : normalize(target.pathname)
+        if (to === path || (!form && !pathSet.has(to))) continue
+        const destination = form ? href : target.pathname + target.search + target.hash
+        const relation = form ? 'Googleフォームへ進む' : relationOf(path, to, link, location)
+        const key = to + (location === '本文' ? target.hash : '')
+        if (outgoing.has(key)) continue
+        outgoing.set(key, { from: path, to, href: destination, label: labelOf(link), relation, location })
+      }
+    }
+    if (path !== '/contact/' && ![...mainLinks, ...commonLinks].some(link => link.attribs.href === '/contact/' && labelOf(link).includes(site.contact.label))) {
+      throw new Error(`無料相談への導線がないページ: ${path}`)
+    }
+    if (/^\/articles\/[^/]+\/$/.test(path)) {
+      const values = [...outgoing.values()]
+      if (!mainLinks.some(link => link.attribs.href === '/contact/' && labelOf(link).includes(site.contact.label)))
+        throw new Error(`読みもの本文に無料相談への導線がありません: ${path}`)
+      if (!values.some(edge => edge.relation === '次に読む'))
+        throw new Error(`読みものに関連する次の記事がありません: ${path}`)
+    }
+    edges.push(...outgoing.values())
+  }
+  if (!edges.some(edge => edge.from === '/contact/' && edge.to === 'google-form')) {
+    throw new Error('無料相談からGoogleフォームへ進む導線がありません。')
+  }
+  nodes.push({ path: 'google-form', title: '初回無料相談のGoogleフォーム', stage: '無料相談' })
+  // 検索意図データは運用で更新される。公開ページとの対応をビルドで検証する。
+  const searchIntents = JSON.parse(await readFile(new URL('../src/data/search-intents.json', import.meta.url), 'utf8'))
+  if (searchIntents.version !== 1 || !Array.isArray(searchIntents.clusters) || searchIntents.clusters.length === 0) {
+    throw new Error('検索意図データの形式を確認してください。')
+  }
+  for (const cluster of searchIntents.clusters) {
+    for (const path of [cluster.primaryPath, ...cluster.relatedPaths]) {
+      if (!pathSet.has(path)) throw new Error(`検索意図の対象ページが見つかりません: ${path}`)
+    }
+  }
+  return { version: 1, sourceFingerprint: fingerprint, builtAt, nodes, edges, searchIntents }
+}

@@ -17,6 +17,7 @@ const { measurementId } = Astro.props
 
 <script>
   import { createInterestRecorder, safeInterestDestination } from '../lib/interest'
+  import { contentViewportInsets } from '../lib/viewport'
 
   const settings = document.querySelector<HTMLDetailsElement>('[data-analytics]')
   const id = settings?.dataset.analytics
@@ -75,16 +76,8 @@ const { measurementId } = Astro.props
         && publicationDomains[channel].some(domain => hostname === domain || hostname.endsWith(`.${domain}`))) return channel
     }
 
-    // 画面下の帯になっているSNS欄の高さ。右端の縦列は本文に重ならないため0とする。
-    function dockHeight() {
-      if (!dock) return 0
-      const { top, width, height } = dock.getBoundingClientRect()
-      return width > height ? Math.max(0, Math.round(innerHeight - top)) : 0
-    }
-
     function watchVisibleContent() {
-      const top = header?.offsetHeight ?? 0
-      const bottom = dockHeight()
+      const { top, bottom } = contentViewportInsets(header, dock)
       interest.observe(top, bottom)
       publicationObserver?.disconnect()
       if (!canRecordVisibleContent() || typeof IntersectionObserver === 'undefined') return

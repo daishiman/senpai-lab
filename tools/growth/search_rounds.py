@@ -21,14 +21,19 @@ from aio調査 import observe, provider_command
 
 HOURS = (7, 13, 19)
 QUESTION_FIXED = ('Q265', 'Q267', 'Q273', 'Q287')
-WEB_FIXED = ('S135', 'S136', 'S137', 'S111', 'S123', 'S131')
-BUYER_WEB_IDS = frozenset(f'S{i:03}' for i in range(99, 137)) | {'S041', 'S139', 'S140', 'S145'}
+WEB_FIXED = ('S135', 'S136', 'S137', 'S111', 'S123', 'S041', 'S182', 'S186')
+BUYER_WEB_IDS = frozenset(f'S{i:03}' for i in range(99, 137)) | {'S041', 'S139', 'S140', 'S145'} | frozenset(f'S{i:03}' for i in range(182, 190))
 REFERENCE_WEB_IDS = frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 'S146'})
-MONITORED_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
-PLAN_VERSION = 'regional-buyer-discovery-20261220'
+TOPIC_QUESTION_IDS = frozenset(f'Q{i}' for i in range(289, 301))
+TOPIC_WEB_IDS = frozenset(f'S{i:03}' for i in range(147, 182))
+REGIONAL_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
+MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS
+MONITORED_QUESTION_IDS = BUYER_QUESTION_IDS | TOPIC_QUESTION_IDS
+PLAN_VERSION = 'regional-journey-web-first-20261220'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
-BROWSER_PROVIDERS = ('google-ai-mode', 'claude-web', 'gemini-web', 'chatgpt-web')
-PROVIDERS = CLI_PROVIDERS + BROWSER_PROVIDERS
+BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode')
+CLI_FALLBACK = {'chatgpt-web': 'codex', 'gemini-web': 'gemini', 'claude-web': 'claude', 'grok-web': 'grok'}
+PROVIDERS = BROWSER_PROVIDERS + CLI_PROVIDERS
 CONFIG = 'search-cycle.json'
 
 
@@ -61,8 +66,14 @@ def plan(root, day, hour):
     # 発注者が支援先を発見・比較する場面を優先。自社の名称・特徴・個別提供手順は条件にしない。
     # 指名検索、旧い具体的なサービス仮説、サイト取得診断は別の比較用カタログに残す。
     buyer_questions = {q: row for q, row in qrows.items() if q in BUYER_QUESTION_IDS}
-    monitored_web = {q: row for q, row in wrows.items() if q in MONITORED_WEB_IDS}
-    return selected(buyer_questions, QUESTION_FIXED, 4, day, hour), selected(monitored_web, WEB_FIXED, 6, day, hour)
+    regional_web = {q: row for q, row in wrows.items() if q in REGIONAL_WEB_IDS}
+    topic_questions = set(qrows) & TOPIC_QUESTION_IDS
+    topic_web = set(wrows) & TOPIC_WEB_IDS
+    # 定点数は従来と同じ。地域の依頼先探索を中心に、一つの課題別検索を加える。
+    return (
+        selected(buyer_questions, QUESTION_FIXED, 3, day, hour) + selected(topic_questions, (), 1, day, hour),
+        selected(regional_web, WEB_FIXED, 3, day, hour) + selected(topic_web, (), 1, day, hour),
+    )
 
 
 def slot(now):
@@ -226,8 +237,6 @@ def browser_batch(root, target, mode, rows, origin, config, private):
         return {}
     if mode not in ('google','google-ai-mode') and config.get('subscription_only') is not True:
         return {mode: '通常利用枠の設定待ち'}
-    if mode not in ('google','google-ai-mode') and config.get('browser_subscription_confirmed') is not True:
-        return {mode: '専用ブラウザに通常サブスクリプションのアカウントでログイン・確認待ち'}
     write_json(path, pending)
     try:
         python = shutil.which('python3')
@@ -258,7 +267,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     qs, ws = questions(root), web_catalog(root)
     previous = read(target / 'status.json', {}) or {}
     # 同じ時間帯の再試行は当時の質問だけを用いる。改版後の定期検索は次の時間帯から行う。
-    if previous and (set(previous.get('questions', [])) - BUYER_QUESTION_IDS or set(previous.get('web_queries', [])) - MONITORED_WEB_IDS):
+    if previous and (set(previous.get('questions', [])) - MONITORED_QUESTION_IDS or set(previous.get('web_queries', [])) - MONITORED_WEB_IDS):
         return previous
     if previous.get('questions') and previous.get('web_queries'):
         qids, sids = previous['questions'], previous['web_queries']
@@ -269,31 +278,48 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         archive = target / 'attempts'
         archive.mkdir(exist_ok=True, mode=0o700)
         (target/'status.json').rename(free_name(archive,'previous-status.json'))
+    provider_questions = {provider: list(qids) for provider in BROWSER_PROVIDERS}
+    web_provider_queries = {'google': list(sids)}
     status = {'origin': origin, 'date': day.isoformat(), 'slot': hour, 'questions': qids, 'web_queries': sids,
-              'started_at': previous.get('started_at') or now.isoformat(), 'status': 'running', 'providers': list(PROVIDERS), 'plan_version': (previous.get('plan_version') or '以前の質問条件') if previous else PLAN_VERSION}
+              'started_at': previous.get('started_at') or now.isoformat(), 'status': 'running',
+              'providers': list(BROWSER_PROVIDERS), 'primary_providers': list(BROWSER_PROVIDERS),
+              'provider_questions': provider_questions, 'web_provider_queries': web_provider_queries,
+              'plan_version': PLAN_VERSION}
     save(target / 'status.json', status)
     failures = {}
-    # Claudeの検索結果取得を先にまとめ、同じサブスクリプションのAI回答は後から行う。
-    failures.update(observe_web(wrows, target, config, origin, now))
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        jobs = {provider: pool.submit(observe_ai, provider, qrows, target, config) for provider in CLI_PROVIDERS}
-        for provider, future in jobs.items():
-            try:
-                failures.update({f'{provider}-{key}': value for key, value in future.result().items()})
-            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
-                failures[provider] = f'検索実行失敗（{type(error).__name__}）'
-    # 専用ブラウザプロフィールを共有するのでブラウザ各媒体は逐次実行。
+    # 利用者が実際に使うWeb画面を優先。専用ブラウザプロフィールの競合を避けるため逐次実行する。
     for mode, rows in [('google', wrows), *[(p, qrows) for p in BROWSER_PROVIDERS]]:
         if mode == 'google-ai-mode' and 'google' in failures and any(term in failures['google'] for term in ('本人確認','アクセス制限')):
             failures[mode] = 'Google通常検索が本人確認を要求したため当回は未確認'
             continue
         failures.update(browser_batch(root, target, mode, rows, origin, config, private))
-    observed_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider in PROVIDERS for qid in qids)
-    observed_web = sum((read(target / f'{mode}-{sid}.json', {}) or {}).get('status') == 'observed' for mode in ('web', 'google') for sid in sids)
-    total = len(PROVIDERS) * len(qids) + 2 * len(sids)
-    status.update(status='ok' if observed_ai + observed_web == total else 'partial',
+    # Web版で確認できなかった質問だけ、既存の通常利用枠で補完する。媒体別の原記録を保つ。
+    pending_web = [row for row in wrows if (read(target / f"google-{row['検索ID']}.json", {}) or {}).get('status') != 'observed']
+    fallback_rows = {fallback: [row for row in qrows if not reusable(target / f"{primary}-{row['質問ID']}.json", row)]
+                     for primary, fallback in CLI_FALLBACK.items()}
+    fallback_rows = {provider: rows for provider, rows in fallback_rows.items() if rows}
+    if pending_web:
+        web_provider_queries['web'] = [row['検索ID'] for row in pending_web]
+        failures.update(observe_web(pending_web, target, config, origin, now))
+    provider_questions.update({provider: [row['質問ID'] for row in rows] for provider, rows in fallback_rows.items()})
+    status['providers'] = list(provider_questions)
+    save(target / 'status.json', status)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = {provider: pool.submit(observe_ai, provider, rows, target, config) for provider, rows in fallback_rows.items()}
+        for provider, future in jobs.items():
+            try:
+                failures.update({f'{provider}-{key}': value for key, value in future.result().items()})
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+                failures[provider] = f'検索実行失敗（{type(error).__name__}）'
+    observed_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider in BROWSER_PROVIDERS for qid in qids)
+    observed_web = sum((read(target / f'google-{sid}.json', {}) or {}).get('status') == 'observed' for sid in sids)
+    supplement_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider, rows in provider_questions.items()
+                        if provider in CLI_PROVIDERS for qid in rows)
+    supplement_web = sum((read(target / f'web-{sid}.json', {}) or {}).get('status') == 'observed' for sid in web_provider_queries.get('web', []))
+    primary_total = len(BROWSER_PROVIDERS) * len(qids)
+    status.update(status='ok' if observed_ai == primary_total and observed_web == len(sids) else 'partial',
                   finished_at=datetime.now(JST).isoformat(), failures=failures,
-                  detail=f'AI検索 {observed_ai}/{len(PROVIDERS)*len(qids)}、Web検索 {observed_web}/{2*len(sids)}')
+                  detail=f'Web版AI {observed_ai}/{primary_total}、Google検索 {observed_web}/{len(sids)}、補完 AI {supplement_ai}・Web検索 {supplement_web}')
     save(target / 'status.json', status)
     return status
 
@@ -312,7 +338,7 @@ def observations(history, origin, day, root=ROOT, days=7):
     qs, ws = questions(root), web_catalog(root)
     for folder, status in round_records(history, origin, day, days=days):
         for provider in status.get('providers', []):
-            for qid in status.get('questions', []):
+            for qid in status.get('provider_questions', {}).get(provider, status.get('questions', [])):
                 path = folder / f'{provider}-{qid}.json'
                 if qid not in qs or not reusable(path, qs[qid]):
                     continue
@@ -326,8 +352,8 @@ def observations(history, origin, day, root=ROOT, days=7):
                        'hit': bool(official_urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in official_urls),
                        'mentioned': bool(re.search(r'senpai[- ]lab|万[壽寿]本', answer, re.I)),
                        'official_urls': official_urls[:8], 'answer': answer[:4000]}
-        for provider in ('web', 'google'):
-            for sid in status.get('web_queries', []):
+        for provider, identifiers in status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')}).items():
+            for sid in identifiers:
                 record = read(folder / f'{provider}-{sid}.json', {}) or {}
                 if sid not in ws or record.get('query') != ws[sid]['検索語'] or record.get('status') != 'observed':
                     continue
@@ -345,19 +371,21 @@ def summarize(history, origin, day, root=ROOT):
     rows = list(observations(history, origin, day, root))
     qs, ws = questions(root), web_catalog(root)
     question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED}
-                     for identifier in sorted(BUYER_QUESTION_IDS)]
+                     for identifier in sorted(MONITORED_QUESTION_IDS)]
     web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in WEB_FIXED}
                 for identifier in sorted(MONITORED_WEB_IDS)]
     runs = []
     for _, status in round_records(history, origin, day):
         matching = [row for row in rows if row['date'] == status['date'] and row['slot'] == status['slot']]
         results = []
-        for provider in (*status.get('providers', PROVIDERS), 'web', 'google'):
+        web_plan_by_provider = status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')})
+        for provider in (*status.get('providers', PROVIDERS), *web_plan_by_provider):
             group = [r for r in matching if r['provider'] == provider]
-            expected = len(status.get('questions' if provider in PROVIDERS else 'web_queries', []))
+            expected = len(status.get('provider_questions', {}).get(provider, status.get('questions', []))) if provider in PROVIDERS else len(web_plan_by_provider[provider])
             results.append({'provider': provider, 'planned': expected, 'observed': len(group),
-                            'hits': sum(r['hit'] for r in group) if group else None})
-        active = (status.get('plan_version') == PLAN_VERSION and set(status.get('questions', [])) <= BUYER_QUESTION_IDS
+                            'hits': sum(r['hit'] for r in group) if group else None,
+                            'role': ('primary' if provider in status.get('primary_providers', []) or provider == 'google' else 'fallback') if 'primary_providers' in status else 'legacy'})
+        active = (status.get('plan_version') == PLAN_VERSION and set(status.get('questions', [])) <= MONITORED_QUESTION_IDS
                   and set(status.get('web_queries', [])) <= MONITORED_WEB_IDS)
         runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
                      'finished_at': status.get('finished_at'), 'detail': status.get('detail'), 'providers': results,
@@ -370,9 +398,9 @@ def summarize(history, origin, day, root=ROOT):
     for key, row in latest.items():
         row['history'] = timelines[key][-12:]
     daily = read(history / 'search-cycle' / day.isoformat() / 'status.json', {}) or {}
-    current = [row for row in latest.values() if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else MONITORED_WEB_IDS)]
+    current = [row for row in latest.values() if row['id'] in (MONITORED_QUESTION_IDS if row['kind'] == 'ai' else MONITORED_WEB_IDS)]
     legacy = [row for row in latest.values() if row not in current]
-    verification = read(history / 'verification/regional-buyer-search-20261219/status.json', {}) or {}
+    verification = read(history / 'verification/web-ui-search-20261220/status.json', {}) or read(history / 'verification/regional-buyer-search-20261219/status.json', {}) or {}
     return {'date': day.isoformat(), 'scheduled_hours': list(HOURS), 'runs': runs,
             'plan': {'version': PLAN_VERSION, 'questions': question_plan, 'web_queries': web_plan},
             'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}

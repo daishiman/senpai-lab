@@ -18,6 +18,7 @@ export interface Work {
   category: string
   title: string
   announcementTitle?: string
+  articleSlug?: string
   date?: string
   services: string[]
   description?: string
@@ -56,7 +57,7 @@ export const currentChallenge = {
 
 export const akashiAiLab = {
   name: '明石AIラボ',
-  introduction: '兵庫県明石市で、AIの使い方を学び、自分の仕事や身近な課題を題材に手を動かす勉強会を開いています。',
+  introduction: '兵庫県明石市で、AIの使い方を学び、自分の仕事や身近な題材で手を動かす勉強会を開いています。親子でAIを使ったゲームづくりにも取り組みました。',
   frequency: '月2回ほど',
   groupUrl: 'https://akashi-ai-lab.peatix.com/',
   formats: [
@@ -67,6 +68,10 @@ export const akashiAiLab = {
     {
       title: 'Claude Codeなどの実践勉強会',
       description: '自分の仕事や作りたいものを題材に、AIへの頼み方を試し、結果を確かめて手直しします。各自で作業しながら、行き詰まったところを相談できる回もあります。',
+    },
+    {
+      title: '親子でAIゲームづくり',
+      description: '親子で一つのゲームを作る回も開催しました。順番にAIへ希望を伝え、遊んで試しながら、機能や使い方を改善しました。',
     },
   ],
   topics: [
@@ -143,6 +148,41 @@ export const works: Work[] = [
     ],
   },
   {
+    id: 'parent-game-workshop',
+    group: 'akashi-ai-lab',
+    category: '親子向け勉強会',
+    title: '親子でAIを使い、ゲームを作って遊ぶ勉強会を開催',
+    announcementTitle: '明石のAI勉強会で、親子でゲームづくりに挑戦しました',
+    articleSlug: 'parent-child-ai-game-workshop',
+    date: '2026-10-17',
+    services: ['training'],
+    description: '子ども3名と保護者の方に参加いただき、一つのゲームを順番にAIへ指示しながら作りました。実際に遊び、機能やデザインを見直す過程で、伝え方によって結果が変わることを体験していただきました。',
+    details: {
+      context: '子どものうちからAIに触れ、やりたいことを形にする楽しさを知ってもらいたいと考えて開催した、新しい試みの親子向け勉強会です。',
+      approach: '一人がAIにゲームを作ってほしいと伝え、次の参加者が追加したい機能や直したい箇所を伝えます。変更のたびに実際に遊び、次の指示を考えるリレー形式で進めました。',
+      outcome: '参加した子どもから、言葉の選び方でゲームの内容が変わることや、希望を言葉にする難しさへの気づきを聞きました。講師自身も、みんなで試して改善する学び方を研修に生かしたいと振り返っています。',
+    },
+    references: ['x-parent-game-workshop', 'youtube-parent-game-workshop', 'youtube-parent-game-process'],
+    photos: [
+      {
+        src: '/images/parent-game-workshop-play.webp',
+        smallSrc: '/images/parent-game-workshop-play-640.webp',
+        alt: '親子向けAI勉強会で、画面に映したカーレースゲームを参加者が確認している様子',
+        width: 1280,
+        height: 960,
+        caption: 'AIで作ったゲームを実際に試す様子（当日のX投稿より）',
+      },
+      {
+        src: '/images/parent-game-workshop-group.webp',
+        smallSrc: '/images/parent-game-workshop-group-640.webp',
+        alt: '親子でAIゲームを作る勉強会に参加した方々の集合写真',
+        width: 1280,
+        height: 960,
+        caption: '勉強会の集合写真（当日のX投稿より）',
+      },
+    ],
+  },
+  {
     id: 'individual-training',
     group: 'practice',
     category: '登壇で紹介した取り組み',
@@ -157,11 +197,21 @@ export const works: Work[] = [
   {
     id: 'akashi-training-announcements',
     group: 'practice',
-    category: '地域メディアの開催告知',
-    title: '明石商工会議所で案内されたAI勉強会・質問会',
+    category: '勉強会・地域メディア掲載',
+    title: '明石商工会議所でのAI勉強会・質問会',
     services: ['training'],
-    description: '明石じゃーなるには、万壽本大嗣による2026年5月16日の体験型勉強会と6月13日のAI質問会の開催案内が掲載されています。AIへの指示や文章生成に関する質問を扱う公開の勉強会です。法人研修の提供内容と開催条件は、サービスページでご案内しています。',
-    references: ['akashi-workshop-may', 'akashi-workshop'],
+    description: '明石商工会議所で、万壽本大嗣が講師を務めるAI勉強会や質問会を開催してきました。自分の仕事に合うプロンプトの作成、業務でのAI活用、SNS原稿づくりの実践などをテーマにしています。2026年2月から7月にかけて、地域メディアの明石じゃーなるにも複数回、開催案内が掲載されました。',
+    references: ['akashi-prompt-workshop', 'akashi-workshop-march', 'akashi-workshop-may', 'akashi-workshop', 'akashi-writing-workshop-july'],
+    photos: [
+      {
+        src: '/images/akashi-chamber-ai-study.webp',
+        smallSrc: '/images/akashi-chamber-ai-study-640.webp',
+        alt: '明石商工会議所でのAI勉強会で、万壽本大嗣が参加者にパソコンを使って説明する様子',
+        width: 1280,
+        height: 1640,
+        caption: '明石商工会議所でのAI勉強会の様子',
+      },
+    ],
   },
   {
     id: 'in-house-development',

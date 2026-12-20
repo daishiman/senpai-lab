@@ -1,0 +1,19 @@
+---
+import EvidenceLinks from './EvidenceLinks.astro'
+import PhraseText from './PhraseText.astro'
+import type { EvidenceId } from '../data/evidence'
+
+interface Props {
+  label: string
+  references: EvidenceId[]
+  description?: string
+}
+
+const { label, references, description } = Astro.props
+---
+
+<details class="related-sources">
+  <summary>{label}</summary>
+  {description && <p><PhraseText text={description} /></p>}
+  <EvidenceLinks {references} />
+</details>

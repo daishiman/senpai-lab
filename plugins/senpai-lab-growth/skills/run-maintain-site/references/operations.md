@@ -77,3 +77,9 @@
 - `knowledge/local/cloudflare-updates/latest.json` はCloudflare公式文書の取得・差分・再評価待ちの記録。判断・設定適用・本番検収は `cloudflare-operations.md` と `tools/deployment/CloudflareのAI検索向け設定と検収.md` に沿って行う。
 - `knowledge/local/aio/<週>/status.json` は AIO 定点観測の状態。外部 AI の回答は観測であって根拠ではない。
 - `knowledge/monitoring/catalog.json`・`schema.sql` は監視項目と DB の定義（Git の正本）。値は `knowledge/local/analytics-history.sqlite3` に入る。
+
+## 情報のつながりの継続改善
+
+- 公開ページ追加・本文変更・週次読みもの更新の度に、関連する読みものと本文内の無料相談を確認する。検索意図の候補・優先順位は [検索意図の運用](keyword-intent.md) と照合する。
+- `site/scripts/content-journey.mjs` はビルド時に全公開ページの実リンクを解析する。管理画面の「情報のつながり」は現在の公開資産を取得して最新の版を表示する。リンク切れ、相談未到達、検索意図に存在しないページを公開手順で検証する。
+- 管理画面のクリック先・検索語・相談の実測を見て、関連情報への遷移が少ないページや支援検討から相談への移動が少ないページの文章とリンクを改善する。未取得は未確認として保持する。

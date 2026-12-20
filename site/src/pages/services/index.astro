@@ -20,7 +20,7 @@ const description = ['仕組み化・業務改善・社員研修から、課題�
         <h2 id={`service-${service.slug}`}>
           <a href={servicePath(service.slug)}>{service.title} <span class="motion-arrow" aria-hidden="true">→</span></a>
         </h2>
-        {service.description.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p><PhraseText text={paragraph} /></p>)}
+        <p><PhraseText text={service.guideDescription} /></p>
       </div>
       <div class="service-aside">
         {service.prices ? <>
@@ -37,12 +37,12 @@ const description = ['仕組み化・業務改善・社員研修から、課題�
   <div class="content-column">
     <ToolPolicy />
     <FaqSection group={faqGroups['/services/']} />
-    <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+    <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
   </div>
 </Base>
 
 <style>
-  .service-entry { padding-block: clamp(1rem, 3vw, 1.65rem); }
+  .service-entry { padding-block: var(--space-section); }
   .service-entry h2 { margin: 0 0 .35rem; }
   .service-entry h2 a { display: inline-flex; gap: .65rem; align-items: center; min-height: 44px; }
   .service-entry p { margin: 0; }

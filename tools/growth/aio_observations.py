@@ -89,6 +89,22 @@ QUESTION_ROUTES = {
     'Q286': '/services/ai-adoption/',
     'Q287': '/services/training/',
     'Q288': '/services/ai-adoption/',
+    'Q289': '/articles/ai-business-efficiency-examples/',
+    'Q290': '/articles/ai-business-efficiency-examples/',
+    'Q291': '/articles/ai-business-efficiency-examples/',
+    'Q292': '/articles/ai-harness-design/',
+    'Q293': '/services/workflows/',
+    'Q294': '/articles/ai-business-efficiency-examples/',
+    'Q295': '/articles/review-an-ai-workflow/',
+    'Q296': '/articles/review-an-ai-workflow/',
+    'Q297': '/articles/ai-business-efficiency-examples/',
+    'Q298': '/articles/ai-business-efficiency-examples/',
+    'Q299': '/articles/training-by-individual-questions/',
+    'Q300': '/services/ai-adoption/',
+    'Q301': '/services/ai-adoption/',
+    'Q302': '/services/ai-adoption/',
+    'Q303': '/services/training/',
+    'Q304': '/services/training/',
 }
 # 現行の依頼先探索。旧質問は同一条件での過去記録照合用に保持する。
 FIXED = ('Q265', 'Q287')

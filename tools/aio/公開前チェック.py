@@ -85,6 +85,8 @@ class Page(HTMLParser):
         self.workflow_markup_invalid = False
         self._workflow_steps = None
         self._workflow_step = None
+        self._workflow_description = False
+        self._workflow_description_seen = False
         self.feed(html)
 
     def handle_starttag(self, tag, attributes):
@@ -112,6 +114,13 @@ class Page(HTMLParser):
                 self.workflow_markup_invalid = True
             else:
                 self._workflow_step = (attrs["data-workflow-step"], [])
+                self._workflow_description_seen = False
+        if "data-workflow-description" in attrs:
+            if tag != "p" or self._workflow_step is None or self._workflow_description_seen or "hidden" in attrs or attrs.get("aria-hidden") == "true":
+                self.workflow_markup_invalid = True
+            else:
+                self._workflow_description_seen = True
+                self._workflow_description = True
         if tag in ("style", "script"):
             self._non_text = tag
         self.public_attributes.extend(value for key, value in attrs.items()
@@ -174,7 +183,7 @@ class Page(HTMLParser):
             self.public_text.append(data)
             if self._main:
                 self.main_text.append(data)
-            if self._workflow_step is not None:
+            if self._workflow_step is not None and self._workflow_description:
                 self._workflow_step[1].append(data)
         if self._heading is not None:
             self._heading.append(data)
@@ -188,10 +197,15 @@ class Page(HTMLParser):
             self._title.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "p" and self._workflow_description:
+            self._workflow_description = False
         if tag == "li" and self._workflow_step is not None:
+            if not self._workflow_description_seen or self._workflow_description:
+                self.workflow_markup_invalid = True
             kind, text = self._workflow_step
             self._workflow_steps.append((kind, "".join(text)))
             self._workflow_step = None
+            self._workflow_description = False
         if tag == "ol" and self._workflow_steps is not None:
             if self._workflow_step is not None:
                 self.workflow_markup_invalid = True
@@ -260,6 +274,8 @@ def verify_public_page(page, route, origin):
         expected_type = {"/": "WebSite", "/about/": "AboutPage", "/about/profile/": "ProfilePage"}.get(route)
     if expected_type and expected_type not in types:
         issues.append(f"{route} {expected_type} の構造化データがありません。")
+    if expected_type == "Article":
+        issues.extend(article_citation_issues(page, route))
     if nested:
         breadcrumbs = next((item.get("itemListElement", []) for item in page.entities
                             if isinstance(item, dict) and item.get("@type") == "BreadcrumbList"), [])
@@ -271,6 +287,19 @@ def verify_public_page(page, route, origin):
         if [item.get("position") for item in breadcrumbs] != [1, 2, 3] or parent not in page.links:
             issues.append(f"{route} パンくずリストの順番とページ内のリンクを確認してください。")
     return issues
+
+
+def article_citation_issues(page, route):
+    """記事の構造化データの出典を、実際に読める公開リンクと照合する。"""
+    article = next((item for item in page.entities if isinstance(item, dict) and item.get("@type") == "Article"), {})
+    citations = article.get("citation")
+    if not isinstance(citations, list) or not citations or any(
+        not isinstance(url, str) or not url.startswith("https://") for url in citations
+    ):
+        return [f"{route} 記事の公開出典を構造化データに指定してください。"]
+    if len(set(citations)) != len(citations) or any(url not in page.links for url in citations):
+        return [f"{route} 記事の出典に重複、または本文のリンクとの不一致があります。"]
+    return []
 
 
 def structured_text(value):
@@ -533,6 +562,20 @@ def sitemap_urls(content):
     return urls
 
 
+def llms_issues(content, origin, routes):
+    """AI向けの参照先に、正規URLのサービスと読みものが掲載されているか確認する。"""
+    if not origin:
+        return [] if content.strip() == "確認用プレビュー" else ["プレビューのllms.txtに公開情報があります。"]
+    links = re.findall(r"(?m)^- \[[^\]]+\]\(([^)\s]+)\)", content)
+    available = {origin + route for route in routes}
+    required = {origin + route for route in routes if route.startswith(("/services/", "/articles/"))
+                and route.strip("/").count("/") == 1}
+    required.update(origin + route for route in ("/about/profile/", "/contact/", "/faq/", "/works/", "/works/practice/") if route in routes)
+    if len(links) != len(set(links)) or not required.issubset(links) or not set(links).issubset(available):
+        return ["llms.txtの正規URLに欠落・重複・公開ページとの不一致があります。"]
+    return []
+
+
 def verify(dist, origin, expected_routes=("/",)):
     pages = {}
     emitted_routes = set()
@@ -587,6 +630,12 @@ def verify(dist, origin, expected_routes=("/",)):
     if not robots.is_file() or not sitemap.is_file():
         return failures + ["robots.txtとサイトマップをビルドに含めてください。"], len(pages)
     failures.extend(robots_issues(robots.read_text(encoding="utf-8"), origin))
+    if "/articles/" in expected_routes:
+        llms = dist / "llms.txt"
+        if llms.is_file():
+            failures.extend(llms_issues(llms.read_text(encoding="utf-8"), origin, pages))
+        else:
+            failures.append("llms.txtをビルドに含めてください。")
 
     try:
         urls = sitemap_urls(sitemap.read_bytes())

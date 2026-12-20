@@ -1,11 +1,14 @@
 # resource-map.yaml — run-maintain-site の段階的開示の索引。
 # 必要な局面で必要なファイルだけを開くために使う。正本は各ファイルで、ここには要約だけを書く。
 version: 1
-last_updated: 2026-12-19
+last_updated: 2026-12-20
 resources:
   - file: operations.md
     topic: サブコマンドごとの外部への影響・実行する主体（スキル／定期ジョブ）・書き込む場所、非公開設定の中身、記録の読み方
     read_when: 最初に読む。依頼が collect や配信を求めているとき / 記録のどこを読めばよいか迷ったとき
+  - file: keyword-intent.md
+    topic: 地域検索・検索意図マップ・情報のつながり・初回無料相談の導線と継続観測
+    read_when: 検索語や公開情報、関連記事、相談導線を更新するとき
   - file: cloudflare-operations.md
     topic: Cloudflare公式情報の取得、施策の再評価・適用・検収、費用と権限
     read_when: Cloudflare公式情報・検索露出や公開状況を調べるとき / 日次と週次の更新内容を判断するとき
@@ -35,6 +38,7 @@ machine_readable:
 human_readable:
   - operations.md
   - cloudflare-operations.md
+  - keyword-intent.md
   - ../prompts/R1-operate.md
   - ../prompts/R2-report.md
   - ../prompts/R3-weekly-essence.md

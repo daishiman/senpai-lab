@@ -24,7 +24,7 @@ const extra = pageOverrides[Astro.url.pathname]?.intro
 </div>
 
 <style>
-  .compact { padding-top: .75rem; }
+  .compact { padding-top: clamp(1.75rem, 3.5vw, 3.25rem); }
   .intro .intro-eyebrow { color: var(--accent); font-weight: 700; }
   .phrase-title > span { display: inline-block; max-width: 100%; }
   .compact .phrase-title > span { display: block; }

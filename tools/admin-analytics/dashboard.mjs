@@ -1,4 +1,6 @@
+import { renderContentJourney } from './content-journey.mjs';
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
+import site from '../../site/src/data/site.json' with { type: 'json' };
 import interest from '../../site/src/data/interest.json' with { type: 'json' };
 import { badge, change, chartStyles, dataTable, escape, finite, lineChart, meter, number, rankedBars, rate, shortDate, statTile } from './charts.mjs';
 import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles } from './layout.mjs';
@@ -255,14 +257,23 @@ function aiNote(note) {
       .filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl></aside>`;
 }
 
+// 観測と施策の原文を保ち、長い説明は文単位で読みやすくする。
+function prose(value) {
+  const sentences = String(value ?? '').split(/(?<=。)(?![」』）])|\n+/u).map(part => part.trim()).filter(Boolean);
+  return sentences.length > 1
+    ? `<ul class="fact-points">${sentences.map(part => `<li>${escape(part)}</li>`).join('')}</ul>`
+    : escape(sentences[0] ?? '—');
+}
+
 function actionCard(rec, note, rankNumber, records = []) {
   const id = anchor(rec.id);
   return `<article class="action"${id ? ` id="${id}"` : ''}>
-    <div class="action-head"><span class="priority"><strong>${number(rankNumber)}</strong><small>優先順</small></span><span class="muted">${escape(rec.priority_reason ?? '観測された課題から順に確認')}</span></div>
-    <p class="chips"><span class="chip">${escape(rec.area_label)}</span>${badge(AUTOMATION[rec.automation] ?? 'neutral', rec.automation_label ?? '対応方法 不明')}<span class="chip">${escape(EFFORT[rec.effort] ?? '工数 不明')}</span></p>
-    <h3>${escape(rec.title)}</h3>
-    <dl class="facts"><div><dt>なぜ</dt><dd>${escape(rec.why)}</dd></div><div><dt>どう進める</dt><dd>${escape(rec.how)}</dd></div><div><dt>成果の見方</dt><dd>${escape(rec.metric)}</dd></div><div><dt>根拠（観測データ）</dt><dd>${list(rec.evidence).map(escape).join('<br>') || '—'}</dd></div></dl>
-    ${note ? aiNote(note) : ''}${recordTrail(records)}</article>`;
+    <div class="action-head"><span class="priority"><strong>${number(rankNumber)}</strong><small>優先順</small></span><div><h3>${escape(rec.title)}</h3>
+    <p class="chips"><span class="chip">${escape(rec.area_label)}</span>${badge(AUTOMATION[rec.automation] ?? 'neutral', rec.automation_label ?? '対応方法 不明')}<span class="chip">${escape(EFFORT[rec.effort] ?? '工数 不明')}</span></p></div></div>
+    <dl class="facts action-facts"><div><dt>理由</dt><dd>${prose(rec.why)}</dd></div><div><dt>進め方</dt><dd>${prose(rec.how)}</dd></div><div><dt>確認する指標</dt><dd>${prose(rec.metric)}</dd></div></dl>
+    <details class="action-details"><summary>根拠・判断の記録を見る${records.length ? `（${records.length}件）` : ''}</summary>
+      <dl class="facts action-facts"><div><dt>優先度の理由</dt><dd>${prose(rec.priority_reason ?? '観測された課題から順に確認')}</dd></div><div><dt>根拠（観測データ）</dt><dd>${list(rec.evidence).length ? `<ul class="fact-points">${list(rec.evidence).map(item => `<li>${escape(item)}</li>`).join('')}</ul>` : '—'}</dd></div></dl>
+      ${note ? aiNote(note) : ''}${recordTrail(records)}</details></article>`;
 }
 
 function hero(rec, notes) {
@@ -282,7 +293,7 @@ function actions(recs, ai, notes, records = new Map()) {
     : `<p class="ai-pending">${badge('neutral', 'AIの見立て')}${escape(ai.detail || '週次のAI分析待ち')}</p>`;
   const cards = (items, offset = 0) => items.map((rec, index) => actionCard(rec, notes[rec.id], index + 1 + offset, records.get(rec.id) ?? [])).join('');
   const rest = recs.slice(3);
-  return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データだけから優先度を算出しています。AIの見立ては週1回の推論で、根拠には使いません。料金・サービス内容・成果の表現は自動で変更しません。</p>${summary}
+  return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データに基づく優先順。AIの見立ては週次で更新します。</p>${summary}
     ${recs.length ? `<div class="actions">${cards(recs.slice(0, 3))}</div>` : '<p>現在のデータから優先すべき施策はありません。</p>'}
     ${rest.length ? `<details class="more"><summary>ほかの施策 ${rest.length}件</summary><div class="actions">${cards(rest, 3)}</div></details>` : ''}</section>`;
 }
@@ -361,22 +372,24 @@ function publicSearchObservations(record, surface) {
 
 function searchCycleSection(cycle) {
   if (!cycle?.date) return '';
-  const providerNames = {claude:'Claude Code',codex:'Codex',grok:'Grok',gemini:'Gemini CLI','claude-web':'Claude Web','gemini-web':'Gemini Web','chatgpt-web':'ChatGPT Web','google-ai-mode':'Google AIモード',web:'Web検索（検索ツール）',google:'Google通常検索'};
+  const providerNames = {claude:'Claude Code',codex:'Codex',grok:'Grok CLI',gemini:'Gemini CLI','claude-web':'Claude','gemini-web':'Gemini','chatgpt-web':'ChatGPT','grok-web':'Grok','google-ai-mode':'Google AIモード',web:'Web検索（検索ツール）',google:'Google通常検索'};
   const providerName = value => providerNames[value] || value;
   const runs = list(cycle.runs);
   const today = runs.filter(row => row.date === cycle.date);
   const slots = list(cycle.scheduled_hours).map(hour => {
     const run = today.find(row => row.slot === hour);
-    if (!run) return [`${hour}:00`,'未実施','—','—'];
+    if (!run) return [`${hour}:00`,'未実施','—','—','—'];
     const providers = list(run.providers);
-    const ai = providers.filter(row => !['web','google'].includes(row.provider));
-    const web = providers.filter(row => ['web','google'].includes(row.provider));
+    const fallback = providers.filter(row => row.role === 'fallback');
+    const primary = providers.filter(row => row.role !== 'fallback');
+    const ai = primary.filter(row => !['web','google'].includes(row.provider));
+    const web = primary.filter(row => ['web','google'].includes(row.provider));
     const counts = values => `${values.reduce((sum,row)=>sum+row.observed,0)}/${values.reduce((sum,row)=>sum+row.planned,0)}`;
     const state = run.status === 'ok' ? '取得完了' : run.status === 'running' ? '実行中' : '一部未確認';
-    return [`${hour}:00`,run.active === false ? `旧条件・${state}` : state,counts(ai),counts(web)];
+    return [`${hour}:00`,run.active === false ? `旧条件・${state}` : state,counts(ai),counts(web),fallback.length ? counts(fallback) : '—'];
   });
   const byRun = runs.slice().reverse().flatMap(run=>list(run.providers).map(row=>[
-    `${run.date} ${run.slot}:00`,providerName(row.provider),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
+    `${run.date} ${run.slot}:00`,providerName(row.provider),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
   ]));
   const observationRows = values => list(values).map(row=>[
     `${row.id} ${row.query}`,providerName(row.provider),row.target_hit ? '対象ページあり' : row.hit ? '他の公式ページあり' : '確認範囲に表示なし',
@@ -407,11 +420,11 @@ function searchCycleSection(cycle) {
   if (object(metrics.ga4)) metricRows.push(['トップの相談リンク（クリック / 表示）',contact(ga.previous),contact(ga.current),'取得条件に合わせた比較']);
   const failures = today.flatMap(run=>Object.entries(object(run.failures)?run.failures:{}).map(([key,value])=>[`${run.slot}:00`,providerName(key),value]));
   return `<section id="search-cycle"><h2>1日3回の検索と日次改善</h2>
-  <p>明石・神戸・兵庫県でAI導入や法人研修の依頼先を探す経営者・社員を想定し、媒体ごとにAI質問8問・Web検索12語を観測します。</p>
-  ${dataTable(['時刻','検索の状態','AIの確認/予定','Webの確認/予定'],slots,{text:[1,2,3]})}
+  <p>ChatGPT・Gemini・Claude・Grok・Google AIモードを優先。通常検索はGoogleで観測し、未取得分は既存の利用枠で補完します。</p>
+  ${dataTable(['時刻','検索の状態','Web版AI 確認/予定','Google検索 確認/予定','補完 確認/予定'],slots,{text:[1,2,3,4]})}
   ${questionRows.length ? `<details class="more"><summary>現在のAI質問（文章・${questionRows.length}問）</summary>${catalogTable(questionRows)}</details>` : ''}
   ${webRows.length ? `<details class="more"><summary>現在のWeb検索語（短語・${webRows.length}語）</summary>${catalogTable(webRows)}</details>` : ''}
-  ${verification.length ? `<details class="more"><summary>改版後の別途確認（${verification.length}件）</summary><p class="muted">${escape(cycle.verification.date)}・定期観測の集計とは別の確認です。</p>${dataTable(['媒体','質問・検索ID','公式URL'],verification.map(row=>[providerName(row.provider),row.id,row.hit === true ? '掲載あり' : row.hit === false ? '確認範囲に表示なし' : '未確認']),{text:[1,2]})}</details>` : ''}
+  ${verification.length ? `<details class="more"><summary>改版後の別途確認（${verification.length}件）</summary><p class="muted">${escape(cycle.verification.date)}・定期観測の集計とは別の確認です。</p>${dataTable(['媒体','質問・検索語','公式URL','確認内容'],verification.map(row=>[providerName(row.provider),row.query ?? row.id,row.hit === true ? '掲載あり' : row.hit === false ? '確認範囲に表示なし' : '未確認',row.detail ?? '—']),{text:[1,2,3]})}</details>` : ''}
   <p class="muted">21:30の統合改善・${escape(stateLabels[improvement.status] || '実行待ち')} ${escape(improvement.detail || '')}</p>
   ${metricRows.length ? dataTable(['統合する実測','前期間','今期間','確認範囲'],metricRows,{text:[1,2,3]}) : ''}
   ${improvement.path ? `<p>改善対象 ${escape(improvement.path)}・次の評価 ${escape(improvement.next_evaluation || '待機')}</p>` : ''}
@@ -427,11 +440,13 @@ function searchFindingsSection(findings) {
   const rows = list(findings?.items);
   if (!rows.length) return '';
   return `<section id="search-findings"><h2>検索で表示される・されない要因と改善方針</h2><p class="muted">調査 ${escape(findings.date)}・参考サイト ${escape(findings.reference)}。実測と改善仮説、公開に必要な材料を確認できます。</p>
-    <div class="actions">${rows.map(row=>`<article class="action"><p class="chips">${badge(row.status === '対応必要' ? 'warning' : 'neutral', row.status)}</p><h3>${escape(row.title)}</h3><dl class="facts">
-      <div><dt>観測・参考サイトとの差分</dt><dd>${escape(row.observation)}</dd></div><div><dt>要因・不足情報</dt><dd>${escape(row.gap)}</dd></div>
-      <div><dt>改善の取り組み</dt><dd>${escape(row.action)}</dd></div><div><dt>確かめ方</dt><dd>${escape(row.validation)}</dd></div>
-      ${row.effect ? `<div><dt>効果の判定</dt><dd>${escape(row.effect)}</dd></div>` : ''}
-      <div><dt>根拠</dt><dd>${list(row.sources).map(source => typeof source === 'string' && source.startsWith('https://') ? `<a href="${escape(source)}" rel="noreferrer">${escape(source)}</a>` : escape(source)).join('<br>')}</dd></div></dl></article>`).join('')}</div></section>`;
+    <div class="actions">${rows.map(row=>`<article class="action"><div><h3>${escape(row.title)}</h3><p class="chips">${badge(row.status === '対応必要' ? 'warning' : 'neutral', row.status)}</p></div><dl class="facts action-facts">
+      <div><dt>要因・不足情報</dt><dd>${prose(row.gap)}</dd></div>
+      <div><dt>改善の取り組み</dt><dd>${prose(row.action)}</dd></div><div><dt>確かめ方</dt><dd>${prose(row.validation)}</dd></div></dl>
+      <details class="action-details"><summary>観測と根拠を見る</summary><dl class="facts action-facts">
+      <div><dt>観測・差分</dt><dd>${prose(row.observation)}</dd></div>
+      ${row.effect ? `<div><dt>効果の判定</dt><dd>${prose(row.effect)}</dd></div>` : ''}
+      <div><dt>根拠</dt><dd>${list(row.sources).map(source => typeof source === 'string' && source.startsWith('https://') ? `<a href="${escape(source)}" rel="noreferrer">${escape(source)}</a>` : escape(source)).join('<br>')}</dd></div></dl></details></article>`).join('')}</div></section>`;
 }
 
 function essenceSection(essence, readings) {
@@ -582,7 +597,7 @@ export function validAnalyticsSnapshot(snapshot) {
   return object(snapshot) && [1, 2, 3].includes(snapshot.version) && snapshot.origin === 'https://senpai-lab.com' && object(snapshot.scopes) && Array.isArray(snapshot.configured);
 }
 
-export function adminDashboard(input, params = new URLSearchParams(), contacts = null, message = '', cases = null, operations = null, emailLogin = false) {
+export function adminDashboard(input, params = new URLSearchParams(), contacts = null, message = '', cases = null, operations = null, emailLogin = false, journey = null) {
   const snapshot = input ?? { version: 1, origin: 'https://senpai-lab.com', configured: [], scopes: {} };
   if (!validAnalyticsSnapshot(snapshot)) throw new Error('集計形式が不正');
   const requested = params.get('view');
@@ -611,6 +626,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'people': body = renderPeoplePage(contacts); break;
     case 'actions': body = contactAction(contacts, cases) + actions(recs, ai, notes, recordsByRecommendation(list(insights.improvements).filter(object))); break;
     case 'essence': body = essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object)); break;
+    case 'journey': body = renderContentJourney(journey, scopes.ga4); break;
     case 'improvements': body = improvementSection(list(insights.improvements).filter(object), recs); break;
     case 'system': body = systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations) + monitorHistory(snapshot.history ?? insights.history); break;
     default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases);
@@ -619,13 +635,13 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
 }
 
 export function document(title, body, workspace = false) {
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escape(title)} | senpai-lab</title><style>
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${escape(title)} | ${escape(site.brand)}</title><style>
 :root{color-scheme:light;--page:${theme.page};--surface:${theme.surface};--alt:${theme.surfaceAlt};--ink:${theme.text};--muted:${theme.muted};--accent:${theme.accent};--accent-hover:${theme.accentHover};--on-accent:${theme.accentText};--border:${theme.border};--warning:${theme.warning};--danger:${theme.danger}}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:64px}body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans",Meiryo,sans-serif;background:var(--page);color:var(--ink);line-height:1.6}header{background:var(--surface);border-bottom:1px solid var(--border)}header nav{max-width:1120px;margin:auto;padding:14px clamp(16px,4vw,32px);display:flex;align-items:center;justify-content:space-between;gap:16px}a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}main{max-width:1120px;margin:auto;padding:clamp(16px,4vw,32px)}h1,h2,h3,h4{line-height:1.35;margin:0 0 12px;word-break:auto-phrase}h1{font-size:clamp(28px,5vw,38px)}h2{font-size:23px}h3{font-size:17px}h4{font-size:15px;margin-top:16px}main>section{background:var(--surface);padding:clamp(14px,3vw,28px);border:1px solid var(--border);border-radius:16px;margin:24px 0}section section{margin:24px 0}.muted,small{color:var(--muted)}.notice{background:var(--alt);border-left:4px solid var(--accent);padding:12px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;margin:16px 0}.metric{border:1px solid var(--border);border-radius:12px;padding:16px;display:grid;gap:3px}.metric strong{font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:300px}th,td{text-align:left;border-bottom:1px solid var(--border);padding:10px;overflow-wrap:anywhere}thead th{background:var(--alt)}tbody th{font-weight:normal}.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}footer{padding:12px 0;font-size:14px}
 .hero{margin-top:16px;padding:18px;border-radius:14px;border:2px solid var(--accent);background:var(--surface)}.hero-label{margin:0 0 8px;font-size:13px;font-weight:700;color:var(--accent);letter-spacing:.04em}.hero-body{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start}.hero h3{font-size:20px}.hero p{margin:6px 0}
 .priority{display:grid;justify-items:center;min-width:64px;padding:8px;border-radius:12px;background:var(--alt)}.priority strong{font-size:30px;line-height:1;font-variant-numeric:tabular-nums}.priority small{font-size:11px}
 .next-step{display:grid;gap:2px;padding:10px 12px;border-radius:10px;background:var(--alt)}.next-step strong{font-size:13px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:0;list-style:none}.chip{display:inline-block;padding:2px 10px;border:1px solid var(--border);border-radius:999px;font-size:13px;background:var(--surface)}
-.actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;margin-top:14px}.action{padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--surface);display:grid;gap:8px;align-content:start}.action-head{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center}
+.journey-pages{display:grid;gap:8px}.journey-page{border:1px solid var(--border);border-radius:8px;padding:8px 12px}.journey-page summary{cursor:pointer;line-height:1.6;padding-block:6px}.journey-edges{list-style:none;padding:0;margin:8px 0}.journey-edges li{border-top:1px solid var(--border);padding:9px 0;overflow-wrap:anywhere}.journey-edges small{display:block}.journey-edges .muted{font-size:13px}.actions{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:16px}.action{min-width:0;padding:clamp(14px,2vw,24px);border:1px solid var(--border);border-radius:12px;background:var(--surface);display:grid;gap:12px;align-content:start}.action-head{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:start}.action-head h3{font-size:clamp(17px,2vw,21px);margin:0 0 8px}.action-head .priority{padding:7px;min-width:46px;border-radius:8px}.action-head .priority strong{font-size:24px}.action-head .priority small{font-size:10px}.action-head .chips{margin:0}.action-facts{gap:8px}.facts.action-facts>div{display:grid;grid-template-columns:minmax(0,7em) minmax(0,1fr);gap:12px;align-items:baseline}.action-facts dt{font-size:13px}.fact-points{margin:0;padding-inline-start:1.25em}.fact-points li+li{margin-top:4px}.action-details{border-top:1px solid var(--border);padding-top:8px}.action-details>summary{cursor:pointer;color:var(--accent);font-weight:650;min-height:36px;line-height:1.6;padding-block:5px}.action-details[open]>summary{margin-bottom:8px}.action-details .action-records{margin-top:12px}@media(max-width:620px){.facts.action-facts>div{grid-template-columns:1fr;gap:2px}.action-head{gap:8px}}
 .facts{margin:0;display:grid;gap:8px}.facts div{display:grid;gap:2px}.facts dt{font-size:12px;font-weight:700;color:var(--muted)}.facts dd{margin:0;overflow-wrap:anywhere}
 .ai-note{margin-top:4px;padding:12px 14px;border:1.5px dashed var(--accent);border-radius:12px;background:color-mix(in srgb,var(--accent) 5%,var(--surface))}.ai-label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;font-size:13px;font-weight:700}.ai-label small{font-weight:normal}.ai-mark{display:inline-grid;place-items:center;padding:0 6px;height:20px;border-radius:6px;background:var(--accent);color:var(--on-accent);font-size:11px;letter-spacing:.05em}.ai-summary{margin:12px 0}.ai-pending{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .more{margin-top:14px}.more>summary{cursor:pointer;color:var(--accent);font-weight:700}
@@ -635,7 +651,7 @@ export function document(title, body, workspace = false) {
 .timeline{list-style:none;margin:0;padding:0 0 0 16px;border-left:2px solid var(--border);display:grid;gap:16px}.timeline li{position:relative}.timeline li::before{content:"";position:absolute;left:-23px;top:8px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--accent)}.when{margin:0 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .core{margin:8px 0;padding:10px 14px;border-left:4px solid var(--accent);background:var(--alt);border-radius:0 10px 10px 0;font-weight:700}.core small{display:block;font-weight:normal;font-size:12px}
 .essence ul:not(.chips){padding-left:1.2em;margin:0}
-.improvement{padding:14px 0;border-bottom:1px solid var(--border)}.improvement code{font-size:13px;overflow-wrap:anywhere}.steps{list-style:none;margin:8px 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:8px}.steps li{display:grid;gap:4px;justify-items:start;align-content:start;padding:8px;border:1px solid var(--border);border-radius:10px}.steps small{font-size:12px;overflow-wrap:anywhere}
+.improvement{padding:14px 0;border-bottom:1px solid var(--border)}.improvement code{font-size:13px;overflow-wrap:anywhere}.steps{list-style:none;margin:8px 0;padding:0;display:grid;gap:6px}.steps li{display:grid;grid-template-columns:minmax(0,8.5em) minmax(0,1fr);gap:8px;justify-items:start;align-items:start;padding:8px 0;border-bottom:1px solid var(--border)}.steps small{font-size:12px;overflow-wrap:anywhere}
 .effect{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;font-variant-numeric:tabular-nums}.effect strong{font-size:20px}.effect small{flex-basis:100%}
 .source-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:8px;margin:12px 0}.source-facts div{padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--alt)}.source-facts dt{font-size:12px;font-weight:700;color:var(--muted)}.source-facts dd{margin:0;font-size:14px;overflow-wrap:anywhere}
 .action-records{border-top:1px solid var(--border);padding-top:10px}.action-records h4{margin:0 0 6px;font-size:14px}.action-records ol{list-style:none;margin:0;padding:0;display:grid;gap:8px}.action-records li{padding:8px 10px;border:1px solid var(--border);border-radius:10px}.action-records p{margin:0}.record-facts{gap:4px;margin-top:6px}.record-facts div{grid-template-columns:4.5em minmax(0,1fr);gap:8px}.record-facts dd{font-size:14px;word-break:auto-phrase}
@@ -646,5 +662,5 @@ export function document(title, body, workspace = false) {
 @media (max-width:520px){.hero-body{grid-template-columns:1fr}.aio li{grid-template-columns:1fr}.status-list div{grid-template-columns:1fr}}
 ${chartStyles}
 ${workspace ? `${adminLayoutStyles}\n${historyStyles}\n${analyticsPageStyles}\n${contactStyles}\n${caseStyles}\n.overview-next{display:grid;grid-template-columns:1fr 1.5fr;gap:16px;align-items:stretch}.overview-next>section{background:var(--surface);padding:20px;border:1px solid var(--border);border-radius:12px;min-width:0}.overview-next .tiles{grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px}.overview-next .tile{padding:12px}.overview-next .tile-value{font-size:25px}.overview-next .hero{margin:8px 0 0;padding:12px;border-width:1px}.overview-next .hero-label{display:none}@media(max-width:1090px){.overview-next{grid-template-columns:1fr}.overview-next>section{padding:16px}}\n.local-mode{margin:8px 0 0;padding:6px 12px;background:var(--alt);border:1px solid var(--accent);border-radius:6px;color:var(--accent)}.preview-mode{margin:12px 0 0;padding:8px 12px;background:color-mix(in srgb,var(--warning) 8%,var(--surface));border:1px solid var(--warning);border-radius:6px;font-weight:600;color:var(--warning)}` : ''}
-</style></head><body>${workspace ? body : `<header><nav><strong>senpai-lab 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}</body></html>`;
+</style></head><body>${workspace ? body : `<header><nav><strong>${escape(site.brand)} 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}</body></html>`;
 }

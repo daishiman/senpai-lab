@@ -106,7 +106,7 @@ const structuredData = !site.preview && entity
           <ul>
             <li><a href="/services/">サービス・料金</a></li>
             <li><a href="/faq/">よくある質問</a></li>
-            <li><a class="footer-contact" href="/contact/" data-interest-link="footer_contact">相談する <span class="motion-arrow" aria-hidden="true">→</span></a></li>
+            <li><a class="footer-contact" href="/contact/" data-interest-link="footer_contact">{site.contact.label} <span class="motion-arrow" aria-hidden="true">→</span></a></li>
           </ul>
         </div>
         <div class="footer-group">
@@ -167,8 +167,12 @@ const structuredData = !site.preview && entity
     --prose-measure: 40ic;
     --site-frame: 108rem;
     --reading-column: 42rem;
-    --column-gap: clamp(1.5rem, 3vw, 2.5rem);
-    --frame-gutter: clamp(1rem, 2.5vw, 1.75rem);
+    --column-gap: clamp(1.75rem, 3.6vw, 3.5rem);
+    --frame-gutter: clamp(1.25rem, 3vw, 2.5rem);
+    --space-section: clamp(2.5rem, 5.5vw, 5.75rem);
+    --space-group: clamp(1.25rem, 2.5vw, 2.25rem);
+    --space-card: clamp(1.15rem, 2.2vw, 2rem);
+    --space-heading: clamp(1.15rem, 2vw, 1.75rem);
     --content-inset: 0rem;
     --outline-columns: minmax(0, var(--reading-column)) minmax(0, 1fr);
     --type-h1: clamp(2.05rem, 4.6vw, 3.3rem);
@@ -238,14 +242,14 @@ const structuredData = !site.preview && entity
   main { min-height: 68vh; padding-block: 1.15rem clamp(3rem, 6vw, 6rem); font-size: var(--type-body); }
   main.full-width-main { padding-block: 0; }
   .preview-note { color: var(--muted); font-size: .72rem; white-space: nowrap; }
-  .intro { padding-block: clamp(1.7rem, 5vw, 3.5rem) clamp(1.65rem, 4vw, 2.9rem); }
-  .intro p { margin-block: .8rem 0; color: var(--muted); font-size: var(--type-lead); }
-  .intro p + p { margin-block-start: .55rem; }
+  .intro { padding-block: clamp(2rem, 5vw, 4.5rem) clamp(2.25rem, 4vw, 4rem); }
+  .intro p { margin-block: var(--space-heading) 0; color: var(--muted); font-size: var(--type-lead); }
+  .intro p + p { margin-block-start: .8rem; }
   .intro .eyebrow { margin: 0 0 .65rem; font-size: var(--type-label); }
   main:not(.full-width-main) .intro > :where(:not(h1, .eyebrow)) { margin-inline-start: var(--content-inset); }
   h1, h2, h3, h4 { color: var(--text); font-family: var(--font-display); font-weight: 600; font-feature-settings: "palt"; word-break: auto-phrase; }
   h1 { margin: 0; font-size: var(--type-h1); line-height: 1.24; text-wrap: balance; }
-  h2 { margin: 0 0 1.15rem; font-size: var(--type-h2); line-height: 1.38; }
+  h2 { margin: 0 0 var(--space-heading); font-size: var(--type-h2); line-height: 1.38; }
   h3 { margin: 0; font-size: var(--type-h3); line-height: 1.45; }
   h4 { margin: 0 0 .45rem; font-size: var(--type-h4); line-height: 1.55; }
   main :where(p, dd, li:not(:has(*)), li:has(> .phrase-text):not(:has(> ul, > ol))) {
@@ -254,11 +258,11 @@ const structuredData = !site.preview && entity
     word-break: auto-phrase;
     text-wrap: pretty;
   }
-  main section { padding-block: clamp(1.75rem, 4vw, 3rem); border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
+  main section { padding-block: var(--space-section); border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
   li + li { margin-top: .3rem; }
   .subtle { color: var(--muted); font-size: var(--type-small); line-height: 1.65; }
   .eyebrow { margin: 0 0 .45rem; color: var(--muted); font-size: var(--type-label); font-weight: 700; }
-  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; padding: clamp(1rem, 3vw, 1.5rem); }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; padding: var(--space-card); }
   .action { display: inline-flex; justify-content: center; align-items: center; gap: .7rem; min-height: 48px; padding: .6rem 1.25rem; border-radius: 2rem; background: var(--accent); color: var(--accent-text); font-weight: 600; text-decoration: none; }
   .action:hover { background: var(--accent-hover); color: var(--accent-text); }
   .action-secondary { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); }
@@ -271,7 +275,7 @@ const structuredData = !site.preview && entity
   .related-sources:not(details) { padding-block-start: .65rem; }
   .related-sources summary { cursor: pointer; padding-block: .65rem; min-height: 44px; color: var(--accent); font-weight: 650; }
   .site-footer { background: var(--surface); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
-  .footer-nav { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: clamp(1.25rem, 4vw, 3.5rem); padding-block: clamp(1.5rem, 3vw, 2.75rem); }
+  .footer-nav { display: grid; grid-template-columns: 1fr 1fr 1.35fr; gap: clamp(1.25rem, 4vw, 3.5rem); padding-block: clamp(2rem, 4vw, 4rem); }
   .footer-group { min-width: 0; }
   .footer-group h2 { font: 650 .95rem/1.5 var(--font-ui); margin: 0 0 .35rem; }
   .footer-group ul { list-style: none; padding: 0; margin: 0; }
@@ -315,18 +319,11 @@ const structuredData = !site.preview && entity
     html {
       --reading-column: clamp(42rem, 58vw, 56rem);
       --content-inset: clamp(1.25rem, 2.5vw, 3rem);
-      --outline-columns: minmax(0, 1fr) clamp(15rem, 24vw, 24rem);
+      --outline-columns: minmax(0, 1fr) clamp(15rem, 19vw, 20rem);
     }
   }
   @media (min-width: 1200px) {
     html { --frame-gutter: clamp(1rem, 3vw, 3.25rem); }
-  }
-  /* SNS欄を右端の縦列（幅45px）にする範囲。本文とヘッダーが列の下に入らない余白を取る。 */
-  @media (min-width: 1200px) and (min-height: 600px) {
-    html { --dock-block: 0px; --frame-gutter: 4rem; }
-  }
-  @media print {
-    html { --dock-block: 0px; }
   }
   @media (max-width: 800px) {
     html {
@@ -337,6 +334,9 @@ const structuredData = !site.preview && entity
     }
     .masthead { align-items: flex-start; flex-direction: column; gap: .15rem; padding-block: .65rem .35rem; }
     .brand-line { width: 100%; justify-content: space-between; }
+  }
+  @media (max-width: 359px) {
+    html { --frame-gutter: 1rem; }
   }
   @media (max-width: 1023px) {
     .content-split { grid-template-columns: minmax(0, 1fr); width: min(100%, var(--reading-column)); }

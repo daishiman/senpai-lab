@@ -1,6 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro'
-import { evidence, serviceEvidence } from '../../data/evidence'
+import { serviceEvidence } from '../../data/evidence'
+import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import PageOutline from '../../components/PageOutline.astro'
@@ -9,10 +10,11 @@ import ServicePricing from '../../components/ServicePricing.astro'
 import ServiceSection from '../../components/ServiceSection.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
-import { articlePath, articles } from '../../data/articles'
+import { articleLink, articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { workPath, works } from '../../data/works'
 import { canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { sentenceSegments } from '../../lib/phrase-text'
 import type { InferGetStaticPropsType } from 'astro'
 
 export function getStaticPaths() {
@@ -22,7 +24,14 @@ export function getStaticPaths() {
 type Props = InferGetStaticPropsType<typeof getStaticPaths>
 const { service } = Astro.props
 const faq = getFaqGroup(servicePath(service.slug))
-const reading = articles.filter(article => article.service === service.slug)
+const supportReadingSlugs = [
+  ...(['workflows', 'ai-adoption'].includes(service.slug) ? ['ai-business-efficiency-examples'] : []),
+  ...(service.slug === 'workflows' ? ['review-an-ai-workflow'] : []),
+]
+const supportReadings = supportReadingSlugs.map(articleLink)
+const rationaleReading = service.rationale ? 'training-by-individual-questions' : undefined
+const linkedReadings = new Set([rationaleReading, ...supportReadingSlugs])
+const reading = articles.filter(article => article.service === service.slug && !linkedReadings.has(article.slug))
 const cases = works.filter(item => item.services.includes(service.slug))
 const relatedServices = servicesInDisplayOrder.filter(item => item.slug !== service.slug)
 const outline = [
@@ -38,12 +47,15 @@ const outline = [
   { href: '#service-area', label: '対応地域' },
 ]
 const searchTitle = service.slug === 'ai-adoption'
-  ? '明石のAI導入支援・業務改善｜中小企業向け'
-  : `${service.searchName}｜明石・神戸・兵庫・大阪`
+  ? '明石のAI導入支援・業務改善｜企業・事業者向け'
+  : service.slug === 'workflows'
+    ? 'AI業務自動化・AIエージェント構築支援｜明石・神戸・兵庫・大阪'
+    : `${service.searchName}｜明石・神戸・兵庫・大阪`
 const description = [service.description, site.profile.serviceArea].filter(Boolean).join('')
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'Service',
+  '@id': canonicalUrl(servicePath(service.slug)),
   name: service.title,
   serviceType: service.searchName,
   description,
@@ -52,12 +64,12 @@ const entity = {
   brand: { '@type': 'Brand', name: site.brand, url: canonicalUrl('/') },
   provider: { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url },
   availableChannel: { '@type': 'ServiceChannel', serviceUrl: canonicalUrl('/contact/') },
-  audience: { '@type': 'BusinessAudience', audienceType: '中小企業' },
+  audience: { '@type': 'BusinessAudience', audienceType: '企業・事業者' },
   offers: service.prices?.map(price => ({
     '@type': 'Offer',
     name: price.name,
     url: canonicalUrl(`${servicePath(service.slug)}#agreement`),
-    description: [price.detail, price.unit === 'month' && price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', price.estimateNote].filter(Boolean).join(' '),
+    description: [price.detail, service.agreement.sharedPlanSupport, price.unit === 'month' && price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', price.estimateNote].filter(Boolean).join(' '),
     priceSpecification: {
       '@type': 'UnitPriceSpecification',
       minPrice: price.amount,
@@ -73,9 +85,8 @@ const entity = {
   <div class="service-layout content-split with-outline">
     <div class="service-intro">
       <PageIntro title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・兵庫・大阪の企業向け｜${service.searchName}`} description={service.description} compact>
-        <p>提供者 <a class="text-link" href="/about/profile/">{site.brand} 代表 {site.profile.name}</a></p>
         <div class="intro-actions">
-          <a class="action" href="/contact/">相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
           <a class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></a>
         </div>
       </PageIntro>
@@ -86,58 +97,60 @@ const entity = {
         <ul class="scenarios">{service.scenarios.map(scenario => <li><PhraseText text={scenario} /></li>)}</ul>
       </ServiceSection>
       {service.rationale && <ServiceSection id="why-this-format" title="一人ひとりに合う研修を行う理由">
-        {service.rationale.map(paragraph => <p><PhraseText text={paragraph} /></p>)}
-        <a class="text-link" href={articlePath('training-by-individual-questions')}>実践経験から、質問に応えるAI研修へ見直した理由 <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <ul class="reason-list">{service.rationale.map(reason => <li><PhraseText text={reason} /></li>)}</ul>
+        {rationaleReading && <a class="text-link" href={articlePath(rationaleReading)}>実践経験から、質問に応えるAI研修へ見直した理由 <span class="motion-arrow" aria-hidden="true">→</span></a>}
       </ServiceSection>}
       <ServiceSection id="support" title="できること">
         <ul class="support-items">
           {service.supportItems.map(item => <li><h3><PhraseText text={item.title} /></h3><p><PhraseText text={item.description} /></p></li>)}
         </ul>
         <ToolPolicy />
-        {service.slug === 'workflows' && <p><a class="text-link" href={articlePath('review-an-ai-workflow')}>業務で使うAIの精度を上げる方法 <span class="motion-arrow" aria-hidden="true">→</span></a></p>}
+        {supportReadings.map(item => <p><a class="text-link" href={item.href}><PhraseText text={item.label} /> <span class="motion-arrow" aria-hidden="true">→</span></a></p>)}
         {service.example && <div class="panel example">
           {service.example.steps ? <ServiceFlow steps={service.example.steps} label={service.example.title} compact={service.slug !== 'workflows'} /> : <h3><PhraseText text={service.example.title} /></h3>}
           <p><PhraseText text={service.example.description} /></p>
         </div>}
-        {service.slug === 'workflows' && <p class="example-context">使うツール、処理を始める条件、承認や通知のタイミングは、お客様の仕事と社内ルールに合わせて設計します。</p>}
-        {service.examples?.map(example => <div class="panel example"><h3><PhraseText text={example.title} /></h3><p><PhraseText text={example.description} /></p>{example.steps && <ol class="example-steps" data-workflow-example>{example.steps.map(step => <li data-workflow-step={step.kind}><PhraseText text={step.text} /></li>)}</ol>}</div>)}
+        {service.slug === 'workflows' && <p class="example-context">業務と社内ルールに合わせて、開始条件・連携先・承認・通知を設計します。</p>}
+        {service.examples?.map((example, index) => (
+          <details class="panel example workflow-example" open={index === 0}>
+            <summary><span><span class="example-kind">想定例</span><PhraseText text={example.title} /></span></summary>
+            <p><PhraseText text={example.description} /></p>
+            {example.steps && <ServiceFlow steps={example.steps} label={example.title} />}
+          </details>
+        ))}
         {service.additionalExamples?.map(example => <details class="panel example"><summary>{example.title}</summary><p><PhraseText text={example.description} /></p>{example.steps && <ServiceFlow steps={example.steps} label={example.title} />}</details>)}
       </ServiceSection>
       <ServiceSection id="approach" title="進め方">
         <ServiceFlow steps={service.approach} label={`${service.title}の進行手順`} />
       </ServiceSection>
       <ServiceSection id="deliverables" title="支援でお渡しするもの">
-        {service.agreement.deliverables.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p><PhraseText text={paragraph} /></p>)}
-        {serviceEvidence[service.slug] && <div class="panel"><h3>支援内容の根拠</h3><p><PhraseText text={serviceEvidence[service.slug].description} /></p><ul class="case-list">{serviceEvidence[service.slug].references.map(id => <li><a class="text-link" href={evidence[id].url}><PhraseText text={evidence[id].label} /></a></li>)}</ul></div>}
+        {sentenceSegments(service.agreement.deliverables).filter(paragraph => paragraph.trim()).map(paragraph => <p><PhraseText text={paragraph.trim()} /></p>)}
+        {serviceEvidence[service.slug] && <EvidenceDisclosure label="支援内容の根拠・関連する発信を見る" references={serviceEvidence[service.slug].references} description={serviceEvidence[service.slug].description} />}
       </ServiceSection>
       {cases.length > 0 && (
         <ServiceSection id="cases" title="実践例・活動">
           <div class="case-list">
             {cases.map(item => <article class="service-case">
               <p class="eyebrow">{item.category}</p>
-              <h3><PhraseText text={item.title} /></h3>
-              {(item.details?.context ?? item.description)?.split(/(?<=。)\s*/).filter(Boolean).map(paragraph => <p><PhraseText text={paragraph} /></p>)}
-              {item.details?.approach && <p><PhraseText text={item.details.approach} /></p>}
-              {item.details?.outcome && <p><PhraseText text={item.details.outcome} /></p>}
-              {item.id === 'akashi-training-announcements' && <ul class="case-list">{item.references.map(id => <li><a class="text-link" href={evidence[id].url}>{evidence[id].label} <span aria-hidden="true">↗</span></a></li>)}</ul>}
-              <a class="text-link" href={workPath(item.id)}>取り組みの詳細を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
+              <h3><a class="text-link" href={workPath(item.id)}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></a></h3>
+              {(item.description ?? item.details?.context) && <p><PhraseText text={sentenceSegments(item.description ?? item.details?.context ?? '')[0]} /></p>}
             </article>)}
           </div>
         </ServiceSection>
       )}
       <ServiceSection id="agreement" title="料金と契約条件">
         {!service.prices && <p><PhraseText text={service.agreement.estimate} /></p>}
-        {service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} />}
+        {service.prices && <ServicePricing prices={service.prices} conditions={service.agreement.conditions} scopeNote={service.agreement.scopeNote} sharedPlanSupport={service.agreement.sharedPlanSupport} />}
         {service.agreement.duration && <div class="agreement">
           <h3>{service.slug === 'workflows' ? '契約期間中の改善' : '導入・改善に必要な期間'}</h3>
           <p><PhraseText text={service.agreement.duration} /></p>
         </div>}
         <div class="agreement-actions">
-          <a class="action" href="/contact/">費用について相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
-          <a class="text-link" href="/contact/#consultation-conditions">初回相談のご案内 <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
+          <a class="text-link" href="/contact/#consultation-conditions">初回無料相談のご案内 <span class="motion-arrow" aria-hidden="true">→</span></a>
         </div>
       </ServiceSection>
-      {faq && <FaqSection group={faq} serviceLayout />}
+      {faq && <FaqSection group={faq} title="よくある質問" serviceLayout />}
       <ServiceSection id="related" title="関連するサービス">
         <ul class="related-services">
           {relatedServices.map(item => <li><a href={servicePath(item.slug)}><strong><PhraseText text={item.title} /></strong><span class="motion-arrow" aria-hidden="true">→</span></a><p><PhraseText text={item.guideDescription} /></p></li>)}
@@ -148,7 +161,7 @@ const entity = {
         </details>}
       </ServiceSection>
       {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p><p><PhraseText text={site.contact.meeting} /></p></ServiceSection>}
-      <a class="action" href="/contact/">仕事のことを相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+      <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
     </div>
   </div>
 </Base>
@@ -167,7 +180,7 @@ const entity = {
       grid-template-columns: minmax(9.5rem, 23%) minmax(0, 1fr);
       align-items: start;
       max-width: none;
-      gap: 1.4rem;
+      gap: clamp(1.4rem, 2.4vw, 2.5rem);
     }
     .service-layout :global(.service-section-title) {
       position: sticky;
@@ -205,22 +218,30 @@ const entity = {
     .scenarios:has(> li:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   .support-items, .related-services { list-style: none; padding: 0; margin: 0; }
-  .support-items li, .related-services li { margin: 0; border-top: 1px solid var(--border); padding-block: .8rem; }
+  .support-items li, .related-services li { margin: 0; border-top: 1px solid var(--border); padding-block: var(--space-group); }
+  .support-items li { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); align-items: baseline; gap: .3rem 1rem; }
+  .support-items h3 { font-size: var(--type-h4); }
+  .support-items li p { margin: 0; }
+  .reason-list { padding-inline-start: 1.25rem; margin-block: 0 .7rem; }
   .support-items li:last-child, .related-services li:last-child { border-bottom: 1px solid var(--border); }
   .support-items p, .related-services p { margin: .25rem 0 0; color: var(--muted); }
   .related-services a { display: flex; justify-content: space-between; align-items: center; gap: .75rem; min-height: 44px; }
   details.example > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
   .example-context { margin: 1.15rem 0 0; color: var(--muted); }
-  .example-steps { margin: .75rem 0 0; padding-inline-start: 1.5rem; }
-  .example-steps li { padding: .6rem; margin: .45rem 0; border: 1px solid var(--border); border-radius: .55rem; }
-  .example-steps li::marker { color: var(--accent); font-weight: 700; }
   .example { max-width: 46rem; margin: 1.3rem 0 0; background: var(--surface-alt); }
   .example > p { margin: .65rem 0 0; }
+  .workflow-example { margin-top: .65rem; padding-block: .55rem; }
+  .workflow-example > summary { justify-content: space-between; gap: .75rem; font: 600 var(--type-h4)/1.5 var(--font-display); color: var(--text); }
+  .example-kind { display: inline-block; margin-inline-end: .65rem; font-size: var(--type-small); color: var(--accent); }
+  .workflow-example > summary::after { content: '+'; flex: 0 0 auto; color: var(--accent); font-size: 1.35em; }
+  .workflow-example[open] > summary::after { content: '−'; }
+  .workflow-example > summary::-webkit-details-marker { display: none; }
+  .workflow-example > p { color: var(--muted); font-size: var(--type-small); margin: .15rem 0 .45rem; }
   .agreement { max-width: 43rem; margin: 1.4rem 0 0; }
   .agreement p { margin: .35rem 0 0; color: var(--muted); }
   .case-list { padding: 0; margin: 0; list-style: none; }
   .case-list li { margin: 0; }
-  .service-case { border-top: 1px solid var(--border); padding-block: 1rem; }
+  .service-case { border-top: 1px solid var(--border); padding-block: var(--space-group); }
   .service-case:last-child { border-bottom: 1px solid var(--border); }
   .service-case p { margin: .4rem 0; }
   .service-case .eyebrow { margin: 0 0 .35rem; }

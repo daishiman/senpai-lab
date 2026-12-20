@@ -85,7 +85,7 @@ const faqData = canonical && !sourcePaths ? {
   .faq-section h2 { scroll-margin-top: 1rem; }
   .questions { border-bottom: 1px solid var(--border); }
   .question { border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
-  .question > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; cursor: pointer; min-height: 48px; padding: .8rem clamp(.35rem, 2vw, .85rem); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; }
+  .question > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; cursor: pointer; min-height: 48px; padding: 1rem clamp(.35rem, 2vw, .85rem); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; }
   .question > summary::-webkit-details-marker { display: none; }
   .question:target > summary { background: var(--surface-alt); }
   .source-mark { display: inline-flex; align-items: center; gap: .25rem; margin-inline-start: .45rem; padding: .1rem .35rem; border-radius: .25rem; background: var(--surface-alt); color: var(--accent); font-size: .72rem; font-weight: 650; white-space: nowrap; vertical-align: .12em; }
@@ -94,7 +94,7 @@ const faqData = canonical && !sourcePaths ? {
   .indicator::before, .indicator::after { content: ''; position: absolute; inset: calc(50% - 1px) 0 auto; height: 2px; background: currentColor; }
   .indicator::after { transform: rotate(90deg); transition: transform var(--motion-quick) ease; }
   .question[open] > summary .indicator::after { transform: rotate(0); }
-  .answer { padding: .25rem clamp(.35rem, 2vw, .85rem) 1rem; }
+  .answer { padding: .3rem clamp(.35rem, 2vw, .85rem) var(--space-group); }
   .answer p { margin: 0; }
   .answer-points { margin: .55rem 0 0; max-width: 39rem; padding-inline-start: 1.35rem; }
   .answer-points li + li { margin-top: .35rem; }

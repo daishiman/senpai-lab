@@ -7,7 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -95,8 +95,20 @@ def check_links(page, url):
     generic = page.locator('.site-footer a[href="/faq/"]').first
     generic.click()
     assert event_parameters(page, "site_link_click").get("link_destination") == "/faq/"
-    # 常に見えるSNS欄のアイコンと相談は、押した時に記録する。
+    # フッターに到達してもSNSを二重に表示しない。狭い画面ではフッター側の全SNSを使える。
+    footer_social = page.locator('.footer-brand > .social-links')
     dock_youtube = page.locator('.social-dock a[data-publication-channel="youtube"]')
+    page.evaluate("scrollTo({top: document.documentElement.scrollHeight, behavior:'instant'})")
+    if dock_is_bar:
+        expect(footer_social).to_be_in_viewport()
+        expect(dock_youtube).to_be_hidden()
+        assert set(footer_social.locator('a:visible').evaluate_all("links => links.map(link => link.href)")) == set(
+            page.locator('.social-dock [data-publication-channel]').evaluate_all("links => links.map(link => link.href)"))
+    else:
+        expect(footer_social).to_be_hidden()
+        expect(dock_youtube).to_be_visible()
+    page.evaluate("scrollTo({top: 0, behavior:'instant'})")
+    # 常に見えるSNS欄のアイコンと相談は、押した時に記録する。
     dock_youtube.click()
     expect_once(page, "youtube_outbound_click")
     if dock_is_bar:

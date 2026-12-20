@@ -100,3 +100,25 @@ export const mockEnv = { ...fixtureEnv, ADMIN_ANALYTICS: { get: async (key, form
 export async function request(claims, metadata, url = 'https://senpai-lab.com/admin/analytics/') {
   return new Request(url, { headers: { 'Cf-Access-Jwt-Assertion': await token(claims, metadata) } });
 }
+
+export const journeyFixture = {
+  version: 1, builtAt: '2026-12-20T01:00:00Z',
+  nodes: [
+    {path:'/',title:'トップ',stage:'入口'},
+    {path:'/articles/example/',title:'業務の具体例',stage:'知る・学ぶ'},
+    {path:'/services/',title:'サービス一覧',stage:'支援を検討する'},
+    {path:'/contact/',title:'初回無料相談',stage:'無料相談'},
+    {path:'google-form',title:'Googleフォーム',stage:'無料相談'},
+  ],
+  edges: [
+    {from:'/',to:'/articles/example/',relation:'具体的な情報を読む',location:'本文'},
+    {from:'/',to:'/contact/',relation:'無料相談',location:'共通ナビ'},
+    {from:'/articles/example/',to:'/services/',relation:'支援を検討する',location:'本文'},
+    {from:'/articles/example/',to:'/contact/',relation:'無料相談',location:'本文'},
+    {from:'/services/',to:'/contact/',relation:'無料相談',location:'本文'},
+    {from:'/contact/',to:'google-form',relation:'Googleフォームへ進む',location:'本文'},
+  ],
+  searchIntents: { source:'ラッコキーワード（検索数未取得）',updatedOn:'2026-12-20',clusters:[
+    {intent:'明石でAI業務効率化を相談したい', priority:'high', queries:['明石 AI 業務効率化'],primaryPath:'/services/',relatedPaths:['/articles/example/','/contact/'],nextAction:'具体例を読んで無料相談'},
+  ]},
+};

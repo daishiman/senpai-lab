@@ -19,6 +19,7 @@ class InstallerTest(unittest.TestCase):
             with patch.object(mod,'PRIVATE',private),patch.object(mod.install,'register') as register,patch.object(sys,'argv',['install-search-cycle','--subscription-only']):
                 mod.main()
             self.assertEqual(register.call_count,2)
+            self.assertEqual(register.call_args_list[0].args[1][:2], ['/usr/bin/caffeinate','-i'])
             self.assertEqual(register.call_args_list[0].args[2],[{'Hour':7,'Minute':0},{'Hour':13,'Minute':0},{'Hour':19,'Minute':0}])
             self.assertEqual(register.call_args_list[1].args[2],{'Hour':21,'Minute':30})
             self.assertTrue(json.loads(config.read_text())['subscription_only'])

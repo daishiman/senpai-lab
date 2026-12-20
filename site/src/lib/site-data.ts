@@ -55,6 +55,8 @@ const servicePrice = z.discriminatedUnion('unit', [
 ])
 
 export type ServicePrice = z.infer<typeof servicePrice>
+const workflowKinds = ['trigger', 'process', 'confirm', 'handoff', 'followup'] as const
+export type WorkflowKind = typeof workflowKinds[number]
 
 const service = z.object({
   slug,
@@ -69,10 +71,10 @@ const service = z.object({
   prices: z.array(servicePrice).optional(),
   scenarios: z.array(text).min(1),
   example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
-  examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(['trigger','process','confirm','handoff','followup']), text})).min(2).optional() })).optional(),
+  examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
   additionalExamples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
   approach: z.array(z.object({ title: text, description: text })).min(1),
-  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional() }),
+  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional() }),
 })
 
 // 代表本人のアカウントだけを持つ。Peatixはグループ（団体）のページなので works.ts で管理する。
@@ -100,6 +102,11 @@ export const site = z.object({
     description: text,
     serviceArea: text.nullable(),
     activity: text,
+    affiliations: z.array(z.object({
+      name: text,
+      alternateName: text.optional(),
+      url: httpsUrl,
+    })),
     profiles: z.array(z.object({
       id: z.enum(personalProfileIds),
       label: text,
@@ -120,6 +127,8 @@ export const site = z.object({
     'サービスのURLが重複しています。',
   ),
   contact: z.object({
+    label: text,
+    initialConsultation: text,
     meeting: text,
     lineUrl: lineUrl.nullable(),
     formUrl: formUrl.nullable(),
@@ -127,8 +136,8 @@ export const site = z.object({
   }),
 }).parse({ ...config, origin: configuredOrigin, preview: !configuredOrigin })
 
-if (!site.preview && (!site.origin || (!site.contact.lineUrl && !site.contact.formUrl))) {
-  throw new Error('公開設定では本番オリジンと相談先を指定してください。')
+if (!site.preview && (!site.origin || !site.contact.formUrl)) {
+  throw new Error('公開設定では本番オリジンとGoogleフォームを指定してください。')
 }
 
 const configuredMainService = site.services.find(item => item.slug === site.mainService)
@@ -199,5 +208,6 @@ export const person = {
   jobTitle: `${site.brand}代表`,
   url: canonicalUrl('/about/profile/'),
   image: canonicalUrl(profilePhoto.src),
+  memberOf: site.profile.affiliations.map(affiliation => ({ '@type': 'Organization', ...affiliation })),
   sameAs: site.profile.profiles.map(profile => profile.url),
 }

@@ -5,7 +5,7 @@ import { analyticsId, site } from '../lib/site-data'
 
 const title = 'プライバシーポリシー'
 const description = `${site.brand}の相談窓口とウェブサイトで取り扱う情報についてご案内します。`
-const { lineUrl, formUrl } = site.contact
+const { formUrl } = site.contact
 ---
 
 <Policy {title} {description}>
@@ -24,7 +24,6 @@ const { lineUrl, formUrl } = site.contact
   </section>
   <section>
     <h2><PhraseText text={"相談窓口と外部サービス"} /></h2>
-    {lineUrl && <p>LINEでのやり取りにはLINE公式アカウントを使います。<br />LINE側の情報の取り扱いは、<a href="https://www.lycorp.co.jp/ja/company/privacypolicy/">LINEヤフーのプライバシーポリシー</a>をご覧ください。</p>}
     {formUrl && <p>相談フォームにはGoogleフォームを使います。<br />Google側の情報の取り扱いは、<a href="https://policies.google.com/privacy?hl=ja">Googleのプライバシーポリシー</a>をご覧ください。</p>}
     <p><PhraseText text={"最初のご連絡は、困っている仕事と状況が分かる範囲で十分です。具体例を添える際は、個人名・取引先名などを伏せたサンプルをお使いください。"} /></p>
   </section>

@@ -221,6 +221,18 @@ export const faqGroups = {
         references: ['youtube-workflow', 'note-adoption-expectations'],
       },
       {
+        id: 'build-company-knowledge',
+        question: '自社のナレッジを蓄積し、業務自動化に活用できますか？',
+        answer: '一つの業務でも複数の工程でも、業務知識や実務で得た知見を蓄積し、AIが次の仕事で参照できる仕組みを構築します。',
+        points: [
+          '既存の業務手順・判断基準・対応例を整理する。',
+          '実行結果や人が修正した内容・理由を記録する。',
+          '確認した知見でナレッジを更新し、次の業務で効率や精度を確かめる。',
+        ],
+        sourceContext: '本人のnoteでは、ナレッジを業務の仕組みに組み込む方法と、過去の作業記録を活用して各社の仕組みを育てる構想を紹介しています。YouTubeでは、自身のSNS原稿の手直しを次の指示に生かした実践を紹介しています。',
+        references: ['note-harness-package', 'note-harness-improvement', 'youtube-writing'],
+      },
+      {
         id: 'improve-ai-accuracy',
         question: '業務で使うAIの精度を上げるには何が必要ですか？',
         answer: '精度を高めるには、実務で継続してお使いいただき、誤りや抜け、手直しした点を共有いただくことが必要です。必要な結果の基準、参照資料、AIへの指示、検証方法を整えます。使った結果と修正前後を比較しながら改善します。',
@@ -374,6 +386,12 @@ export const faqGroups = {
     title: '相談前に確認したいこと',
     directoryTitle: '相談準備',
     questions: [
+      {
+        id: 'initial-consultation-cost',
+        question: '初回相談に費用はかかりますか？',
+        answer: '初回相談は無料です。具体的な支援のご依頼については、内容と費用を事前にご案内します。',
+        references: [],
+      },
       {
         id: 'consultation-preparation',
         question: '相談したいことがまだ漠然としていても大丈夫ですか？',

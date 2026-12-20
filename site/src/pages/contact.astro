@@ -2,68 +2,47 @@
 import FaqSection from '../components/FaqSection.astro'
 import PageIntro from '../components/PageIntro.astro'
 import PhraseText from '../components/PhraseText.astro'
+import ServiceFlow from '../components/ServiceFlow.astro'
 import ServicePricing from '../components/ServicePricing.astro'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
 import { servicesInDisplayOrder, site } from '../lib/site-data'
 
-const description = '会議後の連絡や確認、何度も同じ情報を入力する仕事など、困りごとをお聞かせください。連絡や次の仕事までつなぐAI業務自動化支援、AI導入・業務改善、使い方相談・研修についてご相談いただけます。'
-const { lineUrl, formUrl, preparation } = site.contact
+const description = '初回相談は無料です。会議後の連絡や確認、何度も同じ情報を入力する仕事など、困りごとをお聞かせください。連絡や次の仕事までつなぐAI業務自動化支援、AI導入・業務改善、使い方相談・研修についてご相談いただけます。'
+const { formUrl, preparation } = site.contact
+const intro = site.contact.initialConsultation + '仕事やAI活用で気になっていることをお聞かせください。' + (formUrl ? 'Googleフォームからご相談ください。' : '')
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
-const messageTemplate = [
-  'ウェブサイトを見て相談します。',
-  '［お名前・会社名または屋号（ある方）］',
-  '［相談したい仕事］',
-  '［今の仕事の流れ・時間がかかるところ（何がきっかけで始まり、次に誰が動くか）］',
-  '［自動化したい作業・利用中の道具やAI・希望時期（決まっていれば）］',
-].join('\n\n')
+const consultationSteps = [
+  { title: '相談内容を送る', description: '困っている仕事と現在の流れをお聞かせください。' },
+  { title: '内容を確認する', description: 'メールで返信します。' },
+  { title: '面談の日程を調整する', description: '必要に応じて面談の候補日をお送りします。' },
+]
+
 ---
 
-<Base title="ご相談" description={description} layout="wide">
-  <PageIntro title="ご相談" description="何から始めるか決まっていなくても大丈夫です。毎回繰り返している仕事や、どこまで自動で進めたいかという希望を、LINEまたはフォームでお聞かせください。" />
+<Base title="初回無料相談" description={description} layout="wide">
+  <PageIntro title="初回無料相談" description={intro} />
 
   <div class="content-split contact-start">
   <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
-    <h2 id="intake-title"><PhraseText text={"連絡方法を選ぶ"} /></h2>
-    {lineUrl && (
-      <div class="channel">
-        <div>
-          <h3>LINE公式アカウント</h3>
-          <p><PhraseText text={"友だち追加後、困っている仕事をトークにお送りください。"} /></p>
-          <p class="subtle desktop-qr"><PhraseText text={"パソコンでは、リンク先のQRコードをスマートフォンのLINEで読み取れます。"} /></p>
-        </div>
-        <a class="action" href={lineUrl} data-contact-channel="line" data-interest-link="contact_line">LINEで相談する <span aria-hidden="true">↗</span></a>
-        <details class="message-example">
-          <summary>LINEで送る文例</summary>
-          <div class="example-body">
-            <pre id="contact-message">{messageTemplate}</pre>
-            <button id="copy-contact-message" type="button" hidden>文例をコピー</button>
-            <p id="copy-contact-status" role="status"></p>
-          </div>
-        </details>
-      </div>
-    )}
+    <h2 id="intake-title">お問い合わせ窓口</h2>
     {formUrl && (
       <div class="channel">
         <div>
           <h3>Googleフォーム</h3>
-          <p><PhraseText text="希望する支援や利用中のAI、面談希望をフォームで選択できます。ご入力のメールアドレスへ返信します。" /></p>
+          <p><PhraseText text="支援内容や面談希望などを選択できます。メールで返信します。" /></p>
         </div>
-        <a class:list={['action', { 'action-secondary': lineUrl }]} href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">フォームで相談する <span aria-hidden="true">↗</span></a>
+        <a class="action" href={formUrl} data-contact-channel="google-form" data-interest-link="contact_form">無料相談を申し込む <span aria-hidden="true">↗</span></a>
       </div>
     )}
     <p class="subtle">ご連絡いただいた内容は、相談への返信や日程調整に使います。<a href="/privacy/">プライバシーポリシー</a></p>
-    {!lineUrl && !formUrl && <p class="subtle"><PhraseText text={"相談窓口の公開準備中です。"} /></p>}
+    {!formUrl && <p class="subtle"><PhraseText text={"相談窓口の公開準備中です。"} /></p>}
   </section>
 
   <div class="contact-guide">
   <section aria-labelledby="consultation-flow">
     <h2 id="consultation-flow"><PhraseText text={"相談の流れ"} /></h2>
-    <ol class="flow">
-      <li><h3>相談内容を送る</h3><p><PhraseText text={"会議後の連絡やタスク登録など、毎回時間がかかる仕事を一つ教えてください。何がきっかけで始まるか、次に何をするかも、分かる範囲でお聞かせください。"} /></p></li>
-      <li><h3>内容を確認する</h3><p><PhraseText text={"お送りいただいた内容を確認し、ご連絡方法に応じて返信します。"} /></p></li>
-      <li><h3>面談の日程を調整する</h3><p><PhraseText text={"仕事の詳しい状況を伺う面談が必要な場合は、候補日をお送りします。"} /></p></li>
-    </ol>
+    <ServiceFlow steps={consultationSteps} label="相談の流れ" />
   </section>
   <section aria-labelledby="before-contact">
     <h2 id="before-contact"><PhraseText text={"分かる範囲で教えていただきたいこと"} /></h2>
@@ -75,23 +54,22 @@ const messageTemplate = [
 
   <div class="content-column">
   <section aria-labelledby="consultation-conditions">
-    <h2 id="consultation-conditions"><PhraseText text={"初回相談のご案内"} /></h2>
+    <h2 id="consultation-conditions"><PhraseText text={"初回無料相談のご案内"} /></h2>
     <dl class="consultation-details">
       <div>
         <dt>返信と日程調整</dt>
-        <dd>受け付けた順に返信し、初回相談の所要時間・費用の有無を事前にお伝えします。</dd>
+        <dd><p>{site.contact.initialConsultation}</p><p>受付順にメールで返信し、所要時間をお伝えします。</p></dd>
       </div>
       <div>
         <dt>訪問・オンライン</dt>
         <dd>
-          {site.profile.serviceArea && <p><PhraseText text={site.profile.serviceArea} /></p>}
           <p><PhraseText text={site.contact.meeting} /></p>
-          <p><PhraseText text={"対象地域内で対面をご希望の場合は市区町村を、オンラインをご希望の場合はその旨をお知らせください。"} /></p>
+          <p><PhraseText text={"対面をご希望の場合は市区町村を、オンラインをご希望の場合はその旨をお知らせください。"} /></p>
         </dd>
       </div>
       <div>
         <dt>支援の範囲と費用</dt>
-        <dd><PhraseText text="期待する成果、対象業務、支援範囲、希望時期を確認します。実現できる範囲や改善の進め方をすり合わせ、依頼前に費用をご案内します。継続相談や構築後の調整もご相談いただけます。" /></dd>
+        <dd><PhraseText text="対象業務・目指す成果・希望時期を確認し、依頼前に支援範囲と費用をご案内します。構築後の調整や継続相談にも対応します。" /></dd>
       </div>
     </dl>
     {pricedServices.length > 0 && (
@@ -107,50 +85,18 @@ const messageTemplate = [
   </div>
 </Base>
 
-<script>
-  const button = document.querySelector<HTMLButtonElement>('#copy-contact-message')
-  const message = document.querySelector('#contact-message')?.textContent?.trim()
-  const status = document.querySelector('#copy-contact-status')
-
-  if (button && message && status && navigator.clipboard) {
-    button.hidden = false
-    button.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(message)
-        status.textContent = '文例をコピーしました。'
-      } catch {
-        status.textContent = '文例を選択してコピーしてください。'
-      }
-    })
-  }
-</script>
-
 <style>
   .contact-start { margin-bottom: clamp(1.25rem, 3vw, 2rem); }
-  .intake { padding: clamp(1rem, 3vw, 1.5rem); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-alt); }
+  .intake { padding: var(--space-card); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-alt); }
   .intake h2 { margin-bottom: .7rem; }
-  .channel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .7rem 1.1rem; padding-block: .7rem; }
-  .channel + .channel { border-top: 1px solid var(--border); margin-top: .6rem; }
+  .channel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .7rem 1.1rem; padding-block: var(--space-group); }
   .channel p { margin: .25rem 0 0; }
-  .channel .subtle { font-size: .88rem; }
   .channel > a { justify-self: end; white-space: nowrap; }
-  .contact-guide section { padding-block: 1rem 1.25rem; }
+  .contact-guide section { padding-block: var(--space-group); }
   .contact-guide section:first-child { padding-top: 0; border-top: 0; }
   .contact-guide h2 { font-size: var(--type-panel-title); margin-bottom: .65rem; }
   .contact-guide ul { padding-inline-start: 1.2rem; }
   .contact-guide p { font-size: var(--type-body); }
-  .message-example { grid-column: 1 / -1; margin-top: .2rem; }
-  .message-example summary { min-height: 44px; padding-block: .5rem; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
-  .example-body { padding: .75rem 1rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); }
-  .example-body pre { margin: 0 0 .45rem; font: inherit; white-space: pre-wrap; line-height: 1.7; }
-  .example-body button { min-height: 44px; padding: .35rem .75rem; color: var(--accent); background: var(--surface-alt); border: 1px solid var(--border); border-radius: .5rem; font: inherit; font-size: .9rem; cursor: pointer; }
-  .example-body [role="status"] { margin: .2rem 0 0; color: var(--muted); font-size: .88rem; }
-  .example-body [role="status"]:empty { margin: 0; }
-  .flow { max-width: 45rem; margin: 0; padding-left: 1.5rem; }
-  .flow li + li { margin-top: .9rem; }
-  .flow li::marker { color: var(--accent); font-weight: 700; }
-  .flow h3 { display: inline; }
-  .flow p { margin: .18rem 0 0; color: var(--muted); }
   .consultation-details { max-width: 45rem; margin: 0; }
   .consultation-details > div { display: grid; grid-template-columns: minmax(8rem, .34fr) minmax(0, 1fr); gap: .2rem 1.2rem; padding-block: .7rem; border-top: 1px solid var(--border); }
   .consultation-details dt { font-weight: 700; }
@@ -158,7 +104,6 @@ const messageTemplate = [
   .consultation-details dd p { margin: 0; }
   .consultation-details dd p + p { margin-top: .65rem; }
   @media (max-width: 639px) {
-    .desktop-qr { display: none; }
     .channel { grid-template-columns: minmax(0, 1fr); }
     .channel > a { justify-self: start; }
     .consultation-details > div { grid-template-columns: 1fr; }

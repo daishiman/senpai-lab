@@ -40,8 +40,18 @@ def main():
                         assert page.get_by_role('heading', name=expected, exact=True).first.is_visible(), view
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px {view}で横にあふれます'
                         assert page.locator('nav a[aria-current="page"]').count() >= 1
-                    for view, heading in [('trend','過去の推移'), ('traffic','閲覧の増減'), ('reach','認知と相談'), ('destinations','クリック先'), ('search','検索'), ('aio','AI引用'), ('audience','閲覧の様子'), ('contacts','問い合わせ'), ('people','顧客'), ('actions','次の施策'), ('essence','記事と本質'), ('improvements','改善の記録'), ('system','稼働状況')]:
+                    for view, heading in [('trend','過去の推移'), ('traffic','閲覧の増減'), ('reach','認知と相談'), ('destinations','クリック先'), ('search','検索'), ('aio','AI引用'), ('audience','閲覧の様子'), ('contacts','問い合わせ'), ('people','顧客'), ('actions','次の施策'), ('essence','記事と本質'), ('journey','情報のつながり'), ('improvements','改善の記録'), ('system','稼働状況')]:
                         open_view(view, heading)
+                    open_view('actions','次の施策')
+                    cards = page.locator('.actions .action')
+                    if cards.count() >= 2:
+                        first, second = cards.nth(0).bounding_box(), cards.nth(1).bounding_box()
+                        assert second['y'] >= first['y'] + first['height'] - 1
+                        assert cards.first.locator('.action-details').get_attribute('open') is None
+                    open_view('journey','情報のつながり')
+                    assert page.get_by_role('heading', name='検索意図と入口ページ').is_visible()
+                    page.locator('.journey-page summary').first.click()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 情報のつながりで横にあふれます'
                     open_view('trend','過去の推移')
                     page.get_by_role('link', name='90日',exact=True).click()
                     assert 'range=90' in page.url

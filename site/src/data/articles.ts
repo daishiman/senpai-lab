@@ -1,8 +1,158 @@
-import type { EvidenceId } from './evidence'
+import type { EvidenceId, EvidenceSource } from './evidence'
 import weeklyReadings from './weekly-readings.json'
-import { currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
+import { akashiAiLab, currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
 
 const baseArticles: Article[] = [
+  {
+    slug: 'ai-business-efficiency-examples',
+    draftedOn: '2026-12-20',
+    topic: 'AI業務効率化・自動化の具体例',
+    service: 'workflows',
+    title: '企業のAI業務効率化・自動化の具体例｜事務・営業・経理・建設業',
+    description: '生成AIやAIエージェントで何を自動化できるのか。部門別の具体例、Excelや業務ツールの活用、導入方法、効果と注意点を紹介します。',
+    sections: [
+      {
+        title: 'AI業務効率化とは？ 部門別に見る自動化の具体例',
+        outlineTitle: '業務効率化の具体例',
+        paragraphs: [
+          'AI業務効率化とは、情報の整理や文章作成、判断の補助などにAIを活用して、時間や手戻りを減らし、限られた人手で仕事を進めやすくすることです。繰り返す作業や連絡まで仕組みでつなげると、業務自動化につながります。',
+          '以下は各部門の業務に合わせて検討する想定例です。利用環境や社内ルールに応じて、実施する範囲を決めます。',
+        ],
+        table: {
+          caption: '企業の業務と自動化できる作業の想定例',
+          headers: ['業務', 'AI・自動化の活用例'],
+          rows: [
+            ['事務・総務・バックオフィス', '議事録作成、報連相の整理・共有、データ入力、Excelやスプレッドシートの集計・確認、業務マニュアルの下書き'],
+            ['営業・顧客対応', '問い合わせの分類、メール返信案の作成、対応期限・日程の通知、見積書の下書き作成'],
+            ['経理・会計事務所', '請求書や領収書のAI OCR読み取り・データ入力、経費精算や入金記録の照合で要確認箇所を抽出、受発注データの突合'],
+            ['建設業', '現場日報の作成、工事の進捗集計、翌日の作業・申し送りの共有、業務引き継ぎ資料の作成'],
+            ['製造業', '実績・在庫表の集計、異常報告の整理と担当者への通知'],
+            ['ソフトウェア開発', 'テストの自動化と実行結果の整理、コードレビューの補助、修正後の確認'],
+          ],
+        },
+        relatedArticles: ['ai-harness-design'],
+      },
+      {
+        title: 'SNS原稿作成の実践から、ナレッジを蓄積する仕組みへ',
+        outlineTitle: 'SNS原稿の実践',
+        paragraphs: [
+          '私自身は建設業の現場管理とソフトウェア開発を経験し、日々の仕事でAIを試しています。公開動画では、YouTubeの文字起こしをもとにSNS原稿を作り、手直しした内容と理由を次の指示へ反映する方法を紹介しました。',
+          '企業の業務でも、判断基準や対応例、修正理由を自社のナレッジとして残し、次の業務でAIが参照できるようにします。利用結果を確かめ、必要に応じて資料と手順を更新する仕組みを目指します。',
+        ],
+        references: ['youtube-writing', 'note-harness-package', 'note-harness-improvement'],
+      },
+      {
+        title: '生成AI・AIエージェント・自動化ツールの選び方',
+        outlineTitle: 'ツールの選び方',
+        paragraphs: [
+          '仕事の回数、扱う資料、必要な確認に応じて手段を選びます。AIエージェントは、目的に沿って複数の作業を進める仕組みとして活用できます。',
+          '自身のClaude Code導入支援では、業務の手順・資料・評価をまとめ、仕上がりを検証しながら改善する方法を公開しています。',
+        ],
+        table: {
+          caption: '目的に応じた自動化の方法',
+          headers: ['目的', '検討する方法'],
+          rows: [
+            ['情報整理・下書き', 'ChatGPT・Claude・Geminiなどの生成AIに資料とプロンプト（指示）を渡す。'],
+            ['資料の調査や複数の作業', 'Claude Code・CodexなどのAIエージェントを利用し、目的・権限・完了条件に合わせて作業を進める。'],
+            ['定型作業・ツール間の連携', 'ExcelやGoogle Workspaceなどの既存ツール、APIやプログラムを使い、集計・転記・通知を自動化する。'],
+          ],
+        },
+        references: ['youtube-method', 'note-harness-evaluation'],
+        relatedArticles: ['compare-ai-research-results'],
+      },
+      {
+        title: 'AI業務自動化の始め方：業務フローの棚卸しから',
+        outlineTitle: '導入方法',
+        paragraphs: [
+          'まず現在の業務フローを整理します。誰が、いつ、何を、どの道具で処理し、次に誰へ渡すかを書き出す業務フローの棚卸しが出発点です。棚卸しの結果から、繰り返す仕事を一つ選び、実際の資料で小さく試します。',
+          '複数の工程をつなぐAIワークフローでは、開始条件、仕上がりの基準、人が確認する箇所を決めます。業務フローの可視化によって、どこに手作業や待ち時間が集中しているかが分かり、自動化の優先順位を判断しやすくなります。',
+        ],
+        relatedArticles: ['find-the-first-task', 'set-a-finish-line'],
+      },
+      {
+        title: 'AI業務効率化の効果・デメリット・注意点',
+        outlineTitle: '効果と注意点',
+        paragraphs: [
+          '作業時間の短縮や連絡漏れの減少を目指せます。一方、AIには誤った出力（ハルシネーション）、確認や手直しの増加、情報管理や利用費用といった課題もあります。現在の方法と同じ条件で試し、結果を比較します。',
+          'AI業務効率化が期待どおりに進まない場合もあります。元の業務の手順が整理されていない、判断基準が担当者の経験に依存している、AIに渡す資料の質が不十分といった状態では、AIを導入しても手直しが増えることがあります。その場合は業務フローの整理や資料の標準化を先に進めます。',
+        ],
+        points: [
+          '時間・費用　確認・手直し・共有までの時間と利用費用',
+          '精度　転記誤り、抜け漏れ、元資料との一致。AIが事実と異なる出力をする場合は必ず元資料で確認する',
+          '運用　承認、権限、個人情報、誤送信、失敗時の対応',
+          'セキュリティ・情報管理　社内のAI業務利用ガイドラインの整備、個人情報や機密情報をAIに渡す範囲の取り決め、情報漏洩の防止策を確認する',
+        ],
+        relatedArticles: ['review-an-ai-workflow'],
+      },
+      {
+        title: 'AI業務効率化を相談・学習したい方へ',
+        outlineTitle: '相談・研修・勉強会',
+        paragraphs: [
+          '法人向けのAI導入コンサルティング・業務自動化支援や、社員が自分の仕事を題材に質問できるAI研修・講座を行っています。明石AIラボの勉強会・AI業務効率化セミナーやHyogo AIの交流イベント、YouTube・noteの発信でも学べます。',
+          '個人で試す場合は無料枠から始め、企業ではAI業務利用ガイドラインの整備や利用条件・管理のしやすさも確かめることを勧めています。社内にAIに詳しい担当者がいない場合や、業務改善の進め方が分からない場合も、初回相談から一緒に整理できます。',
+        ],
+      },
+    ],
+    references: ['youtube-use', 'youtube-ai-plan', 'note-claude-study'],
+    faq: 'build-company-knowledge',
+    relatedLinks: [
+      { href: '/services/ai-adoption/', label: 'AI導入・業務効率化の相談' },
+      { href: '/services/training/', label: '法人向けAI研修・使い方相談' },
+      { href: '/works/akashi-ai-lab/', label: '明石AIラボのAI勉強会' },
+      { href: '/works/hyogo-ai/', label: 'AI交流イベント Hyogo AI' },
+      { href: '/works/practice/#sns-writing', label: 'SNS原稿の自動化と改善の実践' },
+    ],
+  },
+  {
+    slug: 'parent-child-ai-game-workshop',
+    draftedOn: '2026-12-20',
+    topic: '親子で学ぶAI・ゲームづくり',
+    service: 'training',
+    title: '親子でAIゲームづくり｜明石の子ども向けAI勉強会で学んだこと',
+    description: '2026年10月17日、明石のAI勉強会で子どもと保護者の方が一つのゲームを作りました。AIに思いを伝え、実際に遊びながら改善する体験について紹介します。',
+    sections: [
+      {
+        title: '親子でAIに触れるゲームづくりの勉強会',
+        outlineTitle: '当日の様子',
+        paragraphs: [
+          '子どものうちからAIに触れ、自分がやりたいことを形にする楽しさを知ってもらいたいと思ってきました。9月のnoteでも、親子でゲームを作れる場を開きたいと書きました。',
+          '10月17日の勉強会には子ども3名と保護者の方が参加し、みんなで一つの簡単なブラウザゲームを作りました。画面で実際に動きを確認しながら進めました。',
+        ],
+        references: ['x-parent-game-workshop', 'note-parent-ai-planning'],
+      },
+      {
+        title: '伝える、遊ぶ、次の人が伝え直す',
+        outlineTitle: 'ゲームづくりの流れ',
+        paragraphs: ['最初の人が作りたいゲームをAIに伝え、次の人が実際に遊びながら、機能やデザインをさらに良くするための希望を伝えるリレー形式で取り組みました。'],
+        flow: [
+          { title: '作りたいゲームを伝える', description: 'どんな遊びをしたいか、自分の言葉でAIに伝えます。' },
+          { title: '実際に遊んで確かめる', description: 'ゲームが思ったとおりに動くかを試します。' },
+          { title: '次の人が希望を伝える', description: '直したいところや追加したい機能を一つずつ伝え、再び遊んで確かめます。' },
+        ],
+        references: ['youtube-parent-game-process'],
+      },
+      {
+        title: '思ったとおりにならないことも学びになる',
+        outlineTitle: '参加者の気づき',
+        paragraphs: [
+          '私自身も、最初から意図したゲームを作れなかった場面がありました。その失敗を見てもらい、AIにどう伝えると良いかを一緒に考える機会になりました。',
+          '子どもたちからは、言葉を変えるとゲームの内容が変わることや、頭の中で考えたことを言葉にする難しさについての気づきを聞きました。自分で希望を伝え、試して、次の工夫を考える体験になったことがうれしかったです。',
+        ],
+      },
+      {
+        title: '親子で何かを作るきっかけを増やしたい',
+        outlineTitle: 'これからの勉強会',
+        paragraphs: [
+          'ゲームを入り口に、画像や物語など、子どもも大人も身近な題材をAIで形にする経験を重ねられたらと考えています。自分の言葉で伝えて、出来上がったものを確かめる学び方は、普段の仕事にもつながります。',
+          '明石AIラボでは、回ごとにテーマを設けて勉強会を開催しています。親子で参加できる回など、最新の開催情報は参加案内をご覧ください。',
+        ],
+      },
+    ],
+    references: ['youtube-parent-game-workshop'],
+    relatedLinks: [
+      { href: akashiAiLab.groupUrl, label: '明石AIラボの開催情報・参加案内（Peatix）' },
+    ],
+  },
   {
     slug: 'akashi-ai-consultation',
     draftedOn: '2026-12-20',
@@ -54,9 +204,10 @@ const baseArticles: Article[] = [
   {
     slug: 'training-by-individual-questions',
     draftedOn: '2026-12-19',
+    revisedOn: '2026-12-20',
     topic: '法人向けAI研修・社員のAI活用',
     service: 'training',
-    title: '社員によってAIの利用経験や悩みが違うとき、どんな研修なら仕事に生かせるか',
+    title: '法人向けAI研修｜社員の担当業務・利用経験に合わせた質問形式',
     description: 'グループでのAI研修を、一人ひとりの質問や仕事の悩みに応じる形式へ見直した理由と、研修中の進め方を実践経験から紹介します。',
     sections: [
       {
@@ -181,7 +332,7 @@ const baseArticles: Article[] = [
     revisedOn: '2026-12-20',
     topic: 'AI導入',
     service: 'ai-adoption',
-    title: '会社のAI導入を依頼するとき、最初に何を相談するか',
+    title: '企業のAI導入・業務効率化の相談｜最初に何を依頼するか',
     description: '明石・神戸などで会社のAI導入支援を検討している方へ。実際に事業者を訪ねて仕事の流れを伺った経験から、相談する業務と支援先を選ぶ際の確認事項を紹介します。',
     sections: [
       {
@@ -212,7 +363,7 @@ const baseArticles: Article[] = [
         title: '依頼先を比較するときに聞いておくこと',
         outlineTitle: '依頼先を比較する',
         paragraphs: [
-          '明石や神戸で業務のAI導入を相談する場合も、まずどの業務の困りごとを解消したいかを伝えます。業務の聞き取りから実際に使う仕組みの構築や社員の研修まで、どの範囲を依頼できるか確かめます。',
+          '明石や神戸でAI活用のコンサルティングや導入支援を相談する場合、まずどの業務の困りごとを解消したいかを伝えます。業務の聞き取りから実際に使う仕組みの構築や社員の研修まで、どの範囲を依頼できるか確かめます。',
           '最初に小さな業務で試す場合は、何をもって使える状態と判断するか、試作と本導入それぞれの見積もり、導入後に現場で使う人への説明や修正の相談についても確認しておくと、依頼先を比較しやすくなります。',
         ],
       },
@@ -223,9 +374,10 @@ const baseArticles: Article[] = [
   {
     slug: 'set-a-finish-line',
     draftedOn: '2026-12-17',
+    revisedOn: '2026-12-20',
     topic: '試作品',
     service: 'workflows',
-    title: 'AIの試作品を、仕事で使えるか確かめる方法',
+    title: 'AI業務自動化の始め方｜試作品で使えるか確かめる方法',
     description: '実際の担当者が仕事で使える状態を、小さな試作品で確かめます。会議終了から議事録の共有、予定登録、次の仕事の確認までを想定例に、自動化を始めるための基準を考えます。',
     sections: [
       {
@@ -267,14 +419,14 @@ const baseArticles: Article[] = [
     revisedOn: '2026-12-20',
     topic: 'AI業務自動化',
     service: 'workflows',
-    title: '会議終了から議事録・メール・予定登録・次の作業までAIでつなぐ',
+    title: 'AI議事録の自動化｜Google Meetからメール・予定・タスク登録まで',
     description: 'Google Meet後の議事録作成、関係者へのメール、カレンダー登録、未完了時の通知をつなぐ想定例と、自身の試行から、仕事を自動化する際の確認事項を紹介します。',
     sections: [
       {
-        title: '会議の終了をきっかけに、次の仕事へつなげる',
+        title: 'AIワークフローで会議終了から次の仕事へつなぐ',
         outlineTitle: '会議終了から次の仕事へ',
         paragraphs: [
-          '会議が終わった後、記録をまとめて関係者に連絡し、誰が何をするかを整理する作業にも時間がかかります。自動化を考えるなら、この一連の流れを見ていきます。',
+          '会議が終わった後、記録をまとめて関係者に連絡し、誰が何をするかを整理する作業にも時間がかかります。この一連の流れを自動化する想定例を紹介します。',
           '例えばGoogle Meetで会議を行う場合、文字起こしを利用できる契約・設定を確認し、会議中に有効にします。会議終了後、文字起こしが利用できる状態になった時点をきっかけに、議事録作成を自動で始める仕組みを検討できます。Google公式の資料には、会議終了や文字起こしの生成を知るための機能があります。',
         ],
         points: ['AIが会議の文字起こしから議事録を作り、決定事項・担当者・期限・次回予定を整理する。', '元の記録との照合や事前に決めた確認を行い、承認が必要な内容や宛先を担当者が確認する。', '合意した条件を満たした議事録をGmailなどで関係者に送り、確定した次回予定・期限をGoogleカレンダーや利用中のタスク管理に登録する。', '登録結果と次の仕事の状況を記録する。完了状況を連携できる場合は、期限前や次回会議前に未完了の仕事を確認し、必要に応じて担当者へ通知する。'],
@@ -306,6 +458,7 @@ const baseArticles: Article[] = [
           'その経験から、まず一通り動くものを作り、実際に使う側が確かめて改善する方針に変えました。会議後の仕事なら、普段の記録に加え、文字起こしが未生成の場合や、期限・宛先が未確定の場合も試します。承認待ち、メール送付や予定登録の失敗、同じ記録での再実行も確認します。',
           '完了状況を連携する場合は、通知直前に仕事が完了したときや、期限・次の会議が変更された場合も確かめます。議事録の修正から共有、予定登録、期限確認にかかった時間や漏れを今の方法と比べて、自動化を進めるか判断します。',
         ],
+        relatedArticles: ['set-a-finish-line', 'review-an-ai-workflow'],
       },
     ],
     references: ['note-harness-package', 'youtube-company-rules', 'note-harness-evaluation', 'note-harness-improvement', 'note-harness-overevaluation', 'google-meet-events', 'google-meet-artifacts', 'google-gmail-sending', 'google-calendar-events'],
@@ -314,10 +467,10 @@ const baseArticles: Article[] = [
   {
     slug: 'review-an-ai-workflow',
     draftedOn: '2026-12-17',
-    revisedOn: '2026-12-19',
+    revisedOn: '2026-12-20',
     topic: 'AIの精度改善・業務自動化',
     service: 'workflows',
-    title: '業務で使うAIの精度を上げる方法｜回答の誤りや手直しを減らすには',
+    title: '業務で使うAIの精度を上げる方法｜プロンプト・ナレッジ・検証',
     description: '生成AIの回答に誤りや抜けがある、毎回仕上がりが違う。業務でAIの精度を上げるために、目的、参照資料、AIへの指示、評価基準、実務での検証と改善をどう整えるかを紹介します。',
     sections: [
       {
@@ -330,11 +483,11 @@ const baseArticles: Article[] = [
         points: ['事実の正しさと抜け漏れ。', '依頼した書式・表現・目的との一致。', '次の作業に進める状態か、必要な確認が残っていないか。'],
       },
       {
-        title: '必要な資料とAIへの指示を整える',
+        title: '参照資料・プロンプト（AIへの指示）・AIの選定を整える',
         outlineTitle: '参照資料・指示・AIの選定',
         paragraphs: [
           '社内の業務には、会社独自のルール、製品情報、用語、過去の記録が関係します。どの資料が最新で正しいか、AIがどの資料を参照できるかを整理し、必要に応じて社内文書の検索や既存のシステムとの連携を使います。',
-          'AIへの指示には目的、使う資料、必要な項目、仕上がりの見本、判断できない場合の扱いを含めます。同じ指示が複数ある場合は、修正箇所がばらばらにならないようまとめます。数字や定型処理は通常のプログラムで扱う方法も検討します。',
+          'AIへの指示（プロンプト）には目的、使う資料、必要な項目、仕上がりの見本、判断できない場合の扱いを含めます。業務改善プロンプトとして、同じ業務で繰り返し使える指示の形にまとめると、担当者が変わっても同じ品質を保ちやすくなります。同じ指示が複数ある場合は、修正箇所がばらばらにならないようまとめます。数字や定型処理は通常のプログラムで扱う方法も検討します。',
           'どのAIを利用するかは、仕事の内容、使える資料や機能、社内ルール、費用などを確認し、実際の結果を比べて考えます。',
         ],
       },
@@ -348,10 +501,11 @@ const baseArticles: Article[] = [
         points: ['正確さ・網羅性：元資料の数値や事実と合うか、必須項目の欠落がないか。', '安定性：同じ条件で繰り返し使っても必要な基準を満たすか。', '業務の完了：所定の連絡や登録が成功したか、同じ処理が重複していないか。', '使い勝手：人の確認・修正にかかる時間と利用費用も含めて比べる。'],
       },
       {
-        title: '根拠が足りない結果や誤った操作に対応する',
+        title: 'ハルシネーション・誤出力・誤操作に対応する',
         outlineTitle: '誤回答・例外への対応',
         paragraphs: [
-          'AIの出力には事実と異なる内容が含まれる場合があります。重要な数字や相手に送る内容は参照元を確認し、情報や権限が足りないときは未確認として残して担当者へ確認します。',
+          'AIの出力には事実と異なる内容（ハルシネーション）が含まれる場合があります。もっともらしく見える数字や文章でも、元の資料に記載がないことがあります。重要な数字や相手に送る内容は参照元を確認し、情報や権限が足りないときは未確認として残して担当者へ確認します。',
+          '社内のAI業務利用ガイドラインでは、AIに渡してよい情報の範囲、出力を利用する前の確認手順、個人情報や機密情報の取り扱い、情報漏洩を防ぐための措置を定めます。ガイドラインが未整備の場合は、利用範囲を限定しながら段階的に整備します。',
           'メール送信や登録まで自動化するときは、出力の内容とは別に操作の成功、失敗、結果不明を確認します。承認の要否、再実行の条件、重複処理を防ぐ記録を用意します。',
         ],
       },
@@ -384,6 +538,17 @@ const baseArticles: Article[] = [
   },
 ]
 
+interface ArticleSection {
+  title: string
+  outlineTitle: string
+  paragraphs: string[]
+  points?: string[]
+  table?: { caption: string; headers: [string, string]; rows: [string, string][] }
+  flow?: { title: string; description: string }[]
+  references?: EvidenceId[]
+  relatedArticles?: string[]
+}
+
 interface Article {
   slug: string
   draftedOn: string
@@ -396,9 +561,9 @@ interface Article {
   description: string
   /** 週次読みもので発信者が一番伝えたいことを一文で示す。手動記事では省略する。 */
   coreMessage?: string
-  sections: Array<{ title: string; outlineTitle: string; paragraphs: string[]; points?: string[] }>
+  sections: ArticleSection[]
   references: EvidenceId[]
-  sources?: { id: string; label: string; url: string }[]
+  sources?: EvidenceSource[]
   faq?: string
   relatedLinks?: { href: string; label: string }[]
 }
@@ -447,4 +612,10 @@ for (const reading of weeklyReadings as WeeklyReading[]) {
 
 export function articlePath(slug: string) {
   return `/articles/${slug}/`
+}
+
+export function articleLink(slug: string) {
+  const article = articles.find(item => item.slug === slug)
+  if (!article) throw new Error(`関連記事が見つかりません: ${slug}`)
+  return { href: articlePath(article.slug), label: article.title }
 }

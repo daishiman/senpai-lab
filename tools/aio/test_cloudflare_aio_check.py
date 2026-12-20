@@ -134,6 +134,9 @@ class CloudflareAioCheckTest(unittest.TestCase):
         self.assertFalse(private_response_ok(ORIGIN, API_PATHS[0], response(405, "application/json")))
         self.assertFalse(private_response_ok(ORIGIN, API_PATHS[0], response(405, "application/json", Cache_Control="no-store")))
         self.assertFalse(private_response_ok(ORIGIN, ADMIN_PATHS[0], response(302, Location="https://outside.example/login")))
+        self.assertTrue(private_response_ok(ORIGIN, ADMIN_PATHS[0], response(303, Location="/admin/login/", Cache_Control="no-store", X_Robots_Tag="noindex")))
+        self.assertFalse(private_response_ok(ORIGIN, ADMIN_PATHS[0], response(303, Location="/admin/login/")))
+        self.assertFalse(private_response_ok(ORIGIN, ADMIN_PATHS[0], response(303, Location="/admin/login/", Cache_Control="no-store")))
 
     def test_content_signals_grant_search_and_ai_input_without_specifying_training(self):
         self.assertTrue(content_signals_ok(["ai-input=yes", "search=yes"]))

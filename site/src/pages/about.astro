@@ -3,12 +3,13 @@ import PageIntro from '../components/PageIntro.astro'
 import PageOutline from '../components/PageOutline.astro'
 import PhraseText from '../components/PhraseText.astro'
 import ProfilePhoto from '../components/ProfilePhoto.astro'
+import ProfileAffiliations from '../components/ProfileAffiliations.astro'
 import { hyogoAiLabel, hyogoAiPath, workPath } from '../data/works'
 import Base from '../layouts/Base.astro'
 import { aboutPages, canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const { overview, approach, representative } = aboutPages
-const description = '明石を拠点に、兵庫・大阪の中小企業の業務改善と人材育成を支援します。主力はAIを使った業務の仕組みづくりです。'
+const description = '明石を拠点に、兵庫・大阪を中心に企業や事業者の業務改善と人材育成を支援します。主力はAIを使った業務の仕組みづくりです。'
 const outline = [
   { href: '#who-we-support', label: 'このような仕事の課題から' },
   { href: '#how-we-support', label: '支援の進め方' },
@@ -96,6 +97,7 @@ const entity = {
         <h2 id="business-details">基本情報</h2>
         <dl class="business-details">
           <div><dt>事業名</dt><dd>{site.brand}</dd></div>
+          <div><dt>所属</dt><dd><ProfileAffiliations /></dd></div>
           {site.profile.serviceArea && <div><dt>活動地域</dt><dd><PhraseText text={site.profile.serviceArea} /></dd></div>}
           <div>
             <dt>ご相談</dt>
@@ -107,7 +109,7 @@ const entity = {
       <section aria-labelledby="consultation">
         <h2 id="consultation">ご相談</h2>
         <p><PhraseText text="どの業務から改善すればよいか分からない場合も、普段の仕事や困っていることをお聞かせください。" /></p>
-        <a class="action" href="/contact/">仕事の課題を相談する <span class="motion-arrow" aria-hidden="true">→</span></a>
+        <a class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>
     </div>
   </div>

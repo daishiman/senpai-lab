@@ -124,5 +124,25 @@ class SearchBrowserTest(unittest.TestCase):
             with patch.object(sync_api,'sync_playwright',return_value=mock),patch.object(browser,'google_search',return_value=({'query_id':'S041'},None)):
                 self.assertEqual(browser.execute([{}],'google',Path(temp),ORIGIN)['status'],'ok')
 
+    def test_existing_profile_lock_is_not_terminated(self):
+        from playwright import sync_api
+        import os
+        with TemporaryDirectory() as temp:
+            profile=Path(temp)
+            lock=profile/'SingletonLock'
+            lock.symlink_to('host-'+str(os.getpid()))
+            with patch.object(sync_api,'sync_playwright') as engine:
+                result=browser.execute([{}],'google',profile,ORIGIN)
+                self.assertEqual(result['status'],'partial')
+                self.assertIn('専用Chromeが開いています',result['detail'])
+                engine.assert_not_called()
+            lock.unlink()
+            lock.symlink_to('invalid-pid')
+            mock=MagicMock()
+            engine=mock.__enter__.return_value
+            engine.chromium.launch_persistent_context.return_value.pages=[Mock()]
+            with patch.object(sync_api,'sync_playwright',return_value=mock), patch.object(browser,'google_search',return_value=({'query_id':'S041'},None)):
+                self.assertEqual(browser.execute([{}],'google',profile,ORIGIN)['status'],'ok')
+
 if __name__=='__main__':
     unittest.main()

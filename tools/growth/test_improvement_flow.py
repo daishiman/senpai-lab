@@ -181,13 +181,13 @@ class ImprovementFlowTest(unittest.TestCase):
     def test_ga_cta_only_changes_cta_and_ignores_same_value(self):
         self.enabled()
         self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
-        proposal = {**self.proposal, 'title': '', 'description': '', 'cta': '仕事のことを相談する'}
+        proposal = {**self.proposal, 'title': '', 'description': '', 'cta': '無料相談を申し込む'}
         with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', return_value=proposal), patch('improve.publish_data') as publish:
             improve.run(self.origin, self.end)
             self.assertEqual(self.status(), 'skipped')
             publish.assert_not_called()
         self.status_file.unlink()
-        proposal['cta'] = '業務改善について相談する'
+        proposal['cta'] = '業務改善の無料相談'
         with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[proposal, self.review]), patch('improve.publish_data') as publish:
             improve.run(self.origin, self.end)
             self.assertEqual(publish.call_args.args[2], {'/': {'cta': proposal['cta']}})
@@ -456,7 +456,7 @@ class ImprovementFlowTest(unittest.TestCase):
         """T7: 相談ボタンの文言にも、元ページにない数値（全角を含む）を入れない。"""
         self.enabled()
         self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
-        for label in ('9173件の実績から相談', '９１７３件の実績から相談'):
+        for label in ('9173件の実績から無料相談', '９１７３件の実績から無料相談'):
             with self.subTest(label=label):
                 if self.status_file.exists():
                     self.status_file.unlink()
@@ -508,7 +508,7 @@ class ImprovementFlowTest(unittest.TestCase):
         self.admin_fixture()
         self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}, self.candidate]
         published = {}
-        cta = {**self.proposal, 'title': '', 'description': '', 'cta': '業務の進め方を相談する'}
+        cta = {**self.proposal, 'title': '', 'description': '', 'cta': '業務の進め方を無料相談'}
 
         def answer(folder, prompt, schema):
             if folder.name == 'review':
@@ -532,7 +532,7 @@ class ImprovementFlowTest(unittest.TestCase):
             description = escape(seo.get('description', '元の説明'))
             pages.append(f'<title>{title}</title><meta name="description" content="{description}">'
                          f'<meta property="og:title" content="{title}"><meta property="og:description" content="{description}">')
-        pages.append(f'<a class="action" href="/contact/">{escape(published["/"].get("cta", "仕事のことを相談する"))}</a>')
+        pages.append(f'<a class="action" href="/contact/">{escape(published["/"].get("cta", "無料相談を申し込む"))}</a>')
         text = json.dumps(published, ensure_ascii=False) + '\n'.join(pages)
         for fake in self.fake_strings():
             with self.subTest(fake=fake):
@@ -715,7 +715,7 @@ class ImprovementFlowTest(unittest.TestCase):
         self.enabled()
         # ga4スコープのCTAで同じデフォルト値のためスキップ
         self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
-        same_cta = {**self.proposal, 'title': '', 'description': '', 'cta': '仕事のことを相談する'}
+        same_cta = {**self.proposal, 'title': '', 'description': '', 'cta': '無料相談を申し込む'}
         with patch('improve.analyze', return_value=self.analysis), \
              patch('improve.ai_json', return_value=same_cta), \
              patch('improve.publish_data'):

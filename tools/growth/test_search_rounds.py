@@ -30,7 +30,7 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual({self.web[key]['検索語'] for key in r.WEB_FIXED if key in ('S135', 'S136', 'S137')},
                          {'明石 AI 業務効率化', '明石 AI 導入支援', '明石 AI'})
         seen_q, seen_s = set(), set()
-        for offset in range(6):
+        for offset in range(13):
             for hour in r.HOURS:
                 qs, ss = r.plan(r.ROOT, DAY+timedelta(days=offset), hour)
                 self.assertEqual((len(set(qs)),len(set(ss))), (8,12))
@@ -38,12 +38,12 @@ class SearchRoundsTest(unittest.TestCase):
                 self.assertTrue(set(r.WEB_FIXED) <= set(ss))
                 seen_q.update(qs)
                 seen_s.update(ss)
-        self.assertEqual(seen_q,r.BUYER_QUESTION_IDS)
+        self.assertEqual(seen_q,r.MONITORED_QUESTION_IDS)
         self.assertEqual(seen_s,r.MONITORED_WEB_IDS)
-        for identifier in seen_q:
-            self.assertRegex(self.rows[identifier]['質問'], '明石|神戸|兵庫')
-        for identifier in seen_s:
-            self.assertRegex(self.web[identifier]['検索語'], '明石|神戸|兵庫')
+        for identifier in seen_q & r.BUYER_QUESTION_IDS:
+            self.assertRegex(self.rows[identifier]['質問'], '明石|神戸|兵庫|加古川|姫路')
+        for identifier in seen_s & r.REGIONAL_WEB_IDS:
+            self.assertRegex(self.web[identifier]['検索語'], '明石|神戸|兵庫|加古川|姫路')
         self.assertIsNone(r.slot(NOW.replace(hour=6)))
         self.assertEqual(r.slot(NOW.replace(hour=14)),13)
 
@@ -146,15 +146,15 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(len(result['runs']),2)
         self.assertGreater(len(result['latest']),8)
         self.assertTrue(any(x['id']=='Q287' and len(x['history'])==2 for x in result['latest']))
-        self.assertEqual(len(result['plan']['questions']),24)
-        self.assertEqual(len(result['plan']['web_queries']),49)
+        self.assertEqual(len(result['plan']['questions']),len(r.MONITORED_QUESTION_IDS))
+        self.assertEqual(len(result['plan']['web_queries']),len(r.MONITORED_WEB_IDS))
         self.assertTrue(any(x['id']=='S137' and len(x['history'])==2 for x in result['latest']))
         self.assertTrue(all(row['active'] for row in result['runs']))
         ready={ORIGIN+'/services/training/':'2026-12-18T07:00:00+09:00'}
         analysis={'scopes':{'ga4':{'current':{'pages':{'/services/training/': [10,2]},'sessions':20}}},'opportunities':[],'traffic':[]}
         candidates=r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready)
         self.assertTrue(any(x['scope']=='aio' and x['question_id']=='Q287' for x in candidates))
-        self.assertTrue(any(x['scope']=='web' and x['question_id']=='S131' for x in candidates))
+        self.assertTrue(any(x['scope']=='web' and x['question_id']=='S041' for x in candidates))
         home_ready = {ORIGIN+'/':'2026-12-18T07:00:00+09:00'}
         home_candidates = r.daily_candidates(self.history,ORIGIN,DAY,analysis,home_ready)
         self.assertTrue(any(x['question_id']=='S135' for x in home_candidates))

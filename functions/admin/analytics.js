@@ -68,7 +68,7 @@ export async function onRequest({ request, env }) {
     const destination = '/admin/analytics/?' + new URLSearchParams({ view: 'contacts', ...(result.id ? { id: result.id } : {}) });
     return response(null, 303, { Location: destination });
   }
-  const contactView = ['contacts', 'people'].includes(view);
+  const contactView = ['contacts', 'people', 'journey'].includes(view);
   let snapshot = null;
   let status = 200;
   let message = '';
@@ -93,7 +93,14 @@ export async function onRequest({ request, env }) {
     const contacts = ['overview', 'contacts', 'people', 'actions'].includes(view) ? await getContactContext(env, url.searchParams, view === 'actions' ? 'overview' : view) : null;
     const cases = ['overview','actions','contacts','reach'].includes(view) ? await loadCaseContext(env, view === 'contacts' ? url.searchParams.get('id') : null, new Date(Date.now()-86400000)) : null;
     const operations = view === 'system' ? await loadOperationHistory(env) : null;
-    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations, emailLogin);
+    let journey = null;
+    if (view === 'journey' && env.ASSETS) {
+      try {
+        const asset = await env.ASSETS.fetch(new Request(new URL('/content-journey.json', url)));
+        if (asset.ok) journey = await asset.json();
+      } catch { /* 公開側が未更新の場合も管理画面は利用できる。 */ }
+    }
+    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations, emailLogin, journey);
     return response(request.method === 'HEAD' ? null : document('管理者ダッシュボード', body, true), status);
   } catch {
     return response(document('アクセス分析', '<h1>アクセス分析</h1><p role="alert">集計を読み込めません。時間をおいてもう一度お試しください。</p>'), 503);

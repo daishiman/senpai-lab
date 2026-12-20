@@ -12,7 +12,7 @@ const { tone } = Astro.props
 
 <style>
   .section-band {
-    --band-space: clamp(2.2rem, 5vw, 4.5rem);
+    --band-space: var(--space-section);
     padding-block: var(--band-space);
     background-color: var(--band-color);
   }

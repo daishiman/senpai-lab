@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import re
 from time import monotonic
@@ -18,6 +19,7 @@ APPS = {
     'claude-web': ('https://claude.ai/new', '[data-testid="assistant-message"], [data-is-streaming="false"] .standard-markdown, .font-claude-message'),
     'gemini-web': ('https://gemini.google.com/app', 'model-response, [data-test-id="model-response"]'),
     'chatgpt-web': ('https://chatgpt.com/', '[data-message-author-role="assistant"]'),
+    'grok-web': ('https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-testid="assistant-message"]'),
 }
 SEARCH_MARK = re.compile(r'Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|[Ss]ources|[Cc]itations|出典|ソース')
 LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login|/sorry/|challenge', re.I)
@@ -158,6 +160,16 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
     from playwright.sync_api import sync_playwright
     profile.mkdir(parents=True, exist_ok=True, mode=0o700)
     profile.chmod(0o700)
+    # 起動済みの専用Chromeを強制終了せず、次回またはログイン後の再試行へ回す。
+    lock = profile / 'SingletonLock'
+    if lock.is_symlink():
+        try:
+            local_pid = int(os.readlink(lock).rsplit('-', 1)[-1])
+            os.kill(local_pid, 0)
+        except (OSError, ValueError):
+            pass
+        else:
+            return {'status': 'partial', 'records': [], 'detail': '専用Chromeが開いています。ログイン後に閉じると自動検索を再開できます。'}
     with sync_playwright() as engine:
         browser = engine.chromium.launch_persistent_context(str(profile), headless=not (signin or headed),
                                                               **({'channel':'chrome'} if Path('/Applications/Google Chrome.app').is_dir() else {}),

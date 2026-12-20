@@ -29,15 +29,12 @@ const sourcePaths = Object.fromEntries(groups
       {topics.map(group => (
         <FaqSection {group} title={group.directoryTitle} {sourcePaths} />
       ))}
-      <a class="action" href="/contact/">相談のご案内を見る</a>
+      <a class="action" href="/contact/">無料相談を申し込む</a>
     </div>
   </div>
 </Base>
 
 <style>
-  .faq-directory :global(.faq-section) { padding-block: 1.35rem 1.6rem; border-top: 0; }
+  .faq-directory :global(.faq-section) { padding-block: var(--space-group) var(--space-section); border-top: 0; }
   .faq-directory :global(.faq-section h2) { margin-bottom: .65rem; font-size: var(--type-h2); }
-  @media (max-width: 639px) {
-    .faq-directory :global(.faq-section) { padding-block: 1rem 1.25rem; }
-  }
 </style>

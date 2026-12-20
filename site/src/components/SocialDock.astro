@@ -1,31 +1,82 @@
 ---
-import SocialIcon from './SocialIcon.astro'
+import { site } from '../lib/site-data'
+import SocialLinks from './SocialLinks.astro'
 import { primarySocialLinks } from '../lib/social'
 
 interface Props {
   pathname: string
 }
 
-// 常に見えるSNS欄。本文の右に余白がある広い画面では右端の縦列、それ以外は画面下の帯にする。
+// 広い画面では右端の縦列、それ以外はフッターのSNSが見えるまで画面下の帯にする。
 // 帯の高さは Base.astro の --dock-block と共有し、本文の下余白とスクロール位置の調整に使う。
 const { pathname } = Astro.props
 ---
 
 <nav class="social-dock" aria-label="SNSと相談">
   <div class="frame dock-inner">
-    <ul class="dock-links">
-      {primarySocialLinks.map(link => (
-        <li>
-          <a href={link.url} data-publication-channel={link.id} rel={link.personal ? 'me' : undefined}>
-            <SocialIcon id={link.id} />
-            <span class="dock-name">{link.label}</span>
-          </a>
-        </li>
-      ))}
-    </ul>
-    <a class="dock-contact" href="/contact/" data-interest-link="dock_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>相談する</a>
+    <SocialLinks label="SNS" links={primarySocialLinks} variant="dock" />
+    <a class="dock-contact" href="/contact/" data-interest-link="dock_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>{site.contact.label}</a>
   </div>
 </nav>
+
+<script>
+  import { contentViewportInsets } from '../lib/viewport'
+
+  const dock = document.querySelector<HTMLElement>('.social-dock')
+  const footerLinks = document.querySelector<HTMLElement>('.footer-brand > .social-links')
+  const header = document.querySelector<HTMLElement>('.site-header')
+
+  if (dock && footerLinks && typeof IntersectionObserver !== 'undefined') {
+    let observer: IntersectionObserver | undefined
+    let rootMargin = ''
+
+    const focusMatchingLink = (link: HTMLAnchorElement, target: HTMLElement, preventScroll: boolean) => {
+      const matching = [...target.querySelectorAll<HTMLAnchorElement>('a[data-publication-channel]')]
+        .find(anchor => anchor.href === link.href && anchor.getClientRects().length > 0)
+      matching?.focus({ preventScroll })
+    }
+
+    // 画面幅変更で選択中のリンク自体が非表示になる場合も、同じSNSへフォーカスを引き継ぐ。
+    const restoreHiddenFocus = (event: FocusEvent) => {
+      const link = event.target
+      if (event.relatedTarget || !(link instanceof HTMLAnchorElement) || !link.hasAttribute('data-publication-channel')) return
+      const target = event.currentTarget === dock ? footerLinks : dock
+      requestAnimationFrame(() => {
+        if (!link.getClientRects().length && document.activeElement === document.body && document.hasFocus()) {
+          focusMatchingLink(link, target, false)
+        }
+      })
+    }
+    dock.addEventListener('focusout', restoreHiddenFocus)
+    footerLinks.addEventListener('focusout', restoreHiddenFocus)
+
+    const observeFooter = () => {
+      const { top, bottom } = contentViewportInsets(header, dock)
+      const margin = `-${top}px 0px -${bottom}px 0px`
+      if (margin === rootMargin) return
+      rootMargin = margin
+      observer?.disconnect()
+      const next = new IntersectionObserver(([entry]) => {
+        if (observer !== next) return
+        const footerVisible = entry.intersectionRatio > 0
+        const active = document.activeElement
+        if (footerVisible && active instanceof HTMLAnchorElement && dock.contains(active) && active.hasAttribute('data-publication-channel')) {
+          focusMatchingLink(active, footerLinks, true)
+        }
+        dock.toggleAttribute('data-show-sns', !footerVisible)
+      }, { rootMargin, threshold: [0, 0.0001] })
+      observer = next
+      next.observe(footerLinks)
+    }
+    observeFooter()
+    window.addEventListener('resize', observeFooter)
+    if (typeof ResizeObserver !== 'undefined') {
+      const barSizes = new ResizeObserver(observeFooter)
+      if (header) barSizes.observe(header)
+      barSizes.observe(dock)
+    }
+  }
+</script>
 
 <style>
   .social-dock {
@@ -37,50 +88,16 @@ const { pathname } = Astro.props
     background: var(--surface);
     border-top: 1px solid var(--border);
   }
-  .dock-inner { display: flex; align-items: center; justify-content: space-between; gap: .5rem; height: 100%; }
-  .dock-links { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; }
-  .dock-links li { margin: 0; }
+  .dock-inner { display: flex; align-items: center; justify-content: space-between; gap: .5rem; height: 100%; width: min(calc(100% - 2rem), var(--site-frame)); }
+  .social-dock :global(.dock-links) { display: none; align-items: center; flex-wrap: nowrap; min-width: 0; gap: 0; }
+  .social-dock[data-show-sns] :global(.dock-links) { display: flex; }
   /* 狭い画面では優先度の低いSNSから省く。すべてのSNSはフッターと代表紹介に載せている。 */
-  .dock-links li:nth-child(n + 5) { display: none; }
-  .dock-links a {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: .6rem;
-    transition: background-color var(--motion-quick) ease;
-  }
-  .dock-links a:hover { background: var(--surface-alt); }
-  .dock-links a:focus-visible { outline-offset: -3px; }
-  .dock-links :global(.social-icon) { flex-shrink: 0; width: 1.375rem; height: 1.375rem; object-fit: contain; }
-  /* 名前は読み上げに使い、マウスを重ねたときとキーボードで選んだときだけ吹き出しで見せる。 */
-  .dock-name {
-    position: absolute;
-    bottom: calc(100% + .35rem);
-    left: 50%;
-    translate: -50% 0;
-    padding: .15rem .6rem;
-    border-radius: 2rem;
-    background: var(--text);
-    color: var(--surface);
-    font-size: var(--type-label);
-    font-weight: 600;
-    line-height: 1.6;
-    white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--motion-quick) ease;
-  }
-  .dock-links a:focus-visible .dock-name { opacity: 1; }
-  @media (hover: hover) {
-    .dock-links a:hover .dock-name { opacity: 1; }
-  }
+  .social-dock :global(.dock-links li:nth-child(n + 5)) { display: none; }
   .dock-contact {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
+    margin-inline-start: auto;
     min-height: 44px;
     padding: .35rem 1.1rem;
     border-radius: 2rem;
@@ -93,13 +110,15 @@ const { pathname } = Astro.props
     white-space: nowrap;
   }
   .dock-contact:hover { background: var(--accent-hover); color: var(--accent-text); }
-  @media (min-width: 360px) { .dock-links li:nth-child(5) { display: block; } }
-  @media (min-width: 420px) { .dock-links li:nth-child(6) { display: block; } }
-  @media (min-width: 480px) { .dock-links li:nth-child(7) { display: block; } }
-  @media (min-width: 540px) { .dock-links li:nth-child(8) { display: block; } }
+  @media (min-width: 360px) { .social-dock :global(.dock-links li:nth-child(5)) { display: block; } }
+  @media (min-width: 420px) { .social-dock :global(.dock-links li:nth-child(6)) { display: block; } }
+  @media (min-width: 480px) { .social-dock :global(.dock-links li:nth-child(7)) { display: block; } }
+  @media (min-width: 540px) { .social-dock :global(.dock-links li:nth-child(8)) { display: block; } }
 
-  /* 右端の縦列。相談の入口はヘッダーとフッターにあるため、ここではSNSだけを並べる。 */
-  @media (min-width: 1200px) and (min-height: 600px) {
+  /* 右端の縦列、本文の余白、フッターの表示を同じ条件で切り替える。 */
+  @media screen and (min-width: 1200px) and (min-height: 600px) {
+    :global(:root) { --dock-block: 0px; --frame-gutter: clamp(4rem, 5.5vw, 6rem); }
+    :global(.footer-brand > .social-links) { display: none; }
     .social-dock {
       inset: 50% 0 auto auto;
       height: auto;
@@ -111,15 +130,13 @@ const { pathname } = Astro.props
       box-shadow: 0 .5rem 1.6rem #17292518;
     }
     .dock-inner { display: block; width: auto; height: auto; margin: 0; }
-    .dock-links { flex-direction: column; }
-    .dock-links li:nth-child(n) { display: block; }
+    .social-dock :global(.dock-links) { display: flex; flex-direction: column; }
+    .social-dock :global(.dock-links li:nth-child(n)) { display: block; }
     .dock-contact { display: none; }
-    .dock-name { inset: 50% calc(100% + .45rem) auto auto; translate: 0 -50%; }
-  }
-  @media (forced-colors: active) {
-    .dock-links :global(path) { fill: LinkText; }
+    .social-dock :global(.dock-links .social-name) { inset: 50% calc(100% + .45rem) auto auto; translate: 0 -50%; }
   }
   @media print {
+    :global(:root) { --dock-block: 0px; }
     .social-dock { display: none; }
   }
 </style>
