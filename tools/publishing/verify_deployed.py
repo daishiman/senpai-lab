@@ -12,6 +12,15 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 BLOCKED_ROBOTS = re.compile(r"\b(?:noindex|none|nosnippet)\b|\bmax-snippet\s*:\s*0\b", re.IGNORECASE)
+# Cloudflare Web Analyticsはプロキシ経由のHTMLに計測タグを自動挿入する。
+# 標準の計測タグ1個の追加を許容し、その他の本文・属性・スクリプトはバイト一致を要求する。
+CLOUDFLARE_BEACON = re.compile(
+    rb'<script type="module" src="https://static\.cloudflareinsights\.com/beacon\.min\.js/[a-zA-Z0-9]+" '
+    rb'integrity="sha512-[A-Za-z0-9+/]{86}==" '
+    rb'''data-cf-beacon='\{"version":"[0-9.]+","token":"[a-f0-9]{32}","r":\d+,"spa":\d+\}' '''
+    rb'crossorigin="anonymous"></script>\n'
+)
+MAX_BEACON_BYTES = 2048
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -19,15 +28,28 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def matches_cloudflare_beacon(body, expected):
+    prefix, closing, suffix = expected.rpartition(b"</body>")
+    if not closing or b"static.cloudflareinsights.com/beacon.min.js" in expected:
+        return False
+    tail = closing + suffix
+    if not body.startswith(prefix) or not body.endswith(tail):
+        return False
+    return CLOUDFLARE_BEACON.fullmatch(body[len(prefix):-len(tail)]) is not None
+
+
 def verify_response(origin, route, expected, *, content_types, content_signal=None):
-    body, content_type, robots = read_response(origin + route, len(expected), content_signal=content_signal)
+    html = "text/html" in content_types
+    limit = len(expected) + (MAX_BEACON_BYTES if html else 0)
+    body, content_type, robots = read_response(origin + route, limit, content_signal=content_signal)
     if content_type not in content_types:
         raise ValueError(f"{route} Content-Typeが配信ファイルの形式と一致しません。")
-    if "text/html" in content_types and any(BLOCKED_ROBOTS.search(header) for header in robots):
+    if html and any(BLOCKED_ROBOTS.search(header) for header in robots):
         raise ValueError(f"{route} X-Robots-Tagに検索掲載・スニペットを抑止する指定があります。")
-    if body != expected:
+    if body != expected and not (html and matches_cloudflare_beacon(body, expected)):
         raise ValueError(f"{route} 本番の応答が今回の検査済みファイルと一致していません。")
-    print(f"{route} HTTP 200・配信内容一致", flush=True)
+    detail = "（Cloudflare自動計測タグを確認）" if body != expected else ""
+    print(f"{route} HTTP 200・配信内容一致{detail}", flush=True)
 
 
 def read_response(url, limit, *, content_signal=None):
