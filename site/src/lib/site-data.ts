@@ -94,6 +94,7 @@ const configuredOrigin = import.meta.env.SITE ? new URL(import.meta.env.SITE).or
 
 export const site = z.object({
   brand: text,
+  workflowPrinciple: text,
   preview: z.boolean(),
   origin: origin.nullable(),
   profile: z.object({

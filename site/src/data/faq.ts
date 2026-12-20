@@ -140,7 +140,7 @@ const curatedFaqGroups = {
       {
         id: 'measure-first-trial',
         question: 'AI導入・業務自動化を試した結果は、何を見て判断しますか？',
-        answer: "減らしたい手間やミスを決め、同じ業務で今の方法と試した方法を比べます。",
+        answer: "次の仕事に進めるまでの時間や手間、ミスを比べます。同じ業務を使い、作成後の確認・提出・引き継ぎまで確かめます。",
         points: [
           "時間を比べるなら、AIが作った内容の確認、手直し、提出・共有までにかかる時間も含める。",
           "ミスを減らしたいなら、誤りや記入漏れが出た資料と、後の作業に伝わらなかった情報を記録する。",
@@ -159,7 +159,7 @@ const curatedFaqGroups = {
         id: 'choose-a-small-trial',
         question: 'いくつか困りごとがあるとき、どの業務から試すと判断しやすいですか？',
         answer: "仕事で普段使っている資料を一つ用意でき、担当者が結果を確かめられる作業から始めます。",
-        example: "例えば日報なら、一日分のメモで下書きを作り、確認・共有までにかかる手間を今の方法と比べます。試した結果をもとに、日報の提出や引き継ぎを自動化する範囲を考えます。",
+        example: "例えば日報なら、一日分のメモで下書きを作ります。提出・上司の判断・翌日の予定や対応事項へつなぐ方法を試し、手間を比べます。",
         references: [],
       },
     ],
@@ -198,6 +198,12 @@ const curatedFaqGroups = {
         answer: `${workflowMinimumPeriod}${workflowAgreementDuration}`,
         sourceContext: '動画は実務で使いながら改善する理由と、数か月単位で調整するという考え方を紹介しています。現在の契約条件は上記の案内をご確認ください。',
         references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period'],
+      },
+      {
+        id: 'daily-report-next-action',
+        question: '日報をAIで作成した後、上司への提出や翌日の予定登録まで効率化できますか？',
+        answer: 'はい、必要な機能・権限や承認条件がそろえば可能です。AIで進捗・課題・対応案を日報にまとめます。上司が確認して決めた予定はカレンダーへ登録します。担当・期限はタスクにして関係者に共有します。未確定の項目は確認待ちにします。',
+        references: [],
       },
       {
         id: 'included-workflow-support',
@@ -315,7 +321,7 @@ const curatedFaqGroups = {
         id: 'training-with-own-work',
         question: '企業向けAI研修で、自社の仕事を題材にできますか？',
         answer: "はい。社員や業務担当者が普段の仕事を進めながら、AI活用で困っている場面を相談できます。",
-        example: "例えば報告書なら、元の資料と必要な項目をAIに伝え、出てきた下書きと見比べます。",
+        example: "例えば報告書なら、元の資料と必要な項目をAIに伝えます。下書きを確認し、提出先と次に行う作業へつなぐ方法も考えます。",
         references: ['youtube-training'],
       },
       {

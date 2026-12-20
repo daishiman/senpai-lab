@@ -6,7 +6,7 @@ import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import Base from '../../layouts/Base.astro'
-import { aboutPages, servicePath } from '../../lib/site-data'
+import { aboutPages, servicePath, site } from '../../lib/site-data'
 
 const { label } = aboutPages.approach
 const description = '業務の問題や課題を解決できる仕組みをつくることを大切にしています。仕事が始まるきっかけから次の担当者へ渡すまでをたどり、負担を減らす方法を考えます。使い始めた後も担当者自身が確認・改善できることを大切にします。'
@@ -40,6 +40,8 @@ const outline = [
       <section id="practice" aria-labelledby="practice-title">
         <h2 id="practice-title">日々の業務に合う方法を選ぶ</h2>
         <p><PhraseText text="目的や課題を整理してから、AI、アプリ、Excel、メール、作業手順を組み合わせます。実際に業務が改善されるかを確かめながら、方法を選びます。" /></p>
+        <p><PhraseText text={site.workflowPrinciple} /></p>
+        <p><PhraseText text="例えば日報では、上司が進捗・課題・対応案を判断できる形に整えます。確認された予定はカレンダーに、担当・期限はタスクに登録する方法を検討します。" /></p>
         <EvidenceDisclosure label="業務改善のために手段を選ぶ考え方" references={['youtube-method']} />
         <a class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援を見る <span class="motion-arrow" aria-hidden="true">→</span></a>
       </section>

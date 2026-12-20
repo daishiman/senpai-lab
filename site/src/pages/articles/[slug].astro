@@ -103,7 +103,8 @@ const entity = {
       <section class="reading-consultation" aria-labelledby="article-consultation">
         <h2 id="article-consultation">自分の場合を相談してみる</h2>
         {serviceLinks.length ? <>
-          <p>実際の仕事に取り入れる方法を検討している方は、関連する支援内容や依頼条件をご確認ください。</p>
+          <p><PhraseText text={site.workflowPrinciple} /></p>
+          <p>関連する支援内容や依頼条件をご確認ください。</p>
           <ul class="reading-related">
             {serviceLinks.map(link => <li><a class="text-link" href={link.href} data-interest-link={`service_${link.href.split('/')[2].replaceAll('-', '_')}`}><PhraseText text={link.label} /> <span aria-hidden="true">→</span></a></li>)}
           </ul>

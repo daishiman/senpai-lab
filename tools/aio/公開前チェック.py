@@ -81,6 +81,7 @@ class Page(HTMLParser):
         self.public_text = []
         self.main_text = []
         self.footer_links = []
+        self.footer_text = []
         self.footer_interest_links = []
         self._main = False
         self._footer = False
@@ -193,6 +194,8 @@ class Page(HTMLParser):
             self.public_text.append(data)
             if self._main:
                 self.main_text.append(data)
+            if self._footer:
+                self.footer_text.append(data)
             if self._workflow_step is not None and self._workflow_description:
                 self._workflow_step[1].append(data)
         if self._heading is not None:
@@ -406,9 +409,11 @@ def workflow_example_issues(page, route, service):
     return issues
 
 
-def footer_content_issues(page, route):
+def footer_content_issues(page, route, workflow_principle=None):
     if not {"/faq/", "/privacy/", "/contact/"}.issubset(page.footer_links) or ("/contact/", "footer_contact") not in page.footer_interest_links:
         return [f"{route} 通常フッターのFAQ・プライバシー・相談リンクと計測を確認してください。"]
+    if workflow_principle and re.sub(r"\s+", "", workflow_principle) not in re.sub(r"\s+", "", "".join(page.footer_text)):
+        return [f"{route} 次の業務につなげる共通の支援方針が表示されていません。"]
     return []
 
 
@@ -628,7 +633,7 @@ def verify(dist, origin, expected_routes=("/",)):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"]))
         for route, page in pages.items():
-            failures.extend(footer_content_issues(page, route))
+            failures.extend(footer_content_issues(page, route, config["workflowPrinciple"]))
             failures.extend(dock_content_issues(page, route, config["profile"]["profiles"]))
         for route in ("/", "/services/workflows/"):
             if route in pages:

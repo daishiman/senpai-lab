@@ -60,6 +60,9 @@ class StaticPublicChecksTest(unittest.TestCase):
         footer = '<footer><a href="/faq/">質問</a><a href="/privacy/">情報管理</a><a href="/contact/" data-interest-link="footer_contact">相談</a></footer>'
         self.assertFalse(footer_content_issues(Page(footer), '/'))
         self.assertTrue(footer_content_issues(Page(footer.replace('footer_contact', 'header_contact')), '/'))
+        principle = 'AIで作った成果を次の仕事につなげます。'
+        self.assertFalse(footer_content_issues(Page(footer.replace('</footer>', f'<p>{principle}</p></footer>')), '/', principle))
+        self.assertTrue(footer_content_issues(Page(footer), '/', principle))
         self.assertTrue(public_language_issues(Page(footer.replace('<footer>', '<footer class="fixed-footer">')), '/'))
 
     def test_always_visible_social_dock_matches_site_profiles_and_stays_outside_footer(self):

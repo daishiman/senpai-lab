@@ -9,7 +9,7 @@ import ToolPolicy from '../../components/ToolPolicy.astro'
 import { faqGroups } from '../../data/faq'
 import { servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
 
-const description = ['仕組み化・業務改善・社員研修から、課題に合う支援をお選びください。', site.profile.serviceArea].filter(Boolean).join('')
+const description = ['仕組み化・業務改善・社員研修から、課題に合う支援をお選びください。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean).join('')
 const outline = [
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
   { href: '#tools', label: '利用するAI' },
