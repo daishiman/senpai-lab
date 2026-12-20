@@ -36,11 +36,13 @@ test('Webhookは受信APIの受付IDまで確認し、停泊ページや不完�
 });
 
 test('公開フォームの質問IDに対応し、複数選択と未回答を保持して管理画面に送る', () => {
-  const specs = schema.sections.flatMap(section => section.items);
+  const active = schema.sections.flatMap(section => section.items);
+  const specs = [...active, ...schema.retiredItems];
   const spec = key => specs.find(item => item.key === key);
   assert.equal(schema.sections.length, 4);
-  assert.equal(specs.length, 18);
-  assert.equal(new Set(specs.map(item => item.verifiedId)).size, 18);
+  assert.equal(active.length, 21);
+  assert.equal(schema.retiredItems.length, 3);
+  assert.equal(new Set(specs.map(item => item.verifiedId)).size, 24);
   assert.ok(specs.every(item => Number.isInteger(item.verifiedId)));
   assert.equal(spec('services').options.length, 4);
   assert.equal(spec('services').type, 'CHECKBOX');
@@ -49,19 +51,22 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.deepEqual(spec('ai_tools').options, [...site.toolPolicy.tools, '現在AIを利用していない', '分からない']);
   assert.equal(spec('ai_tools').other, true);
   assert.doesNotMatch(site.toolPolicy.tools.join('、'), /\bGroq\b/i);
-  assert.equal(specs.at(-1).key, 'additional_questions');
+  assert.equal(active.at(-1).key, 'additional_questions');
   assert.equal(spec('additional_questions').type, 'PARAGRAPH_TEXT');
   assert.equal(spec('additional_questions').required, false);
   assert.equal(spec('additional_questions').verifiedId, 968896357);
   assert.match(spec('meeting').help, /兵庫県内（明石・神戸・加古川・姫路など）と大阪市周辺/);
-  assert.match(spec('meeting').help, /それ以外の地域はオンライン/);
-  assert.match(spec('schedule').help, /兵庫県内・大阪市周辺/);
+  assert.match(spec('meeting').help, /その他の地域はオンライン/);
+  assert.match(spec('meeting').help, /初回打ち合わせの交通費もいただきません/);
+  assert.match(spec('meeting_location').help, /住所、施設名、または駅周辺/);
+  assert.equal(active.filter(item => item.validation === 'hour-slot').length, 5);
   const fixture = {
     name: '確認用担当者', company: '確認用事業者', role: 'AI・ITや業務改善の担当',
     email: 'sample@example.invalid', message: '日報の改善について相談したい',
     services: [spec('services').options[1], spec('services').options[2]],
     ai_tools: ['Claude Code', 'Codex', '自社開発ツール'],
-    meeting: spec('meeting').options[1], intent: [spec('intent').options[3]],
+    meeting: spec('meeting').options[0], candidate_1: '2026/12/22 10:00〜11:00',
+    candidate_3: '2026/12/23 14:00〜15:00', meeting_location: 'JR明石駅周辺', intent: [spec('intent').options[3]],
     ai_stage: '業務で一部利用している',
     additional_questions: '社員研修の参加人数について知りたい',
   };
@@ -87,6 +92,10 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.deepEqual(payload.metadata.answers.map(answer => answer.id), specs.map(spec => id(spec.key)));
   assert.deepEqual(payload.metadata.answers.find(answer => answer.id === id('ai_tools')).value, fixture.ai_tools);
   assert.equal(payload.metadata.answers.find(answer => answer.id === id('schedule')).value, '');
+  assert.equal(payload.metadata.answers.find(answer => answer.id === id('candidate_1')).value, fixture.candidate_1);
+  assert.equal(payload.metadata.answers.find(answer => answer.id === id('candidate_2')).value, '');
+  assert.equal(payload.metadata.answers.find(answer => answer.id === id('candidate_3')).value, fixture.candidate_3);
+  assert.equal(payload.metadata.answers.find(answer => answer.id === id('meeting_location')).value, fixture.meeting_location);
   assert.equal(payload.metadata.answers.find(answer => answer.id === id('additional_questions')).value, fixture.additional_questions);
   assert.ok(payload.body.includes(fixture.additional_questions));
 
