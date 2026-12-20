@@ -3,6 +3,7 @@ import ProfileName from "../components/ProfileName.astro"
 import PageFaq from '../components/PageFaq.astro'
 import { getFaqGroup } from '../data/faq'
 import PageIntro from '../components/PageIntro.astro'
+import MotionHeading from '../components/MotionHeading.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
 import PhraseText from '../components/PhraseText.astro'
 import ProfilePhoto from '../components/ProfilePhoto.astro'
@@ -35,7 +36,7 @@ const entity = {
 
 <Base title={overview.label} searchTitle="事業概要｜明石・兵庫のAI活用・業務改善支援" {description} {entity} layout="wide">
   <OutlineLayout label="このページの内容" links={outline}>
-    <PageIntro slot="intro" title={overview.label} {description} compact />
+    <PageIntro slot="intro" title={overview.label} {description} textMotion="arrive" compact />
     <div class="content-column">
       <section aria-labelledby="who-we-support">
         <h2 id="who-we-support">このような仕事の課題から</h2>
@@ -47,7 +48,7 @@ const entity = {
       </section>
 
       <section aria-labelledby="how-we-support">
-        <h2 id="how-we-support">支援の進め方</h2>
+        <MotionHeading as="h2" motion="reveal" id="how-we-support">支援の進め方</MotionHeading>
         <p><PhraseText text="現場の業務の問題や課題を解決できる仕組みをつくることを大切にしています。AIや今ある道具、作業手順の見直しから課題に合う方法を選びます。" /></p>
         <p><PhraseText text={site.workflowPrinciple} /></p>
         <p><PhraseText text="試した結果は担当者と確認し、日々の業務で使い続けられるように整えます。" /></p>

@@ -40,7 +40,7 @@ const faqData = canonical && !sourcePaths ? {
       const sources = resolveEvidenceSources(entry.references, entry.sources)
       const hasVideo = sources.some(source => youtubeVideo(source.url))
       return (
-        <details class="question" id={`faq-${entry.id}`} data-faq-id={entry.id}>
+        <details class="question" data-motion-disclosure id={`faq-${entry.id}`} data-faq-id={entry.id}>
           <summary>
             <span class="question-heading">
               <span class="question-text"><PhraseText text={entry.question} /></span>

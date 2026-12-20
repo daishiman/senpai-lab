@@ -8,7 +8,7 @@ const { statement, tools } = site.toolPolicy
 <div class="tool-policy">
   <h3>利用するAI</h3>
   <p><PhraseText text={statement} /></p>
-  <details class="related-sources">
+  <details class="related-sources" data-motion-disclosure>
     <summary>対応するAIツールの例を見る</summary>
     <ul aria-label="対応するAIの例">
       {tools.map(tool => <li>{tool}</li>)}

@@ -28,7 +28,7 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
       {summary && <p><PhraseText text={summary} /></p>}
       {reading && <p><a class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></a></p>}
       {work.details && (
-        <details class="related-sources">
+        <details class="related-sources" data-motion-disclosure>
           <summary>取り組みの詳細を見る</summary>
           <dl class="case-details">
             {work.description && <><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></>}
