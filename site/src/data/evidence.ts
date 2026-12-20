@@ -96,7 +96,7 @@ export const evidence = {
     url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=610s',
   },
   'youtube-akashi-frequency': {
-    label: 'YouTube｜明石で定期的に開催するAI勉強会',
+    label: 'YouTube｜定期的に開催するAI勉強会',
     url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=142s',
   },
   'youtube-in-house': {
@@ -136,7 +136,7 @@ export const evidence = {
     url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=142s',
   },
   'youtube-event-feedback': {
-    label: 'YouTube｜参加者の声から次のAIイベントを見直す',
+    label: 'YouTube｜参加者から寄せられた実例トークと相談時間の要望',
     url: 'https://www.youtube.com/watch?v=zeeK-gRb-5I&t=321s',
   },
   'akashi-event': {
@@ -168,7 +168,7 @@ export const evidence = {
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=326s',
   },
   'youtube-event-recap': {
-    label: 'YouTube｜明石のAI交流会を開催した振り返り',
+    label: 'YouTube｜120人目標のAI交流会を開催した振り返り',
     url: 'https://www.youtube.com/watch?v=g1XiQOGNx70',
   },
   'note-ai-listening': {
@@ -176,7 +176,7 @@ export const evidence = {
     url: 'https://note.com/ishida_man/n/n88db55df3954',
   },
   'youtube-ai-reflection': {
-    label: 'YouTube｜AIを使い続けて、自分の考え方はどう変わったか',
+    label: 'YouTube｜約4年AIを毎日使って、考える力は落ちたのか',
     url: 'https://www.youtube.com/watch?v=f3j9xW2U-vA',
   },
   'note-learning-ai': {
@@ -188,11 +188,11 @@ export const evidence = {
     url: 'https://note.com/ishida_man/n/n3ba041f7a842',
   },
   'note-hyogo-origin': {
-    label: 'note｜兵庫AIを始めた理由と継続開催への挑戦',
+    label: 'note｜兵庫AI初開催前の挑戦と継続開催への思い',
     url: 'https://note.com/ishida_man/n/nf81d15bc3caa',
   },
   'youtube-hyogo-outreach': {
-    label: 'YouTube｜第1回の大型交流会を開催して得た課題',
+    label: 'YouTube｜第1回の大型交流会で行った集客と今後の課題',
     url: 'https://www.youtube.com/watch?v=T1GniLIq4Xw',
   },
   'youtube-hyogo-purpose': {
@@ -220,12 +220,12 @@ export const evidence = {
     url: 'https://note.com/ishida_man/n/na919df9a154b',
   },
   'note-harness-improvement': {
-    label: 'note（2026年7月15日）｜作業記録を蓄積し、次の業務で活用する構想',
+    label: 'note（2026年7月15日）｜生じた問題を解決するタスクにつなげる構想',
     url: 'https://note.com/ishida_man/n/nb85fbe7ed4d5',
   },
   'youtube-company-rules': {
     label: 'YouTube｜AIに渡せる情報の範囲を社内ルールで決める',
-    url: 'https://www.youtube.com/watch?v=M8x16KCZelU&t=578s',
+    url: 'https://www.youtube.com/watch?v=M8x16KCZelU&t=440s',
   },
   'note-harness-overevaluation': {
     label: 'note（2026年8月27日）｜評価工程が重くなった試行と見直し',
@@ -248,7 +248,7 @@ export const evidence = {
     url: 'https://note.com/ishida_man/n/nc34eb73c3057',
   },
   'note-adoption-expectations': {
-    label: 'note（2026年7月3日）｜導入前の期待値を合わせるための振り返り',
+    label: 'note（2026年7月3日）｜設定や運用を決め切れず成果につながらなかった振り返り',
     url: 'https://note.com/ishida_man/n/necb8a22fb290',
   },
   'google-meet-events': {

@@ -222,6 +222,7 @@ const curatedFaqGroups = {
           "AIに使わせる情報と操作の権限、社内で承認が必要な範囲。",
           "結果を受け取る人と、完了状況を確認する方法、期限や通知の条件。",
         ],
+        sourceContext: '動画ではAIへ背景・目的・目標・完了条件を伝える考え方を、noteでは導入時の設定・運用に関する経験を紹介しています。',
         references: ['youtube-workflow-criteria', 'note-adoption-expectations'],
       },
       {
@@ -233,6 +234,7 @@ const curatedFaqGroups = {
           '実行結果や人が修正した内容・理由を記録する。',
           '確認した知見でナレッジを更新し、次の業務で効率や精度を確かめる。',
         ],
+        sourceContext: '動画はSNS原稿の手直しを次の指示へ生かす実践を、noteは手順や資料をまとめる仕組みと、問題を解決するタスクを作る構想を紹介しています。',
         references: ['note-harness-package', 'note-harness-improvement', 'youtube-writing'],
       },
       {
