@@ -15,8 +15,8 @@ from aio_observations import QUESTION_ROUTES, evidence, questions
 from knowledge import ROOT
 from monitor_common import write_json
 from public_checks import MAX_ROUTES, fetch
-from 公開前チェック import Page, public_sitemap_routes, required_routes, robots_issues, sitemap_urls
-from verify_deployed import BLOCKED_ROBOTS
+from 公開前チェック import SITE_FAVICON, Page, public_sitemap_routes, required_routes, robots_issues, sitemap_urls
+from verify_deployed import BLOCKED_ROBOTS, read_response
 
 PROVIDERS = ('claude', 'codex', 'grok')
 VERDICTS = {'PASS', 'FAIL', 'NEUTRAL'}
@@ -82,14 +82,41 @@ def latest_record(files, origin, today, key='date'):
     return records[-1] if records else {}
 
 
+def inspect_favicon(origin, home, robots):
+    """公開ロゴの取得条件を確認する。Google検索結果での表示は別の観測。"""
+    path, mime, size = SITE_FAVICON
+    def result(status, detail):
+        return {'status': status, 'detail': detail}
+
+    if home is None or robots is None:
+        return result('unknown', 'トップまたはrobots.txtを取得できません。')
+    if home.favicons != [SITE_FAVICON]:
+        return result('fail', 'トップの共通ファビコン指定が一致しません。')
+    if not robots.can_fetch('Googlebot', origin + '/') or not robots.can_fetch('Googlebot-Image', origin + path):
+        return result('fail', 'GooglebotまたはGooglebot-Imageの取得がrobots.txtで制限されています。')
+    try:
+        body, actual_mime, headers = read_response(origin + path, 1_000_000, user_agent='Googlebot-Image/1.0')
+    except (OSError, ValueError) as error:
+        detail = str(error)[:180]
+        return result('fail' if re.search(r'HTTP [345]\d\d', detail) else 'unknown', detail)
+    if actual_mime != mime or body[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' or len(body) < 24:
+        return result('fail', 'ロゴの応答が有効なPNG形式と一致しません。')
+    dimensions = f'{int.from_bytes(body[16:20], "big")}x{int.from_bytes(body[20:24], "big")}'
+    if dimensions != size or any(BLOCKED_ROBOTS.search(header) for header in headers):
+        return result('fail', 'ロゴの画像サイズまたは検索掲載の応答ヘッダーに不備があります。')
+    return result('ok', '180×180 PNG・Googlebot-ImageのUAでHTTP 200・robots許可。Google検索結果への反映は未確認です。')
+
+
 def inspect_public(origin, routes):
     checks = []
+    home = None
+    robots = None
     for path in ('/', '/robots.txt', '/sitemap.xml'):
         try:
             body, mime, headers = fetch(origin + path)
             extra = {}
             if path == '/':
-                page = Page(body.decode('utf-8'))
+                page = home = Page(body.decode('utf-8'))
                 problems = []
                 if mime != 'text/html' or not page.titles:
                     problems.append('HTMLまたはタイトルを確認できません')
@@ -102,7 +129,7 @@ def inspect_public(origin, routes):
             elif path == '/robots.txt':
                 content = body.decode('utf-8')
                 problems = robots_issues(content, origin)
-                parser = RobotFileParser()
+                parser = robots = RobotFileParser()
                 parser.parse(content.splitlines())
                 if not parser.can_fetch('Googlebot', origin + '/'):
                     problems.append('Googlebotのトップページ取得禁止')
@@ -131,6 +158,7 @@ def inspect_public(origin, routes):
             # 明示的なHTTPエラー等をそのまま表示し、取得不能も欠測として扱う。
             detail = str(error)[:200]
             checks.append({'path': path, 'status': 'fail' if re.search(r'HTTP [345]\d\d', detail) else 'unknown', 'detail': detail})
+    checks[0]['favicon'] = inspect_favicon(origin, home, robots)
     return checks
 
 
