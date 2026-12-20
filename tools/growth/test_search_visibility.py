@@ -63,6 +63,9 @@ class SearchVisibilityTest(unittest.TestCase):
                 ok = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW, force=True)
                 self.assertEqual((ok['status'],ok['indexed_count']), ('ok',1))
                 self.assertEqual(visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW), ok)
+                with patch.object(visibility, 'required_routes', return_value={'/', '/new/'}):
+                    updated = visibility.capture(self.history, ORIGIN, 'sc-domain:senpai-lab.com', NOW)
+                    self.assertEqual(updated['total'], 2)
             with patch.dict('os.environ', {'ANALYTICS_ACCESS_TOKEN':'fixture'}), patch.object(visibility, 'inspect_index', return_value=([{'url':ORIGIN+'/', 'verdict':'NEUTRAL'}],False)):
                 bad = visibility.capture(self.history, ORIGIN, ORIGIN+'/', NOW, force=True)
                 self.assertEqual((bad['status'],bad['indexed_count']), ('warning',0))

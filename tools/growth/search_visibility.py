@@ -112,9 +112,12 @@ def capture(history, origin, property_url, now, *, force=False, credentials_file
     """既存の読み取り認証のみを使用して、公開検査とGoogle登録状態を保存する。"""
     folder = history / 'search-visibility'
     previous = latest_record(folder.glob('*.json'), origin, now.date())
-    if not force and previous.get('date') == now.date().isoformat() and previous.get('public_checks') and previous.get('judged_count') == previous.get('total') and previous.get('sitemap_registered') is not None:
-        return previous
     routes = required_routes()
+    observed_urls = {row.get('url') for row in previous.get('checks', [])}
+    if (not force and previous.get('date') == now.date().isoformat() and previous.get('public_checks')
+            and previous.get('judged_count') == previous.get('total') and previous.get('sitemap_registered') is not None
+            and observed_urls == {origin + route for route in routes}):
+        return previous
     public = inspect_public(origin, routes)
     checks, registered = [], None
     if property_url in (f'sc-domain:{urlsplit(origin).hostname}', origin + '/'):
