@@ -197,6 +197,55 @@ class InsightsTest(unittest.TestCase):
         self.assertTrue(status['ai_enabled'] and status['auto_reload_off_confirmed'])
         self.assertEqual(status['days'], {'ga4': 5})
 
+    def test_diagnosis_requires_fresh_matching_origin_and_configuration(self):
+        from measurements import diagnosis_configuration
+        config = {'origin': ORIGIN, 'ga_property': '123', 'measurement_id': 'G-ABC'}
+        write(self.private / 'analytics.json', config)
+        info = {'origin': ORIGIN, 'scopes': {'ga4': scope({}, {})}}
+        path = self.history / 'measurement-checks/2026-12-12T100000.json'
+        diagnosis = {'origin': ORIGIN, 'checked_at': '2026-12-12T10:00:00+09:00',
+                     'configuration': diagnosis_configuration(config),
+                     'checks': {name: {'status': 'ok', 'value': value} for name, value in (
+                         ('click_dimension_registered', True), ('ga_stream_match', True),
+                         ('public_measurement_match', True), ('recent_visits', []), ('property_realtime_events', []))}}
+        write(path, diagnosis)
+        status = insights.system_status(self.history, self.private, ['GA4'], info, today=END)
+        self.assertEqual(status['measurement_diagnosis_state'], 'current')
+        status = insights.system_status(self.history, self.private, ['GA4'], info, today=END + timedelta(days=1))
+        self.assertEqual(status['measurement_diagnosis_state'], 'stale')
+        status.update(measurement_warming=True, measurement_started_on='2026-12-12')
+        rows = {row['id']: row for row in insights.candidates(info, {'queries': []}, [], [], [], status, END)}
+        self.assertNotIn('GA4クリック先のカスタムディメンション登録を確認済み', rows['measurement-warmup']['evidence'])
+        self.assertIn('measurement-diagnosis', rows)
+        diagnosis['origin'] = 'https://other.invalid'
+        write(path, diagnosis)
+        self.assertEqual(insights.system_status(self.history, self.private, ['GA4'], info, today=END)['measurement_diagnosis_state'], 'unverified')
+        diagnosis['origin'] = ORIGIN
+        diagnosis['configuration'] = diagnosis_configuration({**config, 'measurement_id': 'G-OTHER'})
+        write(path, diagnosis)
+        self.assertEqual(insights.system_status(self.history, self.private, ['GA4'], info, today=END)['measurement_diagnosis_state'], 'unverified')
+        diagnosis['configuration'] = diagnosis_configuration(config)
+        diagnosis['error'] = 'OSError'
+        write(path, diagnosis)
+        status = insights.system_status(self.history, self.private, ['GA4'], info, today=END)
+        rows = insights.candidates(info, {'queries': []}, [], [], [], status, END)
+        self.assertIn('measurement-diagnosis', [row['id'] for row in rows])
+        diagnosis.pop('error')
+        write(path, diagnosis)
+        status = insights.system_status(self.history, self.private, ['GA4'], info, today=END)
+        rows = insights.candidates(info, {'queries': []}, [], [], [], status, END)
+        self.assertNotIn('measurement-diagnosis', [row['id'] for row in rows])
+        for checks in ({}, [], ['invalid'], {'click_dimension_registered': {'status': 'ok', 'value': True}},
+                       {**diagnosis['checks'], 'recent_visits': {'status': 'ok'}}, {**diagnosis['checks'], 'recent_visits': 'invalid'}):
+            write(path, {**diagnosis, 'checks': checks})
+            status = insights.system_status(self.history, self.private, ['GA4'], info, today=END)
+            rows = insights.candidates(info, {'queries': []}, [], [], [], status, END)
+            self.assertIn('measurement-diagnosis', [row['id'] for row in rows])
+        path.unlink()
+        status = insights.system_status(self.history, self.private, ['GA4'], info, today=END)
+        rows = insights.candidates(info, {'queries': []}, [], [], [], status, END)
+        self.assertIn('measurement-diagnosis', [row['id'] for row in rows])
+
     def test_collected_empty_days_are_not_retries(self):
         data = {'scopes':{'ga4':{**scope({}, {}, missing=['2026-12-12','2026-12-13']),
                                 'collection':{'empty_days':['2026-12-12'],'destination_api_days':1}}}}

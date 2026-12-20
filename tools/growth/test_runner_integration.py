@@ -77,6 +77,8 @@ class Sandbox(unittest.TestCase):
         self.stack.enter_context(patch.object(release_mod, 'HISTORY', self.history))
         self.stack.enter_context(patch.object(release_mod, 'ROOT', self.root))
         self.stack.enter_context(patch('subprocess.Popen', side_effect=forbid_process))
+        # 集計の診断は必ずモックし、テストから外部 API に接続させない。
+        self.stack.enter_context(patch('measurements.diagnose', return_value={'checks': {}}))
         # 配線の検証に優先度の式は関係しないため、影響度だけで並べる。
         self.stack.enter_context(patch.object(insights, 'score', side_effect=lambda item: item['impact'] * 100))
         self.stack.enter_context(patch.object(sys, 'path', list(sys.path)))
@@ -232,6 +234,34 @@ class EntryPointTest(Sandbox):
 
 
 class CollectTest(Sandbox):
+    def test_collect_records_diagnosis_before_insights_and_only_once(self):
+        from measurements import diagnosis_configuration
+        settings = {'origin': ORIGIN, 'ga_property': '123'}
+        self.config(**settings)
+        diagnosis = {'origin': ORIGIN, 'checked_at': FIXED_NOW.isoformat(),
+                     'configuration': diagnosis_configuration(settings), 'checks': {
+                         name: {'status': 'ok', 'value': value} for name, value in (
+                             ('ga_stream_match', True), ('public_measurement_match', True),
+                             ('click_dimension_registered', True), ('recent_visits', []), ('property_realtime_events', []))}}
+        with patch('subprocess.call', return_value=0), patch('measurements.diagnose', return_value=diagnosis) as check:
+            self.assertEqual(self.main('collect')[0], 0)
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual(check.call_count, 1)
+        self.assertEqual(self.read('measurement-checks/2026-12-19T100000.json'), diagnosis)
+        result = self.read('insights/2026-12-15.json')
+        self.assertNotIn('measurement-diagnosis', [row['id'] for row in result['recommendations']])
+
+    def test_diagnosis_failure_is_recorded_without_marking_collection_failed(self):
+        self.config(origin=ORIGIN, ga_property='123')
+        with patch('subprocess.call', return_value=0), patch('measurements.diagnose', side_effect=OSError('secret credential')):
+            self.assertEqual(self.main('collect')[0], 0)
+        diagnosis = self.read('measurement-checks/2026-12-19T100000.json')
+        self.assertEqual(diagnosis['error'], 'OSError')
+        self.assertNotIn('secret credential', json.dumps(diagnosis))
+        self.assertEqual(self.read('collection/2026-12-19.json')['exit_code'], 0)
+        result = self.read('insights/2026-12-15.json')
+        self.assertIn('measurement-diagnosis', [row['id'] for row in result['recommendations']])
+
     def test_daily_collection_refreshes_visibility_before_insights(self):
         search_module = self.root/'tools/growth/search_visibility.py'
         search_module.parent.mkdir(parents=True)

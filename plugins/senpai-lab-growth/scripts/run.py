@@ -334,7 +334,7 @@ def main():
         return int(result is None or result['status'] != 'ok')
 
     if args.command == 'measurement-refresh':
-        from measurements import backfill, daily_command, diagnose
+        from measurements import backfill, daily_command, diagnose, diagnosis_configuration, DIAGNOSIS_LABELS
         try:
             with acquire(PRIVATE):
                 command = daily_command(root, config)
@@ -345,19 +345,16 @@ def main():
                 visibility_result = collect_visibility(force=True) if settings.get('search_property') else None
                 try:
                     diagnosis = diagnose(root, origin, settings, now)
-                except (OSError, ValueError, KeyError, TypeError, ImportError) as error:
-                    diagnosis = {'origin': origin, 'checked_at': now.isoformat(), 'checks': {}, 'error': type(error).__name__}
+                except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:
+                    diagnosis = {'origin': origin, 'checked_at': now.isoformat(), 'configuration': diagnosis_configuration(settings), 'checks': {}, 'error': type(error).__name__}
                 diagnosis.update(exit_code=code, backfill=attempts,
                                  visibility={key: visibility_result.get(key) for key in ('status', 'indexed_count', 'judged_count', 'total', 'sitemap_registered')} if visibility_result else None)
                 destination = HISTORY / 'measurement-checks' / (now.strftime('%Y-%m-%dT%H%M%S') + '.json')
                 save(destination, diagnosis)
-                labels = {'ga_stream_match': 'GA4ストリーム照合', 'public_measurement_match': '本番測定ID照合',
-                          'click_dimension_registered': 'クリック先の定義', 'recent_visits': '対象ドメインの訪問集計行',
-                          'property_realtime_events': 'プロパティのリアルタイムイベント種別', 'search_property_match': 'Search Consoleのプロパティ照合'}
                 for name, check in diagnosis['checks'].items():
                     value = check.get('value')
                     detail = f'{len(value)}件' if isinstance(value, list) else '一致・確認済み' if value is True else '不一致・未確認' if value is False else '未確認'
-                    print(f'計測診断 {labels.get(name, name)}: {detail}', flush=True)
+                    print(f'計測診断 {DIAGNOSIS_LABELS.get(name, name)}: {detail}', flush=True)
                 print(f'計測診断の根拠: {destination.relative_to(root)}', flush=True)
                 analysis = analyze(origin, search_end, now.date() - timedelta(days=1))
                 insight = refresh(analysis)
@@ -432,6 +429,15 @@ def main():
             if not daily_code:
                 from measurements import backfill
                 daily_code, _ = backfill(root, HISTORY, origin, settings, now, daily_cmd)
+            # 診断は収集結果とは独立して記録し、施策の更新前に最新化する。
+            from measurements import diagnose, diagnosis_configuration
+            try:
+                diagnosis = diagnose(root, origin, settings, now)
+            except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:
+                diagnosis = {'origin': origin, 'checked_at': now.isoformat(),
+                             'configuration': diagnosis_configuration(settings), 'checks': {},
+                             'error': type(error).__name__}
+            save(HISTORY / 'measurement-checks' / (now.strftime('%Y-%m-%dT%H%M%S') + '.json'), diagnosis)
             analysis = analyze(origin, search_end, now.date() - timedelta(days=1))
             configured = [name for name, key in (('GA4', 'ga_property'), ('Search Console', 'search_property')) if settings.get(key)]
             if (root / 'tools/growth/search_visibility.py').is_file():

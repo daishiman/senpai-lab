@@ -4,7 +4,7 @@
 保存先は knowledge/local/insights/<検索確定日>.json と .md。管理画面にはこの統合結果を同期する。
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import hashlib
 import json
 import math
@@ -348,10 +348,11 @@ def essence(root, readings):
             'x_claims': themes[:10]}
 
 
-def system_status(history, private, configured, analysis):
-    from measurements import started_on
+def system_status(history, private, configured, analysis, *, today=None):
+    from measurements import started_on, diagnosis_configuration
     settings = load(private / 'weekly-readings.json', {}) or {}
-    start = started_on(load(private / 'analytics.json', {}) or {}, history, analysis.get('origin'))
+    analytics_settings = load(private / 'analytics.json', {}) or {}
+    start = started_on(analytics_settings, history, analysis.get('origin'))
     latest = lambda pattern: load(sorted(history.glob(pattern))[-1], {}) if sorted(history.glob(pattern)) else None
     collection = latest('collection/*.json') or {}
     release = latest('releases/*.json') or {}
@@ -365,8 +366,23 @@ def system_status(history, private, configured, analysis):
         scope_ends = [data.get('end') for data in analysis.get('scopes', {}).values() if data.get('end')]
         result['measurement_warming'] = bool(scope_ends and min(scope_ends) < (start + timedelta(days=13)).isoformat())
     diagnostics = sorted((history / 'measurement-checks').glob('????-??-??T??????.json'))
+    result['measurement_diagnosis_state'] = 'unverified'
     if diagnostics:
-        result['measurement_diagnosis'] = load(diagnostics[-1], {}) or {}
+        diagnosis = load(diagnostics[-1], {}) or {}
+        if not isinstance(diagnosis, dict):
+            diagnosis = {}
+        result['measurement_diagnosis'] = diagnosis
+        state = 'unverified'
+        try:
+            checked = datetime.fromisoformat(diagnosis.get('checked_at', ''))
+            age = ((today or date.today()) - checked.date()).days
+            if (checked.utcoffset() is not None and diagnosis.get('origin') == analysis.get('origin')
+                    and analytics_settings.get('origin') == analysis.get('origin')
+                    and diagnosis.get('configuration') == diagnosis_configuration(analytics_settings)):
+                state = 'current' if 0 <= age <= 1 else 'stale' if age > 1 else 'unverified'
+        except (ValueError, TypeError, AttributeError):
+            pass
+        result['measurement_diagnosis_state'] = state
     return result
 
 
@@ -562,12 +578,14 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     warming = status.get('measurement_warming', False)
     diagnosis = status.get('measurement_diagnosis') or {}
     checks = diagnosis.get('checks') or {}
+    checks = {name: check for name, check in checks.items() if isinstance(check, dict)} if isinstance(checks, dict) else {}
+    diagnosis_current = status.get('measurement_diagnosis_state') == 'current'
     if warming:
         evidence = [f'{SEARCH_LABELS.get(scope, scope)} 終了日 {data.get("end", "未確認")}' for scope, data in analysis.get('scopes', {}).items()]
         visits = checks.get('recent_visits', {})
-        if visits.get('status') == 'ok' and isinstance(visits.get('value'), list):
+        if diagnosis_current and not diagnosis.get('error') and visits.get('status') == 'ok' and isinstance(visits.get('value'), list):
             evidence.append(f'直近のGA4対象ドメインの訪問集計行 {len(visits["value"])}日・診断 {diagnosis.get("checked_at", "未確認")}')
-        if checks.get('click_dimension_registered', {}).get('value') is True:
+        if diagnosis_current and not diagnosis.get('error') and checks.get('click_dimension_registered', {}).get('status') == 'ok' and checks.get('click_dimension_registered', {}).get('value') is True:
             evidence.append('GA4クリック先のカスタムディメンション登録を確認済み')
         result.append(item('measurement-warmup', 'measurement', '運用開始後の観測を蓄積する',
                            f'比較の基準日は{start}です。7日間と前の7日間の比較対象となる2週間が経過するまで観測を続けます。',
@@ -575,8 +593,19 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
                            '運用開始後の取得日数・同じ条件の14日間の比較',
                            evidence,
                            impact=0.5, confidence=1.0, urgency=0.3, effort='small', automation='auto'))
-    diagnostic_issues = [name for name, check in checks.items() if check.get('status') != 'ok' or check.get('value') is False]
-    if diagnostic_issues:
+    from measurements import DIAGNOSIS_CHECKS, DIAGNOSIS_LABELS
+    expected = {name: kind for source in status['configured'] for name, kind in DIAGNOSIS_CHECKS.get(source, {}).items()}
+    diagnostic_issues = []
+    for name, kind in expected.items():
+        check = checks.get(name, {})
+        value = check.get('value')
+        if check.get('status') != 'ok' or not isinstance(value, kind) or value is False:
+            diagnostic_issues.append(DIAGNOSIS_LABELS[name])
+    if diagnosis.get('error'):
+        diagnostic_issues.append('診断の実行失敗')
+    if expected and not diagnosis_current:
+        diagnostic_issues.append('診断の鮮度または対象・設定が未確認')
+    if diagnostic_issues and status['configured']:
         result.append(item('measurement-diagnosis', 'measurement', '計測APIと公開設定の確認項目を解消する',
                            f'読み取り診断で確認が必要な項目 {len(diagnostic_issues)}件。',
                            '継続改善プラグインのmeasurement-refreshで照合し、失敗した設定・権限・APIだけを再点検します。',
@@ -832,7 +861,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
         aio['cycle'] = search_cycle_summary(history, origin, day, root)
     readings = reading_history(history, root)
     improvements = improvement_history(history)
-    status = system_status(history, private, configured, analysis)
+    status = system_status(history, private, configured, analysis, today=day)
     monitoring = monitor_timeline(history)
     cloudflare = cloudflare_observation(history)
     # 週次の自動改善（improve.run）と同じ関数・同じ週の終わり・同じ登録の絞り込みで改善候補を作る。
@@ -842,8 +871,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end)
     if index.get('status') == 'warning':
-        public_ready = bool(index.get('public_checks')) and all(row.get('status') == 'ok' for row in index['public_checks']) and index.get('sitemap_registered') is True
-        registration_wait = public_ready and status.get('measurement_warming') and index.get('judged_count') == index.get('total')
+        public_ready = index.get('public_ready') is True and index.get('sitemap_registered') is True
+        registration_wait = public_ready and status.get('measurement_warming') and index.get('registration_waiting') is True
         candidate_rows.append(item('search-availability', 'search', 'Googleの登録状況を観測する' if registration_wait else 'Googleの未登録URLの状態を確認する' if public_ready else '公式サイトの公開・検索登録を整える',
                                    index.get('detail', '検索掲載の前提に問題が確認されています'),
                                    '公開経路とサイトマップ登録は確認済みです。日次のURL検査で未登録ページと理由、クロール・登録状況を自動記録します。公開不備や継続する問題が見つかった場合は個別の対応を判断します。' if registration_wait else '公開経路とサイトマップ登録は確認済みです。URL検査で未登録のページと理由を確認し、公開後のクロール・登録を観測します。問題が確認されたページだけを改善し、登録後に同じ質問を再観測します。' if public_ready else '正式ドメインの配信・robots・noindex・canonical・サイトマップを照合し、正常な公開後にSearch Consoleでサイトマップ登録とURL検査を確認する。登録後、同じ質問を3AIで再観測する。',

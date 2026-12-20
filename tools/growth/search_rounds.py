@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import urlsplit
 
 from aio_observations import questions, QUESTION_ROUTES, BUYER_QUESTION_IDS, reusable, free_name, answer_urls, official
@@ -312,11 +312,39 @@ def observe_web(rows, target, config, origin, now):
     return missing
 
 
+def retain_browser_records(target, mode, rows, response):
+    """途中経過から未保存の同一条件の観測を取り込む。すでに成功した原記録は保持する。"""
+    if not isinstance(response, dict) or not isinstance(response.get('records'), list):
+        return
+    is_web = mode in ('google', 'web')
+    identifier_key, result_key = ('検索ID', 'query_id') if is_web else ('質問ID', '質問ID')
+    question_key, text_key = ('検索語', 'query') if is_web else ('質問', '質問')
+    provider_key = 'provider' if is_web else 'AI'
+    expected = {row[identifier_key]: row for row in rows}
+    for record in response.get('records', []):
+        if not isinstance(record, dict) or record.get(provider_key) != mode or not isinstance(record.get(result_key), str):
+            continue
+        identifier = record.get(result_key)
+        row = expected.get(identifier)
+        if row is None or record.get(text_key) != row[question_key]:
+            continue
+        observation = target / f'{mode}-{identifier}.json'
+        already_observed = observed_web_record(observation, row) if is_web else reusable(observation, row)
+        if already_observed:
+            continue
+        archive_record(observation)
+        write_json(observation, record)
+
+
 def browser_batch(root, target, mode, rows, origin, config, private):
     """ブラウザは専用の認証プロファイルを使用。検証・ログイン要求に遭遇したらその場で終了。"""
     tool = root / 'tools/growth/search_browser.py'
-    path = target / f'{mode}-request.json'
-    result = target / f'{mode}-result.json'
+    archive = target / 'attempts'
+    # 親だけが中断して子が動作していても、再試行が前回の入出力を上書きしない。
+    checkpoints = [target / f'{mode}-result.json', *sorted(archive.glob(f'{mode}-result*.json')),
+                   *sorted(archive.glob(f'browser-{mode}--*/result.json'))]
+    for checkpoint in checkpoints:
+        retain_browser_records(target, mode, rows, read(checkpoint, {}) or {})
     if mode in ('google', 'web'):
         pending = [row for row in rows if not observed_web_record(target / f"{mode}-{row['検索ID']}.json", row)]
     else:
@@ -325,22 +353,24 @@ def browser_batch(root, target, mode, rows, origin, config, private):
         return {}
     if mode not in ('google','google-ai-mode') and config.get('subscription_only') is not True:
         return {mode: '通常利用枠の設定待ち'}
-    write_json(path, pending)
     try:
-        archive_record(result)
+        archive.mkdir(exist_ok=True, mode=0o700)
+        attempt = Path(mkdtemp(prefix=f'browser-{mode}--', dir=archive))
+        path, result = attempt / 'request.json', attempt / 'result.json'
+        write_json(path, pending)
         python = shutil.which('python3')
         if not python:
             raise ValueError('ブラウザ実行環境未接続')
-        run = subprocess.run([python, str(tool), '--provider', mode, '--input', str(path), '--output', str(result),
-                              '--profile', str(private / 'search-browser'), '--origin', origin, *(['--headed'] if config.get('browser_visible') is True else [])],
-                             capture_output=True, text=True, timeout=1500, check=False)
+        try:
+            run = subprocess.run([python, str(tool), '--provider', mode, '--input', str(path), '--output', str(result),
+                                  '--profile', str(private / 'search-browser'), '--origin', origin, *(['--headed'] if config.get('browser_visible') is True else [])],
+                                 capture_output=True, text=True, timeout=1500, check=False)
+        except subprocess.TimeoutExpired:
+            run = None
         response = read(result, {}) or {}
-        for record in response.get('records', []):
-            identifier = record.get('query_id' if mode == 'google' else '質問ID')
-            if identifier in {row['検索ID' if mode == 'google' else '質問ID'] for row in pending}:
-                observation = target / f'{mode}-{identifier}.json'
-                archive_record(observation)
-                write_json(observation, record)
+        retain_browser_records(target, mode, pending, response)
+        if run is None:
+            return {mode: 'ブラウザの制限時間に到達。途中取得した結果を保持しました。'}
         return {} if run.returncode == 0 and response.get('status') == 'ok' else {mode: response.get('detail', 'ブラウザ検索未確認')}
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         return {mode: 'ブラウザ実行または結果取得を確認できません'}
@@ -387,18 +417,40 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
             continue
         failures.update(browser_batch(root, target, mode, rows, origin, config, private))
     # Web版で確認できなかった質問だけ、既存の通常利用枠で補完する。媒体別の原記録を保つ。
-    pending_web = [row for row in wrows if not observed_web_record(target / f"google-{row['検索ID']}.json", row)]
-    fallback_rows = {fallback: [row for row in qrows if not reusable(target / f"{primary}-{row['質問ID']}.json", row)]
-                     for primary, fallback in CLI_FALLBACK.items()}
-    fallback_rows = {provider: rows for provider, rows in fallback_rows.items() if rows}
-    if pending_web:
-        web_provider_queries['web'] = [row['検索ID'] for row in pending_web]
-        failures.update(observe_web(pending_web, target, config, origin, now))
-    provider_questions.update({provider: [row['質問ID'] for row in rows] for provider, rows in fallback_rows.items()})
+    # 一次媒体やGoogleが回復しても有効な補完観測はstatusに残し、取得済みの質問は再送しない。
+    fallback_missing = {}
+    for primary, fallback in CLI_FALLBACK.items():
+        missing = []
+        ids = []
+        for row in qrows:
+            primary_ready = reusable(target / f"{primary}-{row['質問ID']}.json", row)
+            fallback_ready = reusable(target / f"{fallback}-{row['質問ID']}.json", row)
+            if not primary_ready or fallback_ready:
+                ids.append(row['質問ID'])
+            if not primary_ready and not fallback_ready:
+                missing.append(row)
+        if ids:
+            provider_questions[fallback] = ids
+        if missing:
+            fallback_missing[fallback] = missing
+    web_missing = []
+    web_ids = []
+    for row in wrows:
+        sid = row['検索ID']
+        google_ready = observed_web_record(target / f"google-{sid}.json", row) is not None
+        web_ready = observed_web_record(target / f"web-{sid}.json", row) is not None
+        if web_ready or not google_ready:
+            web_ids.append(sid)
+        if not google_ready and not web_ready:
+            web_missing.append(row)
+    if web_missing:
+        failures.update(observe_web(web_missing, target, config, origin, now))
+    if web_ids:
+        web_provider_queries['web'] = web_ids
     status['providers'] = list(provider_questions)
     save(target / 'status.json', status)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        jobs = {provider: pool.submit(observe_ai, provider, rows, target, config) for provider, rows in fallback_rows.items()}
+        jobs = {provider: pool.submit(observe_ai, provider, rows, target, config) for provider, rows in fallback_missing.items()}
         for provider, future in jobs.items():
             try:
                 failures.update({f'{provider}-{key}': value for key, value in future.result().items()})

@@ -61,6 +61,65 @@ test('匿名・非管理者はKVを読み込まず、キャッシュと検索掲
   assert.equal(response.status, 405);
 });
 
+test('検索登録状態の表示で NEUTRAL の区別と未登録理由別の件数を正確に表示', async () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.visibility = {
+    index: {
+      date: '2026-12-20',
+      checked_at: '2026-12-20T10:00:00+09:00',
+      origin: 'https://senpai-lab.com',
+      status: 'warning',
+      detail: 'Google登録 2/5件・検査対象 5ページ',
+      indexed_count: 2,
+      judged_count: 5,
+      total: 5,
+      sitemap_registered: true,
+      public_checks: [
+        { path: '/', status: 'ok', detail: '確認済み' },
+        { path: '/robots.txt', status: 'ok', detail: '確認済み' },
+        { path: '/sitemap.xml', status: 'ok', detail: '確認済み', published_urls: ['https://senpai-lab.com/', 'https://senpai-lab.com/article/', 'https://senpai-lab.com/policy/', 'https://senpai-lab.com/faq/', 'https://senpai-lab.com/blog/'] },
+      ],
+      checks: [
+        { url: 'https://senpai-lab.com/', verdict: 'PASS', coverage: '送信して登録されました', google_canonical: 'https://senpai-lab.com/', user_canonical: 'https://senpai-lab.com/', last_crawl: '2026-12-20T03:58:39Z' },
+        { url: 'https://senpai-lab.com/article/', verdict: 'PASS', coverage: '送信して登録されました', google_canonical: 'https://senpai-lab.com/article/', user_canonical: 'https://senpai-lab.com/article/', last_crawl: '2026-12-20T03:58:39Z' },
+        { url: 'https://senpai-lab.com/policy/', verdict: 'NEUTRAL', coverage: 'URL が Google に認識されていません', google_canonical: null, user_canonical: null, last_crawl: null },
+        { url: 'https://senpai-lab.com/faq/', verdict: 'NEUTRAL', coverage: 'URL が Google に認識されていません', google_canonical: null, user_canonical: null, last_crawl: null },
+        { url: 'https://senpai-lab.com/blog/', verdict: 'NEUTRAL', coverage: '検出 - インデックス未登録', google_canonical: null, user_canonical: null, last_crawl: null },
+      ],
+      ready_since: { 'https://senpai-lab.com/': '2026-12-19T10:00:00+09:00', 'https://senpai-lab.com/article/': '2026-12-19T10:00:00+09:00' },
+    },
+    independent: [],
+    google_overviews: {},
+    web_search: {},
+    google_ai_mode: {},
+    google_results: {},
+    chatgpt_search: {},
+    findings: {},
+  };
+  const html = page(input, 'aio');
+  assert.match(html, /Google登録 2\/5件/);
+  assert.match(html, /送信して登録されました/);
+  assert.match(html, /URL が Google に認識されていません/);
+  assert.match(html, /検出 - インデックス未登録/);
+  assert.ok(html.includes('https://senpai-lab.com/policy/'), '未認識ページのURLを表示');
+  assert.ok(html.includes('https://senpai-lab.com/faq/'), '未認識ページのURLを表示');
+  assert.ok(html.includes('https://senpai-lab.com/blog/'), '未登録ページのURLを表示');
+  assert.match(html, /<h4>未登録・判定待ちの理由<\/h4>/);
+  assert.match(html, /URL が Google に認識されていません[\s\S]*?<strong class="tile-value">2<\/strong>/);
+  assert.match(html, /検出 - インデックス未登録[\s\S]*?<strong class="tile-value">1<\/strong>/);
+  const index = input.insights.aio.visibility.index;
+  index.registration_waiting = true;
+  assert.match(page(input, 'aio'), /登録待ち/);
+  index.checks[2].indexing_state = 'INDEXING_STATE_UNSPECIFIED';
+  index.checks[2].robots_txt_state = 'DISALLOWED';
+  index.checks[2].page_fetch_state = 'PAGE_FETCH_STATE_UNSPECIFIED';
+  assert.match(page(input, 'aio'), /インデックス可否/);
+  assert.match(page(input, 'aio'), /URL が Google に認識されていません<\/td><td[^>]*>未確認<\/td><td[^>]*>拒否<\/td><td[^>]*>未確認/);
+  index.registration_waiting = false;
+  index.total = 7;
+  assert.match(page(input, 'aio'), /判定未取得[\s\S]*?<strong class="tile-value">2<\/strong>/);
+});
+
 test('認証済み管理者のダッシュボードと未接続・障害表示', async () => {
   const original = globalThis.fetch;
   globalThis.fetch = fetchKeys;

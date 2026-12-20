@@ -156,7 +156,7 @@ def app_search(page, provider, row):
             '取得終了': timestamp(), '回答': last + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}, None
 
 
-def execute(input_rows, provider, profile, origin, *, signin=False, headed=False):
+def execute(input_rows, provider, profile, origin, *, signin=False, headed=False, output=None):
     from playwright.sync_api import sync_playwright
     profile.mkdir(parents=True, exist_ok=True, mode=0o700)
     profile.chmod(0o700)
@@ -170,31 +170,51 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
             pass
         else:
             return {'status': 'partial', 'records': [], 'detail': '専用Chromeが開いています。ログイン後に閉じると自動検索を再開できます。'}
-    with sync_playwright() as engine:
-        browser = engine.chromium.launch_persistent_context(str(profile), headless=not (signin or headed),
-                                                              **({'channel':'chrome'} if Path('/Applications/Google Chrome.app').is_dir() else {}),
-                                                              locale='ja-JP', viewport={'width': 1280, 'height': 900})
-        try:
-            page = browser.pages[0] if browser.pages else browser.new_page()
-            if signin:
-                page.goto('https://www.google.com/')
-                for url, _ in APPS.values():
-                    browser.new_page().goto(url)
-                print('専用ブラウザにサブスクのアカウントでログインし、確認後にブラウザを閉じてください。', flush=True)
-                while browser.pages:
-                    page = browser.pages[0]
-                    page.wait_for_timeout(1000)
-                return {'status': 'ok', 'records': [], 'detail': 'ログイン用ブラウザ終了'}
-            records = []
-            for row in input_rows:
-                record, reason = google_search(page, row, origin) if provider == 'google' else google_ai_mode_search(page, row) if provider == 'google-ai-mode' else app_search(page, provider, row)
-                if reason:
-                    return {'status': 'partial', 'records': records, 'detail': reason}
-                records.append(record)
-                page.wait_for_timeout(1200)
-            return {'status': 'ok', 'records': records, 'detail': '検索結果取得済み'}
-        finally:
-            browser.close()
+    records = []
+    result = None
+    try:
+        with sync_playwright() as engine:
+            browser = engine.chromium.launch_persistent_context(str(profile), headless=not (signin or headed),
+                                                                  **({'channel':'chrome'} if Path('/Applications/Google Chrome.app').is_dir() else {}),
+                                                                  locale='ja-JP', viewport={'width': 1280, 'height': 900})
+            try:
+                page = browser.pages[0] if browser.pages else browser.new_page()
+                if signin:
+                    page.goto('https://www.google.com/')
+                    for url, _ in APPS.values():
+                        browser.new_page().goto(url)
+                    print('専用ブラウザにサブスクのアカウントでログインし、確認後にブラウザを閉じてください。', flush=True)
+                    while browser.pages:
+                        page = browser.pages[0]
+                        page.wait_for_timeout(1000)
+                    result = {'status': 'ok', 'records': [], 'detail': 'ログイン用ブラウザ終了'}
+                else:
+                    for row in input_rows:
+                        record, reason = google_search(page, row, origin) if provider == 'google' else google_ai_mode_search(page, row) if provider == 'google-ai-mode' else app_search(page, provider, row)
+                        if reason:
+                            result = {'status': 'partial', 'records': records, 'detail': reason}
+                            break
+                        records.append(record)
+                        if output is not None:
+                            write_json(output, {'status': 'partial', 'records': records, 'detail': '検索の途中経過'})
+                        page.wait_for_timeout(1200)
+                    else:
+                        result = {'status': 'ok', 'records': records, 'detail': '検索結果取得済み'}
+            except Exception as error:
+                # 途中までの成功行だけ残す。未処理行はrecordsに入れず、結果を読んだ側の再試行対象にする。
+                if not records:
+                    raise
+                result = {'status': 'partial', 'records': records, 'detail': f'ブラウザ接続・検索確認待ち（{type(error).__name__}）'}
+            finally:
+                browser.close()
+    except Exception as error:
+        # 起動終了の例外で、確定済みの部分成功をmainのrecords=[]へ戻さない。
+        if result is not None and result['status'] == 'partial':
+            return result
+        if not records:
+            raise
+        result = {'status': 'partial', 'records': records, 'detail': f'ブラウザ接続・検索確認待ち（{type(error).__name__}）'}
+    return result
 
 
 def main():
@@ -211,8 +231,9 @@ def main():
         parser.error('入力と結果ファイルを指定してください')
     try:
         rows = [] if args.signin else json.loads(args.input.read_text())
-        result = execute(rows, args.provider, args.profile, args.origin, signin=args.signin, headed=args.headed)
+        result = execute(rows, args.provider, args.profile, args.origin, signin=args.signin, headed=args.headed, output=args.output)
     except Exception as error:
+        # ここに到達するのは確定した行がないときだけ。途中成功はexecuteがpartial recordsで返す。
         result = {'status': 'partial', 'records': [], 'detail': f'ブラウザ接続・検索確認待ち（{type(error).__name__}）'}
     if args.output:
         write_json(args.output, result)
