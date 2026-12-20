@@ -108,6 +108,7 @@ QUESTION_ROUTES = {
     'Q305': '/services/workflows/',
     'Q306': '/works/akashi-ai-lab/',
     'Q307': '/services/workflows/',
+    'Q308': '/',
 }
 # 現行の依頼先探索。旧質問は同一条件での過去記録照合用に保持する。
 FIXED = ('Q265', 'Q287')

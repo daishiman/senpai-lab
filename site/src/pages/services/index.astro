@@ -9,9 +9,10 @@ import ServicePricing from '../../components/ServicePricing.astro'
 import ServiceComparison from '../../components/ServiceComparison.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
 import { faqGroups } from '../../data/faq'
+import { articlePath } from '../../data/articles'
 import { servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
 
-const description = ['仕組み化・業務改善・社員研修から、課題に合う支援をお選びください。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean).join('')
+const description = ['企業・事業者のAI業務効率化に向けて、AI導入・業務改善、業務自動化、社員向けAI研修の支援内容と料金をご案内します。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean).join('')
 const outline = [
   { href: '#service-difference', label: '2つの支援の違い' },
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
@@ -26,6 +27,10 @@ const outline = [
       <section class="service-entry" aria-labelledby="service-difference">
         <h2 id="service-difference">AI業務自動化とAI導入支援の違い</h2>
         <ServiceComparison />
+        <p class="service-reading"><PhraseText text="どの仕事から試すか迷う場合は、普段の仕事を一つ選び、作成から確認・提出・次の仕事までの時間や手間を比べます。業務別の具体例や、依頼先を選ぶときの確認事項をご覧いただけます。" /></p>
+        <p><SiteLink class="text-link" href={articlePath('ai-business-efficiency-examples')}>AI業務効率化・自動化の具体例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>
+        <p><SiteLink class="text-link" href={articlePath('find-the-first-task')}>AI導入をどの仕事から依頼するか <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>
+        <p><SiteLink class="text-link" href="/contact/#consultation-conditions">初回無料相談の条件と対応地域 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>
       </section>
       <p class="usage-fee-note"><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
       {servicesInDisplayOrder.map(service => (
@@ -65,6 +70,7 @@ const outline = [
   .service-entry h2 a { display: inline-flex; gap: .65rem; align-items: center; min-height: 44px; }
   .service-entry p { margin: 0; }
   .service-entry p + p { margin-top: .5rem; }
+  .service-entry .service-reading { margin-top: var(--space-group); }
   .service-concern { color: var(--muted); font-size: .9rem; font-weight: 650; }
   .service-aside :global(.service-pricing) { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5rem), 1fr)); }
   .estimate-note { background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; padding: .9rem 1rem; }
