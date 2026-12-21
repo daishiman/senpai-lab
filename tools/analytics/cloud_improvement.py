@@ -19,7 +19,7 @@ from 週次レポート import search_report
 from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
 from insights import improvement_targets, rank
-from search_rounds import ranking_goals, QUESTION_FIXED, questions
+from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
 from indexnow import notify as notify_indexnow
@@ -119,13 +119,15 @@ def priority_search(fetch, property_id, end):
     goals = ranking_goals()
     start = end - timedelta(days=goals['stableDays'] - 1)
     targets = goals['web']
+    secondary = [{'id': identifier, 'query': web_catalog()[identifier]['検索語']} for identifier in goals['secondaryWeb']]
+    all_targets = targets + secondary
     result = {'source': 'search-console-overall-web', 'metric': 'average_position',
-              'start': start.isoformat(), 'end': end.isoformat(), 'targets': targets,
+              'start': start.isoformat(), 'end': end.isoformat(), 'targets': targets, 'secondary_targets': secondary,
               'aggregation': 'page-filtered', 'search_scope': 'overall-includes-generative-ai',
               'country_scope': 'all', 'date_timezone': 'America/Los_Angeles',
               'stable_days': goals['stableDays'], 'status': 'unavailable', 'rows': []}
-    normalized = {''.join(target['query'].split()).casefold(): target['id'] for target in targets}
-    expression = '(?i)^(?:' + '|'.join(r'\s*'.join(re.escape(word) for word in target['query'].split()) for target in targets) + ')$'
+    normalized = {''.join(target['query'].split()).casefold(): target['id'] for target in all_targets}
+    expression = '(?i)^(?:' + '|'.join(r'\s*'.join(re.escape(word) for word in target['query'].split()) for target in all_targets) + ')$'
     endpoint = 'https://www.googleapis.com/webmasters/v3/sites/' + quote(property_id, safe='') + '/searchAnalytics/query'
     try:
         response = fetch(endpoint, {'startDate': start.isoformat(), 'endDate': end.isoformat(),
@@ -150,7 +152,8 @@ def priority_search(fetch, property_id, end):
                 raise ValueError('重点検索語の確定集計が不正です')
             seen.add((observed_day, observed_query))
             observed.append({'id': identifier, 'date': observed_day, 'query': observed_query,
-                             'impressions': values[0], 'clicks': values[1], 'average_position': values[2]})
+                             'impressions': values[0], 'clicks': values[1], 'average_position': values[2],
+                             'primary_goal': identifier in {target['id'] for target in targets}})
         result.update(status='ok' if observed else 'no_rows', rows=sorted(observed, key=lambda row: (row['date'], row['id'], row['query'])))
     except ERRORS:
         # 取得不能は順位や表示回数ゼロに変換せず、他の判断資料は届ける。
@@ -171,7 +174,10 @@ def rank_observations(client, database, day):
         cycle_day = date.fromisoformat(cycle['date'])
         if payload['origin'] != ORIGIN or cycle_day > day:
             return result
-        web = {row['id']: row['query'] for row in ranking_goals()['web']}
+        goals = ranking_goals()
+        primary = {row['id'] for row in goals['web']}
+        web = {row['id']: row['query'] for row in goals['web']}
+        web.update({identifier: web_catalog()[identifier]['検索語'] for identifier in goals['secondaryWeb']})
         catalog = questions()
         ai = {identifier: catalog[identifier]['質問'] for identifier in QUESTION_FIXED}
         runs = [{key: row.get(key) for key in ('date', 'slot', 'status', 'finished_at', 'active')}
@@ -192,6 +198,7 @@ def rank_observations(client, database, day):
             observed['history'] = [{key: item.get(key) for key in ('date', 'slot', 'hit', 'position', 'candidate_position')}
                                    for item in row.get('history', [])]
             if is_google:
+                observed['primary_goal'] = identifier in primary
                 # 旧記録も実画面の範囲に限る。検索条件が確認できない記録を地域全体の順位と解釈しない。
                 observed['position_kind'] = 'retrieved-link-order'
                 observed['search_context'] = observed['search_context'] or {

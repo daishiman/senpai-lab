@@ -41,8 +41,9 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(self.web['S204']['照合先'], '/services/ai-adoption/')
         self.assertEqual({self.web[key]['検索語'] for key in r.WEB_FIXED if key in ('S135', 'S136', 'S137')},
                          {'明石 AI 業務効率化', '明石 AI 導入支援', '明石 AI'})
-        self.assertEqual(r.RANKING_WEB_IDS, ('S137', 'S027'))
-        self.assertEqual({row['query'].lower() for row in r.RANKING_GOALS['web']}, {'明石 ai', '兵庫 ai'})
+        self.assertEqual(r.RANKING_WEB_IDS, ('S135', 'S203'))
+        self.assertEqual(r.SECONDARY_WEB_IDS, ('S137', 'S027'))
+        self.assertEqual({row['query'].lower() for row in r.RANKING_GOALS['web']}, {'明石 ai 業務効率化', '兵庫 ai 業務効率化'})
         seen_q, seen_s = set(), set()
         for offset in range(40):
             for hour in r.HOURS:
@@ -304,6 +305,19 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(reason['focus'], 'regional-automation')
         result, _ = r.select_improvement([workflow, training, contact], [], {})
         self.assertEqual(result, contact)
+        from insights import improvement_targets
+        signal = {'scope': 'web', 'path': '/', 'question_id': 'S203', 'reason': '同条件で未掲載',
+                  'observations': [{'provider': 'google', 'question': '兵庫 AI 業務効率化',
+                                    'observed_on': DAY.isoformat(), 'target_cited': False, 'official_urls': []}] * 2}
+        candidates = improvement_targets([], [signal], [], DAY)
+        self.assertTrue(candidates[0]['executable'])
+        self.assertEqual(r.select_improvement([workflow, *candidates], [signal], {})[0], candidates[0])
+        for identifier in ('S135', 'S203', 'Q267', 'Q308'):
+            focus = {'scope':'aio','path':'/','question_id':identifier}
+            target, reason = r.select_improvement([workflow, training, focus], [], {})
+            self.assertEqual(target, focus)
+            self.assertTrue(reason['primary_goal'])
+            self.assertEqual(r.select_improvement([focus, contact], [], {})[0], contact)
 
     def test_ai_url_sequence_uses_distinct_links_in_answer(self):
         folder = r.folder_for(self.history, DAY, 19)

@@ -846,6 +846,14 @@ class InsightsTest(unittest.TestCase):
         # 公開文の生成に渡さない元の観測は、効果測定の基準として候補に残す。
         self.assertIs(targets[0]['source'], opportunities[0])
 
+    def test_manual_home_update_uses_existing_observation_window(self):
+        end = date(2026, 12, 22)
+        self.assertIn('/', insights.recent_paths([], end))
+        self.assertIn('/', insights.recent_paths([], end + timedelta(days=21)))
+        self.assertNotIn('/', insights.recent_paths([], end + timedelta(days=22)))
+        self.assertNotIn('/', insights.recent_paths([], end - timedelta(days=1)))
+        self.assertNotIn('/services/workflows/', insights.recent_paths([], end))
+
     def test_build_reads_aio_candidates_for_the_weekly_improvement_week(self):
         """T15: 管理画面は、週次の自動改善と同じ週の終わりで AIO 候補を読む。"""
         signal = aio_signal('Q265', '/services/ai-adoption/', '明石のAI導入の相談先')

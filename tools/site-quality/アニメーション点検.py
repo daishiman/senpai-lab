@@ -51,7 +51,7 @@ PROBE = """() => {
 
 
 TEXT_MOTION = {
-    "/": ("stagger", ("services-title", "reading", "next-step")),
+    "/": ("stagger", ("services-title", "efficiency-practice-title", "reading", "next-step")),
     "/services/": ("arrive", ()),
     "/services/ai-adoption/": ("stagger", ("support", "approach")),
     "/services/training/": ("stagger", ("support", "approach")),
