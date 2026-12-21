@@ -314,7 +314,9 @@ function interviewSection(interviews) {
 
 function brandServiceSection(review) {
   const pricing = site.services.map(service => ({slug:service.slug, prices:service.prices ?? [], agreement:service.agreement ?? {}}));
-  if (review?.status === 'reviewed' && JSON.stringify(review.pricing_facts) !== JSON.stringify(pricing)) {
+  const canonical = value => JSON.stringify(value, (_, item) => object(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])) : item);
+  if (review?.status === 'reviewed' && canonical(review.pricing_facts) !== canonical(pricing)) {
     return '<section><h2>自社サービスの説明確認</h2><p>現在の料金・契約条件と旧評価の再照合待ちです。</p></section>';
   }
   const rows = list(review?.rows);

@@ -811,6 +811,9 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(aio,/自社サービスの説明確認/);
   assert.match(aio,/説明不足/);
   assert.match(aio,/対象ページの説明を改善検討/);
+  const reordered = structuredClone(data);
+  reordered.insights.aio.cycle.brand_service_review.pricing_facts = JSON.parse(JSON.stringify(reordered.insights.aio.cycle.brand_service_review.pricing_facts, (_, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v));
+  assert.match(page(reordered,'aio'),/対象ページの説明を改善検討/);
   const stale = structuredClone(data);
   delete stale.insights.aio.cycle.brand_service_review.pricing_facts;
   assert.match(page(stale,'aio'),/現在の料金・契約条件と旧評価の再照合待ち/);
