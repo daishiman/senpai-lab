@@ -1,0 +1,172 @@
+import io
+import json
+from pathlib import Path
+import struct
+from contextlib import redirect_stdout, redirect_stderr
+import importlib.util
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import chrome_observation as bridge
+
+
+class ChromeObservationTest(unittest.TestCase):
+    def setUp(self):
+        self.temp=TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name)
+        (self.root/'jobs').mkdir()
+        self.account='work@example.com'
+        self.extension_origin='chrome-extension://test/'
+        bridge.write(self.root/'config.json',{'account':self.account,'extension_origin':self.extension_origin})
+        self.job=self.root/'jobs'/uuid4().hex
+        self.job.mkdir()
+        bridge.write(self.job/'request.json',{'provider':'google','texts':['明石 AI','兵庫 AI'],'expires':500})
+        bridge.write(self.job/'state.json',{'status':'pending','records':[],'claim':None})
+
+    def message(self, action, now=1, **kwargs):
+        return bridge.handle(self.root,{'action':action,'account':self.account,**kwargs},now=now)
+
+    def result(self, task, result, now=2):
+        return self.message('result',now=now,job=task['job'],token=task['token'],result=result)
+
+    def test_wrong_profile_cannot_claim_or_send(self):
+        self.assertIn('error',self.message('poll',account='other@example.com'))
+        task=self.message('poll')['task']
+        self.assertEqual(task['text'],'明石 AI')
+        self.assertIn('error',self.message('result',job=task['job'],token=task['token'],account='other@example.com',result={}))
+        self.assertEqual(self.message('poll'),{})
+        self.assertIn('error',self.message('result',job='../config.json',token=task['token'],result={}))
+
+    def test_leases_preserve_success_and_do_not_duplicate(self):
+        task=self.message('poll')['task']
+        first={'accountConfirmed':True,'results':[{'title':'公式','url':'https://senpai-lab.com/'}]}
+        self.assertTrue(self.result(task,first)['ok'])
+        self.assertIn('error',self.result(task,first))
+        second=self.message('poll',now=3)['task']
+        self.assertEqual(second['text'],'兵庫 AI')
+        self.assertTrue(self.result(second,{'error':'本人確認'},now=4)['ok'])
+        state=bridge.read(self.job/'state.json')
+        self.assertEqual(state['records'],[{**first,'captured_at':2}])
+        self.assertEqual(state['status'],'partial')
+        self.assertNotIn('task',self.message('poll',now=5))
+
+    def test_expired_claim_stops_instead_of_resending(self):
+        task=self.message('poll')['task']
+        self.assertNotIn('task',self.message('poll',now=bridge.ROW_LEASE+2))
+        self.assertEqual(bridge.read(self.job/'state.json')['status'],'partial')
+        self.assertIn('error',self.result(task,{},now=bridge.ROW_LEASE+3))
+
+    def test_native_protocol_requires_extension_origin(self):
+        request=bridge.read(self.job/'request.json')
+        request['expires']=bridge.time()+500
+        bridge.write(self.job/'request.json',request)
+        payload=json.dumps({'action':'poll','account':self.account}).encode()
+        inp=io.BytesIO(struct.pack('=I',len(payload))+payload)
+        out=io.BytesIO()
+        self.assertEqual(bridge.native_main(self.root,'chrome-extension://other/',inp,out),1)
+        self.assertEqual(out.getvalue(),b'')
+        self.assertEqual(bridge.native_main(self.root,self.extension_origin,inp,out),0)
+        length=struct.unpack('=I',out.getvalue()[:4])[0]
+        self.assertEqual(length,len(out.getvalue()[4:]))
+        self.assertIn('task',json.loads(out.getvalue()[4:]))
+
+    def test_native_invalid_frames_and_messages_are_rejected(self):
+        for payload in (b'', struct.pack('=I',1024*1024+1), struct.pack('=I',10)+b'{}'):
+            self.assertEqual(bridge.native_main(self.root,self.extension_origin,io.BytesIO(payload),io.BytesIO()),1)
+        malformed=b'{'
+        out=io.BytesIO()
+        self.assertEqual(bridge.native_main(self.root,self.extension_origin,io.BytesIO(struct.pack('=I',1)+malformed),out),0)
+        self.assertIn('error',json.loads(out.getvalue()[4:]))
+        self.assertIn('error',bridge.handle(self.root,None))
+        self.assertIn('error',bridge.handle(self.root,{'action':'poll'}))
+        self.assertIn('error',self.message('unknown'))
+        task=self.message('poll')['task']
+        self.assertIn('error',self.result(task,[]))
+
+    def test_all_rows_can_complete(self):
+        first=self.message('poll')['task']
+        self.assertTrue(self.result(first,{'first':1})['ok'])
+        second=self.message('poll',now=3)['task']
+        self.assertTrue(self.result(second,{'second':2},now=4)['ok'])
+        state=bridge.read(self.job/'state.json')
+        self.assertEqual(state['status'],'ok')
+        self.assertEqual(len(state['records']),2)
+        self.assertEqual(self.message('poll',now=5),{})
+
+    def test_expired_request_and_invalid_queue_entries(self):
+        (self.root/'jobs'/'unexpected').mkdir()
+        self.assertEqual(self.message('poll',now=600),{})
+        self.assertEqual(bridge.read(self.job/'state.json')['status'],'partial')
+        self.assertEqual(bridge.read(self.root/'missing','default'),'default')
+
+    def test_request_runs_and_checkpoints_through_host(self):
+        captured=[]
+        # 待機処理のたびにホストの1行取得・返却を再現する。
+        def poll(seconds):
+            task=self.message('poll',now=bridge.time()).get('task')
+            if task:
+                self.result(task,{'text':task['text']},now=bridge.time())
+        with patch.object(bridge,'sleep',side_effect=poll):
+            state=bridge.run_request(self.root,'google',['明石 AI','兵庫 AI'],60,lambda rows: captured.append(list(rows)))
+        self.assertEqual(state['status'],'ok')
+        self.assertEqual(len(captured),2)
+        self.assertEqual([row['text'] for row in captured[-1]],['明石 AI','兵庫 AI'])
+        self.assertTrue(all(row['captured_at'] for row in captured[-1]))
+        self.assertEqual(list((self.root/'jobs').iterdir()),[self.job])
+        self.assertEqual(bridge.run_request(self.root,'google',[],5,captured.append)['status'],'ok')
+
+    def test_request_times_out_without_browser_or_with_live_heartbeat(self):
+        for heartbeat in (False,True):
+            with self.subTest(heartbeat=heartbeat):
+                clock=[1000]
+                def wait(seconds):
+                    clock[0]+=46
+                    if heartbeat:
+                        bridge.write(self.root/'heartbeat.json',{'at':clock[0]})
+                with patch.object(bridge,'time',side_effect=lambda:clock[0]), patch.object(bridge,'sleep',side_effect=wait):
+                    state=bridge.run_request(self.root,'google',['明石 AI'],100,lambda rows:None)
+                self.assertEqual(state['status'],'partial')
+                self.assertIn('期限' if heartbeat else '接続',state['detail'])
+
+    def test_request_expired_claim_returns_early(self):
+        clock=[1000]
+        def wait(seconds):
+            task=self.message('poll',now=clock[0]).get('task')
+            self.assertIsNotNone(task)
+            clock[0]+=bridge.ROW_LEASE+1
+        with patch.object(bridge,'time',side_effect=lambda:clock[0]),patch.object(bridge,'sleep',side_effect=wait):
+            state=bridge.run_request(self.root,'google',['明石 AI'],1000,lambda rows:None)
+        self.assertEqual(state['status'],'partial')
+        self.assertIn('中断',state['detail'])
+        self.assertLess(clock[0],2000)
+
+    def test_install_reuses_extension_id_and_limits_origin(self):
+        path=Path(__file__).with_name('install-chrome-observation.py')
+        spec=importlib.util.spec_from_file_location('install_chrome',path)
+        installer=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        host_dir=self.root/'chrome/NativeMessagingHosts'
+        root=self.root/'setup'
+        extension,first=installer.install(root,self.account,host_dir)
+        _,second=installer.install(root,self.account,host_dir)
+        self.assertEqual(first,second)
+        manifest=bridge.read(extension/'manifest.json')
+        self.assertNotIn('cookies',manifest['permissions'])
+        self.assertNotIn('<all_urls>',manifest['host_permissions'])
+        config=bridge.read(root/'config.json')
+        host=bridge.read(host_dir/(bridge.HOST+'.json'))
+        self.assertEqual(host['allowed_origins'],[config['extension_origin']])
+        self.assertTrue(Path(host['path']).is_file())
+        # CLI入力はローカルに保存。再設定時も同一IDを使う。
+        with patch.object(installer.Path,'home',return_value=self.root),patch('sys.argv',['install','--account',self.account]), redirect_stdout(io.StringIO()):
+            installer.main()
+        with patch('sys.argv',['install','--account','invalid']),redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                installer.main()
+
+
+if __name__=='__main__':
+    unittest.main()

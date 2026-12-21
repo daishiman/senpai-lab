@@ -3,7 +3,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import weekly_readings as weekly
 
@@ -32,6 +32,34 @@ class WeeklyReadingTest(unittest.TestCase):
     def test_direct_article_source_is_already_used(self):
         self.context['articles'] += "\n sources: [{id: 'direct', url: 'https://note.com/ishida_man/n/n6ae300a02a73'}]"
         self.assertIn('note:/ishida_man/n/n6ae300a02a73', weekly.used_keys(self.context))
+        self.context['articles'] += "\n references: ['note-own-words-edit']"
+        self.assertIn('note:/ishida_man/n/n9f1c9a1b0d92', weekly.used_keys(self.context))
+
+    def test_public_article_source_is_actual_body_and_cannot_cite_itself(self):
+        url = 'https://senpai-lab.com/articles/existing/'
+        quote = self.draft['sections'][0]['evidence'][0]['quote']
+        with patch.object(weekly, 'urlopen') as opener:
+            response = MagicMock()
+            opener.return_value.__enter__.return_value = response
+            response.geturl.return_value = url
+            response.read.return_value = (f'<link rel="canonical" href="{url}"><h1>既存の記事</h1>'
+                                          '<nav>本文外</nav><section data-interest-section="article_part_1">'
+                                          f'<p>{quote * 6}</p><ul class="reading-related"><li>関連リンク</li></ul>'
+                                          '</section>').encode()
+            source = weekly.read_published_article('existing')
+            self.assertNotIn('本文外', source['text'])
+            self.assertNotIn('関連リンク', source['text'])
+            self.assertEqual(weekly.source_key(url), source['key'])
+            self.source = source
+            self.draft['sections'][0]['evidence'][0]['key'] = source['key']
+            self.assertEqual(self.validate()['sources'][0]['url'], url)
+            self.draft['target'] = 'existing'
+            with self.assertRaisesRegex(ValueError, '追記先'):
+                self.validate()
+            response.geturl.return_value = url + 'other'
+            sources, missing = weekly.published_article_sources(self.context)
+            self.assertFalse(sources)
+            self.assertEqual(len(missing), 1)
 
     def test_timestamp_and_three_reviewer_gate(self):
         self.source['text'] = '1:251 分 25 秒' + self.source['text']

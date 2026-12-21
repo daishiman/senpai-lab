@@ -57,8 +57,8 @@ def priority_intents(root=ROOT):
                     raise ValueError(f'AI質問の相談・認知区分を確認してください: {identifier}')
                 seen[kind].add(identifier)
                 fixed[kind] += frequency == 'fixed'
-    if fixed != {'web': 10, 'ai': 5}:
-        raise ValueError('固定観測はWeb検索10語・AI質問5問にしてください')
+    if fixed != {'web': 10, 'ai': 6}:
+        raise ValueError('固定観測はWeb検索10語・AI質問6問にしてください')
     return clusters
 
 
@@ -80,7 +80,7 @@ REGIONAL_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
 MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS
 REGIONAL_QUESTION_IDS = BUYER_QUESTION_IDS | FOCUSED_QUESTION_IDS
 MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS
-PLAN_VERSION = 'akashi-first-hyogo-efficiency-20261221'
+PLAN_VERSION = 'akashi-hyogo-case-focus-20261221'
 DAILY_PLAN_VERSION = PLAN_VERSION + '-daily'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode')
@@ -145,7 +145,7 @@ def region_rotation(root):
 
 
 def regional_selection(rows, fixed, rotations, day, hour):
-    """明石の固定観測を優先し、神戸・兵庫を各1件、他の地域・意図を1件巡回する。"""
+    """明石・兵庫県の固定観測を優先し、神戸・兵庫を各1件、他の地域・意図を1件巡回する。"""
     dedicated = {identifier for group in rotations for identifier in group}
     remaining = set(rows) - set(fixed) - dedicated
     return [*fixed, *[selected(group, (), 1, day, hour)[0] for group in rotations],
@@ -216,7 +216,7 @@ def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
                     modes = (provider, CLI_FALLBACK[provider]) if provider in CLI_FALLBACK else (provider,)
                     if not any(reusable(folder / f'{mode}-{identifier}.json', qs[identifier]) for mode in modes):
                         changed['ai'].add(identifier)
-    # 調査を増やす場合も明石の優先順と固定IDを使い、各種最大2件に絞る。
+    # 調査を増やす場合も重点地域の優先順と固定IDを使い、各種最大2件に絞る。
     return tuple(sorted(changed[kind], key=lambda identifier: (focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
 
 
@@ -402,7 +402,7 @@ def retain_browser_records(target, mode, rows, response):
 
 
 def browser_batch(root, target, mode, rows, origin, config, private):
-    """ブラウザは専用の認証プロファイルを使用。検証・ログイン要求に遭遇したらその場で終了。"""
+    """設定された仕事用Chromeで観測し、検証・ログイン要求に遭遇したらその場で終了。"""
     tool = root / 'tools/growth/search_browser.py'
     archive = target / 'attempts'
     # 親だけが中断して子が動作していても、再試行が前回の入出力を上書きしない。
@@ -497,7 +497,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
               'plan_version': plan_version, 'mode': mode, 'blocked_providers': sorted(blocked)}
     save(target / 'status.json', status)
     failures = {provider: '定点観測で認証または利用枠の制約があったため、同日の追加検索を保留' for provider in blocked}
-    # 利用者が実際に使うWeb画面を優先。専用ブラウザプロフィールの競合を避けるため逐次実行する。
+    # 利用者が実際に使うWeb画面を優先。ブラウザの処理競合を避けるため逐次実行する。
     for mode, rows in ([('google', wrows)] if google_enabled else []) + [(p, qrows) for p in primary_providers]:
         if mode == 'google-ai-mode' and 'google' in failures and any(term in failures['google'] for term in ('本人確認','アクセス制限')):
             failures[mode] = 'Google通常検索が本人確認を要求したため当回は未確認'
@@ -830,9 +830,9 @@ def select_improvement(candidates, signals, analysis):
         focus_id = FOCUS_BY_ID.get(target.get('question_id'))
         priority = focus_rank(target.get('question_id'))
         region = target.get('source', {}).get('region')
-        region_priority = {'明石': 0, '神戸': 1, '兵庫県': 1}.get(region, 2)
+        region_priority = {'明石': 0, '兵庫県': 0, '神戸': 1}.get(region, 2)
         reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region,
-                  'explanation': '実際の相談導線の低下を優先します。検索改善は明石、神戸・兵庫県、その他の順に採用し、同じ地域優先度では根拠の一致件数、重点検索意図、既存施策の順に判断します。'}
+                  'explanation': '実際の相談導線の低下を優先します。検索改善は明石・兵庫県を重点に、次いで神戸、その他の順に採用し、同じ地域優先度では根拠の一致件数、重点検索意図、既存施策の順に判断します。'}
         scores.append(((target['scope'] == 'ga4', -region_priority, len(scopes), -priority, -index), target, reason))
     _, target, reason = max(scores, key=lambda row: row[0])
     return target, reason

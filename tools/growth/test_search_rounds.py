@@ -34,7 +34,7 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(r.QUESTION_ROUTES['Q283'], '/services/workflows/')
         self.assertEqual(r.focus_for('Q308')['primaryPath'], '/')
         self.assertTrue({'S139','S190','S135','S136','S111','S123','S041','S137'} <= set(r.WEB_FIXED))
-        self.assertTrue({'Q305','Q265','Q267','Q271'} <= set(r.QUESTION_FIXED))
+        self.assertTrue({'Q305','Q265','Q267','Q271','Q281','Q308'} <= set(r.QUESTION_FIXED))
         self.assertEqual(self.web['S203']['検索語'], '兵庫 AI 業務効率化')
         self.assertEqual(self.web['S203']['照合先'], '/')
         self.assertEqual(self.web['S204']['検索語'], '兵庫 AI 業務効率化 導入支援')
@@ -45,7 +45,7 @@ class SearchRoundsTest(unittest.TestCase):
         for offset in range(40):
             for hour in r.HOURS:
                 qs, ss = r.plan(r.ROOT, DAY+timedelta(days=offset), hour)
-                self.assertEqual((len(set(qs)),len(set(ss))), (9,14))
+                self.assertEqual((len(set(qs)),len(set(ss))), (10,14))
                 self.assertTrue(set(r.QUESTION_FIXED) <= set(qs))
                 self.assertTrue(set(r.WEB_FIXED) <= set(ss))
                 for region, group in r.region_rotation(r.ROOT).items():
@@ -100,7 +100,7 @@ class SearchRoundsTest(unittest.TestCase):
         seen_q, seen_s = set(), set()
         for offset in range(120):
             qs, ss = r.plan(r.ROOT, day + timedelta(days=offset), 13)
-            self.assertEqual((len(set(qs)), len(set(ss))), (9, 14))
+            self.assertEqual((len(set(qs)), len(set(ss))), (10, 14))
             seen_q.update(qs)
             seen_s.update(ss)
         self.assertEqual(seen_q, r.MONITORED_QUESTION_IDS)
@@ -193,6 +193,8 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(r.select_improvement(options,[],{})[0],options[1])
         other = {**options[0], 'path':'/services/workflows/'}
         self.assertEqual(r.select_improvement([other,options[1]], [{**other,'scope':'aio'},{**other,'scope':'web'}],{})[0],options[1])
+        hyogo = {**other, 'source': {'region': '兵庫県'}}
+        self.assertEqual(r.select_improvement([options[1], hyogo], [hyogo, {**hyogo, 'scope':'web'}], {})[0], hyogo)
 
     def test_regional_final_search_console_position_is_weighted_and_unknown_is_not_zero(self):
         folder=self.history/'daily'/DAY.isoformat();folder.mkdir(parents=True)

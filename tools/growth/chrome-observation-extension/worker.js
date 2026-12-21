@@ -1,0 +1,223 @@
+/* 現在の仕事用プロファイルで、拡張機能自身が作成した検索タブだけを操作する。 */
+const HOST = 'com.senpai.search_observations';
+const APPS = {
+  'chatgpt-web': ['https://chatgpt.com/', '[data-message-author-role="assistant"]'],
+  'gemini-web': ['https://gemini.google.com/app', 'model-response, [data-test-id="model-response"]'],
+  'claude-web': ['https://claude.ai/new', '[data-testid="assistant-message"], [data-is-streaming="false"] .standard-markdown, .font-claude-message'],
+  'grok-web': ['https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-testid="assistant-message"]'],
+};
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// この関数は検索タブにだけ注入する。外部ページの文言から操作を決めたり、認証情報を読み出したりしない。
+function observe(operation, argument) {
+  const visible = element => element?.getClientRects().length && getComputedStyle(element).visibility !== 'hidden';
+  const elements = (selector, root = document) => [...root.querySelectorAll(selector)].filter(visible);
+  const links = root => elements('a[href^="http"]', root).map(a => a.href).slice(0, 100);
+  const label = element => `${element.getAttribute('aria-label') || ''} ${element.getAttribute('title') || ''} ${element.innerText || ''}`.trim();
+  const blocked = /\/login(?:\/|$)|\/signin(?:\/|$)|\/auth\/login|\/sorry\/|challenge/i.test(location.pathname)
+    || /Just a moment|Access Denied|Verify you are human|異常なトラフィック|本人確認/i.test(document.title)
+    || !!document.querySelector('form#captcha-form, iframe[src*="recaptcha/api2/anchor"]');
+  if (blocked) return {error: '本人確認またはアクセス制限が要求されています'};
+  if (operation === 'google' || operation === 'ai-mode-link') {
+    const account = elements('a[aria-label], button[aria-label], [role="button"][aria-label]').find(el => /Google\s*(?:アカウント|Account)/i.test(el.getAttribute('aria-label')));
+    // ChromeプロファイルとGoogle検索画面の両方で仕事用アカウントの一致を要求。
+    if (!account || !label(account).toLowerCase().includes(argument.toLowerCase())) return {accountConfirmed: false};
+    if (operation === 'ai-mode-link') {
+      const item = elements('a, button, [role="link"], [role="button"]').find(el => /^(AI\s*モード|AI Mode)$/i.test(label(el)) || /^(AI\s*モード|AI Mode)$/i.test(el.innerText?.trim()));
+      if (!item) return {accountConfirmed: true, moved: false};
+      item.click();
+      return {accountConfirmed: true, moved: true};
+    }
+    const results = elements('#search h3').flatMap(h => {
+      const a = h.closest('a');
+      if (!a || h.closest('#tads, #tadsb, #bottomads, [data-text-ad], [data-ad-client], [data-ad-slot]')) return [];
+      return [{title: h.innerText, url: a.href}];
+    }).slice(0, 20);
+    const overview = elements('h1,h2,h3,h4, [role="heading"], span').find(el => /^AI\s*による概要$|^AI Overview$/.test(el.innerText?.trim()));
+    const region = overview?.closest('section, [role="region"]');
+    return {accountConfirmed: true, results, overviewSeen: !!overview, overviewLinks: region ? links(region) : null};
+  }
+  if (operation === 'ai-mode-answer') {
+    if (new URL(location.href).searchParams.get('udm') !== '50') return {};
+    const answer = elements('main, [role="main"]')[0];
+    if (!answer) return {};
+    return {text: answer.innerText?.trim(), links: links(answer), searchVisible: true};
+  }
+  if (operation === 'input') {
+    const box = elements('#prompt-textarea, .ql-editor[contenteditable="true"], .ProseMirror[contenteditable="true"], [contenteditable="true"], textarea').find(el => !el.disabled);
+    if (!box) return {};
+    const normalize = text => text.replace(/\s+/gu, ' ').trim();
+    const value = () => normalize(box.value || box.innerText || '');
+    const expected = normalize(argument);
+    // サービス固有の段落改行が増えても内容の一致は確認する。
+    if (value() === expected) return {filled: true};
+    if (value()) return {error: '新規チャットの空の入力欄を確認できません'};
+    box.focus();
+    if (box.matches('textarea')) {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, argument);
+      box.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: argument}));
+    } else {
+      // 新規チャットの空の入力欄にのみ書き込む。既存の会話や下書きは操作しない。
+      document.execCommand('insertText', false, argument);
+    }
+    return {filled: value() === expected};
+  }
+  if (operation === 'send') {
+    const buttons = elements('button, [role="button"]');
+    const button = buttons.find(el => /^(Send|Send message|Send prompt|Submit|送信|メッセージを送信|プロンプトを送信|質問を送信)$/i.test(el.getAttribute('aria-label') || el.getAttribute('title') || '') || ['send-button', 'send-message', 'send-message-button'].includes(el.getAttribute('data-testid')));
+    if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return {};
+    button.click();
+    return {sent: true};
+  }
+  if (operation === 'answer') {
+    const answer = elements(argument).at(-1);
+    if (!answer) return {};
+    const searchMark = /Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|Sources|Citations|出典|ソース/i;
+    const response = answer.closest('[data-message-author-role="assistant"], model-response, [data-testid="assistant-message"], [data-test-id="model-response"]') || answer;
+    const inResponse = elements('button, [role="button"], [data-testid*="search"], [data-test-id*="search"], [data-testid*="citation"]', response)
+      .filter(el => !el.closest('form, [contenteditable="true"], [data-testid*="composer"]') && !el.hasAttribute('aria-pressed'));
+    const explicitCitation = inResponse.some(el => /citation|cite-source|source-citation|引用|出典/i.test(`${el.getAttribute('data-testid') || ''} ${el.getAttribute('aria-label') || ''}`));
+    const searchVisible = explicitCitation || inResponse.some(el => searchMark.test(label(el)));
+    const generating = elements('button, [role="button"]').some(el => /生成を停止|Stop generating|Stop response/i.test(label(el)));
+    return {text: answer.innerText?.trim(), links: links(answer), searchVisible, generating};
+  }
+  if (operation === 'open-citation') {
+    const answer = elements(argument).at(-1);
+    if (!answer) return {};
+    // 回答内のドメイン＋件数の引用コントロールを開き、表示された出典URLを別の観測で照合する。
+    const domainPattern = /(?:[a-z0-9-]+\.)+[a-z]{2,}(?=\s*\+\s*\d+\s*$)/i;
+    const button = elements('button, [role="button"]', answer).find(el => domainPattern.test(el.innerText || ''));
+    const domain = button?.innerText.match(domainPattern)?.[0];
+    if (!domain) return {};
+    button.click();
+    return {domain: domain.toLowerCase()};
+  }
+  if (operation === 'citation-links') {
+    // ポップアップ内のリンクの実ドメインが、開いた引用コントロールと一致する場合だけ採用する。
+    const panels = elements('[role="dialog"], [role="menu"], [data-state="open"][data-side], [data-testid*="citation"], [data-testid*="source"]');
+    const sources = [...new Set(panels.flatMap(panel => links(panel)))];
+    const confirmed = sources.some(url => {
+      const hostname = new URL(url).hostname.toLowerCase();
+      return hostname === argument || hostname.endsWith('.' + argument);
+    });
+    return confirmed ? {links: sources, citationProof: true} : {};
+  }
+  return {error: '許可されていない観測操作です'};
+}
+
+async function probe(tabId, operation, argument = '') {
+  const tab = await chrome.tabs.get(tabId);
+  if (tab.status !== 'complete') return {};
+  if (!tab.url || !/^https:\/\/(www\.google\.com|chatgpt\.com|claude\.ai|gemini\.google\.com|grok\.com)\//.test(tab.url)) {
+    throw new Error('ログイン・本人確認または許可外の画面に移動しました');
+  }
+  try {
+    const [entry] = await chrome.scripting.executeScript({target: {tabId}, func: observe, args: [operation, argument]});
+    const result = entry?.result || {};
+    if (result.error) throw new Error(result.error);
+    return result;
+  } catch (error) {
+    // SPA遷移やタブ破棄による失敗は観測成功にしない。
+    throw new Error(error.message || '検索画面の操作を確認できません');
+  }
+}
+
+async function until(tabId, operation, argument, predicate, seconds) {
+  const end = Date.now() + seconds * 1000;
+  do {
+    const result = await probe(tabId, operation, argument);
+    if (predicate(result)) return result;
+    await wait(1000);
+  } while (Date.now() < end);
+  throw new Error('検索画面・回答・アカウントを確認できません');
+}
+
+async function stableAnswer(tabId, operation, argument, seconds) {
+  let previous = '', stable = 0, citationChecked = false;
+  const deadline = Date.now() + seconds * 1000;
+  do {
+    const result = await probe(tabId, operation, argument);
+    const text = result.text || '';
+    stable = text && text === previous && !result.generating ? stable + 1 : 0;
+    previous = text;
+    if (stable >= 5 && text.length >= 80) {
+      if (result.searchVisible && result.links?.length) return result;
+      if (operation === 'answer' && !citationChecked) {
+        citationChecked = true;
+        const opened = await probe(tabId, 'open-citation', argument);
+        if (opened.domain) {
+          try {
+            const proof = await until(tabId, 'citation-links', opened.domain, observation => observation.citationProof, 8);
+            return {...result, searchVisible: true, citationProof: true, links: [...new Set([...(result.links || []), ...proof.links])]};
+          } catch (_) {
+            // 参照先が見えなければ未確認のまま、通常の出典表示の確認を続ける。
+          }
+        }
+      }
+    }
+    // 生成完了後、検索操作や出典URLが確認できない状態が続けば取得未確認とする。
+    if (stable >= 15 && text.length >= 80) throw new Error('回答は確認しましたがWeb検索表示または引用元URLを確認できません');
+    await wait(1000);
+  } while (Date.now() < deadline);
+  throw new Error('検索結果の回答完了または出典URLを確認できません');
+}
+
+async function runTask(task, account) {
+  const isGoogle = task.provider === 'google' || task.provider === 'google-ai-mode';
+  const app = APPS[task.provider];
+  if (!isGoogle && !app) throw new Error('観測対象外の媒体です');
+  const url = isGoogle ? 'https://www.google.com/search?' + new URLSearchParams({q: task.text, hl: 'ja', gl: 'jp'}) : app[0];
+  const tab = await chrome.tabs.create({url, active: false});
+  try {
+    if (task.provider === 'google') {
+      let last = '', stable = 0;
+      return await until(tab.id, 'google', account, result => {
+        const key = JSON.stringify(result.results || []);
+        stable = result.accountConfirmed && result.results?.length && key === last ? stable + 1 : 0;
+        last = key;
+        return stable >= 4;
+      }, 25);
+    }
+    if (task.provider === 'google-ai-mode') {
+      await until(tab.id, 'ai-mode-link', account, result => result.accountConfirmed && result.moved, 25);
+      return await stableAnswer(tab.id, 'ai-mode-answer', '', 85);
+    }
+    await until(tab.id, 'input', task.text, result => result.filled, 20);
+    await until(tab.id, 'send', '', result => result.sent, 15);
+    return await stableAnswer(tab.id, 'answer', app[1], 120);
+  } finally {
+    // この拡張が作ったタブだけを閉じる。利用者が元から開いていたタブに触れない。
+    await chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
+let running = false;
+async function poll() {
+  if (running) return;
+  running = true;
+  try {
+    const profile = await chrome.identity.getProfileUserInfo({accountStatus: 'ANY'});
+    if (!profile.email) return;
+    while (true) {
+      const reply = await chrome.runtime.sendNativeMessage(HOST, {action: 'poll', account: profile.email});
+      if (!reply?.task) break;
+      const task = reply.task;
+      let result;
+      try { result = await runTask(task, profile.email); }
+      catch (error) { result = {error: error.message || '仕事用Chromeの検索未確認'}; }
+      if (result.text) result.text = result.text.slice(0, 40000);
+      await chrome.runtime.sendNativeMessage(HOST, {action: 'result', account: profile.email, job: task.job, token: task.token, result});
+    }
+  } catch (error) {
+    console.warn('検索連携待機中', error.message);
+  } finally { running = false; }
+}
+
+async function start() {
+  if (!(await chrome.alarms.get('observation'))) await chrome.alarms.create('observation', {periodInMinutes: 0.5});
+  await poll();
+}
+chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'observation') void poll(); });
+chrome.runtime.onStartup.addListener(() => { void start(); });
+chrome.runtime.onInstalled.addListener(() => { void start(); });
+void start();
