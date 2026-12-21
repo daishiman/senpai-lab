@@ -1,4 +1,6 @@
 import json
+import base64
+from urllib.parse import urlencode
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch, MagicMock
@@ -30,6 +32,57 @@ class SearchBrowserTest(unittest.TestCase):
         page.locator.return_value.evaluate_all.return_value=[]
         self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
         self.assertEqual(browser.direct_url('https://example.com/a'),'https://example.com/a')
+
+    def test_bing_search_decodes_only_verified_real_result_links(self):
+        page=Mock(); row={'検索ID':'S135','検索語':'明石 AI 業務効率化'}
+        page.url='https://www.bing.com/search?'+urlencode({'q':row['検索語']});page.title.return_value='Bing'
+        def redirect(url): return 'https://www.bing.com/ck/a?u=a1'+base64.urlsafe_b64encode(url.encode()).decode().rstrip('=')
+        correct=redirect(ORIGIN+'/services/workflows/')
+        page.locator.return_value.evaluate_all.return_value=[{'title':'公式','url':correct},{'title':'検索内','url':'https://www.bing.com/search?q=internal'},{'title':'不明','url':'https://www.bing.com/ck/a?u=unknown'}]
+        record,error=browser.bing_search(page,row,ORIGIN)
+        self.assertIsNone(error)
+        self.assertEqual(record['provider'],'Bing通常検索（ブラウザ実画面）')
+        self.assertEqual(record['displayed_source_count'],1)
+        self.assertTrue(record['official_link_observed'])
+        self.assertEqual(browser.direct_url(redirect('file:///private')), '')
+        self.assertEqual(browser.direct_url('https://www.bing.com/ck/a?u=a1!'), '')
+        page.locator.return_value.evaluate_all.return_value=[]
+        self.assertIsNone(browser.bing_search(page,row,ORIGIN)[0])
+        page.url='https://www.bing.com/search?q=違う'
+        self.assertIsNone(browser.bing_search(page,row,ORIGIN)[0])
+        page.title.return_value='Access denied'
+        self.assertIsNone(browser.bing_search(page,row,ORIGIN)[0])
+        raw={'searchConfirmed':True,'results':[{'url':correct,'title':'公式'}]}
+        self.assertEqual(browser.work_chrome_record('bing',row,raw,ORIGIN)['provider'],record['provider'])
+        self.assertIsNone(browser.work_chrome_record('bing',row,{},ORIGIN))
+        self.assertIsNone(browser.work_chrome_record('bing',row,{**raw,'results':[]},ORIGIN))
+        with patch.object(browser,'run_request',return_value={'status':'ok','records':[raw],'detail':'確認済み'}) as native:
+            self.assertEqual(browser.execute_work_chrome([row],'bing',Path('/unused'),ORIGIN)['status'],'ok')
+        self.assertEqual(native.call_args.args[2],[row['検索語']])
+
+    def test_copilot_requires_answer_scoped_sources_and_external_links(self):
+        row={'質問ID':'Q267','質問':'明石の支援先を教えてください。','観点':'依頼先'}
+        raw={'text':'公開検索による回答です。','links':['https://example.com/','https://copilot.microsoft.com/'],'searchVisible':True,'citationProof':True}
+        self.assertIsNone(browser.work_chrome_record('copilot-web',row,{**raw,'citationProof':False},ORIGIN))
+        record=browser.work_chrome_record('copilot-web',row,raw,ORIGIN)
+        self.assertEqual(record['AI'],'copilot-web')
+        self.assertNotIn('https://copilot.microsoft.com/',record['回答'])
+        self.assertIsNone(browser.work_chrome_record('copilot-web',row,{**raw,'links':['https://copilot.microsoft.com/']},ORIGIN))
+        self.assertEqual(browser.external_copilot_links(['https://example.com/', 'https://[malformed']), ['https://example.com/'])
+        page=Mock();page.url='https://copilot.microsoft.com/';page.title.return_value='Copilot'
+        response=page.locator.return_value.last
+        response.inner_text.return_value='公開検索の回答です。'
+        response.locator.return_value.evaluate_all.return_value=['https://example.com/']
+        response.locator.return_value.count.return_value=1
+        page.get_by_role.return_value.count.return_value=0
+        record,error=browser.app_search(page,'copilot-web',row)
+        self.assertIsNone(error);self.assertEqual(record['AI'],'copilot-web')
+        response.locator.return_value.count.return_value=0
+        self.assertIsNone(browser.app_search(page,'copilot-web',row)[0])
+        page.url='https://copilot.com/'; page.title.return_value='Microsoft Copilot | サインイン'
+        self.assertIn('サインイン',browser.app_search(page,'copilot-web',row)[1])
+        page.url='https://other.example/'
+        self.assertIsNone(browser.app_search(page,'copilot-web',row)[0])
 
     def test_google_ai_mode_gives_actual_links_or_stops(self):
         page=Mock()

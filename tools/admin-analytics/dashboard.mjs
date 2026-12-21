@@ -6,7 +6,7 @@ import { badge, change, chartStyles, dataTable, escape, finite, lineChart, meter
 import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles } from './layout.mjs';
 import { trendPage, historyStyles } from './history-panel.mjs';
 import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, publishedPageRows, publishedPagesSummary } from './analytics-pages.mjs';
-import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
+import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary, renderRecognitionSummary } from './case-pages.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
@@ -306,6 +306,58 @@ function actions(recs, ai, notes, records = new Map()) {
     ${rest.length ? `<details class="more"><summary>ほかの施策 ${rest.length}件</summary><div class="actions">${cards(rest, 3)}</div></details>` : ''}</section>`;
 }
 
+function interviewSection(interviews) {
+  const pending = list(interviews).filter(row => row.status === 'pending');
+  if (!pending.length) return '<section><h2>本人ヒアリング</h2><p>現在、公開内容について回答待ちの質問はありません。</p></section>';
+  return `<section id="owner-interviews"><h2>本人ヒアリング ${number(pending.length)}件</h2><p class="muted">公開原稿を作る前に意図と実際の根拠、公開可能な範囲を確認します。担当AIとの会話で回答してください。</p>${pending.map(row => `<details class="more"><summary>${escape(row.target)} ${badge('warning', '本人確認待ち')}</summary><p>${escape(row.purpose)}</p><ul>${Object.values(object(row.questions) ? row.questions : {}).map(question => `<li>${escape(question)}</li>`).join('')}</ul><small>受付 ${escape(row.created_at)}・識別子 ${escape(row.id)}</small></details>`).join('')}</section>`;
+}
+
+function aioQualitySection(quality) {
+  const groups = list(quality?.groups);
+  if (!groups.length) return '<section><h2>AI回答の質と比較</h2><p>定点質問の観測待ちです。</p></section>';
+  const kinds = {brand: '指名', discovery: '用途・条件', comparison: '比較', topic: '情報収集'};
+  const measured = metric => {
+    if (!metric || !metric.eligible) return '—';
+    const judged = (metric.positive ?? 0) + (metric.negative ?? 0);
+    if (!judged) return `未判定${number(metric.unknown)}件`;
+    return `${number(metric.positive)}/${number(judged)}件${metric.unknown ? `（未判定${number(metric.unknown)}）` : ''}`;
+  };
+  const rows = groups.map(row => [
+    `${row.provider}・${kinds[row.question_kind] ?? row.question_kind}${row.branded && row.question_kind !== 'brand' ? '（指名）' : ''}`,
+    `${number(row.observed)}/${number(row.planned)}（部分${number(row.partial)}）`,
+    measured(row.metrics?.citation), measured(row.metrics?.mention), measured(row.metrics?.candidate), measured(row.metrics?.recommendation),
+    number(row.repeated_days), number(row.confounded),
+    `${number(row.accuracy_correct)} / ${number(row.accuracy_incorrect)} / ${number(row.accuracy_unreviewed)}`,
+    `${number(row.comparison_aligned)} / ${number(row.comparison_misaligned)} / ${number(row.comparison_unreviewed)}`,
+  ]);
+  const sources = [...list(quality.source_urls)].sort((a,b)=>((b.verified_observations??0)+(b.mismatch_observations??0))-((a.verified_observations??0)+(a.mismatch_observations??0)));
+  const sourceTable = sources.length ? `<details class="more"><summary>回答に現れた出典候補 ${number(quality.source_urls_total ?? sources.length)}件（優先${number(sources.length)}件）</summary><p class="muted">原文と掲載条件、独立性、情報の時点を別途確認する必要があります。</p>${dataTable(['URL', '区分', '出典として表示', '出現', '原文'], sources.filter((source,index)=>index<50||source.verified_observations||source.mismatch_observations).map(source => [source.url, source.official ? '公式サイト' : '外部サイト', number(source.citation_observations), number(source.observations), source.query_removed ? `識別用クエリ省略・確認済${number(source.verified_observations)} / 不一致${number(source.mismatch_observations)}` : `確認済${number(source.verified_observations)} / 不一致${number(source.mismatch_observations)} / 未照合${number(Math.max(0,(source.observations ?? 0)-(source.verified_observations ?? 0)-(source.mismatch_observations ?? 0)))}`]), {caption: '出典候補一覧', text: [1, 4]})}</details>` : '';
+  return `<section id="aio-quality"><h2>AI回答の質と比較</h2><p class="muted">直近7日の媒体・質問種別ごとの定点観測です。引用、本文での言及、比較候補、条件に合う推奨は個別の判定です。各指標の分母は判定可能な完全回答数で、説明の正確さと比較条件は原典との照合が必要です。</p>${dataTable(['媒体・質問', '完全回答/予定', '引用', '言及', '候補', '条件付き推奨', '別日の再質問数', '条件の交絡', '説明（正/誤/未確認）', '比較（同条件/不一致/未確認）'], rows, {caption: 'AI回答の質の観測', text: [1, 2, 3, 4, 5]})}${sourceTable}</section>`;
+}
+
+function competitorSection(candidates, queue, totalCandidates) {
+  const rows = [...list(candidates)].sort((a,b)=>(b.reviewed_observations??0)-(a.reviewed_observations??0)||(b.observations??0)-(a.observations??0));
+  if (!rows.length) return '<section><h2>他社情報と自社の不足点</h2><p>自社の未掲載が確認された質問・検索の比較対象を収集中です。</p></section>';
+  const categories = {audience_use:'対象・用途',conditions_price:'提供条件・料金',experience_evidence:'実践・根拠',expertise:'専門性',differentiation:'違い',external_evaluation:'外部評価'};
+  const prioritized = list(queue);
+  const reviewQueue = prioritized.length ? `<h3>次に原文を確認する情報源</h3>${dataTable(['URL','観測数','出典表示','確認理由','確認する情報'],prioritized.map(row=>[row.url,number(row.observations),number(row.citation_observations),row.reason,list(row.required_categories).map(key=>categories[key]??key).join('・')]),{caption:'原文未照合の優先候補',text:[3,4]})}` : '';
+  return `<section id="competitor-evidence"><h2>他社情報と自社の不足点</h2><p class="muted">自社が掲載されなかった確認済みの観測から、他社・外部情報の原文を調べる候補を抽出します。原文との照合で確認した情報を次のヒアリングと改善判断に使います。直近30日・${number(totalCandidates ?? rows.length)}件（確認済みを優先して表示）</p>${reviewQueue}${dataTable(['情報源候補','観測','AI回答','Web検索','出典表示','Web最良順位','AI候補順','原文照合'],rows.filter((row,index)=>index<50||row.reviewed_observations).map(row=>[row.url,number(row.observations),number(row.ai_observations),number(row.web_observations),number(row.citation_observations),number(row.best_web_position),number(row.best_ai_candidate_position),`${number(row.reviewed_observations)}件`]),{caption:'未掲載質問に現れた他社情報候補'})}<details class="more"><summary>観測条件・原文照合の内訳</summary>${rows.filter((row,index)=>index<25||row.reviewed_observations).map(row=>`<section><h3>${escape(row.url)}</h3><p class="muted">${row.query_removed ? '識別用クエリは省略しています。' : ''} ${row.reviewed_observations ? `原文照合 ${number(row.reviewed_observations)}件` : '原文未確認'}</p>${dataTable(['媒体','質問','観測日','掲載位置'],list(row.contexts).slice(0,8).map(context=>[context.provider,`${context.question_id ?? ''} ${context.query ?? ''}`,context.date,number(context.position)]),{caption:'観測した質問と掲載位置',text:[1,2]})}${Object.keys(row.category_counts ?? {}).length ? `<p>${Object.entries(row.category_counts).map(([key,value])=>`${escape(categories[key] ?? key)} 確認${number(value.confirmed)}・未確認${number(value.unknown)}`).join('／')}</p>` : ''}${list(row.public_findings).length ? `<ul>${row.public_findings.filter(finding=>finding.public_summary || finding.question).map(finding=>`<li><strong>${escape(categories[finding.category] ?? finding.category)}</strong> ${escape(finding.public_summary)}${finding.question ? `<p>本人への確認 ${escape(finding.question)}</p>` : ''}</li>`).join('')}</ul>` : ''}</section>`).join('')}</details></section>`;
+}
+
+function bingOfficialSection(bing) {
+  const data = bing ?? {};
+  const registration = data.registration ?? {};
+  const connection = data.api_connection ?? {};
+  const sitemap = data.sitemap ?? {};
+  const searchReport = data.search ?? {};
+  const aiReport = data.ai_performance ?? {};
+  const labels = {verified:'認証済み',unverified:'認証待ち',not_registered:'未登録',not_connected:'未接続',observed:'取得済み',unavailable:'未取得',error:'取得失敗',submitted:'送信済み',processed:'処理済み'};
+  const state = value => labels[value] ?? '未確認';
+  const dataValue = (report, key) => report.status === 'observed' ? number(report[key]) : '—';
+  const period = report => report.start && report.end ? `${report.start} ～ ${report.end}` : '期間未確認';
+  return `<section id="bing-webmaster"><h2>Bing Webmaster Tools（公式集計）</h2><p class="muted">Bing検索とMicrosoft Copilot等のAI回答への掲載について、検索事業者の公式集計を個別に確認します。定点質問、相談フォームの自己申告とは集計元が異なります。</p>${dataTable(['確認項目','状態','確認内容'],[['サイト所有登録',state(registration.status),registration.detail ?? '登録確認待ち'],['公式API接続',state(connection.status),connection.detail ?? '未接続'],['サイトマップ',state(sitemap.status),sitemap.detail ?? '登録確認待ち'],['Search Performance',state(searchReport.status),`${period(searchReport)}・${searchReport.scope==='all_verticals'?'検索面合算':searchReport.scope ?? '対象面未確認'}・${searchReport.detail ?? ''}`],['AI Performance',state(aiReport.status),`${period(aiReport)}・${aiReport.detail ?? ''}`]],{caption:'Bingの認証・検索計測',text:[1,2]})}${dataTable(['公式報告','数値','期間'],[['検索表示回数',dataValue(searchReport,'impressions'),period(searchReport)],['検索クリック数',dataValue(searchReport,'clicks'),period(searchReport)],['AI引用数',dataValue(aiReport,'citations'),period(aiReport)],['1日あたり引用ページ平均',dataValue(aiReport,'average_cited_pages'),period(aiReport)]],{caption:'Bingの公式実測',text:[2]})}<p class="muted">AI Performanceの引用数は検索回答での推薦やサイト訪問数とは別の値です。未取得の項目は空欄として表示します。</p><p><a href="https://www.bing.com/webmasters/">Bing Webmaster Toolsを開く →</a></p></section>`;
+}
+
 function aioSection(aio) {
   const questions = list(aio.questions);
   const judged = questions.filter(row => typeof row.cited === 'boolean');
@@ -418,7 +470,7 @@ function publicSearchObservations(record, surface) {
 
 function searchCycleSection(cycle) {
   if (!cycle?.date) return '';
-  const providerNames = {claude:'Claude Code',codex:'Codex',grok:'Grok CLI',gemini:'Gemini CLI','claude-web':'Claude','gemini-web':'Gemini','chatgpt-web':'ChatGPT','grok-web':'Grok','google-ai-mode':'Google AIモード',web:'Web検索（検索ツール）',google:'Google通常検索'};
+  const providerNames = {claude:'Claude Code',codex:'Codex',grok:'Grok CLI',gemini:'Gemini CLI','claude-web':'Claude','gemini-web':'Gemini','chatgpt-web':'ChatGPT','grok-web':'Grok','google-ai-mode':'Google AIモード','copilot-web':'Microsoft Copilot',web:'Web検索（検索ツール）',google:'Google通常検索',bing:'Bing通常検索'};
   const providerName = value => providerNames[value] || value;
   const runs = list(cycle.runs);
   const today = runs.filter(row => row.date === cycle.date);
@@ -430,8 +482,8 @@ function searchCycleSection(cycle) {
     const providers = list(run.providers);
     const fallback = providers.filter(row => row.role === 'fallback');
     const primary = providers.filter(row => row.role !== 'fallback');
-    const ai = primary.filter(row => !['web','google'].includes(row.provider));
-    const web = primary.filter(row => ['web','google'].includes(row.provider));
+    const ai = primary.filter(row => !['web','google','bing'].includes(row.provider));
+    const web = primary.filter(row => ['web','google','bing'].includes(row.provider));
     const counts = values => `${values.reduce((sum,row)=>sum+row.observed,0)}/${values.reduce((sum,row)=>sum+row.planned,0)}`;
     const state = run.status === 'ok' ? '取得完了' : run.status === 'running' ? '実行中' : '一部未確認';
     const extra = run.mode === 'supplemental' ? '追加・' : run.mode === 'catchup' ? '欠測補完・' : '';
@@ -472,9 +524,9 @@ function searchCycleSection(cycle) {
   if (object(metrics.ga4)) metricRows.push(['トップの相談リンク（クリック / 表示）',contact(ga.previous),contact(ga.current),'取得条件に合わせた比較']);
   const failures = today.flatMap(run=>Object.entries(object(run.failures)?run.failures:{}).map(([key,value])=>[`${run.slot}:00`,providerName(key),value]));
   return `<section id="search-cycle"><h2>1日${scheduled.length || 1}回の定点検索と日次改善</h2>
-  <p>ChatGPT・Gemini・Claude・Grok・Google AIモードを優先。通常検索はGoogleで観測し、未取得分は既存の利用枠で補完します。</p>
-  ${dataTable(['時刻','検索の状態','Web版AI 確認/予定','Google検索 確認/予定','補完 確認/予定'],slots,{text:[1,2,3,4]})}
-  ${regional.length ? `<details class="more" open><summary>明石・神戸・兵庫県の上位掲載目標</summary><p class="muted">明石と兵庫県を重点地域に、神戸も毎回観測します。AIは回答本文から候補番号と公式URLを確認できた件数で集計し、通常検索は取得した掲載順を使います。公式URLの未掲載件数と順位確認件数を区別します。補完検索はGoogleの実順位と区別します。</p>${dataTable(['地域','媒体','観測件数','公式URLあり','公式URLなし','順位確認数','1番目の確認'],regional.map(row=>[row.region,providerName(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1]})}</details>` : ''}
+  <p>ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。通常検索はGoogle・Bingの実画面を区別し、補完のWeb検索は独立の結果として扱います。</p>
+  ${dataTable(['時刻','検索の状態','Web版AI 確認/予定','Google・Bing検索 確認/予定','補完 確認/予定'],slots,{text:[1,2,3,4]})}
+  ${regional.length ? `<details class="more" open><summary>明石・神戸・兵庫県の上位掲載目標</summary><p class="muted">明石と兵庫県を重点地域に、神戸も毎回観測します。AIは回答本文から候補番号と公式URLを確認できた件数で集計し、通常検索は取得した掲載順を使います。公式URLの未掲載件数と順位確認件数を区別します。補完検索はGoogle・Bingの実順位と区別します。</p>${dataTable(['地域','媒体','観測件数','公式URLあり','公式URLなし','順位確認数','1番目の確認'],regional.map(row=>[row.region,providerName(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1]})}</details>` : ''}
   ${regionalGsc.length ? `<details class="more"><summary>Search Consoleの地域別平均掲載順位</summary><p class="muted">確定したページと検索語の組み合わせを表示回数で加重します。取得行がないときは未確認。複数の地域名を含む検索語は、明石、神戸、兵庫県の順で1地域に集計します。</p>${dataTable(['地域','期間','取得日数','表示回数','平均掲載順位'],regionalGsc.map(row=>[row.region,`${row.start}〜${row.end}`,`${row.days}/7日`,number(row.impressions),Number.isFinite(row.average_position) ? row.average_position.toFixed(2) : '未確認']),{text:[0,1,2]})}</details>` : ''}
   ${focusResults.length ? `<details class="more"><summary>重点検索の直近7日間の掲載状況</summary><p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は通常検索の取得順またはAI回答内のURL出現順です。同じ検索IDで推移を比較できます。</p>${dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],focusResults.map(row=>[row.cluster,providerName(row.provider),row.observed > 0 ? number(row.observed) : '未確認',number(row.hits),number(row.target_hits),number(row.first)]),{text:[0,1]})}</details>` : ''}
   ${questionRows.length ? `<details class="more"><summary>現在のAI質問（文章・${questionRows.length}問）</summary>${catalogTable(questionRows)}</details>` : ''}
@@ -608,7 +660,9 @@ function summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, 
     tile('検索表示', searchScope, rows => total(rows, 0), recent('impressions')),
     tile('検索クリック', searchScope, rows => total(rows, 1), recent('clicks')),
   ];
-  return `<section class="overview-focus"><div class="panel-top"><div><h2>直近7日の成果</h2><p class="muted">前の7日と比較・小さな線は28日の推移${gaScope ? `・訪問 ${shortDate(gaScope.end)}まで` : ''}${searchScope ? `・検索 ${shortDate(searchScope.end)}まで` : ''}</p></div><a href="/admin/analytics/?view=trend">過去の推移を見る →</a></div><div class="tiles">${tiles.join('')}</div></section>
+  const waiting = list(snapshot.insights?.owner_interviews).filter(row => row.status === 'pending').length;
+  const hearing = waiting ? `<p class="notice"><a href="/admin/analytics/?view=actions#owner-interviews">本人ヒアリング ${number(waiting)}件が確認待ちです →</a></p>` : '';
+  return `${hearing}<section class="overview-focus"><div class="panel-top"><div><h2>直近7日の成果</h2><p class="muted">前の7日と比較・小さな線は28日の推移${gaScope ? `・訪問 ${shortDate(gaScope.end)}まで` : ''}${searchScope ? `・検索 ${shortDate(searchScope.end)}まで` : ''}</p></div><a href="/admin/analytics/?view=trend">過去の推移を見る →</a></div><div class="tiles">${tiles.join('')}</div></section>
   <div class="overview-next">${compactContactSummary(contacts)}<section><div class="panel-top"><h2>優先して取り組むこと</h2><a href="/admin/analytics/?view=actions">施策をすべて見る →</a></div>${hero(recs[0], notes)}</section></div>${visitorSummary(snapshot.insights?.audience, catalog)}${publishedPagesSummary(publicRows, gaScope)}`;
 }
 
@@ -680,12 +734,12 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
       break;
     case 'reach': body = renderReachSummary(cases, snapshot); break;
     case 'destinations': body = destinationsPage(scopes.ga4); break;
-    case 'search': body = searchCycleSection(insights.aio?.cycle) + searchVisibilitySection(visibility) + publicSearchObservations(visibility.google_results, 'google') + publicSearchObservations(visibility.web_search, 'web') + searchOverview(scopes.overall) + (scopes.queries ? querySearch(scopes.queries) : ''); break;
-    case 'aio': body = searchCycleSection(insights.aio?.cycle) + searchVisibilitySection(visibility) + independentAioSection(visibility) + searchFindingsSection(visibility.findings) + publicSearchObservations(visibility.google_overviews, 'overview') + publicSearchObservations(visibility.google_ai_mode, 'aiMode') + publicSearchObservations(visibility.chatgpt_search, 'chatgpt') + aioSection(object(insights.aio) ? insights.aio : {}) + (snapshot.configured.includes('Search Console') && scopes.generativeAi ? search(scopes.generativeAi, 'Google生成AI面（Search Console）', 'search-ai', 'Search Consoleから取得した生成AI面での表示回数とクリック数です。上のCodex定点質問とは取得元・単位・対象が異なります。') : ''); break;
+    case 'search': body = bingOfficialSection(insights.aio?.bing_webmaster) + renderRecognitionSummary(cases) + competitorSection(insights.aio?.cycle?.competitor_candidates, insights.aio?.cycle?.competitor_review_queue, insights.aio?.cycle?.competitor_candidates_total) + searchCycleSection(insights.aio?.cycle) + searchVisibilitySection(visibility) + publicSearchObservations(visibility.google_results, 'google') + publicSearchObservations(visibility.web_search, 'web') + searchOverview(scopes.overall) + (scopes.queries ? querySearch(scopes.queries) : ''); break;
+    case 'aio': body = aioQualitySection(insights.aio?.cycle?.aio_quality) + bingOfficialSection(insights.aio?.bing_webmaster) + renderRecognitionSummary(cases) + competitorSection(insights.aio?.cycle?.competitor_candidates, insights.aio?.cycle?.competitor_review_queue, insights.aio?.cycle?.competitor_candidates_total) + searchCycleSection(insights.aio?.cycle) + searchVisibilitySection(visibility) + independentAioSection(visibility) + searchFindingsSection(visibility.findings) + publicSearchObservations(visibility.google_overviews, 'overview') + publicSearchObservations(visibility.google_ai_mode, 'aiMode') + publicSearchObservations(visibility.chatgpt_search, 'chatgpt') + aioSection(object(insights.aio) ? insights.aio : {}) + (snapshot.configured.includes('Search Console') && scopes.generativeAi ? search(scopes.generativeAi, 'Google生成AI面（Search Console）', 'search-ai', 'Search Consoleから取得した生成AI面での表示回数とクリック数です。上のCodex定点質問とは取得元・単位・対象が異なります。') : ''); break;
     case 'audience': body = visitorDetails(insights.audience, catalog, params) + snsReaction(gaScope) + audienceBreakdown(gaScope) + trendPage(trend, params, 'audience'); break;
     case 'contacts': body = (contacts?.view==='contacts' && cases?.ready ? `<section><h2>相談案件の集計</h2><div class="tiles">${[['実受付（登録済み）', 'registered'],['有効相談','valid'],['判定保留','pending']].map(([label,key])=>statTile({label,value:cases.current?.[key],previous:cases.previous?.[key],comparable:true})).join('')}</div><details class="more"><summary>期間別の判定内訳を見る</summary>${renderCaseSummary(cases)}</details></section>` : '') + renderContactPage(contacts) + (contacts?.view==='contact_detail'?renderCasePanel(cases):''); break;
     case 'people': body = renderPeoplePage(contacts); break;
-    case 'actions': body = contactAction(contacts, cases) + actions(recs, ai, notes, recordsByRecommendation(list(insights.improvements).filter(object))); break;
+    case 'actions': body = interviewSection(insights.owner_interviews) + contactAction(contacts, cases) + actions(recs, ai, notes, recordsByRecommendation(list(insights.improvements).filter(object))); break;
     case 'essence': body = essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object)); break;
     case 'journey': body = renderContentJourney(journey, scopes.ga4); break;
     case 'improvements': body = improvementSection(list(insights.improvements).filter(object), recs); break;

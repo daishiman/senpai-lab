@@ -91,7 +91,7 @@ export async function onRequest({ request, env }) {
   }
   try {
     const contacts = ['overview', 'contacts', 'people', 'actions'].includes(view) ? await getContactContext(env, url.searchParams, view === 'actions' ? 'overview' : view) : null;
-    const cases = ['overview','actions','contacts','reach'].includes(view) ? await loadCaseContext(env, view === 'contacts' ? url.searchParams.get('id') : null, new Date(Date.now()-86400000)) : null;
+    const cases = ['overview','actions','contacts','reach','search','aio'].includes(view) ? await loadCaseContext(env, view === 'contacts' ? url.searchParams.get('id') : null, new Date(Date.now()-86400000)) : null;
     const operations = view === 'system' ? await loadOperationHistory(env) : null;
     let journey = null;
     if (['overview', 'traffic', 'journey'].includes(view) && env.ASSETS) {

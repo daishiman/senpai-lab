@@ -55,6 +55,7 @@ def page_html(route, origin):
     head = [f"<title>{title}</title>", '<meta name="description" content="説明">']
     if origin:
         head.append(f'<link rel="canonical" href="{origin}{route}">')
+        head.append(f'<link rel="alternate" type="application/rss+xml" href="{origin}/rss.xml">')
         for key, value in (("og:url", origin + route), ("og:title", title), ("og:description", "説明"),
                            ("og:locale", "ja_JP"), ("og:image", origin + "/og.png"),
                            ("og:image:alt", "画像"), ("og:image:width", "1200"), ("og:image:height", "630")):
@@ -63,7 +64,7 @@ def page_html(route, origin):
         if route == "/":
             entities.append({"@type": "WebSite"})
         if route == "/articles/a/":
-            entities.append({"@type": "Article", "citation": ["https://other.example/article"]})
+            entities.append({"@type": "Article", "headline": "見出し", "description": "説明", "citation": ["https://other.example/article"]})
             entities.append({"@type": "BreadcrumbList", "itemListElement": [
                 {"position": 1, "item": origin + "/"},
                 {"position": 2, "item": origin + "/articles/"},
@@ -100,6 +101,13 @@ def build_site(dist, origin, pages=None, robots=None, sitemap=None):
     llms = "\n".join(f"- [案内]({origin}{route})" for route in contents
                      if origin and contents[route] is not None) if origin else "確認用プレビュー\n"
     (dist / "llms.txt").write_text(llms, encoding="utf-8")
+    feed = dist / "rss.xml"
+    if origin:
+        items = (f'<item><title>見出し</title><link>{origin}/articles/a/</link><guid isPermaLink="true">{origin}/articles/a/</guid><description>説明</description></item>'
+                 if contents.get("/articles/a/") is not None else "")
+        feed.write_text(f'<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>読みもの</title><link>{origin}/articles/</link><description>読みもの</description><atom:link href="{origin}/rss.xml" rel="self" type="application/rss+xml"/>{items}</channel></rss>', encoding="utf-8")
+    else:
+        feed.unlink(missing_ok=True)
 
 
 class PublicCheckFixture(unittest.TestCase):
@@ -121,6 +129,23 @@ class PublicCheckFixture(unittest.TestCase):
 
 
 class PublicCheckVerifyTest(PublicCheckFixture):
+    def test_rss_requires_exact_article_data_and_is_absent_in_preview(self):
+        routes = ("/", "/articles/", "/articles/a/")
+        self.assertFalse(self.run_verify(ORIGIN, expected=routes)[0])
+        feed = self.dist / "rss.xml"
+        original = feed.read_text(encoding="utf-8")
+        for content in (original.replace("<title>見出し</title>", "<title>別の記事</title>"),
+                        original.replace("<description>説明</description>", "<description>古い説明</description>"),
+                        original.replace("<item>", "<item><pubDate>Mon, 21 Dec 2026 00:00:00 GMT</pubDate>"),
+                        original.replace("item>", "item-old>")):
+            feed.write_text(content, encoding="utf-8")
+            failures, _ = check.verify(self.dist, ORIGIN, routes)
+            self.assertTrue(any("RSS" in issue for issue in failures), failures)
+        self.assertFalse(self.run_verify(None, expected=routes)[0])
+        feed.write_text(original, encoding="utf-8")
+        failures, _ = check.verify(self.dist, None, routes)
+        self.assertIn("プレビューに公開RSSがあります。", failures)
+
     def test_valid_production_and_preview_builds_pass(self):
         failures, count = self.run_verify(ORIGIN, expected=("/", "/articles/", "/articles/a/"))
         self.assertEqual(failures, [])

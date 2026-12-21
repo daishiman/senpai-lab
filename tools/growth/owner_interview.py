@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""公開原稿の本人ヒアリングと公開範囲を非公開の履歴に保存する。"""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/monitoring'))
+from monitor_common import JST, write_json
+
+HISTORY = ROOT / 'knowledge/local'
+QUESTIONS = {
+    'audience': 'どのような人に、どの場面・課題で役立ててほしいですか。',
+    'intent': 'この対象で一番伝えたい考え・理由は何ですか。既に確認した内容から変更があれば教えてください。',
+    'evidence': '実際の経験・根拠のうち使ってよいもの、条件や限界、伏せたい内容を教えてください。',
+}
+
+
+class ApprovalChanged(ValueError):
+    """生成・評価の間に本人の許可またはその根拠が変化した。"""
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def now():
+    return datetime.now(JST).isoformat()
+
+
+@contextmanager
+def locked(history):
+    folder = history / 'owner-interviews'
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    folder.chmod(0o700)
+    with (folder / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield folder
+
+
+def read(path, default=None):
+    return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else default
+
+
+def record_path(folder, identity):
+    if not isinstance(identity, str) or not re.fullmatch(r'[0-9a-f]{64}', identity):
+        raise ValueError('ヒアリングIDが不正です')
+    return folder / f'{identity}.json'
+
+
+def public_facts(history):
+    facts = read(history / 'owner-interviews' / 'confirmed.json', {})
+    result = {key: {'text': row['text']} for key, row in facts.items() if row.get('public') is True}
+    # サイト全体で再利用してよいと本人が明示したサイト方針に限り、後続原稿で参照できる。
+    records = [read(path) for path in (history / 'owner-interviews').glob('*.json') if re.fullmatch(r'[0-9a-f]{64}', path.stem)]
+    policies = {}
+    for row in sorted(records, key=lambda item: item['created_at']):
+        if row.get('kind') == 'site':
+            policies[(row['target'], row['purpose'])] = row
+    for row in policies.values():
+        if (row.get('status') == 'approved' and valid_scope(row, row.get('public_scope'))
+                and row['public_scope'].get('reuse') is True):
+            for key in (row.get('approval') or {}).get('public_answer_keys', []):
+                if key in row.get('answers', {}):
+                    result[f"{row['id']}:{key}"] = {'text': row['answers'][key], 'scope': row['public_scope']['description']}
+    return result
+
+
+def record_facts(history, facts):
+    """本人が確認した事実を蓄積する。公開を明示した項目だけ生成に使用する。"""
+    if not isinstance(facts, dict) or not facts:
+        raise ValueError('本人確認済みの事実を指定してください')
+    for row in facts.values():
+        if (not isinstance(row, dict) or not all(isinstance(row.get(key), str) and row[key].strip()
+                                                 for key in ('text', 'evidence')) or type(row.get('public')) is not bool):
+            raise ValueError('事実・本人確認の根拠・公開可否が必要です')
+    with locked(history) as folder:
+        path = folder / 'confirmed.json'
+        write_json(path, {**read(path, {}), **facts})
+
+
+def request(history, kind, target, purpose, context, questions=None):
+    """対象・目的・根拠の版が同じなら、既存質問と回答を再利用する。"""
+    identity_context = {'kind': kind, 'target': target, 'purpose': purpose, 'context': context}
+    if (kind not in ('daily-copy', 'weekly-article', 'site') or not isinstance(target, str) or not target
+            or not isinstance(purpose, str) or not purpose or not isinstance(context, dict)
+            or (questions is not None and (not isinstance(questions, dict) or not questions
+                                           or not all(isinstance(question, str) and question.strip() for question in questions.values())))):
+        raise ValueError('ヒアリングの対象・目的・質問を確認してください')
+    question_set = questions or QUESTIONS
+    identity = fingerprint({**identity_context, 'questions': question_set})
+    with locked(history) as folder:
+        path = record_path(folder, identity)
+        existing = read(path)
+        if existing is not None:
+            return existing
+        prior = read(record_path(folder, fingerprint(identity_context)))
+        if prior and prior.get('questions') == question_set:
+            return prior  # 同一の質問で既に記録した本人回答を保全する。
+        # 内容変更後の承認は別途必要。関連する過去回答は新しい質問への参照に使える。
+        previous = sorted((read(p) for p in folder.glob('*.json') if re.fullmatch(r'[0-9a-f]{64}', p.stem)),
+                          key=lambda row: row['created_at'], reverse=True)
+        related = next((row for row in previous if row['kind'] == kind and row['target'] == target and row.get('answers')), None)
+        # 同じ対象で既に本人から得た回答を引き継ぐ。質問の定義が変わった項目だけ再回答を要する。
+        previous_answers = {key: value for key, value in (related or {}).get('answers', {}).items()
+                            if key in question_set and question_set[key] == related['questions'].get(key)}
+        record = {'id': identity, **identity_context, 'questions': question_set,
+                  'created_at': now(), 'status': 'pending', 'answers': previous_answers, 'public_scope': None,
+                  'approval': None, 'related_interview_id': related['id'] if related else None}
+        write_json(path, record)
+        return record
+
+
+def valid_scope(record, scope):
+    if not isinstance(scope, dict) or not isinstance(scope.get('description'), str) or not scope['description'].strip():
+        return False
+    # 対象に結び付いた同意を必須にする。記事はサービス・掲載先・出典を構造的に制限する。
+    if record['kind'] == 'daily-copy':
+        change = record['context']['change']
+        defaults = ['cta'] if change == 'cta' else ['title', 'description']
+        fields = scope.get('fields', defaults)
+        allowed = record['context'].get('fields', defaults)
+        return (scope.get('target') == record['target'] and scope.get('change') == change
+                and isinstance(fields, list) and bool(fields) and all(isinstance(item, str) and item in allowed for item in fields))
+    if record['kind'] == 'site':
+        return scope.get('target') == record['target'] and type(scope.get('reuse', False)) is bool
+    if record['kind'] == 'weekly-article':
+        options = record['context']
+        sources = scope.get('sources')
+        return (scope.get('service') in options['services'] and 'article_target' in scope
+                and (scope['article_target'] is None or options['article_targets'].get(scope['article_target']) == scope['service'])
+                and isinstance(sources, list) and 0 < len(sources) <= 3
+                and all(isinstance(key, str) and key in options['sources'] for key in sources)
+                and len(set(sources)) == len(sources))
+    return False
+
+
+def record_answers(history, identity, value):
+    """実際の本人回答に基づく入力のみ。未承認回答の記録と公開許可の撤回にも対応。"""
+    if not isinstance(value, dict) or type(value.get('approved')) is not bool:
+        raise ValueError('本人の公開可否を明示してください')
+    with locked(history) as folder:
+        path = record_path(folder, identity)
+        record = read(path)
+        if record is None:
+            raise ValueError('対象のヒアリングがありません')
+        identity_fields = {key: record[key] for key in ('kind', 'target', 'purpose', 'context')}
+        if record['id'] != identity or identity not in (fingerprint(identity_fields), fingerprint({**identity_fields, 'questions': record['questions']})):
+            raise ValueError('ヒアリング対象の不整合')
+        supplied = value.get('answers', {})
+        if (not isinstance(supplied, dict) or not set(supplied) <= set(record['questions'])
+                or not all(isinstance(item, str) and item.strip() for item in supplied.values())):
+            raise ValueError('回答の項目と内容を確認してください')
+        answers = {**record['answers'], **supplied}
+        approved = value['approved']
+        scope = value.get('public_scope')
+        keys = value.get('public_answer_keys', [])
+        evidence = value.get('confirmation')
+        if approved and (set(answers) != set(record['questions']) or not valid_scope(record, scope)
+                         or not isinstance(keys, list) or not all(isinstance(key, str) and key in answers for key in keys)
+                         or len(set(keys)) != len(keys)
+                         or not isinstance(evidence, str) or not evidence.strip()):
+            raise ValueError('本人からの全回答（公開利用可と確認済みの内容）、公開範囲、確認記録が必要です')
+        fact_versions = {key: fingerprint(fact) for key, fact in public_facts(history).items()} if approved and record['kind'] != 'site' else {}
+        record.update(answers=answers, status='approved' if approved else 'pending', public_scope=scope if approved else None,
+                      approval={'recorded_at': now(), 'confirmation': evidence, 'public_answer_keys': keys,
+                                'public_fact_versions': fact_versions} if approved else None)
+        write_json(path, record)
+        return record
+
+
+def approved_context(history, record):
+    if (record.get('status') != 'approved' or not valid_scope(record, record.get('public_scope'))
+            or not isinstance(record.get('approval'), dict)):
+        return None
+    keys = record['approval'].get('public_answer_keys', [])
+    if set(record.get('answers', {})) != set(record['questions']) or any(not record['answers'].get(key) for key in keys):
+        return None
+    facts = public_facts(history)
+    versions = record['approval'].get('public_fact_versions')
+    if versions is not None:
+        if any(key not in facts or fingerprint(facts[key]) != version for key, version in versions.items()):
+            return None
+        facts = {key: facts[key] for key in versions}
+    return {'answers': {key: record['answers'][key] for key in keys}, 'public_scope': record['public_scope'], 'confirmed_facts': facts}
+
+
+def require_unchanged(history, record, context):
+    current = read(record_path(history / 'owner-interviews', record['id']))
+    if current is None or current != record or approved_context(history, current) != context:
+        raise ApprovalChanged('本人確認または公開範囲が評価中に変更されたため、再確認が必要です')
+
+
+def publication_version(record, context):
+    return fingerprint({'id': record['id'], 'approval': record['approval'], 'approved_context': context})
+
+
+def archive_attempt(run, version):
+    """操作が中断されても、失効した版の出力を上書きせずに保存する。"""
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9a-f]{64}', version):
+        raise ValueError('過去の本人確認版が不正です')
+    archive = run / 'attempt-history' / version
+    archive.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in ('draft', 'review', 'attempt.json'):
+        source = run / name
+        if source.exists():
+            if (archive / name).exists():
+                raise ValueError('以前の試行記録を上書きできません')
+            source.rename(archive / name)
+
+
+def publication_allowed(history, authorization):
+    """生成後の撤回・変更も、公開前に同一の承認だったか照合する。"""
+    if not isinstance(authorization, dict) or not authorization.get('interview_id'):
+        return False
+    record = read(record_path(history / 'owner-interviews', authorization['interview_id']))
+    context = approved_context(history, record) if record else None
+    return context is not None and publication_version(record, context) == authorization.get('interview_version')
+
+
+def allowed_copy_fields(scope):
+    defaults = ['cta'] if scope['change'] == 'cta' else ['title', 'description']
+    return set(scope.get('fields', defaults))
+
+
+def list_requests(history):
+    """管理画面に出せる識別子・対象・質問のみ。本人回答は外部へ送信しない。"""
+    folder = history / 'owner-interviews'
+    records = [read(path) for path in folder.glob('*.json') if re.fullmatch(r'[0-9a-f]{64}', path.stem)]
+    return [{**{key: record.get(key) for key in ('id', 'kind', 'target', 'purpose', 'context', 'questions',
+                                                'created_at', 'related_interview_id')},
+             'status': 'approved' if approved_context(history, record) is not None else 'pending',
+             'answered': list(record.get('answers', {}))}
+            for record in sorted(records, key=lambda row: row['created_at'], reverse=True)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--history', type=Path, default=HISTORY)
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('list', help='ヒアリング一覧（本人回答を除く）')
+    show = commands.add_parser('show', help='本人回答を含む非公開記録の確認')
+    show.add_argument('id')
+    save = commands.add_parser('record', help='実際の本人回答と公開可否の記録')
+    save.add_argument('id')
+    save.add_argument('--file', type=Path, required=True)
+    facts = commands.add_parser('record-facts', help='本人確認済みの事実を記録する')
+    facts.add_argument('--file', type=Path, required=True)
+    create = commands.add_parser('request-site', help='自社サイトの方針・経験・対象顧客について確認する')
+    create.add_argument('--file', type=Path, required=True)
+    args = parser.parse_args()
+    if args.command == 'list':
+        print(json.dumps(list_requests(args.history), ensure_ascii=False, indent=2))
+    elif args.command == 'show':
+        print(json.dumps(read(record_path(args.history / 'owner-interviews', args.id)), ensure_ascii=False, indent=2))
+    elif args.command == 'record':
+        record = record_answers(args.history, args.id, read(args.file))
+        print(f'{record["id"]} {record["status"]}')
+    elif args.command == 'record-facts':
+        record_facts(args.history, read(args.file))
+        print('本人確認済み事実を保存しました。')
+    else:
+        value = read(args.file)
+        record = request(args.history, 'site', value['target'], value['purpose'], value.get('context', {}), value.get('questions'))
+        print(f'{record["id"]} {record["status"]}')
+
+
+if __name__ == '__main__':
+    main()

@@ -20,7 +20,10 @@
   ],
   "properties": {
     "version": {
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "run_state": {
       "enum": [
@@ -176,6 +179,60 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "version": {
+            "const": 2
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "queries": {
+            "items": {
+              "required": [
+                "question_kind"
+              ]
+            }
+          },
+          "actions": {
+            "items": {
+              "required": [
+                "change_kind"
+              ]
+            }
+          },
+          "observations": {
+            "items": {
+              "if": {
+                "properties": {
+                  "surface": {
+                    "not": {
+                      "enum": [
+                        "google_web",
+                        "bing_web",
+                        "other_web"
+                      ]
+                    }
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "cited",
+                  "candidate",
+                  "recommended",
+                  "accuracy",
+                  "comparison_review",
+                  "sentiment"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -223,7 +280,8 @@
             "technical_check",
             "search_capture",
             "provider_report",
-            "other"
+            "other",
+            "owner_confirmation"
           ]
         },
         "checked_at": {
@@ -262,7 +320,29 @@
             "pattern": "^https://"
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "owner_confirmation"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "snapshot"
+            ],
+            "properties": {
+              "snapshot": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
     },
     "query": {
       "type": "object",
@@ -293,6 +373,14 @@
         "target_url": {
           "type": "string",
           "description": "target_origin と同じオリジンの代表ページ。"
+        },
+        "question_kind": {
+          "enum": [
+            "brand",
+            "discovery",
+            "comparison",
+            "topic"
+          ]
         }
       }
     },
@@ -447,6 +535,52 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "cited": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "candidate": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "recommended": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "accuracy": {
+          "enum": [
+            "correct",
+            "incorrect",
+            "mixed",
+            "unreviewed",
+            "not_applicable",
+            null
+          ]
+        },
+        "comparison_review": {
+          "enum": [
+            "aligned",
+            "mismatch",
+            "unreviewed",
+            "not_applicable",
+            null
+          ]
+        },
+        "sentiment": {
+          "enum": [
+            "positive",
+            "negative",
+            "neutral",
+            "unknown",
+            null
           ]
         }
       },
@@ -745,14 +879,17 @@
         "provider": {
           "enum": [
             "google_search_console",
-            "bing_webmaster_tools"
+            "bing_webmaster_tools",
+            "openai_business_hub"
           ]
         },
         "scope": {
           "enum": [
             "overall",
             "generativeAi",
-            "ai_performance"
+            "ai_performance",
+            "business_insights",
+            "search_performance"
           ]
         },
         "property": {
@@ -852,9 +989,28 @@
             }
           },
           "else": {
-            "properties": {
-              "scope": {
-                "const": "ai_performance"
+            "if": {
+              "properties": {
+                "provider": {
+                  "const": "bing_webmaster_tools"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "scope": {
+                  "enum": [
+                    "ai_performance",
+                    "search_performance"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "scope": {
+                  "const": "business_insights"
+                }
               }
             }
           }
@@ -1028,6 +1184,9 @@
               },
               "provider": {
                 "const": "bing_webmaster_tools"
+              },
+              "scope": {
+                "const": "ai_performance"
               }
             }
           },
@@ -1075,6 +1234,96 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "provider": {
+                "const": "openai_business_hub"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "values": {
+                "minProperties": 1,
+                "propertyNames": {
+                  "enum": [
+                    "mentions",
+                    "website_clicks"
+                  ]
+                },
+                "properties": {
+                  "mentions": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "website_clicks": {
+                    "$ref": "#/$defs/count"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "observed"
+              },
+              "provider": {
+                "const": "bing_webmaster_tools"
+              },
+              "scope": {
+                "const": "search_performance"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "dimensions": {
+                "required": [
+                  "source"
+                ],
+                "properties": {
+                  "source": {
+                    "$ref": "#/$defs/text"
+                  }
+                }
+              },
+              "values": {
+                "required": [
+                  "clicks",
+                  "impressions"
+                ],
+                "propertyNames": {
+                  "enum": [
+                    "clicks",
+                    "impressions",
+                    "ctr"
+                  ]
+                },
+                "properties": {
+                  "clicks": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "impressions": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "ctr": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -1097,7 +1346,8 @@
             "research_hypothesis",
             "first_party_fact",
             "observation",
-            "hypothesis"
+            "hypothesis",
+            "owner_confirmed_fact"
           ]
         },
         "statement": {
@@ -1151,8 +1401,61 @@
             "verified",
             "blocked"
           ]
+        },
+        "change_kind": {
+          "enum": [
+            "technical",
+            "existing_verified_copy",
+            "new_first_party_copy"
+          ]
+        },
+        "owner_confirmation_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "public_scope": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "change_kind"
+            ],
+            "properties": {
+              "change_kind": {
+                "const": "new_first_party_copy"
+              },
+              "status": {
+                "enum": [
+                  "implemented",
+                  "verified"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "owner_confirmation_id",
+              "public_scope"
+            ],
+            "properties": {
+              "owner_confirmation_id": {
+                "$ref": "#/$defs/id"
+              },
+              "public_scope": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
+        }
+      ]
     },
     "knowledge": {
       "type": "object",

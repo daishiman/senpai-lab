@@ -902,3 +902,19 @@ class InsightsTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CompactSearchCycleTest(unittest.TestCase):
+    def test_keeps_reviewed_source_and_priority_queue_while_limiting_preview(self):
+        from insights import compact_search_cycle
+        candidates = [{'source_id': str(i), 'reviewed_observations': int(i == 61)} for i in range(70)]
+        sources = [{'url': str(i), 'verified_observations': int(i == 66), 'mismatch_observations': int(i == 62)} for i in range(70)]
+        queue = [{'source_id': '55'}]
+        result = compact_search_cycle({'competitor_candidates': candidates, 'competitor_review_queue': queue, 'aio_quality': {'source_urls': sources}})
+        self.assertEqual(result['competitor_candidates_total'], 70)
+        self.assertEqual(len(result['competitor_candidates']), 51)
+        self.assertEqual(result['competitor_candidates'][-1]['source_id'], '61')
+        self.assertEqual(result['competitor_review_queue'], queue)
+        self.assertEqual(result['aio_quality']['source_urls_total'], 70)
+        self.assertEqual(len(result['aio_quality']['source_urls']), 52)
+        self.assertEqual(compact_search_cycle({})['competitor_candidates'], [])

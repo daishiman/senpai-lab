@@ -37,6 +37,9 @@ class AnalyticsMailTest(unittest.TestCase):
         self.assertIn('アクティブユーザー 取得行なし', body)
         self.assertIn('閲覧数 8', body)
         self.assertIn('クリック数 取得行なし', body)
+        insights['owner_interviews'] = [{'id': 'example', 'answers': {'intent': '非公開の回答'}}]
+        self.assertIn('本人ヒアリング（回答・公開確認待ち） 1件', mail.summary(self.day, '集計完了', insights))
+        self.assertNotIn('非公開の回答', mail.summary(self.day, '集計完了', insights))
         self.assertIn('集計失敗', mail.summary(self.day, '集計失敗', None))
 
     def test_send_is_to_verified_business_account_and_only_once(self):

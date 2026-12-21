@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """ChromeでGoogle検索・サブスクのWebアプリの公開検索を観測する。"""
 import argparse
+import base64
+import binascii
 from datetime import datetime
 import json
 import os
@@ -21,9 +23,13 @@ APPS = {
     'gemini-web': ('https://gemini.google.com/app', 'model-response, [data-test-id="model-response"]'),
     'chatgpt-web': ('https://chatgpt.com/', '[data-message-author-role="assistant"]'),
     'grok-web': ('https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-testid="assistant-message"]'),
+    'copilot-web': ('https://copilot.com/', '[data-content="ai-message"], [data-message-author-role="assistant"], [data-testid="assistant-message"], [data-testid="copilot-response"], cib-message-group[source="bot"]'),
 }
 SEARCH_MARK = re.compile(r'Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|[Ss]ources|[Cc]itations|出典|ソース')
 LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login|/sorry/|challenge', re.I)
+WEB_UI_PROVIDERS = ('google', 'bing')
+COPILOT_HOSTS = ('copilot.com', 'copilot.microsoft.com')
+COPILOT_CITATION = '[data-testid*="citation" i], [data-testid*="source" i], [aria-label*="citation" i], [aria-label*="source" i], [aria-label*="出典"], [aria-label*="引用"]'
 PROMPT = 'Web検索を実際に実行し、質問に合う候補と、根拠になる参照先の直接URLを示してください。確認できない項目は未確認としてください。\n'
 
 
@@ -32,10 +38,38 @@ def timestamp():
 
 
 def direct_url(url):
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except (ValueError, TypeError, AttributeError):
+        return ''
     if (parts.hostname or '').endswith('google.com') and parts.path == '/url':
         return parse_qs(parts.query).get('q', parse_qs(parts.query).get('url', ['']))[0]
+    if parts.hostname in ('bing.com', 'www.bing.com') and parts.path == '/ck/a':
+        encoded = parse_qs(parts.query).get('u', [''])[0]
+        if encoded.startswith('a1'):
+            try:
+                value = encoded[2:]
+                direct = base64.urlsafe_b64decode(value + '=' * (-len(value) % 4)).decode('utf-8')
+                target = urlsplit(direct)
+                return direct if target.scheme in ('https', 'http') and target.hostname else ''
+            except (ValueError, UnicodeError, binascii.Error):
+                return ''
+        return ''
     return url
+
+
+def external_copilot_links(links):
+    result = []
+    for url in links:
+        try:
+            direct = direct_url(url)
+            parts = urlsplit(direct)
+            if (parts.scheme in ('https', 'http') and parts.hostname
+                    and parts.hostname not in (*COPILOT_HOSTS, 'bing.com', 'www.bing.com', 'login.live.com')):
+                result.append(direct)
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return result
 
 
 def browser_blocked(page):
@@ -71,6 +105,24 @@ def google_search(page, row, origin):
             sources = region.locator('a[href^="http"]').evaluate_all('nodes => nodes.filter(a => a.getClientRects().length).map(a => ({url:a.href,title:a.innerText}))')
             observed = web_result(row['検索ID'],row['検索語'],'Google AI概要（見える出典）',sources,origin,timestamp())
             record['overview_official_link_observed'] = observed['official_link_observed']
+    return record, None
+
+
+def bing_search(page, row, origin):
+    """Bing実画面の通常検索だけ。広告、検索内リンク、復元不能な転送URLは掲載扱いしない。"""
+    page.goto('https://www.bing.com/search?' + urlencode({'q': row['検索語'], 'setlang': 'ja-JP', 'cc': 'JP'}),
+              wait_until='domcontentloaded', timeout=25000)
+    if reason := browser_blocked(page):
+        return None, reason
+    result_url = urlsplit(page.url)
+    if result_url.hostname not in ('bing.com', 'www.bing.com') or result_url.path != '/search' or parse_qs(result_url.query).get('q', [None])[0] != row['検索語']:
+        return None, 'Bing通常検索の画面と検索語を確認できません'
+    links = page.locator('#b_results li.b_algo h2 a').evaluate_all("""nodes => nodes.filter(a => a.getClientRects().length && !a.closest('.b_ad, [data-ad]')).map(a => ({title:a.innerText,url:a.href}))""")
+    links = [{**item, 'url': direct_url(item['url'])} for item in links[:20]]
+    links = [item for item in links if item['url'] and urlsplit(item['url']).hostname not in ('bing.com', 'www.bing.com')]
+    record = web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, origin, timestamp())
+    if record['status'] != 'observed':
+        return None, 'Bing通常検索の実結果リンクを確認できません'
     return record, None
 
 
@@ -120,6 +172,11 @@ def app_search(page, provider, row):
     page.goto(url, wait_until='domcontentloaded', timeout=25000)
     if reason := browser_blocked(page):
         return None, reason
+    if provider == 'copilot-web':
+        if urlsplit(page.url).hostname not in COPILOT_HOSTS:
+            return None, 'Microsoft Copilotの入力画面を確認できません'
+        if re.search(r'Sign in|サインイン', page.title(), re.I):
+            return None, 'Microsoft Copilotへのサインインが必要です'
     box = page.locator('[contenteditable="true"], textarea').filter(visible=True).first
     try:
         box.wait_for(state='visible', timeout=12000)
@@ -149,7 +206,14 @@ def app_search(page, provider, row):
     links = response.locator('a[href^="http"]').evaluate_all('nodes => nodes.map(a => a.href)')
     # モデルが述べただけのURLは検索実行の証明にしない。表示された参照リンクと検索表示を確認。
     # ユーザー自身の検索指示やAIの自己申告は検索実行の証拠にしない。Web検索の実UIコントロールを照合する。
-    search_visible = page.get_by_role('button', name=SEARCH_MARK).count() or page.locator('[data-testid*="search"], [data-test-id*="search"]').filter(has_text=SEARCH_MARK).count()
+    if provider == 'copilot-web':
+        if urlsplit(page.url).hostname not in COPILOT_HOSTS:
+            return None, 'Microsoft Copilotの回答画面を確認できません'
+        # Copilotの検索入力トグルや自己申告だけではWeb参照を確認しない。回答領域の出典を要求。
+        links = external_copilot_links(links)
+        search_visible = response.locator(COPILOT_CITATION).count()
+    else:
+        search_visible = page.get_by_role('button', name=SEARCH_MARK).count() or page.locator('[data-testid*="search"], [data-test-id*="search"]').filter(has_text=SEARCH_MARK).count()
     if not links or not search_visible:
         return None, 'Web検索操作または出典リンクを確認できません'
     return {'AI': provider, **row, '取得状態': '取得成功', '検索状態': '確認済み',
@@ -160,7 +224,15 @@ def app_search(page, provider, row):
 def work_chrome_record(provider, row, raw, origin):
     """仕事用Chromeの画面で確認できた観測のみ、既存の記録形式へ変換する。"""
     captured = datetime.fromtimestamp(raw['captured_at'], JST).isoformat() if 'captured_at' in raw else timestamp()
-    if provider == 'google':
+    if provider == 'bing':
+        if raw.get('searchConfirmed') is not True:
+            return None
+        links = [{**item, 'url': direct_url(item['url'])} for item in raw.get('results', [])]
+        links = [item for item in links if item['url'] and urlsplit(item['url']).hostname not in ('bing.com', 'www.bing.com')]
+        record = web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, origin, captured)
+        if record['status'] != 'observed':
+            return None
+    elif provider == 'google':
         if raw.get('accountConfirmed') is not True:
             return None
         links = [{**item, 'url': direct_url(item['url'])} for item in raw.get('results', [])]
@@ -180,6 +252,10 @@ def work_chrome_record(provider, row, raw, origin):
         links = [link for link in links if urlsplit(link).scheme in ('https', 'http') and urlsplit(link).hostname]
         if provider == 'google-ai-mode':
             links = [link for link in links if not (urlsplit(link).hostname or '').endswith('google.com')]
+        elif provider == 'copilot-web':
+            if raw.get('citationProof') is not True:
+                return None
+            links = external_copilot_links(links)
         if not links:
             return None
         record = {'AI': provider, **row, '取得状態': '取得成功', '検索状態': '確認済み',
@@ -191,7 +267,7 @@ def work_chrome_record(provider, row, raw, origin):
 
 def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
     def prompt(row):
-        if provider == 'google':
+        if provider in WEB_UI_PROVIDERS:
             return row['検索語']
         if provider == 'google-ai-mode':
             return row['質問']
@@ -211,7 +287,7 @@ def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
         if output is not None:
             write_json(output, {'status': 'partial', 'records': records(raw_records), 'detail': '仕事用Chromeで検索中'})
 
-    deadline = min(1450, 75 + len(input_rows) * (30 if provider == 'google' else 160))
+    deadline = min(1450, 75 + len(input_rows) * (30 if provider in WEB_UI_PROVIDERS else 160))
     response = run_request(bridge, provider, [prompt(row) for row in input_rows], deadline, checkpoint)
     observed = records(response['records'])
     succeeded = response['status'] == 'ok' and len(observed) == len(input_rows)
@@ -257,7 +333,13 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
                     result = {'status': 'ok', 'records': [], 'detail': 'ログイン用ブラウザ終了'}
                 else:
                     for row in input_rows:
-                        record, reason = google_search(page, row, origin) if provider == 'google' else google_ai_mode_search(page, row) if provider == 'google-ai-mode' else app_search(page, provider, row)
+                        if provider in WEB_UI_PROVIDERS:
+                            search = google_search if provider == 'google' else bing_search
+                            record, reason = search(page, row, origin)
+                        elif provider == 'google-ai-mode':
+                            record, reason = google_ai_mode_search(page, row)
+                        else:
+                            record, reason = app_search(page, provider, row)
                         if reason:
                             result = {'status': 'partial', 'records': records, 'detail': reason}
                             break
@@ -286,7 +368,7 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--provider', choices=['google','google-ai-mode', *APPS], default='google')
+    parser.add_argument('--provider', choices=[*WEB_UI_PROVIDERS, 'google-ai-mode', *APPS], default='google')
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--origin', default='https://senpai-lab.com')
     parser.add_argument('--input', type=Path)

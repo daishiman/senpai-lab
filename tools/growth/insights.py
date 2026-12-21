@@ -23,6 +23,8 @@ from search_rounds import summarize as search_cycle_summary, daily_candidates as
 from operating_schedule import schedule_summary
 from visitor_profile import build_profile
 
+sys.path.insert(0, str(ROOT / 'tools/analytics'))
+from bing_webmaster import load_summary as bing_webmaster_summary
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 from cloudflare_updates import review_context as cloudflare_review_context
@@ -902,18 +904,36 @@ def visitor_candidates(profile, configured):
     return result
 
 
+def compact_search_cycle(cycle):
+    """管理用の集計は優先候補・照合済みを残し、詳細の原本は非公開観測から再集計できる。"""
+    competitors = cycle.get('competitor_candidates', [])
+    cycle['competitor_candidates_total'] = len(competitors)
+    cycle['competitor_candidates'] = [row for index, row in enumerate(competitors)
+                                      if index < 50 or row.get('reviewed_observations', 0) > 0]
+    quality = cycle.get('aio_quality', {})
+    sources = quality.get('source_urls', [])
+    quality['source_urls_total'] = len(sources)
+    quality['source_urls'] = [row for index, row in enumerate(sources)
+                              if index < 50 or row.get('verified_observations', 0) or row.get('mismatch_observations', 0)]
+    return cycle
+
+
 def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=False, history=HISTORY, root=ROOT, observation_day=None):
     from history_view import monitor_timeline
+    from owner_interview import list_requests
     trend = daily_trend(origin, end, ga_end, history=history)
     acquisition_data = acquisition(analysis)
     profile = build_profile(history, origin, ga_end or end, end)
     aio = aio_summary(history, origin, end, root)
     visibility = search_visibility_summary(history, origin, observation_day or date.today(), root)
     aio['visibility'] = visibility
+    aio['bing_webmaster'] = bing_webmaster_summary(history, origin)
     day = observation_day or date.today()
     daily_enabled = search_cycle_settings(private).get('enabled') is True
     if daily_enabled or (history / 'aio/intraday').is_dir():
-        aio['cycle'] = search_cycle_summary(history, origin, day, root)
+        aio['cycle'] = compact_search_cycle(search_cycle_summary(history, origin, day, root))
+    interviews = [{key: row.get(key) for key in ('id', 'kind', 'target', 'purpose', 'questions', 'status', 'created_at')}
+                  for row in list_requests(history) if row.get('status') == 'pending']
     readings = reading_history(history, root)
     improvements = improvement_history(history)
     status = system_status(history, private, configured, analysis, today=day)
@@ -995,9 +1015,16 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    'カスタムディメンションの登録状態と同意後のクリックを確認し、24〜48時間後の日別集計と照合します。' if api_days else 'GA4のイベントスコープのlink_destinationの登録・権限・API応答を確認し、実測の反映まで観測します。', 'API取得日数・実際のクリック先がある日数',
                                    [f'API取得 {api_days}/7日・実測 {destination.get("click_destination_days",0)}/7日'],
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
+    competitor_queue = aio.get('cycle', {}).get('competitor_review_queue', [])
+    if competitor_queue:
+        candidate_rows.append(item('competitor-source-review', 'aio', '他社が表示された検索の情報源を原文で確認する',
+                                   f'自社が確認できなかった定点観測から、優先して照合する情報源が{len(competitor_queue)}件あります。',
+                                   '媒体・質問・順位・出典の原文を確認して、他社の対象者・条件・実績・専門性・違い・外部評価を自社の確定情報と照合します。自社の新規情報は本人へ質問し、公開可否を確認します。',
+                                   '原文の照合件数・確認した不足情報・同条件の再観測',
+                                   [row['url'] for row in competitor_queue[:5]], impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi'))
     recommendations = rank(candidate_rows)
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
-              'aio': aio, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
+              'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,
               'history': {'database': None, 'monitoring': monitoring}}
     result['ai'] = ai_analysis(history, end, result, private, root=root) if use_ai else latest_ai(history, end)
@@ -1084,6 +1111,12 @@ def markdown(insights):
     ai = insights.get('ai', {})
     if ai.get('status') == 'generated':
         lines.extend(['## AIの見立て（推論・未検証）', '', ai['summary'], '', f'今週の重点 {ai["focus"]}', ''])
+    if insights.get('owner_interviews'):
+        lines.extend(['## 本人ヒアリング（確認待ち）', ''])
+        for entry in insights['owner_interviews']:
+            lines.append(f'- {entry["target"]}・{entry["purpose"]}')
+            lines.extend(f'  - {question}' for question in entry['questions'].values())
+        lines.append('')
     lines.extend(['## 優先順の施策', ''])
     for index, candidate in enumerate(insights['recommendations'][:10], 1):
         lines.append(f'- 優先順 {index} {candidate["area_label"]}｜{candidate["title"]}（{candidate["automation_label"]}）')

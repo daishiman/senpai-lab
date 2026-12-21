@@ -43,17 +43,14 @@ function configureIntakeForm() {
       specs.push({ key:'section_'+index, title:section.title, type:index ? 'PAGE_BREAK' : 'SECTION_HEADER' });
       specs = specs.concat(section.items);
     });
-    // 旧日程項目は回答を保持するため送信後に到達できない末尾の区分へ移す。
-    specs.push({key:'section_retired_schedule',title:'旧日程項目（回答履歴保存用）',type:'PAGE_BREAK',retiredSection:true});
-    specs = specs.concat(INTAKE_FORM_SCHEMA.retiredItems.map(function(spec){return Object.assign({},spec,{retired:true});}));
+    // 廃止済みの質問は公開フォームの設定対象にしない。旧回答の解釈は管理画面側の正本に残す。
     var resolved = {}, used = {};
     specs.forEach(function(spec) {
       var storedId = props.getProperty('INTAKE_ITEM_'+spec.key);
       // プロパティ未設定でも確認済みIDが現存していれば名称変更前の質問を再利用する。
       var verifiedExists = spec.verifiedId && old.some(function(item) { return String(item.getId()) === String(spec.verifiedId); });
-      var targetId = spec.existingId || storedId || ((verifiedExists || spec.retired) && spec.verifiedId);
+      var targetId = spec.existingId || storedId || (verifiedExists && spec.verifiedId);
       var matches = old.filter(function(item) { return targetId ? String(item.getId()) === String(targetId) : item.getTitle() === spec.title; });
-      if (spec.retired && !matches.length && !storedId) return;
       if ((targetId && matches.length !== 1) || matches.length > 1) throw new Error('質問を確認してください: '+spec.title);
       if (matches.length) {
         var item = matches[0];
@@ -64,7 +61,7 @@ function configureIntakeForm() {
     var unrecognized = old.filter(function(item) { return !used[item.getId()]; });
     if (unrecognized.length) throw new Error('未対応の既存項目があります: '+unrecognized.map(function(item){return item.getTitle();}).join(' / '));
     var validations = intakeTextValidations_();
-    specs.filter(function(spec){return !spec.retired || resolved[spec.key];}).forEach(function(spec, index) {
+    specs.forEach(function(spec, index) {
       var item = resolved[spec.key];
       if (!item) {
         if (spec.type === 'SECTION_HEADER') item = form.addSectionHeaderItem();
@@ -78,11 +75,6 @@ function configureIntakeForm() {
         item.setTitle(spec.title);
         props.setProperty('INTAKE_ITEM_'+spec.key,String(item.getId()));
         item = form.getItemById(item.getId());
-      }
-      if (spec.retired) {
-        form.moveItem(item.getIndex(),index);
-        props.setProperty('INTAKE_ITEM_'+spec.key,String(item.getId()));
-        return;
       }
       item.setTitle(spec.title).setHelpText(spec.help || '');
       var field = null;
@@ -102,7 +94,6 @@ function configureIntakeForm() {
       props.setProperty('INTAKE_ITEM_'+spec.key,String(item.getId()));
       resolved[spec.key]=item;
     });
-    resolved.section_retired_schedule.asPageBreakItem().setGoToPage(FormApp.PageNavigationType.SUBMIT);
     props.setProperties({EMAIL_ITEM_ID:String(resolved.email.getId()),MESSAGE_ITEM_ID:String(resolved.message.getId()),NAME_ITEM_ID:String(resolved.name.getId()),SUBJECT_ITEM_ID:String(resolved.services.getId())});
     applyIntakePresentation_(form, Boolean(props.getProperty('FORM_RECEIPT_FROM')));
     form.setShuffleQuestions(false).setProgressBar(true);

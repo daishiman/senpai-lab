@@ -339,7 +339,7 @@ def main():
         return int(result is None or result['status'] != 'ok')
 
     if args.command == 'measurement-refresh':
-        from measurements import backfill, daily_command, diagnose, diagnosis_configuration, DIAGNOSIS_LABELS
+        from measurements import backfill, daily_command, diagnose, diagnosis_configuration, DIAGNOSIS_LABELS, refresh_bing
         try:
             with acquire(PRIVATE):
                 command = daily_command(root, config)
@@ -347,6 +347,7 @@ def main():
                 attempts = []
                 if not code:
                     code, attempts = backfill(root, HISTORY, origin, settings, now, command)
+                refresh_bing(HISTORY, PRIVATE, origin, now, force=True)
                 visibility_result = collect_visibility(force=True) if settings.get('search_property') else None
                 try:
                     diagnosis = diagnose(root, origin, settings, now)
@@ -435,7 +436,8 @@ def main():
                 from measurements import backfill
                 daily_code, _ = backfill(root, HISTORY, origin, settings, now, daily_cmd)
             # 診断は収集結果とは独立して記録し、施策の更新前に最新化する。
-            from measurements import diagnose, diagnosis_configuration
+            from measurements import diagnose, diagnosis_configuration, refresh_bing
+            refresh_bing(HISTORY, PRIVATE, origin, now)
             try:
                 diagnosis = diagnose(root, origin, settings, now)
             except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:

@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { caseWindows, handleCaseAction, judgeVerdict, loadCaseContext, tokyoDate } from './case-store.mjs';
-import { caseStyles, renderCasePanel, renderCaseSummary, renderReachSummary } from './case-pages.mjs';
+import { caseStyles, renderCasePanel, renderCaseSummary, renderReachSummary, renderRecognitionSummary } from './case-pages.mjs';
+import { intakeByKey } from './intake-form.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const NOW = '2026-12-19T03:00:00.000Z';
@@ -70,12 +71,12 @@ function createDb({ schema = true } = {}) {
   return { sqlite, d1, env: { ADMIN_CONTACTS: d1 } };
 }
 
-function insertContact(d1, { id, source = 'google_form', name = 'テスト相談者', email = null, subject = '相談', body = '合成データ', receivedAt }) {
+function insertContact(d1, { id, source = 'google_form', name = 'テスト相談者', email = null, subject = '相談', body = '合成データ', receivedAt, metadata = {} }) {
   const stamp = '2026-12-19T00:00:00.000Z';
   d1.prepare(
     `INSERT INTO contacts (id, source, source_id, person_id, name, email, subject, body, status, received_at, created_at, updated_at, metadata)
-     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'new', ?, ?, ?, '{}')`
-  ).bind(id, source, `src-${id}`, name, email, subject, body, receivedAt, stamp, stamp).run();
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'new', ?, ?, ?, ?)`
+  ).bind(id, source, `src-${id}`, name, email, subject, body, receivedAt, stamp, stamp, JSON.stringify(metadata)).run();
 }
 
 function post(env, fields) {
@@ -190,6 +191,53 @@ test('認知経路の記録は相談台帳の受付日に基づき、異なる�
   assert.doesNotMatch(renderReachSummary(context,snapshot),/note \/ social \/ previous/);
   assert.match(renderReachSummary(null,{}), /対象イベント未取得/);
   assert.match(renderReachSummary(null,{}), /相談台帳は未接続/);
+});
+
+test('フォーム自己申告の複数回答は未案件も含め、有効相談への紐づけでは同じ経路を重複計上しない', async () => {
+  const { d1, env } = createDb();
+  const field = intakeByKey.get('recognition_paths');
+  const [google, , chatgptSearch, chatgpt] = field.options;
+  const unknown = field.options.at(-1);
+  const metadata = value => ({ answers: [{ id: String(field.verifiedId || 'new-id'), title: field.title, value }] });
+  const newer = '2026-12-22T03:00:00.000Z';
+  const now = '2026-12-23T03:00:00.000Z';
+  insertContact(d1, { id: 'first', receivedAt: newer, metadata: metadata([google, chatgptSearch, google]), name: 'SECRET_FORM' });
+  insertContact(d1, { id: 'second', receivedAt: newer, metadata: metadata([chatgptSearch, chatgpt]) });
+  insertContact(d1, { id: 'unlinked', receivedAt: newer, metadata: metadata([unknown]) });
+  insertContact(d1, { id: 'empty', receivedAt: newer, metadata: metadata('') });
+  insertContact(d1, { id: 'invalid', receivedAt: newer, metadata: metadata(['選択肢にない値']) });
+  insertContact(d1, { id: 'old', receivedAt: '2026-12-19T03:00:00.000Z' });
+  const created = await post(env, { operation: 'case_create', contact_id: 'first', channel: 'google_form', service_class: 'workflows', inflow: '従来メモ' });
+  assert.equal(created.ok, true);
+  assert.equal((await post(env, { operation: 'case_attach', contact_id: 'first', case_id: created.caseId, link_contact_id: 'second' })).ok, true);
+  const classified = await post(env, { operation: 'case_classify', contact_id: 'first', case_id: created.caseId,
+    condition_region: 'fit', condition_service: 'fit', condition_next: 'fit', version_label: '認知経路テスト', effective_from: '2026-12-19' });
+  assert.equal(classified.ok, true);
+  const context = await loadCaseContext(env, null, now);
+  const raw = context.recognition.forms.current;
+  assert.equal(raw.total, 6);
+  assert.equal(raw.answered, 3);
+  assert.equal(raw.confirmed, 2);
+  assert.equal(raw.unknownOnly, 1);
+  assert.equal(raw.unanswered, 1);
+  assert.equal(raw.invalid, 1);
+  assert.equal(raw.unavailable, 1);
+  assert.equal(raw.selections, 5);
+  assert.equal(raw.channels[chatgptSearch], 2);
+  const valid = context.recognition.validCases.current;
+  assert.equal(valid.total, context.current.valid);
+  assert.equal(valid.total, 1);
+  assert.equal(valid.selections, 3);
+  assert.equal(valid.channels[chatgptSearch], 1);
+  assert.equal(valid.channels[chatgpt], 1);
+  assert.equal(context.inflows[0].label, '従来メモ');
+  assert.doesNotMatch(JSON.stringify(context), /SECRET_FORM|選択肢にない値/);
+  const html = renderRecognitionSummary(context);
+  assert.match(html, /延べ選択数/);
+  assert.match(html, /質問記録なし/);
+  assert.match(html, /100%と一致しません/);
+  assert.match(html, /1\/1（100.0%）/);
+  assert.match(renderRecognitionSummary(null), /未取得/);
 });
 
 test('別案件への再紐付けは移動で、二重に数えない', async () => {

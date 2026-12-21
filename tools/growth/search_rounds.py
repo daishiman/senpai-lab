@@ -12,6 +12,9 @@ from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import urlsplit
 
 from aio_observations import questions, QUESTION_ROUTES, BUYER_QUESTION_IDS, reusable, free_name, answer_urls, official
+from aio_quality import evaluate, question_profile, summarize_quality, numbered_candidate_rank
+from aio_quality_review import apply_recorded_review
+from aio_competitor import summarize_competitors, web_quality, competitor_findings_for, review_queue
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
 from ai_review import included_allowance, subscription_env
@@ -75,15 +78,21 @@ REFERENCE_WEB_IDS = (frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 
 BUYER_WEB_IDS = (frozenset(f'S{i:03}' for i in range(99, 137)) | {'S041', 'S139', 'S140', 'S145'} |
                  frozenset(f'S{i:03}' for i in range(182, 192)) | FOCUSED_WEB_IDS) - REFERENCE_WEB_IDS
 TOPIC_QUESTION_IDS = frozenset(f'Q{i}' for i in range(289, 301))
+QUALITY_QUESTION_IDS = ('Q101', 'Q106', 'Q109', 'Q309')
+QUALITY_START = date(2026, 12, 21)
 TOPIC_WEB_IDS = frozenset(f'S{i:03}' for i in range(147, 182))
 REGIONAL_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
 MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS
 REGIONAL_QUESTION_IDS = BUYER_QUESTION_IDS | FOCUSED_QUESTION_IDS
-MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS
+MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS | set(QUALITY_QUESTION_IDS)
 PLAN_VERSION = 'akashi-hyogo-case-focus-20261221'
-DAILY_PLAN_VERSION = PLAN_VERSION + '-daily'
+QUALITY_PLAN_VERSION = PLAN_VERSION + '-aio-quality'
+DAILY_PLAN_VERSION = QUALITY_PLAN_VERSION + '-daily'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
-BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode')
+BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode', 'copilot-web')
+WEB_DIRECT_PROVIDERS = ('google', 'bing')
+BING_FIXED = ('S135', 'S136', 'S203')
+COPILOT_FIXED = ('Q265', 'Q267', 'Q308')
 CLI_FALLBACK = {'chatgpt-web': 'codex', 'gemini-web': 'gemini', 'claude-web': 'claude', 'grok-web': 'grok'}
 PROVIDERS = BROWSER_PROVIDERS + CLI_PROVIDERS
 CONFIG = 'search-cycle.json'
@@ -152,13 +161,22 @@ def regional_selection(rows, fixed, rotations, day, hour):
             *selected(remaining, (), 1, day, hour)]
 
 
+def topic_selection(qrows, day, hour):
+    """従来の情報収集枠を利用し、指名・同条件比較は連続観測して傾向を確かめる。"""
+    if day < QUALITY_START:
+        return selected(set(qrows) & TOPIC_QUESTION_IDS, (), 1, day, hour)
+    rotation = [*sorted(set(qrows) & TOPIC_QUESTION_IDS),
+                *(identifier for identifier in QUALITY_QUESTION_IDS if identifier in qrows for _ in range(2))]
+    return [rotation[search_rotation_index(day, hour) % len(rotation)]] if rotation else []
+
+
 def plan(root, day, hour):
     qrows, wrows = questions(root), web_catalog(root)
     regional = region_rotation(root)
     # 明石の定点を維持し、兵庫県の業務効率化・導入支援を固定して地域別の重点質問を比較する。
     return (
         regional_selection(set(qrows) & REGIONAL_QUESTION_IDS, QUESTION_FIXED,
-            [group['ai'] for group in regional.values()], day, hour) + selected(set(qrows) & TOPIC_QUESTION_IDS, (), 1, day, hour),
+            [group['ai'] for group in regional.values()], day, hour) + topic_selection(qrows, day, hour),
         regional_selection(set(wrows) & REGIONAL_WEB_IDS, WEB_FIXED,
             [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour),
     )
@@ -169,16 +187,18 @@ def slot(now):
 
 
 def plan_version_for(day):
-    return PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
+    if day < QUALITY_START:
+        return PLAN_VERSION
+    return QUALITY_PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
 
 
 def access_limited(reason):
-    return isinstance(reason, str) and any(word in reason for word in ('本人確認', 'ログイン', 'アクセス制限', '認証', '利用枠', '設定待ち', '上限'))
+    return isinstance(reason, str) and any(word in reason for word in ('本人確認', 'ログイン', 'サインイン', 'アクセス制限', '認証', '利用枠', '設定待ち', '上限'))
 
 
 def same_day_blocked(regular):
     """追加観測で、定点の認証・利用枠の失敗を繰り返さない。"""
-    return {provider for provider in ('google', 'web', *PROVIDERS)
+    return {provider for provider in (*WEB_DIRECT_PROVIDERS, 'web', *PROVIDERS)
             if any((key == provider or key.startswith((f'{provider}-Q', f'{provider}-S'))) and access_limited(reason)
                    for key, reason in regular.get('failures', {}).items())}
 
@@ -211,7 +231,7 @@ def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
                 for identifier in set(regular.get('web_queries', [])) & set(WEB_FIXED):
                     if not any(observed_web_record(folder / f'{mode}-{identifier}.json', ws[identifier]) for mode in ('google', 'web')):
                         changed['web'].add(identifier)
-            elif provider in BROWSER_PROVIDERS:
+            elif provider in BROWSER_PROVIDERS and provider != 'copilot-web':
                 for identifier in set(regular.get('questions', [])) & set(QUESTION_FIXED):
                     modes = (provider, CLI_FALLBACK[provider]) if provider in CLI_FALLBACK else (provider,)
                     if not any(reusable(folder / f'{mode}-{identifier}.json', qs[identifier]) for mode in modes):
@@ -244,6 +264,10 @@ def web_result(identifier, query, provider, links, origin, at):
 def observed_web_record(path, row):
     """検索語とIDが一致し、結果を取得できた保存済み観測だけを使う。"""
     record = read(path, {})
+    is_bing = path.name.startswith('bing-')
+    record_bing = isinstance(record, dict) and record.get('provider') in ('bing', 'Bing通常検索（ブラウザ実画面）')
+    if is_bing != record_bing:
+        return None
     if (isinstance(record, dict) and record.get('status') == 'observed'
             and record.get('query_id') == row['検索ID'] and record.get('query') == row['検索語']
             and record.get('results') and record.get('observed_at')):
@@ -381,13 +405,13 @@ def retain_browser_records(target, mode, rows, response):
     """途中経過から未保存の同一条件の観測を取り込む。すでに成功した原記録は保持する。"""
     if not isinstance(response, dict) or not isinstance(response.get('records'), list):
         return
-    is_web = mode in ('google', 'web')
+    is_web = mode in (*WEB_DIRECT_PROVIDERS, 'web')
     identifier_key, result_key = ('検索ID', 'query_id') if is_web else ('質問ID', '質問ID')
     question_key, text_key = ('検索語', 'query') if is_web else ('質問', '質問')
     provider_key = 'provider' if is_web else 'AI'
     expected = {row[identifier_key]: row for row in rows}
     for record in response.get('records', []):
-        if not isinstance(record, dict) or record.get(provider_key) not in ({'google', 'Google通常検索（ブラウザ実画面）'} if mode == 'google' else {mode}) or not isinstance(record.get(result_key), str):
+        if not isinstance(record, dict) or record.get(provider_key) not in ({mode, 'Google通常検索（ブラウザ実画面）'} if mode == 'google' else {mode, 'Bing通常検索（ブラウザ実画面）'} if mode == 'bing' else {mode}) or not isinstance(record.get(result_key), str):
             continue
         identifier = record.get(result_key)
         row = expected.get(identifier)
@@ -410,13 +434,13 @@ def browser_batch(root, target, mode, rows, origin, config, private):
                    *sorted(archive.glob(f'browser-{mode}--*/result.json'))]
     for checkpoint in checkpoints:
         retain_browser_records(target, mode, rows, read(checkpoint, {}) or {})
-    if mode in ('google', 'web'):
+    if mode in (*WEB_DIRECT_PROVIDERS, 'web'):
         pending = [row for row in rows if not observed_web_record(target / f"{mode}-{row['検索ID']}.json", row)]
     else:
         pending = [row for row in rows if not reusable(target / f"{mode}-{row['質問ID']}.json", row)]
     if not pending:
         return {}
-    if mode not in ('google','google-ai-mode') and config.get('subscription_only') is not True:
+    if mode not in (*WEB_DIRECT_PROVIDERS, 'google-ai-mode', 'copilot-web') and config.get('subscription_only') is not True:
         return {mode: '通常利用枠の設定待ち'}
     try:
         archive.mkdir(exist_ok=True, mode=0o700)
@@ -466,7 +490,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
             if not qids and not sids:
                 return None
             blocked = {provider for provider in same_day_blocked(regular)
-                       if (qids and provider in PROVIDERS) or (sids and provider in ('google', 'web'))}
+                       if (qids and provider in PROVIDERS and provider != 'copilot-web') or (sids and provider in ('google', 'web'))}
     else:
         qids, sids = plan(root, day, hour)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -486,10 +510,21 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         archive = target / 'attempts'
         archive.mkdir(exist_ok=True, mode=0o700)
         (target/'status.json').rename(free_name(archive,'previous-status.json'))
-    primary_providers = tuple(provider for provider in BROWSER_PROVIDERS if provider not in blocked)
+    daily_microsoft = day >= QUALITY_START and (hour == DAILY_HOUR or mode == 'catchup') and mode != 'supplemental'
+    primary_providers = tuple(provider for provider in BROWSER_PROVIDERS if provider not in blocked and provider != 'copilot-web')
     google_enabled = 'google' not in blocked
     provider_questions = {provider: list(qids) for provider in primary_providers}
     web_provider_queries = {'google': list(sids)} if google_enabled else {}
+    # Microsoftの実検索は1日1回、既存の固定質問・固定語だけを使う。旧記録の再試行へ追加しない。
+    if daily_microsoft and (not previous or 'copilot-web' in previous.get('provider_questions', {})) and 'copilot-web' not in blocked:
+        copilot_ids = [qid for qid in COPILOT_FIXED if qid in qids]
+        if copilot_ids:
+            provider_questions['copilot-web'] = copilot_ids
+            primary_providers = (*primary_providers, 'copilot-web')
+    if daily_microsoft and (not previous or 'bing' in previous.get('web_provider_queries', {})) and 'bing' not in blocked:
+        bing_ids = [sid for sid in BING_FIXED if sid in sids]
+        if bing_ids:
+            web_provider_queries['bing'] = bing_ids
     status = {'origin': origin, 'date': day.isoformat(), 'slot': hour, 'questions': qids, 'web_queries': sids,
               'started_at': previous.get('started_at') or now.isoformat(), 'status': 'running',
               'providers': list(primary_providers), 'primary_providers': list(primary_providers),
@@ -498,7 +533,8 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     save(target / 'status.json', status)
     failures = {provider: '定点観測で認証または利用枠の制約があったため、同日の追加検索を保留' for provider in blocked}
     # 利用者が実際に使うWeb画面を優先。ブラウザの処理競合を避けるため逐次実行する。
-    for mode, rows in ([('google', wrows)] if google_enabled else []) + [(p, qrows) for p in primary_providers]:
+    for mode, rows in ([(provider, [ws[sid] for sid in identifiers]) for provider, identifiers in web_provider_queries.items()]
+                       + [(provider, [qs[qid] for qid in provider_questions[provider]]) for provider in primary_providers]):
         if mode == 'google-ai-mode' and 'google' in failures and any(term in failures['google'] for term in ('本人確認','アクセス制限')):
             failures[mode] = 'Google通常検索が本人確認を要求したため当回は未確認'
             continue
@@ -545,16 +581,18 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
                 failures.update({f'{provider}-{key}': value for key, value in future.result().items()})
             except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
                 failures[provider] = f'検索実行失敗（{type(error).__name__}）'
-    observed_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider in primary_providers for qid in qids)
-    observed_web = sum(observed_web_record(target / f'google-{sid}.json', ws[sid]) is not None for sid in sids) if google_enabled else 0
+    observed_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider in primary_providers for qid in provider_questions[provider])
+    observed_web = sum(observed_web_record(target / f'google-{sid}.json', ws[sid]) is not None for sid in web_provider_queries.get('google', []))
+    observed_bing = sum(observed_web_record(target / f'bing-{sid}.json', ws[sid]) is not None for sid in web_provider_queries.get('bing', []))
     supplement_ai = sum(reusable(target / f'{provider}-{qid}.json', qs[qid]) for provider, rows in provider_questions.items()
                         if provider in CLI_PROVIDERS for qid in rows)
     supplement_web = sum(observed_web_record(target / f'web-{sid}.json', ws[sid]) is not None for sid in web_provider_queries.get('web', []))
-    primary_total = len(primary_providers) * len(qids)
-    google_total = len(sids) if google_enabled else 0
-    status.update(status='ok' if not blocked and observed_ai == primary_total and observed_web == google_total else 'partial',
+    primary_total = sum(len(provider_questions[provider]) for provider in primary_providers)
+    google_total = len(web_provider_queries.get('google', []))
+    bing_total = len(web_provider_queries.get('bing', []))
+    status.update(status='ok' if not blocked and observed_ai == primary_total and observed_web == google_total and observed_bing == bing_total else 'partial',
                   finished_at=datetime.now(JST).isoformat(), failures=failures,
-                  detail=f'Web版AI {observed_ai}/{primary_total}、Google検索 {observed_web}/{google_total}、補完 AI {supplement_ai}・Web検索 {supplement_web}')
+                  detail=f'Web版AI {observed_ai}/{primary_total}、Google検索 {observed_web}/{google_total}、Bing検索 {observed_bing}/{bing_total}、補完 AI {supplement_ai}・Web検索 {supplement_web}')
     save(target / 'status.json', status)
     return status
 
@@ -580,21 +618,7 @@ def region_label(query):
 
 def candidate_position(answer, origin):
     """明示された候補番号・候補名・同じ段の公式URLからのみ候補順を確かめる。"""
-    headings = list(re.finditer(r'(?m)^\s*(?:#{1,6}\s*)?(?:\*\*)?([1-5])[.．、)）]\s+([^\n]+)', answer))
-    expected = 1
-    for index, match in enumerate(headings):
-        position = int(match[1])
-        if position != expected:
-            return None
-        end = headings[index + 1].start() if index + 1 < len(headings) else len(answer)
-        urls = answer_urls(answer[match.start():end])
-        if not urls:
-            return None
-        name = re.sub(r'https?://\S+', '', match[2])
-        if official(urls[0], origin) and re.match(r'^\s*[*\[ ]*(?:senpai\s*[- ]?\s*lab|万[壽寿]本)', name, re.I):
-            return position
-        expected += 1
-    return None
+    return numbered_candidate_rank(answer, origin)
 
 
 def observed_rank(row):
@@ -603,16 +627,23 @@ def observed_rank(row):
     return position if type(position) is int and position > 0 else None
 
 
-def observations(history, origin, day, root=ROOT, days=7):
+def observations(history, origin, day, root=ROOT, days=7, *, include_partial=False):
     """非公開の原記録から、判定できた検索だけを媒体・質問・日時別に返す。"""
     qs, ws = questions(root), web_catalog(root)
     for folder, status in round_records(history, origin, day, days=days):
         for provider in status.get('providers', []):
             for qid in status.get('provider_questions', {}).get(provider, status.get('questions', [])):
                 path = folder / f'{provider}-{qid}.json'
-                if qid not in qs or not reusable(path, qs[qid]):
+                if qid not in qs:
                     continue
                 record = read(path)
+                if not isinstance(record, dict) or record.get('質問ID') != qid or record.get('質問') != qs[qid]['質問']:
+                    continue
+                if (provider == 'copilot-web') != (record.get('AI') == 'copilot-web'):
+                    continue
+                quality = apply_recorded_review(history, evaluate(record, origin))
+                if quality['coverage'] != 'complete' and not (include_partial and quality['coverage'] == 'partial'):
+                    continue
                 answer = record['回答']
                 urls = answer_urls(answer)
                 official_urls = [u for u in urls if official(u, origin)]
@@ -621,8 +652,8 @@ def observations(history, origin, day, root=ROOT, days=7):
                        'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record.get('取得終了') or status['started_at'],
                        'hit': bool(official_urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in official_urls),
                        'citation_position': urls.index(official_urls[0]) + 1 if official_urls else None,
-                       'candidate_position': candidate_position(answer, origin),
-                       'mentioned': bool(re.search(r'senpai[- ]lab|万[壽寿]本', answer, re.I)),
+                       'candidate_position': candidate_position(answer, origin) if quality['candidate'] is True and not quality['branded'] else None,
+                       'mentioned': quality['mention'], 'quality': quality,
                        'official_urls': official_urls[:8], 'answer': answer[:4000]}
         for provider, identifiers in status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')}).items():
             for sid in identifiers:
@@ -631,12 +662,14 @@ def observations(history, origin, day, root=ROOT, days=7):
                     continue
                 target = ws[sid]['照合先']
                 urls = [row['url'] for row in record.get('results', []) if official(row['url'], origin)]
+                web_review = apply_recorded_review(history, web_quality(record, origin))
                 yield {'provider': provider, 'kind': 'web', 'id': sid, 'query': ws[sid]['検索語'], 'path': target,
                        'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record['observed_at'],
                        'hit': bool(urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in urls),
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
                        'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
-                       'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed')}
+                       'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed'),
+                       'buyer_query': sid in BUYER_WEB_IDS, 'web_sources': web_review['source_urls'], 'web_observation_id': web_review['observation_id']}
 
 
 def regional_gsc_positions(history, origin, day):
@@ -677,16 +710,22 @@ def regional_gsc_positions(history, origin, day):
 
 
 def summarize(history, origin, day, root=ROOT):
-    rows = list(observations(history, origin, day, root))
+    all_rows = list(observations(history, origin, day, root, include_partial=True))
+    rows = [row for row in all_rows if row.get('quality', {}).get('coverage', 'complete') == 'complete']
+    planned_ai = []
     qs, ws = questions(root), web_catalog(root)
     question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED,
-                      'focus': FOCUS_BY_ID.get(identifier), 'path': QUESTION_ROUTES[identifier]}
+                      'focus': FOCUS_BY_ID.get(identifier), 'path': QUESTION_ROUTES[identifier], **question_profile(qs[identifier])}
                      for identifier in sorted(MONITORED_QUESTION_IDS)]
     web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in WEB_FIXED,
                  'focus': FOCUS_BY_ID.get(identifier), 'path': ws[identifier]['照合先']}
                 for identifier in sorted(MONITORED_WEB_IDS)]
     runs = []
     for _, status in round_records(history, origin, day):
+        for provider in status.get('providers', []):
+            for identifier in status.get('provider_questions', {}).get(provider, status.get('questions', [])):
+                if identifier in qs:
+                    planned_ai.append({'provider': provider, **qs[identifier]})
         matching = [row for row in rows if row['date'] == status['date'] and row['slot'] == status['slot']]
         results = []
         web_plan_by_provider = status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')})
@@ -695,7 +734,7 @@ def summarize(history, origin, day, root=ROOT):
             expected = len(status.get('provider_questions', {}).get(provider, status.get('questions', []))) if provider in PROVIDERS else len(web_plan_by_provider[provider])
             results.append({'provider': provider, 'planned': expected, 'observed': len(group),
                             'hits': sum(r['hit'] for r in group) if group else None,
-                            'role': ('primary' if provider in status.get('primary_providers', []) or provider == 'google' else 'fallback') if 'primary_providers' in status else 'legacy'})
+                            'role': ('primary' if provider in status.get('primary_providers', []) or provider in WEB_DIRECT_PROVIDERS else 'fallback') if 'primary_providers' in status else 'legacy'})
         run_day = date.fromisoformat(status['date'])
         mode = status.get('mode', 'routine')
         expected_hour = DAILY_HOUR if mode == 'catchup' else status['slot']
@@ -714,7 +753,9 @@ def summarize(history, origin, day, root=ROOT):
     latest, timelines = {}, {}
     for row in rows:
         key = (row['provider'],row['id'])
-        latest[key] = {key: value for key, value in row.items() if key not in ('answer', 'official_urls')}
+        latest[key] = {key: value for key, value in row.items() if key not in ('answer', 'official_urls', 'quality', 'web_sources', 'buyer_query', 'web_observation_id')}
+        if row.get('quality'):
+            latest[key]['quality'] = {k: v for k, v in row['quality'].items() if k not in ('evidence', 'source_urls')}
         timelines.setdefault(key, []).append({k:row[k] for k in ('date','slot','hit','target_hit','position','citation_position','candidate_position') if k in row})
     for key, row in latest.items():
         row['history'] = timelines[key][-12:]
@@ -725,7 +766,7 @@ def summarize(history, origin, day, root=ROOT):
     focus_results = []
     for cluster in PRIORITY_INTENTS:
         focus = cluster['focus']
-        for provider in ('google', 'web', *PROVIDERS):
+        for provider in (*WEB_DIRECT_PROVIDERS, 'web', *PROVIDERS):
             group = [row for row in rows if row['provider'] == provider and row['id'] in focus['web' if row['kind'] == 'web' else 'ai']]
             focus_results.append({'cluster': cluster['intent'], 'path': cluster['primaryPath'], 'provider': provider,
                                   'observed': len(group), 'hits': sum(row['hit'] for row in group) if group else None,
@@ -733,7 +774,7 @@ def summarize(history, origin, day, root=ROOT):
                                   'first': sum(row.get('position' if row['kind'] == 'web' else 'citation_position') == 1 for row in group) if group else None})
     regional_results = []
     for region in ('明石', '神戸', '兵庫県'):
-        for provider in ('google', 'web', *PROVIDERS):
+        for provider in (*WEB_DIRECT_PROVIDERS, 'web', *PROVIDERS):
             group = [row for row in rows if row['provider'] == provider and region_label(row['query']) == region]
             ranked = [observed_rank(row) for row in group]
             checked = [rank for rank in ranked if rank is not None]
@@ -741,8 +782,13 @@ def summarize(history, origin, day, root=ROOT):
                 'hits': sum(row['hit'] for row in group) if group else None,
                 'rank_checked': len(checked), 'unlisted': sum(not row['hit'] for row in group) if group else None,
                 'top': sum(rank == 1 for rank in checked) if checked else None})
+    competitor_candidates = summarize_competitors(observations(history, origin, day, root, days=30))
     return {'date': day.isoformat(), 'scheduled_hours': list(search_hours(day)), 'runs': runs,
-            'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan},
+            'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
+                     'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(BING_FIXED), 'copilot_questions': list(COPILOT_FIXED)}},
+            'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai'], planned_ai),
+            'competitor_candidates_window_days': 30,
+            'competitor_candidates': competitor_candidates, 'competitor_review_queue': review_queue(competitor_candidates),
             'focus_results': focus_results, 'regional_results': regional_results, 'regional_gsc': regional_gsc_positions(history, origin, day), 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
 
 
@@ -770,10 +816,17 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
                            'observations': [{'provider': r['provider'], 'question_id': identifier,'question': r['query'],
                                              'observed_on': r['date'],
                                              'target_cited': r['target_hit'], 'official_hit': r['hit'], 'official_urls':r['official_urls'],
-                                             'answer':r.get('answer') or '検索結果の冒頭: '+ '、'.join(r.get('leading', []))}
+                                             'answer':r.get('answer') or '検索結果の冒頭: '+ '、'.join(r.get('leading', [])),
+                                             **({'quality': r['quality']} if r.get('quality') else {})}
                                             for r in group],
                            'combined': {'search': comparison, 'metrics': metrics, 'regional_search_console': positions.get(region_label(row['query']), {}),
                                         'traffic': {k: traffic[k] for k in ('views','seconds_per_view','sessions','engaged_sessions') if k in traffic}}})
+    if candidates:
+        competitor_history = list(observations(history, origin, day, root, days=30))
+        for candidate in candidates:
+            reviewed = competitor_findings_for(competitor_history, candidate['question_id'], candidate['path'])
+            if reviewed:
+                candidate['competitor_findings'] = reviewed
     return candidates
 
 
@@ -787,7 +840,18 @@ def repeated_misses(rows):
         group = [observations_by_slot[slot] for slot in slots]
         if len(group) != 2 or group[0].get('plan_version') != group[1].get('plan_version'):
             continue
-        if all(not row['hit'] or (observed_rank(row) or 0) > 1 for row in group):
+        if any(group[0].get('quality', {}).get(key) != group[1].get('quality', {}).get(key)
+               for key in ('model', 'instruction_version')):
+            continue
+        def miss(row):
+            quality = row.get('quality')
+            if not quality:
+                return not row['hit'] or (observed_rank(row) or 0) > 1
+            if quality['coverage'] != 'complete' or quality['branded'] or quality.get('confounded'):
+                return False
+            absent = not row['hit'] and quality['mention'] is False and quality['citation'] is False
+            return absent or (observed_rank(row) or 0) > 1
+        if all(miss(row) for row in group):
             yield group
 
 

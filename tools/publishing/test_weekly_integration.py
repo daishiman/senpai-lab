@@ -93,6 +93,22 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.allowance = stack.enter_context(patch.object(weekly, 'included_allowance', return_value=(True, '利用可')))
         self.ai = stack.enter_context(patch.object(weekly, 'codex_run', side_effect=self.model_result))
         self.source_review = stack.enter_context(patch.object(weekly, 'review_section_sources', return_value=True))
+        self.interview_auto_answer = True
+        owner_request = weekly.owner_interview.request
+
+        def confirmed(*args, **kwargs):
+            record = owner_request(*args, **kwargs)
+            if self.interview_auto_answer and record['status'] == 'pending':
+                return weekly.owner_interview.record_answers(self.repo / 'knowledge/local', record['id'], {
+                    'answers': {key: 'テストの本人確認済み回答' for key in record['questions']},
+                    'approved': True, 'public_answer_keys': list(record['questions']),
+                    'confirmation': 'テストの明示同意',
+                    'public_scope': {'service': self.draft['service'], 'article_target': self.draft['target'],
+                                     'sources': list(record['context']['sources'])[:3], 'description': '公開原典に基づく記事'},
+                })
+            return record
+
+        stack.enter_context(patch.object(weekly.owner_interview, 'request', side_effect=confirmed))
         stack.enter_context(patch.object(publishing.shutil, 'which', return_value=None))
         self.commands = stack.enter_context(patch.object(subprocess, 'run', side_effect=self.build_command))
         self.fingerprint = stack.enter_context(patch.object(subprocess, 'check_output', return_value='fingerprint\n'))
@@ -391,6 +407,52 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.ai.assert_not_called()
         self.assert_no_publish()
 
+    def test_owner_interview_blocks_generation_and_preserves_source_inspection(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        first = self.assert_status('pending')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('pending')['interview_id'], first['interview_id'])
+        self.assertTrue((self.run_dir / 'sources.json').exists())
+        self.assertFalse((self.run_dir / 'attempt.json').exists())
+        self.ai.assert_not_called()
+        self.allowance.assert_not_called()
+        self.assert_no_publish()
+        self.interview_auto_answer = True
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def test_owner_revocation_during_review_requires_renewed_permission(self):
+        def revoked(*args):
+            record = weekly.owner_interview.list_requests(self.repo / 'knowledge/local')[0]
+            weekly.owner_interview.record_answers(self.repo / 'knowledge/local', record['id'], {'approved': False})
+            self.interview_auto_answer = False
+            return True
+        self.source_review.side_effect = revoked
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertTrue(self.assert_status('pending')['interview_reapproval_required'])
+        self.assert_no_publish()
+        previous_attempt = self.read_json(self.run_dir / 'attempt.json')['interview_version']
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertTrue(self.assert_status('pending')['interview_reapproval_required'])
+        self.assertEqual(self.ai.call_count, 2)
+        self.interview_auto_answer = True
+        self.source_review.side_effect = None
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertTrue((self.run_dir / 'attempt-history' / previous_attempt / 'review/result.json').is_file())
+
+    def test_article_outside_owner_scope_is_not_published(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        request = weekly.owner_interview.list_requests(self.repo / 'knowledge/local')[0]
+        weekly.owner_interview.record_answers(self.repo / 'knowledge/local', request['id'], {'approved': True,
+            'confirmation': '本人確認', 'answers': dict.fromkeys(request['questions'], '確認済み'), 'public_answer_keys': ['intent'],
+            'public_scope': {'service': 'training', 'article_target': None, 'sources': list(request['context']['sources'])[:1], 'description': '研修の記事'}})
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertIn('範囲', self.assert_status('failed')['detail'])
+        self.assert_no_publish()
+
     def test_allowance_denied_before_review_and_no_retry(self):
         self.allowance.side_effect = [(True, '利用可'), (True, '利用可'), (False, '利用枠不足')]
         self.assertEqual(self.run_weekly(), 1)
@@ -498,7 +560,8 @@ class WeeklyIntegrationTest(unittest.TestCase):
         record, = self.read_json(self.readings)
         self.assertEqual(record['weekEnd'], self.END)
         self.assertEqual(record['coreMessage'], self.draft['coreMessage'])
-        self.assertIn('目的を先に言葉にする', prompts[0])
+        # 未公開のX原稿は候補の非公開記録に残す。本人が公開範囲を認めた原典のみを生成に渡す。
+        self.assertNotIn('目的を先に言葉にする', prompts[0])
         self.assertEqual(self.read_json(self.run_dir / 'sources.json')['signals'][0]['themes'], ['完成条件を先に決める'])
         self.assertIn(self.draft['coreMessage'], (self.knowledge / 'senpai-lab 週次読みもの.md').read_text())
         self.assertEqual([source['url'] for source in record['sources']], [self.VIDEO + '&t=1s'])

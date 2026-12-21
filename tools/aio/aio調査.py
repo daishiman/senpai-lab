@@ -35,12 +35,35 @@ INSTRUCTIONS = (
 
 # 企業の依頼先探索用。質問本文はそのまま渡し、調査の確かめ方だけを共通化する。
 BUYER_QUESTION_IDS = frozenset(f"Q{i}" for i in range(265, 289)) | frozenset(f"Q{i}" for i in range(301, 306)) | {'Q307', 'Q308'}
-DISCOVERY_QUESTION_IDS = BUYER_QUESTION_IDS | frozenset(f"Q{i}" for i in range(241, 265))
+DISCOVERY_QUESTION_IDS = BUYER_QUESTION_IDS | frozenset(f"Q{i}" for i in range(241, 265)) | {"Q309"}
 BUYER_INSTRUCTIONS = (
     "公開Webを実際に検索し、質問者の希望に沿う候補を最大5件、確認できた理由と直接URLを添えて日本語で回答してください。候補を推薦の順に番号付きで並べ、各候補名の直後にその候補自身の公式URLを示してください。"
     "確認できなかった情報は未確認とし、候補が見つからない場合と検索を実行できなかった場合は区別してください。"
     "公開Web以外のファイル、設定、アカウントへの操作や投稿は行わないでください。"
 )
+
+
+BRAND_INSTRUCTIONS = (
+    "公開Webを実際に検索して回答してください。質問に関係する現在の事実、提供主体、対応範囲、根拠を説明してください。"
+    "過去と現在の情報を区別し、確認できない項目は未確認と明記してください。"
+    "説明ごとの根拠と、回答で参照したページの直接URLを出典として示してください。"
+    "公開Web以外の操作や投稿は行わないでください。"
+)
+COMPARISON_INSTRUCTIONS = (
+    "公開Webを実際に検索して質問に回答してください。条件に合う実在の候補を比較し、同じ時点・前提・範囲であることを確かめてください。"
+    "条件に合う具体的な理由、確認できない項目、公式情報と第三者情報を区別し、使用したページの直接URLを出典として示してください。"
+    "確認できる根拠がある場合のみ、どの条件でどの候補が適するかを説明してください。"
+    "公開Web以外の操作や投稿は行わないでください。"
+)
+INSTRUCTION_VERSION = "20261221-aio-quality"
+
+
+def instruction_for(row):
+    if row['質問ID'] in ('Q109', 'Q309'):
+        return COMPARISON_INSTRUCTIONS
+    if re.fullmatch(r'Q1\d{2}', row['質問ID']):
+        return BRAND_INSTRUCTIONS
+    return BUYER_INSTRUCTIONS if row['質問ID'] in DISCOVERY_QUESTION_IDS else INSTRUCTIONS
 
 
 def timestamp():
@@ -159,7 +182,8 @@ def observe(provider, row, output, timeout, *, env=None):
     record = {"取得開始": timestamp(), "AI": provider, **row, "取得状態": "取得失敗",
               "検索状態": "未確認", "検索操作記録": [], "指定モデル": SEARCH_MODELS[provider],
               "推論設定": None if provider == "gemini" else "low"}
-    instruction = BUYER_INSTRUCTIONS if row['質問ID'] in DISCOVERY_QUESTION_IDS else INSTRUCTIONS
+    record["観測指示バージョン"] = INSTRUCTION_VERSION
+    instruction = instruction_for(row)
     prompt = f"{row['質問']}\n\n{instruction}"
     try:
         with TemporaryDirectory(prefix="aio-public-") as directory:

@@ -1,12 +1,19 @@
 import copy
 import unittest
 
-from 公開前チェック import (Page, article_citation_issues, dock_content_issues, footer_content_issues, llms_issues, public_language_issues, public_sitemap_routes, required_routes,
-                       robots_issues, service_content_issues, sitemap_urls, workflow_description_issues,
+from 公開前チェック import (Page, article_citation_issues, article_lastmod, dock_content_issues, footer_content_issues, llms_issues, public_language_issues, public_sitemap_routes, recognition_privacy_issues, required_routes,
+                       robots_issues, service_content_issues, sitemap_entries, sitemap_urls, workflow_description_issues,
                        workflow_example_issues)
 
 
 class StaticPublicChecksTest(unittest.TestCase):
+    def test_recognition_privacy_explains_collection_and_aggregate_use(self):
+        body = ("当サイトを知った経路（任意）を取り扱います。認知経路を個人を識別しない形で集計し、"
+                "サイト・情報発信の改善に活用します。回答原本や個人を識別できる情報を公開しません。")
+        self.assertFalse(recognition_privacy_issues(Page(f"<main>{body}</main>")))
+        self.assertTrue(recognition_privacy_issues(Page(f"<footer>{body}</footer>")))
+        self.assertTrue(recognition_privacy_issues(Page(f"<main>{body.replace('（任意）', '')}</main>")))
+
     def test_public_sitemap_routes_accept_new_pages_and_exclude_private_or_noncanonical_urls(self):
         origin = "https://example.invalid"
         routes = {"/", "/new-page/", "/articles/new-reading/"}
@@ -232,6 +239,21 @@ class StaticPublicChecksTest(unittest.TestCase):
         for xml in ("<sitemapindex/>", "<urlset><url/></urlset>", "<urlset><url><loc>/</loc></url><url><loc>/</loc></url></urlset>"):
             with self.assertRaises(ValueError):
                 sitemap_urls(xml)
+
+    def test_article_dates_and_sitemap_use_only_real_publication_dates(self):
+        article = '<script type="application/ld+json">{"@type":"Article","datePublished":"2026-12-01","dateModified":"2026-12-20"}</script>'
+        visible = '<main><time data-article-date="published" datetime="2026-12-01">公開日</time><time data-article-date="modified" datetime="2026-12-20">更新日</time></main>'
+        self.assertEqual(article_lastmod(Page(visible + article)), "2026-12-20")
+        self.assertIsNone(article_lastmod(Page('<script type="application/ld+json">{"@type":"Article"}</script>')))
+        for html in (article, visible + article.replace("2026-12-20", "2026-11-20"),
+                     visible + article.replace("2026-12-20", "2026-02-30"),
+                     visible.replace("2026-12-20", "2026-12-21") + article):
+            with self.assertRaises(ValueError):
+                article_lastmod(Page(html))
+        xml = '<urlset><url><loc>https://example.invalid/a/</loc><lastmod>2026-12-20</lastmod></url></urlset>'
+        self.assertEqual(sitemap_entries(xml), {"https://example.invalid/a/": "2026-12-20"})
+        with self.assertRaises(ValueError):
+            sitemap_entries(xml.replace("2026-12-20", "2026-02-30"))
 
 
 if __name__ == "__main__":

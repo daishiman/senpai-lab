@@ -1,7 +1,7 @@
 {
   "version": 1,
   "rubric_id": "aio-search-improvement",
-  "rubric_version": "0.2.1",
+  "rubric_version": "0.3.0",
   "layer": "L2",
   "_doc": "aio-search-improvement の評価者が使う判定基準。method が machine の規則は validate_run.py の結果だけで決め、llm の規則だけを評価者が run.json と証跡の写し（sources[].snapshot）を読んで判定する。applies_if は機械で決められる適用条件で、run.json の field が空でない（nonempty）か、値が equals と同じときに当てはまる。check_verdict.py は validate_run.py の終了コードが0のとき、当てはまる規則の not_applicable と、当てはまらない規則の not_applicable 以外を誤りにする。applies_if が null の条件つき規則は applies_when の文で評価者が決める。規則どうしで同じことを二度確かめない。記録の項目の正本は ../../../references/measurement.md、機械検査の正本は ../../../scripts/validate_run.py。basis は旧版 run-improve-aio の SKILL.md（基準コミット 26bd0e3）の行と、現行の参照先。",
   "upstream": [],
@@ -78,7 +78,7 @@
       "applies_if": {"field": "observations", "nonempty": true},
       "method": "llm",
       "mechanical": null,
-      "check": "observed の観測の証跡（search_capture の locator）が、surface のサービスの実 UI のものである。一般の検索ツールの結果を google_web・google_ai_overview や個別の AI の回答として記録していない。target_links は対象ページへの実リンクだけで、別ドメインの転載を数えていない。",
+      "check": "observed の観測の証跡（search_capture の locator）が、surface のサービスの実 UI のものである。一般の検索ツールの結果を google_web・google_ai_overview や個別の AI の回答として記録していない。target_links は対象ページへの実リンクだけで、別ドメインの転載を数えていない。 引用・言及・比較候補・条件に合う推奨を独立して判断し、本文の否定・出典だけの出現・同じ比較条件かを確認した。未確認の事実性を正しいと認定していない。",
       "basis": "旧版 SKILL.md:88 後半「一般の検索ツールで得た結果はそのツールの結果であり、Googleや個別AIの回答に読み替えない」、references/measurement.md:34",
       "rationale": "ほかのツールの結果を読み替えると、検索機能ごとの掲載と引用を測れない。"
     },
@@ -108,7 +108,7 @@
       "applies_if": {"field": "actions", "nonempty": true},
       "method": "llm",
       "mechanical": null,
-      "check": "施策で載せた事業の提供範囲・地域・価格・実績・経歴が、本人の公開発信（first_party。公開 HTTPS URL で確かめられるもの）にある。承認済みでも公開されていない資料を根拠にせず、first_party にもせずに pending に残している。データのない実績を足していない。例示と計測済みの結果を区別している。Google Business Profile の登録は公式ガイドの適格性を確かめている。",
+      "check": "施策で載せた既存の公開済み事業情報（提供範囲・地域・価格・実績・経歴）は、本人の公開発信（first_party。公開 HTTPS URL で確かめられるもの）と一致する。新規事業情報・経験や本人の思いは生成前に本人へヒアリングし、owner_confirmation の非公開証跡の回答と公開範囲・対象が変更内容に合っている。未回答・未承認は blocked とし、原稿を生成していない。既存の公開情報と本人確認記録を区別している。必須の change_kind が新規施策に記録されている。データのない実績を足していない。例示と計測済みの結果を区別している。Google Business Profile の登録は公式ガイドの適格性を確かめている。",
       "basis": "旧版 SKILL.md:89「事業の提供範囲・地域・価格・実績は本人の承認済み資料や公開発信を確認する」、旧版 SKILL.md:90「データがない実績は追加せず、例示と計測済み結果を区別する」",
       "rationale": "作られた実績は利用者を誤らせ、検索事業者の方針にも反する。"
     },

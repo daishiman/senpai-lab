@@ -84,7 +84,8 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
         selected = read(history / 'improvements' / day.isoformat() / 'selection.json', {}) or {}
         payload.update(status=improvement.get('status', 'pending'), detail=improvement.get('detail', '改善記録未取得'),
                        path=improvement.get('path'), recommendation_id=improvement.get('recommendation_id'),
-                       selection=selected, next_evaluation=improvement.get('next_evaluation'))
+                       selection=selected, next_evaluation=improvement.get('next_evaluation'),
+                       interview_id=improvement.get('interview_id'))
         if payload['status'] == 'updated' and not prepare_only:
             # 公開は既存のクリーンmain・検証済みビルド・CIの条件でのみ進む。
             release(clean, origin, day, daily=True)

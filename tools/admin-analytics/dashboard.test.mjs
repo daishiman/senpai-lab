@@ -790,3 +790,28 @@ test('新しい公開ページは集計前でも概要・閲覧一覧へ自動�
   assert.equal(result.status,200);
   assert.match(await result.text(),/公開版のページ一覧を取得できません/);
 });
+
+
+test('AI検索の回答品質と本人確認待ちを独立して表示する', () => {
+  const data = structuredClone(snapshotV2);
+  data.insights.owner_interviews = [{id:'test-id', target:'/service/', purpose:'意図の確認', status:'pending', questions:{intent:'どんな思いですか？'}, created_at:'2026-12-21', answers:{intent:'非公開の回答'}}];
+  data.insights.aio.cycle = {aio_quality:{groups:[{provider:'chatgpt',question_kind:'comparison',branded:true,planned:4,observed:3,partial:1,repeated_days:1,accuracy_unreviewed:2,comparison_unreviewed:3,metrics:{citation:{eligible:3,positive:1,negative:1,unknown:1},mention:{eligible:3,positive:2,negative:1,unknown:0},candidate:{eligible:3,positive:1,negative:2,unknown:0},recommendation:{eligible:3,positive:0,negative:1,unknown:2}}}],source_urls:[{url:'https://example.invalid/source',official:false,citation_observations:1,observations:2}]}};
+  data.insights.aio.bing_webmaster = {registration:{status:'verified'},sitemap:{status:'observed'},search:{status:'observed',scope:'all_verticals',start:'2026-12-14',end:'2026-12-20',clicks:5,impressions:123},ai_performance:{status:'unavailable',detail:'集計待ち'}};
+  data.insights.aio.cycle.competitor_candidates = [{url:'https://example.invalid/company',observations:5,ai_observations:3,web_observations:2,citation_observations:1,reviewed_observations:1,contexts:[{provider:'web',question_id:'Q267',query:'支援先を探す',date:'2026-12-21',position:1}],category_counts:{conditions_price:{confirmed:1,unknown:0}},public_findings:[{category:'conditions_price',public_summary:'契約前の確認条件を掲載',question:'初回の確認内容は何ですか？'}]}];
+  data.insights.aio.cycle.competitor_review_queue = [{url:'https://example.invalid/another-company',observations:2,citation_observations:1,reason:'出典で複数回表示'}];
+  const actions = page(data,'actions');
+  assert.match(page(data), /本人ヒアリング 1件が確認待ち/);
+  assert.match(actions,/どんな思いですか？/);
+  assert.doesNotMatch(actions,/非公開の回答/);
+  const aio = page(data,'aio');
+  assert.match(aio,/条件付き推奨/);
+  assert.match(aio,/Bing Webmaster Tools（公式集計）/);
+  assert.match(aio,/認証済み/);
+  assert.match(aio,/検索面合算/);
+  assert.match(aio,/集計待ち/);
+  assert.match(aio,/契約前の確認条件を掲載/);
+  assert.match(aio,/初回の確認内容は何ですか？/);
+  assert.match(page(data,'search'),/出典で複数回表示/);
+  assert.match(aio,/0\/1件（未判定2）/);
+  assert.match(aio,/https:\/\/example.invalid\/source/);
+});

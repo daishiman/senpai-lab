@@ -19,7 +19,7 @@ prefix: run
 effect: local-artifact
 owner: senpai-lab
 since: 2026-12-19
-version: 0.2.0
+version: 0.3.0
 manifest: workflow-manifest.json
 combinators:
   - with-goal-seek
@@ -48,6 +48,7 @@ responsibility_refs:
 schema_refs:
   - ../run-improve-aio/schemas/run.schema.json
 reference_refs:
+  - ../../references/quality-policy.md
   - ../../references/measurement.md
   - ../../references/evidence.json
 script_refs:
@@ -184,6 +185,8 @@ validate が終了コード0になったら、[assign-aio-evaluator](../assign-a
 `skip` だけで `needs_work` になったときは、`return_to` つきの指摘があればその局面へ戻る。指摘がなければ、`skip` の `reason` に書かれた足りない証跡を作る局面へ戻る（写しは reobserve・metrics で作る）。戻る局面を決められなければ利用者に尋ねる。
 
 ## 守ること
+
+- [継続改善基準](../../references/quality-policy.md) に従い、同条件で引用・言及・候補・条件付き推奨・説明の正確さを観測し、出典原文の未照合や欠測を区別する。
 
 - サイトのファイル・公開・外部設定を変えない。書き込むのは `$RUN_JSON` と、同じフォルダの `evidence/` の証跡の写しだけ。
 - 同じ検索語・検索機能・条件の観測のみ前後で比較する。`unknown` を含む条件の比較は参考値であり、同じと断定しない。

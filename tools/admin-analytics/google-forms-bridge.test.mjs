@@ -37,17 +37,25 @@ test('Webhookは受信APIの受付IDまで確認し、停泊ページや不完�
 
 test('公開フォームの質問IDに対応し、複数選択と未回答を保持して管理画面に送る', () => {
   const active = schema.sections.flatMap(section => section.items);
-  const specs = [...active, ...schema.retiredItems];
+  const specs = active;
   const spec = key => specs.find(item => item.key === key);
   assert.equal(schema.sections.length, 4);
-  assert.equal(active.length, 21);
+  assert.equal(active.length, 22);
   assert.equal(schema.retiredItems.length, 3);
-  assert.equal(new Set(specs.map(item => item.verifiedId)).size, 24);
+  const itemId = spec => spec.verifiedId ?? spec.existingId;
+  assert.equal(new Set(specs.map(itemId)).size, 22);
   assert.ok(specs.every(item => Number.isInteger(item.verifiedId)));
   assert.equal(spec('services').options.length, 4);
   assert.equal(spec('services').type, 'CHECKBOX');
   assert.equal(spec('services').other, true);
   assert.equal(spec('message').required, false);
+  assert.equal(spec('recognition_paths').options.length, 17);
+  assert.deepEqual(spec('recognition_paths').options, ['Google検索','Google AI検索','ChatGPT検索','ChatGPT','Claude','Gemini','Grok','Bing検索','Microsoft Copilot','Yahoo!検索','その他のWeb検索','その他の生成AI','SNS','知人・取引先からの紹介','イベント・勉強会','その他','覚えていない・不明']);
+  assert.equal(spec('recognition_paths').required, false);
+  assert.equal(spec('recognition_paths').type, 'CHECKBOX');
+  assert.equal(spec('recognition_paths').other, false);
+  assert.equal(spec('recognition_paths').verifiedId, 1479018867);
+  assert.equal(spec('recognition_paths').introducedAt, '2026-12-21T06:25:02.886Z');
   assert.deepEqual(spec('ai_tools').options, [...site.toolPolicy.tools, '現在AIを利用していない', '分からない']);
   assert.equal(spec('ai_tools').other, true);
   assert.doesNotMatch(site.toolPolicy.tools.join('、'), /\bGroq\b/i);
@@ -71,10 +79,11 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
     meeting: spec('meeting').options[0], candidate_1: '2026/12/22 10:00〜11:00',
     candidate_3: '2026/12/23 14:00〜15:00', meeting_location: 'JR明石駅周辺', intent: [spec('intent').options[3]],
     ai_stage: '業務で一部利用している',
+    recognition_paths: [spec('recognition_paths').options[0], spec('recognition_paths').options[2], spec('recognition_paths').options[12]],
     additional_questions: '社員研修の参加人数について知りたい',
   };
   const items = specs.map(spec => ({
-    getId: () => spec.verifiedId ?? spec.existingId,
+    getId: () => itemId(spec),
     getTitle: () => spec.title,
     getType: () => spec.type,
   }));
@@ -83,7 +92,7 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   }] : []);
   const sandbox = { FormApp: { getActiveForm: () => ({ getItems: () => items, getTitle: () => '確認用フォーム' }) } };
   vm.runInNewContext(readFileSync(new URL('./google-forms-bridge.gs', import.meta.url), 'utf8'), sandbox);
-  const id = key => String(specs.find(spec => spec.key === key).verifiedId ?? specs.find(spec => spec.key === key).existingId);
+  const id = key => String(itemId(specs.find(spec => spec.key === key)));
   const extract = () => JSON.parse(JSON.stringify(sandbox.extractPayload_({
     getItemResponses: () => itemResponses, getId: () => 'sample-intake', getTimestamp: () => new Date('2026-12-19T00:00:00Z'),
   }, { emailId: id('email'), bodyId: id('message'), nameId: id('name'), subjectId: id('services') })));
@@ -95,7 +104,8 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.match(payload.body, /日報の改善について相談したい/);
   assert.deepEqual(payload.metadata.answers.map(answer => answer.id), specs.map(spec => id(spec.key)));
   assert.deepEqual(payload.metadata.answers.find(answer => answer.id === id('ai_tools')).value, fixture.ai_tools);
-  assert.equal(payload.metadata.answers.find(answer => answer.id === id('schedule')).value, '');
+  assert.deepEqual(payload.metadata.answers.find(answer => answer.id === id('recognition_paths')).value, fixture.recognition_paths);
+  assert.ok(payload.metadata.answers.every(answer => !schema.retiredItems.some(item => String(item.verifiedId) === answer.id)));
   assert.equal(payload.metadata.answers.find(answer => answer.id === id('candidate_1')).value, fixture.candidate_1);
   assert.equal(payload.metadata.answers.find(answer => answer.id === id('candidate_2')).value, '');
   assert.equal(payload.metadata.answers.find(answer => answer.id === id('candidate_3')).value, fixture.candidate_3);

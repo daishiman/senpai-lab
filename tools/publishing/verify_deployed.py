@@ -82,6 +82,8 @@ def read_response(url, limit, *, content_signal=None, user_agent="senpai-lab-hea
 
 def asset_content_types(path):
     mime, _ = guess_type(path)
+    if Path(path).name == "rss.xml":
+        return {"application/rss+xml"}
     if Path(path).suffix.lower() in {".js", ".mjs"}:
         return {"text/javascript", "application/javascript"}
     if Path(path).suffix.lower() == ".ico":

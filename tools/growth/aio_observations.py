@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 from knowledge import ROOT, save
 from ai_review import included_allowance, subscription_env
 from public_checks import public_check
+from aio_quality import evaluate, coverage_for, urls_in as answer_urls, is_official as official
+from aio_quality_review import apply_recorded_review
 
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from aio調査 import observe, read_questions, BUYER_QUESTION_IDS
@@ -18,7 +20,7 @@ from aio調査 import observe, read_questions, BUYER_QUESTION_IDS
 QUESTION_ROUTES = {
     'Q101': '/services/', 'Q102': '/contact/', 'Q103': '/works/', 'Q104': '/services/workflows/',
     'Q105': '/about/profile/', 'Q106': '/services/workflows/',
-    'Q107': '/works/hyogo-ai/', 'Q108': '/works/akashi-ai-lab/',
+    'Q107': '/works/hyogo-ai/', 'Q108': '/works/akashi-ai-lab/', 'Q109': '/services/workflows/',
     'Q201': '/services/ai-adoption/', 'Q202': '/services/workflows/', 'Q203': '/services/training/',
     **{f'Q{number}': '/services/workflows/' for number in range(204, 210)},
     'Q210': '/services/ai-adoption/', 'Q211': '/services/training/', 'Q212': '/services/ai-adoption/',
@@ -109,6 +111,7 @@ QUESTION_ROUTES = {
     'Q306': '/works/akashi-ai-lab/',
     'Q307': '/services/workflows/',
     'Q308': '/',
+    'Q309': '/services/workflows/',
 }
 # 現行の依頼先探索。旧質問は同一条件での過去記録照合用に保持する。
 FIXED = ('Q265', 'Q287')
@@ -138,7 +141,7 @@ def reusable(path, question=None):
     if record is None:
         return False
     answer = record.get('回答')
-    if record.get('取得状態') != '取得成功' or record.get('検索状態') != '確認済み':
+    if coverage_for(record) != 'complete':
         return False
     if not isinstance(record.get('質問ID'), str) or not record.get('質問ID'):
         return False
@@ -276,31 +279,24 @@ def observe_week(root, history, origin, end, *, prepare_only):
     return complete
 
 
-def evidence(record, question, origin):
+def evidence(record, question, origin, history=None):
     if record.get('質問') != question['質問'] or record.get('質問ID') != question['質問ID'] or record.get('取得状態') != '取得成功' or record.get('検索状態') != '確認済み':
         return None
     answer = record.get('回答')
     if not isinstance(answer, str) or not answer.strip():
         return None
+    quality = evaluate(record, origin)
+    if history is not None:
+        quality = apply_recorded_review(history, quality)
+    if quality['coverage'] != 'complete':
+        return None
     target = QUESTION_ROUTES[question['質問ID']]
     official_urls = [url for url in answer_urls(answer) if official(url, origin)]
     cited = any(urlsplit(url).path.rstrip('/') == target.rstrip('/') for url in official_urls)
     return {'provider': record.get('AI'), 'question': question['質問'], 'question_id': question['質問ID'],
-            'target_cited': cited, 'official_urls': official_urls[:8], 'answer': answer[:6000],
+            'target_cited': cited, 'official_urls': official_urls[:8], 'answer': answer[:6000], 'quality': quality,
             **({'official_hit': bool(official_urls)} if question['質問ID'] in BUYER_QUESTION_IDS else {})}
 
-
-def answer_urls(answer):
-    """回答のURL出現順を保ち、同じURLの反復は一件として数える。"""
-    return list(dict.fromkeys(url.rstrip('。、.,;:') for url in re.findall(r'https?://[^\s<>\[\]()「」]+', answer)))
-
-
-def official(url, origin):
-    try:
-        parts, base = urlsplit(url), urlsplit(origin)
-        return parts.hostname in (base.hostname, 'www.' + str(base.hostname)) and parts.scheme in ('https', 'http')
-    except (ValueError, TypeError):
-        return False
 
 
 def candidates(history, end, origin):
@@ -318,7 +314,7 @@ def candidates(history, end, origin):
         identifier = record.get('質問ID')
         if identifier not in rows or identifier not in QUESTION_ROUTES:
             continue
-        now = evidence(record, rows[identifier], origin)
+        now = evidence(record, rows[identifier], origin, history)
         if now is None:
             continue
         now['observed_on'] = end.isoformat()
@@ -330,14 +326,23 @@ def candidates(history, end, origin):
             past_record = load_json(past)
             if past_record is None:
                 continue
-            previous = evidence(past_record, rows[identifier], origin)
+            previous = evidence(past_record, rows[identifier], origin, history)
             if previous and previous['provider'] == now['provider']:
+                if not all(previous['quality'][key] == now['quality'][key] for key in ('model', 'instruction_version')):
+                    previous = None
+                    break
                 previous['observed_on'] = past.parent.name
                 break
+            previous = None
         if not previous or previous['provider'] != now['provider']:
+            continue
+        if any(item['quality'].get('confounded') for item in (now, previous)):
             continue
         buyer = identifier in BUYER_QUESTION_IDS
         missing_citation = (not now['official_urls'] and not previous['official_urls']) if buyer else (not now['target_cited'] and not previous['target_cited'])
+        if buyer and any(item['quality']['mention'] is True or item['quality']['candidate'] is True
+                         for item in (now, previous)):
+            missing_citation = False
         if missing_citation or identifier == 'Q104':
             result.append({'scope': 'aio', 'path': QUESTION_ROUTES[identifier], 'question_id': identifier,
                            'reason': ('同じ依頼先探索で公式URLが2回連続未掲載' if buyer else '同一質問の２回の直接出典未確認') if missing_citation else '専門性の説明・事実の一致を比較',
@@ -362,7 +367,7 @@ def current_evidence(history, end, origin, question_id):
     file = folder / f'codex-{question_id}.json'
     record = load_json(file) if file.is_file() else None
     if same_origin_run(folder, origin) and record is not None and question_id in QUESTION_ROUTES:
-        return evidence(record, questions()[question_id], origin)
+        return evidence(record, questions()[question_id], origin, history)
     return None
 
 

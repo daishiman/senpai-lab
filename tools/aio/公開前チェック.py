@@ -6,6 +6,7 @@ import json
 import re
 import sys
 from collections import Counter
+from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
@@ -67,6 +68,14 @@ def compact(text):
     return re.sub(r"\s+", "", text)
 
 
+def recognition_privacy_issues(page):
+    """認知経路を任意に収集するフォームの説明と、公開中の取り扱い方針を照合する。"""
+    visible = compact("".join(page.main_text))
+    required = ("当サイトを知った経路（任意）", "認知経路を個人を識別しない形で集計",
+                "サイト・情報発信の改善", "回答原本や個人を識別できる情報を公開しません")
+    return [f"/privacy/ 認知経路の取り扱い説明がありません。{text}" for text in required if text not in visible]
+
+
 class Page(HTMLParser):
     def __init__(self, html):
         super().__init__()
@@ -76,6 +85,8 @@ class Page(HTMLParser):
         self.ids = []
         self.links = []
         self.canonicals = []
+        self.rss_links = []
+        self.article_dates = []
         self.robots = []
         self.descriptions = []
         self.titles = []
@@ -191,6 +202,10 @@ class Page(HTMLParser):
             self.interest_sections.append(attrs["data-interest-section"])
         if tag == "link" and "canonical" in attrs.get("rel", "").lower().split():
             self.canonicals.append(attrs.get("href"))
+        if tag == "link" and attrs.get("type") == "application/rss+xml" and "alternate" in attrs.get("rel", "").lower().split():
+            self.rss_links.append(attrs.get("href"))
+        if tag == "time" and self._main and "data-article-date" in attrs:
+            self.article_dates.append((attrs["data-article-date"], attrs.get("datetime")))
         if tag == "meta":
             name = attrs.get("name", "").lower()
             prop = attrs.get("property", "").lower()
@@ -336,6 +351,39 @@ def article_citation_issues(page, route):
     if len(set(citations)) != len(citations) or any(url not in page.links for url in citations):
         return [f"{route} 記事の出典に重複、または本文のリンクとの不一致があります。"]
     return []
+
+
+def article_entity(page):
+    return next((item for item in page.entities if isinstance(item, dict) and item.get("@type") == "Article"), None)
+
+
+def valid_article_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def article_lastmod(page):
+    article = article_entity(page)
+    if article is None:
+        return None
+    published = article.get("datePublished")
+    modified = article.get("dateModified")
+    if ("datePublished" in article and not valid_article_date(published)
+            or "dateModified" in article and (not valid_article_date(modified) or not published or modified < published)):
+        raise ValueError("公開日・更新日が正しい暦日または順序になっていません。")
+    expected = []
+    if published:
+        expected.append(("published", published))
+    if modified and modified != published:
+        expected.append(("modified", modified))
+    if page.article_dates != expected:
+        raise ValueError("記事本文と構造化データの公開日・更新日が一致していません。")
+    return modified or published
 
 
 def structured_text(value):
@@ -599,19 +647,27 @@ def robots_issues(content, origin):
     return []
 
 
-def sitemap_urls(content):
+def sitemap_entries(content):
     root = ElementTree.fromstring(content)
     if root.tag.split("}")[-1] != "urlset":
         raise ValueError("サイトマップのルート要素がurlsetではありません。")
-    urls = []
+    entries = {}
     for entry in root:
         locations = entry.findall("{*}loc")
         if entry.tag.split("}")[-1] != "url" or len(locations) != 1 or not (locations[0].text or "").strip():
             raise ValueError("サイトマップのURL要素に不備があります。")
-        urls.append(locations[0].text.strip())
-    if len(set(urls)) != len(urls):
-        raise ValueError("サイトマップのURLが重複しています。")
-    return urls
+        url = locations[0].text.strip()
+        if url in entries:
+            raise ValueError("サイトマップのURLが重複しています。")
+        dates = entry.findall("{*}lastmod")
+        if len(dates) > 1 or dates and not valid_article_date(dates[0].text):
+            raise ValueError("サイトマップのlastmodが正しい暦日になっていません。")
+        entries[url] = dates[0].text if dates else None
+    return entries
+
+
+def sitemap_urls(content):
+    return list(sitemap_entries(content))
 
 
 def public_sitemap_routes(urls, origin):
@@ -640,6 +696,49 @@ def llms_issues(content, origin, routes):
     if len(links) != len(set(links)) or set(links) != available:
         return ["llms.txtの正規URLに欠落・重複・公開ページとの不一致があります。"]
     return []
+
+
+def feed_issues(dist, origin, pages):
+    """公開記事の本文・構造化データ・RSS入口・RSS項目を照合する。"""
+    feed = dist / "rss.xml"
+    expected_links = [f"{origin}/rss.xml"] if origin else []
+    issues = [f"{route} RSSの案内先が公開モードと一致していません。"
+              for route, page in pages.items() if page.rss_links != expected_links]
+    if not origin:
+        return issues + (["プレビューに公開RSSがあります。"] if feed.exists() else [])
+    try:
+        root = ElementTree.fromstring(feed.read_bytes())
+    except (OSError, ElementTree.ParseError) as error:
+        return issues + [f"公開RSSを読み込めません。{error}"]
+    channels = root.findall("channel")
+    if root.tag != "rss" or root.get("version") != "2.0" or len(channels) != 1:
+        return issues + ["RSS 2.0のチャンネルを1件設定してください。"]
+    channel = channels[0]
+    self_links = channel.findall("{http://www.w3.org/2005/Atom}link")
+    if (channel.findtext("link") != origin + "/articles/" or not channel.findtext("title")
+            or not channel.findtext("description") or len(self_links) != 1
+            or self_links[0].attrib != {"href": expected_links[0], "rel": "self", "type": "application/rss+xml"}):
+        issues.append("RSSチャンネルの参照先または説明が不正です。")
+    expected = {origin + route: article_entity(page) for route, page in pages.items()
+                if re.fullmatch(r"/articles/[^/]+/", route)}
+    urls = []
+    for item in channel.findall("item"):
+        url = item.findtext("link")
+        urls.append(url)
+        article = expected.get(url)
+        guid = item.findall("guid")
+        title = item.findtext("title")
+        description = item.findtext("description")
+        if (article is None or not title or title != article.get("headline")
+                or not description or description != article.get("description") or len(guid) != 1
+                or guid[0].text != url or guid[0].get("isPermaLink") != "true"
+                or item.findall("pubDate")):
+            issues.append(f"RSS項目が公開記事の記載と一致していません。{url}")
+        elif pages[url.removeprefix(origin)].heading_texts != [compact(title)]:
+            issues.append(f"RSS項目と読みものの主見出しが一致していません。{url}")
+    if len(urls) != len(set(urls)) or set(urls) != set(expected):
+        issues.append("RSSのURLに公開記事との不一致・欠落・重複があります。")
+    return issues
 
 
 def verify(dist, origin, expected_routes=("/",)):
@@ -673,6 +772,8 @@ def verify(dist, origin, expected_routes=("/",)):
         return file.is_relative_to(dist.resolve()) and file.is_file()
     failures.extend(link_issues(pages, origin, file_exists))
     policies = set(expected_routes) & policy_routes()
+    if "/privacy/" in policies and "/privacy/" in pages:
+        failures.extend(recognition_privacy_issues(pages["/privacy/"]))
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         load_rules(Path(__file__).resolve().parents[2], "site")
@@ -706,15 +807,25 @@ def verify(dist, origin, expected_routes=("/",)):
             failures.extend(llms_issues(llms.read_text(encoding="utf-8"), origin, pages))
         else:
             failures.append("llms.txtをビルドに含めてください。")
+        failures.extend(feed_issues(dist, origin, pages))
 
     try:
-        urls = sitemap_urls(sitemap.read_bytes())
+        entries = sitemap_entries(sitemap.read_bytes())
     except (ElementTree.ParseError, ValueError) as error:
         failures.append(f"サイトマップを読み込めません。{error}")
     else:
         expected = [origin + route for route in pages] if origin else []
-        if sorted(urls) != sorted(expected):
+        if sorted(entries) != sorted(expected):
             failures.append("サイトマップのURLと静的HTMLの出力が一致していません。")
+        if origin:
+            for route, page in pages.items():
+                try:
+                    actual_date = article_lastmod(page)
+                except ValueError as error:
+                    failures.append(f"{route} {error}")
+                else:
+                    if entries.get(origin + route) != actual_date:
+                        failures.append(f"{route} サイトマップのlastmodが記事の公開日・更新日と一致していません。")
 
     return failures, len(pages)
 
@@ -737,7 +848,7 @@ def main():
         print("\n".join(issues), file=sys.stderr)
         return 1
     mode = "本番設定" if args.origin else "プレビュー設定"
-    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・公開文章・サイトマップ・内部リンク・計測識別子・サービス構成と料金表示は正常です。")
+    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・公開文章・サイトマップ・RSS・内部リンク・計測識別子・サービス構成と料金表示は正常です。")
     return 0
 
 

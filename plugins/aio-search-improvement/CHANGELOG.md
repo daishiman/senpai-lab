@@ -2,6 +2,11 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [0.3.0] - 2026-12-21
+
+- 新規記録版2でSEO基盤、回答品質、競合の同条件比較、本人ヒアリング・公開範囲、実測による再検証を契約化。旧版1の閲覧と検査に対応。
+- Bing Search Performance/AI PerformanceとChatGPT Business Hubの公式集計を区別して記録できるようにした。
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

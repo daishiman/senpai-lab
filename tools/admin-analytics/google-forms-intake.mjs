@@ -2,4 +2,6 @@
 import { readFileSync } from 'node:fs';
 import { intakeForm as schema } from './intake-form.mjs';
 const template = readFileSync(new URL('./google-forms-intake.gs', import.meta.url), 'utf8');
-process.stdout.write(template.replace('/* INTAKE_SCHEMA */', JSON.stringify(schema)));
+// 旧回答を管理画面で読むための定義は、公開フォームの設定コードへ入れない。
+const { retiredItems, recognitionAliases, ...activeSchema } = schema;
+process.stdout.write(template.replace('/* INTAKE_SCHEMA */', JSON.stringify(activeSchema)));

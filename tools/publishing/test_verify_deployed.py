@@ -54,6 +54,7 @@ class VerifyDeployedTest(unittest.TestCase):
             dist = Path(directory)
             files = {"robots.txt": ("/robots.txt", "text/plain"),
                      "sitemap.xml": ("/sitemap.xml", "text/xml"),
+                     "rss.xml": ("/rss.xml", "application/rss+xml"),
                      "release-check.txt": ("/release-check.txt", "text/plain"),
                      "build-info.json": ("/build-info.json", "application/json"),
                      "index.html": ("/", "text/html"),
@@ -91,6 +92,7 @@ class VerifyDeployedTest(unittest.TestCase):
             (dist / "images").mkdir()
             files = {"index.html": ("/", "text/html"), "robots.txt": ("/robots.txt", "text/plain"),
                      "sitemap.xml": ("/sitemap.xml", "text/xml"), "_astro/main.js": ("/_astro/main.js", "text/javascript"),
+                     "rss.xml": ("/rss.xml", "application/rss+xml"),
                      "_astro/main.css": ("/_astro/main.css", "text/css"), "images/photo.webp": ("/images/photo.webp", "image/webp")}
             responses = {}
             for file, (route, mime) in files.items():
@@ -104,7 +106,7 @@ class VerifyDeployedTest(unittest.TestCase):
                     raise response
                 return response
             opener.return_value.open.side_effect = fetch
-            for file in ("_astro/main.js", "_astro/main.css", "images/photo.webp"):
+            for file in ("_astro/main.js", "_astro/main.css", "images/photo.webp", "rss.xml"):
                 route, mime = files[file]
                 asset_url = self.origin + route
                 original = responses[asset_url]
