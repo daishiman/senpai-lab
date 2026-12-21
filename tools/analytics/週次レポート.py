@@ -18,7 +18,8 @@ from zoneinfo import ZoneInfo
 
 
 PUBLICATIONS = {"YouTube": "youtube", "note": "note", "X": "x"}
-PAGE_EVENTS = ("page_view", "faq_select", "faq_source_click", "contact_guide_click", "contact_channel_click")
+PAGE_EVENTS = ("page_view", "faq_select", "faq_source_click", "contact_guide_click", "contact_channel_click",
+               "sns_follow_prompt_view", "sns_follow_prompt_click")
 PUBLICATION_EVENTS = tuple(
     f"{channel}_{action}"
     for channel in PUBLICATIONS.values()
@@ -225,8 +226,8 @@ def report_period(name, start, end, data, errors):
     paths = sorted(activity.keys() | overall.keys() | generative.keys())
     if paths:
         lines.extend([
-            "| ページ | 閲覧 | FAQの選択 | FAQの出典 | 相談案内 | 相談窓口 | 検索全体の表示／クリック | 生成AIの表示／クリック |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|",
+            "| ページ | 閲覧 | FAQの選択 | FAQの出典 | 相談案内 | 相談窓口 | SNS案内の表示 | SNS案内からの外部リンククリック | 検索全体の表示／クリック | 生成AIの表示／クリック |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ])
         for path in paths:
             events = activity.get(path, {})

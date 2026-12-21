@@ -1,7 +1,7 @@
 import unittest
 from urllib.error import HTTPError
 
-from search_extended import REPORTS, collect_extended, properties, render_extended
+from search_extended import REPORTS, WEBSITE_REPORTS, collect_extended, properties, render_extended
 
 
 class ExtendedSearchTest(unittest.TestCase):
@@ -16,7 +16,12 @@ class ExtendedSearchTest(unittest.TestCase):
             return {'rows': [{'keys': ['value'] * len(body['dimensions']), 'impressions': 10, 'clicks': 2, 'ctr': 0.2, 'position': 3.4}]}
         records = collect_extended(fetch, 'sc-domain:example.com', 'https://example.com', '2026-12-20',
                                    {'youtube': 'sc-creator-profile:youtube.com/channel/example'})
-        self.assertEqual(len(records), len(REPORTS)*2)
+        self.assertEqual(len(records), len(REPORTS)*2 + len(WEBSITE_REPORTS))
+        audience = [r for r in records if r['dimensions'] == ['country', 'device', 'query']]
+        self.assertEqual(len(audience), 1)
+        self.assertEqual((audience[0]['property'], audience[0]['searchType'], audience[0]['scope']),
+                         ('website', 'web', 'overall'))
+        self.assertEqual(audience[0]['rows'][0]['clicks'], 2)
         self.assertTrue(all('dimensionFilterGroups' in body for url, body in calls if 'sc-domain' in url))
         self.assertTrue(all('dimensionFilterGroups' not in body for url, body in calls if 'sc-creator-profile' in url))
         gen = [r for r in records if r['scope'] == 'generativeAi']

@@ -18,12 +18,14 @@ const numberDays = (start, end) => Math.round((Date.parse(end) - Date.parse(star
 const sum = values => values.reduce((result, value) => result + value, 0);
 const formatValue = (value, metric) => metric.ratio ? rate(value) : finite(value) ? `${number(value)}${metric.unit}` : '未取得';
 
-function link(view, range, metric) {
-  return `/admin/analytics/?${new URLSearchParams({ view, range, metric })}`;
+function link(view, range, metric, audienceRange) {
+  const query = new URLSearchParams({ view, range, metric });
+  if (view === 'audience' && ['7', '28'].includes(audienceRange)) query.set('audience_range', audienceRange);
+  return `/admin/analytics/?${query}`;
 }
 
-function options(items, active, view, range, metric, name) {
-  return `<div class="segment-control" role="group" aria-label="${name === 'range' ? '表示期間' : '表示指標'}">${items.map(([key, label]) => `<a href="${escape(link(view, name === 'range' ? key : range, name === 'metric' ? key : metric))}"${key === active ? ' aria-current="true"' : ''}>${escape(label)}</a>`).join('')}</div>`;
+function options(items, active, view, range, metric, name, audienceRange) {
+  return `<div class="segment-control" role="group" aria-label="${name === 'range' ? '表示期間' : '表示指標'}">${items.map(([key, label]) => `<a href="${escape(link(view, name === 'range' ? key : range, name === 'metric' ? key : metric, audienceRange))}"${key === active ? ' aria-current="true"' : ''}>${escape(label)}</a>`).join('')}</div>`;
 }
 
 function read(trend, indices, key, day) {
@@ -98,8 +100,8 @@ export function trendPage(trend, params = new URLSearchParams(), view = 'trend')
   const chart = lineChart({ title: chartTitle, days: buckets.rows.map(row => row.day), values: buckets.rows.map(row => row.value), format: metric.ratio ? rate : number,
     note: `${start} 〜 ${end}`, showReference: buckets.size === 1, dateLabel: buckets.size === 1 ? '日付' : '期間終了日' });
   const records = dataTable(['日付', metric.label], current.slice().reverse().map(row => [row.day, formatValue(row.value, metric)]), { caption: `${metric.label}の日別の記録（${start} 〜 ${end}）` });
-  return `<section class="history-panel"><div class="panel-top"><div><h2>${escape(metric.label)}の推移</h2><p class="muted">保存済み ${escape(first)} 〜 ${escape(end)}</p></div>${options(RANGES, range, view, range, metricKey, 'range')}</div>
-    ${options(metricKeys.map(key => [key, METRICS[key].label]), metricKey, view, range, metricKey, 'metric')}
+  return `<section class="history-panel"><div class="panel-top"><div><h2>${escape(metric.label)}の推移</h2><p class="muted">保存済み ${escape(first)} 〜 ${escape(end)}</p></div>${options(RANGES, range, view, range, metricKey, 'range', params.get('audience_range'))}</div>
+    ${options(metricKeys.map(key => [key, METRICS[key].label]), metricKey, view, range, metricKey, 'metric', params.get('audience_range'))}
     <div class="history-kpis"><div><span>${periodLabel}（取得分）</span><strong>${formatValue(now.value, metric)}</strong><small>${now.count}/${now.total}日取得</small></div><div><span>前の同期間</span><strong>${formatValue(before.value, metric)}</strong><small>${before.total ? `${before.count}/${before.total}日取得` : '比較期間なし'}</small></div><div><span>増減</span><strong class="${finite(difference) && difference > 0 ? 'trend-up' : finite(difference) && difference < 0 ? 'trend-down' : ''}">${escape(deltaText)}</strong><small>${range === 'all' ? '最初の記録から表示' : '同じ日数が取得済みの場合に比較'}</small></div></div>
     ${chart}<p class="muted">${buckets.size > 1 ? `グラフは${buckets.size}日単位。欠測のある区間と端の短い区間は空欄です。` : '値のない日は未取得です。'}${metric.average ? ' 日ごとの人数の平均で、期間内の重複のない人数ではありません。' : ''}</p>${buckets.size > 1 ? `<details class="more history-records"><summary>日別の記録をすべて表示（${current.length}日）</summary>${records}</details>` : ''}</section>`;
 }

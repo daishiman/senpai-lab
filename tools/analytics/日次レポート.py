@@ -23,6 +23,9 @@ from 週次レポート import (
 
 
 CATALOG = Path(__file__).resolve().parents[2] / "site/src/data/interest.json"
+sys.path.insert(0, str(CATALOG.parents[3] / 'tools/growth'))
+from visitor_profile import collect_ga_profile
+
 SCOPE = {
     "analytics": "https://www.googleapis.com/auth/analytics.readonly",
     "search": "https://www.googleapis.com/auth/webmasters.readonly",
@@ -56,7 +59,7 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
     endpoint = f"https://analyticsdata.googleapis.com/v1beta/properties/{property_id}:runReport"
     site_filter = {"filter": {"fieldName": "hostName", "stringFilter": {"matchType": "EXACT", "value": hostname}}}
 
-    def report(dimensions, metrics, *, start=day, events=(), limit=250):
+    def report(dimensions, metrics, *, start=day, events=(), article_sections=True, limit=250):
         payload = {
             "dateRanges": [{"startDate": start.isoformat(), "endDate": day.isoformat()}],
             "dimensions": [{"name": name} for name in dimensions],
@@ -67,7 +70,7 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
         }
         if events:
             event_filter = {"filter": {"fieldName": "eventName", "inListFilter": {"values": events}}}
-            if article_prefix := catalog.get("articleSectionPrefix"):
+            if article_sections and (article_prefix := catalog.get("articleSectionPrefix")):
                 article_filter = {"filter": {"fieldName": "eventName", "stringFilter": {
                     "matchType": "FULL_REGEXP",
                     "value": r"interest_(section_view|20s)_" + re.escape(article_prefix) + r"[1-9][0-9]*",
@@ -149,6 +152,7 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
         data["campaigns"] = []
         data["campaign_status"] = "unavailable"
     del limited[campaign_start:]
+    data["visitor_profile"] = collect_ga_profile(report, limited)
     return data
 
 
@@ -193,6 +197,27 @@ def render(day, origin, data, catalog):
         ])
     else:
         lines.extend(["", "訪問者の端末・初回再訪区分は未登録または取得できません。"])
+    profile_labels = {
+        "countries": "国・地域", "regions": "都道府県・州", "cities": "市区町村",
+        "browsers": "ブラウザ", "operating_systems": "OS", "channels": "流入チャネル", "sources": "流入元・経路",
+        "landings": "入口ページ",
+        "hours": "時間帯（GA4のタイムゾーン）", "region_landings": "地域と入口ページ",
+        "channel_landings": "チャネルと入口ページ", "source_landings": "流入元・経路と入口ページ",
+    }
+    for key, record in data.get("visitor_profile", {}).items():
+        title = profile_labels[key]
+        if record["status"] != "ok":
+            lines.extend(["", f"- {title}　" + {"no_rows": "取得行なし", "limited": "取得制限あり"}.get(record["status"], "取得未確認")])
+            continue
+        if key == "hours":
+            table(title, ("時間", "訪問開始イベント"), [
+                (safe_cell(keys[0]), int(counts[0])) for keys, counts in record["rows"]
+            ])
+            continue
+        table(title, ("区分", "セッション", "エンゲージメントのあったセッション"), [
+            (safe_cell(" / ".join(keys)), int(counts[0]), int(counts[1]))
+            for keys, counts in record["rows"][:20]
+        ])
     for key, title, metric in (("landing_sources", "入口ページ別の流入元", "セッション"),
                                ("page_sources", "閲覧ページ別のセッション流入元", "閲覧回数")):
         table(title, ("ページ", "流入元", "経路", metric), [
@@ -265,7 +290,7 @@ def render(day, origin, data, catalog):
          f"{rate:.1%}" if rate is not None else "—")
         for path, label, views, reads, rate in section_rows
     ])
-    table("FAQと相談の反応", ("ページ", "FAQの選択", "出典リンク", "相談の案内", "相談窓口"), [
+    table("FAQ・相談・SNS案内の反応", ("ページ", "FAQの選択", "出典リンク", "相談の案内", "相談窓口", "SNS案内表示", "SNS案内からの外部リンククリック"), [
         (safe_cell(path), *(events.get((path, event), "—") for event in PAGE_EVENTS[1:]))
         for path in sorted({path for path, event in events if event in PAGE_EVENTS[1:]})
     ])

@@ -15,6 +15,7 @@ const { pathname } = Astro.props
 
 <nav class="social-dock" aria-label="SNSと相談">
   <div class="frame dock-inner">
+    <p class="dock-follow" data-sns-follow-prompt><span>AI情報を</span><span>フォロー</span></p>
     <SocialLinks label="SNS" links={primarySocialLinks} variant="dock" />
     <SiteLink class="dock-contact" href="/contact/" data-interest-link="dock_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>{site.contact.label}</SiteLink>
   </div>
@@ -90,6 +91,7 @@ const { pathname } = Astro.props
     border-top: 1px solid var(--border);
   }
   .dock-inner { display: flex; align-items: center; justify-content: space-between; gap: .5rem; height: 100%; width: min(calc(100% - 2rem), var(--site-frame)); }
+  .dock-follow { display: none; }
   .social-dock :global(.dock-links) { display: none; align-items: center; flex-wrap: nowrap; min-width: 0; gap: 0; }
   .social-dock[data-show-sns] :global(.dock-links) { display: flex; }
   /* 狭い画面では優先度の低いSNSから省く。すべてのSNSはフッターと代表紹介に載せている。 */
@@ -119,7 +121,7 @@ const { pathname } = Astro.props
   /* 右端の縦列、本文の余白、フッターの表示を同じ条件で切り替える。 */
   @media screen and (min-width: 1200px) and (min-height: 600px) {
     :global(:root) { --dock-block: 0px; --frame-gutter: clamp(4rem, 5.5vw, 6rem); }
-    :global(.footer-brand > .social-links) { display: none; }
+    :global(.footer-brand > :is(.social-links, .footer-social-guide)) { display: none; }
     .social-dock {
       inset: 50% 0 auto auto;
       height: auto;
@@ -131,6 +133,15 @@ const { pathname } = Astro.props
       box-shadow: 0 .5rem 1.6rem #17292518;
     }
     .dock-inner { display: block; width: auto; height: auto; margin: 0; }
+    .dock-follow {
+      display: block;
+      margin: .25rem .3rem .1rem;
+      color: var(--muted);
+      font-size: .7rem;
+      line-height: 1.5;
+      text-align: center;
+    }
+    .dock-follow span { display: block; white-space: nowrap; }
     .social-dock :global(.dock-links) { display: flex; flex-direction: column; }
     .social-dock :global(.dock-links li:nth-child(n)) { display: block; }
     .dock-contact { display: none; }

@@ -65,10 +65,10 @@ export const ADMIN_PAGES = [
   },
   {
     id: 'audience',
-    label: '閲覧の様子',
+    label: '訪問者の傾向',
     group: '閲覧と相談',
-    title: '閲覧の様子',
-    description: '訪問者数の推移と、端末・初回訪問・再訪の内訳を確認します。',
+    title: '訪問者の傾向',
+    description: '地域、時間帯、端末、ブラウザ、流入経路と入口ページから、訪問者の関心を確かめます。',
   },
   {
     id: 'contacts',

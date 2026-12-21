@@ -21,6 +21,7 @@ from analytics_history import saving_analysis
 from search_visibility import summary as search_visibility_summary
 from search_rounds import summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings
 from operating_schedule import schedule_summary
+from visitor_profile import build_profile
 
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
@@ -853,10 +854,59 @@ def latest_ai(history, end):
     return {'status': 'pending', 'detail': '週次のAI分析待ち'}
 
 
+def visitor_candidates(profile, configured):
+    """集計の母数が揃った観測を、次の検証候補として扱う。"""
+    period = profile['periods']['28']
+    ga = period['ga']
+    dates = f'{period["ga_start"]}〜{period["ga_end"]}（直近28日）'
+    result = []
+    for key, label in (('region_landings', '地域'), ('channel_landings', '流入チャネル')) if 'GA4' in configured else ():
+        report = ga[key]
+        if report['days']['ok'] < 7 or report['total'] < 20:
+            continue
+        row = next((row for row in report['rows'] if row['sessions'] >= 5 and row['engaged_sessions'] > 0
+                    and row['keys'][-1].startswith('/') and all(value and value != '(not set)' for value in row['keys'])), None)
+        if row is None:
+            continue
+        group = ' / '.join(row['keys'][:-1])
+        path = row['keys'][-1]
+        reason = f'{group}から{path}への訪問が{row["sessions"]:g}件、エンゲージメントのあった訪問が{row["engaged_sessions"]:g}件あります。'
+        result.append(item(f'audience-{key}', 'content', f'{label}別に閲覧された入口ページの内容を確かめる', reason,
+                           '対象ページが依頼者の疑問に答えているか確認し、公開済みの実践例や相談への導線を点検します。変更後の同じ区分の訪問・反応を比較します。',
+                           '同一地域・流入チャネルの入口セッションとエンゲージメント',
+                           [dates, f'GA4 実測{report["days"]["ok"]}日', reason],
+                           impact=0.6, confidence=0.65, urgency=0.4, effort='small', automation='manual'))
+    hours = ga['hours']
+    timing = period['timing']
+    if 'GA4' in configured and hours['days']['ok'] >= 7 and hours['total'] >= 20 and timing['timezone']:
+        slots = [sum(row['slots'][index] for row in timing['weekdays']) for index in range(4)]
+        peak = max(range(4), key=lambda index: slots[index])
+        label = f'{peak * 6:02d}〜{(peak + 1) * 6:02d}時'
+        result.append(item('audience-publishing-time', 'article', '訪問の多い時間帯で発信の効果を検証する',
+                           f'{label}の訪問開始は{slots[peak]:g}件（{timing["timezone"]}）です。',
+                           '公開頻度を維持し、候補の時間帯と別の時間帯で同種の発信を比較します。訪問・閲覧・相談への反応を観測します。',
+                           '時間帯別訪問開始数・相談につながる反応',
+                           [dates, f'GA4実測{hours["days"]["ok"]}日', f'{label} {slots[peak]:g}件'],
+                           impact=0.5, confidence=0.6, urgency=0.4, effort='small', automation='manual'))
+    search = period['search']['country_device_queries']
+    if 'Search Console' in configured and search['days']['ok'] >= 7 and search['total'] >= 50:
+        row = next((row for row in search['rows'] if row['impressions'] >= 20 and row['keys'][2].strip()), None)
+        if row:
+            country, device, query = row['keys']
+            reason = f'{country}・{device}の「{query}」が検索表示{row["impressions"]:g}回、クリック{row["clicks"]:g}回です。'
+            result.append(item('audience-search-intent', 'search', '国・端末別に見られている検索語の意図を確認する',
+                               reason, '検索語と掲載ページの対応を確認し、読者の疑問に関連する公開済みの実践や説明を点検します。同じ検索条件で再観測します。',
+                               '同一検索語・国・端末の表示回数とクリック数',
+                               [f'{period["search_start"]}〜{period["search_end"]}', f'Search Console実測{search["days"]["ok"]}日', reason],
+                               impact=0.6, confidence=0.65, urgency=0.4, effort='small', automation='manual'))
+    return result
+
+
 def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=False, history=HISTORY, root=ROOT, observation_day=None):
     from history_view import monitor_timeline
     trend = daily_trend(origin, end, ga_end, history=history)
     acquisition_data = acquisition(analysis)
+    profile = build_profile(history, origin, ga_end or end, end)
     aio = aio_summary(history, origin, end, root)
     visibility = search_visibility_summary(history, origin, observation_day or date.today(), root)
     aio['visibility'] = visibility
@@ -875,6 +925,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
     targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end)
+    candidate_rows.extend(visitor_candidates(profile, configured))
     article_decided_today = any(row.get('weekEnd') == day.isoformat() and row.get('status') in ('updated', 'skipped', 'rejected') for row in readings)
     schedule = schedule_summary(day, article_decided_today=article_decided_today)
     due_reviews = [review for review in schedule['review_dates'] if review <= day.isoformat()]
@@ -945,7 +996,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    [f'API取得 {api_days}/7日・実測 {destination.get("click_destination_days",0)}/7日'],
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
     recommendations = rank(candidate_rows)
-    result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data,
+    result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
               'aio': aio, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,
               'history': {'database': None, 'monitoring': monitoring}}

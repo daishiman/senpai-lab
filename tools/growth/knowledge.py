@@ -13,6 +13,7 @@ HISTORY = ROOT / 'knowledge/local'
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import atomic_write, write_json
 from analytics_history import record_file, upsert_analysis, upsert_daily
+from visitor_profile import retain_measurement, profile_record
 
 
 def save(path, value):
@@ -86,6 +87,12 @@ def archive_ga(day, origin, data):
     for key in ('devices', 'new_returning'):
         if key in data:
             content[key] = data[key]
+    previous = profile_record(HISTORY, day, origin, 'ga4').get('visitor_profile')
+    previous = previous if isinstance(previous, dict) else {}
+    if previous or 'visitor_profile' in data:
+        content['visitor_profile'] = {**previous, **{
+            key: retain_measurement(previous.get(key), record) for key, record in data.get('visitor_profile', {}).items()
+        }}
     content['audience_status'] = data.get('audience_status', 'unavailable')
     content['campaign_status'] = data.get('campaign_status', 'unavailable')
     # 本人が発信リンクに付与する公開用のキャンペーン名だけを保持する。
@@ -112,8 +119,17 @@ def archive_search(day, origin, scope, data):
     report = {
         'date': day.isoformat(), 'origin': origin, 'limited': data.limited, 'rows': data.rows,
     }
-    if getattr(data, 'extended', None) is not None:
-        report['extended'] = data.extended
+    previous = profile_record(HISTORY, day, origin, scope).get('extended')
+    previous = previous if isinstance(previous, list) else []
+    extended = getattr(data, 'extended', None)
+    if previous or extended is not None:
+        def identity(record):
+            return (record.get('property'), record.get('searchType'), record.get('scope'), tuple(record.get('dimensions', [])))
+        by_key = {identity(record): record for record in previous if isinstance(record, dict) and isinstance(record.get('dimensions'), list)}
+        for record in extended or []:
+            key = identity(record)
+            by_key[key] = retain_measurement(by_key.get(key), record)
+        report['extended'] = list(by_key.values())
     save(HISTORY / 'daily' / day.isoformat() / f'{scope}.json', report)
     upsert_daily(HISTORY, day.isoformat(), origin, scope, report)
 
