@@ -4,10 +4,13 @@ from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from base64 import urlsafe_b64encode
 import json
+import math
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
+from urllib.parse import quote
 
 from hourly_remote import ROOT, ORIGIN, JST, SCOPES, ERRORS, query, verify_storage, Cloudflare, DATABASE, required
 from hourly_measurements import request_api
@@ -16,6 +19,7 @@ from 週次レポート import search_report
 from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
 from insights import improvement_targets, rank
+from search_rounds import ranking_goals
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
 
@@ -108,6 +112,47 @@ def recent_changes(client, database, day):
     return [{**json.loads(row['payload_json']), 'period_end': row['record_key'].split('/')[1]} for row in rows]
 
 
+def priority_search(fetch, property_id, end):
+    """確定済みSearch Consoleの指定語別平均掲載順位。実際の自然検索の順位は別に観測する。"""
+    goals = ranking_goals()
+    start = end - timedelta(days=goals['stableDays'] - 1)
+    targets = goals['web']
+    result = {'source': 'search-console-overall-web', 'metric': 'average_position',
+              'start': start.isoformat(), 'end': end.isoformat(), 'targets': targets,
+              'stable_days': goals['stableDays'], 'status': 'unavailable', 'rows': []}
+    normalized = {''.join(target['query'].split()).casefold(): target['id'] for target in targets}
+    expression = '(?i)^(?:' + '|'.join(r'\s*'.join(re.escape(word) for word in target['query'].split()) for target in targets) + ')$'
+    endpoint = 'https://www.googleapis.com/webmasters/v3/sites/' + quote(property_id, safe='') + '/searchAnalytics/query'
+    try:
+        response = fetch(endpoint, {'startDate': start.isoformat(), 'endDate': end.isoformat(),
+            'type': 'web', 'scope': 'overall', 'dataState': 'final', 'dimensions': ['date', 'query'],
+            'rowLimit': 1000, 'dimensionFilterGroups': [{'filters': [
+                {'dimension': 'page', 'operator': 'includingRegex', 'expression': '^' + re.escape(ORIGIN) + '/'},
+                {'dimension': 'query', 'operator': 'includingRegex', 'expression': expression}]}]})
+        rows = response.get('rows', [])
+        if not isinstance(rows, list) or len(rows) >= 1000:
+            return result
+        observed = []
+        seen = set()
+        for row in rows:
+            observed_day, observed_query = row['keys']
+            day = date.fromisoformat(observed_day)
+            identifier = normalized.get(''.join(observed_query.split()).casefold())
+            values = [row[key] for key in ('impressions', 'clicks', 'position')]
+            if (identifier is None or not start <= day <= end or (observed_day, observed_query) in seen
+                    or not all(type(value) in (int, float) and math.isfinite(value) and value >= 0 for value in values)
+                    or values[0] <= 0 or values[2] < 1):
+                raise ValueError('重点検索語の確定集計が不正です')
+            seen.add((observed_day, observed_query))
+            observed.append({'id': identifier, 'date': observed_day, 'query': observed_query,
+                             'impressions': values[0], 'clicks': values[1], 'average_position': values[2]})
+        result.update(status='ok' if observed else 'no_rows', rows=sorted(observed, key=lambda row: (row['date'], row['id'], row['query'])))
+    except ERRORS:
+        # 取得不能は順位や表示回数ゼロに変換せず、他の判断資料は届ける。
+        pass
+    return result
+
+
 def packet(client, database, now, analysis, results, commit):
     targets = improvement_targets(analysis['opportunities'], [], recent_changes(client, database, now.date()), now.date())
     executable = {target['id']: target for target in targets if target['executable']}
@@ -171,6 +216,7 @@ def run(env):
     analysis = analyze(ORIGIN, search_end, ga_end)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)
+    evidence['priority_search'] = priority_search(fetch, config['search_property'], search_end)
     # 全資料を非公開D1に保存。公開CIログには個別集計・提案を出さない。
     query(client, database, '''INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES(?,?,?,?)
          ON CONFLICT(kind,record_key) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at''',

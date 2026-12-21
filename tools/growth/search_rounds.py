@@ -34,6 +34,21 @@ def web_catalog(root=ROOT):
     return catalog
 
 
+def ranking_goals(root=ROOT):
+    """本人指定の最上位目標を、既存の観測IDと原検索語で識別する。"""
+    data = json.loads((root / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))
+    goals = data['rankingGoals']
+    focused = {identifier for cluster in data['clusters'] for identifier in cluster.get('focus', {}).get('web', {})}
+    catalog = web_catalog(root)
+    identifiers = goals['web']
+    if (not isinstance(identifiers, list) or not identifiers or len(set(identifiers)) != len(identifiers)
+            or any(identifier not in catalog or identifier not in focused for identifier in identifiers)
+            or type(goals['stableDays']) is not int or goals['stableDays'] < 1):
+        raise ValueError('検索順位目標の設定を確認してください')
+    return {'web': [{'id': identifier, 'query': catalog[identifier]['検索語']} for identifier in identifiers],
+            'startOn': date.fromisoformat(goals['startOn']), 'stableDays': goals['stableDays']}
+
+
 def priority_intents(root=ROOT):
     """公開する検索意図と観測IDを照合し、編集・観測で共通の優先方針を使う。"""
     data = json.loads((root / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))
@@ -72,6 +87,8 @@ FOCUS_ORDER = {cluster['id']: index for index, cluster in enumerate(PRIORITY_INT
 HOURS = SEARCH_HOURS
 QUESTION_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, frequency in cluster['focus']['ai'].items() if frequency == 'fixed')
 WEB_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, frequency in cluster['focus']['web'].items() if frequency == 'fixed')
+RANKING_GOALS = ranking_goals()
+RANKING_WEB_IDS = tuple(row['id'] for row in RANKING_GOALS['web'])
 FOCUSED_WEB_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['web'])
 FOCUSED_QUESTION_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['ai'])
 REFERENCE_WEB_IDS = (frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 'S146'}) - FOCUSED_WEB_IDS) | frozenset(
@@ -173,6 +190,10 @@ def topic_selection(qrows, day, hour):
     return [rotation[search_rotation_index(day, hour) % len(rotation)]] if rotation else []
 
 
+def fixed_web_for(day):
+    return set(WEB_FIXED) | (set(RANKING_WEB_IDS) if day >= RANKING_GOALS['startOn'] else set())
+
+
 def plan(root, day, hour):
     qrows, wrows = questions(root), web_catalog(root)
     regional = region_rotation(root)
@@ -181,11 +202,12 @@ def plan(root, day, hour):
             [group['ai'] for group in regional.values()], day, hour) + topic_selection(qrows, day, hour)
     if day >= BRAND_DAILY_START and hour == DAILY_HOUR and brand_service_review.QUESTION_ID not in ai:
         ai.append(brand_service_review.QUESTION_ID)
-    return (
-        ai,
-        regional_selection(set(wrows) & REGIONAL_WEB_IDS, WEB_FIXED,
-            [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour),
-    )
+    web = regional_selection(set(wrows) & REGIONAL_WEB_IDS, WEB_FIXED,
+            [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour)
+    if day >= RANKING_GOALS['startOn']:
+        # 最重点語を先に観測し、既存の固定・地域巡回も維持する。
+        web = [*RANKING_WEB_IDS, *(identifier for identifier in web if identifier not in RANKING_WEB_IDS)]
+    return ai, web
 
 
 def slot(now):
@@ -194,10 +216,12 @@ def slot(now):
 
 def plan_version_for(day):
     if day >= BRAND_DAILY_START:
-        return BRAND_DAILY_PLAN_VERSION if day >= SEARCH_DAILY_FROM else QUALITY_PLAN_VERSION + '-brand-service'
-    if day < QUALITY_START:
-        return PLAN_VERSION
-    return QUALITY_PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
+        version = BRAND_DAILY_PLAN_VERSION if day >= SEARCH_DAILY_FROM else QUALITY_PLAN_VERSION + '-brand-service'
+    elif day < QUALITY_START:
+        version = PLAN_VERSION
+    else:
+        version = QUALITY_PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
+    return version + '-ranking-goals' if day >= RANKING_GOALS['startOn'] else version
 
 
 def access_limited(reason):
@@ -216,7 +240,7 @@ def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
     fixed_questions = set(QUESTION_FIXED) | ({brand_service_review.QUESTION_ID} if day >= BRAND_DAILY_START else set())
     by_query = {}
     for row in observations(history, origin, day, root):
-        if row['id'] not in fixed_questions | set(WEB_FIXED) or row['slot'] != DAILY_HOUR:
+        if row['id'] not in fixed_questions | fixed_web_for(day) or row['slot'] != DAILY_HOUR:
             continue
         by_query.setdefault((row['provider'], row['id']), []).append(row)
     changed = {'ai': set(), 'web': set()}
@@ -237,7 +261,7 @@ def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
             if not isinstance(reason, str) or access_limited(reason) or not any(word in reason for word in ('TimeoutError', '制限時間', '接続', '途中', '一時')):
                 continue
             if provider == 'google':
-                for identifier in set(regular.get('web_queries', [])) & set(WEB_FIXED):
+                for identifier in set(regular.get('web_queries', [])) & fixed_web_for(day):
                     if not any(observed_web_record(folder / f'{mode}-{identifier}.json', ws[identifier]) for mode in ('google', 'web')):
                         changed['web'].add(identifier)
             elif provider in BROWSER_PROVIDERS and provider != 'copilot-web':
@@ -246,7 +270,10 @@ def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
                     if not any(reusable(folder / f'{mode}-{identifier}.json', qs[identifier]) for mode in modes):
                         changed['ai'].add(identifier)
     # 調査を増やす場合も重点地域の優先順と固定IDを使い、各種最大2件に絞る。
-    return tuple(sorted(changed[kind], key=lambda identifier: (identifier != brand_service_review.QUESTION_ID, focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
+    priority = {brand_service_review.QUESTION_ID}
+    if day >= RANKING_GOALS['startOn']:
+        priority.update(RANKING_WEB_IDS)
+    return tuple(sorted(changed[kind], key=lambda identifier: (identifier not in priority, focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
 
 
 def folder_for(history, day, hour):
@@ -727,7 +754,7 @@ def summarize(history, origin, day, root=ROOT):
     question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED or (day >= BRAND_DAILY_START and identifier == brand_service_review.QUESTION_ID),
                       'focus': FOCUS_BY_ID.get(identifier), 'path': QUESTION_ROUTES[identifier], **question_profile(qs[identifier])}
                      for identifier in sorted(MONITORED_QUESTION_IDS)]
-    web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in WEB_FIXED,
+    web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in fixed_web_for(day),
                  'focus': FOCUS_BY_ID.get(identifier), 'path': ws[identifier]['照合先']}
                 for identifier in sorted(MONITORED_WEB_IDS)]
     runs = []
@@ -754,7 +781,7 @@ def summarize(history, origin, day, root=ROOT):
             fixed_questions = set(QUESTION_FIXED) | ({brand_service_review.QUESTION_ID} if run_day >= BRAND_DAILY_START else set())
             matches = (status['slot'] == 19 and bool(qids or sids)
                        and len(qids) == len(set(qids)) <= 2 and set(qids) <= fixed_questions
-                       and len(sids) == len(set(sids)) <= 2 and set(sids) <= set(WEB_FIXED))
+                       and len(sids) == len(set(sids)) <= 2 and set(sids) <= fixed_web_for(run_day))
         else:
             matches = status.get('questions') == expected_questions and status.get('web_queries') == expected_web
         active = status.get('plan_version') == plan_version_for(run_day) and matches

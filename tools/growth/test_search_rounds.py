@@ -41,6 +41,8 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(self.web['S204']['照合先'], '/services/ai-adoption/')
         self.assertEqual({self.web[key]['検索語'] for key in r.WEB_FIXED if key in ('S135', 'S136', 'S137')},
                          {'明石 AI 業務効率化', '明石 AI 導入支援', '明石 AI'})
+        self.assertEqual(r.RANKING_WEB_IDS, ('S137', 'S027'))
+        self.assertEqual({row['query'].lower() for row in r.RANKING_GOALS['web']}, {'明石 ai', '兵庫 ai'})
         seen_q, seen_s = set(), set()
         for offset in range(40):
             for hour in r.HOURS:
@@ -48,11 +50,15 @@ class SearchRoundsTest(unittest.TestCase):
                 if DAY + timedelta(days=offset) >= r.BRAND_DAILY_START and hour == r.DAILY_HOUR:
                     self.assertIn('Q101', qs)
                     self.assertIn(len(set(qs)), (10, 11))
-                    self.assertEqual(len(set(ss)), 14)
                 else:
-                    self.assertEqual((len(set(qs)),len(set(ss))), (10,14))
+                    self.assertEqual(len(set(qs)), 10)
+                if DAY + timedelta(days=offset) >= r.RANKING_GOALS['startOn']:
+                    self.assertIn(len(set(ss)), (14, 15))
+                    self.assertEqual(tuple(ss[:2]), r.RANKING_WEB_IDS)
+                else:
+                    self.assertEqual(len(set(ss)), 14)
                 self.assertTrue(set(r.QUESTION_FIXED) <= set(qs))
-                self.assertTrue(set(r.WEB_FIXED) <= set(ss))
+                self.assertTrue(r.fixed_web_for(DAY+timedelta(days=offset)) <= set(ss))
                 for region, group in r.region_rotation(r.ROOT).items():
                     self.assertTrue(set(group['ai']) & set(qs), region)
                     self.assertTrue(set(group['web']) & set(ss), region)
@@ -71,6 +77,20 @@ class SearchRoundsTest(unittest.TestCase):
             self.assertRegex(self.web[identifier]['検索語'], '明石|神戸|兵庫|加古川|姫路')
         self.assertIsNone(r.slot(NOW.replace(hour=6)))
         self.assertEqual(r.slot(NOW.replace(hour=14)),13)
+
+    def test_ranking_goals_reject_invalid_configuration(self):
+        path = self.history / 'site/src/data/search-intents.json'
+        path.parent.mkdir(parents=True)
+        source = json.loads((r.ROOT / 'site/src/data/search-intents.json').read_text())
+        for invalid in ([], ['S999'], ['S137', 'S137'], 'S137'):
+            with self.subTest(ids=invalid), patch.object(r, 'web_catalog', return_value=self.web):
+                write_json(path, {**source, 'rankingGoals': {**source['rankingGoals'], 'web': invalid}})
+                with self.assertRaises(ValueError):
+                    r.ranking_goals(self.history)
+        with patch.object(r, 'web_catalog', return_value=self.web):
+            write_json(path, {**source, 'rankingGoals': {**source['rankingGoals'], 'stableDays': 0}})
+            with self.assertRaises(ValueError):
+                r.ranking_goals(self.history)
 
     def test_bing_and_copilot_have_distinct_fixed_daily_observations(self):
         day = date(2026, 12, 28)
@@ -140,7 +160,8 @@ class SearchRoundsTest(unittest.TestCase):
             qs, ss = r.plan(r.ROOT, day + timedelta(days=offset), 13)
             self.assertIn('Q101', qs)
             self.assertIn(len(set(qs)), (10, 11))
-            self.assertEqual(len(set(ss)), 14)
+            self.assertIn(len(set(ss)), (14, 15))
+            self.assertTrue(set(r.RANKING_WEB_IDS) <= set(ss))
             seen_q.update(qs)
             seen_s.update(ss)
         self.assertEqual(seen_q, r.MONITORED_QUESTION_IDS)
@@ -159,7 +180,7 @@ class SearchRoundsTest(unittest.TestCase):
         regular.joinpath('status.json').unlink()
         with patch.object(r, 'browser_batch', return_value={}), patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
             recovered = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now.replace(hour=19))
-        self.assertEqual((recovered['slot'], recovered['mode'], recovered['plan_version']), (19, 'catchup', r.BRAND_DAILY_PLAN_VERSION))
+        self.assertEqual((recovered['slot'], recovered['mode'], recovered['plan_version']), (19, 'catchup', r.plan_version_for(day)))
         self.assertEqual(recovered['questions'], r.plan(r.ROOT, day, 13)[0])
 
     def test_supplemental_selects_only_changed_fixed_queries(self):
