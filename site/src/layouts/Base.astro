@@ -63,6 +63,7 @@ const structuredData = !site.preview && entity
     {canonical && (
       <>
         <link rel="canonical" href={canonical} />
+        <link rel="alternate" type="application/rss+xml" title={`${site.brand} 読みもの`} href={canonicalUrl('/rss.xml')} />
         <link rel="describedby" href={canonicalUrl('/llms.txt')} type="text/plain" />
         <meta property="og:url" content={canonical} />
         <meta property="og:type" content={socialType} />

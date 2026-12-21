@@ -41,6 +41,39 @@ class WeeklyScheduledTest(unittest.TestCase):
                     weekly.merge_article_pr(self.path)
                 cmd.assert_called_once()
 
+    def test_new_article_cannot_merge_after_owner_withdraws_permission(self):
+        import owner_interview
+        base = Path(self.temp.name)
+        history = base / 'knowledge/local'
+        self.record['branch'] = 'feat/weekly-2026-12-21'
+        self.info['headRefName'] = self.record['branch']
+        self.path.write_text(json.dumps(self.record))
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'command', return_value=json.dumps(self.info)) as cmd:
+            with self.assertRaisesRegex(ValueError, '本人確認'):
+                weekly.merge_article_pr(self.path)
+            cmd.assert_called_once()
+        interview = owner_interview.request(history, 'weekly-article', '2026-12-21', '記事', {
+            'services': {'workflows': '支援'}, 'article_targets': {}, 'sources': {'source-a': {}}})
+        confirmed = owner_interview.record_answers(history, interview['id'], {'approved': True,
+            'confirmation': 'テスト本人確認', 'answers': dict.fromkeys(interview['questions'], '確認済み'),
+            'public_answer_keys': ['intent'], 'public_scope': {'description': '記事公開', 'service': 'workflows',
+                'article_target': None, 'sources': ['source-a']}})
+        version = owner_interview.publication_version(confirmed, owner_interview.approved_context(history, confirmed))
+        self.record['interview_authorizations'] = {'site/src/data/weekly-readings.json': {'interview_id': interview['id'], 'interview_version': version}}
+        self.path.write_text(json.dumps(self.record))
+        def command(*args, **kwargs):
+            if args[1:3] == ('pr', 'view'):
+                return json.dumps(self.info)
+            if args[1:3] == ('pr', 'checks'):
+                owner_interview.record_answers(history, interview['id'], {'approved': False})
+                return ''
+            raise AssertionError('撤回後に外部統合を実行しました')
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'command', side_effect=command) as cmd:
+            with self.assertRaisesRegex(ValueError, '本人確認'):
+                weekly.merge_article_pr(self.path)
+            self.assertEqual(cmd.call_count, 2)
+        self.assertEqual(json.loads(self.path.read_text())['status'], 'submitted')
+
     def test_skips_older_records_and_non_article_improvements(self):
         self.path.write_text(json.dumps({'status': 'submitted'}))
         with patch.object(weekly, 'command') as cmd:

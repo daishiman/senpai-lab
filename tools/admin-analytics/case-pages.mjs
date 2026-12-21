@@ -62,7 +62,7 @@ export function renderReachSummary(context, snapshot) {
   if (ready(context)) {
     const rows = context.inflows ?? [];
     const known = rows.filter(row=>row.label!=='不明').reduce((sum,row)=>sum+row.current.registered,0);
-    outcomes = `<section><h2>有効相談が届いた認知経路</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),change(row.current.valid-row.previous.valid)]),{caption:'有効相談が届いた認知経路（今期と前期）'})}<p class="muted">相談時に確認した経路を案件台帳から集計します。認知経路が分からない場合は「不明」として残します。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>`;
+    outcomes = `<section><h2>有効相談が届いた認知経路（管理者の聞き取り）</h2><p class="muted">${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}・認知経路の確認済み ${number(known)}/${number(context.current.registered)}件</p>${rankedBars(rows.map(row=>({label:row.label,value:row.current.valid,previous:row.previous.valid})),{unit:'件'})}${dataTable(['確認した認知経路','実受付','有効','判定保留','前期の有効','増減'],rows.map(row=>[row.label,number(row.current.registered),number(row.current.valid),number(row.current.pending),number(row.previous.valid),change(row.current.valid-row.previous.valid)]),{caption:'有効相談が届いた認知経路（今期と前期）'})}<p class="muted">案件台帳の聞き取り記録です。以下のフォーム回答とは別の集計で、足し合わせません。</p><a href="/admin/analytics/?view=contacts">相談案件を確認する →</a></section>${renderRecognitionSummary(context)}`;
   }
   const campaignDays=ga?.current?.campaign_days??0, beforeDays=ga?.previous?.campaign_days??0;
   const compareCampaigns=campaignDays===7&&beforeDays===7;
@@ -74,6 +74,26 @@ export function renderReachSummary(context, snapshot) {
     return [name,number(count),number(previous),previous===null?'—':change(count-previous)];
   }),{caption:'発信ごとのサイト流入（直近7日と前の7日）'});
   return `<section><h2>認知から相談までの観測値</h2><div class="tiles">${tiles.map(statTile).join('')}</div><p class="muted">検索・訪問・リンク操作・相談は取得元と集計期間が異なります。個人単位の追跡や、これらの数値の割り算による成約率は行いません。</p><p><a href="/admin/analytics/?view=traffic">サイトの流入元と増減 →</a>　<a href="/admin/analytics/?view=destinations">リンクのクリック先 →</a></p></section>${outcomes}<section><h2>発信ごとのサイト流入</h2><p class="muted">GA4のUTM集計 ${number(campaignDays)}/7日取得・前の7日 ${number(beforeDays)}/7日取得。</p>${campaignDays?campaignTable:'<p class="notice">キャンペーン別の集計を待っています。</p>'}<p>発信リンクに UTM を付けると、動画・記事・投稿ごとの来訪を分析できます。</p></section><section><h2>発信媒体の到達範囲</h2><p>サイトへの流入はGA4で確認します。YouTube・note・Xの媒体内の表示や視聴は、各媒体の管理画面の集計が必要です。現時点でこの管理画面への取り込みは未設定です。</p></section>`;
+}
+
+export function renderRecognitionSummary(context) {
+  if (!ready(context) || !context.recognition) {
+    return '<section id="recognition-paths"><h2>認知経路（フォームの自己申告）</h2><p class="notice">認知経路の集計は未取得です。</p></section>';
+  }
+  const { forms, validCases } = context.recognition;
+  const row = (label, stats) => [label, number(stats.total), number(stats.answered), number(stats.confirmed),
+    number(stats.unknownOnly), number(stats.unanswered), number(stats.unavailable), number(stats.invalid), number(stats.selections)];
+  const stats = dataTable(['母集団・期間','件数','選択回答あり','経路確認済','不明のみ','未回答','質問記録なし','形式未確認','延べ選択数'], [
+    row('フォーム回答・今期', forms.current), row('フォーム回答・前期', forms.previous),
+    row('有効相談案件・今期', validCases.current), row('有効相談案件・前期', validCases.previous),
+  ], { caption:'認知経路の回答状況' });
+  const ratio = (value, total) => total ? `${number(value)}/${number(total)}（${(value / total * 100).toFixed(1)}%）` : '—';
+  const paths = dataTable(['認知経路','フォーム回答・今期','フォーム回答・前期','有効相談案件・今期','有効相談案件・前期'],
+    Object.keys(forms.current.channels).map(label => [label,
+      ratio(forms.current.channels[label], forms.current.total), ratio(forms.previous.channels[label], forms.previous.total),
+      ratio(validCases.current.channels[label], validCases.current.total), ratio(validCases.previous.channels[label], validCases.previous.total),
+    ]), { caption:'複数回答の経路別集計' });
+  return `<section id="recognition-paths"><h2>認知経路（フォームの自己申告）</h2><p class="muted">今期 ${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}、前期 ${escape(context.windows.previous.start)} ～ ${escape(context.windows.previous.end)}。フォーム回答は保存した回答ID単位で、未案件化・判定保留・対象外も含みます。有効相談は条件に適合した登録済み案件を初回受付日で数え、同じ案件の複数フォーム回答では経路を重複計上しません。</p>${stats}${paths}<p class="muted">経路別の割合の分母は各母集団の全件数です。複数回答のため経路別の件数や割合の合計は人数・案件数や100%と一致しません。「不明のみ」は不明だけを選んだ回答、「質問記録なし」は旧フォーム・フォーム以外の相談などを含みます。自己申告でありAIの引用数・推奨数・流入計測の実数ではありません。</p></section>`;
 }
 
 export function renderCaseSummary(context) {

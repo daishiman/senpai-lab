@@ -67,6 +67,39 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIsNone(r.slot(NOW.replace(hour=6)))
         self.assertEqual(r.slot(NOW.replace(hour=14)),13)
 
+    def test_bing_and_copilot_have_distinct_fixed_daily_observations(self):
+        day = date(2026, 12, 28)
+        now = datetime(2026, 12, 28, 13, tzinfo=JST)
+        def browser(root, target, mode, rows, origin, config, private):
+            if mode == 'bing':
+                for row in rows:
+                    record = r.web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', [{'url':'https://external.example/','title':'候補'}], origin, now.isoformat())
+                    write_json(target / f"bing-{row['検索ID']}.json", record)
+            if mode == 'copilot-web':
+                self.put_ai(mode, rows[0], target)
+                return {mode:'回答の出典未確認'}
+            return {}
+        with patch.object(r, 'browser_batch', side_effect=browser) as capture, patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
+            result = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now)
+        self.assertEqual(result['provider_questions']['copilot-web'], list(r.COPILOT_FIXED))
+        self.assertEqual(result['web_provider_queries']['bing'], list(r.BING_FIXED))
+        self.assertNotIn('copilot-web', r.CLI_FALLBACK)
+        self.assertTrue(any(call.args[2] == 'bing' for call in capture.call_args_list))
+        self.assertEqual(result['status'], 'partial')
+        summary = r.summarize(self.history, ORIGIN, day)
+        providers = {v['provider']: v for v in summary['runs'][0]['providers']}
+        self.assertEqual((providers['bing']['planned'], providers['bing']['observed'], providers['bing']['role']), (3, 3, 'primary'))
+        self.assertEqual((providers['copilot-web']['planned'], providers['copilot-web']['observed'], providers['copilot-web']['role']), (3, 1, 'primary'))
+        row = next(x for x in summary['aio_quality']['groups'] if x['provider'] == 'copilot-web')
+        self.assertGreater(row['planned'], 0)
+        self.assertTrue(any(x['web_observations'] for x in summary['competitor_candidates']))
+        # 別媒体のWebレコードをBingの観測として再利用しない。
+        folder = r.folder_for(self.history, day, 13)
+        sid = r.BING_FIXED[0]
+        wrong = r.read(folder / f'bing-{sid}.json')
+        write_json(folder/f'bing-{sid}.json', {**wrong, 'provider':'Google通常検索（ブラウザ実画面）'})
+        self.assertIsNone(r.observed_web_record(folder/f'bing-{sid}.json', self.web[sid]))
+
     def test_focus_rejects_unknown_ids_and_wrong_targets(self):
         priority_file = self.history / 'site/src/data/search-intents.json'
         priority_file.parent.mkdir(parents=True)

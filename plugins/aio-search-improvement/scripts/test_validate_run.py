@@ -105,6 +105,72 @@ class ValidateRunTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(self.run if run is None else run, self.catalog)
 
+    def test_bing_search_performance_is_separate_from_ai_citations(self):
+        row = self.run['metrics'][0]
+        row.update(provider='bing_webmaster_tools', scope='search_performance', dimensions={'source':'all_verticals'}, values={'clicks':2,'impressions':20,'ctr':0.1})
+        validate(self.run, self.catalog)
+        row['values']['total_citations'] = 20
+        self.assert_rejected()
+        row['values'] = {'clicks':2,'impressions':20,'ctr':0.2}
+        self.assert_rejected()
+        row['values']['ctr'] = 0.1
+        row['dimensions'] = {}
+        self.assert_rejected()
+
+    def test_business_hub_accepts_observed_counts_only(self):
+        row = self.run['metrics'][0]
+        row.update(provider='openai_business_hub', scope='business_insights', values={'mentions': 12, 'website_clicks': 3})
+        validate(self.run, self.catalog)
+        row['values']['recommendations'] = 7
+        self.assert_rejected()
+        row['values'] = {'mentions': -1}
+        self.assert_rejected()
+        row['status'] = 'unavailable'
+        row['values'] = None
+        row['note'] = '本人確認・接続待ち'
+        validate(self.run, self.catalog)
+
+    def test_version_two_requires_quality_and_change_classification(self):
+        self.run['version'] = 2
+        self.assert_rejected()
+        self.run['queries'][0]['question_kind'] = 'comparison'
+        for row in self.run['observations']:
+            row.update(cited=None, candidate=None, recommended=None, accuracy=None, comparison_review=None, sentiment=None)
+        self.assert_rejected()
+        self.run['actions'][0]['change_kind'] = 'technical'
+        validate(self.run, self.catalog)
+        self.assertTrue(any('回答の質' in gap for gap in completion_gaps(self.run)))
+
+    def test_new_first_party_copy_requires_owner_confirmation(self):
+        action = self.run['actions'][0]
+        action.update(change_kind='new_first_party_copy', status='implemented')
+        self.assert_rejected()
+        self.run['sources'].append(dict(id='confirmation', kind='owner_confirmation', locator='本人回答の非公開記録', checked_at=NOW, summary='本人の公開許可', snapshot='evidence/confirmation.json'))
+        action.update(owner_confirmation_id='confirmation', evidence_ids=['confirmation'], public_scope='対象のサービスページでの説明')
+        validate(self.run, self.catalog)
+        action['public_scope'] = ''
+        self.assert_rejected()
+        action['status'] = 'blocked'
+        validate(self.run, self.catalog)
+
+    def test_quality_flags_are_separate_and_unknown_is_not_false(self):
+        row = self.run['observations'][0]
+        row.update(cited=True, candidate=True, recommended=None, accuracy='unreviewed', comparison_review='unreviewed', sentiment='neutral')
+        result = validate(self.run, self.catalog)[0]['quality']
+        self.assertEqual(result['candidate']['positive'], 1)
+        self.assertEqual(result['recommended']['unknown'], 1)
+        self.assertIsNone(result['recommended']['rate'])
+        row['mentioned'] = False
+        self.assert_rejected()
+        row.update(mentioned=True, candidate=False, recommended=True)
+        self.assert_rejected()
+        row.update(candidate=True, recommended=True, accuracy='correct')
+        self.assert_rejected()
+        row['note'] = '本人公開情報と説明を照合した検査用記録'
+        validate(self.run, self.catalog)
+        row.update(mentioned=True, coverage='partial', recommended=False, note='部分観測')
+        self.assert_rejected()
+
     def test_distinct_denominators_and_missing(self):
         result = validate(self.run, self.catalog)[0]
         self.assertEqual(result['observed'], 2)

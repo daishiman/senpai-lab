@@ -1,0 +1,63 @@
+import { readFile } from 'node:fs/promises'
+import { parseDocument, DomUtils } from 'htmlparser2'
+import site from '../src/data/site.json' with { type: 'json' }
+
+const articlePath = /^\/articles\/[^/]+\/$/
+const escapeXml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')
+
+function validDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !value.startsWith('0000-') && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+}
+
+// 配信対象のHTMLを読み、原稿の日付やビルド日時ではなく公開記事に明示された日付のみを採用する。
+export async function readArticleEntries(dir, nodes, origin) {
+  return Promise.all(nodes.filter(node => articlePath.test(node.path)).map(async ({ path }) => {
+    const html = await readFile(new URL(path.slice(1) + 'index.html', dir), 'utf8')
+    const document = parseDocument(html)
+    const entities = DomUtils.findAll(node => node.name === 'script' && node.attribs.type === 'application/ld+json', document.children)
+      .map(node => JSON.parse(DomUtils.textContent(node)))
+      .filter(entity => entity['@type'] === 'Article')
+    const url = new URL(path, origin).href
+    const [article] = entities
+    if (entities.length !== 1 || typeof article.headline !== 'string' || !article.headline.trim() ||
+        typeof article.description !== 'string' || !article.description.trim() || article.mainEntityOfPage !== url) {
+      throw new Error(`記事の公開情報を確認してください: ${path}`)
+    }
+    const { datePublished, dateModified } = article
+    if ((datePublished !== undefined && !validDate(datePublished)) ||
+        (dateModified !== undefined && (!validDate(dateModified) || !datePublished || dateModified < datePublished))) {
+      throw new Error(`記事の公開日・更新日を確認してください: ${path}`)
+    }
+    return { path, url, title: article.headline, description: article.description, lastmod: dateModified ?? datePublished }
+  }))
+}
+
+export function makeSitemap(nodes, origin, articles) {
+  const articleDates = new Map(articles.map(article => [article.path, article.lastmod]))
+  const entries = origin ? [...nodes].sort((a, b) => a.path.localeCompare(b.path)).map(({ path }) => {
+    const lastmod = articleDates.get(path)
+    return `  <url><loc>${escapeXml(new URL(path, origin).href)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}</url>`
+  }) : []
+  return ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries, '</urlset>', ''].join('\n')
+}
+
+export function makeRss(articles, origin) {
+  const title = escapeXml(`${site.brand} 読みもの`)
+  const link = escapeXml(new URL('/articles/', origin).href)
+  // RSSのpubDateは時刻まで要求されるため、日付だけの正本から架空の時刻を生成しない。
+  const items = [...articles].sort((a, b) => (b.lastmod ?? '').localeCompare(a.lastmod ?? '') || a.path.localeCompare(b.path))
+    .map(article => [
+      '    <item>',
+      `      <title>${escapeXml(article.title)}</title>`,
+      `      <link>${escapeXml(article.url)}</link>`,
+      `      <guid isPermaLink="true">${escapeXml(article.url)}</guid>`,
+      `      <description>${escapeXml(article.description)}</description>`,
+      '    </item>',
+    ].join('\n'))
+  return ['<?xml version="1.0" encoding="UTF-8"?>', '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">', '  <channel>',
+    `    <title>${title}</title>`, `    <link>${link}</link>`, `    <description>${title}</description>`, '    <language>ja</language>',
+    `    <atom:link href="${escapeXml(new URL('/rss.xml', origin).href)}" rel="self" type="application/rss+xml"/>`,
+    ...items, '  </channel>', '</rss>', ''].join('\n')
+}

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import improve
 import insights
 import knowledge
+import owner_interview
 
 
 class ImprovementFlowTest(unittest.TestCase):
@@ -56,6 +57,89 @@ class ImprovementFlowTest(unittest.TestCase):
             patcher = patch.object(improve, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # 既存の生成・検証・公開フローは本人確認を得た状態でテストする。
+        self.interview_auto_answer = True
+        owner_request = owner_interview.request
+
+        def confirmed(*args, **kwargs):
+            record = owner_request(*args, **kwargs)
+            if self.interview_auto_answer and record['status'] == 'pending':
+                return owner_interview.record_answers(self.history, record['id'], {
+                    'answers': {key: 'テストの本人確認済み回答' for key in record['questions']},
+                    'approved': True, 'public_answer_keys': list(record['questions']),
+                    'confirmation': 'テストの明示同意',
+                    'public_scope': {'target': record['target'], 'change': record['context']['change'],
+                                     'fields': record['context']['fields'], 'description': '公開本文に基づく変更'},
+                })
+            return record
+
+        patcher = patch.object(owner_interview, 'request', side_effect=confirmed)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_owner_interview_blocks_generation_and_reuses_request(self):
+        self.interview_auto_answer = False
+        self.enabled()
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai, patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end)
+            first = json.loads(self.status_file.read_text())
+            improve.run(self.origin, self.end)
+            second = json.loads(self.status_file.read_text())
+            self.assertEqual(first['status'], 'pending')
+            self.assertEqual(first['interview_id'], second['interview_id'])
+            ai.assert_not_called()
+            publish.assert_not_called()
+        self.interview_auto_answer = True
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[self.proposal, self.review]), patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end)
+            self.assertEqual(self.status(), 'updated')
+            publish.assert_called_once()
+
+    def test_owner_revocation_during_review_preserves_attempt_and_waits_for_new_answer(self):
+        self.enabled()
+        def generate(folder, prompt, schema):
+            folder.mkdir(parents=True)
+            (folder / 'result.json').write_text('{}')
+            if folder.name == 'review':
+                record = owner_interview.list_requests(self.history)[0]
+                owner_interview.record_answers(self.history, record['id'], {'approved': False})
+                self.interview_auto_answer = False
+                return self.review
+            return self.proposal
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=generate), patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end)
+            self.assertEqual(self.status(), 'pending')
+            old = json.loads(self.status_file.read_text())['reapproval_version']
+            improve.run(self.origin, self.end)
+            self.assertEqual(json.loads(self.status_file.read_text())['reapproval_version'], old)
+            publish.assert_not_called()
+        self.interview_auto_answer = True
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[self.proposal, self.review]), patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end)
+            self.assertEqual(self.status(), 'updated')
+            publish.assert_called_once()
+        self.assertTrue((self.status_file.parent / 'attempt-history' / old / 'review/result.json').exists())
+
+    def test_owner_scope_fields_and_missing_evidence_gate(self):
+        self.interview_auto_answer = False
+        self.enabled()
+        page = self.root / 'site/dist' / self.path.lstrip('/') / 'index.html'
+        original = page.read_text()
+        page.unlink()
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai:
+            improve.run(self.origin, self.end)
+            self.assertIn('根拠', json.loads(self.status_file.read_text())['detail'])
+            ai.assert_not_called()
+            page.write_text(original)
+            improve.run(self.origin, self.end)
+        record = owner_interview.list_requests(self.history)[0]
+        owner_interview.record_answers(self.history, record['id'], {'approved': True, 'confirmation': '明示確認',
+            'answers': dict.fromkeys(record['questions'], '確認済み'), 'public_answer_keys': ['intent'],
+            'public_scope': {'target': self.path, 'change': 'title-description', 'fields': ['title'], 'description': 'タイトルのみ'}})
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', return_value=self.proposal), patch('improve.publish_data') as publish:
+            with self.assertRaisesRegex(ValueError, '公開項目'):
+                improve.run(self.origin, self.end)
+            publish.assert_not_called()
 
     def test_elegant_review_requires_each_thinking_method_and_quality_condition(self):
         self.assertTrue(improve.thinking_complete(self.proposal))
@@ -436,7 +520,7 @@ class ImprovementFlowTest(unittest.TestCase):
                     self.assertNotIn(fake, prompt)
         context = json.loads(prompts[0][1].split('\n', 1)[1])
         self.assertEqual(set(context), {'scope', 'page_path', 'change', 'instruction', 'page_title', 'page_description',
-                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review'})
+                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review', 'owner_interview'})
         self.assertIn('TH30 KJ法', context['elegant_review'])
         self.assertEqual(context['instruction'], improve.INSTRUCTIONS['title-description'])
         self.assertEqual(context['previous_changes'], [{'path': self.path, 'status': 'updated', 'period_end': '2026-10-04'}])
@@ -449,7 +533,8 @@ class ImprovementFlowTest(unittest.TestCase):
         signal = {'scope': 'aio', 'path': self.path, 'question_id': 'Q204', 'reason': '同一質問の２回の直接出典未確認',
                   'observations': [{'provider': 'Codex', 'question': '業務の仕組み化を相談できる先', 'question_id': 'Q204',
                                     'target_cited': False, 'official_urls': ['https://senpai-lab.com/x'], 'answer': '回答A',
-                                    'private_note': self.FAKE_CONSULTATION}]}
+                                    'private_note': self.FAKE_CONSULTATION}],
+                  'competitor_findings': [{'category': 'conditions_price', 'status': 'confirmed', 'public_summary':'公開条件を記載', 'question':'契約前の検証の流れはどうなっていますか？', 'action':'ask_owner', 'private_note':self.FAKE_CONSULTATION}]}
         self.analysis['opportunities'] = []
         with patch('improve.analyze', return_value=self.analysis), patch('improve.aio_candidates', return_value=[signal]), \
              patch('improve.ai_json', side_effect=[self.proposal, self.review]) as model, patch('improve.publish_data'):
@@ -458,6 +543,9 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual(context['observations'], [{'provider': 'Codex', 'question': '業務の仕組み化を相談できる先',
                                                     'question_id': 'Q204', 'target_cited': False, 'answer': '回答A'}])
         self.assertEqual((context['question_id'], context['reason']), ('Q204', signal['reason']))
+        self.assertEqual(context['competitor_findings'][0]['question'], '契約前の検証の流れはどうなっていますか？')
+        self.assertNotIn('private_note', context['competitor_findings'][0])
+        self.assertIn('契約前の検証の流れ', owner_interview.list_requests(self.history)[0]['questions']['evidence'])
         self.assertNotIn(self.FAKE_CONSULTATION, model.call_args_list[1].args[1])
 
     def test_admin_strings_in_generated_text_are_rejected_before_publish(self):

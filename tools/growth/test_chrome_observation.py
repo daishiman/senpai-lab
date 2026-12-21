@@ -156,6 +156,8 @@ class ChromeObservationTest(unittest.TestCase):
         manifest=bridge.read(extension/'manifest.json')
         self.assertNotIn('cookies',manifest['permissions'])
         self.assertNotIn('<all_urls>',manifest['host_permissions'])
+        self.assertTrue({'https://www.bing.com/*','https://copilot.microsoft.com/*','https://copilot.com/*'} <= set(manifest['host_permissions']))
+        self.assertTrue({'bing','copilot-web'} <= bridge.PROVIDERS)
         config=bridge.read(root/'config.json')
         host=bridge.read(host_dir/(bridge.HOST+'.json'))
         self.assertEqual(host['allowed_origins'],[config['extension_origin']])

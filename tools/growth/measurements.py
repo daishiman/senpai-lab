@@ -13,6 +13,9 @@ from zoneinfo import ZoneInfo
 
 from knowledge import daily_report, save
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/analytics'))
+from bing_webmaster import load_summary as load_bing_summary, refresh as refresh_bing_summary
+
 
 def started_on(settings, history=None, origin=None):
     """開始日の指定がなければ、対象サイトの最初の正常な収集記録を比較の基準にする。"""
@@ -80,8 +83,24 @@ def daily_command(root, config):
     return [sys.executable, str(root / 'tools/analytics/日次レポート.py'), '--config', str(config), '--skip-unconfigured', '--archive']
 
 
+def refresh_bing(history, private, origin, now, *, force=False):
+    """公式Bing計測はGoogleとは別の状態で、日次に取得する。"""
+    if origin != 'https://senpai-lab.com':
+        return None
+    prior = load_bing_summary(history, origin)
+    collected = prior.get('api_connection', {}).get('checked_at') or ''
+    if not force and collected[:10] == now.date().isoformat() and prior['api_connection']['status'] != 'error':
+        return prior
+    try:
+        return refresh_bing_summary(history, private, origin, now)
+    except (OSError, ValueError, TypeError):
+        print('Bing公式計測の保存を確認できません。既存の検索計測は続けます。', flush=True)
+        return prior
+
+
 def refresh_search(root, history, private, origin, now):
     """米国西海岸の日付が切り替わった後の検索観測でも、新しい確定対象日を収集する。"""
+    refresh_bing(history, private, origin, now)
     config = private / 'analytics.json'
     if not config.is_file():
         return 0

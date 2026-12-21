@@ -5,7 +5,7 @@ import { intakeForm as schema } from './intake-form.mjs';
 
 const formId = '1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A';
 
-test('公開フォームの設定コードを生成し、旧質問を保持して4区分を設定・再実行できる', async () => {
+test('公開フォームの設定コードを生成し、廃止済み日程質問を復活させず4区分を設定・再実行できる', async () => {
   let script = '';
   const originalWrite = process.stdout.write;
   try {
@@ -16,6 +16,7 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   }
   assert.ok(script.startsWith('/** @OnlyCurrentDoc */'));
   assert.doesNotMatch(script, /\/\* INTAKE_SCHEMA \*\//);
+  assert.doesNotMatch(script, /旧日程項目（回答履歴保存用）|面談しやすい曜日|面談しやすい時間帯/);
 
   const items = [];
   const properties = new Map();
@@ -42,9 +43,10 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   };
   add('PARAGRAPH_TEXT', 1360116114, '相談したいこと');
   add('TEXT', 1860346062, '返信用メールアドレス');
+  const recognition = schema.sections[3].items.find(item => item.key === 'recognition_paths');
+  add('CHECKBOX', recognition.verifiedId, recognition.title);
   const renamed = schema.sections[1].items[0];
   add(renamed.type, renamed.verifiedId, renamed.previousTitles[0]);
-  for (const spec of schema.retiredItems) add(spec.type, spec.verifiedId, spec.title);
   const form = {
     getId: () => formId, getItems: () => [...items], getItemById: id => items.find(item => item.id === id),
     addSectionHeaderItem: () => add('SECTION_HEADER'), addPageBreakItem: () => add('PAGE_BREAK'),
@@ -80,11 +82,15 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   const expected = schema.sections.flatMap((section, index) => [
     { title: section.title, type: index ? 'PAGE_BREAK' : 'SECTION_HEADER' }, ...section.items,
   ]);
-  assert.equal(expected.length, 25);
+  assert.equal(expected.length, 26);
   assert.equal(expected.at(-1).key, 'additional_questions');
   assert.equal(expected.at(-1).required, false);
+  assert.equal(expected.at(-2).key, 'recognition_paths');
+  assert.equal(expected.at(-2).type, 'CHECKBOX');
+  assert.equal(expected.at(-2).required, false);
+  assert.equal(expected.at(-2).verifiedId, 1479018867);
   sandbox.configureIntakeForm();
-  assert.equal(items.length, expected.length + 1 + schema.retiredItems.length);
+  assert.equal(items.length, expected.length);
   for (const [index, spec] of expected.entries()) {
     const item = items[index];
     assert.equal(item.type, spec.type);
@@ -112,10 +118,10 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   assert.doesNotMatch(form.confirmation, /回答内容の控え/);
   assert.doesNotMatch(form.description, /回答内容の控え/);
   assert.equal(items[7].id, renamed.verifiedId);
+  assert.equal(items.at(-2).id, recognition.verifiedId);
   assert.equal(form.shuffle, false);
   assert.equal(form.progress, true);
-  assert.equal(items[expected.length].navigation,'SUBMIT');
-  assert.deepEqual(items.slice(expected.length+1).map(item=>item.id),schema.retiredItems.map(spec=>spec.verifiedId));
+  assert.ok(items.every(item => !schema.retiredItems.some(spec => spec.verifiedId === item.id)));
   const pattern = new RegExp(items.find(item=>item.validation?.kind==='hour-slot').validation.pattern);
   // 対象年の全日付候補と時刻枠を検証する。
   for (let year=2000; year<=2099; year++) {
@@ -141,7 +147,9 @@ test('公開フォームの設定コードを生成し、旧質問を保持し�
   assert.deepEqual(items.map(item => item.id), ids);
   assert.equal(released, 2);
 
-  add('TEXT', 999, '未確認の既存項目');
+  // 廃止前のフォームを誤って再設定しても、旧回答に対応する質問を勝手に削除しない。
+  const retired = schema.retiredItems[0];
+  add(retired.type, retired.verifiedId, retired.title);
   assert.throws(() => sandbox.configureIntakeForm(), /未対応の既存項目/);
   assert.deepEqual(items.slice(0, -1).map(item => item.id), ids);
   assert.equal(released, 3);

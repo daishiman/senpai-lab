@@ -66,7 +66,7 @@
       "url": "https://developers.google.com/search/docs/fundamentals/ai-optimization-guide",
       "document_date": "2026-12-02",
       "date_meaning": "最終更新",
-      "checked_on": "2026-12-19",
+      "checked_on": "2026-12-21",
       "kind": "official",
       "applies_to": "Google AI Overviews・AI Mode",
       "summary": "既存SEOが基礎。インデックス済みかつスニペット表示適格で、Search Consoleの生成AI対象設定が必要。本人ならではの知見、正確性、読みやすさ、構造、重複抑制を重視。地域事業は適切なBusiness Profileも検討。",
@@ -102,7 +102,7 @@
       "url": "https://support.google.com/webmasters/answer/16984139",
       "document_date": "2026-08-31",
       "date_meaning": "世界展開日",
-      "checked_on": "2026-12-19",
+      "checked_on": "2026-12-21",
       "kind": "official",
       "applies_to": "GSC集計",
       "summary": "AI検索の表示・クリック・CTR、ページ・国・デバイスなどを確認できる。プロパティ集計とページ集計では数え方が異なる。",
@@ -299,6 +299,66 @@
       "applies_to": "民間ツールの86.3万キーワードSERP・400万AIO URLの観察",
       "summary": "同一検索語のAIO URLの37.1%が通常リンク上位10。2025年から集計手法も変化。",
       "limitations": "事業者独自データの観察。全検索・日本の地域サービスの確率、順位変更の因果関係を示さない。"
+    },
+    {
+      "id": "google-spam-policies",
+      "title": "Spam policies for Google web search",
+      "url": "https://developers.google.com/search/docs/essentials/spam-policies",
+      "document_date": null,
+      "date_meaning": "更新日未確認",
+      "checked_on": "2026-12-21",
+      "kind": "official",
+      "applies_to": "Google検索（生成AI機能を含む）",
+      "summary": "検索や生成AIへの不正操作を防ぐ。偽情報、クローキング、低品質の量産や不正なリンク操作を避ける。",
+      "limitations": "個別サイトへの措置や順位の変化を予測する資料ではない。"
+    },
+    {
+      "id": "openai-business-hub",
+      "title": "Setting up your business on ChatGPT",
+      "url": "https://help.openai.com/en/articles/20001635-setting-up-your-business-on-chatgpt",
+      "document_date": null,
+      "date_meaning": "更新日未確認",
+      "checked_on": "2026-12-21",
+      "kind": "official",
+      "applies_to": "ChatGPT Business Hub",
+      "summary": "適格な事業の権限者が事業情報の管理・認証を行い、利用可能な場合に言及数やサイトクリック等を確認する。",
+      "limitations": "機能の提供は事業形態・地域・認証方法等による。言及は推奨・成約の測定値ではない。"
+    },
+    {
+      "id": "bing-site-verification",
+      "title": "Add and Verify site",
+      "url": "https://www.bing.com/webmasters/help/add-and-verify-site-12184f8b",
+      "document_date": null,
+      "date_meaning": "更新日未確認",
+      "checked_on": "2026-12-21",
+      "kind": "official",
+      "applies_to": "Bing Webmaster Tools 対象サイト登録・認証",
+      "summary": "公式サイトの管理権限を確認し、サイト手動登録またはGSC認証済みサイトのインポートを行い、サイトマップを確認する。",
+      "limitations": "登録と認証だけで個別URLのインデックスや回答への採用は保証されない。"
+    },
+    {
+      "id": "bing-search-performance",
+      "title": "Search performance",
+      "url": "https://www.bing.com/webmasters/help/search-performance-c680da36",
+      "document_date": null,
+      "date_meaning": "更新日未確認",
+      "checked_on": "2026-12-21",
+      "kind": "official",
+      "applies_to": "Bing検索実績",
+      "summary": "表示回数、クリック、検索語、ページ、検索面の情報を公式レポートで観測する。対象面と期間を記録する。",
+      "limitations": "Webのみと複数検索面の全体は同一ではない。登録直後はデータ取得に時間を要する。"
+    },
+    {
+      "id": "bing-webmaster-api",
+      "title": "Bing Webmaster API",
+      "url": "https://learn.microsoft.com/en-us/bingwebmaster/",
+      "document_date": null,
+      "date_meaning": "更新日未確認",
+      "checked_on": "2026-12-21",
+      "kind": "official",
+      "applies_to": "Bing Webmaster Toolsのサイト・検索実績API",
+      "summary": "認証済みサイトの検索実績・インデックス情報をBingの公式APIで取得する。",
+      "limitations": "利用には登録・管理認証が必要。AI Performanceの専用取得APIは現時点で確認されていない。公式CSVや画面の実測を用いる。"
     }
   ]
 }

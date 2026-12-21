@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "check": "astro check && node --test scripts/phrase-text.test.mjs",
+    "check": "astro check && node --test scripts/*.test.mjs",
     "build": "astro build",
     "refresh:publishing": "node scripts/publishing.mjs refresh",
     "build:publishing": "npm run refresh:publishing && npm run build",

@@ -19,7 +19,7 @@ effect: conversation-output
 role_suffix: evaluator
 owner: senpai-lab
 since: 2026-12-19
-version: 0.2.0
+version: 0.3.0
 source: 旧版 run-improve-aio の SKILL.md の「完了検査」「検査」「実行手順」と、記録の契約（references/measurement.md と scripts/validate_run.py）
 source-tier: internal
 last-audited: 2026-12-19

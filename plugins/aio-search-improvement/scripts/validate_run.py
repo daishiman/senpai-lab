@@ -159,6 +159,24 @@ def validate_observation(row, target, queries, sources):
     evidence = row['evidence_id']
     if evidence is not None:
         require(evidence in sources and sources[evidence]['kind'] == 'search_capture', f'{key}: 検索の証跡が不正')
+    quality_flags = tuple(row.get(field) for field in ('cited', 'candidate', 'recommended'))
+    require(all(value is None or type(value) is bool for value in quality_flags), f'{key}: 引用・比較候補・推奨の値が不正')
+    for field, choices in (('accuracy', {'correct', 'incorrect', 'mixed', 'unreviewed', 'not_applicable'}), ('comparison_review', {'aligned', 'mismatch', 'unreviewed', 'not_applicable'}), ('sentiment', {'positive', 'negative', 'neutral', 'unknown'})):
+        require(row.get(field) is None or row[field] in choices, f'{key}: {field} の値が不正')
+    if is_web or not observed or not present:
+        require(all(row.get(field) is None for field in ('cited', 'candidate', 'recommended', 'accuracy', 'comparison_review', 'sentiment')), f'{key}: AI回答を未観測のときは回答の質を判定しない')
+    elif coverage == 'partial':
+        require(False not in quality_flags, f'{key}: 部分観測で引用・候補・推奨なしを断定しない')
+    if row.get('cited') is True:
+        require(bool(links), f'{key}: 引用ありには実出典リンクが必要')
+    if row.get('candidate') is True or row.get('recommended') is True:
+        require(mentioned is True, f'{key}: 候補・推奨には本文での言及が必要')
+    if row.get('recommended') is True:
+        require(row.get('candidate') is True, f'{key}: 条件付き推奨は比較候補としての判定も必要')
+    if row.get('accuracy') in {'correct', 'incorrect', 'mixed'}:
+        require(mentioned is True and nonempty(row.get('note')), f'{key}: 説明の正誤には本文言及と根拠照合範囲が必要')
+    if row.get('comparison_review') in {'aligned', 'mismatch'}:
+        require(nonempty(row.get('note')), f'{key}: 比較条件の判定には根拠照合範囲が必要')
     if not observed:
         require(all(value is None for value in (present, coverage, links, rank, mentioned)) and nonempty(row['note']), f'{key}: 取得不能を観測値にしない')
         return
@@ -195,7 +213,7 @@ def validate_metric(row, sources):
             require(set(dimensions['group']) <= permitted and set(dimensions['filters']) <= permitted, f'{key}: GSC生成AIデータにクエリ等は含まれない')
             require(start >= date(2026, 5, 18), f'{key}: GSC生成AIデータの提供開始より前')
     else:
-        require(provider == 'bing_webmaster_tools' and scope == 'ai_performance', f'{key}: 集計元または範囲が不正')
+        require((provider, scope) in {('bing_webmaster_tools', 'ai_performance'), ('bing_webmaster_tools', 'search_performance'), ('openai_business_hub', 'business_insights')}, f'{key}: 集計元または範囲が不正')
     if status != 'observed':
         require(values is None and nonempty(row['note']), f'{key}: 欠測とゼロ値を混同しない')
         return
@@ -209,12 +227,21 @@ def validate_metric(row, sources):
         require((fraction(ctr) and math.isclose(ctr, clicks / impressions, abs_tol=1e-6)) if impressions else ctr is None, f'{key}: CTRの分母または値が不正')
         if 'position' in values:
             require(type(values['position']) in (int, float) and math.isfinite(values['position']) and values['position'] > 0, f'{key}: 平均順位が不正')
-    else:
+    elif provider == 'bing_webmaster_tools' and scope == 'search_performance':
+        require({'clicks', 'impressions'} <= set(values) <= {'clicks', 'impressions', 'ctr'} and nonempty(row['dimensions'].get('source')), f'{key}: Bing検索実績の対象面と指標が必要')
+        clicks, impressions = values['clicks'], values['impressions']
+        require(integer(clicks) and integer(impressions), f'{key}: Bingのクリック・表示回数が不正')
+        if 'ctr' in values:
+            ctr = values['ctr']
+            require((type(ctr) in (int, float) and math.isfinite(ctr) and math.isclose(ctr, clicks / impressions, abs_tol=1e-6)) if impressions else ctr is None, f'{key}: Bing CTRの分母または値が不正')
+    elif provider == 'bing_webmaster_tools':
         require(bool(values) and set(values) <= {'total_citations', 'citation_share'}, f'{key}: Bing引用指標が不正')
         if 'total_citations' in values:
             require(integer(values['total_citations']), f'{key}: 引用数が不正')
         if 'citation_share' in values:
             require(fraction(values['citation_share']) and nonempty(row['dimensions'].get('grounding_query')), f'{key}: 引用占有率の対象クエリが必要')
+    else:
+        require(bool(values) and set(values) <= {'mentions', 'website_clicks'} and all(integer(value) for value in values.values()), f'{key}: Business Hubの公式指標が不正')
 
 
 def completion_gaps(run):
@@ -231,6 +258,17 @@ def completion_gaps(run):
     unsaved = [row['id'] for row in run['sources'] if row.get('snapshot') is None]
     if unsaved:
         gaps.append(f"証跡の写しが無い資料あり（{'・'.join(unsaved)}）")
+    if run['version'] == 2:
+        queries = {row['id']: row for row in run['queries']}
+        for row in run['observations']:
+            if row['surface'] not in AI_SURFACES or row['status'] != 'observed' or not row['feature_present'] or row['coverage'] != 'complete':
+                continue
+            kind = queries[row['query_id']]['question_kind']
+            unresolved = (row['cited'] is None or (row['mentioned'] is True and row['accuracy'] not in {'correct', 'incorrect', 'mixed'})
+                          or (kind in {'discovery', 'comparison'} and (row['candidate'] is None or row['recommended'] is None))
+                          or (kind == 'comparison' and row['comparison_review'] not in {'aligned', 'mismatch'}))
+            if unresolved:
+                gaps.append(f"{row['id']}: 回答の質の未判定あり")
     return gaps + reobservation_gaps(run)
 
 
@@ -258,7 +296,7 @@ def reobservation_gaps(run):
 
 def validate(run, catalog, base=None):
     """記録を検査する。base は run.json のフォルダで、証跡の写しの有無を確かめる（None なら形だけ）。"""
-    require(run['version'] == 1 and nonempty(run['objective']), '記録の版と具体的な目的が必要')
+    require(type(run['version']) is int and run['version'] in {1, 2} and nonempty(run['objective']), '記録の版と具体的な目的が必要')
     target = origin(run['target_origin'])
     parts = urlsplit(run['target_origin'])
     require(not parts.path and not parts.query and not parts.fragment, 'target_originはオリジンを指定')
@@ -276,9 +314,11 @@ def validate(run, catalog, base=None):
     require(queries or run['pending'], '検索語または未達理由が必要')
     require(observations or run['pending'], '検索観測または未観測理由が必要')
     for key, row in queries.items():
+        if run['version'] == 2:
+            require(row.get('question_kind') in {'brand', 'discovery', 'comparison', 'topic'}, f'{key}: 質問の種別が必要')
         require(row['brand'] in {'branded', 'non_branded', 'unknown'} and nonempty(row['query']) and nonempty(row['intent']) and origin(row['target_url']) == target, f'{key}: 検索語・意図・対象URLが不正')
     for key, row in sources.items():
-        require(row['kind'] in {'first_party', 'technical_check', 'search_capture', 'provider_report', 'other'} and timestamp(row['checked_at']) and all(nonempty(row[k]) for k in ('locator', 'summary')), f'{key}: 現地資料の出所・時刻・内容が必要')
+        require(row['kind'] in {'first_party', 'owner_confirmation', 'technical_check', 'search_capture', 'provider_report', 'other'} and timestamp(row['checked_at']) and all(nonempty(row[k]) for k in ('locator', 'summary')), f'{key}: 現地資料の出所・時刻・内容が必要')
         require(row['kind'] == 'search_capture' or not answer_page(row['locator']),
                 f'{key}: AI の回答や検索結果のページは search_capture にする（事実・要件・事業情報の根拠にしない）')
         if row['kind'] == 'first_party':
@@ -286,9 +326,13 @@ def validate(run, catalog, base=None):
                 origin(row['locator'])
             except ValueError as error:
                 raise ValueError(f'{key}: 一次情報は本人の公開発信の公開HTTPS URLに限る（未公開の資料は pending に残す）') from error
+        if row['kind'] == 'owner_confirmation':
+            require(nonempty(row.get('snapshot')), f'{key}: 本人回答と公開範囲を確認した非公開証跡が必要')
         validate_snapshot(key, row.get('snapshot'), base)
     captures = set()
     for row in observations.values():
+        if run['version'] == 2 and row['surface'] in AI_SURFACES:
+            require({'cited', 'candidate', 'recommended', 'accuracy', 'comparison_review', 'sentiment'} <= set(row), f"{row['id']}: AI回答の品質項目が必要")
         validate_observation(row, target, queries, sources)
         if row['status'] == 'observed':
             capture = (sources[row['evidence_id']]['locator'], queries[row['query_id']]['query'], row['surface'])
@@ -309,6 +353,8 @@ def validate(run, catalog, base=None):
             require(any(item in external and external[item]['kind'] == expected for item in refs), f'{key}: 公式と研究を区別')
         elif kind == 'first_party_fact':
             require(any(item in sources and sources[item]['kind'] == 'first_party' for item in refs), f'{key}: 一次情報が必要')
+        elif kind == 'owner_confirmed_fact':
+            require(any(item in sources and sources[item]['kind'] == 'owner_confirmation' for item in refs), f'{key}: 本人確認の証跡が必要')
         elif kind == 'observation':
             require(bool(refs & verified_ids), f'{key}: 実測の根拠が必要')
         else:
@@ -318,6 +364,11 @@ def validate(run, catalog, base=None):
         finding_refs = set(row['finding_ids'])
         require(origin(row['target_url']) == target and finding_refs and finding_refs <= set(findings) and refs <= evidence_ids, f'{key}: 施策の根拠または対象が不正')
         require(all(nonempty(row[k]) for k in ('change', 'verification', 'result')) and row['status'] in {'planned', 'implemented', 'verified', 'blocked'}, f'{key}: 施策の検査と結果を記録')
+        change_kind = row.get('change_kind')
+        require(change_kind in {'technical', 'existing_verified_copy', 'new_first_party_copy'} or (run['version'] == 1 and change_kind is None), f'{key}: 変更の種別が不正または未記録')
+        if change_kind == 'new_first_party_copy' and row['status'] in {'implemented', 'verified'}:
+            confirmation = row.get('owner_confirmation_id')
+            require(confirmation in refs and confirmation in sources and sources[confirmation]['kind'] == 'owner_confirmation' and nonempty(row.get('public_scope')), f'{key}: 新規事業情報の変更には本人回答・公開範囲の確定が必要')
         if row['status'] == 'verified':
             require(bool(refs & verified_ids), f'{key}: 検査済みには実測の証跡が必要')
     for key, row in knowledge.items():
@@ -346,6 +397,12 @@ def summarize(observations):
             coverage = row['coverage']
             group[f'{coverage}_present'] += 1
             group[f'{coverage}_linked'] += bool(row['target_links'])
+            if row['surface'] in AI_SURFACES and coverage == 'complete':
+                for metric in ('cited', 'mentioned', 'candidate', 'recommended'):
+                    value = row.get(metric)
+                    if type(value) is bool:
+                        group[f'{metric}_judged'] += 1
+                        group[f'{metric}_positive'] += value
     results = []
     for (query, surface, phase, condition), counts in sorted(groups.items()):
         observed, present, linked = (counts[key] for key in ('observed', 'feature_present', 'linked'))
@@ -359,6 +416,11 @@ def summarize(observations):
             row.update(answer_count=present, complete_answer_count=complete, partial_answer_count=partial,
                        complete_linked_answers=counts['complete_linked'], partial_linked_answers=counts['partial_linked'],
                        linked_answer_rate=(counts['complete_linked'] / complete if complete else None))
+            row['quality'] = {metric: {'positive': counts[f'{metric}_positive'],
+                                      'judged': counts[f'{metric}_judged'],
+                                      'unknown': complete - counts[f'{metric}_judged'],
+                                      'rate': counts[f'{metric}_positive'] / counts[f'{metric}_judged'] if counts[f'{metric}_judged'] else None}
+                              for metric in ('cited', 'mentioned', 'candidate', 'recommended')}
         if surface == 'google_ai_overview':
             row['feature_presence_rate'] = present / observed if observed else None
         results.append(row)
@@ -380,7 +442,7 @@ def check(path):
         results = validate(run, catalog, Path(path).resolve().parent)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         return 1, {'valid': False, 'run_json_sha256': digest, 'error': str(error)}
-    return 0, {'valid': True, 'run_json_sha256': digest, 'run_state': run['run_state'],
+    return 0, {'valid': True, 'run_json_sha256': digest, 'run_state': run['run_state'], 'record_version': run['version'],
                'unmet_checks': completion_gaps(run), 'sample_groups': results, 'pending': run['pending']}
 
 

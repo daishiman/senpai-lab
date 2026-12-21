@@ -2,6 +2,7 @@
 // contacts / people は更新しない。認証と Origin 検証は親が済ませてから handleCaseAction を呼ぶ。
 // 件数は登録済み案件を初回受付日（ひも付いた連絡の最古日時）で数える。受信件数からの推定はしない。
 import { sourceExpression } from './contact-source.mjs';
+import { recognitionSummary } from './recognition-paths.mjs';
 
 export const CASE_POST_ACTION = '/admin/analytics/?view=contacts';
 
@@ -279,6 +280,20 @@ async function summarize(d1, now) {
   const definitions = await d1.prepare(
     'SELECT id, version_label, effective_from FROM case_definitions ORDER BY effective_from, version_label'
   ).all();
+  const formRows = await d1.prepare(
+    `SELECT c.received_at, c.metadata, l.case_id FROM contacts c
+      LEFT JOIN case_links l ON l.contact_id = c.id
+      LEFT JOIN consultation_cases k ON k.id = l.case_id
+      WHERE c.source='google_form' AND (
+        date(c.received_at, '+9 hours') BETWEEN ? AND ? OR
+        (k.status='active' AND k.countable=1 AND k.verdict='valid'
+         AND date(k.first_received_at, '+9 hours') BETWEEN ? AND ?)
+      )`
+  ).bind(windows.previous.start, windows.current.end, windows.previous.start, windows.current.end).all();
+  const recognition = recognitionSummary(formRows.results ?? [], rows.results ?? [], value => {
+    const day = value ? tokyoDate(value) : null;
+    return inWindow(day, windows.current) ? 'current' : inWindow(day, windows.previous) ? 'previous' : null;
+  });
   return {
     timezone: 'Asia/Tokyo',
     windows: { current: windows.current, previous: windows.previous },
@@ -288,6 +303,7 @@ async function summarize(d1, now) {
     heldOut,
     pendingCases,
     inflows: [...inflows.entries()].map(([label, counts]) => ({label, ...counts})).sort((a,b)=>b.current.registered-a.current.registered || a.label.localeCompare(b.label,'ja')),
+    recognition,
     timeline: [...timeline.entries()].sort(([left],[right])=>left.localeCompare(right)).map(([date,counts])=>({date,...counts})),
     definitions: (definitions.results ?? []).map(row => ({
       id: row.id,

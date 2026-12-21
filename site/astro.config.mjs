@@ -3,17 +3,10 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { publicContentSignal, resolveSiteOrigin } from './scripts/site-origin.mjs'
 import { buildContentJourney } from './scripts/content-journey.mjs'
 import { sourceFingerprint } from './scripts/build-fingerprint.mjs'
+import { makeRss, makeSitemap, readArticleEntries } from './scripts/search-feeds.mjs'
 
 const publicOrigin = resolveSiteOrigin()
 let fingerprint
-
-function makeSitemap(nodes) {
-  const locations = publicOrigin ? nodes
-    .map(({ path }) => new URL(path, publicOrigin).href).sort() : []
-  const entries = locations.map(location => `  <url><loc>${location.replaceAll('&', '&amp;')}</loc></url>`)
-  return ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-    ...entries, '</urlset>', ''].join('\n')
-}
 
 // 個別の案内は llms.txt.ts に保持し、新しい固定ページなどは実際のHTMLの見出しから補う。
 async function completeLlms(dir, nodes) {
@@ -49,12 +42,14 @@ export default defineConfig({
         const builtAt = new Date().toISOString()
         const journey = await buildContentJourney(dir, pages, fingerprint, builtAt)
         const nodes = journey.nodes.filter(node => node.path.startsWith('/'))
+        const articleEntries = publicOrigin ? await readArticleEntries(dir, nodes, publicOrigin) : []
         await Promise.all([
           writeFile(new URL('content-journey.json', dir), JSON.stringify(journey) + '\n'),
-          writeFile(new URL('sitemap.xml', dir), makeSitemap(nodes)),
+          writeFile(new URL('sitemap.xml', dir), makeSitemap(nodes, publicOrigin, articleEntries)),
           writeFile(new URL('build-info.json', dir), JSON.stringify({ sourceFingerprint: fingerprint, builtAt, origin: publicOrigin ?? null }) + '\n'),
           ...(publicOrigin ? [completeLlms(dir, nodes)] : []),
-          ...(publicOrigin ? [writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\n`)] : []),
+          ...(publicOrigin ? [writeFile(new URL('rss.xml', dir), makeRss(articleEntries, publicOrigin)),
+            writeFile(new URL('_headers', dir), `/*\n  Content-Signal: ${publicContentSignal}\n/_astro/*\n  Cache-Control: public, max-age=31536000, immutable\n/rss.xml\n  Content-Type: application/rss+xml; charset=utf-8\n/content-journey.json\n  X-Robots-Tag: noindex\n/build-info.json\n  X-Robots-Tag: noindex\n`)] : []),
         ])
       },
     },

@@ -280,3 +280,15 @@ test('過去の質問ID・未知項目・回答の原文・明示的な未回答
   assert.doesNotMatch(html, /現在のAI活用状況/);
   assert.doesNotMatch(html, /<script>選択肢<\/script>/);
 });
+
+test('複数選択の認知経路は相談詳細で実回答を個別表示する', async () => {
+  const { env, db } = createContactFixtureDb();
+  const title = 'SenpAI Labをどこで知りましたか？（複数選択可・任意）';
+  const saved = await upsertContact(db, { source:'google_form', source_id:'recognition-detail', metadata:{ answers:[
+    {id:'new-recognition-id',title,value:['Google検索（通常の検索結果）','ChatGPT検索（出典リンク付きのWeb検索）']},
+  ]} });
+  const html = renderContactPage(await getContactContext(env,new URLSearchParams({id:saved.id}),'contacts'));
+  assert.match(html,/ご相談の進め方・日程/);
+  assert.match(html,/SenpAI Labをどこで知りましたか？（複数選択可・任意）/);
+  assert.match(html,/<li>Google検索（通常の検索結果）<\/li><li>ChatGPT検索（出典リンク付きのWeb検索）<\/li>/);
+});

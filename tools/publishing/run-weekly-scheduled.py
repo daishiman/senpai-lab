@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'tools/growth'))
 from monitor_common import PRIVATE, write_json
 from reconcile import JST
 from operating_schedule import article_due
+from release import require_release_authorizations, release_authorization_guard
 
 REPO = 'daishiman/senpai-lab'
 PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
@@ -61,8 +62,10 @@ def merge_article_pr(record_path):
     if 'site/src/data/weekly-readings.json' not in paths:
         return False  # 記事を含まない改善PRは、既存の運用と同じ扱い。
     if info['state'] == 'OPEN':
+        require_release_authorizations(ROOT / 'knowledge/local', record, branch.removeprefix('feat/weekly-'), paths)
         command('gh', 'pr', 'checks', pr, '--repo', REPO, '--required', '--watch', '--interval', '15', timeout=1200)
-        command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
+        with release_authorization_guard(ROOT / 'knowledge/local', record, branch.removeprefix('feat/weekly-'), paths):
+            command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
         info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
     if info['state'] != 'MERGED' or not info.get('mergedAt'):
         raise ValueError('CI合格後の統合を確認できません')
@@ -97,15 +100,16 @@ def merge_daily_pr(record_path):
     if record['status'] == 'awaiting_push':
         if command('git', 'rev-parse', f'refs/heads/{branch}') != commit:
             raise ValueError('再送するコミットが一致しません')
-        command('git', 'push', 'origin', branch)
-        existing = json.loads(command('gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch, '--base', 'main', '--json', 'url,headRefOid,state'))
-        if existing:
-            if len(existing) != 1 or existing[0]['headRefOid'] != commit or existing[0]['state'] == 'CLOSED':
-                raise ValueError('再送するPRが一致しません')
-            pr = existing[0]['url']
-        else:
-            pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
-                         '--title', '日次の検索改善', '--body', '検証済みのSEO変更をCIの合格後に統合します。')
+        with release_authorization_guard(ROOT / 'knowledge/local', record, day, ['site/src/data/seo-overrides.json']):
+            command('git', 'push', 'origin', branch)
+            existing = json.loads(command('gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch, '--base', 'main', '--json', 'url,headRefOid,state'))
+            if existing:
+                if len(existing) != 1 or existing[0]['headRefOid'] != commit or existing[0]['state'] == 'CLOSED':
+                    raise ValueError('再送するPRが一致しません')
+                pr = existing[0]['url']
+            else:
+                pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
+                             '--title', '日次の検索改善', '--body', '検証済みのSEO変更をCIの合格後に統合します。')
         record.update(status='submitted', pr=pr)
         write_json(record_path, record)
     pr = record.get('pr')
@@ -117,9 +121,12 @@ def merge_daily_pr(record_path):
             or [item['path'] for item in info.get('files', [])] != ['site/src/data/seo-overrides.json']):
         raise ValueError('検収した日次改善PRの差分・コミットと一致しません')
     if info['state'] in ('OPEN', 'MERGED'):
+        if info['state'] == 'OPEN':
+            require_release_authorizations(ROOT / 'knowledge/local', record, day, ['site/src/data/seo-overrides.json'])
         command('gh', 'pr', 'checks', pr, '--repo', REPO, '--required', '--watch', '--interval', '15', timeout=1200)
     if info['state'] == 'OPEN':
-        command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
+        with release_authorization_guard(ROOT / 'knowledge/local', record, day, ['site/src/data/seo-overrides.json']):
+            command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
         info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
     if info['state'] != 'MERGED' or not info.get('mergedAt'):
         raise ValueError('日次改善のCI合格後の統合を確認できません')

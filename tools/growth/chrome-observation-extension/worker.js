@@ -5,19 +5,35 @@ const APPS = {
   'gemini-web': ['https://gemini.google.com/app', 'model-response, [data-test-id="model-response"]'],
   'claude-web': ['https://claude.ai/new', '[data-testid="assistant-message"], [data-is-streaming="false"] .standard-markdown, .font-claude-message'],
   'grok-web': ['https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-testid="assistant-message"]'],
+  'copilot-web': ['https://copilot.com/', '[data-content="ai-message"], [data-message-author-role="assistant"], [data-testid="assistant-message"], [data-testid="copilot-response"], cib-message-group[source="bot"]'],
 };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // この関数は検索タブにだけ注入する。外部ページの文言から操作を決めたり、認証情報を読み出したりしない。
 function observe(operation, argument) {
   const visible = element => element?.getClientRects().length && getComputedStyle(element).visibility !== 'hidden';
-  const elements = (selector, root = document) => [...root.querySelectorAll(selector)].filter(visible);
+  const isCopilot = ['copilot.com', 'copilot.microsoft.com'].includes(location.hostname);
+  const elements = (selector, root = document) => {
+    const found = [...root.querySelectorAll(selector)].filter(visible);
+    if (isCopilot) {
+      for (const node of root.querySelectorAll('*')) {
+        if (node.shadowRoot) found.push(...elements(selector, node.shadowRoot));
+      }
+    }
+    return found;
+  };
   const links = root => elements('a[href^="http"]', root).map(a => a.href).slice(0, 100);
   const label = element => `${element.getAttribute('aria-label') || ''} ${element.getAttribute('title') || ''} ${element.innerText || ''}`.trim();
   const blocked = /\/login(?:\/|$)|\/signin(?:\/|$)|\/auth\/login|\/sorry\/|challenge/i.test(location.pathname)
     || /Just a moment|Access Denied|Verify you are human|異常なトラフィック|本人確認/i.test(document.title)
     || !!document.querySelector('form#captcha-form, iframe[src*="recaptcha/api2/anchor"]');
   if (blocked) return {error: '本人確認またはアクセス制限が要求されています'};
+  if (isCopilot && /Sign in|サインイン/i.test(document.title)) return {error: 'Microsoft Copilotへのサインインが必要です'};
+  if (operation === 'bing') {
+    if (location.hostname !== 'www.bing.com' || location.pathname !== '/search' || new URL(location.href).searchParams.get('q') !== argument) return {};
+    const results = elements('#b_results li.b_algo h2 a').filter(a => !a.closest('.b_ad, [data-ad]')).map(a => ({title: a.innerText, url: a.href})).slice(0, 20);
+    return {searchConfirmed: results.length > 0, results};
+  }
   if (operation === 'google' || operation === 'ai-mode-link') {
     const account = elements('a[aria-label], button[aria-label], [role="button"][aria-label]').find(el => /Google\s*(?:アカウント|Account)/i.test(el.getAttribute('aria-label')));
     // ChromeプロファイルとGoogle検索画面の両方で仕事用アカウントの一致を要求。
@@ -77,9 +93,10 @@ function observe(operation, argument) {
     const inResponse = elements('button, [role="button"], [data-testid*="search"], [data-test-id*="search"], [data-testid*="citation"]', response)
       .filter(el => !el.closest('form, [contenteditable="true"], [data-testid*="composer"]') && !el.hasAttribute('aria-pressed'));
     const explicitCitation = inResponse.some(el => /citation|cite-source|source-citation|引用|出典/i.test(`${el.getAttribute('data-testid') || ''} ${el.getAttribute('aria-label') || ''}`));
-    const searchVisible = explicitCitation || inResponse.some(el => searchMark.test(label(el)));
+    const copilotCitation = isCopilot && elements('[data-testid*="citation" i], [data-testid*="source" i], [aria-label*="citation" i], [aria-label*="source" i], [aria-label*="出典"], [aria-label*="引用"]', response).length > 0;
+    const searchVisible = isCopilot ? copilotCitation : explicitCitation || inResponse.some(el => searchMark.test(label(el)));
     const generating = elements('button, [role="button"]').some(el => /生成を停止|Stop generating|Stop response/i.test(label(el)));
-    return {text: answer.innerText?.trim(), links: links(answer), searchVisible, generating};
+    return {text: answer.innerText?.trim(), links: links(answer), searchVisible, generating, ...(isCopilot ? {citationProof: copilotCitation} : {})};
   }
   if (operation === 'open-citation') {
     const answer = elements(argument).at(-1);
@@ -108,7 +125,7 @@ function observe(operation, argument) {
 async function probe(tabId, operation, argument = '') {
   const tab = await chrome.tabs.get(tabId);
   if (tab.status !== 'complete') return {};
-  if (!tab.url || !/^https:\/\/(www\.google\.com|chatgpt\.com|claude\.ai|gemini\.google\.com|grok\.com)\//.test(tab.url)) {
+  if (!tab.url || !/^https:\/\/(www\.google\.com|chatgpt\.com|claude\.ai|gemini\.google\.com|grok\.com|www\.bing\.com|copilot\.microsoft\.com|copilot\.com)\//.test(tab.url)) {
     throw new Error('ログイン・本人確認または許可外の画面に移動しました');
   }
   try {
@@ -164,9 +181,11 @@ async function stableAnswer(tabId, operation, argument, seconds) {
 
 async function runTask(task, account) {
   const isGoogle = task.provider === 'google' || task.provider === 'google-ai-mode';
+  const isBing = task.provider === 'bing';
   const app = APPS[task.provider];
-  if (!isGoogle && !app) throw new Error('観測対象外の媒体です');
-  const url = isGoogle ? 'https://www.google.com/search?' + new URLSearchParams({q: task.text, hl: 'ja', gl: 'jp'}) : app[0];
+  if (!isGoogle && !isBing && !app) throw new Error('観測対象外の媒体です');
+  const url = isGoogle ? 'https://www.google.com/search?' + new URLSearchParams({q: task.text, hl: 'ja', gl: 'jp'})
+    : isBing ? 'https://www.bing.com/search?' + new URLSearchParams({q: task.text, setlang: 'ja-JP', cc: 'JP'}) : app[0];
   const tab = await chrome.tabs.create({url, active: false});
   try {
     if (task.provider === 'google') {
@@ -174,6 +193,15 @@ async function runTask(task, account) {
       return await until(tab.id, 'google', account, result => {
         const key = JSON.stringify(result.results || []);
         stable = result.accountConfirmed && result.results?.length && key === last ? stable + 1 : 0;
+        last = key;
+        return stable >= 4;
+      }, 25);
+    }
+    if (isBing) {
+      let last = '', stable = 0;
+      return await until(tab.id, 'bing', task.text, result => {
+        const key = JSON.stringify(result.results || []);
+        stable = result.searchConfirmed && result.results?.length && key === last ? stable + 1 : 0;
         last = key;
         return stable >= 4;
       }, 25);

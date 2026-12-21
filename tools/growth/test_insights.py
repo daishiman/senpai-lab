@@ -696,6 +696,16 @@ class InsightsTest(unittest.TestCase):
         return {'scopes': {}, 'traffic': [], 'opportunities': [
             {'scope': 'overall', 'path': '/services/', 'views': 400, 'clicks': 4, 'previous_views': 300, 'previous_clicks': 9}]}
 
+    def test_bing_report_keeps_official_aggregation_without_export_file_paths(self):
+        rows = [{'label': str(i), 'citations': i} for i in range(55)]
+        report = {'ai_performance': {'status': 'observed', 'pages': rows, 'exports': {'private': '非公開の保存場所'}}}
+        with patch.object(insights, 'bing_webmaster_summary', return_value=report):
+            result = self.build_saved(self.history)
+        actual = result['aio']['bing_webmaster']['ai_performance']
+        self.assertEqual(actual['pages_total'], 55)
+        self.assertEqual(len(actual['pages']), 50)
+        self.assertNotIn('exports', actual)
+
     def test_build_first_run_saves_once_with_counts_including_today(self):
         """T17: 初回登録で、当日分を含むDB件数がJSON・Markdown・DBの内容と一致する。"""
         self.settings(False)
@@ -902,3 +912,19 @@ class InsightsTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CompactSearchCycleTest(unittest.TestCase):
+    def test_keeps_reviewed_source_and_priority_queue_while_limiting_preview(self):
+        from insights import compact_search_cycle
+        candidates = [{'source_id': str(i), 'reviewed_observations': int(i == 61)} for i in range(70)]
+        sources = [{'url': str(i), 'verified_observations': int(i == 66), 'mismatch_observations': int(i == 62)} for i in range(70)]
+        queue = [{'source_id': '55'}]
+        result = compact_search_cycle({'competitor_candidates': candidates, 'competitor_review_queue': queue, 'aio_quality': {'source_urls': sources}})
+        self.assertEqual(result['competitor_candidates_total'], 70)
+        self.assertEqual(len(result['competitor_candidates']), 51)
+        self.assertEqual(result['competitor_candidates'][-1]['source_id'], '61')
+        self.assertEqual(result['competitor_review_queue'], queue)
+        self.assertEqual(result['aio_quality']['source_urls_total'], 70)
+        self.assertEqual(len(result['aio_quality']['source_urls']), 52)
+        self.assertEqual(compact_search_cycle({})['competitor_candidates'], [])

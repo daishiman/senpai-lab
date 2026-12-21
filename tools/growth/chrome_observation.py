@@ -12,7 +12,7 @@ from time import time, sleep
 from uuid import uuid4
 
 HOST = 'com.senpai.search_observations'
-PROVIDERS = {'google', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-web', 'grok-web'}
+PROVIDERS = {'google', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-web', 'grok-web', 'bing', 'copilot-web'}
 JOB_ID = re.compile(r'[a-f0-9]{32}')
 ROW_LEASE = 190
 

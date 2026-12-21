@@ -164,6 +164,17 @@ test('Googleフォーム受信の未認証・異常入力・設定不足・保�
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM contacts').first().n,before);
 });
 
+test('任意の複数選択認知経路は未登録の質問IDでも回答原本として保存し、再送で増やさない', async () => {
+  const {env,db}=createContactFixtureDb(); env.CONTACT_FORM_SECRET=SECRET;
+  const recognition={id:'new-intake-question',title:'SenpAI Labをどこで知りましたか？（複数選択可・任意）',value:['Google検索（通常の検索結果）','ChatGPT検索（出典リンク付きのWeb検索）']};
+  const original={responseId:'recognition-response',timestamp:new Date(at).toISOString(),metadata:{answers:[recognition]}};
+  const send=payload=>form({request:new Request('https://senpai-lab.com/api/contact/google-form',{method:'POST',headers:{'X-Form-Secret':SECRET},body:JSON.stringify(payload)}),env});
+  for (let count=0; count<2; count++) assert.equal((await send(original)).status,200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE source_id='recognition-response'").first().n,1);
+  const saved=JSON.parse(db.prepare("SELECT metadata FROM contacts WHERE source_id='recognition-response'").first().metadata);
+  assert.deepEqual(saved.answers,[recognition]);
+});
+
 test('Googleフォーム受信は旧形式の任意項目を許容し、長文や型の異なる値を安全に保存する',async()=>{
   const {env,db}=createContactFixtureDb();env.CONTACT_FORM_SECRET=SECRET;
   const url='https://senpai-lab.com/api/contact/google-form';

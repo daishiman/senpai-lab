@@ -31,6 +31,10 @@ def summary(day, detail, insights):
                 value = trend[key][trend['days'].index(end)] if end in trend['days'] else None
                 lines.append(f'{label} {int(value):,}' if value is not None else f'{label} 取得行なし')
             lines.append('')
+        waiting = insights.get('owner_interviews', [])
+        if waiting:
+            lines.extend([f'本人ヒアリング（回答・公開確認待ち） {len(waiting)}件',
+                          'https://senpai-lab.com/admin/analytics/?view=actions#owner-interviews', ''])
     lines.extend(['管理者画面', 'https://senpai-lab.com/admin/analytics/'])
     return '\n'.join(lines)
 

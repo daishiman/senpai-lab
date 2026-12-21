@@ -41,10 +41,22 @@
         {"key":"candidate_4","verifiedId":386020711,"title":"面談候補日時（第4希望）","type":"TEXT","required":false,"validation":"hour-slot"},
         {"key":"candidate_5","verifiedId":273836568,"title":"面談候補日時（第5希望）","type":"TEXT","required":false,"validation":"hour-slot"},
         {"key":"meeting_location","verifiedId":1411229494,"title":"対面の場合のご希望場所（住所・最寄り駅など）","type":"PARAGRAPH_TEXT","required":false},
+        {"key":"recognition_paths","verifiedId":1479018867,"introducedAt":"2026-12-21T06:25:02.886Z","title":"SenpAI Labをどこで知りましたか？（複数選択可・任意）","type":"CHECKBOX","required":false,"options":["Google検索","Google AI検索","ChatGPT検索","ChatGPT","Claude","Gemini","Grok","Bing検索","Microsoft Copilot","Yahoo!検索","その他のWeb検索","その他の生成AI","SNS","知人・取引先からの紹介","イベント・勉強会","その他","覚えていない・不明"],"other":false,"help":"知った経路を分かる範囲で選んでください。複数選択できます。Google AI検索はAIによる概要・AIモード、ChatGPT検索は出典リンク付きのWeb検索、ChatGPTは会話で知った場合や検索か不明な場合、SNSはYouTube・note・Xなどを指します。認知経路は個人を識別しない集計でサイト・情報発信の改善に利用します。"},
         {"key":"additional_questions","verifiedId":968896357,"title":"その他のご質問・ご要望（任意）","type":"PARAGRAPH_TEXT","required":false,"help":"ほかに確認したいことやご希望があればご記入ください。個人名や機密情報は記載しないでください。"}
       ]
     }
   ],
+  "recognitionAliases": {
+    "Google検索（通常の検索結果）":"Google検索",
+    "GoogleのAIによる概要・AIモード":"Google AI検索",
+    "ChatGPT検索（出典リンク付きのWeb検索）":"ChatGPT検索",
+    "ChatGPT（会話で知った・検索の利用不明）":"ChatGPT",
+    "Microsoft Bing（通常の検索結果）":"Bing検索",
+    "Perplexity":"その他の生成AI",
+    "SNS（YouTube・note・Xなど）":"SNS",
+    "知人・取引先などからの紹介":"知人・取引先からの紹介",
+    "イベント・勉強会・登壇":"イベント・勉強会"
+  },
   "retiredItems": [
     {"key":"days","verifiedId":1165904230,"title":"面談しやすい曜日（複数選択可）","type":"CHECKBOX","required":false,"options":["月","火","水","木","金","土","日","特に指定なし"],"other":false},
     {"key":"times","verifiedId":1590480719,"title":"面談しやすい時間帯（複数選択可）","type":"CHECKBOX","required":false,"options":["午前","午後","夕方以降","特に指定なし"],"other":true},

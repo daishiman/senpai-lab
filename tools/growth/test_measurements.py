@@ -82,6 +82,16 @@ class MeasurementsTest(unittest.TestCase):
             call.assert_not_called()
             self.assertEqual(len(m.backfill(ROOT, self.history, ORIGIN, config, NOW, ['daily'], search_only=True)[1]), 1)
 
+    def test_bing_daily_refresh_is_independent_and_retries_explicitly(self):
+        self.assertIsNone(m.refresh_bing(self.history, self.private, 'https://other.invalid', NOW))
+        with patch.object(m, 'load_bing_summary', return_value={'api_connection': {'status':'observed','checked_at': NOW.isoformat()}}), patch.object(m, 'refresh_bing_summary', return_value={'ok':True}) as refresh:
+            result = m.refresh_bing(self.history, self.private, ORIGIN, NOW)
+            self.assertEqual(result['api_connection']['status'], 'observed')
+            refresh.assert_not_called()
+            self.assertEqual(m.refresh_bing(self.history, self.private, ORIGIN, NOW, force=True), {'ok':True})
+            refresh.side_effect = OSError('test failure')
+            self.assertEqual(m.refresh_bing(self.history, self.private, ORIGIN, NOW, force=True), result)
+
     def test_search_refresh_only_when_configured_and_new_day_missing(self):
         config = self.private / 'analytics.json'
         self.assertEqual(m.refresh_search(ROOT, self.history, self.private, ORIGIN, NOW), 0)

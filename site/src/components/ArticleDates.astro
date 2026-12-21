@@ -14,10 +14,10 @@ const { draftedOn, publishedOn, updatedOn, revisedOn } = Astro.props
 {(publishedOn || site.preview) && (
   <p class="article-dates">
     {publishedOn
-      ? <span>公開日 <time datetime={publishedOn}>{formatSiteDate(publishedOn)}</time></span>
+      ? <span>公開日 <time data-article-date="published" datetime={publishedOn}>{formatSiteDate(publishedOn)}</time></span>
       : <span>原稿作成 <time datetime={draftedOn}>{formatSiteDate(draftedOn)}</time></span>}
     {publishedOn && updatedOn && updatedOn !== publishedOn && (
-      <span>更新日 <time datetime={updatedOn}>{formatSiteDate(updatedOn)}</time></span>
+      <span>更新日 <time data-article-date="modified" datetime={updatedOn}>{formatSiteDate(updatedOn)}</time></span>
     )}
     {site.preview && revisedOn && revisedOn !== draftedOn && (
       <span>原稿更新 <time datetime={revisedOn}>{formatSiteDate(revisedOn)}</time></span>
