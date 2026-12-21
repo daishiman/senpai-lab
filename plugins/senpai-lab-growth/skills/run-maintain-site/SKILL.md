@@ -63,6 +63,7 @@ reference_refs:
   - ../../references/cloudflare-sources.json
   - ../../references/invariants.json
   - ../../references/elegant-review.md
+  - ../../references/search-practices.md
 script_refs:
   - ../../scripts/run.py
   - ../../scripts/check_invariants.py

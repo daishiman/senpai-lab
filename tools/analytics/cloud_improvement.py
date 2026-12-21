@@ -22,6 +22,8 @@ from insights import improvement_targets, rank
 from search_rounds import ranking_goals, QUESTION_FIXED, questions
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
+from indexnow import notify as notify_indexnow
+from search_practices import snapshot as practice_snapshot
 
 HISTORY = ROOT / 'knowledge/local'
 KIND = 'cloud_improvement'
@@ -253,6 +255,17 @@ def send_packet(client, database, evidence, credentials, sender=request_json):
 
 
 def run(env):
+    database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
+    client = Cloudflare(env)
+    verify_storage(client, database, writing=True)
+    now = datetime.now(JST)
+    if env.get('SENPAI_INDEXNOW_ONLY') == 'true':
+        indexnow = notify_indexnow(client, database, env.get('SENPAI_INDEXNOW_KEY', ''), now)
+        if env.get('GITHUB_OUTPUT'):
+            with Path(env['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                output.write('result=' + json.dumps(indexnow) + '\n')
+        print(f'IndexNow 更新通知 {indexnow["status"]}、対象 {indexnow["count"]} 件。')
+        return int(indexnow['status'] == 'unavailable')
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
     payload = json.loads(env['SENPAI_HOURLY_GOOGLE'])
@@ -264,15 +277,23 @@ def run(env):
     if not credentials.token:
         raise ValueError('Googleの読み取り認証を確認できません')
     fetch = lambda url, body: request_api(url, body, credentials.token)
-    database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
-    client = Cloudflare(env)
-    verify_storage(client, database, writing=True)
-    now = datetime.now(JST)
     catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text())
     ga_end, search_end, results = collect_confirmed(client, database, HISTORY, config, now, fetch, catalog)
     analysis = analyze(ORIGIN, search_end, ga_end)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)
+    # 通知工程は独立したステップ。失敗・タイムアウト時も確定集計の保存を続ける。
+    try:
+        indexnow = json.loads(env.get('SENPAI_INDEXNOW_RESULT') or '{}')
+        if indexnow.get('status') not in ('received', 'pending-validation', 'unchanged', 'unavailable'):
+            raise ValueError('IndexNowの状態未確認')
+    except (ValueError, AttributeError):
+        indexnow = {'status': 'unavailable', 'count': 0}
+    evidence['indexnow'] = indexnow
+    previous = query(client, database, 'SELECT payload_json FROM monitor_snapshots WHERE kind=? AND record_key=?',
+                     KIND, 'evidence:' + (now.date() - timedelta(days=1)).isoformat())
+    earlier = json.loads(previous[0]['payload_json']).get('official_practices', []) if previous else []
+    evidence['official_practices'] = practice_snapshot(now, previous=earlier)
     evidence['priority_search'] = priority_search(fetch, config['search_property'], search_end)
     evidence['rank_observations'] = rank_observations(client, database, now.date())
     # 全資料を非公開D1に保存。公開CIログには個別集計・提案を出さない。

@@ -208,10 +208,17 @@ jobs:
       - name: 検査済みのファイルを直接配信
         if: steps.upload_target.outputs.current == 'true'
         id: upload
+        env:
+          SENPAI_INDEXNOW_KEY: ${{ secrets.SENPAI_INDEXNOW_KEY }}
         run: |
           if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" || -z "$PAGES_PROJECT" ]]; then
             echo 'Cloudflare Pagesの配信先と資格情報が未設定です。' >&2
             exit 1
+          fi
+          # IndexNowの所有確認用ファイル。キーは本番の資格情報に保存し、Gitやビルド資産に含めない。
+          if [[ "$DOMAIN_CONNECTED" == 'true' && "$SENPAI_INDEXNOW_KEY" =~ ^[0-9a-f]{32}$ ]]; then
+            printf '%s' "$SENPAI_INDEXNOW_KEY" > "site-dist/$SENPAI_INDEXNOW_KEY.txt"
+            printf '\n/%s.txt\n  X-Robots-Tag: noindex\n' "$SENPAI_INDEXNOW_KEY" >> site-dist/_headers
           fi
           npm exec --yes --package=wrangler@4.84.1 -- wrangler pages deploy site-dist \
             --project-name "$PAGES_PROJECT" --branch main --commit-hash "$GITHUB_SHA"

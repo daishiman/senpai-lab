@@ -520,8 +520,9 @@ class ImprovementFlowTest(unittest.TestCase):
                     self.assertNotIn(fake, prompt)
         context = json.loads(prompts[0][1].split('\n', 1)[1])
         self.assertEqual(set(context), {'scope', 'page_path', 'change', 'instruction', 'page_title', 'page_description',
-                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review', 'owner_interview'})
+                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review', 'owner_interview', 'search_practices'})
         self.assertIn('TH30 KJ法', context['elegant_review'])
+        self.assertIn('https://developers.google.com/search/updates', context['search_practices'])
         self.assertEqual(context['instruction'], improve.INSTRUCTIONS['title-description'])
         self.assertEqual(context['previous_changes'], [{'path': self.path, 'status': 'updated', 'period_end': '2026-10-04'}])
         # 効果測定の基準（非公開の記録）には、選択の根拠の計測値を残す。

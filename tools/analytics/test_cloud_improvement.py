@@ -186,9 +186,23 @@ class CloudImprovementTests(TestCase):
         env = {'SENPAI_HOURLY_GOOGLE':json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': SCOPES}}), 'HISTORY_DATABASE_ID':DB,'SENPAI_IMPROVEMENT_MAIL':'{}'}
         with patch.dict(sys.modules, {'google.oauth2.credentials': SimpleNamespace(Credentials=cls),'google.auth.transport.requests':SimpleNamespace(Request=MagicMock())}), \
              patch.object(cloud, 'Cloudflare', return_value=self.store), patch.object(cloud, 'collect_confirmed', return_value=(DAY, DAY, {})), \
-             patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'send_packet',return_value='sent'):
+             patch.object(cloud, 'practice_snapshot', return_value=[]), patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'send_packet',return_value='sent'):
             self.assertEqual(cloud.run(env),0)
             bad = dict(env, SENPAI_HOURLY_GOOGLE=json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': []}}))
             with self.assertRaises(ValueError):cloud.run(bad)
         with patch.object(cloud,'run',return_value=0):self.assertEqual(cloud.main(),0)
         with patch.object(cloud,'run',side_effect=ValueError):self.assertEqual(cloud.main(),1)
+
+    def test_indexnow_only_does_not_send_a_daily_packet(self):
+        output = Path(self.tmp.name) / 'github_output'
+        env = {'SENPAI_INDEXNOW_ONLY': 'true', 'HISTORY_DATABASE_ID': DB,
+               'SENPAI_INDEXNOW_KEY': 'a' * 32, 'GITHUB_OUTPUT': str(output)}
+        with patch.object(cloud, 'Cloudflare', return_value=self.store), \
+             patch.object(cloud, 'notify_indexnow', return_value={'status': 'received', 'count': 34}), \
+             patch.object(cloud, 'send_packet') as send:
+            self.assertEqual(cloud.run(env), 0)
+            send.assert_not_called()
+            self.assertEqual(json.loads(output.read_text().split('=', 1)[1]), {'status': 'received', 'count': 34})
+        with patch.object(cloud, 'Cloudflare', return_value=self.store), \
+             patch.object(cloud, 'notify_indexnow', return_value={'status': 'unavailable', 'count': 0}):
+            self.assertEqual(cloud.run(env), 1)

@@ -4,6 +4,11 @@ on:
     # 日本時間19:15。19:30の評価より先に確定資料を準備する。
     - cron: '15 10 * * *'
   workflow_dispatch:
+    inputs:
+      indexnow_only:
+        description: 公開済みURLの更新通知のみを確認
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -13,7 +18,7 @@ jobs:
   prepare:
     if: github.ref == 'refs/heads/main' && github.repository == 'daishiman/senpai-lab' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     environment: production
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -21,8 +26,21 @@ jobs:
           persist-credentials: false
       - name: 既存計測の実行環境を準備
         run: python3 -m venv "$RUNNER_TEMP/improve-venv" && "$RUNNER_TEMP/improve-venv/bin/pip" install -r tools/analytics/requirements.txt
-      - name: 確定集計と改善判断資料を非公開保存
+      - name: 公開済みの変更URLをIndexNowに通知
+        id: indexnow
+        timeout-minutes: 2
+        continue-on-error: ${{ inputs.indexnow_only != true }}
         env:
+          SENPAI_INDEXNOW_KEY: ${{ secrets.SENPAI_INDEXNOW_KEY }}
+          SENPAI_INDEXNOW_ONLY: 'true'
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          HISTORY_DATABASE_ID: ${{ secrets.SENPAI_HISTORY_DATABASE_ID }}
+        run: '"$RUNNER_TEMP/improve-venv/bin/python" tools/analytics/cloud_improvement.py'
+      - name: 確定集計と改善判断資料を非公開保存
+        if: inputs.indexnow_only != true
+        env:
+          SENPAI_INDEXNOW_RESULT: ${{ steps.indexnow.outputs.result }}
           SENPAI_HOURLY_GOOGLE: ${{ secrets.SENPAI_HOURLY_GOOGLE }}
           SENPAI_IMPROVEMENT_MAIL: ${{ secrets.SENPAI_IMPROVEMENT_MAIL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
