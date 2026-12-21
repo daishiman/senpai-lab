@@ -99,6 +99,30 @@ class CloudImprovementTests(TestCase):
         self.store.db.execute('INSERT INTO monitor_snapshots VALUES(?,?,?,?)',('improvements','improvements/2026-12-20/status.json',json.dumps({'status':'updated','path':'/services/training/'}),'fixture'))
         self.assertEqual(cloud.packet(self.store, DB, NOW, analysis, {}, 'fixture')['status'], 'observation')
 
+    def test_priority_search_only_reports_named_queries_and_confirmed_dates(self):
+        request = []
+        def fetch(url, body):
+            request.append((url, body))
+            return {'rows': [{'keys': [DAY.isoformat(), '明石ai'], 'impressions': 5, 'clicks': 1, 'position': 1.2},
+                             {'keys': [DAY.isoformat(), '兵庫 AI'], 'impressions': 4, 'clicks': 0, 'position': 3}]}
+        report = cloud.priority_search(fetch, 'sc-domain:senpai-lab.com', DAY)
+        self.assertEqual(report['status'], 'ok')
+        self.assertEqual(report['metric'], 'average_position')
+        self.assertEqual({row['id']: row['average_position'] for row in report['rows']}, {'S137': 1.2, 'S027': 3})
+        self.assertEqual(request[0][1]['dataState'], 'final')
+        self.assertEqual(request[0][1]['dimensions'], ['date', 'query'])
+        self.assertEqual(request[0][1]['startDate'], '2026-12-14')
+        self.assertEqual(cloud.priority_search(lambda *_: {}, 'sc-domain:senpai-lab.com', DAY)['status'], 'no_rows')
+        invalid = {'keys': [DAY.isoformat(), '無関係な検索語'], 'impressions': 3, 'clicks': 1, 'position': 1}
+        for rows in ([invalid], [{'keys': [DAY.isoformat(), '明石 AI'], 'impressions': 0, 'clicks': 0, 'position': 1}],
+                     [invalid] * 1000, 'invalid'):
+            with self.subTest(rows_type=type(rows)):
+                result = cloud.priority_search(lambda *_: {'rows': rows}, 'sc-domain:senpai-lab.com', DAY)
+                self.assertEqual((result['status'], result['rows']), ('unavailable', []))
+        actual = {'keys': [DAY.isoformat(), '明石 AI'], 'impressions': 3, 'clicks': 1, 'position': 1}
+        duplicate = cloud.priority_search(lambda *_: {'rows': [actual, actual]}, 'sc-domain:senpai-lab.com', DAY)
+        self.assertEqual(duplicate['status'], 'unavailable')
+
     def test_notification_is_self_only_idempotent_and_holds_uncertain(self):
         creds = {'type':'authorized_user','scopes': list(cloud.MAIL_SCOPES)}
         evidence = {'date': DAY.isoformat(), 'checked_at': NOW.isoformat()}
@@ -128,7 +152,7 @@ class CloudImprovementTests(TestCase):
         env = {'SENPAI_HOURLY_GOOGLE':json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': SCOPES}}), 'HISTORY_DATABASE_ID':DB,'SENPAI_IMPROVEMENT_MAIL':'{}'}
         with patch.dict(sys.modules, {'google.oauth2.credentials': SimpleNamespace(Credentials=cls),'google.auth.transport.requests':SimpleNamespace(Request=MagicMock())}), \
              patch.object(cloud, 'Cloudflare', return_value=self.store), patch.object(cloud, 'collect_confirmed', return_value=(DAY, DAY, {})), \
-             patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'send_packet',return_value='sent'):
+             patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'send_packet',return_value='sent'):
             self.assertEqual(cloud.run(env),0)
             bad = dict(env, SENPAI_HOURLY_GOOGLE=json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': []}}))
             with self.assertRaises(ValueError):cloud.run(bad)
