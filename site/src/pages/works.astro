@@ -10,7 +10,7 @@ import { akashiAiLab, currentChallenge, hyogoAiLabel, hyogoAiPath, hyogoTalkPhot
 import { articlePath } from '../data/articles'
 import Base from '../layouts/Base.astro'
 
-const description = `${hyogoAiLabel}の明石でのAI交流会、明石AIラボの勉強会、仕事でのAI活用の取り組みを紹介します。`
+const description = `AI導入・業務改善支援や研修の実績、${hyogoAiLabel}の明石でのAI交流会、明石AIラボの勉強会、仕事でのAI活用の取り組みを紹介します。`
 const studyPhoto = works.find(work => work.group === 'akashi-ai-lab')?.photos?.[0]
 const practice = works.filter(work => work.group === 'practice')
 const outline = [
@@ -57,7 +57,7 @@ const outline = [
       <section class="content-split practice-overview" aria-labelledby="practice-title">
         <div>
           <h2 id="practice-title">{practiceTitle}</h2>
-          <p><PhraseText text="明石商工会議所でのAI勉強会、地域での登壇、研修やアプリ開発支援、日々のAI活用の実践です。" /></p>
+          <p><PhraseText text="さまざまな業種でのAI導入支援・研修、明石商工会議所でのAI勉強会、地域での登壇、日々のAI活用の実践です。" /></p>
           <SiteLink class="text-link" href="/works/practice/">取り組みの一覧を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         </div>
         <ul class="practice-list">

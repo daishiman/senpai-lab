@@ -16,7 +16,7 @@ QUESTION_ID = 'Q101'
 FIELDS = {'identity': '事業の説明', 'ai-adoption': 'AI導入・業務改善',
           'workflows': 'AI業務自動化', 'training': 'AI相談・研修', 'other': '料金・地域・実績等の追加説明'}
 PATHS = ('/', '/services/', '/services/ai-adoption/', '/services/workflows/', '/services/training/', '/contact/',
-         '/about/approach/', '/about/profile/', '/works/', '/works/hyogo-ai/', '/works/akashi-ai-lab/', '/news/')
+         '/about/approach/', '/about/profile/', '/works/', '/works/practice/', '/works/hyogo-ai/', '/works/akashi-ai-lab/', '/news/')
 STATUSES = ('correct', 'missing', 'incorrect', 'unconfirmed')
 PUBLIC_STATUSES = ('clear', 'gap', 'unconfirmed')
 
@@ -40,7 +40,7 @@ PROMPT = '''指名質問の実回答を評価する担当です。入力は観�
 各回答を現行の事業情報と取得済みの公式ページの本文に照合する。identity は会社の現在の事業と支援目的、ai-adoption/workflows/training は各サービスの内容・役割、other は回答が付け加えた料金、地域、事例、契約等の正確性を評価する。事業情報に独自システム・アプリ開発が含まれる場合は、その提供範囲がai-adoptionの説明で理解できるかも確認する。読者の判断に必要な主要な特徴に絞り、具体例の羅列を求めない。
 各項目を correct（意味が正確）、missing（必要な説明がない）、incorrect（具体的な誤り・食い違い）、unconfirmed（根拠不足）と判定する。「検索で確認できなかった」という記述は情報が存在しないという断定と区別し、説明不足・未確認として扱う。other に追加説明がなければ correct として理由にその旨を記載する。correct/incorrect は原回答の対応する連続した文字列を answer_quote に入れる。missing に引用は不要。原文にない引用を作らない。
 次に公式サイト自体の情報を確認する。public_status は clear（必要な情報が明確）、gap（実際の本文に説明不足や矛盾がある）、unconfirmed（確認できない）とする。clear は公開本文にある連続した該当文字列を public_quote に入れる。gap の場合は読者の疑問、どの情報が不足又は矛盾するか、改善先path、根拠のある具体的な改善案を記録する。公式ページに十分な説明がある場合は、AIの回答が不正確でも gap にしない。外部出典の古さ・検索未登録・AI側の更新等は仮説として区別する。未取得ページに gap を付けない。
-改善案は公開済み事業条件と事実を保持する。未公表の強み、実績、顧客事例、提供条件、本人の意図を推測しない。FAQや記事の増産は目的にしない。回答の記載、公式ページの不足、外部情報等の確認待ちを区別し、正しく説明された項目には不要な施策を提案しない。
+改善案は公開済み事業条件と事実を保持する。業種別の実績は公開された業種と支援種別までを根拠とし、個別の顧客や実装、効果を結び付けて推測しない。想定例を実績と扱わない。未公表の強み、実績、顧客事例、提供条件、本人の意図を推測しない。FAQや記事の増産は目的にしない。回答の記載、公式ページの不足、外部情報等の確認待ちを区別し、正しく説明された項目には不要な施策を提案しない。
 全回答について5項目を一度ずつ、観測IDをそのまま出力する。'''
 
 

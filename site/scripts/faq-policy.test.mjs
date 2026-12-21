@@ -36,6 +36,20 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   assert.match(added, /この記事で伝えたいこと/)
   assert.match(added, /data-interest-link="article_contact"/)
 
+  const practice = await readFile(join(fixture, 'dist/works/practice/index.html'), 'utf8')
+  for (const [service, record, industries] of [
+    ['ai-adoption', 'ai-adoption-industry-experience', ['コンサルティング事業者', '店舗', '福祉施設', '運送会社']],
+    ['training', 'ai-training-industry-experience', ['建築業', 'エンターテインメント業', '不動産業', '福祉業', '製造業']],
+  ]) {
+    const servicePage = await readFile(join(fixture, 'dist/services', service, 'index.html'), 'utf8')
+    assert.ok(practice.includes(`id="${record}"`))
+    assert.ok(servicePage.includes(`/works/practice/#${record}`))
+    for (const industry of industries) {
+      assert.ok(practice.replace(/<[^>]*>/g, '').includes(industry), industry)
+      assert.ok(servicePage.replace(/<[^>]*>/g, '').includes(industry), industry)
+    }
+  }
+
   const pages = (await readdir(join(fixture, 'dist'), { recursive: true }))
     .filter(path => path.endsWith('index.html'))
   for (const path of pages) {

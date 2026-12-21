@@ -57,7 +57,7 @@ export const currentChallenge = {
   references: ['note-hyogo-origin', 'youtube-event-feedback'] satisfies EvidenceId[],
 }
 
-export const practiceTitle = 'AI勉強会・登壇・実践活動'
+export const practiceTitle = '支援実績・AI勉強会・実践活動'
 
 export const akashiAiLab = {
   name: '明石AIラボ',
@@ -196,6 +196,24 @@ export const works: Work[] = [
         caption: '勉強会の集合写真',
       },
     ],
+  },
+  {
+    id: 'ai-adoption-industry-experience',
+    group: 'practice',
+    category: '支援実績',
+    title: 'AI導入・業務改善支援の実績',
+    services: ['ai-adoption'],
+    description: 'コンサルティング事業者、店舗、福祉施設、運送会社などへの導入支援に取り組んできました。',
+    references: [],
+  },
+  {
+    id: 'ai-training-industry-experience',
+    group: 'practice',
+    category: '研修実績',
+    title: 'AI研修の実績',
+    services: ['training'],
+    description: '建築業、エンターテインメント業、不動産業、福祉業、製造業などでAI研修を行ってきました。',
+    references: [],
   },
   {
     id: 'individual-training',
