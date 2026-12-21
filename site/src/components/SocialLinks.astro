@@ -1,7 +1,7 @@
 ---
 import SiteLink from './SiteLink.astro'
 import SocialIcon from './SocialIcon.astro'
-import { socialLinks, type SocialLink } from '../lib/social'
+import { socialLinks, type SocialId, type SocialLink } from '../lib/social'
 
 interface Props {
   label: string
@@ -11,6 +11,16 @@ interface Props {
 }
 
 const { label, links = socialLinks, variant = 'text' } = Astro.props
+const destinationDescription: Record<SocialId, string> = {
+  youtube: 'のチャンネルを見る',
+  note: 'の記事を見る',
+  x: 'の投稿を見る',
+  peatix: 'のイベントを見る',
+  facebook: 'のプロフィールを見る',
+  threads: 'の投稿を見る',
+  instagram: 'のプロフィールを見る',
+  linkedin: 'のプロフィールを見る',
+}
 ---
 
 <ul class:list={['social-links', variant === 'dock' ? 'dock-links' : variant]} aria-label={label}>
@@ -18,7 +28,7 @@ const { label, links = socialLinks, variant = 'text' } = Astro.props
     <li>
       <SiteLink href={link.url} data-publication-channel={link.id} rel={link.personal ? 'me' : undefined}>
         {variant !== 'text' && <SocialIcon id={link.id} />}
-        <span class="social-name">{link.label}</span>
+        <span class="social-name">{variant === 'text' ? link.label : `${link.label}${destinationDescription[link.id]}`}</span>
       </SiteLink>
     </li>
   ))}

@@ -590,15 +590,32 @@ def check_social_switch(page, origin):
     dock_links = dock.locator('[data-publication-channel]')
     footer_links = footer.locator('[data-publication-channel]')
     contact = dock.locator('[data-interest-link="dock_contact"]')
+    guide = dock.locator('[data-sns-follow-prompt]')
+    assert ''.join(guide.text_content().split()) == 'AI情報を発信中フォローお願いします'
+    assert dock.get_attribute('aria-describedby') == guide.get_attribute('id')
+    expect(dock_links.first).to_have_accessible_name('YouTubeのチャンネルを見る')
     destinations = lambda links: links.evaluate_all("items => items.map(link => link.href)")
     assert destinations(dock_links) == destinations(footer_links)
     expect(dock_links.first).to_be_visible()
     width, height = page.viewport_size['width'], page.viewport_size['height']
     if width >= 1200 and height >= 600:
+        expect(guide).to_be_visible()
         expect(footer).to_be_hidden()
         expect(contact).to_be_hidden()
         assert dock_links.count() == dock.locator('[data-publication-channel]:visible').count()
+        assert dock.evaluate("""element => {
+          const box = element.getBoundingClientRect();
+          const header = document.querySelector('.site-header').getBoundingClientRect();
+          const guide = element.querySelector('[data-sns-follow-prompt]');
+          const first = element.querySelector('[data-publication-channel]').getBoundingClientRect();
+          const frame = document.querySelector('main.frame').getBoundingClientRect();
+          return box.top >= header.bottom && box.bottom <= innerHeight && box.left >= frame.right
+            && guide.scrollWidth <= guide.clientWidth + 1 && guide.getBoundingClientRect().bottom <= first.top
+            && first.width >= 44 && first.height >= 44;
+        }"""), 'SNS案内が本文またはアイコンと重なっています'
     else:
+        expect(guide).to_be_hidden()
+        expect(page.locator('.footer-social-guide')).to_contain_text('フォローやチャンネル登録をお願いします')
         # フッターの先頭が固定帯の背後にあっても、固定SNSを使い続けられる。
         footer.evaluate("""element => {
           const dockTop = document.querySelector('.social-dock').getBoundingClientRect().top;
@@ -610,6 +627,7 @@ def check_social_switch(page, origin):
         footer.evaluate("element => element.scrollIntoView({block:'center', behavior:'instant'})")
         expect(dock_links.first).to_be_hidden()
         expect(footer_links.first).to_be_focused()
+        expect(footer_links.first).to_have_accessible_name('YouTubeのチャンネルを見る')
         expect(footer_links.first).to_be_in_viewport()
         expect(contact).to_be_visible()
         assert footer_links.count() == footer.locator('[data-publication-channel]:visible').count()
