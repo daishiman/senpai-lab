@@ -347,12 +347,6 @@ const curatedFaqGroups = {
         references: ['youtube-workflow-criteria', 'note-remove-contradictions'],
       },
       {
-        id: 'in-house-app',
-        question: '自社のメンバーでAIアプリを作りたい場合も相談できますか？',
-        answer: "はい、自社のメンバーでAIアプリを作りたい場合もご相談いただけます。作りたいものと担当者の経験を伺い、進め方や必要な支援を一緒に考えます。",
-        references: ['youtube-in-house'],
-      },
-      {
         id: 'different-training-levels',
         question: '研修の参加者で、AIの使用経験に差がある場合はどう進めますか？',
         answer: "AIを使った経験や担当業務、知りたいことに合わせて、一人ひとりの質問を伺います。自分の疑問をその場で解決することを目指し、他の方への説明も自分の業務に置き換えて学べます。",
@@ -621,11 +615,8 @@ const curatedFaqGroups = {
       {
         id: "practice-in-house",
         question: "自社で使うアプリや仕組みの開発も相談できますか？",
-        answer: "はい、自社で使うアプリや仕組みの開発もご相談いただけます。担当者が日々の仕事で困っていることを伺い、小さな試作から一緒に進めます。",
-        references: [
-          "youtube-in-house",
-          "youtube-hearing"
-        ],
+        answer: "はい、業務に使うアプリや仕組みの構築もご相談いただけます。普段の仕事や課題を伺い、ご希望に合わせて提案や試作の範囲を調整します。",
+        references: ["youtube-hearing"],
         relatedLinks: [
           {
             href: "/services/ai-adoption/",
