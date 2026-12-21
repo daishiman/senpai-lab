@@ -82,5 +82,20 @@ class CycleTest(unittest.TestCase):
         status = json.loads((self.history / 'search-cycle' / NOW.date().isoformat() / 'status.json').read_text())
         self.assertEqual(status['status'], 'pending')
 
+    def test_digest_reviews_only_actual_same_question_records(self):
+        folder = self.history / 'aio/intraday/2026-12-19/13'
+        folder.mkdir(parents=True)
+        question = 'SenpAI Labの支援内容は？'
+        record = {'AI':'codex','質問ID':'Q101','質問':question,'回答':'観測した回答'}
+        write_json(folder/'codex-Q101.json', record)
+        write_json(folder/'claude-Q101.json', {**record,'AI':'claude','質問':'別の質問'})
+        write_json(folder/'grok-Q101.json', {**record,'AI':'違う媒体'})
+        status = {'provider_questions':{'codex':['Q101'],'claude':['Q101'],'grok':['Q101'],'gemini':['Q102']}}
+        with patch.object(c,'round_records',return_value=[(folder,status)]), \
+                patch('aio_observations.questions',return_value={'Q101':{'質問':question}}), \
+                patch.object(c.brand_service_review,'review_day',return_value={'status':'reviewed'}) as run:
+            self.assertEqual(c.evaluate_service_answers(self.path,self.history,ORIGIN,NOW,CONF),{'status':'reviewed'})
+        self.assertEqual(run.call_args.args[4],[record])
+
 if __name__=='__main__':
     unittest.main()

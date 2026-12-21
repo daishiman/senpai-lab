@@ -14,7 +14,7 @@ import Base from '../layouts/Base.astro'
 import { aboutPages, canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const { overview, approach, representative } = aboutPages
-const description = '明石を拠点に、兵庫県内・大阪市周辺を中心に企業や事業者のAI業務効率化と人材育成を支援します。主力はAIを使った業務の仕組みづくりです。'
+const description = site.profile.description
 const faq = getFaqGroup(Astro.url.pathname)
 const outline = [
   { href: '#who-we-support', label: 'このような仕事の課題から' },

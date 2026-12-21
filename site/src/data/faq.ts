@@ -6,7 +6,7 @@ import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
 const adoptionPrice = adoption?.prices?.find(price => price.unit === 'project')
 if (!adoption || !adoptionPrice?.minimumMonths || !adoption.agreement.duration || !adoption.agreement.conditions?.length) throw new Error('AI導入支援の料金・最低契約期間・契約条件を設定してください。')
-const adoptionPriceLabel = `${formatYen(adoptionPrice.amount)}（税抜）から`
+const adoptionPriceLabel = `1案件あたり${formatYen(adoptionPrice.amount)}（税抜）から`
 const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
 const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
@@ -173,7 +173,7 @@ const curatedFaqGroups = {
       {
         id: 'try-a-prototype',
         question: '本格的に作る前に、使えるか試せますか？',
-        answer: "はい。小さな試作品を実際の担当者と見ながら、現時点でできることと目指す状態を確認します。完成の基準と改善が必要な点をすり合わせます。",
+        answer: "ご相談内容やご希望に合わせて、試作の必要性と実施範囲を調整します。試作を行う場合は、実際の担当者と結果を確認し、完成の基準をすり合わせます。",
         points: [
           "普段の資料から、必要な内容がそろうか。",
           "資料に不足がある場合に、担当者が確認する箇所を見つけられるか。",
@@ -714,7 +714,7 @@ const curatedFaqGroups = {
       {
         id: "business-area",
         question: "明石以外からも相談できますか？",
-        answer: "はい。兵庫県内・大阪市周辺は対面またはオンライン、その他の地域はオンラインでご相談いただけます。",
+        answer: `はい。${site.contact.meeting}`,
         references: [],
         relatedLinks: [
           {

@@ -427,6 +427,12 @@ def public_language_issues(page, route):
 def workflow_description_issues(page, route):
     """議事録作成から関係者への通知、次の作業までつながる説明を確認する。"""
     visible = compact("".join(page.main_text))
+    if route == "/":
+        requirements = (("人材不足", "人手不足"), ("時間不足",), ("業務改善",), ("仕組み",),
+                        ("確認",), ("判断",), ("共有",), ("次の仕事", "次の作業"))
+        if not all(any(word in visible for word in group) for group in requirements):
+            return [f"{route} 人材不足・時間不足と、次の仕事までつながる業務改善を説明してください。"]
+        return []
     requirements = (("議事録",), ("メール", "メッセージ"), ("関係者", "参加者", "メンバー", "担当者"),
                     ("次の作業", "次のアクション", "次の対応", "次にやること", "タスク"))
     if not all(any(word in visible for word in group) for group in requirements):
@@ -564,7 +570,7 @@ def link_issues(pages, origin, file_exists):
 def required_price_text(price):
     """正本の金額・単位・税区分・最低期間を実際の表示文と照合する。"""
     amount = price["amount"]
-    unit = {"month": "／月", "two-hours": "／2時間", "project": ""}[price["unit"]]
+    unit = {"month": "／月", "two-hours": "／2時間", "project": "／案件"}[price["unit"]]
     tax = price["tax"]
     text = [price["name"], f"{amount:,}円〜{unit}"]
     if tax == "exclusive":

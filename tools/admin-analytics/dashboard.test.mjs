@@ -799,11 +799,16 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   data.insights.aio.bing_webmaster = {registration:{status:'verified'},sitemap:{status:'observed'},search:{status:'observed',scope:'all_verticals',start:'2026-12-14',end:'2026-12-20',clicks:5,impressions:123},ai_performance:{status:'unavailable',detail:'集計待ち'}};
   data.insights.aio.cycle.competitor_candidates = [{url:'https://example.invalid/company',observations:5,ai_observations:3,web_observations:2,citation_observations:1,reviewed_observations:1,contexts:[{provider:'web',question_id:'Q267',query:'支援先を探す',date:'2026-12-21',position:1}],category_counts:{conditions_price:{confirmed:1,unknown:0}},public_findings:[{category:'conditions_price',public_summary:'契約前の確認条件を掲載',question:'初回の確認内容は何ですか？'}]}];
   data.insights.aio.cycle.competitor_review_queue = [{url:'https://example.invalid/another-company',observations:2,citation_observations:1,reason:'出典で複数回表示'}];
+  data.insights.aio.cycle.brand_service_review = {date:'2026-12-21',status:'reviewed',rows:[{provider:'codex',status:'missing',checks:[{field:'AI業務自動化',status:'missing',path:'/services/workflows/',action:'information'},{field:'研修',status:'correct',path:'/services/training/',action:'none'},{field:'事業の説明',status:'incorrect',path:'/services/',action:'source_check'}]}]};
   const actions = page(data,'actions');
   assert.match(page(data), /本人ヒアリング 1件が確認待ち/);
   assert.match(actions,/どんな思いですか？/);
   assert.doesNotMatch(actions,/非公開の回答/);
   const aio = page(data,'aio');
+  assert.match(aio,/自社サービスの説明確認/);
+  assert.match(aio,/説明不足/);
+  assert.match(aio,/対象ページの説明を改善検討/);
+  assert.match(aio,/出典・再観測を確認/);
   assert.match(aio,/条件付き推奨/);
   assert.match(aio,/Bing Webmaster Tools（公式集計）/);
   assert.match(aio,/認証済み/);

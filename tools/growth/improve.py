@@ -284,6 +284,16 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
                     observation = {'provider':current['provider'], 'target_cited':current['target_hit'], 'question_id':current['id']}
                     if baseline.get('purpose') == 'buyer-discovery':
                         observation['official_hit'] = current['hit']
+                    if baseline.get('purpose') == 'brand-description':
+                        from brand_service_review import read_report
+                        before_quality = baseline['observations'][-1].get('quality', {})
+                        after_quality = current.get('quality', {})
+                        report = read_report(HISTORY, date.fromisoformat(current['date']))
+                        review = next((row for row in report.get('rows', []) if row['observation_id'] == after_quality.get('observation_id')), None)
+                        if not review or any(before_quality.get(key) != after_quality.get(key) for key in ('model', 'instruction_version')):
+                            observation = None
+                        else:
+                            observation['description_checks'] = {check['field']: check['status'] for check in review['checks']}
             if observation:
                 effect = {'path': item['path'], 'scope': 'aio', 'change_date': item['period_end'],
                           'observation_end': end.isoformat(), 'observation': observation, 'published_verified_at': published_at,
@@ -402,6 +412,8 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
                                                   for observation in candidate.get('observations', [])]
         if competitor_findings:
             generation_context['competitor_findings'] = competitor_findings
+        if candidate.get('brand_description_findings'):
+            generation_context['brand_description_findings'] = candidate['brand_description_findings']
         if daily:
             generation_context['editorial_goal'] = '実際の相談者が知りたい情報を、元ページの本人の経験・具体的な判断・手順・条件から明確にする。検索語を羅列せず、必要な場合だけ冒頭の補足文introを提案する。'
             from search_rounds import focus_for
@@ -461,7 +473,8 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
             publish_data(OVERRIDES, previous, updated, run_dir)
         status('updated', proposal['reason'], path=path, before=previous.get(path), after=override,
                before_display={'title': page.title, 'description': page.description},
-               baseline=copy.deepcopy(candidate), checks=review['checks'], feedback_checks=review['feedback_checks'], next_evaluation=(end + timedelta(days=21)).isoformat(),
+               baseline=copy.deepcopy(candidate), checks=review['checks'], feedback_checks=review['feedback_checks'],
+               next_evaluation=(end + timedelta(days=1 if candidate.get('purpose') == 'brand-description' else 21)).isoformat(),
                recommendation_id=recommendation, interview_id=interview['id'],
                interview_version=interview_version,
                output_version=owner_interview.fingerprint(updated))

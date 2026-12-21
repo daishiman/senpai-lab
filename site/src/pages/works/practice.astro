@@ -8,12 +8,12 @@ import { practiceTitle, works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
 const title = practiceTitle
-const description = '明石市内で毎月2回ほど継続するAI勉強会や質問会、地域での登壇、業務改善・アプリ開発に関する実践活動を紹介します。'
+const description = 'AI導入・業務改善支援やAI研修の実績、明石市内で毎月2回ほど継続するAI勉強会や質問会、地域での登壇、実践活動を紹介します。'
 const practice = works.filter(work => work.group === 'practice')
 const outline = practice.map(work => ({ href: `#${work.id}`, label: work.title }))
 ---
 
-<Base {title} searchTitle="AI勉強会・登壇・実践活動｜明石商工会議所・業務改善" {description} layout="wide">
+<Base {title} searchTitle="AI導入支援・研修実績・実践活動｜明石・兵庫" {description} layout="wide">
   <OutlineLayout links={outline} wide>
     <PageIntro slot="intro" {title} {description} textMotion="arrive" compact />
     <div class="content-column">

@@ -14,6 +14,7 @@ from search_rounds import (settings, round_capture, summarize, daily_candidates,
                            allowed, read, round_records)
 from ai_review import subscription_env
 from search_visibility import summary as visibility_summary
+import brand_service_review
 
 
 def daily_ai_json(folder, prompt, schema, config):
@@ -43,6 +44,20 @@ def daily_ai_json(folder, prompt, schema, config):
     write_json(folder / 'result.json', data)
     write_json(folder / 'provider.json', {'provider': 'claude', 'auth': 'claude.ai サブスクリプション'})
     return data
+
+
+def evaluate_service_answers(root, history, origin, now, config):
+    from aio_observations import questions
+    identifier = brand_service_review.QUESTION_ID
+    records = []
+    for folder, status in round_records(history, origin, now.date(), days=1):
+        for provider, qids in status.get('provider_questions', {name: status.get('questions', []) for name in status.get('providers', [])}).items():
+            if identifier in qids:
+                record = read(folder / f'{provider}-{identifier}.json')
+                if isinstance(record, dict) and record.get('AI') == provider and record.get('質問') == questions(root)[identifier]['質問']:
+                    records.append(record)
+    return brand_service_review.review_day(root, history, origin, now.date(), records,
+        lambda folder, prompt, schema: daily_ai_json(folder, prompt, schema, config))
 
 
 def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False):
@@ -125,6 +140,8 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
             print('この時間帯は定点・追加検索の対象外です。')
             return 0
         measurement_code = refresh_search(root, history, private, origin, now) if status.get('mode') != 'supplemental' else 0
+        if not prepare_only:
+            evaluate_service_answers(root, history, origin, now, config)
         print(status['detail'], flush=True)
         _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         folder = history / 'aio/intraday' / now.date().isoformat() / f"{status.get('slot', now.hour):02d}"
@@ -132,6 +149,8 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
             write_json(folder / 'sync.json', {'date': now.isoformat(), 'status': '未実施・未設定' if synchronized is None else '成功' if synchronized else '失敗'})
         return int(status['status'] != 'ok' or measurement_code != 0)
     # 検索の確定対象日が日次集計後に切り替わっても、古い保存値だけで施策を作らない。
+    if not prepare_only:
+        evaluate_service_answers(root, history, origin, now, config)
     measurement_code = refresh_search(root, history, private, origin, now)
     if measurement_code:
         path = history / 'search-cycle' / now.date().isoformat() / 'status.json'
