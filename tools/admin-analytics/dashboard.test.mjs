@@ -809,6 +809,8 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(aio,/認証済み/);
   assert.match(aio,/検索面合算/);
   assert.match(aio,/集計待ち/);
+  data.insights.aio.bing_webmaster.ai_performance = {status:'observed',start:'2026-12-14',end:'2026-12-20',citations:10,grounding_queries:[{label:'AI業務効率化',citations:3}]};
+  assert.match(page(data,'aio'),/AI回答の根拠となる検索語 1件/);
   assert.match(aio,/契約前の確認条件を掲載/);
   assert.match(aio,/初回の確認内容は何ですか？/);
   assert.match(page(data,'search'),/出典で複数回表示/);

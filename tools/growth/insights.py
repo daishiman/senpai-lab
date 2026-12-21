@@ -927,7 +927,14 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     aio = aio_summary(history, origin, end, root)
     visibility = search_visibility_summary(history, origin, observation_day or date.today(), root)
     aio['visibility'] = visibility
-    aio['bing_webmaster'] = bing_webmaster_summary(history, origin)
+    bing = bing_webmaster_summary(history, origin)
+    ai_performance = bing['ai_performance']
+    ai_performance.pop('exports', None)
+    for key in ('pages', 'grounding_queries', 'topics', 'time_series'):
+        if isinstance(ai_performance.get(key), list):
+            ai_performance[f'{key}_total'] = len(ai_performance[key])
+            ai_performance[key] = ai_performance[key][:50]
+    aio['bing_webmaster'] = bing
     day = observation_day or date.today()
     daily_enabled = search_cycle_settings(private).get('enabled') is True
     if daily_enabled or (history / 'aio/intraday').is_dir():

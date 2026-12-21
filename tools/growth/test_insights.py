@@ -696,6 +696,16 @@ class InsightsTest(unittest.TestCase):
         return {'scopes': {}, 'traffic': [], 'opportunities': [
             {'scope': 'overall', 'path': '/services/', 'views': 400, 'clicks': 4, 'previous_views': 300, 'previous_clicks': 9}]}
 
+    def test_bing_report_keeps_official_aggregation_without_export_file_paths(self):
+        rows = [{'label': str(i), 'citations': i} for i in range(55)]
+        report = {'ai_performance': {'status': 'observed', 'pages': rows, 'exports': {'private': '非公開の保存場所'}}}
+        with patch.object(insights, 'bing_webmaster_summary', return_value=report):
+            result = self.build_saved(self.history)
+        actual = result['aio']['bing_webmaster']['ai_performance']
+        self.assertEqual(actual['pages_total'], 55)
+        self.assertEqual(len(actual['pages']), 50)
+        self.assertNotIn('exports', actual)
+
     def test_build_first_run_saves_once_with_counts_including_today(self):
         """T17: 初回登録で、当日分を含むDB件数がJSON・Markdown・DBの内容と一致する。"""
         self.settings(False)
