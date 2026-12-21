@@ -22,6 +22,19 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   const newSlug = 'weekly-faq-policy-fixture'
   readings.push({ ...published, slug: newSlug, target: null, title: '検証専用の新規記事' })
   await writeFile(dataPath, JSON.stringify(readings))
+  const eventsPath = join(fixture, 'src/data/akashi-events.json')
+  const eventSnapshot = JSON.parse(await readFile(eventsPath, 'utf8'))
+  const event = {
+    id: 123456788, title: '検証用の次回AI勉強会', url: 'https://peatix.com/event/123456788',
+    venue: '検証会場', address: '明石市', fee: '1,000円', intro: ['会話で試す'], topics: ['結果を確認する'],
+  }
+  const future = new Date(Date.now() + 7 * 86400000).toISOString()
+  const futureEnd = new Date(Date.now() + 7 * 86400000 + 3600000).toISOString()
+  eventSnapshot.events = [
+    { ...event, id: 123456789, url: 'https://peatix.com/event/123456789', title: '検証用の開催済み勉強会', startAt: '2020-01-01T00:00:00Z', endAt: '2020-01-01T01:00:00Z' },
+    { ...event, startAt: future, endAt: futureEnd },
+  ]
+  await writeFile(eventsPath, JSON.stringify(eventSnapshot))
   await promisify(execFile)(process.execPath, [join(root, 'node_modules/astro/bin/astro.mjs'), 'build'], {
     cwd: fixture,
     env: { ...process.env, SENPAI_SITE_ORIGIN: 'https://senpai-lab.com' },
@@ -57,6 +70,18 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   }
 
   const workflowsPage = await readFile(join(fixture, 'dist/services/workflows/index.html'), 'utf8')
+  const trainingPage = await readFile(join(fixture, 'dist/services/training/index.html'), 'utf8')
+  const teamQuestion = workflowsPage.match(/<details[^>]*id="faq-handover-for-team"[\s\S]*?<\/details>/)?.[0]
+  assert.ok(teamQuestion, '既存のFAQへの直リンクを維持する')
+  for (const time of [58, 200, 319]) assert.ok(teamQuestion.includes(`ai2qHlNOFFY&amp;t=${time}s`))
+  assert.match(teamQuestion.replace(/<[^>]*>/g, ''), /担当者による成果のばらつき/)
+  const trainingRules = trainingPage.match(/<details[^>]*id="faq-group-training-rules"[\s\S]*?<\/details>/)?.[0]
+  assert.ok(trainingRules?.includes('xNku461riB8&amp;t=625s'))
+  const workshop = await readFile(join(fixture, 'dist/works/akashi-ai-lab/index.html'), 'utf8')
+  assert.match(workshop, /id="next-lab-title"/)
+  assert.ok(workshop.includes(event.url))
+  assert.ok(workshop.replace(/<[^>]*>/g, '').includes(event.title))
+  assert.doesNotMatch(workshop, /検証用の開催済み勉強会|https:\/\/peatix\.com\/event\/123456789/)
   for (const [record, servicePage, source] of [
     ['minutes-adoption', adoptionPage, 'nd958cd5f42dd'],
     ['ai-adoption-design-practice', adoptionPage, 'necb8a22fb290'],

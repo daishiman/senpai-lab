@@ -16,6 +16,7 @@ try {
 
   if (mode === 'refresh') {
     run('python3', ['../tools/publishing/refresh.py'], env)
+    run('python3', ['../tools/publishing/akashi_events.py'], env)
   } else if (mode === 'production') {
     if (!origin) throw new Error('公開ビルドには本番のHTTPSオリジンを指定してください。')
 

@@ -7,13 +7,21 @@ import MotionHeading from '../../components/MotionHeading.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import { akashiAiLab, workPath, works } from '../../data/works'
+import eventSnapshot from '../../data/akashi-events.json'
+import { formatSiteDate } from '../../lib/site-data'
 import Base from '../../layouts/Base.astro'
 
 const title = akashiAiLab.name
 const description = akashiAiLab.introduction
 const events = works.filter(work => work.group === 'akashi-ai-lab')
+const upcomingEvents = eventSnapshot.source === akashiAiLab.groupUrl
+  ? eventSnapshot.events.filter(event => new Date(event.startAt).getTime() > Date.now())
+  : []
+const dateFormat = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short', timeZone: 'Asia/Tokyo' })
+const timeFormat = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Tokyo' })
 const shareImage = events[0]?.photos?.[0]
 const outline = [
+  { href: '#next-lab-title', label: '次回のAI勉強会' },
   { href: '#lab-format-title', label: 'どんな勉強会を開いているか' },
   { href: '#lab-topics-title', label: '勉強会のテーマ例' },
   ...events.map(work => ({ href: `#${work.id}`, label: work.title })),
@@ -24,6 +32,27 @@ const outline = [
   <OutlineLayout links={outline} wide>
     <PageIntro slot="intro" {title} {description} textMotion="arrive" compact />
     <div class="content-column">
+
+      <section class="upcoming-workshops" aria-labelledby="next-lab-title">
+        <h2 id="next-lab-title">次回のAI勉強会</h2>
+        {upcomingEvents.map(event => (
+          <article class="panel workshop-announcement">
+            <h3><SiteLink href={event.url} data-source-id={`peatix-event-${event.id}`} data-source-title=""><PhraseText text={event.title} /></SiteLink></h3>
+            <dl class="workshop-details">
+              <dt>開催日時</dt>
+              <dd><time datetime={event.startAt}>{dateFormat.format(new Date(event.startAt))} {timeFormat.format(new Date(event.startAt))}</time>〜<time datetime={event.endAt}>{dateFormat.format(new Date(event.startAt)) !== dateFormat.format(new Date(event.endAt)) && `${dateFormat.format(new Date(event.endAt))} `}{timeFormat.format(new Date(event.endAt))}</time></dd>
+              {event.venue && <><dt>会場</dt><dd>{event.venue}{event.address && <><br />{event.address}</>}</dd></>}
+              {event.fee && <><dt>参加費</dt><dd>{event.fee}</dd></>}
+            </dl>
+            {event.intro.map(text => <p><PhraseText text={text} /></p>)}
+            {event.topics.length > 0 && <><h4>この回で扱うこと</h4><ul>{event.topics.map(topic => <li><PhraseText text={topic} /></li>)}</ul></>}
+            <SiteLink class="action" href={event.url}>詳細・お申し込み（Peatix） <span aria-hidden="true">↗</span></SiteLink>
+          </article>
+        ))}
+        {upcomingEvents.length === 0 && <p>次回の開催情報は、明石AIラボのPeatixページでご確認ください。</p>}
+        <p class="subtle">最新の開催情報・参加条件はPeatixでご確認ください（確認日 <time datetime={eventSnapshot.checkedAt}>{formatSiteDate(eventSnapshot.checkedAt)}</time>）。</p>
+        <SiteLink class="text-link" href={akashiAiLab.groupUrl}>明石AIラボの開催情報を見る <span aria-hidden="true">↗</span></SiteLink>
+      </section>
 
       <section class="lab-overview content-split" aria-labelledby="lab-format-title">
         <div>
@@ -67,6 +96,16 @@ const outline = [
 </Base>
 
 <style>
+  .upcoming-workshops .workshop-announcement { margin-block: 1rem; }
+  .workshop-announcement h3 { font-size: var(--type-h3); line-height: 1.5; }
+  .workshop-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .4rem 1rem; margin-block: 1rem; }
+  .workshop-details dt { font-weight: 700; }
+  .workshop-details dd { margin: 0; }
+  .workshop-announcement h4 { margin-top: 1.2rem; }
+  .workshop-announcement ul { padding-inline-start: 1.25rem; }
+  .workshop-announcement li { margin-block: .25rem; }
+  .workshop-announcement .action { margin-top: .75rem; }
+  @media (max-width: 480px) { .workshop-details { grid-template-columns: minmax(0, 1fr); gap: .25rem; } .workshop-details dd { margin-bottom: .5rem; } }
   .lab-formats { display: grid; gap: .8rem; }
   .lab-formats h3 { margin-bottom: .35rem; font-size: var(--type-h3); }
   .lab-formats p { margin: 0; }
