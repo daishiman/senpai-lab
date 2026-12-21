@@ -42,6 +42,9 @@ def restore_daily(client, database, history, first, last):
             data = json.loads(row['payload_json'])
             if scope not in SCOPES_DAILY or data['origin'] != ORIGIN or data['date'] != day.isoformat():
                 raise ValueError('履歴の対象日・媒体が不正です')
+            # 同じ実行環境に有効な集計がある場合、その原本を復元で上書きしない。
+            if valid_daily(history, day, scope):
+                continue
             path = history / 'daily' / day.isoformat() / f'{scope}.json'
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             write_json(path, data)
@@ -350,15 +353,9 @@ def packet(client, database, now, analysis, results, commit):
 
 
 def packet_version(evidence):
-    """生成時刻だけの差で再通知しない。実際の観測日時・内容の差は残す。"""
-    def content(value):
-        if isinstance(value, dict):
-            return {key: content(item) for key, item in value.items()
-                    if key not in ('checked_at', 'packet_version')}
-        if isinstance(value, list):
-            return [content(item) for item in value]
-        return value
-    return sha256(json.dumps(content(evidence), ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    """資料を組み立てた時刻だけを除き、個別観測の日時・内容を版に含める。"""
+    content = {key: value for key, value in evidence.items() if key not in ('checked_at', 'packet_version')}
+    return sha256(json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def send_packet(client, database, evidence, credentials, sender=request_json):

@@ -1043,13 +1043,15 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                        'Web版AI・Google検索の取得済み質問数',
                                        [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in incomplete],
                                        impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='semi'))
-    old_runs = [row for row in aio.get('cycle', {}).get('runs', [])
-                if row.get('date') == day.isoformat() and not row.get('active') and row.get('status') in ('ok', 'partial')]
-    if not active_runs and old_runs:
-        previous_run = max(old_runs, key=lambda row: row.get('slot', 0))
+    cycle = aio.get('cycle', {})
+    completed = [row for row in cycle.get('runs', []) if row.get('date', '') <= day.isoformat()
+                 and row.get('status') in ('ok', 'partial')]
+    previous_run = max(completed, key=lambda row: (row.get('date', ''), row.get('slot', 0)), default={})
+    current_version = cycle.get('plan', {}).get('version')
+    if not active_runs and previous_run and current_version and previous_run.get('plan_version') != current_version:
         incomplete = [row for row in previous_run.get('providers', []) if row.get('role') == 'primary' and row.get('observed', 0) < row.get('planned', 0)]
         candidate_rows.append(item('search-observation-plan-update', 'operations', '改版後の定点検索を確認する',
-                                   f'旧計画の最終観測 {previous_run.get("slot", "?")}時・一次媒体の未確認 {len(incomplete)}件。現行計画の観測は未確認です。',
+                                   f'旧計画の最終観測 {previous_run.get("date")} {previous_run.get("slot", "?")}時・一次媒体の未確認 {len(incomplete)}件。現行計画の観測は未確認です。',
                                    '次の定点観測で現行計画の検索語・質問・媒体の取得状態を確認します。未確認の媒体は認証、接続、検索根拠を再点検します。',
                                    '現行計画の一次媒体別の取得済み質問数・未確認件数',
                                    [f'旧計画 {row["provider"]} {row["observed"]}/{row["planned"]}問' for row in incomplete],

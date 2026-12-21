@@ -603,6 +603,21 @@ class InsightsTest(unittest.TestCase):
                                                 'remote_import': {'status': 'partial', 'checked_at': '2026-12-19', 'errors': 1}})
         self.assertIn('非公開D1の観測取込', remote['evidence'][0])
 
+    def test_old_plan_waits_across_days_until_current_observation(self):
+        write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
+        old = {'date': (END - timedelta(days=1)).isoformat(), 'slot':19, 'active':True,
+               'plan_version':'old', 'status':'partial',
+               'providers':[{'provider':'chatgpt-web','role':'primary','planned':9,'observed':0}]}
+        new = {**old,'date':END.isoformat(),'slot':7,'plan_version':'new','status':'ok',
+               'providers':[{'provider':'chatgpt-web','role':'primary','planned':9,'observed':9}]}
+        with patch.object(insights,'search_cycle_settings',return_value={'enabled':True}), \
+             patch.object(insights,'search_cycle_candidates',return_value=[]), \
+             patch.object(insights,'search_cycle_summary',side_effect=lambda *args: {'plan':{'version':'new'},'runs':list(runs)}):
+            for runs, expected in (([old],True),([old,new],False)):
+                result=insights.build(ORIGIN,END,{'scopes':{},'opportunities':[],'traffic':[]},
+                     configured=[],private=self.private,history=self.history,root=self.root,observation_day=END)
+                self.assertEqual('search-observation-plan-update' in {row['id'] for row in result['recommendations']},expected)
+
     def test_build_saves_ranked_knowledge_and_readable_summary(self):
         self.settings(False)
         write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})

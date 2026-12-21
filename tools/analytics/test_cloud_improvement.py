@@ -63,6 +63,15 @@ class CloudImprovementTests(TestCase):
         with self.assertRaises(ValueError):
             cloud.restore_daily(self.store, DB, self.history, DAY, DAY)
 
+    def test_restore_preserves_existing_valid_aggregate(self):
+        self.insert(DAY, 'ga4', ga_record(DAY))
+        path = self.history / 'daily' / DAY.isoformat() / 'ga4.json'
+        path.parent.mkdir(parents=True)
+        existing = dict(ga_record(DAY), totals=[[[DAY.strftime('%Y%m%d')],[99,50,20]]])
+        path.write_text(json.dumps(existing))
+        cloud.restore_daily(self.store, DB, self.history, DAY, DAY)
+        self.assertEqual(json.loads(path.read_text()), existing)
+
     def test_backfill_uses_recent_and_old_missing(self):
         start = date(2026, 12, 19)
         self.assertEqual(cloud.collection_dates(self.history, DAY, 'ga4', start), [DAY, start])
@@ -272,6 +281,8 @@ class CloudImprovementTests(TestCase):
             self.assertEqual(cloud.send_packet(self.store, DB, changed, creds, deliver), 'sent')
             self.assertEqual(len(body), 2)
             self.assertNotEqual(cloud.packet_version(evidence), cloud.packet_version(changed))
+            self.assertNotEqual(cloud.packet_version(dict(evidence, monitor={'checked_at':NOW.isoformat()})),
+                                cloud.packet_version(dict(evidence, monitor={'checked_at':same['checked_at']})))
             next_version = dict(changed, coverage={'ga4': {'missing':2}})
             with self.assertRaises(ValueError):
                 cloud.send_packet(self.store, DB, next_version, creds, lambda *args: {})
