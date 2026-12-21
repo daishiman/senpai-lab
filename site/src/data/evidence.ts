@@ -113,6 +113,18 @@ export const evidence = {
     label: 'YouTube｜数か月かけて実務で使える仕組みに近づける理由',
     url: 'https://www.youtube.com/watch?v=zaVJ0dz01a0&t=354s',
   },
+  'youtube-team-ai-usage': {
+    label: 'YouTube｜個人利用とチーム利用の違い・利用者に合わせた設計',
+    url: 'https://www.youtube.com/watch?v=ai2qHlNOFFY&t=58s',
+  },
+  'youtube-team-ai-testing': {
+    label: 'YouTube｜条件を変えて繰り返し試し、以前の結果も再確認する',
+    url: 'https://www.youtube.com/watch?v=ai2qHlNOFFY&t=200s',
+  },
+  'youtube-team-ai-improvement': {
+    label: 'YouTube｜ナレッジ・指示・仕組みを使いながら改善する',
+    url: 'https://www.youtube.com/watch?v=ai2qHlNOFFY&t=319s',
+  },
   'youtube-workflow': {
     label: 'YouTube｜仕組みを見直す3つのポイント',
     url: 'https://www.youtube.com/watch?v=F9J5w58dq9U&t=94s',

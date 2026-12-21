@@ -51,6 +51,10 @@ python3 tools/publishing/evidence_review.py status --run knowledge/local/evidenc
 
 ## GitHub ActionsからCloudflare Pagesへ配信する
 
+明石AIラボの次回勉強会は、同じ本番ビルド時に `akashi_events.py` で公式Peatixグループの公開イベント一覧を確認します。公開している `akashi-events.json` の確認日時を基準に7日経過すると再取得し、取得失敗時は確認日時を進めず次の日次配信で再試行します。開催開始時刻を過ぎた告知はページの生成時に表示対象から外します。開催予定がない場合はPeatixグループへの案内を表示します。
+
+明示的に更新して確認する場合は、`python3 tools/publishing/akashi_events.py --force` を使用します。公開する項目は開催名・日時・会場・参加費・説明の抜粋・申込リンクに限定します。
+
 [ワークフロー](../../.github/workflows/publishing-refresh.yml) は公開リポジトリの標準ランナーで変更をテストし、`main` の配信が有効な場合には公開フィードの取得と本番HTMLの検査を実行します。配信ファイルには生成時のソース識別情報と生成日時を含め、静的検査および実ブラウザーの操作検査に合格したファイルをCloudflare Pagesへ直接配信します。公開URLで今回の配信版を確認した後、全ページ・robots.txt・サイトマップ・資産・配信版記録のHTTP 200応答、ファイル形式、検査済み出力との内容一致を検査します。HTMLの検索掲載・スニペットを抑止する `X-Robots-Tag` が返る場合にも失敗します。日次も日本時間22:17を目安に同じ経路を通ります。［[GitHub Actionsの実行条件](https://docs.github.com/ja/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)・[Cloudflare PagesのDirect Upload](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)］
 
 1. senpai-lab用のCloudflareアカウントで、Direct Upload方式のPagesプロジェクト名と本番ブランチ `main` を確認します。
