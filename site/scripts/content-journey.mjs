@@ -67,8 +67,9 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
         outgoing.set(key, { from: path, to, href: destination, label: labelOf(link), relation, location })
       }
     }
-    if (!DomUtils.findAll(node => Object.hasOwn(node.attribs ?? {}, 'data-faq-id'), main?.children ?? []).length) {
-      throw new Error(`よくある質問がないページ: ${path}`)
+    // FAQ一覧は質問を表示する。その他のページは読者に必要な形式で情報を届ける。
+    if (path === '/faq/' && !DomUtils.findAll(node => Object.hasOwn(node.attribs ?? {}, 'data-faq-id'), main?.children ?? []).length) {
+      throw new Error(`よくある質問の一覧に質問がありません: ${path}`)
     }
     const outlines = DomUtils.findAll(node => Object.hasOwn(node.attribs ?? {}, 'data-page-outline'), main?.children ?? [])
     const expectedOutlines = outlinePolicy.exemptPaths.includes(path) ? 0 : 1

@@ -43,6 +43,7 @@
 ## 閲覧者の行動と情報同士のつながり
 
 - 業務全体のつながり、FAQの直接回答、短い文の構成は再発防止基準 `editorial-feedback.json` の `next-workflow`、`direct-answer`、`readable-sentences` に沿って検証する。公開HTML・構造化情報・根拠の一致とスマートフォンの読みやすさを確認する。
+- `faq-reader-need` と `problem-first-tool-choice` に沿い、読者が判断するための形式の選択、FAQの追加の必要性、AIを含む手段の適合性を確かめる。根拠のない追加は採用しない。週次記事が一律にFAQ化されないことを確認する。
 - YouTube・noteへのリンクと掲載文の意味は、公開HTMLから `tools/publishing/evidence_inventory.py` で利用箇所を抽出し、公開本文・時刻付き文字起こしを `tools/publishing/evidence_review.py` のClaude Code・Codex・Grokの独立tmuxセッションで照合する。`tools/publishing/README.md` の全件照合手順に沿い、掲載箇所、原典の特定根拠、三者の判定、修正と再照合を記録する。新着一覧・入口のリンクは公開情報の一致を確認し、解説・FAQは主張とリンク先の文意・適用条件・時刻まで確認する。
 - 検索・SNSから来た人の疑問を起点に、次の理解、活動・実例、支援内容と費用、初回無料相談（Googleフォーム）へ進める構成を考える。全ページ同じ案内だけで済ませず、本文の直後に内容がつながる次の記事・サービスを置く。関連先は実際の主題・事例・手順の依存関係から選ぶ。
 - 読みものは作者欄を共通で表示せず、一段落一論点を目安に見出し・箇条書き・表を適切に使う。初回相談は無料であることを明示し、フォームまで進めるか確認する。屋号は site/src/data/site.json の brand に統一する（現在は SenpAI Lab）。明石・神戸・加古川・姫路・兵庫県の実際の支援地域を優先する。

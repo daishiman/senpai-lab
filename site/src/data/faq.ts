@@ -1227,27 +1227,29 @@ const curatedFaqGroups = {
   }
 } satisfies Record<string, FaqGroup>
 
-// 週次記事の総括に直接関係すると確認した資料だけを選ぶ。記事の出典を一括流用しない。
-const takeawaySourceIds: Record<string, string[]> = {
-  'weekly-workflows-2026-12-21': ['weekly-note--ishida_man-n-n11128a20875b', 'weekly-youtube-_CsuidzNBHA'],
+// 公開済みの質問を保持する。新しい記事は既定でFAQなしとし、実際の疑問と根拠を確認した場合にだけ個別登録する。
+const publishedArticleQuestions: Record<string, { question: string; sourceIds: string[] }> = {
+  'weekly-workflows-2026-12-21': {
+    question: 'この読みものの考え方を自分の仕事でどう生かせますか？',
+    sourceIds: ['weekly-note--ishida_man-n-n11128a20875b', 'weekly-youtube-_CsuidzNBHA'],
+  },
 }
 
 export const faqGroups: Record<string, FaqGroup> = { ...curatedFaqGroups }
 for (const article of articles) {
   const path = articlePath(article.slug)
-  if (faqGroups[path]) continue
+  const published = publishedArticleQuestions[article.slug]
+  if (faqGroups[path] || !published) continue
   const last = article.sections.at(-1)
   faqGroups[path] = {
     id: `${article.slug}-questions`, title: 'よくある質問',
     questions: [{
       id: `${article.slug}-takeaway`,
-      question: 'この読みものの考え方を自分の仕事でどう生かせますか？',
+      question: published.question,
       answer: article.coreMessage ?? article.description,
       points: last?.points,
       references: article.references,
-      sources: article.sections.some(section => section.sourceIds?.length)
-        ? article.sources?.filter(source => takeawaySourceIds[article.slug]?.includes(source.id))
-        : article.sources,
+      sources: article.sources?.filter(source => published.sourceIds.includes(source.id)),
       relatedLinks: article.service ? [{ href: `/services/${article.service}/`, label: '関連する支援を見る' }] : undefined,
     }],
   }

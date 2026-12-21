@@ -627,10 +627,9 @@ interface WeeklyReading {
   sources: NonNullable<Article['sources']>
 }
 
+// 個別に確認した関連質問だけを案内する。
 const relatedFaqs: Record<string, string> = {
-  'ai-adoption': 'before-choosing',
-  workflows: 'skills-harness-plugins',
-  training: 'training-format',
+  'weekly-workflows-2026-12-21': 'skills-harness-plugins',
 }
 
 export const articles = [...baseArticles]
@@ -645,8 +644,8 @@ for (const reading of weeklyReadings as WeeklyReading[]) {
     existing.sources = [...(existing.sources ?? []), ...reading.sources]
     existing.revisedOn = reading.draftedOn
   } else {
-    const faq = relatedFaqs[reading.service]
-    if (!faq || articles.some(article => article.slug === reading.slug)) throw new Error(`週次読みものの設定を確認してください: ${reading.slug}`)
+    const faq = relatedFaqs[reading.slug]
+    if (articles.some(article => article.slug === reading.slug)) throw new Error(`週次読みものの設定を確認してください: ${reading.slug}`)
     articles.unshift({
       slug: reading.slug, title: reading.title, description: reading.description,
       coreMessage: reading.coreMessage, topic: reading.topic, service: reading.service, draftedOn: reading.draftedOn,
