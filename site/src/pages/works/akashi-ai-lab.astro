@@ -50,7 +50,7 @@ const outline = [
           </article>
         ))}
         {upcomingEvents.length === 0 && <p>次回の開催情報は、明石AIラボのPeatixページでご確認ください。</p>}
-        <p class="subtle">Peatix確認日 <time datetime={eventSnapshot.checkedAt}>{formatSiteDate(eventSnapshot.checkedAt)}</time>。最新の開催情報・参加条件はPeatixでご確認ください。</p>
+        <p class="subtle">最新の開催情報・参加条件はPeatixでご確認ください（確認日 <time datetime={eventSnapshot.checkedAt}>{formatSiteDate(eventSnapshot.checkedAt)}</time>）。</p>
         <SiteLink class="text-link" href={akashiAiLab.groupUrl}>明石AIラボの開催情報を見る <span aria-hidden="true">↗</span></SiteLink>
       </section>
 
