@@ -15,6 +15,7 @@ from search_rounds import (settings, round_capture, summarize, daily_candidates,
 from ai_review import subscription_env
 from search_visibility import summary as visibility_summary
 import brand_service_review
+from search_practices import snapshot as practice_snapshot
 
 
 def daily_ai_json(folder, prompt, schema, config):
@@ -84,10 +85,15 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
                'analytics_candidates': analysis.get('opportunities', []),
                'metrics': aggregate_metrics(analysis, '/'),
                'detail': '定点検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running'}
+    # AIの通信制限を維持し、公式の公開原典だけを先に取得してデータとして渡す。
+    previous = read(history / 'search-cycle' / (day - timedelta(days=1)).isoformat() / 'official-practices.json', []) or []
+    practices = practice_snapshot(now, previous=previous)
+    save(folder / 'official-practices.json', practices)
+    payload['official_practices'] = [{key: value for key, value in row.items() if key != 'excerpt'} for row in practices]
     save(status_file, payload)
     clean = clean_start()
     # 出典や正本の評価、見た目の検収、直近の更新待ちは従来と同じ処理を使う。
-    daily = {'analysis': analysis, 'signals': signals, 'settings': config,
+    daily = {'analysis': analysis, 'signals': signals, 'settings': config, 'practices': practices,
              'generator': lambda where, prompt, schema: daily_ai_json(where, prompt, schema, config)}
     caller_ready = config.get('subscription_only') is True and (allowed('codex', config)[0] or allowed('claude', config)[0])
     try:

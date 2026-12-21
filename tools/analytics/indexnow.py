@@ -59,6 +59,10 @@ def notify(client, database, key, now, inspect=current_pages, sender=submit):
     try:
         rows = query(client, database, 'SELECT payload_json FROM monitor_snapshots WHERE kind=? AND record_key=?', KIND, 'accepted')
         previous = json.loads(rows[0]['payload_json']) if rows else {'pages': {}, 'http_status': None}
+        # キーをローテーションした場合は現行ページを新しい所有確認で通知する。
+        key_digest = sha256(key.encode()).hexdigest()
+        if previous.get('key_digest') != key_digest:
+            previous = {'pages': {}, 'http_status': None}
         current = inspect(key)
         changed = sorted(path for path, digest in current.items() if previous['pages'].get(path) != digest)
         # APIの応答を確認した時点でのみ履歴を更新する。失敗時は次回に再試行できる。
@@ -69,7 +73,7 @@ def notify(client, database, key, now, inspect=current_pages, sender=submit):
         result['status'] = ('received' if status == 200 else 'pending-validation') if changed else 'unchanged'
         query(client, database, '''INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES(?,?,?,?)
             ON CONFLICT(kind,record_key) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at''',
-              KIND, 'accepted', json.dumps({'pages': current, 'http_status': status}), now.isoformat())
+              KIND, 'accepted', json.dumps({'pages': current, 'http_status': status, 'key_digest': key_digest}), now.isoformat())
     except (*ERRORS, ParseError):
         result['status'] = 'unavailable'
     return result

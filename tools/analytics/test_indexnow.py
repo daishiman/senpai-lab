@@ -68,6 +68,11 @@ class IndexNowTests(TestCase):
         self.assertEqual(indexnow.notify(self.store, DB, KEY, NOW, inspect, send)['status'], 'pending-validation')
         send.assert_called_with(KEY, ['/'])
         self.assertEqual(indexnow.notify(self.store, DB, KEY, NOW, inspect, send)['http_status'], 202)
+        new_key = 'b' * 32
+        self.assertEqual(indexnow.notify(self.store, DB, new_key, NOW, inspect, send)['count'], 2)
+        send.assert_called_with(new_key, ['/', '/works/'])
+        saved = self.store.db.execute('SELECT payload_json FROM monitor_snapshots').fetchone()[0]
+        self.assertNotIn(new_key, saved)
         inspect.side_effect = OSError('unavailable')
         self.assertEqual(indexnow.notify(self.store, DB, KEY, NOW, inspect, send)['status'], 'unavailable')
         self.assertEqual(indexnow.notify(self.store, DB, 'invalid', NOW, inspect, send)['status'], 'unavailable')

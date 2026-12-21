@@ -186,7 +186,7 @@ class CloudImprovementTests(TestCase):
         env = {'SENPAI_HOURLY_GOOGLE':json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': SCOPES}}), 'HISTORY_DATABASE_ID':DB,'SENPAI_IMPROVEMENT_MAIL':'{}'}
         with patch.dict(sys.modules, {'google.oauth2.credentials': SimpleNamespace(Credentials=cls),'google.auth.transport.requests':SimpleNamespace(Request=MagicMock())}), \
              patch.object(cloud, 'Cloudflare', return_value=self.store), patch.object(cloud, 'collect_confirmed', return_value=(DAY, DAY, {})), \
-             patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'send_packet',return_value='sent'):
+             patch.object(cloud, 'practice_snapshot', return_value=[]), patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'send_packet',return_value='sent'):
             self.assertEqual(cloud.run(env),0)
             bad = dict(env, SENPAI_HOURLY_GOOGLE=json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': []}}))
             with self.assertRaises(ValueError):cloud.run(bad)

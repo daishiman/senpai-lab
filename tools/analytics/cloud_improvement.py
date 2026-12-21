@@ -23,6 +23,7 @@ from search_rounds import ranking_goals, QUESTION_FIXED, questions
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
 from indexnow import notify as notify_indexnow
+from search_practices import snapshot as practice_snapshot
 
 HISTORY = ROOT / 'knowledge/local'
 KIND = 'cloud_improvement'
@@ -282,7 +283,17 @@ def run(env):
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)
     # 通知工程は独立したステップ。失敗・タイムアウト時も確定集計の保存を続ける。
-    evidence['indexnow'] = json.loads(env.get('SENPAI_INDEXNOW_RESULT') or '{"status":"unavailable","count":0}')
+    try:
+        indexnow = json.loads(env.get('SENPAI_INDEXNOW_RESULT') or '{}')
+        if indexnow.get('status') not in ('received', 'pending-validation', 'unchanged', 'unavailable'):
+            raise ValueError('IndexNowの状態未確認')
+    except (ValueError, AttributeError):
+        indexnow = {'status': 'unavailable', 'count': 0}
+    evidence['indexnow'] = indexnow
+    previous = query(client, database, 'SELECT payload_json FROM monitor_snapshots WHERE kind=? AND record_key=?',
+                     KIND, 'evidence:' + (now.date() - timedelta(days=1)).isoformat())
+    earlier = json.loads(previous[0]['payload_json']).get('official_practices', []) if previous else []
+    evidence['official_practices'] = practice_snapshot(now, previous=earlier)
     evidence['priority_search'] = priority_search(fetch, config['search_property'], search_end)
     evidence['rank_observations'] = rank_observations(client, database, now.date())
     # 全資料を非公開D1に保存。公開CIログには個別集計・提案を出さない。
