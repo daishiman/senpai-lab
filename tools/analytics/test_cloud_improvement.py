@@ -1,0 +1,136 @@
+from datetime import date, datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch, MagicMock
+from types import SimpleNamespace
+import json
+import sqlite3
+import sys
+from urllib.error import HTTPError
+
+import cloud_improvement as cloud
+import knowledge
+from test_hourly_remote import Store, DB
+from test_hourly_measurements import CONFIG, NOW, CATALOG
+from 週次レポート import SearchReport
+
+DAY = date(2026, 12, 20)
+
+
+class DailyStore(Store):
+    def __init__(self):
+        super().__init__()
+        self.db.execute('CREATE TABLE daily_aggregates(day TEXT,origin TEXT,scope TEXT,payload_json TEXT,updated_at TEXT,PRIMARY KEY(day,origin,scope))')
+
+
+def ga_record(day, origin=cloud.ORIGIN):
+    return {'date': day.isoformat(), 'origin': origin, 'limited': [],
+            'totals': [[[day.strftime('%Y%m%d')],[3,2,2]]], 'pages': [], 'sources': [], 'entry': [], 'events': []}
+
+
+def search_record(day, origin=cloud.ORIGIN):
+    return {'date': day.isoformat(), 'origin': origin, 'limited': False, 'rows': {'/': [5,1]}}
+
+
+class CloudImprovementTests(TestCase):
+    def setUp(self):
+        self.store = DailyStore()
+        self.addCleanup(self.store.db.close)
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.history = Path(self.tmp.name) / 'local'
+        patcher = patch.object(knowledge, 'HISTORY', self.history)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def insert(self, day, scope, record):
+        self.store.db.execute('INSERT INTO daily_aggregates VALUES(?,?,?,?,?)', (day.isoformat(), cloud.ORIGIN, scope, json.dumps(record), '2026-12-21T00:00:00+00:00'))
+
+    def test_restore_validate_and_upload(self):
+        self.insert(DAY, 'ga4', ga_record(DAY))
+        cloud.restore_daily(self.store, DB, self.history, DAY, DAY)
+        self.assertTrue(cloud.valid_daily(self.history, DAY, 'ga4'))
+        self.assertFalse(cloud.valid_daily(self.history, DAY, 'overall'))
+        cloud.upload_daily(self.store, DB, self.history, DAY, 'ga4')
+        path = self.history / 'daily' / DAY.isoformat() / 'ga4.json'
+        path.write_text(json.dumps(dict(ga_record(DAY), totals=[])))
+        self.assertFalse(cloud.valid_daily(self.history, DAY, 'ga4'))
+        with self.assertRaises(ValueError):
+            cloud.upload_daily(self.store, DB, self.history, DAY, 'ga4')
+        self.insert(DAY, 'overall', search_record(DAY, 'https://another.invalid'))
+        with self.assertRaises(ValueError):
+            cloud.restore_daily(self.store, DB, self.history, DAY, DAY)
+
+    def test_backfill_uses_recent_and_old_missing(self):
+        start = date(2026, 12, 19)
+        self.assertEqual(cloud.collection_dates(self.history, DAY, 'ga4', start), [DAY, start])
+        self.assertEqual(cloud.collection_dates(self.history, DAY, 'overall', start), [DAY, start])
+        self.assertEqual(cloud.collection_dates(self.history, start, 'overall', DAY), [])
+        self.assertEqual(len(cloud.collection_dates(self.history, date(2027,1,1), 'ga4', start)), 3)
+
+    def test_confirmed_collection_independent_and_preserves_existing(self):
+        self.insert(DAY, 'ga4', ga_record(DAY))
+        # 12/25ならGSCも既存サイトの計測開始日より後。
+        now = NOW.replace(day=25)
+        cfg = dict(CONFIG, measurement_started_on='2026-12-19')
+        def ga(*_args):
+            raise HTTPError('https://fixture', 403, 'failure', {}, None)
+        with patch.object(cloud, 'ga_daily', side_effect=ga), patch.object(cloud, 'search_report', return_value=SearchReport({'/': (1,1)}, False)):
+            ge, se, calls = cloud.collect_confirmed(self.store, DB, self.history, cfg, now, None, CATALOG)
+        self.assertTrue(any(k.startswith('ga4:') and v=='unavailable' for k,v in calls.items()))
+        self.assertTrue(any(k.startswith('overall:') and v=='ok' for k,v in calls.items()))
+        self.assertEqual(json.loads((self.history / 'daily' / DAY.isoformat() / 'ga4.json').read_text()), ga_record(DAY))
+        self.assertTrue(cloud.valid_daily(self.history, se, 'overall'))
+        def archive(day, origin, data):
+            path = self.history / 'daily' / day.isoformat() / 'ga4.json';path.parent.mkdir(parents=True, exist_ok=True);path.write_text(json.dumps(ga_record(day)))
+        with patch.object(cloud, 'ga_daily', return_value={'timezones': {'Asia/Tokyo'}}), patch.object(cloud, 'archive_ga', side_effect=archive), patch.object(cloud, 'search_report', return_value=SearchReport({'/': (2,1)}, False)):
+            _, _, calls = cloud.collect_confirmed(self.store, DB, self.history, cfg, now, None, CATALOG)
+        self.assertEqual(calls['ga4:'+ge.isoformat()], 'ok')
+        with patch.object(cloud, 'ga_daily', return_value={'timezones': {'UTC'}}), patch.object(cloud, 'search_report', side_effect=ValueError):
+            _, _, calls = cloud.collect_confirmed(self.store, DB, self.history, cfg, now, None, CATALOG)
+        self.assertEqual(calls['ga4:'+ge.isoformat()], 'unavailable')
+        self.assertTrue(cloud.valid_daily(self.history, ge, 'ga4'))
+
+    def test_packet_uses_existing_eligibility_and_no_raw_search_terms(self):
+        analysis = {'scopes': {'overall': {'end': DAY.isoformat(), 'missing': [], 'previous_missing': []}},
+                    'opportunities': [{'scope': 'overall', 'path': '/services/training/', 'views': 200, 'clicks': 1, 'previous_views': 200, 'previous_clicks': 20}]}
+        self.assertEqual(cloud.packet(self.store, DB, NOW, analysis, {}, 'fixture')['status'], 'candidates')
+        self.store.db.execute('INSERT INTO monitor_snapshots VALUES(?,?,?,?)',('improvements','improvements/2026-12-20/status.json',json.dumps({'status':'updated','path':'/services/training/'}),'fixture'))
+        self.assertEqual(cloud.packet(self.store, DB, NOW, analysis, {}, 'fixture')['status'], 'observation')
+
+    def test_notification_is_self_only_idempotent_and_holds_uncertain(self):
+        creds = {'type':'authorized_user','scopes': list(cloud.MAIL_SCOPES)}
+        evidence = {'date': DAY.isoformat(), 'checked_at': NOW.isoformat()}
+        body = []
+        def deliver(url, headers, data):
+            self.assertTrue(url.startswith('https://gmail.googleapis.com/'))
+            body.append(json.loads(data)['raw'])
+            return {'id':'fixture-email'}
+        with patch.object(cloud, 'google_gmail_headers', return_value={'Authorization':'dummy'}):
+            self.assertEqual(cloud.send_packet(self.store,DB,evidence,creds,deliver),'sent')
+            self.assertEqual(cloud.send_packet(self.store,DB,evidence,creds,deliver),'sent')
+        from base64 import urlsafe_b64decode
+        self.assertIn(f'To: {cloud.OWNER}', urlsafe_b64decode(body[0]).decode())
+        self.assertEqual(len(body),1)
+        other = dict(evidence,date='2026-12-22')
+        with self.assertRaises(ValueError):
+            cloud.send_packet(self.store,DB,other,{'type':'authorized_user','scopes':[]},deliver)
+        with patch.object(cloud,'google_gmail_headers',return_value={}):
+            with self.assertRaises(ValueError):
+                cloud.send_packet(self.store,DB,other,creds,lambda *args:{})
+            self.assertEqual(cloud.send_packet(self.store,DB,other,creds,deliver),'pending')
+
+    def test_run_and_main(self):
+        from hourly_remote import SCOPES
+        creds = MagicMock();creds.token = 'fixture'
+        cls = MagicMock();cls.from_authorized_user_info.return_value = creds
+        env = {'SENPAI_HOURLY_GOOGLE':json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': SCOPES}}), 'HISTORY_DATABASE_ID':DB,'SENPAI_IMPROVEMENT_MAIL':'{}'}
+        with patch.dict(sys.modules, {'google.oauth2.credentials': SimpleNamespace(Credentials=cls),'google.auth.transport.requests':SimpleNamespace(Request=MagicMock())}), \
+             patch.object(cloud, 'Cloudflare', return_value=self.store), patch.object(cloud, 'collect_confirmed', return_value=(DAY, DAY, {})), \
+             patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'send_packet',return_value='sent'):
+            self.assertEqual(cloud.run(env),0)
+            bad = dict(env, SENPAI_HOURLY_GOOGLE=json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': []}}))
+            with self.assertRaises(ValueError):cloud.run(bad)
+        with patch.object(cloud,'run',return_value=0):self.assertEqual(cloud.main(),0)
+        with patch.object(cloud,'run',side_effect=ValueError):self.assertEqual(cloud.main(),1)
