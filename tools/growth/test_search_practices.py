@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from unittest import TestCase
 from hashlib import sha256
 
@@ -24,6 +24,26 @@ class PracticeTests(TestCase):
         def unavailable(url):
             raise OSError('offline')
         for reader in (unavailable, lambda _: (b'not html','text/plain',[]),
-                       lambda _: (b'<main></main>','text/html',[])):
+                       lambda _: (b'<main></main>','text/html',[]),
+                       lambda _: (b'<title>Just a moment...</title><main>Challenge</main>','text/html',[])):
             self.assertTrue(all(row['status'] == 'unavailable' and row['changed'] is None
                                 for row in practices.snapshot(NOW, reader)))
+
+    def test_weekly_only_refreshes_after_seven_days(self):
+        calls = []
+        def reader(url):
+            calls.append(url)
+            return b'<main>weekly</main>', 'text/html', []
+        first = practices.weekly_snapshot(NOW, reader)
+        self.assertEqual(set(calls), set(practices.WEEKLY))
+        self.assertEqual(len(practices.EXPERTS), 10)
+        self.assertEqual(len({row['name'] for row in first['experts']}), 10)
+        self.assertTrue(all(row['source'] in calls for row in first['experts']))
+        calls.clear()
+        self.assertEqual(practices.weekly_snapshot(NOW + timedelta(days=6), reader, first), first)
+        self.assertFalse(calls)
+        later = practices.weekly_snapshot(NOW + timedelta(days=7), reader, first)
+        self.assertEqual(len(calls), len(practices.WEEKLY))
+        self.assertTrue(all(row['changed'] is False for row in later['sources']))
+        self.assertNotEqual(practices.weekly_snapshot(NOW, reader, later), later)
+        self.assertEqual(len(practices.weekly_snapshot(NOW, reader, {'date': 'invalid'})['sources']), len(practices.WEEKLY))

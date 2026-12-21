@@ -209,8 +209,8 @@ class GrowthTest(unittest.TestCase):
 
     def test_public_copy_cannot_change_unrelated_page_or_drop_business(self):
         page = Page('<title>AIによる業務の仕組み化｜明石 | senpai-lab</title><main>AIによる業務の仕組み化では仕事の流れを聞いて進めます。</main>')
-        proposal = {'decision': 'apply', 'title': '明石のAIによる業務の仕組み化の支援', 'description': '業務の流れを聞き、仕事に合う使い方を確認してAIを使った業務の仕組みを整備します。', 'quote': 'AIによる業務の仕組み化では仕事の流れを聞いて進めます。'}
-        self.assertEqual(validate(proposal, page, '/services/workflows/')['title'], proposal['title'])
+        proposal = {'decision': 'apply', 'title': 'AIによる業務の仕組み化｜明石', 'description': '業務の流れを聞き、仕事に合う使い方を確認してAIを使った業務の仕組みを整備します。', 'quote': 'AIによる業務の仕組み化では仕事の流れを聞いて進めます。'}
+        self.assertEqual(validate(proposal, page, '/services/workflows/'), {'description': proposal['description']})
         with self.assertRaises(ValueError):
             validate(proposal, page, '/privacy/')
         with self.assertRaises(ValueError):

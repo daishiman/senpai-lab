@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / 'tools/growth'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 import editorial_feedback
+import site_consistency
 import owner_interview
 from public_language import prohibited_terms, validate_public_copy
 from ai_review import included_allowance, codex_run
@@ -661,8 +662,11 @@ def main():
         candidates = [source for source in candidates if source['key'] in scope['sources']]
         context['owner_interview'] = owner_context
         model_sources = [{key: value for key, value in source.items() if key != 'vaultPath'} for source in candidates]
-        payload = json.dumps({'existing': context, 'sources': model_sources}, ensure_ascii=False)
         try:
+            config = PRIVATE / 'analytics.json'
+            origin = json.loads(config.read_text()).get('origin', 'https://senpai-lab.com') if config.is_file() else 'https://senpai-lab.com'
+            context['site_pages'] = site_consistency.capture(origin)
+            payload = json.dumps({'existing': context, 'sources': model_sources}, ensure_ascii=False)
             # 編集期間ごとに1回の試行を記録し、失敗してもモデルを繰り返し呼び出さない。
             attempt = run / 'attempt.json'
             if attempt.exists():
@@ -688,21 +692,22 @@ def main():
             selected = [s for s in model_sources if any(s['key'] == source_key(ref['url']) for ref in record['sources'])]
             review_input = {'draft': draft, 'record': record, 'sources': selected, 'existing': context}
             rules = context['feedback_rules']
-            review = ai_json(run / 'review', REVIEW_INSTRUCTION + '\n' + editorial_feedback.REVIEW_INSTRUCTION + '\n'
-                             + json.dumps(review_input, ensure_ascii=False), editorial_feedback.review_schema(REVIEW_SCHEMA, rules))
-            if not review_passed(review, rules):
-                record_status(run, {'status': 'rejected', 'detail': review.get('reason', '独立評価不合格'), 'checks': review.get('checks', {}), 'feedback_checks': review.get('feedback_checks', {})})
+            review = ai_json(run / 'review', REVIEW_INSTRUCTION + '\n' + editorial_feedback.REVIEW_INSTRUCTION + '\n' + site_consistency.INSTRUCTION + '\n'
+                             + json.dumps(review_input, ensure_ascii=False), site_consistency.review_schema(editorial_feedback.review_schema(REVIEW_SCHEMA, rules), context['site_pages']))
+            if not review_passed(review, rules) or not site_consistency.passed(review, context['site_pages']):
+                record_status(run, {'status': 'rejected', 'detail': review.get('reason', '独立評価不合格'), 'checks': review.get('checks', {}), 'feedback_checks': review.get('feedback_checks', {}), 'site_consistency': review.get('site_consistency', {})})
                 return 0
             if not review_section_sources(run, record, selected):
                 record_status(run, {'status': 'rejected', 'detail': 'Claude Code・Codex・Grokの出典照合が揃うまで掲載を保留', 'checks': review['checks'], 'feedback_checks': review['feedback_checks']})
                 return 0
             if any(context[key] != value for key, value in business_context().items()):
                 raise ValueError('事業方針の正本が評価中に変更されたため再評価が必要です')
+            site_consistency.require_unchanged(origin, context['site_pages'])
             editorial_feedback.require_unchanged(ROOT, 'article', rules)
             with owner_interview.locked(ROOT / 'knowledge/local'):
                 owner_interview.require_unchanged(ROOT / 'knowledge/local', interview, owner_context)
                 publish_record(record, previous, run)
-            record_status(run, {'status': 'updated', 'detail': record['title'], 'coreMessage': record['coreMessage'], 'sources': record['sources'], 'checks': review['checks'], 'feedback_checks': review['feedback_checks'],
+            record_status(run, {'status': 'updated', 'detail': record['title'], 'coreMessage': record['coreMessage'], 'sources': record['sources'], 'checks': review['checks'], 'feedback_checks': review['feedback_checks'], 'site_consistency': review['site_consistency'],
                                 'interview_id': interview['id'], 'interview_version': interview_version,
                                 'output_version': owner_interview.fingerprint(existing_records())})
             print('週次読みものを更新しました。')

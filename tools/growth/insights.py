@@ -477,7 +477,7 @@ def _opportunity_item(opportunity, blocked):
                     f'相談リンクのクリック率が{before:.1%}から{after:.1%}に下がりました。', how,
                     '相談リンクのクリック率', evidence,
                     impact=0.8, confidence=0.7, urgency=0.7, effort='small', automation=automation)
-    automation, how = _automation(blocked, '日次の自動改善でタイトルと説明文を1件提案し、独立評価に合格した場合だけ反映します。')
+    automation, how = _automation(blocked, '公開済みタイトルを維持し、日次の自動改善で説明文を1件提案して独立評価後に反映します。')
     return item(recommendation_id(opportunity), 'search', f'{opportunity["path"]} の検索結果での見せ方を改善する',
                 f'{SEARCH_LABELS.get(opportunity["scope"])}でクリック率が{before:.1%}から{after:.1%}に下がりました。', how,
                 '検索結果のクリック率', evidence,
@@ -513,7 +513,7 @@ def _aio_item(signal, blocked, observed):
     else:
         title = f'AI検索で「{question}」の出典になる'
         why = f'{provider}の回答で、2回続けて {signal["path"]} が出典として確認できませんでした。'
-    automation, how = _automation(blocked, '日次の自動改善で対象ページのタイトルと説明文を1件提案し、独立評価に合格した場合だけ反映します。'
+    automation, how = _automation(blocked, '公開済みタイトルを維持し、対象ページの説明文を1件提案して独立評価後に反映します。'
                                            '登録後の観測と現行本文を照合し、裏付けのある不足が見つかった場合に改善します。')
     evidence = [f'{provider}の観測 {observed}・前回と同じ質問を比較・公式URL {official}件', f'改善検討先 {signal["path"]}']
     if signal.get('registered_since'):

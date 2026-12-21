@@ -1,0 +1,75 @@
+{
+  "verified_on": "2026-12-22",
+  "experts": [
+    {
+      "name": "John Mueller",
+      "role": "公式担当者",
+      "profile": "https://developers.google.com/search/blog/authors/john-mueller",
+      "source": "https://developers.google.com/search/blog/authors/john-mueller",
+      "focus": "Google検索のクロール・インデックス・技術仕様と検索運営チームの説明"
+    },
+    {
+      "name": "Daniel Waisberg",
+      "role": "公式担当者",
+      "profile": "https://developers.google.com/search/blog/authors/daniel-waisberg",
+      "source": "https://danielwaisberg.com/writing",
+      "focus": "Search Console、検索計測、API、Google Trendsの変更"
+    },
+    {
+      "name": "Fabrice Canel",
+      "role": "公式担当者",
+      "profile": "https://blogs.bing.com/webmaster/2025/5/IndexNow-Drives-Smarter-and-Faster-Content-Discovery/",
+      "source": "https://blogs.bing.com/webmaster/",
+      "focus": "Bingの索引・IndexNow・AI検索と検索計測"
+    },
+    {
+      "name": "Aleyda Solis",
+      "role": "実務家・編集者",
+      "profile": "https://www.aleydasolis.com/en/",
+      "source": "https://hub.seofomo.co/",
+      "focus": "国際SEO、AI検索、施策の体系、世界の最新調査"
+    },
+    {
+      "name": "Lily Ray",
+      "role": "実務家・調査者",
+      "profile": "https://www.amsive.com/insights/author/lily-ray/",
+      "source": "https://www.amsive.com/insights/author/lily-ray/",
+      "focus": "コンテンツ品質、検索更新の事例、AI検索でのブランド露出"
+    },
+    {
+      "name": "Glenn Gabe",
+      "role": "実務家・調査者",
+      "profile": "https://www.gsqi.com/about-glenn-gabe/",
+      "source": "https://www.gsqi.com/marketing-blog/",
+      "focus": "コアアップデート、索引、AI検索の実測・再現条件"
+    },
+    {
+      "name": "Michael King",
+      "role": "実務家・調査者",
+      "profile": "https://searchengineland.com/author/michael-king",
+      "source": "https://ipullrank.com/blog",
+      "focus": "技術SEO、機械学習、AI検索の理解と計測"
+    },
+    {
+      "name": "Brodie Clark",
+      "role": "実務家・調査者",
+      "profile": "https://brodieclark.com/about/",
+      "source": "https://brodieclark.com/blog/",
+      "focus": "豪州・海外検索結果の表示形式、SERPの観測・実験"
+    },
+    {
+      "name": "鈴木謙一",
+      "role": "実務家・編集者",
+      "profile": "https://mieru-ca.com/blog/special/exploration/seoblog_suzuki/",
+      "source": "https://www.suzukikenichi.com/blog/",
+      "focus": "日本市場での適用、海外SEO・AI検索の原典解説"
+    },
+    {
+      "name": "Barry Schwartz",
+      "role": "専門報道",
+      "profile": "https://martech.org/author/barry-schwartz/",
+      "source": "https://www.seroundtable.com/",
+      "focus": "検索仕様変更、コアアップデート、業界の反例・速報の発見"
+    }
+  ]
+}

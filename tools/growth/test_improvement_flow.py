@@ -40,7 +40,7 @@ class ImprovementFlowTest(unittest.TestCase):
             'overall': {'missing': [], 'previous_missing': [], 'current': {self.path: [200, 10]}},
             'generativeAi': {'missing': [], 'previous_missing': [], 'current': {}},
         }}
-        self.proposal = {'decision': 'apply', 'reason': '実績に基づく改善', 'title': '明石の中小企業向けAIによる業務の仕組み化',
+        self.proposal = {'decision': 'apply', 'reason': '実績に基づく改善', 'title': 'AIによる業務の仕組み化｜明石',
                          'description': '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。', 'quote': self.quote, 'cta': '', 'elegant_plan': '公開本文との照合と公開前検査',
                          'thinking': {key: {'finding': f'{key}の発見', 'evidence': '公開本文を照合'} for key in improve.THINKING_IDS}}
         feedback = self.root / improve.editorial_feedback.RULES_PATH
@@ -51,6 +51,11 @@ class ImprovementFlowTest(unittest.TestCase):
                        'thinking_review': {'passed': True, 'evidence': '30件の個別記録を評価'},
                        'elegant_checks': {key: {'status': 'PASS', 'evidence': '元ページと候補を確認', 'scope': f'{key}の候補評価'} for key in improve.QUALITY_IDS},
                        'feedback_checks': {rule['id']: {'passed': True, 'evidence': '公開本文と事業情報を確認した'} for rule in self.rules}}
+        pages = {'/': {'text': ['公開済みの事業方針を紹介します。']}, self.path: {'text': [self.quote]}}
+        self.review['site_consistency'] = {path: {'status': 'PASS', 'evidence': '元ページの条件と候補を照合', 'quote': pages[path]['text'][0]} for path in pages}
+        patcher = patch.object(improve.site_consistency, 'capture', return_value=pages)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.status_file = self.history / 'improvements' / self.end.isoformat() / 'status.json'
         self.origin = 'https://senpai-lab.com'
         for name, value in {'ROOT': self.root, 'HISTORY': self.history, 'PRIVATE': self.private, 'OVERRIDES': self.overrides}.items():
@@ -133,12 +138,13 @@ class ImprovementFlowTest(unittest.TestCase):
             page.write_text(original)
             improve.run(self.origin, self.end)
         record = owner_interview.list_requests(self.history)[0]
-        owner_interview.record_answers(self.history, record['id'], {'approved': True, 'confirmation': '明示確認',
-            'answers': dict.fromkeys(record['questions'], '確認済み'), 'public_answer_keys': ['intent'],
-            'public_scope': {'target': self.path, 'change': 'title-description', 'fields': ['title'], 'description': 'タイトルのみ'}})
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', return_value=self.proposal), patch('improve.publish_data') as publish:
-            with self.assertRaisesRegex(ValueError, '公開項目'):
-                improve.run(self.origin, self.end)
+        with self.assertRaises(ValueError):
+            owner_interview.record_answers(self.history, record['id'], {'approved': True, 'confirmation': '明示確認',
+                'answers': dict.fromkeys(record['questions'], '確認済み'), 'public_answer_keys': ['intent'],
+                'public_scope': {'target': self.path, 'change': 'title-description', 'fields': ['title'], 'description': 'タイトルのみ'}})
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai, patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end)
+            ai.assert_not_called()
             publish.assert_not_called()
 
     def test_elegant_review_requires_each_thinking_method_and_quality_condition(self):
@@ -238,7 +244,7 @@ class ImprovementFlowTest(unittest.TestCase):
             result = json.loads(self.status_file.read_text())
             self.assertEqual(result['status'], 'updated')
             self.assertEqual(result['baseline'], self.candidate)
-            self.assertEqual(publish.call_args.args[2][self.path]['title'], self.proposal['title'])
+            self.assertNotIn('title', publish.call_args.args[2][self.path])
             improve.run(self.origin, self.end + timedelta(days=7))
             self.assertEqual(ai.call_count, 2)
             self.assertEqual(publish.call_count, 1)
@@ -520,7 +526,7 @@ class ImprovementFlowTest(unittest.TestCase):
                     self.assertNotIn(fake, prompt)
         context = json.loads(prompts[0][1].split('\n', 1)[1])
         self.assertEqual(set(context), {'scope', 'page_path', 'change', 'instruction', 'page_title', 'page_description',
-                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review', 'owner_interview', 'search_practices'})
+                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review', 'owner_interview', 'search_practices', 'site_pages'})
         self.assertIn('TH30 KJ法', context['elegant_review'])
         self.assertIn('https://developers.google.com/search/updates', context['search_practices'])
         self.assertEqual(context['instruction'], improve.INSTRUCTIONS['title-description'])
@@ -556,7 +562,7 @@ class ImprovementFlowTest(unittest.TestCase):
         description = '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。'
         admin, number = '管理者データが公開テキストに混入しています', '元ページにない数値を追加できません'
         leaks = {
-            'short-query': ({'title': f'明石で{self.FAKE_QUERY}にも使えるAIによる業務の仕組み化'}, admin),
+            'short-query': ({'description': description + f'{self.FAKE_QUERY}の相談も承ります。'}, admin),
             'full-width-metric': ({'description': description + '実績は４２７１件です。'}, number),
             'source-case': ({'description': description + 'QVZREFの読者に向けて説明します。'}, admin),
             'campaign': ({'description': description + f'{self.FAKE_CAMPAIGN}の案内です。'}, admin),

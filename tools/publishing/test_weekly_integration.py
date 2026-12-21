@@ -79,6 +79,9 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.review = {'passed': True, 'reason': '評価結果',
                        'checks': dict.fromkeys(weekly.CHECK_NAMES, True),
                        'feedback_checks': {rule['id']: {'passed': True, 'evidence': '原典・事業情報・適用条件を確認した'} for rule in self.rules}}
+        self.site_pages = {'/': {'text': ['公開済みの事業方針を紹介します。']}, '/faq/': {'text': ['公開済みのよくある質問と回答です。']}}
+        self.review['site_consistency'] = {path: {'status': 'PASS', 'evidence': '候補と公開本文を照合', 'quote': self.site_pages[path]['text'][0]} for path in self.site_pages}
+        stack.enter_context(patch.object(weekly.site_consistency, 'capture', return_value=self.site_pages))
         for module, values in (
             (weekly, {'ROOT': self.repo, 'DATA': self.data, 'READINGS': self.readings,
                       'PRIVATE': self.private}),
@@ -194,7 +197,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
             result = self.draft
         else:
             self.assertEqual(output.parent.name, 'review')
-            self.assertEqual(self.read_json(schema), weekly.editorial_feedback.review_schema(weekly.REVIEW_SCHEMA, self.rules))
+            self.assertEqual(self.read_json(schema), weekly.site_consistency.review_schema(weekly.editorial_feedback.review_schema(weekly.REVIEW_SCHEMA, self.rules), self.site_pages))
             self.assertIn('feedback_rules', prompt)
             self.assertIn('feedback_checks', prompt)
             result = self.review
