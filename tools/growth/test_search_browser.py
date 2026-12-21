@@ -297,6 +297,15 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertEqual(record['検索状態'],'確認済み')
         self.assertIn('https://senpai-lab.com/',record['回答'])
 
+    def test_work_chrome_keeps_question_mapping_after_no_source(self):
+        rows=[{'質問ID':'Q265','質問':'質問A'},{'質問ID':'Q281','質問':'質問B'}]
+        raw=[{'error':'回答出典未確認','captured_at':1},
+             {'text':'検証済みの回答','searchVisible':True,'links':['https://example.com/'],'captured_at':2}]
+        with patch.object(browser,'run_request',return_value={'status':'partial','detail':'一部未確認','records':raw}):
+            result=browser.execute_work_chrome(rows,'chatgpt-web',Path('/unused'),ORIGIN)
+        self.assertEqual(result['status'],'partial')
+        self.assertEqual([row['質問ID'] for row in result['records']],['Q281'])
+
     def test_work_chrome_record_validation_and_provider_prompt(self):
         web={'検索ID':'S041','検索語':'明石 AI 研修'}
         raw={'accountConfirmed':True,'results':[]}

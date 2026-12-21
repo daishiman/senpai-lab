@@ -53,6 +53,30 @@ class ChromeObservationTest(unittest.TestCase):
         self.assertEqual(state['status'],'partial')
         self.assertNotIn('task',self.message('poll',now=5))
 
+    def test_no_source_on_one_question_does_not_hide_following_question(self):
+        bridge.write(self.job/'request.json',{'provider':'gemini-web','texts':['質問A','質問B'],'expires':500})
+        first=self.message('poll')['task']
+        self.assertTrue(self.result(first,{'error':bridge.NO_SOURCE})['ok'])
+        second=self.message('poll',now=3)['task']
+        self.assertEqual(second['text'],'質問B')
+        self.assertTrue(self.result(second,{'text':'根拠付き回答','searchVisible':True,'links':['https://example.com/']},now=4)['ok'])
+        state=bridge.read(self.job/'state.json')
+        self.assertEqual(state['status'],'partial')
+        self.assertEqual(state['records'][0]['error'],bridge.NO_SOURCE)
+        self.assertEqual(state['records'][1]['text'],'根拠付き回答')
+
+    def test_no_source_twice_stops_without_retrying_or_hiding_verified_rows(self):
+        bridge.write(self.job/'request.json',{'provider':'claude-web','texts':['質問A','質問B','質問C'],'expires':500})
+        first=self.message('poll')['task']
+        self.result(first,{'error':bridge.NO_SOURCE})
+        second=self.message('poll',now=3)['task']
+        self.result(second,{'error':bridge.NO_SOURCE},now=4)
+        self.assertEqual(self.message('poll',now=5),{})
+        state=bridge.read(self.job/'state.json')
+        self.assertEqual(state['status'],'partial')
+        self.assertEqual(len(state['records']),2)
+        self.assertIn('2問連続',state['detail'])
+
     def test_expired_claim_stops_instead_of_resending(self):
         task=self.message('poll')['task']
         self.assertNotIn('task',self.message('poll',now=bridge.ROW_LEASE+2))

@@ -481,6 +481,20 @@ class InsightsTest(unittest.TestCase):
             with self.subTest(label), self.assertRaises(ValueError):
                 insights.validate_ai(value, self.recommendations(), payload)
 
+    def test_weekly_note_reused_only_for_same_evidence(self):
+        records = [{'id': 'connect-overall', 'why': '未取得', 'evidence':['7日未取得']}]
+        result = insights.validate_ai(self.ai_result(), records, '{}')
+        result.update(status='generated', end=END.isoformat())
+        same = insights.align_ai(result, records, END)
+        self.assertFalse(same['reference_only'])
+        self.assertIn('connect-overall', same['actions'])
+        changed = insights.align_ai(result, [{'id':'connect-overall','why':'復旧済み','evidence':['取得済み']}], END)
+        self.assertTrue(changed['reference_only'])
+        self.assertEqual(changed['actions'], {})
+        self.assertEqual(insights.align_ai(result, [], END)['actions'], {})
+        self.assertTrue(insights.align_ai(result, records, END + timedelta(days=1))['reference_only'])
+        self.assertIn('connect-overall', result['actions'])
+
     def insight_payload(self):
         return {'recommendations': self.recommendations(), 'acquisition': {}, 'aio': {}, 'improvements': [], 'essence': {}}
 
@@ -589,6 +603,36 @@ class InsightsTest(unittest.TestCase):
                                                 'remote_import': {'status': 'partial', 'checked_at': '2026-12-19', 'errors': 1}})
         self.assertIn('非公開D1の観測取込', remote['evidence'][0])
 
+    def test_old_plan_waits_across_days_until_current_observation(self):
+        write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
+        old = {'date': (END - timedelta(days=1)).isoformat(), 'slot':19, 'active':True,
+               'plan_version':'old', 'status':'partial',
+               'providers':[{'provider':'chatgpt-web','role':'primary','planned':9,'observed':0}]}
+        new = {**old,'date':END.isoformat(),'slot':7,'plan_version':'new','status':'ok',
+               'providers':[{'provider':'chatgpt-web','role':'primary','planned':9,'observed':9}]}
+        with patch.object(insights,'search_cycle_settings',return_value={'enabled':True}), \
+             patch.object(insights,'search_cycle_candidates',return_value=[]), \
+             patch.object(insights,'search_cycle_summary',side_effect=lambda *args: {'plan':{'version':'new'},'runs':list(runs)}):
+            zero = {**new,'status':'partial','providers':[{'provider':'chatgpt-web','role':'primary','planned':9,'observed':0}]}
+            inactive = {**new,'active':False}
+            for runs, expected in (([old],True),([old,zero],True),([old,inactive],True),([old,new],False)):
+                result=insights.build(ORIGIN,END,{'scopes':{},'opportunities':[],'traffic':[]},
+                     configured=[],private=self.private,history=self.history,root=self.root,observation_day=END)
+                self.assertEqual('search-observation-plan-update' in {row['id'] for row in result['recommendations']},expected)
+
+    def test_search_recovery_keeps_current_partial_and_completed_plan(self):
+        cycle = {'plan':{'version':'new'}, 'runs':[{'date':END.isoformat(),'slot':7,'status':'partial',
+                   'active':True,'plan_version':'new','providers':[
+                       {'provider':'google','role':'primary','observed':5,'planned':5},
+                       {'provider':'gemini-web','role':'primary','observed':0,'planned':9},
+                       {'provider':'codex','role':'fallback','observed':9,'planned':9}]}]}
+        item = insights.search_recovery_candidate(cycle, END)
+        self.assertEqual(item['id'], 'search-observation-recovery')
+        self.assertEqual(item['evidence'], ['gemini-web 0/9問'])
+        cycle['runs'][0]['providers'][1]['observed']=9
+        self.assertIsNone(insights.search_recovery_candidate(cycle, END))
+        self.assertIsNone(insights.search_recovery_candidate({}, END))
+
     def test_build_saves_ranked_knowledge_and_readable_summary(self):
         self.settings(False)
         write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
@@ -608,8 +652,9 @@ class InsightsTest(unittest.TestCase):
         saved = json.loads((self.history / 'insights' / f'{END}.json').read_text())
         self.assertEqual(saved['trend']['ga_end'], '2026-12-15')
         summary = (self.history / 'insights' / f'{END}.md').read_text()
-        self.assertIn('AIの見立て（推論・未検証）', summary)
-        self.assertIn('AIの分析 接続が先', summary)
+        self.assertIn('AIの見立て（過去の参考）', summary)
+        self.assertNotIn('AIの分析 接続が先', summary)
+        self.assertTrue(result['ai']['reference_only'])
         self.assertIn('一文で伝える。', summary)
         empty = insights.markdown({'end': END.isoformat(), 'origin': ORIGIN, 'ai': {'status': 'pending'}, 'recommendations': [],
                                    'essence': {'core_messages': []}})
