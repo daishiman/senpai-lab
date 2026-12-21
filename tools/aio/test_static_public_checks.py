@@ -189,7 +189,7 @@ class StaticPublicChecksTest(unittest.TestCase):
         price = {"name":"連携支援", "amount":598000, "unit":"month", "tax":"exclusive"}
         services = [{"slug":"workflows", "prices":[price]}]
         self.assertFalse(service_content_issues({"/faq/":Page("<main>月額598,000円からです。</main>")}, services))
-        for old in ("298,000円", "29.8万円", "29万8000円", "２９万８０００円"):
+        for old in ("298,000円", "29.8万円", "29万8000円", "２９万８０００円", "29万8千円", "¥298,000"):
             self.assertTrue(service_content_issues({"/faq/":Page(f"<main>支援料金は月額{old}です。</main>")}, services))
             structured = '<script type="application/ld+json">{"@type":"FAQPage","mainEntity":[{"acceptedAnswer":{"text":"'+old+'"}}]}</script>'
             self.assertTrue(service_content_issues({"/faq/":Page(structured)}, services))

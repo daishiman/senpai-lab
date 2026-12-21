@@ -573,12 +573,16 @@ def yen_amounts(text):
     """半角・全角、カンマ、万円表記を同じ金額にする。"""
     values = set()
     normalized = unicodedata.normalize('NFKC', text)
-    pattern = r'(?<![\d.,])([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:万\s*([0-9,]*)\s*|(?=円))円'
+    number = r'[0-9][0-9,]*(?:\.[0-9]+)?'
+    units = {'万': 10000, '千': 1000, '百': 100, '十': 10, '': 1}
+    # 単位付きの数は最大4個まで通し、最後の数には単位なしを許容する。
+    pattern = rf'(?<![\d.,])(?:{number}\s*[万千百十]\s*){{0,4}}(?:{number}\s*)?円'
     for match in re.finditer(pattern, normalized):
-        number = Decimal(match[1].replace(',', ''))
-        if match[2] is not None:
-            number = number * 10000 + Decimal(match[2].replace(',', '') or '0')
-        values.add(number)
+        tokens = re.findall(rf'({number})\s*([万千百十]?)', match[0])
+        if tokens:
+            values.add(sum(Decimal(num.replace(',', '')) * units[unit] for num, unit in tokens))
+    for match in re.finditer(rf'[¥]\s*({number})', normalized):
+        values.add(Decimal(match[1].replace(',', '')))
     return values
 
 
