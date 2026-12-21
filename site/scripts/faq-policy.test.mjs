@@ -36,6 +36,12 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   assert.match(added, /この記事で伝えたいこと/)
   assert.match(added, /data-interest-link="article_contact"/)
 
+  const adoptionPage = await readFile(join(fixture, 'dist/services/ai-adoption/index.html'), 'utf8')
+  const feeFaq = await readFile(join(fixture, 'dist/faq/index.html'), 'utf8')
+  assert.match(adoptionPage.replace(/<[^>]*>/g, ''), /498,000円〜／月（税抜）最低契約期間\s*3か月/)
+  assert.match(feeFaq.replace(/<[^>]*>/g, ''), /月額498,000円（税抜）から、最低契約期間は3か月/)
+  assert.match(adoptionPage, /"minPrice":498000,"priceCurrency":"JPY","valueAddedTaxIncluded":false,"unitText":"月"/)
+
   const practice = await readFile(join(fixture, 'dist/works/practice/index.html'), 'utf8')
   for (const [service, record, industries] of [
     ['ai-adoption', 'ai-adoption-industry-experience', ['コンサルティング事業者', '店舗', '福祉施設', '運送会社']],

@@ -92,7 +92,7 @@
           "name": "AI導入・業務改善支援",
           "detail": "改善したい仕事とその後の作業を伺います。現在のやり方とAIを使う方法を比べ、自社に合う改善方法を検討します。",
           "amount": 498000,
-          "unit": "project",
+          "unit": "month",
           "tax": "exclusive",
           "minimumMonths": 3
         }
