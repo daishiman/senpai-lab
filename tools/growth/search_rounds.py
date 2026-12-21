@@ -706,6 +706,7 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
                        'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
                        'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed'),
+                       'search_context': record.get('search_context') if provider == 'google' else None,
                        'buyer_query': sid in BUYER_WEB_IDS, 'web_sources': web_review['source_urls'], 'web_observation_id': web_review['observation_id']}
 
 

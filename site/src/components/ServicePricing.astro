@@ -18,7 +18,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
 ---
 
 {commonMinimum && <p class="common-plan-term">共通の最低契約期間 <strong>{commonMinimum}か月</strong></p>}
-{!compact && sharedPlanSupport && <p class="common-plan-support"><strong>両プラン共通</strong><PhraseText text={sharedPlanSupport} /></p>}
+{!compact && sharedPlanSupport && <p class="common-plan-support"><strong>{prices.length > 1 ? '両プラン共通' : '継続的な改善'}</strong><PhraseText text={sharedPlanSupport} /></p>}
 <ul class:list={['service-pricing', { compact, 'compare-plans': comparePlans }]} aria-label="料金の目安">
   {prices.map(price => (
     <li class="price-card">

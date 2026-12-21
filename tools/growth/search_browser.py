@@ -95,6 +95,12 @@ def google_search(page, row, origin):
     record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）', links, origin, timestamp())
     if record['status'] != 'observed':
         return None, 'Google通常検索の結果リンクが確認できません'
+    record['search_context'] = {
+        'session': 'persistent-browser', 'account': 'unconfirmed',
+        'language_requested': 'ja', 'region_requested': 'jp',
+        'device': 'desktop', 'personalization': 'unconfirmed',
+        'scope': 'observed-results-only',
+    }
     overview = page.get_by_text(re.compile(r'^AI\s*による概要$|^AI Overview$'))
     record['overview_seen'] = True if overview.count() and overview.first.is_visible() else None
     # AI概要の出典一覧は自動的に全件取得できるとは限らないため独立の未確認値にする。
@@ -239,6 +245,12 @@ def work_chrome_record(provider, row, raw, origin):
         record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）', links, origin, captured)
         if record['status'] != 'observed':
             return None
+        record['search_context'] = {
+            'session': 'work-chrome', 'account': 'signed-in',
+            'language_requested': None, 'region_requested': None,
+            'device': 'desktop', 'personalization': 'unconfirmed',
+            'scope': 'observed-results-only',
+        }
         record['overview_seen'] = True if raw.get('overviewSeen') else None
         record['overview_official_link_observed'] = None
         if raw.get('overviewLinks'):
