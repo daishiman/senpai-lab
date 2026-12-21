@@ -6,6 +6,7 @@ import re
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
+from xml.etree.ElementTree import ParseError
 
 from hourly_remote import ORIGIN, ERRORS, query
 from public_checks import fetch, public_page, public_sitemap_routes, sitemap_urls, MAX_ROUTES
@@ -69,6 +70,6 @@ def notify(client, database, key, now, inspect=current_pages, sender=submit):
         query(client, database, '''INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES(?,?,?,?)
             ON CONFLICT(kind,record_key) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at''',
               KIND, 'accepted', json.dumps({'pages': current, 'http_status': status}), now.isoformat())
-    except ERRORS:
+    except (*ERRORS, ParseError):
         result['status'] = 'unavailable'
     return result

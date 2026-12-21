@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, MagicMock
 from urllib.error import HTTPError
+from xml.etree.ElementTree import ParseError
 import json
 
 import indexnow
@@ -70,6 +71,8 @@ class IndexNowTests(TestCase):
         inspect.side_effect = OSError('unavailable')
         self.assertEqual(indexnow.notify(self.store, DB, KEY, NOW, inspect, send)['status'], 'unavailable')
         self.assertEqual(indexnow.notify(self.store, DB, 'invalid', NOW, inspect, send)['status'], 'unavailable')
+        inspect.side_effect = ParseError('invalid sitemap XML')
+        self.assertEqual(indexnow.notify(self.store, DB, KEY, NOW, inspect, send)['status'], 'unavailable')
 
     def test_request_no_success_inference(self):
         opener = MagicMock()

@@ -258,8 +258,11 @@ def run(env):
     client = Cloudflare(env)
     verify_storage(client, database, writing=True)
     now = datetime.now(JST)
-    indexnow = notify_indexnow(client, database, env.get('SENPAI_INDEXNOW_KEY', ''), now)
     if env.get('SENPAI_INDEXNOW_ONLY') == 'true':
+        indexnow = notify_indexnow(client, database, env.get('SENPAI_INDEXNOW_KEY', ''), now)
+        if env.get('GITHUB_OUTPUT'):
+            with Path(env['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+                output.write('result=' + json.dumps(indexnow) + '\n')
         print(f'IndexNow 更新通知 {indexnow["status"]}、対象 {indexnow["count"]} 件。')
         return int(indexnow['status'] == 'unavailable')
     from google.oauth2.credentials import Credentials
@@ -278,7 +281,8 @@ def run(env):
     analysis = analyze(ORIGIN, search_end, ga_end)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)
-    evidence['indexnow'] = indexnow
+    # 通知工程は独立したステップ。失敗・タイムアウト時も確定集計の保存を続ける。
+    evidence['indexnow'] = json.loads(env.get('SENPAI_INDEXNOW_RESULT') or '{"status":"unavailable","count":0}')
     evidence['priority_search'] = priority_search(fetch, config['search_property'], search_end)
     evidence['rank_observations'] = rank_observations(client, database, now.date())
     # 全資料を非公開D1に保存。公開CIログには個別集計・提案を出さない。
