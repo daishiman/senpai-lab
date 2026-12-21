@@ -132,7 +132,7 @@ Googleの既存の読み取り認証でGA4・Search Consoleの日次取得、欠
 
 ## Macが停止中の継続改善
 
-公開リポジトリの無料の標準GitHub Actionsで、日本時間19:15に `cloud-improvement.yml` を実行します。既存の読み取り専用Google認証からGA4とSearch Consoleの確定日を再取得・欠損補完し、D1の `daily_aggregates` に保全して既存の期間分析・施策候補の判定を行います。時間別速報は別の毎時計測で取得を続けます。本人指定の `rankingGoals` に従い「明石 AI」「兵庫 AI」の確定したSearch Console平均掲載順位・表示・クリックを非公開資料に追加し、Googleの実際の順位と区別します。確定日2期間の不足や指標の母数不足は改善根拠が揃うまで待ちます。
+公開リポジトリの無料の標準GitHub Actionsで、日本時間19:15に `cloud-improvement.yml` を実行します。既存の読み取り専用Google認証からGA4とSearch Consoleの確定日を再取得・欠損補完し、D1の `daily_aggregates` に保全して既存の期間分析・施策候補の判定を行います。時間別速報は別の毎時計測で取得を続けます。本人指定の `rankingGoals` に従い「明石 AI 業務効率化」「兵庫 AI 業務効率化」の確定したSearch Console平均掲載順位・表示・クリックを非公開資料に追加し、Googleの実際の順位と区別します。確定日2期間の不足や指標の母数不足は改善根拠が揃うまで待ちます。
 
 判断資料は `monitor_snapshots` の `cloud_improvement` 種別へ保存し、従来の日次通知と同じ確認済み業務Gmail本人宛に、取得日時・対象コミット・集計状況・候補・理由を送ります。公開GitHubのログ・成果物に実測値を出しません。一日1通、通知結果が不明な場合には重複送信せず確認待ちとします。productionの `SENPAI_IMPROVEMENT_MAIL` には既存Gmail送信専用のOAuthのみを格納します。
 

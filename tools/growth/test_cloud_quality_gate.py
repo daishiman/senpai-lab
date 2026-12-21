@@ -122,3 +122,15 @@ class CloudQualityGateTests(unittest.TestCase):
             with patch.object(sys,'argv',['gate','--event',str(p)]), patch.object(gate,'check_event',side_effect=ValueError('fixture')):self.assertEqual(gate.main(),1)
             with patch.object(sys,'argv',['gate','--event',str(p)]), patch.object(gate,'check_event',side_effect=KeyError('fixture')):self.assertEqual(gate.main(),1)
         with patch('subprocess.check_output',return_value=' fixture '):self.assertEqual(gate.git(gate.ROOT,'status'),'fixture')
+
+    def test_home_search_allows_meta_only_with_primary_terms(self):
+        page = gate.Page('<title>明石・兵庫のAI業務効率化支援 | SenpAI Lab</title><meta name="description" content="企業の日々の仕事を改善する支援を行います。"><main>明石・兵庫の企業のAI業務効率化を支援し、日々の仕事の手順を整理します。</main>')
+        proposal = dict(self.proposal, title='明石・兵庫のAI業務効率化とAI導入支援',
+                        description='明石と兵庫の企業の業務効率化を支援し、日々の仕事の手順を整理して改善を進めます。',
+                        quote='明石・兵庫の企業のAI業務効率化を支援', cta='')
+        result = improve.validate(proposal, page, '/', 'overall')
+        self.assertEqual(set(result), {'title', 'description'})
+        with self.assertRaises(ValueError):
+            improve.validate(dict(proposal, intro='冒頭の説明'), page, '/', 'overall')
+        with self.assertRaises(ValueError):
+            improve.validate(dict(proposal, title='明石・兵庫の企業に向けたAI研修'), page, '/', 'overall')

@@ -422,7 +422,7 @@ def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, ur
 
 
 # 週次の自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）は別に許可する。
-IMPROVABLE_PATHS = re.compile(r'^/(?:services/(?:workflows/|ai-adoption/|training/)?|articles/(?:[a-z0-9-]+/)?)$')
+IMPROVABLE_PATHS = re.compile(r'^/(?:services/(?:workflows/|ai-adoption/|training/)?|articles/(?:[a-z0-9-]+/)?)?$')
 # 改善したページは、効果測定が終わるまで次の自動改善の対象から外す。
 RECENT_UPDATE_DAYS = 21
 REGISTRATION_OBSERVATION_DAYS = 7
@@ -437,12 +437,16 @@ def week_end(day):
 def recent_paths(records, end):
     """直近 RECENT_UPDATE_DAYS 日に更新したページ。効果測定を待つため自動改善しない。"""
     since = (end - timedelta(days=RECENT_UPDATE_DAYS)).isoformat()
-    return {record['path'] for record in records if record.get('status') == 'updated' and record.get('path')
-            and record.get('period_end', '') >= since}
+    recent = {record['path'] for record in records if record.get('status') == 'updated' and record.get('path')
+              and record.get('period_end', '') >= since}
+    # 手動で公開した検索見出し・本文の更新も、同じ効果観測期間に含める。
+    manual_updates = load(ROOT / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', [])
+    recent.update(row['path'] for row in manual_updates if since <= row['date'] <= end.isoformat())
+    return recent
 
 
 def _blocked(scope, path, recent):
-    if not (IMPROVABLE_PATHS.fullmatch(path) or (scope == 'ga4' and path == '/')):
+    if not IMPROVABLE_PATHS.fullmatch(path):
         return 'not-allowed'
     if path in recent:
         return 'recent'

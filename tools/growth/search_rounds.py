@@ -41,12 +41,14 @@ def ranking_goals(root=ROOT):
     focused = {identifier for cluster in data['clusters'] for identifier in cluster.get('focus', {}).get('web', {})}
     catalog = web_catalog(root)
     identifiers = goals['web']
-    if (not isinstance(identifiers, list) or not identifiers or len(set(identifiers)) != len(identifiers)
-            or any(identifier not in catalog or identifier not in focused for identifier in identifiers)
+    secondary = goals.get('secondaryWeb', [])
+    if (not isinstance(secondary, list) or not isinstance(identifiers, list) or not identifiers or len(set(identifiers)) != len(identifiers)
+            or len(set([*identifiers, *secondary])) != len(identifiers) + len(secondary)
+            or any(identifier not in catalog or identifier not in focused for identifier in [*identifiers, *secondary])
             or type(goals['stableDays']) is not int or goals['stableDays'] < 1):
         raise ValueError('検索順位目標の設定を確認してください')
     return {'web': [{'id': identifier, 'query': catalog[identifier]['検索語']} for identifier in identifiers],
-            'startOn': date.fromisoformat(goals['startOn']), 'stableDays': goals['stableDays']}
+            'secondaryWeb': secondary, 'startOn': date.fromisoformat(goals['startOn']), 'stableDays': goals['stableDays']}
 
 
 def priority_intents(root=ROOT):
@@ -89,6 +91,8 @@ QUESTION_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier
 WEB_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, frequency in cluster['focus']['web'].items() if frequency == 'fixed')
 RANKING_GOALS = ranking_goals()
 RANKING_WEB_IDS = tuple(row['id'] for row in RANKING_GOALS['web'])
+SECONDARY_WEB_IDS = tuple(RANKING_GOALS['secondaryWeb'])
+RANKING_QUESTION_IDS = frozenset(web_catalog()[identifier]['対応AI質問ID'] for identifier in RANKING_WEB_IDS)
 FOCUSED_WEB_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['web'])
 FOCUSED_QUESTION_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['ai'])
 REFERENCE_WEB_IDS = (frozenset({'S137', 'S138', 'S141', 'S142', 'S143', 'S144', 'S146'}) - FOCUSED_WEB_IDS) | frozenset(
@@ -191,7 +195,7 @@ def topic_selection(qrows, day, hour):
 
 
 def fixed_web_for(day):
-    return set(WEB_FIXED) | (set(RANKING_WEB_IDS) if day >= RANKING_GOALS['startOn'] else set())
+    return set(WEB_FIXED) | (set(RANKING_WEB_IDS) | set(SECONDARY_WEB_IDS) if day >= RANKING_GOALS['startOn'] else set())
 
 
 def plan(root, day, hour):
@@ -206,7 +210,7 @@ def plan(root, day, hour):
             [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour)
     if day >= RANKING_GOALS['startOn']:
         # 最重点語を先に観測し、既存の固定・地域巡回も維持する。
-        web = [*RANKING_WEB_IDS, *(identifier for identifier in web if identifier not in RANKING_WEB_IDS)]
+        web = list(dict.fromkeys([*RANKING_WEB_IDS, *web, *SECONDARY_WEB_IDS]))
     return ai, web
 
 
@@ -221,7 +225,7 @@ def plan_version_for(day):
         version = PLAN_VERSION
     else:
         version = QUALITY_PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
-    return version + '-ranking-goals' if day >= RANKING_GOALS['startOn'] else version
+    return version + '-ranking-goals-efficiency' if day >= RANKING_GOALS['startOn'] else version
 
 
 def access_limited(reason):
@@ -272,7 +276,7 @@ def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
     # 調査を増やす場合も重点地域の優先順と固定IDを使い、各種最大2件に絞る。
     priority = {brand_service_review.QUESTION_ID}
     if day >= RANKING_GOALS['startOn']:
-        priority.update(RANKING_WEB_IDS)
+        priority.update((*RANKING_WEB_IDS, *RANKING_QUESTION_IDS))
     return tuple(sorted(changed[kind], key=lambda identifier: (identifier not in priority, focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
 
 
@@ -931,7 +935,7 @@ def aggregate_metrics(analysis, path):
 
 
 def select_improvement(candidates, signals, analysis):
-    """相談導線の実測後退、優先地域、複数種類の証拠の一致の順に採用理由を決める。"""
+    """相談導線の実測後退、本人指定の重点語、優先地域と証拠の一致を踏まえて採用理由を決める。"""
     scores = []
     for index, target in enumerate(candidates):
         path = target['path']
@@ -941,12 +945,14 @@ def select_improvement(candidates, signals, analysis):
         seconds = traffic.get('seconds_per_view')
         if isinstance(traffic.get('views'), (int,float)) and traffic['views'] >= 30 and isinstance(seconds, (int,float)) and seconds < 15:
             scopes.add('engagement')
-        focus_id = FOCUS_BY_ID.get(target.get('question_id'))
-        priority = focus_rank(target.get('question_id'))
+        identifier = target.get('question_id')
+        focus_id = FOCUS_BY_ID.get(identifier)
+        priority = focus_rank(identifier)
+        primary_goal = identifier in RANKING_WEB_IDS or identifier in RANKING_QUESTION_IDS
         region = target.get('source', {}).get('region')
         region_priority = {'明石': 0, '兵庫県': 0, '神戸': 1}.get(region, 2)
-        reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region,
-                  'explanation': '実際の相談導線の低下を優先します。検索改善は明石・兵庫県を重点に、次いで神戸、その他の順に採用し、同じ地域優先度では根拠の一致件数、重点検索意図、既存施策の順に判断します。'}
-        scores.append(((target['scope'] == 'ga4', -region_priority, len(scopes), -priority, -index), target, reason))
+        reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region, 'primary_goal': primary_goal,
+                  'explanation': '実際の相談導線の低下を優先します。根拠のある検索改善候補は本人指定の業務効率化2語と対応AI質問を最重点にし、次いで明石・兵庫県、神戸、その他の順に、根拠の一致件数と検索意図を確認します。'}
+        scores.append(((target['scope'] == 'ga4', primary_goal, -region_priority, len(scopes), -priority, -index), target, reason))
     _, target, reason = max(scores, key=lambda row: row[0])
     return target, reason
