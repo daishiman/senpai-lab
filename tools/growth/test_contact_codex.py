@@ -89,6 +89,16 @@ class CodexReplyTest(unittest.TestCase):
             with patch.object(worker.subprocess, 'run', side_effect=malformed):
                 self.assertEqual(worker.generate_draft({}), (None, 'invalid_output', True))
 
+    def test_draft_uses_current_price_and_rejects_unapproved_old_amount(self):
+        business = {'services':[{'prices':[{'amount':598000}]}], 'initial_consultation':'無料', 'usage_fee_note':'別途'}
+        def fake_run(command, **kwargs):
+            self.assertIn('598000',kwargs['input'])
+            Path(command[command.index('-o')+1]).write_text(json.dumps({'subject':'ご案内','body':'月額29.8万円からです。'}))
+            return subprocess.CompletedProcess(command,0)
+        with patch.object(worker,'current_business',return_value=business), patch.object(worker.subprocess,'run',side_effect=fake_run):
+            self.assertEqual(worker.generate_draft(self.job['input']), (None,'invalid_output',True))
+            self.assertIsNotNone(worker.generate_draft({**self.job['input'],'guidance':'個別見積もりの金額は298,000円です。'})[0])
+
     def test_terminal_no_paid_usage_and_invalid_job(self):
         for bad in (None, {'subject':'x'}, {'subject': 'a'*10001, 'inquiry':'', 'guidance':''}):
             self.assertEqual(worker.terminal_result({**self.job, 'input':bad})['errorCode'], 'invalid_output')
@@ -135,7 +145,7 @@ class CodexReplyTest(unittest.TestCase):
         with patch.object(worker,'post',side_effect=[{'job':self.job}, URLError('timeout')]), patch.object(worker,'terminal_result',return_value=done) as draft:
             self.assertEqual(worker.run(self.private,self.settings),1)
             draft.assert_called_once()
-        self.assertEqual(json.loads(self.marker.read_text()),done)
+        self.assertEqual(json.loads(self.marker.read_text()),{**done, "business_version":worker.business_version()})
         self.assertEqual(self.marker.stat().st_mode & 0o777,0o600)
         with patch.object(worker,'post',return_value={'ok':True,'status':'completed'}) as post, patch.object(worker,'terminal_result') as generate:
             self.assertEqual(worker.run(self.private,self.settings),0)
@@ -144,6 +154,19 @@ class CodexReplyTest(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         with patch.object(worker,'post',side_effect=[{'job':self.job},{'ok':True,'status':'completed'}]),patch.object(worker,'terminal_result',return_value=done):
             self.assertEqual(worker.run(self.private,self.settings),0)
+
+    def test_pending_draft_with_changed_price_is_archived_and_requeued(self):
+        done = {'action':'complete','id':self.job['id'],'leaseToken':self.job['leaseToken'],'draft':self.draft,
+                'business_version':'previous'}
+        self.marker.write_text(json.dumps(done))
+        with patch.object(worker,'post',return_value={'ok':True,'status':'queued'}) as post, patch.object(worker,'terminal_result') as generate:
+            self.assertEqual(worker.run(self.private,self.settings),0)
+            self.assertEqual(post.call_args.args[1]['action'],'fail')
+            self.assertTrue(post.call_args.args[1]['retryable'])
+            generate.assert_not_called()
+        self.assertFalse(self.marker.exists())
+        archive = next(self.private.glob('contact-codex-stale-*.json'))
+        self.assertEqual(json.loads(archive.read_text()),done)
 
     def test_expired_and_unconfirmed_result(self):
         self.marker.write_text('{}')

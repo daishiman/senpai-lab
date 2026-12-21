@@ -313,8 +313,12 @@ function interviewSection(interviews) {
 }
 
 function brandServiceSection(review) {
+  const pricing = site.services.map(service => ({slug:service.slug, prices:service.prices ?? [], agreement:service.agreement ?? {}}));
+  if (review?.status === 'reviewed' && JSON.stringify(review.pricing_facts) !== JSON.stringify(pricing)) {
+    return '<section><h2>自社サービスの説明確認</h2><p>現在の料金・契約条件と旧評価の再照合待ちです。</p></section>';
+  }
   const rows = list(review?.rows);
-  if (!rows.length) return '<section><h2>自社サービスの説明確認</h2><p>指名質問の検索確認済み回答と公式情報の照合待ちです。</p></section>';
+  if (!rows.length) return `<section><h2>自社サービスの説明確認</h2><p>${escape(review?.detail || '指名質問の検索確認済み回答と公式情報の照合待ちです。')}</p></section>`;
   const statuses = {correct: '適切', missing: '説明不足', incorrect: '誤り', unconfirmed: '未確認'};
   const actions = {information: '対象ページの説明を改善検討', source_check: '出典・再観測を確認', none: '確認済み'};
   return `<section><h2>自社サービスの説明確認</h2><p class="muted">${escape(review.date ?? '')}の指名質問。会社・3サービス・追加説明の内容を公式情報と照合します。</p>${dataTable(['媒体', '観測日時', '全体判定', '確認項目', '公開情報の確認先', '次の対応'], rows.flatMap(row => list(row.checks).map(check => [row.provider, row.observed_at ?? '未記録', statuses[row.status] ?? '未確認', `${check.field}（${statuses[check.status] ?? '未確認'}）`, check.path, actions[check.action] ?? '確認待ち'])), {caption:'指名回答の説明確認', text:[1,3,4,5]})}</section>`;
@@ -501,9 +505,20 @@ function searchCycleSection(cycle) {
   const byRun = runs.slice().reverse().flatMap(run=>list(run.providers).map(row=>[
     `${run.date} ${run.slot}:00`,providerName(row.provider),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
   ]));
+  const webObservation = row => {
+    const count = Number.isInteger(row.result_count) ? `取得${row.result_count}件` : '取得件数未確認';
+    const position = Number.isInteger(row.position) ? `取得リンクの${row.position}番目` : '取得範囲に公式URLなし';
+    if (row.provider !== 'google') return `${position}／${count}`;
+    const context = row.search_context || {};
+    const account = context.account === 'signed-in' ? 'ログイン済み' : 'ログイン状態未確認';
+    const personalization = context.personalization === 'personalized' ? 'パーソナライズあり' : context.personalization === 'not-personalized' ? 'パーソナライズなしの表示確認' : 'パーソナライズ未確認';
+    const location = '検索者の所在地未確認';
+    const query = context.query_confirmed === true ? '検索URLの語句一致' : '検索URLの語句未確認';
+    return `${position}／${count}／${account}／${personalization}／${location}／${query}`;
+  };
   const observationRows = values => list(values).map(row=>[
     `${row.id} ${row.query}`,providerName(row.provider),row.target_hit ? '対象ページあり' : row.hit ? '他の公式ページあり' : '確認範囲に表示なし',
-    row.kind === 'web' ? `${row.position ? `${row.position}番（取得順）` : '—'}${row.provider === 'google' && row.overview_seen ? `／AI概要 ${row.overview_hit === true ? '公式URLあり' : row.overview_hit === false ? '確認範囲になし' : '出典未確認'}` : ''}` : [row.citation_position ? `公式URL ${row.citation_position}番目（回答内URL順）` : null, row.mentioned ? '名称の言及あり' : null].filter(Boolean).join('／') || '—',
+    row.kind === 'web' ? `${webObservation(row)}${row.provider === 'google' && row.overview_seen ? `／AI概要 ${row.overview_hit === true ? '公式URLあり' : row.overview_hit === false ? '確認範囲になし' : '出典未確認'}` : ''}` : [row.citation_position ? `公式URL ${row.citation_position}番目（回答内URL順）` : null, row.mentioned ? '名称の言及あり' : null].filter(Boolean).join('／') || '—',
     list(row.history).map(item=>`${item.date.slice(5)} ${item.slot}時 ${item.target_hit ? '○' : item.hit ? '△' : 'なし'}`).join(' / ')
   ]);
   const latest = observationRows(cycle.latest);
@@ -535,8 +550,8 @@ function searchCycleSection(cycle) {
   return `<section id="search-cycle"><h2>1日${scheduled.length || 1}回の定点検索と日次改善</h2>
   <p>ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。通常検索はGoogle・Bingの実画面を区別し、補完のWeb検索は独立の結果として扱います。</p>
   ${dataTable(['時刻','検索の状態','Web版AI 確認/予定','Google・Bing検索 確認/予定','補完 確認/予定'],slots,{text:[1,2,3,4]})}
-  ${regional.length ? `<details class="more" open><summary>明石・神戸・兵庫県の上位掲載目標</summary><p class="muted">明石と兵庫県を重点地域に、神戸も毎回観測します。AIは回答本文から候補番号と公式URLを確認できた件数で集計し、通常検索は取得した掲載順を使います。公式URLの未掲載件数と順位確認件数を区別します。補完検索はGoogle・Bingの実順位と区別します。</p>${dataTable(['地域','媒体','観測件数','公式URLあり','公式URLなし','順位確認数','1番目の確認'],regional.map(row=>[row.region,providerName(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1]})}</details>` : ''}
-  ${regionalGsc.length ? `<details class="more"><summary>Search Consoleの地域別平均掲載順位</summary><p class="muted">確定したページと検索語の組み合わせを表示回数で加重します。取得行がないときは未確認。複数の地域名を含む検索語は、明石、神戸、兵庫県の順で1地域に集計します。</p>${dataTable(['地域','期間','取得日数','表示回数','平均掲載順位'],regionalGsc.map(row=>[row.region,`${row.start}〜${row.end}`,`${row.days}/7日`,number(row.impressions),Number.isFinite(row.average_position) ? row.average_position.toFixed(2) : '未確認']),{text:[0,1,2]})}</details>` : ''}
+  ${regional.length ? `<details class="more" open><summary>明石・神戸・兵庫県の上位掲載目標</summary><p class="muted">明石と兵庫県を重点地域に、神戸も毎回観測します。AIは回答本文から候補番号と公式URLを確認できた件数で集計し、通常検索は取得した掲載順を使います。公式URLの未掲載件数と順位確認件数を区別します。補完検索はGoogle・Bingの実画面と区別します。地域は検索語に含まれる地域名です。取得順や1番目の確認は個別の条件での観測回数であり、地域住民全体の検索順位は未確認です。</p>${dataTable(['地域','媒体','観測件数','公式URLあり','取得範囲に公式URLなし','取得順・候補順確認数','1番目の観測回数'],regional.map(row=>[row.region,providerName(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1]})}</details>` : ''}
+  ${regionalGsc.length ? `<details class="more"><summary>Search Consoleの地域別平均掲載順位</summary><p class="muted">確定したページと検索語の組み合わせを表示回数で加重します。検索語に含まれる地名で分類し、検索者の所在地は確認できません。ページ別集計であり、全員共通の順位ではありません。取得行がないときは未確認。複数の地域名を含む検索語は、明石、神戸、兵庫県の順で1地域に集計します。</p>${dataTable(['地域','期間','取得日数','表示回数','平均掲載順位'],regionalGsc.map(row=>[row.region,`${row.start}〜${row.end}`,`${row.days}/7日`,number(row.impressions),Number.isFinite(row.average_position) ? row.average_position.toFixed(2) : '未確認']),{text:[0,1,2]})}</details>` : ''}
   ${focusResults.length ? `<details class="more"><summary>重点検索の直近7日間の掲載状況</summary><p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は通常検索の取得順またはAI回答内のURL出現順です。同じ検索IDで推移を比較できます。</p>${dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],focusResults.map(row=>[row.cluster,providerName(row.provider),row.observed > 0 ? number(row.observed) : '未確認',number(row.hits),number(row.target_hits),number(row.first)]),{text:[0,1]})}</details>` : ''}
   ${questionRows.length ? `<details class="more"><summary>現在のAI質問（文章・${questionRows.length}問）</summary>${catalogTable(questionRows)}</details>` : ''}
   ${webRows.length ? `<details class="more"><summary>現在のWeb検索語（短語・${webRows.length}語）</summary>${catalogTable(webRows)}</details>` : ''}

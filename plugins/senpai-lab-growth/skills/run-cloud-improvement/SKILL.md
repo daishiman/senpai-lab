@@ -2,7 +2,7 @@
 name: run-cloud-improvement
 description: SenpAI LabのクラウドSEO・AIO改善判断、本人確認、改善案の作成、独立検収、品質の再発防止を行うときに使う。
 argument-hint: "[prepare|review|audit]"
-version: 1.0.3
+version: 1.0.4
 kind: run
 prefix: run
 effect: local-artifact

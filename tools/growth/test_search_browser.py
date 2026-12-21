@@ -12,7 +12,7 @@ ORIGIN='https://senpai-lab.com'
 class SearchBrowserTest(unittest.TestCase):
     def test_google_result_and_challenge(self):
         page=Mock()
-        page.url='https://www.google.com/search?q=test'
+        page.url='https://www.google.com/search?'+urlencode({'q':'明石 AI 研修'})
         page.title.return_value='Google 検索'
         page.locator.return_value.evaluate_all.return_value=[{'title':'公式','url':'https://www.google.com/url?q=https%3A%2F%2Fsenpai-lab.com%2F'}]
         page.get_by_text.return_value.count.return_value=1
@@ -25,9 +25,12 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertTrue(result['overview_seen'])
         self.assertEqual(result['search_context']['account'], 'unconfirmed')
         self.assertEqual(result['search_context']['scope'], 'observed-results-only')
+        self.assertTrue(result['search_context']['query_confirmed'])
+        page.url='https://www.google.com/search?q=other'
+        self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
         page.url='https://www.google.com/sorry/index'
         self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
-        page.url='https://www.google.com/search?q=test'
+        page.url='https://www.google.com/search?'+urlencode({'q':'明石 AI 研修'})
         page.title.return_value='Access denied'
         self.assertTrue(browser.browser_blocked(page))
         page.title.return_value='Google検索'
@@ -304,6 +307,12 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertEqual(record['observed_at'],'1970-01-01T09:00:00+09:00')
         self.assertEqual(record['search_context']['account'], 'signed-in')
         self.assertEqual(record['search_context']['personalization'], 'unconfirmed')
+        self.assertFalse(record['search_context']['query_confirmed'])
+        self.assertIsNone(browser.work_chrome_record('google',web,{**raw,'query':'別の語'},ORIGIN))
+        checked = browser.work_chrome_record('google',web,{**raw,'query':web['検索語'],'language':'ja','region':'jp',
+                                                              'personalization':'not-personalized'},ORIGIN)
+        self.assertTrue(checked['search_context']['query_confirmed'])
+        self.assertEqual(checked['search_context']['personalization'], 'not-personalized')
         self.assertIsNone(record['overview_seen'])
         self.assertIsNone(record['overview_official_link_observed'])
         row={'質問ID':'Q267','質問':'AI研修先','観点':'研修'}

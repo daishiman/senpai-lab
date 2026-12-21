@@ -86,10 +86,15 @@ def google_search(page, row, origin):
               wait_until='domcontentloaded', timeout=25000)
     if reason := browser_blocked(page):
         return None, reason
+    location = urlsplit(page.url)
+    params = parse_qs(location.query)
+    if (location.hostname != 'www.google.com' or location.path != '/search' or
+            'udm' in params or 'tbm' in params or params.get('q') != [row['検索語']]):
+        return None, '通常検索URL・検索語が指定と一致しません'
     # 実画面に表示された見出し付きリンクのみ。広告や別検索リンクは加えない。
     links = page.locator('#search h3').evaluate_all("""nodes => nodes.map(node => {
         const a = node.closest('a');
-        return a && node.getClientRects().length && {title: node.innerText, url: a.href};
+        return a && node.getClientRects().length && !node.closest('#tads, #tadsb, #bottomads, [data-text-ad], [data-ad-client], [data-ad-slot]') && {title: node.innerText, url: a.href};
     }).filter(Boolean)""")
     links = [{**item, 'url': direct_url(item['url'])} for item in links[:20]]
     record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）', links, origin, timestamp())
@@ -97,7 +102,7 @@ def google_search(page, row, origin):
         return None, 'Google通常検索の結果リンクが確認できません'
     record['search_context'] = {
         'session': 'persistent-browser', 'account': 'unconfirmed',
-        'language_requested': 'ja', 'region_requested': 'jp',
+        'language_requested': 'ja', 'region_requested': 'jp', 'query_confirmed': True,
         'device': 'desktop', 'personalization': 'unconfirmed',
         'scope': 'observed-results-only',
     }
@@ -239,7 +244,7 @@ def work_chrome_record(provider, row, raw, origin):
         if record['status'] != 'observed':
             return None
     elif provider == 'google':
-        if raw.get('accountConfirmed') is not True:
+        if raw.get('accountConfirmed') is not True or ('query' in raw and raw['query'] != row['検索語']):
             return None
         links = [{**item, 'url': direct_url(item['url'])} for item in raw.get('results', [])]
         record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）', links, origin, captured)
@@ -247,8 +252,10 @@ def work_chrome_record(provider, row, raw, origin):
             return None
         record['search_context'] = {
             'session': 'work-chrome', 'account': 'signed-in',
-            'language_requested': None, 'region_requested': None,
-            'device': 'desktop', 'personalization': 'unconfirmed',
+            'language_requested': 'ja' if raw.get('language') == 'ja' else None,
+            'region_requested': 'jp' if raw.get('region') == 'jp' else None,
+            'device': 'desktop', 'query_confirmed': raw.get('query') == row['検索語'],
+            'personalization': raw['personalization'] if raw.get('personalization') in ('personalized', 'not-personalized') else 'unconfirmed',
             'scope': 'observed-results-only',
         }
         record['overview_seen'] = True if raw.get('overviewSeen') else None

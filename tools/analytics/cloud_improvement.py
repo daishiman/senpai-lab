@@ -119,6 +119,8 @@ def priority_search(fetch, property_id, end):
     targets = goals['web']
     result = {'source': 'search-console-overall-web', 'metric': 'average_position',
               'start': start.isoformat(), 'end': end.isoformat(), 'targets': targets,
+              'aggregation': 'page-filtered', 'search_scope': 'overall-includes-generative-ai',
+              'country_scope': 'all', 'date_timezone': 'America/Los_Angeles',
               'stable_days': goals['stableDays'], 'status': 'unavailable', 'rows': []}
     normalized = {''.join(target['query'].split()).casefold(): target['id'] for target in targets}
     expression = '(?i)^(?:' + '|'.join(r'\s*'.join(re.escape(word) for word in target['query'].split()) for target in targets) + ')$'
@@ -126,9 +128,10 @@ def priority_search(fetch, property_id, end):
     try:
         response = fetch(endpoint, {'startDate': start.isoformat(), 'endDate': end.isoformat(),
             'type': 'web', 'scope': 'overall', 'dataState': 'final', 'dimensions': ['date', 'query'],
-            'rowLimit': 1000, 'dimensionFilterGroups': [{'filters': [
+            'rowLimit': 1000, 'aggregationType': 'auto', 'dimensionFilterGroups': [{'filters': [
                 {'dimension': 'page', 'operator': 'includingRegex', 'expression': '^' + re.escape(ORIGIN) + '/'},
                 {'dimension': 'query', 'operator': 'includingRegex', 'expression': expression}]}]})
+        result['response_aggregation_type'] = response.get('responseAggregationType')
         rows = response.get('rows', [])
         if not isinstance(rows, list) or len(rows) >= 1000:
             return result
@@ -181,15 +184,16 @@ def rank_observations(client, database, day):
             if row.get('query') != (web if is_google else ai)[identifier] or date.fromisoformat(row['date']) > cycle_day:
                 continue
             observed = {key: row.get(key) for key in ('id', 'query', 'provider', 'date', 'slot', 'at', 'hit', 'position',
-                'result_count', 'overview_seen', 'overview_hit', 'candidate_position', 'citation_position', 'mentioned',
+                'result_count', 'position_kind', 'overview_seen', 'overview_hit', 'candidate_position', 'citation_position', 'mentioned',
                 'search_context')}
             observed['observation_status'] = 'current' if row['date'] == day.isoformat() else 'prior'
             observed['history'] = [{key: item.get(key) for key in ('date', 'slot', 'hit', 'position', 'candidate_position')}
                                    for item in row.get('history', [])]
             if is_google:
                 # 旧記録も実画面の範囲に限る。検索条件が確認できない記録を地域全体の順位と解釈しない。
+                observed['position_kind'] = 'retrieved-link-order'
                 observed['search_context'] = observed['search_context'] or {
-                    'session': 'unknown', 'account': 'unconfirmed',
+                    'session': 'unknown', 'account': 'unconfirmed', 'query_confirmed': False,
                     'personalization': 'unconfirmed', 'scope': 'observed-results-only'}
                 google.append(observed)
             else:

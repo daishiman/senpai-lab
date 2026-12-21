@@ -51,7 +51,14 @@ function observe(operation, argument) {
     }).slice(0, 20);
     const overview = elements('h1,h2,h3,h4, [role="heading"], span').find(el => /^AI\s*による概要$|^AI Overview$/.test(el.innerText?.trim()));
     const region = overview?.closest('section, [role="region"]');
-    return {accountConfirmed: true, results, overviewSeen: !!overview, overviewLinks: region ? links(region) : null};
+    const params = new URL(location.href).searchParams;
+    if (location.hostname !== 'www.google.com' || location.pathname !== '/search' || params.has('udm') || params.has('tbm')) return {};
+    const footer = elements('footer, #fbar').map(node => node.innerText || '').join('\n');
+    const notPersonalized = /検索結果はパーソナライズされていません|Results are not personalized/i.test(footer);
+    const personalized = /検索結果はパーソナライズされています|Results are personalized/i.test(footer);
+    const personalization = notPersonalized === personalized ? 'unconfirmed' : notPersonalized ? 'not-personalized' : 'personalized';
+    return {accountConfirmed: true, query: params.get('q'), language: params.get('hl'), region: params.get('gl'),
+      personalization, results, overviewSeen: !!overview, overviewLinks: region ? links(region) : null};
   }
   if (operation === 'ai-mode-answer') {
     if (new URL(location.href).searchParams.get('udm') !== '50') return {};
@@ -192,7 +199,7 @@ async function runTask(task, account) {
       let last = '', stable = 0;
       return await until(tab.id, 'google', account, result => {
         const key = JSON.stringify(result.results || []);
-        stable = result.accountConfirmed && result.results?.length && key === last ? stable + 1 : 0;
+        stable = result.accountConfirmed && result.query === task.text && result.results?.length && key === last ? stable + 1 : 0;
         last = key;
         return stable >= 4;
       }, 25);

@@ -16,7 +16,7 @@ from monitor_common import Check, ROOT
 sys.path.insert(0, str(ROOT / "tools/aio"))
 sys.path.insert(0, str(ROOT / "tools/publishing"))
 from 公開前チェック import (INTEREST_CATALOG, Page, link_issues, page_issues,
-                    public_sitemap_routes, required_routes, robots_issues, same_origin_reference, sitemap_urls)
+                    public_sitemap_routes, required_routes, robots_issues, same_origin_reference, service_content_issues, sitemap_urls, yen_amounts)
 from verify_deployed import BLOCKED_ROBOTS, asset_content_types, read_response
 
 
@@ -115,6 +115,11 @@ def public_check(origin, previously_live, config):
             if any(count > 1 for count in titles.values()):
                 raise ValueError("ページのタイトルが重複しています。")
             contact = config["contact"]
+            if config.get("services"):
+                service_issues = service_content_issues(pages, config["services"], config.get("toolPolicy", {}).get("usageFeeNote"),
+                                                        contact.get("initialConsultation"))
+                if service_issues:
+                    raise ValueError(service_issues[0])
             if not all(url in pages["/contact/"].links for url in (contact.get("lineUrl"), contact.get("formUrl")) if url):
                 raise ValueError("相談窓口のリンク")
             assets = set()

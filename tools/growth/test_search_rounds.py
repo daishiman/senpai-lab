@@ -243,9 +243,13 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIsNone(r.candidate_position('1. SenpAI Lab（URL未確認）',ORIGIN))
         for query,region in [('明石 AI','明石'),('神戸 AI','神戸'),('兵庫県 AI','兵庫県'),('大阪 AI','その他')]:
             self.assertEqual(r.region_label(query),region)
-        base={'provider':'google','id':'S041','path':'/services/training/','date':DAY.isoformat(),'kind':'web','hit':True,'position':2,'plan_version':'v'}
+        base={'provider':'google','id':'S041','query':'明石 AI 研修','search_context':{'query_confirmed':True,'account':'signed-in'},'result_count':9,'path':'/services/training/','date':DAY.isoformat(),'kind':'web','hit':True,'position':2,'plan_version':'v'}
         a,b=({**base,'slot':hour} for hour in (7,13))
         self.assertEqual(list(r.repeated_misses([a,b])),[[a,b]])
+        self.assertEqual(list(r.repeated_misses([a,{**b,'search_context':{'query_confirmed':False}}])),[])
+        self.assertEqual(list(r.repeated_misses([a,{**b,'search_context':{'query_confirmed':True,'account':'signed-out'}}])),[])
+        self.assertEqual(list(r.repeated_misses([a,{**b,'query':'別の語'}])),[])
+        self.assertEqual(list(r.repeated_misses([a,{**b,'result_count':1}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'position':1}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'plan_version':'old'}])),[])
         self.assertEqual(list(r.repeated_misses([{**a,'hit':False},{**b,'hit':False,'plan_version':'old'}])),[])

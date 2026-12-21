@@ -5,6 +5,7 @@ import { isAdministrator } from './access.mjs';
 import { adminDashboard, document as adminDocument } from './dashboard.mjs';
 import { average, badge, colors, dataTable, delta, lineChart, meter, rankedBars, shortDate, sparkline, statuses } from './charts.mjs';
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
+import site from '../../site/src/data/site.json' with { type: 'json' };
 import { onRequest } from '../../functions/admin/analytics.js';
 import { fixtureEnv, fetchKeys, mockEnv, now, request, snapshot, snapshotV2 } from './fixture.mjs';
 
@@ -694,7 +695,7 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
     regional_results:[{region:'明石',provider:'google',observed:3,hits:1,rank_checked:3,top:1},{region:'神戸',provider:'grok',observed:2,hits:1,rank_checked:1,top:0},{region:'兵庫県',provider:'gemini',observed:0,hits:null,rank_checked:0,top:null}],
     regional_gsc:[{region:'明石',start:'2026-12-11',end:'2026-12-17',days:7,impressions:null,average_position:null},{region:'神戸',start:'2026-12-11',end:'2026-12-17',days:7,impressions:4,average_position:3.25}],
     focus_results:[{cluster:'明石の業務自動化',path:'/services/workflows/',provider:'claude',observed:3,hits:1,target_hits:1,first:1},{cluster:'未観測の重点',provider:'gemini',observed:0,hits:null,target_hits:null,first:null}],
-    latest:[{id:'Q305',query:'業務自動化',provider:'claude',kind:'ai',hit:true,target_hit:true,citation_position:2,history:[]}],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
+    latest:[{id:'Q305',query:'業務自動化',provider:'claude',kind:'ai',hit:true,target_hit:true,citation_position:2,history:[]},{id:'S137',query:'明石 AI',provider:'google',kind:'web',hit:true,target_hit:true,position:3,result_count:9,search_context:{account:'signed-in',personalization:'unconfirmed',query_confirmed:true},history:[]}],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
   const rendered = page(input,'aio');
   for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
   assert.match(rendered,/重点検索の直近7日間の掲載状況/);
@@ -702,6 +703,8 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
   assert.match(rendered,/Search Consoleの地域別平均掲載順位/);
   assert.match(rendered,/神戸.*3\.25/);
   assert.match(rendered,/公式URL 2番目（回答内URL順）/);
+  assert.match(rendered,/取得リンクの3番目／取得9件／ログイン済み／パーソナライズ未確認／検索者の所在地未確認／検索URLの語句一致/);
+  assert.match(rendered,/地域住民全体の検索順位は未確認/);
   assert.match(rendered,/未観測の重点.*Gemini.*未確認/);
 });
 
@@ -799,7 +802,7 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   data.insights.aio.bing_webmaster = {registration:{status:'verified'},sitemap:{status:'observed'},search:{status:'observed',scope:'all_verticals',start:'2026-12-14',end:'2026-12-20',clicks:5,impressions:123},ai_performance:{status:'unavailable',detail:'集計待ち'}};
   data.insights.aio.cycle.competitor_candidates = [{url:'https://example.invalid/company',observations:5,ai_observations:3,web_observations:2,citation_observations:1,reviewed_observations:1,contexts:[{provider:'web',question_id:'Q267',query:'支援先を探す',date:'2026-12-21',position:1}],category_counts:{conditions_price:{confirmed:1,unknown:0}},public_findings:[{category:'conditions_price',public_summary:'契約前の確認条件を掲載',question:'初回の確認内容は何ですか？'}]}];
   data.insights.aio.cycle.competitor_review_queue = [{url:'https://example.invalid/another-company',observations:2,citation_observations:1,reason:'出典で複数回表示'}];
-  data.insights.aio.cycle.brand_service_review = {date:'2026-12-21',status:'reviewed',rows:[{provider:'codex',status:'missing',checks:[{field:'AI業務自動化',status:'missing',path:'/services/workflows/',action:'information'},{field:'研修',status:'correct',path:'/services/training/',action:'none'},{field:'事業の説明',status:'incorrect',path:'/services/',action:'source_check'}]}]};
+  data.insights.aio.cycle.brand_service_review = {date:'2026-12-21',status:'reviewed',pricing_facts:site.services.map(service=>({slug:service.slug,prices:service.prices??[],agreement:service.agreement??{}})),rows:[{provider:'codex',status:'missing',checks:[{field:'AI業務自動化',status:'missing',path:'/services/workflows/',action:'information'},{field:'研修',status:'correct',path:'/services/training/',action:'none'},{field:'事業の説明',status:'incorrect',path:'/services/',action:'source_check'}]}]};
   const actions = page(data,'actions');
   assert.match(page(data), /本人ヒアリング 1件が確認待ち/);
   assert.match(actions,/どんな思いですか？/);
@@ -808,6 +811,10 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(aio,/自社サービスの説明確認/);
   assert.match(aio,/説明不足/);
   assert.match(aio,/対象ページの説明を改善検討/);
+  const stale = structuredClone(data);
+  delete stale.insights.aio.cycle.brand_service_review.pricing_facts;
+  assert.match(page(stale,'aio'),/現在の料金・契約条件と旧評価の再照合待ち/);
+  assert.doesNotMatch(page(stale,'aio'),/対象ページの説明を改善検討/);
   assert.match(aio,/出典・再観測を確認/);
   assert.match(aio,/条件付き推奨/);
   assert.match(aio,/Bing Webmaster Tools（公式集計）/);
