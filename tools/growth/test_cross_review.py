@@ -56,7 +56,7 @@ def task(id, files, assignee='claude', severity='high', decision='accept', depen
 
 def gaps_result(verdict='pass', missing=(), regressions=(), next_lines=()):
     return {'summary': '確認', 'verdict': verdict, 'missing': list(missing), 'regressions': list(regressions),
-            'next': list(next_lines), 'conditions': conditions('pass' if verdict == 'pass' else 'needs_work'),
+            'next': list(next_lines), 'conditions': conditions('pass' if verdict == 'pass' else 'fail'),
             'feedback_checks': {rule['id']: {'passed': verdict == 'pass', 'evidence': '確定ルールと変更内容を照合した'}
                                 for rule in xr.editorial_feedback.load_rules(REPO, 'site')}}
 
@@ -67,7 +67,7 @@ def coverage(agent):
 
 
 def conditions(verdict='pass'):
-    return [{'condition': condition, 'verdict': verdict, 'evidence': '検証された'}
+    return [{'condition': condition, 'verdict': verdict, 'evidence': '検証された', 'scope': '統合差分とテスト'}
             for condition in sorted(xr.CONDITIONS)]
 
 
@@ -347,7 +347,7 @@ class CommandTest(Base):
         self.assertEqual(json.loads((folder / 'schema.json').read_text())['required'], ['summary', 'findings', 'coverage'])
 
     def test_agent_schema_limits_record_names_to_catalog_ids(self):
-        # Grok が表示名（KJ法）や4条件を coverage に書いて記録不完全になったため、型で id に絞る。
+        # Grok が表示名（KJ法）や8条件を coverage に書いて記録不完全になったため、型で id に絞る。
         method = xr.agent_schema('review', 'grok')['properties']['coverage']['items']['properties']['method']
         self.assertEqual(method['enum'], sorted(xr.METHODS['grok']))
         condition = xr.agent_schema('gaps', 'codex')['properties']['conditions']['items']['properties']['condition']
@@ -380,7 +380,17 @@ class CommandTest(Base):
             check(schema)
         self.assertEqual([len(xr.METHODS[agent]) for agent in xr.AGENTS], [9, 9, 12])
         self.assertEqual(len(set.union(*xr.METHODS.values())), 30)
-        self.assertEqual(len(xr.CONDITIONS), 4)
+        self.assertEqual(len(xr.CONDITIONS), 8)
+        self.assertEqual(xr.CONDITIONS, {f'G{n}' for n in range(1, 9)})
+
+    def test_gaps_requires_all_eight_conditions_and_scope(self):
+        complete = {'summary': '確認', 'verdict': 'pass', 'missing': [], 'regressions': [],
+                    'next': [], 'conditions': conditions()}
+        self.assertTrue(xr.valid_result('gaps', 'codex', complete))
+        for rows in (conditions()[:4], conditions()[:-1],
+                     [dict(row, scope='') if row['condition'] == 'G8' else row for row in conditions()]):
+            self.assertFalse(xr.valid_result('gaps', 'codex', dict(complete, conditions=rows)))
+        self.assertTrue(xr.valid_result('gaps', 'codex', dict(complete, conditions=conditions('unconfirmed'))))
 
 
 class AgentRunTest(Base):
@@ -832,7 +842,7 @@ class FlowTest(Base):
                                                 'plugins/p/test_a.py': None})
         self.assertEqual(xr.gate(self.run_dir), {'ok': True, 'reasons': []})
         self.assertIn('思考法: 確認済み 30/30', xr.status(self.run_dir))
-        self.assertIn('4条件: 4/4 合格', xr.status(self.run_dir))
+        self.assertIn('8条件: 8/8 合格', xr.status(self.run_dir))
         # パッチが触らないファイルが並行作業で変わっても、反映は止めない（T21 の本人判断）。
         write(self.root / 'plugins/p/b.py', 'y = 9\n')
         self.assertFalse(self.quiet(xr.apply, self.root, self.run_dir, False))

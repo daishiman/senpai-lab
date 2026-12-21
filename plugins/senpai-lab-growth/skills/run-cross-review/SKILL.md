@@ -27,7 +27,7 @@ prefix: run
 effect: local-artifact
 owner: senpai-lab
 since: 2026-12-19
-version: 1.4.1
+version: 1.5.0
 manifest: workflow-manifest.json
 combinators:
   - with-goal-seek
@@ -138,7 +138,7 @@ senpai-lab のリポジトリを Claude Code・Codex・Grok の3者が独立に�
 | reassign | `reassign --run "$RUN"` | `tasks.json`・`consolidated.md`（AIは動かさない） | 保存済みの統合結果を今の割り当て規則で割り当て直せた |
 | improve | `improve --run "$RUN" --wait`。1担当だけやり直すときは `--agent <担当>` | `improve/<担当>/result.json`・`carried.json` と作業コピーの差分。前の周回の記録は `rounds/` | 割り当てのある担当がすべて終了した |
 | verify | `verify --run "$RUN"` | `verify/checks.json`・`verify/merged.patch` | 統合パッチができた（合否は次の gate で見る） |
-| gate | `gate --run "$RUN"` | 判定の JSON（`ok`・`reasons`） | 終了コード0（テスト・統合・守ること・30思考法・4条件・検証版の一致） |
+| gate | `gate --run "$RUN"` | 判定の JSON（`ok`・`reasons`） | 終了コード0（テスト・統合・守ること・30思考法・8条件・検証版の一致） |
 | invariants | `python3 "$PLUGIN_ROOT/scripts/check_invariants.py" --repo-root "$REPO" check --patch "$RUN/verify/merged.patch"` | 検査結果の JSON | 終了コード0 |
 | evaluate | 評価者を別文脈で起動し、結果を `record-evaluation [--run "$RUN"] --result <JSON>` で記録する | `verify/evaluation.json` | 終了コード0（gate が通り、判定に問題がなく、固定した値が今の `checks.json` と一致し、`verdict` が `pass`） |
 | status | `status --run "$RUN"` | 段階ごとの状態表 | いつでも実行できる |
@@ -164,7 +164,7 @@ senpai-lab のリポジトリを Claude Code・Codex・Grok の3者が独立に�
 - [ ] Codex・Claude・Grok の3つすべてに、起動の直前に利用枠を確かめた記録がある。Claude と Grok は残量を確かめる方法がまだないので、「利用者の判断待ち」の記録で可とする（評価者の SLG-009）
 - [ ] `tasks.json` の accept はすべて担当が1人で、同じファイルを2人が受け持っていない。ファイルを共有する課題と `depends_on` でつながる課題は同じ担当にまとまっている
 - [ ] `gate --run "$RUN"` が終了コード0（`tests_ok` が `true`、抜け漏れ確認の `verdict` が `pass`、`missing` と `regressions` が空）
-- [ ] 思考法の正本 [thinking-methods.json](references/thinking-methods.json) の30件を具体的な適用・根拠・結論で確認し、4条件のすべてに合格した
+- [ ] 思考法の正本 [thinking-methods.json](references/thinking-methods.json) の30件を具体的な適用・根拠・結論で確認し、8条件のすべてに合格した
 - [ ] 各担当の成功記録と統合結果、守ることの検査、検証対象版・パッチの識別値が一致した
 - [ ] `check_invariants.py check --patch` が終了コード0
 - [ ] assign-growth-evaluator の `verdict` が `pass` で、`record-evaluation` が終了コード0で `verify/evaluation.json` に記録した
@@ -176,7 +176,7 @@ senpai-lab のリポジトリを Claude Code・Codex・Grok の3者が独立に�
 
 ## 評価者による完了検査
 
-公開サイトの再確認と未確定事項のヒアリングは [site-review-guide.md](references/site-review-guide.md) に沿う。レビューの状態遷移と検証条件を変更する際は [形式検証](references/formal.md) から [formal/README.md](../../formal/README.md) を参照する。旧形式の記録は参照できるが、30種・4条件・識別値がない場合は完全合格まで再検証を要する。
+公開サイトの再確認と未確定事項のヒアリングは [site-review-guide.md](references/site-review-guide.md) に沿う。レビューの状態遷移と検証条件を変更する際は [形式検証](references/formal.md) から [formal/README.md](../../formal/README.md) を参照する。旧形式の記録は参照できるが、30種・8条件・識別値がない場合は完全合格まで再検証を要する。
 
 確かめる場所は2つある。評価の前の機械の関門と、反映の前の最終判定である。
 
