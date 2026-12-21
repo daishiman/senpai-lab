@@ -76,7 +76,7 @@ function period(scope) {
   const empty = list(scope.collection?.empty_days).length;
   const previousEmpty = list(scope.previous_collection?.empty_days).length;
   const emptyNote = empty || previousEmpty ? `<p class="notice">API取得済み・訪問記録なし　今期${empty}日／前期${previousEmpty}日。実測値は未確認です。</p>` : '';
-  return `<p class="muted">終了日 ${escape(scope.end)}・直近7日（${dayCount(scope.missing)}/7日${empty ? '実測' : '取得'}）・前の7日（${dayCount(scope.previous_missing)}/7日${previousEmpty ? '実測' : '取得'}）</p>${emptyNote}${scope.missing.length > empty || scope.previous_missing.length > previousEmpty ? '<p role="status" class="notice">取得が完了していない日を含みます。欠けた日数は集計に含めていません。</p>' : ''}`;
+  return `<p class="muted">終了日 ${escape(scope.end)}・直近7日（${dayCount(scope.missing)}/7日${empty ? '実測' : '取得'}）・前の7日（${dayCount(scope.previous_missing)}/7日${previousEmpty ? '実測' : '取得'}）</p>${emptyNote}${scope.missing.length > empty || scope.previous_missing.length > previousEmpty ? '<p role="status" class="notice">取得が完了していない日を含みます。欠けた日数は集計に含めていません。日次の取得・補完で確認します。</p>' : ''}`;
 }
 
 function metric(label, current, previous, scope) {
@@ -296,12 +296,14 @@ function hero(rec, notes) {
 }
 
 function actions(recs, ai, notes, records = new Map()) {
+  const old = ai.reference_only === true;
+  const analysisLabel = ai.generated_at ? `分析日時 ${escape(ai.generated_at.slice(0,16).replace('T',' '))}` : (ai.end ? `集計末日 ${escape(ai.end)}` : '');
   const summary = ai.status === 'generated'
-    ? `<aside class="ai-note ai-summary"><p class="ai-label"><span class="ai-mark" aria-hidden="true">AI</span>AIの見立て（推論・未検証）${ai.end ? `<small>分析日 ${escape(ai.end)}</small>` : ''}</p><p>${escape(ai.summary)}</p><p class="next-step"><strong>今週の重点</strong>${escape(ai.focus)}</p></aside>`
-    : `<p class="ai-pending">${badge('neutral', 'AIの見立て')}${escape(ai.detail || '週次のAI分析待ち')}</p>`;
+    ? `<aside class="ai-note ai-summary"><p class="ai-label"><span class="ai-mark" aria-hidden="true">AI</span>AIの見立て（${old ? '過去の参考' : '推論・未検証'}）・週次補足${analysisLabel ? `<small>${analysisLabel}</small>` : ''}</p><p>${escape(ai.summary)}</p><p class="next-step"><strong>${old ? '分析時の重点' : '今週の重点'}</strong>${escape(ai.focus)}</p></aside>`
+    : `<p class="ai-pending">${badge('neutral', '週次の補足分析')}${escape(ai.detail || '週次のAI分析待ち')}</p>`;
   const cards = (items, offset = 0) => items.map((rec, index) => actionCard(rec, notes[rec.id], index + 1 + offset, records.get(rec.id) ?? [])).join('');
   const rest = recs.slice(3);
-  return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データに基づく優先順。AIの見立ては週次で更新します。</p>${summary}
+  return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データに基づく優先順。SEO・AIOの改善判断は日次で実施し、週次の補足分析も参照できます。</p>${summary}
     ${recs.length ? `<div class="actions">${cards(recs.slice(0, 3))}</div>` : '<p>現在のデータから優先すべき施策はありません。</p>'}
     ${rest.length ? `<details class="more"><summary>ほかの施策 ${rest.length}件</summary><div class="actions">${cards(rest, 3)}</div></details>` : ''}</section>`;
 }

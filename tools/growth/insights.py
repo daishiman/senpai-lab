@@ -5,6 +5,7 @@
 """
 
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 import hashlib
 import json
 import math
@@ -653,7 +654,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
             count = len(uncollected)
             result.append(item(f'gap-{scope}', 'measurement', f'{labels.get(scope, scope)}の欠損日を補完する',
                                f'比較対象期間のうち{count}日が未取得または取得制限中です。',
-                               '日次収集（LaunchAgent）の稼働と認証を確認します。正常な収集後に最大3日ずつ補完し、検索の定期観測でも追加の確定対象日を取り込みます。',
+                               'クラウドとMacの日次収集で未取得日を補完します。Mac停止時もクラウドの確定集計・過去欠損補完が継続します。最新の取得記録・計測診断・同期状態を確認し、残る欠損は次回の補完で再確認します。',
                                '取得日数 7/7日', [f'未取得 {", ".join(uncollected[:7])}'],
                                impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi'))
         if configured and empty and not warming:
@@ -812,7 +813,7 @@ def validate_ai(result, recommendations, payload_text, cloudflare_changes=(), cl
     if reviews.keys() != official_changes.keys():
         raise ValueError('Cloudflareの未判断差分の確認が不足しています')
     return {'summary': result['summary'].strip(), 'focus': result['focus'].strip(), 'actions': actions,
-            'cloudflare_review': list(reviews.values())}
+            'cloudflare_review': list(reviews.values()), 'basis': ai_basis(recommendations)}
 
 
 def ai_analysis(history, end, insights, private, *, root=ROOT):
@@ -853,7 +854,7 @@ def ai_analysis(history, end, insights, private, *, root=ROOT):
     from weekly_readings import ai_json
     try:
         raw = ai_json(run, prompt, AI_SCHEMA)
-        result = {'status': 'generated', 'end': end.isoformat(),
+        result = {'status': 'generated', 'end': end.isoformat(), 'generated_at': datetime.now(ZoneInfo('Asia/Tokyo')).isoformat(),
                   **validate_ai(raw, insights['recommendations'], json.dumps(core, ensure_ascii=False),
                                 cloudflare['changes'], json.dumps(official, ensure_ascii=False))}
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -865,13 +866,31 @@ def ai_analysis(history, end, insights, private, *, root=ROOT):
     return result
 
 
+def ai_basis(recommendations):
+    """施策IDが同じでも判断根拠が変わっていれば過去の見立てを再利用しない。"""
+    return {row['id']: hashlib.sha256(json.dumps(
+        {key: row.get(key) for key in ('title', 'why', 'how', 'metric', 'evidence')},
+        ensure_ascii=False, sort_keys=True).encode()).hexdigest() for row in recommendations}
+
+
+def align_ai(analysis, recommendations, end):
+    if analysis.get('status') != 'generated':
+        return analysis
+    basis = analysis.get('basis') or {}
+    current = ai_basis(recommendations)
+    actions = {key: value for key, value in (analysis.get('actions') or {}).items()
+               if key in current and basis.get(key) == current[key]}
+    return {**analysis, 'actions': actions,
+            'reference_only': analysis.get('end') != end.isoformat() or basis != current}
+
+
 def latest_ai(history, end):
-    """日次の更新では、直近に検証済みのAI分析を再利用する（施策IDが一致するものだけ表示）。"""
+    """週次補足分析の原記録を保全し、現在の根拠との一致は表示時に照合する。"""
     for file in sorted((history / 'insights').glob('????-??-??/ai.json'), reverse=True):
         if file.parent.name <= end.isoformat():
             result = load(file, {})
             if isinstance(result, dict) and result.get('status') == 'generated':
-                return result
+                return {**result, 'end': result.get('end') or file.parent.name}
     return {'status': 'pending', 'detail': '週次のAI分析待ち'}
 
 
@@ -1009,7 +1028,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    f'{findings.get("reference", "参考サイト")}との照合で、公開情報の追加確認が必要な項目 {len(unresolved)}件。',
                                    '公開可能な実例・測定条件・第三者の開催情報を照合し、公開許可と根拠が揃ったものをサービスや実践記録に反映します。検索登録後に同一質問と相談の実測を比較します。',
                                    '根拠と公開条件を確認した事例数・同一質問での引用',
-                                   [row['title'] for row in unresolved], impact=0.8, confidence=0.8, urgency=0.6, effort='medium', automation='manual'))
+                                   [f'{row["title"]}・{row.get("gap", "根拠の再確認")}' for row in unresolved], impact=0.8, confidence=0.8, urgency=0.6, effort='medium', automation='manual'))
     candidate = cloudflare_candidate(cloudflare)
     if candidate:
         candidate_rows.append(candidate)
@@ -1024,14 +1043,37 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                        'Web版AI・Google検索の取得済み質問数',
                                        [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in incomplete],
                                        impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='semi'))
+    old_runs = [row for row in aio.get('cycle', {}).get('runs', [])
+                if row.get('date') == day.isoformat() and not row.get('active') and row.get('status') in ('ok', 'partial')]
+    if not active_runs and old_runs:
+        previous_run = max(old_runs, key=lambda row: row.get('slot', 0))
+        incomplete = [row for row in previous_run.get('providers', []) if row.get('role') == 'primary' and row.get('observed', 0) < row.get('planned', 0)]
+        candidate_rows.append(item('search-observation-plan-update', 'operations', '改版後の定点検索を確認する',
+                                   f'旧計画の最終観測 {previous_run.get("slot", "?")}時・一次媒体の未確認 {len(incomplete)}件。現行計画の観測は未確認です。',
+                                   '次の定点観測で現行計画の検索語・質問・媒体の取得状態を確認します。未確認の媒体は認証、接続、検索根拠を再点検します。',
+                                   '現行計画の一次媒体別の取得済み質問数・未確認件数',
+                                   [f'旧計画 {row["provider"]} {row["observed"]}/{row["planned"]}問' for row in incomplete],
+                                   impact=0.6, confidence=1.0, urgency=0.5, effort='small', automation='semi'))
     latest_checks = (monitoring.get('latest') or {}).get('checks', [])
     failures = [check for check in latest_checks if check.get('status') == 'fail']
     if failures:
-        candidate_rows.append(item('monitor-failure','operations','最新の監視で失敗した項目を確認する',
-                                   f'直近の点検で{len(failures)}項目に失敗が記録されています。',
-                                   '稼働状況の詳細を確認し、原因を特定してから再点検します。', '同じ項目の点検結果',
-                                   [f'{check["label"]}: {check["detail"]}' for check in failures[:8]],
-                                   impact=1,confidence=1,urgency=1,effort='small',automation='manual'))
+        latest_at = (monitoring.get('latest') or {}).get('checked_at')
+        fresh = False
+        try:
+            checked = datetime.fromisoformat(latest_at)
+            if checked.tzinfo is not None:
+                elapsed = datetime.now(ZoneInfo('Asia/Tokyo')) - checked
+                fresh = timedelta(0) <= elapsed <= timedelta(minutes=75)
+        except (ValueError, TypeError):
+            pass
+        evidence = [f'{check["label"]}: {check["detail"]}' for check in failures[:8]]
+        evidence.append(f'ローカル監視記録 {latest_at or "日時未確認"}')
+        candidate_rows.append(item('monitor-failure','operations',
+                                   '最新のローカル監視で失敗した項目を確認する' if fresh else 'ローカル監視の現在の状態を再確認する',
+                                   f'{latest_at or "日時未確認"}のローカル点検で{len(failures)}項目に失敗が記録されています。' +
+                                   ('' if fresh else '現在の状態は未確認です。'),
+                                   '稼働状況のローカル記録とCloudflare本番監視を確認し、該当する環境を再点検します。', '同じ環境・項目の最新点検結果',
+                                   evidence, impact=1,confidence=1,urgency=1 if fresh else 0.6,effort='small',automation='manual'))
     destination = analysis.get('scopes',{}).get('ga4',{}).get('current',{})
     if 'GA4' in configured and destination.get('destination_status') == 'unregistered_or_unavailable' and not status.get('measurement_warming'):
         api_days = analysis.get('scopes',{}).get('ga4',{}).get('collection',{}).get('destination_api_days',0)
@@ -1043,11 +1085,12 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
     competitor_queue = aio.get('cycle', {}).get('competitor_review_queue', [])
     if competitor_queue:
+        compared = sum(row.get('reviewed_observations', 0) > 0 for row in aio.get('cycle', {}).get('competitor_candidates', []))
         candidate_rows.append(item('competitor-source-review', 'aio', '他社が表示された検索の情報源を原文で確認する',
-                                   f'自社が確認できなかった定点観測から、優先して照合する情報源が{len(competitor_queue)}件あります。',
+                                   f'直近30日の原文照合記録がある情報源 {compared}件。新規・条件差・再確認の優先候補 {len(competitor_queue)}件を表示しています。',
                                    '媒体・質問・順位・出典の原文を確認して、他社の対象者・条件・実績・専門性・違い・外部評価を自社の確定情報と照合します。自社の新規情報は本人へ質問し、公開可否を確認します。',
                                    '原文の照合件数・確認した不足情報・同条件の再観測',
-                                   [row['url'] for row in competitor_queue[:5]], impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi'))
+                                   [f'{row["url"]}・{row.get("reason", "原文の照合")}' for row in competitor_queue[:5]], impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi'))
     recommendations = rank(candidate_rows)
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
               'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
@@ -1055,7 +1098,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
               'history': {'database': None, 'monitoring': monitoring}}
     if hourly := hourly_summary(history, origin):
         result['hourly_measurement'] = hourly
-    result['ai'] = ai_analysis(history, end, result, private, root=root) if use_ai else latest_ai(history, end)
+    ai = ai_analysis(history, end, result, private, root=root) if use_ai else latest_ai(history, end)
+    result['ai'] = align_ai(ai, result['recommendations'], end)
     return persist(history, end, origin, result)
 
 
@@ -1138,7 +1182,9 @@ def markdown(insights):
     lines = ['# senpai-lab 次の施策', '', f'検索確定日 {insights["end"]}　対象 {insights["origin"]}', '']
     ai = insights.get('ai', {})
     if ai.get('status') == 'generated':
-        lines.extend(['## AIの見立て（推論・未検証）', '', ai['summary'], '', f'今週の重点 {ai["focus"]}', ''])
+        old = ai.get('reference_only') is True
+        lines.extend(['## AIの見立て（過去の参考）' if old else '## AIの見立て（推論・未検証）', '', ai['summary'], '',
+                      f'{"分析時の重点" if old else "今週の重点"} {ai["focus"]}', ''])
     if insights.get('owner_interviews'):
         lines.extend(['## 本人ヒアリング（確認待ち）', ''])
         for entry in insights['owner_interviews']:

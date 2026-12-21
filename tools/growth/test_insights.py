@@ -481,6 +481,20 @@ class InsightsTest(unittest.TestCase):
             with self.subTest(label), self.assertRaises(ValueError):
                 insights.validate_ai(value, self.recommendations(), payload)
 
+    def test_weekly_note_reused_only_for_same_evidence(self):
+        records = [{'id': 'connect-overall', 'why': '未取得', 'evidence':['7日未取得']}]
+        result = insights.validate_ai(self.ai_result(), records, '{}')
+        result.update(status='generated', end=END.isoformat())
+        same = insights.align_ai(result, records, END)
+        self.assertFalse(same['reference_only'])
+        self.assertIn('connect-overall', same['actions'])
+        changed = insights.align_ai(result, [{'id':'connect-overall','why':'復旧済み','evidence':['取得済み']}], END)
+        self.assertTrue(changed['reference_only'])
+        self.assertEqual(changed['actions'], {})
+        self.assertEqual(insights.align_ai(result, [], END)['actions'], {})
+        self.assertTrue(insights.align_ai(result, records, END + timedelta(days=1))['reference_only'])
+        self.assertIn('connect-overall', result['actions'])
+
     def insight_payload(self):
         return {'recommendations': self.recommendations(), 'acquisition': {}, 'aio': {}, 'improvements': [], 'essence': {}}
 
@@ -608,8 +622,9 @@ class InsightsTest(unittest.TestCase):
         saved = json.loads((self.history / 'insights' / f'{END}.json').read_text())
         self.assertEqual(saved['trend']['ga_end'], '2026-12-15')
         summary = (self.history / 'insights' / f'{END}.md').read_text()
-        self.assertIn('AIの見立て（推論・未検証）', summary)
-        self.assertIn('AIの分析 接続が先', summary)
+        self.assertIn('AIの見立て（過去の参考）', summary)
+        self.assertNotIn('AIの分析 接続が先', summary)
+        self.assertTrue(result['ai']['reference_only'])
         self.assertIn('一文で伝える。', summary)
         empty = insights.markdown({'end': END.isoformat(), 'origin': ORIGIN, 'ai': {'status': 'pending'}, 'recommendations': [],
                                    'essence': {'core_messages': []}})

@@ -70,6 +70,29 @@ class CloudImprovementTests(TestCase):
         self.assertEqual(cloud.collection_dates(self.history, start, 'overall', DAY), [])
         self.assertEqual(len(cloud.collection_dates(self.history, date(2027,1,1), 'ga4', start)), 3)
 
+    def test_backfill_reaches_older_gap_without_fetching_saved_days(self):
+        start = date(2026, 12, 19)
+        end = date(2027, 1, 12)
+        known = set()
+        for offset in range((end - start).days + 1):
+            day = start + timedelta(days=offset)
+            if offset not in (2, 3, 18):
+                self.insert(day, 'overall', search_record(day))
+                if day < end - timedelta(days=13):
+                    known.add(day)
+        cloud.restore_daily(self.store, DB, self.history, end - timedelta(days=13), end)
+        available = cloud.older_history(self.store, DB, 'overall', start, end)
+        self.assertEqual(available, known)
+        recent_gap = start + timedelta(days=18)
+        older_gap = start + timedelta(days=3)
+        oldest_gap = start + timedelta(days=2)
+        for cursor, expected in ((None, recent_gap), (recent_gap, older_gap),
+                                 (older_gap, oldest_gap), (oldest_gap, recent_gap)):
+            self.assertEqual(cloud.collection_dates(self.history, end, 'overall', start,
+                             older_available=available, cursor=cursor), [end, expected])
+        cloud.remember_backfill(self.store, DB, 'overall', older_gap, NOW)
+        self.assertEqual(cloud.previous_backfill(self.store, DB, 'overall'), older_gap)
+
     def test_confirmed_collection_independent_and_preserves_existing(self):
         self.insert(DAY, 'ga4', ga_record(DAY))
         # 12/25ならGSCも既存サイトの計測開始日より後。
@@ -99,6 +122,37 @@ class CloudImprovementTests(TestCase):
         self.assertEqual(cloud.packet(self.store, DB, NOW, analysis, {}, 'fixture')['status'], 'candidates')
         self.store.db.execute('INSERT INTO monitor_snapshots VALUES(?,?,?,?)',('improvements','improvements/2026-12-20/status.json',json.dumps({'status':'updated','path':'/services/training/'}),'fixture'))
         self.assertEqual(cloud.packet(self.store, DB, NOW, analysis, {}, 'fixture')['status'], 'observation')
+
+    def test_admin_observations_are_dated_filtered_and_optional(self):
+        self.assertEqual(cloud.admin_observations(self.store, DB, NOW)['status'], 'unavailable')
+        source = {'origin': cloud.ORIGIN, 'end': DAY.isoformat(),
+                  'recommendations': [{'id': 'monitor-failure', 'why': '非公開の詳細'},
+                                      {'id': 'search-availability'}, {'id': 'unknown'}],
+                   'owner_interviews': [{'status':'pending', 'questions': ['非公開の質問']}],
+                  'aio': {'visibility':{'index':{'date':DAY.isoformat(),'indexed_count':32,'judged_count':33,'total':34,'status':'warning'}},
+                          'cycle': {'date': DAY.isoformat(), 'runs':[{'date':DAY.isoformat(),'slot':19,'active':False,'providers':[{'role':'primary','observed':0,'planned':9}]}],
+                                    'competitor_review_queue':[{'url':'非公開の出典'}]}},
+                  'history':{'monitoring':{'latest':{'checked_at':NOW.isoformat(),'checks':[{'status':'fail','detail':'非公開の詳細'}]}}},
+                  'system':{'days':{'ga4':6}}, 'cloudflare':{'pending_count':1}}
+        self.store.db.execute('INSERT INTO analyses VALUES(?,?,?,?,?)',
+                              (DAY.isoformat(), cloud.ORIGIN, 'insights', json.dumps(source), NOW.isoformat()))
+        result = cloud.admin_observations(self.store, DB, NOW)
+        self.assertEqual(result['status'], 'current')
+        self.assertEqual(result['actions'], ['監視失敗を確認', '検索登録の状態を確認'])
+        self.assertEqual(result['owner_confirmation_pending'], 1)
+        self.assertEqual(result['index']['indexed_count'], 32)
+        self.assertEqual(result['monitor']['failed'], 1)
+        self.assertEqual(result['measurement_days']['ga4'], 6)
+        self.assertEqual(result['primary_observations']['incomplete_providers'], 1)
+        self.assertFalse(result['primary_observations']['active'])
+        self.assertEqual(result['competitor_pending'], 1)
+        self.assertEqual(result['official_pending'], 1)
+        self.assertNotIn('非公開', json.dumps(result, ensure_ascii=False))
+        self.assertEqual(cloud.admin_observations(self.store, DB, NOW + timedelta(days=1))['status'], 'prior')
+        self.assertEqual(cloud.admin_observations(self.store, DB, NOW - timedelta(days=1))['status'], 'unavailable')
+        source['origin'] = 'https://another.invalid'
+        self.store.db.execute('UPDATE analyses SET payload_json=?', (json.dumps(source),))
+        self.assertEqual(cloud.admin_observations(self.store, DB, NOW)['status'], 'unavailable')
 
     def test_priority_search_only_reports_named_queries_and_confirmed_dates(self):
         request = []
@@ -162,6 +216,24 @@ class CloudImprovementTests(TestCase):
         self.store.db.execute('UPDATE analyses SET payload_json=?', ('{}',))
         self.assertEqual(cloud.rank_observations(self.store, DB, DAY)['status'], 'unavailable')
 
+    def test_brand_service_observation_current_basis_only(self):
+        brand = {'date': DAY.isoformat(), 'status': 'reviewed', 'observed': 1,
+                 'basis_version': cloud.brand_service_review.basis_version(cloud.ROOT),
+                 'rows': [{'provider':'google-ai-mode','status':'incorrect','checks':[]}]}
+        source = {'origin': cloud.ORIGIN, 'aio':{'cycle':{'date':DAY.isoformat(),'runs':[],
+                  'latest':[{'id':'Q101','query':cloud.questions()['Q101']['質問'],'provider':'google-ai-mode',
+                             'date':DAY.isoformat(),'kind':'ai','quality':{'coverage':'complete'}}],
+                  'brand_service_review':brand}}}
+        self.store.db.execute('INSERT INTO analyses VALUES(?,?,?,?,?)',(DAY.isoformat(), cloud.ORIGIN,'insights',json.dumps(source),NOW.isoformat()))
+        report = cloud.rank_observations(self.store, DB, DAY)
+        self.assertEqual(report['ai'][0]['id'], 'Q101')
+        self.assertEqual(report['brand_service']['rows'][0]['status'], 'incorrect')
+        brand['basis_version'] = 'outdated'
+        self.store.db.execute('UPDATE analyses SET payload_json=?',(json.dumps(source),))
+        report = cloud.rank_observations(self.store, DB, DAY)
+        self.assertEqual(report['brand_service']['status'], 'unavailable')
+        self.assertEqual(report['brand_service']['rows'], [])
+
     def test_notification_is_self_only_idempotent_and_holds_uncertain(self):
         creds = {'type':'authorized_user','scopes': list(cloud.MAIL_SCOPES)}
         evidence = {'date': DAY.isoformat(), 'checked_at': NOW.isoformat()}
@@ -183,6 +255,28 @@ class CloudImprovementTests(TestCase):
             with self.assertRaises(ValueError):
                 cloud.send_packet(self.store,DB,other,creds,lambda *args:{})
             self.assertEqual(cloud.send_packet(self.store,DB,other,creds,deliver),'pending')
+
+    def test_notification_same_day_new_version_and_unknown_delivery(self):
+        creds = {'type':'authorized_user','scopes':list(cloud.MAIL_SCOPES)}
+        evidence = {'date': DAY.isoformat(), 'checked_at': NOW.isoformat(), 'coverage': {'ga4': {'missing':1}}}
+        same = dict(evidence, checked_at=(NOW + timedelta(minutes=1)).isoformat())
+        changed = dict(same, coverage={'ga4': {'missing':0}})
+        body = []
+        def deliver(url, headers, data):
+            body.append(json.loads(data)['raw'])
+            return {'id': str(len(body))}
+        with patch.object(cloud, 'google_gmail_headers', return_value={}):
+            self.assertEqual(cloud.send_packet(self.store, DB, evidence, creds, deliver), 'sent')
+            self.assertEqual(cloud.send_packet(self.store, DB, same, creds, deliver), 'sent')
+            self.assertEqual(cloud.send_packet(self.store, DB, changed, creds, deliver), 'sent')
+            self.assertEqual(cloud.send_packet(self.store, DB, changed, creds, deliver), 'sent')
+            self.assertEqual(len(body), 2)
+            self.assertNotEqual(cloud.packet_version(evidence), cloud.packet_version(changed))
+            next_version = dict(changed, coverage={'ga4': {'missing':2}})
+            with self.assertRaises(ValueError):
+                cloud.send_packet(self.store, DB, next_version, creds, lambda *args: {})
+            self.assertEqual(cloud.send_packet(self.store, DB, dict(next_version, coverage={}), creds, deliver), 'pending')
+            self.assertEqual(len(body), 2)
 
     def test_run_and_main(self):
         from hourly_remote import SCOPES
