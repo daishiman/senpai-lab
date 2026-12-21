@@ -15,6 +15,7 @@ HOST = 'com.senpai.search_observations'
 PROVIDERS = {'google', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-web', 'grok-web', 'bing', 'copilot-web'}
 JOB_ID = re.compile(r'[a-f0-9]{32}')
 ROW_LEASE = 190
+NO_SOURCE = "回答は確認しましたがWeb検索表示または引用元URLを確認できません"
 
 
 def read(path, default=None):
@@ -98,13 +99,24 @@ def handle(root, message, now=None):
             result = message.get('result')
             if not isinstance(result, dict):
                 return {'error': '観測結果の形式が不正です'}
-            if result.get('error'):
-                finish(state, str(result['error'])[:200])
+            error = result.get('error')
+            unsupported = error == NO_SOURCE and request['provider'] not in ('google', 'bing')
+            if error and not unsupported:
+                # 認証・利用制限・接続不明のときは従来どおり停止する。
+                finish(state, str(error)[:200])
             else:
-                state['records'].append({**result, 'captured_at': now})
+                # 回答が完了しているが出典が無い質問は未確認の行として保持し、
+                # 次の予定質問を試す。同じ媒体で連続して失敗したときは早めに終了する。
+                previous = state['records'][-1] if state['records'] else {}
+                state['records'].append({**({'error': NO_SOURCE} if unsupported else result), 'captured_at': now})
                 state['claim'] = None
-                if len(state['records']) == len(request['texts']):
-                    state.update(status='ok', detail='仕事用Chromeで検索結果を取得しました')
+                if unsupported and previous.get('error') == NO_SOURCE:
+                    finish(state, NO_SOURCE + '（2問連続）')
+                elif len(state['records']) == len(request['texts']):
+                    if any(row.get('error') for row in state['records']):
+                        finish(state, '一部の質問はWeb検索表示または引用元URLが未確認です')
+                    else:
+                        state.update(status='ok', detail='仕事用Chromeで検索結果を取得しました')
             write(state_path, state)
             return {'ok': True}
     return {'error': '観測操作が不正です'}
