@@ -262,3 +262,15 @@ launchctl kickstart "gui/$(id -u)/jp.senpai-lab.analytics"
 Search ConsoleでYouTube・X・Instagram・TikTokの対象プロパティを本人が確認・接続後、Sites APIが返す `sc-creator-profile:` から始まる正確な識別子を `"search_platform_properties": {"youtube": "<確認済みID>"}` へ指定します。追加観測はWebサイトとSNSを混ぜず、確定日別に既存の `overall.json` の `extended` 項目へ保存します。日次のSearch Console全体レポートにも取得状況・通常検索の検索語と掲載順位を表示します。検索語が匿名化されている場合や取得行がない場合、表示回数0と判定しません。
 
 公式仕様：[検索パフォーマンスAPI](https://developers.google.com/webmaster-tools/v1/searchanalytics/query)、[生成AI・プラットフォームAPI](https://developers.google.com/search/blog/2026/12/search-console-api-ai-platforms)。
+
+## 時間別の速報計測（無料・Macの稼働に依存しない）
+
+`.github/workflows/hourly-analytics.yml` は毎時7分に公開リポジトリの標準GitHub-hosted runnerを利用し、既存の読み取り専用GA4・Search Console APIから直近3暦日の時間別観測を取得します。GA4は訪問・反応・ページ・入口・流入チャネルと端末・FAQや相談などの操作、Search Consoleは通常検索を含む全体の時間別表示・クリック・掲載順位とページ別実績、生成AI面の時間別表示・クリックを収集します。スクロールやフォームのイベントはGA4に計測された場合のみ記録されます。
+
+計測途中の遅延を回収するため同じ日時を毎回読み直し、取得日時ごとに原本を保管します。速報を日次の確定集計と合算せず、同じ時間・区分の最新観測と変更前後を照合します。空の応答、取得制限、失敗は区別し、利用者数を時間ごとに足して期間の人数とはしません。Search Consoleの生成AI面は検索全体に含まれます。AI検索を実行する処理や有料APIの呼び出しは含みません。
+
+集計は既存の非公開D1の `monitor_snapshots`・種別 `hourly_analytics` に圧縮して保存します。公開CIのログには取得成否と保存量だけを記録し、計測行・認証情報を公開しません。Google認証はproduction環境のSecret `SENPAI_HOURLY_GOOGLE` にGA4・Search Consoleの読み取り専用OAuthと計測先のみを格納します。既存のD1用Secretを再利用します。DB単体400MB、合計4GBの保存上限確認とGA4割当残量の確認を行い、リポジトリ非公開化時は実行を停止します。利用枠の超過やAPI障害時には有料サービスへ切り替えません。
+
+Macが起動しているときの既存の日次計測・統合改善で、`hourly_cloud_enabled` が有効なら未取得のクラウド観測を `knowledge/local/hourly-analytics/` へ取り込みます。手動取り込みは `python3 tools/analytics/hourly_remote.py --import-local`、手元だけでの検収は `python3 tools/analytics/hourly_measurements.py` を使用します。継続改善の集計には最新速報の状態と原本の場所を記録します。
+
+公式仕様は [GA4 Data APIの利用上限](https://developers.google.com/analytics/devguides/reporting/data/v1/quotas)、[Search Consoleの時間別API](https://developers.google.com/search/blog/2025/04/san-hourly-data)、[GitHub Actionsの標準ランナー](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)、[Cloudflare D1の無料枠](https://developers.cloudflare.com/d1/platform/pricing/) を参照します。
