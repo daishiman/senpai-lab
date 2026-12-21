@@ -407,6 +407,8 @@ def recommendation_id(candidate):
     scope = candidate.get('scope', '')
     if scope == 'ga4':
         return 'cta-home'
+    if candidate.get('purpose') in ('brand-description', 'brand-source-check'):
+        return ident('aio-brand', scope, candidate.get('path', ''), candidate['purpose'])
     if scope in ('aio', 'web'):
         return f'{scope}-{candidate.get("question_id", "")}'
     return ident('ctr', scope, candidate.get('path', ''))
@@ -448,6 +450,8 @@ def _blocked(scope, path, recent):
 
 def _automation(blocked, how):
     """実行可能性から担当を決める。自動で直せない理由は方法の欄に書く。"""
+    if blocked == 'brand-source-check':
+        return 'manual', '公式情報が十分に掲載されているか、回答が示す出典の原文・検索登録状態を確認して再観測します。'
     if blocked == 'recent':
         return 'semi', f'直近{RECENT_UPDATE_DAYS}日に更新済みで効果測定待ちです。同じ条件で効果を測定し、次の改善判定を待ちます。'
     if blocked == 'registration-wait':
@@ -480,6 +484,14 @@ def _aio_item(signal, blocked, observed):
     provider = now.get('provider') or 'AI'
     official = len(now.get('official_urls') or [])
     question = plain(now.get('question') or signal['question_id'], limit=100)
+    if signal.get('purpose') in ('brand-description', 'brand-source-check'):
+        automation, how = _automation(blocked, '指名回答と公式ページの不足情報を照合し、必要な説明を本人確認と独立評価を経て改善します。')
+        source_check = signal['purpose'] == 'brand-source-check'
+        return item(recommendation_id(signal), 'aio', f'{signal["path"]} の指名回答と情報源を照合する' if source_check else f'{signal["path"]} の事業・サービス説明を改善する',
+                    '指名回答の説明に不足・誤り・未確認があり、情報源の確認が必要です。' if source_check else '指名回答の説明と現行の公式ページに改善候補が見つかりました。',
+                    how, '指名回答の説明の正確性・充足性',
+                    [f'{provider}の指名回答 {observed}', f'改善検討先 {signal["path"]}'],
+                    impact=0.8, confidence=0.7, urgency=0.8, effort='medium', automation=automation)
     buyer = signal.get('purpose') == 'buyer-discovery'
     if buyer:
         title = f'「{question}」で自社の支援先情報を見つけてもらう'
@@ -521,6 +533,8 @@ def improvement_targets(opportunities, aio_signals, records, end):
     for source in [*opportunities, *aio_signals]:
         scope, path = source['scope'], source['path']
         blocked = _blocked(scope, path, recent)
+        if source.get('purpose') == 'brand-source-check':
+            blocked = 'brand-source-check'
         if scope in ('aio','web'):
             if blocked is None and source.get('registered_since'):
                 registered = date.fromisoformat(source['registered_since'][:10])

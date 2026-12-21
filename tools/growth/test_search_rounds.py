@@ -45,7 +45,12 @@ class SearchRoundsTest(unittest.TestCase):
         for offset in range(40):
             for hour in r.HOURS:
                 qs, ss = r.plan(r.ROOT, DAY+timedelta(days=offset), hour)
-                self.assertEqual((len(set(qs)),len(set(ss))), (10,14))
+                if DAY + timedelta(days=offset) >= r.BRAND_DAILY_START and hour == r.DAILY_HOUR:
+                    self.assertIn('Q101', qs)
+                    self.assertIn(len(set(qs)), (10, 11))
+                    self.assertEqual(len(set(ss)), 14)
+                else:
+                    self.assertEqual((len(set(qs)),len(set(ss))), (10,14))
                 self.assertTrue(set(r.QUESTION_FIXED) <= set(qs))
                 self.assertTrue(set(r.WEB_FIXED) <= set(ss))
                 for region, group in r.region_rotation(r.ROOT).items():
@@ -81,7 +86,7 @@ class SearchRoundsTest(unittest.TestCase):
             return {}
         with patch.object(r, 'browser_batch', side_effect=browser) as capture, patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
             result = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now)
-        self.assertEqual(result['provider_questions']['copilot-web'], list(r.COPILOT_FIXED))
+        self.assertEqual(result['provider_questions']['copilot-web'], [*r.COPILOT_FIXED, 'Q101'])
         self.assertEqual(result['web_provider_queries']['bing'], list(r.BING_FIXED))
         self.assertNotIn('copilot-web', r.CLI_FALLBACK)
         self.assertTrue(any(call.args[2] == 'bing' for call in capture.call_args_list))
@@ -89,7 +94,7 @@ class SearchRoundsTest(unittest.TestCase):
         summary = r.summarize(self.history, ORIGIN, day)
         providers = {v['provider']: v for v in summary['runs'][0]['providers']}
         self.assertEqual((providers['bing']['planned'], providers['bing']['observed'], providers['bing']['role']), (3, 3, 'primary'))
-        self.assertEqual((providers['copilot-web']['planned'], providers['copilot-web']['observed'], providers['copilot-web']['role']), (3, 1, 'primary'))
+        self.assertEqual((providers['copilot-web']['planned'], providers['copilot-web']['observed'], providers['copilot-web']['role']), (4, 1, 'primary'))
         row = next(x for x in summary['aio_quality']['groups'] if x['provider'] == 'copilot-web')
         self.assertGreater(row['planned'], 0)
         self.assertTrue(any(x['web_observations'] for x in summary['competitor_candidates']))
@@ -133,7 +138,9 @@ class SearchRoundsTest(unittest.TestCase):
         seen_q, seen_s = set(), set()
         for offset in range(120):
             qs, ss = r.plan(r.ROOT, day + timedelta(days=offset), 13)
-            self.assertEqual((len(set(qs)), len(set(ss))), (10, 14))
+            self.assertIn('Q101', qs)
+            self.assertIn(len(set(qs)), (10, 11))
+            self.assertEqual(len(set(ss)), 14)
             seen_q.update(qs)
             seen_s.update(ss)
         self.assertEqual(seen_q, r.MONITORED_QUESTION_IDS)
@@ -152,7 +159,7 @@ class SearchRoundsTest(unittest.TestCase):
         regular.joinpath('status.json').unlink()
         with patch.object(r, 'browser_batch', return_value={}), patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
             recovered = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now.replace(hour=19))
-        self.assertEqual((recovered['slot'], recovered['mode'], recovered['plan_version']), (19, 'catchup', r.DAILY_PLAN_VERSION))
+        self.assertEqual((recovered['slot'], recovered['mode'], recovered['plan_version']), (19, 'catchup', r.BRAND_DAILY_PLAN_VERSION))
         self.assertEqual(recovered['questions'], r.plan(r.ROOT, day, 13)[0])
 
     def test_supplemental_selects_only_changed_fixed_queries(self):

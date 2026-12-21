@@ -79,10 +79,13 @@ class StaticPublicChecksTest(unittest.TestCase):
 
     def test_workflow_description_and_normal_footer_are_required(self):
         full = '<main>議事録を作成し、関係者へメールで共有し、次の作業につなげます。</main>'
-        self.assertFalse(workflow_description_issues(Page(full), '/'))
-        self.assertTrue(workflow_description_issues(Page(full.replace('メール', '書類')), '/'))
-        self.assertTrue(workflow_description_issues(Page(full.replace('次の作業', '資料整理')), '/'))
-        self.assertTrue(workflow_description_issues(Page(full.replace('main', 'footer')), '/'))
+        self.assertFalse(workflow_description_issues(Page(full), '/services/workflows/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('メール', '書類')), '/services/workflows/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('次の作業', '資料整理')), '/services/workflows/'))
+        self.assertTrue(workflow_description_issues(Page(full.replace('main', 'footer')), '/services/workflows/'))
+        home = '<main>人材不足・時間不足のための業務改善。確認・判断・共有から次の仕事までつなぐ仕組み。</main>'
+        self.assertFalse(workflow_description_issues(Page(home), '/'))
+        self.assertTrue(workflow_description_issues(Page(home.replace('時間不足', '事務')), '/'))
         footer = '<footer><a href="/faq/">質問</a><a href="/privacy/">情報管理</a><a href="/contact/" data-interest-link="footer_contact">相談</a></footer>'
         self.assertFalse(footer_content_issues(Page(footer), '/'))
         self.assertTrue(footer_content_issues(Page(footer.replace('footer_contact', 'header_contact')), '/'))
@@ -186,18 +189,19 @@ class StaticPublicChecksTest(unittest.TestCase):
         note = "お客様が契約するAIサービスの利用料は、支援料金とは別にお客様にご負担いただきます。"
         price = {"name": "支援", "amount": 300000, "unit": "project", "tax": "exclusive"}
         services = [{"slug": "workflows", "prices": [price]}]
-        card = '<ul class="service-pricing"><li>支援300,000円〜（税抜）</li></ul>'
+        card = '<ul class="service-pricing"><li>支援300,000円〜／案件（税抜）</li></ul>'
         valid = Page(f'<main>{card}<p>{note}</p></main>')
         self.assertFalse(service_content_issues({"/services/": valid, "/faq/": Page(f"<main>{note}</main>")}, services, note))
         self.assertTrue(service_content_issues({"/services/": Page(f"<main>{card}</main>")}, services, note))
         self.assertTrue(service_content_issues({"/faq/": Page("<main></main>")}, services, note))
         self.assertTrue(service_content_issues({"/services/": Page(f"<main>{card}{note}<li>AI導入にかかるAI利用料</li></main>")}, services, note))
 
-    def test_project_price_uses_a_starting_amount_without_a_time_unit(self):
+    def test_project_price_uses_the_confirmed_project_unit(self):
         price = {"name": "AI導入・業務改善支援", "amount": 200000, "unit": "project", "tax": "exclusive"}
         service = {"slug": "ai-adoption", "prices": [price]}
-        card = '<ul class="service-pricing"><li>AI導入・業務改善支援<strong>200,000円〜</strong>（税抜）</li></ul>'
+        card = '<ul class="service-pricing"><li>AI導入・業務改善支援<strong>200,000円〜</strong>／案件（税抜）</li></ul>'
         self.assertFalse(service_content_issues({"/services/": Page(card)}, [service]))
+        self.assertTrue(service_content_issues({"/services/": Page(card.replace("／案件", ""))}, [service]))
         self.assertTrue(service_content_issues({"/services/": Page(card.replace("200,000円", "50,000円"))}, [service]))
         price["minimumMonths"] = 3
         self.assertTrue(service_content_issues({"/services/": Page(card)}, [service]))

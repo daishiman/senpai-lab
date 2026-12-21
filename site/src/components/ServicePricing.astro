@@ -27,7 +27,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
         {price.audience && <p class="price-audience"><PhraseText text={price.audience} /></p>}
       </div>
       <div class="price-amount">
-        <p class="rate"><strong>{formatYen(price.amount)}〜</strong>{price.unit !== 'project' && <span class="rate-unit">／{priceUnitLabels[price.unit]}</span>}<span class="tax-note">（税抜）</span></p>
+        <p class="rate"><strong>{formatYen(price.amount)}〜</strong><span class="rate-unit">／{priceUnitLabels[price.unit]}</span><span class="tax-note">（税抜）</span></p>
         {price.minimumMonths && !commonMinimum && (
           <p class="minimum-period">最低契約期間 {price.minimumMonths}か月</p>
         )}

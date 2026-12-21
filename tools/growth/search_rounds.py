@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from aio_observations import questions, QUESTION_ROUTES, BUYER_QUESTION_IDS, reusable, free_name, answer_urls, official
 from aio_quality import evaluate, question_profile, summarize_quality, numbered_candidate_rank
 from aio_quality_review import apply_recorded_review
+import brand_service_review
 from aio_competitor import summarize_competitors, web_quality, competitor_findings_for, review_queue
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
@@ -88,6 +89,8 @@ MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS | set(QUALIT
 PLAN_VERSION = 'akashi-hyogo-case-focus-20261221'
 QUALITY_PLAN_VERSION = PLAN_VERSION + '-aio-quality'
 DAILY_PLAN_VERSION = QUALITY_PLAN_VERSION + '-daily'
+BRAND_DAILY_START = date(2026, 12, 22)
+BRAND_DAILY_PLAN_VERSION = DAILY_PLAN_VERSION + '-brand-service'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode', 'copilot-web')
 WEB_DIRECT_PROVIDERS = ('google', 'bing')
@@ -174,9 +177,12 @@ def plan(root, day, hour):
     qrows, wrows = questions(root), web_catalog(root)
     regional = region_rotation(root)
     # 明石の定点を維持し、兵庫県の業務効率化・導入支援を固定して地域別の重点質問を比較する。
+    ai = regional_selection(set(qrows) & REGIONAL_QUESTION_IDS, QUESTION_FIXED,
+            [group['ai'] for group in regional.values()], day, hour) + topic_selection(qrows, day, hour)
+    if day >= BRAND_DAILY_START and hour == DAILY_HOUR and brand_service_review.QUESTION_ID not in ai:
+        ai.append(brand_service_review.QUESTION_ID)
     return (
-        regional_selection(set(qrows) & REGIONAL_QUESTION_IDS, QUESTION_FIXED,
-            [group['ai'] for group in regional.values()], day, hour) + topic_selection(qrows, day, hour),
+        ai,
         regional_selection(set(wrows) & REGIONAL_WEB_IDS, WEB_FIXED,
             [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour),
     )
@@ -187,6 +193,8 @@ def slot(now):
 
 
 def plan_version_for(day):
+    if day >= BRAND_DAILY_START:
+        return BRAND_DAILY_PLAN_VERSION if day >= SEARCH_DAILY_FROM else QUALITY_PLAN_VERSION + '-brand-service'
     if day < QUALITY_START:
         return PLAN_VERSION
     return QUALITY_PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
@@ -205,9 +213,10 @@ def same_day_blocked(regular):
 
 def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
     """当日の固定語・質問の変動と、一時障害による未取得分を最大2件ずつ確認する。"""
+    fixed_questions = set(QUESTION_FIXED) | ({brand_service_review.QUESTION_ID} if day >= BRAND_DAILY_START else set())
     by_query = {}
     for row in observations(history, origin, day, root):
-        if row['id'] not in (*QUESTION_FIXED, *WEB_FIXED) or row['slot'] != DAILY_HOUR:
+        if row['id'] not in fixed_questions | set(WEB_FIXED) or row['slot'] != DAILY_HOUR:
             continue
         by_query.setdefault((row['provider'], row['id']), []).append(row)
     changed = {'ai': set(), 'web': set()}
@@ -232,12 +241,12 @@ def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
                     if not any(observed_web_record(folder / f'{mode}-{identifier}.json', ws[identifier]) for mode in ('google', 'web')):
                         changed['web'].add(identifier)
             elif provider in BROWSER_PROVIDERS and provider != 'copilot-web':
-                for identifier in set(regular.get('questions', [])) & set(QUESTION_FIXED):
+                for identifier in set(regular.get('questions', [])) & fixed_questions:
                     modes = (provider, CLI_FALLBACK[provider]) if provider in CLI_FALLBACK else (provider,)
                     if not any(reusable(folder / f'{mode}-{identifier}.json', qs[identifier]) for mode in modes):
                         changed['ai'].add(identifier)
     # 調査を増やす場合も重点地域の優先順と固定IDを使い、各種最大2件に絞る。
-    return tuple(sorted(changed[kind], key=lambda identifier: (focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
+    return tuple(sorted(changed[kind], key=lambda identifier: (identifier != brand_service_review.QUESTION_ID, focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
 
 
 def folder_for(history, day, hour):
@@ -517,7 +526,8 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     web_provider_queries = {'google': list(sids)} if google_enabled else {}
     # Microsoftの実検索は1日1回、既存の固定質問・固定語だけを使う。旧記録の再試行へ追加しない。
     if daily_microsoft and (not previous or 'copilot-web' in previous.get('provider_questions', {})) and 'copilot-web' not in blocked:
-        copilot_ids = [qid for qid in COPILOT_FIXED if qid in qids]
+        copilot_fixed = (*COPILOT_FIXED, brand_service_review.QUESTION_ID) if day >= BRAND_DAILY_START else COPILOT_FIXED
+        copilot_ids = [qid for qid in copilot_fixed if qid in qids]
         if copilot_ids:
             provider_questions['copilot-web'] = copilot_ids
             primary_providers = (*primary_providers, 'copilot-web')
@@ -714,7 +724,7 @@ def summarize(history, origin, day, root=ROOT):
     rows = [row for row in all_rows if row.get('quality', {}).get('coverage', 'complete') == 'complete']
     planned_ai = []
     qs, ws = questions(root), web_catalog(root)
-    question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED,
+    question_plan = [{'id': identifier, 'text': qs[identifier]['質問'], 'fixed': identifier in QUESTION_FIXED or (day >= BRAND_DAILY_START and identifier == brand_service_review.QUESTION_ID),
                       'focus': FOCUS_BY_ID.get(identifier), 'path': QUESTION_ROUTES[identifier], **question_profile(qs[identifier])}
                      for identifier in sorted(MONITORED_QUESTION_IDS)]
     web_plan = [{'id': identifier, 'text': ws[identifier]['検索語'], 'fixed': identifier in WEB_FIXED,
@@ -741,8 +751,9 @@ def summarize(history, origin, day, root=ROOT):
         expected_questions, expected_web = plan(root, run_day, expected_hour) if expected_hour in HOURS else (None, None)
         if mode == 'supplemental':
             qids, sids = status.get('questions', []), status.get('web_queries', [])
+            fixed_questions = set(QUESTION_FIXED) | ({brand_service_review.QUESTION_ID} if run_day >= BRAND_DAILY_START else set())
             matches = (status['slot'] == 19 and bool(qids or sids)
-                       and len(qids) == len(set(qids)) <= 2 and set(qids) <= set(QUESTION_FIXED)
+                       and len(qids) == len(set(qids)) <= 2 and set(qids) <= fixed_questions
                        and len(sids) == len(set(sids)) <= 2 and set(sids) <= set(WEB_FIXED))
         else:
             matches = status.get('questions') == expected_questions and status.get('web_queries') == expected_web
@@ -785,8 +796,9 @@ def summarize(history, origin, day, root=ROOT):
     competitor_candidates = summarize_competitors(observations(history, origin, day, root, days=30))
     return {'date': day.isoformat(), 'scheduled_hours': list(search_hours(day)), 'runs': runs,
             'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
-                     'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(BING_FIXED), 'copilot_questions': list(COPILOT_FIXED)}},
+                     'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(BING_FIXED), 'copilot_questions': [*COPILOT_FIXED, *([brand_service_review.QUESTION_ID] if day >= BRAND_DAILY_START else [])]}},
             'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai'], planned_ai),
+            'brand_service_review': brand_service_review.summary(history, day),
             'competitor_candidates_window_days': 30,
             'competitor_candidates': competitor_candidates, 'competitor_review_queue': review_queue(competitor_candidates),
             'focus_results': focus_results, 'regional_results': regional_results, 'regional_gsc': regional_gsc_positions(history, origin, day), 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
@@ -827,7 +839,7 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
             reviewed = competitor_findings_for(competitor_history, candidate['question_id'], candidate['path'])
             if reviewed:
                 candidate['competitor_findings'] = reviewed
-    return candidates
+    return candidates + brand_service_review.candidates(history, day, list(observations(history, origin, day, root, days=1)))
 
 
 def repeated_misses(rows):

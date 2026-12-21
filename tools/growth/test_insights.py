@@ -39,6 +39,16 @@ def ga(sources, **extra):
 
 
 class InsightsTest(unittest.TestCase):
+    def test_brand_description_and_source_review_have_distinct_actions(self):
+        source = {'scope':'aio','question_id':'Q101','path':'/services/workflows/',
+                  'observations':[{'provider':'codex','question':'SenpAI Labの支援内容は？','official_urls':[]}]}
+        targets = insights.improvement_targets([], [dict(source,purpose='brand-description'),dict(source,purpose='brand-source-check')], [], END)
+        self.assertEqual(len({row['id'] for row in targets}),2)
+        self.assertTrue(targets[0]['executable'])
+        self.assertFalse(targets[1]['executable'])
+        self.assertEqual(targets[1]['recommendation']['automation'],'manual')
+        self.assertIn('指名回答',targets[1]['recommendation']['title'])
+
     def setUp(self):
         self.folder = TemporaryDirectory()
         self.history = Path(self.folder.name) / 'local'
