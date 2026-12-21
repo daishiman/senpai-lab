@@ -1,0 +1,74 @@
+"""公開済みの新規・変更ページだけをIndexNowに通知する。"""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+import json
+import re
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import Request, build_opener
+
+from hourly_remote import ORIGIN, ERRORS, query
+from public_checks import fetch, public_page, public_sitemap_routes, sitemap_urls, MAX_ROUTES
+from verify_deployed import NoRedirect
+
+KIND = 'indexnow'
+ENDPOINT = 'https://api.indexnow.org/indexnow'
+
+
+def signature(page):
+    # ビルド日時・CSSや計測スクリプトだけの差分では再通知しない。
+    content = [page.titles, page.descriptions, page.heading_texts, page.main_text,
+               page.public_attributes, page.links, page.entities]
+    return sha256(json.dumps(content, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def current_pages(key, reader=fetch, inspect=public_page):
+    proof, mime, robots = reader(f'{ORIGIN}/{key}.txt')
+    if (mime != 'text/plain' or proof.decode('utf-8').strip() != key
+            or not any('noindex' in header.lower().replace(',', ' ').split() for header in robots)):
+        raise ValueError('IndexNow所有確認ファイルが不一致')
+    build = reader(ORIGIN + '/build-info.json')[0]
+    sitemap, mime, _ = reader(ORIGIN + '/sitemap.xml')
+    routes = public_sitemap_routes(sitemap_urls(sitemap), ORIGIN)
+    if mime not in {'application/xml', 'text/xml'} or '/' not in routes or len(routes) > MAX_ROUTES:
+        raise ValueError('公開サイトマップが不正')
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        pages = dict(zip(sorted(routes), pool.map(lambda path: signature(inspect(ORIGIN, path)), sorted(routes))))
+    if reader(ORIGIN + '/build-info.json')[0] != build:
+        raise ValueError('確認中に配信版が変更された')
+    return pages
+
+
+def submit(key, paths, opener=None):
+    body = {'host': urlsplit(ORIGIN).hostname, 'key': key,
+            'urlList': [ORIGIN + path for path in paths]}
+    request = Request(ENDPOINT, data=json.dumps(body).encode(),
+                      headers={'Content-Type': 'application/json; charset=utf-8'}, method='POST')
+    try:
+        with (opener or build_opener(NoRedirect()).open)(request, timeout=20) as response:
+            return response.status
+    except HTTPError as error:
+        return error.code
+
+
+def notify(client, database, key, now, inspect=current_pages, sender=submit):
+    result = {'checked_at': now.isoformat(), 'status': 'unavailable', 'count': 0}
+    if not re.fullmatch(r'[a-f0-9]{32}', key):
+        return result
+    try:
+        rows = query(client, database, 'SELECT payload_json FROM monitor_snapshots WHERE kind=? AND record_key=?', KIND, 'accepted')
+        previous = json.loads(rows[0]['payload_json']) if rows else {'pages': {}, 'http_status': None}
+        current = inspect(key)
+        changed = sorted(path for path, digest in current.items() if previous['pages'].get(path) != digest)
+        # APIの応答を確認した時点でのみ履歴を更新する。失敗時は次回に再試行できる。
+        status = sender(key, changed) if changed else previous['http_status']
+        result.update(http_status=status, count=len(changed))
+        if changed and status not in (200, 202):
+            return result
+        result['status'] = ('received' if status == 200 else 'pending-validation') if changed else 'unchanged'
+        query(client, database, '''INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES(?,?,?,?)
+            ON CONFLICT(kind,record_key) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at''',
+              KIND, 'accepted', json.dumps({'pages': current, 'http_status': status}), now.isoformat())
+    except ERRORS:
+        result['status'] = 'unavailable'
+    return result

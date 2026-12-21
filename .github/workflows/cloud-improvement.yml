@@ -4,6 +4,11 @@ on:
     # 日本時間19:15。19:30の評価より先に確定資料を準備する。
     - cron: '15 10 * * *'
   workflow_dispatch:
+    inputs:
+      indexnow_only:
+        description: 公開済みURLの更新通知のみを確認
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -23,6 +28,8 @@ jobs:
         run: python3 -m venv "$RUNNER_TEMP/improve-venv" && "$RUNNER_TEMP/improve-venv/bin/pip" install -r tools/analytics/requirements.txt
       - name: 確定集計と改善判断資料を非公開保存
         env:
+          SENPAI_INDEXNOW_KEY: ${{ secrets.SENPAI_INDEXNOW_KEY }}
+          SENPAI_INDEXNOW_ONLY: ${{ inputs.indexnow_only }}
           SENPAI_HOURLY_GOOGLE: ${{ secrets.SENPAI_HOURLY_GOOGLE }}
           SENPAI_IMPROVEMENT_MAIL: ${{ secrets.SENPAI_IMPROVEMENT_MAIL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -22,6 +22,7 @@ from insights import improvement_targets, rank
 from search_rounds import ranking_goals, QUESTION_FIXED, questions
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
+from indexnow import notify as notify_indexnow
 
 HISTORY = ROOT / 'knowledge/local'
 KIND = 'cloud_improvement'
@@ -253,6 +254,14 @@ def send_packet(client, database, evidence, credentials, sender=request_json):
 
 
 def run(env):
+    database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
+    client = Cloudflare(env)
+    verify_storage(client, database, writing=True)
+    now = datetime.now(JST)
+    indexnow = notify_indexnow(client, database, env.get('SENPAI_INDEXNOW_KEY', ''), now)
+    if env.get('SENPAI_INDEXNOW_ONLY') == 'true':
+        print(f'IndexNow 更新通知 {indexnow["status"]}、対象 {indexnow["count"]} 件。')
+        return int(indexnow['status'] == 'unavailable')
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
     payload = json.loads(env['SENPAI_HOURLY_GOOGLE'])
@@ -264,15 +273,12 @@ def run(env):
     if not credentials.token:
         raise ValueError('Googleの読み取り認証を確認できません')
     fetch = lambda url, body: request_api(url, body, credentials.token)
-    database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
-    client = Cloudflare(env)
-    verify_storage(client, database, writing=True)
-    now = datetime.now(JST)
     catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text())
     ga_end, search_end, results = collect_confirmed(client, database, HISTORY, config, now, fetch, catalog)
     analysis = analyze(ORIGIN, search_end, ga_end)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)
+    evidence['indexnow'] = indexnow
     evidence['priority_search'] = priority_search(fetch, config['search_property'], search_end)
     evidence['rank_observations'] = rank_observations(client, database, now.date())
     # 全資料を非公開D1に保存。公開CIログには個別集計・提案を出さない。

@@ -192,3 +192,15 @@ class CloudImprovementTests(TestCase):
             with self.assertRaises(ValueError):cloud.run(bad)
         with patch.object(cloud,'run',return_value=0):self.assertEqual(cloud.main(),0)
         with patch.object(cloud,'run',side_effect=ValueError):self.assertEqual(cloud.main(),1)
+
+    def test_indexnow_only_does_not_send_a_daily_packet(self):
+        env = {'SENPAI_INDEXNOW_ONLY': 'true', 'HISTORY_DATABASE_ID': DB,
+               'SENPAI_INDEXNOW_KEY': 'a' * 32}
+        with patch.object(cloud, 'Cloudflare', return_value=self.store), \
+             patch.object(cloud, 'notify_indexnow', return_value={'status': 'received', 'count': 34}), \
+             patch.object(cloud, 'send_packet') as send:
+            self.assertEqual(cloud.run(env), 0)
+            send.assert_not_called()
+        with patch.object(cloud, 'Cloudflare', return_value=self.store), \
+             patch.object(cloud, 'notify_indexnow', return_value={'status': 'unavailable', 'count': 0}):
+            self.assertEqual(cloud.run(env), 1)

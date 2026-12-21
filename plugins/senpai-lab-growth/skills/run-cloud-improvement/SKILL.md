@@ -35,7 +35,7 @@ audit-trigger: on-change
 
 ## 起動
 
-`prepare` は日次の改善判断、`review` は別の実行文脈で同じ候補の公開可否を検証、`audit` はこの仕組み自体の品質を分析する。実行時は必ず [elegant-review](../../references/elegant-review.md)、[本人の確定した再発防止基準](../../references/editorial-feedback.json)、[クラウド実行契約](references/cloud-protocol.md) の現行版を読み込む。Mac依存のファイルやアプリを前提にしない。公開GitHub上の同じスキルをクラウド実行の入口として使用できる。モデルの名前・推論の深さ・実行環境は確認できた場合に記録し、推測で記載しない。
+`prepare` は日次の改善判断、`review` は別の実行文脈で同じ候補の公開可否を検証、`audit` はこの仕組み自体の品質を分析する。実行時は必ず [elegant-review](../../references/elegant-review.md)、[本人の確定した再発防止基準](../../references/editorial-feedback.json)、[クラウド実行契約](references/cloud-protocol.md) の現行版を読み込む。[最新公式指針と適用判断](../../references/search-practices.md) を毎回参照し、現行の資料・実物・観測を照合する。Mac依存のファイルやアプリを前提にしない。公開GitHub上の同じスキルをクラウド実行の入口として使用できる。モデルの名前・推論の深さ・実行環境は確認できた場合に記録し、推測で記載しない。
 
 ## 進め方
 
