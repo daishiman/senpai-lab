@@ -4,9 +4,9 @@ import { formatYen, priceUnitLabels, sharedMinimumMonths, site } from '../lib/si
 import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
-const adoptionPrice = adoption?.prices?.find(price => price.unit === 'project')
+const adoptionPrice = adoption?.prices?.find(price => price.unit === 'month')
 if (!adoption || !adoptionPrice?.minimumMonths || !adoption.agreement.duration || !adoption.agreement.conditions?.length) throw new Error('AI導入支援の料金・最低契約期間・契約条件を設定してください。')
-const adoptionPriceLabel = `1案件あたり${formatYen(adoptionPrice.amount)}（税抜）から`
+const adoptionPriceLabel = `${priceUnitLabels[adoptionPrice.unit]}額${formatYen(adoptionPrice.amount)}（税抜）から`
 const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
 const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
