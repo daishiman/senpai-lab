@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""専用ブラウザでGoogle検索・サブスクのWebアプリの公開検索を観測する。"""
+"""ChromeでGoogle検索・サブスクのWebアプリの公開検索を観測する。"""
 import argparse
 from datetime import datetime
 import json
@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from search_rounds import web_result
 from aio調査 import BUYER_QUESTION_IDS, BUYER_INSTRUCTIONS
 from monitor_common import write_json
+from chrome_observation import run_request
 
 JST = ZoneInfo('Asia/Tokyo')
 APPS = {
@@ -156,7 +157,73 @@ def app_search(page, provider, row):
             '取得終了': timestamp(), '回答': last + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}, None
 
 
+def work_chrome_record(provider, row, raw, origin):
+    """仕事用Chromeの画面で確認できた観測のみ、既存の記録形式へ変換する。"""
+    captured = datetime.fromtimestamp(raw['captured_at'], JST).isoformat() if 'captured_at' in raw else timestamp()
+    if provider == 'google':
+        if raw.get('accountConfirmed') is not True:
+            return None
+        links = [{**item, 'url': direct_url(item['url'])} for item in raw.get('results', [])]
+        record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）', links, origin, captured)
+        if record['status'] != 'observed':
+            return None
+        record['overview_seen'] = True if raw.get('overviewSeen') else None
+        record['overview_official_link_observed'] = None
+        if raw.get('overviewLinks'):
+            overview_links = [{'url': direct_url(link), 'title': ''} for link in raw['overviewLinks']]
+            overview = web_result(row['検索ID'], row['検索語'], 'Google AI概要（見える出典）', overview_links, origin, captured)
+            record['overview_official_link_observed'] = overview['official_link_observed']
+    else:
+        if raw.get('searchVisible') is not True or not raw.get('text'):
+            return None
+        links = [direct_url(link) for link in raw.get('links', [])]
+        links = [link for link in links if urlsplit(link).scheme in ('https', 'http') and urlsplit(link).hostname]
+        if provider == 'google-ai-mode':
+            links = [link for link in links if not (urlsplit(link).hostname or '').endswith('google.com')]
+        if not links:
+            return None
+        record = {'AI': provider, **row, '取得状態': '取得成功', '検索状態': '確認済み',
+                  '検索操作記録': ['仕事用Chromeの検索表示・実際の参照リンクを確認'],
+                  '取得終了': captured, '回答': raw['text'] + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}
+    record['browser_profile'] = 'work-chrome'
+    return record
+
+
+def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
+    def prompt(row):
+        if provider == 'google':
+            return row['検索語']
+        if provider == 'google-ai-mode':
+            return row['質問']
+        if row['質問ID'] in BUYER_QUESTION_IDS:
+            return row['質問'] + '\n\n' + BUYER_INSTRUCTIONS
+        return PROMPT + row['質問']
+
+    def records(raw_records):
+        observed = []
+        for row, raw in zip(input_rows, raw_records):
+            record = work_chrome_record(provider, row, raw, origin)
+            if record:
+                observed.append(record)
+        return observed
+
+    def checkpoint(raw_records):
+        if output is not None:
+            write_json(output, {'status': 'partial', 'records': records(raw_records), 'detail': '仕事用Chromeで検索中'})
+
+    deadline = min(1450, 75 + len(input_rows) * (30 if provider == 'google' else 160))
+    response = run_request(bridge, provider, [prompt(row) for row in input_rows], deadline, checkpoint)
+    observed = records(response['records'])
+    succeeded = response['status'] == 'ok' and len(observed) == len(input_rows)
+    return {'status': 'ok' if succeeded else 'partial', 'records': observed,
+            'detail': response['detail'] if response['status'] != 'ok' or succeeded else '検索表示・出典・アカウントの確認できた記録のみ保存しました'}
+
+
 def execute(input_rows, provider, profile, origin, *, signin=False, headed=False, output=None):
+    bridge = profile.parent / 'chrome-observation'
+    if (bridge / 'config.json').is_file() and not signin:
+        # 設定済みの仕事用Chromeで観測する。接続・本人確認失敗時は既存CLI補完に渡す。
+        return execute_work_chrome(input_rows, provider, bridge, origin, output)
     from playwright.sync_api import sync_playwright
     profile.mkdir(parents=True, exist_ok=True, mode=0o700)
     profile.chmod(0o700)

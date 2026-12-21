@@ -402,7 +402,7 @@ def retain_browser_records(target, mode, rows, response):
 
 
 def browser_batch(root, target, mode, rows, origin, config, private):
-    """ブラウザは専用の認証プロファイルを使用。検証・ログイン要求に遭遇したらその場で終了。"""
+    """設定された仕事用Chromeで観測し、検証・ログイン要求に遭遇したらその場で終了。"""
     tool = root / 'tools/growth/search_browser.py'
     archive = target / 'attempts'
     # 親だけが中断して子が動作していても、再試行が前回の入出力を上書きしない。
@@ -497,7 +497,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
               'plan_version': plan_version, 'mode': mode, 'blocked_providers': sorted(blocked)}
     save(target / 'status.json', status)
     failures = {provider: '定点観測で認証または利用枠の制約があったため、同日の追加検索を保留' for provider in blocked}
-    # 利用者が実際に使うWeb画面を優先。専用ブラウザプロフィールの競合を避けるため逐次実行する。
+    # 利用者が実際に使うWeb画面を優先。ブラウザの処理競合を避けるため逐次実行する。
     for mode, rows in ([('google', wrows)] if google_enabled else []) + [(p, qrows) for p in primary_providers]:
         if mode == 'google-ai-mode' and 'google' in failures and any(term in failures['google'] for term in ('本人確認','アクセス制限')):
             failures[mode] = 'Google通常検索が本人確認を要求したため当回は未確認'

@@ -32,6 +32,8 @@ class WeeklyReadingTest(unittest.TestCase):
     def test_direct_article_source_is_already_used(self):
         self.context['articles'] += "\n sources: [{id: 'direct', url: 'https://note.com/ishida_man/n/n6ae300a02a73'}]"
         self.assertIn('note:/ishida_man/n/n6ae300a02a73', weekly.used_keys(self.context))
+        self.context['articles'] += "\n references: ['note-own-words-edit']"
+        self.assertIn('note:/ishida_man/n/n9f1c9a1b0d92', weekly.used_keys(self.context))
 
     def test_public_article_source_is_actual_body_and_cannot_cite_itself(self):
         url = 'https://senpai-lab.com/articles/existing/'

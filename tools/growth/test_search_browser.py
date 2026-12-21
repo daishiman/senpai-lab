@@ -163,6 +163,7 @@ class SearchBrowserTest(unittest.TestCase):
                 result=browser.execute(rows,'google',profile,ORIGIN)
             self.assertEqual(result['status'],'partial')
             self.assertEqual(result['records'],[{'query_id':'S041'}])
+
             self.assertIn('ConnectionError',result['detail'])
             out=profile/'out.json'
             inp=profile/'in.json'
@@ -204,6 +205,68 @@ class SearchBrowserTest(unittest.TestCase):
                  patch.object(browser,'google_search',side_effect=checkpoint):
                 result=browser.execute(rows,'google',profile,ORIGIN,output=out)
             self.assertEqual(result['records'],[{'query_id':'S041'}])
+
+    def test_work_chrome_keeps_partial_records_and_does_not_launch_other_profile(self):
+        with TemporaryDirectory() as temp:
+            private=Path(temp)
+            bridge=private/'chrome-observation'
+            bridge.mkdir()
+            (bridge/'config.json').write_text('{}')
+            path=private/'checkpoint.json'
+            rows=[{'検索ID':'S041','検索語':'明石 AI 研修'}, {'検索ID':'S044','検索語':'未取得'}]
+            raw={'accountConfirmed':True,'results':[{'title':'公式','url':'https://senpai-lab.com/'}],
+                 'overviewSeen':True,'overviewLinks':['https://senpai-lab.com/']}
+            def native(root, provider, texts, deadline, checkpoint):
+                self.assertEqual(texts,['明石 AI 研修','未取得'])
+                checkpoint([raw])
+                self.assertEqual(json.loads(path.read_text())['records'][0]['first_position'],1)
+                return {'status':'partial','records':[raw],'detail':'本人確認待ち'}
+            with patch.object(browser,'run_request',side_effect=native):
+                result=browser.execute(rows,'google',private/'search-browser',ORIGIN,output=path)
+            self.assertEqual(result['status'],'partial')
+            self.assertEqual(len(result['records']),1)
+            self.assertEqual(result['records'][0]['browser_profile'],'work-chrome')
+            self.assertTrue(result['records'][0]['overview_official_link_observed'])
+            self.assertIsNone(browser.work_chrome_record('google',rows[0],{**raw,'accountConfirmed':False},ORIGIN))
+
+    def test_work_chrome_ai_requires_visible_sources(self):
+        row={'質問ID':'Q223','質問':'会社のAI研修先','観点':'研修'}
+        raw={'text':'公開情報から回答','links':['https://www.google.com/settings'],'searchVisible':True}
+        self.assertIsNone(browser.work_chrome_record('google-ai-mode',row,raw,ORIGIN))
+        raw['links']=['https://senpai-lab.com/']
+        self.assertIsNone(browser.work_chrome_record('chatgpt-web',row,{**raw,'searchVisible':False},ORIGIN))
+        record=browser.work_chrome_record('chatgpt-web',row,raw,ORIGIN)
+        self.assertEqual(record['検索状態'],'確認済み')
+        self.assertIn('https://senpai-lab.com/',record['回答'])
+
+    def test_work_chrome_record_validation_and_provider_prompt(self):
+        web={'検索ID':'S041','検索語':'明石 AI 研修'}
+        raw={'accountConfirmed':True,'results':[]}
+        self.assertIsNone(browser.work_chrome_record('google',web,raw,ORIGIN))
+        raw['results']=[{'url':'https://example.com/','title':'候補'}]
+        raw['captured_at']=0
+        record=browser.work_chrome_record('google',web,raw,ORIGIN)
+        self.assertEqual(record['observed_at'],'1970-01-01T09:00:00+09:00')
+        self.assertIsNone(record['overview_seen'])
+        self.assertIsNone(record['overview_official_link_observed'])
+        row={'質問ID':'Q267','質問':'AI研修先','観点':'研修'}
+        ai={'text':'公開情報の回答','links':['https://example.com/'],'searchVisible':True}
+        for provider in ('google-ai-mode','chatgpt-web'):
+            with self.subTest(provider=provider):
+                def native(root, mode, texts, deadline, checkpoint):
+                    expected = row['質問'] if provider=='google-ai-mode' else row['質問']+'\n\n'+browser.BUYER_INSTRUCTIONS
+                    self.assertEqual(texts,[expected])
+                    checkpoint([ai])
+                    return {'status':'ok','records':[ai],'detail':'検索結果取得済み'}
+                with patch.object(browser,'run_request',side_effect=native):
+                    result=browser.execute_work_chrome([row],provider,Path('/unused'),ORIGIN)
+                self.assertEqual(result['status'],'ok')
+        row['質問ID']='Q001'
+        with patch.object(browser,'run_request',return_value={'status':'ok','records':[{}],'detail':'検索結果取得済み'}) as native:
+            result=browser.execute_work_chrome([row],'chatgpt-web',Path('/unused'),ORIGIN)
+        self.assertEqual(result['status'],'partial')
+        self.assertEqual(native.call_args.args[2],[browser.PROMPT+row['質問']])
+
 
 if __name__=='__main__':
     unittest.main()

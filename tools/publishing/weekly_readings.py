@@ -276,8 +276,10 @@ def used_keys(context):
     # 手動記事が参照する出典だけを対象にし、FAQだけで扱った話題を一律に除外しない。
     ref_ids = set(re.findall(r"'([\w-]+)'", '\n'.join(re.findall(r'references:\s*\[([^\]]+)\]', context['articles']))))
     base = (DATA / 'evidence.ts').read_text()
-    urls = [url for ref, url in re.findall(r"'([^']+)':\s*\{\s*label:\s*'[^']*',\s*url:\s*'([^']+)'", base) if ref in ref_ids]
-    urls.extend(re.findall(r"\burl:\s*'([^']+)'", context['articles']))
+    urls = [url for _, ref, _, _, url in re.findall(
+        r"""(['"])([\w-]+)\1:\s*\{\s*label:\s*(['"]).*?\3,\s*url:\s*(['"])([^'"]+)\4""", base)
+        if ref in ref_ids]
+    urls.extend(url for _, url in re.findall(r"""\burl:\s*(['"])([^'"]+)\1""", context['articles']))
     urls.extend(source['url'] for row in context['weekly'] for source in row['sources'])
     return {key for url in urls if (key := source_key(url))}
 

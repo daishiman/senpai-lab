@@ -760,6 +760,7 @@ class WeeklyTest(Sandbox):
         youtube = {'key': 'youtube:abc', 'url': 'https://www.youtube.com/watch?v=abc', 'transcript': '目的から考える'}
         (run_dir / 'sources.json').write_text(json.dumps({
             'start': '2026-12-07', 'end': '2026-12-14', 'sources': [youtube], 'candidates': [youtube],
+            'sourceStart': '2026-11-14', 'feedback_rules': [{'id': 'test-rule'}],
             'missing': [{'title': 'note', 'url': None, 'reason': '取得失敗'}],
             'signals': [{'date': '2026-12-10', 'claims': ['目的を先に決める']}]}))
         old = self.private / 'weekly-readings/2026-12-07'
@@ -775,6 +776,8 @@ class WeeklyTest(Sandbox):
         self.assertEqual((kept['start'], kept['end'], kept['sources'], kept['candidates']),
                          ('2026-12-07', '2026-12-14', [youtube], [youtube]))
         self.assertEqual(kept['missing'][0]['reason'], '取得失敗')
+        self.assertEqual(kept['sourceStart'], '2026-11-14')
+        self.assertEqual(kept['feedback_rules'], [{'id': 'test-rule'}])
         self.assertNotIn('signals', kept)
         self.assertEqual(self.read('readings/2026-12-07/sources.json'),
                          {'start': None, 'end': None, 'sources': [], 'candidates': [], 'missing': []})
