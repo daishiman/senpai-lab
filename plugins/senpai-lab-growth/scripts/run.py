@@ -596,9 +596,9 @@ def main():
                 signals = archived.get('signals')
                 save(HISTORY / 'readings' / run.name / 'signals.json', signals if isinstance(signals, list) else [])
                 # 週次の評価が一次情報（YouTube・noteと文字起こし）と照らし合わせられるよう、照合済みの出典・
-                # 未使用の候補・取得できなかったものを残す。Xの主張はここに入れない。
-                kept = {key: archived.get(key) for key in ('start', 'end')}
-                kept.update({key: archived[key] if isinstance(archived.get(key), list) else [] for key in ('sources', 'candidates', 'missing')})
+                # 既出かどうかを含む候補・取得できなかったものを残す。Xの主張はここに入れない。
+                kept = {key: archived.get(key) for key in ('start', 'end', 'sourceStart')}
+                kept.update({key: archived[key] if isinstance(archived.get(key), list) else [] for key in ('sources', 'candidates', 'missing', 'feedback_rules', 'priority_search_intents', 'aio_priorities')})
                 save(HISTORY / 'readings' / run.name / 'sources.json', kept)
         if article_code:
             article_status, article_detail = 'failed', '記事の確認に失敗しました'

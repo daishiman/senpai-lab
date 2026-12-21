@@ -133,6 +133,14 @@ export const evidence = {
     label: 'YouTube｜AIの下書きと自分で直した文章の差分を次の投稿に生かす',
     url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=318s',
   },
+  'youtube-writing-volume': {
+    label: 'YouTube｜投稿本数とインプレッションの変化を振り返る（2:58〜）',
+    url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=178s',
+  },
+  'youtube-writing-results': {
+    label: 'YouTube｜複数SNSへの発信にかかる時間（7:02〜）',
+    url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=422s',
+  },
   'youtube-writing-background': {
     label: 'YouTube｜発信に自分の思いを乗せるために見直した経緯',
     url: 'https://www.youtube.com/watch?v=UZJ_awTyxM8&t=142s',
