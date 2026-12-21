@@ -871,22 +871,6 @@ const curatedFaqGroups = {
           "youtube-workflow-feedback-cycle",
           "youtube-akashi-question-format"
         ]
-      },
-      {
-        id: "publishing-next",
-        question: "発信を見て、自分の仕事で試したいと思ったら？",
-        answer: "自分の仕事で困っている点に近い読みものを探し、業務に合う方法を相談できます。",
-        references: [],
-        relatedLinks: [
-          {
-            href: "/articles/",
-            label: "AI活用の読みもの"
-          },
-          {
-            href: "/contact/",
-            label: "初回無料相談"
-          }
-        ]
       }
     ]
   },
