@@ -225,6 +225,26 @@ export const evidence = {
     label: 'note（2026年6月28日）｜業務の手順・機能・ナレッジを一つにまとめる',
     url: 'https://note.com/ishida_man/n/n064f479fc412',
   },
+  'note-minutes-adoption': {
+    label: 'note（2026年6月11日）｜企業での議事録作成支援の実績',
+    url: 'https://note.com/ishida_man/n/nd958cd5f42dd',
+    originalTitle: '初めての導入実績が、議事録の現場で出た',
+  },
+  'note-minutes-workflow': {
+    label: 'note（2026年2月18日）｜自身で構築・運用した議事録作成と共有の仕組み',
+    url: 'https://note.com/ishida_man/n/n8c49ce25cd47',
+    originalTitle: '議事録作成を完全自動化。Google Meet × Claude Codeで構築した仕組み',
+  },
+  'note-task-workflow': {
+    label: 'note（2026年1月26日）｜作業仕様と実行結果をつないだ開発の検証',
+    url: 'https://note.com/ishida_man/n/n803003cff9ed',
+    originalTitle: 'タスク仕様書×スキル200個で「完全放置」開発 ~~4機能の実装で20%のトークン消費で見えた課題と改善策~~',
+  },
+  'note-knowledge-consistency': {
+    label: 'note（2026年12月1日）｜蓄積した情報の矛盾を減らす運用',
+    url: 'https://note.com/ishida_man/n/n4843067455e2',
+    originalTitle: 'AIを使っていても、なかなか思うような回答が出てこない。矛盾をなくして答えが変わった理由',
+  },
   'note-harness-evaluation': {
     label: 'note（2026年7月4日）｜機械とAIで評価を分け、検証の流れを組み込む',
     url: 'https://note.com/ishida_man/n/na919df9a154b',

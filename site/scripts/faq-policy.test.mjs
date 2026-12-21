@@ -56,6 +56,28 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
     }
   }
 
+  const workflowsPage = await readFile(join(fixture, 'dist/services/workflows/index.html'), 'utf8')
+  for (const [record, servicePage, source] of [
+    ['minutes-adoption', adoptionPage, 'nd958cd5f42dd'],
+    ['ai-adoption-design-practice', adoptionPage, 'necb8a22fb290'],
+    ['minutes-workflow-practice', workflowsPage, 'n8c49ce25cd47'],
+    ['ai-evaluation-practice', workflowsPage, 'na919df9a154b'],
+    ['ai-task-workflow-practice', workflowsPage, 'n803003cff9ed'],
+    ['ai-knowledge-practice', workflowsPage, 'n4843067455e2'],
+  ]) {
+    const section = practice.match(new RegExp(`<section id="${record}"[\\s\\S]*?</section>`))?.[0]
+    assert.ok(section, record)
+    assert.ok(section.includes(`https://note.com/ishida_man/n/${source}`), record)
+    const category = record === 'minutes-adoption' ? '導入支援実績' :
+      record === 'ai-adoption-design-practice' ? '導入支援の設計・振り返り' : '自身の'
+    assert.ok(section.replace(/<[^>]*>/g, '').includes(category), record)
+    assert.ok(servicePage.includes(`/works/practice/#${record}`), record)
+  }
+  assert.doesNotMatch(practice, /50時間|月100件/)
+  assert.doesNotMatch(adoptionPage, /#minutes-workflow-practice/)
+  const home = await readFile(join(fixture, 'dist/index.html'), 'utf8')
+  assert.ok(home.includes('href="/works/practice/"'))
+
   const pages = (await readdir(join(fixture, 'dist'), { recursive: true }))
     .filter(path => path.endsWith('index.html'))
   for (const path of pages) {
