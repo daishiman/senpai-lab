@@ -34,7 +34,7 @@ const outline = [
     <div class="content-column">
 
       <section class="upcoming-workshops" aria-labelledby="next-lab-title">
-        <MotionHeading as="h2" motion="reveal" id="next-lab-title">次回のAI勉強会</MotionHeading>
+        <h2 id="next-lab-title">次回のAI勉強会</h2>
         {upcomingEvents.map(event => (
           <article class="panel workshop-announcement">
             <h3><SiteLink href={event.url} data-source-id={`peatix-event-${event.id}`} data-source-title=""><PhraseText text={event.title} /></SiteLink></h3>
