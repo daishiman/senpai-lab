@@ -317,7 +317,7 @@ function brandServiceSection(review) {
   if (!rows.length) return '<section><h2>自社サービスの説明確認</h2><p>指名質問の検索確認済み回答と公式情報の照合待ちです。</p></section>';
   const statuses = {correct: '適切', missing: '説明不足', incorrect: '誤り', unconfirmed: '未確認'};
   const actions = {information: '対象ページの説明を改善検討', source_check: '出典・再観測を確認', none: '確認済み'};
-  return `<section><h2>自社サービスの説明確認</h2><p class="muted">${escape(review.date ?? '')}の指名質問。会社・3サービス・追加説明の内容を公式情報と照合します。</p>${dataTable(['媒体', '全体判定', '確認項目', '公開情報の確認先', '次の対応'], rows.flatMap(row => list(row.checks).map(check => [row.provider, statuses[row.status] ?? '未確認', `${check.field}（${statuses[check.status] ?? '未確認'}）`, check.path, actions[check.action] ?? '確認待ち'])), {caption:'指名回答の説明確認', text:[2,3,4]})}</section>`;
+  return `<section><h2>自社サービスの説明確認</h2><p class="muted">${escape(review.date ?? '')}の指名質問。会社・3サービス・追加説明の内容を公式情報と照合します。</p>${dataTable(['媒体', '観測日時', '全体判定', '確認項目', '公開情報の確認先', '次の対応'], rows.flatMap(row => list(row.checks).map(check => [row.provider, row.observed_at ?? '未記録', statuses[row.status] ?? '未確認', `${check.field}（${statuses[check.status] ?? '未確認'}）`, check.path, actions[check.action] ?? '確認待ち'])), {caption:'指名回答の説明確認', text:[1,3,4,5]})}</section>`;
 }
 
 function aioQualitySection(quality) {

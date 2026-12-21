@@ -78,7 +78,8 @@ def record_for_review(record, origin):
     if quality['coverage'] != 'complete' or quality.get('confounded'):
         return None
     return {'observation_id': quality['observation_id'], 'provider': record.get('AI'),
-            'question': record.get('質問'), 'answer': record['回答'], 'quality': quality}
+            'question': record.get('質問'), 'answer': record['回答'], 'quality': quality,
+            'observed_at': record.get('取得終了') or record.get('取得開始')}
 
 
 def valid_results(result, inputs, reference):
@@ -166,7 +167,7 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
         if previous.get('status') == 'reviewed' and previous.get('input_version') == version:
             return previous
         write_json(path.parent / f'reference-{version}.json', reference)
-        payload = {'reference': reference, 'observations': [{key: row[key] for key in ('observation_id', 'provider', 'question', 'answer')} for row in rows]}
+        payload = {'reference': reference, 'observations': [{key: row[key] for key in ('observation_id', 'provider', 'question', 'answer', 'observed_at')} for row in rows]}
         evaluated = generator(path.parent / f'evaluation-{version}', PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), SCHEMA)
         if not valid_results(evaluated, rows, reference):
             raise ValueError('評価結果の範囲・引用・根拠の一致を確認できません')
@@ -178,7 +179,8 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
             return previous
     else:
         result.update(status='reviewed', detail='公式サービスページと回答を根拠照合しました。',
-                      rows=[{**row, 'provider': inputs[row['observation_id']]['provider']} for row in evaluated['results']],
+                      rows=[{**row, 'provider': inputs[row['observation_id']]['provider'],
+                              'observed_at': inputs[row['observation_id']]['observed_at']} for row in evaluated['results']],
                       reviewed_at=datetime.now(JST).isoformat())
     write_json(path, result)
     return result
@@ -191,7 +193,7 @@ def summary(history, day):
         codes = [check['status'] for check in entry['checks']]
         status = 'incorrect' if 'incorrect' in codes else 'missing' if 'missing' in codes else 'unconfirmed' if 'unconfirmed' in codes else 'correct'
         # 回答本文や根拠の原文は非公開記録に保持し、管理画面には判断に必要な項目を出す。
-        rows.append({'provider': entry['provider'], 'status': status, 'checks': [
+        rows.append({'provider': entry['provider'], 'observed_at': entry.get('observed_at'), 'status': status, 'checks': [
             {'field': FIELDS[check['field']], 'status': check['status'], 'path': check['path'],
              'action': ('none' if check['status'] == 'correct' else 'information' if check['public_status'] == 'gap' else 'source_check')}
             for check in entry['checks']]})
