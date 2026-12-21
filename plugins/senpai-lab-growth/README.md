@@ -63,6 +63,10 @@ python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" db         #
 
 `collect` と `weekly` は終了後に自動でDBへ取り込みます。`db` は手動で取り込み直します。取り込みは記録ファイルごとに処理し、変更のないファイルは読み飛ばします。読めない記録や行は飛ばして件数を表示し、正常な部分だけを取り込みます。飛ばしたものが残る記録ファイルは取り込み済みにせず、次回も読み直します。このとき `db` は終了コード 1 を返し、`weekly` の取り込みの段階は失敗として記録されます。DBファイルは `tools/growth/analytics_history.py` の日次の生データと共有します。表名が重ならないので、両方の取り込みは互いに影響しません。
 
+## クラウド改善と共通スキル
+
+[run-cloud-improvement](skills/run-cloud-improvement/SKILL.md) は、毎時の取得と日次の判断資料を使い、Macの電源に依存せず生成（prepare）・独立検収（review）・仕組みの評価（audit）を進める。既存ChatGPT契約の利用枠で実行し、クラウドタスクではGitHubの同じスキル正本を読み込む。Codex・Claude Codeではプラグインから利用できる。公開変更は本人確認・elegant-review・実際の差分・独立検収と必須CIを照合する。モデルの利用枠と機密情報の取得可否に従って、根拠不足は保留する。
+
 ## 3者の相互レビュー
 
 `scripts/cross_review.py` は Claude Code・Codex・Grok に同じ作業コピーを独立にレビューさせます。そのうえで Codex が統合と担当割り当てを行い、各担当が tmux の別セッションで改善し、最後に Codex が抜け漏れを確認します。
@@ -78,8 +82,8 @@ python3 plugins/senpai-lab-growth/scripts/cross_review.py --repo-root "$PWD" app
 - レビュー中の道具は読み取り系だけです。Claude Code は利用者設定・MCP・スラッシュコマンドを読み込みません。Grok は外部ツールの入口を塞ぎます。両者とも認証情報のフォルダと `knowledge/local/` の読み取りを拒否します。
 - Codex は通常の利用枠が60%未満の場合だけ動かします。どのAIもAPIキーを外した環境で実行します。
 - 本体への反映は、テストが合格し、Codexの抜け漏れ確認が `pass` で退行がない場合に限ります。保護対象（事業方針・料金・法務・`site/src/data/site.json`）の変更、割り当て外のファイル、`score()` を承認した版から変える差分は統合しません。式を変えるのは人だけです。
-- 独立レビューは[30思考法の正本](skills/run-cross-review/references/thinking-methods.json)を9・9・12件に分担し、具体的な適用・根拠・結論を保存します。最終確認は矛盾なし、漏れなし、整合性あり、依存関係整合の4条件を判定します。[公開サイトの再確認ガイド](skills/run-cross-review/references/site-review-guide.md)を共通で使います。
-- gate は各担当の成功、統合結果、4条件、30思考法、守ることの検査、検証記録とパッチの識別値を確かめます。反映時は作業ツリーの版も照合します。旧形式の記録は再検証が必要です。
+- 独立レビューは[30思考法の正本](skills/run-cross-review/references/thinking-methods.json)を9・9・12件に分担し、具体的な適用・根拠・結論を保存します。最終確認は[elegant-review](references/elegant-review.md)のG1〜G8を根拠・確認範囲付きで判定します。[公開サイトの再確認ガイド](skills/run-cross-review/references/site-review-guide.md)を共通で使います。
+- gate は各担当の成功、統合結果、8条件、30思考法、守ることの検査、検証記録とパッチの識別値を確かめます。反映時は作業ツリーの版も照合します。旧形式の記録は再検証が必要です。
 
 日次実行には `~/.senpai-lab/analytics-venv/bin/python3` を使用します。Google認証を接続した後に `tools/analytics/connect.py` で自社サイトに一致するプロパティを確認します。週次AI実行の有効化には追加クレジット自動購入がオフであることの確認が必要です。
 

@@ -9,9 +9,9 @@ Methods(g) == CASE g = "logic" -> 1..9
                 [] OTHER -> 19..30
 Coverage(groups) == UNION {Methods(g) : g \in groups}
 
-FourConditions == {"no-contradiction", "no-omission", "coherence", "dependencies"}
+EightConditions == {"G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"}
 LegacyChecks == {"tests", "gaps-pass", "no-missing", "no-regressions"}
-RequiredChecks == LegacyChecks \cup FourConditions \cup
+RequiredChecks == LegacyChecks \cup EightConditions \cup
     {"arrays-present", "agents-success", "gaps-exit", "coverage", "records-match", "protected"}
 
 (* Each verification outcome represents one observed failure class, or success.
@@ -110,7 +110,7 @@ AnalysisBeforeImprovement == (phase \in {"improve", "verified", "eligible", "app
 
 SafeApply == (phase = "applied") =>
     /\ analyzed = Groups
-    /\ FourConditions \subseteq checks
+    /\ EightConditions \subseteq checks
     /\ RequiredChecks \subseteq checks
     /\ patchVersion = verifiedVersion
     /\ approved

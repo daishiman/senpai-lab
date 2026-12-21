@@ -75,7 +75,8 @@
         "required": [
           "condition",
           "verdict",
-          "evidence"
+          "evidence",
+          "scope"
         ],
         "properties": {
           "condition": {
@@ -85,10 +86,14 @@
             "type": "string",
             "enum": [
               "pass",
-              "needs_work"
+              "fail",
+              "unconfirmed"
             ]
           },
           "evidence": {
+            "type": "string"
+          },
+          "scope": {
             "type": "string"
           }
         }

@@ -219,6 +219,14 @@ def validate(proposal, page, path, scope='overall', public_text=None):
     return {'title': title, 'description': description}
 
 
+def page_matches_override(page, override):
+    content = normalize(''.join(page.content))
+    return ((not override.get('title') or without_brand(page.title) == override['title'])
+            and (not override.get('description') or page.description == override['description'])
+            and (not override.get('intro') or normalize(override['intro']) in content)
+            and (not override.get('cta') or normalize(override['cta']) in content))
+
+
 def published_change(item, origin):
     """ローカル更新だけで検索改善の効果を判定しない。実際の公開HTMLと変更値を照合する。"""
     after = item.get('after')
@@ -229,11 +237,7 @@ def published_change(item, origin):
         if mime != 'text/html':
             return False
         page = Page(body.decode('utf-8'))
-        content = normalize(''.join(page.content))
-        return ((not after.get('title') or without_brand(page.title) == after['title'])
-                and (not after.get('description') or page.description == after['description'])
-                and (not after.get('intro') or normalize(after['intro']) in content)
-                and (not after.get('cta') or normalize(after['cta']) in content))
+        return page_matches_override(page, after)
     except (OSError, ValueError, TypeError, KeyError, UnicodeError):
         return False
 
