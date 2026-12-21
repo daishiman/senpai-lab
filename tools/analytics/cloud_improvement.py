@@ -19,7 +19,7 @@ from 週次レポート import search_report
 from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
 from insights import improvement_targets, rank
-from search_rounds import ranking_goals
+from search_rounds import ranking_goals, QUESTION_FIXED, questions
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
 
@@ -153,6 +153,59 @@ def priority_search(fetch, property_id, end):
     return result
 
 
+
+def rank_observations(client, database, day):
+    """Macの定点観測が同期済みなら、目標語と重点AI質問の記録だけを私的な資料へ渡す。"""
+    result = {'status': 'unavailable', 'date': None, 'updated_at': None, 'runs': [], 'google': [], 'ai': []}
+    try:
+        records = query(client, database, "SELECT payload_json,updated_at FROM analyses WHERE origin=? AND kind='insights' ORDER BY updated_at DESC LIMIT 1", ORIGIN)
+        if not records:
+            return result
+        payload = json.loads(records[0]['payload_json'])
+        cycle = payload['aio']['cycle']
+        cycle_day = date.fromisoformat(cycle['date'])
+        if payload['origin'] != ORIGIN or cycle_day > day:
+            return result
+        web = {row['id']: row['query'] for row in ranking_goals()['web']}
+        catalog = questions()
+        ai = {identifier: catalog[identifier]['質問'] for identifier in QUESTION_FIXED}
+        runs = [{key: row.get(key) for key in ('date', 'slot', 'status', 'finished_at', 'active')}
+                for row in cycle['runs'] if row.get('date') == cycle['date']]
+        google, ai_rows = [], []
+        for row in cycle['latest']:
+            identifier = row.get('id')
+            is_google = row.get('provider') == 'google' and row.get('kind') == 'web' and identifier in web
+            is_ai = row.get('kind') == 'ai' and identifier in ai
+            if not (is_google or is_ai):
+                continue
+            if row.get('query') != (web if is_google else ai)[identifier] or date.fromisoformat(row['date']) > cycle_day:
+                continue
+            observed = {key: row.get(key) for key in ('id', 'query', 'provider', 'date', 'slot', 'at', 'hit', 'position',
+                'result_count', 'overview_seen', 'overview_hit', 'candidate_position', 'citation_position', 'mentioned',
+                'search_context')}
+            observed['observation_status'] = 'current' if row['date'] == day.isoformat() else 'prior'
+            observed['history'] = [{key: item.get(key) for key in ('date', 'slot', 'hit', 'position', 'candidate_position')}
+                                   for item in row.get('history', [])]
+            if is_google:
+                # 旧記録も実画面の範囲に限る。検索条件が確認できない記録を地域全体の順位と解釈しない。
+                observed['search_context'] = observed['search_context'] or {
+                    'session': 'unknown', 'account': 'unconfirmed',
+                    'personalization': 'unconfirmed', 'scope': 'observed-results-only'}
+                google.append(observed)
+            else:
+                observed['quality'] = {key: row.get('quality', {}).get(key) for key in
+                                       ('citation', 'mention', 'coverage', 'recommendation', 'candidate',
+                                        'accuracy', 'comparison_review', 'confounded', 'observation_id',
+                                        'model', 'instruction_version', 'reviewed_at')}
+                ai_rows.append(observed)
+        result.update(status='current' if cycle_day == day else 'prior', date=cycle['date'], updated_at=records[0]['updated_at'],
+                      runs=runs, google=google, ai=ai_rows)
+    except ERRORS:
+        # 同期なし・形式不一致は未確認とし、確定集計の作成は継続する。
+        pass
+    return result
+
+
 def packet(client, database, now, analysis, results, commit):
     targets = improvement_targets(analysis['opportunities'], [], recent_changes(client, database, now.date()), now.date())
     executable = {target['id']: target for target in targets if target['executable']}
@@ -217,6 +270,7 @@ def run(env):
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)
     evidence['priority_search'] = priority_search(fetch, config['search_property'], search_end)
+    evidence['rank_observations'] = rank_observations(client, database, now.date())
     # 全資料を非公開D1に保存。公開CIログには個別集計・提案を出さない。
     query(client, database, '''INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES(?,?,?,?)
          ON CONFLICT(kind,record_key) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at''',

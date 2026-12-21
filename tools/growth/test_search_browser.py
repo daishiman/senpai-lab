@@ -23,6 +23,8 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertIsNone(error)
         self.assertTrue(result['official_link_observed'])
         self.assertTrue(result['overview_seen'])
+        self.assertEqual(result['search_context']['account'], 'unconfirmed')
+        self.assertEqual(result['search_context']['scope'], 'observed-results-only')
         page.url='https://www.google.com/sorry/index'
         self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
         page.url='https://www.google.com/search?q=test'
@@ -300,6 +302,8 @@ class SearchBrowserTest(unittest.TestCase):
         raw['captured_at']=0
         record=browser.work_chrome_record('google',web,raw,ORIGIN)
         self.assertEqual(record['observed_at'],'1970-01-01T09:00:00+09:00')
+        self.assertEqual(record['search_context']['account'], 'signed-in')
+        self.assertEqual(record['search_context']['personalization'], 'unconfirmed')
         self.assertIsNone(record['overview_seen'])
         self.assertIsNone(record['overview_official_link_observed'])
         row={'質問ID':'Q267','質問':'AI研修先','観点':'研修'}

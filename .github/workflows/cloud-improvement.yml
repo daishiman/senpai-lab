@@ -1,7 +1,7 @@
 name: Mac非依存の改善判断資料
 on:
   schedule:
-    # 日本時間19:15。21:00の改善判断より先に確定資料を準備する。
+    # 日本時間19:15。19:30の評価より先に確定資料を準備する。
     - cron: '15 10 * * *'
   workflow_dispatch:
 permissions:

@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -22,6 +22,7 @@ class DailyStore(Store):
     def __init__(self):
         super().__init__()
         self.db.execute('CREATE TABLE daily_aggregates(day TEXT,origin TEXT,scope TEXT,payload_json TEXT,updated_at TEXT,PRIMARY KEY(day,origin,scope))')
+        self.db.execute('CREATE TABLE analyses(end TEXT,origin TEXT,kind TEXT,payload_json TEXT,updated_at TEXT,PRIMARY KEY(end,origin,kind))')
 
 
 def ga_record(day, origin=cloud.ORIGIN):
@@ -122,6 +123,36 @@ class CloudImprovementTests(TestCase):
         actual = {'keys': [DAY.isoformat(), '明石 AI'], 'impressions': 3, 'clicks': 1, 'position': 1}
         duplicate = cloud.priority_search(lambda *_: {'rows': [actual, actual]}, 'sc-domain:senpai-lab.com', DAY)
         self.assertEqual(duplicate['status'], 'unavailable')
+
+    def test_rank_observations_keeps_confirmed_sources_and_staleness(self):
+        source = {'origin': cloud.ORIGIN, 'aio': {'cycle': {'date': DAY.isoformat(),
+            'runs': [{'date': DAY.isoformat(), 'slot': 19, 'status': 'partial', 'finished_at': NOW.isoformat()}],
+            'latest': [
+                {'id': 'S137', 'query': '明石 AI', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 3,
+                 'history': [{'date': DAY.isoformat(), 'position': 3}], 'leading': ['private irrelevant']},
+                {'id': 'S027', 'query': '兵庫 ai', 'kind': 'web', 'provider': 'web', 'date': DAY.isoformat(), 'position': 1},
+                {'id': 'Q265', 'query': cloud.questions()['Q265']['質問'], 'kind': 'ai', 'provider': 'google-ai-mode',
+                 'date': (DAY - timedelta(days=1)).isoformat(), 'candidate_position': None, 'quality': {'recommendation': False, 'citation': False, 'coverage': 'complete', 'observation_id': 'q-fixture'}},
+                {'id': 'S137', 'query': '別の検索語', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 1},
+            ]}}}
+        self.assertEqual(cloud.rank_observations(self.store, DB, DAY)['status'], 'unavailable')
+        self.store.db.execute('INSERT INTO analyses VALUES(?,?,?,?,?)', (DAY.isoformat(), cloud.ORIGIN, 'insights', json.dumps(source), NOW.isoformat()))
+        report = cloud.rank_observations(self.store, DB, DAY)
+        self.assertEqual((report['status'], len(report['google']), len(report['ai'])), ('current', 1, 1))
+        self.assertEqual(report['google'][0]['position'], 3)
+        self.assertEqual(report['google'][0]['search_context']['account'], 'unconfirmed')
+        self.assertEqual(report['google'][0]['search_context']['scope'], 'observed-results-only')
+        self.assertFalse(report['ai'][0]['quality']['citation'])
+        self.assertEqual(report['ai'][0]['quality']['coverage'], 'complete')
+        self.assertEqual(report['google'][0]['observation_status'], 'current')
+        self.assertEqual(report['ai'][0]['observation_status'], 'prior')
+        self.assertNotIn('leading', report['google'][0])
+        self.assertIsNone(report['ai'][0]['candidate_position'])
+        self.assertEqual(report['runs'][0]['status'], 'partial')
+        self.assertEqual(cloud.rank_observations(self.store, DB, DAY + timedelta(days=1))['status'], 'prior')
+        self.assertEqual(cloud.rank_observations(self.store, DB, DAY - timedelta(days=1))['status'], 'unavailable')
+        self.store.db.execute('UPDATE analyses SET payload_json=?', ('{}',))
+        self.assertEqual(cloud.rank_observations(self.store, DB, DAY)['status'], 'unavailable')
 
     def test_notification_is_self_only_idempotent_and_holds_uncertain(self):
         creds = {'type':'authorized_user','scopes': list(cloud.MAIL_SCOPES)}
