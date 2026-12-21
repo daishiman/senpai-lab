@@ -44,6 +44,7 @@ class InstallWeeklyTest(unittest.TestCase):
                 plist = plistlib.loads(path.read_bytes())
                 self.assertEqual(plist['StartCalendarInterval']['Hour'], hour)
                 self.assertEqual(plist['StartCalendarInterval']['Minute'], minute)
+                self.assertNotIn('Weekday', plist['StartCalendarInterval'])
                 self.assertEqual(plist['EnvironmentVariables']['PATH'].split(':')[:4], [str(home / '.grok/bin'), str(home / '.local/bin'), '/usr/local/bin', str(home / '.volta/bin')])
             self.assertEqual(sum('bootout' in call.args[0] for call in commands.call_args_list), 2)
 

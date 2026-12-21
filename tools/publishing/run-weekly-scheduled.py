@@ -13,8 +13,10 @@ from time import monotonic, sleep
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
+sys.path.insert(0, str(ROOT / 'tools/growth'))
 from monitor_common import PRIVATE, write_json
 from reconcile import JST
+from operating_schedule import article_due
 
 REPO = 'daishiman/senpai-lab'
 PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
@@ -44,12 +46,12 @@ def merge_article_pr(record_path):
     record = json.loads(record_path.read_text(encoding='utf-8'))
     if (record.get('status') != 'submitted' or record.get('mergedAt')
             or not all(record.get(name) for name in ('pr', 'branch', 'commit'))):
-        return
+        return False
     pr = record['pr']
     branch = record['branch']
     commit = record['commit']
     if not re.fullmatch(r'feat/weekly-\d{4}-\d{2}-\d{2}', branch):
-        return  # 週次記事用ではない過去の配信記録
+        return False  # 週次記事用ではない過去の配信記録
     fields = 'state,headRefOid,headRefName,baseRefName,files,mergedAt'
     info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
     paths = [item['path'] for item in info['files']]
@@ -57,7 +59,7 @@ def merge_article_pr(record_path):
             or not paths or not all(PUBLIC_UPDATE.fullmatch(path) for path in paths)):
         raise ValueError('検査対象の週次更新PRと一致しません')
     if 'site/src/data/weekly-readings.json' not in paths:
-        return  # 記事を含まない改善PRは、既存の運用と同じ扱い。
+        return False  # 記事を含まない改善PRは、既存の運用と同じ扱い。
     if info['state'] == 'OPEN':
         command('gh', 'pr', 'checks', pr, '--repo', REPO, '--required', '--watch', '--interval', '15', timeout=1200)
         command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
@@ -67,6 +69,17 @@ def merge_article_pr(record_path):
     record.update(mergedAt=info['mergedAt'], detail='検査に合格した週次記事PRをmainへ統合しました。公開CIで本番配信を検査します。')
     write_json(record_path, record)
     synchronize()
+    return True
+
+
+def article_merged_today(records, today):
+    for path in records:
+        record = json.loads(path.read_text(encoding='utf-8'))
+        if not re.fullmatch(r'feat/weekly-\d{4}-\d{2}-\d{2}', record.get('branch') or '') or not record.get('mergedAt'):
+            continue
+        if datetime.fromisoformat(record['mergedAt'].replace('Z', '+00:00')).astimezone(JST).date() == today:
+            return True
+    return False
 
 
 def merge_daily_pr(record_path):
@@ -228,10 +241,19 @@ def main():
         synchronize()
         history = ROOT / 'knowledge/local/releases'
         # 前回CIの待機中にMacが中断された場合も、記事PRを一度だけ扱う。
-        for path in sorted(history.glob('*.json'))[-3:]:
-            merge_article_pr(path)
+        day = datetime.now(JST).date()
+        records = sorted(history.glob('????-??-??.json'))
+        if article_merged_today(records, day):
+            print('本日の読みものの統合は完了しています。')
+            return 0
+        for path in records:
+            if merge_article_pr(path):
+                return 0  # 復旧した記事と新規記事を同じ日に重ねない。
+        if not article_due(day):
+            print('本日は読みものの編集予定日ではありません。')
+            return 0
         subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
-                        '--repo-root', str(ROOT), 'weekly', '--vault', str(args.vault)], cwd=ROOT, check=True)
+                        '--repo-root', str(ROOT), 'weekly', '--vault', str(args.vault), '--scheduled'], cwd=ROOT, check=True)
         today = history / f'{datetime.now(JST).date().isoformat()}.json'
         if today.is_file():
             merge_article_pr(today)

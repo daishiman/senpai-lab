@@ -421,7 +421,9 @@ function searchCycleSection(cycle) {
   const providerName = value => providerNames[value] || value;
   const runs = list(cycle.runs);
   const today = runs.filter(row => row.date === cycle.date);
-  const slots = list(cycle.scheduled_hours).map(hour => {
+  const scheduled = list(cycle.scheduled_hours);
+  const displayedHours = [...new Set([...scheduled, ...today.map(row => row.slot)])].sort((a,b)=>a-b);
+  const slots = displayedHours.map(hour => {
     const run = today.find(row => row.slot === hour);
     if (!run) return [`${hour}:00`,'未実施','—','—','—'];
     const providers = list(run.providers);
@@ -431,7 +433,8 @@ function searchCycleSection(cycle) {
     const web = primary.filter(row => ['web','google'].includes(row.provider));
     const counts = values => `${values.reduce((sum,row)=>sum+row.observed,0)}/${values.reduce((sum,row)=>sum+row.planned,0)}`;
     const state = run.status === 'ok' ? '取得完了' : run.status === 'running' ? '実行中' : '一部未確認';
-    return [`${hour}:00`,run.active === false ? `旧条件・${state}` : state,counts(ai),counts(web),fallback.length ? counts(fallback) : '—'];
+    const extra = run.mode === 'supplemental' ? '追加・' : run.mode === 'catchup' ? '欠測補完・' : '';
+    return [`${hour}:00`,`${extra}${run.active === false ? `旧条件・${state}` : state}`,counts(ai),counts(web),fallback.length ? counts(fallback) : '—'];
   });
   const byRun = runs.slice().reverse().flatMap(run=>list(run.providers).map(row=>[
     `${run.date} ${run.slot}:00`,providerName(row.provider),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
@@ -467,7 +470,7 @@ function searchCycleSection(cycle) {
   const contact = period => period?.contact_link ? `${number(period.contact_link.actions)} / ${number(period.contact_link.views)}` : '未確認';
   if (object(metrics.ga4)) metricRows.push(['トップの相談リンク（クリック / 表示）',contact(ga.previous),contact(ga.current),'取得条件に合わせた比較']);
   const failures = today.flatMap(run=>Object.entries(object(run.failures)?run.failures:{}).map(([key,value])=>[`${run.slot}:00`,providerName(key),value]));
-  return `<section id="search-cycle"><h2>1日3回の検索と日次改善</h2>
+  return `<section id="search-cycle"><h2>1日${scheduled.length || 1}回の定点検索と日次改善</h2>
   <p>ChatGPT・Gemini・Claude・Grok・Google AIモードを優先。通常検索はGoogleで観測し、未取得分は既存の利用枠で補完します。</p>
   ${dataTable(['時刻','検索の状態','Web版AI 確認/予定','Google検索 確認/予定','補完 確認/予定'],slots,{text:[1,2,3,4]})}
   ${regional.length ? `<details class="more" open><summary>明石・神戸・兵庫県の上位掲載目標</summary><p class="muted">明石を第一優先に、神戸・兵庫県も毎回観測します。AIは回答本文から候補番号と公式URLを確認できた件数で集計し、通常検索は取得した掲載順を使います。公式URLの未掲載件数と順位確認件数を区別します。補完検索はGoogleの実順位と区別します。</p>${dataTable(['地域','媒体','観測件数','公式URLあり','公式URLなし','順位確認数','1番目の確認'],regional.map(row=>[row.region,providerName(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1]})}</details>` : ''}
@@ -507,17 +510,19 @@ function essenceSection(essence, readings) {
     const values = Object.values(object(checks) ? checks : {});
     return values.length ? `評価 ${values.filter(value => value === true).length}/${values.length}項目合格` : '評価 未実施';
   };
-  const timeline = readings.length ? `<ol class="timeline">${readings.map(row => `<li><p class="when">${escape(row.weekEnd)}週 ${state(row.status, READING)}</p>
+  const timeline = readings.length ? `<ol class="timeline">${readings.map(row => `<li><p class="when">${escape(row.weekEnd)}（対象期間終了） ${state(row.status, READING)}</p>
     <h4>${slug(row.slug) && row.title ? `<a href="/articles/${row.slug}/">${escape(row.title)}</a>` : escape(row.title || row.detail || '記事は未作成です')}</h4>
     ${row.coreMessage ? `<blockquote class="core"><small>この記事で伝えたいこと</small>${escape(row.coreMessage)}</blockquote>` : ''}
     <p class="muted">一次情報 ${number(row.sources)}件・${passed(row.checks)}・Xの主張 ${number(list(row.signals).length)}件</p></li>`).join('')}</ol>`
-    : '<p class="muted">週次記事の記録はまだありません。</p>';
+    : '<p class="muted">読みものの記録はまだありません。</p>';
   const claims = list(essence.x_claims);
+  const schedule = essence.schedule || {};
+  const scheduleText = schedule.next_article ? `<p>記事の更新目安 ${schedule.article_interval === 3 ? '3日に1回' : '週1回'}・次の編集予定 ${escape(schedule.next_article)}</p><p class="muted">${schedule.theme ? `重点テーマ ${escape(schedule.theme)}・` : ''}効果の評価予定 ${list(schedule.review_dates).map(escape).join('・')}</p>` : '';
   return `<section id="essence"><h2>記事と本質メッセージ</h2><div class="split">
     <div class="essence"><h3>このサイトが伝えること</h3><p>主力サービス <strong>${escape(essence.main_service ?? '—')}</strong></p>
       <h4>運用原則</h4><ul>${list(essence.principles).map(item => `<li>${escape(item)}</li>`).join('')}</ul>
       <h4>Xで語られている論点</h4><p class="muted">次の記事テーマの候補です。根拠には使いません。</p>${claims.length ? `<ul class="chips">${claims.map(item => `<li class="chip">${escape(item)}</li>`).join('')}</ul>` : '<p class="muted">まだ記録がありません。</p>'}</div>
-    <div><h3>週次記事の記録</h3>${timeline}</div></div></section>`;
+    <div><h3>読みものの更新記録</h3>${scheduleText}${timeline}</div></div></section>`;
 }
 
 function effectParagraph(effect) {

@@ -276,7 +276,7 @@ test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正デ�
   assert.doesNotMatch(actions, /id="action-bad|ほかの施策/);
   assert.match(page(input,'aio'), /初回の観測待ち/);
   assert.match(page(input,'trend'), /日次集計の初回保存を待っています/);
-  assert.match(page(input,'essence'), /週次記事の記録はまだありません/);
+  assert.match(page(input,'essence'), /読みものの記録はまだありません/);
   assert.match(page(input,'improvements'), /改善の記録はまだありません/);
   const system=page(input,'system');
   assert.match(system, /有効（定額枠の確認後に実行）/);
@@ -703,6 +703,22 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
   assert.match(rendered,/神戸.*3\.25/);
   assert.match(rendered,/公式URL 2番目（回答内URL順）/);
   assert.match(rendered,/未観測の重点.*Gemini.*未確認/);
+});
+
+test('1日1回の定点と必要時の追加観測を混同せず、読みものの予定を表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.cycle = {date:'2026-12-28', scheduled_hours:[13], runs:[
+    {date:'2026-12-28',slot:13,status:'ok',active:true,mode:'routine',providers:[{provider:'google',role:'primary',planned:14,observed:14,hits:3}]},
+    {date:'2026-12-28',slot:19,status:'ok',active:true,mode:'supplemental',providers:[{provider:'google',role:'primary',planned:2,observed:2,hits:1}]}
+  ]};
+  const rendered = page(input,'aio');
+  assert.match(rendered,/1日1回の定点検索と日次改善/);
+  assert.match(rendered,/13:00.*14\/14/);
+  assert.match(rendered,/19:00.*追加・取得完了.*2\/2/);
+  input.insights.essence.schedule = {article_interval:3,next_article:'2026-12-30',theme:'具体的な実践',review_dates:['2027-01-20']};
+  const readings = page(input,'essence');
+  assert.match(readings,/3日に1回.*2026-12-30/);
+  assert.match(readings,/2027-01-20/);
 });
 
 test('認証済み情報のつながり画面は公開版の資産を取得し、失敗時も表示できる', async t => {

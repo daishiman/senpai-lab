@@ -147,11 +147,15 @@ class WeeklyReadingTest(unittest.TestCase):
         self.assertEqual(weekly.week_end(date(2026, 12, 21)), date(2026, 12, 21))
         self.assertIsNone(weekly.week_rejection(date(2026, 12, 14), today))
         self.assertEqual(weekly.week_rejection(date(2026, 12, 21), today), '未来の週は公開できません')
-        self.assertEqual(weekly.week_rejection(date(2026, 12, 16), today), '週の境界（月曜日）ではありません')
+        self.assertEqual(weekly.week_rejection(date(2026, 12, 16), today), '編集予定日ではありません')
         previous = [{'weekEnd': '2026-12-07'}, {'weekEnd': 'not-a-date'}, 'invalid', {'weekEnd': '2026-12-28'}]
         self.assertFalse(weekly.overlaps_published(date(2026, 12, 14), previous))
         self.assertTrue(weekly.overlaps_published(date(2026, 12, 14), [{'weekEnd': '2026-12-14'}]))
         self.assertTrue(weekly.overlaps_published(date(2026, 12, 16), [{'weekEnd': '2026-12-14'}]))
+        self.assertIsNone(weekly.week_rejection(date(2026, 12, 24), date(2026, 12, 24)))
+        self.assertFalse(weekly.overlaps_published(date(2026, 12, 24), [{'weekEnd': '2026-12-21'}], start=date(2026, 12, 21)))
+        self.assertFalse(weekly.overlaps_published(date(2026, 12, 27), [{'weekEnd': '2026-12-24', 'periodStart': '2026-12-21'}], start=date(2026, 12, 24)))
+        self.assertTrue(weekly.overlaps_published(date(2026, 12, 27), [{'weekEnd': '2026-12-24', 'periodStart': '2026-12-21'}], start=date(2026, 12, 23)))
         self.assertEqual(weekly.read_json_object(Path('missing-status.json')), {})
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / 'status.json'

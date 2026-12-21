@@ -166,6 +166,7 @@ def main():
     weekly.add_argument('--vault', type=Path, required=True)
     weekly.add_argument('--prepare-only', action='store_true')
     weekly.add_argument('--as-of')
+    weekly.add_argument('--scheduled', action='store_true', help='編集予定日に限って定期実行する')
     sub.add_parser('status')
     cloudflare = sub.add_parser('cloudflare', help='Cloudflare公式RSS・仕様・料金を取得し、前回との差分と再評価記録を保存する')
     cloudflare.add_argument('--force', action='store_true', help='正常に取得済みの日でも再取得する')
@@ -224,6 +225,10 @@ def main():
         return int(db_stage(counts)[0] != 'ok')
 
     now = datetime.now(ZoneInfo('Asia/Tokyo'))
+    from operating_schedule import article_period, article_due
+    if args.command == 'weekly' and args.scheduled and not as_of and not article_due(now.date()):
+        print('本日は読みものの編集予定日ではありません。')
+        return 0
     config = PRIVATE / 'analytics.json'
     settings = json.loads(config.read_text()) if config.exists() else {}
     ai_config = PRIVATE / 'weekly-readings.json'
@@ -274,7 +279,7 @@ def main():
                     failed = True
             else:
                 print(scope, '初回実行待ち')
-        for label, pattern in (('日次検索3回', 'aio/intraday/*/*/status.json'), ('統合改善', 'search-cycle/*/status.json')):
+        for label, pattern in (('日次検索', 'aio/intraday/*/*/status.json'), ('統合改善', 'search-cycle/*/status.json')):
             files = sorted(HISTORY.glob(pattern))
             if files:
                 current = read_json(files[-1]) or {}
@@ -539,8 +544,8 @@ def main():
         collect_cloudflare()
     # 検索の確定期間が週内で変わっても、１週の改善は１件まで。
     end = search_end - timedelta(days=(search_end.weekday() + 1) % 7)
-    # 記事の対象週は日本時間の月曜日（weekly_readings.week_end と同じ）。検索の集計週とは別に持つ。
-    article_end = now.date() - timedelta(days=now.date().weekday())
+    # 記事の編集期間は検索の集計週とは別に持つ。
+    _, article_end = article_period(now.date())
     ledger_path = HISTORY / 'operations' / f'weekly-{end.isoformat()}.json'
     stages = load_stages(ledger_path)
     full = not args.prepare_only
@@ -612,7 +617,7 @@ def main():
     cycle_enabled = cycle_settings(PRIVATE).get('enabled') is True
     ready = True
     if plan['observation'] and cycle_enabled:
-        remember(ledger_path, stages, 'observation', 'not_applicable', '1日3回の検索ジョブへ移行済み')
+        remember(ledger_path, stages, 'observation', 'not_applicable', '日次検索ジョブへ移行済み')
     elif plan['observation']:
         from aio_observations import observe_week
         ready = bool(observe_week(root, HISTORY, origin, end, prepare_only=preparation))

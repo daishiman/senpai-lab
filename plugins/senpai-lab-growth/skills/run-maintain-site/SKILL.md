@@ -101,7 +101,7 @@ senpai-lab のサイトを継続運用するためのスキル。GA4・Search Co
 - **禁則**: 事業の事実を書き換えない、根拠のない成果・料金・事例を作らない、外部 AI の回答を根拠にしない、API キーで AI を動かさない、管理データを Git・公開 HTML に出さない。全項目は「守ること」にある。
 - **ゴール**: 利用者が、いま何が観測されていて、次に何をするか（誰が・どの根拠で・どの指標で確かめるか）を報告1つで決められる状態。
 - **出力**: `knowledge/local/maintain-site/<実行ID>/` に `baseline.json`（作業前の保護対象のハッシュ値）と `report.json`（`schemas/run-report.schema.json`）。あわせて `insights`・`db`・`weekly --prepare-only` が `knowledge/local/` の下に書く記録。どれも Git の外に置く。
-- **境界**: 実行するのは `status`・`measurement-refresh`・`insights`・`db`・`cloudflare`・`weekly --prepare-only` と `check_invariants.py`・`check_report.py` だけ。`collect` と準備だけでない `weekly` は定期ジョブ（毎日 10:30・毎週月曜 8:00）が受け持つ。外部への影響（準備・通常実行・機能ブランチ・PR・配信の保留・X の原稿が公開未確認であること）と検証用の `--as-of` は、`references/operations.md` にまとめてある。
+- **境界**: 実行するのは `status`・`measurement-refresh`・`insights`・`db`・`cloudflare`・`weekly --prepare-only` と `check_invariants.py`・`check_report.py` だけ。`collect` と準備だけでない `weekly` は定期ジョブ（毎日 10:30・読みものの編集予定日 8:00（最初30日間は3日ごと、以降は月曜））が受け持つ。外部への影響（準備・通常実行・機能ブランチ・PR・配信の保留・X の原稿が公開未確認であること）と検証用の `--as-of` は、`references/operations.md` にまとめてある。
 - **事業の前提**: 主力は AI による業務の仕組み化。明石を拠点とした兵庫県内・大阪市周辺の中小企業支援、課題解決を重視する事業方針、料金、個人情報の扱い、公開できる実績は `site/src/data/site.json` などの確認済みデータを正本とする。
 
 <!-- runtime-root-contract:v1 -->
@@ -138,7 +138,7 @@ Claude Code の事前許可（`allowed-tools`）に一致するのは、`python3
 | db | `run.py --repo-root "$REPO" db` | `knowledge/local/analytics-history.sqlite3` と監視項目ごとの最新状況 | 終了コード0。読めない記録か読めない行があると終了コード1になる。件数とファイルを報告の `blocked` に残して先へ進む。DB に書けないときも1で、そのときは理由を残す |
 | cloudflare | `run.py --repo-root "$REPO" cloudflare` で公式資料の更新・未判断項目を確認する。当日正常取得済みなら再利用する | `knowledge/local/cloudflare-updates/` | URL・日時・適用条件・費用・権限・未検収の理由を記録する |
 | weekly-prepare | `run.py --repo-root "$REPO" weekly --prepare-only --vault "$VAULT"` | `knowledge/local/readings/`・`aio/`・`improvements/`・`analysis/`・`insights/` と `analytics-history.sqlite3` | Vault のパスが分かっている |
-| weekly-essence | `prompts/R3-weekly-essence.md` で今週の候補を確かめる（`{{week}}` は今週の月曜日。JST の `YYYY-MM-DD` で、`readings/` のフォルダ名と同じ） | 報告の `weekly` | `ready`・`needs_work`・`skip` のどれかに決まった |
+| weekly-essence | `prompts/R3-weekly-essence.md` で今週の候補を確かめる（`{{week}}` は直近の編集期間終了日。JST の `YYYY-MM-DD` で、`readings/` のフォルダ名と同じ） | 報告の `weekly` | `ready`・`needs_work`・`skip` のどれかに決まった |
 | report | `prompts/R2-report.md` で `$RUN/report.json` を書く | `report.json` | `schemas/run-report.schema.json` の形で書けた |
 | report-check | `check_report.py --repo-root "$REPO" "$RUN/report.json"` | 検査結果の JSON | 終了コード0（入れ子までスキーマどおり、施策が最新の insights の上位から記録の順・文言どおり、担当が automation と対応、`source` が実在）。1（検査の不合格）は記録して先へ進み、評価者の `needs_work` で report へ戻る。2（入力の誤り）は止める |
 | invariants | `check_invariants.py --repo-root "$REPO" check --baseline "$RUN/baseline.json"` | 検査結果の JSON | 終了コード0 |
