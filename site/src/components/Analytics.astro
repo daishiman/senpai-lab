@@ -33,6 +33,7 @@ const { measurementId } = Astro.props
     const status = settings.querySelector<HTMLElement>('[data-analytics-status]')
     const header = document.querySelector<HTMLElement>('.site-header')
     const dock = document.querySelector<HTMLElement>('.social-dock')
+    const followPrompt = dock?.querySelector<HTMLElement>('[data-sns-follow-prompt]')
     const pageLocation = location.origin + location.pathname
     // SNSごとの正規ドメイン。www. やPeatixのグループなどのサブドメインも同じSNSとして数える。
     const publicationDomains = {
@@ -47,6 +48,8 @@ const { measurementId } = Astro.props
     }
     type PublicationChannel = keyof typeof publicationDomains
     const seenPublicationChannels = new Set<PublicationChannel>()
+    let seenFollowPrompt = false
+    let clickedFollowPrompt = false
     let publicationObserver: IntersectionObserver | undefined
     let preference: 'allow' | 'deny' | null = null
     let canRememberChoice = true
@@ -98,9 +101,23 @@ const { measurementId } = Astro.props
         && publicationDomains[channel].some(domain => hostname === domain || hostname.endsWith(`.${domain}`))) return channel
     }
 
+    // 右の案内が実際に見えるページだけを、表示・最初の外部リンククリック各1回で計測する。
+    function recordFollowPrompt() {
+      if (!followPrompt || !canRecordVisibleContent() || !followPrompt.getClientRects().length) return false
+      const bounds = followPrompt.getBoundingClientRect()
+      if (getComputedStyle(followPrompt).visibility !== 'visible' || bounds.top < 0 || bounds.bottom > innerHeight
+        || bounds.left < 0 || bounds.right > innerWidth) return false
+      if (!seenFollowPrompt) {
+        seenFollowPrompt = true
+        gtag('event', 'sns_follow_prompt_view')
+      }
+      return true
+    }
+
     function watchVisibleContent() {
       const { top, bottom } = contentViewportInsets(header, dock)
       interest.observe(top, bottom)
+      recordFollowPrompt()
       publicationObserver?.disconnect()
       if (!canRecordVisibleContent() || typeof IntersectionObserver === 'undefined') return
       // 常に見えているSNS欄は表示の回数に数えず、本文とフッターのSNSリンクだけを数える。クリックはどこでも数える。
@@ -246,6 +263,10 @@ const { measurementId } = Astro.props
         gtag('event', 'contact_channel_click', { contact_channel: link.dataset.contactChannel })
       } else if (channel) {
         gtag('event', `${channel}_outbound_click`)
+        if (dock?.contains(link) && !clickedFollowPrompt && recordFollowPrompt()) {
+          clickedFollowPrompt = true
+          gtag('event', 'sns_follow_prompt_click')
+        }
       } else if (target.origin === location.origin && target.pathname === '/contact/' && location.pathname !== '/contact/') {
         gtag('event', 'contact_guide_click')
       } else if (target.origin === location.origin && /^#faq-[a-z0-9-]+$/.test(target.hash)) {

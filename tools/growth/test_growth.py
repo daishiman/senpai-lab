@@ -2,6 +2,7 @@ from datetime import date, timedelta
 import json
 from pathlib import Path
 import sqlite3
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -65,6 +66,28 @@ class GrowthTest(unittest.TestCase):
                 payload, = connection.execute('SELECT payload_json FROM daily_aggregates WHERE scope="ga4"').fetchone()
             self.assertEqual(count, 1)
             self.assertNotIn('private@example.com', payload)
+
+    def test_profile_retry_keeps_measured_rows_in_json_and_sqlite(self):
+        with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder) / 'local'):
+            day = date(2026, 12, 20)
+            origin = 'https://senpai-lab.com'
+            data = dict(totals=[], sources=[], entry=[], pages=[], events=[], limited=[], timezones={'Asia/Tokyo'})
+            measured = {'status': 'ok', 'rows': [[['Chrome'], [3, 2]]]}
+            knowledge.archive_ga(day, origin, {**data, 'visitor_profile': {'browsers': measured}})
+            knowledge.archive_ga(day, origin, {**data, 'visitor_profile': {'browsers': {'status': 'unavailable', 'rows': []}}})
+            knowledge.archive_ga(day, origin, data)
+            extended = {'property': 'website', 'searchType': 'web', 'scope': 'overall', 'dimensions': ['country', 'device'],
+                        'status': 'ok', 'rows': [{'keys': ['jpn', 'MOBILE'], 'impressions': 5, 'clicks': 1}]}
+            knowledge.archive_search(day, origin, 'overall', SimpleNamespace(limited=False, rows=[], extended=[extended]))
+            knowledge.archive_search(day, origin, 'overall', SimpleNamespace(limited=False, rows=[], extended=[{**extended, 'status': 'no_rows', 'rows': []}]))
+            knowledge.archive_search(day, origin, 'overall', SimpleNamespace(limited=False, rows=[]))
+            with sqlite3.connect(knowledge.HISTORY / 'analytics-history.sqlite3') as connection:
+                records = dict(connection.execute('SELECT scope, payload_json FROM daily_aggregates'))
+            self.assertEqual(json.loads(records['ga4'])['visitor_profile']['browsers'], {**measured, 'latest_status': 'unavailable'})
+            self.assertEqual(json.loads(records['overall'])['extended'], [{**extended, 'latest_status': 'no_rows'}])
+            for scope, payload in records.items():
+                archived = json.loads((knowledge.HISTORY / 'daily' / day.isoformat() / f'{scope}.json').read_text())
+                self.assertEqual(archived, json.loads(payload))
 
     def test_ga_empty_reports_remain_unknown_and_show_successful_collection(self):
         with TemporaryDirectory() as folder, patch.object(knowledge, 'HISTORY', Path(folder) / 'local'):

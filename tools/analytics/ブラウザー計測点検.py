@@ -99,10 +99,19 @@ def check_links(page, url):
     # SNSのアイコンは常に見えるため、表示だけでは記録しない（押した時だけ記録する）。
     dock_is_bar = page.locator('.social-dock').evaluate(
         "(dock) => { const box = dock.getBoundingClientRect(); return box.width > box.height }")
+    follow_prompt = page.locator('[data-sns-follow-prompt]')
+    footer_guide = page.locator('.footer-social-guide')
     if dock_is_bar:
         expect_once(page, "interest_view_dock_contact")
+        expect(follow_prompt).to_be_hidden()
+        expect(footer_guide).to_be_visible()
+        assert "sns_follow_prompt_view" not in events(page)
     else:
         assert "interest_view_dock_contact" not in events(page)
+        expect(follow_prompt).to_be_visible()
+        expect(footer_guide).to_be_hidden()
+        expect_once(page, "sns_follow_prompt_view")
+    assert "sns_follow_prompt_click" not in events(page)
     assert not {"linkedin_link_impression", "facebook_link_impression"} & set(events(page)), events(page)
     for key in ("home_harness_detail", "home_harness_price"):
         page.locator(f'[data-interest-link="{key}"]').evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
@@ -160,13 +169,20 @@ def check_links(page, url):
     dock_youtube.click()
     expect_once(page, "youtube_outbound_click")
     if dock_is_bar:
+        assert not {"sns_follow_prompt_view", "sns_follow_prompt_click"} & set(events(page))
         page.locator('[data-interest-link="dock_contact"]').click()
         expect_once(page, "interest_click_dock_contact")
         assert event_parameters(page, "interest_click_dock_contact").get("link_destination") == "/contact/"
+    else:
+        expect_once(page, "sns_follow_prompt_click")
+        dock_youtube.click()
+        expect_once(page, "sns_follow_prompt_view")
+        expect_once(page, "sns_follow_prompt_click")
     page.locator('[data-analytics-choice="deny"]').click()
     before = events(page)
     header.focus()
     page.keyboard.press("Enter")
+    dock_youtube.evaluate("link => link.click()")
     page.wait_for_timeout(150)
     assert events(page) == before
 

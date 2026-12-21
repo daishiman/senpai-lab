@@ -45,8 +45,16 @@ def main():
                         assert page.get_by_role('heading', name=expected, exact=True).first.is_visible(), view
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px {view}で横にあふれます'
                         assert page.locator('nav a[aria-current="page"]').count() >= 1
-                    for view, heading in [('trend','過去の推移'), ('traffic','閲覧の増減'), ('reach','認知と相談'), ('destinations','クリック先'), ('search','検索'), ('aio','AI引用'), ('audience','閲覧の様子'), ('contacts','問い合わせ'), ('people','顧客'), ('actions','次の施策'), ('essence','記事と本質'), ('journey','情報のつながり'), ('improvements','改善の記録'), ('system','稼働状況')]:
+                    for view, heading in [('trend','過去の推移'), ('traffic','閲覧の増減'), ('reach','認知と相談'), ('destinations','クリック先'), ('search','検索'), ('aio','AI引用'), ('audience','訪問者の傾向'), ('contacts','問い合わせ'), ('people','顧客'), ('actions','次の施策'), ('essence','記事と本質'), ('journey','情報のつながり'), ('improvements','改善の記録'), ('system','稼働状況')]:
                         open_view(view, heading)
+                    open_view('audience','訪問者の傾向')
+                    assert page.get_by_role('heading',name='訪問される時間と曜日').is_visible()
+                    assert page.get_by_role('table',name='地域別の入口ページ').is_visible()
+                    assert '兵庫県' in page.get_by_role('table',name='地域別の入口ページ').inner_text()
+                    page.get_by_role('link',name='直近28日',exact=True).click()
+                    assert 'audience_range=28' in page.url
+                    assert page.get_by_role('table',name='国・端末別の検索語').is_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 訪問者の傾向で横にあふれます'
                     open_view('actions','次の施策')
                     cards = page.locator('.actions .action')
                     if cards.count() >= 2:

@@ -53,9 +53,29 @@ const scopesV2 = structuredClone(snapshot.scopes);
 scopesV2.ga4.previous = { ...scopesV2.ga4.previous, sessions: 40, pages: { '/services/': { views: 96, seconds_per_view: 28 } } };
 scopesV2.overall.previous = { '/': [180, 9], '/services/': [120, 4] };
 scopesV2.generativeAi.previous = { '/': [8, 1] };
+// 訪問者属性の合成値。取得状況・入口・時間帯の表示をブラウザーでも検証する。
+const visitorRecord = (keys, sessions=6, engaged_sessions=4) => ({
+  days:{ok:1,no_rows:1,limited:1,unavailable:1,missing:3,retained:1},total:sessions,row_count:1,
+  rows:[{keys,sessions,engaged_sessions}],
+});
+const visitorSearch = (keys) => ({days:{ok:1,no_rows:2,limited:0,unavailable:0,missing:4},total:20,row_count:1,rows:[{keys,impressions:20,clicks:3}]});
+const visitorPeriod = length => ({
+  length,ga_start:'2026-12-14',ga_end:'2026-12-20',search_start:'2026-12-11',search_end:'2026-12-17',
+  ga:{
+    countries:visitorRecord(['Japan']),regions:visitorRecord(['Japan','Hyogo']),cities:visitorRecord(['Japan','Hyogo','Akashi']),
+    browsers:visitorRecord(['Safari']),operating_systems:visitorRecord(['iOS']),channels:visitorRecord(['Organic Search']),
+    sources:visitorRecord(['google','organic']),landings:visitorRecord(['/services/']),
+    hours:visitorRecord(['21']),region_landings:visitorRecord(['Japan','Hyogo','/services/']),
+    channel_landings:visitorRecord(['Organic Search','/services/']),source_landings:visitorRecord(['google','organic','/services/']),
+  },
+  search:{country_devices:visitorSearch(['jpn','MOBILE']),country_device_queries:visitorSearch(['jpn','MOBILE','明石 AI'])},
+  timing:{timezone:'Asia/Tokyo',weekdays:Array.from({length:7},(_,weekday)=>({weekday,days:weekday===6?1:0,slots:weekday===6?[0,0,0,6]:[0,0,0,0]}))},
+});
+export const visitorFixture = {periods:{'7':visitorPeriod(7),'28':visitorPeriod(28)}};
 export const snapshotV2 = {
   ...structuredClone(snapshot), version: 2, trend, scopes: scopesV2,
   insights: {
+    audience: visitorFixture,
     end: searchEnd,
     recommendations: [
       recommendation('ctr-1a2b3c4d', 'search', '検索', '/services/ の検索結果の見出しを見直す', 82, 'auto', '自動で実行', 'small'),

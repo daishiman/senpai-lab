@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError
 
 
-INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'aio', 'readings', 'improvements', 'essence', 'system', 'ai', 'history')
+INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'audience', 'aio', 'readings', 'improvements', 'essence', 'system', 'ai', 'history')
 
 
 def load_sync_credentials(config_path, root, origin):

@@ -22,6 +22,7 @@ REPORTS = (
     ('discover', 'generativeAi', ('page',)),
 )
 PLATFORMS = {'youtube', 'x', 'instagram', 'tiktok'}
+WEBSITE_REPORTS = (('web', 'overall', ('country', 'device', 'query')),)
 
 
 def properties(web_property, platform_properties):
@@ -70,7 +71,8 @@ def collect_extended(fetch, web_property, origin, day, platform_properties):
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return {**record, 'status': 'unavailable', 'detail': '取得または応答確認に失敗'}
 
-    jobs = [(name, property_id, spec) for name, property_id in targets.items() for spec in REPORTS]
+    jobs = [(name, property_id, spec) for name, property_id in targets.items()
+            for spec in REPORTS + (WEBSITE_REPORTS if name == 'website' else ())]
     with ThreadPoolExecutor(max_workers=4) as pool:
         return list(pool.map(collect, jobs))
 

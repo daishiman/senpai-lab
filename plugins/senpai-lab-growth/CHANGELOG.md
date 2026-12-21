@@ -2,6 +2,11 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [1.9.8] - 2026-12-21
+
+- GA4の訪問者内訳とSearch Consoleの国・端末別検索語を日次で蓄積し、管理画面で7日・28日の観測と次の施策候補を確認する。
+- SNSの案内を追加し、同意済みの表示と外部リンクへの操作を計測する。
+
 ## [1.9.7] - 2026-12-21
 
 - 指定の仕事用Chromeから、Chrome拡張とNative MessagingでGoogle・AIの検索を観測する。
