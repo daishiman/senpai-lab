@@ -972,7 +972,7 @@ def search_recovery_candidate(cycle, day):
     latest = max(active_today, key=order, default={})
     old = [row for row in completed if row.get('plan_version') and row['plan_version'] != current_version]
     previous = max(old, key=order, default={})
-    current_observed = any(row.get('plan_version') == current_version and order(row) >= order(previous)
+    current_observed = any(row.get('active') is True and row.get('plan_version') == current_version and order(row) >= order(previous)
                            and any(p.get('role') == 'primary' and p.get('observed', 0) > 0 for p in row.get('providers', []))
                            for row in completed)
     if current_version and previous and not current_observed:

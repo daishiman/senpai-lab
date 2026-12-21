@@ -614,7 +614,8 @@ class InsightsTest(unittest.TestCase):
              patch.object(insights,'search_cycle_candidates',return_value=[]), \
              patch.object(insights,'search_cycle_summary',side_effect=lambda *args: {'plan':{'version':'new'},'runs':list(runs)}):
             zero = {**new,'status':'partial','providers':[{'provider':'chatgpt-web','role':'primary','planned':9,'observed':0}]}
-            for runs, expected in (([old],True),([old,zero],True),([old,new],False)):
+            inactive = {**new,'active':False}
+            for runs, expected in (([old],True),([old,zero],True),([old,inactive],True),([old,new],False)):
                 result=insights.build(ORIGIN,END,{'scopes':{},'opportunities':[],'traffic':[]},
                      configured=[],private=self.private,history=self.history,root=self.root,observation_day=END)
                 self.assertEqual('search-observation-plan-update' in {row['id'] for row in result['recommendations']},expected)
