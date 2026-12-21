@@ -25,6 +25,7 @@ from visitor_profile import build_profile
 
 sys.path.insert(0, str(ROOT / 'tools/analytics'))
 from bing_webmaster import load_summary as bing_webmaster_summary
+from hourly_measurements import read_summary as hourly_summary
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 from cloudflare_updates import review_context as cloudflare_review_context
@@ -1048,6 +1049,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
               'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,
               'history': {'database': None, 'monitoring': monitoring}}
+    if hourly := hourly_summary(history, origin):
+        result['hourly_measurement'] = hourly
     result['ai'] = ai_analysis(history, end, result, private, root=root) if use_ai else latest_ai(history, end)
     return persist(history, end, origin, result)
 
@@ -1138,6 +1141,9 @@ def markdown(insights):
             lines.append(f'- {entry["target"]}・{entry["purpose"]}')
             lines.extend(f'  - {question}' for question in entry['questions'].values())
         lines.append('')
+    if hourly := insights.get('hourly_measurement'):
+        lines.extend(['## 時間別の速報計測', '', f'取得日時 {hourly["checked_at"]}・状態 {hourly["status"]}',
+                      f'詳細記録 {hourly["record"]}', '速報値は確定した期間比較と区別します。', ''])
     lines.extend(['## 優先順の施策', ''])
     for index, candidate in enumerate(insights['recommendations'][:10], 1):
         lines.append(f'- 優先順 {index} {candidate["area_label"]}｜{candidate["title"]}（{candidate["automation_label"]}）')

@@ -316,6 +316,11 @@ def main():
             print('検索公開・登録状態の検査を取得できません。過去の記録を保持します。', flush=True)
             return None
 
+    def sync_hourly_measurements():
+        if settings.get('hourly_cloud_enabled') is True:
+            from hourly_remote import sync_from_d1
+            sync_from_d1(HISTORY, PRIVATE / 'admin-analytics.json')
+
     def refresh(analysis, use_ai=False):
         # 施策の統合に失敗しても、集計と管理画面の基本表示は止めない。
         try:
@@ -348,6 +353,7 @@ def main():
                 if not code:
                     code, attempts = backfill(root, HISTORY, origin, settings, now, command)
                 refresh_bing(HISTORY, PRIVATE, origin, now, force=True)
+                sync_hourly_measurements()
                 visibility_result = collect_visibility(force=True) if settings.get('search_property') else None
                 try:
                     diagnosis = diagnose(root, origin, settings, now)
@@ -381,6 +387,8 @@ def main():
         from search_cycle import run_cycle
         try:
             with acquire(PRIVATE):
+                if args.command == 'search-improve':
+                    sync_hourly_measurements()
                 return run_cycle(root, HISTORY, PRIVATE, origin, now, args.command,
                                  prepare_only=getattr(args, 'prepare_only', False), no_sync=args.no_sync, retry_missing=getattr(args,'retry_missing',False))
         except BlockingIOError:
@@ -438,6 +446,7 @@ def main():
             # 診断は収集結果とは独立して記録し、施策の更新前に最新化する。
             from measurements import diagnose, diagnosis_configuration, refresh_bing
             refresh_bing(HISTORY, PRIVATE, origin, now)
+            sync_hourly_measurements()
             try:
                 diagnosis = diagnose(root, origin, settings, now)
             except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:
