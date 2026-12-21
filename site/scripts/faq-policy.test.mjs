@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-test('新規の週次記事にはFAQを強制せず、個別に登録された公開済みFAQを保持する', async t => {
+test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定した公開範囲を守る', async t => {
   const root = fileURLToPath(new URL('../', import.meta.url))
   const fixture = await mkdtemp(join(tmpdir(), 'senpai-faq-policy-'))
   t.after(() => rm(fixture, { recursive: true, force: true }))
@@ -35,4 +35,11 @@ test('新規の週次記事にはFAQを強制せず、個別に登録された�
   assert.doesNotMatch(added, /data-faq-id=|"@type":"FAQPage"|#faq-skills-harness-plugins/)
   assert.match(added, /この記事で伝えたいこと/)
   assert.match(added, /data-interest-link="article_contact"/)
+
+  const pages = (await readdir(join(fixture, 'dist'), { recursive: true }))
+    .filter(path => path.endsWith('index.html'))
+  for (const path of pages) {
+    const html = await readFile(join(fixture, 'dist', path), 'utf8')
+    assert.doesNotMatch(html, /(?:id|href)="[^"\n]*(?:in-house-development|faq-in-house-app)|xNku461riB8(?:&|&amp;)t=817s/, path)
+  }
 })

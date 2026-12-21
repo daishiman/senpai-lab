@@ -101,10 +101,6 @@ export const evidence = {
     label: 'YouTube｜定期的に開催するAI勉強会',
     url: 'https://www.youtube.com/watch?v=LQRgy_6gEcY&t=142s',
   },
-  'youtube-in-house': {
-    label: 'YouTube｜社内で開発するための支援',
-    url: 'https://www.youtube.com/watch?v=xNku461riB8&t=817s',
-  },
   'youtube-use': {
     label: 'YouTube｜SNS原稿の仕組みを使いながら見直した経験',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=760s',

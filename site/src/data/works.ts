@@ -229,18 +229,6 @@ export const works: Work[] = [
     ],
   },
   {
-    id: 'in-house-development',
-    group: 'practice',
-    category: '登壇・実践活動',
-    title: '社内でアプリを作るための支援',
-    services: ['ai-adoption'],
-    details: {
-      context: '社内のメンバー自身で業務に合うアプリを開発するための支援方法を考えています。',
-      approach: '開発に必要な道具を使い、担当メンバーと一緒に作っていく進め方です。何を作るかも現場の仕事や困りごとから考えます。',
-    },
-    references: ['youtube-in-house'],
-  },
-  {
     id: 'sns-writing',
     group: 'practice',
     category: '自身の運用・公開発信',
