@@ -956,6 +956,45 @@ def compact_search_cycle(cycle):
     return cycle
 
 
+def search_recovery_candidate(cycle, day):
+    """現行計画の実観測成立と、旧計画の記録・取得0件の試行を区別する。"""
+    def incomplete(run):
+        return [row for row in run.get('providers', [])
+                if row.get('role') == 'primary' and row.get('observed', 0) < row.get('planned', 0)]
+
+    def order(run):
+        return run.get('date', ''), run.get('slot', 0)
+
+    completed = [row for row in cycle.get('runs', []) if row.get('date', '') <= day.isoformat()
+                 and row.get('status') in ('ok', 'partial')]
+    current_version = cycle.get('plan', {}).get('version')
+    active_today = [row for row in completed if row.get('active') and row.get('date') == day.isoformat()]
+    latest = max(active_today, key=order, default={})
+    old = [row for row in completed if row.get('plan_version') and row['plan_version'] != current_version]
+    previous = max(old, key=order, default={})
+    current_observed = any(row.get('plan_version') == current_version and order(row) >= order(previous)
+                           and any(p.get('role') == 'primary' and p.get('observed', 0) > 0 for p in row.get('providers', []))
+                           for row in completed)
+    if current_version and previous and not current_observed:
+        pending = incomplete(previous)
+        current_missing = incomplete(latest)
+        evidence = [f'旧計画 {row["provider"]} {row["observed"]}/{row["planned"]}問' for row in pending]
+        evidence.extend(f'現行計画 {row["provider"]} {row["observed"]}/{row["planned"]}問' for row in current_missing)
+        return item('search-observation-plan-update', 'operations', '改版後の定点検索を確認する',
+                    f'旧計画の最終観測 {previous["date"]} {previous.get("slot", "?")}時・一次媒体の未確認 {len(pending)}件。現行計画の一次媒体の実観測は未確認です。',
+                    '次の定点観測で現行計画の検索語・質問・媒体の取得状態を確認します。未確認の媒体は認証、接続、検索根拠を再点検します。',
+                    '現行計画の一次媒体別の取得済み質問数・未確認件数', evidence,
+                    impact=0.6, confidence=1.0, urgency=0.5, effort='small', automation='semi')
+    if missing := incomplete(latest):
+        return item('search-observation-recovery', 'operations', '検索観測の一次媒体を再確認する',
+                    f'直近の定点観測で一次媒体 {len(missing)}件に未確認の質問があります。補完検索の結果は媒体別に記録しています。',
+                    '専用ブラウザーのログイン・本人確認・接続状態を確認し、未確認だった同じ質問だけ再試行します。',
+                    'Web版AI・Google検索の取得済み質問数',
+                    [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in missing],
+                    impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='semi')
+    return None
+
+
 def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=False, history=HISTORY, root=ROOT, observation_day=None):
     from history_view import monitor_timeline
     from owner_interview import list_requests
@@ -1032,30 +1071,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     candidate = cloudflare_candidate(cloudflare)
     if candidate:
         candidate_rows.append(candidate)
-    active_runs = [row for row in aio.get('cycle', {}).get('runs', []) if row.get('active') and row.get('date') == day.isoformat() and row.get('status') in ('ok', 'partial')]
-    if active_runs:
-        latest = max(active_runs, key=lambda row: row.get('slot', 0))
-        incomplete = [row for row in latest.get('providers', []) if row.get('role') == 'primary' and row.get('observed', 0) < row.get('planned', 0)]
-        if incomplete:
-            candidate_rows.append(item('search-observation-recovery', 'operations', '検索観測の一次媒体を再確認する',
-                                       f'直近の定点観測で一次媒体 {len(incomplete)}件に未確認の質問があります。補完検索の結果は媒体別に記録しています。',
-                                       '専用ブラウザーのログイン・本人確認・接続状態を確認し、未確認だった同じ質問だけ再試行します。',
-                                       'Web版AI・Google検索の取得済み質問数',
-                                       [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in incomplete],
-                                       impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='semi'))
-    cycle = aio.get('cycle', {})
-    completed = [row for row in cycle.get('runs', []) if row.get('date', '') <= day.isoformat()
-                 and row.get('status') in ('ok', 'partial')]
-    previous_run = max(completed, key=lambda row: (row.get('date', ''), row.get('slot', 0)), default={})
-    current_version = cycle.get('plan', {}).get('version')
-    if not active_runs and previous_run and current_version and previous_run.get('plan_version') != current_version:
-        incomplete = [row for row in previous_run.get('providers', []) if row.get('role') == 'primary' and row.get('observed', 0) < row.get('planned', 0)]
-        candidate_rows.append(item('search-observation-plan-update', 'operations', '改版後の定点検索を確認する',
-                                   f'旧計画の最終観測 {previous_run.get("date")} {previous_run.get("slot", "?")}時・一次媒体の未確認 {len(incomplete)}件。現行計画の観測は未確認です。',
-                                   '次の定点観測で現行計画の検索語・質問・媒体の取得状態を確認します。未確認の媒体は認証、接続、検索根拠を再点検します。',
-                                   '現行計画の一次媒体別の取得済み質問数・未確認件数',
-                                   [f'旧計画 {row["provider"]} {row["observed"]}/{row["planned"]}問' for row in incomplete],
-                                   impact=0.6, confidence=1.0, urgency=0.5, effort='small', automation='semi'))
+    recovery = search_recovery_candidate(aio.get('cycle', {}), day)
+    if recovery:
+        candidate_rows.append(recovery)
     latest_checks = (monitoring.get('latest') or {}).get('checks', [])
     failures = [check for check in latest_checks if check.get('status') == 'fail']
     if failures:

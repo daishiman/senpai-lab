@@ -613,10 +613,24 @@ class InsightsTest(unittest.TestCase):
         with patch.object(insights,'search_cycle_settings',return_value={'enabled':True}), \
              patch.object(insights,'search_cycle_candidates',return_value=[]), \
              patch.object(insights,'search_cycle_summary',side_effect=lambda *args: {'plan':{'version':'new'},'runs':list(runs)}):
-            for runs, expected in (([old],True),([old,new],False)):
+            zero = {**new,'status':'partial','providers':[{'provider':'chatgpt-web','role':'primary','planned':9,'observed':0}]}
+            for runs, expected in (([old],True),([old,zero],True),([old,new],False)):
                 result=insights.build(ORIGIN,END,{'scopes':{},'opportunities':[],'traffic':[]},
                      configured=[],private=self.private,history=self.history,root=self.root,observation_day=END)
                 self.assertEqual('search-observation-plan-update' in {row['id'] for row in result['recommendations']},expected)
+
+    def test_search_recovery_keeps_current_partial_and_completed_plan(self):
+        cycle = {'plan':{'version':'new'}, 'runs':[{'date':END.isoformat(),'slot':7,'status':'partial',
+                   'active':True,'plan_version':'new','providers':[
+                       {'provider':'google','role':'primary','observed':5,'planned':5},
+                       {'provider':'gemini-web','role':'primary','observed':0,'planned':9},
+                       {'provider':'codex','role':'fallback','observed':9,'planned':9}]}]}
+        item = insights.search_recovery_candidate(cycle, END)
+        self.assertEqual(item['id'], 'search-observation-recovery')
+        self.assertEqual(item['evidence'], ['gemini-web 0/9問'])
+        cycle['runs'][0]['providers'][1]['observed']=9
+        self.assertIsNone(insights.search_recovery_candidate(cycle, END))
+        self.assertIsNone(insights.search_recovery_candidate({}, END))
 
     def test_build_saves_ranked_knowledge_and_readable_summary(self):
         self.settings(False)
