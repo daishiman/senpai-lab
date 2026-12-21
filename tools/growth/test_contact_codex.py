@@ -97,7 +97,9 @@ class CodexReplyTest(unittest.TestCase):
             return subprocess.CompletedProcess(command,0)
         with patch.object(worker,'current_business',return_value=business), patch.object(worker.subprocess,'run',side_effect=fake_run):
             self.assertEqual(worker.generate_draft(self.job['input']), (None,'invalid_output',True))
-            self.assertIsNotNone(worker.generate_draft({**self.job['input'],'guidance':'個別見積もりの金額は298,000円です。'})[0])\n            for guidance in ('298,000円の単品は撤廃。案内しない。','個別見積もりの金額は298,000円ではありません。'):\n                self.assertIsNone(worker.generate_draft({**self.job['input'],'guidance':guidance})[0])
+            self.assertIsNotNone(worker.generate_draft({**self.job['input'],'guidance':'個別見積もりの金額は298,000円です。'})[0])
+            for guidance in ('298,000円の単品は撤廃。案内しない。','個別見積もりの金額は298,000円ではありません。'):
+                self.assertIsNone(worker.generate_draft({**self.job['input'],'guidance':guidance})[0])
 
     def test_terminal_no_paid_usage_and_invalid_job(self):
         for bad in (None, {'subject':'x'}, {'subject': 'a'*10001, 'inquiry':'', 'guidance':''}):
