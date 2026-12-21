@@ -11,6 +11,9 @@ const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
 const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
 if (!workflowAgreementDuration || !monthlyPlans.length || monthlyPlans.some(price => !price.minimumMonths)) throw new Error('AI業務自動化支援の契約期間を設定してください。')
+const workflowPriceLabel = monthlyPlans.length === 1
+  ? `月額${formatYen(monthlyPlans[0].amount)}（税抜）からです。`
+  : `${monthlyPlans.map(price => `${price.name}は月額${formatYen(price.amount)}（税抜）から`).join('、')}です。`
 const commonWorkflowMinimum = sharedMinimumMonths(monthlyPlans)
 const workflowMinimumPeriod = commonWorkflowMinimum
   ? `最低${commonWorkflowMinimum}か月です。`
@@ -211,7 +214,7 @@ const curatedFaqGroups = {
       {
         id: 'included-workflow-support',
         question: '月額料金には、どのような対応が含まれますか？',
-        answer: `構築後の調整・改善支援、定期の打ち合わせ、メッセージ対応が含まれます。${site.toolPolicy.usageFeeNote}`,
+        answer: `${workflowPriceLabel}構築後の調整・改善支援、定期の打ち合わせ、メッセージ対応が含まれます。${site.toolPolicy.usageFeeNote}`,
         points: workflow.agreement.conditions,
         example: workflow.agreement.scopeNote,
         references: [],
@@ -231,7 +234,7 @@ const curatedFaqGroups = {
       {
         id: 'build-company-knowledge',
         question: '自社のナレッジを蓄積し、業務自動化に活用できますか？',
-        answer: 'はい、自社のナレッジを業務自動化に活用できます。一つの業務でも複数の工程でも、実務で得た知見を蓄積します。AIが次の仕事で参照できる仕組みを構築します。',
+        answer: 'はい、自社のナレッジを業務自動化に活用できます。対象業務や連携する工程に応じて、実務で得た知見を蓄積します。AIが次の仕事で参照できる仕組みを構築します。',
         points: [
           '既存の業務手順・判断基準・対応例を整理する。',
           '実行結果や人が修正した内容・理由を記録する。',

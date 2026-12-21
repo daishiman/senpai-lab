@@ -379,7 +379,7 @@ def editorial_priorities(history, origin, today):
     for group in repeated_misses(recent):
         row = group[-1]
         priorities[row['id']] = {'question_id': row['id'], 'question': row['query'], 'target': row['path'],
-                                 'reason': '同じ媒体で依頼先探索の公式URLが2回連続未掲載'}
+                                 'reason': '同じ媒体・同じ依頼先探索で2回続けて先頭の候補を確認できず、回答内容を再確認'}
     if priorities:
         return sorted(priorities.values(), key=lambda item: focus_rank(item['question_id']))[:3]
     for folder in sorted((history / 'aio').glob('????-??-??'), reverse=True):

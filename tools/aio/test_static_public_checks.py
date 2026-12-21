@@ -2,7 +2,7 @@ import copy
 import unittest
 
 from 公開前チェック import (Page, article_citation_issues, article_lastmod, dock_content_issues, footer_content_issues, llms_issues, public_language_issues, public_sitemap_routes, recognition_privacy_issues, required_routes,
-                       robots_issues, service_content_issues, sitemap_entries, sitemap_urls, workflow_description_issues,
+                       robots_issues, service_content_issues, service_offer_issues, sitemap_entries, sitemap_urls, workflow_description_issues,
                        workflow_example_issues)
 
 
@@ -49,7 +49,7 @@ class StaticPublicChecksTest(unittest.TestCase):
         service = {"slug": "workflows", "headline": "AIによる業務の\n業務自動化支援"}
         route = "/services/workflows/"
         sections = ''.join(f'<section id="{id}"></section>' for id in ("scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"))
-        view = '<h1><span>AIによる業務の</span><span>業務自動化支援</span></h1><a href="/contact/">相談</a><a href="#cases">公開資料</a>' + sections
+        view = '<h1><span>AIによる業務の</span><span>業務自動化支援</span></h1><a href="/contact/">相談</a><a href="#cases">公開資料</a>' + sections + '<script type="application/ld+json">{"@type":"Service"}</script>'
         self.assertFalse(service_content_issues({route: Page(view)}, [service]))
         self.assertTrue(service_content_issues({route: Page(view.replace("AIによる業務の", "一般的な見出し"))}, [service]))
         self.assertTrue(service_content_issues({route: Page(view.replace('href="#cases"', 'href="#related"'))}, [service]))
@@ -184,6 +184,36 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertTrue(service_content_issues({"/services/": Page(card.replace("（税抜）", "（税込）"))}, [service]))
         self.assertTrue(service_content_issues({"/services/": Page(card.replace("（税抜）", "（税抜）税込330,000円〜"))}, [service]))
         self.assertTrue(service_content_issues({"/services/": Page("")}, [service]))
+
+    def test_removed_price_in_faq_prose_or_structured_answer_is_rejected(self):
+        price = {"name":"連携支援", "amount":598000, "unit":"month", "tax":"exclusive"}
+        services = [{"slug":"workflows", "prices":[price]}]
+        self.assertFalse(service_content_issues({"/faq/":Page("<main>月額598,000円からです。</main>")}, services))
+        for old in ("298,000円", "29.8万円", "29万8000円", "２９万８０００円", "29万8千円", "¥298,000"):
+            self.assertTrue(service_content_issues({"/faq/":Page(f"<main>支援料金は月額{old}です。</main>")}, services))
+            structured = '<script type="application/ld+json">{"@type":"FAQPage","mainEntity":[{"acceptedAnswer":{"text":"'+old+'"}}]}</script>'
+            self.assertTrue(service_content_issues({"/faq/":Page(structured)}, services))
+
+    def test_structured_service_offers_match_current_prices(self):
+        import json
+        price = {"name":"連携支援", "amount":598000, "unit":"month", "tax":"exclusive", "minimumMonths":3}
+        primary = {"@type":"Offer", "name":price["name"], "description":"最低契約期間3か月。",
+                   "priceSpecification":{"@type":"UnitPriceSpecification","minPrice":598000,
+                                         "priceCurrency":"JPY","valueAddedTaxIncluded":False,"unitText":"月"}}
+        def page(offers):
+            return Page('<script type="application/ld+json">' + json.dumps({"@type":"Service","offers":offers}) + '</script>')
+        self.assertFalse(service_offer_issues(page([primary]), "/services/workflows/", [price]))
+        removed = copy.deepcopy(primary)
+        removed["name"] = "単品支援"
+        removed["priceSpecification"]["minPrice"] = 298000
+        self.assertTrue(service_offer_issues(page([primary, removed]), "/services/workflows/", [price]))
+        self.assertTrue(service_offer_issues(page([removed]), "/services/workflows/", [price]))
+        for key, value in (("minPrice",298000),("unitText","案件"),("valueAddedTaxIncluded",True)):
+            incorrect = copy.deepcopy(primary)
+            incorrect["priceSpecification"][key] = value
+            self.assertTrue(service_offer_issues(page([incorrect]), "/services/workflows/", [price]))
+        self.assertTrue(service_offer_issues(page([{**primary,"description":"最低契約期間1か月"}]), "/services/workflows/", [price]))
+        self.assertTrue(service_offer_issues(page([]), "/services/workflows/", [price]))
 
     def test_separate_ai_usage_fee_is_required_and_old_fee_text_is_rejected(self):
         note = "お客様が契約するAIサービスの利用料は、支援料金とは別にお客様にご負担いただきます。"

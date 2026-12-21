@@ -46,18 +46,54 @@ class BrandReviewTest(unittest.TestCase):
         self.assertEqual(result['observed'],1)
         self.assertEqual(review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],generator,load_reference=load),result)
         self.assertEqual(len(calls),1)
-        row = review.summary(self.history,DAY)['rows'][0]
+        row = review.summary(self.history,DAY,self.root)['rows'][0]
         self.assertEqual(row['status'],'incorrect')
         self.assertEqual(row['checks'][2]['action'],'information')
         self.assertEqual(row['checks'][3]['action'],'source_check')
         raw = {'id':'Q101','query':'SenpAI Labの支援内容は？','quality':self.observation['quality'],'provider':'codex',
                'date':DAY.isoformat(),'answer':ANSWER,'official_urls':[],'target_hit':False}
-        candidates = review.candidates(self.history,DAY,[raw])
+        candidates = review.candidates(self.history,DAY,[raw],self.root)
         self.assertEqual({item['purpose'] for item in candidates},{'brand-description','brand-source-check'})
-        self.assertEqual(len(review.candidates(self.history,DAY,[])), len(candidates))
+        self.assertEqual(len(review.candidates(self.history,DAY,[],self.root)), len(candidates))
         later = {**self.record,'取得終了':'2026-12-21T14:00:00+09:00'}
-        self.assertEqual(review.review_day(self.root,self.history,ORIGIN,DAY,[later],lambda *a:None,load_reference=load),result)
+        self.assertEqual(review.review_day(self.root,self.history,ORIGIN,DAY,[later],lambda *a:None,load_reference=load)['status'],'pending')
+        self.assertEqual(review.candidates(self.history,DAY,[],self.root),[])
+        self.assertTrue(list(review.report_path(self.history,DAY).parent.glob('reviewed-*.json')))
         self.assertTrue(list(review.report_path(self.history,DAY).parent.glob('pending-*.json')))
+
+    def test_price_change_invalidates_prior_review_without_deleting_evidence(self):
+        result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,
+                                   load_reference=lambda *_:self.reference)
+        self.assertEqual(result['status'], 'reviewed')
+        config = self.root / 'site/src/data/site.json'
+        config.write_text(json.dumps({'brand':'SenpAI Lab','services':[{'slug':'workflows','prices':[{'amount':598000}]}]}))
+        self.assertEqual(review.summary(self.history,DAY,self.root)['status'], 'pending')
+        self.assertEqual(review.summary(self.history,DAY,self.root)['rows'], [])
+        self.assertEqual(review.candidates(self.history,DAY,[],self.root), [])
+        self.assertEqual(review.read_report(self.history,DAY), result)
+        failed = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:None,
+                                   load_reference=lambda *_:self.reference)
+        self.assertEqual(failed['status'], 'pending')
+        archived = review.report_path(self.history,DAY).parent / f"reviewed-{result['input_version']}.json"
+        self.assertEqual(json.loads(archived.read_text()), result)
+        updated = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,
+                                    load_reference=lambda *_:self.reference)
+        self.assertEqual(updated['status'], 'reviewed')
+        self.assertNotEqual(updated['basis_version'], result['basis_version'])
+
+    def test_unapproved_amount_cannot_pass_as_correct_additional_explanation(self):
+        ref = {**self.reference, 'facts':{'services':[{'prices':[{'amount':598000}]}]}}
+        old_answer = {**self.observation, 'answer':ANSWER + ' 月額29.8万円です。'}
+        payload = copy.deepcopy(self.payload)
+        payload['results'][0]['checks'][-1]['answer_quote'] = ''
+        self.assertFalse(review.valid_results(payload,[old_answer],ref))
+        payload['results'][0]['checks'][-1]['answer_quote'] = '月額29.8万円です。'
+        self.assertFalse(review.valid_results(payload,[old_answer],ref))
+        payload['results'][0]['checks'][-1]['status'] = 'incorrect'
+        self.assertTrue(review.valid_results(payload,[old_answer],ref))
+        new_answer = {**self.observation, 'answer':ANSWER + ' 月額598,000円です。'}
+        payload['results'][0]['checks'][-1].update(status='correct',answer_quote='月額598,000円です。')
+        self.assertTrue(review.valid_results(payload,[new_answer],ref))
 
     def test_invalid_results(self):
         self.assertTrue(review.valid_results(self.payload,[self.observation],self.reference))
@@ -85,7 +121,7 @@ class BrandReviewTest(unittest.TestCase):
         self.assertEqual(review.review_day(self.root,self.history,ORIGIN,DAY,[],lambda *a:None)['status'],'unobserved')
         report=review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *a:None,load_reference=lambda *_:{'pages':{}})
         self.assertEqual(report['status'],'pending')
-        self.assertEqual(review.summary(self.history,DAY)['rows'],[])
+        self.assertEqual(review.summary(self.history,DAY,self.root)['rows'],[])
         path=review.report_path(self.history,DAY)
         for content in ('{','[]'):
             path.write_text(content)
@@ -106,13 +142,13 @@ class BrandReviewTest(unittest.TestCase):
     def test_status_missing_and_unconfirmed(self):
         self.checks[1].update(status='missing',answer_quote='')
         result=review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,load_reference=lambda *_:self.reference)
-        self.assertEqual(review.summary(self.history,DAY)['rows'][0]['status'],'missing')
+        self.assertEqual(review.summary(self.history,DAY,self.root)['rows'][0]['status'],'missing')
         result['rows'][0]['checks'][1]['status']='unconfirmed'
         review.write_json(review.report_path(self.history,DAY),result)
-        self.assertEqual(review.summary(self.history,DAY)['rows'][0]['status'],'unconfirmed')
+        self.assertEqual(review.summary(self.history,DAY,self.root)['rows'][0]['status'],'unconfirmed')
         result['rows'][0]['checks'][1]['status']='correct'
         review.write_json(review.report_path(self.history,DAY),result)
-        self.assertEqual(review.summary(self.history,DAY)['rows'][0]['status'],'correct')
+        self.assertEqual(review.summary(self.history,DAY,self.root)['rows'][0]['status'],'correct')
 
 
 if __name__ == '__main__':

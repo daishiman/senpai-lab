@@ -704,7 +704,7 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                        'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record['observed_at'],
                        'hit': bool(urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in urls),
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
-                       'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
+                       'position_kind': 'retrieved-link-order', 'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
                        'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed'),
                        'search_context': record.get('search_context') if provider == 'google' else None,
                        'buyer_query': sid in BUYER_WEB_IDS, 'web_sources': web_review['source_urls'], 'web_observation_id': web_review['observation_id']}
@@ -826,7 +826,7 @@ def summarize(history, origin, day, root=ROOT):
             'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
                      'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(BING_FIXED), 'copilot_questions': [*COPILOT_FIXED, *([brand_service_review.QUESTION_ID] if day >= BRAND_DAILY_START else [])]}},
             'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai'], planned_ai),
-            'brand_service_review': brand_service_review.summary(history, day),
+            'brand_service_review': brand_service_review.summary(history, day, root),
             'competitor_candidates_window_days': 30,
             'competitor_candidates': competitor_candidates, 'competitor_review_queue': review_queue(competitor_candidates),
             'focus_results': focus_results, 'regional_results': regional_results, 'regional_gsc': regional_gsc_positions(history, origin, day), 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
@@ -850,14 +850,17 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
         metrics = aggregate_metrics(analysis, path)
         traffic = next((r for r in analysis.get('traffic', []) if r.get('path') == path), {})
         candidates.append({'scope':'aio' if row['kind']=='ai' else 'web', 'path': path, 'question_id': identifier,
-                           'reason': '同じ依頼先探索で公式URLが2回連続未掲載' if not any(r['hit'] for r in group) else '同じ依頼先探索で2回続けて最上位未達', 'purpose': 'buyer-discovery',
+                           'reason': ('同じ依頼先探索で2回続けて取得範囲に公式URLなし' if not any(r['hit'] for r in group)
+                                      else '同じ依頼先探索で2回とも先頭の確認なし（取得範囲に不在または先頭以外）'), 'purpose': 'buyer-discovery',
                            'rank_gap': any(r['hit'] for r in group), 'region': region_label(row['query']),
                            'registered_since': ready[origin + path],
                            'observations': [{'provider': r['provider'], 'question_id': identifier,'question': r['query'],
                                              'observed_on': r['date'],
                                              'target_cited': r['target_hit'], 'official_hit': r['hit'], 'official_urls':r['official_urls'],
                                              'answer':r.get('answer') or '検索結果の冒頭: '+ '、'.join(r.get('leading', [])),
-                                             **({'quality': r['quality']} if r.get('quality') else {})}
+                                             **({'quality': r['quality']} if r.get('quality') else {
+                                                 'position': r.get('position'), 'position_kind': r.get('position_kind'),
+                                                 'result_count': r.get('result_count'), 'search_context': r.get('search_context')})}
                                             for r in group],
                            'combined': {'search': comparison, 'metrics': metrics, 'regional_search_console': positions.get(region_label(row['query']), {}),
                                         'traffic': {k: traffic[k] for k in ('views','seconds_per_view','sessions','engaged_sessions') if k in traffic}}})
@@ -867,7 +870,7 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
             reviewed = competitor_findings_for(competitor_history, candidate['question_id'], candidate['path'])
             if reviewed:
                 candidate['competitor_findings'] = reviewed
-    return candidates + brand_service_review.candidates(history, day, list(observations(history, origin, day, root, days=1)))
+    return candidates + brand_service_review.candidates(history, day, list(observations(history, origin, day, root, days=1)), root)
 
 
 def repeated_misses(rows):
@@ -880,6 +883,13 @@ def repeated_misses(rows):
         group = [observations_by_slot[slot] for slot in slots]
         if len(group) != 2 or group[0].get('plan_version') != group[1].get('plan_version'):
             continue
+        if group[0].get('provider') == 'google':
+            contexts = [row.get('search_context') for row in group]
+            if (not all(isinstance(context, dict) and context.get('query_confirmed') is True for context in contexts)
+                    or contexts[0] != contexts[1] or group[0].get('query') != group[1].get('query')
+                    or not all(type(row.get('result_count')) is int and row['result_count'] > 0 for row in group)
+                    or group[0]['result_count'] != group[1]['result_count']):
+                continue
         if any(group[0].get('quality', {}).get(key) != group[1].get('quality', {}).get(key)
                for key in ('model', 'instruction_version')):
             continue

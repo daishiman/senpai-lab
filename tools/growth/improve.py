@@ -289,10 +289,10 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
                     if baseline.get('purpose') == 'buyer-discovery':
                         observation['official_hit'] = current['hit']
                     if baseline.get('purpose') == 'brand-description':
-                        from brand_service_review import read_report
+                        from brand_service_review import current_report
                         before_quality = baseline['observations'][-1].get('quality', {})
                         after_quality = current.get('quality', {})
-                        report = read_report(HISTORY, date.fromisoformat(current['date']))
+                        report = current_report(HISTORY, date.fromisoformat(current['date']), ROOT)
                         review = next((row for row in report.get('rows', []) if row['observation_id'] == after_quality.get('observation_id')), None)
                         if not review or any(before_quality.get(key) != after_quality.get(key) for key in ('model', 'instruction_version')):
                             observation = None

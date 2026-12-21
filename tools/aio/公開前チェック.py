@@ -5,6 +5,8 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
+from decimal import Decimal
 from collections import Counter
 from datetime import date
 from html.parser import HTMLParser
@@ -567,6 +569,23 @@ def link_issues(pages, origin, file_exists):
     return issues
 
 
+def yen_amounts(text):
+    """半角・全角、カンマ、万円表記を同じ金額にする。"""
+    values = set()
+    normalized = unicodedata.normalize('NFKC', text)
+    number = r'[0-9][0-9,]*(?:\.[0-9]+)?'
+    units = {'万': 10000, '千': 1000, '百': 100, '十': 10, '': 1}
+    # 単位付きの数は最大4個まで通し、最後の数には単位なしを許容する。
+    pattern = rf'(?<![\d.,])(?:{number}\s*[万千百十]\s*){{0,4}}(?:{number}\s*)?円'
+    for match in re.finditer(pattern, normalized):
+        tokens = re.findall(rf'({number})\s*([万千百十]?)', match[0])
+        if tokens:
+            values.add(sum(Decimal(num.replace(',', '')) * units[unit] for num, unit in tokens))
+    for match in re.finditer(rf'[¥]\s*({number})', normalized):
+        values.add(Decimal(match[1].replace(',', '')))
+    return values
+
+
 def required_price_text(price):
     """正本の金額・単位・税区分・最低期間を実際の表示文と照合する。"""
     amount = price["amount"]
@@ -584,7 +603,28 @@ def required_price_text(price):
     return [compact(item) for item in text]
 
 
-def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None):
+def service_offer_issues(page, route, prices):
+    """公開本文と同じ現行プランだけを構造化データに掲載する。"""
+    entities = [entity for entity in page.entities if isinstance(entity, dict) and entity.get("@type") == "Service"]
+    if len(entities) != 1:
+        return [f"{route} Serviceの構造化データが一意に確認できません。"]
+    offers = entities[0].get("offers", [])
+    if not isinstance(offers, list) or len(offers) != len(prices):
+        return [f"{route} Offerの件数が現行料金の正本と一致していません。"]
+    units = {"month": "月", "two-hours": "2時間", "project": "案件"}
+    for offer, price in zip(offers, prices):
+        expected = {"@type": "UnitPriceSpecification", "minPrice": price["amount"],
+                    "priceCurrency": "JPY", "valueAddedTaxIncluded": price["tax"] == "included",
+                    "unitText": units[price["unit"]]}
+        if (not isinstance(offer, dict) or offer.get("@type") != "Offer" or offer.get("name") != price["name"]
+                or offer.get("priceSpecification") != expected):
+            return [f"{route} Offerの名称・価格・単位・税区分が正本と一致していません。"]
+        if price.get("minimumMonths") and f"最低契約期間{price['minimumMonths']}か月" not in compact(str(offer.get("description", ""))):
+            return [f"{route} Offerの最低契約期間が正本と一致していません。"]
+    return []
+
+
+def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None, *, require_offers=True):
     issues = []
     all_prices = [price for service in services for price in service.get("prices", [])]
     expected_prices = {"/services/": all_prices, "/contact/": all_prices}
@@ -597,6 +637,8 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
                 if target in pages and compact(delivery_note) not in compact("".join(pages[target].main_text)):
                     issues.append(f"{target} 研修の開催条件・別途出張費が事業情報の正本と一致していません。")
         if route in pages:
+            if require_offers:
+                issues.extend(service_offer_issues(pages[route], route, service.get("prices", [])))
             required = {"scenarios", "support", "approach", "deliverables", "cases", "agreement", "related"}
             if missing := sorted(required.difference(pages[route].ids)):
                 issues.append(f"{route} サービス詳細の必須項目がありません。{', '.join(missing)}")
@@ -621,6 +663,16 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
                 cards.remove(match)
         if cards:
             issues.append(f"{route} 正本に対応しない料金表示があります。")
+    # このサービス・相談・FAQの案内に掲載する価格は現行公開価格と照合する。
+    approved_amounts = {price["amount"] for price in all_prices}
+    for route in {*expected_prices, "/faq/"}:
+        if route not in pages or not approved_amounts:
+            continue
+        page = pages[route]
+        prose = "".join(page.main_text)
+        metadata = " ".join(value for entity in page.entities for value in structured_text(entity))
+        if yen_amounts(prose + "\n" + metadata) - approved_amounts:
+            issues.append(f"{route} 現行プランに対応しない料金の記述があります。")
     if usage_fee_note:
         required_routes = {route for route, prices in expected_prices.items() if prices} | {"/faq/"}
         for route, page in pages.items():
@@ -783,7 +835,7 @@ def verify(dist, origin, expected_routes=("/",)):
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         load_rules(Path(__file__).resolve().parents[2], "site")
-        failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"], config["contact"]["initialConsultation"]))
+        failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"], config["contact"]["initialConsultation"], require_offers=bool(origin)))
         for route, page in pages.items():
             if page.favicons != [SITE_FAVICON]:
                 failures.append(f"{route} 180×180の共通ファビコンを1件指定してください。")

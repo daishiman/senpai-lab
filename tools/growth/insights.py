@@ -497,7 +497,7 @@ def _aio_item(signal, blocked, observed):
     if buyer:
         title = f'「{question}」で自社の支援先情報を見つけてもらう'
         label = {'web': '補完Web検索', 'google': 'Google検索', 'codex': 'Codex', 'claude': 'Claude', 'grok': 'Grok'}.get(provider, provider)
-        why = (f'{label}の同じ依頼先探索で2回続けて最上位の条件を満たしていません。' if signal.get('rank_gap')
+        why = (f'{label}の同じ依頼先探索で2回とも取得範囲・明示候補順で自社が先頭と確認できませんでした。' if signal.get('rank_gap')
                else f'{label}の同じ依頼先探索で2回続けて公式URLを確認できませんでした。')
     elif signal['scope'] == 'web':
         title = f'Web検索で「{question}」の対象ページの掲載を改善する'
