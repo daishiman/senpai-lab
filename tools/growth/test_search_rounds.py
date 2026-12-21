@@ -54,6 +54,7 @@ class SearchRoundsTest(unittest.TestCase):
                     self.assertEqual(len(set(qs)), 10)
                 if DAY + timedelta(days=offset) >= r.RANKING_GOALS['startOn']:
                     self.assertIn(len(set(ss)), (14, 15))
+                    self.assertEqual(tuple(ss[:2]), r.RANKING_WEB_IDS)
                 else:
                     self.assertEqual(len(set(ss)), 14)
                 self.assertTrue(set(r.QUESTION_FIXED) <= set(qs))

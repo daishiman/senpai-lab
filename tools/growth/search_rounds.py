@@ -205,8 +205,8 @@ def plan(root, day, hour):
     web = regional_selection(set(wrows) & REGIONAL_WEB_IDS, WEB_FIXED,
             [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour)
     if day >= RANKING_GOALS['startOn']:
-        # 既存の固定・地域巡回を保ち、最上位目標の未選択語だけ追加する。
-        web.extend(identifier for identifier in RANKING_WEB_IDS if identifier not in web)
+        # 最重点語を先に観測し、既存の固定・地域巡回も維持する。
+        web = [*RANKING_WEB_IDS, *(identifier for identifier in web if identifier not in RANKING_WEB_IDS)]
     return ai, web
 
 
