@@ -25,7 +25,7 @@ import brand_service_review
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
 from indexnow import notify as notify_indexnow
-from search_practices import snapshot as practice_snapshot
+from search_practices import snapshot as practice_snapshot, weekly_snapshot
 
 HISTORY = ROOT / 'knowledge/local'
 KIND = 'cloud_improvement'
@@ -433,8 +433,13 @@ def run(env):
     evidence['indexnow'] = indexnow
     previous = query(client, database, 'SELECT payload_json FROM monitor_snapshots WHERE kind=? AND record_key=?',
                      KIND, 'evidence:' + (now.date() - timedelta(days=1)).isoformat())
-    earlier = json.loads(previous[0]['payload_json']).get('official_practices', []) if previous else []
-    evidence['official_practices'] = practice_snapshot(now, previous=earlier)
+    earlier = json.loads(previous[0]['payload_json']) if previous else {}
+    evidence['official_practices'] = practice_snapshot(now, previous=earlier.get('official_practices', []))
+    # 同日の再実行や日次資料の欠測があっても、直近の週次取得を再利用する。
+    recent = query(client, database, 'SELECT payload_json FROM monitor_snapshots WHERE kind=? AND record_key BETWEEN ? AND ? ORDER BY record_key DESC LIMIT 1',
+                   KIND, 'evidence:' + (now.date() - timedelta(days=7)).isoformat(), 'evidence:' + now.date().isoformat())
+    weekly = json.loads(recent[0]['payload_json']).get('weekly_search_trends') if recent else None
+    evidence['weekly_search_trends'] = weekly_snapshot(now, previous=weekly)
     evidence['priority_search'] = priority_search(fetch, config['search_property'], search_end)
     evidence['rank_observations'] = rank_observations(client, database, now.date())
     evidence['admin_observations'] = admin_observations(client, database, now)

@@ -99,6 +99,15 @@ jobs:
           npm --prefix site run check
           npm --prefix site run build
           python3 tools/aio/公開前チェック.py
+      - name: 週次検索技術改善の既存公開文・タイトルの検査
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'feat/weekly-search-tech-')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/senpai-tech-base" "$BASE_SHA"
+          npm --prefix "$RUNNER_TEMP/senpai-tech-base/site" ci
+          npm --prefix "$RUNNER_TEMP/senpai-tech-base/site" run build
+          PYTHONPATH=tools/growth:tools/monitoring python3 -c 'from pathlib import Path; import sys; from site_consistency import compare_technical_builds; print(compare_technical_builds(Path(sys.argv[1]), Path("site/dist"), "https://senpai-lab.com"), "ページの公開文を照合")' "$RUNNER_TEMP/senpai-tech-base/site/dist"
       - name: 公式の新着を反映した本番用サイトを検査
         if: steps.plan.outputs.production == 'true'
         env:

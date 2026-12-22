@@ -14,6 +14,7 @@ from improve import (ALLOWED, CHECKS, Page, thinking_complete, elegant_passed, v
                      normalize, _new_numbers, validate_public_copy, page_matches_override)
 from public_checks import fetch
 import editorial_feedback
+import site_consistency
 
 FILE = 'site/src/data/seo-overrides.json'
 RULE = 'plugins/senpai-lab-growth/references/elegant-review.md'
@@ -55,7 +56,7 @@ def valid_aio_observations(records):
         return False
 
 
-def check_proof(proof, *, base, head, rules_sha, before, after, page, rules):
+def check_proof(proof, *, base, head, rules_sha, before, after, page, rules, pages):
     if (proof.get('base_sha') != base or proof.get('head_sha') != head or proof.get('rules_sha') != rules_sha):
         raise ValueError('提案・検収したコミットまたは共通基準の版が異なります')
     path, scope = proof['path'], proof['scope']
@@ -70,7 +71,8 @@ def check_proof(proof, *, base, head, rules_sha, before, after, page, rules):
             or not isinstance(review.get('reason'), str) or not review['reason'].strip()
             or not isinstance(review.get('checks'), dict) or set(review['checks']) != set(CHECKS)
             or not all(review['checks'].get(key) is True for key in CHECKS)
-            or not elegant_passed(review) or not editorial_feedback.review_passed(review, rules)):
+            or not elegant_passed(review) or not editorial_feedback.review_passed(review, rules)
+            or not site_consistency.passed(review, pages)):
         raise ValueError('独立検収のG1〜G8・本人の再発防止基準・必須の意味検査が未達です')
     previous = before.get(path, {})
     if not page_matches_override(page, previous):
@@ -131,7 +133,8 @@ def check_event(event, root=ROOT, fetch_page=fetch):
     if mime != 'text/html':
         raise ValueError('公式ページの本文を確認できません')
     return check_proof(proof, base=base, head=head, rules_sha=rules_sha, before=old, after=new,
-                       page=Page(html.decode('utf-8')), rules=editorial_feedback.load_rules(root, 'copy'))
+                       page=Page(html.decode('utf-8')), rules=editorial_feedback.load_rules(root, 'copy'),
+                       pages=site_consistency.capture(ORIGIN, fetch_page))
 
 
 def main():
