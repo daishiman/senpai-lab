@@ -53,7 +53,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
 {(conditions || scopeNote) && <details class="price-conditions" data-contract-service={service.slug} open={!compact}>
   <summary>契約に含まれるもの</summary>
   {conditions && <ul>{conditions.map(item => <li><PhraseText text={item} /></li>)}</ul>}
-  {scopeNote && <div class="agreement-note"><h4>契約前後の進め方・別途費用</h4><p class="common-estimate-note"><PhraseText text={scopeNote} /></p></div>}
+  {scopeNote && <div class="agreement-note"><h4>契約前後の進め方</h4><p class="common-estimate-note"><PhraseText text={scopeNote} /></p></div>}
 </details>}
 
 <style>
@@ -94,7 +94,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .common-estimate-note { margin: .6rem 0 0; color: var(--muted); font-size: var(--type-small); }
   .delivery-note { margin: .8rem 0; font-size: var(--type-small); }
   .delivery-note p { margin: .3rem 0 0; }
-  .separate-usage-fee { margin: .65rem 0 0; color: var(--text); font-size: var(--type-small); font-weight: 600; }
+  .separate-usage-fee { margin: .65rem 0 0; color: var(--muted); font-size: var(--type-small); }
   .common-plan-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; margin: .5rem 0 .65rem; padding: .7rem 1rem; border-left: .25rem solid var(--accent); border-radius: .35rem; background: var(--surface-alt); font-size: var(--type-body); font-weight: 650; color: var(--accent); }
   .common-plan-term strong { font-size: 1.35em; font-weight: 750; white-space: nowrap; }
   .common-plan-support { display: grid; gap: .25rem; padding: 1rem; margin: .65rem 0; border-radius: .5rem; background: var(--surface-alt); }

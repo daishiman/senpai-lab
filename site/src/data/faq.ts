@@ -330,7 +330,7 @@ const curatedFaqGroups = {
         question: '会社独自のルールに合わせて研修を開催できますか？',
         answer: 'はい、会社独自のルールに合わせて調整できます。利用できるAI、情報の取り扱い、入退室や会話などを事前に協議します。',
         references: ['youtube-company-rules'],
-        relatedLinks: [{ href: '/contact/', label: '研修の開催方法を無料で相談する' }],
+        relatedLinks: [{ href: '/contact/', label: '研修の開催方法を相談する' }],
       },
       {
         id: 'training-with-own-work',
@@ -427,7 +427,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'discuss-scope-and-cost',
-        question: '費用や期間を聞く前に、どんな条件を整理するとよいですか？',
+        question: '初回相談では、どんな内容を伝えればよいですか？',
         answer: "困っている仕事や目指す成果、ご希望の時期など、分かる範囲でお聞かせください。契約前に支援の方向性・費用をご案内し、契約後に業務の詳細を確認しながら必要な支援内容を具体化します。",
         points: [
           "既存ツールや業務手順の見直し、独自システム・アプリや自動化の開発、社員向け研修のどこまで必要か。",

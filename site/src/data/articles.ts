@@ -216,9 +216,9 @@ const baseArticles: Article[] = [
     relatedLinks: [
       { href: '/works/akashi-ai-lab/', label: '明石AIラボの勉強会・質問会' },
       { href: hyogoAiPath, label: `${hyogoAiLabel}の交流会・参加案内` },
-      { href: '/services/training/', label: '法人向けAI研修の内容と費用' },
-      { href: '/services/ai-adoption/', label: 'AI導入・業務改善支援の内容と費用' },
-      { href: '/services/workflows/', label: 'AI業務自動化の支援内容と費用' },
+      { href: '/services/training/', label: '法人向けAI研修の内容を見る' },
+      { href: '/services/ai-adoption/', label: 'AI導入・業務改善支援の内容を見る' },
+      { href: '/services/workflows/', label: 'AI業務自動化の支援内容を見る' },
       { href: '/contact/', label: '仕事のAI活用について相談する' },
     ],
   },

@@ -67,7 +67,7 @@ test('公開フォームの質問IDに対応し、複数選択と未回答を保
   assert.match(spec('meeting').help, /その他の地域はオンライン/);
   assert.ok(spec('meeting').help.includes(site.contact.initialConsultation));
   assert.ok(spec('meeting').help.includes(site.contact.meeting));
-  assert.match(spec('meeting').help, /交通費もいただきません/);
+  assert.doesNotMatch(spec('meeting').help, /交通費もいただきません|出張費等をご相談/);
   assert.ok(spec('meeting_location').help.includes(site.contact.schedule.locationInstruction));
   assert.ok(spec('candidate_1').help.includes(site.contact.schedule.candidateInstruction));
   assert.equal(active.filter(item => item.validation === 'hour-slot').length, 5);

@@ -290,7 +290,7 @@ class StaticPublicChecksTest(unittest.TestCase):
 
     def test_training_travel_fee_and_free_initial_meeting_are_both_required(self):
         delivery = "研修は原則として対面で実施します。対面研修では出張費を別途申し受けます。"
-        initial = "初回相談は無料です。初回のお打ち合わせにかかる交通費もいただきません。"
+        initial = "初回相談は無料です。"
         services = [{"slug": "training", "agreement": {"deliveryNote": delivery}}]
         pages = {route: Page(f"<main>{delivery}{initial}</main>") for route in ("/services/", "/contact/", "/faq/")}
         self.assertFalse(service_content_issues(pages, services, initial_consultation=initial))
@@ -298,6 +298,9 @@ class StaticPublicChecksTest(unittest.TestCase):
             self.assertTrue(service_content_issues({**pages, route: Page(f"<main>{initial}</main>")}, services, initial_consultation=initial))
         for route in ("/contact/", "/faq/"):
             self.assertTrue(service_content_issues({**pages, route: Page(f"<main>{delivery}</main>")}, services, initial_consultation=initial))
+        redundant = "初回のお打ち合わせにかかる交通費もいただきません。"
+        self.assertTrue(service_content_issues({**pages, "/articles/example/": Page(f"<main>{initial}{redundant}</main>")}, services, initial_consultation=initial))
+        self.assertTrue(service_content_issues({**pages, "/articles/example/": Page('<main>初回相談は無料です。</main><script type="application/ld+json">{"description":"初回相談の交通費は無料です。"}</script>')}, services, initial_consultation=initial))
 
     def test_common_contract_period_is_scoped_to_its_price_group(self):
         first = {"name": "手順づくり", "amount": 300000, "unit": "month", "tax": "exclusive", "minimumMonths": 3}
