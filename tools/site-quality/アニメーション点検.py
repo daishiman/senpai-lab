@@ -772,7 +772,7 @@ def check_numbered_flows(page, origin):
               channel: link.dataset.contactChannel, href: link.getAttribute('href'),
               interest: link.dataset.interestLink, secondary: link.classList.contains('action-secondary')
             }))""")
-            contact = site['contact']
+            contact = json.loads((Path(__file__).resolve().parents[2] / 'site/src/data/site.json').read_text())['contact']
             expected = []
             if contact.get('formUrl'):
                 expected = [{'channel': 'google-form', 'href': contact['formUrl'], 'interest': interest, 'secondary': False}
