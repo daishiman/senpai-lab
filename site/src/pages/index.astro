@@ -36,7 +36,7 @@ const entity = {
       <div class="hero-copy">
         <p class="hero-label">人材不足・時間不足から仕事の仕組みを見直す</p>
         <MotionHeading as="h1" motion="stagger"><span class="motion-phrase">明石・兵庫の</span><span class="motion-phrase">AI業務効率化支援</span></MotionHeading>
-        <p class="hero-summary"><PhraseText text="明石を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の企業の業務改善を支援します。" /></p>
+        <p class="hero-summary"><PhraseText text="明石を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の企業の業務改善を支援します。その他の地域からもオンラインでご相談いただけます。" /></p>
         <div class="hero-actions">
           <FormConsultationLink label={consultationCta} interest="home_form" />
           <div class="hero-secondary">
@@ -87,15 +87,20 @@ const entity = {
         <MotionHeading as="h2" motion="reveal" id="efficiency-practice-title">AI業務効率化の導入実績・実践例</MotionHeading>
         <p><PhraseText text="実際の仕事で使う資料や手順をもとに、AIを使う範囲、人が確認する部分、次の仕事への引き継ぎを一緒に整理します。" /></p>
         <SiteLink class="text-link" href="/articles/ai-business-efficiency-examples/">部門別のAI業務効率化の具体例と始め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務の仕組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
       <ul class="efficiency-cases">
         <li>
           <h3><SiteLink class="text-link" href={workPath('minutes-adoption')}>企業での議事録作成支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-          <p>面談の議事録作成に時間がかかっていた企業で、AIへの指示と作成手順を整え、作業時間を削減できたとの報告を受けました。</p>
+          <p>企業の既存の仕組みに合わせて議事録作成用のプロンプトと作成手順を整え、導入先から作業時間を削減できたとの報告を受けました。</p>
+        </li>
+        <li>
+          <h3><SiteLink class="text-link" href={workPath('dispatch-sheet-digitization')}>運送会社の配車表データ化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+          <p>手書きの配車表をスマートフォンで撮影し、専用システムへの入力に使うデータへ変換するツールを開発しました。</p>
         </li>
         <li>
           <h3><SiteLink class="text-link" href={workPath('minutes-workflow-practice')}>議事録作成から共有までの自動化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-          <p>自身の業務でGoogle Meetの会議記録から議事録を作成し、Slackへの共有までつなぐ仕組みを構築・運用しました。</p>
+          <p>自身の業務でGoogle Meetから議事録を作成し、Slackへの共有までつなぐ仕組みを構築・運用しました。</p>
         </li>
         <li>
           <h3><SiteLink class="text-link" href={workPath('ai-evaluation-practice')}>AIの出力精度を確認し改善する仕組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>

@@ -767,6 +767,20 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(insights.operator_action_history(self.history), [
             {'title':'測定確認','status':'completed','recorded_at':'2026-12-22T16:53:00+09:00','detail':'取得成功','verification':'同期成功'}])
 
+    def test_regional_reach_remains_open_until_latest_action_is_completed(self):
+        identifier = 'regional-search-reach'
+        previous = {'recommendation_id': identifier, 'recorded_at': '2026-12-22T23:00:00+09:00',
+                    'title': '検索地点別の比較', 'status': 'partial', 'detail': '明石4位・東京は2ページ目まで未掲載',
+                    'verification': '東京は位置情報のシミュレーション', 'next_step': '同じ検索語で継続観測'}
+        unrelated = {**previous, 'recommendation_id': 'search-observation-recovery', 'status': 'completed'}
+        result = insights.regional_reach_candidate([previous, unrelated])
+        self.assertEqual(result['id'], identifier)
+        self.assertEqual(result['why'], previous['detail'])
+        self.assertEqual(result['evidence'], [previous['verification']])
+        new = {**previous, 'recorded_at': '2026-12-23T00:00:00+09:00', 'status': 'completed'}
+        self.assertIsNone(insights.regional_reach_candidate([new, previous]))
+        self.assertIsNone(insights.regional_reach_candidate([unrelated]))
+
     def test_publication_verification_is_only_from_matching_actual_record(self):
         day = '2026-12-22'
         folder = self.history / 'improvements' / day

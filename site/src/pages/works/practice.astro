@@ -4,20 +4,36 @@ import PageFaq from '../../components/PageFaq.astro'
 import ActivityRecord from '../../components/ActivityRecord.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
-import { practiceTitle, works } from '../../data/works'
+import PhraseText from '../../components/PhraseText.astro'
+import { practiceCapabilities, practiceTitle, workPath, works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
 const title = practiceTitle
-const description = '企業での議事録作成支援、AI導入・研修の実績、自身で試した業務自動化やAIの精度改善、明石のAI勉強会などを紹介します。'
+const description = '明石・兵庫のAI導入支援・法人研修の実績と、自社で開発・活用している業務アプリ、資料作成、タスク管理、SNS自動化、AIスキル・プラグインなどの仕組みをご紹介します。'
 const practice = works.filter(work => work.group === 'practice')
-const outline = practice.map(work => ({ href: `#${work.id}`, label: work.title }))
+const outline = [{ href: '#own-tools', label: '自社で開発・活用している仕組み' }, ...practice.map(work => ({ href: `#${work.id}`, label: work.title }))]
 ---
 
 <Base {title} searchTitle="AI導入支援・研修実績・実践活動｜明石・兵庫" {description} layout="wide">
   <OutlineLayout links={outline} wide>
     <PageIntro slot="intro" {title} {description} textMotion="arrive" compact />
     <div class="content-column">
-
+      <section id="own-tools" aria-labelledby="own-tools-title">
+        <h2 id="own-tools-title">自社で開発・活用している仕組み</h2>
+        <p><PhraseText text="自身の仕事で必要になったツールやAIを使った仕組みを、実際に開発・試作・活用しています。" /></p>
+        <p><PhraseText text="企業のご相談では、見直したい業務や既存のツールに応じて、必要な方法や開発の範囲を一緒に考えます。" /></p>
+        <div class="practice-capabilities">
+          {practiceCapabilities.map(capability => <section id={capability.id} aria-labelledby={`${capability.id}-title`}>
+            <h3 id={`${capability.id}-title`}><PhraseText text={capability.title} /></h3>
+            <ul>
+              {capability.examples.map(example => <li><PhraseText text={example} /></li>)}
+            </ul>
+            <p class="practice-consultation"><strong>ご相談例</strong> <PhraseText text={capability.consultation} /></p>
+            {capability.related.map(id => <p class="related-practice"><SiteLink class="text-link" href={workPath(id)}><PhraseText text={works.find(work => work.id === id)!.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
+          </section>)}
+        </div>
+        <SiteLink class="text-link" href="/services/workflows/">AI業務自動化・アプリ開発の相談を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      </section>
       {practice.map(work => <ActivityRecord {work} />)}
 
       <PageFaq />
@@ -30,5 +46,13 @@ const outline = practice.map(work => ({ href: `#${work.id}`, label: work.title }
 </Base>
 
 <style>
+  .practice-capabilities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem clamp(1rem, 2vw, 1.8rem); margin-block: 1rem; }
+  .practice-capabilities section { min-width: 0; border-block-start: 1px solid var(--border); padding-block-start: .8rem; }
+  .practice-capabilities h3 { margin-bottom: .45rem; }
+  .practice-capabilities ul { margin: 0 0 .55rem; padding-inline-start: 1.25rem; }
+  .practice-capabilities li + li { margin-top: .3rem; }
+  .practice-consultation { margin-block: .4rem .65rem; }
+  .related-practice { margin-block: .25rem; }
+  @media (max-width: 768px) { .practice-capabilities { grid-template-columns: 1fr; } }
   .bottom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
 </style>
