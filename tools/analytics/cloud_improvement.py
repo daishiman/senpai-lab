@@ -21,17 +21,135 @@ from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
 from insights import daily_trend, form_journey_candidate, improvement_targets, rank
 from review_events import candidates as review_candidates
-from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog, clean_web_context
+from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog, clean_web_context, tokyo_context
 import brand_service_review
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
 from indexnow import notify as notify_indexnow
 from search_practices import snapshot as practice_snapshot, weekly_snapshot
+sys.path.insert(0, str(ROOT / 'tools/publishing'))
+from daily_sources import collect_latest, merge_verified_videos
+from analytics_history import _publication_editorial_payload
 
 HISTORY = ROOT / 'knowledge/local'
 KIND = 'cloud_improvement'
 SUBJECT = '[senpai-lab] クラウド改善判断資料'
 SCOPES_DAILY = ('ga4', 'overall', 'generativeAi', 'queries')
+
+
+def editorial_source_confirmation(candidate, snapshot):
+    """候補作成時の原典が、今回の確認済み発信と同じ版であるかを照合する。"""
+    current = {row['key']: row for row in snapshot['sources'] if row.get('status') == 'confirmed'}
+    if snapshot['status'] == 'unavailable':
+        current = {}
+    missing = []
+    for proof in candidate['evidence']:
+        key = proof['key']
+        source = current.get(key)
+        if source is None:
+            reason = '今回の公開原典の本文未確認'
+        elif (any(source.get(field) != proof[field] for field in ('medium', 'title', 'url', 'publishedAt', 'textHash'))
+              or not isinstance(source.get('text'), str)
+              or sha256(source['text'].encode('utf-8')).hexdigest() != proof['textHash']):
+            reason = '取得した原典の版が候補と異なる'
+        else:
+            source_quote = re.sub(r'\s+', '', proof['quote'])
+            if 12 <= len(source_quote) <= 200 and source_quote in re.sub(r'\s+', '', source['text']):
+                continue
+            reason = '候補の原文抜粋が今回の本文と一致しない'
+        missing.append({'key': key, 'reason': reason})
+    return missing
+
+
+def editorial_queue(rows, snapshot, now):
+    candidates, queue = [], []
+    status = 'complete'
+    for row in rows:
+        try:
+            raw = json.loads(row['payload_json'])
+            key = re.fullmatch(r'search-cycle/(\d{4}-\d{2}-\d{2})/editorial/status\.json', row['record_key'])
+            if not isinstance(raw, dict) or not key:
+                raise ValueError('編集候補の履歴識別情報が不正')
+            observed_day = date.fromisoformat(key[1])
+            observed_at = datetime.fromisoformat(raw['observed_at'])
+            if (observed_at.utcoffset() is None or observed_at > now
+                    or observed_at.astimezone(JST).date() != observed_day):
+                raise ValueError('編集候補の観測日が不正')
+            candidate = _publication_editorial_payload(raw)
+            if candidate.get('status') not in ('ready', 'pending', 'skipped', 'failed', 'rejected', 'published'):
+                raise ValueError('編集候補の状態未確認')
+            item = {'date': observed_day.isoformat(), **{field: candidate[field] for field in (
+                'status', 'source_status', 'detail', 'input_version', 'published_path', 'verified_at') if field in candidate}}
+            if candidate['status'] == 'ready':
+                if raw.get('reviewed_by') != ['codex', 'claude']:
+                    raise ValueError('同一候補の独立検収が未確認')
+                for proof in candidate['evidence']:
+                    published_at = datetime.fromisoformat(proof['publishedAt'])
+                    if published_at.utcoffset() is None or published_at > observed_at:
+                        raise ValueError('編集候補より後の発信を根拠にできません')
+                from public_language import validate_public_copy
+                validate_public_copy(*(candidate['proposal'][field] for field in ('proposal', 'heading', 'question', 'gap')))
+                missing = editorial_source_confirmation(candidate, snapshot)
+                item['source_confirmation'] = 'pending' if missing else 'confirmed'
+                item['missing_sources'] = missing
+                if not missing:
+                    candidates.append(candidate)
+            queue.append(item)
+        except (*ERRORS, UnicodeError):
+            status = 'partial'
+            queue.append({'status': 'invalid', 'detail': '編集候補の履歴・原典・独立検収を確認できません'})
+    return {'editorial_candidates': candidates, 'editorial_queue': queue, 'editorial_queue_status': status}
+
+
+def publication_evidence(client, database, now):
+    """最新の公式フィードと公開note、Macで本文照合済みの動画を非公開資料へ追加する。"""
+    try:
+        snapshot = collect_latest(None, now)
+        if (not isinstance(snapshot, dict) or snapshot.get('status') not in ('complete', 'partial', 'unavailable')
+                or not all(name in snapshot for name in ('observed_at', 'window_days', 'media', 'sources', 'missing'))
+                or not isinstance(snapshot['media'], dict) or not isinstance(snapshot['sources'], list)
+                or not isinstance(snapshot['missing'], list)
+                or not all(isinstance(row, dict) for row in [*snapshot['sources'], *snapshot['missing']])):
+            raise ValueError('最新発信の取得状態が不正')
+        fresh_at = datetime.fromisoformat(snapshot['observed_at'])
+        if fresh_at.utcoffset() is None or fresh_at > now or fresh_at.astimezone(JST).date() != now.astimezone(JST).date():
+            raise ValueError('最新発信の取得時刻が未確認')
+    except ERRORS:
+        snapshot = {'observed_at': now.isoformat(), 'window_days': 30, 'status': 'unavailable',
+                    'media': {medium: {'status': 'unavailable'} for medium in ('youtube', 'note')},
+                    'sources': [], 'missing': [{'reason': '公開発信の取得未確認'}]}
+    history_status = 'complete'
+    try:
+        for row in query(client, database, '''SELECT record_key,payload_json FROM monitor_snapshots
+                WHERE kind=? AND record_key BETWEEN ? AND ? ORDER BY record_key DESC LIMIT 3''',
+                         'publication-sources', f'search-cycle/{(now.date()-timedelta(days=2)).isoformat()}/',
+                         f'search-cycle/{now.date().isoformat()}/z'):
+            try:
+                prior = json.loads(row['payload_json'])
+                key = re.fullmatch(r'search-cycle/(\d{4}-\d{2}-\d{2})/editorial/cloud-sources\.json', row['record_key'])
+                if not key or prior.get('origin') != ORIGIN or prior.get('date') != key[1]:
+                    raise ValueError('過去の発信取得記録の識別情報を確認できません')
+                timestamp = datetime.fromisoformat(prior['observed_at'])
+                if (timestamp.utcoffset() is None or timestamp > now or timestamp.astimezone(JST).date().isoformat() != key[1]
+                        or prior.get('status') not in ('complete', 'partial', 'unavailable')):
+                    raise ValueError('過去の発信取得時刻・状態が未確認')
+                if snapshot['status'] != 'unavailable':
+                    snapshot = merge_verified_videos(snapshot, prior, now)
+            except ERRORS:
+                history_status = 'partial'
+    except ERRORS:
+        history_status = 'unavailable'  # 取得済みのnote・公式フィードは保つ。
+    result = {key: snapshot[key] for key in ('observed_at', 'window_days', 'status', 'media', 'sources', 'missing')}
+    result['video_history_status'] = history_status
+    try:
+        pending = query(client, database, '''SELECT record_key,payload_json FROM monitor_snapshots
+                WHERE kind=? AND record_key BETWEEN ? AND ? ORDER BY record_key DESC LIMIT 7''',
+                        'publication-editorial', f'search-cycle/{(now.date()-timedelta(days=7)).isoformat()}/',
+                        f'search-cycle/{now.date().isoformat()}/z')
+        result.update(editorial_queue(pending, snapshot, now))
+    except ERRORS:
+        result.update(editorial_candidates=[], editorial_queue=[], editorial_queue_status='unavailable')
+    return result
 
 
 def restore_daily(client, database, history, first, last):
@@ -242,10 +360,11 @@ def rank_observations(client, database, day):
                 'result_count', 'position_kind', 'overview_seen', 'overview_hit', 'candidate_position', 'citation_position', 'mentioned',
                 'search_context')}
             observed['observation_status'] = 'current' if row['date'] == day.isoformat() else 'prior'
-            observed['history'] = [{key: item.get(key) for key in ('date', 'slot', 'hit', 'position', 'candidate_position')}
-                                   for item in row.get('history', [])]
+            requires_tokyo = is_google and cycle.get('google_search_city') == '東京'
+            observed['history'] = [{key: item.get(key) for key in ('date', 'slot', 'hit', 'position', 'candidate_position', 'search_context', 'plan_version')}
+                                   for item in row.get('history', []) if not requires_tokyo or tokyo_context(item.get('search_context'))]
             if is_google:
-                if not clean_web_context(observed.get('search_context'), 'google'):
+                if not clean_web_context(observed.get('search_context'), 'google') or (requires_tokyo and not tokyo_context(observed.get('search_context'))):
                     continue
                 observed['primary_goal'] = identifier in primary
                 observed['position_kind'] = 'retrieved-link-order'
@@ -257,7 +376,7 @@ def rank_observations(client, database, day):
                                         'model', 'instruction_version', 'reviewed_at')}
                 ai_rows.append(observed)
         result.update(status='current' if cycle_day == day else 'prior', date=cycle['date'], updated_at=records[0]['updated_at'],
-                      runs=runs, google=google, ai=ai_rows)
+                      runs=runs, google=google, ai=ai_rows, google_search_city=cycle.get('google_search_city'))
         brand = cycle.get('brand_service_review') or {}
         if brand.get('date'):
             brand_day = date.fromisoformat(brand['date'])
@@ -478,6 +597,7 @@ def run(env):
     evidence['priority_search'] = priority_search(fetch, config['search_property'], search_end)
     evidence['rank_observations'] = rank_observations(client, database, now.date())
     evidence['admin_observations'] = admin_observations(client, database, now)
+    evidence['publication_sources'] = publication_evidence(client, database, now)
     evidence['packet_version'] = packet_version(evidence)
     # 全資料を非公開D1に保存。公開CIログには個別集計・提案を出さない。
     query(client, database, '''INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at) VALUES(?,?,?,?)

@@ -43,10 +43,10 @@ const ratio = (part, whole) => finite(part) && finite(whole) && whole > 0 ? part
 const points = value => finite(value) ? `${change(Math.round(value * 1000) / 10)}pt` : '—';
 
 // 状態は記録ごとに文言だけ変え、色と記号は「良い・注意・問題」の段階でそろえる。
-const TONE = { updated: 'good', submitted: 'good', pending: 'warning', awaiting_push: 'warning', preparing: 'warning', skipped: 'neutral', rejected: 'serious', failed: 'critical' };
+const TONE = { updated: 'good', published: 'good', submitted: 'good', pending: 'warning', awaiting_push: 'warning', preparing: 'warning', skipped: 'neutral', rejected: 'serious', failed: 'critical' };
 const READING = { updated: '公開済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '停止' };
 const IMPROVEMENT = { updated: 'ローカル反映済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '失敗' };
-const RELEASE = { submitted: 'PR作成済み', awaiting_push: '送信待ち', preparing: 'コミット準備中', pending: '保留中', failed: '失敗' };
+const RELEASE = { published: '公開確認済み', submitted: 'PR作成済み', awaiting_push: '送信待ち', preparing: 'コミット準備中', pending: '保留中', failed: '失敗' };
 const AUTOMATION = { auto: 'good', semi: 'warning', manual: 'serious' };
 const EFFORT = { small: '工数 小', medium: '工数 中', large: '工数 大' };
 const state = (status, labels) => badge(TONE[status] ?? 'neutral', labels[status] ?? '記録なし');
@@ -570,12 +570,14 @@ function searchCycleSection(cycle) {
     const count = Number.isInteger(row.result_count) ? `取得${row.result_count}件` : '取得件数未確認';
     const position = Number.isInteger(row.position) ? `取得リンクの${row.position}番目` : '取得範囲に公式URLなし';
     if (!directWeb(row.provider)) return `${position}／${count}`;
-    return `${position}／${count}／未ログイン・新規セッション／日本・日本語指定／検索者の所在地未確認`;
+    const location = row.search_context?.location_method === 'simulated-device' && row.search_context?.city_requested === '東京'
+      ? `東京のデバイス位置を指定（${row.search_context.location_text ?? '確認詳細なし'}・回線所在地未確認）` : '検索者の所在地未確認';
+    return `${position}／${count}／未ログイン・新規セッション／日本・日本語指定／${location}`;
   };
   const observationRows = values => list(values).filter(row => !directWeb(row.provider) || cleanWebContext(row.search_context,row.provider)).map(row=>[
     `${row.id} ${row.query}`,providerName(row.provider),row.target_hit ? '対象ページあり' : row.hit ? '他の公式ページあり' : '確認範囲に表示なし',
     row.kind === 'web' ? `${webObservation(row)}${row.provider === 'google' && row.overview_seen ? `／AI概要 ${row.overview_hit === true ? '公式URLあり' : row.overview_hit === false ? '確認範囲になし' : '出典未確認'}` : ''}` : [row.citation_position ? `公式URL ${row.citation_position}番目（回答内URL順）` : null, row.mentioned ? '名称の言及あり' : null].filter(Boolean).join('／') || '—',
-    list(row.history).map(item=>`${item.date.slice(5)} ${item.slot}時 ${item.target_hit ? '○' : item.hit ? '△' : 'なし'}`).join(' / ')
+    list(row.history).map(item=>`${item.date.slice(5)} ${item.slot}時${item.search_context?.city_requested === '東京' ? ' 東京' : ''} ${item.target_hit ? '○' : item.hit ? '△' : 'なし'}`).join(' / ')
   ]);
   const latest = observationRows(cycle.latest);
   const legacy = observationRows(cycle.legacy_latest);
@@ -609,7 +611,7 @@ function searchCycleSection(cycle) {
   }
   const failures = today.flatMap(run=>Object.entries(object(run.failures)?run.failures:{}).map(([key,value])=>[`${run.slot}:00`,providerName(key),value]));
   return `<section id="search-cycle"><h2>1日${scheduled.length || 1}回の定点検索と日次改善</h2>
-  <p>ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。通常検索はGoogle・Bingの未ログイン・新規セッションで確認します。補完のWeb検索は独立の結果として扱います。</p>
+  <p>ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。通常検索はGoogle・Bingの未ログイン・新規セッションで確認します。補完のWeb検索は独立の結果として扱います。${cycle.google_search_city === '東京' ? 'Googleは東京のデバイス位置を指定し、確認済みの位置だけを現在の地域・重点集計に採用します。実際の東京回線は未確認です。' : ''}</p>
   ${dataTable(['時刻','検索の状態','Web版AI 確認/予定','Google・Bing検索 確認/予定','補完 確認/予定'],slots,{text:[1,2,3,4]})}
   ${regional.length ? `<details class="more" open><summary>明石・神戸・兵庫県の上位掲載目標</summary><p class="muted">明石と兵庫県を重点地域に、神戸も毎回観測します。AIは回答本文から候補番号と公式URLを確認できた件数で集計し、通常検索は取得した掲載順を使います。公式URLの未掲載件数と順位確認件数を区別します。補完検索はGoogle・Bingの実画面と区別します。地域は検索語に含まれる地域名です。取得順や1番目の確認は個別の条件での観測回数であり、地域住民全体の検索順位は未確認です。</p>${dataTable(['地域','媒体','観測件数','公式URLあり','取得範囲に公式URLなし','取得順・候補順確認数','1番目の観測回数'],regional.map(row=>[row.region,providerName(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1]})}</details>` : ''}
   ${regionalGsc.length ? `<details class="more"><summary>Search Consoleの地域別平均掲載順位</summary><p class="muted">確定したページと検索語の組み合わせを表示回数で加重します。検索語に含まれる地名で分類し、検索者の所在地は確認できません。ページ別集計であり、全員共通の順位ではありません。取得行がないときは未確認。複数の地域名を含む検索語は、明石、神戸、兵庫県の順で1地域に集計します。</p>${dataTable(['地域','期間','取得日数','表示回数','平均掲載順位'],regionalGsc.map(row=>[row.region,`${row.start}〜${row.end}`,`${row.days}/7日`,number(row.impressions),Number.isFinite(row.average_position) ? row.average_position.toFixed(2) : '未確認']),{text:[0,1,2]})}</details>` : ''}
@@ -730,10 +732,18 @@ function systemSection(system, snapshot) {
   const ai = system.ai_enabled && system.auto_reload_off_confirmed ? badge('good', '有効（定額枠の確認後に実行）') : badge('neutral', '停止中（費用条件の確認待ち）');
   const labels = { ga4: 'GA4', overall: '検索全体', generativeAi: '生成AI面', queries: '検索語' };
   const days = Object.entries(object(system.days) ? system.days : {}).map(([key, value]) => `<li><span>${escape(labels[key] ?? key)}</span>${meter(value, 7, `${labels[key] ?? key} ${value}/7日`)}<span class="num">${number(value)}/7日</span></li>`).join('');
+  const latest = (snapshot.history ?? snapshot.insights?.history)?.monitoring?.latest;
+  const publicChecks = list(latest?.checks).filter(row => ['独自ドメイン', 'GitHub Actions'].includes(row?.label));
+  const checksReady = latest?.checked_at && publicChecks.length === 2 && new Set(publicChecks.map(row => row.label)).size === 2;
+  const publication = latest?.checked_at && publicChecks.some(row => row.status === 'fail') ? badge('critical', '最終点検で失敗') :
+    checksReady && publicChecks.every(row => row.status === 'ok') ? badge('good', '最終点検で正常') :
+    badge('neutral', '確認待ち');
+  const publicationDetail = latest?.checked_at ? [latest.checked_at, ...publicChecks.map(row => `${row.label} ${row.detail ?? row.status}`)].join('・') : '公開監視の記録なし';
   const rows = [
     ['日次収集', collected, collection.date ? `${collection.date}・${collection.detail ?? ''}` : ''],
     ['管理画面への同期', synced, ''],
-    ['サイトの公開', state(release.status, RELEASE), release.detail ?? ''],
+    ['本番サイトの公開状況', publication, publicationDetail],
+    ['自動更新の公開履歴', state(release.status, RELEASE), [release.date, release.detail].filter(Boolean).join('・')],
     ['AIの自動実行', ai, '週次記事・改善提案・施策の見立てに使います'],
     ['接続済み', badge(snapshot.configured.length ? 'good' : 'warning', snapshot.configured.length ? snapshot.configured.join('・') : '未接続'), ''],
   ];

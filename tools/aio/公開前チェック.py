@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publishing"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins/senpai-lab-growth/scripts"))
 from editorial_feedback import load_rules
 from verify_deployed import BLOCKED_ROBOTS
-from public_language import github_profile_or_repository, prohibited_terms
+from public_language import github_profile_or_repository, prohibited_terms, has_personal_revenue_goal
 
 SITE_FAVICON = ("/apple-touch-icon.png", "image/png", "180x180")
 
@@ -118,6 +118,8 @@ class Page(HTMLParser):
         self.public_attributes = []
         self._non_text = None
         self._source_title = False
+        self.source_titles = []
+        self._source_title_parts = []
         self.fixed_footer = False
         # 常に見えるSNS欄（.social-dock）。通常フッターの外にあるか、どのリンクを載せているかを記録する。
         self.docks = []
@@ -189,6 +191,8 @@ class Page(HTMLParser):
             # 外部一次資料の正式タイトルは引用原文として保持する。本文、見出し、属性は従来の検査対象。
             self._source_title = bool(attrs.get("data-source-id") and "data-source-title" in attrs
                                       and attrs["href"].startswith("https://"))
+            if self._source_title:
+                self._source_title_parts = []
             if self._footer:
                 self.footer_links.append(attrs["href"])
                 if attrs.get("data-interest-link"):
@@ -236,7 +240,9 @@ class Page(HTMLParser):
 
     def handle_data(self, data):
         if self._non_text is None:
-            if not self._source_title:
+            if self._source_title:
+                self._source_title_parts.append(data)
+            else:
                 self.public_text.append(data)
             if self._main:
                 self.main_text.append(data)
@@ -259,6 +265,8 @@ class Page(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == "a":
+            if self._source_title:
+                self.source_titles.append("".join(self._source_title_parts))
             self._source_title = False
         if tag == "p" and self._workflow_description:
             self._workflow_description = False
@@ -433,6 +441,8 @@ def public_language_issues(page, route):
         values.extend(structured_text(entity))
     found = sorted({term for value in values for term in prohibited_terms(value)})
     issues = [f"{route} 公開文章に掲載しない語句があります。{', '.join(found)}"] if found else []
+    if any(has_personal_revenue_goal(title) for title in page.source_titles):
+        issues.append(f"{route} 公開出典の題名に個人的な売上・収入の金額目標があります。")
     if any(github_profile_or_repository(link) for link in page.links) or any(link for entity in page.entities for link in structured_links(entity)):
         issues.append(f"{route} 公開しないGitHubプロフィール・リポジトリへのリンクがあります。")
     if page.fixed_footer:

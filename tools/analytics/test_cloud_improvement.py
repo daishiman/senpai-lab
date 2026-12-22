@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -11,6 +12,7 @@ from urllib.error import HTTPError
 
 import cloud_improvement as cloud
 import knowledge
+import daily_editorial
 from test_hourly_remote import Store, DB
 from test_hourly_measurements import CONFIG, NOW, CATALOG
 from 週次レポート import SearchReport
@@ -47,6 +49,130 @@ class CloudImprovementTests(TestCase):
 
     def insert(self, day, scope, record):
         self.store.db.execute('INSERT INTO daily_aggregates VALUES(?,?,?,?,?)', (day.isoformat(), cloud.ORIGIN, scope, json.dumps(record), '2026-12-21T00:00:00+00:00'))
+
+    def source_fixture(self):
+        note_text='先に必要な成果物を明確にしてから作業を見直すと、業務の確認が進みます。'
+        video_text='担当者が確認する条件を決めてから、業務を進める仕組みを試しています。'
+        published=NOW.replace(hour=7).isoformat()
+        confirmed=NOW.replace(hour=13).isoformat()
+        note={'key':'note:/owner/n/n123','medium':'note','title':'成果物を確認する','url':'https://note.com/owner/n/n123',
+              'publishedAt':published,'status':'confirmed','sourceKind':'公開note','text':note_text,
+              'textHash':sha256(note_text.encode()).hexdigest(),'confirmed_at':NOW.isoformat()}
+        video={'key':'youtube:12345678901','medium':'youtube','title':'仕事の条件を揃える','url':'https://www.youtube.com/watch?v=12345678901',
+               'publishedAt':published,'status':'confirmed','sourceKind':'公開動画','text':video_text,
+               'textHash':sha256(video_text.encode()).hexdigest(),'confirmed_at':confirmed}
+        fresh={'observed_at':NOW.isoformat(),'window_days':30,'status':'partial',
+               'media':{'youtube':{'status':'partial','feed_count':1,'selected_count':1,'confirmed_count':0,'missing_count':1,'excluded_count':0},
+                        'note':{'status':'complete','feed_count':1,'selected_count':1,'confirmed_count':1,'missing_count':0,'excluded_count':0}},
+               'sources':[note],'missing':[{**{field:video[field] for field in ('key','medium','title','url','publishedAt')},
+                                            'reason':'文字起こし未確認'}]}
+        prior={'origin':cloud.ORIGIN,'date':NOW.date().isoformat(),'observed_at':confirmed,'status':'complete','sources':[video]}
+        return fresh,prior,note,video
+
+    def editorial_fixture(self, source, *, status='ready', observed_at=None):
+        evidence={**{field:source[field] for field in ('key','medium','title','url','publishedAt','textHash')},
+                  'quote':source['text']}
+        proposal={'decision':'existing_article','recommendation_id':'r1','path':'/articles/example/',
+                  'gap':'既存の説明に完成条件を確認する具体的な手順が不足しています。',
+                  'proposal':'業務を始める前に必要な成果物と完成条件を確認します。',
+                  'heading':'完成条件を決める','question':'','faq_id':'','faq_reason':'既存記事の説明へ追記します。',
+                  'reason':'原典の説明を具体化する。','evidence':[{'key':evidence['key'],'quote':evidence['quote']}]}
+        return {'status':status,'source_status':'partial','observed_at':(observed_at or NOW).isoformat(),
+                'input_version':'a'*64,'reviewed_by':['codex','claude'],'proposal':proposal,'evidence':[evidence],
+                'review':{'passed':True,'reason':'原典を照合した。','checks':dict.fromkeys(daily_editorial.CHECKS,True)}}
+
+    def put_publication(self, kind, day, value):
+        suffix='cloud-sources.json' if kind=='publication-sources' else 'status.json'
+        key=f'search-cycle/{day.isoformat()}/editorial/{suffix}'
+        self.store.db.execute('INSERT OR REPLACE INTO monitor_snapshots VALUES(?,?,?,?)',
+                              (kind,key,json.dumps(value),NOW.isoformat()))
+
+    def test_publication_evidence_merges_only_verified_video_and_ready_queue(self):
+        fresh,prior,note,video=self.source_fixture()
+        self.put_publication('publication-sources',NOW.date(),prior)
+        self.put_publication('publication-editorial',NOW.date(),self.editorial_fixture(video))
+        old=NOW-timedelta(days=1)
+        self.put_publication('publication-editorial',old.date(),
+                             {'status':'pending','observed_at':old.isoformat(),'detail':'取得待ち'})
+        with patch.object(cloud,'collect_latest',return_value=fresh):
+            result=cloud.publication_evidence(self.store,DB,NOW)
+        self.assertEqual(result['status'],'complete')
+        self.assertEqual({row['key'] for row in result['sources']},{note['key'],video['key']})
+        self.assertEqual(result['missing'],[])
+        self.assertEqual(result['video_history_status'],'complete')
+        self.assertEqual(result['editorial_queue_status'],'complete')
+        self.assertEqual(result['editorial_queue'][0]['source_confirmation'],'confirmed')
+        self.assertEqual(result['editorial_queue'][1]['status'],'pending')
+        self.assertEqual(len(result['editorial_candidates']),1)
+        self.assertEqual(result['editorial_candidates'][0]['evidence'][0]['key'],video['key'])
+
+    def test_publication_queue_rechecks_changed_missing_or_unmatched_source(self):
+        fresh,_,note,video=self.source_fixture()
+        observed=NOW-timedelta(hours=1)
+        for source,reason in ((video,'今回の公開原典'),({**note,'textHash':'different'},'原典の版')):
+            value=self.editorial_fixture(source,observed_at=observed)
+            self.put_publication('publication-editorial',NOW.date(),value)
+            with patch.object(cloud,'collect_latest',return_value=fresh):
+                result=cloud.publication_evidence(self.store,DB,NOW)
+            self.assertEqual(result['status'],'partial')
+            self.assertEqual(result['editorial_candidates'],[])
+            self.assertEqual(result['editorial_queue'][0]['source_confirmation'],'pending')
+            self.assertIn(reason,result['editorial_queue'][0]['missing_sources'][0]['reason'])
+        value=self.editorial_fixture(note)
+        value['evidence'][0]['quote']='原典本文に存在しない架空の説明を追記します。'
+        value['proposal']['evidence'][0]['quote']=value['evidence'][0]['quote']
+        self.put_publication('publication-editorial',NOW.date(),value)
+        with patch.object(cloud,'collect_latest',return_value=fresh):
+            result=cloud.publication_evidence(self.store,DB,NOW)
+        self.assertIn('原文抜粋',result['editorial_queue'][0]['missing_sources'][0]['reason'])
+        self.assertEqual(result['editorial_candidates'],[])
+        self.assertEqual(result['missing'],fresh['missing'])
+
+    def test_publication_queue_retains_published_and_invalid_records_without_reusing_candidate(self):
+        fresh,_,note,_=self.source_fixture()
+        old=NOW-timedelta(days=1)
+        original=self.editorial_fixture(note)
+        published={**original,'status':'published','verified_at':NOW.isoformat(),'published_path':'/articles/example/'}
+        self.put_publication('publication-editorial',NOW.date(),published)
+        self.put_publication('publication-editorial',old.date(),{'status':'failed','observed_at':old.isoformat()})
+        older=old-timedelta(days=1)
+        self.put_publication('publication-editorial',older.date(),{'status':'ready','observed_at':older.isoformat()})
+        with patch.object(cloud,'collect_latest',return_value=fresh):
+            result=cloud.publication_evidence(self.store,DB,NOW)
+        self.assertEqual([row['status'] for row in result['editorial_queue']],['published','failed','invalid'])
+        self.assertEqual(result['editorial_queue_status'],'partial')
+        self.assertEqual(result['editorial_candidates'],[])
+        self.assertNotIn('proposal',result['editorial_queue'][0])
+
+    def test_publication_collection_or_history_failure_does_not_remove_other_evidence(self):
+        fresh,prior,_,_=self.source_fixture()
+        with patch.object(cloud,'collect_latest',return_value=fresh),patch.object(cloud,'query',side_effect=OSError('D1')):
+            result=cloud.publication_evidence(self.store,DB,NOW)
+        self.assertEqual(result['sources'],fresh['sources'])
+        self.assertEqual(result['missing'],fresh['missing'])
+        self.assertEqual((result['video_history_status'],result['editorial_queue_status']),('unavailable','unavailable'))
+        self.put_publication('publication-sources',NOW.date(),prior)
+        with patch.object(cloud,'collect_latest',side_effect=OSError('公開フィード')):
+            result=cloud.publication_evidence(self.store,DB,NOW)
+        self.assertEqual(result['status'],'unavailable')
+        self.assertEqual(result['sources'],[])
+        self.assertEqual(result['editorial_queue_status'],'complete')
+        with patch.object(cloud,'collect_latest',return_value={}):
+            self.assertEqual(cloud.publication_evidence(self.store,DB,NOW)['status'],'unavailable')
+
+    def test_invalid_old_publication_history_does_not_block_other_verified_video(self):
+        fresh,prior,_,video=self.source_fixture()
+        old=NOW-timedelta(days=1)
+        self.put_publication('publication-sources',NOW.date(),{**prior,'origin':'https://another.invalid'})
+        earlier={**prior,'date':old.date().isoformat(),'observed_at':old.isoformat(),
+                 'sources':[{**video,'confirmed_at':old.isoformat(),'publishedAt':old.replace(hour=10).isoformat()}]}
+        # 取得した公開日時が変わるので古い動画の本文を流用せず、理由を保持する。
+        self.put_publication('publication-sources',old.date(),earlier)
+        with patch.object(cloud,'collect_latest',return_value=fresh):
+            result=cloud.publication_evidence(self.store,DB,NOW)
+        self.assertEqual(result['video_history_status'],'partial')
+        self.assertEqual(result['missing'],fresh['missing'])
+        self.assertEqual(result['status'],'partial')
 
     def test_cloud_audience_review_is_deduplicated_and_respects_comparison_start(self):
         later = DAY + timedelta(days=1)
@@ -261,6 +387,16 @@ class CloudImprovementTests(TestCase):
         self.assertEqual(report['runs'][0]['status'], 'partial')
         self.assertEqual(cloud.rank_observations(self.store, DB, DAY + timedelta(days=1))['status'], 'prior')
         self.assertEqual(cloud.rank_observations(self.store, DB, DAY - timedelta(days=1))['status'], 'unavailable')
+        cycle = source['aio']['cycle']
+        cycle['google_search_city'] = '東京'
+        tokyo = {**clean, 'city_requested': '東京', 'location_method': 'simulated-device', 'location_text': '東京都新宿区 - デバイスに基づく'}
+        cycle['latest'][0]['search_context'] = tokyo
+        cycle['latest'][0]['history'].append({'date': DAY.isoformat(), 'position': 3, 'search_context': tokyo})
+        self.store.db.execute('UPDATE analyses SET payload_json=?', (json.dumps(source),))
+        tokyo_report = cloud.rank_observations(self.store, DB, DAY)
+        self.assertEqual(tokyo_report['google_search_city'], '東京')
+        self.assertEqual([row['id'] for row in tokyo_report['google']], ['S135'])
+        self.assertEqual(len(tokyo_report['google'][0]['history']), 1)
         self.store.db.execute('UPDATE analyses SET payload_json=?', ('{}',))
         self.assertEqual(cloud.rank_observations(self.store, DB, DAY)['status'], 'unavailable')
 
@@ -335,12 +471,13 @@ class CloudImprovementTests(TestCase):
         env = {'SENPAI_HOURLY_GOOGLE':json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': SCOPES}}), 'HISTORY_DATABASE_ID':DB,'SENPAI_IMPROVEMENT_MAIL':'{}'}
         with patch.dict(sys.modules, {'google.oauth2.credentials': SimpleNamespace(Credentials=cls),'google.auth.transport.requests':SimpleNamespace(Request=MagicMock())}), \
              patch.object(cloud, 'Cloudflare', return_value=self.store), patch.object(cloud, 'collect_confirmed', return_value=(DAY, DAY, {})), \
-             patch.object(cloud, 'practice_snapshot', return_value=[]), patch.object(cloud, 'weekly_snapshot', return_value={'date': '2026-12-22', 'sources': []}), patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'send_packet',return_value='sent'):
+             patch.object(cloud, 'practice_snapshot', return_value=[]), patch.object(cloud, 'weekly_snapshot', return_value={'date': '2026-12-22', 'sources': []}), patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'publication_evidence', return_value={'status':'partial','sources':[]}), patch.object(cloud, 'send_packet',return_value='sent'):
             self.assertEqual(cloud.run(env),0)
             with patch.object(cloud, 'publish_audience_reviews', side_effect=ValueError('fixture')):
                 self.assertEqual(cloud.run(env),0)
             packet_row = self.store.db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='cloud_improvement' AND record_key LIKE 'evidence:%'").fetchone()
             self.assertEqual(json.loads(packet_row[0])['audience_review_state'],'unavailable')
+            self.assertEqual(json.loads(packet_row[0])['publication_sources']['status'],'partial')
             bad = dict(env, SENPAI_HOURLY_GOOGLE=json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': []}}))
             with self.assertRaises(ValueError):cloud.run(bad)
         with patch.object(cloud,'run',return_value=0):self.assertEqual(cloud.main(),0)

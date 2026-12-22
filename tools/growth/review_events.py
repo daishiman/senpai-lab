@@ -1,5 +1,6 @@
 """確認を必要とする観測を、既存の非公開履歴へ重複なく保存する。"""
 from hashlib import sha256
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 
@@ -14,6 +15,15 @@ VOLATILE_DURATION = re.compile(r'\d+(?:\.\d+)?\s*(?:ms|秒|分)(?![A-Za-z])')
 
 def normalize_observation(text):
     return VOLATILE_COUNT.sub('数値', VOLATILE_DATE.sub('日付', text))
+
+
+def monitor_basis(evidence):
+    return sorted(VOLATILE_DURATION.sub('所要時間', VOLATILE_DATE.sub('日付', value))
+                  for value in evidence if not value.startswith('ローカル監視記録 '))
+
+
+def revision_of(basis):
+    return sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def candidates(insights, day):
@@ -31,16 +41,33 @@ def candidates(insights, day):
         kind = 'system' if key == 'monitor-failure' else 'audience' if key.startswith('audience-') else 'actions'
         # 監視時刻だけが変わった場合は再通知しない。失敗内容が変われば確認が必要。
         if kind == 'system':
-            basis = sorted(VOLATILE_DURATION.sub('所要時間', VOLATILE_DATE.sub('日付', value))
-                           for value in row.get('evidence', []) if not value.startswith('ローカル監視記録 '))
+            basis = monitor_basis(row.get('evidence', []))
         else:
             basis = [row['title'], row.get('review_basis', [
                 normalize_observation(row['why']),
                 sorted(set(normalize_observation(value) for value in row.get('evidence', []))),
             ])]
-        revision = sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        if key == 'daily-publication-review' and isinstance(basis[1], list) and basis[1]:
+            target = basis[1][0]
+            if isinstance(target, dict) and target.get('input_version'):
+                basis = [basis[0], [{name: value for name, value in target.items() if name != 'recorded_at'}, *basis[1][1:]]]
+        revision = revision_of(basis)
+        condition = {}
+        if kind == 'system':
+            latest = ((insights.get('history') or {}).get('monitoring') or {}).get('latest') or {}
+            failures = [check['label'] for check in latest.get('checks', []) if check.get('status') == 'fail']
+            if failures and latest.get('checked_at'):
+                condition = {'failed_labels': failures, 'checked_at': latest['checked_at']}
+        elif key.startswith('gap-'):
+            gap = row.get('review_basis')
+            if isinstance(gap, list) and len(gap) == 2 and isinstance(gap[1], list):
+                condition = {'scope': gap[0], 'missing_days': gap[1]}
+        elif key == 'daily-publication-review':
+            basis_record = row.get('review_basis')
+            if isinstance(basis_record, list) and basis_record:
+                condition = basis_record[0] if isinstance(basis_record[0], dict) else {'recorded_at': basis_record[0]}
         yield {'kind': kind, 'key': key, 'revision': revision, 'title': row['title'],
-               'description': row['why'], 'observed_on': day}
+               'description': row['why'], 'observed_on': day, **({'completion_condition': condition} if condition else {})}
 
     for row in insights.get('owner_interviews', []):
         if row.get('status') == 'pending' and row.get('id'):
@@ -59,5 +86,145 @@ def candidates(insights, day):
                'description': '改善の記録で反映内容・判断理由・効果測定を確認してください。', 'observed_on': row['period_end']}
 
 
+def verified_at(value):
+    try:
+        stamp = datetime.fromisoformat(value)
+        return stamp if stamp.utcoffset() is not None else None
+    except (ValueError, TypeError):
+        return None
+
+
+def publication_condition(row):
+    """日次発信の処理対象日は実行日時と区別する。旧記録は実行当日を使用する。"""
+    stamp = verified_at(row.get('recorded_at'))
+    if stamp is None:
+        return {}
+    observed_on = row.get('editorial_observed_on') or stamp.date().isoformat()
+    try:
+        observed_on = date.fromisoformat(observed_on).isoformat()
+    except (TypeError, ValueError):
+        return {}
+    return {'recorded_at': row['recorded_at'], 'editorial_observed_on': observed_on,
+            **{key: row[key] for key in ('input_version', 'editorial_status') if row.get(key)}}
+
+
+def publication_completion(condition, row, revision=None):
+    """別日の観測や同日の別候補では、元の公開待ちを完了させない。"""
+    before = verified_at(condition.get('recorded_at'))
+    stamp = verified_at(row.get('recorded_at'))
+    target = publication_condition(row)
+    if (before is None or stamp is None or stamp <= before or not target
+            or row.get('status') != 'completed' or not row.get('detail') or not row.get('verification')):
+        return False
+    observed_on = condition.get('editorial_observed_on') or before.date().isoformat()
+    if target['editorial_observed_on'] != observed_on:
+        return False
+    expected_version, actual_version = condition.get('input_version'), target.get('input_version')
+    if expected_version != actual_version:
+        if ((expected_version and actual_version) or not revision or row.get('review_revision') != revision
+                or not row.get('editorial_observed_on')):
+            return False
+    elif not expected_version and stamp.date() != before.date():
+        if not revision or row.get('review_revision') != revision or not row.get('editorial_observed_on'):
+            return False
+    return condition.get('editorial_status') != 'ready' or target.get('editorial_status') == 'published'
+
+
+def monitor_resolution(history, insights, event):
+    latest = ((insights.get('history') or {}).get('monitoring') or {}).get('latest') or {}
+    stamp = verified_at(latest.get('checked_at'))
+    if stamp is None:
+        return None
+    condition = event.get('completion_condition') or {}
+    labels, before = condition.get('failed_labels'), verified_at(condition.get('checked_at'))
+    if not labels or before is None:
+        # 旧版は失敗項目を通知の指紋と元の監視記録から復元する。
+        for path in sorted(history.glob('monitor/*.json'), reverse=True):
+            try:
+                report = json.loads(path.read_text(encoding='utf-8'))
+                checked = verified_at(report.get('date'))
+                if checked is None or checked >= stamp or checked.date().isoformat() > event['observed_on']:
+                    continue
+                failed = [row for row in report['checks'] if row.get('status') == 'fail']
+                evidence = [f'{row["label"]}: {row["detail"]}' for row in failed[:8]]
+                if failed and revision_of(monitor_basis(evidence)) == event.get('fingerprint', event['revision']):
+                    labels, before = [row['label'] for row in failed], checked
+                    break
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                continue
+    checks = {row['label']: row['status'] for row in latest.get('checks', [])}
+    if not labels or before is None or stamp <= before or any(checks.get(label) != 'ok' for label in labels):
+        return None
+    return {'verified_at': stamp.isoformat(), 'evidence': f'{before.isoformat()}の失敗項目を再点検し、{"・".join(labels)}の正常を確認しました。'}
+
+
+def gap_resolution(history, insights, event):
+    from knowledge import daily_report
+    scope = event['key'].removeprefix('gap-')
+    system = insights.get('system') or {}
+    if scope not in ('overall', 'generativeAi', 'queries', 'ga4'):
+        return None
+    if ('GA4' if scope == 'ga4' else 'Search Console') not in system.get('configured', []):
+        return None
+    origin = insights.get('origin')
+    condition = event.get('completion_condition') or {}
+    days = condition.get('missing_days') if condition.get('scope') == scope else None
+    try:
+        if days:
+            dates = sorted({date.fromisoformat(day) for day in days})
+        elif scope != 'ga4':
+            # 旧通知に欠損日の情報がない場合、通常の日次収集の集計終了日が
+            # 日本時間と太平洋時間の時差で取り得る両方の14日間を原記録で照合する。
+            observed = date.fromisoformat(event['observed_on'])
+            end = observed - timedelta(days=3)
+            if date.fromisoformat(insights['end']) < end - timedelta(days=1):
+                return None
+            dates = [end - timedelta(days=offset) for offset in range(14, -1, -1)]
+        else:
+            return None
+        if not dates or not origin:
+            return None
+        for day in dates:
+            daily_report(history, day, origin, scope)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return {'verified_at': datetime.now(timezone.utc).isoformat(),
+            'evidence': f'{dates[0]}〜{dates[-1]}の対象{len(dates)}日について、該当する集計の原記録を照合し、取得制限のない正常な取得を確認しました。'}
+
+
+def resolve_review(history, insights, event):
+    # 現行の施策が残る限り、対象の確認だけで解決扱いにしない。
+    current = next((row for row in insights.get('recommendations', []) if row.get('id') == event['key']), None)
+    if current:
+        if event['key'] != 'daily-publication-review':
+            return None
+        condition = event.get('completion_condition') or {}
+        basis = current.get('review_basis') or []
+        if not basis or not isinstance(basis[0], dict):
+            return None
+        target = basis[0]
+        if (target.get('editorial_observed_on'), target.get('input_version')) == (
+                condition.get('editorial_observed_on'), condition.get('input_version')):
+            return None
+    if event['key'] == 'monitor-failure' and event['kind'] == 'system':
+        return monitor_resolution(history, insights, event)
+    if event['kind'] == 'actions' and event['key'].startswith('gap-'):
+        return gap_resolution(history, insights, event)
+    # 人またはAIが明示的に記録した完了も、通知の版と根拠が一致する場合だけ扱う。
+    for row in insights.get('operator_actions', []):
+        if (row.get('recommendation_id') != event['key'] or row.get('status') != 'completed'
+                or not row.get('verification') or not row.get('detail')
+                or (stamp := verified_at(row.get('recorded_at'))) is None):
+            continue
+        if event['key'] == 'daily-publication-review':
+            if publication_completion(event.get('completion_condition') or {}, row, event['revision']):
+                return {'verified_at': stamp.isoformat(), 'evidence': row['verification']}
+            continue
+        if row.get('review_revision') == event['revision'] and stamp.date().isoformat() >= event['observed_on']:
+            return {'verified_at': stamp.isoformat(), 'evidence': row['verification']}
+    return None
+
+
 def record_events(history, insights, day):
-    upsert_review_events(history, candidates(insights, day))
+    upsert_review_events(history, candidates(insights, day),
+                         resolve=lambda event: resolve_review(history, insights, event))

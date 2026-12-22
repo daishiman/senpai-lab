@@ -62,7 +62,7 @@ def main():
     install.register('jp.senpai-lab.search-improve', ['/usr/bin/caffeinate', '-i', sys.executable,
                      str(daily_root / 'tools/publishing/run-weekly-scheduled.py'), '--daily'],
                      {'Hour': 21, 'Minute': 30}, folder / 'improve.log', workdir=daily_root)
-    print('集中観測は7時・13時・19時、その後は13時（19時は必要時）。統合改善21時30分を登録しました。')
+    print('目標の安定達成確認まで毎日7時・13時・19時の定点検索。統合改善21時30分を登録しました。')
 
 
 if __name__ == '__main__':

@@ -23,13 +23,15 @@ export function renderReviews(reviews, view, params = new URLSearchParams(), inl
   const selected = ['contacts','people'].includes(view) ? params.get('id') : null;
   const items = (reviews.groups[view] ?? []).filter(item => (!selected || item.key === selected) && !inline.has(reviewKey(item.kind, item.key)));
   const unavailable = reviews.unavailable.includes(view);
-  if (!items.length && !unavailable) return '';
+  const completed = (reviews.completed?.[view] ?? []).slice().sort((a, b) => b.resolution.verified_at.localeCompare(a.resolution.verified_at));
+  const resolved = completed.length ? `<section class="review-panel" aria-label="根拠を確認した完了記録"><h2>根拠を確認した完了記録</h2><details class="more"><summary>完了した項目 ${completed.length}件の根拠を見る</summary><p class="muted">取得・点検・公開等の結果から対応を完了した項目です。</p><ul>${completed.map(item => `<li><div><strong>${escape(item.title)}</strong><small>${escape(item.resolution.verified_at)}・対応済み</small><p>${escape(item.resolution.evidence)}</p></div></li>`).join('')}</ul></details></section>` : '';
+  if (!items.length && !unavailable) return resolved;
   const rows = items.map(item => {
     const href = ['contacts','people'].includes(view) ? '/admin/analytics/?' + new URLSearchParams({view,id:item.key}) : null;
     const title = href ? `<a href="${escape(href)}" aria-label="${escape(item.title)}（確認待ち）">${escape(item.title)}</a>` : escape(item.title);
     return `<li><div><strong>${title}</strong><small>${escape(item.observed_on)}${item.active === false ? '・過去の確認待ち' : ''}</small>${item.description ? `<p>${escape(item.description)}</p>` : ''}${detailFor(item)}</div>${renderReviewControl(item, view)}</li>`;
   }).join('');
-  return `<section class="review-panel" aria-label="未確認の項目"><h2>その他の確認待ち ${reviewBadge(items.length)}</h2>${unavailable ? '<p class="notice" role="status">確認状態を取得できません。稼働状況を確認してください。</p>' : ''}${rows ? `<p class="muted">現在の一覧に表示されていない項目の記録です。</p><ul>${rows}</ul>` : ''}</section>`;
+  return `<section class="review-panel" aria-label="未確認の項目"><h2>その他の確認待ち ${reviewBadge(items.length)}</h2>${unavailable ? '<p class="notice" role="status">確認状態を取得できません。稼働状況を確認してください。</p>' : ''}${rows ? `<p class="muted">現在の一覧に表示されていない項目の記録です。</p><ul>${rows}</ul>` : ''}</section>${resolved}`;
 }
 
 export const reviewStyles = `

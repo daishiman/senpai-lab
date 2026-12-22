@@ -1,7 +1,11 @@
 """定期検索と、全計測を合わせた日次改善・管理画面同期の入口。"""
 from datetime import timedelta, datetime
+from html.parser import HTMLParser
 import json
 from pathlib import Path
+import plistlib
+import re
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -16,14 +20,34 @@ from ai_review import subscription_env
 from search_visibility import summary as visibility_summary
 import brand_service_review
 from search_practices import snapshot as practice_snapshot
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'publishing'))
+
+PUBLICATION_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, subprocess.SubprocessError)
 
 
-def daily_ai_json(folder, prompt, schema, config):
+def record_editorial_error(folder, now, detail):
+    """付加的な編集記録の障害を既存の計測・更新処理へ波及させない。"""
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_json(folder / 'integration-error.json', {'status': 'pending', 'observed_at': now.isoformat(), 'detail': detail})
+    except OSError:
+        print(detail, flush=True)
+
+
+def daily_ai_json(folder, prompt, schema, config, *, provider=None):
     """通常利用枠が確認できるCodexを優先し、Claudeサブスクの別会話にも対応。APIは使わない。"""
     from weekly_readings import ai_json
-    permitted, _ = allowed('codex', config)
-    if permitted:
-        return ai_json(folder, prompt, schema)
+    if provider not in (None, 'codex', 'claude'):
+        raise ValueError('指定された通常サブスクリプションを確認できません')
+    if provider in (None, 'codex'):
+        permitted, detail = allowed('codex', config)
+        if permitted:
+            data = ai_json(folder, prompt, schema)
+            if provider == 'codex':
+                write_json(folder / 'provider.json', {'provider': 'codex', 'auth': '通常サブスクリプション'})
+            return data
+        if provider == 'codex':
+            raise ValueError(detail)
     permitted, detail = allowed('claude', config)
     if not permitted:
         raise ValueError(detail)
@@ -47,6 +71,294 @@ def daily_ai_json(folder, prompt, schema, config):
     return data
 
 
+def publication_vault(private):
+    # 既存の週次編集と同じVaultを参照する。未設定の環境ではnoteのみ本文を確認する。
+    configured = settings(private).get('vault')
+    if not configured:
+        try:
+            agent = Path.home() / 'Library/LaunchAgents/jp.senpai-lab.weekly-readings.plist'
+            arguments = plistlib.loads(agent.read_bytes())['ProgramArguments']
+            configured = arguments[arguments.index('--vault') + 1]
+        except (OSError, ValueError, KeyError, IndexError, plistlib.InvalidFileException):
+            return None
+    vault = Path(configured).expanduser()
+    return vault if vault.is_dir() else None
+
+
+def collect_publications(history, private, origin, now):
+    from daily_sources import collect_latest
+    from owner_interview import fingerprint
+    folder = history / 'search-cycle' / now.date().isoformat() / 'editorial'
+    try:
+        snapshot = collect_latest(publication_vault(private), now)
+        if not isinstance(snapshot, dict) or not all(key in snapshot for key in (
+                'observed_at', 'window_days', 'status', 'media', 'sources', 'missing')):
+            raise ValueError('公開原典の取得記録を確認できません')
+    except PUBLICATION_ERRORS as error:
+        snapshot = {'observed_at': now.isoformat(), 'window_days': 30, 'status': 'unavailable',
+                    'media': {medium: {'status': 'unavailable'} for medium in ('youtube', 'note')},
+                    'sources': [], 'missing': [{'reason': f'公開原典の取得未確認（{type(error).__name__}）'}], 'excluded': []}
+    try:
+        # 同日の取得結果が変わっても、先に検収した候補が参照した原典の版を保全する。
+        versions = folder / 'snapshots'
+        versions.mkdir(parents=True, exist_ok=True, mode=0o700)
+        version = versions / (fingerprint(snapshot) + '.json')
+        if not version.is_file():
+            write_json(version, snapshot)
+        save(folder / 'snapshot.json', snapshot)
+        # Cloudと共有するのは公開本文・同一性・取得結果だけ。掲載対象外の原題は含めない。
+        packet = {key: snapshot[key] for key in ('observed_at', 'window_days', 'status', 'media', 'sources', 'missing')}
+        save(folder / 'cloud-sources.json', {**packet, 'origin': origin, 'date': now.date().isoformat(), 'updated_at': snapshot['observed_at']})
+    except PUBLICATION_ERRORS as error:
+        # 発信記録の同期障害を日次の検索観測・SEO判断の停止理由にしない。
+        print(f'発信の取得記録を確認待ち（{type(error).__name__}）。既存の検索改善は継続します。', flush=True)
+    return snapshot
+
+
+def publication_pages(origin):
+    import site_consistency
+    pages = site_consistency.capture(origin)
+    result = {}
+    for path, page in pages.items():
+        faq = []
+        for entity in page['structured_data']:
+            if not isinstance(entity, dict) or entity.get('@type') != 'FAQPage':
+                continue
+            for question in entity.get('mainEntity', []):
+                identifier = question.get('@id', '').partition('#faq-')[2]
+                answer = question.get('acceptedAnswer', {}).get('text')
+                if identifier and isinstance(answer, str) and isinstance(question.get('name'), str):
+                    faq.append({'id': identifier, 'question': question['name'], 'answer': answer})
+        result[path] = {'title': ' '.join(page['title']), 'content': page['text'], 'faq': faq}
+    return result
+
+
+def publication_candidates(history, origin, analysis, signals):
+    from insights import recommendation_id
+    from search_rounds import focus_for, editorial_intents
+    result = {}
+    entries = editorial_intents()
+    content_paths = list(dict.fromkeys(path for entry in entries for path in [entry['entry'], *entry['related']]
+                                      if path.startswith(('/articles/', '/services/'))))
+    # 日次の実測候補と、管理画面に残った記事・事例の不足を同じ判断へ渡す。
+    for row in [*signals, *analysis.get('opportunities', [])]:
+        if not isinstance(row.get('path'), str):
+            continue
+        identifier = recommendation_id(row)
+        focus = focus_for(row.get('question_id'))
+        paths = [row['path'], *([focus['primaryPath'], *focus['relatedPaths']] if focus else content_paths)]
+        result[identifier] = {'id': identifier, 'path': row['path'], 'paths': list(dict.fromkeys(paths)),
+                              'title': row['path'] + ' の検索・内容改善', 'reason': str(row.get('reason', '実測に基づく改善候補')),
+                              'how': '公開済みの説明と実務の原典を照合'}
+    recent = sorted((history / 'insights').glob('????-??-??.json'), reverse=True)
+    data = read(recent[0], {}) if recent else {}
+    if isinstance(data, dict) and data.get('origin') == origin:
+        for row in data.get('recommendations', []):
+            identifier = row.get('id')
+            if identifier in ('regional-search-reach', 'search-evidence-review', 'competitor-source-review'):
+                result[identifier] = {'id': identifier, 'paths': content_paths, 'title': row['title'],
+                                      'reason': str(row.get('why', '検索結果と公開情報の照合')),
+                                      'how': str(row.get('how', '公開情報の具体化'))}
+    return list(result.values())
+
+
+def verified_editorial_attempt(folder, record):
+    """同じ試行の生成・検収ファイルを候補本体と照合する。"""
+    from daily_editorial import _review_passed
+    number = record.get('attempt')
+    if type(number) is not int or number < 1 or not _review_passed(record.get('review')):
+        return False
+    attempt = folder / 'attempts' / str(number)
+    for role, provider in (('proposal', 'codex'), ('review', 'claude')):
+        metadata = read(attempt / role / 'provider.json', {})
+        if (not isinstance(metadata, dict) or metadata.get('provider') != provider
+                or not isinstance(record.get(role), dict)
+                or read(attempt / role / 'result.json', {}) != record[role]):
+            return False
+    return True
+
+
+class EditorialMain(HTMLParser):
+    """確認する本文の区画と、区画内で読者が開ける原典リンクを対応づける。"""
+    def __init__(self, html):
+        super().__init__(convert_charrefs=True)
+        self.active = []
+        self.blocks = []
+        self.ignored = 0
+        self.hidden = []
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if self.hidden or 'hidden' in attrs or attrs.get('aria-hidden') == 'true':
+            if tag not in ('area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta',
+                           'param', 'source', 'track', 'wbr'):
+                self.hidden.append(tag)
+            return
+        if tag == 'main' or (self.active and tag in ('section', 'details')):
+            block = {'tag': tag, 'id': attrs.get('id', ''), 'depth': len(self.active), 'text': [], 'links': []}
+            self.active.append(block)
+            self.blocks.append(block)
+        if self.active and tag in ('script', 'style', 'noscript'):
+            self.ignored += 1
+        if tag == 'a' and attrs.get('href') and not self.ignored:
+            for block in self.active:
+                block['links'].append(attrs['href'])
+
+    def handle_endtag(self, tag):
+        if self.hidden:
+            if tag == self.hidden[-1]:
+                self.hidden.pop()
+            return
+        if tag in ('script', 'style', 'noscript') and self.ignored:
+            self.ignored -= 1
+        if self.active and tag == self.active[-1]['tag']:
+            self.active.pop()
+
+    def handle_data(self, data):
+        if not self.ignored and not self.hidden:
+            for block in self.active:
+                block['text'].append(data)
+
+
+def editorial_content_matches(html, origin, target, proposal, keys):
+    from public_checks import Page
+    from reconcile import post_key
+    from site_consistency import compact
+    expected = compact(proposal['proposal'])
+    page = Page(html)
+    if page.canonicals != [origin + target] or expected not in compact(''.join(page.main_text)):
+        return False
+    blocks = [block for block in EditorialMain(html).blocks if expected in compact(''.join(block['text']))]
+
+    def source_links(block):
+        return keys <= {post_key(url) for url in block['links']}
+
+    if proposal['decision'] in ('existing_faq', 'new_faq'):
+        for entity in page.entities:
+            if not isinstance(entity, dict) or entity.get('@type') != 'FAQPage':
+                continue
+            for question in entity.get('mainEntity', []):
+                if not isinstance(question, dict) or question.get('name') != proposal.get('question'):
+                    continue
+                identifier = question.get('@id', '').partition('#faq-')[2]
+                if (not identifier or (proposal.get('faq_id') and identifier != proposal['faq_id'])
+                        or expected not in compact(question.get('acceptedAnswer', {}).get('text', ''))):
+                    continue
+                return any(block['tag'] == 'details' and block['id'] == 'faq-' + identifier and source_links(block)
+                           and compact(proposal['question']) in compact(''.join(block['text'])) for block in blocks)
+        return False
+    specific = [block for block in blocks if block['tag'] == 'section']
+    # 記事の節が一致する場合は、その節内の原典リンクが必要。本文外や別の節のリンクを流用しない。
+    if specific:
+        depth = max(block['depth'] for block in specific)
+        blocks = [block for block in specific if block['depth'] == depth]
+    return any(source_links(block) for block in blocks)
+
+
+def reconcile_published_editorial(history, origin, now):
+    """確かめた公開文と原典リンクが揃うまで、日次の候補を完了にしない。"""
+    from public_checks import fetch
+    from site_consistency import routes, compact
+    from reconcile import post_key
+    for path in sorted((history / 'search-cycle').glob('????-??-??/editorial/status.json'))[-30:]:
+        record = read(path, {}) or {}
+        if (record.get('status') != 'ready' or record.get('reviewed_by') != ['codex', 'claude']
+                or not verified_editorial_attempt(path.parent, record)):
+            continue
+        proposal, evidence = record.get('proposal', {}), record.get('evidence', [])
+        expected = compact(proposal.get('proposal', ''))
+        keys = {post_key(row.get('url', '')) for row in evidence}
+        target = proposal.get('path', '')
+        if not expected or not keys or None in keys or not re.fullmatch(r'/(?:[a-z0-9-]+/)*', target):
+            continue
+        targets = [target]
+        if proposal.get('decision') == 'new_article':
+            try:
+                targets = [route for route in routes(origin) if route.startswith('/articles/')]
+            except (OSError, ValueError, TypeError):
+                continue
+        for target in targets:
+            try:
+                body, mime, _ = fetch(origin + target)
+                if mime != 'text/html':
+                    continue
+                if not editorial_content_matches(body.decode('utf-8'), origin, target, proposal, keys):
+                    continue
+            except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+                continue
+            observed_on = path.parent.parent.name
+            proof = f'{origin + target} の公開本文・原典リンク・正規URLを照合'
+            record.update(status='published', detail=proof, verified_at=now.isoformat(), published_path=target)
+            save(path, record)
+            save(history / 'operations' / f'action-{now.strftime("%Y-%m-%d-%H%M")}-editorial-{observed_on}.json',
+                 {'recorded_at': now.isoformat(), 'recommendation_id': 'daily-publication-review',
+                  'title': '日次発信の改善を本番で確認', 'status': 'completed', 'detail': proof,
+                  'verification': proof, 'editorial_observed_on': observed_on,
+                  'input_version': record.get('input_version', ''), 'editorial_status': 'published',
+                  'next_step': '公開後の検索表示・引用・相談の実績を引き続き確認する'})
+            break
+
+
+def review_publications(history, private, origin, now, snapshot, analysis, signals, *, prepare_only=False):
+    from daily_editorial import review_day
+    from weekly_readings import business_context
+    folder = history / 'search-cycle' / now.date().isoformat() / 'editorial'
+    config = settings(private)
+    if not prepare_only:
+        reconcile_published_editorial(history, origin, now)
+    prior = read(folder / 'status.json', {}) or {}
+    published = prior.get('status') == 'published' and prior.get('verified_at') and prior.get('published_path')
+    if published or (prior.get('status') == 'ready' and verified_editorial_attempt(folder, prior)):
+        # 既に検収した1件や本番確認済みの候補に別の発信を上書きしない。
+        result = prior
+    else:
+        if prior.get('status') == 'ready':
+            prior.update(status='pending', reviewed_sources=[], detail='同一候補の独立検収を再確認します。')
+            prior.pop('reviewed_by', None)
+            save(folder / 'status.json', prior)
+        candidates = publication_candidates(history, origin, analysis, signals)
+        previous = [read(path, {}) for path in sorted((history / 'search-cycle').glob('????-??-??/editorial/status.json'))
+                    if path.parent.parent.name < now.date().isoformat()]
+        generator = None
+        pages = {}
+        if not prepare_only and candidates and snapshot.get('sources') and config.get('subscription_only') is True:
+            # 生成と独立検収には異なる通常契約を使用し、片方の失敗を合格に置き換えない。
+            if allowed('codex', config)[0] and allowed('claude', config)[0]:
+                try:
+                    pages = publication_pages(origin)
+                    generator = lambda where, prompt, schema: daily_ai_json(where, prompt, schema, config,
+                        provider='claude' if where.name == 'review' else 'codex')
+                except PUBLICATION_ERRORS as error:
+                    record_editorial_error(folder, now, f'既存公開ページの照合待ち（{type(error).__name__}）')
+        result = review_day(folder, snapshot, candidates, pages, generator,
+                            previous=previous[-30:], business=business_context())
+    if result.get('status') == 'ready' or (result.get('status') == 'skipped' and result.get('review')):
+        if verified_editorial_attempt(folder, result):
+            result['reviewed_by'] = ['codex', 'claude']
+        else:
+            # 同じ原典を確認済みと扱わず、次回の独立検収で再判定する。
+            result.update(status='pending', reviewed_sources=[], detail='同一候補のCodex・Claude Codeの実行記録を確認できません')
+            result.pop('reviewed_by', None)
+    save(folder / 'status.json', result)
+    proposal = result.get('proposal') or {}
+    detail = str(result.get('reason') or result.get('detail') or '発信と日次施策の照合結果を記録しました')
+    if result['status'] == 'ready':
+        detail = f"{proposal.get('path', '')} の {proposal.get('decision', '')} を独立確認。{proposal.get('gap', '')} {proposal.get('proposal', '')}"
+    action = {'recorded_at': now.isoformat(), 'recommendation_id': 'daily-publication-review',
+              'title': '最新YouTube・noteと当日の改善候補を照合',
+              'status': {'ready': 'partial', 'skipped': 'completed', 'published': 'completed', 'failed': 'failed'}.get(result['status'], 'waiting'),
+              'editorial_observed_on': now.date().isoformat(), 'input_version': result.get('input_version', ''),
+              'editorial_status': result['status'],
+              'detail': detail, 'reason': '既存の本文・FAQの不足を確認し、原典に基づく具体的な改善だけを選ぶ',
+              'verification': f"公開原典の確認済み件数 {len(snapshot.get('sources', []))}件。取得状態 {snapshot.get('status')}。{detail}",
+              'next_step': '独立確認済み候補は記事・FAQの既存編集経路で現行原典を再照合し、PR・公開確認を記録する。未取得は次の取得で再評価する。'}
+    version = result.get('input_version', '')
+    version = version if re.fullmatch(r'[0-9a-f]{64}', version or '') else 'unversioned'
+    save(history / 'operations' / f'action-{now.date().isoformat()}-daily-publication-review-{version}.json', action)
+    return result
+
+
 def evaluate_service_answers(root, history, origin, now, config):
     from aio_observations import questions
     identifier = brand_service_review.QUESTION_ID
@@ -61,7 +373,7 @@ def evaluate_service_answers(root, history, origin, now, config):
         lambda folder, prompt, schema: daily_ai_json(folder, prompt, schema, config))
 
 
-def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False):
+def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False, publications=None):
     from improve import run
     from release import clean_start, release, daily_release_path
     day = now.date()
@@ -70,12 +382,25 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
     status_file = folder / 'status.json'
     prior = read(status_file, {}) or {}
     # 同日の改善判断・反映を重複させない。公開データ更新が完了した記録も再利用する。
-    if prior.get('status') in ('updated', 'skipped', 'rejected', 'failed'):
+    terminal = prior.get('status') in ('updated', 'skipped', 'rejected', 'failed')
+    if terminal and publications is None:
         return prior
     config = settings(private)
     visibility = visibility_summary(history, origin, day, root)
     ready = visibility.get('index', {}).get('ready_since', {})
     signals = daily_candidates(history, origin, day, analysis, ready, root)
+    editorial = None
+    if publications is not None:
+        try:
+            result = review_publications(history, private, origin, now, publications, analysis, signals, prepare_only=prepare_only)
+            editorial = {key: result.get(key) for key in ('status', 'detail', 'proposal', 'evidence')}
+        except PUBLICATION_ERRORS as error:
+            editorial = {'status': 'pending', 'detail': f'発信照合の再確認待ち（{type(error).__name__}）'}
+            record_editorial_error(folder / 'editorial', now, editorial['detail'])
+    if terminal:
+        prior['editorial'] = {key: editorial[key] for key in ('status', 'detail') if key in editorial}
+        save(status_file, prior)
+        return prior
     observed = summarize(history, origin, day, root)
     today_runs = [row for row in observed['runs'] if row['date'] == day.isoformat()]
     # 施策判断の証跡は非公開。公開文章生成には公開済みの根拠だけを渡す。
@@ -85,6 +410,8 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
                'analytics_candidates': analysis.get('opportunities', []),
                'metrics': aggregate_metrics(analysis, '/'),
                'detail': '定点検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running'}
+    if editorial is not None:
+        payload['editorial'] = {key: editorial[key] for key in ('status', 'detail') if key in editorial}
     # AIの通信制限を維持し、公式の公開原典だけを先に取得してデータとして渡す。
     previous = read(history / 'search-cycle' / (day - timedelta(days=1)).isoformat() / 'official-practices.json', []) or []
     practices = practice_snapshot(now, previous=previous)
@@ -145,15 +472,33 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         if status is None:
             print('この時間帯は定点・追加検索の対象外です。')
             return 0
+        sources = None
+        if not prepare_only and status.get('slot') == 13 and status.get('mode') != 'supplemental':
+            # 計測や指名回答の検収が失敗しても、クラウド判断資料用の発信取得は先に済ませる。
+            sources = collect_publications(history, private, origin, now)
         measurement_code = refresh_search(root, history, private, origin, now) if status.get('mode') != 'supplemental' else 0
         if not prepare_only:
             evaluate_service_answers(root, history, origin, now, config)
+            if sources is not None:
+                try:
+                    if measurement_code:
+                        review_publications(history, private, origin, now, sources, {}, [], prepare_only=True)
+                    else:
+                        analysis, _ = sync_dashboard(root, history, private, origin, now, do_sync=False)
+                        ready = visibility_summary(history, origin, now.date(), root).get('index', {}).get('ready_since', {})
+                        signals = daily_candidates(history, origin, now.date(), analysis, ready, root)
+                        review_publications(history, private, origin, now, sources, analysis, signals)
+                except PUBLICATION_ERRORS as error:
+                    record_editorial_error(history / 'search-cycle' / now.date().isoformat() / 'editorial', now,
+                                           f'発信照合の再確認待ち（{type(error).__name__}）')
         print(status['detail'], flush=True)
         _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         folder = history / 'aio/intraday' / now.date().isoformat() / f"{status.get('slot', now.hour):02d}"
         if folder.is_dir():
             write_json(folder / 'sync.json', {'date': now.isoformat(), 'status': '未実施・未設定' if synchronized is None else '成功' if synchronized else '失敗'})
         return int(status['status'] != 'ok' or measurement_code != 0)
+    # 最新発信の取得は計測欠損の影響を受けない。既存SEO更新と別の非公開編集記録を作る。
+    publications = collect_publications(history, private, origin, now)
     # 検索の確定対象日が日次集計後に切り替わっても、古い保存値だけで施策を作らない。
     if not prepare_only:
         evaluate_service_answers(root, history, origin, now, config)
@@ -164,10 +509,14 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         if previous.get('status') not in ('updated', 'skipped', 'rejected', 'failed'):
             save(path, {'origin': origin, 'date': now.date().isoformat(), 'status': 'pending',
                         'detail': '検索集計の再取得待ち。取得結果を確かめてから改善を再判定します。'})
+        try:
+            review_publications(history, private, origin, now, publications, {}, [], prepare_only=True)
+        except PUBLICATION_ERRORS:
+            pass  # 取得記録は保存済み。日次の確定集計が揃った回に改めて照合する。
         sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         return 1
     analysis, _ = sync_dashboard(root, history, private, origin, now, do_sync=False)
-    result = improve_day(root, history, private, origin, now, analysis, prepare_only=prepare_only)
+    result = improve_day(root, history, private, origin, now, analysis, prepare_only=prepare_only, publications=publications)
     print(result['detail'], flush=True)
     _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
     folder = history / 'search-cycle' / now.date().isoformat()

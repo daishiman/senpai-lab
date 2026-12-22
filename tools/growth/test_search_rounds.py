@@ -30,6 +30,44 @@ class SearchRoundsTest(unittest.TestCase):
         self.rows = r.questions()
         self.web = r.web_catalog()
 
+    def test_google_tokyo_location_cannot_reuse_old_context(self):
+        day = date(2026, 12, 23)
+        folder = r.folder_for(self.history, day, 13)
+        folder.mkdir(parents=True)
+        self.assertTrue(r.plan_version_for(day).endswith("-tokyo-device"))
+        write_json(folder / "status.json", {"plan_version": r.plan_version_for(day)})
+        row = self.web["S203"]
+        record = r.web_result("S203", row["検索語"], "google", [{"url": ORIGIN + "/", "title": "公式"}], ORIGIN, NOW.isoformat())
+        observation = folder / "google-S203.json"
+        for context in (neutral_context(), {**neutral_context(), "city_requested": "東京", "location_method": "simulated-device", "location_text": "明石市 - デバイスに基づく"}, {**neutral_context(), "city_requested": "東京", "location_method": "simulated-device", "location_text": "東京都新宿区 - IPアドレスに基づく"}):
+            bad = {**record, "search_context": context}
+            write_json(observation, bad)
+            self.assertIsNone(r.observed_web_record(observation, row))
+        (folder / "status.json").write_text("invalid", encoding="utf-8")
+        self.assertIsNone(r.observed_web_record(observation, row))
+        valid = {**record, "search_context": {**neutral_context(), "city_requested": "東京", "location_method": "simulated-device", "location_text": "西新宿、東京都新宿区 - デバイスに基づく"}}
+        r.retain_browser_records(folder, "google", [row], {"records": [valid]})
+        self.assertEqual(r.observed_web_record(observation, row), valid)
+        self.assertFalse(r.tokyo_context({**neutral_context(), "city_requested": "東京", "location_method": "simulated-device", "location_text": None}))
+        self.assertFalse(r.tokyo_context({**neutral_context(), "city_requested": "東京", "location_method": "physical-ip", "location_text": "東京都 - デバイスに基づく"}))
+
+    def test_tokyo_summary_keeps_old_location_in_legacy(self):
+        day = date(2026, 12, 23)
+        row = self.web['S203']
+        for hour, context in ((7, neutral_context()), (13, {**neutral_context(), 'city_requested': '東京', 'location_method': 'simulated-device', 'location_text': '東京都新宿区 - デバイスに基づく'})):
+            folder = r.folder_for(self.history, day, hour)
+            folder.mkdir(parents=True)
+            write_json(folder / 'status.json', {'origin': ORIGIN, 'date': day.isoformat(), 'slot': hour, 'questions': [], 'providers': [], 'web_queries': ['S203'], 'web_provider_queries': {'google': ['S203']}, 'started_at': NOW.isoformat(), 'plan_version': 'old-local' if hour == 7 else r.plan_version_for(day)})
+            record = r.web_result('S203', row['検索語'], 'google', [{'url': ORIGIN + '/', 'title': '公式'}], ORIGIN, NOW.isoformat())
+            write_json(folder / 'google-S203.json', {**record, 'search_context': context})
+        summary = r.summarize(self.history, ORIGIN, day)
+        self.assertEqual(summary['google_search_city'], '東京')
+        current = [row for row in summary['latest'] if row['provider'] == 'google']
+        legacy = [row for row in summary['legacy_latest'] if row['provider'] == 'google']
+        self.assertEqual([item['slot'] for item in current[0]['history']], [13])
+        self.assertEqual([item['slot'] for item in legacy[0]['history']], [7])
+        self.assertEqual(next(row['observed'] for row in summary['regional_results'] if row['region'] == '兵庫県' and row['provider'] == 'google'), 1)
+
     def test_plan_is_broad_fixed_and_rotating(self):
         self.assertIn('Q267', r.QUESTION_FIXED)
         self.assertIn('Q305', r.QUESTION_FIXED)
@@ -59,7 +97,7 @@ class SearchRoundsTest(unittest.TestCase):
                 else:
                     self.assertEqual(len(set(qs)), 10)
                 if DAY + timedelta(days=offset) >= r.BUSINESS_WEB['startOn']:
-                    self.assertIn(len(set(ss)), (18, 19, 20, 21))
+                    self.assertIn(len(set(ss)), (33, 34, 35))
                     self.assertEqual(tuple(ss[:2]), r.RANKING_WEB_IDS)
                     self.assertIn('S208', ss)
                     self.assertIn('S209', ss)
@@ -89,12 +127,14 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIsNone(r.slot(NOW.replace(hour=6)))
         self.assertEqual(r.slot(NOW.replace(hour=14)),13)
 
-    def test_regional_business_terms_are_paired_and_complete_after_ten_days(self):
+    def test_regional_business_terms_are_paired_and_complete_in_two_rounds(self):
         day = date(2026, 12, 28)
         expected = {identifier for pair in r.BUSINESS_WEB['rotationPairs'] for identifier in pair}
         seen = set()
-        for offset in range(10):
-            _, web = r.plan(r.ROOT, day + timedelta(days=offset), r.DAILY_HOUR)
+        self.assertEqual(r.BUSINESS_WEB['pairsPerRound'], 10)
+        self.assertEqual(r.search_hours(day), (7, 13, 19))
+        for hour in (7, 13):
+            _, web = r.plan(r.ROOT, day, hour)
             self.assertTrue({'S208', 'S209'} <= set(web))
             self.assertEqual(len(web), len(set(web)))
             seen.update(web)
@@ -180,6 +220,7 @@ class SearchRoundsTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     r.priority_intents(self.history)
 
+    @patch('operating_schedule.SEARCH_DAILY_FROM', date(2026, 12, 28))
     def test_daily_rotation_and_only_needed_evening_observation(self):
         day = date(2026, 12, 28)
         seen_q, seen_s = set(), set()
@@ -187,7 +228,7 @@ class SearchRoundsTest(unittest.TestCase):
             qs, ss = r.plan(r.ROOT, day + timedelta(days=offset), 13)
             self.assertIn('Q101', qs)
             self.assertIn(len(set(qs)), (10, 11))
-            self.assertIn(len(set(ss)), (18, 19, 20, 21))
+            self.assertIn(len(set(ss)), (33, 34, 35))
             self.assertTrue(set(r.RANKING_WEB_IDS) <= set(ss))
             seen_q.update(qs)
             seen_s.update(ss)
@@ -210,6 +251,7 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual((recovered['slot'], recovered['mode'], recovered['plan_version']), (19, 'catchup', r.plan_version_for(day)))
         self.assertEqual(recovered['questions'], r.plan(r.ROOT, day, 13)[0])
 
+    @patch('operating_schedule.SEARCH_DAILY_FROM', date(2026, 12, 28))
     def test_supplemental_selects_only_changed_fixed_queries(self):
         day = date(2026, 12, 28)
         base = {'provider': 'google', 'kind': 'web', 'slot': 13, 'id': 'S203', 'hit': False, 'position': None, 'date': '2026-12-27'}
@@ -230,6 +272,7 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(summary['scheduled_hours'], [13])
         self.assertTrue(summary['runs'][0]['active'])
 
+    @patch('operating_schedule.SEARCH_DAILY_FROM', date(2026, 12, 28))
     def test_supplemental_limits_transient_unfulfilled_primary_and_fallback(self):
         day = date(2026, 12, 28)
         regular = {'status': 'partial', 'questions': ['Q308', 'Q305', 'Q265'], 'web_queries': ['S203','S204','S135'],

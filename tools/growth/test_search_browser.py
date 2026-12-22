@@ -10,6 +10,116 @@ import search_browser as browser
 
 ORIGIN='https://senpai-lab.com'
 class SearchBrowserTest(unittest.TestCase):
+    def tokyo_page(self, footer_text='日本\n西新宿、東京都新宿区 - デバイスに基づく\n現在地を更新'):
+        page=Mock()
+        row={'検索ID':'S041','検索語':'明石 AI 研修'}
+        page.url='https://www.google.com/search?'+urlencode({'q':row['検索語'],'pws':'0'})
+        page.title.return_value='Google検索'
+        page.get_by_role.return_value.count.return_value=1
+        page.get_by_text.return_value.count.return_value=0
+        footers=Mock()
+        footer=footers.nth.return_value
+        footers.count.return_value=1
+        footer.is_visible.return_value=True
+        footer.inner_text.return_value=footer_text
+        controls=footers.get_by_text.return_value
+        controls.count.return_value=1
+        controls.nth.return_value.is_visible.return_value=True
+        results=Mock()
+        results.evaluate_all.return_value=[{'title':'公式','url':ORIGIN+'/'}]
+        page.locator.side_effect=lambda selector: footers if selector==browser.GOOGLE_FOOTER else results
+        return page,row,footers,footer,controls,results
+
+    def test_tokyo_google_reloads_search_after_actual_location_update(self):
+        page,row,_,footer,controls,results=self.tokyo_page()
+        footer.inner_text.side_effect=['明石市、兵庫県 - IP アドレスに基づく','西新宿、東京都新宿区 - デバイスに基づく','西新宿、東京都新宿区 - デバイスに基づく']
+        def scan(script):
+            page.reload.assert_called_once_with(wait_until='domcontentloaded',timeout=25000)
+            controls.nth.return_value.click.assert_called_once_with(timeout=5000)
+            return [{'title':'公式','url':ORIGIN+'/'}]
+        results.evaluate_all.side_effect=scan
+        result,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        self.assertIsNone(error)
+        context=result['search_context']
+        self.assertEqual(context['city_requested'],'東京')
+        self.assertEqual(context['location_method'],'simulated-device')
+        self.assertEqual(context['location_text'],'西新宿、東京都新宿区 - デバイスに基づく')
+        self.assertEqual(context['location_coordinates'],browser.TOKYO_GEOLOCATION)
+        self.assertEqual(context['location_check'],'google-footer-after-reload')
+        self.assertEqual(footer.inner_text.call_count,3)
+        self.assertEqual(context['initial_cookie_count'],0)
+        self.assertEqual(context['account'],'signed-out')
+
+    def test_tokyo_already_recognized_without_update_button_is_rechecked(self):
+        page,row,_,footer,controls,_=self.tokyo_page()
+        controls.count.return_value=0
+        record,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        self.assertIsNone(error)
+        self.assertEqual(record['search_context']['city_requested'],'東京')
+        page.reload.assert_called_once()
+        controls.nth.return_value.click.assert_not_called()
+
+    def test_tokyo_footer_only_accepts_visible_device_derived_location(self):
+        page,_,footers,footer,_,_=self.tokyo_page()
+        for text in ('西新宿、東京都新宿区 - IP アドレスに基づく',
+                     '明石市、兵庫県 - デバイスに基づく',
+                     '東京の情報を調べる\n現在地を更新',
+                     '東京 - IP address\nFrom your device',
+                     '東京\n兵庫県明石市 - デバイスに基づく'):
+            footer.inner_text.return_value=text
+            self.assertIsNone(browser.tokyo_footer_text(page),text)
+        footer.inner_text.return_value='西新宿、東京都新宿区\n- デバイスに基づく'
+        self.assertIn('東京都',browser.tokyo_footer_text(page))
+        footer.inner_text.return_value='西新宿、東京都新宿区\n-\nお使いのデバイスに基づく'
+        self.assertIn('東京都',browser.tokyo_footer_text(page))
+        footer.inner_text.return_value='Shinjuku, Tokyo - From your device'
+        self.assertEqual(browser.tokyo_footer_text(page),'Shinjuku, Tokyo - From your device')
+        footer.is_visible.return_value=False
+        self.assertIsNone(browser.tokyo_footer_text(page))
+        footers.count.return_value=0
+        self.assertIsNone(browser.tokyo_footer_text(page))
+
+    def test_tokyo_unconfirmed_update_or_changed_location_never_extracts_results(self):
+        page,row,_,footer,controls,results=self.tokyo_page()
+        footer.inner_text.return_value='明石市、兵庫県 - IP アドレスに基づく'
+        controls.count.return_value=0
+        result,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        self.assertIsNone(result);self.assertIn('現在地更新',error)
+        controls.count.return_value=1
+        controls.nth.return_value.is_visible.return_value=False
+        self.assertIsNone(browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[0])
+        controls.nth.return_value.is_visible.return_value=True
+        footer.inner_text.return_value='明石市、兵庫県 - デバイスに基づく'
+        result,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        self.assertIsNone(result);self.assertIn('東京',error)
+        page.reload.assert_not_called()
+        footer.inner_text.side_effect=['東京都新宿区 - デバイスに基づく']+['東京都新宿区 - IPアドレスに基づく']*12
+        result,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        self.assertIsNone(result);self.assertIn('再検索後',error)
+        results.evaluate_all.assert_not_called()
+        footer.inner_text.side_effect=None
+        controls.nth.return_value.click.side_effect=TimeoutError('更新できない')
+        self.assertIn('東京',browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[1])
+        self.assertIn('独立検索',browser.google_search(page,row,ORIGIN,tokyo=True)[1])
+
+    def test_tokyo_confirmation_does_not_bypass_challenges_or_query_changes(self):
+        page,row,_,footer,controls,results=self.tokyo_page('明石市、兵庫県 - IP アドレスに基づく')
+        page.url='https://www.google.com/sorry/index'
+        self.assertIn('本人確認',browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[1])
+        controls.nth.return_value.click.assert_not_called()
+        page.url='https://www.google.com/search?'+urlencode({'q':row['検索語'],'pws':'0'})
+        def challenged(*args,**kwargs):
+            page.url='https://www.google.com/sorry/index'
+        controls.nth.return_value.click.side_effect=challenged
+        self.assertIn('本人確認',browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[1])
+        page.url='https://www.google.com/search?'+urlencode({'q':row['検索語'],'pws':'0'})
+        controls.nth.return_value.click.side_effect=lambda *a,**k:setattr(footer.inner_text,'return_value','東京都新宿区 - デバイスに基づく')
+        def wrong_query(*args,**kwargs):
+            page.url='https://www.google.com/search?q=other&pws=0'
+        page.reload.side_effect=wrong_query
+        self.assertIn('検索語',browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[1])
+        results.evaluate_all.assert_not_called()
+
     def test_google_result_and_challenge(self):
         page=Mock()
         page.url='https://www.google.com/search?'+urlencode({'q':'明石 AI 研修'})
@@ -194,8 +304,11 @@ class SearchBrowserTest(unittest.TestCase):
                 self.assertEqual(result['records'],[{'query_id':'S041'}])
                 self.assertEqual(result['status'],'partial')
             self.assertEqual(clean.new_context.call_count,2)
+            for call in clean.new_context.call_args_list:
+                self.assertEqual(call.kwargs['geolocation'],browser.TOKYO_GEOLOCATION)
             for context in contexts:
                 context.close.assert_called_once()
+                context.grant_permissions.assert_called_once_with(['geolocation'],origin='https://www.google.com')
                 context.new_cdp_session.return_value.send.assert_any_call('Network.setCacheDisabled',{'cacheDisabled':True})
             clean.new_context.side_effect = None
             clean.new_context.return_value = contexts[0]
@@ -274,8 +387,9 @@ class SearchBrowserTest(unittest.TestCase):
             self.assertEqual(result['records'],[{'query_id':'S041'}])
             self.assertEqual(result['detail'],'本人確認')
             mock.__exit__.side_effect=None
-            def checkpoint(page, row, origin, *, clean_session=False):
+            def checkpoint(page, row, origin, *, clean_session=False, tokyo=False):
                 self.assertTrue(clean_session)
+                self.assertTrue(tokyo)
                 if row['検索ID']=='S041':
                     return done
                 saved=json.loads(out.read_text())

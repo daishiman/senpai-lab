@@ -6,13 +6,26 @@ from urllib.parse import urlsplit
 
 
 PROHIBITED_TERMS = ('ハーネス', '化学工学', 'GitHub')
+# 本人指定の個人的な金額目標。確認済みのサービス料金・業務費用は対象外。
+PERSONAL_REVENUE_GOAL = re.compile(
+    r"(?:年商|月商|年収|月収)(?:の|は|が|を|で|も|目標|約|:){0,4}(?:[0-9一二三四五六七八九十百千万億兆]|目指|稼|目標)"
+    r"|売上(?:高)?(?:の)?目標[^。！？]{0,20}[0-9一二三四五六七八九十百千](?:[0-9一二三四五六七八九十百千,.]*)(?:万|億)円?"
+    r"|[0-9一二三四五六七八九十百千,.]+(?:万|億)円?(?:を)?(?:目指|稼)"
+)
+
+
+def has_personal_revenue_goal(text):
+    return bool(PERSONAL_REVENUE_GOAL.search(re.sub(r'\s+', '', unicodedata.normalize('NFKC', text))))
 
 
 def prohibited_terms(text):
     compact = re.sub(r'\s+', '', unicodedata.normalize('NFKC', text)).casefold()
     # 対応製品としてのGitHub Copilotは利用者の環境情報であり、旧リポジトリの経歴とは別。
     compact = compact.replace('githubcopilot', '')
-    return [term for term in PROHIBITED_TERMS if term.casefold() in compact]
+    found = [term for term in PROHIBITED_TERMS if term.casefold() in compact]
+    if has_personal_revenue_goal(text):
+        found.append('個人的な売上・収入の金額目標')
+    return found
 
 
 def validate_public_copy(*texts):

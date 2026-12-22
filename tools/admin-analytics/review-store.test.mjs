@@ -6,6 +6,37 @@ import { renderReviews, reviewBadge } from './review-panel.mjs';
 
 const event = (kind, key, revision) => ({kind,key,revision,title:'確認 <対象>',description:'測定結果',observed_on:'2026-12-22'});
 const form = item => new URLSearchParams({kind:item.kind,item_key:item.key,revision:item.revision});
+test('根拠のある完了は確認待ちから外し、再発した版と未解決の過去記録を保持する', async () => {
+  const fixture = createContactFixtureDb();
+  const old = {...event('system','monitor-failure','old'),active:false,
+    resolution:{verified_at:'2026-12-23T07:00:00+09:00',evidence:'独自ドメインを再点検し正常'}};
+  const gap = {...event('actions','gap-overall','r1'),active:false,
+    resolution:{verified_at:'2026-12-23T07:00:00+09:00',evidence:'集計原記録を照合'}};
+  const unresolved = {...event('actions','aio-Q305','r1'),active:false};
+  const source = [
+    {...event('system','monitor-failure','new'),active:true,completed_revisions:[old]},
+    gap, unresolved,
+  ];
+  const env = {...fixture.env,ANALYTICS_HISTORY_DB:{prepare:()=>({all:async()=>({results:source.map(detail=>({payload_json:JSON.stringify({detail})}))})})}};
+  try {
+    const reviews = await loadReviews(env);
+    assert.equal(reviews.counts.system,1);
+    assert.equal(reviews.counts.actions,1);
+    assert.equal(reviews.completed.actions[0].key,'gap-overall');
+    assert.equal(reviews.completed.system[0].revision,'old');
+    assert.match(renderReviews(reviews,'actions'),/過去の確認待ち/);
+    assert.match(renderReviews(reviews,'actions'),/完了した項目 1件の根拠を見る/);
+    assert.match(renderReviews(reviews,'actions'),/集計原記録を照合/);
+    assert.doesNotMatch(renderReviews(reviews,'actions'),/value="gap-overall"/);
+    // 完了前の画面からの同版の操作は成功扱い。再発した新しい版は消えない。
+    assert.equal((await acknowledgeReview(form(old),env)).status,303);
+    assert.equal((await loadReviews(env)).counts.system,1);
+    assert.equal((await acknowledgeReview(form(gap),env)).status,303);
+    assert.equal((await loadReviews(env)).counts.actions,1);
+    assert.equal(fixture.sqliteDb.prepare("SELECT COUNT(*) AS n FROM admin_review_ack WHERE kind IN ('actions','system')").get().n,0);
+  } finally { fixture.sqliteDb.close(); }
+});
+
 test('分析の未確認項目は版ごとに保持し、古い操作は新しい根拠を消さない', async () => {
   const fixture = createContactFixtureDb();
   let source = [event('audience','2026-12-22','1'),event('actions','candidate','r1'),event('system','monitor-failure','r1'),
