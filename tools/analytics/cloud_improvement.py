@@ -21,7 +21,7 @@ from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
 from insights import daily_trend, form_journey_candidate, improvement_targets, rank
 from review_events import candidates as review_candidates
-from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog
+from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog, clean_web_context
 import brand_service_review
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
@@ -243,12 +243,10 @@ def rank_observations(client, database, day):
             observed['history'] = [{key: item.get(key) for key in ('date', 'slot', 'hit', 'position', 'candidate_position')}
                                    for item in row.get('history', [])]
             if is_google:
+                if not clean_web_context(observed.get('search_context'), 'google'):
+                    continue
                 observed['primary_goal'] = identifier in primary
-                # 旧記録も実画面の範囲に限る。検索条件が確認できない記録を地域全体の順位と解釈しない。
                 observed['position_kind'] = 'retrieved-link-order'
-                observed['search_context'] = observed['search_context'] or {
-                    'session': 'unknown', 'account': 'unconfirmed', 'query_confirmed': False,
-                    'personalization': 'unconfirmed', 'scope': 'observed-results-only'}
                 google.append(observed)
             else:
                 observed['quality'] = {key: row.get('quality', {}).get(key) for key in

@@ -65,7 +65,7 @@ def main():
                     badge = menu.locator('a[href="/admin/analytics/?view=contacts"] .review-badge')
                     initial = int(badge.inner_text()) if badge.count() else 0
                     if initial:
-                        page.locator('.review-panel button').first.click()
+                        page.locator('.contact-list .review-control button').first.click()
                         assert page.goto(url + '/admin/analytics/?view=contacts').status == 200
                         remaining = page.locator(('.admin-nav-wide' if width >= 960 else '.admin-mobile-menu') + ' a[href="/admin/analytics/?view=contacts"] .review-badge')
                         assert (int(remaining.text_content()) if remaining.count() else 0) == initial - 1
@@ -84,6 +84,13 @@ def main():
                         first, second = cards.nth(0).bounding_box(), cards.nth(1).bounding_box()
                         assert second['y'] >= first['y'] + first['height'] - 1
                         assert cards.first.locator('.action-details').get_attribute('open') is None
+                    action_review = page.locator('#action-query-9f8e7d6c .review-control button')
+                    if action_review.count():
+                        assert action_review.is_visible()
+                        assert not page.locator('.review-panel input[value="query-9f8e7d6c"]').count()
+                        action_review.click()
+                        assert 'view=actions' in page.url
+                        assert not action_review.count()
                     open_view('journey','情報のつながり')
                     assert page.get_by_role('heading', name='検索意図と入口ページ').is_visible()
                     page.locator('.journey-page summary').first.click()

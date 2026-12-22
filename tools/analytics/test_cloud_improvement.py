@@ -225,16 +225,20 @@ class CloudImprovementTests(TestCase):
         self.assertEqual(duplicate['status'], 'unavailable')
 
     def test_rank_observations_keeps_confirmed_sources_and_staleness(self):
+        clean = {'session':'fresh-browser-context','account':'signed-out','query_confirmed':True,
+                 'initial_cookie_count':0,'cache_disabled':True,'language_requested':'ja','region_requested':'jp',
+                 'personalization':'disabled-requested','scope':'observed-results-only'}
         source = {'origin': cloud.ORIGIN, 'aio': {'cycle': {'date': DAY.isoformat(),
             'runs': [{'date': DAY.isoformat(), 'slot': 19, 'status': 'partial', 'finished_at': NOW.isoformat()}],
             'latest': [
                 {'id': 'S135', 'query': '明石 AI 業務効率化', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 3,
-                 'history': [{'date': DAY.isoformat(), 'position': 3}], 'leading': ['private irrelevant']},
+                 'history': [{'date': DAY.isoformat(), 'position': 3}], 'leading': ['private irrelevant'], 'search_context':clean},
                 {'id': 'S203', 'query': '兵庫 AI 業務効率化', 'kind': 'web', 'provider': 'web', 'date': DAY.isoformat(), 'position': 1},
                 {'id': 'Q265', 'query': cloud.questions()['Q265']['質問'], 'kind': 'ai', 'provider': 'google-ai-mode',
                  'date': (DAY - timedelta(days=1)).isoformat(), 'candidate_position': None, 'quality': {'recommendation': False, 'citation': False, 'coverage': 'complete', 'observation_id': 'q-fixture'}},
                 {'id': 'S135', 'query': '別の検索語', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 1},
-                {'id': 'S137', 'query': '明石 AI', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 4},
+                {'id': 'S137', 'query': '明石 AI', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 4, 'search_context':clean},
+                {'id': 'S203', 'query': '兵庫 AI 業務効率化', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 1, 'search_context':{'account':'signed-in'}},
             ]}}}
         self.assertEqual(cloud.rank_observations(self.store, DB, DAY)['status'], 'unavailable')
         self.store.db.execute('INSERT INTO analyses VALUES(?,?,?,?,?)', (DAY.isoformat(), cloud.ORIGIN, 'insights', json.dumps(source), NOW.isoformat()))
@@ -243,7 +247,7 @@ class CloudImprovementTests(TestCase):
         self.assertEqual({row['id']: row['primary_goal'] for row in report['google']}, {'S135': True, 'S137': False})
         self.assertEqual(report['google'][0]['position'], 3)
         self.assertEqual(report['google'][0]['position_kind'], 'retrieved-link-order')
-        self.assertEqual(report['google'][0]['search_context']['account'], 'unconfirmed')
+        self.assertEqual(report['google'][0]['search_context']['account'], 'signed-out')
         self.assertEqual(report['google'][0]['search_context']['scope'], 'observed-results-only')
         self.assertFalse(report['ai'][0]['quality']['citation'])
         self.assertEqual(report['ai'][0]['quality']['coverage'], 'complete')

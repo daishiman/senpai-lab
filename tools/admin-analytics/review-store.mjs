@@ -87,5 +87,12 @@ export async function acknowledgeReview(form, env) {
     await db.prepare('INSERT OR IGNORE INTO admin_review_ack(kind,item_key,revision,acknowledged_at) VALUES(?,?,?,?)')
       .bind(kind, key, revision, new Date().toISOString()).run();
   }
-  return { status: 303, location: '/admin/analytics/?' + new URLSearchParams({ view: kind }) };
+  const requestedView = form.get('return_view');
+  const view = KINDS.includes(requestedView) ? requestedView : kind;
+  const params = new URLSearchParams({ view });
+  const returnId = form.get('return_id');
+  if (['contacts', 'people'].includes(view) && view === kind && returnId === key) params.set('id', key);
+  const returnAnchor = form.get('return_anchor');
+  const fragment = validKey(returnAnchor) ? '#' + encodeURIComponent(returnAnchor) : '';
+  return { status: 303, location: '/admin/analytics/?' + params + fragment };
 }

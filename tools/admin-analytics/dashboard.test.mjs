@@ -11,6 +11,50 @@ import { fixtureEnv, fetchKeys, mockEnv, now, request, snapshot, snapshotV2 } fr
 
 const page = (data, view = 'overview', extra = {}) => adminDashboard(data, new URLSearchParams({view, ...extra}));
 
+test('施策・稼働状況・改善記録の同じ根拠に確認ボタンと実際の対応記録を表示する', () => {
+  const input = structuredClone(snapshotV2);
+  const example = input.insights.recommendations[1];
+  input.insights.recommendations.push({...example, id:'monitor-failure', title:'監視を再確認する'}, {...example, id:'competitor-source-review', title:'他社情報を照合する', evidence:['https://example.com/service・原文照合', 'javascript:alert(1)']});
+  input.insights.operator_actions = [{recommendation_id:'competitor-source-review', title:'実際の原文確認', status:'completed', recorded_at:'2026-12-22T18:00:00+09:00', detail:'公開ページの提供範囲を照合', verification:'原文で確認', next_step:'自社の公開情報を比較'}];
+  input.insights.aio.cycle = {competitor_candidates:[{url:'https://example.com/service', reviewed_observations:1, public_findings:[{category:'audience_use',public_summary:'法人向け',action:'ask_owner',question:'対象の事業者は誰か'}]}]};
+  input.history = {monitoring:{days:[{date:'2026-12-22',failed_runs:1}],latest:{checked_at:'2026-12-22T18:00:00+09:00',checks:[{label:'検索',status:'fail',detail:'再取得が必要'}]}}};
+  const event = (kind,key) => ({kind,key,revision:'1',title:'確認対象',description:'根拠',observed_on:'2026-12-22'});
+  const date = input.insights.improvements[0].period_end;
+  const reviews = {groups:{actions:[event('actions','competitor-source-review')],system:[event('system','monitor-failure')],improvements:[event('improvements',date)]},counts:{actions:1,system:1,improvements:1},unavailable:[]};
+  const render = view => adminDashboard(input,new URLSearchParams({view}),null,'',null,null,false,null,reviews);
+  const actions = render('actions');
+  const competitor = actionCardOf(actions,'competitor-source-review');
+  assert.match(competitor,/name="item_key" value="competitor-source-review"/);
+  assert.match(competitor,/実際の原文確認/);
+  assert.match(competitor,/公開ページの提供範囲を照合/);
+  assert.match(competitor,/href="https:\/\/example\.com\/service"/);
+  assert.match(competitor,/本人の情報を確認する/);
+  assert.doesNotMatch(competitor,/href="javascript:/);
+  assert.equal(actions.split('name="item_key" value="competitor-source-review"').length,2);
+  assert.doesNotMatch(actions,/class="review-panel"/);
+  assert.match(actionCardOf(actions,'monitor-failure'),/name="kind" value="system"/);
+  const system = render('system');
+  assert.match(system,/直近の点検[\s\S]*再取得が必要[\s\S]*name="item_key" value="monitor-failure"/);
+  assert.doesNotMatch(system,/class="review-panel"/);
+  const improvements = render('improvements');
+  assert.match(improvements,new RegExp('name="item_key" value="'+date+'"'));
+  assert.doesNotMatch(improvements,/class="review-panel"/);
+});
+
+test('Googleの実画面では新規シークレット検索の順位だけを表示する', () => {
+  const input = structuredClone(snapshotV2);
+  const context = {session:'fresh-incognito-window',account:'signed-out',fresh_session_confirmed:true,query_confirmed:true,personalization:'disabled-requested',language_requested:'ja',region_requested:'jp'};
+  input.insights.aio.visibility = {google_results:{observed_at:'2026-12-22T18:24:00+09:00',condition:'未ログインで実測',observations:[
+    {query_id:'S135',query:'明石 AI 業務効率化',first_position:1,official_link_observed:true,displayed_source_count:9,search_context:context},
+    {query_id:'S203',query:'兵庫 AI 業務効率化',first_position:null,official_link_observed:false,displayed_source_count:9,search_context:context},
+    {query_id:'S137',query:'旧条件の検索語',first_position:2,official_link_observed:true,search_context:{account:'signed-in'}},
+  ]}};
+  const html = page(input, 'search');
+  assert.match(html,/明石 AI 業務効率化[\s\S]*1位/);
+  assert.match(html,/兵庫 AI 業務効率化[\s\S]*確認範囲に掲載なし/);
+  assert.doesNotMatch(html,/旧条件の検索語/);
+});
+
 test('許可された管理者の署名付きトークンのみ受け入れる', async () => {
   assert.equal(await isAdministrator(await request(), fixtureEnv, fetchKeys), true);
   for (const claims of [
@@ -721,14 +765,14 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
   assert.match(rendered,/Search Consoleの地域別平均掲載順位/);
   assert.match(rendered,/神戸.*3\.25/);
   assert.match(rendered,/公式URL 2番目（回答内URL順）/);
-  assert.match(rendered,/取得リンクの3番目／取得9件／ログイン済み／パーソナライズ未確認／検索者の所在地未確認／検索URLの語句一致/);
+  assert.doesNotMatch(rendered,/取得リンクの3番目|ログイン済み/);
   assert.match(rendered,/地域住民全体の検索順位は未確認/);
   assert.match(rendered,/未観測の重点.*Gemini.*未確認/);
 });
 
 test('1日1回の定点と必要時の追加観測を混同せず、読みものの予定を表示する', () => {
   const input = structuredClone(snapshotV2);
-  input.insights.aio.cycle = {date:'2026-12-28', scheduled_hours:[13], runs:[
+  input.insights.aio.cycle = {date:'2026-12-28', web_conditions:'fresh-signed-out', scheduled_hours:[13], runs:[
     {date:'2026-12-28',slot:13,status:'ok',active:true,mode:'routine',providers:[{provider:'google',role:'primary',planned:14,observed:14,hits:3}]},
     {date:'2026-12-28',slot:19,status:'ok',active:true,mode:'supplemental',providers:[{provider:'google',role:'primary',planned:2,observed:2,hits:1}]}
   ]};

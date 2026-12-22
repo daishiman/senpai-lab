@@ -37,6 +37,16 @@ class SearchBrowserTest(unittest.TestCase):
         page.locator.return_value.evaluate_all.return_value=[]
         self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
         self.assertEqual(browser.direct_url('https://example.com/a'),'https://example.com/a')
+        page.url='https://www.google.com/search?'+urlencode({'q':row['検索語'],'pws':'0'})
+        page.locator.return_value.evaluate_all.return_value=[{'title':'公式','url':ORIGIN+'/'}]
+        page.get_by_role.return_value.count.return_value=0
+        self.assertIsNone(browser.google_search(page,row,ORIGIN,clean_session=True)[0])
+        page.get_by_role.return_value.count.return_value=1
+        clean, error=browser.google_search(page,row,ORIGIN,clean_session=True)
+        self.assertIsNone(error)
+        self.assertEqual(clean['search_context']['account'],'signed-out')
+        self.assertEqual(clean['search_context']['initial_cookie_count'],0)
+
 
     def test_bing_search_decodes_only_verified_real_result_links(self):
         page=Mock(); row={'検索ID':'S135','検索語':'明石 AI 業務効率化'}
@@ -173,11 +183,22 @@ class SearchBrowserTest(unittest.TestCase):
             mock.__enter__=Mock(return_value=engine)
             mock.__exit__=Mock(return_value=False)
             page=Mock()
-            engine.chromium.launch_persistent_context.return_value.pages=[page]
+            clean = engine.chromium.launch.return_value
+            contexts = [MagicMock(), MagicMock()]
+            for context in contexts:
+                context.cookies.return_value = []
+                context.new_page.return_value = page
+            clean.new_context.side_effect = contexts
             with patch.object(sync_api,'sync_playwright',return_value=mock),                  patch.object(browser,'google_search',side_effect=[({'query_id':'S041'},None),(None,'本人確認')]):
                 result=browser.execute([{},{}],'google',Path(temp),ORIGIN)
                 self.assertEqual(result['records'],[{'query_id':'S041'}])
                 self.assertEqual(result['status'],'partial')
+            self.assertEqual(clean.new_context.call_count,2)
+            for context in contexts:
+                context.close.assert_called_once()
+                context.new_cdp_session.return_value.send.assert_any_call('Network.setCacheDisabled',{'cacheDisabled':True})
+            clean.new_context.side_effect = None
+            clean.new_context.return_value = contexts[0]
             mock=MagicMock();mock.__enter__.return_value=engine
             with patch.object(sync_api,'sync_playwright',return_value=mock),patch.object(browser,'google_search',return_value=({'query_id':'S041'},None)):
                 self.assertEqual(browser.execute([{}],'google',Path(temp),ORIGIN)['status'],'ok')
@@ -190,7 +211,7 @@ class SearchBrowserTest(unittest.TestCase):
             lock=profile/'SingletonLock'
             lock.symlink_to('host-'+str(os.getpid()))
             with patch.object(sync_api,'sync_playwright') as engine:
-                result=browser.execute([{}],'google',profile,ORIGIN)
+                result=browser.execute([{}],'claude-web',profile,ORIGIN)
                 self.assertEqual(result['status'],'partial')
                 self.assertIn('専用Chromeが開いています',result['detail'])
                 engine.assert_not_called()
@@ -199,8 +220,8 @@ class SearchBrowserTest(unittest.TestCase):
             mock=MagicMock()
             engine=mock.__enter__.return_value
             engine.chromium.launch_persistent_context.return_value.pages=[Mock()]
-            with patch.object(sync_api,'sync_playwright',return_value=mock), patch.object(browser,'google_search',return_value=({'query_id':'S041'},None)):
-                self.assertEqual(browser.execute([{}],'google',profile,ORIGIN)['status'],'ok')
+            with patch.object(sync_api,'sync_playwright',return_value=mock), patch.object(browser,'app_search',return_value=({'query_id':'S041'},None)):
+                self.assertEqual(browser.execute([{}],'claude-web',profile,ORIGIN)['status'],'ok')
 
     def test_mid_execute_exception_keeps_partial_records(self):
         from playwright import sync_api
@@ -210,10 +231,10 @@ class SearchBrowserTest(unittest.TestCase):
             context=MagicMock()
             mock=Mock()
             mock.__enter__=Mock(return_value=engine)
-            mock.__exit__=Mock(side_effect=RuntimeError('playwright-stop'))
+            mock.__exit__=Mock(return_value=False)
             context.pages=[Mock()]
-            context.close.side_effect=RuntimeError('close')
-            engine.chromium.launch_persistent_context.return_value=context
+            context.cookies.return_value=[]
+            engine.chromium.launch.return_value.new_context.return_value=context
             rows=[{'検索ID':'S041','検索語':'明石 AI 研修'},{'検索ID':'S044','検索語':'未取得'}]
             done=({'query_id':'S041'},None)
             with patch.object(sync_api,'sync_playwright',return_value=mock), \
@@ -234,6 +255,7 @@ class SearchBrowserTest(unittest.TestCase):
             self.assertEqual(saved['records'],[{'query_id':'S041'}])
             self.assertNotIn('S044',{row.get('query_id') for row in saved['records']})
             self.assertEqual(saved['status'],'partial')
+            context.close.side_effect=RuntimeError('close')
             with patch.object(sync_api,'sync_playwright',return_value=mock), \
                  patch.object(browser,'google_search',return_value=done):
                 result=browser.execute(rows[:1],'google',profile,ORIGIN)
@@ -252,7 +274,8 @@ class SearchBrowserTest(unittest.TestCase):
             self.assertEqual(result['records'],[{'query_id':'S041'}])
             self.assertEqual(result['detail'],'本人確認')
             mock.__exit__.side_effect=None
-            def checkpoint(page, row, origin):
+            def checkpoint(page, row, origin, *, clean_session=False):
+                self.assertTrue(clean_session)
                 if row['検索ID']=='S041':
                     return done
                 saved=json.loads(out.read_text())
@@ -280,7 +303,11 @@ class SearchBrowserTest(unittest.TestCase):
                 self.assertEqual(json.loads(path.read_text())['records'][0]['first_position'],1)
                 return {'status':'partial','records':[raw],'detail':'本人確認待ち'}
             with patch.object(browser,'run_request',side_effect=native):
-                result=browser.execute(rows,'google',private/'search-browser',ORIGIN,output=path)
+                result=browser.execute_work_chrome(rows,'google',bridge,ORIGIN,output=path)
+            with patch.object(browser,'execute_clean_web',return_value={'status':'partial','records':[]}) as clean, patch.object(browser,'run_request') as signed_in:
+                browser.execute(rows,'google',private/'search-browser',ORIGIN,output=path)
+                clean.assert_called_once()
+                signed_in.assert_not_called()
             self.assertEqual(result['status'],'partial')
             self.assertEqual(len(result['records']),1)
             self.assertEqual(result['records'][0]['browser_profile'],'work-chrome')
