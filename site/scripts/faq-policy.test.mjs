@@ -75,6 +75,19 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   assert.ok(teamQuestion, '既存のFAQへの直リンクを維持する')
   for (const time of [58, 200, 319]) assert.ok(teamQuestion.includes(`ai2qHlNOFFY&amp;t=${time}s`))
   assert.match(teamQuestion.replace(/<[^>]*>/g, ''), /担当者による成果のばらつき/)
+  // 本人が限定公開中の共有を指定した2本を、文字起こしに対応するFAQへ掲載する。
+  const contact = await readFile(join(fixture, 'dist/contact/index.html'), 'utf8')
+  const services = await readFile(join(fixture, 'dist/services/index.html'), 'utf8')
+  for (const [html, faq, video, seconds] of [
+    [contact, 'consultation-preparation', 'iMtZTUjqwMM', [141, 339]],
+    [services, 'combining-services', '9KYwHtlAGac', [198]],
+    [adoptionPage, 'fit-for-ai', '9KYwHtlAGac', [198, 314]],
+    [workflowsPage, 'requirements-before-building', 'iMtZTUjqwMM', [182]],
+  ]) {
+    const question = html.match(new RegExp(`<details[^>]*id="faq-${faq}"[\\s\\S]*?</details>`))?.[0]
+    assert.ok(question, faq)
+    for (const time of seconds) assert.ok(question.includes(`${video}&amp;t=${time}s`), `${faq}: ${time}`)
+  }
   const trainingRules = trainingPage.match(/<details[^>]*id="faq-group-training-rules"[\s\S]*?<\/details>/)?.[0]
   assert.ok(trainingRules?.includes('xNku461riB8&amp;t=625s'))
   const workshop = await readFile(join(fixture, 'dist/works/akashi-ai-lab/index.html'), 'utf8')

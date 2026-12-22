@@ -94,8 +94,8 @@ const curatedFaqGroups = {
           "社員のAI活用方法を学びたい場合は、使い方相談・研修をご利用いただけます。",
         ],
         example: "例えば日報なら、導入・業務改善支援で既存のフォーム・表、記入項目や確認手順を見直します。業務自動化支援では専用の日報アプリや、作成・承認・共有を自動でつなぐ機能を開発します。研修では社員がAIの使い方を学びます。",
-        sourceContext: '交流会で説明した支援内容と、一人ずつ相談を聞く研修の進め方です。日報は組み合わせ方の例です。',
-        references: ['youtube-event', 'youtube-training'],
+        sourceContext: '動画では、目的や課題を先に整理し、今あるツールを活用するか新しい仕組みを導入するかを考える進め方を紹介しています。日報は支援を選ぶときの例です。',
+        references: ['youtube-existing-or-new', 'youtube-consultation-options', 'youtube-event', 'youtube-training'],
       },
     ],
   },
@@ -125,10 +125,10 @@ const curatedFaqGroups = {
       {
         id: 'fit-for-ai',
         question: '今の仕事にAIが向いているか、どう判断しますか？',
-        answer: "減らしたい手間やミスを一つ決め、既存のAIを使う方法と、既存システムの機能や業務手順の見直しで改善する方法を比べます。",
+        answer: "減らしたい手間やミスを一つ決め、既存のAIを使う方法と、既存システムの機能や業務手順の見直しで改善する方法を比べます。使う人が新しい操作を覚える時間や、他の担当者の負担も含め、会社全体で業務が改善されるかを考えます。",
         example: "入力漏れが課題なら、今の確認手順を変える方法と、AIを使う方法を比べます。",
-        sourceContext: "noteでは、課題を洗い出した後、Excelや手書きも含めて解決手段を話し合う進め方を紹介しています。",
-        references: ['youtube-method', 'x-discovery', 'note-task-discovery-20261212'],
+        sourceContext: "動画では、既存ツールの活用、新しいAIの導入、担当者の負担や会社全体の効果の判断について話しています。noteでもExcelや手書きなどを含めた手段の選び方を紹介しています。",
+        references: ['youtube-existing-or-new', 'youtube-company-wide-benefit', 'note-task-discovery-20261212'],
       },
       {
         id: 'choose-ai-plan',
@@ -229,8 +229,8 @@ const curatedFaqGroups = {
           "AIに使わせる情報と操作の権限、社内で承認が必要な範囲。",
           "結果を受け取る人と、完了状況を確認する方法、期限や通知の条件。",
         ],
-        sourceContext: '動画ではAIへ背景・目的・目標・完了条件を伝える考え方を、noteでは導入時の設定・運用に関する経験を紹介しています。',
-        references: ['youtube-workflow-criteria', 'note-adoption-expectations'],
+        sourceContext: '無料相談の動画では、普段の仕事から開発や既存の方法を一緒に考える流れを紹介しています。仕組みづくりの動画とnoteでは、目的・完了条件や導入時の設定・運用について話しています。',
+        references: ['youtube-consultation-options', 'youtube-workflow-criteria', 'note-adoption-expectations'],
       },
       {
         id: 'build-company-knowledge',
@@ -413,9 +413,9 @@ const curatedFaqGroups = {
       {
         id: 'consultation-preparation',
         question: '相談したいことがまだ漠然としていても大丈夫ですか？',
-        answer: 'はい。例えば毎週の報告書づくりなど、手間に感じる仕事を一つ挙げてください。普段の手順を聞きながら、見直す箇所を整理します。',
-        sourceContext: '先に普段の業務を聞いて課題を洗い出す進め方を紹介しています。',
-        references: ['youtube-hearing', 'note-task-discovery-20261212'],
+        answer: 'はい。例えば毎週の報告書づくりなど、手間に感じる仕事を一つ挙げてください。1日の仕事の流れや、1か月の中で時間がかかる業務を伺い、見直す箇所を一緒に整理します。思いつく範囲でお話しいただければ大丈夫です。',
+        sourceContext: '無料相談で最初に聞く内容と、相談前に準備しておくと話が進めやすい内容を動画で紹介しています。',
+        references: ['youtube-initial-consultation', 'youtube-consultation-preparation', 'note-task-discovery-20261212'],
       },
       {
         id: 'sensitive-materials',
