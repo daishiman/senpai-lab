@@ -48,6 +48,21 @@ class CloudImprovementTests(TestCase):
     def insert(self, day, scope, record):
         self.store.db.execute('INSERT INTO daily_aggregates VALUES(?,?,?,?,?)', (day.isoformat(), cloud.ORIGIN, scope, json.dumps(record), '2026-12-21T00:00:00+00:00'))
 
+    def test_cloud_audience_review_is_deduplicated_and_respects_comparison_start(self):
+        later = DAY + timedelta(days=1)
+        self.insert(DAY, 'ga4', ga_record(DAY))
+        self.insert(later, 'ga4', ga_record(later))
+        cloud.restore_daily(self.store, DB, self.history, DAY, later)
+        policy = self.history.parent / 'monitoring/catalog.json'
+        policy.parent.mkdir()
+        policy.write_text(json.dumps({'ga4_comparison_policy': {'origin':cloud.ORIGIN,'from':later.isoformat()}}))
+        cloud.publish_audience_reviews(self.store, DB, self.history, NOW, later, later)
+        cloud.publish_audience_reviews(self.store, DB, self.history, NOW, later, later)
+        rows = self.store.db.execute("SELECT record_key,payload_json FROM monitor_snapshots WHERE kind='admin_review_event'").fetchall()
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0][0],'audience:'+later.isoformat())
+        self.assertEqual(json.loads(rows[0][1])['detail']['revision'],'1')
+
     def test_restore_validate_and_upload(self):
         self.insert(DAY, 'ga4', ga_record(DAY))
         cloud.restore_daily(self.store, DB, self.history, DAY, DAY)
@@ -165,7 +180,13 @@ class CloudImprovementTests(TestCase):
         self.assertEqual(result['measurement_days']['ga4'], 6)
         self.assertEqual(result['primary_observations']['incomplete_providers'], 1)
         self.assertFalse(result['primary_observations']['active'])
-        self.assertEqual(result['competitor_pending'], 1)
+        self.assertIsNone(result['competitor_pending'])
+        self.assertEqual(result['competitor_prioritized'], 1)
+        source['aio']['cycle'].update(competitor_pending_total=25, competitor_reviewed_total=8)
+        self.store.db.execute('UPDATE analyses SET payload_json=?', (json.dumps(source),))
+        updated = cloud.admin_observations(self.store, DB, NOW)
+        self.assertEqual(updated['competitor_pending'], 25)
+        self.assertEqual(updated['competitor_reviewed_sources'], 8)
         self.assertEqual(result['official_pending'], 1)
         self.assertNotIn('非公開', json.dumps(result, ensure_ascii=False))
         self.assertEqual(cloud.admin_observations(self.store, DB, NOW + timedelta(days=1))['status'], 'prior')
@@ -309,6 +330,10 @@ class CloudImprovementTests(TestCase):
              patch.object(cloud, 'Cloudflare', return_value=self.store), patch.object(cloud, 'collect_confirmed', return_value=(DAY, DAY, {})), \
              patch.object(cloud, 'practice_snapshot', return_value=[]), patch.object(cloud, 'weekly_snapshot', return_value={'date': '2026-12-22', 'sources': []}), patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'send_packet',return_value='sent'):
             self.assertEqual(cloud.run(env),0)
+            with patch.object(cloud, 'publish_audience_reviews', side_effect=ValueError('fixture')):
+                self.assertEqual(cloud.run(env),0)
+            packet_row = self.store.db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='cloud_improvement' AND record_key LIKE 'evidence:%'").fetchone()
+            self.assertEqual(json.loads(packet_row[0])['audience_review_state'],'unavailable')
             bad = dict(env, SENPAI_HOURLY_GOOGLE=json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': []}}))
             with self.assertRaises(ValueError):cloud.run(bad)
         with patch.object(cloud,'run',return_value=0):self.assertEqual(cloud.main(),0)

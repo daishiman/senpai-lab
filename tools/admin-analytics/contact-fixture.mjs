@@ -10,7 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = join(__dirname, '../../migrations/contacts');
 
 // D1 互換の prepare().bind().all() / .first() / .run() インターフェースを提供する
-function createD1Wrapper(sqliteDb) {
+export function createD1Wrapper(sqliteDb) {
   return {
     batch(statements) {
       sqliteDb.exec('BEGIN');

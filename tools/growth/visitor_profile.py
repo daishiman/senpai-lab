@@ -180,7 +180,10 @@ def weekday_hours(daily):
 
 def build_profile(history, origin, ga_end, search_end):
     """全日を保存しながら、画面には直近7日・28日の集計を送る。"""
-    ga_daily = [(day, profile_record(history, day, origin, 'ga4')) for day in calendar(ga_end, 28)]
+    from measurement_policy import ga4_comparison_start
+    comparison_start = ga4_comparison_start(history, origin)
+    ga_daily = [(day, profile_record(history, day, origin, 'ga4') if not comparison_start or day >= comparison_start else {})
+                for day in calendar(ga_end, 28)]
     search_daily = [(day, profile_record(history, day, origin, 'overall')) for day in calendar(search_end, 28)]
     periods = {}
     for length in (7, 28):

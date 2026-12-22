@@ -173,6 +173,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          # 変更履歴100件と、最古の変更の比較元になる1件。
+          fetch-depth: 101
           persist-credentials: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
@@ -298,6 +300,11 @@ jobs:
           elif [[ "$MONITOR" != success ]]; then stage=monitor
           else stage=complete; fi
           python3 tools/deployment/cloudflare.py record --kind deployment --status "$JOB_STATUS" --stage "$stage" --output "$RUNNER_TEMP/deployment.json" --restore-folder "$RUNNER_TEMP/senpai-restore"
+      - name: 公開した変更の内容を管理画面用DBへ記録
+        if: success() && steps.monitor.outcome == 'success'
+        # 配信は完了済み。履歴の保存に失敗した場合は前回の記録を維持し、配信結果を変えない。
+        continue-on-error: true
+        run: python3 tools/deployment/change_history.py
       - name: 配信記録を保存
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

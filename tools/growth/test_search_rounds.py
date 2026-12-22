@@ -511,6 +511,18 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(set(reason['basis']),{'aio','web'})
         self.assertEqual(reason['metrics']['ga4']['current']['sessions'],20)
         self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,{}),[])
+        # 過去の観測を保持しつつ、旧版・計画不一致の記録から日次施策を作らない。
+        for hour in (7,13):
+            status_path = r.folder_for(self.history, DAY, hour) / 'status.json'
+            current = r.read(status_path)
+            write_json(status_path, {**current, 'plan_version': 'old-plan'})
+        self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready),[])
+        self.assertTrue(list(r.observations(self.history,ORIGIN,DAY)))
+        for hour in (7,13):
+            status_path = r.folder_for(self.history, DAY, hour) / 'status.json'
+            current = r.read(status_path)
+            write_json(status_path, {**current, 'plan_version': r.plan_version_for(DAY), 'questions': []})
+        self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready),[])
         self.assertIsNone(r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW.replace(hour=6)))
 
     def test_retry_keeps_fallback_when_primary_or_google_recovers(self):

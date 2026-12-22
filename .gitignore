@@ -2,6 +2,7 @@
 /site/node_modules/
 /site/dist/
 /site/.site-rollback-*/
+/site/.site-build-*/
 /site/.astro/
 /site/docs/product/design-conformance.json
 /site/.env

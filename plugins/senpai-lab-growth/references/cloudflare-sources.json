@@ -79,7 +79,23 @@
       "id": "workers-changelog",
       "kind": "rss",
       "url": "https://developers.cloudflare.com/changelog/rss/workers.xml",
-      "area": "infrastructure"
+      "area": "infrastructure",
+      "reviewed_example_templates": {
+        "99dbd2cbd62ebcaa95ce5e3d4cf8436e4e960b9eb64c75d3c1b917af29ae3477": "https://developers.cloudflare.com/changelog/post/2026-12-16-federated-credential-bindings/",
+        "f1ee73fe4120359a5bcfb388e9efd8115651bb9544968bff3d0313c72e375339": "https://developers.cloudflare.com/changelog/post/2025-10-24-tanstack-start/",
+        "baf2da3dc8cfe763fddf30b09bfbb2eef96e1a35c2f5f3f21d0421bdcee01e2d": "https://developers.cloudflare.com/changelog/post/2026-10-01-workers-oauth-provider-1x/",
+        "5ada747b5538e9e2f77a79dd516f97ec0df10fa4a76364ee1431830e881fe611": "https://developers.cloudflare.com/changelog/post/2025-06-18-remote-bindings-beta/",
+        "33cb6f1b3774d6c91edbf387196e5854f5f7d79ba33b7e555f7c5db34a371304": "https://developers.cloudflare.com/changelog/post/2026-11-25-worker-scoped-url-transformations/",
+        "1f03364f638d22f4cd043f1ae43679e7dea381e67315296374444ec544b67ddb": "https://developers.cloudflare.com/changelog/post/2026-08-04-nodejs-compat-default/",
+        "c5a331ef721b158eec31eba230d96de11e2176d40b12f8c19fced982cda5d628": "https://developers.cloudflare.com/changelog/post/2026-11-11-static-assets-base-path/",
+        "e2fc7d7d64302d762b67f3d2830677cec71af1d1530bc1640557d873fe62ab4e": "https://developers.cloudflare.com/changelog/post/2025-09-16-remote-bindings-ga/",
+        "024286c1a188077b8fd0f03f013e110ec88d63f19d52eecac7fa2afb6bf93c69": "https://developers.cloudflare.com/changelog/post/2026-09-04-email-routing-rules-wrangler/",
+        "e5f829590fce15f7b68d03ef54029bd0180c1bad22db4f0e8803ffaa6236ed2d": "https://developers.cloudflare.com/changelog/post/2026-11-16-local-artifacts-development/",
+        "a55c5efddb456e3432d2e83df265d7ddefcf73634174590897ed67cc8eb19fb9": "https://developers.cloudflare.com/changelog/post/2026-12-17-agent-tracing/",
+        "f982cbcbd971ac72f3bb10036284bb28fc7fc7c723a70aba513e61277e5265ab": "https://developers.cloudflare.com/changelog/post/2026-02-15-workers-best-practices/",
+        "d8ea6c42fe36713ffe41ef48c29c07d2e82a344af86ac63a44ab2bedcce0141d": "https://developers.cloudflare.com/changelog/post/2025-06-17-advanced-routing/",
+        "74b80dd43739974f7a268bd440fb0f666d07de2aa94ebdd8d4cfcd98b3c644fe": "https://developers.cloudflare.com/changelog/post/2025-07-01-workers-deploy-button-supports-environment-variables-and-secrets/"
+      }
     },
     {
       "id": "d1-changelog",

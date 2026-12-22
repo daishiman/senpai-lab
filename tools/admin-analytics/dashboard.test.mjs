@@ -281,7 +281,7 @@ test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正デ�
   assert.match(page(input,'improvements'), /改善の記録はまだありません/);
   const system=page(input,'system');
   assert.match(system, /有効（定額枠の確認後に実行）/);
-  assert.match(system, /公開処理済み/);
+  assert.match(system, /PR作成済み/);
   input.insights.recommendations = [];
   input.insights.aio = { end: '2026-12-14', detail: '', questions: [] };
   input.insights.system = {};
@@ -395,11 +395,23 @@ test('T16: Codex定点質問とSearch Console生成AI面の出典・説明が区
   assert.doesNotMatch(limited, /Google生成AI面/);
 });
 
+test('実際の運用施策と検証結果を改善記録へ表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.operator_actions = [{title:'計測確認',status:'completed',recorded_at:'2026-12-22T16:53:00+09:00',detail:'ページ行取得',reason:'表示改善',verification:'同期成功',next_step:'確定待ち'},
+    {title:'不正な行',status:'bad'}];
+  const html = page(input,'improvements');
+  assert.match(html,/実施した運用施策/);
+  assert.match(html,/計測確認/);
+  assert.match(html,/ページ行取得/);
+  assert.match(html,/同期成功/);
+  assert.doesNotMatch(html,/不正な行/);
+});
+
 test('T15: 改善記録に施策IDのリンクが表示され、消えた施策にはリンクしない', () => {
   const input = structuredClone(snapshotV2);
   input.insights.improvements = [
     { period_end: '2026-12-01', status: 'updated', path: '/services/', recommendation_id: 'ctr-1a2b3c4d',
-      next_evaluation: '2026-12-22', after: { title: 'AI構築の相談' },
+      next_evaluation: '2026-12-22', after: { title: 'AI構築の相談' }, detail: '具体的な変更理由', recorded_at: '2026-12-01T13:00:00+09:00',
       ai: { decision: 'apply', reason: '検索語との一致', review_passed: true }, effect: null },
     { period_end: '2026-12-08', status: 'pending', path: null, recommendation_id: null,
       after: {}, ai: {}, effect: null },
@@ -408,6 +420,12 @@ test('T15: 改善記録に施策IDのリンクが表示され、消えた施策�
   const html = page(input, 'improvements');
   assert.match(html, /href="\/admin\/analytics\/\?view=actions#action-ctr-1a2b3c4d"/);
   assert.match(html, /施策を見る/);
+  assert.match(html, /具体的な変更理由/);
+  assert.match(html, /ローカル更新済み・公開確認待ち/);
+  assert.match(html, /具体的な変更内容/);
+  assert.match(html, /記録日時 2026-12-01/);
+  input.insights.improvements[0].publication_verified_at = '2026-12-02T12:00:00+09:00';
+  assert.match(page(input, 'improvements'), /公開確認 2026-12-02/);
   // recommendation_id が無い場合はリンクなし
   const cards = html.split('<article class="improvement">');
   assert.ok(!cards[2].includes('施策を見る'));
@@ -831,4 +849,30 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(page(data,'search'),/出典で複数回表示/);
   assert.match(aio,/0\/1件（未判定2）/);
   assert.match(aio,/https:\/\/example.invalid\/source/);
+});
+
+test('他社情報の優先候補は総未照合件数と再確認を区別して表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.cycle = { competitor_candidates: [{url:'https://example.com/', observations:1}],
+    competitor_candidates_total: 70, competitor_pending_total: 32,
+    competitor_review_queue: [{url:'https://example.com/', reason:'前回照合から30日経過したため再確認', required_categories:[]}] };
+  const html = page(input, 'aio');
+  assert.match(html, /原文照合・再確認の優先候補/);
+  assert.match(html, /未照合・再確認 32件のうち優先 1件/);
+  assert.match(html, /前回照合から30日経過したため再確認/);
+  delete input.insights.aio.cycle.competitor_pending_total;
+  assert.match(page(input, 'aio'), /優先 1件・全数未確認/);
+});
+
+
+test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {
+  const input = structuredClone(snapshotV2);
+  input.scopes.ga4.comparison_start = '2026-12-23';
+  input.scopes.ga4.collection = {empty_days:[], excluded_days:['2026-12-22']};
+  const html = page(input, 'traffic');
+  assert.match(html, /GA4の訪問・クリックの比較基準日 2026-12-23/);
+  assert.match(html, /検索者単位の除外はできません/);
+  assert.match(page(input, 'destinations'), /今期1日・前期0日を除外/);
+  assert.match(page(input, 'improvements'), /SEO・AI検索の技術情報と適用記録/);
+  assert.match(page(input, 'improvements'), /検索コンソール|生成AI検索計測の拡張/);
 });

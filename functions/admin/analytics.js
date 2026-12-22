@@ -5,7 +5,10 @@ import { escape } from '../../tools/admin-analytics/charts.mjs';
 import { loadCaseContext, handleCaseAction } from '../../tools/admin-analytics/case-store.mjs';
 import { getContactContext, handleContactStatus, handleManualContact } from '../../tools/admin-analytics/contact-store.mjs';
 import { handleContactReply } from '../../tools/admin-analytics/contact-replies.mjs';
+import { loadReviews, acknowledgeReview } from '../../tools/admin-analytics/review-store.mjs';
 import { loadOperationHistory } from '../../tools/admin-analytics/operation-history.mjs';
+import { loadHourlyTraffic } from '../../tools/admin-analytics/hourly-traffic.mjs';
+import { loadImprovementRecords } from '../../tools/admin-analytics/improvement-records.mjs';
 
 export async function onRequest({ request, env }) {
   const url = new URL(request.url);
@@ -29,6 +32,15 @@ export async function onRequest({ request, env }) {
     let submitted;
     try { submitted = await request.clone().formData(); } catch { return response('入力内容を読み取れません。', 400); }
     const operation = submitted.get('operation');
+    if (operation === 'review_ack') {
+      try {
+        const result = await acknowledgeReview(submitted, env);
+        return result.status === 303 ? response(null, 303, { Location: result.location }) :
+          response('確認状態を更新できません。管理画面を開き直してください。', result.status);
+      } catch {
+        return response('確認状態を保存できません。時間をおいて再試行してください。', 503);
+      }
+    }
     const replyOperation = ['reply_send', 'reply_ai', 'reply_reconcile'].includes(operation);
     let result;
     try {
@@ -58,7 +70,7 @@ export async function onRequest({ request, env }) {
         contacts.replies.noticeError = true;
       }
       const cases = await loadCaseContext(env, params.get('id'), new Date(Date.now()-86400000));
-      return response(document('問い合わせへの返信', adminDashboard(null, params, contacts, '', cases), true), 400);
+      return response(document('問い合わせへの返信', adminDashboard(null, params, contacts, '', cases, null, emailLogin, null, await loadReviews(env)), true), 400);
     }
     if (result instanceof Response) {
       const location = result.headers.get('Location');
@@ -100,7 +112,13 @@ export async function onRequest({ request, env }) {
         if (asset.ok) journey = await asset.json();
       } catch { /* 公開側が未更新の場合も管理画面は利用できる。 */ }
     }
-    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations, emailLogin, journey);
+    const [reviews, hourlyTraffic, improvementRecords] = await Promise.all([
+      loadReviews(env),
+      ['overview', 'traffic'].includes(view) ? loadHourlyTraffic(env) : null,
+      view === 'improvements' ? loadImprovementRecords(env) : null,
+    ]);
+    reviews.syncFailed = snapshot?.review_state === 'unavailable';
+    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations, emailLogin, journey, reviews, { hourlyTraffic, improvementRecords });
     return response(request.method === 'HEAD' ? null : document('管理者ダッシュボード', body, true), status);
   } catch {
     return response(document('アクセス分析', '<h1>アクセス分析</h1><p role="alert">集計を読み込めません。時間をおいてもう一度お試しください。</p>'), 503);

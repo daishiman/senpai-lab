@@ -1,0 +1,120 @@
+{
+  "verified_on": "2026-12-22",
+  "weekly": [
+    {
+      "topic": "Google",
+      "tier": "official",
+      "url": "https://developers.google.com/search/blog"
+    },
+    {
+      "topic": "Google",
+      "tier": "official",
+      "url": "https://status.search.google.com/"
+    },
+    {
+      "topic": "Search Console",
+      "tier": "official",
+      "url": "https://developers.google.com/webmaster-tools/v1/searchanalytics/query"
+    },
+    {
+      "topic": "Web performance",
+      "tier": "official",
+      "url": "https://web.dev/blog"
+    },
+    {
+      "topic": "Search Engine Land",
+      "tier": "industry",
+      "url": "https://searchengineland.com/"
+    },
+    {
+      "topic": "Search Engine Roundtable",
+      "tier": "industry",
+      "url": "https://www.seroundtable.com/"
+    },
+    {
+      "topic": "Perplexity",
+      "tier": "official",
+      "url": "https://www.perplexity.ai/hub/blog"
+    },
+    {
+      "topic": "Claude",
+      "tier": "official",
+      "url": "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler"
+    },
+    {
+      "topic": "Claude",
+      "tier": "official",
+      "url": "https://claude.com/resources/articles/web-search"
+    },
+    {
+      "topic": "Claude",
+      "tier": "official",
+      "url": "https://www.anthropic.com/news"
+    },
+    {
+      "topic": "Gemini",
+      "tier": "official",
+      "url": "https://support.google.com/gemini/answer/14143489"
+    },
+    {
+      "topic": "Gemini",
+      "tier": "official",
+      "url": "https://blog.google/products-and-platforms/products/gemini/"
+    },
+    {
+      "topic": "Grok (xAI)",
+      "tier": "official",
+      "url": "https://x.ai/news"
+    },
+    {
+      "topic": "Grok (xAI)",
+      "tier": "official",
+      "url": "https://docs.grok.com/developers/rest-api-reference/inference/responses"
+    },
+    {
+      "topic": "Groq",
+      "tier": "official",
+      "url": "https://console.groq.com/docs/tool-use/built-in-tools/browser-search"
+    },
+    {
+      "topic": "Groq",
+      "tier": "official",
+      "url": "https://console.groq.com/docs/changelog"
+    },
+    {
+      "topic": "Meta AI",
+      "tier": "official",
+      "url": "https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers"
+    },
+    {
+      "topic": "Meta AI",
+      "tier": "official",
+      "url": "https://about.fb.com/news/category/technologies/"
+    },
+    {
+      "topic": "Perplexity",
+      "tier": "official",
+      "url": "https://docs.perplexity.ai/docs/resources/perplexity-crawlers"
+    },
+    {
+      "topic": "AI search research",
+      "tier": "research",
+      "url": "https://arxiv.org/list/cs.IR/recent"
+    },
+    {
+      "topic": "Language and retrieval research",
+      "tier": "research",
+      "url": "https://aclanthology.org/"
+    },
+    {
+      "topic": "Information retrieval research",
+      "tier": "research",
+      "url": "https://sigir.org/"
+    },
+    {
+      "topic": "SEO field research",
+      "tier": "industry",
+      "url": "https://ahrefs.com/blog/"
+    }
+  ]
+}

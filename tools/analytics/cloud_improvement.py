@@ -19,7 +19,8 @@ from 日次レポート import ga_daily
 from 週次レポート import search_report
 from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
-from insights import form_journey_candidate, improvement_targets, rank
+from insights import daily_trend, form_journey_candidate, improvement_targets, rank
+from review_events import candidates as review_candidates
 from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog
 import brand_service_review
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
@@ -295,7 +296,7 @@ def admin_observations(client, database, now):
     """自由文を転記せず、同期済み管理画面の既知の運用課題を示す。"""
     result = {'status': 'unavailable', 'updated_at': None, 'analysis_end': None,
               'actions': [], 'owner_confirmation_pending': None, 'index': {}, 'monitor': {}, 'measurement_days': {},
-              'primary_observations': {}, 'official_pending': None, 'competitor_pending': None, 'competitor_reviewed_sources': None}
+              'primary_observations': {}, 'official_pending': None, 'competitor_pending': None, 'competitor_prioritized': None, 'competitor_reviewed_sources': None}
     try:
         rows = query(client, database, "SELECT payload_json,updated_at FROM analyses WHERE origin=? AND kind='insights' ORDER BY updated_at DESC LIMIT 1", ORIGIN)
         if not rows:
@@ -333,8 +334,10 @@ def admin_observations(client, database, now):
                                 count(row.get('observed')) is not None and count(row.get('planned')) is not None
                                 and row['observed'] < row['planned'] for row in providers if row.get('role') == 'primary') if latest_run else None},
                       official_pending=count((payload.get('cloudflare') or {}).get('pending_count')),
-                      competitor_pending=len(cycle['competitor_review_queue']) if isinstance(cycle.get('competitor_review_queue'), list) else None,
-                      competitor_reviewed_sources=sum((count(row.get('reviewed_observations')) or 0) > 0 for row in cycle['competitor_candidates'] if isinstance(row, dict)) if isinstance(cycle.get('competitor_candidates'), list) else None)
+                      competitor_pending=count(cycle.get('competitor_pending_total')),
+                      competitor_prioritized=len(cycle['competitor_review_queue']) if isinstance(cycle.get('competitor_review_queue'), list) else None,
+                      competitor_reviewed_sources=(count(cycle['competitor_reviewed_total']) if 'competitor_reviewed_total' in cycle else
+                                                   sum((count(row.get('reviewed_observations')) or 0) > 0 for row in cycle['competitor_candidates'] if isinstance(row, dict)) if isinstance(cycle.get('competitor_candidates'), list) else None))
     except (*ERRORS, TypeError, AttributeError):
         pass
     return result
@@ -352,6 +355,8 @@ def packet(client, database, now, analysis, results, commit):
     form_fields = ('form_clicks', 'form_referrals', 'form_via_contact', 'form_via_contact_clicks',
                    'form_referral_days', 'form_referral_full_days')
     form_journey = {'end': ga.get('end'), 'current': {}, 'previous': {}}
+    if ga.get('comparison_start'):
+        form_journey['comparison_start'] = ga['comparison_start']
     for period in ('current', 'previous'):
         measured = ga.get(period, {})
         form_journey[period] = {key: measured.get(key) for key in form_fields}
@@ -407,6 +412,17 @@ def send_packet(client, database, evidence, credentials, sender=request_json):
     return 'sent'
 
 
+def publish_audience_reviews(client, database, history, now, ga_end, search_end):
+    """クラウドの確定計測から訪問者の新しい確認対象を保存する。"""
+    trend = daily_trend(ORIGIN, search_end, ga_end, days=28, history=history)
+    for event in review_candidates({'trend': trend}, now.date().isoformat()):
+        detail = {**event, 'fingerprint': event['revision'], 'active': True}
+        query(client, database, """INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at)
+             VALUES('admin_review_event',?,?,?) ON CONFLICT(kind,record_key) DO NOTHING""",
+              f"audience:{event['key']}", json.dumps({'status': 'pending_review', 'detail': detail}, ensure_ascii=False),
+              now.isoformat())
+
+
 def run(env):
     database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
     client = Cloudflare(env)
@@ -432,9 +448,16 @@ def run(env):
     fetch = lambda url, body: request_api(url, body, credentials.token)
     catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text())
     ga_end, search_end, results = collect_confirmed(client, database, HISTORY, config, now, fetch, catalog)
+    audience_review_state = 'ready'
+    try:
+        publish_audience_reviews(client, database, HISTORY, now, ga_end, search_end)
+    except ERRORS:
+        audience_review_state = 'unavailable'
+        print('訪問者の確認待ちの保存に失敗。判断資料の作成を継続します。')
     analysis = analyze(ORIGIN, search_end, ga_end)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)
+    evidence['audience_review_state'] = audience_review_state
     # 通知工程は独立したステップ。失敗・タイムアウト時も確定集計の保存を続ける。
     try:
         indexnow = json.loads(env.get('SENPAI_INDEXNOW_RESULT') or '{}')

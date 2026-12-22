@@ -895,6 +895,55 @@ class LocalPublicationTest(IsolatedTest):
         self.manifest.write_text("{", encoding="utf-8")
         self.assert_check(monitor.local_check(ORIGIN), "fail", "JSONDecodeError")
 
+    def write_build(self, fingerprint, origin=ORIGIN):
+        link = f'<link rel="canonical" href="{origin}/">' if origin else ""
+        (self.dist / "index.html").write_text(link, encoding="utf-8")
+        self.write_json(self.manifest, {"sourceFingerprint": fingerprint, "origin": origin})
+
+    def test_old_build_is_not_verified_against_current_sources(self):
+        # 旧出力は現行の正本と食い違うため、検査すると誤って fail になる。
+        self.verify.return_value = (["sitemap lastmod 不一致"], 12)
+        self.routes.side_effect = ValueError("現行の正本が編集中")
+        for origin in (ORIGIN, None):
+            with self.subTest(origin=origin):
+                self.write_build("b" * 64, origin)
+                result = monitor.local_check(ORIGIN)
+                self.assert_check(result, "warning", monitor.STALE_BUILD)
+                self.assertNotIn("正常", result.detail)
+        self.verify.assert_not_called()
+        self.routes.assert_not_called()
+
+    def test_preview_build_states(self):
+        self.write_build("a" * 64, None)
+        self.assert_check(monitor.local_check(ORIGIN), "ok", "プレビュー出力")
+        self.verify.assert_called_with(self.dist, None, {"/"})
+        self.verify.return_value = (["現行版の検査異常"], 12)
+        result = monitor.local_check(ORIGIN)
+        self.assert_check(result, "fail", "現行版の検査異常")
+        self.assertNotIn("生成版を特定できない", result.detail)
+
+    def test_malformed_manifest_is_a_failure(self):
+        self.write_build("a" * 64, None)
+        for info in (
+            [], None, "文字列", {}, {"origin": None},
+            {"sourceFingerprint": "a" * 64},
+            {"sourceFingerprint": 1, "origin": None},
+            {"sourceFingerprint": "a" * 63, "origin": None},
+            {"sourceFingerprint": "A" * 64, "origin": None},
+        ):
+            with self.subTest(info=info):
+                self.write_json(self.manifest, info)
+                self.assert_check(monitor.local_check(ORIGIN), "fail", "識別情報")
+        self.verify.assert_not_called()
+
+    def test_stale_build_skips_browser_check(self):
+        self.write_build("b" * 64)
+        state = {}
+        result = monitor.browser_check({}, state, self.folder, NOW, monitor.local_check(ORIGIN))
+        self.assert_check(result, "pending", "見送り")
+        self.assertEqual(state, {})
+        self.run_command.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

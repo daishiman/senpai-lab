@@ -5,6 +5,11 @@
   },
   "youtube": [
     {
+      "title": "Geminiの成功例をChatGPTで再現するには",
+      "publishedAt": "2026-12-21T09:05:38+00:00",
+      "url": "https://www.youtube.com/watch?v=YA_m3te33ow"
+    },
+    {
       "title": "学生がAIを勉強に使うのはあり？なし？",
       "publishedAt": "2026-12-20T09:05:38+00:00",
       "url": "https://www.youtube.com/watch?v=NVvuYmSz5qY"
@@ -48,14 +53,15 @@
       "title": "AIイベントのアンケートで見えた次回の改善点",
       "publishedAt": "2026-12-12T09:05:19+00:00",
       "url": "https://www.youtube.com/watch?v=zeeK-gRb-5I"
-    },
-    {
-      "title": "AIは手段、業務改善で僕が先に聞くこと",
-      "publishedAt": "2026-12-11T09:05:13+00:00",
-      "url": "https://www.youtube.com/watch?v=xNku461riB8"
     }
   ],
   "note": [
+    {
+      "title": "同じ指示を出しても、メインで使っているAIだけうまいこといかない。分析で差をなくすやり方",
+      "publishedAt": "2026-12-20T22:17:56+00:00",
+      "url": "https://note.com/ishida_man/n/n03c0a28d2825",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/353006947/rectangle_large_type_2_20e8c174210e1d5b1fa903829d991a6f.png?width=800"
+    },
     {
       "title": "SNSを見ていると、何でもAI化したら自動でできそうに見える。1ヶ月では簡単に作れない理由",
       "publishedAt": "2026-12-18T23:01:18+00:00",
@@ -109,12 +115,6 @@
       "publishedAt": "2026-12-09T21:59:17+00:00",
       "url": "https://note.com/ishida_man/n/n96b18de2ead4",
       "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/346832815/rectangle_large_type_2_5ce2b6cbcfdd4dc3ad967e4d6e2174e5.png?width=800"
-    },
-    {
-      "title": "顔馴染みの方なら話せるのに、大人数の前では言葉が詰まった。次の登壇までに変えること",
-      "publishedAt": "2026-12-08T22:04:41+00:00",
-      "url": "https://note.com/ishida_man/n/n44aa9cd268e5",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/346356594/rectangle_large_type_2_619b6582adb3503dce8e27f40f5946ad.png?width=800"
     }
   ]
 }

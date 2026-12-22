@@ -25,6 +25,7 @@ reference_refs:
   - references/cloud-protocol.md
   - ../../references/search-practices.md
   - ../../references/search-experts.json
+  - ../../references/search-sources.json
 script_refs:
   - ../../scripts/cloud_quality_gate.py
 source: SenpAI Labの利用者が指定したelegant-review、既存の公開文改善・本人確認・CI検査、クラウド実行の実測結果

@@ -47,6 +47,20 @@ class OwnerInterviewTest(unittest.TestCase):
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.folder / f'{original["id"]}.json').stat().st_mode & 0o777, 0o600)
 
+    def test_dismiss_is_preserved_and_excludes_pending_interview(self):
+        record = interview.request(self.history, 'site', 'https://example.com', 'プロフィール投稿', {}, {'publication':'公開範囲'})
+        interview.record_answers(self.history, record['id'], {'approved':False,'answers':{'publication':'一旦保留'}})
+        with self.assertRaises(ValueError):
+            interview.dismiss_request(self.history, record['id'], '')
+        with self.assertRaises(ValueError):
+            interview.dismiss_request(self.history, 'a'*64, '本人の取り下げ')
+        dismissed = interview.dismiss_request(self.history, record['id'], '本人の取り下げ')
+        self.assertEqual(dismissed['answers']['publication'], '一旦保留')
+        self.assertEqual(dismissed['status'], 'dismissed')
+        self.assertIsNone(interview.approved_context(self.history, dismissed))
+        self.assertEqual(interview.list_requests(self.history)[0]['status'], 'dismissed')
+        self.assertEqual(interview.request(self.history, 'site', 'https://example.com', 'プロフィール投稿', {}, {'publication':'公開範囲'}), dismissed)
+
     def test_approval_validates_scope_and_public_answers(self):
         record = self.request()
         for invalid in (None, {}, {'approved': 'true'}, {'approved': True, 'answers': {'wrong': 'a'}},
@@ -138,6 +152,7 @@ class OwnerInterviewTest(unittest.TestCase):
         self.assertEqual(json.loads(cli('show', record['id']))['status'], 'pending')
         path.write_text(json.dumps({'approved': False, 'answers': {'intent': '回答'}}))
         self.assertIn('pending', cli('record', record['id'], '--file', str(path)))
+        self.assertIn('dismissed', cli('dismiss', record['id'], '--reason', '本人の取り下げ'))
         path.write_text(json.dumps({'a': {'text': '確認した事実', 'evidence': '本人', 'public': True}}))
         self.assertIn('保存しました', cli('record-facts', '--file', str(path)))
         path.write_text(json.dumps({'target': 'https://example.com', 'purpose': '方針の確認'}))

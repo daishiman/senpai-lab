@@ -109,6 +109,49 @@ class CloudflareUpdatesTest(unittest.TestCase):
         self.assertNotEqual(updates.review_context(self.history)['changes'][0]['id'], identifier)
         self.assertEqual(updates.review_context(self.history, prefer_code_reviews=True)['changes'][0]['id'], identifier)
 
+    def test_sample_compatibility_date_refresh_preserves_raw_snapshot_and_does_not_create_action(self):
+        entry = {'title': 'Workers Example', 'url': 'https://developers.cloudflare.com/changelog/post/test/',
+                 'description': 'Example: { "compatibility_date" : "2026-12-19" , "assets": {} }'}
+        self.data['feed'] = {'entry': entry}
+        self.sources[0]['reviewed_example_templates'] = {updates.example_template(entry, self.now.isoformat()): entry['url']}
+        self.write(self.configuration, {'sources': self.sources, 'areas': {'test': {'cost_access': '費用・権限', 'verification': ['existing-test.py']}}})
+        initial = self.capture()
+        # 同じ本文の再取得・304応答でも原本と観測時刻を保持する。
+        self.capture(1)
+        self.data['feed'] = None
+        self.capture(1, force=True)
+        updated = {**entry, 'description': entry['description'].replace('2026-12-19', '2026-12-21')}
+        self.data['feed'] = {'entry': updated}
+        report = self.capture(2)
+        feed = next(row for row in report['sources'] if row['id'] == 'feed')
+        self.assertEqual(feed['example_date_only'], 1)
+        self.assertEqual(feed['changes'], [])
+        self.assertEqual(report['pending'], initial['pending'])
+        self.assertEqual(updates.read_json(self.folder / feed['snapshot'], {})['data']['entry'], updated)
+        self.data['feed'] = {'entry': {**updated, 'description': updated['description'].replace('2026-12-21', '2026-12-22') + ' New fee applies.'}}
+        self.assertEqual(len(self.capture(3)['pending']), 2)
+
+    def test_only_reviewed_example_template_is_normalized(self):
+        before_at, after_at = '2026-12-19T15:23:08+09:00', '2026-12-22T06:40:50+09:00'
+        old = {'title': 'Examples', 'url': 'https://developers.cloudflare.com/changelog/post/example/',
+               'description': 'compatibilityDate: "2026-12-19", compatibility_date = "2026-12-19"'}
+        new = {**old, 'description': old['description'].replace('2026-12-19', '2026-12-21')}
+        signature = updates.example_template(old, before_at)
+        reviewed = {signature: old['url']}
+        self.assertTrue(updates.example_date_refresh(old, new, (before_at,), after_at, reviewed))
+        self.assertFalse(updates.example_date_refresh(old, new, (before_at,), after_at, {}))
+        for changed in ({**new, 'title': 'New title'}, {**new, 'description': new['description'] + ' Pricing changed'},
+                        {**new, 'description': new['description'].replace('2026-12-21', '2026-12-20')},
+                        {**new, 'description': new['description'].replace('2026-12-21', '<取得日>')}):
+            self.assertFalse(updates.example_date_refresh(old, changed, (before_at,), after_at, reviewed))
+        self.assertFalse(updates.example_date_refresh(old, new, ('bad',), after_at, reviewed))
+        self.assertFalse(updates.example_date_refresh(old, new, (before_at,), before_at, reviewed))
+        self.assertFalse(updates.example_date_refresh(old, new, ('2026-12-19T10:00:00',), after_at, reviewed))
+        required = {**old, 'description': 'Required configuration: ' + old['description']}
+        changed = {**required, 'description': required['description'].replace('2026-12-19', '2026-12-21')}
+        self.assertFalse(updates.example_date_refresh(required, changed, (before_at,), after_at, reviewed))
+        self.assertIsNone(updates.example_template({'description': 'GA from 2026-12-19'}, before_at))
+
     def test_document_and_rss_parsing(self):
         self.assertEqual(updates.document_text(b'---\nmetadata: value\n---\n\n# Price\n\n$25\n', 'text/markdown'), '# Price\n\n$25')
         rss = b'<rss><channel><item><title>Product</title><link>https://developers.cloudflare.com/changelog/post/id/</link><guid>id</guid><description><![CDATA[<p>New release</p>]]></description></item></channel></rss>'

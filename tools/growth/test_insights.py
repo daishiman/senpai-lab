@@ -39,6 +39,35 @@ def ga(sources, **extra):
 
 
 class InsightsTest(unittest.TestCase):
+    def test_ga4_policy_excludes_mixed_days_from_report_trend_and_profile(self):
+        old, clean = date(2026, 12, 22), date(2026, 12, 23)
+        write(self.history.parent / 'monitoring/catalog.json', {'ga4_comparison_policy': {'origin': ORIGIN, 'from': clean.isoformat()}})
+        self.assertIsNone(insights.ga4_comparison_start(self.history, 'https://another.example'))
+        for day, visits in ((old, 99), (clean, 3)):
+            label = day.isoformat()
+            write(self.history / 'daily' / label / 'ga4.json', {
+                'origin': ORIGIN, 'date': label, 'limited': [],
+                'totals': [[[day.strftime('%Y%m%d')], [visits, visits, visits]]],
+                'pages': [[['/'], [visits, visits]]], 'entry': [], 'sources': [], 'events': [[['/', 'google_form_click'], [visits]]],
+                'visitor_profile': {'hours': {'status': 'ok', 'rows': [[['12'], [visits]]]}}, 'timezones': ['Asia/Tokyo']})
+            write(self.history / 'daily' / label / 'overall.json', {'origin': ORIGIN, 'date': label, 'limited': False, 'rows': {'/': [visits, 1]}})
+        with patch.object(knowledge, 'HISTORY', self.history):
+            analysis = knowledge.analyze(ORIGIN, clean, clean)
+        self.assertEqual(analysis['scopes']['ga4']['current']['sessions'], 3)
+        self.assertEqual(analysis['scopes']['ga4']['comparison_start'], clean.isoformat())
+        self.assertIn(old.isoformat(), analysis['scopes']['ga4']['collection']['excluded_days'])
+        self.assertEqual(analysis['scopes']['overall']['current']['/'], [102, 2])
+        self.assertEqual(knowledge.daily_report(self.history, old, ORIGIN, 'ga4')['totals'][0][1][0], 99)
+        trend = insights.daily_trend(ORIGIN, clean, history=self.history)
+        self.assertEqual(trend['sessions'], [None, 3])
+        self.assertEqual(trend['impressions'], [99, 3])
+        profile = insights.build_profile(self.history, ORIGIN, clean, clean)
+        timing = profile['periods']['7']['timing']['weekdays']
+        self.assertEqual(sum(sum(day['slots']) for day in timing), 3)
+        status = insights.system_status(self.history, self.private, ['GA4','Search Console'], analysis, today=clean)
+        self.assertTrue(status['measurement_warming'])
+        self.assertEqual(status['ga4_comparison_start'], clean.isoformat())
+
     def test_brand_description_and_source_review_have_distinct_actions(self):
         source = {'scope':'aio','question_id':'Q101','path':'/services/workflows/',
                   'observations':[{'provider':'codex','question':'SenpAI Labの支援内容は？','official_urls':[]}]}
@@ -629,6 +658,16 @@ class InsightsTest(unittest.TestCase):
                      configured=[],private=self.private,history=self.history,root=self.root,observation_day=END)
                 self.assertEqual('search-observation-plan-update' in {row['id'] for row in result['recommendations']},expected)
 
+    def test_disabled_search_does_not_recommend_observation(self):
+        write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
+        (self.history / 'aio/intraday').mkdir(parents=True, exist_ok=True)
+        with patch.object(insights, 'search_cycle_settings', return_value={'enabled': False}), \
+             patch.object(insights, 'search_cycle_summary', return_value={'plan': {'version': 'new'}, 'runs': []}):
+            result = insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []},
+                                    configured=[], private=self.private, history=self.history, root=self.root, observation_day=END)
+        self.assertFalse({'search-observation-plan-update', 'search-observation-recovery'} &
+                         {row['id'] for row in result['recommendations']})
+
     def test_search_recovery_keeps_current_partial_and_completed_plan(self):
         cycle = {'plan':{'version':'new'}, 'runs':[{'date':END.isoformat(),'slot':7,'status':'partial',
                    'active':True,'plan_version':'new','providers':[
@@ -641,6 +680,33 @@ class InsightsTest(unittest.TestCase):
         cycle['runs'][0]['providers'][1]['observed']=9
         self.assertIsNone(insights.search_recovery_candidate(cycle, END))
         self.assertIsNone(insights.search_recovery_candidate({}, END))
+
+    def test_search_recovery_retains_prior_day_and_handles_no_old_plan(self):
+        run = {'date': (END - timedelta(days=1)).isoformat(), 'slot': 19, 'status': 'partial',
+               'active': True, 'plan_version': 'new', 'providers': [
+                   {'provider': 'google', 'role': 'primary', 'observed': 0, 'planned': 3}]}
+        row = insights.search_recovery_candidate({'plan': {'version': 'new'}, 'runs': [run]}, END)
+        self.assertIn('現行計画の一次媒体の実観測は未確認', row['why'])
+        self.assertIn(run['date'], row['why'])
+        run['providers'][0]['observed'] = 1
+        row = insights.search_recovery_candidate({'plan': {'version': 'new'}, 'runs': [run]}, END)
+        self.assertEqual(row['id'], 'search-observation-recovery')
+        self.assertIn(run['date'], row['why'])
+        self.assertIsNotNone(insights.search_recovery_candidate({'plan': {'version': 'new'}, 'runs': []}, END))
+
+    def test_competitor_recommendation_includes_all_displayed_queue_evidence(self):
+        write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
+        queue = [{'url': f'https://example{i}.com/', 'reason': '初回'} for i in range(12)]
+        cycle = {'plan': {}, 'runs': [], 'competitor_review_queue': queue, 'competitor_candidates': []}
+        with patch.object(insights, 'search_cycle_settings', return_value={'enabled': True}), \
+             patch.object(insights, 'search_cycle_candidates', return_value=[]), \
+             patch.object(insights, 'search_cycle_summary', return_value=cycle):
+            result = insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []},
+                                    configured=[], private=self.private, history=self.history, root=self.root, observation_day=END)
+        row = next(row for row in result['recommendations'] if row['id'] == 'competitor-source-review')
+        self.assertIn('12件', row['why'])
+        self.assertEqual(len(row['evidence']), 12)
+        self.assertIn('example11.com', row['evidence'][-1])
 
     def test_build_saves_ranked_knowledge_and_readable_summary(self):
         self.settings(False)
@@ -689,6 +755,31 @@ class InsightsTest(unittest.TestCase):
                                     'next_evaluation': '2026-12-22', 'after': {'title': '見出し'}})
         result = insights.improvement_history(self.history)
         self.assertEqual(result[0]['recommendation_id'], 'ctr-abc12345')
+
+    def test_operator_action_history_exposes_only_valid_summary_fields(self):
+        folder = self.history / 'operations'
+        write(folder / 'action-2026-12-22.json', {'title':'測定確認','status':'completed','recorded_at':'2026-12-22T16:53:00+09:00',
+              'detail':'取得成功','verification':'同期成功','private':'受信の個人情報'})
+        write(folder / 'action-invalid.json', {'title':'不正な時刻','status':'completed','recorded_at':'invalid'})
+        write(folder / 'action-no-zone.json', {'title':'時刻の未確認','status':'waiting','recorded_at':'2026-12-22T16:53:00'})
+        write(folder / 'action-no-title.json', {'status':'completed','recorded_at':'2026-12-22T16:53:00+09:00'})
+        write(folder / 'action-bad-status.json', {'title':'不正な状態','status':'unknown','recorded_at':'2026-12-22T16:53:00+09:00'})
+        self.assertEqual(insights.operator_action_history(self.history), [
+            {'title':'測定確認','status':'completed','recorded_at':'2026-12-22T16:53:00+09:00','detail':'取得成功','verification':'同期成功'}])
+
+    def test_publication_verification_is_only_from_matching_actual_record(self):
+        day = '2026-12-22'
+        folder = self.history / 'improvements' / day
+        write(folder / 'status.json', {'origin': ORIGIN, 'status': 'updated', 'path': '/services/'})
+        publication = self.history / 'search-cycle/publication' / f'{day}.json'
+        self.assertNotIn('publication_verified_at', insights.improvement_history(self.history)[0])
+        for proof in ({'origin':ORIGIN,'path':'/wrong/','verified_at':'2026-12-22T10:00:00+09:00'},
+                      {'origin':ORIGIN,'path':'/services/','verified_at':'invalid'},
+                      {'origin':ORIGIN,'path':'/services/','verified_at':'2026-12-22T10:00:00'}):
+            write(publication, proof)
+            self.assertNotIn('publication_verified_at', insights.improvement_history(self.history)[0])
+        write(publication, {'origin':ORIGIN,'path':'/services/','verified_at':'2026-12-22T10:00:00+09:00'})
+        self.assertEqual(insights.improvement_history(self.history)[0]['publication_verified_at'],'2026-12-22T10:00:00+09:00')
 
     def test_improvement_history_passes_recorded_change_fields_only_when_present(self):
         """T15: 変更前・記録日時・変更前の値・変更日・AI引用の観測結果を、記録にあるときだけ管理画面へ渡す。"""
@@ -992,12 +1083,16 @@ if __name__ == '__main__':
 class CompactSearchCycleTest(unittest.TestCase):
     def test_keeps_reviewed_source_and_priority_queue_while_limiting_preview(self):
         from insights import compact_search_cycle
-        candidates = [{'source_id': str(i), 'reviewed_observations': int(i == 61)} for i in range(70)]
+        candidates = [{'source_id': str(i), 'reviewed_observations': int(i == 61),
+                       'pending_contexts': [{}] if i >= 30 else []} for i in range(70)]
         sources = [{'url': str(i), 'verified_observations': int(i == 66), 'mismatch_observations': int(i == 62)} for i in range(70)]
         queue = [{'source_id': '55'}]
         result = compact_search_cycle({'competitor_candidates': candidates, 'competitor_review_queue': queue, 'aio_quality': {'source_urls': sources}})
         self.assertEqual(result['competitor_candidates_total'], 70)
-        self.assertEqual(len(result['competitor_candidates']), 51)
+        self.assertEqual(result['competitor_pending_total'], 40)
+        self.assertEqual(result['competitor_reviewed_total'], 1)
+        self.assertEqual(len(result['competitor_candidates']), 52)
+        self.assertIn('55', [row['source_id'] for row in result['competitor_candidates']])
         self.assertEqual(result['competitor_candidates'][-1]['source_id'], '61')
         self.assertEqual(result['competitor_review_queue'], queue)
         self.assertEqual(result['aio_quality']['source_urls_total'], 70)

@@ -38,6 +38,16 @@ class SyncTest(unittest.TestCase):
                     datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False, kwargs.get('insights'))
 
     @patch('admin_analytics.urlopen')
+    def test_ga4_comparison_exclusions_are_synced(self, opened):
+        self.save_config()
+        self.analysis['scopes']['ga4'].update(comparison_start='2026-12-23', collection={'empty_days': [], 'destination_api_days': 0, 'excluded_days': ['2026-12-22']})
+        opened.return_value.__enter__.return_value = io.StringIO('{"success":true}')
+        self.assertTrue(self.run_sync())
+        result = json.loads(opened.call_args.args[0].data)['scopes']['ga4']
+        self.assertEqual(result['comparison_start'], '2026-12-23')
+        self.assertEqual(result['collection']['excluded_days'], ['2026-12-22'])
+
+    @patch('admin_analytics.urlopen')
     def test_version_three_adds_full_trend_database_status_and_actions_only(self, opened):
         self.save_config()
         opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
@@ -76,6 +86,17 @@ class SyncTest(unittest.TestCase):
         history_sync.side_effect = ValueError('failed')
         self.assertFalse(self.run_sync(insights=insight))
         opened.assert_not_called()
+
+    @patch('review_events.record_events', side_effect=ValueError('fixture'))
+    @patch('d1_history_sync.sync_history')
+    @patch('admin_analytics.urlopen')
+    def test_review_failure_does_not_prevent_snapshot(self, opened, history_sync, record):
+        self.settings['history_database_id'] = '12345678-1234-1234-1234-123456789012'
+        self.save_config()
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        self.assertTrue(self.run_sync(insights={'origin': self.settings['origin'], 'trend': {}}))
+        history_sync.assert_called_once()
+        self.assertEqual(json.loads(opened.call_args.args[0].data)['review_state'],'unavailable')
 
     @patch('admin_analytics.urlopen')
     def test_only_aggregates_sent(self, opened):

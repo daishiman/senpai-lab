@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError
 
 
-INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'audience', 'aio', 'owner_interviews', 'readings', 'improvements', 'essence', 'system', 'ai', 'history')
+INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'audience', 'aio', 'owner_interviews', 'readings', 'improvements', 'essence', 'system', 'ai', 'history', 'operator_actions')
 
 
 def load_sync_credentials(config_path, root, origin):
@@ -57,8 +57,10 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
             snapshot['scopes'][source] = {key: deepcopy(scope[key]) for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
             for collection_key in ('collection', 'previous_collection'):
                 if collection_key in scope:
-                    snapshot['scopes'][source][collection_key] = {key: scope[collection_key][key] for key in ('empty_days', 'destination_api_days')}
+                    snapshot['scopes'][source][collection_key] = {key: scope[collection_key][key] for key in ('empty_days', 'destination_api_days', 'excluded_days') if key in scope[collection_key]}
             if source == 'ga4':
+                if scope.get('comparison_start'):
+                    snapshot['scopes'][source]['comparison_start'] = scope['comparison_start']
                 for period in ('current', 'previous'):
                     metrics = snapshot['scopes'][source][period]
                     if 'GA4' not in configured:
@@ -79,6 +81,13 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
         # KVは画面の最新スナップショットを提供する。
         if config.get('history_database_id'):
             from d1_history_sync import sync_history
+            if insights:
+                from review_events import record_events
+                try:
+                    record_events(root / 'knowledge/local', insights, now.date().isoformat())
+                except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+                    snapshot['review_state'] = 'unavailable'
+                    print('確認待ちの新規保存に失敗しました。既存の集計同期を継続します。', flush=True)
             sync_history(root / 'knowledge/local', account, config['history_database_id'], token, urlopen)
             if insights and isinstance(snapshot['insights'].get('history', {}).get('database'), dict):
                 snapshot['insights']['history'] = {**snapshot['insights']['history'], 'database': {**snapshot['insights']['history']['database'], 'd1_status': '同期済み'}}

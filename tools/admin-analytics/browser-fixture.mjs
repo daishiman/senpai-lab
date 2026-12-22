@@ -1,12 +1,14 @@
 // localhost専用。署名検証を含む実際の管理ハンドラに、合成集計を渡す。
 import http from 'node:http';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { onRequest } from '../../functions/admin/analytics.js';
 import { fetchKeys, mockEnv, token, journeyFixture } from './fixture.mjs';
 import { previewSnapshot } from './preview-snapshot.mjs';
 import { readLocalSnapshot } from './local-snapshot.mjs';
-import { createContactFixtureDb } from './contact-fixture.mjs';
+import { createContactFixtureDb, createD1Wrapper } from './contact-fixture.mjs';
 
 // 新しい画面の確認時は、既存の永続プレビューDBを開かない合成データのモードを選べる。
 const memoryPreview = process.argv.includes('--memory-preview');
@@ -52,7 +54,44 @@ if (preview) {
 
 }
 const localAnalytics = { get: async () => readLocalSnapshot() };
-const env = { ...mockEnv, ASSETS: { fetch: async () => Response.json(journeyFixture) }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
+const localHistory = `${previewFolder}analytics-history.sqlite3`;
+let historyDb;
+if (localData && existsSync(localHistory)) {
+  historyDb = new DatabaseSync(localHistory, {readOnly:true});
+} else if (!localData) {
+  historyDb = new DatabaseSync(':memory:');
+  for (const name of ['0001_analytics_history.sql', '0002_operation_runs.sql', '0003_monitor_history_indexes.sql']) {
+    historyDb.exec(readFileSync(new URL('../../migrations/analytics/'+name, import.meta.url),'utf8'));
+  }
+  const observed = '2026-12-22T16:00:00+09:00';
+  const record = {origin:'https://senpai-lab.com', checked_at:observed, reports:{pages:{
+    status:'ok', timezone:'Asia/Tokyo', state:'provisional', start:'2026-12-20', end:'2026-12-22',
+    dimensions:['dateHour','pagePath'], metrics:['screenPageViews','userEngagementDuration','scrolledUsers'],
+    rows:[[['2026-12-22T11:00:00+09:00','/本人:検証/'],[999999,100,1]],
+          [['2026-12-22T13:00:00+09:00','/services/'],[3,12,1]]],
+  }}};
+  const packed = JSON.stringify({encoding:'gzip+base64',body:gzipSync(JSON.stringify(record)).toString('base64')});
+  historyDb.prepare("INSERT INTO monitor_snapshots VALUES('hourly_analytics',?,?,?)").run(observed,packed,observed);
+  const sha = 'a'.repeat(40), recorded = '2026-12-22T07:30:00Z';
+  const published = {version:1,repository:'daishiman/senpai-lab',release:{sha,run_id:'100',attempt:1,recorded_at:recorded},truncated:false,
+    changes:[{sha,committed_at:'2026-12-22T16:00:00+09:00',title:'閲覧データの表示を改善（確認用）',pr:84,
+      sections:{purpose:'閲覧ページを確認できるようにする',after:'取得した速報を表示',verification:'検査合格'},
+      stats:{files:1,additions:10,deletions:2,binary:0},areas:[{name:'管理画面',files:1}],pages:[],
+      files:[{path:'tools/admin-analytics/dashboard.mjs',status:'M',additions:10,deletions:2}]}]};
+  historyDb.prepare("INSERT INTO monitor_snapshots VALUES('change_history','main',?,?)").run(JSON.stringify(published),recorded);
+  historyDb.prepare("INSERT INTO operation_runs(run_id,attempt,kind,commit_sha,status,stage,run_url,checked_at) VALUES('100',1,'deployment',?,'success','complete','https://github.com/daishiman/senpai-lab/actions/runs/100',?)").run(sha,recorded);
+  for (const [kind,key,title,description] of [
+    ['audience','2026-12-18','2026-12-18の訪問者データ','サンプルの訪問傾向を確認します。'],
+    ['actions','sample-action','検索の確認事項','確認用の合成資料です。'],
+    ['system','sample-monitor','点検結果の確認','確認用の合成資料です。'],
+    ['improvements','2026-12-18','反映した改善','確認用の合成資料です。'],
+  ]) {
+    const detail = {kind,key,revision:'1',title,description,observed_on:'2026-12-18'};
+    historyDb.prepare("INSERT INTO monitor_snapshots VALUES('admin_review_event',?,?,?)").run(kind+':'+key,JSON.stringify({detail}),'2026-12-18T12:00:00Z');
+  }
+}
+
+const env = { ...mockEnv, ...(historyDb ? { ANALYTICS_HISTORY_DB: createD1Wrapper(historyDb) } : {}), ASSETS: { fetch: async () => Response.json(journeyFixture) }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
 const server = http.createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, 'https://senpai-lab.com');
