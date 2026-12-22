@@ -47,8 +47,29 @@ def ranking_goals(root=ROOT):
             or any(identifier not in catalog or identifier not in focused for identifier in [*identifiers, *secondary])
             or type(goals['stableDays']) is not int or goals['stableDays'] < 1):
         raise ValueError('検索順位目標の設定を確認してください')
+    business = data['businessWeb']
+    business_fixed = business['fixed']
+    pairs = business['rotationPairs']
+    if not isinstance(business_fixed, list) or not business_fixed or not pairs or any(
+            not isinstance(pair, list) or len(pair) != 2 for pair in pairs):
+        raise ValueError('企業向け検索語の固定・巡回設定を確認してください')
+    business_ids = [*business_fixed, *(identifier for pair in pairs for identifier in pair)]
+    if len(set(business_ids)) != len(business_ids) or any(identifier not in focused for identifier in business_ids):
+        raise ValueError('企業向け検索語の重複・検索意図を確認してください')
+    for akashi, hyogo in pairs:
+        if (not catalog[akashi]['検索語'].startswith('明石 ') or not catalog[hyogo]['検索語'].startswith('兵庫 ') or
+                catalog[akashi]['検索語'].split(' ', 1)[1] != catalog[hyogo]['検索語'].split(' ', 1)[1]):
+            raise ValueError(f'企業向けの明石・兵庫の検索語が対応していません: {akashi}, {hyogo}')
+    business_only = {identifier for cluster in data['clusters']
+                     for identifier, frequency in cluster.get('focus', {}).get('web', {}).items() if frequency == 'business'}
+    if not business_only <= set(business_ids):
+        raise ValueError('企業向け検索語が観測計画に含まれていません')
+    evaluation = list(dict.fromkeys([*secondary, *business_ids]))
     return {'web': [{'id': identifier, 'query': catalog[identifier]['検索語']} for identifier in identifiers],
-            'secondaryWeb': secondary, 'startOn': date.fromisoformat(goals['startOn']), 'stableDays': goals['stableDays']}
+            'secondaryWeb': secondary, 'evaluationWeb': [identifier for identifier in evaluation if identifier not in identifiers],
+            'businessWeb': {'startOn': date.fromisoformat(business['startOn']), 'fixed': business_fixed,
+                            'rotationPairs': pairs, 'only': business_only},
+            'startOn': date.fromisoformat(goals['startOn']), 'stableDays': goals['stableDays']}
 
 
 def priority_intents(root=ROOT):
@@ -68,7 +89,8 @@ def priority_intents(root=ROOT):
             raise ValueError(f"重点検索意図の目的を確認してください: {cluster['id']}")
         for kind, catalog in [('web', web), ('ai', ai)]:
             for identifier, frequency in focus[kind].items():
-                if identifier not in catalog or identifier in seen[kind] or frequency not in ('fixed', 'rotation'):
+                allowed = ('fixed', 'rotation', 'business') if kind == 'web' else ('fixed', 'rotation')
+                if identifier not in catalog or identifier in seen[kind] or frequency not in allowed:
                     raise ValueError(f'重点観測ID・頻度を確認してください: {identifier}')
                 row = catalog[identifier]
                 target = row['照合先'] if kind == 'web' else QUESTION_ROUTES.get(identifier)
@@ -92,6 +114,7 @@ WEB_FIXED = tuple(identifier for cluster in PRIORITY_INTENTS for identifier, fre
 RANKING_GOALS = ranking_goals()
 RANKING_WEB_IDS = tuple(row['id'] for row in RANKING_GOALS['web'])
 SECONDARY_WEB_IDS = tuple(RANKING_GOALS['secondaryWeb'])
+BUSINESS_WEB = RANKING_GOALS['businessWeb']
 RANKING_QUESTION_IDS = frozenset(web_catalog()[identifier]['対応AI質問ID'] for identifier in RANKING_WEB_IDS)
 FOCUSED_WEB_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['web'])
 FOCUSED_QUESTION_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['ai'])
@@ -195,7 +218,14 @@ def topic_selection(qrows, day, hour):
 
 
 def fixed_web_for(day):
-    return set(WEB_FIXED) | (set(RANKING_WEB_IDS) | set(SECONDARY_WEB_IDS) if day >= RANKING_GOALS['startOn'] else set())
+    ids = set(WEB_FIXED) | (set(RANKING_WEB_IDS) | set(SECONDARY_WEB_IDS) if day >= RANKING_GOALS['startOn'] else set())
+    if day >= BUSINESS_WEB['startOn']:
+        ids.update(BUSINESS_WEB['fixed'])
+    return ids
+
+
+def bing_fixed_for(day):
+    return (*BING_FIXED, *BUSINESS_WEB['fixed']) if day >= BUSINESS_WEB['startOn'] else BING_FIXED
 
 
 def plan(root, day, hour):
@@ -206,11 +236,17 @@ def plan(root, day, hour):
             [group['ai'] for group in regional.values()], day, hour) + topic_selection(qrows, day, hour)
     if day >= BRAND_DAILY_START and hour == DAILY_HOUR and brand_service_review.QUESTION_ID not in ai:
         ai.append(brand_service_review.QUESTION_ID)
-    web = regional_selection(set(wrows) & REGIONAL_WEB_IDS, WEB_FIXED,
+    web = regional_selection((set(wrows) & REGIONAL_WEB_IDS) - BUSINESS_WEB['only'], WEB_FIXED,
             [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour)
     if day >= RANKING_GOALS['startOn']:
         # 最重点語を先に観測し、既存の固定・地域巡回も維持する。
         web = list(dict.fromkeys([*RANKING_WEB_IDS, *web, *SECONDARY_WEB_IDS]))
+    if day >= BUSINESS_WEB['startOn']:
+        # 固定の自動化2語に加え、同じ業務目的の明石・兵庫の語を毎回2組確認する。
+        pairs = BUSINESS_WEB['rotationPairs']
+        offset = search_rotation_index(day, hour) * 2
+        rotated = [identifier for step in range(min(2, len(pairs))) for identifier in pairs[(offset + step) % len(pairs)]]
+        web = list(dict.fromkeys([*web, *BUSINESS_WEB['fixed'], *rotated]))
     return ai, web
 
 
@@ -225,7 +261,9 @@ def plan_version_for(day):
         version = PLAN_VERSION
     else:
         version = QUALITY_PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
-    return version + '-ranking-goals-efficiency' if day >= RANKING_GOALS['startOn'] else version
+    if day >= RANKING_GOALS['startOn']:
+        version += '-ranking-goals-efficiency'
+    return version + '-regional-business-web' if day >= BUSINESS_WEB['startOn'] else version
 
 
 def access_limited(reason):
@@ -580,7 +618,8 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
             provider_questions['copilot-web'] = copilot_ids
             primary_providers = (*primary_providers, 'copilot-web')
     if daily_microsoft and (not previous or 'bing' in previous.get('web_provider_queries', {})) and 'bing' not in blocked:
-        bing_ids = [sid for sid in BING_FIXED if sid in sids]
+        planned_bing = previous.get('web_provider_queries', {}).get('bing', bing_fixed_for(day))
+        bing_ids = [sid for sid in planned_bing if sid in sids]
         if bing_ids:
             web_provider_queries['bing'] = bing_ids
     status = {'origin': origin, 'date': day.isoformat(), 'slot': hour, 'questions': qids, 'web_queries': sids,
@@ -850,7 +889,7 @@ def summarize(history, origin, day, root=ROOT):
     competitor_candidates = summarize_competitors(observations(history, origin, day, root, days=30))
     return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'scheduled_hours': list(search_hours(day)), 'runs': runs,
             'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
-                     'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(BING_FIXED), 'copilot_questions': [*COPILOT_FIXED, *([brand_service_review.QUESTION_ID] if day >= BRAND_DAILY_START else [])]}},
+                     'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(bing_fixed_for(day)), 'copilot_questions': [*COPILOT_FIXED, *([brand_service_review.QUESTION_ID] if day >= BRAND_DAILY_START else [])]}},
             'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai'], planned_ai),
             'brand_service_review': brand_service_review.summary(history, day, root),
             'competitor_candidates_window_days': 30,

@@ -201,15 +201,17 @@ class CloudImprovementTests(TestCase):
             request.append((url, body))
             return {'rows': [{'keys': [DAY.isoformat(), '明石ai業務効率化'], 'impressions': 5, 'clicks': 1, 'position': 1.2},
                              {'keys': [DAY.isoformat(), '兵庫 AI 業務効率化'], 'impressions': 4, 'clicks': 0, 'position': 3},
-                             {'keys': [DAY.isoformat(), '明石 AI'], 'impressions': 2, 'clicks': 0, 'position': 9}]}
+                             {'keys': [DAY.isoformat(), '明石 AI'], 'impressions': 2, 'clicks': 0, 'position': 9},
+                             {'keys': [DAY.isoformat(), '兵庫 AI 自動化'], 'impressions': 3, 'clicks': 1, 'position': 6},
+                             {'keys': [DAY.isoformat(), '明石 AI 自動化'], 'impressions': 4, 'clicks': 0, 'position': 7}]}
         report = cloud.priority_search(fetch, 'sc-domain:senpai-lab.com', DAY)
         self.assertEqual(report['status'], 'ok')
         self.assertEqual(report['metric'], 'average_position')
         self.assertEqual(report['aggregation'], 'page-filtered')
         self.assertEqual(report['search_scope'], 'overall-includes-generative-ai')
-        self.assertEqual({row['id']: row['average_position'] for row in report['rows']}, {'S135': 1.2, 'S203': 3, 'S137': 9})
+        self.assertEqual({row['id']: row['average_position'] for row in report['rows']}, {'S135': 1.2, 'S203': 3, 'S137': 9, 'S208': 6, 'S209': 7})
         self.assertEqual({row['id'] for row in report['rows'] if row['primary_goal']}, {'S135','S203'})
-        self.assertEqual({row['id'] for row in report['secondary_targets']}, {'S137','S027'})
+        self.assertEqual({row['id'] for row in report['secondary_targets']}, set(cloud.ranking_goals()['evaluationWeb']))
         self.assertEqual(request[0][1]['dataState'], 'final')
         self.assertEqual(request[0][1]['dimensions'], ['date', 'query'])
         self.assertEqual(request[0][1]['startDate'], '2026-12-14')
@@ -238,13 +240,14 @@ class CloudImprovementTests(TestCase):
                  'date': (DAY - timedelta(days=1)).isoformat(), 'candidate_position': None, 'quality': {'recommendation': False, 'citation': False, 'coverage': 'complete', 'observation_id': 'q-fixture'}},
                 {'id': 'S135', 'query': '別の検索語', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 1},
                 {'id': 'S137', 'query': '明石 AI', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 4, 'search_context':clean},
+                {'id': 'S208', 'query': '兵庫 AI 自動化', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 7, 'search_context':clean},
                 {'id': 'S203', 'query': '兵庫 AI 業務効率化', 'kind': 'web', 'provider': 'google', 'date': DAY.isoformat(), 'position': 1, 'search_context':{'account':'signed-in'}},
             ]}}}
         self.assertEqual(cloud.rank_observations(self.store, DB, DAY)['status'], 'unavailable')
         self.store.db.execute('INSERT INTO analyses VALUES(?,?,?,?,?)', (DAY.isoformat(), cloud.ORIGIN, 'insights', json.dumps(source), NOW.isoformat()))
         report = cloud.rank_observations(self.store, DB, DAY)
-        self.assertEqual((report['status'], len(report['google']), len(report['ai'])), ('current', 2, 1))
-        self.assertEqual({row['id']: row['primary_goal'] for row in report['google']}, {'S135': True, 'S137': False})
+        self.assertEqual((report['status'], len(report['google']), len(report['ai'])), ('current', 3, 1))
+        self.assertEqual({row['id']: row['primary_goal'] for row in report['google']}, {'S135': True, 'S137': False, 'S208': False})
         self.assertEqual(report['google'][0]['position'], 3)
         self.assertEqual(report['google'][0]['position_kind'], 'retrieved-link-order')
         self.assertEqual(report['google'][0]['search_context']['account'], 'signed-out')

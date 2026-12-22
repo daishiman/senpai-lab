@@ -1,14 +1,42 @@
 {
   "version": 1,
-  "source": "2026-12-20の非指名検索実測と2026-12-21の兵庫県内の業務効率化・AI導入支援の重点化方針、および2026-12-22の本人指定の明石 AI 業務効率化・兵庫 AI 業務効率化の最重点検索目標と関連語の継続改善",
-  "updatedOn": "2026-12-22",
+  "source": "2026-12-20の非指名検索実測と2026-12-21の兵庫県内の業務効率化・AI導入支援の重点化方針、および2026-12-22の本人指定の明石 AI 業務効率化・兵庫 AI 業務効率化の最重点検索目標と関連語の継続改善、2026-12-23の本人指定の自動化・企業の依頼先探索語の追加",
+  "updatedOn": "2026-12-23",
   "rankingGoals": {
     "web": ["S135", "S203"],
     "secondaryWeb": ["S137", "S027"],
     "startOn": "2026-12-22",
     "stableDays": 7
   },
+  "businessWeb": {
+    "startOn": "2026-12-23",
+    "fixed": ["S208", "S209"],
+    "rotationPairs": [
+      ["S136", "S206"],
+      ["S145", "S205"],
+      ["S041", "S210"],
+      ["S105", "S211"],
+      ["S140", "S212"],
+      ["S138", "S213"],
+      ["S214", "S215"],
+      ["S216", "S217"],
+      ["S193", "S218"],
+      ["S219", "S220"],
+      ["S192", "S221"],
+      ["S222", "S223"],
+      ["S139", "S224"],
+      ["S190", "S225"],
+      ["S226", "S207"],
+      ["S227", "S228"],
+      ["S101", "S125"],
+      ["S108", "S132"],
+      ["S229", "S230"],
+      ["S008", "S231"]
+    ]
+  },
   "manualPageUpdates": [
+    {"path": "/services/ai-adoption/", "date": "2026-12-23", "reason": "企業のAI導入・活用相談の入口を本文と検索説明に明示"},
+    {"path": "/services/workflows/", "date": "2026-12-23", "reason": "事務・繰り返し業務のAI自動化と業務システム・アプリ開発の支援を本文・検索説明に明示"},
     { "path": "/privacy/", "date": "2026-12-22", "reason": "Googleフォームへの誘導計測の対象と利用目的を明示" },
     {"path": "/articles/hyogo-ai-community/", "date": "2026-12-22", "reason": "Googleフォームへの直接相談導線を追加"},
     {"path": "/articles/compare-ai-research-results/", "date": "2026-12-22", "reason": "Googleフォームへの直接相談導線を追加"},
@@ -85,7 +113,18 @@
         "加古川 AI 業務自動化",
         "姫路 AI 業務自動化",
         "神戸 AI 業務効率化 支援",
-        "兵庫県 AI 業務効率化 支援"
+        "兵庫県 AI 業務効率化 支援",
+        "兵庫 AI 自動化",
+        "明石 AI 自動化",
+        "明石 AI システム開発",
+        "兵庫 AI システム開発",
+        "明石 AI アプリ開発",
+        "兵庫 AI アプリ開発",
+        "兵庫 AI エージェント 構築",
+        "兵庫 AI 業務自動化",
+        "兵庫 AI 議事録 自動化",
+        "明石 AI 事務 自動化",
+        "兵庫 AI 事務 自動化"
       ],
       "primaryPath": "/services/workflows/",
       "relatedPaths": [
@@ -119,7 +158,18 @@
           "S199": "rotation",
           "S200": "rotation",
           "S115": "rotation",
-          "S127": "rotation"
+          "S127": "rotation",
+          "S208": "business",
+          "S209": "business",
+          "S214": "business",
+          "S215": "business",
+          "S216": "business",
+          "S217": "business",
+          "S218": "business",
+          "S224": "business",
+          "S225": "business",
+          "S227": "business",
+          "S228": "business"
         },
         "ai": {
           "Q305": "fixed",
@@ -150,7 +200,18 @@
         "明石 AI 活用支援",
         "明石 AI 業務改善",
         "兵庫 AI 業務効率化 導入支援",
-        "兵庫 AI 導入支援"
+        "兵庫 AI 導入支援",
+        "明石 AI コンサル",
+        "兵庫 AI コンサル",
+        "兵庫 AI 活用支援",
+        "明石 AI 導入",
+        "兵庫 AI 導入",
+        "明石 AI 資料作成",
+        "兵庫 AI 資料作成",
+        "明石 生成AI 導入支援",
+        "兵庫 生成AI 導入支援",
+        "明石 AI導入支援 中小企業",
+        "兵庫 AI導入支援 中小企業"
       ],
       "primaryPath": "/services/ai-adoption/",
       "relatedPaths": [
@@ -175,7 +236,18 @@
           "S186": "rotation",
           "S145": "rotation",
           "S204": "fixed",
-          "S206": "rotation"
+          "S206": "rotation",
+          "S105": "rotation",
+          "S211": "business",
+          "S212": "business",
+          "S219": "business",
+          "S220": "business",
+          "S222": "business",
+          "S223": "business",
+          "S101": "rotation",
+          "S125": "rotation",
+          "S008": "business",
+          "S231": "business"
         },
         "ai": {
           "Q265": "fixed",
@@ -194,7 +266,8 @@
         "明石 AI 業務効率化",
         "兵庫 AI 業務効率化",
         "兵庫 AI 業務効率",
-        "兵庫 AI 業務改善"
+        "兵庫 AI 業務改善",
+        "明石 AI 業務効率"
       ],
       "primaryPath": "/",
       "relatedPaths": [
@@ -214,7 +287,9 @@
         "web": {
           "S135": "fixed",
           "S203": "fixed",
-          "S205": "rotation"
+          "S205": "rotation",
+          "S207": "business",
+          "S226": "business"
         },
         "ai": {
           "Q308": "fixed"
@@ -230,7 +305,13 @@
         "明石 AI 研修 法人",
         "神戸 法人 AI研修",
         "加古川 AI 研修",
-        "姫路 AI 研修"
+        "姫路 AI 研修",
+        "兵庫 AI 研修",
+        "兵庫 AI 研修 法人",
+        "明石 生成AI 研修 企業",
+        "兵庫 生成AI 研修 企業",
+        "明石 ChatGPT 研修",
+        "兵庫 ChatGPT 研修"
       ],
       "primaryPath": "/services/training/",
       "relatedPaths": [
@@ -250,7 +331,13 @@
           "S119": "rotation",
           "S184": "rotation",
           "S188": "rotation",
-          "S131": "rotation"
+          "S131": "rotation",
+          "S210": "business",
+          "S221": "business",
+          "S108": "rotation",
+          "S132": "rotation",
+          "S229": "business",
+          "S230": "business"
         },
         "ai": {
           "Q287": "rotation",
@@ -272,7 +359,8 @@
         "明石 AI 交流会",
         "明石 AI 質問会",
         "神戸 AI",
-        "兵庫 ai"
+        "兵庫 ai",
+        "兵庫 AI 相談"
       ],
       "primaryPath": "/works/akashi-ai-lab/",
       "relatedPaths": [
@@ -297,7 +385,8 @@
           "S144": "rotation",
           "S201": "rotation",
           "S202": "rotation",
-          "S027": "rotation"
+          "S027": "rotation",
+          "S213": "business"
         },
         "ai": {
           "Q306": "rotation"
