@@ -47,6 +47,19 @@ def main():
                         assert page.locator('nav a[aria-current="page"]').count() >= 1
                     for view, heading in [('trend','過去の推移'), ('traffic','閲覧の増減'), ('reach','認知と相談'), ('destinations','クリック先'), ('search','検索'), ('aio','AI引用'), ('audience','訪問者の傾向'), ('contacts','問い合わせ'), ('people','顧客'), ('actions','次の施策'), ('essence','記事と本質'), ('journey','情報のつながり'), ('improvements','改善の記録'), ('system','稼働状況')]:
                         open_view(view, heading)
+                    # 各画面で判別できるバッジと、同じサーバー保存状態への反映を確認する。
+                    open_view('contacts','問い合わせ')
+                    menu = page.locator('.admin-nav-wide' if width >= 960 else '.admin-mobile-menu')
+                    if width < 960:
+                        menu.locator('summary').first.click()
+                    badge = menu.locator('a[href="/admin/analytics/?view=contacts"] .review-badge')
+                    initial = int(badge.inner_text()) if badge.count() else 0
+                    if initial:
+                        page.locator('.review-panel button').first.click()
+                        assert page.goto(url + '/admin/analytics/?view=contacts').status == 200
+                        remaining = page.locator(('.admin-nav-wide' if width >= 960 else '.admin-mobile-menu') + ' a[href="/admin/analytics/?view=contacts"] .review-badge')
+                        assert (int(remaining.text_content()) if remaining.count() else 0) == initial - 1
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     open_view('audience','訪問者の傾向')
                     assert page.get_by_role('heading',name='訪問される時間と曜日').is_visible()
                     assert page.get_by_role('table',name='地域別の入口ページ').is_visible()

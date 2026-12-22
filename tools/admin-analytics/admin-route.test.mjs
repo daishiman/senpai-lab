@@ -81,3 +81,38 @@ test('次の施策は現在の受信状態と古い判定保留案件の詳細�
     assert.match(await (await get('view=contacts&id=c-001')).text(),/この連絡の相談案件/);
   } finally {fixture.sqliteDb.close();}
 });
+
+test('確認バッジを明示的に消し、再訪・再送・新規受信でも状態を保持する', async t => {
+  t.mock.method(globalThis,'fetch',fetchKeys);
+  const fixture = createContactFixtureDb();
+  const headers = {'Cf-Access-Jwt-Assertion':await token()};
+  const env = {...mockEnv,...fixture.env};
+  const get = async view => (await onRequest({request:new Request('https://senpai-lab.com/admin/analytics/?view='+view,{headers}),env})).text();
+  const post = async (values, extra = headers, origin = 'https://senpai-lab.com') => onRequest({
+    request: new Request('https://senpai-lab.com/admin/analytics/?view=contacts',{
+      method:'POST', headers:{...extra,Origin:origin}, body:new URLSearchParams({operation:'review_ack',...values}),
+    }),env,
+  });
+  try {
+    const row = fixture.db.prepare("SELECT id FROM contacts WHERE status IN ('new','in_progress') LIMIT 1").first();
+    const values = {kind:'contacts',item_key:row.id,revision:'1'};
+    assert.match(await get('contacts'),/確認済みにする/);
+    assert.equal((await post(values, {})).status,403);
+    assert.equal((await post(values, headers,'https://other.invalid')).status,403);
+    assert.equal((await post({...values,kind:'unknown'})).status,400);
+    assert.equal((await post({...values,item_key:'nonexistent'})).status,409);
+    assert.equal((await post(values)).status,303);
+    assert.equal((await post(values)).status,303);
+    const html = await get('contacts');
+    assert.ok(!html.includes('name="item_key" value="'+row.id+'"'));
+    assert.notEqual(fixture.db.prepare('SELECT status FROM contacts WHERE id=?').bind(row.id).first().status,'resolved');
+    const person = fixture.db.prepare('SELECT id FROM people LIMIT 1').first();
+    assert.equal((await post({kind:'people',item_key:person.id,revision:'1'})).status,303);
+    assert.ok(!(await get('people')).includes('name="item_key" value="'+person.id+'"'));
+    fixture.db.prepare("INSERT INTO contacts(id,source,person_id,received_at,subject) VALUES ('new-contact','manual',?,'2026-12-22T10:00:00Z','追加相談')").bind(person.id).run();
+    assert.match(await get('contacts'),/name="item_key" value="new-contact"/);
+    fixture.db.prepare("UPDATE contacts SET status='resolved' WHERE id='new-contact'").run();
+    assert.doesNotMatch(await get('contacts'),/name="item_key" value="new-contact"/);
+    assert.equal((await post({kind:'audience',item_key:'2026-12-22',revision:'1'})).status,503);
+  } finally {fixture.sqliteDb.close();}
+});

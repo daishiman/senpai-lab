@@ -17,14 +17,10 @@ DAILY = (
 )
 EXPERTS = json.loads((Path(__file__).resolve().parents[2] /
                       "plugins/senpai-lab-growth/references/search-experts.json").read_text(encoding="utf-8"))["experts"]
+SOURCE_CATALOG = json.loads((Path(__file__).resolve().parents[2] /
+                             "plugins/senpai-lab-growth/references/search-sources.json").read_text(encoding="utf-8"))["weekly"]
 WEEKLY = tuple(dict.fromkeys((
-    'https://developers.google.com/search/blog',
-    'https://status.search.google.com/',
-    'https://developers.google.com/webmaster-tools/v1/searchanalytics/query',
-    'https://web.dev/blog',
-    'https://searchengineland.com/',
-    'https://www.seroundtable.com/',
-    'https://www.perplexity.ai/hub/blog',
+    *(row['url'] for row in SOURCE_CATALOG),
     *(expert['source'] for expert in EXPERTS),
 )))
 EXCERPT_LIMIT = 5000
@@ -65,14 +61,13 @@ def weekly_snapshot(now, reader=fetch, previous=None):
     previous = previous or {}
     try:
         last = date.fromisoformat(previous['date'])
-        if (timedelta(0) <= now.date() - last < timedelta(days=7)
-                and {row['url'] for row in previous['sources']} == set(WEEKLY)):
-            unavailable = tuple(row['url'] for row in previous['sources'] if row.get('status') != 'retrieved')
-            if not unavailable:
-                return previous
-            refreshed = {row['url']: row for row in snapshot(now, reader, previous['sources'], unavailable)}
-            return {**previous, 'sources': [refreshed.get(row['url'], row) for row in previous['sources']]}
+        if timedelta(0) <= now.date() - last < timedelta(days=7):
+            existing = {row['url']: row for row in previous['sources']}
+            missing = tuple(url for url in WEEKLY if existing.get(url, {}).get('status') != 'retrieved')
+            refreshed = {row['url']: row for row in snapshot(now, reader, previous['sources'], missing)} if missing else {}
+            return {**previous, 'experts': EXPERTS, 'source_catalog': SOURCE_CATALOG,
+                    'sources': [refreshed.get(url) or existing[url] for url in WEEKLY]}
     except (KeyError, ValueError, TypeError):
         pass
-    return {'date': now.date().isoformat(), 'experts': EXPERTS,
+    return {'date': now.date().isoformat(), 'experts': EXPERTS, 'source_catalog': SOURCE_CATALOG,
             'sources': snapshot(now, reader, previous.get('sources', ()), WEEKLY)}

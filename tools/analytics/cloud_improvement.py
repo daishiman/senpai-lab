@@ -19,7 +19,8 @@ from 日次レポート import ga_daily
 from 週次レポート import search_report
 from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
-from insights import form_journey_candidate, improvement_targets, rank
+from insights import daily_trend, form_journey_candidate, improvement_targets, rank
+from review_events import candidates as review_candidates
 from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog
 import brand_service_review
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
@@ -411,6 +412,17 @@ def send_packet(client, database, evidence, credentials, sender=request_json):
     return 'sent'
 
 
+def publish_audience_reviews(client, database, history, now, ga_end, search_end):
+    """クラウドの確定計測から訪問者の新しい確認対象を保存する。"""
+    trend = daily_trend(ORIGIN, search_end, ga_end, days=28, history=history)
+    for event in review_candidates({'trend': trend}, now.date().isoformat()):
+        detail = {**event, 'fingerprint': event['revision'], 'active': True}
+        query(client, database, """INSERT INTO monitor_snapshots(kind,record_key,payload_json,updated_at)
+             VALUES('admin_review_event',?,?,?) ON CONFLICT(kind,record_key) DO NOTHING""",
+              f"audience:{event['key']}", json.dumps({'status': 'pending_review', 'detail': detail}, ensure_ascii=False),
+              now.isoformat())
+
+
 def run(env):
     database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
     client = Cloudflare(env)
@@ -436,6 +448,7 @@ def run(env):
     fetch = lambda url, body: request_api(url, body, credentials.token)
     catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text())
     ga_end, search_end, results = collect_confirmed(client, database, HISTORY, config, now, fetch, catalog)
+    publish_audience_reviews(client, database, HISTORY, now, ga_end, search_end)
     analysis = analyze(ORIGIN, search_end, ga_end)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)

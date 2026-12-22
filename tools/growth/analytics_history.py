@@ -115,6 +115,33 @@ def upsert_monitor(history, kind, record_key, payload):
         _upsert_monitor(connection, kind, record_key, _json(_status_payload(payload)), _now())
 
 
+def upsert_review_events(history, events):
+    """確認待ちの根拠を保存し、同じ観測の繰返しは更新しない。"""
+    from hashlib import sha256
+
+    kind = 'admin_review_event'
+    with _database(history) as connection:
+        previous = {key: json.loads(payload) for key, payload in connection.execute(
+            'SELECT record_key,payload_json FROM monitor_snapshots WHERE kind=?', (kind,))}
+        now = _now()
+        for event in events:
+            key = f"{event['kind']}:{event['key']}"
+            old = previous.pop(key, {}).get('detail', {})
+            fingerprint = event['revision']
+            if old.get('fingerprint') == fingerprint and old.get('active', True):
+                continue
+            if old:
+                event = {**event, 'revision': sha256(f"{old['revision']}:{fingerprint}:{now}".encode()).hexdigest()}
+            detail = {**event, 'fingerprint': fingerprint, 'active': True}
+            _upsert_monitor(connection, kind, key, _json({'status': 'pending_review', 'detail': detail}), now)
+        # 観測日ごとの訪問、本人照会、施策を過去の確認対象として保持する。
+        for key, payload in previous.items():
+            detail = payload['detail']
+            if detail.get('active', True) and detail['kind'] in ('actions', 'system', 'audience') and not (
+                    detail['kind'] == 'audience' and detail['key'] == detail['observed_on']):
+                _upsert_monitor(connection, kind, key, _json({**payload, 'detail': {**detail, 'active': False}}), now)
+
+
 def record_file(history, path, payload):
     """knowledge/local 内の監視状態ファイルのみ、要約してDBへ記録する。"""
     path = Path(path)

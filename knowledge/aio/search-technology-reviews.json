@@ -56,5 +56,59 @@
     "implementation": "取得失敗した情報源を翌日の処理で再試行し、取得済みの週次資料をそのまま保持する。",
     "verification": "未取得の情報源のみを再試行し、成功した資料を再取得しない回帰試験を追加。",
     "pullRequest": 84
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "Claudeの検索・利用者要求・学習クローラーの区別",
+    "source": "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler",
+    "decision": "改善PR・継続観測",
+    "implementation": "Claude公式の取得用途の説明を週次の情報源に追加。現行の公開経路とアクセス方針を維持し、用途ごとに公開方針との照合を継続する。",
+    "verification": "公式資料で3種類のクローラーの用途を確認。週次取得と採否の記録を検査。",
+    "pullRequest": 84
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "Geminiの出典表示と検索根拠",
+    "source": "https://support.google.com/gemini/answer/14143489",
+    "decision": "改善PR・継続検証",
+    "implementation": "Gemini公式の出典説明を観測対象に追加。回答内の出典有無、検索実行の根拠、実際に主張を裏づける内容を別々に検証する。",
+    "verification": "公式説明と既存AIO品質評価の観点を照合。",
+    "pullRequest": 84
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "生成AI検索の引用評価に関する研究",
+    "source": "https://aclanthology.org/2023.findings-emnlp.467/",
+    "decision": "改善PR・継続検証",
+    "implementation": "引用が主張を裏づけているかという観点を週次研究の採否基準に追加。arXiv・ACL・SIGIRと実務研究を継続観測する。",
+    "verification": "研究の評価対象と既存AIOの出典・正確性評価を照合。順位への効果は自社の同条件観測で確認する。",
+    "pullRequest": 84
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "生成AI検索の媒体横断調査",
+    "source": "https://arxiv.org/abs/2604.25707",
+    "decision": "改善PR・継続検証",
+    "implementation": "Claude・Gemini・Grok・Groq・Meta AI・Perplexityの公式情報と学術・個人研究を週次一覧に追加。媒体の提供条件・引用と内容の関係を個別に検証する。",
+    "verification": "研究の対象媒体・観測条件を確認。GrokとGroqを区別する。",
+    "pullRequest": 84
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "Groqの検索機能とモデル変更",
+    "source": "https://console.groq.com/docs/changelog",
+    "decision": "改善PR・継続観測",
+    "implementation": "Groqの公式更新履歴と現在のブラウザー検索の提供条件を週次観測に追加。2026年9月21日に廃止されたCompoundの仕様を現行用途として扱わない。既存の無料調査と検索面別評価を継続する。",
+    "verification": "公式廃止記録とブラウザー検索の現行文書を照合。新規有料APIを使用しない。",
+    "pullRequest": 84
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "Meta AIの公開取得と検索情報源",
+    "source": "https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers",
+    "decision": "改善PR・継続検証",
+    "implementation": "Metaの公式クローラー資料と最新情報を週次の観測先に追加。用途・対象地域・提供条件を確かめ、自社サイトの公開方針と整合する技術だけ採用する。",
+    "verification": "公式仕様を確認し、媒体による取得・回答・引用を区別する運用を追加。順位の保証は観測できていない。",
+    "pullRequest": 84
   }
 ]

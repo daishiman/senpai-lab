@@ -65,6 +65,7 @@ reference_refs:
   - ../../references/elegant-review.md
   - ../../references/search-practices.md
   - ../../references/search-experts.json
+  - ../../references/search-sources.json
 script_refs:
   - ../../scripts/run.py
   - ../../scripts/check_invariants.py

@@ -1,12 +1,13 @@
 // localhost専用。署名検証を含む実際の管理ハンドラに、合成集計を渡す。
 import http from 'node:http';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { onRequest } from '../../functions/admin/analytics.js';
 import { fetchKeys, mockEnv, token, journeyFixture } from './fixture.mjs';
 import { previewSnapshot } from './preview-snapshot.mjs';
 import { readLocalSnapshot } from './local-snapshot.mjs';
-import { createContactFixtureDb } from './contact-fixture.mjs';
+import { createContactFixtureDb, createD1Wrapper } from './contact-fixture.mjs';
 
 // 新しい画面の確認時は、既存の永続プレビューDBを開かない合成データのモードを選べる。
 const memoryPreview = process.argv.includes('--memory-preview');
@@ -52,7 +53,25 @@ if (preview) {
 
 }
 const localAnalytics = { get: async () => readLocalSnapshot() };
-const env = { ...mockEnv, ASSETS: { fetch: async () => Response.json(journeyFixture) }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
+const localHistory = `${previewFolder}analytics-history.sqlite3`;
+let historyDb;
+if (localData && existsSync(localHistory)) {
+  historyDb = new DatabaseSync(localHistory, {readOnly:true});
+} else if (!localData) {
+  historyDb = new DatabaseSync(':memory:');
+  historyDb.exec(readFileSync(new URL('../../migrations/analytics/0001_analytics_history.sql', import.meta.url),'utf8'));
+  for (const [kind,key,title,description] of [
+    ['audience','2026-12-18','2026-12-18の訪問者データ','サンプルの訪問傾向を確認します。'],
+    ['actions','sample-action','検索の確認事項','確認用の合成資料です。'],
+    ['system','sample-monitor','点検結果の確認','確認用の合成資料です。'],
+    ['improvements','2026-12-18','反映した改善','確認用の合成資料です。'],
+  ]) {
+    const detail = {kind,key,revision:'1',title,description,observed_on:'2026-12-18'};
+    historyDb.prepare("INSERT INTO monitor_snapshots VALUES('admin_review_event',?,?,?)").run(kind+':'+key,JSON.stringify({detail}),'2026-12-18T12:00:00Z');
+  }
+}
+
+const env = { ...mockEnv, ...(historyDb ? { ANALYTICS_HISTORY_DB: createD1Wrapper(historyDb) } : {}), ASSETS: { fetch: async () => Response.json(journeyFixture) }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
 const server = http.createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, 'https://senpai-lab.com');

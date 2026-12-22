@@ -66,3 +66,16 @@ class PracticeTests(TestCase):
         self.assertEqual(later['date'], first['date'])
         self.assertEqual(later['sources'][0]['status'], 'retrieved')
         self.assertEqual(later['sources'][1:], first['sources'][1:])
+
+    def test_weekly_catalog_expansion_reuses_existing_successful_sources(self):
+        first = practices.weekly_snapshot(NOW, lambda _: (b'<main>weekly</main>', 'text/html', []))
+        self.assertTrue({'Claude','Gemini','Grok (xAI)','Groq','Meta AI','Perplexity','AI search research'} <=
+                        {row['topic'] for row in first['source_catalog']})
+        omitted = first['sources'].pop()
+        calls = []
+        def reader(url):
+            calls.append(url)
+            return b'<main>new</main>', 'text/html', []
+        later = practices.weekly_snapshot(NOW + timedelta(days=1), reader, first)
+        self.assertEqual(calls,[omitted['url']])
+        self.assertEqual(later['date'],first['date'])
