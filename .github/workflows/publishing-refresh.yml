@@ -103,11 +103,14 @@ jobs:
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'feat/weekly-search-tech-')
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SENPAI_SITE_ORIGIN: https://senpai-lab.com
+          GA4_MEASUREMENT_ID: ${{ vars.GA4_MEASUREMENT_ID }}
         run: |
           git worktree add --detach "$RUNNER_TEMP/senpai-tech-base" "$BASE_SHA"
           npm --prefix "$RUNNER_TEMP/senpai-tech-base/site" ci
           npm --prefix "$RUNNER_TEMP/senpai-tech-base/site" run build
-          PYTHONPATH=tools/growth:tools/monitoring python3 -c 'from pathlib import Path; import sys; from site_consistency import compare_technical_builds; print(compare_technical_builds(Path(sys.argv[1]), Path("site/dist"), "https://senpai-lab.com"), "ページの公開文を照合")' "$RUNNER_TEMP/senpai-tech-base/site/dist"
+          npm --prefix site run build -- --outDir "$RUNNER_TEMP/senpai-tech-head"
+          PYTHONPATH=tools/growth:tools/monitoring python3 -c 'from pathlib import Path; import sys; from site_consistency import compare_technical_builds; print(compare_technical_builds(Path(sys.argv[1]), Path(sys.argv[2]), "https://senpai-lab.com"), "ページの公開文を照合")' "$RUNNER_TEMP/senpai-tech-base/site/dist" "$RUNNER_TEMP/senpai-tech-head"
       - name: 公式の新着を反映した本番用サイトを検査
         if: steps.plan.outputs.production == 'true'
         env:
