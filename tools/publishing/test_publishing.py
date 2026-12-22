@@ -207,6 +207,8 @@ class RefreshTest(unittest.TestCase):
         self.snapshot.write_text(json.dumps(self.previous), encoding='utf-8')
         notes = [
             {**self.posts['note'][0], 'title': '月商830万円への挑戦'},
+            {**self.posts['note'][0], 'title': '年商は１億円を目指す'},
+            {**self.posts['note'][0], 'title': '目標月商：830万円'},
             {**self.posts['note'][0], 'title': '業務自動化の料金について'},
             {**self.posts['note'][0], 'title': '1億円を目指す'},
         ]
