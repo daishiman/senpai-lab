@@ -119,6 +119,7 @@ const curatedFaqGroups = {
         question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
         answer: `費用の目安は${adoptionPriceLabel}、最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}${adoption.agreement.duration}`,
         points: adoption.agreement.conditions,
+        example: adoption.agreement.scopeNote,
         references: [],
       },
       {
@@ -214,15 +215,15 @@ const curatedFaqGroups = {
       {
         id: 'included-workflow-support',
         question: '月額料金には、どのような対応が含まれますか？',
-        answer: `${workflowPriceLabel}構築後の調整・改善支援、定期の打ち合わせ、メッセージ対応が含まれます。設計・開発の範囲と費用は個別にお見積もりします。${site.toolPolicy.usageFeeNote}`,
+        answer: `${workflowPriceLabel}構築後の調整・改善支援と、以下の対応が含まれます。設計・開発の支援範囲に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}`,
         points: workflow.agreement.conditions,
         example: workflow.agreement.scopeNote,
         references: [],
       },
       {
         id: 'requirements-before-building',
-        question: '業務自動化やシステム・アプリ開発を依頼する前に、何を決めればよいですか？',
-        answer: "期待する成果と現時点で実現できる範囲をすり合わせます。いつ仕事が始まり、何ができれば完了か、実行する範囲と人が判断する範囲を決めます。",
+        question: '業務自動化やシステム・アプリ開発を相談する際に、何を伝えればよいですか？',
+        answer: "最初は困っている仕事や目指す成果、ご希望を共有できる範囲でお聞かせください。契約後に業務の詳細を伺い、実行する範囲や人が判断する範囲、完了の基準などを一緒に具体化します。",
         points: [
           "会議終了・フォーム送信・指定時刻など、仕事が始まる条件と普段使う資料・道具。",
           "AIに使わせる情報と操作の権限、社内で承認が必要な範囲。",
@@ -427,7 +428,7 @@ const curatedFaqGroups = {
       {
         id: 'discuss-scope-and-cost',
         question: '費用や期間を聞く前に、どんな条件を整理するとよいですか？',
-        answer: "期待する成果と、どこまで支援が必要かを整理しておくと話しやすくなります。ご依頼前に、実現できる範囲や必要な改善期間について認識を合わせます。",
+        answer: "困っている仕事や目指す成果、ご希望の時期など、分かる範囲でお聞かせください。契約前に支援の方向性・費用をご案内し、契約後に業務の詳細を確認しながら必要な支援内容を具体化します。",
         points: [
           "既存ツールや業務手順の見直し、独自システム・アプリや自動化の開発、社員向け研修のどこまで必要か。",
           "対象とする仕事、使っているメールやカレンダーなどの道具、参加する人数、希望する時期。",

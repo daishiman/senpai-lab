@@ -53,7 +53,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
 {(conditions || scopeNote) && <details class="price-conditions" open={!compact}>
   <summary>契約に含まれるもの</summary>
   {conditions && <ul>{conditions.map(item => <li><PhraseText text={item} /></li>)}</ul>}
-  {scopeNote && <p class="common-estimate-note"><PhraseText text={scopeNote} /></p>}
+  {scopeNote && <div class="agreement-note"><h4>契約前後の進め方・別途費用</h4><p class="common-estimate-note"><PhraseText text={scopeNote} /></p></div>}
 </details>}
 
 <style>
@@ -89,6 +89,8 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .compact h3 { font-size: var(--type-h4); }
   .compact .price-amount { padding-top: .65rem; }
   .compact .rate strong { font-size: clamp(1.4rem, 2.5vw, 1.8rem); font-size: clamp(1.4rem, 11cqi, 1.8rem); }
+  .agreement-note { margin-top: .8rem; }
+  .agreement-note h4 { font-size: var(--type-small); margin: 0; }
   .common-estimate-note { margin: .6rem 0 0; color: var(--muted); font-size: var(--type-small); }
   .delivery-note { margin: .8rem 0; font-size: var(--type-small); }
   .delivery-note p { margin: .3rem 0 0; }

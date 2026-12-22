@@ -625,8 +625,47 @@ def service_offer_issues(page, route, prices):
     return []
 
 
-def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None, *, require_offers=True):
+def monthly_agreement_issues(pages, services, *, require_offers=True):
+    """月額の両支援で共通の契約条件を公開本文・FAQ・Offerに反映する。"""
+    agreements = {service["slug"]: service.get("agreement", {}) for service in services
+                  if service["slug"] in {"ai-adoption", "workflows"}}
+    if len(agreements) != 2:
+        return []  # サービスの必須URL・正本の検査は別途行う。
+    adoption = agreements["ai-adoption"]
+    workflow = agreements["workflows"]
+    conditions = adoption.get("conditions", [])
+    scope = adoption.get("scopeNote", "")
+    if (not conditions or not scope or conditions != workflow.get("conditions")
+            or scope != workflow.get("scopeNote")):
+        return ["月額の両支援で契約条件・契約前後の進め方・別途費用の正本が一致していません。"]
+    if not all(any(term in item for item in conditions) for term in
+               ("月2回の打ち合わせ", "打ち合わせ以外の日もメッセージで対応", "操作手順書", "共有")):
+        return ["本人が確認した月額の契約条件（打ち合わせ・メッセージ対応・資料共有）が不足しています。"]
+    if not all(term in scope for term in ("契約前", "契約後", "共有できる範囲", "追加費用", "権限", "別途")):
+        return ["契約前後の情報確認と利用条件・別途費用の説明が不足しています。"]
+    expected = [compact(text) for text in (*conditions, scope)]
     issues = []
+    for route in ("/services/ai-adoption/", "/services/workflows/", "/services/", "/contact/", "/faq/"):
+        if route not in pages:
+            continue
+        page = pages[route]
+        visible = compact("".join(page.main_text))
+        if any(visible.count(text) < 2 for text in expected):
+            issues.append(f"{route} 両支援の契約条件または詳細・FAQへの反映が不足しています。")
+        if require_offers and route in {"/services/ai-adoption/", "/services/workflows/"}:
+            offers = [offer for entity in page.entities if isinstance(entity, dict) and entity.get("@type") == "Service"
+                      for offer in entity.get("offers", []) if isinstance(offer, dict)]
+            if not offers or any(any(text not in compact(offer.get("description", "")) for text in expected) for offer in offers):
+                issues.append(f"{route} Offerに共通の契約条件が反映されていません。")
+            faq = [text for entity in page.entities if isinstance(entity, dict) and entity.get("@type") == "FAQPage"
+                   for text in structured_text(entity)]
+            if not any(all(text in compact(answer) for text in expected) for answer in faq):
+                issues.append(f"{route} FAQの構造化データに共通の契約条件が反映されていません。")
+    return issues
+
+
+def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None, *, require_offers=True):
+    issues = monthly_agreement_issues(pages, services, require_offers=require_offers)
     all_prices = [price for service in services for price in service.get("prices", [])]
     expected_prices = {"/services/": all_prices, "/contact/": all_prices}
     for service in services:
