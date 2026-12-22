@@ -87,13 +87,13 @@ const curatedFaqGroups = {
       {
         id: 'combining-services',
         question: 'AI業務自動化支援とAI導入・業務改善支援の違いは何ですか？',
-        answer: "AI業務自動化支援は実際に自動処理する仕組みを構築する支援です。AI導入・業務改善支援では、課題の整理から、AIをどこでどう使うかを検討し、実務に取り入れるための進め方を整えます。必要に応じて研修も含め、組み合わせて相談いただけます。",
+        answer: `AI業務自動化支援では、${workflow.guideDescription} AI導入・業務改善支援では、${adoption.guideDescription} 必要に応じて研修も含め、組み合わせて相談いただけます。`,
         points: [
           `AI導入・業務改善支援で得られるものは、${adoption.comparison?.outcome ?? adoption.agreement.deliverables}`,
           `AI業務自動化支援で得られるものは、${workflow.comparison?.outcome ?? workflow.agreement.deliverables}`,
           "社員のAI活用方法を学びたい場合は、使い方相談・研修をご利用いただけます。",
         ],
-        example: "例えば日報なら、導入支援で負担が大きい作業を選びます。業務自動化支援で作成・共有・引き継ぎをつなぎます。研修では社員が使い方を学びます。",
+        example: "例えば日報なら、導入・業務改善支援で既存のツールや提出手順を見直します。業務自動化支援で作成・共有・引き継ぎを自動でつなぐ仕組みを開発します。研修では社員が使い方を学びます。",
         sourceContext: '交流会で説明した支援内容と、一人ずつ相談を聞く研修の進め方です。日報は組み合わせ方の例です。',
         references: ['youtube-event', 'youtube-training'],
       },
@@ -620,13 +620,13 @@ const curatedFaqGroups = {
       },
       {
         id: "practice-in-house",
-        question: "自社で使うアプリや仕組みの開発も相談できますか？",
-        answer: "はい、業務に使うアプリや仕組みの構築もご相談いただけます。普段の仕事や課題を伺い、ご希望に合わせて提案や試作の範囲を調整します。",
+        question: "自社の業務に合わせたアプリ開発も依頼できますか？",
+        answer: "はい。AI業務自動化支援で、独自の業務システム・アプリや自動化の仕組みの開発を承ります。普段の仕事や課題を伺い、ご希望に合わせて提案や試作、開発の範囲を相談します。",
         references: ["youtube-hearing"],
         relatedLinks: [
           {
-            href: "/services/ai-adoption/",
-            label: "AI導入・業務改善支援を見る"
+            href: "/services/workflows/",
+            label: "AI業務自動化支援を見る"
           }
         ]
       },

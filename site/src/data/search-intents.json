@@ -9,7 +9,12 @@
     "stableDays": 7
   },
   "manualPageUpdates": [
-    { "path": "/", "date": "2026-12-22", "reason": "本人指定の業務効率化2語に対応する検索見出し・実績導線の更新" }
+    { "path": "/", "date": "2026-12-22", "reason": "本人指定の業務効率化2語に対応する検索見出し・実績導線の更新と、既存環境での改善・独自開発のサービス区分の明確化" },
+    { "path": "/services/", "date": "2026-12-22", "reason": "既存アプリ・システムを用いる改善と独自開発の支援区分を明確化" },
+    { "path": "/services/ai-adoption/", "date": "2026-12-22", "reason": "既存環境と業務手順による改善・導入に提供範囲を整理" },
+    { "path": "/services/workflows/", "date": "2026-12-22", "reason": "独自システム・アプリ開発を含む業務自動化支援の明確化" },
+    { "path": "/faq/", "date": "2026-12-22", "reason": "サービスの違いとアプリ開発の相談先を明確化" },
+    { "path": "/articles/find-the-first-task/", "date": "2026-12-22", "reason": "既存環境の業務改善と開発の支援区分を追記" }
   ],
   "regionalRotation": {
     "神戸": {
@@ -384,7 +389,6 @@
         "AIエージェント業務効率化",
         "AIエージェント活用事例",
         "AIワークフロー事例",
-        "AI業務アプリ開発",
         "AI業務アシスタント",
         "AI業務に組み込む"
       ],
@@ -396,6 +400,18 @@
       ],
       "priority": "high",
       "nextAction": "ai-harness-design記事とworkflowsサービスで回答。AIエージェントの活用はツール選定テーブルで言及済み"
+    },
+    {
+      "id": "business-app-development",
+      "intent": "独自の業務システム・アプリ、自動化の仕組みの開発を相談したい",
+      "queries": [
+        "AI業務アプリ開発",
+        "AI システム開発 会社"
+      ],
+      "primaryPath": "/services/workflows/",
+      "relatedPaths": ["/articles/ai-harness-design/", "/services/ai-adoption/"],
+      "priority": "high",
+      "nextAction": "AI業務自動化支援に独自開発の範囲を示し、既存ツールの活用と業務手順の改善はAI導入・業務改善支援へ案内する。"
     },
     {
       "id": "workflow-design",
