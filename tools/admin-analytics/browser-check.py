@@ -47,6 +47,16 @@ def main():
                         assert page.locator('nav a[aria-current="page"]').count() >= 1
                     for view, heading in [('trend','過去の推移'), ('traffic','閲覧の増減'), ('reach','認知と相談'), ('destinations','クリック先'), ('search','検索'), ('aio','AI引用'), ('audience','訪問者の傾向'), ('contacts','問い合わせ'), ('people','顧客'), ('actions','次の施策'), ('essence','記事と本質'), ('journey','情報のつながり'), ('improvements','改善の記録'), ('system','稼働状況')]:
                         open_view(view, heading)
+                    open_view('traffic','閲覧の増減')
+                    assert page.get_by_role('heading',name='ページ閲覧速報（暫定）').is_visible()
+                    hourly = page.get_by_role('table', name='公開ページ別の閲覧速報（取得済みの時間帯のみ・暫定）')
+                    assert '3' in hourly.get_by_role('row').filter(has_text='/services/').inner_text()
+                    assert '999999' not in hourly.inner_text()
+                    assert '本人:検証' not in page.locator('main').inner_text()
+                    open_view('improvements','改善の記録')
+                    assert page.get_by_role('heading',name='実際に対応した変更').is_visible()
+                    assert page.get_by_text('閲覧データの表示を改善（確認用）',exact=True).is_visible()
+                    assert page.get_by_text('取得した速報を表示',exact=True).is_visible()
                     # 各画面で判別できるバッジと、同じサーバー保存状態への反映を確認する。
                     open_view('contacts','問い合わせ')
                     menu = page.locator('.admin-nav-wide' if width >= 960 else '.admin-mobile-menu')

@@ -8,7 +8,8 @@ const event = (kind, key, revision) => ({kind,key,revision,title:'確認 <対象
 const form = item => new URLSearchParams({kind:item.kind,item_key:item.key,revision:item.revision});
 test('分析の未確認項目は版ごとに保持し、古い操作は新しい根拠を消さない', async () => {
   const fixture = createContactFixtureDb();
-  let source = [event('audience','2026-12-22','1'),event('actions','candidate','r1'),event('system','monitor-failure','r1')];
+  let source = [event('audience','2026-12-22','1'),event('actions','candidate','r1'),event('system','monitor-failure','r1'),
+    {...event('actions','interview-withdrawn','r1'),active:false}];
   const env = {...fixture.env,ANALYTICS_HISTORY_DB:{prepare:()=>({all:async()=>({results:source.map(detail=>({payload_json:JSON.stringify({detail})}))})})}};
   try {
     const first = await loadReviews(env);

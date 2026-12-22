@@ -756,6 +756,31 @@ class InsightsTest(unittest.TestCase):
         result = insights.improvement_history(self.history)
         self.assertEqual(result[0]['recommendation_id'], 'ctr-abc12345')
 
+    def test_operator_action_history_exposes_only_valid_summary_fields(self):
+        folder = self.history / 'operations'
+        write(folder / 'action-2026-12-22.json', {'title':'測定確認','status':'completed','recorded_at':'2026-12-22T16:53:00+09:00',
+              'detail':'取得成功','verification':'同期成功','private':'受信の個人情報'})
+        write(folder / 'action-invalid.json', {'title':'不正な時刻','status':'completed','recorded_at':'invalid'})
+        write(folder / 'action-no-zone.json', {'title':'時刻の未確認','status':'waiting','recorded_at':'2026-12-22T16:53:00'})
+        write(folder / 'action-no-title.json', {'status':'completed','recorded_at':'2026-12-22T16:53:00+09:00'})
+        write(folder / 'action-bad-status.json', {'title':'不正な状態','status':'unknown','recorded_at':'2026-12-22T16:53:00+09:00'})
+        self.assertEqual(insights.operator_action_history(self.history), [
+            {'title':'測定確認','status':'completed','recorded_at':'2026-12-22T16:53:00+09:00','detail':'取得成功','verification':'同期成功'}])
+
+    def test_publication_verification_is_only_from_matching_actual_record(self):
+        day = '2026-12-22'
+        folder = self.history / 'improvements' / day
+        write(folder / 'status.json', {'origin': ORIGIN, 'status': 'updated', 'path': '/services/'})
+        publication = self.history / 'search-cycle/publication' / f'{day}.json'
+        self.assertNotIn('publication_verified_at', insights.improvement_history(self.history)[0])
+        for proof in ({'origin':ORIGIN,'path':'/wrong/','verified_at':'2026-12-22T10:00:00+09:00'},
+                      {'origin':ORIGIN,'path':'/services/','verified_at':'invalid'},
+                      {'origin':ORIGIN,'path':'/services/','verified_at':'2026-12-22T10:00:00'}):
+            write(publication, proof)
+            self.assertNotIn('publication_verified_at', insights.improvement_history(self.history)[0])
+        write(publication, {'origin':ORIGIN,'path':'/services/','verified_at':'2026-12-22T10:00:00+09:00'})
+        self.assertEqual(insights.improvement_history(self.history)[0]['publication_verified_at'],'2026-12-22T10:00:00+09:00')
+
     def test_improvement_history_passes_recorded_change_fields_only_when_present(self):
         """T15: 変更前・記録日時・変更前の値・変更日・AI引用の観測結果を、記録にあるときだけ管理画面へ渡す。"""
         full = self.history / 'improvements' / '2026-11-29'

@@ -284,6 +284,24 @@ def reading_history(history, root=ROOT, limit=None):
     return result
 
 
+def operator_action_history(history, limit=50):
+    """実際に行った運用施策の要約だけを管理画面へ送る。原記録は非公開に保持する。"""
+    records = []
+    for file in sorted((history / 'operations').glob('action-*.json'), reverse=True)[:limit]:
+        row = load(file, {})
+        if not isinstance(row, dict) or row.get('status') not in ('completed', 'partial', 'waiting', 'failed', 'withdrawn'):
+            continue
+        try:
+            recorded = datetime.fromisoformat(row['recorded_at'])
+            if recorded.tzinfo is None or not isinstance(row['title'], str) or not row['title'].strip():
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        records.append({key: row[key] for key in ('recorded_at', 'title', 'status', 'detail', 'reason', 'verification', 'next_step', 'recommendation_id')
+                        if isinstance(row.get(key), str)})
+    return records
+
+
 def improvement_history(history, limit=None):
     result = []
     for file in sorted((history / 'improvements').glob('????-??-??/status.json'), reverse=True)[:limit]:
@@ -305,6 +323,15 @@ def improvement_history(history, limit=None):
         row.update({key: status[key] for key in RECORDED_CHANGE_KEYS if status.get(key) is not None})
         if isinstance(row.get('baseline'), dict):
             row['baseline'] = _baseline_record(row['baseline'])
+        publication = load(history / 'search-cycle' / 'publication' / f'{file.parent.name}.json', {})
+        if (row['status'] == 'updated' and isinstance(publication, dict) and row['path']
+                and publication.get('origin') == status.get('origin') and publication.get('path') == row['path']):
+            try:
+                verified = datetime.fromisoformat(publication['verified_at'])
+                if verified.tzinfo is not None:
+                    row['publication_verified_at'] = verified.isoformat()
+            except (KeyError, TypeError, ValueError):
+                pass
         result.append(row)
     return result
 
@@ -1170,6 +1197,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
               'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,
+              'operator_actions': operator_action_history(history),
               'history': {'database': None, 'monitoring': monitoring}}
     if hourly := hourly_summary(history, origin):
         result['hourly_measurement'] = hourly

@@ -281,7 +281,7 @@ test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正デ�
   assert.match(page(input,'improvements'), /改善の記録はまだありません/);
   const system=page(input,'system');
   assert.match(system, /有効（定額枠の確認後に実行）/);
-  assert.match(system, /公開処理済み/);
+  assert.match(system, /PR作成済み/);
   input.insights.recommendations = [];
   input.insights.aio = { end: '2026-12-14', detail: '', questions: [] };
   input.insights.system = {};
@@ -395,11 +395,23 @@ test('T16: Codex定点質問とSearch Console生成AI面の出典・説明が区
   assert.doesNotMatch(limited, /Google生成AI面/);
 });
 
+test('実際の運用施策と検証結果を改善記録へ表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.operator_actions = [{title:'計測確認',status:'completed',recorded_at:'2026-12-22T16:53:00+09:00',detail:'ページ行取得',reason:'表示改善',verification:'同期成功',next_step:'確定待ち'},
+    {title:'不正な行',status:'bad'}];
+  const html = page(input,'improvements');
+  assert.match(html,/実施した運用施策/);
+  assert.match(html,/計測確認/);
+  assert.match(html,/ページ行取得/);
+  assert.match(html,/同期成功/);
+  assert.doesNotMatch(html,/不正な行/);
+});
+
 test('T15: 改善記録に施策IDのリンクが表示され、消えた施策にはリンクしない', () => {
   const input = structuredClone(snapshotV2);
   input.insights.improvements = [
     { period_end: '2026-12-01', status: 'updated', path: '/services/', recommendation_id: 'ctr-1a2b3c4d',
-      next_evaluation: '2026-12-22', after: { title: 'AI構築の相談' },
+      next_evaluation: '2026-12-22', after: { title: 'AI構築の相談' }, detail: '具体的な変更理由', recorded_at: '2026-12-01T13:00:00+09:00',
       ai: { decision: 'apply', reason: '検索語との一致', review_passed: true }, effect: null },
     { period_end: '2026-12-08', status: 'pending', path: null, recommendation_id: null,
       after: {}, ai: {}, effect: null },
@@ -408,6 +420,12 @@ test('T15: 改善記録に施策IDのリンクが表示され、消えた施策�
   const html = page(input, 'improvements');
   assert.match(html, /href="\/admin\/analytics\/\?view=actions#action-ctr-1a2b3c4d"/);
   assert.match(html, /施策を見る/);
+  assert.match(html, /具体的な変更理由/);
+  assert.match(html, /ローカル更新済み・公開確認待ち/);
+  assert.match(html, /具体的な変更内容/);
+  assert.match(html, /記録日時 2026-12-01/);
+  input.insights.improvements[0].publication_verified_at = '2026-12-02T12:00:00+09:00';
+  assert.match(page(input, 'improvements'), /公開確認 2026-12-02/);
   // recommendation_id が無い場合はリンクなし
   const cards = html.split('<article class="improvement">');
   assert.ok(!cards[2].includes('施策を見る'));

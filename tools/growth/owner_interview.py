@@ -176,6 +176,21 @@ def record_answers(history, identity, value):
         return record
 
 
+def dismiss_request(history, identity, reason):
+    """本人が取り下げた施策を確認待ちから除き、以前の回答と取り下げの記録を保持する。"""
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError('本人からの取り下げ理由を確認してください')
+    with locked(history) as folder:
+        path = record_path(folder, identity)
+        record = read(path)
+        if record is None or record.get('id') != identity:
+            raise ValueError('対象のヒアリングがありません')
+        record.update(status='dismissed', public_scope=None, approval=None,
+                      dismissal={'recorded_at': now(), 'reason': reason})
+        write_json(path, record)
+        return record
+
+
 def approved_context(history, record):
     if (record.get('status') != 'approved' or not valid_scope(record, record.get('public_scope'))
             or not isinstance(record.get('approval'), dict)):
@@ -236,7 +251,8 @@ def list_requests(history):
     records = [read(path) for path in folder.glob('*.json') if re.fullmatch(r'[0-9a-f]{64}', path.stem)]
     return [{**{key: record.get(key) for key in ('id', 'kind', 'target', 'purpose', 'context', 'questions',
                                                 'created_at', 'related_interview_id')},
-             'status': 'approved' if approved_context(history, record) is not None else 'pending',
+             'status': ('dismissed' if record.get('status') == 'dismissed' else
+                        'approved' if approved_context(history, record) is not None else 'pending'),
              'answered': list(record.get('answers', {}))}
             for record in sorted(records, key=lambda row: row['created_at'], reverse=True)]
 
@@ -251,6 +267,9 @@ def main():
     save = commands.add_parser('record', help='実際の本人回答と公開可否の記録')
     save.add_argument('id')
     save.add_argument('--file', type=Path, required=True)
+    dismiss = commands.add_parser('dismiss', help='本人が保留・取り下げを指定した確認待ちを一覧から除く')
+    dismiss.add_argument('id')
+    dismiss.add_argument('--reason', required=True)
     facts = commands.add_parser('record-facts', help='本人確認済みの事実を記録する')
     facts.add_argument('--file', type=Path, required=True)
     create = commands.add_parser('request-site', help='自社サイトの方針・経験・対象顧客について確認する')
@@ -262,6 +281,9 @@ def main():
         print(json.dumps(read(record_path(args.history / 'owner-interviews', args.id)), ensure_ascii=False, indent=2))
     elif args.command == 'record':
         record = record_answers(args.history, args.id, read(args.file))
+        print(f'{record["id"]} {record["status"]}')
+    elif args.command == 'dismiss':
+        record = dismiss_request(args.history, args.id, args.reason)
         print(f'{record["id"]} {record["status"]}')
     elif args.command == 'record-facts':
         record_facts(args.history, read(args.file))

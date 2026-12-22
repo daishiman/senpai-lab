@@ -1,3 +1,5 @@
+import { renderHourlyTraffic } from './hourly-traffic.mjs';
+import { renderImprovementRecords } from './improvement-records.mjs';
 import { renderReviews, reviewStyles } from './review-panel.mjs';
 import { renderContentJourney } from './content-journey.mjs';
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
@@ -43,8 +45,8 @@ const points = value => finite(value) ? `${change(Math.round(value * 1000) / 10)
 // 状態は記録ごとに文言だけ変え、色と記号は「良い・注意・問題」の段階でそろえる。
 const TONE = { updated: 'good', submitted: 'good', pending: 'warning', awaiting_push: 'warning', preparing: 'warning', skipped: 'neutral', rejected: 'serious', failed: 'critical' };
 const READING = { updated: '公開済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '停止' };
-const IMPROVEMENT = { updated: '反映済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '失敗' };
-const RELEASE = { submitted: '公開処理済み', awaiting_push: '送信待ち', preparing: 'コミット準備中', pending: '保留中', failed: '失敗' };
+const IMPROVEMENT = { updated: 'ローカル反映済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '失敗' };
+const RELEASE = { submitted: 'PR作成済み', awaiting_push: '送信待ち', preparing: 'コミット準備中', pending: '保留中', failed: '失敗' };
 const AUTOMATION = { auto: 'good', semi: 'warning', manual: 'serious' };
 const EFFORT = { small: '工数 小', medium: '工数 中', large: '工数 大' };
 const state = (status, labels) => badge(TONE[status] ?? 'neutral', labels[status] ?? '記録なし');
@@ -632,6 +634,12 @@ function searchTechnologySection() {
   return `<section id="search-technology"><h2>SEO・AI検索の技術情報と適用記録</h2><p class="muted">公式情報・論文・実務研究、採用した技術、判断理由と実施した確認を時系列で確認できます。</p>${rows}</section>`;
 }
 
+function operatorActionSection(items) {
+  const states = {completed: ['good','対応済み'], partial: ['warning','一部対応'], waiting: ['neutral','観測・確認待ち'], failed: ['critical','失敗'], withdrawn: ['neutral','取り下げ']};
+  const cards = list(items).filter(row => object(row) && Object.hasOwn(states, row.status)).map(row => `<article class="improvement"><p class="when">${badge(...states[row.status])} <small>${escape(row.recorded_at)}</small></p><h3>${escape(row.title)}</h3><dl class="facts action-facts">${[['対応内容','detail'],['理由','reason'],['検証結果','verification'],['次の対応','next_step']].filter(([,key]) => typeof row[key] === 'string' && row[key].trim()).map(([label,key]) => `<div><dt>${label}</dt><dd>${escape(row[key])}</dd></div>`).join('')}</dl></article>`);
+  return cards.length ? `<section><h2>実施した運用施策</h2><p class="muted">実際の取得・確認・修正・見送りの結果を、元の運用記録に基づいて表示します。</p>${cards.join('')}</section>` : '';
+}
+
 function improvementSection(items, recommendations = []) {
   const active = new Map(list(recommendations).filter(object).map(rec => [rec.id, rec.title]));
   const step = (label, kind, detail) => `<li>${badge(kind, label)}${detail ? `<small>${escape(detail)}</small>` : ''}</li>`;
@@ -649,12 +657,16 @@ function improvementSection(items, recommendations = []) {
     const recLink = !recId ? '' : active.has(recId) && anchor(recId) ? `<a href="/admin/analytics/?view=actions#${anchor(recId)}" class="muted">施策を見る<span class="visually-hidden">：${escape(active.get(recId) ?? recId)}</span></a>`
       : `<span class="muted">施策ID ${escape(recId)}${active.has(recId) ? '' : '（現在の施策一覧にはありません）'}</span>`;
     const target = improvementAnchor(row.period_end);
+    const publicDate = typeof row.publication_verified_at === 'string' && Number.isFinite(Date.parse(row.publication_verified_at)) ? row.publication_verified_at : null;
+    const recordedAt = typeof row.recorded_at === 'string' && Number.isFinite(Date.parse(row.recorded_at)) ? row.recorded_at : null;
     return `<article class="improvement"><p class="when"${target ? ` id="${target}"` : ''}><strong>${escape(row.period_end)}</strong> ${state(row.status, IMPROVEMENT)} <code>${escape(row.path ?? 'ページ未選定')}</code>${recLink ? ` ${recLink}` : ''}</p>
-      <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('反映', row.status === 'updated' ? 'good' : 'neutral', row.status === 'updated' ? '' : row.detail)}${step('効果測定', measured, effect ? '' : row.next_evaluation ? `${row.next_evaluation}に測定予定` : '')}</ol>
+      ${recordedAt ? `<p class="muted">記録日時 ${escape(recordedAt)}</p>` : ''}
+      ${row.detail ? `<p class="next-step"><strong>対応内容・判断理由</strong>${escape(row.detail)}</p>` : ''}
+      <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('実装・公開', row.status === 'updated' && publicDate ? 'good' : 'neutral', row.status === 'updated' ? publicDate ? `公開確認 ${publicDate}` : 'ローカル更新済み・公開確認待ち' : '対応未実施')}${step('効果測定', measured, effect ? '' : row.next_evaluation ? `${row.next_evaluation}に測定予定` : '')}</ol>
       ${effectParagraph(effect)}
-      ${after.length ? `<details class="table-view"><summary>反映した内容</summary><h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}</article>`;
+      ${after.length ? `<details class="table-view" open><summary>具体的な変更内容（変更後・変更前）</summary><h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}</article>`;
   }).join('');
-  return `<section id="improvements"><h2>改善の記録</h2><p class="muted">AIの提案 → 独立評価 → 反映 → 効果測定の順に進みます。検索の効果は反映前後のクリック率の差です。AI引用の効果は、Codexへの定点質問の再観測です。</p>${cards || '<p class="muted">改善の記録はまだありません。</p>'}</section>`;
+  return `<section id="improvements"><h2>自動改善の判断と実行記録</h2><p class="muted">施策を実施したか、保留・見送りになった理由、検査結果、公開確認とその後の効果を記録します。効果の比較は公開後の同条件の観測で行います。</p>${cards || '<p class="muted">改善の記録はまだありません。</p>'}</section>`;
 }
 
 function systemSection(system, snapshot) {
@@ -755,7 +767,7 @@ export function validAnalyticsSnapshot(snapshot) {
   return object(snapshot) && [1, 2, 3].includes(snapshot.version) && snapshot.origin === 'https://senpai-lab.com' && object(snapshot.scopes) && Array.isArray(snapshot.configured);
 }
 
-export function adminDashboard(input, params = new URLSearchParams(), contacts = null, message = '', cases = null, operations = null, emailLogin = false, journey = null, reviews = null) {
+export function adminDashboard(input, params = new URLSearchParams(), contacts = null, message = '', cases = null, operations = null, emailLogin = false, journey = null, reviews = null, additional = {}) {
   const snapshot = input ?? { version: 1, origin: 'https://senpai-lab.com', configured: [], scopes: {} };
   if (!validAnalyticsSnapshot(snapshot)) throw new Error('集計形式が不正');
   const requested = params.get('view');
@@ -788,9 +800,12 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'actions': body = interviewSection(insights.owner_interviews) + contactAction(contacts, cases) + actions(recs, ai, notes, recordsByRecommendation(list(insights.improvements).filter(object))); break;
     case 'essence': body = essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object)); break;
     case 'journey': body = renderContentJourney(journey, scopes.ga4); break;
-    case 'improvements': body = searchTechnologySection() + improvementSection(list(insights.improvements).filter(object), recs); break;
+    case 'improvements': body = operatorActionSection(insights.operator_actions) + (additional.improvementRecords ? renderImprovementRecords(additional.improvementRecords) : '') + improvementSection(list(insights.improvements).filter(object), recs) + searchTechnologySection(); break;
     case 'system': body = systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations) + monitorHistory(snapshot.history ?? insights.history); break;
     default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, catalog);
+  }
+  if (additional.hourlyTraffic && ['overview', 'traffic'].includes(view)) {
+    body = view === 'traffic' ? renderHourlyTraffic(additional.hourlyTraffic, catalog) + body : body + renderHourlyTraffic(additional.hourlyTraffic, catalog);
   }
   return renderAdminShell({ ...dashboardHeader(input, view, message), body: renderReviews(reviews, view, params) + body, emailLogin, reviews });
 }

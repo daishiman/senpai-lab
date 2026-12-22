@@ -35,6 +35,8 @@ async function analyticsItems(db) {
     try {
       const event = JSON.parse(row.payload_json).detail;
       if (!validEvent(event)) throw new Error('確認対象の形式が不正です');
+      // 本人が回答・取り下げたヒアリングは、確認対象ではなくなったため履歴だけ保持する。
+      if (event.kind === 'actions' && event.key.startsWith('interview-') && event.active === false) continue;
       items.push(event);
     } catch {
       invalid++;
