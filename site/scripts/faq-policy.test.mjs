@@ -122,7 +122,19 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   for (const path of pages) {
     const html = await readFile(join(fixture, 'dist', path), 'utf8')
     assert.doesNotMatch(html, /(?:id|href)="[^"\n]*(?:in-house-development|faq-in-house-app)|xNku461riB8[^"\s]*[?&]t=817s|xNku461riB8[^"\s]*&amp;t=817s/, path)
-    for (const link of DomUtils.findAll(node => node.name === 'a' && !!node.attribs.href, parseDocument(html).children)) {
+    const document = parseDocument(html)
+    const links = DomUtils.findAll(node => node.name === 'a' && !!node.attribs.href, document.children)
+    if (/^articles\/[^/]+\/index\.html$/.test(path)) {
+      const entities = DomUtils.findAll(node => node.name === 'script' && node.attribs.type === 'application/ld+json', document.children)
+        .map(node => JSON.parse(node.children.map(child => child.data ?? '').join('')))
+      const articleEntity = entities.find(entity => entity['@type'] === 'Article')
+      assert.ok(articleEntity, `${path}: 記事の構造化データ`)
+      const citations = articleEntity.citation
+      assert.ok(Array.isArray(citations) && citations.length, `${path}: 出典`)
+      assert.equal(new Set(citations).size, citations.length, `${path}: 出典の重複`)
+      for (const citation of citations) assert.ok(links.some(link => link.attribs.href === citation), `${path}: ${citation}`)
+    }
+    for (const link of links) {
       const href = link.attribs.href
       if (!/^https:\/\/(?:www\.|m\.)?youtube\.com(?:\/|$)|^https:\/\/youtu\.be(?:\/|$)/.test(href)) continue
       const url = new URL(href)

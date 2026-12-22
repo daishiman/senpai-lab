@@ -17,6 +17,7 @@ import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/wor
 import { getFaqGroup } from '../../data/faq'
 import Base from '../../layouts/Base.astro'
 import { canonicalUrl, pageOverrides, person, servicePath, site } from '../../lib/site-data'
+import { youtubeExternalLink } from '../../lib/youtube'
 
 export function getStaticPaths() {
   return articles.map(article => ({ params: { slug: article.slug }, props: { article } }))
@@ -71,7 +72,7 @@ const entity = {
   publisher: { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url },
   inLanguage: 'ja',
   image: workPhoto && canonicalUrl(workPhoto.src),
-  citation: citations.map(source => source.url),
+  citation: [...new Set(citations.map(source => youtubeExternalLink(source.url)))],
   about: article.slug === currentChallenge.articleSlug ? hyogoAiEntity :
     relatedPath && relatedService ? { '@type': 'Service', '@id': canonicalUrl(relatedPath), name: relatedService.title, url: canonicalUrl(relatedPath) } : undefined,
 }

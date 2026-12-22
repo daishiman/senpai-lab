@@ -99,6 +99,13 @@ jobs:
           npm --prefix site run check
           npm --prefix site run build
           python3 tools/aio/公開前チェック.py
+      - name: 本番設定の公開内容もプルリクで検査
+        if: steps.plan.outputs.production == 'false'
+        env:
+          SENPAI_SITE_ORIGIN: ${{ vars.SENPAI_SITE_ORIGIN }}
+        run: |
+          npm --prefix site run build -- --outDir "$RUNNER_TEMP/senpai-production-preview"
+          python3 tools/aio/公開前チェック.py --dist "$RUNNER_TEMP/senpai-production-preview" --origin "$SENPAI_SITE_ORIGIN"
       - name: 週次検索技術改善の既存公開文・タイトルの検査
         if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'feat/weekly-search-tech-')
         env:
