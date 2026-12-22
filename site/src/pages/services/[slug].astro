@@ -139,6 +139,7 @@ const entity = {
       </ServiceSection>
       {cases.length > 0 && (
         <ServiceSection id="cases" title="実践例・活動">
+          {service.slug === 'workflows' && <p><SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務アプリ・資料作成・AIスキルなどの仕組み一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
           <div class="case-list">
             {cases.map(item => <article class="service-case">
               <p class="eyebrow">{item.category}</p>

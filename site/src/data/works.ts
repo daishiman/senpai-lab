@@ -229,7 +229,7 @@ export const works: Work[] = [
     description: '運送会社で手書きの配車表の情報を既存の専用システムへ入力する業務を見直し、スマートフォンの撮影画像をデータに変換するツールを開発しました。',
     details: {
       context: '従来は配車表を手書きで作り、同じ内容を専用システムへ転記した後、管理者が確認していました。',
-      approach: '撮影した配車表から情報をデータ化することで、手入力の負担を減らす方法を設計しました。2026年10月の取材時点では、4時間以上かかっていた作業を約5分に短縮できる見込みとして紹介しています。実運用後の時間測定結果はこの事例では未公開です。',
+      approach: '撮影した配車表から情報をデータ化することで、手入力の負担を減らす方法を設計しました。',
     },
     references: [],
   },
@@ -310,7 +310,7 @@ export const works: Work[] = [
     details: {
       context: '自身でGoogle Meetの会議記録を使い、議事録の作成からSlackでの共有までをつなぐ仕組みを構築し、運用しました。',
       approach: '文字起こし、議題の整理、決定事項や担当作業の抽出を段階に分け、必要な情報を次の工程へ渡しました。専門用語の辞書も用意しました。',
-      outcome: '自身の約1週間の運用を2026年2月18日のnoteで振り返り、従来20分かかっていた作業が5分になったと報告しています。担当者への情報共有や次の作業の把握にも活用しました。',
+      outcome: '自身の運用の振り返りでは、議事録の作成時間や情報共有の負担を減らせたと報告しています。担当者への情報共有や次の作業の把握にも活用しました。',
     },
     references: ['note-minutes-workflow'],
   },
@@ -355,6 +355,73 @@ export const works: Work[] = [
     references: ['note-knowledge-consistency', 'note-harness-overevaluation'],
   },
 ]
+
+// 自社の開発・活用例を用途別に追加できる一覧。企業への導入実績は works の個別事例として記録する。
+export const practiceCapabilities = [
+  {
+    id: 'business-apps',
+    title: '業務アプリ・社内の課題解決ツール',
+    examples: [
+      '入力・確認・情報共有など、個別の業務に合わせたオリジナルアプリの開発や試作',
+      '手作業や既存の業務ツールを使うときの困りごとを整理し、解決に必要な機能や手順を考える仕組み',
+    ],
+    consultation: '紙やExcelで行う業務を、自社の仕事に合ったアプリで進めたい。',
+    related: [],
+  },
+  {
+    id: 'documents-and-presentations',
+    title: '書類・資料・プレゼンテーションの作成',
+    examples: [
+      '目的や読み手、元の情報に応じた説明資料・プレゼン資料・レポートの作成を助けるツール',
+      'ヒアリングから業務システムの要件・仕様・画面イメージを整理し、打ち合わせ資料にまとめる仕組み',
+      '手順書・導入ガイドや、既存のひな形を使った書類の下書きを作成する仕組み',
+    ],
+    consultation: '打ち合わせ資料や報告書を、同じ形式で作れるようにしたい。',
+    related: [],
+  },
+  {
+    id: 'information-and-tasks',
+    title: '情報整理・タスク管理・会計ソフトの活用',
+    examples: [
+      'スクリーンショットの文字情報を読み取り、対応が必要な内容をタスクとして整理する仕組み',
+      '会議の記録から決定事項や次の行動を整理し、共有につなげる自動化',
+      '自身の会計ソフトや日々の業務情報を整理し、必要な情報を管理する仕組みの検討',
+    ],
+    consultation: '会議やチャット、画像に散らばった情報を整理して、次の作業につなげたい。',
+    related: ['minutes-workflow-practice'],
+  },
+  {
+    id: 'publishing-workflow',
+    title: 'SNS投稿・コンテンツ制作の自動化',
+    examples: [
+      '自身のYouTubeの文字起こしを元にSNS向けの原稿を作成する仕組み',
+      '投稿作業の自動化、原稿の手直し理由の蓄積と次の発信への反映',
+    ],
+    consultation: '発信内容を複数のSNS向けに整え、繰り返す投稿作業を効率化したい。',
+    related: ['sns-writing'],
+  },
+  {
+    id: 'skills-and-plugins',
+    title: 'AIスキル・プラグインの開発と自動生成',
+    examples: [
+      '繰り返す仕事の手順や判断基準をAIが再利用できるスキルとして作成し、自動生成・更新するツール',
+      '複数の機能やスキルを組み合わせたオリジナルのプラグインの開発・品質検査',
+      '開発作業の計画、仕様の整理、進行管理、AIの成果物の検証と修正をつなぐ仕組み',
+    ],
+    consultation: '社内独自の作業手順をAIのスキルにまとめ、複数の担当者が使えるようにしたい。',
+    related: ['ai-evaluation-practice', 'ai-task-workflow-practice', 'ai-knowledge-practice'],
+  },
+  {
+    id: 'goal-and-action-management',
+    title: '目標設定・行動管理・学びの活用',
+    examples: [
+      '目標や目的を整理し、日々のタスクや実行したことの振り返りにつなげる自分用の仕組み',
+      '尊敬する経営者や先輩から受けた助言、動画で学んだことをナレッジとして整理し、次の行動や改善に活用する取り組み',
+    ],
+    consultation: '目標や学んだ内容を、日々のタスク管理や振り返りにつなげたい。',
+    related: [],
+  },
+] satisfies { id: string; title: string; examples: string[]; consultation: string; related: string[] }[]
 
 export function workPath(id: string) {
   const work = works.find(item => item.id === id)
