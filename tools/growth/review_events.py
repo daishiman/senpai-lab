@@ -1,11 +1,18 @@
 """確認を必要とする観測を、既存の非公開履歴へ重複なく保存する。"""
 from hashlib import sha256
 import json
+import re
 
 from analytics_history import upsert_review_events
 from math import isfinite
 
-KIND = 'admin_review_event'
+# 同じ課題の観測時刻・件数だけが変わっても、確認をやり直す必要はない。
+VOLATILE_DATE = re.compile(r'\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:\d{2})?)?')
+VOLATILE_COUNT = re.compile(r'(?<![A-Za-z])\d+(?:[.,:]\d+)*(?:%|％)?')
+
+
+def normalize_observation(text):
+    return VOLATILE_COUNT.sub('数値', VOLATILE_DATE.sub('日付', text))
 
 
 def candidates(insights, day):
@@ -23,9 +30,9 @@ def candidates(insights, day):
         kind = 'system' if key == 'monitor-failure' else 'audience' if key.startswith('audience-') else 'actions'
         # 監視時刻だけが変わった場合は再通知しない。失敗内容が変われば確認が必要。
         if kind == 'system':
-            basis = [value for value in row.get('evidence', []) if not value.startswith('ローカル監視記録 ')]
+            basis = sorted(normalize_observation(value) for value in row.get('evidence', []) if not value.startswith('ローカル監視記録 '))
         else:
-            basis = [row['title'], row['why']]
+            basis = [row['title'], row.get('review_basis', normalize_observation(row['why']))]
         revision = sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         yield {'kind': kind, 'key': key, 'revision': revision, 'title': row['title'],
                'description': row['why'], 'observed_on': day}
@@ -33,7 +40,7 @@ def candidates(insights, day):
     for row in insights.get('owner_interviews', []):
         if row.get('status') == 'pending' and row.get('id'):
             yield {'kind': 'actions', 'key': f"interview-{row['id']}", 'revision': '1',
-                   'title': '本人への確認が必要です。', 'description': row.get('purpose', ''), 'observed_on': day}
+                   'title': '本人への確認が必要です。', 'description': row.get('purpose') or '', 'observed_on': day}
 
     for row in insights.get('improvements', [])[:28]:
         status = row.get('status')

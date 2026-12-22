@@ -87,6 +87,17 @@ class SyncTest(unittest.TestCase):
         self.assertFalse(self.run_sync(insights=insight))
         opened.assert_not_called()
 
+    @patch('review_events.record_events', side_effect=ValueError('fixture'))
+    @patch('d1_history_sync.sync_history')
+    @patch('admin_analytics.urlopen')
+    def test_review_failure_does_not_prevent_snapshot(self, opened, history_sync, record):
+        self.settings['history_database_id'] = '12345678-1234-1234-1234-123456789012'
+        self.save_config()
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        self.assertTrue(self.run_sync(insights={'origin': self.settings['origin'], 'trend': {}}))
+        history_sync.assert_called_once()
+        self.assertEqual(json.loads(opened.call_args.args[0].data)['review_state'],'unavailable')
+
     @patch('admin_analytics.urlopen')
     def test_only_aggregates_sent(self, opened):
         self.save_config()

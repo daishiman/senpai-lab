@@ -129,8 +129,8 @@ def upsert_review_events(history, events):
             old = previous.pop(key, {}).get('detail', {})
             fingerprint = event['revision']
             if old.get('fingerprint') == fingerprint and old.get('active', True):
-                continue
-            if old:
+                event = {**event, 'revision': old['revision']}
+            elif old:
                 event = {**event, 'revision': sha256(f"{old['revision']}:{fingerprint}:{now}".encode()).hexdigest()}
             detail = {**event, 'fingerprint': fingerprint, 'active': True}
             _upsert_monitor(connection, kind, key, _json({'status': 'pending_review', 'detail': detail}), now)

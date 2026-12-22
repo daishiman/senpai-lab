@@ -68,7 +68,7 @@ export async function onRequest({ request, env }) {
         contacts.replies.noticeError = true;
       }
       const cases = await loadCaseContext(env, params.get('id'), new Date(Date.now()-86400000));
-      return response(document('問い合わせへの返信', adminDashboard(null, params, contacts, '', cases), true), 400);
+      return response(document('問い合わせへの返信', adminDashboard(null, params, contacts, '', cases, null, emailLogin, null, await loadReviews(env)), true), 400);
     }
     if (result instanceof Response) {
       const location = result.headers.get('Location');
@@ -111,6 +111,7 @@ export async function onRequest({ request, env }) {
       } catch { /* 公開側が未更新の場合も管理画面は利用できる。 */ }
     }
     const reviews = await loadReviews(env);
+    reviews.syncFailed = snapshot?.review_state === 'unavailable';
     const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations, emailLogin, journey, reviews);
     return response(request.method === 'HEAD' ? null : document('管理者ダッシュボード', body, true), status);
   } catch {

@@ -14,6 +14,21 @@ class ReviewEventTests(TestCase):
         self.assertEqual([row['kind'] for row in rows], ['improvements']*3)
         self.assertEqual([row['key'] for row in rows],['2026-12-22','2026-12-21','2026-12-19'])
 
+    def test_new_counts_and_times_are_not_new_confirmation_targets(self):
+        item = {'id':'search-observation-recovery','automation':'semi','title':'検索観測の再確認',
+                'why':'定点観測 2026-12-22 7時で4件未確認。','review_basis':['Google','Claude']}
+        profile = {'recommendations':[item]}
+        first = list(candidates(profile,'2026-12-22'))[0]
+        item['why'] = '定点観測 2026-12-23 19時で3件未確認。'
+        later = list(candidates(profile,'2026-12-23'))[0]
+        self.assertEqual(first['revision'],later['revision'])
+        item['review_basis'] = ['Google','Gemini']
+        self.assertNotEqual(first['revision'],list(candidates(profile,'2026-12-23'))[0]['revision'])
+        del item['review_basis']
+        first = list(candidates(profile,'2026-12-23'))[0]
+        item['why'] = '定点観測 2026-12-24 13時で1件未確認。'
+        self.assertEqual(first['revision'],list(candidates(profile,'2026-12-24'))[0]['revision'])
+
     def test_only_measured_and_actionable_items(self):
         data = {'trend': {'days': ['2026-12-19','2026-12-20','2026-12-21','2026-12-22'],
                           'sessions': [None,0,3,False]},

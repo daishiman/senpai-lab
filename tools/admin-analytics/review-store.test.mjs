@@ -35,10 +35,12 @@ test('分析の未確認項目は版ごとに保持し、古い操作は新し�
     assert.equal(renderReviews(null,'actions'),'');
     source.push({...event('system','bad','1'),title:null});
     const failed = await loadReviews(env);
-    assert.deepEqual(failed.unavailable,['audience','actions','system','improvements']);
-    assert.match(renderReviews(failed,'audience'),/確認状態を取得できません/);
+    assert.deepEqual(failed.unavailable,[]);
+    assert.equal(failed.invalid,1);
+    assert.equal(failed.counts.audience,1);
     assert.ok(failed.counts.contacts>0);
-    assert.equal((await acknowledgeReview(form(source[0]),env)).status,503);
+    assert.equal((await acknowledgeReview(form(source[0]),env)).status,303);
+    assert.match(renderReviews(await loadReviews({ ...fixture.env }),'audience'),/確認状態を取得できません/);
     assert.equal((await acknowledgeReview(form(event('actions','悪いキー','1')),env)).status,400);
     const empty = await loadReviews({});
     assert.equal(empty.unavailable.length,6);

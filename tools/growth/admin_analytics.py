@@ -83,7 +83,11 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
             from d1_history_sync import sync_history
             if insights:
                 from review_events import record_events
-                record_events(root / 'knowledge/local', insights, now.date().isoformat())
+                try:
+                    record_events(root / 'knowledge/local', insights, now.date().isoformat())
+                except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                    snapshot['review_state'] = 'unavailable'
+                    print('確認待ちの新規保存に失敗しました。既存の集計同期を継続します。', flush=True)
             sync_history(root / 'knowledge/local', account, config['history_database_id'], token, urlopen)
             if insights and isinstance(snapshot['insights'].get('history', {}).get('database'), dict):
                 snapshot['insights']['history'] = {**snapshot['insights']['history'], 'database': {**snapshot['insights']['history']['database'], 'd1_status': '同期済み'}}

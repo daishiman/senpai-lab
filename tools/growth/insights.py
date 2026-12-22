@@ -423,10 +423,11 @@ def recommendation_id(candidate):
     return ident('ctr', scope, candidate.get('path', ''))
 
 
-def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, urgency, effort, automation):
+def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, urgency, effort, automation, review_basis=None):
     return {'id': id_, 'area': area, 'area_label': AREAS[area], 'title': title, 'why': why, 'how': how, 'metric': metric,
             'evidence': evidence, 'impact': round(impact, 2), 'confidence': round(confidence, 2), 'urgency': round(urgency, 2),
-            'effort': effort, 'automation': automation, 'automation_label': AUTOMATION[automation]}
+            'effort': effort, 'automation': automation, 'automation_label': AUTOMATION[automation],
+            **({'review_basis': review_basis} if review_basis is not None else {})}
 
 
 # 週次の自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）は別に許可する。
@@ -599,7 +600,8 @@ def cloudflare_candidate(observation):
                 f'公式仕様・料金・更新履歴の未完了項目 {observation.get("pending_count", 0)}件（適用保留 {deferred}件）、取得失敗 {errors}件。',
                 '公式資料の差分と現在の構成を照合し、費用・権限・利用条件を確認する。コードや規約の改善候補はrun-cross-reviewへ渡し、既存の公開検収で確かめる。',
                 '未判断項目数・検収済みの記録・公式資料の取得状態',
-                evidence, impact=0.8, confidence=1.0, urgency=0.8, effort='medium', automation='semi')
+                evidence, impact=0.8, confidence=1.0, urgency=0.8, effort='medium', automation='semi',
+                review_basis=[sorted(row['id'] for row in changes), observation['status'], bool(errors), remote_failed])
 
 
 def form_journey_candidate(analysis, end):
@@ -953,7 +955,7 @@ def visitor_candidates(profile, configured):
                            '対象ページが依頼者の疑問に答えているか確認し、公開済みの実践例や相談への導線を点検します。変更後の同じ区分の訪問・反応を比較します。',
                            '同一地域・流入チャネルの入口セッションとエンゲージメント',
                            [dates, f'GA4 実測{report["days"]["ok"]}日', reason],
-                           impact=0.6, confidence=0.65, urgency=0.4, effort='small', automation='manual'))
+                           impact=0.6, confidence=0.65, urgency=0.4, effort='small', automation='manual', review_basis=[group, path]))
     hours = ga['hours']
     timing = period['timing']
     if 'GA4' in configured and hours['days']['ok'] >= 7 and hours['total'] >= 20 and timing['timezone']:
@@ -965,7 +967,7 @@ def visitor_candidates(profile, configured):
                            '公開頻度を維持し、候補の時間帯と別の時間帯で同種の発信を比較します。訪問・閲覧・相談への反応を観測します。',
                            '時間帯別訪問開始数・相談につながる反応',
                            [dates, f'GA4実測{hours["days"]["ok"]}日', f'{label} {slots[peak]:g}件'],
-                           impact=0.5, confidence=0.6, urgency=0.4, effort='small', automation='manual'))
+                           impact=0.5, confidence=0.6, urgency=0.4, effort='small', automation='manual', review_basis=[label, timing['timezone']]))
     search = period['search']['country_device_queries']
     if 'Search Console' in configured and search['days']['ok'] >= 7 and search['total'] >= 50:
         row = next((row for row in search['rows'] if row['impressions'] >= 20 and row['keys'][2].strip()), None)
@@ -976,7 +978,7 @@ def visitor_candidates(profile, configured):
                                reason, '検索語と掲載ページの対応を確認し、読者の疑問に関連する公開済みの実践や説明を点検します。同じ検索条件で再観測します。',
                                '同一検索語・国・端末の表示回数とクリック数',
                                [f'{period["search_start"]}〜{period["search_end"]}', f'Search Console実測{search["days"]["ok"]}日', reason],
-                               impact=0.6, confidence=0.65, urgency=0.4, effort='small', automation='manual'))
+                               impact=0.6, confidence=0.65, urgency=0.4, effort='small', automation='manual', review_basis=[country, device, query]))
     return result
 
 
@@ -1036,7 +1038,8 @@ def search_recovery_candidate(cycle, day):
                     '専用ブラウザーのログイン・本人確認・接続状態を確認し、未確認だった同じ質問だけ再試行します。',
                     'Web版AI・Google検索の取得済み質問数',
                     [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in missing],
-                    impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='semi')
+                    impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='semi',
+                    review_basis=sorted(row['provider'] for row in missing))
     return None
 
 
@@ -1112,7 +1115,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    f'{findings.get("reference", "参考サイト")}との照合で、公開情報の追加確認が必要な項目 {len(unresolved)}件。',
                                    '公開可能な実例・測定条件・第三者の開催情報を照合し、公開許可と根拠が揃ったものをサービスや実践記録に反映します。検索登録後に同一質問と相談の実測を比較します。',
                                    '根拠と公開条件を確認した事例数・同一質問での引用',
-                                   [f'{row["title"]}・{row.get("gap", "根拠の再確認")}' for row in unresolved], impact=0.8, confidence=0.8, urgency=0.6, effort='medium', automation='manual'))
+                                   [f'{row["title"]}・{row.get("gap", "根拠の再確認")}' for row in unresolved], impact=0.8, confidence=0.8, urgency=0.6, effort='medium', automation='manual',
+                                   review_basis=sorted([row['title'], row.get('gap', '')] for row in unresolved)))
     candidate = cloudflare_candidate(cloudflare)
     if candidate:
         candidate_rows.append(candidate)
@@ -1157,7 +1161,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    f'直近30日の原文照合記録がある情報源 {compared}件。新規・条件差・再確認が必要な情報源 {pending_total}件のうち、優先候補 {len(competitor_queue)}件を表示しています。',
                                    '媒体・質問・順位・出典の原文を確認して、他社の対象者・条件・実績・専門性・違い・外部評価を自社の確定情報と照合します。自社の新規情報は本人へ質問し、公開可否を確認します。',
                                    '原文の照合件数・確認した不足情報・同条件の再観測',
-                                   [f'{row["url"]}・{row.get("reason", "原文の照合")}' for row in competitor_queue], impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi'))
+                                   [f'{row["url"]}・{row.get("reason", "原文の照合")}' for row in competitor_queue], impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi',
+                                   review_basis=sorted(row['url'] for row in competitor_queue)))
     recommendations = rank(candidate_rows)
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
               'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},

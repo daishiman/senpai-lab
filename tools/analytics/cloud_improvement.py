@@ -448,10 +448,16 @@ def run(env):
     fetch = lambda url, body: request_api(url, body, credentials.token)
     catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text())
     ga_end, search_end, results = collect_confirmed(client, database, HISTORY, config, now, fetch, catalog)
-    publish_audience_reviews(client, database, HISTORY, now, ga_end, search_end)
+    audience_review_state = 'ready'
+    try:
+        publish_audience_reviews(client, database, HISTORY, now, ga_end, search_end)
+    except ERRORS:
+        audience_review_state = 'unavailable'
+        print('訪問者の確認待ちの保存に失敗。判断資料の作成を継続します。')
     analysis = analyze(ORIGIN, search_end, ga_end)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     evidence = packet(client, database, now, analysis, results, commit)
+    evidence['audience_review_state'] = audience_review_state
     # 通知工程は独立したステップ。失敗・タイムアウト時も確定集計の保存を続ける。
     try:
         indexnow = json.loads(env.get('SENPAI_INDEXNOW_RESULT') or '{}')

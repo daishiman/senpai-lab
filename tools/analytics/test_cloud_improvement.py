@@ -330,6 +330,10 @@ class CloudImprovementTests(TestCase):
              patch.object(cloud, 'Cloudflare', return_value=self.store), patch.object(cloud, 'collect_confirmed', return_value=(DAY, DAY, {})), \
              patch.object(cloud, 'practice_snapshot', return_value=[]), patch.object(cloud, 'weekly_snapshot', return_value={'date': '2026-12-22', 'sources': []}), patch.object(cloud, 'analyze',return_value={'opportunities':[], 'scopes':{}}), patch.object(cloud, 'priority_search', return_value={'status':'no_rows'}), patch.object(cloud, 'send_packet',return_value='sent'):
             self.assertEqual(cloud.run(env),0)
+            with patch.object(cloud, 'publish_audience_reviews', side_effect=ValueError('fixture')):
+                self.assertEqual(cloud.run(env),0)
+            packet_row = self.store.db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='cloud_improvement' AND record_key LIKE 'evidence:%'").fetchone()
+            self.assertEqual(json.loads(packet_row[0])['audience_review_state'],'unavailable')
             bad = dict(env, SENPAI_HOURLY_GOOGLE=json.dumps({'config': CONFIG,'credentials': {'type':'authorized_user','scopes': []}}))
             with self.assertRaises(ValueError):cloud.run(bad)
         with patch.object(cloud,'run',return_value=0):self.assertEqual(cloud.main(),0)

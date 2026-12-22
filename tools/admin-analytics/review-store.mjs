@@ -29,27 +29,36 @@ function validEvent(row) {
 
 async function analyticsItems(db) {
   const result = await db.prepare("SELECT payload_json FROM monitor_snapshots WHERE kind='admin_review_event' ORDER BY updated_at DESC").all();
-  return (result.results ?? []).map(row => {
-    const event = JSON.parse(row.payload_json).detail;
-    if (!validEvent(event)) throw new Error('確認対象の形式が不正です');
-    return event;
-  });
+  const items = [];
+  let invalid = 0;
+  for (const row of result.results ?? []) {
+    try {
+      const event = JSON.parse(row.payload_json).detail;
+      if (!validEvent(event)) throw new Error('確認対象の形式が不正です');
+      items.push(event);
+    } catch {
+      invalid++;
+    }
+  }
+  return { items, invalid };
 }
 
 export async function loadReviews(env) {
   const db = env.ADMIN_CONTACTS;
   const groups = Object.fromEntries(KINDS.map(kind => [kind, []]));
   const unavailable = [];
+  let invalid = 0;
   // 一部の収集障害が発生しても、取得できた項目の確認には進める。
   const settled = await Promise.allSettled([
     ...['contacts', 'people'].map(kind => contactItems(db, kind)),
     (async () => {
-      const [items, acknowledgements] = await Promise.all([
+      const [recorded, acknowledgements] = await Promise.all([
         analyticsItems(env.ANALYTICS_HISTORY_DB),
         (async () => db.prepare("SELECT kind,item_key AS key,revision FROM admin_review_ack WHERE kind IN ('audience','actions','system','improvements')").all())(),
       ]);
       const acknowledged = new Set((acknowledgements.results ?? []).map(identity));
-      return items.filter(item => !acknowledged.has(identity(item)));
+      invalid = recorded.invalid;
+      return recorded.items.filter(item => !acknowledged.has(identity(item)));
     })(),
   ]);
   for (let index = 0; index < settled.length; index++) {
@@ -58,7 +67,7 @@ export async function loadReviews(env) {
     if (result.status === 'rejected') unavailable.push(...target);
     else for (const item of result.value) groups[item.kind].push(item);
   }
-  return { groups, counts: Object.fromEntries(KINDS.map(kind => [kind, groups[kind].length])), unavailable };
+  return { groups, counts: Object.fromEntries(KINDS.map(kind => [kind, groups[kind].length])), unavailable, invalid };
 }
 
 export async function acknowledgeReview(form, env) {
