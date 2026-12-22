@@ -5,6 +5,11 @@
   },
   "youtube": [
     {
+      "title": "AIの仕組みはすぐ作れるのに、なぜ3ヶ月？",
+      "publishedAt": "2026-12-22T09:06:11+00:00",
+      "url": "https://www.youtube.com/watch?v=NMPWoNndzPw"
+    },
+    {
       "title": "Geminiの成功例をChatGPTで再現するには",
       "publishedAt": "2026-12-21T09:05:38+00:00",
       "url": "https://www.youtube.com/watch?v=YA_m3te33ow"
@@ -48,14 +53,15 @@
       "title": "大きな目標に挑戦したら、僕の行動が変わった",
       "publishedAt": "2026-12-13T09:05:30+00:00",
       "url": "https://www.youtube.com/watch?v=mgDEJ_J_2DA"
-    },
-    {
-      "title": "AIイベントのアンケートで見えた次回の改善点",
-      "publishedAt": "2026-12-12T09:05:19+00:00",
-      "url": "https://www.youtube.com/watch?v=zeeK-gRb-5I"
     }
   ],
   "note": [
+    {
+      "title": "AIに頼んでも、一発で求めていたものは、まず出ない。なぜ使えるまで最低3ヶ月かかるのか",
+      "publishedAt": "2026-12-21T23:51:53+00:00",
+      "url": "https://note.com/ishida_man/n/ncc6f82176bb8",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/353008180/rectangle_large_type_2_82c68b6dcef57974886c49db33a5607f.png?width=800"
+    },
     {
       "title": "同じ指示を出しても、メインで使っているAIだけうまいこといかない。分析で差をなくすやり方",
       "publishedAt": "2026-12-20T22:17:56+00:00",
@@ -109,12 +115,6 @@
       "publishedAt": "2026-12-10T22:03:23+00:00",
       "url": "https://note.com/ishida_man/n/n4de67ae7220f",
       "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/347308595/rectangle_large_type_2_ad9283c652503193a3a65cb12c23537f.png?width=800"
-    },
-    {
-      "title": "1日に1人と会うことさえ、到底できないと思っていた。会えたとき、告知より先に聞いたこと",
-      "publishedAt": "2026-12-09T21:59:17+00:00",
-      "url": "https://note.com/ishida_man/n/n96b18de2ead4",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/346832815/rectangle_large_type_2_5ce2b6cbcfdd4dc3ad967e4d6e2174e5.png?width=800"
     }
   ]
 }

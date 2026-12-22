@@ -199,6 +199,25 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(fetch.call_count, 2)
         self.assertEqual(self.snapshot.read_bytes(), self.original)
 
+    def test_personal_revenue_goals_are_removed_from_current_and_preserved_posts(self):
+        self.previous['youtube'] = [
+            {**self.previous['youtube'][0], 'title': '年商１億円を目指す'},
+            {**self.previous['youtube'][0], 'title': '売上の集計をAIで効率化'},
+        ]
+        self.snapshot.write_text(json.dumps(self.previous), encoding='utf-8')
+        notes = [
+            {**self.posts['note'][0], 'title': '月商830万円への挑戦'},
+            {**self.posts['note'][0], 'title': '年商は１億円を目指す'},
+            {**self.posts['note'][0], 'title': '目標月商：830万円'},
+            {**self.posts['note'][0], 'title': '業務自動化の料金について'},
+            {**self.posts['note'][0], 'title': '1億円を目指す'},
+        ]
+        with patch.object(refresh, 'cache_note_thumbnails'):
+            refresh.save_snapshot(self.profiles, {'note': notes})
+        saved = json.loads(self.snapshot.read_text())
+        self.assertEqual([item['title'] for item in saved['youtube']], ['売上の集計をAIで効率化'])
+        self.assertEqual([item['title'] for item in saved['note']], ['業務自動化の料金について'])
+
     def test_production_transient_failure_preserves_matching_public_media(self):
         origin = "https://example.invalid"
         error = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
