@@ -19,7 +19,7 @@ from aio_competitor import summarize_competitors, web_quality, competitor_findin
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
 from ai_review import included_allowance, subscription_env
-from operating_schedule import SEARCH_HOURS, SEARCH_DAILY_FROM, DAILY_HOUR, search_hours, search_rotation_index
+from operating_schedule import SEARCH_HOURS, DAILY_HOUR, search_hours, search_rotation_index
 
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from aio調査 import SEARCH_MODELS, observe, provider_command
@@ -50,8 +50,9 @@ def ranking_goals(root=ROOT):
     business = data['businessWeb']
     business_fixed = business['fixed']
     pairs = business['rotationPairs']
+    pairs_per_round = business['pairsPerRound']
     if not isinstance(business_fixed, list) or not business_fixed or not pairs or any(
-            not isinstance(pair, list) or len(pair) != 2 for pair in pairs):
+            not isinstance(pair, list) or len(pair) != 2 for pair in pairs) or type(pairs_per_round) is not int or not 1 <= pairs_per_round <= len(pairs):
         raise ValueError('企業向け検索語の固定・巡回設定を確認してください')
     business_ids = [*business_fixed, *(identifier for pair in pairs for identifier in pair)]
     if len(set(business_ids)) != len(business_ids) or any(identifier not in focused for identifier in business_ids):
@@ -68,7 +69,7 @@ def ranking_goals(root=ROOT):
     return {'web': [{'id': identifier, 'query': catalog[identifier]['検索語']} for identifier in identifiers],
             'secondaryWeb': secondary, 'evaluationWeb': [identifier for identifier in evaluation if identifier not in identifiers],
             'businessWeb': {'startOn': date.fromisoformat(business['startOn']), 'fixed': business_fixed,
-                            'rotationPairs': pairs, 'only': business_only},
+                            'rotationPairs': pairs, 'pairsPerRound': pairs_per_round, 'only': business_only},
             'startOn': date.fromisoformat(goals['startOn']), 'stableDays': goals['stableDays']}
 
 
@@ -134,6 +135,7 @@ PLAN_VERSION = 'akashi-hyogo-case-focus-20261221'
 QUALITY_PLAN_VERSION = PLAN_VERSION + '-aio-quality'
 DAILY_PLAN_VERSION = QUALITY_PLAN_VERSION + '-daily'
 BRAND_DAILY_START = date(2026, 12, 22)
+TOKYO_SEARCH_START = date(2026, 12, 23)
 BRAND_DAILY_PLAN_VERSION = DAILY_PLAN_VERSION + '-brand-service'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode', 'copilot-web')
@@ -242,10 +244,11 @@ def plan(root, day, hour):
         # 最重点語を先に観測し、既存の固定・地域巡回も維持する。
         web = list(dict.fromkeys([*RANKING_WEB_IDS, *web, *SECONDARY_WEB_IDS]))
     if day >= BUSINESS_WEB['startOn']:
-        # 固定の自動化2語に加え、同じ業務目的の明石・兵庫の語を毎回2組確認する。
+        # 固定の自動化2語に加え、同じ業務目的の明石・兵庫の語を毎回指定数確認する。
         pairs = BUSINESS_WEB['rotationPairs']
-        offset = search_rotation_index(day, hour) * 2
-        rotated = [identifier for step in range(min(2, len(pairs))) for identifier in pairs[(offset + step) % len(pairs)]]
+        count = BUSINESS_WEB['pairsPerRound']
+        offset = search_rotation_index(day, hour) * count
+        rotated = [identifier for step in range(count) for identifier in pairs[(offset + step) % len(pairs)]]
         web = list(dict.fromkeys([*web, *BUSINESS_WEB['fixed'], *rotated]))
     return ai, web
 
@@ -255,15 +258,18 @@ def slot(now):
 
 
 def plan_version_for(day):
+    reduced = len(search_hours(day)) == 1
     if day >= BRAND_DAILY_START:
-        version = BRAND_DAILY_PLAN_VERSION if day >= SEARCH_DAILY_FROM else QUALITY_PLAN_VERSION + '-brand-service'
+        version = BRAND_DAILY_PLAN_VERSION if reduced else QUALITY_PLAN_VERSION + '-brand-service'
     elif day < QUALITY_START:
         version = PLAN_VERSION
     else:
-        version = QUALITY_PLAN_VERSION if day < SEARCH_DAILY_FROM else DAILY_PLAN_VERSION
+        version = DAILY_PLAN_VERSION if reduced else QUALITY_PLAN_VERSION
     if day >= RANKING_GOALS['startOn']:
         version += '-ranking-goals-efficiency'
-    return version + '-regional-business-web' if day >= BUSINESS_WEB['startOn'] else version
+    if day >= BUSINESS_WEB['startOn']:
+        version += f'-regional-business-web-{BUSINESS_WEB["pairsPerRound"]}'
+    return version + '-tokyo-device' if day >= TOKYO_SEARCH_START else version
 
 
 def access_limited(reason):
@@ -348,6 +354,43 @@ def clean_web_context(context, provider):
             and context.get('personalization') == ('disabled-requested' if provider == 'google' else 'fresh-session'))
 
 
+TOKYO_CITY = re.compile(r'東京都|東京|\bTokyo\b', re.I)
+DEVICE_LOCATION = re.compile(r'(?:デバイス(?:の位置情報)?に基づく|端末(?:の位置情報)?に基づく|(?:From|Based on) your device)', re.I)
+OTHER_LOCATION = re.compile(r'IP\s*アドレス|IP address|過去のアクティビティ|past activity', re.I)
+
+
+def tokyo_location_proof(text):
+    """同一の東京所在地とデバイス由来表示。次行は情報源の文言だけを許容する。"""
+    if not isinstance(text, str) or OTHER_LOCATION.search(text):
+        return False
+    lines = text.splitlines()
+    if len(lines) == 1:
+        return bool(TOKYO_CITY.search(text) and DEVICE_LOCATION.search(text))
+    return (len(lines) == 2 and bool(TOKYO_CITY.search(lines[0]))
+            and DEVICE_LOCATION.fullmatch(lines[1].strip(' -–—・:：')) is not None)
+
+
+def tokyo_context(context):
+    return (clean_web_context(context, 'google') and context.get('city_requested') == '東京'
+            and context.get('location_method') == 'simulated-device'
+            and tokyo_location_proof(context.get('location_text')))
+
+
+def valid_web_context(context, provider, folder):
+    if not clean_web_context(context, provider):
+        return False
+    if provider != 'google':
+        return True
+    status = read(folder / 'status.json', {})
+    version = status.get('plan_version') if isinstance(status, dict) else None
+    if isinstance(version, str) and version:
+        return not version.endswith('-tokyo-device') or tokyo_context(context)
+    # 新しい日付の定点で状態ファイルが欠損・破損しても、位置未確認を受理しない。
+    if re.fullmatch(r'\d{4}-\d{2}-\d{2}', folder.parent.name) and folder.parent.name >= TOKYO_SEARCH_START.isoformat():
+        return tokyo_context(context)
+    return True
+
+
 def observed_web_record(path, row):
     """検索語とIDが一致し、結果を取得できた保存済み観測だけを使う。"""
     record = read(path, {})
@@ -356,7 +399,7 @@ def observed_web_record(path, row):
     if is_bing != record_bing:
         return None
     provider = path.name.split('-', 1)[0]
-    if provider in WEB_DIRECT_PROVIDERS and not clean_web_context(record.get('search_context') if isinstance(record, dict) else None, provider):
+    if provider in WEB_DIRECT_PROVIDERS and not valid_web_context(record.get('search_context') if isinstance(record, dict) else None, provider, path.parent):
         return None
     if (isinstance(record, dict) and record.get('status') == 'observed'
             and record.get('query_id') == row['検索ID'] and record.get('query') == row['検索語']
@@ -507,7 +550,7 @@ def retain_browser_records(target, mode, rows, response):
         row = expected.get(identifier)
         if row is None or record.get(text_key) != row[question_key]:
             continue
-        if mode in WEB_DIRECT_PROVIDERS and not clean_web_context(record.get('search_context'), mode):
+        if mode in WEB_DIRECT_PROVIDERS and not valid_web_context(record.get('search_context'), mode, target):
             continue
         observation = target / f'{mode}-{identifier}.json'
         already_observed = observed_web_record(observation, row) if is_web else reusable(observation, row)
@@ -590,6 +633,10 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     if previous and (set(previous.get('questions', [])) - MONITORED_QUESTION_IDS or set(previous.get('web_queries', [])) - MONITORED_WEB_IDS):
         return previous
     plan_version = plan_version_for(day)
+    if (previous and day >= TOKYO_SEARCH_START
+            and not str(previous.get('plan_version', '')).endswith('-tokyo-device')):
+        # 旧条件の記録を同日内の東京観測で上書きしない。
+        return previous
     if 'questions' in previous and 'web_queries' in previous:
         qids, sids = previous['questions'], previous['web_queries']
         plan_version = previous.get('plan_version')
@@ -856,22 +903,25 @@ def summarize(history, origin, day, root=ROOT):
                      'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version'), 'mode': mode})
     latest, timelines = {}, {}
     for row in rows:
-        key = (row['provider'],row['id'])
+        old_location = row['provider'] == 'google' and day >= TOKYO_SEARCH_START and not tokyo_context(row.get('search_context'))
+        key = (row['provider'], row['id'], old_location)
         latest[key] = {key: value for key, value in row.items() if key not in ('answer', 'official_urls', 'quality', 'web_sources', 'buyer_query', 'web_observation_id')}
         if row.get('quality'):
             latest[key]['quality'] = {k: v for k, v in row['quality'].items() if k not in ('evidence', 'source_urls')}
-        timelines.setdefault(key, []).append({k:row[k] for k in ('date','slot','hit','target_hit','position','citation_position','candidate_position') if k in row})
+        timelines.setdefault(key, []).append({k:row[k] for k in ('date','slot','hit','target_hit','position','citation_position','candidate_position','search_context','plan_version') if k in row})
     for key, row in latest.items():
         row['history'] = timelines[key][-12:]
     daily = read(history / 'search-cycle' / day.isoformat() / 'status.json', {}) or {}
-    current = [row for row in latest.values() if row['id'] in (MONITORED_QUESTION_IDS if row['kind'] == 'ai' else MONITORED_WEB_IDS)]
+    current = [row for key, row in latest.items() if not key[2] and row['id'] in (MONITORED_QUESTION_IDS if row['kind'] == 'ai' else MONITORED_WEB_IDS)]
     legacy = [row for row in latest.values() if row not in current]
     verification = read(history / 'verification/web-ui-search-20261220/status.json', {}) or read(history / 'verification/regional-buyer-search-20261219/status.json', {}) or {}
+    # 東京指定以降の現行Google集計は、東京のデバイス位置の確認済み結果だけ。過去の時刻別記録は保持する。
+    comparable_rows = [row for row in rows if row['provider'] != 'google' or day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context'))]
     focus_results = []
     for cluster in PRIORITY_INTENTS:
         focus = cluster['focus']
         for provider in (*WEB_DIRECT_PROVIDERS, 'web', *PROVIDERS):
-            group = [row for row in rows if row['provider'] == provider and row['id'] in focus['web' if row['kind'] == 'web' else 'ai']]
+            group = [row for row in comparable_rows if row['provider'] == provider and row['id'] in focus['web' if row['kind'] == 'web' else 'ai']]
             focus_results.append({'cluster': cluster['intent'], 'path': cluster['primaryPath'], 'provider': provider,
                                   'observed': len(group), 'hits': sum(row['hit'] for row in group) if group else None,
                                   'target_hits': sum(row['target_hit'] for row in group) if group else None,
@@ -879,15 +929,16 @@ def summarize(history, origin, day, root=ROOT):
     regional_results = []
     for region in ('明石', '神戸', '兵庫県'):
         for provider in (*WEB_DIRECT_PROVIDERS, 'web', *PROVIDERS):
-            group = [row for row in rows if row['provider'] == provider and region_label(row['query']) == region]
+            group = [row for row in comparable_rows if row['provider'] == provider and region_label(row['query']) == region]
             ranked = [observed_rank(row) for row in group]
             checked = [rank for rank in ranked if rank is not None]
             regional_results.append({'region': region, 'provider': provider, 'observed': len(group),
                 'hits': sum(row['hit'] for row in group) if group else None,
                 'rank_checked': len(checked), 'unlisted': sum(not row['hit'] for row in group) if group else None,
                 'top': sum(rank == 1 for rank in checked) if checked else None})
-    competitor_candidates = summarize_competitors(observations(history, origin, day, root, days=30))
-    return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'scheduled_hours': list(search_hours(day)), 'runs': runs,
+    competitor_candidates = summarize_competitors(row for row in observations(history, origin, day, root, days=30)
+        if row['provider'] != 'google' or day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context')))
+    return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'google_search_city': '東京' if day >= TOKYO_SEARCH_START else None, 'scheduled_hours': list(search_hours(day)), 'runs': runs,
             'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
                      'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(bing_fixed_for(day)), 'copilot_questions': [*COPILOT_FIXED, *([brand_service_review.QUESTION_ID] if day >= BRAND_DAILY_START else [])]}},
             'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai'], planned_ai),

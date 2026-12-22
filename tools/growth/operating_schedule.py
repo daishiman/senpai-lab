@@ -3,7 +3,9 @@ from datetime import date, timedelta
 
 
 START = date(2026, 12, 21)
-SEARCH_DAILY_FROM = START + timedelta(days=7)
+# 2026-12-23の本人指定。上位表示の実測が揃うまで3回の集中観測を続ける。
+# 順位・AI引用を評価して通常運用への切替日を決めたときだけ設定する。
+SEARCH_DAILY_FROM = None
 ARTICLE_NORMAL_FROM = START + timedelta(days=30)
 ARTICLE_LAST_INTENSIVE = START + timedelta(days=27)
 FIRST_WEEKLY = ARTICLE_NORMAL_FROM + timedelta(days=(-ARTICLE_NORMAL_FROM.weekday()) % 7)
@@ -12,12 +14,12 @@ DAILY_HOUR = 13
 
 
 def search_hours(day):
-    return SEARCH_HOURS if day < SEARCH_DAILY_FROM else (DAILY_HOUR,)
+    return (DAILY_HOUR,) if SEARCH_DAILY_FROM is not None and day >= SEARCH_DAILY_FROM else SEARCH_HOURS
 
 
 def search_rotation_index(day, hour):
     """1日1回に移っても巡回対象を毎日一つずつ進める。"""
-    if day < SEARCH_DAILY_FROM:
+    if SEARCH_DAILY_FROM is None or day < SEARCH_DAILY_FROM:
         return day.toordinal() * len(SEARCH_HOURS) + SEARCH_HOURS.index(hour)
     return SEARCH_DAILY_FROM.toordinal() * len(SEARCH_HOURS) + (day - SEARCH_DAILY_FROM).days
 
@@ -54,7 +56,7 @@ def schedule_summary(day, *, article_decided_today=False):
     while not article_due(next_article):
         next_article += timedelta(days=1)
     return {
-        'start': START.isoformat(), 'search_daily_from': SEARCH_DAILY_FROM.isoformat(),
+        'start': START.isoformat(), 'search_daily_from': SEARCH_DAILY_FROM.isoformat() if SEARCH_DAILY_FROM else None,
         'article_normal_from': ARTICLE_NORMAL_FROM.isoformat(),
         'article_interval': 3 if START <= day < ARTICLE_NORMAL_FROM else 7,
         'next_article': next_article.isoformat(), 'theme': article_theme(day),

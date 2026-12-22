@@ -1,6 +1,9 @@
 from datetime import datetime
+from hashlib import sha256
 import json
 from pathlib import Path
+import plistlib
+import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -9,6 +12,7 @@ from unittest.mock import patch
 import improve
 import insights
 import search_cycle as c
+import daily_editorial
 from monitor_common import JST, write_json
 
 NOW = datetime(2026,12,19,21,30,tzinfo=JST)
@@ -21,6 +25,42 @@ class CycleTest(unittest.TestCase):
         self.path=Path(tmp.name);self.private=self.path/'private';self.private.mkdir()
         self.history=self.path/'history';self.history.mkdir()
         self.analysis={'origin':ORIGIN,'end':'2026-12-16','opportunities':[], 'scopes':{},'traffic':[]}
+
+    def folder(self):
+        path=self.history/'search-cycle'/NOW.date().isoformat()/'editorial'
+        path.mkdir(parents=True,exist_ok=True)
+        return path
+
+    def publication_fixture(self, decision='existing_article', path='/articles/example/'):
+        text='確認した情報から成果物を考え、完成の条件を決めてから業務を進めます。'
+        source={'medium':'note','status':'confirmed','key':'note:/owner/n/n123456',
+                'url':'https://note.com/owner/n/n123456','title':'仕事を確認する','publishedAt':NOW.replace(hour=7).isoformat(),
+                'text':text,'textHash':sha256(text.encode()).hexdigest()}
+        snapshot={'observed_at':NOW.isoformat(),'window_days':30,'status':'complete','media':{},'sources':[source],
+                  'missing':[],'excluded':[]}
+        proposal={'decision':decision,'recommendation_id':'r1','path':path,'gap':'仕事の進め方の条件が不足しています。',
+                  'proposal':'業務を進める前に完成条件と成果物を確認し、判断の手順を明確にしておきます。',
+                  'heading':'仕事の完成条件を確認する','question':'','faq_id':'',
+                  'faq_reason':'既存本文に具体的な進め方を追記する方が適しています。','reason':'原典に具体的な手順がある。',
+                  'evidence':[{'key':source['key'],'quote':text}]}
+        review={'passed':True,'reason':'公開原典との一致を確認した。','checks':dict.fromkeys(daily_editorial.CHECKS,True)}
+        return snapshot,proposal,review
+
+    def put_attempt(self, folder, proposal, review):
+        for role,value,provider in (('proposal',proposal,'codex'),('review',review,'claude')):
+            place=folder/'attempts/1'/role
+            place.mkdir(parents=True,exist_ok=True)
+            write_json(place/'result.json',value)
+            write_json(place/'provider.json',{'provider':provider})
+
+    def ready_record(self, proposal, review, snapshot):
+        folder=self.folder()
+        record={'status':'ready','reviewed_by':['codex','claude'],'proposal':proposal,'review':review,'attempt':1,
+                'observed_at':snapshot['observed_at'],'input_version':'a'*64,
+                'evidence':[{'url':snapshot['sources'][0]['url']}]}
+        self.put_attempt(folder,proposal,review)
+        write_json(folder/'status.json',record)
+        return record
 
     def test_subscription_fallback_is_structured(self):
         folder=self.path/'draft'
@@ -58,7 +98,7 @@ class CycleTest(unittest.TestCase):
             self.assertEqual(sync.call_count,1)
             _, result=c.sync_dashboard(self.path,self.history,self.private,ORIGIN,NOW,do_sync=False)
             self.assertIsNone(result)
-        with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value={'status':'partial','detail':'一部取得'}),              patch.object(c,'sync_dashboard',return_value=(self.analysis,None)) as sync,patch.object(c,'improve_day',return_value={'status':'skipped','detail':'保留'}):
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value={'status':'partial','detail':'一部取得'}),              patch.object(c,'sync_dashboard',return_value=(self.analysis,None)) as sync,patch.object(c,'improve_day',return_value={'status':'skipped','detail':'保留'}),patch.object(c,'collect_publications',return_value={'status':'partial'}):
             self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-round',no_sync=True),1)
             self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',prepare_only=True),0)
             self.assertEqual(sync.call_count,3)
@@ -76,11 +116,50 @@ class CycleTest(unittest.TestCase):
 
     def test_failed_search_refresh_does_not_use_stale_data_for_improvement(self):
         with patch.object(c, 'settings', return_value=CONF), patch('measurements.refresh_search', return_value=1), \
-                patch.object(c, 'sync_dashboard', return_value=(self.analysis, True)), patch.object(c, 'improve_day') as improve_day:
+                patch.object(c, 'sync_dashboard', return_value=(self.analysis, True)), patch.object(c, 'improve_day') as improve_day, \
+                patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect, patch.object(c,'review_publications') as review:
             self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve'), 1)
             improve_day.assert_not_called()
+            collect.assert_called_once()
+            self.assertTrue(review.call_args.kwargs['prepare_only'])
         status = json.loads((self.history / 'search-cycle' / NOW.date().isoformat() / 'status.json').read_text())
         self.assertEqual(status['status'], 'pending')
+
+    def test_publication_snapshot_only_shares_public_source_fields(self):
+        original = {'observed_at': NOW.isoformat(), 'window_days': 30, 'status': 'partial', 'media': {},
+                    'sources': [], 'missing': [], 'excluded': [{'title': '非掲載の情報'}]}
+        with patch('daily_sources.collect_latest', return_value=original), patch.object(c, 'publication_vault', return_value=None):
+            self.assertEqual(c.collect_publications(self.history, self.private, ORIGIN, NOW), original)
+        folder = self.history/'search-cycle'/NOW.date().isoformat()/'editorial'
+        self.assertEqual(json.loads((folder/'snapshot.json').read_text())['excluded'], original['excluded'])
+        self.assertNotIn('excluded', json.loads((folder/'cloud-sources.json').read_text()))
+
+    def test_editorial_completion_requires_public_text_and_source_link(self):
+        folder = self.folder()
+        path = folder/'status.json'
+        snapshot,proposal,review=self.publication_fixture()
+        url=snapshot['sources'][0]['url']
+        self.ready_record(proposal,review,snapshot)
+        body = f'<link rel="canonical" href="{ORIGIN}/articles/example/"><main><section><p>{proposal["proposal"]}</p></section></main>'
+        with patch('public_checks.fetch',return_value=(body.encode(),'text/html',{})):
+            c.reconcile_published_editorial(self.history,ORIGIN,NOW)
+        self.assertEqual(json.loads(path.read_text())['status'],'ready')
+        wrong=body.replace('</main>',f'<section><a href="{url}">別の話の出典</a></section></main>')
+        with patch('public_checks.fetch',return_value=(wrong.encode(),'text/html',{})):
+            c.reconcile_published_editorial(self.history,ORIGIN,NOW)
+        self.assertEqual(json.loads(path.read_text())['status'],'ready')
+        nested=wrong.replace('<main>','<main><section>').replace('</main>','</section></main>')
+        hidden=body.replace('</section>',f'<div hidden><a href="{url}">非表示の原典</a></div></section>')
+        for misleading in (nested,hidden):
+            with patch('public_checks.fetch',return_value=(misleading.encode(),'text/html',{})):
+                c.reconcile_published_editorial(self.history,ORIGIN,NOW)
+            self.assertEqual(json.loads(path.read_text())['status'],'ready')
+        body = body.replace('</section>',f'<a href="{url}">原典</a></section>')
+        with patch('public_checks.fetch',return_value=(body.encode(),'text/html',{})):
+            c.reconcile_published_editorial(self.history,ORIGIN,NOW)
+        self.assertEqual(json.loads(path.read_text())['status'],'published')
+        action = json.loads(next((self.history/'operations').glob('action-*.json')).read_text())
+        self.assertEqual((action['status'],action['input_version']),('completed','a'*64))
 
     def test_digest_reviews_only_actual_same_question_records(self):
         folder = self.history / 'aio/intraday/2026-12-19/13'
@@ -96,6 +175,203 @@ class CycleTest(unittest.TestCase):
                 patch.object(c.brand_service_review,'review_day',return_value={'status':'reviewed'}) as run:
             self.assertEqual(c.evaluate_service_answers(self.path,self.history,ORIGIN,NOW,CONF),{'status':'reviewed'})
         self.assertEqual(run.call_args.args[4],[record])
+
+    def test_explicit_provider_does_not_replace_independent_evaluation(self):
+        where=self.path/'codex'
+        def write_model(folder,*_):
+            folder.mkdir(parents=True,exist_ok=True)
+            write_json(folder/'result.json',{'decision':'apply'})
+            return {'decision':'apply'}
+        with patch.object(c,'allowed',return_value=(True,'通常契約')) as allowance,patch('weekly_readings.ai_json',side_effect=write_model):
+            c.daily_ai_json(where,'public facts',{},CONF,provider='codex')
+            allowance.assert_called_once_with('codex',CONF)
+        self.assertEqual(json.loads((where/'provider.json').read_text())['provider'],'codex')
+        with patch.object(c,'allowed',return_value=(False,'未確認')) as allowance,self.assertRaises(ValueError):
+            c.daily_ai_json(where,'public facts',{},CONF,provider='codex')
+        allowance.assert_called_once_with('codex',CONF)
+        with patch.object(c,'allowed',return_value=(True,'通常契約')) as allowance, \
+                patch.object(c.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout='{"structured_output":{"passed":true}}')):
+            c.daily_ai_json(self.path/'claude','public facts',{},CONF,provider='claude')
+            allowance.assert_called_once_with('claude',CONF)
+        with self.assertRaises(ValueError):
+            c.daily_ai_json(where,'public facts',{},CONF,provider='grok')
+
+    def test_publication_vault_resolves_existing_weekly_agent_and_missing_setting(self):
+        vault=self.path/'vault'
+        vault.mkdir()
+        with patch.object(c,'settings',return_value={'vault':str(vault)}):
+            self.assertEqual(c.publication_vault(self.private),vault)
+        agent=self.path/'Library/LaunchAgents/jp.senpai-lab.weekly-readings.plist'
+        agent.parent.mkdir(parents=True)
+        with patch.object(c,'settings',return_value={}),patch.object(Path,'home',return_value=self.path):
+            self.assertIsNone(c.publication_vault(self.private))
+            agent.write_bytes(plistlib.dumps({'ProgramArguments':['python','--vault',str(vault)]}))
+            self.assertEqual(c.publication_vault(self.private),vault)
+            agent.write_bytes(plistlib.dumps({'ProgramArguments':['python','--vault','/missing/vault']}))
+            self.assertIsNone(c.publication_vault(self.private))
+
+    def test_publication_collection_error_and_storage_error_are_non_blocking(self):
+        for patcher in (patch('daily_sources.collect_latest',side_effect=OSError('network')),
+                        patch('daily_sources.collect_latest',return_value={})):
+            with patcher,patch.object(c,'publication_vault',return_value=None):
+                self.assertEqual(c.collect_publications(self.history,self.private,ORIGIN,NOW)['status'],'unavailable')
+        snapshot,_,_=self.publication_fixture()
+        with patch('daily_sources.collect_latest',return_value=snapshot),patch.object(c,'publication_vault',return_value=None), \
+                patch.object(c,'save',side_effect=sqlite3.Error('db')):
+            self.assertEqual(c.collect_publications(self.history,self.private,ORIGIN,NOW),snapshot)
+
+    def test_publication_same_day_versions_are_preserved(self):
+        snapshot,_,_=self.publication_fixture()
+        newer={**snapshot,'observed_at':NOW.replace(hour=22).isoformat(),'missing':[{'reason':'再取得待ち'}]}
+        with patch('daily_sources.collect_latest',side_effect=[snapshot,newer]),patch.object(c,'publication_vault',return_value=None):
+            c.collect_publications(self.history,self.private,ORIGIN,NOW)
+            c.collect_publications(self.history,self.private,ORIGIN,NOW.replace(hour=22))
+        self.assertEqual(len(list((self.folder()/'snapshots').glob('*.json'))),2)
+        self.assertEqual(json.loads((self.folder()/'snapshot.json').read_text()),newer)
+
+    def test_publication_pages_and_recommendations_only_use_actual_related_targets(self):
+        question={'@id':ORIGIN+'/services/workflows/#faq-step','name':'何を依頼できますか？','acceptedAnswer':{'text':'業務を確認。'}}
+        raw={'/services/workflows/':{'title':['service'],'text':['本文'],'structured_data':[{},'unknown',
+              {'@type':'FAQPage','mainEntity':[question,{'name':'未確認'}]}]}}
+        with patch('site_consistency.capture',return_value=raw):
+            self.assertEqual(c.publication_pages(ORIGIN)['/services/workflows/']['faq'],
+                             [{'id':'step','question':'何を依頼できますか？','answer':'業務を確認。'}])
+        (self.history/'insights').mkdir()
+        write_json(self.history/'insights/2026-12-19.json',{'origin':ORIGIN,'recommendations':[
+            {'id':'regional-search-reach','title':'地域検索'},{'id':'other','title':'その他'}]})
+        entry={'entry':'/services/workflows/','related':['/articles/example/','/works/practice/']}
+        focus={'primaryPath':'/services/workflows/','relatedPaths':['/articles/example/']}
+        with patch('search_rounds.editorial_intents',return_value=[entry]),patch('search_rounds.focus_for',side_effect=[focus,None]), \
+                patch('insights.recommendation_id',side_effect=['s1','s2']):
+            candidates=c.publication_candidates(self.history,ORIGIN,{'opportunities':[{'path':'/','reason':'改善根拠'}]},
+                [{'path':'/services/workflows/','question_id':'Q1'},{'path':None}])
+        self.assertEqual({row['id'] for row in candidates},{'s1','s2','regional-search-reach'})
+        self.assertEqual(candidates[0]['paths'],['/services/workflows/','/articles/example/'])
+
+    def test_same_attempt_independent_results_and_one_editorial_candidate_per_day(self):
+        snapshot,proposal,review=self.publication_fixture()
+        pages={'/articles/example/':{'title':'既存記事','content':'現在の説明です。','faq':[]}}
+        candidates=[{'id':'r1','path':'/articles/example/'}]
+        def generate(where,prompt,schema,config,provider=None):
+            value=proposal if provider=='codex' else review
+            where.mkdir(parents=True,exist_ok=True)
+            write_json(where/'result.json',value)
+            write_json(where/'provider.json',{'provider':provider})
+            return value
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'allowed',return_value=(True,'許可')), \
+                patch.object(c,'publication_pages',return_value=pages) as capture,patch.object(c,'publication_candidates',return_value=candidates), \
+                patch.object(c,'daily_ai_json',side_effect=generate) as model,patch.object(c,'reconcile_published_editorial'):
+            result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
+            self.assertEqual(result['status'],'ready')
+            self.assertEqual(result['reviewed_by'],['codex','claude'])
+            self.assertEqual([call.kwargs['provider'] for call in model.call_args_list],['codex','claude'])
+            repeated=c.review_publications(self.history,self.private,ORIGIN,NOW.replace(hour=22),{**snapshot,'sources':[]},self.analysis,[])
+            self.assertEqual(repeated['input_version'],result['input_version'])
+            self.assertEqual(model.call_count,2)
+            self.assertEqual(capture.call_count,1)
+            published={**result,'status':'published','verified_at':NOW.isoformat(),'published_path':'/articles/example/'}
+            write_json(self.folder()/'status.json',published)
+            again=c.review_publications(self.history,self.private,ORIGIN,NOW.replace(hour=22),snapshot,self.analysis,[])
+            self.assertEqual(again['status'],'published')
+            self.assertEqual(model.call_count,2)
+
+    def test_mismatched_provider_or_result_cannot_be_exported_as_ready(self):
+        snapshot,proposal,review=self.publication_fixture()
+        folder=self.folder()
+        ready=self.ready_record(proposal,review,snapshot)
+        write_json(folder/'attempts/1/review/result.json',{**review,'reason':'別の候補'})
+        self.assertFalse(c.verified_editorial_attempt(folder,ready))
+        with patch.object(c,'settings',return_value={}),patch.object(c,'reconcile_published_editorial'), \
+                patch.object(c,'publication_candidates',return_value=[]),patch('daily_editorial.review_day',return_value=ready):
+            result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
+        self.assertEqual(result['status'],'pending')
+        self.assertEqual(result['reviewed_sources'],[])
+        self.assertNotIn('reviewed_by',result)
+
+    def test_public_page_capture_failure_is_recorded_not_promoted(self):
+        snapshot,_,_=self.publication_fixture()
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'reconcile_published_editorial'), \
+                patch.object(c,'allowed',return_value=(True,'許可')),patch.object(c,'publication_pages',side_effect=OSError('offline')), \
+                patch.object(c,'publication_candidates',return_value=[{'id':'r1','path':'/articles/example/'}]),patch.object(c,'daily_ai_json') as model:
+            result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
+        self.assertEqual(result['status'],'pending')
+        self.assertTrue((self.folder()/'integration-error.json').is_file())
+        model.assert_not_called()
+
+    def test_faq_completion_requires_visible_question_answer_structured_answer_and_same_source(self):
+        snapshot,proposal,_=self.publication_fixture('existing_faq','/services/workflows/')
+        proposal.update(question='業務を始める前に何を確認しますか？',faq_id='step')
+        source=snapshot['sources'][0]['url']; key=snapshot['sources'][0]['key']
+        path=proposal['path']; answer=proposal['proposal']; question=proposal['question']
+        structured={'@type':'FAQPage','mainEntity':[{'@id':ORIGIN+path+'#faq-step','name':question,'acceptedAnswer':{'text':answer}}]}
+        def html(entity,links):
+            return (f'<link rel="canonical" href="{ORIGIN}{path}"><script type="application/ld+json">{json.dumps(entity)}</script>'
+                    f'<main><section><details id="faq-step"><summary>{question}</summary><p>{answer}</p>{links}</details></section></main>')
+        self.assertFalse(c.editorial_content_matches(html(structured,''),ORIGIN,path,proposal,{key}))
+        links=f'<a href="{source}">原典</a>'
+        wrong={**structured,'mainEntity':[{**structured['mainEntity'][0],'acceptedAnswer':{'text':'別の回答'}}]}
+        self.assertFalse(c.editorial_content_matches(html(wrong,links),ORIGIN,path,proposal,{key}))
+        self.assertTrue(c.editorial_content_matches(html(structured,links),ORIGIN,path,proposal,{key}))
+        self.assertFalse(c.editorial_content_matches(html(structured,links),ORIGIN,path,{**proposal,'faq_id':'different'},{key}))
+        self.assertTrue(c.editorial_content_matches(html(structured,links),ORIGIN,path,{**proposal,'decision':'new_faq','faq_id':''},{key}))
+
+    def test_new_article_requires_public_route_canonical_and_main_evidence(self):
+        snapshot,proposal,review=self.publication_fixture('new_article','/services/workflows/')
+        folder=self.folder()
+        record=self.ready_record(proposal,review,snapshot)
+        path='/articles/new/'
+        with patch('site_consistency.routes',side_effect=OSError('未公開')):
+            c.reconcile_published_editorial(self.history,ORIGIN,NOW)
+        self.assertEqual(json.loads((folder/'status.json').read_text()),record)
+        url=snapshot['sources'][0]['url']
+        body=f'<link rel="canonical" href="{ORIGIN}{path}"><main><section>{proposal["proposal"]}<a href="{url}">出典</a></section></main>'
+        with patch('site_consistency.routes',return_value=['/',path]),patch('public_checks.fetch',return_value=(body.encode(),'text/html',{})):
+            c.reconcile_published_editorial(self.history,ORIGIN,NOW)
+        self.assertEqual(json.loads((folder/'status.json').read_text())['published_path'],path)
+
+    def test_three_search_rounds_only_collect_editorial_at_daily_midpoint(self):
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'evaluate_service_answers'), \
+                patch('measurements.refresh_search',return_value=0),patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
+                patch.object(c,'visibility_summary',return_value={'index':{}}),patch.object(c,'daily_candidates',return_value=[]), \
+                patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect,patch.object(c,'review_publications') as review:
+            for slot in (7,13,19):
+                with patch.object(c,'round_capture',return_value={'slot':slot,'mode':'regular','status':'ok','detail':'完了'}):
+                    self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=slot),'search-round'),0)
+            collect.assert_called_once()
+            review.assert_called_once()
+            with patch.object(c,'round_capture',return_value={'slot':13,'mode':'supplemental','status':'ok','detail':'追加確認'}):
+                c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=13),'search-round')
+            collect.assert_called_once()
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'evaluate_service_answers'), \
+                patch('measurements.refresh_search',return_value=1),patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
+                patch.object(c,'round_capture',return_value={'slot':13,'mode':'regular','status':'ok','detail':'完了'}), \
+                patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect,patch.object(c,'review_publications') as review:
+            self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=13),'search-round'),1)
+            collect.assert_called_once()
+            self.assertTrue(review.call_args.kwargs['prepare_only'])
+        with patch.object(c,'settings',return_value=CONF),patch('measurements.refresh_search',side_effect=OSError('計測失敗')), \
+                patch.object(c,'round_capture',return_value={'slot':13,'mode':'regular','status':'ok','detail':'完了'}), \
+                patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect,self.assertRaises(OSError):
+            c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=13),'search-round')
+        collect.assert_called_once()
+
+    def test_editorial_unavailable_does_not_block_existing_daily_seo_review(self):
+        def run(origin,day,**kwargs):
+            path=self.history/'improvements'/day.isoformat()/'status.json'
+            path.parent.mkdir(parents=True,exist_ok=True)
+            write_json(path,{'status':'skipped','detail':'既存SEO判断完了'})
+        with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF), \
+                patch.object(c,'visibility_summary',return_value={'index':{}}),patch.object(c,'daily_candidates',return_value=[]), \
+                patch.object(c,'summarize',return_value={'runs':[]}),patch.object(c,'allowed',return_value=(True,'通常枠')), \
+                patch.object(c,'review_publications',side_effect=sqlite3.Error('db')) as review,patch.object(improve,'run',side_effect=run) as actual, \
+                patch('release.clean_start',return_value=True):
+            result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis,publications={'status':'partial'})
+            self.assertEqual(result['status'],'skipped')
+            self.assertEqual(result['editorial']['status'],'pending')
+            again=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=22),self.analysis,publications={'status':'partial'})
+            self.assertEqual(again['status'],'skipped')
+            self.assertEqual(actual.call_count,1)
+            self.assertEqual(review.call_count,2)
 
 if __name__=='__main__':
     unittest.main()

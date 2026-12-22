@@ -9,6 +9,16 @@ export const evidence = {
     label: 'note（2026年12月19日）｜AIによる自動化を業務で使える仕組みにする難しさ',
     url: 'https://note.com/ishida_man/n/n8bfcf248233d',
   },
+  'note-goal-before-delegation-20261223': {
+    label: 'note｜依頼する前に目指す成果を決める理由',
+    originalTitle: '頼んだのに「これ違う」のやり取りが何度も何度も続く。AIにも人にも、先に決めておくこと',
+    url: 'https://note.com/ishida_man/n/nc8251a46a263',
+  },
+  'note-model-output-analysis-20261221': {
+    label: 'note｜別のAIで得た成果から必要な要素を分析する方法',
+    originalTitle: '同じ指示を出しても、メインで使っているAIだけうまいこといかない。分析で差をなくすやり方',
+    url: 'https://note.com/ishida_man/n/n03c0a28d2825',
+  },
   'x-discovery': {
     label: 'X｜作る前に、解決したい課題を聞く',
     url: 'https://x.com/ManjumotoDaishi/status/2109933665954193791',
@@ -132,6 +142,11 @@ export const evidence = {
   'youtube-workflow-improvement-period': {
     label: 'YouTube｜数か月かけて実務で使える仕組みに近づける理由',
     url: 'https://www.youtube.com/watch?v=zaVJ0dz01a0&t=354s',
+  },
+  'youtube-workflow-practical-use-20261222': {
+    label: 'YouTube｜試作後に実際の業務で使い、改善を重ねる理由',
+    originalTitle: 'AIの仕組みはすぐ作れるのに、なぜ3ヶ月？',
+    url: 'https://www.youtube.com/watch?v=NMPWoNndzPw&t=237s',
   },
   'youtube-team-ai-usage': {
     label: 'YouTube｜個人利用とチーム利用の違い・利用者に合わせた設計',

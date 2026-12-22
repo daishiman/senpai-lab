@@ -41,6 +41,24 @@ test('施策・稼働状況・改善記録の同じ根拠に確認ボタンと�
   assert.doesNotMatch(improvements,/class="review-panel"/);
 });
 
+test('本番公開の点検結果と過去の自動更新履歴を独立して表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.system.release = {status:'pending', date:'2026-12-19', detail:'当時の自動公開保留'};
+  input.history = {monitoring:{latest:{checked_at:'2026-12-23T06:54:12+09:00', checks:[
+    {label:'独自ドメイン', status:'ok', detail:'34ページ正常'},
+    {label:'GitHub Actions', status:'ok', detail:'日次配信成功'},
+  ]}}};
+  let html = page(input, 'system');
+  assert.match(html, /本番サイトの公開状況[\s\S]*?最終点検で正常[\s\S]*?34ページ正常/);
+  assert.match(html, /自動更新の公開履歴[\s\S]*?保留中[\s\S]*?2026-12-19・当時の自動公開保留/);
+  input.history.monitoring.latest.checks[0].status = 'fail';
+  html = page(input, 'system');
+  assert.match(html, /本番サイトの公開状況[\s\S]*?最終点検で失敗/);
+  delete input.history.monitoring.latest;
+  html = page(input, 'system');
+  assert.match(html, /本番サイトの公開状況[\s\S]*?確認待ち[\s\S]*?公開監視の記録なし/);
+});
+
 test('Googleの実画面では新規シークレット検索の順位だけを表示する', () => {
   const input = structuredClone(snapshotV2);
   const context = {session:'fresh-incognito-window',account:'signed-out',fresh_session_confirmed:true,query_confirmed:true,personalization:'disabled-requested',language_requested:'ja',region_requested:'jp'};

@@ -12,7 +12,7 @@ from time import monotonic
 from urllib.parse import urlencode, urlsplit, parse_qs
 from zoneinfo import ZoneInfo
 
-from search_rounds import web_result
+from search_rounds import web_result, tokyo_location_proof, TOKYO_CITY, DEVICE_LOCATION
 from aio調査 import BUYER_QUESTION_IDS, BUYER_INSTRUCTIONS
 from monitor_common import write_json
 from chrome_observation import run_request
@@ -31,6 +31,9 @@ WEB_UI_PROVIDERS = ('google', 'bing')
 COPILOT_HOSTS = ('copilot.com', 'copilot.microsoft.com')
 COPILOT_CITATION = '[data-testid*="citation" i], [data-testid*="source" i], [aria-label*="citation" i], [aria-label*="source" i], [aria-label*="出典"], [aria-label*="引用"]'
 PROMPT = 'Web検索を実際に実行し、質問に合う候補と、根拠になる参照先の直接URLを示してください。確認できない項目は未確認としてください。\n'
+TOKYO_GEOLOCATION = {'latitude': 35.689487, 'longitude': 139.691706}
+GOOGLE_FOOTER = 'footer, [role="contentinfo"], #fbar'
+LOCATION_UPDATE = re.compile(r'^(?:現在地を更新|現在の位置を更新|正確な(?:現在地|位置情報)を使用(?:する)?|Update location|Use precise location)$', re.I)
 
 
 def timestamp():
@@ -81,21 +84,90 @@ def browser_blocked(page):
     return None
 
 
-def google_search(page, row, origin, *, clean_session=False):
+def google_search_condition(page, row, clean_session):
+    """現在地更新・再読み込み後も、指定された通常の検索条件を照合する。"""
+    if reason := browser_blocked(page):
+        return reason
+    location = urlsplit(page.url)
+    params = parse_qs(location.query)
+    if (location.hostname != 'www.google.com' or location.path != '/search' or
+            'udm' in params or 'tbm' in params or params.get('q') != [row['検索語']]):
+        return '通常検索URL・検索語が指定と一致しません'
+    if clean_session and (params.get('pws') != ['0'] or not page.get_by_role('link', name=re.compile(r'^(ログイン|Sign in)$', re.I)).count()):
+        return 'Google検索の未ログイン・個人化無効の条件を確認できません'
+    return None
+
+
+def tokyo_footer_text(page):
+    """検索本文を使わず、見えるフッターに東京とデバイス由来が同じ位置情報として表示されるか確かめる。"""
+    footers = page.locator(GOOGLE_FOOTER)
+    for index in range(footers.count()):
+        footer = footers.nth(index)
+        if not footer.is_visible():
+            continue
+        lines = [line.strip() for line in footer.inner_text(timeout=3000).splitlines() if line.strip()]
+        for offset, line in enumerate(lines):
+            if not TOKYO_CITY.search(line):
+                continue
+            # Googleの表示が行をまたぐ場合も、隣接した場所・情報源の行だけを合わせる。
+            proof = line
+            if not DEVICE_LOCATION.search(proof) and offset + 1 < len(lines):
+                proof += '\n' + lines[offset + 1]
+            if tokyo_location_proof(proof):
+                return proof
+    return None
+
+
+def wait_tokyo_footer(page):
+    for _ in range(12):
+        if text := tokyo_footer_text(page):
+            return text
+        page.wait_for_timeout(500)
+    return None
+
+
+def update_tokyo_location(page, row):
+    # コンテキストのデバイス位置を使う許可を与えたうえで、Google自身の位置情報更新を操作する。
+    controls = page.locator(GOOGLE_FOOTER).get_by_text(LOCATION_UPDATE)
+    for index in range(controls.count()):
+        control = controls.nth(index)
+        if control.is_visible():
+            control.click(timeout=5000)
+            break
+    else:
+        return None, 'Google検索の現在地更新操作を確認できず、東京の位置情報は未確認です'
+    if reason := browser_blocked(page):
+        return None, reason
+    if not wait_tokyo_footer(page):
+        return None, 'Google検索フッターの東京・デバイス位置情報を確認できません'
+    # 現在地表示だけの更新で以前の検索結果を採用しない。認識済みの位置で検索を再読み込みする。
+    page.reload(wait_until='domcontentloaded', timeout=25000)
+    if reason := google_search_condition(page, row, True):
+        return None, reason
+    location_text = wait_tokyo_footer(page)
+    if not location_text:
+        return None, '再検索後のGoogleフッターで東京のデバイス位置情報を確認できません'
+    return location_text, None
+
+
+def google_search(page, row, origin, *, clean_session=False, tokyo=False):
+    if tokyo and not clean_session:
+        return None, '東京の位置情報を使用する場合は未ログインの独立検索が必要です'
     params = {'q': row['検索語'], 'hl': 'ja', 'gl': 'jp'}
     if clean_session:
         params['pws'] = '0'
     page.goto('https://www.google.com/search?' + urlencode(params),
               wait_until='domcontentloaded', timeout=25000)
-    if reason := browser_blocked(page):
+    if reason := google_search_condition(page, row, clean_session):
         return None, reason
-    location = urlsplit(page.url)
-    params = parse_qs(location.query)
-    if (location.hostname != 'www.google.com' or location.path != '/search' or
-            'udm' in params or 'tbm' in params or params.get('q') != [row['検索語']]):
-        return None, '通常検索URL・検索語が指定と一致しません'
-    if clean_session and (params.get('pws') != ['0'] or not page.get_by_role('link', name=re.compile(r'^(ログイン|Sign in)$', re.I)).count()):
-        return None, 'Google検索の未ログイン・個人化無効の条件を確認できません'
+    location_text = None
+    if tokyo:
+        try:
+            location_text, reason = update_tokyo_location(page, row)
+        except Exception as error:
+            return None, f'東京のデバイス位置情報更新を確認できません（{type(error).__name__}）'
+        if reason:
+            return None, reason
     # 実画面に表示された見出し付きリンクのみ。広告や別検索リンクは加えない。
     links = page.locator('#search h3').evaluate_all("""nodes => nodes.map(node => {
         const a = node.closest('a');
@@ -115,6 +187,11 @@ def google_search(page, row, origin, *, clean_session=False):
         record['search_context'].update(session='fresh-browser-context', account='signed-out',
                                         personalization='disabled-requested', initial_cookie_count=0,
                                         cache_disabled=True)
+    if tokyo:
+        # 物理的な接続元IPの所在地は変更していない。Googleが認識したデバイス座標を観測条件とする。
+        record['search_context'].update(city_requested='東京', location_method='simulated-device',
+                                        location_text=location_text, location_coordinates=dict(TOKYO_GEOLOCATION),
+                                        location_check='google-footer-after-reload')
     overview = page.get_by_text(re.compile(r'^AI\s*による概要$|^AI Overview$'))
     record['overview_seen'] = True if overview.count() and overview.first.is_visible() else None
     # AI概要の出典一覧は自動的に全件取得できるとは限らないため独立の未確認値にする。
@@ -342,16 +419,20 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
             try:
                 for row in input_rows:
                     context = browser.new_context(locale='ja-JP', timezone_id='Asia/Tokyo',
-                                                  viewport={'width': 1280, 'height': 900}, permissions=[])
+                                                  viewport={'width': 1280, 'height': 900}, permissions=[],
+                                                  **({'geolocation': TOKYO_GEOLOCATION} if provider == 'google' else {}))
                     try:
                         if context.cookies():
                             detail = '新しい検索セッションにCookieが存在します'
                             break
+                        if provider == 'google':
+                            context.grant_permissions(['geolocation'], origin='https://www.google.com')
                         page = context.new_page()
                         cdp = context.new_cdp_session(page)
                         cdp.send('Network.enable')
                         cdp.send('Network.setCacheDisabled', {'cacheDisabled': True})
-                        record, reason = search(page, row, origin, clean_session=True)
+                        record, reason = search(page, row, origin, clean_session=True,
+                                                **({'tokyo': True} if provider == 'google' else {}))
                         if reason:
                             detail = reason
                             break

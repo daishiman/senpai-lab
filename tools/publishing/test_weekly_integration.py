@@ -40,6 +40,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.original = '[]\n'
         self.readings.write_text(self.original)
         (self.data / 'articles.ts').write_text("references: ['used-video'],\n")
+        (self.data / 'faq.ts').write_text("export const faqGroups = {}\n")
         (self.data / 'evidence.ts').write_text(
             "'used-video': { label: '既存出典', url: 'https://youtu.be/abcdefghijk' },\n"
         )

@@ -232,7 +232,10 @@ class InsightsTest(unittest.TestCase):
         analysis = {'scopes': {'ga4': scope({}, {}, missing=['a', 'b'])}}
         status = insights.system_status(self.history, self.private, ['GA4'], analysis)
         self.assertEqual(status['collection']['detail'], '集計・期間比較完了')
-        self.assertEqual(status['release'], {'status': None, 'detail': None})
+        self.assertEqual(status['release'], {'status': None, 'detail': None, 'date': None})
+        write(self.history / 'releases' / '2026-12-19.json', {'status': 'pending', 'detail': '自動公開保留'})
+        release = insights.system_status(self.history, self.private, ['GA4'], analysis)['release']
+        self.assertEqual(release, {'status': 'pending', 'detail': '自動公開保留', 'date': '2026-12-19'})
         self.assertTrue(status['ai_enabled'] and status['auto_reload_off_confirmed'])
         self.assertEqual(status['days'], {'ga4': 5})
 
@@ -780,6 +783,39 @@ class InsightsTest(unittest.TestCase):
         new = {**previous, 'recorded_at': '2026-12-23T00:00:00+09:00', 'status': 'completed'}
         self.assertIsNone(insights.regional_reach_candidate([new, previous]))
         self.assertIsNone(insights.regional_reach_candidate([unrelated]))
+
+    def test_daily_publication_uses_latest_verifiable_action(self):
+        identifier = 'daily-publication-review'
+        pending = {'recommendation_id': identifier, 'recorded_at':'2026-12-23T08:00:00+09:00',
+                   'title':'発信の照合','status':'partial','detail':'既存記事への追記を検収',
+                   'verification':'YouTubeとnoteの原典を確認','next_step':'公開候補の検収'}
+        result = insights.daily_publication_candidate([pending])
+        self.assertEqual(result['id'], identifier)
+        self.assertEqual(result['area'], 'article')
+        self.assertEqual(result['why'], pending['detail'])
+        self.assertEqual(result['evidence'], [pending['verification']])
+        self.assertIsNone(insights.daily_publication_candidate([pending, {**pending, 'recorded_at':'2026-12-23T22:00:00+09:00', 'status':'completed'}]))
+        self.assertEqual(insights.daily_publication_candidate([pending, {**pending, 'recommendation_id':'regional-search-reach', 'status':'completed'}])['id'], identifier)
+
+    def test_daily_publication_retains_earlier_ready_versions_until_published(self):
+        identifier = 'daily-publication-review'
+        ready = {'recommendation_id': identifier, 'recorded_at':'2026-12-22T08:00:00+09:00',
+                 'title':'発信の照合', 'status':'partial', 'detail':'前日候補', 'verification':'独立検収',
+                 'editorial_observed_on':'2026-12-22','input_version':'v1','editorial_status':'ready'}
+        skipped = {**ready, 'recorded_at':'2026-12-23T08:00:00+09:00','status':'completed',
+                   'editorial_observed_on':'2026-12-23','input_version':'v2','editorial_status':'skipped'}
+        other_ready = {**ready, 'recorded_at':'2026-12-22T12:00:00+09:00','input_version':'v3','detail':'別版の候補'}
+        wrong_version = {**ready,'recorded_at':'2026-12-23T09:00:00+09:00','status':'completed',
+                         'input_version':'v4','editorial_status':'published'}
+        same_version_skip = {**ready,'recorded_at':'2026-12-23T09:00:00+09:00','status':'completed','editorial_status':'skipped'}
+        result = insights.daily_publication_candidate([ready, skipped, other_ready, wrong_version, same_version_skip])
+        self.assertIn('前日候補', result['why'])
+        self.assertIn('ほかに1件', result['why'])
+        self.assertEqual(result['review_basis'][0]['input_version'], 'v1')
+        published = {**ready,'recorded_at':'2026-12-23T10:00:00+09:00','status':'completed','editorial_status':'published'}
+        result = insights.daily_publication_candidate([ready, other_ready, skipped, published])
+        self.assertEqual(result['review_basis'][0]['input_version'], 'v3')
+        self.assertIsNone(insights.daily_publication_candidate([ready, other_ready, skipped, published, {**published,'input_version':'v3'}]))
 
     def test_publication_verification_is_only_from_matching_actual_record(self):
         day = '2026-12-22'

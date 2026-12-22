@@ -19,6 +19,7 @@ import sys
 from knowledge import HISTORY, ROOT, form_tracking_start, save
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
+from review_events import publication_completion, publication_condition
 from search_visibility import summary as search_visibility_summary
 from search_rounds import summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings
 from operating_schedule import schedule_summary
@@ -287,7 +288,7 @@ def reading_history(history, root=ROOT, limit=None):
 def operator_action_history(history, limit=50):
     """実際に行った運用施策の要約だけを管理画面へ送る。原記録は非公開に保持する。"""
     records = []
-    for file in sorted((history / 'operations').glob('action-*.json'), reverse=True)[:limit]:
+    for file in sorted((history / 'operations').glob('action-*.json'), reverse=True):
         row = load(file, {})
         if not isinstance(row, dict) or row.get('status') not in ('completed', 'partial', 'waiting', 'failed', 'withdrawn'):
             continue
@@ -297,9 +298,10 @@ def operator_action_history(history, limit=50):
                 continue
         except (KeyError, TypeError, ValueError):
             continue
-        records.append({key: row[key] for key in ('recorded_at', 'title', 'status', 'detail', 'reason', 'verification', 'next_step', 'recommendation_id')
+        records.append({key: row[key] for key in ('recorded_at', 'title', 'status', 'detail', 'reason', 'verification', 'next_step', 'recommendation_id', 'review_revision',
+                                                'editorial_observed_on', 'input_version', 'editorial_status')
                         if isinstance(row.get(key), str)})
-    return records
+    return sorted(records, key=lambda row: datetime.fromisoformat(row['recorded_at']), reverse=True)[:limit]
 
 
 def observed_operation_comments(cycle, monitoring):
@@ -417,11 +419,13 @@ def system_status(history, private, configured, analysis, *, today=None):
     start = started_on(analytics_settings, history, analysis.get('origin'))
     latest = lambda pattern: load(sorted(history.glob(pattern))[-1], {}) if sorted(history.glob(pattern)) else None
     collection = latest('collection/*.json') or {}
-    release = latest('releases/*.json') or {}
+    release_files = sorted(history.glob('releases/*.json'))
+    release = (load(release_files[-1], {}) or {}) if release_files else {}
+    release_date = release.get('date') or (release_files[-1].stem[:10] if release_files else None)
     result = {'configured': list(configured),
             'ai_enabled': settings.get('ai_enabled') is True, 'auto_reload_off_confirmed': settings.get('auto_reload_off_confirmed') is True,
             'collection': {key: collection.get(key) for key in ('date', 'detail', 'exit_code', 'admin_sync')},
-            'release': {key: release.get(key) for key in ('status', 'detail')},
+            'release': {**{key: release.get(key) for key in ('status', 'detail')}, 'date': release_date},
             'days': {name: 7 - len(scope.get('missing', [])) for name, scope in analysis.get('scopes', {}).items()}}
     if ga_start := analysis.get('scopes', {}).get('ga4', {}).get('comparison_start'):
         result['ga4_comparison_start'] = ga_start
@@ -750,7 +754,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
                                f'比較対象期間のうち{count}日が未取得または取得制限中です。',
                                'クラウドとMacの日次収集で未取得日を補完します。Mac停止時もクラウドの確定集計・過去欠損補完が継続します。最新の取得記録・計測診断・同期状態を確認し、残る欠損は次回の補完で再確認します。',
                                '取得日数 7/7日', [f'未取得 {", ".join(uncollected[:7])}'],
-                               impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi', review_basis=[scope]))
+                               impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi', review_basis=[scope, sorted(uncollected)]))
         if configured and empty and not warming:
             result.append(item('ga4-empty-days', 'measurement', 'GA4で訪問の計測記録を確認する',
                                f'直近7日のうち{len(empty)}日はAPI取得済みですが、対象ドメインの訪問行がありません。訪問の有無や集計の遅延を確認します。',
@@ -1097,11 +1101,15 @@ def search_recovery_candidate(cycle, day):
     return None
 
 
+def latest_operator_action(actions, identifier):
+    records = [row for row in actions if row.get('recommendation_id') == identifier]
+    return max(records, key=lambda row: datetime.fromisoformat(row['recorded_at']), default=None)
+
+
 def regional_reach_candidate(actions):
     """本人指定の検索地点別の課題を、最新の実測・判断記録から継続表示する。"""
     identifier = 'regional-search-reach'
-    records = [row for row in actions if row.get('recommendation_id') == identifier]
-    latest = max(records, key=lambda row: datetime.fromisoformat(row['recorded_at']), default=None)
+    latest = latest_operator_action(actions, identifier)
     if not latest or latest['status'] in ('completed', 'withdrawn'):
         return None
     return item(identifier, 'search', '国内の異なる検索地点で地域名入りSEO・AIOの掲載を改善する',
@@ -1111,6 +1119,41 @@ def regional_reach_candidate(actions):
                 [latest.get('verification') or latest['title']],
                 impact=0.9, confidence=0.9, urgency=0.7, effort='medium', automation='semi',
                 review_basis=[latest['recorded_at'], latest['status']])
+
+
+def daily_publication_candidate(actions):
+    """発信の原典照合と編集判断に未完了の項目があれば、次の施策に表示する。"""
+    identifier = 'daily-publication-review'
+    records = sorted((row for row in actions if row.get('recommendation_id') == identifier and publication_condition(row)),
+                     key=lambda row: datetime.fromisoformat(row['recorded_at']))
+    if not records:
+        return None
+    unpublished = {}
+    for row in records:
+        condition = publication_condition(row)
+        identity = condition['editorial_observed_on'], condition.get('input_version')
+        if row['status'] == 'partial' and row.get('editorial_status') in (None, 'ready'):
+            unpublished[identity] = row
+        elif identity in unpublished and publication_completion(publication_condition(unpublished[identity]), row):
+            unpublished.pop(identity)
+    latest = records[-1]
+    # 以前の検収済み候補を先に扱う。翌日の見送りで公開待ちを消さない。
+    pending = list(unpublished.values())
+    selected = pending[0] if pending else latest
+    if selected['status'] in ('completed', 'withdrawn'):
+        return None
+    detail = selected.get('detail') or selected['title']
+    evidence = [selected.get('verification') or selected['title']]
+    if len(pending) > 1:
+        detail += f' 公開待ちの候補がほかに{len(pending) - 1}件あります。'
+        evidence.extend(f'{publication_condition(row)["editorial_observed_on"]}：{row.get("detail") or row["title"]}' for row in pending[1:])
+    return item(identifier, 'article', '最新発信の根拠を日次のサイト改善に反映する',
+                detail,
+                selected.get('next_step') or 'YouTube・noteの原典と既存記事・FAQを照合し、必要な改善を見極めます。',
+                '一次情報の取得・独立検証・採否の判断と実際の公開確認',
+                evidence,
+                impact=0.8, confidence=0.9, urgency=0.7, effort='medium', automation='semi',
+                review_basis=[publication_condition(selected), selected['status']])
 
 
 def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=False, history=HISTORY, root=ROOT, observation_day=None):
@@ -1151,6 +1194,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     operator_actions = operator_action_history(history, limit=None)
     if regional_reach := regional_reach_candidate(operator_actions):
         candidate_rows.append(regional_reach)
+    if publication := daily_publication_candidate(operator_actions):
+        candidate_rows.append(publication)
     article_decided_today = any(row.get('weekEnd') == day.isoformat() and row.get('status') in ('updated', 'skipped', 'rejected') for row in readings)
     schedule = schedule_summary(day, article_decided_today=article_decided_today)
     due_reviews = [review for review in schedule['review_dates'] if review <= day.isoformat()]

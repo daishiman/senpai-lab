@@ -27,14 +27,27 @@ function validEvent(row) {
     typeof row.title === 'string' && typeof row.description === 'string' && typeof row.observed_on === 'string';
 }
 
+function resolvedEvent(row) {
+  return validEvent(row) && row.active === false && typeof row.resolution?.verified_at === 'string'
+    && typeof row.resolution?.evidence === 'string' && row.resolution.evidence.trim() !== '';
+}
+
 async function analyticsItems(db) {
   const result = await db.prepare("SELECT payload_json FROM monitor_snapshots WHERE kind='admin_review_event' ORDER BY updated_at DESC").all();
   const items = [];
+  const completed = [];
   let invalid = 0;
   for (const row of result.results ?? []) {
     try {
       const event = JSON.parse(row.payload_json).detail;
       if (!validEvent(event)) throw new Error('確認対象の形式が不正です');
+      for (const historical of Array.isArray(event.completed_revisions) ? event.completed_revisions : []) {
+        if (resolvedEvent(historical)) completed.push(historical);
+      }
+      if (resolvedEvent(event)) {
+        completed.push(event);
+        continue;
+      }
       // 本人が回答・取り下げたヒアリングは、確認対象ではなくなったため履歴だけ保持する。
       if (event.kind === 'actions' && event.key.startsWith('interview-') && event.active === false) continue;
       items.push(event);
@@ -42,12 +55,13 @@ async function analyticsItems(db) {
       invalid++;
     }
   }
-  return { items, invalid };
+  return { items, completed, invalid };
 }
 
 export async function loadReviews(env) {
   const db = env.ADMIN_CONTACTS;
   const groups = Object.fromEntries(KINDS.map(kind => [kind, []]));
+  const completed = Object.fromEntries(KINDS.map(kind => [kind, []]));
   const unavailable = [];
   let invalid = 0;
   // 一部の収集障害が発生しても、取得できた項目の確認には進める。
@@ -60,6 +74,7 @@ export async function loadReviews(env) {
       ]);
       const acknowledged = new Set((acknowledgements.results ?? []).map(identity));
       invalid = recorded.invalid;
+      for (const item of recorded.completed) completed[item.kind].push(item);
       return recorded.items.filter(item => !acknowledged.has(identity(item)));
     })(),
   ]);
@@ -69,7 +84,7 @@ export async function loadReviews(env) {
     if (result.status === 'rejected') unavailable.push(...target);
     else for (const item of result.value) groups[item.kind].push(item);
   }
-  return { groups, counts: Object.fromEntries(KINDS.map(kind => [kind, groups[kind].length])), unavailable, invalid };
+  return { groups, completed, counts: Object.fromEntries(KINDS.map(kind => [kind, groups[kind].length])), unavailable, invalid };
 }
 
 export async function acknowledgeReview(form, env) {
@@ -82,7 +97,7 @@ export async function acknowledgeReview(form, env) {
   if (!reviews.groups[kind].some(candidate => identity(candidate) === identity(item))) {
     // 同じ操作の再送は成功として扱う。新しい版を古い版の操作で消さない。
     const already = await db.prepare('SELECT 1 FROM admin_review_ack WHERE kind=? AND item_key=? AND revision=?').bind(kind, key, revision).first();
-    if (!already) return { status: 409 };
+    if (!already && !reviews.completed[kind].some(candidate => identity(candidate) === identity(item))) return { status: 409 };
   } else {
     await db.prepare('INSERT OR IGNORE INTO admin_review_ack(kind,item_key,revision,acknowledged_at) VALUES(?,?,?,?)')
       .bind(kind, key, revision, new Date().toISOString()).run();

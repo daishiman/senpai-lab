@@ -203,7 +203,7 @@ const curatedFaqGroups = {
         question: 'AI業務自動化支援の契約期間はどのくらいですか？',
         answer: `${workflowMinimumPeriod}${workflowAgreementDuration}`,
         sourceContext: '動画は実務で使いながら改善する理由と、数か月単位で調整するという考え方を紹介しています。現在の契約条件は上記の案内をご確認ください。',
-        references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period'],
+        references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-practical-use-20261222'],
       },
       {
         id: 'daily-report-next-action',
@@ -254,6 +254,7 @@ const curatedFaqGroups = {
           '普段と例外の両方で試し、同じ記録から修正前後の結果、時間や費用を比較します。',
         ],
         references: ['note-harness-evaluation', 'note-harness-overevaluation', 'youtube-workflow'],
+        relatedLinks: [{ href: '/articles/review-an-ai-workflow/', label: 'AIの出力を分析して精度を上げる具体的な方法' }],
       },
       {
         id: 'improve-after-launch',

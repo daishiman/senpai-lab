@@ -16,7 +16,8 @@ import os
 import re
 import sys
 from time import sleep
-import unicodedata
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'aio'))
+from public_language import PERSONAL_REVENUE_GOAL, has_personal_revenue_goal
 
 SNAPSHOT = Path(__file__).resolve().parents[2] / "site" / "src" / "data" / "publishing.json"
 SITE_CONFIG = SNAPSHOT.with_name("site.json")
@@ -28,12 +29,6 @@ MEDIA = "{http://search.yahoo.com/mrss/}"
 NOTE_THUMBNAIL_URL = re.compile(r"https://assets\.st-note\.com/[^\s]+")
 LIMIT = 1_048_576
 VISIBLE_POSTS = 10
-# 本人がサイト公開対象から外すよう指定した個人的な売上・収入目標。
-PERSONAL_REVENUE_GOAL = re.compile(
-    r"(?:年商|月商|年収|月収)(?:の|は|が|を|で|も|目標|約|:){0,4}(?:[0-9一二三四五六七八九十百千万億兆]|目指|稼|目標)"
-    r"|売上(?:高)?(?:の)?目標.*[0-9一二三四五六七八九十百千](?:[0-9一二三四五六七八九十百千,.]*)(?:万|億)円?"
-    r"|[0-9一二三四五六七八九十百千,.]+(?:万|億)円?(?:を)?(?:目指|稼)"
-)
 THUMBNAIL_LIMIT = 150_000
 PROFILE_URLS = {
     "youtube": r"https://www\.youtube\.com/channel/UC[a-zA-Z0-9_-]{22}",
@@ -66,8 +61,7 @@ def post(title: str, published: datetime, url: str) -> dict[str, str]:
 
 def public_posts(posts: list[dict[str, str]]) -> list[dict[str, str]]:
     """公式フィードの取得結果は保全し、サイトで許可された見出しだけを掲載する。"""
-    return [item for item in posts if not PERSONAL_REVENUE_GOAL.search(
-        re.sub(r"\s+", "", unicodedata.normalize("NFKC", item["title"])))][:VISIBLE_POSTS]
+    return [item for item in posts if not has_personal_revenue_goal(item["title"])][:VISIBLE_POSTS]
 
 
 def youtube_posts(feed: ElementTree.Element, channel_url: str) -> list[dict[str, str]]:

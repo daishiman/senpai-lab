@@ -1,21 +1,28 @@
 from datetime import date, timedelta
 import unittest
+from unittest.mock import patch
 
 import operating_schedule as schedule
 
 
 class OperatingScheduleTest(unittest.TestCase):
-    def test_first_week_three_then_once_and_rotation_advances(self):
+    def test_three_observations_continue_until_a_reduction_date_is_confirmed(self):
         start = schedule.START
         self.assertEqual(schedule.search_hours(start - timedelta(days=1)), (7, 13, 19))
         for offset in range(7):
             self.assertEqual(schedule.search_hours(start + timedelta(days=offset)), (7, 13, 19))
         for offset in range(7, 90):
             day = start + timedelta(days=offset)
+            self.assertEqual(schedule.search_hours(day), (7, 13, 19))
+            self.assertEqual(schedule.search_rotation_index(day + timedelta(days=1), 7),
+                             schedule.search_rotation_index(day, 19) + 1)
+        self.assertIsNone(schedule.schedule_summary(start)['search_daily_from'])
+        self.assertEqual(schedule.search_rotation_index(start, 13), start.toordinal() * 3 + 1)
+        with patch.object(schedule, 'SEARCH_DAILY_FROM', start + timedelta(days=7)):
+            day = start + timedelta(days=7)
             self.assertEqual(schedule.search_hours(day), (13,))
             self.assertEqual(schedule.search_rotation_index(day + timedelta(days=1), 13),
                              schedule.search_rotation_index(day, 13) + 1)
-        self.assertEqual(schedule.search_rotation_index(start, 13), start.toordinal() * 3 + 1)
 
     def test_thirty_day_article_periods_then_weekly_without_gaps(self):
         start = schedule.START

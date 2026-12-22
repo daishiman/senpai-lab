@@ -76,6 +76,10 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertTrue(public_language_issues(Page(cite + '<p>ハーネスの構築</p>'), '/articles/example/'))
         self.assertTrue(public_language_issues(Page(cite.replace(' data-source-id="note-a"', '')), '/articles/example/'))
         self.assertTrue(public_language_issues(Page(cite.replace('https://note.com/example/n/article', '/contact/')), '/articles/example/'))
+        revenue = '<a href="https://note.com/example/n/article" data-source-id="note-a" data-source-title><span>年商</span><span>１億円を目指す</span></a>'
+        self.assertTrue(public_language_issues(Page(revenue), '/articles/example/'))
+        self.assertTrue(public_language_issues(Page('<p>月商８３０万円への挑戦</p>'), '/'))
+        self.assertFalse(public_language_issues(Page('<p>サービス料金は月額49.8万円からです。</p>'), '/'))
 
     def test_workflow_description_and_normal_footer_are_required(self):
         full = '<main>議事録を作成し、関係者へメールで共有し、次の作業につなげます。</main>'

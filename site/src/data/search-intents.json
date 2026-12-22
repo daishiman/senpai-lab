@@ -10,6 +10,7 @@
   },
   "businessWeb": {
     "startOn": "2026-12-23",
+    "pairsPerRound": 10,
     "fixed": ["S208", "S209"],
     "rotationPairs": [
       ["S136", "S206"],
@@ -35,8 +36,11 @@
     ]
   },
   "manualPageUpdates": [
+    {"path": "/articles/set-a-finish-line/", "date": "2026-12-23", "reason": "当日の公開noteから、AIへの依頼前に成果を明確にする理由と具体例を追記"},
+    {"path": "/articles/review-an-ai-workflow/", "date": "2026-12-23", "reason": "本人公開noteから、別のAIで得た成果を分析して普段使うAIの結果との差を改善する手順を追記"},
+    {"path": "/faq/", "date": "2026-12-23", "reason": "既存FAQの最新出典と関連解説を反映"},
     {"path": "/services/ai-adoption/", "date": "2026-12-23", "reason": "企業のAI導入・活用相談の入口を本文と検索説明に明示"},
-    {"path": "/services/workflows/", "date": "2026-12-23", "reason": "事務・繰り返し業務のAI自動化と業務システム・アプリ開発の支援を本文・検索説明に明示"},
+    {"path": "/services/workflows/", "date": "2026-12-23", "reason": "事務・繰り返し業務のAI自動化と業務システム・アプリ開発の支援を本文・検索説明に明示。既存契約期間FAQに確認済み動画出典を反映し、精度改善FAQから詳しい既存記事へ案内"},
     { "path": "/privacy/", "date": "2026-12-22", "reason": "Googleフォームへの誘導計測の対象と利用目的を明示" },
     {"path": "/articles/hyogo-ai-community/", "date": "2026-12-22", "reason": "Googleフォームへの直接相談導線を追加"},
     {"path": "/articles/compare-ai-research-results/", "date": "2026-12-22", "reason": "Googleフォームへの直接相談導線を追加"},

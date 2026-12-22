@@ -30,7 +30,7 @@ sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 import editorial_feedback
 import site_consistency
 import owner_interview
-from public_language import prohibited_terms, validate_public_copy
+from public_language import prohibited_terms, validate_public_copy, has_personal_revenue_goal
 from ai_review import included_allowance, codex_run
 from monitor_common import PRIVATE, atomic_write, write_json
 from operating_schedule import article_period, article_due, article_theme
@@ -140,6 +140,8 @@ def collect(vault, start, end, *, source_start=None):
             day = datetime.fromisoformat(post['publishedAt']).astimezone(JST).date()
             if not (source_start or start) <= day < end:
                 continue
+            if has_personal_revenue_goal(post['title']):
+                continue
             if day < start:
                 if older >= 5:
                     continue
@@ -219,13 +221,20 @@ def public_context():
     from search_rounds import editorial_intents
     config = PRIVATE / 'analytics.json'
     origin = json.loads(config.read_text()).get('origin', 'https://senpai-lab.com') if config.is_file() else 'https://senpai-lab.com'
+    daily_editorial = []
+    for path in sorted((ROOT / 'knowledge/local/search-cycle').glob('????-??-??/editorial/status.json'), reverse=True)[:10]:
+        record = read_json_object(path)
+        if record.get('status') == 'ready' and record.get('reviewed_by') == ['codex', 'claude']:
+            daily_editorial.append({key: record[key] for key in ('proposal', 'evidence', 'observed_at') if key in record})
     return {
         'articles': (DATA / 'articles.ts').read_text(encoding='utf-8'),
+        'faq': (DATA / 'faq.ts').read_text(encoding='utf-8'),
         'weekly': existing_records(),
         **business_context(),
         'feedback_rules': editorial_feedback.load_rules(ROOT, 'article'),
         'priority_search_intents': editorial_intents(),
         'aio_priorities': editorial_priorities(ROOT / 'knowledge/local', origin, datetime.now(JST).date()),
+        'daily_editorial': daily_editorial,
         'editorial_guide': EDITORIAL_GUIDE.read_text(encoding='utf-8').split('## 採用した根拠・期待・確かめ方', 1)[0],
     }
 
@@ -320,6 +329,7 @@ coreMessageは読者が仕事に生かせる記事の中心的なメッセージ
 見出しの専門用語は避け、本文で必要な用語の意味を日常の言葉で説明する。
 sourcesを原典とする。自社の実践・顧客実績・想定例を明示し、未公表の事例や数値は作らない。既存記事の再利用では、別の公開原典と照合して新たな具体的価値を加え、追記する記事自体を出典に指定しない。公開未確認の発信原稿はローカルで候補を確認するための資料であり、生成に使用できない。
 priority_search_intentsとaio_prioritiesを参照し、一次情報が裏付ける論点のうち重点の検索意図・疑問へ自然に答える題材を優先する。
+daily_editorialの独立確認済み候補を一次情報候補・既存FAQと照合する。掲載済みの同じ主張や元のFAQで十分な場合は見送り、既存記事で具体化する余地がある場合はその候補を優先する。候補の記述自体を原典にしない。
 campaign_themeがある場合はそのテーマを優先候補にする。裏付けが十分な別の題材や既存記事への追記も選択できる。
 サービスとの実際の関係からserviceを選び、検索質問や優先方針は主張の根拠に使わない。
 新しい具体的な一次情報がなければskip。既存記事への追記はtargetを既存slugにして1節、新記事は1〜3節（2〜3節を目安）とする。
@@ -330,7 +340,7 @@ owner_interviewの本人回答・公開範囲から意図や記載内容が逸�
 editorial_guide、feedback_rules、business、servicesを参照し、以下のchecksを個別に判定する。
 - source_alignment　主張の意味・条件・具体例・実測と限界が原典と一致するか。関連性だけで根拠がない主張は不合格。
 - service_relevance　実際のサービスと直接関係し、事業方針・発信者の意図・読者の疑問から支援へのつながりが保持されるか。
-- novelty　既存記事と照合して、新しい具体的な一次情報または複数の公開原典をつないだ具体的価値があるか。自社の実践・顧客実績・想定例が区別され、測定条件と限界が示されているか。
+- novelty　既存記事・FAQ・日次の編集候補の現状と照合して、新しい具体的な一次情報または複数の公開原典をつないだ具体的価値があるか。自社の実践・顧客実績・想定例が区別され、測定条件と限界が示されているか。
 - readability　読者の疑問に答える経験・判断理由・実践・裏付けがあり、見出しと本文が簡潔で分かりやすいか。
 - essence　coreMessageが原典で裏付けられた一つの本質的な主張で、読者の仕事や判断に役立ち、全節が同じ主張を支えているか。
 いずれか不合格ならpassed=false。"""
@@ -352,6 +362,8 @@ def source_id(key):
 
 def source_reference(source, quote):
     """原文抜粋が時間付きの一行に対応するときだけ動画の再生位置を付ける。"""
+    if has_personal_revenue_goal(source['title']):
+        raise ValueError('個人的な売上・収入の目標を含む題名は掲載できません')
     identifier = source_id(source['key'])
     url = source['url']
     if source['medium'] == 'youtube':
