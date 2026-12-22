@@ -89,11 +89,11 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIsNone(r.slot(NOW.replace(hour=6)))
         self.assertEqual(r.slot(NOW.replace(hour=14)),13)
 
-    def test_regional_business_terms_are_paired_and_complete_after_eight_days(self):
+    def test_regional_business_terms_are_paired_and_complete_after_ten_days(self):
         day = date(2026, 12, 28)
         expected = {identifier for pair in r.BUSINESS_WEB['rotationPairs'] for identifier in pair}
         seen = set()
-        for offset in range(8):
+        for offset in range(10):
             _, web = r.plan(r.ROOT, day + timedelta(days=offset), r.DAILY_HOUR)
             self.assertTrue({'S208', 'S209'} <= set(web))
             self.assertEqual(len(web), len(set(web)))

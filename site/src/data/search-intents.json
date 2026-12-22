@@ -27,7 +27,11 @@
       ["S139", "S224"],
       ["S190", "S225"],
       ["S226", "S207"],
-      ["S227", "S228"]
+      ["S227", "S228"],
+      ["S101", "S125"],
+      ["S108", "S132"],
+      ["S229", "S230"],
+      ["S008", "S231"]
     ]
   },
   "manualPageUpdates": [
@@ -203,7 +207,11 @@
         "明石 AI 導入",
         "兵庫 AI 導入",
         "明石 AI 資料作成",
-        "兵庫 AI 資料作成"
+        "兵庫 AI 資料作成",
+        "明石 生成AI 導入支援",
+        "兵庫 生成AI 導入支援",
+        "明石 AI導入支援 中小企業",
+        "兵庫 AI導入支援 中小企業"
       ],
       "primaryPath": "/services/ai-adoption/",
       "relatedPaths": [
@@ -235,7 +243,11 @@
           "S219": "business",
           "S220": "business",
           "S222": "business",
-          "S223": "business"
+          "S223": "business",
+          "S101": "rotation",
+          "S125": "rotation",
+          "S008": "business",
+          "S231": "business"
         },
         "ai": {
           "Q265": "fixed",
@@ -295,7 +307,11 @@
         "加古川 AI 研修",
         "姫路 AI 研修",
         "兵庫 AI 研修",
-        "兵庫 AI 研修 法人"
+        "兵庫 AI 研修 法人",
+        "明石 生成AI 研修 企業",
+        "兵庫 生成AI 研修 企業",
+        "明石 ChatGPT 研修",
+        "兵庫 ChatGPT 研修"
       ],
       "primaryPath": "/services/training/",
       "relatedPaths": [
@@ -317,7 +333,11 @@
           "S188": "rotation",
           "S131": "rotation",
           "S210": "business",
-          "S221": "business"
+          "S221": "business",
+          "S108": "rotation",
+          "S132": "rotation",
+          "S229": "business",
+          "S230": "business"
         },
         "ai": {
           "Q287": "rotation",
