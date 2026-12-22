@@ -11,9 +11,19 @@ const baseArticles: Article[] = [
     topic: 'AI業務効率化・自動化の具体例',
     service: 'workflows',
     title: '企業のAI業務効率化・自動化の具体例｜事務・営業・経理・建設業',
-    description: '明石・兵庫県の企業でAI業務効率化を検討する方へ。自社のSNS原稿作成で複数媒体への発信を30分未満にした実践と、部門別の業務自動化の想定例、導入方法を紹介します。',
+    description: '明石・兵庫県の企業でAI業務効率化を検討する方へ。企業の議事録作成支援、運送会社の配車表データ化、自社のSNS発信の実践と部門別の業務自動化の想定例を紹介します。',
     coreMessage: '仕事の入力から確認・共有・次の作業までをつなぎ、使った結果や修正理由を蓄積して業務全体を改善する。',
     sections: [
+      {
+        title: '企業での支援事例｜議事録作成と配車表の見直し',
+        outlineTitle: '企業の支援事例',
+        paragraphs: [
+          '面談を繰り返し行う企業では、議事録を作成する担当者の負担が課題でした。既存の仕組みを生かし、GeminiのGemでAIに渡す指示と作成手順を整えました。AIに慣れていない担当者も使いやすい形にし、導入先から作業時間の削減の報告を受けました。',
+          '運送会社では、手書きの配車表を専用システムへ入力し直す業務を見直しました。配車表をスマートフォンで撮影してデータに変換するツールを開発し、手入力を減らすことを目指しました。2026年10月に受けた取材では、4時間以上から約5分へ短縮できる見込みとして紹介しました。実運用後の測定結果は未公開です。',
+          'どちらの事例でも、日々の仕事の流れと使う人を確認して、既存環境を活用する方法や、必要な仕組みを開発する方法を検討しています。',
+        ],
+        references: ['note-minutes-adoption'],
+      },
       {
         title: '自社の実践例｜複数のSNSへの発信を30分未満に',
         outlineTitle: 'SNS原稿作成の実践と結果',
@@ -115,6 +125,8 @@ const baseArticles: Article[] = [
     references: ['youtube-use', 'youtube-ai-plan', 'note-claude-study'],
     faq: 'build-company-knowledge',
     relatedLinks: [
+      { href: '/works/practice/#minutes-adoption', label: '企業の議事録作成支援の実績' },
+      { href: '/works/practice/#dispatch-sheet-digitization', label: '運送会社の配車表データ化の事例' },
       { href: '/services/ai-adoption/', label: '既存のAI・ツールを活用するAI導入・業務改善支援' },
       { href: '/services/training/', label: '法人向けAI研修・使い方相談' },
       { href: '/works/akashi-ai-lab/', label: '明石AIラボのAI勉強会' },
@@ -225,7 +237,7 @@ const baseArticles: Article[] = [
   {
     slug: 'training-by-individual-questions',
     draftedOn: '2026-12-19',
-    revisedOn: '2026-12-20',
+    revisedOn: '2026-12-22',
     topic: '法人向けAI研修・社員のAI活用',
     service: 'training',
     title: '法人向けAI研修｜社員の担当業務・利用経験に合わせた質問形式',
@@ -237,6 +249,7 @@ const baseArticles: Article[] = [
         outlineTitle: '研修で感じた課題',
         references: ['youtube-training-consultation-format'],
         paragraphs: [
+          '上場企業でプロンプトの研修を担当したとき、参加者のAI利用経験に合わせて内容をかみ砕いて説明する必要があると学びました。',
           '企業でAI研修をする際、参加者によって担当業務、AIを使ってきた経験、今知りたいことがそれぞれ違うと感じてきました。同じ説明でも、初めて聞く方には難しく、普段から使っている方には既に知っている内容である場合があります。',
           '会社で研修を受けるときは、普段の仕事の時間を調整して参加する方もいます。自分が今困っていることと内容が離れていると、せっかく確保した時間を仕事へ生かしづらいことがあります。',
           'そこで、固定カリキュラムを設ける研修から、各自が普段の業務を進めながら質問し、その場で解決に取り組む形式へ切り替えました。',

@@ -8,7 +8,7 @@ import { practiceTitle, works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
 const title = practiceTitle
-const description = '企業での議事録作成支援、AI導入・研修の実績、自身で試した業務自動化やAIの精度改善、明石のAI勉強会などを紹介します。'
+const description = '明石・兵庫のAI導入支援、企業での議事録作成支援、運送会社の配車表データ化、法人研修、自身で試した業務自動化などの具体的な実績・取り組みを紹介します。'
 const practice = works.filter(work => work.group === 'practice')
 const outline = practice.map(work => ({ href: `#${work.id}`, label: work.title }))
 ---

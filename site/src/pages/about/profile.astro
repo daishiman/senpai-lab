@@ -64,10 +64,11 @@ const entity = {
       <section aria-labelledby="career-title">
         <h2 id="career-title">これまでの経験</h2>
         <dl class="career">
-          <div><dt>建設業</dt><dd><PhraseText text="工事の現場管理を経験し、業務の流れや担当者の負担を知りました。" /></dd></div>
-          <div><dt>ソフトウェア開発</dt><dd><PhraseText text="システム開発や品質管理に携わり、AIを使いながら開発の方法を試してきました。" /></dd></div>
-          <div><dt>現在</dt><dd><PhraseText text="企業や事業者の日々の仕事に合わせ、AI活用・業務改善を支援しています。" /></dd></div>
+          <div><dt>建設設備の現場管理・9年間</dt><dd><PhraseText text="兵庫県立大学の工学部から大学院へ進み、建設設備会社に就職しました。ビルやホテル、工場などの設備工事で図面作成、工程・仕様の調整、現場の管理に携わりました。" /></dd></div>
+          <div><dt>2021年 ソフトウェア開発へ</dt><dd><PhraseText text="エンジニアへ転身し、システムの動作検証や開発を経験しました。AIへの指示文の設計から、業務に必要な情報を集めて処理するAIエージェントの開発まで取り組んできました。" /></dd></div>
+          <div><dt>2025年10月 独立</dt><dd><PhraseText text="AIの個別相談を始めた経験をもとに独立し、明石を拠点に企業のAI導入・業務改善、独自の業務自動化の仕組みづくり、法人向け研修を行っています。" /></dd></div>
         </dl>
+        <EvidenceDisclosure label="建設業からソフトウェア開発へ進んだ経緯" references={['youtube-career']} />
       </section>
 
       <section aria-labelledby="areas-title">
@@ -75,17 +76,19 @@ const entity = {
         <ul class="areas">
           <li>
             <h3><SiteLink class="text-link" href={servicePath('workflows')}>AI業務自動化支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-            <p><PhraseText text="自分の動画をもとにSNS原稿を作り、原稿を手直しした箇所とその理由を次のAIへの指示に反映する方法を公開しています。" /></p>
-            <SiteLink class="text-link" href={workPath('sns-writing')}>SNS原稿での取り組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+            <p><PhraseText text="運送会社で配車表を撮影画像からデータ化するツールを開発しました。自身の業務では議事録作成から共有までの自動化や、SNS原稿づくりの仕組みを構築・改善しています。" /></p>
+            <SiteLink class="text-link" href={workPath('dispatch-sheet-digitization')}>運送会社の配車表データ化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+            <SiteLink class="text-link" href={workPath('minutes-workflow-practice')}>議事録作成・共有の自動化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
           <li>
             <h3><SiteLink class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-            <p><PhraseText text="現場の仕事を聞いて改善する箇所を見つけ、既存のAI・アプリや業務手順の見直しを支援します。" /></p>
+            <p><PhraseText text="コンサルティング事業者、店舗、福祉施設、運送会社などの仕事を聞き、既存のAI・アプリや業務手順を活用できる方法を考えてきました。企業での議事録作成支援では、AI未経験の担当者も使える作成手順を整えました。" /></p>
+            <SiteLink class="text-link" href={workPath('minutes-adoption')}>企業での議事録作成支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href={aboutPages.approach.url}>仕事の流れから課題を見つける支援方針 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
           <li>
             <h3><SiteLink class="text-link" href={servicePath('training')}>AIの使い方相談・研修 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-            <p><PhraseText text="参加者一人ひとりから仕事の疑問を聞き、その場の質問に合わせて実演や操作を行う実務型の研修を行っています。" /></p>
+            <p><PhraseText text="上場企業でのプロンプト研修などを経験し、参加者によってAIの理解度や知りたいことが異なると学びました。現在は一人ひとりの担当業務の疑問を聞き、その場で実演や操作を行う実務型の研修を実施しています。" /></p>
             <SiteLink class="text-link" href={workPath('individual-training')}>仕事の疑問を一人ずつ聞く研修 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
         </ul>
