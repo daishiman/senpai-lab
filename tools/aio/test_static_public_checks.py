@@ -166,13 +166,16 @@ class StaticPublicChecksTest(unittest.TestCase):
 
     def test_monthly_agreement_conditions_cannot_drift(self):
         agreement = {"conditions": ["月2回の打ち合わせ", "打ち合わせ以外の日もメッセージで対応", "操作手順書の共有"],
-                     "scopeNote": "契約前は共有できる範囲で相談。契約後に詳細を確認。権限や追加費用は別途相談。"}
+                     "scopeNote": "契約前は共有できる範囲で相談。契約後に詳細を確認。AI・外部サービス・権限や追加費用は別途相談。"}
         services = [{"slug": slug, "agreement": copy.deepcopy(agreement)} for slug in ("ai-adoption", "workflows")]
         text = "".join(agreement["conditions"]) + agreement["scopeNote"]
         route = "/contact/"
-        good = {route: Page(f"<main>{text}{text}</main>")}
+        adoption_panel = f'<details data-contract-service="ai-adoption">{text}</details>'
+        workflow_panel = f'<details data-contract-service="workflows">{text}</details>'
+        good = {route: Page(f"<main>{adoption_panel}{workflow_panel}</main>")}
         self.assertFalse(monthly_agreement_issues(good, services, require_offers=False))
-        self.assertTrue(monthly_agreement_issues({route: Page(f"<main>{text}</main>")}, services, require_offers=False))
+        self.assertTrue(monthly_agreement_issues({route: Page(f"<main>{adoption_panel}{adoption_panel}</main>")}, services, require_offers=False))
+        self.assertTrue(monthly_agreement_issues({route: Page(f"<main>{adoption_panel}</main>")}, services, require_offers=False))
         changed = copy.deepcopy(services)
         changed[1]["agreement"]["conditions"].pop()
         self.assertTrue(monthly_agreement_issues(good, changed, require_offers=False))
@@ -188,7 +191,7 @@ class StaticPublicChecksTest(unittest.TestCase):
         detail_route = "/services/ai-adoption/"
         service_entity = '<script type="application/ld+json">{"@type":"Service","offers":[{"description":"' + text + '"}]}</script>'
         faq_entity = '<script type="application/ld+json">{"@type":"FAQPage","mainEntity":[{"acceptedAnswer":{"text":"' + text + '"}}]}</script>'
-        html = f"<main>{text}{text}</main>"
+        html = f'<main>{adoption_panel}<details data-faq-id="adoption-price-and-duration">{text}</details></main>'
         self.assertFalse(monthly_agreement_issues({detail_route: Page(html + service_entity + faq_entity)}, services))
         self.assertTrue(monthly_agreement_issues({detail_route: Page(html + faq_entity)}, services))
         self.assertTrue(monthly_agreement_issues({detail_route: Page(html + service_entity)}, services))

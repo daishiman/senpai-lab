@@ -50,7 +50,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
 {commonEstimateNote && <p class="common-estimate-note"><PhraseText text={commonEstimateNote} /></p>}
 {deliveryNote && <div class="delivery-note"><strong>研修の開催方法と出張費</strong><p><PhraseText text={deliveryNote} /></p></div>}
 {!compact && <p class="separate-usage-fee"><PhraseText text={site.toolPolicy.usageFeeNote} /></p>}
-{(conditions || scopeNote) && <details class="price-conditions" open={!compact}>
+{(conditions || scopeNote) && <details class="price-conditions" data-contract-service={service.slug} open={!compact}>
   <summary>契約に含まれるもの</summary>
   {conditions && <ul>{conditions.map(item => <li><PhraseText text={item} /></li>)}</ul>}
   {scopeNote && <div class="agreement-note"><h4>契約前後の進め方・別途費用</h4><p class="common-estimate-note"><PhraseText text={scopeNote} /></p></div>}

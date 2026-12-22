@@ -100,6 +100,8 @@ class Page(HTMLParser):
         self.interest_links = []
         self.interest_sections = []
         self.price_cards = []
+        self.agreement_sections = {}
+        self._agreement_section = None
         self._pricing_depth = 0
         self._price_card = None
         self._common_price_term = []
@@ -168,6 +170,11 @@ class Page(HTMLParser):
         if tag == "p" and "common-plan-term" in attrs.get("class", "").split():
             self._common_price_term = []
             self._reading_common_price_term = True
+        if tag == "details" and self._main:
+            if slug := attrs.get("data-contract-service"):
+                self._agreement_section = (f"price:{slug}", [])
+            elif attrs.get("data-faq-id") in {"adoption-price-and-duration", "included-workflow-support"}:
+                self._agreement_section = (attrs["data-faq-id"], [])
         if tag == "ul" and (self._pricing_depth or "service-pricing" in attrs.get("class", "").split()):
             self._pricing_depth += 1
         if self._pricing_depth == 1 and tag == "li":
@@ -239,6 +246,8 @@ class Page(HTMLParser):
                 self._workflow_step[1].append(data)
         if self._heading is not None:
             self._heading.append(data)
+        if self._agreement_section is not None and self._non_text is None:
+            self._agreement_section[1].append(data)
         if self._price_card is not None:
             self._price_card.append(data)
         if self._reading_common_price_term:
@@ -281,6 +290,10 @@ class Page(HTMLParser):
         if tag == "h1" and self._heading is not None:
             self.heading_texts.append(compact("".join(self._heading)))
             self._heading = None
+        if tag == "details" and self._agreement_section is not None:
+            key, text = self._agreement_section
+            self.agreement_sections.setdefault(key, []).append(compact("".join(text)))
+            self._agreement_section = None
         if tag == "p" and self._reading_common_price_term:
             self._reading_common_price_term = False
         if tag == "li" and self._pricing_depth == 1 and self._price_card is not None:
@@ -641,17 +654,25 @@ def monthly_agreement_issues(pages, services, *, require_offers=True):
     if not all(any(term in item for item in conditions) for term in
                ("月2回の打ち合わせ", "打ち合わせ以外の日もメッセージで対応", "操作手順書", "共有")):
         return ["本人が確認した月額の契約条件（打ち合わせ・メッセージ対応・資料共有）が不足しています。"]
-    if not all(term in scope for term in ("契約前", "契約後", "共有できる範囲", "追加費用", "権限", "別途")):
+    if not all(term in scope for term in ("契約前", "契約後", "共有できる範囲", "AI", "外部サービス", "追加費用", "権限", "別途")):
         return ["契約前後の情報確認と利用条件・別途費用の説明が不足しています。"]
     expected = [compact(text) for text in (*conditions, scope)]
     issues = []
-    for route in ("/services/ai-adoption/", "/services/workflows/", "/services/", "/contact/", "/faq/"):
+    price_keys = ("price:ai-adoption", "price:workflows")
+    faq_keys = ("adoption-price-and-duration", "included-workflow-support")
+    required_sections = {
+        "/services/ai-adoption/": (price_keys[0], faq_keys[0]),
+        "/services/workflows/": (price_keys[1], faq_keys[1]),
+        "/services/": price_keys, "/contact/": price_keys, "/faq/": faq_keys,
+    }
+    for route, sections in required_sections.items():
         if route not in pages:
             continue
         page = pages[route]
-        visible = compact("".join(page.main_text))
-        if any(visible.count(text) < 2 for text in expected):
-            issues.append(f"{route} 両支援の契約条件または詳細・FAQへの反映が不足しています。")
+        for section in sections:
+            actual = page.agreement_sections.get(section, [])
+            if len(actual) != 1 or any(text not in actual[0] for text in expected):
+                issues.append(f"{route} 契約条件が該当する料金欄・FAQと一致していません。{section}")
         if require_offers and route in {"/services/ai-adoption/", "/services/workflows/"}:
             offers = [offer for entity in page.entities if isinstance(entity, dict) and entity.get("@type") == "Service"
                       for offer in entity.get("offers", []) if isinstance(offer, dict)]

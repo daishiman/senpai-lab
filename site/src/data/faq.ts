@@ -215,7 +215,7 @@ const curatedFaqGroups = {
       {
         id: 'included-workflow-support',
         question: '月額料金には、どのような対応が含まれますか？',
-        answer: `${workflowPriceLabel}構築後の調整・改善支援と、以下の対応が含まれます。設計・開発の支援範囲に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}`,
+        answer: `${workflowPriceLabel}設計・開発の支援範囲に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}構築後の調整・改善支援と、以下の対応が含まれます。`,
         points: workflow.agreement.conditions,
         example: workflow.agreement.scopeNote,
         references: [],
