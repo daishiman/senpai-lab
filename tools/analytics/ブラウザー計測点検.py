@@ -278,19 +278,19 @@ def check_form_journey(browser, url, width):
         home_form = page.locator('[data-interest-link="home_form"]')
         expect(home_form).to_be_in_viewport()
         home_form.click()
-        expect_once(page, "google_form_click")
+        expect_once(page, "consultation_form_click")
         page.goto(url + "/services/workflows/?test=private", wait_until="load")
         page.locator('a[href="/contact/"]').first.click()
         page.wait_for_url(url + "/contact/")
         form = page.locator('[data-interest-link="contact_form_intro"]')
         expect(form).to_be_in_viewport()
         form.click()
-        expect_once(page, "google_form_click")
-        assert event_parameters(page, "google_form_click").get("page_referrer") == url + "/services/workflows/"
+        expect_once(page, "consultation_form_click")
+        assert event_parameters(page, "consultation_form_click").get("page_referrer") == url + "/services/workflows/"
         page.locator('[data-analytics]').evaluate("(settings) => { settings.open = true }")
         page.locator('[data-analytics-choice="deny"]').click()
         form.click()
-        assert events(page).count("google_form_click") == 1
+        assert events(page).count("consultation_form_click") == 1
     finally:
         context.close()
 

@@ -95,7 +95,7 @@ class DailyReportTest(unittest.TestCase):
         data = ga_daily(fetch, '123', 'example.com', DAY, {**CATALOG, 'formTrackingFrom': '2026-12-17'})
         self.assertEqual(data['form_referrals_status'], 'available')
         self.assertEqual(data['form_referrals'], [(('/contact/', 'https://example.com/services/'), (3.0,))])
-        self.assertIn('google_form_click', json.dumps(seen[0]['dimensionFilter']))
+        self.assertIn('consultation_form_click', json.dumps(seen[0]['dimensionFilter']))
         self.assertEqual(ga_daily(fetch, '123', 'example.com', DAY, CATALOG)['form_referrals_status'], 'unavailable')
 
     def test_analytics_uses_native_dimensions_and_counts(self):

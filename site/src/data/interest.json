@@ -33,5 +33,6 @@
     "contact_options": "相談の入口"
   },
   "articleSectionPrefix": "article_part_",
-  "formTrackingFrom": "2026-12-22"
+  "formTrackingFrom": "2026-12-22",
+  "formClickEvent": "consultation_form_click"
 }

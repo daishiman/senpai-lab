@@ -18,6 +18,7 @@ const { measurementId } = Astro.props
 
 <script>
   import { createInterestRecorder, safeInterestDestination } from '../lib/interest'
+  import interestCatalog from '../data/interest.json'
   import { contentViewportInsets } from '../lib/viewport'
 
   const settings = document.querySelector<HTMLDetailsElement>('[data-analytics]')
@@ -245,7 +246,7 @@ const { measurementId } = Astro.props
       const previous = document.referrer && safeInterestDestination(document.referrer, location.href)
       const referrer = previous && /^\/(?:[a-z0-9-]+\/)*$/.test(previous)
         && !/^\/(?:admin|api)\//.test(previous) ? location.origin + previous : ''
-      gtag('event', 'google_form_click', { page_referrer: referrer })
+      gtag('event', interestCatalog.formClickEvent, { page_referrer: referrer })
     }
 
     document.addEventListener('auxclick', event => {

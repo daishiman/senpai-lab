@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
 from 日次レポート import google_token
-from 週次レポート import PAGE_EVENTS, ga_limited, request_api
+from 週次レポート import FORM_CLICK_EVENT, PAGE_EVENTS, ga_limited, request_api
 from knowledge import form_referral_path, safe_destination
 from monitor_common import PRIVATE, write_json
 
@@ -70,7 +70,7 @@ def ga_report(fetch, property_id, origin, zone, start, end, name, catalog):
     filters = host_filter
     if name in ('actions', 'form_referrals'):
         if name == 'form_referrals':
-            events = {'google_form_click'}
+            events = {FORM_CLICK_EVENT}
         filters = {'andGroup': {'expressions': [host_filter, {'filter': {'fieldName': 'eventName',
                    'inListFilter': {'values': sorted(events)}}}]}}
     response = fetch(f'https://analyticsdata.googleapis.com/v1beta/properties/{property_id}:runReport', {

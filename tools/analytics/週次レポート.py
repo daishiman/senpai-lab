@@ -17,8 +17,10 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 
+WORKSPACE = Path(__file__).resolve().parents[2]
+FORM_CLICK_EVENT = json.loads((WORKSPACE / "site/src/data/interest.json").read_text(encoding="utf-8"))["formClickEvent"]
 PUBLICATIONS = {"YouTube": "youtube", "note": "note", "X": "x"}
-PAGE_EVENTS = ("page_view", "faq_select", "faq_source_click", "contact_guide_click", "contact_channel_click", "google_form_click",
+PAGE_EVENTS = ("page_view", "faq_select", "faq_source_click", "contact_guide_click", "contact_channel_click", FORM_CLICK_EVENT,
                "sns_follow_prompt_view", "sns_follow_prompt_click")
 PUBLICATION_EVENTS = tuple(
     f"{channel}_{action}"
@@ -29,7 +31,6 @@ SEARCH = "通常検索を含む全体"
 SEARCH_AI = "Googleの生成AI"
 SEARCH_QUERIES = "検索語とページ"
 SEARCH_ROW_LIMIT = 25000
-WORKSPACE = Path(__file__).resolve().parents[2]
 
 
 class GaReport(NamedTuple):

@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from search_extended import collect_extended, render_extended
 
 from 週次レポート import (
-    PAGE_EVENTS, SEARCH, SEARCH_AI, SEARCH_QUERIES, ga_limited, private_directory, private_output,
+    FORM_CLICK_EVENT, PAGE_EVENTS, SEARCH, SEARCH_AI, SEARCH_QUERIES, ga_limited, private_directory, private_output,
     request_api, safe_cell, search_report, write_report,
 )
 
@@ -158,7 +158,7 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
         referral_start = len(limited)
         try:
             data["form_referrals"] = report(["pagePath", "pageReferrer"], ["eventCount"],
-                                             events=["google_form_click"], article_sections=False, limit=5000)
+                                             events=[FORM_CLICK_EVENT], article_sections=False, limit=5000)
             if len(limited) == referral_start:
                 data["form_referrals_status"] = "available"
         except HTTPError as error:
