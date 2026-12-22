@@ -82,6 +82,22 @@ class DailyReportTest(unittest.TestCase):
                     self.assertEqual(os.environ['GOOGLE_APPLICATION_CREDENTIALS'], str(credential.resolve()))
             self.assertEqual(sorted(p.name for p in folder.iterdir()), ['analytics.json', 'credentials.json'])
 
+    def test_form_click_referrals_use_builtin_dimensions_and_event_filter(self):
+        seen = []
+        def fetch(endpoint, payload):
+            dimensions = [column['name'] for column in payload['dimensions']]
+            if dimensions == ['pagePath', 'pageReferrer']:
+                seen.append(payload)
+                return {'metadata': {'timeZone': 'Asia/Tokyo'}, 'rows': [{
+                    'dimensionValues': [{'value': '/contact/'}, {'value': 'https://example.com/services/'}],
+                    'metricValues': [{'value': '3'}]}]}
+            return {'metadata': {'timeZone': 'Asia/Tokyo'}, 'rows': []}
+        data = ga_daily(fetch, '123', 'example.com', DAY, {**CATALOG, 'formTrackingFrom': '2026-12-17'})
+        self.assertEqual(data['form_referrals_status'], 'available')
+        self.assertEqual(data['form_referrals'], [(('/contact/', 'https://example.com/services/'), (3.0,))])
+        self.assertIn('google_form_click', json.dumps(seen[0]['dimensionFilter']))
+        self.assertEqual(ga_daily(fetch, '123', 'example.com', DAY, CATALOG)['form_referrals_status'], 'unavailable')
+
     def test_analytics_uses_native_dimensions_and_counts(self):
         def fetch(endpoint, payload):
             dimensions = [column["name"] for column in payload["dimensions"]]

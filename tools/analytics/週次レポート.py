@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 
 PUBLICATIONS = {"YouTube": "youtube", "note": "note", "X": "x"}
-PAGE_EVENTS = ("page_view", "faq_select", "faq_source_click", "contact_guide_click", "contact_channel_click",
+PAGE_EVENTS = ("page_view", "faq_select", "faq_source_click", "contact_guide_click", "contact_channel_click", "google_form_click",
                "sns_follow_prompt_view", "sns_follow_prompt_click")
 PUBLICATION_EVENTS = tuple(
     f"{channel}_{action}"

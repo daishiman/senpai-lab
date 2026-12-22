@@ -25,6 +25,17 @@ test('アクセスと検索の前期比較は未取得・ゼロ・増減を区�
   assert.match(searchOverview(period({}, undefined)), /クリック数/);
 });
 
+test('フォームへの誘導元はクリック実績・不明・未取得を区別する', () => {
+  const html = destinationsPage(period({form_referral_days: 2, form_clicks: 4,
+    form_referrals: {'/services/workflows/': 3, '(不明)': 1}, form_via_contact: {'(不明)': 1}, events: {'/services/ / contact_guide_click': 5}}, {}));
+  assert.match(html, /Googleフォームへの誘導/);
+  assert.match(html, /\/services\/workflows\//);
+  assert.match(html, /相談ページへの直前経路が不明/);
+  assert.match(html, /取得 2\/7日/);
+  assert.match(destinationsPage(period({form_referral_days: 1, form_clicks: 0, form_referrals: {}}, {})), /0回です/);
+  assert.match(destinationsPage(period({}, {})), /誘導元の集計を待っています/);
+});
+
 test('リンクの実測値と現行定義は別々に表示し、古い集計形式も読める', () => {
   assert.match(destinationsPage(), /遷移先の計測結果はまだ取得できていません/);
   assert.match(destinationsPage(period({ click_destination_days: 7, click_destinations: [] }, {})), /クリック先の記録はありません/);

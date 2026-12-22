@@ -311,7 +311,11 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
         if data['missing']:
             continue
         if baseline['scope'] == 'ga4':
-            link = data['current']['link_rates'].get('/ / interest_view_home_contact', {})
+            from knowledge import home_cta_key
+            key = baseline.get('link_key', '/ / interest_view_home_contact')
+            if key != home_cta_key(date.fromisoformat(data.get('end', end.isoformat()))):
+                continue
+            link = data['current']['link_rates'].get(key, {})
             views, clicks = link.get('views', 0), link.get('actions', 0)
         else:
             views, clicks = data['current'].get(item['path'], (0, 0))

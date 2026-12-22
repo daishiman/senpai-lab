@@ -1,5 +1,6 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
+import FormConsultationLink from '../../components/FormConsultationLink.astro'
 import Base from '../../layouts/Base.astro'
 import { serviceEvidence } from '../../data/evidence'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
@@ -155,7 +156,7 @@ const entity = {
           {service.slug === 'workflows' && <EvidenceLinks references={['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period']} />}
         </div>}
         <div class="agreement-actions">
-          <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          <FormConsultationLink />
           <SiteLink class="text-link" href="/contact/#consultation-conditions">初回無料相談のご案内 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         </div>
       </ServiceSection>
@@ -170,7 +171,8 @@ const entity = {
         </details>}
       </ServiceSection>
       {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p>{service.agreement.deliveryNote ? <p><SiteLink href="#agreement">開催方法・出張費・その他地域への対応</SiteLink>をご確認ください。</p> : <p><PhraseText text={site.contact.meeting} /></p>}</ServiceSection>}
-      <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      <FormConsultationLink />
+      <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
     </div>
   </OutlineLayout>
 </Base>

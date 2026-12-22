@@ -3,7 +3,8 @@
     "header_contact": "ヘッダーの相談",
     "footer_contact": "フッターの相談",
     "dock_contact": "画面下のSNS欄の相談",
-    "home_contact": "トップの相談ボタン",
+    "home_contact": "トップの相談案内",
+    "home_form": "トップからGoogleフォームへ",
     "home_harness_detail": "トップの主力サービス詳細",
     "home_harness_price": "トップの主力サービス料金",
     "home_services": "トップの支援内容を見る",
@@ -30,5 +31,6 @@
     "challenge": "Hyogo AIでの挑戦",
     "contact_options": "相談の入口"
   },
-  "articleSectionPrefix": "article_part_"
+  "articleSectionPrefix": "article_part_",
+  "formTrackingFrom": "2026-12-22"
 }

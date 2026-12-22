@@ -293,6 +293,15 @@ class InsightsTest(unittest.TestCase):
         values.update(overrides)
         return {row['id']: row for row in insights.candidates(**values)}
 
+    def test_form_journey_produces_observation_or_action_only_from_collected_data(self):
+        def candidates(days, via):
+            current = ga({}, form_referral_days=days, form_via_contact_clicks=via,
+                         events={'/services/ / contact_guide_click': 6})
+            return self.candidates(analysis={'scopes': {'ga4': scope(current, ga({}))}, 'traffic': []})
+        self.assertIn('form-journey-observe', candidates(1, 0))
+        self.assertIn('form-journey-review', candidates(7, 2))
+        self.assertNotIn('form-journey-review', candidates(7, 6))
+
     def test_candidates_turn_each_observation_into_a_concrete_action(self):
         items = self.candidates()
         self.assertIn('connect-overall', items)
@@ -899,7 +908,8 @@ class InsightsTest(unittest.TestCase):
         self.assertNotIn('/', insights.recent_paths([], end - timedelta(days=1)))
         self.assertIn('/services/workflows/', insights.recent_paths([], end))
         self.assertIn('/services/ai-adoption/', insights.recent_paths([], end))
-        self.assertNotIn('/services/training/', insights.recent_paths([], end))
+        self.assertIn('/services/training/', insights.recent_paths([], end))
+        self.assertNotIn('/news/', insights.recent_paths([], end))
 
     def test_build_reads_aio_candidates_for_the_weekly_improvement_week(self):
         """T15: 管理画面は、週次の自動改善と同じ週の終わりで AIO 候補を読む。"""

@@ -1,0 +1,13 @@
+---
+import type { HTMLAttributes } from 'astro/types'
+import SiteLink from './SiteLink.astro'
+import { site } from '../lib/site-data'
+
+interface Props extends HTMLAttributes<'a'> {
+  label?: string
+  interest?: string
+}
+const { label = 'Googleフォームで無料相談', interest, ...attributes } = Astro.props
+const formUrl = site.contact.formUrl
+---
+<SiteLink {...attributes} class="action" href={formUrl || '/contact/'} data-contact-channel={formUrl ? 'google-form' : undefined} data-interest-link={interest}>{formUrl ? label : '無料相談のご案内'} <span aria-hidden="true">{formUrl ? '↗' : '→'}</span></SiteLink>

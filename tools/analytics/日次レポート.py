@@ -152,6 +152,19 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
         data["campaigns"] = []
         data["campaign_status"] = "unavailable"
     del limited[campaign_start:]
+    data["form_referrals_status"] = "unavailable"
+    data["form_referrals"] = []
+    if catalog.get("formTrackingFrom") and day.isoformat() >= catalog["formTrackingFrom"]:
+        referral_start = len(limited)
+        try:
+            data["form_referrals"] = report(["pagePath", "pageReferrer"], ["eventCount"],
+                                             events=["google_form_click"], article_sections=False, limit=5000)
+            if len(limited) == referral_start:
+                data["form_referrals_status"] = "available"
+        except HTTPError as error:
+            if error.code not in (400, 403, 404):
+                raise
+        del limited[referral_start:]
     data["visitor_profile"] = collect_ga_profile(report, limited)
     return data
 

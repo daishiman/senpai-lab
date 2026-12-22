@@ -37,6 +37,36 @@ class GrowthTest(unittest.TestCase):
             self.assertEqual(history.stat().st_mode & 0o777, 0o700)
             self.assertEqual(report.stat().st_mode & 0o777, 0o600)
 
+    def test_form_referrals_keep_internal_origins_and_unknown_separate(self):
+        origin = 'https://senpai-lab.com'
+        for page, referrer, expected in (
+            ('/contact/', origin + '/services/workflows/?email=private', '/services/workflows/'),
+            ('/', origin + '/services/', '/'),
+            ('/contact/', 'https://other.invalid/', '(不明)'),
+            ('/contact/', origin + '/contact/', '(不明)'),
+            ('/contact/', '', '(不明)'),
+            ('/contact/', origin + '/admin/', '(不明)'),
+            ('/contact/', origin + '/people/person%40example.com/', '(不明)'),
+        ):
+            self.assertEqual(knowledge.form_referral_path(page, referrer, origin), expected)
+        with TemporaryDirectory() as folder:
+            history = Path(folder) / 'local'
+            day = date(2026, 12, 22)
+            data = {'totals': [([day.strftime('%Y%m%d')], [4, 3, 2])], 'sources': [], 'entry': [], 'pages': [],
+                    'events': [], 'limited': [], 'timezones': {'Asia/Tokyo'}, 'form_referrals_status': 'available',
+                    'form_referrals': [(('/contact/', origin + '/services/?private=x'), (2,)),
+                                       (('/contact/', 'https://other.invalid/private'), (1,)), (('/', ''), (3,))]}
+            with patch.object(knowledge, 'HISTORY', history):
+                knowledge.archive_ga(day, origin, data)
+            archived = json.loads((history / 'daily' / day.isoformat() / 'ga4.json').read_text())
+            result = knowledge.sum_ga([archived])
+            self.assertEqual(result['form_referrals'], {'/services/': 2, '(不明)': 1, '/': 3})
+            self.assertEqual(result['form_clicks'], 6)
+            self.assertEqual(result['form_via_contact_clicks'], 3)
+            self.assertEqual(result['form_referral_days'], 1)
+            self.assertIsNone(knowledge.sum_ga([])['form_clicks'])
+            self.assertNotIn('other.invalid', json.dumps(archived))
+
     def test_ga_archive_retains_only_sanitized_click_destinations_and_upserts_sqlite(self):
         with TemporaryDirectory() as folder:
             history = Path(folder) / 'local'

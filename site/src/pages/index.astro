@@ -1,5 +1,6 @@
 ---
 import SiteLink from '../components/SiteLink.astro'
+import FormConsultationLink from '../components/FormConsultationLink.astro'
 import ProfileName from "../components/ProfileName.astro"
 import MotionHeading from '../components/MotionHeading.astro'
 import ActivitySwitcher from '../components/ActivitySwitcher.astro'
@@ -40,8 +41,9 @@ const entity = {
           <p>主力の<SiteLink href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</SiteLink><PhraseText text="では、業務に合わせたシステム・アプリや自動化の仕組みを設計・開発します。確認・判断・共有から次の仕事までつなぎ、実際に使いながら改善を重ねます。" /></p>
         </div>
         <div class="hero-actions">
-          <SiteLink class="action" href="/contact/" data-interest-link="home_contact">{consultationCta} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          <FormConsultationLink label={`${consultationCta}（Googleフォーム）`} interest="home_form" />
           <div class="hero-secondary">
+            <SiteLink class="text-link" href="/contact/" data-interest-link="home_contact">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href="#services" data-interest-link="home_services">支援内容を見る <span aria-hidden="true">↓</span></SiteLink>
             <SiteLink class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">業務自動化の料金 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </div>
@@ -109,6 +111,7 @@ const entity = {
         <p class="profile-label">代表</p>
         <h2 id="profile-title"><ProfileName /></h2>
         <p><PhraseText text="建設業の現場管理とソフトウェア開発を経験してきました。普段の仕事でAIを試し、うまくいかなかった理由まで振り返り、改善の過程をYouTubeやnoteで発信しています。" /></p>
+        <p>明石で仕事にAIを活用する勉強会・交流会を続けています。<SiteLink class="text-link" href={workPath('akashi-training-announcements')}>地域メディアの掲載・開催記録</SiteLink>もご覧いただけます。</p>
       </div>
       <div class="profile-links">
         <SiteLink class="text-link" href={aboutPages.representative.url}>{aboutPages.representative.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -148,7 +151,10 @@ const entity = {
   <SectionBand tone="page">
     <section class="contact-panel" aria-labelledby="next-step">
       <MotionHeading as="h2" motion="reveal" id="next-step">まず、困っている仕事を一つお聞かせください</MotionHeading>
-      <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      <div class="contact-panel-actions">
+        <FormConsultationLink />
+        <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
+      </div>
     </section>
   </SectionBand>
 </Base>
@@ -252,6 +258,8 @@ const entity = {
   }
   .contact-panel[aria-labelledby] { padding: clamp(1.4rem, 4vw, 2.5rem); }
   .contact-panel h2 { margin: 0; color: var(--accent-text); font-size: var(--type-h2); }
+  .contact-panel-actions { display: grid; justify-items: start; gap: .45rem; }
+  .contact-panel .text-link { color: var(--accent-text); }
   .contact-panel .action { background: var(--surface); color: var(--accent-hover); }
   .contact-panel .action:hover { background: var(--surface-alt); }
   .contact-panel .action:focus-visible { outline-color: var(--accent-text); }

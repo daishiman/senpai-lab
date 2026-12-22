@@ -608,6 +608,27 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     checks = diagnosis.get('checks') or {}
     checks = {name: check for name, check in checks.items() if isinstance(check, dict)} if isinstance(checks, dict) else {}
     diagnosis_current = status.get('measurement_diagnosis_state') == 'current'
+    ga = analysis.get('scopes', {}).get('ga4', {})
+    journey = ga.get('current', {})
+    if 'GA4' in status.get('configured', []) and 'form_referral_days' in journey:
+        observed_days = journey['form_referral_days']
+        form_clicks = journey.get('form_via_contact_clicks')
+        guide_clicks = {name.split(' / ')[0]: count for name, count in journey.get('events', {}).items()
+                        if name.endswith(' / contact_guide_click')}
+        if observed_days < 7:
+            result.append(item('form-journey-observe', 'measurement', 'Googleフォームまでの誘導元を蓄積する',
+                               f'フォームへの誘導元は直近7日のうち{observed_days}日取得済みです。',
+                               'ページから相談ページへのクリック、フォームへのクリック、実際に受け付けた相談を確認します。取得日数が揃った段階で導線を比較します。',
+                               '誘導元別のフォームクリック数・取得日数・実受付数', [f'GA4誘導元 {observed_days}/7日取得'],
+                               impact=1, confidence=1, urgency=0.7, effort='small', automation='auto'))
+        elif sum(guide_clicks.values()) >= 5 and form_clicks is not None and form_clicks < sum(guide_clicks.values()):
+            source, count = max(guide_clicks.items(), key=lambda row: row[1])
+            result.append(item('form-journey-review', 'content', '相談ページからGoogleフォームへの導線を点検する',
+                               f'相談ページへのクリック{sum(guide_clicks.values()):g}回、相談ページ経由のフォームクリック{form_clicks:g}回です。最多の相談クリック元は{source}（{count:g}回）です。',
+                               '相談クリックの多いページと相談ページで、読者の期待・フォームへの案内・入力前の迷いを確認します。確認した改善を反映し、同じ指標と実受付数を比較します。',
+                               '誘導元別のフォームクリック数・相談ページへのクリック・実受付数',
+                               [f'GA4 誘導元{observed_days}日取得', f'相談ページへのクリック元 {source}'],
+                               impact=1, confidence=0.7, urgency=0.7, effort='small', automation='manual'))
     if warming:
         evidence = [f'{SEARCH_LABELS.get(scope, scope)} 終了日 {data.get("end", "未確認")}' for scope, data in analysis.get('scopes', {}).items()]
         visits = checks.get('recent_visits', {})

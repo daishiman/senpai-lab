@@ -19,7 +19,7 @@ def fake_response(url, payload):
         dims = payload['dimensions']
         metrics = payload['metrics']
         values = {'dateHour': '2026122023', 'pagePath': '/services/?private=email', 'landingPage': '/services/',
-                  'sessionDefaultChannelGroup': 'Organic Search', 'deviceCategory': 'mobile', 'eventName': 'interest_click_home_contact'}
+                  'sessionDefaultChannelGroup': 'Organic Search', 'deviceCategory': 'mobile', 'eventName': 'interest_click_home_contact', 'pageReferrer': CONFIG['origin'] + '/services/?private=1'}
         return {'metadata': {'timeZone': 'Asia/Tokyo'}, 'dimensionHeaders': dims, 'metricHeaders': metrics,
                 'rows': [{'dimensionValues': [{'value': values[d['name']]} for d in dims],
                           'metricValues': [{'value': '1'} for _ in metrics]}], 'rowCount': 1,
@@ -40,9 +40,10 @@ class HourlyTests(TestCase):
         record = hourly.collect(CONFIG, NOW, CATALOG, lambda source: fetch)
         self.assertEqual(set(record['reports']), {*hourly.GA_REPORTS, *hourly.SEARCH_REPORTS})
         self.assertTrue(all(r['status'] == 'ok' for r in record['reports'].values()))
-        self.assertEqual(len(payloads), 8)
+        self.assertEqual(len(payloads), 9)
         self.assertEqual(record['reports']['pages']['rows'][0][0], ['2026-12-20T23:00:00+09:00', '/services/'])
         self.assertEqual(record['reports']['search_pages']['rows'][0][0][1], '/services/')
+        self.assertEqual(record['reports']['form_referrals']['rows'][0][0][2], '/services/')
         self.assertEqual(record['reports']['search_ai_hours']['metrics'], ['impressions', 'clicks'])
         for url, payload in payloads:
             if 'analyticsdata' in url:

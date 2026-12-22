@@ -76,6 +76,18 @@ def safe_destination(value, origin=None):
     return '/'.join(segments)[:240]
 
 
+def form_referral_path(page, referrer, origin):
+    # フォームを直接案内するページが増えても、相談ページを経由する場合の直前ページと区別する。
+    path = safe_destination(page, origin)
+    if path == '/contact/':
+        path = safe_destination(referrer, origin)
+        if path == '/contact/':
+            return '(不明)'
+    if path and re.fullmatch(r'/(?:[a-z0-9-]+/)*', path) and not re.match(r'/(?:admin|api)/', path):
+        return path
+    return '(不明)'
+
+
 def archive_ga(day, origin, data):
     # 同意済みの集計指標。個別ユーザーや閲覧URLのクエリは保存しない。
     content = {key: data[key] for key in ('totals', 'sources', 'entry', 'pages', 'events', 'limited')}
@@ -87,7 +99,8 @@ def archive_ga(day, origin, data):
     for key in ('devices', 'new_returning'):
         if key in data:
             content[key] = data[key]
-    previous = profile_record(HISTORY, day, origin, 'ga4').get('visitor_profile')
+    previous_report = profile_record(HISTORY, day, origin, 'ga4')
+    previous = previous_report.get('visitor_profile')
     previous = previous if isinstance(previous, dict) else {}
     if previous or 'visitor_profile' in data:
         content['visitor_profile'] = {**previous, **{
@@ -108,6 +121,15 @@ def archive_ga(day, origin, data):
     content['click_destinations'] = destinations
     content['destination_status'] = data.get('destination_status', 'unregistered_or_unavailable')
     content['destination_limited'] = bool(data.get('destination_limited', False))
+    content['form_referrals_status'] = data.get('form_referrals_status', 'unavailable')
+    if content['form_referrals_status'] == 'available':
+        content['form_referrals'] = [((form_referral_path(page, referrer, origin), 'via_contact' if safe_destination(page, origin) == '/contact/' else 'direct'), counts)
+                                     for (page, referrer), counts in data.get('form_referrals', [])]
+    elif previous_report.get('form_referrals_status') == 'available':
+        content['form_referrals_status'] = 'available'
+        content['form_referrals'] = previous_report.get('form_referrals', [])
+    else:
+        content['form_referrals'] = []
     content['timezones'] = sorted(data['timezones'])
     report = {'date': day.isoformat(), 'origin': origin, **content}
     path = HISTORY / 'daily' / day.isoformat() / 'ga4.json'
@@ -159,7 +181,7 @@ def daily_report(history, day, origin, scope):
         if report['totals']:
             required = {'pages': (1, 2), 'sources': (2, 1), 'entry': (1, 1), 'events': (2, 1)}
             optional = {'devices': (1, 1), 'new_returning': (1, 1), 'campaigns': (3, 1),
-                        'click_destinations': (3, 1), 'landing_sources': (3, 1), 'page_sources': (3, 1)}
+                        'click_destinations': (3, 1), 'landing_sources': (3, 1), 'page_sources': (3, 1), 'form_referrals': (2, 1)}
             if not all(ga_rows(report.get(key), *shape) for key, shape in required.items()) or not all(
                     ga_rows(report[key], *shape) for key, shape in optional.items() if key in report):
                 raise ValueError('GA4の集計行が不正です')
@@ -235,6 +257,7 @@ def sum_ga(reports, destination_since=None):
     campaigns, campaign_days = {}, 0
     destination_totals = {}
     destination_days = 0
+    form_referrals, form_via_contact, form_referral_days = {}, {}, 0
     for report in reports:
         day_key = report.get('date', '').replace('-', '')
         for key, metrics in report.get('totals', []):
@@ -281,6 +304,12 @@ def sum_ga(reports, destination_since=None):
             for (path, event, destination), metrics in report.get('click_destinations', []):
                 key = (path, event, destination)
                 destination_totals[key] = destination_totals.get(key, 0) + metrics[0]
+        if report.get('form_referrals_status') == 'available':
+            form_referral_days += 1
+            for (path, route), metrics in report.get('form_referrals', []):
+                form_referrals[path] = form_referrals.get(path, 0) + metrics[0]
+                if route == 'via_contact':
+                    form_via_contact[path] = form_via_contact.get(path, 0) + metrics[0]
         if all(key in report for key in attribution) and not report.get('attribution_limited'):
             attribution_days += 1
             for key, grouped in attribution.items():
@@ -316,6 +345,11 @@ def sum_ga(reports, destination_since=None):
             'click_destination_days': destination_days,
             'destination_status': 'available' if destination_days == len(reports) and reports else
                                   'partial' if destination_days else 'unregistered_or_unavailable',
+            'form_referrals': form_referrals if form_referral_days else None,
+            'form_via_contact': form_via_contact if form_referral_days else None,
+            'form_via_contact_clicks': sum(form_via_contact.values()) if form_referral_days else None,
+            'form_referral_days': form_referral_days,
+            'form_clicks': sum(form_referrals.values()) if form_referral_days else None,
             'attribution_days': attribution_days, **attribution}
 
 
@@ -392,6 +426,11 @@ def traffic_insights(scopes):
     return sorted(result, key=lambda item: (-(item['change'] if item['change'] is not None else item['views']), -item['views'], item['path']))
 
 
+def home_cta_key(end):
+    catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text(encoding='utf-8'))
+    return '/ / interest_view_home_form' if end >= date.fromisoformat(catalog['formTrackingFrom']) else '/ / interest_view_home_contact'
+
+
 def analyze(origin, end, ga_end=None):
     result = {'origin': origin, 'end': end.isoformat(), 'scopes': {}, 'opportunities': []}
     for scope in ('overall', 'generativeAi', 'ga4', 'queries'):
@@ -414,11 +453,11 @@ def analyze(origin, end, ga_end=None):
         if missing or previous_missing or scope == 'queries':
             continue
         if scope == 'ga4':
-            key = '/ / interest_view_home_contact'
+            key = home_cta_key(scope_end)
             current_link = result['scopes'][scope]['current']['link_rates'].get(key)
             previous_link = result['scopes'][scope]['previous']['link_rates'].get(key)
             if current_link and previous_link and min(current_link['views'], previous_link['views']) >= 100 and previous_link['rate'] - current_link['rate'] >= 0.02:
-                result['opportunities'].append({'scope': 'ga4', 'path': '/', 'views': current_link['views'], 'clicks': current_link['actions'],
+                result['opportunities'].append({'scope': 'ga4', 'path': '/', 'link_key': key, 'views': current_link['views'], 'clicks': current_link['actions'],
                                                 'previous_views': previous_link['views'], 'previous_clicks': previous_link['actions']})
             continue
         past = total(previous)
