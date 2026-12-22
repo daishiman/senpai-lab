@@ -164,6 +164,23 @@ class StaticPublicChecksTest(unittest.TestCase):
         changed['examples'][0]['description'] = '実際の成果です。'
         self.assertTrue(workflow_example_issues(Page(view(changed['examples'])), route, changed))
 
+    def test_service_scope_uses_same_public_source(self):
+        service = {"slug": "workflows", "prices": [], "comparison": {"outcome": "開発"},
+                   "guideDescription": "業務システム・アプリを開発する支援です。",
+                   "description": "業務に合わせて独自システムを開発します。", "headline": "業務自動化"}
+        for route in ("/", "/about/", "/services/", "/faq/"):
+            page = Page(f'<main>{service["guideDescription"]}</main>')
+            self.assertFalse(service_content_issues({route: page}, [service]))
+            self.assertTrue(service_content_issues({route: Page('<main>旧来の説明</main>')}, [service]))
+        route = "/services/workflows/"
+        page = Page(f'<main>{service["guideDescription"]}{service["description"]}</main>')
+        issues = service_content_issues({route: page}, [service], require_offers=False)
+        self.assertFalse(any("提供範囲" in issue or "支援範囲" in issue for issue in issues))
+        page = Page(f'<main>{service["guideDescription"]}</main>')
+        self.assertTrue(any("提供範囲" in issue for issue in service_content_issues({route: page}, [service])))
+        page = Page(f'<main>{service["guideDescription"]}{service["description"]}</main><script type="application/ld+json">{{"@type":"Service","description":"{service["description"]}"}}</script>')
+        self.assertFalse(any("構造化データのサービス提供範囲" in issue for issue in service_content_issues({route: page}, [service])))
+
     def test_required_routes_include_article_pages(self):
         self.assertIn("/articles/ai-harness-design/", required_routes())
         self.assertTrue({"/works/akashi-ai-lab/", "/works/hyogo-ai/", "/works/practice/"} <= required_routes())

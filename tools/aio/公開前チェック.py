@@ -636,6 +636,19 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
             for target in (route, "/services/", "/contact/", "/faq/"):
                 if target in pages and compact(delivery_note) not in compact("".join(pages[target].main_text)):
                     issues.append(f"{target} 研修の開催条件・別途出張費が事業情報の正本と一致していません。")
+        # 2サービスの提供範囲は比較表・サービス説明・FAQで同じ正本を用いる。
+        if service.get("comparison"):
+            guide = compact(service["guideDescription"])
+            for target in (route, "/", "/about/", "/services/", "/faq/"):
+                if target in pages and guide not in compact("".join(pages[target].main_text)):
+                    issues.append(f"{target} {service['slug']} の支援範囲が事業情報の正本と一致していません。")
+            if route in pages and compact(service["description"]) not in compact("".join(pages[route].main_text)):
+                issues.append(f"{route} サービスの提供範囲の説明が正本と一致していません。")
+            if route in pages and require_offers and not any(
+                entity.get("@type") == "Service" and compact(service["description"]) in compact(entity.get("description", ""))
+                for entity in pages[route].entities if isinstance(entity, dict)
+            ):
+                issues.append(f"{route} 構造化データのサービス提供範囲が正本と一致していません。")
         if route in pages:
             if require_offers:
                 issues.extend(service_offer_issues(pages[route], route, service.get("prices", [])))

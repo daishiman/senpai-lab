@@ -897,7 +897,9 @@ class InsightsTest(unittest.TestCase):
         self.assertIn('/', insights.recent_paths([], end + timedelta(days=21)))
         self.assertNotIn('/', insights.recent_paths([], end + timedelta(days=22)))
         self.assertNotIn('/', insights.recent_paths([], end - timedelta(days=1)))
-        self.assertNotIn('/services/workflows/', insights.recent_paths([], end))
+        self.assertIn('/services/workflows/', insights.recent_paths([], end))
+        self.assertIn('/services/ai-adoption/', insights.recent_paths([], end))
+        self.assertNotIn('/services/training/', insights.recent_paths([], end))
 
     def test_build_reads_aio_candidates_for_the_weekly_improvement_week(self):
         """T15: 管理画面は、週次の自動改善と同じ週の終わりで AIO 候補を読む。"""

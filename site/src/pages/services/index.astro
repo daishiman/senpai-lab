@@ -12,7 +12,7 @@ import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
 import { servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
 
-const description = ['企業・事業者のAI業務効率化に向けて、AI導入・業務改善、業務自動化、社員向けAI研修の支援内容と料金をご案内します。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean).join('')
+const description = ['企業・事業者のAI業務効率化に向けて、独自システム・アプリや自動化の開発、既存ツール・業務手順での改善、社員向けAI研修の内容と料金をご案内します。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean).join('')
 const outline = [
   { href: '#service-difference', label: '2つの支援の違い' },
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
