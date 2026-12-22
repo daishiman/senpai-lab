@@ -1097,6 +1097,22 @@ def search_recovery_candidate(cycle, day):
     return None
 
 
+def regional_reach_candidate(actions):
+    """本人指定の検索地点別の課題を、最新の実測・判断記録から継続表示する。"""
+    identifier = 'regional-search-reach'
+    records = [row for row in actions if row.get('recommendation_id') == identifier]
+    latest = max(records, key=lambda row: datetime.fromisoformat(row['recorded_at']), default=None)
+    if not latest or latest['status'] in ('completed', 'withdrawn'):
+        return None
+    return item(identifier, 'search', '国内の異なる検索地点で地域名入りSEO・AIOの掲載を改善する',
+                latest.get('detail') or latest['title'],
+                latest.get('next_step') or '同じ地域名入り検索語・AI質問を地点別に比較します。',
+                '検索地点別の自然検索掲載順位・AIの公式URL掲載、Search Consoleの対象語実績、GA4の地域別自然検索流入',
+                [latest.get('verification') or latest['title']],
+                impact=0.9, confidence=0.9, urgency=0.7, effort='medium', automation='semi',
+                review_basis=[latest['recorded_at'], latest['status']])
+
+
 def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=False, history=HISTORY, root=ROOT, observation_day=None):
     from history_view import monitor_timeline
     from owner_interview import list_requests
@@ -1132,6 +1148,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end)
     candidate_rows.extend(visitor_candidates(profile, configured))
+    operator_actions = operator_action_history(history, limit=None)
+    if regional_reach := regional_reach_candidate(operator_actions):
+        candidate_rows.append(regional_reach)
     article_decided_today = any(row.get('weekEnd') == day.isoformat() and row.get('status') in ('updated', 'skipped', 'rejected') for row in readings)
     schedule = schedule_summary(day, article_decided_today=article_decided_today)
     due_reviews = [review for review in schedule['review_dates'] if review <= day.isoformat()]
@@ -1224,7 +1243,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
               'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,
-              'operator_actions': sorted(operator_action_history(history) + observed_operation_comments(aio.get('cycle', {}), monitoring),
+              'operator_actions': sorted(operator_actions[:50] + observed_operation_comments(aio.get('cycle', {}), monitoring),
                                          key=lambda row: row.get('recorded_at', ''), reverse=True),
               'history': {'database': None, 'monitoring': monitoring}}
     if hourly := hourly_summary(history, origin):
