@@ -164,7 +164,8 @@ def priority_search(fetch, property_id, end):
     goals = ranking_goals()
     start = end - timedelta(days=goals['stableDays'] - 1)
     targets = goals['web']
-    secondary = [{'id': identifier, 'query': web_catalog()[identifier]['検索語']} for identifier in goals['secondaryWeb']]
+    catalog = web_catalog()
+    secondary = [{'id': identifier, 'query': catalog[identifier]['検索語']} for identifier in goals['evaluationWeb']]
     all_targets = targets + secondary
     result = {'source': 'search-console-overall-web', 'metric': 'average_position',
               'start': start.isoformat(), 'end': end.isoformat(), 'targets': targets, 'secondary_targets': secondary,
@@ -222,7 +223,8 @@ def rank_observations(client, database, day):
         goals = ranking_goals()
         primary = {row['id'] for row in goals['web']}
         web = {row['id']: row['query'] for row in goals['web']}
-        web.update({identifier: web_catalog()[identifier]['検索語'] for identifier in goals['secondaryWeb']})
+        web_catalog_rows = web_catalog()
+        web.update({identifier: web_catalog_rows[identifier]['検索語'] for identifier in goals['evaluationWeb']})
         catalog = questions()
         ai = {identifier: catalog[identifier]['質問'] for identifier in (*QUESTION_FIXED, brand_service_review.QUESTION_ID)}
         runs = [{key: row.get(key) for key in ('date', 'slot', 'status', 'finished_at', 'active')}

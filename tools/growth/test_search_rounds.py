@@ -58,7 +58,12 @@ class SearchRoundsTest(unittest.TestCase):
                     self.assertIn(len(set(qs)), (10, 11))
                 else:
                     self.assertEqual(len(set(qs)), 10)
-                if DAY + timedelta(days=offset) >= r.RANKING_GOALS['startOn']:
+                if DAY + timedelta(days=offset) >= r.BUSINESS_WEB['startOn']:
+                    self.assertIn(len(set(ss)), (18, 19, 20, 21))
+                    self.assertEqual(tuple(ss[:2]), r.RANKING_WEB_IDS)
+                    self.assertIn('S208', ss)
+                    self.assertIn('S209', ss)
+                elif DAY + timedelta(days=offset) >= r.RANKING_GOALS['startOn']:
                     self.assertIn(len(set(ss)), (14, 15))
                     self.assertEqual(tuple(ss[:2]), r.RANKING_WEB_IDS)
                 else:
@@ -83,6 +88,21 @@ class SearchRoundsTest(unittest.TestCase):
             self.assertRegex(self.web[identifier]['検索語'], '明石|神戸|兵庫|加古川|姫路')
         self.assertIsNone(r.slot(NOW.replace(hour=6)))
         self.assertEqual(r.slot(NOW.replace(hour=14)),13)
+
+    def test_regional_business_terms_are_paired_and_complete_after_eight_days(self):
+        day = date(2026, 12, 28)
+        expected = {identifier for pair in r.BUSINESS_WEB['rotationPairs'] for identifier in pair}
+        seen = set()
+        for offset in range(8):
+            _, web = r.plan(r.ROOT, day + timedelta(days=offset), r.DAILY_HOUR)
+            self.assertTrue({'S208', 'S209'} <= set(web))
+            self.assertEqual(len(web), len(set(web)))
+            seen.update(web)
+        self.assertTrue(expected <= seen)
+        self.assertEqual(self.web['S208']['検索語'], '兵庫 AI 自動化')
+        self.assertEqual(self.web['S209']['検索語'], '明石 AI 自動化')
+        self.assertTrue(expected <= set(r.RANKING_GOALS['evaluationWeb']))
+        self.assertFalse(r.BUSINESS_WEB['only'] & set(r.plan(r.ROOT, date(2026, 12, 22), 13)[1]))
 
     def test_ranking_goals_reject_invalid_configuration(self):
         path = self.history / 'site/src/data/search-intents.json'
@@ -114,13 +134,13 @@ class SearchRoundsTest(unittest.TestCase):
         with patch.object(r, 'browser_batch', side_effect=browser) as capture, patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
             result = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now)
         self.assertEqual(result['provider_questions']['copilot-web'], [*r.COPILOT_FIXED, 'Q101'])
-        self.assertEqual(result['web_provider_queries']['bing'], list(r.BING_FIXED))
+        self.assertEqual(result['web_provider_queries']['bing'], list(r.bing_fixed_for(day)))
         self.assertNotIn('copilot-web', r.CLI_FALLBACK)
         self.assertTrue(any(call.args[2] == 'bing' for call in capture.call_args_list))
         self.assertEqual(result['status'], 'partial')
         summary = r.summarize(self.history, ORIGIN, day)
         providers = {v['provider']: v for v in summary['runs'][0]['providers']}
-        self.assertEqual((providers['bing']['planned'], providers['bing']['observed'], providers['bing']['role']), (3, 3, 'primary'))
+        self.assertEqual((providers['bing']['planned'], providers['bing']['observed'], providers['bing']['role']), (5, 5, 'primary'))
         self.assertEqual((providers['copilot-web']['planned'], providers['copilot-web']['observed'], providers['copilot-web']['role']), (4, 1, 'primary'))
         row = next(x for x in summary['aio_quality']['groups'] if x['provider'] == 'copilot-web')
         self.assertGreater(row['planned'], 0)
@@ -167,7 +187,7 @@ class SearchRoundsTest(unittest.TestCase):
             qs, ss = r.plan(r.ROOT, day + timedelta(days=offset), 13)
             self.assertIn('Q101', qs)
             self.assertIn(len(set(qs)), (10, 11))
-            self.assertIn(len(set(ss)), (14, 15))
+            self.assertIn(len(set(ss)), (18, 19, 20, 21))
             self.assertTrue(set(r.RANKING_WEB_IDS) <= set(ss))
             seen_q.update(qs)
             seen_s.update(ss)
