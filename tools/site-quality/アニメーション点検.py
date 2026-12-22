@@ -335,11 +335,11 @@ def check_sections(page, origin, reduce):
     render_frames(page)
     assert not any(event["name"] in {"reveal-rule", "flow-connector"} for event in probe(page)["css"])
     page.goto(origin + "/articles/find-the-first-task/", wait_until="load")
-    # 関連する発信は各段落・節に移動した。元のURLとYouTubeの該当時刻を保つ。
+    # 関連する発信は各段落・節に移動した。動画IDと該当時刻を保ち、指定の外部ブラウザー用URLに統一する。
     for source_id, url in (
-        ('youtube-hearing', 'https://www.youtube.com/watch?v=xNku461riB8&t=692s'),
-        ('youtube-method', 'https://www.youtube.com/watch?v=xNku461riB8&t=857s'),
-        ('youtube-prototype', 'https://www.youtube.com/watch?v=nBNrpuMliV0&t=501s'),
+        ('youtube-hearing', 'https://youtu.be/xNku461riB8?openExternalBrowser=1&t=692s'),
+        ('youtube-method', 'https://youtu.be/xNku461riB8?openExternalBrowser=1&t=857s'),
+        ('youtube-prototype', 'https://youtu.be/nBNrpuMliV0?openExternalBrowser=1&t=501s'),
     ):
         links = page.locator(f'main a[data-source-id="{source_id}"]:visible')
         assert links.count() >= 1

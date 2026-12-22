@@ -1,8 +1,11 @@
 ---
 import type { HTMLAttributes } from 'astro/types'
+import { youtubeExternalLink } from '../lib/youtube'
 
 type Props = HTMLAttributes<'a'>
-const { href, rel, 'aria-describedby': describedBy, download, ...attributes } = Astro.props
+const { href: originalHref, rel, 'aria-describedby': describedBy, download, ...attributes } = Astro.props
+
+const href = typeof originalHref === 'string' ? youtubeExternalLink(originalHref) : originalHref
 
 // 自社サイト内は現在のタブで移動し、外部サイトだけを新しいタブで開く。
 const destination = typeof href === 'string' && href.trim() ? new URL(href, Astro.url) : undefined
