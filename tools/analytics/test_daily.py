@@ -96,6 +96,14 @@ class DailyReportTest(unittest.TestCase):
         self.assertEqual(data['form_referrals_status'], 'available')
         self.assertEqual(data['form_referrals'], [(('/contact/', 'https://example.com/services/'), (3.0,))])
         self.assertIn('consultation_form_click', json.dumps(seen[0]['dimensionFilter']))
+        data['events'] = [(('/contact/', weekly.FORM_CLICK_EVENT), (3,)), (('/contact/', 'sns_follow_prompt_view'), (10,))]
+        output = render(DAY, 'https://example.com', data, CATALOG)
+        header = next(line for line in output.splitlines() if 'Googleフォームへのクリック' in line)
+        row = next(line for line in output.splitlines() if line.startswith('| /contact/ |') and len(line.split('|')) == len(header.split('|')))
+        columns = [value.strip() for value in header.split('|')[1:-1]]
+        values = [value.strip() for value in row.split('|')[1:-1]]
+        self.assertEqual(values[columns.index('Googleフォームへのクリック')], '3')
+        self.assertEqual(values[columns.index('SNS案内の表示')], '10')
         self.assertEqual(ga_daily(fetch, '123', 'example.com', DAY, CATALOG)['form_referrals_status'], 'unavailable')
 
     def test_analytics_uses_native_dimensions_and_counts(self):

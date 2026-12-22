@@ -165,19 +165,20 @@ function measuredDestinations(scope) {
 export function formJourneyPanel(scope, catalog) {
   const current = scope?.current;
   const days = current?.form_referral_days ?? 0;
+  const fullDays = current?.form_referral_full_days ?? 0;
   const attribution = Object.entries(current?.form_referrals ?? {}).sort((a,b) => b[1] - a[1]);
   const guideClicks = Object.entries(current?.events ?? {})
     .filter(([name, count]) => name.endsWith(' / contact_guide_click') && finite(count))
     .map(([name, count]) => [name.slice(0, -' / contact_guide_click'.length), count]).sort((a,b) => b[1] - a[1]);
   const count = current?.form_clicks;
-  const comparable = complete(scope) && days === 7 && scope?.previous?.form_referral_days === 7;
+  const comparable = complete(scope) && fullDays === 7 && scope?.previous?.form_referral_full_days === 7;
   const pageLabel = path => path === '(不明)' ? '相談ページへの直前経路が不明' : pageName(path, catalog) ?? path;
   return `<section id="form-journey"><h2>Googleフォームへの誘導</h2>
     <p class="muted">フォームを開くリンクのクリックを集計します。相談ページを経由する場合は直前の自社ページを記録します。フォームの読み込みや回答送信は別の指標です。</p>
-    <div class="tiles compact-tiles">${statTile({label:'フォームへのクリック',value:count,previous:scope?.previous?.form_clicks,comparable,note:comparable ? '' : `取得 ${number(days)}/7日`})}${statTile({label:'相談ページへのクリック',value:received(scope)?sum(guideClicks.map(([,count])=>count)):null,note:'相談ページまでの誘導'})}</div>
-    ${days ? attribution.length ? dataTable(['誘導元のページ','パス','直接クリック','相談ページ経由','合計','前の7日'],attribution.map(([path,count])=>[pageLabel(path),path==='(不明)'?'—':path,number(count-(current.form_via_contact?.[path]??0)),number(current.form_via_contact?.[path]??0),number(count),comparable?number(scope.previous.form_referrals?.[path]??0):'未取得'])) : '<p class="muted">取得済み期間のフォームクリックは0回です。</p>' : '<p class="notice">フォームへの誘導元の集計を待っています。</p>'}
+    <div class="tiles compact-tiles">${statTile({label:'フォームへのクリック',value:count,previous:scope?.previous?.form_clicks,comparable,note:comparable ? '' : `取得 ${number(days)}/7日（全日 ${number(fullDays)}日）`})}${statTile({label:'相談ページへのクリック',value:received(scope)?sum(guideClicks.map(([,count])=>count)):null,note:'相談ページまでの誘導'})}</div>
+    ${days ? attribution.length ? dataTable(['誘導元のページ','パス','直接クリック','相談ページ経由','合計','前の7日'],attribution.map(([path,count])=>[pageLabel(path),path==='(不明)'?'—':path,number(count-(current.form_via_contact?.[path]??0)),number(current.form_via_contact?.[path]??0),number(count),comparable?number(scope.previous.form_referrals?.[path]??0):'未取得'])) : '<p class="muted">取得済み期間のフォームクリック記録は0回です。</p>' : '<p class="notice">フォームへの誘導元の集計を待っています。</p>'}
     ${guideClicks.length ? `<h3>相談ページへのクリック元</h3>${dataTable(['ページ','相談ページへのクリック'],guideClicks.map(([path,count])=>[pageLabel(path)+' ('+path+')',number(count)]))}` : ''}
-    <p class="muted">集計期間の取得日数が違う場合は比較・率の算出を控えます。同じ利用者の複数回のクリックを含みます。</p></section>`;
+    <p class="muted">計測開始日は公開時点からの部分計測です。前後の全日取得が7日ずつ揃ったときに比較します。同じ利用者の複数回のクリックを含みます。</p></section>`;
 }
 
 export function destinationsPage(scope, catalog) {

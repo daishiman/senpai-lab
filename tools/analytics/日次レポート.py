@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from search_extended import collect_extended, render_extended
 
 from 週次レポート import (
-    FORM_CLICK_EVENT, PAGE_EVENTS, SEARCH, SEARCH_AI, SEARCH_QUERIES, ga_limited, private_directory, private_output,
+    FORM_CLICK_EVENT, PAGE_EVENT_LABELS, PAGE_EVENTS, SEARCH, SEARCH_AI, SEARCH_QUERIES, ga_limited, private_directory, private_output,
     request_api, safe_cell, search_report, write_report,
 )
 
@@ -303,7 +303,7 @@ def render(day, origin, data, catalog):
          f"{rate:.1%}" if rate is not None else "—")
         for path, label, views, reads, rate in section_rows
     ])
-    table("FAQ・相談・SNS案内の反応", ("ページ", "FAQの選択", "出典リンク", "相談の案内", "相談窓口", "SNS案内表示", "SNS案内からの外部リンククリック"), [
+    table("FAQ・相談・SNS案内の反応", ("ページ", *(PAGE_EVENT_LABELS[event] for event in PAGE_EVENTS[1:])), [
         (safe_cell(path), *(events.get((path, event), "—") for event in PAGE_EVENTS[1:]))
         for path in sorted({path for path, event in events if event in PAGE_EVENTS[1:]})
     ])

@@ -689,7 +689,7 @@ function summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, 
   const recent = key => series(trend, key).slice(-28);
   const tiles = [
     statTile({label:'有効相談（登録済み）',value:cases?.ready?cases.current?.valid:null,previous:cases?.ready?cases.previous?.valid:null,comparable:cases?.ready===true,note:cases?.ready? '':'台帳未接続'}),
-    statTile({label:'Googleフォームへのクリック',value:gaScope?.current?.form_clicks,previous:gaScope?.previous?.form_clicks,comparable:gaScope?.current?.form_referral_days===7&&gaScope?.previous?.form_referral_days===7,note:`取得 ${number(gaScope?.current?.form_referral_days ?? 0)}/7日`}),
+    statTile({label:'Googleフォームへのクリック',value:gaScope?.current?.form_clicks,previous:gaScope?.previous?.form_clicks,comparable:gaScope?.current?.form_referral_full_days===7&&gaScope?.previous?.form_referral_full_days===7,note:`取得 ${number(gaScope?.current?.form_referral_days ?? 0)}/7日`}),
     tile('訪問セッション', gaScope, rows => rows.sessions, recent('sessions')),
     tile('検索表示', searchScope, rows => total(rows, 0), recent('impressions')),
     tile('検索クリック', searchScope, rows => total(rows, 1), recent('clicks')),

@@ -64,6 +64,8 @@ class GrowthTest(unittest.TestCase):
             self.assertEqual(result['form_clicks'], 6)
             self.assertEqual(result['form_via_contact_clicks'], 3)
             self.assertEqual(result['form_referral_days'], 1)
+            self.assertEqual(result['form_referral_full_days'], 0)
+            self.assertEqual(knowledge.sum_ga([{**archived, 'date': '2026-12-23'}])['form_referral_full_days'], 1)
             self.assertIsNone(knowledge.sum_ga([])['form_clicks'])
             self.assertNotIn('other.invalid', json.dumps(archived))
 

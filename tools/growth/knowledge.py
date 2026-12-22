@@ -257,7 +257,8 @@ def sum_ga(reports, destination_since=None):
     campaigns, campaign_days = {}, 0
     destination_totals = {}
     destination_days = 0
-    form_referrals, form_via_contact, form_referral_days = {}, {}, 0
+    form_referrals, form_via_contact, form_referral_days, form_referral_full_days = {}, {}, 0, 0
+    form_start = form_tracking_start().isoformat()
     for report in reports:
         day_key = report.get('date', '').replace('-', '')
         for key, metrics in report.get('totals', []):
@@ -306,6 +307,7 @@ def sum_ga(reports, destination_since=None):
                 destination_totals[key] = destination_totals.get(key, 0) + metrics[0]
         if report.get('form_referrals_status') == 'available':
             form_referral_days += 1
+            form_referral_full_days += int(report.get('date', '') > form_start)
             for (path, route), metrics in report.get('form_referrals', []):
                 form_referrals[path] = form_referrals.get(path, 0) + metrics[0]
                 if route == 'via_contact':
@@ -349,6 +351,7 @@ def sum_ga(reports, destination_since=None):
             'form_via_contact': form_via_contact if form_referral_days else None,
             'form_via_contact_clicks': sum(form_via_contact.values()) if form_referral_days else None,
             'form_referral_days': form_referral_days,
+            'form_referral_full_days': form_referral_full_days,
             'form_clicks': sum(form_referrals.values()) if form_referral_days else None,
             'attribution_days': attribution_days, **attribution}
 
@@ -426,9 +429,13 @@ def traffic_insights(scopes):
     return sorted(result, key=lambda item: (-(item['change'] if item['change'] is not None else item['views']), -item['views'], item['path']))
 
 
-def home_cta_key(end):
+def form_tracking_start():
     catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text(encoding='utf-8'))
-    return '/ / interest_view_home_form' if end >= date.fromisoformat(catalog['formTrackingFrom']) else '/ / interest_view_home_contact'
+    return date.fromisoformat(catalog['formTrackingFrom'])
+
+
+def home_cta_key(end):
+    return '/ / interest_view_home_form' if end >= form_tracking_start() else '/ / interest_view_home_contact'
 
 
 def analyze(origin, end, ga_end=None):
@@ -454,6 +461,8 @@ def analyze(origin, end, ga_end=None):
             continue
         if scope == 'ga4':
             key = home_cta_key(scope_end)
+            if key.endswith('home_form') and scope_end < form_tracking_start() + timedelta(days=14):
+                continue
             current_link = result['scopes'][scope]['current']['link_rates'].get(key)
             previous_link = result['scopes'][scope]['previous']['link_rates'].get(key)
             if current_link and previous_link and min(current_link['views'], previous_link['views']) >= 100 and previous_link['rate'] - current_link['rate'] >= 0.02:
