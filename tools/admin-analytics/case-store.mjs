@@ -22,7 +22,7 @@ export const CASE_CHOICES = {
     { value: 'unknown', label: '窓口不明' },
   ],
   services: [
-    { value: 'workflows', label: 'AIによる業務の仕組み化（主力）' },
+    { value: 'workflows', label: 'AI業務自動化支援（主力）' },
     { value: 'ai-adoption', label: 'AI導入・業務改善支援' },
     { value: 'training', label: 'AIの使い方相談・研修' },
     { value: 'other', label: 'その他' },

@@ -14,7 +14,10 @@
     { "path": "/services/ai-adoption/", "date": "2026-12-22", "reason": "既存環境と業務手順による改善・導入に提供範囲を整理" },
     { "path": "/services/workflows/", "date": "2026-12-22", "reason": "独自システム・アプリ開発を含む業務自動化支援の明確化" },
     { "path": "/faq/", "date": "2026-12-22", "reason": "サービスの違いとアプリ開発の相談先を明確化" },
-    { "path": "/articles/find-the-first-task/", "date": "2026-12-22", "reason": "既存環境の業務改善と開発の支援区分を追記" }
+    { "path": "/articles/find-the-first-task/", "date": "2026-12-22", "reason": "既存環境の業務改善と開発の支援区分を追記" },
+    { "path": "/contact/", "date": "2026-12-22", "reason": "相談時の既存環境改善と独自開発の検討範囲を明確化" },
+    { "path": "/about/approach/", "date": "2026-12-22", "reason": "課題に応じた既存環境の改善と独自開発の対応範囲を説明" },
+    { "path": "/works/practice/", "date": "2026-12-22", "reason": "過去の導入実績と現在の提供区分を区別" }
   ],
   "regionalRotation": {
     "神戸": {

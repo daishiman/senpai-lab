@@ -51,7 +51,7 @@ const curatedFaqGroups = {
       {
         id: 'choose-service',
         question: 'AIで業務効率化を進めたいとき、どのサービスを選べばよいですか？',
-        answer: `どの仕事にAIをどう導入するか決めたい場合は${adoption.title}です。繰り返す仕事を自動化する仕組みを構築するなら${workflow.title}が適しています。社員や担当者が自分の仕事でAIを使う方法を学ぶなら${training.title}です。迷っている段階でもご相談いただけます。`,
+        answer: `既存のAI・アプリ・システムや業務手順を見直して改善したい場合は${adoption.title}です。業務に合わせた独自システム・アプリや自動化の仕組みを開発するなら${workflow.title}が適しています。社員や担当者が自分の仕事でAIを使う方法を学ぶなら${training.title}です。迷っている段階でもご相談いただけます。`,
         example: "業務自動化では会議終了や指定時刻をきっかけに、情報整理、関係者への連絡、次の作業・予定登録までをつなげます。",
         sourceContext: '交流会で、研修・仕組みづくり・アプリ開発などの支援内容を紹介しました。',
         references: ['youtube-event'],
@@ -214,14 +214,14 @@ const curatedFaqGroups = {
       {
         id: 'included-workflow-support',
         question: '月額料金には、どのような対応が含まれますか？',
-        answer: `${workflowPriceLabel}構築後の調整・改善支援、定期の打ち合わせ、メッセージ対応が含まれます。${site.toolPolicy.usageFeeNote}`,
+        answer: `${workflowPriceLabel}合意した範囲の設計・開発、構築後の調整・改善支援、定期の打ち合わせ、メッセージ対応が含まれます。${site.toolPolicy.usageFeeNote}`,
         points: workflow.agreement.conditions,
         example: workflow.agreement.scopeNote,
         references: [],
       },
       {
         id: 'requirements-before-building',
-        question: '業務の自動化を依頼する前に、何を決めればよいですか？',
+        question: '業務自動化やアプリ開発を依頼する前に、何を決めればよいですか？',
         answer: "期待する成果と現時点で実現できる範囲をすり合わせます。いつ仕事が始まり、何ができれば完了か、実行する範囲と人が判断する範囲を決めます。",
         points: [
           "会議終了・フォーム送信・指定時刻など、仕事が始まる条件と普段使う資料・道具。",
@@ -429,7 +429,7 @@ const curatedFaqGroups = {
         question: '費用や期間を聞く前に、どんな条件を整理するとよいですか？',
         answer: "期待する成果と、どこまで支援が必要かを整理しておくと話しやすくなります。ご依頼前に、実現できる範囲や必要な改善期間について認識を合わせます。",
         points: [
-          "相談、試作品、実際の業務自動化、研修のどこまで必要か。",
+          "既存ツールや業務手順での改善、独自システム・アプリや自動化の開発、研修のどこまで必要か。",
           "対象とする仕事、使っているメールやカレンダーなどの道具、参加する人数、希望する時期。",
         ],
         references: ['youtube-prototype'],
