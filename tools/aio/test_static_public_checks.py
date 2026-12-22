@@ -2,7 +2,7 @@ import copy
 import unittest
 
 from 公開前チェック import (Page, article_citation_issues, article_lastmod, dock_content_issues, footer_content_issues, llms_issues, manual_sitemap_dates, public_language_issues, public_sitemap_routes, recognition_privacy_issues, required_routes,
-                       robots_issues, service_content_issues, service_offer_issues, sitemap_entries, sitemap_urls, workflow_description_issues,
+                       robots_issues, monthly_agreement_issues, service_content_issues, service_offer_issues, sitemap_entries, sitemap_urls, workflow_description_issues,
                        workflow_example_issues)
 
 
@@ -163,6 +163,38 @@ class StaticPublicChecksTest(unittest.TestCase):
         changed = copy.deepcopy(service)
         changed['examples'][0]['description'] = '実際の成果です。'
         self.assertTrue(workflow_example_issues(Page(view(changed['examples'])), route, changed))
+
+    def test_monthly_agreement_conditions_cannot_drift(self):
+        agreement = {"conditions": ["月2回の打ち合わせ", "打ち合わせ以外の日もメッセージで対応", "操作手順書の共有"],
+                     "scopeNote": "契約前は共有できる範囲で相談。契約後に詳細を確認。AI・外部サービス・権限や追加費用は別途相談。"}
+        services = [{"slug": slug, "agreement": copy.deepcopy(agreement)} for slug in ("ai-adoption", "workflows")]
+        text = "".join(agreement["conditions"]) + agreement["scopeNote"]
+        route = "/contact/"
+        adoption_panel = f'<details data-contract-service="ai-adoption">{text}</details>'
+        workflow_panel = f'<details data-contract-service="workflows">{text}</details>'
+        good = {route: Page(f"<main>{adoption_panel}{workflow_panel}</main>")}
+        self.assertFalse(monthly_agreement_issues(good, services, require_offers=False))
+        self.assertTrue(monthly_agreement_issues({route: Page(f"<main>{adoption_panel}{adoption_panel}</main>")}, services, require_offers=False))
+        self.assertTrue(monthly_agreement_issues({route: Page(f"<main>{adoption_panel}</main>")}, services, require_offers=False))
+        changed = copy.deepcopy(services)
+        changed[1]["agreement"]["conditions"].pop()
+        self.assertTrue(monthly_agreement_issues(good, changed, require_offers=False))
+        for service in changed:
+            service["agreement"]["conditions"] = ["月2回の打ち合わせ"]
+        self.assertTrue(monthly_agreement_issues(good, changed, require_offers=False))
+        changed = copy.deepcopy(services)
+        for service in changed:
+            service["agreement"]["scopeNote"] = "契約前に詳細を決定します。"
+        self.assertTrue(monthly_agreement_issues(good, changed, require_offers=False))
+
+        # 表示がそろっていても機械可読データが古ければ不合格とする。
+        detail_route = "/services/ai-adoption/"
+        service_entity = '<script type="application/ld+json">{"@type":"Service","offers":[{"description":"' + text + '"}]}</script>'
+        faq_entity = '<script type="application/ld+json">{"@type":"FAQPage","mainEntity":[{"acceptedAnswer":{"text":"' + text + '"}}]}</script>'
+        html = f'<main>{adoption_panel}<details data-faq-id="adoption-price-and-duration">{text}</details></main>'
+        self.assertFalse(monthly_agreement_issues({detail_route: Page(html + service_entity + faq_entity)}, services))
+        self.assertTrue(monthly_agreement_issues({detail_route: Page(html + faq_entity)}, services))
+        self.assertTrue(monthly_agreement_issues({detail_route: Page(html + service_entity)}, services))
 
     def test_service_scope_uses_same_public_source(self):
         service = {"slug": "workflows", "prices": [], "comparison": {"outcome": "開発"},

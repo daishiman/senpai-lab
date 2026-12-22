@@ -100,6 +100,8 @@ class Page(HTMLParser):
         self.interest_links = []
         self.interest_sections = []
         self.price_cards = []
+        self.agreement_sections = {}
+        self._agreement_section = None
         self._pricing_depth = 0
         self._price_card = None
         self._common_price_term = []
@@ -168,6 +170,11 @@ class Page(HTMLParser):
         if tag == "p" and "common-plan-term" in attrs.get("class", "").split():
             self._common_price_term = []
             self._reading_common_price_term = True
+        if tag == "details" and self._main:
+            if slug := attrs.get("data-contract-service"):
+                self._agreement_section = (f"price:{slug}", [])
+            elif attrs.get("data-faq-id") in {"adoption-price-and-duration", "included-workflow-support"}:
+                self._agreement_section = (attrs["data-faq-id"], [])
         if tag == "ul" and (self._pricing_depth or "service-pricing" in attrs.get("class", "").split()):
             self._pricing_depth += 1
         if self._pricing_depth == 1 and tag == "li":
@@ -239,6 +246,8 @@ class Page(HTMLParser):
                 self._workflow_step[1].append(data)
         if self._heading is not None:
             self._heading.append(data)
+        if self._agreement_section is not None and self._non_text is None:
+            self._agreement_section[1].append(data)
         if self._price_card is not None:
             self._price_card.append(data)
         if self._reading_common_price_term:
@@ -281,6 +290,10 @@ class Page(HTMLParser):
         if tag == "h1" and self._heading is not None:
             self.heading_texts.append(compact("".join(self._heading)))
             self._heading = None
+        if tag == "details" and self._agreement_section is not None:
+            key, text = self._agreement_section
+            self.agreement_sections.setdefault(key, []).append(compact("".join(text)))
+            self._agreement_section = None
         if tag == "p" and self._reading_common_price_term:
             self._reading_common_price_term = False
         if tag == "li" and self._pricing_depth == 1 and self._price_card is not None:
@@ -625,8 +638,55 @@ def service_offer_issues(page, route, prices):
     return []
 
 
-def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None, *, require_offers=True):
+def monthly_agreement_issues(pages, services, *, require_offers=True):
+    """月額の両支援で共通の契約条件を公開本文・FAQ・Offerに反映する。"""
+    agreements = {service["slug"]: service.get("agreement", {}) for service in services
+                  if service["slug"] in {"ai-adoption", "workflows"}}
+    if len(agreements) != 2:
+        return []  # サービスの必須URL・正本の検査は別途行う。
+    adoption = agreements["ai-adoption"]
+    workflow = agreements["workflows"]
+    conditions = adoption.get("conditions", [])
+    scope = adoption.get("scopeNote", "")
+    if (not conditions or not scope or conditions != workflow.get("conditions")
+            or scope != workflow.get("scopeNote")):
+        return ["月額の両支援で契約条件・契約前後の進め方・別途費用の正本が一致していません。"]
+    if not all(any(term in item for item in conditions) for term in
+               ("月2回の打ち合わせ", "打ち合わせ以外の日もメッセージで対応", "操作手順書", "共有")):
+        return ["本人が確認した月額の契約条件（打ち合わせ・メッセージ対応・資料共有）が不足しています。"]
+    if not all(term in scope for term in ("契約前", "契約後", "共有できる範囲", "AI", "外部サービス", "追加費用", "権限", "別途")):
+        return ["契約前後の情報確認と利用条件・別途費用の説明が不足しています。"]
+    expected = [compact(text) for text in (*conditions, scope)]
     issues = []
+    price_keys = ("price:ai-adoption", "price:workflows")
+    faq_keys = ("adoption-price-and-duration", "included-workflow-support")
+    required_sections = {
+        "/services/ai-adoption/": (price_keys[0], faq_keys[0]),
+        "/services/workflows/": (price_keys[1], faq_keys[1]),
+        "/services/": price_keys, "/contact/": price_keys, "/faq/": faq_keys,
+    }
+    for route, sections in required_sections.items():
+        if route not in pages:
+            continue
+        page = pages[route]
+        for section in sections:
+            actual = page.agreement_sections.get(section, [])
+            if len(actual) != 1 or any(text not in actual[0] for text in expected):
+                issues.append(f"{route} 契約条件が該当する料金欄・FAQと一致していません。{section}")
+        if require_offers and route in {"/services/ai-adoption/", "/services/workflows/"}:
+            offers = [offer for entity in page.entities if isinstance(entity, dict) and entity.get("@type") == "Service"
+                      for offer in entity.get("offers", []) if isinstance(offer, dict)]
+            if not offers or any(any(text not in compact(offer.get("description", "")) for text in expected) for offer in offers):
+                issues.append(f"{route} Offerに共通の契約条件が反映されていません。")
+            faq = [text for entity in page.entities if isinstance(entity, dict) and entity.get("@type") == "FAQPage"
+                   for text in structured_text(entity)]
+            if not any(all(text in compact(answer) for text in expected) for answer in faq):
+                issues.append(f"{route} FAQの構造化データに共通の契約条件が反映されていません。")
+    return issues
+
+
+def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None, *, require_offers=True):
+    issues = monthly_agreement_issues(pages, services, require_offers=require_offers)
     all_prices = [price for service in services for price in service.get("prices", [])]
     expected_prices = {"/services/": all_prices, "/contact/": all_prices}
     for service in services:
