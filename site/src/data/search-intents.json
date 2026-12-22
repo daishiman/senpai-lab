@@ -9,6 +9,7 @@
     "stableDays": 7
   },
   "manualPageUpdates": [
+    { "path": "/privacy/", "date": "2026-12-22", "reason": "Googleフォームへの誘導計測の対象と利用目的を明示" },
     {"path": "/articles/hyogo-ai-community/", "date": "2026-12-22", "reason": "Googleフォームへの直接相談導線を追加"},
     {"path": "/articles/compare-ai-research-results/", "date": "2026-12-22", "reason": "Googleフォームへの直接相談導線を追加"},
     {"path": "/articles/training-by-individual-questions/", "date": "2026-12-22", "reason": "Googleフォームへの直接相談導線を追加"},

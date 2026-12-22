@@ -615,7 +615,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         form_clicks = journey.get('form_via_contact_clicks')
         guide_clicks = {name.split(' / ')[0]: count for name, count in journey.get('events', {}).items()
                         if name.endswith(' / contact_guide_click')}
-        if observed_days < 7:
+        if observed_days < 7 and (observed_days or date.fromisoformat(ga.get('end') or end.isoformat()) >= date.fromisoformat(load(ROOT / 'site/src/data/interest.json', {})['formTrackingFrom'])):
             result.append(item('form-journey-observe', 'measurement', 'Googleフォームまでの誘導元を蓄積する',
                                f'フォームへの誘導元は直近7日のうち{observed_days}日取得済みです。',
                                'ページから相談ページへのクリック、フォームへのクリック、実際に受け付けた相談を確認します。取得日数が揃った段階で導線を比較します。',

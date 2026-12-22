@@ -549,7 +549,12 @@ function searchCycleSection(cycle) {
     if (object(metrics.ga4)) metricRows.push([label,number(ga.previous?.[key]),number(ga.current?.[key]),`前期欠測 ${list(ga.previous_missing).length}日・今期 ${list(ga.missing).length}日`]);
   }
   const contact = period => period?.contact_link ? `${number(period.contact_link.actions)} / ${number(period.contact_link.views)}` : '未確認';
-  if (object(metrics.ga4)) metricRows.push(['トップの相談リンク（クリック / 表示）',contact(ga.previous),contact(ga.current),'取得条件に合わせた比較']);
+  if (object(metrics.ga4)) {
+    metricRows.push(['トップの相談案内（クリック / 表示）',contact(ga.previous),contact(ga.current),'取得条件に合わせた比較']);
+    const form = period => period?.form_link ? `${number(period.form_link.actions)} / ${number(period.form_link.views)}` : '未確認';
+    metricRows.push(['トップの直接フォーム案内（クリック / 表示）',form(ga.previous),form(ga.current),'取得条件に合わせた比較']);
+    metricRows.push(['Googleフォームへのクリック',number(ga.previous?.form_clicks),number(ga.current?.form_clicks),`前期 ${number(ga.previous?.form_referral_days ?? 0)}/7日・今期 ${number(ga.current?.form_referral_days ?? 0)}/7日取得`]);
+  }
   const failures = today.flatMap(run=>Object.entries(object(run.failures)?run.failures:{}).map(([key,value])=>[`${run.slot}:00`,providerName(key),value]));
   return `<section id="search-cycle"><h2>1日${scheduled.length || 1}回の定点検索と日次改善</h2>
   <p>ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。通常検索はGoogle・Bingの実画面を区別し、補完のWeb検索は独立の結果として扱います。</p>

@@ -100,7 +100,8 @@ def ga_report(fetch, property_id, origin, zone, start, end, name, catalog):
         rows.append([keys, values])
     quota = {key: {field: value[field] for field in ('consumed', 'remaining') if field in value}
              for key, value in response.get('propertyQuota', {}).items() if isinstance(value, dict)}
-    return report_result(dimensions, metrics, rows, limited=ga_limited(response), timezone=timezone,
+    stored_dimensions = ['dateHour', 'pagePath', 'formSourcePath'] if name == 'form_referrals' else dimensions
+    return report_result(stored_dimensions, metrics, rows, limited=ga_limited(response), timezone=timezone,
                          state='provisional', quota=quota)
 
 
