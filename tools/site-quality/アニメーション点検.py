@@ -769,12 +769,14 @@ def check_numbered_flows(page, origin):
                                         for index, step in enumerate(result, 1)), (route, result)
         if route == '/contact/':
             channels = page.locator('[data-contact-channel]').evaluate_all("""links => links.map(link => ({
-              channel: link.dataset.contactChannel, href: link.getAttribute('href'), secondary: link.classList.contains('action-secondary')
+              channel: link.dataset.contactChannel, href: link.getAttribute('href'),
+              interest: link.dataset.interestLink, secondary: link.classList.contains('action-secondary')
             }))""")
             contact = json.loads((Path(__file__).resolve().parents[2] / 'site/src/data/site.json').read_text())['contact']
             expected = []
-            if contact['formUrl']:
-                expected.append({'channel': 'google-form', 'href': contact['formUrl'], 'secondary': False})
+            if contact.get('formUrl'):
+                expected = [{'channel': 'google-form', 'href': contact['formUrl'], 'interest': interest, 'secondary': False}
+                            for interest in ('contact_form_intro', 'contact_form')]
             assert channels == expected, channels
 
 

@@ -18,6 +18,7 @@ const { measurementId } = Astro.props
 
 <script>
   import { createInterestRecorder, safeInterestDestination } from '../lib/interest'
+  import interestCatalog from '../data/interest.json'
   import { contentViewportInsets } from '../lib/viewport'
 
   const settings = document.querySelector<HTMLDetailsElement>('[data-analytics]')
@@ -239,6 +240,21 @@ const { measurementId } = Astro.props
       if (dock) barSizes.observe(dock)
     }
 
+    function recordFormClick(link: HTMLAnchorElement) {
+      if (link.dataset.contactChannel !== 'google-form') return
+      // 相談ページの直前の自社ページをイベントにだけ付ける。外部URL、クエリ、個人識別値は送らない。
+      const previous = document.referrer && safeInterestDestination(document.referrer, location.href)
+      const referrer = previous && /^\/(?:[a-z0-9-]+\/)*$/.test(previous)
+        && !/^\/(?:admin|api)\//.test(previous) ? location.origin + previous : ''
+      gtag('event', interestCatalog.formClickEvent, { page_referrer: referrer })
+    }
+
+    document.addEventListener('auxclick', event => {
+      if (preference !== 'allow' || event.button !== 1 || !(event.target instanceof Element)) return
+      const link = event.target.closest('a[data-contact-channel="google-form"][href]')
+      if (link instanceof HTMLAnchorElement) recordFormClick(link)
+    })
+
     document.addEventListener('click', event => {
       if (preference !== 'allow' || !(event.target instanceof Element)) return
       if (document.querySelector('dialog[open]') && !event.target.closest('dialog[open]')) return
@@ -261,6 +277,7 @@ const { measurementId } = Astro.props
       const channel = publicationChannel(link)
       if (link.dataset.contactChannel) {
         gtag('event', 'contact_channel_click', { contact_channel: link.dataset.contactChannel })
+        recordFormClick(link)
       } else if (channel) {
         gtag('event', `${channel}_outbound_click`)
         if (dock?.contains(link) && !clickedFollowPrompt && recordFollowPrompt()) {

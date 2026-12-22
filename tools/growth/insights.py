@@ -16,7 +16,7 @@ from tempfile import NamedTemporaryFile
 
 import sys
 
-from knowledge import HISTORY, ROOT, save
+from knowledge import HISTORY, ROOT, form_tracking_start, save
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
 from search_visibility import summary as search_visibility_summary
@@ -595,6 +595,33 @@ def cloudflare_candidate(observation):
                 evidence, impact=0.8, confidence=1.0, urgency=0.8, effort='medium', automation='semi')
 
 
+def form_journey_candidate(analysis, end):
+    ga = analysis.get('scopes', {}).get('ga4', {})
+    journey = ga.get('current', {})
+    if 'form_referral_days' not in journey:
+        return None
+    observed_days = journey['form_referral_days']
+    full_days = journey.get('form_referral_full_days', observed_days)
+    form_clicks = journey.get('form_via_contact_clicks')
+    guide_clicks = {name.split(' / ')[0]: count for name, count in journey.get('events', {}).items()
+                    if name.endswith(' / contact_guide_click')}
+    if full_days < 7 and (observed_days or date.fromisoformat(ga.get('end') or end.isoformat()) >= form_tracking_start()):
+        return item('form-journey-observe', 'measurement', 'Googleフォームまでの誘導元を蓄積する',
+                    f'フォームへの誘導元は直近7日のうち{observed_days}日取得済みです（全日取得{full_days}日）。',
+                    'ページから相談ページへのクリック、フォームへのクリック、実際に受け付けた相談を確認します。取得日数が揃った段階で導線を比較します。',
+                    '誘導元別のフォームクリック数・取得日数・実受付数', [f'GA4誘導元 {observed_days}/7日取得'],
+                    impact=1, confidence=1, urgency=0.7, effort='small', automation='auto')
+    if full_days == 7 and sum(guide_clicks.values()) >= 5 and form_clicks is not None and form_clicks < sum(guide_clicks.values()):
+        source, count = max(guide_clicks.items(), key=lambda row: row[1])
+        return item('form-journey-review', 'content', '相談ページからGoogleフォームへの導線を点検する',
+                    f'相談ページへのクリック{sum(guide_clicks.values()):g}回、相談ページ経由のフォームクリック{form_clicks:g}回です。最多の相談クリック元は{source}（{count:g}回）です。',
+                    '相談クリックの多いページと相談ページで、読者の期待・フォームへの案内・入力前の迷いを確認します。確認した改善を反映し、同じ指標と実受付数を比較します。',
+                    '誘導元別のフォームクリック数・相談ページへのクリック・実受付数',
+                    [f'GA4 誘導元{observed_days}日取得', f'相談ページへのクリック元 {source}'],
+                    impact=1, confidence=0.7, urgency=0.7, effort='small', automation='manual')
+    return None
+
+
 def candidates(analysis, acquisition_data, targets, readings, improvements, status, end):
     """観測データだけから施策候補を作る。各候補は impact・confidence・urgency を 0〜1 で持つ。
 
@@ -608,6 +635,8 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     checks = diagnosis.get('checks') or {}
     checks = {name: check for name, check in checks.items() if isinstance(check, dict)} if isinstance(checks, dict) else {}
     diagnosis_current = status.get('measurement_diagnosis_state') == 'current'
+    if 'GA4' in status.get('configured', []) and (form_candidate := form_journey_candidate(analysis, end)):
+        result.append(form_candidate)
     if warming:
         evidence = [f'{SEARCH_LABELS.get(scope, scope)} 終了日 {data.get("end", "未確認")}' for scope, data in analysis.get('scopes', {}).items()]
         visits = checks.get('recent_visits', {})

@@ -549,7 +549,12 @@ function searchCycleSection(cycle) {
     if (object(metrics.ga4)) metricRows.push([label,number(ga.previous?.[key]),number(ga.current?.[key]),`前期欠測 ${list(ga.previous_missing).length}日・今期 ${list(ga.missing).length}日`]);
   }
   const contact = period => period?.contact_link ? `${number(period.contact_link.actions)} / ${number(period.contact_link.views)}` : '未確認';
-  if (object(metrics.ga4)) metricRows.push(['トップの相談リンク（クリック / 表示）',contact(ga.previous),contact(ga.current),'取得条件に合わせた比較']);
+  if (object(metrics.ga4)) {
+    metricRows.push(['トップの相談案内（クリック / 表示）',contact(ga.previous),contact(ga.current),'取得条件に合わせた比較']);
+    const form = period => period?.form_link ? `${number(period.form_link.actions)} / ${number(period.form_link.views)}` : '未確認';
+    metricRows.push(['トップの直接フォーム案内（クリック / 表示）',form(ga.previous),form(ga.current),'取得条件に合わせた比較']);
+    metricRows.push(['Googleフォームへのクリック',number(ga.previous?.form_clicks),number(ga.current?.form_clicks),`前期 ${number(ga.previous?.form_referral_days ?? 0)}/7日・今期 ${number(ga.current?.form_referral_days ?? 0)}/7日取得`]);
+  }
   const failures = today.flatMap(run=>Object.entries(object(run.failures)?run.failures:{}).map(([key,value])=>[`${run.slot}:00`,providerName(key),value]));
   return `<section id="search-cycle"><h2>1日${scheduled.length || 1}回の定点検索と日次改善</h2>
   <p>ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。通常検索はGoogle・Bingの実画面を区別し、補完のWeb検索は独立の結果として扱います。</p>
@@ -684,6 +689,7 @@ function summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, 
   const recent = key => series(trend, key).slice(-28);
   const tiles = [
     statTile({label:'有効相談（登録済み）',value:cases?.ready?cases.current?.valid:null,previous:cases?.ready?cases.previous?.valid:null,comparable:cases?.ready===true,note:cases?.ready? '':'台帳未接続'}),
+    statTile({label:'Googleフォームへのクリック',value:gaScope?.current?.form_clicks,previous:gaScope?.previous?.form_clicks,comparable:gaScope?.current?.form_referral_full_days===7&&gaScope?.previous?.form_referral_full_days===7,note:`取得 ${number(gaScope?.current?.form_referral_days ?? 0)}/7日`}),
     tile('訪問セッション', gaScope, rows => rows.sessions, recent('sessions')),
     tile('検索表示', searchScope, rows => total(rows, 0), recent('impressions')),
     tile('検索クリック', searchScope, rows => total(rows, 1), recent('clicks')),
@@ -761,7 +767,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
         ${gaScope ? `<details class="more analytics-disclosure"><summary>Google Analyticsの集計表を見る</summary>${ga(gaScope)}</details>` : ''}</section>` : '');
       break;
     case 'reach': body = renderReachSummary(cases, snapshot); break;
-    case 'destinations': body = destinationsPage(scopes.ga4); break;
+    case 'destinations': body = destinationsPage(scopes.ga4, catalog); break;
     case 'search': body = bingOfficialSection(insights.aio?.bing_webmaster) + renderRecognitionSummary(cases) + competitorSection(insights.aio?.cycle?.competitor_candidates, insights.aio?.cycle?.competitor_review_queue, insights.aio?.cycle?.competitor_candidates_total) + searchCycleSection(insights.aio?.cycle) + searchVisibilitySection(visibility) + publicSearchObservations(visibility.google_results, 'google') + publicSearchObservations(visibility.web_search, 'web') + searchOverview(scopes.overall) + (scopes.queries ? querySearch(scopes.queries) : ''); break;
     case 'aio': body = brandServiceSection(insights.aio?.cycle?.brand_service_review) + aioQualitySection(insights.aio?.cycle?.aio_quality) + bingOfficialSection(insights.aio?.bing_webmaster) + renderRecognitionSummary(cases) + competitorSection(insights.aio?.cycle?.competitor_candidates, insights.aio?.cycle?.competitor_review_queue, insights.aio?.cycle?.competitor_candidates_total) + searchCycleSection(insights.aio?.cycle) + searchVisibilitySection(visibility) + independentAioSection(visibility) + searchFindingsSection(visibility.findings) + publicSearchObservations(visibility.google_overviews, 'overview') + publicSearchObservations(visibility.google_ai_mode, 'aiMode') + publicSearchObservations(visibility.chatgpt_search, 'chatgpt') + aioSection(object(insights.aio) ? insights.aio : {}) + (snapshot.configured.includes('Search Console') && scopes.generativeAi ? search(scopes.generativeAi, 'Google生成AI面（Search Console）', 'search-ai', 'Search Consoleから取得した生成AI面での表示回数とクリック数です。上のCodex定点質問とは取得元・単位・対象が異なります。') : ''); break;
     case 'audience': body = visitorDetails(insights.audience, catalog, params) + snsReaction(gaScope) + audienceBreakdown(gaScope) + trendPage(trend, params, 'audience'); break;

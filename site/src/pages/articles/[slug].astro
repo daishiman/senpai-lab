@@ -3,6 +3,7 @@ import type { InferGetStaticPropsType } from 'astro'
 import ArticleDates from '../../components/ArticleDates.astro'
 import ArticleParagraph from '../../components/ArticleParagraph.astro'
 import SiteLink from '../../components/SiteLink.astro'
+import FormConsultationLink from '../../components/FormConsultationLink.astro'
 import ActivityPhoto from '../../components/ActivityPhoto.astro'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import FaqSection from '../../components/FaqSection.astro'
@@ -124,7 +125,10 @@ const entity = {
           </ul>
         </> : <p>AIの使い方や、日々の仕事で気になることをお聞かせください。</p>}
         <p><PhraseText text={site.contact.initialConsultation} /></p>
-        <SiteLink class="action" href="/contact/" data-interest-link="article_contact" data-journey="consultation">{site.contact.label}を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <div class="reading-consultation-actions">
+          <FormConsultationLink />
+          <SiteLink class="text-link" href="/contact/" data-interest-link="article_contact" data-journey="consultation">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
+        </div>
       </section>
       {next.length > 0 && <section aria-labelledby="next-reading">
         <h2 id="next-reading">次に読む</h2>
@@ -167,7 +171,7 @@ const entity = {
   .reading-points li + li { margin-top: .45rem; }
   .reading-body :global(.activity-photo) { max-width: 36rem; margin-block: 1.2rem; }
   .reading-consultation { background: var(--surface-alt); padding-inline: var(--space-card); border-radius: .75rem; margin-block: 1rem; }
-  .reading-consultation .action { margin-top: .6rem; }
+  .reading-consultation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; margin-top: .6rem; }
   .next-readings { list-style: none; padding: 0; margin: 0; }
   .next-readings li + li { border-top: 1px solid var(--border); }
   .next-readings a { display: block; padding-block: .9rem; text-decoration: none; }

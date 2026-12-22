@@ -19,7 +19,7 @@ from 日次レポート import ga_daily
 from 週次レポート import search_report
 from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
-from insights import improvement_targets, rank
+from insights import form_journey_candidate, improvement_targets, rank
 from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog
 import brand_service_review
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
@@ -286,6 +286,8 @@ ADMIN_ACTIONS = {
     'search-evidence-review': '比較調査の根拠を確認',
     'competitor-source-review': '他社の出典を確認',
     'connect-destinations': '遷移先の計測を確認',
+    'form-journey-observe': 'Googleフォームへの誘導元を蓄積',
+    'form-journey-review': 'Googleフォームへの誘導を点検',
 }
 
 
@@ -346,9 +348,19 @@ def packet(client, database, now, analysis, results, commit):
         'evidence': row['evidence'], 'why': row['why'], 'method': row['how']} for row in ordered if row['id'] in executable][:3]
     completeness = {scope: {'end': value['end'], 'missing': len(value['missing']), 'previous_missing': len(value['previous_missing'])}
                     for scope, value in analysis['scopes'].items()}
+    ga = analysis['scopes'].get('ga4', {})
+    form_fields = ('form_clicks', 'form_referrals', 'form_via_contact', 'form_via_contact_clicks',
+                   'form_referral_days', 'form_referral_full_days')
+    form_journey = {'end': ga.get('end'), 'current': {}, 'previous': {}}
+    for period in ('current', 'previous'):
+        measured = ga.get(period, {})
+        form_journey[period] = {key: measured.get(key) for key in form_fields}
+        form_journey[period]['guide_clicks'] = {name.split(' / ')[0]: count for name, count in measured.get('events', {}).items()
+                                               if name.endswith(' / contact_guide_click')}
+    form_journey['recommendation'] = form_journey_candidate(analysis, now.date())
     return {'origin': ORIGIN, 'date': now.date().isoformat(), 'checked_at': now.isoformat(), 'commit': commit,
             'status': 'candidates' if candidates else 'observation', 'coverage': completeness,
-            'collection': results, 'candidates': candidates,
+            'collection': results, 'candidates': candidates, 'form_journey': form_journey,
             'note': '確定集計に基づく候補だけです。AIOは実際の検索・出典と公式ページを別途照合します。本人確認・独立検収の既存条件を適用します。'}
 
 

@@ -17,9 +17,20 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 
+WORKSPACE = Path(__file__).resolve().parents[2]
+FORM_CLICK_EVENT = json.loads((WORKSPACE / "site/src/data/interest.json").read_text(encoding="utf-8"))["formClickEvent"]
 PUBLICATIONS = {"YouTube": "youtube", "note": "note", "X": "x"}
-PAGE_EVENTS = ("page_view", "faq_select", "faq_source_click", "contact_guide_click", "contact_channel_click",
-               "sns_follow_prompt_view", "sns_follow_prompt_click")
+PAGE_EVENT_LABELS = {
+    "page_view": "閲覧",
+    "faq_select": "FAQの選択",
+    "faq_source_click": "FAQの出典",
+    "contact_guide_click": "相談案内",
+    "contact_channel_click": "相談窓口",
+    FORM_CLICK_EVENT: "Googleフォームへのクリック",
+    "sns_follow_prompt_view": "SNS案内の表示",
+    "sns_follow_prompt_click": "SNS案内からの外部リンククリック",
+}
+PAGE_EVENTS = tuple(PAGE_EVENT_LABELS)
 PUBLICATION_EVENTS = tuple(
     f"{channel}_{action}"
     for channel in PUBLICATIONS.values()
@@ -29,7 +40,6 @@ SEARCH = "通常検索を含む全体"
 SEARCH_AI = "Googleの生成AI"
 SEARCH_QUERIES = "検索語とページ"
 SEARCH_ROW_LIMIT = 25000
-WORKSPACE = Path(__file__).resolve().parents[2]
 
 
 class GaReport(NamedTuple):
@@ -225,10 +235,8 @@ def report_period(name, start, end, data, errors):
             lines.extend([f"{label}は取得上限に達したため、表示・クリックの全行がそろっていない可能性があります。", ""])
     paths = sorted(activity.keys() | overall.keys() | generative.keys())
     if paths:
-        lines.extend([
-            "| ページ | 閲覧 | FAQの選択 | FAQの出典 | 相談案内 | 相談窓口 | SNS案内の表示 | SNS案内からの外部リンククリック | 検索全体の表示／クリック | 生成AIの表示／クリック |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
-        ])
+        columns = ("ページ", *PAGE_EVENT_LABELS.values(), "検索全体の表示／クリック", "生成AIの表示／クリック")
+        lines.extend(["| " + " | ".join(columns) + " |", "|---" + "|---:" * (len(columns) - 1) + "|"])
         for path in paths:
             events = activity.get(path, {})
             fields = [str(events.get(event, "—")) for event in PAGE_EVENTS]

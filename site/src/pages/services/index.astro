@@ -1,5 +1,6 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
+import FormConsultationLink from '../../components/FormConsultationLink.astro'
 import Base from '../../layouts/Base.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
@@ -58,7 +59,8 @@ const outline = [
         <ToolPolicy />
       </div>
       <FaqSection group={faqGroups['/services/']} title="よくある質問" />
-      <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      <FormConsultationLink />
+      <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
     </div>
   </OutlineLayout>
 </Base>

@@ -125,6 +125,17 @@ class CloudImprovementTests(TestCase):
         self.assertEqual(calls['ga4:'+ge.isoformat()], 'unavailable')
         self.assertTrue(cloud.valid_daily(self.history, ge, 'ga4'))
 
+    def test_cloud_packet_contains_observed_form_journey_and_shared_recommendation(self):
+        current = {'form_clicks': 3, 'form_referrals': {'/services/': 3}, 'form_via_contact': {'/services/': 2},
+                   'form_via_contact_clicks': 2, 'form_referral_days': 7, 'form_referral_full_days': 7,
+                   'events': {'/services/ / contact_guide_click': 8}}
+        analysis = {'scopes': {'ga4': {'end': DAY.isoformat(), 'missing': [], 'previous_missing': [], 'current': current, 'previous': {}}}, 'opportunities': []}
+        journey = cloud.packet(self.store, DB, NOW, analysis, {}, 'fixture')['form_journey']
+        self.assertEqual(journey['current']['form_referrals'], {'/services/': 3})
+        self.assertEqual(journey['current']['guide_clicks'], {'/services/': 8})
+        self.assertIsNone(journey['previous']['form_clicks'])
+        self.assertEqual(journey['recommendation']['id'], 'form-journey-review')
+
     def test_packet_uses_existing_eligibility_and_no_raw_search_terms(self):
         analysis = {'scopes': {'overall': {'end': DAY.isoformat(), 'missing': [], 'previous_missing': []}},
                     'opportunities': [{'scope': 'overall', 'path': '/services/training/', 'views': 200, 'clicks': 1, 'previous_views': 200, 'previous_clicks': 20}]}

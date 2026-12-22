@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from search_extended import collect_extended, render_extended
 
 from 週次レポート import (
-    PAGE_EVENTS, SEARCH, SEARCH_AI, SEARCH_QUERIES, ga_limited, private_directory, private_output,
+    FORM_CLICK_EVENT, PAGE_EVENT_LABELS, PAGE_EVENTS, SEARCH, SEARCH_AI, SEARCH_QUERIES, ga_limited, private_directory, private_output,
     request_api, safe_cell, search_report, write_report,
 )
 
@@ -152,6 +152,19 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
         data["campaigns"] = []
         data["campaign_status"] = "unavailable"
     del limited[campaign_start:]
+    data["form_referrals_status"] = "unavailable"
+    data["form_referrals"] = []
+    if catalog.get("formTrackingFrom") and day.isoformat() >= catalog["formTrackingFrom"]:
+        referral_start = len(limited)
+        try:
+            data["form_referrals"] = report(["pagePath", "pageReferrer"], ["eventCount"],
+                                             events=[FORM_CLICK_EVENT], article_sections=False, limit=5000)
+            if len(limited) == referral_start:
+                data["form_referrals_status"] = "available"
+        except HTTPError as error:
+            if error.code not in (400, 403, 404):
+                raise
+        del limited[referral_start:]
     data["visitor_profile"] = collect_ga_profile(report, limited)
     return data
 
@@ -290,7 +303,7 @@ def render(day, origin, data, catalog):
          f"{rate:.1%}" if rate is not None else "—")
         for path, label, views, reads, rate in section_rows
     ])
-    table("FAQ・相談・SNS案内の反応", ("ページ", "FAQの選択", "出典リンク", "相談の案内", "相談窓口", "SNS案内表示", "SNS案内からの外部リンククリック"), [
+    table("FAQ・相談・SNS案内の反応", ("ページ", *(PAGE_EVENT_LABELS[event] for event in PAGE_EVENTS[1:])), [
         (safe_cell(path), *(events.get((path, event), "—") for event in PAGE_EVENTS[1:]))
         for path in sorted({path for path, event in events if event in PAGE_EVENTS[1:]})
     ])

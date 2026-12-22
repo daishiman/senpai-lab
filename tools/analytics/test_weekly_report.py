@@ -30,6 +30,18 @@ def response(url, payload, token):
 
 
 class WeeklyReportFlowTest(unittest.TestCase):
+    def test_form_click_and_sns_columns_stay_aligned(self):
+        ga = report.GaReport([1, 1], 'Asia/Tokyo', {'/contact/': {report.FORM_CLICK_EVENT: 3, 'sns_follow_prompt_view': 10}}, False, False)
+        output = report.report_period('今週', '2026-12-22', '2026-12-28', {'GA4': ga}, [])
+        lines = output.splitlines()
+        header = next(line for line in lines if line.startswith('| ページ |'))
+        row = next(line for line in lines if line.startswith('| /contact/ |'))
+        columns = [value.strip() for value in header.split('|')[1:-1]]
+        values = [value.strip() for value in row.split('|')[1:-1]]
+        self.assertEqual(len(columns), len(values))
+        self.assertEqual(values[columns.index('Googleフォームへのクリック')], '3')
+        self.assertEqual(values[columns.index('SNS案内の表示')], '10')
+
     def test_report_compares_two_complete_periods_and_excludes_other_sites(self):
         with TemporaryDirectory() as tmp:
             file = Path(tmp) / 'report.md'

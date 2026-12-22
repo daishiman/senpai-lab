@@ -1,5 +1,6 @@
 ---
 import SiteLink from '../components/SiteLink.astro'
+import FormConsultationLink from '../components/FormConsultationLink.astro'
 import ProfileName from "../components/ProfileName.astro"
 import MotionHeading from '../components/MotionHeading.astro'
 import ActivitySwitcher from '../components/ActivitySwitcher.astro'
@@ -18,7 +19,7 @@ import Base from '../layouts/Base.astro'
 import { aboutPages, canonicalUrl, mainService, pageOverrides, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const configuredCta = pageOverrides['/']?.cta
-const consultationCta = configuredCta?.includes(site.contact.label) ? configuredCta : `${site.contact.label}を申し込む`
+const consultationCta = configuredCta?.includes(site.contact.label) ? `${configuredCta}（Googleフォーム）` : 'Googleフォームで無料相談'
 
 const entity = {
   '@context': 'https://schema.org',
@@ -35,16 +36,18 @@ const entity = {
       <div class="hero-copy">
         <p class="hero-label">人材不足・時間不足から仕事の仕組みを見直す</p>
         <MotionHeading as="h1" motion="stagger"><span class="motion-phrase">明石・兵庫の</span><span class="motion-phrase">AI業務効率化支援</span></MotionHeading>
-        <div class="hero-lede">
-          <p><PhraseText text="明石を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の企業の業務改善を支援します。既存のAIや業務ツールの活用、業務手順の見直し、必要な仕組みの開発を通じて、仕事に合う方法を一緒に考えます。生まれた時間を、人とのつながりや新しい取り組みに生かすことを大切にしています。" /></p>
-          <p>主力の<SiteLink href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</SiteLink><PhraseText text="では、業務に合わせたシステム・アプリや自動化の仕組みを設計・開発します。確認・判断・共有から次の仕事までつなぎ、実際に使いながら改善を重ねます。" /></p>
-        </div>
+        <p class="hero-summary"><PhraseText text="明石を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の企業の業務改善を支援します。" /></p>
         <div class="hero-actions">
-          <SiteLink class="action" href="/contact/" data-interest-link="home_contact">{consultationCta} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          <FormConsultationLink label={consultationCta} interest="home_form" />
           <div class="hero-secondary">
+            <SiteLink class="text-link" href="/contact/" data-interest-link="home_contact">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href="#services" data-interest-link="home_services">支援内容を見る <span aria-hidden="true">↓</span></SiteLink>
-            <SiteLink class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">業務自動化の料金 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+            <SiteLink class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">業務自動化の料金 <span aria-hidden="true">→</span></SiteLink>
           </div>
+        </div>
+        <div class="hero-lede">
+          <p><PhraseText text="既存のAIや業務ツールの活用、業務手順の見直し、必要な仕組みの開発を通じて、仕事に合う方法を一緒に考えます。生まれた時間を、人とのつながりや新しい取り組みに生かすことを大切にしています。" /></p>
+          <p>主力の<SiteLink href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</SiteLink><PhraseText text="では、業務に合わせたシステム・アプリや自動化の仕組みを設計・開発します。確認・判断・共有から次の仕事までつなぎ、実際に使いながら改善を重ねます。" /></p>
         </div>
       </div>
       <div class="hero-photo">
@@ -109,6 +112,7 @@ const entity = {
         <p class="profile-label">代表</p>
         <h2 id="profile-title"><ProfileName /></h2>
         <p><PhraseText text="建設業の現場管理とソフトウェア開発を経験してきました。普段の仕事でAIを試し、うまくいかなかった理由まで振り返り、改善の過程をYouTubeやnoteで発信しています。" /></p>
+        <p>明石で仕事にAIを活用する勉強会・交流会を続けており、<SiteLink class="text-link" href={workPath('akashi-training-announcements')}>地域メディアの掲載・開催記録</SiteLink>もご覧いただけます。</p>
       </div>
       <div class="profile-links">
         <SiteLink class="text-link" href={aboutPages.representative.url}>{aboutPages.representative.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -148,7 +152,10 @@ const entity = {
   <SectionBand tone="page">
     <section class="contact-panel" aria-labelledby="next-step">
       <MotionHeading as="h2" motion="reveal" id="next-step">まず、困っている仕事を一つお聞かせください</MotionHeading>
-      <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      <div class="contact-panel-actions">
+        <FormConsultationLink />
+        <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
+      </div>
     </section>
   </SectionBand>
 </Base>
@@ -174,6 +181,7 @@ const entity = {
   }
   .hero h1 span { display: block; }
   .hero-label { font-size: var(--type-lead); margin: 0 0 .8rem; color: var(--accent); font-weight: 700; }
+  .hero-summary { max-width: var(--prose-measure); margin: var(--space-group) 0 .8rem; margin-inline-start: var(--content-inset); font-size: var(--type-lead); color: var(--muted); }
   .hero-lede { max-width: var(--prose-measure); margin: var(--space-group) 0; margin-inline-start: var(--content-inset); font-size: var(--type-lead); color: var(--muted); }
   .hero-lede p { margin: 0; }
   .hero-lede p + p { margin-top: .55rem; }
@@ -252,6 +260,8 @@ const entity = {
   }
   .contact-panel[aria-labelledby] { padding: clamp(1.4rem, 4vw, 2.5rem); }
   .contact-panel h2 { margin: 0; color: var(--accent-text); font-size: var(--type-h2); }
+  .contact-panel-actions { display: grid; justify-items: start; gap: .45rem; }
+  .contact-panel .text-link { color: var(--accent-text); }
   .contact-panel .action { background: var(--surface); color: var(--accent-hover); }
   .contact-panel .action:hover { background: var(--surface-alt); }
   .contact-panel .action:focus-visible { outline-color: var(--accent-text); }

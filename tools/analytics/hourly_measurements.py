@@ -13,8 +13,8 @@ from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
 from 日次レポート import google_token
-from 週次レポート import PAGE_EVENTS, ga_limited, request_api
-from knowledge import safe_destination
+from 週次レポート import FORM_CLICK_EVENT, PAGE_EVENTS, ga_limited, request_api
+from knowledge import form_referral_path, safe_destination
 from monitor_common import PRIVATE, write_json
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +27,7 @@ GA_REPORTS = {
     'landings': (['dateHour', 'landingPage'], ['sessions', 'engagedSessions']),
     'channels_devices': (['dateHour', 'sessionDefaultChannelGroup', 'deviceCategory'], ['sessions', 'engagedSessions']),
     'actions': (['dateHour', 'pagePath', 'eventName'], ['eventCount']),
+    'form_referrals': (['dateHour', 'pagePath', 'pageReferrer'], ['eventCount']),
 }
 SEARCH_REPORTS = {'search_hours': ('overall', ['hour']), 'search_pages': ('overall', ['hour', 'page']),
                   'search_ai_hours': ('generativeAi', ['hour'])}
@@ -67,7 +68,9 @@ def ga_report(fetch, property_id, origin, zone, start, end, name, catalog):
               *(f'interest_{action}_{key}' for key in catalog['links'] for action in ('view', 'click')),
               *(f'interest_{action}_{key}' for key in catalog['sections'] for action in ('section_view', '20s'))}
     filters = host_filter
-    if name == 'actions':
+    if name in ('actions', 'form_referrals'):
+        if name == 'form_referrals':
+            events = {FORM_CLICK_EVENT}
         filters = {'andGroup': {'expressions': [host_filter, {'filter': {'fieldName': 'eventName',
                    'inListFilter': {'values': sorted(events)}}}]}}
     response = fetch(f'https://analyticsdata.googleapis.com/v1beta/properties/{property_id}:runReport', {
@@ -90,12 +93,15 @@ def ga_report(fetch, property_id, origin, zone, start, end, name, catalog):
         keys[0] = hour.replace(tzinfo=zone).isoformat()
         if name in ('pages', 'landings', 'actions'):
             keys[1] = clean_path(keys[1], origin)
+        if name == 'form_referrals':
+            keys[1], keys[2] = clean_path(keys[1], origin), form_referral_path(keys[1], keys[2], origin)
         if name == 'actions' and keys[2] not in events:
             raise ValueError('未指定のイベントが含まれています')
         rows.append([keys, values])
     quota = {key: {field: value[field] for field in ('consumed', 'remaining') if field in value}
              for key, value in response.get('propertyQuota', {}).items() if isinstance(value, dict)}
-    return report_result(dimensions, metrics, rows, limited=ga_limited(response), timezone=timezone,
+    stored_dimensions = ['dateHour', 'pagePath', 'formSourcePath'] if name == 'form_referrals' else dimensions
+    return report_result(stored_dimensions, metrics, rows, limited=ga_limited(response), timezone=timezone,
                          state='provisional', quota=quota)
 
 

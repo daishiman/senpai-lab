@@ -923,6 +923,12 @@ def aggregate_metrics(analysis, path):
                     'sessions': data.get('sessions'), 'new_users': data.get('new_users'),
                     'active_users_daily_average': data.get('active_users_daily_average'),
                     'contact_link': data.get('link_rates', {}).get('/ / interest_view_home_contact'),
+                    'form_link': data.get('link_rates', {}).get('/ / interest_view_home_form'),
+                    'form_clicks': data.get('form_clicks'),
+                    'form_referrals': data.get('form_referrals'),
+                    'form_via_contact': data.get('form_via_contact'),
+                    'form_referral_days': data.get('form_referral_days', 0),
+                    'form_referral_full_days': data.get('form_referral_full_days', 0),
                     'contact_events': {k: v for k, v in data.get('events', {}).items() if 'contact' in k or 'consult' in k},
                 }
             else:

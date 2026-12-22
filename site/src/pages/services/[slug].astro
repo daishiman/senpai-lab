@@ -1,5 +1,6 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
+import FormConsultationLink from '../../components/FormConsultationLink.astro'
 import Base from '../../layouts/Base.astro'
 import { serviceEvidence } from '../../data/evidence'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
@@ -92,7 +93,8 @@ const entity = {
   <OutlineLayout class="service-layout" links={outline}>
       <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・神戸など兵庫県内、大阪市周辺の企業向け｜${service.searchName}`} description={introduction} textMotion={service.headline.includes('\n') ? 'stagger' : 'arrive'} compact>
         <div class="intro-actions">
-          <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          <FormConsultationLink />
+          <SiteLink class="text-link" href="/contact/">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
           <SiteLink class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></SiteLink>
         </div>
       </PageIntro>
@@ -155,7 +157,7 @@ const entity = {
           {service.slug === 'workflows' && <EvidenceLinks references={['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period']} />}
         </div>}
         <div class="agreement-actions">
-          <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          <FormConsultationLink />
           <SiteLink class="text-link" href="/contact/#consultation-conditions">初回無料相談のご案内 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         </div>
       </ServiceSection>
@@ -170,7 +172,8 @@ const entity = {
         </details>}
       </ServiceSection>
       {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p>{service.agreement.deliveryNote ? <p><SiteLink href="#agreement">開催方法・出張費・その他地域への対応</SiteLink>をご確認ください。</p> : <p><PhraseText text={site.contact.meeting} /></p>}</ServiceSection>}
-      <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      <FormConsultationLink />
+      <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
     </div>
   </OutlineLayout>
 </Base>
