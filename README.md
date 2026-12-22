@@ -8,6 +8,8 @@ mainへのマージを起点にGitHub Actionsがサイトを検査し、Cloudfla
 
 新しい公開ページや記事は通常のビルドから公開ページ一覧、サイトマップ、AI向け参照先、管理者画面のページ情報に取り込まれます。Google Analyticsは共通レイアウトから計測し、Search Consoleの日次確認とCloudflareの巡回監視は公開サイトマップのURLを利用します。ページ単位の管理画面やCloudflareへの登録操作は不要です。計測値は実際に取得できたデータに基づいて表示します。
 
+本文・構造化データ・重要なリンクを実際に更新したときは、`site/src/data/search-intents.json` の `manualPageUpdates` に公開パス・変更日・理由を記録します。サイトマップには確認済みの変更日や記事の公開・更新日を反映します。公開前検査で記事の日付とサイトマップの整合を確認します。
+
 [CI/CDと本番運用](tools/deployment/README.md) に、機能ブランチのテスト、mainへの統合後のD1マイグレーション・Cloudflare Pagesへの配信・反映確認、定期点検とログの保存をまとめています。
 
 日次アクセス集計を新規環境に設定する場合は、Python 3.11以上の仮想環境へ `pip install -r tools/analytics/requirements.txt` で依存ライブラリを導入します。

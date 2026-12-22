@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from 公開前チェック import (Page, article_citation_issues, article_lastmod, dock_content_issues, footer_content_issues, llms_issues, public_language_issues, public_sitemap_routes, recognition_privacy_issues, required_routes,
+from 公開前チェック import (Page, article_citation_issues, article_lastmod, dock_content_issues, footer_content_issues, llms_issues, manual_sitemap_dates, public_language_issues, public_sitemap_routes, recognition_privacy_issues, required_routes,
                        robots_issues, service_content_issues, service_offer_issues, sitemap_entries, sitemap_urls, workflow_description_issues,
                        workflow_example_issues)
 
@@ -290,6 +290,18 @@ class StaticPublicChecksTest(unittest.TestCase):
         for xml in ("<sitemapindex/>", "<urlset><url/></urlset>", "<urlset><url><loc>/</loc></url><url><loc>/</loc></url></urlset>"):
             with self.assertRaises(ValueError):
                 sitemap_urls(xml)
+
+    def test_manual_sitemap_dates_require_actual_change_record(self):
+        updates = [
+            {"path": "/", "date": "2026-12-20", "reason": "本文更新"},
+            {"path": "/", "date": "2026-12-22", "reason": "本文更新"},
+            {"path": "/", "date": "2026-12-19", "reason": "本文更新"},
+        ]
+        self.assertEqual(manual_sitemap_dates(updates), {"/": "2026-12-22"})
+        for field, invalid in (("path", None), ("path", "about/"), ("path", "/about"),
+                               ("date", "2026-02-30"), ("reason", None), ("reason", " ")):
+            with self.assertRaises(ValueError):
+                manual_sitemap_dates([{**updates[0], field: invalid}])
 
     def test_article_dates_and_sitemap_use_only_real_publication_dates(self):
         article = '<script type="application/ld+json">{"@type":"Article","datePublished":"2026-12-01","dateModified":"2026-12-20"}</script>'

@@ -33,10 +33,24 @@ export async function readArticleEntries(dir, nodes, origin) {
   }))
 }
 
-export function makeSitemap(nodes, origin, articles) {
+export function makeSitemap(nodes, origin, articles, manualUpdates = []) {
   const articleDates = new Map(articles.map(article => [article.path, article.lastmod]))
+  // 本文の変更を確認して記録した日付だけを使用する。ビルド日時は更新日にしない。
+  const manualDates = new Map()
+  for (const { path, date, reason } of manualUpdates) {
+    if (typeof path !== 'string' || !path.startsWith('/') || !path.endsWith('/') ||
+        !validDate(date) || typeof reason !== 'string' || !reason.trim()) {
+      throw new Error(`公開ページの変更記録を確認してください: ${path}`)
+    }
+    if (!manualDates.has(path) || manualDates.get(path) < date) manualDates.set(path, date)
+  }
   const entries = origin ? [...nodes].sort((a, b) => a.path.localeCompare(b.path)).map(({ path }) => {
-    const lastmod = articleDates.get(path)
+    const articleDate = articleDates.get(path)
+    const manualDate = manualDates.get(path)
+    if (articleDate && manualDate && manualDate > articleDate) {
+      throw new Error(`記事の更新日と変更記録を照合してください: ${path}`)
+    }
+    const lastmod = articleDate ?? manualDate
     return `  <url><loc>${escapeXml(new URL(path, origin).href)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}</url>`
   }) : []
   return ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',

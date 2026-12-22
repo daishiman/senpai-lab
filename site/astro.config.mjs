@@ -4,6 +4,7 @@ import { publicContentSignal, resolveSiteOrigin } from './scripts/site-origin.mj
 import { buildContentJourney } from './scripts/content-journey.mjs'
 import { sourceFingerprint } from './scripts/build-fingerprint.mjs'
 import { makeRss, makeSitemap, readArticleEntries } from './scripts/search-feeds.mjs'
+import searchIntents from './src/data/search-intents.json' with { type: 'json' }
 
 const publicOrigin = resolveSiteOrigin()
 let fingerprint
@@ -45,7 +46,7 @@ export default defineConfig({
         const articleEntries = publicOrigin ? await readArticleEntries(dir, nodes, publicOrigin) : []
         await Promise.all([
           writeFile(new URL('content-journey.json', dir), JSON.stringify(journey) + '\n'),
-          writeFile(new URL('sitemap.xml', dir), makeSitemap(nodes, publicOrigin, articleEntries)),
+          writeFile(new URL('sitemap.xml', dir), makeSitemap(nodes, publicOrigin, articleEntries, searchIntents.manualPageUpdates)),
           writeFile(new URL('build-info.json', dir), JSON.stringify({ sourceFingerprint: fingerprint, builtAt, origin: publicOrigin ?? null }) + '\n'),
           ...(publicOrigin ? [completeLlms(dir, nodes)] : []),
           ...(publicOrigin ? [writeFile(new URL('rss.xml', dir), makeRss(articleEntries, publicOrigin)),

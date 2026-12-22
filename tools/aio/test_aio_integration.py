@@ -120,6 +120,11 @@ class PublicCheckFixture(unittest.TestCase):
         patcher = patch.object(check, "INTEREST_CATALOG", catalog)
         patcher.start()
         self.addCleanup(patcher.stop)
+        intents = self.root / "search-intents.json"
+        intents.write_text(json.dumps({"manualPageUpdates": []}), encoding="utf-8")
+        patcher = patch.object(check, "SEARCH_INTENTS", intents)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.dist = self.root / "dist"
         self.dist.mkdir()
 
