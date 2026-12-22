@@ -51,7 +51,7 @@ const curatedFaqGroups = {
       {
         id: 'choose-service',
         question: 'AIで業務効率化を進めたいとき、どのサービスを選べばよいですか？',
-        answer: `既存のAI・アプリ・システムや業務手順を見直して改善したい場合は${adoption.title}です。業務に合わせた独自システム・アプリや自動化の仕組みを開発するなら${workflow.title}が適しています。社員や担当者が自分の仕事でAIを使う方法を学ぶなら${training.title}です。迷っている段階でもご相談いただけます。`,
+        answer: `既存のAI・アプリや業務手順の見直しで改善を進めたい場合は${adoption.title}です。業務に合わせたシステム・アプリや自動化の仕組みを開発するなら${workflow.title}が適しています。社員や担当者が自分の仕事でAIを使う方法を学ぶなら${training.title}です。迷っている段階でもご相談いただけます。`,
         example: "業務自動化では会議終了や指定時刻をきっかけに、情報整理、関係者への連絡、次の作業・予定登録までをつなげます。",
         sourceContext: '交流会で、研修・仕組みづくり・アプリ開発などの支援内容を紹介しました。',
         references: ['youtube-event'],
@@ -87,13 +87,13 @@ const curatedFaqGroups = {
       {
         id: 'combining-services',
         question: 'AI業務自動化支援とAI導入・業務改善支援の違いは何ですか？',
-        answer: `AI業務自動化支援では、${workflow.guideDescription} AI導入・業務改善支援では、${adoption.guideDescription} 必要に応じて研修も含め、組み合わせて相談いただけます。`,
+        answer: `${workflow.title}では、${workflow.guideDescription} ${adoption.title}では、${adoption.guideDescription} 既存ツールの標準機能による自動化も導入・業務改善支援の対象です。個別開発と既存ツールの導入支援の両方が必要な場合は、支援範囲・費用を相談して決めます。必要に応じて研修も組み合わせてご相談いただけます。`,
         points: [
           `AI導入・業務改善支援で得られるものは、${adoption.comparison?.outcome ?? adoption.agreement.deliverables}`,
           `AI業務自動化支援で得られるものは、${workflow.comparison?.outcome ?? workflow.agreement.deliverables}`,
           "社員のAI活用方法を学びたい場合は、使い方相談・研修をご利用いただけます。",
         ],
-        example: "例えば日報なら、導入・業務改善支援で既存のツールや提出手順を見直します。業務自動化支援で作成・共有・引き継ぎを自動でつなぐ仕組みを開発します。研修では社員が使い方を学びます。",
+        example: "例えば日報なら、導入・業務改善支援で既存のフォーム・表、記入項目や確認手順を見直します。業務自動化支援では専用の日報アプリや、作成・承認・共有を自動でつなぐ機能を開発します。研修では社員がAIの使い方を学びます。",
         sourceContext: '交流会で説明した支援内容と、一人ずつ相談を聞く研修の進め方です。日報は組み合わせ方の例です。',
         references: ['youtube-event', 'youtube-training'],
       },
@@ -124,7 +124,7 @@ const curatedFaqGroups = {
       {
         id: 'fit-for-ai',
         question: '今の仕事にAIが向いているか、どう判断しますか？',
-        answer: "減らしたい手間やミスを一つ決め、今のやり方と試した方法を比べます。",
+        answer: "減らしたい手間やミスを一つ決め、既存のAIを使う方法と、既存システムの機能や業務手順の見直しで改善する方法を比べます。",
         example: "入力漏れが課題なら、今の確認手順を変える方法と、AIを使う方法を比べます。",
         sourceContext: "noteでは、課題を洗い出した後、Excelや手書きも含めて解決手段を話し合う進め方を紹介しています。",
         references: ['youtube-method', 'x-discovery', 'note-task-discovery-20261212'],
@@ -141,7 +141,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'measure-first-trial',
-        question: 'AI導入・業務自動化を試した結果は、何を見て判断しますか？',
+        question: '業務改善を試した結果は、何を見て判断しますか？',
         answer: "次の仕事に進めるまでの時間や手間、ミスを比べます。同じ業務を使い、作成後の確認・提出・引き継ぎまで確かめます。",
         points: [
           "時間を比べるなら、AIが作った内容の確認、手直し、提出・共有までにかかる時間も含める。",
@@ -162,7 +162,7 @@ const curatedFaqGroups = {
         id: 'choose-a-small-trial',
         question: 'いくつか困りごとがあるとき、どの業務から試すと判断しやすいですか？',
         answer: "仕事で普段使っている資料を一つ用意でき、担当者が結果を確かめられる作業から始めます。",
-        example: "例えば日報なら、一日分のメモで下書きを作ります。提出・上司の判断・翌日の予定や対応事項へつなぐ方法を試し、手間を比べます。",
+        example: "例えば日報なら、一日分のメモで既存の様式やAIの下書きを試します。提出・上司の判断・翌日の予定や対応事項へつなぐ手順を整え、手間を比べます。",
         sourceContext: "動画では、日々繰り返す仕事を小さく分け、人が行う部分とAIに任せる部分を決める進め方を紹介しています。",
         references: ['youtube-small-recurring-task'],
       },
@@ -214,14 +214,14 @@ const curatedFaqGroups = {
       {
         id: 'included-workflow-support',
         question: '月額料金には、どのような対応が含まれますか？',
-        answer: `${workflowPriceLabel}合意した範囲の設計・開発、構築後の調整・改善支援、定期の打ち合わせ、メッセージ対応が含まれます。${site.toolPolicy.usageFeeNote}`,
+        answer: `${workflowPriceLabel}構築後の調整・改善支援、定期の打ち合わせ、メッセージ対応が含まれます。設計・開発の範囲と費用は個別にお見積もりします。${site.toolPolicy.usageFeeNote}`,
         points: workflow.agreement.conditions,
         example: workflow.agreement.scopeNote,
         references: [],
       },
       {
         id: 'requirements-before-building',
-        question: '業務自動化やアプリ開発を依頼する前に、何を決めればよいですか？',
+        question: '業務自動化やシステム・アプリ開発を依頼する前に、何を決めればよいですか？',
         answer: "期待する成果と現時点で実現できる範囲をすり合わせます。いつ仕事が始まり、何ができれば完了か、実行する範囲と人が判断する範囲を決めます。",
         points: [
           "会議終了・フォーム送信・指定時刻など、仕事が始まる条件と普段使う資料・道具。",
@@ -429,7 +429,7 @@ const curatedFaqGroups = {
         question: '費用や期間を聞く前に、どんな条件を整理するとよいですか？',
         answer: "期待する成果と、どこまで支援が必要かを整理しておくと話しやすくなります。ご依頼前に、実現できる範囲や必要な改善期間について認識を合わせます。",
         points: [
-          "既存ツールや業務手順での改善、独自システム・アプリや自動化の開発、研修のどこまで必要か。",
+          "既存ツールや業務手順の見直し、独自システム・アプリや自動化の開発、社員向け研修のどこまで必要か。",
           "対象とする仕事、使っているメールやカレンダーなどの道具、参加する人数、希望する時期。",
         ],
         references: ['youtube-prototype'],
@@ -621,7 +621,7 @@ const curatedFaqGroups = {
       {
         id: "practice-in-house",
         question: "自社の業務に合わせたアプリ開発も依頼できますか？",
-        answer: "はい。AI業務自動化支援で、独自の業務システム・アプリや自動化の仕組みの開発を承ります。普段の仕事や課題を伺い、ご希望に合わせて提案や試作、開発の範囲を相談します。",
+        answer: "はい。AI業務自動化支援で、業務に合わせたアプリやシステム、自動化の仕組みを開発します。普段の仕事や必要な機能を伺い、開発や試作の範囲を調整します。",
         references: ["youtube-hearing"],
         relatedLinks: [
           {
@@ -704,7 +704,7 @@ const curatedFaqGroups = {
       {
         id: "business-support",
         question: "どのような仕事を相談できますか？",
-        answer: "議事録、日報、報告書、問い合わせ対応など、時間や手間がかかる業務をご相談いただけます。業務の手順を伺い、AI導入・業務改善、業務自動化、実務型の研修から合う方法を一緒に考えます。",
+        answer: "議事録、日報、報告書、問い合わせ対応など、時間や手間がかかる業務をご相談いただけます。業務の手順を伺い、既存のAI・ツールや業務の進め方の改善、独自システム・アプリや自動化の開発、実務型の研修から合う方法を一緒に考えます。",
         sourceContext: '普段の業務を聞き、課題を解決できる方法を選ぶことを支援の出発点としています。',
         references: [
           "youtube-hearing",
@@ -1056,7 +1056,7 @@ const curatedFaqGroups = {
       {
         id: "article-akashi-choose",
         question: "個人でAIを学ぶ場合と会社で相談する場合はどう選びますか？",
-        answer: "個人の学びや質問には明石AIラボの勉強会が適しています。社員の実務には法人向けAI研修です。会社の仕事を仕組み化する場合はAI導入・自動化支援をご検討ください。",
+        answer: "個人の学びや質問には明石AIラボの勉強会が適しています。社員の実務には法人向けAI研修です。既存ツールや業務手順の見直しはAI導入・業務改善支援、独自のシステム・アプリや自動化の開発はAI業務自動化支援をご検討ください。",
         references: [
           "youtube-akashi-question-format",
           "youtube-training-consultation-format"

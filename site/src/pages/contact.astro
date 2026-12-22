@@ -10,7 +10,7 @@ import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
 import { servicesInDisplayOrder, site } from '../lib/site-data'
 
-const description = '初回相談は無料です。会議後の連絡や確認、何度も同じ情報を入力する仕事など、困りごとをお聞かせください。連絡や次の仕事までつなぐAI業務自動化支援、AI導入・業務改善、使い方相談・研修についてご相談いただけます。'
+const description = '初回相談は無料です。会議後の連絡や確認、何度も同じ情報を入力する仕事など、困りごとをお聞かせください。独自システム・アプリや自動化の開発、既存ツール・業務手順の見直し、AIの使い方相談・研修についてご相談いただけます。'
 const { formUrl, preparation } = site.contact
 const intro = '仕事やAI活用で気になっていることをお聞かせください。' + (formUrl ? 'Googleフォームからご相談ください。' : '')
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
@@ -77,7 +77,7 @@ const outline = [
           </div>
           <div>
             <dt>支援の範囲と費用</dt>
-            <dd><PhraseText text="対象業務・目指す成果・希望時期を確認し、既存ツールや手順で改善できるか、独自の仕組みの開発が必要かを検討します。ご希望に合わせて提案や試作の必要性・範囲を調整します。依頼前に支援範囲と費用をご案内します。構築後も実際の利用結果や改善点を伺い、必要な調整や継続支援をご相談いただけます。" /></dd>
+            <dd><PhraseText text="対象業務・目指す成果・希望時期を伺い、既存のツールや業務手順で改善できるか、独自の機能の開発が必要かを考えます。ご依頼前に支援範囲と費用をご案内します。利用結果や改善点を伺い、必要な調整や継続支援もご相談いただけます。" /></dd>
           </div>
         </dl>
         {pricedServices.length > 0 && (

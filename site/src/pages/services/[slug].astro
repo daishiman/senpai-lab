@@ -118,7 +118,7 @@ const entity = {
           {service.example.steps ? <ServiceFlow steps={service.example.steps} label={service.example.title} compact={service.slug !== 'workflows'} /> : <h3><PhraseText text={service.example.title} /></h3>}
           <p><PhraseText text={service.example.description} /></p>
         </div>}
-        {service.slug === 'workflows' && <p class="example-context">業務と社内ルールに合わせて、開始条件・連携先・承認・通知を設計します。</p>}
+        {service.slug === 'workflows' && <p class="example-context">業務と社内ルールに合わせて必要な機能を設計し、処理の開始条件・連携先・承認・通知などを決めます。</p>}
         {service.examples?.map((example, index) => (
           <details class="panel example workflow-example" open={index === 0}>
             <summary><span><span class="example-kind">想定例</span><PhraseText text={example.title} /></span></summary>
