@@ -1,5 +1,6 @@
 ---
 import SiteLink from '../components/SiteLink.astro'
+import FormConsultationLink from '../components/FormConsultationLink.astro'
 import FaqSection from '../components/FaqSection.astro'
 import PageIntro from '../components/PageIntro.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
@@ -30,7 +31,9 @@ const outline = [
 
 <Base title="初回無料相談" description={description} layout="wide">
   <OutlineLayout links={outline}>
-    <PageIntro slot="intro" title="初回無料相談" description={intro} />
+    <PageIntro slot="intro" title="初回無料相談" description={intro}>
+      {formUrl && <FormConsultationLink interest="contact_form_intro" />}
+    </PageIntro>
     <div class="content-column">
       <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
         <h2 id="intake-title">お問い合わせ窓口</h2>

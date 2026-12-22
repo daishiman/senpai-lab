@@ -129,7 +129,7 @@ const destinationCatalog = {
   header_contact: '/contact/', footer_contact: '/contact/', dock_contact: '/contact/', home_contact: '/contact/', home_form: site.contact.formUrl,
   home_harness_detail: `/services/${site.mainService}/`, home_harness_price: `/services/${site.mainService}/#agreement`,
   home_services: '/#services', home_approach: '/about/approach/', home_challenge: '/works/hyogo-ai/#current-challenge',
-  home_reading: '/articles/', contact_line: site.contact.lineUrl, contact_form: site.contact.formUrl,
+  home_reading: '/articles/', contact_line: site.contact.lineUrl, contact_form: site.contact.formUrl, contact_form_intro: site.contact.formUrl,
   article_toc: '記事内の各見出し（番号可変）',
   ...Object.fromEntries(site.services.map(service => [`service_${service.slug.replaceAll('-', '_')}`, `/services/${service.slug}/`])),
 };

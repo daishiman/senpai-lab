@@ -268,24 +268,28 @@ def check_dialogs(page, url):
         expect_once(page, "interest_view_footer_contact")
 
 
-def check_form_journey(browser, url):
-    context = browser.new_context()
+def check_form_journey(browser, url, width):
+    context = browser.new_context(viewport={"width": width, "height": 812 if width == 375 else 900}, reduced_motion="reduce")
     context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
     context.add_init_script("localStorage.setItem('analytics-consent', 'allow')")
     try:
         page = context.new_page()
         page.goto(url + "/", wait_until="load")
-        page.locator('[data-interest-link="home_form"]').click()
+        home_form = page.locator('[data-interest-link="home_form"]')
+        expect(home_form).to_be_in_viewport()
+        home_form.click()
         expect_once(page, "google_form_click")
         page.goto(url + "/services/workflows/?test=private", wait_until="load")
         page.locator('a[href="/contact/"]').first.click()
         page.wait_for_url(url + "/contact/")
-        page.locator('a[data-contact-channel="google-form"]').click()
+        form = page.locator('[data-interest-link="contact_form_intro"]')
+        expect(form).to_be_in_viewport()
+        form.click()
         expect_once(page, "google_form_click")
         assert event_parameters(page, "google_form_click").get("page_referrer") == url + "/services/workflows/"
         page.locator('[data-analytics]').evaluate("(settings) => { settings.open = true }")
         page.locator('[data-analytics-choice="deny"]').click()
-        page.locator('a[data-contact-channel="google-form"]').click()
+        form.click()
         assert events(page).count("google_form_click") == 1
     finally:
         context.close()
@@ -309,7 +313,8 @@ def main():
         with sync_playwright() as engine:
             browser = engine.chromium.launch(executable_path=args.chrome) if args.chrome else engine.chromium.launch()
             try:
-                check_form_journey(browser, url)
+                for width in (1280, 375):
+                    check_form_journey(browser, url, width)
                 print("Googleフォームへの直接・相談ページ経由のクリックと計測停止を確認しました。", flush=True)
                 for enabled in (True, False):
                     check_default(browser, url, enabled)

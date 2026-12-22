@@ -93,7 +93,8 @@ const entity = {
   <OutlineLayout class="service-layout" links={outline}>
       <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・神戸など兵庫県内、大阪市周辺の企業向け｜${service.searchName}`} description={introduction} textMotion={service.headline.includes('\n') ? 'stagger' : 'arrive'} compact>
         <div class="intro-actions">
-          <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          <FormConsultationLink />
+          <SiteLink class="text-link" href="/contact/">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
           <SiteLink class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></SiteLink>
         </div>
       </PageIntro>
