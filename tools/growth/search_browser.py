@@ -105,7 +105,7 @@ def tokyo_footer_text(page):
         footer = footers.nth(index)
         if not footer.is_visible():
             continue
-        lines = [line.strip() for line in footer.inner_text(timeout=3000).splitlines() if line.strip()]
+        lines = [line.strip() for line in footer.inner_text(timeout=3000).splitlines() if line.strip(' -–—・:：')]
         for offset, line in enumerate(lines):
             if not TOKYO_CITY.search(line):
                 continue
@@ -128,18 +128,19 @@ def wait_tokyo_footer(page):
 
 def update_tokyo_location(page, row):
     # コンテキストのデバイス位置を使う許可を与えたうえで、Google自身の位置情報更新を操作する。
-    controls = page.locator(GOOGLE_FOOTER).get_by_text(LOCATION_UPDATE)
-    for index in range(controls.count()):
-        control = controls.nth(index)
-        if control.is_visible():
-            control.click(timeout=5000)
-            break
-    else:
-        return None, 'Google検索の現在地更新操作を確認できず、東京の位置情報は未確認です'
-    if reason := browser_blocked(page):
-        return None, reason
-    if not wait_tokyo_footer(page):
-        return None, 'Google検索フッターの東京・デバイス位置情報を確認できません'
+    if not tokyo_footer_text(page):
+        controls = page.locator(GOOGLE_FOOTER).get_by_text(LOCATION_UPDATE)
+        for index in range(controls.count()):
+            control = controls.nth(index)
+            if control.is_visible():
+                control.click(timeout=5000)
+                break
+        else:
+            return None, 'Google検索の現在地更新操作を確認できず、東京の位置情報は未確認です'
+        if reason := browser_blocked(page):
+            return None, reason
+        if not wait_tokyo_footer(page):
+            return None, 'Google検索フッターの東京・デバイス位置情報を確認できません'
     # 現在地表示だけの更新で以前の検索結果を採用しない。認識済みの位置で検索を再読み込みする。
     page.reload(wait_until='domcontentloaded', timeout=25000)
     if reason := google_search_condition(page, row, True):

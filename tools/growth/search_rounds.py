@@ -355,7 +355,7 @@ def clean_web_context(context, provider):
 
 
 TOKYO_CITY = re.compile(r'東京都|東京|\bTokyo\b', re.I)
-DEVICE_LOCATION = re.compile(r'(?:デバイス(?:の位置情報)?に基づく|端末(?:の位置情報)?に基づく|(?:From|Based on) your device)', re.I)
+DEVICE_LOCATION = re.compile(r'(?:(?:お使いの|使用中の|ご利用の)?(?:デバイス|端末)(?:の位置情報)?に基づく|(?:From|Based on) your device)', re.I)
 OTHER_LOCATION = re.compile(r'IP\s*アドレス|IP address|過去のアクティビティ|past activity', re.I)
 
 
@@ -363,7 +363,7 @@ def tokyo_location_proof(text):
     """同一の東京所在地とデバイス由来表示。次行は情報源の文言だけを許容する。"""
     if not isinstance(text, str) or OTHER_LOCATION.search(text):
         return False
-    lines = text.splitlines()
+    lines = [line for line in text.splitlines() if line.strip(' -–—・:：')]
     if len(lines) == 1:
         return bool(TOKYO_CITY.search(text) and DEVICE_LOCATION.search(text))
     return (len(lines) == 2 and bool(TOKYO_CITY.search(lines[0]))
