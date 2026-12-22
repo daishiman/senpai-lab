@@ -99,7 +99,7 @@ class StaticPublicChecksTest(unittest.TestCase):
     def test_always_visible_social_dock_matches_site_profiles_and_stays_outside_footer(self):
         profiles = [{"id": "youtube", "url": "https://www.youtube.com/channel/example"},
                     {"id": "x", "url": "https://x.com/example"}]
-        social = ('<li><a href="https://www.youtube.com/channel/example" data-publication-channel="youtube">YouTube</a></li>'
+        social = ('<li><a href="https://www.youtube.com/channel/example?openExternalBrowser=1" data-publication-channel="youtube">YouTube</a></li>'
                   '<li><a href="https://x.com/example" data-publication-channel="x">X</a></li>'
                   '<li><a href="https://example-group.peatix.com/" data-publication-channel="peatix">Peatix</a></li>')
         dock = ('<nav class="social-dock" aria-label="SNSと相談"><div class="frame"><ul>' + social + '</ul>'
@@ -113,6 +113,9 @@ class StaticPublicChecksTest(unittest.TestCase):
             "相談の計測名が違う": dock.replace('dock_contact', 'footer_contact'),
             "相談がない": dock.replace('<a href="/contact/" data-interest-link="dock_contact">相談する</a>', ''),
             "URLが設定と違う": dock.replace('https://x.com/example"', 'https://x.com/other"'),
+            "YouTubeに指定パラメータがない": dock.replace('?openExternalBrowser=1', ''),
+            "YouTubeに指定パラメータが重複する": dock.replace('?openExternalBrowser=1', '?openExternalBrowser=1&amp;openExternalBrowser=1'),
+            "YouTubeの別チャンネル": dock.replace('/channel/example?', '/channel/other?'),
             "設定にないSNS": dock.replace('</ul>', '<li><a href="https://note.com/example" data-publication-channel="note">note</a></li></ul>'),
             "SNSが欠けている": dock.replace('<li><a href="https://x.com/example" data-publication-channel="x">X</a></li>', ''),
             "Peatixの宛先が違う": dock.replace('https://example-group.peatix.com/', 'https://peatix.example.com/'),
