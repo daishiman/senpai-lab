@@ -758,7 +758,12 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
     if initial_consultation:
         for target in ("/contact/", "/faq/"):
             if target in pages and compact(initial_consultation) not in compact("".join(pages[target].main_text)):
-                issues.append(f"{target} 初回無料相談と交通費の案内を確認してください。")
+                issues.append(f"{target} 初回無料相談の案内を確認してください。")
+        for route, page in pages.items():
+            metadata = " ".join(value for entity in page.entities for value in structured_text(entity))
+            public = compact("".join(page.main_text) + " ".join(page.descriptions) + metadata)
+            if "交通費もいただきません" in public or re.search(r"初回[^。！？]{0,40}(?:交通費|出張費)[^。！？]{0,20}(?:無料|不要|いただきません|かかりません)", public):
+                issues.append(f"{route} 初回相談の交通費を個別に強調する旧案内が残っています。")
     return issues
 
 

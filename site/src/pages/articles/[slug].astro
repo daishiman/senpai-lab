@@ -53,7 +53,7 @@ const excludedPaths = new Set([...contextualLinks, ...nextPaths, '/contact/', re
 const relatedLinks = [...new Map((article.relatedLinks ?? []).filter(link => !excludedPaths.has(link.href)).map(link => [link.href, link])).values()]
 const servicesByPath = new Map(site.services.map(service => [servicePath(service.slug), service]))
 const serviceLinks = [
-  ...(relatedPath && relatedService ? [{ href: relatedPath, label: `${relatedService.title}の内容・費用を見る` }] : []),
+  ...(relatedPath && relatedService ? [{ href: relatedPath, label: `${relatedService.title}の内容を見る` }] : []),
   ...relatedLinks.filter(link => servicesByPath.has(link.href)),
 ].map(link => ({ ...link, interest: `service_${servicesByPath.get(link.href)!.slug.replaceAll('-', '_')}` }))
 const otherLinks = relatedLinks.filter(link => !servicesByPath.has(link.href))
@@ -124,7 +124,6 @@ const entity = {
             {serviceLinks.map(link => <li><SiteLink class="text-link" href={link.href} data-interest-link={link.interest}><PhraseText text={link.label} /> <span aria-hidden="true">→</span></SiteLink></li>)}
           </ul>
         </> : <p>AIの使い方や、日々の仕事で気になることをお聞かせください。</p>}
-        <p><PhraseText text={site.contact.initialConsultation} /></p>
         <div class="reading-consultation-actions">
           <FormConsultationLink />
           <SiteLink class="text-link" href="/contact/" data-interest-link="article_contact" data-journey="consultation">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
