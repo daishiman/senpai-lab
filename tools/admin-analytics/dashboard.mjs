@@ -536,7 +536,7 @@ function publicSearchObservations(record, surface) {
   if (!rows.length) return `<section><h2>${title}</h2><p class="notice">観測待ち</p></section>`;
   const seen = value => value === true ? '確認あり' : value === false ? '確認範囲に表示なし' : '未確認';
   const judged = rows.filter(row => typeof row.official_link_observed === 'boolean');
-  const table = dataTable(['検索語',kind,'公式URL',...(surface === 'google' ? ['自然検索順位'] : []),'観測範囲・出典の例'],rows.map(row=>[`${row.query_id} ${row.query}`,kind === 'AI概要' ? seen(row.overview_seen) : kind === 'AI回答' ? seen(row.answer_seen) : number(row.displayed_source_count),seen(row.official_link_observed),...(surface === 'google' ? [Number.isInteger(row.first_position) ? `${row.first_position}位` : '確認範囲に掲載なし'] : []),row.detail ?? '']),{text:[1,2,3,4]});
+  const table = dataTable(['検索語',kind,'公式URL',...(surface === 'google' ? ['自然検索順位'] : []),'観測範囲・出典の例'],rows.map(row=>[`${row.query_id} ${row.query}`,kind === 'AI概要' ? seen(row.overview_seen) : kind === 'AI回答' ? seen(row.answer_seen) : number(row.displayed_source_count),seen(row.official_link_observed),...(surface === 'google' ? [Number.isInteger(row.first_position) ? `${row.first_position}位` : row.official_link_observed === false ? '確認範囲に掲載なし' : '順位未確認'] : []),row.detail ?? '']),{text:[1,2,3,4]});
   return `<section><h2>${title}</h2><p>公式URL確認 ${number(judged.filter(row=>row.official_link_observed).length)} / ${number(judged.length)}検索語・観測 ${rows.length}件</p><p class="muted">観測 ${escape(record.observed_at)}・${escape(record.condition)}</p>${surface === 'web' ? `<details class="more"><summary>検索語ごとの結果（${rows.length}件）</summary>${table}</details>` : table}</section>`;
 }
 
@@ -869,7 +869,10 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
   if (additional.hourlyTraffic && ['overview', 'traffic'].includes(view)) {
     body = view === 'traffic' ? renderHourlyTraffic(additional.hourlyTraffic, catalog) + body : body + renderHourlyTraffic(additional.hourlyTraffic, catalog);
   }
-  return renderAdminShell({ ...dashboardHeader(input, view, message), body: body + renderReviews(reviews, view, params, inline), emailLogin, reviews });
+  return renderAdminShell({ ...dashboardHeader(input, view, message), body: body + renderReviews(reviews, view, params, inline, item => {
+    const prior = records.get(item.key) ?? [];
+    return operatorComments(operatorRecords.get(item.key) ?? []) + (prior.length ? recordTrail(prior) : '');
+  }), emailLogin, reviews });
 }
 
 export function document(title, body, workspace = false) {

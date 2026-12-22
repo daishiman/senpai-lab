@@ -18,7 +18,7 @@ export function renderReviewControl(item, view, anchor = '', returnId = '') {
   return `<form class="review-control" method="post" action="/admin/analytics/?view=contacts"><input type="hidden" name="operation" value="review_ack"><input type="hidden" name="kind" value="${escape(item.kind)}"><input type="hidden" name="item_key" value="${escape(item.key)}"><input type="hidden" name="revision" value="${escape(item.revision)}"><input type="hidden" name="return_view" value="${escape(view)}"><input type="hidden" name="return_anchor" value="${escape(anchor)}"><input type="hidden" name="return_id" value="${escape(returnId)}"><button type="submit">確認済みにする</button></form>`;
 }
 
-export function renderReviews(reviews, view, params = new URLSearchParams(), inline = new Set()) {
+export function renderReviews(reviews, view, params = new URLSearchParams(), inline = new Set(), detailFor = () => '') {
   if (!reviews) return '';
   const selected = ['contacts','people'].includes(view) ? params.get('id') : null;
   const items = (reviews.groups[view] ?? []).filter(item => (!selected || item.key === selected) && !inline.has(reviewKey(item.kind, item.key)));
@@ -27,9 +27,9 @@ export function renderReviews(reviews, view, params = new URLSearchParams(), inl
   const rows = items.map(item => {
     const href = ['contacts','people'].includes(view) ? '/admin/analytics/?' + new URLSearchParams({view,id:item.key}) : null;
     const title = href ? `<a href="${escape(href)}" aria-label="${escape(item.title)}（確認待ち）">${escape(item.title)}</a>` : escape(item.title);
-    return `<li><div><strong>${title}</strong><small>${escape(item.observed_on)}${item.active === false ? '・過去の確認待ち' : ''}</small>${item.description ? `<p>${escape(item.description)}</p>` : ''}</div>${renderReviewControl(item, view)}</li>`;
+    return `<li><div><strong>${title}</strong><small>${escape(item.observed_on)}${item.active === false ? '・過去の確認待ち' : ''}</small>${item.description ? `<p>${escape(item.description)}</p>` : ''}${detailFor(item)}</div>${renderReviewControl(item, view)}</li>`;
   }).join('');
-  return `<section class="review-panel" aria-label="未確認の項目"><h2>確認待ち ${reviewBadge(items.length)}</h2>${unavailable ? '<p class="notice" role="status">確認状態を取得できません。稼働状況を確認してください。</p>' : ''}${rows ? `<p class="muted">内容を確認してから確認済みにしてください。${view === 'contacts' ? '問い合わせの対応状況もこの画面で管理できます。' : ''}</p><ul>${rows}</ul>` : ''}</section>`;
+  return `<section class="review-panel" aria-label="未確認の項目"><h2>その他の確認待ち ${reviewBadge(items.length)}</h2>${unavailable ? '<p class="notice" role="status">確認状態を取得できません。稼働状況を確認してください。</p>' : ''}${rows ? `<p class="muted">現在の一覧に表示されていない項目の記録です。</p><ul>${rows}</ul>` : ''}</section>`;
 }
 
 export const reviewStyles = `

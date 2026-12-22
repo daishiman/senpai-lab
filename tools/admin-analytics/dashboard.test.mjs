@@ -41,6 +41,20 @@ test('施策・稼働状況・改善記録の同じ根拠に確認ボタンと�
   assert.doesNotMatch(improvements,/class="review-panel"/);
 });
 
+test('Googleの実画面では新規シークレット検索の順位だけを表示する', () => {
+  const input = structuredClone(snapshotV2);
+  const context = {session:'fresh-incognito-window',account:'signed-out',fresh_session_confirmed:true,query_confirmed:true,personalization:'disabled-requested',language_requested:'ja',region_requested:'jp'};
+  input.insights.aio.visibility = {google_results:{observed_at:'2026-12-22T18:24:00+09:00',condition:'未ログインで実測',observations:[
+    {query_id:'S135',query:'明石 AI 業務効率化',first_position:1,official_link_observed:true,displayed_source_count:9,search_context:context},
+    {query_id:'S203',query:'兵庫 AI 業務効率化',first_position:null,official_link_observed:false,displayed_source_count:9,search_context:context},
+    {query_id:'S137',query:'旧条件の検索語',first_position:2,official_link_observed:true,search_context:{account:'signed-in'}},
+  ]}};
+  const html = page(input, 'search');
+  assert.match(html,/明石 AI 業務効率化[\s\S]*1位/);
+  assert.match(html,/兵庫 AI 業務効率化[\s\S]*確認範囲に掲載なし/);
+  assert.doesNotMatch(html,/旧条件の検索語/);
+});
+
 test('許可された管理者の署名付きトークンのみ受け入れる', async () => {
   assert.equal(await isAdministrator(await request(), fixtureEnv, fetchKeys), true);
   for (const claims of [
