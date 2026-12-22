@@ -629,6 +629,16 @@ class InsightsTest(unittest.TestCase):
                      configured=[],private=self.private,history=self.history,root=self.root,observation_day=END)
                 self.assertEqual('search-observation-plan-update' in {row['id'] for row in result['recommendations']},expected)
 
+    def test_disabled_search_does_not_recommend_observation(self):
+        write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
+        (self.history / 'aio/intraday').mkdir(parents=True, exist_ok=True)
+        with patch.object(insights, 'search_cycle_settings', return_value={'enabled': False}), \
+             patch.object(insights, 'search_cycle_summary', return_value={'plan': {'version': 'new'}, 'runs': []}):
+            result = insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []},
+                                    configured=[], private=self.private, history=self.history, root=self.root, observation_day=END)
+        self.assertFalse({'search-observation-plan-update', 'search-observation-recovery'} &
+                         {row['id'] for row in result['recommendations']})
+
     def test_search_recovery_keeps_current_partial_and_completed_plan(self):
         cycle = {'plan':{'version':'new'}, 'runs':[{'date':END.isoformat(),'slot':7,'status':'partial',
                    'active':True,'plan_version':'new','providers':[
@@ -641,6 +651,33 @@ class InsightsTest(unittest.TestCase):
         cycle['runs'][0]['providers'][1]['observed']=9
         self.assertIsNone(insights.search_recovery_candidate(cycle, END))
         self.assertIsNone(insights.search_recovery_candidate({}, END))
+
+    def test_search_recovery_retains_prior_day_and_handles_no_old_plan(self):
+        run = {'date': (END - timedelta(days=1)).isoformat(), 'slot': 19, 'status': 'partial',
+               'active': True, 'plan_version': 'new', 'providers': [
+                   {'provider': 'google', 'role': 'primary', 'observed': 0, 'planned': 3}]}
+        row = insights.search_recovery_candidate({'plan': {'version': 'new'}, 'runs': [run]}, END)
+        self.assertIn('現行計画の一次媒体の実観測は未確認', row['why'])
+        self.assertIn(run['date'], row['why'])
+        run['providers'][0]['observed'] = 1
+        row = insights.search_recovery_candidate({'plan': {'version': 'new'}, 'runs': [run]}, END)
+        self.assertEqual(row['id'], 'search-observation-recovery')
+        self.assertIn(run['date'], row['why'])
+        self.assertIsNotNone(insights.search_recovery_candidate({'plan': {'version': 'new'}, 'runs': []}, END))
+
+    def test_competitor_recommendation_includes_all_displayed_queue_evidence(self):
+        write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
+        queue = [{'url': f'https://example{i}.com/', 'reason': '初回'} for i in range(12)]
+        cycle = {'plan': {}, 'runs': [], 'competitor_review_queue': queue, 'competitor_candidates': []}
+        with patch.object(insights, 'search_cycle_settings', return_value={'enabled': True}), \
+             patch.object(insights, 'search_cycle_candidates', return_value=[]), \
+             patch.object(insights, 'search_cycle_summary', return_value=cycle):
+            result = insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []},
+                                    configured=[], private=self.private, history=self.history, root=self.root, observation_day=END)
+        row = next(row for row in result['recommendations'] if row['id'] == 'competitor-source-review')
+        self.assertIn('12件', row['why'])
+        self.assertEqual(len(row['evidence']), 12)
+        self.assertIn('example11.com', row['evidence'][-1])
 
     def test_build_saves_ranked_knowledge_and_readable_summary(self):
         self.settings(False)
@@ -992,12 +1029,16 @@ if __name__ == '__main__':
 class CompactSearchCycleTest(unittest.TestCase):
     def test_keeps_reviewed_source_and_priority_queue_while_limiting_preview(self):
         from insights import compact_search_cycle
-        candidates = [{'source_id': str(i), 'reviewed_observations': int(i == 61)} for i in range(70)]
+        candidates = [{'source_id': str(i), 'reviewed_observations': int(i == 61),
+                       'pending_contexts': [{}] if i >= 30 else []} for i in range(70)]
         sources = [{'url': str(i), 'verified_observations': int(i == 66), 'mismatch_observations': int(i == 62)} for i in range(70)]
         queue = [{'source_id': '55'}]
         result = compact_search_cycle({'competitor_candidates': candidates, 'competitor_review_queue': queue, 'aio_quality': {'source_urls': sources}})
         self.assertEqual(result['competitor_candidates_total'], 70)
-        self.assertEqual(len(result['competitor_candidates']), 51)
+        self.assertEqual(result['competitor_pending_total'], 40)
+        self.assertEqual(result['competitor_reviewed_total'], 1)
+        self.assertEqual(len(result['competitor_candidates']), 52)
+        self.assertIn('55', [row['source_id'] for row in result['competitor_candidates']])
         self.assertEqual(result['competitor_candidates'][-1]['source_id'], '61')
         self.assertEqual(result['competitor_review_queue'], queue)
         self.assertEqual(result['aio_quality']['source_urls_total'], 70)

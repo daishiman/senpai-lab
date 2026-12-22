@@ -832,3 +832,16 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(aio,/0\/1件（未判定2）/);
   assert.match(aio,/https:\/\/example.invalid\/source/);
 });
+
+test('他社情報の優先候補は総未照合件数と再確認を区別して表示する', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.aio.cycle = { competitor_candidates: [{url:'https://example.com/', observations:1}],
+    competitor_candidates_total: 70, competitor_pending_total: 32,
+    competitor_review_queue: [{url:'https://example.com/', reason:'前回照合から30日経過したため再確認', required_categories:[]}] };
+  const html = page(input, 'aio');
+  assert.match(html, /原文照合・再確認の優先候補/);
+  assert.match(html, /未照合・再確認 32件のうち優先 1件/);
+  assert.match(html, /前回照合から30日経過したため再確認/);
+  delete input.insights.aio.cycle.competitor_pending_total;
+  assert.match(page(input, 'aio'), /優先 1件・全数未確認/);
+});

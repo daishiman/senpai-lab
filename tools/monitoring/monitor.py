@@ -27,6 +27,10 @@ from 公開前チェック import Page, required_routes, verify
 from 日次レポート import reporting_dates
 from 週次レポート import SEARCH, SEARCH_AI, SEARCH_QUERIES
 
+# browser_check が旧版の出力を識別するための目印。
+STALE_BUILD = "ソースが更新され再生成待ち"
+
+
 def local_check(expected_origin=None):
     dist = ROOT / "site/dist"
     if not (dist / "index.html").is_file():
@@ -36,20 +40,26 @@ def local_check(expected_origin=None):
         origin = page.canonicals[0].removesuffix("/") if len(page.canonicals) == 1 else None
         if expected_origin and origin and origin != expected_origin:
             return Check("local", "静的ビルド", "fail", "本番生成URLが監視の公開オリジンと一致しません")
+        manifest = dist / "build-info.json"
+        built = None
+        if manifest.is_file():
+            # 検査は現行の正本を基準にするため、生成版の照合を先に行う。
+            info = json.loads(manifest.read_text(encoding="utf-8"))
+            digest = subprocess.check_output(["node", "scripts/build-fingerprint.mjs"], cwd=ROOT / "site", text=True, timeout=20).strip()
+            built = info.get("sourceFingerprint") if isinstance(info, dict) else None
+            valid = all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in (built, digest))
+            if not valid or "origin" not in info or info["origin"] != origin:
+                return Check("local", "静的ビルド", "fail", "生成時のソース識別情報を確認")
+            if digest != built:
+                return Check("local", "静的ビルド", "warning", f"{STALE_BUILD}（生成版 {built[:12]}）。旧出力の公開前検査は未実施")
         failures, count = verify(dist, origin, required_routes())
         if failures:
-            return Check("local", "静的ビルド", "fail", f"{len(failures)}件の公開前検査失敗（{failures[0][:180]}）")
-        manifest = dist / "build-info.json"
-        if not manifest.is_file():
+            unknown = "" if built else "。生成版を特定できないため、再生成して確認"
+            return Check("local", "静的ビルド", "fail", f"{len(failures)}件の公開前検査失敗（{failures[0][:180]}）{unknown}")
+        if not built:
             return Check("local", "静的ビルド", "warning", f"{count}ページの既存出力は正常。ソースとの照合には再生成が必要")
-        info = json.loads(manifest.read_text(encoding="utf-8"))
-        digest = subprocess.check_output(["node", "scripts/build-fingerprint.mjs"], cwd=ROOT / "site", text=True, timeout=20).strip()
-        built = info["sourceFingerprint"]
-        if not re.fullmatch(r"[0-9a-f]{64}", digest) or info.get("origin") != origin:
-            return Check("local", "静的ビルド", "fail", "生成時のソース識別情報を確認")
-        if digest != built:
-            return Check("local", "静的ビルド", "warning", f"{count}ページの既存出力は正常。ソースが更新され再生成待ち（生成版 {built[:12]}）")
-        return Check("local", "静的ビルド", "ok", f"{count}ページ・現行ソース {built[:12]} の検査正常")
+        kind = "ページ" if origin else "ページのプレビュー出力"
+        return Check("local", "静的ビルド", "ok", f"{count}{kind}・現行ソース {built[:12]} の検査正常")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         return Check("local", "静的ビルド", "fail", f"検査できません（{type(error).__name__}）")
 
@@ -271,6 +281,9 @@ def browser_check(settings, state, folder, now, local):
     dist = ROOT / "site/dist"
     if local.status in ("pending", "fail") or not (dist / "index.html").is_file():
         return Check("browser", label, "pending", "有効なビルド出力の確認待ち")
+    if local.status == "warning" and STALE_BUILD in local.detail:
+        # ブラウザー点検も現行の正本を参照するため、旧出力は判定しない。
+        return Check("browser", label, "pending", "再生成待ちのため、旧出力のブラウザー検査は見送り")
     try:
         signature = browser_signature(dist)
         last = state.get("browser_check", {})

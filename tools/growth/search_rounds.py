@@ -668,10 +668,29 @@ def observed_rank(row):
     return position if type(position) is int and position > 0 else None
 
 
-def observations(history, origin, day, root=ROOT, days=7, *, include_partial=False):
+def active_run(status, root):
+    """観測時点の計画と実行内容が一致するかを照合する。"""
+    run_day = date.fromisoformat(status['date'])
+    mode = status.get('mode', 'routine')
+    expected_hour = DAILY_HOUR if mode == 'catchup' else status['slot']
+    expected_questions, expected_web = plan(root, run_day, expected_hour) if expected_hour in HOURS else (None, None)
+    if mode == 'supplemental':
+        qids, sids = status.get('questions', []), status.get('web_queries', [])
+        fixed_questions = set(QUESTION_FIXED) | ({brand_service_review.QUESTION_ID} if run_day >= BRAND_DAILY_START else set())
+        matches = (status['slot'] == 19 and bool(qids or sids)
+                   and len(qids) == len(set(qids)) <= 2 and set(qids) <= fixed_questions
+                   and len(sids) == len(set(sids)) <= 2 and set(sids) <= fixed_web_for(run_day))
+    else:
+        matches = status.get('questions') == expected_questions and status.get('web_queries') == expected_web
+    return status.get('plan_version') == plan_version_for(run_day) and matches
+
+
+def observations(history, origin, day, root=ROOT, days=7, *, include_partial=False, current_plan_only=False):
     """非公開の原記録から、判定できた検索だけを媒体・質問・日時別に返す。"""
     qs, ws = questions(root), web_catalog(root)
     for folder, status in round_records(history, origin, day, days=days):
+        if current_plan_only and (status.get('plan_version') != plan_version_for(day) or not active_run(status, root)):
+            continue
         for provider in status.get('providers', []):
             for qid in status.get('provider_questions', {}).get(provider, status.get('questions', [])):
                 path = folder / f'{provider}-{qid}.json'
@@ -777,19 +796,8 @@ def summarize(history, origin, day, root=ROOT):
             results.append({'provider': provider, 'planned': expected, 'observed': len(group),
                             'hits': sum(r['hit'] for r in group) if group else None,
                             'role': ('primary' if provider in status.get('primary_providers', []) or provider in WEB_DIRECT_PROVIDERS else 'fallback') if 'primary_providers' in status else 'legacy'})
-        run_day = date.fromisoformat(status['date'])
         mode = status.get('mode', 'routine')
-        expected_hour = DAILY_HOUR if mode == 'catchup' else status['slot']
-        expected_questions, expected_web = plan(root, run_day, expected_hour) if expected_hour in HOURS else (None, None)
-        if mode == 'supplemental':
-            qids, sids = status.get('questions', []), status.get('web_queries', [])
-            fixed_questions = set(QUESTION_FIXED) | ({brand_service_review.QUESTION_ID} if run_day >= BRAND_DAILY_START else set())
-            matches = (status['slot'] == 19 and bool(qids or sids)
-                       and len(qids) == len(set(qids)) <= 2 and set(qids) <= fixed_questions
-                       and len(sids) == len(set(sids)) <= 2 and set(sids) <= fixed_web_for(run_day))
-        else:
-            matches = status.get('questions') == expected_questions and status.get('web_queries') == expected_web
-        active = status.get('plan_version') == plan_version_for(run_day) and matches
+        active = active_run(status, root)
         runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
                      'finished_at': status.get('finished_at'), 'detail': status.get('detail'), 'providers': results,
                      'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version'), 'mode': mode})
@@ -838,7 +846,7 @@ def summarize(history, origin, day, root=ROOT):
 
 def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
     """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。"""
-    records = [row for row in observations(history, origin, day, root, days=7)
+    records = [row for row in observations(history, origin, day, root, days=7, current_plan_only=True)
                if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
     registered = [row for row in records if (started := ready.get(origin + row['path'])) and row['at'] >= started and row['date'] <= day.isoformat()]
     candidates = []

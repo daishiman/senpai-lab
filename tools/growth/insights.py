@@ -975,8 +975,13 @@ def compact_search_cycle(cycle):
     """管理用の集計は優先候補・照合済みを残し、詳細の原本は非公開観測から再集計できる。"""
     competitors = cycle.get('competitor_candidates', [])
     cycle['competitor_candidates_total'] = len(competitors)
+    cycle['competitor_pending_total'] = max(sum(bool(row.get('pending_contexts')) for row in competitors),
+                                            len(cycle.get('competitor_review_queue', [])))
+    cycle['competitor_reviewed_total'] = sum(row.get('reviewed_observations', 0) > 0 for row in competitors)
+    priority_ids = {row['source_id'] for row in cycle.get('competitor_review_queue', []) if row.get('source_id')}
     cycle['competitor_candidates'] = [row for index, row in enumerate(competitors)
-                                      if index < 50 or row.get('reviewed_observations', 0) > 0]
+                                      if index < 50 or row.get('reviewed_observations', 0) > 0
+                                      or row.get('source_id') in priority_ids]
     quality = cycle.get('aio_quality', {})
     sources = quality.get('source_urls', [])
     quality['source_urls_total'] = len(sources)
@@ -997,26 +1002,28 @@ def search_recovery_candidate(cycle, day):
     completed = [row for row in cycle.get('runs', []) if row.get('date', '') <= day.isoformat()
                  and row.get('status') in ('ok', 'partial')]
     current_version = cycle.get('plan', {}).get('version')
-    active_today = [row for row in completed if row.get('active') and row.get('date') == day.isoformat()]
-    latest = max(active_today, key=order, default={})
+    active = [row for row in completed if row.get('active') and row.get('plan_version') == current_version]
+    latest = max(active, key=order, default={})
     old = [row for row in completed if row.get('plan_version') and row['plan_version'] != current_version]
     previous = max(old, key=order, default={})
     current_observed = any(row.get('active') is True and row.get('plan_version') == current_version and order(row) >= order(previous)
                            and any(p.get('role') == 'primary' and p.get('observed', 0) > 0 for p in row.get('providers', []))
                            for row in completed)
-    if current_version and previous and not current_observed:
+    if current_version and not current_observed:
         pending = incomplete(previous)
         current_missing = incomplete(latest)
         evidence = [f'旧計画 {row["provider"]} {row["observed"]}/{row["planned"]}問' for row in pending]
         evidence.extend(f'現行計画 {row["provider"]} {row["observed"]}/{row["planned"]}問' for row in current_missing)
-        return item('search-observation-plan-update', 'operations', '改版後の定点検索を確認する',
-                    f'旧計画の最終観測 {previous["date"]} {previous.get("slot", "?")}時・一次媒体の未確認 {len(pending)}件。現行計画の一次媒体の実観測は未確認です。',
+        return item('search-observation-plan-update', 'operations', '現行計画の定点検索を確認する',
+                    (f'旧計画の最終観測 {previous["date"]} {previous.get("slot", "?")}時・未確認の質問がある一次媒体 {len(pending)}件。' if previous else '') +
+                    (f'現行計画の最終試行 {latest["date"]} {latest.get("slot", "?")}時。' if latest else '') +
+                    '現行計画の一次媒体の実観測は未確認です。',
                     '次の定点観測で現行計画の検索語・質問・媒体の取得状態を確認します。未確認の媒体は認証、接続、検索根拠を再点検します。',
                     '現行計画の一次媒体別の取得済み質問数・未確認件数', evidence,
                     impact=0.6, confidence=1.0, urgency=0.5, effort='small', automation='semi')
     if missing := incomplete(latest):
         return item('search-observation-recovery', 'operations', '検索観測の一次媒体を再確認する',
-                    f'直近の定点観測で一次媒体 {len(missing)}件に未確認の質問があります。補完検索の結果は媒体別に記録しています。',
+                    f'直近の定点観測 {latest["date"]} {latest.get("slot", "?")}時で一次媒体 {len(missing)}件に未確認の質問があります。補完検索の結果は媒体別に記録しています。',
                     '専用ブラウザーのログイン・本人確認・接続状態を確認し、未確認だった同じ質問だけ再試行します。',
                     'Web版AI・Google検索の取得済み質問数',
                     [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in missing],
@@ -1100,7 +1107,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     candidate = cloudflare_candidate(cloudflare)
     if candidate:
         candidate_rows.append(candidate)
-    recovery = search_recovery_candidate(aio.get('cycle', {}), day)
+    recovery = search_recovery_candidate(aio.get('cycle', {}), day) if daily_enabled else None
     if recovery:
         candidate_rows.append(recovery)
     latest_checks = (monitoring.get('latest') or {}).get('checks', [])
@@ -1134,12 +1141,14 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
     competitor_queue = aio.get('cycle', {}).get('competitor_review_queue', [])
     if competitor_queue:
-        compared = sum(row.get('reviewed_observations', 0) > 0 for row in aio.get('cycle', {}).get('competitor_candidates', []))
+        cycle = aio['cycle']
+        compared = cycle.get('competitor_reviewed_total', 0)
+        pending_total = cycle.get('competitor_pending_total', len(competitor_queue))
         candidate_rows.append(item('competitor-source-review', 'aio', '他社が表示された検索の情報源を原文で確認する',
-                                   f'直近30日の原文照合記録がある情報源 {compared}件。新規・条件差・再確認の優先候補 {len(competitor_queue)}件を表示しています。',
+                                   f'直近30日の原文照合記録がある情報源 {compared}件。新規・条件差・再確認が必要な情報源 {pending_total}件のうち、優先候補 {len(competitor_queue)}件を表示しています。',
                                    '媒体・質問・順位・出典の原文を確認して、他社の対象者・条件・実績・専門性・違い・外部評価を自社の確定情報と照合します。自社の新規情報は本人へ質問し、公開可否を確認します。',
                                    '原文の照合件数・確認した不足情報・同条件の再観測',
-                                   [f'{row["url"]}・{row.get("reason", "原文の照合")}' for row in competitor_queue[:5]], impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi'))
+                                   [f'{row["url"]}・{row.get("reason", "原文の照合")}' for row in competitor_queue], impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi'))
     recommendations = rank(candidate_rows)
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
               'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},

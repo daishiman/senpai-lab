@@ -2,6 +2,10 @@
 
 このプラグインの変更を記録する。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/)、版は [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [1.11.14] - 2026-12-22
+
+- Cloudflare公式RSSで原文照合済みの取得日連動サンプルだけを改訂候補から除き、原文と除外件数を保存。
+
 ## [1.11.13] - 2026-12-22
 
 - 初回無料相談の交通費の個別訴求を取り除き、費用に関する重複・過度な強調の点検基準を更新。

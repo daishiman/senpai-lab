@@ -295,7 +295,7 @@ def admin_observations(client, database, now):
     """自由文を転記せず、同期済み管理画面の既知の運用課題を示す。"""
     result = {'status': 'unavailable', 'updated_at': None, 'analysis_end': None,
               'actions': [], 'owner_confirmation_pending': None, 'index': {}, 'monitor': {}, 'measurement_days': {},
-              'primary_observations': {}, 'official_pending': None, 'competitor_pending': None, 'competitor_reviewed_sources': None}
+              'primary_observations': {}, 'official_pending': None, 'competitor_pending': None, 'competitor_prioritized': None, 'competitor_reviewed_sources': None}
     try:
         rows = query(client, database, "SELECT payload_json,updated_at FROM analyses WHERE origin=? AND kind='insights' ORDER BY updated_at DESC LIMIT 1", ORIGIN)
         if not rows:
@@ -333,8 +333,10 @@ def admin_observations(client, database, now):
                                 count(row.get('observed')) is not None and count(row.get('planned')) is not None
                                 and row['observed'] < row['planned'] for row in providers if row.get('role') == 'primary') if latest_run else None},
                       official_pending=count((payload.get('cloudflare') or {}).get('pending_count')),
-                      competitor_pending=len(cycle['competitor_review_queue']) if isinstance(cycle.get('competitor_review_queue'), list) else None,
-                      competitor_reviewed_sources=sum((count(row.get('reviewed_observations')) or 0) > 0 for row in cycle['competitor_candidates'] if isinstance(row, dict)) if isinstance(cycle.get('competitor_candidates'), list) else None)
+                      competitor_pending=count(cycle.get('competitor_pending_total')),
+                      competitor_prioritized=len(cycle['competitor_review_queue']) if isinstance(cycle.get('competitor_review_queue'), list) else None,
+                      competitor_reviewed_sources=(count(cycle['competitor_reviewed_total']) if 'competitor_reviewed_total' in cycle else
+                                                   sum((count(row.get('reviewed_observations')) or 0) > 0 for row in cycle['competitor_candidates'] if isinstance(row, dict)) if isinstance(cycle.get('competitor_candidates'), list) else None))
     except (*ERRORS, TypeError, AttributeError):
         pass
     return result

@@ -2,11 +2,13 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from difflib import unified_diff
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import fcntl
 from hashlib import sha256
 from html.parser import HTMLParser
 import json
+import re
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -122,6 +124,43 @@ def record_change(folder, source, area, event, now, writer):
     return identifier
 
 
+# 公式サンプルの compatibility_date は取得日のUTC日付へ自動更新される場合がある。
+# 日付の明示的な仕様変更や任意の日付は除外せず、原文・取得記録もそのまま保存する。
+EXAMPLE_COMPATIBILITY_DATE = re.compile(
+    r"(?P<prefix>(?:[\"']compatibility_date[\"']|\bcompatibility_date\b|\bcompatibilityDate\b)\s*[:=]\s*)(?P<quote>[\"'])(?P<date>\d{4}-\d{2}-\d{2})(?P=quote)"
+)
+
+
+def example_template(entry, checked_at):
+    """取得日と一致する日付だけを正規化した公式RSS本文の識別値。"""
+    if not isinstance(entry, dict) or not isinstance(entry.get('description'), str):
+        return None
+    try:
+        observed = datetime.fromisoformat(checked_at)
+        if observed.tzinfo is None:
+            return None
+        day = observed.astimezone(timezone.utc).date().isoformat()
+    except (TypeError, ValueError):
+        return None
+    text = entry['description']
+    if not any(match['date'] == day for match in EXAMPLE_COMPATIBILITY_DATE.finditer(text)):
+        return None
+    normalized = EXAMPLE_COMPATIBILITY_DATE.sub(
+        lambda match: (match['prefix'] + match['quote'] + '<取得日>' + match['quote']
+                       if match['date'] == day else match[0]), text)
+    return digest({**entry, 'description': normalized})
+
+
+def example_date_refresh(before, after, before_times, after_at, reviewed_templates):
+    """以前に原文を照合した同一のサンプルだけを除外する。新しい本文は要確認。"""
+    if before == after:
+        return False
+    new = example_template(after, after_at)
+    if not new or reviewed_templates.get(new) != after.get('url'):
+        return False
+    return any(example_template(before, checked_at) == new for checked_at in before_times)
+
+
 def capture_source(folder, source, area, previous, now, writer, result):
     data, headers = result
     checked = {'id': source['id'], 'url': source['url'], 'kind': source['kind'], 'checked_at': now.isoformat()}
@@ -132,19 +171,31 @@ def capture_source(folder, source, area, previous, now, writer, result):
     target = folder / snapshot
     if not target.exists():
         put_json(target, {**checked, 'digest': current_digest, 'data': data}, writer)
-    current = {**checked, **headers, 'digest': current_digest, 'snapshot': snapshot}
+    current = {**checked, **headers, 'digest': current_digest, 'snapshot': snapshot, 'body_checked_at': now.isoformat()}
     same_source = previous.get('url') == source['url']
     had_baseline = same_source and bool(previous.get('digest'))
     changed = had_baseline and previous['digest'] != current_digest
     events = []
+    example_date_only = 0
     if source['kind'] == 'rss':
         seen = dict(previous.get('seen', {})) if had_baseline else {}
+        # 以前の原文自体から判定する。消えた項目の再登場や欠損は例外扱いせず確認対象にする。
+        old_snapshot = read_json(folder / previous['snapshot'], {}) if changed and previous.get('snapshot') else {}
+        old_snapshot = old_snapshot if isinstance(old_snapshot, dict) else {}
+        old_entries = old_snapshot.get('data', {})
         for key, entry in data.items():
             entry_digest = digest(entry)
             if had_baseline and seen.get(key) != entry_digest:
-                events.append({'type': 'rss-edited' if key in seen else 'rss-new', 'entry': entry,
-                               'previous_entry_digest': seen.get(key), 'entry_digest': entry_digest,
-                               'previous_snapshot': previous.get('snapshot'), 'snapshot': snapshot})
+                old_entry = old_entries.get(key) if isinstance(old_entries, dict) else None
+                if (old_entry is not None and seen.get(key) == digest(old_entry)
+                        and example_date_refresh(old_entry, entry,
+                                                 (previous.get('body_checked_at'), old_snapshot.get('checked_at')),
+                                                 now.isoformat(), source.get('reviewed_example_templates', {}))):
+                    example_date_only += 1
+                else:
+                    events.append({'type': 'rss-edited' if key in seen else 'rss-new', 'entry': entry,
+                                   'previous_entry_digest': seen.get(key), 'entry_digest': entry_digest,
+                                   'previous_snapshot': previous.get('snapshot'), 'snapshot': snapshot})
             seen[key] = entry_digest
         current['seen'] = seen
     elif changed or not had_baseline:
@@ -155,7 +206,8 @@ def capture_source(folder, source, area, previous, now, writer, result):
                        'diff': diff[:200], 'diff_truncated': len(diff) > 200})
     changes = [record_change(folder, source, area, event, now, writer) for event in events]
     status = 'changed' if changed else 'unchanged' if had_baseline else 'baseline'
-    return current, {**checked, 'status': status, 'digest': current_digest, 'snapshot': snapshot, 'changes': changes}
+    return current, {**checked, 'status': status, 'digest': current_digest, 'snapshot': snapshot, 'changes': changes,
+                     **({'example_date_only': example_date_only} if example_date_only else {})}
 
 
 def has_evidence(value):
