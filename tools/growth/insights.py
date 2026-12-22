@@ -677,7 +677,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
                            f'読み取り診断で確認が必要な項目 {len(diagnostic_issues)}件。',
                            '継続改善プラグインのmeasurement-refreshで照合し、失敗した設定・権限・APIだけを再点検します。',
                            '読み取り診断の全項目確認', diagnostic_issues,
-                           impact=0.8, confidence=1.0, urgency=0.8, effort='small', automation='manual'))
+                           impact=0.8, confidence=1.0, urgency=0.8, effort='small', automation='manual', review_basis=sorted(diagnostic_issues)))
     for name, key in (('GA4', 'ga4'), ('Search Console', 'overall')):
         if name not in status['configured']:
             result.append(item(f'connect-{key}', 'measurement', f'{name}を接続する', f'{name}が未接続のため、流入・検索の比較ができません。',
@@ -696,13 +696,13 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
                                f'比較対象期間のうち{count}日が未取得または取得制限中です。',
                                'クラウドとMacの日次収集で未取得日を補完します。Mac停止時もクラウドの確定集計・過去欠損補完が継続します。最新の取得記録・計測診断・同期状態を確認し、残る欠損は次回の補完で再確認します。',
                                '取得日数 7/7日', [f'未取得 {", ".join(uncollected[:7])}'],
-                               impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi'))
+                               impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi', review_basis=[scope]))
         if configured and empty and not warming:
             result.append(item('ga4-empty-days', 'measurement', 'GA4で訪問の計測記録を確認する',
                                f'直近7日のうち{len(empty)}日はAPI取得済みですが、対象ドメインの訪問行がありません。訪問の有無や集計の遅延を確認します。',
                                'measurement-refreshで測定ID・実測値を確認し、同意後のイベント送信と24〜48時間後の日別集計を照合します。',
                                '実際の訪問記録がある日数', [f'取得済み・行なし {", ".join(empty[:7])}'],
-                               impact=0.6, confidence=1.0, urgency=0.6, effort='small', automation='manual'))
+                               impact=0.6, confidence=1.0, urgency=0.6, effort='small', automation='manual', review_basis=['ga4-empty-days']))
     result.extend(target['recommendation'] for target in targets)
     for query in acquisition_data['queries']:
         if query['impressions'] >= 50 and query['ctr'] is not None and query['ctr'] < 0.02:
@@ -1097,7 +1097,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    '公開検査の全項目合格・登録済みURL数・同一質問の直接出典',
                                    [f'観測日 {index["date"]}・{index.get("detail", "")}', *[f'{row["path"]} {row["detail"]}' for row in index.get('public_checks', []) if row.get('status') != 'ok'],
                                     *[f'{row.get("url", "")}・{row.get("coverage", "未確認")}' for row in index.get('checks', []) if row.get('verdict') != 'PASS']],
-                                   impact=1, confidence=1, urgency=0.4 if registration_wait else 1, effort='small' if registration_wait else 'medium', automation='auto' if registration_wait else 'manual'))
+                                   impact=1, confidence=1, urgency=0.4 if registration_wait else 1, effort='small' if registration_wait else 'medium', automation='auto' if registration_wait else 'manual',
+                                   review_basis=[public_ready, sorted([row['path'], str(row.get('status') or ''), str(row.get('detail') or '')] for row in index.get('public_checks', []) if row.get('status') != 'ok'),
+                                                 sorted([str(row.get('url') or ''), str(row.get('coverage') or '')] for row in index.get('checks', []) if row.get('verdict') != 'PASS')]))
     if ready := index.get('ready_since'):
         missing = [row for row in visibility['independent'] if origin + row['target'] in ready and all(
             provider['cited'] is False and provider['date'] >= ready[origin + row['target']] for provider in row['providers'])]
@@ -1107,7 +1109,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                        '該当ページの検索意図・具体的な業務・料金条件・一次情報との対応を確認し、必要な箇所を改善する。同一質問を再観測する。',
                                        '同一質問・AI別の対象ページ引用数',
                                        [f'{row["id"]} {row["target"]}' for row in missing],
-                                       impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi'))
+                                       impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi',
+                                       review_basis=sorted([row['id'],row['target']] for row in missing)))
     findings = visibility.get('findings', {})
     unresolved = [row for row in findings.get('items', []) if row.get('status') == '対応必要' and row.get('title') != '公開経路と登録']
     if unresolved:

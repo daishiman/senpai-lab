@@ -29,6 +29,20 @@ class ReviewEventTests(TestCase):
         item['why'] = '定点観測 2026-12-24 13時で1件未確認。'
         self.assertEqual(first['revision'],list(candidates(profile,'2026-12-24'))[0]['revision'])
 
+    def test_different_problems_with_same_counts_are_new_confirmation_targets(self):
+        item = {'id':'measurement-diagnosis','automation':'manual','title':'計測の確認','why':'1件の不備があります。',
+                'evidence':['クリック先の定義']}
+        data = {'recommendations':[item]}
+        first = list(candidates(data,'2026-12-22'))[0]
+        item['evidence'] = ['GA4の測定ID']
+        self.assertNotEqual(first['revision'],list(candidates(data,'2026-12-22'))[0]['revision'])
+        item.update(id='monitor-failure',evidence=['公開監視: HTTP 403（120ms）'])
+        first = list(candidates(data,'2026-12-22'))[0]
+        item['evidence'] = ['公開監視: HTTP 403（200ms）']
+        self.assertEqual(first['revision'],list(candidates(data,'2026-12-22'))[0]['revision'])
+        item['evidence'] = ['公開監視: HTTP 503（200ms）']
+        self.assertNotEqual(first['revision'],list(candidates(data,'2026-12-22'))[0]['revision'])
+
     def test_only_measured_and_actionable_items(self):
         data = {'trend': {'days': ['2026-12-19','2026-12-20','2026-12-21','2026-12-22'],
                           'sessions': [None,0,3,False]},

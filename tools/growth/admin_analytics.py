@@ -85,7 +85,7 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
                 from review_events import record_events
                 try:
                     record_events(root / 'knowledge/local', insights, now.date().isoformat())
-                except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
                     snapshot['review_state'] = 'unavailable'
                     print('確認待ちの新規保存に失敗しました。既存の集計同期を継続します。', flush=True)
             sync_history(root / 'knowledge/local', account, config['history_database_id'], token, urlopen)
