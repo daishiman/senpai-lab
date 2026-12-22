@@ -4,6 +4,7 @@ import { cp, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { DomUtils, parseDocument } from 'htmlparser2'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
@@ -73,7 +74,7 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   const trainingPage = await readFile(join(fixture, 'dist/services/training/index.html'), 'utf8')
   const teamQuestion = workflowsPage.match(/<details[^>]*id="faq-handover-for-team"[\s\S]*?<\/details>/)?.[0]
   assert.ok(teamQuestion, '既存のFAQへの直リンクを維持する')
-  for (const time of [58, 200, 319]) assert.ok(teamQuestion.includes(`ai2qHlNOFFY&amp;t=${time}s`))
+  for (const time of [58, 200, 319]) assert.ok(teamQuestion.includes(`https://youtu.be/ai2qHlNOFFY?openExternalBrowser=1&amp;t=${time}s`))
   assert.match(teamQuestion.replace(/<[^>]*>/g, ''), /担当者による成果のばらつき/)
   // 本人が限定公開中の共有を指定した2本を、文字起こしに対応するFAQへ掲載する。
   const contact = await readFile(join(fixture, 'dist/contact/index.html'), 'utf8')
@@ -86,10 +87,10 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   ]) {
     const question = html.match(new RegExp(`<details[^>]*id="faq-${faq}"[\\s\\S]*?</details>`))?.[0]
     assert.ok(question, faq)
-    for (const time of seconds) assert.ok(question.includes(`${video}&amp;t=${time}s`), `${faq}: ${time}`)
+    for (const time of seconds) assert.ok(question.includes(`https://youtu.be/${video}?openExternalBrowser=1&amp;t=${time}s`), `${faq}: ${time}`)
   }
   const trainingRules = trainingPage.match(/<details[^>]*id="faq-group-training-rules"[\s\S]*?<\/details>/)?.[0]
-  assert.ok(trainingRules?.includes('xNku461riB8&amp;t=625s'))
+  assert.ok(trainingRules?.includes('https://youtu.be/xNku461riB8?openExternalBrowser=1&amp;t=625s'))
   const workshop = await readFile(join(fixture, 'dist/works/akashi-ai-lab/index.html'), 'utf8')
   assert.match(workshop, /id="next-lab-title"/)
   assert.ok(workshop.includes(event.url))
@@ -120,6 +121,13 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
     .filter(path => path.endsWith('index.html'))
   for (const path of pages) {
     const html = await readFile(join(fixture, 'dist', path), 'utf8')
-    assert.doesNotMatch(html, /(?:id|href)="[^"\n]*(?:in-house-development|faq-in-house-app)|xNku461riB8(?:&|&amp;)t=817s/, path)
+    assert.doesNotMatch(html, /(?:id|href)="[^"\n]*(?:in-house-development|faq-in-house-app)|xNku461riB8[^"\s]*[?&]t=817s|xNku461riB8[^"\s]*&amp;t=817s/, path)
+    for (const link of DomUtils.findAll(node => node.name === 'a' && !!node.attribs.href, parseDocument(html).children)) {
+      const href = link.attribs.href
+      if (!/^https:\/\/(?:www\.|m\.)?youtube\.com(?:\/|$)|^https:\/\/youtu\.be(?:\/|$)/.test(href)) continue
+      const url = new URL(href)
+      assert.deepEqual(url.searchParams.getAll('openExternalBrowser'), ['1'], `${path}: ${href}`)
+      assert.notEqual(url.pathname, '/watch', `${path}: ${href}`)
+    }
   }
 })

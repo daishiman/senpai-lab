@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit, parse_qsl
 from xml.etree import ElementTree
 
 
@@ -515,6 +515,21 @@ def peatix_group_url(href):
             and not target.username and target.port is None and target.path in ("", "/") and not target.query)
 
 
+def profile_link_matches(href, configured, channel):
+    """表示用YouTubeパラメータを含めて、設定されたアカウントと照合する。"""
+    if channel != 'youtube':
+        return href == configured
+    if not href or not configured:
+        return False
+    target, source = urlsplit(href), urlsplit(configured)
+    actual = parse_qsl(target.query, keep_blank_values=True)
+    expected = parse_qsl(source.query, keep_blank_values=True)
+    return (target._replace(query='') == source._replace(query='')
+            and [value for key, value in actual if key == 'openExternalBrowser'] == ['1']
+            and [pair for pair in actual if pair[0] != 'openExternalBrowser']
+            == [pair for pair in expected if pair[0] != 'openExternalBrowser'])
+
+
 def dock_content_issues(page, route, profiles):
     """常に見えるSNS欄が通常フッターの外に1つだけあり、正本のSNSと相談だけを載せているか確認する。"""
     if len(page.docks) != 1 or page.docks[0]["in_footer"] or page._dock is not None:
@@ -524,7 +539,7 @@ def dock_content_issues(page, route, profiles):
     contact = [link for link in links if link[1] is not None]
     social = [(href, channel) for href, key, channel in links if key is None]
     channels = [channel for _, channel in social]
-    valid = all(href == expected.get(channel) or channel == "peatix" and peatix_group_url(href) for href, channel in social)
+    valid = all(profile_link_matches(href, expected.get(channel), channel) or channel == "peatix" and peatix_group_url(href) for href, channel in social)
     if (contact != [("/contact/", "dock_contact", None)] or not valid
             or sorted(channels) != sorted([*expected, "peatix"])):
         return [f"{route} SNS欄のリンクがサイト設定のSNS・Peatix・相談と一致していません。"]
