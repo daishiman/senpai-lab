@@ -21,6 +21,7 @@ INTEREST_CATALOG = SITE_CONFIG.with_name("interest.json")
 ARTICLE_SOURCE = SITE_CONFIG.with_name("articles.ts")
 WEEKLY_SOURCE = SITE_CONFIG.with_name("weekly-readings.json")
 POLICY_CATALOG = SITE_CONFIG.with_name("policies.json")
+SEARCH_INTENTS = SITE_CONFIG.with_name("search-intents.json")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publishing"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins/senpai-lab-growth/scripts"))
 from editorial_feedback import load_rules
@@ -718,6 +719,17 @@ def robots_issues(content, origin):
     return []
 
 
+def manual_sitemap_dates(updates):
+    dates = {}
+    for update in updates:
+        path, day, reason = (update.get(key) for key in ("path", "date", "reason"))
+        if (not isinstance(path, str) or not path.startswith("/") or not path.endswith("/")
+                or not valid_article_date(day) or not isinstance(reason, str) or not reason.strip()):
+            raise ValueError(f"公開ページの変更記録を確認してください。{path}")
+        dates[path] = max(day, dates.get(path, day))
+    return dates
+
+
 def sitemap_entries(content):
     root = ElementTree.fromstring(content)
     if root.tag.split("}")[-1] != "urlset":
@@ -889,14 +901,19 @@ def verify(dist, origin, expected_routes=("/",)):
         if sorted(entries) != sorted(expected):
             failures.append("サイトマップのURLと静的HTMLの出力が一致していません。")
         if origin:
+            manual_dates = manual_sitemap_dates(json.loads(SEARCH_INTENTS.read_text(encoding="utf-8")).get("manualPageUpdates", []))
             for route, page in pages.items():
                 try:
                     actual_date = article_lastmod(page)
+                    manual_date = manual_dates.get(route)
+                    if actual_date and manual_date and manual_date > actual_date:
+                        raise ValueError("記事の更新日と公開変更記録が一致していません。")
+                    actual_date = actual_date or manual_date
                 except ValueError as error:
                     failures.append(f"{route} {error}")
                 else:
                     if entries.get(origin + route) != actual_date:
-                        failures.append(f"{route} サイトマップのlastmodが記事の公開日・更新日と一致していません。")
+                        failures.append(f"{route} サイトマップのlastmodが確認済みの公開日・更新日と一致していません。")
 
     return failures, len(pages)
 

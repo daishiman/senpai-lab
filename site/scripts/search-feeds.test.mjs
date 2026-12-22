@@ -43,3 +43,25 @@ test('公開記事だけをRSSに出し、公開日・更新日のある記事�
     await assert.rejects(readArticleEntries(dir, nodes, origin), /記事の公開日・更新日/)
   }
 })
+
+
+test('確認済みの変更記録を公開ページだけに反映し、古い記事日付との不整合を検出する', () => {
+  const origin = 'https://example.invalid'
+  const nodes = [{ path: '/' }, { path: '/services/' }, { path: '/articles/one/' }, { path: '/articles/two/' }]
+  const articles = [{ path: '/articles/one/', lastmod: '2026-12-20' }, { path: '/articles/two/' }]
+  const updates = [
+    { path: '/', date: '2026-12-19', reason: '本文を更新' },
+    { path: '/', date: '2026-12-22', reason: '本文を更新' },
+    { path: '/articles/one/', date: '2026-12-19', reason: '本文を更新' },
+    { path: '/articles/two/', date: '2026-12-22', reason: '本文を更新' },
+    { path: '/unpublished/', date: '2026-12-22', reason: '過去の公開変更記録' },
+  ]
+  const sitemap = makeSitemap(nodes, origin, articles, updates)
+  assert.match(sitemap, /<loc>https:\/\/example\.invalid\/<\/loc><lastmod>2026-12-22<\/lastmod>/)
+  assert.match(sitemap, /<loc>https:\/\/example\.invalid\/articles\/one\/<\/loc><lastmod>2026-12-20<\/lastmod>/)
+  assert.match(sitemap, /<loc>https:\/\/example\.invalid\/articles\/two\/<\/loc><lastmod>2026-12-22<\/lastmod>/)
+  assert.match(sitemap, /<loc>https:\/\/example\.invalid\/services\/<\/loc><\/url>/)
+  assert.doesNotMatch(sitemap, /unpublished/)
+  assert.throws(() => makeSitemap(nodes, origin, articles, [{ path: '/', date: '2026-02-30', reason: '本文更新' }]), /変更記録/)
+  assert.throws(() => makeSitemap(nodes, origin, articles, [{ path: '/articles/one/', date: '2026-12-22', reason: '本文更新' }]), /更新日と変更記録/)
+})
