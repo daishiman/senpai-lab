@@ -302,6 +302,33 @@ def operator_action_history(history, limit=50):
     return records
 
 
+def observed_operation_comments(cycle, monitoring):
+    """定期処理の実行・検証記録を、対応した施策のコメントとして再利用する。"""
+    records = []
+    runs = [row for row in cycle.get('runs', []) if row.get('finished_at') and row.get('status') in ('ok', 'partial')]
+    if runs:
+        run = max(runs, key=lambda row: (row['date'], row['slot']))
+        providers = run.get('providers', [])
+        checks = [f'{row["provider"]} {row["observed"]}/{row["planned"]}件' for row in providers]
+        incomplete = [row for row in providers if row.get('role') == 'primary' and row['observed'] < row['planned']]
+        failures = [f'{provider}：{detail}' for provider, detail in run.get('failures', {}).items()]
+        records.append({'recommendation_id': 'search-observation-recovery', 'recorded_at': run['finished_at'],
+                        'title': '定点検索の実行結果', 'status': 'partial' if incomplete else 'completed',
+                        'detail': '・'.join(checks) or '取得数の記録なし',
+                        'verification': '。'.join(failures) or '取得状況を媒体ごとの原記録で照合しました。',
+                        'next_step': '未確認の媒体・質問のみ再試行します。' if incomplete else '次回の定点観測を継続します。'})
+    latest = monitoring.get('latest') or {}
+    checks = latest.get('checks', [])
+    if latest.get('checked_at') and checks:
+        failures = [f'{row["label"]}：{row["detail"]}' for row in checks if row.get('status') == 'fail']
+        records.append({'recommendation_id': 'monitor-failure', 'recorded_at': latest['checked_at'],
+                        'title': '最新のローカル点検結果', 'status': 'partial' if failures else 'completed',
+                        'detail': f'{len(checks)}項目を点検し、失敗{len(failures)}件を記録しました。',
+                        'verification': '。'.join(failures) or '記録された点検項目に失敗はありません。',
+                        'next_step': '失敗した項目の原因を確認します。' if failures else '定期点検を継続します。'})
+    return records
+
+
 def improvement_history(history, limit=None):
     result = []
     for file in sorted((history / 'improvements').glob('????-??-??/status.json'), reverse=True)[:limit]:
@@ -1062,7 +1089,7 @@ def search_recovery_candidate(cycle, day):
     if missing := incomplete(latest):
         return item('search-observation-recovery', 'operations', '検索観測の一次媒体を再確認する',
                     f'直近の定点観測 {latest["date"]} {latest.get("slot", "?")}時で一次媒体 {len(missing)}件に未確認の質問があります。補完検索の結果は媒体別に記録しています。',
-                    '専用ブラウザーのログイン・本人確認・接続状態を確認し、未確認だった同じ質問だけ再試行します。',
+                    '通常検索は未ログインの新規セッション、Web版AIは検索・出典の確認状況を点検し、未確認だった同じ語・質問だけ再試行します。',
                     'Web版AI・Google検索の取得済み質問数',
                     [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in missing],
                     impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='semi',
@@ -1197,7 +1224,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
               'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,
-              'operator_actions': operator_action_history(history),
+              'operator_actions': sorted(operator_action_history(history) + observed_operation_comments(aio.get('cycle', {}), monitoring),
+                                         key=lambda row: row.get('recorded_at', ''), reverse=True),
               'history': {'database': None, 'monitoring': monitoring}}
     if hourly := hourly_summary(history, origin):
         result['hourly_measurement'] = hourly

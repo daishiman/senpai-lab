@@ -81,8 +81,11 @@ def browser_blocked(page):
     return None
 
 
-def google_search(page, row, origin):
-    page.goto('https://www.google.com/search?' + urlencode({'q': row['検索語'], 'hl': 'ja', 'gl': 'jp'}),
+def google_search(page, row, origin, *, clean_session=False):
+    params = {'q': row['検索語'], 'hl': 'ja', 'gl': 'jp'}
+    if clean_session:
+        params['pws'] = '0'
+    page.goto('https://www.google.com/search?' + urlencode(params),
               wait_until='domcontentloaded', timeout=25000)
     if reason := browser_blocked(page):
         return None, reason
@@ -91,6 +94,8 @@ def google_search(page, row, origin):
     if (location.hostname != 'www.google.com' or location.path != '/search' or
             'udm' in params or 'tbm' in params or params.get('q') != [row['検索語']]):
         return None, '通常検索URL・検索語が指定と一致しません'
+    if clean_session and (params.get('pws') != ['0'] or not page.get_by_role('link', name=re.compile(r'^(ログイン|Sign in)$', re.I)).count()):
+        return None, 'Google検索の未ログイン・個人化無効の条件を確認できません'
     # 実画面に表示された見出し付きリンクのみ。広告や別検索リンクは加えない。
     links = page.locator('#search h3').evaluate_all("""nodes => nodes.map(node => {
         const a = node.closest('a');
@@ -106,6 +111,10 @@ def google_search(page, row, origin):
         'device': 'desktop', 'personalization': 'unconfirmed',
         'scope': 'observed-results-only',
     }
+    if clean_session:
+        record['search_context'].update(session='fresh-browser-context', account='signed-out',
+                                        personalization='disabled-requested', initial_cookie_count=0,
+                                        cache_disabled=True)
     overview = page.get_by_text(re.compile(r'^AI\s*による概要$|^AI Overview$'))
     record['overview_seen'] = True if overview.count() and overview.first.is_visible() else None
     # AI概要の出典一覧は自動的に全件取得できるとは限らないため独立の未確認値にする。
@@ -119,7 +128,7 @@ def google_search(page, row, origin):
     return record, None
 
 
-def bing_search(page, row, origin):
+def bing_search(page, row, origin, *, clean_session=False):
     """Bing実画面の通常検索だけ。広告、検索内リンク、復元不能な転送URLは掲載扱いしない。"""
     page.goto('https://www.bing.com/search?' + urlencode({'q': row['検索語'], 'setlang': 'ja-JP', 'cc': 'JP'}),
               wait_until='domcontentloaded', timeout=25000)
@@ -134,6 +143,11 @@ def bing_search(page, row, origin):
     record = web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, origin, timestamp())
     if record['status'] != 'observed':
         return None, 'Bing通常検索の実結果リンクを確認できません'
+    if clean_session:
+        record['search_context'] = {'session': 'fresh-browser-context', 'account': 'signed-out',
+                                    'language_requested': 'ja', 'region_requested': 'jp', 'query_confirmed': True,
+                                    'device': 'desktop', 'personalization': 'fresh-session',
+                                    'initial_cookie_count': 0, 'cache_disabled': True, 'scope': 'observed-results-only'}
     return record, None
 
 
@@ -314,7 +328,57 @@ def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
             'detail': response['detail'] if response['status'] != 'ok' or succeeded else '検索表示・出典・アカウントの確認できた記録のみ保存しました'}
 
 
+def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None):
+    """通常検索は検索語ごとにCookie・履歴・キャッシュを引き継がない。"""
+    from playwright.sync_api import sync_playwright
+
+    records = []
+    detail = None
+    search = google_search if provider == 'google' else bing_search
+    try:
+        with sync_playwright() as engine:
+            browser = engine.chromium.launch(headless=not headed,
+                                             **({'channel': 'chrome'} if Path('/Applications/Google Chrome.app').is_dir() else {}))
+            try:
+                for row in input_rows:
+                    context = browser.new_context(locale='ja-JP', timezone_id='Asia/Tokyo',
+                                                  viewport={'width': 1280, 'height': 900}, permissions=[])
+                    try:
+                        if context.cookies():
+                            detail = '新しい検索セッションにCookieが存在します'
+                            break
+                        page = context.new_page()
+                        cdp = context.new_cdp_session(page)
+                        cdp.send('Network.enable')
+                        cdp.send('Network.setCacheDisabled', {'cacheDisabled': True})
+                        record, reason = search(page, row, origin, clean_session=True)
+                        if reason:
+                            detail = reason
+                            break
+                        records.append(record)
+                        if output is not None:
+                            write_json(output, {'status': 'partial', 'records': records, 'detail': '独立セッションの検索を実行中'})
+                    except Exception as error:
+                        detail = f'未ログインの検索環境を確認できません（{type(error).__name__}）'
+                        break
+                    finally:
+                        try:
+                            context.close()
+                        except Exception as error:
+                            detail = detail or f'検索セッションの終了を確認できません（{type(error).__name__}）'
+                    if detail:
+                        break
+            finally:
+                browser.close()
+    except Exception as error:
+        detail = detail or f'未ログインの検索環境を確認できません（{type(error).__name__}）'
+    return {'status': 'ok' if detail is None and len(records) == len(input_rows) else 'partial', 'records': records,
+            'detail': detail or '未ログインの独立した検索結果を取得しました'}
+
+
 def execute(input_rows, provider, profile, origin, *, signin=False, headed=False, output=None):
+    if provider in WEB_UI_PROVIDERS and not signin:
+        return execute_clean_web(input_rows, provider, origin, headed=headed, output=output)
     bridge = profile.parent / 'chrome-observation'
     if (bridge / 'config.json').is_file() and not signin:
         # 設定済みの仕事用Chromeで観測する。接続・本人確認失敗時は既存CLI補完に渡す。

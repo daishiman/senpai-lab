@@ -19,6 +19,16 @@ export function escape(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
 
+export function externalLink(value) {
+  try {
+    const url = new URL(value);
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
+      return `<a href="${escape(url.href)}" target="_blank" rel="noopener noreferrer">${escape(value)}</a>`;
+    }
+  } catch { /* URLではないセルは通常のテキストとして表示する。 */ }
+  return escape(value);
+}
+
 export const finite = value => typeof value === 'number' && Number.isFinite(value);
 export const number = value => finite(value) && value >= 0 ? value.toLocaleString('ja-JP', { maximumFractionDigits: 1 }) : '—';
 export const change = value => finite(value) ? `${value > 0 ? '+' : ''}${value.toLocaleString('ja-JP', { maximumFractionDigits: 1 })}` : '—';
@@ -48,11 +58,14 @@ export function tableFrame(name, columns, body, { numeric = [], className = '' }
   return `<div class="${['table-wrap', className].filter(Boolean).join(' ')}" role="region" tabindex="0" aria-label="${escape(name)}"><table><caption class="visually-hidden">${escape(name)}</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
-export function dataTable(columns, rows, { caption = '', text = [], empty = '' } = {}) {
+export function dataTable(columns, rows, { caption = '', text = [], empty = '', links = [] } = {}) {
   if (!rows.length) return emptyData(empty || undefined);
   const align = index => index && !text.includes(index) ? ' class="num"' : '';
   const numeric = columns.map((_, index) => index).filter(index => align(index));
-  const body = rows.map(row => `<tr>${row.map((cell, index) => index ? `<td${align(index)}>${escape(cell)}</td>` : `<th scope="row">${escape(cell)}</th>`).join('')}</tr>`).join('');
+  const body = rows.map(row => `<tr>${row.map((cell, index) => {
+    const content = links.includes(index) ? externalLink(cell) : escape(cell);
+    return index ? `<td${align(index)}>${content}</td>` : `<th scope="row">${content}</th>`;
+  }).join('')}</tr>`).join('');
   return tableFrame(caption || `${columns.join('・')}の表`, columns, body, { numeric });
 }
 

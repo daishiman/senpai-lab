@@ -301,12 +301,24 @@ def web_result(identifier, query, provider, links, origin, at):
             'results': rows}
 
 
+def clean_web_context(context, provider):
+    """通常検索の順位として扱えるのは独立した未ログインの観測だけ。"""
+    return (isinstance(context, dict) and context.get('session') == 'fresh-browser-context'
+            and context.get('account') == 'signed-out' and context.get('query_confirmed') is True
+            and context.get('initial_cookie_count') == 0 and context.get('cache_disabled') is True
+            and context.get('language_requested') == 'ja' and context.get('region_requested') == 'jp'
+            and context.get('personalization') == ('disabled-requested' if provider == 'google' else 'fresh-session'))
+
+
 def observed_web_record(path, row):
     """検索語とIDが一致し、結果を取得できた保存済み観測だけを使う。"""
     record = read(path, {})
     is_bing = path.name.startswith('bing-')
     record_bing = isinstance(record, dict) and record.get('provider') in ('bing', 'Bing通常検索（ブラウザ実画面）')
     if is_bing != record_bing:
+        return None
+    provider = path.name.split('-', 1)[0]
+    if provider in WEB_DIRECT_PROVIDERS and not clean_web_context(record.get('search_context') if isinstance(record, dict) else None, provider):
         return None
     if (isinstance(record, dict) and record.get('status') == 'observed'
             and record.get('query_id') == row['検索ID'] and record.get('query') == row['検索語']
@@ -457,6 +469,8 @@ def retain_browser_records(target, mode, rows, response):
         row = expected.get(identifier)
         if row is None or record.get(text_key) != row[question_key]:
             continue
+        if mode in WEB_DIRECT_PROVIDERS and not clean_web_context(record.get('search_context'), mode):
+            continue
         observation = target / f'{mode}-{identifier}.json'
         already_observed = observed_web_record(observation, row) if is_web else reusable(observation, row)
         if already_observed:
@@ -544,7 +558,10 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         mode = previous.get('mode', 'routine')
         blocked = set() if retry_missing else set(previous.get('blocked_providers', []))
     qrows, wrows = [qs[q] for q in qids], [ws[s] for s in sids]
-    if previous.get('status') == 'ok' or (previous.get('status') == 'partial' and not retry_missing):
+    previous_web = previous.get('web_provider_queries', {})
+    missing_clean_web = any(not observed_web_record(target / f'{provider}-{sid}.json', ws[sid])
+                            for provider in WEB_DIRECT_PROVIDERS for sid in previous_web.get(provider, []) if sid in ws)
+    if (previous.get('status') == 'ok' and not (retry_missing and missing_clean_web)) or (previous.get('status') == 'partial' and not retry_missing):
         return previous
     if previous and retry_missing:
         archive = target / 'attempts'
@@ -576,9 +593,6 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     # 利用者が実際に使うWeb画面を優先。ブラウザの処理競合を避けるため逐次実行する。
     for mode, rows in ([(provider, [ws[sid] for sid in identifiers]) for provider, identifiers in web_provider_queries.items()]
                        + [(provider, [qs[qid] for qid in provider_questions[provider]]) for provider in primary_providers]):
-        if mode == 'google-ai-mode' and 'google' in failures and any(term in failures['google'] for term in ('本人確認','アクセス制限')):
-            failures[mode] = 'Google通常検索が本人確認を要求したため当回は未確認'
-            continue
         failures.update(browser_batch(root, target, mode, rows, origin, config, private))
     # Web版で確認できなかった質問だけ、既存の通常利用枠で補完する。媒体別の原記録を保つ。
     # 一次媒体やGoogleが回復しても有効な補完観測はstatusに残し、取得済みの質問は再送しない。
@@ -729,7 +743,7 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
                        'position_kind': 'retrieved-link-order', 'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
                        'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed'),
-                       'search_context': record.get('search_context') if provider == 'google' else None,
+                       'search_context': record.get('search_context') if provider in WEB_DIRECT_PROVIDERS else None,
                        'buyer_query': sid in BUYER_WEB_IDS, 'web_sources': web_review['source_urls'], 'web_observation_id': web_review['observation_id']}
 
 
@@ -834,7 +848,7 @@ def summarize(history, origin, day, root=ROOT):
                 'rank_checked': len(checked), 'unlisted': sum(not row['hit'] for row in group) if group else None,
                 'top': sum(rank == 1 for rank in checked) if checked else None})
     competitor_candidates = summarize_competitors(observations(history, origin, day, root, days=30))
-    return {'date': day.isoformat(), 'scheduled_hours': list(search_hours(day)), 'runs': runs,
+    return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'scheduled_hours': list(search_hours(day)), 'runs': runs,
             'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
                      'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(BING_FIXED), 'copilot_questions': [*COPILOT_FIXED, *([brand_service_review.QUESTION_ID] if day >= BRAND_DAILY_START else [])]}},
             'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai'], planned_ai),
@@ -895,9 +909,9 @@ def repeated_misses(rows):
         group = [observations_by_slot[slot] for slot in slots]
         if len(group) != 2 or group[0].get('plan_version') != group[1].get('plan_version'):
             continue
-        if group[0].get('provider') == 'google':
+        if group[0].get('provider') in WEB_DIRECT_PROVIDERS:
             contexts = [row.get('search_context') for row in group]
-            if (not all(isinstance(context, dict) and context.get('query_confirmed') is True for context in contexts)
+            if (not all(clean_web_context(context, group[0]['provider']) for context in contexts)
                     or contexts[0] != contexts[1] or group[0].get('query') != group[1].get('query')
                     or not all(type(row.get('result_count')) is int and row['result_count'] > 0 for row in group)
                     or group[0]['result_count'] != group[1]['result_count']):

@@ -15,6 +15,11 @@ DAY = date(2026, 12, 19)
 NOW = datetime(2026, 12, 19, 19, 1, tzinfo=JST)
 CONF = {'enabled': True, 'subscription_only': True}
 
+def neutral_context(provider='google'):
+    return {'session':'fresh-browser-context','account':'signed-out','query_confirmed':True,
+            'initial_cookie_count':0,'cache_disabled':True,'language_requested':'ja','region_requested':'jp',
+            'personalization':'disabled-requested' if provider == 'google' else 'fresh-session'}
+
 class SearchRoundsTest(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -100,6 +105,7 @@ class SearchRoundsTest(unittest.TestCase):
             if mode == 'bing':
                 for row in rows:
                     record = r.web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', [{'url':'https://external.example/','title':'候補'}], origin, now.isoformat())
+                    record['search_context'] = neutral_context('bing')
                     write_json(target / f"bing-{row['検索ID']}.json", record)
             if mode == 'copilot-web':
                 self.put_ai(mode, rows[0], target)
@@ -244,9 +250,10 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIsNone(r.candidate_position('1. SenpAI Lab（URL未確認）',ORIGIN))
         for query,region in [('明石 AI','明石'),('神戸 AI','神戸'),('兵庫県 AI','兵庫県'),('大阪 AI','その他')]:
             self.assertEqual(r.region_label(query),region)
-        base={'provider':'google','id':'S041','query':'明石 AI 研修','search_context':{'query_confirmed':True,'account':'signed-in'},'result_count':9,'path':'/services/training/','date':DAY.isoformat(),'kind':'web','hit':True,'position':2,'plan_version':'v'}
+        base={'provider':'google','id':'S041','query':'明石 AI 研修','search_context':neutral_context(),'result_count':9,'path':'/services/training/','date':DAY.isoformat(),'kind':'web','hit':True,'position':2,'plan_version':'v'}
         a,b=({**base,'slot':hour} for hour in (7,13))
         self.assertEqual(list(r.repeated_misses([a,b])),[[a,b]])
+        self.assertEqual(list(r.repeated_misses([{**a,'search_context':{'account':'signed-in'}},{**b,'search_context':{'account':'signed-in'}}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'search_context':{'query_confirmed':False}}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'search_context':{'query_confirmed':True,'account':'signed-out'}}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'query':'別の語'}])),[])
@@ -430,6 +437,7 @@ class SearchRoundsTest(unittest.TestCase):
             attempts.append(out)
             row=self.web['S041']
             record=r.web_result('S041',row['検索語'],'google',[{'title':'a','url':'https://example.com'}],ORIGIN,NOW.isoformat())
+            record['search_context'] = neutral_context()
             write_json(out,{'status':'partial','records':[record],'detail':'検索の途中経過'})
             raise subprocess.TimeoutExpired('browser',1)
         rows=[self.web['S041'],self.web['S044']]
@@ -554,7 +562,7 @@ class SearchRoundsTest(unittest.TestCase):
         def browser(root,target,mode,rows,origin,config,private):
             if mode=='google':
                 row=next(row for row in rows if row['検索ID']=='S139')
-                write_json(target/'google-S139.json',r.web_result(row['検索ID'],row['検索語'],'google',[{'title':'公式','url':'https://senpai-lab.com/'}],origin,NOW.isoformat()))
+                write_json(target/'google-S139.json',{**r.web_result(row['検索ID'],row['検索語'],'google',[{'title':'公式','url':'https://senpai-lab.com/'}],origin,NOW.isoformat()), 'search_context':neutral_context()})
             if mode=='chatgpt-web':
                 row=next(row for row in rows if row['質問ID']=='Q305')
                 self.put_ai('chatgpt-web',row,target,hit=True)

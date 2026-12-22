@@ -205,14 +205,14 @@ function errorDisplay(context) {
 
 // ---- 問い合わせ一覧ページ ----
 
-export function renderContactPage(context) {
+export function renderContactPage(context, review = () => '') {
   if (!context.connected) return notConnected(context);
   if (context.error) return errorDisplay(context);
 
   // 詳細ページ
   if (context.view === 'contact_new') return renderManualEntry(context);
   if (context.view === 'contact_detail') {
-    return renderContactDetail(context.contact, context.replies);
+    return renderContactDetail(context.contact, context.replies, review);
   }
 
   const { contacts, total, page, totalPages } = context;
@@ -244,12 +244,12 @@ export function renderContactPage(context) {
     const subject = services.length && row.subject === services.join(', ') ? '相談内容を見る' : truncate(row.subject || row.body, 80);
     const link = `<a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(subject) || '（件名なし）'}</a>`;
     const serviceSummary = services.length ? `<div class="contact-list-services"><span>相談サービス</span>${choiceList(services.map(value => truncate(value, 120)), 'contact-summary-choices')}</div>` : '';
-    return `<tr>
+    return `<tr id="contact-${escape(row.id)}">
       <td>${shortDateTime(row.received_at)}</td>
       <td>${sourceBadge(row.source)}</td>
       <td>${escape(truncate(row.name || row.person_name || row.line_display_name || row.email || '連絡者未確認', 80))}${affiliation ? `<small class="contact-list-affiliation">${affiliation}</small>` : ''}${row.email && (row.name || row.person_name || row.line_display_name) ? `<small class="contact-list-email muted">${escape(row.email)}</small>` : ''}</td>
       <td>${link}${serviceSummary}${row.subject && row.body ? `<small class="contact-list-email muted">${escape(truncate(row.body,120))}</small>` : ''}</td>
-      <td>${statusBadge(row.status)}</td>
+      <td>${statusBadge(row.status)}${review('contacts', row.id, 'contact-' + row.id)}</td>
     </tr>`;
   }).join('');
 
@@ -265,7 +265,7 @@ function renderManualEntry(context) {
   return `<p><a href="/admin/analytics/?view=contacts">← 受信一覧に戻る</a></p><section><h2>受信記録を手動で追加</h2><p class="muted">電話・メール・対面などで実際に受け付けた内容を登録します。</p><form class="contact-entry" method="POST" action="/admin/analytics/?view=contacts"><input type="hidden" name="operation" value="manual_contact"><input type="hidden" name="nonce" value="${escape(context.nonce)}"><label>受信日時（日本時間）<input required type="datetime-local" name="received_at" value="${escape(localDate)}"></label><label>経路<select name="channel" required>${['電話','メール','LINEの過去の連絡','対面','その他'].map(value=>`<option>${value}</option>`).join('')}</select></label><label>名前<input name="name" maxlength="500" autocomplete="name"></label><label>返信用メール<input name="email" maxlength="500" type="email" autocomplete="email"></label><label>件名<input name="subject" maxlength="500"></label><label>受信した内容（必須）<textarea name="body" maxlength="10000" rows="7" required></textarea></label><button type="submit">受信記録を保存</button></form></section>`;
 }
 
-function renderContactDetail(contact, replies) {
+function renderContactDetail(contact, replies, review) {
   if (!contact) return '<p class="notice">問い合わせが見つかりません。</p>';
 
   const meta = parsedMetadata(contact);
@@ -287,6 +287,7 @@ function renderContactDetail(contact, replies) {
       </dl>
       ${contact.source === 'google_form' ? `<div class="contact-body"><h3>Googleフォームの回答</h3>${meta.formTitle ? `<p>${escape(meta.formTitle)}</p>` : ''}${formAnswers(contact)}</div>` : `<div class="contact-body"><h3>内容</h3><pre class="contact-pre">${escape(contact.body)}</pre></div>${extraFields.length ? `<details><summary>追加フィールド（${extraFields.length}件）</summary><dl class="facts">${extraFields.map(([key, value]) => `<div><dt>${escape(key)}</dt><dd>${escape(answerValue(value))}</dd></div>`).join('')}</dl></details>` : ''}`}
       ${renderReply(contact, replies)}
+      ${review('contacts', contact.id, '', contact.id)}
       <div class="contact-status-form">
         <h3>対応状況の変更</h3>
         <form method="POST" action="/admin/analytics/?view=contacts">
@@ -302,13 +303,13 @@ function renderContactDetail(contact, replies) {
 
 // ---- 連絡者（顧客）ページ ----
 
-export function renderPeoplePage(context) {
+export function renderPeoplePage(context, review = () => '') {
   if (!context.connected) return notConnected(context);
   if (context.error) return errorDisplay(context);
 
   // 詳細ページ
   if (context.view === 'person_detail') {
-    return renderPersonDetail(context.person, context.contacts, context);
+    return renderPersonDetail(context.person, context.contacts, context, review);
   }
 
   const { people, total, page, totalPages } = context;
@@ -323,12 +324,12 @@ export function renderPeoplePage(context) {
 
   const baseUrl = '/admin/analytics/?' + new URLSearchParams({view:'people',...(currentQ?{q:currentQ}:{})});
 
-  const rows = (people ?? []).map(row => `<tr>
+  const rows = (people ?? []).map(row => `<tr id="person-${escape(row.id)}">
     <td><a href="/admin/analytics/?view=people&id=${escape(row.id)}">${escape(row.name || row.line_display_name || row.email || '（名前なし）')}</a></td>
     <td>${escape(row.email || '—')}</td>
     <td>${escape(row.line_display_name || '—')}</td>
     <td class="num">${number(row.contact_count ?? 0)}</td>
-    <td>${shortDate(row.last_contact_at)}</td>
+    <td>${shortDate(row.last_contact_at)}${review('people', row.id, 'person-' + row.id)}</td>
   </tr>`).join('');
 
   return `<div class="contact-toolbar"><a class="contact-refresh" href="${escape(baseUrl + '&page=' + page)}">最新の連絡者を表示</a></div>${searchForm}
@@ -337,7 +338,7 @@ export function renderPeoplePage(context) {
     ${pagination(page, totalPages, baseUrl)}`;
 }
 
-function renderPersonDetail(person, contacts, context) {
+function renderPersonDetail(person, contacts, context, review) {
   if (!person) return '<p class="notice">連絡者が見つかりません。</p>';
 
   return `<p><a href="/admin/analytics/?view=people">← 一覧に戻る</a></p>
@@ -353,7 +354,7 @@ function renderPersonDetail(person, contacts, context) {
       </dl>
       <h3>受信履歴</h3>
       ${contacts?.length ? `${tableFrame('受信履歴', ['日時', '経路', '件名・内容', '状態'], contacts.map(row=>`<tr><td>${shortDateTime(row.received_at)}</td><td>${sourceBadge(row.source)}</td><td><a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(truncate(row.subject || row.body,80)) || '（件名なし）'}</a>${row.source === 'google_form' ? `<details><summary>フォーム回答の詳細</summary>${formAnswers(row)}</details>` : ''}</td><td>${statusBadge(row.status)}</td></tr>`).join(''), { className: 'contact-history' })}${pagination(context.historyPage,context.historyTotalPages,'/admin/analytics/?'+new URLSearchParams({view:'people',id:person.id}))}` : '<p class="muted">受信履歴はありません。</p>'}
-      <h3 id="reply-history">返信履歴</h3>${replyHistory(context.replies, null, person.id)}
+      <h3 id="reply-history">返信履歴</h3>${replyHistory(context.replies, null, person.id)}${review('people', person.id, '', person.id)}
     </section>`;
 }
 

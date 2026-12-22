@@ -82,7 +82,7 @@ if (localData && existsSync(localHistory)) {
   historyDb.prepare("INSERT INTO operation_runs(run_id,attempt,kind,commit_sha,status,stage,run_url,checked_at) VALUES('100',1,'deployment',?,'success','complete','https://github.com/daishiman/senpai-lab/actions/runs/100',?)").run(sha,recorded);
   for (const [kind,key,title,description] of [
     ['audience','2026-12-18','2026-12-18の訪問者データ','サンプルの訪問傾向を確認します。'],
-    ['actions','sample-action','検索の確認事項','確認用の合成資料です。'],
+    ['actions','query-9f8e7d6c','検索の確認事項','確認用の合成資料です。'],
     ['system','sample-monitor','点検結果の確認','確認用の合成資料です。'],
     ['improvements','2026-12-18','反映した改善','確認用の合成資料です。'],
   ]) {
