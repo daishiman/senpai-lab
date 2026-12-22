@@ -17,7 +17,14 @@
     { "path": "/articles/find-the-first-task/", "date": "2026-12-22", "reason": "既存環境の業務改善と開発の支援区分を追記" },
     { "path": "/contact/", "date": "2026-12-22", "reason": "相談時の既存環境改善と独自開発の検討範囲を明確化" },
     { "path": "/about/approach/", "date": "2026-12-22", "reason": "課題に応じた既存環境の改善と独自開発の対応範囲を説明" },
-    { "path": "/works/practice/", "date": "2026-12-22", "reason": "過去の導入実績と現在の提供区分を区別" }
+    { "path": "/works/practice/", "date": "2026-12-22", "reason": "過去の導入実績と現在の提供区分を区別" },
+    { "path": "/about/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化" },
+    { "path": "/about/profile/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化" },
+    { "path": "/articles/ai-business-efficiency-examples/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化" },
+    { "path": "/articles/akashi-ai-consultation/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化" },
+    { "path": "/articles/ai-harness-design/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化" },
+    { "path": "/articles/set-a-finish-line/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化" },
+    { "path": "/articles/review-an-ai-workflow/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化" }
   ],
   "regionalRotation": {
     "神戸": {
@@ -148,7 +155,7 @@
         "/contact/"
       ],
       "priority": "high",
-      "nextAction": "業務の困りごと・今の仕事を聞く支援から試作・本導入・継続的な業務自動化へ案内する。未登録のページは登録状況を先に確認する。",
+      "nextAction": "業務の困りごと・現行手順を聞き、既存AI・アプリ・システムや業務ルールの見直しへ案内する。独自の機能やアプリ・連携の開発が必要な場合はworkflowsへ案内する。未登録のページは登録状況を先に確認する。",
       "focus": {
         "purpose": "consultation",
         "goal": "課題を聞き、仕事の流れを整理して、自社に合うAI活用と必要な支援を選べるようにする。",
@@ -341,10 +348,11 @@
       ],
       "primaryPath": "/articles/ai-business-efficiency-examples/",
       "relatedPaths": [
-        "/services/ai-adoption/"
+        "/services/ai-adoption/",
+        "/services/workflows/"
       ],
       "priority": "medium",
-      "nextAction": "部門テーブルにAI OCR・受発注・見積を追加済み。自社の実践事例が得られたら具体例セクションに反映"
+      "nextAction": "既存のOCR・業務システムで対応できる場合はai-adoption、独自の入力・照合・連携機能を開発する場合はworkflowsへ案内する。実践事例が得られたら根拠を確認して反映する。"
     },
     {
       "id": "improvement-method",
@@ -402,7 +410,7 @@
         "/services/workflows/"
       ],
       "priority": "high",
-      "nextAction": "ai-harness-design記事とworkflowsサービスで回答。AIエージェントの活用はツール選定テーブルで言及済み"
+      "nextAction": "ai-harness-design記事とworkflowsサービスで、独自システム・アプリや業務自動化の仕組みの開発を説明する。既存製品の標準機能による自動化はai-adoptionへ案内する。"
     },
     {
       "id": "business-app-development",
@@ -412,9 +420,12 @@
         "AI システム開発 会社"
       ],
       "primaryPath": "/services/workflows/",
-      "relatedPaths": ["/articles/ai-harness-design/", "/services/ai-adoption/"],
+      "relatedPaths": [
+        "/articles/ai-harness-design/",
+        "/services/ai-adoption/"
+      ],
       "priority": "high",
-      "nextAction": "AI業務自動化支援に独自開発の範囲を示し、既存ツールの活用と業務手順の改善はAI導入・業務改善支援へ案内する。"
+      "nextAction": "独自システム・アプリや業務自動化の仕組みの開発をworkflowsへ、既存ツールの標準機能や業務手順・ルールの見直しをai-adoptionへ案内する。"
     },
     {
       "id": "workflow-design",

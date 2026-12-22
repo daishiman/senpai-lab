@@ -16,7 +16,7 @@ import Base from '../../layouts/Base.astro'
 import { aboutPages, canonicalUrl, person, profilePhoto, servicePath, site } from '../../lib/site-data'
 
 const { url, label } = aboutPages.representative
-const description = `${site.brand}代表の${site.profile.name}。明石を拠点に、企業や事業者のAI業務自動化・AI導入・法人向けAI研修を支援し、仲間と${hyogoAiLabel}を立ち上げました。`
+const description = `${site.brand}代表の${site.profile.name}。明石を拠点に、企業や事業者の業務自動化・システムやアプリ開発、AI導入・業務改善、法人向けAI研修を支援し、仲間と${hyogoAiLabel}を立ち上げました。`
 const faq = getFaqGroup(Astro.url.pathname)
 const outline = [
   { href: '#person', label: '代表メッセージ' },
@@ -74,13 +74,13 @@ const entity = {
         <h2 id="areas-title">取り組んできた領域</h2>
         <ul class="areas">
           <li>
-            <h3><SiteLink class="text-link" href={servicePath('workflows')}>AIによる業務の仕組み化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <h3><SiteLink class="text-link" href={servicePath('workflows')}>AI業務自動化支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
             <p><PhraseText text="自分の動画をもとにSNS原稿を作り、原稿を手直しした箇所とその理由を次のAIへの指示に反映する方法を公開しています。" /></p>
             <SiteLink class="text-link" href={workPath('sns-writing')}>SNS原稿での取り組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
           <li>
             <h3><SiteLink class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-            <p><PhraseText text="現場の仕事を聞いて改善する箇所を見つけ、業務に合うAIや既存ツールを活用した課題解決に取り組んでいます。" /></p>
+            <p><PhraseText text="現場の仕事を聞いて改善する箇所を見つけ、既存のAI・アプリや業務手順の見直しを支援します。" /></p>
             <SiteLink class="text-link" href={aboutPages.approach.url}>仕事の流れから課題を見つける支援方針 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
           <li>

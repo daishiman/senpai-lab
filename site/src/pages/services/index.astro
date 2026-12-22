@@ -12,7 +12,7 @@ import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
 import { servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
 
-const description = ['企業・事業者のAI業務効率化に向けて、独自システム・アプリや自動化の開発、既存ツール・業務手順での改善、社員向けAI研修の内容と料金をご案内します。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean).join('')
+const description = ['独自システム・アプリや業務自動化の開発、既存のAI・ツールと業務手順による改善、社員向けAI研修の支援内容と料金をご案内します。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean).join('')
 const outline = [
   { href: '#service-difference', label: '2つの支援の違い' },
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
@@ -25,9 +25,9 @@ const outline = [
     <PageIntro slot="intro" title="AI活用支援のサービス一覧" {description} textMotion="arrive" />
     <div class="content-column">
       <section class="service-entry" aria-labelledby="service-difference">
-        <h2 id="service-difference">AI業務自動化とAI導入支援の違い</h2>
+        <h2 id="service-difference">AI業務自動化支援とAI導入・業務改善支援の違い</h2>
         <ServiceComparison />
-        <p class="service-reading"><PhraseText text="どの仕事から試すか迷う場合は、普段の仕事を一つ選び、作成から確認・提出・次の仕事までの時間や手間を比べます。業務別の具体例や、依頼先を選ぶときの確認事項をご覧いただけます。" /></p>
+        <p class="service-reading"><PhraseText text="どちらに相談するか迷う場合も、普段の仕事と困りごとをお聞かせください。今ある仕組みで改善できるか、独自の機能の開発が必要かを一緒に考えます。" /></p>
         <p><SiteLink class="text-link" href={articlePath('ai-business-efficiency-examples')}>AI業務効率化・自動化の具体例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>
         <p><SiteLink class="text-link" href={articlePath('find-the-first-task')}>AI導入をどの仕事から依頼するか <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>
         <p><SiteLink class="text-link" href="/contact/#consultation-conditions">初回無料相談の条件と対応地域 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>
