@@ -38,6 +38,16 @@ class SyncTest(unittest.TestCase):
                     datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False, kwargs.get('insights'))
 
     @patch('admin_analytics.urlopen')
+    def test_ga4_comparison_exclusions_are_synced(self, opened):
+        self.save_config()
+        self.analysis['scopes']['ga4'].update(comparison_start='2026-12-23', collection={'empty_days': [], 'destination_api_days': 0, 'excluded_days': ['2026-12-22']})
+        opened.return_value.__enter__.return_value = io.StringIO('{"success":true}')
+        self.assertTrue(self.run_sync())
+        result = json.loads(opened.call_args.args[0].data)['scopes']['ga4']
+        self.assertEqual(result['comparison_start'], '2026-12-23')
+        self.assertEqual(result['collection']['excluded_days'], ['2026-12-22'])
+
+    @patch('admin_analytics.urlopen')
     def test_version_three_adds_full_trend_database_status_and_actions_only(self, opened):
         self.save_config()
         opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')

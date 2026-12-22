@@ -67,7 +67,11 @@ def weekly_snapshot(now, reader=fetch, previous=None):
         last = date.fromisoformat(previous['date'])
         if (timedelta(0) <= now.date() - last < timedelta(days=7)
                 and {row['url'] for row in previous['sources']} == set(WEEKLY)):
-            return previous
+            unavailable = tuple(row['url'] for row in previous['sources'] if row.get('status') != 'retrieved')
+            if not unavailable:
+                return previous
+            refreshed = {row['url']: row for row in snapshot(now, reader, previous['sources'], unavailable)}
+            return {**previous, 'sources': [refreshed.get(row['url'], row) for row in previous['sources']]}
     except (KeyError, ValueError, TypeError):
         pass
     return {'date': now.date().isoformat(), 'experts': EXPERTS,

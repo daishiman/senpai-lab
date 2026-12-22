@@ -2,6 +2,11 @@
   "version": 1,
   "description": "senpai-labで監視・分析する項目の定義。値そのものは公開リポジトリに入れず、knowledge/local/analytics-history.sqlite3（schema.sql）に日ごとに蓄積する。",
   "database": "knowledge/local/analytics-history.sqlite3",
+  "ga4_comparison_policy": {
+    "origin": "https://senpai-lab.com",
+    "from": "2026-12-23",
+    "reason": "計測条件の切替後の最初の完全日を比較の基準とする。以前の混在した集計は原記録に保持する。"
+  },
   "items": [
     {"key": "ga4_sessions", "label": "セッション数", "group": "アクセス", "source": "GA4 Data API（同意済みの集計）", "cadence": "毎日", "lag": "前日まで確定", "table": "daily_metrics", "time": "day", "filter": {"source": "ga4", "metric": "sessions"}, "use": "日々の推移・前の7日比"},
     {"key": "ga4_views", "label": "ページ閲覧数", "group": "アクセス", "source": "GA4 Data API（同意済みの集計）", "cadence": "毎日", "lag": "前日まで確定", "table": "daily_metrics", "time": "day", "filter": {"source": "ga4", "metric": "views"}, "use": "日々の推移・ページ別の読まれ方"},

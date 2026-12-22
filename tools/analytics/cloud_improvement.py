@@ -354,6 +354,8 @@ def packet(client, database, now, analysis, results, commit):
     form_fields = ('form_clicks', 'form_referrals', 'form_via_contact', 'form_via_contact_clicks',
                    'form_referral_days', 'form_referral_full_days')
     form_journey = {'end': ga.get('end'), 'current': {}, 'previous': {}}
+    if ga.get('comparison_start'):
+        form_journey['comparison_start'] = ga['comparison_start']
     for period in ('current', 'previous'):
         measured = ga.get(period, {})
         form_journey[period] = {key: measured.get(key) for key in form_fields}

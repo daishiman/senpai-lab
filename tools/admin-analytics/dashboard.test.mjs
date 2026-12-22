@@ -845,3 +845,16 @@ test('他社情報の優先候補は総未照合件数と再確認を区別し�
   delete input.insights.aio.cycle.competitor_pending_total;
   assert.match(page(input, 'aio'), /優先 1件・全数未確認/);
 });
+
+
+test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {
+  const input = structuredClone(snapshotV2);
+  input.scopes.ga4.comparison_start = '2026-12-23';
+  input.scopes.ga4.collection = {empty_days:[], excluded_days:['2026-12-22']};
+  const html = page(input, 'traffic');
+  assert.match(html, /GA4の訪問・クリックの比較基準日 2026-12-23/);
+  assert.match(html, /検索者単位の除外はできません/);
+  assert.match(page(input, 'destinations'), /今期1日・前期0日を除外/);
+  assert.match(page(input, 'improvements'), /SEO・AI検索の技術情報と適用記録/);
+  assert.match(page(input, 'improvements'), /検索コンソール|生成AI検索計測の拡張/);
+});

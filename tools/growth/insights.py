@@ -23,6 +23,7 @@ from search_visibility import summary as search_visibility_summary
 from search_rounds import summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings
 from operating_schedule import schedule_summary
 from visitor_profile import build_profile
+from measurement_policy import ga4_comparison_start
 
 sys.path.insert(0, str(ROOT / 'tools/analytics'))
 from bing_webmaster import load_summary as bing_webmaster_summary
@@ -164,9 +165,10 @@ def daily_trend(origin, end, ga_end=None, days=None, history=HISTORY):
                                   'impressions', 'clicks', 'ai_impressions', 'ai_clicks')}
     devices = {key: [] for key in ('desktop', 'mobile', 'tablet', 'other')}
     user_segments = {key: [] for key in ('new', 'returning', '(not set)')}
+    comparison_start = ga4_comparison_start(history, origin)
     for label in labels:
         folder = history / 'daily' / label
-        ga = valid_day(load(folder / 'ga4.json'), origin, label) if label <= ga_end.isoformat() else None
+        ga = valid_day(load(folder / 'ga4.json'), origin, label) if label <= ga_end.isoformat() and (not comparison_start or label >= comparison_start.isoformat()) else None
         sessions, views, active_users, new_users = ga_day(ga, label)
         for key, value in (('sessions', sessions), ('views', views), ('active_users', active_users), ('new_users', new_users)):
             series[key].append(value)
@@ -367,10 +369,15 @@ def system_status(history, private, configured, analysis, *, today=None):
             'collection': {key: collection.get(key) for key in ('date', 'detail', 'exit_code', 'admin_sync')},
             'release': {key: release.get(key) for key in ('status', 'detail')},
             'days': {name: 7 - len(scope.get('missing', [])) for name, scope in analysis.get('scopes', {}).items()}}
+    if ga_start := analysis.get('scopes', {}).get('ga4', {}).get('comparison_start'):
+        result['ga4_comparison_start'] = ga_start
     if start:
         result['measurement_started_on'] = start.isoformat()
         scope_ends = [data.get('end') for data in analysis.get('scopes', {}).values() if data.get('end')]
         result['measurement_warming'] = bool(scope_ends and min(scope_ends) < (start + timedelta(days=13)).isoformat())
+    if ga_start:
+        ga_end = analysis['scopes']['ga4']['end']
+        result['measurement_warming'] = result.get('measurement_warming', False) or ga_end < (date.fromisoformat(ga_start) + timedelta(days=13)).isoformat()
     diagnostics = sorted((history / 'measurement-checks').glob('????-??-??T??????.json'))
     result['measurement_diagnosis_state'] = 'unverified'
     if diagnostics:
@@ -630,6 +637,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     """
     result = []
     start = status.get('measurement_started_on')
+    ga_start = status.get('ga4_comparison_start')
     warming = status.get('measurement_warming', False)
     diagnosis = status.get('measurement_diagnosis') or {}
     checks = diagnosis.get('checks') or {}
@@ -645,7 +653,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         if diagnosis_current and not diagnosis.get('error') and checks.get('click_dimension_registered', {}).get('status') == 'ok' and checks.get('click_dimension_registered', {}).get('value') is True:
             evidence.append('GA4クリック先のカスタムディメンション登録を確認済み')
         result.append(item('measurement-warmup', 'measurement', '運用開始後の観測を蓄積する',
-                           f'比較の基準日は{start}です。7日間と前の7日間の比較対象となる2週間が経過するまで観測を続けます。',
+                           (f'比較の基準日は検索{start}・GA4 {ga_start}です。' if ga_start else f'比較の基準日は{start}です。') + '7日間と前の7日間の比較対象となる2週間が経過するまで観測を続けます。',
                            'GA4とSearch Consoleの日次取得を継続し、運用開始後の欠損は補完します。公開・登録状況と実測イベントを照合してから変更の効果を評価します。',
                            '運用開始後の取得日数・同じ条件の14日間の比較',
                            evidence,
@@ -677,8 +685,9 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     for scope, data in analysis.get('scopes', {}).items():
         configured = ('GA4' if scope == 'ga4' else 'Search Console') in status['configured']
         empty = data.get('collection', {}).get('empty_days', []) if scope == 'ga4' else []
+        scope_start = ga_start if scope == 'ga4' and ga_start else start
         uncollected = [day for day in dict.fromkeys([*data.get('missing', []), *data.get('previous_missing', [])])
-                       if day not in empty and day not in data.get('previous_collection', {}).get('empty_days', []) and (not start or day >= start)]
+                       if day not in empty and day not in data.get('previous_collection', {}).get('empty_days', []) and (not scope_start or day >= scope_start)]
         if configured and uncollected:
             count = len(uncollected)
             result.append(item(f'gap-{scope}', 'measurement', f'{labels.get(scope, scope)}の欠損日を補完する',

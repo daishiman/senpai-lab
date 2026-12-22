@@ -2,6 +2,7 @@ import { renderContentJourney } from './content-journey.mjs';
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
 import site from '../../site/src/data/site.json' with { type: 'json' };
 import interest from '../../site/src/data/interest.json' with { type: 'json' };
+import technologyReviews from '../../knowledge/aio/search-technology-reviews.json' with { type: 'json' };
 import { badge, change, chartStyles, dataTable, escape, finite, lineChart, meter, number, rankedBars, rate, shortDate, statTile } from './charts.mjs';
 import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles } from './layout.mjs';
 import { trendPage, historyStyles } from './history-panel.mjs';
@@ -75,8 +76,10 @@ function period(scope) {
   checkScope(scope);
   const empty = list(scope.collection?.empty_days).length;
   const previousEmpty = list(scope.previous_collection?.empty_days).length;
+  const excluded = list(scope.collection?.excluded_days).length;
+  const previousExcluded = list(scope.previous_collection?.excluded_days).length;
   const emptyNote = empty || previousEmpty ? `<p class="notice">API取得済み・訪問記録なし　今期${empty}日／前期${previousEmpty}日。実測値は未確認です。</p>` : '';
-  return `<p class="muted">終了日 ${escape(scope.end)}・直近7日（${dayCount(scope.missing)}/7日${empty ? '実測' : '取得'}）・前の7日（${dayCount(scope.previous_missing)}/7日${previousEmpty ? '実測' : '取得'}）</p>${emptyNote}${scope.missing.length > empty || scope.previous_missing.length > previousEmpty ? '<p role="status" class="notice">取得が完了していない日を含みます。欠けた日数は集計に含めていません。日次の取得・補完で確認します。</p>' : ''}`;
+  return `<p class="muted">終了日 ${escape(scope.end)}・直近7日（${dayCount(scope.missing)}/7日${empty ? '実測' : '取得'}）・前の7日（${dayCount(scope.previous_missing)}/7日${previousEmpty ? '実測' : '取得'}）</p>${emptyNote}${excluded || previousExcluded ? `<p class="notice">計測条件切替前の期間を除外しています（今期${excluded}日／前期${previousExcluded}日）。</p>` : ''}${scope.missing.length > empty + excluded || scope.previous_missing.length > previousEmpty + previousExcluded ? '<p role="status" class="notice">取得が完了していない日を含みます。欠けた日数は集計に含めていません。日次の取得・補完で確認します。</p>' : ''}`;
 }
 
 function metric(label, current, previous, scope) {
@@ -622,6 +625,12 @@ function changedText(entries) {
   return `<dl class="facts">${entries.map(([key, value]) => `<div><dt>${escape(FIELDS[key] ?? key)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;
 }
 
+function searchTechnologySection() {
+  const entries = [...technologyReviews].sort((a, b) => b.reviewedOn.localeCompare(a.reviewedOn));
+  const rows = entries.map(row => `<details class="more"><summary>${escape(row.reviewedOn)}　${escape(row.topic)}　${escape(row.decision)}</summary><p>${escape(row.implementation)}</p><p class="muted">確認方法 ${escape(row.verification)}</p><p><a href="${escape(row.source)}" target="_blank" rel="noopener noreferrer">公式原典を開く</a>${Number.isInteger(row.pullRequest) ? ` ・ <a href="https://github.com/daishiman/senpai-lab/pull/${row.pullRequest}">変更PRを確認</a>` : ''}</p></details>`).join('');
+  return `<section id="search-technology"><h2>SEO・AI検索の技術情報と適用記録</h2><p class="muted">公式更新の確認、採用済み技術、判断理由と実施した確認を時系列で確認できます。</p>${rows}</section>`;
+}
+
 function improvementSection(items, recommendations = []) {
   const active = new Map(list(recommendations).filter(object).map(rec => [rec.id, rec.title]));
   const step = (label, kind, detail) => `<li>${badge(kind, label)}${detail ? `<small>${escape(detail)}</small>` : ''}</li>`;
@@ -673,7 +682,9 @@ function dashboardHeader(snapshot, view, message) {
   const updatedLabel = contactView ? '' : update && !Number.isNaN(update.valueOf()) ? update.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '同期待ち';
   const stale = !update || Number.isNaN(update.valueOf()) || Date.now() - update.valueOf() > 48 * 3600 * 1000 || snapshot?.collection_failed;
   const dataMode = snapshot?.demo ? '<p class="preview-mode" role="status">表示確認用のサンプルデータ</p>' : snapshot?.local ? '<p class="local-mode" role="status">このMacに保存済みの実績と監視記録</p>' : '';
-  const statusHtml = dataMode + (!contactView && (message || stale) ? `<p role="status" class="notice">${escape(message || '最新の分析データは同期待ちです。')} <a href="/admin/analytics/?view=system">稼働状況を確認</a></p>` : '');
+  const gaStart = snapshot?.scopes?.ga4?.comparison_start;
+  const comparisonNotice = date(gaStart) && ['overview','trend','traffic','reach','destinations','audience','journey','actions'].includes(view) ? `<p class="notice">GA4の訪問・クリックの比較基準日 ${escape(gaStart)}。それ以前の本人検証を含む集計は成果に含めていません（今期${list(snapshot.scopes.ga4.collection?.excluded_days).length}日・前期${list(snapshot.scopes.ga4.previous_collection?.excluded_days).length}日を除外）。検索クリックはSearch Consoleの集計で、検索者単位の除外はできません。</p>` : '';
+  const statusHtml = dataMode + comparisonNotice + (!contactView && (message || stale) ? `<p role="status" class="notice">${escape(message || '最新の分析データは同期待ちです。')} <a href="/admin/analytics/?view=system">稼働状況を確認</a></p>` : '');
   return { view, heading: currentPage.title ?? currentPage.label, description: currentPage.description, updatedLabel, statusHtml };
 }
 
@@ -776,7 +787,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'actions': body = interviewSection(insights.owner_interviews) + contactAction(contacts, cases) + actions(recs, ai, notes, recordsByRecommendation(list(insights.improvements).filter(object))); break;
     case 'essence': body = essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object)); break;
     case 'journey': body = renderContentJourney(journey, scopes.ga4); break;
-    case 'improvements': body = improvementSection(list(insights.improvements).filter(object), recs); break;
+    case 'improvements': body = searchTechnologySection() + improvementSection(list(insights.improvements).filter(object), recs); break;
     case 'system': body = systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations) + monitorHistory(snapshot.history ?? insights.history); break;
     default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, catalog);
   }

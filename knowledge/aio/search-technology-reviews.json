@@ -1,0 +1,60 @@
+[
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "Googleの生成AI検索計測の拡張（12月1日・9日）",
+    "source": "https://developers.google.com/search/blog/2026/12/search-console-api-ai-platforms",
+    "decision": "既に反映・継続計測",
+    "implementation": "生成AI面の表示・クリック・CTRを通常検索と区別して、公式APIから取得する既存実装を確認。検索語・平均掲載順位は生成AI面のAPIから推定しない。",
+    "verification": "search_extended.py、週次レポート.py、時間別収集と公式管理画面で生成AI面の表示・クリック指標を確認。生成AI面のクエリグループ・表示シェアは段階提供で、APIの対象外の指標は推定しない。"
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "12月コアアップデートの完了と検索環境",
+    "source": "https://status.search.google.com/incidents/AXrqxXXdtSjj3672ux7X",
+    "decision": "改善PR・効果観測待ち",
+    "implementation": "12月18日の展開完了を考慮し、検索環境や計画の異なる観測から日次改善を生成しないよう共通判定を実装。現行計画で観測を重ね、順位やクリック率の変化と内容の変更を照合する。",
+    "verification": "旧版・計画不一致を含む回帰試験を追加。単発の順位でタイトルを変更しない。",
+    "pullRequest": 84
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "Googleの生成AI検索向け公式指針",
+    "source": "https://developers.google.com/search/docs/fundamentals/ai-optimization-guide",
+    "decision": "既に適合・継続検証",
+    "implementation": "第一に読者の課題と本人の実践を重視し、公開ページの内容・根拠・事業条件を照合する。llms.txtやMarkdownをGoogleの順位施策と見なす変更は行わない。",
+    "verification": "公開設定と34ページの構成を検査し、サービス条件・本文・タイトルの整合性を検収する。"
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "OAI-SearchBotと検索・学習の公開条件",
+    "source": "https://developers.openai.com/api/docs/bots",
+    "decision": "既に適合・効果観測待ち",
+    "implementation": "本番robots.txtを取得し、公開ページのクロール許可と管理・API経路の除外を確認。検索への掲載と学習の方針を個別に扱う。",
+    "verification": "本番robots.txt・公開前の構造検査を照合。AIによる実際の選択や引用は定点観測で確認する。"
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "Bing AI PerformanceとIndexNow",
+    "source": "https://blogs.bing.com/webmaster/2026/2/Introducing-AI-Performance-in-Bing-Webmaster-Tools-Public-Preview/",
+    "decision": "既に反映・継続計測",
+    "implementation": "公式の引用集計と定点AI回答を区別し、実際の公開URL変更だけをIndexNowで通知する既存処理を確認。",
+    "verification": "通知受付、索引登録、順位、AI推薦を別工程として検証する。"
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "AI検索からの流入識別の追加ガイダンス",
+    "source": "https://developers.google.com/search/docs/monitor-debug/identify-google-search-traffic",
+    "decision": "国内向けの対応は要観測",
+    "implementation": "公式文書の英国向けの流入識別パラメータを、日本でのAI検索流入の共通仕様とは扱わない。日本での提供条件と自社サイトの実測が揃えば再評価する。",
+    "verification": "GA4の参照元とSearch Consoleの生成AI面集計をそれぞれ継続取得する。"
+  },
+  {
+    "reviewedOn": "2026-12-22",
+    "topic": "週次の最新検索技術の未取得情報を再確認",
+    "source": "https://developers.google.com/search/updates",
+    "decision": "改善PR",
+    "implementation": "取得失敗した情報源を翌日の処理で再試行し、取得済みの週次資料をそのまま保持する。",
+    "verification": "未取得の情報源のみを再試行し、成功した資料を再取得しない回帰試験を追加。",
+    "pullRequest": 84
+  }
+]

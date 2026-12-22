@@ -47,3 +47,22 @@ class PracticeTests(TestCase):
         self.assertTrue(all(row['changed'] is False for row in later['sources']))
         self.assertNotEqual(practices.weekly_snapshot(NOW, reader, later), later)
         self.assertEqual(len(practices.weekly_snapshot(NOW, reader, {'date': 'invalid'})['sources']), len(practices.WEEKLY))
+
+    def test_weekly_retries_missing_source_without_refetching_successes(self):
+        missed = practices.WEEKLY[0]
+        calls = []
+        def reader(url):
+            calls.append(url)
+            if url == missed:
+                raise OSError('offline')
+            return b'<main>weekly</main>', 'text/html', []
+        first = practices.weekly_snapshot(NOW, reader)
+        calls.clear()
+        def recovered(url):
+            calls.append(url)
+            return b'<main>recovered</main>', 'text/html', []
+        later = practices.weekly_snapshot(NOW + timedelta(days=1), recovered, first)
+        self.assertEqual(calls, [missed])
+        self.assertEqual(later['date'], first['date'])
+        self.assertEqual(later['sources'][0]['status'], 'retrieved')
+        self.assertEqual(later['sources'][1:], first['sources'][1:])

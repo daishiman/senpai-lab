@@ -39,6 +39,35 @@ def ga(sources, **extra):
 
 
 class InsightsTest(unittest.TestCase):
+    def test_ga4_policy_excludes_mixed_days_from_report_trend_and_profile(self):
+        old, clean = date(2026, 12, 22), date(2026, 12, 23)
+        write(self.history.parent / 'monitoring/catalog.json', {'ga4_comparison_policy': {'origin': ORIGIN, 'from': clean.isoformat()}})
+        self.assertIsNone(insights.ga4_comparison_start(self.history, 'https://another.example'))
+        for day, visits in ((old, 99), (clean, 3)):
+            label = day.isoformat()
+            write(self.history / 'daily' / label / 'ga4.json', {
+                'origin': ORIGIN, 'date': label, 'limited': [],
+                'totals': [[[day.strftime('%Y%m%d')], [visits, visits, visits]]],
+                'pages': [[['/'], [visits, visits]]], 'entry': [], 'sources': [], 'events': [[['/', 'google_form_click'], [visits]]],
+                'visitor_profile': {'hours': {'status': 'ok', 'rows': [[['12'], [visits]]]}}, 'timezones': ['Asia/Tokyo']})
+            write(self.history / 'daily' / label / 'overall.json', {'origin': ORIGIN, 'date': label, 'limited': False, 'rows': {'/': [visits, 1]}})
+        with patch.object(knowledge, 'HISTORY', self.history):
+            analysis = knowledge.analyze(ORIGIN, clean, clean)
+        self.assertEqual(analysis['scopes']['ga4']['current']['sessions'], 3)
+        self.assertEqual(analysis['scopes']['ga4']['comparison_start'], clean.isoformat())
+        self.assertIn(old.isoformat(), analysis['scopes']['ga4']['collection']['excluded_days'])
+        self.assertEqual(analysis['scopes']['overall']['current']['/'], [102, 2])
+        self.assertEqual(knowledge.daily_report(self.history, old, ORIGIN, 'ga4')['totals'][0][1][0], 99)
+        trend = insights.daily_trend(ORIGIN, clean, history=self.history)
+        self.assertEqual(trend['sessions'], [None, 3])
+        self.assertEqual(trend['impressions'], [99, 3])
+        profile = insights.build_profile(self.history, ORIGIN, clean, clean)
+        timing = profile['periods']['7']['timing']['weekdays']
+        self.assertEqual(sum(sum(day['slots']) for day in timing), 3)
+        status = insights.system_status(self.history, self.private, ['GA4','Search Console'], analysis, today=clean)
+        self.assertTrue(status['measurement_warming'])
+        self.assertEqual(status['ga4_comparison_start'], clean.isoformat())
+
     def test_brand_description_and_source_review_have_distinct_actions(self):
         source = {'scope':'aio','question_id':'Q101','path':'/services/workflows/',
                   'observations':[{'provider':'codex','question':'SenpAI Labの支援内容は？','official_urls':[]}]}
