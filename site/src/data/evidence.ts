@@ -45,6 +45,26 @@ export const evidence = {
     label: 'note｜子どもと親子でAIに触れる場を作りたいと思った理由',
     url: 'https://note.com/ishida_man/n/ne4ef762504fa',
   },
+  'youtube-initial-consultation': {
+    label: 'YouTube｜AI導入の無料相談で、僕が最初に聞くこと',
+    url: 'https://www.youtube.com/watch?v=iMtZTUjqwMM&t=141s',
+  },
+  'youtube-consultation-preparation': {
+    label: 'YouTube｜無料相談の前に準備すること',
+    url: 'https://www.youtube.com/watch?v=iMtZTUjqwMM&t=339s',
+  },
+  'youtube-consultation-options': {
+    label: 'YouTube｜普段の業務を聞き、既存の方法・開発・研修を考える',
+    url: 'https://www.youtube.com/watch?v=iMtZTUjqwMM&t=182s',
+  },
+  'youtube-existing-or-new': {
+    label: 'YouTube｜今のツールを使うか、新しいAI・仕組みを導入するか',
+    url: 'https://www.youtube.com/watch?v=9KYwHtlAGac&t=198s',
+  },
+  'youtube-company-wide-benefit': {
+    label: 'YouTube｜会社全体の効果と、使う人が覚える負担を考える',
+    url: 'https://www.youtube.com/watch?v=9KYwHtlAGac&t=314s',
+  },
   'youtube-hearing': {
     label: 'YouTube｜現場の一日の流れを聞く',
     url: 'https://www.youtube.com/watch?v=xNku461riB8&t=692s',
