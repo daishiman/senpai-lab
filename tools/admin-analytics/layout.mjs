@@ -55,14 +55,14 @@ export const ADMIN_PAGES = [
     label: '検索',
     group: '検索とクリック',
     title: '検索',
-    description: 'Google検索の表示・クリック・検索語を確認します。',
+    description: '検索からの訪問、掲載順、登録状態、他社情報を確認します。',
   },
   {
     id: 'aio',
     label: 'AI引用',
     group: '検索とクリック',
     title: 'AI引用',
-    description: '地域の依頼先を探すAI・Web検索の日次観測と、Googleの生成AI面の表示・クリックを確認します。',
+    description: 'AIの回答に自社が出ているか、説明が正しいか、出ない理由と次の改善を確認します。',
   },
   {
     id: 'audience',

@@ -335,6 +335,37 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual(visible.call_args.args[:2], (self.history, self.origin))
         model.assert_not_called()
 
+    def test_no_executable_improvement_explains_observed_wait(self):
+        self.analysis['opportunities'] = []
+        self.analysis['scopes']['overall']['missing'] = ['2026-12-19']
+        with patch('improve.analyze', return_value=self.analysis):
+            improve.run(self.origin, self.end)
+        detail = json.loads(self.status_file.read_text())['detail']
+        self.assertIn('検索全体', detail)
+        self.assertIn('1日', detail)
+
+    def test_ga4_warmup_and_recent_page_report_earliest_dates_once(self):
+        from contextlib import redirect_stdout
+        import io
+        self.analysis['opportunities'] = [self.candidate]
+        self.analysis['scopes']['ga4'].update(comparison_start='2026-12-23', end='2026-12-22')
+        prior = self.history / 'improvements' / '2026-12-12' / 'status.json'
+        prior.parent.mkdir(parents=True)
+        prior.write_text(json.dumps({'status': 'updated', 'path': self.path, 'period_end': '2026-12-12'}))
+        daily = {'analysis': self.analysis, 'signals': [], 'settings': {'subscription_only': True}}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            improve.run(self.origin, self.end, daily=daily)
+        result = json.loads(self.status_file.read_text())
+        self.assertEqual(result['status'], 'skipped')
+        self.assertIn('2027-01-03', result['detail'])
+        self.assertIn('2027-01-05', result['detail'])
+        self.assertEqual(output.getvalue(), '')
+        self.analysis['scopes']['ga4']['end'] = '2027-01-05'
+        self.status_file.unlink()
+        improve.run(self.origin, self.end, daily=daily)
+        self.assertNotIn('GA4の14日比較', json.loads(self.status_file.read_text())['detail'])
+
     def test_registration_wait_is_an_intentional_skip(self):
         self.analysis['opportunities'] = []
         signal = {'scope': 'aio', 'path': self.path, 'question_id': 'Q267', 'reason': '同一質問の未掲載',

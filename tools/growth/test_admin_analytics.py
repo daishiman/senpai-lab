@@ -48,6 +48,17 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result['collection']['excluded_days'], ['2026-12-22'])
 
     @patch('admin_analytics.urlopen')
+    def test_excluded_reference_is_synced_with_only_contract_fields(self, opened):
+        self.save_config()
+        reference = {'start': '2026-12-09', 'end': '2026-12-22', 'days': ['2026-12-22'],
+                     'click_destination_days': 1, 'click_destinations': [], 'contact_guide_clicks': 0,
+                     'form_referral_days': 0, 'form_clicks': None}
+        self.analysis['scopes']['ga4']['excluded_reference'] = {**reference, 'internal_notes': 'private'}
+        opened.return_value.__enter__.return_value = io.StringIO('{"success":true}')
+        self.assertTrue(self.run_sync())
+        self.assertEqual(json.loads(opened.call_args.args[0].data)['scopes']['ga4']['excluded_reference'], reference)
+
+    @patch('admin_analytics.urlopen')
     def test_version_three_adds_full_trend_database_status_and_actions_only(self, opened):
         self.save_config()
         opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')

@@ -1,5 +1,8 @@
 """合成集計と署名付きテスト鍵を使い、管理画面のページ切替・狭い幅・認証を実ブラウザーで確認する。"""
 import argparse
+from contextlib import suppress
+import os
+import signal
 import subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -10,7 +13,9 @@ def main():
     parser.add_argument('--node', default='node')
     parser.add_argument('--chrome')
     args = parser.parse_args()
-    server = subprocess.Popen([args.node, str(Path(__file__).with_name('browser-fixture.mjs'))], stdout=subprocess.PIPE, text=True)
+    # nodeが版管理の起動役のときは本体が孫プロセスになる。組ごと止め、検査後にサーバーを残さない。
+    server = subprocess.Popen([args.node, str(Path(__file__).with_name('browser-fixture.mjs'))], stdout=subprocess.PIPE, text=True,
+                              start_new_session=True)
     try:
         url = server.stdout.readline().strip()
         if not url.startswith('http://127.0.0.1:'):
@@ -166,7 +171,8 @@ def main():
             finally:
                 browser.close()
     finally:
-        server.terminate()
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(server.pid, signal.SIGTERM)
         server.wait(timeout=5)
 
 

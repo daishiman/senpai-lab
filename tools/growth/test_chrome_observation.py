@@ -66,18 +66,36 @@ class ChromeObservationTest(unittest.TestCase):
         self.assertEqual(state['records'][0]['error'],bridge.NO_SOURCE)
         self.assertEqual(state['records'][1]['text'],'根拠付き回答')
 
-    def test_no_source_twice_stops_without_retrying_or_hiding_verified_rows(self):
+    def test_no_source_twice_does_not_discard_remaining_questions(self):
         bridge.write(self.job/'request.json',{'provider':'claude-web','texts':['質問A','質問B','質問C'],'expires':500})
         first=self.message('poll')['task']
         self.result(first,{'error':bridge.NO_SOURCE,'diagnostic':'search-and-citation-unconfirmed'})
         second=self.message('poll',now=3)['task']
         self.result(second,{'error':bridge.NO_SOURCE,'diagnostic':'citation-links-unconfirmed'},now=4)
-        self.assertEqual(self.message('poll',now=5),{})
+        third = self.message('poll',now=5)['task']
+        self.assertEqual(third['text'], '質問C')
+        self.result(third, {'text': '根拠付き回答', 'searchVisible': True, 'links': ['https://example.com/']}, now=6)
         state=bridge.read(self.job/'state.json')
         self.assertEqual(state['status'],'partial')
-        self.assertEqual(len(state['records']),2)
-        self.assertIn('2問連続',state['detail'])
+        self.assertEqual(len(state['records']),3)
+        self.assertEqual(state['records'][2]['text'], '根拠付き回答')
         self.assertEqual(bridge.failure_diagnostics(state), '1問目: Web検索表示・引用元URLとも未確認、2問目: 引用元URL未確認')
+
+    def test_answer_completion_failure_keeps_later_question_and_stops_on_login(self):
+        bridge.write(self.job/'request.json',{'provider':'chatgpt-web','texts':['質問A','質問B','質問C','質問D'],'expires':500})
+        task = self.message('poll')['task']
+        self.result(task, {'error': '検索結果の回答完了または出典URLを確認できません',
+                           'diagnostic': 'answer-completion-unconfirmed', 'text': '非確定の回答'})
+        task = self.message('poll', now=3)['task']
+        self.assertEqual(task['text'], '質問B')
+        self.result(task, {'text': '根拠付き回答', 'searchVisible': True, 'links': ['https://example.com/']}, now=4)
+        task = self.message('poll', now=5)['task']
+        self.result(task, {'error':'ログイン・本人確認が必要', 'diagnostic': 'answer-unconfirmed'}, now=6)
+        self.assertEqual(self.message('poll', now=7), {})
+        state = bridge.read(self.job/'state.json')
+        self.assertEqual(state['records'][1]['text'], '根拠付き回答')
+        self.assertNotIn('非確定の回答', json.dumps(state, ensure_ascii=False))
+        self.assertEqual(state['status'], 'partial')
 
     def test_stage_details_survive_failed_observations_without_sensitive_fields(self):
         results = [
@@ -92,7 +110,7 @@ class ChromeObservationTest(unittest.TestCase):
         with patch.object(bridge, 'sleep', side_effect=poll):
             state = bridge.run_request(self.root, 'chatgpt-web', ['質問A', '質問B', '質問C'], 60, lambda rows: None)
         self.assertEqual(state['status'], 'partial')
-        self.assertEqual(len(state['records']), 2)
+        self.assertEqual(len(state['records']), 3)
         self.assertEqual(state['records'][0]['error'], bridge.NO_SOURCE)
         self.assertEqual(state['records'][0]['diagnostic'], 'search-display-unconfirmed')
         self.assertEqual(state['records'][1]['text'], '確認済み回答')
@@ -108,7 +126,7 @@ class ChromeObservationTest(unittest.TestCase):
         self.result(second, {'error': bridge.NO_SOURCE, 'diagnostic': ['secret']}, now=4)
         state = bridge.read(self.job/'state.json')
         self.assertEqual(state['status'], 'partial')
-        self.assertIn('2問連続', state['detail'])
+        self.assertIn('未確認', state['detail'])
         self.assertEqual(bridge.failure_diagnostics(state), '')
         self.assertNotIn('diagnostic', state['records'][0])
         self.assertNotIn('private email@example.com', json.dumps(state))

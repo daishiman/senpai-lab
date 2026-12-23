@@ -61,6 +61,11 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
             if source == 'ga4':
                 if scope.get('comparison_start'):
                     snapshot['scopes'][source]['comparison_start'] = scope['comparison_start']
+                if 'GA4' in configured and scope.get('excluded_reference'):
+                    reference = scope['excluded_reference']
+                    snapshot['scopes'][source]['excluded_reference'] = {
+                        key: deepcopy(reference[key]) for key in ('start', 'end', 'days', 'click_destination_days',
+                            'click_destinations', 'contact_guide_clicks', 'form_referral_days', 'form_clicks')}
                 for period in ('current', 'previous'):
                     metrics = snapshot['scopes'][source][period]
                     if 'GA4' not in configured:

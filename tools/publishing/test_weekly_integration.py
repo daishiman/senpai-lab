@@ -188,7 +188,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual(request.full_url, self.NOTE)
         return self.response(self.NOTE, self.note_page)
 
-    def model_result(self, workspace, prompt, output, *, schema):
+    def model_result(self, workspace, prompt, output, *, schema, raise_on_timeout=False):
         self.assertNotIn('vaultPath', prompt)
         self.assertTrue(workspace.is_dir())
         self.assertFalse(workspace.is_relative_to(self.repo))
@@ -446,6 +446,27 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assert_status('updated')
         self.assertTrue((self.run_dir / 'attempt-history' / previous_attempt / 'review/result.json').is_file())
 
+    def test_owner_hold_reaches_both_models_and_change_stops_publication(self):
+        history = self.repo / 'knowledge/local'
+        hold = {'text': '未確定の催しは掲載しない', 'evidence': '非公開の確認経緯', 'public': False, 'hold': True}
+        weekly.owner_interview.record_facts(history, {'held': hold})
+        prompts = []
+
+        def model(workspace, prompt, output, **kwargs):
+            prompts.append(prompt)
+            if output.parent.name == 'review':
+                weekly.owner_interview.record_facts(history, {'later': {**hold, 'text': '評価中に増えた保留'}})
+            return self.model_result(workspace, prompt, output, **kwargs)
+
+        self.ai.side_effect = model
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertIn('保留した内容が評価中に変更', self.assert_status('failed')['detail'])
+        self.assertEqual(len(prompts), 2)
+        for prompt in prompts:
+            self.assertIn('未確定の催しは掲載しない', prompt)
+            self.assertNotIn('非公開の確認経緯', prompt)
+        self.assert_no_publish()
+
     def test_article_outside_owner_scope_is_not_published(self):
         self.interview_auto_answer = False
         self.assertEqual(self.run_weekly(), 0)
@@ -559,7 +580,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
             '# 投稿文（短文）\n## 投稿1｜型\n**テーマ**: 完成条件を先に決める\n# 投稿文（長文）\n## 目的を先に言葉にする\n', encoding='utf-8')
         prompts = []
         original = self.model_result
-        self.ai.side_effect = lambda workspace, prompt, output, *, schema: (prompts.append(prompt), original(workspace, prompt, output, schema=schema))[1]
+        self.ai.side_effect = lambda workspace, prompt, output, *, schema, raise_on_timeout=False: (prompts.append(prompt), original(workspace, prompt, output, schema=schema))[1]
         self.assertEqual(self.run_weekly(), 0)
         record, = self.read_json(self.readings)
         self.assertEqual(record['weekEnd'], self.END)

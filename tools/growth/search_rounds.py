@@ -958,6 +958,9 @@ def summarize(history, origin, day, root=ROOT):
     for key, row in latest.items():
         row['history'] = timelines[key][-12:]
     daily = read(history / 'search-cycle' / day.isoformat() / 'status.json', {}) or {}
+    if ga4 := daily.get('metrics', {}).get('ga4'):
+        null_unobserved_ga4_metrics(ga4)
+    zero_recorded_search_totals(daily.get('metrics') or {})
     current = [row for key, row in latest.items() if not key[2] and row['id'] in (MONITORED_QUESTION_IDS if row['kind'] == 'ai' else MONITORED_WEB_IDS)]
     legacy = [row for row in latest.values() if row not in current]
     verification = read(history / 'verification/web-ui-search-20261220/status.json', {}) or read(history / 'verification/regional-buyer-search-20261219/status.json', {}) or {}
@@ -1071,6 +1074,22 @@ def repeated_misses(rows):
             yield group
 
 
+def null_unobserved_ga4_metrics(ga4):
+    """保存済みの旧集計も、取得日がゼロなら各指標を未取得にする。"""
+    for period, missing in (('current', 'missing'), ('previous', 'previous_missing')):
+        if len(ga4.get(missing) or []) == 7 and isinstance(ga4.get(period), dict):
+            ga4[period] = dict.fromkeys(ga4[period])
+
+
+def zero_recorded_search_totals(metrics):
+    """全日を取得済みで行がない期間は、未取得ではなく記録0件とする。保存済みの旧集計にも使う。"""
+    for key in ('overall', 'generativeAi'):
+        entry = metrics.get(key) or {}
+        for period, missing in (('current', 'missing'), ('previous', 'previous_missing')):
+            if entry.get(missing) == [] and f'{period}_total' in entry and entry[f'{period}_total'] is None:
+                entry[f'{period}_total'] = [0, 0]
+
+
 def aggregate_metrics(analysis, path):
     """集計の欠測をゼロにしない。ページ、利用者、相談導線の前後を同時に比較する。"""
     result = {}
@@ -1098,7 +1117,10 @@ def aggregate_metrics(analysis, path):
                 if key in ('overall','generativeAi'):
                     measured = [v for v in data.values() if isinstance(v,(tuple,list)) and len(v)==2 and all(isinstance(x,(int,float)) for x in v)]
                     entry[f'{period}_total'] = [sum(v[i] for v in measured) for i in (0,1)] if measured else None
+        if key == 'ga4':
+            null_unobserved_ga4_metrics(entry)
         result[key] = entry
+    zero_recorded_search_totals(result)
     return result
 
 

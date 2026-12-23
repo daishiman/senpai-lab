@@ -77,6 +77,18 @@ def load_summary(history, origin):
                 raise ValueError('集計形式不正')
             result[section].update(row[section])
         result['collected_at'] = row.get('collected_at')
+        # 旧版は検索統計の失敗も接続失敗として保存していた。
+        # 同一試行でサイト所有権とサイトマップ取得まで成立した記録だけを表示時に補正する。
+        connection, registration, sitemap, search = (result[key] for key in ('api_connection', 'registration', 'sitemap', 'search'))
+        checked = connection.get('checked_at')
+        if (connection['status'] == 'error' and checked
+                and registration['status'] == 'verified' and registration.get('site_url') in (origin, origin + '/')
+                and sitemap['status'] in ('observed', 'unavailable')
+                and checked == registration.get('checked_at') == sitemap.get('checked_at') == result['collected_at']
+                and checked != search.get('checked_at')):
+            result['api_connection'] = {'status': 'observed', 'detail': '同一試行の公式サイト・サイトマップ取得で接続を確認', 'checked_at': checked}
+            result['search'] = {**empty_summary(origin)['search'], 'status': 'error', 'checked_at': checked,
+                                'detail': '検索統計の公式取得または応答確認に失敗'}
     except (OSError, ValueError, TypeError, AttributeError):
         result = empty_summary(origin)
         result['api_connection'] = {'status': 'error', 'detail': '保存済みBing記録の確認が必要'}
@@ -180,9 +192,11 @@ def refresh_locked(history, private, origin, now, opener):
             return save_result(history, record, now)
         sites = api_get('GetUserSites', credentials, opener=opener)
         own = [row for row in sites if row.get('Url') in (origin, origin + '/')]
-        if len(own) > 1:
-            raise ValueError('同じサイトの登録が複数あります')
         record['api_connection'] = {'status': 'observed', 'detail': 'Bing公式APIに接続', 'checked_at': at}
+        if len(own) > 1:
+            record['registration'] = {'status': 'error', 'site_url': None,
+                                      'detail': '同じサイトの登録が複数あります', 'checked_at': at}
+            return save_result(history, record, now)
         if not own or own[0].get('IsVerified') is not True:
             state = 'unverified' if own else 'not_registered'
             record['registration'] = {'status': state, 'site_url': own[0]['Url'] if own else None,
@@ -190,14 +204,23 @@ def refresh_locked(history, private, origin, now, opener):
             return save_result(history, record, now)
         site_url = own[0]['Url']
         record['registration'] = {'status': 'verified', 'site_url': site_url, 'detail': '自社サイトの所有権確認済み', 'checked_at': at}
+    except (HTTPError, URLError, OSError, TypeError, ValueError, OverflowError, KeyError) as error:
+        detail = f'HTTP {error.code}' if isinstance(error, HTTPError) else '公式取得または応答確認に失敗'
+        record['api_connection'] = {'status': 'error', 'detail': detail, 'checked_at': at}
+        return save_result(history, record, now)
+    try:
         feeds = api_get('GetFeeds', credentials, site_url, opener)
         sitemap = next((row for row in feeds if row.get('Url') == origin + '/sitemap.xml'), None)
         record['sitemap'] = {'status': 'observed' if sitemap else 'unavailable', 'url': origin + '/sitemap.xml' if sitemap else None,
                              'checked_at': at, 'detail': str(sitemap.get('Status', '状態未確認')) if sitemap else 'Bingに対象サイトマップの登録を確認できない'}
+    except (HTTPError, URLError, OSError, TypeError, ValueError, OverflowError, KeyError):
+        record['sitemap'] = {**empty_summary(origin)['sitemap'], 'status': 'error', 'checked_at': at,
+                             'detail': 'サイトマップの公式取得または応答確認に失敗'}
+    try:
         record['search'] = traffic_summary(api_get('GetRankAndTrafficStats', credentials, site_url, opener), at)
-    except (HTTPError, URLError, OSError, TypeError, ValueError, OverflowError, KeyError) as error:
-        detail = f'HTTP {error.code}' if isinstance(error, HTTPError) else '公式取得または応答確認に失敗'
-        record['api_connection'] = {'status': 'error', 'detail': detail, 'checked_at': at}
+    except (HTTPError, URLError, OSError, TypeError, ValueError, OverflowError, KeyError):
+        record['search'] = {**empty_summary(origin)['search'], 'status': 'error', 'checked_at': at,
+                            'detail': '検索統計の公式取得または応答確認に失敗'}
     return save_result(history, record, now)
 
 

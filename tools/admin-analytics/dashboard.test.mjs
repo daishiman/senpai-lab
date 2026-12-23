@@ -162,7 +162,7 @@ test('検索登録状態の表示で NEUTRAL の区別と未登録理由別の�
     chatgpt_search: {},
     findings: {},
   };
-  const html = page(input, 'aio');
+  const html = page(input, 'search');
   assert.match(html, /Google登録 2\/5件/);
   assert.match(html, /検索結果ロゴ（公開画像）/);
   assert.match(html, /Google検索結果への反映は未確認です/);
@@ -177,15 +177,15 @@ test('検索登録状態の表示で NEUTRAL の区別と未登録理由別の�
   assert.match(html, /検出 - インデックス未登録[\s\S]*?<strong class="tile-value">1<\/strong>/);
   const index = input.insights.aio.visibility.index;
   index.registration_waiting = true;
-  assert.match(page(input, 'aio'), /登録待ち/);
+  assert.match(page(input, 'search'), /登録待ち/);
   index.checks[2].indexing_state = 'INDEXING_STATE_UNSPECIFIED';
   index.checks[2].robots_txt_state = 'DISALLOWED';
   index.checks[2].page_fetch_state = 'PAGE_FETCH_STATE_UNSPECIFIED';
-  assert.match(page(input, 'aio'), /インデックス可否/);
-  assert.match(page(input, 'aio'), /URL が Google に認識されていません<\/td><td[^>]*>未確認<\/td><td[^>]*>拒否<\/td><td[^>]*>未確認/);
+  assert.match(page(input, 'search'), /インデックス可否/);
+  assert.match(page(input, 'search'), /URL が Google に認識されていません<\/td><td[^>]*>未確認<\/td><td[^>]*>拒否<\/td><td[^>]*>未確認/);
   index.registration_waiting = false;
   index.total = 7;
-  assert.match(page(input, 'aio'), /判定未取得[\s\S]*?<strong class="tile-value">2<\/strong>/);
+  assert.match(page(input, 'search'), /判定未取得[\s\S]*?<strong class="tile-value">2<\/strong>/);
 });
 
 test('認証済み管理者のダッシュボードと未接続・障害表示', async () => {
@@ -529,8 +529,8 @@ test('T16: 出典・単位・期間で区別し、Codexの観測をAI Overviews�
   assert.match(console, new RegExp(`<dt>期間</dt><dd>直近7日（${snapshotV2.scopes.generativeAi.end}まで）と前の7日`));
   assert.doesNotMatch(console, /Codexの検索回答|引用された質問|観測日/);
   // 見出しも別々で、「AI Overviews」は否定の説明文の中にだけ出る
-  assert.match(codex, /<h2>Codexへの定点質問（引用観測）<\/h2>/);
-  assert.match(console, /<h2>Google生成AI面（Search Console）<\/h2>/);
+  assert.match(codex, /<h3>Codexへの定点質問（引用観測）<\/h3>/);
+  assert.match(console, /<h3>Google生成AI面（Search Console）<\/h3>/);
   assert.doesNotMatch(html, /<h[1-6][^>]*>[^<]*AI Overviews/);
   assert.equal((html.match(/AI Overviews/g) ?? []).length, (html.match(/AI Overviewsでの表示や引用を直接観測したものではありません/g) ?? []).length);
   // 表の caption も取得元を名乗る
@@ -754,7 +754,7 @@ test('検索の公開・登録、独立AI観測、比較による不足情報を
     web_search:{observed_at:'2026-12-19',condition:'公開検索',observations:[{query_id:'S3',query:'AI',displayed_source_count:3,official_link_observed:true}]},
     findings:{date:'2026-12-19',reference:'セルフアチーブ',items:[{status:'対応必要',title:'顧客事例',observation:'公開例',gap:'測定条件',action:'根拠整理',validation:'再観測',sources:['https://selfachieve.jp/']},{status:'ローカル反映済み',title:'研修',observation:'名称'}]}
   };
-  const rendered = page(input,'aio');
+  const rendered = page(input,'aio') + page(input,'search');
   for (const label of ['Google登録済みURL','判定 2 / 対象 3ページ','サイトマップ登録','要対応','未登録','未確認','対象URLの出典あり','他の公式URLあり','本人の候補順 2番','名称の言及あり・公式URLなし','未観測','セルフアチーブ','測定条件','Google AIによる概要','確認範囲に表示なし']) assert.ok(rendered.includes(label),label);
   assert.match(rendered,/他社&lt;script&gt;/);
   assert.doesNotMatch(rendered,/他社<script>/);
@@ -779,7 +779,7 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
     regional_gsc:[{region:'明石',start:'2026-12-11',end:'2026-12-17',days:7,impressions:null,average_position:null},{region:'神戸',start:'2026-12-11',end:'2026-12-17',days:7,impressions:4,average_position:3.25}],
     focus_results:[{cluster:'明石の業務自動化',path:'/services/workflows/',provider:'claude',observed:3,hits:1,target_hits:1,first:1},{cluster:'未観測の重点',provider:'gemini',observed:0,hits:null,target_hits:null,first:null}],
     latest:[{id:'Q305',query:'業務自動化',provider:'claude',kind:'ai',hit:true,target_hit:true,citation_position:2,history:[]},{id:'S137',query:'明石 AI',provider:'google',kind:'web',hit:true,target_hit:true,position:3,result_count:9,search_context:{account:'signed-in',personalization:'unconfirmed',query_confirmed:true},history:[]}],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
-  const rendered = page(input,'aio');
+  const rendered = page(input,'aio') + page(input,'search');
   for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
   assert.match(rendered,/重点検索の直近7日間の掲載状況/);
   assert.match(rendered,/明石・神戸・兵庫県の上位掲載目標/);
@@ -803,7 +803,7 @@ test('位置指定なしと東京指定のGoogle検索結果を別々に表示�
       {provider:'google',role:'primary',planned:34,observed:34,hits:0}]}],
     latest:[{...row,provider:'google-local',hit:true,position:2,search_context:{...clean,location_method:'no-override',location_text:'明石市、兵庫県 - IP アドレスに基づく'},history:[{date:'2026-12-22',slot:13,target_hit:true,local_hyogo_confirmed:false},{date:'2026-12-23',slot:13,target_hit:true,local_hyogo_confirmed:true},{date:'2026-12-21',slot:13,target_hit:true}]},
       {...row,provider:'google',hit:false,search_context:{...clean,city_requested:'東京',location_method:'simulated-device',location_text:'東京都新宿区 - デバイスに基づく'}}]};
-  const rendered = page(input,'aio');
+  const rendered = page(input,'search');
   assert.match(rendered,/Google通常検索（位置指定なし）/);
   assert.match(rendered,/Google通常検索（東京指定）/);
   assert.match(rendered,/位置指定なし（明石市、兵庫県 - IP アドレスに基づく）/);
@@ -820,8 +820,8 @@ test('1日1回の定点と必要時の追加観測を混同せず、読みもの
     {date:'2026-12-28',slot:13,status:'ok',active:true,mode:'routine',providers:[{provider:'google',role:'primary',planned:14,observed:14,hits:3}]},
     {date:'2026-12-28',slot:19,status:'ok',active:true,mode:'supplemental',providers:[{provider:'google',role:'primary',planned:2,observed:2,hits:1}]}
   ]};
-  const rendered = page(input,'aio');
-  assert.match(rendered,/1日1回の定点検索と日次改善/);
+  const rendered = page(input,'search');
+  assert.match(rendered,/1日1回の予定/);
   assert.match(rendered,/13:00.*14\/14/);
   assert.match(rendered,/19:00.*追加・取得完了.*2\/2/);
   input.insights.essence.schedule = {article_interval:3,next_article:'2026-12-30',theme:'具体的な実践',review_dates:['2027-01-20']};
@@ -913,8 +913,8 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(page(data), /本人ヒアリング 1件が確認待ち/);
   assert.match(actions,/どんな思いですか？/);
   assert.doesNotMatch(actions,/非公開の回答/);
-  const aio = page(data,'aio');
-  assert.match(aio,/自社サービスの説明確認/);
+  const aio = page(data,'aio'), search = page(data,'search');
+  assert.match(aio,/自社サービスの説明は正しいか/);
   assert.match(aio,/説明不足/);
   assert.match(aio,/対象ページの説明を改善検討/);
   const reordered = structuredClone(data);
@@ -931,14 +931,14 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(reobserve,/公式原文を確認済み・回答の再観測待ち/);
   assert.match(reobserve,/事業の説明（誤り）/);
   assert.match(aio,/条件付き推奨/);
-  assert.match(aio,/Bing Webmaster Tools（公式集計）/);
-  assert.match(aio,/認証済み/);
-  assert.match(aio,/検索面合算/);
+  assert.match(search,/Bing検索（Bing Webmaster Toolsの公式集計）/);
+  assert.match(search,/認証済み/);
+  assert.match(search,/検索面合算/);
   assert.match(aio,/集計待ち/);
   data.insights.aio.bing_webmaster.ai_performance = {status:'observed',start:'2026-12-14',end:'2026-12-20',citations:10,grounding_queries:[{label:'AI業務効率化',citations:3}]};
   assert.match(page(data,'aio'),/AI回答の根拠となる検索語 1件/);
-  assert.match(aio,/契約前の確認条件を掲載/);
-  assert.match(aio,/初回の確認内容は何ですか？/);
+  assert.match(search,/契約前の確認条件を掲載/);
+  assert.match(search,/初回の確認内容は何ですか？/);
   assert.match(page(data,'search'),/出典で複数回表示/);
   assert.match(aio,/0\/1件（未判定2）/);
   assert.match(aio,/https:\/\/example.invalid\/source/);
@@ -949,12 +949,12 @@ test('他社情報の優先候補は総未照合件数と再確認を区別し�
   input.insights.aio.cycle = { competitor_candidates: [{url:'https://example.com/', observations:1}],
     competitor_candidates_total: 70, competitor_pending_total: 32,
     competitor_review_queue: [{url:'https://example.com/', reason:'前回照合から30日経過したため再確認', required_categories:[]}] };
-  const html = page(input, 'aio');
+  const html = page(input, 'search');
   assert.match(html, /原文照合・再確認の優先候補/);
   assert.match(html, /未照合・再確認 32件のうち優先 1件/);
   assert.match(html, /前回照合から30日経過したため再確認/);
   delete input.insights.aio.cycle.competitor_pending_total;
-  assert.match(page(input, 'aio'), /優先 1件・全数未確認/);
+  assert.match(page(input, 'search'), /優先 1件・全数未確認/);
 });
 
 

@@ -21,6 +21,20 @@ def search_record(history, day, scope='overall'):
     (folder / f'{scope}.json').write_text(json.dumps({'origin': ORIGIN, 'date': day, 'limited': False, 'rows': {}}))
 
 class ReviewEventTests(TestCase):
+    def test_effect_wait_resolves_only_same_recommendation_evidence(self):
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            row = {'id': 'aio-Q305', 'automation': 'semi', 'title': '引用', 'why': '未掲載', 'evidence': []}
+            record_events(history, {'recommendations': [row]}, '2026-12-22')
+            waiting = {**row, 'blocked': 'recent', 'waiting': {'until': '2027-01-10', 'reason': '更新後の効果観測中'}}
+            self.assertEqual(list(candidates({'recommendations': [waiting]}, '2026-12-23')), [])
+            record_events(history, {'recommendations': [waiting]}, '2026-12-23')
+            result = stored_events(history)['actions:aio-Q305']
+            self.assertEqual(result['status'], 'resolved_review')
+            self.assertIn('効果', result['detail']['resolution']['evidence'])
+            record_events(history, {'recommendations': [row]}, '2027-01-10')
+            self.assertEqual(stored_events(history)['actions:aio-Q305']['status'], 'pending_review')
+
     def test_proven_recovery_completes_only_the_observed_revision(self):
         with TemporaryDirectory() as tmp:
             history = Path(tmp)
@@ -111,6 +125,36 @@ class ReviewEventTests(TestCase):
             resolved = stored_events(history)[f'actions:{key}']['detail']
             self.assertEqual(resolved['revision'], original['revision'])
             self.assertEqual(resolved['resolution']['evidence'], '原典と既存本文を照合')
+
+    def test_reobservation_does_not_move_the_same_revision_start_date(self):
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            row = {'id': 'action', 'automation': 'manual', 'title': '確認', 'why': '未確認'}
+            record_events(history, {'recommendations': [row]}, '2026-12-22')
+            prior = stored_events(history)['actions:action']['detail']
+            record_events(history, {'recommendations': [row]}, '2026-12-23')
+            current = stored_events(history)['actions:action']['detail']
+            self.assertEqual(current['observed_on'], prior['observed_on'])
+            action = {'recommendation_id': 'action', 'status': 'completed', 'detail': '確認済み',
+                      'verification': '該当版を確認', 'review_revision': prior['revision'],
+                      'recorded_at': '2026-12-22T21:00:00+09:00'}
+            record_events(history, {'operator_actions': [action]}, '2026-12-23')
+            self.assertEqual(stored_events(history)['actions:action']['status'], 'resolved_review')
+
+    def test_completion_proof_outside_displayed_actions_is_still_used(self):
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            row = {'id': 'action', 'automation': 'manual', 'title': '確認', 'why': '未確認'}
+            record_events(history, {'recommendations': [row]}, '2026-12-22')
+            event = stored_events(history)['actions:action']['detail']
+            folder = history / 'operations'
+            folder.mkdir()
+            proof = {'recommendation_id': 'action', 'title': '原文照合', 'status': 'completed',
+                     'detail': '確認済み', 'verification': '該当版を確認', 'review_revision': event['revision'],
+                     'recorded_at': '2026-12-22T21:00:00+09:00'}
+            (folder / 'action-proof.json').write_text(json.dumps(proof))
+            record_events(history, {'operator_actions': []}, '2026-12-23')
+            self.assertEqual(stored_events(history)['actions:action']['status'], 'resolved_review')
 
     def test_only_current_revision_can_be_completed_by_an_explicit_action(self):
         with TemporaryDirectory() as tmp:

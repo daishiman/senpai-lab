@@ -73,6 +73,12 @@ def public_facts(history):
     return result
 
 
+def publication_holds(history):
+    """本人が掲載を保留した内容だけを編集・検収へ渡す。確認経緯やほかの非公開事実は渡さない。"""
+    facts = read(history / 'owner-interviews' / 'confirmed.json', {})
+    return [row['text'] for _, row in sorted(facts.items()) if row.get('hold') is True and row.get('public') is False]
+
+
 def record_facts(history, facts):
     """本人が確認した事実を蓄積する。公開を明示した項目だけ生成に使用する。"""
     if not isinstance(facts, dict) or not facts:
@@ -81,6 +87,8 @@ def record_facts(history, facts):
         if (not isinstance(row, dict) or not all(isinstance(row.get(key), str) and row[key].strip()
                                                  for key in ('text', 'evidence')) or type(row.get('public')) is not bool):
             raise ValueError('事実・本人確認の根拠・公開可否が必要です')
+        if type(row.get('hold', False)) is not bool or (row.get('hold') and row['public']):
+            raise ValueError('掲載の保留は、公開しない事実だけに指定してください')
     with locked(history) as folder:
         path = folder / 'confirmed.json'
         write_json(path, {**read(path, {}), **facts})

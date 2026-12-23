@@ -87,6 +87,19 @@ class OwnerInterviewTest(unittest.TestCase):
         self.assertIsNone(interview.approved_context(self.history, {**approved, 'answers': {}}))
         self.assertIsNone(interview.approved_context(self.history, {**approved, 'public_scope': {}}))
 
+    def test_publication_holds_share_only_held_text(self):
+        self.assertEqual(interview.publication_holds(self.history), [])
+        private = {'text': '非公開の事実', 'evidence': '本人確認の経緯', 'public': False}
+        held = {'text': '未確定の催しは掲載しない', 'evidence': '本人確認の経緯', 'public': False, 'hold': True}
+        for value in ({**held, 'hold': 'yes'}, {**held, 'public': True}):
+            with self.assertRaisesRegex(ValueError, '保留'):
+                interview.record_facts(self.history, {'held': value})
+        interview.record_facts(self.history, {'held': held, 'private': private})
+        self.assertEqual(interview.publication_holds(self.history), ['未確定の催しは掲載しない'])
+        self.assertEqual(interview.public_facts(self.history), {})
+        interview.record_facts(self.history, {'held': {**held, 'hold': False}})
+        self.assertEqual(interview.publication_holds(self.history), [])
+
     def test_facts_reused_without_exposing_private_and_changed_facts_revoke(self):
         facts = {'public-1': {'text': '公開の事実', 'evidence': '非公開の確認経緯', 'public': True},
                  'private-1': {'text': '非公開の事実', 'evidence': '本人確認', 'public': False}}

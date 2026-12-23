@@ -463,6 +463,31 @@ def home_cta_key(end):
     return '/ / interest_view_home_form' if end >= form_tracking_start() else '/ / interest_view_home_contact'
 
 
+def excluded_ga_reference(origin, comparison_start, measured_since):
+    """比較開始日前の取得済みの日別実測を、成果集計と別に保持する。"""
+    start = comparison_start - timedelta(days=14)
+    reports = []
+    for offset in range(14):
+        day = start + timedelta(days=offset)
+        try:
+            report = daily_report(HISTORY, day, origin, 'ga4')
+            if any(key[0] == day.strftime('%Y%m%d') for key, _ in report['totals']):
+                reports.append(report)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if not reports:
+        return None
+    totals = sum_ga(reports, measured_since)
+    return {'start': start.isoformat(), 'end': (comparison_start - timedelta(days=1)).isoformat(),
+            'days': [report['date'] for report in reports],
+            'click_destination_days': totals['click_destination_days'],
+            'click_destinations': totals['click_destinations'],
+            'contact_guide_clicks': int(sum(count for name, count in totals['events'].items()
+                                           if name.endswith(' / contact_guide_click'))),
+            'form_referral_days': totals['form_referral_days'],
+            'form_clicks': int(totals['form_clicks']) if totals['form_clicks'] is not None else None}
+
+
 def analyze(origin, end, ga_end=None):
     result = {'origin': origin, 'end': end.isoformat(), 'scopes': {}, 'opportunities': []}
     for scope in ('overall', 'generativeAi', 'ga4', 'queries'):
@@ -484,6 +509,8 @@ def analyze(origin, end, ga_end=None):
             result['scopes'][scope].update(collection=collection, previous_collection=previous_collection)
             if comparison_start := ga4_comparison_start(HISTORY, origin):
                 result['scopes'][scope]['comparison_start'] = comparison_start.isoformat()
+                if reference := excluded_ga_reference(origin, comparison_start, measured_since):
+                    result['scopes'][scope]['excluded_reference'] = reference
         if missing or previous_missing or scope == 'queries':
             continue
         if scope == 'ga4':

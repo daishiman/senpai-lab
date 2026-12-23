@@ -125,6 +125,20 @@ class DailySourcesTest(unittest.TestCase):
         self.assertEqual([source['url'] for source in result['sources']], [readable['url']])
         self.assertEqual(len(result['missing']), 2)
 
+    def test_video_identity_failure_describes_needed_source_without_error_text(self):
+        video = published('youtube', 1)
+        note = published('note', 2)
+        with patch.object(daily, 'publication_profiles', return_value=PROFILES), \
+                patch.object(daily, 'collect_posts', return_value=({'youtube': [video], 'note': [note]}, [])), \
+                patch.object(daily, 'note_index', return_value=({}, {})), \
+                patch('weekly_readings.youtube_text', side_effect=ValueError('private')), \
+                patch('weekly_readings.note_text', return_value='確認済み公開記事'):
+            result = daily.collect_latest(VAULT, NOW)
+        reason = result['missing'][0]['reason']
+        self.assertIn('文字起こし', reason)
+        self.assertNotIn('private', reason)
+        self.assertEqual(result['media']['note']['confirmed_count'], 1)
+
     def test_vault_read_failure_does_not_leak_path_or_stop_note(self):
         video = published('youtube', 1)
         note = published('note', 2)

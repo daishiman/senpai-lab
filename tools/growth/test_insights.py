@@ -68,6 +68,29 @@ class InsightsTest(unittest.TestCase):
         self.assertTrue(status['measurement_warming'])
         self.assertEqual(status['ga4_comparison_start'], clean.isoformat())
 
+    def test_excluded_reference_retains_only_observed_clicks(self):
+        clean = date(2026, 12, 23)
+        write(self.history.parent / 'monitoring/catalog.json', {'ga4_comparison_policy': {'origin': ORIGIN, 'from': clean.isoformat()}})
+        for day, count in ((date(2026, 12, 8), 99), (date(2026, 12, 20), 9), (date(2026, 12, 22), 18), (clean, 3)):
+            write(self.history / 'daily' / day.isoformat() / 'ga4.json', {
+                'origin': ORIGIN, 'date': day.isoformat(), 'limited': [],
+                'totals': [[[day.strftime('%Y%m%d')], [count]]],
+                'pages': [], 'entry': [], 'sources': [], 'events': [[['/', 'contact_guide_click'], [1]]],
+                'destination_status': 'available', 'destination_limited': False,
+                'click_destinations': [[['/', 'contact_guide_click', '/contact/'], [count]]],
+                'form_referrals_status': 'available' if day.day == 22 else 'unavailable',
+                'form_referrals': [[['/', 'direct'], [2]]]})
+        data = knowledge.analyze(ORIGIN, clean, clean)['scopes']['ga4']
+        reference = data['excluded_reference']
+        self.assertEqual(reference['days'], ['2026-12-20', '2026-12-22'])
+        self.assertEqual(reference['click_destinations'], [{'source': '/', 'event': 'contact_guide_click', 'destination': '/contact/', 'clicks': 27}])
+        self.assertEqual(reference['click_destination_days'], 2)
+        self.assertEqual(reference['contact_guide_clicks'], 2)
+        self.assertEqual(reference['form_referral_days'], 1)
+        self.assertEqual(reference['form_clicks'], 2)
+        self.assertEqual(data['current']['sessions'], 3)
+        self.assertEqual(data['current']['click_destinations'][0]['clicks'], 3)
+
     def test_brand_description_and_source_review_have_distinct_actions(self):
         source = {'scope':'aio','question_id':'Q101','path':'/services/workflows/',
                   'observations':[{'provider':'codex','question':'SenpAI Labの支援内容は？','official_urls':[]}]}
@@ -1054,6 +1077,8 @@ class InsightsTest(unittest.TestCase):
         self.assertTrue(workflows.startswith('ctr-') and len(workflows) == 12)
         rows = {target['id']: target['recommendation'] for target in targets}
         self.assertIn('効果測定待ち', rows[workflows]['how'])
+        self.assertEqual(rows[workflows]['waiting']['until'], (END + timedelta(days=1)).isoformat())
+        self.assertNotIn('waiting', rows[about])
         self.assertIn('自動改善の対象外', rows[about]['how'])
         self.assertNotIn('日次の自動改善で', rows[workflows]['how'])
         self.assertNotIn('日次の自動改善で', rows[about]['how'])
@@ -1141,6 +1166,19 @@ class InsightsTest(unittest.TestCase):
         ids = {row['id'] for row in result['recommendations']}
         self.assertIn('aio-Q265', ids)
         self.assertNotIn('aio-Q271', ids)
+
+    def test_observation_comment_uses_the_same_provider_names_as_the_admin_page(self):
+        run = {'date': '2026-12-23', 'slot': 19, 'status': 'partial', 'finished_at': '2026-12-23T19:21:00+09:00',
+               'providers': [{'provider': 'chatgpt-web', 'role': 'primary', 'observed': 0, 'planned': 10},
+                             {'provider': 'web', 'role': 'fallback', 'observed': 35, 'planned': 35}],
+               'failures': {'google-local': '本人確認が必要', 'gemini-Q305': '指定が必要', 'unknown': '不明'}}
+        row = insights.observed_operation_comments({'runs': [run]}, {})[0]
+        self.assertEqual(row['detail'], 'ChatGPT 0/10件・Web検索（検索ツール） 35/35件')
+        self.assertEqual(row['verification'], 'Google通常検索（位置指定なし）：本人確認が必要。Gemini CLI（質問 Q305）：指定が必要。unknown：不明')
+        # 画面側の名前と食い違えば、同じ媒体が別物に見える。
+        page = (Path(insights.__file__).resolve().parents[1] / 'admin-analytics/discovery-summary.mjs').read_text(encoding='utf-8')
+        for name, label in insights.PROVIDER_NAMES.items():
+            self.assertRegex(page, rf"(?:'{name}'|\b{name}): '{label}'")
 
     def test_plain_text_is_single_line_and_escaped(self):
         self.assertEqual(insights.plain('a\n`b` <c> [d] *e* _f_', 100), 'a ｀b｀ ＜c＞ ［d］ ＊e＊ ＿f＿')

@@ -16,7 +16,7 @@ from knowledge import save
 from monitor_common import JST, write_json
 from search_rounds import (settings, round_capture, summarize, daily_candidates, aggregate_metrics,
                            allowed, read, round_records)
-from ai_review import subscription_env
+from ai_review import AIReviewUnavailable, AIReviewExecutionError, subscription_env
 from search_visibility import summary as visibility_summary
 import brand_service_review
 from search_practices import snapshot as practice_snapshot
@@ -47,10 +47,10 @@ def daily_ai_json(folder, prompt, schema, config, *, provider=None):
                 write_json(folder / 'provider.json', {'provider': 'codex', 'auth': '通常サブスクリプション'})
             return data
         if provider == 'codex':
-            raise ValueError(detail)
+            raise AIReviewUnavailable(detail)
     permitted, detail = allowed('claude', config)
     if not permitted:
-        raise ValueError(detail)
+        raise AIReviewUnavailable(detail)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     write_json(folder / 'schema.json', schema)
     with TemporaryDirectory(prefix='senpai-search-review-') as isolated:
@@ -61,7 +61,7 @@ def daily_ai_json(folder, prompt, schema, config, *, provider=None):
         process = subprocess.run(cmd, input=prompt, text=True, cwd=isolated, env=subscription_env(),
                                  capture_output=True, timeout=240)
     if process.returncode:
-        raise ValueError('Claudeの通常利用枠で構造化された改善・評価結果を取得できません')
+        raise AIReviewExecutionError('Claudeの通常利用枠で構造化された改善・評価結果を取得できません')
     result = json.loads(process.stdout)
     data = result.get('structured_output')
     if not isinstance(data, dict) or result.get('is_error'):
@@ -303,6 +303,7 @@ def reconcile_published_editorial(history, origin, now):
 def review_publications(history, private, origin, now, snapshot, analysis, signals, *, prepare_only=False, retry=False):
     from daily_editorial import review_day
     from weekly_readings import business_context
+    from owner_interview import publication_holds
     folder = history / 'search-cycle' / now.date().isoformat() / 'editorial'
     config = settings(private)
     if not prepare_only:
@@ -332,7 +333,8 @@ def review_publications(history, private, origin, now, snapshot, analysis, signa
                 except PUBLICATION_ERRORS as error:
                     record_editorial_error(folder, now, f'既存公開ページの照合待ち（{type(error).__name__}）')
         result = review_day(folder, snapshot, candidates, pages, generator,
-                            previous=previous[-30:], business=business_context(), retry=retry)
+                            previous=previous[-30:], retry=retry,
+                            business={**business_context(), 'publication_holds': publication_holds(history)})
     if result.get('status') == 'ready' or (result.get('status') == 'skipped' and result.get('review')):
         if verified_editorial_attempt(folder, result):
             result['reviewed_by'] = ['codex', 'claude']
@@ -376,8 +378,10 @@ def evaluate_service_answers(root, history, origin, now, config):
                 record = read(folder / f'{provider}-{identifier}.json')
                 if isinstance(record, dict) and record.get('AI') == provider and record.get('質問') == questions(root)[identifier]['質問']:
                     records.append(record)
-    return brand_service_review.review_day(root, history, origin, now.date(), records,
+    report = brand_service_review.review_day(root, history, origin, now.date(), records,
         lambda folder, prompt, schema: daily_ai_json(folder, prompt, schema, config))
+    brand_service_review.confirm_sources(root, history, origin, now.date(), report)
+    return report
 
 
 def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False, publications=None):

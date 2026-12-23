@@ -172,9 +172,11 @@ class CycleTest(unittest.TestCase):
         status = {'provider_questions':{'codex':['Q101'],'claude':['Q101'],'grok':['Q101'],'gemini':['Q102']}}
         with patch.object(c,'round_records',return_value=[(folder,status)]), \
                 patch('aio_observations.questions',return_value={'Q101':{'質問':question}}), \
-                patch.object(c.brand_service_review,'review_day',return_value={'status':'reviewed'}) as run:
+                patch.object(c.brand_service_review,'review_day',return_value={'status':'reviewed'}) as run, \
+                patch.object(c.brand_service_review,'confirm_sources') as confirm:
             self.assertEqual(c.evaluate_service_answers(self.path,self.history,ORIGIN,NOW,CONF),{'status':'reviewed'})
         self.assertEqual(run.call_args.args[4],[record])
+        confirm.assert_called_once_with(self.path,self.history,ORIGIN,NOW.date(),{'status':'reviewed'})
 
     def test_explicit_provider_does_not_replace_independent_evaluation(self):
         where=self.path/'codex'
@@ -274,6 +276,33 @@ class CycleTest(unittest.TestCase):
             again=c.review_publications(self.history,self.private,ORIGIN,NOW.replace(hour=22),snapshot,self.analysis,[])
             self.assertEqual(again['status'],'published')
             self.assertEqual(model.call_count,2)
+
+    def test_owner_hold_reaches_editor_and_reviewer_without_private_evidence(self):
+        snapshot,proposal,review=self.publication_fixture()
+        from owner_interview import record_facts
+        record_facts(self.history,{
+            'held':{'text':'未確定の催しは掲載しない','evidence':'非公開の確認経緯','public':False,'hold':True},
+            'private':{'text':'別の非公開事実','evidence':'本人確認','public':False}})
+        prompts=[]
+        def generate(where,prompt,schema,config,provider=None):
+            prompts.append(prompt)
+            where.mkdir(parents=True,exist_ok=True)
+            value=proposal if provider=='codex' else review
+            write_json(where/'result.json',value)
+            write_json(where/'provider.json',{'provider':provider})
+            return value
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'allowed',return_value=(True,'許可')), \
+                patch.object(c,'publication_pages',return_value={'/articles/example/':{'title':'既存記事','content':'現在の説明です。','faq':[]}}), \
+                patch.object(c,'publication_candidates',return_value=[{'id':'r1','path':'/articles/example/'}]), \
+                patch.object(c,'daily_ai_json',side_effect=generate),patch.object(c,'reconcile_published_editorial'):
+            c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
+        self.assertEqual(len(prompts),2)
+        for prompt in prompts:
+            instruction,context=prompt.rsplit('\n',1)
+            self.assertIn('publication_holds',instruction)
+            self.assertEqual(json.loads(context)['business']['publication_holds'],['未確定の催しは掲載しない'])
+            self.assertNotIn('非公開の確認経緯',prompt)
+            self.assertNotIn('別の非公開事実',prompt)
 
     def test_mismatched_provider_or_result_cannot_be_exported_as_ready(self):
         snapshot,proposal,review=self.publication_fixture()
