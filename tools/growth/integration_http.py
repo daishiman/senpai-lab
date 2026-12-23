@@ -4,6 +4,9 @@ import json
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+# 既定の「Python-urllib」はCloudflareがアプリへ届く前に403（error code: 1010）で止める。
+USER_AGENT = 'senpai-lab-contact-sync/1.0'
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -12,7 +15,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def request_json(url, headers, data=None, *, timeout=25, max_response_bytes=None):
-    request = Request(url, headers=headers, data=data)
+    request = Request(url, headers={'User-Agent': USER_AGENT, **headers}, data=data)
     with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
         if max_response_bytes is None:
             result = json.load(response)
