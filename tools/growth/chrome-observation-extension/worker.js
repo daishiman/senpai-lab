@@ -1,12 +1,16 @@
 /* 現在の仕事用プロファイルで、拡張機能自身が作成した検索タブだけを操作する。 */
 const HOST = 'com.senpai.search_observations';
 const APPS = {
-  'chatgpt-web': ['https://chatgpt.com/', '[data-message-author-role="assistant"]'],
-  'gemini-web': ['https://gemini.google.com/app', 'model-response, [data-test-id="model-response"]'],
+  'chatgpt-web': ['https://chatgpt.com/', '[data-message-author-role="assistant"], [data-markdown-text-style="assistant-message"]'],
+  'gemini-web': ['https://gemini.google.com/app', 'model-response, model-response message-content, [data-test-id="model-response"]'],
   'claude-web': ['https://claude.ai/new', '[data-testid="assistant-message"], [data-is-streaming="false"] .standard-markdown, .font-claude-message'],
-  'grok-web': ['https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-testid="assistant-message"]'],
+  'grok-web': ['https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-response-markdown]'],
   'copilot-web': ['https://copilot.com/', '[data-content="ai-message"], [data-message-author-role="assistant"], [data-testid="assistant-message"], [data-testid="copilot-response"], cib-message-group[source="bot"]'],
 };
+// 背景タブでは会話欄を描かないため、生成の終了後に自分のタブを一度だけ読み込み直す媒体。
+const RELOAD_AFTER_ANSWER = new Set(['claude-web']);
+// 質問1件の上限。入力・送信・引用確認の待ち時間を足しても、ホスト側の占有期限（190秒）に収める。
+const ANSWER_SECONDS = 140;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function observationFailure(message, diagnostic) {
@@ -36,7 +40,9 @@ function answerDiagnostic(result, stable) {
 
 // この関数は検索タブにだけ注入する。外部ページの文言から操作を決めたり、認証情報を読み出したりしない。
 function observe(operation, argument) {
-  const visible = element => element?.getClientRects().length && getComputedStyle(element).visibility !== 'hidden';
+  // 背景タブではGeminiの表示演出が進まない。回答内で演出の順番を待つ要素だけは、画面にある内容として扱う。
+  const awaitingReveal = element => location.hostname === 'gemini.google.com' && !!element.closest('model-response .pending');
+  const visible = element => element && (awaitingReveal(element) || element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden');
   const isCopilot = ['copilot.com', 'copilot.microsoft.com'].includes(location.hostname);
   const elements = (selector, root = document) => {
     const found = [...root.querySelectorAll(selector)].filter(visible);
@@ -61,6 +67,9 @@ function observe(operation, argument) {
   }
   if (operation === 'google' || operation === 'ai-mode-link') {
     const account = elements('a[aria-label], button[aria-label], [role="button"][aria-label]').find(el => /Google\s*(?:アカウント|Account)/i.test(el.getAttribute('aria-label')));
+    if (!account && elements('a, button, [role="button"]').some(el => /^(ログイン|Sign in)$/i.test(el.innerText?.trim()))) {
+      return {error: '仕事用ChromeでGoogleへのログインが必要です'};
+    }
     // ChromeプロファイルとGoogle検索画面の両方で仕事用アカウントの一致を要求。
     if (!account || !label(account).toLowerCase().includes(argument.toLowerCase())) return {accountConfirmed: false};
     if (operation === 'ai-mode-link') {
@@ -118,17 +127,25 @@ function observe(operation, argument) {
     return {sent: true};
   }
   if (operation === 'answer') {
+    const generating = elements('button, [role="button"]').some(el => /生成を停止|(?:応答|回答)を停止|Stop generating|Stop response/i.test(label(el))
+      || [el.getAttribute('aria-label'), el.innerText].some(text => /^(?:停止|Stop)$/i.test(text?.trim() || '')));
     const answer = elements(argument).at(-1);
-    if (!answer) return {};
+    if (!answer) return {generating};
     const searchMark = /Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|Sources|Citations|出典|ソース/i;
     const response = answer.closest('[data-message-author-role="assistant"], model-response, [data-testid="assistant-message"], [data-test-id="model-response"]') || answer;
     const inResponse = elements('button, [role="button"], [data-testid*="search"], [data-test-id*="search"], [data-testid*="citation"]', response)
       .filter(el => !el.closest('form, [contenteditable="true"], [data-testid*="composer"]') && !el.hasAttribute('aria-pressed'));
-    const explicitCitation = inResponse.some(el => /citation|cite-source|source-citation|引用|出典/i.test(`${el.getAttribute('data-testid') || ''} ${el.getAttribute('aria-label') || ''}`));
+    const citationMark = [...response.querySelectorAll('[data-citations], [class*="citation-end-"]')].some(visible);
+    const explicitCitation = citationMark || inResponse.some(el => /citation|cite-source|source-citation|引用|出典/i.test(`${el.getAttribute('data-testid') || ''} ${el.getAttribute('aria-label') || ''}`));
     const copilotCitation = isCopilot && elements('[data-testid*="citation" i], [data-testid*="source" i], [aria-label*="citation" i], [aria-label*="source" i], [aria-label*="出典"], [aria-label*="引用"]', response).length > 0;
     const searchVisible = isCopilot ? copilotCitation : explicitCitation || inResponse.some(el => searchMark.test(label(el)));
-    const generating = elements('button, [role="button"]').some(el => /生成を停止|Stop generating|Stop response/i.test(label(el)));
-    return {text: answer.innerText?.trim(), links: links(answer), searchVisible, generating, ...(isCopilot ? {citationProof: copilotCitation} : {})};
+    let text = answer.innerText;
+    if ([...answer.querySelectorAll('*')].some(awaitingReveal)) {
+      const copy = answer.cloneNode(true);
+      for (const block of copy.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, tr, br')) block.after('\n');
+      text = copy.textContent.replace(/\s*\n\s*/g, '\n');
+    }
+    return {text: text?.trim(), links: links(answer), searchVisible, generating, ...(isCopilot ? {citationProof: copilotCitation} : {})};
   }
   if (operation === 'open-citation') {
     const answer = elements(argument).at(-1);
@@ -186,14 +203,25 @@ async function until(tabId, operation, argument, predicate, seconds) {
   throw observationFailure('検索画面・回答・アカウントを確認できません', operationDiagnostic(operation, result));
 }
 
-async function stableAnswer(tabId, operation, argument, seconds) {
-  let previous = '', stable = 0, citationChecked = false;
+async function reloadTab(tabId) {
+  try { await chrome.tabs.reload(tabId); }
+  catch (_) { throw observationFailure('検索タブを確認できません', 'answer-unconfirmed'); }
+}
+
+async function stableAnswer(tabId, operation, argument, seconds, reloadable = false) {
+  let previous = '', stable = 0, citationChecked = false, idle = 0;
   let result = {};
   const deadline = Date.now() + seconds * 1000;
   do {
     try { result = await probe(tabId, operation, argument); }
     catch (error) { throw observationFailure(error.message, answerDiagnostic(result, stable)); }
     const text = result.text || '';
+    // 生成が終わっても会話欄が現れない状態が5回続いたときだけ、一度読み込み直す。
+    idle = !text && result.generating === false ? idle + 1 : 0;
+    if (reloadable && idle >= 5) {
+      reloadable = false;
+      await reloadTab(tabId);
+    }
     stable = text && text === previous && !result.generating ? stable + 1 : 0;
     previous = text;
     if (stable >= 5 && text.length >= 80) {
@@ -257,7 +285,7 @@ async function runTask(task, account) {
     }
     await until(tab.id, 'input', task.text, result => result.filled, 20);
     await until(tab.id, 'send', '', result => result.sent, 15);
-    return await stableAnswer(tab.id, 'answer', app[1], 120);
+    return await stableAnswer(tab.id, 'answer', app[1], ANSWER_SECONDS, RELOAD_AFTER_ANSWER.has(task.provider));
   } finally {
     // この拡張が作ったタブだけを閉じる。利用者が元から開いていたタブに触れない。
     await chrome.tabs.remove(tab.id).catch(() => {});
