@@ -112,10 +112,12 @@ const entity = {
 
   <SectionBand tone="surface-alt">
     <section id="person" class="profile" aria-labelledby="profile-title">
-      <ProfilePhoto sizes="(max-width: 560px) 80px, (max-width: 900px) 124px, 152px" />
-      <div>
+      <ProfilePhoto sizes="(max-width: 640px) 26vw, (max-width: 1199px) 152px, 208px" />
+      <div class="profile-identity">
         <p class="profile-label">代表</p>
         <h2 id="profile-title"><ProfileName /></h2>
+      </div>
+      <div class="profile-story">
         <p><PhraseText text="建設業の現場管理とソフトウェア開発を経験してきました。普段の仕事でAIを試し、うまくいかなかった理由まで振り返り、改善の過程をYouTubeやnoteで発信しています。" /></p>
         <p>明石で仕事にAIを活用する勉強会・交流会を続けており、<SiteLink class="text-link" href={workPath('akashi-training-announcements')}>地域メディアの掲載・開催記録</SiteLink>もご覧いただけます。</p>
       </div>
@@ -237,14 +239,32 @@ const entity = {
 
   .profile {
     display: grid;
-    grid-template-columns: clamp(5rem, 14vw, 9.5rem) minmax(0, 1fr) auto;
-    align-items: center;
-    gap: .75rem clamp(1rem, 3vw, 2.5rem);
+    grid-template-columns: 9.5rem minmax(0, 1fr);
+    grid-template-areas: "photo identity" "photo story" "links links";
+    grid-template-rows: auto 1fr auto;
+    align-items: start;
+    gap: 1rem clamp(1.1rem, 3vw, 3rem);
   }
-  .profile h2 { margin-bottom: .35rem; }
-  .profile p { margin: 0; }
-  .profile-label { font-size: var(--type-label); color: var(--muted); }
-  .profile-links { grid-area: 1 / 3; display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); column-gap: 1.5rem; justify-items: start; }
+  .profile > :global(img) { grid-area: photo; }
+  .profile-identity { grid-area: identity; min-width: 0; }
+  .profile-label { margin: 0 0 .6rem; font-size: var(--type-label); font-weight: 600; line-height: 1.5; color: var(--muted); }
+  .profile h2 { margin: 0; }
+  .profile-story { grid-area: story; min-width: 0; }
+  .profile-story p { margin: 0; }
+  .profile-story p + p { margin-top: .75rem; }
+  /* 文中のリンクは本文と一緒に折り返す。 */
+  .profile-story :global(.text-link) { display: inline; }
+  .profile-links {
+    grid-area: links;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    column-gap: 1.5rem;
+    justify-items: stretch;
+    min-width: 0;
+    padding-top: .75rem;
+    border-top: 1px solid var(--border);
+  }
+  .profile-links :global(.text-link) { justify-content: space-between; padding-block: .4rem; line-height: 1.55; word-break: auto-phrase; }
 
   .home-columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); gap: clamp(1.25rem, 4vw, 3.75rem); }
   .home-columns > :global(*) { min-width: 0; }
@@ -276,10 +296,29 @@ const entity = {
     .service-links a { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; column-gap: 1.3rem; }
     .service-description { grid-area: 1 / 2 / 3 / 3; align-self: center; }
     .service-links .motion-arrow { grid-area: 1 / 3 / 3 / 4; }
+    .profile {
+      grid-template-columns: clamp(9.5rem, 13vw, 13rem) minmax(0, var(--prose-measure)) minmax(19rem, 1fr);
+      grid-template-areas: "photo identity links" "photo story links";
+      grid-template-rows: auto 1fr;
+    }
+    .profile-links {
+      grid-template-columns: minmax(0, 1fr);
+      max-inline-size: 29rem;
+      align-self: stretch;
+      align-content: start;
+      padding-block: 0;
+      padding-inline-start: clamp(1.1rem, 2.5vw, 2.5rem);
+      border-top: 0;
+      border-inline-start: 1px solid var(--border);
+    }
   }
-  @media (max-width: 899px) {
-    .profile { grid-template-columns: clamp(5rem, 17vw, 7.75rem) minmax(0, 1fr); }
-    .profile-links { grid-area: auto / 1 / auto / -1; display: flex; flex-wrap: wrap; gap: 0 1.35rem; }
+  @media (max-width: 640px) {
+    .profile {
+      grid-template-columns: clamp(5.5rem, 26vw, 8rem) minmax(0, 1fr);
+      grid-template-areas: "photo identity" "story story" "links links";
+      grid-template-rows: auto;
+    }
+    .profile-identity { align-self: center; }
   }
   @media (max-width: 1023px) {
     .home-columns { grid-template-columns: 1fr; }

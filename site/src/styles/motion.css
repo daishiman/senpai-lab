@@ -4,3 +4,36 @@
 .primary-nav a, .primary-nav summary, a.topic, .service-links a {
   transition: background-color var(--motion-quick) ease, color var(--motion-quick) ease, border-color var(--motion-quick) ease;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 光は文字の背後に収め、ボタンの寸法や操作領域を変えない。 */
+  :is(.action, .nav-contact, .dock-contact) {
+    position: relative;
+    isolation: isolate;
+  }
+  :is(.action, .nav-contact, .dock-contact)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background: linear-gradient(110deg, transparent 43%, rgb(255 255 255 / .18) 49%, color-mix(in srgb, var(--accent) 14%, transparent) 52%, transparent 57%) no-repeat;
+    background-size: 300% 100%;
+    background-position: 100% 0;
+  }
+  :is(.action, .nav-contact, .dock-contact):focus-visible::after {
+    animation: cta-sheen 550ms ease-out both;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    /* ホバー中に対象が移動すると、輪郭上で再生が繰り返される。 */
+    .action:hover:not(:active) { transform: none; }
+    :is(.action, .nav-contact, .dock-contact):hover::after {
+      animation: cta-sheen 550ms ease-out both;
+    }
+  }
+}
+
+@keyframes cta-sheen {
+  to { background-position: 0 0; }
+}
