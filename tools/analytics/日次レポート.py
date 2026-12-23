@@ -24,6 +24,7 @@ from 週次レポート import (
 
 CATALOG = Path(__file__).resolve().parents[2] / "site/src/data/interest.json"
 sys.path.insert(0, str(CATALOG.parents[3] / 'tools/growth'))
+from traffic_quality import QUALITY_REPORTS, assess_day, collect_traffic_quality
 from visitor_profile import collect_ga_profile
 
 SCOPE = {
@@ -165,7 +166,7 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
             if error.code not in (400, 403, 404):
                 raise
         del limited[referral_start:]
-    data["visitor_profile"] = collect_ga_profile(report, limited)
+    data["visitor_profile"] = {**collect_ga_profile(report, limited), **collect_traffic_quality(report, limited)}
     return data
 
 
@@ -218,6 +219,8 @@ def render(day, origin, data, catalog):
         "channel_landings": "チャネルと入口ページ", "source_landings": "流入元・経路と入口ページ",
     }
     for key, record in data.get("visitor_profile", {}).items():
+        if key in QUALITY_REPORTS:
+            continue
         title = profile_labels[key]
         if record["status"] != "ok":
             lines.extend(["", f"- {title}　" + {"no_rows": "取得行なし", "limited": "取得制限あり"}.get(record["status"], "取得未確認")])
@@ -231,6 +234,24 @@ def render(day, origin, data, catalog):
             (safe_cell(" / ".join(keys)), int(counts[0]), int(counts[1]))
             for keys, counts in record["rows"][:20]
         ])
+    for key, label in (("quality_channels", "流入チャネル"), ("quality_environments", "国・OS・ブラウザ・言語")):
+        if key not in data.get("visitor_profile", {}):
+            continue
+        title = f"ボット混入の点検（{label}別）"
+        quality = assess_day(data, key)
+        if quality["status"] != "ok":
+            lines.extend(["", f"- {title}　" + {"no_rows": "取得行なし", "limited": "取得制限あり"}.get(quality["status"], "取得未確認")])
+            continue
+        if quality["flagged"]:
+            table(title, ("区分", "判定", "兆候と根拠", "訪問", "閲覧"), [
+                (safe_cell(" / ".join(row["keys"])), row["verdict"],
+                 "、".join(f'{sign["label"]}（{sign["evidence"]}）' for sign in row["signs"]),
+                 f'{row["sessions"]:g}（{row["session_share"]:.0%}）', f'{row["views"]:g}（{row["view_share"]:.0%}）')
+                for row in quality["flagged"]
+            ])
+        else:
+            lines.extend(["", f"- {title}　兆候のある区分なし"])
+        lines.append(f'\n{quality["checked"]}区分のうち{quality["insufficient"]}区分は20訪問未満のため、滞在・反応率の割合では判定していません。')
     for key, title, metric in (("landing_sources", "入口ページ別の流入元", "セッション"),
                                ("page_sources", "閲覧ページ別のセッション流入元", "閲覧回数")):
         table(title, ("ページ", "流入元", "経路", metric), [

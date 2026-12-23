@@ -144,6 +144,27 @@ class DailyReportTest(unittest.TestCase):
                      "実測クリック先", "/contact/ | 3"):
             self.assertIn(text, output)
 
+    def test_bot_check_shows_evidence_and_keeps_totals(self):
+        def fetch(endpoint, payload):
+            names = [column["name"] for column in payload["dimensions"]]
+            rows = {
+                ("date",): [(["20261217"], [20, 18, 4])],
+                ("country", "operatingSystem", "browser", "language"): [
+                    (["Japan", "Linux", "Chrome", "English"], [4, 4, 1, 1, 60, 30]),
+                    (["Japan", "iOS", "Safari", "Japanese"], [16, 12, 15, 15, 40, 500])],
+                ("sessionDefaultChannelGroup",): [(["Direct"], [20, 16, 16, 16, 100, 530])] if len(payload["metrics"]) == 6 else [],
+            }.get(tuple(names), [])
+            return {"rows": [{"dimensionValues": [{"value": value} for value in keys],
+                              "metricValues": [{"value": str(value)} for value in metrics]} for keys, metrics in rows]}
+        data = ga_daily(fetch, "123", "example.com", DAY, CATALOG)
+        report = render(DAY, "https://example.com", data, CATALOG)
+        self.assertIn("ボット混入の点検（国・OS・ブラウザ・言語別）", report)
+        self.assertIn("読まずに多数のページを巡回（1訪問15.0閲覧、1閲覧0.5秒） | 4（20%） | 60（60%）", report)
+        self.assertIn("ボット混入の点検（流入チャネル別）　兆候のある区分なし", report)
+        self.assertIn("セッション 20、", report)
+        data["visitor_profile"]["quality_channels"] = {"status": "limited", "rows": []}
+        self.assertIn("（流入チャネル別）　取得制限あり", render(DAY, "https://example.com", data, CATALOG))
+
     def test_unregistered_click_destination_dimension_does_not_break_daily_metrics(self):
         def fetch(endpoint, payload):
             dimensions = tuple(column["name"] for column in payload["dimensions"])

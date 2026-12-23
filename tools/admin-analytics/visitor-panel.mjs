@@ -63,6 +63,28 @@ function gaTable(record, length, title, describe, { chart = false, column = '区
     ${moreTable([column,'訪問','反応のあった訪問','反応率'], values.map(row=>[describe(row.keys),number(row.sessions),number(row.engaged_sessions),engagement(row)]),title,record?.row_count ?? 0)}</div>`;
 }
 
+const environment = keys => [country(keys[0]), ...keys.slice(1).map(unknown)].join(' / ');
+
+function qualityGroup(record, length, title, describe) {
+  const flagged = Array.isArray(record?.flagged) ? record.flagged : [];
+  const measured = (days(record).ok ?? 0) > 0;
+  const result = !measured ? '<p class="notice">点検用の集計を待っています。</p>'
+    : flagged.length ? dataTable(['区分','判定','兆候と根拠','訪問（全体比）','閲覧（全体比）'], flagged.map(row => [
+      describe(row.keys), row.verdict, row.signs.map(sign => `${sign.label}（${sign.evidence}）`).join('、'),
+      `${number(row.sessions)}（${rate(row.session_share)}）`, `${number(row.views)}（${rate(row.view_share)}）`,
+    ]), {caption:title}) : '<p>兆候のある区分はありません。</p>';
+  return `<div class="visitor-group"><h3>${escape(title)}</h3>${coverage(record,length)}${result}
+    ${measured ? `<p class="muted">${number(record.checked)}区分を点検。うち${number(record.insufficient)}区分は20訪問未満のため、滞在・反応率の割合では判定していません。</p>` : ''}</div>`;
+}
+
+function qualityPanel(period) {
+  const quality = period.quality;
+  if (!quality) return '';
+  return `<section><h2>ボット混入の点検</h2><p class="muted">GA4の自動除外をすり抜けたアクセスの兆候です。集計からは除外していません。正規の自動点検や流入元の付け忘れでも兆候は出るため、除外するかは内容を確かめて決めます。</p>
+    ${qualityGroup(quality.quality_environments,period.length,'利用環境別の点検',environment)}
+    ${qualityGroup(quality.quality_channels,period.length,'流入チャネル別の点検',channel)}</section>`;
+}
+
 function timingPanel(period) {
   const timing = period.timing ?? {};
   const hours = period.ga.hours;
@@ -107,6 +129,7 @@ export function visitorDetails(profile, catalog, params = new URLSearchParams())
       ${gaTable(ga.source_landings,count,'流入元別の入口ページ',keys=>`${source(keys.slice(0,2))} / ${route(keys[2],catalog)}`,{column:'流入元 / ページ'})}
       <details class="more"><summary>チャネル別の入口ページを見る</summary>${gaTable(ga.channel_landings,count,'チャネル別の入口ページ',keys=>`${channel(keys)} / ${route(keys[1],catalog)}`)}</details>
       <p><a href="/admin/analytics/?view=traffic">ページ別の閲覧・本文への反応を見る →</a></p></section>
+    ${qualityPanel(period)}
     <section><h2>Google検索で届いた地域・検索語</h2><p class="muted">Search Console・通常Web検索の確定日 ${escape(period.search_start)}〜${escape(period.search_end)}。検索元は国・端末の集計です。匿名化された検索語は含まれません。</p>
       ${searchTable(search.country_devices,count,'検索元の国と端末',keys=>`${country(keys[0])} / ${label(keys[1],deviceNames)}`)}
       ${searchTable(search.country_device_queries,count,'国・端末別の検索語',keys=>`${country(keys[0])} / ${label(keys[1],deviceNames)} / ${keys[2]}`)}
