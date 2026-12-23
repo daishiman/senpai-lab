@@ -16,6 +16,20 @@ PROVIDERS = {'google', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-we
 JOB_ID = re.compile(r'[a-f0-9]{32}')
 ROW_LEASE = 190
 NO_SOURCE = "回答は確認しましたがWeb検索表示または引用元URLを確認できません"
+DIAGNOSTICS = {
+    'tab-open-unconfirmed': '検索タブ作成未確認',
+    'input-unconfirmed': '質問入力未確認',
+    'send-unconfirmed': '質問送信未確認',
+    'google-account-unconfirmed': 'Google画面の仕事用アカウント照合未確認',
+    'ai-mode-navigation-unconfirmed': 'AIモードへの遷移未確認',
+    'search-results-unconfirmed': '検索結果の表示・安定確認未達',
+    'answer-unconfirmed': '回答本文の検出未確認',
+    'answer-completion-unconfirmed': '回答生成完了・安定確認未達',
+    'answer-length-insufficient': '回答の確認条件（80文字）未達',
+    'search-and-citation-unconfirmed': 'Web検索表示・引用元URLとも未確認',
+    'search-display-unconfirmed': 'Web検索表示未確認',
+    'citation-links-unconfirmed': '引用元URL未確認',
+}
 
 
 def read(path, default=None):
@@ -45,6 +59,16 @@ def locked(root):
 
 def finish(state, detail):
     state.update(status='partial', detail=detail, claim=None)
+
+
+def failure_diagnostics(state):
+    """質問の順序と固定診断だけを、結果を返す際の欠測理由に加える。"""
+    details = [f'{index}問目: {DIAGNOSTICS[row["diagnostic"]]}' for index, row in enumerate(state['records'], 1)
+               if row.get('diagnostic') in DIAGNOSTICS]
+    diagnostic = state.get('failure_diagnostic')
+    if diagnostic in DIAGNOSTICS:
+        details.append(f'{len(state["records"]) + 1}問目: {DIAGNOSTICS[diagnostic]}')
+    return '、'.join(details)
 
 
 def handle(root, message, now=None):
@@ -100,15 +124,22 @@ def handle(root, message, now=None):
             if not isinstance(result, dict):
                 return {'error': '観測結果の形式が不正です'}
             error = result.get('error')
+            diagnostic = result.get('diagnostic')
+            diagnostic = diagnostic if isinstance(diagnostic, str) and diagnostic in DIAGNOSTICS else None
             unsupported = error == NO_SOURCE and request['provider'] not in ('google', 'bing')
             if error and not unsupported:
                 # 認証・利用制限・接続不明のときは従来どおり停止する。
+                if diagnostic:
+                    state['failure_diagnostic'] = diagnostic
                 finish(state, str(error)[:200])
             else:
                 # 回答が完了しているが出典が無い質問は未確認の行として保持し、
                 # 次の予定質問を試す。同じ媒体で連続して失敗したときは早めに終了する。
                 previous = state['records'][-1] if state['records'] else {}
-                state['records'].append({**({'error': NO_SOURCE} if unsupported else result), 'captured_at': now})
+                record = {'error': NO_SOURCE} if unsupported else {key: value for key, value in result.items() if key != 'diagnostic'}
+                if unsupported and diagnostic:
+                    record['diagnostic'] = diagnostic
+                state['records'].append({**record, 'captured_at': now})
                 state['claim'] = None
                 if unsupported and previous.get('error') == NO_SOURCE:
                     finish(state, NO_SOURCE + '（2問連続）')
@@ -167,6 +198,9 @@ def run_request(root, provider, texts, deadline_seconds, checkpoint):
         checkpoint(latest['records'])
     if latest['status'] == 'pending':
         finish(latest, state['detail'] if state['status'] == 'partial' else '仕事用Chromeの検索期限を超過しました')
+    diagnostics = failure_diagnostics(latest)
+    if diagnostics:
+        latest['detail'] += '（段階別確認: ' + diagnostics + '）'
     return latest
 
 

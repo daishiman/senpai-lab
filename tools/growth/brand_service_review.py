@@ -187,6 +187,84 @@ def input_version(records, root, reference=None):
                                     ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
+def source_check_path(history, day, version):
+    return report_path(history, day).parent / f'source-check-{version}.json'
+
+
+def source_check_basis(report):
+    """公式ページに明記されている回答上の問題だけを、回答IDと確認項目で識別する。"""
+    return {(entry['observation_id'], check['field']): check for entry in report.get('rows', [])
+            for check in entry['checks'] if check['status'] != 'correct' and check['public_status'] == 'clear'}
+
+
+def verified_source_checks(history, day, report):
+    version = report.get('input_version')
+    if report.get('status') != 'reviewed' or not isinstance(version, str) or not re.fullmatch(r'[0-9a-f]{64}', version):
+        return set()
+    try:
+        proof = json.loads(source_check_path(history, day, version).read_text(encoding='utf-8'))
+        checked = datetime.fromisoformat(proof['checked_at'])
+        reviewed = datetime.fromisoformat(report['reviewed_at'])
+        if (proof['status'] != 'verified' or proof['date'] != day.isoformat() or proof['input_version'] != version or proof['basis_version'] != report['basis_version']
+                or checked.tzinfo is None or reviewed.tzinfo is None or checked < reviewed):
+            return set()
+        folder = report_path(history, day).parent
+        reference = json.loads((folder / f'reference-{version}.json').read_text(encoding='utf-8'))
+        inputs = {row['observation_id']: row for row in json.loads((folder / f'inputs-{version}.json').read_text(encoding='utf-8'))}
+        expected = source_check_basis(report)
+        rows = proof['checks']
+        if not isinstance(rows, list):
+            return set()
+        identities = [(row['observation_id'], row['check']['field']) for row in rows]
+        if len(set(identities)) != len(identities):
+            return set()
+        for identity, row in zip(identities, rows):
+            check = row['check']
+            page = reference['pages'][check['path']]
+            observed = inputs[identity[0]]
+            if (identity not in expected or check != expected[identity] or row['official_url'] != page['url']
+                    or row['official_url'] != proof['origin'] + check['path']
+                    or not contains(page['text'], check['public_quote']) or row['page_sha256'] != hashlib.sha256(page['text'].encode()).hexdigest()
+                    or row['provider'] != observed['provider'] or row['observed_at'] != observed['observed_at']
+                    or row['source_urls'] != observed['quality']['source_urls']):
+                return set()
+        return set(identities)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return set()
+
+
+def verify_source_checks(root, history, origin, day, *, load_reference=reference_data, external_checks=()):
+    """保存済み回答・検収内容と、現時点の公式ページの原文を照合する。回答判定は更新しない。"""
+    report = current_report(history, day, root)
+    version = report.get('input_version')
+    if report.get('status') != 'reviewed' or not isinstance(version, str) or not re.fullmatch(r'[0-9a-f]{64}', version):
+        raise ValueError('照合する指名回答の確定版がありません')
+    folder = report_path(history, day).parent
+    inputs = json.loads((folder / f'inputs-{version}.json').read_text(encoding='utf-8'))
+    previous = json.loads((folder / f'reference-{version}.json').read_text(encoding='utf-8'))
+    reference = load_reference(root, origin)
+    if (input_version(inputs, root, previous) != version or input_version(inputs, root, reference) != version
+            or not valid_results({'results': report['rows']}, inputs, reference)):
+        raise ValueError('指名回答・現行公開ページ・評価版の一致を確認できません')
+    by_id = {row['observation_id']: row for row in inputs}
+    checks = []
+    for (identifier, _), check in source_check_basis(report).items():
+        observed = by_id[identifier]
+        page = reference['pages'][check['path']]
+        if page['url'] != origin + check['path'] or not contains(page['text'], check['public_quote']):
+            raise ValueError('対象ページの原文と公開URLの一致を確認できません')
+        checks.append({'observation_id':identifier, 'provider':observed['provider'], 'observed_at':observed['observed_at'],
+                       'official_url':page['url'], 'page_sha256':hashlib.sha256(page['text'].encode()).hexdigest(),
+                       'source_urls':observed['quality']['source_urls'], 'check':check})
+    proof = {'status':'verified', 'date':day.isoformat(), 'origin':origin, 'input_version':version,
+             'basis_version':report['basis_version'], 'checked_at':datetime.now(JST).isoformat(),
+             'answer_inputs':f'inputs-{version}.json', 'reference':f'reference-{version}.json', 'checks':checks,
+             'external_checks':list(external_checks),
+             'detail':'現行公式本文に必要情報を確認。観測された回答の説明不足・誤り・未確認は次回の検索で再評価する。'}
+    write_json(source_check_path(history, day, version), proof)
+    return proof
+
+
 def review_day(root, history, origin, day, records, generator, *, load_reference=reference_data):
     inputs = {value['observation_id']: value for record in records if (value := record_for_review(record, origin))}
     path = report_path(history, day)
@@ -234,6 +312,7 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
 
 def summary(history, day, root):
     report = current_report(history, day, root)
+    verified = verified_source_checks(history, day, report)
     rows = []
     for entry in report.get('rows', []):
         codes = [check['status'] for check in entry['checks']]
@@ -241,7 +320,8 @@ def summary(history, day, root):
         # 回答本文や根拠の原文は非公開記録に保持し、管理画面には判断に必要な項目を出す。
         rows.append({'provider': entry['provider'], 'observed_at': entry.get('observed_at'), 'status': status, 'checks': [
             {'field': FIELDS[check['field']], 'status': check['status'], 'path': check['path'],
-             'action': ('none' if check['status'] == 'correct' else 'information' if check['public_status'] == 'gap' else 'source_check')}
+             'action': ('none' if check['status'] == 'correct' else 'information' if check['public_status'] == 'gap'
+                        else 'reobserve' if (entry['observation_id'], check['field']) in verified else 'source_check')}
             for check in entry['checks']]})
     return {key: report.get(key) for key in ('date', 'status', 'observed', 'reviewed_at', 'detail', 'basis_version', 'pricing_facts')} | {'rows': rows}
 
@@ -250,6 +330,7 @@ def candidates(history, day, observations, root):
     report = current_report(history, day, root)
     if report.get('status') != 'reviewed':
         return []
+    verified = verified_source_checks(history, day, report)
     observed = {row['quality']['observation_id']: row for row in observations if row['id'] == QUESTION_ID and row.get('quality')}
     # 日次定点に加えて、初回の手動実測の根拠を利用する。定点の観測予定・集計とは混在させない。
     version = report.get('input_version')
@@ -271,6 +352,8 @@ def candidates(history, day, observations, root):
         row = observed[entry['observation_id']]
         for check in entry['checks']:
             if check['status'] == 'correct':
+                continue
+            if (entry['observation_id'], check['field']) in verified:
                 continue
             path = check['path']
             purpose = 'brand-description' if check['public_status'] == 'gap' else 'brand-source-check'

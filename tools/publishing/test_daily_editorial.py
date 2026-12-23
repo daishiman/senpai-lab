@@ -81,6 +81,37 @@ class DailyEditorialTest(unittest.TestCase):
         self.assertEqual(self.run_review(generator=model), result)
         self.assertEqual(model.call_count, 2)
 
+    def test_distinct_quotes_from_same_source_are_reviewed_and_version_consumed_once(self):
+        quotes = [
+            '必要な成果物と完成条件を確認してから、業務の自動化を始めます。',
+            '仕事の手順と担当者の役割は、仕組みを作る前に揃えておきます。',
+            '仕上がった成果物を担当者が確認し、必要な修正を行います。',
+        ]
+        text = '\n'.join(quotes)
+        source = {**self.source, 'text': text, 'textHash': sha256(text.encode()).hexdigest()}
+        proposal = {**self.proposal, 'evidence': [{'key': source['key'], 'quote': quote} for quote in quotes]}
+        model = self.generator(proposal)
+        result = self.run_review(snapshot={**self.snapshot, 'sources': [source, self.note]}, generator=model)
+        self.assertEqual(result['status'], 'ready')
+        self.assertEqual([row['quote'] for row in result['evidence']], quotes)
+        self.assertEqual(result['reviewed_sources'], [{'key': source['key'], 'textHash': source['textHash']}])
+        self.assertEqual(model.call_count, 2)
+        review_context = json.loads(model.call_args_list[1].args[1].splitlines()[-1])
+        self.assertEqual(review_context['evidence'], result['evidence'])
+
+    def test_repeated_quote_or_inexact_second_quote_still_rejected(self):
+        proof = self.proposal['evidence'][0]
+        for idx, quote in enumerate((
+                proof['quote'], proof['quote'][:12] + '\n' + proof['quote'][12:],
+                '原典に存在しない説明から結果を断定する内容です。')):
+            proposal = {**self.proposal, 'evidence': [proof, {**proof, 'quote': quote}]}
+            model = self.generator(proposal)
+            result = self.run_review(self.folder / str(idx), generator=model)
+            self.assertEqual(result['status'], 'rejected')
+            self.assertEqual(model.call_count, 1)
+            self.assertEqual(result['reviewed_sources'], [])
+            self.assertIn('重複' if idx < 2 else '正確な抜粋', result['detail'])
+
     def test_next_day_unselected_source_and_new_version_are_available(self):
         first = self.run_review(generator=self.generator())
         model = self.generator(self.skip())

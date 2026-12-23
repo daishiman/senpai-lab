@@ -9,6 +9,31 @@ const APPS = {
 };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+function observationFailure(message, diagnostic) {
+  return Object.assign(new Error(message), {diagnostic});
+}
+
+// 画面本文、アカウント名、URLを含まない固定の観測段階だけを返す。
+function operationDiagnostic(operation, result) {
+  if (operation === 'input') return 'input-unconfirmed';
+  if (operation === 'send') return 'send-unconfirmed';
+  if (operation === 'ai-mode-link') return result.accountConfirmed ? 'ai-mode-navigation-unconfirmed' : 'google-account-unconfirmed';
+  if (operation === 'google') return result.accountConfirmed ? 'search-results-unconfirmed' : 'google-account-unconfirmed';
+  if (operation === 'bing') return 'search-results-unconfirmed';
+  if (operation === 'citation-links') return 'citation-links-unconfirmed';
+  return 'answer-unconfirmed';
+}
+
+function answerDiagnostic(result, stable) {
+  const text = result.text || '';
+  if (!text) return 'answer-unconfirmed';
+  if (result.generating || stable < 5) return 'answer-completion-unconfirmed';
+  if (text.length < 80) return 'answer-length-insufficient';
+  if (!result.searchVisible && !result.links?.length) return 'search-and-citation-unconfirmed';
+  if (!result.searchVisible) return 'search-display-unconfirmed';
+  return 'citation-links-unconfirmed';
+}
+
 // この関数は検索タブにだけ注入する。外部ページの文言から操作を決めたり、認証情報を読み出したりしない。
 function observe(operation, argument) {
   const visible = element => element?.getClientRects().length && getComputedStyle(element).visibility !== 'hidden';
@@ -130,37 +155,44 @@ function observe(operation, argument) {
 }
 
 async function probe(tabId, operation, argument = '') {
-  const tab = await chrome.tabs.get(tabId);
+  let tab;
+  try { tab = await chrome.tabs.get(tabId); }
+  catch (_) { throw new Error('検索タブを確認できません'); }
   if (tab.status !== 'complete') return {};
   if (!tab.url || !/^https:\/\/(www\.google\.com|chatgpt\.com|claude\.ai|gemini\.google\.com|grok\.com|www\.bing\.com|copilot\.microsoft\.com|copilot\.com)\//.test(tab.url)) {
     throw new Error('ログイン・本人確認または許可外の画面に移動しました');
   }
+  let entry;
   try {
-    const [entry] = await chrome.scripting.executeScript({target: {tabId}, func: observe, args: [operation, argument]});
-    const result = entry?.result || {};
-    if (result.error) throw new Error(result.error);
-    return result;
-  } catch (error) {
+    [entry] = await chrome.scripting.executeScript({target: {tabId}, func: observe, args: [operation, argument]});
+  } catch (_) {
     // SPA遷移やタブ破棄による失敗は観測成功にしない。
-    throw new Error(error.message || '検索画面の操作を確認できません');
+    throw new Error('検索画面の操作を確認できません');
   }
+  const result = entry?.result || {};
+  if (result.error) throw new Error(result.error);
+  return result;
 }
 
 async function until(tabId, operation, argument, predicate, seconds) {
   const end = Date.now() + seconds * 1000;
+  let result = {};
   do {
-    const result = await probe(tabId, operation, argument);
+    try { result = await probe(tabId, operation, argument); }
+    catch (error) { throw observationFailure(error.message, operationDiagnostic(operation, result)); }
     if (predicate(result)) return result;
     await wait(1000);
   } while (Date.now() < end);
-  throw new Error('検索画面・回答・アカウントを確認できません');
+  throw observationFailure('検索画面・回答・アカウントを確認できません', operationDiagnostic(operation, result));
 }
 
 async function stableAnswer(tabId, operation, argument, seconds) {
   let previous = '', stable = 0, citationChecked = false;
+  let result = {};
   const deadline = Date.now() + seconds * 1000;
   do {
-    const result = await probe(tabId, operation, argument);
+    try { result = await probe(tabId, operation, argument); }
+    catch (error) { throw observationFailure(error.message, answerDiagnostic(result, stable)); }
     const text = result.text || '';
     stable = text && text === previous && !result.generating ? stable + 1 : 0;
     previous = text;
@@ -168,7 +200,9 @@ async function stableAnswer(tabId, operation, argument, seconds) {
       if (result.searchVisible && result.links?.length) return result;
       if (operation === 'answer' && !citationChecked) {
         citationChecked = true;
-        const opened = await probe(tabId, 'open-citation', argument);
+        let opened;
+        try { opened = await probe(tabId, 'open-citation', argument); }
+        catch (error) { throw observationFailure(error.message, 'citation-links-unconfirmed'); }
         if (opened.domain) {
           try {
             const proof = await until(tabId, 'citation-links', opened.domain, observation => observation.citationProof, 8);
@@ -180,10 +214,12 @@ async function stableAnswer(tabId, operation, argument, seconds) {
       }
     }
     // 生成完了後、検索操作や出典URLが確認できない状態が続けば取得未確認とする。
-    if (stable >= 15 && text.length >= 80) throw new Error('回答は確認しましたがWeb検索表示または引用元URLを確認できません');
+    if (stable >= 15 && text.length >= 80) {
+      throw observationFailure('回答は確認しましたがWeb検索表示または引用元URLを確認できません', answerDiagnostic(result, stable));
+    }
     await wait(1000);
   } while (Date.now() < deadline);
-  throw new Error('検索結果の回答完了または出典URLを確認できません');
+  throw observationFailure('検索結果の回答完了または出典URLを確認できません', answerDiagnostic(result, stable));
 }
 
 async function runTask(task, account) {
@@ -193,7 +229,9 @@ async function runTask(task, account) {
   if (!isGoogle && !isBing && !app) throw new Error('観測対象外の媒体です');
   const url = isGoogle ? 'https://www.google.com/search?' + new URLSearchParams({q: task.text, hl: 'ja', gl: 'jp'})
     : isBing ? 'https://www.bing.com/search?' + new URLSearchParams({q: task.text, setlang: 'ja-JP', cc: 'JP'}) : app[0];
-  const tab = await chrome.tabs.create({url, active: false});
+  let tab;
+  try { tab = await chrome.tabs.create({url, active: false}); }
+  catch (_) { throw observationFailure('検索タブを開けません', 'tab-open-unconfirmed'); }
   try {
     if (task.provider === 'google') {
       let last = '', stable = 0;
@@ -239,7 +277,7 @@ async function poll() {
       const task = reply.task;
       let result;
       try { result = await runTask(task, profile.email); }
-      catch (error) { result = {error: error.message || '仕事用Chromeの検索未確認'}; }
+      catch (error) { result = {error: error.message || '仕事用Chromeの検索未確認', diagnostic: error.diagnostic}; }
       if (result.text) result.text = result.text.slice(0, 40000);
       await chrome.runtime.sendNativeMessage(HOST, {action: 'result', account: profile.email, job: task.job, token: task.token, result});
     }

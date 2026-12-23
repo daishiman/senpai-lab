@@ -288,6 +288,22 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(result['reviewed_sources'],[])
         self.assertNotIn('reviewed_by',result)
 
+    def test_verified_skip_with_missing_publication_keeps_review_open(self):
+        snapshot,proposal,review=self.publication_fixture()
+        snapshot.update(status='partial',missing=[{'medium':'youtube','reason':'公式フィード未取得'}])
+        proposal={key:[] if key=='evidence' else '' for key in proposal}
+        proposal.update(decision='skip',reason='確認済み原典は既存本文で説明済み')
+        skipped={**self.ready_record(proposal,review,snapshot),'status':'skipped','detail':'確認済み原典の見送り'}
+        write_json(self.folder()/'status.json',skipped)
+        with patch.object(c,'settings',return_value={}),patch.object(c,'reconcile_published_editorial'), \
+                patch.object(c,'publication_candidates',return_value=[]),patch('daily_editorial.review_day',return_value=skipped) as evaluate:
+            result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[],retry=True)
+        self.assertEqual(result['status'],'skipped')
+        self.assertTrue(evaluate.call_args.kwargs['retry'])
+        action=json.loads(next((self.history/'operations').glob('action-*.json')).read_text())
+        self.assertEqual(action['status'],'waiting')
+        self.assertIn('未取得の発信は再確認待ち',action['detail'])
+
     def test_public_page_capture_failure_is_recorded_not_promoted(self):
         snapshot,_,_=self.publication_fixture()
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'reconcile_published_editorial'), \

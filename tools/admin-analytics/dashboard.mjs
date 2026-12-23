@@ -352,7 +352,7 @@ function brandServiceSection(review) {
   const rows = list(review?.rows);
   if (!rows.length) return `<section><h2>自社サービスの説明確認</h2><p>${escape(review?.detail || '指名質問の検索確認済み回答と公式情報の照合待ちです。')}</p></section>`;
   const statuses = {correct: '適切', missing: '説明不足', incorrect: '誤り', unconfirmed: '未確認'};
-  const actions = {information: '対象ページの説明を改善検討', source_check: '出典・再観測を確認', none: '確認済み'};
+  const actions = {information: '対象ページの説明を改善検討', source_check: '出典・再観測を確認', reobserve: '公式原文を確認済み・回答の再観測待ち', none: '確認済み'};
   return `<section><h2>自社サービスの説明確認</h2><p class="muted">${escape(review.date ?? '')}の指名質問。会社・3サービス・追加説明の内容を公式情報と照合します。</p>${dataTable(['媒体', '観測日時', '全体判定', '確認項目', '公開情報の確認先', '次の対応'], rows.flatMap(row => list(row.checks).map(check => [row.provider, row.observed_at ?? '未記録', statuses[row.status] ?? '未確認', `${check.field}（${statuses[check.status] ?? '未確認'}）`, check.path, actions[check.action] ?? '確認待ち'])), {caption:'指名回答の説明確認', text:[1,3,4,5]})}</section>`;
 }
 
@@ -510,12 +510,12 @@ function independentAioSection(visibility) {
     ${dataTable(['質問（対応ページ）','Claude Code','Codex','Grok'],rows.map(row=>[`${row.id} ${row.question}（${row.target}）`,...providers.map(provider=>cell(row,provider))]),{text:[1,2,3]})}</section>`;
 }
 
-const directWeb = provider => ['google', 'bing'].includes(provider);
+const directWeb = provider => ['google-local', 'google', 'bing'].includes(provider);
 function cleanWebContext(context, provider) {
   return context?.session === 'fresh-browser-context' && context.account === 'signed-out' &&
     context.query_confirmed === true && context.initial_cookie_count === 0 && context.cache_disabled === true &&
     context.language_requested === 'ja' && context.region_requested === 'jp' &&
-    context.personalization === (provider === 'google' ? 'disabled-requested' : 'fresh-session');
+    context.personalization === (['google','google-local'].includes(provider) ? 'disabled-requested' : 'fresh-session');
 }
 
 function cleanManualGoogleContext(context) {
@@ -542,8 +542,11 @@ function publicSearchObservations(record, surface) {
 
 function searchCycleSection(cycle) {
   if (!cycle?.date) return '';
-  const providerNames = {claude:'Claude Code',codex:'Codex',grok:'Grok CLI',gemini:'Gemini CLI','claude-web':'Claude','gemini-web':'Gemini','chatgpt-web':'ChatGPT','grok-web':'Grok','google-ai-mode':'Google AIモード','copilot-web':'Microsoft Copilot',web:'Web検索（検索ツール）',google:'Google通常検索',bing:'Bing通常検索'};
-  const providerName = value => providerNames[value] || value;
+  const providerNames = {claude:'Claude Code',codex:'Codex',grok:'Grok CLI',gemini:'Gemini CLI','claude-web':'Claude','gemini-web':'Gemini','chatgpt-web':'ChatGPT','grok-web':'Grok','google-ai-mode':'Google AIモード','copilot-web':'Microsoft Copilot',web:'Web検索（検索ツール）',google:cycle.google_search_city === '東京' ? 'Google通常検索（東京指定）' : 'Google通常検索','google-local':'Google通常検索（位置指定なし）',bing:'Bing通常検索'};
+  const providerName = (value, context) => {
+    if (value === 'google' && cycle.google_search_city === '東京' && context && context.location_method !== 'simulated-device') return 'Google通常検索（旧条件）';
+    return providerNames[value] || value;
+  };
   const cleanAggregates = cycle.web_conditions === 'fresh-signed-out';
   const runs = list(cycle.runs).map(run => ({...run, providers: list(run.providers).map(provider =>
     directWeb(provider.provider) && !cleanAggregates ? {...provider, observed:0, hits:null} : provider)}));
@@ -556,28 +559,28 @@ function searchCycleSection(cycle) {
     const providers = list(run.providers);
     const fallback = providers.filter(row => row.role === 'fallback');
     const primary = providers.filter(row => row.role !== 'fallback');
-    const ai = primary.filter(row => !['web','google','bing'].includes(row.provider));
-    const web = primary.filter(row => ['web','google','bing'].includes(row.provider));
+    const ai = primary.filter(row => !['web','google','google-local','bing'].includes(row.provider));
+    const web = primary.filter(row => ['web','google','google-local','bing'].includes(row.provider));
     const counts = values => `${values.reduce((sum,row)=>sum+row.observed,0)}/${values.reduce((sum,row)=>sum+row.planned,0)}`;
     const state = run.status === 'ok' ? '取得完了' : run.status === 'running' ? '実行中' : '一部未確認';
     const extra = run.mode === 'supplemental' ? '追加・' : run.mode === 'catchup' ? '欠測補完・' : '';
     return [`${hour}:00`,`${extra}${run.active === false ? `旧条件・${state}` : state}`,counts(ai),counts(web),fallback.length ? counts(fallback) : '—'];
   });
   const byRun = runs.slice().reverse().flatMap(run=>list(run.providers).map(row=>[
-    `${run.date} ${run.slot}:00`,providerName(row.provider),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
+    `${run.date} ${run.slot}:00`,providerName(row.provider, row.provider === 'google' && (run.date < '2026-12-23' || (run.plan_version && !run.plan_version.endsWith('-tokyo-device'))) ? {} : undefined),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
   ]));
   const webObservation = row => {
     const count = Number.isInteger(row.result_count) ? `取得${row.result_count}件` : '取得件数未確認';
     const position = Number.isInteger(row.position) ? `取得リンクの${row.position}番目` : '取得範囲に公式URLなし';
     if (!directWeb(row.provider)) return `${position}／${count}`;
     const location = row.search_context?.location_method === 'simulated-device' && row.search_context?.city_requested === '東京'
-      ? `東京のデバイス位置を指定（${row.search_context.location_text ?? '確認詳細なし'}・回線所在地未確認）` : '検索者の所在地未確認';
+      ? `東京のデバイス位置を指定（${row.search_context.location_text ?? '確認詳細なし'}・回線所在地未確認）` : row.search_context?.location_method === 'no-override' ? `位置指定なし（${row.search_context.location_text ?? '現在地未確認'}）` : '検索者の所在地未確認';
     return `${position}／${count}／未ログイン・新規セッション／日本・日本語指定／${location}`;
   };
   const observationRows = values => list(values).filter(row => !directWeb(row.provider) || cleanWebContext(row.search_context,row.provider)).map(row=>[
-    `${row.id} ${row.query}`,providerName(row.provider),row.target_hit ? '対象ページあり' : row.hit ? '他の公式ページあり' : '確認範囲に表示なし',
-    row.kind === 'web' ? `${webObservation(row)}${row.provider === 'google' && row.overview_seen ? `／AI概要 ${row.overview_hit === true ? '公式URLあり' : row.overview_hit === false ? '確認範囲になし' : '出典未確認'}` : ''}` : [row.citation_position ? `公式URL ${row.citation_position}番目（回答内URL順）` : null, row.mentioned ? '名称の言及あり' : null].filter(Boolean).join('／') || '—',
-    list(row.history).map(item=>`${item.date.slice(5)} ${item.slot}時${item.search_context?.city_requested === '東京' ? ' 東京' : ''} ${item.target_hit ? '○' : item.hit ? '△' : 'なし'}`).join(' / ')
+    `${row.id} ${row.query}`,providerName(row.provider,row.search_context),row.target_hit ? '対象ページあり' : row.hit ? '他の公式ページあり' : '確認範囲に表示なし',
+    row.kind === 'web' ? `${webObservation(row)}${['google','google-local'].includes(row.provider) && row.overview_seen ? `／AI概要 ${row.overview_hit === true ? '公式URLあり' : row.overview_hit === false ? '確認範囲になし' : '出典未確認'}` : ''}` : [row.citation_position ? `公式URL ${row.citation_position}番目（回答内URL順）` : null, row.mentioned ? '名称の言及あり' : null].filter(Boolean).join('／') || '—',
+    list(row.history).map(item=>`${item.date.slice(5)} ${item.slot}時${item.search_context?.city_requested === '東京' ? ' 東京' : row.provider === 'google-local' ? (item.local_hyogo_confirmed === true ? ' 兵庫県内' : item.local_hyogo_confirmed === false ? ' 県外（目標の評価対象外）' : ' 所在地未判定') : ''} ${item.target_hit ? '○' : item.hit ? '△' : 'なし'}`).join(' / ')
   ]);
   const latest = observationRows(cycle.latest);
   const legacy = observationRows(cycle.legacy_latest);
@@ -611,9 +614,9 @@ function searchCycleSection(cycle) {
   }
   const failures = today.flatMap(run=>Object.entries(object(run.failures)?run.failures:{}).map(([key,value])=>[`${run.slot}:00`,providerName(key),value]));
   return `<section id="search-cycle"><h2>1日${scheduled.length || 1}回の定点検索と日次改善</h2>
-  <p>ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。通常検索はGoogle・Bingの未ログイン・新規セッションで確認します。補完のWeb検索は独立の結果として扱います。${cycle.google_search_city === '東京' ? 'Googleは東京のデバイス位置を指定し、確認済みの位置だけを現在の地域・重点集計に採用します。実際の東京回線は未確認です。' : ''}</p>
+  <p>ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。通常検索はGoogle・Bingの未ログイン・新規セッションで確認します。補完のWeb検索は独立の結果として扱います。${list(cycle.google_location_conditions).includes('no-override') && list(cycle.google_location_conditions).includes('simulated-device') ? 'Googleは位置指定なし（実際の現在地表示を記録）と東京デバイス位置指定で同じ検索語を毎回観測します。実際の東京回線は未確認です。' : cycle.google_search_city === '東京' ? 'Googleは東京のデバイス位置を指定し、確認済みの位置を集計します。実際の東京回線は未確認です。' : ''}</p>
   ${dataTable(['時刻','検索の状態','Web版AI 確認/予定','Google・Bing検索 確認/予定','補完 確認/予定'],slots,{text:[1,2,3,4]})}
-  ${regional.length ? `<details class="more" open><summary>明石・神戸・兵庫県の上位掲載目標</summary><p class="muted">明石と兵庫県を重点地域に、神戸も毎回観測します。AIは回答本文から候補番号と公式URLを確認できた件数で集計し、通常検索は取得した掲載順を使います。公式URLの未掲載件数と順位確認件数を区別します。補完検索はGoogle・Bingの実画面と区別します。地域は検索語に含まれる地域名です。取得順や1番目の確認は個別の条件での観測回数であり、地域住民全体の検索順位は未確認です。</p>${dataTable(['地域','媒体','観測件数','公式URLあり','取得範囲に公式URLなし','取得順・候補順確認数','1番目の観測回数'],regional.map(row=>[row.region,providerName(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1]})}</details>` : ''}
+  ${regional.length ? `<details class="more" open><summary>明石・神戸・兵庫県の上位掲載目標</summary><p class="muted">明石と兵庫県を重点地域に、神戸も毎回観測します。AIは回答本文から候補番号と公式URLを確認できた件数で集計し、通常検索は取得した掲載順を使います。公式URLの未掲載件数と順位確認件数を区別します。補完検索はGoogle・Bingの実画面と区別します。地域は検索語に含まれる地域名です。位置指定なしの集計はGoogleが兵庫県内と表示した観測を採用します。取得順や1番目の確認は個別の条件での観測回数であり、地域住民全体の検索順位は未確認です。</p>${dataTable(['地域','媒体','観測件数','公式URLあり','取得範囲に公式URLなし','取得順・候補順確認数','1番目の観測回数'],regional.map(row=>[row.region,providerName(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1]})}</details>` : ''}
   ${regionalGsc.length ? `<details class="more"><summary>Search Consoleの地域別平均掲載順位</summary><p class="muted">確定したページと検索語の組み合わせを表示回数で加重します。検索語に含まれる地名で分類し、検索者の所在地は確認できません。ページ別集計であり、全員共通の順位ではありません。取得行がないときは未確認。複数の地域名を含む検索語は、明石、神戸、兵庫県の順で1地域に集計します。</p>${dataTable(['地域','期間','取得日数','表示回数','平均掲載順位'],regionalGsc.map(row=>[row.region,`${row.start}〜${row.end}`,`${row.days}/7日`,number(row.impressions),Number.isFinite(row.average_position) ? row.average_position.toFixed(2) : '未確認']),{text:[0,1,2]})}</details>` : ''}
   ${focusResults.length ? `<details class="more"><summary>重点検索の直近7日間の掲載状況</summary><p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は通常検索の取得順またはAI回答内のURL出現順です。同じ検索IDで推移を比較できます。</p>${dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],focusResults.map(row=>[row.cluster,providerName(row.provider),row.observed > 0 ? number(row.observed) : '未確認',number(row.hits),number(row.target_hits),number(row.first)]),{text:[0,1]})}</details>` : ''}
   ${questionRows.length ? `<details class="more"><summary>現在のAI質問（文章・${questionRows.length}問）</summary>${catalogTable(questionRows)}</details>` : ''}

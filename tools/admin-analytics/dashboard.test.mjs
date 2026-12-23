@@ -788,6 +788,29 @@ test('地域の依頼先検索の現行条件・実測と旧条件を表示す�
   assert.match(rendered,/未観測の重点.*Gemini.*未確認/);
 });
 
+test('位置指定なしと東京指定のGoogle検索結果を別々に表示する', () => {
+  const input = structuredClone(snapshotV2);
+  const clean = {session:'fresh-browser-context', account:'signed-out', query_confirmed:true, initial_cookie_count:0,
+    cache_disabled:true, language_requested:'ja', region_requested:'jp', personalization:'disabled-requested'};
+  const row = {id:'S203',query:'兵庫 AI 業務効率化',kind:'web',result_count:9,history:[]};
+  input.insights.aio.cycle = {date:'2026-12-23',web_conditions:'fresh-signed-out',scheduled_hours:[7,13,19],
+    google_search_city:'東京',google_location_conditions:['no-override','simulated-device'],
+    runs:[{date:'2026-12-23',slot:13,status:'ok',providers:[
+      {provider:'google-local',role:'primary',planned:34,observed:34,hits:1},
+      {provider:'google',role:'primary',planned:34,observed:34,hits:0}]}],
+    latest:[{...row,provider:'google-local',hit:true,position:2,search_context:{...clean,location_method:'no-override',location_text:'明石市、兵庫県 - IP アドレスに基づく'},history:[{date:'2026-12-22',slot:13,target_hit:true,local_hyogo_confirmed:false},{date:'2026-12-23',slot:13,target_hit:true,local_hyogo_confirmed:true},{date:'2026-12-21',slot:13,target_hit:true}]},
+      {...row,provider:'google',hit:false,search_context:{...clean,city_requested:'東京',location_method:'simulated-device',location_text:'東京都新宿区 - デバイスに基づく'}}]};
+  const rendered = page(input,'aio');
+  assert.match(rendered,/Google通常検索（位置指定なし）/);
+  assert.match(rendered,/Google通常検索（東京指定）/);
+  assert.match(rendered,/位置指定なし（明石市、兵庫県 - IP アドレスに基づく）/);
+  assert.match(rendered,/東京のデバイス位置を指定（東京都新宿区/);
+  assert.match(rendered,/68\/68/);
+  assert.match(rendered,/県外（目標の評価対象外）/);
+  assert.match(rendered,/兵庫県内 ○/);
+  assert.match(rendered,/所在地未判定 ○/);
+});
+
 test('1日1回の定点と必要時の追加観測を混同せず、読みものの予定を表示する', () => {
   const input = structuredClone(snapshotV2);
   input.insights.aio.cycle = {date:'2026-12-28', web_conditions:'fresh-signed-out', scheduled_hours:[13], runs:[
@@ -899,6 +922,11 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(page(stale,'aio'),/現在の料金・契約条件と旧評価の再照合待ち/);
   assert.doesNotMatch(page(stale,'aio'),/対象ページの説明を改善検討/);
   assert.match(aio,/出典・再観測を確認/);
+  const sourceConfirmed = structuredClone(data);
+  sourceConfirmed.insights.aio.cycle.brand_service_review.rows[0].checks[2].action = 'reobserve';
+  const reobserve = page(sourceConfirmed,'aio');
+  assert.match(reobserve,/公式原文を確認済み・回答の再観測待ち/);
+  assert.match(reobserve,/事業の説明（誤り）/);
   assert.match(aio,/条件付き推奨/);
   assert.match(aio,/Bing Webmaster Tools（公式集計）/);
   assert.match(aio,/認証済み/);

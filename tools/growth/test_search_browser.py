@@ -30,6 +30,53 @@ class SearchBrowserTest(unittest.TestCase):
         page.locator.side_effect=lambda selector: footers if selector==browser.GOOGLE_FOOTER else results
         return page,row,footers,footer,controls,results
 
+    def test_local_google_uses_actual_footer_without_location_update(self):
+        page,row,_,footer,controls,_ = self.tokyo_page('日本\n明石市、兵庫県 - IP アドレスに基づく\n現在地を更新')
+        result,error = browser.google_search(page,row,ORIGIN,clean_session=True,local=True)
+        self.assertIsNone(error)
+        self.assertEqual(result['provider'],'google-local')
+        self.assertEqual(result['search_context']['location_method'],'no-override')
+        self.assertEqual(result['search_context']['location_text'],'明石市、兵庫県 - IP アドレスに基づく')
+        self.assertIsNone(result['search_context']['city_requested'])
+        controls.nth.return_value.click.assert_not_called()
+        page.reload.assert_not_called()
+        footer.inner_text.side_effect = ['日本\n現在地を更新','明石市、兵庫県 - IP アドレスに基づく']
+        self.assertIsNotNone(browser.google_search(page,row,ORIGIN,clean_session=True,local=True)[0])
+        page.wait_for_timeout.assert_called()
+        footer.inner_text.side_effect = None
+        footer.inner_text.return_value = '日本\n現在地を更新'
+        self.assertIsNone(browser.google_search(page,row,ORIGIN,clean_session=True,local=True)[0])
+
+    def test_local_context_does_not_request_or_grant_geolocation(self):
+        from playwright import sync_api
+        with TemporaryDirectory() as temp:
+            engine = MagicMock()
+            manager = MagicMock()
+            manager.__enter__.return_value = engine
+            context = engine.chromium.launch.return_value.new_context.return_value
+            context.cookies.return_value = []
+            with patch.object(sync_api,'sync_playwright',return_value=manager), patch.object(browser,'google_search',return_value=({'query_id':'S041'},None)) as search:
+                self.assertEqual(browser.execute([{}],'google-local',Path(temp),ORIGIN)['status'],'ok')
+            self.assertNotIn('geolocation',engine.chromium.launch.return_value.new_context.call_args.kwargs)
+            context.grant_permissions.assert_not_called()
+            self.assertEqual(search.call_args.kwargs,{'clean_session':True,'local':True})
+            context.new_cdp_session.return_value.send.assert_any_call('Network.setCacheDisabled',{'cacheDisabled':True})
+            context.close.assert_called_once()
+
+    def test_local_location_missing_keeps_following_searches(self):
+        from playwright import sync_api
+        with TemporaryDirectory() as temp:
+            engine = MagicMock()
+            manager = MagicMock()
+            manager.__enter__.return_value = engine
+            context = engine.chromium.launch.return_value.new_context.return_value
+            context.cookies.return_value = []
+            with patch.object(sync_api,'sync_playwright',return_value=manager), patch.object(browser,'google_search',side_effect=[(None,browser.LOCAL_LOCATION_UNCONFIRMED),({'query_id':'S203'},None)]):
+                result = browser.execute([{},{}],'google-local',Path(temp),ORIGIN)
+            self.assertEqual(result['status'],'partial')
+            self.assertEqual(result['records'],[{'query_id':'S203'}])
+            self.assertIn('現在地表示',result['detail'])
+
     def test_tokyo_google_reloads_search_after_actual_location_update(self):
         page,row,_,footer,controls,results=self.tokyo_page()
         footer.inner_text.side_effect=['明石市、兵庫県 - IP アドレスに基づく','西新宿、東京都新宿区 - デバイスに基づく','西新宿、東京都新宿区 - デバイスに基づく']

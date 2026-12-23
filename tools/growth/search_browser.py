@@ -12,7 +12,7 @@ from time import monotonic
 from urllib.parse import urlencode, urlsplit, parse_qs
 from zoneinfo import ZoneInfo
 
-from search_rounds import web_result, tokyo_location_proof, TOKYO_CITY, DEVICE_LOCATION
+from search_rounds import web_result, tokyo_location_proof, local_location_proof, TOKYO_CITY, DEVICE_LOCATION
 from aio調査 import BUYER_QUESTION_IDS, BUYER_INSTRUCTIONS
 from monitor_common import write_json
 from chrome_observation import run_request
@@ -27,12 +27,13 @@ APPS = {
 }
 SEARCH_MARK = re.compile(r'Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|[Ss]ources|[Cc]itations|出典|ソース')
 LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login|/sorry/|challenge', re.I)
-WEB_UI_PROVIDERS = ('google', 'bing')
+WEB_UI_PROVIDERS = ('google-local', 'google', 'bing')
 COPILOT_HOSTS = ('copilot.com', 'copilot.microsoft.com')
 COPILOT_CITATION = '[data-testid*="citation" i], [data-testid*="source" i], [aria-label*="citation" i], [aria-label*="source" i], [aria-label*="出典"], [aria-label*="引用"]'
 PROMPT = 'Web検索を実際に実行し、質問に合う候補と、根拠になる参照先の直接URLを示してください。確認できない項目は未確認としてください。\n'
 TOKYO_GEOLOCATION = {'latitude': 35.689487, 'longitude': 139.691706}
 GOOGLE_FOOTER = 'footer, [role="contentinfo"], #fbar'
+LOCAL_LOCATION_UNCONFIRMED = '位置指定なしのGoogle検索で現在地表示を確認できません'
 LOCATION_UPDATE = re.compile(r'^(?:現在地を更新|現在の位置を更新|正確な(?:現在地|位置情報)を使用(?:する)?|Update location|Use precise location)$', re.I)
 
 
@@ -118,12 +119,31 @@ def tokyo_footer_text(page):
     return None
 
 
-def wait_tokyo_footer(page):
+def local_footer_text(page):
+    footers = page.locator(GOOGLE_FOOTER)
+    for index in range(footers.count()):
+        footer = footers.nth(index)
+        if not footer.is_visible():
+            continue
+        lines = [line.strip() for line in footer.inner_text(timeout=3000).splitlines() if line.strip(' -–—・:：')]
+        for offset, line in enumerate(lines):
+            if local_location_proof(line):
+                return line
+            if offset + 1 < len(lines) and local_location_proof(line + '\n' + lines[offset + 1]):
+                return line + '\n' + lines[offset + 1]
+    return None
+
+
+def wait_location_footer(page, read_footer):
     for _ in range(12):
-        if text := tokyo_footer_text(page):
+        if text := read_footer(page):
             return text
         page.wait_for_timeout(500)
     return None
+
+
+def wait_tokyo_footer(page):
+    return wait_location_footer(page, tokyo_footer_text)
 
 
 def update_tokyo_location(page, row):
@@ -151,9 +171,11 @@ def update_tokyo_location(page, row):
     return location_text, None
 
 
-def google_search(page, row, origin, *, clean_session=False, tokyo=False):
-    if tokyo and not clean_session:
-        return None, '東京の位置情報を使用する場合は未ログインの独立検索が必要です'
+def google_search(page, row, origin, *, clean_session=False, tokyo=False, local=False):
+    if (tokyo or local) and not clean_session:
+        return None, '位置条件を観測する場合は未ログインの独立検索が必要です'
+    if tokyo and local:
+        return None, '位置指定あり・なしを同じ検索で指定できません'
     params = {'q': row['検索語'], 'hl': 'ja', 'gl': 'jp'}
     if clean_session:
         params['pws'] = '0'
@@ -169,13 +191,17 @@ def google_search(page, row, origin, *, clean_session=False, tokyo=False):
             return None, f'東京のデバイス位置情報更新を確認できません（{type(error).__name__}）'
         if reason:
             return None, reason
+    if local:
+        location_text = wait_location_footer(page, local_footer_text)
+        if not location_text:
+            return None, LOCAL_LOCATION_UNCONFIRMED
     # 実画面に表示された見出し付きリンクのみ。広告や別検索リンクは加えない。
     links = page.locator('#search h3').evaluate_all("""nodes => nodes.map(node => {
         const a = node.closest('a');
         return a && node.getClientRects().length && !node.closest('#tads, #tadsb, #bottomads, [data-text-ad], [data-ad-client], [data-ad-slot]') && {title: node.innerText, url: a.href};
     }).filter(Boolean)""")
     links = [{**item, 'url': direct_url(item['url'])} for item in links[:20]]
-    record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）', links, origin, timestamp())
+    record = web_result(row['検索ID'], row['検索語'], 'google-local' if local else 'Google通常検索（ブラウザ実画面）', links, origin, timestamp())
     if record['status'] != 'observed':
         return None, 'Google通常検索の結果リンクが確認できません'
     record['search_context'] = {
@@ -188,6 +214,9 @@ def google_search(page, row, origin, *, clean_session=False, tokyo=False):
         record['search_context'].update(session='fresh-browser-context', account='signed-out',
                                         personalization='disabled-requested', initial_cookie_count=0,
                                         cache_disabled=True)
+    if local:
+        record['search_context'].update(city_requested=None, location_method='no-override',
+                                        location_text=location_text, location_check='google-footer')
     if tokyo:
         # 物理的な接続元IPの所在地は変更していない。Googleが認識したデバイス座標を観測条件とする。
         record['search_context'].update(city_requested='東京', location_method='simulated-device',
@@ -412,7 +441,8 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
 
     records = []
     detail = None
-    search = google_search if provider == 'google' else bing_search
+    missing_location = 0
+    search = google_search if provider in ('google', 'google-local') else bing_search
     try:
         with sync_playwright() as engine:
             browser = engine.chromium.launch(headless=not headed,
@@ -433,13 +463,16 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
                         cdp.send('Network.enable')
                         cdp.send('Network.setCacheDisabled', {'cacheDisabled': True})
                         record, reason = search(page, row, origin, clean_session=True,
-                                                **({'tokyo': True} if provider == 'google' else {}))
-                        if reason:
+                                                **({'tokyo': True} if provider == 'google' else {'local': True} if provider == 'google-local' else {}))
+                        if reason == LOCAL_LOCATION_UNCONFIRMED:
+                            missing_location += 1
+                        elif reason:
                             detail = reason
                             break
-                        records.append(record)
-                        if output is not None:
-                            write_json(output, {'status': 'partial', 'records': records, 'detail': '独立セッションの検索を実行中'})
+                        else:
+                            records.append(record)
+                            if output is not None:
+                                write_json(output, {'status': 'partial', 'records': records, 'detail': '独立セッションの検索を実行中'})
                     except Exception as error:
                         detail = f'未ログインの検索環境を確認できません（{type(error).__name__}）'
                         break
@@ -454,6 +487,8 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
                 browser.close()
     except Exception as error:
         detail = detail or f'未ログインの検索環境を確認できません（{type(error).__name__}）'
+    if missing_location and detail is None:
+        detail = f'{LOCAL_LOCATION_UNCONFIRMED}（{missing_location}語）'
     return {'status': 'ok' if detail is None and len(records) == len(input_rows) else 'partial', 'records': records,
             'detail': detail or '未ログインの独立した検索結果を取得しました'}
 
@@ -499,7 +534,7 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
                 else:
                     for row in input_rows:
                         if provider in WEB_UI_PROVIDERS:
-                            search = google_search if provider == 'google' else bing_search
+                            search = google_search if provider in ('google', 'google-local') else bing_search
                             record, reason = search(page, row, origin)
                         elif provider == 'google-ai-mode':
                             record, reason = google_ai_mode_search(page, row)

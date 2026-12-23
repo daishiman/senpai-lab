@@ -2,6 +2,7 @@ import io
 import json
 from pathlib import Path
 import struct
+import subprocess
 from contextlib import redirect_stdout, redirect_stderr
 import importlib.util
 from tempfile import TemporaryDirectory
@@ -68,14 +69,54 @@ class ChromeObservationTest(unittest.TestCase):
     def test_no_source_twice_stops_without_retrying_or_hiding_verified_rows(self):
         bridge.write(self.job/'request.json',{'provider':'claude-web','texts':['質問A','質問B','質問C'],'expires':500})
         first=self.message('poll')['task']
-        self.result(first,{'error':bridge.NO_SOURCE})
+        self.result(first,{'error':bridge.NO_SOURCE,'diagnostic':'search-and-citation-unconfirmed'})
         second=self.message('poll',now=3)['task']
-        self.result(second,{'error':bridge.NO_SOURCE},now=4)
+        self.result(second,{'error':bridge.NO_SOURCE,'diagnostic':'citation-links-unconfirmed'},now=4)
         self.assertEqual(self.message('poll',now=5),{})
         state=bridge.read(self.job/'state.json')
         self.assertEqual(state['status'],'partial')
         self.assertEqual(len(state['records']),2)
         self.assertIn('2問連続',state['detail'])
+        self.assertEqual(bridge.failure_diagnostics(state), '1問目: Web検索表示・引用元URLとも未確認、2問目: 引用元URL未確認')
+
+    def test_stage_details_survive_failed_observations_without_sensitive_fields(self):
+        results = [
+            {'error': bridge.NO_SOURCE, 'diagnostic': 'search-display-unconfirmed', 'text': '保存してはいけない回答'},
+            {'text': '確認済み回答', 'links': ['https://example.com/'], 'searchVisible': True},
+            {'error': '検索結果の回答完了または出典URLを確認できません', 'diagnostic': 'answer-completion-unconfirmed'},
+        ]
+        def poll(seconds):
+            task = self.message('poll', now=bridge.time()).get('task')
+            if task:
+                self.result(task, results.pop(0), now=bridge.time())
+        with patch.object(bridge, 'sleep', side_effect=poll):
+            state = bridge.run_request(self.root, 'chatgpt-web', ['質問A', '質問B', '質問C'], 60, lambda rows: None)
+        self.assertEqual(state['status'], 'partial')
+        self.assertEqual(len(state['records']), 2)
+        self.assertEqual(state['records'][0]['error'], bridge.NO_SOURCE)
+        self.assertEqual(state['records'][0]['diagnostic'], 'search-display-unconfirmed')
+        self.assertEqual(state['records'][1]['text'], '確認済み回答')
+        self.assertIn('1問目: Web検索表示未確認', state['detail'])
+        self.assertIn('3問目: 回答生成完了・安定確認未達', state['detail'])
+        self.assertNotIn('保存してはいけない回答', json.dumps(state, ensure_ascii=False))
+
+    def test_only_fixed_diagnostic_codes_are_saved(self):
+        bridge.write(self.job/'request.json', {'provider': 'gemini-web', 'texts': ['質問A', '質問B'], 'expires': 500})
+        task = self.message('poll')['task']
+        self.result(task, {'error': bridge.NO_SOURCE, 'diagnostic': 'private email@example.com'})
+        second = self.message('poll', now=3)['task']
+        self.result(second, {'error': bridge.NO_SOURCE, 'diagnostic': ['secret']}, now=4)
+        state = bridge.read(self.job/'state.json')
+        self.assertEqual(state['status'], 'partial')
+        self.assertIn('2問連続', state['detail'])
+        self.assertEqual(bridge.failure_diagnostics(state), '')
+        self.assertNotIn('diagnostic', state['records'][0])
+        self.assertNotIn('private email@example.com', json.dumps(state))
+
+    def test_browser_worker_stage_regressions(self):
+        script = Path(__file__).with_name('chrome-observation-extension') / 'worker.test.mjs'
+        run = subprocess.run(['node', '--test', str(script)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_expired_claim_stops_instead_of_resending(self):
         task=self.message('poll')['task']

@@ -81,6 +81,40 @@ class BrandReviewTest(unittest.TestCase):
         self.assertEqual(updated['status'], 'reviewed')
         self.assertNotEqual(updated['basis_version'], result['basis_version'])
 
+    def test_source_check_completes_only_clear_current_version_and_preserves_answer_status(self):
+        self.checks[1].update(status='missing', answer_quote='', path='/services/ai-adoption/')
+        self.checks[2].update(status='incorrect', public_status='unconfirmed', public_quote='', path='/services/workflows/')
+        self.checks[3].update(status='missing', answer_quote='', public_status='gap', public_quote='',
+                              improvement='説明を補う', path='/services/training/')
+        load = lambda *_: self.reference
+        result = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.payload, load_reference=load)
+        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
+        proof = review.verify_source_checks(self.root, self.history, ORIGIN, DAY, load_reference=load)
+        self.assertEqual(len(proof['checks']), 1)
+        self.assertEqual(proof['checks'][0]['official_url'], ORIGIN+'/services/ai-adoption/')
+        self.assertEqual(review.read_report(self.history, DAY), result)
+        remaining = review.candidates(self.history, DAY, [], self.root)
+        self.assertEqual({row['path'] for row in remaining}, {'/services/workflows/','/services/training/'})
+        row = review.summary(self.history, DAY, self.root)['rows'][0]
+        self.assertEqual(row['checks'][1]['status'], 'missing')
+        self.assertEqual(row['checks'][1]['action'], 'reobserve')
+        self.assertEqual(row['checks'][2]['action'], 'source_check')
+        self.assertEqual(row['checks'][3]['action'], 'information')
+        proof_path = review.source_check_path(self.history, DAY, result['input_version'])
+        tampered = copy.deepcopy(proof)
+        tampered['checks'][0]['page_sha256'] = 'incorrect'
+        review.write_json(proof_path, tampered)
+        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
+        review.write_json(proof_path, proof)
+        changed = copy.deepcopy(self.reference)
+        changed['pages']['/services/ai-adoption/']['text'] += '異なる説明'
+        with self.assertRaises(ValueError):
+            review.verify_source_checks(self.root, self.history, ORIGIN, DAY, load_reference=lambda *_: changed)
+        updated = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_:self.payload, load_reference=lambda *_:changed)
+        self.assertNotEqual(updated['input_version'], result['input_version'])
+        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
+        self.assertEqual(json.loads(proof_path.read_text()), proof)
+
     def test_unapproved_amount_cannot_pass_as_correct_additional_explanation(self):
         ref = {**self.reference, 'facts':{'services':[{'prices':[{'amount':598000}]}]}}
         old_answer = {**self.observation, 'answer':ANSWER + ' 月額29.8万円です。'}

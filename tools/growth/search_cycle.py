@@ -300,7 +300,7 @@ def reconcile_published_editorial(history, origin, now):
             break
 
 
-def review_publications(history, private, origin, now, snapshot, analysis, signals, *, prepare_only=False):
+def review_publications(history, private, origin, now, snapshot, analysis, signals, *, prepare_only=False, retry=False):
     from daily_editorial import review_day
     from weekly_readings import business_context
     folder = history / 'search-cycle' / now.date().isoformat() / 'editorial'
@@ -332,7 +332,7 @@ def review_publications(history, private, origin, now, snapshot, analysis, signa
                 except PUBLICATION_ERRORS as error:
                     record_editorial_error(folder, now, f'既存公開ページの照合待ち（{type(error).__name__}）')
         result = review_day(folder, snapshot, candidates, pages, generator,
-                            previous=previous[-30:], business=business_context())
+                            previous=previous[-30:], business=business_context(), retry=retry)
     if result.get('status') == 'ready' or (result.get('status') == 'skipped' and result.get('review')):
         if verified_editorial_attempt(folder, result):
             result['reviewed_by'] = ['codex', 'claude']
@@ -345,9 +345,13 @@ def review_publications(history, private, origin, now, snapshot, analysis, signa
     detail = str(result.get('reason') or result.get('detail') or '発信と日次施策の照合結果を記録しました')
     if result['status'] == 'ready':
         detail = f"{proposal.get('path', '')} の {proposal.get('decision', '')} を独立確認。{proposal.get('gap', '')} {proposal.get('proposal', '')}"
+    action_status = {'ready': 'partial', 'skipped': 'completed', 'published': 'completed', 'failed': 'failed'}.get(result['status'], 'waiting')
+    if result['status'] == 'skipped' and snapshot.get('status') != 'complete':
+        action_status = 'waiting'
+        detail = f'確認済み原典の編集判断は完了。未取得の発信は再確認待ちです。{detail}'
     action = {'recorded_at': now.isoformat(), 'recommendation_id': 'daily-publication-review',
               'title': '最新YouTube・noteと当日の改善候補を照合',
-              'status': {'ready': 'partial', 'skipped': 'completed', 'published': 'completed', 'failed': 'failed'}.get(result['status'], 'waiting'),
+              'status': action_status,
               'editorial_observed_on': now.date().isoformat(), 'input_version': result.get('input_version', ''),
               'editorial_status': result['status'],
               'detail': detail, 'reason': '既存の本文・FAQの不足を確認し、原典に基づく具体的な改善だけを選ぶ',
