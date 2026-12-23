@@ -10,4 +10,4 @@ interface Props extends HTMLAttributes<'a'> {
 const { label = 'Googleフォームで無料相談', interest, ...attributes } = Astro.props
 const formUrl = site.contact.formUrl
 ---
-<SiteLink {...attributes} class="action" href={formUrl || '/contact/'} data-contact-channel={formUrl ? 'google-form' : undefined} data-interest-link={interest}>{formUrl ? label : '無料相談のご案内'} <span aria-hidden="true">{formUrl ? '↗' : '→'}</span></SiteLink>
+<SiteLink {...attributes} class="action" href={formUrl || '/contact/'} data-contact-channel={formUrl ? 'google-form' : undefined} data-motion-cta={formUrl ? '' : undefined} data-interest-link={interest}>{formUrl ? label : '無料相談のご案内'} <span aria-hidden="true">{formUrl ? '↗' : '→'}</span></SiteLink>

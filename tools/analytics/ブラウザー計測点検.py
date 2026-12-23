@@ -116,6 +116,8 @@ def check_links(page, url):
         expect_once(page, "sns_follow_prompt_view")
     assert "sns_follow_prompt_click" not in events(page)
     assert not {"linkedin_link_impression", "facebook_link_impression"} & set(events(page)), events(page)
+    assert "interest_view_home_harness_detail" not in events(page)
+    page.locator(".hero-lede > summary").click()
     for key in ("home_harness_detail", "home_harness_price"):
         page.locator(f'[data-interest-link="{key}"]').evaluate("(link) => link.scrollIntoView({block:'center', behavior:'instant'})")
         expect_once(page, "interest_view_" + key)

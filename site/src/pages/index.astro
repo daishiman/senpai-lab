@@ -9,10 +9,12 @@ import FaqSection from '../components/FaqSection.astro'
 import NewsList from '../components/NewsList.astro'
 import PhraseText from '../components/PhraseText.astro'
 import ProfilePhoto from '../components/ProfilePhoto.astro'
+import PageOutline from '../components/PageOutline.astro'
 import PublishingFeed from '../components/PublishingFeed.astro'
 import SectionBand from '../components/SectionBand.astro'
 import SectionCount from '../components/SectionCount.astro'
 import ServiceGuide from '../components/ServiceGuide.astro'
+import ServicePriceBrief from '../components/ServicePriceBrief.astro'
 import { challengePath, hyogoAiLabel, workPath } from '../data/works'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
@@ -20,6 +22,15 @@ import { aboutPages, canonicalUrl, mainService, pageOverrides, person, servicePa
 
 const configuredCta = pageOverrides['/']?.cta
 const consultationCta = configuredCta?.includes(site.contact.label) ? `${configuredCta}（Googleフォーム）` : 'Googleフォームで無料相談'
+const homeSections = [
+  { href: '#services', label: '支援内容', interest: 'home_outline_services' },
+  { href: '#efficiency-practice', label: '実績・実践例' },
+  { href: '#person', label: '代表紹介' },
+  { href: '#reading', label: '読みもの' },
+  { href: '#publishing', label: '日々の発信' },
+  { href: '#questions', label: 'よくある質問' },
+  { href: '#news-title', label: 'お知らせ' },
+]
 
 const entity = {
   '@context': 'https://schema.org',
@@ -31,24 +42,26 @@ const entity = {
 ---
 
 <Base title="明石・兵庫のAI業務効率化・AI導入支援" description={site.profile.description} entity={entity} fullWidth>
-  <div class="hero-surface" data-interest-section="home_intro">
+  <div class="home-layout frame" data-outline-layout>
+  <div class="hero-surface" data-outline-intro data-interest-section="home_intro">
     <div class="frame hero">
       <div class="hero-copy">
         <p class="hero-label">人材不足・時間不足から仕事の仕組みを見直す</p>
         <MotionHeading as="h1" motion="stagger"><span class="motion-phrase">明石・兵庫の</span><span class="motion-phrase">AI業務効率化支援</span></MotionHeading>
+        <p class="hero-offering"><PhraseText text="業務自動化・AI導入・社員向けAI研修" /></p>
         <p class="hero-summary"><PhraseText text="明石を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の企業の業務改善を支援します。その他の地域からもオンラインでご相談いただけます。" /></p>
         <div class="hero-actions">
           <FormConsultationLink label={consultationCta} interest="home_form" />
           <div class="hero-secondary">
             <SiteLink class="text-link" href="/contact/" data-interest-link="home_contact">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
-            <SiteLink class="text-link" href="#services" data-interest-link="home_services">支援内容を見る <span aria-hidden="true">↓</span></SiteLink>
             <SiteLink class="text-link" href={`${servicePath(mainService.slug)}#agreement`} data-interest-link="home_harness_price">業務自動化の料金 <span aria-hidden="true">→</span></SiteLink>
           </div>
         </div>
-        <div class="hero-lede">
+        <details class="hero-lede">
+          <summary>支援の考え方・主力サービス</summary>
           <p><PhraseText text="既存のAIや業務ツールの活用、業務手順の見直し、必要な仕組みの開発を通じて、仕事に合う方法を一緒に考えます。生まれた時間を、人とのつながりや新しい取り組みに生かすことを大切にしています。" /></p>
           <p>主力の<SiteLink href={servicePath(mainService.slug)} data-interest-link="home_harness_detail">{mainService.title}</SiteLink><PhraseText text="では、業務に合わせたシステム・アプリや自動化の仕組みを設計・開発します。確認・判断・共有から次の仕事までつなぎ、実際に使いながら改善を重ねます。" /></p>
-        </div>
+        </details>
       </div>
       <div class="hero-photo">
         <ActivitySwitcher />
@@ -56,15 +69,18 @@ const entity = {
     </div>
   </div>
 
+  <PageOutline label="このページの内容" links={homeSections} followMobile />
+
+  <div class="home-content content-column">
   <SectionBand tone="page" motion>
     <section id="services" class="services" aria-labelledby="services-title" tabindex="-1" data-interest-section="home_services">
       <div class="services-heading">
-        <MotionHeading as="h2" motion="reveal" id="services-title">業務の困りごとから<br />支援を探す</MotionHeading>
+        <div class="section-heading-line">
+          <MotionHeading as="h2" motion="reveal" id="services-title">業務の困りごとから支援を探す</MotionHeading>
+          <p class="section-count"><SectionCount count={servicesInDisplayOrder.length} />つの支援</p>
+        </div>
         <p class="subtle"><PhraseText text="既存ツールや業務手順を見直す支援、独自の仕組みを開発する支援、社員向けAI研修から選べます。" /></p>
-        <p class="section-count"><SectionCount count={servicesInDisplayOrder.length} />つの支援</p>
         <ServiceGuide />
-        <SiteLink class="text-link" href="/services/">AI業務効率化の支援内容・料金 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href="/works/practice/">導入実績・業務改善の実践例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
       <ul class="service-links" data-motion-line>
         {servicesInDisplayOrder.map(item => (
@@ -72,12 +88,17 @@ const entity = {
             <SiteLink href={servicePath(item.slug)} data-interest-link={`service_${item.slug.replaceAll('-', '_')}`}>
               <h3><PhraseText text={item.concern} /></h3>
               <p class="service-title"><PhraseText text={item.title} /></p>
+              {item.prices?.length && <div class="service-rate"><ServicePriceBrief service={item} /></div>}
               <p class="service-description"><PhraseText text={item.guideDescription} /></p>
               <span class="motion-arrow" aria-hidden="true">→</span>
             </SiteLink>
           </li>
         ))}
       </ul>
+      <div class="section-actions">
+        <SiteLink class="text-link" href="/services/">AI業務効率化の支援内容・料金 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/works/practice/">導入実績・業務改善の実践例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      </div>
     </section>
   </SectionBand>
 
@@ -86,27 +107,33 @@ const entity = {
       <div>
         <MotionHeading as="h2" motion="reveal" id="efficiency-practice-title">AI業務効率化の導入実績・実践例</MotionHeading>
         <p><PhraseText text="実際の仕事で使う資料や手順をもとに、AIを使う範囲、人が確認する部分、次の仕事への引き継ぎを一緒に整理します。" /></p>
-        <SiteLink class="text-link" href="/articles/ai-business-efficiency-examples/">部門別のAI業務効率化の具体例と始め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務の仕組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
       <ul class="efficiency-cases">
         <li>
+          <p class="case-kind">企業への支援事例</p>
           <h3><SiteLink class="text-link" href={workPath('minutes-adoption')}>企業での議事録作成支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
           <p>企業の既存の仕組みに合わせて議事録作成用のプロンプトと作成手順を整え、導入先から作業時間を削減できたとの報告を受けました。</p>
         </li>
         <li>
+          <p class="case-kind">企業への支援事例</p>
           <h3><SiteLink class="text-link" href={workPath('dispatch-sheet-digitization')}>運送会社の配車表データ化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
           <p>手書きの配車表をスマートフォンで撮影し、専用システムへの入力に使うデータへ変換するツールを開発しました。</p>
         </li>
         <li>
+          <p class="case-kind">自社の実践例</p>
           <h3><SiteLink class="text-link" href={workPath('minutes-workflow-practice')}>議事録作成から共有までの自動化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
           <p>自身の業務でGoogle Meetから議事録を作成し、Slackへの共有までつなぐ仕組みを構築・運用しました。</p>
         </li>
         <li>
+          <p class="case-kind">自社の実践例</p>
           <h3><SiteLink class="text-link" href={workPath('ai-evaluation-practice')}>AIの出力精度を確認し改善する仕組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
           <p>AIの成果物を評価する基準を設け、出力を確認しながら改善する仕組みを自身で構築・検証しています。</p>
         </li>
       </ul>
+      <div class="section-actions">
+        <SiteLink class="text-link" href="/articles/ai-business-efficiency-examples/">部門別のAI業務効率化の具体例と始め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している業務の仕組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      </div>
     </section>
   </SectionBand>
 
@@ -138,11 +165,16 @@ const entity = {
         <ArticleList nested />
         <SiteLink class="text-link section-link" href="/articles/" data-interest-link="home_reading">読みもの一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
-      <PublishingFeed compact />
     </div>
   </SectionBand>
 
   <SectionBand tone="surface">
+    <div class="home-columns">
+      <PublishingFeed />
+    </div>
+  </SectionBand>
+
+  <SectionBand tone="page">
     <div class="home-columns">
       <div>
         <FaqSection group={faqGroups['/']} title="よくある質問" />
@@ -165,177 +197,148 @@ const entity = {
       </div>
     </section>
   </SectionBand>
+  </div>
+  </div>
 </Base>
 
 <style>
   .hero-surface { background: var(--surface); border-bottom: 1px solid var(--border); }
   .hero {
     display: grid;
-    grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-    grid-template-areas: "copy photo";
-    align-items: center;
-    gap: clamp(1.8rem, 3.5vw, 3.4rem);
-    padding-block: clamp(2.75rem, 5.2vw, 5rem);
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(1.5rem, 4vw, 3rem);
+    padding-block: clamp(1.6rem, 2.8vw, 2.8rem);
   }
-  .hero-copy { grid-area: copy; }
-  .hero-photo { grid-area: photo; min-width: 0; width: 100%; max-width: 36rem; justify-self: center; }
+  .hero-copy, .hero-photo { min-width: 0; }
+  .hero-photo { width: 100%; max-width: 34rem; align-self: center; }
   .hero h1 {
     font-family: "Hiragino Mincho ProN", "Yu Mincho", "游明朝", serif;
-    font-size: clamp(2.05rem, 4.1vw, 3.9rem);
+    font-size: clamp(2.05rem, 3.9vw, 3.5rem);
     font-weight: 650;
     line-height: 1.28;
     letter-spacing: -.035em;
   }
   .hero h1 span { display: block; }
-  .hero-label { font-size: var(--type-lead); margin: 0 0 .8rem; color: var(--accent); font-weight: 700; }
-  .hero-summary { max-width: var(--prose-measure); margin: var(--space-group) 0 .8rem; margin-inline-start: var(--content-inset); font-size: var(--type-lead); color: var(--muted); }
-  .hero-lede { max-width: var(--prose-measure); margin: var(--space-group) 0; margin-inline-start: var(--content-inset); font-size: var(--type-lead); color: var(--muted); }
-  .hero-lede p { margin: 0; }
-  .hero-lede p + p { margin-top: .55rem; }
-  .hero-actions { display: grid; justify-items: start; gap: .4rem; margin-inline-start: var(--content-inset); }
-  .hero-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: .15rem 1.25rem; }
-  .hero-actions .action, .contact-panel .action { border-radius: .35rem; }
+  .hero-label { font-size: var(--type-small); margin: 0 0 .65rem; color: var(--accent); font-weight: 700; }
+  .hero-offering { font-size: var(--type-lead); font-weight: 650; margin: 1rem 0 .5rem; }
+  .hero-summary { margin: 0 0 1rem; font-size: var(--type-body); color: var(--muted); }
+  .hero-actions { display: grid; justify-items: start; gap: .35rem; }
+  .hero-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: 0 1.25rem; }
+  .hero-secondary .text-link { font-size: var(--type-small); }
+  .hero-lede { margin: .3rem 0 0; color: var(--muted); font-size: var(--type-small); }
+  .hero-lede summary { cursor: pointer; min-height: 44px; width: fit-content; padding-block: .5rem; color: var(--accent); font-weight: 600; }
+  .hero-lede p { margin: 0 0 .7rem; }
+  .hero-actions .action, .contact-panel .action { border-radius: .4rem; }
 
-  .efficiency-practice { display: grid; grid-template-columns: clamp(12rem, 24vw, 22rem) minmax(0, 1fr); gap: clamp(1rem, 3vw, 3rem); }
-  .efficiency-practice > div, .efficiency-cases { min-width: 0; }
-  .efficiency-practice h2 { margin-bottom: .5rem; }
-  .efficiency-cases { list-style: none; margin: 0; padding: 0; border-block: 1px solid var(--border); }
-  .efficiency-cases li { margin: 0; padding-block: .9rem; }
-  .efficiency-cases li + li { border-top: 1px solid var(--border); }
-  .efficiency-cases h3 { margin: 0 0 .3rem; font-size: var(--type-h3); }
-  .efficiency-cases p { margin: 0; color: var(--muted); }
-  .services { display: grid; grid-template-columns: clamp(12rem, 24vw, 22rem) minmax(0, 1fr); gap: clamp(1rem, 3vw, 3rem); }
-  .services-heading, .service-links { min-width: 0; }
-  .services-heading h2 { margin-bottom: .5rem; }
-  .section-count { margin: 0 0 .35rem; color: var(--muted); font-size: var(--type-small); }
-  .service-links { position: relative; list-style: none; padding: 0; margin: 0; border-bottom: 1px solid var(--border); }
-  .service-links::before {
-    position: absolute;
-    inset: 0 0 auto;
-    height: 2px;
-    background: var(--accent);
-    content: '';
-    transform-origin: left center;
+  .home-layout { display: block; width: 100%; }
+  .home-content { min-width: 0; width: 100%; }
+  .home-layout > :global(.page-outline) { margin: 0 var(--frame-gutter); }
+  @media (max-width: 1023px) {
+    .home-content :global([id]) { scroll-margin-top: 4.5rem; }
   }
-  .service-links li { margin: 0; }
-  .service-links li + li { border-top: 1px solid var(--border); }
+
+  .section-heading-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
+  .services-heading h2, .efficiency-practice h2 { margin: 0 0 .4rem; }
+  .services-heading .subtle { margin: 0 0 1rem; }
+  .section-count { margin: 0 0 .5rem; color: var(--muted); font-size: var(--type-small); white-space: nowrap; }
+  .service-links { position: relative; display: grid; gap: .8rem; list-style: none; padding: .65rem 0 0; margin: 0; }
+  .service-links::before { position: absolute; inset: 0 0 auto; height: 1px; background: var(--border); content: ''; transform-origin: left center; }
+  .service-links li { min-width: 0; margin: 0; }
   .service-links a {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: .35rem .8rem;
-    align-content: center;
-    padding: var(--space-group) .35rem;
-    min-height: 5.2rem;
+    grid-template-rows: auto auto auto 1fr;
+    gap: .4rem .75rem;
+    align-content: start;
+    min-height: 100%;
+    padding: clamp(1rem, 2vw, 1.45rem);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: .5rem;
     color: var(--text);
     text-decoration: none;
   }
-  .service-links a:is(:hover, :focus-visible) { background: var(--surface); }
+  .service-links a:is(:hover, :focus-visible) { border-color: var(--accent); }
   .service-links a:hover h3 { color: var(--accent); text-decoration: underline; }
   .service-links h3 { grid-area: 1 / 1; font-size: var(--type-h3); }
   .service-links p { margin: 0; }
   .service-title { grid-area: 2 / 1; font-size: var(--type-small); font-weight: 650; color: var(--accent); }
-  .service-description { grid-area: 3 / 1; font-size: var(--type-body); color: var(--muted); }
-  .service-links .motion-arrow { grid-area: 1 / 2 / 4 / 3; align-self: center; color: var(--accent); }
+  .service-description { grid-area: 4 / 1 / 5 / 3; font-size: var(--type-body); color: var(--muted); }
+  .service-rate { grid-area: 3 / 1 / 4 / 3; padding: .55rem 0; border-block: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  .service-links .motion-arrow { grid-area: 1 / 2; color: var(--accent); }
+  .section-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 1.5rem; margin-top: .75rem; }
+  .section-actions :global(.text-link) { font-size: var(--type-small); }
+
+  .efficiency-practice > div:first-child p { margin: 0 0 1rem; }
+  .efficiency-cases { display: grid; list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  .efficiency-cases li { margin: 0; padding-block: .8rem; border-bottom: 1px solid var(--border); }
+  .efficiency-cases h3 { margin: 0; font-size: var(--type-h4); }
+  .efficiency-cases p { margin: .2rem 0 0; color: var(--muted); }
+  .efficiency-cases .case-kind { margin: 0 0 .15rem; font-size: var(--type-label); font-weight: 650; color: var(--accent); }
 
   .profile {
     display: grid;
-    grid-template-columns: 9.5rem minmax(0, 1fr);
-    grid-template-areas: "photo identity" "photo story" "links links";
-    grid-template-rows: auto 1fr auto;
+    grid-template-columns: clamp(6rem, 15vw, 11rem) minmax(0, 1fr);
+    grid-template-areas: "photo identity" "photo story" "photo links";
+    grid-template-rows: auto auto 1fr;
     align-items: start;
-    gap: 1rem clamp(1.1rem, 3vw, 3rem);
+    gap: .65rem clamp(1rem, 3vw, 2rem);
   }
   .profile > :global(img) { grid-area: photo; }
   .profile-identity { grid-area: identity; min-width: 0; }
-  .profile-label { margin: 0 0 .6rem; font-size: var(--type-label); font-weight: 600; line-height: 1.5; color: var(--muted); }
+  .profile-label { margin: 0; font-size: var(--type-label); font-weight: 600; color: var(--muted); }
   .profile h2 { margin: 0; }
   .profile-story { grid-area: story; min-width: 0; }
   .profile-story p { margin: 0; }
-  .profile-story p + p { margin-top: .75rem; }
-  /* 文中のリンクは本文と一緒に折り返す。 */
+  .profile-story p + p { margin-top: .55rem; }
   .profile-story :global(.text-link) { display: inline; }
-  .profile-links {
-    grid-area: links;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-    column-gap: 1.5rem;
-    justify-items: stretch;
-    min-width: 0;
-    padding-top: .75rem;
-    border-top: 1px solid var(--border);
-  }
-  .profile-links :global(.text-link) { justify-content: space-between; padding-block: .4rem; line-height: 1.55; word-break: auto-phrase; }
+  .profile-links { grid-area: links; display: flex; flex-wrap: wrap; gap: 0 1.2rem; min-width: 0; padding-top: .5rem; border-top: 1px solid var(--border); }
+  .profile-links :global(.text-link) { font-size: var(--type-small); }
 
-  .home-columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); gap: clamp(1.25rem, 4vw, 3.75rem); }
+  .home-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
   .home-columns > :global(*) { min-width: 0; }
-  .home-columns > :global(:last-child) { border-inline-start: 1px solid var(--border); padding-inline-start: clamp(1.25rem, 4vw, 3.75rem); }
   .home-columns > :global(section), .home-columns > div > :global(section) { padding-block: 0; border-top: 0; }
+  .home-columns > :global(section:not(:first-child)) { border-top: 1px solid var(--border); padding-top: var(--space-group); }
   .home-columns :global(h2) { font-size: var(--type-h2); }
-  .home-columns :global(.article-list h3) { font-size: var(--type-h3); }
+  .home-columns :global(.article-list h3) { font-size: var(--type-h4); }
   .home-columns :global(.news-list h3) { font-size: var(--type-h4); }
   .section-link { margin-top: .4rem; }
-  .contact-panel {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 1rem 2.5rem;
-    background: var(--accent-hover);
-    border-radius: .45rem;
-  }
+  .contact-panel { background: var(--accent-hover); border-radius: .45rem; }
   .contact-panel[aria-labelledby] { padding: clamp(1.4rem, 4vw, 2.5rem); }
-  .contact-panel h2 { margin: 0; color: var(--accent-text); font-size: var(--type-h2); }
-  .contact-panel-actions { display: grid; justify-items: start; gap: .45rem; }
+  .contact-panel h2 { margin: 0 0 .85rem; color: var(--accent-text); font-size: var(--type-h2); }
+  .contact-panel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem 1.25rem; }
   .contact-panel .text-link { color: var(--accent-text); }
   .contact-panel .action { background: var(--surface); color: var(--accent-hover); }
   .contact-panel .action:hover { background: var(--surface-alt); }
   .contact-panel .action:focus-visible { outline-color: var(--accent-text); }
 
-
+  @media (min-width: 1024px) {
+    .home-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(12rem, 16vw, 15rem); column-gap: var(--column-gap); align-items: start; width: min(calc(100% - var(--frame-gutter) * 2), var(--site-frame)); }
+    .home-layout > .hero-surface { grid-column: 1 / -1; grid-row: 1; }
+    .home-layout .hero, .home-content :global(.band-content.frame) { width: 100%; }
+    .home-layout > :global(.page-outline) { grid-column: 2; grid-row: 2; margin: var(--space-section) 0 0; top: calc(var(--site-header-height) + 1rem); z-index: auto; padding: .65rem; }
+    .home-content { grid-column: 1; grid-row: 2; }
+    .efficiency-cases { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2rem; }
+  }
   @media (min-width: 1200px) {
-    .service-links a { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; column-gap: 1.3rem; }
-    .service-description { grid-area: 1 / 2 / 3 / 3; align-self: center; }
-    .service-links .motion-arrow { grid-area: 1 / 3 / 3 / 4; }
-    .profile {
-      grid-template-columns: clamp(9.5rem, 13vw, 13rem) minmax(0, var(--prose-measure)) minmax(19rem, 1fr);
-      grid-template-areas: "photo identity links" "photo story links";
-      grid-template-rows: auto 1fr;
+    .service-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .service-links h3 { min-block-size: 2.9em; }
+    @supports (grid-template-rows: subgrid) {
+      .service-links li, .service-links li > a { display: grid; grid-template-rows: subgrid; grid-row: span 4; }
+      .service-links li { row-gap: 0; }
     }
-    .profile-links {
-      grid-template-columns: minmax(0, 1fr);
-      max-inline-size: 29rem;
-      align-self: stretch;
-      align-content: start;
-      padding-block: 0;
-      padding-inline-start: clamp(1.1rem, 2.5vw, 2.5rem);
-      border-top: 0;
-      border-inline-start: 1px solid var(--border);
-    }
+  }
+  @media (max-width: 899px) {
+    .hero { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
+    .hero h1 { font-size: clamp(1.65rem, 8vw, 3.5rem); }
+    .hero-photo { justify-self: start; }
   }
   @media (max-width: 640px) {
     .profile {
       grid-template-columns: clamp(5.5rem, 26vw, 8rem) minmax(0, 1fr);
       grid-template-areas: "photo identity" "story story" "links links";
-      grid-template-rows: auto;
     }
     .profile-identity { align-self: center; }
-  }
-  @media (max-width: 1023px) {
-    .home-columns { grid-template-columns: 1fr; }
-    .home-columns > :global(:last-child) { border-inline-start: 0; padding-inline-start: 0; }
-    .home-columns > :global(section:last-child) { border-top: 1px solid var(--border); padding-block-start: 1.45rem; }
-  }
-  @media (max-width: 899px) {
-    .hero {
-      grid-template-columns: 1fr;
-      grid-template-areas: "copy" "photo";
-      gap: 1.5rem;
-      padding-block: 2.4rem 2rem;
-    }
-    .hero h1 { font-size: clamp(1.65rem, 8vw, 3.9rem); }
-    .hero-lede { margin: .75rem 0 1rem; }
-    .hero-photo { justify-self: start; }
-    .services, .efficiency-practice { grid-template-columns: 1fr; }
-    .services-heading h2 br { display: none; }
   }
 </style>

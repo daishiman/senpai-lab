@@ -9,9 +9,11 @@ import { formatSiteDate, servicePath, site } from '../lib/site-data'
 
 interface Props {
   work: Work
+  heading?: 'h2' | 'h3'
 }
 
-const { work } = Astro.props
+const { work, heading: Heading = 'h2' } = Astro.props
+const ReferenceHeading = Heading === 'h2' ? 'h3' : 'h4'
 const hasPhotos = Boolean(work.photos?.length)
 const services = site.services.filter(service => work.services.includes(service.slug))
 const summary = work.description ?? work.details?.context
@@ -23,10 +25,11 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
     {work.category}
     {work.date && <time datetime={work.date}>{formatSiteDate(work.date)}</time>}
   </p>
-  <h2 id={`${work.id}-title`}><PhraseText text={work.title} /></h2>
-  <div class="content-split record-grid">
+  <Heading class="record-title" id={`${work.id}-title`}><PhraseText text={work.title} /></Heading>
+  <div class:list={['record-grid', { 'content-split': hasPhotos }]}>
     <div class="record-copy">
       {summary && <p><PhraseText text={summary} /></p>}
+      {work.details?.outcome && <div class="record-outcome"><strong>確認した変化</strong><p><PhraseText text={work.details.outcome} /></p></div>}
       {reading && <p><SiteLink class="text-link" href={reading.href}><PhraseText text={reading.label} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>}
       {work.details && (
         <details class="related-sources" data-motion-disclosure>
@@ -34,13 +37,12 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
           <dl class="case-details">
             {work.description && <><dt>紹介した背景</dt><dd><PhraseText text={work.details.context} /></dd></>}
             <dt>紹介した進め方</dt><dd><PhraseText text={work.details.approach} /></dd>
-            {work.details.outcome && <><dt>確認した変化</dt><dd><PhraseText text={work.details.outcome} /></dd></>}
           </dl>
         </details>
       )}
-      {hasPhotos && work.references.length > 0 && (
+      {work.references.length > 0 && (
         <div class="record-references">
-          <h3>関連する発信</h3>
+          <ReferenceHeading>関連する発信</ReferenceHeading>
           <EvidenceLinks references={work.references} />
         </div>
       )}
@@ -52,14 +54,9 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
         </div>
       )}
     </div>
-    {hasPhotos ? (
+    {hasPhotos && (
       <div class="record-photos">
         {work.photos?.map(photo => <ActivityPhoto photo={photo} />)}
-      </div>
-    ) : work.references.length > 0 && (
-      <div class="record-references">
-        <h3>関連する発信</h3>
-        <EvidenceLinks references={work.references} />
       </div>
     )}
   </div>
@@ -68,11 +65,14 @@ const reading = work.articleSlug ? articleLink(work.articleSlug) : undefined
 <style>
   .activity-record { scroll-margin-top: 1rem; }
   :global(.section-nav) + .activity-record { border-top: 0; padding-block-start: 1rem; }
-  .activity-record h2 { max-width: var(--reading-column); font-size: var(--type-h2); margin-bottom: .9rem; }
+  .activity-record .record-title { max-width: var(--reading-column); margin-bottom: .9rem; }
   .activity-record time { margin-inline-start: .75rem; font-weight: 400; }
   .record-copy > p:first-child { margin-top: 0; }
+  .record-outcome { margin-block: .6rem; padding: .8rem 1rem; background: var(--surface-alt); border-radius: .4rem; }
+  .record-outcome strong { font-size: var(--type-small); color: var(--accent); }
+  .record-outcome p { margin: .25rem 0 0; }
   .record-photos { display: grid; gap: 1rem; }
-  .record-references h3 { margin: 0 0 .35rem; font-size: var(--type-h4); }
+  .record-references :is(h3, h4) { margin: 0 0 .35rem; font-size: var(--type-h4); }
   .record-copy .record-references { margin-top: 1.1rem; }
   .case-details { margin: 0 0 .75rem; }
   .case-details dt { font-weight: 700; }

@@ -38,6 +38,25 @@ test('訪問傾向の要約と7・28日の詳細、期間と集計の種類を�
   assert.match(detail,/audience_range=28/);
 });
 
+test('ボット混入の兆候は根拠と影響を示し、未取得を「兆候なし」と表示しない', () => {
+  const detail = visitorDetails(visitorFixture,catalog);
+  assert.match(detail,/ボット混入の点検/);
+  assert.match(detail,/日本 \/ Linux \/ Chrome \/ English/);
+  assert.match(detail,/読まずに多数のページを巡回（1訪問15.0閲覧、1閲覧0.5秒）/);
+  assert.match(detail,/60（60(?:\.0)?%）/);
+  assert.match(detail,/兆候のある区分はありません/);
+  const waiting = structuredClone(visitorFixture);
+  waiting.periods['7'].quality = {};
+  const pending = visitorDetails(waiting,catalog);
+  assert.match(pending,/点検用の集計を待っています/);
+  assert.doesNotMatch(pending,/兆候のある区分はありません/);
+  delete waiting.periods['7'].quality;
+  assert.doesNotMatch(visitorDetails(waiting,catalog),/ボット混入の点検/);
+  const unsafe = structuredClone(visitorFixture);
+  unsafe.periods['7'].quality.quality_environments.flagged[0].keys[2] = '<script>';
+  assert.doesNotMatch(visitorDetails(unsafe,catalog),/<script>/);
+});
+
 test('弱い集計・未知区分・記録増加・タイムゾーン混在と不正文字列を安全に表示する', () => {
   assert.match(visitorDetails(null,catalog),/初回同期/);
   const profile = structuredClone(visitorFixture);

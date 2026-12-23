@@ -229,7 +229,7 @@ class GrowthTest(unittest.TestCase):
             self.assertEqual(item['change'], 42)
             self.assertEqual(item['sources'][0]['change'], 42)
             self.assertEqual(item['queries'][0]['change'], 7)
-            self.assertEqual(item['sections'][0]['label'], '記事本文の第4節')
+            self.assertEqual(item['sections'][0]['label'], '記事本文（計測節ID 4）')
             self.assertNotIn('private=value', (Path(folder) / 'daily' / end.isoformat() / 'ga4.json').read_text())
             report = (Path(folder) / 'analysis' / f'{end.isoformat()}.md').read_text()
             self.assertIn('AI｀＜検索＞', report)

@@ -819,6 +819,11 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual(effect['recommendation_id'], record['recommendation_id'])
         self.analysis = later_analysis
         rows = self.dashboard(later)
+        self.assertFalse(any(row['id'] == f'revisit-{self.end}' for row in rows))
+        publication = self.history / 'search-cycle' / 'publication' / f'{self.end}.json'
+        publication.parent.mkdir(parents=True, exist_ok=True)
+        publication.write_text(json.dumps({'origin': self.origin, 'path': record['path'], 'verified_at': f'{self.end}T10:00:00+09:00'}))
+        rows = self.dashboard(later)
         revisit = next(row for row in rows if row['id'] == f'revisit-{self.end}')
         self.assertEqual(revisit['recommendation_id'], record['recommendation_id'])
         saved = json.loads((self.history / 'insights' / f'{later}.json').read_text())

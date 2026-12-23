@@ -10,25 +10,45 @@ interface Props {
 }
 
 const { nested = false } = Astro.props
-const Heading = nested ? 'h3' : 'h2'
-const items = nested ? articles.slice(0, 3) : articles
+type Article = (typeof articles)[number]
+const groupOf = (item: Article) => {
+  if (['compare-ai-research-results', 'review-an-ai-workflow'].includes(item.slug) || /精度|検証/.test(item.topic)) return 'quality'
+  if (['find-the-first-task', 'set-a-finish-line'].includes(item.slug) || item.service === 'ai-adoption') return 'start'
+  if (item.service === 'workflows') return 'examples'
+  return 'learn'
+}
+const groups = nested ? [{ id: 'recent', label: '', items: articles.slice(0, 3) }] : [
+  { id: 'start', label: 'AI導入・業務改善を始める' },
+  { id: 'examples', label: '業務自動化の具体例・仕組み' },
+  { id: 'quality', label: 'AIの精度・調査結果を確かめる' },
+  { id: 'learn', label: 'AIを学ぶ・相談する' },
+].map(group => ({ ...group, items: articles.filter(item => groupOf(item) === group.id) })).filter(group => group.items.length)
 ---
 
-<ul class:list={['article-list', { 'article-list-directory': !nested }]}>
-  {items.map(item => (
+{!nested && <nav class="reading-categories" aria-label="読みものを目的から探す">
+  <p>目的から探す</p>
+  <ul>{groups.map(group => <li><SiteLink href={`#readings-${group.id}`}>{group.label} <span>{group.items.length}件</span></SiteLink></li>)}</ul>
+</nav>}
+{groups.map(group => <div class:list={['article-group', { 'article-list-directory': !nested }]} id={nested ? undefined : `readings-${group.id}`}>
+  {!nested && <h2>{group.label} <span class="group-count">{group.items.length}件</span></h2>}
+  <ul class="article-list">
+  {group.items.map(item => {
+    const [title, ...subtitle] = item.title.split('｜')
+    return (
       <li>
         <SiteLink href={articlePath(item.slug)}>
           <div class="article-copy">
             <p class="eyebrow">{item.topic}</p>
-            <Heading><PhraseText text={item.title} /></Heading>
+            <h3><PhraseText text={title} />{subtitle.length > 0 && <span class="article-subtitle"><span class="visually-hidden">｜</span><PhraseText text={subtitle.join('｜')} /></span>}</h3>
             {!nested && <p class="article-description"><PhraseText text={sentenceSegments(item.description)[0]} /></p>}
             {!nested && <ArticleDates draftedOn={item.draftedOn} publishedOn={item.publishedOn} updatedOn={item.updatedOn} revisedOn={item.revisedOn} />}
           </div>
           <span class="article-arrow motion-arrow" aria-hidden="true">→</span>
         </SiteLink>
       </li>
-  ))}
-</ul>
+  )})}
+  </ul>
+</div>)}
 
 <style>
   .article-list { list-style: none; padding: 0; margin: 0; }
@@ -36,8 +56,18 @@ const items = nested ? articles.slice(0, 3) : articles
   .article-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .8rem 1.5rem; color: var(--text); padding: var(--space-group) 0; text-decoration: none; }
   .article-list a:hover :is(h2, h3) { color: var(--accent); text-decoration: underline; }
   .article-copy { min-width: 0; }
-  :is(h2, h3) { font-size: var(--type-h3); margin: 0; }
+  h3 { font-size: var(--type-h3); margin: 0; }
+  .article-subtitle { display: block; margin-top: .15rem; font-size: .9em; font-weight: 500; color: var(--muted); }
   .article-description { margin: .35rem 0 0; color: var(--muted); font-size: .94rem; }
   .article-arrow { color: var(--accent); }
-  .article-list-directory li:first-child { border-top: 0; margin-bottom: .7rem; }
+  .article-group { min-width: 0; }
+  .article-list-directory { margin-block: 1.6rem; scroll-margin-top: 1rem; }
+  .article-list-directory h2 { margin: 0 0 .65rem; font-size: var(--type-h2); }
+  .group-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
+  .reading-categories { padding: 1rem 0; border-block: 1px solid var(--border); }
+  .reading-categories p { margin: 0 0 .3rem; font-size: var(--type-small); font-weight: 700; }
+  .reading-categories ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); list-style: none; padding: 0; margin: 0; gap: .25rem 1.5rem; }
+  .reading-categories li { margin: 0; border: 0; }
+  .reading-categories a { display: flex; justify-content: space-between; gap: .5rem; align-items: center; min-height: 44px; font-size: var(--type-small); font-weight: 650; }
+  .reading-categories a span { color: var(--muted); font-weight: 500; white-space: nowrap; }
 </style>

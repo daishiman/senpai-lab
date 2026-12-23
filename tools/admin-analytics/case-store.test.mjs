@@ -179,17 +179,19 @@ test('認知経路の記録は相談台帳の受付日に基づき、異なる�
   const context = await summary(env);
   assert.equal(context.inflows[0].label,'YouTube');
   assert.equal(context.inflows[0].current.registered,1);
-  const snapshot = {scopes:{ga4:{missing:[],end:'2026-12-18',current:{sessions:12,events:{'/contact/ / interest_click_contact_form':3},campaign_days:7,campaigns:{'youtube / social / ai-intro':3}},previous:{campaign_days:7,campaigns:{'note / social / previous':2}}},overall:{missing:[],end:'2026-12-16',current:{'/':[50,2]}}}};
+  const snapshot = {scopes:{ga4:{missing:[],end:'2026-12-18',current:{sessions:12,events:{'/contact/ / interest_click_contact_form':3},form_clicks:10,form_referral_days:2,form_referral_full_days:1,campaign_days:7,campaigns:{'youtube / social / ai-intro':3}},previous:{campaign_days:7,campaigns:{'note / social / previous':2}}},overall:{missing:[],end:'2026-12-16',current:{'/':[50,2]}}}};
   const html = renderReachSummary(context,snapshot);
   assert.match(html,/YouTube/);
   assert.match(html,/確認済み 1\/1件/);
-  assert.match(html,/LINE・フォームへのクリック<\/span><strong class="tile-value">3/);
+  assert.match(html,/Googleフォームへのクリック<\/span><strong class="tile-value">10/);
+  assert.match(html,/従来のLINE・フォーム案内リンクの計測（3回）/);
+  assert.match(html,/取得 2\/7日（全日 1日）/);
   assert.match(html,/youtube \/ social \/ ai-intro/);
   assert.doesNotMatch(html,/の表<\/caption>/);
   assert.match(html,/note \/ social \/ previous/);
   snapshot.scopes.ga4.previous.campaign_days=3;
   assert.doesNotMatch(renderReachSummary(context,snapshot),/note \/ social \/ previous/);
-  assert.match(renderReachSummary(null,{}), /対象イベント未取得/);
+  assert.match(renderReachSummary(null,{}), /取得 0\/7日/);
   assert.match(renderReachSummary(null,{}), /相談台帳は未接続/);
 });
 

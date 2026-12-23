@@ -4,22 +4,25 @@ import { getFaqGroup } from '../data/faq'
 
 interface Props {
   label: string
-  links: { href: string; label: string; interest?: string }[]
+  links: { href: string; label: string; interest?: string; children?: { href: string; label: string }[] }[]
+  followMobile?: boolean
 }
 
-const { label, links } = Astro.props
+const { label, links, followMobile = false } = Astro.props
 const showConsultation = Astro.url.pathname !== '/contact/'
 const faq = getFaqGroup(Astro.url.pathname)
-const pageLinks = faq && Astro.url.pathname !== '/faq/' && !links.some(link => link.href === `#${faq.id}`)
+const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !links.some(link => link.href === `#${faq.id}`)
   ? [...links, { href: `#${faq.id}`, label: 'よくある質問', interest: undefined }]
   : links
 ---
 
-<details class="page-outline" data-page-outline>
-  <summary>{label}</summary>
+<details class="page-outline" data-page-outline data-follow-mobile={followMobile ? '' : undefined}>
+  <summary>{label} <span class="outline-count">（{pageLinks.length}項目）</span></summary>
   <nav aria-label={label}>
     <ul>
-      {pageLinks.map(link => <li><SiteLink href={link.href} data-interest-link={link.interest}>{link.label}</SiteLink></li>)}
+      {pageLinks.map(link => <li class:list={{ 'outline-with-subgroups': !!link.children?.length }}><SiteLink href={link.href} data-interest-link={link.interest}>{link.label}</SiteLink>
+        {link.children?.length && <details class="outline-subgroups"><summary aria-label={`${link.label}の内訳 ${link.children.length}分野`}>{link.children.length}分野</summary><ul>{link.children.map(child => <li><SiteLink href={child.href}>{child.label}</SiteLink></li>)}</ul></details>}
+      </li>)}
     </ul>
   </nav>
   {showConsultation && <div class="outline-consultation"><SiteLink href="/contact/" data-interest-link="outline_contact">無料相談のご案内 <span aria-hidden="true">→</span></SiteLink></div>}
@@ -33,6 +36,11 @@ const pageLinks = faq && Astro.url.pathname !== '/faq/' && !links.some(link => l
     const setInitialState = () => { outline.open = desktop.matches }
     setInitialState()
     desktop.addEventListener('change', setInitialState)
+    if (outline.hasAttribute('data-follow-mobile')) {
+      outline.querySelector('nav')?.addEventListener('click', event => {
+        if (!desktop.matches && (event.target as Element | null)?.closest('a[href^="#"]')) outline.open = false
+      })
+    }
 
     const sections = Array.from(outline.querySelectorAll<HTMLAnchorElement>('a[href]')).flatMap(link => {
       const url = new URL(link.href)
@@ -46,18 +54,23 @@ const pageLinks = faq && Astro.url.pathname !== '/faq/' && !links.some(link => l
     let pending = false
     const updateCurrent = () => {
       pending = false
-      const marker = (header?.getBoundingClientRect().bottom ?? 0) + 32
+      const stickyBottom = !desktop.matches && outline.hasAttribute('data-follow-mobile') ? outline.getBoundingClientRect().bottom : 0
+      const headerBottom = header?.getBoundingClientRect().bottom ?? 0
+      const marker = Math.max(headerBottom, stickyBottom <= headerBottom + 80 ? stickyBottom : 0) + 32
       let active: HTMLAnchorElement | undefined
       let nearestTop = -Infinity
       for (const { link, section } of sections) {
         const top = section.getBoundingClientRect().top
-        if (top <= marker && top > nearestTop) {
+        const anchorOffset = outline.hasAttribute('data-follow-mobile') ? Number.parseFloat(getComputedStyle(section).scrollMarginTop) || 0 : 0
+        if (top <= Math.max(marker, headerBottom + anchorOffset + 3) && top > nearestTop) {
           active = link
           nearestTop = top
         }
       }
       const atBottom = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2
       if (atBottom) active = sections.at(-1)?.link
+      const collapsedGroup = active?.closest('.outline-subgroups:not([open])')?.closest('.outline-with-subgroups')
+      if (collapsedGroup) active = collapsedGroup.querySelector<HTMLAnchorElement>(':scope > a') ?? active
       if (current === active) return
       current?.removeAttribute('aria-current')
       active?.setAttribute('aria-current', 'location')
@@ -71,6 +84,7 @@ const pageLinks = faq && Astro.url.pathname !== '/faq/' && !links.some(link => l
     window.addEventListener('scroll', queueUpdate, { passive: true })
     window.addEventListener('resize', queueUpdate)
     window.addEventListener('hashchange', queueUpdate)
+    outline.querySelectorAll('.outline-subgroups').forEach(group => group.addEventListener('toggle', queueUpdate))
     if (main && 'ResizeObserver' in window) new ResizeObserver(queueUpdate).observe(main)
     queueUpdate()
   }
@@ -79,15 +93,28 @@ const pageLinks = faq && Astro.url.pathname !== '/faq/' && !links.some(link => l
 <style>
   .page-outline { min-width: 0; border-radius: .65rem; border: 1px solid var(--border); background: var(--surface); padding: .65rem clamp(.65rem, 1vw, 1rem); }
   .page-outline summary { min-height: 44px; cursor: pointer; padding-block: .45rem; color: var(--text); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.4; }
+  .outline-count { color: var(--muted); font-size: var(--type-label); font-weight: 400; white-space: nowrap; }
   .page-outline ul { padding: 0; margin: .15rem 0; list-style: none; }
-  .page-outline li { margin: 0; border-top: 1px solid var(--border); }
-  .page-outline a { display: flex; align-items: center; min-height: 44px; padding: .35rem .45rem; font-size: var(--type-small); line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; color: var(--accent); transition: color var(--motion-quick) ease; }
+  .page-outline li { margin: 0; }
+  .page-outline a { display: flex; align-items: center; min-height: 44px; padding: .35rem .45rem; font-size: var(--type-small); line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; color: var(--muted); transition: color var(--motion-quick) ease; }
   .page-outline a:hover { color: var(--accent-hover); }
+  .page-outline a[aria-current="location"] { font-weight: 650; }
   .page-outline a[aria-current="location"] { background: var(--surface-alt); color: var(--accent-hover); box-shadow: inset 2px 0 var(--accent); }
+  .outline-with-subgroups { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0 .25rem; }
+  .outline-subgroups { display: contents; }
+  .outline-subgroups > summary { display: flex; align-items: center; gap: .15rem; color: var(--accent); font-size: .72rem; font-weight: 500; white-space: nowrap; padding: .25rem 0; }
+  .outline-subgroups > summary::before { content: '▸'; }
+  .outline-subgroups[open] > summary::before { content: '▾'; }
+  .outline-subgroups > ul { grid-column: 1 / -1; padding-inline-start: .65rem; }
   .outline-consultation { border-top: 1px solid var(--border); padding-top: .65rem; margin-top: .15rem; }
-  .outline-consultation a { justify-content: space-between; gap: .5rem; background: var(--surface-alt); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border)); border-radius: .35rem; padding-inline: .7rem; font-weight: 600; text-decoration: none; }
+  .outline-consultation a { color: var(--accent); justify-content: space-between; gap: .5rem; background: var(--surface-alt); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border)); border-radius: .35rem; padding-inline: .7rem; font-weight: 600; text-decoration: none; }
   .outline-consultation a:hover { background: color-mix(in srgb, var(--surface-alt) 88%, var(--accent)); border-color: var(--accent); }
+  @media (max-width: 1023px) {
+    .page-outline[data-follow-mobile] { position: sticky; top: var(--site-header-height); z-index: 5; padding-block: .2rem; max-height: calc(100dvh - var(--site-header-height) - var(--dock-block) - 1rem); overflow: auto; }
+    .page-outline[data-follow-mobile] > summary { font-size: var(--type-small); }
+  }
   @media (min-width: 1024px) {
+    .page-outline summary { font-size: var(--type-small); }
     .page-outline { position: sticky; top: calc(var(--site-header-height) + 1rem); max-height: calc(100dvh - var(--site-header-height) - 2rem); overflow: auto; }
     .page-outline:has(.outline-consultation) nav { max-height: max(4rem, calc(100dvh - var(--site-header-height) - 11rem)); overflow-y: auto; }
   }

@@ -820,7 +820,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
                        f'{record["period_end"]}の改善から21日が経過しましたが、比較できる観測がまだありません。',
                        '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率',
                        [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto')
-        elif effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
+        elif record.get('publication_verified_at') and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
             row = item(f'revisit-{record["period_end"]}', 'evaluation', f'{record["path"]} の改善を見直す',
                        f'改善後のクリック率が{effect["baseline_rate"]:.1%}から{effect["observed_rate"]:.1%}に下がりました。',
                        '変更前の表示に戻すか、別の仮説で1件だけ再提案します。', '改善前後のクリック率',

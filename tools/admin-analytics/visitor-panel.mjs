@@ -63,6 +63,29 @@ function gaTable(record, length, title, describe, { chart = false, column = '区
     ${moreTable([column,'訪問','反応のあった訪問','反応率'], values.map(row=>[describe(row.keys),number(row.sessions),number(row.engaged_sessions),engagement(row)]),title,record?.row_count ?? 0)}</div>`;
 }
 
+const environment = keys => [country(keys[0]), ...keys.slice(1).map(unknown)].join(' / ');
+
+function qualityGroup(record, length, title, describe) {
+  const flagged = Array.isArray(record?.flagged) ? record.flagged : [];
+  const flaggedCount = finite(record?.flagged_count) ? record.flagged_count : flagged.length;
+  const measured = (days(record).ok ?? 0) > 0;
+  const result = !measured ? '<p class="notice">点検用の集計を待っています。</p>'
+    : flagged.length ? dataTable(['区分','判定','兆候と根拠','訪問（全体比）','閲覧（全体比）'], flagged.map(row => [
+      describe(row.keys), row.verdict, row.signs.map(sign => `${sign.label}（${sign.evidence}）`).join('、'),
+      `${number(row.sessions)}（${rate(row.session_share)}）`, `${number(row.views)}（${rate(row.view_share)}）`,
+    ]), {caption:title}) : '<p>兆候のある区分はありません。</p>';
+  return `<div class="visitor-group"><h3>${escape(title)}</h3>${coverage(record,length)}${result}${flaggedCount > flagged.length ? `<p class="muted">兆候のある${number(flaggedCount)}区分のうち、優先度と影響の大きい${number(flagged.length)}区分を表示しています。</p>` : ''}
+    ${measured ? `<p class="muted">${number(record.checked)}区分を点検。うち${number(record.insufficient)}区分は20訪問未満のため、滞在・反応率の割合では判定していません。</p>` : ''}</div>`;
+}
+
+function qualityPanel(period) {
+  const quality = period.quality;
+  if (!quality) return '';
+  return `<section id="visitor-quality"><h2>ボット混入の点検</h2><p class="muted">GA4の自動除外をすり抜けたアクセスの兆候です。集計からは除外していません。正規の自動点検や流入元の付け忘れでも兆候は出るため、除外するかは内容を確かめて決めます。</p>
+    ${qualityGroup(quality.quality_environments,period.length,'利用環境別の点検',environment)}
+    ${qualityGroup(quality.quality_channels,period.length,'流入チャネル別の点検',channel)}</section>`;
+}
+
 function timingPanel(period) {
   const timing = period.timing ?? {};
   const hours = period.ga.hours;
@@ -70,7 +93,7 @@ function timingPanel(period) {
   const values = Array.from({length:24},(_,hour)=>[hour, hourCounts.get(hour) ?? 0]);
   const maximum = Math.max(1,...values.map(([,count])=>count));
   const names = ['月','火','水','木','金','土','日'];
-  return `<section><h2>訪問される時間と曜日</h2>${coverage(hours,period.length)}
+  return `<section id="visitor-timing"><h2>訪問される時間と曜日</h2>${coverage(hours,period.length)}
     ${timing.timezone ? `<p class="muted">GA4のタイムゾーン ${escape(timing.timezone)}。取得できた日の session_start イベントを集計しています。</p>
     <figure class="visitor-hours"><figcaption>時間帯別の訪問開始</figcaption><div class="visitor-hours-scroll" tabindex="0" role="region" aria-label="時間帯別の訪問開始"><div class="visitor-hour-chart">${values.map(([hour,count])=>`<div class="visitor-hour" title="${hour}時台 ${number(count)}件"><span class="visitor-hour-count">${number(count)}</span><span class="visitor-hour-bar"><i style="height:${(count/maximum*100).toFixed(1)}%"></i></span><small>${hour}</small></div>`).join('')}</div></div><details class="more"><summary>時間ごとの数値を見る</summary>${dataTable(['時間帯','訪問開始'],values.map(([hour,count])=>[hourLabel(hour),number(count)]),{caption:'時間ごとの訪問開始数'})}</details></figure>
     <h3>曜日・時間帯別の訪問開始（実測日あたり平均）</h3><p class="muted">曜日によって観測の日数が違うため、実測日の平均で比較します。</p>
@@ -90,37 +113,43 @@ export function visitorDetails(profile, catalog, params = new URLSearchParams())
     query.set('view','audience'); query.set('audience_range',value);
     return '/admin/analytics/?' + query.toString();
   };
-  const control = `<nav class="visitor-range" aria-label="訪問者属性の集計期間">${['7','28'].map(value=>`<a href="${escape(rangeLink(value))}"${range===value?' aria-current="page"':''}>直近${value}日</a>`).join('')}</nav>`;
+  const control = `<nav class="visitor-range" aria-label="訪問者属性の集計期間">${['7','28'].map(value=>`<a href="${escape(rangeLink(value))}"${range===value?' aria-current="page"':''}>直近${value}日</a>`).join('')}</nav><p class="muted">期間の切替は訪問者属性に適用します。下部のSNS・端末の集計は直近7日で、推移は個別に選択できます。</p>`;
   if (!period) return control + visitorSummary(profile,catalog,{range,detail:true});
   const ga = period.ga;
   const search = period.search;
   const count = period.length;
-  return control + visitorSummary(profile,catalog,{range,detail:true}) + timingPanel(period) +
-    `<section><h2>地域と利用環境</h2><p class="muted">GA4が推定した地域と、同意済みの訪問セッションの集計です。</p>
+  const index = `<nav class="visitor-index" aria-label="訪問者属性の内訳"><strong>訪問者属性の内訳</strong><ul><li><a href="#visitor-timing">時間・曜日</a></li><li><a href="#visitor-region">地域・利用環境</a></li><li><a href="#visitor-source">流入元・入口ページ</a></li>${period.quality ? '<li><a href="#visitor-quality">ボット混入の点検</a></li>' : ''}<li><a href="#visitor-search">検索元・検索語</a></li><li><a href="#visitor-application">施策への活用</a></li></ul></nav>`;
+  return control + visitorSummary(profile,catalog,{range,detail:true}) + index + timingPanel(period) +
+    `<section id="visitor-region"><h2>地域と利用環境</h2><p class="muted">GA4が推定した地域と、同意済みの訪問セッションの集計です。</p>
       <div class="split">${gaTable(ga.regions,count,'都道府県・州',geographic,{chart:true})}${gaTable(ga.cities,count,'市区町村',geographic,{chart:true})}</div>
       <details class="more"><summary>国・地域別の内訳を見る</summary>${gaTable(ga.countries,count,'国・地域',geographic)}</details>
       <div class="split">${gaTable(ga.browsers,count,'ブラウザ',keys=>unknown(keys[0]))}${gaTable(ga.operating_systems,count,'OS',keys=>unknown(keys[0]))}</div></section>
-    <section><h2>流入元と関心を持たれたページ</h2><p class="muted">訪問と、GA4のエンゲージメントのあった訪問を表示します。地域・経路ごとの入口ページで反応を確かめ、記事や相談導線の見直しに活用します。</p>
+    <section id="visitor-source"><h2>流入元と関心を持たれたページ</h2><p class="muted">訪問と、GA4のエンゲージメントのあった訪問を表示します。地域・経路ごとの入口ページで反応を確かめ、記事や相談導線の見直しに活用します。</p>
       <div class="split">${gaTable(ga.channels,count,'流入チャネル',channel,{chart:true})}${gaTable(ga.sources,count,'流入元・経路',source,{chart:true})}</div>
       ${gaTable(ga.landings,count,'入口ページ',keys=>route(keys[0],catalog))}
       ${gaTable(ga.region_landings,count,'地域別の入口ページ',keys=>`${geographic(keys.slice(0,2))} / ${route(keys[2],catalog)}`,{column:'地域 / ページ'})}
       ${gaTable(ga.source_landings,count,'流入元別の入口ページ',keys=>`${source(keys.slice(0,2))} / ${route(keys[2],catalog)}`,{column:'流入元 / ページ'})}
       <details class="more"><summary>チャネル別の入口ページを見る</summary>${gaTable(ga.channel_landings,count,'チャネル別の入口ページ',keys=>`${channel(keys)} / ${route(keys[1],catalog)}`)}</details>
       <p><a href="/admin/analytics/?view=traffic">ページ別の閲覧・本文への反応を見る →</a></p></section>
-    <section><h2>Google検索で届いた地域・検索語</h2><p class="muted">Search Console・通常Web検索の確定日 ${escape(period.search_start)}〜${escape(period.search_end)}。検索元は国・端末の集計です。匿名化された検索語は含まれません。</p>
+    ${qualityPanel(period)}
+    <section id="visitor-search"><h2>Google検索で届いた地域・検索語</h2><p class="muted">Search Console・通常Web検索の確定日 ${escape(period.search_start)}〜${escape(period.search_end)}。検索元は国・端末の集計です。匿名化された検索語は含まれません。</p>
       ${searchTable(search.country_devices,count,'検索元の国と端末',keys=>`${country(keys[0])} / ${label(keys[1],deviceNames)}`)}
       ${searchTable(search.country_device_queries,count,'国・端末別の検索語',keys=>`${country(keys[0])} / ${label(keys[1],deviceNames)} / ${keys[2]}`)}
       <p><a href="/admin/analytics/?view=search">検索語と掲載ページを見る →</a></p></section>
-    <section><h2>今後の施策への活用</h2><p>日次の観測を蓄積し、直近28日で7日以上の実測と一定の訪問（20件以上）または検索表示（50回以上）を取得した項目から、入口ページ・記事内容・発信時間の検証候補を「次の施策」に表示します。</p><p><a href="/admin/analytics/?view=actions">次の施策を見る →</a></p></section>`;
+    <section id="visitor-application"><h2>今後の施策への活用</h2><p>日次の観測を蓄積し、直近28日で7日以上の実測と一定の訪問（20件以上）または検索表示（50回以上）を取得した項目から、入口ページ・記事内容・発信時間の検証候補を「次の施策」に表示します。</p><p><a href="/admin/analytics/?view=actions">次の施策を見る →</a></p></section>`;
 }
 
 export const visitorStyles = `
-.visitor-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px;margin:16px 0}
-.visitor-facts>div{padding:12px;border:1px solid var(--border);border-radius:8px;min-width:0}
-.visitor-facts dt{font-size:.8rem;color:var(--muted);font-weight:650}
-.visitor-facts dd{margin:5px 0 0;display:grid;gap:4px;overflow-wrap:anywhere}
+.visitor-facts{margin:12px 0;border-top:1px solid var(--border)}
+.visitor-facts>div{display:grid;grid-template-columns:minmax(8em,12em) minmax(0,1fr);gap:8px 16px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--border);min-width:0}
+.visitor-facts dt{font-size:.875rem;color:var(--muted);font-weight:650}
+.visitor-facts dd{margin:0;display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;overflow-wrap:anywhere}
 .visitor-facts dd strong{font-size:1rem;line-height:1.4}
 .visitor-facts dd small{font-size:.8rem}
+.visitor-index{background:var(--alt);border-radius:6px;padding:12px 16px;margin-bottom:20px}
+.visitor-index ul{display:flex;flex-wrap:wrap;gap:4px 20px;list-style:none;padding:0;margin:4px 0 0}
+.visitor-index a{display:inline-flex;align-items:center;min-height:32px;font-size:.9375rem}
+@media(max-width:520px){.visitor-facts>div{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:8px}.visitor-facts dd{display:grid;gap:2px}.visitor-index ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px}}
 .visitor-range{display:flex;gap:8px;margin-block:12px;flex-wrap:wrap}
 .visitor-range a{display:block;border:1px solid var(--border);border-radius:6px;padding:10px 16px;text-decoration:none;background:var(--surface);font-weight:650}
 .visitor-range a[aria-current=page]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
@@ -137,6 +166,7 @@ export const visitorStyles = `
 .visitor-hour-bar{display:flex;align-items:flex-end;justify-content:center;background:var(--alt);border-radius:3px 3px 0 0;overflow:hidden}
 .visitor-hour-bar i{display:block;background:var(--accent);width:100%;border-radius:3px 3px 0 0}
 .visitor-hour small{font-size:.7rem;line-height:18px}
+@media(max-width:650px){.visitor-hour-chart{min-width:0;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px 3px;padding:8px 4px}.visitor-hour{grid-template-rows:20px 64px 18px;gap:2px}.visitor-hour-count{overflow-wrap:anywhere}}
 `;
 
 export function snsReaction(scope) {

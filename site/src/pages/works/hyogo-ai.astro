@@ -28,7 +28,10 @@ const outline = [
 
 <Base {title} {searchTitle} {description} {entity} layout="wide" shareImage={hyogoTalkPhoto}>
   <OutlineLayout links={outline} wide>
-    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact />
+    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact>
+      <SiteLink class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
+      <SiteLink class="text-link" href="#community">交流会の概要を見る ↓</SiteLink>
+    </PageIntro>
     <div class="content-column">
 
       <section id="community" class="content-split challenge-content" aria-labelledby="join-hyogo">
@@ -55,7 +58,8 @@ const outline = [
       {faq && <FaqSection group={faq} title="よくある質問" />}
       <p>交流会で学んだAIを、会社での確認・共有と次の仕事へつなげたい方は、<SiteLink class="text-link" href="/services/ai-adoption/" data-interest-link="service_ai_adoption">AI導入・業務改善支援</SiteLink>や<SiteLink class="text-link" href="/services/workflows/" data-interest-link="service_workflows">AI業務自動化支援</SiteLink>の内容をご覧ください。</p>
       <div class="bottom-actions">
-        <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
+        <SiteLink class="text-link" href="/contact/">仕事のAI活用について無料相談 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/works/">活動の概要に戻る</SiteLink>
       </div>
     </div>

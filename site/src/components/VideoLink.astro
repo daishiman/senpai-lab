@@ -40,7 +40,7 @@ const thumbnail = thumbnails[`../assets/youtube/${video.id}.jpg`]
 </div>
 
 <style>
-  .video-link-card { min-width: 0; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); }
+  .video-link-card { min-width: 0; container-type: inline-size; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); }
   .video-link { display: grid; grid-template-columns: min(42%, 9.5rem) minmax(0, 1fr); gap: .65rem; align-items: center; padding: .55rem; min-height: 44px; color: var(--text); text-decoration: none; border-radius: .65rem; }
   .video-link.video-link-text { grid-template-columns: minmax(0, 1fr); padding: .7rem .85rem; }
   .video-thumbnail { position: relative; display: grid; place-items: center; overflow: hidden; aspect-ratio: 16 / 9; border-radius: .35rem; background: var(--surface-alt); }
@@ -56,7 +56,7 @@ const thumbnail = thumbnails[`../assets/youtube/${video.id}.jpg`]
   .video-chapters li { border-top: 1px solid var(--border); margin: 0; }
   .video-chapters a { display: flex; align-items: center; justify-content: space-between; gap: .45rem; min-height: 44px; padding: .45rem 0; font-size: .87rem; line-height: 1.55; }
   .chapter-time { color: var(--muted); font-size: .78rem; white-space: nowrap; }
-  @media (max-width: 375px) {
-    .video-link { grid-template-columns: 5.3rem minmax(0, 1fr); gap: .45rem; }
+  @container (max-width: 440px) {
+    .video-link:not(.video-link-text) { grid-template-columns: 5.5rem minmax(0, 1fr); gap: .7rem; }
   }
 </style>

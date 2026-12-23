@@ -4,6 +4,7 @@ import { resolveEvidenceSources } from '../data/evidence'
 import type { EvidenceId, EvidenceSource } from '../data/evidence'
 import { youtubeVideo } from '../lib/youtube'
 import VideoLink from './VideoLink.astro'
+import PhraseText from './PhraseText.astro'
 
 interface Props {
   references?: EvidenceId[]
@@ -36,18 +37,23 @@ for (const source of resolveEvidenceSources(references, sources)) {
 ---
 
 <ul class:list={[{ 'compact-evidence': compact }]} aria-label="関連する発信・出典">
-  {rows.map(row => row.kind === 'video' ? (
-    <li class="video-evidence"><VideoLink links={row.links} /></li>
-  ) : (
-    <li class="text-evidence"><SiteLink href={row.source.url} data-source-id={row.source.id} data-source-title={officialTitles ? '' : undefined} data-publication-channel={compact && youtubeVideo(row.source.url) ? 'youtube' : undefined}>{row.source.label}</SiteLink></li>
-  ))}
+  {rows.map(row => {
+    if (row.kind === 'video') return <li class="video-evidence"><VideoLink links={row.links} /></li>
+    const [first, ...rest] = row.source.label.split('｜')
+    return <li class="text-evidence"><SiteLink href={row.source.url} data-source-id={row.source.id} data-source-title={officialTitles ? '' : undefined} data-publication-channel={compact && youtubeVideo(row.source.url) ? 'youtube' : undefined}>
+      {rest.length > 0 ? <><span class="evidence-medium"><PhraseText text={first} /><span class="visually-hidden">｜</span></span><span class="evidence-title"><PhraseText text={rest.join('｜')} /></span></> : <PhraseText text={first} />}
+    </SiteLink></li>
+  })}
 </ul>
 
 <style>
   ul { margin: .55rem 0 0; padding: 0; font-size: .94rem; list-style: none; }
   li { margin: 0; }
   .video-evidence { margin-block: .4rem; }
-  .text-evidence { padding-inline-start: .65rem; }
-  .text-evidence a { display: inline-flex; align-items: center; min-height: 44px; padding-block: .35rem; line-height: 1.65; }
-  .compact-evidence { border-inline-start: 2px solid var(--border); font-size: var(--type-small); }
+  .text-evidence { padding-block: .25rem; }
+  .text-evidence + .text-evidence { border-top: 1px solid var(--border); }
+  .text-evidence a { display: block; min-height: 44px; padding-block: .35rem; line-height: 1.6; overflow-wrap: anywhere; text-wrap: pretty; }
+  .evidence-medium { display: block; color: var(--muted); font-size: var(--type-label); font-weight: 600; text-decoration: none; }
+  .evidence-title { display: block; }
+  .compact-evidence { font-size: var(--type-small); }
 </style>

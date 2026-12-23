@@ -47,7 +47,9 @@ const outline = [
 
 <Base {title} searchTitle="AI業務改善・自動化・地域活動の発信｜YouTube・note" {description} layout="wide">
   <OutlineLayout label="このページの内容" links={outline}>
-    <PageIntro slot="intro" {title} {description} compact />
+    <PageIntro slot="intro" {title} {description} compact>
+      <SiteLink class="text-link" href="#publishing">最新のYouTube・noteを見る ↓</SiteLink>
+    </PageIntro>
     <div class="content-column">
       <section id="featured" aria-labelledby="featured-title">
         <h2 id="featured-title">テーマ別のおすすめ</h2>

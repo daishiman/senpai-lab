@@ -1,6 +1,7 @@
 ---
 import PhraseText from './PhraseText.astro'
-import { formatYen, priceUnitLabels, sharedMinimumMonths, site, type Service } from '../lib/site-data'
+import { sharedMinimumMonths, site, type Service } from '../lib/site-data'
+import ServiceRate from './ServiceRate.astro'
 
 interface Props {
   service: Service
@@ -27,10 +28,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
         {price.audience && <p class="price-audience"><PhraseText text={price.audience} /></p>}
       </div>
       <div class="price-amount">
-        <p class="rate"><strong>{formatYen(price.amount)}〜</strong><span class="rate-unit">／{priceUnitLabels[price.unit]}</span><span class="tax-note">（税抜）</span></p>
-        {price.minimumMonths && !commonMinimum && (
-          <p class="minimum-period">最低契約期間 {price.minimumMonths}か月</p>
-        )}
+        <ServiceRate {price} size={compact ? 'compact' : 'full'} showMinimum={!commonMinimum} />
         {!commonEstimateNote && <p class="estimate-note"><PhraseText text={price.estimateNote ?? agreement.estimate} /></p>}
       </div>
       {!compact && <>
@@ -71,12 +69,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .price-audience { margin-top: .35rem; color: var(--muted); font-size: var(--type-small); }
   .price-amount { container-type: inline-size; padding-top: .8rem; border-top: 1px solid var(--border); }
   .price-amount p + p { margin-top: .3rem; }
-  .rate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; color: var(--text); font-variant-numeric: tabular-nums; }
-  .rate strong { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.55rem, 2.3vw, 2.45rem); font-size: clamp(1.55rem, 11cqi, 2.45rem); line-height: 1.25; letter-spacing: -.025em; white-space: nowrap; }
-  .rate-unit { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
-  .tax-note, .estimate-note { color: var(--muted); font-size: var(--type-small); }
-  .rate .tax-note { white-space: nowrap; }
-  .price-amount .minimum-period { margin-top: .5rem; font-size: .95rem; font-weight: 600; color: var(--text); }
+  .estimate-note { color: var(--muted); font-size: var(--type-small); }
   .estimate-note { padding-top: .35rem; border-top: 1px solid var(--border); }
   .price-detail { font-size: var(--type-body); }
   .price-support { padding-top: .8rem; border-top: 1px solid var(--border); }
@@ -88,7 +81,6 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .compact .price-card { gap: .6rem; padding: .9rem 1rem; }
   .compact h3 { font-size: var(--type-h4); }
   .compact .price-amount { padding-top: .65rem; }
-  .compact .rate strong { font-size: clamp(1.4rem, 2.5vw, 1.8rem); font-size: clamp(1.4rem, 11cqi, 1.8rem); }
   .agreement-note { margin-top: .8rem; }
   .agreement-note h4 { font-size: var(--type-small); margin: 0; }
   .common-estimate-note { margin: .6rem 0 0; color: var(--muted); font-size: var(--type-small); }

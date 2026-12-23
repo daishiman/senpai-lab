@@ -30,7 +30,10 @@ const outline = [
 
 <Base {title} searchTitle="明石AIラボ｜明石市のAI勉強会・質問会" {description} {shareImage} layout="wide">
   <OutlineLayout links={outline} wide>
-    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact />
+    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact>
+      <SiteLink class="action" href={akashiAiLab.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
+      <SiteLink class="text-link" href="#next-lab-title">次回のAI勉強会 ↓</SiteLink>
+    </PageIntro>
     <div class="content-column">
 
       <section class="upcoming-workshops" aria-labelledby="next-lab-title">
@@ -87,7 +90,8 @@ const outline = [
       <p>会社の業務でAIを使う方法を学びたい方は、<SiteLink class="text-link" href="/services/training/" data-interest-link="service_training">社員向けのAI研修</SiteLink>の進め方もご覧ください。</p>
       <p>AIで作った日報や議事録を、提出・共有・予定登録などの次の仕事につなげたい方は、<SiteLink class="text-link" href="/services/workflows/" data-interest-link="service_workflows">AI業務自動化の支援内容</SiteLink>をご確認いただけます。</p>
       <div class="bottom-actions">
-        <SiteLink class="action" href="/contact/">無料相談を申し込む <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="action" href={akashiAiLab.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
+        <SiteLink class="text-link" href="/contact/">仕事のAI活用について無料相談 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石でのAIの学び方・仕事の相談先を知る</SiteLink>
         <SiteLink class="text-link" href="/works/">活動の概要に戻る</SiteLink>
       </div>

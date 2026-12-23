@@ -78,3 +78,10 @@ test('分析の未確認項目は版ごとに保持し、古い操作は新し�
     assert.equal(empty.unavailable.length,6);
   } finally { fixture.sqliteDb.close(); }
 });
+
+// 確認待ちから受信詳細に移っても、日本時間・受信経路の手掛かりが一致する。
+test('確認待ちの連絡を受信日時と経路で特定できる', () => {
+  const reviews = { groups: { contacts: [{ kind: 'contacts', key: 'c-1', revision: '1', title: '（件名なし）', source_label: 'LINE', observed_on: '2026-12-15T16:45:00Z' }], actions: [{ kind: 'actions', key: 'day', revision: '1', title: '確認', observed_on: '2026-12-15' }] }, unavailable: [] };
+  assert.match(renderReviews(reviews, 'contacts'), /（件名なし）.*12\/16 01:45・LINE/);
+  assert.match(renderReviews(reviews, 'actions'), /2026-12-15/);
+});
