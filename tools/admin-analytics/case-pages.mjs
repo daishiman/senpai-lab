@@ -58,7 +58,7 @@ export function renderReachSummary(context, snapshot) {
     {label:'LINE・フォームへのクリック',value:got(ga)&&events.length?clicks:null,note:events.length?'計測済みリンクイベント':'対象イベント未取得'},
     {label:'登録済みの有効相談',value:ready(context)?context.current.valid:null,note:'初回受付日で集計'},
   ];
-  let outcomes = notice(context);
+  let outcomes = `${notice(context)}${renderRecognitionSummary(context)}`;
   if (ready(context)) {
     const rows = context.inflows ?? [];
     const known = rows.filter(row=>row.label!=='不明').reduce((sum,row)=>sum+row.current.registered,0);

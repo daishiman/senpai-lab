@@ -35,7 +35,7 @@ def candidates(insights, day):
                    'description': '訪問者の端末・地域・流入元や閲覧傾向を確認できます。', 'observed_on': label}
 
     for row in insights.get('recommendations', []):
-        if row.get('automation') not in ('manual', 'semi'):
+        if row.get('automation') not in ('manual', 'semi') or row.get('waiting'):
             continue
         key = row['id']
         kind = 'system' if key == 'monitor-failure' else 'audience' if key.startswith('audience-') else 'actions'
@@ -196,6 +196,12 @@ def resolve_review(history, insights, event):
     # 現行の施策が残る限り、対象の確認だけで解決扱いにしない。
     current = next((row for row in insights.get('recommendations', []) if row.get('id') == event['key']), None)
     if current:
+        if current.get('blocked') == 'recent' and current.get('waiting'):
+            # 同一の課題に対して公開更新による効果測定待ちが成立した場合だけ、行動の通知を解決する。
+            comparable = {key: value for key, value in current.items() if key != 'waiting'}
+            candidate = next(candidates({'recommendations': [comparable]}, event['observed_on']), None)
+            if candidate and candidate['revision'] == event.get('fingerprint', event['revision']):
+                return {'verified_at': datetime.now(timezone.utc).isoformat(), 'evidence': current['waiting']['reason']}
         if event['key'] != 'daily-publication-review':
             return None
         condition = event.get('completion_condition') or {}
@@ -226,5 +232,9 @@ def resolve_review(history, insights, event):
 
 
 def record_events(history, insights, day):
+    from insights import operator_action_history
+    # 画面の表示件数に関わらず、完了した版の原記録を照合する。
+    actions = operator_action_history(history, limit=None)
+    evidence = {**insights, 'operator_actions': [*actions, *insights.get('operator_actions', [])]}
     upsert_review_events(history, candidates(insights, day),
-                         resolve=lambda event: resolve_review(history, insights, event))
+                         resolve=lambda event: resolve_review(history, evidence, event))

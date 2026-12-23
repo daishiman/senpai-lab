@@ -61,6 +61,20 @@ class BrandReviewTest(unittest.TestCase):
         self.assertTrue(list(review.report_path(self.history,DAY).parent.glob('reviewed-*.json')))
         self.assertTrue(list(review.report_path(self.history,DAY).parent.glob('pending-*.json')))
 
+    def test_pending_evaluation_displays_only_previous_review_of_same_basis(self):
+        load = lambda *_: self.reference
+        result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,load_reference=load)
+        old = review.summary(self.history,DAY,self.root)
+        later = {**self.record,'取得終了':'2026-12-21T14:00:00+09:00'}
+        review.review_day(self.root,self.history,ORIGIN,DAY,[later],lambda *_:None,load_reference=load)
+        current = review.summary(self.history,DAY,self.root)
+        self.assertEqual(current['status'],'pending')
+        self.assertEqual(current['rows'], [])
+        self.assertEqual(current['previous_review'], {key: old[key] for key in ('reviewed_at','date','observed','rows')})
+        self.assertIn('検証', current['detail'])
+        (self.root / 'site/src/data/site.json').write_text('{"services":[{"slug":"changed"}]}')
+        self.assertNotIn('previous_review', review.summary(self.history,DAY,self.root))
+
     def test_price_change_invalidates_prior_review_without_deleting_evidence(self):
         result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,
                                    load_reference=lambda *_:self.reference)
@@ -114,6 +128,41 @@ class BrandReviewTest(unittest.TestCase):
         self.assertNotEqual(updated['input_version'], result['input_version'])
         self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
         self.assertEqual(json.loads(proof_path.read_text()), proof)
+
+    def test_confirm_sources_closes_only_clear_items_and_leaves_changed_pages_waiting(self):
+        self.checks[1].update(status='missing', answer_quote='', path='/services/ai-adoption/')
+        self.checks[3].update(status='missing', answer_quote='', public_status='gap', public_quote='',
+                              improvement='説明を補う', path='/services/training/')
+        load = lambda *_: self.reference
+        result = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.payload, load_reference=load)
+        proof_path = review.source_check_path(self.history, DAY, result['input_version'])
+        changed = copy.deepcopy(self.reference)
+        changed['pages']['/services/ai-adoption/']['text'] += '異なる説明'
+        review.confirm_sources(self.root, self.history, ORIGIN, DAY, result, load_reference=lambda *_: changed)
+        self.assertFalse(proof_path.exists())
+        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 2)
+        review.confirm_sources(self.root, self.history, ORIGIN, DAY, result, load_reference=load)
+        self.assertEqual([row['path'] for row in review.candidates(self.history, DAY, [], self.root)], ['/services/training/'])
+        self.assertEqual(review.read_report(self.history, DAY), result)
+        def unused(*_):
+            raise AssertionError('照合済みの評価は公開ページを再取得しない')
+        review.confirm_sources(self.root, self.history, ORIGIN, DAY, result, load_reference=unused)
+        review.confirm_sources(self.root, self.history, ORIGIN, DAY, {**result, 'status':'pending'}, load_reference=unused)
+
+    def test_failed_evaluation_is_retried_with_same_input_and_prior_attempt_is_kept(self):
+        load = lambda *_: self.reference
+        def failing(folder, *_):
+            folder.mkdir()
+            (folder / 'codex.log').write_text('起動失敗')
+            raise ValueError('起動失敗')
+        def succeeding(folder, *_):
+            folder.mkdir()
+            return self.payload
+        self.assertEqual(review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],failing,load_reference=load)['status'],'pending')
+        result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],succeeding,load_reference=load)
+        self.assertEqual(result['status'],'reviewed')
+        logs = list(review.report_path(self.history, DAY).parent.glob('evaluation-*/codex.log'))
+        self.assertEqual([path.read_text() for path in logs],['起動失敗'])
 
     def test_unapproved_amount_cannot_pass_as_correct_additional_explanation(self):
         ref = {**self.reference, 'facts':{'services':[{'prices':[{'amount':598000}]}]}}

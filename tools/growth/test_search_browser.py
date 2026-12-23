@@ -383,6 +383,20 @@ class SearchBrowserTest(unittest.TestCase):
             with patch.object(sync_api,'sync_playwright',return_value=mock), patch.object(browser,'app_search',return_value=({'query_id':'S041'},None)):
                 self.assertEqual(browser.execute([{}],'claude-web',profile,ORIGIN)['status'],'ok')
 
+    def test_clean_search_missing_links_does_not_discard_other_queries(self):
+        from playwright import sync_api
+        engine = MagicMock()
+        context = engine.chromium.launch.return_value.new_context.return_value
+        context.cookies.return_value = []
+        mock = MagicMock()
+        mock.__enter__.return_value = engine
+        rows = [{'検索ID': 'S041', '検索語': '未確認'}, {'検索ID': 'S044', '検索語': '観測済み'}]
+        with patch.object(sync_api, 'sync_playwright', return_value=mock), patch.object(
+                browser, 'google_search', side_effect=[(None, 'Google通常検索の結果リンクが確認できません'), ({'query_id': 'S044'}, None)]):
+            result = browser.execute_clean_web(rows, 'google', ORIGIN)
+        self.assertEqual(result['status'], 'partial')
+        self.assertEqual(result['records'], [{'query_id': 'S044'}])
+
     def test_mid_execute_exception_keeps_partial_records(self):
         from playwright import sync_api
         with TemporaryDirectory() as temp:
@@ -447,6 +461,20 @@ class SearchBrowserTest(unittest.TestCase):
                  patch.object(browser,'google_search',side_effect=checkpoint):
                 result=browser.execute(rows,'google',profile,ORIGIN,output=out)
             self.assertEqual(result['records'],[{'query_id':'S041'}])
+
+    def test_invalid_native_row_does_not_discard_verified_next_answer(self):
+        with TemporaryDirectory() as temp:
+            rows = [{'質問ID': 'Q001', '質問': '未確認'}, {'質問ID': 'Q002', '質問': '確認済み'}]
+            raw = [{'captured_at': 'invalid'}, {'captured_at': 1797724800, 'text': '確認済み回答', 'searchVisible': True, 'links': ['https://example.com/']}]
+            def native(root, provider, texts, deadline, checkpoint):
+                checkpoint(raw)
+                return {'status': 'ok', 'records': raw, 'detail': '取得'}
+            path = Path(temp) / 'checkpoint.json'
+            with patch.object(browser, 'run_request', side_effect=native):
+                result = browser.execute_work_chrome(rows, 'claude-web', Path(temp), ORIGIN, output=path)
+            self.assertEqual(result['status'], 'partial')
+            self.assertEqual([record['質問ID'] for record in result['records']], ['Q002'])
+            self.assertEqual(json.loads(path.read_text())['records'], result['records'])
 
     def test_work_chrome_keeps_partial_records_and_does_not_launch_other_profile(self):
         with TemporaryDirectory() as temp:

@@ -7,8 +7,10 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
+from aio_observations import free_name
 from aio_quality import evaluate
 from knowledge import write_json
+from ai_review import ai_review_failure
 from monitor_common import JST
 
 
@@ -265,6 +267,17 @@ def verify_source_checks(root, history, origin, day, *, load_reference=reference
     return proof
 
 
+def confirm_sources(root, history, origin, day, report, *, load_reference=reference_data):
+    """確定した評価の直後に、公式ページへ明記済みの項目を機械照合する。一致しない場合は確認待ちを残す。"""
+    basis = source_check_basis(report) if report.get('status') == 'reviewed' else {}
+    if not basis or set(basis) <= verified_source_checks(history, day, report):
+        return
+    try:
+        verify_source_checks(root, history, origin, day, load_reference=load_reference)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f'公式原文の照合待ち：{type(error).__name__}')
+
+
 def review_day(root, history, origin, day, records, generator, *, load_reference=reference_data):
     inputs = {value['observation_id']: value for record in records if (value := record_for_review(record, origin))}
     path = report_path(history, day)
@@ -276,6 +289,7 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
     version = input_version(rows, root)
     basis = basis_version(root)
     result = {'date': day.isoformat(), 'input_version': version, 'basis_version': basis, 'pricing_facts': pricing_facts(root), 'status': 'pending', 'observed': len(rows)}
+    stage = 'reference'
     try:
         reference = load_reference(root, origin)
         if not all(path in reference['pages'] for path in ('/services/', '/services/ai-adoption/', '/services/workflows/', '/services/training/')):
@@ -289,11 +303,17 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
             return previous
         write_json(path.parent / f'reference-{version}.json', reference)
         payload = {'reference': reference, 'observations': [{key: row[key] for key in ('observation_id', 'provider', 'question', 'answer', 'observed_at')} for row in rows]}
-        evaluated = generator(path.parent / f'evaluation-{version}', PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), SCHEMA)
+        stage = 'evaluation'
+        folder = path.parent / f'evaluation-{version}'
+        if folder.exists():
+            # 失敗した試行が残っていても同じ入力を再評価できるよう、記録を消さずに退避する。
+            folder.rename(free_name(path.parent, folder.name))
+        evaluated = generator(folder, PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), SCHEMA)
         if basis_version(root) != basis or not valid_results(evaluated, rows, reference):
             raise ValueError('評価結果の範囲・引用・根拠の一致を確認できません')
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
-        result['detail'] = f'回答評価は再確認待ち（{type(error).__name__}）。'
+        result['detail'] = ('公式サービスページの照合待ちです。公式本文を再取得して評価してください。'
+                            if stage == 'reference' else '回答評価：' + ai_review_failure(error))
         write_json(path.parent / f'pending-{version}.json', result)
     else:
         result.update(status='reviewed', detail='公式サービスページと回答を根拠照合しました。',
@@ -310,8 +330,7 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
     return result
 
 
-def summary(history, day, root):
-    report = current_report(history, day, root)
+def summary_rows(history, day, report):
     verified = verified_source_checks(history, day, report)
     rows = []
     for entry in report.get('rows', []):
@@ -323,7 +342,34 @@ def summary(history, day, root):
              'action': ('none' if check['status'] == 'correct' else 'information' if check['public_status'] == 'gap'
                         else 'reobserve' if (entry['observation_id'], check['field']) in verified else 'source_check')}
             for check in entry['checks']]})
-    return {key: report.get(key) for key in ('date', 'status', 'observed', 'reviewed_at', 'detail', 'basis_version', 'pricing_facts')} | {'rows': rows}
+    return rows
+
+
+def summary(history, day, root):
+    report = current_report(history, day, root)
+    result = {key: report.get(key) for key in ('date', 'status', 'observed', 'reviewed_at', 'detail', 'basis_version', 'pricing_facts')}
+    result['rows'] = summary_rows(history, day, report)
+    if report.get('status') != 'pending' or not report.get('basis_version'):
+        return result
+    current_basis = basis_version(root)
+    if report['basis_version'] != current_basis:
+        return result
+    previous = []
+    for path in report_path(history, day).parent.glob('reviewed-*.json'):
+        try:
+            archived = json.loads(path.read_text(encoding='utf-8'))
+            reviewed = datetime.fromisoformat(archived['reviewed_at'])
+            if (archived.get('status') == 'reviewed' and archived.get('basis_version') == current_basis
+                    and archived.get('date') == day.isoformat() and reviewed.utcoffset() is not None
+                    and archived.get('rows') and path.stem == 'reviewed-' + archived['input_version']):
+                previous.append((reviewed, archived, summary_rows(history, day, archived)))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+    if previous:
+        _, archived, rows = max(previous, key=lambda item: item[0])
+        result['previous_review'] = {key: archived.get(key) for key in ('reviewed_at', 'date', 'observed')}
+        result['previous_review']['rows'] = rows
+    return result
 
 
 def candidates(history, day, observations, root):

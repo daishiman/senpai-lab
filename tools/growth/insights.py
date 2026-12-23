@@ -304,6 +304,24 @@ def operator_action_history(history, limit=50):
     return sorted(records, key=lambda row: datetime.fromisoformat(row['recorded_at']), reverse=True)[:limit]
 
 
+# 表示名は管理画面の discovery-summary.mjs の PROVIDERS に合わせる。
+PROVIDER_NAMES = {
+    'claude': 'Claude Code', 'codex': 'Codex', 'grok': 'Grok CLI', 'gemini': 'Gemini CLI',
+    'claude-web': 'Claude', 'gemini-web': 'Gemini', 'chatgpt-web': 'ChatGPT', 'grok-web': 'Grok',
+    'google-ai-mode': 'Google AIモード', 'copilot-web': 'Microsoft Copilot', 'web': 'Web検索（検索ツール）',
+    'google': 'Google通常検索', 'google-local': 'Google通常検索（位置指定なし）', 'bing': 'Bing通常検索',
+}
+
+
+def provider_label(key):
+    """「媒体」または「媒体-質問ID」を、画面で読める名前にする。"""
+    name = next((name for name in sorted(PROVIDER_NAMES, key=len, reverse=True) if key == name or key.startswith(name + '-')), None)
+    if name is None:
+        return key
+    question = key[len(name) + 1:]
+    return PROVIDER_NAMES[name] + (f'（質問 {question}）' if question else '')
+
+
 def observed_operation_comments(cycle, monitoring):
     """定期処理の実行・検証記録を、対応した施策のコメントとして再利用する。"""
     records = []
@@ -311,9 +329,9 @@ def observed_operation_comments(cycle, monitoring):
     if runs:
         run = max(runs, key=lambda row: (row['date'], row['slot']))
         providers = run.get('providers', [])
-        checks = [f'{row["provider"]} {row["observed"]}/{row["planned"]}件' for row in providers]
+        checks = [f'{provider_label(row["provider"])} {row["observed"]}/{row["planned"]}件' for row in providers]
         incomplete = [row for row in providers if row.get('role') == 'primary' and row['observed'] < row['planned']]
-        failures = [f'{provider}：{detail}' for provider, detail in run.get('failures', {}).items()]
+        failures = [f'{provider_label(provider)}：{detail}' for provider, detail in run.get('failures', {}).items()]
         records.append({'recommendation_id': 'search-observation-recovery', 'recorded_at': run['finished_at'],
                         'title': '定点検索の実行結果', 'status': 'partial' if incomplete else 'completed',
                         'detail': '・'.join(checks) or '取得数の記録なし',
@@ -507,16 +525,23 @@ def week_end(day):
     return day - timedelta(days=(day.weekday() + 1) % 7)
 
 
-def recent_paths(records, end):
-    """直近 RECENT_UPDATE_DAYS 日に更新したページ。効果測定を待つため自動改善しない。"""
+def recent_update_dates(records, end):
+    """効果測定期間にある最新の更新日を、ページごとに取得する。"""
     since = (end - timedelta(days=RECENT_UPDATE_DAYS)).isoformat()
-    recent = {record['path'] for record in records if record.get('status') == 'updated' and record.get('path')
-              and record.get('period_end', '') >= since}
-    # 手動で公開した検索見出し・本文の更新も、同じ効果観測期間に含める。
+    recent = {}
+    for record in records:
+        if record.get('status') == 'updated' and record.get('path') and record.get('period_end', '') >= since:
+            path, updated = record['path'], record['period_end']
+            recent[path] = max(recent.get(path, ''), updated)
     manual_updates = load(ROOT / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', [])
-    recent.update(row['path'] for row in manual_updates if since <= row['date'] <= end.isoformat())
+    for row in manual_updates:
+        if since <= row['date'] <= end.isoformat():
+            recent[row['path']] = max(recent.get(row['path'], ''), row['date'])
     return recent
 
+
+def recent_paths(records, end):
+    return set(recent_update_dates(records, end))
 
 def _blocked(scope, path, recent):
     if not IMPROVABLE_PATHS.fullmatch(path):
@@ -606,7 +631,7 @@ def improvement_targets(opportunities, aio_signals, records, end):
     各候補は施策ID（id）・対象（scope・path・question_id）・実行種別（change）・実行可能性（executable・blocked）と、
     管理画面に表示する推奨（recommendation）を持つ。source は効果測定の基準に使う元の観測で、公開文の生成には渡さない。
     """
-    recent = recent_paths(records, end)
+    recent = recent_update_dates(records, end)
     result = []
     for source in [*opportunities, *aio_signals]:
         scope, path = source['scope'], source['path']
@@ -627,6 +652,9 @@ def improvement_targets(opportunities, aio_signals, records, end):
         target = {'id': recommendation['id'], 'scope': scope, 'path': path, 'question_id': source.get('question_id'),
                   'change': change, 'executable': blocked is None, 'blocked': blocked}
         recommendation.update({key: target[key] for key in ('scope', 'path', 'change', 'executable', 'blocked')})
+        if blocked == 'recent':
+            until = date.fromisoformat(recent[path]) + timedelta(days=RECENT_UPDATE_DAYS + 1)
+            recommendation['waiting'] = {'until': until.isoformat(), 'reason': recommendation['how']}
         result.append({**target, 'source': source, 'recommendation': recommendation})
     return result
 

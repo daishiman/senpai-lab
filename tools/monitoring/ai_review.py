@@ -100,7 +100,27 @@ def aggregate_context():
         return "実データの集計は未接続または取得待ち。"
 
 
-def codex_run(snapshot, message, output, *, schema=None):
+class AIReviewUnavailable(ValueError):
+    pass
+
+
+class AIReviewExecutionError(ValueError):
+    pass
+
+
+def ai_review_failure(error):
+    """例外本文を開示せず、次の確認に必要な失敗段階を返す。"""
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        return '実行時間の上限に達しました。次の実行で再試行してください。'
+    if isinstance(error, AIReviewUnavailable):
+        return '通常利用枠の確認待ちです。利用設定と利用可能時間を確認してください。'
+    if isinstance(error, (AIReviewExecutionError, OSError, RuntimeError, subprocess.SubprocessError)):
+        return 'AIの実行に失敗しました。実行ログと接続状態を確認して再試行してください。'
+    return 'AI出力の検証に失敗しました。構造化出力と根拠を確認して再評価してください。'
+
+
+def codex_run(snapshot, message, output, *, schema=None, raise_on_timeout=False):
+    snapshot = snapshot.resolve()
     env = subscription_env()
     # 通信の遮断と一時領域（$TMPDIR・/tmp）を書き込み先から外す指定は、相互レビューと同じ共通の引数を使う。
     cmd = [*launcher.codex_args(schema is None, effort="low"), "-C", str(snapshot), *launcher.codex_files(output, schema)]
@@ -120,6 +140,8 @@ def codex_run(snapshot, message, output, *, schema=None):
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
+            if raise_on_timeout:
+                raise TimeoutError('Codexの実行時間上限')
             return False
         return proc.returncode == 0 and output.is_file()
 

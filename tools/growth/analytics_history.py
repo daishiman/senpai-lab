@@ -212,7 +212,7 @@ def upsert_review_events(history, events, resolve=None):
             old = previous.pop(key, {}).get('detail', {})
             fingerprint = event['revision']
             if old.get('fingerprint') == fingerprint and old.get('active', True):
-                event = {**event, 'revision': old['revision']}
+                event = {**event, 'revision': old['revision'], 'observed_on': old['observed_on']}
             elif old:
                 event = {**event, 'revision': sha256(f"{old['revision']}:{fingerprint}:{now}".encode()).hexdigest()}
             completed = list(old.get('completed_revisions', []))

@@ -30,6 +30,53 @@ class SearchRoundsTest(unittest.TestCase):
         self.rows = r.questions()
         self.web = r.web_catalog()
 
+    def test_aggregate_metrics_null_when_no_ga4_days_observed(self):
+        scope = {'missing': ['2026-12-19'] * 7, 'previous_missing': ['2026-12-12'] * 7,
+                 'current': {'sessions': 0, 'events': {}}, 'previous': {'sessions': 0}}
+        metrics = r.aggregate_metrics({'scopes': {'ga4': scope}}, '/')['ga4']
+        for period in ('current', 'previous'):
+            self.assertTrue(all(value is None for value in metrics[period].values()))
+        scope['missing'].pop()
+        metrics = r.aggregate_metrics({'scopes': {'ga4': scope}}, '/')['ga4']
+        self.assertEqual(metrics['current']['sessions'], 0)
+        self.assertEqual(metrics['current']['contact_events'], {})
+
+    def test_search_totals_distinguish_zero_records_from_missing_days(self):
+        def totals(missing, data):
+            scope = {'missing': [], 'previous_missing': missing, 'current': {'/': [212, 22]}, 'previous': data}
+            metrics = r.aggregate_metrics({'scopes': {'overall': scope}}, '/')
+            self.assertIsNone(metrics['generativeAi']['current_total'])  # 取得状況の記録がない
+            self.assertEqual(metrics['overall']['current_total'], [212, 22])
+            return metrics['overall']['previous_total']
+        self.assertEqual(totals([], {}), [0, 0])
+        self.assertIsNone(totals(['2026-12-08'], {}))
+        self.assertIsNone(totals(None, {}))
+        self.assertEqual(totals(['2026-12-08'], {'/': [3, 1]}), [3, 1])
+
+    def test_summary_zeroes_saved_search_totals_only_when_all_days_observed(self):
+        folder = self.history / 'search-cycle' / DAY.isoformat()
+        folder.mkdir(parents=True)
+        entry = {'missing': [], 'previous_missing': [], 'current_total': [212, 22], 'previous_total': None}
+        stored = {'status': 'skipped', 'metrics': {'overall': entry, 'generativeAi': {**entry, 'previous_missing': ['2026-12-08']}}}
+        write_json(folder / 'status.json', stored)
+        metrics = r.summarize(self.history, ORIGIN, DAY)['improvement']['metrics']
+        self.assertEqual(metrics['overall']['previous_total'], [0, 0])
+        self.assertIsNone(metrics['generativeAi']['previous_total'])
+        self.assertEqual(json.loads((folder / 'status.json').read_text()), stored)
+
+    def test_summary_normalizes_saved_metrics_without_rewriting_observation(self):
+        folder = self.history / 'search-cycle' / DAY.isoformat()
+        folder.mkdir(parents=True)
+        stored = {'status': 'skipped', 'metrics': {'ga4': {'missing': ['2026-12-19'] * 7,
+                  'previous_missing': [], 'current': {'sessions': 0, 'contact_events': {}},
+                  'previous': {'sessions': 0, 'contact_events': {}}}}}
+        path = folder / 'status.json'
+        write_json(path, stored)
+        metrics = r.summarize(self.history, ORIGIN, DAY)['improvement']['metrics']['ga4']
+        self.assertEqual(metrics['current'], {'sessions': None, 'contact_events': None})
+        self.assertEqual(metrics['previous'], stored['metrics']['ga4']['previous'])
+        self.assertEqual(json.loads(path.read_text()), stored)
+
     def test_google_tokyo_location_cannot_reuse_old_context(self):
         day = date(2026, 12, 23)
         folder = r.folder_for(self.history, day, 13)

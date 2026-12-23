@@ -63,6 +63,14 @@ class DailyEditorialTest(unittest.TestCase):
         return Mock(side_effect=[self.proposal if proposal is None else proposal,
                                  self.review if review is None else review])
 
+    def test_generator_failure_reason_is_actionable_and_sanitized(self):
+        for index, (exception, expected) in enumerate(((TimeoutError('private'), '時間'),
+                (OSError('private'), '実行'), (ValueError('private'), '検証'))):
+            result = self.run_review(self.folder / str(index), generator=Mock(side_effect=exception))
+            self.assertEqual(result['status'], 'failed')
+            self.assertIn(expected, result['detail'])
+            self.assertNotIn('private', result['detail'])
+
     def test_ready_is_reviewed_and_bound_to_same_day(self):
         model = self.generator()
         result = self.run_review(generator=model, business={'地域': '明石・兵庫'})

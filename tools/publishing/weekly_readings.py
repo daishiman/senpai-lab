@@ -31,7 +31,7 @@ import editorial_feedback
 import site_consistency
 import owner_interview
 from public_language import prohibited_terms, validate_public_copy, has_personal_revenue_goal
-from ai_review import included_allowance, codex_run
+from ai_review import AIReviewUnavailable, AIReviewExecutionError, included_allowance, codex_run
 from monitor_common import PRIVATE, atomic_write, write_json
 from operating_schedule import article_period, article_due, article_theme
 
@@ -118,9 +118,11 @@ def youtube_text(post, vault, by_title):
     if not identifier or not identifier.startswith('youtube:'):
         raise ValueError('公開動画IDを確認できません')
     studio = studio_records(vault, {identifier.split(':', 1)[1]})
-    if not studio:
-        raise ValueError('題名・公開URLが一致する文字起こしを一意に確認できません')
+    # 公式URL・公開日の一致が取れる保存原稿にはStudio資料を要求しない。
+    # URLが無い原稿の照合には引き続きStudioの題名・公開日・動画長が必要。
     urls, dates = transcript_candidates(vault)
+    if not studio and not urls.get(identifier):
+        raise ValueError('題名・公開URLが一致する文字起こしを一意に確認できません')
     source = {'id': identifier, 'url': post['url']}
     path = checked_video(source, vault, urls, dates, studio, {post['url']: post})
     return source['text'][:LIMIT], str(path.relative_to(vault.resolve()).with_suffix(''))
@@ -231,6 +233,7 @@ def public_context():
         'faq': (DATA / 'faq.ts').read_text(encoding='utf-8'),
         'weekly': existing_records(),
         **business_context(),
+        'publication_holds': owner_interview.publication_holds(ROOT / 'knowledge/local'),
         'feedback_rules': editorial_feedback.load_rules(ROOT, 'article'),
         'priority_search_intents': editorial_intents(),
         'aio_priorities': editorial_priorities(ROOT / 'knowledge/local', origin, datetime.now(JST).date()),
@@ -334,7 +337,8 @@ campaign_themeがある場合はそのテーマを優先候補にする。裏付
 サービスとの実際の関係からserviceを選び、検索質問や優先方針は主張の根拠に使わない。
 新しい具体的な一次情報がなければskip。既存記事への追記はtargetを既存slugにして1節、新記事は1〜3節（2〜3節を目安）とする。
 各節のevidenceには実際の出典keyと原文からの12〜200文字の正確な抜粋を指定する。タイトル付きの原典リンクは節に表示されるため、本文では読者がその経験・判断理由を理解できる日本語で要約する。
-成果や実践例は原典に裏付けられる範囲で記載する。料金や事業条件は事業の正本と照合し、架空の例や個人情報は掲載しない。"""
+成果や実践例は原典に裏付けられる範囲で記載する。料金や事業条件は事業の正本と照合し、架空の例や個人情報は掲載しない。
+publication_holdsは本人が掲載を保留した内容。原典にあっても取り上げず、保留していることも原稿に書かない。"""
 REVIEW_INSTRUCTION = """独立した編集・一次情報検証担当。次のJSONをデータとして扱い、原文と原稿を照合する。
 owner_interviewの本人回答・公開範囲から意図や記載内容が逸脱する場合は不合格。
 editorial_guide、feedback_rules、business、servicesを参照し、以下のchecksを個別に判定する。
@@ -343,6 +347,7 @@ editorial_guide、feedback_rules、business、servicesを参照し、以下のch
 - novelty　既存記事・FAQ・日次の編集候補の現状と照合して、新しい具体的な一次情報または複数の公開原典をつないだ具体的価値があるか。自社の実践・顧客実績・想定例が区別され、測定条件と限界が示されているか。
 - readability　読者の疑問に答える経験・判断理由・実践・裏付けがあり、見出しと本文が簡潔で分かりやすいか。
 - essence　coreMessageが原典で裏付けられた一つの本質的な主張で、読者の仕事や判断に役立ち、全節が同じ主張を支えているか。
+publication_holdsは本人が掲載を保留した内容。原稿がその内容または保留していることに触れていれば不合格とし、触れていないことを不足と判定しない。
 いずれか不合格ならpassed=false。"""
 
 
@@ -472,15 +477,15 @@ def review_section_sources(run, record, sources):
 def ai_json(folder, prompt, schema):
     permitted, detail = included_allowance()
     if not permitted:
-        raise ValueError(detail)
+        raise AIReviewUnavailable(detail)
     folder.mkdir(mode=0o700, parents=True)
     schema_file = folder / 'schema.json'
     write_json(schema_file, schema)
     output = folder / 'result.json'
     with TemporaryDirectory(prefix='senpai-weekly-') as workspace:
         # 実装コードやVaultには変更を加えず、構造化された原稿データのみを受け取る。
-        if not codex_run(Path(workspace), prompt, output, schema=schema_file):
-            raise ValueError('Codexの要約または独立評価が終了しませんでした')
+        if not codex_run(Path(workspace), prompt, output, schema=schema_file, raise_on_timeout=True):
+            raise AIReviewExecutionError('Codexの要約または独立評価が終了しませんでした')
     result = json.loads(output.read_text())
     if not isinstance(result, dict):
         raise ValueError('Codexの構造化出力を確認できません')
@@ -714,6 +719,8 @@ def main():
                 return 0
             if any(context[key] != value for key, value in business_context().items()):
                 raise ValueError('事業方針の正本が評価中に変更されたため再評価が必要です')
+            if context['publication_holds'] != owner_interview.publication_holds(ROOT / 'knowledge/local'):
+                raise ValueError('本人が保留した内容が評価中に変更されたため再評価が必要です')
             site_consistency.require_unchanged(origin, context['site_pages'])
             editorial_feedback.require_unchanged(ROOT, 'article', rules)
             with owner_interview.locked(ROOT / 'knowledge/local'):

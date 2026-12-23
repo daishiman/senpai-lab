@@ -534,8 +534,9 @@ class AllowanceAndCommandTest(IsolatedTest):
         (link / "result.json").write_text("{}", encoding="utf-8")
         self.popen.side_effect = None
         self.popen.return_value = MagicMock(returncode=0)
-        self.assertTrue(ai_review.codex_run(self.root, "点検", link / "result.json", schema=link / "schema.json"))
+        self.assertTrue(ai_review.codex_run(link, "点検", link / "result.json", schema=link / "schema.json"))
         cmd = self.popen.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("-C") + 1], str(real.resolve()))
         self.assertEqual(cmd[cmd.index("-o") + 1], str(real.resolve() / "result.json"))
         self.assertEqual(cmd[cmd.index("--output-schema") + 1], str(real.resolve() / "schema.json"))
 

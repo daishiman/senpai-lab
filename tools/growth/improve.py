@@ -12,7 +12,7 @@ import unicodedata
 
 from knowledge import ROOT, HISTORY, analyze, save
 from aio_observations import buyer_candidates as aio_candidates, current_evidence
-from insights import IMPROVABLE_PATHS, improvement_targets, rank, registered_aio_signals
+from insights import IMPROVABLE_PATHS, SEARCH_LABELS, improvement_targets, rank, registered_aio_signals
 from search_visibility import summary as search_visibility_summary
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
@@ -255,7 +255,8 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
     def status(state, detail, **extra):
         save(status_file, {'status': state, 'detail': detail, 'origin': origin, 'period_end': end.isoformat(),
                           'recorded_at': datetime.now(JST).isoformat(), **extra})
-        print(detail)
+        if not daily:
+            print(detail)
 
     history = []
     for file in sorted((HISTORY / 'improvements').glob('*/status.json'), reverse=True):
@@ -341,8 +342,23 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
             status('skipped', 'Google登録後の観測期間中です。同じ質問の観測を続け、本文に改善根拠が揃ってから再判定します。',
                    candidates=[{'recommendation_id': target['id'], 'path': target['path'], 'blocked': target['blocked']} for target in observing])
             return
-        status('pending' if any(info['missing'] or info['previous_missing'] for key, info in analysis['scopes'].items() if key in ('overall', 'generativeAi')) else 'skipped',
-               '検索の比較に必要な集計または改善根拠を待機しています。')
+        missing = {key: len(info['missing']) + len(info['previous_missing'])
+                   for key, info in analysis['scopes'].items() if key in ('overall', 'generativeAi')
+                   and (info['missing'] or info['previous_missing'])}
+        if missing:
+            detail = '検索の比較集計に未取得日があります（' + '、'.join(
+                f'{SEARCH_LABELS[key]} {count}日' for key, count in missing.items()) + '）。取得完了後に再判定します。'
+        else:
+            detail = '検索の比較集計は取得済みです。実行可能な改善根拠を待機しています。'
+        waiting = [target['recommendation']['waiting']['until'] for target in ordered if target['blocked'] == 'recent']
+        if waiting:
+            detail += f'直近更新の効果測定待ち {len(waiting)}件。再判定は最短{min(waiting)}以降です。'
+        ga = analysis['scopes'].get('ga4', {})
+        if ga.get('comparison_start'):
+            earliest = date.fromisoformat(ga['comparison_start']) + timedelta(days=13)
+            if ga.get('end', '') < earliest.isoformat():
+                detail += f'GA4の14日比較は最短で{earliest.isoformat()}終了分の取得完了後です。'
+        status('pending' if missing else 'skipped', detail)
         return
     if daily:
         from search_rounds import select_improvement

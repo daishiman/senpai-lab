@@ -135,9 +135,12 @@ def collect_latest(vault: Path | None, now: datetime, *, max_recent: int = 5) ->
                     raise ValueError('公開本文が空です')
             except SOURCE_ERRORS as error:
                 # OSErrorなどが持つVault内部のパスを返却しない。
-                reason = ('確認済みの時刻付き文字起こしを使用できる環境がありません'
-                          if medium == 'youtube' and vault is None else
-                          f'公開本文を取得・照合できません（{type(error).__name__}）')
+                if medium == 'youtube' and vault is None:
+                    reason = '確認済みの時刻付き文字起こしを使用できる環境がありません'
+                elif medium == 'youtube' and isinstance(error, ValueError):
+                    reason = '公開動画と時刻付き文字起こしの照合待ちです。保存原稿の動画URL・公開日・本文を確認してください。'
+                else:
+                    reason = f'公開本文を取得・照合できません（{type(error).__name__}）'
                 packet['missing'].append({**metadata, 'reason': reason})
                 state['missing_count'] += 1
                 continue

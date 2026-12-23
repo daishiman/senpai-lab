@@ -96,12 +96,12 @@ function comparisonRows(current = {}, previous = {}, comparable, read = value =>
   }).sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || (b.previous ?? 0) - (a.previous ?? 0));
 }
 
-function comparisonBlock(title, rows, unit = '回', catalog = null) {
+function comparisonBlock(title, rows, unit = '回', catalog = null, level = 3) {
   const ranked = rows.slice(0, 8).map(row => {
     const name = catalog ? pageName(row.label, catalog) : null;
     return name ? { ...row, label: name, detail: row.label } : row;
   });
-  return `<section class="comparison"><h3>${escape(title)}</h3>${rankedBars(ranked, { unit })}${rows.length ? `<details class="more"><summary>全${rows.length}件の比較表</summary>${dataTable(['項目', '直近7日', '前の7日', '増減'], rows.map(row => [row.label, n(row.value), n(row.previous), change(row.delta)]), { caption: `${title}（直近7日と前の7日の比較）` })}</details>` : ''}</section>`;
+  return `<section class="comparison"><h${level}>${escape(title)}</h${level}>${rankedBars(ranked, { unit })}${rows.length ? `<details class="more"><summary>全${rows.length}件の比較表</summary>${dataTable(['項目', '直近7日', '前の7日', '増減'], rows.map(row => [row.label, n(row.value), n(row.previous), change(row.delta)]), { caption: `${title}（直近7日と前の7日の比較）` })}</details>` : ''}</section>`;
 }
 
 export function trafficOverview(scope, catalog = new Map()) {
@@ -113,15 +113,16 @@ export function trafficOverview(scope, catalog = new Map()) {
   return `<section><h2>どのページに人が集まっているか</h2><p class="muted">${escape(scope.end)}までの直近7日 ${7-scope.missing.length}/7日取得・前の7日 ${7-(scope.previous_missing?.length ?? 0)}/7日取得${complete(scope) ? '' : '（比較待ち）'}</p><div class="split">${comparisonBlock('閲覧されたページ', pages, '回', catalog)}${comparisonBlock('訪問につながった流入元', sources)}</div>${losses.length ? `<div class="attention"><h3>閲覧が減ったページ</h3>${dataTable(['ページ','閲覧','前の7日','減少'], losses.map(row => [row.label,n(row.value),n(row.previous),change(row.delta)]),{caption:'閲覧が減ったページ（直近7日と前の7日）'})}<p class="muted">流入の減少や編集記録をページの詳細で照合できます。</p></div>` : ''}</section>`;
 }
 
+// 「検索」画面の区画の中身。見出しは区画側が付ける。
 export function searchOverview(scope) {
-  if (!received(scope)) return '<section><h2>検索での発見</h2><p class="notice">Search Consoleの確定データを待っています。</p></section>';
+  if (!received(scope)) return '<p class="notice">Search Consoleの確定データを待っています。</p>';
   const current = scope.current, previous = scope.previous;
   const impressions = rows => sum(Object.values(rows ?? {}).map(row => row[0]));
   const clicks = rows => sum(Object.values(rows ?? {}).map(row => row[1]));
   const ratio = rows => impressions(rows) > 0 ? clicks(rows) / impressions(rows) : null;
   const compare = complete(scope);
   const tiles = [['表示回数', impressions, 'count'], ['クリック数', clicks, 'count'], ['クリック率', ratio, 'rate']].map(([label, read, kind]) => statTile({ label, value: read(current), previous: read(previous), comparable: compare, kind }));
-  return `<section><h2>検索結果からどれだけ訪問されたか</h2><p class="muted">${escape(scope.end)}までの7日間・${7-scope.missing.length}/7日取得（取得行の合計）</p><div class="tiles">${tiles.join('')}</div><div class="split">${comparisonBlock('ページ別の検索表示', comparisonRows(current, previous, compare, row => row?.[0]))}${comparisonBlock('ページ別の検索クリック', comparisonRows(current, previous, compare, row => row?.[1]))}</div></section>`;
+  return `<p class="muted">${escape(scope.end)}までの7日間・${7-scope.missing.length}/7日取得（取得行の合計）</p><div class="tiles">${tiles.join('')}</div><div class="split">${comparisonBlock('ページ別の検索表示', comparisonRows(current, previous, compare, row => row?.[0]), '回', null, 4)}${comparisonBlock('ページ別の検索クリック', comparisonRows(current, previous, compare, row => row?.[1]), '回', null, 4)}</div>`;
 }
 
 // 現行の各リンク定義を説明する参照表。過去の実際の遷移先とは区別する。
@@ -162,6 +163,43 @@ function measuredDestinations(scope) {
   }).sort((a,b) => (b.count ?? 0) - (a.count ?? 0));
 }
 
+const DAY = 86400000;
+const dayAfter = (day, count) => new Date(Date.parse(day) + count * DAY).toISOString().slice(0, 10);
+
+// 取得日数が足りない理由。「除外」「訪問記録なし」「未完了」を分け、足りない日を0回とは扱わない。
+function destinationStatus(scope) {
+  const heading = '<section id="destination-status"><h2>いま見られる期間と、数値がない理由</h2>';
+  if (!scope || !Array.isArray(scope.missing)) return `${heading}<p class="notice">Google Analyticsの集計を待っています。</p></section>`;
+  const start = scope.comparison_start;
+  const line = (label, missing, collection, current, end) => {
+    const excluded = list(collection?.excluded_days).length, empty = list(collection?.empty_days).length;
+    const measured = current?.click_destination_days ?? 0;
+    const reasons = [
+      [`比較基準日（${start ?? '日付未記録'}）より前のため除外`, excluded],
+      ['訪問記録がない日', empty],
+      ['取得が完了していない日', Math.max(0, list(missing).length - excluded - empty)],
+      ['訪問は取得済みでクリック先が未取得の日', Math.max(0, 7 - list(missing).length - measured)],
+    ].filter(([, days]) => days);
+    return `<li><strong>${label}（${escape(dayAfter(end, -6))} ～ ${escape(end)}）</strong>：クリック先 ${number(measured)}/7日取得。${reasons.map(([reason, days]) => `${escape(reason)} ${number(days)}日`).join('・')}</li>`;
+  };
+  const upcoming = (start ? [[1, '最初の1日分'], [7, '直近7日がそろった集計'], [14, '前の7日との比較']] : [])
+    .map(([days, label]) => [dayAfter(start, days), label]).filter(([day]) => day > dayAfter(scope.end, 1));
+  return `${heading}<ul class="fact-points">${line('直近7日', scope.missing, scope.collection, scope.current, scope.end)}${line('前の7日', scope.previous_missing, scope.previous_collection, scope.previous, dayAfter(scope.end, -7))}</ul>
+    ${upcoming.length ? `<p>次に見られる時期：${upcoming.map(([day, label]) => `早ければ ${day} に${label}`).join('、')}。取得できない日があると後ろにずれます。</p>` : ''}</section>`;
+}
+
+const linkName = label => interest.links[label] ?? (label === 'site_link_click' ? 'その他のリンク' : label);
+
+// 比較基準日より前の実測。成果の集計とは別の区画にだけ表示する。
+function destinationReference(reference) {
+  if (!reference) return '';
+  const rows = measuredDestinations({ current: { click_destinations: reference.click_destinations } });
+  return `<section id="destination-reference"><h2>比較対象外の参考実測</h2><p class="notice">比較基準日より前の記録です。本人の動作確認を含む可能性があるため、成果には含めていません。</p>
+    <p class="muted">${escape(reference.start)} ～ ${escape(reference.end)}のうち、取得できた${number(list(reference.days).length)}日分・クリック先 ${number(reference.click_destination_days)}日分・フォーム誘導 ${number(reference.form_referral_days)}日分。</p>
+    <div class="tiles compact-tiles">${statTile({ label: 'フォームへのクリック', value: reference.form_clicks, note: '参考値' })}${statTile({ label: '相談ページへのクリック', value: reference.contact_guide_clicks, note: '参考値' })}</div>
+    ${rows.length ? `<details class="more"><summary>クリック先の参考記録（${number(rows.length)}件）</summary>${dataTable(['クリック元', 'リンク', '実測の遷移先', 'クリック'], rows.map(row => [row.source, linkName(row.label), row.destination, n(row.count)]), { text: [1, 2], caption: '比較対象外のクリック先の参考記録' })}</details>` : '<p class="muted">この期間のクリック先の記録はありません。</p>'}</section>`;
+}
+
 export function formJourneyPanel(scope, catalog) {
   const current = scope?.current;
   const days = current?.form_referral_days ?? 0;
@@ -193,8 +231,8 @@ export function destinationsPage(scope, catalog) {
     const key = split >= 0 ? name.slice(split + ' / interest_view_'.length) : '';
     return { path, key, label: titleFor(path,key), destination: destinationCatalog[key] ?? '設定確認が必要', clicks: row.actions, views: row.views, rate: row.rate, prev: complete(scope) ? prior[name]?.actions ?? null : null };
   }).sort((a,b) => (b.clicks ?? 0) - (a.clicks ?? 0));
-  return `${formJourneyPanel(scope, catalog)}<section><h2>実際にクリックされた遷移先</h2><p class="muted">直近7日 ${number(measuredDays)}/7日取得・前の7日 ${number(previousDays)}/7日取得。登録リンクはページごとに1回、その他のリンクはクリック操作ごとに記録します。</p>
-    ${destinations.length ? `${rankedBars(destinations.slice(0,8).map(row => ({label: row.destination, value: row.count, previous:row.prior})), {unit:'回'})}${dataTable(['クリック元','リンク','実測の遷移先','クリック','前期比'],destinations.map(row=>[row.source,interest.links[row.label]??(row.label==='site_link_click'?'その他のリンク':row.label),row.destination,n(row.count),change(row.delta)]),{text:[1,2],caption:'リンクのクリック元と実測の遷移先'})}`:measuredDays>0?'<p class="notice">取得済みの日にクリック先の記録はありません。</p>':'<p class="notice">遷移先の計測結果はまだ取得できていません。計測が接続された後に表示されます。</p>'}</section>
+  return `${destinationStatus(scope)}${formJourneyPanel(scope, catalog)}<section><h2>実際にクリックされた遷移先</h2><p class="muted">直近7日 ${number(measuredDays)}/7日取得・前の7日 ${number(previousDays)}/7日取得。登録リンクはページごとに1回、その他のリンクはクリック操作ごとに記録します。</p>
+    ${destinations.length ? `${rankedBars(destinations.slice(0,8).map(row => ({label: row.destination, value: row.count, previous:row.prior})), {unit:'回'})}${dataTable(['クリック元','リンク','実測の遷移先','クリック','前期比'],destinations.map(row=>[row.source,linkName(row.label),row.destination,n(row.count),change(row.delta)]),{text:[1,2],caption:'リンクのクリック元と実測の遷移先'})}`:measuredDays>0?'<p class="notice">取得済みの日にクリック先の記録はありません。</p>':'<p class="notice">遷移先の計測結果はまだ取得できていません。<a href="#destination-status">理由と次に見られる時期を見る</a></p>'}</section>${destinationReference(scope?.excluded_reference)}
     <section><h2>リンクへの反応と現在の遷移先設定</h2><p class="muted">過去のリンク別クリック集計と、現在のサイトで設定されている遷移先を照合しています。実際に遷移したURLの記録とは別の情報です。</p>${legacy.length ? dataTable(['クリック元','リンク','現在の設定','クリック','表示','クリック率','前期比'],legacy.map(row=>[row.path,interest.links[row.key]??row.key,row.destination,n(row.clicks),n(row.views),rate(row.rate),finite(row.prev)&&finite(row.clicks)?change(row.clicks-row.prev):'—']),{text:[1,2],caption:'リンクへの反応と現在の遷移先設定'}) : '<p>リンク集計を待っています。</p>'}
     <details class="more"><summary>現在の全リンク設定</summary>${dataTable(['リンク','遷移先'],Object.entries(destinationCatalog).map(([key,destination])=>[interest.links[key]??key,destination]),{text:[1],caption:'現在の全リンク設定'})}</details></section>`;
 }
@@ -215,7 +253,7 @@ export function audienceBreakdown(scope) {
 
 export const analyticsPageStyles = `
 .comparison{min-width:0}.attention{margin-top:20px;padding:16px;background:var(--alt);border-radius:8px}
-.comparison h3{margin:0 0 12px}.split>section{min-width:0}
+.comparison h3,.comparison h4{margin:0 0 12px}.split>section{min-width:0}
 .comparison .bar-label{overflow-wrap:anywhere}.comparison .bar-value{min-width:50px}.comparison>.more{margin-top:12px}
 .bar-label{font-weight:600;line-height:1.45}
 .bar-label small{display:block;font-size:.75rem;font-weight:400;color:var(--muted);overflow-wrap:anywhere}

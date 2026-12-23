@@ -215,6 +215,18 @@ class EvidenceSourcesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '一意'):
                 review.checked_video(source, self.vault, {}, {'2026-12-20': {correct_a, correct_b}}, record, {})
 
+    def test_weekly_uses_verified_url_and_day_without_studio_export(self):
+        source = self.transcript('旧題名', self.video_url, folder=self.archive)
+        post = {'title': '新しい公開題名', 'url': self.video_url, 'publishedAt': '2026-12-20T00:00:00+00:00'}
+        with patch.object(identity, 'video_metadata', return_value={'title': post['title']}):
+            text, path = youtube_text(post, self.vault, {})
+            self.assertEqual(text, read_youtube_transcript(source))
+            self.assertEqual(path, str(source.relative_to(self.vault).with_suffix('')))
+            source.unlink()
+            self.transcript('別の動画', date='2026-12-20', folder=self.archive)
+            with self.assertRaisesRegex(ValueError, '一意'):
+                youtube_text(post, self.vault, {})
+
     def test_weekly_uses_same_confirmed_studio_fallback(self):
         source = self.transcript('旧録画', date='2026-12-19', folder=self.archive)
         self.studio_csv([(self.fallback_id, '旧録画', 'Dec 19, 2026', 280)])

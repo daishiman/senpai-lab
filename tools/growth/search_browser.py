@@ -418,7 +418,12 @@ def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
     def records(raw_records):
         observed = []
         for row, raw in zip(input_rows, raw_records):
-            record = work_chrome_record(provider, row, raw, origin)
+            if not isinstance(raw, dict) or raw.get('error'):
+                continue
+            try:
+                record = work_chrome_record(provider, row, raw, origin)
+            except (OSError, TypeError, ValueError, KeyError, OverflowError, AttributeError):
+                continue
             if record:
                 observed.append(record)
         return observed
@@ -442,6 +447,7 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
     records = []
     detail = None
     missing_location = 0
+    missing_results = 0
     search = google_search if provider in ('google', 'google-local') else bing_search
     try:
         with sync_playwright() as engine:
@@ -466,6 +472,8 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
                                                 **({'tokyo': True} if provider == 'google' else {'local': True} if provider == 'google-local' else {}))
                         if reason == LOCAL_LOCATION_UNCONFIRMED:
                             missing_location += 1
+                        elif reason in ('Google通常検索の結果リンクが確認できません', 'Bing通常検索の実結果リンクを確認できません'):
+                            missing_results += 1
                         elif reason:
                             detail = reason
                             break
@@ -487,8 +495,13 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
                 browser.close()
     except Exception as error:
         detail = detail or f'未ログインの検索環境を確認できません（{type(error).__name__}）'
-    if missing_location and detail is None:
-        detail = f'{LOCAL_LOCATION_UNCONFIRMED}（{missing_location}語）'
+    if detail is None:
+        reasons = []
+        if missing_location:
+            reasons.append(f'{LOCAL_LOCATION_UNCONFIRMED}（{missing_location}語）')
+        if missing_results:
+            reasons.append(f'検索結果リンク未確認（{missing_results}語）')
+        detail = '、'.join(reasons) or None
     return {'status': 'ok' if detail is None and len(records) == len(input_rows) else 'partial', 'records': records,
             'detail': detail or '未ログインの独立した検索結果を取得しました'}
 

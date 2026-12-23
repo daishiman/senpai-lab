@@ -186,26 +186,24 @@ def handle(root, message, now=None):
             error = result.get('error')
             diagnostic = result.get('diagnostic')
             diagnostic = diagnostic if isinstance(diagnostic, str) and diagnostic in DIAGNOSTICS else None
+            # 回答・検索結果の確認に限った欠測は、その質問だけを未確認として順序を保つ。
+            # ログイン、本人確認、接続・アカウントの照合に失敗した場合は停止する。
             unsupported = error == NO_SOURCE and request['provider'] not in ('google', 'bing')
-            if error and not unsupported:
-                # 認証・利用制限・接続不明のときは従来どおり停止する。
+            answer_unconfirmed = (error == '検索結果の回答完了または出典URLを確認できません'
+                                  and diagnostic in DIAGNOSTICS and diagnostic.startswith(('answer-', 'search-', 'citation-')))
+            if error and not (unsupported or answer_unconfirmed):
                 if diagnostic:
                     state['failure_diagnostic'] = diagnostic
                 finish(state, str(error)[:200])
             else:
-                # 回答が完了しているが出典が無い質問は未確認の行として保持し、
-                # 次の予定質問を試す。同じ媒体で連続して失敗したときは早めに終了する。
-                previous = state['records'][-1] if state['records'] else {}
-                record = {'error': NO_SOURCE} if unsupported else {key: value for key, value in result.items() if key != 'diagnostic'}
-                if unsupported and diagnostic:
+                record = {'error': error} if error else {key: value for key, value in result.items() if key != 'diagnostic'}
+                if error and diagnostic:
                     record['diagnostic'] = diagnostic
                 state['records'].append({**record, 'captured_at': now})
                 state['claim'] = None
-                if unsupported and previous.get('error') == NO_SOURCE:
-                    finish(state, NO_SOURCE + '（2問連続）')
-                elif len(state['records']) == len(request['texts']):
+                if len(state['records']) == len(request['texts']):
                     if any(row.get('error') for row in state['records']):
-                        finish(state, '一部の質問はWeb検索表示または引用元URLが未確認です')
+                        finish(state, '一部の質問は回答完了・Web検索表示または引用元URLが未確認です')
                     else:
                         state.update(status='ok', detail='仕事用Chromeで検索結果を取得しました')
             write(state_path, state)

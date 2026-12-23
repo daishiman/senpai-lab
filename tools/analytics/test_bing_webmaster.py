@@ -27,6 +27,47 @@ class BingWebmasterTest(unittest.TestCase):
         self.private = self.root / 'private'
         self.private.mkdir()
 
+    def test_utc_milliseconds_and_independent_search_failure(self):
+        self.assertEqual(bing.api_day('/Date(1797724800000)/'), '2026-12-20')
+        records = {'GetUserSites': [{'Url': ORIGIN, 'IsVerified': True}],
+                   'GetFeeds': [{'Url': ORIGIN + '/sitemap.xml', 'Status': 'Success'}],
+                   'GetRankAndTrafficStats': [{'Date': 'invalid', 'Clicks': 2, 'Impressions': 5}]}
+        def opener(request, timeout):
+            method = urlsplit(request.full_url).path.rsplit('/', 1)[-1]
+            return io.BytesIO(json.dumps({'d': records[method]}).encode())
+        with patch.object(bing, 'credential', return_value=('key', 'synthetic')):
+            result = bing.refresh(self.history, self.private, ORIGIN, NOW, opener)
+            self.assertEqual(result['api_connection']['status'], 'observed')
+            self.assertEqual(result['registration']['status'], 'verified')
+            self.assertEqual(result['sitemap']['status'], 'observed')
+            self.assertEqual(result['search']['status'], 'error')
+            self.assertIsNone(result['search']['clicks'])
+            records['GetRankAndTrafficStats'][0]['Date'] = '/Date(1797724800000)/'
+            result = bing.refresh(self.history, self.private, ORIGIN, NOW, opener)
+            self.assertEqual(result['search']['clicks'], 2)
+            records['GetFeeds'] = None
+            result = bing.refresh(self.history, self.private, ORIGIN, NOW, opener)
+            self.assertEqual(result['sitemap']['status'], 'error')
+            self.assertEqual(result['search']['status'], 'observed')
+
+    def test_legacy_search_failure_is_recovered_from_same_attempt_proof(self):
+        record = bing.empty_summary(ORIGIN)
+        at = NOW.isoformat()
+        record['api_connection'].update(status='error', checked_at=at, detail='公式取得または応答確認に失敗')
+        record['registration'].update(status='verified', checked_at=at, site_url=ORIGIN)
+        record['sitemap'].update(status='observed', checked_at=at, url=ORIGIN + '/sitemap.xml')
+        bing.save_result(self.history, record, NOW)
+        loaded = bing.load_summary(self.history, ORIGIN)
+        self.assertEqual(loaded['api_connection']['status'], 'observed')
+        self.assertEqual(loaded['search']['status'], 'error')
+        self.assertEqual(loaded['search']['checked_at'], at)
+        self.assertIsNone(loaded['search']['impressions'])
+        path = self.history / 'bing-webmaster/latest.json'
+        self.assertEqual(json.loads(path.read_text())['api_connection']['status'], 'error')
+        record['sitemap']['checked_at'] = '2026-12-19T00:00:00+00:00'
+        bing.save_result(self.history, record, NOW)
+        self.assertEqual(bing.load_summary(self.history, ORIGIN)['api_connection']['status'], 'error')
+
     def test_disconnected_api_preserves_verified_ui_observation(self):
         self.assertEqual(bing.load_summary(self.history, ORIGIN)['search']['impressions'], None)
         data = bing.record_ui(self.history, ORIGIN, {'registration': {'status': 'verified', 'site_url': ORIGIN,
@@ -105,7 +146,9 @@ class BingWebmasterTest(unittest.TestCase):
                 return bing.refresh(self.history, self.private, ORIGIN, NOW, opener)
         self.assertEqual(refresh_rows([])['registration']['status'], 'not_registered')
         self.assertEqual(refresh_rows([{'Url': ORIGIN, 'IsVerified': False}])['registration']['status'], 'unverified')
-        self.assertEqual(refresh_rows([{'Url': ORIGIN, 'IsVerified': True}] * 2)['api_connection']['status'], 'error')
+        duplicate = refresh_rows([{'Url': ORIGIN, 'IsVerified': True}] * 2)
+        self.assertEqual(duplicate['api_connection']['status'], 'observed')
+        self.assertEqual(duplicate['registration']['status'], 'error')
         with self.assertRaises(ValueError):
             bing.refresh(self.history, self.private, 'https://other.invalid', NOW)
         self.assertIsNone(bing.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://other.invalid'))
