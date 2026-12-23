@@ -86,6 +86,9 @@ class SearchRoundsTest(unittest.TestCase):
         local_report = next(row for row in summary['latest'] if row['provider']=='google-local')
         self.assertFalse(local_report['local_hyogo_confirmed'])
         self.assertFalse(local_report['history'][0]['local_hyogo_confirmed'])
+        with patch.object(r,'repeated_misses',return_value=[]) as missed:
+            r.daily_candidates(self.history,ORIGIN,day,{}, {ORIGIN+'/':'2026-12-19T00:00:00+09:00'})
+        self.assertFalse(any(row['provider']=='google-local' for row in missed.call_args.args[0]))
 
     def test_google_access_limit_keeps_both_plans_and_other_providers(self):
         now = datetime(2026,12,23,13,tzinfo=JST)

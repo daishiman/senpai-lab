@@ -985,7 +985,8 @@ def summarize(history, origin, day, root=ROOT):
                 'rank_checked': len(checked), 'unlisted': sum(not row['hit'] for row in group) if group else None,
                 'top': sum(rank == 1 for rank in checked) if checked else None})
     competitor_candidates = summarize_competitors(row for row in observations(history, origin, day, root, days=30)
-        if row['provider'] != 'google' or day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context')))
+        if (row['provider'] != 'google' or day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context')))
+        and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context'))))
     return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'google_search_city': '東京' if day >= TOKYO_SEARCH_START else None, 'google_location_conditions': ['no-override', 'simulated-device'] if day >= TOKYO_SEARCH_START else ['no-override'], 'scheduled_hours': list(search_hours(day)), 'runs': runs,
             'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
                      'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(bing_fixed_for(day)), 'copilot_questions': [*COPILOT_FIXED, *([brand_service_review.QUESTION_ID] if day >= BRAND_DAILY_START else [])]}},
@@ -999,7 +1000,8 @@ def summarize(history, origin, day, root=ROOT):
 def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
     """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。"""
     records = [row for row in observations(history, origin, day, root, days=7, current_plan_only=True)
-               if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)]
+               if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)
+               and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context')))]
     registered = [row for row in records if (started := ready.get(origin + row['path'])) and row['at'] >= started and row['date'] <= day.isoformat()]
     candidates = []
     positions = {row['region']: row for row in regional_gsc_positions(history, origin, day)}
