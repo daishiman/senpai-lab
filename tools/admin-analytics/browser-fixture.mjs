@@ -72,7 +72,9 @@ if (localData && existsSync(localHistory)) {
     status:'ok', timezone:'Asia/Tokyo', state:'provisional', start:'2026-12-20', end:'2026-12-22',
     dimensions:['dateHour','pagePath'], metrics:['screenPageViews','userEngagementDuration','scrolledUsers'],
     rows:[[['2026-12-22T11:00:00+09:00','/本人:検証/'],[999999,100,1]],
-          [['2026-12-22T13:00:00+09:00','/services/'],[3,12,1]]],
+          [['2026-12-22T13:00:00+09:00','/services/'],[3,12,1]],
+          [['2026-12-22T15:00:00+09:00','/'],[10,40,2]],
+          [['2026-12-22T14:00:00+09:00','/contact/'],[0,0,0]]],
   }}};
   const packed = JSON.stringify({encoding:'gzip+base64',body:gzipSync(JSON.stringify(record)).toString('base64')});
   historyDb.prepare("INSERT INTO monitor_snapshots VALUES('hourly_analytics',?,?,?)").run(observed,packed,observed);

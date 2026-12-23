@@ -8,6 +8,51 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 
+def check_metric_alignment(page, width, view):
+    # 同じ横並びの行では、ラベルの文字数にかかわらず数値の上端が揃う。
+    misaligned = page.evaluate("""() => {
+      const problems = [];
+      for (const group of document.querySelectorAll('.tiles, .metrics, .case-tiles, .history-kpis')) {
+        const rows = new Map();
+        for (const card of group.children) {
+          const value = card.querySelector('.tile-value, .case-tile-value, :scope > strong');
+          if (!value || !value.getClientRects().length || !card.getBoundingClientRect().width) continue;
+          const top = Math.round(card.getBoundingClientRect().top);
+          const values = rows.get(top) ?? [];
+          values.push(value.getBoundingClientRect().top); rows.set(top, values);
+        }
+        for (const values of rows.values()) {
+          if (values.length > 1 && Math.max(...values) - Math.min(...values) > 2) problems.push({group:group.className,values});
+        }
+      }
+      return problems;
+    }""")
+    assert not misaligned, (width, view, misaligned)
+
+
+def check_sortable_tables(page, view):
+    # 閉じた詳細の表を含めてすべての列のコントロールと行の保全を検査する。
+    failures = page.evaluate("""() => {
+      const errors = [];
+      for (const table of document.querySelectorAll('.table-wrap > table')) {
+        const rows = Array.from(table.tBodies[0]?.rows ?? []);
+        if (rows.length < 2) continue;
+        const headers = Array.from(table.tHead.rows[0].cells);
+        const buttons = headers.map(th => th.querySelector('button.table-sort-button'));
+        if (buttons.some(button => !button)) { errors.push(table.caption.textContent); continue; }
+        for (let i = 0; i < buttons.length; i++) {
+          buttons[i].click(); const first = headers[i].getAttribute('aria-sort');
+          buttons[i].click(); const second = headers[i].getAttribute('aria-sort');
+          if (!first || !second || first === second || table.tBodies[0].rows.length !== rows.length || !rows.every(row => row.parentNode === table.tBodies[0])) errors.push(table.caption.textContent);
+        }
+        const select = table.previousElementSibling.querySelector('select');
+        if (select) { select.value = ''; select.dispatchEvent(new Event('change')); }
+      }
+      return errors;
+    }""")
+    assert not failures, (view, failures)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node', default='node')
@@ -44,12 +89,16 @@ def main():
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 公開ページ一覧で横にあふれます'
                     assert not page.get_by_role('heading', name='Google Analytics', exact=True).count()
                     assert 'no-store' in allowed.headers['cache-control']
+                    check_metric_alignment(page, width, 'overview')
+                    check_sortable_tables(page, 'overview')
                     def open_view(view, expected):
                         loaded = page.goto(url + '/admin/analytics/?view=' + view)
                         assert loaded.status == 200, view
                         assert page.get_by_role('heading', name=expected, exact=True).first.is_visible(), view
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px {view}で横にあふれます'
                         assert page.locator('nav a[aria-current="page"]').count() >= 1
+                        check_metric_alignment(page, width, view)
+                        check_sortable_tables(page, view)
                     for view, heading in [('trend','過去の推移'), ('traffic','閲覧の増減'), ('reach','認知と相談'), ('destinations','クリック先'), ('search','検索'), ('aio','AI引用'), ('audience','訪問者の傾向'), ('contacts','問い合わせ'), ('people','顧客'), ('actions','次の施策'), ('essence','記事と本質'), ('journey','情報のつながり'), ('improvements','改善の記録'), ('system','稼働状況')]:
                         open_view(view, heading)
                     open_view('traffic','閲覧の増減')
@@ -57,6 +106,19 @@ def main():
                     hourly = page.get_by_role('table', name='公開ページ別の閲覧速報（取得済みの時間帯のみ・暫定）')
                     assert '3' in hourly.get_by_role('row').filter(has_text='/services/').inner_text()
                     assert '999999' not in hourly.inner_text()
+                    paths = lambda: hourly.locator('tbody tr td:first-of-type').all_text_contents()
+                    if width <= 650:
+                        sort_menu = hourly.locator('..').locator('.table-sort-mobile select')
+                        sort_menu.select_option('2:1')
+                    else:
+                        hourly.get_by_role('button', name='閲覧回数').click()
+                    assert paths() == ['/', '/services/', '/contact/', '/articles/example/'], paths()
+                    if width <= 650:
+                        sort_menu.select_option('2:0')
+                    else:
+                        hourly.get_by_role('button', name='閲覧回数').click()
+                    assert paths() == ['/contact/', '/services/', '/', '/articles/example/'], paths()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     assert '本人:検証' not in page.locator('main').inner_text()
                     open_view('improvements','改善の記録')
                     assert page.get_by_role('heading',name='実際に対応した変更').is_visible()
@@ -124,7 +186,9 @@ def main():
                     assert not page.locator('img[src=x]').count()
                     open_view('search','検索')
                     assert page.get_by_role('heading', name='検索語と訪問先').is_visible()
-                    assert not page.locator('script').count()
+                    assert page.locator('script').count() == 1
+                    assert 'table-sort-button' in page.locator('script').text_content()
+                    assert not page.locator('[onclick], [onerror]').count()
                     open_view('contacts','問い合わせ')
                     page.get_by_label('経路',exact=True).select_option('google_form')
                     page.get_by_role('button',name='絞り込む',exact=True).click()

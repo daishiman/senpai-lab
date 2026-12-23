@@ -1,5 +1,5 @@
-// 問い合わせ・連絡者の HTML レンダリング。CSP で JavaScript を禁止しているため、
-// HTML とインライン CSS のみで動作する。全外部データを escape() でエスケープする。
+// 問い合わせ・連絡者のHTMLレンダリング。状態変更はネイティブのフォームで行う。
+// 全外部データを escape() でエスケープする。
 import { badge, escape, number, statTile, tableFrame } from './charts.mjs';
 import { intakeForm, intakeByKey, intakeField, answerValue, answerRecord } from './intake-form.mjs';
 import { parsedMetadata } from './contact-http.mjs';
@@ -244,10 +244,10 @@ export function renderContactPage(context, review = () => '', cases = null) {
     const serviceSummary = services.length ? `<div class="contact-list-services"><span>相談サービス</span>${choiceList(services.map(value => truncate(value, 120)), 'contact-summary-choices')}</div>` : '';
     const confirmation = review('contacts', row.id, 'contact-' + row.id);
     return `<tr id="contact-${escape(row.id)}" role="row">
-      <th scope="row" role="rowheader" class="contact-list-subject">${link}${serviceSummary}${row.subject && row.body ? `<small class="contact-list-email muted">${escape(truncate(row.body,120))}</small>` : ''}</th>
-      <td role="cell" data-column-label="連絡者">${escape(truncate(row.name || row.person_name || row.line_display_name || row.email || '連絡者未確認', 80))}${affiliation ? `<small class="contact-list-affiliation">${affiliation}</small>` : ''}${row.email && (row.name || row.person_name || row.line_display_name) ? `<small class="contact-list-email muted">${escape(row.email)}</small>` : ''}</td>
-      <td role="cell" data-column-label="受信日時・経路" class="contact-list-route"><span>${shortDateTime(row.received_at)}</span>${sourceBadge(row.source)}</td>
-      <td role="cell" data-column-label="対応・確認"><span class="record-status-label">対応状態</span>${statusBadge(row.status)}${confirmation ? `<div class="record-review"><span class="record-status-label">確認待ち</span>${confirmation}</div>` : ''}</td>
+      <th scope="row" role="rowheader" class="contact-list-subject" data-sort-value="${escape(subject || '')}">${link}${serviceSummary}${row.subject && row.body ? `<small class="contact-list-email muted">${escape(truncate(row.body,120))}</small>` : ''}</th>
+      <td role="cell" data-column-label="連絡者" data-sort-value="${escape(row.name || row.person_name || row.line_display_name || row.email || '')}">${escape(truncate(row.name || row.person_name || row.line_display_name || row.email || '連絡者未確認', 80))}${affiliation ? `<small class="contact-list-affiliation">${affiliation}</small>` : ''}${row.email && (row.name || row.person_name || row.line_display_name) ? `<small class="contact-list-email muted">${escape(row.email)}</small>` : ''}</td>
+      <td role="cell" data-column-label="受信日時・経路" data-sort-value="${escape(row.received_at)}" class="contact-list-route"><span>${shortDateTime(row.received_at)}</span>${sourceBadge(row.source)}</td>
+      <td role="cell" data-column-label="対応・確認" data-sort-value="${escape(STATUS_LABELS[row.status] ?? row.status)}"><span class="record-status-label">対応状態</span>${statusBadge(row.status)}${confirmation ? `<div class="record-review"><span class="record-status-label">確認待ち</span>${confirmation}</div>` : ''}</td>
     </tr>`;
   }).join('');
 
@@ -330,12 +330,15 @@ export function renderPeoplePage(context, review = () => '') {
 
   const baseUrl = '/admin/analytics/?' + new URLSearchParams({view:'people',...(currentQ?{q:currentQ}:{})});
 
-  const rows = (people ?? []).map(row => `<tr id="person-${escape(row.id)}" role="row">
-    <th scope="row" role="rowheader" class="person-list-name"><a href="/admin/analytics/?view=people&id=${escape(row.id)}">${escape(row.name || row.line_display_name || row.email || '（名前なし）')}</a><small class="contact-list-email muted">メール ${escape(row.email || '—')}</small><small class="contact-list-email muted">LINE名 ${escape(row.line_display_name || '—')}</small></th>
+  const rows = (people ?? []).map(row => {
+    const confirmation = review('people', row.id, 'person-' + row.id);
+    return `<tr id="person-${escape(row.id)}" role="row">
+    <th scope="row" role="rowheader" class="person-list-name" data-sort-value="${escape(row.name || row.line_display_name || row.email || '')}"><a href="/admin/analytics/?view=people&id=${escape(row.id)}">${escape(row.name || row.line_display_name || row.email || '（名前なし）')}</a><small class="contact-list-email muted">メール ${escape(row.email || '—')}</small><small class="contact-list-email muted">LINE名 ${escape(row.line_display_name || '—')}</small></th>
     <td role="cell" class="num" data-column-label="受信件数">${number(row.contact_count ?? 0)}</td>
-    <td role="cell" data-column-label="最終連絡">${shortDate(row.last_contact_at)}</td>
-    <td role="cell" data-column-label="確認待ち">${review('people', row.id, 'person-' + row.id) || '—'}</td>
-  </tr>`).join('');
+    <td role="cell" data-column-label="最終連絡" data-sort-value="${escape(row.last_contact_at)}">${shortDate(row.last_contact_at)}</td>
+    <td role="cell" data-column-label="確認待ち" data-sort-value="${confirmation ? 1 : 0}">${confirmation || '—'}</td>
+    </tr>`;
+  }).join('');
 
   return `<div class="contact-toolbar"><a class="contact-refresh" href="${escape(baseUrl + '&page=' + page)}">最新の連絡者を表示</a></div>${searchForm}
     <p class="muted">${number(total)}件の連絡者</p>
@@ -358,7 +361,7 @@ function renderPersonDetail(person, contacts, context, review) {
         ${person.note ? `<div><dt>メモ</dt><dd>${escape(person.note)}</dd></div>` : ''}
       </dl>
       <h3>受信履歴</h3>
-      ${contacts?.length ? `${tableFrame('受信履歴', ['日時', '経路', '件名・内容', '状態'], contacts.map(row=>`<tr><td>${shortDateTime(row.received_at)}</td><td>${sourceBadge(row.source)}</td><td><a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(truncate(row.subject || row.body,80)) || '（件名なし）'}</a>${row.source === 'google_form' ? `<details><summary>フォーム回答の詳細</summary>${formAnswers(row)}</details>` : ''}</td><td>${statusBadge(row.status)}</td></tr>`).join(''), { className: 'contact-history' })}${pagination(context.historyPage,context.historyTotalPages,'/admin/analytics/?'+new URLSearchParams({view:'people',id:person.id}))}` : '<p class="muted">受信履歴はありません。</p>'}
+      ${contacts?.length ? `${tableFrame('受信履歴', ['日時', '経路', '件名・内容', '状態'], contacts.map(row=>`<tr><td data-sort-value="${escape(row.received_at)}">${shortDateTime(row.received_at)}</td><td>${sourceBadge(row.source)}</td><td><a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(truncate(row.subject || row.body,80)) || '（件名なし）'}</a>${row.source === 'google_form' ? `<details><summary>フォーム回答の詳細</summary>${formAnswers(row)}</details>` : ''}</td><td>${statusBadge(row.status)}</td></tr>`).join(''), { className: 'contact-history' })}${pagination(context.historyPage,context.historyTotalPages,'/admin/analytics/?'+new URLSearchParams({view:'people',id:person.id}))}` : '<p class="muted">受信履歴はありません。</p>'}
       <h3 id="reply-history">返信履歴</h3>${replyHistory(context.replies, null, person.id)}${review('people', person.id, '', person.id)}
     </section>`;
 }

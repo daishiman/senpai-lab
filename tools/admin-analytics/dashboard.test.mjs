@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { tableSortScript } from './table-sort.mjs';
 import { journeyFixture } from './fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -196,8 +198,12 @@ test('認証済み管理者のダッシュボードと未接続・障害表示',
     const result = await onRequest({ request: req, env: mockEnv });
     assert.equal(result.status, 200);
     assert.match(result.headers.get('Content-Security-Policy'), /default-src 'none'/);
+    const hash = createHash('sha256').update(tableSortScript).digest('base64');
+    assert.ok(result.headers.get('Content-Security-Policy').includes(`script-src 'sha256-${hash}'`));
     assert.match(result.headers.get('Cache-Control'), /private, no-store/);
     const html = await result.text();
+    assert.equal(html.split(`<script>${tableSortScript}</script>`).length, 2);
+    assert.doesNotMatch(html.replace(`<script>${tableSortScript}</script>`, ''), /<script|onclick=|javascript:/i);
     assert.match(html, /今日の要点/);
     assert.match(html, /直近7日の成果/);
     assert.match(html, /aria-current="page"/);
@@ -567,7 +573,7 @@ test('キーボード操作：フォーカス順が見た目と合い、フォ�
   for (const view of VIEWS) {
     const html = page(snapshotV2, view);
     assert.doesNotMatch(html, /tabindex="[1-9]/, `${view} に正の tabindex がある`);
-    assert.doesNotMatch(html, /<script|onclick=|javascript:/i, `${view} にスクリプトがある`);
+    assert.doesNotMatch(html, /<script|onclick=|javascript:/i, `${view} に許可外のスクリプトがある`);
   }
   const html = page(snapshotV2, 'trend');
   const order = ['本文へ', 'admin-brand', 'HPへ戻る', 'admin-nav-wide', 'admin-mobile-menu', 'id="admin-content"'].map(text => html.indexOf(text));

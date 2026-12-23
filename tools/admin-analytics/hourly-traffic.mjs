@@ -186,7 +186,7 @@ export function renderHourlyTraffic(value, catalog, { compact = false } = {}) {
     const path = safePath(rawPath);
     if (!path || path === '/404/' || typeof title !== 'string' || !title.trim()) continue;
     const row = measured.get(path);
-    rows.push(`<tr role="row"><th scope="row" role="rowheader"><a href="${escape(ORIGIN + path)}">${escape(title)}</a></th><td role="cell" data-column-label="URLパス">${escape(path)}</td><td role="cell" class="num" data-column-label="閲覧回数">${row ? row.views === 0 ? '実測0' : number(row.views) : missing}</td><td role="cell" class="num" data-column-label="最終観測の時間帯">${row ? escape(displayTime(row.last_hour)) : '未確認'}</td></tr>`);
+    rows.push(`<tr role="row"><th scope="row" role="rowheader"><a href="${escape(ORIGIN + path)}">${escape(title)}</a></th><td role="cell" data-column-label="URLパス">${escape(path)}</td><td role="cell" class="num" data-column-label="閲覧回数" data-sort-value="${row ? number(row.views) : ''}">${row ? row.views === 0 ? '実測0' : number(row.views) : missing}</td><td role="cell" class="num" data-column-label="最終観測の時間帯" data-sort-value="${row ? escape(row.last_hour) : ''}">${row ? escape(displayTime(row.last_hour)) : '未確認'}</td></tr>`);
   }
   const table = rows.length ? tableFrame('公開ページ別の閲覧速報（取得済みの時間帯のみ・暫定）',
     ['公開ページ', 'URLパス', '閲覧回数', '最終観測の時間帯'], rows.join(''), {numeric: [2], stacked: true})

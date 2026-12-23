@@ -1,5 +1,5 @@
 // 管理者画面の骨格。本文と statusHtml は親が組み立てたHTMLをそのまま入れる。
-// それ以外はすべてエスケープする。画面遷移はリンクだけで行い、スクリプトは出さない。
+// それ以外はすべてエスケープする。画面遷移はリンクで行う。表の並べ替えは固定の共通処理が担う。
 import { escape } from './charts.mjs';
 import { reviewBadge } from './review-panel.mjs';
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
@@ -297,6 +297,25 @@ export const adminReadingStyles = `
 .admin-workspace .contact-action>ul{margin:8px 0;display:flex;flex-wrap:wrap;gap:2px 24px;list-style:none;padding:0}
 .admin-workspace .contact-action>.more{margin-top:4px}
 .admin-workspace .contact-records>p.muted{margin:8px 0}
+/* 同じ行の指標を共通の高さで組み、長い項目名でも数値の基準線を揃える。 */
+@supports (grid-template-rows:subgrid){
+  .admin-workspace .tiles>.tile,.admin-workspace .tiles>.summary-filter{display:grid;grid-row:span 4;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);row-gap:4px}
+  .admin-workspace .tiles>.summary-filter>.tile{display:grid;grid-row:1/-1;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);row-gap:4px}
+  .admin-workspace .tiles .tile-label{grid-row:1;min-height:0}
+  .admin-workspace .tiles .tile-value{grid-row:2}
+  .admin-workspace .tiles .delta{grid-row:3}
+  .admin-workspace .tiles :is(.spark,.spark-empty){grid-row:4}
+  .admin-workspace :is(.metrics,.history-kpis)>div{display:grid;grid-row:span 3;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);row-gap:4px}
+  .admin-workspace .case-tiles>.case-tile{display:grid;grid-row:span 2;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr);row-gap:4px}
+  .admin-workspace .case-tiles .case-tile-label{min-height:0}
+  @media(max-width:650px){
+    .admin-workspace .overview-focus .tiles>.tile{grid-row:auto;grid-template-rows:auto auto auto;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);row-gap:2px}
+    .admin-workspace .overview-focus .tiles .tile-label{grid-row:1/span 2}
+    .admin-workspace .overview-focus .tiles .tile-value{grid-row:1}
+    .admin-workspace .overview-focus .tiles .delta{grid-row:2}
+    .admin-workspace .overview-focus .tiles :is(.spark,.spark-empty){grid-row:3}
+  }
+}
 @media(min-width:1100px){.overview-focus .tiles{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:650px){
   .admin-workspace main>section{padding:16px 0 20px}

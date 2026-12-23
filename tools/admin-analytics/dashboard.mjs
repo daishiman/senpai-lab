@@ -15,6 +15,7 @@ import { aioSummary, block, brandReview, conclusion, discoveryPage, discoverySty
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
+import { tableSortHash, tableSortScript, tableSortStyles } from './table-sort.mjs';
 
 const headers = {
   'Content-Type': 'text/html; charset=utf-8',
@@ -27,7 +28,7 @@ const headers = {
   'Strict-Transport-Security': 'max-age=31536000',
   // 同一オリジンのHTMLフォームではOriginを維持し、外部リンクへ参照元を送らない。
   'Referrer-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': `default-src 'none'; script-src 'sha256-${tableSortHash}'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
 };
 
 export function response(body, status = 200, extra = {}) {
@@ -1019,6 +1020,7 @@ export function document(title, body, workspace = false) {
 .coverage{list-style:none;margin:0;padding:0;display:grid;gap:8px}.coverage li{display:grid;grid-template-columns:8em 1fr 4em;gap:10px;align-items:center}
 @media (max-width:520px){.hero-body{grid-template-columns:1fr}.aio li{grid-template-columns:1fr}.status-list div{grid-template-columns:1fr}}
 ${chartStyles}
+${workspace ? tableSortStyles : ''}
 ${workspace ? `${adminLayoutStyles}\n${reviewStyles}\n${historyStyles}\n${analyticsPageStyles}\n${visitorStyles}\n${contactStyles}\n${caseStyles}\n${discoveryStyles}\n${adminReadingStyles}` : ''}
-</style></head><body>${workspace ? body : `<header><nav><strong>${escape(site.brand)} 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}</body></html>`;
+</style></head><body>${workspace ? body : `<header><nav><strong>${escape(site.brand)} 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}${workspace ? `<script>${tableSortScript}</script>` : ''}</body></html>`;
 }
