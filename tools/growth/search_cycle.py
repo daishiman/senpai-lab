@@ -346,9 +346,12 @@ def review_publications(history, private, origin, now, snapshot, analysis, signa
     if result['status'] == 'ready':
         detail = f"{proposal.get('path', '')} の {proposal.get('decision', '')} を独立確認。{proposal.get('gap', '')} {proposal.get('proposal', '')}"
     action_status = {'ready': 'partial', 'skipped': 'completed', 'published': 'completed', 'failed': 'failed'}.get(result['status'], 'waiting')
-    if result['status'] == 'skipped' and snapshot.get('status') != 'complete':
-        action_status = 'waiting'
-        detail = f'確認済み原典の編集判断は完了。未取得の発信は再確認待ちです。{detail}'
+    if snapshot.get('status') != 'complete' and result['status'] in ('skipped', 'published'):
+        action_status = 'partial' if result['status'] == 'published' else 'waiting'
+        if result['status'] == 'published' or (result.get('reviewed_by') == ['codex', 'claude'] and result.get('reviewed_sources')):
+            detail = f'確認済み原典の編集判断は完了。未取得の発信は再確認待ちです。{detail}'
+        else:
+            detail = f'未取得の発信は再確認待ちです。{detail}'
     action = {'recorded_at': now.isoformat(), 'recommendation_id': 'daily-publication-review',
               'title': '最新YouTube・noteと当日の改善候補を照合',
               'status': action_status,

@@ -293,7 +293,8 @@ class CycleTest(unittest.TestCase):
         snapshot.update(status='partial',missing=[{'medium':'youtube','reason':'公式フィード未取得'}])
         proposal={key:[] if key=='evidence' else '' for key in proposal}
         proposal.update(decision='skip',reason='確認済み原典は既存本文で説明済み')
-        skipped={**self.ready_record(proposal,review,snapshot),'status':'skipped','detail':'確認済み原典の見送り'}
+        skipped={**self.ready_record(proposal,review,snapshot),'status':'skipped','detail':'確認済み原典の見送り',
+                 'reviewed_sources':[{'key':snapshot['sources'][0]['key'],'textHash':snapshot['sources'][0]['textHash']}]}
         write_json(self.folder()/'status.json',skipped)
         with patch.object(c,'settings',return_value={}),patch.object(c,'reconcile_published_editorial'), \
                 patch.object(c,'publication_candidates',return_value=[]),patch('daily_editorial.review_day',return_value=skipped) as evaluate:
@@ -302,7 +303,22 @@ class CycleTest(unittest.TestCase):
         self.assertTrue(evaluate.call_args.kwargs['retry'])
         action=json.loads(next((self.history/'operations').glob('action-*.json')).read_text())
         self.assertEqual(action['status'],'waiting')
+        self.assertIn('確認済み原典の編集判断は完了',action['detail'])
         self.assertIn('未取得の発信は再確認待ち',action['detail'])
+        unreviewed={**skipped,'review':None,'reviewed_by':None,'reviewed_sources':[]}
+        with patch.object(c,'settings',return_value={}),patch.object(c,'reconcile_published_editorial'), \
+                patch.object(c,'publication_candidates',return_value=[]),patch('daily_editorial.review_day',return_value=unreviewed):
+            c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
+        action=json.loads(next((self.history/'operations').glob('action-*.json')).read_text())
+        self.assertEqual(action['status'],'waiting')
+        self.assertNotIn('編集判断は完了',action['detail'])
+        published={**skipped,'status':'published','verified_at':NOW.isoformat(),'published_path':'/articles/example/'}
+        write_json(self.folder()/'status.json',published)
+        with patch.object(c,'settings',return_value={}),patch.object(c,'reconcile_published_editorial'):
+            c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
+        action=json.loads(next((self.history/'operations').glob('action-*.json')).read_text())
+        self.assertEqual(action['status'],'partial')
+        self.assertEqual(action['editorial_status'],'published')
 
     def test_public_page_capture_failure_is_recorded_not_promoted(self):
         snapshot,_,_=self.publication_fixture()
