@@ -397,6 +397,28 @@ class CloudImprovementTests(TestCase):
         self.assertEqual(tokyo_report['google_search_city'], '東京')
         self.assertEqual([row['id'] for row in tokyo_report['google']], ['S135'])
         self.assertEqual(len(tokyo_report['google'][0]['history']), 1)
+        local = {**clean, 'city_requested': None, 'location_method': 'no-override', 'location_text': '明石市、兵庫県 - IP アドレスに基づく'}
+        cycle['google_location_conditions'] = ['no-override','simulated-device']
+        local_row = {**cycle['latest'][0], 'provider': 'google-local', 'search_context': local,
+                     'history': [{'date': DAY.isoformat(), 'position': 2, 'search_context': local},
+                                 {'date': DAY.isoformat(), 'position': 1, 'search_context': {**local,'location_text':'東京都新宿区 - IP アドレスに基づく'}}]}
+        cycle['latest'].append(local_row)
+        self.store.db.execute('UPDATE analyses SET payload_json=?', (json.dumps(source),))
+        both = cloud.rank_observations(self.store, DB, DAY)
+        self.assertEqual(both['google_location_conditions'], ['no-override','simulated-device'])
+        self.assertEqual({(row['provider'],row['id']) for row in both['google']}, {('google','S135'),('google-local','S135')})
+        self.assertTrue(next(row['local_hyogo_confirmed'] for row in both['google'] if row['provider']=='google-local'))
+        local_report = next(row for row in both['google'] if row['provider']=='google-local')
+        self.assertEqual([entry['local_hyogo_confirmed'] for entry in local_report['history']], [True,False])
+        local_row['search_context'] = {**local,'location_text':'東京都新宿区 - IP アドレスに基づく'}
+        self.store.db.execute('UPDATE analyses SET payload_json=?', (json.dumps(source),))
+        outside = next(row for row in cloud.rank_observations(self.store, DB, DAY)['google'] if row['provider']=='google-local')
+        self.assertFalse(outside['primary_goal'])
+        self.assertFalse(outside['local_hyogo_confirmed'])
+        local_row['search_context'] = tokyo
+        self.store.db.execute('UPDATE analyses SET payload_json=?', (json.dumps(source),))
+        self.assertEqual([row['provider'] for row in cloud.rank_observations(self.store, DB, DAY)['google']], ['google'])
+
         self.store.db.execute('UPDATE analyses SET payload_json=?', ('{}',))
         self.assertEqual(cloud.rank_observations(self.store, DB, DAY)['status'], 'unavailable')
 

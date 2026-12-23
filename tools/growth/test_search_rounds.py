@@ -51,6 +51,60 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertFalse(r.tokyo_context({**neutral_context(), "city_requested": "東京", "location_method": "simulated-device", "location_text": None}))
         self.assertFalse(r.tokyo_context({**neutral_context(), "city_requested": "東京", "location_method": "physical-ip", "location_text": "東京都 - デバイスに基づく"}))
 
+    def test_local_and_tokyo_are_planned_and_stored_separately(self):
+        day = date(2026, 12, 23)
+        now = datetime(2026, 12, 23, 13, tzinfo=JST)
+        with patch.object(r, 'settings', return_value=CONF), patch.object(r, 'browser_batch',return_value={}) as batches, patch.object(r, 'observe_web',return_value={}), patch.object(r, 'observe_ai',return_value={}):
+            status = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now)
+        self.assertEqual(status['web_provider_queries']['google-local'],status['web_provider_queries']['google'])
+        self.assertEqual([call.args[2] for call in batches.call_args_list][:2],['google-local','google'])
+        self.assertTrue(r.active_run(status,r.ROOT))
+        folder = r.folder_for(self.history,day,13)
+        row = self.web['S203']
+        record = r.web_result('S203',row['検索語'],'google-local',[{'url':ORIGIN+'/','title':'公式'}],ORIGIN,now.isoformat())
+        local = {**neutral_context(),'city_requested':None,'location_method':'no-override','location_text':'明石市、兵庫県 - IP アドレスに基づく'}
+        tokyo = {**neutral_context(),'city_requested':'東京','location_method':'simulated-device','location_text':'東京都新宿区 - デバイスに基づく'}
+        for wrong in (tokyo, neutral_context(), {**local,'location_text':None}):
+            write_json(folder/'google-local-S203.json',{**record,'search_context':wrong})
+            self.assertIsNone(r.observed_web_record(folder/'google-local-S203.json',row))
+        write_json(folder/'google-local-S203.json',{**record,'search_context':local})
+        write_json(folder/'google-S203.json',{**record,'provider':'google','search_context':tokyo})
+        summary = r.summarize(self.history,ORIGIN,day)
+        self.assertEqual(summary['google_location_conditions'],['no-override','simulated-device'])
+        by_provider = {row['provider']:row for row in summary['latest'] if row['id']=='S203'}
+        self.assertEqual(set(by_provider),{'google-local','google'})
+        self.assertEqual(by_provider['google-local']['search_context'],local)
+        self.assertTrue(by_provider['google-local']['history'][0]['local_hyogo_confirmed'])
+        self.assertEqual(by_provider['google']['search_context'],tokyo)
+        self.assertTrue(r.hyogo_local_context(local))
+        outside = {**local,'location_text':'東京都新宿区 - IP アドレスに基づく'}
+        self.assertTrue(r.local_context(outside))
+        self.assertFalse(r.hyogo_local_context(outside))
+        write_json(folder/'google-local-S203.json',{**record,'search_context':outside})
+        summary = r.summarize(self.history,ORIGIN,day)
+        self.assertEqual(next(row['observed'] for row in summary['regional_results'] if row['provider']=='google-local' and row['region']=='兵庫県'),0)
+        local_report = next(row for row in summary['latest'] if row['provider']=='google-local')
+        self.assertFalse(local_report['local_hyogo_confirmed'])
+        self.assertFalse(local_report['history'][0]['local_hyogo_confirmed'])
+        with patch.object(r,'repeated_misses',return_value=[]) as missed:
+            r.daily_candidates(self.history,ORIGIN,day,{}, {ORIGIN+'/':'2026-12-19T00:00:00+09:00'})
+        self.assertFalse(any(row['provider']=='google-local' for row in missed.call_args.args[0]))
+
+    def test_google_access_limit_keeps_both_plans_and_other_providers(self):
+        now = datetime(2026,12,23,13,tzinfo=JST)
+        def batch(root,target,mode,rows,origin,config,private):
+            return {'google-local-S203':'本人確認が必要です'} if mode=='google-local' else {}
+        with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch) as batches, patch.object(r,'observe_web',return_value={}), patch.object(r,'observe_ai',return_value={}):
+            status = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now)
+        modes = [call.args[2] for call in batches.call_args_list]
+        self.assertIn('google-local',modes)
+        self.assertNotIn('google',modes)
+        self.assertIn('bing',modes)
+        self.assertEqual(status['web_provider_queries']['google-local'],status['web_provider_queries']['google'])
+        self.assertIn('google',status['failures'])
+        self.assertEqual(status['status'],'partial')
+        self.assertTrue(r.active_run(status,r.ROOT))
+
     def test_tokyo_summary_keeps_old_location_in_legacy(self):
         day = date(2026, 12, 23)
         row = self.web['S203']
@@ -290,10 +344,11 @@ class SearchRoundsTest(unittest.TestCase):
              patch.object(r, 'browser_batch', return_value={}) as browser, patch.object(r, 'observe_web', return_value={}), \
              patch.object(r, 'observe_ai', return_value={}) as cli:
             status = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, tzinfo=JST))
-        self.assertEqual(set(status['blocked_providers']), {'google','claude-web','claude'})
+        self.assertEqual(set(status['blocked_providers']), {'google','google-local','claude-web','claude'})
         self.assertFalse(any(call.args[2] in ('google','claude-web') for call in browser.call_args_list))
         self.assertFalse(any(call.args[0] == 'claude' for call in cli.call_args_list))
         self.assertNotIn('google', status['web_provider_queries'])
+        self.assertNotIn('google-local', status['web_provider_queries'])
 
     def test_focus_resolution_and_recognition_policy_share_catalog(self):
         self.assertEqual(r.focus_for('S138')['focus']['purpose'], 'recognition')

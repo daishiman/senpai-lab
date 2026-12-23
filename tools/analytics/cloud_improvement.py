@@ -21,7 +21,7 @@ from knowledge import archive_ga, archive_search, daily_report, analyze
 from monitor_common import write_json
 from insights import daily_trend, form_journey_candidate, improvement_targets, rank
 from review_events import candidates as review_candidates
-from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog, clean_web_context, tokyo_context
+from search_rounds import ranking_goals, QUESTION_FIXED, questions, web_catalog, clean_web_context, tokyo_context, local_context, hyogo_local_context
 import brand_service_review
 from analytics_mail import OWNER, SCOPES as MAIL_SCOPES
 from integration_http import google_gmail_headers, request_json
@@ -350,7 +350,7 @@ def rank_observations(client, database, day):
         google, ai_rows = [], []
         for row in cycle['latest']:
             identifier = row.get('id')
-            is_google = row.get('provider') == 'google' and row.get('kind') == 'web' and identifier in web
+            is_google = row.get('provider') in ('google', 'google-local') and row.get('kind') == 'web' and identifier in web
             is_ai = row.get('kind') == 'ai' and identifier in ai
             if not (is_google or is_ai):
                 continue
@@ -360,13 +360,24 @@ def rank_observations(client, database, day):
                 'result_count', 'position_kind', 'overview_seen', 'overview_hit', 'candidate_position', 'citation_position', 'mentioned',
                 'search_context')}
             observed['observation_status'] = 'current' if row['date'] == day.isoformat() else 'prior'
-            requires_tokyo = is_google and cycle.get('google_search_city') == '東京'
+            requires_local = is_google and row['provider'] == 'google-local'
+            requires_tokyo = is_google and row['provider'] == 'google' and cycle.get('google_search_city') == '東京'
+            def location_valid(context):
+                if requires_local:
+                    return local_context(context)
+                if requires_tokyo:
+                    return tokyo_context(context)
+                return True
             observed['history'] = [{key: item.get(key) for key in ('date', 'slot', 'hit', 'position', 'candidate_position', 'search_context', 'plan_version')}
-                                   for item in row.get('history', []) if not requires_tokyo or tokyo_context(item.get('search_context'))]
+                                   for item in row.get('history', []) if location_valid(item.get('search_context'))]
             if is_google:
-                if not clean_web_context(observed.get('search_context'), 'google') or (requires_tokyo and not tokyo_context(observed.get('search_context'))):
+                if not clean_web_context(observed.get('search_context'), 'google') or not location_valid(observed.get('search_context')):
                     continue
-                observed['primary_goal'] = identifier in primary
+                if requires_local:
+                    observed['local_hyogo_confirmed'] = hyogo_local_context(observed['search_context'])
+                    for item in observed['history']:
+                        item['local_hyogo_confirmed'] = hyogo_local_context(item['search_context'])
+                observed['primary_goal'] = identifier in primary and (not requires_local or observed['local_hyogo_confirmed'])
                 observed['position_kind'] = 'retrieved-link-order'
                 google.append(observed)
             else:
@@ -376,7 +387,8 @@ def rank_observations(client, database, day):
                                         'model', 'instruction_version', 'reviewed_at')}
                 ai_rows.append(observed)
         result.update(status='current' if cycle_day == day else 'prior', date=cycle['date'], updated_at=records[0]['updated_at'],
-                      runs=runs, google=google, ai=ai_rows, google_search_city=cycle.get('google_search_city'))
+                      runs=runs, google=google, ai=ai_rows, google_search_city=cycle.get('google_search_city'),
+                      google_location_conditions=cycle.get('google_location_conditions'))
         brand = cycle.get('brand_service_review') or {}
         if brand.get('date'):
             brand_day = date.fromisoformat(brand['date'])
