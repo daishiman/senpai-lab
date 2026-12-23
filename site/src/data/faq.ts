@@ -408,8 +408,9 @@ const curatedFaqGroups = {
       {
         id: 'initial-consultation-cost',
         question: '初回相談に費用はかかりますか？',
-        answer: `${site.contact.initialConsultation}具体的な支援のご依頼については、内容と費用を事前にご案内します。`,
+        answer: `${site.contact.initialConsultation}具体的なご要望は、相談フォームからお知らせください。`,
         references: [],
+        relatedLinks: [{ href: '/contact/#intake-title', label: '相談フォームへ' }],
       },
       {
         id: 'consultation-preparation',
