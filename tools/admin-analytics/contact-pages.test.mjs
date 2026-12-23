@@ -34,7 +34,7 @@ test('問い合わせ一覧が安全にレンダリングされる', async () =>
   const context = await getContactContext(env, new URLSearchParams(), 'contacts');
   context.params = new URLSearchParams();
   const html = renderContactPage(context);
-  assert.ok(html.includes('<table>'));
+  assert.ok(html.includes('<table role="table">'));
   assert.ok(html.includes('絞り込む'));
   assert.ok(html.includes('view=contacts'));
   // XSS フィクスチャ（c-007）のエスケープ確認
@@ -83,7 +83,7 @@ test('連絡者一覧が安全にレンダリングされる', async () => {
   const context = await getContactContext(env, new URLSearchParams(), 'people');
   context.params = new URLSearchParams();
   const html = renderPeoplePage(context);
-  assert.ok(html.includes('<table>'));
+  assert.ok(html.includes('<table role="table">'));
   assert.ok(html.includes('view=people'));
   assert.ok(html.includes('山田 太郎') || html.includes('佐藤 花子'));
 });
@@ -105,9 +105,9 @@ test('読み上げ：受信記録・連絡者・受信履歴の表にも caption
     context.params = new URLSearchParams(query);
     const html = render(context);
     const name = `${view}?${query}`;
-    const tables = (html.match(/<table>/g) ?? []).length;
+    const tables = (html.match(/<table(?: role="table")?>/g) ?? []).length;
     assert.ok(tables >= 1, `${name} に表がない`);
-    assert.equal((html.match(/<table><caption class="visually-hidden">[^<]+<\/caption>/g) ?? []).length, tables, `${name} に caption のない表がある`);
+    assert.equal((html.match(/<table(?: role="table")?><caption class="visually-hidden">[^<]+<\/caption>/g) ?? []).length, tables, `${name} に caption のない表がある`);
     assert.doesNotMatch(html, /<th(?![a-z])(?![^>]*scope=)[^>]*>/, `${name} に scope のない th がある`);
     assert.match(html, /role="region" tabindex="0" aria-label="[^"]+"/, `${name} の表の容器にキーボードで届かない`);
   }
@@ -137,7 +137,7 @@ test('未接続・受信ゼロ・検索結果ゼロ・存在しない詳細・�
   }
   const summary=await getContactContext(env,new URLSearchParams(),'overview');
   const overview=adminDashboard(null,new URLSearchParams(),summary);
-  assert.match(overview,/登録済み連絡者<\/span><strong class="tile-value">0<\/strong>/);
+  assert.match(overview,/<dt>登録済み連絡者<\/dt><dd>0<small>人<\/small><\/dd>/);
   assert.doesNotMatch(overview,/最近の問い合わせ/);
   const contacts=await getContactContext(env,new URLSearchParams(),'contacts');
   assert.match(renderContactPage(contacts),/問い合わせはまだありません/);

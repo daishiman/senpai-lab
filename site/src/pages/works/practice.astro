@@ -11,13 +11,37 @@ import Base from '../../layouts/Base.astro'
 const title = practiceTitle
 const description = '明石・兵庫のAI導入支援・法人研修の実績と、自社で開発・活用している業務アプリ、資料作成、タスク管理、SNS自動化、AIスキル・プラグインなどの仕組みをご紹介します。'
 const practice = works.filter(work => work.group === 'practice')
-const outline = [{ href: '#own-tools', label: '自社で開発・活用している仕組み' }, ...practice.map(work => ({ href: `#${work.id}`, label: work.title }))]
+const companyCases = practice.filter(work => work.practiceKind === 'company')
+const communityCases = practice.filter(work => work.practiceKind === 'community')
+const ownCases = practice.filter(work => work.practiceKind === 'own')
+const toOutline = (items: typeof practice) => items.map(work => ({ href: `#${work.id}`, label: work.title }))
+const outline = [
+  { href: '#company-cases', label: '企業への支援・研修実績', children: toOutline(companyCases) },
+  { href: '#community-cases', label: '地域での勉強会・活動', children: toOutline(communityCases) },
+  { href: '#own-tools', label: '自社で開発・活用している仕組み' },
+  { href: '#own-cases', label: '自社の実践・公開検証', children: toOutline(ownCases) },
+]
 ---
 
 <Base {title} searchTitle="AI導入支援・研修実績・実践活動｜明石・兵庫" {description} layout="wide">
   <OutlineLayout links={outline} wide>
-    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact />
+    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact>
+      <nav class="practice-index" aria-label="実績を種類から探す">
+        <SiteLink href="#company-cases">企業への支援・研修実績（{companyCases.length}件） ↓</SiteLink>
+        <SiteLink href="#community-cases">地域活動（{communityCases.length}件） ↓</SiteLink>
+        <SiteLink href="#own-cases">自社の実践・公開検証（{ownCases.length}件） ↓</SiteLink>
+        <SiteLink href="#own-tools">自社で活用している仕組み ↓</SiteLink>
+      </nav>
+    </PageIntro>
     <div class="content-column">
+      <section id="company-cases" class="practice-category" aria-labelledby="company-cases-title">
+        <h2 id="company-cases-title">企業への支援・研修実績</h2>
+        {companyCases.map(work => <ActivityRecord {work} heading="h3" />)}
+      </section>
+      <section id="community-cases" class="practice-category" aria-labelledby="community-cases-title">
+        <h2 id="community-cases-title">地域での勉強会・活動</h2>
+        {communityCases.map(work => <ActivityRecord {work} heading="h3" />)}
+      </section>
       <section id="own-tools" aria-labelledby="own-tools-title">
         <h2 id="own-tools-title">自社で開発・活用している仕組み</h2>
         <p><PhraseText text="自身の仕事で必要になったツールやAIを使った仕組みを、実際に開発・試作・活用しています。" /></p>
@@ -34,7 +58,10 @@ const outline = [{ href: '#own-tools', label: '自社で開発・活用してい
         </div>
         <SiteLink class="text-link" href="/services/workflows/">AI業務自動化・アプリ開発の相談を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
-      {practice.map(work => <ActivityRecord {work} />)}
+      <section id="own-cases" class="practice-category" aria-labelledby="own-cases-title">
+        <h2 id="own-cases-title">自社の実践・公開検証</h2>
+        {ownCases.map(work => <ActivityRecord {work} heading="h3" />)}
+      </section>
 
       <PageFaq />
       <div class="bottom-actions">
@@ -46,6 +73,10 @@ const outline = [{ href: '#own-tools', label: '自社で開発・活用してい
 </Base>
 
 <style>
+  .practice-index { display: flex; flex-wrap: wrap; gap: 0 1.1rem; margin-top: .6rem; }
+  .practice-index a { display: inline-flex; align-items: center; min-height: 44px; font-size: var(--type-small); font-weight: 600; }
+  .practice-category :global(.activity-record) { padding-block: var(--space-group); }
+  .practice-category :global(.activity-record h3.record-title) { font-size: var(--type-h3); }
   .practice-capabilities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem clamp(1rem, 2vw, 1.8rem); margin-block: 1rem; }
   .practice-capabilities section { min-width: 0; border-block-start: 1px solid var(--border); padding-block-start: .8rem; }
   .practice-capabilities h3 { margin-bottom: .45rem; }

@@ -69,6 +69,13 @@ const visitorPeriod = length => ({
     channel_landings:visitorRecord(['Organic Search','/services/']),source_landings:visitorRecord(['google','organic','/services/']),
   },
   search:{country_devices:visitorSearch(['jpn','MOBILE']),country_device_queries:visitorSearch(['jpn','MOBILE','明石 AI'])},
+  quality:{
+    quality_channels:{days:{ok:1,missing:length-1},row_count:3,checked:3,insufficient:2,flagged:[]},
+    quality_environments:{days:{ok:1,missing:length-1},row_count:4,checked:4,insufficient:3,flagged:[{
+      keys:['Japan','Linux','Chrome','English'],sessions:4,views:60,session_share:0.2,view_share:0.6,verdict:'要確認',
+      signs:[{key:'crawl',label:'読まずに多数のページを巡回',evidence:'1訪問15.0閲覧、1閲覧0.5秒'}],
+    }]},
+  },
   timing:{timezone:'Asia/Tokyo',weekdays:Array.from({length:7},(_,weekday)=>({weekday,days:weekday===6?1:0,slots:weekday===6?[0,0,0,6]:[0,0,0,0]}))},
 });
 export const visitorFixture = {periods:{'7':visitorPeriod(7),'28':visitorPeriod(28)}};

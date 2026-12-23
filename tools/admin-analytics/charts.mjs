@@ -1,4 +1,4 @@
-// 管理者画面のグラフ部品。CSPでスクリプトを禁止しているため、SVGとCSSだけで表示・ホバー・表の切替を行う。
+// 管理者画面のグラフ部品。SVGとCSSで表示・ホバー・表の切替を行い、表は共通の並べ替え処理で拡張する。
 // 色はデータの役割で決める。前期は文脈のグレー、状態色はアイコンとラベルを必ず伴う。
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
 
@@ -53,20 +53,20 @@ export function emptyData(reason = '取得済みのデータがありません�
 // 表には必ず caption を付ける。見出しと重なるため caption は画面上で隠し、読み上げに使う。
 // 狭い画面で横にはみ出す表は、キーボードで横に動かせるよう容器にフォーカスを当てられるようにする。
 // 行の中身（リンクやバッジを含む HTML）を呼出元が組む表も、外枠はこの関数で作る。body は呼出元がエスケープ済みの行。
-export function tableFrame(name, columns, body, { numeric = [], className = '' } = {}) {
-  const head = columns.map((col, index) => `<th scope="col"${numeric.includes(index) ? ' class="num"' : ''}>${escape(col)}</th>`).join('');
-  return `<div class="${['table-wrap', className].filter(Boolean).join(' ')}" role="region" tabindex="0" aria-label="${escape(name)}"><table><caption class="visually-hidden">${escape(name)}</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+export function tableFrame(name, columns, body, { numeric = [], className = '', stacked = false } = {}) {
+  const head = columns.map((col, index) => `<th scope="col"${stacked ? ' role="columnheader"' : ''}${numeric.includes(index) ? ' class="num"' : ''}>${escape(col)}</th>`).join('');
+  return `<div class="${['table-wrap', className, stacked && 'stacked-table'].filter(Boolean).join(' ')}" role="region" tabindex="0" aria-label="${escape(name)}"><table${stacked ? ' role="table"' : ''}><caption class="visually-hidden">${escape(name)}</caption><thead${stacked ? ' role="rowgroup"' : ''}><tr${stacked ? ' role="row"' : ''}>${head}</tr></thead><tbody${stacked ? ' role="rowgroup"' : ''}>${body}</tbody></table></div>`;
 }
 
-export function dataTable(columns, rows, { caption = '', text = [], empty = '', links = [] } = {}) {
+export function dataTable(columns, rows, { caption = '', text = [], empty = '', links = [], stacked = columns.length >= 5 } = {}) {
   if (!rows.length) return emptyData(empty || undefined);
   const align = index => index && !text.includes(index) ? ' class="num"' : '';
   const numeric = columns.map((_, index) => index).filter(index => align(index));
-  const body = rows.map(row => `<tr>${row.map((cell, index) => {
+  const body = rows.map(row => `<tr${stacked ? ' role="row"' : ''}>${row.map((cell, index) => {
     const content = links.includes(index) ? externalLink(cell) : escape(cell);
-    return index ? `<td${align(index)}>${content}</td>` : `<th scope="row">${content}</th>`;
+    return index ? `<td${stacked ? ` role="cell" data-column-label="${escape(columns[index])}"` : ''}${align(index)}>${content}</td>` : `<th scope="row"${stacked ? ' role="rowheader"' : ''}>${content}</th>`;
   }).join('')}</tr>`).join('');
-  return tableFrame(caption || `${columns.join('・')}の表`, columns, body, { numeric });
+  return tableFrame(caption || `${columns.join('・')}の表`, columns, body, { numeric, stacked });
 }
 
 export function tableView(columns, rows, { label = '表で見る', text = [], caption = '' } = {}) {

@@ -25,7 +25,11 @@ const outline = [
 
 <Base title={label} {description} layout="wide">
   <OutlineLayout label="このページの内容" links={outline}>
-    <PageIntro slot="intro" title={label} {description} textMotion="arrive" compact />
+    <PageIntro slot="intro" title={label} {description} textMotion="arrive" compact>
+      <nav class="approach-route" aria-label="支援の4つの段階">
+        <ol>{outline.slice(0, 4).map(link => <li><SiteLink href={link.href}><PhraseText text={link.label} /></SiteLink></li>)}</ol>
+      </nav>
+    </PageIntro>
     <div class="content-column">
       <section id="why" aria-labelledby="why-title" data-interest-section="approach">
         <h2 id="why-title">仕事の流れから課題を見つける</h2>
@@ -86,4 +90,8 @@ const outline = [
 
 <style>
   .consultation-links { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.1rem; }
+  .approach-route ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: .85rem 0 0; padding: 0 0 0 1.35em; gap: .2rem 1.5rem; }
+  .approach-route li { margin: 0; padding-inline-start: .15em; font-size: var(--type-small); font-weight: 600; }
+  .approach-route a { display: inline-flex; align-items: center; min-height: 44px; }
+  @media (max-width: 560px) { .approach-route ol { grid-template-columns: 1fr; gap: 0; } }
 </style>

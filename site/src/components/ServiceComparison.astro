@@ -3,33 +3,60 @@ import SiteLink from './SiteLink.astro'
 import { servicePath, servicesInDisplayOrder } from '../lib/site-data'
 import PhraseText from './PhraseText.astro'
 
-interface Props { current?: string }
-const { current } = Astro.props
+interface Props { current?: string; compact?: boolean }
+const { current, compact = false } = Astro.props
 const services = servicesInDisplayOrder.filter(service => service.comparison)
+const rows = [
+  { label: 'こんなとき', values: services.map(service => service.concern) },
+  ...(!compact ? [{ label: '支援内容', values: services.map(service => service.guideDescription) }] : []),
+  { label: '支援で得られるもの', values: services.map(service => service.comparison!.outcome) },
+  { label: '例えば日報なら', values: services.map(service => service.comparison!.example) },
+]
 ---
-<div class="service-comparison">
-  {services.map(service => (
-    <article class:list={['comparison-card', { 'current-service': service.slug === current }]}>
-      <h3>
-        {service.slug === current ? <PhraseText text={service.title} /> :
-          <SiteLink class="text-link" href={servicePath(service.slug)}><PhraseText text={service.title} /> <span aria-hidden="true">→</span></SiteLink>}
-      </h3>
-      <dl>
-        <dt>こんなとき</dt><dd><PhraseText text={service.concern} /></dd>
-        <dt>支援内容</dt><dd><PhraseText text={service.guideDescription} /></dd>
-        <dt>支援で得られるもの</dt><dd><PhraseText text={service.comparison!.outcome} /></dd>
-        <dt>例えば日報なら</dt><dd><PhraseText text={service.comparison!.example} /></dd>
-      </dl>
-    </article>
-  ))}
-</div>
+<table class="service-comparison" role="table" aria-label="AI業務自動化支援とAI導入・業務改善支援の比較">
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader" class="comparison-label"><span class="visually-hidden">比較項目</span></th>
+      {services.map(service => (
+        <th scope="col" role="columnheader" class:list={{ 'current-service': service.slug === current }}>
+          {service.slug === current ? <PhraseText text={service.title} /> :
+            <SiteLink class="text-link" href={servicePath(service.slug)}><PhraseText text={service.title} /> <span aria-hidden="true">→</span></SiteLink>}
+        </th>
+      ))}
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    {rows.map(row => (
+      <tr role="row">
+        <th scope="row" role="rowheader">{row.label}</th>
+        {row.values.map((value, index) => (
+          <td role="cell" class:list={{ 'current-service': services[index].slug === current }}>
+            <span class="comparison-mobile-name" aria-hidden="true">{services[index].title}</span>
+            <PhraseText text={value} />
+          </td>
+        ))}
+      </tr>
+    ))}
+  </tbody>
+</table>
 
 <style>
-  .service-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .85rem; }
-  .comparison-card { min-width: 0; padding: clamp(.8rem, 2vw, 1.1rem); background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; }
-  .current-service { border-color: var(--accent); }
-  h3 { margin: 0 0 .55rem; font-size: var(--type-h4); }
-  dl { margin: 0; }
-  dt { color: var(--muted); font-size: .85rem; font-weight: 650; margin-top: .6rem; border-top: 1px solid var(--border); padding-top: .6rem; }
-  dd { margin: .15rem 0 .4rem; line-height: 1.7; }
+  .service-comparison { width: 100%; border-collapse: collapse; table-layout: fixed; line-height: 1.7; }
+  th, td { padding: .8rem; vertical-align: top; text-align: left; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+  thead th { font-size: var(--type-h4); border-bottom: 2px solid var(--border); }
+  thead th :global(a) { min-height: 44px; display: inline-flex; align-items: center; gap: .3rem; }
+  .comparison-label { width: 22%; }
+  tbody th { font-size: .9rem; color: var(--muted); font-weight: 650; }
+  .current-service { background: var(--surface-alt); }
+  .comparison-mobile-name { display: none; }
+  @media (max-width: 767px) {
+    .service-comparison, thead, tbody, tr, th, td { display: block; }
+    .comparison-label { display: none; }
+    thead tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+    thead th { font-size: .9rem; padding: .5rem; border-bottom: 0; }
+    tbody tr { border-top: 1px solid var(--border); padding: .65rem 0; }
+    tbody th { padding: .25rem .65rem; background: var(--surface-alt); border: 0; }
+    td { padding: .55rem .65rem; border: 0; }
+    .comparison-mobile-name { display: block; color: var(--accent); font-size: .82rem; font-weight: 650; margin-bottom: .15rem; }
+  }
 </style>

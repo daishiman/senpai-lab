@@ -23,7 +23,13 @@ const outline = [
 
 <Base title="活動・発信" searchTitle="AI交流会・勉強会・仕事の実践｜明石・兵庫" description={description} layout="wide">
   <OutlineLayout links={outline} wide>
-    <PageIntro slot="intro" title="活動・発信" {description} textMotion="arrive" />
+    <PageIntro slot="intro" title="活動・発信" {description} textMotion="arrive">
+      <nav class="activity-links" aria-label="目的から活動を探す">
+        <SiteLink class="text-link" href="#current-challenge">交流会を探す ↓</SiteLink>
+        <SiteLink class="text-link" href="#claude-code-study">勉強会を探す ↓</SiteLink>
+        <SiteLink class="text-link" href="#practice-title">企業への支援・実践例 ↓</SiteLink>
+      </nav>
+    </PageIntro>
     <div class="content-column">
 
       <section id="current-challenge" class="content-split activity-entry" aria-labelledby="akashi-ai-meetup">

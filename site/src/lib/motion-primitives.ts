@@ -57,6 +57,11 @@ export function initMotion({
   function reveal(target: HTMLElement) {
     target.setAttribute('data-revealed', '')
 
+    // 初回の光が終わった後、ホバーやフォーカスで通常の反応を再利用できるようにする。
+    if (target.hasAttribute('data-motion-cta')) {
+      target.addEventListener('animationend', () => target.removeAttribute('data-revealed'), { once: true, signal })
+    }
+
     // 意図を明示した見出しが読める位置に来た時だけMotionを取得する。
     if (target.dataset.textMotion !== 'reveal') return
     const currentGeneration = generation
@@ -99,10 +104,10 @@ export function initMotion({
 
   // 明示的に選択した演出だけ。通常の本文、一覧、操作とは独立させる。
   const { edge } = barSizes()
-  for (const target of scope.querySelectorAll<HTMLElement>('[data-motion-band], [data-count-up], [data-text-motion="reveal"], [data-motion-flow-step]')) {
+  for (const target of scope.querySelectorAll<HTMLElement>('[data-motion-band], [data-count-up], [data-text-motion="reveal"], [data-motion-flow-step], [data-motion-cta]')) {
     if (target.closest('dialog')) continue
     const element = target.querySelector<HTMLElement>(':scope > [data-motion-anchor]') ?? target
-    const observeVisible = target.hasAttribute('data-count-up') || target.hasAttribute('data-motion-flow-step')
+    const observeVisible = target.matches('[data-count-up], [data-motion-flow-step], [data-motion-cta]')
     if (observeVisible || element.getBoundingClientRect().top >= innerHeight - edge) pending.set(element, target)
   }
   observe()

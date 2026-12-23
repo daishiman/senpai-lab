@@ -1,12 +1,13 @@
-// 問い合わせ・連絡者の HTML レンダリング。CSP で JavaScript を禁止しているため、
-// HTML とインライン CSS のみで動作する。全外部データを escape() でエスケープする。
+// 問い合わせ・連絡者のHTMLレンダリング。状態変更はネイティブのフォームで行う。
+// 全外部データを escape() でエスケープする。
 import { badge, escape, number, statTile, tableFrame } from './charts.mjs';
 import { intakeForm, intakeByKey, intakeField, answerValue, answerRecord } from './intake-form.mjs';
 import { parsedMetadata } from './contact-http.mjs';
+import { CASE_CHOICES } from './case-store.mjs';
+import { SOURCE_LABELS, shortDateTime, contactTitle } from './contact-display.mjs';
 
 const STATUS_LABELS = { new: '新規', in_progress: '対応中', resolved: '対応済み', archived: 'アーカイブ' };
 const STATUS_TONES = { new: 'warning', in_progress: 'serious', resolved: 'good', archived: 'neutral' };
-const SOURCE_LABELS = { google_form: 'Googleフォーム', line: 'LINE', gmail:'Gmail', manual: '手動' };
 const metadataKeys = new Set(['timestamp', 'responseId', 'formTitle']);
 
 function statusBadge(status) {
@@ -15,15 +16,6 @@ function statusBadge(status) {
 
 function sourceBadge(source) {
   return badge('neutral', SOURCE_LABELS[source] ?? source ?? '不明');
-}
-
-function shortDateTime(iso) {
-  if (!iso) return '—';
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.valueOf())) return '—';
-    return d.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  } catch { return '—'; }
 }
 
 function shortDate(iso) {
@@ -63,8 +55,11 @@ function answerMarkup(value, field) {
 }
 
 function formAnswerGroup(title, records) {
-  return `<section class="contact-answer-group"><h4>${escape(title)}</h4><dl class="facts contact-answer-fields">${records.map(record =>
-    `<div><dt>${escape(record.title)}</dt><dd>${answerMarkup(record.value, record.field)}</dd></div>`).join('')}</dl></section>`;
+  const answered = records.filter(record => answerValue(record.value).trim());
+  const unanswered = records.filter(record => !answerValue(record.value).trim());
+  const fields = items => `<dl class="facts contact-answer-fields">${items.map(record =>
+    `<div><dt>${escape(record.title)}</dt><dd>${answerMarkup(record.value, record.field)}</dd></div>`).join('')}</dl>`;
+  return `<section class="contact-answer-group"><h4>${escape(title)}</h4>${answered.length ? fields(answered) : ''}${unanswered.length ? `<details class="more"><summary>未回答の項目（${number(unanswered.length)}件）</summary>${fields(unanswered)}</details>` : ''}</section>`;
 }
 
 function formAnswers(contact) {
@@ -166,6 +161,7 @@ function renderReply(contact, replies) {
   const job=ai?.job;
   const blocked = Boolean(replies.unresolved?.length || replies.error);
   const active=job && ['queued','running'].includes(job.status);
+  const compactSelf = !recipient && !blocked && !job && !notice;
   const refresh='/admin/analytics/?'+new URLSearchParams({view:'contacts',id:contact.id,...(job?{ai_job:job.id}:{})})+'#reply';
   const stateLabels={queued:'Codexの作成待ち',running:'Codexで作成中',completed:'AI下書きの作成完了',failed:'AI下書きの作成失敗'};
   const state = job ? `<p role="status" class="notice">${escape(stateLabels[job.status] ?? '確認中')}${job.status==='queued' && job.attempt>0?'（再試行待ち）':''}${job.status==='completed'?(replies.aiDraftSuppressed?'。この下書きの要求後に先方への返信を送信済みです。新しい返信を作成できます。':'。下の件名と本文を確認・編集してください。'):job.status==='failed'?'。必要に応じ、もう一度作成するか手入力してください。':''}</p>${active?`<p><a class="contact-refresh" href="${escape(refresh)}">AI下書きの状況を更新</a></p>`:''}` : '';
@@ -175,6 +171,7 @@ function renderReply(contact, replies) {
     ${replyReconciliation(contact,replies)}
     ${state}
     ${recipient ? '' : '<p class="notice">先方へのメールアドレスが登録されていません。自分だけに確認送信できます。</p>'}
+    ${compactSelf ? '<details class="more"><summary>自分宛ての確認メールを作成</summary>' : ''}
     <form class="contact-entry reply-entry" method="POST" action="/admin/analytics/?view=contacts">
       <input type="hidden" name="id" value="${escape(contact.id)}"><input type="hidden" name="nonce" value="${escape(draft.nonce)}"><input type="hidden" name="ai_nonce" value="${escape(ai?.nonce)}">
       <label>件名<input name="subject" required maxlength="200" value="${escape(draft.subject)}"></label>
@@ -182,6 +179,7 @@ function renderReply(contact, replies) {
       ${aiReady ? `<div class="reply-ai"><details open><summary>Codexへ渡す問い合わせ内容を確認</summary><dl class="facts"><div><dt>件名</dt><dd>${escape(replies.aiInput?.subject) || '—'}</dd></div><div><dt>本文</dt><dd><pre class="contact-pre">${escape(replies.aiInput?.inquiry) || '—'}</pre></dd></div></dl><p class="muted">保存済みの氏名・メール・電話番号などを伏せています。取引先名、住所など、残っている非公開情報を確認してください。個人情報の開示・訂正・利用停止等の請求や本人確認資料はAIに渡さず、手入力で返信してください。</p></details><label>AIへの補足指示（任意）<textarea name="guidance" maxlength="1000" rows="2" placeholder="例：オンラインでの打ち合わせを提案する"></textarea></label><p class="muted">補足指示もCodexへ渡されます。必要な指示だけを記入してください。</p><label class="reply-check"><input type="checkbox" name="ai_confirm" value="yes">入力内容と補足指示を確認し、個人情報に関する請求や本人確認資料を含まない必要な情報だけをMacのCodexへ渡します。</label><button type="submit" name="operation" value="reply_ai" formnovalidate class="reply-secondary"${active?' disabled':''}>AIで返信文を作成（Codex）</button></div>` : `<p class="muted">${escape(replies.aiError || 'AI下書きはCodex連携設定後に利用できます。追加のAI API契約は不要です。')}</p>`}
       ${gmailReady ? `<fieldset class="reply-destinations"><legend>送信先</legend>${recipient?`<label class="reply-check"><input type="radio" name="send_mode" value="both"${sendMode==='both'?' checked':''}>先方へ送信・自分へ控え${recipient.toLowerCase()===sender.toLowerCase()?'（同一アドレスのため1通）':`（Bcc ${escape(sender)}）`}</label>`:''}<label class="reply-check"><input type="radio" name="send_mode" value="self"${sendMode==='self'?' checked':''}>自分だけに確認送信（${escape(sender)}）</label></fieldset><label class="reply-check"><input type="checkbox" name="send_confirm" value="yes" required>宛先と本文を確認しました。</label><button type="submit" name="operation" value="reply_send"${blocked?' disabled':''}>Gmailから送信する</button>` : `<p class="muted">${escape(replies.error || '管理画面から送信するにはGmailの認証設定が必要です。')}</p>`}
       </form>${blocked?'':`${recipient?`<p><a href="${escape(compose(recipient,recipient.toLowerCase()!==sender.toLowerCase()))}" target="_blank" rel="noopener noreferrer">Gmailでメールを作成する（先方と自分へ）</a></p>`:''}<p><a href="${escape(compose(sender,false))}" target="_blank" rel="noopener noreferrer">Gmailで自分宛ての確認メールを作成する</a></p><p class="muted">Gmailの画面から直接送信した内容は、管理画面の返信履歴に保存されません。</p>`}
+    ${compactSelf ? '</details>' : ''}
     ${ai?.usage ? `<details><summary>AIの今月の利用状況</summary><dl class="facts"><div><dt>作成要求</dt><dd>${number(ai.usage.requests)}</dd></div><div><dt>作成試行回数</dt><dd>${number(ai.usage.attempts)}</dd></div><div><dt>作成完了</dt><dd>${number(ai.usage.completed)}</dd></div></dl></details>` : ''}
     <h3 id="reply-history">返信履歴</h3>${replyHistory(replies, contact.id)}</section>`;
 }
@@ -205,14 +203,14 @@ function errorDisplay(context) {
 
 // ---- 問い合わせ一覧ページ ----
 
-export function renderContactPage(context, review = () => '') {
+export function renderContactPage(context, review = () => '', cases = null) {
   if (!context.connected) return notConnected(context);
   if (context.error) return errorDisplay(context);
 
   // 詳細ページ
   if (context.view === 'contact_new') return renderManualEntry(context);
   if (context.view === 'contact_detail') {
-    return renderContactDetail(context.contact, context.replies, review);
+    return renderContactDetail(context.contact, context.replies, review, cases);
   }
 
   const { contacts, total, page, totalPages } = context;
@@ -244,20 +242,21 @@ export function renderContactPage(context, review = () => '') {
     const subject = services.length && row.subject === services.join(', ') ? '相談内容を見る' : truncate(row.subject || row.body, 80);
     const link = `<a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(subject) || '（件名なし）'}</a>`;
     const serviceSummary = services.length ? `<div class="contact-list-services"><span>相談サービス</span>${choiceList(services.map(value => truncate(value, 120)), 'contact-summary-choices')}</div>` : '';
-    return `<tr id="contact-${escape(row.id)}">
-      <td>${shortDateTime(row.received_at)}</td>
-      <td>${sourceBadge(row.source)}</td>
-      <td>${escape(truncate(row.name || row.person_name || row.line_display_name || row.email || '連絡者未確認', 80))}${affiliation ? `<small class="contact-list-affiliation">${affiliation}</small>` : ''}${row.email && (row.name || row.person_name || row.line_display_name) ? `<small class="contact-list-email muted">${escape(row.email)}</small>` : ''}</td>
-      <td>${link}${serviceSummary}${row.subject && row.body ? `<small class="contact-list-email muted">${escape(truncate(row.body,120))}</small>` : ''}</td>
-      <td>${statusBadge(row.status)}${review('contacts', row.id, 'contact-' + row.id)}</td>
+    const confirmation = review('contacts', row.id, 'contact-' + row.id);
+    return `<tr id="contact-${escape(row.id)}" role="row">
+      <th scope="row" role="rowheader" class="contact-list-subject" data-sort-value="${escape(subject || '')}">${link}${serviceSummary}${row.subject && row.body ? `<small class="contact-list-email muted">${escape(truncate(row.body,120))}</small>` : ''}</th>
+      <td role="cell" data-column-label="連絡者" data-sort-value="${escape(row.name || row.person_name || row.line_display_name || row.email || '')}">${escape(truncate(row.name || row.person_name || row.line_display_name || row.email || '連絡者未確認', 80))}${affiliation ? `<small class="contact-list-affiliation">${affiliation}</small>` : ''}${row.email && (row.name || row.person_name || row.line_display_name) ? `<small class="contact-list-email muted">${escape(row.email)}</small>` : ''}</td>
+      <td role="cell" data-column-label="受信日時・経路" data-sort-value="${escape(row.received_at)}" class="contact-list-route"><span>${shortDateTime(row.received_at)}</span>${sourceBadge(row.source)}</td>
+      <td role="cell" data-column-label="対応・確認" data-sort-value="${escape(STATUS_LABELS[row.status] ?? row.status)}"><span class="record-status-label">対応状態</span>${statusBadge(row.status)}${confirmation ? `<div class="record-review"><span class="record-status-label">確認待ち</span>${confirmation}</div>` : ''}</td>
     </tr>`;
   }).join('');
 
   const summary = context.summary;
-  return `<div class="contact-toolbar"><a class="contact-refresh" href="${escape(baseUrl + '&page=' + page)}">最新の受信記録を表示</a><a class="contact-primary" href="/admin/analytics/?view=contacts&mode=new">受信記録を追加</a></div>${summary ? `<section><h2>登録済みの受信記録</h2><div class="tiles">${statTile({label:'直近7日（昨日まで）',value:summary.received,previous:summary.receivedPrevious,comparable:true})}${statTile({label:'新規の連絡',value:summary.byStatus?.new??0,note:'対応状況'})}${statTile({label:'対応中',value:summary.byStatus?.in_progress??0,note:'対応状況'})}</div><p class="muted">受信元の設定：Googleフォーム ${context.sourceSettings?.google_form?'設定あり':'未設定'}・LINE ${context.sourceSettings?.line?'設定あり':'未設定'}・Gmail ${context.sourceSettings?.gmail?'設定あり':'未設定'}。集計はDBに登録済みの受信記録です。</p></section>` : ''}${filterForm}
+  const statusLink = (status, label, value) => `<a class="summary-filter" href="/admin/analytics/?view=contacts&amp;status=${status}"${currentStatus===status && !currentSource && !currentQ ? ' aria-current="true"' : ''}>${statTile({label,value,note:'全期間・受信一覧へ →'})}</a>`;
+  return `${summary ? `<section class="contact-overview"><h2>登録済みの受信記録</h2><div class="tiles">${statTile({label:'直近7日（昨日まで）',value:summary.received,previous:summary.receivedPrevious,comparable:true})}${statusLink('new','新規の連絡',summary.byStatus?.new??0)}${statusLink('in_progress','対応中',summary.byStatus?.in_progress??0)}</div><details class="more contact-source-settings"><summary>受信元の設定（3経路）</summary><p class="muted">Googleフォーム ${context.sourceSettings?.google_form?'設定あり':'未設定'}・LINE ${context.sourceSettings?.line?'設定あり':'未設定'}・Gmail ${context.sourceSettings?.gmail?'設定あり':'未設定'}。集計はDBに登録済みの受信記録です。</p></details></section>` : ''}<section class="contact-records"><h2>受信記録一覧</h2><div class="contact-toolbar"><a class="contact-primary" href="/admin/analytics/?view=contacts&mode=new">受信記録を追加</a><a class="contact-refresh" href="${escape(baseUrl + '&page=' + page)}">最新の受信記録を表示</a></div>${filterForm}
     <p class="muted">${number(total)}件${currentStatus || currentSource || currentQ ? '（絞り込み結果）' : ''}</p>
-    ${contacts?.length ? tableFrame('受信記録の一覧', ['日時', '経路', '連絡者・所属・返信用メール', '件名・相談サービス・内容', '状態'], rows, { className: 'contact-list' }) : `<p>${currentStatus || currentSource || currentQ ? '絞り込み条件に一致する受信記録はありません。' : '問い合わせはまだありません。'}</p>`}
-    ${pagination(page, totalPages, baseUrl)}`;
+    ${contacts?.length ? tableFrame('受信記録の一覧', ['件名・相談サービス・内容', '連絡者・所属・返信用メール', '受信日時・経路', '対応・確認'], rows, { className: 'contact-list', stacked: true }) : `<p>${currentStatus || currentSource || currentQ ? '絞り込み条件に一致する受信記録はありません。' : '問い合わせはまだありません。'}</p>`}
+    ${pagination(page, totalPages, baseUrl)}</section>`;
 }
 
 function renderManualEntry(context) {
@@ -265,16 +264,20 @@ function renderManualEntry(context) {
   return `<p><a href="/admin/analytics/?view=contacts">← 受信一覧に戻る</a></p><section><h2>受信記録を手動で追加</h2><p class="muted">電話・メール・対面などで実際に受け付けた内容を登録します。</p><form class="contact-entry" method="POST" action="/admin/analytics/?view=contacts"><input type="hidden" name="operation" value="manual_contact"><input type="hidden" name="nonce" value="${escape(context.nonce)}"><label>受信日時（日本時間）<input required type="datetime-local" name="received_at" value="${escape(localDate)}"></label><label>経路<select name="channel" required>${['電話','メール','LINEの過去の連絡','対面','その他'].map(value=>`<option>${value}</option>`).join('')}</select></label><label>名前<input name="name" maxlength="500" autocomplete="name"></label><label>返信用メール<input name="email" maxlength="500" type="email" autocomplete="email"></label><label>件名<input name="subject" maxlength="500"></label><label>受信した内容（必須）<textarea name="body" maxlength="10000" rows="7" required></textarea></label><button type="submit">受信記録を保存</button></form></section>`;
 }
 
-function renderContactDetail(contact, replies, review) {
+function renderContactDetail(contact, replies, review, cases) {
   if (!contact) return '<p class="notice">問い合わせが見つかりません。</p>';
 
   const meta = parsedMetadata(contact);
   const extraFields = Object.entries(meta).filter(([key]) => !['timestamp', 'responseId'].includes(key));
+  const hasCasePanel = cases?.connected && cases.ready && cases.contact;
+  const linked = hasCasePanel ? cases.linkedCase : null;
+  const verdictLabel = linked ? CASE_CHOICES.verdicts.find(item => item.value === linked.verdict)?.label ?? '判定状況を確認' : '未紐付け';
+  const otherContacts = (linked?.links ?? []).filter(link => !link.current && link.contactId !== contact.id);
 
   return `<p><a href="/admin/analytics/?view=contacts">← 一覧に戻る</a></p>
     <section class="contact-detail">
       <div class="contact-detail-header">
-        <h2>${escape(contact.subject || (contact.source === 'google_form' ? 'Googleフォームのご相談' : '（件名なし）'))}</h2>
+        <h2>${escape(contactTitle(contact))}</h2>
         <div class="contact-detail-meta">
           ${statusBadge(contact.status)} ${sourceBadge(contact.source)}
           <span class="muted">${shortDateTime(contact.received_at)}</span>
@@ -285,10 +288,13 @@ function renderContactDetail(contact, replies, review) {
         <div><dt>メール</dt><dd>${escape(contact.email) || '—'}</dd></div>
         ${contact.person_id ? `<div><dt>連絡者</dt><dd><a href="/admin/analytics/?view=people&id=${escape(encodeURIComponent(contact.person_id))}">${escape(contact.person_name || contact.line_display_name || contact.email || '詳細')}</a></dd></div>` : ''}
       </dl>
-      ${contact.source === 'google_form' ? `<div class="contact-body"><h3>Googleフォームの回答</h3>${meta.formTitle ? `<p>${escape(meta.formTitle)}</p>` : ''}${formAnswers(contact)}</div>` : `<div class="contact-body"><h3>内容</h3><pre class="contact-pre">${escape(contact.body)}</pre></div>${extraFields.length ? `<details><summary>追加フィールド（${extraFields.length}件）</summary><dl class="facts">${extraFields.map(([key, value]) => `<div><dt>${escape(key)}</dt><dd>${escape(answerValue(value))}</dd></div>`).join('')}</dl></details>` : ''}`}
+      ${replies && !replies.recipient ? '<p class="muted">返信用メールアドレスなし。受信経路と連絡先をご確認ください。</p>' : ''}
+      <nav class="admin-quicklinks" aria-label="この連絡の内容"><a href="#contact-content">受信内容</a>${replies ? '<a href="#reply">メール返信</a>' : ''}<a href="#contact-status">対応状況の変更</a>${hasCasePanel ? `<a href="#case-panel">相談案件（${escape(verdictLabel)}）</a>` : ''}</nav>
+      ${otherContacts.length ? `<p class="muted">同じ案件の関連連絡（${number(otherContacts.length)}件） ${otherContacts.slice(0, 2).map(link => `<a href="/admin/analytics/?view=contacts&amp;id=${escape(encodeURIComponent(link.contactId))}">${escape(link.label)}</a>`).join('・')}${otherContacts.length > 2 ? '・<a href="#case-panel">全連絡を見る</a>' : ''}</p>` : ''}
+      ${contact.source === 'google_form' ? `<div id="contact-content" class="contact-body"><h3>Googleフォームの回答</h3>${meta.formTitle ? `<p>${escape(meta.formTitle)}</p>` : ''}${formAnswers(contact)}</div>` : `<div id="contact-content" class="contact-body"><h3>内容</h3><pre class="contact-pre">${escape(contact.body)}</pre></div>${extraFields.length ? `<details><summary>追加フィールド（${extraFields.length}件）</summary><dl class="facts">${extraFields.map(([key, value]) => `<div><dt>${escape(key)}</dt><dd>${escape(answerValue(value))}</dd></div>`).join('')}</dl></details>` : ''}`}
       ${renderReply(contact, replies)}
       ${review('contacts', contact.id, '', contact.id)}
-      <div class="contact-status-form">
+      <div id="contact-status" class="contact-status-form">
         <h3>対応状況の変更</h3>
         <form method="POST" action="/admin/analytics/?view=contacts">
           <input type="hidden" name="id" value="${escape(contact.id)}">
@@ -324,17 +330,19 @@ export function renderPeoplePage(context, review = () => '') {
 
   const baseUrl = '/admin/analytics/?' + new URLSearchParams({view:'people',...(currentQ?{q:currentQ}:{})});
 
-  const rows = (people ?? []).map(row => `<tr id="person-${escape(row.id)}">
-    <td><a href="/admin/analytics/?view=people&id=${escape(row.id)}">${escape(row.name || row.line_display_name || row.email || '（名前なし）')}</a></td>
-    <td>${escape(row.email || '—')}</td>
-    <td>${escape(row.line_display_name || '—')}</td>
-    <td class="num">${number(row.contact_count ?? 0)}</td>
-    <td>${shortDate(row.last_contact_at)}${review('people', row.id, 'person-' + row.id)}</td>
-  </tr>`).join('');
+  const rows = (people ?? []).map(row => {
+    const confirmation = review('people', row.id, 'person-' + row.id);
+    return `<tr id="person-${escape(row.id)}" role="row">
+    <th scope="row" role="rowheader" class="person-list-name" data-sort-value="${escape(row.name || row.line_display_name || row.email || '')}"><a href="/admin/analytics/?view=people&id=${escape(row.id)}">${escape(row.name || row.line_display_name || row.email || '（名前なし）')}</a><small class="contact-list-email muted">メール ${escape(row.email || '—')}</small><small class="contact-list-email muted">LINE名 ${escape(row.line_display_name || '—')}</small></th>
+    <td role="cell" class="num" data-column-label="受信件数">${number(row.contact_count ?? 0)}</td>
+    <td role="cell" data-column-label="最終連絡" data-sort-value="${escape(row.last_contact_at)}">${shortDate(row.last_contact_at)}</td>
+    <td role="cell" data-column-label="確認待ち" data-sort-value="${confirmation ? 1 : 0}">${confirmation || '—'}</td>
+    </tr>`;
+  }).join('');
 
   return `<div class="contact-toolbar"><a class="contact-refresh" href="${escape(baseUrl + '&page=' + page)}">最新の連絡者を表示</a></div>${searchForm}
     <p class="muted">${number(total)}件の連絡者</p>
-    ${people?.length ? tableFrame('連絡者の一覧', ['名前', 'メール', 'LINE名', '件数', '最終連絡'], rows, { numeric: [3] }) : '<p>登録された連絡者はまだいません。</p>'}
+    ${people?.length ? tableFrame('連絡者の一覧', ['名前・連絡先', '受信件数', '最終連絡', '確認待ち'], rows, { numeric: [1], className: 'person-list', stacked: true }) : '<p>登録された連絡者はまだいません。</p>'}
     ${pagination(page, totalPages, baseUrl)}`;
 }
 
@@ -353,7 +361,7 @@ function renderPersonDetail(person, contacts, context, review) {
         ${person.note ? `<div><dt>メモ</dt><dd>${escape(person.note)}</dd></div>` : ''}
       </dl>
       <h3>受信履歴</h3>
-      ${contacts?.length ? `${tableFrame('受信履歴', ['日時', '経路', '件名・内容', '状態'], contacts.map(row=>`<tr><td>${shortDateTime(row.received_at)}</td><td>${sourceBadge(row.source)}</td><td><a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(truncate(row.subject || row.body,80)) || '（件名なし）'}</a>${row.source === 'google_form' ? `<details><summary>フォーム回答の詳細</summary>${formAnswers(row)}</details>` : ''}</td><td>${statusBadge(row.status)}</td></tr>`).join(''), { className: 'contact-history' })}${pagination(context.historyPage,context.historyTotalPages,'/admin/analytics/?'+new URLSearchParams({view:'people',id:person.id}))}` : '<p class="muted">受信履歴はありません。</p>'}
+      ${contacts?.length ? `${tableFrame('受信履歴', ['日時', '経路', '件名・内容', '状態'], contacts.map(row=>`<tr><td data-sort-value="${escape(row.received_at)}">${shortDateTime(row.received_at)}</td><td>${sourceBadge(row.source)}</td><td><a href="/admin/analytics/?view=contacts&id=${escape(encodeURIComponent(row.id))}">${escape(truncate(row.subject || row.body,80)) || '（件名なし）'}</a>${row.source === 'google_form' ? `<details><summary>フォーム回答の詳細</summary>${formAnswers(row)}</details>` : ''}</td><td>${statusBadge(row.status)}</td></tr>`).join(''), { className: 'contact-history' })}${pagination(context.historyPage,context.historyTotalPages,'/admin/analytics/?'+new URLSearchParams({view:'people',id:person.id}))}` : '<p class="muted">受信履歴はありません。</p>'}
       <h3 id="reply-history">返信履歴</h3>${replyHistory(context.replies, null, person.id)}${review('people', person.id, '', person.id)}
     </section>`;
 }
@@ -363,7 +371,7 @@ function renderPersonDetail(person, contacts, context, review) {
 export const contactStyles = `
 .reply-destinations{display:grid;gap:10px;border:1px solid var(--border);border-radius:8px;padding:12px;min-width:0}.reply-destinations legend{font-weight:700}.reply-check input[type=radio]{width:20px;min-height:20px;flex:0 0 20px;margin-top:3px;accent-color:var(--accent)}.reply-entry button:disabled{opacity:.55;cursor:default}
 .contact-toolbar{gap:8px;flex-wrap:wrap}.contact-refresh{display:inline-flex;align-items:center;min-height:44px;border:1px solid var(--border);border-radius:8px;padding:9px 16px;text-decoration:none;font-weight:600;background:var(--surface)}
-.contact-list-email{display:block;margin-top:5px;font-size:13px;overflow-wrap:anywhere}.contact-answer-fields dd{white-space:pre-wrap;overflow-wrap:anywhere}.contact-answer-fields dt{overflow-wrap:anywhere}.contact-reply{margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}.reply-entry{grid-template-columns:1fr!important}.reply-entry p{margin:0}.reply-ai{display:grid;gap:10px;background:var(--alt);padding:12px;border-radius:10px}.reply-entry .reply-check{display:flex;align-items:start;gap:8px;font-weight:400}.reply-check input[type=checkbox]{width:20px;min-height:20px;flex:0 0 20px;margin-top:3px;accent-color:var(--accent)}.reply-entry button.reply-secondary{background:var(--surface);color:var(--accent)!important}.reply-record{padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}.reply-record h4,.reply-record p{margin:8px 0}.reply-record details summary{min-height:44px;display:flex;align-items:center}
+.contact-list-email{display:block;margin-top:5px;font-size:13px;font-weight:400;overflow-wrap:anywhere}.contact-answer-fields dd{white-space:pre-wrap;overflow-wrap:anywhere}.contact-answer-fields dt{overflow-wrap:anywhere}.contact-reply{margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}.reply-entry{grid-template-columns:1fr!important}.reply-entry p{margin:0}.reply-ai{display:grid;gap:10px;background:var(--alt);padding:12px;border-radius:10px}.reply-entry .reply-check{display:flex;align-items:start;gap:8px;font-weight:400}.reply-check input[type=checkbox]{width:20px;min-height:20px;flex:0 0 20px;margin-top:3px;accent-color:var(--accent)}.reply-entry button.reply-secondary{background:var(--surface);color:var(--accent)!important}.reply-record{padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}.reply-record h4,.reply-record p{margin:8px 0}.reply-record details summary{min-height:44px;display:flex;align-items:center}
 .contact-notice{margin:20px 0}
 .contact-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:0 0 16px;padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
 .contact-filters label{display:grid;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
@@ -387,7 +395,7 @@ export const contactStyles = `
 .contact-answer-choices li,.contact-summary-choices li{max-width:100%;padding:3px 9px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--ink);overflow-wrap:anywhere;line-height:1.5}
 .contact-answer-choices li{font-size:.875rem}
 .contact-list-affiliation{display:block;margin-top:4px;font-size:.8125rem;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
-.contact-list-services{margin-top:5px;min-width:0}
+.contact-list-services{margin-top:5px;min-width:0;font-weight:400}
 .contact-list-services>span{display:block;font-size:.75rem;font-weight:650;color:var(--muted);margin-bottom:3px}
 .contact-summary-choices li{font-size:.75rem;font-weight:500}
 .contact-history .contact-answer-group{padding:12px}
@@ -410,5 +418,25 @@ export const contactStyles = `
 .contact-status-form form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .contact-status-form select{padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:15px;min-height:44px}
 .contact-filters label:has(input[type=search]){flex:1 1 240px}.contact-filters input[type=search]{width:100%}.contact-status-form button{padding:8px 20px;border:none;border-radius:8px;background:var(--accent);color:var(--on-accent);font-size:15px;font-weight:600;cursor:pointer;min-height:44px}
-.contact-toolbar{display:flex;justify-content:flex-end;margin-bottom:14px}.contact-primary,.contact-entry button{display:inline-flex;background:var(--accent);color:var(--on-accent)!important;padding:9px 16px;border:1px solid var(--accent);border-radius:8px;text-decoration:none;min-height:44px;font-weight:600;align-items:center;cursor:pointer}.contact-entry{display:grid;grid-template-columns:1fr 1fr;gap:15px;max-width:760px}.contact-entry label{display:grid;gap:5px;font-weight:600}.contact-entry label:has(textarea){grid-column:1/-1}.contact-entry input,.contact-entry select,.contact-entry textarea{background:var(--surface);border:1px solid var(--border);border-radius:8px;min-height:42px;padding:10px;font:inherit;color:var(--ink);min-width:0;width:100%}.contact-entry button{justify-self:start}@media(max-width:650px){.contact-entry{grid-template-columns:1fr}.contact-list table{min-width:0}.contact-list thead{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}.contact-list tbody{display:grid;gap:9px}.contact-list tr{display:grid;grid-template-columns:1fr auto;gap:5px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}.contact-list td{padding:0;border:0;overflow-wrap:anywhere}.contact-list td:nth-child(1){grid-column:1;grid-row:1;color:var(--muted);font-size:13px}.contact-list td:nth-child(2){grid-column:2;grid-row:2}.contact-list td:nth-child(3){grid-column:1;grid-row:2;font-weight:600}.contact-list td:nth-child(4){grid-column:1/-1;grid-row:3}.contact-list td:nth-child(5){grid-column:2;grid-row:1}.contact-list td:nth-child(4) a{display:block;padding:5px 0}}
+.contact-toolbar{display:flex;justify-content:flex-end;margin-bottom:14px}.contact-primary,.contact-entry button{display:inline-flex;background:var(--accent);color:var(--on-accent)!important;padding:9px 16px;border:1px solid var(--accent);border-radius:8px;text-decoration:none;min-height:44px;font-weight:600;align-items:center;cursor:pointer}.contact-entry{display:grid;grid-template-columns:1fr 1fr;gap:15px;max-width:760px}.contact-entry label{display:grid;gap:5px;font-weight:600}.contact-entry label:has(textarea){grid-column:1/-1}.contact-entry input,.contact-entry select,.contact-entry textarea{background:var(--surface);border:1px solid var(--border);border-radius:8px;min-height:42px;padding:10px;font:inherit;color:var(--ink);min-width:0;width:100%}.contact-entry button{justify-self:start}
+.contact-list-subject>a,.person-list-name>a{font-size:1rem;font-weight:700;overflow-wrap:anywhere}
+.contact-list-route>.badge{margin-top:5px}
+.record-status-label{display:block;color:var(--muted);font-size:.75rem;font-weight:600;margin-bottom:3px}
+.record-review{margin-top:8px}
+.record-review .review-control{justify-content:flex-start}
+.summary-filter{display:block;color:var(--ink)!important;text-decoration:none;min-width:0}
+.summary-filter .tile-label{color:var(--accent);text-decoration:underline}
+.summary-filter[aria-current=true],.summary-filter:hover{background:var(--alt)}
+@media(max-width:650px){
+  .contact-entry{grid-template-columns:1fr}
+  .admin-workspace .contact-list.stacked-table tbody td:nth-child(3){grid-column:1;color:var(--muted);font-size:.8125rem}
+  .contact-list td:nth-child(3)>span{display:block;width:fit-content}
+  .admin-workspace .contact-list.stacked-table tbody td:nth-child(4){grid-column:2}
+  .admin-workspace .contact-list.stacked-table tbody td:nth-child(4)::before{display:none}
+  .contact-list-subject>a,.person-list-name>a{display:inline-flex;align-items:center;min-height:44px}
+  .record-review .review-control button{font-size:.8125rem;padding-inline:8px}
+  .admin-workspace .person-list.stacked-table tbody td:nth-child(3){grid-column:2}
+  .admin-workspace .person-list.stacked-table tbody td:nth-child(4){grid-column:1/-1}
+  .person-list td:nth-child(4) .review-control{justify-content:flex-start}
+}
 `;

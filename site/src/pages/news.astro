@@ -1,5 +1,6 @@
 ---
 import PageFaq from '../components/PageFaq.astro'
+import SiteLink from '../components/SiteLink.astro'
 import NewsList from '../components/NewsList.astro'
 import PageIntro from '../components/PageIntro.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
@@ -12,10 +13,20 @@ const description = `${hyogoAiLabel}の主催イベントや明石AIラボの勉
 
 <Base {title} {description} layout="wide">
   <OutlineLayout links={[{ href: '#news-list', label: 'お知らせ一覧' }]}>
-    <PageIntro slot="intro" {title} {description} />
+    <PageIntro slot="intro" {title} {description}>
+      <nav class="upcoming-links" aria-label="次回の開催予定">
+        <SiteLink class="text-link" href="/works/akashi-ai-lab/#next-lab-title">明石AIラボの開催予定 ↓</SiteLink>
+        <SiteLink class="text-link" href="/works/hyogo-ai/#community">{hyogoAiLabel}の開催案内 ↓</SiteLink>
+      </nav>
+    </PageIntro>
     <div class="content-column">
       <div id="news-list"><NewsList /></div>
       <PageFaq />
     </div>
   </OutlineLayout>
 </Base>
+
+<style>
+  .upcoming-links { display: flex; flex-wrap: wrap; gap: .15rem 1rem; }
+  .upcoming-links a { font-size: var(--type-small); }
+</style>

@@ -12,9 +12,11 @@ interface Props {
   title?: string
   sourcePaths?: Record<string, string>
   serviceLayout?: boolean
+  heading?: 'h2' | 'h3'
+  showCount?: boolean
 }
 
-const { group, title = group.title, sourcePaths, serviceLayout = false } = Astro.props
+const { group, title = group.title, sourcePaths, serviceLayout = false, heading: Heading = 'h2', showCount = false } = Astro.props
 const canonical = canonicalUrl(Astro.url.pathname)
 // 一覧ページへの再掲を除き、実際の質問・回答と同じデータを機械可読にする。
 const faqData = canonical && !sourcePaths ? {
@@ -35,7 +37,7 @@ const faqData = canonical && !sourcePaths ? {
 {faqData && <script type="application/ld+json" set:html={JSON.stringify(faqData).replace(/</g, '\\u003c')} />}
 
 <section class:list={['faq-section', {'service-section': serviceLayout}]} aria-labelledby={group.id}>
-  <h2 id={group.id} class:list={{'service-section-title': serviceLayout}}><PhraseText text={title} /></h2>
+  <Heading id={group.id} class:list={{'service-section-title': serviceLayout}}><PhraseText text={title} />{showCount && <span class="faq-count">（{group.questions.length}件）</span>}</Heading>
   <div class:list={['questions', {'service-section-content': serviceLayout}]}>
     {group.questions.map(entry => {
       const sources = resolveEvidenceSources(entry.references, entry.sources)
@@ -45,7 +47,7 @@ const faqData = canonical && !sourcePaths ? {
           <summary>
             <span class="question-heading">
               <span class="question-text"><PhraseText text={entry.question} /></span>
-              {sources.length > 0 && <span class:list={['source-mark', { 'video-mark': hasVideo }]}>{hasVideo ? <><span class="video-mark-play" aria-hidden="true"></span>関連動画あり</> : '関連情報あり'}</span>}
+              {sources.length > 0 && <span class:list={['source-mark', { 'video-mark': hasVideo }]}>{hasVideo ? '関連動画あり' : '関連情報あり'}</span>}
             </span>
             <span class="indicator" aria-hidden="true"></span>
           </summary>
@@ -86,13 +88,13 @@ const faqData = canonical && !sourcePaths ? {
 <style>
   .faq-section { max-width: 52rem; }
   .faq-section h2 { scroll-margin-top: 1rem; }
+  .faq-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
   .questions { border-bottom: 1px solid var(--border); }
   .question { border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
   .question > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; cursor: pointer; min-height: 48px; padding: 1rem clamp(.35rem, 2vw, .85rem); font-size: var(--type-h4); font-family: var(--font-display); font-weight: 600; line-height: 1.55; word-break: auto-phrase; text-wrap: pretty; }
   .question > summary::-webkit-details-marker { display: none; }
   .question:target > summary { background: var(--surface-alt); }
-  .source-mark { display: inline-flex; align-items: center; gap: .25rem; margin-inline-start: .45rem; padding: .1rem .35rem; border-radius: .25rem; background: var(--surface-alt); color: var(--accent); font-size: .72rem; font-weight: 650; white-space: nowrap; vertical-align: .12em; }
-  .video-mark-play { width: 0; height: 0; border-block: .24rem solid transparent; border-inline-start: .36rem solid currentColor; }
+  .source-mark { display: inline-flex; align-items: center; gap: .25rem; margin-inline-start: .45rem; color: var(--muted); font-size: .75rem; font-weight: 500; white-space: nowrap; vertical-align: .12em; }
   .indicator { position: relative; width: 1rem; height: 1rem; color: var(--accent); }
   .indicator::before, .indicator::after { content: ''; position: absolute; inset: calc(50% - 1px) 0 auto; height: 2px; background: currentColor; }
   .indicator::after { transform: rotate(90deg); transition: transform var(--motion-quick) ease; }
@@ -107,6 +109,9 @@ const faqData = canonical && !sourcePaths ? {
   .reference-body .reference-label { margin-bottom: .25rem; color: var(--text); font-weight: 650; }
   .answer .faq-related { margin-top: .6rem; }
   .answer > .text-link { font-size: .9rem; }
+  @media (max-width: 600px) {
+    .source-mark { margin: .25rem 0 0 .35rem; }
+  }
   @media (hover: hover) {
     .question > summary:hover .question-text { color: var(--accent); text-decoration: underline; }
   }

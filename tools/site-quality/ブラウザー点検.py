@@ -114,6 +114,12 @@ async def inspect(browser, options, route, width, limiter):
                 if (consultations.length !== (consultationExpected ? 1 : 0)) return false;
                 const consultation = consultations[0];
                 if (consultation && (consultation.getAttribute('href') !== '/contact/' || navigation.nextElementSibling !== consultation.parentElement || getComputedStyle(consultation).backgroundColor === 'rgba(0, 0, 0, 0)')) return false;
+                if (layout.classList.contains('home-layout')) {
+                  const bodyBox = body.getBoundingClientRect();
+                  return innerWidth >= 1024
+                    ? top.left >= bodyBox.right && top.top >= start.bottom && Math.abs(top.top - bodyBox.top) <= 64
+                    : top.top >= start.bottom - 1 && bodyBox.top >= top.bottom - 1;
+                }
                 return innerWidth >= 1024
                   ? top.top >= start.top - 1 && top.top <= start.top + 24
                   : top.top >= start.bottom - 1 && body.getBoundingClientRect().top >= top.bottom - 1;

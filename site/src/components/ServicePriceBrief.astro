@@ -1,0 +1,26 @@
+---
+import type { Service } from '../lib/site-data'
+import ServiceRate from './ServiceRate.astro'
+
+interface Props {
+  service: Service
+  showLabel?: boolean
+}
+
+const { service, showLabel = true } = Astro.props
+const prices = service.prices ?? []
+---
+
+{prices.length > 0 && <div class="price-brief">
+  {showLabel && <span class="price-brief-label">料金の目安</span>}
+  {prices.map(price => <div>
+    {prices.length > 1 && <p class="price-brief-label">{price.name}</p>}
+    <ServiceRate {price} size="brief" />
+  </div>)}
+</div>}
+
+<style>
+  .price-brief { display: grid; gap: .15rem; font-variant-numeric: tabular-nums; }
+  .price-brief p { margin: 0; line-height: 1.45; color: var(--text); font-size: var(--type-small); }
+  .price-brief-label { color: var(--muted); font-size: var(--type-label); }
+</style>

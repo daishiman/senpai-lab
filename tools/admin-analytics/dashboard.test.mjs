@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { tableSortScript } from './table-sort.mjs';
 import { journeyFixture } from './fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -196,8 +198,12 @@ test('認証済み管理者のダッシュボードと未接続・障害表示',
     const result = await onRequest({ request: req, env: mockEnv });
     assert.equal(result.status, 200);
     assert.match(result.headers.get('Content-Security-Policy'), /default-src 'none'/);
+    const hash = createHash('sha256').update(tableSortScript).digest('base64');
+    assert.ok(result.headers.get('Content-Security-Policy').includes(`script-src 'sha256-${hash}'`));
     assert.match(result.headers.get('Cache-Control'), /private, no-store/);
     const html = await result.text();
+    assert.equal(html.split(`<script>${tableSortScript}</script>`).length, 2);
+    assert.doesNotMatch(html.replace(`<script>${tableSortScript}</script>`, ''), /<script|onclick=|javascript:/i);
     assert.match(html, /今日の要点/);
     assert.match(html, /直近7日の成果/);
     assert.match(html, /aria-current="page"/);
@@ -267,7 +273,7 @@ test('検索語と流入元は欠測時に変化を算出せず、旧集計も�
   const partial = page(input, 'search');
   assert.match(partial, /未取得の比較対象/);
   assert.match(partial, /6\/7日取得/);
-  const queryRow = partial.match(/<tr>[^<]*<[^>]*>AI 構築[^>]*<\/[^>]*>.*?<\/tr>/)?.[0];
+  const queryRow = partial.match(/<tr\b[^>]*>[^<]*<[^>]*>AI 構築[^>]*<\/[^>]*>.*?<\/tr>/)?.[0];
   assert.ok(queryRow?.includes('—'), '欠測時に検索語の前期比クリックを算出しない');
   input.scopes.ga4.previous_missing = ['2026-12-15'];
   assert.match(page(input,'traffic'), /比較待ち|未取得/);
@@ -567,7 +573,7 @@ test('キーボード操作：フォーカス順が見た目と合い、フォ�
   for (const view of VIEWS) {
     const html = page(snapshotV2, view);
     assert.doesNotMatch(html, /tabindex="[1-9]/, `${view} に正の tabindex がある`);
-    assert.doesNotMatch(html, /<script|onclick=|javascript:/i, `${view} にスクリプトがある`);
+    assert.doesNotMatch(html, /<script|onclick=|javascript:/i, `${view} に許可外のスクリプトがある`);
   }
   const html = page(snapshotV2, 'trend');
   const order = ['本文へ', 'admin-brand', 'HPへ戻る', 'admin-nav-wide', 'admin-mobile-menu', 'id="admin-content"'].map(text => html.indexOf(text));
@@ -676,7 +682,7 @@ test('T15: 推奨施策のカードから、同じ施策IDの判断・変更・�
   assert.match(ctr, /<dt>変更<\/dt><dd>変更なし（確認待ち）<\/dd>/);
   assert.match(ctr, /<dt>効果測定<\/dt><dd>対象外（変更していません）<\/dd>/);
   assert.match(ctr, /<dt>変更<\/dt><dd>\/services\/ のタイトル・説明文・行動の呼びかけを変更<\/dd>/);
-  assert.match(ctr, /<dt>効果測定<\/dt><dd>クリック率 5% → 6\.2%（\+1\.2pt）・2026-12-14まで<\/dd>/);
+  assert.match(ctr, /<dt>効果測定<\/dt><dd>参考（公開確認待ち）・クリック率 5% → 6\.2%（\+1\.2pt）・2026-12-14まで<\/dd>/);
   assert.match(ctr, /<dt>判断<\/dt><dd>AIの提案あり・独立評価 記録なし<\/dd>/);
   assert.match(ctr, /<dt>効果測定<\/dt><dd>2026-12-15に測定予定<\/dd>/);
   // AI引用の施策は Codex の再観測として出す
@@ -845,6 +851,21 @@ test('認証済み情報のつながり画面は公開版の資産を取得し�
     const result = await onRequest({request:original,env});
     assert.equal(result.status,200);
     assert.match(await result.text(),/情報のつながり/);
+  }
+});
+
+test('訪問者・フォーム誘導・検索のページ名は公開版のカタログに追従する', async t => {
+  t.mock.method(globalThis, 'fetch', fetchKeys);
+  const graph = structuredClone(journeyFixture);
+  graph.nodes.find(row => row.path === '/services/').title = '現在のサービス案内';
+  const data = structuredClone(snapshotV2);
+  Object.assign(data.scopes.ga4.current, { form_referral_days: 1, form_referrals: { '/services/': 2 }, form_clicks: 2 });
+  data.scopes.overall.current['/services/'] = [120, 12];
+  const env = { ...mockEnv, ASSETS: { fetch: async () => Response.json(graph) }, ADMIN_ANALYTICS: { get: async () => data } };
+  for (const view of ['audience', 'destinations', 'search']) {
+    const response = await onRequest({ request: await request({}, {}, `https://senpai-lab.com/admin/analytics/?view=${view}`), env });
+    assert.equal(response.status, 200);
+    assert.match(await response.text(), /現在のサービス案内/);
   }
 });
 

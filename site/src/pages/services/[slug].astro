@@ -10,6 +10,7 @@ import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ServicePricing from '../../components/ServicePricing.astro'
+import ServicePriceBrief from '../../components/ServicePriceBrief.astro'
 import ServiceComparison from '../../components/ServiceComparison.astro'
 import ServiceSection from '../../components/ServiceSection.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
@@ -91,7 +92,8 @@ const entity = {
 
 <Base title={service.title} {searchTitle} {description} entity={entity} layout="wide">
   <OutlineLayout class="service-layout" links={outline}>
-      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・神戸など兵庫県内、大阪市周辺の企業向け｜${service.searchName}`} description={introduction} textMotion={service.headline.includes('\n') ? 'stagger' : 'arrive'} compact>
+      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・神戸など兵庫県内、大阪市周辺の企業向け｜${service.searchName}`} description={sentenceSegments(introduction).filter(Boolean).join('\n')} detailLabel="支援内容の補足・具体例" textMotion={service.headline.includes('\n') ? 'stagger' : 'arrive'} compact>
+        {service.prices?.length && <a class="intro-price" href="#agreement"><ServicePriceBrief {service} /><span aria-hidden="true">↓</span></a>}
         <div class="intro-actions">
           <FormConsultationLink />
           <SiteLink class="text-link" href="/contact/">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
@@ -180,41 +182,29 @@ const entity = {
 </Base>
 
 <style>
+  .intro-price { display: inline-flex; align-items: center; gap: .75rem; padding: .6rem .85rem; background: var(--surface-alt); border-radius: .4rem; text-decoration: none; color: var(--text); }
+  .intro-price > span { color: var(--accent); }
+  .intro-price:hover :global(strong) { color: var(--accent); text-decoration: underline; }
   :global(.service-layout) :global(.service-section-content) { min-width: 0; }
   :global(.service-layout) :global(.service-section-content > p:first-child) { margin-top: 0; }
-  @media (min-width: 1280px) {
-    :global(.service-layout.content-split.with-outline) > .content-column { width: calc(100% - var(--content-inset)); }
-    :global(.service-layout) :global(.service-section) {
-      display: grid;
-      grid-template-columns: minmax(9.5rem, 23%) minmax(0, 1fr);
-      align-items: start;
-      max-width: none;
-      gap: clamp(1.4rem, 2.4vw, 2.5rem);
-    }
-    :global(.service-layout) :global(.service-section-title) {
-      position: sticky;
-      top: calc(var(--site-header-height) + 1.5rem);
-      align-self: start;
-      font-size: var(--type-side-title);
-      padding-block: .35rem;
-      color: var(--accent);
-      margin: 0;
-    }
+  @media (min-width: 1024px) {
+    :global(.service-layout.content-split.with-outline) > .content-column { width: 100%; }
     :global(.service-layout) :global(.service-section-content .service-pricing) {
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
     }
   }
-  @media (max-width: 1279px) and (min-height: 650px) {
+  @media (min-height: 650px) {
     :global(.service-layout) :global(.service-section-title) {
       position: sticky;
       top: var(--site-header-height);
       z-index: 2;
       background: var(--page);
-      padding-block: .35rem;
+      padding-block: .45rem;
     }
   }
-  .intro-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; margin-top: 1rem; }
+  .intro-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; margin-top: .85rem; }
   .intro-actions :global(.action) { margin-top: 0; }
+  .intro-actions :global(.text-link) { font-size: var(--type-small); }
   .agreement-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: 1rem; }
   .scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; margin: 0; padding: 0; list-style: none; }
   .scenarios li { margin: 0; padding: .8rem 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: .45rem; font-weight: 600; }

@@ -165,9 +165,9 @@ const messages = {
 };
 const displayTime = value => instant(value) === null ? '未確認' : value.slice(0, 16).replace('T', ' ') + ' JST';
 
-export function renderHourlyTraffic(value, catalog) {
+export function renderHourlyTraffic(value, catalog, { compact = false } = {}) {
   let rules;
-  try { rules = policy(); } catch { return `<section><h2>ページ閲覧速報（暫定）</h2><p role="status">${messages.unavailable}</p></section>`; }
+  try { rules = policy(); } catch { return `<section id="hourly-traffic"><h2>ページ閲覧速報（暫定）</h2><p role="status">${messages.unavailable}</p></section>`; }
   const status = Object.hasOwn(messages, value?.status) ? value.status : 'pending';
   const available = ['ok', 'limited'].includes(status) && instant(value?.checked_at) !== null;
   const missing = {unavailable: '取得失敗', not_configured: '未設定', pending: '取得待ち'}[status] ?? '未反映';
@@ -186,10 +186,10 @@ export function renderHourlyTraffic(value, catalog) {
     const path = safePath(rawPath);
     if (!path || path === '/404/' || typeof title !== 'string' || !title.trim()) continue;
     const row = measured.get(path);
-    rows.push(`<tr><th scope="row"><a href="${escape(ORIGIN + path)}">${escape(title)}</a></th><td>${escape(path)}</td><td class="num">${row ? row.views === 0 ? '実測0' : number(row.views) : missing}</td><td>${row ? escape(displayTime(row.last_hour)) : '未確認'}</td></tr>`);
+    rows.push(`<tr role="row"><th scope="row" role="rowheader"><a href="${escape(ORIGIN + path)}">${escape(title)}</a></th><td role="cell" data-column-label="URLパス">${escape(path)}</td><td role="cell" class="num" data-column-label="閲覧回数" data-sort-value="${row ? number(row.views) : ''}">${row ? row.views === 0 ? '実測0' : number(row.views) : missing}</td><td role="cell" class="num" data-column-label="最終観測の時間帯" data-sort-value="${row ? escape(row.last_hour) : ''}">${row ? escape(displayTime(row.last_hour)) : '未確認'}</td></tr>`);
   }
   const table = rows.length ? tableFrame('公開ページ別の閲覧速報（取得済みの時間帯のみ・暫定）',
-    ['公開ページ', 'URLパス', '閲覧回数', '最終観測の時間帯'], rows.join(''), {numeric: [2]})
+    ['公開ページ', 'URLパス', '閲覧回数', '最終観測の時間帯'], rows.join(''), {numeric: [2], stacked: true})
     : '<p class="muted">公開版のページ一覧を取得できません。</p>';
-  return `<section><h2>ページ閲覧速報（暫定）</h2><p class="muted">自己計測除外の確認後、${escape(displayTime(rules.from))}以降の観測だけを表示します。日次確定比較（${escape(rules.comparison_from)}以降）には加算しません。</p><p role="status" class="notice">${messages[status]}${status === 'limited' && !measured.size ? ' 安全な時間帯のページ行は未反映です。ゼロアクセスとは断定できません。' : ''}</p>${range}<p class="muted">取得時刻：${escape(displayTime(value?.checked_at))}・ページ行の到達時刻（時間帯の開始）：${escape(displayTime(value?.reached_at))}。到達時刻はAPIが返した行の最終時刻で、全時間帯の反映完了を示しません。</p>${table}<p class="muted">取得に成功しても行のないページは未反映です。実測0は、0を記録した行がある場合だけ表示します。速報は遅れて更新されるため、確定値や全アクセスの合計ではありません。</p></section>`;
+  return `<section id="hourly-traffic"><div class="panel-top"><h2>ページ閲覧速報（暫定）</h2>${compact ? '<a href="/admin/analytics/?view=traffic#hourly-traffic">閲覧の増減で確認 →</a>' : ''}</div><p class="muted">自己計測除外の確認後、${escape(displayTime(rules.from))}以降の観測だけを表示します。日次確定比較（${escape(rules.comparison_from)}以降）には加算しません。</p><p role="status" class="notice">${messages[status]}${status === 'limited' && !measured.size ? ' 安全な時間帯のページ行は未反映です。ゼロアクセスとは断定できません。' : ''}</p>${range}<p class="muted">取得時刻：${escape(displayTime(value?.checked_at))}・ページ行の到達時刻（時間帯の開始）：${escape(displayTime(value?.reached_at))}。到達時刻はAPIが返した行の最終時刻で、全時間帯の反映完了を示しません。</p>${compact && rows.length ? `<details class="more"><summary>公開ページ別の閲覧速報（${rows.length}件）</summary>${table}</details>` : table}<p class="muted">取得に成功しても行のないページは未反映です。実測0は、0を記録した行がある場合だけ表示します。速報は遅れて更新されるため、確定値や全アクセスの合計ではありません。</p></section>`;
 }

@@ -32,6 +32,10 @@
       animation: cta-sheen 550ms ease-out both;
     }
   }
+  /* Googleフォームへの主導線は、最初に読める位置に来た際に一度だけ光を流す。 */
+  .action[data-motion-cta][data-revealed]::after {
+    animation: cta-sheen 1100ms ease-in-out both;
+  }
 }
 
 @keyframes cta-sheen {

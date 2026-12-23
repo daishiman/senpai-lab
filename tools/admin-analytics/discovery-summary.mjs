@@ -1,6 +1,7 @@
 // 「検索」「AI引用」画面の骨組みと要点。結論を先頭に置き、根拠は目次から区画ごとに確かめる。
 import site from '../../site/src/data/site.json' with { type: 'json' };
 import { escape, finite, number, statTile } from './charts.mjs';
+import { searchMetrics } from './analytics-pages.mjs';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const list = value => Array.isArray(value) ? value : [];
@@ -70,14 +71,14 @@ export function discoveryPage({ id, summary, groups, related }) {
   const shown = groups.map(group => ({ ...group, blocks: group.blocks.filter(Boolean) })).filter(group => group.blocks.length);
   const link = ({ id: target, title }) => `<a href="#${target}">${escape(title)}</a>`;
   return `<section id="${id}-summary" class="page-summary"><h2>いまの要点</h2>${summary}</section>
-    <nav class="page-contents" aria-label="このページの内容"><strong>このページの内容</strong><ol>${shown.map(group => `<li>${link(group)}<ul>${group.blocks.map(item => `<li>${link(item)}</li>`).join('')}</ul></li>`).join('')}<li>${link({ id: 'related', title: '関連する画面' })}</li></ol></nav>
+    <nav class="page-contents" aria-label="このページの内容"><strong>このページの内容</strong><ol>${shown.map(group => `<li>${link(group)}<details><summary>${group.blocks.length}項目</summary><ul>${group.blocks.map(item => `<li>${link(item)}</li>`).join('')}</ul></details></li>`).join('')}<li>${link({ id: 'related', title: '関連する画面' })}</li></ol></nav>
     ${shown.map(group => `<section id="${group.id}" class="page-group"><h2>${escape(group.title)}</h2><p class="muted">${escape(group.lead)}</p>${group.blocks.map(item => `<section id="${item.id}" class="page-block"><h3>${escape(item.title)}</h3>${item.body}</section>`).join('')}</section>`).join('')}
     <section id="related"><h2>関連する画面</h2><ul class="fact-points">${related.map(([text, href, label]) => `<li>${escape(text)} <a href="/admin/analytics/?view=${href}">${escape(label)} →</a></li>`).join('')}</ul></section>`;
 }
 
-function summaryBody(tiles, todo, unknown) {
+function summaryBody(tiles, todo, unknown, metricNote = '') {
   const items = (rows, empty) => rows.length ? `<ul class="fact-points">${rows.map(([text, href, label]) => `<li>${escape(text)} <a href="${escape(href)}">${escape(label)}</a></li>`).join('')}</ul>` : `<p>${empty}</p>`;
-  return `<div class="tiles">${tiles.map(statTile).join('')}</div>
+  return `<div class="tiles">${tiles.map(statTile).join('')}</div>${metricNote ? `<p class="muted">${escape(metricNote)}</p>` : ''}
     <div class="split"><div><h3>いま対応すること</h3>${items(todo, '現在のデータから、この画面で対応が必要と判断できる項目はありません。')}</div>
     <div><h3>まだ分からないこと</h3>${items(unknown, '未取得として記録された項目はありません。')}</div></div>`;
 }
@@ -112,11 +113,14 @@ export function aioSummary({ scope, connected, aio, recs }) {
   const groups = list(cycle.aio_quality?.groups);
   const cited = groups.map(row => row.metrics?.citation).filter(object);
   const positive = sum(cited.map(row => row.positive)), judged = positive + sum(cited.map(row => row.negative));
+  const codexQuestions = list(aio.questions);
+  const codexJudged = codexQuestions.filter(row => typeof row.cited === 'boolean');
   const review = brandReview(cycle.brand_service_review);
   const correct = review.rows.filter(row => row.status === 'correct').length;
   const bing = aio.bing_webmaster?.ai_performance ?? {};
   const tiles = [
-    { label: 'AI回答で公式サイトが引用された数', value: judged ? positive : null, note: judged ? `判定できた${number(judged)}回答中・直近7日の定点質問` : '定点質問の判定待ち' },
+    { label: 'Codexの定点質問で引用あり', value: codexJudged.length ? codexJudged.filter(row => row.cited).length : null, note: codexJudged.length ? `判定${number(codexJudged.length)}問中・${aio.end ?? '日付未記録'}の1回の観測（判定不可${number(codexQuestions.length - codexJudged.length)}問）` : '定点質問の判定待ち' },
+    { label: 'AI回答で公式サイトが引用された数（複数媒体）', value: judged ? positive : null, note: judged ? `判定できた${number(judged)}回答中・直近7日の定点質問` : '定点質問の判定待ち' },
     { label: '自社サービスの説明が適切だったAI', value: review.rows.length ? correct : null, note: review.rows.length ? `確認した${review.rows.length}媒体中・${review.label}` : '評価待ち' },
     { label: 'Googleの生成AI面での表示', value: scopeTotal(scope, 0), note: scopeNote(scope, connected) },
     { label: 'BingなどのAI回答での引用', value: bing.status === 'observed' ? bing.citations : null, note: bing.status === 'observed' ? `Bing公式集計・${bing.start ?? '開始日不明'}〜${bing.end ?? '終了日不明'}` : 'Bing公式集計は未取得' },
@@ -148,9 +152,9 @@ export function aioSummary({ scope, connected, aio, recs }) {
 export function searchSummary({ scope, connected, aio, recs, googleRows }) {
   const cycle = aio.cycle ?? {}, index = aio.visibility?.index ?? {}, bing = aio.bing_webmaster ?? {};
   const judged = googleRows.filter(row => typeof row.official_link_observed === 'boolean');
+  const labels = ['Google検索の表示回数', 'Google検索からのクリック', 'Google検索のクリック率'];
   const tiles = [
-    { label: 'Google検索の表示回数', value: scopeTotal(scope, 0), note: scopeNote(scope, connected) },
-    { label: 'Google検索からのクリック', value: scopeTotal(scope, 1), note: scopeNote(scope, connected) },
+    ...searchMetrics(scope).map((metric,index) => ({ ...metric, label: labels[index] })),
     { label: 'Google検索の画面で自社が見えた検索語', value: judged.length ? judged.filter(row => row.official_link_observed).length : null, note: judged.length ? `確認した${judged.length}語中・${observedAt(aio.visibility.google_results.observed_at) ?? '日時未記録'}` : '実画面の観測待ち' },
     { label: 'Googleに登録済みのページ', value: index.indexed_count, note: index.date ? `対象${number(index.total)}ページ中・${index.date}の検査` : '登録状態の検査待ち' },
   ];
@@ -179,7 +183,7 @@ export function searchSummary({ scope, connected, aio, recs, googleRows }) {
     ...(unjudged > 0 ? [[`Googleの登録判定が未取得のページが ${unjudged}件あります。`, '#search-availability', '内訳を見る']] : []),
     ...(regional.length && !regional.some(row => finite(row.average_position)) ? [['地域名を含む検索語の平均掲載順位は、取得行がなく未確認です。', '#regional-goals', '集計期間を見る']] : []),
   ];
-  return summaryBody(tiles, todo, unknown);
+  return summaryBody(tiles, todo, unknown, `表示・クリック・クリック率の集計：${scopeNote(scope, connected)}`);
 }
 
 export function relatedPages(view, { aio, cases }) {
@@ -207,9 +211,10 @@ export function relatedPages(view, { aio, cases }) {
 }
 
 export const discoveryStyles = `
-.page-contents{margin:0 0 18px;padding:14px clamp(14px,2.4vw,24px);background:var(--surface);border:1px solid var(--border);border-radius:12px}
-.page-contents ol{margin:8px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px}
-.page-contents ol>li>a{font-weight:700}.page-contents ul{margin:4px 0 0;padding:0;list-style:none;font-size:.875rem}.page-contents ul a{display:inline-block;padding-block:3px}
+.page-contents{margin:0 0 20px;padding:14px 16px;background:var(--alt);border-radius:6px}
+.page-contents ol{margin:6px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:2px 20px;align-items:start}
+.page-contents ol>li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:4px 8px;padding:6px 0;border-bottom:1px solid var(--border)}
+.page-contents ol>li>a{font-weight:650;overflow-wrap:anywhere}.page-contents details{display:contents}.page-contents details>summary{cursor:pointer;color:var(--accent);font-size:.875rem;white-space:nowrap;padding:4px}.page-contents ul{grid-column:1/-1;margin:0;padding:0 0 4px 1em;list-style:none;font-size:.875rem}.page-contents ul a{display:inline-block;padding-block:3px}
 .admin-workspace .page-block{margin:0;padding:18px 0;border-top:1px solid var(--border)}.admin-workspace .page-block>h3{margin-top:0}.page-block>*+.table-wrap{margin-top:12px}
 .page-block :is(td,th):not(:has(a)){overflow-wrap:break-word;word-break:auto-phrase}.page-block tbody th{min-width:9em}.page-block thead .num{white-space:normal;min-width:5em}
 #recognition-paths :is(td,th){word-break:auto-phrase}#recognition-paths :is(td,th):not(.num){min-width:9em}#recognition-paths thead .num{min-width:6.5em}

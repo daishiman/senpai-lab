@@ -2,6 +2,7 @@
 import EvidenceLinks from './EvidenceLinks.astro'
 import PhraseText from './PhraseText.astro'
 import type { EvidenceId } from '../data/evidence'
+import { resolveEvidenceSources } from '../data/evidence'
 
 interface Props {
   label: string
@@ -10,10 +11,15 @@ interface Props {
 }
 
 const { label, references, description } = Astro.props
+const count = resolveEvidenceSources(references).length
 ---
 
 <details class="related-sources" data-motion-disclosure>
-  <summary>{label}</summary>
+  <summary><PhraseText text={label} /> <span class="source-count">（参考情報{count}件）</span></summary>
   {description && <p><PhraseText text={description} /></p>}
   <EvidenceLinks {references} />
 </details>
+
+<style>
+  .source-count { color: var(--muted); font-size: var(--type-label); font-weight: 500; white-space: nowrap; }
+</style>

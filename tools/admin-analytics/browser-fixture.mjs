@@ -17,6 +17,10 @@ const localData = process.argv.includes('--local-data');
 if (preview && localData) throw new Error('プレビューとローカル実績のモードは同時に指定できません');
 const portOption = process.argv.indexOf('--port');
 const port = portOption >= 0 ? Number(process.argv[portOption + 1]) : 0;
+const sitePortOption = process.argv.indexOf('--site-port');
+const sitePort = sitePortOption >= 0 ? Number(process.argv[sitePortOption + 1]) : 4378;
+if (!Number.isInteger(sitePort) || sitePort < 1 || sitePort > 65535) throw new Error('HPのプレビューポートが不正です');
+const fetchLocalAsset = globalThis.fetch;
 globalThis.fetch = fetchKeys;
 const demo = preview ? previewSnapshot() : null;
 const previewFolder = fileURLToPath(new URL('../../knowledge/local/', import.meta.url));
@@ -68,7 +72,9 @@ if (localData && existsSync(localHistory)) {
     status:'ok', timezone:'Asia/Tokyo', state:'provisional', start:'2026-12-20', end:'2026-12-22',
     dimensions:['dateHour','pagePath'], metrics:['screenPageViews','userEngagementDuration','scrolledUsers'],
     rows:[[['2026-12-22T11:00:00+09:00','/本人:検証/'],[999999,100,1]],
-          [['2026-12-22T13:00:00+09:00','/services/'],[3,12,1]]],
+          [['2026-12-22T13:00:00+09:00','/services/'],[3,12,1]],
+          [['2026-12-22T15:00:00+09:00','/'],[10,40,2]],
+          [['2026-12-22T14:00:00+09:00','/contact/'],[0,0,0]]],
   }}};
   const packed = JSON.stringify({encoding:'gzip+base64',body:gzipSync(JSON.stringify(record)).toString('base64')});
   historyDb.prepare("INSERT INTO monitor_snapshots VALUES('hourly_analytics',?,?,?)").run(observed,packed,observed);
@@ -91,12 +97,25 @@ if (localData && existsSync(localHistory)) {
   }
 }
 
-const env = { ...mockEnv, ...(historyDb ? { ANALYTICS_HISTORY_DB: createD1Wrapper(historyDb) } : {}), ASSETS: { fetch: async () => Response.json(journeyFixture) }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
+// 実績表示では、現在確認しているHPのページ名・導線を使用する。
+async function previewAssets() {
+  if (!localData) return Response.json(journeyFixture);
+  try {
+    const response = await fetchLocalAsset(`http://127.0.0.1:${sitePort}/content-journey.json`, { redirect:'error', signal:AbortSignal.timeout(2000) });
+    if (response.ok) return response;
+  } catch { /* HPプレビューの未起動時は、保存済みのビルドを参照する。 */ }
+  try {
+    return Response.json(JSON.parse(readFileSync(new URL('../../site/dist/content-journey.json', import.meta.url), 'utf8')));
+  } catch {
+    return new Response(null, { status:404 });
+  }
+}
+const env = { ...mockEnv, ...(historyDb ? { ANALYTICS_HISTORY_DB: createD1Wrapper(historyDb) } : {}), ASSETS: { fetch: previewAssets }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
 const server = http.createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, 'https://senpai-lab.com');
     if (url.pathname === '/') {
-      outgoing.writeHead(302, { Location: (preview || localData) ? 'http://127.0.0.1:4378/' : '/admin/analytics/' });
+      outgoing.writeHead(302, { Location: (preview || localData) ? `http://127.0.0.1:${sitePort}/` : '/admin/analytics/' });
       outgoing.end();
       return;
     }

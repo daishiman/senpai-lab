@@ -443,7 +443,7 @@ def traffic_insights(scopes):
             if key.startswith(prefix):
                 code = key[len(prefix):]
                 article_prefix = catalog['articleSectionPrefix']
-                label = catalog['sections'].get(code, f'記事本文の第{code[len(article_prefix):]}節' if code.startswith(article_prefix) else code)
+                label = catalog['sections'].get(code, catalog['articleSectionLabel'].format(id=code[len(article_prefix):]) if code.startswith(article_prefix) else code)
                 old = previous['section_rates'].get(key)
                 sections.append({'label': label, **value, 'change': value['actions'] - old['actions'] if complete and old else None})
         result.append({'path': path, 'views': metrics['views'], 'previous_views': old_views if complete else None,

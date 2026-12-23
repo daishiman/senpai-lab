@@ -25,6 +25,12 @@ export function getStaticPaths() {
 
 type Props = InferGetStaticPropsType<typeof getStaticPaths>
 const { article } = Astro.props
+const [mainTitle, ...titleDetail] = article.title.split('｜')
+const indexedSections = article.sections.map((section, index) => ({ section, index }))
+// 部門別の具体例を早く見つけられる順にする。既存の目次ID・計測IDは元の番号を使う。
+const displaySections = article.slug === 'ai-business-efficiency-examples'
+  ? [indexedSections[0], indexedSections[2], indexedSections[1], ...indexedSections.slice(3)]
+  : indexedSections
 const relatedService = site.services.find(item => item.slug === article.service)
 if (article.service && !relatedService) throw new Error(`記事に関連するサービスが見つかりません: ${article.slug}`)
 const relatedPath = relatedService && servicePath(relatedService.slug)
@@ -79,28 +85,37 @@ const entity = {
 ---
 
 <Base title={article.title} description={article.description} entity={entity} shareImage={workPhoto} layout="reading">
-  <OutlineLayout as="article" class="reading" label="目次" links={article.sections.map((section, index) => ({ href: `#article-section-${index + 1}`, label: section.outlineTitle, interest: 'article_toc' }))}>
+  <OutlineLayout as="article" class="reading" label="目次" links={displaySections.map(({ section, index }) => ({ href: `#article-section-${index + 1}`, label: section.outlineTitle, interest: 'article_toc' }))}>
     <Fragment slot="intro">
     <p class="eyebrow reading-topic">{article.topic}</p>
     <header class="intro">
-      <h1><PhraseText text={article.title} /></h1>
+      <h1><PhraseText text={mainTitle} />{titleDetail.length > 0 && <span class="reading-subtitle"><span class="visually-hidden">｜</span><PhraseText text={titleDetail.join('｜')} /></span>}</h1>
       <p class="reading-lede"><PhraseText text={article.description} /></p>
       {pageOverrides[articlePath(article.slug)]?.intro && <p><PhraseText text={pageOverrides[articlePath(article.slug)]!.intro!} /></p>}
       {article.coreMessage && <p class="reading-core"><span>この記事で伝えたいこと</span><PhraseText text={article.coreMessage} /></p>}
+      {article.slug === 'ai-business-efficiency-examples' && <nav class="reading-quick" aria-label="先に確認したい業務効率化の例">
+        <SiteLink href="#article-section-1" data-interest-link="article_toc">企業での支援事例 ↓</SiteLink>
+        <SiteLink href="#article-section-3" data-interest-link="article_toc">部門別の自動化の具体例 ↓</SiteLink>
+      </nav>}
+      {article.slug === 'akashi-ai-consultation' && <nav class="reading-quick reading-choices" aria-label="目的に合うAIの相談方法">
+        <SiteLink href="#article-section-1" data-interest-link="article_toc"><span>個人で学びたい・質問したい</span><strong>勉強会・交流会 ↓</strong></SiteLink>
+        <SiteLink href="#article-section-2" data-interest-link="article_toc"><span>社員が実務でAIを使いたい</span><strong>法人向けAI研修 ↓</strong></SiteLink>
+        <SiteLink href="#article-section-3" data-interest-link="article_toc"><span>会社の業務を見直したい</span><strong>業務改善・AI導入 ↓</strong></SiteLink>
+      </nav>}
       <ArticleDates draftedOn={article.draftedOn} publishedOn={article.publishedOn} updatedOn={article.updatedOn} revisedOn={article.revisedOn} />
     </header>
     </Fragment>
     <div class="content-column reading-body">
-      {article.sections.map((section, index) => (
+      {displaySections.map(({ section, index }) => (
         <section aria-labelledby={`article-section-${index + 1}`} data-interest-section={`article_part_${index + 1}`}>
           <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>
           {section.paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph} sources={sectionEvidence[index].inline} /></p>)}
           {index === 0 && workPhoto && <ActivityPhoto photo={workPhoto} />}
           {section.table && (
-            <table class="reading-table">
+            <table class="reading-table" role="table">
               <caption><PhraseText text={section.table.caption} /></caption>
-              <thead><tr>{section.table.headers.map(header => <th scope="col"><PhraseText text={header} /></th>)}</tr></thead>
-              <tbody>{section.table.rows.map(([label, text]) => <tr><th scope="row"><PhraseText text={label} /></th><td><PhraseText text={text} /></td></tr>)}</tbody>
+              <thead role="rowgroup"><tr role="row">{section.table.headers.map(header => <th role="columnheader" scope="col"><PhraseText text={header} /></th>)}</tr></thead>
+              <tbody role="rowgroup">{section.table.rows.map(([label, text]) => <tr role="row"><th role="rowheader" scope="row"><PhraseText text={label} /></th><td role="cell"><PhraseText text={text} /></td></tr>)}</tbody>
             </table>
           )}
           {section.points && <ul class="reading-points">{section.points.map(point => <li><PhraseText text={point} /></li>)}</ul>}
@@ -153,6 +168,7 @@ const entity = {
   .reading-topic { margin: 0 0 .65rem; }
   .intro { min-width: 0; width: min(100%, calc(var(--reading-column) + var(--content-inset))); padding-top: 0; }
   .intro h1 { font-size: clamp(1.85rem, 3.2vw, 2.65rem); line-height: 1.4; }
+  .reading-subtitle { display: block; margin-top: .25rem; font-size: .76em; font-weight: 500; }
   .reading-lede { line-height: 1.75; }
   .reading-core {
     margin-top: 1rem;
@@ -164,6 +180,12 @@ const entity = {
     line-height: 1.7;
   }
   .reading-core > span:first-child { display: block; margin-bottom: .2rem; font-size: var(--type-label); font-weight: 650; color: var(--muted); }
+  .reading-quick { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; margin-block: .7rem; }
+  .reading-quick a { display: flex; align-items: center; min-height: 44px; font-size: var(--type-small); font-weight: 650; }
+  .reading-choices { display: grid; gap: 0; border-top: 1px solid var(--border); }
+  .reading-choices a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; align-items: baseline; padding-block: .4rem; border-bottom: 1px solid var(--border); text-decoration: none; }
+  .reading-choices a span { color: var(--muted); font-weight: 400; }
+  .reading-choices a strong { text-decoration: underline; }
   .reading-body section { padding-block: clamp(1.8rem, 3.5vw, 3rem); }
   .reading-body section p { font-size: var(--type-body); line-height: 1.8; }
   .reading-body section p:last-child { margin-bottom: 0; }
@@ -186,4 +208,12 @@ const entity = {
   .reading-table thead { color: var(--text); background: var(--surface-alt); }
   .reading-table tbody th { color: var(--accent); font-weight: 650; }
   .reading-body h2 { font-size: clamp(1.4rem, 2.1vw, 1.85rem); margin-bottom: 1rem; line-height: 1.45; scroll-margin-top: 1.25rem; }
+  @media (max-width: 600px) {
+    .reading-choices a { grid-template-columns: 1fr; gap: .1rem; }
+    .reading-table, .reading-table caption, .reading-table tbody, .reading-table tbody tr, .reading-table tbody th, .reading-table tbody td { display: block; width: 100%; }
+    .reading-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .reading-table tbody tr { padding-block: .75rem; border-bottom: 1px solid var(--border); }
+    .reading-table tbody th:first-child { width: 100%; border: 0; padding: 0 0 .25rem; }
+    .reading-table tbody td { padding: 0; border: 0; }
+  }
 </style>

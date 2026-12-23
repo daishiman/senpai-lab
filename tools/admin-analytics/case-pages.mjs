@@ -1,6 +1,7 @@
 // 相談案件の HTML。スクリプトは出さない。値は escape してから出す。
 import { escape, number, dataTable, lineChart, rankedBars, statTile, change } from './charts.mjs';
 import { CASE_CHOICES, CASE_POST_ACTION } from './case-store.mjs';
+import { formClickMetric } from './analytics-pages.mjs';
 
 const RULE_TEXT = '条件外が1つでもあれば対象外、3つとも適合なら有効、それ以外は判定保留です。判定結果だけを直接選ぶことはできません。';
 const GUIDANCE = [
@@ -52,10 +53,11 @@ export function renderReachSummary(context, snapshot) {
   const sumSearch = index => Object.values(search?.current ?? {}).reduce((sum,row)=>sum+row[index],0);
   const events = Object.entries(ga?.current?.events ?? {}).filter(([key]) => / \/ interest_click_contact_(?:line|form)$/.test(key));
   const clicks = events.reduce((sum,[,value])=>sum+value,0);
+  const legacyLinks = got(ga) && events.length ? `<details class="more"><summary>従来のLINE・フォーム案内リンクの計測（${number(clicks)}回）</summary><p class="muted">直近7日の登録済み案内リンクのイベントです。フォームを開く実測とは計測条件が異なります。</p></details>` : '';
   const tiles = [
     {label:'Google検索の表示',value:got(search)?sumSearch(0):null,note:`${got(search)}/7日取得${search?.end? `・${search.end}まで`:''}`},
     {label:'訪問セッション',value:got(ga)?ga.current.sessions:null,note:`${got(ga)}/7日取得${ga?.end? `・${ga.end}まで`:''}`},
-    {label:'LINE・フォームへのクリック',value:got(ga)&&events.length?clicks:null,note:events.length?'計測済みリンクイベント':'対象イベント未取得'},
+    {label:'Googleフォームへのクリック',...formClickMetric(ga)},
     {label:'登録済みの有効相談',value:ready(context)?context.current.valid:null,note:'初回受付日で集計'},
   ];
   let outcomes = `${notice(context)}${renderRecognitionSummary(context)}`;
@@ -73,7 +75,7 @@ export function renderReachSummary(context, snapshot) {
     const previous=compareCampaigns?(priorCampaigns[name]??0):null;
     return [name,number(count),number(previous),previous===null?'—':change(count-previous)];
   }),{caption:'発信ごとのサイト流入（直近7日と前の7日）'});
-  return `<section><h2>認知から相談までの観測値</h2><div class="tiles">${tiles.map(statTile).join('')}</div><p class="muted">検索・訪問・リンク操作・相談は取得元と集計期間が異なります。個人単位の追跡や、これらの数値の割り算による成約率は行いません。</p><p><a href="/admin/analytics/?view=traffic">サイトの流入元と増減 →</a>　<a href="/admin/analytics/?view=destinations">リンクのクリック先 →</a></p></section>${outcomes}<section><h2>発信ごとのサイト流入</h2><p class="muted">GA4のUTM集計 ${number(campaignDays)}/7日取得・前の7日 ${number(beforeDays)}/7日取得。</p>${campaignDays?campaignTable:'<p class="notice">キャンペーン別の集計を待っています。</p>'}<p>発信リンクに UTM を付けると、動画・記事・投稿ごとの来訪を分析できます。</p></section><section><h2>発信媒体の到達範囲</h2><p>サイトへの流入はGA4で確認します。YouTube・note・Xの媒体内の表示や視聴は、各媒体の管理画面の集計が必要です。現時点でこの管理画面への取り込みは未設定です。</p></section>`;
+  return `<section><h2>認知から相談までの観測値</h2><div class="tiles">${tiles.map(statTile).join('')}</div><p class="muted">検索・訪問・リンク操作・相談は取得元と集計期間が異なります。個人単位の追跡や、これらの数値の割り算による成約率は行いません。</p>${legacyLinks}<p><a href="/admin/analytics/?view=traffic">サイトの流入元と増減 →</a>　<a href="/admin/analytics/?view=destinations">リンクのクリック先 →</a></p></section>${outcomes}<section><h2>発信ごとのサイト流入</h2><p class="muted">GA4のUTM集計 ${number(campaignDays)}/7日取得・前の7日 ${number(beforeDays)}/7日取得。</p>${campaignDays?campaignTable:'<p class="notice">キャンペーン別の集計を待っています。</p>'}<p>発信リンクに UTM を付けると、動画・記事・投稿ごとの来訪を分析できます。</p></section><section><h2>発信媒体の到達範囲</h2><p>サイトへの流入はGA4で確認します。YouTube・note・Xの媒体内の表示や視聴は、各媒体の管理画面の集計が必要です。現時点でこの管理画面への取り込みは未設定です。</p></section>`;
 }
 
 export function renderRecognitionSummary(context) {
@@ -88,15 +90,21 @@ export function renderRecognitionSummary(context) {
     row('有効相談案件・今期', validCases.current), row('有効相談案件・前期', validCases.previous),
   ], { caption:'認知経路の回答状況' });
   const ratio = (value, total) => total ? `${number(value)}/${number(total)}（${(value / total * 100).toFixed(1)}%）` : '—';
-  const paths = dataTable(['認知経路','フォーム回答・今期','フォーム回答・前期','有効相談案件・今期','有効相談案件・前期'],
-    Object.keys(forms.current.channels).map(label => [label,
+  const labels = Object.keys(forms.current.channels);
+  const populations = [forms.current, forms.previous, validCases.current, validCases.previous];
+  const observed = labels.filter(label => populations.some(population => population.channels[label] > 0));
+  const remaining = labels.filter(label => !observed.includes(label));
+  const pathTable = (items, caption) => dataTable(['認知経路','フォーム回答・今期','フォーム回答・前期','有効相談案件・今期','有効相談案件・前期'],
+    items.map(label => [label,
       ratio(forms.current.channels[label], forms.current.total), ratio(forms.previous.channels[label], forms.previous.total),
       ratio(validCases.current.channels[label], validCases.current.total), ratio(validCases.previous.channels[label], validCases.previous.total),
-    ]), { caption:'複数回答の経路別集計' });
-  return `<section id="recognition-paths"><h2>認知経路（フォームの自己申告）</h2><p class="muted">今期 ${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}、前期 ${escape(context.windows.previous.start)} ～ ${escape(context.windows.previous.end)}。フォーム回答は保存した回答ID単位で、未案件化・判定保留・対象外も含みます。有効相談は条件に適合した登録済み案件を初回受付日で数え、同じ案件の複数フォーム回答では経路を重複計上しません。</p>${stats}${paths}<p class="muted">経路別の割合の分母は各母集団の全件数です。複数回答のため経路別の件数や割合の合計は人数・案件数や100%と一致しません。「不明のみ」は不明だけを選んだ回答、「質問記録なし」は旧フォーム・フォーム以外の相談などを含みます。自己申告でありAIの引用数・推奨数・流入計測の実数ではありません。</p></section>`;
+    ]), { caption });
+  const paths = `${observed.length ? pathTable(observed, '複数回答の経路別集計') : '<p class="muted">選択件数が記録された経路はありません。</p>'}${remaining.length ? `<details class="more"><summary>その他の経路の内訳（${number(remaining.length)}種類）</summary>${pathTable(remaining, 'その他の経路別集計')}</details>` : ''}`;
+  const coverage = `<div class="case-tiles">${[['フォーム回答・今期', forms.current], ['有効相談案件・今期', validCases.current]].map(([label, population]) => `<div class="case-tile"><span class="case-tile-label">${label}の経路確認済み</span><strong class="case-tile-value">${number(population.confirmed)} / ${number(population.total)}件</strong></div>`).join('')}</div>`;
+  return `<section id="recognition-paths"><h2>認知経路（フォームの自己申告）</h2><p class="muted">今期 ${escape(context.windows.current.start)} ～ ${escape(context.windows.current.end)}、前期 ${escape(context.windows.previous.start)} ～ ${escape(context.windows.previous.end)}。</p>${coverage}${paths}<details class="more"><summary>母集団別の回答状況と集計条件</summary><p>フォーム回答は保存した回答ID単位で、未案件化・判定保留・対象外も含みます。有効相談は条件に適合した登録済み案件を初回受付日で数え、同じ案件の複数フォーム回答では経路を重複計上しません。</p>${stats}<p>経路別の割合の分母は各母集団の全件数です。複数回答のため経路別の件数や割合の合計は人数・案件数や100%と一致しません。「不明のみ」は不明だけを選んだ回答、「質問記録なし」は旧フォーム・フォーム以外の相談などを含みます。</p></details><p class="muted">自己申告でありAIの引用数・推奨数・流入計測の実数ではありません。</p></section>`;
 }
 
-export function renderCaseSummary(context) {
+export function renderCaseSummary(context, { compact = false } = {}) {
   if (!ready(context)) return notice(context);
   const current = context.windows.current;
   const previous = context.windows.previous;
@@ -109,7 +117,8 @@ export function renderCaseSummary(context) {
   const recentDays = Array.from({length:recentLength},(_,index)=>new Date(Date.parse(latest)-(recentLength-1-index)*86400000).toISOString().slice(0,10));
   const byDay = new Map(timeline.map(row=>[row.date,row]));
   const history = timeline.length ? `<h3>有効相談の推移（登録済み）</h3>${lineChart({title:'有効相談数',days:recentDays,values:recentDays.map(day=>byDay.get(day)?.valid??0),showReference:false,note:'最大90日の台帳登録分'})}<details class="more history-records"><summary>全ての受付日の記録</summary>${dataTable(['受付日','登録済み','有効','保留','対象外'],timeline.slice().reverse().map(row=>[row.date,number(row.registered),number(row.valid),number(row.pending),number(row.excluded)]),{caption:'有効相談の受付日別の記録'})}</details>` : '<p class="muted">受付日が記録された相談案件がまだありません。</p>';
-  return `<section class="case-summary"><h2>登録済みの相談</h2><p class="muted">日本時間の初回受付日で、登録した相談案件を数えています。同じ案件への再送や別窓口の連絡は1件です。受信メッセージの件数から実受付件数は推定していません。</p><h3>直近7日（${escape(current.start)}〜${escape(current.end)}）</h3>${tiles(context.current, 'current')}<h3>前の7日（${escape(previous.start)}〜${escape(previous.end)}）</h3>${tiles(context.previous, 'previous')}${undated}${heldOut}${history}${definitionList(context.definitions)}</section>`;
+  const details = `<h3>前の7日（${escape(previous.start)}〜${escape(previous.end)}）</h3>${tiles(context.previous, 'previous')}${history}${definitionList(context.definitions)}`;
+  return `<section class="case-summary"><h2>登録済みの相談</h2><p class="muted">日本時間の初回受付日で、登録した相談案件を数えています。同じ案件への再送や別窓口の連絡は1件です。受信メッセージの件数から実受付件数は推定していません。</p><h3>直近7日（${escape(current.start)}〜${escape(current.end)}）</h3>${tiles(context.current, 'current')}${undated}${heldOut}${compact ? `<details class="more"><summary>前の7日・推移・判定の定義</summary>${details}</details>` : details}</section>`;
 }
 
 function hidden(name, value) {
@@ -275,7 +284,8 @@ export const caseStyles = `
 .case-form textarea{min-height:88px}
 .case-form button{justify-self:start;padding:8px 20px;border:0;border-radius:8px;background:var(--accent);color:var(--on-accent);font-weight:700;min-height:44px}
 .case-form button.quiet{background:transparent;color:var(--ink);border:1px solid var(--border)}
-.case-check{font-weight:500}
+.case-form label.case-check{display:flex;align-items:flex-start;gap:10px;font-weight:500}
+.case-form .case-check input{flex:0 0 20px;width:20px;height:20px;min-height:20px;margin:2px 0 0}
 .case-conditions{display:grid;gap:12px}
 .case-links{display:grid;gap:12px;padding:0;list-style:none}
 .case-link{padding:12px;border:1px solid var(--border);border-radius:10px}

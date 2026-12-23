@@ -8,6 +8,7 @@
     "home_harness_detail": "トップの主力サービス詳細",
     "home_harness_price": "トップの主力サービス料金",
     "home_services": "トップの支援内容を見る",
+    "home_outline_services": "トップの目次から支援内容を見る",
     "service_ai_adoption": "AI導入・業務改善支援",
     "service_workflows": "AI業務自動化支援",
     "service_training": "AIの使い方相談・研修",
@@ -21,6 +22,7 @@
     "contact_line": "LINEによる相談",
     "contact_form": "フォームによる相談",
     "contact_form_intro": "相談ページ冒頭のGoogleフォーム",
+    "contact_form_final": "相談ページ末尾のGoogleフォーム",
     "outline_contact": "ページ目次の無料相談"
   },
   "sections": {
@@ -33,6 +35,7 @@
     "contact_options": "相談の入口"
   },
   "articleSectionPrefix": "article_part_",
+  "articleSectionLabel": "記事本文（計測節ID {id}）",
   "formTrackingFrom": "2026-12-22",
   "formClickEvent": "consultation_form_click"
 }

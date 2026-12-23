@@ -50,9 +50,11 @@ const entity = {
 
       <section aria-labelledby="how-we-support">
         <MotionHeading as="h2" motion="reveal" id="how-we-support">支援の進め方</MotionHeading>
-        <p><PhraseText text="現場の業務の問題や課題を解決できる仕組みをつくることを大切にしています。既存のAIやアプリ、作業手順の見直しから課題に合う方法を選び、独自の機能が必要な場合はシステム・アプリや自動化の仕組みを開発します。" /></p>
-        <p><PhraseText text={site.workflowPrinciple} /></p>
-        <p><PhraseText text="試した結果は担当者と確認し、日々の業務で使い続けられるように整えます。" /></p>
+        <ol class="support-steps">
+          <li><h3>仕事の流れと課題を確認する</h3><p><PhraseText text="現場の業務の問題や課題を解決できる仕組みをつくることを大切にしています。" /></p><p><PhraseText text={site.workflowPrinciple} /></p></li>
+          <li><h3>課題に合う方法を選ぶ</h3><p><PhraseText text="既存のAIやアプリ、作業手順の見直しから課題に合う方法を選び、独自の機能が必要な場合はシステム・アプリや自動化の仕組みを開発します。" /></p></li>
+          <li><h3>担当者と試して整える</h3><p><PhraseText text="試した結果は担当者と確認し、日々の業務で使い続けられるように整えます。" /></p></li>
+        </ol>
         <SiteLink id="message" class="text-link" href={approach.url}>{approach.label}を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
 
@@ -126,6 +128,11 @@ const entity = {
 <style>
   .business-details { margin: 0; }
   .business-details > div { display: grid; grid-template-columns: minmax(5rem, 7rem) minmax(0, 1fr); padding-block: .65rem; gap: .25rem 1rem; border-bottom: 1px solid var(--border); }
+  .support-steps { padding-inline-start: 1.5em; margin: 0; }
+  .support-steps li { padding-inline-start: .25em; margin-bottom: 1rem; }
+  .support-steps li::marker { font-weight: 650; color: var(--accent); }
+  .support-steps h3 { font-size: var(--type-h4); margin-bottom: .3rem; }
+  .support-steps p { margin: 0 0 .4rem; }
   dt { font-weight: 650; color: var(--muted); }
   dd { margin: 0; }
   dd a { display: inline-flex; align-items: center; min-height: 44px; }

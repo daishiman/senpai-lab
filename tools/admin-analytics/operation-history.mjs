@@ -35,6 +35,22 @@ const statuses = {success:'成功',failure:'失敗',cancelled:'中止',skipped:'
 const stages = {verification:'検査・配信先',migration:'DB更新',upload:'アップロード',smoke:'公開後の点検',monitor:'監視Worker更新',complete:'完了','public-check':'公開監視'};
 const MONITOR_STALE_MS = 75*60*1000;
 
+function monitoringIssue(value) {
+  if (value?.status !== 'ready') return '';
+  const cutoff = Date.now() - MONITOR_STALE_MS;
+  const health = value.health?.detail;
+  if (health && Date.parse(health.date) <= cutoff) return 'Cloudflareの定期点検に75分以上新しい記録がありません。監視Workerの稼働状況を確認してください。';
+  if (value.health?.status === 'pending' && (value.deployment?.runs ?? []).some(run => run.status === 'success' && run.stage === 'complete' && Date.parse(run.checked_at) <= cutoff)) {
+    return '本番配信の完了から75分以上、Cloudflareの初回定期点検の記録がありません。監視Workerの稼働状況を確認してください。';
+  }
+  return '';
+}
+
+export function renderOperationAlert(value) {
+  const message = monitoringIssue(value);
+  return message ? `<aside class="operation-alert" role="status"><strong>監視の確認が必要です</strong><p>${escape(message)}</p><a href="#operation-history">点検記録を見る →</a></aside>` : '';
+}
+
 function renderRuns(value, kind) {
   if (value?.status==='unavailable') return '<p class="muted">実行記録を読み込めません。</p>';
   const deployment = kind==='deployment';
@@ -56,21 +72,16 @@ function renderCoverage(coverage) {
   return `<p class="muted">公開ページ ${total}件のうち今回 ${checked}件を点検${count ? `（巡回 ${batch}/${count}回）` : ''}。${checked<total?'今回の点検対象外のページは、この記録では未確認です。':''}</p>`;
 }
 
-export function renderOperationHistory(value) {
-  if (value?.status !== 'ready') return `<section><h2>配信と定期監視の記録</h2><p class="notice">${value?.status==='unavailable'?'本番の運用履歴DBを読み込めません。':'本番の運用履歴DBへの接続を待っています。'}</p></section>`;
+export function renderOperationHistory(value, { showAlert = true } = {}) {
+  if (value?.status !== 'ready') return `<section id="operation-history"><h2>配信と定期監視の記録</h2><p class="notice">${value?.status==='unavailable'?'本番の運用履歴DBを読み込めません。':'本番の運用履歴DBへの接続を待っています。'}</p></section>`;
   const url = value.deployment?.runs?.[0]?.run_url;
   const link = typeof url==='string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(url) ? `<p><a href="${escape(url)}">直近のGitHub Actionsログを開く →</a></p>` : '';
   const health = value.health?.detail;
-  const cutoff = Date.now()-MONITOR_STALE_MS;
-  const stale = health && Date.parse(health.date)<=cutoff;
-  const initialOverdue = value.health?.status==='pending' && (value.deployment?.runs??[]).some(run=>run.status==='success' && run.stage==='complete' && Date.parse(run.checked_at)<=cutoff);
   let detail;
   if (health) {
-    detail = `<h3>Cloudflareの直近の定期点検</h3><p class="muted">${escape(health.date)}・${escape(health.origin)}${stale?'・75分以上新しい記録がありません':''}</p>${renderCoverage(health.coverage)}${dataTable(['点検対象','HTTP','結果','応答時間（ms）','確認内容'],health.checks.map(check=>[check.label,check.http_status??'未取得',check.status==='ok'?'正常':'失敗',check.elapsed_ms,check.detail??'—']),{caption:'Cloudflareの直近の定期点検の結果'})}`;
-  } else if (initialOverdue) {
-    detail = '<p class="notice" role="status">本番配信の完了から75分以上、Cloudflareの初回定期点検の記録がありません。監視Workerの稼働状況を確認してください。</p>';
+    detail = `<h3>Cloudflareの直近の定期点検</h3><p class="muted">${escape(health.date)}・${escape(health.origin)}</p>${renderCoverage(health.coverage)}${dataTable(['点検対象','HTTP','結果','応答時間（ms）','確認内容'],health.checks.map(check=>[check.label,check.http_status??'未取得',check.status==='ok'?'正常':'失敗',check.elapsed_ms,check.detail??'—']),{caption:'Cloudflareの直近の定期点検の結果'})}`;
   } else {
-    detail = `<p class="muted">${value.health?.status==='unavailable'?'Cloudflareの定期点検の詳細を読み込めません。':'Cloudflareの初回定期点検を待っています。'}</p>`;
+    detail = monitoringIssue(value) ? '' : `<p class="muted">${value.health?.status==='unavailable'?'Cloudflareの定期点検の詳細を読み込めません。':'Cloudflareの初回定期点検を待っています。'}</p>`;
   }
-  return `<section><h2>配信と定期監視の記録</h2>${detail}<p class="muted">管理者ページの点検対象は未認証時のアクセス制限です。管理者本人のログインは公開時の確認対象です。</p><details class="more"><summary>配信の実行履歴（直近30件）</summary>${renderRuns(value.deployment,'deployment')}${link}</details><details class="more"><summary>定期監視の実行履歴（直近30件）</summary>${renderRuns(value.monitor,'health')}</details></section>`;
+  return `<section id="operation-history"><h2>配信と定期監視の記録</h2>${showAlert ? renderOperationAlert(value) : ''}${detail}<p class="muted">管理者ページの点検対象は未認証時のアクセス制限です。管理者本人のログインは公開時の確認対象です。</p><details class="more"><summary>配信の実行履歴（直近30件）</summary>${renderRuns(value.deployment,'deployment')}${link}</details><details class="more"><summary>定期監視の実行履歴（直近30件）</summary>${renderRuns(value.monitor,'health')}</details></section>`;
 }

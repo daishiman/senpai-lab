@@ -1,0 +1,27 @@
+---
+import { formatYen, priceUnitLabels, type ServicePrice } from '../lib/site-data'
+
+interface Props {
+  price: ServicePrice
+  size?: 'brief' | 'compact' | 'full'
+  showMinimum?: boolean
+}
+
+const { price, size = 'full', showMinimum = true } = Astro.props
+---
+
+<p class:list={['rate', `rate-${size}`]}><strong>{formatYen(price.amount)}〜</strong><span class="rate-unit">／{priceUnitLabels[price.unit]}</span><span class="tax-note">（税抜）</span></p>
+{showMinimum && price.minimumMonths && <p class:list={['minimum-period', { 'term-brief': size === 'brief' }]}>最低契約期間 {price.minimumMonths}か月</p>}
+
+<style>
+  .rate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+  .rate strong { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.55rem, 2.3vw, 2.45rem); font-size: clamp(1.55rem, 11cqi, 2.45rem); line-height: 1.25; letter-spacing: -.025em; white-space: nowrap; }
+  .rate-unit, .tax-note { color: var(--muted); font-size: var(--type-small); white-space: nowrap; }
+  .rate-unit { font-weight: 500; }
+  .rate-compact strong { font-size: clamp(1.4rem, 2.5vw, 1.8rem); font-size: clamp(1.4rem, 11cqi, 1.8rem); }
+  .rate-brief { gap: 0 .2rem; }
+  .rate-brief strong { font-family: inherit; font-weight: 700; font-size: 1.2rem; letter-spacing: normal; line-height: 1.45; }
+  .rate-brief .rate-unit, .rate-brief .tax-note { font-size: var(--type-label); }
+  .minimum-period { margin: .5rem 0 0; font-size: .95rem; font-weight: 600; color: var(--text); }
+  .term-brief { margin: .12rem 0 0; font-size: var(--type-small); font-weight: 400; line-height: 1.45; }
+</style>

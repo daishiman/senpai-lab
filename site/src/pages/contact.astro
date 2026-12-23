@@ -7,6 +7,7 @@ import OutlineLayout from '../components/OutlineLayout.astro'
 import PhraseText from '../components/PhraseText.astro'
 import ServiceFlow from '../components/ServiceFlow.astro'
 import ServicePricing from '../components/ServicePricing.astro'
+import ServicePriceBrief from '../components/ServicePriceBrief.astro'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
 import { servicesInDisplayOrder, site } from '../lib/site-data'
@@ -33,6 +34,12 @@ const outline = [
   <OutlineLayout links={outline}>
     <PageIntro slot="intro" title="初回無料相談" description={intro}>
       {formUrl && <FormConsultationLink interest="contact_form_intro" />}
+      <ul class="contact-quick">
+        <li>初回相談は無料</li>
+        <li>送信後に自動受付メール</li>
+        <li>受付順にメールで返信・日程調整</li>
+      </ul>
+      <SiteLink class="text-link contact-prepare" href="#before-contact">分かる範囲で教えていただきたいこと ↓</SiteLink>
     </PageIntro>
     <div class="content-column">
       <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
@@ -44,7 +51,7 @@ const outline = [
               <h3>Googleフォーム</h3>
               <p><PhraseText text="支援内容と面談の候補日時を入力できます。送信後は自動受付メールをお送りします。" /></p>
             </div>
-            <FormConsultationLink label="無料相談を申し込む" interest="contact_form" />
+            <FormConsultationLink interest="contact_form" />
           </div>
         )}
         <p class="subtle">ご連絡いただいた内容は、相談への返信、日程調整、支援内容や見積もりのご案内などに使います。<br />返信文の下書きにAIを利用する場合があります。<br /><SiteLink href="/privacy/">プライバシーポリシー</SiteLink>・<SiteLink href="/ai-policy/">AI活用方針</SiteLink></p>
@@ -84,21 +91,31 @@ const outline = [
           </div>
         </dl>
         {pricedServices.length > 0 && (
-          <details class="related-sources" data-motion-disclosure>
-            <summary>各サービスの料金の目安を見る</summary>
-            <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
-            {pricedServices.map(service => <ServicePricing {service} compact />)}
-          </details>
+          <>
+            <ul class="contact-prices" aria-label="支援サービスの料金の目安">{pricedServices.map(service => <li><strong>{service.title}</strong><ServicePriceBrief {service} showLabel={false} /></li>)}</ul>
+            <details class="related-sources" data-motion-disclosure>
+              <summary>各サービスの見積もり・契約条件の詳細を見る</summary>
+              <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
+              {pricedServices.map(service => <ServicePricing {service} compact />)}
+            </details>
+          </>
         )}
       </section>
 
       <FaqSection group={faqGroups['/contact/']} title="よくある質問" />
       <SiteLink class="text-link" href="/faq/">質問を分野別に探す <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+      {formUrl && <p class="contact-final"><FormConsultationLink interest="contact_form_final" /></p>}
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
+  .contact-quick { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; margin: .8rem 0 0; padding-inline-start: 1.2em; font-size: var(--type-small); }
+  .contact-quick li { margin: 0; }
+  .contact-prepare { font-size: var(--type-small); }
+  .contact-prices { list-style: none; margin: var(--space-group) 0 .5rem; padding: 0; border-top: 1px solid var(--border); }
+  .contact-prices li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem 1rem; align-items: baseline; margin: 0; padding-block: .75rem; border-bottom: 1px solid var(--border); }
+  .contact-final { margin-top: .6rem; }
   .intake { margin-bottom: var(--space-group); padding: var(--space-card); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-alt); }
   .intake h2 { margin-bottom: .7rem; }
   .channel { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .7rem 1.1rem; padding-block: var(--space-group); }
@@ -116,6 +133,8 @@ const outline = [
   .consultation-details dd p { margin: 0; }
   .consultation-details dd p + p { margin-top: .65rem; }
   @media (max-width: 639px) {
+    .contact-quick { display: grid; gap: .15rem; }
+    .contact-prices li { grid-template-columns: 1fr; gap: .3rem; }
     .channel { grid-template-columns: minmax(0, 1fr); }
     .channel > a { justify-self: start; }
     .consultation-details > div { grid-template-columns: 1fr; }

@@ -17,6 +17,7 @@ PROBE = """() => {
         name: event.animationName ?? event.propertyName,
         target: event.target.tagName,
         pseudo: event.pseudoElement,
+        consultation: event.target.matches('[data-motion-cta]'),
         textMotion: event.target.closest('[data-text-motion]')?.dataset.textMotion ?? null,
         phrase: event.target.matches('.motion-phrase')
       });
@@ -203,6 +204,9 @@ def check_text_without_javascript(page, origin, original_text):
         check_text_markers(page, route)
         check_link_contract(page, route)
         assert page.locator('main h1, main h2').all_text_contents() == headings, route
+        assert page.locator('[data-motion-cta]').evaluate_all('''buttons => buttons.every(button =>
+          button.href && button.getClientRects().length && getComputedStyle(button, '::after').animationName === 'none'
+        )'''), route
         page.emulate_media(reduced_motion="reduce")
         assert page.locator('main').evaluate('''element => {
           const heading = element.querySelector('h1');
@@ -483,6 +487,57 @@ def check_motion_changes(page, origin):
     page.goto(origin + "/contact/", wait_until="load")
     check_flow_motion(page, False)
 
+    # 表示された無料相談ボタンの光も、軽減設定で止まり、解除だけでは再生されない。
+    page.goto(origin + '/', wait_until='load')
+    wait_css(page, 'cta-sheen')
+    page.emulate_media(reduced_motion='reduce')
+    page.wait_for_function("!document.querySelector('[data-motion-cta][data-revealed]')")
+    assert page.locator('[data-motion-cta]').first.evaluate("element => getComputedStyle(element, '::after').animationName === 'none'")
+    page.emulate_media(reduced_motion='no-preference')
+    render_frames(page)
+    assert sum(event['name'] == 'cta-sheen' and event['consultation'] for event in probe(page)['css']) == 1
+
+
+def check_consultation_sheen(page, origin, reduce):
+    page.mouse.move(0, 0)
+    page.goto(origin + '/', wait_until='load')
+    buttons = page.locator('[data-motion-cta]')
+    assert buttons.count() == 2
+    first, last = buttons.first, buttons.last
+    assert first.get_attribute('data-contact-channel') == 'google-form'
+    assert first.is_visible()
+    assert first.get_attribute('href').startswith('https://docs.google.com/forms/')
+
+    def count_sheen():
+        return sum(event['name'] == 'cta-sheen' and event['consultation'] for event in probe(page)['css'])
+
+    if not reduce:
+        wait_css(page, 'cta-sheen')
+        assert count_sheen() == 1
+        page.wait_for_function("!document.querySelector('[data-motion-cta]').hasAttribute('data-revealed')")
+    else:
+        render_frames(page)
+        assert count_sheen() == 0
+
+    last.evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
+    if not reduce:
+        page.wait_for_function("window.motionProbe.css.filter(e => e.name === 'cta-sheen' && e.consultation).length === 2")
+        page.wait_for_function("!document.querySelector('[data-motion-cta][data-revealed]')")
+    else:
+        render_frames(page)
+        assert count_sheen() == 0
+        page.emulate_media(reduced_motion='no-preference')
+        render_frames(page)
+
+    first.evaluate("element => element.scrollIntoView({block:'center',behavior:'instant'})")
+    render_frames(page)
+    assert count_sheen() == (0 if reduce else 2), '再訪または軽減設定の解除で自動演出が再生された'
+    if not reduce and page.viewport_size['width'] >= 1024:
+        first.hover()
+        page.wait_for_function("window.motionProbe.css.filter(e => e.name === 'cta-sheen' && e.consultation).length === 3")
+        page.mouse.move(0, 0)
+        assert count_sheen() == 3
+
 
 def in_reading_area(element):
     return element.evaluate("""element => {
@@ -706,8 +761,10 @@ def check_bounded_heading(page, selector):
 
 def check_service_list_reading(page, origin):
     page.goto(origin + '/services/', wait_until='load')
-    selector = '.service-entry .service-description' if page.viewport_size['width'] >= 1024 else '.service-entry h2'
+    selector = '.service-entry .service-description' if page.viewport_size['width'] >= 1024 else '.service-entry .service-description h2'
     check_bounded_heading(page, selector)
+    assert page.locator('#service-difference').evaluate("element => getComputedStyle(element).position !== 'sticky'"), '比較見出しが本文を覆っています'
+    assert page.locator('.service-comparison tbody tr').count() == 3
 
 
 def check_short_outline(page, origin):
@@ -776,7 +833,7 @@ def check_numbered_flows(page, origin):
             expected = []
             if contact.get('formUrl'):
                 expected = [{'channel': 'google-form', 'href': contact['formUrl'], 'interest': interest, 'secondary': False}
-                            for interest in ('contact_form_intro', 'contact_form')]
+                            for interest in ('contact_form_intro', 'contact_form', 'contact_form_final')]
             assert channels == expected, channels
 
 
@@ -816,6 +873,7 @@ def main():
                     def check(page, origin):
                         check_home(page, origin, motion == "reduce")
                         check_sections(page, origin, motion == "reduce")
+                        check_consultation_sheen(page, origin, motion == "reduce")
 
                     with_page(width, height, motion, check)
                     report["conditions"].append({"width": width, "height": height, "motion": motion})

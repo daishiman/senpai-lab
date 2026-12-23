@@ -27,29 +27,35 @@ SEARCH_REPORTS = {
 GA_METRICS = ['sessions', 'engagedSessions']
 
 
+def collect_optional_ga_report(report, limited, dimensions, metrics, *, limit=5000, **options):
+    """任意の日次内訳を取得する。取得制限と失敗を他の集計へ波及させない。"""
+    before = len(limited)
+    try:
+        values = []
+        for keys, counts in report(list(dimensions), metrics, limit=limit, **options):
+            row = [list(keys), list(counts)]
+            if not valid_ga_row(row, dimensions, len(metrics)):
+                raise ValueError('GA4の内訳の集計形式不一致')
+            if dimensions[-1] == 'landingPage':
+                row[0][-1] = row[0][-1].split('?', 1)[0].split('#', 1)[0]
+            values.append(row)
+        status = 'limited' if len(limited) > before else 'ok' if values else 'no_rows'
+        return {'status': status, 'rows': values if status == 'ok' else []}
+    except (HTTPError, OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        return {'status': 'unavailable', 'rows': [], 'detail': type(error).__name__}
+    finally:
+        del limited[before:]
+
+
 def collect_ga_profile(report, limited):
     """任意の内訳は個別に取得し、他のGA4集計の取得可否に影響させない。"""
     result = {}
     for name, dimensions in GA_REPORTS.items():
-        before = len(limited)
-        try:
-            rows = (report(list(dimensions), ['eventCount'], events=('session_start',), article_sections=False, limit=24)
-                    if name == 'hours' else report(list(dimensions), GA_METRICS, limit=5000))
-            values = []
-            for keys, metrics in rows:
-                keys = list(keys)
-                if (not keys_valid(keys, dimensions) or not numbers_valid(metrics, 1 if name == 'hours' else 2)
-                        or (name != 'hours' and metrics[1] > metrics[0])):
-                    raise ValueError('訪問者内訳の集計形式不一致')
-                if dimensions[-1] == 'landingPage':
-                    keys[-1] = keys[-1].split('?', 1)[0].split('#', 1)[0]
-                values.append([keys, list(metrics)])
-            status = 'limited' if len(limited) > before else 'ok' if values else 'no_rows'
-            result[name] = {'status': status, 'rows': values if status == 'ok' else []}
-        except (HTTPError, OSError, ValueError, KeyError, TypeError, IndexError) as error:
-            result[name] = {'status': 'unavailable', 'rows': [], 'detail': type(error).__name__}
-        finally:
-            del limited[before:]
+        if name == 'hours':
+            result[name] = collect_optional_ga_report(report, limited, dimensions, ['eventCount'],
+                events=('session_start',), article_sections=False, limit=24)
+        else:
+            result[name] = collect_optional_ga_report(report, limited, dimensions, GA_METRICS)
     return result
 
 
@@ -85,7 +91,13 @@ def numbers_valid(values, length=2):
             and all(type(value) in (float, int) and math.isfinite(value) and value >= 0 for value in values))
 
 
-def ga_rows(record, name):
+def valid_ga_row(row, dimensions, metric_count):
+    return (isinstance(row, (list, tuple)) and len(row) == 2
+            and keys_valid(row[0], dimensions) and numbers_valid(row[1], metric_count)
+            and (metric_count == 1 or row[1][1] <= row[1][0]))
+
+
+def stored_ga_rows(record, name, dimensions, metric_count):
     profile = record.get('visitor_profile')
     data = profile.get(name, {}) if isinstance(profile, dict) else {}
     if not isinstance(data, dict):
@@ -93,17 +105,18 @@ def ga_rows(record, name):
     status = data.get('status', 'missing')
     if status != 'ok':
         return status, []
-    dimensions = GA_REPORTS[name]
     rows = data.get('rows', [])
     if not isinstance(rows, list) or not rows:
         return 'unavailable', []
-    if any(not isinstance(row, (list, tuple)) or len(row) != 2
-           or not keys_valid(row[0], dimensions) or not numbers_valid(row[1], 1 if name == 'hours' else 2)
-           or (name != 'hours' and row[1][1] > row[1][0]) for row in rows):
+    if not all(valid_ga_row(row, dimensions, metric_count) for row in rows):
         return 'unavailable', []
     if name == 'hours' and any(not re.fullmatch(r'(?:[01][0-9]|2[0-3])', keys[0]) for keys, _ in rows):
         return 'unavailable', []
     return ('retained' if data.get('latest_status') else 'ok'), rows
+
+
+def ga_rows(record, name):
+    return stored_ga_rows(record, name, GA_REPORTS[name], 1 if name == 'hours' else len(GA_METRICS))
 
 
 def search_rows(record, name):
@@ -133,7 +146,8 @@ def search_rows(record, name):
     return ('retained' if data.get('latest_status') else 'ok'), result
 
 
-def summarize_rows(daily, name, extract, metrics):
+def summarize_rows(daily, name, extract, metrics, *, row_limit=100):
+    """集計の母数は常に全区分。画面用の表示件数だけを制限する。"""
     counts = {'ok': 0, 'no_rows': 0, 'limited': 0, 'unavailable': 0, 'missing': 0, 'retained': 0}
     totals = {}
     for _, record in daily:
@@ -151,7 +165,7 @@ def summarize_rows(daily, name, extract, metrics):
     sorted_rows = sorted(totals.items(), key=lambda item: (-item[1][0], item[0]))
     return {'days': counts, 'total': sum(values[0] for values in totals.values()),
             'rows': [{'keys': list(keys), **dict(zip(metrics, values))}
-                     for keys, values in sorted_rows[:100]],
+                     for keys, values in sorted_rows[:row_limit]],
             'row_count': len(totals)}
 
 
@@ -181,6 +195,7 @@ def weekday_hours(daily):
 def build_profile(history, origin, ga_end, search_end):
     """全日を保存しながら、画面には直近7日・28日の集計を送る。"""
     from measurement_policy import ga4_comparison_start
+    from traffic_quality import build_quality
     comparison_start = ga4_comparison_start(history, origin)
     ga_daily = [(day, profile_record(history, day, origin, 'ga4') if not comparison_start or day >= comparison_start else {})
                 for day in calendar(ga_end, 28)]
@@ -194,6 +209,6 @@ def build_profile(history, origin, ga_end, search_end):
         periods[str(length)] = {
             'length': length, 'ga_start': ga_daily[-length][0].isoformat(), 'ga_end': ga_end.isoformat(),
             'search_start': search_daily[-length][0].isoformat(), 'search_end': search_end.isoformat(),
-            'ga': ga, 'search': search, 'timing': timing,
+            'ga': ga, 'search': search, 'timing': timing, 'quality': build_quality(ga_daily, length),
         }
     return {'periods': periods}

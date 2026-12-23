@@ -1,4 +1,5 @@
 // 認証済み管理者の確認状態。既存の問い合わせ・分析DBを利用する。
+import { contactTitle, SOURCE_LABELS } from './contact-display.mjs';
 const ANALYTICS_KINDS = ['audience', 'actions', 'system', 'improvements'];
 const KINDS = ['contacts', 'people', ...ANALYTICS_KINDS];
 const keyPattern = /^[a-zA-Z0-9_.:-]{1,160}$/;
@@ -6,7 +7,7 @@ const validKey = value => typeof value === 'string' && keyPattern.test(value);
 const identity = item => JSON.stringify([item.kind, item.key, item.revision]);
 
 const CONTACT_QUERIES = {
-  contacts: ["SELECT c.id AS key, c.subject AS title, c.received_at AS observed_on FROM contacts c WHERE c.status IN ('new','in_progress')", 'c'],
+  contacts: ["SELECT c.id AS key, c.subject AS title, c.source, c.received_at AS observed_on FROM contacts c WHERE c.status IN ('new','in_progress')", 'c'],
   people: ["SELECT p.id AS key, p.name AS title, p.created_at AS observed_on FROM people p WHERE 1=1", 'p'],
 };
 const contactSql = kind => {
@@ -17,7 +18,8 @@ const contactSql = kind => {
 async function contactItems(db, kind) {
   const result = await db.prepare(contactSql(kind) + ' ORDER BY observed_on DESC, key').bind(kind).all();
   return (result.results ?? []).map(row => ({
-    kind, key: row.key, revision: '1', title: row.title || (kind === 'contacts' ? '問い合わせ' : '連絡者'),
+    kind, key: row.key, revision: '1', title: kind === 'contacts' ? contactTitle({ subject: row.title, source: row.source }) : row.title || '（名前なし）',
+    ...(kind === 'contacts' ? { source_label: SOURCE_LABELS[row.source] ?? row.source ?? '不明' } : {}),
     observed_on: row.observed_on,
   }));
 }

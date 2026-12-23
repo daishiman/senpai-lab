@@ -345,7 +345,7 @@ class InsightsTest(unittest.TestCase):
         improvements = [{'period_end': '2026-11-15', 'status': 'updated', 'path': '/services/', 'next_evaluation': '2026-12-06', 'effect': None,
                          'recommendation_id': 'ctr-11111111'},
                         {'period_end': '2026-11-08', 'status': 'updated', 'path': '/', 'next_evaluation': '2026-11-29',
-                         'recommendation_id': 'cta-home',
+                         'recommendation_id': 'cta-home', 'publication_verified_at': '2026-11-08T10:00:00+09:00',
                          'effect': {'baseline_rate': 0.05, 'observed_rate': 0.03, 'difference': -0.02, 'observation_end': '2026-11-29'}},
                         {'period_end': '2026-11-01', 'status': 'updated', 'path': '/', 'next_evaluation': '2099-01-01', 'effect': None}]
         status = {'configured': ['GA4'], 'ai_enabled': False, 'auto_reload_off_confirmed': False}
@@ -363,6 +363,14 @@ class InsightsTest(unittest.TestCase):
         self.assertIn('form-journey-observe', candidates(1, 0))
         self.assertIn('form-journey-review', candidates(7, 2))
         self.assertNotIn('form-journey-review', candidates(7, 6))
+
+    def test_unverified_publication_is_not_a_measured_regression(self):
+        items = self.candidates(improvements=[{
+            'period_end': '2026-11-08', 'status': 'updated', 'path': '/',
+            'next_evaluation': '2026-11-29', 'recommendation_id': 'cta-home',
+            'effect': {'baseline_rate': 0.05, 'observed_rate': 0.03, 'difference': -0.02},
+        }])
+        self.assertNotIn('revisit-2026-11-08', items)
 
     def test_candidates_turn_each_observation_into_a_concrete_action(self):
         items = self.candidates()

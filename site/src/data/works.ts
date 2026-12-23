@@ -12,9 +12,8 @@ export interface WorkPhoto {
 
 export type WorkGroup = 'hyogo-ai' | 'akashi-ai-lab' | 'practice'
 
-export interface Work {
+interface WorkFields {
   id: string
-  group: WorkGroup
   category: string
   title: string
   announcementTitle?: string
@@ -30,6 +29,12 @@ export interface Work {
   references: EvidenceId[]
   photos?: WorkPhoto[]
 }
+
+// 分類は公開する説明文から推定せず、実績の性質を独立した属性として保存する。
+export type Work = WorkFields & (
+  { group: 'practice'; practiceKind: 'company' | 'community' | 'own' }
+  | { group: Exclude<WorkGroup, 'practice'>; practiceKind?: never }
+)
 
 export const hyogoTalkPhoto: WorkPhoto = {
   src: '/images/hyogo-ai-talk.webp',
@@ -200,6 +205,7 @@ export const works: Work[] = [
   {
     id: 'ai-adoption-industry-experience',
     group: 'practice',
+    practiceKind: 'company',
     category: '支援実績',
     title: 'AI導入・業務改善支援の実績',
     services: ['ai-adoption'],
@@ -209,6 +215,7 @@ export const works: Work[] = [
   {
     id: 'minutes-adoption',
     group: 'practice',
+    practiceKind: 'company',
     category: '導入支援実績',
     title: '面談・会議の議事録作成をAIで効率化',
     services: ['ai-adoption'],
@@ -223,6 +230,7 @@ export const works: Work[] = [
   {
     id: 'dispatch-sheet-digitization',
     group: 'practice',
+    practiceKind: 'company',
     category: '業務自動化の開発事例',
     title: '運送会社の手書き配車表をスマートフォンでデータ化',
     services: ['workflows'],
@@ -236,6 +244,7 @@ export const works: Work[] = [
   {
     id: 'ai-adoption-design-practice',
     group: 'practice',
+    practiceKind: 'company',
     category: '導入支援の設計・振り返り',
     title: '業務のヒアリングから利用後の改善につなげる仕組み',
     services: ['ai-adoption'],
@@ -250,6 +259,7 @@ export const works: Work[] = [
   {
     id: 'ai-training-industry-experience',
     group: 'practice',
+    practiceKind: 'company',
     category: '研修実績',
     title: 'AI研修の実績',
     services: ['training'],
@@ -259,6 +269,7 @@ export const works: Work[] = [
   {
     id: 'individual-training',
     group: 'practice',
+    practiceKind: 'company',
     category: '登壇・実践活動',
     title: '仕事の疑問を一人ずつ聞くAI研修',
     services: ['training'],
@@ -271,6 +282,7 @@ export const works: Work[] = [
   {
     id: 'akashi-training-announcements',
     group: 'practice',
+    practiceKind: 'community',
     category: '勉強会・地域メディア掲載',
     title: '明石商工会議所でのAI勉強会・質問会',
     services: ['training'],
@@ -290,6 +302,7 @@ export const works: Work[] = [
   {
     id: 'sns-writing',
     group: 'practice',
+    practiceKind: 'own',
     category: '自身の運用・公開発信',
     title: 'SNS原稿を作る仕組みの見直し',
     services: ['workflows'],
@@ -303,6 +316,7 @@ export const works: Work[] = [
   {
     id: 'minutes-workflow-practice',
     group: 'practice',
+    practiceKind: 'own',
     category: '自身の開発・運用',
     title: '会議の記録から議事録の共有までを自動化',
     services: ['workflows'],
@@ -317,6 +331,7 @@ export const works: Work[] = [
   {
     id: 'ai-evaluation-practice',
     group: 'practice',
+    practiceKind: 'own',
     category: '自身の開発・公開検証',
     title: 'AIの成果物を評価基準に沿って確認・改善する仕組み',
     services: ['workflows'],
@@ -331,6 +346,7 @@ export const works: Work[] = [
   {
     id: 'ai-task-workflow-practice',
     group: 'practice',
+    practiceKind: 'own',
     category: '自身の開発・公開検証',
     title: '複数の作業を順序立てて進めるAIの仕組み',
     services: ['workflows'],
@@ -344,6 +360,7 @@ export const works: Work[] = [
   {
     id: 'ai-knowledge-practice',
     group: 'practice',
+    practiceKind: 'own',
     category: '自身の運用・公開発信',
     title: 'AIが参照するナレッジ情報の矛盾を減らす運用',
     services: ['workflows'],
