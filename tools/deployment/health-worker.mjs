@@ -42,7 +42,8 @@ async function sitemapRoutes(response, origin) {
   const root = /^\s*(?:<\?xml\s+[^<>]*\?>\s*)?<urlset(?:\s+xmlns=(["'])http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9\1)?\s*>([\s\S]*)<\/urlset>\s*$/.exec(xml);
   if (!root) throw Error('サイトマップの形式');
   const entries = root[2].trim();
-  const entry = /<url>\s*<loc>\s*([^<>\s]+)\s*<\/loc>\s*<\/url>\s*/gy;
+  // 更新日（lastmod）は生成側が日付だけで出力する。巡回には使わず、形式だけを確認する。
+  const entry = /<url>\s*<loc>\s*([^<>\s]+)\s*<\/loc>\s*(?:<lastmod>\s*\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\s*<\/lastmod>\s*)?<\/url>\s*/gy;
   const routes = new Set();
   while (entry.lastIndex < entries.length) {
     const match = entry.exec(entries);

@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createContactFixtureDb, FIXTURE_CONTACTS, FIXTURE_PEOPLE } from './contact-fixture.mjs';
 import { getContactContext, handleContactStatus, handleManualContact, upsertContact, upsertLineEvent, markLineUnsent, updateLineProfile } from './contact-store.mjs';
 
@@ -13,6 +17,47 @@ test('フィクスチャDBが合成データ付きで作成される', () => {
   assert.equal(people.c, FIXTURE_PEOPLE.length);
   const events = db.prepare('SELECT COUNT(*) as c FROM line_events').first();
   assert.equal(events.c, 3);
+});
+
+function temporaryDb(t) {
+  const folder = mkdtempSync(join(tmpdir(), 'contact-fixture-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  return join(folder, 'contacts.sqlite');
+}
+const migrationNames = sqliteDb => sqliteDb.prepare('SELECT name FROM fixture_migrations ORDER BY name').all().map(row => row.name);
+
+test('永続DBは何度開いてもデータを保ち、同じマイグレーションを繰り返さない', t => {
+  const path = temporaryDb(t);
+  const first = createContactFixtureDb(path);
+  const names = migrationNames(first.sqliteDb);
+  assert.ok(names.includes('0006_admin_review_ack.sql'));
+  first.sqliteDb.prepare("INSERT INTO people (id, name, first_contact_at, last_contact_at) VALUES ('kept', '保持する人', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')").run();
+  first.sqliteDb.close();
+  for (const seed of [false, true]) {
+    const next = createContactFixtureDb(path, { seed });
+    assert.deepEqual(migrationNames(next.sqliteDb), names);
+    assert.equal(next.sqliteDb.prepare('SELECT COUNT(*) AS c FROM people').get().c, FIXTURE_PEOPLE.length + 1);
+    assert.equal(next.sqliteDb.prepare('SELECT COUNT(*) AS c FROM contacts').get().c, FIXTURE_CONTACTS.length);
+    next.sqliteDb.close();
+  }
+});
+
+test('適用記録のない以前のDBは不足分だけ移行し、途中まで変更されたDBは壊さず止める', t => {
+  const path = temporaryDb(t);
+  const { sqliteDb: old } = createContactFixtureDb(path);
+  old.exec('DROP TABLE fixture_migrations; DROP TABLE admin_review_ack');
+  old.close();
+  const { sqliteDb: migrated } = createContactFixtureDb(path, { seed: false });
+  assert.equal(migrationNames(migrated).length, 6);
+  assert.ok(migrated.prepare("SELECT 1 FROM sqlite_master WHERE name = 'admin_review_ack'").get());
+  assert.equal(migrated.prepare('SELECT COUNT(*) AS c FROM contacts').get().c, FIXTURE_CONTACTS.length);
+  migrated.exec("DROP TABLE fixture_migrations; ALTER TABLE admin_login_send_limit DROP COLUMN last_outcome");
+  migrated.close();
+  assert.throws(() => createContactFixtureDb(path, { seed: false }), /duplicate column name/);
+  const broken = new DatabaseSync(path);
+  assert.equal(migrationNames(broken).includes('0005_admin_login_delivery.sql'), false);
+  assert.equal(broken.prepare("SELECT 1 FROM pragma_table_info('admin_login_send_limit') WHERE name = 'last_outcome'").get(), undefined);
+  broken.close();
 });
 
 // ---- getContactContext: overview ----

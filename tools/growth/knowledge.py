@@ -1,6 +1,7 @@
 """公開サイトの集計・改善履歴をリポジトリ内の非公開領域に蓄積する。"""
 
 from datetime import date, timedelta
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -29,6 +30,20 @@ def save(path, value):
 def safe_path(value):
     """URLからquery/fragmentを落として、GA4ページパスだけを残す。"""
     return str(value).split('?', 1)[0].split('#', 1)[0]
+
+
+@lru_cache(maxsize=1)
+def public_paths():
+    """原稿から得た公開ページのパス。長いページ名を個人識別値と取り違えないために使う。"""
+    source = ROOT / 'site/src'
+    try:
+        pages = {'/' + path.relative_to(source / 'pages').with_suffix('').as_posix()
+                 for path in (source / 'pages').rglob('*.astro') if '[' not in path.name}
+        slugs = set(re.findall(r"^    slug: '([a-z0-9-]+)',$", (source / 'data/articles.ts').read_text(), re.M))
+        slugs |= {item['slug'] for item in json.loads((source / 'data/weekly-readings.json').read_text()) if item.get('slug')}
+    except (OSError, ValueError):
+        return frozenset()  # 一覧を読めない場合は、伏せる側に倒す。
+    return frozenset(pages | {f'/articles/{slug}' for slug in slugs})
 
 
 def safe_destination(value, origin=None):
@@ -61,6 +76,9 @@ def safe_destination(value, origin=None):
             return None
     except ValueError:
         return None
+    # 自サイトの公開ページと完全に一致するパスは、個人情報ではない。
+    if destination.rstrip('/') in public_paths():
+        return destination
     segments = []
     for segment in destination.split('/'):
         try:

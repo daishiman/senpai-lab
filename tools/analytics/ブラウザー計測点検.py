@@ -10,6 +10,9 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 
+LONG_PUBLIC_PATH = "/customer-harassment-policy/"  # 伏せ字の規則（英数字とハイフン24文字以上）に当たる公開ページ
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -152,6 +155,16 @@ def check_links(page, url):
     generic = page.locator('.site-footer a[href="/faq/"]').first
     generic.click()
     assert event_parameters(page, "site_link_click").get("link_destination") == "/faq/"
+    # 長い公開ページ名は残し、同じ長さでも公開ページにないパスは伏せる。
+    generic_link = generic.element_handle()
+    for href, expected in ((LONG_PUBLIC_PATH, LONG_PUBLIC_PATH), ("/articles/" + "a" * 30 + "/", "/articles/:redacted/"),
+                           ("https://example.test" + LONG_PUBLIC_PATH, "https://example.test/:redacted/")):
+        actual = generic_link.evaluate("""(link, href) => {
+          link.href = href;
+          link.click();
+          return Array.from(window.dataLayer).filter(item => item[0] === 'event' && item[1] === 'site_link_click').at(-1)[2].link_destination;
+        }""", href)
+        assert actual == expected, (href, actual, expected)
     # フッターに到達してもSNSを二重に表示しない。狭い画面ではフッター側の全SNSを使える。
     footer_social = page.locator('.footer-brand > .social-links')
     dock_youtube = page.locator('.social-dock a[data-publication-channel="youtube"]')
@@ -287,6 +300,11 @@ def check_form_journey(browser, url, width):
         form.click()
         expect_once(page, "consultation_form_click")
         assert event_parameters(page, "consultation_form_click").get("page_referrer") == url + "/services/workflows/"
+        page.goto(url + LONG_PUBLIC_PATH, wait_until="load")
+        page.locator('a[href="/contact/"]').first.click()
+        page.wait_for_url(url + "/contact/")
+        form.click()
+        assert event_parameters(page, "consultation_form_click").get("page_referrer") == url + LONG_PUBLIC_PATH
         page.locator('[data-analytics]').evaluate("(settings) => { settings.open = true }")
         page.locator('[data-analytics-choice="deny"]').click()
         form.click()

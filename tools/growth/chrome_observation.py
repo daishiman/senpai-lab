@@ -2,6 +2,7 @@
 """仕事用ChromeとのNative Messaging。Chrome拡張が取得した公開検索だけを受け渡す。"""
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,11 @@ from uuid import uuid4
 HOST = 'com.senpai.search_observations'
 PROVIDERS = {'google', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-web', 'grok-web', 'bing', 'copilot-web'}
 JOB_ID = re.compile(r'[a-f0-9]{32}')
+BUILD = re.compile(r'[0-9.]{1,20}-[a-f0-9]{12}')
 ROW_LEASE = 190
+RELOAD_RETRY = 3600
+EXTENSION_SOURCE = Path(__file__).resolve().parent / 'chrome-observation-extension'
+STALE_EXTENSION = '仕事用Chromeの検索観測は更新前の版で動作中です。chrome://extensions で一度だけ再読み込みしてください'
 NO_SOURCE = "回答は確認しましたがWeb検索表示または引用元URLを確認できません"
 DIAGNOSTICS = {
     'tab-open-unconfirmed': '検索タブ作成未確認',
@@ -57,6 +62,56 @@ def locked(root):
         yield
 
 
+def extension_files(key, source=EXTENSION_SOURCE):
+    """導入するファイル一式。版の識別子は中身から作り、番号の上げ忘れでも更新を検出する。"""
+    worker = (source / 'worker.js').read_text(encoding='utf-8')
+    manifest = json.loads((source / 'manifest.json').read_text(encoding='utf-8'))
+    digest = hashlib.sha256((worker + json.dumps(manifest, sort_keys=True)).encode()).hexdigest()[:12]
+    return worker, {**manifest, 'version_name': f'{manifest["version"]}-{digest}', 'key': key}
+
+
+def write_extension(folder, worker, manifest):
+    # 版の識別子を持つmanifestを最後に置き、途中の状態を新しい版と見なさない。
+    temporary = folder / f'.worker.js.{uuid4().hex}'
+    try:
+        temporary.write_text(worker, encoding='utf-8')
+        temporary.replace(folder / 'worker.js')
+    finally:
+        temporary.unlink(missing_ok=True)
+    write(folder / 'manifest.json', manifest)
+
+
+def sync_extension(root, source=EXTENSION_SOURCE):
+    """導入済みの拡張機能を現在のソースへそろえる。権限が変わる更新は本人の導入操作に残す。"""
+    folder = root / 'extension'
+    installed = read(folder / 'manifest.json', {})
+    if not installed.get('key'):
+        return False
+    worker, manifest = extension_files(installed['key'], source)
+    if installed == manifest or any(installed.get(name) != manifest.get(name) for name in ('permissions', 'host_permissions')):
+        return False
+    write_extension(folder, worker, manifest)
+    return True
+
+
+def stale_extension(root, heartbeat):
+    """接続中の拡張機能が、導入済みの版と違うか。"""
+    expected = read(root / 'extension/manifest.json', {}).get('version_name')
+    return bool(expected and heartbeat.get('at') and heartbeat.get('build') != expected)
+
+
+def reload_requested(root, build, now):
+    """再読み込みに対応した版だけに、同じ更新について1時間に1回まで指示する。"""
+    expected = read(root / 'extension/manifest.json', {}).get('version_name')
+    if not build or not expected or build == expected:
+        return False
+    requested = read(root / 'reload.json', {})
+    if requested.get('build') == expected and now - requested.get('at', 0) < RELOAD_RETRY:
+        return False
+    write(root / 'reload.json', {'build': expected, 'at': now})
+    return True
+
+
 def finish(state, detail):
     state.update(status='partial', detail=detail, claim=None)
 
@@ -82,7 +137,12 @@ def handle(root, message, now=None):
     action = message.get('action')
     with locked(root):
         if action == 'poll':
-            write(root / 'heartbeat.json', {'at': now})
+            build = message.get('build')
+            build = build if isinstance(build, str) and BUILD.fullmatch(build) else None
+            write(root / 'heartbeat.json', {'at': now, 'build': build})
+            claims = [read(job / 'state.json', {}).get('claim') or {} for job in (root / 'jobs').iterdir()]
+            if not any(claim.get('expires', 0) > now for claim in claims) and reload_requested(root, build, now):
+                return {'reload': True}
             for job_dir in sorted((root / 'jobs').iterdir(), key=lambda path: path.stat().st_mtime):
                 if not JOB_ID.fullmatch(job_dir.name) or not job_dir.is_dir():
                     continue
@@ -157,6 +217,7 @@ def run_request(root, provider, texts, deadline_seconds, checkpoint):
     """ブラウザの部分成功を保存し、未接続時は長時間止まらずに既存補完へ渡す。"""
     if not texts:
         return {'status': 'ok', 'records': [], 'detail': '観測対象なし'}
+    sync_extension(root)
     job_dir = root / 'jobs' / uuid4().hex
     job_dir.mkdir(mode=0o700, parents=True)
     started = time()
@@ -201,6 +262,8 @@ def run_request(root, provider, texts, deadline_seconds, checkpoint):
     diagnostics = failure_diagnostics(latest)
     if diagnostics:
         latest['detail'] += '（段階別確認: ' + diagnostics + '）'
+    if latest['status'] != 'ok' and stale_extension(root, read(root / 'heartbeat.json', {})):
+        latest['detail'] += '（' + STALE_EXTENSION + '）'
     return latest
 
 

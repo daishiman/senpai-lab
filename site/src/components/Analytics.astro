@@ -1,13 +1,21 @@
 ---
 import SiteLink from './SiteLink.astro'
+import { articlePath, articles } from '../data/articles'
+import { safeInterestDestination } from '../lib/interest'
+import { servicePath, servicesInDisplayOrder } from '../lib/site-data'
 interface Props {
   measurementId: string
 }
 
 const { measurementId } = Astro.props
+// 伏せ字の規則が識別子と見なす長いページ名だけを、公開ページとしてブラウザーへ渡す。
+const pages = Object.keys(import.meta.glob('../pages/**/*.astro')).filter(file => !file.includes('['))
+  .map(file => file.replace(/^\.\.\/pages/, '').replace(/(?:\/index)?\.astro$/, '/'))
+const publicPaths = [...pages, ...articles.map(article => articlePath(article.slug)), ...servicesInDisplayOrder.map(service => servicePath(service.slug))]
+  .filter(path => safeInterestDestination(path, Astro.url.href) !== path)
 ---
 
-<details id="analytics-settings" class="frame analytics" data-analytics={measurementId} hidden>
+<details id="analytics-settings" class="frame analytics" data-analytics={measurementId} data-public-paths={JSON.stringify(publicPaths)} hidden>
   <summary>アクセス計測の設定<span data-analytics-status></span></summary>
   <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。日本国内からの閲覧では計測が有効になります。いつでも停止できます。<br />詳しくは<SiteLink href="/privacy/">プライバシーポリシー</SiteLink>をご覧ください。</p>
   <div class="choices" role="group" aria-label="アクセス計測" aria-describedby="analytics-description">
@@ -28,6 +36,7 @@ const { measurementId } = Astro.props
     const storageKey = 'analytics-consent'
     const regionStorageKey = 'analytics-default-region'
     const measurementId = id
+    const publicPaths = new Set<string>(JSON.parse(settings.dataset.publicPaths ?? '[]'))
     const disabledKey = `ga-disable-${measurementId}`
     const w: Window & { dataLayer?: IArguments[] } = window
     const choices = [...settings.querySelectorAll<HTMLButtonElement>('[data-analytics-choice]')]
@@ -89,7 +98,7 @@ const { measurementId } = Astro.props
     const interest = createInterestRecorder((event, parameters) => {
       if (parameters) gtag('event', event, parameters)
       else gtag('event', event)
-    }, canRecordVisibleContent)
+    }, canRecordVisibleContent, publicPaths)
 
     function isPublicationChannel(channel: string | undefined): channel is PublicationChannel {
       return !!channel && Object.hasOwn(publicationDomains, channel)
@@ -243,7 +252,7 @@ const { measurementId } = Astro.props
     function recordFormClick(link: HTMLAnchorElement) {
       if (link.dataset.contactChannel !== 'google-form') return
       // 相談ページの直前の自社ページをイベントにだけ付ける。外部URL、クエリ、個人識別値は送らない。
-      const previous = document.referrer && safeInterestDestination(document.referrer, location.href)
+      const previous = document.referrer && safeInterestDestination(document.referrer, location.href, publicPaths)
       const referrer = previous && /^\/(?:[a-z0-9-]+\/)*$/.test(previous)
         && !/^\/(?:admin|api)\//.test(previous) ? location.origin + previous : ''
       gtag('event', interestCatalog.formClickEvent, { page_referrer: referrer })
@@ -268,7 +277,7 @@ const { measurementId } = Astro.props
       if (!(link instanceof HTMLAnchorElement)) return
       const tracked = interest.click(link)
       if (!tracked && canRecordVisibleContent()) {
-        const destination = safeInterestDestination(link.href, location.href)
+        const destination = safeInterestDestination(link.href, location.href, publicPaths)
         if (destination) gtag('event', 'site_link_click', { link_destination: destination })
       }
 

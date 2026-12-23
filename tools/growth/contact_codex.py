@@ -13,7 +13,7 @@ from integration_http import request_json
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
-from ai_review import included_allowance, subscription_env
+from ai_review import included_allowance, launcher, subscription_env
 from monitor_common import write_json
 
 ENDPOINT = 'https://senpai-lab.com/api/contact/ai-draft-worker'
@@ -78,7 +78,7 @@ def generate_draft(data):
                    '-c', 'model_reasoning_effort="low"', '-c', 'web_search="disabled"',
                    '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'apps',
                    '--disable', 'plugins', '--disable', 'fast_mode', '--disable', 'ultrafast_mode',
-                   '--output-schema', str(schema), '-o', str(output), '-']
+                   *launcher.codex_files(output, schema), '-']
         try:
             result = subprocess.run(command, input=PROMPT + '\n\n入力JSON:\n' + json.dumps(data, ensure_ascii=False),
                                     text=True, env=subscription_env(), stdout=subprocess.DEVNULL,

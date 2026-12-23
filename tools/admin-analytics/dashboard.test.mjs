@@ -51,6 +51,9 @@ test('本番公開の点検結果と過去の自動更新履歴を独立して�
   let html = page(input, 'system');
   assert.match(html, /本番サイトの公開状況[\s\S]*?最終点検で正常[\s\S]*?34ページ正常/);
   assert.match(html, /自動更新の公開履歴[\s\S]*?保留中[\s\S]*?2026-12-19・当時の自動公開保留/);
+  input.insights.system.release = {status:'resolved', date:'2026-12-19', detail:'2026-12-23に未公開の更新がないことを確認'};
+  html = page(input, 'system');
+  assert.match(html, /自動更新の公開履歴[\s\S]*?保留は解消済み[\s\S]*?2026-12-19・2026-12-23に未公開の更新がないことを確認/);
   input.history.monitoring.latest.checks[0].status = 'fail';
   html = page(input, 'system');
   assert.match(html, /本番サイトの公開状況[\s\S]*?最終点検で失敗/);

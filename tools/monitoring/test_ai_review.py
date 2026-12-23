@@ -168,6 +168,19 @@ class AIReviewTest(unittest.TestCase):
         self.assertFalse([item for item in launcher.codex_args(False, effort="low", writable=["/private/x"])
                           if "writable_roots" in item])
 
+    def test_codex_files_resolve_linked_parent_but_not_linked_file(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            real = root / "実体"
+            real.mkdir()
+            link = root / "リンク"
+            link.symlink_to(real, target_is_directory=True)
+            self.assertEqual(launcher.codex_files(link / "result.json", link / "schema.json"),
+                             ["--output-schema", str(real / "schema.json"), "-o", str(real / "result.json")])
+            self.assertEqual(launcher.codex_files(link / "result.json"), ["-o", str(real / "result.json")])
+            (real / "result.json").symlink_to(root / "別の場所.json")
+            self.assertEqual(launcher.codex_files(link / "result.json")[-1], str(real / "result.json"))
+
     def test_changed_dependency_or_test_requires_manual_review(self):
         for name in ("site/package-lock.json", "tools/aio/test_aio.py", "tools/site-quality/quality.py"):
             with self.subTest(path=name), TemporaryDirectory() as directory:

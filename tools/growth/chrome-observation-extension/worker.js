@@ -271,8 +271,14 @@ async function poll() {
   try {
     const profile = await chrome.identity.getProfileUserInfo({accountStatus: 'ANY'});
     if (!profile.email) return;
+    // 読み込み時の版を伝える。ファイルだけが新しくなった場合は、ホストの指示で自分自身を読み込み直す。
+    const build = chrome.runtime.getManifest().version_name || '';
     while (true) {
-      const reply = await chrome.runtime.sendNativeMessage(HOST, {action: 'poll', account: profile.email});
+      const reply = await chrome.runtime.sendNativeMessage(HOST, {action: 'poll', account: profile.email, build});
+      if (reply?.reload === true) {
+        chrome.runtime.reload();
+        break;
+      }
       if (!reply?.task) break;
       const task = reply.task;
       let result;

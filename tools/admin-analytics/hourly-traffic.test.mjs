@@ -211,6 +211,21 @@ test('管理用・外部・クエリ・符号化された危険なパスを拒�
   assert.doesNotMatch(JSON.stringify(excluded), /999999/);
 });
 
+test('伏せ字・対象外の行が同じ時間帯に複数あっても、特定できるページの速報を止めない', async () => {
+  const hidden = ['/articles/:redacted/', '/articles/:redacted/', '/:redacted/', '/:redacted/', '(対象外)', '(対象外)'];
+  const value = await loadHourlyTraffic(envFor(record(report([
+    ...hidden.map(path => row('13', path, 999999)), row('13', '/', 2)]))));
+  assert.equal(value.status, 'ok');
+  assert.equal(value.views, 2);
+  assert.deepEqual(value.pages.map(page => page.path), ['/']);
+  assert.doesNotMatch(JSON.stringify(value), /999999|redacted/);
+  // 伏せ字を含んでいても、危険なパスや不正な指標は従来どおり全体を拒否する。
+  for (const bad of [row('13', '/admin/:redacted/', 1), row('13', '/a:123/:redacted/', 1), row('13', '/a:redacted/', 1),
+    row('13', '//:redacted/', 1), row('13', '/:redacted/', -1)]) {
+    assert.equal((await loadHourlyTraffic(envFor(record(report([bad]))))).status, 'unavailable');
+  }
+});
+
 test('時間境界・行の順序・取得範囲を正しく扱い、日次や別スナップショットへ足さない', async () => {
   const source = record(report([row('14', '/', 2), row('12', '/', 999999), row('13', '/', 1)]));
   const value = await loadHourlyTraffic(envFor(source));

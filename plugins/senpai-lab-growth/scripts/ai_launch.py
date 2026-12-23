@@ -188,6 +188,19 @@ def codex_args(write, *, effort, writable=()):
     return args
 
 
+def codex_files(output, schema=None):
+    """Codex に渡す結果の保存先と出力形式の引数。親フォルダーは実体のパスにして渡す。
+
+    Codex は保存先の途中にシンボリックリンクがあると「Not a directory」で起動直後に終了する。
+    定期処理の knowledge/local はリンクなので、呼出元のパスをそのまま渡さない。
+    ファイル自体がリンクのときは解決せず、Codex の拒否に任せる。
+    """
+    def real(path):
+        path = Path(path)
+        return str(path.parent.resolve() / path.name)
+    return [*(['--output-schema', real(schema)] if schema is not None else []), '-o', real(output)]
+
+
 def os_sandbox():
     """Codex の書き込みの閉じ込めに使う OS の隔離があるか。確かめられるのは macOS の sandbox-exec だけ。"""
     return sys.platform == 'darwin' and SANDBOX_EXEC.is_file()

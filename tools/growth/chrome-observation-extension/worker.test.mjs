@@ -7,9 +7,11 @@ const worker = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
 const NO_SOURCE = '回答は確認しましたがWeb検索表示または引用元URLを確認できません';
 const body = '公開検索で取得した回答の検査用本文。'.repeat(8);
 
-function browser(observation, {tabError = false} = {}) {
+function browser(observation, {tabError = false, account, replies = [], build = '1.2.0-0123456789ab'} = {}) {
   let time = 0;
   const closed = [];
+  const sent = [];
+  const reloads = [];
   const event = {addListener() {}};
   const context = vm.createContext({
     URLSearchParams,
@@ -23,12 +25,17 @@ function browser(observation, {tabError = false} = {}) {
       },
       scripting: {async executeScript({args: [operation, argument]}) { return [{result: observation(operation, argument)}]; }},
       alarms: {async get() { return true; }, onAlarm: event},
-      runtime: {onStartup: event, onInstalled: event},
-      identity: {async getProfileUserInfo() { return {}; }},
+      runtime: {
+        onStartup: event, onInstalled: event,
+        getManifest: () => ({version_name: build}),
+        reload() { reloads.push(sent.length); },
+        async sendNativeMessage(host, message) { sent.push(message); return replies.shift() ?? {}; },
+      },
+      identity: {async getProfileUserInfo() { return account ? {email: account} : {}; }},
     },
   });
   vm.runInContext(worker, context);
-  return {context, closed};
+  return {context, closed, sent, reloads};
 }
 
 async function expectFailure(observation, diagnostic, {provider = 'chatgpt-web', message, tabError = false} = {}) {
@@ -88,4 +95,19 @@ test('引用を確認した回答だけ成功し、既存の引用展開も動�
 
 test('ブラウザからの例外文に含まれる情報を返さない', async () => {
   await expectFailure(() => { throw new Error('private-account@example.com'); }, 'input-unconfirmed', {message: '検索画面の操作を確認できません'});
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('読み込み時の版を伝え、更新の指示を受けたときだけ質問せずに自分自身を読み込み直す', async () => {
+  const updated = browser(() => ({}), {account: 'work@example.com', replies: [{reload: true}, {task: {provider: 'google'}}]});
+  await settle();
+  assert.deepEqual(updated.sent.map(({action, build}) => [action, build]), [['poll', '1.2.0-0123456789ab']]);
+  assert.deepEqual(updated.reloads, [1]);
+  for (const reply of [{}, {reload: 'yes'}]) {
+    const current = browser(() => ({}), {account: 'work@example.com', replies: [reply]});
+    await settle();
+    assert.equal(current.sent.length, 1);
+    assert.deepEqual(current.reloads, []);
+  }
 });

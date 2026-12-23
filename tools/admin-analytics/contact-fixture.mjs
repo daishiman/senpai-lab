@@ -135,6 +135,26 @@ function insertFixtureData(d1) {
   }
 }
 
+// 永続DBを開き直しても、適用済みのマイグレーションを繰り返さない。
+function applyMigrations(sqliteDb) {
+  sqliteDb.exec('CREATE TABLE IF NOT EXISTS fixture_migrations (name TEXT PRIMARY KEY)');
+  const applied = new Set(sqliteDb.prepare('SELECT name FROM fixture_migrations').all().map(row => row.name));
+  for (const file of readdirSync(MIGRATIONS).filter(name => name.endsWith('.sql')).sort()) {
+    if (applied.has(file)) continue;
+    const sql = readFileSync(join(MIGRATIONS, file), 'utf8');
+    // 適用記録を持たない以前のDBは、追加先の列がすべてあれば適用済みとする。
+    const added = [...sql.matchAll(/^ALTER TABLE (\w+) ADD COLUMN (\w+)/gm)];
+    const present = added.length > 0 && added.every(([, table, column]) =>
+      sqliteDb.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column));
+    sqliteDb.exec('BEGIN');
+    try {
+      if (!present) sqliteDb.exec(sql);
+      sqliteDb.prepare('INSERT INTO fixture_migrations (name) VALUES (?)').run(file);
+      sqliteDb.exec('COMMIT');
+    } catch (error) { sqliteDb.exec('ROLLBACK'); throw error; }
+  }
+}
+
 // ---- 公開 API ----
 
 /**
@@ -147,9 +167,7 @@ export function createContactFixtureDb(filePath, { seed = true } = {}) {
   const sqliteDb = filePath ? new DatabaseSync(filePath) : new DatabaseSync(':memory:');
 
   // 本番と同じ版管理マイグレーションを順番に適用する。
-  for (const file of readdirSync(MIGRATIONS).filter(name => name.endsWith('.sql')).sort()) {
-    sqliteDb.exec(readFileSync(join(MIGRATIONS, file), 'utf8'));
-  }
+  applyMigrations(sqliteDb);
   sqliteDb.exec('PRAGMA foreign_keys=ON');
 
   const d1 = createD1Wrapper(sqliteDb);

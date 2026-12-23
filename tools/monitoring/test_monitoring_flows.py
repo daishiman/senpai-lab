@@ -526,6 +526,19 @@ class AllowanceAndCommandTest(IsolatedTest):
         output.touch()
         self.assertFalse(ai_review.codex_run(self.root, "点検", output))
 
+    def test_codex_run_writes_through_linked_history_folder(self):
+        real = self.folder / "実体"
+        real.mkdir()
+        link = self.folder / "リンク"
+        link.symlink_to(real, target_is_directory=True)
+        (link / "result.json").write_text("{}", encoding="utf-8")
+        self.popen.side_effect = None
+        self.popen.return_value = MagicMock(returncode=0)
+        self.assertTrue(ai_review.codex_run(self.root, "点検", link / "result.json", schema=link / "schema.json"))
+        cmd = self.popen.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("-o") + 1], str(real.resolve() / "result.json"))
+        self.assertEqual(cmd[cmd.index("--output-schema") + 1], str(real.resolve() / "schema.json"))
+
     def test_codex_timeout_terminates_process_group_then_kills(self):
         proc = MagicMock(pid=12345)
         proc.communicate.side_effect = subprocess.TimeoutExpired("codex", 240)

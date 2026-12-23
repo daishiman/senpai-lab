@@ -73,15 +73,18 @@ class EvidenceReviewTest(unittest.TestCase):
 
     def test_provider_commands_and_structured_output(self):
         with TemporaryDirectory() as folder:
-            step = Path(folder)
+            step = Path(folder) / 'リンク'
+            real = Path(folder).resolve() / '実体'
+            real.mkdir()
+            step.symlink_to(real, target_is_directory=True)
             schema, prompt, output = (step / name for name in ('schema.json', 'prompt.txt', 'raw.json'))
             schema.write_text('{}', encoding='utf-8')
             with patch.object(review.launcher, 'codex_args', return_value=['codex', 'exec']) as codex_args:
                 command = review.command('codex', prompt, schema, output)
             codex_args.assert_called_once_with(False, effort='medium')
             self.assertEqual(command[:2], ['codex', 'exec'])
-            self.assertIn('--output-schema', command)
-            self.assertIn(str(output), command)
+            self.assertEqual(command[command.index('--output-schema') + 1], str(real / 'schema.json'))
+            self.assertEqual(command[command.index('-o') + 1], str(real / 'raw.json'))
             self.assertEqual(command[-1], '-')
             claude = review.command('claude', prompt, schema, output)
             self.assertEqual(claude[0], 'claude')

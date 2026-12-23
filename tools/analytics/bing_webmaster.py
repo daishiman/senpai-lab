@@ -131,9 +131,10 @@ def api_get(method, authorization, site_url=None, opener=official_open):
 
 
 def api_day(value):
-    match = re.fullmatch(r'/Date\((-?\d+)([+-])(\d{2})(\d{2})\)/', str(value))
+    # 時差は付く場合と付かない場合がある。付かない日付はUTCの0時を指す。
+    match = re.fullmatch(r'/Date\((-?\d+)(?:([+-])(\d{2})(\d{2}))?\)/', str(value))
     if match:
-        offset = timedelta(hours=int(match[3]), minutes=int(match[4])) * (1 if match[2] == '+' else -1)
+        offset = timedelta(hours=int(match[3] or 0), minutes=int(match[4] or 0)) * (-1 if match[2] == '-' else 1)
         return datetime.fromtimestamp(int(match[1]) / 1000, timezone(offset)).date().isoformat()
     return date.fromisoformat(str(value)).isoformat()
 

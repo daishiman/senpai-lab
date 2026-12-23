@@ -236,6 +236,13 @@ class InsightsTest(unittest.TestCase):
         write(self.history / 'releases' / '2026-12-19.json', {'status': 'pending', 'detail': '自動公開保留'})
         release = insights.system_status(self.history, self.private, ['GA4'], analysis)['release']
         self.assertEqual(release, {'status': 'pending', 'detail': '自動公開保留', 'date': '2026-12-19'})
+        for resolution, expected in (({'status': 'no_unpublished_changes', 'checked_at': '2026-12-23T10:30:00+09:00'}, 'resolved'),
+                                     ({'status': 'unknown'}, 'pending'), ('壊れた記録', 'pending')):
+            write(self.history / 'releases' / '2026-12-19.json', {'status': 'pending', 'detail': '自動公開保留', 'resolution': resolution})
+            release = insights.system_status(self.history, self.private, ['GA4'], analysis)['release']
+            self.assertEqual((release['status'], release['date']), (expected, '2026-12-19'))
+            self.assertIn('自動公開保留', release['detail'])
+            self.assertEqual('2026-12-23に未公開の更新がない' in release['detail'], expected == 'resolved')
         self.assertTrue(status['ai_enabled'] and status['auto_reload_off_confirmed'])
         self.assertEqual(status['days'], {'ga4': 5})
 
@@ -660,6 +667,21 @@ class InsightsTest(unittest.TestCase):
                 result=insights.build(ORIGIN,END,{'scopes':{},'opportunities':[],'traffic':[]},
                      configured=[],private=self.private,history=self.history,root=self.root,observation_day=END)
                 self.assertEqual('search-observation-plan-update' in {row['id'] for row in result['recommendations']},expected)
+
+    def test_unobserved_weekly_aio_is_replaced_only_after_daily_migration(self):
+        write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
+        (self.history / 'aio/intraday').mkdir(parents=True, exist_ok=True)
+        observed = {'end': '2026-12-20', 'status': 'ok', 'detail': '観測済み', 'questions': [], 'history': []}
+        waiting = {'end': None, 'status': 'pending', 'detail': '初回の観測待ち', 'questions': [], 'history': []}
+        for enabled, summary, expected in ((True, waiting, 'not_applicable'), (False, waiting, 'pending'), (True, observed, 'ok')):
+            with patch.object(insights, 'search_cycle_settings', return_value={'enabled': enabled}), \
+                 patch.object(insights, 'aio_summary', return_value=dict(summary)), \
+                 patch.object(insights, 'search_cycle_candidates', return_value=[]), \
+                 patch.object(insights, 'search_cycle_summary', return_value={'plan': {'version': 'new'}, 'runs': []}):
+                aio = insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []}, configured=[],
+                                     private=self.private, history=self.history, root=self.root, observation_day=END)['aio']
+            self.assertEqual(aio['status'], expected)
+            self.assertEqual('移行済み' in aio['detail'], expected == 'not_applicable')
 
     def test_disabled_search_does_not_recommend_observation(self):
         write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
