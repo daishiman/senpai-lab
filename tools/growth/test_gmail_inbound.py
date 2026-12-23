@@ -50,6 +50,13 @@ class CoreTest(unittest.TestCase):
             self.assertIsInstance(make.call_args.args[0], integration_http.NoRedirect)
             self.assertEqual(opener.open.call_args.args[0].get_method(), 'POST')
             self.assertEqual(opener.open.call_args.kwargs['timeout'], 25)
+            sent = opener.open.call_args.args[0]
+            self.assertEqual(sent.get_header('User-agent'), integration_http.USER_AGENT)
+            self.assertNotIn('urllib', sent.get_header('User-agent').lower())
+            self.assertEqual(sent.get_header('X-secret'), 'example')
+            opener.open.return_value = BytesIO(b'{"ok":true}')
+            inbound.request_json('https://example.invalid', {'User-Agent': 'given/1.0'})
+            self.assertEqual(opener.open.call_args.args[0].get_header('User-agent'), 'given/1.0')
             opener.open.return_value = BytesIO(b'[]')
             with self.assertRaises(ValueError):
                 inbound.request_json('https://example.invalid', {})
