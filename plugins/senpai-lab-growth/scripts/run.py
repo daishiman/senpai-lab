@@ -447,6 +447,8 @@ def main():
             from measurements import diagnose, diagnosis_configuration, refresh_bing
             refresh_bing(HISTORY, PRIVATE, origin, now)
             sync_hourly_measurements()
+            from release import settle_pending
+            settle_pending(HISTORY, now)
             try:
                 diagnosis = diagnose(root, origin, settings, now)
             except (OSError, ValueError, KeyError, TypeError, ImportError, AttributeError) as error:

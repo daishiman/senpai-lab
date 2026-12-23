@@ -43,10 +43,10 @@ const ratio = (part, whole) => finite(part) && finite(whole) && whole > 0 ? part
 const points = value => finite(value) ? `${change(Math.round(value * 1000) / 10)}pt` : '—';
 
 // 状態は記録ごとに文言だけ変え、色と記号は「良い・注意・問題」の段階でそろえる。
-const TONE = { updated: 'good', published: 'good', submitted: 'good', pending: 'warning', awaiting_push: 'warning', preparing: 'warning', skipped: 'neutral', rejected: 'serious', failed: 'critical' };
+const TONE = { updated: 'good', published: 'good', submitted: 'good', resolved: 'good', pending: 'warning', awaiting_push: 'warning', preparing: 'warning', skipped: 'neutral', rejected: 'serious', failed: 'critical' };
 const READING = { updated: '公開済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '停止' };
 const IMPROVEMENT = { updated: 'ローカル反映済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '失敗' };
-const RELEASE = { published: '公開確認済み', submitted: 'PR作成済み', awaiting_push: '送信待ち', preparing: 'コミット準備中', pending: '保留中', failed: '失敗' };
+const RELEASE = { published: '公開確認済み', submitted: 'PR作成済み', awaiting_push: '送信待ち', preparing: 'コミット準備中', pending: '保留中', resolved: '保留は解消済み', failed: '失敗' };
 const AUTOMATION = { auto: 'good', semi: 'warning', manual: 'serious' };
 const EFFORT = { small: '工数 小', medium: '工数 中', large: '工数 大' };
 const state = (status, labels) => badge(TONE[status] ?? 'neutral', labels[status] ?? '記録なし');

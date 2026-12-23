@@ -43,6 +43,12 @@ function safePath(value) {
   return pageKey(value);
 }
 
+// 収集時に対象外とした行と、個人情報の可能性がある部分を伏せた行。どのページかを特定できない。
+function unattributed(value) {
+  return value === '(対象外)' || (typeof value === 'string' && value.split('/').includes(':redacted') &&
+    safePath(value.split('/').map(part => part === ':redacted' ? 'redacted' : part).join('/')) !== null);
+}
+
 async function decode(payload) {
   requireValid(typeof payload === 'string' && payload.length <= MAX_ENCODED + 100);
   const packet = JSON.parse(payload);
@@ -111,12 +117,13 @@ function aggregate(record, stored, rules) {
     // 過去の対象外パスや指標が、有効期間の速報を止めることを防ぐ。
     if (time < from) continue;
     const path = safePath(rawPath);
-    requireValid((path !== null || rawPath === '(対象外)') && count(values[0]) &&
+    requireValid((path !== null || unattributed(rawPath)) && count(values[0]) &&
       typeof values[1] === 'number' && Number.isFinite(values[1]) && values[1] >= 0 && count(values[2]));
+    // 別々のページが同じ表記にまとまるため、同じ時間帯に複数行あっても重複とは限らない。
+    if (!path) continue;
     const key = JSON.stringify([at, rawPath]);
     requireValid(!seen.has(key));
     seen.add(key);
-    if (!path) continue;
     const previous = pages.get(path) ?? {path, views: 0, first_hour: at, last_hour: at, hours: new Set()};
     previous.views += values[0];
     views += values[0];

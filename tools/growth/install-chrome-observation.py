@@ -8,13 +8,12 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import shlex
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from chrome_observation import HOST, read, write
+from chrome_observation import HOST, extension_files, read, write, write_extension
 
 
 def install(root, account, manifest_dir):
@@ -25,7 +24,6 @@ def install(root, account, manifest_dir):
     extension.mkdir(exist_ok=True, mode=0o700)
     source = Path(__file__).resolve().parent
     previous = read(extension / 'manifest.json', {})
-    manifest = json.loads((source / 'chrome-observation-extension/manifest.json').read_text())
     key = previous.get('key')
     if not key:
         # Chrome拡張の同一オリジンを再インストール後も保持する。署名用秘密鍵は公開鍵を生成した後に廃棄する。
@@ -34,12 +32,10 @@ def install(root, account, manifest_dir):
             subprocess.run(['openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', str(private)], check=True, capture_output=True)
             public = subprocess.run(['openssl', 'pkey', '-in', str(private), '-pubout', '-outform', 'DER'], check=True, capture_output=True).stdout
             key = base64.b64encode(public).decode('ascii')
-    manifest['key'] = key
     public = base64.b64decode(key, validate=True)
     identifier = ''.join(chr(ord('a') + int(char, 16)) for char in hashlib.sha256(public).hexdigest()[:32])
     origin = f'chrome-extension://{identifier}/'
-    shutil.copyfile(source / 'chrome-observation-extension/worker.js', extension / 'worker.js')
-    write(extension / 'manifest.json', manifest)
+    write_extension(extension, *extension_files(key))
     write(root / 'config.json', {'account': account, 'extension_origin': origin})
     host = root / 'native-host'
     # ホストはログインシェルのPATHやPlaywrightに依存せず、ローカル実行スクリプトだけを起動する。
@@ -63,7 +59,7 @@ def main():
     print('仕事用Chromeの chrome://extensions/ でデベロッパーモードを有効にし、「パッケージ化されていない拡張機能を読み込む」を選択してください。')
     print(f'フォルダ: {extension}')
     print(f'拡張機能ID: {identifier}')
-    print('すでに読み込んだ拡張機能は再読み込みしてください。')
+    print('1.2.0より前の版を読み込んでいる場合だけ、一度手動で再読み込みしてください。以後の更新は自動で反映します。')
 
 
 if __name__ == '__main__':

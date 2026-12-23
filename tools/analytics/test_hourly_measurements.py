@@ -119,6 +119,20 @@ class HourlyTests(TestCase):
         self.assertEqual(hourly.clean_path('/admin/record', CONFIG['origin']), '(対象外)')
         self.assertEqual(hourly.clean_path('https://other.invalid/a', CONFIG['origin']), '(対象外)')
 
+    def test_long_public_pages_stay_distinct_but_unknown_long_values_are_hidden(self):
+        origin = CONFIG['origin']
+        public = ['/articles/ai-business-efficiency-examples/', '/articles/parent-child-ai-game-workshop/',
+                  '/articles/weekly-workflows-2026-12-21/', '/anti-social-forces-policy/', '/customer-harassment-policy/']
+        for path in public:
+            self.assertEqual(hourly.clean_path(path, origin), path)
+            self.assertEqual(hourly.clean_path(origin + path + '?email=private', origin), path)
+            self.assertEqual(hourly.clean_path(path.rstrip('/'), origin), path.rstrip('/'))
+        token = 'abcdefghijklmnopqrstuvwxyz'
+        self.assertEqual(hourly.clean_path(f'/articles/{token}/', origin), '/articles/:redacted/')
+        self.assertEqual(hourly.clean_path(f'{public[0]}{token}/', origin), '/articles/:redacted/:redacted/')
+        self.assertEqual(hourly.safe_destination('https://other.invalid' + public[0], origin),
+                         'https://other.invalid/articles/:redacted/')
+
     def test_invalid_columns_and_other_site(self):
         def bad(url, payload):
             result = fake_response(url, payload)

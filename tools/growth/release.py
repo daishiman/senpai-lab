@@ -16,6 +16,28 @@ def command(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=45).rstrip('\n')
 
 
+PUBLIC_FILES = ('site/src/data/weekly-readings.json', 'site/src/data/seo-overrides.json')
+
+
+def settle_pending(history, now):
+    """最新の保留について、未公開の更新が残っていない証拠を追記する。元の保留記録は変えない。"""
+    files = sorted((history / 'releases').glob('*.json'))
+    record = owner_interview.read(files[-1]) if files else None
+    if not isinstance(record, dict) or record.get('status') != 'pending' or record.get('resolution'):
+        return False
+    # 保留した作業場所そのものを確かめる。記録のない旧形式は、現在の作業場所で確かめる。
+    checkout = record.get('checkout') or str(ROOT)
+    try:
+        base = subprocess.check_output(['git', 'rev-parse', '--verify', 'origin/main'], cwd=checkout, text=True, timeout=15, stderr=subprocess.DEVNULL).strip()
+        same = subprocess.run(['git', 'diff', '--quiet', base, '--', *PUBLIC_FILES], cwd=checkout, timeout=15, stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if not same:
+        return False
+    save(files[-1], {**record, 'resolution': {'status': 'no_unpublished_changes', 'checked_at': now.isoformat(), 'base': base}})
+    return True
+
+
 def clean_start():
     try:
         return command('git', 'branch', '--show-current') == 'main' and not command('git', 'status', '--porcelain')
@@ -68,7 +90,7 @@ def release(start_clean, origin, day, *, daily=False):
     metadata = {}
     def record(status, detail, **extra):
         path = daily_release_path(HISTORY, day) if daily else HISTORY / 'releases' / f'{day}.json'
-        save(path, {'status': status, 'detail': detail, **({'origin': origin, 'date': str(day)} if daily else {}), **metadata, **extra})
+        save(path, {'status': status, 'detail': detail, **({'origin': origin, 'date': str(day)} if daily else {}), **({'checkout': str(ROOT)} if status == 'pending' else {}), **metadata, **extra})
         print(detail)
 
     if not start_clean:

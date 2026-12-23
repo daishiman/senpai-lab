@@ -452,7 +452,7 @@ def command(root, agent, phase, folder, ws, tmp=None):
     # Codex は OS の隔離で守る。$TMPDIR と /tmp は書ける場所から外し、改善のときは担当専用の一時フォルダーだけ足す。
     writable = [tmp] if write and tmp else []
     return [*launcher.codex_args(write, effort='medium', writable=writable), '--skip-git-repo-check',
-            '-C', str(ws), '--output-schema', str(schema), '-o', str(folder / 'raw.json'), '-']
+            '-C', str(ws), *launcher.codex_files(folder / 'raw.json', schema), '-']
 
 
 def structured(agent, raw):

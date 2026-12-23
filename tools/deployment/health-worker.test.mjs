@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runHealth } from './health-worker.mjs';
+import { makeSitemap } from '../../site/scripts/search-feeds.mjs';
 
 const INTERVAL_MS=30*60*1000;
 const CORE_PAGES=['/','/services/','/contact/'];
@@ -111,10 +112,30 @@ test('Pagesの先行配信は独自ドメインのサイトマップを照合し
   await assert.rejects(runHealth({scheduledTime:0},{...env,PUBLIC_ORIGIN:'https://other.pages.dev'},source),/公開先と正規URL/);
 });
 
+test('サイト側が生成する更新日付き・更新日なしの混在したサイトマップを巡回に使う',async()=>{
+  const {env}=fixture();
+  const paths=[...CORE_PAGES,'/articles/dated/','/articles/undated/'];
+  // 監視用に書いた見本ではなく生成側の出力を通し、形式の変更で監視だけが止まることを防ぐ。
+  const xml=makeSitemap(paths.map(path=>({path})),env.PUBLIC_ORIGIN,[{path:'/articles/dated/',lastmod:'2026-12-22'}],
+    [{path:'/services/',date:'2026-12-21',reason:'本文の変更'}]);
+  assert.equal(xml.match(/<lastmod>/g).length,2);
+  const result=await runHealth({scheduledTime:0},env,async url=>url.endsWith('/sitemap.xml')
+    ? new Response(xml,{headers:{'Content-Type':'application/xml'}}):normalResponse(url,env.PUBLIC_ORIGIN));
+  assert.equal(result.status,'success');
+  assert.equal(result.coverage.sitemap_pages,paths.length);
+  assert.ok(result.checks.some(check=>check.label==='/articles/dated/'));
+});
+
 test('不正・過大なサイトマップや取得失敗は巡回を中止して固定点検と失敗記録を維持する',async()=>{
   const {env,writes}=fixture();
   const wrap=text=>new Response(text,{headers:{'Content-Type':'text/xml'}});
+  const extra=tags=>()=>wrap(`<urlset>${CORE_PAGES.map(path=>`<url><loc>${env.PUBLIC_ORIGIN+path}</loc>${tags}</url>`).join('')}</urlset>`);
   const bad=[
+    extra('<lastmod></lastmod>'),
+    extra('<lastmod>2026-13-01</lastmod>'),
+    extra('<lastmod>昨日</lastmod>'),
+    extra('<lastmod>2026-12-22</lastmod><lastmod>2026-12-22</lastmod>'),
+    extra('<image>private</image>'),
     ()=>sitemap(env.PUBLIC_ORIGIN,[...CORE_PAGES,'/ok/','/../admin/']),
     ()=>sitemap(env.PUBLIC_ORIGIN,[...CORE_PAGES,'/api/test/']),
     ()=>sitemap(env.PUBLIC_ORIGIN,[...CORE_PAGES,'/admin/analytics/']),

@@ -39,6 +39,15 @@ class BingWebmasterTest(unittest.TestCase):
         self.assertIsNone(record['search']['clicks'])
         self.assertGreaterEqual(len(list((self.history / 'bing-webmaster/snapshots').glob('*.json'))), 2)
 
+    def test_api_day_accepts_official_date_with_or_without_offset(self):
+        for value, expected in (('/Date(1797724800000)/', '2026-12-20'), ('/Date(1316156400000-0700)/', '2011-09-16'),
+                                ('/Date(1797692400000+0900)/', '2026-12-20'), ('2011-09-18', '2011-09-18')):
+            with self.subTest(value=value):
+                self.assertEqual(bing.api_day(value), expected)
+        for value in ('/Date()/', '/Date(1797724800000+09)/', '/Date(1797724800000+)/', '/Date(1797724800000)', '', None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                bing.api_day(value)
+
     def test_official_api_only_persists_target_property_and_separate_traffic(self):
         (self.private / 'bing-webmaster-api-key').write_text('SYNTHETIC_KEY')
         calls = []

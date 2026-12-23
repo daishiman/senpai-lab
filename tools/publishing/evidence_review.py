@@ -87,7 +87,7 @@ def batches(corpus):
 def command(provider, prompt, schema, output):
     schema_text = schema.read_text(encoding='utf-8')
     if provider == 'codex':
-        return [*launcher.codex_args(False, effort='medium'), '--skip-git-repo-check', '--output-schema', str(schema), '-o', str(output), '-']
+        return [*launcher.codex_args(False, effort='medium'), '--skip-git-repo-check', *launcher.codex_files(output, schema), '-']
     if provider == 'claude':
         return ['claude', '-p', '--model', 'sonnet', '--output-format', 'json', '--json-schema', schema_text,
                 '--no-session-persistence', '--setting-sources', 'project', '--strict-mcp-config', '--tools', '']

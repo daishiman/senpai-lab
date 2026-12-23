@@ -1,6 +1,7 @@
 import catalog from '../data/interest.json'
 
-export function safeInterestDestination(href: string, base: string) {
+// publicPaths はビルド時に確定した自サイトの公開ページ。完全一致する場合だけ、長いページ名を識別子と見なさない。
+export function safeInterestDestination(href: string, base: string, publicPaths: ReadonlySet<string> = new Set()) {
   let target: URL
   try {
     target = new URL(href, base)
@@ -10,6 +11,9 @@ export function safeInterestDestination(href: string, base: string) {
   if (target.protocol === 'mailto:') return 'mailto:'
   if (target.protocol === 'tel:') return 'tel:'
   if (target.protocol !== 'http:' && target.protocol !== 'https:') return undefined
+
+  const internal = target.origin === new URL(base).origin
+  if (internal && publicPaths.has(target.pathname)) return target.pathname
 
   const path = target.pathname.split('/').map(segment => {
     let decoded = segment
@@ -22,10 +26,10 @@ export function safeInterestDestination(href: string, base: string) {
     return containsPersonalValue ? ':redacted' : segment.slice(0, 100)
   }).join('/').slice(0, 240)
 
-  return target.origin === new URL(base).origin ? path : `${target.origin}${path}`
+  return internal ? path : `${target.origin}${path}`
 }
 
-export function createInterestRecorder(record: (event: string, parameters?: Record<string, string>) => void, allowed: () => boolean) {
+export function createInterestRecorder(record: (event: string, parameters?: Record<string, string>) => void, allowed: () => boolean, publicPaths: ReadonlySet<string> = new Set()) {
   const shownLinks = new Set<string>()
   const clickedLinks = new Set<string>()
   const shownSections = new Set<string>()
@@ -58,7 +62,7 @@ export function createInterestRecorder(record: (event: string, parameters?: Reco
     if (!key) return false
     if (clickedLinks.has(key)) return true
     clickedLinks.add(key)
-    const destination = safeInterestDestination(link.href, location.href)
+    const destination = safeInterestDestination(link.href, location.href, publicPaths)
     record(`interest_click_${key}`, destination ? { link_destination: destination } : undefined)
     return true
   }

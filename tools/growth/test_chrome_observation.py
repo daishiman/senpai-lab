@@ -235,5 +235,76 @@ class ChromeObservationTest(unittest.TestCase):
                 installer.main()
 
 
+    def install_extension(self, **changes):
+        """現在のソースから導入した状態を作り、必要な項目だけ旧版に変える。"""
+        folder = self.root / 'extension'
+        folder.mkdir(exist_ok=True)
+        worker, manifest = bridge.extension_files('PUBLICKEY')
+        bridge.write_extension(folder, worker, {**manifest, **changes})
+        return folder, manifest['version_name']
+
+    def test_extension_files_follow_source_and_keep_permission_changes_manual(self):
+        self.assertFalse(bridge.sync_extension(self.root))  # 未導入なら作らない
+        self.assertFalse((self.root / 'extension').exists())
+        folder, current = self.install_extension(version_name='1.1.1')
+        (folder / 'worker.js').write_text('// 旧版')
+        self.assertRegex(current, bridge.BUILD)
+        self.assertTrue(bridge.sync_extension(self.root))
+        self.assertEqual((folder / 'worker.js').read_text(), (bridge.EXTENSION_SOURCE / 'worker.js').read_text())
+        installed = bridge.read(folder / 'manifest.json')
+        self.assertEqual((installed['key'], installed['version_name']), ('PUBLICKEY', current))
+        self.assertEqual({path.name for path in folder.iterdir()}, {'worker.js', 'manifest.json'})
+        self.assertFalse(bridge.sync_extension(self.root))
+        for name in ('permissions', 'host_permissions'):
+            self.install_extension(**{'version_name': '1.1.1', name: ['tabs']})
+            self.assertFalse(bridge.sync_extension(self.root), name)
+            self.assertEqual(bridge.read(folder / 'manifest.json')['version_name'], '1.1.1')
+
+    def test_build_changes_with_worker_even_when_version_number_is_unchanged(self):
+        source = self.root / 'source'
+        source.mkdir()
+        (source / 'manifest.json').write_text((bridge.EXTENSION_SOURCE / 'manifest.json').read_text())
+        (source / 'worker.js').write_text('// 変更後')
+        changed = bridge.extension_files('PUBLICKEY', source)[1]
+        current = bridge.extension_files('PUBLICKEY')[1]
+        self.assertEqual(changed['version'], current['version'])
+        self.assertNotEqual(changed['version_name'], current['version_name'])
+
+    def test_old_build_reloads_before_claiming_and_at_most_once_an_hour(self):
+        current = self.install_extension()[1]
+        old = '1.1.9-' + 'a' * 12
+        self.assertEqual(self.message('poll', now=10, build=old), {'reload': True})
+        self.assertIsNone(bridge.read(self.job / 'state.json')['claim'])
+        # 読み込み直しても版が変わらない場合は、繰り返さず観測を続ける。
+        task = self.message('poll', now=11, build=old)['task']
+        self.assertEqual(self.message('poll', now=11 + bridge.RELOAD_RETRY, build=old), {'reload': True})
+        self.assertEqual(task['text'], '明石 AI')
+        self.assertEqual(bridge.read(self.root / 'heartbeat.json')['build'], old)
+        self.message('poll', now=20, build=current)
+        self.assertEqual(bridge.read(self.root / 'heartbeat.json')['build'], current)
+
+    def test_reload_waits_for_running_question_and_skips_current_or_unsupported_build(self):
+        current = self.install_extension()[1]
+        self.assertIn('task', self.message('poll', now=1, build=current))
+        self.assertEqual(self.message('poll', now=2, build='1.1.9-' + 'a' * 12), {})  # 質問の実行中
+        self.assertFalse((self.root / 'reload.json').exists())
+        for build in (None, '', '1.1.1', ['x'], '../' + 'a' * 12):
+            self.assertNotIn('reload', self.message('poll', now=400, build=build))
+            self.assertIsNone(bridge.read(self.root / 'heartbeat.json')['build'])
+
+    def test_failure_names_outdated_extension_only_when_it_is_connected_and_old(self):
+        current = self.install_extension()[1]
+        for build, expected in ((None, True), (current, False)):
+            def poll(seconds):
+                task = self.message('poll', now=bridge.time(), build=build).get('task')
+                if task:
+                    self.result(task, {'error': '本人確認'}, now=bridge.time())
+            with patch.object(bridge, 'sleep', side_effect=poll):
+                state = bridge.run_request(self.root, 'google', ['質問A'], 60, lambda rows: None)
+            self.assertEqual(state['status'], 'partial')
+            self.assertEqual(bridge.STALE_EXTENSION in state['detail'], expected)
+        self.assertFalse(bridge.stale_extension(self.root, {}))
+
+
 if __name__=='__main__':
     unittest.main()

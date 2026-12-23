@@ -1,7 +1,8 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,7 +10,7 @@ from unittest.mock import patch
 
 import knowledge
 from improve import Page, validate
-from release import release
+from release import release, settle_pending
 
 
 class GrowthTest(unittest.TestCase):
@@ -257,6 +258,43 @@ class GrowthTest(unittest.TestCase):
             release(False, 'https://example.com', date(2026, 12, 19))
             shell.assert_not_called()
             self.assertEqual(record.call_args.args[1]['status'], 'pending')
+            self.assertTrue(record.call_args.args[1]['checkout'])
+
+    def test_pending_release_settles_only_with_evidence_from_its_own_checkout(self):
+        now = datetime(2026, 12, 23, 10, 30)
+        with TemporaryDirectory() as folder:
+            history, repo = Path(folder) / 'history', Path(folder) / 'repo'
+            public = repo / 'site/src/data/weekly-readings.json'
+            public.parent.mkdir(parents=True)
+            public.write_text('[]')
+            public.with_name('seo-overrides.json').write_text('{}')
+            def git(*args):
+                subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args], cwd=repo, check=True, capture_output=True)
+            git('init', '-q')
+            git('add', '.')
+            git('commit', '-qm', 'base')
+            path = history / 'releases/2026-12-20.json'
+            pending = {'status': 'pending', 'detail': '当時の理由', 'checkout': str(repo)}
+            self.assertFalse(settle_pending(history, now))  # 記録なし
+            with patch.object(knowledge, 'HISTORY', history):
+                knowledge.save(path, pending)
+                self.assertFalse(settle_pending(history, now))  # origin/main を確認できない
+                git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+                public.write_text('[1]')
+                self.assertFalse(settle_pending(history, now))  # 未公開の更新が残る
+                self.assertEqual(json.loads(path.read_text()), pending)
+                public.write_text('[]')
+                self.assertTrue(settle_pending(history, now))
+                record = json.loads(path.read_text())
+                self.assertEqual({key: record[key] for key in pending}, pending)
+                self.assertEqual(record['resolution']['status'], 'no_unpublished_changes')
+                self.assertEqual(record['resolution']['checked_at'], now.isoformat())
+                self.assertFalse(settle_pending(history, now))  # 解消済みは書き換えない
+                knowledge.save(path, {**pending, 'checkout': str(repo / 'missing')})
+                self.assertFalse(settle_pending(history, now))
+                knowledge.save(history / 'releases/2026-12-21.json', {'status': 'submitted'})
+                knowledge.save(path, pending)
+                self.assertFalse(settle_pending(history, now))  # 最新が保留でなければ触らない
 
 
 if __name__ == '__main__':

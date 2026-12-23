@@ -422,10 +422,16 @@ def system_status(history, private, configured, analysis, *, today=None):
     release_files = sorted(history.glob('releases/*.json'))
     release = (load(release_files[-1], {}) or {}) if release_files else {}
     release_date = release.get('date') or (release_files[-1].stem[:10] if release_files else None)
+    release_status, release_detail = release.get('status'), release.get('detail')
+    resolution = release.get('resolution')
+    if release_status == 'pending' and isinstance(resolution, dict) and resolution.get('status') == 'no_unpublished_changes':
+        # 当時の保留理由を残したまま、公開対象が公開済みの内容と一致したことを示す。
+        release_status = 'resolved'
+        release_detail = f"{str(resolution.get('checked_at', ''))[:10]}に未公開の更新がないことを確認（当時の理由：{release_detail}）"
     result = {'configured': list(configured),
             'ai_enabled': settings.get('ai_enabled') is True, 'auto_reload_off_confirmed': settings.get('auto_reload_off_confirmed') is True,
             'collection': {key: collection.get(key) for key in ('date', 'detail', 'exit_code', 'admin_sync')},
-            'release': {**{key: release.get(key) for key in ('status', 'detail')}, 'date': release_date},
+            'release': {'status': release_status, 'detail': release_detail, 'date': release_date},
             'days': {name: 7 - len(scope.get('missing', [])) for name, scope in analysis.get('scopes', {}).items()}}
     if ga_start := analysis.get('scopes', {}).get('ga4', {}).get('comparison_start'):
         result['ga4_comparison_start'] = ga_start
@@ -1176,6 +1182,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     day = observation_day or date.today()
     daily_enabled = search_cycle_settings(private).get('enabled') is True
     if daily_enabled or (history / 'aio/intraday').is_dir():
+        if daily_enabled and aio['status'] == 'pending' and not aio['questions']:
+            # 観測前に移行した週次記録の「待機」を、現在の待ち状態として出し続けない。
+            aio.update(end=None, status='not_applicable', detail='週次の定点質問は、1日3回の検索観測へ移行済みです。現在の結果は各検索媒体の観測欄で確認できます。')
         aio['cycle'] = compact_search_cycle(search_cycle_summary(history, origin, day, root))
     interviews = [{key: row.get(key) for key in ('id', 'kind', 'target', 'purpose', 'questions', 'status', 'created_at')}
                   for row in list_requests(history) if row.get('status') == 'pending']
