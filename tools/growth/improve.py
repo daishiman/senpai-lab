@@ -396,7 +396,7 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
         return
     if daily:
         from search_rounds import select_improvement
-        target, reason = select_improvement(candidates, daily['signals'], analysis)
+        target, reason = select_improvement(candidates, daily['signals'], analysis, history, end)
         save(run_dir / 'selection.json', {'selected': target['id'], 'path': target['path'], 'reason': reason,
                                           'candidates': [row['id'] for row in candidates]})
     else:

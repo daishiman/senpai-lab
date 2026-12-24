@@ -52,11 +52,15 @@ def _connections(history, now):
         if (rows.get(FALLBACK_OF.get(provider)) or {}).get('state') == 'ok':
             continue
         action = row.get('required_action')
+        # 保留した回は前回の確認結果を保つため、過ぎた予定時刻は次の定点に直して示す。
+        probe = connection_state.moment(row.get('next_probe_at'))
+        if probe and probe <= now:
+            probe = connection_state.next_probe(now, row.get('reason_code'), provider)
         result[f'connection:{provider}'] = entry(
             'owner' if action else 'wait' if row.get('reason_code') == 'quota' else 'auto',
             f'{provider} の観測', f'{row.get("reason") or "未取得"}（{row.get("observed", 0)}/{row.get("planned", 0)}件）',
             action or '次の定点検索で、もう一度確かめる', reason=row.get('reason_code'), evidence_at=row.get('checked_at'),
-            resume_when=row.get('next_probe_at'), provider=provider)
+            resume_when=probe.isoformat() if probe else None, provider=provider)
     return result
 
 

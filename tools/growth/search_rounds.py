@@ -1214,8 +1214,31 @@ def aggregate_metrics(analysis, path):
     return result
 
 
-def select_improvement(candidates, signals, analysis):
-    """相談導線の実測後退、本人指定の重点語、優先地域と証拠の一致を踏まえて採用理由を決める。"""
+JUDGMENT_DAYS = 7
+
+
+def recent_judgments(history, day):
+    """見送り・不採用と判断した記録。ページを更新した後は、更新前の判断を数えない。"""
+    updated = {}
+    for row in history:
+        if row.get('status') == 'updated' and row.get('path'):
+            updated[row['path']] = max(updated.get(row['path'], ''), row.get('recorded_at') or '')
+    since = (day - timedelta(days=JUDGMENT_DAYS - 1)).isoformat()
+    return [row for row in history if row.get('status') in ('skipped', 'rejected') and row.get('recommendation_id')
+            and since <= (row.get('period_end') or '') <= day.isoformat()
+            and (row.get('recorded_at') or '') > updated.get(row.get('path'), '')]
+
+
+def select_improvement(candidates, signals, analysis, history=(), day=None):
+    """相談導線の実測後退、本人指定の重点語、優先地域と証拠の一致を踏まえて採用理由を決める。
+
+    同じ日に判断済みのページと、7日以内に判断済みの候補は後ろへ回す。除外はしないので、ほかに候補がなければ再び選ぶ。
+    """
+    judged = recent_judgments(history, day) if day else []
+    # 1つのページの説明文は候補が違っても同じ文なので、同じ日の判断は候補ではなくページと変更種別で数える。
+    def judged_today(target):
+        return sum(row['period_end'] == day.isoformat() and row.get('path') == target['path']
+                   and (row['recommendation_id'] == 'cta-home') == (target['scope'] == 'ga4') for row in judged)
     scores = []
     for index, target in enumerate(candidates):
         path = target['path']
@@ -1231,8 +1254,9 @@ def select_improvement(candidates, signals, analysis):
         primary_goal = identifier in RANKING_WEB_IDS or identifier in RANKING_QUESTION_IDS
         region = target.get('source', {}).get('region')
         region_priority = {'明石': 0, '兵庫県': 0, '神戸': 1}.get(region, 2)
-        reason = {'basis': sorted(scopes), 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region, 'primary_goal': primary_goal,
-                  'explanation': '実際の相談導線の低下を優先します。根拠のある検索改善候補は本人指定の業務効率化2語と対応AI質問を最重点にし、次いで明石・兵庫県、神戸、その他の順に、根拠の一致件数と検索意図を確認します。'}
-        scores.append(((target['scope'] == 'ga4', primary_goal, -region_priority, len(scopes), -priority, -index), target, reason))
+        repeated = (judged_today(target), sum(row['recommendation_id'] == target.get('id') for row in judged))
+        reason = {'basis': sorted(scopes), 'judged': {'page_today': repeated[0], 'candidate_recent': repeated[1]}, 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region, 'primary_goal': primary_goal,
+                  'explanation': '実際の相談導線の低下を優先します。根拠のある検索改善候補は本人指定の業務効率化2語と対応AI質問を最重点にし、次いで明石・兵庫県、神戸、その他の順に、根拠の一致件数と検索意図を確認します。同じ日に判断済みのページと最近判断済みの候補は、ほかの候補の後に回します。'}
+        scores.append(((-repeated[0], -repeated[1], target['scope'] == 'ga4', primary_goal, -region_priority, len(scopes), -priority, -index), target, reason))
     _, target, reason = max(scores, key=lambda row: row[0])
     return target, reason

@@ -53,6 +53,12 @@ class ConnectionStateTest(unittest.TestCase):
         # 計画していない媒体と、終わっていない回からは状態を作らない。
         self.assertEqual(state.derive([round_record('bing', 0, 0), {**round_record('grok', 0, 5), 'finished_at': None}]), {})
 
+    def test_daily_provider_is_probed_only_at_its_daily_hour(self):
+        for at, expected in ((7, '2026-12-24T13:00:00+09:00'), (13, '2026-12-25T13:00:00+09:00'), (16, '2026-12-25T13:00:00+09:00')):
+            now = datetime(2026, 12, 24, at, tzinfo=JST)
+            self.assertEqual(state.next_probe(now, 'login', 'copilot-web').isoformat(), expected)
+        self.assertEqual(state.next_probe(datetime(2026, 12, 24, 13, 30, tzinfo=JST), 'login', 'google').isoformat(), '2026-12-24T19:00:00+09:00')
+
     def test_question_keys_do_not_leak_between_similar_providers(self):
         failures = {'gemini-Q305': '指定が必要', 'gemini-web': 'ログインが必要'}
         self.assertEqual(state.provider_reason(failures, 'gemini'), '指定が必要')

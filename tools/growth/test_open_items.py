@@ -54,6 +54,12 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(self.open(), {})
         self.assertEqual(self.resolution('evaluation:2026-12-24-07'), 'done')
 
+    def test_past_probe_time_is_replaced_with_the_next_slot(self):
+        self.connection()
+        key = 'connection:google-ai-mode'
+        self.assertEqual(self.open()[key]['resume_when'], '2026-12-24T13:00:00+09:00')
+        self.assertEqual(self.open(MORNING.replace(hour=14))[key]['resume_when'], '2026-12-24T19:00:00+09:00')
+
     def test_passed_rounds_become_missing_and_never_count_as_done(self):
         self.open()
         later = MORNING.replace(hour=14)
