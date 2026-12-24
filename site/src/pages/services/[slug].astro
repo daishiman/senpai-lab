@@ -19,7 +19,7 @@ import ToolPolicy from '../../components/ToolPolicy.astro'
 import { articleLink, articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { workPath, works } from '../../data/works'
-import { canonicalUrl, person, priceUnitLabels, servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { canonicalUrl, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 import { sentenceSegments } from '../../lib/phrase-text'
 import type { InferGetStaticPropsType } from 'astro'
 
@@ -72,7 +72,7 @@ const entity = {
   url: canonicalUrl(servicePath(service.slug)),
   areaServed: site.profile.serviceAreas.flatMap(area => area.places.map(place => ({ '@type': place.type, name: place.area }))),
   brand: { '@type': 'Brand', name: site.brand, url: canonicalUrl('/') },
-  provider: { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url },
+  provider: serviceProvider,
   availableChannel: { '@type': 'ServiceChannel', serviceUrl: canonicalUrl('/contact/') },
   audience: { '@type': 'BusinessAudience', audienceType: '企業・事業者' },
   offers: service.prices?.map(price => ({

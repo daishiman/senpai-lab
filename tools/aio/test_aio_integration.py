@@ -170,6 +170,8 @@ class PublicCheckVerifyTest(PublicCheckFixture):
             ("/", f'content="{ORIGIN}/og.png"', 'content="https://cdn.invalid/og.png"', "共有画像が同一オリジンにありません"),
             ("/", '<meta property="og:image:alt" content="画像">', "", "og:image:alt を1件設定"),
             ("/", '{"@type": "WebSite"}', '{"@type": "Thing"}', "WebSite の構造化データがありません"),
+            ("/", '{"@type": "WebSite"}', '{"@type": "WebSite", "publisher": {"address": {"@type": "PostalAddress", "streetAddress": "1-2-3"}}}',
+             "所在地の構造化データは市まで"),
             ("/articles/a/", '"@type": "Article"', '"@type": "Thing"', "Article の構造化データがありません"),
             ("/articles/a/", f'"{ORIGIN}/articles/"', f'"{ORIGIN}/wrong/"', "パンくずリストの階層"),
             ("/articles/a/", '"position": 1', '"position": 9', "パンくずリストの順番"),

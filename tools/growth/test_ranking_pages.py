@@ -88,6 +88,9 @@ class RankingPagesTest(unittest.TestCase):
         self.assertEqual(states['schema_address'], 'owner')
         self.assertEqual(states['subsidy'], 'excluded')
         self.assertEqual(states['section_voice'], 'uncommon')
+        # 所在地は市までを公開しているときだけ、構造化データの候補にする。
+        located = {path: {'content': [*page['content'], '所在地：兵庫県明石市']} for path, page in OWN.items()}
+        self.assertEqual(self.states(self.review(pages=located))['schema_address'], 'candidate')
         # 自社の公開文に裏付けがなければ、上位に多くても候補にしない。
         bare = {path: {'content': ['会社の案内']} for path in OWN}
         self.assertEqual(self.states(self.review(pages=bare))['h1_service'], 'owner')
