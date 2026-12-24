@@ -6,7 +6,7 @@ import { formatSiteDate } from '../lib/site-data'
 
 interface Props {
   channel: 'youtube' | 'note'
-  posts: { title: string; url: string; publishedAt: string }[]
+  posts: { title: string; url: string; publishedAt?: string }[]
 }
 const { channel, posts } = Astro.props
 const noteThumbnails = import.meta.glob<string>('../assets/note/*.jpg', { eager: true, query: '?url', import: 'default' })
@@ -21,7 +21,7 @@ const noteThumbnails = import.meta.glob<string>('../assets/note/*.jpg', { eager:
           {thumbnail && <img src={thumbnail} width="480" height="251" alt="" loading="lazy" decoding="async" />}
           <span class="note-description">
             <span class="note-title"><PhraseText text={post.title} /></span>
-            <time datetime={post.publishedAt}>{formatSiteDate(post.publishedAt)}</time>
+            {post.publishedAt && <time datetime={post.publishedAt}>{formatSiteDate(post.publishedAt)}</time>}
           </span>
         </SiteLink>
       )}

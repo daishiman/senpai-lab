@@ -44,3 +44,11 @@ test('閉じ記号や英数字を途中で分割しない', () => {
     assert.deepEqual(sentenceSegments(value), [value])
   }
 })
+
+test('期間や場所の数え方を途中で折り返さない', () => {
+  for (const [text, count] of [['AI導入は、使えるまでなぜ3か月以上かかるのか', '3か月'], ['短期間ではなく12ヶ月で考えます', '12ヶ月']]) {
+    const segments = phraseSegments(text)
+    assert.equal(segments.join(''), text)
+    assert.ok(segments.some(segment => segment.includes(count)), segments.join('|'))
+  }
+})

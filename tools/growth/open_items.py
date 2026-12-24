@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
+import article_queue
 import connection_state
 from monitor_common import JST, write_json
 from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
@@ -145,6 +146,29 @@ def _interviews(history, covered):
             if row['status'] == 'pending' and row['id'] not in covered and row['kind'] != 'daily-copy'}
 
 
+def _merged_interviews(history):
+    """公開用の変更が統合された本人確認のID。"""
+    return {approval.get('interview_id') for path in (history / 'releases').glob('*.json') for row in [_read(path, {})] if row.get('mergedAt')
+            for approval in (row.get('interview_authorizations') or {}).values()}
+
+
+def _drafts(history):
+    """本人が確認した原稿は、許可した時点ではなく、公開用の変更が統合されるまで未完了として残す。"""
+    merged, result = _merged_interviews(history), {}
+    for target, record in article_queue.approved_drafts(history).items():
+        if record['id'] in merged:
+            continue
+        saved = _read(history / 'readings' / target / 'status.json', {})
+        row = saved if saved.get('interview_id') == record['id'] and saved.get('recorded_at', '') > record['approval']['recorded_at'] else {}
+        returned = row.get('status') == 'rejected' or (row.get('status') == 'failed' and row.get('attempts', 1) >= article_queue.ATTEMPTS)
+        result[f'draft:{record["id"][:12]}'] = entry(
+            'owner' if returned else 'auto' if row.get('status') in ('updated', 'failed') else 'wait',
+            f'読みもの（{target}）の公開', row.get('detail') or article_queue.WAITING_REVIEW,
+            '確認の結果を読み、原稿を直して公開するかを決める' if returned else '毎朝8時に、別のAIの確認から公開までを続ける',
+            reason=row.get('status') or 'review-wait', evidence_at=row.get('recorded_at') or record['approval']['recorded_at'], interview_id=record['id'])
+    return result
+
+
 def _waiting(candidates):
     groups = {}
     for row in candidates.get('candidates', []):
@@ -207,7 +231,7 @@ def collect(history, now, extra=None):
     improvements = _improvements(history, candidates)
     rounds, missed = _rounds(history, now)
     covered = {row.get('interview_id') for row in improvements.values()}
-    items = {**_connections(history, now), **rounds, **improvements, **_interviews(history, covered), **_waiting(candidates),
+    items = {**_connections(history, now), **rounds, **improvements, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
              **_releases(history), **_others(history, now), **(extra or {})}
     return items, missed
 
@@ -232,6 +256,8 @@ def _resolution(history, key, now):
     if kind == 'release':
         row = _read(history / 'releases' / f'{name}-daily.json', {})
         return 'done' if row.get('status') == 'published' and row.get('admin_synced') else 'withdrawn'
+    if kind == 'draft':
+        return 'done' if any((identifier or '').startswith(name) for identifier in _merged_interviews(history)) else 'withdrawn'
     if kind == 'sync':
         return 'done' if _latest_sync(history).get('status') == '成功' else 'withdrawn'
     if kind == 'editorial':

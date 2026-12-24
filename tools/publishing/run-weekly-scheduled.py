@@ -16,7 +16,9 @@ sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'tools/growth'))
 from monitor_common import PRIVATE, write_json
 from reconcile import JST
-from operating_schedule import article_due, cycle_key, cycle_folder, improve_each_round
+from ai_review import included_allowance
+import article_queue
+from operating_schedule import cycle_key, cycle_folder, improve_each_round
 from release import require_release_authorizations, release_authorization_guard
 
 REPO = 'daishiman/senpai-lab'
@@ -298,9 +300,19 @@ def main():
         for path in records:
             if merge_article_pr(path):
                 return 0  # 復旧した記事と新規記事を同じ日に重ねない。
-        if not article_due(day):
+        readings = article_queue.published_readings(ROOT)
+        local = ROOT / 'knowledge/local'
+        if not article_queue.work_due(day, local, readings, PRIVATE):
             print('本日は読みものの編集予定日ではありません。')
             return 0
+        waiting = article_queue.waiting_draft(local, readings, PRIVATE)
+        if waiting:
+            permitted, detail = included_allowance()
+            if not permitted:
+                # 利用枠の回復待ちは故障ではない。毎朝の起動を失敗として知らせない。
+                article_queue.record_waiting(local, PRIVATE, waiting, detail)
+                print(f'{waiting["target"]} の読みもの: {article_queue.WAITING_REVIEW}{detail}')
+                return 0
         prepare_pages()
         subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
                         '--repo-root', str(ROOT), 'weekly', '--vault', str(args.vault), '--scheduled'], cwd=ROOT, check=True)

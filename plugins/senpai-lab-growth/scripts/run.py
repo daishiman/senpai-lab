@@ -234,8 +234,10 @@ def main():
         return int(db_stage(counts)[0] != 'ok')
 
     now = datetime.now(ZoneInfo('Asia/Tokyo'))
-    from operating_schedule import article_period, article_due
-    if args.command == 'weekly' and args.scheduled and not as_of and not article_due(now.date()):
+    import article_queue
+    from operating_schedule import article_period
+    readings = article_queue.published_readings(root)
+    if args.command == 'weekly' and args.scheduled and not as_of and not article_queue.work_due(now.date(), HISTORY, readings, PRIVATE):
         print('本日は読みものの編集予定日ではありません。')
         return 0
     config = PRIVATE / 'analytics.json'
@@ -568,7 +570,8 @@ def main():
     # 検索の確定期間が週内で変わっても、１週の改善は１件まで。
     end = search_end - timedelta(days=(search_end.weekday() + 1) % 7)
     # 記事の編集期間は検索の集計週とは別に持つ。
-    _, article_end = article_period(now.date())
+    article_end = (article_period(now.date())[1] if args.prepare_only else
+                   article_queue.next_end(now.date(), HISTORY, readings, PRIVATE))
     ledger_path = HISTORY / 'operations' / f'weekly-{end.isoformat()}.json'
     stages = load_stages(ledger_path)
     full = not args.prepare_only

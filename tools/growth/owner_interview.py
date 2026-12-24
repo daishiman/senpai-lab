@@ -161,6 +161,11 @@ def valid_scope(record, scope):
     if record['kind'] == 'weekly-article':
         options = record['context']
         sources = scope.get('sources')
+        draft = scope.get('draft')
+        # 本人が読んで許可した原稿を添える場合は、許可したサービス・掲載先と一致させる。
+        if 'draft' in scope and not (isinstance(draft, dict) and draft.get('decision') == 'publish'
+                                     and draft.get('service') == scope.get('service') and draft.get('target') == scope.get('article_target')):
+            return False
         return (scope.get('service') in options['services'] and 'article_target' in scope
                 and (scope['article_target'] is None or options['article_targets'].get(scope['article_target']) == scope['service'])
                 and isinstance(sources, list) and 0 < len(sources) <= 3
