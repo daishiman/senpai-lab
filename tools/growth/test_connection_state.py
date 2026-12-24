@@ -66,6 +66,16 @@ class ConnectionStateTest(unittest.TestCase):
             self.assertEqual(state.next_probe(now, 'login', 'copilot-web').isoformat(), expected)
         self.assertEqual(state.next_probe(datetime(2026, 12, 24, 13, 30, tzinfo=JST), 'login', 'google').isoformat(), '2026-12-24T19:00:00+09:00')
 
+    def test_google_is_probed_at_the_hours_of_its_own_condition(self):
+        def probe(day, hour, provider, code='bot-check'):
+            return state.next_probe(datetime(2026, 12, day, hour, 30, tzinfo=JST), code, provider).isoformat()[:13]
+        self.assertEqual(probe(24, 19, 'google-local'), '2026-12-25T13')
+        self.assertEqual(probe(25, 7, 'google'), '2026-12-25T19')
+        self.assertEqual(probe(25, 7, 'google-local'), '2026-12-25T13')
+        self.assertEqual(probe(25, 13, 'google-local'), '2026-12-26T13')
+        self.assertEqual(probe(25, 19, 'google'), '2026-12-26T07')
+        self.assertEqual(probe(25, 7, 'google-local', 'config'), '2026-12-26T13')
+
     def test_question_keys_do_not_leak_between_similar_providers(self):
         failures = {'gemini-Q305': '指定が必要', 'gemini-web': 'ログインが必要'}
         self.assertEqual(state.provider_reason(failures, 'gemini'), '指定が必要')

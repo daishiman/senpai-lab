@@ -209,6 +209,53 @@ class SearchRoundsTest(unittest.TestCase):
         _, status = self.google_batches(lambda mode, count: {mode: temporary if count == 1 else unread} if mode == 'google' else {})
         self.assertEqual(status['failures']['google'],f'{temporary}／{unread}')
 
+    def test_tokyo_and_local_run_in_separate_rounds_with_every_word(self):
+        day = date(2026,12,25)
+        def capture(hour):
+            calls = []
+            def batch(root,target,mode,rows,origin,config,private):
+                calls.append((mode,[row.get('検索ID') for row in rows]))
+                return {}
+            with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch), patch.object(r,'observe_web',return_value={}), patch.object(r,'observe_ai',return_value={}):
+                return calls, r.round_capture(r.ROOT,self.history,self.history,ORIGIN,datetime(2026,12,25,hour,tzinfo=JST))
+        planned = {}
+        for hour, used, unused in ((7,'google','google-local'),(13,'google-local','google'),(19,'google','google-local')):
+            calls, status = capture(hour)
+            groups = [ids for mode,ids in calls if mode == used]
+            self.assertNotIn(unused,[mode for mode,_ in calls])
+            self.assertNotIn(unused,status['web_provider_queries'])
+            self.assertEqual(set(groups[0]),set(r.fixed_web_for(day)))
+            self.assertEqual(sorted(sid for ids in groups for sid in ids),sorted(status['web_queries']))
+            self.assertIn(len(status['web_queries']),(33,34,35))
+            self.assertTrue(r.active_run(status,r.ROOT))
+            # 予定と違う条件で行った回は、現行の計画として数えない。
+            swapped = {**status,'web_provider_queries':{unused:status['web_queries']}}
+            self.assertFalse(r.active_run(swapped,r.ROOT))
+            planned[hour] = status['web_queries']
+        self.assertEqual(planned[7],planned[13])
+
+        def store(hour, provider, sid, links, location=None):
+            context = {**neutral_context(),'city_requested':None,'location_method':'no-override','location_text':location or '明石市、兵庫県 - IP アドレスに基づく'} if provider == 'google-local' else \
+                {**neutral_context(),'city_requested':'東京','location_method':'simulated-device','location_text':'東京都新宿区 - デバイスに基づく'}
+            record = r.web_result(sid,self.web[sid]['検索語'],provider,links,ORIGIN,datetime(2026,12,25,hour,tzinfo=JST).isoformat())
+            write_json(r.folder_for(self.history,day,hour)/f'{provider}-{sid}.json',{**record,'provider':provider,'search_context':context})
+        top, other = {'url':ORIGIN+'/','title':'公式'}, {'url':'https://example.com/','title':'他社'}
+        store(7,'google','S203',[top]); store(13,'google-local','S203',[other,top]); store(19,'google','S203',[other,top])
+        store(7,'google','S135',[other]); store(13,'google-local','S135',[top])
+        store(7,'google','S137',[top]); store(13,'google-local','S137',[top],'東京都新宿区 - IP アドレスに基づく')
+        summary = r.summarize(self.history,ORIGIN,day)
+        self.assertEqual(summary['google_hours'],{'google':[7,19],'google-local':[13]})
+        rows = {(row['slot'],row['id']):row for row in summary['location_comparisons']}
+        evening = set(planned[13]) & set(planned[19])
+        self.assertEqual(len(rows),len(planned[13])+len(evening))
+        self.assertTrue(set(r.fixed_web_for(day)) <= evening)
+        morning = rows[(13,'S203')]
+        self.assertEqual([(morning[side]['slot'],morning[side]['position']) for side in ('tokyo','no_location')],[(7,1),(13,2)])
+        self.assertEqual([rows[(19,'S203')][side]['slot'] for side in ('tokyo','no_location')],[19,13])
+        self.assertIsNone(rows[(19,'S135')]['tokyo'])
+        self.assertEqual(summary['location_trend'],[{'date':'2026-12-25','planned':len(rows),'paired':4,'tokyo_higher':1,'same':1,
+            'local_higher':0,'tokyo_only':0,'local_only':1,'neither':0,'unknown':1}])
+
     def reset(self):
         """同じ時間帯をもう一度初回として実行するため、この試験の記録だけを消す。"""
         (r.folder_for(self.history,date(2026,12,24),19)/'status.json').unlink()
@@ -250,7 +297,7 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(r.SECONDARY_WEB_IDS, ('S137', 'S027'))
         self.assertEqual({row['query'].lower() for row in r.RANKING_GOALS['web']}, {'明石 ai 業務効率化', '兵庫 ai 業務効率化'})
         seen_q, seen_s = set(), set()
-        for offset in range(40):
+        for offset in range(60):
             for hour in r.HOURS:
                 qs, ss = r.plan(r.ROOT, DAY+timedelta(days=offset), hour)
                 if DAY + timedelta(days=offset) >= r.BRAND_DAILY_START and hour == r.DAILY_HOUR:
@@ -295,7 +342,8 @@ class SearchRoundsTest(unittest.TestCase):
         seen = set()
         self.assertEqual(r.BUSINESS_WEB['pairsPerRound'], 10)
         self.assertEqual(r.search_hours(day), (7, 13, 19))
-        for hour in (7, 13):
+        # 東京指定は7時と19時の2回で全組を確認する。
+        for hour in (7, 19):
             _, web = r.plan(r.ROOT, day, hour)
             self.assertTrue({'S208', 'S209'} <= set(web))
             self.assertEqual(len(web), len(set(web)))

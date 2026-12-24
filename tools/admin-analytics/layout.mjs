@@ -13,7 +13,7 @@ export const ADMIN_PAGES = [
     label: '今日の要点',
     group: '今日と施策',
     title: '今日の要点',
-    description: '直近7日の成果と、いま優先する施策を確認します。',
+    description: '検索とAIの最新の結果、直近7日の成果、次にすることの順に確認します。',
   },
   {
     id: 'actions',

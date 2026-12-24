@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { adminDashboard } from './dashboard.mjs';
+import { nextSearch } from './result-board.mjs';
 import { snapshotV2 } from './fixture.mjs';
 import site from '../../site/src/data/site.json' with { type: 'json' };
 
@@ -128,7 +129,7 @@ test('検索とAI引用は同じ区画を重ねず、もう一方へ現在の数
   assert.match(part(search, 'related'), /7,103[\s\S]*\?view=aio#bing-ai/);
 });
 
-test('要点、目次、本文の順に並び、目次と画面間リンクの行き先が必ず存在する', () => {
+test('最新の結果を先に示し、詳しい記録は閉じた見出しの中に置き、画面内と画面間のリンク先が必ず存在する', () => {
   for (const input of [full(), snapshotV2]) {
     const pages = Object.fromEntries(['search', 'aio', 'reach', 'actions'].map(view => [view, page(input, view)]));
     for (const view of ['search', 'aio']) {
@@ -136,10 +137,10 @@ test('要点、目次、本文の順に並び、目次と画面間リンクの�
       const summary = part(html, `${view}-summary`);
       assert.match(summary, /class="tiles/);
       assert.match(summary, /<h3>いま対応すること<\/h3>/);
-      assert.match(summary, /<h3>まだ分からないこと<\/h3>/);
-      const nav = html.indexOf('<nav class="page-contents"');
-      assert.ok(html.indexOf(`<section id="${view}-summary"`) < nav);
-      assert.ok(nav < html.indexOf('<section id=', html.indexOf(`<section id="${view}-summary"`) + 10));
+      assert.match(summary, /<summary>まだ分からないこと（\d+件）<\/summary>/);
+      const groups = [...html.matchAll(/<details id="[^"]+" class="page-group"([^>]*)><summary><h2>/g)];
+      assert.ok(groups.length >= 4 && groups.every(([, attributes]) => !attributes.includes('open')));
+      assert.ok(html.indexOf(`<section id="${view}-summary"`) < groups[0].index);
       for (const [, target] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes(` id="${target}"`), target);
       for (const [, other, target] of html.matchAll(/href="\/admin\/analytics\/\?view=(search|aio|reach|actions)#([^"]+)"/g)) {
         if (!target.startsWith('action-') || input !== full) assert.ok(pages[other].includes(` id="${target}"`) || target === 'action-search-availability', `${other}#${target}`);
@@ -373,10 +374,22 @@ test('位置指定なしと東京指定を並べ、取れなかった側は理�
     { slot: 19, query: '印片方だけの語', no_location: { position: null, hit: false }, tokyo: null }];
   cycle.connections = { ...cycle.connections, google: { reason: '印東京の理由' } };
   const section = part(page(input, 'search'), 'google-location-comparison');
-  assert.match(section, /比較できた検索語 1\/2件/);
+  assert.match(section, /比較できた件数 1\/2件/);
   assert.match(section, /東京指定は1件が未取得（印東京の理由）/);
   assert.match(section, /印両方ある語[\s\S]*3番目[\s\S]*取得範囲に公式URLなし[\s\S]*印片方だけの語[\s\S]*取得範囲に公式URLなし[\s\S]*未確認/);
   assert.match(section, /東京の回線からの検索ではありません/);
+});
+
+test('東京と位置指定なしを別の回に行う日は、各回の時刻と日ごとの集計を示す', () => {
+  const input = full(), cycle = input.insights.aio.cycle;
+  cycle.google_hours = { google: [7, 19], 'google-local': [13] };
+  cycle.location_trend = [{ date: '2026-12-25', planned: 48, paired: 47, tokyo_higher: 5, same: 21, local_higher: 6, tokyo_only: 2, local_only: 3, neither: 9, unknown: 1 }];
+  const waiting = part(page(input, 'search'), 'google-location-comparison');
+  assert.match(waiting, /本日の比較は、両方の回が終わると表示します/);
+  assert.match(waiting, /東京指定は7時・19時、位置指定なしは13時に行います/);
+  assert.match(waiting, /2026-12-25[\s\S]*47\/48[\s\S]*5[\s\S]*21[\s\S]*6[\s\S]*2[\s\S]*3[\s\S]*9[\s\S]*1/);
+  cycle.location_comparisons = [{ slot: 13, query: '印別の回', no_location: { position: 2, hit: true, slot: 13 }, tokyo: { position: 1, hit: true, slot: 7 } }];
+  assert.match(part(page(input, 'search'), 'google-location-comparison'), /指定なし 13時・東京 7時[\s\S]*印別の回/);
 });
 
 test('各回の統合改善は2027年以降も続く', () => {
@@ -384,7 +397,91 @@ test('各回の統合改善は2027年以降も続く', () => {
   input.insights.aio.cycle.date = '2027-02-01';
   input.insights.aio.cycle.round_evaluations = [{ slot: 7, status: 'skipped', detail: '印見送りの根拠' }];
   const section = part(page(input, 'search'), 'improvement-cycle');
-  assert.match(section, /各回の検索後の統合改善/);
-  assert.match(section, /印見送りの根拠/);
-  assert.match(section, /19:00[\s\S]*実行待ち/);
+  assert.match(section, /各回の評価結果と今後の方針/);
+  assert.match(section, /2027-02-01 7:00の回[\s\S]*変更見送り[\s\S]*印見送りの根拠/);
+  assert.match(section, /13:00・19:00の回は実行待ちです/);
+});
+
+test('各回の掲載結果・前回との差・判断・今後の方針を示し、前日以前も日ごとに残す', () => {
+  const input = full(), cycle = input.insights.aio.cycle;
+  Object.assign(cycle, { date: '2026-12-25', improvement: { ...cycle.improvement, detail: '印重複' }, round_evaluations: [
+    { date: '2026-12-25', slot: 13, run_status: 'ok', results: [{ group: 'google-local', planned: 35, observed: 0, hits: null, compared: 0 }], policy: ['印評価後の方針'] },
+    { date: '2026-12-25', slot: 7, status: 'updated', detail: '印<b>反映', policy: ['印次の確認', '印観測の継続'], release: { status: 'published', detail: '印公開' }, editorial: { status: 'published', detail: '印照合' }, results_after_decision: true,
+      results: [{ group: 'google', planned: 35, observed: 34, hits: 9, first: 4, compared: 30, gained: 2, lost: 1, up: 3, down: 0 }, { group: 'ai', planned: 50, observed: 41, hits: 0, first: null, compared: 8, gained: 0, lost: 0 }] },
+    { date: '2026-12-24', slot: 19, status: 'skipped', detail: '印前日の判断', policy: ['印前日の方針'], results: [] },
+    { date: '2026-12-23', slot: null, status: 'pending', detail: '印1日1回の判断', policy: [], results: [] }] });
+  const html = page(input, 'search'), section = part(html, 'improvement-cycle');
+  assert.match(section, /34\/35語を確認し、公式サイトの掲載は9語（1位 4語）。前回と比べられた30語のうち、新たに掲載 2・掲載されなくなった 1・順位が上昇 3</);
+  assert.match(section, /AIの回答：41\/50問を確認し、公式サイトの掲載は0問。前回と比べられた8問のうち、変化なし/);
+  assert.match(section, /位置指定なし・明石）：取得できず（予定35語）/);
+  assert.match(section, /13:00の回[\s\S]*評価待ち[\s\S]*印評価後の方針[\s\S]*7:00の回[\s\S]*反映済み[\s\S]*印&lt;b&gt;反映[\s\S]*印次の確認[\s\S]*印観測の継続/);
+  assert.match(section, /取り直した分は、この回の判断には使っていません/);
+  assert.match(section, /19:00の回は実行待ちです/);
+  assert.match(section, /<summary>2026-12-24の評価と方針<\/summary>[\s\S]*印前日の方針[\s\S]*<summary>2026-12-23の評価と方針<\/summary>[\s\S]*2026-12-23の評価[\s\S]*印1日1回の判断/);
+  assert.ok(html.indexOf('id="improvement-cycle"') < html.indexOf('id="search-traffic"'));
+  assert.match(part(page(input, 'aio'), 'related'), /\?view=search#improvement-cycle/);
+});
+
+const boardRow = (group, extra = {}) => ({ group, date: '2026-12-25', slot: 7, planned: 35, observed: 35, hits: 9, first: 4, compared: 30, gained: 2, lost: 1, up: 0, down: 0, missed_since: false, found: [], absent: [], ...extra });
+function withBoard() {
+  const input = full();
+  Object.assign(input.insights.aio.cycle, { date: '2026-12-25', google_hours: { google: [7, 19], 'google-local': [13] }, runs: [],
+    current_results: [
+      boardRow('google', { found: [{ text: '印両方の語', rank: 2 }, { text: '印順位不明の語', rank: null }], absent: ['印東京だけ不掲載', '印どちらもなし'] }),
+      boardRow('google-local', { date: '2026-12-24', slot: 13, observed: 12, hits: 2, missed_since: true, found: [{ text: '印両方の語', rank: 1 }, { text: '印東京だけ不掲載', rank: 5 }], absent: ['印どちらもなし'] }),
+      boardRow('bing', { planned: 5, observed: 0, hits: null, first: null, compared: 0, gained: 0, lost: 0 }),
+      boardRow('ai', { planned: 59, observed: 52, hits: 0, first: null, compared: 0 }),
+      boardRow('chatgpt-web', { planned: 11, observed: 10, hits: 1, first: null, found: [{ text: '印AIの質問', rank: null }], absent: ['印AIの掲載なし'] })],
+    round_evaluations: [{ date: '2026-12-24', slot: 19, status: 'updated', policy: ['印前日の方針'], results: [] }, { date: '2026-12-25', slot: 7, status: 'skipped', policy: ['印今後の方針', '印2つ目'], results: [] }, { date: '2026-12-25', slot: 13, policy: ['印評価待ち'], results: [] }] });
+  return input;
+}
+
+test('今日の要点は、媒体ごとの最新の結果を最初に示し、取れていない媒体を0件と書かない', () => {
+  const input = withBoard();
+  input.scopes.ga4.comparison_start = '2026-12-23';
+  const html = main(page(input, 'overview')), board = part(html, 'latest-results');
+  assert.ok(html.indexOf('<h2>') === html.indexOf('<h2>検索とAIの最新の結果'));
+  assert.ok(html.indexOf('admin-comparison') > html.indexOf('直近7日の成果'));
+  assert.match(board, /公式サイトが出たのは、Google検索（東京）で35語中9語、Google検索（明石）で12語中2語、AIの回答で52件中0件。Bing検索は、直近7日でまだ取れていません。/);
+  const cards = board.split('<li class="result-card">').slice(1);
+  assert.equal(cards.length, 4);
+  assert.match(cards[0], /前回も調べた30語：▲新しく出た 2・▼出なくなった 1<[\s\S]*12月25日 7:00の回<[\s\S]*毎日 7:00・19:00に検索/);
+  assert.match(cards[1], /12月24日 13:00の回・予定35語のうち12語まで確認[\s\S]*この後の回は取得できていません/);
+  assert.match(cards[2], /—<small>まだ取れていません<[\s\S]*出なかったという意味ではありません/);
+  assert.doesNotMatch(cards[2], />0</);
+  assert.match(cards[3], />0<small>\/ 52件で掲載[\s\S]*前回と比べられる記録はまだありません/);
+  assert.match(board, /サイトの変更<[\s\S]*変更見送り[\s\S]*12月25日 7:00の回[\s\S]*次にすること<\/dt><dd>印今後の方針</);
+  assert.doesNotMatch(board, /印2つ目|印評価待ち|印前日の方針/);
+});
+
+test('検索とAI引用は、語・質問ごとの順位を先に見せ、どこにも出なかったものを畳む', () => {
+  const input = withBoard();
+  const search = part(main(page(input, 'search')), 'search-summary'), visible = closedRemoved(search);
+  const cells = text => [...visible.slice(visible.indexOf(`>${text}<`)).split('</tr>')[0].matchAll(/<td[^>]*>([^<]*)</g)].map(match => match[1]);
+  assert.deepEqual([cells('印両方の語'), cells('印東京だけ不掲載'), cells('印順位不明の語')], [['2位', '1位'], ['なし', '5位'], ['あり', '未確認']]);
+  assert.ok(visible.indexOf('印両方の語') < visible.indexOf('印東京だけ不掲載'));
+  assert.ok(!visible.includes('印どちらもなし') && search.includes('公式サイトが出なかった検索語（1件）'));
+  // 別の日の実画面の件数を、最新の結果と並べない。
+  assert.doesNotMatch(search, /画面で自社が見えた検索語/);
+  const aio = part(main(page(input, 'aio')), 'aio-summary');
+  assert.match(aio, /ChatGPTで10問中1問/);
+  assert.match(closedRemoved(aio), /印AIの質問[\s\S]*あり/);
+  assert.match(part(main(page(full(), 'search')), 'search-summary'), /次の集計が終わると表示します/);
+});
+
+test('次の検索は日本時間の定点で示し、検索中と最終回の後を区別する', () => {
+  const cycle = { date: '2026-12-25', scheduled_hours: [7, 13, 19], runs: [] };
+  const at = time => nextSearch(cycle, Date.parse(`2026-12-25T${time}:00+09:00`));
+  assert.deepEqual([at('06:59'), at('07:00'), at('18:59'), at('19:30')], ['今日 7:00', '今日 13:00', '今日 19:00', '明日 7:00']);
+  assert.equal(nextSearch({ ...cycle, runs: [{ date: '2026-12-25', slot: 13, status: 'running' }] }), '13:00の回を検索中');
+});
+
+test('本人ヒアリングと、検索を進めるための操作を二重に数えない', () => {
+  const input = withBoard();
+  input.insights.owner_interviews = [{ id: 'a', status: 'pending' }];
+  input.insights.aio.cycle.open_items = { open: [{ key: 'interview:a', owner: 'owner' }, { key: 'login', owner: 'owner' }, { key: 'auto', owner: 'auto' }] };
+  assert.match(part(main(page(input, 'overview')), 'latest-results'), /本人ヒアリング 1件が確認待ちです[\s\S]*検索・改善を進めるための操作 1件/);
+  input.insights.owner_interviews = [];
+  input.insights.aio.cycle.open_items = { open: [] };
+  assert.match(part(main(page(input, 'overview')), 'latest-results'), /本人の操作<\/dt><dd>必要な操作はありません/);
 });

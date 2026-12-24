@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from monitor_common import JST, write_json
-from operating_schedule import DAILY_HOUR, search_hours
+from operating_schedule import DAILY_HOUR, google_conditions, search_hours
 
 FILE = 'connections.json'
 WORK_CHROME = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode', 'copilot-web')
@@ -88,8 +88,14 @@ def required_action(provider, code, reason=''):
 
 
 def next_probe(now, code, provider=None):
-    """次に実際の検索で確かめる時刻。設定不足は翌日、Microsoftは1日1回の時刻、ほかは次の定点。"""
-    hours = (lambda day: (DAILY_HOUR,)) if provider in DAILY_PROVIDERS else search_hours
+    """次に実際の検索で確かめる時刻。設定不足は翌日、Microsoftは1日1回の時刻、Googleはその条件を行う回、ほかは次の定点。"""
+    def hours(day):
+        if provider in DAILY_PROVIDERS:
+            return (DAILY_HOUR,)
+        if provider in ('google', 'google-local'):
+            return tuple(hour for hour in search_hours(day) if provider in google_conditions(day, hour)) or search_hours(day)
+        return search_hours(day)
+
     slots = [now.replace(hour=hour, minute=0, second=0, microsecond=0) for hour in hours(now.date())]
     tomorrow = now + timedelta(days=1)
     first = tomorrow.replace(hour=hours(tomorrow.date())[0], minute=0, second=0, microsecond=0)

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 // 固定の処理だけをCSPのハッシュで許可する。表の値はDOMのテキストとして読み、行を移動するだけ。
+// 閉じた見出しの中へのリンクは、先に見出しを開いてから移動する。
 export const tableSortScript = String.raw`(() => {
   'use strict';
   const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
@@ -79,6 +80,23 @@ export const tableSortScript = String.raw`(() => {
       else { const [column, order] = select.value.split(':'); apply(Number(column), order === '1'); }
     });
   }
+  function reveal() {
+    let id;
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+    const target = id && document.getElementById(id);
+    if (!target) return;
+    let opened = false;
+    for (let node = target; node; node = node.parentElement) {
+      if (node.tagName === 'DETAILS' && !node.open) { node.open = true; opened = true; }
+    }
+    if (opened) target.scrollIntoView();
+  }
+  addEventListener('hashchange', reveal);
+  document.addEventListener('click', event => {
+    const link = event.target.closest?.('a[href]');
+    if (link && link.hash && link.hash === location.hash && link.pathname === location.pathname && link.search === location.search) reveal();
+  });
+  reveal();
 })();`;
 
 export const tableSortHash = createHash('sha256').update(tableSortScript).digest('base64');

@@ -42,7 +42,8 @@ function failureText(cycle, providers) {
   const failures = currentFailures(cycle);
   const byReason = new Map();
   for (const provider of providers) {
-    const reason = failures.get(provider);
+    const reason = failures.get(provider)?.replace(/（段階別確認[\s\S]*$/, '');
+    // 段階ごとの長い記録は「観測の状況と条件」に残し、要点では理由だけを示す。
     if (reason) byReason.set(reason, [...(byReason.get(reason) ?? []), providerName(provider)]);
   }
   return [...byReason].map(([reason, names]) => `${names.join('・')}は${reason.replace(/。$/, '')}`).join('、');
@@ -74,18 +75,18 @@ export function block(id, title, body) {
 
 export function discoveryPage({ id, summary, groups, related }) {
   const shown = groups.map(group => ({ ...group, blocks: group.blocks.filter(Boolean) })).filter(group => group.blocks.length);
-  const link = ({ id: target, title }) => `<a href="#${target}">${escape(title)}</a>`;
-  return `<section id="${id}-summary" class="page-summary"><h2>いまの要点</h2>${summary}</section>
-    <nav class="page-contents" aria-label="このページの内容"><strong>このページの内容</strong><ol>${shown.map(group => `<li>${link(group)}<details><summary>${group.blocks.length}項目</summary><ul>${group.blocks.map(item => `<li>${link(item)}</li>`).join('')}</ul></details></li>`).join('')}<li>${link({ id: 'related', title: '関連する画面' })}</li></ol></nav>
-    ${shown.map(group => `<section id="${group.id}" class="page-group"><h2>${escape(group.title)}</h2><p class="muted">${escape(group.lead)}</p>${group.blocks.map(item => `<section id="${item.id}" class="page-block"><h3>${escape(item.title)}</h3>${item.body}</section>`).join('')}</section>`).join('')}
+  return `<section id="${id}-summary" class="page-summary"><h2>最新の結果</h2>${summary}</section>
+    <p class="page-details-lead"><strong>くわしく見る</strong>　見出しを押すと、記録と根拠が開きます。</p>
+    ${shown.map(group => `<details id="${group.id}" class="page-group"><summary><h2>${escape(group.title)}</h2><span>${escape(group.lead)}</span></summary>${group.blocks.map(item => `<section id="${item.id}" class="page-block"><h3>${escape(item.title)}</h3>${item.body}</section>`).join('')}</details>`).join('')}
     <section id="related"><h2>関連する画面</h2><ul class="fact-points">${related.map(([text, href, label]) => `<li>${escape(text)} <a href="/admin/analytics/?view=${href}">${escape(label)} →</a></li>`).join('')}</ul></section>`;
 }
 
-function summaryBody(tiles, todo, unknown, metricNote = '') {
+function summaryBody(title, tiles, todo, unknown, metricNote = '') {
+  const known = tiles.filter(row => finite(row.value)), missing = tiles.filter(row => !finite(row.value));
   const items = (rows, empty) => rows.length ? `<ul class="fact-points">${rows.map(([text, href, label]) => `<li>${escape(text)} <a href="${escape(href)}">${escape(label)}</a></li>`).join('')}</ul>` : `<p>${empty}</p>`;
-  return `<div class="tiles">${tiles.map(statTile).join('')}</div>${metricNote ? `<p class="muted">${escape(metricNote)}</p>` : ''}
-    <div class="split"><div><h3>いま対応すること</h3>${items(todo, '現在のデータから、この画面で対応が必要と判断できる項目はありません。')}</div>
-    <div><h3>まだ分からないこと</h3>${items(unknown, '未取得として記録された項目はありません。')}</div></div>`;
+  return `<h3>${escape(title)}</h3>${known.length ? `<div class="tiles">${known.map(statTile).join('')}</div>` : ''}${missing.length ? `<p class="muted">まだ数字がないもの：${missing.map(row => `${escape(row.label)}（${escape(row.note)}）`).join('、')}</p>` : ''}${metricNote ? `<p class="muted">${escape(metricNote)}</p>` : ''}
+    <h3>いま対応すること</h3>${items(todo, '現在のデータから、この画面で対応が必要と判断できる項目はありません。')}
+    ${fold(`まだ分からないこと（${number(unknown.length)}件）`, items(unknown, '未取得として記録された項目はありません。'))}`;
 }
 
 const received = scope => object(scope) && Array.isArray(scope.missing) && scope.missing.length < 7;
@@ -158,7 +159,7 @@ export function aioSummary({ scope, connected, aio, recs }) {
     ...(aio.status === 'pending' ? [[`Codexへの定点質問は待機中です（最終観測 ${aio.end ?? 'なし'}）。`, '#aio', '理由を見る']] : []),
     ...(bing.status !== 'observed' ? [['BingなどのAI回答での引用数は未取得です。', '#bing-ai', '理由を見る']] : []),
   ];
-  return summaryBody(tiles, todo, unknown);
+  return summaryBody('直近の集計', tiles, todo, unknown);
 }
 
 export function searchSummary({ scope, connected, aio, recs, googleRows }) {
@@ -167,7 +168,8 @@ export function searchSummary({ scope, connected, aio, recs, googleRows }) {
   const labels = ['Google検索の表示回数', 'Google検索からのクリック', 'Google検索のクリック率'];
   const tiles = [
     ...searchMetrics(scope).map((metric,index) => ({ ...metric, label: labels[index] })),
-    { label: 'Google検索の画面で自社が見えた検索語', value: judged.length ? judged.filter(row => row.official_link_observed).length : null, note: judged.length ? `確認した${judged.length}語中・${observedAt(aio.visibility.google_results.observed_at) ?? '日時未記録'}` : '実画面の観測待ち' },
+    // 定点検索の結果が先頭にあるときは、別の日の実画面の件数を並べない（詳細は「検索結果での掲載順」に残る）。
+    ...(list(cycle.current_results).some(row => row.group.startsWith('google') && row.observed > 0 && row.group !== 'google-ai-mode') ? [] : [{ label: 'Google検索の画面で自社が見えた検索語', value: judged.length ? judged.filter(row => row.official_link_observed).length : null, note: judged.length ? `確認した${judged.length}語中・${observedAt(aio.visibility.google_results.observed_at) ?? '日時未記録'}` : '実画面の観測待ち' }]),
     { label: 'Googleに登録済みのページ', value: index.indexed_count, note: index.date ? `対象${number(index.total)}ページ中・${index.date}の検査` : '登録状態の検査待ち' },
   ];
   const failedChecks = list(index.public_checks).filter(row => row.status === 'fail').length;
@@ -196,7 +198,7 @@ export function searchSummary({ scope, connected, aio, recs, googleRows }) {
     ...(unjudged > 0 ? [[`Googleの登録判定が未取得のページが ${unjudged}件あります。`, '#search-availability', '内訳を見る']] : []),
     ...(regional.length && !regional.some(row => finite(row.average_position)) ? [['地域名を含む検索語の平均掲載順位は、取得行がなく未確認です。', '#regional-goals', '集計期間を見る']] : []),
   ];
-  return summaryBody(tiles, todo, unknown, `表示・クリック・クリック率の集計：${scopeNote(scope, connected)}`);
+  return summaryBody('検索から実際に来た数', tiles, todo, unknown, `表示・クリック・クリック率の集計：${scopeNote(scope, connected)}`);
 }
 
 export function relatedPages(view, { aio, cases }) {
@@ -209,6 +211,7 @@ export function relatedPages(view, { aio, cases }) {
   };
   const bingValue = (report, text) => report?.status === 'observed' ? text(report) : '未取得';
   if (view === 'aio') return [
+    ...(cycle.date ? [['各回の評価結果と今後の方針：検索とAIの回答をまとめて記録しています。', 'search#improvement-cycle', '検索で見る']] : []),
     [list(cycle.competitor_candidates).length ? `他社情報と自社の不足点：候補 ${number(cycle.competitor_candidates_total ?? cycle.competitor_candidates.length)}件・未照合 ${number(cycle.competitor_pending_total)}件。` : '他社情報と自社の不足点：比較対象を収集中です。', 'search#competitor-evidence', '検索で見る'],
     [index.date ? `公開・登録状態：Googleに登録済み ${number(index.indexed_count)}/${number(index.total)}ページ（${index.date}）。` : '公開・登録状態：初回検査待ちです。', 'search#search-availability', '検索で見る'],
     [`Bing検索：${bingValue(bing.search, row => `表示 ${number(row.impressions)}回・クリック ${number(row.clicks)}回`)}。`, 'search#bing-webmaster', '検索で見る'],
@@ -224,10 +227,12 @@ export function relatedPages(view, { aio, cases }) {
 }
 
 export const discoveryStyles = `
-.page-contents{margin:0 0 20px;padding:14px 16px;background:var(--alt);border-radius:6px}
-.page-contents ol{margin:6px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:2px 20px;align-items:start}
-.page-contents ol>li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:4px 8px;padding:6px 0;border-bottom:1px solid var(--border)}
-.page-contents ol>li>a{font-weight:650;overflow-wrap:anywhere}.page-contents details{display:contents}.page-contents details>summary{cursor:pointer;color:var(--accent);font-size:.875rem;white-space:nowrap;padding:4px}.page-contents ul{grid-column:1/-1;margin:0;padding:0 0 4px 1em;list-style:none;font-size:.875rem}.page-contents ul a{display:inline-block;padding-block:3px}
+.page-details-lead{margin:24px 0 8px}
+.page-group{border-top:1px solid var(--border)}.page-group:last-of-type{border-bottom:1px solid var(--border)}
+.page-group>summary{cursor:pointer;list-style:none;display:grid;grid-template-columns:1.25em minmax(0,1fr);gap:0 8px;padding:14px 4px;min-height:44px}
+.page-group>summary::-webkit-details-marker{display:none}.page-group>summary::before{content:"＋";color:var(--accent);font-weight:700;line-height:1.5}.page-group[open]>summary::before{content:"−"}
+.admin-workspace .page-group>summary h2{margin:0;font-size:1.125rem;color:var(--accent)}.page-group>summary span{grid-column:2;font-size:.875rem;color:var(--muted)}
+.page-group>summary:hover h2{text-decoration:underline}.page-group>summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.page-group+#related{margin-top:24px}
 .admin-workspace .page-block{margin:0;padding:18px 0;border-top:1px solid var(--border)}.admin-workspace .page-block>h3{margin-top:0}.page-block>*+.table-wrap{margin-top:12px}
 .page-block :is(td,th):not(:has(a)){overflow-wrap:break-word;word-break:auto-phrase}.page-block tbody th{min-width:9em}.page-block thead .num{white-space:normal;min-width:5em}
 #recognition-paths :is(td,th){word-break:auto-phrase}#recognition-paths :is(td,th):not(.num){min-width:9em}#recognition-paths thead .num{min-width:6.5em}
