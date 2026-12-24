@@ -181,7 +181,7 @@ const curatedFaqGroups = {
         points: [
           "普段の資料から、必要な内容がそろうか。",
           "資料に不足がある場合に、担当者が確認する箇所を見つけられるか。",
-          "連絡や予定登録を含む場合は、確認用の宛先・予定で処理結果と再実行時の動作を確かめられるか。",
+          "連絡や予定登録を含む場合は、確認用の宛先・予定で処理結果を確かめられるか。",
         ],
         sourceContext: "動画とnoteでは、作る前に完成の基準を試作品で見える形にして合わせる考え方を紹介しています。",
         references: ['youtube-prototype', 'note-prototype-expectations'],
@@ -257,20 +257,6 @@ const curatedFaqGroups = {
         sourceContext: '動画では、完成形と出力の差をAIにも分析させ、指示の矛盾を整理して再検証する方法や、指定文字数をプログラムで確かめる例を紹介しています。',
         references: ['youtube-quality-feedback', 'youtube-quality-programmatic-check', 'note-harness-evaluation', 'note-harness-overevaluation', 'youtube-workflow'],
         relatedLinks: [{ href: '/articles/review-an-ai-workflow/', label: 'AIの出力を分析して精度を上げる具体的な方法' }],
-      },
-      {
-        id: 'improve-after-launch',
-        question: '自動化した仕事が途中で止まったとき、どう見直しますか？',
-        answer: "使った資料、実行した作業、止まった箇所を残し、原因と対応方法を確認します。",
-        points: [
-          "必要な情報が足りていたか、利用できる権限や承認がそろっていたか。",
-          "メール送付、予定・タスク登録などの結果を個別に記録し、失敗や結果が不明な工程を担当者が確認できるようにする。",
-          "再実行する前に、送付済みのメールや登録済みの予定を照合して重複を防ぐ。期限の変更や取消、通知の要否も確認する。",
-          "手順を直したら、確認用の同じ資料を使い、以前の問題が解消したか確かめる。",
-        ],
-        example: "送付・登録時の扱いは設計時の確認例です。",
-        sourceContext: "noteでは、処理の進捗を記録し、問題が起きたときに対応するタスクにつなぐ開発中の構想を紹介しています。",
-        references: ['note-harness-improvement'],
       },
       {
         id: 'review-ai-writing',
@@ -1206,7 +1192,7 @@ const curatedFaqGroups = {
       {
         id: "article-harness-test",
         question: "業務の仕組みをどのように確かめますか？",
-        answer: "実際の入力、完成基準、承認条件、処理の失敗時の対応を決めて試し、結果から改善します。",
+        answer: "実際の入力を使い、完成基準を満たすか、必要な承認を経て処理が進むかを確かめます。試した結果をもとに改善します。",
         sourceContext: '動画では、試作品を見せて完成の基準をすり合わせる進め方を紹介しています。',
         references: [
           "youtube-prototype"
