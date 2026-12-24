@@ -491,22 +491,31 @@ class CycleTest(unittest.TestCase):
             self.assertFalse(c.both_ready({**CONF,'subscription_only':False}))
 
     def test_external_review_failure_does_not_stop_the_other_review(self):
+        found={'inspected_now':1,'inspected_total':1,'waiting':0,'traits':[]}
         with patch.object(c,'allowed',return_value=(True,'')),patch.object(c,'summarize',side_effect=OSError('記録なし')), \
                 patch('cloudflare_review.review_changes',return_value={'a':'planned'}) as cloudflare:
             c.review_external_sources(self.path,self.history,ORIGIN,NOW,13,CONF)
             self.assertEqual(cloudflare.call_args.args[-1],self.history/'cloudflare-updates/reviews'/NOW.date().isoformat()/'13')
         # AIの利用枠がない回でも、AIを使わない掲載の照合は続ける。
         with patch.object(c,'allowed',return_value=(False,'')),patch('cloudflare_review.review_changes') as cloudflare, \
-                patch.object(c.external_profiles,'check',return_value={'items':[{'status':'matched'}]}) as profiles:
+                patch.object(c.external_profiles,'check',return_value={'items':[{'status':'matched'}]}) as profiles, \
+                patch.object(c,'summarize',return_value={'competitor_candidates':['候補']}),patch.object(c,'publication_pages',return_value={'/':{}}), \
+                patch.object(c.ranking_pages,'review',return_value=found) as pages,patch.object(c.ranking_pages,'judge_fit') as fit:
             c.review_external_sources(self.path,self.history,ORIGIN,NOW,None,CONF)
+            pages.assert_called_once_with(self.history,ORIGIN,NOW,['候補'],{'/':{}})
+            fit.assert_not_called()
             cloudflare.assert_not_called()
             profiles.assert_called_once_with(self.path,self.history,ORIGIN,NOW)
         result={'sources':[1],'unavailable':[],'retry':[],'adoptions':[]}
         with patch.object(c,'allowed',return_value=(True,'')),patch.object(c,'summarize',return_value={}),patch.object(c,'observations',return_value=[]), \
-                patch.object(c,'publication_pages',return_value={}),patch('competitor_review.review_round',return_value=result) as review, \
+                patch.object(c,'publication_pages',return_value={}) as pages,patch('competitor_review.review_round',return_value=result) as review, \
+                patch.object(c.ranking_pages,'review',return_value=found),patch.object(c.ranking_pages,'judge_fit',side_effect=ValueError('回答不正')) as fit, \
                 patch('cloudflare_review.review_changes',return_value={}):
             c.review_external_sources(self.path,self.history,ORIGIN,NOW,None,CONF)
+            # 適合の判定に失敗しても、他社原文の照合は続ける。公開ページの取得は1回だけ。
+            fit.assert_called_once()
             self.assertEqual(review.call_args.args[-1].name,'daily')
+            pages.assert_called_once()
 
     def test_failed_round_is_retried_and_finished_round_is_not(self):
         outcomes=iter((ValueError('一時的な失敗'),None))

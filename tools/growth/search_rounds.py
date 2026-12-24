@@ -16,6 +16,7 @@ from aio_quality import evaluate, question_profile, unresolved_link, summarize_q
 from aio_quality_review import apply_recorded_review
 import brand_service_review
 import connection_state
+import ranking_pages
 import round_reports
 from aio_competitor import summarize_competitors, web_quality, competitor_findings_for, review_queue
 from knowledge import ROOT, save
@@ -1140,6 +1141,7 @@ def summarize(history, origin, day, root=ROOT):
             'brand_service_review': brand_service_review.summary(history, day, root),
             'competitor_candidates_window_days': 30,
             'competitor_candidates': competitor_candidates, 'competitor_review_queue': review_queue(competitor_candidates),
+            'ranking_pages': ranking_pages.summary(history, day),
             'focus_results': focus_results, 'regional_results': regional_results, 'regional_gsc': regional_gsc_positions(history, origin, day), 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
 
 
