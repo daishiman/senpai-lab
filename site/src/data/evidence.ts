@@ -312,10 +312,6 @@ export const evidence = {
     label: 'note（2026年7月4日）｜機械とAIで評価を分け、検証の流れを組み込む',
     url: 'https://note.com/ishida_man/n/na919df9a154b',
   },
-  'note-harness-improvement': {
-    label: 'note（2026年7月15日）｜生じた問題を解決するタスクにつなげる構想',
-    url: 'https://note.com/ishida_man/n/nb85fbe7ed4d5',
-  },
   'youtube-company-rules': {
     label: 'YouTube｜AIに渡せる情報の範囲を社内ルールで決める',
     url: 'https://www.youtube.com/watch?v=M8x16KCZelU&t=440s',
@@ -447,7 +443,6 @@ const publicationTitles: Record<string, string> = {
   "https://www.youtube.com/watch?v=0JIlkVk7zPU": "AIコンサルもAIに代わられる、信頼で選ばれる人へ",
   "https://note.com/ishida_man/n/n064f479fc412": "履き違えたものばかり作っていた。相手の課題を自分の言葉に置き換えて、意識せず使えるパッケージに変えた",
   "https://note.com/ishida_man/n/na919df9a154b": "評価基準を機械とAIで切り分け、評価ループと評価基準の自動生成までハーネスに組み込んだ",
-  "https://note.com/ishida_man/n/nb85fbe7ed4d5": "依存グラフを、ハーネス自身が組んで回す外側のループに広げた。問題が出たら解決タスクを勝手に生やす",
   "https://www.youtube.com/watch?v=M8x16KCZelU": "AIに渡す情報の線引き",
   "https://note.com/ishida_man/n/n7fa18bdf7158": "AIに1日まるごと任せて、進んだのは3割だった。評価の仕組みを外して、動くものを先に出す",
   "https://note.com/ishida_man/n/nc34eb73c3057": "「この辺よくわからんなあ」と、なかなか手が動かないとき。2時間ずっと質問が飛び交う勉強会",
@@ -502,7 +497,7 @@ export const serviceEvidence: Record<string, { description: string; references: 
   },
   'workflows': {
     description: '成果のすり合わせ、社内ルールに沿った仕組みづくり、ナレッジの蓄積と活用、利用結果からの改善について公開記事・動画で紹介しています。',
-    references: ['note-adoption-expectations', 'note-harness-package', 'note-harness-improvement', 'youtube-company-rules', 'note-harness-evaluation', 'akashi-event'],
+    references: ['note-adoption-expectations', 'note-harness-package', 'youtube-company-rules', 'note-harness-evaluation', 'akashi-event'],
   },
   'training': {
     description: '明石の地域メディアには、仕事に合うプロンプトを作る講座や、参加者自身の業務でAIを試す勉強会の開催案内が掲載されています。実際のClaude Code勉強会についても、質問や作業の様子を振り返った記事を公開しています。',
