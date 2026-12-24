@@ -187,7 +187,7 @@ async def inspect(browser, options, route, width, limiter):
                 result["viewportScreenshot"] = viewport_name
             # 展開したFAQも含め、本文の複数文が同じ行に連続していないことを確認する。
             sentence_layout = await page.evaluate(r"""() => {
-              const closedFaqs = [...document.querySelectorAll('details[data-faq-id]:not([open])')];
+              const closedFaqs = [...document.querySelectorAll('details[data-faq-id]:not([open]), details.faq-fold:not([open])')];
               closedFaqs.forEach(details => details.open = true);
               // 正式な出典タイトルには原文の句点を保持する。本文自体の文区切りだけを確認する。
               const proseText = element => {

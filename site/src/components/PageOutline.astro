@@ -60,6 +60,7 @@ const pageLinks: Props['links'] = faq && Astro.url.pathname !== '/faq/' && !link
       let active: HTMLAnchorElement | undefined
       let nearestTop = -Infinity
       for (const { link, section } of sections) {
+        if (section.parentElement?.closest('details:not([open])')) continue
         const top = section.getBoundingClientRect().top
         const anchorOffset = outline.hasAttribute('data-follow-mobile') ? Number.parseFloat(getComputedStyle(section).scrollMarginTop) || 0 : 0
         if (top <= Math.max(marker, headerBottom + anchorOffset + 3) && top > nearestTop) {

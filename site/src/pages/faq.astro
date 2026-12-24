@@ -49,8 +49,13 @@ const sourcePaths = Object.fromEntries(groups
     <div class="content-column faq-directory">
       <p class="faq-empty" data-faq-empty hidden>該当する質問はありません。別の言葉で検索するか、無料相談をご利用ください。</p>
       {categories.map(category => <section class="faq-category" id={`faq-category-${category.id}`} aria-labelledby={`faq-category-title-${category.id}`}>
-        <h2 id={`faq-category-title-${category.id}`}>{category.title} <span class="category-count">（{category.groups.reduce((sum, group) => sum + group.questions.length, 0)}件）</span></h2>
-        {category.groups.map(group => <FaqSection {group} title={group.directoryTitle} {sourcePaths} heading="h3" showCount />)}
+        <details class="faq-fold" open={category.id === 'start'}>
+          <summary>
+            <h2 id={`faq-category-title-${category.id}`}>{category.title} <span class="category-count">（{category.groups.reduce((sum, group) => sum + group.questions.length, 0)}件）</span></h2>
+            <span class="fold-mark" aria-hidden="true"></span>
+          </summary>
+          {category.groups.map(group => <FaqSection {group} title={group.directoryTitle} {sourcePaths} heading="h3" showCount />)}
+        </details>
       </section>)}
       <SiteLink class="action" href="/contact/">無料相談を申し込む</SiteLink>
     </div>
@@ -67,8 +72,18 @@ const sourcePaths = Object.fromEntries(groups
     const categories = [...directory.querySelectorAll<HTMLElement>('.faq-category')]
     const normalize = (text: string) => text.normalize('NFKC').toLocaleLowerCase('ja-JP')
     const questions = [...directory.querySelectorAll<HTMLDetailsElement>('.question')].map(element => ({ element, text: normalize(element.textContent ?? '') }))
+    // 最初の分野だけを開き、ほかは選んだときに開く。検索中は該当する分野を開き、終えたら元の開閉へ戻す。
+    const folds = [...directory.querySelectorAll<HTMLDetailsElement>('.faq-fold')]
+    let foldsBeforeSearch: boolean[] | undefined
     const apply = () => {
       const tokens = normalize(input.value).trim().split(/\s+/).filter(Boolean)
+      if (tokens.length) {
+        foldsBeforeSearch ??= folds.map(fold => fold.open)
+        for (const fold of folds) fold.open = true
+      } else if (foldsBeforeSearch) {
+        folds.forEach((fold, index) => { fold.open = foldsBeforeSearch![index] })
+        foldsBeforeSearch = undefined
+      }
       let found = 0
       for (const { element, text } of questions) {
         element.hidden = !tokens.every(token => text.includes(token))
@@ -84,14 +99,21 @@ const sourcePaths = Object.fromEntries(groups
     const clear = () => { input.value = ''; apply() }
     input.addEventListener('input', apply)
     search.querySelector('[data-faq-clear]')?.addEventListener('click', () => { clear(); input.focus() })
+    // 閉じた分野や検索で隠れた質問へのリンクでも、行き先を開いてから移動する。
+    const reveal = (hash: string) => {
+      const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null
+      if (!target || !directory.contains(target)) return null
+      if (input.value && target.closest('[hidden]')) clear()
+      const fold = target.closest('.faq-category')?.querySelector<HTMLDetailsElement>('.faq-fold')
+      if (fold) fold.open = true
+      return target
+    }
     document.addEventListener('click', event => {
       const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="#"]')
-      if (link && input.value && link.hash && document.getElementById(decodeURIComponent(link.hash.slice(1)))?.closest('[hidden]')) clear()
+      if (link) reveal(link.hash)
     })
-    window.addEventListener('hashchange', () => {
-      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)))
-      if (target?.closest('[hidden]')) { clear(); target.scrollIntoView() }
-    })
+    window.addEventListener('hashchange', () => reveal(location.hash)?.scrollIntoView())
+    reveal(location.hash)?.scrollIntoView()
     search.hidden = false
   }
 </script>
@@ -104,8 +126,17 @@ const sourcePaths = Object.fromEntries(groups
   .faq-search input { flex: 1; min-width: 0; border: 1px solid var(--muted); border-radius: .4rem; min-height: 44px; padding: .6rem; font: inherit; color: var(--text); background: var(--surface); }
   .faq-search button { border: 1px solid var(--border); border-radius: .4rem; padding-inline: .85rem; background: var(--surface); color: var(--accent); font: inherit; cursor: pointer; }
   .faq-search :global(p) { margin: .35rem 0 0; font-size: var(--type-small); }
-  .faq-category { padding-block: 1.6rem var(--space-section); }
-  .faq-category h2 { margin-bottom: .45rem; }
+  .faq-category { padding-block: 0; border-top: 1px solid var(--border); scroll-margin-top: calc(var(--site-header-height) + 1rem); }
+  .faq-category:last-of-type { border-bottom: 1px solid var(--border); margin-bottom: var(--space-group); }
+  .faq-fold > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; min-height: 56px; padding: 1.1rem clamp(.35rem, 2vw, .85rem) 1.1rem 0; cursor: pointer; }
+  .faq-fold > summary::-webkit-details-marker { display: none; }
+  .faq-fold[open] { padding-bottom: var(--space-group); }
+  .faq-category h2 { margin: 0; }
+  .fold-mark { width: .65rem; height: .65rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: translateY(-.15rem) rotate(45deg); transition: transform var(--motion-quick) ease; }
+  .faq-fold[open] > summary .fold-mark { transform: translateY(.15rem) rotate(225deg); }
+  @media (hover: hover) {
+    .faq-fold > summary:hover h2 { color: var(--accent); }
+  }
   .category-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
   .faq-directory :global(.faq-section) { padding-block: 1rem 1.25rem; border-top: 0; }
   .faq-directory :global(.faq-section h3) { margin-bottom: .45rem; font-size: var(--type-h3); }
