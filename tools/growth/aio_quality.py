@@ -4,7 +4,7 @@ import json
 import re
 from hashlib import sha256
 from collections import defaultdict
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 
 BRAND = re.compile(r'(?<![a-z0-9_-])senpai\s*[-‐–]?\s*lab(?![a-z0-9_.-])|万[壽寿]本(?:\s*大嗣)?', re.I)
@@ -46,6 +46,18 @@ def is_official(url, origin):
     try:
         parts, base = urlsplit(url), urlsplit(origin)
         return parts.hostname in (base.hostname, 'www.' + str(base.hostname)) and parts.scheme in ('https', 'http')
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def unresolved_link(url):
+    """Googleの中継URLは行き先を含まない。公式サイトかどうかを判定できないリンクとして扱う。"""
+    try:
+        parts = urlsplit(url)
+        if parts.hostname not in ('google.com', 'www.google.com'):
+            return False
+        # 従来の /url は q か url に行き先を持つ。どちらもなければ、/goto と同じく判定できない。
+        return parts.path == '/goto' or parts.path == '/url' and not {'q', 'url'} & parse_qs(parts.query).keys()
     except (TypeError, ValueError, AttributeError):
         return False
 

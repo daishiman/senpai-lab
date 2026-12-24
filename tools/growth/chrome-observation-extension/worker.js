@@ -11,6 +11,10 @@ const APPS = {
 const RELOAD_AFTER_ANSWER = new Set(['claude-web']);
 // 質問1件の上限。入力・送信・引用確認の待ち時間を足しても、ホスト側の占有期限（190秒）に収める。
 const ANSWER_SECONDS = 140;
+// 東京指定の検索で、端末の位置として返す値（東京都庁付近）。search_browser.py の TOKYO_GEOLOCATION と同じ値にする。
+const TOKYO = {latitude: 35.689487, longitude: 139.691706};
+const UNCONFIRMED = '検索画面・回答・アカウントを確認できません';
+const TOKYO_UNCONFIRMED = 'Google検索フッターの東京・デバイス位置情報を確認できません';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function observationFailure(message, diagnostic) {
@@ -23,7 +27,7 @@ function operationDiagnostic(operation, result) {
   if (operation === 'send') return 'send-unconfirmed';
   if (operation === 'ai-mode-link') return result.accountConfirmed ? 'ai-mode-navigation-unconfirmed' : 'google-account-unconfirmed';
   if (operation === 'google-signed-out') return 'search-results-unconfirmed';
-  if (operation === 'google') return result.accountConfirmed ? 'search-results-unconfirmed' : 'google-account-unconfirmed';
+  if (operation === 'google-location-update') return 'location-unconfirmed';
   if (operation === 'bing') return 'search-results-unconfirmed';
   if (operation === 'citation-links') return 'citation-links-unconfirmed';
   return 'answer-unconfirmed';
@@ -72,7 +76,11 @@ function observe(operation, argument) {
     const results = elements('#search h3').flatMap(h => {
       const a = h.closest('a');
       if (!a || h.closest('#tads, #tadsb, #bottomads, [data-text-ad], [data-ad-client], [data-ad-slot]')) return [];
-      return [{title: h.innerText, url: a.href}];
+      // 未ログインではリンク先が中継URLになるため、画面に表示されたサイト名も渡す。中継URLは開かない。
+      const site = a.querySelector('cite')?.innerText?.trim();
+      // 投稿の結果では、サイト名の欄に「高評価 2 件 · 10 か月前」などだけが入る。サービス名は、題名とその欄の外にある最初の文字を使う。
+      const name = [...a.querySelectorAll('span, div')].find(el => !el.childElementCount && !el.closest('h3, cite') && el.innerText?.trim())?.innerText.trim();
+      return [{title: h.innerText, url: a.href, ...(site ? {site: site.slice(0, 300)} : {}), ...(name ? {name: name.slice(0, 160)} : {})}];
     }).slice(0, 20);
     const overview = elements('h1,h2,h3,h4, [role="heading"], span').find(el => /^AI\s*による概要$|^AI Overview$/.test(el.innerText?.trim()));
     const region = overview?.closest('section, [role="region"]');
@@ -90,26 +98,26 @@ function observe(operation, argument) {
     if (account || !login || !found || found.params.get('pws') !== '0') return {signedOut: false};
     return {...found.page, signedOut: true, footer: found.footer.slice(0, 1000)};
   }
-  if (operation === 'google' || operation === 'ai-mode-link') {
+  if (operation === 'google-location-update') {
+    // Googleのフッターにある現在地の更新だけを押す。検索結果や広告の文言からは選ばない。
+    if (!googleSearch()) return {};
+    const update = /^(?:現在地を更新|現在の位置を更新|正確な(?:現在地|位置情報)を使用(?:する)?|Update location|Use precise location)$/i;
+    const control = elements('footer *, #fbar *, [role="contentinfo"] *').filter(el => update.test((el.innerText || '').replace(/^[\s\-–—・]+/, '').trim())).at(-1);
+    if (!control) return {};
+    control.click();
+    return {requested: true};
+  }
+  if (operation === 'ai-mode-link') {
     const account = elements('a[aria-label], button[aria-label], [role="button"][aria-label]').find(el => /Google\s*(?:アカウント|Account)/i.test(el.getAttribute('aria-label')));
     if (!account && elements('a, button, [role="button"]').some(el => /^(ログイン|Sign in)$/i.test(el.innerText?.trim()))) {
       return {error: '仕事用ChromeでGoogleへのログインが必要です'};
     }
     // ChromeプロファイルとGoogle検索画面の両方で仕事用アカウントの一致を要求。
     if (!account || !label(account).toLowerCase().includes(argument.toLowerCase())) return {accountConfirmed: false};
-    if (operation === 'ai-mode-link') {
-      const item = elements('a, button, [role="link"], [role="button"]').find(el => /^(AI\s*モード|AI Mode)$/i.test(label(el)) || /^(AI\s*モード|AI Mode)$/i.test(el.innerText?.trim()));
-      if (!item) return {accountConfirmed: true, moved: false};
-      item.click();
-      return {accountConfirmed: true, moved: true};
-    }
-    const found = googleSearch();
-    if (!found) return {};
-    const {footer, page} = found;
-    const notPersonalized = /検索結果はパーソナライズされていません|Results are not personalized/i.test(footer);
-    const personalized = /検索結果はパーソナライズされています|Results are personalized/i.test(footer);
-    const personalization = notPersonalized === personalized ? 'unconfirmed' : notPersonalized ? 'not-personalized' : 'personalized';
-    return {accountConfirmed: true, ...page, personalization};
+    const item = elements('a, button, [role="link"], [role="button"]').find(el => /^(AI\s*モード|AI Mode)$/i.test(label(el)) || /^(AI\s*モード|AI Mode)$/i.test(el.innerText?.trim()));
+    if (!item) return {accountConfirmed: true, moved: false};
+    item.click();
+    return {accountConfirmed: true, moved: true};
   }
   if (operation === 'ai-mode-answer') {
     if (new URL(location.href).searchParams.get('udm') !== '50') return {};
@@ -120,8 +128,14 @@ function observe(operation, argument) {
   if (operation === 'input') {
     const box = elements('#prompt-textarea, .ql-editor[contenteditable="true"], .ProseMirror[contenteditable="true"], [contenteditable="true"], textarea').find(el => !el.disabled);
     if (!box) return {};
-    const normalize = text => text.replace(/\s+/gu, ' ').trim();
-    const value = () => normalize(box.value || box.innerText || '');
+    const normalize = text => text.replace(/\u200b/gu, '').replace(/\s+/gu, ' ').trim();
+    // Copilotは案内文を入力欄の中に文字として置く。案内文と完全に一致するときだけ、空の入力欄とみなす。
+    const guide = text => isCopilot && (/^(?:Copilot\s*に(?:メッセージを送信する|メッセージしてください)|Message Copilot|Send a message to Copilot)$/i.test(text)
+      || text === normalize(box.getAttribute('aria-label') || ''));
+    const value = () => {
+      const text = normalize(box.value || box.innerText || '');
+      return guide(text) ? '' : text;
+    };
     const expected = normalize(argument);
     // サービス固有の段落改行が増えても内容の一致は確認する。
     if (value() === expected) return {filled: true};
@@ -193,6 +207,19 @@ function observe(operation, argument) {
   return {error: '許可されていない観測操作です'};
 }
 
+// 検索タブの中だけで、端末の位置の問い合わせに東京の座標を返す。Chrome全体の位置設定や利用者の画面は変えない。
+function useDeviceLocation({latitude, longitude}) {
+  const position = () => ({timestamp: Date.now(), coords: {latitude, longitude, accuracy: 100,
+    altitude: null, altitudeAccuracy: null, heading: null, speed: null}});
+  const answer = success => { setTimeout(() => success(position()), 0); };
+  const define = (target, name, value) => Object.defineProperty(target, name, {configurable: true, value});
+  define(navigator.geolocation, 'getCurrentPosition', answer);
+  define(navigator.geolocation, 'watchPosition', success => { answer(success); return 1; });
+  define(navigator.geolocation, 'clearWatch', () => {});
+  const query = navigator.permissions?.query.bind(navigator.permissions);
+  if (query) define(navigator.permissions, 'query', request => request?.name === 'geolocation' ? Promise.resolve({state: 'granted', onchange: null, addEventListener() {}, removeEventListener() {}}) : query(request));
+}
+
 async function probe(tabId, operation, argument = '') {
   let tab;
   try { tab = await chrome.tabs.get(tabId); }
@@ -222,12 +249,56 @@ async function until(tabId, operation, argument, predicate, seconds) {
     if (predicate(result)) return result;
     await wait(1000);
   } while (Date.now() < end);
-  throw observationFailure('検索画面・回答・アカウントを確認できません', operationDiagnostic(operation, result));
+  throw observationFailure(UNCONFIRMED, operationDiagnostic(operation, result));
 }
 
-async function reloadTab(tabId) {
+async function reloadTab(tabId, diagnostic = 'answer-unconfirmed') {
   try { await chrome.tabs.reload(tabId); }
-  catch (_) { throw observationFailure('検索タブを確認できません', 'answer-unconfirmed'); }
+  catch (_) { throw observationFailure('検索タブを確認できません', diagnostic); }
+}
+
+// ログインしていない同じ検索語の結果と位置表示が、続けて同じ内容になるまで待つ。
+function settledSearch(tabId, text) {
+  let last = '', stable = 0;
+  return until(tabId, 'google-signed-out', '', result => {
+    const key = JSON.stringify([result.results || [], result.footer]);
+    stable = result.signedOut && result.query === text && result.results?.length && key === last ? stable + 1 : 0;
+    last = key;
+    return stable >= 4;
+  }, 25);
+}
+
+// 接続元IPから推定された東京は、端末の位置を指定した結果として扱わない。
+const inTokyo = result => /東京|Tokyo/i.test(result.footer || '') && !/IP\s*アドレス|IP address/i.test(result.footer);
+
+// 位置の操作が確認できないときだけ、東京の位置が未確認だと示す。本人確認やアクセス制限は元の理由のまま停止する。
+async function locationStep(step) {
+  try { return await step; }
+  catch (error) {
+    if (error.message !== UNCONFIRMED) throw error;
+    throw observationFailure(TOKYO_UNCONFIRMED, 'location-unconfirmed');
+  }
+}
+
+// 端末の位置を東京にして、Google自身の「現在地を更新」を使う。更新後に検索し直した結果だけを採用する。
+async function tokyoSearch(tabId, text) {
+  await until(tabId, 'google-signed-out', '', result => result.signedOut && result.query === text && result.results?.length, 25);
+  const update = async () => {
+    try { await chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func: useDeviceLocation, args: [TOKYO]}); }
+    catch (_) { throw observationFailure(TOKYO_UNCONFIRMED, 'location-unconfirmed'); }
+    await until(tabId, 'google-location-update', '', result => result.requested, 10);
+    await until(tabId, 'google-signed-out', '', result => result.signedOut && inTokyo(result), 20);
+  };
+  // 開いた直後は更新が反映されないことがある。表示の確認だけが間に合わなかったときに限り、同じ画面で1回だけやり直す。
+  try { await update(); }
+  catch (error) {
+    if (error.message !== UNCONFIRMED) throw error;
+    await locationStep(update());
+  }
+  await reloadTab(tabId, 'location-unconfirmed');
+  const result = await settledSearch(tabId, text);
+  if (!inTokyo(result)) throw observationFailure(TOKYO_UNCONFIRMED, 'location-unconfirmed');
+  return result;
 }
 
 async function stableAnswer(tabId, operation, argument, seconds, reloadable = false) {
@@ -296,8 +367,10 @@ async function openTab(url, incognito) {
 }
 
 async function runTask(task, account) {
-  const incognito = task.provider === 'google-incognito';
-  const isGoogle = incognito || task.provider === 'google' || task.provider === 'google-ai-mode';
+  // Googleの通常検索は未ログインだけ。場所を指定しない検索と、東京を指定する検索の2通り。
+  const tokyo = task.provider === 'google-incognito-tokyo';
+  const incognito = tokyo || task.provider === 'google-incognito';
+  const isGoogle = incognito || task.provider === 'google-ai-mode';
   const isBing = task.provider === 'bing';
   const app = APPS[task.provider];
   if (!isGoogle && !isBing && !app) throw new Error('観測対象外の媒体です');
@@ -305,24 +378,8 @@ async function runTask(task, account) {
     : isBing ? 'https://www.bing.com/search?' + new URLSearchParams({q: task.text, setlang: 'ja-JP', cc: 'JP'}) : app[0];
   const tab = await openTab(url, incognito);
   try {
-    if (incognito) {
-      let last = '', stable = 0;
-      return await until(tab.id, 'google-signed-out', '', result => {
-        const key = JSON.stringify([result.results || [], result.footer]);
-        stable = result.signedOut && result.query === task.text && result.results?.length && key === last ? stable + 1 : 0;
-        last = key;
-        return stable >= 4;
-      }, 25);
-    }
-    if (task.provider === 'google') {
-      let last = '', stable = 0;
-      return await until(tab.id, 'google', account, result => {
-        const key = JSON.stringify(result.results || []);
-        stable = result.accountConfirmed && result.query === task.text && result.results?.length && key === last ? stable + 1 : 0;
-        last = key;
-        return stable >= 4;
-      }, 25);
-    }
+    if (tokyo) return await tokyoSearch(tab.id, task.text);
+    if (incognito) return await settledSearch(tab.id, task.text);
     if (isBing) {
       let last = '', stable = 0;
       return await until(tab.id, 'bing', task.text, result => {

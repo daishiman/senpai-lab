@@ -13,13 +13,15 @@ from time import time, sleep
 from uuid import uuid4
 
 HOST = 'com.senpai.search_observations'
-PROVIDERS = {'google', 'google-incognito', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-web', 'grok-web', 'bing', 'copilot-web'}
+PROVIDERS = {'google-incognito', 'google-incognito-tokyo', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-web', 'grok-web', 'bing', 'copilot-web'}
 JOB_ID = re.compile(r'[a-f0-9]{32}')
 BUILD = re.compile(r'[0-9.]{1,20}-[a-f0-9]{12}')
 ROW_LEASE = 190
 RELOAD_RETRY = 3600
 EXTENSION_SOURCE = Path(__file__).resolve().parent / 'chrome-observation-extension'
 STALE_EXTENSION = '仕事用Chromeの検索観測は更新前の版で動作中です。chrome://extensions で一度だけ再読み込みしてください'
+# 拡張機能（worker.js）の TOKYO_UNCONFIRMED と同じ文言にする。
+LOCATION_UNCONFIRMED = 'Google検索フッターの東京・デバイス位置情報を確認できません'
 NO_SOURCE = "回答は確認しましたがWeb検索表示または引用元URLを確認できません"
 DIAGNOSTICS = {
     'tab-open-unconfirmed': '検索タブ作成未確認',
@@ -28,6 +30,7 @@ DIAGNOSTICS = {
     'google-account-unconfirmed': 'Google画面の仕事用アカウント照合未確認',
     'ai-mode-navigation-unconfirmed': 'AIモードへの遷移未確認',
     'search-results-unconfirmed': '検索結果の表示・安定確認未達',
+    'location-unconfirmed': '東京の位置表示未確認',
     'answer-unconfirmed': '回答本文の検出未確認',
     'answer-completion-unconfirmed': '回答生成完了・安定確認未達',
     'answer-length-insufficient': '回答の確認条件（80文字）未達',
@@ -188,10 +191,14 @@ def handle(root, message, now=None):
             diagnostic = diagnostic if isinstance(diagnostic, str) and diagnostic in DIAGNOSTICS else None
             # 回答・検索結果の確認に限った欠測は、その質問だけを未確認として順序を保つ。
             # ログイン、本人確認、接続・アカウントの照合に失敗した場合は停止する。
-            unsupported = error == NO_SOURCE and request['provider'] not in ('google', 'google-incognito', 'bing')
+            unsupported = error == NO_SOURCE and request['provider'] not in ('google-incognito', 'google-incognito-tokyo', 'bing')
             answer_unconfirmed = (error == '検索結果の回答完了または出典URLを確認できません'
                                   and diagnostic in DIAGNOSTICS and diagnostic.startswith(('answer-', 'search-', 'citation-')))
-            if error and not (unsupported or answer_unconfirmed):
+            # 位置の更新中に出た本人確認も同じ診断名になるため、文言まで一致したときだけ次の語へ進む。
+            # 位置の表示は1語だけの一時的な失敗があり得る。続けて2語なら残りを検索せずに止める。
+            location_unconfirmed = (error == LOCATION_UNCONFIRMED and diagnostic == 'location-unconfirmed' and request['provider'] == 'google-incognito-tokyo'
+                                    and not (state['records'] and state['records'][-1].get('error')))
+            if error and not (unsupported or answer_unconfirmed or location_unconfirmed):
                 if diagnostic:
                     state['failure_diagnostic'] = diagnostic
                 finish(state, str(error)[:200])
@@ -203,7 +210,8 @@ def handle(root, message, now=None):
                 state['claim'] = None
                 if len(state['records']) == len(request['texts']):
                     if any(row.get('error') for row in state['records']):
-                        finish(state, '一部の質問は回答完了・Web検索表示または引用元URLが未確認です')
+                        finish(state, '一部の検索語は東京のデバイス位置情報が未確認です' if request['provider'] == 'google-incognito-tokyo'
+                               else '一部の質問は回答完了・Web検索表示または引用元URLが未確認です')
                     else:
                         state.update(status='ok', detail='仕事用Chromeで検索結果を取得しました')
             write(state_path, state)

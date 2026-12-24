@@ -372,7 +372,7 @@ def rank_observations(client, database, day):
             observed['history'] = [{key: item.get(key) for key in ('date', 'slot', 'hit', 'position', 'candidate_position', 'search_context', 'plan_version')}
                                    for item in row.get('history', []) if location_valid(item.get('search_context'))]
             if is_google:
-                if not clean_web_context(observed.get('search_context'), 'google') or not location_valid(observed.get('search_context')):
+                if not clean_web_context(observed.get('search_context'), row['provider']) or not location_valid(observed.get('search_context')):
                     continue
                 if requires_local:
                     observed['local_hyogo_confirmed'] = hyogo_local_context(observed['search_context'])

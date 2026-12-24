@@ -558,8 +558,11 @@ function independentAioSection(visibility) {
 
 const directWeb = provider => ['google-local', 'google', 'bing'].includes(provider);
 function cleanWebContext(context, provider) {
-  return context?.session === 'fresh-browser-context' && context.account === 'signed-out' &&
-    context.query_confirmed === true && context.initial_cookie_count === 0 && context.cache_disabled === true &&
+  // シークレットウィンドウは、位置指定なしか東京指定のGoogle検索を1語ごとに開き直した記録だけを扱う。
+  const isolated = context?.session === 'fresh-browser-context' ? context.initial_cookie_count === 0 && context.cache_disabled === true :
+    context?.session === 'work-chrome-incognito' && context.session_isolated === true &&
+      (provider === 'google-local' || (provider === 'google' && context.city_requested === '東京'));
+  return isolated && context.account === 'signed-out' && context.query_confirmed === true &&
     context.language_requested === 'ja' && context.region_requested === 'jp' &&
     context.personalization === (['google','google-local'].includes(provider) ? 'disabled-requested' : 'fresh-session');
 }
@@ -610,23 +613,23 @@ function searchCycleParts(cycle, web) {
     if (!run) return [`${hour}:00`,'未実施','—','—'];
     const state = run.status === 'ok' ? '取得完了' : run.status === 'running' ? '実行中' : '一部未確認';
     const extra = run.mode === 'supplemental' ? '追加・' : run.mode === 'catchup' ? '欠測補完・' : '';
-    return [`${hour}:00`,`${extra}${run.active === false ? `旧条件・${state}` : state}`,count(run.providers.filter(row => !['fallback','comparison'].includes(row.role))),count(run.providers.filter(row => row.role === 'fallback'))];
+    return [`${hour}:00`,`${extra}${run.active === false ? `旧条件・${state}` : state}`,count(run.providers.filter(row => row.role !== 'fallback')),count(run.providers.filter(row => row.role === 'fallback'))];
   });
   const byRun = runs.slice().reverse().flatMap(run=>run.providers.map(row=>[
-    `${run.date} ${run.slot}:00`,name(row.provider, row.provider === 'google' && (run.date < '2026-12-23' || (run.plan_version && !run.plan_version.endsWith('-tokyo-device'))) ? {} : undefined),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : row.role === 'comparison' ? 'ログイン有無の比較用（通常の集計に含めない） ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
+    `${run.date} ${run.slot}:00`,name(row.provider, row.provider === 'google' && (run.date < '2026-12-23' || (run.plan_version && !run.plan_version.endsWith('-tokyo-device'))) ? {} : undefined),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
   ]));
   const webObservation = row => {
     const count = Number.isInteger(row.result_count) ? `取得${row.result_count}件` : '取得件数未確認';
-    const position = Number.isInteger(row.position) ? `取得リンクの${row.position}番目` : '取得範囲に公式URLなし';
+    const position = Number.isInteger(row.position) ? `取得リンクの${row.position}番目` : row.hit ? '公式URLあり（順位は未確認）' : '取得範囲に公式URLなし';
     if (!directWeb(row.provider)) return `${position}／${count}`;
     const location = row.search_context?.location_method === 'simulated-device' && row.search_context?.city_requested === '東京'
       ? `東京のデバイス位置を指定（${row.search_context.location_text ?? '確認詳細なし'}・回線所在地未確認）` : row.search_context?.location_method === 'no-override' ? `位置指定なし（${row.search_context.location_text ?? '現在地未確認'}）` : '検索者の所在地未確認';
     return `${position}／${count}／未ログイン・新規セッション／日本・日本語指定／${location}`;
   };
   const observations = (values, caption) => dataTable(['検索語・質問','媒体','最新の掲載','補足','確認した推移'], values.map(row=>[
-    `${row.id} ${row.query}`,name(row.provider,row.search_context),row.target_hit ? '対象ページあり' : row.hit ? '他の公式ページあり' : '確認範囲に表示なし',
+    `${row.id} ${row.query}`,name(row.provider,row.search_context),row.target_hit ? '対象ページあり' : row.hit && row.target_hit === null ? '公式サイトあり（ページは未確認）' : row.hit ? '他の公式ページあり' : '確認範囲に表示なし',
     row.kind === 'web' ? `${webObservation(row)}${['google','google-local'].includes(row.provider) && row.overview_seen ? `／AI概要 ${row.overview_hit === true ? '公式URLあり' : row.overview_hit === false ? '確認範囲になし' : '出典未確認'}` : ''}` : [row.citation_position ? `公式URL ${row.citation_position}番目（回答内URL順）` : null, row.mentioned ? '名称の言及あり' : null].filter(Boolean).join('／') || '—',
-    list(row.history).map(item=>`${item.date.slice(5)} ${item.slot}時${item.search_context?.city_requested === '東京' ? ' 東京' : row.provider === 'google-local' ? (item.local_hyogo_confirmed === true ? ' 兵庫県内' : item.local_hyogo_confirmed === false ? ' 県外（目標の評価対象外）' : ' 所在地未判定') : ''} ${item.target_hit ? '○' : item.hit ? '△' : 'なし'}`).join(' / ')
+    list(row.history).map(item=>`${item.date.slice(5)} ${item.slot}時${item.search_context?.city_requested === '東京' ? ' 東京' : row.provider === 'google-local' ? (item.local_hyogo_confirmed === true ? ' 兵庫県内' : item.local_hyogo_confirmed === false ? ' 県外（目標の評価対象外）' : ' 所在地未判定') : ''} ${item.target_hit ? '○' : item.hit && item.target_hit === null ? '□' : item.hit ? '△' : 'なし'}`).join(' / ')
   ]), {text:[1,2,3,4],caption});
   const latest = list(cycle.latest).filter(usableObservation), legacy = list(cycle.legacy_latest).filter(usableObservation);
   const catalog = list(web ? cycle.plan?.web_queries : cycle.plan?.questions);
@@ -634,15 +637,16 @@ function searchCycleParts(cycle, web) {
   const verification = list(cycle.verification?.results).filter(usableObservation);
   const failures = list(cycle.runs).filter(run => run.date === cycle.date).flatMap(run=>Object.entries(object(run.failures)?run.failures:{}).map(([key,value])=>({ ...failureKey(key), hour:`${run.slot}:00`, value }))).filter(row => own(row.provider));
   const listed = latest.filter(row => row.hit).length;
+  const pageUnknown = latest.filter(row => row.hit && row.target_hit === null).length;
   return {
     observed: latest.length,
     regional: regional.length ? `<p class="muted">明石と兵庫県を重点地域に、神戸も毎回観測します。${web ? '通常検索は取得した掲載順を使います。補完検索はGoogle・Bingの実画面と区別します。位置指定なしの集計はGoogleが兵庫県内と表示した観測を採用します。' : 'AIは回答本文から候補番号と公式URLを確認できた件数で集計します。'}公式URLの未掲載件数と順位確認件数を区別します。地域は検索語に含まれる地域名です。取得順や1番目の確認は個別の条件での観測回数であり、地域住民全体の検索順位は未確認です。</p>
       ${splitObserved(regional, rows => dataTable(['地域','媒体','観測件数','公式URLあり','取得範囲に公式URLなし','取得順・候補順確認数','1番目の観測回数'],rows.map(row=>[row.region,name(row.provider),row.observed ? number(row.observed) : '未確認',number(row.hits),number(row.unlisted),number(row.rank_checked),number(row.top)]),{text:[0,1],caption:`明石・神戸・兵庫県の掲載状況（${web ? '通常検索' : 'AI回答'}）`}), cycle)}` : '',
-    results: `${conclusion(latest.length ? `最新の確認 ${number(latest.length)}件のうち、公式サイトの掲載あり ${number(listed)}件（対象ページ ${number(latest.filter(row => row.target_hit).length)}件）` : '条件を確認できた観測はまだありません。')}
-      ${focus.length ? fold(`重点検索の直近7日間の掲載状況（${focus.length}件）`, `<p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は${web ? '通常検索の取得順' : 'AI回答内のURL出現順'}です。同じ検索IDで推移を比較できます。</p>${splitObserved(focus, rows => dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],rows.map(row=>[row.cluster,name(row.provider),row.observed > 0 ? number(row.observed) : '未確認',number(row.hits),number(row.target_hits),number(row.first)]),{text:[0,1],caption:'重点検索の掲載状況'}), cycle)}`) : ''}
-      ${latest.length ? fold(`${web ? '検索語' : 'AI質問'}ごとの掲載推移（${latest.length}件）`, `<p class="muted">○は対象ページ、△はほかの公式ページ、「なし」は取得範囲で未掲載。</p>${observations(latest, '最新条件の掲載推移')}`) : ''}`,
+    results: `${conclusion(latest.length ? `最新の確認 ${number(latest.length)}件のうち、公式サイトの掲載あり ${number(listed)}件（対象ページ ${number(latest.filter(row => row.target_hit).length)}件${pageUnknown ? `・ページ未確認 ${number(pageUnknown)}件` : ''}）` : '条件を確認できた観測はまだありません。')}
+      ${focus.length ? fold(`重点検索の直近7日間の掲載状況（${focus.length}件）`, `<p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は${web ? '通常検索の取得順' : 'AI回答内のURL出現順'}です。同じ検索IDで推移を比較できます。</p>${splitObserved(focus, rows => dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],rows.map(row=>[row.cluster,name(row.provider),row.observed > 0 ? number(row.observed) : '未確認',number(row.hits),`${number(row.target_hits)}${row.target_unconfirmed ? `（ほかにページ未確認 ${number(row.target_unconfirmed)}）` : ''}`,number(row.first)]),{text:[0,1],caption:'重点検索の掲載状況'}), cycle)}`) : ''}
+      ${latest.length ? fold(`${web ? '検索語' : 'AI質問'}ごとの掲載推移（${latest.length}件）`, `<p class="muted">○は対象ページ、△はほかの公式ページ、□は公式サイトの掲載あり・ページは未確認、「なし」は取得範囲で未掲載。</p>${observations(latest, '最新条件の掲載推移')}`) : ''}`,
     conditions: `<p class="muted">${web ? `Google・Bingの未ログイン・新規セッションで確認します。補完のWeb検索は独立の結果として扱います。${list(cycle.google_location_conditions).includes('no-override') && list(cycle.google_location_conditions).includes('simulated-device') ? 'Googleは位置指定なし（実際の現在地表示を記録）と東京デバイス位置指定で同じ検索語を毎回観測します。実際の東京回線は未確認です。' : tokyo ? 'Googleは東京のデバイス位置を指定し、確認済みの位置を集計します。実際の東京回線は未確認です。' : ''}` : 'ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。補完は、Web版の代わりに記録した別の媒体の回答です。'}</p>
-      ${conclusion(`${cycle.date}の確認 ${count(today.flatMap(run => run.providers.filter(row => row.role !== 'comparison')))}件・1日${scheduled.length || 1}回の予定`)}
+      ${conclusion(`${cycle.date}の確認 ${count(today.flatMap(run => run.providers))}件・1日${scheduled.length || 1}回の予定`)}
       ${dataTable(['時刻','回全体の状態',web ? 'Google・Bing検索 確認/予定' : 'Web版AI 確認/予定','補完 確認/予定'],slots,{text:[1,2,3],caption:`${cycle.date}の時刻別の取得状況`})}
       ${failures.length ? fold(`取得できなかった条件（${failures.length}件）`, dataTable(['時間帯','媒体・質問','理由'],failures.map(row=>[row.hour,`${name(row.provider)}${row.question ? `・${row.question}` : ''}`,row.value]),{text:[1,2],caption:'今日取得できなかった条件'})) : ''}
       ${byRun.length ? fold('直近7日間・媒体別の掲載推移', dataTable(['日時','媒体','確認/予定','公式URL掲載','備考'],byRun,{text:[1,2,3,4],caption:'媒体別の掲載推移'})) : ''}
@@ -659,19 +663,19 @@ function regionalSection(cycle, parts) {
   return block('regional-goals', '明石・神戸・兵庫県の上位掲載目標', `${parts?.regional ?? ''}${rows.length ? `<h4>Search Consoleの地域別平均掲載順位</h4>${known.length ? '' : '<p class="notice">取得行がないため、平均掲載順位は未確認です。</p>'}<p class="muted">確定したページと検索語の組み合わせを表示回数で加重します。検索語に含まれる地名で分類し、検索者の所在地は確認できません。ページ別集計であり、全員共通の順位ではありません。取得行がないときは未確認。複数の地域名を含む検索語は、明石、神戸、兵庫県の順で1地域に集計します。</p>${dataTable(['地域','期間','取得日数','表示回数','平均掲載順位'],rows.map(row=>[row.region,`${row.start}〜${row.end}`,`${row.days}/7日`,number(row.impressions),Number.isFinite(row.average_position) ? row.average_position.toFixed(2) : '未確認']),{text:[0,1,2],caption:'地域別の平均掲載順位'})}` : ''}`);
 }
 
-function loginComparisonSection(cycle) {
-  const rows = list(cycle?.login_comparisons);
+function locationComparisonSection(cycle) {
+  const rows = list(cycle?.location_comparisons);
   if (!rows.length) return null;
-  const result = observation => observation == null ? '未確認' : Number.isInteger(observation.position) ? `${observation.position}番目` : '取得範囲に公式URLなし';
-  const paired = rows.filter(row => row.signed_in && row.signed_out);
+  const result = observation => observation == null ? '未確認' : Number.isInteger(observation.position) ? `${observation.position}番目` : observation.hit ? '公式URLあり（順位は未確認）' : '取得範囲に公式URLなし';
+  const paired = rows.filter(row => row.no_location && row.tokyo);
   const connections = object(cycle.connections) ? cycle.connections : {};
-  const missing = [['signed_out','google-local','ログインなし'],['signed_in','google-signed-in','ログインあり']].filter(([key]) => rows.some(row => !row[key]))
+  const missing = [['no_location','google-local','位置指定なし'],['tokyo','google','東京指定']].filter(([key]) => rows.some(row => !row[key]))
     .map(([key,provider,label]) => `${label}は${number(rows.filter(row => !row[key]).length)}件が未取得${connections[provider]?.reason ? `（${connections[provider].reason}）` : ''}`);
-  return block('google-login-comparison', 'Google検索のログイン有無の比較', `
+  return block('google-location-comparison', 'Google検索の位置指定なしと東京指定の比較', `
     ${conclusion(`比較できた検索語 ${number(paired.length)}/${number(rows.length)}件`)}
-    <p class="muted">同じ時間帯・同じ検索語の位置指定なしの観測です。位置・個人化・取得時刻も異なる場合があります。ログインありの結果は閲覧者自身の履歴の影響を受けるため、上位に出ていても「改善不要」の根拠にはしません。</p>
+    <p class="muted">どちらもログインしていない新しい画面で、同じ回に同じ検索語を調べた結果です。東京指定は端末の位置を東京として伝えたもので、東京の回線からの検索ではありません。取得時刻も異なるため、差の原因は場所だけとは限りません。</p>
     ${missing.length ? `<p class="notice">比べられなかった理由：${escape(missing.join('、'))}。</p>` : ''}
-    ${fold('検索語ごとの比較', dataTable(['時間帯','検索語','ログインなし','ログインあり','ログインありの個人化'],rows.map(row=>[`${row.slot}:00`,row.query,result(row.signed_out),result(row.signed_in),({'personalized':'あり','not-personalized':'なし'})[row.signed_in?.personalization] ?? '未確認']),{text:[0,1,2,3,4],caption:'Google検索のログイン条件別の掲載結果'}), true)}`);
+    ${fold('検索語ごとの比較', dataTable(['時間帯','検索語','位置指定なし','東京指定'],rows.map(row=>[`${row.slot}:00`,row.query,result(row.no_location),result(row.tokyo)]),{text:[0,1,2,3],caption:'Google検索の位置の条件別の掲載結果'}), true)}`);
 }
 
 function openItemsSection(cycle) {
@@ -756,7 +760,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
         block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog) : null, bingSearchSection(aio.bing_webmaster)] },
       { id: 'search-ranking', title: '検索結果での掲載順', lead: '決めた検索語で実際に検索し、公式サイトが見えた位置を確かめた結果です。', blocks: [
-        publicSearchObservations(visibility.google_results, 'google'), regionalSection(cycle, parts), block('search-cycle', '通常検索の定点観測', parts ? parts.results : waiting), loginComparisonSection(cycle), publicSearchObservations(visibility.web_search, 'web')] },
+        publicSearchObservations(visibility.google_results, 'google'), regionalSection(cycle, parts), block('search-cycle', '通常検索の定点観測', parts ? parts.results : waiting), locationComparisonSection(cycle), publicSearchObservations(visibility.web_search, 'web')] },
       { id: 'search-status', title: '登録・公開状態', lead: '各ページが公開され、Googleに登録されているかを確かめます。', blocks: [searchVisibilitySection(visibility)] },
       { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '自社の代わりに載っていた情報源を調べ、足りない情報を見つけます。', blocks: [competitorSection(cycle)] },
       { id: 'search-conditions', title: '観測の状況と条件・統合改善', lead: 'いつ・どの条件で検索し、どこまで取得できたかの記録です。', blocks: [

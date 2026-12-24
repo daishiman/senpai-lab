@@ -40,6 +40,13 @@ class ConnectionStateTest(unittest.TestCase):
         for code in ('answer', 'temporary', 'quota', 'error'):
             self.assertIsNone(state.required_action('chatgpt-web', code))
 
+    def test_retired_signed_in_google_is_dropped_and_permission_is_guided(self):
+        past = {'google-signed-in': {'state': 'blocked', 'checked_at': '2026-12-24T07:20:00+09:00'}}
+        self.assertEqual(state.derive([round_record('google-signed-in', 0, 8, 'ログインが必要です')], past), {})
+        for provider in ('google', 'google-local'):
+            self.assertEqual(state.required_action(provider, 'config', '検索観測の拡張機能の' + state.INCOGNITO_WAIT), state.ALLOW_INCOGNITO)
+        self.assertNotEqual(state.required_action('google', 'config', '観測設定待ち'), state.ALLOW_INCOGNITO)
+
     def test_state_follows_actual_observations_and_recovers(self):
         blocked = state.derive([round_record('google-ai-mode', 0, 10, 'ログインが必要です')])['google-ai-mode']
         self.assertEqual((blocked['state'], blocked['reason_code'], blocked['last_success_at']), ('blocked', 'login', None))

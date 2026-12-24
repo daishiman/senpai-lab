@@ -24,7 +24,7 @@ class ChromeObservationTest(unittest.TestCase):
         bridge.write(self.root/'config.json',{'account':self.account,'extension_origin':self.extension_origin})
         self.job=self.root/'jobs'/uuid4().hex
         self.job.mkdir()
-        bridge.write(self.job/'request.json',{'provider':'google','texts':['明石 AI','兵庫 AI'],'expires':500})
+        bridge.write(self.job/'request.json',{'provider':'google-incognito','texts':['明石 AI','兵庫 AI'],'expires':500})
         bridge.write(self.job/'state.json',{'status':'pending','records':[],'claim':None})
 
     def message(self, action, now=1, **kwargs):
@@ -53,6 +53,35 @@ class ChromeObservationTest(unittest.TestCase):
         self.assertEqual(state['records'],[{**first,'captured_at':2}])
         self.assertEqual(state['status'],'partial')
         self.assertNotIn('task',self.message('poll',now=5))
+
+    def test_unconfirmed_location_skips_one_word_but_stops_after_two_in_a_row(self):
+        def run(provider, results):
+            bridge.write(self.job/'request.json',{'provider':provider,'texts':['語A','語B','語C','語D'],'expires':500})
+            bridge.write(self.job/'state.json',{'status':'pending','records':[],'claim':None})
+            for number, result in enumerate(results):
+                task=self.message('poll',now=number*2+1).get('task')
+                if not task:
+                    break
+                self.result(task,result,now=number*2+2)
+            return bridge.read(self.job/'state.json')
+        good={'signedOut':True,'results':[{'title':'公式','url':'https://senpai-lab.com/'}]}
+        bad={'error':bridge.LOCATION_UNCONFIRMED,'diagnostic':'location-unconfirmed'}
+        state=run('google-incognito-tokyo',[bad,good,bad,good])
+        self.assertEqual([bool(row.get('error')) for row in state['records']],[True,False,True,False])
+        self.assertEqual((state['status'],state['detail']),('partial','一部の検索語は東京のデバイス位置情報が未確認です'))
+        state=run('google-incognito-tokyo',[good,bad,bad,good])
+        self.assertEqual((state['status'],len(state['records'])),('partial',2))
+        self.assertEqual(state['failure_diagnostic'],'location-unconfirmed')
+        # 場所を指定しない検索と、本人確認の画面では続行しない。
+        self.assertEqual(run('google-incognito',[bad,good])['records'],[])
+        self.assertEqual(run('google-incognito-tokyo',[{'error':'ログイン・本人確認が必要'},good])['records'],[])
+        # 位置の更新中に本人確認へ移ったときも、同じ診断名だけを理由に次の語を検索しない。
+        blocked=run('google-incognito-tokyo',[{'error':'検索サービスが本人確認またはアクセス制限を要求しています','diagnostic':'location-unconfirmed'},good])
+        self.assertEqual((blocked['records'],blocked['detail']),([],'検索サービスが本人確認またはアクセス制限を要求しています'))
+        self.assertIn(bridge.LOCATION_UNCONFIRMED,(Path(bridge.__file__).parent/'chrome-observation-extension/worker.js').read_text(encoding='utf-8'))
+
+    def test_signed_in_google_search_is_no_longer_accepted(self):
+        self.assertNotIn('google',bridge.PROVIDERS)
 
     def test_no_source_on_one_question_does_not_hide_following_question(self):
         bridge.write(self.job/'request.json',{'provider':'gemini-web','texts':['質問A','質問B'],'expires':500})
@@ -193,13 +222,13 @@ class ChromeObservationTest(unittest.TestCase):
             if task:
                 self.result(task,{'text':task['text']},now=bridge.time())
         with patch.object(bridge,'sleep',side_effect=poll):
-            state=bridge.run_request(self.root,'google',['明石 AI','兵庫 AI'],60,lambda rows: captured.append(list(rows)))
+            state=bridge.run_request(self.root,'google-incognito',['明石 AI','兵庫 AI'],60,lambda rows: captured.append(list(rows)))
         self.assertEqual(state['status'],'ok')
         self.assertEqual(len(captured),2)
         self.assertEqual([row['text'] for row in captured[-1]],['明石 AI','兵庫 AI'])
         self.assertTrue(all(row['captured_at'] for row in captured[-1]))
         self.assertEqual(list((self.root/'jobs').iterdir()),[self.job])
-        self.assertEqual(bridge.run_request(self.root,'google',[],5,captured.append)['status'],'ok')
+        self.assertEqual(bridge.run_request(self.root,'google-incognito',[],5,captured.append)['status'],'ok')
 
     def test_request_times_out_without_browser_or_with_live_heartbeat(self):
         for heartbeat in (False,True):
@@ -210,7 +239,7 @@ class ChromeObservationTest(unittest.TestCase):
                     if heartbeat:
                         bridge.write(self.root/'heartbeat.json',{'at':clock[0]})
                 with patch.object(bridge,'time',side_effect=lambda:clock[0]), patch.object(bridge,'sleep',side_effect=wait):
-                    state=bridge.run_request(self.root,'google',['明石 AI'],100,lambda rows:None)
+                    state=bridge.run_request(self.root,'google-incognito',['明石 AI'],100,lambda rows:None)
                 self.assertEqual(state['status'],'partial')
                 self.assertIn('期限' if heartbeat else '接続',state['detail'])
 
@@ -221,7 +250,7 @@ class ChromeObservationTest(unittest.TestCase):
             self.assertIsNotNone(task)
             clock[0]+=bridge.ROW_LEASE+1
         with patch.object(bridge,'time',side_effect=lambda:clock[0]),patch.object(bridge,'sleep',side_effect=wait):
-            state=bridge.run_request(self.root,'google',['明石 AI'],1000,lambda rows:None)
+            state=bridge.run_request(self.root,'google-incognito',['明石 AI'],1000,lambda rows:None)
         self.assertEqual(state['status'],'partial')
         self.assertIn('中断',state['detail'])
         self.assertLess(clock[0],2000)
@@ -318,7 +347,7 @@ class ChromeObservationTest(unittest.TestCase):
                 if task:
                     self.result(task, {'error': '本人確認'}, now=bridge.time())
             with patch.object(bridge, 'sleep', side_effect=poll):
-                state = bridge.run_request(self.root, 'google', ['質問A'], 60, lambda rows: None)
+                state = bridge.run_request(self.root, 'google-incognito', ['質問A'], 60, lambda rows: None)
             self.assertEqual(state['status'], 'partial')
             self.assertEqual(bridge.STALE_EXTENSION in state['detail'], expected)
         self.assertFalse(bridge.stale_extension(self.root, {}))

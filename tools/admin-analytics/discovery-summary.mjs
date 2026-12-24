@@ -10,11 +10,13 @@ const sum = values => values.reduce((total, value) => total + (finite(value) ? v
 const PROVIDERS = {
   claude: 'Claude Code', codex: 'Codex', grok: 'Grok CLI', gemini: 'Gemini CLI', 'claude-web': 'Claude', 'gemini-web': 'Gemini',
   'chatgpt-web': 'ChatGPT', 'grok-web': 'Grok', 'google-ai-mode': 'Google AIモード', 'copilot-web': 'Microsoft Copilot',
-  web: 'Web検索（検索ツール）', google: 'Google通常検索', 'google-local': 'Google通常検索（位置指定なし）', 'google-signed-in': 'Google通常検索（ログインあり）', bing: 'Bing通常検索',
+  web: 'Web検索（検索ツール）', google: 'Google通常検索', 'google-local': 'Google通常検索（位置指定なし）', 'google-signed-in': 'Google通常検索（ログインあり・終了）', bing: 'Bing通常検索',
 };
 const LONGEST_FIRST = Object.keys(PROVIDERS).sort((a, b) => b.length - a.length);
 
 export const providerName = value => PROVIDERS[value] ?? String(value ?? '');
+// 観測をやめた媒体。過去の記録の表示名だけ残し、現在の不足には数えない（2026-12-24）。
+const RETIRED = new Set(['google-signed-in']);
 export const isWebSearch = value => ['web', 'google', 'google-local', 'google-signed-in', 'bing'].includes(value);
 
 // 取得失敗のキーは「媒体」または「媒体-質問ID」。gemini-web と gemini を取り違えないよう、長い媒体名から照合する。
@@ -28,7 +30,10 @@ export function currentFailures(cycle) {
   const found = new Map();
   for (const run of list(cycle?.runs).filter(row => row.date === cycle.date).sort((a, b) => a.slot - b.slot)) {
     for (const row of list(run.providers)) if (row.observed > 0 && row.observed >= row.planned) found.delete(row.provider);
-    for (const [key, reason] of Object.entries(object(run.failures) ? run.failures : {})) found.set(failureKey(key).provider, String(reason));
+    for (const [key, reason] of Object.entries(object(run.failures) ? run.failures : {})) {
+      const { provider } = failureKey(key);
+      if (!RETIRED.has(provider)) found.set(provider, String(reason));
+    }
   }
   return found;
 }
@@ -178,7 +183,7 @@ export function searchSummary({ scope, connected, aio, recs, googleRows }) {
     ...firstAction(recs, 'search'),
   ];
   const observed = new Map();
-  for (const row of list(cycle.runs).flatMap(run => list(run.providers)).filter(row => isWebSearch(row.provider) && row.role !== 'comparison')) observed.set(row.provider, (observed.get(row.provider) ?? 0) + (row.observed ?? 0));
+  for (const row of list(cycle.runs).flatMap(run => list(run.providers)).filter(row => isWebSearch(row.provider))) observed.set(row.provider, (observed.get(row.provider) ?? 0) + (row.observed ?? 0));
   const silent = [...observed].filter(([, count]) => !count).map(([provider]) => provider);
   const failed = failureText(cycle, [...currentFailures(cycle).keys()].filter(isWebSearch));
   const regional = list(cycle.regional_gsc);
@@ -199,7 +204,7 @@ export function relatedPages(view, { aio, cases }) {
   const forms = cases?.ready ? cases.recognition?.forms?.current : null;
   const recognition = [forms ? `認知経路の自己申告：今期の回答 ${number(forms.total)}件・経路確認済み ${number(forms.confirmed)}件。` : '認知経路の自己申告：集計は未取得です。', 'reach#recognition-paths', '認知と相談で見る'];
   const today = web => {
-    const rows = list(cycle.runs).filter(run => run.date === cycle.date).flatMap(run => list(run.providers)).filter(row => isWebSearch(row.provider) === web && row.role !== 'comparison');
+    const rows = list(cycle.runs).filter(run => run.date === cycle.date).flatMap(run => list(run.providers)).filter(row => isWebSearch(row.provider) === web);
     return rows.length ? `${cycle.date}の確認 ${number(sum(rows.map(row => row.observed)))}/${number(sum(rows.map(row => row.planned)))}件` : '記録待ち';
   };
   const bingValue = (report, text) => report?.status === 'observed' ? text(report) : '未取得';

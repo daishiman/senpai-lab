@@ -416,6 +416,13 @@ class CloudImprovementTests(TestCase):
         self.assertTrue(next(row['local_hyogo_confirmed'] for row in both['google'] if row['provider']=='google-local'))
         local_report = next(row for row in both['google'] if row['provider']=='google-local')
         self.assertEqual([entry['local_hyogo_confirmed'] for entry in local_report['history']], [True,False])
+        # 仕事用Chromeのシークレット画面で取得した記録も、2つの条件とも採用する。
+        incognito = {'session':'work-chrome-incognito','session_isolated':True,'initial_cookie_count':None,'cache_disabled':None}
+        local_row['search_context'] = {**local, **incognito}
+        cycle['latest'][0]['search_context'] = {**tokyo, **incognito}
+        self.store.db.execute('UPDATE analyses SET payload_json=?', (json.dumps(source),))
+        self.assertEqual({row['provider'] for row in cloud.rank_observations(self.store, DB, DAY)['google']}, {'google','google-local'})
+        cycle['latest'][0]['search_context'] = tokyo
         local_row['search_context'] = {**local,'location_text':'東京都新宿区 - IP アドレスに基づく'}
         self.store.db.execute('UPDATE analyses SET payload_json=?', (json.dumps(source),))
         outside = next(row for row in cloud.rank_observations(self.store, DB, DAY)['google'] if row['provider']=='google-local')
