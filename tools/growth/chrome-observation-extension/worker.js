@@ -78,7 +78,9 @@ function observe(operation, argument) {
       if (!a || h.closest('#tads, #tadsb, #bottomads, [data-text-ad], [data-ad-client], [data-ad-slot]')) return [];
       // 未ログインではリンク先が中継URLになるため、画面に表示されたサイト名も渡す。中継URLは開かない。
       const site = a.querySelector('cite')?.innerText?.trim();
-      return [{title: h.innerText, url: a.href, ...(site ? {site: site.slice(0, 300)} : {})}];
+      // 投稿の結果では、サイト名の欄に「高評価 2 件 · 10 か月前」などだけが入る。サービス名は、題名とその欄の外にある最初の文字を使う。
+      const name = [...a.querySelectorAll('span, div')].find(el => !el.childElementCount && !el.closest('h3, cite') && el.innerText?.trim())?.innerText.trim();
+      return [{title: h.innerText, url: a.href, ...(site ? {site: site.slice(0, 300)} : {}), ...(name ? {name: name.slice(0, 160)} : {})}];
     }).slice(0, 20);
     const overview = elements('h1,h2,h3,h4, [role="heading"], span').find(el => /^AI\s*による概要$|^AI Overview$/.test(el.innerText?.trim()));
     const region = overview?.closest('section, [role="region"]');
@@ -281,10 +283,18 @@ async function locationStep(step) {
 // 端末の位置を東京にして、Google自身の「現在地を更新」を使う。更新後に検索し直した結果だけを採用する。
 async function tokyoSearch(tabId, text) {
   await until(tabId, 'google-signed-out', '', result => result.signedOut && result.query === text && result.results?.length, 25);
-  try { await chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func: useDeviceLocation, args: [TOKYO]}); }
-  catch (_) { throw observationFailure(TOKYO_UNCONFIRMED, 'location-unconfirmed'); }
-  await locationStep(until(tabId, 'google-location-update', '', result => result.requested, 10));
-  await locationStep(until(tabId, 'google-signed-out', '', result => result.signedOut && inTokyo(result), 20));
+  const update = async () => {
+    try { await chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', func: useDeviceLocation, args: [TOKYO]}); }
+    catch (_) { throw observationFailure(TOKYO_UNCONFIRMED, 'location-unconfirmed'); }
+    await until(tabId, 'google-location-update', '', result => result.requested, 10);
+    await until(tabId, 'google-signed-out', '', result => result.signedOut && inTokyo(result), 20);
+  };
+  // 開いた直後は更新が反映されないことがある。表示の確認だけが間に合わなかったときに限り、同じ画面で1回だけやり直す。
+  try { await update(); }
+  catch (error) {
+    if (error.message !== UNCONFIRMED) throw error;
+    await locationStep(update());
+  }
   await reloadTab(tabId, 'location-unconfirmed');
   const result = await settledSearch(tabId, text);
   if (!inTokyo(result)) throw observationFailure(TOKYO_UNCONFIRMED, 'location-unconfirmed');

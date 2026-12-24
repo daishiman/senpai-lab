@@ -265,6 +265,20 @@ test('東京と確認できない結果は、理由を分けて採用しない',
   await assert.rejects(reverted.context.runTask(tokyoTask, 'work@example.com'), {diagnostic: 'location-unconfirmed'});
 });
 
+test('東京への更新が反映されないときは、同じ画面で1回だけやり直す', async () => {
+  for (const [needed, ok] of [[2, true], [3, false]]) {
+    let requests = 0;
+    const target = incognito(operation => {
+      if (operation === 'google-location-update') { requests += 1; return {requested: true}; }
+      return signedOut(requests >= needed ? TOKYO : AKASHI);
+    });
+    const run = target.context.runTask(tokyoTask, 'work@example.com');
+    if (ok) assert.equal((await run).footer, TOKYO);
+    else await assert.rejects(run, {diagnostic: 'location-unconfirmed'});
+    assert.deepEqual([requests, target.positions.length, target.created.length], [2, 2, 1]);
+  }
+});
+
 test('本人確認の表示は位置の失敗と混同せず、そのまま停止する', async () => {
   const message = '本人確認またはアクセス制限が要求されています';
   for (const stopAt of ['google-signed-out', 'google-location-update']) {
@@ -306,10 +320,11 @@ test('Copilotは案内文だけの入力欄に入力し、本人の下書きは�
 });
 
 test('未ログインの検索結果は、中継URLを開かず表示されたサイト名を渡す', () => {
-  const html = '<main><button>ログイン</button><div id="search"><div><a href="https://www.google.com/goto?url=A"><h3>公式</h3><cite>https://senpai-lab.com<span> › 支援内容</span></cite></a></div><div><a href="https://www.google.com/goto?url=B"><h3>表示なし</h3></a></div></div></main>';
+  const html = '<main><button>ログイン</button><div id="search"><div><a href="https://www.google.com/goto?url=A"><h3>公式</h3><cite>https://senpai-lab.com<span> › 支援内容</span></cite></a></div><div><a href="https://www.google.com/goto?url=B"><h3>表示なし</h3></a></div><div><a href="https://www.google.com/goto?url=C"><h3><span>投稿</span></h3><div><span>Instagram</span><cite><span>高評価 2 件 · 10 か月前</span></cite></div></a></div></div></main>';
   const found = page('https://www.google.com/search?q=x&hl=ja&gl=jp&pws=0', html)('google-signed-out');
   assert.deepEqual(found.results, [
     {title: '公式', url: 'https://www.google.com/goto?url=A', site: 'https://senpai-lab.com › 支援内容'},
-    {title: '表示なし', url: 'https://www.google.com/goto?url=B'}
+    {title: '表示なし', url: 'https://www.google.com/goto?url=B'},
+    {title: '投稿', url: 'https://www.google.com/goto?url=C', site: '高評価 2 件 · 10 か月前', name: 'Instagram'}
   ]);
 });

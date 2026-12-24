@@ -79,16 +79,18 @@ def google_link(item):
     url = direct_url(item['url']) or item['url']
     if not unresolved_link(url):
         return {'url': url, 'title': item.get('title', '')}
-    site = item.get('site') if isinstance(item.get('site'), str) else ''
+    site, name = (' '.join(item[key].split()) if isinstance(item.get(key), str) else '' for key in ('site', 'name'))
     host, _, page = (part.strip() for part in site.partition('›'))
-    service, dot, _ = (part.strip() for part in host.partition('·'))
     named = SITE_NAME.fullmatch(host)
-    if known := SERVICE_SITES.get(service.lower()) if dot or not page else None:
-        host, page = known, host
-    elif named:
+    if named:
         host = named[1].lower()
     else:
-        return {'url': url, 'title': item.get('title', '')}
+        # 投稿の結果は「Instagram · 投稿者名」と表示され、サイト名の欄には評価数や日付だけが入ることがある。
+        host = next((known for text in (site, name) if (known := SERVICE_SITES.get(text.partition('·')[0].strip().lower()))), None)
+        page = True
+    if not host:
+        # 判定できなかった表示名は、次の改善で確かめられるように記録へ残す。
+        return {'url': url, 'title': item.get('title', ''), 'site_label': f'{name}｜{site}' if name else site}
     return {'url': f'https://{host}/', 'title': item.get('title', ''), 'link': url, **({'page_confirmed': False} if page else {})}
 
 

@@ -665,6 +665,12 @@ class SearchBrowserTest(unittest.TestCase):
             other = record([{'title': '他社', 'url': goto('A'), 'site': site}])
             self.assertEqual((other['official_link_observed'], other['results'][0]['url']), (False, url), site)
         self.assertTrue(record([{'title': '公式', 'url': goto('A'), 'site': 'senpai-lab.com › 支援内容'}])['official_link_observed'])
+        # 2026-12-24の実画面の表記。サイト名の欄は評価数と日付だけで、サービス名は別の行にある。
+        for name, site, url in (('note\xa0·\xa0あき / 明石の人', '高評価 2 件 · 10 か月前', 'https://note.com/'), ('Instagram\xa0·\xa0name', '6 か月前', 'https://www.instagram.com/')):
+            post = record([{'title': '投稿', 'url': goto('A'), 'site': site, 'name': name}])
+            self.assertEqual((post['official_link_observed'], post['results'][0]['url'], post['results'][0]['page_confirmed']), (False, url, False))
+        unread = record([{'title': '投稿', 'url': goto('A'), 'site': '6 か月前', 'name': '知らないサービス · 名前'}])
+        self.assertEqual((unread['official_link_observed'], unread['results'][0]['site_label']), (None, '知らないサービス · 名前｜6 か月前'))
         for site in ('知らないサービス · 名前', 'SenpAI Lab'):
             self.assertIsNone(record([{'title': '不明', 'url': goto('A'), 'site': site}])['official_link_observed'], site)
         # 行き先のない従来の中継リンクも消さずに、サイト名で判定する。

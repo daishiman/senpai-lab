@@ -351,7 +351,8 @@ def web_result(identifier, query, provider, links, origin, at):
     unique = {}
     for row in usable:
         unique.setdefault(row.get('link') or row['url'], row)
-    rows = [{'url': row['url'], 'title': str(row.get('title', ''))[:160], **({'page_confirmed': False} if row.get('page_confirmed') is False else {})}
+    rows = [{'url': row['url'], 'title': str(row.get('title', ''))[:160], **({'page_confirmed': False} if row.get('page_confirmed') is False else {}),
+             **({'site_label': str(row['site_label'])[:160]} if 'site_label' in row else {})}
             for row in list(unique.values())[:25]]
     positions = [i for i, row in enumerate(rows, 1) if official(row['url'], origin)]
     unknown = [i for i, row in enumerate(rows, 1) if unresolved_link(row['url'])]
