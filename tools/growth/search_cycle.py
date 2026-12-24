@@ -25,6 +25,7 @@ import brand_service_review
 import connection_state
 import external_profiles
 import open_items
+import daily_top_pages
 import ranking_pages
 from search_practices import snapshot as practice_snapshot
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'publishing'))
@@ -132,7 +133,7 @@ def review_external_sources(root, history, origin, now, slot, config):
     except PUBLICATION_ERRORS as error:
         print(f'上位ページの構造: 確認できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
     if not both_ready(config):
-        print('他社の原文とCloudflare公式更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
+        print('上位10ページの分析と、他社の原文・Cloudflare公式更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
         return
     label = 'daily' if slot is None else f'{slot:02d}'
     judge = lambda where, prompt, schema: both_ai_json(where, prompt, schema, config)
@@ -149,7 +150,12 @@ def review_external_sources(root, history, origin, now, slot, config):
         found = ranking_pages.judge_fit(history, now, judge, pages(), history / 'ranking-pages' / 'reviews' / now.date().isoformat() / label)
         return f'判断 {len(found)}件・合う {sum(row["state"] == "fit" for row in found.values())}件'
 
-    for title, action in (('自社に合う差', fit), ('他社の原文', competitors), ('Cloudflare公式更新', cloudflare)):
+    def top_pages():
+        found = daily_top_pages.review(history, now, cycle().get('competitor_candidates', []), pages(), ranking_pages.own_paths(pages()), judge)
+        return (f'{len(found["sites"])}件を読み、両AIが合うと判断した反映点 {sum(row["state"] == "fit" for row in found["points"])}件・'
+                f'未反映 {len(daily_top_pages.open_points(history, now.date()))}件')
+
+    for title, action in (('今日の上位10ページ', top_pages), ('自社に合う差', fit), ('他社の原文', competitors), ('Cloudflare公式更新', cloudflare)):
         try:
             print(f'{title}: {action()}', flush=True)
         except PUBLICATION_ERRORS as error:
@@ -650,10 +656,11 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         return 1
     analysis, _ = sync_dashboard(root, history, private, origin, now, do_sync=False)
+    if not prepare_only:
+        # その日に決めた反映点を同じ回の改善で使えるよう、上位ページの分析を先に行う。
+        review_external_sources(root, history, origin, now, slot, config)
     result = improve_day(root, history, private, origin, now, analysis, prepare_only=prepare_only, publications=publications, **({'slot': slot} if slot is not None else {}))
     print(result['detail'], flush=True)
-    if not prepare_only:
-        review_external_sources(root, history, origin, now, slot, config)
     _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
     folder = cycle_folder(history, now.date(), slot)
     if folder.is_dir():

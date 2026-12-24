@@ -1,0 +1,191 @@
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import daily_top_pages as t
+import open_items
+from monitor_common import JST, write_json
+from public_source import SourceRetry, SourceUnavailable
+from search_rounds import select_improvement
+
+NOW = datetime(2026, 12, 24, 19, 0, tzinfo=JST)
+FACT = '初回のご相談は無料で、明石・神戸へ伺います。'
+OTHER = '月額5万円から補助金に対応します。'
+OWN = {'/': {'title': 'トップ', 'content': ['明石のAI業務効率化支援です。']}, '/services/': {'title': 'サービス', 'content': [FACT]}}
+ALLOWED = ['/', '/services/', '/services/missing/']
+
+
+def candidate(number, host=None, observations=None):
+    return {'source_id': f's{number}', 'url': f'https://{host or f"other{number}.example"}/p{number}', 'observations': observations or 100 - number}
+
+
+def page(url):
+    return {'url': url, 'text': '神戸の中小企業を支援します。' + OTHER, 'outline': {'title': '神戸のAI導入支援', 'description': '', 'headings': [{'level': 1, 'text': '支援'}], 'schema_types': []}}
+
+
+def point(change='訪問できる地域を伝える', path='/services/', field='intro', quote=FACT):
+    return {'path': path, 'field': field, 'change': change, 'quote': quote, 'sites': ['s1', 's99'], 'reason': '相談先か判断できる'}
+
+
+class DailyTopPagesTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.history = Path(temporary.name)
+        self.candidates = [candidate(number) for number in range(1, 15)]
+        self.known(self.candidates)
+        self.prompts = []
+
+    def known(self, rows, **kinds):
+        folder = self.history / 'ranking-pages'
+        folder.mkdir(exist_ok=True)
+        write_json(folder / 'pages.json', {row['source_id']: {'kind': kinds.get(row['source_id'], 'business')} for row in rows})
+
+    def judge(self, proposed=None, verdict=None, opened=None):
+        def run(where, prompt, schema):
+            data = json.loads(prompt.split('DATA:\n', 1)[1])
+            self.prompts.append((where.name, data))
+            if where.name == 'propose':
+                sites = [{'id': row['id'], 'strength': '地域が分かる', 'quote': '神戸の中小企業を支援'} for row in data['sites']]
+                return {name: {'sites': sites, 'points': (proposed or {}).get(name, [])} for name in t.REVIEWERS}
+            answer = lambda name, row: {'id': row['id'], 'fit': True, 'same_as': '', 'quote': FACT, 'reason': '合う', **(verdict(name, row) if verdict else {})}
+            return {name: {'points': [answer(name, row) for row in data['points']],
+                           'open': [{'id': row['id'], 'state': 'waiting', 'quote': '', 'reason': '未掲載', **(opened(name) if opened else {})} for row in data['open']]}
+                    for name in t.REVIEWERS}
+        return run
+
+    def review(self, judge, now=NOW, fetch=page):
+        return t.review(self.history, now, self.candidates, OWN, ALLOWED, judge, fetch=fetch)
+
+    def improvement(self, name, status, used=(), released=None, given=('20261224-1',)):
+        write = lambda path, data: (path.parent.mkdir(parents=True, exist_ok=True), write_json(path, data))
+        write(self.history / 'improvements' / name / 'status.json', {'status': status, 'top_page_points': {'given': list(given), 'used': list(used)}})
+        if released:
+            write(self.history / 'releases' / f'{name}-daily.json', {'status': released})
+
+    def state(self):
+        return [row['state'] for row in t.points(self.history, NOW.date())]
+
+    def test_reads_ten_companies_and_fills_unreadable_pages(self):
+        self.candidates += [candidate(20, 'www.other1.example', 200), candidate(21, observations=300)]
+        self.known(self.candidates, s21='public')
+        def fetch(url):
+            if url.endswith('/p2'):
+                raise SourceRetry('混雑')
+            return page(url)
+        result = self.review(self.judge(), fetch=fetch)
+        urls = [row['url'] for row in result['sites']]
+        self.assertEqual(len(urls), 10)
+        self.assertEqual(urls[0], 'https://www.other1.example/p20')
+        self.assertNotIn('https://other1.example/p1', urls)
+        self.assertNotIn('https://other21.example/p21', urls)
+        self.assertEqual([row['url'] for row in result['unread']], ['https://other2.example/p2'])
+        self.assertEqual(result['sites'][0]['strengths'], {'Codex': '地域が分かる', 'Claude Code': '地域が分かる'})
+        # 提案がない日は、2回目のAI実行を省く。
+        self.assertEqual([name for name, _ in self.prompts], ['propose'])
+
+    def test_only_points_supported_by_both_and_own_text_are_kept(self):
+        proposed = {'codex': [point(), point('補助金を案内する', quote=OTHER), point('月額の料金を添える'), point('4件目')],
+                    'claude': [point('地域を伝える'), point('トップの補足', path='/'), point('片方だけが賛成')]}
+        self.assertEqual(t.proposals({'codex': {'points': [point(path='/other/')]}, 'claude': {'points': [point('')]}}, [], {'/': FACT}, ALLOWED), [])
+        def verdict(name, row):
+            if row['change'] == '地域を伝える':
+                return {'same_as': '20261224-1'}
+            return {'fit': name == 'codex'} if row['change'] == '片方だけが賛成' else {}
+        result = self.review(self.judge(proposed, verdict))
+        self.assertEqual([(row['change'], row['field'], row['state']) for row in result['points']],
+                         [('訪問できる地域を伝える', 'intro', 'fit'), ('地域を伝える', 'intro', 'duplicate'), ('トップの補足', 'site', 'fit'), ('片方だけが賛成', 'intro', 'disputed')])
+        self.assertEqual(result['points'][0]['sites'], ['s1'])
+        self.assertNotIn('author', self.prompts[1][1]['points'][0])
+        self.assertEqual([row['id'] for row in t.points_for(self.history, '/services/', NOW.date())], ['20261224-1'])
+        self.assertEqual(t.points_for(self.history, '/', NOW.date()), [])
+        self.assertEqual(t.pointed_paths(self.history, NOW.date()), {'/services/'})
+        shown = t.summary(self.history, NOW.date())
+        self.assertEqual((len(shown['open']), len(shown['dropped'])), (2, 1))
+        self.assertEqual(shown['open'][-1]['sites'], ['https://other1.example/p1'])
+
+    def test_fabricated_support_is_not_kept(self):
+        result = self.review(self.judge({'codex': [point()]}, lambda name, row: {'quote': OTHER} if name == 'claude' else {}))
+        self.assertEqual(result['points'][0]['state'], 'disputed')
+        # 採用しなかった提案も翌日の資料に入れ、同じ提案を繰り返させない。
+        self.review(self.judge(), now=NOW + timedelta(days=1))
+        self.assertEqual(self.prompts[-1][1]['past'], [{'path': '/services/', 'change': '訪問できる地域を伝える', 'state': 'disputed'}])
+
+    def test_finished_once_a_day_and_failed_review_resumes_without_reading_again(self):
+        good = self.judge({'codex': [point()]})
+        def broken(where, prompt, schema):
+            if where.name == 'review':
+                raise ValueError('回答不正')
+            return good(where, prompt, schema)
+        with self.assertRaises(ValueError):
+            self.review(broken)
+        self.assertEqual(t.summary(self.history, NOW.date()), {})
+        def closed(*_):
+            raise AssertionError('読み直さない')
+        first = self.review(good, fetch=closed)
+        self.assertEqual([row['state'] for row in first['points']], ['fit'])
+        self.assertEqual(self.review(closed, fetch=closed), first)
+        with self.assertRaises(SourceUnavailable):
+            t.review(self.history, NOW + timedelta(days=1), [], OWN, ALLOWED, good, fetch=page)
+
+    def test_missing_verdict_is_not_treated_as_a_decision(self):
+        def partial(where, prompt, schema):
+            answers = self.judge({'codex': [point()]})(where, prompt, schema)
+            if where.name == 'review':
+                answers['claude']['points'] = []
+            return answers
+        with self.assertRaises(ValueError):
+            self.review(partial)
+        self.assertEqual(t.records(self.history, NOW.date()), [])
+
+    def test_point_stays_until_published_or_declined(self):
+        self.review(self.judge({'codex': [point()]}))
+        self.assertEqual(self.state(), ['waiting'])
+        self.improvement('2026-12-24-19', 'skipped')
+        self.assertEqual(self.state(), ['waiting'])
+        self.improvement('2026-12-25-07', 'updated', used=['20261224-1'])
+        self.assertEqual(self.state(), ['publishing'])
+        self.assertEqual(t.points_for(self.history, '/services/', NOW.date()), [])
+        self.improvement('2026-12-25-07', 'updated', used=['20261224-1'], released='published')
+        self.assertEqual(self.state(), ['applied'])
+        self.improvement('2026-12-25-07', 'updated')
+        self.assertEqual(self.state(), ['declined'])
+
+    def test_next_day_closes_only_what_both_find_on_the_page(self):
+        self.review(self.judge({'codex': [point(field='site')]}))
+        tomorrow = NOW + timedelta(days=1)
+        for number, (opened, expected) in enumerate((
+                (lambda name: {'state': 'settled', 'quote': FACT} if name == 'codex' else {}, 'waiting'),
+                (lambda name: {'state': 'settled', 'quote': OTHER}, 'waiting'),
+                (lambda name: {'state': 'settled', 'quote': FACT}, 'settled'))):
+            with self.subTest(expected=expected, number=number):
+                day = tomorrow + timedelta(days=number)
+                self.review(self.judge(opened=opened), now=day)
+                self.assertEqual([row['state'] for row in t.points(self.history, day.date())], [expected])
+
+    def test_ledger_keeps_the_analysis_and_points_until_confirmed(self):
+        keys = lambda now: {row['key'] for row in open_items.update(self.history, now)['open'] if row['key'].startswith('top-')}
+        self.assertEqual(keys(NOW), {'top-pages:2026-12-24'})
+        self.review(self.judge({'codex': [point()]}))
+        self.assertEqual(keys(NOW), {'top-point:20261224-1'})
+        self.assertEqual(keys(NOW + timedelta(days=1)), {'top-pages:2026-12-25', 'top-point:20261224-1'})
+        self.improvement('2026-12-25-07', 'updated', used=['20261224-1'], released='published')
+        self.assertEqual(keys(NOW + timedelta(days=2)), {'top-pages:2026-12-26'})
+        resolved = {row['key']: row['resolution'] for row in open_items.load(self.history)['resolved']}
+        self.assertEqual({key: resolved[key] for key in ('top-pages:2026-12-24', 'top-pages:2026-12-25', 'top-point:20261224-1')},
+                         {'top-pages:2026-12-24': 'done', 'top-pages:2026-12-25': 'missed', 'top-point:20261224-1': 'done'})
+
+    def test_page_with_waiting_points_is_selected_after_consultation_regression(self):
+        target = lambda name, path, scope='aio': {'id': name, 'path': path, 'scope': scope, 'question_id': None, 'source': {}}
+        rows = [target('a', '/services/training/'), target('b', '/services/')]
+        chosen = lambda found, **extra: select_improvement(found, [], {}, (), NOW.date(), **extra)
+        self.assertEqual(chosen(rows)[0]['id'], 'a')
+        found, reason = chosen(rows, pointed={'/services/'})
+        self.assertEqual((found['id'], reason['top_page_points']), ('b', True))
+        self.assertEqual(chosen([*rows, target('cta', '/', 'ga4')], pointed={'/services/'})[0]['id'], 'cta')
+
+
+if __name__ == '__main__':
+    unittest.main()

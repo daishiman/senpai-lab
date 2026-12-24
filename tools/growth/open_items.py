@@ -237,13 +237,28 @@ def _page_gaps(history, now):
         for row, gap in ranking_pages.candidates_of(report) if (gap['fit'] or {}).get('state') == 'fit'}
 
 
+def _top_pages(history, now):
+    """上位10ページの分析を今日終えたか。決めた反映点は、HPに載ったことか見送りを確かめるまで残す。"""
+    import daily_top_pages
+    day, result = now.date(), {}
+    if not (daily_top_pages.folder(history) / f'{day}.json').is_file():
+        result[f'top-pages:{day}'] = entry('auto', '今日の上位10ページの分析', '両AIによる今日の分析がまだ終わっていない', '次の回で分析し、反映する点を決める',
+                                           reason='not-analyzed')
+    for point in daily_top_pages.open_points(history, day):
+        action = ('公開を確かめる' if point['state'] == 'publishing' else '見出し・構成を、サイトの改修で反映する' if point['field'] == 'site'
+                  else '次の改善で、説明文・冒頭の文に反映する')
+        result[f'top-point:{point["id"]}'] = entry('manual' if point['field'] == 'site' else 'auto', f'{point["path"]} への反映（{daily_top_pages.FIELDS[point["field"]]}）',
+                                                   point['change'], action, reason=point['state'], evidence_at=point['date'], path=point['path'])
+    return result
+
+
 def collect(history, now, extra=None):
     candidates = _latest_candidates(history)
     improvements = _improvements(history, candidates)
     rounds, missed = _rounds(history, now)
     covered = {row.get('interview_id') for row in improvements.values()}
     items = {**_connections(history, now), **rounds, **improvements, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
-             **_releases(history), **_page_gaps(history, now), **_others(history, now), **(extra or {})}
+             **_releases(history), **_page_gaps(history, now), **_top_pages(history, now), **_others(history, now), **(extra or {})}
     return items, missed
 
 
@@ -272,6 +287,13 @@ def _resolution(history, key, now):
     if kind == 'page-gap':
         import ranking_pages
         return 'done' if ranking_pages.fixed(ranking_pages.summary(history, now.date()), *name.split('|')) else 'withdrawn'
+    if kind == 'top-pages':
+        import daily_top_pages
+        return 'done' if (daily_top_pages.folder(history) / f'{name}.json').is_file() else 'missed'
+    if kind == 'top-point':
+        import daily_top_pages
+        state = next((point['state'] for point in daily_top_pages.points(history, now.date()) if point['id'] == name), None)
+        return 'done' if state in ('applied', 'settled') else 'withdrawn'
     if kind == 'sync':
         return 'done' if _latest_sync(history).get('status') == '成功' else 'withdrawn'
     if kind == 'editorial':

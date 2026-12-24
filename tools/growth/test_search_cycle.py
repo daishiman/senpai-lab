@@ -510,12 +510,22 @@ class CycleTest(unittest.TestCase):
         with patch.object(c,'allowed',return_value=(True,'')),patch.object(c,'summarize',return_value={}),patch.object(c,'observations',return_value=[]), \
                 patch.object(c,'publication_pages',return_value={}) as pages,patch('competitor_review.review_round',return_value=result) as review, \
                 patch.object(c.ranking_pages,'review',return_value=found),patch.object(c.ranking_pages,'judge_fit',side_effect=ValueError('回答不正')) as fit, \
+                patch.object(c.daily_top_pages,'review',side_effect=ValueError('読めるページなし')) as top, \
                 patch('cloudflare_review.review_changes',return_value={}):
             c.review_external_sources(self.path,self.history,ORIGIN,NOW,None,CONF)
             # 適合の判定に失敗しても、他社原文の照合は続ける。公開ページの取得は1回だけ。
             fit.assert_called_once()
+            top.assert_called_once()
             self.assertEqual(review.call_args.args[-1].name,'daily')
             pages.assert_called_once()
+
+    def test_top_pages_are_analysed_before_the_improvement_that_uses_them(self):
+        order=[]
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
+                patch.object(c,'review_external_sources',side_effect=lambda *args: order.append('分析')), \
+                patch.object(c,'improve_day',side_effect=lambda *args,**kwargs: order.append('改善') or {'status':'skipped','detail':'見送り'}):
+            c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',no_sync=True)
+        self.assertEqual(order,['分析','改善'])
 
     def test_failed_round_is_retried_and_finished_round_is_not(self):
         outcomes=iter((ValueError('一時的な失敗'),None))

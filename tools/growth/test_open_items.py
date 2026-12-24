@@ -21,6 +21,8 @@ class OpenItemsTest(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.history = Path(temp.name)
+        # 上位10ページの分析は test_daily_top_pages.py で確かめる。
+        put(self.history / 'top-pages/2026-12-24.json', {'date': '2026-12-24', 'points': []})
 
     def round(self, hour, **status):
         put(self.history / f'aio/intraday/2026-12-24/{hour:02d}/status.json', status)

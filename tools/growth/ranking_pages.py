@@ -336,7 +336,7 @@ def fit_key(row, path):
 
 def current_of(report, path):
     """適合の判断に使った対象ページの状態。題名・説明文・見出しが変わったときだけ判断をやり直す。"""
-    outline = next((row['outline'] for row in report['own'] if row['path'] == path), None) or {}
+    outline = next((row['outline'] for row in report.get('own', []) if row['path'] == path), None) or {}
     return {key: outline.get(key) for key in ('title', 'description', 'headings', 'schema_types')}
 
 

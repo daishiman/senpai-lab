@@ -422,6 +422,26 @@ const PAGE_KINDS = { business: '事業者のサービスページ', public: '公
 const FIT_STATES = { fit: '両AIとも自社に合うと判断。次の改善で反映', unfit: '両AIとも合わないと判断。反映しない', disputed: '両AIの判断が分かれたため反映しない' };
 const TRAIT_STATES = { uncommon: 'よく表示されるページでも少ない', no_difference: '表示が少ないページとの差が10ポイント未満', insufficient: '比べるページが足りない' };
 
+const POINT_FIELDS = { description: '検索用の説明文', intro: '冒頭の補足文', site: '見出し・構成' };
+const POINT_STATES = { waiting: '反映待ち', publishing: '公開の確認待ち', applied: 'HPに反映', settled: 'HPに載っていることを確認', declined: '改善で検討し見送り', obsolete: '自社に合わなくなり終了', unfit: '両AIとも合わないと判断', disputed: '両AIの判断が分かれた' };
+
+function topPagesSection(report) {
+  const title = '今日読んだ上位10ページと、HPへの反映';
+  if (!report?.date) return block('top-pages', title, '<p class="notice">上位10ページの分析は、次の回の終了後に表示します。</p>');
+  const sites = list(report.sites), open = list(report.open), closed = list(report.closed), dropped = list(report.dropped);
+  const applied = closed.filter(row => ['applied', 'settled'].includes(row.state));
+  const reasons = row => Object.entries(row.reviewers ?? {}).map(([name, value]) => `${name}：${value}`).join('／') || '記録なし';
+  const place = row => `${row.path}（${POINT_FIELDS[row.field] ?? row.field}）`;
+  const next = row => row.state === 'publishing' ? '公開の確認待ち' : row.field === 'site' ? 'サイトの改修で反映' : '次の改善で反映';
+  return block('top-pages', title, `${conclusion(`${escape(report.date)}に${number(sites.length)}件を読みました。HPに反映 ${number(applied.length)}件・反映待ち ${number(open.length)}件`)}
+    <p class="muted">事業者のページを、直近30日の検索・AIの回答に出た回数が多い順に1社1ページずつ、1日1回読みます。反映するのは、CodexとClaude Codeの両方が自社に合うと判断し、自社の公開文に裏付けがある点だけです。</p>
+    ${open.length ? `<h4>これから反映する点</h4>${dataTable(['場所', '反映すること', '自社に合う理由', 'いまの状態'], open.map(row => [place(row), row.change, row.reason, next(row)]), { caption: 'これから反映する点', text: [0, 1, 2, 3], stacked: true })}` : '<p class="notice">いま反映を待っている点はありません。</p>'}
+    ${applied.length ? `<h4>HPに反映した点</h4>${dataTable(['場所', '反映したこと', '結果'], applied.map(row => [place(row), row.change, POINT_STATES[row.state]]), { caption: 'HPに反映した点', text: [0, 1, 2], stacked: true })}` : ''}
+    ${open.length ? fold('反映する点の判断理由と、参考にしたページ', dataTable(['反映すること', '両AIの判断理由', '参考にしたページ'], open.map(row => [row.change, reasons(row), list(row.sites).join('、') || '記録なし']), { caption: '反映する点の判断理由', text: [0, 1, 2], stacked: true })) : ''}
+    ${fold(`読んだページのよい点 ${sites.length}件`, `<ul>${sites.map(row => `<li>${externalLink(row.url)}<p class="muted">表示 ${number(row.observations)}回</p>${Object.entries(row.strengths ?? {}).map(([name, value]) => `<p>${escape(name)}：${escape(value)}</p>`).join('') || '<p>原文で確かめられた説明はありません。</p>'}</li>`).join('')}</ul>${list(report.unread).length ? `<p class="muted">読めなかったページ ${number(report.unread.length)}件（次の順位のページで補いました）：${escape(report.unread.map(row => row.url).join('、'))}</p>` : ''}`)}
+    ${dropped.length || closed.length > applied.length ? fold('反映しないと決めた点', dataTable(['場所', '提案', '結果', '理由'], [...dropped, ...closed.filter(row => !applied.includes(row))].map(row => [row.path, row.change, POINT_STATES[row.state] ?? row.state, reasons(row)]), { caption: '反映しないと決めた点', text: [0, 1, 2, 3], stacked: true })) : ''}`);
+}
+
 function rankingPagesSection(report) {
   const title = 'よく表示されるページの共通点と、自社に合う差';
   const traits = list(report?.traits);
@@ -838,7 +858,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
       { id: 'search-ranking', title: '検索結果での掲載順', lead: '決めた検索語で実際に検索し、公式サイトが見えた位置を確かめた結果です。', blocks: [
         publicSearchObservations(visibility.google_results, 'google'), regionalSection(cycle, parts), block('search-cycle', '通常検索の定点観測', parts ? parts.results : waiting), locationComparisonSection(cycle), publicSearchObservations(visibility.web_search, 'web')] },
       { id: 'search-status', title: '登録・公開状態', lead: '各ページが公開され、Googleに登録されているかを確かめます。', blocks: [searchVisibilitySection(visibility)] },
-      { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '自社の代わりに載っていた情報源を調べ、足りない情報を見つけます。', blocks: [rankingPagesSection(cycle.ranking_pages), competitorSection(cycle)] },
+      { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '自社の代わりに載っていた情報源を調べ、足りない情報を見つけます。', blocks: [topPagesSection(cycle.top_pages), rankingPagesSection(cycle.ranking_pages), competitorSection(cycle)] },
       { id: 'search-conditions', title: '観測の状況と条件', lead: 'いつ・どの条件で検索し、どこまで取得できたかの記録です。', blocks: [
         openItemsSection(cycle), block('search-rounds', '通常検索の時刻別の状況と検索語', parts ? parts.conditions : waiting)] },
     ],

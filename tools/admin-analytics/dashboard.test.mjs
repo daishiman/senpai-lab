@@ -1029,6 +1029,22 @@ test('上位ページの共通点は反映の候補・本人確認・反映し�
   assert.match(page(input, 'search'), /タグ・見出しを調べています/);
 });
 
+test('今日読んだ上位10ページは反映の結果を先に示し、外部の文字列を画面に実行させない', () => {
+  const input = structuredClone(snapshotV2);
+  const point = (state, field, change, extra = {}) => ({id:`p-${change}`, date:'2026-12-24', path:'/services/', field, change, reason:'公開済みの対応地域で説明できる', state, sites:['https://example.com/a'], reviewers:{Codex:'<img src=x onerror=1>', 'Claude Code':'相談先か分かる'}, ...extra});
+  input.insights.aio.cycle = { top_pages: { date:'2026-12-24', sites:[{url:'https://example.com/a', observations:83, strengths:{Codex:'対象と地域が先に分かる <script>'}}, {url:'https://example.com/b', observations:50, strengths:{}}],
+    unread:[{url:'https://example.com/x', reason:'取得できない'}],
+    open:[point('waiting','description','対応地域を説明文で示す'), point('waiting','site','流れの見出しを直す'), point('publishing','intro','準備を伝える')],
+    closed:[point('applied','intro','無料相談の内容を伝える'), point('declined','intro','見送った提案')],
+    dropped:[{path:'/', change:'補助金を案内する', state:'unfit', reviewers:{Codex:'自社にない'}}] } };
+  const html = page(input, 'search');
+  assert.match(html, /2026-12-24に2件を読みました。HPに反映 1件・反映待ち 3件/);
+  for (const text of ['次の改善で反映', 'サイトの改修で反映', '公開の確認待ち', '改善で検討し見送り', '両AIとも合わないと判断', '読めなかったページ 1件', '原文で確かめられた説明はありません']) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /<img src=x|示す <script>|分かる <script>/);
+  assert.ok(html.indexOf('id="top-pages"') < html.indexOf('id="ranking-pages"'));
+  delete input.insights.aio.cycle.top_pages;
+  assert.match(page(input, 'search'), /上位10ページの分析は、次の回の終了後に表示します/);
+});
 
 test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {
   const input = structuredClone(snapshotV2);
