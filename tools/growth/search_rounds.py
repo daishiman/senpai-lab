@@ -16,11 +16,13 @@ from aio_quality import evaluate, question_profile, unresolved_link, summarize_q
 from aio_quality_review import apply_recorded_review
 import brand_service_review
 import connection_state
+import round_reports
 from aio_competitor import summarize_competitors, web_quality, competitor_findings_for, review_queue
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
 from ai_review import included_allowance, subscription_env
-from operating_schedule import SEARCH_HOURS, DAILY_HOUR, search_hours, search_rotation_index, cycle_folder
+from operating_schedule import (SEARCH_HOURS, DAILY_HOUR, TOKYO_SEARCH_START, search_hours, search_rotation_index,
+                                web_rotation_index, google_conditions)
 
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from aio調査 import SEARCH_MODELS, observe, provider_command
@@ -136,7 +138,6 @@ PLAN_VERSION = 'akashi-hyogo-case-focus-20261221'
 QUALITY_PLAN_VERSION = PLAN_VERSION + '-aio-quality'
 DAILY_PLAN_VERSION = QUALITY_PLAN_VERSION + '-daily'
 BRAND_DAILY_START = date(2026, 12, 22)
-TOKYO_SEARCH_START = date(2026, 12, 23)
 BRAND_DAILY_PLAN_VERSION = DAILY_PLAN_VERSION + '-brand-service'
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode', 'copilot-web')
@@ -181,9 +182,14 @@ def settings(private=PRIVATE):
     return data if isinstance(data, dict) else {}
 
 
-def selected(rows, fixed, count, day, hour):
+def rotation_offset(size, count, day, hour, web):
+    index = web_rotation_index(day, hour, -(-size // count)) if web else search_rotation_index(day, hour)
+    return index * count
+
+
+def selected(rows, fixed, count, day, hour, web=False):
     remaining = sorted(set(rows) - set(fixed))
-    offset = search_rotation_index(day, hour) * count
+    offset = rotation_offset(len(remaining), count, day, hour, web)
     return [*fixed, *[remaining[(offset + i) % len(remaining)] for i in range(min(count, len(remaining)))]]
 
 
@@ -204,12 +210,12 @@ def region_rotation(root):
     return data
 
 
-def regional_selection(rows, fixed, rotations, day, hour):
+def regional_selection(rows, fixed, rotations, day, hour, web=False):
     """明石・兵庫県の固定観測を優先し、神戸・兵庫を各1件、他の地域・意図を1件巡回する。"""
     dedicated = {identifier for group in rotations for identifier in group}
     remaining = set(rows) - set(fixed) - dedicated
-    return [*fixed, *[selected(group, (), 1, day, hour)[0] for group in rotations],
-            *selected(remaining, (), 1, day, hour)]
+    return [*fixed, *[selected(group, (), 1, day, hour, web)[0] for group in rotations],
+            *selected(remaining, (), 1, day, hour, web)]
 
 
 def topic_selection(qrows, day, hour):
@@ -241,7 +247,7 @@ def plan(root, day, hour):
     if day >= BRAND_DAILY_START and hour == DAILY_HOUR and brand_service_review.QUESTION_ID not in ai:
         ai.append(brand_service_review.QUESTION_ID)
     web = regional_selection((set(wrows) & REGIONAL_WEB_IDS) - BUSINESS_WEB['only'], WEB_FIXED,
-            [group['web'] for group in regional.values()], day, hour) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour)
+            [group['web'] for group in regional.values()], day, hour, web=True) + selected(set(wrows) & TOPIC_WEB_IDS, (), 1, day, hour, web=True)
     if day >= RANKING_GOALS['startOn']:
         # 最重点語を先に観測し、既存の固定・地域巡回も維持する。
         web = list(dict.fromkeys([*RANKING_WEB_IDS, *web, *SECONDARY_WEB_IDS]))
@@ -249,7 +255,7 @@ def plan(root, day, hour):
         # 固定の自動化2語に加え、同じ業務目的の明石・兵庫の語を毎回指定数確認する。
         pairs = BUSINESS_WEB['rotationPairs']
         count = BUSINESS_WEB['pairsPerRound']
-        offset = search_rotation_index(day, hour) * count
+        offset = rotation_offset(len(pairs), count, day, hour, web=True)
         rotated = [identifier for step in range(count) for identifier in pairs[(offset + step) % len(pairs)]]
         web = list(dict.fromkeys([*web, *BUSINESS_WEB['fixed'], *rotated]))
     return ai, web
@@ -260,6 +266,7 @@ def slot(now):
 
 
 def plan_version_for(day):
+    # 2026-12-25に条件を回ごとに分けた際は版を変えない。語ごとの観測条件は同じで、前後の結果をそのまま比べられる。
     reduced = len(search_hours(day)) == 1
     if day >= BRAND_DAILY_START:
         version = BRAND_DAILY_PLAN_VERSION if reduced else QUALITY_PLAN_VERSION + '-brand-service'
@@ -731,7 +738,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     daily_microsoft = day >= QUALITY_START and (hour == DAILY_HOUR or mode == 'catchup') and mode != 'supplemental'
     primary_providers = tuple(provider for provider in BROWSER_PROVIDERS if provider not in blocked and provider != 'copilot-web')
     provider_questions = {provider: list(qids) for provider in primary_providers}
-    google_providers = ('google-local', 'google') if day >= TOKYO_SEARCH_START else ('google',)
+    google_providers = google_conditions(day, DAILY_HOUR if mode == 'catchup' else hour)
     web_provider_queries = {provider: list(sids) for provider in google_providers if provider not in blocked}
     # Microsoftの実検索は1日1回、既存の固定質問・固定語だけを使う。旧記録の再試行へ追加しない。
     if daily_microsoft and (not previous or 'copilot-web' in previous.get('provider_questions', {})) and 'copilot-web' not in blocked:
@@ -839,20 +846,64 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     return status
 
 
-def location_comparisons(folder, status, catalog):
-    """同じ回・同じ語の、場所を指定しない検索と東京を指定した検索を並べる。取れなかった側はNoneのまま残す。"""
-    def result(provider, row):
+LOCATION_TREND_DAYS = 28
+
+
+def location_comparisons(runs, catalog):
+    """同じ日・同じ語の、位置指定なしと東京指定を並べる。取れなかった側はNoneのまま残す。
+
+    同じ回に両方を行った日はその回どうし、回を分けた日は位置指定なしの回と東京の各回を組にする。slotは後に行った回。
+    """
+    def result(folder, status, provider, row):
         record = observed_web_record(folder / f"{provider}-{row['検索ID']}.json", row)
         if record is None:
             return None
-        return {'position': record.get('first_position'), 'hit': record.get('official_link_observed'),
-                'observed_at': record.get('observed_at'), 'location': record['search_context'].get('location_text')}
+        return {'position': record.get('first_position'), 'hit': record.get('official_link_observed'), 'slot': status['slot'],
+                'observed_at': record.get('observed_at'), 'location': record['search_context'].get('location_text'),
+                **({'hyogo': hyogo_local_context(record['search_context'])} if provider == 'google-local' else {})}
 
-    planned = status.get('web_provider_queries', {})
-    return [{'date': status['date'], 'slot': status['slot'], 'id': identifier, 'query': catalog[identifier]['検索語'],
-             'path': catalog[identifier]['照合先'], 'no_location': result('google-local', catalog[identifier]),
-             'tokyo': result('google', catalog[identifier])}
-            for identifier in planned.get('google-local', []) if identifier in planned.get('google', []) and identifier in catalog]
+    def planned(status, provider):
+        return status.get('web_provider_queries', {}).get(provider) or []
+
+    rows = []
+    for local_folder, local in runs:
+        for tokyo_folder, tokyo in runs:
+            same = local['slot'] == tokyo['slot']
+            if local['date'] != tokyo['date'] or not same and any(planned(s, 'google-local') and planned(s, 'google') for s in (local, tokyo)):
+                continue
+            rows += [{'date': local['date'], 'slot': max(local['slot'], tokyo['slot']), 'id': identifier,
+                      'query': catalog[identifier]['検索語'], 'path': catalog[identifier]['照合先'],
+                      'no_location': result(local_folder, local, 'google-local', catalog[identifier]),
+                      'tokyo': result(tokyo_folder, tokyo, 'google', catalog[identifier])}
+                     for identifier in planned(local, 'google-local') if identifier in planned(tokyo, 'google') and identifier in catalog]
+    return sorted(rows, key=lambda row: (row['date'], row['slot']))
+
+
+def location_trend(rows):
+    """日ごとに、位置指定なしと東京指定のどちらで上に出たかを数える。両方取れた組だけを数え、順位不明と県外の所在地は分ける。"""
+    def outcome(local, tokyo):
+        if not local['hyogo']:
+            return 'unknown'
+        if local['hit'] is False and tokyo['hit'] is False:
+            return 'neither'
+        if local['hit'] is None or tokyo['hit'] is None:
+            return 'unknown'
+        if local['hit'] != tokyo['hit']:
+            return 'local_only' if local['hit'] else 'tokyo_only'
+        if not all(type(side['position']) is int for side in (local, tokyo)):
+            return 'unknown'
+        return ('same' if local['position'] == tokyo['position']
+                else 'local_higher' if local['position'] < tokyo['position'] else 'tokyo_higher')
+
+    trend = {}
+    for row in rows:
+        day = trend.setdefault(row['date'], {'date': row['date'], 'planned': 0, 'paired': 0, **dict.fromkeys(
+            ('tokyo_higher', 'same', 'local_higher', 'tokyo_only', 'local_only', 'neither', 'unknown'), 0)})
+        day['planned'] += 1
+        if row['no_location'] and row['tokyo']:
+            day['paired'] += 1
+            day[outcome(row['no_location'], row['tokyo'])] += 1
+    return list(trend.values())
 
 
 def round_records(history, origin, day, *, days=7):
@@ -903,7 +954,9 @@ def active_run(status, root):
         planned = status.get('web_provider_queries', {})
         blocked = set(status.get('blocked_providers', []))
         expected = status.get('web_queries', [])
-        matches = matches and all(planned.get(provider, []) == expected or (provider in blocked and not planned.get(provider))
+        conditions = google_conditions(run_day, expected_hour)
+        matches = matches and all(planned.get(provider, []) == (expected if provider in conditions else [])
+                                  or (provider in blocked and not planned.get(provider))
                                   for provider in ('google-local', 'google'))
     return status.get('plan_version') == plan_version_for(run_day) and matches
 
@@ -1009,7 +1062,7 @@ def summarize(history, origin, day, root=ROOT):
                  'focus': FOCUS_BY_ID.get(identifier), 'path': ws[identifier]['照合先']}
                 for identifier in sorted(MONITORED_WEB_IDS)]
     runs = []
-    comparisons = []
+    comparisons = location_comparisons(list(round_records(history, origin, day, days=LOCATION_TREND_DAYS)), ws)
     for folder, status in round_records(history, origin, day):
         for provider in status.get('providers', []):
             for identifier in status.get('provider_questions', {}).get(provider, status.get('questions', [])):
@@ -1024,8 +1077,6 @@ def summarize(history, origin, day, root=ROOT):
             results.append({'provider': provider, 'planned': expected, 'observed': len(group),
                             'hits': sum(r['hit'] for r in group) if group else None,
                             'role': ('primary' if provider in status.get('primary_providers', []) or provider in WEB_DIRECT_PROVIDERS else 'fallback') if 'primary_providers' in status else 'legacy'})
-        if status['date'] == day.isoformat():
-            comparisons.extend(location_comparisons(folder, status, ws))
         mode = status.get('mode', 'routine')
         active = active_run(status, root)
         runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
@@ -1046,8 +1097,6 @@ def summarize(history, origin, day, root=ROOT):
     for key, row in latest.items():
         row['history'] = timelines[key][-12:]
     daily = read(history / 'search-cycle' / day.isoformat() / 'status.json', {}) or {}
-    round_evaluations = [read(cycle_folder(history, day, hour) / 'status.json', {}) or {} for hour in search_hours(day)]
-    round_evaluations = [{key: entry.get(key) for key in ('slot', 'status', 'detail', 'finished_at', 'release')} for entry in round_evaluations if entry]
     if ga4 := daily.get('metrics', {}).get('ga4'):
         null_unobserved_ga4_metrics(ga4)
     zero_recorded_search_totals(daily.get('metrics') or {})
@@ -1058,6 +1107,8 @@ def summarize(history, origin, day, root=ROOT):
     comparable_rows = [row for row in rows if (
         (row['provider'] != 'google' or day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context')))
         and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context'))))]
+    round_evaluations = round_reports.build(history, day, runs, comparable_rows, read=read, rank=observed_rank)
+    current_results = round_reports.current(day, runs, comparable_rows, rank=observed_rank)
     focus_results = []
     for cluster in PRIORITY_INTENTS:
         focus = cluster['focus']
@@ -1081,7 +1132,8 @@ def summarize(history, origin, day, root=ROOT):
     competitor_candidates = summarize_competitors(row for row in observations(history, origin, day, root, days=30)
         if (row['provider'] != 'google' or day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context')))
         and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context'))))
-    return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'google_search_city': '東京' if day >= TOKYO_SEARCH_START else None, 'google_location_conditions': ['no-override', 'simulated-device'] if day >= TOKYO_SEARCH_START else ['no-override'], 'scheduled_hours': list(search_hours(day)), 'runs': runs, 'location_comparisons': comparisons, 'round_evaluations': round_evaluations,
+    return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'google_search_city': '東京' if day >= TOKYO_SEARCH_START else None, 'google_location_conditions': ['no-override', 'simulated-device'] if day >= TOKYO_SEARCH_START else ['no-override'], 'scheduled_hours': list(search_hours(day)), 'runs': runs, 'google_hours': {provider: [hour for hour in search_hours(day) if provider in google_conditions(day, hour)] for provider in ('google', 'google-local')},
+            'location_comparisons': [row for row in comparisons if row['date'] == day.isoformat()], 'location_trend': location_trend(comparisons), 'round_evaluations': round_evaluations, 'current_results': current_results,
             'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
                      'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(bing_fixed_for(day)), 'copilot_questions': [*COPILOT_FIXED, *([brand_service_review.QUESTION_ID] if day >= BRAND_DAILY_START else [])]}},
             'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai'], planned_ai),

@@ -825,7 +825,7 @@ test('位置指定なしと東京指定のGoogle検索結果を別々に表示�
   const incognito = page(input,'search');
   assert.match(incognito,/位置指定なし（明石市、兵庫県 - IP アドレスに基づく）/);
   assert.match(incognito,/東京のデバイス位置を指定（東京都新宿区/);
-  assert.match(incognito,/比較できた検索語 0\/1件/);
+  assert.match(incognito,/比較できた件数 0\/1件/);
   assert.match(incognito,/東京指定は1件が未取得/);
   // どのページかを読めない掲載を「対象ページ0件・△」と言い切らず、上に判定できない結果がある語は順位を出さない。
   Object.assign(cycle.latest[0],{target_hit:null,position:null,history:[{date:'2026-12-23',slot:13,hit:true,target_hit:null,local_hyogo_confirmed:true}]});

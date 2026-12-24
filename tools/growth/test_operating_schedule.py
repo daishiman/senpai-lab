@@ -24,6 +24,32 @@ class OperatingScheduleTest(unittest.TestCase):
             self.assertEqual(schedule.search_rotation_index(day + timedelta(days=1), 13),
                              schedule.search_rotation_index(day, 13) + 1)
 
+    def test_google_conditions_alternate_from_the_confirmed_date(self):
+        both = ('google-local', 'google')
+        self.assertEqual(schedule.google_conditions(date(2026, 12, 22), 13), ('google',))
+        for hour in schedule.SEARCH_HOURS:
+            self.assertEqual(schedule.google_conditions(date(2026, 12, 24), hour), both)
+        for day in (date(2026, 12, 25), date(2027, 6, 1)):
+            self.assertEqual([schedule.google_conditions(day, hour) for hour in (7, 13, 19)],
+                             [('google',), ('google-local',), ('google',)])
+        with patch.object(schedule, 'SEARCH_DAILY_FROM', date(2027, 6, 1)):
+            self.assertEqual(schedule.google_conditions(date(2027, 6, 1), 13), both)
+
+    def test_web_rotation_pairs_conditions_and_covers_every_word(self):
+        start = schedule.ALTERNATE_LOCATION_START
+        before = start - timedelta(days=1)
+        self.assertEqual(schedule.web_rotation_index(before, 19, 5), schedule.search_rotation_index(before, 19))
+        for steps in range(1, 80):
+            tokyo, local = set(), set()
+            for offset in range(steps):
+                day = start + timedelta(days=offset)
+                morning, noon, evening = (schedule.web_rotation_index(day, hour, steps) % steps for hour in (7, 13, 19))
+                self.assertEqual(morning, noon)
+                local.add(noon)
+                if offset < (steps + 1) // 2:
+                    tokyo |= {morning, evening}
+            self.assertEqual((len(tokyo), len(local)), (steps, steps))
+
     def test_thirty_day_article_periods_then_weekly_without_gaps(self):
         start = schedule.START
         dates = [start + timedelta(days=offset) for offset in range(100)]

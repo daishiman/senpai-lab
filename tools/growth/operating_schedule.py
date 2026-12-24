@@ -11,6 +11,10 @@ ARTICLE_LAST_INTENSIVE = START + timedelta(days=27)
 FIRST_WEEKLY = ARTICLE_NORMAL_FROM + timedelta(days=(-ARTICLE_NORMAL_FROM.weekday()) % 7)
 SEARCH_HOURS = (7, 13, 19)
 DAILY_HOUR = 13
+# Googleの通常検索に東京のデバイス位置指定を加えた日。
+TOKYO_SEARCH_START = date(2026, 12, 23)
+# 2026-12-24の本人指定。東京を1日2回（7時・19時）、位置指定なしを1日1回（13時）に分け、どちらも全語を検索する。
+ALTERNATE_LOCATION_START = date(2026, 12, 25)
 # 2026-12-24の本人指定。検索のたびに評価・改善判断を行う運用を、終了日を設けずに続ける。
 ROUND_IMPROVEMENT_START = date(2026, 12, 24)
 
@@ -39,6 +43,26 @@ def search_rotation_index(day, hour):
     if SEARCH_DAILY_FROM is None or day < SEARCH_DAILY_FROM:
         return day.toordinal() * len(SEARCH_HOURS) + SEARCH_HOURS.index(hour)
     return SEARCH_DAILY_FROM.toordinal() * len(SEARCH_HOURS) + (day - SEARCH_DAILY_FROM).days
+
+
+def google_conditions(day, hour):
+    """その回に行うGoogle検索の条件。google は東京指定、google-local は位置指定なし（明石の実際の所在地）。"""
+    if day < TOKYO_SEARCH_START:
+        return ('google',)
+    if day < ALTERNATE_LOCATION_START or len(search_hours(day)) == 1:
+        return ('google-local', 'google')
+    return ('google-local',) if hour == DAILY_HOUR else ('google',)
+
+
+def web_rotation_index(day, hour, steps):
+    """steps回で一巡する検索語の順番。
+
+    13時の位置指定なしは、同じ日に比べられるよう7時の東京と同じ語にする。19時の東京は半周先の語にして、
+    東京は約steps/2日、位置指定なしはsteps日で全語を一巡する。
+    """
+    if day < ALTERNATE_LOCATION_START or len(search_hours(day)) == 1:
+        return search_rotation_index(day, hour)
+    return day.toordinal() + ((steps + 1) // 2 if hour == SEARCH_HOURS[-1] else 0)
 
 
 def article_period(day):
