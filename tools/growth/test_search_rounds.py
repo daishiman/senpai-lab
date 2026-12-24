@@ -491,6 +491,35 @@ class SearchRoundsTest(unittest.TestCase):
             self.assertTrue(reason['primary_goal'])
             self.assertEqual(r.select_improvement([focus, contact], [], {})[0], contact)
 
+    def test_judged_candidates_go_behind_others_but_are_never_excluded(self):
+        def target(identifier, path, scope='aio'):
+            return {'id': 'cta-home' if scope == 'ga4' else f'{scope}-{identifier}', 'scope': scope, 'path': path, 'question_id': identifier}
+        def judged(row, day, status='skipped', at='09:59'):
+            return {'status': status, 'recommendation_id': row['id'], 'path': row['path'], 'period_end': day.isoformat(),
+                    'recorded_at': f'{day.isoformat()}T{at}:00+09:00'}
+        def choose(options, history, day=DAY):
+            return r.select_improvement(options, [], {}, history, day)[0]
+        home, home_web = target('Q308', '/'), target('S135', '/', 'web')
+        training, button = target('Q271', '/services/training/'), target(None, '/', 'ga4')
+        tomorrow = DAY + timedelta(days=1)
+        options = [training, home, home_web]
+        self.assertEqual(choose(options, []), home)
+        morning = [judged(home, DAY)]
+        # 同じ日は、別の候補でも同じページの説明文なら後ろへ回す。相談ボタンは別の変更として扱う。
+        self.assertEqual(choose(options, morning), training)
+        self.assertEqual(choose([training, home, button], morning), button)
+        self.assertEqual(choose([training, home, button], [*morning, judged(button, DAY, 'rejected')]), training)
+        # 全ページを判断済みでも評価を止めず、まだ判断していない候補を選ぶ。
+        noon = [*morning, judged(training, DAY, 'rejected')]
+        self.assertEqual(choose(options, noon), home_web)
+        self.assertEqual(choose([home], noon), home)
+        # 翌日はページを戻し、判断済みの候補だけを後ろに置く。期間を過ぎれば本来の優先順に戻す。
+        self.assertEqual(choose(options, noon, tomorrow), home_web)
+        self.assertEqual(choose(options, noon, DAY + timedelta(days=r.JUDGMENT_DAYS)), home)
+        # 更新後の本文に、更新前の見送りを当てはめない。保留・失敗は判断に数えない。
+        self.assertEqual(choose(options, [*morning, judged(home, DAY, 'updated', '13:30')], tomorrow), home)
+        self.assertEqual(choose(options, [judged(home, DAY, state) for state in ('pending', 'failed')]), home)
+
     def test_ai_url_sequence_uses_distinct_links_in_answer(self):
         folder = r.folder_for(self.history, DAY, 19)
         folder.mkdir(parents=True)
