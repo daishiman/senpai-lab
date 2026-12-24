@@ -133,7 +133,7 @@ senpai-lab のリポジトリを Claude Code・Codex・Grok の3者が独立に�
 
 | 局面 | 引数 | 出力 | 次へ進む条件 |
 |---|---|---|---|
-| review | `review --run "$RUN" --wait` | `review/<担当>/result.json` | 成功した構造化出力を使用。担当ごとの9・9・12思考法を記録。Codex は通常の利用枠が60%未満のときだけ動く |
+| review | `review --run "$RUN" --wait` | `review/<担当>/result.json` | 成功した構造化出力を使用。担当ごとの9・9・12思考法を記録。Codex は通常の利用枠が80%未満のときだけ動く |
 | consolidate | `consolidate --run "$RUN"` | `tasks.json`・`consolidated.md` | Codex の構造化出力が取れた |
 | reassign | `reassign --run "$RUN"` | `tasks.json`・`consolidated.md`（AIは動かさない） | 保存済みの統合結果を今の割り当て規則で割り当て直せた |
 | improve | `improve --run "$RUN" --wait`。1担当だけやり直すときは `--agent <担当>` | `improve/<担当>/result.json`・`carried.json` と作業コピーの差分。前の周回の記録は `rounds/` | 割り当てのある担当がすべて終了した |
@@ -240,7 +240,7 @@ python3 "$PLUGIN_ROOT/scripts/cross_review.py" --repo-root "$REPO" record-evalua
 
 ## つまずきやすい点
 
-- Codex の利用枠が60%以上のときは、review の Codex 分と consolidate・抜け漏れ確認が止まる。時間をおいて同じ `--run` で再実行する。
+- Codex の利用枠が80%以上のときは、review の Codex 分と consolidate・抜け漏れ確認が止まる。時間をおいて同じ `--run` で再実行する。
 - 起動の直前の判定は、review・consolidate・improve・抜け漏れ確認のそれぞれで `<段階>/<担当>/allowance.json` に残る。Claude と Grok は残量を確かめる方法がないので、「利用者の判断待ち」と記録して起動する。tmux の子は、親の判定を1回だけ・300秒以内に引き継ぐ。合わなければ、その場で判定し直す。
 - Claude Code の改善には Bash を渡さない。テストのコードは担当が書き換えられ、権限の規則の外でファイルや通信に触れられるためである。Claude は改善の中でテストを実行できないので、テストは verify で確かめる。
 - improve は基準版を写す直前300秒以内に変わったファイルを `base-recent.json` に記録し、名前を表示する。止めはしない。並行作業の途中かもしれないので、区切りを待ってやり直すかを判断する。写した後の変更は、反映の時の照合で止まる。

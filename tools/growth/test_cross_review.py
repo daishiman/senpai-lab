@@ -1227,14 +1227,14 @@ class LaunchGateTest(Base):
         self.assertEqual(self.quiet(xr.review, self.root, self.run_dir), ['claude', 'grok'])
         self.assertEqual(self.allowance('review', 'codex')['reason'], '利用枠を確認できないためAIを停止（RuntimeError）')
 
-    def test_codex_limit_of_sixty_percent_and_extra_billing_live_in_shared_gate(self):
+    def test_codex_limit_of_eighty_percent_and_extra_billing_live_in_shared_gate(self):
         def usage(percent, **limit):
             return {'ordinaryUsageAllowed': True,
                     'rateLimits': {'primary': {'usedPercent': percent}, 'secondary': {'usedPercent': 10}, **limit}}
 
-        self.assertEqual(xr.launcher.USAGE_LIMIT, 60)
-        self.assertEqual(xr.launcher.allowance_decision(usage(59.9)), (True, 'サブスク利用余裕を確認'))
-        self.assertEqual(xr.launcher.allowance_decision(usage(60))[0], False)
+        self.assertEqual(xr.launcher.USAGE_LIMIT, 80)
+        self.assertEqual(xr.launcher.allowance_decision(usage(79.9)), (True, 'サブスク利用余裕を確認'))
+        self.assertEqual(xr.launcher.allowance_decision(usage(80))[0], False)
         self.assertEqual(xr.launcher.allowance_decision(usage(10, spendControlReached=True)),
                          (False, '利用上限に達しているためAIを停止'))
         self.assertEqual(xr.launcher.allowance_decision({'ordinaryUsageAllowed': False})[0], False)

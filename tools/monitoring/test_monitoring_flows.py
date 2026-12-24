@@ -476,9 +476,9 @@ class AllowanceAndCommandTest(IsolatedTest):
             ({"primary": {"usedPercent": True}}, "余裕"),
             ({"primary": {"usedPercent": -1}}, "余裕"),
             ({"primary": {"usedPercent": "10"}}, "余裕"),
-            ({"primary": {"usedPercent": 60}}, "余裕"),
+            ({"primary": {"usedPercent": 80}}, "余裕"),
             ({"primary": "破損"}, "余裕"),
-            ({"primary": {"usedPercent": 0}, "secondary": {"usedPercent": 61}}, "余裕"),
+            ({"primary": {"usedPercent": 0}, "secondary": {"usedPercent": 81}}, "余裕"),
         ):
             with self.subTest(limit=limit):
                 allowed, reason = ai_review.allowance_decision({"ordinaryUsageAllowed": True, "rateLimits": limit})
@@ -487,7 +487,7 @@ class AllowanceAndCommandTest(IsolatedTest):
         for usage in (None, [], {"ordinaryUsageAllowed": 1}, {"ordinaryUsageAllowed": True, "rateLimitsByLimitId": "破損"}):
             with self.subTest(usage=usage):
                 self.assertFalse(ai_review.allowance_decision(usage)[0])
-        self.assertTrue(ai_review.allowance_decision({"ordinaryUsageAllowed": True, "rateLimitsByLimitId": {"codex": {"primary": {"usedPercent": 59.9}}}})[0])
+        self.assertTrue(ai_review.allowance_decision({"ordinaryUsageAllowed": True, "rateLimitsByLimitId": {"codex": {"primary": {"usedPercent": 79.9}}}})[0])
 
     def test_allowance_requires_cli_and_chatgpt_login(self):
         with patch("ai_review.shutil.which", return_value=None):

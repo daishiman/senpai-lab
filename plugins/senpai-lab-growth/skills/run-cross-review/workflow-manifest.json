@@ -263,7 +263,7 @@
   },
   "failure_modes": {
     "allowance_exceeded": {
-      "trigger": "Codex の通常の利用枠が60%以上",
+      "trigger": "Codex の通常の利用枠が80%以上",
       "action": "Codex 分を止めて exit.json に理由を残し、同じ --run で後から再実行する"
     },
     "time_limit": {

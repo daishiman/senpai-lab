@@ -158,7 +158,7 @@ class MonitoringTest(unittest.TestCase):
     def test_allowance_requires_authoritative_and_margin(self):
         usage = {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": 30}, "secondary": {"usedPercent": 40}}}
         self.assertTrue(allowance_decision(usage)[0])
-        usage["rateLimits"]["secondary"]["usedPercent"] = 60
+        usage["rateLimits"]["secondary"]["usedPercent"] = 80
         self.assertFalse(allowance_decision(usage)[0])
         usage["rateLimits"]["secondary"]["usedPercent"] = 5
         usage["ordinaryUsageAllowed"] = None

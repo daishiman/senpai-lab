@@ -80,7 +80,7 @@ python3 plugins/senpai-lab-growth/scripts/cross_review.py --repo-root "$PWD" app
 
 - 作業コピーは利用者専用の一時フォルダ（`$TMPDIR/senpai-lab-cross-review/`）に作ります。`knowledge/local/`・秘密情報らしいファイル・画像は含めません。
 - レビュー中の道具は読み取り系だけです。Claude Code は利用者設定・MCP・スラッシュコマンドを読み込みません。Grok は外部ツールの入口を塞ぎます。両者とも認証情報のフォルダと `knowledge/local/` の読み取りを拒否します。
-- Codex は通常の利用枠が60%未満の場合だけ動かします。どのAIもAPIキーを外した環境で実行します。
+- Codex は通常の利用枠が80%未満の場合だけ動かします。どのAIもAPIキーを外した環境で実行します。
 - 本体への反映は、テストが合格し、Codexの抜け漏れ確認が `pass` で退行がない場合に限ります。保護対象（事業方針・料金・法務・`site/src/data/site.json`）の変更、割り当て外のファイル、`score()` を承認した版から変える差分は統合しません。式を変えるのは人だけです。
 - 独立レビューは[30思考法の正本](skills/run-cross-review/references/thinking-methods.json)を9・9・12件に分担し、具体的な適用・根拠・結論を保存します。最終確認は[elegant-review](references/elegant-review.md)のG1〜G8を根拠・確認範囲付きで判定します。[公開サイトの再確認ガイド](skills/run-cross-review/references/site-review-guide.md)を共通で使います。
 - gate は各担当の成功、統合結果、8条件、30思考法、守ることの検査、検証記録とパッチの識別値を確かめます。反映時は作業ツリーの版も照合します。旧形式の記録は再検証が必要です。

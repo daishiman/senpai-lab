@@ -151,7 +151,7 @@ class AIReviewTest(unittest.TestCase):
             proc.stdout = iter([json.dumps({"id": 1, "result": {}}) + "\n", json.dumps({"id": 2, "result": usage}) + "\n"])
             with patch.object(ai_review, "allowance_decision", lambda value: (True, "上書きの判定")):
                 self.assertEqual(ai_review.included_allowance(), (True, "上書きの判定"))
-        self.assertEqual(launcher.USAGE_LIMIT, 60)
+        self.assertEqual(launcher.USAGE_LIMIT, 80)
         self.assertEqual(ai_review.allowance_decision(usage), launcher.allowance_decision(usage))
 
     def test_codex_arguments_exclude_temporary_folders_and_network(self):
