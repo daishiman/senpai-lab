@@ -160,6 +160,59 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(status['status'],'partial')
         self.assertTrue(r.active_run(status,r.ROOT))
 
+    def google_batches(self, outcome):
+        """Googleの各まとまりの結果を差し替えて1回分を実行し、呼び出し順と記録を返す。"""
+        now, calls = datetime(2026,12,24,19,tzinfo=JST), []
+        def batch(root,target,mode,rows,origin,config,private):
+            calls.append((mode,[row.get('検索ID') for row in rows]))
+            return outcome(mode, sum(call[0] == mode for call in calls))
+        with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch), patch.object(r,'observe_web',return_value={}), patch.object(r,'observe_ai',return_value={}):
+            status = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now)
+        return calls, status
+
+    def test_both_google_conditions_take_priority_words_first(self):
+        calls, status = self.google_batches(lambda mode, count: {})
+        google = [call for call in calls if call[0] in ('google-local','google')]
+        self.assertEqual([mode for mode,_ in google],['google-local','google','google-local','google'])
+        first = r.fixed_web_for(date(2026,12,24))
+        self.assertEqual([set(ids) for _,ids in google[:2]],[set(first)]*2)
+        # Googleのまとまりは続けて実行せず、語の欠け・重複もない。
+        positions = [index for index,call in enumerate(calls) if call in google]
+        self.assertTrue(all(after - before > 1 for before,after in zip(positions,positions[1:])))
+        for provider in ('google-local','google'):
+            ids = [sid for mode,group in google if mode == provider for sid in group]
+            self.assertEqual(sorted(ids),sorted(status['web_queries']))
+        self.assertEqual(sorted(mode for mode,_ in calls if mode not in ('google-local','google')),sorted(status['primary_providers']))
+        self.assertTrue(r.active_run(status,r.ROOT))
+
+    def test_google_stops_both_conditions_after_challenge_and_keeps_reason(self):
+        challenge = '検索サービスが本人確認またはアクセス制限を要求しています'
+        # 位置指定なしの残りで止まった場合、東京は重点語まで取得済みで、残りは送らない。
+        calls, status = self.google_batches(lambda mode, count: {mode: challenge} if (mode,count) == ('google-local',2) else {})
+        self.assertEqual([mode for mode,_ in calls if mode in ('google-local','google')],['google-local','google','google-local'])
+        self.assertEqual(status['failures']['google-local'],challenge)
+        self.assertIn('未取得',status['failures']['google'])
+        # 東京の重点語で止まった場合も、位置指定なしの残りは送らない。
+        self.reset()
+        calls, status = self.google_batches(lambda mode, count: {mode: challenge} if mode == 'google' else {})
+        self.assertEqual([mode for mode,_ in calls if mode in ('google-local','google')],['google-local','google'])
+        self.assertEqual(status['failures']['google'],challenge)
+        self.assertIn('東京指定のGoogleで',status['failures']['google-local'])
+
+    def test_later_challenge_is_not_hidden_by_earlier_temporary_failure(self):
+        challenge, temporary = '検索サービスが本人確認またはアクセス制限を要求しています', '仕事用Chromeの検索期限を超過しました'
+        calls, status = self.google_batches(lambda mode, count: {mode: temporary if count == 1 else challenge} if mode == 'google-local' else {})
+        self.assertEqual(status['failures']['google-local'],challenge)
+        self.assertEqual([mode for mode,_ in calls if mode in ('google-local','google')],['google-local','google','google-local'])
+        self.reset()
+        unread = 'サイト名を読めない検索結果が残り、公式サイトの有無を判定できません（1語）'
+        _, status = self.google_batches(lambda mode, count: {mode: temporary if count == 1 else unread} if mode == 'google' else {})
+        self.assertEqual(status['failures']['google'],f'{temporary}／{unread}')
+
+    def reset(self):
+        """同じ時間帯をもう一度初回として実行するため、この試験の記録だけを消す。"""
+        (r.folder_for(self.history,date(2026,12,24),19)/'status.json').unlink()
+
     def test_tokyo_summary_keeps_old_location_in_legacy(self):
         day = date(2026, 12, 23)
         row = self.web['S203']
