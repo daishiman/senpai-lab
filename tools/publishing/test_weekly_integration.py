@@ -413,8 +413,12 @@ class WeeklyIntegrationTest(unittest.TestCase):
 
     def test_owner_interview_blocks_generation_and_preserves_source_inspection(self):
         self.interview_auto_answer = False
+        # 準備実行は本人の回答待ちに到達した記録にしない。
+        self.assertEqual(self.run_weekly('--prepare-only'), 0)
+        self.assertNotIn('pending_reason', self.assert_status('pending'))
         self.assertEqual(self.run_weekly(), 0)
         first = self.assert_status('pending')
+        self.assertEqual(first['pending_reason'], weekly.owner_interview.OWNER_CONFIRMATION)
         self.assertEqual(self.run_weekly(), 0)
         self.assertEqual(self.assert_status('pending')['interview_id'], first['interview_id'])
         self.assertTrue((self.run_dir / 'sources.json').exists())

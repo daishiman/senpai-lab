@@ -86,8 +86,11 @@ class ImprovementFlowTest(unittest.TestCase):
         self.interview_auto_answer = False
         self.enabled()
         with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai, patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end, prepare_only=True)
+            self.assertNotIn('pending_reason', json.loads(self.status_file.read_text()))
             improve.run(self.origin, self.end)
             first = json.loads(self.status_file.read_text())
+            self.assertEqual(first['pending_reason'], owner_interview.OWNER_CONFIRMATION)
             improve.run(self.origin, self.end)
             second = json.loads(self.status_file.read_text())
             self.assertEqual(first['status'], 'pending')

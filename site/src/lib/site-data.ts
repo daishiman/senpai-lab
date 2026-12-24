@@ -127,6 +127,12 @@ export const site = z.object({
     reading: text,
     description: text,
     serviceArea: text.nullable(),
+    serviceAreas: z.array(z.object({
+      title: text,
+      places: z.array(z.object({ name: text, type: z.enum(['City', 'AdministrativeArea', 'Country']), area: text })).min(1),
+      description: text,
+    })).length(3),
+    serviceAreaNote: text,
     activity: text,
     affiliations: z.array(z.object({
       name: text,

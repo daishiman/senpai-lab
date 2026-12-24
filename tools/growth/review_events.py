@@ -5,6 +5,7 @@ import json
 import re
 
 from analytics_history import upsert_review_events
+from owner_interview import OWNER_CONFIRMATION
 from math import isfinite
 
 # 同じ課題の観測時刻・件数だけが変わっても、確認をやり直す必要はない。
@@ -152,10 +153,23 @@ def monitor_resolution(history, insights, event):
                     break
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 continue
-    checks = {row['label']: row['status'] for row in latest.get('checks', [])}
-    if not labels or before is None or stamp <= before or any(checks.get(label) != 'ok' for label in labels):
+    checks = {row['label']: row for row in latest.get('checks', [])}
+    if not labels or before is None or stamp <= before:
         return None
-    return {'verified_at': stamp.isoformat(), 'evidence': f'{before.isoformat()}の失敗項目を再点検し、{"・".join(labels)}の正常を確認しました。'}
+    waiting = []
+    for label in labels:
+        check = checks.get(label) or {}
+        rerun = verified_at(check.get('evidence_at'))
+        if check.get('status') == 'pending' and check.get('reason') == OWNER_CONFIRMATION and rerun and before < rerun <= stamp:
+            # 失敗より後にやり直した処理が、正常に終わって本人の回答だけを待っている。
+            waiting.append(label)  # 故障は解消済み。本人の回答は本人確認の項目として別に残る。
+        elif check.get('status') != 'ok':
+            return None
+    normal = [label for label in labels if label not in waiting]
+    results = [f'{"・".join(normal)}の正常'] if normal else []
+    if waiting:
+        results.append(f'{"・".join(waiting)}は故障ではなく本人の確認待ちであること')
+    return {'verified_at': stamp.isoformat(), 'evidence': f'{before.isoformat()}の失敗項目を再点検し、{"、".join(results)}を確認しました。'}
 
 
 def gap_resolution(history, insights, event):

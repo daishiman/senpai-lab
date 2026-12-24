@@ -12,6 +12,7 @@ import ProfilePhoto from '../components/ProfilePhoto.astro'
 import PageOutline from '../components/PageOutline.astro'
 import PublishingFeed from '../components/PublishingFeed.astro'
 import SectionBand from '../components/SectionBand.astro'
+import ServiceArea from '../components/ServiceArea.astro'
 import SectionCount from '../components/SectionCount.astro'
 import ServiceGuide from '../components/ServiceGuide.astro'
 import ServicePriceBrief from '../components/ServicePriceBrief.astro'
@@ -26,6 +27,7 @@ const homeSections = [
   { href: '#services', label: '支援内容', interest: 'home_outline_services' },
   { href: '#efficiency-practice', label: '実績・実践例' },
   { href: '#person', label: '代表紹介' },
+  { href: '#service-area', label: '対応エリア' },
   { href: '#reading', label: '読みもの' },
   { href: '#publishing', label: '日々の発信' },
   { href: '#questions', label: 'よくある質問' },
@@ -155,6 +157,15 @@ const entity = {
         <SiteLink class="text-link" href="/works/akashi-ai-lab/">明石AIラボの勉強会 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石でAI活用を相談・学ぶ方法 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
+    </section>
+  </SectionBand>
+
+  <SectionBand tone="page">
+    <section class="home-area" aria-labelledby="service-area">
+      <h2 id="service-area">対応エリア</h2>
+      <p><PhraseText text="明石を拠点に、仕事の現場へ足を運んで伺います。オンラインなら、全国どこからでもご相談いただけます。" /></p>
+      <ServiceArea />
+      <SiteLink class="text-link section-link" href="/contact/#consultation-conditions">初回無料相談の方法・日程の決め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
     </section>
   </SectionBand>
 
@@ -295,6 +306,9 @@ const entity = {
   .profile-story :global(.text-link) { display: inline; }
   .profile-links { grid-area: links; display: flex; flex-wrap: wrap; gap: 0 1.2rem; min-width: 0; padding-top: .5rem; border-top: 1px solid var(--border); }
   .profile-links :global(.text-link) { font-size: var(--type-small); }
+
+  .home-area h2 { margin: 0 0 .4rem; }
+  .home-area > p { margin: 0 0 1rem; }
 
   .home-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
   .home-columns > :global(*) { min-width: 0; }

@@ -95,6 +95,32 @@ class WeeklyAndGrowthTest(IsolatedTest):
                 self.write_json(self.report, {"status": recorded, "detail": "照合結果"})
                 self.assert_check(monitor.weekly_readings_check(NOW), status, detail)
 
+    def test_weekly_owner_wait_is_labelled_but_job_failure_wins(self):
+        self.write_json(self.config, AI_SETTINGS)
+        identity = "a" * 64
+        interview = self.root / f"knowledge/local/owner-interviews/{identity}.json"
+        record = {"status": "pending", "detail": "公開範囲の確認", "interview_id": identity,
+                  "pending_reason": "owner_confirmation", "recorded_at": "2026-12-20T08:00:00+09:00"}
+        waiting = {"id": identity, "kind": "weekly-article", "target": self.report.parent.name, "status": "pending", "questions": {}, "answers": {}}
+
+        def reason(code=0, interview_record=waiting, **changes):
+            self.job.return_value = ("not running", code)
+            self.write_json(interview, interview_record)
+            self.write_json(self.report, {**record, **changes})
+            return monitor.weekly_readings_check(NOW)
+
+        check = reason()
+        self.assert_check(check, "pending", "本人の確認待ち")
+        self.assertEqual((check.reason, check.evidence_at), ("owner_confirmation", record["recorded_at"]))
+        # 識別子だけ・費用条件の待ち・不正な識別子・取り下げ済み・別の対象や種類・状態の欠落・終了コード不明は、本人待ちと見なさない。
+        for case in ({"pending_reason": None}, {"pending_reason": "cost"}, {"interview_id": 1}, {"interview_id": "b" * 64},
+                     {"interview_record": {**waiting, "status": "dismissed"}}, {"interview_record": {**waiting, "target": "2026-12-14"}},
+                     {"interview_record": {**waiting, "kind": "daily-copy"}}, {"interview_record": {**waiting, "status": None}}, {"code": None}):
+            with self.subTest(case=case):
+                check = reason(**case)
+                self.assertEqual((check.status, check.reason), ("pending", ""))
+        self.assert_check(reason(code=1), "fail", "終了コード 1")
+
     def test_weekly_old_record_becomes_failure_at_monday_noon(self):
         self.write_json(self.config, AI_SETTINGS)
         old = self.report.parent.parent / "2026-12-14/status.json"

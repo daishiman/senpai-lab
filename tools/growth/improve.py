@@ -442,6 +442,7 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
             detail = ('検索改善の候補を記録しました。本人ヒアリング・公開範囲の確認待ち。' if owner_context is None
                       else '検索改善の候補を記録しました。AI実行は利用条件の確認待ち。')
             status('pending', detail, path=path, recommendation_id=recommendation, candidates=pending_candidates, interview_id=interview['id'],
+                   **({'pending_reason': owner_interview.OWNER_CONFIRMATION} if permitted and not prepare_only else {}),
                    **({'reapproval_version': prior_status['reapproval_version']} if prior_status.get('reapproval_version') else {}))
             return
         interview_version = owner_interview.publication_version(interview, owner_context)
@@ -548,7 +549,8 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
                interview_version=interview_version,
                output_version=owner_interview.fingerprint(updated))
     except owner_interview.ApprovalChanged as error:
-        status('pending', str(error), path=path, recommendation_id=recommendation, interview_id=interview['id'], reapproval_version=interview_version)
+        status('pending', str(error), path=path, recommendation_id=recommendation, interview_id=interview['id'],
+               pending_reason=owner_interview.OWNER_CONFIRMATION, reapproval_version=interview_version)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         status('failed', f'改善の検証に失敗しました（{type(error).__name__}）。記録を保持。', path=path, recommendation_id=recommendation)
         raise

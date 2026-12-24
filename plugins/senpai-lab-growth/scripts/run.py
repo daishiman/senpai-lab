@@ -31,6 +31,8 @@ from zoneinfo import ZoneInfo
 DONE = {'ok', 'prepared', 'not_applicable'}
 # 障害。failed は処理の失敗や不明な結果、incomplete は記録の欠損や確認待ち。どちらも次回に再実行する。
 BROKEN = {'failed', 'incomplete'}
+# 本人の回答待ち。処理は正常に終わっているので障害にはしないが、完了でもないので次回にやり直す。
+AWAITING_OWNER = 'awaiting_owner'
 BUSY = '別の日次または週次が共有資源を更新中のため、この実行は保留しました。'
 # 子処理（記事・改善）の status と段階の結果の対応。ここに無い値は不明として failed にする。
 RECORD_STATES = {'updated': 'ok', 'skipped': 'not_applicable', 'pending': 'incomplete',
@@ -89,11 +91,11 @@ def planner(previous, deps, full, refresh=()):
 
 
 def outcome(stages, required=(), primary=0):
-    """必要な段階がすべて DONE のときだけ 0。欠けた段階・障害・未知の値は 1。"""
+    """必要な段階がすべて DONE か本人の回答待ちのときだけ 0。欠けた段階・障害・未知の値は 1。"""
     if primary:
         return primary
     names = set(required) | set(stages)
-    return int(any((stages.get(name) or {}).get('status') not in DONE for name in names))
+    return int(any((stages.get(name) or {}).get('status') not in DONE | {AWAITING_OWNER} for name in names))
 
 
 def read_json(path):
@@ -117,10 +119,11 @@ def collection_detail(daily_code, configured):
     return '計測プロパティ未設定・実データ取得待ち'
 
 
-def stage_from_record(record, label, pending='incomplete'):
+def stage_from_record(record, label, pending='incomplete', owner_wait=False):
     """子処理の status を段階の結果にする。記録の欠損・未知の値・保留を成功にしない。
 
     pending は保留の扱い。意図した準備（費用条件の確認待ちなど）のときだけ呼び出し元が prepared を渡す。
+    owner_wait は、今も回答待ちの本人確認が実在すると呼び出し元が照合できた（owner_interview.awaiting_owner）ときだけ真にする。
     """
     if not isinstance(record, dict):
         return 'incomplete', f'{label}の状態記録がありません'
@@ -129,6 +132,8 @@ def stage_from_record(record, label, pending='incomplete'):
         return 'failed', f'{label}の状態が不明です（{state!r}）'
     detail = record.get('detail')
     detail = detail if isinstance(detail, str) and detail else f'{label}の状態: {state}'
+    if state == 'pending' and pending == 'incomplete' and owner_wait:
+        return AWAITING_OWNER, detail
     return (pending if state == 'pending' else RECORD_STATES[state]), detail
 
 
@@ -200,6 +205,7 @@ def main():
     from knowledge import HISTORY, analyze, save
     from monitor_common import PRIVATE, write_json
     from monitoring_db import ingest, render, summary
+    from owner_interview import awaiting_owner
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import cloudflare_updates
 
@@ -627,12 +633,14 @@ def main():
         else:
             status_path = PRIVATE / 'weekly-readings' / article_end.isoformat() / 'status.json'
             # 費用条件が未確認の本番は照合だけを行い pending を残す（weekly_readings.py）。意図した準備として prepared にする。
+            article_record = read_json(status_path)
             article_status, article_detail = stage_from_record(
-                read_json(status_path), '記事', pending='incomplete' if ai_enabled else 'prepared')
+                article_record, '記事', pending='incomplete' if ai_enabled else 'prepared',
+                owner_wait=awaiting_owner(HISTORY, article_record, 'weekly-article', article_end.isoformat()))
         remember(ledger_path, stages, 'article', article_status, article_detail, week=article_end.isoformat())
         hold_release()
     preparation = not full or not ai_enabled or bool(article_code)
-    article_blocked = (stages.get('article') or {}).get('status') in {'incomplete', 'failed'}
+    article_blocked = (stages.get('article') or {}).get('status') in BROKEN | {AWAITING_OWNER}
     from search_rounds import settings as cycle_settings
     cycle_enabled = cycle_settings(PRIVATE).get('enabled') is True
     ready = True
@@ -661,7 +669,8 @@ def main():
             remember(ledger_path, stages, 'improvement', 'prepared', '改善は準備または停止')
         else:
             improved = read_json(HISTORY / 'improvements' / end.isoformat() / 'status.json')
-            improvement_status, improvement_detail = stage_from_record(improved, '改善')
+            improvement_status, improvement_detail = stage_from_record(
+                improved, '改善', owner_wait=awaiting_owner(HISTORY, improved, 'daily-copy', (improved or {}).get('path')))
             remember(ledger_path, stages, 'improvement', improvement_status, improvement_detail)
         hold_release()
     if plan['analysis']:

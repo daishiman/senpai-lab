@@ -1098,14 +1098,22 @@ class InsightsTest(unittest.TestCase):
 
     def test_manual_home_update_uses_existing_observation_window(self):
         end = date(2026, 12, 22)
-        self.assertIn('/', insights.recent_paths([], end))
-        self.assertIn('/', insights.recent_paths([], end + timedelta(days=1)))
-        self.assertNotIn('/', insights.recent_paths([], end + timedelta(days=2)))
-        self.assertNotIn('/', insights.recent_paths([], end - timedelta(days=1)))
-        self.assertIn('/services/workflows/', insights.recent_paths([], end))
-        self.assertIn('/services/ai-adoption/', insights.recent_paths([], end))
-        self.assertIn('/services/training/', insights.recent_paths([], end))
-        self.assertNotIn('/news/', insights.recent_paths([], end))
+        # 本番の更新記録は増え続けるため、待ち期間の判定は固定した記録で確かめる。
+        updated = ('/', '/services/workflows/', '/services/ai-adoption/', '/services/training/')
+        updates = {'manualPageUpdates': [{'path': path, 'date': end.isoformat(), 'reason': '検査用'} for path in updated]}
+        with patch.object(insights, 'load', return_value=updates):
+            for path in updated:
+                self.assertIn(path, insights.recent_paths([], end))
+            self.assertIn('/', insights.recent_paths([], end + timedelta(days=1)))
+            self.assertNotIn('/', insights.recent_paths([], end + timedelta(days=2)))
+            self.assertNotIn('/', insights.recent_paths([], end - timedelta(days=1)))
+            self.assertNotIn('/news/', insights.recent_paths([], end))
+        # 本番の記録も同じ形で読める。
+        actual = json.loads((insights.ROOT / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))['manualPageUpdates']
+        recorded = {(row['path'], row['date']) for row in actual}
+        for day in ('2026-12-22', '2026-12-24'):  # 実際に公開面を変えた日の記録を欠かさない。
+            self.assertLessEqual({(path, day) for path in updated}, recorded)
+        self.assertLessEqual(set(updated), insights.recent_paths([], date(2026, 12, 24)))
 
     def test_build_reads_aio_candidates_for_the_weekly_improvement_week(self):
         """T15: 管理画面は、週次の自動改善と同じ週の終わりで AIO 候補を読む。"""
