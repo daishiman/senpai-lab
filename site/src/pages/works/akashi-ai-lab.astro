@@ -31,8 +31,10 @@ const outline = [
 <Base {title} searchTitle="明石AIラボ｜明石市のAI勉強会・質問会" {description} {shareImage} layout="wide">
   <OutlineLayout links={outline} wide>
     <PageIntro slot="intro" {title} {description} textMotion="arrive" compact>
-      <SiteLink class="action" href={akashiAiLab.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
-      <SiteLink class="text-link" href="#next-lab-title">次回のAI勉強会 ↓</SiteLink>
+      <Fragment slot="actions">
+        <SiteLink class="action" href={akashiAiLab.groupUrl}>開催情報・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
+        <SiteLink class="text-link" href="#next-lab-title">次回のAI勉強会 ↓</SiteLink>
+      </Fragment>
     </PageIntro>
     <div class="content-column">
 
