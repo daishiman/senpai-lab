@@ -18,7 +18,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from monitor_common import Check, JST, PRIVATE, ROOT, FOLDER, CONTACT_CONFIG_NAME, CONTACT_JOBS, atomic_write, knowledge_dir, write_json, launch_job, notify, load_state
+from monitor_common import Check, JST, PRIVATE, ROOT, FOLDER, CONTACT_CONFIG_NAME, CONTACT_JOBS, atomic_write, knowledge_dir, write_json, launch_job, notify, load_state, due_time
 from public_checks import public_check, github_check
 
 sys.path.insert(0, str(ROOT / "tools/aio"))
@@ -212,11 +212,6 @@ def growth_check():
         return Check('growth', label, state, detail)
     except (OSError, ValueError, KeyError, TypeError):
         return Check('growth', label, 'fail', '集計・改善履歴を確認できません')
-
-
-def due_time(now, hour, minute):
-    scheduled = now.astimezone(JST).replace(hour=hour, minute=minute, second=0, microsecond=0)
-    return scheduled if now >= scheduled + timedelta(hours=1) else scheduled - timedelta(days=1)
 
 
 def report_matches(output, date_expected, date_latest, label, origin):

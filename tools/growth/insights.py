@@ -18,6 +18,7 @@ import sys
 
 from knowledge import HISTORY, ROOT, form_tracking_start, save
 import connection_state
+from monitor_common import JST, due_time
 import open_items
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
@@ -735,11 +736,19 @@ def form_journey_candidate(analysis, end):
     return None
 
 
-def candidates(analysis, acquisition_data, targets, readings, improvements, status, end):
+def collection_due(now):
+    """毎朝10:30の日次収集で取得済みのはずの最終日。GA4は前日、Search Consoleは米国太平洋時間の3日前まで。"""
+    ran = due_time(now, 10, 30)
+    search = ran.astimezone(ZoneInfo('America/Los_Angeles')).date() - timedelta(days=3)
+    return {'ga4': ran.date() - timedelta(days=1), 'search': search}
+
+
+def candidates(analysis, acquisition_data, targets, readings, improvements, status, end, due=None):
     """観測データだけから施策候補を作る。各候補は impact・confidence・urgency を 0〜1 で持つ。
 
     検索・相談導線・AI検索の改善候補は improvement_targets の結果（targets）をそのまま使う。
     週次の自動改善も同じ関数で候補を作るため、施策IDと実行可能性が一致する。
+    due は collection_due の結果。日付が変わった後、次の収集がまだ来ていない日を欠損に数えない。
     """
     result = []
     start = status.get('measurement_started_on')
@@ -782,8 +791,10 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         configured = ('GA4' if scope == 'ga4' else 'Search Console') in status['configured']
         empty = data.get('collection', {}).get('empty_days', []) if scope == 'ga4' else []
         scope_start = ga_start if scope == 'ga4' and ga_start else start
+        limit = due['ga4' if scope == 'ga4' else 'search'].isoformat() if due else None
         uncollected = [day for day in dict.fromkeys([*data.get('missing', []), *data.get('previous_missing', [])])
-                       if day not in empty and day not in data.get('previous_collection', {}).get('empty_days', []) and (not scope_start or day >= scope_start)]
+                       if day not in empty and day not in data.get('previous_collection', {}).get('empty_days', []) and (not scope_start or day >= scope_start)
+                       and (limit is None or day <= limit)]
         if configured and uncollected:
             count = len(uncollected)
             result.append(item(f'gap-{scope}', 'measurement', f'{labels.get(scope, scope)}の欠損日を補完する',
@@ -1234,7 +1245,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     index = visibility['index']
     signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
     targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
-    candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end)
+    candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end, collection_due(datetime.now(JST)))
     candidate_rows.extend(visitor_candidates(profile, configured))
     operator_actions = operator_action_history(history, limit=None)
     if regional_reach := regional_reach_candidate(operator_actions):

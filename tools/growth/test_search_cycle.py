@@ -182,10 +182,12 @@ class CycleTest(unittest.TestCase):
         with patch.object(c,'round_records',return_value=[(folder,status)]), \
                 patch('aio_observations.questions',return_value={'Q101':{'質問':question}}), \
                 patch.object(c.brand_service_review,'review_day',return_value={'status':'reviewed'}) as run, \
+                patch.object(c.brand_service_review,'confirm_cited_sources') as cited, \
                 patch.object(c.brand_service_review,'confirm_sources') as confirm:
             self.assertEqual(c.evaluate_service_answers(self.path,self.history,ORIGIN,NOW,CONF),{'status':'reviewed'})
         self.assertEqual(run.call_args.args[4],[record])
         confirm.assert_called_once_with(self.path,self.history,ORIGIN,NOW.date(),{'status':'reviewed'})
+        cited.assert_called_once_with(self.history,NOW.date(),run.call_args.args[5])
 
     def test_explicit_provider_does_not_replace_independent_evaluation(self):
         where=self.path/'codex'

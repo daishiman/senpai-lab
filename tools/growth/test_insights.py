@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
@@ -1162,6 +1162,23 @@ class InsightsTest(unittest.TestCase):
         signal['observations'][0]['observed_on'] = END.isoformat()
         signal['observations'][1]['observed_on'] = (END + timedelta(days=1)).isoformat()
         self.assertTrue(insights.improvement_targets([], [signal], [], END + timedelta(days=1))[0]['executable'])
+
+    def test_days_before_the_next_collection_are_not_gaps(self):
+        jst = insights.JST
+        due = insights.collection_due
+        # 日本時間17時に検索の終了日が進んでも、次の10:30の収集までは前日までを対象にする。
+        self.assertEqual(due(datetime(2026,12,24,17,42,tzinfo=jst)), {'ga4':date(2026,12,23),'search':date(2026,12,20)})
+        self.assertEqual(due(datetime(2026,12,25,11,29,tzinfo=jst)), due(datetime(2026,12,24,17,42,tzinfo=jst)))
+        self.assertEqual(due(datetime(2026,12,25,11,30,tzinfo=jst)), {'ga4':date(2026,12,24),'search':date(2026,12,21)})
+        data = {'scopes':{'overall':{'missing':['2026-12-21'],'previous_missing':[]},'ga4':{'missing':['2026-12-24'],'previous_missing':[]}}}
+        def gaps(missing, now):
+            data['scopes']['overall']['missing'] = missing
+            rows = insights.candidates(data, {'queries':[]}, [], [], [], {'configured':['GA4','Search Console']}, date(2026,12,21), due(now))
+            return {row['id']:row['evidence'][0] for row in rows if row['id'].startswith('gap-')}
+        before, after = datetime(2026,12,25,9,tzinfo=jst), datetime(2026,12,25,12,tzinfo=jst)
+        self.assertEqual(gaps(['2026-12-21'], before), {})
+        self.assertEqual(gaps(['2026-12-20','2026-12-21'], before), {'gap-overall':'未取得 2026-12-20'})
+        self.assertEqual(set(gaps(['2026-12-21'], after)), {'gap-overall','gap-ga4'})
 
     def test_initial_observation_hides_expected_prestart_shortage_but_keeps_actual_gap(self):
         info = {'origin': ORIGIN, 'scopes': {'overall': scope({}, {}, missing=['2026-12-10', '2026-12-13']),

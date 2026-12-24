@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import brand_service_review as review
+from public_source import SourceRetry, SourceUnavailable
 
 
 DAY = date(2026, 12, 21)
@@ -148,6 +149,81 @@ class BrandReviewTest(unittest.TestCase):
             raise AssertionError('照合済みの評価は公開ページを再取得しない')
         review.confirm_sources(self.root, self.history, ORIGIN, DAY, result, load_reference=unused)
         review.confirm_sources(self.root, self.history, ORIGIN, DAY, {**result, 'status':'pending'}, load_reference=unused)
+
+    def cited(self, urls=('https://note.example/a',)):
+        """公式ページにない説明を含む評価を保存し、その版の結果を返す。"""
+        self.record['回答'] = ANSWER + '月100件の面談を支援し、未経験でも使えます。'
+        self.record['参照リンク'] = list(urls)
+        self.observation = review.record_for_review(self.record, ORIGIN)
+        self.observation['quality']['source_urls'] = [{'url':url, 'official':False} for url in urls]
+        self.payload['results'][0]['observation_id'] = self.observation['observation_id']
+        self.checks[4].update(status='unconfirmed', answer_quote='', path='/works/practice/', public_status='unconfirmed',
+                              public_quote='', reason='面談の件数と、未経験でも使えるという説明を公式本文で確認できない')
+        with patch.object(review, 'record_for_review', return_value=self.observation):
+            return review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.payload,
+                                     load_reference=lambda *_: self.reference)
+
+    def claims(self, *rows):
+        return {'results':[{'observation_id':self.observation['observation_id'], 'field':'other', 'claims':[
+            {'answer_quote':answer, 'result':result, 'source_url':'https://note.example/a' if quote else '', 'source_quote':quote, 'reason':'照合'}
+            for answer, result, quote in rows]}]}
+
+    def test_cited_sources_close_only_claims_backed_by_the_original_text(self):
+        report = self.cited()
+        page = lambda url: {'url':url, 'text':'1ヶ月に１００人くらいの方と面談しています。'}
+        met = ('月100件の面談', 'supported', '1ヶ月に１００人くらいの方と面談')
+        action = lambda: review.summary(self.history, DAY, self.root)['rows'][0]['checks'][4]
+        path = review.cited_check_path(self.history, DAY, report['input_version'])
+        for rows in ((('回答にない説明', 'supported', met[2]),), ((met[0], 'supported', '月100件の面談を毎月しています'),),
+                     (('月100件の面談', 'supported', 'くらいの方と面談しています'),), ((met[0], 'supported', '面談'),), ()):
+            with self.subTest(rows):
+                review.confirm_cited_sources(self.history, DAY, lambda *_: self.claims(*rows), fetch=page)
+                self.assertFalse(path.exists())
+                self.assertEqual(action()['action'], 'source_check')
+        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 1)
+        review.confirm_cited_sources(self.history, DAY, lambda *_: self.claims(met, ('未経験でも使えます', 'not_found', '')), fetch=page)
+        self.assertEqual((action()['action'], action()['status']), ('cited_source', 'unconfirmed'))
+        self.assertEqual(review.candidates(self.history, DAY, [], self.root), [])
+        self.assertEqual(review.read_report(self.history, DAY), report)
+        def unused(*_):
+            raise AssertionError('照合済みの回答を再び照合しない')
+        review.confirm_cited_sources(self.history, DAY, unused, fetch=unused)
+        proof = json.loads(path.read_text())
+        proof['sources'][self.observation['observation_id']][0]['text'] += '後から足した文'
+        review.write_json(path, proof)
+        self.assertEqual(review.cited_source_checks(self.history, DAY, report), {})
+
+    def test_cited_sources_are_read_once_per_page_without_official_pages(self):
+        official = next(iter(self.reference['pages'].values()))['url']
+        report = self.cited((official + '?utm_source=chatgpt.com', 'https://note.example/a?utm_source=chatgpt.com', 'https://note.example/a#top', 'https://note.example/a?id=2&utm_medium=x'))
+        fetched = []
+        def page(url):
+            fetched.append(url)
+            return {'url':url, 'text':'1ヶ月に100人くらいの方と面談しています。'}
+        review.confirm_cited_sources(self.history, DAY, lambda *_: self.claims(('月100件の面談', 'supported', '1ヶ月に100人くらいの方と面談')), fetch=page)
+        self.assertEqual(fetched, ['https://note.example/a', 'https://note.example/a?id=2'])
+        self.assertEqual(set(review.cited_source_checks(self.history, DAY, report)), {(self.observation['observation_id'], 'other')})
+
+    def test_unreadable_cited_source_keeps_a_missing_claim_waiting(self):
+        report = self.cited(('https://note.example/a', 'https://x.example/b'))
+        failure = SourceRetry('HTTP 503', reached=True)
+        def page(url):
+            if 'x.example' in url:
+                raise failure
+            return {'url':url, 'text':'1ヶ月に100人くらいの方と面談しています。'}
+        calls = []
+        met, absent = ('月100件の面談', 'supported', '1ヶ月に100人くらいの方と面談'), ('未経験でも使えます', 'not_found', '')
+        def run(*rows):
+            review.confirm_cited_sources(self.history, DAY, lambda *_: calls.append(1) or self.claims(*rows), fetch=page)
+            return set(review.cited_source_checks(self.history, DAY, report))
+        self.assertEqual(run(met, absent), set())
+        # 一時的な失敗は次の回で読み直す。取得が認められない出典は、同じ回答では繰り返さない。
+        failure = SourceUnavailable('robots.txtで取得が認められていません')
+        self.assertEqual(run(met, absent), set())
+        self.assertEqual(run(met, absent), set())
+        self.assertEqual(len(calls), 2)
+        review.cited_check_path(self.history, DAY, report['input_version']).unlink()
+        self.assertEqual(run(met), {(self.observation['observation_id'], 'other')})
 
     def test_failed_evaluation_is_retried_with_same_input_and_prior_attempt_is_kept(self):
         load = lambda *_: self.reference
