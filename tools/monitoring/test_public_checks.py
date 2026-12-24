@@ -119,6 +119,46 @@ class PublicChecksTest(unittest.TestCase):
         self.assertIn("必須ページ", result.detail)
 
 
+class ReleasedConfigTest(unittest.TestCase):
+    revision = "a" * 40
+
+    def read(self, *results):
+        """gh・git の応答を順に返し、設定と実行したコマンドを確かめる。"""
+        responses = [result if isinstance(result, Exception) else subprocess.CompletedProcess([], result[0], result[1], "") for result in results]
+        with patch("public_checks.subprocess.run", side_effect=responses) as run:
+            config = checks.released_config("owner/repo")
+        return config, [call.args[0][:2] for call in run.call_args_list]
+
+    def runs(self, revision=None):
+        return 0, json.dumps({"workflow_runs": [{"head_sha": revision or self.revision}]})
+
+    def test_released_version_is_read_and_fetched_only_when_missing(self):
+        show, api, fetch = ("git", "show"), ("gh", "api"), ("git", "fetch")
+        self.assertEqual(self.read(self.runs(), (0, '{"brand": "配信済み"}')), ({"brand": "配信済み"}, [api, show]))
+        self.assertEqual(self.read(self.runs(), (128, ""), (0, ""), (0, '{"brand": "配信済み"}')),
+                         ({"brand": "配信済み"}, [api, show, fetch, show]))
+
+    def test_unknown_released_version_is_not_guessed(self):
+        cases = {
+            "読取失敗": [(1, "")],
+            "配信なし": [(0, '{"workflow_runs": []}')],
+            "版の形式": [self.runs("--output=x")],
+            "取得失敗": [self.runs(), (128, ""), (1, "")],
+            "取得後も不明": [self.runs(), (128, ""), (0, ""), (128, "")],
+            "設定の破損": [self.runs(), (0, "{")],
+            "設定の形式": [self.runs(), (0, "[]")],
+            "時間切れ": [subprocess.TimeoutExpired("gh", 30)],
+        }
+        for name, results in cases.items():
+            with self.subTest(name):
+                config, commands = self.read(*results)
+                self.assertIsNone(config)
+                self.assertEqual(len(commands), len(results))
+        with patch("public_checks.subprocess.run") as run:
+            self.assertIsNone(checks.released_config(None))
+        run.assert_not_called()
+
+
 class GithubChecksTest(unittest.TestCase):
     def response(self, data):
         return subprocess.CompletedProcess([], 0, json.dumps({"workflow_runs": data} if isinstance(data, list) else data), "")

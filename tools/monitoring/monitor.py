@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 import fcntl
 import hashlib
@@ -19,7 +19,7 @@ import sys
 from urllib.parse import urlsplit
 
 from monitor_common import Check, JST, PRIVATE, ROOT, FOLDER, CONTACT_CONFIG_NAME, CONTACT_JOBS, atomic_write, knowledge_dir, write_json, launch_job, notify, load_state, due_time
-from public_checks import public_check, github_check
+from public_checks import public_check, github_check, released_config
 
 sys.path.insert(0, str(ROOT / "tools/aio"))
 sys.path.insert(0, str(ROOT / "tools/analytics"))
@@ -422,8 +422,12 @@ def run_monitor(settings, report_only, folder, now):
     running = state.setdefault("running_jobs", {})
     last_ok = state.setdefault("last_ok", {})
     try:
-        config = json.loads((ROOT / "site/src/data/site.json").read_text())
+        # 作業中の版と比べると、正常な配信の直後を障害と誤る。本番は配信済みの版と比べる。
+        released = released_config(repo)
+        config = released or json.loads((ROOT / "site/src/data/site.json").read_text(encoding="utf-8"))
         public, live = public_check(origin, state.get("previously_live", False), config)
+        if not released and public.status == "fail":
+            public = replace(public, detail=public.detail + "。配信済みの版を確認できず、作業中の版と比べた結果です")
     except Exception as error:
         public = Check("public", "独自ドメイン", "fail", f"公開検査処理に失敗（{type(error).__name__}）")
         live = state.get("previously_live", False)

@@ -377,7 +377,12 @@ class ReviewEventTests(TestCase):
             self.assertIsNone(resolve({'2026-12-23':{first}}))
             self.assertIn('2件', resolve({'2026-12-23':{first, second}})['evidence'])
             with patch('brand_service_review.cited_source_checks', side_effect=lambda _, day, __: {first:[{'result':'supported'},{'result':'not_found'}]}):
-                self.assertIn('裏付けられなかった説明1件は、未確認のまま', resolve({'2026-12-23':{first, second}})['evidence'])
+                evidence = resolve({'2026-12-23':{first, second}})['evidence']
+                self.assertIn('裏付けられなかった説明1件は、未確認のまま', evidence)
+                self.assertNotIn('読めない出典', evidence)
+            with patch('brand_service_review.cited_source_checks', side_effect=lambda _, day, __: {first:[
+                    {'result':'supported','unread_sources':1},{'result':'not_found','unread_sources':1}]}):
+                self.assertIn('うち1件には、取得が認められず読めない出典', resolve({'2026-12-23':{first, second}})['evidence'])
             # 後の評価に指摘がなければ、通知した日の照合で判断する。
             report('2026-12-24', ('one','correct','clear'))
             self.assertIsNotNone(resolve({'2026-12-23':{first, second}}))

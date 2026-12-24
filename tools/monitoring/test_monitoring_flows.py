@@ -292,6 +292,7 @@ class MonitorOrchestrationTest(IsolatedTest):
         self.write_json(self.site_config, {"brand": "テスト"})
         self.settings = {"origin": ORIGIN, "repo": "test/repo", **AI_SETTINGS}
         self.public = self.stack.enter_context(patch("monitor.public_check", return_value=(Check("public", "公開", "ok", "確認済み"), True)))
+        self.released = self.stack.enter_context(patch("monitor.released_config", return_value={"brand": "配信済み"}))
         self.checks = {}
         for name, key in (("local_check", "local"), ("github_check", "ci"), ("disk_check", "disk"),
                           ("editorial_check", "editorial"), ("weekly_readings_check", "weekly-readings"),
@@ -324,6 +325,20 @@ class MonitorOrchestrationTest(IsolatedTest):
         self.notify.assert_not_called()
         self.run_command.assert_not_called()
 
+    def test_public_site_is_compared_with_the_released_version(self):
+        self.public.return_value = (Check("public", "公開", "fail", "本文の不一致"), True)
+        self.assertEqual(monitor.run_monitor(self.settings, True, self.folder, NOW), 1)
+        self.released.assert_called_once_with("test/repo")
+        self.assertEqual(self.public.call_args.args[2], {"brand": "配信済み"})
+        report = self.check_report("public", "fail", "本文の不一致")
+        self.assertNotIn("作業中の版", json.dumps(report, ensure_ascii=False))
+        # 配信済みの版が分からなければ作業中の版と比べ、失敗を隠さず比べた版を残す。
+        self.released.return_value = None
+        self.public.return_value = (Check("public", "公開", "fail", "本文の不一致"), True)
+        self.assertEqual(monitor.run_monitor(self.settings, True, self.folder, NOW), 1)
+        self.assertEqual(self.public.call_args.args[2], {"brand": "テスト"})
+        self.check_report("public", "fail", "作業中の版と比べた結果")
+
     def test_contact_jobs_are_checked_at_the_time_of_the_check(self):
         # 点検の開始後に連携が更新されても、未来の記録として失敗にしない。
         started = datetime.now(monitor.JST) - timedelta(minutes=5)
@@ -354,7 +369,7 @@ class MonitorOrchestrationTest(IsolatedTest):
         self.public.return_value = (Check("public", "公開", "pending", "新公開待ち"), False)
         self.checks["ci"].return_value = Check("ci", "CI", "pending", "新CI待ち")
         monitor.run_monitor({**self.settings, "ai_enabled": False}, False, self.folder, NOW)
-        self.public.assert_called_once_with(ORIGIN, False, {"brand": "テスト"})
+        self.public.assert_called_once_with(ORIGIN, False, {"brand": "配信済み"})
         self.checks["ci"].assert_called_once_with("test/repo", previously_active=False)
         state = self.read_json(self.state_file)
         self.assertFalse(state["previously_live"])
