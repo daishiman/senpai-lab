@@ -226,13 +226,24 @@ def _others(history, now):
     return result
 
 
+def _page_gaps(history, now):
+    """両AIが自社に合うと判断した差は、自社のページに載ったことを確かめるまで残す。"""
+    import ranking_pages
+    report = ranking_pages.summary(history, now.date())
+    return {f'page-gap:{ranking_pages.fit_key(row, gap["target"])}': entry(
+        'auto' if row['copy'] else 'manual', f'{gap["target"]} の改善（{row["label"]}）', next(iter(gap['fit']['reviewers'].values()))['change'],
+        '次の改善で、説明文・冒頭の文に反映する' if row['copy'] else '見出し・構造化データを、サイトの改修で反映する',
+        reason='fit', evidence_at=gap['fit'].get('judged_at'), path=gap['target'])
+        for row, gap in ranking_pages.candidates_of(report) if (gap['fit'] or {}).get('state') == 'fit'}
+
+
 def collect(history, now, extra=None):
     candidates = _latest_candidates(history)
     improvements = _improvements(history, candidates)
     rounds, missed = _rounds(history, now)
     covered = {row.get('interview_id') for row in improvements.values()}
     items = {**_connections(history, now), **rounds, **improvements, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
-             **_releases(history), **_others(history, now), **(extra or {})}
+             **_releases(history), **_page_gaps(history, now), **_others(history, now), **(extra or {})}
     return items, missed
 
 
@@ -258,6 +269,9 @@ def _resolution(history, key, now):
         return 'done' if row.get('status') == 'published' and row.get('admin_synced') else 'withdrawn'
     if kind == 'draft':
         return 'done' if any((identifier or '').startswith(name) for identifier in _merged_interviews(history)) else 'withdrawn'
+    if kind == 'page-gap':
+        import ranking_pages
+        return 'done' if ranking_pages.fixed(ranking_pages.summary(history, now.date()), *name.split('|')) else 'withdrawn'
     if kind == 'sync':
         return 'done' if _latest_sync(history).get('status') == '成功' else 'withdrawn'
     if kind == 'editorial':

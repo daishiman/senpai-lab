@@ -466,15 +466,19 @@ def tidy(text):
     return '\n'.join(line for line in (re.sub(r'\s+', ' ', row).strip() for row in text.splitlines()) if line)
 
 
-def html_text(body, charset=None):
+def decoded_text(body, charset=None):
     if not charset:
         found = re.search(rb'charset=["\']?([\w-]+)', body[:4096])
         charset = found[1].decode('ascii') if found else 'utf-8'
     try:
         codecs.lookup(charset)
-        text = body.decode(charset, 'replace')
+        return body.decode(charset, 'replace')
     except (LookupError, ValueError):
-        text = body.decode('utf-8', 'replace')
+        return body.decode('utf-8', 'replace')
+
+
+def html_text(body, charset=None):
+    text = decoded_text(body, charset)
     try:
         styles = PageStyles()
         styles.feed(text)
@@ -499,20 +503,32 @@ def pdf_text(body):
     return tidy(result.stdout.decode('utf-8', 'replace'))
 
 
-def fetch_text(url, permitted=None, *, send=request):
-    """公開ページの本文を返す。防御で止められた場合は回避せず、理由を付けて終える。"""
+HTML_TYPES = ('text/html', 'application/xhtml+xml')
+
+
+def fetch_body(url, permitted=None, *, send=request):
+    """公開ページの (最終URL, 形式, 文字コード, 中身) を返す。防御で止められた場合は回避せず、理由を付けて終える。"""
     final, status, headers, body = follow(url, permitted or robots_checker(send), send=send)
     if status == 429 or status >= 500:
         raise SourceRetry(f'HTTP {status}', reached=True)
     if status != 200:
         raise SourceUnavailable(f'HTTP {status} のため原文を確認できません')
-    kind = headers.get_content_type()
+    return final, headers.get_content_type(), headers.get_content_charset(), body
+
+
+def body_text(kind, charset, body):
     if kind == 'application/pdf':
-        text = pdf_text(body)
-    elif kind in ('text/html', 'application/xhtml+xml', 'text/plain'):
-        text = html_text(body, headers.get_content_charset()) if kind != 'text/plain' else tidy(body.decode('utf-8', 'replace'))
-    else:
-        raise SourceUnavailable('本文を確認できる形式ではありません')
+        return pdf_text(body)
+    if kind in HTML_TYPES:
+        return html_text(body, charset)
+    if kind == 'text/plain':
+        return tidy(body.decode('utf-8', 'replace'))
+    raise SourceUnavailable('本文を確認できる形式ではありません')
+
+
+def fetch_text(url, permitted=None, *, send=request):
+    final, kind, charset, body = fetch_body(url, permitted, send=send)
+    text = body_text(kind, charset, body)
     if len(text) < MIN_TEXT:
         raise SourceUnavailable('ページから本文を取り出せません')
     return {'url': final, 'text': text}

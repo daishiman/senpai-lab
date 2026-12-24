@@ -1,6 +1,7 @@
 """定期検索と、全計測を合わせた日次改善・管理画面同期の入口。"""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta, datetime
+from functools import cache
 from html.parser import HTMLParser
 from http.client import HTTPException
 import json
@@ -24,6 +25,7 @@ import brand_service_review
 import connection_state
 import external_profiles
 import open_items
+import ranking_pages
 from search_practices import snapshot as practice_snapshot
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'publishing'))
 
@@ -119,6 +121,16 @@ def review_external_sources(root, history, origin, now, slot, config):
         print(f'本人のプロフィールと第三者の掲載: 確認 {sum(item["status"] == "matched" for item in items)}件／全{len(items)}件', flush=True)
     except PUBLICATION_ERRORS as error:
         print(f'本人のプロフィールと第三者の掲載: 照合できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
+    # 同じ集計と公開ページを、下の照合で使い回す。
+    cycle = cache(lambda: summarize(history, origin, now.date(), root))
+    pages = cache(lambda: publication_pages(origin))
+    try:
+        # タグ・見出し・構造化データの比較はAIを使わないため、利用枠がない回でも続ける。
+        found = ranking_pages.review(history, origin, now, cycle().get('competitor_candidates', []), pages())
+        print(f'上位ページの構造: 今回 {found["inspected_now"]}件・確認済み {found["inspected_total"]}件・未確認 {found["waiting"]}件・'
+              f'反映の候補 {sum(row["state"] == "candidate" for row in found["traits"])}件', flush=True)
+    except PUBLICATION_ERRORS as error:
+        print(f'上位ページの構造: 確認できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
     if not both_ready(config):
         print('他社の原文とCloudflare公式更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
         return
@@ -126,15 +138,18 @@ def review_external_sources(root, history, origin, now, slot, config):
     judge = lambda where, prompt, schema: both_ai_json(where, prompt, schema, config)
 
     def competitors():
-        result = review_round(history, now, summarize(history, origin, now.date(), root),
-                              list(observations(history, origin, now.date(), root, days=30)), publication_pages(origin), judge,
+        result = review_round(history, now, cycle(), list(observations(history, origin, now.date(), root, days=30)), pages(), judge,
                               history / 'competitor-reviews' / now.date().isoformat() / label)
         return f'照合 {len(result["sources"])}件・原文なし {len(result["unavailable"])}件・再取得待ち {len(result["retry"])}件'
 
     def cloudflare():
         return f'判断 {len(review_changes(history, now, judge, history / "cloudflare-updates" / "reviews" / now.date().isoformat() / label))}件'
 
-    for title, action in (('他社の原文', competitors), ('Cloudflare公式更新', cloudflare)):
+    def fit():
+        found = ranking_pages.judge_fit(history, now, judge, pages(), history / 'ranking-pages' / 'reviews' / now.date().isoformat() / label)
+        return f'判断 {len(found)}件・合う {sum(row["state"] == "fit" for row in found.values())}件'
+
+    for title, action in (('自社に合う差', fit), ('他社の原文', competitors), ('Cloudflare公式更新', cloudflare)):
         try:
             print(f'{title}: {action()}', flush=True)
         except PUBLICATION_ERRORS as error:

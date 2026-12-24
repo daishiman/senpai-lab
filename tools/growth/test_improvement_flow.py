@@ -192,6 +192,20 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual(publish.call_args.args[2][self.path]['intro'],intro)
         self.assertTrue((self.status_file.parent/'selection.json').is_file())
 
+    def test_daily_generation_receives_only_fitting_differences_of_the_page(self):
+        gaps=[{'feature':'検索用の説明文に対象者がある','support':self.quote,'changes':['対象者を示す']}]
+        for found in (gaps,[]):
+            generated=unittest.mock.Mock(side_effect=[self.proposal,self.review])
+            daily={'analysis':self.analysis,'signals':[],'settings':{'subscription_only':True},'generator':generated}
+            with self.subTest(found=bool(found)),patch('improve.publish_data'),patch.object(improve.ranking_pages,'gaps_for',return_value=found) as gaps_for:
+                self.status_file.unlink(missing_ok=True)
+                self.overrides.write_text('{}')
+                improve.run(self.origin,self.end,daily=daily)
+            self.assertEqual(gaps_for.call_args.args[:2],(self.history,self.path))
+            prompt=generated.call_args_list[0].args[1]
+            self.assertEqual('"ranking_page_gaps_rule"' in prompt,bool(found))
+            self.assertEqual('対象者を示す' in prompt,bool(found))
+
     def test_daily_effect_waits_for_real_publication_and_full_period(self):
         old=self.history/'improvements'/self.end.isoformat()/'status.json'
         old.parent.mkdir(parents=True)

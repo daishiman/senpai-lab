@@ -22,6 +22,7 @@ import editorial_feedback
 import site_consistency
 import competitor_review
 import owner_interview
+import ranking_pages
 from publish_data import publish_data
 from monitor_common import PRIVATE, JST
 from public_checks import fetch
@@ -484,6 +485,9 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
         if daily and (adoptions := competitor_review.adoptions_for(HISTORY, path, end)):
             generation_context['competitor_adoptions'] = adoptions
             generation_context['competitor_adoptions_rule'] = competitor_review.ADOPTION_RULE
+        if daily and target['change'] != 'cta' and (gaps := ranking_pages.gaps_for(HISTORY, path, datetime.now(JST).date())):
+            generation_context['ranking_page_gaps'] = gaps
+            generation_context['ranking_page_gaps_rule'] = ranking_pages.GAP_RULE
         if candidate.get('brand_description_findings'):
             generation_context['brand_description_findings'] = candidate['brand_description_findings']
         if daily:

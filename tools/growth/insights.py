@@ -1331,13 +1331,15 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    [f'API取得 {api_days}/7日・実測 {destination.get("click_destination_days",0)}/7日'],
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
     competitor_queue = aio.get('cycle', {}).get('competitor_review_queue', [])
+    page_gaps = [row for row in (aio.get('cycle', {}).get('ranking_pages') or {}).get('traits', []) if row['state'] == 'candidate']
     if competitor_queue:
         cycle = aio['cycle']
         compared = cycle.get('competitor_reviewed_total', 0)
         pending_total = cycle.get('competitor_pending_total', len(competitor_queue))
         candidate_rows.append(item('competitor-source-review', 'aio', '他社が表示された検索の情報源を原文で確認する',
-                                   f'直近30日の原文照合記録がある情報源 {compared}件。新規・条件差・再確認が必要な情報源 {pending_total}件のうち、優先候補 {len(competitor_queue)}件を表示しています。',
-                                   '毎回の評価でCodexとClaude Codeが別々に原文を確認し、他社の対象者・条件・実績・専門性・違い・外部評価を自社の公開情報と照合します。両者が一致した不足だけを次の改善の候補に渡し、自社の新規情報は本人へ質問します。',
+                                   f'直近30日の原文照合記録がある情報源 {compared}件。新規・条件差・再確認が必要な情報源 {pending_total}件のうち、優先候補 {len(competitor_queue)}件を表示しています。'
+                                   + (f'よく表示されるページに多く、自社の公開文に裏付けがある反映の候補は {len(page_gaps)}件です（{"、".join(row["label"] for row in page_gaps)}）。' if page_gaps else ''),
+                                   '毎回、よく表示されるページのタイトル・見出し・構造化データなどを自社と比べ、自社のサービスに合う差だけを反映の候補にします。CodexとClaude Codeが別々に原文を確認し、他社の対象者・条件・実績・専門性・違い・外部評価を自社の公開情報と照合します。両者が一致した不足だけを次の改善の候補に渡し、自社の新規情報は本人へ質問します。',
                                    '原文の照合件数・確認した不足情報・同条件の再観測',
                                    [f'{row["url"]}・{row.get("reason", "原文の照合")}' for row in competitor_queue], impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='auto',
                                    review_basis=sorted(row['url'] for row in competitor_queue)))

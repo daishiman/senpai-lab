@@ -1000,6 +1000,35 @@ test('他社情報の優先候補は総未照合件数と再確認を区別し�
   assert.match(page(input, 'search'), /優先 1件・全数未確認/);
 });
 
+test('上位ページの共通点は反映の候補・本人確認・反映しないものを分けて先に示す', () => {
+  const input = structuredClone(snapshotV2);
+  const trait = (key, label, state, extra = {}) => ({key, label, state, reason: '', evidence: [], frequent: {pages:44, have:33}, rare: {pages:33, have:22}, ...extra});
+  const entry = (target, fit) => ({target, path: target, quote: '明石の企業向けに支援します', ...(fit ? {fit} : {})});
+  const reviewers = {codex:{fit:true,reason:'相談先か判断しやすい'}, claude:{fit:true,reason:'対象が伝わる'}};
+  input.insights.aio.cycle = { ranking_pages: { date:'2026-12-24', inspected_total:105, waiting:661, frequent_from:10,
+    traits: [
+      trait('g','サービスの構造化データがある','candidate',{evidence:[entry('/services/',{state:'fit',reviewers})]}),
+      trait('a','説明文に対象者がある','candidate',{copy:true, evidence:[entry('/services/',{state:'fit',reviewers}), entry('/services/workflows/'), entry('/services/training/',{state:'disputed',reviewers})]}),
+      trait('b','所在地の構造化データがある','owner',{reason:'所在地を公開してよいか'}),
+      trait('c','補助金・助成金の案内がある','excluded',{reason:'自社の支援範囲にない'}),
+      trait('d','見出しに地域がある','uncommon'), trait('e','よくある質問がある','present')],
+    closed: [{label:'見出しにサービス名がある', pages:['/services/ai-adoption/']}],
+    pages: [{url:'https://example.com/<b>', kind:'business', observations:83, providers:['codex'], queries:['神戸 AI導入'], outline:{title:'<img src=x onerror=1>', description:'', headings:[{level:1,text:'AI導入支援'}], schema_types:['Service'], updated:'', text_length:1200, tables:0, images:1, videos:0}},
+      {url:'https://example.com/x.pdf', kind:'document', observations:4, providers:[], queries:[], outline:null}] } };
+  const html = page(input, 'search');
+  assert.match(html, /反映の候補 2件・本人の確認待ち 1件・自社に合わないので反映しない 1件/);
+  assert.match(html, /\/services\/：両AIとも自社に合うと判断。次の改善で反映／\/services\/workflows\/：両AIの判断待ち／\/services\/training\/：両AIの判断が分かれたため反映しない/);
+  assert.match(html, /\/services\/：両AIとも自社に合うと判断。サイトの改修で反映/);
+  assert.match(html, /75%（33\/44件）/);
+  assert.match(html, /自社の支援範囲にない/);
+  assert.match(html, /見出しにサービス名がある（\/services\/ai-adoption\/）/);
+  assert.match(html, /順位の原因とは限らない/);
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.ok(html.indexOf('id="ranking-pages"') < html.indexOf('id="competitor-evidence"'));
+  delete input.insights.aio.cycle.ranking_pages;
+  assert.match(page(input, 'search'), /タグ・見出しを調べています/);
+});
+
 
 test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {
   const input = structuredClone(snapshotV2);

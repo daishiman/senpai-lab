@@ -49,7 +49,7 @@ def answer(prompt, *, quote='中小企業向けの業務支援', status='verifie
         'quote': quote if name == 'audience_use' else '', 'finding': '中小企業向け' if name == 'audience_use' else '',
         'own': '自社も中小企業向け', 'own_present': present} for name in CATEGORIES},
         'observations': [{'observation_id': row['observation_id'], 'status': status, 'quote': basis, 'reason': '対象が一致'} for row in source['observations']],
-        'adopt': dict(zip(('path', 'missing', 'change'), adopt))} for source in data['sources']]}
+        'adopt': dict(zip(('path', 'missing', 'change', 'own_quote'), (*adopt, 'AI業務効率化を支援します')[:4] if adopt[0] else ('',) * 4))} for source in data['sources']]}
 
 
 class CompetitorReviewTest(unittest.TestCase):
@@ -191,6 +191,13 @@ class CompetitorReviewTest(unittest.TestCase):
             result = self.round(2, fetch=partly, folder=self.folder.with_name(f'partly{number}'))
         self.assertIn('3回試して', result['unavailable'][0]['unavailable'])
         self.assertEqual(self.ledger(), {})
+
+    def test_adoption_needs_support_in_own_public_text_from_both(self):
+        idea = ('/services/workflows/', '補助金の案内', '補助金の説明を足す')
+        for number, quote in enumerate(('補助金の申請を支援します', '')):
+            with self.subTest(quote):
+                folder = self.folder.with_name(f'support{number}')
+                self.assertEqual(self.round(codex={'adopt': idea}, claude={'adopt': (*idea, quote)}, folder=folder)['adoptions'], [])
 
     def test_adoption_needs_the_same_public_page_from_both(self):
         idea = ('/services/workflows/', '対象の説明', '冒頭で対象を示す')
