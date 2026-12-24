@@ -565,7 +565,10 @@ class SearchBrowserTest(unittest.TestCase):
             (private / 'chrome-observation').mkdir()
             (private / 'chrome-observation/config.json').write_text('{}')
             fallback = {'status': 'ok', 'records': [{'query_id': 'S041'}], 'detail': '新規画面'}
-            for detail, records, used in (('検索サービスの本人確認が必要です', [], 0), ('シークレットの許可を確認できません。接続設定待ち', [], 1),
+            for detail, records, used in (('検索サービスの本人確認が必要です', [], 0),
+                                          ('検索表示・出典・アカウントの確認できた記録のみ保存しました', [], 0),
+                                          ('シークレットウィンドウが開いているため、独立した検索環境を確認できません', [], 1),
+                                          ('シークレットの許可を確認できません。接続設定待ち', [], 1),
                                           ('一部取得', [{'query_id': 'S041'}], 0)):
                 primary = {'status': 'partial', 'records': records, 'detail': detail}
                 with patch.object(browser, 'execute_work_chrome', return_value=primary) as work, \
@@ -574,6 +577,35 @@ class SearchBrowserTest(unittest.TestCase):
                 self.assertEqual(work.call_args.args[1], 'google-incognito')
                 self.assertEqual(clean.call_count, used, detail)
                 self.assertEqual(result, fallback if used else primary)
+
+    def test_incognito_permission_is_named_only_when_it_is_off(self):
+        import connection_state
+        rows = [{'検索ID': 'S041', '検索語': '明石 AI 研修'}]
+        with TemporaryDirectory() as folder:
+            private = Path(folder)
+            (private / 'chrome-observation').mkdir()
+            (private / 'chrome-observation/config.json').write_text('{}')
+            for detail, expected in (('検索観測の拡張機能のシークレット許可の設定待ち', True), ('仕事用Chromeと接続を確認できません', False)):
+                with patch.object(browser, 'execute_work_chrome', return_value={'status': 'partial', 'records': [], 'detail': detail}), \
+                     patch.object(browser, 'execute_clean_web', return_value={'status': 'partial', 'records': [], 'detail': '検索サービスの本人確認が必要です'}):
+                    result = browser.execute(rows, 'google-local', private / 'search-browser', ORIGIN)
+                self.assertEqual(connection_state.INCOGNITO_OFF in result['detail'], expected, detail)
+        worker = (Path(browser.__file__).parent / 'chrome-observation-extension/worker.js').read_text(encoding='utf-8')
+        self.assertIn(connection_state.INCOGNITO_WAIT, worker)
+
+    def test_current_google_location_wording_is_accepted(self):
+        # 2026-12-24の実画面のフッター。文言が変わり、取得できた検索を記録できなかった。
+        footer = 'フッターのリンク\n日本\n明石市、兵庫県 - ソース: あなたの IP アドレス\n - 現在地を更新\nヘルプ'
+        row = {'検索ID': 'S041', '検索語': '明石 AI 研修'}
+        raw = {'signedOut': True, 'query': row['検索語'], 'language': 'ja', 'region': 'jp', 'captured_at': 1797724800,
+               'footer': footer, 'results': [{'title': '公式', 'url': 'https://senpai-lab.com/'}]}
+        record = browser.work_chrome_record('google-incognito', row, raw, ORIGIN)
+        self.assertEqual(record['search_context']['location_text'], '明石市、兵庫県 - ソース: あなたの IP アドレス')
+        import search_rounds
+        self.assertTrue(search_rounds.hyogo_local_context(record['search_context']))
+        self.assertFalse(search_rounds.tokyo_location_proof('東京都新宿区 - ソース: あなたの IP アドレス'))
+        # 場所の名前がない表示は、位置の証拠にしない。
+        self.assertIsNone(browser.work_chrome_record('google-incognito', row, {**raw, 'footer': '- ソース: あなたの IP アドレス'}, ORIGIN))
 
     def test_incognito_record_requires_signed_out_same_query_and_location(self):
         row = {'検索ID': 'S041', '検索語': '明石 AI 研修'}

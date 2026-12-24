@@ -545,9 +545,14 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
     if provider == 'google-local' and not signin and (profile.parent / 'chrome-observation/config.json').is_file():
         # ログインありの比較と同じ端末・回線で、Cookieを引き継がない画面を優先する。
         result = execute_work_chrome(input_rows, 'google-incognito', profile.parent / 'chrome-observation', origin, output)
-        # 本人確認を求められたら別の経路で取り直さず、そこで止める。許可前・未接続のときだけ従来の新規画面を使う。
-        if result['records'] or connection_state.classify(result['detail'], provider) == 'bot-check':
+        # 本人確認・読み取り失敗は別の経路で取り直さず、実際の理由を残す。許可前・未接続のときだけ従来の新規画面を使う。
+        if result['records'] or connection_state.classify(result['detail'], provider) in ('bot-check', 'answer'):
             return result
+        incognito_off = connection_state.INCOGNITO_WAIT in result['detail']
+        result = execute_clean_web(input_rows, provider, origin, headed=headed, output=output)
+        if incognito_off and not result['records']:
+            result['detail'] += connection_state.INCOGNITO_OFF
+        return result
     if provider in WEB_UI_PROVIDERS and not signin:
         return execute_clean_web(input_rows, provider, origin, headed=headed, output=output)
     bridge = profile.parent / 'chrome-observation'

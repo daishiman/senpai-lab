@@ -375,7 +375,8 @@ def clean_web_context(context, provider):
 
 TOKYO_CITY = re.compile(r'東京都|東京|\bTokyo\b', re.I)
 DEVICE_LOCATION = re.compile(r'(?:(?:お使いの|使用中の|ご利用の)?(?:デバイス|端末)(?:の位置情報)?に基づく|(?:From|Based on) your device)', re.I)
-IP_LOCATION = re.compile(r'IP\s*アドレスに基づく|(?:From|Based on) your IP address', re.I)
+# 実画面の表示は「…に基づく」と「ソース: あなたの IP アドレス」（2026-12-24に確認）の2通り。
+IP_LOCATION = re.compile(r'IP\s*アドレスに基づく|ソース\s*[:：]\s*(?:あなたの|お使いの|ご利用の)?\s*IP\s*アドレス|(?:From|Based on) your IP address', re.I)
 OTHER_LOCATION = re.compile(r'IP\s*アドレス|IP address|過去のアクティビティ|past activity', re.I)
 
 

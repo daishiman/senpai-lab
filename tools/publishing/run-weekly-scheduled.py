@@ -38,9 +38,29 @@ def synchronize():
     command('git', 'fetch', 'origin', 'main')
     command('git', 'merge', '--ff-only', 'origin/main')
     if not (ROOT / 'site/node_modules').is_dir() or lock_file.read_bytes() != original_lock:
-        pins = json.loads((ROOT / 'site/package.json').read_text())['volta']
-        npm = ['volta', 'run', '--node', pins['node'], '--npm', pins['npm'], 'npm'] if shutil.which('volta') else ['npm']
-        command(*npm, '--prefix', 'site', 'ci', '--no-audit', '--no-fund', timeout=300)
+        command(*pinned_npm(), '--prefix', 'site', 'ci', '--no-audit', '--no-fund', timeout=300)
+
+
+def pinned_npm():
+    pins = json.loads((ROOT / 'site/package.json').read_text())['volta']
+    return ['volta', 'run', '--node', pins['node'], '--npm', pins['npm'], 'npm'] if shutil.which('volta') else ['npm']
+
+
+def prepare_pages():
+    """評価が読む公開ページの実物（site/dist）を、いまのソースと一致させる。"""
+    npm = pinned_npm()
+    fingerprint = command(*npm[:-1], 'node', 'site/scripts/build-fingerprint.mjs')
+
+    def built():
+        try:
+            return json.loads((ROOT / 'site/dist/build-info.json').read_text())['sourceFingerprint']
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    if built() != fingerprint:
+        command(*npm, '--prefix', 'site', 'run', 'build', timeout=300)
+        if built() != fingerprint:
+            raise ValueError('評価に使うページのビルドがソースと一致しません')
 
 
 def merge_article_pr(record_path):
@@ -246,6 +266,7 @@ def daily_publication(slot=None, *, recover_only=False):
     day = datetime.now(JST).date()
     if recover_only or (slot is None and improve_each_round(day)):
         return
+    prepare_pages()
     subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
                     '--repo-root', str(ROOT), 'search-improve', *(['--slot', str(slot)] if slot is not None else [])], cwd=ROOT, check=True)
     today = history / f'{cycle_key(day, slot)}-daily.json'
@@ -280,6 +301,7 @@ def main():
         if not article_due(day):
             print('本日は読みものの編集予定日ではありません。')
             return 0
+        prepare_pages()
         subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
                         '--repo-root', str(ROOT), 'weekly', '--vault', str(args.vault), '--scheduled'], cwd=ROOT, check=True)
         today = history / f'{datetime.now(JST).date().isoformat()}.json'

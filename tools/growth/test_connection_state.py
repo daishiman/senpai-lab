@@ -32,7 +32,10 @@ class ConnectionStateTest(unittest.TestCase):
 
     def test_owner_action_is_requested_only_when_the_owner_can_resolve_it(self):
         self.assertIn('Googleにログイン', state.required_action('google-ai-mode', 'login'))
-        self.assertIn('シークレット', state.required_action('google-local', 'bot-check'))
+        self.assertIn('シークレット', state.required_action('google-local', 'bot-check', '本人確認が必要' + state.INCOGNITO_OFF))
+        # 許可済みなら、同じ操作を求め続けない。
+        self.assertIsNone(state.required_action('google-local', 'bot-check', '本人確認が必要'))
+        self.assertEqual(state.classify('本人確認が必要' + state.INCOGNITO_OFF, 'google-local'), 'bot-check')
         self.assertIsNone(state.required_action('google', 'bot-check'))
         for code in ('answer', 'temporary', 'quota', 'error'):
             self.assertIsNone(state.required_action('chatgpt-web', code))

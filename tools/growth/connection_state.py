@@ -21,6 +21,9 @@ LABELS = {'login': 'ログイン切れ', 'bot-check': '検索サービスの本�
           'answer': '回答・出典の表示を確認できない', 'temporary': '一時的な接続失敗', 'error': '処理の失敗', 'held': '確認を保留'}
 SITES = {'chatgpt-web': 'ChatGPT', 'gemini-web': 'Gemini', 'claude-web': 'Claude', 'grok-web': 'Grok', 'copilot-web': 'Microsoft Copilot',
          'google-ai-mode': 'Google', 'google-signed-in': 'Google'}
+# 拡張機能（worker.js）が返す文言と、従来の画面で取り直したときに理由へ添える文言。許可済みの利用者へ同じ操作を求めない。
+INCOGNITO_WAIT = 'シークレット許可の設定待ち'
+INCOGNITO_OFF = '（検索観測のシークレット許可がオフ）'
 HELD = '接続設定の不足のため、本日は再確認しません'
 
 
@@ -60,14 +63,14 @@ def provider_reason(failures, provider):
     return next((str(reason) for key, reason in failures.items() if pattern.fullmatch(key)), None)
 
 
-def required_action(provider, code):
+def required_action(provider, code, reason=''):
     """本人にしかできない操作だけを返す。待てば解消するものには操作を求めない。"""
     if code == 'login' and provider in SITES:
         return f'仕事用Chrome（senpai-lab.com）で{SITES[provider]}にログインする'
     if code == 'login':
         return f'ターミナルで {provider} コマンドにログインし直す'
     # 東京を指定する検索は専用ブラウザーでしか条件をそろえられない。解除操作は求めず、次の回で確かめる。
-    if code == 'bot-check' and provider == 'google-local':
+    if code == 'bot-check' and provider == 'google-local' and INCOGNITO_OFF in (reason or ''):
         return '仕事用Chromeの検索観測の拡張機能で「シークレット モードでの実行を許可する」をオンにする'
     if code == 'bot-check' and provider in SITES:
         return f'仕事用Chrome（senpai-lab.com）で{SITES[provider]}を開き、表示された本人確認を済ませる'
@@ -121,7 +124,7 @@ def derive(runs, previous=None):
                 'state': 'ok' if code is None else 'partial' if observed else 'blocked',
                 'reason_code': code, 'reason': LABELS.get(code), 'checked_at': at,
                 'last_success_at': at if observed else before.get('last_success_at'),
-                'observed': observed, 'planned': planned, 'required_action': required_action(provider, code),
+                'observed': observed, 'planned': planned, 'required_action': required_action(provider, code, reason),
                 'next_probe_at': next_probe(checked, code).isoformat() if checked else None}
     return result
 
