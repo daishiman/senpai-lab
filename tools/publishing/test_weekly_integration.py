@@ -616,6 +616,17 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.fingerprint.assert_not_called()
         self.assert_original()
 
+    def test_browser_check_uses_a_python_that_has_playwright(self):
+        # 定期実行用のPythonにPlaywrightがなく、画面検査が毎回不合格になっていた。
+        for installed, path, expected in ((True, '/other/python3', sys.executable), (False, '/other/python3', '/other/python3'),
+                                          (False, None, sys.executable)):
+            with self.subTest(installed=installed, path=path), patch.object(publishing, 'find_spec', return_value=installed or None), \
+                 patch.object(publishing.shutil, 'which', side_effect=lambda name: path if name == 'python3' else None):
+                self.assertEqual(publishing.browser_python(), expected)
+        with patch.object(publishing, 'browser_python', return_value='/other/python3'):
+            self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual([call.args[0][0] for call in self.commands.call_args_list if 'tools/site-quality/quality.py' in call.args[0]], ['/other/python3'])
+
     def test_each_build_stage_failure_restores_original(self):
         for stage in ('check', 'build', 'tools/aio/公開前チェック.py'):
             with self.subTest(stage=stage):

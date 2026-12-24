@@ -1,6 +1,7 @@
 """信頼済みのデータ更新を、検査済みのプレビューに反映する共通処理。"""
 
 import fcntl
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import shutil
@@ -11,6 +12,11 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import PRIVATE, atomic_write
+
+
+def browser_python():
+    """画面検査に使うPython。定期実行用の環境にPlaywrightがなければ、検索観測と同じくPATHのpython3を使う。"""
+    return sys.executable if find_spec('playwright') else shutil.which('python3') or sys.executable
 
 
 def publish_data(data_path, previous, updated, report_dir):
@@ -36,7 +42,7 @@ def _publish_data(data_path, previous, updated, report_dir):
                         [sys.executable, 'tools/aio/公開前チェック.py', '--dist', str(staging)]]
             for command in commands:
                 subprocess.run(command, cwd=ROOT, check=True, timeout=180)
-            browser = [sys.executable, 'tools/site-quality/quality.py', '--dist', str(staging), '--output', str(report_dir / 'quality')]
+            browser = [browser_python(), 'tools/site-quality/quality.py', '--dist', str(staging), '--output', str(report_dir / 'quality')]
             chrome = Path('/Applications/Brave Browser.app/Contents/MacOS/Brave Browser')
             if chrome.is_file():
                 browser.extend(['--chrome', str(chrome)])

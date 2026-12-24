@@ -150,7 +150,7 @@ class WeeklyScheduledTest(unittest.TestCase):
             weekly.recover_daily_branch(history);self.assertEqual(cmd.call_args_list[-1].args,('git','switch','main'))
         with patch.object(weekly,'command',return_value='other'),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
         with patch.object(weekly,'command',side_effect=[rec['branch'],'','wrong']),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
-        with patch.object(weekly,'ROOT',base),patch.object(weekly,'recover_daily_branch'),patch.object(weekly,'synchronize'),patch.object(weekly,'merge_daily_pr') as merge,patch.object(weekly.subprocess,'run') as run:
+        with patch.object(weekly,'ROOT',base),patch.object(weekly,'recover_daily_branch'),patch.object(weekly,'synchronize'),patch.object(weekly,'merge_daily_pr') as merge,patch.object(weekly,'prepare_pages') as pages,patch.object(weekly.subprocess,'run') as run:
             # 各回の評価を始める前の日付では、従来どおり1日1回で改善する。
             with patch.object(weekly,'improve_each_round',return_value=False):weekly.daily_publication()
             self.assertIn('search-improve',run.call_args.args[0]);self.assertNotIn('--slot',run.call_args.args[0]);self.assertTrue(merge.called)
@@ -158,7 +158,11 @@ class WeeklyScheduledTest(unittest.TestCase):
             # 時間帯の指定がない実行と再開専用の実行は、公開の続きだけを進め、新しい評価を作らない。
             with patch.object(weekly,'improve_each_round',return_value=True):weekly.daily_publication()
             weekly.daily_publication(13,recover_only=True)
-            run.assert_not_called();self.assertEqual(merge.call_count,2)
+            run.assert_not_called();self.assertEqual(merge.call_count,2);self.assertEqual(pages.call_count,1)
+            # ページの実物を用意できないときは、根拠のない評価を始めない。
+            pages.side_effect=ValueError('build')
+            with self.assertRaises(ValueError):weekly.daily_publication(13)
+            run.assert_not_called();pages.side_effect=None
             weekly.daily_publication(13);self.assertEqual(run.call_args.args[0][-3:],['search-improve','--slot','13'])
         with patch.object(sys,'argv',['scheduled','--daily']),patch.object(weekly,'daily_publication') as run:
             self.assertEqual(weekly.main(),0);run.assert_called_once()
@@ -233,6 +237,31 @@ class WeeklyScheduledTest(unittest.TestCase):
             weekly.synchronize()
             self.assertEqual(cmd.call_count, 5)
 
+    def test_pages_are_built_only_when_they_do_not_match_the_source(self):
+        # 公開用コピーに一度もビルドがなく、どの回の評価も「確認待ち」で終わっていた。
+        base = Path(self.temp.name)
+        info = base / 'site/dist/build-info.json'
+        info.parent.mkdir(parents=True)
+        (base / 'site/package.json').write_text(json.dumps({'volta': {'node': '24', 'npm': '10'}}))
+        for current, result, builds in ((None, 'new', 1), ('old', 'new', 1), ('new', 'new', 0), ('old', 'old', 1)):
+            info.unlink(missing_ok=True)
+            if current:
+                info.write_text(json.dumps({'sourceFingerprint': current}))
+            calls = []
+
+            def command(*args, timeout=120):
+                calls.append(args)
+                if 'build' in args:
+                    info.write_text(json.dumps({'sourceFingerprint': result}))
+                return 'new'
+            with self.subTest(current=current, result=result), patch.object(weekly, 'ROOT', base), patch.object(weekly, 'command', side_effect=command):
+                if result == 'new':
+                    weekly.prepare_pages()
+                else:
+                    with self.assertRaises(ValueError):
+                        weekly.prepare_pages()
+                self.assertEqual(sum('build' in args for args in calls), builds)
+
     def test_sync_rejects_wrong_remote_and_branch(self):
         for responses in (['other'], ['main', '', 'https://example.com/unknown']):
             with patch.object(weekly, 'command', side_effect=responses) as cmd:
@@ -265,11 +294,13 @@ class WeeklyScheduledTest(unittest.TestCase):
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
              patch.object(weekly, 'merge_article_pr', return_value=False) as merge, patch.object(weekly.subprocess, 'run') as run, \
+             patch.object(weekly, 'prepare_pages') as pages, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
             current.now.return_value = datetime(2026, 12, 24, 8, tzinfo=weekly.JST)
             self.assertEqual(weekly.main(), 0)
             self.assertEqual(merge.call_count, 2)
             self.assertIn('weekly', run.call_args.args[0])
+            pages.assert_called_once()
         today.unlink()
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
