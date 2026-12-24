@@ -149,9 +149,6 @@ def reusable(path, question=None):
     return True
 
 
-ARCHIVED_ATTEMPT = re.compile(r'^(Q\d+)\.attempt-\d+(?:-\d+)?\.json$')
-
-
 def free_name(folder, name):
     """退避先に同じ名前があれば番号を足す。path.replace は既存のファイルを黙って上書きするため。"""
     target = folder / name
@@ -179,7 +176,6 @@ def evidence(record, question, origin, history=None):
     return {'provider': record.get('AI'), 'question': question['質問'], 'question_id': question['質問ID'],
             'target_cited': cited, 'official_urls': official_urls[:8], 'answer': answer[:6000], 'quality': quality,
             **({'official_hit': bool(official_urls)} if question['質問ID'] in BUYER_QUESTION_IDS else {})}
-
 
 
 def candidates(history, end, origin):

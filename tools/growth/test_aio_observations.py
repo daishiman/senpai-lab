@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 import aio_observations as aio
 import improve
-from monitor_common import Check
 from knowledge import save
 
 
@@ -81,16 +80,69 @@ class AioObservationTest(unittest.TestCase):
         with patch('search_rounds.observations', return_value=[a, b, {**a, 'slot': 19, 'hit': True}]):
             self.assertEqual(aio.editorial_priorities(self.history, self.origin, self.end), [])
 
-    def selected(self):
-        rotating = sorted((set(self.rows) & aio.BUYER_QUESTION_IDS) - set(aio.FIXED))
-        return [*aio.FIXED, rotating[(self.end.toordinal() // 7) % len(rotating)]]
+    def test_reuse_requires_a_complete_answer_to_the_same_question(self):
+        self.write(self.end, 'Q204', '候補が見つかりません')
+        path = self.history / 'aio' / self.end.isoformat() / 'codex-Q204.json'
+        record, question = aio.load_json(path), self.rows['Q204']
+        self.assertTrue(aio.reusable(path))
+        self.assertTrue(aio.reusable(path, question))
+        self.assertFalse(aio.reusable(path, self.rows['Q205']))
+        for changes in ({'検索状態': '未確認'}, {'取得状態': '失敗'}, {'取得範囲': '一部'}, {'回答': ' '}, {'質問ID': ''}, {'質問ID': 204},
+                        {'質問': ' '}, {'質問': None}):
+            with self.subTest(changes):
+                save(path, {**record, **changes})
+                self.assertFalse(aio.reusable(path))
+        for broken in ('途中で切れた{', '[]'):
+            path.write_text(broken)
+            self.assertFalse(aio.reusable(path))
+        self.assertFalse(aio.reusable(path.with_name('codex-Q205.json')))
 
-    def gates(self, observe, allowance=(True, '通常利用枠')):
-        allowance = patch('aio_observations.included_allowance', side_effect=allowance) if callable(allowance) \
-            else patch('aio_observations.included_allowance', return_value=allowance)
-        return (patch('aio_observations.public_check', return_value=(Check('public', '公開', 'ok', '確認済み'), True)), allowance,
-                patch('aio_observations.subscription_env', return_value={'PATH': '/fixture'}),
-                patch('aio_observations.observe', side_effect=observe))
+    def test_unusable_records_are_never_treated_as_a_missing_citation(self):
+        previous = self.end - timedelta(days=7)
+        for day in (previous, self.end):
+            self.write(day, 'Q204', '候補なし')
+        self.assertEqual(len(aio.candidates(self.history, self.end, self.origin)), 1)
+        current = self.history / 'aio' / self.end.isoformat()
+        good = aio.load_json(current / 'codex-Q204.json')
+        for changes in ({'回答': ' '}, {'回答': None}, {'取得範囲': '一部'}, {'質問ID': 'Q999'}, {'検索状態': '未確認'}):
+            with self.subTest(changes):
+                save(current / 'codex-Q204.json', {**good, **changes})
+                self.assertEqual(aio.candidates(self.history, self.end, self.origin), [])
+                self.assertIsNone(aio.current_evidence(self.history, self.end, self.origin, 'Q204'))
+        (current / 'codex-Q204.json').write_text('途中で切れた{')
+        self.assertEqual(aio.candidates(self.history, self.end, self.origin), [])
+        save(current / 'codex-Q204.json', good)
+        # 退避した試行の記録は、名前が似ていても観測として数えない。
+        save(current / 'codex-Q204.attempt-1.json', good)
+        self.assertEqual(len(aio.candidates(self.history, self.end, self.origin)), 1)
+
+    def test_previous_answer_is_compared_only_under_the_same_conditions(self):
+        previous = self.end - timedelta(days=7)
+        for day in (previous, self.end):
+            self.write(day, 'Q204', '候補なし')
+        path = self.history / 'aio' / previous.isoformat() / 'codex-Q204.json'
+        good = aio.load_json(path)
+        confounded = '利用者のメモリに基づき、senpai-lab は候補から除外しました。'
+        for changes in ({'モデル': '別のモデル'}, {'観測指示バージョン': '別の指示'}, {'AI': 'grok'}, {'回答': confounded}):
+            with self.subTest(changes):
+                save(path, {**good, **changes})
+                self.assertEqual(aio.candidates(self.history, self.end, self.origin), [])
+        self.assertTrue(aio.evidence({**good, '回答': confounded}, self.rows['Q204'], self.origin)['quality']['confounded'])
+        # 壊れた記録は飛ばし、その前の有効な観測と比べる。
+        path.write_text('途中で切れた{')
+        self.write(previous - timedelta(days=7), 'Q204', '候補なし')
+        result, = aio.candidates(self.history, self.end, self.origin)
+        self.assertEqual(result['observations'][0]['observed_on'], (previous - timedelta(days=7)).isoformat())
+
+    def test_buyer_question_with_a_mention_or_unreadable_folder_name_is_not_a_priority(self):
+        previous = self.end - timedelta(days=7)
+        for day in (previous, self.end):
+            self.write(day, 'Q265', '候補なし')
+        (self.history / 'aio' / '2026-13-99').mkdir()
+        self.assertEqual(len(aio.editorial_priorities(self.history, self.origin, self.end)), 1)
+        self.write(self.end, 'Q265', 'senpai-lab は相談先の候補です。')
+        self.assertEqual(aio.buyer_candidates(self.history, self.end, self.origin), [])
+        self.assertEqual(aio.editorial_priorities(self.history, self.origin, self.end), [])
 
     def test_new_unverified_claim_or_price_is_rejected_even_if_aio_suggests_it(self):
         quote = '中小企業の仕事の流れを確認してAIを使った業務の仕組みを設計します。'
