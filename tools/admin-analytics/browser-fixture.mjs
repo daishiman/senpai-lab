@@ -97,6 +97,24 @@ if (localData && existsSync(localHistory)) {
   }
 }
 
+// 検索とAIの最新の結果。取得済み・途中まで・未取得と、長い検索語を狭い画面でも確かめる。
+async function withLatestResults() {
+  const snapshot = structuredClone(await mockEnv.ADMIN_ANALYTICS.get('latest', 'json'));
+  const row = (group, values) => ({ group, date: '2026-12-18', slot: 7, planned: 35, observed: 35, hits: 0, first: null, compared: 0, gained: 0, lost: 0, up: 0, down: 0, missed_since: false, found: [], absent: [], ...values });
+  const long = '兵庫県明石市の小さな会社が業務自動化と生成AIの導入支援を相談できる窓口';
+  const insights = snapshot.insights ??= {}, aio = insights.aio ??= {};
+  aio.cycle = { ...aio.cycle, date: '2026-12-18', scheduled_hours: [7, 13, 19], google_hours: { google: [7, 19], 'google-local': [13] },
+    current_results: [
+      row('google', { hits: 2, first: 1, compared: 30, gained: 2, lost: 1, found: [{ text: '確認用 業務自動化', rank: 1 }, { text: long, rank: 8 }], absent: ['確認用 掲載なし'] }),
+      row('google-local', { slot: 13, observed: 12, hits: 1, missed_since: true, found: [{ text: '確認用 業務自動化', rank: 3 }], absent: ['確認用 掲載なし'] }),
+      row('bing', { planned: 5, observed: 0, hits: null }),
+      row('ai', { planned: 59, observed: 52, hits: 11 }),
+      row('chatgpt-web', { planned: 11, observed: 10, hits: 1, found: [{ text: long, rank: null }], absent: ['確認用 掲載なし'] }),
+    ],
+    round_evaluations: [{ date: '2026-12-18', slot: 7, status: 'skipped', detail: '確認用の判断', policy: ['確認用の今後の方針'], results: [] }] };
+  return snapshot;
+}
+
 // 実績表示では、現在確認しているHPのページ名・導線を使用する。
 async function previewAssets() {
   if (!localData) return Response.json(journeyFixture);
@@ -110,7 +128,7 @@ async function previewAssets() {
     return new Response(null, { status:404 });
   }
 }
-const env = { ...mockEnv, ...(historyDb ? { ANALYTICS_HISTORY_DB: createD1Wrapper(historyDb) } : {}), ASSETS: { fetch: previewAssets }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : {}) };
+const env = { ...mockEnv, ...(historyDb ? { ANALYTICS_HISTORY_DB: createD1Wrapper(historyDb) } : {}), ASSETS: { fetch: previewAssets }, ...fixture.env, ...(preview ? { CONTACT_FORM_SECRET:'sample-preview-not-connected', LINE_CHANNEL_SECRET:'sample-preview-not-connected' } :{}), ...(demo ? { ADMIN_ANALYTICS: { get: async () => demo } } : localData ? { ADMIN_ANALYTICS: localAnalytics } : { ADMIN_ANALYTICS: { get: withLatestResults } }) };
 const server = http.createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, 'https://senpai-lab.com');

@@ -53,6 +53,40 @@ def check_sortable_tables(page, view):
     assert not failures, (view, failures)
 
 
+def check_result_first(page, url, width, view, headline, inner_heading, inner_id):
+    # 最新の結果を先に見せ、詳しい記録は閉じておく。案内から目的の記録へ着き、すべて開いても崩れない。
+    groups = page.locator('details.page-group')
+    assert groups.count() >= 2, (view, groups.count())
+    assert not page.locator('details.page-group[open]').count(), view
+    summary = page.locator('.page-summary').first
+    assert summary.get_by_role('heading', name='最新の結果', exact=True).is_visible(), view
+    assert summary.locator('.conclusion').first.inner_text().startswith(headline), (view, summary.locator('.conclusion').first.inner_text())
+    assert summary.locator('.result-card').first.is_visible(), view
+    assert summary.bounding_box()['y'] < groups.first.bounding_box()['y'], view
+    target = page.get_by_role('heading', name=inner_heading, exact=True, include_hidden=True)
+    assert target.count() == 1 and not target.is_visible(), (view, inner_heading)
+    # 画面内の案内は、閉じた見出しを開いて目的の記録を見せる。
+    summary.locator('details:not([open]) > summary').evaluate_all('nodes => nodes.forEach(node => node.click())')
+    links = summary.locator('a[href^="#"]')
+    assert links.count(), (view, '画面内の案内がありません')
+    for link in links.all():
+        anchor = link.get_attribute('href')[1:]
+        link.click()
+        page.wait_for_function('id => document.getElementById(id)?.checkVisibility()', arg=anchor, timeout=5000)
+        assert page.locator(f'[id="{anchor}"]').is_visible(), (view, anchor)
+    # ほかの画面からの案内でも、目的の記録が開いた状態で始まる。
+    page.goto('about:blank')
+    page.goto(f'{url}/admin/analytics/?view={view}#{inner_id}')
+    assert target.is_visible(), (view, inner_id)
+    assert page.locator('details.page-group[open]').count() == 1, view
+    for group in groups.all():
+        if group.get_attribute('open') is None:
+            group.locator(':scope > summary').click()
+        assert group.get_attribute('open') is not None, view
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px {view}の詳しい記録を開くと横にあふれます'
+    check_metric_alignment(page, width, view)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node', default='node')
@@ -81,6 +115,10 @@ def main():
                     allowed = page.goto(url + '/admin/analytics/')
                     assert allowed.status == 200
                     assert page.get_by_role('heading', name='今日の要点', exact=True).is_visible()
+                    # 入口の画面では、検索とAIの最新の結果を最初の見出しに置く。
+                    assert page.locator('main h2').first.inner_text() == '検索とAIの最新の結果'
+                    assert page.locator('#latest-results .result-card').count() == 4
+                    assert 'まだ取れていません' in page.locator('#latest-results .result-card').nth(2).inner_text()
                     assert page.get_by_role('heading', name='直近7日の成果').is_visible()
                     page.get_by_text('公開ページ一覧（4件）', exact=True).click()
                     public_pages = page.get_by_role('table', name='現在の公開ページと取得済みの閲覧記録')
@@ -185,10 +223,12 @@ def main():
                     assert page.get_by_text('<img src=x onerror=alert(1)>',exact=True).first.is_visible()
                     assert not page.locator('img[src=x]').count()
                     open_view('search','検索')
-                    assert page.get_by_role('heading', name='検索語と訪問先').is_visible()
+                    check_result_first(page, url, width, 'search', '公式サイトが出たのは、Google検索（東京）で35語中2語、Google検索（明石）で12語中1語。', '検索語と訪問先', 'search-queries')
                     assert page.locator('script').count() == 1
                     assert 'table-sort-button' in page.locator('script').text_content()
                     assert not page.locator('[onclick], [onerror]').count()
+                    open_view('aio','AI引用')
+                    check_result_first(page, url, width, 'aio', '公式サイトが出たのは、ChatGPTで10問中1問。', 'AI回答の質と比較', 'aio-quality')
                     open_view('contacts','問い合わせ')
                     page.get_by_label('経路',exact=True).select_option('google_form')
                     page.get_by_role('button',name='絞り込む',exact=True).click()
