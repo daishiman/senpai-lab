@@ -38,7 +38,7 @@ ENV_ALLOWED = frozenset({'HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'L
 # 外した変数のうち、鍵・接続先の切替に使われうる名前だけを記録する（値は記録しない）。
 KEY_LIKE = re.compile(r'API_?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH|PROXY|BASE_URL', re.IGNORECASE)
 # 利用枠の使用率がこの値以上なら止める（週次・5時間の両方の窓に適用する）。
-USAGE_LIMIT = 60
+USAGE_LIMIT = 80
 UNCHECKED = '残量の確認方法なし（利用者の判断待ち）'
 # 担当に読ませない利用者の秘密の場所。呼出元はここに作業ツリーと他担当のコピーを足す。
 DENY_READ = ('Read(~/.ssh/**)', 'Read(~/.senpai-lab/**)', 'Read(~/.codex/**)', 'Read(~/.grok/**)',

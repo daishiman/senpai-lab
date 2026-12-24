@@ -89,11 +89,14 @@ const entity = {
     },
   })),
 }
+const audience = '明石・神戸など兵庫県内、大阪市周辺の企業向け'
+// 見出しがサービス名で始まるページでは、すぐ上に同じ名前を重ねない。
+const eyebrow = service.headline.startsWith(service.searchName) ? audience : `${audience}｜${service.searchName}`
 ---
 
 <Base title={service.title} {searchTitle} {description} entity={entity} layout="wide">
   <OutlineLayout class="service-layout" links={outline}>
-      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={`明石・神戸など兵庫県内、大阪市周辺の企業向け｜${service.searchName}`} description={sentenceSegments(introduction).filter(Boolean).join('\n')} detailLabel="支援内容の補足・具体例" textMotion={service.headline.includes('\n') ? 'stagger' : 'arrive'} compact>
+      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={eyebrow} description={sentenceSegments(introduction).filter(Boolean).join('\n')} detailLabel="支援内容の補足・具体例" textMotion={service.headline.includes('\n') ? 'stagger' : 'arrive'} compact>
         {service.prices?.length && <a class="intro-price" href="#agreement"><ServicePriceBrief {service} /><span aria-hidden="true">↓</span></a>}
         <div class="intro-actions">
           <FormConsultationLink />
