@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import connection_state as state
+from search_rounds import SIGNED_IN_PROVIDERS
 from monitor_common import JST
 
 NOW = datetime(2026, 12, 24, 9, tzinfo=JST)
@@ -18,10 +19,14 @@ class ConnectionStateTest(unittest.TestCase):
     def test_reasons_are_split_by_the_action_that_resolves_them(self):
         for reason, provider, code in (
                 ('ログインを求められたため、検索しませんでした', 'google-ai-mode', 'signed-out'),
-                ('未ログインの画面を確認できないため、検索しませんでした', 'chatgpt-web', 'signed-out'),
+                ('未ログインの画面を確認できないため、検索しませんでした', 'google-ai-mode', 'signed-out'),
+                ('ログイン画面に移動しました。仕事用Chromeで再ログインが必要です', 'chatgpt-web', 'login'),
+                ('本人確認またはアクセス制限が要求されています', 'claude-web', 'bot-check'),
+                ('回答本文を確認できない状態が続いたため、残りの質問は送りませんでした', 'grok-web', 'answer'),
                 ('検索サービスが本人確認またはアクセス制限を要求しています', 'google-local', 'bot-check'),
                 ('ログインまたは本人確認が必要です', 'google-local', 'bot-check'),
-                ('ログイン・本人確認または許可外の画面に移動しました', 'chatgpt-web', 'signed-out'),
+                ('ログイン・本人確認または許可外の画面に移動しました', 'chatgpt-web', 'login'),
+                ('ログイン・本人確認または許可外の画面に移動しました', 'google-ai-mode', 'signed-out'),
                 ('Google Cloudプロジェクトの指定が必要です', 'gemini', 'config'),
                 ('利用枠の上限に達しました', 'grok', 'quota'),
                 ('AIの実行が制限時間内に完了しませんでした', 'grok', 'temporary'),
@@ -29,7 +34,7 @@ class ConnectionStateTest(unittest.TestCase):
                 ('想定外', 'grok', 'error'), (None, 'grok', 'error')):
             with self.subTest(reason=reason, provider=provider):
                 self.assertEqual(state.classify(reason, provider), code)
-                self.assertEqual(state.limited(reason, provider), code in ('signed-out', 'bot-check', 'quota', 'config'))
+                self.assertEqual(state.limited(reason, provider), code in ('login', 'signed-out', 'bot-check', 'quota', 'config'))
 
     def test_owner_action_is_requested_only_when_the_owner_can_resolve_it(self):
         # 検索はログインなしで行う。ログインを求められても、本人にログインを依頼しない。
@@ -43,13 +48,21 @@ class ConnectionStateTest(unittest.TestCase):
         for code in ('answer', 'temporary', 'quota', 'error'):
             self.assertIsNone(state.required_action('chatgpt-web', code))
 
-    def test_providers_that_need_a_login_are_dropped_and_permission_is_guided(self):
-        for provider in ('google-signed-in', 'claude-web', 'copilot-web', 'claude', 'codex', 'grok', 'gemini', 'web'):
+    def test_retired_providers_are_dropped_and_the_owner_is_guided_only_where_needed(self):
+        for provider in ('google-signed-in', 'copilot-web', 'claude', 'codex', 'grok', 'gemini', 'web'):
             past = {provider: {'state': 'blocked', 'checked_at': '2026-12-24T07:20:00+09:00'}}
             self.assertEqual(state.derive([round_record(provider, 0, 8, 'ログインが必要です')], past), {}, provider)
         for provider in ('google', 'google-local'):
             self.assertEqual(state.required_action(provider, 'config', '検索観測の拡張機能の' + state.INCOGNITO_WAIT), state.ALLOW_INCOGNITO)
         self.assertNotEqual(state.required_action('google', 'config', '観測設定待ち'), state.ALLOW_INCOGNITO)
+        # ログインと本人確認の案内は、ログインありで観測する4媒体だけに出す。
+        self.assertEqual(set(state.SITES), set(SIGNED_IN_PROVIDERS))
+        for provider, name in state.SITES.items():
+            self.assertEqual(state.required_action(provider, 'login'), f'仕事用Chrome（senpai-lab.com）で{name}にログインする')
+            self.assertIn(f'{name}を開き、表示された本人確認を済ませる', state.required_action(provider, 'bot-check'))
+        for provider in ('google', 'google-local', 'google-ai-mode', 'bing'):
+            for code in ('login', 'signed-out', 'bot-check'):
+                self.assertIsNone(state.required_action(provider, code), (provider, code))
 
     def test_state_follows_actual_observations_and_recovers(self):
         blocked = state.derive([round_record('google-ai-mode', 0, 10, 'ログインが必要です')])['google-ai-mode']

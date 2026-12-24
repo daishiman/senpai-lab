@@ -430,7 +430,7 @@ function withBoard() {
       boardRow('google', { found: [{ text: '印両方の語', rank: 2 }, { text: '印順位不明の語', rank: null }], absent: ['印東京だけ不掲載', '印どちらもなし'] }),
       boardRow('google-local', { date: '2026-12-24', slot: 13, observed: 12, hits: 2, missed_since: true, found: [{ text: '印両方の語', rank: 1 }, { text: '印東京だけ不掲載', rank: 5 }], absent: ['印どちらもなし'] }),
       boardRow('bing', { planned: 5, observed: 0, hits: null, first: null, compared: 0, gained: 0, lost: 0 }),
-      boardRow('ai', { planned: 59, observed: 52, hits: 0, first: null, compared: 0 }),
+      boardRow('ai', { planned: 59, observed: 52, hits: 0, unclear: 3, first: null, compared: 0 }),
       boardRow('chatgpt-web', { planned: 11, observed: 10, hits: 1, first: null, found: [{ text: '印AIの質問', rank: null }], absent: ['印AIの掲載なし'] })],
     round_evaluations: [{ date: '2026-12-24', slot: 19, status: 'updated', policy: ['印前日の方針'], results: [] }, { date: '2026-12-25', slot: 7, status: 'skipped', policy: ['印今後の方針', '印2つ目'], results: [] }, { date: '2026-12-25', slot: 13, policy: ['印評価待ち'], results: [] }] });
   return input;
@@ -449,7 +449,7 @@ test('今日の要点は、媒体ごとの最新の結果を最初に示し、�
   assert.match(cards[1], /12月24日 13:00の回・予定35語のうち12語まで確認[\s\S]*この後の回は取得できていません/);
   assert.match(cards[2], /—<small>まだ取れていません<[\s\S]*出なかったという意味ではありません/);
   assert.doesNotMatch(cards[2], />0</);
-  assert.match(cards[3], />0<small>\/ 52件で掲載[\s\S]*前回と比べられる記録はまだありません/);
+  assert.match(cards[3], />0<small>\/ 52件で掲載[\s\S]*判定できない 3件（掲載なしには数えません）[\s\S]*前回と比べられる記録はまだありません/);
   assert.match(board, /サイトの変更<[\s\S]*変更見送り[\s\S]*12月25日 7:00の回[\s\S]*次にすること<\/dt><dd>印今後の方針</);
   assert.doesNotMatch(board, /印2つ目|印評価待ち|印前日の方針/);
 });

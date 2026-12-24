@@ -153,13 +153,19 @@ def numbered_candidate_rank(answer, origin):
     return None
 
 
+# 本文の途中で表示が止まる媒体。読み込み直して全文を読んだ印がない記録は、一部だけの取得として扱う。
+REREAD_PROVIDERS = ('grok-web',)
+REREAD = '読み込み直した画面で確認'
+
+
 def coverage_for(record):
     """検索操作と回答本文の双方で完了を確認する。"""
     answer = record.get('回答')
     if not isinstance(answer, str) or not answer.strip():
         return 'missing'
     complete = record.get('取得状態') == '取得成功' and record.get('検索状態') == '確認済み'
-    partial = record.get('取得範囲') in ('一部', '部分', '未完了', 'partial') or GLOBAL_PARTIAL.search(answer)
+    partial = (record.get('取得範囲') in ('一部', '部分', '未完了', 'partial') or GLOBAL_PARTIAL.search(answer)
+               or record.get('AI') in REREAD_PROVIDERS and record.get('本文の確認') != REREAD)
     return 'complete' if complete and not partial else 'partial'
 
 
@@ -185,6 +191,9 @@ def evaluate(record, origin):
     # 公式URLがあるだけでは参考出典と断定できない。出典の明示がなければ未確認。
     citation = (True if any(row['official'] and row['role'] == 'citation' for row in encountered)
                 else None if any(row['official'] for row in encountered) else False)
+    # 行き先が分からない参照先が残る回答は、公式サイトの引用がなかったとは言えない。
+    if citation is False and record.get('参照先不明'):
+        citation = None
     relevant = [line.strip() for line in lines if BRAND.search(line)]
     mention = bool(relevant)
     eligible = profile['question_kind'] in ('discovery', 'comparison')

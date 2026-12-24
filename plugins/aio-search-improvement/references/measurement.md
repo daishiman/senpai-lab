@@ -21,7 +21,7 @@
 | `surface` | `google_web`、`google_ai_overview`、`google_ai_mode`、`chatgpt_search`、`bing_web`、`bing_ai_summary`、`copilot`、`perplexity`、`other_web`、`other_ai` のいずれか |
 | `phase` | `before` / `after` / `followup` |
 | `observed_at` | タイムゾーン付きISO 8601日時 |
-| `conditions` | `{service, language, region, device, session, mode, model, depth}`。すべて文字列（不明は `unknown`）、`depth` は通常検索で確認した自然検索順位の件数（正整数）、AI応答では `null`。モデル名が不明なら記録上も不明。`session` は `signed_out`（ログインしていない画面と確かめた）・`signed_in`・`unknown` のいずれかで、2026-12-25以降の実測は `signed_out` だけを受け付ける。個人名・アカウントIDは含めない |
+| `conditions` | `{service, language, region, device, session, mode, model, depth}`。すべて文字列（不明は `unknown`）、`depth` は通常検索で確認した自然検索順位の件数（正整数）、AI応答では `null`。モデル名が不明なら記録上も不明。`session` は `signed_out`（ログインしていない画面と確かめた）・`signed_in`・`unknown` のいずれかで、2026-12-25以降の実測は、検索エンジンの機能（`google_web`・`google_ai_overview`・`google_ai_mode`・`bing_web`・`bing_ai_summary`・`other_web`）なら `signed_out` だけ、ほかの対話型AIなら `signed_out` か `signed_in` を受け付ける。個人名・アカウントIDは含めない |
 | `status` | `observed` / `unavailable` / `error` / `not_observed` |
 | `feature_present` | 実際に検索結果または対象検索機能の回答を確認できたら `true`。Googleの実検索にAIOが出なかった場合に限り `false`。取得不能・未観測は `null` |
 | `coverage` | 観測範囲の全体を確認した `complete`、一部しか見ていない `partial`、観測できない場合は `null`。AIO非表示を確定する場合は `complete` が必要。部分観測では `note` に実際に確認した範囲を書く。 |
@@ -31,7 +31,7 @@
 | `evidence_id` | `search_capture` の資料ID（観測済みは必須。失敗・未観測は `null` 可） |
 | `note` | 観測に関する条件や取得不能の理由 |
 
-**検索と検証は、必ずログインしていない新しい画面で行う。** 検索語・質問ごとにシークレットウィンドウなどの独立した画面を開き、送信する前と結果を採用する前に未ログインの表示を確かめ、`conditions.session` を `signed_out` と記録する。ログインや本人確認を求められたら、入らず・解除せず、`status` を `unavailable` にして理由を `note` に残す。手元のログイン済みの画面、アカウントで動く AI の CLI、ホストの検索ツールの結果で代用しない。ログインした画面の結果は、その人の履歴や設定で変わり、実行する人ごとに違う結果になるため、比較の材料にしない。過去のログインありの記録は消さず、ログインなしの観測とは比べない。ログインしないと使えないサービスは、未取得のまま残す。
+**検索のログイン条件は検索機能ごとに固定し、毎回新しい画面で行う。** 検索エンジン（通常検索・AI概要・AIモード・Bingの生成AI概要）は、必ずログインしていない画面で行う。検索語ごとにシークレットウィンドウなどの独立した画面を開き、`conditions.session` を `signed_out` と記録する。ChatGPT・Gemini・Claude・Grokなどの対話型AIは、対象の事業が決めた状態（ログインありかなし）に固定し、質問ごとに新しい会話を開いて、`signed_in` か `signed_out` を記録する。どちらも、送信する前と結果を採用する前に実際の表示で状態を確かめ、確かめられなければ採用しない。新しくログインしたり本人確認を解除したりせず、求められたら `status` を `unavailable` にして理由を `note` に残す。アカウントで動く AI の CLI やホストの検索ツールの結果で代用しない。ログインありの回答は、その人の履歴や設定の影響を受けうるため、新しい訪問者全体の見え方とは書かない。ログインありとログインなしの観測は互いに比べず、条件を変えたときは新しい基準から始める。過去の記録は消さない。
 
 `target_links` を各サービス間で混ぜない。キャプチャを開いて対象ページへのリンクか確認し、別ドメインの転載やリンクを数えない。AIでの言及のみとリンク付き出典は別。特定製品の実UIで確認できなかったときは `other_web` / `other_ai` や `not_observed` を使う。直接Googleの通常検索を確認できない場合、`google_web` としない。
 
@@ -59,4 +59,4 @@
 
 ChatGPT Business Hubへのアクセス・認証・対象事業の管理資格が確認できた場合、公式画面の集計を `provider: openai_business_hub`、`scope: business_insights`、`values: {mentions, website_clicks}`（実際に取得できた指標のみ）として登録できる。期間、時刻の基準、集計対象と公式画面の証跡を記録し、利用不能の場合は値を null にする。言及を推奨・成約に読み替えない。
 
-Bing通常検索の観測は `bing_web`、Bing生成AI概要は `bing_ai_summary`、Copilotは `copilot` に記録する（ログインを求められたら未取得とする）。Bing Webmaster Tools検索実績は `provider: bing_webmaster_tools`、`scope: search_performance`、`dimensions.source` にレポートの対象面（API合算など）、`values` に clicks/impressions（CTRを記録する場合は同じ分母）を入れる。AI Performance（ai_performance）の実測引用、ページやgrounding queryは別に保存し、合算した表示・クリックや推奨率へ読み替えない。サイト登録、所有認証、サイトマップ、URL検査、IndexNow対応を現物で確かめる。
+Bing通常検索の観測は `bing_web`、Bing生成AI概要は `bing_ai_summary`、Copilotは `copilot` に記録する（新しいログインを求められたら未取得とする）。Bing Webmaster Tools検索実績は `provider: bing_webmaster_tools`、`scope: search_performance`、`dimensions.source` にレポートの対象面（API合算など）、`values` に clicks/impressions（CTRを記録する場合は同じ分母）を入れる。AI Performance（ai_performance）の実測引用、ページやgrounding queryは別に保存し、合算した表示・クリックや推奨率へ読み替えない。サイト登録、所有認証、サイトマップ、URL検査、IndexNow対応を現物で確かめる。

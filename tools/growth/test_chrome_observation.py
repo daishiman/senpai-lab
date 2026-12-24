@@ -269,8 +269,9 @@ class ChromeObservationTest(unittest.TestCase):
         self.assertNotIn('cookies',manifest['permissions'])
         self.assertNotIn('<all_urls>',manifest['host_permissions'])
         self.assertTrue({'https://www.bing.com/*','https://copilot.microsoft.com/*','https://copilot.com/*'} <= set(manifest['host_permissions']))
-        # ログインしないと使えない媒体と、ログインした検索は受け付けない。
-        self.assertFalse({'claude-web','copilot-web','google'} & bridge.PROVIDERS)
+        # 観測する媒体の画面だけを開ける。観測をやめた媒体と、ログインしたGoogle検索は受け付けない。
+        self.assertTrue({'https://chatgpt.com/*','https://gemini.google.com/*','https://claude.ai/*','https://grok.com/*'} <= set(manifest['host_permissions']))
+        self.assertFalse({'copilot-web','google'} & bridge.PROVIDERS)
         config=bridge.read(root/'config.json')
         host=bridge.read(host_dir/(bridge.HOST+'.json'))
         self.assertEqual(host['allowed_origins'],[config['extension_origin']])
@@ -368,8 +369,10 @@ class ChromeObservationTest(unittest.TestCase):
 
     def test_two_unanswered_questions_without_any_success_stop_the_rest(self):
         bad = {'error': bridge.ANSWER_UNCONFIRMED, 'diagnostic': 'answer-unconfirmed'}
-        good = {'signedOut': True, 'text': '根拠付き回答', 'searchVisible': True, 'links': ['https://example.com/']}
-        for results, saved in (([bad, bad, good, good], 2), ([bad, good, bad, bad], 4), ([good, bad, bad, bad], 4)):
+        short = {**bad, 'diagnostic': 'answer-length-insufficient'}
+        good = {'signedOut': False, 'text': '根拠付き回答', 'searchVisible': True, 'links': ['https://example.com/']}
+        # 回答は見えていて条件に届かなかっただけなら、残りの質問も送る。
+        for results, saved in (([bad, bad, good, good], 2), ([short, short, good, good], 4), ([bad, short, good, good], 4), ([bad, good, bad, bad], 4), ([good, bad, bad, bad], 4)):
             bridge.write(self.job / 'request.json', {'provider': 'grok-web', 'texts': ['A', 'B', 'C', 'D'], 'expires': 500})
             bridge.write(self.job / 'state.json', {'status': 'pending', 'records': [], 'claim': None})
             for number, result in enumerate(results):

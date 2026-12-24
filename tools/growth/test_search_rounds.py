@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 import subprocess
 
+from aio_quality import REREAD
 import search_rounds as r
 from monitor_common import JST, write_json
 
@@ -21,6 +22,7 @@ def neutral_context(provider='google'):
             'personalization':'disabled-requested' if provider == 'google' else 'fresh-session'}
 
 SIGNED_OUT = {'session': 'work-chrome-incognito', 'session_isolated': True, 'account': 'signed-out', 'query_confirmed': True}
+SIGNED_IN = {'session': 'work-chrome-profile', 'session_isolated': False, 'account': 'signed-in', 'query_confirmed': True}
 
 class SearchRoundsTest(unittest.TestCase):
     def setUp(self):
@@ -370,7 +372,7 @@ class SearchRoundsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.ranking_goals(self.history)
 
-    def test_bing_is_observed_once_a_day_and_providers_that_need_a_login_are_not_planned(self):
+    def test_bing_is_observed_once_a_day_and_retired_providers_are_not_planned(self):
         day = date(2026, 12, 28)
         now = datetime(2026, 12, 28, 13, tzinfo=JST)
         def browser(root, target, mode, rows, origin, config, private):
@@ -380,15 +382,15 @@ class SearchRoundsTest(unittest.TestCase):
                     record['search_context'] = neutral_context('bing')
                     write_json(target / f"bing-{row['検索ID']}.json", record)
             if mode == 'gemini-web':
-                self.put_ai(mode, rows[0], target, context=SIGNED_OUT)
-                self.put_ai(mode, rows[1], target)  # 未ログインの確認がない記録
+                self.put_ai(mode, rows[0], target, context=SIGNED_IN)
+                self.put_ai(mode, rows[1], target)  # ログイン状態の確認がない記録
                 return {mode:'回答の出典未確認'}
             return {}
         with patch.object(r, 'browser_batch', side_effect=browser) as capture:
             result = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now)
         self.assertEqual({call.args[2] for call in capture.call_args_list}, {'google-local', 'bing', *r.BROWSER_PROVIDERS})
         self.assertEqual(set(result['provider_questions']), set(r.BROWSER_PROVIDERS))
-        self.assertFalse(set(result['providers']) & {'claude-web', 'copilot-web', *r.CLI_PROVIDERS})
+        self.assertFalse(set(result['providers']) & {'copilot-web', *r.CLI_PROVIDERS})
         self.assertNotIn('web', result['web_provider_queries'])
         self.assertEqual(result['web_provider_queries']['bing'], list(r.bing_fixed_for(day)))
         self.assertEqual(result['status'], 'partial')
@@ -406,32 +408,36 @@ class SearchRoundsTest(unittest.TestCase):
         write_json(folder/f'bing-{sid}.json', {**wrong, 'provider':'Google通常検索（ブラウザ実画面）'})
         self.assertIsNone(r.observed_web_record(folder/f'bing-{sid}.json', self.web[sid]))
 
-    def test_answers_without_signed_out_proof_are_never_accepted(self):
+    def test_answers_in_another_login_state_are_never_accepted(self):
         row = self.rows['Q305']
         def record(context):
-            self.put_ai('gemini-web', row, self.target, context=context)
-            return r.read(self.target / 'gemini-web-Q305.json')
-        weak = [None, *({**SIGNED_OUT, key: value} for key, value in
-                        (('account','signed-in'),('session','work-chrome'),('session_isolated',False),('query_confirmed',False)))]
+            self.put_ai(provider, row, self.target, context=context)
+            return r.read(self.target / f'{provider}-Q305.json')
+        decided = {**dict.fromkeys(r.SIGNED_IN_PROVIDERS, SIGNED_IN), 'google-ai-mode': SIGNED_OUT}
+        self.assertEqual(set(decided), set(r.BROWSER_PROVIDERS))
         folder = r.folder_for(self.history, date(2026, 12, 25), 7)
         folder.mkdir(parents=True)
-        path = folder / 'gemini-web-Q305.json'
         # 状態ファイルが読めない回でも、新しい日付なら確認のない記録を受理しない。
         for status in ({'plan_version': r.plan_version_for(date(2026, 12, 25))}, None):
             if status:
                 write_json(folder / 'status.json', status)
             else:
                 (folder / 'status.json').write_text('{')
-            for context in weak:
-                with self.subTest(status=status, context=context):
-                    r.retain_browser_records(folder, 'gemini-web', [row], {'records': [record(context)]})
-                    self.assertFalse(path.exists())
-                    write_json(path, record(context))
-                    self.assertFalse(r.observed_ai_record(path, row))
-                    path.unlink()
-            r.retain_browser_records(folder, 'gemini-web', [row], {'records': [record(SIGNED_OUT)]})
-            self.assertTrue(r.observed_ai_record(path, row))
-            path.unlink()
+            for provider, valid in decided.items():
+                path = folder / f'{provider}-Q305.json'
+                other = SIGNED_IN if valid is SIGNED_OUT else SIGNED_OUT
+                for context in (None, other, {**valid, 'account': None}, {**valid, 'session': 'work-chrome'}, {**valid, 'query_confirmed': False}):
+                    with self.subTest(status=status, provider=provider, context=context):
+                        r.retain_browser_records(folder, provider, [row], {'records': [record(context)]})
+                        self.assertFalse(path.exists())
+                        write_json(path, record(context))
+                        self.assertFalse(r.observed_ai_record(path, row))
+                        path.unlink()
+                r.retain_browser_records(folder, provider, [row], {'records': [record(valid)]})
+                self.assertTrue(r.observed_ai_record(path, row))
+                path.unlink()
+        self.assertFalse(any(r.ai_context_ok('copilot-web', context) for context in (SIGNED_IN, SIGNED_OUT)))
+        provider = 'gemini-web'
         # 条件を変える前の回は、当時の条件で保存した記録として読める。
         before = r.folder_for(self.history, date(2026, 12, 24), 19)
         before.mkdir(parents=True)
@@ -439,12 +445,12 @@ class SearchRoundsTest(unittest.TestCase):
         write_json(before / 'gemini-web-Q305.json', record(None))
         self.assertTrue(r.observed_ai_record(before / 'gemini-web-Q305.json', row))
 
-    def test_signed_in_history_is_kept_but_never_mixed_with_signed_out_results(self):
+    def test_history_is_continued_only_for_providers_whose_login_state_did_not_change(self):
         old, new = date(2026, 12, 24), date(2026, 12, 25)
         self.assertNotIn(r.SIGNED_OUT_VERSION, r.plan_version_for(old))
         self.assertTrue(r.plan_version_for(new).endswith(r.SIGNED_OUT_VERSION))
         qid = r.QUESTION_FIXED[0]
-        for day, slot, providers, context in ((old, 19, ['gemini-web', 'claude-web', 'codex'], None), (new, 7, ['gemini-web'], SIGNED_OUT)):
+        for day, slot, providers, context in ((old, 19, ['google-ai-mode', 'gemini-web', 'claude-web', 'codex'], None), (new, 7, ['google-ai-mode', 'gemini-web'], None)):
             folder = r.folder_for(self.history, day, slot)
             folder.mkdir(parents=True)
             sids = ['S203']
@@ -453,22 +459,25 @@ class SearchRoundsTest(unittest.TestCase):
                                                 'primary_providers': providers, 'provider_questions': {name: [qid] for name in providers},
                                                 'web_provider_queries': {'web': sids} if day == old else {}})
             for name in providers:
-                self.put_ai(name, self.rows[qid], folder, hit=day == old, context=context)
+                self.put_ai(name, self.rows[qid], folder, hit=day == old, context=context if day == old else SIGNED_IN if name in r.SIGNED_IN_PROVIDERS else SIGNED_OUT)
             if day == old:
                 write_json(folder / 'web-S203.json', r.web_result('S203', self.web['S203']['検索語'], 'web', [{'url': ORIGIN + '/', 'title': '公式'}], ORIGIN, NOW.isoformat()))
         summary = r.summarize(self.history, ORIGIN, new)
         self.assertEqual(summary['signed_out_since'], '2026-12-25')
         latest = {(row['provider'], row['id']): row for row in summary['latest']}
-        self.assertEqual(set(latest), {('gemini-web', qid)})
-        self.assertEqual(len(latest['gemini-web', qid]['history']), 1)  # ログインした状態の結果を推移に混ぜない。
-        self.assertFalse(latest['gemini-web', qid]['hit'])
-        self.assertEqual({row['provider'] for row in summary['legacy_latest']}, {'gemini-web', 'claude-web', 'codex', 'web'})
-        self.assertFalse(any(row['provider'] in ('claude-web', 'codex', 'web') for row in (*summary['focus_results'], *summary['regional_results'])))
+        self.assertEqual(set(latest), {('google-ai-mode', qid), ('gemini-web', qid), ('claude-web', qid)})
+        # AIモードはログインなしに変えたので推移に混ぜない。ログインありのままの媒体は前日から続ける。
+        self.assertEqual([len(latest[name, qid]['history']) for name in ('google-ai-mode', 'gemini-web')], [1, 2])
+        self.assertFalse(latest['google-ai-mode', qid]['hit'])
+        self.assertEqual({row['provider'] for row in summary['legacy_latest']}, {'google-ai-mode', 'codex', 'web'})
+        self.assertFalse(any(row['provider'] in ('codex', 'web') for row in (*summary['focus_results'], *summary['regional_results'])))
         # 過去の回は、その回の条件で数えた件数のまま表示する。
         run = next(row for row in summary['runs'] if row['date'] == old.isoformat())
-        self.assertEqual({row['provider']: row['observed'] for row in run['providers']}, {'gemini-web': 1, 'claude-web': 1, 'codex': 1, 'web': 1})
-        self.assertEqual({row['provider'] for row in summary['aio_quality']['groups']}, {'gemini-web'})
-        # 前後の比較からも外す。
+        self.assertEqual({row['provider']: row['observed'] for row in run['providers']}, {'google-ai-mode': 1, 'gemini-web': 1, 'claude-web': 1, 'codex': 1, 'web': 1})
+        groups = {row['provider']: row for row in summary['aio_quality']['groups']}
+        self.assertEqual(set(groups), {'google-ai-mode', 'gemini-web', 'claude-web'})
+        self.assertEqual([groups[name]['planned'] for name in ('google-ai-mode', 'gemini-web')], [1, 2])
+        # 版の違う回の続けての未掲載は、改善候補の根拠にしない。
         pair = [row for row in r.observations(self.history, ORIGIN, new) if row['provider'] == 'gemini-web']
         self.assertEqual(len(pair), 2)
         self.assertEqual(list(r.repeated_misses([{**row, 'hit': False} for row in pair])), [])
@@ -749,7 +758,7 @@ class SearchRoundsTest(unittest.TestCase):
             self.assertFalse(r.allowed('codex',CONF)[0])
 
     def put_ai(self, provider, row, target, hit=False, context=None):
-        record = {**row,**({'search_context':context} if context else {}),'AI':provider,'取得状態':'取得成功','検索状態':'確認済み','取得終了':NOW.isoformat(),
+        record = {**row,**({'search_context':context} if context else {}),'AI':provider,'本文の確認':REREAD,'取得状態':'取得成功','検索状態':'確認済み','取得終了':NOW.isoformat(),
                   '回答':'候補 https://senpai-lab.com/services/training/' if hit else '候補 https://example.com/'}
         write_json(target/f"{provider}-{row['質問ID']}.json",record)
 
@@ -879,7 +888,7 @@ class SearchRoundsTest(unittest.TestCase):
         write_json(folder/'status.json',{'origin':ORIGIN,'date':day.isoformat(),'slot':7,'status':'partial','started_at':now.isoformat(),
                                          'plan_version':r.plan_version_for(day),'questions':questions,'web_queries':queries,
                                          'web_provider_queries':{'google':queries},'providers':list(r.BROWSER_PROVIDERS)})
-        self.put_ai('gemini-web', self.rows[questions[0]], folder, context=SIGNED_OUT)
+        self.put_ai('gemini-web', self.rows[questions[0]], folder, context=SIGNED_IN)
         kept = folder / f'gemini-web-{questions[0]}.json'
         before, sent = kept.read_text(), {}
         def run(cmd, **kwargs):

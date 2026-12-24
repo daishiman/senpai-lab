@@ -102,6 +102,15 @@ class RoundReportsTest(unittest.TestCase):
         self.assertEqual((results['bing']['observed'], results['bing']['hits'], results['bing']['missed_since']), (0, None, False))
         self.assertEqual((results['chatgpt-web']['found'], results['ai'].get('found')), ([{'text': 'Q', 'rank': None}], None))
 
+    def test_answers_with_unknown_destinations_are_not_counted_as_unlisted(self):
+        def seen(day, query, hit, citation):
+            return {**row(day, 7, 'google-ai-mode', query, hit), 'query': query, 'kind': 'ai', 'quality': {'citation': citation}}
+        rows = [seen('2026-12-24', 'A', True, True), seen('2026-12-24', 'B', False, None), seen('2026-12-24', 'C', True, True),
+                seen('2026-12-25', 'A', False, None), seen('2026-12-25', 'B', True, True), seen('2026-12-25', 'C', False, False)]
+        result = {r['group']: r for r in round_reports.current(DAY, [run(7, google_ai_mode=3)], rows, rank=observed_rank)}['google-ai-mode']
+        self.assertEqual((result['observed'], result['hits'], result['unclear'], result['absent']), (3, 1, 1, ['C']))
+        self.assertEqual((result['compared'], result['gained'], result['lost']), (1, 0, 1))
+
 
 if __name__ == '__main__':
     unittest.main()

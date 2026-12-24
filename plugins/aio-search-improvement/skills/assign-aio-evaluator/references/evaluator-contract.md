@@ -48,10 +48,10 @@ validate_run.py を実行できない（Python がない）ときは、`mechanic
 
 - Claude Code: frontmatter の `context: fork` と `agent: general-purpose` で別文脈になる。道具は `Read`・`Glob`・`Grep` と、validate_run.py・check_verdict.py を呼ぶ `Bash` だけ。2つとも読み取りだけで、記録と証跡を書き換えない。
 - Codex・Grok・Antigravity: 呼出元が新しいセッションを読み取り専用で起動し、`prompts/R1-evaluate.md` に `skill`・`run_json`・`plugin_root` を埋めて渡す。
-- どの製品でも、AI の CLI と別セッションはサブスクリプションのログインで起動し、API キーの環境変数を設定も要求もしない。キーしか無い環境では起動せず、評価を未検査として報告する（AIO-017）。検索の観測はこの決まりの対象ではなく、必ずログインしていない画面で行う。
+- どの製品でも、AI の CLI と別セッションはサブスクリプションのログインで起動し、API キーの環境変数を設定も要求もしない。キーしか無い環境では起動せず、評価を未検査として報告する（AIO-017）。検索の観測はこの決まりの対象ではなく、検索機能ごとのログイン条件（[measurement.md](../../../references/measurement.md)）に従う。
 
 ## 機械検査の限界
 
 - validate_run.py は記録の形と参照、証跡の写し（`sources[].snapshot`）が run.json と同じフォルダの `evidence/` の下にあるかを確かめるだけで、写しの中身（実際の検索結果・引用の有無・ページの本文）を開かない。中身は評価者が `snapshot` の写しを読んで判定する。
 - 写しが無く外部のページだけのとき、評価者は開き直さない。該当する規則を `skip` にし、保存されていないことを `reason` に書き、写しを作る局面を `return_to` に書いた指摘を付ける。写しの無い資料があるあいだ、記録は `complete` にならない（validate_run.py の `unmet_checks` に出る）。
-- AIO-014 が照合するのは `service`・`region`・`language`・`device`・`mode`・`session` で、`model` は比べない。モデルの更新は、AIO-013・015 で書き方として確かめる。2026-12-25以降の実測が `signed_out` でない記録は、validate_run.py が終了コード1で拒む（AIO-001）。
+- AIO-014 が照合するのは `service`・`region`・`language`・`device`・`mode`・`session` で、`model` は比べない。モデルの更新は、AIO-013・015 で書き方として確かめる。2026-12-25以降の実測のうち、検索エンジンの機能で `signed_out` でないもの、対話型AIで `session` が `signed_out`・`signed_in` のどちらでもないものは、validate_run.py が終了コード1で拒む（AIO-001）。

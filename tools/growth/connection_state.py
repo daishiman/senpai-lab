@@ -1,7 +1,8 @@
 """検索媒体ごとの接続状態を、実際の観測結果だけから記録する。
 
 保存するのは状態・理由の種類・確認時刻・必要な操作だけ。Cookie・トークン・アカウント名・画面本文は保存しない。
-検索はすべてログインしていない画面で行う。ログインを求められた媒体へは入らず、未取得として残し、ログインの依頼もしない。
+ChatGPT・Gemini・Claude・Grok は仕事用Chromeのログイン状態で観測し、ログインが切れたときだけ本人へ再ログインを案内する。
+Google検索・Google AIモード・Bing はログインなしで行う。ログインを求められても入らず、未取得として残し、ログインの依頼もしない。
 """
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -16,12 +17,14 @@ FILE = 'connections.json'
 CLEAN_BROWSER = ('google', 'google-local', 'bing')
 DAILY_PROVIDERS = ('bing',)
 # 本人の操作か設定変更がなければ、同じ回に繰り返しても解消しない理由。
-LIMITED = ('signed-out', 'bot-check', 'quota', 'config', 'held')
-LABELS = {'signed-out': 'ログインなしでは確認できない', 'bot-check': '検索サービスの本人確認', 'quota': '利用枠の上限', 'config': '接続設定の不足',
+LIMITED = ('login', 'signed-out', 'bot-check', 'quota', 'config', 'held')
+LABELS = {'login': 'ログイン切れ', 'signed-out': 'ログインなしでは確認できない', 'bot-check': '検索サービスの本人確認', 'quota': '利用枠の上限', 'config': '接続設定の不足',
           'answer': '回答・出典の表示を確認できない', 'temporary': '一時的な接続失敗', 'error': '処理の失敗', 'held': '確認を保留'}
+# 仕事用Chromeのログイン状態で観測する媒体。search_rounds.py の SIGNED_IN_PROVIDERS と同じにする。
+SITES = {'chatgpt-web': 'ChatGPT', 'gemini-web': 'Gemini', 'claude-web': 'Claude', 'grok-web': 'Grok'}
 # 観測をやめた媒体。過去の記録は残し、接続状態と必要な操作の案内からは外す（2026-12-24、本人の指示）。
-# ログインした画面・アカウントで動くコマンドは、ログインなしの検索と条件が違うため観測に使わない。
-RETIRED = ('google-signed-in', 'claude-web', 'copilot-web', 'claude', 'codex', 'grok', 'gemini', 'web')
+# アカウントで動くコマンドは、利用者が見るWeb画面と条件が違うため観測に使わない。
+RETIRED = ('google-signed-in', 'copilot-web', 'claude', 'codex', 'grok', 'gemini', 'web')
 # 拡張機能（worker.js）が返す文言と、従来の画面で取り直したときに理由へ添える文言。許可済みの利用者へ同じ操作を求めない。
 INCOGNITO_WAIT = 'シークレット許可の設定待ち'
 INCOGNITO_OFF = '（検索観測のシークレット許可がオフ）'
@@ -48,10 +51,10 @@ def classify(reason, provider=None):
     if has('ログインまたは') and has('本人確認') and provider in CLEAN_BROWSER:
         return 'bot-check'
     if has(SIGNED_OUT_UNCONFIRMED, '許可外の画面', 'アカウント照合未確認', 'ログイン', 'サインイン', '認証'):
-        return 'signed-out'
+        return 'login' if provider in SITES else 'signed-out'
     if has('本人確認', 'アクセス制限'):
         return 'bot-check'
-    if has('回答完了', '出典URL', '引用元URL', '検索表示', '結果リンク', '検索結果を取得できません', '位置', 'サイト名を読めない'):
+    if has('回答完了', '回答本文', '出典URL', '引用元URL', '検索表示', '結果リンク', '検索結果を取得できません', '位置', 'サイト名を読めない'):
         return 'answer'
     return 'error'
 
@@ -67,7 +70,11 @@ def provider_reason(failures, provider):
 
 
 def required_action(provider, code, reason=''):
-    """本人にしかできない操作だけを返す。待てば解消するものと、ログインには操作を求めない。"""
+    """本人にしかできない操作だけを返す。待てば解消するものと、ログインなしで行う検索には操作を求めない。"""
+    if code == 'login' and provider in SITES:
+        return f'仕事用Chrome（senpai-lab.com）で{SITES[provider]}にログインする'
+    if code == 'bot-check' and provider in SITES:
+        return f'仕事用Chrome（senpai-lab.com）で{SITES[provider]}を開き、表示された本人確認を済ませる'
     # 未ログインの検索で出た本人確認は、本人が解除しても次の新しい画面へ引き継がれない。操作は求めず、次の回で確かめる。
     if code == 'bot-check' and provider == 'google-local' and INCOGNITO_OFF in (reason or ''):
         return ALLOW_INCOGNITO

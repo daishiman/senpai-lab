@@ -22,6 +22,11 @@ def _condition(row):
     return row['provider'], row['id'], signed_out, context.get('city_requested')
 
 
+def unclear(row):
+    """参照先の一部が行き先不明で、公式サイトの引用があったか決められない回答。掲載なしにも、前回との差にも数えない。"""
+    return not row['hit'] and (row.get('quality') or {}).get('citation', False) is None
+
+
 def _results(run, rows, rank, groups=GROUPS):
     """この回で予定した媒体ごとの掲載数と、同じ媒体・同じ質問の直前の観測との差。取得0件は掲載0件と区別してNoneにする。"""
     at = (run['date'], run['slot'])
@@ -36,11 +41,12 @@ def _results(run, rows, rank, groups=GROUPS):
             continue
         found = [r for r in rows if (r['date'], r['slot']) == at and r['provider'] in providers]
         pairs = [(before[_condition(r)], r) for r in found if _condition(r) in before]
+        pairs = [(old, new) for old, new in pairs if not unclear(old) and not unclear(new)]
         moves = [(rank(old), rank(new)) for old, new in pairs if old['hit'] and new['hit']]
         moves = [(old, new) for old, new in moves if old and new]
         results.append({
             'group': group, 'planned': expected, 'observed': len(found),
-            'hits': sum(r['hit'] for r in found) if found else None,
+            'hits': sum(r['hit'] for r in found) if found else None, **({'unclear': unknown} if (unknown := sum(map(unclear, found))) else {}),
             'first': sum(rank(r) == 1 for r in found) if found and group in SEARCH_GROUPS else None,
             'compared': len(pairs), 'gained': sum(new['hit'] and not old['hit'] for old, new in pairs),
             'lost': sum(old['hit'] and not new['hit'] for old, new in pairs),
@@ -63,7 +69,7 @@ def current(day, runs, rows, *, rank):
         if group[0] != 'ai':  # AI全体の内訳は、AIごとの行にある。
             seen = [row for row in rows if (row['date'], row['slot'], row['provider']) == (run['date'], run['slot'], group[0])]
             result['found'] = [{'text': row['query'], 'rank': rank(row) if group[0] in SEARCH_GROUPS else None} for row in seen if row['hit']]
-            result['absent'] = [row['query'] for row in seen if not row['hit']]
+            result['absent'] = [row['query'] for row in seen if not row['hit'] and not unclear(row)]
         latest.append(result)
     return latest
 

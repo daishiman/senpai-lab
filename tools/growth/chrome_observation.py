@@ -13,12 +13,12 @@ from time import time, sleep
 from uuid import uuid4
 
 HOST = 'com.senpai.search_observations'
-PROVIDERS = {'google-incognito', 'google-incognito-tokyo', 'google-ai-mode', 'chatgpt-web', 'gemini-web', 'grok-web', 'bing'}
+PROVIDERS = {'google-incognito', 'google-incognito-tokyo', 'google-ai-mode', 'chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'bing'}
 JOB_ID = re.compile(r'[a-f0-9]{32}')
 BUILD = re.compile(r'[0-9.]{1,20}-[a-f0-9]{12}')
 ROW_LEASE = 190
 RELOAD_RETRY = 3600
-# 1問も回答を確認できないまま続いたら、残りの質問を送らずに止める。
+# 1問も回答本文が見つからないまま続いたら、残りの質問を送らずに止める。
 UNANSWERED_LIMIT = 2
 # 拡張機能の自動再読み込みを待つ秒数。
 BUILD_WAIT = 300
@@ -32,7 +32,7 @@ DIAGNOSTICS = {
     'tab-open-unconfirmed': '検索タブ作成未確認',
     'input-unconfirmed': '質問入力未確認',
     'send-unconfirmed': '質問送信未確認',
-    'signed-out-unconfirmed': '未ログインの表示未確認',
+    'session-unconfirmed': 'ログイン状態の表示未確認',
     'ai-mode-navigation-unconfirmed': 'AIモードへの遷移未確認',
     'search-results-unconfirmed': '検索結果の表示・安定確認未達',
     'location-unconfirmed': '東京の位置表示未確認',
@@ -207,7 +207,7 @@ def handle(root, message, now=None):
             diagnostic = result.get('diagnostic')
             diagnostic = diagnostic if isinstance(diagnostic, str) and diagnostic in DIAGNOSTICS else None
             # 回答・検索結果の確認に限った欠測は、その質問だけを未確認として順序を保つ。
-            # 未ログインを確認できない、ログインや本人確認を求められた、接続を照合できない場合は停止する。
+            # 決めたログイン状態を確認できない、ログインや本人確認を求められた、接続を照合できない場合は停止する。
             unsupported = error == NO_SOURCE and request['provider'] not in ('google-incognito', 'google-incognito-tokyo', 'bing')
             answer_unconfirmed = (error == ANSWER_UNCONFIRMED
                                   and diagnostic in DIAGNOSTICS and diagnostic.startswith(('answer-', 'search-', 'citation-')))
@@ -232,8 +232,8 @@ def handle(root, message, now=None):
                     else:
                         state.update(status='ok', detail='仕事用Chromeで検索結果を取得しました')
                 elif (len(state['records']) >= UNANSWERED_LIMIT
-                      and all(row.get('error') == ANSWER_UNCONFIRMED for row in state['records'])):
-                    finish(state, 'ログインなしの画面で回答を確認できない状態が続いたため、残りの質問は送りませんでした')
+                      and all(row.get('error') == ANSWER_UNCONFIRMED and row.get('diagnostic') == 'answer-unconfirmed' for row in state['records'])):
+                    finish(state, '回答本文を確認できない状態が続いたため、残りの質問は送りませんでした')
             write(state_path, state)
             return {'ok': True}
     return {'error': '観測操作が不正です'}

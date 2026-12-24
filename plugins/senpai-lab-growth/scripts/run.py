@@ -648,7 +648,7 @@ def main():
     cycle_enabled = cycle_settings(PRIVATE).get('enabled') is True
     if plan['observation']:
         # AIコマンドは契約アカウントのログインで動くため、検索の観測には使わない。
-        remember(ledger_path, stages, 'observation', 'not_applicable', '検索の観測は、ログインなしの定点検索だけで行う')
+        remember(ledger_path, stages, 'observation', 'not_applicable', '検索の観測は、1日3回の定点検索だけで行う')
     if plan['improvement'] and cycle_enabled:
         remember(ledger_path, stages, 'improvement', 'not_applicable', '1日1回の統合改善ジョブへ移行済み')
     elif plan['improvement']:

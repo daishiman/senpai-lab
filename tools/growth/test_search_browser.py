@@ -1,12 +1,15 @@
 import json
 import base64
+import re
 from urllib.parse import urlencode
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch, MagicMock
 import unittest
 
+from aio_quality import evaluate
 import search_browser as browser
+import search_rounds
 
 ORIGIN='https://senpai-lab.com'
 class SearchBrowserTest(unittest.TestCase):
@@ -232,19 +235,23 @@ class SearchBrowserTest(unittest.TestCase):
             self.assertEqual(browser.execute_work_chrome([row],'bing',Path('/unused'),ORIGIN)['status'],'ok')
         self.assertEqual(native.call_args.args[2],[row['検索語']])
 
-    def test_only_answers_confirmed_as_signed_out_are_saved(self):
+    def test_only_answers_in_the_decided_login_state_are_saved(self):
         row={'質問ID':'Q223','質問':'会社のAI研修先','観点':'研修'}
-        raw={'signedOut':True,'text':'公開情報から回答','links':['https://example.com/','https://www.google.com/settings'],'searchVisible':True}
+        base={'text':'公開情報から回答','links':['https://example.com/','https://www.google.com/settings'],'searchVisible':True}
+        self.assertEqual(set(browser.AI_PROVIDERS),{'google-ai-mode','chatgpt-web','gemini-web','claude-web','grok-web'})
         for provider in browser.AI_PROVIDERS:
+            signed_out=provider=='google-ai-mode'
+            raw={**base,'signedOut':signed_out,'reloaded':provider=='grok-web'}
             record=browser.work_chrome_record(provider,row,raw,ORIGIN)
-            self.assertEqual(record['search_context'],browser.SIGNED_OUT_CONTEXT,provider)
-            for change in ({'signedOut':False},{'signedOut':None},{'signedOut':'true'},{'links':[]}):
+            self.assertEqual(record['search_context'],browser.SIGNED_OUT_CONTEXT if signed_out else browser.SIGNED_IN_CONTEXT,provider)
+            self.assertTrue(search_rounds.ai_context_ok(provider,record['search_context']))
+            for change in ({'signedOut':not signed_out},{'signedOut':None},{'signedOut':'true'},{'links':[]}):
                 self.assertIsNone(browser.work_chrome_record(provider,row,{**raw,**change},ORIGIN),(provider,change))
             self.assertIsNone(browser.work_chrome_record(provider,row,{key:value for key,value in raw.items() if key!='signedOut'},ORIGIN),provider)
-        self.assertNotIn('https://www.google.com/settings',browser.work_chrome_record('google-ai-mode',row,raw,ORIGIN)['回答'])
+        self.assertNotIn('https://www.google.com/settings',browser.work_chrome_record('google-ai-mode',row,{**base,'signedOut':True},ORIGIN)['回答'])
 
-    def test_no_other_screen_is_used_when_the_signed_out_window_is_not_available(self):
-        """接続設定がなければ検索しない。ログイン用の画面や保存済みのログイン状態で代わりに検索しない。"""
+    def test_no_other_screen_is_used_when_the_extension_is_not_available(self):
+        """接続設定がなければ検索しない。別の画面や条件で代わりに検索しない。"""
         import connection_state
         from playwright import sync_api
         with TemporaryDirectory() as temp, patch.object(sync_api,'sync_playwright') as engine, patch.object(browser,'run_request') as native:
@@ -258,9 +265,9 @@ class SearchBrowserTest(unittest.TestCase):
         worker=(folder/'chrome-observation-extension/worker.js').read_text(encoding='utf-8')
         for text in (connection_state.SIGNED_OUT_UNCONFIRMED,browser.LOGIN_REQUESTED):
             self.assertIn(text,worker)
-        # 仕事用Chromeの通常の画面（ログイン済み）でタブを開く処理を持たない。
-        self.assertNotIn('chrome.tabs.create',worker)
-        self.assertNotIn('incognito: false',worker)
+        # 通常タブで開くのは、ログインありと決めた4媒体だけ。
+        apps=worker[worker.index('const APPS = {'):worker.index('};')]
+        self.assertEqual(set(re.findall(r"^  '([a-z-]+)':",apps,re.M)),set(search_rounds.SIGNED_IN_PROVIDERS))
 
     def test_parse_cli_and_browser_failure(self):
         with TemporaryDirectory() as temp:
@@ -391,7 +398,7 @@ class SearchBrowserTest(unittest.TestCase):
     def test_invalid_native_row_does_not_discard_verified_next_answer(self):
         with TemporaryDirectory() as temp:
             rows = [{'質問ID': 'Q001', '質問': '未確認'}, {'質問ID': 'Q002', '質問': '確認済み'}]
-            raw = [{'captured_at': 'invalid'}, {'signedOut': True, 'captured_at': 1797724800, 'text': '確認済み回答', 'searchVisible': True, 'links': ['https://example.com/']}]
+            raw = [{'captured_at': 'invalid'}, {'signedOut': False, 'captured_at': 1797724800, 'text': '確認済み回答', 'searchVisible': True, 'links': ['https://example.com/']}]
             def native(root, provider, texts, deadline, checkpoint):
                 checkpoint(raw)
                 return {'status': 'ok', 'records': raw, 'detail': '取得'}
@@ -437,15 +444,49 @@ class SearchBrowserTest(unittest.TestCase):
         raw={'signedOut':True,'text':'公開情報から回答','links':['https://www.google.com/settings'],'searchVisible':True}
         self.assertIsNone(browser.work_chrome_record('google-ai-mode',row,raw,ORIGIN))
         raw['links']=['https://senpai-lab.com/']
+        raw['signedOut']=False
         self.assertIsNone(browser.work_chrome_record('chatgpt-web',row,{**raw,'searchVisible':False},ORIGIN))
         record=browser.work_chrome_record('chatgpt-web',row,raw,ORIGIN)
         self.assertEqual(record['検索状態'],'確認済み')
         self.assertIn('https://senpai-lab.com/',record['回答'])
 
+    def test_ai_mode_keeps_sources_whose_destination_is_unknown(self):
+        row={'質問ID':'Q223','質問':'会社のAI研修先','観点':'研修'}
+        relay='https://www.google.com/goto?url='
+        raw={'signedOut':True,'text':'公開情報から回答','links':[],'searchVisible':True,
+             'sources':[{'url':relay+'A','title':'会社A','site':'example.com'},{'url':relay+'B','title':'会社B'},{'url':relay+'C','title':''}]}
+        record=browser.work_chrome_record('google-ai-mode',row,raw,ORIGIN)
+        self.assertEqual((record['回答'],record['参照先不明']),('公開情報から回答\n参照リンク: https://example.com/',['会社B','表示名なし']))
+        # 公式サイトが見当たらなくても、行き先不明の参照先が残る間は「引用なし」と決めない。
+        self.assertIsNone(evaluate(record,ORIGIN)['citation'])
+        unknown=browser.work_chrome_record('google-ai-mode',row,{**raw,'sources':raw['sources'][1:2]},ORIGIN)
+        self.assertEqual(unknown['回答'],'公開情報から回答')
+        self.assertIn('行き先のURLは不明',unknown['検索操作記録'][0])
+        known=browser.work_chrome_record('google-ai-mode',row,{**raw,'sources':raw['sources'][:1]},ORIGIN)
+        self.assertNotIn('参照先不明',known)
+        self.assertIs(evaluate(known,ORIGIN)['citation'],False)
+        official=browser.work_chrome_record('google-ai-mode',row,{**raw,'sources':[{**raw['sources'][0],'site':'senpai-lab.com'},raw['sources'][1]]},ORIGIN)
+        self.assertIn('https://senpai-lab.com/',official['回答'])
+        for sources in ([],None):
+            self.assertIsNone(browser.work_chrome_record('google-ai-mode',row,{**raw,'sources':sources},ORIGIN))
+        self.assertIsNone(browser.work_chrome_record('chatgpt-web',row,{**raw,'signedOut':False},ORIGIN))
+
+    def test_grok_answers_are_saved_only_after_the_screen_was_read_again(self):
+        row={'質問ID':'Q223','質問':'会社のAI研修先','観点':'研修'}
+        raw={'signedOut':False,'text':'公開情報から回答','links':['https://example.com/'],'searchVisible':True}
+        for reloaded in ({},{'reloaded':False}):
+            self.assertIsNone(browser.work_chrome_record('grok-web',row,{**raw,**reloaded},ORIGIN))
+        record=browser.work_chrome_record('grok-web',row,{**raw,'reloaded':True},ORIGIN)
+        self.assertEqual(evaluate(record,ORIGIN)['coverage'],'complete')
+        # 読み込み直す前の仕組みで残した記録は途中で切れているため、「掲載なし」の根拠にしない。
+        old=evaluate({key:value for key,value in record.items() if key!='本文の確認'},ORIGIN)
+        self.assertEqual((old['coverage'],old['citation'],old['mention']),('partial',None,None))
+        self.assertNotIn('本文の確認',browser.work_chrome_record('chatgpt-web',row,raw,ORIGIN))
+
     def test_work_chrome_keeps_question_mapping_after_no_source(self):
         rows=[{'質問ID':'Q265','質問':'質問A'},{'質問ID':'Q281','質問':'質問B'}]
         raw=[{'error':'回答出典未確認','captured_at':1},
-             {'signedOut':True,'text':'検証済みの回答','searchVisible':True,'links':['https://example.com/'],'captured_at':2}]
+             {'signedOut':False,'text':'検証済みの回答','searchVisible':True,'links':['https://example.com/'],'captured_at':2}]
         with patch.object(browser,'run_request',return_value={'status':'partial','detail':'一部未確認','records':raw}):
             result=browser.execute_work_chrome(rows,'chatgpt-web',Path('/unused'),ORIGIN)
         self.assertEqual(result['status'],'partial')
@@ -464,8 +505,8 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertIsNone(record['overview_seen'])
         self.assertIsNone(record['overview_official_link_observed'])
         row={'質問ID':'Q267','質問':'AI研修先','観点':'研修'}
-        ai={'signedOut':True,'text':'公開情報の回答','links':['https://example.com/'],'searchVisible':True}
         for provider in ('google-ai-mode','chatgpt-web'):
+            ai={'signedOut':provider=='google-ai-mode','text':'公開情報の回答','links':['https://example.com/'],'searchVisible':True}
             with self.subTest(provider=provider):
                 def native(root, mode, texts, deadline, checkpoint):
                     expected = row['質問'] if provider=='google-ai-mode' else row['質問']+'\n\n'+browser.BUYER_INSTRUCTIONS

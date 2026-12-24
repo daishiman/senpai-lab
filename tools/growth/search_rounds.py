@@ -1,4 +1,4 @@
-"""企業の相談意図を、ログインしていない検索画面だけで定点観測し、原記録を保存する。"""
+"""企業の相談意図を、媒体ごとに決めたログイン状態で定点観測し、原記録を保存する。"""
 import csv
 from datetime import date, datetime, timedelta
 import json
@@ -136,17 +136,20 @@ QUALITY_PLAN_VERSION = PLAN_VERSION + '-aio-quality'
 DAILY_PLAN_VERSION = QUALITY_PLAN_VERSION + '-daily'
 BRAND_DAILY_START = date(2026, 12, 22)
 BRAND_DAILY_PLAN_VERSION = DAILY_PLAN_VERSION + '-brand-service'
-# 検索はすべてログインしていない画面で行う（2026-12-24、本人の指示）。この日から、ログインした状態の過去の結果とは別に集計する。
+# 2026-12-24の本人の指示で決めた条件。Google検索・Google AIモード・Bingはログインなし、次の4媒体は仕事用Chromeのログイン状態で行う。
+SIGNED_IN_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web')
+# Google AIモードをログインなしに変えた日。この日から、AIモードはログインした状態の過去の結果とは別に集計する。
 SIGNED_OUT_START = date(2026, 12, 25)
-BROWSER_PROVIDERS = ('chatgpt-web', 'gemini-web', 'grok-web', 'google-ai-mode')
+BROWSER_PROVIDERS = (*SIGNED_IN_PROVIDERS, 'google-ai-mode')
 # 作業用の判断・評価だけに使うコマンド。検索の観測には使わない。
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 WEB_DIRECT_PROVIDERS = ('google-local', 'google', 'bing')
 WEB_CAPTURE_PROVIDERS = (*WEB_DIRECT_PROVIDERS, 'web')
 BING_FIXED = ('S135', 'S136', 'S203')
-# 過去の記録を読むための一覧。Claude・Copilotとコマンドはログインが必要なため、観測をやめた。
-PROVIDERS = (*BROWSER_PROVIDERS, 'claude-web', 'copilot-web', *CLI_PROVIDERS)
+# 過去の記録を読むための一覧。Copilotと、Web画面とは条件が違うコマンドは観測をやめた。
+PROVIDERS = (*BROWSER_PROVIDERS, 'copilot-web', *CLI_PROVIDERS)
 CONFIG = 'search-cycle.json'
+# 媒体ごとのログイン状態を記録し、確かめるようになった回の印。
 SIGNED_OUT_VERSION = '-signed-out'
 
 
@@ -266,7 +269,7 @@ def slot(now):
 
 
 def plan_version_for(day):
-    # Googleの2条件を回ごとに分けたことでは版を変えない。AIをログインなしに変えた日は、前後を比べないよう版を分ける。
+    # Googleの2条件を回ごとに分けたことでは版を変えない。AIのログイン状態を媒体ごとに決めて記録し始めた日は、版を分ける。
     reduced = len(search_hours(day)) == 1
     if day >= BRAND_DAILY_START:
         version = BRAND_DAILY_PLAN_VERSION if reduced else QUALITY_PLAN_VERSION + '-brand-service'
@@ -387,13 +390,26 @@ def clean_web_context(context, provider):
 
 
 def signed_out_context(context):
-    """AIの画面を、1問ごとに開き直したシークレットウィンドウで、未ログインと確かめて観測した記録か。"""
+    """検索の画面を、1問ごとに開き直したシークレットウィンドウで、未ログインと確かめて観測した記録か。"""
     return (isinstance(context, dict) and context.get('session') == 'work-chrome-incognito' and context.get('session_isolated') is True
             and context.get('account') == 'signed-out' and context.get('query_confirmed') is True)
 
 
-def requires_signed_out(folder):
-    """この回のAIの記録に、未ログインの確認が必要か。状態ファイルが読めない新しい日付の回でも、確認のない記録を受理しない。"""
+def signed_in_context(context):
+    """仕事用Chromeのログイン状態で、1問ごとに新しい会話を開いて観測した記録か。"""
+    return (isinstance(context, dict) and context.get('session') == 'work-chrome-profile'
+            and context.get('account') == 'signed-in' and context.get('query_confirmed') is True)
+
+
+def ai_context_ok(provider, context):
+    """媒体ごとに決めたログイン状態で観測した記録か。観測をやめた媒体は、どの状態でも認めない。"""
+    if provider in SIGNED_IN_PROVIDERS:
+        return signed_in_context(context)
+    return provider in BROWSER_PROVIDERS and signed_out_context(context)
+
+
+def requires_session_proof(folder):
+    """この回のAIの記録に、ログイン状態の確認が必要か。状態ファイルが読めない新しい日付の回でも、確認のない記録を受理しない。"""
     status = read(folder / 'status.json', {})
     version = status.get('plan_version') if isinstance(status, dict) else None
     if isinstance(version, str) and version:
@@ -403,7 +419,8 @@ def requires_signed_out(folder):
 
 def observed_ai_record(path, row):
     """質問と条件が一致し、回答を取得できた保存済み観測か。"""
-    return reusable(path, row) and (not requires_signed_out(path.parent) or signed_out_context((read(path, {}) or {}).get('search_context')))
+    provider = path.stem.removesuffix(f"-{row['質問ID']}")
+    return reusable(path, row) and (not requires_session_proof(path.parent) or ai_context_ok(provider, (read(path, {}) or {}).get('search_context')))
 
 
 def current_condition(row, day):
@@ -412,7 +429,10 @@ def current_condition(row, day):
         return day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context'))
     if row['provider'] in WEB_DIRECT_PROVIDERS or day < SIGNED_OUT_START:
         return True
-    return row['provider'] in BROWSER_PROVIDERS and signed_out_context(row.get('search_context'))
+    if row['provider'] in SIGNED_IN_PROVIDERS:
+        # この4媒体は以前からログイン状態で観測していた。条件を書いていない過去の記録とも続けて比べる。
+        return (row.get('search_context') or {}).get('account') != 'signed-out'
+    return ai_context_ok(row['provider'], row.get('search_context'))
 
 
 def comparable(row, day):
@@ -559,7 +579,7 @@ def retain_browser_records(target, mode, rows, response):
             continue
         if mode in WEB_DIRECT_PROVIDERS and not valid_web_context(record.get('search_context'), mode, target):
             continue
-        if not is_web and requires_signed_out(target) and not signed_out_context(record.get('search_context')):
+        if not is_web and requires_session_proof(target) and not ai_context_ok(mode, record.get('search_context')):
             continue
         observation = target / f'{mode}-{identifier}.json'
         already_observed = observed_web_record(observation, row) if is_web else observed_ai_record(observation, row)
@@ -570,7 +590,7 @@ def retain_browser_records(target, mode, rows, response):
 
 
 def browser_batch(root, target, mode, rows, origin, config, private):
-    """ログインしていない画面で観測する。本人確認やログインを求められたら入らず、その場で終える。"""
+    """媒体ごとに決めたログイン状態の画面で観測する。本人確認やログインを求められたら入らず、その場で終える。"""
     tool = root / 'tools/growth/search_browser.py'
     archive = target / 'attempts'
     # 親だけが中断して子が動作していても、再試行が前回の入出力を上書きしない。
@@ -861,7 +881,7 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                     continue
                 if (provider == 'copilot-web') != (record.get('AI') == 'copilot-web'):
                     continue
-                if SIGNED_OUT_VERSION in (status.get('plan_version') or '') and not signed_out_context(record.get('search_context')):
+                if SIGNED_OUT_VERSION in (status.get('plan_version') or '') and not ai_context_ok(provider, record.get('search_context')):
                     continue
                 quality = apply_recorded_review(history, evaluate(record, origin))
                 if quality['coverage'] != 'complete' and not (include_partial and quality['coverage'] == 'partial'):
@@ -951,7 +971,9 @@ def summarize(history, origin, day, root=ROOT):
     comparisons = location_comparisons(list(round_records(history, origin, day, days=LOCATION_TREND_DAYS)), ws)
     for folder, status in round_records(history, origin, day):
         same_condition = day < SIGNED_OUT_START or SIGNED_OUT_VERSION in (status.get('plan_version') or '')
-        for provider in status.get('providers', []) if same_condition else ():
+        for provider in status.get('providers', []):
+            if not same_condition and provider not in SIGNED_IN_PROVIDERS:
+                continue
             for identifier in status.get('provider_questions', {}).get(provider, status.get('questions', [])):
                 if identifier in qs:
                     planned_ai.append({'provider': provider, **qs[identifier]})
@@ -976,6 +998,8 @@ def summarize(history, origin, day, root=ROOT):
         if row.get('quality'):
             latest[key]['quality'] = {k: v for k, v in row['quality'].items() if k not in ('evidence', 'source_urls')}
         timeline = {k:row[k] for k in ('date','slot','hit','target_hit','position','citation_position','candidate_position','search_context','plan_version') if k in row}
+        if round_reports.unclear(row):
+            timeline['unclear'] = latest[key]['unclear'] = True
         if row['provider'] == 'google-local':
             timeline['local_hyogo_confirmed'] = hyogo_local_context(row.get('search_context'))
             latest[key]['local_hyogo_confirmed'] = timeline['local_hyogo_confirmed']
@@ -994,9 +1018,9 @@ def summarize(history, origin, day, root=ROOT):
     # 過去の回の結果は、その回の条件で数える。条件を変える前の回を、取得0件と表示しない。
     round_rows = [row for row in rows if comparable(row, date.fromisoformat(row['date']))]
     round_evaluations = round_reports.build(history, day, runs, round_rows, read=read, rank=observed_rank)
-    # 先頭に出す最新の結果には、ログインした状態で観測したAIの回を使わない。
+    # 先頭に出す最新の結果には、今と違うログイン状態で観測したAIモードと、観測をやめた媒体の回を使わない。
     current_runs = [run if day < SIGNED_OUT_START or SIGNED_OUT_VERSION in (run['plan_version'] or '')
-                    else {**run, 'providers': [row for row in run['providers'] if row['provider'] in WEB_DIRECT_PROVIDERS]} for run in runs]
+                    else {**run, 'providers': [row for row in run['providers'] if row['provider'] in (*WEB_DIRECT_PROVIDERS, *SIGNED_IN_PROVIDERS)]} for run in runs]
     current_results = round_reports.current(day, current_runs, comparable_rows, rank=observed_rank)
     counted = (*WEB_DIRECT_PROVIDERS, *BROWSER_PROVIDERS) if day >= SIGNED_OUT_START else (*WEB_CAPTURE_PROVIDERS, *PROVIDERS)
     focus_results = []
@@ -1017,7 +1041,7 @@ def summarize(history, origin, day, root=ROOT):
             checked = [rank for rank in ranked if rank is not None]
             regional_results.append({'region': region, 'provider': provider, 'observed': len(group),
                 'hits': sum(row['hit'] for row in group) if group else None,
-                'rank_checked': len(checked), 'unlisted': sum(not row['hit'] for row in group) if group else None,
+                'rank_checked': len(checked), 'unlisted': sum(not row['hit'] and not round_reports.unclear(row) for row in group) if group else None,
                 'top': sum(rank == 1 for rank in checked) if checked else None})
     competitor_candidates = summarize_competitors(row for row in observations(history, origin, day, root, days=30)
         if (row['provider'] != 'google' or day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context')))

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "aio-search-improvement",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "公式資料・一次情報・実観測に基づく汎用のAI検索・SEO改善。",
   "author": {
     "name": "senpai-lab"

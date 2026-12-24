@@ -9,13 +9,17 @@ const {parseHTML} = createRequire(new URL('../../../site/package.json', import.m
 
 const worker = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
 const NO_SOURCE = '回答は確認しましたがWeb検索表示または引用元URLを確認できません';
+const SIGN_IN_REQUIRED = 'ログイン画面に移動しました。仕事用Chromeで再ログインが必要です';
 const SIGNED_OUT_UNCONFIRMED = '未ログインの画面を確認できないため、検索しませんでした';
 const body = '公開検索で取得した回答の検査用本文。'.repeat(8);
 
-// 利用者の画面とは別に開く、シークレットウィンドウだけの模擬。通常のタブを開く操作は用意せず、使えば失敗させる。
-function browser(observation, {tabError = false, updateError = false, incognito = true, open = [], allowed = true, account, replies = [], build = '1.2.0-0123456789ab'} = {}) {
+// ログインありで観測する媒体。通常タブ（id 42、利用者の窓 9）を開き、そのタブだけを閉じる。それ以外はシークレットの窓（id 7）を開いて閉じる。
+const ACCOUNT_PROVIDERS = ['chatgpt-web', 'gemini-web', 'claude-web', 'grok-web'];
+
+// 開いた窓とタブを分けて記録する、Chromeの操作の模擬。
+function browser(observation, {tabError = false, noWindow = false, incognito = true, open = [], allowed = true, account, replies = [], build = '1.2.0-0123456789ab'} = {}) {
   let time = 0;
-  const [created, removed, updated, positions, sent, reloads, tabReloads] = [[], [], [], [], [], [], []];
+  const [created, removed, positions, sent, reloads, tabReloads] = [[], [], [], [], [], []];
   const event = {addListener() {}};
   const context = vm.createContext({
     URLSearchParams,
@@ -28,14 +32,19 @@ function browser(observation, {tabError = false, updateError = false, incognito 
         async create(options) {
           if (tabError) throw new Error('private-account@example.com');
           created.push({...options});
-          return {id: 7, incognito, tabs: [{id: 42, windowId: 7}]};
+          return {id: 7, incognito, tabs: [{id: 42, windowId: 7, incognito: !!options.incognito && incognito}]};
         },
         async remove(id) { removed.push(id); },
       },
       tabs: {
+        async create(options) {
+          if (tabError || noWindow) throw new Error('private-account@example.com');
+          created.push({...options});
+          return {id: 42, windowId: 9, incognito: false};
+        },
+        async remove(id) { removed.push(`tab-${id}`); },
         async get() { return {status: 'complete', url: 'https://chatgpt.com/'}; },
         async reload(id) { tabReloads.push(id); },
-        async update(id, {url}) { if (updateError) throw new Error('private-account@example.com'); updated.push(url); },
       },
       scripting: {async executeScript({world, args: [operation, argument]}) {
         if (world !== 'MAIN') return [{result: observation(operation, argument)}];
@@ -53,7 +62,7 @@ function browser(observation, {tabError = false, updateError = false, incognito 
     },
   });
   vm.runInContext(worker, context);
-  return {context, created, removed, updated, positions, sent, reloads, tabReloads};
+  return {context, created, removed, positions, sent, reloads, tabReloads};
 }
 
 async function expectFailure(observation, diagnostic, {provider = 'chatgpt-web', message, ...options} = {}) {
@@ -64,73 +73,127 @@ async function expectFailure(observation, diagnostic, {provider = 'chatgpt-web',
     assert.doesNotMatch(error.message, /private-account@example\.com|公開検索で取得した回答/);
     return true;
   });
-  assert.deepEqual(target.removed, options.tabError ? [] : [7]);
+  assert.deepEqual(target.removed, options.tabError ? [] : ACCOUNT_PROVIDERS.includes(provider) ? ['tab-42'] : [7]);
   return target;
 }
 
-const normalInput = operation => ({'signed-out': {signedOut: true}, input: {filled: true}, send: {sent: true}})[operation] ?? {};
-const answering = result => operation => operation === 'answer' ? {signedOut: true, ...result} : normalInput(operation);
+const SIGNED_IN = {signedOut: false, ready: true};
+const normalInput = operation => ({session: SIGNED_IN, input: {filled: true}, send: {sent: true}})[operation] ?? {};
+const answering = result => operation => operation === 'answer' ? {signedOut: false, ...result} : normalInput(operation);
 
 test('窓の作成、入力、送信、AIモード遷移の失敗を識別する', async () => {
   const blocked = '本人確認またはアクセス制限が要求されています';
   await expectFailure(normalInput, 'tab-open-unconfirmed', {tabError: true});
-  await expectFailure(normalInput, 'tab-open-unconfirmed', {incognito: false});
-  await expectFailure(operation => operation === 'signed-out' ? {signedOut: true} : {}, 'input-unconfirmed', {provider: 'gemini-web'});
-  await expectFailure(normalInput, 'input-unconfirmed', {updateError: true});
+  await expectFailure(normalInput, 'tab-open-unconfirmed', {provider: 'google-ai-mode', tabError: true});
+  await expectFailure(normalInput, 'tab-open-unconfirmed', {provider: 'google-ai-mode', incognito: false});
+  await expectFailure(operation => operation === 'session' ? SIGNED_IN : {}, 'input-unconfirmed', {provider: 'gemini-web'});
   await expectFailure(operation => operation === 'send' ? {} : normalInput(operation), 'send-unconfirmed');
-  await expectFailure(() => ({error: blocked}), 'signed-out-unconfirmed', {message: blocked});
-  await expectFailure(operation => operation === 'signed-out' ? {signedOut: true} : {moved: false}, 'ai-mode-navigation-unconfirmed', {provider: 'google-ai-mode'});
+  await expectFailure(() => ({error: blocked}), 'session-unconfirmed', {message: blocked});
+  await expectFailure(operation => operation === 'session' ? {signedOut: true} : {moved: false}, 'ai-mode-navigation-unconfirmed', {provider: 'google-ai-mode'});
 });
 
-test('どの媒体も、シークレットの窓だけを開いて最後に閉じる', async () => {
+test('検索とAIモードはシークレットの窓、AIの4媒体は通常タブで開き、開いたものだけを閉じる', async () => {
   const links = ['https://example.com/'];
   const pages = {
     'google-signed-out': {signedOut: true, query: '企業の公開質問', results: [{title: '公式', url: links[0]}], footer: ''},
     bing: {signedOut: true, searchConfirmed: true, results: [{title: '公式', url: links[0]}]},
     'ai-mode-link': {moved: true},
     'ai-mode-answer': {signedOut: true, text: body, searchVisible: true, links},
-    answer: {signedOut: true, text: body, searchVisible: true, links},
+    answer: {signedOut: false, text: body, searchVisible: true, links},
   };
-  for (const provider of ['google-incognito', 'bing', 'google-ai-mode', 'chatgpt-web', 'gemini-web', 'grok-web']) {
-    const target = browser(operation => pages[operation] ?? normalInput(operation));
-    assert.equal((await target.context.runTask({provider, text: '企業の公開質問'})).signedOut, true, provider);
-    assert.deepEqual(target.created.map(({incognito, focused}) => [incognito, focused]), [[true, false]], provider);
-    assert.deepEqual(target.removed, [7], provider);
+  for (const provider of ['google-incognito', 'bing', 'google-ai-mode', ...ACCOUNT_PROVIDERS]) {
+    const account = ACCOUNT_PROVIDERS.includes(provider);
+    const target = browser(operation => pages[operation] ?? (operation === 'session' && !account ? {signedOut: true} : normalInput(operation)));
+    assert.equal((await target.context.runTask({provider, text: '企業の公開質問'})).signedOut, !account, provider);
+    assert.deepEqual(target.created.map(({url, ...options}) => options), [account ? {active: false} : {incognito: true, focused: false}], provider);
+    assert.deepEqual(target.removed, [account ? 'tab-42' : 7], provider);
   }
-  assert.doesNotMatch(worker, /chrome\.tabs\.create|chrome\.cookies/);
+  // 通常の窓がひとつもないときは、前面に出さない新しい窓で開く。
+  const alone = browser(operation => pages[operation] ?? normalInput(operation), {noWindow: true});
+  assert.equal((await alone.context.runTask({provider: 'gemini-web', text: '企業の公開質問'})).text, body);
+  assert.deepEqual([alone.created.map(({url, ...options}) => options), alone.removed], [[{focused: false}], ['tab-42']]);
+  assert.doesNotMatch(worker, /chrome\.cookies/);
 });
 
-test('未ログインを確認できない画面には質問を送らず、途中で変わった回答も採用しない', async () => {
-  for (const provider of ['chatgpt-web', 'gemini-web', 'grok-web', 'google-ai-mode']) {
+test('決めたログイン状態を確認できない画面には質問を送らず、途中で変わった回答も採用しない', async () => {
+  for (const [provider, signedOut, message] of [
+    ...ACCOUNT_PROVIDERS.map(provider => [provider, true, SIGN_IN_REQUIRED]), ['google-ai-mode', false, SIGNED_OUT_UNCONFIRMED],
+  ]) {
     const operations = [];
-    const target = await expectFailure(operation => { operations.push(operation); return {signedOut: false}; },
-      'signed-out-unconfirmed', {provider, message: SIGNED_OUT_UNCONFIRMED});
-    assert.deepEqual([[...new Set(operations)], target.updated], [['signed-out'], []], provider);
+    await expectFailure(operation => { operations.push(operation); return {signedOut, ready: true}; },
+      'session-unconfirmed', {provider, message});
+    assert.deepEqual([...new Set(operations)], ['session'], provider);
   }
-  await expectFailure(answering({signedOut: false, text: body, searchVisible: true, links: ['https://example.com/']}),
-    'signed-out-unconfirmed', {message: SIGNED_OUT_UNCONFIRMED});
+  const answer = {text: body, searchVisible: true, links: ['https://example.com/']};
+  await expectFailure(answering({...answer, signedOut: true}), 'session-unconfirmed', {message: SIGN_IN_REQUIRED});
+  await expectFailure(operation => ({session: {signedOut: true}, 'ai-mode-link': {moved: true}})[operation] ?? {...answer, signedOut: false},
+    'session-unconfirmed', {provider: 'google-ai-mode', message: SIGNED_OUT_UNCONFIRMED});
+  // 入力欄がまだ出ていないだけの画面は、ログイン切れと決めつけない。
+  await expectFailure(() => ({signedOut: false, ready: false}), 'session-unconfirmed', {message: '検索画面・回答を確認できません'});
 });
 
-test('ログインが必要な媒体は観測しない', async () => {
-  for (const provider of ['claude-web', 'copilot-web', 'google']) {
+test('準備中に一瞬だけ出るログインの案内では止めない', async () => {
+  let checks = 0;
+  const target = browser(operation => operation === 'session' && (checks += 1) < 4 ? {signedOut: checks % 2 === 1, ready: true}
+    : answering({text: body, searchVisible: true, links: ['https://example.com/']})(operation));
+  assert.equal((await target.context.runTask({provider: 'chatgpt-web', text: '企業の公開質問'})).text, body);
+  assert.ok(checks >= 5);
+});
+
+test('Claudeだけは、生成が止まっても本文が見えないときに1回だけ読み込み直す', async () => {
+  const links = ['https://example.com/'];
+  const target = browser(operation => operation === 'answer' && !target.tabReloads.length ? {generating: false}
+    : answering({text: body, searchVisible: true, links})(operation));
+  assert.equal((await target.context.runTask({provider: 'claude-web', text: '企業の公開質問'})).text, body);
+  assert.deepEqual(target.tabReloads, [42]);
+  for (const [provider, reloads] of [['claude-web', [42]], ['gemini-web', []]]) {
+    const empty = await expectFailure(answering({signedOut: undefined, generating: false}), 'answer-unconfirmed', {provider});
+    assert.deepEqual(empty.tabReloads, reloads, provider);
+  }
+});
+
+test('Grokは途中で止まった本文を採用せず、必ず1回読み込み直した後の本文を採用する', async () => {
+  const links = ['https://example.com/'];
+  for (const partial of ['明石を拠点に', body]) {
+    const target = browser(operation => operation === 'answer' && !target.tabReloads.length ? {signedOut: false, text: partial, searchVisible: true, links}
+      : answering({text: body + '続き', searchVisible: true, links})(operation));
+    const result = await target.context.runTask({provider: 'grok-web', text: '企業の公開質問'});
+    assert.deepEqual([result.text, result.reloaded, target.tabReloads], [body + '続き', true, [42]]);
+  }
+  const short = await expectFailure(answering({text: '明石を拠点に', searchVisible: true, links}), 'answer-length-insufficient', {provider: 'grok-web'});
+  assert.deepEqual(short.tabReloads, [42]);
+  const writing = await expectFailure(answering({text: body, searchVisible: true, links, generating: true}), 'answer-completion-unconfirmed', {provider: 'grok-web'});
+  assert.deepEqual(writing.tabReloads, []);
+});
+
+test('Google AIモードは中継リンクを開かずに参照先の表示だけを渡し、Google自身の案内を参照先に数えない', async () => {
+  const relay = 'https://www.google.com/goto?url=';
+  const own = '<a href="https://www.google.com/intl/ja/help/terms_maps/">利用規約</a>';
+  const answer = html => page('https://www.google.com/search?udm=50&q=1', `<a>ログイン</a><main><p>${body}</p>${html}</main>`)('ai-mode-answer');
+  const read = answer(`${own}<a href="https://www.google.com/url?q=https://example.org/">直接</a><a href="${relay}A" aria-label="example.com">会社A</a><a href="${relay}B" aria-label="会社Bのページ">会社B</a><a href="${relay}C" hidden>隠れた参照先</a>`);
+  assert.deepEqual(read.links, ['https://www.google.com/url?q=https://example.org/']);
+  assert.deepEqual(read.sources, [{url: `${relay}A`, title: '会社A', site: 'example.com'}, {url: `${relay}B`, title: '会社B'}]);
+  const run = seen => operation => ({session: {signedOut: true}, 'ai-mode-link': {moved: true}})[operation] ?? seen;
+  const listed = browser(run(answer(`<a href="${relay}B">会社B</a>`)));
+  assert.equal((await listed.context.runTask({provider: 'google-ai-mode', text: '企業の公開質問'})).sources.length, 1);
+  await expectFailure(run(answer(own)), 'citation-links-unconfirmed', {provider: 'google-ai-mode', message: NO_SOURCE});
+});
+
+test('観測をやめた媒体は開かない', async () => {
+  for (const provider of ['copilot-web', 'google']) {
     const target = browser(normalInput);
     await assert.rejects(target.context.runTask({provider, text: '企業の公開質問'}), {message: '観測対象外の媒体です'});
     assert.deepEqual(target.created, []);
   }
 });
 
-test('質問をURLで渡せる媒体は、未ログインを確かめた後にURLで渡す', async () => {
+test('どの媒体も、ログイン状態を確かめてから入力欄に書いて送る', async () => {
   const answer = answering({text: body, searchVisible: true, links: ['https://example.com/']});
-  for (const [provider, expected] of [
-    ['chatgpt-web', 'https://chatgpt.com/?hints=search&q=A+%26+B'],
-    ['grok-web', 'https://grok.com/?q=A+%26+B'],
-    ['gemini-web', undefined],
-  ]) {
+  for (const provider of ACCOUNT_PROVIDERS) {
     const operations = [];
     const target = browser(operation => { operations.push(operation); return answer(operation); });
     await target.context.runTask({provider, text: 'A & B'});
-    assert.deepEqual(target.updated, expected ? [expected] : []);
-    assert.deepEqual([operations[0], operations.includes('input')], ['signed-out', !expected]);
+    assert.deepEqual([...new Set(operations)], ['session', 'input', 'send', 'answer'], provider);
   }
 });
 
@@ -160,14 +223,14 @@ test('引用を確認した回答だけ成功し、既存の引用展開も動�
     });
     const result = await target.context.runTask({provider: 'chatgpt-web', text: '企業の公開質問'});
     assert.equal(result.text, body);
-    assert.deepEqual([result.searchVisible, result.signedOut], [true, true]);
+    assert.deepEqual([result.searchVisible, result.signedOut], [true, false]);
     assert.deepEqual(Array.from(result.links), [source]);
-    assert.deepEqual(target.removed, [7]);
+    assert.deepEqual(target.removed, ['tab-42']);
   }
 });
 
 test('ブラウザからの例外文に含まれる情報を返さない', async () => {
-  await expectFailure(() => { throw new Error('private-account@example.com'); }, 'signed-out-unconfirmed', {message: '検索画面の操作を確認できません'});
+  await expectFailure(() => { throw new Error('private-account@example.com'); }, 'session-unconfirmed', {message: '検索画面の操作を確認できません'});
 });
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -242,31 +305,41 @@ test('ログインの案内が見え、アカウントの表示がない画面�
     [`${login}<a href="/x" aria-label="Google アカウント: work@example.com">W</a>`, false],
     [`${login}<button aria-label="プロフィール メニューを開く">W</button>`, false],
     [`${login}<div data-testid="accounts-profile-button">W</div>`, false],
-  ]) assert.deepEqual(page(url, html)('signed-out'), {signedOut: expected}, html);
+  ]) assert.deepEqual(page(url, html)('session'), {signedOut: expected, ready: false}, html);
   for (const path of ['login', 'auth/login', 'signin']) {
-    assert.match(page(`https://chatgpt.com/${path}`, login)('signed-out').error, /ログインを求められた/);
+    assert.equal(page(`https://chatgpt.com/${path}`, login)('session').error, SIGN_IN_REQUIRED);
+    assert.match(page(`https://www.google.com/${path}`, login)('session').error, /ログインを求められた/);
   }
   assert.deepEqual(page('https://www.google.com/search?q=1', '<a>AI モード</a>')('ai-mode-link'), {moved: false});
   assert.deepEqual(page('https://www.google.com/search?q=1', '<a>ログイン</a><a>AI モード</a>')('ai-mode-link'), {moved: true});
 });
 
-test('ログイン中の画面では、入力も送信もしない', () => {
-  const observe = page('https://gemini.google.com/app', '<textarea></textarea><button aria-label="送信">送信</button>');
-  assert.deepEqual([observe('input', '質問'), observe('input', '質問'), observe('send', '質問')], [{}, {}, {}]);
+test('入力欄の有無を伝え、ログインの案内が出た画面では入力も送信もしない', () => {
+  const html = '<textarea></textarea><button aria-label="送信">送信</button>';
+  assert.deepEqual(page('https://claude.ai/new', html)('session'), {signedOut: false, ready: true});
+  const observe = page('https://claude.ai/new', `<button>ログイン</button>${html}`);
+  for (const operation of ['input', 'send']) assert.deepEqual(observe(operation, '質問'), {error: SIGN_IN_REQUIRED});
 });
 
-test('入力は画面に残ったことを確かめ、消えたり重なったりしたら全体を入れ直す', () => {
-  for (const box of ['<textarea></textarea>', '<textarea>前の文字</textarea>', '<div contenteditable="true">前の文字</div>']) {
-    const observe = page('https://gemini.google.com/app', `<button>ログイン</button>${box}`);
-    assert.deepEqual([observe('input', '明石の AI 相談'), observe('input', '明石の AI 相談')], [{}, {filled: true}], box);
+test('入力は画面に残ったことを確かめ、消えたり重なったりした質問だけを入れ直す', () => {
+  const question = '明石の AI 相談';
+  for (const box of ['<textarea></textarea>', '<textarea>明石の</textarea>', `<div contenteditable="true">${question}${question}</div>`]) {
+    const observe = page('https://gemini.google.com/app', box);
+    assert.deepEqual([observe('input', question), observe('input', question)], [{}, {filled: true}], box);
   }
+  // 本人の書きかけの文には触れない。
+  const draft = page('https://gemini.google.com/app', '<textarea>書きかけの文</textarea>');
+  for (let attempt = 0; attempt < 2; attempt += 1) assert.match(draft('input', question).error, /空の入力欄を確認できません/);
 });
 
 test('送信ボタンを押しただけでは送信済みにせず、会話に表示された質問で確かめる', () => {
-  const screen = (box, shown = '') => page('https://gemini.google.com/app', `<button>ログイン</button><div contenteditable="true">${box}</div><button aria-label="送信">送信</button>${shown}`);
+  const screen = (box, shown = '') => page('https://gemini.google.com/app', `<div contenteditable="true">${box}</div><button aria-label="送信">送信</button>${shown}`);
   assert.deepEqual(screen('明石の相談')('send', '明石の相談'), {});
   assert.deepEqual(screen('', '<p>明石の相談</p>')('send', '明石の相談'), {sent: true});
   assert.deepEqual(screen('')('send', '明石の相談'), {});
+  // 会話の表示が遅れる背景タブでは、会話のURLに変わったことで確かめる。質問が入力欄に残っていれば送信済みにしない。
+  const conversation = box => page('https://claude.ai/chat/0a1b2c3d-4e5f', `<div contenteditable="true">${box}</div>`)('send', '明石の相談');
+  assert.deepEqual([conversation(''), conversation('明石の相談')], [{sent: true}, {}]);
 });
 
 test('現在地の更新は、Googleのフッターにある操作だけを押す', () => {
