@@ -56,12 +56,12 @@ TEXT_MOTION = {
     "/services/": ("arrive", ()),
     "/services/ai-adoption/": ("stagger", ("support", "approach")),
     "/services/training/": ("stagger", ("support", "approach")),
-    "/services/workflows/": ("arrive", ("support", "approach")),
+    "/services/workflows/": ("stagger", ("support", "approach")),
     "/about/": ("arrive", ("how-we-support",)),
     "/about/approach/": ("arrive", ("trial-title", "continue-title")),
     "/works/": ("arrive", ()),
-    "/works/akashi-ai-lab/": ("arrive", ("lab-format-title",)),
-    "/works/hyogo-ai/": ("arrive", ("join-hyogo",)),
+    "/works/akashi-ai-lab/": ("stagger", ("lab-format-title",)),
+    "/works/hyogo-ai/": ("stagger", ("join-hyogo",)),
     "/works/practice/": ("arrive", ()),
 }
 TEXT_ENTRY_ANIMATIONS = {"title-arrive", "phrase-arrive", "text-arrive", "item-arrive"}

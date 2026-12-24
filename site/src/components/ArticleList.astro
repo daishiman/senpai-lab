@@ -2,8 +2,7 @@
 import SiteLink from './SiteLink.astro'
 import ArticleDates from './ArticleDates.astro'
 import PhraseText from './PhraseText.astro'
-import { articlePath, articles } from '../data/articles'
-import { sentenceSegments } from '../lib/phrase-text'
+import { articlePath, articles, articleSummary } from '../data/articles'
 
 interface Props {
   nested?: boolean
@@ -27,7 +26,7 @@ const groups = nested ? [{ id: 'recent', label: '', items: articles.slice(0, 3) 
 
 {!nested && <nav class="reading-categories" aria-label="読みものを目的から探す">
   <p>目的から探す</p>
-  <ul>{groups.map(group => <li><SiteLink href={`#readings-${group.id}`}>{group.label} <span>{group.items.length}件</span></SiteLink></li>)}</ul>
+  <ul>{groups.map(group => <li><SiteLink href={`#readings-${group.id}`}><strong>{group.label}</strong> <span>{group.items.length}件</span></SiteLink></li>)}</ul>
 </nav>}
 {groups.map(group => <div class:list={['article-group', { 'article-list-directory': !nested }]} id={nested ? undefined : `readings-${group.id}`}>
   {!nested && <h2>{group.label} <span class="group-count">{group.items.length}件</span></h2>}
@@ -38,9 +37,9 @@ const groups = nested ? [{ id: 'recent', label: '', items: articles.slice(0, 3) 
       <li>
         <SiteLink href={articlePath(item.slug)}>
           <div class="article-copy">
-            <p class="eyebrow">{item.topic}</p>
+            {nested && <p class="eyebrow">{item.topic}</p>}
             <h3><PhraseText text={title} />{subtitle.length > 0 && <span class="article-subtitle"><span class="visually-hidden">｜</span><PhraseText text={subtitle.join('｜')} /></span>}</h3>
-            {!nested && <p class="article-description"><PhraseText text={sentenceSegments(item.description)[0]} /></p>}
+            {!nested && <p class="article-description"><PhraseText text={articleSummary(item)} /></p>}
             {!nested && <ArticleDates draftedOn={item.draftedOn} publishedOn={item.publishedOn} updatedOn={item.updatedOn} revisedOn={item.revisedOn} />}
           </div>
           <span class="article-arrow motion-arrow" aria-hidden="true">→</span>
@@ -61,13 +60,20 @@ const groups = nested ? [{ id: 'recent', label: '', items: articles.slice(0, 3) 
   .article-description { margin: .35rem 0 0; color: var(--muted); font-size: .94rem; }
   .article-arrow { color: var(--accent); }
   .article-group { min-width: 0; }
-  .article-list-directory { margin-block: 1.6rem; scroll-margin-top: 1rem; }
-  .article-list-directory h2 { margin: 0 0 .65rem; font-size: var(--type-h2); }
+  .article-list-directory { margin-block: 2.75rem; scroll-margin-top: 1rem; }
+  /* 分類名は区切りの目印にとどめ、記事名をいちばん目立たせる。 */
+  .article-list-directory h2 { margin: 0; padding-bottom: .6rem; border-bottom: 2px solid var(--accent); font-size: var(--type-h4); color: var(--accent); }
+  .article-list-directory li:first-child { border-top: 0; }
+  .article-list-directory .article-list a { padding-block: 1.25rem; }
+  .article-list-directory h3 { font-weight: 650; }
+  .article-list-directory .article-subtitle { margin-top: .2rem; font-size: var(--type-body); font-weight: 400; color: var(--text); }
+  .article-list-directory .article-description { margin-top: .4rem; font-size: var(--type-small); line-height: 1.7; }
   .group-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
   .reading-categories { padding: 1rem 0; border-block: 1px solid var(--border); }
   .reading-categories p { margin: 0 0 .3rem; font-size: var(--type-small); font-weight: 700; }
   .reading-categories ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); list-style: none; padding: 0; margin: 0; gap: .25rem 1.5rem; }
   .reading-categories li { margin: 0; border: 0; }
-  .reading-categories a { display: flex; justify-content: space-between; gap: .5rem; align-items: center; min-height: 44px; font-size: var(--type-small); font-weight: 650; }
-  .reading-categories a span { color: var(--muted); font-weight: 500; white-space: nowrap; }
+  .reading-categories a { display: flex; justify-content: space-between; gap: .5rem; align-items: center; min-height: 44px; font-size: var(--type-small); text-decoration: none; }
+  .reading-categories a strong { font-weight: 650; text-decoration: underline; }
+  .reading-categories a span { color: var(--muted); white-space: nowrap; }
 </style>

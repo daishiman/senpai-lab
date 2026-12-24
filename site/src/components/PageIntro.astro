@@ -46,6 +46,8 @@ const detailParagraphs = detailLabel ? paragraphs.slice(1) : []
   .intro .intro-eyebrow { color: var(--accent); font-weight: 700; }
   .phrase-title > span { display: inline-block; max-width: 100%; }
   .compact .phrase-title > span { display: block; }
+  /* 1行目は名前、2行目は何をするか。記事の副題と同じ大きさにそろえる。 */
+  .compact .phrase-title > span + span { margin-top: .25rem; font-size: .76em; font-weight: 500; line-height: 1.4; }
   .intro :global(.action) { margin-top: 1rem; }
   .page-intro-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; margin-top: 1rem; }
   .page-intro-actions :global(.action) { margin-top: 0; }
