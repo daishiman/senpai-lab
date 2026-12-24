@@ -10,7 +10,7 @@ slot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(slot)
 JST, write_json = slot.JST, slot.write_json
 DAY = datetime(2026, 12, 24, tzinfo=JST)
-DONE = {'status': 'ok', 'login_comparison_queries': []}
+DONE = {'status': 'ok'}
 
 
 class RunSearchSlotTest(unittest.TestCase):
@@ -74,9 +74,9 @@ class RunSearchSlotTest(unittest.TestCase):
         self.assertEqual(self.calls, ['evaluate-7', 'recover'])
 
     def test_interrupted_round_resumes_and_attempts_are_capped(self):
-        self.assertTrue(slot.observation_needed({'status': 'running', 'attempt_count': 2, **{'login_comparison_queries': []}}, DAY.date()))
-        self.assertFalse(slot.observation_needed({'status': 'running', 'attempt_count': 3}, DAY.date()))
-        self.assertFalse(slot.observation_needed(DONE, DAY.date()))
+        self.assertTrue(slot.observation_needed({'status': 'running', 'attempt_count': 2}))
+        self.assertFalse(slot.observation_needed({'status': 'running', 'attempt_count': 3}))
+        self.assertFalse(slot.observation_needed(DONE))
 
     def test_failed_evaluation_is_retried_but_a_conclusion_is_not_repeated(self):
         self.observed(7, DONE)

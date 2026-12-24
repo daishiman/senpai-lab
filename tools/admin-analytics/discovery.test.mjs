@@ -355,14 +355,28 @@ test('未完了の作業は本人の操作を最初に見せ、欠測と完了�
   assert.ok(!page(input, 'search').includes('id="open-items"')); // 記録がないことを「未完了なし」と見せない
 });
 
-test('ログインありの比較は通常検索の取得件数へ混ぜない', () => {
+test('やめたログインありの検索は、今日の不足として数えない', () => {
   const input = full(), run = input.insights.aio.cycle.runs[0];
-  const before = main(page(input, 'search'));
-  run.providers.push({ provider: 'google-signed-in', role: 'comparison', planned: 8, observed: 0, hits: null });
-  const after = main(page(input, 'search'));
-  assert.ok(after.includes('ログイン有無の比較用（通常の集計に含めない）'));
   const summary = html => html.slice(0, html.indexOf('<section id="search-availability"'));
+  const before = main(page(input, 'search'));
+  run.failures = { ...run.failures, 'google-signed-in': '印やめた検索の理由' };
+  const after = main(page(input, 'search'));
+  assert.ok(!summary(after).includes('印やめた検索の理由'));
   assert.equal(summary(after), summary(before));
+});
+
+test('位置指定なしと東京指定を並べ、取れなかった側は理由つきの未確認にする', () => {
+  const input = full(), cycle = input.insights.aio.cycle;
+  assert.ok(!page(input, 'search').includes('id="google-location-comparison"'));
+  cycle.location_comparisons = [
+    { slot: 19, query: '印両方ある語', no_location: { position: 3, hit: true }, tokyo: { position: null, hit: false } },
+    { slot: 19, query: '印片方だけの語', no_location: { position: null, hit: false }, tokyo: null }];
+  cycle.connections = { ...cycle.connections, google: { reason: '印東京の理由' } };
+  const section = part(page(input, 'search'), 'google-location-comparison');
+  assert.match(section, /比較できた検索語 1\/2件/);
+  assert.match(section, /東京指定は1件が未取得（印東京の理由）/);
+  assert.match(section, /印両方ある語[\s\S]*3番目[\s\S]*取得範囲に公式URLなし[\s\S]*印片方だけの語[\s\S]*取得範囲に公式URLなし[\s\S]*未確認/);
+  assert.match(section, /東京の回線からの検索ではありません/);
 });
 
 test('各回の統合改善は2027年以降も続く', () => {

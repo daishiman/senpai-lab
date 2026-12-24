@@ -504,7 +504,7 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
                'detail': '定点検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running'}
     if slot is not None:
         payload.update(slot=slot, cycle_id=identifier)
-        payload['login_comparison'] = [row for row in observed.get('login_comparisons', []) if row['slot'] == slot]
+        payload['location_comparison'] = [row for row in observed.get('location_comparisons', []) if row['slot'] == slot]
     if editorial is not None:
         payload['editorial'] = {key: editorial[key] for key in ('status', 'detail') if key in editorial}
     # AIの通信制限を維持し、公式の公開原典だけを先に取得してデータとして渡す。
@@ -518,7 +518,7 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
     clean = clean_start()
     # 出典や正本の評価、見た目の検収、直近の更新待ちは従来と同じ処理を使う。
     daily = {'analysis': analysis, 'signals': signals, 'settings': config, 'practices': practices,
-             'slot': slot, 'login_comparison': observed.get('login_comparisons', []),
+             'slot': slot, 'location_comparison': observed.get('location_comparisons', []),
              'generator': independent_generator(config)}
     try:
         run(origin, day, prepare_only=prepare_only or not both_ready(config), daily=daily)

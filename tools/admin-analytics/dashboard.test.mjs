@@ -818,6 +818,15 @@ test('位置指定なしと東京指定のGoogle検索結果を別々に表示�
   assert.match(rendered,/県外（目標の評価対象外）/);
   assert.match(rendered,/兵庫県内 ○/);
   assert.match(rendered,/所在地未判定 ○/);
+  // 仕事用Chromeのシークレット画面の記録も、同じ2つの条件として表示する。
+  const cycle = input.insights.aio.cycle;
+  for (const item of cycle.latest) Object.assign(item.search_context,{session:'work-chrome-incognito',session_isolated:true,initial_cookie_count:null,cache_disabled:null});
+  cycle.location_comparisons = [{date:'2026-12-23',slot:13,id:'S203',query:row.query,path:'/',no_location:{position:2,hit:true},tokyo:null}];
+  const incognito = page(input,'search');
+  assert.match(incognito,/位置指定なし（明石市、兵庫県 - IP アドレスに基づく）/);
+  assert.match(incognito,/東京のデバイス位置を指定（東京都新宿区/);
+  assert.match(incognito,/比較できた検索語 0\/1件/);
+  assert.match(incognito,/東京指定は1件が未取得/);
 });
 
 test('1日1回の定点と必要時の追加観測を混同せず、読みものの予定を表示する', () => {

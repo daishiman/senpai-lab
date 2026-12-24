@@ -104,7 +104,9 @@ class SearchRoundsTest(unittest.TestCase):
         with patch.object(r, 'settings', return_value=CONF), patch.object(r, 'browser_batch',return_value={}) as batches, patch.object(r, 'observe_web',return_value={}), patch.object(r, 'observe_ai',return_value={}):
             status = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now)
         self.assertEqual(status['web_provider_queries']['google-local'],status['web_provider_queries']['google'])
-        self.assertEqual([call.args[2] for call in batches.call_args_list][:2],['google-local','google'])
+        order = [call.args[2] for call in batches.call_args_list]
+        self.assertEqual((order[0],order[-1]),('google-local','google'))
+        self.assertNotIn('google-signed-in',order)
         self.assertTrue(r.active_run(status,r.ROOT))
         folder = r.folder_for(self.history,day,13)
         row = self.web['S203']
@@ -121,6 +123,12 @@ class SearchRoundsTest(unittest.TestCase):
         by_provider = {row['provider']:row for row in summary['latest'] if row['id']=='S203'}
         self.assertEqual(set(by_provider),{'google-local','google'})
         self.assertEqual(by_provider['google-local']['search_context'],local)
+        compared = {row['id']:row for row in summary['location_comparisons']}
+        self.assertEqual(set(compared),set(status['web_provider_queries']['google']))
+        self.assertEqual((compared['S203']['no_location']['location'],compared['S203']['tokyo']['location']),(local['location_text'],tokyo['location_text']))
+        # 取得できなかった語は、掲載なしではなく未取得として残す。
+        missing = next(row for key,row in compared.items() if key!='S203')
+        self.assertEqual((missing['no_location'],missing['tokyo']),(None,None))
         self.assertTrue(by_provider['google-local']['history'][0]['local_hyogo_confirmed'])
         self.assertEqual(by_provider['google']['search_context'],tokyo)
         self.assertTrue(r.hyogo_local_context(local))
@@ -782,13 +790,6 @@ class SearchRoundsTest(unittest.TestCase):
         found={(row['provider'],row['id']) for row in r.observations(self.history,ORIGIN,DAY)}
         self.assertTrue({('codex','Q305'),('codex','Q287'),('web','S139'),('web','S041'),('chatgpt-web','Q305'),('google','S139')}<=found)
 
-    def test_login_comparison_uses_the_same_words_every_round(self):
-        first = r.comparison_ids(list(self.web))
-        self.assertEqual(len(first), r.LOGIN_COMPARISON_LIMIT)
-        self.assertEqual(first, r.comparison_ids(list(reversed(list(self.web)))))
-        self.assertEqual(r.comparison_ids(first[2:3]), first[2:3])
-        self.assertEqual(r.comparison_ids([]), [])
-
     def test_ai_stops_after_two_timeouts_in_a_row_only(self):
         rows = [self.rows[qid] for qid in ('Q221', 'Q222', 'Q223', 'Q224')]
         def run(outcomes):
@@ -812,6 +813,8 @@ class SearchRoundsTest(unittest.TestCase):
             self.assertFalse(r.clean_web_context({**base, **change}, 'google-local'), change)
         # 東京指定やBingの条件として読み替えない。
         self.assertFalse(r.clean_web_context(base, 'google'))
+        self.assertTrue(r.clean_web_context({**base, 'city_requested': '東京'}, 'google'))
+        self.assertFalse(r.clean_web_context({**base, 'city_requested': '東京', 'account': 'signed-in'}, 'google'))
         self.assertFalse(r.clean_web_context({**base, 'personalization': 'fresh-session'}, 'bing'))
 
 if __name__=='__main__':

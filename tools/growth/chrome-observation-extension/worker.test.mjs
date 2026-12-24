@@ -106,7 +106,7 @@ test('ブラウザからの例外文に含まれる情報を返さない', async
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('読み込み時の版を伝え、更新の指示を受けたときだけ質問せずに自分自身を読み込み直す', async () => {
-  const updated = browser(() => ({}), {account: 'work@example.com', replies: [{reload: true}, {task: {provider: 'google'}}]});
+  const updated = browser(() => ({}), {account: 'work@example.com', replies: [{reload: true}, {task: {provider: 'google-incognito'}}]});
   await settle();
   assert.deepEqual(updated.sent.map(({action, build}) => [action, build]), [['poll', '1.2.0-0123456789ab']]);
   assert.deepEqual(updated.reloads, [1]);
@@ -186,8 +186,107 @@ test('Claudeだけ、生成の終了後も回答が現れない場合に一度�
 
 test('Googleからログアウトしている状態を、アカウントの不一致と区別する', () => {
   const url = 'https://www.google.com/search?q=1';
-  for (const operation of ['google', 'ai-mode-link']) {
-    assert.deepEqual(page(url, '<a>ログイン</a>')(operation, 'work@example.com'), {error: '仕事用ChromeでGoogleへのログインが必要です'});
-    assert.deepEqual(page(url, '<a aria-label="Google アカウント: other@example.com">他</a>')(operation, 'work@example.com'), {accountConfirmed: false});
+  assert.deepEqual(page(url, '<a>ログイン</a>')('ai-mode-link', 'work@example.com'), {error: '仕事用ChromeでGoogleへのログインが必要です'});
+  assert.deepEqual(page(url, '<a aria-label="Google アカウント: other@example.com">他</a>')('ai-mode-link', 'work@example.com'), {accountConfirmed: false});
+});
+
+test('現在地の更新は、Googleのフッターにある操作だけを押す', () => {
+  const url = 'https://www.google.com/search?q=1';
+  const result = '<div id="search"><a href="https://example.com/"><h3>現在地を更新</h3></a></div>';
+  const observe = page(url, `${result}<footer><span>明石市、兵庫県</span> - <span>ソース: あなたの IP アドレス</span><span> - <a id="update">現在地を更新</a></span></footer>`);
+  assert.deepEqual(observe('google-location-update'), {requested: true});
+  assert.deepEqual(page(url, `${result}<footer>明石市、兵庫県</footer>`)('google-location-update'), {});
+});
+
+// 利用者の画面とは別に開く、シークレットウィンドウだけの模擬。位置の指定は検索ページの中で受け取る。
+function incognito(observation, {open = [], allowed = true} = {}) {
+  const target = browser(observation);
+  const chrome = target.context.chrome;
+  Object.assign(target, {created: [], removed: [], positions: []});
+  chrome.extension = {isAllowedIncognitoAccess: async () => allowed};
+  chrome.windows = {
+    async getAll() { return open; },
+    async create(options) { target.created.push(options); return {id: 7, incognito: true, tabs: [{id: 42, windowId: 7}]}; },
+    async remove(id) { target.removed.push(id); },
+  };
+  const execute = chrome.scripting.executeScript;
+  chrome.scripting.executeScript = async options => {
+    if (options.world !== 'MAIN') return execute(options);
+    target.positions.push({...options.args[0]});
+    return [{result: null}];
+  };
+  return target;
+}
+const AKASHI = '明石市、兵庫県 - ソース: あなたの IP アドレス - 現在地を更新';
+const TOKYO = '新宿区、東京都 - お使いのデバイスに基づく - 現在地を更新';
+const query = '明石 AI';
+const results = [{url: 'https://senpai-lab.com/', title: 'SenpAI Lab'}];
+const signedOut = footer => ({signedOut: true, query, results, footer});
+const tokyoTask = {provider: 'google-incognito-tokyo', text: query};
+
+test('東京指定は、位置を更新して検索し直した後の結果だけを返す', async () => {
+  let updated = false;
+  const target = incognito(operation => {
+    if (operation === 'google-location-update') { updated = true; return {requested: true}; }
+    const page = signedOut(updated ? TOKYO : AKASHI);
+    // 位置の更新だけでは以前の結果が残る。読み込み直した後の結果と区別する。
+    return target.tabReloads.length ? {...page, results: [{url: 'https://example.com/tokyo', title: '再検索'}]} : page;
+  });
+  const result = await target.context.runTask(tokyoTask, 'work@example.com');
+  assert.equal(result.results[0].title, '再検索');
+  assert.equal(result.footer, TOKYO);
+  assert.deepEqual(target.positions, [{latitude: 35.689487, longitude: 139.691706}]);
+  assert.deepEqual([target.tabReloads, target.removed], [[42], [7]]);
+});
+
+test('場所を指定しない検索は、位置の操作も再検索もしない', async () => {
+  const target = incognito(() => signedOut(AKASHI));
+  assert.equal((await target.context.runTask({provider: 'google-incognito', text: query}, 'work@example.com')).footer, AKASHI);
+  assert.deepEqual([target.positions, target.tabReloads, target.removed], [[], [], [7]]);
+});
+
+test('東京と確認できない結果は、理由を分けて採用しない', async () => {
+  const byIp = '新宿区、東京都 - ソース: あなたの IP アドレス';
+  for (const observation of [
+    operation => operation === 'google-location-update' ? {} : signedOut(AKASHI),
+    operation => operation === 'google-location-update' ? {requested: true} : signedOut(AKASHI),
+    operation => operation === 'google-location-update' ? {requested: true} : signedOut(byIp),
+  ]) {
+    const target = incognito(observation);
+    await assert.rejects(target.context.runTask(tokyoTask, 'work@example.com'), {diagnostic: 'location-unconfirmed', message: /東京・デバイス位置情報/});
+    assert.deepEqual(target.removed, [7]);
   }
+  let updated = false;
+  const reverted = incognito(operation => {
+    if (operation === 'google-location-update') { updated = true; return {requested: true}; }
+    return signedOut(updated && !reverted.tabReloads.length ? TOKYO : AKASHI);
+  });
+  await assert.rejects(reverted.context.runTask(tokyoTask, 'work@example.com'), {diagnostic: 'location-unconfirmed'});
+});
+
+test('本人確認の表示は位置の失敗と混同せず、そのまま停止する', async () => {
+  const message = '本人確認またはアクセス制限が要求されています';
+  for (const stopAt of ['google-signed-out', 'google-location-update']) {
+    const target = incognito(operation => operation === stopAt ? {error: message} : signedOut(AKASHI));
+    await assert.rejects(target.context.runTask(tokyoTask, 'work@example.com'), {message});
+    assert.deepEqual([target.tabReloads, target.removed], [[], [7]]);
+  }
+});
+
+test('シークレットの許可がないとき、利用者のシークレット画面があるときは検索しない', async () => {
+  for (const options of [{allowed: false}, {open: [{incognito: true}]}]) {
+    const target = incognito(() => signedOut(TOKYO), options);
+    await assert.rejects(target.context.runTask(tokyoTask, 'work@example.com'));
+    assert.deepEqual([target.created, target.removed], [[], []]);
+  }
+});
+
+test('東京の座標は検索ページの位置の問い合わせだけに返す', async () => {
+  const {context} = browser(() => ({}));
+  context.navigator = {geolocation: {}, permissions: {query: async ({name}) => ({state: `元の${name}`})}};
+  context.useDeviceLocation({latitude: 1, longitude: 2});
+  const position = await new Promise(resolve => context.navigator.geolocation.getCurrentPosition(resolve));
+  assert.deepEqual([position.coords.latitude, position.coords.longitude], [1, 2]);
+  assert.equal((await context.navigator.permissions.query({name: 'geolocation'})).state, 'granted');
+  assert.equal((await context.navigator.permissions.query({name: 'camera'})).state, '元のcamera');
 });

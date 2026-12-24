@@ -484,7 +484,8 @@ class SearchBrowserTest(unittest.TestCase):
             (bridge/'config.json').write_text('{}')
             path=private/'checkpoint.json'
             rows=[{'検索ID':'S041','検索語':'明石 AI 研修'}, {'検索ID':'S044','検索語':'未取得'}]
-            raw={'accountConfirmed':True,'results':[{'title':'公式','url':'https://senpai-lab.com/'}],
+            raw={'signedOut':True,'query':'明石 AI 研修','language':'ja','region':'jp','footer':'東京都新宿区 - デバイスに基づく',
+                 'results':[{'title':'公式','url':'https://senpai-lab.com/'}],
                  'overviewSeen':True,'overviewLinks':['https://senpai-lab.com/']}
             def native(root, provider, texts, deadline, checkpoint):
                 self.assertEqual(texts,['明石 AI 研修','未取得'])
@@ -492,16 +493,18 @@ class SearchBrowserTest(unittest.TestCase):
                 self.assertEqual(json.loads(path.read_text())['records'][0]['first_position'],1)
                 return {'status':'partial','records':[raw],'detail':'本人確認待ち'}
             with patch.object(browser,'run_request',side_effect=native):
-                result=browser.execute_work_chrome(rows,'google',bridge,ORIGIN,output=path)
-            with patch.object(browser,'execute_clean_web',return_value={'status':'partial','records':[]}) as clean, patch.object(browser,'run_request') as signed_in:
-                browser.execute(rows,'google',private/'search-browser',ORIGIN,output=path)
-                clean.assert_called_once()
-                signed_in.assert_not_called()
+                result=browser.execute_work_chrome(rows,'google-incognito-tokyo',bridge,ORIGIN,output=path)
+            for detail in ('検索サービスの本人確認が必要です','検索観測の拡張機能のシークレット許可の設定待ち'):
+                primary={'status':'partial','records':[],'detail':detail}
+                with patch.object(browser,'execute_clean_web') as clean, patch.object(browser,'execute_work_chrome',return_value=primary) as work:
+                    self.assertEqual(browser.execute(rows,'google',private/'search-browser',ORIGIN,output=path),primary)
+                self.assertEqual(work.call_args.args[1],'google-incognito-tokyo')
+                clean.assert_not_called()
             self.assertEqual(result['status'],'partial')
             self.assertEqual(len(result['records']),1)
             self.assertEqual(result['records'][0]['browser_profile'],'work-chrome')
             self.assertTrue(result['records'][0]['overview_official_link_observed'])
-            self.assertIsNone(browser.work_chrome_record('google',rows[0],{**raw,'accountConfirmed':False},ORIGIN))
+            self.assertIsNone(browser.work_chrome_record('google-incognito-tokyo',rows[0],{**raw,'signedOut':False},ORIGIN))
 
     def test_work_chrome_ai_requires_visible_sources(self):
         row={'質問ID':'Q223','質問':'会社のAI研修先','観点':'研修'}
@@ -524,20 +527,14 @@ class SearchBrowserTest(unittest.TestCase):
 
     def test_work_chrome_record_validation_and_provider_prompt(self):
         web={'検索ID':'S041','検索語':'明石 AI 研修'}
-        raw={'accountConfirmed':True,'results':[]}
-        self.assertIsNone(browser.work_chrome_record('google',web,raw,ORIGIN))
+        raw={'signedOut':True,'query':web['検索語'],'language':'ja','region':'jp','footer':'兵庫県明石市 - IP アドレスに基づく','results':[]}
+        self.assertIsNone(browser.work_chrome_record('google-incognito',web,raw,ORIGIN))
         raw['results']=[{'url':'https://example.com/','title':'候補'}]
         raw['captured_at']=0
-        record=browser.work_chrome_record('google',web,raw,ORIGIN)
+        record=browser.work_chrome_record('google-incognito',web,raw,ORIGIN)
         self.assertEqual(record['observed_at'],'1970-01-01T09:00:00+09:00')
-        self.assertEqual(record['search_context']['account'], 'signed-in')
-        self.assertEqual(record['search_context']['personalization'], 'unconfirmed')
-        self.assertFalse(record['search_context']['query_confirmed'])
-        self.assertIsNone(browser.work_chrome_record('google',web,{**raw,'query':'別の語'},ORIGIN))
-        checked = browser.work_chrome_record('google',web,{**raw,'query':web['検索語'],'language':'ja','region':'jp',
-                                                              'personalization':'not-personalized'},ORIGIN)
-        self.assertTrue(checked['search_context']['query_confirmed'])
-        self.assertEqual(checked['search_context']['personalization'], 'not-personalized')
+        self.assertEqual(record['search_context']['account'], 'signed-out')
+        self.assertTrue(record['search_context']['query_confirmed'])
         self.assertIsNone(record['overview_seen'])
         self.assertIsNone(record['overview_official_link_observed'])
         row={'質問ID':'Q267','質問':'AI研修先','観点':'研修'}
@@ -606,6 +603,20 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertFalse(search_rounds.tokyo_location_proof('東京都新宿区 - ソース: あなたの IP アドレス'))
         # 場所の名前がない表示は、位置の証拠にしない。
         self.assertIsNone(browser.work_chrome_record('google-incognito', row, {**raw, 'footer': '- ソース: あなたの IP アドレス'}, ORIGIN))
+
+    def test_tokyo_record_requires_device_location_in_tokyo(self):
+        import search_rounds
+        row = {'検索ID': 'S041', '検索語': '明石 AI 研修'}
+        raw = {'signedOut': True, 'query': row['検索語'], 'language': 'ja', 'region': 'jp', 'captured_at': 1797724800,
+               'footer': '日本\n東京都新宿区 - ソース: あなたのデバイス\n - 現在地を更新', 'results': [{'title': '公式', 'url': 'https://senpai-lab.com/'}]}
+        context = browser.work_chrome_record('google-incognito-tokyo', row, raw, ORIGIN)['search_context']
+        self.assertEqual((context['city_requested'], context['location_method']), ('東京', 'simulated-device'))
+        self.assertTrue(search_rounds.tokyo_context(context))
+        self.assertTrue(search_rounds.clean_web_context(context, 'google'))
+        # 東京の回線からの表示・別の都市・場所の表示なしを、東京指定の成功に数えない。
+        for change in ({'footer': '東京都新宿区 - ソース: あなたの IP アドレス'}, {'footer': '明石市、兵庫県 - ソース: あなたのデバイス'},
+                       {'footer': ''}, {'signedOut': False}, {'query': '別の語'}, {'results': []}):
+            self.assertIsNone(browser.work_chrome_record('google-incognito-tokyo', row, {**raw, **change}, ORIGIN), change)
 
     def test_incognito_record_requires_signed_out_same_query_and_location(self):
         row = {'検索ID': 'S041', '検索語': '明石 AI 研修'}

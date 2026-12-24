@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / 'tools/growth'))
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import PRIVATE, JST, notify, write_json
 from open_items import entry, notify_owner
-from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, search_hours
+from operating_schedule import cycle_folder, search_hours
 from owner_interview import list_requests
 from search_cycle import refresh_progress
 from search_rounds import access_limited, folder_for, read
@@ -27,14 +27,11 @@ MAX_ATTEMPTS = 3
 GUARD = timedelta(minutes=30)
 
 
-def observation_needed(status, day):
+def observation_needed(status):
     if not status:
         return True
     if status.get('attempt_count', 1) >= MAX_ATTEMPTS:
         return False
-    # 旧記録にもログイン比較を追加する。すでに取得済みの観測は再利用する。
-    if day >= ROUND_IMPROVEMENT_START and status.get('web_queries') and 'login_comparison_queries' not in status:
-        return True
     if status.get('status') == 'running':
         return True
     failures = status.get('failures', {})
@@ -61,7 +58,7 @@ def observe(day, hour):
     code = 0
     for _ in range(2):
         status = read(path, {}) or {}
-        if not observation_needed(status, day):
+        if not observation_needed(status):
             break
         code = run([*command, *(['--retry-missing', '--transient-only'] if status else [])], ROOT)
         if code == 75:

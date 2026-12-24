@@ -34,6 +34,9 @@ COPILOT_HOSTS = ('copilot.com', 'copilot.microsoft.com')
 COPILOT_CITATION = '[data-testid*="citation" i], [data-testid*="source" i], [aria-label*="citation" i], [aria-label*="source" i], [aria-label*="出典"], [aria-label*="引用"]'
 PROMPT = 'Web検索を実際に実行し、質問に合う候補と、根拠になる参照先の直接URLを示してください。確認できない項目は未確認としてください。\n'
 TOKYO_GEOLOCATION = {'latitude': 35.689487, 'longitude': 139.691706}
+# 仕事用Chromeのシークレットウィンドウで行うGoogle検索。場所の指定なしと東京指定の2通り。
+GOOGLE_INCOGNITO = {'google-local': 'google-incognito', 'google': 'google-incognito-tokyo'}
+GOOGLE_INCOGNITO_SECONDS = {'google-incognito': 30, 'google-incognito-tokyo': 40}
 GOOGLE_FOOTER = 'footer, [role="contentinfo"], #fbar'
 LOCAL_LOCATION_UNCONFIRMED = '位置指定なしのGoogle検索で現在地表示を確認できません'
 LOCATION_UPDATE = re.compile(r'^(?:現在地を更新|現在の位置を更新|正確な(?:現在地|位置情報)を使用(?:する)?|Update location|Use precise location)$', re.I)
@@ -382,12 +385,13 @@ def work_chrome_record(provider, row, raw, origin):
         record = web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, origin, captured)
         if record['status'] != 'observed':
             return None
-    elif provider == 'google-incognito':
+    elif provider in GOOGLE_INCOGNITO.values():
+        tokyo = provider == 'google-incognito-tokyo'
         if raw.get('signedOut') is not True or raw.get('query') != row['検索語']:
             return None
         links = [{**item, 'url': direct_url(item['url'])} for item in raw.get('results', [])]
-        record = web_result(row['検索ID'], row['検索語'], 'google-local', links, origin, captured)
-        location = location_line(raw.get('footer') or '', local_location_proof)
+        record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）' if tokyo else 'google-local', links, origin, captured)
+        location = location_line(raw.get('footer') or '', tokyo_location_proof if tokyo else local_location_proof)
         if record['status'] != 'observed' or not location:
             return None
         record['search_context'] = {
@@ -398,22 +402,10 @@ def work_chrome_record(provider, row, raw, origin):
             'scope': 'observed-results-only', 'city_requested': None, 'location_method': 'no-override',
             'location_text': location, 'location_check': 'google-footer',
         }
-        overview_fields(record, row, raw, origin, captured)
-    elif provider == 'google':
-        if raw.get('accountConfirmed') is not True or ('query' in raw and raw['query'] != row['検索語']):
-            return None
-        links = [{**item, 'url': direct_url(item['url'])} for item in raw.get('results', [])]
-        record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）', links, origin, captured)
-        if record['status'] != 'observed':
-            return None
-        record['search_context'] = {
-            'session': 'work-chrome', 'account': 'signed-in',
-            'language_requested': 'ja' if raw.get('language') == 'ja' else None,
-            'region_requested': 'jp' if raw.get('region') == 'jp' else None,
-            'device': 'desktop', 'query_confirmed': raw.get('query') == row['検索語'],
-            'personalization': raw['personalization'] if raw.get('personalization') in ('personalized', 'not-personalized') else 'unconfirmed',
-            'scope': 'observed-results-only',
-        }
+        if tokyo:
+            # 接続元の回線は変えていない。Googleが認識した端末の座標を観測条件とする。
+            record['search_context'].update(city_requested='東京', location_method='simulated-device',
+                                            location_coordinates=dict(TOKYO_GEOLOCATION), location_check='google-footer-after-reload')
         overview_fields(record, row, raw, origin, captured)
     else:
         if raw.get('searchVisible') is not True or not raw.get('text'):
@@ -437,7 +429,7 @@ def work_chrome_record(provider, row, raw, origin):
 
 def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
     def prompt(row):
-        if provider in (*WEB_UI_PROVIDERS, 'google-incognito'):
+        if provider in (*WEB_UI_PROVIDERS, *GOOGLE_INCOGNITO.values()):
             return row['検索語']
         if provider == 'google-ai-mode':
             return row['質問']
@@ -462,7 +454,8 @@ def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
         if output is not None:
             write_json(output, {'status': 'partial', 'records': records(raw_records), 'detail': '仕事用Chromeで検索中'})
 
-    deadline = min(1450, 75 + len(input_rows) * (30 if provider in (*WEB_UI_PROVIDERS, 'google-incognito') else 160))
+    seconds = GOOGLE_INCOGNITO_SECONDS.get(provider, 30 if provider in WEB_UI_PROVIDERS else 160)
+    deadline = min(1450, 75 + len(input_rows) * seconds)
     response = run_request(bridge, provider, [prompt(row) for row in input_rows], deadline, checkpoint)
     observed = records(response['records'])
     succeeded = response['status'] == 'ok' and len(observed) == len(input_rows)
@@ -537,14 +530,12 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
 
 
 def execute(input_rows, provider, profile, origin, *, signin=False, headed=False, output=None):
-    if provider == 'google-signed-in' and not signin:
-        bridge = profile.parent / 'chrome-observation'
-        if not (bridge / 'config.json').is_file():
-            return {'status': 'partial', 'records': [], 'detail': '仕事用Chromeの観測設定待ち'}
-        return execute_work_chrome(input_rows, 'google', bridge, origin, output)
-    if provider == 'google-local' and not signin and (profile.parent / 'chrome-observation/config.json').is_file():
-        # ログインありの比較と同じ端末・回線で、Cookieを引き継がない画面を優先する。
-        result = execute_work_chrome(input_rows, 'google-incognito', profile.parent / 'chrome-observation', origin, output)
+    if provider in GOOGLE_INCOGNITO and not signin and (profile.parent / 'chrome-observation/config.json').is_file():
+        # 普段の端末・回線で、Cookieを引き継がない画面を優先する。
+        result = execute_work_chrome(input_rows, GOOGLE_INCOGNITO[provider], profile.parent / 'chrome-observation', origin, output)
+        # 東京指定は自動操作専用の画面では本人確認になるため、実際の理由だけを残す。
+        if provider == 'google':
+            return result
         # 本人確認・読み取り失敗は別の経路で取り直さず、実際の理由を残す。許可前・未接続のときだけ従来の新規画面を使う。
         if result['records'] or connection_state.classify(result['detail'], provider) in ('bot-check', 'answer'):
             return result
@@ -627,7 +618,7 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--provider', choices=[*WEB_UI_PROVIDERS, 'google-signed-in', 'google-ai-mode', *APPS], default='google')
+    parser.add_argument('--provider', choices=[*WEB_UI_PROVIDERS, 'google-ai-mode', *APPS], default='google')
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--origin', default='https://senpai-lab.com')
     parser.add_argument('--input', type=Path)
