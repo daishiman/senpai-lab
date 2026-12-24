@@ -56,15 +56,11 @@ def candidates(insights, day):
         if key == 'measurement-diagnosis' and row.get('review_basis'):
             system = insights.get('system') or {}
             condition = {'issues': row['review_basis']}
-            diagnosed = (system.get('measurement_diagnosis') or {}).get('configuration')
-            # 設定を確認できない診断の設定値は、通知の対象として固定せず、どの設定での失敗だったかだけを残す。
-            if system.get('measurement_diagnosis_state') in ('current', 'stale'):
-                condition['configuration'] = diagnosed
-            elif diagnosed:
-                condition['diagnosed'] = diagnosed
-            if condition.get('configuration'):
+            if configuration := system.get('measurement_configuration'):
+                # 正常に戻すべきなのは、診断した時点ではなく、通知した時点で使っている設定。
                 # 同じ項目でも別の設定での失敗は別の通知にし、前の設定の通知を後の設定の正常で閉じない。
-                basis = [*basis, condition['configuration']]
+                condition['configuration'] = configuration
+                basis = [*basis, configuration]
         revision = revision_of(basis)
         if kind == 'system':
             latest = ((insights.get('history') or {}).get('monitoring') or {}).get('latest') or {}
@@ -259,14 +255,9 @@ def diagnosis_resolution(history, insights, event):
     # 計測の設定から外れた項目は、正常を確かめたことにしない。
     if not issues or not issues <= confirmed | {DIAGNOSIS_FAILED, DIAGNOSIS_UNVERIFIED}:
         return None
-    expected = condition.get('configuration')
-    if issues != {DIAGNOSIS_UNVERIFIED}:
-        # 個別の失敗は、失敗した設定そのものでの正常だけを回復とする。
-        expected = expected or condition.get('diagnosed')
-        if not expected:
-            return None
-    # 設定を確認できないことだけが通知の理由だったときは、現在の設定での正常を完了とする。
-    if expected and expected != diagnosis.get('configuration'):
+    # 個別の失敗は、通知した時点の設定での正常だけを回復とする。
+    # 設定や鮮度を確認できないことだけが理由だったときは、現在の設定での正常を完了とする。
+    if issues != {DIAGNOSIS_UNVERIFIED} and (not condition.get('configuration') or condition['configuration'] != diagnosis.get('configuration')):
         return None
     return {'verified_at': checked.isoformat(), 'evidence': f'{checked.isoformat()}の読み取り診断で、通知した{len(issues)}項目（{"、".join(sorted(issues))}）の正常を確認しました。'}
 

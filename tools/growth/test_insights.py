@@ -283,6 +283,7 @@ class InsightsTest(unittest.TestCase):
         write(path, diagnosis)
         status = insights.system_status(self.history, self.private, ['GA4'], info, today=END)
         self.assertEqual(status['measurement_diagnosis_state'], 'current')
+        self.assertEqual(status['measurement_configuration'], diagnosis_configuration(config))
         status = insights.system_status(self.history, self.private, ['GA4'], info, today=END + timedelta(days=1))
         self.assertEqual(status['measurement_diagnosis_state'], 'stale')
         status.update(measurement_warming=True, measurement_started_on='2026-12-12')

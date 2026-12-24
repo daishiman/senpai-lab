@@ -14,6 +14,8 @@ from public_source import SourceRetry, SourceUnavailable, follow, robots_checker
 FOLDER = 'external-profiles'
 FRESH_DAYS = 2
 GONE = {404, 410}
+PROBLEMS = ('missing', 'gone')
+CONFIRMED = ('matched', *PROBLEMS)
 # 公式ページが地域での活動の根拠として示す、本人以外が運営する媒体。
 MEDIA = {'akashi-journal.com': '明石じゃーなる', 'harimap.com': 'はりまっぷ', 'akashi.mypl.net': 'まいぷれ明石'}
 LISTING = re.compile(r"\burl:\s*'(https://[^']+)'")
@@ -37,9 +39,9 @@ def squeeze(text):
 
 def inspect(row, name, host, permitted, get=follow):
     """確認できた・記載がない・確認できないを分ける。確認できないことを、記載がないとは扱わない。"""
-    if not permitted(row['url']):
-        return {**row, 'status': 'not_permitted', 'detail': '掲載先が自動取得を認めていないため、本人の画面での確認に任せる'}
     try:
+        if not permitted(row['url']):
+            return {**row, 'status': 'not_permitted', 'detail': '掲載先が自動取得を認めていないため、本人の画面での確認に任せる'}
         _, status, _, body = get(row['url'], permitted)
     except (SourceRetry, SourceUnavailable) as error:
         return {**row, 'status': 'unconfirmed', 'detail': str(error)}
@@ -54,6 +56,26 @@ def inspect(row, name, host, permitted, get=follow):
             'detail': '、'.join(MEANINGS[key] for key in missing or row['needs']) + ('の記載を確認できない' if missing else 'の記載を確認')}
 
 
+def carried(item, before):
+    """前に確認した問題は、同じURLで記載を確認できるまで残す。今回読めなかったことを、直った証拠にしない。"""
+    if item['status'] in CONFIRMED or not (found := before.get(item['url'])):
+        return item
+    unresolved = found.get('unresolved') or (found['detail'] if found['status'] in PROBLEMS else '')
+    return {**item, 'unresolved': unresolved} if unresolved else item
+
+
+def previous(history, origin, day):
+    """今日より前で最も新しい、同じサイトの照合をURLごとに返す。"""
+    for path in sorted((history / FOLDER).glob('????-??-??.json'), reverse=True):
+        try:
+            record = json.loads(path.read_text(encoding='utf-8')) if path.stem < day.isoformat() else {}
+        except (OSError, ValueError):
+            continue
+        if record.get('origin') == origin:
+            return {item['url']: item for item in record['items']}
+    return {}
+
+
 def check(root, history, origin, now, *, permitted=None, get=follow):
     """1日1回だけ照合する。同じ日の2回目以降は保存済みの結果を使う。"""
     path = history / FOLDER / f'{now.date().isoformat()}.json'
@@ -63,10 +85,12 @@ def check(root, history, origin, now, *, permitted=None, get=follow):
     permitted = permitted or robots_checker()
     with ThreadPoolExecutor(max_workers=4) as pool:
         items = list(pool.map(lambda row: inspect(row, name, urlsplit(origin).hostname, permitted, get), rows))
+    before = previous(history, origin, now.date())
+    items = [carried(item, before) for item in items]
     result = {'date': now.date().isoformat(), 'checked_at': now.isoformat(), 'origin': origin, 'items': items}
     path.parent.mkdir(parents=True, exist_ok=True)
     # 全件を読めない回は自分の接続の問題かもしれないため、確認済みにせず、同じ日の次の回にやり直す。
-    if any(item['status'] in ('matched', 'missing', 'gone') for item in items):
+    if any(item['status'] in CONFIRMED for item in items):
         write_json(path, result)
     return result
 
@@ -84,9 +108,9 @@ def latest(history, origin, today):
 
 
 def problems(record):
-    """記載の不足かページの消失を実際に確認した掲載だけを返す。"""
-    return [{'title': f'{item["label"]}（{item["url"]}）', 'gap': item['detail']}
-            for item in record.get('items', []) if item['status'] in ('missing', 'gone')]
+    """記載の不足かページの消失を実際に確認し、まだ直ったことを確認できていない掲載だけを返す。"""
+    return [{'title': f'{item["label"]}（{item["url"]}）', 'gap': item.get('unresolved') or item['detail']}
+            for item in record.get('items', []) if item['status'] in PROBLEMS or item.get('unresolved')]
 
 
 def attention(history, origin, today):

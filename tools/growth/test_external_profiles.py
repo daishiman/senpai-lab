@@ -73,6 +73,35 @@ class ExternalProfilesTest(unittest.TestCase):
             self.assertEqual(e.attention(history, ORIGIN, date(2026, 12, 27)), [])
             self.assertEqual(e.attention(history, ORIGIN, date(2026, 12, 23)), [])
 
+    def test_a_confirmed_problem_stays_until_the_same_page_is_confirmed(self):
+        with TemporaryDirectory() as folder:
+            history, name = Path(folder), e.targets(ROOT)[0]
+
+            def day(offset, status, permitted=lambda url: True):
+                now = NOW + timedelta(days=offset)
+                e.check(ROOT, history, ORIGIN, now, permitted=permitted,
+                        get=lambda url, permitted: (url, status if 'harimap' in url else 200, {}, f'{name} senpai-lab.com'.encode()))
+                return e.attention(history, ORIGIN, now.date())
+            found = day(0, 404)
+            self.assertEqual(len(found), 1)
+            # 読めない回が続いても、最初に確認した問題を残す。
+            self.assertEqual(day(1, 503), found)
+            self.assertEqual(day(2, 403), found)
+            self.assertEqual(day(3, 200, lambda url: 'harimap' not in url), found)
+            self.assertEqual(day(4, 200), [])
+            self.assertEqual(day(5, 503), [])
+
+    def test_one_unreadable_robots_file_does_not_stop_the_others(self):
+        def permitted(url):
+            if 'harimap' in url:
+                raise SourceRetry('robots.txtを確認できません')
+            return True
+        with TemporaryDirectory() as folder:
+            name = e.targets(ROOT)[0]
+            items = e.check(ROOT, Path(folder), ORIGIN, NOW, permitted=permitted, get=reply(f'{name} senpai-lab.com'))['items']
+        self.assertEqual({item['status'] for item in items if 'harimap' in item['url']}, {'unconfirmed'})
+        self.assertEqual({item['status'] for item in items if 'harimap' not in item['url']}, {'matched'})
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -34,13 +34,18 @@ SECRET_VALUE = re.compile(r'[^@\s]+@[^@\s]+\.[^@\s]+|(?=[^\s]*\d)[A-Za-z0-9_+/=.
 
 ADDRESS = re.compile(r'(https?://)(?:[^\s/?#<>"「」（）、。]*@)?([^\s?#<>"「」（）、。]+)(?:[?#][^\s<>"「」（）、。\])]*)?', re.I)
 CONTACT = re.compile(r'[A-Za-z0-9_.+%-]{1,64}(?:@|＠|%40)[\w-]{1,63}(?:\.[\w-]{1,63})+', re.I)
-GAP = r'[-‐‑–—―−－ー()（） \u3000]{0,2}'
-PHONE = re.compile(rf'(?<![0-9a-f/.,=_-])(?:[+＋]\d{{1,3}}{GAP}\d{{1,4}}|[0０]\d{{1,4}}){GAP}\d{{1,4}}{GAP}\d{{3,4}}(?![0-9A-Za-z])')
+GAP = r'[-‐‑–—―−－ー()（）.． \u3000]{0,3}'
+# 記事番号・小数・住所の途中からは読み始めない。電話と分かる見出しの直後なら、区切りの記号があっても読む。
+PHONE_LABEL = '|'.join(rf'(?<={word})|(?<={word}[.:/=．：／＝])' for word in ('tel', 'fax', 'phone', 'mobile', 'ｔｅｌ', 'ｆａｘ', '電話', '携帯', '番号'))
+PHONE = re.compile(rf'(?:(?<![0-9a-f/.,=_-])|{PHONE_LABEL})(?:[+＋]\d{{1,3}}{GAP}(?:[0０]{GAP})?\d{{1,4}}|[0０]\d{{1,4}}){GAP}\d{{1,4}}{GAP}\d{{3,4}}(?![0-9A-Za-z])', re.I)
 MOBILE = re.compile(r'0[5789]0-?\d{4}-?\d{4}')
 PATH = re.compile(r'(?:/[^\s/?#<>"「」（）、。\])]+)+')
 # 再設定・招待などの直後にある値は、その人だけに渡された鍵として扱う。
 KEY_STEP = re.compile(r'(?:^|[-_.])(?:reset|token|verify|verification|confirm|confirmation|activate|activation|invite|invitation|unsubscribe|'
                       r'magic|auth|session|password|passwd|signin|login|secret)(?:$|[-_.])', re.I)
+# 単語・年・日付をつないだ、人が読める公開ページの名前。
+READABLE = re.compile(r'(?:[A-Za-z]+|(?:19|20)\d\d(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))?|\d{1,2})'
+                      r'(?:[-_.](?:[A-Za-z]+|(?:19|20)\d\d(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))?|\d{1,2}))*')
 SECRET_PAIR = re.compile(r'([?&#;][\w.-]*=)[^\s&#;<>"「」（）、。\])]+')
 
 
@@ -49,19 +54,21 @@ def private_segment(segment, before=''):
     value = unquote(segment)
     if CONTACT.search(value) or MOBILE.fullmatch(value):
         return True
-    if KEY_STEP.search(before) and len(value) >= 8 and re.search(r'\d', value):
+    if KEY_STEP.search(before) and len(value) >= 8 and re.search(r'\d', value) and value.isascii() and not READABLE.fullmatch(value):
         return True
     return any(all(re.search(kind, run) for kind in ('[a-z]', '[A-Z]', r'\d')) for run in re.findall(r'[A-Za-z0-9]{25,}', value))
 
 
-def private_path(path):
+def private_path(path, first=1):
+    """鍵や連絡先にあたる区切りの位置を返す。first より前にあるサイト名は、直後の値の意味を決める言葉として使わない。"""
     parts = path.split('/')
-    return [index for index, part in enumerate(parts) if private_segment(part, parts[index - 1] if index else '')]
+    return [index for index, part in enumerate(parts) if private_segment(part, parts[index - 1] if index > first else '')]
 
 
 def without_keys(match):
     parts = match[0].split('/')
-    for index in private_path(match[0]):
+    # 「https://」の直後から始まる場合、最初の区切りはサイト名。
+    for index in private_path(match[0], 2 if match.string[:match.start()][-1:] == '/' else 1):
         parts[index] = '［省略］'
     return '/'.join(parts)
 
@@ -317,7 +324,6 @@ def robots_checker(send=request):
     return permitted
 
 
-STYLE_BLOCK = re.compile(r'<style\b[^>]*>(.*?)</style\s*>', re.I | re.S)
 SIMPLE_SELECTOR = re.compile(r'([a-z][a-z0-9]*)?((?:[.#][\w-]+)+)', re.I)
 ZERO = re.compile(r'[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z]+|%)?')
 # 表示しない値かを返す。
@@ -376,6 +382,38 @@ def unseen(tag, names, style, rules):
     return bool(active & {'display', 'visibility', 'font-size'} or 'opacity' in active and not active & set(REVEALS))
 
 
+class PageStyles(HTMLParser):
+    """画面の表示に常に効く <style> だけを集める。印刷用・画面幅などの条件つきと、JavaScriptが動かないときだけの指定は使わない。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.inactive, self.reading = [], 0, False
+
+    def handle_starttag(self, tag, attrs):
+        self.inactive += tag in ('noscript', 'template')
+        media = (dict(attrs).get('media') or 'all').lower().split(',')
+        self.reading = tag == 'style' and not self.inactive and any(name.strip() in ('', 'all', 'screen') for name in media)
+
+    def handle_endtag(self, tag):
+        self.inactive = max(0, self.inactive - (tag in ('noscript', 'template')))
+        self.reading = False
+
+    def handle_data(self, data):
+        if self.reading:
+            self.parts.append(data)
+
+
+ROWS = {'tr', 'tbody', 'thead', 'tfoot'}
+AROUND = (BLOCKS - {'br', 'title'}) | {'address', 'aside', 'blockquote', 'body', 'details', 'dl', 'fieldset', 'figcaption', 'figure', 'form',
+                                       'hr', 'main', 'menu', 'nav', 'ol', 'pre', 'table', 'ul'}
+# 終了タグを省ける要素。順に、直後に始まると閉じる要素、終わると一緒に閉じる外側の要素、中に入れ子で現れる囲み。
+OPTIONAL = {'p': (AROUND, AROUND, set()), 'li': ({'li'}, set(), {'ul', 'ol', 'menu'}),
+            **dict.fromkeys(('dt', 'dd'), ({'dt', 'dd'}, set(), {'dl'})),
+            **dict.fromkeys(('td', 'th'), ({'td', 'th'} | ROWS, ROWS, {'table'})), 'tr': (ROWS, ROWS - {'tr'}, {'table'}),
+            **dict.fromkeys(('tbody', 'thead', 'tfoot'), (ROWS - {'tr'}, set(), {'table'})),
+            'option': ({'option', 'optgroup'}, {'optgroup'}, {'select', 'datalist'})}
+
+
 class PageText(HTMLParser):
     """画面に表示される文だけを取り出す。隠された文は訪問者に見えず、根拠にも指示にも使わない。
 
@@ -394,12 +432,11 @@ class PageText(HTMLParser):
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
         if self.hidden:
-            # 終了タグを省ける段落は、次の区切りで閉じたものとして扱う。
-            if self.hidden == 'p' and tag in BLOCKS and tag != 'br':
-                self.hidden, self.depth = None, 0
-            else:
-                self.depth += tag == self.hidden
+            starts, _, nests = OPTIONAL.get(self.hidden, (set(), set(), {self.hidden}))
+            self.depth += tag in nests
+            if self.depth > 1 or tag not in starts:
                 return
+            self.hidden = None
         if tag not in VOID and self.concealed(tag, values):
             self.hidden, self.depth = tag, 1
         if tag in BLOCKS:
@@ -413,8 +450,9 @@ class PageText(HTMLParser):
 
     def handle_endtag(self, tag):
         if self.hidden:
-            self.depth -= tag == self.hidden
-            if not self.depth:
+            _, ends, nests = OPTIONAL.get(self.hidden, (set(), set(), {self.hidden}))
+            self.depth -= tag in nests
+            if not self.depth or self.depth == 1 and tag in ends | {self.hidden} - nests:
                 self.hidden = None
         if tag in BLOCKS:
             self.parts.append('\n')
@@ -437,8 +475,10 @@ def html_text(body, charset=None):
         text = body.decode(charset, 'replace')
     except (LookupError, ValueError):
         text = body.decode('utf-8', 'replace')
-    page = PageText(page_rules('\n'.join(STYLE_BLOCK.findall(text))))
     try:
+        styles = PageStyles()
+        styles.feed(text)
+        page = PageText(page_rules('\n'.join(styles.parts)))
         page.feed(text)
         page.close()
     except AssertionError as error:

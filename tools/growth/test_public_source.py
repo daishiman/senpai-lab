@@ -121,15 +121,23 @@ class PublicSourceTest(unittest.TestCase):
         token = 'Abc123SampleSecretToken999999999999'
         for text, secret in ((f'https://a.example/reset/{token}/ です', token), (f'a.example/files/{token}', token), ('https://a.example/invite/ab12cd34ef', 'ab12cd34ef'),
                              ('https://a.example/u/person%40example.com/', 'person'), ('person＠example.com', 'person'), ('電話090-0000-0000まで', '0000'),
-                             ('TEL：03（0000）0000', '0000'), ('+81 90 0000 0000', '0000'), ('０９０－００００－００００', '００００'), ('0312345678', '12345')):
+                             ('TEL：03（0000）0000', '0000'), ('+81 90 0000 0000', '0000'), ('０９０－００００－００００', '００００'), ('0312345678', '12345'), ('TEL.078-000-1234', '1234'), ('TEL/078-000-1234', '1234'),
+                             ('TEL・FAX=078-000-1234', '1234'), ('Phone078-000-1234', '1234'), ('078 - 000 - 1234', '1234'), ('078.000.1234', '1234'),
+                             ('090.0000.1234', '1234'), ('+81 (0)78-000-1234', '1234'), ('電話：078（000）1234', '1234'),
+                             ('https://auth.example.com/reset/ab12cd34', 'ab12cd34'), ('https://a.example/verify/48291034', '48291034')):
             with self.subTest(text):
                 self.assertNotIn(secret, p.redact(text))
         for text in ('https://a.example/articles/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b', 'https://a.example/how-to-reset/guide', '/services/ai-adoption/',
                      'https://www.nikkei.com/article/DGXZQOUC2200A0S6A220C2000000/', '2026-12-24T09:00:00+09:00', '月額0円、初期費用100,000円', '0.05 1200 3000',
-                     'a.example/channel/UCabcdefghij0123456789XY', '〒673-0000'):
+                     'a.example/channel/UCabcdefghij0123456789XY', '〒673-0000',
+                     'https://a.example/session/2026-ai-seminar', 'https://a.example/blog/password-reset/20260110', 'https://auth.example.com/guide-2026',
+                     'https://a.example/session/2026年の研修案内', '2026-01-10', '営業 09:00-18:00', '会期 01-10-2026', '期間 01/10-01/20'):
             with self.subTest(text):
                 self.assertEqual(p.redact(text), text)
-        for path in (f'/reset/{token}', '/verify/ab12cd34', '/u/person%40example.com'):
+        for path in ('/session/2026-ai-seminar', '/blog/password-reset/20260110'):
+            with self.subTest(path):
+                self.assertEqual(p.checked_url('https://a.example' + path).path, path)
+        for path in (f'/reset/{token}', '/verify/ab12cd34', '/verify/550e8400-e29b-41d4-a716-446655440000', '/u/person%40example.com'):
             with self.subTest(path), self.assertRaises(p.SourceRefused):
                 p.checked_url('https://a.example' + path)
 
@@ -195,6 +203,28 @@ class PublicSourceTest(unittest.TestCase):
                       '<p class="clear" style="transition:.3s">見える</p>', '<ul class="gap"><li>見える</li></ul>'):
             with self.subTest(shown):
                 self.assertIn('見える', p.html_text(f'{css}{shown}'.encode()))
+
+    def test_conditional_styles_do_not_hide_the_page(self):
+        rule = '.main{display:none}'
+        for styles in (f'<style media="print">{rule}</style>', f'<style media="screen and (max-width:1px)">{rule}</style>', f'<!-- <style>{rule}</style> -->',
+                       f'<noscript><style>{rule}</style></noscript>', f'<template><style>{rule}</style></template>', f'<script>"<style>{rule}</style>"</script>'):
+            with self.subTest(styles):
+                self.assertIn('本文', p.html_text(f'{styles}<div class="main">本文</div>'.encode()))
+        for styles in (f'<style media="">{rule}</style>', f'<style media="print, screen">{rule}</style>', f'<noscript></noscript><STYLE>{rule}</STYLE>'):
+            with self.subTest(styles):
+                self.assertNotIn('隠し', p.html_text(f'{styles}<div class="main">隠し</div>'.encode()))
+
+    def test_omitted_end_tags_do_not_hide_the_rest(self):
+        for hidden in ('<ul><li hidden>隠し<li>見える</ul>', '<ul><li hidden>隠し<ul><li>隠し<li>隠し</ul>隠し<li>見える</ul>', '<ul><li>見える<li hidden>隠し</ul>',
+                       '<dl><dt hidden>隠し<dd hidden>隠し<dt>見える</dl>', '<table><tr hidden><td>隠し<tr><td>見える</table>',
+                       '<table><tr><td hidden>隠し<table><tr><td>隠し</table>隠し<td>見える</table>', '<table><tr><td>見える<td hidden>隠し</table>',
+                       '<select><option hidden>隠し<option>見える</select>', '<div><p hidden>隠し</div>見える', '<ul><li hidden>隠し</li></ul>見える',
+                       '<table><tbody hidden><tr><td>隠し</td></tr></tbody></table>見える', '<div hidden>隠し<p>隠し</div>見える'):
+            with self.subTest(hidden):
+                text = p.html_text(f'{hidden}<p>末尾</p>'.encode())
+                self.assertNotIn('隠し', text)
+                self.assertIn('見える', text)
+                self.assertIn('末尾', text)
 
     def test_broken_markup_is_reported_instead_of_stopping_the_round(self):
         with patch.object(p.PageText, 'feed', side_effect=AssertionError), self.assertRaises(p.SourceUnavailable):

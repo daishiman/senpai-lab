@@ -466,6 +466,8 @@ def system_status(history, private, configured, analysis, *, today=None):
         result['measurement_warming'] = result.get('measurement_warming', False) or ga_end < (date.fromisoformat(ga_start) + timedelta(days=13)).isoformat()
     diagnostics = sorted((history / 'measurement-checks').glob('????-??-??T??????.json'))
     result['measurement_diagnosis_state'] = 'unverified'
+    if analytics_settings.get('origin'):
+        result['measurement_configuration'] = diagnosis_configuration(analytics_settings)
     if diagnostics:
         diagnosis = load(diagnostics[-1], {}) or {}
         if not isinstance(diagnosis, dict):

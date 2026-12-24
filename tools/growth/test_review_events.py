@@ -271,24 +271,24 @@ class ReviewEventTests(TestCase):
             for configuration in ('c1','c2'):
                 self.assertIsNone(resolve(target=old, history=history, configuration=configuration))
         mixed = ['GA4ストリーム照合','診断の鮮度または対象・設定が未確認']
-        for condition, configuration, closes in (({'issues':mixed},'c1',False), ({'issues':mixed,'diagnosed':'c1'},'c1',True), ({'issues':mixed,'diagnosed':'c1'},'c2',False),
-                                                 ({'issues':mixed[1:],'diagnosed':'c1'},'c2',True), ({'issues':mixed[1:],'configuration':'c1'},'c2',False)):
+        for condition, configuration, closes in (({'issues':mixed},'c1',False), ({'issues':mixed,'configuration':'c1'},'c1',True), ({'issues':mixed,'configuration':'c1'},'c2',False),
+                                                 ({'issues':mixed[1:]},'c2',True), ({'issues':mixed[1:],'configuration':'c1'},'c2',True)):
             with self.subTest(condition, configuration=configuration):
                 self.assertEqual(resolve(target={**event,'completion_condition':condition}, configuration=configuration) is not None, closes)
 
     def test_diagnosis_event_keeps_its_items_and_settings(self):
         row = {'id':'measurement-diagnosis','title':'計測','why':'1件','automation':'semi','review_basis':['GA4ストリーム照合']}
-        for state, expected in (('current','c1'),('unverified',None)):
-            system = {'measurement_diagnosis_state':state,'measurement_diagnosis':{'configuration':'c1'}}
+        # 診断がまだない場合も、設定を変えた直後も、通知した時点の設定を回復の対象にする。
+        for diagnosis in ({}, {'configuration':'c0'}, {'configuration':'c1'}):
+            system = {'measurement_diagnosis':diagnosis,'measurement_configuration':'c1'}
             event = next(candidates({'recommendations':[row],'system':system}, '2026-12-24'))
-            self.assertEqual(event['completion_condition'].get('configuration'), expected)
-            self.assertEqual(event['completion_condition'].get('diagnosed'), None if expected else 'c1')
+            self.assertEqual(event['completion_condition']['configuration'], 'c1')
             self.assertEqual(event['completion_condition']['issues'], ['GA4ストリーム照合'])
 
     def test_diagnosis_with_other_settings_is_a_new_version(self):
         row = {'id':'measurement-diagnosis','title':'計測','why':'1件','automation':'semi','review_basis':['GA4ストリーム照合']}
         def revision(configuration):
-            system = {'measurement_diagnosis_state':'current','measurement_diagnosis':{'configuration':configuration}}
+            system = {'measurement_diagnosis_state':'current','measurement_configuration':configuration}
             return next(candidates({'recommendations':[row],'system':system}, '2026-12-24'))['revision']
         self.assertEqual(revision('c1'), revision('c1'))
         self.assertNotEqual(revision('c1'), revision('c2'))
