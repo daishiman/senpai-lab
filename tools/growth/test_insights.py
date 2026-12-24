@@ -732,6 +732,7 @@ class InsightsTest(unittest.TestCase):
                        {'provider':'codex','role':'fallback','observed':9,'planned':9}]}]}
         item = insights.search_recovery_candidate(cycle, END)
         self.assertEqual(item['id'], 'search-observation-recovery')
+        self.assertEqual(item['automation'], 'auto')
         self.assertEqual(item['evidence'], ['gemini-web 0/9問'])
         cycle['runs'][0]['providers'][1]['observed']=9
         self.assertIsNone(insights.search_recovery_candidate(cycle, END))
@@ -762,6 +763,7 @@ class InsightsTest(unittest.TestCase):
         row = next(row for row in result['recommendations'] if row['id'] == 'competitor-source-review')
         self.assertIn('12件', row['why'])
         self.assertEqual(len(row['evidence']), 12)
+        self.assertEqual(row['automation'], 'auto')
         self.assertIn('example11.com', row['evidence'][-1])
 
     def test_build_saves_ranked_knowledge_and_readable_summary(self):

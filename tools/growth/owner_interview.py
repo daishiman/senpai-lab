@@ -63,9 +63,8 @@ def public_facts(history):
     facts = read(history / 'owner-interviews' / 'confirmed.json', {})
     result = {key: {'text': row['text']} for key, row in facts.items() if row.get('public') is True}
     # サイト全体で再利用してよいと本人が明示したサイト方針に限り、後続原稿で参照できる。
-    records = [read(path) for path in (history / 'owner-interviews').glob('*.json') if re.fullmatch(r'[0-9a-f]{64}', path.stem)]
     policies = {}
-    for row in sorted(records, key=lambda item: item['created_at']):
+    for row in sorted(records(history / 'owner-interviews'), key=lambda item: item['created_at']):
         if row.get('kind') == 'site':
             policies[(row['target'], row['purpose'])] = row
     for row in policies.values():
@@ -98,6 +97,19 @@ def record_facts(history, facts):
         write_json(path, {**read(path, {}), **facts})
 
 
+def records(folder):
+    return [read(path) for path in folder.glob('*.json') if re.fullmatch(r'[0-9a-f]{64}', path.stem)]
+
+
+def superseded(rows):
+    """根拠の版が変わり、同じ対象・目的で新しい依頼が作られた古い回答待ち。記録は残し、本人へ同じ依頼を重ねて出さない。"""
+    latest = {}
+    for row in sorted(rows, key=lambda row: row.get('requested_at') or row['created_at']):
+        latest[row['kind'], row['target'], row['purpose']] = row['id']
+    return {row['id'] for row in rows if row.get('status') == 'pending'
+            and latest[row['kind'], row['target'], row['purpose']] != row['id']}
+
+
 def request(history, kind, target, purpose, context, questions=None):
     """対象・目的・根拠の版が同じなら、既存質問と回答を再利用する。"""
     identity_context = {'kind': kind, 'target': target, 'purpose': purpose, 'context': context}
@@ -112,13 +124,16 @@ def request(history, kind, target, purpose, context, questions=None):
         path = record_path(folder, identity)
         existing = read(path)
         if existing is not None:
+            if existing.get('status') == 'pending' and identity in superseded(records(folder)):
+                # 根拠が以前の版に戻った。今の依頼はこちらなので、一覧でも最新として扱う。
+                existing['requested_at'] = now()
+                write_json(path, existing)
             return existing
         prior = read(record_path(folder, fingerprint(identity_context)))
         if prior and prior.get('questions') == question_set:
             return prior  # 同一の質問で既に記録した本人回答を保全する。
         # 内容変更後の承認は別途必要。関連する過去回答は新しい質問への参照に使える。
-        previous = sorted((read(p) for p in folder.glob('*.json') if re.fullmatch(r'[0-9a-f]{64}', p.stem)),
-                          key=lambda row: row['created_at'], reverse=True)
+        previous = sorted(records(folder), key=lambda row: row['created_at'], reverse=True)
         related = next((row for row in previous if row['kind'] == kind and row['target'] == target and row.get('answers')), None)
         # 同じ対象で既に本人から得た回答を引き継ぐ。質問の定義が変わった項目だけ再回答を要する。
         previous_answers = {key: value for key, value in (related or {}).get('answers', {}).items()
@@ -303,14 +318,15 @@ def allowed_copy_fields(scope):
 
 def list_requests(history):
     """管理画面に出せる識別子・対象・質問のみ。本人回答は外部へ送信しない。"""
-    folder = history / 'owner-interviews'
-    records = [read(path) for path in folder.glob('*.json') if re.fullmatch(r'[0-9a-f]{64}', path.stem)]
+    rows = records(history / 'owner-interviews')
+    replaced = superseded(rows)
     return [{**{key: record.get(key) for key in ('id', 'kind', 'target', 'purpose', 'context', 'questions',
                                                 'created_at', 'related_interview_id')},
              'status': ('dismissed' if record.get('status') == 'dismissed' else
-                        'approved' if approved_context(history, record) is not None else 'pending'),
+                        'approved' if approved_context(history, record) is not None else
+                        'superseded' if record['id'] in replaced else 'pending'),
              'answered': list(record.get('answers', {}))}
-            for record in sorted(records, key=lambda row: row['created_at'], reverse=True)]
+            for record in sorted(rows, key=lambda row: row['created_at'], reverse=True)]
 
 
 def main():

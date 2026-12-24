@@ -936,6 +936,17 @@ class KnowledgeFlowTest(unittest.TestCase):
             self.assertEqual(analysis['opportunities'][0]['scope'], 'ga4')
             self.assertEqual(analysis['opportunities'][0]['clicks'], 21)
 
+    def test_weekly_copy_is_reviewed_by_the_other_ai(self):
+        with TemporaryDirectory() as tmp, patch('search_cycle.settings', return_value={}), patch('search_cycle.daily_ai_json', return_value={}) as ai:
+            folder = Path(tmp)
+            with self.assertRaises(ValueError):
+                improve.ai_json(folder / 'review', '評価', {})
+            ai.assert_not_called()
+            (folder / 'draft').mkdir()
+            (folder / 'draft/provider.json').write_text('{"provider":"codex"}')
+            improve.ai_json(folder / 'review', '評価', {})
+            self.assertEqual(ai.call_args.kwargs['provider'], 'claude')
+
     def test_published_facts_review_fails_closed(self):
         good = {'published_facts_only': {'passed': True, 'unsupported': [], 'evidence': '公開本文と照合'}}
         self.assertTrue(improve.published_facts_passed(good))

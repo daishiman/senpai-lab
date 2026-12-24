@@ -13,7 +13,8 @@ from aio_competitor import valid_competitor_review, web_quality
 
 
 REVIEW_FIELDS = {'accuracy': {'correct', 'incorrect'}, 'comparison_review': {'aligned', 'misaligned'}}
-SOURCE_STATES = {'verified', 'mismatch'}
+# unconfirmed は、原文を確かめたが裏づけも矛盾も示せなかった記録。一致とも相違とも数えない。
+SOURCE_STATES = {'verified', 'mismatch', 'unconfirmed'}
 
 
 def valid_finding(entry, states):

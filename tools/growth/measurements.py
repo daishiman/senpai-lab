@@ -68,15 +68,18 @@ def backfill_plan(history, origin, settings, ga_end, search_end, *, search_only=
 def backfill(root, history, origin, settings, now, daily_cmd, *, search_only=False):
     ga_end, search_end = ends(now, settings)
     attempts = []
+    codes = []
     for day, source in backfill_plan(history, origin, settings, ga_end, search_end, search_only=search_only):
         cmd = [*daily_cmd, '--date', day.isoformat()]
         if source:
             cmd.extend(['--source', source])
         code = subprocess.call(cmd, cwd=root)
+        codes.append(code)
         attempts.append({'date': day.isoformat(), 'source': source or 'all', 'exit_code': code})
-        if code or len(attempts) >= 3:
+        # 1日分の失敗で他の欠損日の復旧を止めない。2回の失敗は接続側の問題とみなし、残りは次の実行で続ける。
+        if codes.count(0) >= 3 or len(codes) - codes.count(0) >= 2:
             break
-    return (attempts[-1]['exit_code'] if attempts else 0), attempts
+    return next((code for code in codes if code), 0), attempts
 
 
 def daily_command(root, config):
@@ -125,12 +128,29 @@ DIAGNOSIS_CHECKS = {
             'recent_visits': list, 'property_realtime_events': list},
     'Search Console': {'search_property_match': bool},
 }
+DIAGNOSIS_FAILED, DIAGNOSIS_UNVERIFIED = '診断の実行失敗', '診断の鮮度または対象・設定が未確認'
 DIAGNOSIS_LABELS = {
     'ga_stream_match': 'GA4ストリーム照合', 'public_measurement_match': '本番測定ID照合',
     'click_dimension_registered': 'クリック先の定義', 'recent_visits': '対象ドメインの訪問集計行',
     'property_realtime_events': 'プロパティのリアルタイムイベント種別',
     'search_property_match': 'Search Consoleのプロパティ照合',
 }
+
+
+def diagnosis_issues(configured, diagnosis, current):
+    """設定済みの計測について、正常な値を確認できない診断項目の名前を返す。"""
+    expected = {name: kind for source in configured for name, kind in DIAGNOSIS_CHECKS.get(source, {}).items()}
+    checks = diagnosis.get('checks') or {}
+    issues = []
+    for name, kind in expected.items():
+        check = checks.get(name)
+        if not isinstance(check, dict) or check.get('status') != 'ok' or not isinstance(check.get('value'), kind) or check['value'] is False:
+            issues.append(DIAGNOSIS_LABELS[name])
+    if diagnosis.get('error'):
+        issues.append(DIAGNOSIS_FAILED)
+    if expected and not current:
+        issues.append(DIAGNOSIS_UNVERIFIED)
+    return issues
 
 
 def diagnosis_configuration(settings):

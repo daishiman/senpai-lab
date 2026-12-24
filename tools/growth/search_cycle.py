@@ -1,4 +1,5 @@
 """定期検索と、全計測を合わせた日次改善・管理画面同期の入口。"""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta, datetime
 from html.parser import HTMLParser
 import json
@@ -15,7 +16,7 @@ from operating_schedule import search_hours, cycle_key, cycle_folder
 from knowledge import save
 from monitor_common import JST, write_json
 from search_rounds import (settings, round_capture, summarize, daily_candidates, aggregate_metrics,
-                           allowed, read, round_records)
+                           allowed, read, round_records, observations)
 from ai_review import AIReviewUnavailable, AIReviewExecutionError, subscription_env
 from search_visibility import summary as visibility_summary
 import brand_service_review
@@ -53,8 +54,8 @@ def daily_ai_json(folder, prompt, schema, config, *, provider=None):
                     raise
                 failure = error
             else:
-                if provider == 'codex':
-                    write_json(folder / 'provider.json', {'provider': 'codex', 'auth': '通常サブスクリプション'})
+                folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+                write_json(folder / 'provider.json', {'provider': 'codex', 'auth': '通常サブスクリプション'})
                 return data
         elif provider == 'codex':
             raise AIReviewUnavailable(detail)
@@ -79,6 +80,57 @@ def daily_ai_json(folder, prompt, schema, config, *, provider=None):
     write_json(folder / 'result.json', data)
     write_json(folder / 'provider.json', {'provider': 'claude', 'auth': 'claude.ai サブスクリプション'})
     return data
+
+
+def both_ai_json(folder, prompt, schema, config):
+    """同じ資料をCodexとClaude Codeへ別々に渡す。片方でも結果がなければ例外とし、単独の判断を残さない。"""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = {provider: pool.submit(daily_ai_json, folder / provider, prompt, schema, config, provider=provider)
+                for provider in ('codex', 'claude')}
+        return {provider: job.result() for provider, job in jobs.items()}
+
+
+def independent_generator(config):
+    """公開文は、改善案を作ったAIとは別のAIが必ず評価する。作成者を確認できなければ公開へ進めない。"""
+    def generate(where, prompt, schema):
+        if where.name != 'review':
+            return daily_ai_json(where, prompt, schema, config)
+        author = (read(where.parent / 'draft' / 'provider.json', {}) or {}).get('provider')
+        if author not in ('codex', 'claude'):
+            raise ValueError('改善案を作ったAIを確認できないため、独立した評価を実行できません')
+        return daily_ai_json(where, prompt, schema, config, provider='claude' if author == 'codex' else 'codex')
+    return generate
+
+
+def both_ready(config):
+    """両方のAIで判断できるときだけ反映へ進む。片方だけの回は候補を残して次の回に続ける。"""
+    return config.get('subscription_only') is True and all(allowed(provider, config)[0] for provider in ('codex', 'claude'))
+
+
+def review_external_sources(root, history, origin, now, slot, config):
+    """他社の原文とCloudflare公式更新を両AIで照合する。失敗は次の回に残し、計測と公開を止めない。"""
+    from cloudflare_review import review_changes
+    from competitor_review import review_round
+    if not both_ready(config):
+        print('他社の原文とCloudflare公式更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
+        return
+    label = 'daily' if slot is None else f'{slot:02d}'
+    judge = lambda where, prompt, schema: both_ai_json(where, prompt, schema, config)
+
+    def competitors():
+        result = review_round(history, now, summarize(history, origin, now.date(), root),
+                              list(observations(history, origin, now.date(), root, days=30)), publication_pages(origin), judge,
+                              history / 'competitor-reviews' / now.date().isoformat() / label)
+        return f'照合 {len(result["sources"])}件・原文なし {len(result["unavailable"])}件・再取得待ち {len(result["retry"])}件'
+
+    def cloudflare():
+        return f'判断 {len(review_changes(history, now, judge, history / "cloudflare-updates" / "reviews" / now.date().isoformat() / label))}件'
+
+    for title, action in (('他社の原文', competitors), ('Cloudflare公式更新', cloudflare)):
+        try:
+            print(f'{title}: {action()}', flush=True)
+        except PUBLICATION_ERRORS as error:
+            print(f'{title}: 両AIの照合が完了せず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
 
 
 def publication_vault(private):
@@ -459,10 +511,9 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
     # 出典や正本の評価、見た目の検収、直近の更新待ちは従来と同じ処理を使う。
     daily = {'analysis': analysis, 'signals': signals, 'settings': config, 'practices': practices,
              'slot': slot, 'login_comparison': observed.get('login_comparisons', []),
-             'generator': lambda where, prompt, schema: daily_ai_json(where, prompt, schema, config)}
-    caller_ready = config.get('subscription_only') is True and (allowed('codex', config)[0] or allowed('claude', config)[0])
+             'generator': independent_generator(config)}
     try:
-        run(origin, day, prepare_only=prepare_only or not caller_ready, daily=daily)
+        run(origin, day, prepare_only=prepare_only or not both_ready(config), daily=daily)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         payload.update(status='failed', detail=f'改善実行の検査失敗（{type(error).__name__}）')
     else:
@@ -568,11 +619,16 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
             review_publications(history, private, origin, now, publications, {}, [], prepare_only=True)
         except PUBLICATION_ERRORS:
             pass  # 取得記録は保存済み。日次の確定集計が揃った回に改めて照合する。
+        if not prepare_only:
+            # 検索集計の失敗は、他社の原文と公式更新の照合に影響しない。
+            review_external_sources(root, history, origin, now, slot, config)
         sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         return 1
     analysis, _ = sync_dashboard(root, history, private, origin, now, do_sync=False)
     result = improve_day(root, history, private, origin, now, analysis, prepare_only=prepare_only, publications=publications, **({'slot': slot} if slot is not None else {}))
     print(result['detail'], flush=True)
+    if not prepare_only:
+        review_external_sources(root, history, origin, now, slot, config)
     _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
     folder = cycle_folder(history, now.date(), slot)
     if folder.is_dir():

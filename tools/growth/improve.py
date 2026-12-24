@@ -17,14 +17,16 @@ from search_visibility import summary as search_visibility_summary
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from public_language import validate_public_copy
-from weekly_readings import ai_json, object_schema, normalize, STRING, TECHNICAL_HEADING_TERMS
+from weekly_readings import object_schema, normalize, STRING, TECHNICAL_HEADING_TERMS
 import editorial_feedback
 import site_consistency
+import competitor_review
 import owner_interview
 from publish_data import publish_data
 from monitor_common import PRIVATE, JST
 from public_checks import fetch
 from operating_schedule import cycle_key
+from public_source import redacted
 
 OVERRIDES = ROOT / 'site/src/data/seo-overrides.json'
 SITE_BRAND = json.loads((ROOT / 'site/src/data/site.json').read_text(encoding='utf-8'))['brand']
@@ -260,6 +262,12 @@ def published_change(item, origin):
         return False
 
 
+def ai_json(folder, prompt, schema):
+    """週次の改善も、改善案を作ったAIとは別のAIが評価する。別のAIを使えない回は例外になり、公開へ進まない。"""
+    from search_cycle import independent_generator, settings
+    return independent_generator(settings(PRIVATE))(folder, prompt, schema)
+
+
 def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, daily=None):
     # 記録の置き場所と「1週1件」は週の終わり（end）で決め、比べる期間は管理画面と同じ確定日（analysis_end）を使う。
     analysis = daily['analysis'] if daily else analyze(origin, analysis_end or end, ga_end)
@@ -469,10 +477,13 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
         if target['scope'] in ('aio','web'):
             generation_context['reason'] = candidate.get('reason', '')
             generation_context['question_id'] = target['question_id']
-            generation_context['observations'] = [{key: observation.get(key) for key in OBSERVATION_KEYS if key != 'official_hit' or key in observation}
+            generation_context['observations'] = [{key: redacted(observation.get(key)) for key in OBSERVATION_KEYS if key != 'official_hit' or key in observation}
                                                   for observation in candidate.get('observations', [])]
         if competitor_findings:
             generation_context['competitor_findings'] = competitor_findings
+        if daily and (adoptions := competitor_review.adoptions_for(HISTORY, path, end)):
+            generation_context['competitor_adoptions'] = adoptions
+            generation_context['competitor_adoptions_rule'] = competitor_review.ADOPTION_RULE
         if candidate.get('brand_description_findings'):
             generation_context['brand_description_findings'] = candidate['brand_description_findings']
         if daily:

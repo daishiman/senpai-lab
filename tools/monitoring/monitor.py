@@ -441,7 +441,8 @@ def run_monitor(settings, report_only, folder, now):
               capture("analytics", "GA4・Search Console日次集計", lambda: analytics_check(now, running, bool(last_ok.get("analytics")), origin)),
               capture("growth", "アクセス分析・継続改善", growth_check),
               capture("browser", "ブラウザー操作・アニメーション", lambda: browser_check(settings, state, folder, now, local))]
-    checks.extend(capture(f'contact-{mode}', label, lambda: contact_job_check(mode, now))
+    # 数分かかるブラウザー点検の間も連携は更新される。開始時刻と比べると、正常な更新を未来の記録と誤る。
+    checks.extend(capture(f'contact-{mode}', label, lambda: contact_job_check(mode, datetime.now(JST)))
                   for mode, (_, label) in CONTACT_JOBS.items())
     if knowledge:
         checks.append(knowledge)

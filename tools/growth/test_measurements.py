@@ -72,9 +72,10 @@ class MeasurementsTest(unittest.TestCase):
         self.assertEqual([row['date'] for row in attempts], ['2026-12-18', '2026-12-17', '2026-12-16'])
         self.assertEqual(call.call_args_list[0].args[0], ['daily', '--date', '2026-12-18', '--source', 'ga4'])
         self.assertEqual(call.call_args_list[1].args[0], ['daily', '--date', '2026-12-17'])
-        with patch.object(m.subprocess, 'call', side_effect=[0, 3]) as call:
+        with patch.object(m.subprocess, 'call', side_effect=[0, 3, 0, 4, 0]) as call:
             code, attempts = m.backfill(ROOT, self.history, ORIGIN, self.config, NOW, ['daily'], search_only=True)
-        self.assertEqual((code, len(attempts)), (3, 2))
+        # 途中の失敗を越えて残りの日を復旧し、2回目の失敗で次の実行に回す。
+        self.assertEqual((code, [row['exit_code'] for row in attempts]), (3, [0, 3, 0, 4]))
         self.assertEqual(call.call_args_list[0].args[0][-2:], ['--source', 'search'])
         config = {**self.config, 'measurement_started_on': '2026-12-19'}
         with patch.object(m.subprocess, 'call', return_value=0) as call:

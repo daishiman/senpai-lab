@@ -25,7 +25,9 @@ Cloudflareの新機能、仕様・提供条件、料金改定を既存の日次�
 3. 公開コンテンツや検査処理・運用規約に改善が必要なら、既存のコードと検査を再利用して変更し、相互レビューと検収を通す。Cloudflare側の変更が必要な場合も、既に許可された範囲なら適用して直後の公開検査まで行う。利用者の判断が必要な追加料金、学習方針・外部への統計共有・未付与権限、DNS・認証の変更は理由と解消条件を記録する。
 4. 対象の版・設定値・日時と、公開前の検査、本番HTTP・検索可読性・管理/APIの拒否・キャッシュ禁止・配信版の一致、次回監視・AIOの再観測を保存する。検査に失敗したら未完了のまま再評価する。期待効果と実測を分け、検索順位やAIの推薦を保証しない。
 
-判断は `knowledge/local/cloudflare-updates/decisions/<changesと同じID>.json` に保存する。差分は過去の記録を維持する。`state` は `pending`（判断前）、`planned`（適用・検収待ち）、`defer`（条件待ち）、`not-applicable`（根拠付き対象外）、`verified`（適用・検収済み）。費用や権限が未確定ならその状態と確認手順を書く。例は以下。
+判断は `knowledge/local/cloudflare-updates/decisions/<changesと同じID>.json` に保存する。差分は過去の記録を維持する。`state` は `pending`（判断前）、`planned`（適用・検収待ち）、`defer`（条件待ち）、`disputed`（CodexとClaudeの判断が不一致、または有料・費用不明）、`not-applicable`（根拠付き対象外）、`verified`（適用・検収済み）。費用や権限が未確定ならその状態と確認手順を書く。
+
+2026年12月24日以降の判断は、CodexとClaudeがそれぞれ独立に行い、両者の結論と根拠を `reviewers` に残す（本人指示。片方のAIだけで判断しない）。未判断の差分は `tools/growth/cloudflare_review.py` が毎回の検索の後に最大8件ずつ照合し、両者とも対象外なら `not-applicable`、両者とも採用で無料なら `planned`、それ以外は `disputed` にする。`planned` は無料の範囲で適用・検収してから `verified` にする。例は以下。
 
 ```json
 {
@@ -34,6 +36,10 @@ Cloudflareの新機能、仕様・提供条件、料金改定を既存の日次�
   "reason": "現状との差分・適用判断・保留理由・再確認条件",
   "cost_evidence": "公式価格のURL、取得日時、現在のプランと費用条件",
   "access_evidence": "現在の設定値・ゾーン状態・権限の証拠（秘密値を含めない）",
+  "reviewers": {
+    "codex": {"verdict": "adopt / not-applicable / verified", "evidence": "独立した判断の根拠"},
+    "claude": {"verdict": "adopt / not-applicable / verified", "evidence": "独立した判断の根拠"}
+  },
   "applied_version": "適用したコミット・設定の安全な識別値（未適用なら空文字）",
   "verification": [
     {"result": "pending", "evidence": "実行した/予定する既存検査のファイル・結果・公開URL・日時"}
@@ -41,7 +47,7 @@ Cloudflareの新機能、仕様・提供条件、料金改定を既存の日次�
 }
 ```
 
-`verified` は適用版・費用・権限根拠と成功した検査が揃った場合、`not-applicable` は確認日時、理由、費用・権限の根拠がある場合に完了扱いにする。それ以外は次週も表示する。
+`verified` は適用版・費用・権限根拠と成功した検査が揃った場合、`not-applicable` は確認日時、理由、費用・権限の根拠がある場合に完了扱いにする。どちらも2026年12月24日以降の判断では、結論に合う両AIの判断と根拠が必要になる。それ以外は次週も表示する。
 
 ## 検収対象の正本と検索登録
 

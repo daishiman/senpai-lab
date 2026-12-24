@@ -11,6 +11,7 @@ from aio_observations import free_name
 from aio_quality import evaluate
 from knowledge import write_json
 from ai_review import ai_review_failure
+from public_source import redact
 from monitor_common import JST
 
 
@@ -89,7 +90,7 @@ def record_for_review(record, origin):
     if quality['coverage'] != 'complete' or quality.get('confounded'):
         return None
     return {'observation_id': quality['observation_id'], 'provider': record.get('AI'),
-            'question': record.get('質問'), 'answer': record['回答'], 'quality': quality,
+            'question': record.get('質問'), 'answer': redact(record['回答']), 'quality': quality,
             'observed_at': record.get('取得終了') or record.get('取得開始')}
 
 
@@ -156,6 +157,18 @@ def read_report(history, day):
         return report if isinstance(report, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def reviewed_reports(history, day):
+    """同じ日に作り直した評価も含め、確定した評価を古い版から順に返す。最後が現行の評価。"""
+    current = read_report(history, day)
+    reports = []
+    for path in report_path(history, day).parent.glob('reviewed-*.json'):
+        archived = json.loads(path.read_text(encoding='utf-8'))
+        if archived.get('input_version') != current.get('input_version'):
+            reports.append(archived)
+    reports.sort(key=lambda report: report.get('reviewed_at') or '')
+    return [report for report in (*reports, current) if report.get('status') == 'reviewed']
 
 
 def pricing_facts(root):
