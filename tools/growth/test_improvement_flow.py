@@ -206,6 +206,32 @@ class ImprovementFlowTest(unittest.TestCase):
             self.assertEqual('"ranking_page_gaps_rule"' in prompt,bool(found))
             self.assertEqual('対象者を示す' in prompt,bool(found))
 
+    def test_points_from_top_pages_reach_generation_and_the_decision_is_recorded(self):
+        points=[{'id':'20261213-1','field':'description','change':'進め方を先に伝える','evidence':self.quote}]
+        skip={'decision':'skip','reason':'すでに伝わっている','top_page_points':[]}
+        for proposal,used,state in (({**self.proposal,'top_page_points':['20261213-1','知らない点']},['20261213-1'],'updated'),(skip,[],'skipped')):
+            generated=unittest.mock.Mock(side_effect=[proposal,self.review])
+            daily={'analysis':self.analysis,'signals':[],'settings':{'subscription_only':True},'generator':generated}
+            with self.subTest(state=state),patch('improve.publish_data'),patch.object(improve.daily_top_pages,'points_for',return_value=points) as points_for:
+                self.status_file.unlink(missing_ok=True)
+                self.overrides.write_text('{}')
+                improve.run(self.origin,self.end,daily=daily)
+                self.assertEqual(points_for.call_args.args,(self.history,self.path,self.end))
+                self.assertIn('進め方を先に伝える',generated.call_args_list[0].args[1])
+                self.assertEqual(self.status(),state)
+                self.assertEqual(json.loads(self.status_file.read_text())['top_page_points'],{'given':['20261213-1'],'used':used})
+
+    def test_unchanged_intro_is_kept_instead_of_failing_the_round(self):
+        intro='仕事の流れと、仕組みに必要な確認項目を整理し、実際に業務を進める際の仕上がりを確かめながら改善方法を考えます。'
+        self.overrides.write_text(json.dumps({self.path:{'intro':intro}}))
+        generated=unittest.mock.Mock(side_effect=[{**self.proposal,'intro':intro},self.review])
+        daily={'analysis':self.analysis,'signals':[],'settings':{'subscription_only':True},'generator':generated}
+        with patch('improve.publish_data') as publish:
+            improve.run(self.origin,self.end,daily=daily)
+        self.assertEqual(self.status(),'updated')
+        self.assertIn('current_intro',generated.call_args_list[0].args[1])
+        self.assertEqual(publish.call_args.args[2][self.path]['intro'],intro)
+
     def test_daily_effect_waits_for_real_publication_and_full_period(self):
         old=self.history/'improvements'/self.end.isoformat()/'status.json'
         old.parent.mkdir(parents=True)
