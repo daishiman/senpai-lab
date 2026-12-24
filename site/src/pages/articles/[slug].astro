@@ -9,6 +9,7 @@ import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
+import PublishingEntries from '../../components/PublishingEntries.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
 import { articleLink, articlePath, articles, sectionSources, sectionInlineSources } from '../../data/articles'
 import { nextReadings } from '../../data/content-journey'
@@ -17,7 +18,7 @@ import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/wor
 import { getFaqGroup } from '../../data/faq'
 import Base from '../../layouts/Base.astro'
 import { canonicalUrl, pageOverrides, person, servicePath, site } from '../../lib/site-data'
-import { youtubeExternalLink } from '../../lib/youtube'
+import { youtubeExternalLink, youtubeVideo } from '../../lib/youtube'
 
 export function getStaticPaths() {
   return articles.map(article => ({ params: { slug: article.slug }, props: { article } }))
@@ -51,6 +52,19 @@ const additionalSources = resolveEvidenceSources(article.references, article.sou
   .filter(source => !contextualUrls.has(source.url))
   .map(source => ({ ...source, label: articleEvidenceLabel(source) }))
 const citations = resolveEvidenceSources(article.references, [...(article.sources ?? []), ...contextualSources])
+// 節の出典は該当箇所を示し、末尾では元の動画・noteを最初から見られるように1件ずつ並べる。
+const originals = (article.showOriginals ? citations : []).map(source => {
+  const video = youtubeVideo(source.url)
+  return {
+    channel: video ? 'youtube' as const : source.url.startsWith('https://note.com/') ? 'note' as const : undefined,
+    title: source.originalTitle ?? source.label.split('｜').slice(1).join('｜'),
+    url: video ? `https://www.youtube.com/watch?v=${video.id}` : source.url,
+    publishedAt: source.publishedAt,
+  }
+})
+const originalGroups = (['youtube', 'note'] as const).map(channel => ({
+  channel, posts: [...new Map(originals.filter(post => post.channel === channel).map(post => [post.url, post])).values()],
+})).filter(group => group.posts.length > 0)
 const contextualLinks = new Set(article.sections.flatMap(section => (section.relatedArticles ?? []).map(articlePath)))
 const next = nextReadings(article)
 const nextPaths = new Set(next.map(item => articlePath(item.slug)))
@@ -130,6 +144,10 @@ const entity = {
         <h2 id="article-evidence">関連する動画・記事・資料</h2>
         <EvidenceLinks sources={additionalSources} compact officialTitles />
       </section>}
+      {originalGroups.length > 0 && <section class="article-originals" aria-labelledby="article-originals">
+        <h2 id="article-originals">この記事のもとになった動画・note</h2>
+        {originalGroups.map(group => <PublishingEntries {...group} />)}
+      </section>}
       {faq && <FaqSection group={faq} title="よくある質問" />}
       <section class="reading-consultation" aria-labelledby="article-consultation">
         <h2 id="article-consultation">自分の場合を相談してみる</h2>
@@ -192,6 +210,10 @@ const entity = {
   .reading-points { max-width: calc(var(--prose-measure) + 1.4rem); padding-inline-start: 1.4rem; margin-top: .8rem; }
   .reading-points li + li { margin-top: .45rem; }
   .reading-body :global(.activity-photo) { max-width: 36rem; margin-block: 1.2rem; }
+  /* 動画とnoteの一覧を、狭い画面でも同じ画像幅で1つにつなげる。 */
+  .article-originals { container-type: inline-size; }
+  .article-originals :global(.publishing-entries) { margin-bottom: 0; }
+  .article-originals :global(.publishing-entries + .publishing-entries li:first-child) { border-top: 0; }
   .reading-consultation { background: var(--surface-alt); padding-inline: var(--space-card); border-radius: .75rem; margin-block: 1rem; }
   .reading-consultation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; margin-top: .6rem; }
   .next-readings { list-style: none; padding: 0; margin: 0; }

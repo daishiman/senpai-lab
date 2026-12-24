@@ -11,6 +11,10 @@ const words = new Intl.Segmenter('ja', { granularity: 'word' })
 /** 日本語の文節候補を使い、単語の内部にある候補は結合する。原文は変更しない。 */
 export function phraseSegments(text: string): string[] {
   const wordBoundaries = new Set([...words.segment(text)].map(word => word.index))
+  // 「3か月」のような期間・場所の数え方は、辞書が途中で区切っても離さない。
+  for (const { index, 0: count } of text.matchAll(/[0-9０-９]+[かカヶヵ][月所国年]/gu)) {
+    for (let inside = index + 1; inside < index + count.length; inside++) wordBoundaries.delete(inside)
+  }
   wordBoundaries.add(text.length)
   const phrases = parser.parse(text)
   if (phrases.join('') !== text) return [text]

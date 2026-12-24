@@ -114,6 +114,32 @@ class OpenItemsTest(unittest.TestCase):
         self.assertNotIn('improvement:ctr-1', self.open())
         self.assertEqual(self.resolution('improvement:ctr-1'), 'withdrawn')
 
+    def test_approved_article_draft_stays_open_until_its_release_is_merged(self):
+        sources = {'note:/a/n/b': {'title': '題名', 'url': 'https://note.com/a/n/b', 'evidence_version': 'v'}}
+        record = owner_interview.request(self.history, 'weekly-article', '2026-12-24', '読みもの', {
+            'services': ['ai-adoption'], 'article_targets': {}, 'sources': sources, 'business_version': 'v'})
+        draft = {'decision': 'publish', 'service': 'ai-adoption', 'target': None, 'title': '題名'}
+        def approve():
+            return owner_interview.record_answers(self.history, record['id'], {
+                'approved': True, 'confirmation': '本人が原稿を確認', 'answers': dict.fromkeys(record['questions'], '回答'),
+                'public_answer_keys': ['intent'], 'public_scope': {'service': 'ai-adoption', 'article_target': None,
+                                                                  'sources': list(sources), 'description': '原稿', 'draft': draft}})
+        approve()
+        key = f'draft:{record["id"][:12]}'
+        self.assertEqual(self.open()[key]['owner'], 'wait')
+        status = self.history / 'readings/2026-12-24/status.json'
+        later = (datetime.now(JST) + timedelta(minutes=1)).isoformat()
+        for row, owner in (({'status': 'failed', 'attempts': 1}, 'auto'), ({'status': 'failed', 'attempts': 3}, 'owner'),
+                           ({'status': 'rejected'}, 'owner'), ({'status': 'updated'}, 'auto')):
+            put(status, {**row, 'detail': '結果', 'interview_id': record['id'], 'recorded_at': later})
+            self.assertEqual(self.open()[key]['owner'], owner, row)
+        release = {'status': 'submitted', 'interview_authorizations': {'a': {'interview_id': record['id']}}}
+        put(self.history / 'releases/2026-12-27.json', release)
+        self.assertIn(key, self.open())
+        put(self.history / 'releases/2026-12-27.json', {**release, 'mergedAt': '2026-12-27T00:00:00Z'})
+        self.assertNotIn(key, self.open())
+        self.assertEqual(self.resolution(key), 'done')
+
     def test_extra_item_is_kept_until_explicitly_cleared(self):
         extra = {'deploy': open_items.entry('owner', '反映', '旧版', '統合する')}
         self.assertIn('deploy', self.open(extra=extra))

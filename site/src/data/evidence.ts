@@ -468,7 +468,7 @@ export function articleEvidenceLabel(source: EvidenceSource) {
   const media = source.label.split('｜')[0]
   const video = youtubeVideo(source.url)
   const context = source.label.split('｜').slice(1).join('｜')
-  const chapter = video?.timestamp && context ? ` ／ ${context}` : ''
+  const chapter = video?.timestamp && context && !title.startsWith(context) ? ` ／ ${context}` : ''
   return `${media}｜${title}${chapter}`
 }
 
@@ -479,6 +479,7 @@ export interface EvidenceSource {
   label: string
   url: string
   originalTitle?: string
+  publishedAt?: string
 }
 
 // 本文の出典表示と構造化データで、同じ公開URLを一度だけ使用する。

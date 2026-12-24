@@ -471,6 +471,74 @@ class WeeklyIntegrationTest(unittest.TestCase):
             self.assertNotIn('非公開の確認経緯', prompt)
         self.assert_no_publish()
 
+    def approve_draft(self):
+        """本人が原稿を読んで公開を許可した状態を作る。"""
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        history = self.repo / 'knowledge/local'
+        request = weekly.owner_interview.list_requests(history)[0]
+        self.request_id = request['id']
+        return self.record_approval()
+
+    def record_approval(self, confirmation='本人が原稿を確認'):
+        return weekly.owner_interview.record_answers(self.repo / 'knowledge/local', self.request_id, {
+            'approved': True, 'confirmation': confirmation, 'public_answer_keys': ['intent'],
+            'answers': {key: '確認済み' for key in weekly.owner_interview.QUESTIONS},
+            'public_scope': {'service': self.draft['service'], 'article_target': None, 'sources': ['youtube:12345678901'],
+                             'description': '本人が読んだ原稿', 'draft': self.draft}})
+
+    def test_approved_draft_is_reviewed_and_published_without_rewriting(self):
+        self.approve_draft()
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual([call.args[2].parent.name for call in self.ai.call_args_list], ['review'])
+        published = self.read_json(self.readings)[0]
+        self.assertEqual([published[key] for key in ('title', 'description', 'coreMessage')],
+                         [self.draft[key] for key in ('title', 'description', 'coreMessage')])
+        self.assertEqual([(row['title'], *row['paragraphs']) for row in published['sections']],
+                         [(row['title'], row['paragraph']) for row in self.draft['sections']])
+        # 記事の末尾で元の動画・noteを案内するため、公開日も残す。
+        self.assertEqual({row['publishedAt'] for row in published['sources']}, {'2026-12-06T15:00:00+00:00'})
+        self.assertEqual(self.read_json(self.run_dir / 'draft/result.json'), self.draft)
+
+    def test_approved_draft_survives_the_next_period_and_changed_sources(self):
+        self.approve_draft()
+        self.note_page = self.note_page.replace(self.QUOTE, '公開後に追記した文です。' + self.QUOTE, 1)
+        with patch.object(weekly, 'week_end', return_value=weekly.date(2026, 12, 21)):
+            self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual(self.read_json(self.readings)[0]['weekEnd'], self.END)
+
+    def test_rejected_draft_returns_to_the_owner_without_another_attempt(self):
+        self.approve_draft()
+        self.review['passed'] = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('rejected')['interview_id'], self.request_id)
+        self.assertEqual(self.read_json(self.run_dir / 'attempt.json')['result'], 'rejected')
+        self.assert_no_publish()
+        self.review['passed'] = True
+        with patch.object(weekly.article_queue, 'article_period', return_value=(weekly.date(2026, 12, 7), weekly.date(2026, 12, 14))):
+            self.assertEqual(self.run_weekly(), 0)
+        self.ai.assert_called_once()
+        self.assert_no_publish()
+        # 本人が改めて許可した版は、前の評価を残して処理する。
+        self.record_approval('直した原稿を本人が確認')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual(len(list((self.run_dir / 'attempt-history').iterdir())), 1)
+
+    def test_unfinished_review_is_retried_up_to_the_limit(self):
+        self.approve_draft()
+        self.source_review.side_effect = weekly.AIReviewUnavailable('照合が終わっていない')
+        with patch.object(weekly.article_queue, 'article_period', return_value=(weekly.date(2026, 12, 7), weekly.date(2026, 12, 14))):
+            for count in range(1, weekly.article_queue.ATTEMPTS + 1):
+                self.assertEqual(self.run_weekly(), 1)
+                saved = self.assert_status('failed')
+                self.assertEqual((saved['attempts'], saved['interview_id']), (count, self.request_id))
+            self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.source_review.call_count, weekly.article_queue.ATTEMPTS)
+        self.assert_no_publish()
+
     def test_article_outside_owner_scope_is_not_published(self):
         self.interview_auto_answer = False
         self.assertEqual(self.run_weekly(), 0)

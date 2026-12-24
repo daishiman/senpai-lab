@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT / 'tools/aio'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 import editorial_feedback
 import site_consistency
+import article_queue
 import owner_interview
 from public_language import prohibited_terms, validate_public_copy, has_personal_revenue_goal
 from ai_review import AIReviewUnavailable, AIReviewExecutionError, included_allowance, codex_run
@@ -379,7 +380,8 @@ def source_reference(source, quote):
                 url += ('&' if '?' in url else '?') + f't={seconds}s'
                 identifier += f'-t{seconds}'
                 break
-    return {'id': identifier, 'label': source_label(source), 'url': url, 'originalTitle': source['title']}
+    return {'id': identifier, 'label': source_label(source), 'url': url, 'originalTitle': source['title'],
+            **({'publishedAt': source['publishedAt']} if source.get('publishedAt') else {})}
 
 
 def validate_draft(draft, sources, context, end, recorded, *, start=None):
@@ -451,7 +453,15 @@ def review_passed(result, rules):
             and editorial_feedback.review_passed(result, rules))
 
 
-def review_section_sources(run, record, sources):
+def set_aside(folder):
+    """以前の試行を消さずに残し、同じ回の再実行を妨げない。"""
+    number = 1
+    while folder.with_name(f'{folder.name}-attempt-{number}').exists():
+        number += 1
+    folder.rename(folder.with_name(f'{folder.name}-attempt-{number}'))
+
+
+def review_section_sources(run, record, sources, retry=False):
     """公開前に原文と各節を3者で独立照合する。原文や評価は公開データに含めない。"""
     from evidence_review import start, wait_for, summarize
     references = {source['id']: source for source in record['sources']}
@@ -468,9 +478,14 @@ def review_section_sources(run, record, sources):
     corpus = run / 'source-corpus.json'
     write_json(corpus, {'schemaVersion': 1, 'sources': originals, 'claims': claims})
     result_dir = run / 'source-review'
+    if (result_dir / 'corpus.json').is_file() and (result_dir / 'corpus.json').read_bytes() != corpus.read_bytes():
+        set_aside(result_dir)
     start(corpus, result_dir)
     wait_for(result_dir, timeout=1200)
     report = summarize(result_dir)
+    # 判定がそろわなかっただけの原稿は、不合格と区別して次の回に続ける。
+    if retry and not all(row['ok'] for row in report['status'].values()):
+        raise AIReviewUnavailable('Claude Code・Codex・Grokの出典照合が終わっていません。次の回に続けます')
     return report['counts']['supported'] == len(claims) and all(row['ok'] for row in report['status'].values())
 
 
@@ -479,11 +494,7 @@ def ai_json(folder, prompt, schema):
     if not permitted:
         raise AIReviewUnavailable(detail)
     if folder.is_dir() and any(folder.iterdir()):
-        # 途中で失敗した試行を消さずに残し、同じ回の再実行を妨げない。
-        number = 1
-        while folder.with_name(f'{folder.name}-attempt-{number}').exists():
-            number += 1
-        folder.rename(folder.with_name(f'{folder.name}-attempt-{number}'))
+        set_aside(folder)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     # 公開用コピーの記録はシンボリックリンク先にある。Codexの隔離環境は途中のリンクをたどれないため実体を渡す。
     folder = folder.resolve()
@@ -590,7 +601,9 @@ def main():
             print(reason, file=sys.stderr)
             return 1
     else:
-        end = week_end(today)
+        # 準備だけの照合は今の期間を見る。公開の処理は、本人が確認した原稿が残っていれば先に終える。
+        end = (week_end(today) if args.prepare_only else
+               article_queue.next_end(today, ROOT / 'knowledge/local', existing_records(), PRIVATE))
     start, end = article_period(end)
     folder = PRIVATE / 'weekly-readings'
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -653,7 +666,8 @@ def main():
         if not verifying and not separate_preparation and candidates and not (missing and not case_led):
             article_targets = dict(re.findall(r"slug: '([^']+)',\s*draftedOn: '[^']+',\s*(?:revisedOn: '[^']+',\s*)?topic: '[^']+',\s*service: '([^']+)'", context['articles']))
             article_targets.update({row['slug']: row['service'] for row in context['weekly'] if not row.get('target')})
-            interview = owner_interview.request(ROOT / 'knowledge/local', 'weekly-article', end.isoformat(), '公開一次情報から、相談者が意思決定に使える読みものを作成する。', {
+            # 本人が原稿まで確認した期間は、出典や事業情報の版が変わっても同じ質問を出し直さない。内容は評価で照合し直す。
+            interview = article_queue.approved_drafts(ROOT / 'knowledge/local').get(end.isoformat()) or owner_interview.request(ROOT / 'knowledge/local', 'weekly-article', end.isoformat(), '公開一次情報から、相談者が意思決定に使える読みものを作成する。', {
                 'period_start': start.isoformat(), 'theme': context['campaign_theme'], 'services': SERVICES,
                 'article_targets': article_targets,
                 'sources': {source['key']: {'title': source['title'], 'url': source['url'], 'evidence_version': owner_interview.fingerprint(source['text'])} for source in candidates},
@@ -686,7 +700,10 @@ def main():
         scope = owner_context['public_scope']
         interview_version = owner_interview.publication_version(interview, owner_context)
         candidates = [source for source in candidates if source['key'] in scope['sources']]
-        context['owner_interview'] = owner_context
+        approved_draft = scope.get('draft')
+        # 原稿は評価の入力に別に入るため、本人回答の側では重ねて渡さない。
+        context['owner_interview'] = {**owner_context, 'public_scope': {key: value for key, value in scope.items() if key != 'draft'}}
+        attempts = 1
         model_sources = [{key: value for key, value in source.items() if key != 'vaultPath'} for source in candidates]
         try:
             config = PRIVATE / 'analytics.json'
@@ -698,17 +715,34 @@ def main():
             if attempt.exists():
                 prior = read_json_object(attempt)
                 # 実行途中の撤回・変更で保留された場合だけ、改めて本人が確認した版を実行する。
-                if (not state.get('interview_reapproval_required') or not prior.get('interview_version')
-                        or prior['interview_version'] == interview_version):
+                same = prior.get('interview_version') == interview_version
+                if approved_draft and same and not article_queue.settled(run, interview_version):
+                    attempts = prior.get('attempts', 1) + 1
+                elif same or not prior.get('interview_version') or not (approved_draft or state.get('interview_reapproval_required')):
                     print('同じ編集期間のAI試行済み。結果を確認してください。')
                     return 0
-                owner_interview.archive_attempt(run, prior['interview_version'])
+                else:
+                    owner_interview.archive_attempt(run, prior['interview_version'])
             permitted, detail = included_allowance()
             if not permitted:
-                record_status(run, {'status': 'pending', 'detail': detail})
+                record_status(run, {'status': 'pending', 'detail': (article_queue.WAITING_REVIEW if approved_draft else '') + detail})
                 return 0
-            write_json(attempt, {'at': now.isoformat(), 'interview_version': interview_version})
-            draft = ai_json(run / 'draft', DRAFT_INSTRUCTION + '\n' + payload, DRAFT_SCHEMA)
+            trial = {'at': now.isoformat(), 'interview_version': interview_version, 'attempts': attempts}
+            write_json(attempt, trial)
+
+            def reject(status):
+                # 不合格はこの許可での結論。状態記録が上書きされても、同じ原稿を評価し直さない。
+                write_json(attempt, {**trial, 'result': 'rejected'})
+                record_status(run, {'status': 'rejected', **status, **({'interview_id': interview['id']} if approved_draft else {})})
+                return 0
+
+            if approved_draft:
+                # 本人が読んで許可した文章を、AIに書き直させず、そのまま評価する。
+                draft = approved_draft
+                (run / 'draft').mkdir(mode=0o700, parents=True, exist_ok=True)
+                write_json(run / 'draft/result.json', draft)
+            else:
+                draft = ai_json(run / 'draft', DRAFT_INSTRUCTION + '\n' + payload, DRAFT_SCHEMA)
             if draft.get('decision') == 'publish' and (draft.get('service') != scope['service'] or draft.get('target') != scope['article_target']):
                 raise ValueError('本人が確認したサービスまたは記事掲載先の範囲を外れています')
             record = validate_draft(draft, candidates, context, end, now.date(), start=start)
@@ -721,11 +755,9 @@ def main():
             review = ai_json(run / 'review', REVIEW_INSTRUCTION + '\n' + editorial_feedback.REVIEW_INSTRUCTION + '\n' + site_consistency.INSTRUCTION + '\n'
                              + json.dumps(review_input, ensure_ascii=False), site_consistency.review_schema(editorial_feedback.review_schema(REVIEW_SCHEMA, rules), context['site_pages']))
             if not review_passed(review, rules) or not site_consistency.passed(review, context['site_pages']):
-                record_status(run, {'status': 'rejected', 'detail': review.get('reason', '独立評価不合格'), 'checks': review.get('checks', {}), 'feedback_checks': review.get('feedback_checks', {}), 'site_consistency': review.get('site_consistency', {})})
-                return 0
-            if not review_section_sources(run, record, selected):
-                record_status(run, {'status': 'rejected', 'detail': 'Claude Code・Codex・Grokの出典照合が揃うまで掲載を保留', 'checks': review['checks'], 'feedback_checks': review['feedback_checks']})
-                return 0
+                return reject({'detail': review.get('reason', '独立評価不合格'), 'checks': review.get('checks', {}), 'feedback_checks': review.get('feedback_checks', {}), 'site_consistency': review.get('site_consistency', {})})
+            if not review_section_sources(run, record, selected, bool(approved_draft)):
+                return reject({'detail': 'Claude Code・Codex・Grokの出典照合が揃うまで掲載を保留', 'checks': review['checks'], 'feedback_checks': review['feedback_checks']})
             if any(context[key] != value for key, value in business_context().items()):
                 raise ValueError('事業方針の正本が評価中に変更されたため再評価が必要です')
             if context['publication_holds'] != owner_interview.publication_holds(ROOT / 'knowledge/local'):
@@ -743,7 +775,7 @@ def main():
             record_status(run, {'status': 'pending', 'detail': str(error), 'interview_id': interview['id'],
                                 'pending_reason': owner_interview.OWNER_CONFIRMATION, 'interview_reapproval_required': True})
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-            record_status(run, {'status': 'failed', 'detail': str(error)})
+            record_status(run, {'status': 'failed', 'detail': str(error), **({'interview_id': interview['id'], 'attempts': attempts} if approved_draft else {})})
             print(f'週次読みものの確認失敗: {error}', file=sys.stderr)
             return 1
     return 0

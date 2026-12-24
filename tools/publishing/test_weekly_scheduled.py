@@ -291,6 +291,8 @@ class WeeklyScheduledTest(unittest.TestCase):
         history.mkdir(parents=True)
         today = history / '2026-12-24.json'
         today.write_text('{}')
+        private = base / 'private'
+        self.enterContext(patch.object(weekly, 'PRIVATE', private))
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
              patch.object(weekly, 'merge_article_pr', return_value=False) as merge, patch.object(weekly.subprocess, 'run') as run, \
@@ -302,6 +304,9 @@ class WeeklyScheduledTest(unittest.TestCase):
             self.assertIn('weekly', run.call_args.args[0])
             pages.assert_called_once()
         today.unlink()
+        status = private / 'weekly-readings/2026-12-24/status.json'
+        status.parent.mkdir(parents=True)
+        status.write_text('{"status": "pending"}')
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
              patch.object(weekly, 'merge_article_pr') as merge, patch.object(weekly.subprocess, 'run') as run, \
@@ -313,6 +318,38 @@ class WeeklyScheduledTest(unittest.TestCase):
         with patch.object(weekly, 'synchronize', side_effect=ValueError('not clean')), \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
             self.assertEqual(weekly.main(), 1)
+
+    def run_main(self, day, allowance=(True, '利用可'), waiting=None):
+        base = Path(self.temp.name)
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'PRIVATE', base / 'private'), \
+             patch.object(weekly, 'synchronize'), patch.object(weekly, 'prepare_pages'), \
+             patch.object(weekly, 'datetime', wraps=datetime) as current, \
+             patch.object(weekly, 'included_allowance', return_value=allowance), \
+             patch.object(weekly.article_queue, 'waiting_draft', return_value=waiting), \
+             patch.object(weekly.subprocess, 'run') as run, \
+             patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
+            current.now.return_value = datetime(2026, 12, day, 8, tzinfo=weekly.JST)
+            self.assertEqual(weekly.main(), 0)
+        return run
+
+    def test_approved_draft_runs_on_any_day_and_waiting_for_allowance_is_not_a_failure(self):
+        base = Path(self.temp.name)
+        for end in ('2026-12-24', '2026-12-27'):
+            status = base / 'private/weekly-readings' / end / 'status.json'
+            status.parent.mkdir(parents=True)
+            status.write_text('{"status": "pending"}')
+        self.run_main(25).assert_not_called()
+        record = {'id': 'a' * 64, 'target': '2026-12-24'}
+        self.run_main(25, (False, '利用枠の回復待ち'), record).assert_not_called()
+        for folder in (base / 'private/weekly-readings', base / 'knowledge/local/readings'):
+            saved = json.loads((folder / '2026-12-24/status.json').read_text())
+            self.assertEqual((saved['status'], saved['interview_id']), ('pending', record['id']))
+            self.assertIn('利用枠の回復待ち', saved['detail'])
+            self.assertNotIn('pending_reason', saved)
+        self.run_main(28, waiting=record).assert_called_once()
+
+    def test_period_missed_on_its_due_day_is_started_the_next_day(self):
+        self.run_main(25).assert_called_once()
 
     def test_does_not_publish_another_article_on_recovery_day(self):
         base = Path(self.temp.name)

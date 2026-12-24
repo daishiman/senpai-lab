@@ -635,6 +635,8 @@ interface Article {
   sections: ArticleSection[]
   references: EvidenceId[]
   sources?: EvidenceSource[]
+  /** 本人の動画・noteをもとにした読みもの。末尾に元の発信をまとめて案内する。 */
+  showOriginals?: true
   faq?: string
   relatedLinks?: { href: string; label: string }[]
 }
@@ -675,7 +677,7 @@ for (const reading of weeklyReadings as WeeklyReading[]) {
     articles.unshift({
       slug: reading.slug, title: reading.title, description: reading.description,
       coreMessage: reading.coreMessage, topic: reading.topic, service: reading.service, draftedOn: reading.draftedOn,
-      sections: reading.sections, references: [], sources: reading.sources, faq,
+      sections: reading.sections, references: [], sources: reading.sources, showOriginals: true, faq,
     })
   }
 }
