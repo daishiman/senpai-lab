@@ -43,7 +43,7 @@ def web_quality(record, origin):
     data = json.dumps([origin, record], ensure_ascii=False, sort_keys=True)
     sources = [{'url': row['url'], 'official': is_official(row['url'], origin), 'role': 'search_result',
                 'source_kind': 'first_party' if is_official(row['url'], origin) else 'external',
-                'verification': 'unreviewed', 'position': position,
+                'verification': 'unreviewed', 'position': position, **({'page_confirmed': False} if row.get('page_confirmed') is False else {}),
                 'material_tokens': material_tokens(str(row.get('title', '')))}
                for position, row in enumerate(record.get('results', []), 1) if isinstance(row, dict) and isinstance(row.get('url'), str)]
     return {'coverage': 'complete' if record.get('status') == 'observed' and sources else 'missing',
@@ -137,7 +137,8 @@ def candidates_for_observation(row):
     if row['kind'] == 'web':
         if not row.get('buyer_query') or question_profile(row)['branded']:
             return []
-        return [source for source in row.get('web_sources', []) if not source['official'] and source['position'] <= 5]
+        return [source for source in row.get('web_sources', []) if not source['official'] and source['position'] <= 5
+                and source.get('page_confirmed') is not False]
     quality = row.get('quality', {})
     if (quality.get('coverage') != 'complete' or quality.get('branded') or quality.get('confounded')
             or quality.get('mention') is not False or quality.get('question_kind') not in ('discovery', 'comparison')):

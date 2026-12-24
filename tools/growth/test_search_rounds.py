@@ -542,6 +542,18 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertTrue(row['target_hit'])
         self.assertEqual(row['citation_position'], 2)
 
+    def test_unconfirmed_page_is_not_reported_as_another_page(self):
+        """公式サイトの表示は数え、どのページかを読めない回は対象ページ外と断定しない。"""
+        sid = 'S139'
+        row = r.web_result(sid, self.web[sid]['検索語'], 'google-local', [{'url': ORIGIN + '/', 'link': 'a', 'title': '公式', 'page_confirmed': False}], ORIGIN, NOW.isoformat())
+        self.assertEqual((row['official_link_observed'], row['first_position']), (True, 1))
+        self.assertIs(row['results'][0]['page_confirmed'], False)
+        sources = r.web_quality({**row, 'results': [{'url': 'https://example.com/', 'title': '他社', 'page_confirmed': False}]}, ORIGIN)['source_urls']
+        from aio_competitor import candidates_for_observation
+        found = {'hit': False, 'kind': 'web', 'buyer_query': True, 'query': self.web[sid]['検索語'], 'web_sources': sources}
+        self.assertEqual(candidates_for_observation(found), [])
+        self.assertEqual(len(candidates_for_observation({**found, 'web_sources': [{k: v for k, v in sources[0].items() if k != 'page_confirmed'}]})), 1)
+
     def test_raw_web_results_use_executed_query_only(self):
         events = [
             {'message':{'content':[{'type':'tool_use','id':'a','name':'WebSearch','input':{'query':'明石 AI 研修'}},

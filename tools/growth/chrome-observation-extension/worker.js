@@ -76,7 +76,9 @@ function observe(operation, argument) {
     const results = elements('#search h3').flatMap(h => {
       const a = h.closest('a');
       if (!a || h.closest('#tads, #tadsb, #bottomads, [data-text-ad], [data-ad-client], [data-ad-slot]')) return [];
-      return [{title: h.innerText, url: a.href}];
+      // 未ログインではリンク先が中継URLになるため、画面に表示されたサイト名も渡す。中継URLは開かない。
+      const site = a.querySelector('cite')?.innerText?.trim();
+      return [{title: h.innerText, url: a.href, ...(site ? {site: site.slice(0, 300)} : {})}];
     }).slice(0, 20);
     const overview = elements('h1,h2,h3,h4, [role="heading"], span').find(el => /^AI\s*による概要$|^AI Overview$/.test(el.innerText?.trim()));
     const region = overview?.closest('section, [role="region"]');

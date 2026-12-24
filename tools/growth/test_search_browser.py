@@ -630,6 +630,36 @@ class SearchBrowserTest(unittest.TestCase):
         for change in ({'signedOut': False}, {'query': '別の語'}, {'footer': ''}, {'results': []}):
             self.assertIsNone(browser.work_chrome_record('google-incognito', row, {**raw, **change}, ORIGIN), change)
 
+    def test_redirect_links_are_judged_by_the_displayed_site(self):
+        """未ログインの検索では中継URLしか渡らない。表示されたサイト名で判定し、読めない回を表示なしにしない。"""
+        import search_rounds
+        row = {'検索ID': 'S139', '検索語': '明石 AI 業務自動化'}
+        goto = lambda name: 'https://www.google.com/goto?url=' + name
+        def record(results):
+            raw = {'signedOut': True, 'query': row['検索語'], 'language': 'ja', 'region': 'jp', 'footer': '明石市、兵庫県 - ソース: あなたの IP アドレス', 'results': results}
+            return browser.work_chrome_record('google-incognito', row, raw, ORIGIN)
+        shown = record([{'title': '他社', 'url': goto('A'), 'site': 'https://example.com › お役立ちコラム'},
+                        {'title': '公式', 'url': goto('B'), 'site': ORIGIN},
+                        {'title': '他社の別ページ', 'url': goto('C'), 'site': 'https://example.com › 料金'},
+                        {'title': '公式の支援内容', 'url': goto('D'), 'site': ORIGIN + ' › 支援内容'}])
+        self.assertEqual((shown['official_link_observed'], shown['first_position'], shown['displayed_source_count']), (True, 2, 4))
+        self.assertEqual([item['url'] for item in shown['results']], ['https://example.com/', ORIGIN + '/', 'https://example.com/', ORIGIN + '/'])
+        self.assertEqual([item.get('page_confirmed') for item in shown['results']], [False, None, False, False])
+        absent = record([{'title': '他社', 'url': goto('A'), 'site': 'https://example.com'}, {'title': '動画', 'url': goto('B'), 'site': 'YouTube · 別の会社'}])
+        self.assertEqual((absent['official_link_observed'], absent['first_position']), (False, None))
+        # 自社名が題名にあっても、似たドメインや表示のない行からは公式と判定しない。
+        for item in ({'title': 'SenpAI Lab', 'url': goto('A')}, {'title': 'SenpAI Lab', 'url': goto('A'), 'site': 'senpai-lab'}):
+            unknown = record([{'title': '他社', 'url': goto('Z'), 'site': 'https://example.com'}, item])
+            self.assertEqual((unknown['official_link_observed'], unknown['first_position']), (None, None))
+            with TemporaryDirectory() as folder:
+                path = Path(folder) / 'google-local-S139.json'
+                path.write_text(json.dumps(unknown), encoding='utf-8')
+                self.assertIsNone(search_rounds.observed_web_record(path, row))
+                # 修正前に「表示なし」と保存した記録も、判定できない回として取り直す。
+                path.write_text(json.dumps({**unknown, 'official_link_observed': False}), encoding='utf-8')
+                self.assertIsNone(search_rounds.observed_web_record(path, row))
+        self.assertFalse(record([{'title': '類似', 'url': goto('A'), 'site': 'https://senpai-lab.com.example.net'}])['official_link_observed'])
+
 
 if __name__=='__main__':
     unittest.main()

@@ -304,3 +304,12 @@ test('Copilotは案内文だけの入力欄に入力し、本人の下書きは�
   // 他のサービスでは同じ文字列でも案内文とはみなさない。
   assert.match(page('https://chatgpt.com/', box('Copilot にメッセージを送信する'))('input', question).error, /空の入力欄/);
 });
+
+test('未ログインの検索結果は、中継URLを開かず表示されたサイト名を渡す', () => {
+  const html = '<main><button>ログイン</button><div id="search"><div><a href="https://www.google.com/goto?url=A"><h3>公式</h3><cite>https://senpai-lab.com<span> › 支援内容</span></cite></a></div><div><a href="https://www.google.com/goto?url=B"><h3>表示なし</h3></a></div></div></main>';
+  const found = page('https://www.google.com/search?q=x&hl=ja&gl=jp&pws=0', html)('google-signed-out');
+  assert.deepEqual(found.results, [
+    {title: '公式', url: 'https://www.google.com/goto?url=A', site: 'https://senpai-lab.com › 支援内容'},
+    {title: '表示なし', url: 'https://www.google.com/goto?url=B'}
+  ]);
+});

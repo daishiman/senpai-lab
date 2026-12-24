@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import urlsplit
 
 from aio_observations import questions, QUESTION_ROUTES, BUYER_QUESTION_IDS, reusable, free_name, answer_urls, official
-from aio_quality import evaluate, question_profile, summarize_quality, numbered_candidate_rank
+from aio_quality import evaluate, question_profile, unresolved_link, summarize_quality, numbered_candidate_rank
 from aio_quality_review import apply_recorded_review
 import brand_service_review
 import connection_state
@@ -343,12 +343,18 @@ def web_result(identifier, query, provider, links, origin, at):
                 usable.append(row)
         except ValueError:
             continue
-    urls = list(dict.fromkeys(row['url'] for row in usable))[:25]
-    rows = [{'url': url, 'title': str(next(row.get('title', '') for row in usable if row['url'] == url))[:160]} for url in urls]
+    # 表示されたサイト名へ置き換えた結果は同じURLになり得るため、元のリンクで重複を除き、順位を保つ。
+    unique = {}
+    for row in usable:
+        unique.setdefault(row.get('link') or row['url'], row)
+    rows = [{'url': row['url'], 'title': str(row.get('title', ''))[:160], **({'page_confirmed': False} if row.get('page_confirmed') is False else {})}
+            for row in list(unique.values())[:25]]
     positions = [i for i, row in enumerate(rows, 1) if official(row['url'], origin)]
     return {'query_id': identifier, 'query': query, 'provider': provider, 'observed_at': at,
             'status': 'observed' if rows else 'unconfirmed', 'displayed_source_count': len(rows) if rows else None,
-            'official_link_observed': bool(positions) if rows else None, 'first_position': positions[0] if positions else None,
+            # 行き先を判定できない結果が残る場合は、公式サイトの表示なしとは断定しない。
+            'official_link_observed': None if not rows or not positions and any(unresolved_link(row['url']) for row in rows) else bool(positions),
+            'first_position': positions[0] if positions else None,
             'results': rows}
 
 
@@ -442,7 +448,9 @@ def observed_web_record(path, row):
         return None
     if (isinstance(record, dict) and record.get('status') == 'observed'
             and record.get('query_id') == row['検索ID'] and record.get('query') == row['検索語']
-            and record.get('results') and record.get('observed_at')):
+            and record.get('results') and record.get('observed_at')
+            and (record.get('official_link_observed') is True
+                 or not any(isinstance(item, dict) and unresolved_link(item.get('url')) for item in record['results']))):
         return record
     return None
 
@@ -909,11 +917,15 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                 if record is None:
                     continue
                 target = ws[sid]['照合先']
-                urls = [row['url'] for row in record.get('results', []) if official(row['url'], origin)]
+                shown = [row for row in record.get('results', []) if official(row['url'], origin)]
+                urls = [row['url'] for row in shown]
+                target_hit = any(row.get('page_confirmed') is not False and urlsplit(row['url']).path.rstrip('/') == target.rstrip('/') for row in shown)
+                if not target_hit and any(row.get('page_confirmed') is False for row in shown):
+                    target_hit = None  # 公式サイトの表示は確認できたが、どのページかは確認できない。
                 web_review = apply_recorded_review(history, web_quality(record, origin))
                 yield {'provider': provider, 'kind': 'web', 'id': sid, 'query': ws[sid]['検索語'], 'path': target,
                        'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record['observed_at'],
-                       'hit': bool(urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in urls),
+                       'hit': bool(urls), 'target_hit': target_hit,
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
                        'position_kind': 'retrieved-link-order', 'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
                        'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed'),
@@ -1026,7 +1038,7 @@ def summarize(history, origin, day, root=ROOT):
             group = [row for row in comparable_rows if row['provider'] == provider and row['id'] in focus['web' if row['kind'] == 'web' else 'ai']]
             focus_results.append({'cluster': cluster['intent'], 'path': cluster['primaryPath'], 'provider': provider,
                                   'observed': len(group), 'hits': sum(row['hit'] for row in group) if group else None,
-                                  'target_hits': sum(row['target_hit'] for row in group) if group else None,
+                                  'target_hits': sum(row['target_hit'] is True for row in group) if group else None,
                                   'first': sum(row.get('position' if row['kind'] == 'web' else 'citation_position') == 1 for row in group) if group else None})
     regional_results = []
     for region in ('明石', '神戸', '兵庫県'):

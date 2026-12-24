@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from search_rounds import web_result, tokyo_location_proof, local_location_proof, TOKYO_CITY, DEVICE_LOCATION
 from aio調査 import BUYER_QUESTION_IDS, BUYER_INSTRUCTIONS
+from aio_quality import unresolved_link
 from monitor_common import write_json
 from chrome_observation import run_request
 import connection_state
@@ -65,6 +66,20 @@ def direct_url(url):
                 return ''
         return ''
     return url
+
+
+def google_link(item):
+    """中継URLは開かず、同じ結果に表示されたサイト名で置き換える。下層ページは表示名だけでは特定しない。"""
+    url = direct_url(item['url'])
+    if not unresolved_link(url):
+        return {'url': url, 'title': item.get('title', '')}
+    site = item.get('site') if isinstance(item.get('site'), str) else ''
+    host, _, page = (part.strip() for part in site.partition('›'))
+    if re.match(r'YouTube(?:\s|·|$)', host):
+        host, page = 'https://www.youtube.com', host
+    if not re.fullmatch(r'https?://[a-z0-9-]+(?:\.[a-z0-9-]+)+', host, re.I):
+        return {'url': url, 'title': item.get('title', '')}
+    return {'url': host.lower() + '/', 'title': item.get('title', ''), 'link': url, **({'page_confirmed': False} if page else {})}
 
 
 def external_copilot_links(links):
@@ -389,7 +404,7 @@ def work_chrome_record(provider, row, raw, origin):
         tokyo = provider == 'google-incognito-tokyo'
         if raw.get('signedOut') is not True or raw.get('query') != row['検索語']:
             return None
-        links = [{**item, 'url': direct_url(item['url'])} for item in raw.get('results', [])]
+        links = [google_link(item) for item in raw.get('results', [])]
         record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）' if tokyo else 'google-local', links, origin, captured)
         location = location_line(raw.get('footer') or '', tokyo_location_proof if tokyo else local_location_proof)
         if record['status'] != 'observed' or not location:

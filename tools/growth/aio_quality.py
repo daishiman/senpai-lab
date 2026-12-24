@@ -50,6 +50,15 @@ def is_official(url, origin):
         return False
 
 
+def unresolved_link(url):
+    """Googleの中継URLは行き先を含まない。公式サイトかどうかを判定できないリンクとして扱う。"""
+    try:
+        parts = urlsplit(url)
+        return parts.hostname in ('google.com', 'www.google.com') and parts.path == '/goto'
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def question_profile(record):
     """指名の有無と、質問が求める行動を別々に持つ。"""
     query = str(record.get('質問') or record.get('query') or '')
