@@ -448,9 +448,11 @@ def evaluate_service_answers(root, history, origin, now, config):
                 record = read(folder / f'{provider}-{identifier}.json')
                 if isinstance(record, dict) and record.get('AI') == provider and record.get('質問') == questions(root)[identifier]['質問']:
                     records.append(record)
-    report = brand_service_review.review_day(root, history, origin, now.date(), records,
-        lambda folder, prompt, schema: daily_ai_json(folder, prompt, schema, config))
+    def generator(folder, prompt, schema):
+        return daily_ai_json(folder, prompt, schema, config)
+    report = brand_service_review.review_day(root, history, origin, now.date(), records, generator)
     brand_service_review.confirm_sources(root, history, origin, now.date(), report)
+    brand_service_review.confirm_cited_sources(history, now.date(), generator)
     return report
 
 

@@ -267,9 +267,9 @@ def brand_source_resolution(history, event):
 
     同じ日に評価をやり直した場合は、作り直す前の指摘も対象に残し、同じ回答・同じ項目・同じページの照合だけを根拠にする。
     """
-    from brand_service_review import reviewed_reports, verified_source_checks
+    from brand_service_review import cited_source_checks, reviewed_reports, verified_source_checks
     from insights import recommendation_id
-    confirmed, corrected = {}, 0
+    confirmed, corrected, unsupported = {}, 0, 0
     for folder in sorted((history / 'aio' / 'brand-service-review').glob('????-??-??')):
         if folder.name < event['observed_on']:
             continue
@@ -283,10 +283,11 @@ def brand_source_resolution(history, event):
             return None
         if not findings:
             continue
-        verified = set()
+        verified, cited = set(), {}
         for report in reports:
             paths = {(row['observation_id'], check['field']): check['path'] for row in report['rows'] for check in row['checks']}
             verified |= {(*identity, paths[identity]) for identity in verified_source_checks(history, day, report) if identity in paths}
+            cited |= {(*identity, paths[identity]): claims for identity, claims in cited_source_checks(history, day, report).items() if identity in paths}
         # やり直した評価が、同じページの公式原文を引用して正しいと判定し直した指摘は、照合の対象がなくなっている。
         settled = {(row['observation_id'], check['field'], check['path']) for row in reports[-1]['rows'] for check in row['checks']
                    if check['status'] == 'correct' and check['public_status'] == 'clear'}
@@ -294,15 +295,17 @@ def brand_source_resolution(history, event):
             return None
         confirmed[folder.name] = findings
         corrected += len(findings - verified)
+        unsupported += sum(claim['result'] != 'supported' for finding in findings for claim in cited.get(finding, ()))
     # 後の日の照合だけで、通知した日の未照合の指摘を閉じない。
     if event['observed_on'] not in confirmed:
         return None
     total, path = sum(map(len, confirmed.values())), next(iter(confirmed[event['observed_on']]))[2]
-    results = [f'{total - corrected}件は公式原文との照合記録を確認'] if total > corrected else []
+    results = [f'{total - corrected}件は公式原文または回答が示した出典との照合記録を確認'] if total > corrected else []
     if corrected:
         results.append(f'{corrected}件は同じページの公式原文を引用した評価のやり直しで正しいと判定が変わったことを確認')
     return {'verified_at': datetime.now(timezone.utc).isoformat(),
-            'evidence': f'{"・".join(confirmed)}の指名回答の指摘{total}件（{path}）のうち、{"、".join(results)}しました。回答側の不足・誤りの判定は保持し、次回の検索で再評価します。'}
+            'evidence': f'{"・".join(confirmed)}の指名回答の指摘{total}件（{path}）のうち、{"、".join(results)}しました。回答側の不足・誤りの判定は保持し、次回の検索で再評価します。'
+                        + (f'示された出典で裏付けられなかった説明{unsupported}件は、未確認のまま残します。' if unsupported else '')}
 
 
 def resolve_review(history, insights, event):

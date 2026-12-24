@@ -1,6 +1,7 @@
 """監視・AIレビュー・登録で共有する状態と非公開ファイルの扱い。"""
 
 from dataclasses import dataclass
+from datetime import timedelta
 import json
 import os
 import re
@@ -51,6 +52,12 @@ def knowledge_dir(value):
     if not path.is_dir() or path.is_relative_to(ROOT):
         raise ValueError("監視記録の保存先は公開ワークツリー外の既存フォルダーを指定")
     return path
+
+
+def due_time(now, hour, minute):
+    """直近の定期実行の時刻。開始から1時間は、実行中とみなして前日の回を返す。"""
+    scheduled = now.astimezone(JST).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return scheduled if now >= scheduled + timedelta(hours=1) else scheduled - timedelta(days=1)
 
 
 def launch_job(label):

@@ -971,6 +971,8 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   const reobserve = page(sourceConfirmed,'aio');
   assert.match(reobserve,/公式原文を確認済み・回答の再観測待ち/);
   assert.match(reobserve,/事業の説明（誤り）/);
+  sourceConfirmed.insights.aio.cycle.brand_service_review.rows[0].checks[2].action = 'cited_source';
+  assert.match(page(sourceConfirmed,'aio'),/回答が示した出典と照合済み・回答の再観測待ち/);
   assert.match(aio,/条件付き推奨/);
   assert.match(search,/Bing検索（Bing Webmaster Toolsの公式集計）/);
   assert.match(search,/認証済み/);
