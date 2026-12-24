@@ -1,0 +1,170 @@
+from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import connection_state
+import open_items
+import owner_interview
+from monitor_common import JST, write_json
+
+MORNING = datetime(2026, 12, 24, 9, tzinfo=JST)
+
+
+def put(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, value)
+
+
+class OpenItemsTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.history = Path(temp.name)
+
+    def round(self, hour, **status):
+        put(self.history / f'aio/intraday/2026-12-24/{hour:02d}/status.json', status)
+
+    def evaluation(self, hour, **status):
+        put(self.history / f'search-cycle/2026-12-24/rounds/{hour:02d}/status.json', status)
+
+    def connection(self, **row):
+        put(self.history / 'search-cycle' / connection_state.FILE, {'providers': {'google-ai-mode': {
+            'state': 'blocked', 'reason_code': 'login', 'reason': 'ログイン切れ', 'checked_at': '2026-12-24T07:20:00+09:00', 'observed': 0,
+            'planned': 10, 'required_action': 'Googleにログインする', 'next_probe_at': '2026-12-24T13:00:00+09:00', **row}}})
+
+    def open(self, now=MORNING, **kwargs):
+        return {row['key']: row for row in open_items.update(self.history, now, **kwargs)['open']}
+
+    def resolution(self, key):
+        return next(row['resolution'] for row in open_items.load(self.history)['resolved'] if row['key'] == key)
+
+    def test_unfinished_round_and_evaluation_stay_open_until_a_record_proves_completion(self):
+        self.assertIn('round:2026-12-24-07', self.open())
+        self.round(7, status='running', started_at='2026-12-24T07:00:00+09:00')
+        self.assertIn('round:2026-12-24-07', self.open())
+        self.round(7, status='partial', finished_at='2026-12-24T07:30:00+09:00')
+        rows = self.open()
+        self.assertEqual(set(rows), {'evaluation:2026-12-24-07'})
+        self.assertEqual(self.resolution('round:2026-12-24-07'), 'done')
+        # 処理の失敗は結論ではないので、完了にしない。
+        self.evaluation(7, status='failed', detail='取得できない', finished_at='2026-12-24T07:40:00+09:00')
+        self.assertEqual(self.open()['evaluation:2026-12-24-07']['reason_code'], 'failed')
+        self.evaluation(7, status='skipped', finished_at='2026-12-24T08:00:00+09:00')
+        self.assertEqual(self.open(), {})
+        self.assertEqual(self.resolution('evaluation:2026-12-24-07'), 'done')
+
+    def test_passed_rounds_become_missing_and_never_count_as_done(self):
+        self.open()
+        later = MORNING.replace(hour=14)
+        self.round(13, status='ok', finished_at='2026-12-24T13:20:00+09:00')
+        rows = self.open(later)
+        self.assertEqual(set(rows), {'evaluation:2026-12-24-13'})
+        self.assertEqual(self.resolution('round:2026-12-24-07'), 'missed')
+        self.assertEqual([(row['date'], row['slot']) for row in open_items.load(self.history)['missed']], [('2026-12-24', 7)])
+        # 評価は次の回へ引き継ぎ、済んだことにはしない。
+        self.round(19, status='ok', finished_at='2026-12-24T19:20:00+09:00')
+        self.assertEqual(set(self.open(MORNING.replace(hour=20))), {'evaluation:2026-12-24-19'})
+        self.assertEqual(self.resolution('evaluation:2026-12-24-13'), 'carried')
+
+    def test_connection_owner_attempts_and_recovery(self):
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='skipped')
+        self.connection()
+        row = self.open()['connection:google-ai-mode']
+        self.assertEqual((row['owner'], row['attempts'], row['next_action']), ('owner', 1, 'Googleにログインする'))
+        # 確認結果が増えていない更新は、試した回数に入れない。
+        self.assertEqual(self.open(MORNING + timedelta(hours=1))['connection:google-ai-mode']['attempts'], 1)
+        self.connection(checked_at='2026-12-24T10:20:00+09:00', required_action=None, reason_code='answer')
+        row = self.open(MORNING + timedelta(hours=2))['connection:google-ai-mode']
+        self.assertEqual((row['owner'], row['attempts'], row['first_seen']), ('auto', 2, MORNING.isoformat()))
+        self.connection(state='ok')
+        self.assertEqual(self.open(), {})
+        self.assertEqual(self.resolution('connection:google-ai-mode'), 'done')
+        # 長く確かめていない状態は現在の障害として出さず、復旧したとも記録しない。
+        self.connection()
+        self.open()
+        self.assertNotIn('connection:google-ai-mode', self.open(MORNING + timedelta(days=8)))
+        self.assertEqual(self.resolution('connection:google-ai-mode'), 'withdrawn')
+
+    def test_waiting_candidates_show_when_they_resume(self):
+        put(self.history / 'improvements/2026-12-24-07/candidates.json', {'recorded_at': MORNING.isoformat(), 'candidates': [
+            {'id': 'a', 'path': '/', 'blocked': 'recent', 'until': '2026-12-26'}, {'id': 'b', 'path': '/faq/', 'blocked': 'recent', 'until': '2026-12-25'},
+            {'id': 'c', 'path': '/works/', 'blocked': 'not-allowed'}, {'id': 'd', 'path': '/about/', 'blocked': None}]})
+        rows = self.open()
+        waiting = rows['waiting:recent']
+        self.assertEqual((waiting['owner'], waiting['resume_when'], waiting['count']), ('wait', '2026-12-25', 2))
+        self.assertEqual(rows['waiting:not-allowed']['owner'], 'manual')
+
+    def test_owner_confirmation_is_one_item_and_dismissal_closes_it(self):
+        copy = {'change': 'title-description', 'fields': ['title'], 'evidence_version': 'a'}
+        record = owner_interview.request(self.history, 'daily-copy', '/', '表示の改善', copy)
+        put(self.history / 'improvements/2026-12-24-07/status.json', {'status': 'pending', 'recommendation_id': 'ctr-1', 'path': '/',
+            'interview_id': record['id'], 'detail': '確認待ち', 'recorded_at': MORNING.isoformat()})
+        rows = self.open()
+        self.assertEqual(rows['improvement:ctr-1']['owner'], 'owner')
+        self.assertFalse(any(key.startswith('interview:') for key in rows))
+        owner_interview.dismiss_request(self.history, record['id'], '本人の取り下げ')
+        self.assertNotIn('improvement:ctr-1', self.open())
+        self.assertEqual(self.resolution('improvement:ctr-1'), 'withdrawn')
+
+    def test_extra_item_is_kept_until_explicitly_cleared(self):
+        extra = {'deploy': open_items.entry('owner', '反映', '旧版', '統合する')}
+        self.assertIn('deploy', self.open(extra=extra))
+        self.assertIn('deploy', self.open())
+        self.assertNotIn('deploy', self.open(extra={}))
+
+    def test_notifies_new_owner_items_once_a_day_and_hides_it_from_the_admin_view(self):
+        self.connection()
+        self.open()
+        sent = []
+        self.assertEqual(open_items.notify_owner(self.history, MORNING, sent.append), ['connection:google-ai-mode'])
+        self.open()
+        self.assertEqual(open_items.notify_owner(self.history, MORNING, sent.append), [])
+        self.assertEqual(open_items.notify_owner(self.history, MORNING + timedelta(days=1), sent.append), [])
+        self.assertEqual(len(sent), 1)
+        view = open_items.public_view(open_items.load(self.history))
+        self.assertEqual(set(view), {'updated_at', 'open', 'resolved', 'missed'})
+        self.assertNotIn('interview_id', str(view))
+
+    def test_failed_sync_survives_midnight_until_a_success_is_recorded(self):
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='skipped')
+        sync = self.history / 'aio/intraday/2026-12-24/07/sync.json'
+        put(sync, {'date': '2026-12-24T07:40:00+09:00', 'status': '失敗'})
+        self.assertIn('sync', self.open())
+        tomorrow = MORNING + timedelta(hours=16)
+        self.assertIn('sync', self.open(tomorrow))
+        # 設定がなく実施しなかった記録は、成功の証拠にならない。
+        put(self.history / 'search-cycle/2026-12-25/sync.json', {'date': '2026-12-25T00:30:00+09:00', 'status': '未実施・未設定'})
+        self.assertIn('sync', self.open(tomorrow))
+        put(self.history / 'search-cycle/2026-12-25/sync.json', {'date': '2026-12-25T00:40:00+09:00', 'status': '成功'})
+        self.assertNotIn('sync', self.open(tomorrow))
+        self.assertEqual(self.resolution('sync'), 'done')
+
+    def test_lost_records_are_not_reported_as_done(self):
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='skipped')
+        editorial = self.history / 'search-cycle/2026-12-24/editorial/status.json'
+        put(editorial, {'status': 'failed', 'detail': '取得できない'})
+        put(self.history / 'improvements/2026-12-24-07/candidates.json', {'recorded_at': '2026-12-24T08:00:00+09:00', 'candidates': [
+            {'id': 'a', 'path': '/', 'blocked': 'recent', 'until': '2026-12-25'}]})
+        self.assertLessEqual({'editorial', 'waiting:recent'}, set(self.open()))
+        editorial.unlink()
+        put(self.history / 'improvements/2026-12-24-13/candidates.json', {'recorded_at': '2026-12-24T14:00:00+09:00', 'candidates': []})
+        self.assertEqual(self.open(), {})
+        self.assertEqual(self.resolution('editorial'), 'withdrawn')
+        self.assertEqual(self.resolution('waiting:recent'), 'withdrawn')
+
+    def test_unreadable_release_is_reported_instead_of_hidden(self):
+        path = self.history / 'releases/2026-12-24-07-daily.json'
+        path.parent.mkdir(parents=True)
+        path.write_text('{')
+        self.assertEqual(self.open()['release:2026-12-24-07']['reason_code'], 'unreadable')
+        put(path, {'status': 'published', 'admin_synced': True})
+        self.assertNotIn('release:2026-12-24-07', self.open())
+        self.assertEqual(self.resolution('release:2026-12-24-07'), 'done')
+
+
+if __name__ == '__main__':
+    unittest.main()

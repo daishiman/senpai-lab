@@ -16,6 +16,7 @@ from search_rounds import web_result, tokyo_location_proof, local_location_proof
 from aio調査 import BUYER_QUESTION_IDS, BUYER_INSTRUCTIONS
 from monitor_common import write_json
 from chrome_observation import run_request
+import connection_state
 
 JST = ZoneInfo('Asia/Tokyo')
 APPS = {
@@ -26,7 +27,8 @@ APPS = {
     'copilot-web': ('https://copilot.com/', '[data-content="ai-message"], [data-message-author-role="assistant"], [data-testid="assistant-message"], [data-testid="copilot-response"], cib-message-group[source="bot"]'),
 }
 SEARCH_MARK = re.compile(r'Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|[Ss]ources|[Cc]itations|出典|ソース')
-LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login|/sorry/|challenge', re.I)
+CHALLENGE_MARK = re.compile(r'/sorry/|challenge', re.I)
+LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login', re.I)
 WEB_UI_PROVIDERS = ('google-local', 'google', 'bing')
 COPILOT_HOSTS = ('copilot.com', 'copilot.microsoft.com')
 COPILOT_CITATION = '[data-testid*="citation" i], [data-testid*="source" i], [aria-label*="citation" i], [aria-label*="source" i], [aria-label*="出典"], [aria-label*="引用"]'
@@ -77,8 +79,10 @@ def external_copilot_links(links):
 
 
 def browser_blocked(page):
+    if CHALLENGE_MARK.search(page.url):
+        return '検索サービスが本人確認またはアクセス制限を要求しています'
     if LOGIN_MARK.search(page.url):
-        return 'ログインまたは検索サービスの本人確認が必要です'
+        return 'ログイン画面に移動しました。再ログインが必要です'
     title = page.title()
     if re.search(r'Google.*(確認|異常なトラフィック)|Just a moment|Access denied|Verify you are human', title, re.I):
         return '検索サービスが本人確認またはアクセス制限を要求しています'
@@ -119,18 +123,23 @@ def tokyo_footer_text(page):
     return None
 
 
+def location_line(text, proof):
+    """フッターから、場所とその情報源が同じ行または隣の行にある表示だけを取り出す。"""
+    lines = [line.strip() for line in text.splitlines() if line.strip(' -–—・:：')]
+    for offset, line in enumerate(lines):
+        if proof(line):
+            return line
+        if offset + 1 < len(lines) and proof(line + '\n' + lines[offset + 1]):
+            return line + '\n' + lines[offset + 1]
+    return None
+
+
 def local_footer_text(page):
     footers = page.locator(GOOGLE_FOOTER)
     for index in range(footers.count()):
         footer = footers.nth(index)
-        if not footer.is_visible():
-            continue
-        lines = [line.strip() for line in footer.inner_text(timeout=3000).splitlines() if line.strip(' -–—・:：')]
-        for offset, line in enumerate(lines):
-            if local_location_proof(line):
-                return line
-            if offset + 1 < len(lines) and local_location_proof(line + '\n' + lines[offset + 1]):
-                return line + '\n' + lines[offset + 1]
+        if footer.is_visible() and (found := location_line(footer.inner_text(timeout=3000), local_location_proof)):
+            return found
     return None
 
 
@@ -353,6 +362,15 @@ def app_search(page, provider, row):
             '取得終了': timestamp(), '回答': last + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}, None
 
 
+def overview_fields(record, row, raw, origin, captured):
+    record['overview_seen'] = True if raw.get('overviewSeen') else None
+    record['overview_official_link_observed'] = None
+    if raw.get('overviewLinks'):
+        overview_links = [{'url': direct_url(link), 'title': ''} for link in raw['overviewLinks']]
+        overview = web_result(row['検索ID'], row['検索語'], 'Google AI概要（見える出典）', overview_links, origin, captured)
+        record['overview_official_link_observed'] = overview['official_link_observed']
+
+
 def work_chrome_record(provider, row, raw, origin):
     """仕事用Chromeの画面で確認できた観測のみ、既存の記録形式へ変換する。"""
     captured = datetime.fromtimestamp(raw['captured_at'], JST).isoformat() if 'captured_at' in raw else timestamp()
@@ -364,6 +382,23 @@ def work_chrome_record(provider, row, raw, origin):
         record = web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, origin, captured)
         if record['status'] != 'observed':
             return None
+    elif provider == 'google-incognito':
+        if raw.get('signedOut') is not True or raw.get('query') != row['検索語']:
+            return None
+        links = [{**item, 'url': direct_url(item['url'])} for item in raw.get('results', [])]
+        record = web_result(row['検索ID'], row['検索語'], 'google-local', links, origin, captured)
+        location = location_line(raw.get('footer') or '', local_location_proof)
+        if record['status'] != 'observed' or not location:
+            return None
+        record['search_context'] = {
+            'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True,
+            'language_requested': 'ja' if raw.get('language') == 'ja' else None,
+            'region_requested': 'jp' if raw.get('region') == 'jp' else None,
+            'query_confirmed': True, 'device': 'desktop', 'personalization': 'disabled-requested',
+            'scope': 'observed-results-only', 'city_requested': None, 'location_method': 'no-override',
+            'location_text': location, 'location_check': 'google-footer',
+        }
+        overview_fields(record, row, raw, origin, captured)
     elif provider == 'google':
         if raw.get('accountConfirmed') is not True or ('query' in raw and raw['query'] != row['検索語']):
             return None
@@ -379,12 +414,7 @@ def work_chrome_record(provider, row, raw, origin):
             'personalization': raw['personalization'] if raw.get('personalization') in ('personalized', 'not-personalized') else 'unconfirmed',
             'scope': 'observed-results-only',
         }
-        record['overview_seen'] = True if raw.get('overviewSeen') else None
-        record['overview_official_link_observed'] = None
-        if raw.get('overviewLinks'):
-            overview_links = [{'url': direct_url(link), 'title': ''} for link in raw['overviewLinks']]
-            overview = web_result(row['検索ID'], row['検索語'], 'Google AI概要（見える出典）', overview_links, origin, captured)
-            record['overview_official_link_observed'] = overview['official_link_observed']
+        overview_fields(record, row, raw, origin, captured)
     else:
         if raw.get('searchVisible') is not True or not raw.get('text'):
             return None
@@ -407,7 +437,7 @@ def work_chrome_record(provider, row, raw, origin):
 
 def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
     def prompt(row):
-        if provider in WEB_UI_PROVIDERS:
+        if provider in (*WEB_UI_PROVIDERS, 'google-incognito'):
             return row['検索語']
         if provider == 'google-ai-mode':
             return row['質問']
@@ -432,7 +462,7 @@ def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
         if output is not None:
             write_json(output, {'status': 'partial', 'records': records(raw_records), 'detail': '仕事用Chromeで検索中'})
 
-    deadline = min(1450, 75 + len(input_rows) * (30 if provider in WEB_UI_PROVIDERS else 160))
+    deadline = min(1450, 75 + len(input_rows) * (30 if provider in (*WEB_UI_PROVIDERS, 'google-incognito') else 160))
     response = run_request(bridge, provider, [prompt(row) for row in input_rows], deadline, checkpoint)
     observed = records(response['records'])
     succeeded = response['status'] == 'ok' and len(observed) == len(input_rows)
@@ -507,6 +537,17 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
 
 
 def execute(input_rows, provider, profile, origin, *, signin=False, headed=False, output=None):
+    if provider == 'google-signed-in' and not signin:
+        bridge = profile.parent / 'chrome-observation'
+        if not (bridge / 'config.json').is_file():
+            return {'status': 'partial', 'records': [], 'detail': '仕事用Chromeの観測設定待ち'}
+        return execute_work_chrome(input_rows, 'google', bridge, origin, output)
+    if provider == 'google-local' and not signin and (profile.parent / 'chrome-observation/config.json').is_file():
+        # ログインありの比較と同じ端末・回線で、Cookieを引き継がない画面を優先する。
+        result = execute_work_chrome(input_rows, 'google-incognito', profile.parent / 'chrome-observation', origin, output)
+        # 本人確認を求められたら別の経路で取り直さず、そこで止める。許可前・未接続のときだけ従来の新規画面を使う。
+        if result['records'] or connection_state.classify(result['detail'], provider) == 'bot-check':
+            return result
     if provider in WEB_UI_PROVIDERS and not signin:
         return execute_clean_web(input_rows, provider, origin, headed=headed, output=output)
     bridge = profile.parent / 'chrome-observation'
@@ -581,7 +622,7 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--provider', choices=[*WEB_UI_PROVIDERS, 'google-ai-mode', *APPS], default='google')
+    parser.add_argument('--provider', choices=[*WEB_UI_PROVIDERS, 'google-signed-in', 'google-ai-mode', *APPS], default='google')
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--origin', default='https://senpai-lab.com')
     parser.add_argument('--input', type=Path)

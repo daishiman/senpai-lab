@@ -81,7 +81,7 @@ def candidates(insights, day):
         label = {'updated': '反映した改善', 'failed': '改善の実行失敗', 'rejected': '改善案の差し戻し'}[status]
         basis = [status, row.get('after'), row.get('effect'), row.get('detail')]
         revision = sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-        yield {'kind': 'improvements', 'key': row['period_end'], 'revision': revision,
+        yield {'kind': 'improvements', 'key': row.get('cycle_id', row['period_end']), 'revision': revision,
                'title': f"{label}（{row.get('path') or '対象ページ未選定'}）",
                'description': '改善の記録で反映内容・判断理由・効果測定を確認してください。', 'observed_on': row['period_end']}
 

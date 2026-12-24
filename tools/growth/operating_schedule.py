@@ -1,4 +1,4 @@
-"""合意した集中改善期間と、その終了後の通常運用（日本時間の日付）。"""
+"""定点検索・各回の改善・記事更新の予定（日本時間の日付）。"""
 from datetime import date, timedelta
 
 
@@ -11,6 +11,23 @@ ARTICLE_LAST_INTENSIVE = START + timedelta(days=27)
 FIRST_WEEKLY = ARTICLE_NORMAL_FROM + timedelta(days=(-ARTICLE_NORMAL_FROM.weekday()) % 7)
 SEARCH_HOURS = (7, 13, 19)
 DAILY_HOUR = 13
+# 2026-12-24の本人指定。検索のたびに評価・改善判断を行う運用を、終了日を設けずに続ける。
+ROUND_IMPROVEMENT_START = date(2026, 12, 24)
+
+
+def improve_each_round(day):
+    return day >= ROUND_IMPROVEMENT_START
+
+
+def cycle_key(day, slot=None):
+    if slot is not None and slot not in SEARCH_HOURS:
+        raise ValueError('検索改善の時間帯が不正です')
+    return str(day) if slot is None else f'{day}-{slot:02d}'
+
+
+def cycle_folder(history, day, slot=None):
+    folder = history / 'search-cycle' / str(day)
+    return folder if slot is None else folder / 'rounds' / f'{slot:02d}'
 
 
 def search_hours(day):
@@ -56,6 +73,7 @@ def schedule_summary(day, *, article_decided_today=False):
     while not article_due(next_article):
         next_article += timedelta(days=1)
     return {
+        'improvement_hours': list(search_hours(day)) if improve_each_round(day) else [21],
         'start': START.isoformat(), 'search_daily_from': SEARCH_DAILY_FROM.isoformat() if SEARCH_DAILY_FROM else None,
         'article_normal_from': ARTICLE_NORMAL_FROM.isoformat(),
         'article_interval': 3 if START <= day < ARTICLE_NORMAL_FROM else 7,

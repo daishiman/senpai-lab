@@ -274,7 +274,8 @@ def collect_confirmed(client, database, history, config, now, fetch, catalog):
 def recent_changes(client, database, day):
     rows = query(client, database, 'SELECT record_key,payload_json FROM monitor_snapshots WHERE kind=? AND record_key>=? AND record_key<?',
                  'improvements', f'improvements/{(day-timedelta(days=21)).isoformat()}', f'improvements/{(day+timedelta(days=1)).isoformat()}')
-    return [{**json.loads(row['payload_json']), 'period_end': row['record_key'].split('/')[1]} for row in rows]
+    # 時間帯ごとの改善は「日付-時間帯」の記録名になる。待ち日数の計算には日付だけを使う。
+    return [{**json.loads(row['payload_json']), 'period_end': row['record_key'].split('/')[1][:10]} for row in rows]
 
 
 def priority_search(fetch, property_id, end):

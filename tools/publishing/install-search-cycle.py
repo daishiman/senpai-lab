@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""既存のMac運用に定点検索・1日1回の統合改善を登録する。"""
+"""既存のMac運用に定点検索・統合改善・欠測補完を登録する。"""
 import argparse
 import importlib.util
 import json
@@ -54,15 +54,16 @@ def main():
     config = PRIVATE / CONFIG
     previous = json.loads(config.read_text()) if config.is_file() else {}
     write_json(config, {**previous, 'enabled': True, 'subscription_only': args.subscription_only})
-    script = ['/usr/bin/caffeinate', '-i', sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'), '--repo-root', str(ROOT)]
+    script = ['/usr/bin/caffeinate', '-i', sys.executable, str(ROOT / 'tools/publishing/run-search-slot.py'), '--publication-repo', str(daily_root)]
     folder = PRIVATE / 'search-cycle'
     folder.mkdir(mode=0o700, exist_ok=True)
-    install.register('jp.senpai-lab.search-round', [*script, 'search-round'],
+    install.register('jp.senpai-lab.search-round', script,
                      [{'Hour': h, 'Minute': 0} for h in HOURS], folder / 'search.log')
-    install.register('jp.senpai-lab.search-improve', ['/usr/bin/caffeinate', '-i', sys.executable,
-                     str(daily_root / 'tools/publishing/run-weekly-scheduled.py'), '--daily'],
+    install.register('jp.senpai-lab.search-improve', [*script, '--evening'],
                      {'Hour': 21, 'Minute': 30}, folder / 'improve.log', workdir=daily_root)
-    print('目標の安定達成確認まで毎日7時・13時・19時の定点検索。統合改善21時30分を登録しました。')
+    install.register('jp.senpai-lab.search-retry', script,
+                     [{'Hour': h, 'Minute': 30} for h in range(7, 21)], folder / 'retry.log')
+    print('毎日7時・13時・19時の定点検索、各回の評価・統合改善、未取得分の再試行と21時30分の再開を登録しました。')
 
 
 if __name__ == '__main__':

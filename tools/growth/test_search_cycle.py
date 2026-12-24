@@ -434,5 +434,45 @@ class CycleTest(unittest.TestCase):
             self.assertEqual(actual.call_count,1)
             self.assertEqual(review.call_count,2)
 
+    def test_generation_switches_provider_only_when_not_designated(self):
+        from weekly_readings import AIReviewExecutionError
+        reply=SimpleNamespace(returncode=0,stdout='{"structured_output":{"decision":"skip"}}')
+        with patch.object(c,'allowed',return_value=(True,'確認済み')),patch('weekly_readings.ai_json',side_effect=AIReviewExecutionError('失敗')), \
+                patch.object(c.subprocess,'run',return_value=reply) as claude:
+            self.assertEqual(c.daily_ai_json(self.path/'switch','public',{},CONF),{'decision':'skip'})
+            self.assertEqual(json.loads((self.path/'switch/provider.json').read_text())['provider'],'claude')
+            # 独立検収で担当を指定したときは、別のAIで代用しない。
+            with self.assertRaises(AIReviewExecutionError):
+                c.daily_ai_json(self.path/'fixed','public',{},CONF,provider='codex')
+            self.assertEqual(claude.call_count,1)
+        with patch.object(c,'allowed',side_effect=[(True,'確認済み'),(False,'上限')]), \
+                patch('weekly_readings.ai_json',side_effect=AIReviewExecutionError('元の失敗')),self.assertRaisesRegex(AIReviewExecutionError,'元の失敗'):
+            c.daily_ai_json(self.path/'none','public',{},CONF)
+
+    def test_failed_round_is_retried_and_finished_round_is_not(self):
+        outcomes=iter((ValueError('一時的な失敗'),None))
+        def run(origin,day,**kwargs):
+            self.assertEqual(kwargs['daily']['slot'],13)
+            error=next(outcomes)
+            if error: raise error
+            path=self.history/'improvements'/f'{day}-13'/'status.json'
+            path.parent.mkdir(parents=True,exist_ok=True)
+            write_json(path,{'status':'skipped','detail':'根拠を確認して見送り'})
+        with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF), \
+                patch.object(c,'visibility_summary',return_value={'index':{}}),patch.object(c,'daily_candidates',return_value=[]), \
+                patch.object(c,'summarize',return_value={'runs':[]}),patch.object(c,'allowed',return_value=(True,'通常枠')), \
+                patch.object(improve,'run',side_effect=run) as actual,patch('release.clean_start',return_value=True):
+            call=lambda: c.improve_day(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=13),self.analysis,slot=13)['status']
+            self.assertEqual([call(),call(),call()],['failed','skipped','skipped'])
+            self.assertEqual(actual.call_count,2)
+
+    def test_progress_error_keeps_previous_ledger_and_does_not_stop(self):
+        ledger=self.history/'search-cycle'/c.open_items.FILE
+        ledger.parent.mkdir(parents=True,exist_ok=True)
+        ledger.write_text('{"open":["前回"]}')
+        with patch.object(c,'summarize',side_effect=ValueError('壊れた記録')):
+            self.assertIsNone(c.refresh_progress(self.path,self.history,ORIGIN,NOW))
+        self.assertEqual(ledger.read_text(),'{"open":["前回"]}')
+
 if __name__=='__main__':
     unittest.main()

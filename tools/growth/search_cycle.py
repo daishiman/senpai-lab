@@ -10,7 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
-from operating_schedule import search_hours
+from operating_schedule import search_hours, cycle_key, cycle_folder
 
 from knowledge import save
 from monitor_common import JST, write_json
@@ -19,6 +19,8 @@ from search_rounds import (settings, round_capture, summarize, daily_candidates,
 from ai_review import AIReviewUnavailable, AIReviewExecutionError, subscription_env
 from search_visibility import summary as visibility_summary
 import brand_service_review
+import connection_state
+import open_items
 from search_practices import snapshot as practice_snapshot
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'publishing'))
 
@@ -39,18 +41,26 @@ def daily_ai_json(folder, prompt, schema, config, *, provider=None):
     from weekly_readings import ai_json
     if provider not in (None, 'codex', 'claude'):
         raise ValueError('指定された通常サブスクリプションを確認できません')
+    failure = None
     if provider in (None, 'codex'):
         permitted, detail = allowed('codex', config)
         if permitted:
-            data = ai_json(folder, prompt, schema)
-            if provider == 'codex':
-                write_json(folder / 'provider.json', {'provider': 'codex', 'auth': '通常サブスクリプション'})
-            return data
-        if provider == 'codex':
+            try:
+                data = ai_json(folder, prompt, schema)
+            except (AIReviewUnavailable, AIReviewExecutionError, TimeoutError) as error:
+                # 担当を指定した独立検収は別のAIで代用しない。指定がないときだけClaudeの通常枠へ切り替える。
+                if provider == 'codex':
+                    raise
+                failure = error
+            else:
+                if provider == 'codex':
+                    write_json(folder / 'provider.json', {'provider': 'codex', 'auth': '通常サブスクリプション'})
+                return data
+        elif provider == 'codex':
             raise AIReviewUnavailable(detail)
     permitted, detail = allowed('claude', config)
     if not permitted:
-        raise AIReviewUnavailable(detail)
+        raise failure or AIReviewUnavailable(detail)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     write_json(folder / 'schema.json', schema)
     with TemporaryDirectory(prefix='senpai-search-review-') as isolated:
@@ -384,16 +394,27 @@ def evaluate_service_answers(root, history, origin, now, config):
     return report
 
 
-def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False, publications=None):
+def save_cycle_status(history, day, payload, slot=None):
+    folder = cycle_folder(history, day, slot)
+    save(folder / 'status.json', payload)
+    if slot is not None:
+        latest = cycle_folder(history, day) / 'status.json'
+        prior = read(latest, {}) or {}
+        if (prior.get('slot') or 0) <= slot:
+            save(latest, payload)
+
+
+def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False, publications=None, slot=None):
     from improve import run
     from release import clean_start, release, daily_release_path
     day = now.date()
-    folder = history / 'search-cycle' / day.isoformat()
+    folder = cycle_folder(history, day, slot)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    identifier = cycle_key(day, slot)
     status_file = folder / 'status.json'
     prior = read(status_file, {}) or {}
-    # 同日の改善判断・反映を重複させない。公開データ更新が完了した記録も再利用する。
-    terminal = prior.get('status') in ('updated', 'skipped', 'rejected', 'failed')
+    # 同じ回の改善判断・反映を重複させない。実行の失敗は結論ではないため、次の実行機会にやり直す。
+    terminal = prior.get('status') in ('updated', 'skipped', 'rejected')
     if terminal and publications is None:
         return prior
     config = settings(private)
@@ -410,7 +431,7 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
             record_editorial_error(folder / 'editorial', now, editorial['detail'])
     if terminal:
         prior['editorial'] = {key: editorial[key] for key in ('status', 'detail') if key in editorial}
-        save(status_file, prior)
+        save_cycle_status(history, day, prior, slot)
         return prior
     observed = summarize(history, origin, day, root)
     today_runs = [row for row in observed['runs'] if row['date'] == day.isoformat()]
@@ -421,17 +442,23 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
                'analytics_candidates': analysis.get('opportunities', []),
                'metrics': aggregate_metrics(analysis, '/'),
                'detail': '定点検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running'}
+    if slot is not None:
+        payload.update(slot=slot, cycle_id=identifier)
+        payload['login_comparison'] = [row for row in observed.get('login_comparisons', []) if row['slot'] == slot]
     if editorial is not None:
         payload['editorial'] = {key: editorial[key] for key in ('status', 'detail') if key in editorial}
     # AIの通信制限を維持し、公式の公開原典だけを先に取得してデータとして渡す。
     previous = read(history / 'search-cycle' / (day - timedelta(days=1)).isoformat() / 'official-practices.json', []) or []
     practices = practice_snapshot(now, previous=previous)
     save(folder / 'official-practices.json', practices)
+    if slot is not None:
+        save(cycle_folder(history, day) / 'official-practices.json', practices)
     payload['official_practices'] = [{key: value for key, value in row.items() if key != 'excerpt'} for row in practices]
-    save(status_file, payload)
+    save_cycle_status(history, day, payload, slot)
     clean = clean_start()
     # 出典や正本の評価、見た目の検収、直近の更新待ちは従来と同じ処理を使う。
     daily = {'analysis': analysis, 'signals': signals, 'settings': config, 'practices': practices,
+             'slot': slot, 'login_comparison': observed.get('login_comparisons', []),
              'generator': lambda where, prompt, schema: daily_ai_json(where, prompt, schema, config)}
     caller_ready = config.get('subscription_only') is True and (allowed('codex', config)[0] or allowed('claude', config)[0])
     try:
@@ -439,20 +466,30 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         payload.update(status='failed', detail=f'改善実行の検査失敗（{type(error).__name__}）')
     else:
-        improvement = read(history / 'improvements' / day.isoformat() / 'status.json', {}) or {}
-        selected = read(history / 'improvements' / day.isoformat() / 'selection.json', {}) or {}
+        improvement = read(history / 'improvements' / identifier / 'status.json', {}) or {}
+        selected = read(history / 'improvements' / identifier / 'selection.json', {}) or {}
         payload.update(status=improvement.get('status', 'pending'), detail=improvement.get('detail', '改善記録未取得'),
                        path=improvement.get('path'), recommendation_id=improvement.get('recommendation_id'),
                        selection=selected, next_evaluation=improvement.get('next_evaluation'),
                        interview_id=improvement.get('interview_id'))
         if payload['status'] == 'updated' and not prepare_only:
             # 公開は既存のクリーンmain・検証済みビルド・CIの条件でのみ進む。
-            release(clean, origin, day, daily=True)
-            record = read(daily_release_path(history, day), {}) or {}
+            release(clean, origin, day, daily=True, **({'slot': slot} if slot is not None else {}))
+            record = read(daily_release_path(history, day, slot), {}) or {}
             payload['release'] = {'status': record.get('status'), 'detail': record.get('detail')}
     payload['finished_at'] = datetime.now(JST).isoformat()
-    save(status_file, payload)
+    save_cycle_status(history, day, payload, slot)
     return payload
+
+
+def refresh_progress(root, history, origin, now, *, extra=None):
+    """接続状態と未完了の台帳を最新の記録に合わせる。失敗しても前回の台帳を残し、観測・公開は止めない。"""
+    try:
+        connection_state.update(history, summarize(history, origin, now.date(), root)['runs'], now)
+        return open_items.update(history, now, extra=extra)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f'未完了の台帳を更新できませんでした（{type(error).__name__}）。前回の内容を残します。', file=sys.stderr)
+        return None
 
 
 def sync_dashboard(root, history, private, origin, now, *, do_sync=True):
@@ -464,6 +501,7 @@ def sync_dashboard(root, history, private, origin, now, *, do_sync=True):
     end = now.astimezone(ZoneInfo('America/Los_Angeles')).date() - timedelta(days=3)
     ga_end = now.date() - timedelta(days=1)
     analysis = analyze(origin, end, ga_end)
+    refresh_progress(root, history, origin, now)
     insight = build(origin, end, analysis, configured=configured, private=private, ga_end=ga_end,
                     history=history, root=root, observation_day=now.date())
     collected = read(history / 'collection' / f'{now.date().isoformat()}.json', {}) or {}
@@ -472,14 +510,14 @@ def sync_dashboard(root, history, private, origin, now, *, do_sync=True):
     return analysis, synchronized
 
 
-def run_cycle(root, history, private, origin, now, command, *, prepare_only=False, no_sync=False, retry_missing=False):
+def run_cycle(root, history, private, origin, now, command, *, prepare_only=False, no_sync=False, retry_missing=False, slot=None, transient_only=False):
     config = settings(private)
     if config.get('enabled') is not True:
         print('日次検索改善は設定待ち')
         return 1
     from measurements import refresh_search
     if command == 'search-round':
-        status = round_capture(root, history, private, origin, now, retry_missing=retry_missing)
+        status = round_capture(root, history, private, origin, now, hour=slot, retry_missing=retry_missing, transient_only=transient_only)
         if status is None:
             print('この時間帯は定点・追加検索の対象外です。')
             return 0
@@ -508,6 +546,11 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         if folder.is_dir():
             write_json(folder / 'sync.json', {'date': now.isoformat(), 'status': '未実施・未設定' if synchronized is None else '成功' if synchronized else '失敗'})
         return int(status['status'] != 'ok' or measurement_code != 0)
+    if slot is not None:
+        observation = read(history / 'aio/intraday' / now.date().isoformat() / f'{slot:02d}' / 'status.json', {}) or {}
+        if observation.get('status') not in ('ok', 'partial'):
+            print('当回の観測が完了していないため評価を保留')
+            return 1
     # 最新発信の取得は計測欠損の影響を受けない。既存SEO更新と別の非公開編集記録を作る。
     publications = collect_publications(history, private, origin, now)
     # 検索の確定対象日が日次集計後に切り替わっても、古い保存値だけで施策を作らない。
@@ -515,11 +558,12 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         evaluate_service_answers(root, history, origin, now, config)
     measurement_code = refresh_search(root, history, private, origin, now)
     if measurement_code:
-        path = history / 'search-cycle' / now.date().isoformat() / 'status.json'
+        path = cycle_folder(history, now.date(), slot) / 'status.json'
         previous = read(path, {}) or {}
-        if previous.get('status') not in ('updated', 'skipped', 'rejected', 'failed'):
-            save(path, {'origin': origin, 'date': now.date().isoformat(), 'status': 'pending',
-                        'detail': '検索集計の再取得待ち。取得結果を確かめてから改善を再判定します。'})
+        if previous.get('status') not in ('updated', 'skipped', 'rejected'):
+            save_cycle_status(history, now.date(), {'origin': origin, 'date': now.date().isoformat(), 'status': 'pending',
+                        **({'slot': slot, 'cycle_id': cycle_key(now.date(), slot)} if slot is not None else {}),
+                        'detail': '検索集計の再取得待ち。取得結果を確かめてから改善を再判定します。'}, slot)
         try:
             review_publications(history, private, origin, now, publications, {}, [], prepare_only=True)
         except PUBLICATION_ERRORS:
@@ -527,10 +571,10 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         return 1
     analysis, _ = sync_dashboard(root, history, private, origin, now, do_sync=False)
-    result = improve_day(root, history, private, origin, now, analysis, prepare_only=prepare_only, publications=publications)
+    result = improve_day(root, history, private, origin, now, analysis, prepare_only=prepare_only, publications=publications, **({'slot': slot} if slot is not None else {}))
     print(result['detail'], flush=True)
     _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
-    folder = history / 'search-cycle' / now.date().isoformat()
+    folder = cycle_folder(history, now.date(), slot)
     if folder.is_dir():
         write_json(folder / 'sync.json', {'date': now.isoformat(), 'status': '未実施・未設定' if synchronized is None else '成功' if synchronized else '失敗'})
     return int(result['status'] not in ('updated','skipped') or measurement_code != 0)

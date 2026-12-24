@@ -17,6 +17,8 @@ from tempfile import NamedTemporaryFile
 import sys
 
 from knowledge import HISTORY, ROOT, form_tracking_start, save
+import connection_state
+import open_items
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
 from review_events import publication_completion, publication_condition
@@ -47,7 +49,7 @@ PRINCIPLES = [
     '事業方針・サービス・地域・料金は自動で変更しない',
     'AIの回答は観測として扱い、主張の根拠に使わない',
     'AIは定額の利用枠と追加料金の停止を確認した後だけ実行する',
-    '検索は最初の7日間は1日3回、以降は通常1日1回。改善は1日1件まで、同じ条件で効果を確かめる',
+    '検索は1日3回。検索のたびに結果を評価し、改善は1回に1件まで。同じ条件で効果を確かめる',
 ]
 AI_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['summary', 'focus', 'actions', 'cloudflare_review'],
@@ -351,14 +353,15 @@ def observed_operation_comments(cycle, monitoring):
 
 def improvement_history(history, limit=None):
     result = []
-    for file in sorted((history / 'improvements').glob('????-??-??/status.json'), reverse=True)[:limit]:
+    for file in sorted((file for file in (history / 'improvements').glob('*/status.json')
+                        if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-(?:07|13|19))?', file.parent.name)), reverse=True)[:limit]:
         status = load(file, {}) or {}
         effects = sorted((history / 'effects' / file.parent.name).glob('*.json'))
         effect = load(effects[-1], None) if effects else None
         proposal = load(file.parent / 'draft' / 'result.json', {}) or {}
         review = load(file.parent / 'review' / 'result.json', {}) or {}
         after = status.get('after') or {}
-        row = {'period_end': file.parent.name, 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
+        row = {'period_end': file.parent.name[:10], **({'cycle_id': file.parent.name, 'slot': int(file.parent.name[-2:])} if len(file.parent.name) > 10 else {}), 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
                'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
                'recommendation_id': status.get('recommendation_id'),
                'after': {key: after.get(key) for key in ('title', 'description', 'cta', 'intro') if after.get(key)},
@@ -384,7 +387,7 @@ def improvement_history(history, limit=None):
 
 
 RECORDED_CHANGE_KEYS = ('before', 'before_display', 'recorded_at', 'baseline')
-EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id')
+EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id', 'overlapping_updates')
 OBSERVED_KEYS = ('target_cited', 'provider', 'official_hit')
 
 
@@ -514,9 +517,12 @@ def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, ur
 
 # 週次の自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）は別に許可する。
 IMPROVABLE_PATHS = re.compile(r'^/(?:services/(?:workflows/|ai-adoption/|training/)?|articles/(?:[a-z0-9-]+/)?)?$')
-# 改善したページは、効果測定が終わるまで次の自動改善の対象から外す。
-RECENT_UPDATE_DAYS = 21
-REGISTRATION_OBSERVATION_DAYS = 7
+# 2026-12-24の本人指定で、同じページの次の改善までの待ちを21日から1日へ恒久的に短縮した。
+# 更新の翌日の定点観測がそろうまで待ち、翌々日から次の改善候補に戻す。
+RECENT_UPDATE_DAYS = 1
+# 検索結果・クリック率への効果は遅れて表れるため別に測る。この日数は次の改善を止めない。
+EFFECT_REVIEW_DAYS = 21
+REGISTRATION_OBSERVATION_DAYS = 1
 SEARCH_LABELS = {'ga4': 'GA4', 'overall': '検索全体', 'generativeAi': '生成AI面', 'queries': '検索語'}
 
 
@@ -526,7 +532,7 @@ def week_end(day):
 
 
 def recent_update_dates(records, end):
-    """効果測定期間にある最新の更新日を、ページごとに取得する。"""
+    """更新後の観測を待っている最新の更新日を、ページごとに取得する。"""
     since = (end - timedelta(days=RECENT_UPDATE_DAYS)).isoformat()
     recent = {}
     for record in records:
@@ -556,7 +562,7 @@ def _automation(blocked, how):
     if blocked == 'brand-source-check':
         return 'manual', '公式情報が十分に掲載されているか、回答が示す出典の原文・検索登録状態を確認して再観測します。'
     if blocked == 'recent':
-        return 'semi', f'直近{RECENT_UPDATE_DAYS}日に更新済みで効果測定待ちです。同じ条件で効果を測定し、次の改善判定を待ちます。'
+        return 'semi', f'更新した直後のページです。更新の{RECENT_UPDATE_DAYS}日後までの定点観測がそろってから、次の改善を判定します。'
     if blocked == 'registration-wait':
         return 'semi', f'Google登録確認日の{REGISTRATION_OBSERVATION_DAYS}日後以降に、同じ条件で2回の有効な観測を取得します。その結果と現行の説明を照合して改善を判断します。'
     if blocked == 'not-allowed':
@@ -816,12 +822,12 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         effect = record.get('effect')
         row = None
         if record['status'] == 'updated' and record.get('next_evaluation') and record['next_evaluation'] <= end.isoformat() and not effect:
-            row = item(f'evaluate-{record["period_end"]}', 'evaluation', f'{record["path"]} の改善効果を確かめる',
-                       f'{record["period_end"]}の改善から21日が経過しましたが、比較できる観測がまだありません。',
+            row = item(f'evaluate-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善効果を確かめる',
+                       f'{record["period_end"]}の改善が効果の確認日を過ぎましたが、比較できる観測がまだありません。',
                        '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率',
                        [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto')
         elif record.get('publication_verified_at') and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
-            row = item(f'revisit-{record["period_end"]}', 'evaluation', f'{record["path"]} の改善を見直す',
+            row = item(f'revisit-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善を見直す',
                        f'改善後のクリック率が{effect["baseline_rate"]:.1%}から{effect["observed_rate"]:.1%}に下がりました。',
                        '変更前の表示に戻すか、別の仮説で1件だけ再提案します。', '改善前後のクリック率',
                        [f'観測 {effect.get("observation_end")}'], impact=0.6, confidence=0.6, urgency=0.7, effort='small', automation='manual')
@@ -1214,6 +1220,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
             # 観測前に移行した週次記録の「待機」を、現在の待ち状態として出し続けない。
             aio.update(end=None, status='not_applicable', detail='週次の定点質問は、1日3回の検索観測へ移行済みです。現在の結果は各検索媒体の観測欄で確認できます。')
         aio['cycle'] = compact_search_cycle(search_cycle_summary(history, origin, day, root))
+        aio['cycle']['open_items'] = open_items.public_view(open_items.load(history))
+        aio['cycle']['connections'] = connection_state.load(history)
     interviews = [{key: row.get(key) for key in ('id', 'kind', 'target', 'purpose', 'questions', 'status', 'created_at')}
                   for row in list_requests(history) if row.get('status') == 'pending']
     readings = reading_history(history, root)

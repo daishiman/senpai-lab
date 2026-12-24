@@ -13,7 +13,7 @@ from time import time, sleep
 from uuid import uuid4
 
 HOST = 'com.senpai.search_observations'
-PROVIDERS = {'google', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-web', 'grok-web', 'bing', 'copilot-web'}
+PROVIDERS = {'google', 'google-incognito', 'google-ai-mode', 'chatgpt-web', 'claude-web', 'gemini-web', 'grok-web', 'bing', 'copilot-web'}
 JOB_ID = re.compile(r'[a-f0-9]{32}')
 BUILD = re.compile(r'[0-9.]{1,20}-[a-f0-9]{12}')
 ROW_LEASE = 190
@@ -188,7 +188,7 @@ def handle(root, message, now=None):
             diagnostic = diagnostic if isinstance(diagnostic, str) and diagnostic in DIAGNOSTICS else None
             # 回答・検索結果の確認に限った欠測は、その質問だけを未確認として順序を保つ。
             # ログイン、本人確認、接続・アカウントの照合に失敗した場合は停止する。
-            unsupported = error == NO_SOURCE and request['provider'] not in ('google', 'bing')
+            unsupported = error == NO_SOURCE and request['provider'] not in ('google', 'google-incognito', 'bing')
             answer_unconfirmed = (error == '検索結果の回答完了または出典URLを確認できません'
                                   and diagnostic in DIAGNOSTICS and diagnostic.startswith(('answer-', 'search-', 'citation-')))
             if error and not (unsupported or answer_unconfirmed):

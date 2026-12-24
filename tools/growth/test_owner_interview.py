@@ -225,6 +225,36 @@ class OwnerInterviewTest(unittest.TestCase):
             interview.archive_attempt(run, version)
         self.assertEqual(expected.read_text(), '旧版')
 
+    def test_standing_approval_is_off_by_default_and_revocable(self):
+        record = self.request()
+        self.assertIsNone(interview.approved_context(self.history, record))
+        for empty in ('', '  '):
+            with self.assertRaises(ValueError):
+                interview.set_standing(self.history, empty)
+        self.assertFalse((self.folder / interview.STANDING).exists())
+        interview.set_standing(self.history, '本人の許可の言葉')
+        context = interview.approved_context(self.history, record)
+        self.assertEqual(context['public_scope']['fields'], self.copy['fields'])
+        self.assertEqual((context['answers'], context['confirmed_facts']), ({}, {}))
+        interview.require_unchanged(self.history, record, context)
+        interview.set_standing(self.history, None)
+        self.assertIsNone(interview.approved_context(self.history, record))
+        with self.assertRaises(interview.ApprovalChanged):
+            interview.require_unchanged(self.history, record, context)
+
+    def test_standing_approval_never_overrides_individual_decisions(self):
+        interview.set_standing(self.history, '本人の許可の言葉')
+        extra = self.request({**self.copy, 'evidence_version': 'q'}, questions={**interview.QUESTIONS, 'price': '料金を変えてよいですか'})
+        self.assertIsNone(interview.approved_context(self.history, extra))
+        article = interview.request(self.history, 'weekly-article', '2026-12-24', '記事', {})
+        self.assertIsNone(interview.approved_context(self.history, article))
+        site = interview.request(self.history, 'site', 'https://example.com', 'プロフィール', {})
+        self.assertIsNone(interview.approved_context(self.history, site))
+        reviewed = interview.record_answers(self.history, self.request()['id'], {'approved': False, 'answers': {'intent': '保留したい'}})
+        self.assertIsNone(interview.approved_context(self.history, reviewed))
+        dismissed = interview.dismiss_request(self.history, self.request({**self.copy, 'evidence_version': 'd'})['id'], '取り下げ')
+        self.assertIsNone(interview.approved_context(self.history, dismissed))
+
 
 if __name__ == '__main__':
     unittest.main()

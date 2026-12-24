@@ -151,9 +151,27 @@ class WeeklyScheduledTest(unittest.TestCase):
         with patch.object(weekly,'command',return_value='other'),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
         with patch.object(weekly,'command',side_effect=[rec['branch'],'','wrong']),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
         with patch.object(weekly,'ROOT',base),patch.object(weekly,'recover_daily_branch'),patch.object(weekly,'synchronize'),patch.object(weekly,'merge_daily_pr') as merge,patch.object(weekly.subprocess,'run') as run:
-            weekly.daily_publication();self.assertIn('search-improve',run.call_args.args[0]);self.assertTrue(merge.called)
+            # 各回の評価を始める前の日付では、従来どおり1日1回で改善する。
+            with patch.object(weekly,'improve_each_round',return_value=False):weekly.daily_publication()
+            self.assertIn('search-improve',run.call_args.args[0]);self.assertNotIn('--slot',run.call_args.args[0]);self.assertTrue(merge.called)
+            run.reset_mock();merge.reset_mock()
+            # 時間帯の指定がない実行と再開専用の実行は、公開の続きだけを進め、新しい評価を作らない。
+            with patch.object(weekly,'improve_each_round',return_value=True):weekly.daily_publication()
+            weekly.daily_publication(13,recover_only=True)
+            run.assert_not_called();self.assertEqual(merge.call_count,2)
+            weekly.daily_publication(13);self.assertEqual(run.call_args.args[0][-3:],['search-improve','--slot','13'])
         with patch.object(sys,'argv',['scheduled','--daily']),patch.object(weekly,'daily_publication') as run:
             self.assertEqual(weekly.main(),0);run.assert_called_once()
+        for code in (75,1):
+            with patch.object(sys,'argv',['scheduled','--daily','--slot','13']),patch.object(weekly,'daily_publication',side_effect=subprocess.CalledProcessError(code,'x')) as run:
+                self.assertEqual(weekly.main(),code);run.assert_called_once_with(slot=13)
+
+    def test_round_records_keep_their_own_branch_and_journal(self):
+        record={'date':'2026-12-24','slot':13,'cycle_id':'2026-12-24-13'}
+        self.assertEqual(weekly.daily_identifier(record),'2026-12-24-13')
+        self.assertEqual(weekly.daily_identifier({'date':'2026-12-20'}),'2026-12-20')
+        for wrong in ({**record,'cycle_id':'2026-12-24-07'},{'date':'2026-12-24','slot':13},{**record,'slot':8},{**record,'date':'../x'}):
+            with self.assertRaises(ValueError):weekly.daily_identifier(wrong)
 
     def test_resume_before_and_after_daily_commit(self):
         for boundary in ('main-dirty', 'branch-staged', 'committed'):

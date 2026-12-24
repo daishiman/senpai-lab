@@ -7,6 +7,7 @@ import subprocess
 
 from knowledge import ROOT, HISTORY, save
 import owner_interview
+from operating_schedule import cycle_key
 
 # 既に検収して送信した旧運用のPRは、その時点の承認条件で復旧する。
 OWNER_INTERVIEW_SINCE = '2026-12-21'
@@ -45,8 +46,8 @@ def clean_start():
         return False
 
 
-def daily_release_path(history, day):
-    return history / 'releases' / f'{day}-daily.json'
+def daily_release_path(history, day, slot=None):
+    return history / 'releases' / f'{cycle_key(day, slot)}-daily.json'
 
 
 def release_authorizations(paths, day):
@@ -86,10 +87,11 @@ def release_authorization_guard(history, record, day, paths=None):
         yield
 
 
-def release(start_clean, origin, day, *, daily=False):
-    metadata = {}
+def release(start_clean, origin, day, *, daily=False, slot=None):
+    identifier = cycle_key(day, slot)
+    metadata = {'cycle_id': identifier, 'slot': slot} if slot is not None else {}
     def record(status, detail, **extra):
-        path = daily_release_path(HISTORY, day) if daily else HISTORY / 'releases' / f'{day}.json'
+        path = daily_release_path(HISTORY, day, slot) if daily else HISTORY / 'releases' / f'{day}.json'
         save(path, {'status': status, 'detail': detail, **({'origin': origin, 'date': str(day)} if daily else {}), **({'checkout': str(ROOT)} if status == 'pending' else {}), **metadata, **extra})
         print(detail)
 
@@ -131,7 +133,7 @@ def release(start_clean, origin, day, *, daily=False):
             return
         if authorizations:
             metadata['interview_authorizations'] = authorizations
-        branch = f'feat/{"daily" if daily else "weekly"}-{day}'
+        branch = f'feat/{"daily" if daily else "weekly"}-{identifier}'
         title = '日次の検索改善' if daily else '週次の読みものとサイト改善'
         if daily:
             prepared = {'branch': branch, 'base': head, 'blob': command('git', 'hash-object', paths[0])}

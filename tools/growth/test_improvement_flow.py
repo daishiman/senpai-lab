@@ -245,7 +245,8 @@ class ImprovementFlowTest(unittest.TestCase):
             self.assertEqual(result['status'], 'updated')
             self.assertEqual(result['baseline'], self.candidate)
             self.assertNotIn('title', publish.call_args.args[2][self.path])
-            improve.run(self.origin, self.end + timedelta(days=7))
+            # 更新の翌日までは、変更後の観測を待つ。
+            improve.run(self.origin, self.end + timedelta(days=1))
             self.assertEqual(ai.call_count, 2)
             self.assertEqual(publish.call_count, 1)
             self.analysis['opportunities'] = []
@@ -358,7 +359,7 @@ class ImprovementFlowTest(unittest.TestCase):
             improve.run(self.origin, self.end, daily=daily)
         result = json.loads(self.status_file.read_text())
         self.assertEqual(result['status'], 'skipped')
-        self.assertIn('2027-01-03', result['detail'])
+        self.assertIn('2026-12-14', result['detail'])
         self.assertIn('2027-01-05', result['detail'])
         self.assertEqual(output.getvalue(), '')
         self.analysis['scopes']['ga4']['end'] = '2027-01-05'
@@ -679,8 +680,8 @@ class ImprovementFlowTest(unittest.TestCase):
         def publish(path, old, new, run_dir):
             published.update(new)
             self.overrides.write_text(json.dumps(published, ensure_ascii=False))
-        # 1週目に1件、2週目に直近更新を除いた次の1件を公開し、両方の公開文を集める。
-        for end in (self.end, self.end + timedelta(days=7)):
+        # 1回目に1件、翌日に直近更新を除いた次の1件を公開し、両方の公開文を集める。
+        for end in (self.end, self.end + timedelta(days=1)):
             with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=answer), \
                  patch('improve.publish_data', side_effect=publish):
                 improve.run(self.origin, end)
@@ -715,10 +716,10 @@ class ImprovementFlowTest(unittest.TestCase):
         page = self.root / 'site/dist' / self.AIO_PATH.lstrip('/') / 'index.html'
         page.parent.mkdir(parents=True, exist_ok=True)
         page.write_text((self.root / 'site/dist' / self.path.lstrip('/') / 'index.html').read_text())
-        recent = self.history / 'improvements' / '2026-12-06' / 'status.json'
+        recent = self.history / 'improvements' / '2026-12-12' / 'status.json'
         recent.parent.mkdir(parents=True, exist_ok=True)
-        recent.write_text(json.dumps({'status': 'updated', 'path': '/', 'period_end': '2026-12-06', 'recommendation_id': 'cta-home',
-                                      'next_evaluation': '2026-12-27', 'baseline': {'scope': 'ga4', 'path': '/', 'views': 300, 'clicks': 12}}))
+        recent.write_text(json.dumps({'status': 'updated', 'path': '/', 'period_end': '2026-12-12', 'recommendation_id': 'cta-home',
+                                      'next_evaluation': '2027-01-02', 'baseline': {'scope': 'ga4', 'path': '/', 'views': 300, 'clicks': 12}}))
 
     def dashboard(self, end=None):
         """管理画面の推奨を作る。AIOの観測は週次の改善と同じ候補を返す。"""
@@ -758,8 +759,11 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual((changed['blocked'], changed['automation'], changed['executable']), ('recent', 'semi', False))
         saved = json.loads((self.history / 'insights' / f'{self.end}.json').read_text())
         self.assertIn(record['recommendation_id'], [item['recommendation_id'] for item in saved['improvements']])
-        # 次の週は、残った更新可能な最優先の推奨（AIO）を選ぶ。
-        following = self.end + timedelta(days=7)
+        # 翌日は、更新した直後の2ページを除き、残った最優先の推奨（AIO）を選ぶ。トップは当日の別の回でも更新している。
+        evening = self.history / 'improvements' / f'{self.end}-19' / 'status.json'
+        evening.parent.mkdir(parents=True)
+        evening.write_text(json.dumps({'status': 'updated', 'path': '/', 'period_end': self.end.isoformat(), 'recommendation_id': 'cta-home'}))
+        following = self.end + timedelta(days=1)
         expected = next(row for row in self.dashboard(following) if row.get('executable'))
         self.assertEqual(expected['id'], 'aio-Q204')
         self.improve_week(following)
@@ -928,6 +932,15 @@ class KnowledgeFlowTest(unittest.TestCase):
             analysis = knowledge.analyze(origin, end)
             self.assertEqual(analysis['opportunities'][0]['scope'], 'ga4')
             self.assertEqual(analysis['opportunities'][0]['clicks'], 21)
+
+    def test_published_facts_review_fails_closed(self):
+        good = {'published_facts_only': {'passed': True, 'unsupported': [], 'evidence': '公開本文と照合'}}
+        self.assertTrue(improve.published_facts_passed(good))
+        for bad in ({}, {'published_facts_only': None}, {'published_facts_only': {**good['published_facts_only'], 'unsupported': ['未公開の実績']}},
+                    {'published_facts_only': {**good['published_facts_only'], 'evidence': ' '}},
+                    {'published_facts_only': {**good['published_facts_only'], 'passed': 'true'}},
+                    {'published_facts_only': {'passed': True, 'evidence': '一覧がない'}}):
+            self.assertFalse(improve.published_facts_passed(bad), bad)
 
 
 if __name__ == '__main__':
