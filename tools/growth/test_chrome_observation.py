@@ -243,6 +243,70 @@ class ChromeObservationTest(unittest.TestCase):
                 self.assertEqual(state['status'],'partial')
                 self.assertIn('期限' if heartbeat else '接続',state['detail'])
 
+    def test_long_answer_is_not_mistaken_for_a_lost_connection(self):
+        """1問に45秒以上かかっても、回答が届いた直後の確認で接続切れにしない。"""
+        clock=[1000]
+        tasks=[]
+        def wait(seconds):
+            # 1問ごとに、受け取り→長い回答→結果の返送→（次の受け取りの前に）接続の確認、の順に進む。
+            tasks.append(self.message('poll',now=clock[0],build='1.4.0-aaaaaaaaaaaa')['task'])
+            clock[0]+=100
+            self.assertTrue(self.result(tasks[-1],{'text':'回答'},now=clock[0])['ok'])
+            self.assertEqual(bridge.read(self.root/'heartbeat.json')['build'],'1.4.0-aaaaaaaaaaaa')
+        (self.job/'request.json').unlink()
+        with patch.object(bridge,'time',side_effect=lambda:clock[0]), patch.object(bridge,'sleep',side_effect=wait):
+            state=bridge.run_request(self.root,'claude-web',['質問A','質問B','質問C'],1000,lambda rows:None)
+        self.assertEqual((state['status'],len(state['records'])),('ok',3),state['detail'])
+
+    def test_connection_lost_after_an_answer_is_still_detected(self):
+        """結果を返した後に接続が途絶えた場合は、これまでどおり45秒で止める。"""
+        clock=[1000]
+        def wait(seconds):
+            if clock[0]==1000:
+                task=self.message('poll',now=clock[0])['task']
+                clock[0]+=100
+                self.assertTrue(self.result(task,{'text':'回答'},now=clock[0])['ok'])
+            else:
+                clock[0]+=10
+        (self.job/'request.json').unlink()
+        with patch.object(bridge,'time',side_effect=lambda:clock[0]), patch.object(bridge,'sleep',side_effect=wait):
+            state=bridge.run_request(self.root,'claude-web',['質問A','質問B'],1000,lambda rows:None)
+        self.assertEqual((state['status'],len(state['records'])),('partial',1))
+        self.assertIn('接続を確認できません',state['detail'])
+        self.assertLessEqual(clock[0],1160)
+
+    def test_rejected_result_does_not_count_as_a_connection(self):
+        self.message('poll',now=1)
+        self.assertIn('error',self.message('result',now=90,job=self.job.name,token='別の照合ID',result={'text':'回答'}))
+        self.assertEqual(bridge.read(self.root/'heartbeat.json')['at'],1)
+
+    def test_next_request_waits_while_the_previous_question_is_still_running(self):
+        """期限で打ち切った質問が拡張側で続いている間、次の媒体を接続切れにしない。"""
+        for finishes in (True,False):
+            with self.subTest(finishes=finishes):
+                clock=[1000]
+                claimed=[]
+                def first(seconds):
+                    if not claimed:
+                        claimed.append(self.message('poll',now=clock[0])['task'])
+                    clock[0]+=60
+                (self.job/'request.json').unlink(missing_ok=True)
+                with patch.object(bridge,'time',side_effect=lambda:clock[0]), patch.object(bridge,'sleep',side_effect=first):
+                    state=bridge.run_request(self.root,'grok-web',['質問A'],50,lambda rows:None)
+                self.assertIn('期限',state['detail'])
+                begun=clock[0]
+                def second(seconds):
+                    clock[0]+=60
+                    if finishes and clock[0]>=begun+120:
+                        task=self.message('poll',now=clock[0])['task']
+                        self.assertTrue(self.result(task,{'text':'回答'},now=clock[0])['ok'])
+                with patch.object(bridge,'time',side_effect=lambda:clock[0]), patch.object(bridge,'sleep',side_effect=second):
+                    state=bridge.run_request(self.root,'claude-web',['質問B'],1000,lambda rows:None)
+                self.assertEqual(state['status'],'ok' if finishes else 'partial',state['detail'])
+                if not finishes:
+                    self.assertIn('接続を確認できません',state['detail'])
+                    self.assertLessEqual(clock[0]-1000,bridge.ROW_LEASE+60)
+
     def test_request_expired_claim_returns_early(self):
         clock=[1000]
         def wait(seconds):

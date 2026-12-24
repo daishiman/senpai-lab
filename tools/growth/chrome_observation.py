@@ -200,6 +200,8 @@ def handle(root, message, now=None):
             if (state.get('status') != 'pending' or not claim or claim['token'] != message.get('token')
                     or now >= request['expires'] or now >= claim['expires']):
                 return {'error': '観測の有効期限または照合IDが一致しません'}
+            # 1問が45秒を超えても、回答が届いたことを接続の証拠にする。次の受け取りの前に接続切れと誤らない。
+            write(root / 'heartbeat.json', {**read(root / 'heartbeat.json', {}), 'at': now})
             result = message.get('result')
             if not isinstance(result, dict):
                 return {'error': '観測結果の形式が不正です'}
@@ -267,7 +269,7 @@ def run_request(root, provider, texts, deadline_seconds, checkpoint):
                 finish(state, '仕事用Chromeの途中処理が中断されました')
                 break
             heartbeat = read(root / 'heartbeat.json', {})
-            if not state.get('claim') and now - started > 45 and now - heartbeat.get('at', 0) > 45:
+            if not state.get('claim') and now - started > 45 and now - heartbeat.get('at', 0) > 45 and now >= heartbeat.get('busy_until', 0):
                 # 他の要求が実行中なら順番を待つ。処理期限の切れた要求は接続中と見なさない。
                 if not any(claim.get('expires', 0) > now for claim in active_claims(root)):
                     finish(state, '指定の仕事用Chromeから接続を確認できません。Chromeと検索観測の拡張機能をご確認ください')
@@ -282,6 +284,9 @@ def run_request(root, provider, texts, deadline_seconds, checkpoint):
         with locked(root):
             # 制限時刻と同時に届いた確定済みの行も回収する。
             latest = read(state_path, state)
+            # 打ち切った質問を拡張機能がまだ実行している間は、次の要求を接続切れと判定しない。次の受け取りで消える。
+            if (latest.get('claim') or {}).get('expires', 0) > time():
+                write(root / 'heartbeat.json', {**read(root / 'heartbeat.json', {}), 'busy_until': latest['claim']['expires']})
             (job_dir / 'request.json').unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             job_dir.rmdir()
