@@ -1085,6 +1085,10 @@ def compact_search_cycle(cycle):
     cycle['competitor_candidates'] = [row for index, row in enumerate(competitors)
                                       if index < 50 or row.get('reviewed_observations', 0) > 0
                                       or row.get('source_id') in priority_ids]
+    for row in cycle['competitor_candidates']:
+        # 照合はすべての観測を順番に扱う。管理画面へ送る分だけ、新しい順の12件に絞る。
+        if len(row.get('pending_contexts') or []) > 12:
+            row['pending_contexts'] = row['pending_contexts'][:12]
     quality = cycle.get('aio_quality', {})
     sources = quality.get('source_urls', [])
     quality['source_urls_total'] = len(sources)
@@ -1270,9 +1274,10 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                        review_basis=sorted([row['id'],row['target']] for row in missing)))
     findings = visibility.get('findings', {})
     unresolved = [row for row in findings.get('items', []) if row.get('status') == '対応必要' and row.get('title') != '公開経路と登録']
+    unresolved += visibility.get('external_profiles', [])
     if unresolved:
         candidate_rows.append(item('search-evidence-review', 'content', '検索の比較調査で不足した公開情報を整える',
-                                   f'{findings.get("reference", "参考サイト")}との照合で、公開情報の追加確認が必要な項目 {len(unresolved)}件。',
+                                   f'参考サイトとの比較、または本人のプロフィール・第三者の掲載の照合で、追加確認が必要な項目 {len(unresolved)}件。',
                                    '公開可能な実例・測定条件・第三者の開催情報を照合し、公開許可と根拠が揃ったものをサービスや実践記録に反映します。検索登録後に同一質問と相談の実測を比較します。',
                                    '根拠と公開条件を確認した事例数・同一質問での引用',
                                    [f'{row["title"]}・{row.get("gap", "根拠の再確認")}' for row in unresolved], impact=0.8, confidence=0.8, urgency=0.6, effort='medium', automation='manual',

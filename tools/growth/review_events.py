@@ -56,9 +56,12 @@ def candidates(insights, day):
         if key == 'measurement-diagnosis' and row.get('review_basis'):
             system = insights.get('system') or {}
             condition = {'issues': row['review_basis']}
-            # 設定を確認できない診断の設定値は、通知の対象として固定しない。
+            diagnosed = (system.get('measurement_diagnosis') or {}).get('configuration')
+            # 設定を確認できない診断の設定値は、通知の対象として固定せず、どの設定での失敗だったかだけを残す。
             if system.get('measurement_diagnosis_state') in ('current', 'stale'):
-                condition['configuration'] = (system.get('measurement_diagnosis') or {}).get('configuration')
+                condition['configuration'] = diagnosed
+            elif diagnosed:
+                condition['diagnosed'] = diagnosed
             if condition.get('configuration'):
                 # 同じ項目でも別の設定での失敗は別の通知にし、前の設定の通知を後の設定の正常で閉じない。
                 basis = [*basis, condition['configuration']]
@@ -134,8 +137,11 @@ def publication_completion(condition, row, revision=None):
         if ((expected_version and actual_version) or not revision or row.get('review_revision') != revision
                 or not row.get('editorial_observed_on')):
             return False
-    elif not expected_version and stamp.date() != before.date():
-        if not revision or row.get('review_revision') != revision or not row.get('editorial_observed_on'):
+    elif not expected_version:
+        # 対象の版が明記された記録は、同じ日でも別の版の通知を閉じない。
+        if revision and row.get('review_revision') and row['review_revision'] != revision:
+            return False
+        if stamp.date() != before.date() and not (revision and row.get('review_revision') and row.get('editorial_observed_on')):
             return False
     return condition.get('editorial_status') != 'ready' or target.get('editorial_status') == 'published'
 
@@ -216,8 +222,12 @@ def gap_resolution(history, insights, event):
 
 
 def diagnosis_condition(history, event, configured, before):
-    """旧版の通知は、当日の失敗した診断記録と通知の指紋が一致する場合だけ、対象の項目と設定を復元する。"""
+    """旧版の通知は、当日の失敗した診断記録と通知の指紋が一致する場合だけ、対象の項目と設定を復元する。
+
+    同じ失敗が複数の設定で記録されていれば、どの設定の通知かを決められないため復元しない。
+    """
     from measurements import diagnosis_issues
+    found = {}
     for path in sorted((history / 'measurement-checks').glob('????-??-??T??????.json'), reverse=True):
         try:
             report = json.loads(path.read_text(encoding='utf-8'))
@@ -225,10 +235,13 @@ def diagnosis_condition(history, event, configured, before):
             issues = sorted(diagnosis_issues(configured, report, True))
             if (checked is not None and checked < before and checked.date().isoformat() == event['observed_on'] and issues and report.get('configuration')
                     and revision_of([event['title'], issues]) == event.get('fingerprint', event['revision'])):
-                return {'issues': issues, 'configuration': report['configuration']}
+                found[report['configuration']] = issues
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             continue
-    return {}
+    if len(found) != 1:
+        return {}
+    (configuration, issues), = found.items()
+    return {'issues': issues, 'configuration': configuration}
 
 
 def diagnosis_resolution(history, insights, event):
@@ -246,8 +259,14 @@ def diagnosis_resolution(history, insights, event):
     # 計測の設定から外れた項目は、正常を確かめたことにしない。
     if not issues or not issues <= confirmed | {DIAGNOSIS_FAILED, DIAGNOSIS_UNVERIFIED}:
         return None
-    # 設定を確認できないこと自体が通知の理由だったときだけ、現在の設定での正常を完了とする。
-    if condition.get('configuration') != diagnosis.get('configuration') and (condition.get('configuration') or DIAGNOSIS_UNVERIFIED not in issues):
+    expected = condition.get('configuration')
+    if issues != {DIAGNOSIS_UNVERIFIED}:
+        # 個別の失敗は、失敗した設定そのものでの正常だけを回復とする。
+        expected = expected or condition.get('diagnosed')
+        if not expected:
+            return None
+    # 設定を確認できないことだけが通知の理由だったときは、現在の設定での正常を完了とする。
+    if expected and expected != diagnosis.get('configuration'):
         return None
     return {'verified_at': checked.isoformat(), 'evidence': f'{checked.isoformat()}の読み取り診断で、通知した{len(issues)}項目（{"、".join(sorted(issues))}）の正常を確認しました。'}
 
@@ -255,34 +274,44 @@ def diagnosis_resolution(history, insights, event):
 def brand_source_resolution(history, event):
     """通知した日と、その後に同じページへ指摘が出たすべての日で、公式原文との照合が済んだ場合だけ閉じる。回答側の判定は変えない。
 
-    同じ日に評価をやり直した場合は、作り直す前の指摘も対象に残す。
+    同じ日に評価をやり直した場合は、作り直す前の指摘も対象に残し、同じ回答・同じ項目・同じページの照合だけを根拠にする。
     """
     from brand_service_review import reviewed_reports, verified_source_checks
     from insights import recommendation_id
-    confirmed = {}
+    confirmed, corrected = {}, 0
     for folder in sorted((history / 'aio' / 'brand-service-review').glob('????-??-??')):
         if folder.name < event['observed_on']:
             continue
         try:
             day = date.fromisoformat(folder.name)
             reports = reviewed_reports(history, day)
-            findings = {(row['observation_id'], check['field']): check['path'] for report in reports for row in report['rows']
+            findings = {(row['observation_id'], check['field'], check['path']) for report in reports for row in report['rows']
                         for check in row['checks'] if check['status'] != 'correct' and check['public_status'] != 'gap'
                         and recommendation_id({'scope': 'aio', 'path': check['path'], 'purpose': 'brand-source-check'}) == event['key']}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return None
         if not findings:
             continue
-        # やり直した評価で同じ回答の同じ項目が正しいと判定された指摘は、照合の対象がなくなっている。
-        settled = {(row['observation_id'], check['field']) for row in reports[-1]['rows'] for check in row['checks'] if check['status'] == 'correct'}
-        if not set(findings) <= settled.union(*(verified_source_checks(history, day, report) for report in reports)):
+        verified = set()
+        for report in reports:
+            paths = {(row['observation_id'], check['field']): check['path'] for row in report['rows'] for check in row['checks']}
+            verified |= {(*identity, paths[identity]) for identity in verified_source_checks(history, day, report) if identity in paths}
+        # やり直した評価が、同じページの公式原文を引用して正しいと判定し直した指摘は、照合の対象がなくなっている。
+        settled = {(row['observation_id'], check['field'], check['path']) for row in reports[-1]['rows'] for check in row['checks']
+                   if check['status'] == 'correct' and check['public_status'] == 'clear'}
+        if not findings <= verified | settled:
             return None
         confirmed[folder.name] = findings
+        corrected += len(findings - verified)
     # 後の日の照合だけで、通知した日の未照合の指摘を閉じない。
     if event['observed_on'] not in confirmed:
         return None
+    total, path = sum(map(len, confirmed.values())), next(iter(confirmed[event['observed_on']]))[2]
+    results = [f'{total - corrected}件は公式原文との照合記録を確認'] if total > corrected else []
+    if corrected:
+        results.append(f'{corrected}件は同じページの公式原文を引用した評価のやり直しで正しいと判定が変わったことを確認')
     return {'verified_at': datetime.now(timezone.utc).isoformat(),
-            'evidence': f'{"・".join(confirmed)}の指名回答の指摘{sum(map(len, confirmed.values()))}件について、{next(iter(confirmed[event["observed_on"]].values()))}の公式原文との照合記録を確認しました。回答側の不足・誤りの判定は保持し、次回の検索で再評価します。'}
+            'evidence': f'{"・".join(confirmed)}の指名回答の指摘{total}件（{path}）のうち、{"、".join(results)}しました。回答側の不足・誤りの判定は保持し、次回の検索で再評価します。'}
 
 
 def resolve_review(history, insights, event):
@@ -314,7 +343,23 @@ def resolve_review(history, insights, event):
         return diagnosis_resolution(history, insights, event) or explicit_completion(insights, event)
     if event['kind'] == 'actions' and event['key'].startswith('aio-brand-'):
         return brand_source_resolution(history, event) or explicit_completion(insights, event)
+    if event['kind'] == 'actions' and event['key'] == 'search-evidence-review':
+        return explicit_completion(insights, event) or evidence_resolution(history, insights, event)
     return explicit_completion(insights, event)
+
+
+def evidence_resolution(history, insights, event):
+    """比較調査に不足が残らず、通知した日以降の掲載の照合でも問題がないときだけ閉じる。"""
+    from external_profiles import latest, problems
+    # 推奨が消えただけでは、比較調査の記録を読めなかった場合と区別できない。
+    if not ((insights.get('aio') or {}).get('visibility') or {}).get('findings', {}).get('items'):
+        return None
+    record = latest(history, insights.get('origin'), date.today())
+    matched = [item for item in record.get('items', []) if item['status'] == 'matched']
+    if not matched or problems(record) or record['date'] < event['observed_on']:
+        return None
+    return {'verified_at': record['checked_at'],
+            'evidence': f'本人のプロフィールと第三者の掲載 {len(matched)}件で、代表者名などの記載を照合。記載の不足とページの消失は0件'}
 
 
 def recorded(row, *keys):

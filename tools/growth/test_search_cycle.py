@@ -493,9 +493,12 @@ class CycleTest(unittest.TestCase):
                 patch('cloudflare_review.review_changes',return_value={'a':'planned'}) as cloudflare:
             c.review_external_sources(self.path,self.history,ORIGIN,NOW,13,CONF)
             self.assertEqual(cloudflare.call_args.args[-1],self.history/'cloudflare-updates/reviews'/NOW.date().isoformat()/'13')
-        with patch.object(c,'allowed',return_value=(False,'')),patch('cloudflare_review.review_changes') as cloudflare:
+        # AIの利用枠がない回でも、AIを使わない掲載の照合は続ける。
+        with patch.object(c,'allowed',return_value=(False,'')),patch('cloudflare_review.review_changes') as cloudflare, \
+                patch.object(c.external_profiles,'check',return_value={'items':[{'status':'matched'}]}) as profiles:
             c.review_external_sources(self.path,self.history,ORIGIN,NOW,None,CONF)
             cloudflare.assert_not_called()
+            profiles.assert_called_once_with(self.path,self.history,ORIGIN,NOW)
         result={'sources':[1],'unavailable':[],'retry':[],'adoptions':[]}
         with patch.object(c,'allowed',return_value=(True,'')),patch.object(c,'summarize',return_value={}),patch.object(c,'observations',return_value=[]), \
                 patch.object(c,'publication_pages',return_value={}),patch('competitor_review.review_round',return_value=result) as review, \

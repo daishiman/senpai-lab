@@ -60,7 +60,7 @@ class PublicSourceTest(unittest.TestCase):
         moved = lambda target: (302, headers(Location=target), b'')
         result = p.fetch_text('https://a.example/x', send=site({'https://a.example/x': moved('/y'), 'https://a.example/y': (200, headers(), BODY.encode())}))
         self.assertEqual(result['url'], 'https://a.example/y')
-        for target in ('http://[bad', 'ftp://a.example/', 'http://user:pass@a.example/', 'http://a.example:8080/', '/x'):
+        for target in ('http://[bad', 'http://bad host/', 'http://.a.example/', 'http://' + 'a' * 70 + '.example/', 'http://a\x7f.example/', 'ftp://a.example/', 'http://user:pass@a.example/', 'http://a.example:8080/', '/x'):
             with self.subTest(target), self.assertRaises(p.SourceUnavailable):
                 p.fetch_text('https://a.example/x', send=site({'https://a.example/x': moved(target)}))
         with self.assertRaises(p.SourceUnavailable):
@@ -99,6 +99,13 @@ class PublicSourceTest(unittest.TestCase):
         for name in ('private', 'cut', 'br'):
             with self.subTest(name), self.assertRaises(p.SourceUnavailable):
                 p.fetch_text(f'https://a.example/{name}', send=site(pages))
+        # 規則が2つ目以降の圧縮データにあっても、禁止を見落とさない。
+        split = gzip.compress(b'User-agent: *\n') + gzip.compress(b'Disallow: /private') + b'\0' * 8
+        with self.assertRaisesRegex(p.SourceUnavailable, 'robots'):
+            p.fetch_text('https://a.example/private', send=site({**pages, 'https://a.example/robots.txt': packed(split, 'text/plain')}))
+        for body in (rules + b'x', rules * (p.MAX_MEMBERS + 1), b''):
+            with self.subTest(len(body)), self.assertRaises(p.SourceUnavailable):
+                p.fetch_text('https://a.example/x', send=site({**pages, 'https://a.example/robots.txt': packed(body, 'text/plain')}))
         with patch.object(p, 'MAX_BYTES', 100), self.assertRaises(p.SourceUnavailable):
             p.fetch_text('https://a.example/x', send=site(pages))
 
@@ -109,6 +116,29 @@ class PublicSourceTest(unittest.TestCase):
         self.assertIn('HTTPS://a.example/doc）と', text)
         self.assertIn('https://a.example/plain です', text)
         self.assertEqual(p.redacted({'n': 1, 'rows': ['a@b.example', None]}), {'n': 1, 'rows': ['［連絡先］', None]})
+
+    def test_private_values_in_paths_and_phone_numbers_are_removed(self):
+        token = 'Abc123SampleSecretToken999999999999'
+        for text, secret in ((f'https://a.example/reset/{token}/ です', token), (f'a.example/files/{token}', token), ('https://a.example/invite/ab12cd34ef', 'ab12cd34ef'),
+                             ('https://a.example/u/person%40example.com/', 'person'), ('person＠example.com', 'person'), ('電話090-0000-0000まで', '0000'),
+                             ('TEL：03（0000）0000', '0000'), ('+81 90 0000 0000', '0000'), ('０９０－００００－００００', '００００'), ('0312345678', '12345')):
+            with self.subTest(text):
+                self.assertNotIn(secret, p.redact(text))
+        for text in ('https://a.example/articles/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b', 'https://a.example/how-to-reset/guide', '/services/ai-adoption/',
+                     'https://www.nikkei.com/article/DGXZQOUC2200A0S6A220C2000000/', '2026-12-24T09:00:00+09:00', '月額0円、初期費用100,000円', '0.05 1200 3000',
+                     'a.example/channel/UCabcdefghij0123456789XY', '〒673-0000'):
+            with self.subTest(text):
+                self.assertEqual(p.redact(text), text)
+        for path in (f'/reset/{token}', '/verify/ab12cd34', '/u/person%40example.com'):
+            with self.subTest(path), self.assertRaises(p.SourceRefused):
+                p.checked_url('https://a.example' + path)
+
+    def test_long_text_is_processed_in_proportion_to_its_length(self):
+        for text in ('a' * 400000, 'a@' * 200000, '0' * 400000, '0 ' * 200000, '/reset' * 60000, '/' * 400000, 'http://' * 60000, '&a' * 200000):
+            with self.subTest(text[:8]):
+                start = time.monotonic()
+                p.redact(text)
+                self.assertLess(time.monotonic() - start, 3)
 
     def test_ip_addresses_and_urls_with_private_values_are_refused(self):
         for url in ('https://8.8.8.8/', 'https://[2606:4700::1111]/', 'https://a.example/?token=x', 'https://a.example/?X-Amz-Signature=x',
@@ -151,14 +181,18 @@ class PublicSourceTest(unittest.TestCase):
 
     def test_text_hidden_by_the_page_styles_is_excluded(self):
         css = '''<style>/* .open{display:none} */ .off, p.gone{color:red;display:none} #secret{visibility:hidden} .back{display:none} .back{display:block}
-                 @media (max-width:600px){.narrow{display:none}} .menu .item{display:none}</style>'''
+                 @media (max-width:600px){.narrow{display:none}} .menu .item{display:none}
+                 .clear{opacity:0} .fade{opacity:0;transition:opacity .3s} .forced{display:none!important} #top{display:none} .gap{font-size:0}</style>'''
         for hidden in ('<p class="a off">隠し</p>', '<p class="gone">隠し</p>', '<div id="secret">隠し</div>', '<p style="opacity:0">隠し</p>',
-                       '<p style="color:red;font-size:0px">隠し</p>'):
+                       '<p style="color:red;font-size:0px">隠し</p>', '<p class="clear">隠し</p>', '<p style="opacity:0;transition:color 1s">隠し</p>',
+                       '<p class="forced" style="display:block">隠し</p>', '<p class="off" style="display:unknown value here">隠し</p>', '<p id="top" class="back">隠し</p>',
+                       '<p style="opacity:0;transform:none">隠し</p>', '<p style="display:none!important;display:block">隠し</p>'):
             with self.subTest(hidden):
                 self.assertNotIn('隠し', p.html_text(f'{css}{hidden}<p>後</p>'.encode()))
         for shown in ('<p class="open">見える</p>', '<div class="gone">見える</div>', '<p class="back">見える</p>', '<p class="narrow">見える</p>',
                       '<p class="item">見える</p>', '<p class="off" style="display:block">見える</p>', '<p style="opacity:0.5">見える</p>',
-                      '<p style="opacity:0;transform:translateY(20px)">見える</p>'):
+                      '<p style="opacity:0;transform:translateY(20px)">見える</p>', '<p class="fade">見える</p>', '<p class="clear" style="opacity:1">見える</p>',
+                      '<p class="clear" style="transition:.3s">見える</p>', '<ul class="gap"><li>見える</li></ul>'):
             with self.subTest(shown):
                 self.assertIn('見える', p.html_text(f'{css}{shown}'.encode()))
 

@@ -18,6 +18,7 @@ import zlib
 AGENT = 'public-source-check/1.0'
 MAX_BYTES = 8 * 1024 * 1024
 MAX_REDIRECTS = 5
+MAX_MEMBERS = 64
 READ_TIMEOUT = 15
 TOTAL_SECONDS = 40
 MIN_TEXT = 200
@@ -32,13 +33,48 @@ SECRET_NAME = re.compile(r'(?:^|[-_.])(?:token|sig|signature|secret|password|pas
 SECRET_VALUE = re.compile(r'[^@\s]+@[^@\s]+\.[^@\s]+|(?=[^\s]*\d)[A-Za-z0-9_+/=.-]{32,}')
 
 ADDRESS = re.compile(r'(https?://)(?:[^\s/?#<>"「」（）、。]*@)?([^\s?#<>"「」（）、。]+)(?:[?#][^\s<>"「」（）、。\])]*)?', re.I)
-CONTACT = re.compile(r'[\w.+%-]+@[\w-]+(?:\.[\w-]+)+')
+CONTACT = re.compile(r'[A-Za-z0-9_.+%-]{1,64}(?:@|＠|%40)[\w-]{1,63}(?:\.[\w-]{1,63})+', re.I)
+GAP = r'[-‐‑–—―−－ー()（） \u3000]{0,2}'
+PHONE = re.compile(rf'(?<![0-9a-f/.,=_-])(?:[+＋]\d{{1,3}}{GAP}\d{{1,4}}|[0０]\d{{1,4}}){GAP}\d{{1,4}}{GAP}\d{{3,4}}(?![0-9A-Za-z])')
+MOBILE = re.compile(r'0[5789]0-?\d{4}-?\d{4}')
+PATH = re.compile(r'(?:/[^\s/?#<>"「」（）、。\])]+)+')
+# 再設定・招待などの直後にある値は、その人だけに渡された鍵として扱う。
+KEY_STEP = re.compile(r'(?:^|[-_.])(?:reset|token|verify|verification|confirm|confirmation|activate|activation|invite|invitation|unsubscribe|'
+                      r'magic|auth|session|password|passwd|signin|login|secret)(?:$|[-_.])', re.I)
 SECRET_PAIR = re.compile(r'([?&#;][\w.-]*=)[^\s&#;<>"「」（）、。\])]+')
 
 
+def private_segment(segment, before=''):
+    """住所の1区切りが、特定の人に渡された鍵や連絡先かを返す。記事番号のような小文字と数字だけの値は、公開ページと区別できないため含めない。"""
+    value = unquote(segment)
+    if CONTACT.search(value) or MOBILE.fullmatch(value):
+        return True
+    if KEY_STEP.search(before) and len(value) >= 8 and re.search(r'\d', value):
+        return True
+    return any(all(re.search(kind, run) for kind in ('[a-z]', '[A-Z]', r'\d')) for run in re.findall(r'[A-Za-z0-9]{25,}', value))
+
+
+def private_path(path):
+    parts = path.split('/')
+    return [index for index, part in enumerate(parts) if private_segment(part, parts[index - 1] if index else '')]
+
+
+def without_keys(match):
+    parts = match[0].split('/')
+    for index in private_path(match[0]):
+        parts[index] = '［省略］'
+    return '/'.join(parts)
+
+
+def phone(match):
+    # 金額や番号と取り違えないよう、電話番号の桁数のときだけ伏せる。
+    return '［電話番号］' if 10 <= len(re.findall(r'\d', match[0])) <= (13 if match[0][0] in '+＋' else 11) else match[0]
+
+
 def redact(text):
-    """AIへ渡す文から、URLの認証情報・クエリと連絡先を除く。公開ページの住所と文章はそのまま残す。"""
-    text = CONTACT.sub('［連絡先］', ADDRESS.sub(r'\1\2', text))
+    """AIへ渡す文から、URLの認証情報・鍵・クエリと連絡先を除く。公開ページの住所と文章はそのまま残す。"""
+    text = PATH.sub(without_keys, ADDRESS.sub(r'\1\2', text))
+    text = PHONE.sub(phone, CONTACT.sub('［連絡先］', text))
     # 「example.com/?token=…」のように、先頭の https:// を省いた住所の値も残さない。
     return SECRET_PAIR.sub(r'\1［省略］', text)
 
@@ -54,6 +90,10 @@ def redacted(value):
 
 class SourceUnavailable(ValueError):
     """再試行しても変わらない理由で、原文を確認できない。"""
+
+
+class SourceRefused(SourceUnavailable):
+    """相手のサイトへ要求する前に、こちらの判断で取得しない。"""
 
 
 class SourceRetry(ValueError):
@@ -88,7 +128,7 @@ def public_connection(address, timeout=READ_TIMEOUT, source_address=None, deadli
     deadline = deadline or time.monotonic() + TOTAL_SECONDS
     resolved = lookup(host, port, min(timeout, deadline - time.monotonic()))
     if not resolved or any(not ip_address(value).is_global for value in resolved):
-        raise SourceUnavailable('外部公開の接続先ではありません')
+        raise SourceRefused('外部公開の接続先ではありません')
     failure = None
     for value in resolved[:MAX_ADDRESSES]:
         remaining = deadline - time.monotonic()
@@ -107,19 +147,24 @@ def checked_url(url):
     try:
         parsed = urlsplit(url)
         port = parsed.port
+        host = (parsed.hostname or '').encode('idna').decode('ascii')
     except ValueError as error:
-        raise SourceUnavailable('URLの形式を確認できません') from error
-    if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password
+        raise SourceRefused('URLの形式を確認できません') from error
+    if (parsed.scheme not in ('http', 'https') or not host or parsed.username or parsed.password
             or port not in (None, 80 if parsed.scheme == 'http' else 443)):
-        raise SourceUnavailable('確認対象にできないURLです')
+        raise SourceRefused('確認対象にできないURLです')
     try:
         ip_address(parsed.hostname)
     except ValueError:
         pass
     else:
-        raise SourceUnavailable('IPアドレスを直接指定したURLは確認対象にしません')
-    if any(SECRET_NAME.search(name) or SECRET_VALUE.fullmatch(value) for name, value in parse_qsl(parsed.query, keep_blank_values=True)):
-        raise SourceUnavailable('認証情報や連絡先を含む可能性があるURLのため取得しません')
+        raise SourceRefused('IPアドレスを直接指定したURLは確認対象にしません')
+    # 空白などを含む名前は、接続の準備の段階で通信とは別の失敗になる。
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', host):
+        raise SourceRefused('URLの形式を確認できません')
+    if (any(SECRET_NAME.search(name) or SECRET_VALUE.fullmatch(value) for name, value in parse_qsl(parsed.query, keep_blank_values=True))
+            or private_path(parsed.path)):
+        raise SourceRefused('認証情報や連絡先を含む可能性があるURLのため取得しません')
     return parsed
 
 
@@ -183,14 +228,20 @@ def decoded(headers, body):
         return body
     if encoding not in ('gzip', 'x-gzip'):
         raise SourceUnavailable('原文の形式を確認できません')
-    unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    try:
-        text = unpacker.decompress(body, MAX_BYTES)
-    except zlib.error as error:
-        raise SourceUnavailable('原文の形式を確認できません') from error
-    if not unpacker.eof:
-        raise SourceUnavailable('圧縮された原文を最後まで読み取れません')
-    return text
+    text = b''
+    # 圧縮データは複数を続けて並べられる。最初の1つで止めると、後ろにある禁止規則や本文を見落とす。
+    for _ in range(MAX_MEMBERS):
+        unpacker = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            text += unpacker.decompress(body, MAX_BYTES + 1 - len(text))
+        except zlib.error as error:
+            raise SourceUnavailable('原文の形式を確認できません') from error
+        if len(text) > MAX_BYTES or not unpacker.eof:
+            raise SourceUnavailable('圧縮された原文を最後まで読み取れません')
+        body = unpacker.unused_data.lstrip(b'\0')
+        if not body:
+            return text
+    raise SourceUnavailable('圧縮された原文を最後まで読み取れません')
 
 
 def follow(url, permitted=lambda target: True, *, send=request):
@@ -266,18 +317,35 @@ def robots_checker(send=request):
     return permitted
 
 
-HIDDEN_STYLE = re.compile(r'(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b', re.I)
-SHOWN_STYLE = re.compile(r'(?:^|;)\s*(?:display|visibility)\s*:', re.I)
-TRANSPARENT = re.compile(r'(?:^|;)\s*(?:opacity\s*:\s*0*\.?0+%?|font-size\s*:\s*0+(?:px|r?em|%)?)\s*(?:!important\s*)?(?:;|$)', re.I)
-# 画面に入ったときに現れる演出は、最初だけ透明で、訪問者には見える。
-APPEARING = re.compile(r'(?:^|;)\s*(?:transform|transition|animation|will-change)[\w-]*\s*:', re.I)
 STYLE_BLOCK = re.compile(r'<style\b[^>]*>(.*?)</style\s*>', re.I | re.S)
 SIMPLE_SELECTOR = re.compile(r'([a-z][a-z0-9]*)?((?:[.#][\w-]+)+)', re.I)
+ZERO = re.compile(r'[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z]+|%)?')
+# 表示しない値かを返す。
+CONCEALS = {'display': lambda value: value == 'none', 'visibility': lambda value: value in ('hidden', 'collapse'),
+            'opacity': lambda value: value.startswith('-') or bool(ZERO.fullmatch(value)), 'font-size': lambda value: bool(ZERO.fullmatch(value))}
+# 画面に入ったときに現れる演出は、最初だけ透明で、訪問者には見える。色だけの演出は透明のまま変わらない。
+REVEALS = {'transform': lambda value: value != 'none', 'animation': lambda value: value != 'none', 'animation-name': lambda value: value != 'none',
+           'transition': lambda value: bool(re.search(r'\b(?:opacity|all)\b', value) or re.match(r'[\d.]+m?s\b', value)),
+           'transition-property': lambda value: bool(re.search(r'\b(?:opacity|all)\b', value)),
+           'will-change': lambda value: bool(re.search(r'\b(?:opacity|transform)\b', value))}
+KEYWORDS = {'display': re.compile(r'-?[a-z]+(?:-[a-z]+)*(?: [a-z-]+)?'), 'visibility': re.compile(r'visible|hidden|collapse|inherit|initial|unset|revert')}
 
 
-def hidden_selectors(css):
-    """ページ内のCSSのうち、常に効く単純なクラス・IDの規則から、表示しない指定を取り出す。画面幅などの条件つきの規則は使わない。"""
-    states, depth, start, selector = {}, 0, 0, ''
+def declarations(css):
+    """表示に関わる指定だけを {性質: (優先指定か, 効果があるか)} で返す。同じ指定の中では、優先指定、次に後ろの指定が勝つ。"""
+    found = {}
+    for entry in css.lower().split(';'):
+        name, _, value = (part.strip() for part in entry.partition(':'))
+        effect = CONCEALS.get(name) or REVEALS.get(name)
+        plain, important = re.subn(r'\s*!\s*important$', '', value)
+        if effect and plain and (name not in KEYWORDS or KEYWORDS[name].fullmatch(plain)) and (important or not found.get(name, (0,))[0]):
+            found[name] = bool(important), effect(plain)
+    return found
+
+
+def page_rules(css):
+    """ページ内のCSSのうち、常に効く単純なクラス・IDの規則を、名前から引ける形で返す。画面幅などの条件つきの規則は使わない。"""
+    rules, order, depth, start, selector = {}, 0, 0, 0, ''
     css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
     for mark in re.finditer(r'[{}]', css):
         if mark[0] == '{':
@@ -285,14 +353,27 @@ def hidden_selectors(css):
                 selector = css[start:mark.start()].rpartition(';')[2]
             depth, start = depth + 1, mark.end()
             continue
-        if depth == 1:
-            body = css[start:mark.start()]
-            for name in selector.split(',') if SHOWN_STYLE.search(body) else ():
-                if found := SIMPLE_SELECTOR.fullmatch(name.strip()):
-                    key = ((found[1] or '').lower(), frozenset(re.findall(r'[.#][\w-]+', found[2])))
-                    states[key] = bool(HIDDEN_STYLE.search(body))
+        # 文字の大きさ0は、子の要素の隙間をなくす書き方にも使われるため、要素への直接の指定だけを見る。
+        if depth == 1 and (found := {name: value for name, value in declarations(css[start:mark.start()]).items() if name != 'font-size'}):
+            for name in selector.split(','):
+                if match := SIMPLE_SELECTOR.fullmatch(name.strip()):
+                    needed, order = frozenset(re.findall(r'[.#][\w-]+', match[2])), order + 1
+                    strength = sum(part[0] == '#' for part in needed), sum(part[0] == '.' for part in needed), bool(match[1]), order
+                    rules.setdefault(min(needed), []).append(((match[1] or '').lower(), needed, strength, found))
         depth, start = max(0, depth - 1), mark.end()
-    return [key for key, hidden in states.items() if hidden]
+    return rules
+
+
+def unseen(tag, names, style, rules):
+    """ブラウザーと同じ優先順位（優先指定、要素への直接の指定、規則の詳しさ、後ろの規則）で、表示しない要素かを決める。"""
+    sources = [((1,), declarations(style))] + [((0, *strength), found) for name in names for wanted, needed, strength, found in rules.get(name, ())
+                                              if wanted in ('', tag) and needed <= names]
+    final = {}
+    for strength, found in sources:
+        for name, (important, effect) in found.items():
+            final[name] = max(final.get(name, ((False,), False)), ((important, *strength), effect))
+    active = {name for name, (_, effect) in final.items() if effect}
+    return bool(active & {'display', 'visibility', 'font-size'} or 'opacity' in active and not active & set(REVEALS))
 
 
 class PageText(HTMLParser):
@@ -302,18 +383,13 @@ class PageText(HTMLParser):
     """
     HIDDEN = {'script', 'style', 'noscript', 'svg', 'template'}
 
-    def __init__(self, selectors=()):
+    def __init__(self, rules=None):
         super().__init__(convert_charrefs=True)
-        self.parts, self.hidden, self.depth, self.selectors = [], None, 0, selectors
+        self.parts, self.hidden, self.depth, self.rules = [], None, 0, rules or {}
 
     def concealed(self, tag, values):
-        style = values.get('style') or ''
-        if tag in self.HIDDEN or 'hidden' in values or HIDDEN_STYLE.search(style):
-            return True
-        if TRANSPARENT.search(style) and not APPEARING.search(style):
-            return True
         names = {'.' + name for name in (values.get('class') or '').split()} | {'#' + (values.get('id') or '')}
-        return not SHOWN_STYLE.search(style) and any(name in ('', tag) and needed <= names for name, needed in self.selectors)
+        return tag in self.HIDDEN or 'hidden' in values or unseen(tag, names, values.get('style') or '', self.rules)
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
@@ -361,7 +437,7 @@ def html_text(body, charset=None):
         text = body.decode(charset, 'replace')
     except (LookupError, ValueError):
         text = body.decode('utf-8', 'replace')
-    page = PageText(hidden_selectors('\n'.join(STYLE_BLOCK.findall(text))))
+    page = PageText(page_rules('\n'.join(STYLE_BLOCK.findall(text))))
     try:
         page.feed(text)
         page.close()

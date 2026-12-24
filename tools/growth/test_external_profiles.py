@@ -1,0 +1,78 @@
+import json
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import external_profiles as e
+from knowledge import ROOT
+from public_source import SourceRetry
+
+ORIGIN = 'https://senpai-lab.com'
+NOW = datetime(2026, 12, 24, 13, tzinfo=timezone(timedelta(hours=9)))
+PROFILE = {'kind': 'profile', 'label': 'note', 'url': 'https://note.example/a', 'needs': ['name', 'official']}
+LISTING = {'kind': 'listing', 'label': '地域媒体', 'url': 'https://media.example/a', 'needs': ['family']}
+
+
+def reply(text, status=200):
+    return lambda url, permitted: (url, status, {}, text.encode())
+
+
+class ExternalProfilesTest(unittest.TestCase):
+    def inspect(self, row, get, permitted=lambda url: True):
+        return e.inspect(row, '見本 太郎', 'senpai-lab.com', permitted, get)
+
+    def test_records_what_was_seen_without_treating_failures_as_missing(self):
+        cases = [(PROFILE, reply('見本　太郎 https://senpai-lab.com/'), 'matched'),
+                 (PROFILE, reply('見本太郎'), 'missing'),
+                 (LISTING, reply('講師：見本 太郎'), 'matched'),
+                 (LISTING, reply('AIコンサルの見本氏を招いて'), 'matched'),
+                 (LISTING, reply('別の人'), 'missing'),
+                 (LISTING, reply('', 404), 'gone'),
+                 (LISTING, reply('', 403), 'unconfirmed')]
+        for row, get, status in cases:
+            with self.subTest(status=status, row=row['label']):
+                self.assertEqual(self.inspect(row, get)['status'], status)
+        self.assertEqual(self.inspect(PROFILE, reply('見本太郎'))['missing'], ['official'])
+
+        def busy(url, permitted):
+            raise SourceRetry('HTTP 503', reached=True)
+        self.assertEqual(self.inspect(LISTING, busy)['status'], 'unconfirmed')
+
+    def test_never_requests_a_page_that_forbids_automated_access(self):
+        def forbidden(url, permitted):
+            raise AssertionError('取得してはいけない')
+        self.assertEqual(self.inspect(PROFILE, forbidden, lambda url: False)['status'], 'not_permitted')
+
+    def test_targets_are_the_links_published_on_the_official_site(self):
+        name, rows = e.targets(ROOT)
+        self.assertTrue(name)
+        self.assertIn('https://note.com/ishida_man', [row['url'] for row in rows if row['kind'] == 'profile'])
+        listings = [row for row in rows if row['kind'] == 'listing']
+        self.assertEqual({row['label'] for row in listings}, set(e.MEDIA.values()))
+        self.assertEqual(len({row['url'] for row in rows}), len(rows))
+
+    def test_checks_once_a_day_and_reports_only_confirmed_problems(self):
+        with TemporaryDirectory() as folder:
+            history = Path(folder)
+            run = lambda get: e.check(ROOT, history, ORIGIN, NOW, permitted=lambda url: True, get=get)
+
+            def offline(url, permitted):
+                raise SourceRetry('接続できない', reached=False)
+            run(offline)
+            self.assertFalse(list((history / e.FOLDER).glob('*.json')))
+            self.assertEqual(e.attention(history, ORIGIN, NOW.date()), [])
+
+            name = e.targets(ROOT)[0]
+            run(lambda url, permitted: (url, 404 if 'harimap' in url else 200, {}, f'{name} senpai-lab.com'.encode()))
+            found = e.attention(history, ORIGIN, NOW.date())
+            self.assertEqual(len(found), 1)
+            self.assertIn('はりまっぷ', found[0]['title'])
+            self.assertEqual(run(offline)['items'], json.loads((history / e.FOLDER / '2026-12-24.json').read_text())['items'])
+            self.assertEqual(e.attention(history, 'https://other.example', NOW.date()), [])
+            self.assertEqual(e.attention(history, ORIGIN, date(2026, 12, 27)), [])
+            self.assertEqual(e.attention(history, ORIGIN, date(2026, 12, 23)), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

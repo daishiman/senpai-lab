@@ -10,7 +10,7 @@ from aio_competitor import CATEGORIES, valid_competitor_review
 from aio_quality import evaluate, source_identity
 from aio_quality_review import apply_recorded_review
 from monitor_common import JST
-from public_source import SourceRetry, SourceUnavailable
+from public_source import SourceRefused, SourceRetry, SourceUnavailable
 
 
 ORIGIN = 'https://senpai-lab.com'
@@ -41,14 +41,14 @@ def same(data, *, categories=True, adopt=True):
                          'adopt_agree': adopt and bool(source['adopt']), 'adopt_reason': '同じ不足'} for source in data['sources']]}
 
 
-def answer(prompt, *, quote='中小企業向けの業務支援', status='verified', present=True, adopt=('', '', '')):
+def answer(prompt, *, quote='中小企業向けの業務支援', status='verified', present=True, adopt=('', '', ''), basis='月額5万円から利用できます'):
     data = json.loads(prompt.partition('DATA:\n')[2])
     if prompt.startswith(c.AGREEMENT_PROMPT):
         return same(data)
     return {'sources': [{'n': source['n'], 'categories': {name: {
         'quote': quote if name == 'audience_use' else '', 'finding': '中小企業向け' if name == 'audience_use' else '',
         'own': '自社も中小企業向け', 'own_present': present} for name in CATEGORIES},
-        'observations': [{'observation_id': row['observation_id'], 'status': status, 'reason': '対象が一致'} for row in source['observations']],
+        'observations': [{'observation_id': row['observation_id'], 'status': status, 'quote': basis, 'reason': '対象が一致'} for row in source['observations']],
         'adopt': dict(zip(('path', 'missing', 'change'), adopt))} for source in data['sources']]}
 
 
@@ -96,6 +96,54 @@ class CompetitorReviewTest(unittest.TestCase):
         self.assertEqual(entry['observations'][0]['status'], 'unconfirmed')
         self.assertFalse(c.quoted('短い', '短い説明'))
         self.assertTrue(c.quoted('月額５万円 から利用', TEXT))
+
+    def test_observation_needs_a_real_quote_for_every_conclusion(self):
+        for number, (status, codex, claude, expected) in enumerate((('verified', '', '', 'unconfirmed'), ('mismatch', '原文にない説明です', '原文にない説明です', 'unconfirmed'),
+                                                                   ('verified', '月額5万円から利用できます', '', 'unconfirmed'), ('mismatch', '月額5万円から利用できます', '中小企業向けの業務支援', 'mismatch'))):
+            with self.subTest(number):
+                result = self.round(codex={'status': status, 'basis': codex}, claude={'status': status, 'basis': claude}, folder=self.folder.with_name(f'q{number}'))
+                self.assertEqual(result['sources'][0]['observations'][0]['status'], expected)
+                self.assertEqual('判定を使わない' in result['sources'][0]['observations'][0]['reason'], expected == 'unconfirmed')
+
+    def test_adoption_needs_a_category_confirmed_in_the_source(self):
+        idea = ('/services/workflows/', '対象の説明', '冒頭で対象を示す')
+        self.assertEqual(self.round(codex={'adopt': idea, 'quote': ''}, claude={'adopt': idea, 'quote': ''})['adoptions'], [])
+        self.assertEqual(self.calls, 1)
+
+        def judge(where, prompt, schema):
+            if where.name != 'agreement':
+                return {name: answer(prompt, adopt=idea) for name in c.REVIEWERS}
+            data = json.loads(prompt.partition('DATA:\n')[2])
+            return {name: same(data, categories=False) for name in c.REVIEWERS}
+        self.assertEqual(self.round(judge=judge, folder=self.folder.with_name('19'))['adoptions'], [])
+
+    def test_refused_addresses_do_not_prove_the_connection_works(self):
+        def fetch(url):
+            if url == URLS[0]:
+                raise SourceRefused('公開ページのURLではない')
+            raise SourceRetry('通信を確認できません')
+        for number in range(c.FETCH_ATTEMPTS + 1):
+            result = self.round(2, fetch=fetch, folder=self.folder.with_name(f'r{number}'))
+            self.assertEqual([row['url'] for row in result['unavailable']], [URLS[0]])
+        self.assertEqual([entry['failures'] for entry in self.ledger().values()], [0])
+
+    def test_every_observation_of_one_source_gets_a_turn(self):
+        self.rows = [observation(number, URLS[0]) for number in range(16)]
+        cycle = cycle_for(self.rows, [URLS[0]] * 16)
+        entry = {**cycle['competitor_candidates'][0], 'pending_contexts': [row['pending_contexts'][0] for row in cycle['competitor_candidates']]}
+        asked = []
+
+        def unanswered(where, prompt, schema):
+            asked.append([row['observation_id'] for row in json.loads(prompt.partition('DATA:\n')[2])['sources'][0]['observations']])
+            return {name: {'sources': []} for name in c.REVIEWERS}
+
+        def offline(url):
+            raise SourceRetry('通信を確認できません')
+        for number, fetch in enumerate((None, offline, None, None)):
+            c.review_round(self.history, NOW, {'competitor_candidates': [entry]}, self.rows, PAGES, unanswered, self.folder.with_name(f'o{number}'),
+                           fetch=fetch or (lambda url: {'url': url, 'text': TEXT}))
+        self.assertEqual([len(ids) for ids in asked], [c.CONTEXT_LIMIT] * 3)
+        self.assertEqual(len({identifier for ids in asked for identifier in ids}), 16)
 
     def test_same_round_is_not_judged_twice(self):
         first = self.round()

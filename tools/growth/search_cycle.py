@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta, datetime
 from html.parser import HTMLParser
+from http.client import HTTPException
 import json
 from pathlib import Path
 import plistlib
@@ -21,11 +22,12 @@ from ai_review import AIReviewUnavailable, AIReviewExecutionError, subscription_
 from search_visibility import summary as visibility_summary
 import brand_service_review
 import connection_state
+import external_profiles
 import open_items
 from search_practices import snapshot as practice_snapshot
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'publishing'))
 
-PUBLICATION_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, subprocess.SubprocessError)
+PUBLICATION_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException, sqlite3.Error, subprocess.SubprocessError)
 
 
 def record_editorial_error(folder, now, detail):
@@ -111,6 +113,12 @@ def review_external_sources(root, history, origin, now, slot, config):
     """他社の原文とCloudflare公式更新を両AIで照合する。失敗は次の回に残し、計測と公開を止めない。"""
     from cloudflare_review import review_changes
     from competitor_review import review_round
+    try:
+        # 記載の有無だけを確かめるため、AIの利用枠がない回でも続ける。
+        items = external_profiles.check(root, history, origin, now)['items']
+        print(f'本人のプロフィールと第三者の掲載: 確認 {sum(item["status"] == "matched" for item in items)}件／全{len(items)}件', flush=True)
+    except PUBLICATION_ERRORS as error:
+        print(f'本人のプロフィールと第三者の掲載: 照合できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
     if not both_ready(config):
         print('他社の原文とCloudflare公式更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
         return
