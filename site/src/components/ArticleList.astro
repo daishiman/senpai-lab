@@ -27,7 +27,6 @@ const groups = nested ? [{ id: 'recent', label: '', items: articles.slice(0, 3) 
 {!nested && <nav class="reading-categories" aria-label="読みものを目的から探す">
   <p>目的から探す</p>
   <ul>{groups.map(group => <li><SiteLink href={`#readings-${group.id}`}><strong>{group.label}</strong> <span>{group.items.length}件</span></SiteLink></li>)}</ul>
-  <p class="reading-jumps"><SiteLink href="#publishing">動画・note</SiteLink><SiteLink href="#readings-index-questions">よくある質問</SiteLink></p>
 </nav>}
 {groups.map(group => <div class:list={['article-group', { 'article-list-directory': !nested }]} id={nested ? undefined : `readings-${group.id}`}>
   {!nested && <h2>{group.label} <span class="group-count">{group.items.length}件</span></h2>}
@@ -77,8 +76,4 @@ const groups = nested ? [{ id: 'recent', label: '', items: articles.slice(0, 3) 
   .reading-categories a { display: flex; justify-content: space-between; gap: .5rem; align-items: center; min-height: 44px; font-size: var(--type-small); text-decoration: none; }
   .reading-categories a strong { font-weight: 650; text-decoration: underline; }
   .reading-categories a span { color: var(--muted); white-space: nowrap; }
-  /* 目次を出す広い画面では重なるため、狭い画面だけに置く。 */
-  .reading-categories .reading-jumps { display: none; margin: .25rem 0 0; font-weight: 400; }
-  .reading-jumps a { text-decoration: underline; }
-  @media (max-width: 1023px) { .reading-categories .reading-jumps { display: flex; gap: 1.5rem; } }
 </style>
