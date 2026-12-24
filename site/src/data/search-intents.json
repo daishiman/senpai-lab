@@ -36,6 +36,10 @@
     ]
   },
   "manualPageUpdates": [
+    {"path": "/", "date": "2026-12-24", "reason": "訪問できる地域とオンライン対応の範囲を、3段階の対応エリアとして表示"},
+    {"path": "/services/workflows/", "date": "2026-12-24", "reason": "訪問できる地域とオンライン対応の範囲を、3段階の対応エリアとして表示。既存FAQに指示が食い違うときの優先順位の決め方を補足"},
+    {"path": "/services/ai-adoption/", "date": "2026-12-24", "reason": "訪問できる地域とオンライン対応の範囲を、3段階の対応エリアとして表示"},
+    {"path": "/services/training/", "date": "2026-12-24", "reason": "訪問できる地域とオンライン対応の範囲を、3段階の対応エリアとして表示"},
     {"path": "/articles/review-an-ai-workflow/", "date": "2026-12-24", "reason": "本人が掲載を許可した動画の文字起こしに基づき、指示の反復検証・文字数の機械的な確認・出力の差分分析と改善方法を追記"},
     {"path": "/articles/set-a-finish-line/", "date": "2026-12-23", "reason": "当日の公開noteから、AIへの依頼前に成果を明確にする理由と具体例を追記"},
     {"path": "/articles/review-an-ai-workflow/", "date": "2026-12-23", "reason": "本人公開noteから、別のAIで得た成果を分析して普段使うAIの結果との差を改善する手順を追記"},

@@ -32,7 +32,8 @@ def monitor_timeline(history):
                 target['pending_runs'] += bool(observed['pending'])
                 if latest is None or timestamp.isoformat() > latest['checked_at']:
                     latest = {'checked_at': timestamp.isoformat(), 'checks': [
-                        {'label': str(item.get('label', ''))[:120], 'status': str(item.get('status', ''))[:24], 'detail': str(item.get('detail', ''))[:280]}
+                        {'label': str(item.get('label', ''))[:120], 'status': str(item.get('status', ''))[:24], 'detail': str(item.get('detail', ''))[:280],
+                         **{key: str(item[key])[:40] for key in ('reason', 'evidence_at') if item.get(key)}}
                         for item in checks if isinstance(item, dict)]}
             except (KeyError, TypeError, ValueError):
                 continue

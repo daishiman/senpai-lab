@@ -246,6 +246,23 @@ def approved_context(history, record):
     return {'answers': {key: record['answers'][key] for key in keys}, 'public_scope': record['public_scope'], 'confirmed_facts': facts}
 
 
+# 状態記録の pending_reason。本番の処理が本人の回答待ちで止まったときだけ付ける。準備実行・費用条件・取得漏れの保留には付けない。
+OWNER_CONFIRMATION = 'owner_confirmation'
+
+
+def awaiting_owner(history, record, kind, target):
+    """保留の記録が、同じ種類・対象の、今も回答を待っている本人確認によるものか。識別子だけでは本人待ちと見なさない。"""
+    if not isinstance(record, dict) or record.get('status') != 'pending' or record.get('pending_reason') != OWNER_CONFIRMATION:
+        return False
+    try:
+        interview = read(record_path(history / 'owner-interviews', record.get('interview_id')))
+        return (isinstance(interview, dict) and interview.get('id') == record['interview_id']
+                and interview.get('kind') == kind and interview.get('target') == target
+                and interview.get('status') in {'pending', 'approved'} and approved_context(history, interview) is None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def require_unchanged(history, record, context):
     current = read(record_path(history / 'owner-interviews', record['id']))
     if current is None or current != record or approved_context(history, current) != context:

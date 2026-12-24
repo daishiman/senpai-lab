@@ -74,6 +74,27 @@ class ReviewEventTests(TestCase):
             self.assertNotEqual(reopened['revision'], initial[keys[0]]['detail']['revision'])
             self.assertEqual(reopened['completed_revisions'][0]['revision'], initial[keys[0]]['detail']['revision'])
 
+    def test_owner_wait_resolves_the_failure_only_after_a_newer_run(self):
+        failure = {'id': 'monitor-failure', 'automation': 'manual', 'title': '監視', 'why': '失敗',
+                   'evidence': ['週次読みもの: 終了コード 1']}
+        def observed(at, **check):
+            return {'monitoring': {'latest': {'checked_at': at, 'checks': [{'label': '週次読みもの', 'detail': '本人の確認待ち', **check}]}}}
+        owner = {'status': 'pending', 'reason': 'owner_confirmation'}
+        for check, resolved in (({'status': 'pending'}, False), (owner, False),
+                                ({**owner, 'evidence_at': '2026-12-24T08:00:00+09:00'}, False),
+                                ({**owner, 'reason': 'cost', 'evidence_at': '2026-12-24T09:30:00+09:00'}, False),
+                                ({**owner, 'evidence_at': '2026-12-24T11:00:00+09:00'}, False),
+                                ({**owner, 'evidence_at': '2026-12-24T09:30:00+09:00'}, True)):
+            with self.subTest(check=check), TemporaryDirectory() as tmp:
+                history = Path(tmp)
+                base = {'origin': ORIGIN, 'end': '2026-12-24', 'system': {}}
+                record_events(history, {**base, 'recommendations': [failure], 'history': observed('2026-12-24T09:00:00+09:00', status='fail')}, '2026-12-24')
+                record_events(history, {**base, 'recommendations': [], 'history': observed('2026-12-24T10:00:00+09:00', **check)}, '2026-12-24')
+                event = stored_events(history)['system:monitor-failure']['detail']
+                self.assertEqual('resolution' in event, resolved)
+                if resolved:
+                    self.assertIn('本人の確認待ち', event['resolution']['evidence'])
+
     def test_legacy_search_gap_requires_both_standard_periods(self):
         with TemporaryDirectory() as tmp:
             history = Path(tmp)

@@ -549,7 +549,7 @@ def read_json_object(path):
 
 
 def record_status(run, status, *, notify=True):
-    write_json(run / 'status.json', status)
+    write_json(run / 'status.json', {**status, 'recorded_at': owner_interview.now()})
     if not notify:
         return
     try:
@@ -679,7 +679,8 @@ def main():
             return 0
         if owner_context is None:
             record_status(run, {'status': 'pending', 'detail': '本人ヒアリング・公開範囲の確認待ち。実際に使う一次情報と伝えたい内容を確認してください。',
-                                'interview_id': interview['id'], 'candidates': len(candidates), 'missing': len(missing),
+                                'interview_id': interview['id'], 'pending_reason': owner_interview.OWNER_CONFIRMATION,
+                                'candidates': len(candidates), 'missing': len(missing),
                                 'interview_reapproval_required': state.get('interview_reapproval_required', False)})
             return 0
         scope = owner_context['public_scope']
@@ -739,7 +740,8 @@ def main():
                                 'output_version': owner_interview.fingerprint(existing_records())})
             print('週次読みものを更新しました。')
         except owner_interview.ApprovalChanged as error:
-            record_status(run, {'status': 'pending', 'detail': str(error), 'interview_id': interview['id'], 'interview_reapproval_required': True})
+            record_status(run, {'status': 'pending', 'detail': str(error), 'interview_id': interview['id'],
+                                'pending_reason': owner_interview.OWNER_CONFIRMATION, 'interview_reapproval_required': True})
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             record_status(run, {'status': 'failed', 'detail': str(error)})
             print(f'週次読みものの確認失敗: {error}', file=sys.stderr)

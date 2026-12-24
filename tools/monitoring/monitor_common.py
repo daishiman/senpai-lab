@@ -25,6 +25,8 @@ class Check:
     label: str
     status: str
     detail: str
+    reason: str = ""  # 判定用の区分。表示文言には依存しない
+    evidence_at: str = ""  # 根拠にした処理記録の時刻
 
 
 def atomic_write(path, content):

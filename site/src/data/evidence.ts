@@ -400,6 +400,11 @@ export const evidence = {
     url: "https://note.com/ishida_man/n/n4843067455e2",
     originalTitle: "AIを使っていても、なかなか思うような回答が出てこない。矛盾をなくして答えが変わった理由",
   },
+  "note-instruction-priority": {
+    label: "note｜以前と今の指示が違うとき、どちらを優先するかを一緒に決める",
+    url: "https://note.com/ishida_man/n/ncc6f82176bb8",
+    originalTitle: "AIに頼んでも、一発で求めていたものは、まず出ない。なぜ使えるまで最低3ヶ月かかるのか",
+  },
   "note-event-survey-results": {
     label: "note｜AI交流会アンケートで分かった参加者の要望",
     url: "https://note.com/ishida_man/n/na77f9bb0504f",

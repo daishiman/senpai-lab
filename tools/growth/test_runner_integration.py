@@ -125,6 +125,11 @@ class StageRuleTest(unittest.TestCase):
         self.assertEqual(rule({'status': 'skipped', 'detail': '対象なし'}, '記事'), ('not_applicable', '対象なし'))
         self.assertEqual(rule({'status': 'pending', 'detail': '待ち'}, '記事'), ('incomplete', '待ち'))
         self.assertEqual(rule({'status': 'pending', 'detail': '待ち'}, '記事', pending='prepared'), ('prepared', '待ち'))
+        # 本人の回答待ちは故障と区別し、取得漏れの保留や準備中は従来どおりに扱う。
+        self.assertEqual(rule({'status': 'pending', 'detail': '待ち'}, '記事', owner_wait=True), ('awaiting_owner', '待ち'))
+        self.assertEqual(rule({'status': 'pending', 'detail': '待ち', 'interview_id': 'a1'}, '記事')[0], 'incomplete')
+        self.assertEqual(rule({'status': 'pending', 'detail': '待ち'}, '記事', pending='prepared', owner_wait=True)[0], 'prepared')
+        self.assertEqual(rule({'status': 'failed'}, '記事', owner_wait=True)[0], 'failed')
         self.assertEqual(rule({'status': 'rejected'}, '記事')[0], 'failed')
         self.assertEqual(rule({'status': 'failed', 'detail': '失敗'}, '記事'), ('failed', '失敗'))
         self.assertEqual(rule(None, '記事'), ('incomplete', '記事の状態記録がありません'))
@@ -140,6 +145,10 @@ class StageRuleTest(unittest.TestCase):
         self.assertEqual(outcome({'a': {'status': 'ok'}}, required), 1)
         self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'incomplete'}}, required), 1)
         self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'failed'}}, required), 1)
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'awaiting_owner'}}, required), 0)
+        self.assertEqual(outcome({'a': {'status': 'failed'}, 'b': {'status': 'awaiting_owner'}}, required), 1)
+        # 終了コードは正常でも完了ではないので、次回にやり直す。
+        self.assertTrue(self.run_mod.planner({'b': {'status': 'awaiting_owner'}}, {'b': ()}, True)('b'))
         self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': '成功'}}, required), 1)
         self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {}}, required), 1)
         self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'ok'}}, required, 3), 3)

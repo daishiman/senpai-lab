@@ -1,0 +1,49 @@
+---
+import PhraseText from './PhraseText.astro'
+import { site } from '../lib/site-data'
+
+// 明石からの距離に応じた伺い方。地名は site.json の serviceAreas だけで管理する。
+interface Props { headingLevel?: 'h3' | 'h4' }
+const { headingLevel: Heading = 'h3' } = Astro.props
+---
+
+<div class="service-area">
+  <ol class="area-steps" role="list">
+    {site.profile.serviceAreas.map((area, index) => (
+      <li>
+        <span class="area-reach" data-reach={index + 1} aria-hidden="true"></span>
+        <div class="area-copy">
+          <Heading><PhraseText text={area.title} /></Heading>
+          <ul class="area-places" role="list" aria-label={`${area.title}の対象地域`}>{area.places.map(place => <li>{place.name}</li>)}</ul>
+          <p><PhraseText text={area.description} /></p>
+        </div>
+      </li>
+    ))}
+  </ol>
+  <p class="area-note"><PhraseText text={site.profile.serviceAreaNote} /></p>
+</div>
+
+<style>
+  .service-area { container-type: inline-size; }
+  .area-steps, .area-places { list-style: none; margin: 0; padding: 0; }
+  .area-steps { display: grid; border: 1px solid var(--border); border-radius: .65rem; background: var(--surface); }
+  .area-steps > li { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); gap: .9rem; margin: 0; padding: 1rem; }
+  .area-steps > li + li { border-top: 1px solid var(--border); }
+  /* 明石を中心の点とし、遠い地域ほど輪を増やす。 */
+  .area-reach { --ring: color-mix(in srgb, var(--accent) 45%, var(--surface)); width: 2.75rem; height: 2.75rem; border-radius: 50%; }
+  .area-reach[data-reach='1'] { background: radial-gradient(circle, var(--accent) 0 .4rem, transparent .43rem); }
+  .area-reach[data-reach='2'] { background: radial-gradient(circle, var(--accent) 0 .4rem, transparent .43rem .8rem, var(--ring) .83rem .9rem, transparent .93rem); }
+  .area-reach[data-reach='3'] { background: radial-gradient(circle, var(--accent) 0 .4rem, transparent .43rem .8rem, var(--ring) .83rem .9rem, transparent .93rem 1.23rem, var(--ring) 1.26rem 1.33rem, transparent 1.36rem); }
+  .area-copy { min-width: 0; }
+  .area-copy > :is(h3, h4) { margin: 0; color: var(--accent); font-size: var(--type-small); font-weight: 700; line-height: 1.5; }
+  .area-places { display: flex; flex-wrap: wrap; gap: 0 .9rem; margin-top: .2rem; }
+  .area-places li { margin: 0; color: var(--text); font-size: var(--type-h4); font-weight: 650; line-height: 1.6; }
+  .area-copy > p { margin: .3rem 0 0; color: var(--muted); font-size: var(--type-small); line-height: 1.7; }
+  .area-note { margin: .75rem 0 0; color: var(--muted); font-size: var(--type-small); }
+  @container (min-width: 46rem) {
+    .area-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .area-steps > li { grid-template-columns: minmax(0, 1fr); align-content: start; gap: .6rem; padding: 1.2rem; }
+    .area-steps > li + li { border-top: 0; border-left: 1px solid var(--border); }
+    .area-reach { margin-left: -.95rem; }
+  }
+</style>

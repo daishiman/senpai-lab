@@ -12,6 +12,7 @@ import PhraseText from '../../components/PhraseText.astro'
 import ServicePricing from '../../components/ServicePricing.astro'
 import ServicePriceBrief from '../../components/ServicePriceBrief.astro'
 import ServiceComparison from '../../components/ServiceComparison.astro'
+import ServiceArea from '../../components/ServiceArea.astro'
 import ServiceSection from '../../components/ServiceSection.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
@@ -52,7 +53,7 @@ const outline = [
   { href: '#agreement', label: '料金と契約条件' },
   ...(faq ? [{ href: `#${faq.id}`, label: 'よくある質問' }] : []),
   { href: '#related', label: '関連するサービス' },
-  ...(site.profile.serviceArea ? [{ href: '#service-area', label: '対応地域' }] : []),
+  ...(site.profile.serviceArea ? [{ href: '#service-area', label: '対応エリア' }] : []),
 ]
 const searchTitle = service.slug === 'ai-adoption'
   ? '明石のAI導入支援・業務改善｜企業・事業者向け'
@@ -69,7 +70,7 @@ const entity = {
   serviceType: service.searchName,
   description,
   url: canonicalUrl(servicePath(service.slug)),
-  areaServed: site.profile.serviceArea ?? undefined,
+  areaServed: site.profile.serviceAreas.flatMap(area => area.places.map(place => ({ '@type': place.type, name: place.area }))),
   brand: { '@type': 'Brand', name: site.brand, url: canonicalUrl('/') },
   provider: { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url },
   availableChannel: { '@type': 'ServiceChannel', serviceUrl: canonicalUrl('/contact/') },
@@ -174,7 +175,7 @@ const entity = {
           <ul class="case-list">{reading.map(article => <li><SiteLink class="text-link" href={articlePath(article.slug)}><PhraseText text={article.title} /></SiteLink></li>)}</ul>
         </details>}
       </ServiceSection>
-      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応地域"><p><PhraseText text={site.profile.serviceArea} /></p>{service.agreement.deliveryNote ? <p><SiteLink href="#agreement">開催方法・出張費・その他地域への対応</SiteLink>をご確認ください。</p> : <p><PhraseText text={site.contact.meeting} /></p>}</ServiceSection>}
+      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応エリア"><ServiceArea />{service.agreement.deliveryNote && <><p><PhraseText text="研修は原則として対面で実施し、出張費が別途かかります。オンラインをご希望の場合は、開催方法を事前に調整します。" /></p><p><SiteLink class="text-link" href="#agreement">研修の開催方法・出張費を見る <span aria-hidden="true">→</span></SiteLink></p></>}</ServiceSection>}
       <FormConsultationLink />
       <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
     </div>

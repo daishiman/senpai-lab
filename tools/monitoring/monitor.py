@@ -177,6 +177,11 @@ def weekly_readings_check(now):
             return Check("weekly-readings", label, "warning", "一次情報評価が不合格のため掲載を見送り")
         if settings.get("ai_enabled") is not True or settings.get("auto_reload_off_confirmed") is not True:
             return Check("weekly-readings", label, "pending", f"一次情報の照合を登録済み。AI評価は費用条件確認待ち（最新 {report.parent.name}）")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "growth"))
+        from owner_interview import OWNER_CONFIRMATION, awaiting_owner
+        if code == 0 and awaiting_owner(ROOT / "knowledge/local", status, "weekly-article", report.parent.name):
+            return Check("weekly-readings", label, "pending", f"処理は正常に終了・本人の確認待ち。{status['detail']}",
+                         OWNER_CONFIRMATION, str(status.get("recorded_at") or ""))
         return Check("weekly-readings", label, "pending" if status["status"] == "pending" else "ok", status["detail"])
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return Check("weekly-readings", label, "fail", "週次ジョブの記録を確認できません")
