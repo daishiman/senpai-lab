@@ -52,7 +52,7 @@ def classify(reason, provider=None):
         return 'login'
     if has('本人確認', 'アクセス制限'):
         return 'bot-check'
-    if has('回答完了', '出典URL', '引用元URL', '検索表示', '結果リンク', '検索結果を取得できません', '位置'):
+    if has('回答完了', '出典URL', '引用元URL', '検索表示', '結果リンク', '検索結果を取得できません', '位置', 'サイト名を読めない'):
         return 'answer'
     return 'error'
 

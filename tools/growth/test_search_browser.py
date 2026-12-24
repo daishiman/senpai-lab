@@ -659,6 +659,39 @@ class SearchBrowserTest(unittest.TestCase):
                 path.write_text(json.dumps({**unknown, 'official_link_observed': False}), encoding='utf-8')
                 self.assertIsNone(search_rounds.observed_web_record(path, row))
         self.assertFalse(record([{'title': '類似', 'url': goto('A'), 'site': 'https://senpai-lab.com.example.net'}])['official_link_observed'])
+        # 実画面にあり得る表記（日本語ドメイン・ポート・接頭辞なし・投稿サービス）は、他社として読み取れる。
+        for site, url in {'https://相談.jp › 料金': 'https://相談.jp/', 'https://example.com:8443 › a': 'https://example.com/', 'example.co.jp › a': 'https://example.co.jp/',
+                          'Facebook · 明石の会社': 'https://www.facebook.com/', 'Instagram · name': 'https://www.instagram.com/'}.items():
+            other = record([{'title': '他社', 'url': goto('A'), 'site': site}])
+            self.assertEqual((other['official_link_observed'], other['results'][0]['url']), (False, url), site)
+        self.assertTrue(record([{'title': '公式', 'url': goto('A'), 'site': 'senpai-lab.com › 支援内容'}])['official_link_observed'])
+        for site in ('知らないサービス · 名前', 'SenpAI Lab'):
+            self.assertIsNone(record([{'title': '不明', 'url': goto('A'), 'site': site}])['official_link_observed'], site)
+        # 行き先のない従来の中継リンクも消さずに、サイト名で判定する。
+        empty = 'https://www.google.com/url?sa=t'
+        self.assertIsNone(record([{'title': '他社', 'url': 'https://example.com/'}, {'title': '不明', 'url': empty}])['official_link_observed'])
+        self.assertTrue(record([{'title': '公式', 'url': empty, 'site': ORIGIN}])['official_link_observed'])
+        # 公式より上に判定できない結果が残れば、掲載だけを確定して順位は決めない。
+        above = record([{'title': '不明', 'url': goto('A')}, {'title': '公式', 'url': goto('B'), 'site': ORIGIN}])
+        self.assertEqual((above['official_link_observed'], above['first_position']), (True, None))
+        below = record([{'title': '公式', 'url': goto('B'), 'site': ORIGIN}, {'title': '不明', 'url': goto('A')}])
+        self.assertEqual((below['official_link_observed'], below['first_position']), (True, 1))
+
+    def test_unreadable_site_names_are_left_as_a_reason(self):
+        """取得できても公式サイトの有無を判定できない語は、成功にせず理由と語数を残す。"""
+        import connection_state
+        rows = [{'検索ID': 'S139', '検索語': '明石 AI 業務自動化'}, {'検索ID': 'S135', '検索語': '明石 AI 業務効率化'}]
+        def run(second):
+            raw = [{'signedOut': True, 'query': row['検索語'], 'language': 'ja', 'region': 'jp', 'footer': '明石市、兵庫県 - ソース: あなたの IP アドレス',
+                    'results': [{'title': '結果', 'url': 'https://www.google.com/goto?url=A', 'site': site}]} for row, site in zip(rows, ('https://example.com', second))]
+            with patch.object(browser, 'run_request', return_value={'status': 'ok', 'records': raw, 'detail': '取得しました'}):
+                return browser.execute_work_chrome(rows, 'google-incognito', None, ORIGIN)
+        self.assertEqual((run('https://example.net')['status'], run('https://example.net')['detail']), ('ok', '取得しました'))
+        result = run('読めない表示')
+        self.assertEqual((result['status'], len(result['records'])), ('partial', 2))
+        self.assertIn('（1語）', result['detail'])
+        self.assertFalse(connection_state.limited(result['detail'], 'google-local'))
+        self.assertEqual(connection_state.classify(result['detail'], 'google-local'), 'answer')
 
 
 if __name__=='__main__':

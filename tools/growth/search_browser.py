@@ -68,18 +68,28 @@ def direct_url(url):
     return url
 
 
+# 検索結果で、サイト名のあとに「 · 投稿者名」が続くサービス。ここにない名前は推測せず、判定できない結果として残す。
+SERVICE_SITES = {'youtube': 'www.youtube.com', 'facebook': 'www.facebook.com', 'instagram': 'www.instagram.com', 'tiktok': 'www.tiktok.com',
+                 'linkedin': 'www.linkedin.com', 'x': 'x.com', 'twitter': 'x.com', 'threads': 'www.threads.com', 'reddit': 'www.reddit.com', 'note': 'note.com'}
+SITE_NAME = re.compile(r'(?:https?://)?((?:[^\W_](?:[\w-]*[^\W_])?\.)+[^\W\d_][\w-]*)(?::\d{1,5})?/?', re.I)
+
+
 def google_link(item):
     """中継URLは開かず、同じ結果に表示されたサイト名で置き換える。下層ページは表示名だけでは特定しない。"""
-    url = direct_url(item['url'])
+    url = direct_url(item['url']) or item['url']
     if not unresolved_link(url):
         return {'url': url, 'title': item.get('title', '')}
     site = item.get('site') if isinstance(item.get('site'), str) else ''
     host, _, page = (part.strip() for part in site.partition('›'))
-    if re.match(r'YouTube(?:\s|·|$)', host):
-        host, page = 'https://www.youtube.com', host
-    if not re.fullmatch(r'https?://[a-z0-9-]+(?:\.[a-z0-9-]+)+', host, re.I):
+    service, dot, _ = (part.strip() for part in host.partition('·'))
+    named = SITE_NAME.fullmatch(host)
+    if known := SERVICE_SITES.get(service.lower()) if dot or not page else None:
+        host, page = known, host
+    elif named:
+        host = named[1].lower()
+    else:
         return {'url': url, 'title': item.get('title', '')}
-    return {'url': host.lower() + '/', 'title': item.get('title', ''), 'link': url, **({'page_confirmed': False} if page else {})}
+    return {'url': f'https://{host}/', 'title': item.get('title', ''), 'link': url, **({'page_confirmed': False} if page else {})}
 
 
 def external_copilot_links(links):
@@ -473,9 +483,13 @@ def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
     deadline = min(1450, 75 + len(input_rows) * seconds)
     response = run_request(bridge, provider, [prompt(row) for row in input_rows], deadline, checkpoint)
     observed = records(response['records'])
-    succeeded = response['status'] == 'ok' and len(observed) == len(input_rows)
-    return {'status': 'ok' if succeeded else 'partial', 'records': observed,
-            'detail': response['detail'] if response['status'] != 'ok' or succeeded else '検索表示・出典・アカウントの確認できた記録のみ保存しました'}
+    # 公式サイトの有無を判定できない語が残る回は、取得できていても成功にせず、語数を理由に残す。
+    unknown = sum(provider in GOOGLE_INCOGNITO.values() and record.get('official_link_observed') is None for record in observed)
+    complete = response['status'] == 'ok' and len(observed) == len(input_rows)
+    detail = response['detail'] if response['status'] != 'ok' or complete else '検索表示・出典・アカウントの確認できた記録のみ保存しました'
+    if unknown:
+        detail = f'{"" if complete else detail + "／"}サイト名を読めない検索結果が残り、公式サイトの有無を判定できません（{unknown}語）'
+    return {'status': 'ok' if complete and not unknown else 'partial', 'records': observed, 'detail': detail}
 
 
 def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None):

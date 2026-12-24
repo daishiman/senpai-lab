@@ -284,8 +284,12 @@ def same_day_blocked(regular):
     blocked = {provider for provider in (*WEB_CAPTURE_PROVIDERS, *PROVIDERS)
             if any((key == provider or key.startswith((f'{provider}-Q', f'{provider}-S'))) and access_limited(reason, provider)
                    for key, reason in regular.get('failures', {}).items())}
-    if blocked & {'google', 'google-local'}:
-        blocked.update(('google', 'google-local'))
+    if 'google-local' in blocked:
+        blocked.add('google')
+    # Googleからの制限は両方に及ぶ。東京指定だけの設定待ち・保留では、場所を指定しない検索を止めない。
+    elif any((key == 'google' or key.startswith('google-S')) and connection_state.classify(reason, 'google') in ('login', 'bot-check', 'quota')
+             for key, reason in regular.get('failures', {}).items()):
+        blocked.add('google-local')
     return blocked
 
 
@@ -350,11 +354,13 @@ def web_result(identifier, query, provider, links, origin, at):
     rows = [{'url': row['url'], 'title': str(row.get('title', ''))[:160], **({'page_confirmed': False} if row.get('page_confirmed') is False else {})}
             for row in list(unique.values())[:25]]
     positions = [i for i, row in enumerate(rows, 1) if official(row['url'], origin)]
+    unknown = [i for i, row in enumerate(rows, 1) if unresolved_link(row['url'])]
     return {'query_id': identifier, 'query': query, 'provider': provider, 'observed_at': at,
             'status': 'observed' if rows else 'unconfirmed', 'displayed_source_count': len(rows) if rows else None,
             # 行き先を判定できない結果が残る場合は、公式サイトの表示なしとは断定しない。
-            'official_link_observed': None if not rows or not positions and any(unresolved_link(row['url']) for row in rows) else bool(positions),
-            'first_position': positions[0] if positions else None,
+            'official_link_observed': None if not rows or not positions and unknown else bool(positions),
+            # 公式サイトより上に判定できない結果があれば、掲載だけを確定し、最初の順位は決めない。
+            'first_position': positions[0] if positions and not any(i < positions[0] for i in unknown) else None,
             'results': rows}
 
 
@@ -1038,7 +1044,8 @@ def summarize(history, origin, day, root=ROOT):
             group = [row for row in comparable_rows if row['provider'] == provider and row['id'] in focus['web' if row['kind'] == 'web' else 'ai']]
             focus_results.append({'cluster': cluster['intent'], 'path': cluster['primaryPath'], 'provider': provider,
                                   'observed': len(group), 'hits': sum(row['hit'] for row in group) if group else None,
-                                  'target_hits': sum(row['target_hit'] is True for row in group) if group else None,
+                                  'target_hits': sum(row['target_hit'] is True for row in group) if any(row['target_hit'] is not None for row in group) else None,
+                                  'target_unconfirmed': sum(row['target_hit'] is None for row in group),
                                   'first': sum(row.get('position' if row['kind'] == 'web' else 'citation_position') == 1 for row in group) if group else None})
     regional_results = []
     for region in ('明石', '神戸', '兵庫県'):

@@ -65,7 +65,7 @@ class ChromeObservationTest(unittest.TestCase):
                 self.result(task,result,now=number*2+2)
             return bridge.read(self.job/'state.json')
         good={'signedOut':True,'results':[{'title':'公式','url':'https://senpai-lab.com/'}]}
-        bad={'error':'東京の位置を確認できません','diagnostic':'location-unconfirmed'}
+        bad={'error':bridge.LOCATION_UNCONFIRMED,'diagnostic':'location-unconfirmed'}
         state=run('google-incognito-tokyo',[bad,good,bad,good])
         self.assertEqual([bool(row.get('error')) for row in state['records']],[True,False,True,False])
         self.assertEqual((state['status'],state['detail']),('partial','一部の検索語は東京のデバイス位置情報が未確認です'))
@@ -75,6 +75,10 @@ class ChromeObservationTest(unittest.TestCase):
         # 場所を指定しない検索と、本人確認の画面では続行しない。
         self.assertEqual(run('google-incognito',[bad,good])['records'],[])
         self.assertEqual(run('google-incognito-tokyo',[{'error':'ログイン・本人確認が必要'},good])['records'],[])
+        # 位置の更新中に本人確認へ移ったときも、同じ診断名だけを理由に次の語を検索しない。
+        blocked=run('google-incognito-tokyo',[{'error':'検索サービスが本人確認またはアクセス制限を要求しています','diagnostic':'location-unconfirmed'},good])
+        self.assertEqual((blocked['records'],blocked['detail']),([],'検索サービスが本人確認またはアクセス制限を要求しています'))
+        self.assertIn(bridge.LOCATION_UNCONFIRMED,(Path(bridge.__file__).parent/'chrome-observation-extension/worker.js').read_text(encoding='utf-8'))
 
     def test_signed_in_google_search_is_no_longer_accepted(self):
         self.assertNotIn('google',bridge.PROVIDERS)

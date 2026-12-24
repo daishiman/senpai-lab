@@ -542,6 +542,14 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertTrue(row['target_hit'])
         self.assertEqual(row['citation_position'], 2)
 
+    def test_tokyo_only_setting_does_not_stop_the_search_without_location(self):
+        def blocked(**failures):
+            return r.same_day_blocked({'failures': {key.replace('_', '-'): value for key, value in failures.items()}})
+        self.assertEqual(blocked(google=r.connection_state.INCOGNITO_WAIT), {'google'})
+        self.assertEqual(blocked(google='検索サービスが本人確認またはアクセス制限を要求しています'), {'google', 'google-local'})
+        self.assertEqual(blocked(google_local='検索サービスが本人確認またはアクセス制限を要求しています'), {'google', 'google-local'})
+        self.assertEqual(blocked(google='一部の検索語は東京のデバイス位置情報が未確認です'), set())
+
     def test_unconfirmed_page_is_not_reported_as_another_page(self):
         """公式サイトの表示は数え、どのページかを読めない回は対象ページ外と断定しない。"""
         sid = 'S139'
@@ -716,7 +724,7 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIsNone(regional['top'])
         focus = [row for row in result['focus_results'] if row['provider']=='claude' and row['path']=='/services/workflows/'][0]
         self.assertGreater(focus['observed'], 0)
-        self.assertEqual((focus['hits'], focus['target_hits'], focus['first']), (0, 0, 0))
+        self.assertEqual((focus['hits'], focus['target_hits'], focus['target_unconfirmed'], focus['first']), (0, 0, 0, 0))
         missing = next(row for row in result['focus_results'] if row['provider']=='gemini' and row['path']=='/services/workflows/')
         self.assertEqual((missing['observed'], missing['hits'], missing['first']), (0, None, None))
         ready={ORIGIN+'/services/training/':'2026-12-18T07:00:00+09:00'}

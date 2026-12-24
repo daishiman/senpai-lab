@@ -20,6 +20,8 @@ ROW_LEASE = 190
 RELOAD_RETRY = 3600
 EXTENSION_SOURCE = Path(__file__).resolve().parent / 'chrome-observation-extension'
 STALE_EXTENSION = '仕事用Chromeの検索観測は更新前の版で動作中です。chrome://extensions で一度だけ再読み込みしてください'
+# 拡張機能（worker.js）の TOKYO_UNCONFIRMED と同じ文言にする。
+LOCATION_UNCONFIRMED = 'Google検索フッターの東京・デバイス位置情報を確認できません'
 NO_SOURCE = "回答は確認しましたがWeb検索表示または引用元URLを確認できません"
 DIAGNOSTICS = {
     'tab-open-unconfirmed': '検索タブ作成未確認',
@@ -192,8 +194,9 @@ def handle(root, message, now=None):
             unsupported = error == NO_SOURCE and request['provider'] not in ('google-incognito', 'google-incognito-tokyo', 'bing')
             answer_unconfirmed = (error == '検索結果の回答完了または出典URLを確認できません'
                                   and diagnostic in DIAGNOSTICS and diagnostic.startswith(('answer-', 'search-', 'citation-')))
+            # 位置の更新中に出た本人確認も同じ診断名になるため、文言まで一致したときだけ次の語へ進む。
             # 位置の表示は1語だけの一時的な失敗があり得る。続けて2語なら残りを検索せずに止める。
-            location_unconfirmed = (diagnostic == 'location-unconfirmed' and request['provider'] == 'google-incognito-tokyo'
+            location_unconfirmed = (error == LOCATION_UNCONFIRMED and diagnostic == 'location-unconfirmed' and request['provider'] == 'google-incognito-tokyo'
                                     and not (state['records'] and state['records'][-1].get('error')))
             if error and not (unsupported or answer_unconfirmed or location_unconfirmed):
                 if diagnostic:
