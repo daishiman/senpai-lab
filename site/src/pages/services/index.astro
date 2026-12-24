@@ -14,8 +14,8 @@ import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
 import { canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
-const introParagraphs = ['独自システム・アプリや業務自動化の開発、既存のAI・ツールと業務手順による改善、社員向けAI研修の支援内容と料金をご案内します。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
-const description = introParagraphs.join('')
+const introParagraphs = ['独自の仕組みやアプリの開発、今あるツールと業務手順の見直し、社員向けAI研修から、困りごとに合う支援を選べます。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
+const description = '明石・神戸など兵庫県内と大阪市周辺の企業向け。業務自動化の仕組みやアプリの開発、今あるツールと手順を見直すAI導入・業務改善、社員向けAI研修をご案内します。迷う場合は、普段の仕事の困りごとからご相談ください。'
 const outline = [
   { href: '#service-difference', label: '2つの支援の違い' },
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),

@@ -56,7 +56,7 @@ const outline = [
   ...(site.profile.serviceArea ? [{ href: '#service-area', label: '対応エリア' }] : []),
 ]
 const searchTitle = service.slug === 'ai-adoption'
-  ? '明石のAI導入支援・業務改善｜企業・事業者向け'
+  ? '明石・兵庫のAI導入支援・コンサルティング｜企業の業務改善'
   : service.slug === 'workflows'
     ? 'AI業務自動化・AIエージェント構築支援｜明石・神戸・兵庫・大阪'
     : `${service.searchName}｜明石・神戸・兵庫・大阪`
@@ -88,6 +88,12 @@ const entity = {
       unitText: priceUnitLabels[price.unit],
     },
   })),
+}
+// 対応エリアの冒頭で、どの地域の企業に何を支援するかを一文で言い切る。
+const areaSupport: Record<string, string> = {
+  workflows: '企業のAI業務自動化と、業務に合わせたシステム・アプリの開発を支援しています。',
+  'ai-adoption': '企業のAI導入支援と、既存のツールを活用した業務改善を行っています。',
+  training: '企業向けに、社員が自分の仕事を進めながら学べるAI研修を行っています。',
 }
 const audience = '明石・神戸など兵庫県内、大阪市周辺の企業向け'
 // 見出しがサービス名で始まるページでは、すぐ上に同じ名前を重ねない。
@@ -179,7 +185,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
           <ul class="case-list">{reading.map(article => <li><SiteLink class="text-link" href={articlePath(article.slug)}><PhraseText text={article.title} /></SiteLink></li>)}</ul>
         </details>}
       </ServiceSection>
-      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応エリア"><ServiceArea />{service.agreement.deliveryNote && <><p><PhraseText text="研修は原則として対面で実施し、出張費が別途かかります。オンラインをご希望の場合は、開催方法を事前に調整します。" /></p><p><SiteLink class="text-link" href="#agreement">研修の開催方法・出張費を見る <span aria-hidden="true">→</span></SiteLink></p></>}</ServiceSection>}
+      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応エリア"><p><PhraseText text={`兵庫県明石市を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の${areaSupport[service.slug]}`} /></p><ServiceArea />{service.agreement.deliveryNote && <><p><PhraseText text="研修は原則として対面で実施し、出張費が別途かかります。オンラインをご希望の場合は、開催方法を事前に調整します。" /></p><p><SiteLink class="text-link" href="#agreement">研修の開催方法・出張費を見る <span aria-hidden="true">→</span></SiteLink></p></>}</ServiceSection>}
       <FormConsultationLink />
       <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
     </div>
