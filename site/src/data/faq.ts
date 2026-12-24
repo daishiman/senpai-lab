@@ -253,7 +253,8 @@ const curatedFaqGroups = {
           '決まった形式は自動で検査し、内容の判断や重要な操作は担当者による確認を組み込みます。',
           '普段と例外の両方で試し、同じ記録から修正前後の結果、時間や費用を比較します。',
         ],
-        references: ['note-harness-evaluation', 'note-harness-overevaluation', 'youtube-workflow'],
+        sourceContext: '動画では、完成形と出力の差をAIにも分析させ、指示の矛盾を整理して再検証する方法や、指定文字数をプログラムで確かめる例を紹介しています。',
+        references: ['youtube-quality-feedback', 'youtube-quality-programmatic-check', 'note-harness-evaluation', 'note-harness-overevaluation', 'youtube-workflow'],
         relatedLinks: [{ href: '/articles/review-an-ai-workflow/', label: 'AIの出力を分析して精度を上げる具体的な方法' }],
       },
       {
@@ -502,7 +503,8 @@ const curatedFaqGroups = {
         question: '指示のどこを直すと変わったか、どう確かめますか？',
         answer: "一度に一つの指示を変え、同じ入力で修正前後を比べます。",
         example: "どの箇所が変わり、必要な条件を満たせたかを残すと、次の変更を決めやすくなります。",
-        references: [],
+        sourceContext: '動画では、指示を一つ変えるたび、同じ指示で10回ずつ成果物を出して確かめていた経験を話しています。',
+        references: ['youtube-quality-repeat-test'],
       },
     ],
   },
@@ -652,7 +654,9 @@ const curatedFaqGroups = {
         id: "practice-evaluation",
         question: "自動化の仕組みを作るとき、どう品質を確認しますか？",
         answer: "形式や必須項目と内容の良し悪しを分けて確認し、評価にかかる負担も見ながら改善します。",
+        sourceContext: "動画では、評価基準を設け、文字数のように明確な条件はプログラムで確かめる方法を紹介しています。",
         references: [
+          "youtube-quality-programmatic-check",
           "note-harness-evaluation",
           "note-harness-overevaluation"
         ]
@@ -900,8 +904,8 @@ const curatedFaqGroups = {
         id: "policy-ai-review",
         question: "AIで作った成果物は誰が確認しますか？",
         answer: "人が確認する手順を設けます。元の資料との違い、数字・固有名詞・抜けている項目を照合します。",
-        sourceContext: "noteでは、人が成果物を確認する工程が必要だという考え方を紹介しています。",
-        references: ['note-realistic-automation-20261219']
+        sourceContext: "noteでは、人が成果物を確認する工程が必要だという考え方を紹介しています。動画では、目指す成果の具体的なイメージを持ち、評価基準と照らして確かめる方法を話しています。",
+        references: ['note-realistic-automation-20261219', 'youtube-quality-criteria']
       }
     ]
   },
@@ -1013,8 +1017,8 @@ const curatedFaqGroups = {
         id: "article-examples-review",
         question: "AIの出力をそのまま使ってもよいですか？",
         answer: "重要な業務では、出力内容を確認してから使います。数字、必要な項目、送信先などの確認手順を決め、使った結果をもとに改善します。",
-        sourceContext: "noteでは、AIが作った成果を人が確かめてから業務で使うことの重要性を説明しています。",
-        references: ['note-realistic-automation-20261219'],
+        sourceContext: "noteでは、AIが作った成果を人が確かめてから業務で使うことの重要性を説明しています。動画では、指定文字数のような条件をプログラムで確かめ、基準を満たさない場合に再修正する方法を紹介しています。",
+        references: ['note-realistic-automation-20261219', 'youtube-quality-programmatic-check'],
         relatedLinks: [
           {
             href: "/articles/review-an-ai-workflow/",

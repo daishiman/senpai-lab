@@ -526,7 +526,7 @@ const baseArticles: Article[] = [
   {
     slug: 'review-an-ai-workflow',
     draftedOn: '2026-12-17',
-    revisedOn: '2026-12-23',
+    revisedOn: '2026-12-24',
     topic: 'AIの精度改善・業務自動化',
     service: 'workflows',
     title: '業務で使うAIの精度を上げる方法｜プロンプト・ナレッジ・検証',
@@ -536,7 +536,7 @@ const baseArticles: Article[] = [
       {
         title: 'AIの精度を上げるには、仕事で使える結果の基準を決める',
         outlineTitle: '目的と完成の基準',
-        references: ['youtube-workflow'],
+        references: ['youtube-workflow', 'youtube-quality-criteria'],
         paragraphs: [
           'AIの回答精度を高めるには、何を正しいと判断するかを決め、必要な情報を渡し、出てきた結果を実際の業務に照らして確かめ、問題が起きた原因を改善することが大切です。',
           '以前は手順を細かく指定していました。今は背景、目的、目標、完了条件を伝える形も使っています。例えば議事録なら、決定事項・担当者・期限が元の会議記録と一致し、未確定の内容を区別できるかを担当者と決めます。連絡や予定登録も含む仕事なら、いつ始め、どこまで進めば完了かも確かめます。',
@@ -557,11 +557,12 @@ const baseArticles: Article[] = [
       {
         title: '精度を測る観点を分け、同じ資料で検証する',
         outlineTitle: '評価方法とテスト',
-        references: ['note-harness-evaluation'],
+        references: ['note-harness-evaluation', 'youtube-quality-repeat-test', 'youtube-quality-programmatic-check'],
         sourceIds: ['openai-evaluation-practices'],
         paragraphs: [
           'note「[[source:note-harness-evaluation]]」（2026年7月4日）では、作成されたものを評価する際、決まった形式や数値のように機械で確認できる項目と、目的に合っているかなど内容を判断する項目を分けた仕組みを紹介しました。',
           '実務では普段の資料、情報不足や例外がある資料、調整に使っていない資料も用意します。期待する結果を担当者と決め、同じ条件で変更前後を比べます。',
+          'AIを使い始めた頃は、指示を一つ変えるたびに同じ指示で10回ずつ成果物を作り、求める結果が出るかを確かめていました。指定文字数のように明確な条件は、プログラムで実際の文字数を数え、条件を満たさない結果をAIに修正させる方法を使えます。',
         ],
         points: ['正確さ・網羅性：元資料の数値や事実と合うか、必須項目の欠落がないか。', '安定性：同じ条件で繰り返し使っても必要な基準を満たすか。', '業務の完了：所定の連絡や登録が成功したか、同じ処理が重複していないか。', '使い勝手：人の確認・修正にかかる時間と利用費用も含めて比べる。'],
       },
@@ -580,11 +581,12 @@ const baseArticles: Article[] = [
         outlineTitle: '使いながら改善する',
         paragraphs: [
           '自分の公開原稿では、話した内容から下書きを作り、自分で修正した箇所と理由を次の指示に反映してきました。使った資料と修正前後の結果を残すと、繰り返し手直ししている部分を発見できます。',
+          '目指す成果と実際の出力の差をAIにも分析させ、改善案を既存の指示やスキルに反映するときは、条件同士に矛盾がないかを整理します。修正後にもう一度成果物を作り、同じ評価基準で確認する過程を重ねます。',
           '一方、note「[[source:note-harness-overevaluation]]」（2026年8月27日）では、AIによる評価・修正の工程を増やしすぎて、仕組みづくりが進まなかった経験を振り返りました。今は一通り使えるものを作って人が確かめ、必要な確認を組み込んで改善することを重視しています。',
           'AIを仕事で使える精度に近づけるには時間がかかります。問題を記録し、資料・指示・手順やAIの選定を見直して、修正した箇所が以前できていた仕事に影響していないかも確認します。',
           '実際の担当者が使うと、最初の試作では分からなかった改善点が見つかることがあります。業務自動化支援では、そのフィードバックを受けて調整し、再利用して確かめる過程を重ねます。',
         ],
-        references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
+        references: ['youtube-quality-feedback', 'youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
       },
       {
         title: '業務でのAIの精度改善を相談したい方へ',
