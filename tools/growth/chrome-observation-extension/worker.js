@@ -1,18 +1,25 @@
-/* 拡張機能自身が新しく開いたシークレットウィンドウだけを操作する。どの媒体もログインしない状態で観測する。 */
+/* 拡張機能自身が新しく開いたタブだけを操作する。
+   ChatGPT・Gemini・Claude・Grok は、仕事用Chromeの通常タブ（ログインあり）で、毎回新しい会話を開く。
+   Google検索・Google AIモード・Bing は、シークレットウィンドウ（ログインなし）で開く。 */
 const HOST = 'com.senpai.search_observations';
-// 質問をURLで渡せる媒体は、最後にその引数を書く。画面の準備中に入力欄へ書いた文字は消えることがある。
+// ここにある媒体はログインありで観測する。質問は入力欄に書いて送る。ログインありでは、質問をURLで渡しても送信されない媒体がある。
 const APPS = {
-  'chatgpt-web': ['https://chatgpt.com/', '[data-message-author-role="assistant"], [data-markdown-text-style="assistant-message"]', {hints: 'search'}],
+  'chatgpt-web': ['https://chatgpt.com/', '[data-message-author-role="assistant"], [data-markdown-text-style="assistant-message"]'],
   'gemini-web': ['https://gemini.google.com/app', 'model-response, model-response message-content, [data-test-id="model-response"]'],
-  'grok-web': ['https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-response-markdown]', {}],
+  'claude-web': ['https://claude.ai/new', '[data-testid="assistant-message"], [data-is-streaming="false"] .standard-markdown, .font-claude-message'],
+  'grok-web': ['https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-response-markdown]'],
 };
+// 回答の表示が背景タブで止まる媒体は、1回だけ読み込み直す。Claudeは生成が止まっても本文が見えないときに限る。
+// Grokは本文の途中で表示が止まり、完了と見分けられない。必ず読み込み直し、その後の本文だけを採用する。
+const RELOAD_ANSWER = {'claude-web': 'when-empty', 'grok-web': 'always'};
 // 回答を待つ上限と、質問1件の全体の上限。送信の確認に時間がかかっても、ホスト側の占有期限（190秒）に収める。
 const ANSWER_SECONDS = 140;
 const TASK_SECONDS = 180;
 // 東京指定の検索で、端末の位置として返す値（東京都庁付近）。search_browser.py の TOKYO_GEOLOCATION と同じ値にする。
 const TOKYO = {latitude: 35.689487, longitude: 139.691706};
 const UNCONFIRMED = '検索画面・回答を確認できません';
-// ログインを求められても入らない。未取得として残す。connection_state.py の SIGNED_OUT_UNCONFIRMED と同じ文言にする。
+// ログインを求められても、この拡張機能は入らない。未取得として残す。connection_state.py が次の文言から理由を分ける。
+const SIGN_IN_REQUIRED = 'ログイン画面に移動しました。仕事用Chromeで再ログインが必要です';
 const SIGNED_OUT_UNCONFIRMED = '未ログインの画面を確認できないため、検索しませんでした';
 const TOKYO_UNCONFIRMED = 'Google検索フッターの東京・デバイス位置情報を確認できません';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -23,7 +30,7 @@ function observationFailure(message, diagnostic) {
 
 // 画面本文、アカウント名、URLを含まない固定の観測段階だけを返す。
 function operationDiagnostic(operation, result) {
-  if (operation === 'signed-out') return 'signed-out-unconfirmed';
+  if (operation === 'session') return 'session-unconfirmed';
   if (operation === 'input') return 'input-unconfirmed';
   if (operation === 'send') return 'send-unconfirmed';
   if (operation === 'ai-mode-link') return 'ai-mode-navigation-unconfirmed';
@@ -34,12 +41,15 @@ function operationDiagnostic(operation, result) {
   return 'answer-unconfirmed';
 }
 
+// Google AIモードの参照先は中継リンクで表示される。行き先が分からなくても、参照先が表示されたことは確認できる。
+const hasSource = result => !!(result.links?.length || result.sources?.length);
+
 function answerDiagnostic(result, stable) {
   const text = result.text || '';
   if (!text) return 'answer-unconfirmed';
   if (result.generating || stable < 5) return 'answer-completion-unconfirmed';
   if (text.length < 80) return 'answer-length-insufficient';
-  if (!result.searchVisible && !result.links?.length) return 'search-and-citation-unconfirmed';
+  if (!result.searchVisible && !hasSource(result)) return 'search-and-citation-unconfirmed';
   if (!result.searchVisible) return 'search-display-unconfirmed';
   return 'citation-links-unconfirmed';
 }
@@ -52,8 +62,10 @@ function observe(operation, argument) {
   const elements = (selector, root = document) => [...root.querySelectorAll(selector)].filter(visible);
   const links = root => elements('a[href^="http"]', root).map(a => a.href).slice(0, 100);
   const label = element => `${element.getAttribute('aria-label') || ''} ${element.getAttribute('title') || ''} ${element.innerText || ''}`.trim();
-  // ログインを求める画面では先へ進まない。未取得とし、ログインして取り直すこともしない。
-  if (/\/(?:login|log-in|signin|sign-in)(?:\/|$)|\/auth\/login/i.test(location.pathname)) return {error: 'ログインを求められたため、検索しませんでした'};
+  // ログインを求める画面では先へ進まない。未取得とし、ここでログインすることもしない。
+  const signInRequired = 'ログイン画面に移動しました。仕事用Chromeで再ログインが必要です';
+  const usesAccount = ['chatgpt.com', 'gemini.google.com', 'claude.ai', 'grok.com'].includes(location.hostname);
+  if (/\/(?:login|log-in|signin|sign-in)(?:\/|$)|\/auth\/login/i.test(location.pathname)) return {error: usesAccount ? signInRequired : 'ログインを求められたため、検索しませんでした'};
   const blocked = /\/sorry\/|challenge/i.test(location.pathname)
     || /Just a moment|Access Denied|Verify you are human|異常なトラフィック|本人確認/i.test(document.title)
     || !!document.querySelector('form#captcha-form, iframe[src*="recaptcha/api2/anchor"]');
@@ -65,7 +77,8 @@ function observe(operation, argument) {
   const accountShown = controls.some(el => /Google\s*(?:アカウント|Account)\s*[:：]|^(?:プロフィール メニューを開く|プロフィールメニューを開く|Open profile menu)$/i.test(el.getAttribute('aria-label') || ''))
     || elements('[data-testid="accounts-profile-button"], [data-testid="profile-button"]').some(el => !names(el).some(name => /ログイン|Log ?in|Sign ?in/i.test(name)));
   const signedOut = signInShown && !accountShown;
-  if (operation === 'signed-out') return {signedOut};
+  const inputBox = () => elements('#prompt-textarea, .ql-editor[contenteditable="true"], .ProseMirror[contenteditable="true"], [contenteditable="true"], textarea').find(el => !el.disabled);
+  if (operation === 'session') return {signedOut, ready: !!inputBox()};
   if (operation === 'bing') {
     if (location.hostname !== 'www.bing.com' || location.pathname !== '/search' || new URL(location.href).searchParams.get('q') !== argument) return {};
     const results = elements('#b_results li.b_algo h2 a').filter(a => !a.closest('.b_ad, [data-ad]')).map(a => ({title: a.innerText, url: a.href})).slice(0, 20);
@@ -114,25 +127,36 @@ function observe(operation, argument) {
     if (new URL(location.href).searchParams.get('udm') !== '50') return {};
     const answer = elements('main, [role="main"]')[0];
     if (!answer) return {};
-    return {text: answer.innerText?.trim(), links: links(answer), searchVisible: true, signedOut};
+    // 地図の規約など、Google自身の案内は参照先に数えない。中継リンクは開かず、画面に出ている名前とサイト名だけを渡す。
+    const direct = links(answer).filter(url => { const {hostname, pathname} = new URL(url); return pathname === '/url' || !/(?:^|\.)google\.com$/i.test(hostname); });
+    const sources = elements('a[href*="/goto?"]', answer).map(a => {
+      const shown = [a.innerText, a.getAttribute('aria-label')].map(text => text?.replace(/\s+/g, ' ').trim() || '');
+      const site = shown.find(text => /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(text));
+      return {url: a.href, title: (shown[0] || shown[1]).slice(0, 160), ...(site ? {site} : {})};
+    }).slice(0, 100);
+    return {text: answer.innerText?.trim(), links: direct, sources, searchVisible: true, signedOut};
   }
   if (operation === 'input' || operation === 'send') {
-    if (!signedOut) return {};
+    // この2つの操作は、ログインありで観測する媒体だけで使う。ログインの案内が出た画面には送らない。
+    if (signedOut) return {error: signInRequired};
     const normalize = text => (text || '').replace(/\u200b/gu, '').replace(/\s+/gu, ' ').trim();
-    const box = elements('#prompt-textarea, .ql-editor[contenteditable="true"], .ProseMirror[contenteditable="true"], [contenteditable="true"], textarea').find(el => !el.disabled);
+    const box = inputBox();
     const value = normalize(box?.value || box?.innerText);
     const expected = normalize(argument);
     if (operation === 'input') {
       if (!box || value === expected) return {filled: !!box};
-      // 表示直後に入れた文字は、画面の準備が終わると消えたり重なったりする。質問ごとに開いた窓なので、全体を入れ直す。
+      // 表示直後に入れた文字は、画面の準備が終わると消えたり重なったりする。自分が入れた質問の残りだけを入れ直し、本人の下書きは消さない。
+      if (value && !value.includes(expected.slice(0, 20)) && !expected.includes(value)) return {error: '新規チャットの空の入力欄を確認できません'};
       box.focus();
       if (value) document.execCommand('selectAll', false);
       document.execCommand('insertText', false, argument);
       return {};
     }
-    // 送信ボタンを押しただけでは送れたことにしない。質問が入力欄から出て、会話に表示されたことを確かめる。
+    // 送信ボタンを押しただけでは送れたことにしない。質問が入力欄から出て、会話に表示されたか、会話のURLに変わったことを確かめる。
+    // 背景タブでは会話の表示が遅れるため、表示だけには頼らない。
     const head = expected.slice(0, 40);
-    if (!value.includes(head) && normalize(document.body.innerText).includes(head)) return {sent: true};
+    const opened = /^\/(?:c|chat|app)\/[\w-]{6,}/.test(location.pathname);
+    if (!value.includes(head) && (opened || normalize(document.body.innerText).includes(head))) return {sent: true};
     if (value !== expected) return {};
     const button = elements('button, [role="button"]').find(el => /^(Send|Send message|Send prompt|Submit|送信|メッセージを送信|プロンプトを送信(?:する)?|質問を送信)$/i.test(el.getAttribute('aria-label') || el.getAttribute('title') || '') || ['send-button', 'send-message', 'send-message-button'].includes(el.getAttribute('data-testid')));
     if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true') button.click();
@@ -205,7 +229,7 @@ async function probe(tabId, operation, argument = '') {
   try { tab = await chrome.tabs.get(tabId); }
   catch (_) { throw new Error('検索タブを確認できません'); }
   if (tab.status !== 'complete') return {};
-  if (!tab.url || !/^https:\/\/(www\.google\.com|chatgpt\.com|gemini\.google\.com|grok\.com|www\.bing\.com)\//.test(tab.url)) {
+  if (!tab.url || !/^https:\/\/(www\.google\.com|chatgpt\.com|gemini\.google\.com|claude\.ai|grok\.com|www\.bing\.com)\//.test(tab.url)) {
     throw new Error('ログイン・本人確認または許可外の画面に移動しました');
   }
   let entry;
@@ -281,8 +305,10 @@ async function tokyoSearch(tabId, text) {
   return result;
 }
 
-async function stableAnswer(tabId, operation, argument, seconds) {
-  let previous = '', stable = 0, citationChecked = false;
+async function stableAnswer(tabId, operation, argument, seconds, reload = '') {
+  // Google AIモードはログインなし、それ以外の媒体はログインありの画面で得た回答だけを採用する。
+  const signedOutExpected = operation === 'ai-mode-answer';
+  let previous = '', stable = 0, idle = 0, citationChecked = false, reloaded = false;
   let result = {};
   const deadline = Date.now() + seconds * 1000;
   do {
@@ -291,9 +317,16 @@ async function stableAnswer(tabId, operation, argument, seconds) {
     const text = result.text || '';
     stable = text && text === previous && !result.generating ? stable + 1 : 0;
     previous = text;
-    // 回答した時点でも未ログインだと確かめられた結果だけを採用する。
-    if (stable >= 5 && text.length >= 80 && result.signedOut) {
-      if (result.searchVisible && result.links?.length) return result;
+    idle = !text && result.generating === false ? idle + 1 : 0;
+    if (!reloaded && (reload === 'when-empty' ? idle >= 5 : reload === 'always' && stable >= 8)) {
+      reloaded = true;
+      previous = '';
+      stable = 0;
+      await reloadTab(tabId);
+    }
+    // 回答した時点でも、決めたログイン状態のままだと確かめられた結果だけを採用する。
+    if (stable >= 5 && text.length >= 80 && result.signedOut === signedOutExpected && (reload !== 'always' || reloaded)) {
+      if (result.searchVisible && hasSource(result)) return {...result, reloaded};
       if (operation === 'answer' && !citationChecked) {
         citationChecked = true;
         let opened;
@@ -302,7 +335,7 @@ async function stableAnswer(tabId, operation, argument, seconds) {
         if (opened.domain) {
           try {
             const proof = await until(tabId, 'citation-links', opened.domain, observation => observation.citationProof, 8);
-            return {...result, searchVisible: true, citationProof: true, links: [...new Set([...(result.links || []), ...proof.links])]};
+            return {...result, reloaded, searchVisible: true, citationProof: true, links: [...new Set([...(result.links || []), ...proof.links])]};
           } catch (_) {
             // 参照先が見えなければ未確認のまま、通常の出典表示の確認を続ける。
           }
@@ -311,7 +344,7 @@ async function stableAnswer(tabId, operation, argument, seconds) {
     }
     // 生成完了後、検索操作や出典URLが確認できない状態が続けば取得未確認とする。
     if (stable >= 15 && text.length >= 80) {
-      if (!result.signedOut) throw observationFailure(SIGNED_OUT_UNCONFIRMED, 'signed-out-unconfirmed');
+      if (result.signedOut !== signedOutExpected) throw observationFailure(signedOutExpected ? SIGNED_OUT_UNCONFIRMED : SIGN_IN_REQUIRED, 'session-unconfirmed');
       throw observationFailure('回答は確認しましたがWeb検索表示または引用元URLを確認できません', answerDiagnostic(result, stable));
     }
     await wait(1000);
@@ -320,7 +353,7 @@ async function stableAnswer(tabId, operation, argument, seconds) {
 }
 
 // Cookieと履歴を引き継がず、ログインしない窓を質問ごとに開く。利用者が拡張機能のシークレット許可をオンにした場合だけ使える。
-async function openTab(url) {
+async function openIncognitoTab(url) {
   if (!await chrome.extension.isAllowedIncognitoAccess()) throw new Error('検索観測の拡張機能のシークレット許可の設定待ち');
   // シークレットウィンドウ同士はCookieを共有する。利用者が開いているときは独立した検索にならない。
   const occupied = async () => (await chrome.windows.getAll()).some(item => item.incognito);
@@ -338,20 +371,41 @@ async function openTab(url) {
   return tab;
 }
 
-// 質問を送る前に、未ログインの画面だと確かめる。確かめられなければ、ログインせずに終える。
+// 仕事用Chromeのログイン状態で、質問ごとに新しいタブを前面に出さずに開く。通常の窓がなければ、新しい窓で開く。
+async function openAccountTab(url) {
+  let tab;
+  try { tab = await chrome.tabs.create({url, active: false}); }
+  catch (_) {
+    try { tab = (await chrome.windows.create({url, focused: false}))?.tabs?.[0]; }
+    catch (_) { throw observationFailure('検索タブを開けません', 'tab-open-unconfirmed'); }
+  }
+  if (!tab || tab.incognito) {
+    if (tab) await chrome.tabs.remove(tab.id).catch(() => {});
+    throw observationFailure('検索タブを開けません', 'tab-open-unconfirmed');
+  }
+  return tab;
+}
+
+// 検索する前に、未ログインの画面だと確かめる。確かめられなければ終える。
 async function confirmSignedOut(tabId) {
-  try { await until(tabId, 'signed-out', '', result => result.signedOut, 25); }
+  try { await until(tabId, 'session', '', result => result.signedOut, 25); }
   catch (error) {
-    throw error.message === UNCONFIRMED ? observationFailure(SIGNED_OUT_UNCONFIRMED, 'signed-out-unconfirmed') : error;
+    throw error.message === UNCONFIRMED ? observationFailure(SIGNED_OUT_UNCONFIRMED, 'session-unconfirmed') : error;
   }
 }
 
-async function sendQuestion(tabId, [url, , query], text) {
-  if (query) {
-    try { await chrome.tabs.update(tabId, {url: `${url}?${new URLSearchParams({...query, q: text})}`}); }
-    catch (_) { throw observationFailure('検索タブを確認できません', 'input-unconfirmed'); }
-  } else await until(tabId, 'input', text, result => result.filled, 20);
-  return until(tabId, 'send', text, result => result.sent, 25);
+// 質問を送る前に、入力欄があり、ログインの案内がない画面だと続けて確かめる。案内が出たままなら、ログインせずに終える。
+async function confirmSignedIn(tabId) {
+  let last = {}, stable = 0;
+  try {
+    await until(tabId, 'session', '', result => {
+      last = result;
+      stable = result.ready && result.signedOut === false ? stable + 1 : 0;
+      return stable >= 3;
+    }, 25);
+  } catch (error) {
+    throw error.message === UNCONFIRMED && last.signedOut ? observationFailure(SIGN_IN_REQUIRED, 'session-unconfirmed') : error;
+  }
 }
 
 async function runTask(task) {
@@ -364,7 +418,7 @@ async function runTask(task) {
   if (!isGoogle && !isBing && !app) throw new Error('観測対象外の媒体です');
   const url = isGoogle ? 'https://www.google.com/search?' + new URLSearchParams({q: task.text, hl: 'ja', gl: 'jp', pws: '0'})
     : isBing ? 'https://www.bing.com/search?' + new URLSearchParams({q: task.text, setlang: 'ja-JP', cc: 'JP'}) : app[0];
-  const tab = await openTab(url);
+  const tab = app ? await openAccountTab(url) : await openIncognitoTab(url);
   try {
     // 東京を指定する検索と、場所を指定しない検索は、検索語・位置とあわせて未ログインを確かめる。
     if (tokyo) return await tokyoSearch(tab.id, task.text);
@@ -378,16 +432,18 @@ async function runTask(task) {
         return stable >= 4;
       }, 25);
     }
-    await confirmSignedOut(tab.id);
     if (task.provider === 'google-ai-mode') {
+      await confirmSignedOut(tab.id);
       await until(tab.id, 'ai-mode-link', '', result => result.moved, 25);
       return await stableAnswer(tab.id, 'ai-mode-answer', '', 85);
     }
-    await sendQuestion(tab.id, app, task.text);
-    return await stableAnswer(tab.id, 'answer', app[1], Math.min(ANSWER_SECONDS, TASK_SECONDS - (Date.now() - started) / 1000));
+    await confirmSignedIn(tab.id);
+    await until(tab.id, 'input', task.text, result => result.filled, 20);
+    await until(tab.id, 'send', task.text, result => result.sent, 25);
+    return await stableAnswer(tab.id, 'answer', app[1], Math.min(ANSWER_SECONDS, TASK_SECONDS - (Date.now() - started) / 1000), RELOAD_ANSWER[task.provider]);
   } finally {
-    // この拡張が作った窓だけを閉じる。利用者が元から開いていた画面に触れない。
-    await chrome.windows.remove(tab.windowId).catch(() => {});
+    // この拡張が作ったタブ・窓だけを閉じる。通常タブは利用者の窓に並ぶため、窓ごと閉じない。
+    await (app ? chrome.tabs.remove(tab.id) : chrome.windows.remove(tab.windowId)).catch(() => {});
   }
 }
 

@@ -15,8 +15,8 @@ const PROVIDERS = {
 const LONGEST_FIRST = Object.keys(PROVIDERS).sort((a, b) => b.length - a.length);
 
 export const providerName = value => PROVIDERS[value] ?? String(value ?? '');
-// ログインが必要なため観測をやめた媒体。過去の記録の表示名だけ残し、現在の不足には数えない。
-const RETIRED = new Set(['google-signed-in', 'claude-web', 'copilot-web', 'claude', 'codex', 'grok', 'gemini', 'web']);
+// 観測をやめた媒体。過去の記録の表示名だけ残し、現在の不足には数えない。
+const RETIRED = new Set(['google-signed-in', 'copilot-web', 'claude', 'codex', 'grok', 'gemini', 'web']);
 export const isWebSearch = value => ['web', 'google', 'google-local', 'google-signed-in', 'bing'].includes(value);
 
 // 取得失敗のキーは「媒体」または「媒体-質問ID」。gemini-web と gemini を取り違えないよう、長い媒体名から照合する。

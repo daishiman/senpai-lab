@@ -466,7 +466,7 @@ class ReobservationTest(unittest.TestCase):
         add_followup(self.run, session='signed_out')
         self.assertEqual(self.gaps(), ['followup: 再観測の条件が基準と違う（session）'])
 
-    def test_new_observation_must_be_signed_out(self):
+    def test_new_search_engine_observation_must_be_signed_out(self):
         for session in ('signed_in', 'unknown', 'Signed out'):
             for observed_at in ('2026-12-25T00:00:00+09:00', LATER):
                 with self.subTest(session=session, observed_at=observed_at):
@@ -474,6 +474,18 @@ class ReobservationTest(unittest.TestCase):
                     add_followup(self.run, session=session)['observed_at'] = observed_at
                     with self.assertRaisesRegex(ValueError, 'ログインしていない画面'):
                         validate(self.run, self.catalog)
+
+    def test_chat_service_accepts_either_confirmed_session(self):
+        for surface in ('chatgpt_search', 'other_ai'):
+            for session, accepted in (('signed_in', True), ('signed_out', True), ('unknown', False)):
+                with self.subTest(surface=surface, session=session):
+                    self.run = fixture()
+                    add_followup(self.run, session=session)['surface'] = surface
+                    if accepted:
+                        validate(self.run, self.catalog)
+                    else:
+                        with self.assertRaisesRegex(ValueError, '対話型AIの実測'):
+                            validate(self.run, self.catalog)
 
     def test_past_signed_in_record_stays_readable(self):
         add_followup(self.run, session='signed_in')['observed_at'] = '2026-12-24T23:59:59+09:00'

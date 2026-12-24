@@ -213,7 +213,7 @@
       "applies_if": null,
       "method": "machine",
       "mechanical": {"script": "validate_run", "signal": "reobservation_gaps"},
-      "check": "validate_run.py の終了コードが0で、unmet_checks に「再観測の条件が基準と違う」と「再観測の基準となる同じ検索語・検索機能の実測がない」がない。判定は次の順に決める。終了コードが0でない（validate_run.py を実行できない場合を含む）なら skip。0で phase が followup の観測がなければ not_applicable。0で followup の観測があれば、unmet_checks に上の2つのどちらかがあれば fail、なければ pass。照合するのは同じ検索語の文字列・同じ surface で実測済みの before・after の観測との service・region・language・device・mode・session。2026-12-25以降の実測が signed_out でない記録は、validate_run.py が終了コード1で拒む（AIO-001）。",
+      "check": "validate_run.py の終了コードが0で、unmet_checks に「再観測の条件が基準と違う」と「再観測の基準となる同じ検索語・検索機能の実測がない」がない。判定は次の順に決める。終了コードが0でない（validate_run.py を実行できない場合を含む）なら skip。0で phase が followup の観測がなければ not_applicable。0で followup の観測があれば、unmet_checks に上の2つのどちらかがあれば fail、なければ pass。照合するのは同じ検索語の文字列・同じ surface で実測済みの before・after の観測との service・region・language・device・mode・session。2026-12-25以降の実測のうち、検索エンジンの機能で signed_out でないもの、対話型AIで session が signed_out・signed_in のどちらでもないものは、validate_run.py が終了コード1で拒む（AIO-001）。",
       "basis": "旧版 SKILL.md:92「同じ検索語・検索サービス・条件の観測を継続する」、scripts/validate_run.py の reobservation_gaps",
       "rationale": "条件のそろわない再観測を比べると、偶然の変化を施策の効果と取り違える。"
     },
@@ -258,7 +258,7 @@
       "applies_if": null,
       "method": "llm",
       "mechanical": null,
-      "check": "記録（pending・note・sources の summary・actions の result・knowledge の conditions）に、AI の CLI や別のセッション（評価者の起動を含む）を API キーで起動した記述や、API キーの環境変数（ANTHROPIC_API_KEY・OPENAI_API_KEY・XAI_API_KEY など）を設定・要求した記述がない。サブスクリプションのログインで起動できなかった観測や評価は、キーで代わりに起動せず、未検査として pending にある。pass の reason には確かめた項目を書く。検索の観測はこの規則の対象ではなく、必ずログインしていない画面で行う（validate_run.py が session を検査する）。キーの値そのものが記録にあるかは AIO-011 が受け持つ。",
+      "check": "記録（pending・note・sources の summary・actions の result・knowledge の conditions）に、AI の CLI や別のセッション（評価者の起動を含む）を API キーで起動した記述や、API キーの環境変数（ANTHROPIC_API_KEY・OPENAI_API_KEY・XAI_API_KEY など）を設定・要求した記述がない。サブスクリプションのログインで起動できなかった観測や評価は、キーで代わりに起動せず、未検査として pending にある。pass の reason には確かめた項目を書く。検索の観測はこの規則の対象ではなく、検索機能ごとのログイン条件に従う（validate_run.py が session を検査する）。キーの値そのものが記録にあるかは AIO-011 が受け持つ。",
       "basis": "README.md:28「課金 API は要りません」、references/evaluator-contract.md の「製品ごとの起動」、各 SKILL.md の「守ること」",
       "rationale": "AI はサブスクリプションのログインの範囲だけで動かし、利用者の知らない従量課金を起こさない。"
     }

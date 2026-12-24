@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Google・Bing・Web版AIの公開検索を、ログインしていない画面だけで観測する。
+"""Google・Bing・Web版AIの公開検索を、媒体ごとに決めたログイン状態で観測する。
 
-ログイン用の画面や保存済みのログイン状態は使わない。ログインを求められた検索は未取得として残す。
+Google検索・Google AIモード・Bingは、ログインしていない画面だけで検索する。
+ChatGPT・Gemini・Claude・Grokは、仕事用Chromeの今のログイン状態で、質問ごとに新しい会話を開く。
+どちらも、ログインを求められたらこのプログラムからは入らず、未取得として残す。
 """
 import argparse
 import base64
@@ -13,18 +15,18 @@ import re
 from urllib.parse import urlencode, urlsplit, parse_qs
 from zoneinfo import ZoneInfo
 
-from search_rounds import web_result, tokyo_location_proof, local_location_proof, TOKYO_CITY, DEVICE_LOCATION
+from search_rounds import SIGNED_IN_PROVIDERS, web_result, tokyo_location_proof, local_location_proof, TOKYO_CITY, DEVICE_LOCATION
 from aio調査 import BUYER_QUESTION_IDS, BUYER_INSTRUCTIONS
-from aio_quality import unresolved_link
+from aio_quality import REREAD, REREAD_PROVIDERS, unresolved_link
 from monitor_common import write_json
 from chrome_observation import run_request
 import connection_state
 
 JST = ZoneInfo('Asia/Tokyo')
-AI_PROVIDERS = ('google-ai-mode', 'chatgpt-web', 'gemini-web', 'grok-web')
+AI_PROVIDERS = ('google-ai-mode', *SIGNED_IN_PROVIDERS)
 CHALLENGE_MARK = re.compile(r'/sorry/|challenge', re.I)
 LOGIN_REQUESTED = 'ログインを求められたため、検索しませんでした'
-BRIDGE_WAIT = '未ログインの画面で検索する拡張機能の接続設定待ち'
+BRIDGE_WAIT = '検索観測の拡張機能の接続設定待ち'
 LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login', re.I)
 WEB_UI_PROVIDERS = ('google-local', 'google', 'bing')
 PROMPT = 'Web検索を実際に実行し、質問に合う候補と、根拠になる参照先の直接URLを示してください。確認できない項目は未確認としてください。\n'
@@ -35,6 +37,9 @@ GOOGLE_INCOGNITO_SECONDS = {'google-incognito': 30, 'google-incognito-tokyo': 40
 # 仕事用Chromeのシークレットウィンドウで、画面の未ログイン表示を確認できた観測だけに付ける条件。
 SIGNED_OUT_CONTEXT = {'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True, 'query_confirmed': True,
                       'device': 'desktop', 'personalization': 'fresh-session', 'scope': 'observed-results-only'}
+# 仕事用Chromeのログイン状態で、新しい会話を開いて確認できた観測に付ける条件。アカウントの設定・履歴の影響を受けうる。
+SIGNED_IN_CONTEXT = {'session': 'work-chrome-profile', 'account': 'signed-in', 'session_isolated': False, 'query_confirmed': True,
+                     'device': 'desktop', 'personalization': 'account', 'scope': 'observed-results-only'}
 GOOGLE_FOOTER = 'footer, [role="contentinfo"], #fbar'
 LOCAL_LOCATION_UNCONFIRMED = '位置指定なしのGoogle検索で現在地表示を確認できません'
 LOCATION_UPDATE = re.compile(r'^(?:現在地を更新|現在の位置を更新|正確な(?:現在地|位置情報)を使用(?:する)?|Update location|Use precise location)$', re.I)
@@ -281,8 +286,10 @@ def overview_fields(record, row, raw, origin, captured):
 
 
 def work_chrome_record(provider, row, raw, origin):
-    """仕事用Chromeの、ログインしていない独立画面で確認できた観測のみ、既存の記録形式へ変換する。"""
-    if raw.get('signedOut') is not True:
+    """仕事用Chromeの、媒体ごとに決めたログイン状態で確認できた観測のみ、既存の記録形式へ変換する。"""
+    signed_in = provider in SIGNED_IN_PROVIDERS
+    # どちらの状態か分からない結果は、いずれの条件としても記録しない。
+    if raw.get('signedOut') is not (not signed_in):
         return None
     captured = datetime.fromtimestamp(raw['captured_at'], JST).isoformat() if 'captured_at' in raw else timestamp()
     if provider == 'bing':
@@ -322,11 +329,19 @@ def work_chrome_record(provider, row, raw, origin):
         links = [link for link in links if urlsplit(link).scheme in ('https', 'http') and urlsplit(link).hostname]
         if provider == 'google-ai-mode':
             links = [link for link in links if not (urlsplit(link).hostname or '').endswith('google.com')]
-        if not links:
+        # Google AIモードの参照先は中継リンクで表示される。画面にサイト名が出ているものだけを参照リンクとし、残りは行き先不明と残す。
+        sources = [google_link(item) for item in raw.get('sources') or []] if provider == 'google-ai-mode' else []
+        links += [item['url'] for item in sources if not unresolved_link(item['url'])]
+        unknown = list(dict.fromkeys(item['title'] or '表示名なし' for item in sources if unresolved_link(item['url'])))
+        if not links and not unknown:
+            return None
+        # Grokは背景タブで本文の途中までしか表示しないことがある。読み込み直した後の本文だけを記録する。
+        if provider in REREAD_PROVIDERS and raw.get('reloaded') is not True:
             return None
         record = {'AI': provider, **row, '取得状態': '取得成功', '検索状態': '確認済み',
-                  '検索操作記録': ['仕事用Chromeの検索表示・実際の参照リンクを確認'],
-                  '取得終了': captured, 'search_context': dict(SIGNED_OUT_CONTEXT), '回答': raw['text'] + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}
+                  '検索操作記録': ['仕事用Chromeの検索表示・実際の参照リンクを確認' if links else '仕事用Chromeの検索表示・参照先の表示名を確認（行き先のURLは不明）'],
+                  '取得終了': captured, 'search_context': dict(SIGNED_IN_CONTEXT if signed_in else SIGNED_OUT_CONTEXT), '回答': raw['text'] + ('\n参照リンク: ' + '\n'.join(dict.fromkeys(links)) if links else ''),
+                  **({'参照先不明': unknown} if unknown else {}), **({'本文の確認': REREAD} if raw.get('reloaded') is True else {})}
     record['browser_profile'] = 'work-chrome'
     return record
 
@@ -438,7 +453,7 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
 
 
 def execute(input_rows, provider, profile, origin, *, headed=False, output=None):
-    """どの媒体もログインしていない画面だけで検索する。使える画面がなければ、ログインせず未取得として返す。"""
+    """媒体ごとに決めたログイン状態の画面だけで検索する。使える画面がなければ、別の条件で取り直さず未取得として返す。"""
     bridge = profile.parent / 'chrome-observation'
     connected = (bridge / 'config.json').is_file()
     if provider in GOOGLE_INCOGNITO and connected:
