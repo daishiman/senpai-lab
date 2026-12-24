@@ -324,6 +324,15 @@ class MonitorOrchestrationTest(IsolatedTest):
         self.notify.assert_not_called()
         self.run_command.assert_not_called()
 
+    def test_contact_jobs_are_checked_at_the_time_of_the_check(self):
+        # 点検の開始後に連携が更新されても、未来の記録として失敗にしない。
+        started = datetime.now(monitor.JST) - timedelta(minutes=5)
+        before = datetime.now(monitor.JST)
+        with patch("monitor.contact_job_check", return_value=Check("contact", "連携", "ok", "正常")) as contact:
+            monitor.run_monitor(self.settings, True, self.folder, started)
+        self.assertEqual([call.args[0] for call in contact.call_args_list], list(monitor.CONTACT_JOBS))
+        self.assertTrue(all(call.args[1] >= before for call in contact.call_args_list))
+
     def test_corrupt_state_suppresses_ai_and_retry_and_preserves_record(self):
         self.state_file.write_text("破損", encoding="utf-8")
         self.checks["analytics"].return_value = Check("analytics", "計測", "fail", "前回の終了コード 1")

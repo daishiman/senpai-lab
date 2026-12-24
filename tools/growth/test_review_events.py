@@ -3,8 +3,9 @@ from tempfile import TemporaryDirectory
 import json
 import sqlite3
 from unittest import TestCase
-from review_events import record_events, candidates, resolve_review
+from review_events import record_events, candidates, resolve_review, revision_of
 from datetime import date, timedelta
+from unittest.mock import patch
 
 ORIGIN = 'https://senpai-lab.com'
 
@@ -140,8 +141,11 @@ class ReviewEventTests(TestCase):
                          'recorded_at':'2026-12-23T20:00:00+09:00'}
             record_events(history, {'operator_actions':[completed]}, '2026-12-23')
             self.assertNotIn('resolution', stored_events(history)[f'actions:{key}']['detail'])
-            # 同日中の実行記録を確認できた場合に完了する。
             completed['recorded_at'] = '2026-12-22T22:00:00+09:00'
+            # 別の版を明記した記録は、同じ日でも完了にしない。
+            record_events(history, {'operator_actions':[{**completed,'review_revision':'other'}]}, '2026-12-23')
+            self.assertNotIn('resolution', stored_events(history)[f'actions:{key}']['detail'])
+            # 同日中の実行記録を確認できた場合に完了する。
             record_events(history, {'operator_actions':[completed]}, '2026-12-23')
             resolved = stored_events(history)[f'actions:{key}']['detail']
             self.assertEqual(resolved['revision'], original['revision'])
@@ -225,6 +229,162 @@ class ReviewEventTests(TestCase):
             self.assertIsNone(resolve_review(history, {'operator_actions':[proof]}, next_item))
             done = update([ready, other, skipped, proof, {**proof,'input_version':'v2'}])
             self.assertEqual(done['resolution']['evidence'], '公開URLを確認')
+
+    def test_automatic_item_closes_only_the_recorded_version(self):
+        event = {'kind':'actions','key':'competitor-source-review','revision':'r1','observed_on':'2026-12-24'}
+        proof = {'recommendation_id':event['key'],'status':'completed','detail':'照合','verification':'記録','recorded_at':'2026-12-24T12:00:00+09:00','review_revision':'r1'}
+        data = lambda automation, **changes: {'recommendations':[{'id':event['key'],'automation':automation}],'operator_actions':[{**proof,**changes}]}
+        self.assertEqual(resolve_review(None, data('auto'), event)['evidence'], '記録')
+        self.assertIsNone(resolve_review(None, data('auto', review_revision='r0'), event))
+        self.assertIsNone(resolve_review(None, data('auto', recorded_at='2026-12-23T12:00:00+09:00'), event))
+        self.assertIsNone(resolve_review(None, data('semi'), event))
+
+    def test_diagnosis_closes_only_when_the_reported_items_recover_under_the_same_settings(self):
+        ok = {'ga_stream_match':True,'public_measurement_match':True,'click_dimension_registered':True,'recent_visits':[],'property_realtime_events':[]}
+        checks = lambda **changes: {name:{'status':'ok','value':value} for name, value in {**ok,**changes}.items()}
+        event = {'kind':'actions','key':'measurement-diagnosis','revision':'r1','observed_on':'2026-12-24','title':'計測',
+                 'completion_condition':{'issues':['GA4ストリーム照合'],'configuration':'c1'}}
+        def resolve(state='current', configured=('GA4',), target=event, history=None, **changes):
+            diagnosis = {'checked_at':'2026-12-24T10:30:05+09:00','configuration':'c1','checks':checks(),**changes}
+            return resolve_review(history, {'system':{'configured':list(configured),'measurement_diagnosis_state':state,'measurement_diagnosis':diagnosis}}, target)
+        self.assertIn('GA4ストリーム照合', resolve()['evidence'])
+        for value in (resolve('stale'), resolve(configured=()), resolve(error='失敗'), resolve(checks={}), resolve(checks=checks(ga_stream_match=False)),
+                      resolve(checks={**checks(),'recent_visits':'壊れた値'}), resolve(checked_at='2026-12-23T23:00:00+09:00'), resolve(checked_at=None),
+                      resolve(configuration='c2'), resolve(target={**event,'completion_condition':{'issues':['Search Consoleのプロパティ照合'],'configuration':'c1'}})):
+            self.assertIsNone(value)
+        unverified = {**event,'completion_condition':{'issues':['診断の鮮度または対象・設定が未確認'],'configuration':None}}
+        self.assertIsNotNone(resolve(target=unverified))
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            folder = history / 'measurement-checks'
+            folder.mkdir()
+            old = {**event,'revision':revision_of(['計測',['GA4ストリーム照合']])}
+            old.pop('completion_condition')
+            self.assertIsNone(resolve(target=old, history=history))
+            failed = {'checked_at':'2026-12-24T10:09:22+09:00','configuration':'c1','checks':checks(ga_stream_match=False)}
+            (folder / '2026-12-24T100922.json').write_text(json.dumps(failed))
+            self.assertIsNotNone(resolve(target=old, history=history))
+            self.assertIsNone(resolve(target=old, history=history, configuration='c2'))
+            self.assertIsNone(resolve(target={**old,'revision':'other'}, history=history))
+            # 同じ失敗が別の設定でも記録されていれば、どちらの設定の通知かを決められない。
+            (folder / '2026-12-24T100500.json').write_text(json.dumps({**failed,'checked_at':'2026-12-24T10:05:00+09:00','configuration':'c2'}))
+            for configuration in ('c1','c2'):
+                self.assertIsNone(resolve(target=old, history=history, configuration=configuration))
+        mixed = ['GA4ストリーム照合','診断の鮮度または対象・設定が未確認']
+        for condition, configuration, closes in (({'issues':mixed},'c1',False), ({'issues':mixed,'configuration':'c1'},'c1',True), ({'issues':mixed,'configuration':'c1'},'c2',False),
+                                                 ({'issues':mixed[1:]},'c2',True), ({'issues':mixed[1:],'configuration':'c1'},'c2',True)):
+            with self.subTest(condition, configuration=configuration):
+                self.assertEqual(resolve(target={**event,'completion_condition':condition}, configuration=configuration) is not None, closes)
+
+    def test_diagnosis_event_keeps_its_items_and_settings(self):
+        row = {'id':'measurement-diagnosis','title':'計測','why':'1件','automation':'semi','review_basis':['GA4ストリーム照合']}
+        # 診断がまだない場合も、設定を変えた直後も、通知した時点の設定を回復の対象にする。
+        for diagnosis in ({}, {'configuration':'c0'}, {'configuration':'c1'}):
+            system = {'measurement_diagnosis':diagnosis,'measurement_configuration':'c1'}
+            event = next(candidates({'recommendations':[row],'system':system}, '2026-12-24'))
+            self.assertEqual(event['completion_condition']['configuration'], 'c1')
+            self.assertEqual(event['completion_condition']['issues'], ['GA4ストリーム照合'])
+
+    def test_diagnosis_with_other_settings_is_a_new_version(self):
+        row = {'id':'measurement-diagnosis','title':'計測','why':'1件','automation':'semi','review_basis':['GA4ストリーム照合']}
+        def revision(configuration):
+            system = {'measurement_diagnosis_state':'current','measurement_configuration':configuration}
+            return next(candidates({'recommendations':[row],'system':system}, '2026-12-24'))['revision']
+        self.assertEqual(revision('c1'), revision('c1'))
+        self.assertNotEqual(revision('c1'), revision('c2'))
+
+    def test_brand_source_keeps_findings_of_an_earlier_review_of_the_same_day(self):
+        from insights import recommendation_id
+        path = '/services/training/'
+        event = {'kind':'actions','revision':'r1','observed_on':'2026-12-23',
+                 'key':recommendation_id({'scope':'aio','path':path,'purpose':'brand-source-check'})}
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            folder = history / 'aio/brand-service-review/2026-12-23'
+            folder.mkdir(parents=True)
+            def report(name, version, *rows, path=path, public='clear'):
+                (folder / name).write_text(json.dumps({'status':'reviewed','input_version':version,'rows':[{'observation_id':identifier,'checks':[
+                    {'field':'training','status':status,'public_status':public,'path':path}]} for identifier, status in rows]}))
+            def resolve(**verified):
+                with patch('brand_service_review.verified_source_checks',
+                           side_effect=lambda _, __, entry: {(name,'training') for name in verified.get(entry['input_version'], ())}):
+                    return resolve_review(history, {}, event)
+            report('reviewed-old.json', 'old', ('one','missing'))
+            report('status.json', 'new', ('two','missing'))
+            self.assertIsNone(resolve(new=['two']))
+            self.assertIn('2件は公式原文', resolve(new=['two'], old=['one'])['evidence'])
+            # 作り直した評価で正しいと判定された指摘は残らない。別の回答の判定では閉じない。
+            report('status.json', 'new', ('one','correct'), ('two','missing'))
+            self.assertIn('1件は同じページの公式原文を引用した', resolve(new=['two'])['evidence'])
+            # 別のページの判定・照合や、公式原文を確認していない「正しい」では閉じない。
+            for changes in ({'path':'/services/'},{'public':'unconfirmed'},{'public':'gap'}):
+                with self.subTest(changes):
+                    report('status.json', 'new', ('one','correct'), **changes)
+                    self.assertIsNone(resolve())
+            report('status.json', 'new', ('one','missing'), path='/services/')
+            self.assertIsNone(resolve(new=['one']))
+            self.assertIsNotNone(resolve(old=['one']))
+            report('status.json', 'new', ('three','correct'), ('two','missing'))
+            self.assertIsNone(resolve(new=['two']))
+
+    def test_blank_evidence_does_not_complete_an_event(self):
+        event = {'kind':'actions','key':'search-evidence-review','revision':'r1','observed_on':'2026-12-24'}
+        proof = {'recommendation_id':event['key'],'status':'completed','detail':'照合','verification':'記録','recorded_at':'2026-12-24T12:00:00+09:00','review_revision':'r1'}
+        self.assertIsNotNone(resolve_review(None, {'operator_actions':[proof]}, event))
+        for changes in ({'verification':' \n'},{'detail':'　'},{'verification':['記録']},{'detail':None}):
+            with self.subTest(changes):
+                self.assertIsNone(resolve_review(None, {'operator_actions':[{**proof,**changes}]}, event))
+
+    def test_public_evidence_closes_only_after_a_clean_listing_check(self):
+        today = date.today().isoformat()
+        event = {'kind':'actions','key':'search-evidence-review','revision':'r1','observed_on':today}
+        known = {'origin':'https://senpai-lab.com','aio':{'visibility':{'findings':{'items':[{'status':'確認済み'}]}}}}
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            (history / 'external-profiles').mkdir()
+            def resolve(*states, insights=known, changes=None):
+                (history / 'external-profiles' / f'{today}.json').write_text(json.dumps({
+                    'date':today,'checked_at':today + 'T13:00:00+09:00','origin':known['origin'],
+                    'items':[{'label':'媒体','url':'https://media.example/','status':state,'detail':'照合'} for state in states]}))
+                return resolve_review(history, insights, {**event, **(changes or {})})
+            self.assertIn('1件', resolve('matched','not_permitted')['evidence'])
+            for states in ((),('unconfirmed',),('matched','missing'),('matched','gone')):
+                with self.subTest(states):
+                    self.assertIsNone(resolve(*states))
+            self.assertIsNone(resolve('matched', insights={**known,'aio':{}}))
+            self.assertIsNone(resolve('matched', insights={**known,'recommendations':[{'id':event['key']}]}))
+            self.assertIsNone(resolve('matched', changes={'observed_on':'9999-01-01'}))
+
+    def test_brand_source_closes_only_when_every_finding_since_the_notice_is_verified(self):
+        from insights import recommendation_id
+        path = '/services/training/'
+        event = {'kind':'actions','revision':'r1','observed_on':'2026-12-23',
+                 'key':recommendation_id({'scope':'aio','path':path,'purpose':'brand-source-check'})}
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            def report(day, *rows):
+                folder = history / 'aio/brand-service-review' / day
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / 'status.json').write_text(json.dumps({'status':'reviewed','rows':[{'observation_id':name,'checks':[
+                    {'field':'training','status':status,'public_status':public,'path':path}]} for name, status, public in rows]}))
+            def resolve(verified):
+                with patch('brand_service_review.verified_source_checks', side_effect=lambda _, day, __: verified.get(day.isoformat(), set())):
+                    return resolve_review(history, {}, event)
+            first, second = ('one','training'), ('two','training')
+            report('2026-12-22', ('one','missing','clear'))
+            self.assertIsNone(resolve({'2026-12-22':{first}}))
+            report('2026-12-23', ('one','missing','clear'), ('two','incorrect','clear'), ('three','correct','clear'))
+            self.assertIsNone(resolve({'2026-12-23':{first}}))
+            self.assertIn('2件', resolve({'2026-12-23':{first, second}})['evidence'])
+            # 後の評価に指摘がなければ、通知した日の照合で判断する。
+            report('2026-12-24', ('one','correct','clear'))
+            self.assertIsNotNone(resolve({'2026-12-23':{first, second}}))
+            report('2026-12-24', ('one','missing','unconfirmed'))
+            self.assertIsNone(resolve({'2026-12-23':{first, second}}))
+            self.assertIsNotNone(resolve({'2026-12-23':{first, second},'2026-12-24':{first}}))
+            # 後の日の照合だけでは、通知した日の未照合の指摘を閉じない。
+            self.assertIsNone(resolve({'2026-12-24':{first}}))
+            self.assertIsNone(resolve({'2026-12-23':{first},'2026-12-24':{first}}))
 
     def test_gap_resolution_requires_configured_scope_and_matching_origin(self):
         with TemporaryDirectory() as tmp:

@@ -193,7 +193,7 @@ def summarize_competitors(rows):
     for item in entries.values():
         pending = pending_reviews(item['contexts'])
         item['pending_context_count'] = len(pending)
-        item['pending_contexts'] = pending[:12]
+        item['pending_contexts'] = pending
         if item['pending_contexts'] and item['reviewed_observations']:
             item['review_status'] = 'partial'
         item['contexts'] = sorted(item['contexts'], key=lambda context: (context['date'], context['slot']), reverse=True)[:12]

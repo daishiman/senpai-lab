@@ -283,6 +283,7 @@ class InsightsTest(unittest.TestCase):
         write(path, diagnosis)
         status = insights.system_status(self.history, self.private, ['GA4'], info, today=END)
         self.assertEqual(status['measurement_diagnosis_state'], 'current')
+        self.assertEqual(status['measurement_configuration'], diagnosis_configuration(config))
         status = insights.system_status(self.history, self.private, ['GA4'], info, today=END + timedelta(days=1))
         self.assertEqual(status['measurement_diagnosis_state'], 'stale')
         status.update(measurement_warming=True, measurement_started_on='2026-12-12')
@@ -732,6 +733,7 @@ class InsightsTest(unittest.TestCase):
                        {'provider':'codex','role':'fallback','observed':9,'planned':9}]}]}
         item = insights.search_recovery_candidate(cycle, END)
         self.assertEqual(item['id'], 'search-observation-recovery')
+        self.assertEqual(item['automation'], 'auto')
         self.assertEqual(item['evidence'], ['gemini-web 0/9問'])
         cycle['runs'][0]['providers'][1]['observed']=9
         self.assertIsNone(insights.search_recovery_candidate(cycle, END))
@@ -762,6 +764,7 @@ class InsightsTest(unittest.TestCase):
         row = next(row for row in result['recommendations'] if row['id'] == 'competitor-source-review')
         self.assertIn('12件', row['why'])
         self.assertEqual(len(row['evidence']), 12)
+        self.assertEqual(row['automation'], 'auto')
         self.assertIn('example11.com', row['evidence'][-1])
 
     def test_build_saves_ranked_knowledge_and_readable_summary(self):
@@ -1187,6 +1190,14 @@ class InsightsTest(unittest.TestCase):
         self.assertIn('aio-Q265', ids)
         self.assertNotIn('aio-Q271', ids)
 
+    def test_missing_external_listing_is_recommended_until_it_is_confirmed(self):
+        for listings, expected in (([{'title': '地域媒体', 'gap': '代表者名の記載を確認できない'}], True), ([], False)):
+            with self.subTest(expected=expected), patch('insights.search_visibility_summary', return_value={
+                    'index': {}, 'independent': [], 'findings': {}, 'external_profiles': listings}):
+                result = insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []},
+                                        configured=[], private=self.private, history=self.history, root=self.root)
+            self.assertEqual('search-evidence-review' in {row['id'] for row in result['recommendations']}, expected)
+
     def test_observation_comment_uses_the_same_provider_names_as_the_admin_page(self):
         run = {'date': '2026-12-23', 'slot': 19, 'status': 'partial', 'finished_at': '2026-12-23T19:21:00+09:00',
                'providers': [{'provider': 'chatgpt-web', 'role': 'primary', 'observed': 0, 'planned': 10},
@@ -1228,3 +1239,5 @@ class CompactSearchCycleTest(unittest.TestCase):
         self.assertEqual(result['aio_quality']['source_urls_total'], 70)
         self.assertEqual(len(result['aio_quality']['source_urls']), 52)
         self.assertEqual(compact_search_cycle({})['competitor_candidates'], [])
+        long = compact_search_cycle({'competitor_candidates': [{'source_id': 'a', 'pending_contexts': [{'n': n} for n in range(20)]}]})
+        self.assertEqual([row['n'] for row in long['competitor_candidates'][0]['pending_contexts']], list(range(12)))

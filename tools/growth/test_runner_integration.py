@@ -195,10 +195,13 @@ class EntryPointTest(Sandbox):
 
     def test_measurement_refresh_reports_failure_and_never_sends_mail(self):
         self.config(ga_property='123')
-        with patch('subprocess.call', return_value=1), patch('measurements.diagnose', side_effect=OSError), \
+        with patch('subprocess.call', return_value=1) as call, patch('measurements.diagnose', side_effect=OSError), \
                 patch('analytics_mail.notify') as notify, patch('admin_analytics.sync', return_value=False):
             self.assertEqual(self.main('measurement-refresh', '--sync')[0], 1)
             notify.assert_not_called()
+            # 当日分が失敗しても、過去の欠損日の補完を試した記録を残す。
+            self.assertEqual(call.call_count, 3)
+            self.assertEqual(len(self.read('measurement-checks/2026-12-19T100000.json')['backfill']), 2)
         with patch.object(self.run_mod, 'acquire', side_effect=BlockingIOError):
             self.assertEqual(self.main('measurement-refresh')[0], 75)
 
@@ -311,22 +314,23 @@ class CollectTest(Sandbox):
         self.assertEqual(record['configured'], ['GA4', 'Search Console'])
         self.assertEqual(record['detail'], '集計・期間比較完了')
 
-    def test_daily_failure_skips_backfill_and_keeps_history(self):
+    def test_daily_failure_still_recovers_past_days_and_keeps_the_failure(self):
         self.config(ga_property='p')
-        with patch('subprocess.call', return_value=1) as call:
-            code, _ = self.main('collect')
-        self.assertEqual(code, 1)
-        self.assertEqual(call.call_count, 1)
-        record = self.read('collection/2026-12-19.json')
-        self.assertEqual(record['exit_code'], 1)
-        self.assertEqual(record['detail'], '取得失敗・既存記録を保持')
+        for results, count in (([1, 1, 1], 3), ([1, 0, 0, 0], 4)):
+            with self.subTest(results), patch('subprocess.call', side_effect=results) as call:
+                code, _ = self.main('collect')
+                self.assertEqual(code, 1)
+                self.assertEqual(call.call_count, count)
+                record = self.read('collection/2026-12-19.json')
+                self.assertEqual(record['exit_code'], 1)
+                self.assertEqual(record['detail'], '取得失敗・既存記録を保持')
 
-    def test_backfill_stops_at_first_failure(self):
+    def test_backfill_continues_after_one_failure(self):
         self.config(ga_property='p')
-        with patch('subprocess.call', side_effect=[0, 0, 3]) as call:
+        with patch('subprocess.call', side_effect=[0, 0, 3, 0, 0]) as call:
             code, _ = self.main('collect')
         self.assertEqual(code, 3)
-        self.assertEqual(call.call_count, 3)
+        self.assertEqual(call.call_count, 5)
 
     def test_unmatched_properties_run_connect_then_reload_config(self):
         self.config(output_dir='/vault/analytics')

@@ -61,6 +61,20 @@ class OwnerInterviewTest(unittest.TestCase):
         self.assertEqual(interview.list_requests(self.history)[0]['status'], 'dismissed')
         self.assertEqual(interview.request(self.history, 'site', 'https://example.com', 'プロフィール投稿', {}, {'publication':'公開範囲'}), dismissed)
 
+    def test_newer_basis_replaces_an_unanswered_request_without_losing_records(self):
+        def ask(version, target='2026-12-24'):
+            return interview.request(self.history, 'weekly-article', target, '読みもの', {'business_version': version})
+        def states():
+            return {row['id']: row['status'] for row in interview.list_requests(self.history)}
+        with patch.object(interview, 'now', side_effect=[f'2026-12-24T0{hour}:00:00+09:00' for hour in range(8)]):
+            first, other, second = ask('a'), ask('a', '2026-12-31'), ask('b')
+            self.assertEqual(states(), {first['id']: 'superseded', second['id']: 'pending', other['id']: 'pending'})
+            self.assertEqual(json.loads((self.folder / f'{first["id"]}.json').read_text()), first)
+            # 根拠が元の版へ戻ったら、今の依頼だけを出す。
+            self.assertEqual(ask('a')['id'], first['id'])
+            self.assertEqual(states(), {first['id']: 'pending', second['id']: 'superseded', other['id']: 'pending'})
+            self.assertEqual(ask('a'), ask('a'))
+
     def test_approval_validates_scope_and_public_answers(self):
         record = self.request()
         for invalid in (None, {}, {'approved': 'true'}, {'approved': True, 'answers': {'wrong': 'a'}},

@@ -12,6 +12,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
 from aio_observations import QUESTION_ROUTES, evidence, questions
+from external_profiles import attention
 from knowledge import ROOT
 from monitor_common import write_json
 from public_checks import MAX_ROUTES, fetch
@@ -321,4 +322,5 @@ def summary(history, origin, today, root=ROOT):
     findings = latest_record((history / 'search-visibility/findings').glob('*.json'), origin, today)
     return {'index': index, 'independent': independent_summary(history, origin, today, root),
             'google_overviews': google, 'web_search': web, 'google_ai_mode': google_mode,
-            'google_results': google_results, 'chatgpt_search': chatgpt, 'findings': findings}
+            'google_results': google_results, 'chatgpt_search': chatgpt, 'findings': findings,
+            'external_profiles': attention(history, origin, today)}

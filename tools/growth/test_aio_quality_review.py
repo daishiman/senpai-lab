@@ -22,6 +22,11 @@ def finding(status):
 
 
 class QualityReviewTest(unittest.TestCase):
+    def test_unconfirmed_source_is_neither_match_nor_mismatch(self):
+        save_review(self.history, self.quality, {'sources': [{'url': URL, **finding('unconfirmed')}]})
+        source = next(row for row in apply_recorded_review(self.history, self.quality)['source_urls'] if row['url'] == URL)
+        self.assertEqual(source['verification'], 'unconfirmed')
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

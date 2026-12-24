@@ -201,6 +201,8 @@ class BrandReviewTest(unittest.TestCase):
     def test_unobserved_pending_and_corrupt(self):
         for invalid in (None,{'質問ID':'Q106'},{**self.record,'検索状態':'未確認'}):
             self.assertIsNone(review.record_for_review(invalid,ORIGIN))
+        private = {**self.record,'回答':ANSWER + ' https://a.example/x?token=abc'}
+        self.assertEqual(review.record_for_review(private,ORIGIN)['answer'], ANSWER + ' https://a.example/x')
         self.assertEqual(review.review_day(self.root,self.history,ORIGIN,DAY,[],lambda *a:None)['status'],'unobserved')
         report=review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *a:None,load_reference=lambda *_:{'pages':{}})
         self.assertEqual(report['status'],'pending')

@@ -214,10 +214,42 @@ class CloudflareUpdatesTest(unittest.TestCase):
         self.assertIn('rss-edited', [item['type'] for item in third['pending']])
         self.data = {'feed': OSError('offline'), 'docs': OSError('offline')}
         self.assertEqual(self.capture(2)['status'], 'error')
-        self.assertTrue(updates.decision_complete({'state': 'not-applicable', 'reviewed_at': 'today', 'cost_evidence': 'not needed',
+        self.assertTrue(updates.decision_complete({'state': 'not-applicable', 'reviewed_at': '2026-12-23', 'cost_evidence': 'not needed',
                                                    'access_evidence': 'not needed', 'reason': '対象外'}))
         self.assertFalse(updates.decision_complete({'state': 'verified', 'reviewed_at': 'today', 'cost_evidence': 'free',
                                                     'access_evidence': 'public', 'reason': '実施'}))
+
+    def test_undecided_changes_are_not_crowded_out_by_decided_ones(self):
+        rows = [{'id': f'{number:02d}', 'source_id': 's', 'source_url': 'https://developers.cloudflare.com/x/', 'type': 'rss-new', 'title': '更新',
+                 'detected_at': f'2026-12-{24 - number // 5:02d}T07:00:00+09:00', 'decision': 'planned' if number < 40 else 'pending'} for number in range(42)]
+        with patch.object(updates, 'latest', return_value={'status': 'ok', 'checked_at': None, 'errors': [], 'pending': rows}):
+            self.assertEqual({row['id'] for row in updates.review_context(self.history, undecided=True)['changes']}, {'40', '41'})
+
+    def test_undecided_changes_already_tried_go_to_the_back(self):
+        rows = [{'id': f'{number:02d}', 'source_id': 's', 'source_url': 'https://developers.cloudflare.com/x/', 'type': 'rss-new', 'title': '更新',
+                 'detected_at': '2026-12-24T07:00:00+09:00', 'decision': 'pending'} for number in range(3)]
+        with patch.object(updates, 'latest', return_value={'status': 'ok', 'checked_at': None, 'errors': [], 'pending': rows}):
+            order = lambda: [row['id'] for row in updates.review_context(self.history, undecided=True)['changes']]
+            first = order()
+            updates.record_attempts(self.history, [first[0], '判断済み'], datetime(2026, 12, 24, 13, 30, tzinfo=timezone.utc), lambda path, data: path.write_text(json.dumps(data)))
+            self.assertEqual(order(), [*first[1:], first[0]])
+            updates.record_attempts(self.history, [first[1]], datetime(2026, 12, 24, 13, 30, tzinfo=timezone.utc), lambda path, data: path.write_text(json.dumps(data)))
+            self.assertEqual(set(updates.read_json(updates.attempts_path(self.history), {})), set(first[:2]))
+
+    def test_new_decision_requires_both_reviewers(self):
+        base = {'state': 'not-applicable', 'reviewed_at': '2026-12-24T09:00:00+09:00', 'cost_evidence': '無料',
+                'access_evidence': '変更なし', 'reason': '対象外'}
+        entry = {'verdict': 'not-applicable', 'evidence': '独立した判断'}
+        both = {'codex': entry, 'claude': entry}
+        self.assertTrue(updates.decision_complete({**base, 'reviewers': both}))
+        for reviewers in (None, {'codex': entry}, {**both, 'claude': {**entry, 'evidence': ''}}, {**both, 'claude': {**entry, 'verdict': 'adopt'}}):
+            with self.subTest(reviewers):
+                self.assertFalse(updates.decision_complete({**base, 'reviewers': reviewers}))
+        # 日付を確認できない判断を、旧来の記録として完了にしない。
+        self.assertFalse(updates.decision_complete({**base, 'reviewed_at': 'today'}))
+        applied = {**base, 'state': 'verified', 'applied_version': 'v1', 'verification': [{'result': 'pass', 'evidence': '本番確認'}]}
+        self.assertFalse(updates.decision_complete({**applied, 'reviewers': both}))
+        self.assertTrue(updates.decision_complete({**applied, 'reviewers': {'codex': {**entry, 'verdict': 'adopt'}, 'claude': {**entry, 'verdict': 'verified'}}}))
 
 
 if __name__ == '__main__':

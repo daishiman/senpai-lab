@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from difflib import unified_diff
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 import fcntl
 from hashlib import sha256
@@ -19,6 +19,8 @@ from xml.etree import ElementTree
 SOURCES = Path(__file__).resolve().parents[1] / 'references/cloudflare-sources.json'
 OFFICIAL_HOSTS = {'developers.cloudflare.com', 'www.cloudflare.com'}
 MAX_BYTES = 12 * 1024 * 1024
+# この日以降の採否は、CodexとClaude Codeの両方の判断を完了条件にする。
+BOTH_REVIEWERS_SINCE = date(2026, 12, 24)
 
 
 def read_json(path, default):
@@ -214,11 +216,25 @@ def has_evidence(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def reviewed_by_both(decision):
+    """両AIでの判断を必須にした日以降は、それぞれの結論と根拠がそろった判断だけを完了にする。"""
+    try:
+        if date.fromisoformat(str(decision['reviewed_at'])[:10]) < BOTH_REVIEWERS_SINCE:
+            return True
+    except ValueError:
+        pass  # 日付を確認できない判断を、開始日より前の記録とみなさない。
+    reviewers = decision.get('reviewers')
+    accepted = {'not-applicable'} if decision['state'] == 'not-applicable' else {'adopt', 'verified'}
+    return isinstance(reviewers, dict) and all(
+        isinstance(entry := reviewers.get(name), dict) and entry.get('verdict') in accepted and has_evidence(entry.get('evidence'))
+        for name in ('codex', 'claude'))
+
+
 def decision_complete(decision):
     if not isinstance(decision, dict) or decision.get('state') not in {'verified', 'not-applicable'}:
         return False
     required = ('reviewed_at', 'reason', 'cost_evidence', 'access_evidence')
-    if not all(has_evidence(decision.get(key)) for key in required):
+    if not all(has_evidence(decision.get(key)) for key in required) or not reviewed_by_both(decision):
         return False
     if decision['state'] == 'verified':
         if not has_evidence(decision.get('applied_version')):
@@ -315,7 +331,19 @@ def published_order(item):
         return 0
 
 
-def review_context(history, *, prefer_code_reviews=False):
+def attempts_path(history):
+    return history / 'cloudflare-updates' / 'review-attempts.json'
+
+
+def record_attempts(history, identifiers, now, writer):
+    """両AIへ判断を求めた時刻を残す。判断待ちでなくなった項目の記録は持ち続けない。"""
+    path = attempts_path(history)
+    waiting = {item['id'] for item in (latest(history) or {}).get('pending', []) if item['decision'] == 'pending'}
+    kept = {key: value for key, value in read_json(path, {}).items() if key in waiting}
+    put_json(path, {**kept, **dict.fromkeys(identifiers, now.isoformat())}, writer)
+
+
+def review_context(history, *, prefer_code_reviews=False, undecided=False):
     """隔離レビューには公式情報の差分だけを渡し、ローカルの判断や設定値を渡さない。"""
     folder = history / 'cloudflare-updates'
     report = latest(history)
@@ -323,7 +351,11 @@ def review_context(history, *, prefer_code_reviews=False):
         return {'status': 'not-collected', 'changes': []}
     reviews = prior_ai_reviews(history)
     changes = []
-    pending = sorted(report['pending'], key=lambda item: (
+    # 判断待ちだけを求められたときは、判断済みで適用待ちの項目に件数の枠を使わせない。
+    attempts = read_json(attempts_path(history), {}) if undecided else {}
+    pending = sorted((item for item in report['pending'] if not undecided or item['decision'] == 'pending'), key=lambda item: (
+        # 前に求めた判断がそろわなかった項目は後ろへ回し、まだ判断していない項目から進める。
+        attempts.get(item['id'], ''),
         not (prefer_code_reviews and reviews.get(item['id'], {}).get('decision') == 'review-code'),
         reviews.get(item['id'], {}).get('week', ''),
         item['type'] == 'document-baseline',

@@ -358,9 +358,9 @@ def main():
             with acquire(PRIVATE):
                 command = daily_command(root, config)
                 code = subprocess.call(command, cwd=root)
-                attempts = []
-                if not code:
-                    code, attempts = backfill(root, HISTORY, origin, settings, now, command)
+                # 当日分の失敗で過去の欠損日の復旧を止めない。終了コードは最初の失敗を残す。
+                recovered, attempts = backfill(root, HISTORY, origin, settings, now, command)
+                code = code or recovered
                 refresh_bing(HISTORY, PRIVATE, origin, now, force=True)
                 sync_hourly_measurements()
                 visibility_result = collect_visibility(force=True) if settings.get('search_property') else None
@@ -449,10 +449,10 @@ def main():
                 write_json(config, settings)
             daily_cmd = [sys.executable, str(root / 'tools/analytics/日次レポート.py'), '--config', str(config), '--skip-unconfigured', '--archive']
             daily_code = subprocess.call(daily_cmd, cwd=root)
-            # スリープや接続復旧で欠けた日付を補完し、比較用の２週間を揃える。
-            if not daily_code:
-                from measurements import backfill
-                daily_code, _ = backfill(root, HISTORY, origin, settings, now, daily_cmd)
+            # スリープや接続復旧で欠けた日付を補完し、比較用の２週間を揃える。当日分の失敗では止めず、失敗の記録は残す。
+            from measurements import backfill
+            recovered, _ = backfill(root, HISTORY, origin, settings, now, daily_cmd)
+            daily_code = daily_code or recovered
             # 診断は収集結果とは独立して記録し、施策の更新前に最新化する。
             from measurements import diagnose, diagnosis_configuration, refresh_bing
             refresh_bing(HISTORY, PRIVATE, origin, now)

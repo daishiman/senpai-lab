@@ -73,6 +73,7 @@ class CycleTest(unittest.TestCase):
             c.daily_ai_json(folder,'public',{},CONF)
         with patch.object(c,'allowed',return_value=(True,'確認済み')),patch('weekly_readings.ai_json',return_value={'decision':'apply'}):
             self.assertEqual(c.daily_ai_json(folder,'public',{},CONF),{'decision':'apply'})
+        self.assertEqual(json.loads((folder/'provider.json').read_text())['provider'],'codex')
 
     def test_daily_improvement_once_records_combined_evidence(self):
         def run(origin,day,**kwargs):
@@ -117,7 +118,15 @@ class CycleTest(unittest.TestCase):
     def test_failed_search_refresh_does_not_use_stale_data_for_improvement(self):
         with patch.object(c, 'settings', return_value=CONF), patch('measurements.refresh_search', return_value=1), \
                 patch.object(c, 'sync_dashboard', return_value=(self.analysis, True)), patch.object(c, 'improve_day') as improve_day, \
-                patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect, patch.object(c,'review_publications') as review:
+                patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect, patch.object(c,'review_publications') as review, \
+                patch.object(c,'review_external_sources') as external:
+            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve'), 1)
+            # 検索集計が失敗した回でも、他社の原文と公式更新の照合は続ける。
+            external.assert_called_once()
+            external.reset_mock()
+            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve', prepare_only=True), 1)
+            external.assert_not_called()
+            review.reset_mock(); collect.reset_mock()
             self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve'), 1)
             improve_day.assert_not_called()
             collect.assert_called_once()
@@ -448,6 +457,54 @@ class CycleTest(unittest.TestCase):
         with patch.object(c,'allowed',side_effect=[(True,'確認済み'),(False,'上限')]), \
                 patch('weekly_readings.ai_json',side_effect=AIReviewExecutionError('元の失敗')),self.assertRaisesRegex(AIReviewExecutionError,'元の失敗'):
             c.daily_ai_json(self.path/'none','public',{},CONF)
+
+    def test_public_copy_is_reviewed_by_the_other_ai(self):
+        generate=c.independent_generator(CONF)
+        for author,reviewer in (('codex','claude'),('claude','codex')):
+            run=self.path/author
+            (run/'draft').mkdir(parents=True)
+            write_json(run/'draft/provider.json',{'provider':author})
+            with patch.object(c,'daily_ai_json',return_value={}) as ai:
+                generate(run/'draft','案',{})
+                self.assertNotIn('provider',ai.call_args.kwargs)
+                generate(run/'review','評価',{})
+                self.assertEqual(ai.call_args.kwargs['provider'],reviewer)
+        with patch.object(c,'daily_ai_json') as ai,self.assertRaisesRegex(ValueError,'独立した評価'):
+            generate(self.path/'unknown/review','評価',{})
+        ai.assert_not_called()
+
+    def test_both_ai_results_are_required(self):
+        with patch.object(c,'daily_ai_json',side_effect=lambda where,*_,provider: {'by':provider,'at':where.name}):
+            self.assertEqual(c.both_ai_json(self.path,'資料',{},CONF),{name:{'by':name,'at':name} for name in ('codex','claude')})
+        def one_fails(where,*_,provider):
+            if provider=='claude': raise ValueError('上限')
+            return {}
+        with patch.object(c,'daily_ai_json',side_effect=one_fails),self.assertRaisesRegex(ValueError,'上限'):
+            c.both_ai_json(self.path,'資料',{},CONF)
+        for ready in ((True,False),(False,True)):
+            with patch.object(c,'allowed',side_effect=[(value,'') for value in ready]):
+                self.assertFalse(c.both_ready(CONF))
+        with patch.object(c,'allowed',return_value=(True,'')):
+            self.assertTrue(c.both_ready(CONF))
+            self.assertFalse(c.both_ready({**CONF,'subscription_only':False}))
+
+    def test_external_review_failure_does_not_stop_the_other_review(self):
+        with patch.object(c,'allowed',return_value=(True,'')),patch.object(c,'summarize',side_effect=OSError('記録なし')), \
+                patch('cloudflare_review.review_changes',return_value={'a':'planned'}) as cloudflare:
+            c.review_external_sources(self.path,self.history,ORIGIN,NOW,13,CONF)
+            self.assertEqual(cloudflare.call_args.args[-1],self.history/'cloudflare-updates/reviews'/NOW.date().isoformat()/'13')
+        # AIの利用枠がない回でも、AIを使わない掲載の照合は続ける。
+        with patch.object(c,'allowed',return_value=(False,'')),patch('cloudflare_review.review_changes') as cloudflare, \
+                patch.object(c.external_profiles,'check',return_value={'items':[{'status':'matched'}]}) as profiles:
+            c.review_external_sources(self.path,self.history,ORIGIN,NOW,None,CONF)
+            cloudflare.assert_not_called()
+            profiles.assert_called_once_with(self.path,self.history,ORIGIN,NOW)
+        result={'sources':[1],'unavailable':[],'retry':[],'adoptions':[]}
+        with patch.object(c,'allowed',return_value=(True,'')),patch.object(c,'summarize',return_value={}),patch.object(c,'observations',return_value=[]), \
+                patch.object(c,'publication_pages',return_value={}),patch('competitor_review.review_round',return_value=result) as review, \
+                patch('cloudflare_review.review_changes',return_value={}):
+            c.review_external_sources(self.path,self.history,ORIGIN,NOW,None,CONF)
+            self.assertEqual(review.call_args.args[-1].name,'daily')
 
     def test_failed_round_is_retried_and_finished_round_is_not(self):
         outcomes=iter((ValueError('一時的な失敗'),None))
