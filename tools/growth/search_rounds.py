@@ -658,6 +658,22 @@ def browser_batch(root, target, mode, rows, origin, config, private):
         return {mode: 'ブラウザ実行または結果取得を確認できません'}
 
 
+def capture_order(batches, first):
+    """Googleの2条件を重点語と残りに分け、ほかの媒体の間に置く。
+
+    途中でGoogleの制限に当たっても、両条件の重点語を先に取り終えておくための順序。検索語と件数は変えない。
+    """
+    google = {provider: rows for provider, rows in batches if provider in ('google-local', 'google')}
+    others = [batch for batch in batches if batch[0] not in google]
+    parts = [(provider, [row for row in google.get(provider, []) if (row['検索ID'] in first) is wanted])
+             for wanted in (True, False) for provider in ('google-local', 'google')]
+    step = -(-len(others) // 3)
+    order = []
+    for index, part in enumerate(parts):
+        order += [part, *others[index * step:(index + 1) * step]]
+    return [(provider, rows) for provider, rows in order if rows]
+
+
 def round_capture(root, history, private, origin, now, *, hour=None, retry_missing=False, transient_only=False):
     hour = slot(now) if hour is None else hour
     if hour not in HOURS:
@@ -741,16 +757,20 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     # 利用者が実際に使うWeb画面を優先。ブラウザの処理競合を避けるため逐次実行する。
     batches = ([(provider, [ws[sid] for sid in identifiers]) for provider, identifiers in web_provider_queries.items()]
                + [(provider, [qs[qid] for qid in provider_questions[provider]]) for provider in primary_providers])
-    # Googleへの連続した検索を避けるため、東京指定はほかの媒体を終えてから行う。
-    for mode, rows in sorted(batches, key=lambda batch: batch[0] == 'google'):
+    for mode, rows in capture_order(batches, fixed_web_for(day)):
         if mode in retry_blocked:
             failures.update({key: value for key, value in previous.get('failures', {}).items()
                              if key == mode or key.startswith((f'{mode}-Q', f'{mode}-S'))})
             continue
-        if mode == 'google' and 'google' in same_day_blocked({'failures': failures}):
-            failures[mode] = '位置指定なしのGoogleで本人確認・アクセス制限が発生したため、東京指定も今回の未取得として記録'
+        if mode in ('google-local', 'google') and mode in same_day_blocked({'failures': failures}):
+            # 同じ条件の前半で止まった場合は、その実際の理由だけを残す。
+            if connection_state.provider_reason(failures, mode) is None:
+                failures[mode] = ('位置指定なしのGoogleで本人確認・アクセス制限が発生したため、東京指定も今回の未取得として記録' if mode == 'google'
+                                  else '東京指定のGoogleで本人確認・アクセス制限が発生したため、位置指定なしの残りも今回の未取得として記録')
             continue
-        failures.update(browser_batch(root, target, mode, rows, origin, config, private))
+        for key, reason in browser_batch(root, target, mode, rows, origin, config, private).items():
+            # 重点語と残りの両方で失敗したときは先の理由も残す。制限に当たった理由は、分類が変わらないよう単独で残す。
+            failures[key] = reason if failures.get(key) in (None, reason) or access_limited(reason, mode) else f'{failures[key]}／{reason}'
     # Web版で確認できなかった質問だけ、既存の通常利用枠で補完する。媒体別の原記録を保つ。
     # 一次媒体やGoogleが回復しても有効な補完観測はstatusに残し、取得済みの質問は再送しない。
     fallback_missing = {}
