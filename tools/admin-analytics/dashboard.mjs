@@ -211,7 +211,9 @@ function series(trend, key) {
 }
 
 const anchor = id => typeof id === 'string' && /^[a-z0-9-]+$/i.test(id) ? `action-${id}` : null;
-const improvementAnchor = day => date(day) ? `improvement-${day}` : null;
+const improvementKey = row => row.cycle_id ?? row.period_end;
+const improvementLabel = row => row.slot ? `${row.period_end} ${row.slot}:00` : row.period_end;
+const improvementAnchor = key => /^\d{4}-\d{2}-\d{2}(?:-(?:07|13|19))?$/.test(key ?? '') ? `improvement-${key}` : null;
 const DECISION = { apply: '反映を提案', skip: '見送りを提案' };
 const FIELDS = { title: 'タイトル', description: '説明文', cta: '行動の呼びかけ', intro: '冒頭の補足説明' };
 
@@ -222,7 +224,7 @@ function recordsByRecommendation(items) {
     if (typeof row.recommendation_id !== 'string' || !row.recommendation_id) continue;
     result.set(row.recommendation_id, [...(result.get(row.recommendation_id) ?? []), row]);
   }
-  for (const rows of result.values()) rows.sort((a, b) => String(b.period_end ?? b.recorded_at).localeCompare(String(a.period_end ?? a.recorded_at)));
+  for (const rows of result.values()) rows.sort((a, b) => String(improvementKey(b) ?? b.recorded_at).localeCompare(String(improvementKey(a) ?? a.recorded_at)));
   return result;
 }
 
@@ -262,8 +264,8 @@ function recordTrail(records) {
   const heading = '<h4>判断・変更・効果測定の記録</h4>';
   if (!records.length) return `<div class="action-records">${heading}<p class="muted">記録なし（この施策の改善の記録はまだありません）</p></div>`;
   const items = records.slice(0, 3).map(row => {
-    const target = improvementAnchor(row.period_end);
-    const label = `${row.period_end}の改善の記録`;
+    const target = improvementAnchor(improvementKey(row));
+    const label = `${improvementLabel(row)}の改善の記録`;
     return `<li><p class="when">${target ? `<a href="/admin/analytics/?view=improvements#${target}">${escape(label)}</a>` : escape(label)} ${state(row.status, IMPROVEMENT)}</p>
       <dl class="facts record-facts"><div><dt>判断</dt><dd>${escape(decisionSummary(row))}${row.ai?.reason ? `<p>${escape(row.ai.reason)}</p>` : ''}</dd></div><div><dt>変更</dt><dd>${escape(changeSummary(row))}${row.detail ? `<p>${escape(row.detail)}</p>` : ''}</dd></div><div><dt>効果測定</dt><dd>${escape(effectSummary(row))}</dd></div></dl></li>`;
   }).join('');
@@ -608,10 +610,10 @@ function searchCycleParts(cycle, web) {
     if (!run) return [`${hour}:00`,'未実施','—','—'];
     const state = run.status === 'ok' ? '取得完了' : run.status === 'running' ? '実行中' : '一部未確認';
     const extra = run.mode === 'supplemental' ? '追加・' : run.mode === 'catchup' ? '欠測補完・' : '';
-    return [`${hour}:00`,`${extra}${run.active === false ? `旧条件・${state}` : state}`,count(run.providers.filter(row => row.role !== 'fallback')),count(run.providers.filter(row => row.role === 'fallback'))];
+    return [`${hour}:00`,`${extra}${run.active === false ? `旧条件・${state}` : state}`,count(run.providers.filter(row => !['fallback','comparison'].includes(row.role))),count(run.providers.filter(row => row.role === 'fallback'))];
   });
   const byRun = runs.slice().reverse().flatMap(run=>run.providers.map(row=>[
-    `${run.date} ${run.slot}:00`,name(row.provider, row.provider === 'google' && (run.date < '2026-12-23' || (run.plan_version && !run.plan_version.endsWith('-tokyo-device'))) ? {} : undefined),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
+    `${run.date} ${run.slot}:00`,name(row.provider, row.provider === 'google' && (run.date < '2026-12-23' || (run.plan_version && !run.plan_version.endsWith('-tokyo-device'))) ? {} : undefined),`${row.observed}/${row.planned}`,typeof row.hits === 'number' ? number(row.hits) : '未確認',`${row.role === 'fallback' ? '補完 ' : row.role === 'comparison' ? 'ログイン有無の比較用（通常の集計に含めない） ' : run.active === false ? '旧条件 ' : ''}${row.hits === null ? '判定待ち' : ''}`
   ]));
   const webObservation = row => {
     const count = Number.isInteger(row.result_count) ? `取得${row.result_count}件` : '取得件数未確認';
@@ -640,7 +642,7 @@ function searchCycleParts(cycle, web) {
       ${focus.length ? fold(`重点検索の直近7日間の掲載状況（${focus.length}件）`, `<p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は${web ? '通常検索の取得順' : 'AI回答内のURL出現順'}です。同じ検索IDで推移を比較できます。</p>${splitObserved(focus, rows => dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],rows.map(row=>[row.cluster,name(row.provider),row.observed > 0 ? number(row.observed) : '未確認',number(row.hits),number(row.target_hits),number(row.first)]),{text:[0,1],caption:'重点検索の掲載状況'}), cycle)}`) : ''}
       ${latest.length ? fold(`${web ? '検索語' : 'AI質問'}ごとの掲載推移（${latest.length}件）`, `<p class="muted">○は対象ページ、△はほかの公式ページ、「なし」は取得範囲で未掲載。</p>${observations(latest, '最新条件の掲載推移')}`) : ''}`,
     conditions: `<p class="muted">${web ? `Google・Bingの未ログイン・新規セッションで確認します。補完のWeb検索は独立の結果として扱います。${list(cycle.google_location_conditions).includes('no-override') && list(cycle.google_location_conditions).includes('simulated-device') ? 'Googleは位置指定なし（実際の現在地表示を記録）と東京デバイス位置指定で同じ検索語を毎回観測します。実際の東京回線は未確認です。' : tokyo ? 'Googleは東京のデバイス位置を指定し、確認済みの位置を集計します。実際の東京回線は未確認です。' : ''}` : 'ChatGPT・Gemini・Claude・Grok・Google AIモードとMicrosoft Copilotを観測します。補完は、Web版の代わりに記録した別の媒体の回答です。'}</p>
-      ${conclusion(`${cycle.date}の確認 ${count(today.flatMap(run => run.providers))}件・1日${scheduled.length || 1}回の予定`)}
+      ${conclusion(`${cycle.date}の確認 ${count(today.flatMap(run => run.providers.filter(row => row.role !== 'comparison')))}件・1日${scheduled.length || 1}回の予定`)}
       ${dataTable(['時刻','回全体の状態',web ? 'Google・Bing検索 確認/予定' : 'Web版AI 確認/予定','補完 確認/予定'],slots,{text:[1,2,3],caption:`${cycle.date}の時刻別の取得状況`})}
       ${failures.length ? fold(`取得できなかった条件（${failures.length}件）`, dataTable(['時間帯','媒体・質問','理由'],failures.map(row=>[row.hour,`${name(row.provider)}${row.question ? `・${row.question}` : ''}`,row.value]),{text:[1,2],caption:'今日取得できなかった条件'})) : ''}
       ${byRun.length ? fold('直近7日間・媒体別の掲載推移', dataTable(['日時','媒体','確認/予定','公式URL掲載','備考'],byRun,{text:[1,2,3,4],caption:'媒体別の掲載推移'})) : ''}
@@ -655,6 +657,39 @@ function regionalSection(cycle, parts) {
   if (!parts?.regional && !rows.length) return null;
   const known = rows.filter(row => Number.isFinite(row.average_position));
   return block('regional-goals', '明石・神戸・兵庫県の上位掲載目標', `${parts?.regional ?? ''}${rows.length ? `<h4>Search Consoleの地域別平均掲載順位</h4>${known.length ? '' : '<p class="notice">取得行がないため、平均掲載順位は未確認です。</p>'}<p class="muted">確定したページと検索語の組み合わせを表示回数で加重します。検索語に含まれる地名で分類し、検索者の所在地は確認できません。ページ別集計であり、全員共通の順位ではありません。取得行がないときは未確認。複数の地域名を含む検索語は、明石、神戸、兵庫県の順で1地域に集計します。</p>${dataTable(['地域','期間','取得日数','表示回数','平均掲載順位'],rows.map(row=>[row.region,`${row.start}〜${row.end}`,`${row.days}/7日`,number(row.impressions),Number.isFinite(row.average_position) ? row.average_position.toFixed(2) : '未確認']),{text:[0,1,2],caption:'地域別の平均掲載順位'})}` : ''}`);
+}
+
+function loginComparisonSection(cycle) {
+  const rows = list(cycle?.login_comparisons);
+  if (!rows.length) return null;
+  const result = observation => observation == null ? '未確認' : Number.isInteger(observation.position) ? `${observation.position}番目` : '取得範囲に公式URLなし';
+  const paired = rows.filter(row => row.signed_in && row.signed_out);
+  const connections = object(cycle.connections) ? cycle.connections : {};
+  const missing = [['signed_out','google-local','ログインなし'],['signed_in','google-signed-in','ログインあり']].filter(([key]) => rows.some(row => !row[key]))
+    .map(([key,provider,label]) => `${label}は${number(rows.filter(row => !row[key]).length)}件が未取得${connections[provider]?.reason ? `（${connections[provider].reason}）` : ''}`);
+  return block('google-login-comparison', 'Google検索のログイン有無の比較', `
+    ${conclusion(`比較できた検索語 ${number(paired.length)}/${number(rows.length)}件`)}
+    <p class="muted">同じ時間帯・同じ検索語の位置指定なしの観測です。位置・個人化・取得時刻も異なる場合があります。ログインありの結果は閲覧者自身の履歴の影響を受けるため、上位に出ていても「改善不要」の根拠にはしません。</p>
+    ${missing.length ? `<p class="notice">比べられなかった理由：${escape(missing.join('、'))}。</p>` : ''}
+    ${fold('検索語ごとの比較', dataTable(['時間帯','検索語','ログインなし','ログインあり','ログインありの個人化'],rows.map(row=>[`${row.slot}:00`,row.query,result(row.signed_out),result(row.signed_in),({'personalized':'あり','not-personalized':'なし'})[row.signed_in?.personalization] ?? '未確認']),{text:[0,1,2,3,4],caption:'Google検索のログイン条件別の掲載結果'}), true)}`);
+}
+
+function openItemsSection(cycle) {
+  const ledger = cycle?.open_items;
+  if (!object(ledger) || !ledger.updated_at) return null;
+  const items = list(ledger.open), owned = owner => items.filter(row => row.owner === owner);
+  const when = value => typeof value === 'string' ? observedAt(value) : '—';
+  const table = (rows, caption) => dataTable(['作業','いまの状態','次にすること','再開・確認の時期','最初に見つけた日時','確かめた回数'],
+    rows.map(row => [row.title,row.detail || '—',row.next_action,when(row.resume_when),when(row.first_seen),number(row.attempts)]),{text:[0,1,2,3,4],caption});
+  const groups = [['auto','自動で続ける作業'],['wait','時期・観測がそろうのを待つ作業'],['manual','手動対応の候補']];
+  const results = {done:'完了を確認',carried:'次の回へ引き継ぎ',missed:'欠測',withdrawn:'根拠・対象がなくなった'};
+  const resolved = list(ledger.resolved), missed = list(ledger.missed);
+  return block('open-items', '終わっていない作業と必要な操作', `${conclusion(items.length ? `未完了 ${number(items.length)}件（本人の操作待ち ${number(owned('owner').length)}件・自動で継続 ${number(owned('auto').length)}件・時期待ち ${number(owned('wait').length)}件・手動の候補 ${number(owned('manual').length)}件）` : '未完了の作業はありません')}
+    <p class="muted">更新 ${escape(when(ledger.updated_at))}。終わったことを記録で確かめるまで残し、次の回へ引き継ぎます。</p>
+    ${owned('owner').length ? `<h4>本人の操作が必要な作業</h4>${table(owned('owner'), '本人の操作が必要な作業')}` : ''}
+    ${groups.filter(([owner]) => owned(owner).length).map(([owner, title]) => fold(`${title}（${owned(owner).length}件）`, table(owned(owner), title))).join('')}
+    ${missed.length ? fold(`欠測になった回（直近7日・${missed.length}件）`, dataTable(['日付','時間帯','扱い'],missed.map(row => [row.date,`${row.slot}:00`,row.detail]),{text:[0,1,2],caption:'欠測になった回'})) : ''}
+    ${resolved.length ? fold(`一覧から外れた作業（最新${resolved.length}件）`, dataTable(['作業','結果','日時'],resolved.map(row => [row.title,results[row.resolution] ?? '未確認',when(row.resolved_at)]),{text:[0,1,2],caption:'一覧から外れた作業'})) : ''}`);
 }
 
 function improvementCycleSection(cycle) {
@@ -678,7 +713,14 @@ function improvementCycleSection(cycle) {
     metricRows.push(['トップの直接フォーム案内（クリック / 表示）',linkValue(ga.previous?.form_link),linkValue(ga.current?.form_link),'取得条件に合わせた比較']);
     metricRows.push(['Googleフォームへのクリック',number(ga.previous?.form_clicks),number(ga.current?.form_clicks),`前期 ${number(ga.previous?.form_referral_days ?? 0)}/7日・今期 ${number(ga.current?.form_referral_days ?? 0)}/7日取得`]);
   }
-  return block('improvement-cycle', '毎日21:30の統合改善', `<p class="muted">検索・AI回答・訪問の実測を合わせて、その日に変更するかを判断した結果です。取得した日がない指標は「—」で示します。</p>
+  const intensive = cycle.date >= '2026-12-24';
+  const evaluations = list(cycle.round_evaluations);
+  const scheduleRows = list(cycle.scheduled_hours).map(hour => {
+    const row = evaluations.find(record => record.slot === hour);
+    return [`${hour}:00`, stateLabels[row?.status] ?? '実行待ち',row?.detail ?? '—',row?.release?.detail ?? '—'];
+  });
+  return block('improvement-cycle', intensive ? '各回の検索後の統合改善' : '毎日21:30の統合改善', `<p class="muted">検索・AI回答・訪問の実測を合わせて、その日に変更するかを判断した結果です。取得した日がない指標は「—」で示します。</p>
+    ${intensive ? dataTable(['検索時間帯','評価状況','判断','公開'],scheduleRows,{text:[0,1,2,3],caption:'各時間帯の評価・改善状況'}) : ''}
     ${conclusion(stateLabels[improvement.status] || '実行待ち')}${improvement.detail ? `<p>${escape(improvement.detail)}</p>` : ''}
     ${improvement.selection?.reason?.explanation ? `<p>${escape(improvement.selection.reason.explanation)}</p>` : ''}
     ${improvement.path ? `<p>改善対象 ${escape(improvement.path)}・次の評価 ${escape(improvement.next_evaluation || '待機')}</p>` : ''}
@@ -714,11 +756,11 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
         block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog) : null, bingSearchSection(aio.bing_webmaster)] },
       { id: 'search-ranking', title: '検索結果での掲載順', lead: '決めた検索語で実際に検索し、公式サイトが見えた位置を確かめた結果です。', blocks: [
-        publicSearchObservations(visibility.google_results, 'google'), regionalSection(cycle, parts), block('search-cycle', '通常検索の定点観測', parts ? parts.results : waiting), publicSearchObservations(visibility.web_search, 'web')] },
+        publicSearchObservations(visibility.google_results, 'google'), regionalSection(cycle, parts), block('search-cycle', '通常検索の定点観測', parts ? parts.results : waiting), loginComparisonSection(cycle), publicSearchObservations(visibility.web_search, 'web')] },
       { id: 'search-status', title: '登録・公開状態', lead: '各ページが公開され、Googleに登録されているかを確かめます。', blocks: [searchVisibilitySection(visibility)] },
       { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '自社の代わりに載っていた情報源を調べ、足りない情報を見つけます。', blocks: [competitorSection(cycle)] },
       { id: 'search-conditions', title: '観測の状況と条件・統合改善', lead: 'いつ・どの条件で検索し、どこまで取得できたかの記録です。', blocks: [
-        block('search-rounds', '通常検索の時刻別の状況と検索語', parts ? parts.conditions : waiting), improvementCycleSection(cycle)] },
+        openItemsSection(cycle), improvementCycleSection(cycle), block('search-rounds', '通常検索の時刻別の状況と検索語', parts ? parts.conditions : waiting)] },
     ],
     related: relatedPages('search', { aio, cases }),
   });
@@ -768,7 +810,7 @@ function essenceSection(essence, readings) {
 
 function effectParagraph(effect, publicDate) {
   if (!effect) return '';
-  if (finite(effect.difference)) return `<p class="effect">${publicDate ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} ${publicDate ? `<strong>${points(effect.difference)}</strong>` : points(effect.difference)}<small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。因果関係は追加検証が必要です。</small></p>`;
+  if (finite(effect.difference)) return `<p class="effect">${publicDate ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} ${publicDate ? `<strong>${points(effect.difference)}</strong>` : points(effect.difference)}<small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。${effect.overlapping_updates ? '期間中に後続の更新が重なっているため、この変更だけの効果とは分けられません。' : ''}因果関係は追加検証が必要です。</small></p>`;
   if (effect.scope === 'aio') return `<p class="effect">Codexへの定点質問で再観測 <strong>${escape(citation(effect.observation))}</strong><small>${escape(effect.observation_end ?? '日付不明')}の観測。第三者AIの回答で、Google検索の生成AI面の観測ではありません。</small></p>`;
   return '<p class="effect">効果測定 <strong>記録なし</strong><small>測定値が記録されていません。</small></p>';
 }
@@ -812,15 +854,15 @@ function improvementSection(items, recommendations = [], reviewControl = () => '
     // 同じ文言のリンクが並ぶため、読み上げ用に施策名を添える。
     const recLink = !recId ? '' : active.has(recId) && anchor(recId) ? `<a href="/admin/analytics/?view=actions#${anchor(recId)}" class="muted">施策を見る<span class="visually-hidden">：${escape(active.get(recId) ?? recId)}</span></a>`
       : `<span class="muted">施策ID ${escape(recId)}${active.has(recId) ? '' : '（現在の施策一覧にはありません）'}</span>`;
-    const target = improvementAnchor(row.period_end);
+    const target = improvementAnchor(improvementKey(row));
     const publicDate = publicationDate(row);
     const recordedAt = typeof row.recorded_at === 'string' && Number.isFinite(Date.parse(row.recorded_at)) ? row.recorded_at : null;
-    return `<article class="improvement"><p class="when"${target ? ` id="${target}"` : ''}><strong>${escape(row.period_end)}</strong> ${state(row.status, IMPROVEMENT)} <code>${escape(row.path ?? 'ページ未選定')}</code>${recLink ? ` ${recLink}` : ''}</p>
+    return `<article class="improvement"><p class="when"${target ? ` id="${target}"` : ''}><strong>${escape(improvementLabel(row))}</strong> ${state(row.status, IMPROVEMENT)} <code>${escape(row.path ?? 'ページ未選定')}</code>${recLink ? ` ${recLink}` : ''}</p>
       ${recordedAt ? `<p class="muted">記録日時 ${escape(recordedAt)}</p>` : ''}
       ${row.detail ? `<p class="next-step"><strong>対応内容・判断理由</strong>${escape(row.detail)}</p>` : ''}
       <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('実装・公開', row.status === 'updated' && publicDate ? 'good' : 'neutral', row.status === 'updated' ? publicDate ? `公開確認 ${publicDate}` : 'ローカル更新済み・公開確認待ち' : '対応未実施')}${step('効果測定', publicDate ? measured : 'neutral', effect ? publicDate ? '' : '参考観測・公開確認待ち' : row.next_evaluation ? `${row.next_evaluation}に測定予定` : '')}</ol>
       ${effectParagraph(effect, publicDate)}
-      ${after.length ? `<details class="table-view" open><summary>具体的な変更内容（変更後・変更前）</summary><h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}${reviewControl('improvements', row.period_end, target)}</article>`;
+      ${after.length ? `<details class="table-view" open><summary>具体的な変更内容（変更後・変更前）</summary><h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}${reviewControl('improvements', improvementKey(row), target)}</article>`;
   }).join('');
   return `<section id="improvements"><h2>自動改善の判断と実行記録</h2><p class="muted">施策を実施したか、保留・見送りになった理由、検査結果、公開確認とその後の効果を記録します。効果の比較は公開後の同条件の観測で行います。</p>${cards || '<p class="muted">改善の記録はまだありません。</p>'}</section>`;
 }

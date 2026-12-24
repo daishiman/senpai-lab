@@ -45,6 +45,16 @@ class OperatingScheduleTest(unittest.TestCase):
         self.assertEqual(summary['review_dates'], ['2027-01-20', '2027-02-19', '2027-03-21'])
         self.assertEqual(schedule.schedule_summary(start, article_decided_today=True)['next_article'], '2026-12-24')
 
+    def test_each_round_improvement_has_no_end_date(self):
+        self.assertFalse(schedule.improve_each_round(date(2026, 12, 23)))
+        for day in (date(2026, 12, 24), date(2027, 1, 1), date(2028, 12, 31)):
+            self.assertTrue(schedule.improve_each_round(day))
+            self.assertEqual(schedule.schedule_summary(day)['improvement_hours'], [7, 13, 19])
+        self.assertEqual(schedule.cycle_key(date(2027, 1, 1), 7), '2027-01-01-07')
+        self.assertEqual(schedule.cycle_key(date(2027, 1, 1)), '2027-01-01')
+        with self.assertRaises(ValueError):
+            schedule.cycle_key(date(2027, 1, 1), 8)
+
 
 if __name__ == '__main__':
     unittest.main()

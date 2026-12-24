@@ -2,7 +2,7 @@
 """専用のクリーンな公開用コピーで週次更新を実行し、検査済みの記事PRを反映する。"""
 
 import argparse
-from datetime import datetime
+from datetime import date, datetime
 import json
 from pathlib import Path
 import re
@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'tools/growth'))
 from monitor_common import PRIVATE, write_json
 from reconcile import JST
-from operating_schedule import article_due
+from operating_schedule import article_due, cycle_key, cycle_folder, improve_each_round
 from release import require_release_authorizations, release_authorization_guard
 
 REPO = 'daishiman/senpai-lab'
@@ -85,6 +85,17 @@ def article_merged_today(records, today):
     return False
 
 
+def daily_identifier(record):
+    day = record.get('date')
+    if not isinstance(day, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+        raise ValueError('日次公開の日付が不正です')
+    date.fromisoformat(day)
+    identifier = cycle_key(day, record.get('slot'))
+    if record.get('cycle_id', day) != identifier:
+        raise ValueError('日次公開の時間帯が一致しません')
+    return identifier
+
+
 def merge_daily_pr(record_path):
     """日次の検収済みSEO変更だけをCI合格後に統合し、実公開まで照合する。"""
     record = json.loads(record_path.read_text(encoding='utf-8'))
@@ -95,7 +106,7 @@ def merge_daily_pr(record_path):
     if record.get('status') not in ('submitted', 'awaiting_push'):
         return
     day, branch, commit = (record.get(key) for key in ('date', 'branch', 'commit'))
-    if not isinstance(day, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) or branch != f'feat/daily-{day}' or not commit or record.get('origin') != 'https://senpai-lab.com':
+    if not isinstance(day, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) or branch != f'feat/daily-{daily_identifier(record)}' or not commit or record.get('origin') != 'https://senpai-lab.com':
         raise ValueError('日次公開の記録・対象ドメインを確認してください')
     if record['status'] == 'awaiting_push':
         if command('git', 'rev-parse', f'refs/heads/{branch}') != commit:
@@ -139,10 +150,11 @@ def merge_daily_pr(record_path):
 def verify_daily_publication(record_path, record):
     sys.path.insert(0, str(ROOT / 'tools/growth'))
     from improve import published_change
-    from search_cycle import sync_dashboard
+    from search_cycle import sync_dashboard, save_cycle_status
     day, origin = record['date'], record['origin']
     history = ROOT / 'knowledge/local'
-    improvement = history / 'improvements' / day
+    identifier = daily_identifier(record)
+    improvement = history / 'improvements' / identifier
     item = json.loads((improvement / 'status.json').read_text())
     if item.get('status') != 'updated' or not item.get('path') or not item.get('after'):
         raise ValueError('検収済みの日次改善の変更値を確認できません')
@@ -159,11 +171,14 @@ def verify_daily_publication(record_path, record):
         verified = datetime.now(JST).isoformat()
         write_json(publication, {**evidence, 'verified_at': verified})
     record.update(status='published', detail='CI合格後に統合し、独自ドメインの変更内容を確認しました。', verified_at=verified, admin_synced=False)
-    cycle = history / 'search-cycle' / day / 'status.json'
+    publication_record = history / 'search-cycle' / 'publication' / f'{identifier}.json'
+    publication_record.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_json(publication_record, {**evidence, 'verified_at': verified})
+    cycle = cycle_folder(history, day, record.get('slot')) / 'status.json'
     if cycle.is_file():
         data = json.loads(cycle.read_text())
         data['release'] = {key: record[key] for key in ('status', 'detail', 'verified_at', 'pr')}
-        write_json(cycle, data)
+        save_cycle_status(history, day, data, record.get('slot'))
     write_json(record_path, record)
     _, synced = sync_dashboard(ROOT, history, PRIVATE, origin, datetime.now(JST))
     if not synced:
@@ -184,14 +199,15 @@ def recover_daily_branch(history):
             raise ValueError('日次公開の準備記録が重複しています')
         path = preparing[0]
     else:
-        match = re.fullmatch(r'feat/daily-(\d{4}-\d{2}-\d{2})', branch)
+        match = re.fullmatch(r'feat/daily-(\d{4}-\d{2}-\d{2}(?:-(?:07|13|19))?)', branch)
         if not match:
             raise ValueError('日次公開用の作業状態を確認してください')
         path = history / f'{match[1]}-daily.json'
     record = json.loads(path.read_text())
-    expected = f"feat/daily-{record.get('date')}"
+    identifier = daily_identifier(record)
+    expected = f"feat/daily-{identifier}"
     if (record.get('branch') != expected or branch not in ('main', expected)
-            or path.name != f"{record.get('date')}-daily.json" or record.get('origin') != 'https://senpai-lab.com'):
+            or path.name != f"{identifier}-daily.json" or record.get('origin') != 'https://senpai-lab.com'):
         raise ValueError('日次公開の準備記録が一致しません')
     changes = command('git', 'status', '--porcelain')
     head = command('git', 'rev-parse', 'HEAD')
@@ -220,16 +236,19 @@ def recover_daily_branch(history):
         command('git', 'switch', 'main')
 
 
-def daily_publication():
+def daily_publication(slot=None, *, recover_only=False):
     history = ROOT / 'knowledge/local/releases'
     recover_daily_branch(history)
     synchronize()
     # 以前のPRがCI待ちや公開確認待ちなら先に再開する。更新を重ねない。
     for path in sorted(history.glob('*-daily.json')):
         merge_daily_pr(path)
+    day = datetime.now(JST).date()
+    if recover_only or (slot is None and improve_each_round(day)):
+        return
     subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
-                    '--repo-root', str(ROOT), 'search-improve'], cwd=ROOT, check=True)
-    today = history / f'{datetime.now(JST).date()}-daily.json'
+                    '--repo-root', str(ROOT), 'search-improve', *(['--slot', str(slot)] if slot is not None else [])], cwd=ROOT, check=True)
+    today = history / f'{cycle_key(day, slot)}-daily.json'
     if today.is_file():
         merge_daily_pr(today)
 
@@ -238,12 +257,14 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--vault', type=Path)
     cli.add_argument('--daily', action='store_true', help='日次検索改善の公開を実行する')
+    cli.add_argument('--slot', type=int, choices=(7, 13, 19))
+    cli.add_argument('--recover-only', action='store_true')
     args = cli.parse_args()
     if not args.daily and args.vault is None:
         cli.error('週次記事にはVaultを指定してください')
     try:
         if args.daily:
-            daily_publication()
+            daily_publication(**({'slot': args.slot} if args.slot is not None else {}), **({'recover_only': True} if args.recover_only else {}))
             return 0
         synchronize()
         history = ROOT / 'knowledge/local/releases'
@@ -265,6 +286,9 @@ def main():
         if today.is_file():
             merge_article_pr(today)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        if isinstance(error, subprocess.CalledProcessError) and error.returncode == 75:
+            print('別の処理が実行中のため、次の実行機会に再開します。', file=sys.stderr)
+            return 75
         print(f'公開処理を保留しました（{type(error).__name__}）: {error}', file=sys.stderr)
         return 1
     return 0

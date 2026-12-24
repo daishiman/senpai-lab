@@ -22,6 +22,7 @@ function operationDiagnostic(operation, result) {
   if (operation === 'input') return 'input-unconfirmed';
   if (operation === 'send') return 'send-unconfirmed';
   if (operation === 'ai-mode-link') return result.accountConfirmed ? 'ai-mode-navigation-unconfirmed' : 'google-account-unconfirmed';
+  if (operation === 'google-signed-out') return 'search-results-unconfirmed';
   if (operation === 'google') return result.accountConfirmed ? 'search-results-unconfirmed' : 'google-account-unconfirmed';
   if (operation === 'bing') return 'search-results-unconfirmed';
   if (operation === 'citation-links') return 'citation-links-unconfirmed';
@@ -55,7 +56,9 @@ function observe(operation, argument) {
   };
   const links = root => elements('a[href^="http"]', root).map(a => a.href).slice(0, 100);
   const label = element => `${element.getAttribute('aria-label') || ''} ${element.getAttribute('title') || ''} ${element.innerText || ''}`.trim();
-  const blocked = /\/login(?:\/|$)|\/signin(?:\/|$)|\/auth\/login|\/sorry\/|challenge/i.test(location.pathname)
+  // ログイン切れは本人の再ログインで、本人確認は本人の画面操作で解消する。対処が違うため理由を分ける。
+  if (/\/login(?:\/|$)|\/signin(?:\/|$)|\/auth\/login/i.test(location.pathname)) return {error: 'ログイン画面に移動しました。仕事用Chromeで再ログインが必要です'};
+  const blocked = /\/sorry\/|challenge/i.test(location.pathname)
     || /Just a moment|Access Denied|Verify you are human|異常なトラフィック|本人確認/i.test(document.title)
     || !!document.querySelector('form#captcha-form, iframe[src*="recaptcha/api2/anchor"]');
   if (blocked) return {error: '本人確認またはアクセス制限が要求されています'};
@@ -64,6 +67,28 @@ function observe(operation, argument) {
     if (location.hostname !== 'www.bing.com' || location.pathname !== '/search' || new URL(location.href).searchParams.get('q') !== argument) return {};
     const results = elements('#b_results li.b_algo h2 a').filter(a => !a.closest('.b_ad, [data-ad]')).map(a => ({title: a.innerText, url: a.href})).slice(0, 20);
     return {searchConfirmed: results.length > 0, results};
+  }
+  const googleSearch = () => {
+    const results = elements('#search h3').flatMap(h => {
+      const a = h.closest('a');
+      if (!a || h.closest('#tads, #tadsb, #bottomads, [data-text-ad], [data-ad-client], [data-ad-slot]')) return [];
+      return [{title: h.innerText, url: a.href}];
+    }).slice(0, 20);
+    const overview = elements('h1,h2,h3,h4, [role="heading"], span').find(el => /^AI\s*による概要$|^AI Overview$/.test(el.innerText?.trim()));
+    const region = overview?.closest('section, [role="region"]');
+    const params = new URL(location.href).searchParams;
+    if (location.hostname !== 'www.google.com' || location.pathname !== '/search' || params.has('udm') || params.has('tbm')) return null;
+    const footer = elements('footer, #fbar, [role="contentinfo"]').map(node => node.innerText || '').join('\n');
+    return {footer, params, page: {query: params.get('q'), language: params.get('hl'), region: params.get('gl'),
+      results, overviewSeen: !!overview, overviewLinks: region ? links(region) : null}};
+  };
+  if (operation === 'google-signed-out') {
+    // ログインボタンがあり、アカウント表示がない画面だけを未ログインの検索として扱う。
+    const account = elements('a[aria-label], button[aria-label], [role="button"][aria-label]').some(el => /Google\s*(?:アカウント|Account)\s*[:：]/i.test(el.getAttribute('aria-label')));
+    const login = elements('a, button, [role="button"]').some(el => /^(ログイン|Sign in)$/i.test(el.innerText?.trim()));
+    const found = googleSearch();
+    if (account || !login || !found || found.params.get('pws') !== '0') return {signedOut: false};
+    return {...found.page, signedOut: true, footer: found.footer.slice(0, 1000)};
   }
   if (operation === 'google' || operation === 'ai-mode-link') {
     const account = elements('a[aria-label], button[aria-label], [role="button"][aria-label]').find(el => /Google\s*(?:アカウント|Account)/i.test(el.getAttribute('aria-label')));
@@ -78,21 +103,13 @@ function observe(operation, argument) {
       item.click();
       return {accountConfirmed: true, moved: true};
     }
-    const results = elements('#search h3').flatMap(h => {
-      const a = h.closest('a');
-      if (!a || h.closest('#tads, #tadsb, #bottomads, [data-text-ad], [data-ad-client], [data-ad-slot]')) return [];
-      return [{title: h.innerText, url: a.href}];
-    }).slice(0, 20);
-    const overview = elements('h1,h2,h3,h4, [role="heading"], span').find(el => /^AI\s*による概要$|^AI Overview$/.test(el.innerText?.trim()));
-    const region = overview?.closest('section, [role="region"]');
-    const params = new URL(location.href).searchParams;
-    if (location.hostname !== 'www.google.com' || location.pathname !== '/search' || params.has('udm') || params.has('tbm')) return {};
-    const footer = elements('footer, #fbar').map(node => node.innerText || '').join('\n');
+    const found = googleSearch();
+    if (!found) return {};
+    const {footer, page} = found;
     const notPersonalized = /検索結果はパーソナライズされていません|Results are not personalized/i.test(footer);
     const personalized = /検索結果はパーソナライズされています|Results are personalized/i.test(footer);
     const personalization = notPersonalized === personalized ? 'unconfirmed' : notPersonalized ? 'not-personalized' : 'personalized';
-    return {accountConfirmed: true, query: params.get('q'), language: params.get('hl'), region: params.get('gl'),
-      personalization, results, overviewSeen: !!overview, overviewLinks: region ? links(region) : null};
+    return {accountConfirmed: true, ...page, personalization};
   }
   if (operation === 'ai-mode-answer') {
     if (new URL(location.href).searchParams.get('udm') !== '50') return {};
@@ -132,7 +149,12 @@ function observe(operation, argument) {
     const answer = elements(argument).at(-1);
     if (!answer) return {generating};
     const searchMark = /Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|Sources|Citations|出典|ソース/i;
-    const response = answer.closest('[data-message-author-role="assistant"], model-response, [data-testid="assistant-message"], [data-test-id="model-response"]') || answer;
+    let response = answer.closest('[data-message-author-role="assistant"], model-response, [data-testid="assistant-message"], [data-test-id="model-response"]') || answer;
+    // Grokは出典を回答本文の外側に並べる。別の回答や入力欄を含まない範囲だけを、同じ回答として見る。
+    const isGrok = location.hostname === 'grok.com';
+    while (isGrok && response.parentElement && response.parentElement !== document.body
+      && response.parentElement.querySelectorAll(argument).length === 1
+      && !response.parentElement.querySelector('textarea, [contenteditable="true"], form')) response = response.parentElement;
     const inResponse = elements('button, [role="button"], [data-testid*="search"], [data-test-id*="search"], [data-testid*="citation"]', response)
       .filter(el => !el.closest('form, [contenteditable="true"], [data-testid*="composer"]') && !el.hasAttribute('aria-pressed'));
     const citationMark = [...response.querySelectorAll('[data-citations], [class*="citation-end-"]')].some(visible);
@@ -145,7 +167,7 @@ function observe(operation, argument) {
       for (const block of copy.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, tr, br')) block.after('\n');
       text = copy.textContent.replace(/\s*\n\s*/g, '\n');
     }
-    return {text: text?.trim(), links: links(answer), searchVisible, generating, ...(isCopilot ? {citationProof: copilotCitation} : {})};
+    return {text: text?.trim(), links: links(isGrok ? response : answer), searchVisible, generating, ...(isCopilot ? {citationProof: copilotCitation} : {})};
   }
   if (operation === 'open-citation') {
     const answer = elements(argument).at(-1);
@@ -250,17 +272,48 @@ async function stableAnswer(tabId, operation, argument, seconds, reloadable = fa
   throw observationFailure('検索結果の回答完了または出典URLを確認できません', answerDiagnostic(result, stable));
 }
 
+// Cookieと履歴を引き継がない検索。利用者が拡張機能のシークレット許可をオンにした場合だけ使える。
+async function openTab(url, incognito) {
+  if (!incognito) {
+    try { return await chrome.tabs.create({url, active: false}); }
+    catch (_) { throw observationFailure('検索タブを開けません', 'tab-open-unconfirmed'); }
+  }
+  if (!await chrome.extension.isAllowedIncognitoAccess()) throw new Error('検索観測の拡張機能のシークレット許可の設定待ち');
+  // シークレットウィンドウ同士はCookieを共有する。利用者が開いているときは独立した検索にならない。
+  const occupied = async () => (await chrome.windows.getAll()).some(item => item.incognito);
+  // 直前の質問で閉じた窓の終了を少しだけ待つ。
+  for (let attempt = 0; attempt < 5 && await occupied(); attempt += 1) await wait(500);
+  if (await occupied()) throw new Error('シークレットウィンドウが開いているため、独立した検索環境を確認できません');
+  let opened;
+  try { opened = await chrome.windows.create({url, incognito: true, focused: false}); }
+  catch (_) { throw observationFailure('検索タブを開けません', 'tab-open-unconfirmed'); }
+  const tab = opened?.tabs?.[0];
+  if (!opened?.incognito || !tab) {
+    if (opened?.id !== undefined) await chrome.windows.remove(opened.id).catch(() => {});
+    throw observationFailure('検索タブを開けません', 'tab-open-unconfirmed');
+  }
+  return tab;
+}
+
 async function runTask(task, account) {
-  const isGoogle = task.provider === 'google' || task.provider === 'google-ai-mode';
+  const incognito = task.provider === 'google-incognito';
+  const isGoogle = incognito || task.provider === 'google' || task.provider === 'google-ai-mode';
   const isBing = task.provider === 'bing';
   const app = APPS[task.provider];
   if (!isGoogle && !isBing && !app) throw new Error('観測対象外の媒体です');
-  const url = isGoogle ? 'https://www.google.com/search?' + new URLSearchParams({q: task.text, hl: 'ja', gl: 'jp'})
+  const url = isGoogle ? 'https://www.google.com/search?' + new URLSearchParams({q: task.text, hl: 'ja', gl: 'jp', ...(incognito ? {pws: '0'} : {})})
     : isBing ? 'https://www.bing.com/search?' + new URLSearchParams({q: task.text, setlang: 'ja-JP', cc: 'JP'}) : app[0];
-  let tab;
-  try { tab = await chrome.tabs.create({url, active: false}); }
-  catch (_) { throw observationFailure('検索タブを開けません', 'tab-open-unconfirmed'); }
+  const tab = await openTab(url, incognito);
   try {
+    if (incognito) {
+      let last = '', stable = 0;
+      return await until(tab.id, 'google-signed-out', '', result => {
+        const key = JSON.stringify([result.results || [], result.footer]);
+        stable = result.signedOut && result.query === task.text && result.results?.length && key === last ? stable + 1 : 0;
+        last = key;
+        return stable >= 4;
+      }, 25);
+    }
     if (task.provider === 'google') {
       let last = '', stable = 0;
       return await until(tab.id, 'google', account, result => {
@@ -288,7 +341,7 @@ async function runTask(task, account) {
     return await stableAnswer(tab.id, 'answer', app[1], ANSWER_SECONDS, RELOAD_AFTER_ANSWER.has(task.provider));
   } finally {
     // この拡張が作ったタブだけを閉じる。利用者が元から開いていたタブに触れない。
-    await chrome.tabs.remove(tab.id).catch(() => {});
+    await (incognito ? chrome.windows.remove(tab.windowId) : chrome.tabs.remove(tab.id)).catch(() => {});
   }
 }
 

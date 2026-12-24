@@ -179,7 +179,10 @@ def main():
     round_command = sub.add_parser('search-round', help='当日の定期検索を実行する')
     round_command.add_argument('--no-sync', action='store_true')
     round_command.add_argument('--retry-missing', action='store_true', help='当回に未確認だった媒体・質問だけ再試行する')
-    daily_command = sub.add_parser('search-improve', help='1日1回の検索・閲覧統合改善')
+    round_command.add_argument('--slot', type=int, choices=(7, 13, 19))
+    round_command.add_argument('--transient-only', action='store_true', help='認証・利用枠の制限を再試行せず、未取得分を補完')
+    daily_command = sub.add_parser('search-improve', help='検索・閲覧統合改善')
+    daily_command.add_argument('--slot', type=int, choices=(7, 13, 19))
     daily_command.add_argument('--prepare-only', action='store_true')
     daily_command.add_argument('--no-sync', action='store_true')
     args = parser.parse_args()
@@ -390,7 +393,8 @@ def main():
                 if args.command == 'search-improve':
                     sync_hourly_measurements()
                 return run_cycle(root, HISTORY, PRIVATE, origin, now, args.command,
-                                 prepare_only=getattr(args, 'prepare_only', False), no_sync=args.no_sync, retry_missing=getattr(args,'retry_missing',False))
+                                 prepare_only=getattr(args, 'prepare_only', False), no_sync=args.no_sync, retry_missing=getattr(args,'retry_missing',False),
+                                 slot=getattr(args, 'slot', None), transient_only=getattr(args, 'transient_only', False))
         except BlockingIOError:
             print(BUSY, flush=True)
             return 75

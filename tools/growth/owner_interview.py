@@ -23,6 +23,10 @@ QUESTIONS = {
 }
 
 
+STANDING = 'standing-approval.json'
+STANDING_SCOPE = '公開済みの本文・事業情報にある事実の言い換えに限る。新しい事実・実績・料金・事例・意図は加えない。'
+
+
 class ApprovalChanged(ValueError):
     """生成・評価の間に本人の許可またはその根拠が変化した。"""
 
@@ -177,6 +181,8 @@ def record_answers(history, identity, value):
                          or not isinstance(evidence, str) or not evidence.strip()):
             raise ValueError('本人からの全回答（公開利用可と確認済みの内容）、公開範囲、確認記録が必要です')
         fact_versions = {key: fingerprint(fact) for key, fact in public_facts(history).items()} if approved and record['kind'] != 'site' else {}
+        # 本人が個別に判断した対象には、包括承認を適用しない。
+        record['reviewed_at'] = now()
         record.update(answers=answers, status='approved' if approved else 'pending', public_scope=scope if approved else None,
                       approval={'recorded_at': now(), 'confirmation': evidence, 'public_answer_keys': keys,
                                 'public_fact_versions': fact_versions} if approved else None)
@@ -199,9 +205,34 @@ def dismiss_request(history, identity, reason):
         return record
 
 
+def set_standing(history, confirmation):
+    """公開済み事実の言い換えだけを、都度の質問なしで反映する許可。本人の言葉の記録が必須で、取り消しは None。"""
+    if confirmation is not None and (not isinstance(confirmation, str) or not confirmation.strip()):
+        raise ValueError('本人が許可した言葉の記録が必要です')
+    with locked(history) as folder:
+        value = {'enabled': confirmation is not None, 'scope': STANDING_SCOPE, 'recorded_at': now(), 'confirmation': confirmation}
+        write_json(folder / STANDING, value)
+        return value
+
+
+def standing_context(history, record):
+    """追加質問のない短文改善だけに適用する。個別に判断済み・取り下げ済みの対象は、その判断を優先する。"""
+    standing = read(history / 'owner-interviews' / STANDING, {})
+    if (standing.get('enabled') is not True or not standing.get('confirmation') or standing.get('scope') != STANDING_SCOPE
+            or record.get('kind') != 'daily-copy' or record.get('status') != 'pending' or record.get('reviewed_at')
+            or record.get('questions') != QUESTIONS):
+        return None
+    scope = {'description': STANDING_SCOPE, 'target': record['target'], 'change': record['context']['change'],
+             'fields': record['context'].get('fields')}
+    if not valid_scope(record, scope):
+        return None
+    return {'answers': {}, 'public_scope': scope, 'confirmed_facts': {}, 'standing': fingerprint(standing)}
+
+
 def approved_context(history, record):
-    if (record.get('status') != 'approved' or not valid_scope(record, record.get('public_scope'))
-            or not isinstance(record.get('approval'), dict)):
+    if record.get('status') != 'approved':
+        return standing_context(history, record)
+    if not valid_scope(record, record.get('public_scope')) or not isinstance(record.get('approval'), dict):
         return None
     keys = record['approval'].get('public_answer_keys', [])
     if set(record.get('answers', {})) != set(record['questions']) or any(not record['answers'].get(key) for key in keys):
@@ -280,6 +311,10 @@ def main():
     dismiss.add_argument('--reason', required=True)
     facts = commands.add_parser('record-facts', help='本人確認済みの事実を記録する')
     facts.add_argument('--file', type=Path, required=True)
+    standing = commands.add_parser('standing', help='公開済み事実の言い換えに限る包括承認の確認・記録・取り消し')
+    choice = standing.add_mutually_exclusive_group()
+    choice.add_argument('--enable', metavar='CONFIRMATION', help='本人が許可した言葉をそのまま記録して有効にする')
+    choice.add_argument('--revoke', action='store_true')
     create = commands.add_parser('request-site', help='自社サイトの方針・経験・対象顧客について確認する')
     create.add_argument('--file', type=Path, required=True)
     args = parser.parse_args()
@@ -296,6 +331,11 @@ def main():
     elif args.command == 'record-facts':
         record_facts(args.history, read(args.file))
         print('本人確認済み事実を保存しました。')
+    elif args.command == 'standing':
+        if args.enable is not None or args.revoke:
+            set_standing(args.history, None if args.revoke else args.enable)
+        print('包括承認: ' + ('有効' if read(args.history / 'owner-interviews' / STANDING, {}).get('enabled') is True else '無効'))
+        print(f'範囲: {STANDING_SCOPE}')
     else:
         value = read(args.file)
         record = request(args.history, 'site', value['target'], value['purpose'], value.get('context', {}), value.get('questions'))

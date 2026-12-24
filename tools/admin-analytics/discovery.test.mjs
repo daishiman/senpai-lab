@@ -330,3 +330,47 @@ test('外部由来の文字列は、要点・関連画面・効果測定待ち�
   input.insights.aio.visibility.findings.items[0].title = attack;
   for (const view of ['search', 'aio']) assert.doesNotMatch(page(input, view), /<img src=x/);
 });
+
+const openLedger = () => ({ updated_at: '2027-01-05T07:40:00+09:00', open: [
+  { key: 'connection:google-ai-mode', owner: 'owner', title: '印ログイン復旧', detail: 'ログイン切れ', next_action: '印ログインする', first_seen: '2026-12-24T07:00:00+09:00', attempts: 3 },
+  { key: 'round:2027-01-05-07', owner: 'auto', title: '印自動の再試行', next_action: '印再試行', first_seen: '2027-01-05T07:00:00+09:00', attempts: 1 }],
+  resolved: [{ title: '印終えた作業', resolution: 'done', resolved_at: '2027-01-04T19:00:00+09:00' }], missed: [{ date: '2027-01-03', slot: 13, detail: '印欠測の扱い' }] });
+
+test('未完了の作業は本人の操作を最初に見せ、欠測と完了を区別し、概要の要対応からたどれる', () => {
+  const input = full();
+  input.insights.aio.cycle.open_items = openLedger();
+  const html = page(input, 'search'), section = part(html, 'open-items');
+  assert.match(section, /未完了 2件（本人の操作待ち 1件・自動で継続 1件/);
+  const visible = closedRemoved(section);
+  assert.ok(visible.includes('印ログインする'));
+  assert.ok(!visible.includes('印自動の再試行') && section.includes('印自動の再試行'));
+  assert.match(section, /印終えた作業[\s\S]*完了を確認/);
+  assert.ok(section.includes('印欠測の扱い'));
+  for (const view of ['search', 'aio']) assert.match(page(input, view), /本人の操作が必要な作業 1件[\s\S]*view=search#open-items/);
+  input.insights.aio.cycle.open_items = { ...openLedger(), open: [] };
+  const empty = page(input, 'search');
+  assert.match(part(empty, 'open-items'), /未完了の作業はありません/);
+  assert.ok(!empty.includes('本人の操作が必要な作業 1件'));
+  delete input.insights.aio.cycle.open_items;
+  assert.ok(!page(input, 'search').includes('id="open-items"')); // 記録がないことを「未完了なし」と見せない
+});
+
+test('ログインありの比較は通常検索の取得件数へ混ぜない', () => {
+  const input = full(), run = input.insights.aio.cycle.runs[0];
+  const before = main(page(input, 'search'));
+  run.providers.push({ provider: 'google-signed-in', role: 'comparison', planned: 8, observed: 0, hits: null });
+  const after = main(page(input, 'search'));
+  assert.ok(after.includes('ログイン有無の比較用（通常の集計に含めない）'));
+  const summary = html => html.slice(0, html.indexOf('<section id="search-availability"'));
+  assert.equal(summary(after), summary(before));
+});
+
+test('各回の統合改善は2027年以降も続く', () => {
+  const input = full();
+  input.insights.aio.cycle.date = '2027-02-01';
+  input.insights.aio.cycle.round_evaluations = [{ slot: 7, status: 'skipped', detail: '印見送りの根拠' }];
+  const section = part(page(input, 'search'), 'improvement-cycle');
+  assert.match(section, /各回の検索後の統合改善/);
+  assert.match(section, /印見送りの根拠/);
+  assert.match(section, /19:00[\s\S]*実行待ち/);
+});

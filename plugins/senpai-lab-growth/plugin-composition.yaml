@@ -1,6 +1,6 @@
 name: senpai-lab-growth
 kind: plugin-composition
-version: 1.11.15
+version: 1.12.0
 purpose: senpai-labのサイト運用・継続改善を共通実行する。
 description: 対象リポジトリの既存処理を呼び出す運用プラグイン。
 owner: senpai-lab

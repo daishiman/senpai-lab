@@ -266,6 +266,12 @@ class CloudImprovementTests(TestCase):
         self.assertEqual(calls['ga4:'+ge.isoformat()], 'unavailable')
         self.assertTrue(cloud.valid_daily(self.history, ge, 'ga4'))
 
+    def test_packet_reads_round_keys_as_dates(self):
+        analysis = {'scopes': {'overall': {'end': DAY.isoformat(), 'missing': [], 'previous_missing': []}},
+                    'opportunities': [{'scope': 'overall', 'path': '/services/training/', 'views': 200, 'clicks': 1, 'previous_views': 200, 'previous_clicks': 20}]}
+        self.store.db.execute('INSERT INTO monitor_snapshots VALUES(?,?,?,?)',('improvements','improvements/2026-12-20-07/status.json',json.dumps({'status':'updated','path':'/services/training/'}),'fixture'))
+        self.assertEqual(cloud.packet(self.store, DB, NOW, analysis, {}, 'fixture')['status'], 'observation')
+
     def test_cloud_packet_contains_observed_form_journey_and_shared_recommendation(self):
         current = {'form_clicks': 3, 'form_referrals': {'/services/': 3}, 'form_via_contact': {'/services/': 2},
                    'form_via_contact_clicks': 2, 'form_referral_days': 7, 'form_referral_full_days': 7,

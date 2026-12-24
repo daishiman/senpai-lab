@@ -1,0 +1,149 @@
+"""検索媒体ごとの接続状態を、実際の観測結果だけから記録する。
+
+保存するのは状態・理由の種類・確認時刻・必要な操作だけ。Cookie・トークン・アカウント名・画面本文は保存しない。
+ログイン状態そのものは仕事用Chromeが保持し、ここには「次に確かめる時刻」と「解除に必要な操作」を残す。
+"""
+from datetime import datetime, timedelta
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
+from monitor_common import JST, write_json
+from operating_schedule import search_hours
+
+FILE = 'connections.json'
+WORK_CHROME = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode', 'copilot-web', 'google-signed-in')
+CLEAN_BROWSER = ('google', 'google-local', 'bing')
+# 本人の操作か設定変更がなければ、同じ回に繰り返しても解消しない理由。
+LIMITED = ('login', 'bot-check', 'quota', 'config', 'held')
+LABELS = {'login': 'ログイン切れ', 'bot-check': '検索サービスの本人確認', 'quota': '利用枠の上限', 'config': '接続設定の不足',
+          'answer': '回答・出典の表示を確認できない', 'temporary': '一時的な接続失敗', 'error': '処理の失敗', 'held': '確認を保留'}
+SITES = {'chatgpt-web': 'ChatGPT', 'gemini-web': 'Gemini', 'claude-web': 'Claude', 'grok-web': 'Grok', 'copilot-web': 'Microsoft Copilot',
+         'google-ai-mode': 'Google', 'google-signed-in': 'Google'}
+HELD = '接続設定の不足のため、本日は再確認しません'
+
+
+def classify(reason, provider=None):
+    """失敗理由の文章を、次に取る行動が決まる種類へまとめる。"""
+    if not isinstance(reason, str) or not reason:
+        return 'error'
+    def has(*words):
+        return any(word in reason for word in words)
+    if has(HELD, '同日の追加検索を保留', '今回の未取得として記録'):
+        return 'held'
+    if has('実行時間上限', '制限時間', '検索期限を超過', '中断', '接続を確認できません', 'ブラウザ接続', '検索環境を確認できません', '専用Chromeが開いています'):
+        return 'temporary'
+    if has('Cloud プロジェクト', 'Cloudプロジェクト', '設定待ち', '未接続'):
+        return 'config'
+    if has('利用枠', '上限'):
+        return 'quota'
+    # 旧記録の「ログインまたは本人確認」は区別できない。未ログインの新規画面ならログインは無関係。
+    if has('ログインまたは') and has('本人確認'):
+        return 'bot-check' if provider in CLEAN_BROWSER else 'login'
+    if has('アカウント照合未確認', 'ログインが必要', 'サインインが必要', 'ログイン', 'サインイン', '認証'):
+        return 'login'
+    if has('本人確認', 'アクセス制限'):
+        return 'bot-check'
+    if has('回答完了', '出典URL', '引用元URL', '検索表示', '結果リンク', '検索結果を取得できません', '位置'):
+        return 'answer'
+    return 'error'
+
+
+def limited(reason, provider=None):
+    return classify(reason, provider) in LIMITED
+
+
+def provider_reason(failures, provider):
+    """「媒体」または「媒体-質問ID」のキーから、その媒体の理由だけを取り出す。"""
+    pattern = re.compile(rf'{re.escape(provider)}(?:-[QS]\d+)?')
+    return next((str(reason) for key, reason in failures.items() if pattern.fullmatch(key)), None)
+
+
+def required_action(provider, code):
+    """本人にしかできない操作だけを返す。待てば解消するものには操作を求めない。"""
+    if code == 'login' and provider in SITES:
+        return f'仕事用Chrome（senpai-lab.com）で{SITES[provider]}にログインする'
+    if code == 'login':
+        return f'ターミナルで {provider} コマンドにログインし直す'
+    # 東京を指定する検索は専用ブラウザーでしか条件をそろえられない。解除操作は求めず、次の回で確かめる。
+    if code == 'bot-check' and provider == 'google-local':
+        return '仕事用Chromeの検索観測の拡張機能で「シークレット モードでの実行を許可する」をオンにする'
+    if code == 'bot-check' and provider in SITES:
+        return f'仕事用Chrome（senpai-lab.com）で{SITES[provider]}を開き、表示された本人確認を済ませる'
+    if code == 'config' and provider == 'gemini':
+        return 'Gemini CLIに既定のGoogle Cloudプロジェクトを設定する（未設定でもWeb版Geminiの観測は続く）'
+    if code == 'config':
+        return '検索観測の接続設定を確認する'
+    return None
+
+
+def next_probe(now, code):
+    """次に実際の検索で確かめる時刻。設定不足は翌日、ほかは次の定点。"""
+    slots = [now.replace(hour=hour, minute=0, second=0, microsecond=0) for hour in search_hours(now.date())]
+    tomorrow = now + timedelta(days=1)
+    first = tomorrow.replace(hour=search_hours(tomorrow.date())[0], minute=0, second=0, microsecond=0)
+    if code == 'config':
+        return first
+    return next((at for at in slots if at > now), first)
+
+
+def moment(value):
+    try:
+        at = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo is not None else at.replace(tzinfo=JST)
+
+
+def derive(runs, previous=None):
+    """定点記録の新しい順に見て、媒体ごとの現在の状態と最後に成功した時刻を決める。"""
+    result = {name: dict(row) for name, row in (previous or {}).items()}
+    for run in sorted(runs, key=lambda row: (row['date'], row['slot'])):
+        at = run.get('finished_at')
+        if not at:
+            continue
+        for row in run['providers']:
+            provider, planned, observed = row['provider'], row.get('planned') or 0, row.get('observed') or 0
+            before = result.get(provider, {})
+            if not planned or (before.get('checked_at') or '') > at:
+                continue
+            reason = provider_reason(run.get('failures') or {}, provider)
+            code = classify(reason, provider) if reason else None
+            if code == 'held' and before.get('reason_code'):
+                continue  # 保留した回は実際に確かめていない。前回の確認結果を保つ。
+            if observed >= planned:
+                code = None
+            elif code is None:
+                code = 'answer'
+            checked = moment(at)
+            result[provider] = {
+                'state': 'ok' if code is None else 'partial' if observed else 'blocked',
+                'reason_code': code, 'reason': LABELS.get(code), 'checked_at': at,
+                'last_success_at': at if observed else before.get('last_success_at'),
+                'observed': observed, 'planned': planned, 'required_action': required_action(provider, code),
+                'next_probe_at': next_probe(checked, code).isoformat() if checked else None}
+    return result
+
+
+def load(history):
+    from search_rounds import read
+    saved = read(Path(history) / 'search-cycle' / FILE, {}) or {}
+    return saved.get('providers', {}) if isinstance(saved, dict) and isinstance(saved.get('providers'), dict) else {}
+
+
+def update(history, runs, now):
+    providers = derive(runs, load(history))
+    path = Path(history) / 'search-cycle' / FILE
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_json(path, {'updated_at': now.isoformat(), 'providers': providers})
+    return providers
+
+
+def hold(history, provider, now):
+    """設定不足だけを翌日まで保留する。ログイン切れは復旧をすぐ検出するため毎回1件目で確かめる。"""
+    row = load(history).get(provider) or {}
+    until = moment(row.get('next_probe_at'))
+    if row.get('reason_code') == 'config' and until and now < until:
+        return f'{HELD}（次の確認 {until.strftime("%Y-%m-%d %H:%M")}）'
+    return None

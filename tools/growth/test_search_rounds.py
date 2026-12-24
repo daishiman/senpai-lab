@@ -753,5 +753,37 @@ class SearchRoundsTest(unittest.TestCase):
         found={(row['provider'],row['id']) for row in r.observations(self.history,ORIGIN,DAY)}
         self.assertTrue({('codex','Q305'),('codex','Q287'),('web','S139'),('web','S041'),('chatgpt-web','Q305'),('google','S139')}<=found)
 
+    def test_login_comparison_uses_the_same_words_every_round(self):
+        first = r.comparison_ids(list(self.web))
+        self.assertEqual(len(first), r.LOGIN_COMPARISON_LIMIT)
+        self.assertEqual(first, r.comparison_ids(list(reversed(list(self.web)))))
+        self.assertEqual(r.comparison_ids(first[2:3]), first[2:3])
+        self.assertEqual(r.comparison_ids([]), [])
+
+    def test_ai_stops_after_two_timeouts_in_a_row_only(self):
+        rows = [self.rows[qid] for qid in ('Q221', 'Q222', 'Q223', 'Q224')]
+        def run(outcomes):
+            pending, target = iter(outcomes), self.history / f'ai-{len(outcomes)}-{outcomes[1]}'
+            target.mkdir()
+            def observe(provider, row, folder, *args, **kwargs):
+                if next(pending):
+                    self.put_ai(provider, row, folder)
+                else:
+                    write_json(folder / f"{provider}-{row['質問ID']}.json", {'取得状態': '取得失敗', '失敗理由': '制限時間内に回答を取得できません'})
+            with patch.object(r, 'allowed', return_value=(True, '確認済み')), patch.object(r, 'observe', side_effect=observe) as calls:
+                return list(r.observe_ai('grok', rows, target, CONF)), calls.call_count
+        self.assertEqual(run([False, False, True, True]), (['Q221', 'Q222'], 2))
+        self.assertEqual(run([False, True, False, True]), (['Q221', 'Q223'], 4))
+
+    def test_incognito_context_requires_isolation_and_signed_out(self):
+        base = {'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True, 'query_confirmed': True,
+                'language_requested': 'ja', 'region_requested': 'jp', 'personalization': 'disabled-requested'}
+        self.assertTrue(r.clean_web_context(base, 'google-local'))
+        for change in ({'session_isolated': False}, {'account': 'signed-in'}, {'query_confirmed': False}, {'session': 'work-chrome'}):
+            self.assertFalse(r.clean_web_context({**base, **change}, 'google-local'), change)
+        # 東京指定やBingの条件として読み替えない。
+        self.assertFalse(r.clean_web_context(base, 'google'))
+        self.assertFalse(r.clean_web_context({**base, 'personalization': 'fresh-session'}, 'bing'))
+
 if __name__=='__main__':
     unittest.main()

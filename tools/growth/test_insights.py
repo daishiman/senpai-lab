@@ -1063,8 +1063,8 @@ class InsightsTest(unittest.TestCase):
                          {'scope': 'generativeAi', 'path': '/about/', 'views': 120, 'clicks': 1, 'previous_views': 120, 'previous_clicks': 4}]
         signals = [aio_signal('Q104', '/services/', '仕組み化の専門家は誰か', cited=(True, False)),
                    aio_signal('Q105', '/services/training/', '研修の相談先')]
-        records = [{'status': 'updated', 'path': '/services/workflows/', 'period_end': (END - timedelta(days=21)).isoformat()},
-                   {'status': 'updated', 'path': '/services/training/', 'period_end': (END - timedelta(days=22)).isoformat()},
+        records = [{'status': 'updated', 'path': '/services/workflows/', 'period_end': (END - timedelta(days=1)).isoformat()},
+                   {'status': 'updated', 'path': '/services/training/', 'period_end': (END - timedelta(days=2)).isoformat()},
                    {'status': 'rejected', 'path': '/', 'period_end': END.isoformat()}]
         targets = insights.improvement_targets(opportunities, signals, records, END)
         again = insights.improvement_targets(opportunities, signals, records, END)
@@ -1076,7 +1076,7 @@ class InsightsTest(unittest.TestCase):
         about = insights.recommendation_id(opportunities[2])
         self.assertEqual(view, {
             'cta-home': ('ga4', '/', None, 'cta', True, None, 'auto'),
-            # 21日以内に更新したページは、効果測定を待つため確認が必要な候補にする。
+            # 更新の当日と翌日は、変更後の観測がそろうのを待つ。翌々日（training）は次の改善へ進む。
             workflows: ('overall', '/services/workflows/', None, 'title-description', False, 'recent', 'semi'),
             # 自動改善の対象外のページは、手動で対応する候補にする。
             about: ('generativeAi', '/about/', None, 'title-description', False, 'not-allowed', 'manual'),
@@ -1084,7 +1084,7 @@ class InsightsTest(unittest.TestCase):
             'aio-Q105': ('aio', '/services/training/', 'Q105', 'title-description', True, None, 'auto')})
         self.assertTrue(workflows.startswith('ctr-') and len(workflows) == 12)
         rows = {target['id']: target['recommendation'] for target in targets}
-        self.assertIn('効果測定待ち', rows[workflows]['how'])
+        self.assertIn('更新した直後', rows[workflows]['how'])
         self.assertEqual(rows[workflows]['waiting']['until'], (END + timedelta(days=1)).isoformat())
         self.assertNotIn('waiting', rows[about])
         self.assertIn('自動改善の対象外', rows[about]['how'])
@@ -1099,8 +1099,8 @@ class InsightsTest(unittest.TestCase):
     def test_manual_home_update_uses_existing_observation_window(self):
         end = date(2026, 12, 22)
         self.assertIn('/', insights.recent_paths([], end))
-        self.assertIn('/', insights.recent_paths([], end + timedelta(days=21)))
-        self.assertNotIn('/', insights.recent_paths([], end + timedelta(days=22)))
+        self.assertIn('/', insights.recent_paths([], end + timedelta(days=1)))
+        self.assertNotIn('/', insights.recent_paths([], end + timedelta(days=2)))
         self.assertNotIn('/', insights.recent_paths([], end - timedelta(days=1)))
         self.assertIn('/services/workflows/', insights.recent_paths([], end))
         self.assertIn('/services/ai-adoption/', insights.recent_paths([], end))
@@ -1142,11 +1142,15 @@ class InsightsTest(unittest.TestCase):
         signal['registered_since'] = f'{END - timedelta(days=1)}T09:00:00+09:00'
         row = insights.improvement_targets([], [signal], [], END)[0]
         self.assertEqual((row['blocked'], row['executable'], row['recommendation']['automation']), ('registration-wait', False, 'semi'))
-        self.assertIn('7日後', row['recommendation']['how'])
-        self.assertFalse(insights.improvement_targets([], [signal], [], END + timedelta(days=6))[0]['executable'])
-        signal['observations'][0]['observed_on'] = (END + timedelta(days=6)).isoformat()
-        signal['observations'][1]['observed_on'] = (END + timedelta(days=7)).isoformat()
-        self.assertTrue(insights.improvement_targets([], [signal], [], END + timedelta(days=7))[0]['executable'])
+        self.assertIn('1日後', row['recommendation']['how'])
+        # 日数を過ぎても、登録の翌日以降の観測が2回そろうまでは編集しない。
+        self.assertFalse(insights.improvement_targets([], [signal], [], END + timedelta(days=7))[0]['executable'])
+        signal['observations'][0]['observed_on'] = (END - timedelta(days=1)).isoformat()
+        signal['observations'][1]['observed_on'] = END.isoformat()
+        self.assertFalse(insights.improvement_targets([], [signal], [], END + timedelta(days=1))[0]['executable'])
+        signal['observations'][0]['observed_on'] = END.isoformat()
+        signal['observations'][1]['observed_on'] = (END + timedelta(days=1)).isoformat()
+        self.assertTrue(insights.improvement_targets([], [signal], [], END + timedelta(days=1))[0]['executable'])
 
     def test_initial_observation_hides_expected_prestart_shortage_but_keeps_actual_gap(self):
         info = {'origin': ORIGIN, 'scopes': {'overall': scope({}, {}, missing=['2026-12-10', '2026-12-13']),

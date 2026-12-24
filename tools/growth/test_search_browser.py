@@ -558,6 +558,35 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertEqual(result['status'],'partial')
         self.assertEqual(native.call_args.args[2],[browser.PROMPT+row['質問']])
 
+    def test_incognito_google_never_retries_after_bot_check(self):
+        rows = [{'検索ID': 'S041', '検索語': '明石 AI 研修'}]
+        with TemporaryDirectory() as temp:
+            private = Path(temp)
+            (private / 'chrome-observation').mkdir()
+            (private / 'chrome-observation/config.json').write_text('{}')
+            fallback = {'status': 'ok', 'records': [{'query_id': 'S041'}], 'detail': '新規画面'}
+            for detail, records, used in (('検索サービスの本人確認が必要です', [], 0), ('シークレットの許可を確認できません。接続設定待ち', [], 1),
+                                          ('一部取得', [{'query_id': 'S041'}], 0)):
+                primary = {'status': 'partial', 'records': records, 'detail': detail}
+                with patch.object(browser, 'execute_work_chrome', return_value=primary) as work, \
+                     patch.object(browser, 'execute_clean_web', return_value=fallback) as clean:
+                    result = browser.execute(rows, 'google-local', private / 'search-browser', ORIGIN)
+                self.assertEqual(work.call_args.args[1], 'google-incognito')
+                self.assertEqual(clean.call_count, used, detail)
+                self.assertEqual(result, fallback if used else primary)
+
+    def test_incognito_record_requires_signed_out_same_query_and_location(self):
+        row = {'検索ID': 'S041', '検索語': '明石 AI 研修'}
+        raw = {'signedOut': True, 'query': row['検索語'], 'language': 'ja', 'region': 'jp', 'captured_at': 1797724800,
+               'footer': '兵庫県明石市 - IP アドレスに基づく', 'results': [{'title': '公式', 'url': 'https://senpai-lab.com/'}]}
+        record = browser.work_chrome_record('google-incognito', row, raw, ORIGIN)
+        self.assertIsNotNone(record)
+        self.assertEqual(record['search_context']['session'], 'work-chrome-incognito')
+        import search_rounds
+        self.assertTrue(search_rounds.clean_web_context(record['search_context'], 'google-local'))
+        for change in ({'signedOut': False}, {'query': '別の語'}, {'footer': ''}, {'results': []}):
+            self.assertIsNone(browser.work_chrome_record('google-incognito', row, {**raw, **change}, ORIGIN), change)
+
 
 if __name__=='__main__':
     unittest.main()

@@ -478,7 +478,15 @@ def ai_json(folder, prompt, schema):
     permitted, detail = included_allowance()
     if not permitted:
         raise AIReviewUnavailable(detail)
-    folder.mkdir(mode=0o700, parents=True)
+    if folder.is_dir() and any(folder.iterdir()):
+        # 途中で失敗した試行を消さずに残し、同じ回の再実行を妨げない。
+        number = 1
+        while folder.with_name(f'{folder.name}-attempt-{number}').exists():
+            number += 1
+        folder.rename(folder.with_name(f'{folder.name}-attempt-{number}'))
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # 公開用コピーの記録はシンボリックリンク先にある。Codexの隔離環境は途中のリンクをたどれないため実体を渡す。
+    folder = folder.resolve()
     schema_file = folder / 'schema.json'
     write_json(schema_file, schema)
     output = folder / 'result.json'
