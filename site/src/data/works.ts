@@ -341,7 +341,7 @@ export const works: Work[] = [
       approach: '必須項目、数値や形式、処理が正しく動くかはプログラムで確認し、目的への適合や文章の内容はAIによる評価を活用しました。基準を満たさない場合の修正・再評価と、仕事に応じた評価基準の生成も試しました。',
       outcome: '7月の試行では品質が高まったと振り返りました。一方、別の試行では評価工程が重く、1日の進捗は約3割でした。その経験から、動く試作品を先に作り、実際に確かめて評価の方法を見直す方針を示しました。',
     },
-    references: ['note-harness-evaluation', 'note-harness-overevaluation'],
+    references: ['youtube-quality-feedback', 'youtube-quality-programmatic-check', 'note-harness-evaluation', 'note-harness-overevaluation'],
   },
   {
     id: 'ai-task-workflow-practice',

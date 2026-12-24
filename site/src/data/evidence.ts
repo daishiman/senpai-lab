@@ -168,6 +168,22 @@ export const evidence = {
     label: 'YouTube｜AIに背景・目的・目標・完了条件を伝える',
     url: 'https://www.youtube.com/watch?v=F9J5w58dq9U&t=150s',
   },
+  'youtube-quality-criteria': {
+    label: 'YouTube｜目指す成果物の具体的なイメージと評価基準を持つ',
+    url: 'https://www.youtube.com/watch?v=I39L5oZ51lo&t=343s',
+  },
+  'youtube-quality-repeat-test': {
+    label: 'YouTube｜指示を一つずつ変えて繰り返し結果を確かめる',
+    url: 'https://www.youtube.com/watch?v=I39L5oZ51lo&t=279s',
+  },
+  'youtube-quality-feedback': {
+    label: 'YouTube｜目指す成果とAIの出力の差を分析し、指示を改善する',
+    url: 'https://www.youtube.com/watch?v=I39L5oZ51lo&t=392s',
+  },
+  'youtube-quality-programmatic-check': {
+    label: 'YouTube｜指定の文字数など、明確な条件はプログラムで検査する',
+    url: 'https://www.youtube.com/watch?v=I39L5oZ51lo&t=495s',
+  },
   'youtube-ai-plan': {
     label: 'YouTube｜企業と個人で異なるAIプラン選び',
     url: 'https://www.youtube.com/watch?v=OGN9HEfzLFk&t=493s',
