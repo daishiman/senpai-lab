@@ -124,8 +124,14 @@ function observe(operation, argument) {
   if (operation === 'input') {
     const box = elements('#prompt-textarea, .ql-editor[contenteditable="true"], .ProseMirror[contenteditable="true"], [contenteditable="true"], textarea').find(el => !el.disabled);
     if (!box) return {};
-    const normalize = text => text.replace(/\s+/gu, ' ').trim();
-    const value = () => normalize(box.value || box.innerText || '');
+    const normalize = text => text.replace(/\u200b/gu, '').replace(/\s+/gu, ' ').trim();
+    // Copilotは案内文を入力欄の中に文字として置く。案内文と完全に一致するときだけ、空の入力欄とみなす。
+    const guide = text => isCopilot && (/^(?:Copilot\s*に(?:メッセージを送信する|メッセージしてください)|Message Copilot|Send a message to Copilot)$/i.test(text)
+      || text === normalize(box.getAttribute('aria-label') || ''));
+    const value = () => {
+      const text = normalize(box.value || box.innerText || '');
+      return guide(text) ? '' : text;
+    };
     const expected = normalize(argument);
     // サービス固有の段落改行が増えても内容の一致は確認する。
     if (value() === expected) return {filled: true};

@@ -126,6 +126,7 @@ function page(url, html) {
   Object.defineProperty(window.HTMLElement.prototype, 'getClientRects', {configurable: true, value() { return concealed(this) ? [] : [{}]; }});
   Object.defineProperty(window.HTMLElement.prototype, 'innerText', {configurable: true, get() { return shownText(this); }});
   const {context} = browser(() => ({}));
+  document.execCommand = (command, _, text) => { document.querySelector('[contenteditable="true"]').textContent = text; return true; };
   Object.assign(context, {document, location: new URL(url), getComputedStyle: () => ({visibility: 'visible'}), URL});
   return (operation, argument) => JSON.parse(JSON.stringify(context.observe(operation, argument)));
 }
@@ -289,4 +290,17 @@ test('東京の座標は検索ページの位置の問い合わせだけに返�
   assert.deepEqual([position.coords.latitude, position.coords.longitude], [1, 2]);
   assert.equal((await context.navigator.permissions.query({name: 'geolocation'})).state, 'granted');
   assert.equal((await context.navigator.permissions.query({name: 'camera'})).state, '元のcamera');
+});
+
+test('Copilotは案内文だけの入力欄に入力し、本人の下書きは上書きしない', () => {
+  const box = text => `<main><div contenteditable="true" aria-label="Copilot にメッセージしてください">${text}</div></main>`;
+  const question = '明石でAIの業務効率化を相談できる会社は？';
+  for (const guide of ['', 'Copilot にメッセージを送信する', 'Copilot にメッセージしてください']) {
+    assert.deepEqual(page('https://copilot.com/home', box(guide))('input', question), {filled: true}, guide);
+  }
+  for (const draft of ['書きかけの相談', 'Copilot にメッセージを送信する方法を教えて']) {
+    assert.match(page('https://copilot.com/home', box(draft))('input', question).error, /空の入力欄/);
+  }
+  // 他のサービスでは同じ文字列でも案内文とはみなさない。
+  assert.match(page('https://chatgpt.com/', box('Copilot にメッセージを送信する'))('input', question).error, /空の入力欄/);
 });
