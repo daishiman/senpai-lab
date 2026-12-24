@@ -28,6 +28,8 @@ from editorial_feedback import load_rules
 from verify_deployed import BLOCKED_ROBOTS
 from public_language import github_profile_or_repository, prohibited_terms, has_personal_revenue_goal
 
+# 公開してよい所在地は市まで。
+PUBLIC_ADDRESS = {"@type", "addressCountry", "addressRegion", "addressLocality"}
 SITE_FAVICON = ("/apple-touch-icon.png", "image/png", "180x180")
 
 REQUIRED_PAGES = {
@@ -346,9 +348,11 @@ def verify_public_page(page, route, origin):
     elif route.startswith("/services/") and nested:
         expected_type = "Service"
     else:
-        expected_type = {"/": "WebSite", "/about/": "AboutPage", "/about/profile/": "ProfilePage"}.get(route)
+        expected_type = {"/": "WebSite", "/about/": "AboutPage", "/about/profile/": "ProfilePage", "/services/": "CollectionPage"}.get(route)
     if expected_type and expected_type not in types:
         issues.append(f"{route} {expected_type} の構造化データがありません。")
+    if any(set(address) - PUBLIC_ADDRESS for address in entities_of(page.entities, "PostalAddress")):
+        issues.append(f"{route} 所在地の構造化データは市までにしてください。番地・郵便番号・建物名は公開しません。")
     if expected_type == "Article":
         issues.extend(article_citation_issues(page, route))
     if nested:
@@ -362,6 +366,15 @@ def verify_public_page(page, route, origin):
         if [item.get("position") for item in breadcrumbs] != [1, 2, 3] or parent not in page.links:
             issues.append(f"{route} パンくずリストの順番とページ内のリンクを確認してください。")
     return issues
+
+
+def entities_of(value, kind):
+    """構造化データの入れ子をたどり、指定した種類をすべて返す。"""
+    if isinstance(value, list):
+        return [found for item in value for found in entities_of(item, kind)]
+    if not isinstance(value, dict):
+        return []
+    return ([value] if value.get("@type") == kind else []) + entities_of(list(value.values()), kind)
 
 
 def article_citation_issues(page, route):

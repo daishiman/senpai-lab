@@ -109,7 +109,7 @@ TRAITS = (
     Trait('schema_faq', 'よくある質問の構造化データがある', schema('FAQPage'), 'details', r'よくある質問'),
     Trait('schema_breadcrumb', 'パンくずの構造化データがある', schema('BreadcrumbList'), 'services', r'サービス'),
     Trait('schema_person', '担当者の構造化データがある', schema('Person'), 'details', r'代表'),
-    Trait('schema_address', '所在地の構造化データがある', schema('PostalAddress'), 'all', owner='住所を公開してよいか、本人の確認が必要。'),
+    Trait('schema_address', '所在地の構造化データがある', schema('PostalAddress'), 'all', r'所在地[^。]{0,6}兵庫県明石市'),
     Trait('updated', '更新日が分かる', lambda page, text: bool(page['updated']), 'details', r'最終更新日?\s*[:：]?\s*20\d\d'),
     Trait('credentials', '資格・認定の記載がある', body(r'診断士|技術士|社会保険労務士|認定支援機関|支援事業者(?:に|として)?(?:採択|登録)|ISMS|有資格'), 'details',
           owner='資格・認定があるか、本人の確認が必要。'),

@@ -8,7 +8,7 @@ import SiteNavigation from '../components/SiteNavigation.astro'
 import SocialDock from '../components/SocialDock.astro'
 import SocialLinks from '../components/SocialLinks.astro'
 import { works } from '../data/works'
-import { analyticsId, canonicalUrl, pageOverrides, palette, policyPages, site } from '../lib/site-data'
+import { analyticsId, canonicalUrl, locationLabel, pageOverrides, palette, policyPages, site } from '../lib/site-data'
 import { primarySocialLinks } from '../lib/social'
 
 interface Props {
@@ -136,6 +136,7 @@ const structuredData = !site.preview && entity
           <span>{site.brand}</span>
         </SiteLink>
         <p class="footer-principle"><PhraseText text={site.workflowPrinciple} /></p>
+        <p class="footer-location">所在地：{locationLabel}</p>
         <p class="footer-social-guide">AI活用のヒントを発信中です。フォローやチャンネル登録をお願いします。</p>
         <SocialLinks label="SNSの発信先" links={primarySocialLinks} variant="icons" />
       </div>
@@ -293,7 +294,7 @@ const structuredData = !site.preview && entity
   .footer-brand { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1.5rem; border-top: 1px solid var(--border); padding-block: .75rem; }
   .footer-brand .brand { font-size: 1rem; gap: .45rem; min-height: 44px; }
   .footer-principle { flex: 1 1 20rem; margin: .35rem 0; color: var(--muted); font-size: var(--type-small); }
-  .footer-social-guide { flex-basis: 100%; margin: .45rem 0 0; color: var(--muted); font-size: var(--type-small); }
+  .footer-location, .footer-social-guide { flex-basis: 100%; margin: .45rem 0 0; color: var(--muted); font-size: var(--type-small); }
   @media (max-width: 680px) {
     .footer-nav { grid-template-columns: 1fr 1fr; gap: 1rem; }
     .footer-policies { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: .85rem; }

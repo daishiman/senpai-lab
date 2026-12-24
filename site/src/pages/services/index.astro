@@ -12,7 +12,7 @@ import ServiceComparison from '../../components/ServiceComparison.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
 import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
-import { servicePath, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
 const introParagraphs = ['独自システム・アプリや業務自動化の開発、既存のAI・ツールと業務手順による改善、社員向けAI研修の支援内容と料金をご案内します。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
 const description = introParagraphs.join('')
@@ -21,9 +21,32 @@ const outline = [
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
   { href: '#tools', label: '利用するAI' },
 ]
+const entity = {
+  '@context': 'https://schema.org',
+  '@type': 'CollectionPage',
+  name: 'AI活用支援のサービス一覧',
+  description,
+  url: canonicalUrl('/services/'),
+  mainEntity: {
+    '@type': 'ItemList',
+    itemListElement: servicesInDisplayOrder.map((service, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      item: {
+        '@type': 'Service',
+        '@id': canonicalUrl(servicePath(service.slug)),
+        name: service.title,
+        serviceType: service.searchName,
+        description: service.guideDescription,
+        url: canonicalUrl(servicePath(service.slug)),
+        provider: serviceProvider,
+      },
+    })),
+  },
+}
 ---
 
-<Base title="AI活用支援のサービス一覧" searchTitle="AI活用支援のサービス一覧｜明石・神戸・兵庫・大阪" description={description} layout="wide">
+<Base title="AI活用支援のサービス一覧" searchTitle="AI活用支援のサービス一覧｜明石・神戸・兵庫・大阪" description={description} entity={entity} layout="wide">
   <OutlineLayout links={outline} wide>
     <PageIntro slot="intro" title="AI活用支援のサービス一覧" description={introParagraphs.join('\n')} detailLabel="支援の考え方・対応地域" textMotion="arrive">
       <ul class="service-index" aria-label="3つの支援の対象と料金の目安">

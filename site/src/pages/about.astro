@@ -11,7 +11,7 @@ import ProfilePhoto from '../components/ProfilePhoto.astro'
 import ProfileAffiliations from '../components/ProfileAffiliations.astro'
 import { hyogoAiLabel, hyogoAiPath, workPath } from '../data/works'
 import Base from '../layouts/Base.astro'
-import { aboutPages, canonicalUrl, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
+import { aboutPages, canonicalUrl, locationLabel, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const { overview, approach, representative } = aboutPages
 const description = site.profile.description
@@ -106,6 +106,7 @@ const entity = {
         <h2 id="business-details">基本情報</h2>
         <dl class="business-details">
           <div><dt>事業名</dt><dd>{site.brand}</dd></div>
+          <div><dt>所在地</dt><dd>{locationLabel}</dd></div>
           <div><dt>所属</dt><dd><ProfileAffiliations /></dd></div>
           {site.profile.serviceArea && <div><dt>活動地域</dt><dd><PhraseText text={site.profile.serviceArea} /></dd></div>}
           <div>

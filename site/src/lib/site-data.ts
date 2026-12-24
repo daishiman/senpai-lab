@@ -126,6 +126,8 @@ export const site = z.object({
     name: text,
     reading: text,
     description: text,
+    // 公開する所在地は市まで。番地・郵便番号・建物名は項目として受け付けない。
+    location: z.strictObject({ region: text, locality: z.string().regex(/^[^\s\d]+市$/) }),
     serviceArea: text.nullable(),
     serviceAreas: z.array(z.object({
       title: text,
@@ -233,6 +235,8 @@ export const profilePhoto = {
   alt: `${site.profile.name}のプロフィール写真`,
 }
 
+export const locationLabel = `${site.profile.location.region}${site.profile.location.locality}`
+
 export const person = {
   '@type': 'Person',
   '@id': canonicalUrl('/about/profile/#person'),
@@ -241,6 +245,15 @@ export const person = {
   jobTitle: `${site.brand}代表`,
   url: canonicalUrl('/about/profile/'),
   image: canonicalUrl(profilePhoto.src),
+  address: {
+    '@type': 'PostalAddress',
+    addressCountry: 'JP',
+    addressRegion: site.profile.location.region,
+    addressLocality: site.profile.location.locality,
+  },
   memberOf: site.profile.affiliations.map(affiliation => ({ '@type': 'Organization', ...affiliation })),
   sameAs: site.profile.profiles.map(profile => profile.url),
 }
+
+// サービスの提供者として参照するときの、代表の要約。
+export const serviceProvider = { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url, address: person.address }
