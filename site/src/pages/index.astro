@@ -223,13 +223,6 @@ const entity = {
   }
   .hero-copy, .hero-photo { min-width: 0; }
   .hero-photo { width: 100%; max-width: 34rem; align-self: center; }
-  .hero h1 {
-    font-family: "Hiragino Mincho ProN", "Yu Mincho", "游明朝", serif;
-    font-size: clamp(2.05rem, 3.9vw, 3.5rem);
-    font-weight: 650;
-    line-height: 1.28;
-    letter-spacing: -.035em;
-  }
   .hero h1 span { display: block; }
   .hero-label { font-size: var(--type-small); margin: 0 0 .65rem; color: var(--accent); font-weight: 700; }
   .hero-offering { font-size: var(--type-lead); font-weight: 650; margin: 1rem 0 .5rem; }
@@ -345,7 +338,6 @@ const entity = {
   }
   @media (max-width: 899px) {
     .hero { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
-    .hero h1 { font-size: clamp(1.65rem, 8vw, 3.5rem); }
     .hero-photo { justify-self: start; }
   }
   @media (max-width: 640px) {
