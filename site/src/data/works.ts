@@ -352,10 +352,10 @@ export const works: Work[] = [
     services: ['workflows'],
     details: {
       context: '複数の開発作業について、AIへ渡す作業の仕様と実行結果を記録し、後続の作業へ連携する仕組みを試しました。',
-      approach: '作業ごとの結果を次の工程の材料として利用し、新たに見つかった問題は別の作業として整理しました。さらに、作業の依存関係や完了状態を管理する方法も検討しています。',
+      approach: '作業ごとにレポートを作り、次の工程の材料として利用しました。',
       outcome: '試行では複数の機能を並行して開発し、成果物を確認しました。同時にAIの利用量も増えたため、必要な工程や情報に絞る改善点が見つかりました。',
     },
-    references: ['note-task-workflow', 'note-harness-improvement'],
+    references: ['note-task-workflow'],
   },
   {
     id: 'ai-knowledge-practice',

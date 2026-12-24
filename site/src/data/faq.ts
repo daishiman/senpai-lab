@@ -242,8 +242,8 @@ const curatedFaqGroups = {
           '以前の指示と新しい指示が違う場合は、どちらを優先するかをお客様と一緒に決める。',
           '確認した知見でナレッジを更新し、次の業務で効率や精度を確かめる。',
         ],
-        sourceContext: "参考資料は、業務の手順・資料をまとめる考え方、問題への対応、SNS原稿の修正差分の再利用、蓄積した情報の矛盾解消、指示が食い違うときの優先順位の決め方をそれぞれ紹介しています。",
-        references: ['note-harness-package', 'note-harness-improvement', 'youtube-writing', 'note-remove-contradictions', 'note-instruction-priority'],
+        sourceContext: "参考資料は、業務の手順・資料をまとめる考え方、SNS原稿の修正差分の再利用、蓄積した情報の矛盾解消、指示が食い違うときの優先順位の決め方をそれぞれ紹介しています。",
+        references: ['note-harness-package', 'youtube-writing', 'note-remove-contradictions', 'note-instruction-priority'],
       },
       {
         id: 'improve-ai-accuracy',
