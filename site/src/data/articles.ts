@@ -1,6 +1,7 @@
 import { evidence } from './evidence'
 import type { EvidenceId, EvidenceSource } from './evidence'
 import weeklyReadings from './weekly-readings.json'
+import { sentenceSegments } from '../lib/phrase-text'
 import { akashiAiLab, currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
 
 const baseArticles: Article[] = [
@@ -680,6 +681,12 @@ for (const reading of weeklyReadings as WeeklyReading[]) {
       sections: reading.sections, references: [], sources: reading.sources, showOriginals: true, faq,
     })
   }
+}
+
+/** 一覧で見せる1文。「〜方へ。」のような前置きを飛ばし、内容を言い切る最初の文を選ぶ。なければ最後の文にする。 */
+export function articleSummary({ description }: Pick<Article, 'description'>) {
+  const sentences = sentenceSegments(description)
+  return sentences.find(sentence => /(?:ます|ました|ません|です|か)。$/u.test(sentence)) ?? sentences.at(-1)!
 }
 
 export function articlePath(slug: string) {

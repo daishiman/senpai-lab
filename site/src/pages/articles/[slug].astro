@@ -11,7 +11,7 @@ import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import PublishingEntries from '../../components/PublishingEntries.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
-import { articleLink, articlePath, articles, sectionSources, sectionInlineSources } from '../../data/articles'
+import { articleLink, articlePath, articles, articleSummary, sectionSources, sectionInlineSources } from '../../data/articles'
 import { nextReadings } from '../../data/content-journey'
 import { articleEvidenceLabel, resolveEvidenceSources } from '../../data/evidence'
 import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/works'
@@ -68,6 +68,9 @@ const originalGroups = (['youtube', 'note'] as const).map(channel => ({
 const contextualLinks = new Set(article.sections.flatMap(section => (section.relatedArticles ?? []).map(articlePath)))
 const next = nextReadings(article)
 const nextPaths = new Set(next.map(item => articlePath(item.slug)))
+// 最後の節の関連記事は、すぐ下の「次に読む」と同じなら繰り返さない。途中の節では残す。
+const relatedOf = (section: (typeof article.sections)[number]) => (section.relatedArticles ?? []).map(articleLink)
+  .filter(link => section !== displaySections.at(-1)?.section || !nextPaths.has(link.href))
 const relatedWork = works.find(work => work.articleSlug === article.slug)
 const relatedWorkPath = relatedWork && workPath(relatedWork.id)
 const excludedPaths = new Set([...contextualLinks, ...nextPaths, '/contact/', relatedPath, relatedWorkPath])
@@ -135,8 +138,8 @@ const entity = {
           {section.points && <ul class="reading-points">{section.points.map(point => <li><PhraseText text={point} /></li>)}</ul>}
           {section.flow && <ServiceFlow steps={section.flow} label={section.title} />}
           {sectionEvidence[index].remaining.length > 0 && <EvidenceLinks sources={sectionEvidence[index].remaining} compact officialTitles />}
-          {!!section.relatedArticles?.length && <ul class="reading-related">
-            {section.relatedArticles.map(articleLink).map(link => <li><SiteLink class="text-link" href={link.href} data-journey="related-reading"><PhraseText text={link.label} /> <span aria-hidden="true">→</span></SiteLink></li>)}
+          {relatedOf(section).length > 0 && <ul class="reading-related">
+            {relatedOf(section).map(link => <li><SiteLink class="text-link" href={link.href} data-journey="related-reading"><PhraseText text={link.label} /> <span aria-hidden="true">→</span></SiteLink></li>)}
           </ul>}
         </section>
       ))}
@@ -166,7 +169,7 @@ const entity = {
       {next.length > 0 && <section aria-labelledby="next-reading">
         <h2 id="next-reading">次に読む</h2>
         <ul class="next-readings">
-          {next.map((item, index) => <li><SiteLink href={articlePath(item.slug)} data-interest-link={`related_reading_${index + 1}`} data-journey="related-reading"><h3><PhraseText text={item.title} /></h3><p><PhraseText text={item.description} /></p></SiteLink></li>)}
+          {next.map((item, index) => <li><SiteLink href={articlePath(item.slug)} data-interest-link={`related_reading_${index + 1}`} data-journey="related-reading"><h3><PhraseText text={item.title} /></h3><p><PhraseText text={articleSummary(item)} /></p></SiteLink></li>)}
         </ul>
       </section>}
       {(question || relatedWork || otherLinks.length > 0) && <section aria-labelledby="article-next">
@@ -206,6 +209,12 @@ const entity = {
   .reading-choices a strong { text-decoration: underline; }
   .reading-body section { padding-block: clamp(1.8rem, 3.5vw, 3rem); }
   .reading-body section p { font-size: var(--type-body); line-height: 1.8; }
+  /* 段落の間を文の間よりはっきり空けて、話のまとまりを見分けやすくする。 */
+  .reading-body section[data-interest-section] > p + p { margin-top: 1.6em; }
+  .reading-body section > p, .reading-points li { text-wrap: wrap; }
+  .reading-body :global(.text-evidence + .text-evidence) { border-top: 0; }
+  .reading-body :global(.text-evidence a) { text-decoration: none; }
+  .reading-body :global(.evidence-title) { text-decoration: underline; }
   .reading-body section p:last-child { margin-bottom: 0; }
   .reading-points { max-width: calc(var(--prose-measure) + 1.4rem); padding-inline-start: 1.4rem; margin-top: .8rem; }
   .reading-points li + li { margin-top: .45rem; }
@@ -231,6 +240,11 @@ const entity = {
   .reading-table tbody th { color: var(--accent); font-weight: 650; }
   .reading-body h2 { font-size: clamp(1.4rem, 2.1vw, 1.85rem); margin-bottom: 1rem; line-height: 1.45; scroll-margin-top: 1.25rem; }
   @media (max-width: 600px) {
+    /* 記事名はすぐ下の見出しに出るため、画面のパンくずでは上の階層だけを見せる。 */
+    :global(.content-reading .breadcrumbs li:last-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .reading-topic { margin-bottom: .35rem; }
+    .intro { padding-bottom: 1rem; }
+    .intro .reading-lede { margin-top: .75rem; font-size: var(--type-body); line-height: 1.7; }
     .reading-choices a { grid-template-columns: 1fr; gap: .1rem; }
     .reading-table, .reading-table caption, .reading-table tbody, .reading-table tbody tr, .reading-table tbody th, .reading-table tbody td { display: block; width: 100%; }
     .reading-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

@@ -28,7 +28,7 @@ const outline = [
 
 <Base {title} {searchTitle} {description} {entity} layout="wide" shareImage={hyogoTalkPhoto}>
   <OutlineLayout links={outline} wide>
-    <PageIntro slot="intro" {title} {description} textMotion="arrive" compact>
+    <PageIntro slot="intro" {title} titleParts={[title, '明石でAIの活用事例を聞き、質問し合う交流会']} {description} textMotion="stagger" compact>
       <Fragment slot="actions">
         <SiteLink class="action" href={currentChallenge.groupUrl}>今後の開催・参加案内（Peatix） <span aria-hidden="true">↗</span></SiteLink>
         <SiteLink class="text-link" href="#community">交流会の概要を見る ↓</SiteLink>

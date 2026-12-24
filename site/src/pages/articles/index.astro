@@ -18,16 +18,12 @@ const outline = [
 ---
 
 <Base title="AI活用の読みもの" searchTitle="AI業務効率化・自動化の具体例と導入方法｜読みもの" description={description} layout="reading">
-  <OutlineLayout links={outline}>
-    <PageIntro slot="intro" title="AI活用の読みもの" {description}>
-      <div class="publishing-links">
-        <SiteLink class="text-link" href="/works/publishing/">YouTube・noteの発信へ <span aria-hidden="true">→</span></SiteLink>
-        {xProfile && <SiteLink class="text-link" href={xProfile.url} data-publication-channel={xProfile.id}>Xの投稿一覧 <span aria-hidden="true">↗</span></SiteLink>}
-      </div>
-    </PageIntro>
+  <OutlineLayout links={outline} class="article-directory">
+    <PageIntro slot="intro" title="AI活用の読みもの" description="AI導入・業務改善の進め方、業務自動化の具体例、明石・兵庫のAI活動を紹介します。" />
     <div class="content-column">
       <div id="reading-list"><ArticleList /></div>
       <PublishingFeed compact />
+      {xProfile && <p class="more-publishing"><SiteLink class="text-link" href={xProfile.url} data-publication-channel={xProfile.id}>Xの投稿一覧 <span aria-hidden="true">↗</span></SiteLink></p>}
       <PageFaq />
       <p class="bottom-link"><SiteLink href="/faq/">よくある質問を見る</SiteLink></p>
     </div>
@@ -35,6 +31,11 @@ const outline = [
 </Base>
 
 <style>
-  .publishing-links { display: flex; flex-wrap: wrap; gap: .15rem 1.25rem; }
+  .more-publishing { margin: 0 0 2rem; }
+  /* 狭い画面では「目的から探す」が目次を兼ねるため、記事までの距離を短くする。 */
+  @media (max-width: 1023px) {
+    :global(.article-directory > .page-outline) { display: none; }
+    :global(.article-directory .intro) { padding-bottom: 1.25rem; }
+  }
   #reading-list { scroll-margin-top: 1rem; }
 </style>
