@@ -10,11 +10,12 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from monitor_common import JST, write_json
-from operating_schedule import search_hours
+from operating_schedule import DAILY_HOUR, search_hours
 
 FILE = 'connections.json'
 WORK_CHROME = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode', 'copilot-web', 'google-signed-in')
 CLEAN_BROWSER = ('google', 'google-local', 'bing')
+DAILY_PROVIDERS = ('copilot-web', 'bing')
 # 本人の操作か設定変更がなければ、同じ回に繰り返しても解消しない理由。
 LIMITED = ('login', 'bot-check', 'quota', 'config', 'held')
 LABELS = {'login': 'ログイン切れ', 'bot-check': '検索サービスの本人確認', 'quota': '利用枠の上限', 'config': '接続設定の不足',
@@ -81,11 +82,12 @@ def required_action(provider, code, reason=''):
     return None
 
 
-def next_probe(now, code):
-    """次に実際の検索で確かめる時刻。設定不足は翌日、ほかは次の定点。"""
-    slots = [now.replace(hour=hour, minute=0, second=0, microsecond=0) for hour in search_hours(now.date())]
+def next_probe(now, code, provider=None):
+    """次に実際の検索で確かめる時刻。設定不足は翌日、Microsoftは1日1回の時刻、ほかは次の定点。"""
+    hours = (lambda day: (DAILY_HOUR,)) if provider in DAILY_PROVIDERS else search_hours
+    slots = [now.replace(hour=hour, minute=0, second=0, microsecond=0) for hour in hours(now.date())]
     tomorrow = now + timedelta(days=1)
-    first = tomorrow.replace(hour=search_hours(tomorrow.date())[0], minute=0, second=0, microsecond=0)
+    first = tomorrow.replace(hour=hours(tomorrow.date())[0], minute=0, second=0, microsecond=0)
     if code == 'config':
         return first
     return next((at for at in slots if at > now), first)
@@ -125,7 +127,7 @@ def derive(runs, previous=None):
                 'reason_code': code, 'reason': LABELS.get(code), 'checked_at': at,
                 'last_success_at': at if observed else before.get('last_success_at'),
                 'observed': observed, 'planned': planned, 'required_action': required_action(provider, code, reason),
-                'next_probe_at': next_probe(checked, code).isoformat() if checked else None}
+                'next_probe_at': next_probe(checked, code, provider).isoformat() if checked else None}
     return result
 
 
