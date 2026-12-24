@@ -33,6 +33,7 @@ const detailParagraphs = detailLabel ? paragraphs.slice(1) : []
   </> : visibleParagraphs.map(paragraph => <p><PhraseText text={paragraph} /></p>)}
   {extra && <p><PhraseText text={extra} /></p>}
   <slot />
+  {Astro.slots.has('actions') && <div class="page-intro-actions"><slot name="actions" /></div>}
 </div>
 
 <style>
@@ -46,4 +47,6 @@ const detailParagraphs = detailLabel ? paragraphs.slice(1) : []
   .phrase-title > span { display: inline-block; max-width: 100%; }
   .compact .phrase-title > span { display: block; }
   .intro :global(.action) { margin-top: 1rem; }
+  .page-intro-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; margin-top: 1rem; }
+  .page-intro-actions :global(.action) { margin-top: 0; }
 </style>
