@@ -41,7 +41,10 @@ AI_SURFACES = {'google_ai_overview', 'google_ai_mode', 'chatgpt_search',
                'bing_ai_summary', 'copilot', 'perplexity', 'other_ai'}
 OBSERVATION_STATUSES = {'observed', 'unavailable', 'error', 'not_observed'}
 CONDITIONS = {'service', 'language', 'region', 'device', 'session', 'mode', 'model', 'depth'}
-REOBSERVATION_KEYS = ('service', 'region', 'language', 'device', 'mode')
+REOBSERVATION_KEYS = ('service', 'region', 'language', 'device', 'mode', 'session')
+SIGNED_OUT = 'signed_out'
+# この日以降の実測は、ログインしていない画面で得たものだけを受け付ける。それより前の記録は、当時の条件のまま読める。
+SIGNED_OUT_FROM = date(2026, 12, 25)
 BASELINE_PHASES = {'before', 'after'}
 # evidence/ の下の相対パス。各部分は空・「.」・「..」でなく、区切りは / だけ（run.schema.json の snapshot と同じ）
 SNAPSHOT = re.compile(r'^evidence(/(?!\.\.?(/|$))[^/\\]+)+$')
@@ -154,6 +157,9 @@ def validate_observation(row, target, queries, sources):
     depth = condition['depth']
     require((integer(depth) and depth > 0) if is_web else depth is None, f'{key}: 観測範囲が不正')
     observed = row['status'] == 'observed'
+    if observed and datetime.fromisoformat(row['observed_at'].replace('Z', '+00:00')).date() >= SIGNED_OUT_FROM:
+        require(condition['session'] == SIGNED_OUT,
+                f'{key}: 実測はログインしていない画面で行い、session を signed_out と記録する。確かめられなければ未取得として残す')
     present, coverage = row['feature_present'], row['coverage']
     links, rank, mentioned = row['target_links'], row['target_rank'], row['mentioned']
     evidence = row['evidence_id']

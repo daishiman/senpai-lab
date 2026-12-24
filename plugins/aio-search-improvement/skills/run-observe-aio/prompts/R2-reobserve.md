@@ -12,7 +12,7 @@ R1 の条件ごとに、`phase` が `followup` の観測（観測・取得不能
 ## 完了条件
 
 - 変更が反映され再クロールされる時期を考慮し、同じ検索語・検索サービス・条件の観測を継続した。
-- 基準と同じ検索語（`query_id` は基準と同じ検索語の行）・同じ `surface` で、`service`・`region`・`language`・`device`・`mode` を基準と同じ値にして観測した。そろえられなかった条件は値をそのまま記録し、`note` にそろえられなかった理由を書いた（validate_run.py が不一致として `unmet_checks` に出す）。
+- 基準と同じ検索語（`query_id` は基準と同じ検索語の行）・同じ `surface` で、`service`・`region`・`language`・`device`・`mode` を基準と同じ値にし、`session` は必ず `signed_out` で観測した。検索語・質問ごとに新しい画面を開き、送信前と結果の採用前に未ログインの表示を確かめた。ログインや本人確認を求められたら入らず、`unavailable` と理由を残した。そろえられなかった条件は値をそのまま記録し、`note` にそろえられなかった理由を書いた（validate_run.py が不一致として `unmet_checks` に出す）。
 - 時刻（タイムゾーン付き）・結果URLと必要な範囲の証跡を残した。一般の検索ツールで得た結果は、Googleや個別AIの回答に読み替えていない。
 - 取得した証跡の写し（検索結果や AI の回答の画面・HTML）を、`{{run_json}}` と同じフォルダの `evidence/` に保存し、その資料の `sources` の `snapshot` に `evidence/` で始まる相対パスを書いた。写しは非公開の作業場所の中だけに置き、秘密や個人を識別できる値は除いた。保存できなかった資料は `snapshot` を `null` にし、理由を `pending` に書いた（写しの無い資料があるあいだ記録は `complete` にならない）。
 - 検索機能を利用できない場合は未観測として残した（`status` を `unavailable`・`error`・`not_observed` のどれかにし、観測値を `null`、`note` に理由を書いた）。

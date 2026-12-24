@@ -397,7 +397,7 @@
         "depth"
       ],
       "additionalProperties": false,
-      "description": "観測の条件。不明は unknown。再観測は service・region・language・device・mode を基準の観測とそろえる。",
+      "description": "観測の条件。不明は unknown。再観測は service・region・language・device・mode・session を基準の観測とそろえる。2026-12-25以降の実測の session は signed_out だけ。",
       "properties": {
         "service": {
           "$ref": "#/$defs/text"

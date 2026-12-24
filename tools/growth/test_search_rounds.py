@@ -20,6 +20,8 @@ def neutral_context(provider='google'):
             'initial_cookie_count':0,'cache_disabled':True,'language_requested':'ja','region_requested':'jp',
             'personalization':'disabled-requested' if provider == 'google' else 'fresh-session'}
 
+SIGNED_OUT = {'session': 'work-chrome-incognito', 'session_isolated': True, 'account': 'signed-out', 'query_confirmed': True}
+
 class SearchRoundsTest(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -101,7 +103,7 @@ class SearchRoundsTest(unittest.TestCase):
     def test_local_and_tokyo_are_planned_and_stored_separately(self):
         day = date(2026, 12, 23)
         now = datetime(2026, 12, 23, 13, tzinfo=JST)
-        with patch.object(r, 'settings', return_value=CONF), patch.object(r, 'browser_batch',return_value={}) as batches, patch.object(r, 'observe_web',return_value={}), patch.object(r, 'observe_ai',return_value={}):
+        with patch.object(r, 'settings', return_value=CONF), patch.object(r, 'browser_batch',return_value={}) as batches:
             status = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now)
         self.assertEqual(status['web_provider_queries']['google-local'],status['web_provider_queries']['google'])
         order = [call.args[2] for call in batches.call_args_list]
@@ -149,7 +151,7 @@ class SearchRoundsTest(unittest.TestCase):
         now = datetime(2026,12,23,13,tzinfo=JST)
         def batch(root,target,mode,rows,origin,config,private):
             return {'google-local-S203':'本人確認が必要です'} if mode=='google-local' else {}
-        with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch) as batches, patch.object(r,'observe_web',return_value={}), patch.object(r,'observe_ai',return_value={}):
+        with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch) as batches:
             status = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now)
         modes = [call.args[2] for call in batches.call_args_list]
         self.assertIn('google-local',modes)
@@ -166,7 +168,7 @@ class SearchRoundsTest(unittest.TestCase):
         def batch(root,target,mode,rows,origin,config,private):
             calls.append((mode,[row.get('検索ID') for row in rows]))
             return outcome(mode, sum(call[0] == mode for call in calls))
-        with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch), patch.object(r,'observe_web',return_value={}), patch.object(r,'observe_ai',return_value={}):
+        with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch):
             status = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now)
         return calls, status
 
@@ -216,7 +218,7 @@ class SearchRoundsTest(unittest.TestCase):
             def batch(root,target,mode,rows,origin,config,private):
                 calls.append((mode,[row.get('検索ID') for row in rows]))
                 return {}
-            with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch), patch.object(r,'observe_web',return_value={}), patch.object(r,'observe_ai',return_value={}):
+            with patch.object(r,'settings',return_value=CONF), patch.object(r,'browser_batch',side_effect=batch):
                 return calls, r.round_capture(r.ROOT,self.history,self.history,ORIGIN,datetime(2026,12,25,hour,tzinfo=JST))
         planned = {}
         for hour, used, unused in ((7,'google','google-local'),(13,'google-local','google'),(19,'google','google-local')):
@@ -368,7 +370,7 @@ class SearchRoundsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.ranking_goals(self.history)
 
-    def test_bing_and_copilot_have_distinct_fixed_daily_observations(self):
+    def test_bing_is_observed_once_a_day_and_providers_that_need_a_login_are_not_planned(self):
         day = date(2026, 12, 28)
         now = datetime(2026, 12, 28, 13, tzinfo=JST)
         def browser(root, target, mode, rows, origin, config, private):
@@ -377,22 +379,24 @@ class SearchRoundsTest(unittest.TestCase):
                     record = r.web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', [{'url':'https://external.example/','title':'候補'}], origin, now.isoformat())
                     record['search_context'] = neutral_context('bing')
                     write_json(target / f"bing-{row['検索ID']}.json", record)
-            if mode == 'copilot-web':
-                self.put_ai(mode, rows[0], target)
+            if mode == 'gemini-web':
+                self.put_ai(mode, rows[0], target, context=SIGNED_OUT)
+                self.put_ai(mode, rows[1], target)  # 未ログインの確認がない記録
                 return {mode:'回答の出典未確認'}
             return {}
-        with patch.object(r, 'browser_batch', side_effect=browser) as capture, patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
+        with patch.object(r, 'browser_batch', side_effect=browser) as capture:
             result = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now)
-        self.assertEqual(result['provider_questions']['copilot-web'], [*r.COPILOT_FIXED, 'Q101'])
+        self.assertEqual({call.args[2] for call in capture.call_args_list}, {'google-local', 'bing', *r.BROWSER_PROVIDERS})
+        self.assertEqual(set(result['provider_questions']), set(r.BROWSER_PROVIDERS))
+        self.assertFalse(set(result['providers']) & {'claude-web', 'copilot-web', *r.CLI_PROVIDERS})
+        self.assertNotIn('web', result['web_provider_queries'])
         self.assertEqual(result['web_provider_queries']['bing'], list(r.bing_fixed_for(day)))
-        self.assertNotIn('copilot-web', r.CLI_FALLBACK)
-        self.assertTrue(any(call.args[2] == 'bing' for call in capture.call_args_list))
         self.assertEqual(result['status'], 'partial')
         summary = r.summarize(self.history, ORIGIN, day)
         providers = {v['provider']: v for v in summary['runs'][0]['providers']}
         self.assertEqual((providers['bing']['planned'], providers['bing']['observed'], providers['bing']['role']), (5, 5, 'primary'))
-        self.assertEqual((providers['copilot-web']['planned'], providers['copilot-web']['observed'], providers['copilot-web']['role']), (4, 1, 'primary'))
-        row = next(x for x in summary['aio_quality']['groups'] if x['provider'] == 'copilot-web')
+        self.assertEqual((providers['gemini-web']['planned'], providers['gemini-web']['observed']), (len(result['questions']), 1))
+        row = next(x for x in summary['aio_quality']['groups'] if x['provider'] == 'gemini-web')
         self.assertGreater(row['planned'], 0)
         self.assertTrue(any(x['web_observations'] for x in summary['competitor_candidates']))
         # 別媒体のWebレコードをBingの観測として再利用しない。
@@ -402,6 +406,72 @@ class SearchRoundsTest(unittest.TestCase):
         write_json(folder/f'bing-{sid}.json', {**wrong, 'provider':'Google通常検索（ブラウザ実画面）'})
         self.assertIsNone(r.observed_web_record(folder/f'bing-{sid}.json', self.web[sid]))
 
+    def test_answers_without_signed_out_proof_are_never_accepted(self):
+        row = self.rows['Q305']
+        def record(context):
+            self.put_ai('gemini-web', row, self.target, context=context)
+            return r.read(self.target / 'gemini-web-Q305.json')
+        weak = [None, *({**SIGNED_OUT, key: value} for key, value in
+                        (('account','signed-in'),('session','work-chrome'),('session_isolated',False),('query_confirmed',False)))]
+        folder = r.folder_for(self.history, date(2026, 12, 25), 7)
+        folder.mkdir(parents=True)
+        path = folder / 'gemini-web-Q305.json'
+        # 状態ファイルが読めない回でも、新しい日付なら確認のない記録を受理しない。
+        for status in ({'plan_version': r.plan_version_for(date(2026, 12, 25))}, None):
+            if status:
+                write_json(folder / 'status.json', status)
+            else:
+                (folder / 'status.json').write_text('{')
+            for context in weak:
+                with self.subTest(status=status, context=context):
+                    r.retain_browser_records(folder, 'gemini-web', [row], {'records': [record(context)]})
+                    self.assertFalse(path.exists())
+                    write_json(path, record(context))
+                    self.assertFalse(r.observed_ai_record(path, row))
+                    path.unlink()
+            r.retain_browser_records(folder, 'gemini-web', [row], {'records': [record(SIGNED_OUT)]})
+            self.assertTrue(r.observed_ai_record(path, row))
+            path.unlink()
+        # 条件を変える前の回は、当時の条件で保存した記録として読める。
+        before = r.folder_for(self.history, date(2026, 12, 24), 19)
+        before.mkdir(parents=True)
+        write_json(before / 'status.json', {'plan_version': r.plan_version_for(date(2026, 12, 24))})
+        write_json(before / 'gemini-web-Q305.json', record(None))
+        self.assertTrue(r.observed_ai_record(before / 'gemini-web-Q305.json', row))
+
+    def test_signed_in_history_is_kept_but_never_mixed_with_signed_out_results(self):
+        old, new = date(2026, 12, 24), date(2026, 12, 25)
+        self.assertNotIn(r.SIGNED_OUT_VERSION, r.plan_version_for(old))
+        self.assertTrue(r.plan_version_for(new).endswith(r.SIGNED_OUT_VERSION))
+        qid = r.QUESTION_FIXED[0]
+        for day, slot, providers, context in ((old, 19, ['gemini-web', 'claude-web', 'codex'], None), (new, 7, ['gemini-web'], SIGNED_OUT)):
+            folder = r.folder_for(self.history, day, slot)
+            folder.mkdir(parents=True)
+            sids = ['S203']
+            write_json(folder / 'status.json', {'origin': ORIGIN, 'date': day.isoformat(), 'slot': slot, 'status': 'partial', 'started_at': NOW.isoformat(),
+                                                'plan_version': r.plan_version_for(day), 'questions': [qid], 'web_queries': sids, 'providers': providers,
+                                                'primary_providers': providers, 'provider_questions': {name: [qid] for name in providers},
+                                                'web_provider_queries': {'web': sids} if day == old else {}})
+            for name in providers:
+                self.put_ai(name, self.rows[qid], folder, hit=day == old, context=context)
+            if day == old:
+                write_json(folder / 'web-S203.json', r.web_result('S203', self.web['S203']['検索語'], 'web', [{'url': ORIGIN + '/', 'title': '公式'}], ORIGIN, NOW.isoformat()))
+        summary = r.summarize(self.history, ORIGIN, new)
+        self.assertEqual(summary['signed_out_since'], '2026-12-25')
+        latest = {(row['provider'], row['id']): row for row in summary['latest']}
+        self.assertEqual(set(latest), {('gemini-web', qid)})
+        self.assertEqual(len(latest['gemini-web', qid]['history']), 1)  # ログインした状態の結果を推移に混ぜない。
+        self.assertFalse(latest['gemini-web', qid]['hit'])
+        self.assertEqual({row['provider'] for row in summary['legacy_latest']}, {'gemini-web', 'claude-web', 'codex', 'web'})
+        self.assertFalse(any(row['provider'] in ('claude-web', 'codex', 'web') for row in (*summary['focus_results'], *summary['regional_results'])))
+        # 過去の回は、その回の条件で数えた件数のまま表示する。
+        run = next(row for row in summary['runs'] if row['date'] == old.isoformat())
+        self.assertEqual({row['provider']: row['observed'] for row in run['providers']}, {'gemini-web': 1, 'claude-web': 1, 'codex': 1, 'web': 1})
+        self.assertEqual({row['provider'] for row in summary['aio_quality']['groups']}, {'gemini-web'})
+        # 前後の比較からも外す。
+        pair = [row for row in r.observations(self.history, ORIGIN, new) if row['provider'] == 'gemini-web']
+        self.assertEqual(len(pair), 2)
+        self.assertEqual(list(r.repeated_misses([{**row, 'hit': False} for row in pair])), [])
     def test_focus_rejects_unknown_ids_and_wrong_targets(self):
         priority_file = self.history / 'site/src/data/search-intents.json'
         priority_file.parent.mkdir(parents=True)
@@ -456,7 +526,7 @@ class SearchRoundsTest(unittest.TestCase):
         with patch.object(r, 'supplemental_plan', return_value=([], [])):
             self.assertIsNone(r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now.replace(hour=19)))
         regular.joinpath('status.json').unlink()
-        with patch.object(r, 'browser_batch', return_value={}), patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
+        with patch.object(r, 'browser_batch', return_value={}):
             recovered = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now.replace(hour=19))
         self.assertEqual((recovered['slot'], recovered['mode'], recovered['plan_version']), (19, 'catchup', r.plan_version_for(day)))
         self.assertEqual(recovered['questions'], r.plan(r.ROOT, day, 13)[0])
@@ -473,7 +543,7 @@ class SearchRoundsTest(unittest.TestCase):
         regular = r.folder_for(self.history, day, 13)
         regular.mkdir(parents=True)
         write_json(regular / 'status.json', {'status': 'ok'})
-        with patch.object(r, 'supplemental_plan', return_value=([], ['S203'])), patch.object(r, 'browser_batch', return_value={}), patch.object(r, 'observe_web', return_value={}), patch.object(r, 'observe_ai', return_value={}):
+        with patch.object(r, 'supplemental_plan', return_value=([], ['S203'])), patch.object(r, 'browser_batch', return_value={}):
             record = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, tzinfo=JST))
         self.assertEqual(record['mode'], 'supplemental')
         self.assertEqual(record['web_queries'], ['S203'])
@@ -483,29 +553,26 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertTrue(summary['runs'][0]['active'])
 
     @patch('operating_schedule.SEARCH_DAILY_FROM', date(2026, 12, 28))
-    def test_supplemental_limits_transient_unfulfilled_primary_and_fallback(self):
+    def test_supplemental_limits_transient_unfulfilled_observations(self):
         day = date(2026, 12, 28)
         regular = {'status': 'partial', 'questions': ['Q308', 'Q305', 'Q265'], 'web_queries': ['S203','S204','S135'],
-                   'failures': {'google': 'TimeoutError', 'grok-web': '接続が一時失敗', 'claude-web': '本人確認とログインが必要'}}
+                   'failures': {'google': 'TimeoutError', 'grok-web': '接続が一時失敗', 'chatgpt-web': 'ログインを求められたため、検索しませんでした'}}
         with patch.object(r, 'observations', return_value=iter([])), \
-             patch.object(r, 'observed_web_record', side_effect=lambda path, row: path.name == 'web-S203.json'), \
-             patch.object(r, 'reusable', side_effect=lambda path, row: path.name == 'grok-Q305.json'):
+             patch.object(r, 'observed_web_record', side_effect=lambda path, row: path.name == 'google-S203.json'), \
+             patch.object(r, 'observed_ai_record', side_effect=lambda path, row: path.name == 'grok-web-Q305.json'):
             qids, sids = r.supplemental_plan(self.history, ORIGIN, day, regular=regular)
         self.assertEqual(set(qids), {'Q308', 'Q265'})
         self.assertEqual(set(sids), {'S204','S135'})
         folder = r.folder_for(self.history, day, 13); folder.mkdir(parents=True)
-        regular['failures'].update({'google': '本人確認が必要', 'claude-Q308': '利用枠上限'})
+        regular['failures']['google'] = '本人確認が必要'
         write_json(folder / 'status.json', regular)
-        with patch.object(r, 'supplemental_plan', return_value=(['Q308'], ['S203'])), \
-             patch.object(r, 'browser_batch', return_value={}) as browser, patch.object(r, 'observe_web', return_value={}), \
-             patch.object(r, 'observe_ai', return_value={}) as cli:
+        with patch.object(r, 'supplemental_plan', return_value=(['Q308'], ['S203'])), patch.object(r, 'browser_batch', return_value={}) as browser:
             status = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, tzinfo=JST))
-        self.assertEqual(set(status['blocked_providers']), {'google','google-local','claude-web','claude'})
-        self.assertFalse(any(call.args[2] in ('google','claude-web') for call in browser.call_args_list))
-        self.assertFalse(any(call.args[0] == 'claude' for call in cli.call_args_list))
+        # ログインを求められた媒体へは、同じ日に送り直さない。
+        self.assertEqual(set(status['blocked_providers']), {'google','google-local','chatgpt-web'})
+        self.assertFalse({call.args[2] for call in browser.call_args_list} & {'google','google-local','chatgpt-web'})
         self.assertNotIn('google', status['web_provider_queries'])
         self.assertNotIn('google-local', status['web_provider_queries'])
-
     def test_focus_resolution_and_recognition_policy_share_catalog(self):
         self.assertEqual(r.focus_for('S138')['focus']['purpose'], 'recognition')
         self.assertNotIn('S138', r.BUYER_WEB_IDS)
@@ -663,22 +730,6 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(candidates_for_observation(found), [])
         self.assertEqual(len(candidates_for_observation({**found, 'web_sources': [{k: v for k, v in sources[0].items() if k != 'page_confirmed'}]})), 1)
 
-    def test_raw_web_results_use_executed_query_only(self):
-        events = [
-            {'message':{'content':[{'type':'tool_use','id':'a','name':'WebSearch','input':{'query':'明石 AI 研修'}},
-                                    {'type':'tool_use','id':'b','name':'WebSearch','input':{'query':'別の検索'}}]}},
-            {'message':{'content':[{'type':'tool_result','tool_use_id':'a','content':'Web search results\nLinks: [{"title":"研修","url":"https://senpai-lab.com/services/training/"}]\nその他'},
-                                    {'type':'tool_result','tool_use_id':'b','content':'Links: [{"title":"別","url":"https://other.example"}]'},
-                                    {'type':'tool_result','tool_use_id':'a','is_error':True,'content':'Links: []'}]}}
-        ]
-        links = r.claude_links('\n'.join(map(json.dumps,events)),['明石 AI 研修'])
-        result = r.web_result('S041','明石 AI 研修','web',links['明石 AI 研修']+[None,{'url':'javascript:bad'},{'url':'http://[bad'}],ORIGIN,NOW.isoformat())
-        self.assertEqual((result['status'],result['first_position'],result['displayed_source_count']),('observed',1,1))
-        self.assertTrue(r.official('https://www.senpai-lab.com/',ORIGIN))
-        self.assertFalse(r.official('https://senpai-lab.com.example/',ORIGIN))
-        self.assertEqual(r.web_result('S041','q','web',[],ORIGIN,NOW.isoformat())['official_link_observed'],None)
-        self.assertEqual(r.claude_links('not json\n'+json.dumps({'message':{'content':[{'type':'tool_result','tool_use_id':'a','content':'Links: bad'}]}}),['q']),{})
-
     def test_subscription_gate(self):
         with patch.object(r.shutil,'which',return_value='/bin/cli'):
             self.assertFalse(r.allowed('claude',{})[0])
@@ -697,48 +748,10 @@ class SearchRoundsTest(unittest.TestCase):
         with patch.object(r.shutil,'which',return_value=None):
             self.assertFalse(r.allowed('codex',CONF)[0])
 
-    def put_ai(self, provider, row, target, hit=False):
-        record = {**row,'AI':provider,'取得状態':'取得成功','検索状態':'確認済み','取得終了':NOW.isoformat(),
+    def put_ai(self, provider, row, target, hit=False, context=None):
+        record = {**row,**({'search_context':context} if context else {}),'AI':provider,'取得状態':'取得成功','検索状態':'確認済み','取得終了':NOW.isoformat(),
                   '回答':'候補 https://senpai-lab.com/services/training/' if hit else '候補 https://example.com/'}
         write_json(target/f"{provider}-{row['質問ID']}.json",record)
-
-    def test_ai_records_resume_and_stop(self):
-        self.put_ai('claude',self.rows['Q221'],self.target)
-        write_json(self.target/'claude-Q222.json',{'取得状態':'取得失敗'})
-        with patch.object(r,'allowed',return_value=(True,'確認済み')),patch.object(r,'observe',side_effect=lambda provider,row,target,*args,**kw:self.put_ai(provider,row,target)) as observe:
-            self.assertEqual(r.observe_ai('claude',[self.rows['Q221'],self.rows['Q222']],self.target,CONF),{})
-            self.assertEqual(observe.call_count,1)
-            self.assertTrue((self.target/'attempts/claude-Q222.json').is_file())
-        with patch.object(r,'allowed',return_value=(False,'上限')),patch.object(r,'observe') as observe:
-            self.assertIn('Q223',r.observe_ai('claude',[self.rows['Q223']],self.target,CONF))
-            observe.assert_not_called()
-
-    def test_web_batches_preserve_actual_links(self):
-        row=self.web['S041']
-        def run(*args,**kwargs):
-            events=[{'message':{'content':[{'type':'tool_use','id':'a','name':'WebSearch','input':{'query':row['検索語']}}]}},
-                    {'message':{'content':[{'type':'tool_result','tool_use_id':'a','content':'Links: [{"title":"a","url":"https://example.com/"}]'}]}}]
-            return SimpleNamespace(returncode=0,stdout='\n'.join(map(json.dumps,events)))
-        with patch.object(r,'allowed',return_value=(True,'確認済み')),patch.object(r.subprocess,'run',side_effect=run):
-            self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
-            recorded=r.read(self.target/'web-S041.json')
-            self.assertFalse(recorded['official_link_observed'])
-            self.assertEqual((recorded['requested_model'],recorded['reasoning_effort']),('sonnet','low'))
-            self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
-            # 同じIDで異なる検索語の原記録は再利用せず、退避して取得し直す。
-            path = self.target / 'web-S041.json'
-            write_json(path, {**recorded, 'query': '旧検索語'})
-            self.assertEqual(r.observe_web([row],self.target,CONF,ORIGIN,NOW),{})
-            self.assertEqual(r.read(self.target / 'attempts/web-S041.json')['query'], '旧検索語')
-            self.assertEqual(r.read(path)['query'], row['検索語'])
-            # 過去のIDを保ったまま、同じ検索語は一度の検索で複数IDに記録する。
-            path.unlink()
-            self.assertEqual(r.observe_web([row, {**row, '検索ID': 'S999'}],self.target,CONF,ORIGIN,NOW),{})
-            self.assertEqual(r.read(path)['results'], r.read(self.target / 'web-S999.json')['results'])
-        with patch.object(r,'allowed',return_value=(False,'利用待ち')):
-            self.assertIn('web',r.observe_web([self.web['S044']],self.target,CONF,ORIGIN,NOW))
-        with patch.object(r,'allowed',return_value=(True,'確認済み')),patch.object(r.subprocess,'run',return_value=SimpleNamespace(returncode=1)):
-            self.assertIn('web',r.observe_web([self.web['S044']],self.target,CONF,ORIGIN,NOW))
 
     def test_browser_batch_only_verified_records(self):
         def browser(cmd,**kwargs):
@@ -795,18 +808,20 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertTrue(r.reusable(path,row))
 
     def test_round_and_summary_partial_and_candidates(self):
-        def ai(provider,rows,target,config):
-            for row in rows:
-                if provider=='claude':
-                    self.put_ai(provider,row,target)
-            return {} if provider=='claude' else {'Q287':'利用枠'}
-        def web(rows,target,config,origin, now):
-            for row in rows:
-                write_json(target/f"web-{row['検索ID']}.json",r.web_result(row['検索ID'],row['検索語'],'web',[{'title':'a','url':'https://example.com'}],origin,now.isoformat()))
-            return {}
+        def browser(root,target,mode,rows,origin,config,private):
+            if mode=='gemini-web':
+                for row in rows:
+                    self.put_ai(mode,row,target)
+                return {}
+            if mode=='google':
+                for row in rows:
+                    record=r.web_result(row['検索ID'],row['検索語'],mode,[{'title':'a','url':'https://example.com'}],origin,NOW.isoformat())
+                    write_json(target/f"{mode}-{row['検索ID']}.json",{**record,'search_context':neutral_context()})
+                return {}
+            return {mode:'回答完了を確認できません'}
         def save(path,value):
             write_json(path,value)
-        with patch.object(r,'settings',return_value=CONF),patch.object(r,'observe_ai',side_effect=ai),patch.object(r,'observe_web',side_effect=web),patch.object(r,'browser_batch',return_value={'google':'本人確認'}),patch.object(r,'save',side_effect=save):
+        with patch.object(r,'settings',return_value=CONF),patch.object(r,'browser_batch',side_effect=browser),patch.object(r,'save',side_effect=save):
             for hour in (7,13):
                 status=r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW.replace(hour=hour))
                 self.assertEqual(status['status'],'partial')
@@ -819,14 +834,14 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(len(result['plan']['web_queries']),len(r.MONITORED_WEB_IDS))
         self.assertTrue(any(x['id']=='S137' and len(x['history'])==2 for x in result['latest']))
         self.assertTrue(all(row['active'] for row in result['runs']))
-        regional = next(row for row in result['regional_results'] if row['region']=='明石' and row['provider']=='web')
+        regional = next(row for row in result['regional_results'] if row['region']=='明石' and row['provider']=='google')
         self.assertGreater(regional['unlisted'],0)
         self.assertEqual(regional['rank_checked'],0)
         self.assertIsNone(regional['top'])
-        focus = [row for row in result['focus_results'] if row['provider']=='claude' and row['path']=='/services/workflows/'][0]
+        focus = [row for row in result['focus_results'] if row['provider']=='gemini-web' and row['path']=='/services/workflows/'][0]
         self.assertGreater(focus['observed'], 0)
         self.assertEqual((focus['hits'], focus['target_hits'], focus['target_unconfirmed'], focus['first']), (0, 0, 0, 0))
-        missing = next(row for row in result['focus_results'] if row['provider']=='gemini' and row['path']=='/services/workflows/')
+        missing = next(row for row in result['focus_results'] if row['provider']=='grok-web' and row['path']=='/services/workflows/')
         self.assertEqual((missing['observed'], missing['hits'], missing['first']), (0, None, None))
         ready={ORIGIN+'/services/training/':'2026-12-18T07:00:00+09:00'}
         analysis={'scopes':{'ga4':{'current':{'pages':{'/services/training/': [10,2]},'sessions':20}}},'opportunities':[],'traffic':[]}
@@ -856,76 +871,30 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready),[])
         self.assertIsNone(r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW.replace(hour=6)))
 
-    def test_retry_keeps_fallback_when_primary_or_google_recovers(self):
-        folder=r.folder_for(self.history,DAY,19)
+    def test_retry_keeps_saved_records_and_sends_only_the_missing_ones(self):
+        day, now = date(2026, 12, 25), datetime(2026, 12, 25, 7, 30, tzinfo=JST)
+        questions, queries = r.plan(r.ROOT, day, 7)
+        folder = r.folder_for(self.history, day, 7)
         folder.mkdir(parents=True)
-        questions, queries=['Q305','Q287'],['S139','S041']
-        write_json(folder/'status.json',{'origin':ORIGIN,'date':DAY.isoformat(),'slot':19,'status':'partial',
-                                         'started_at':NOW.isoformat(),'plan_version':r.PLAN_VERSION,
-                                         'questions':questions,'web_queries':queries,
-                                         'provider_questions':{'codex':questions},
-                                         'web_provider_queries':{'google':queries,'web':queries},
-                                         'providers':['codex'],'primary_providers':list(r.BROWSER_PROVIDERS)})
-        kept=[]
-        for qid in questions:
-            self.put_ai('codex',self.rows[qid],folder)
-            path=folder/f'codex-{qid}.json'
-            record=json.loads(path.read_text())
-            record['回答']='保持する補完 '+qid
-            write_json(path,record)
-            kept.append(path.name)
-        for sid in queries:
-            row=self.web[sid]
-            record=r.web_result(sid,row['検索語'],'web',[{'title':'保持','url':'https://example.com/kept'}],ORIGIN,NOW.isoformat())
-            record['marker']='keep-'+sid
-            write_json(folder/f'web-{sid}.json',record)
-            kept.append(f'web-{sid}.json')
-        before={name:(folder/name).read_text() for name in kept}
-
-        def browser(root,target,mode,rows,origin,config,private):
-            if mode=='google':
-                row=next(row for row in rows if row['検索ID']=='S139')
-                write_json(target/'google-S139.json',{**r.web_result(row['検索ID'],row['検索語'],'google',[{'title':'公式','url':'https://senpai-lab.com/'}],origin,NOW.isoformat()), 'search_context':neutral_context()})
-            if mode=='chatgpt-web':
-                row=next(row for row in rows if row['質問ID']=='Q305')
-                self.put_ai('chatgpt-web',row,target,hit=True)
-            return {}
-
-        with patch.object(r,'settings',return_value=CONF), \
-             patch.object(r,'save',side_effect=lambda path,value: write_json(path,value)), \
-             patch.object(r,'browser_batch',side_effect=browser), \
-             patch.object(r,'observe_ai',return_value={}) as observe_ai, \
-             patch.object(r,'observe_web',return_value={}) as observe_web:
-            status=r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW,hour=19,retry_missing=True)
-        sent={call.args[0]:{row['質問ID'] for row in call.args[1]} for call in observe_ai.call_args_list}
-        self.assertNotIn('codex',sent)
-        self.assertEqual(sent['gemini'],set(questions))
-        observe_web.assert_not_called()
-        self.assertEqual(status['provider_questions']['codex'],questions)
-        self.assertEqual(status['provider_questions']['chatgpt-web'],questions)
-        self.assertEqual(status['web_provider_queries']['web'],queries)
-        self.assertEqual(status['web_provider_queries']['google'],queries)
-        for name,text in before.items():
-            self.assertEqual((folder/name).read_text(),text)
-            self.assertFalse((folder/'attempts'/name).exists())
-        found={(row['provider'],row['id']) for row in r.observations(self.history,ORIGIN,DAY)}
-        self.assertTrue({('codex','Q305'),('codex','Q287'),('web','S139'),('web','S041'),('chatgpt-web','Q305'),('google','S139')}<=found)
-
-    def test_ai_stops_after_two_timeouts_in_a_row_only(self):
-        rows = [self.rows[qid] for qid in ('Q221', 'Q222', 'Q223', 'Q224')]
-        def run(outcomes):
-            pending, target = iter(outcomes), self.history / f'ai-{len(outcomes)}-{outcomes[1]}'
-            target.mkdir()
-            def observe(provider, row, folder, *args, **kwargs):
-                if next(pending):
-                    self.put_ai(provider, row, folder)
-                else:
-                    write_json(folder / f"{provider}-{row['質問ID']}.json", {'取得状態': '取得失敗', '失敗理由': '制限時間内に回答を取得できません'})
-            with patch.object(r, 'allowed', return_value=(True, '確認済み')), patch.object(r, 'observe', side_effect=observe) as calls:
-                return list(r.observe_ai('grok', rows, target, CONF)), calls.call_count
-        self.assertEqual(run([False, False, True, True]), (['Q221', 'Q222'], 2))
-        self.assertEqual(run([False, True, False, True]), (['Q221', 'Q223'], 4))
-
+        write_json(folder/'status.json',{'origin':ORIGIN,'date':day.isoformat(),'slot':7,'status':'partial','started_at':now.isoformat(),
+                                         'plan_version':r.plan_version_for(day),'questions':questions,'web_queries':queries,
+                                         'web_provider_queries':{'google':queries},'providers':list(r.BROWSER_PROVIDERS)})
+        self.put_ai('gemini-web', self.rows[questions[0]], folder, context=SIGNED_OUT)
+        kept = folder / f'gemini-web-{questions[0]}.json'
+        before, sent = kept.read_text(), {}
+        def run(cmd, **kwargs):
+            mode = cmd[cmd.index('--provider') + 1]
+            sent.setdefault(mode, []).extend(row.get('質問ID') or row['検索ID'] for row in json.loads(Path(cmd[cmd.index('--input') + 1]).read_text()))
+            write_json(Path(cmd[cmd.index('--output') + 1]), {'status': 'partial', 'records': [], 'detail': '回答完了を確認できません'})
+            return SimpleNamespace(returncode=0)
+        with patch.object(r,'settings',return_value=CONF), patch.object(r.subprocess,'run',side_effect=run):
+            status = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now,hour=7,retry_missing=True)
+        self.assertEqual(set(sent), {'google', *r.BROWSER_PROVIDERS})
+        self.assertEqual(sent['gemini-web'], questions[1:])
+        self.assertEqual(sent['chatgpt-web'], questions)
+        self.assertEqual(kept.read_text(), before)
+        self.assertEqual(status['attempt_count'], 2)
+        self.assertIn(f'Web版AI 1/{len(questions) * len(r.BROWSER_PROVIDERS)}', status['detail'])
     def test_incognito_context_requires_isolation_and_signed_out(self):
         base = {'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True, 'query_confirmed': True,
                 'language_requested': 'ja', 'region_requested': 'jp', 'personalization': 'disabled-requested'}

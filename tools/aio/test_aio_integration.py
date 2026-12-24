@@ -543,9 +543,9 @@ class AioObserveTest(AioFixture):
 
 
 class AioMainTest(AioFixture):
-    def call_main(self, *argv, which="/usr/bin/fake"):
+    def call_main(self, *argv, which="/usr/bin/fake", flags=(aio.SIGNED_IN_FLAG,)):
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(sys, "argv", ["aio調査.py", "--質問", str(self.questions), *argv]), \
+        with patch.object(sys, "argv", ["aio調査.py", *flags, "--質問", str(self.questions), *argv]), \
                 patch.object(aio.shutil, "which", return_value=which), redirect_stdout(out), redirect_stderr(err):
             try:
                 code = aio.main()
@@ -574,6 +574,13 @@ class AioMainTest(AioFixture):
                     self.assertIn(message, err)
             observe.assert_not_called()
         self.assertFalse((self.root / "new").exists() and any((self.root / "new").iterdir()))
+
+    def test_signed_in_survey_needs_explicit_flag(self):
+        with patch.object(aio, "observe", side_effect=AssertionError("観測を開始しました")):
+            code, _, err = self.call_main("--出力", str(self.root / "new"), "--ai", "codex", flags=())
+        self.assertEqual(code, 2)
+        self.assertIn("検索の観測には使いません", err)
+        self.assertFalse((self.root / "new").exists())
 
     def test_argparse_rejects_unknown_provider_and_parallelism(self):
         for argv in (["--出力", "x", "--ai", "chatgpt"], ["--出力", "x", "--並列", "4"], []):
@@ -614,6 +621,7 @@ class AioMainTest(AioFixture):
             self.assertEqual(command[command.index("-c") + 1], str(self.output.resolve()))
             child = shlex.split(command[-1])
             self.assertEqual(child[:2], [sys.executable, str(HERE / "aio調査.py")])
+            self.assertIn(aio.SIGNED_IN_FLAG, child)
             self.assertEqual(child[child.index("--ai") + 1], provider)
             self.assertEqual(child[child.index("--出力") + 1], str(self.output.resolve()))
             self.assertEqual(child[-2:], ["--対象", "Q02"])

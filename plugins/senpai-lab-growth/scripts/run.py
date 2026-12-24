@@ -646,21 +646,14 @@ def main():
     article_blocked = (stages.get('article') or {}).get('status') in BROKEN | {AWAITING_OWNER}
     from search_rounds import settings as cycle_settings
     cycle_enabled = cycle_settings(PRIVATE).get('enabled') is True
-    ready = True
-    if plan['observation'] and cycle_enabled:
-        remember(ledger_path, stages, 'observation', 'not_applicable', '日次検索ジョブへ移行済み')
-    elif plan['observation']:
-        from aio_observations import observe_week
-        ready = bool(observe_week(root, HISTORY, origin, end, prepare_only=preparation))
-        if preparation:
-            remember(ledger_path, stages, 'observation', 'ok' if ready else 'prepared', '準備モードで観測を待機' if not ready else '観測済み')
-        else:
-            remember(ledger_path, stages, 'observation', 'ok' if ready else 'incomplete', 'AIO検索の確認が未完了' if not ready else '観測済み')
+    if plan['observation']:
+        # AIコマンドは契約アカウントのログインで動くため、検索の観測には使わない。
+        remember(ledger_path, stages, 'observation', 'not_applicable', '検索の観測は、ログインなしの定点検索だけで行う')
     if plan['improvement'] and cycle_enabled:
         remember(ledger_path, stages, 'improvement', 'not_applicable', '1日1回の統合改善ジョブへ移行済み')
     elif plan['improvement']:
         from improve import run
-        hold = preparation or not ready
+        hold = preparation
         caught = None
         try:
             run(origin, end, prepare_only=hold, analysis_end=search_end, ga_end=now.date() - timedelta(days=1))

@@ -8,13 +8,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from knowledge import ROOT, save
-from ai_review import included_allowance, subscription_env
-from public_checks import public_check
 from aio_quality import evaluate, coverage_for, urls_in as answer_urls, is_official as official
 from aio_quality_review import apply_recorded_review
 
 sys.path.insert(0, str(ROOT / 'tools/aio'))
-from aio調査 import observe, read_questions, BUYER_QUESTION_IDS
+from aio調査 import read_questions, BUYER_QUESTION_IDS
 
 
 QUESTION_ROUTES = {
@@ -113,9 +111,6 @@ QUESTION_ROUTES = {
     'Q308': '/',
     'Q309': '/services/workflows/',
 }
-# 現行の依頼先探索。旧質問は同一条件での過去記録照合用に保持する。
-FIXED = ('Q265', 'Q287')
-MAX_ATTEMPTS = 2
 OBSERVATION_FILE = re.compile(r'^codex-Q\d+\.json$')
 
 
@@ -154,9 +149,6 @@ def reusable(path, question=None):
     return True
 
 
-ARCHIVED_ATTEMPT = re.compile(r'^(Q\d+)\.attempt-\d+(?:-\d+)?\.json$')
-
-
 def free_name(folder, name):
     """退避先に同じ名前があれば番号を足す。path.replace は既存のファイルを黙って上書きするため。"""
     target = folder / name
@@ -165,118 +157,6 @@ def free_name(folder, name):
         target = folder / f'{Path(name).stem}-{count}{Path(name).suffix}'
         count += 1
     return target
-
-
-def attempts_on_disk(folder):
-    """状態記録が読めないときの試行回数の下限。観測ファイルと退避した試行を質問ごとに数える。"""
-    counts = {}
-    for path in folder.glob('codex-Q*.json'):
-        if OBSERVATION_FILE.fullmatch(path.name):
-            identifier = path.name[len('codex-'):-len('.json')]
-            counts[identifier] = counts.get(identifier, 0) + 1
-    for path in (folder / 'attempts').glob('Q*.attempt-*.json'):
-        matched = ARCHIVED_ATTEMPT.fullmatch(path.name)
-        if matched:
-            counts[matched.group(1)] = counts.get(matched.group(1), 0) + 1
-    return counts
-
-
-def stored_attempts(status_file, origin):
-    """試行回数と、既存の観測をこの対象サイトの回答として再利用できるかを返す。
-
-    - 同じ対象サイト: 記録した試行回数を引き継ぐ（公開確認の失敗では消さない）。
-    - 別の対象サイト: 試行回数は新しいサイトで数え直し、既存の観測は再利用しない。
-    - 状態記録が無いのに観測がある: どのサイトの回答か確かめられないので再利用しない。試行の記録も無いので0から数える。
-    - 状態記録が壊れている・対象サイトが無い: 再利用しない。試行回数はディスクに残った試行との大きい方にして、
-      記録が壊れても再試行の上限（MAX_ATTEMPTS）を超えないようにする。
-    """
-    folder = status_file.parent
-    current = load_json(status_file)
-    recorded = current.get('attempts') if current is not None else None
-    attempts = dict(recorded) if isinstance(recorded, dict) else {}
-    if current is not None and current.get('origin') == origin:
-        return attempts, True
-    if current is not None and isinstance(current.get('origin'), str) and current.get('origin'):
-        return {}, False
-    if not status_file.exists():
-        return {}, not any(OBSERVATION_FILE.fullmatch(path.name) for path in folder.glob('codex-Q*.json'))
-    for identifier, count in attempts_on_disk(folder).items():
-        try:
-            known = int(attempts.get(identifier) or 0)
-        except (TypeError, ValueError):
-            known = 0
-        attempts[identifier] = max(known, count)
-    return attempts, False
-
-
-def quarantine_observations(folder):
-    """対象サイトを確かめられない観測と状態記録を、候補集計が読むファイル名の外へ移す（消さずに残す）。"""
-    if not folder.is_dir():
-        return
-    dest = folder / 'attempts'
-    dest.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for path in sorted(folder.glob('codex-Q*.json')):
-        if not OBSERVATION_FILE.fullmatch(path.name):
-            continue
-        path.replace(free_name(dest, f'superseded-{path.name}'))
-    status_file = folder / 'status.json'
-    if status_file.is_file():
-        status_file.replace(free_name(dest, 'superseded-status.json'))
-
-
-def observe_week(root, history, origin, end, *, prepare_only):
-    folder = history / 'aio' / end.isoformat()
-    status_file = folder / 'status.json'
-    if prepare_only:
-        if not status_file.is_file():
-            save(status_file, {'status': 'pending', 'origin': origin, 'detail': '費用条件または準備モードのためAIO自動観測を待機'})
-        return False
-    attempts, same_site = stored_attempts(status_file, origin)
-    if not same_site:
-        quarantine_observations(folder)
-    # 未公開のサイトへの未言及をAIOの成績にしない。試行回数は残す。
-    config = json.loads((root / 'site/src/data/site.json').read_text())
-    check, live = public_check(origin, False, config)
-    if not live or check.status != 'ok':
-        save(status_file, {'status': 'pending', 'origin': origin, 'detail': '本番URLの公開・検索取得を確認できるまで観測を待機', 'attempts': attempts})
-        return False
-    rows = questions(root)
-    rotating = sorted((set(rows) & BUYER_QUESTION_IDS) - set(FIXED))
-    selected = [*FIXED, rotating[(end.toordinal() // 7) % len(rotating)]] if rotating else list(FIXED)
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    capped = False
-    for identifier in selected:
-        path = folder / f'codex-{identifier}.json'
-        if same_site and reusable(path, rows[identifier]):
-            continue
-        try:
-            done = int(attempts.get(identifier) or 0)
-        except (TypeError, ValueError):
-            done = 0
-        if done >= MAX_ATTEMPTS:
-            capped = True
-            continue
-        allowed, reason = included_allowance()
-        if not allowed:
-            save(status_file, {'status': 'pending', 'origin': origin, 'detail': reason, 'questions': selected, 'attempts': attempts})
-            return False
-        attempts[identifier] = done + 1
-        save(status_file, {'status': 'pending', 'origin': origin, 'detail': '観測を開始', 'questions': selected, 'attempts': attempts})
-        if path.exists():
-            # codex-Q*.json に一致する名前だと、候補集計と施策の観測集計が退避ファイルまで読む。
-            archive = folder / 'attempts'
-            archive.mkdir(parents=True, exist_ok=True, mode=0o700)
-            path.replace(free_name(archive, f'{identifier}.attempt-{attempts[identifier]}.json'))
-        try:
-            # 通常のサブスク利用枠のみ。観測の検索・回答取得は既存のAIO実装を再利用。
-            observe('codex', rows[identifier], folder, 165, env=subscription_env())
-        except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
-            pass
-    confirmed = sum(reusable(folder / f'codex-{identifier}.json', rows[identifier]) for identifier in selected)
-    complete = confirmed == len(selected) and not capped
-    save(status_file, {'status': 'ok' if complete else 'incomplete', 'origin': origin,
-                       'detail': f'AIO検索確認 {confirmed}/{len(selected)}件', 'questions': selected, 'attempts': attempts})
-    return complete
 
 
 def evidence(record, question, origin, history=None):
@@ -296,7 +176,6 @@ def evidence(record, question, origin, history=None):
     return {'provider': record.get('AI'), 'question': question['質問'], 'question_id': question['質問ID'],
             'target_cited': cited, 'official_urls': official_urls[:8], 'answer': answer[:6000], 'quality': quality,
             **({'official_hit': bool(official_urls)} if question['質問ID'] in BUYER_QUESTION_IDS else {})}
-
 
 
 def candidates(history, end, origin):

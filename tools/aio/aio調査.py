@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""同一の公開質問を、新規会話・tmuxセッション別に観測する。"""
+"""同一の公開質問を、AIのコマンドへ新規会話で送る参考調査。
+
+契約アカウントのログインで動くため、検索の定点観測・順位・前後比較には使わない。
+定点観測は、ログインしていない画面で行う search_rounds.py だけで行う。
+"""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +21,8 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent
 PROVIDERS = ("claude", "grok", "gemini", "codex")
-# 定点検索には各CLIの軽量・標準高速モデルを使う。制作・品質評価の設定とは独立。
+SIGNED_IN_FLAG = "--ログインありの参考調査"
+# 参考調査には各CLIの軽量・標準高速モデルを使う。制作・品質評価の設定とは独立。
 SEARCH_MODELS = {
     "claude": "sonnet", "grok": "grok-4.7-build-fast",
     "gemini": "gemini-2.5-flash", "codex": "gpt-6-luna",
@@ -231,8 +236,12 @@ def main():
     parser.add_argument("--ai", nargs="+", choices=PROVIDERS, default=["claude", "grok", "codex"])
     parser.add_argument("--並列", type=int, default=2, choices=range(1, 4))
     parser.add_argument("--制限秒", type=int, default=165)
+    parser.add_argument(SIGNED_IN_FLAG, action="store_true", help="ログインで動く参考調査だと承知して実行する。付けなければ動かない。")
     args = parser.parse_args()
     try:
+        if not args.ログインありの参考調査:
+            raise ValueError("AIのコマンドは契約アカウントのログインで動くため、検索の観測には使いません。"
+                             f"参考調査として動かす場合だけ {SIGNED_IN_FLAG} を付けてください。")
         questions = read_questions(args.質問, args.対象)
         output = args.出力.resolve()
         if args.制限秒 < 1 or len(set(args.ai)) != len(args.ai):
@@ -268,7 +277,7 @@ def launch(args, output):
     selections = ["--対象", *args.対象] if args.対象 else []
     for name, provider in zip(names, args.ai):
         command = shlex.join([
-            sys.executable, str(Path(__file__).resolve()), "--出力", str(output), "--ai", provider,
+            sys.executable, str(Path(__file__).resolve()), SIGNED_IN_FLAG, "--出力", str(output), "--ai", provider,
             "--質問", str(args.質問.resolve()), "--並列", str(args.並列),
             "--制限秒", str(args.制限秒), *selections,
         ])

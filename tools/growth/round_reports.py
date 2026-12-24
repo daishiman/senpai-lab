@@ -1,6 +1,6 @@
 """各回の「掲載結果・前回との差・判断・今後の方針」を、保存済みの観測と判断の記録からまとめる。
 
-方針は記録された状態から決め、記録にない予定や効果は書かない。条件の違う結果（東京指定と位置指定なし、媒体の違い）は比べない。
+方針は記録された状態から決め、記録にない予定や効果は書かない。条件の違う結果（東京指定と位置指定なし、媒体の違い、ログインの有無）は比べない。
 """
 from datetime import timedelta
 
@@ -15,12 +15,19 @@ AI_GROUPS = tuple((name, (name,)) for name in GROUPS[-1][1])
 SEARCH_GROUPS = ('google', 'google-local', 'bing')
 
 
+def _condition(row):
+    """差を比べてよい観測の条件。AIはログインの有無、Google検索は指定した場所も同じものに限る。"""
+    context = row.get('search_context') or {}
+    signed_out = row['provider'] in SEARCH_GROUPS or context.get('account') == 'signed-out'
+    return row['provider'], row['id'], signed_out, context.get('city_requested')
+
+
 def _results(run, rows, rank, groups=GROUPS):
     """この回で予定した媒体ごとの掲載数と、同じ媒体・同じ質問の直前の観測との差。取得0件は掲載0件と区別してNoneにする。"""
     at = (run['date'], run['slot'])
     before = {}
     for row in sorted((r for r in rows if (r['date'], r['slot']) < at), key=lambda r: (r['date'], r['slot'])):
-        before[row['provider'], row['id']] = row
+        before[_condition(row)] = row
     planned = {row['provider']: row['planned'] for row in run['providers']}
     results = []
     for group, providers in groups:
@@ -28,7 +35,7 @@ def _results(run, rows, rank, groups=GROUPS):
         if not expected:
             continue
         found = [r for r in rows if (r['date'], r['slot']) == at and r['provider'] in providers]
-        pairs = [(before[r['provider'], r['id']], r) for r in found if (r['provider'], r['id']) in before]
+        pairs = [(before[_condition(r)], r) for r in found if _condition(r) in before]
         moves = [(rank(old), rank(new)) for old, new in pairs if old['hit'] and new['hit']]
         moves = [(old, new) for old, new in moves if old and new]
         results.append({

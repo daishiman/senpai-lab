@@ -1144,7 +1144,7 @@ def search_recovery_candidate(cycle, day):
     if missing := incomplete(latest):
         return item('search-observation-recovery', 'operations', '検索観測の一次媒体を再確認する',
                     f'直近の定点観測 {latest["date"]} {latest.get("slot", "?")}時で一次媒体 {len(missing)}件に未確認の質問があります。補完検索の結果は媒体別に記録しています。',
-                    '通常検索は未ログインの新規セッション、Web版AIは検索・出典の確認状況を点検し、未確認だった同じ語・質問だけ再試行します。',
+                    'どの検索もログインしていない新しい画面で行い、検索・出典の確認状況を点検し、未確認だった同じ語・質問だけ再試行します。',
                     'Web版AI・Google検索の取得済み質問数',
                     [f'{row["provider"]} {row["observed"]}/{row["planned"]}問' for row in missing],
                     impact=0.7, confidence=1.0, urgency=0.6, effort='small', automation='auto',

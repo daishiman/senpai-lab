@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""ChromeでGoogle検索・サブスクのWebアプリの公開検索を観測する。"""
+"""Google・Bing・Web版AIの公開検索を、ログインしていない画面だけで観測する。
+
+ログイン用の画面や保存済みのログイン状態は使わない。ログインを求められた検索は未取得として残す。
+"""
 import argparse
 import base64
 import binascii
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import re
-from time import monotonic
 from urllib.parse import urlencode, urlsplit, parse_qs
 from zoneinfo import ZoneInfo
 
@@ -20,24 +21,20 @@ from chrome_observation import run_request
 import connection_state
 
 JST = ZoneInfo('Asia/Tokyo')
-APPS = {
-    'claude-web': ('https://claude.ai/new', '[data-testid="assistant-message"], [data-is-streaming="false"] .standard-markdown, .font-claude-message'),
-    'gemini-web': ('https://gemini.google.com/app', 'model-response, [data-test-id="model-response"]'),
-    'chatgpt-web': ('https://chatgpt.com/', '[data-message-author-role="assistant"]'),
-    'grok-web': ('https://grok.com/', '[data-message-author-role="assistant"], .response-content-markdown, [data-testid="assistant-message"]'),
-    'copilot-web': ('https://copilot.com/', '[data-content="ai-message"], [data-message-author-role="assistant"], [data-testid="assistant-message"], [data-testid="copilot-response"], cib-message-group[source="bot"]'),
-}
-SEARCH_MARK = re.compile(r'Web検索|ウェブ検索|検索しました|検索したサイト|サイトを検索|検索結果|[0-9]+\s*(?:websites|sites|件のサイト|サイト)|Searched the web|Web search|Search results|[Ss]ources|[Cc]itations|出典|ソース')
+AI_PROVIDERS = ('google-ai-mode', 'chatgpt-web', 'gemini-web', 'grok-web')
 CHALLENGE_MARK = re.compile(r'/sorry/|challenge', re.I)
+LOGIN_REQUESTED = 'ログインを求められたため、検索しませんでした'
+BRIDGE_WAIT = '未ログインの画面で検索する拡張機能の接続設定待ち'
 LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login', re.I)
 WEB_UI_PROVIDERS = ('google-local', 'google', 'bing')
-COPILOT_HOSTS = ('copilot.com', 'copilot.microsoft.com')
-COPILOT_CITATION = '[data-testid*="citation" i], [data-testid*="source" i], [aria-label*="citation" i], [aria-label*="source" i], [aria-label*="出典"], [aria-label*="引用"]'
 PROMPT = 'Web検索を実際に実行し、質問に合う候補と、根拠になる参照先の直接URLを示してください。確認できない項目は未確認としてください。\n'
 TOKYO_GEOLOCATION = {'latitude': 35.689487, 'longitude': 139.691706}
 # 仕事用Chromeのシークレットウィンドウで行うGoogle検索。場所の指定なしと東京指定の2通り。
 GOOGLE_INCOGNITO = {'google-local': 'google-incognito', 'google': 'google-incognito-tokyo'}
 GOOGLE_INCOGNITO_SECONDS = {'google-incognito': 30, 'google-incognito-tokyo': 40}
+# 仕事用Chromeのシークレットウィンドウで、画面の未ログイン表示を確認できた観測だけに付ける条件。
+SIGNED_OUT_CONTEXT = {'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True, 'query_confirmed': True,
+                      'device': 'desktop', 'personalization': 'fresh-session', 'scope': 'observed-results-only'}
 GOOGLE_FOOTER = 'footer, [role="contentinfo"], #fbar'
 LOCAL_LOCATION_UNCONFIRMED = '位置指定なしのGoogle検索で現在地表示を確認できません'
 LOCATION_UPDATE = re.compile(r'^(?:現在地を更新|現在の位置を更新|正確な(?:現在地|位置情報)を使用(?:する)?|Update location|Use precise location)$', re.I)
@@ -94,32 +91,18 @@ def google_link(item):
     return {'url': f'https://{host}/', 'title': item.get('title', ''), 'link': url, **({'page_confirmed': False} if page else {})}
 
 
-def external_copilot_links(links):
-    result = []
-    for url in links:
-        try:
-            direct = direct_url(url)
-            parts = urlsplit(direct)
-            if (parts.scheme in ('https', 'http') and parts.hostname
-                    and parts.hostname not in (*COPILOT_HOSTS, 'bing.com', 'www.bing.com', 'login.live.com')):
-                result.append(direct)
-        except (ValueError, TypeError, AttributeError):
-            continue
-    return result
-
-
 def browser_blocked(page):
     if CHALLENGE_MARK.search(page.url):
         return '検索サービスが本人確認またはアクセス制限を要求しています'
     if LOGIN_MARK.search(page.url):
-        return 'ログイン画面に移動しました。再ログインが必要です'
+        return LOGIN_REQUESTED
     title = page.title()
     if re.search(r'Google.*(確認|異常なトラフィック)|Just a moment|Access denied|Verify you are human', title, re.I):
         return '検索サービスが本人確認またはアクセス制限を要求しています'
     return None
 
 
-def google_search_condition(page, row, clean_session):
+def google_search_condition(page, row):
     """現在地更新・再読み込み後も、指定された通常の検索条件を照合する。"""
     if reason := browser_blocked(page):
         return reason
@@ -128,7 +111,7 @@ def google_search_condition(page, row, clean_session):
     if (location.hostname != 'www.google.com' or location.path != '/search' or
             'udm' in params or 'tbm' in params or params.get('q') != [row['検索語']]):
         return '通常検索URL・検索語が指定と一致しません'
-    if clean_session and (params.get('pws') != ['0'] or not page.get_by_role('link', name=re.compile(r'^(ログイン|Sign in)$', re.I)).count()):
+    if (params.get('pws') != ['0'] or not page.get_by_role('link', name=re.compile(r'^(ログイン|Sign in)$', re.I)).count()):
         return 'Google検索の未ログイン・個人化無効の条件を確認できません'
     return None
 
@@ -202,7 +185,7 @@ def update_tokyo_location(page, row):
             return None, 'Google検索フッターの東京・デバイス位置情報を確認できません'
     # 現在地表示だけの更新で以前の検索結果を採用しない。認識済みの位置で検索を再読み込みする。
     page.reload(wait_until='domcontentloaded', timeout=25000)
-    if reason := google_search_condition(page, row, True):
+    if reason := google_search_condition(page, row):
         return None, reason
     location_text = wait_tokyo_footer(page)
     if not location_text:
@@ -210,17 +193,13 @@ def update_tokyo_location(page, row):
     return location_text, None
 
 
-def google_search(page, row, origin, *, clean_session=False, tokyo=False, local=False):
-    if (tokyo or local) and not clean_session:
-        return None, '位置条件を観測する場合は未ログインの独立検索が必要です'
+def google_search(page, row, origin, *, tokyo=False, local=False):
     if tokyo and local:
         return None, '位置指定あり・なしを同じ検索で指定できません'
-    params = {'q': row['検索語'], 'hl': 'ja', 'gl': 'jp'}
-    if clean_session:
-        params['pws'] = '0'
+    params = {'q': row['検索語'], 'hl': 'ja', 'gl': 'jp', 'pws': '0'}
     page.goto('https://www.google.com/search?' + urlencode(params),
               wait_until='domcontentloaded', timeout=25000)
-    if reason := google_search_condition(page, row, clean_session):
+    if reason := google_search_condition(page, row):
         return None, reason
     location_text = None
     if tokyo:
@@ -244,15 +223,11 @@ def google_search(page, row, origin, *, clean_session=False, tokyo=False, local=
     if record['status'] != 'observed':
         return None, 'Google通常検索の結果リンクが確認できません'
     record['search_context'] = {
-        'session': 'persistent-browser', 'account': 'unconfirmed',
+        'session': 'fresh-browser-context', 'account': 'signed-out',
         'language_requested': 'ja', 'region_requested': 'jp', 'query_confirmed': True,
-        'device': 'desktop', 'personalization': 'unconfirmed',
-        'scope': 'observed-results-only',
+        'device': 'desktop', 'personalization': 'disabled-requested',
+        'initial_cookie_count': 0, 'cache_disabled': True, 'scope': 'observed-results-only',
     }
-    if clean_session:
-        record['search_context'].update(session='fresh-browser-context', account='signed-out',
-                                        personalization='disabled-requested', initial_cookie_count=0,
-                                        cache_disabled=True)
     if local:
         record['search_context'].update(city_requested=None, location_method='no-override',
                                         location_text=location_text, location_check='google-footer')
@@ -274,7 +249,7 @@ def google_search(page, row, origin, *, clean_session=False, tokyo=False, local=
     return record, None
 
 
-def bing_search(page, row, origin, *, clean_session=False):
+def bing_search(page, row, origin):
     """Bing実画面の通常検索だけ。広告、検索内リンク、復元不能な転送URLは掲載扱いしない。"""
     page.goto('https://www.bing.com/search?' + urlencode({'q': row['検索語'], 'setlang': 'ja-JP', 'cc': 'JP'}),
               wait_until='domcontentloaded', timeout=25000)
@@ -289,107 +264,11 @@ def bing_search(page, row, origin, *, clean_session=False):
     record = web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, origin, timestamp())
     if record['status'] != 'observed':
         return None, 'Bing通常検索の実結果リンクを確認できません'
-    if clean_session:
-        record['search_context'] = {'session': 'fresh-browser-context', 'account': 'signed-out',
-                                    'language_requested': 'ja', 'region_requested': 'jp', 'query_confirmed': True,
-                                    'device': 'desktop', 'personalization': 'fresh-session',
-                                    'initial_cookie_count': 0, 'cache_disabled': True, 'scope': 'observed-results-only'}
+    record['search_context'] = {'session': 'fresh-browser-context', 'account': 'signed-out',
+                                'language_requested': 'ja', 'region_requested': 'jp', 'query_confirmed': True,
+                                'device': 'desktop', 'personalization': 'fresh-session',
+                                'initial_cookie_count': 0, 'cache_disabled': True, 'scope': 'observed-results-only'}
     return record, None
-
-
-def google_ai_mode_search(page, row):
-    page.goto('https://www.google.com/search?' + urlencode({'q': row['質問'], 'hl': 'ja', 'gl': 'jp'}),
-              wait_until='domcontentloaded', timeout=25000)
-    if reason := browser_blocked(page):
-        return None, reason
-    tab = page.get_by_role('link', name=re.compile(r'^AI\s*モード$|^AI Mode$'))
-    if not tab.count():
-        tab = page.get_by_role('button', name=re.compile(r'^AI\s*モード$|^AI Mode$'))
-    if not tab.count():
-        return None, 'Google AIモードへの移動を確認できません'
-    tab.first.click()
-    page.wait_for_timeout(2000)
-    if reason := browser_blocked(page):
-        return None, reason
-    answer = page.locator('main, [role="main"]').first
-    try:
-        answer.wait_for(state='visible', timeout=30000)
-    except Exception:
-        return None, 'Google AIモードの回答本文を確認できません'
-    # GoogleのAIモードへの遷移と、回答領域の参照リンクの両方を確認する。
-    if 'udm=50' not in page.url:
-        return None, 'Google AIモードの画面を確認できません'
-    deadline = monotonic()+75
-    last, stable = '', 0
-    while monotonic() < deadline:
-        text = answer.inner_text().strip()
-        stable = stable+1 if text and text == last else 0
-        last = text
-        if stable >= 5 and len(last) >= 80:
-            break
-        page.wait_for_timeout(1000)
-    links = answer.locator('a[href^="http"]').evaluate_all('nodes => nodes.filter(a=>a.getClientRects().length).map(a=>a.href)')
-    links = [direct_url(link) for link in links]
-    links = [u for u in links if urlsplit(u).hostname and not (urlsplit(u).hostname or '').endswith('google.com')]
-    if stable < 5 or not links:
-        return None, 'Google AIモードの出典・回答完了を確認できません'
-    return {'AI':'google-ai-mode', **row, '取得状態':'取得成功','検索状態':'確認済み',
-            '検索操作記録':['Google AIモード実画面・回答領域の参照リンク'],
-            '取得終了':timestamp(),'回答':last+'\n参照リンク: '+'\n'.join(dict.fromkeys(links))}, None
-
-
-def app_search(page, provider, row):
-    url, response_selector = APPS[provider]
-    page.goto(url, wait_until='domcontentloaded', timeout=25000)
-    if reason := browser_blocked(page):
-        return None, reason
-    if provider == 'copilot-web':
-        if urlsplit(page.url).hostname not in COPILOT_HOSTS:
-            return None, 'Microsoft Copilotの入力画面を確認できません'
-        if re.search(r'Sign in|サインイン', page.title(), re.I):
-            return None, 'Microsoft Copilotへのサインインが必要です'
-    box = page.locator('[contenteditable="true"], textarea').filter(visible=True).first
-    try:
-        box.wait_for(state='visible', timeout=12000)
-    except Exception:
-        return None, 'サブスクリプションのWebアプリへのログインまたは入力画面を確認できません'
-    box.fill(row['質問'] + '\n\n' + BUYER_INSTRUCTIONS if row['質問ID'] in BUYER_QUESTION_IDS else PROMPT + row['質問'])
-    box.press('Enter')
-    response = page.locator(response_selector).last
-    try:
-        response.wait_for(state='visible', timeout=35000)
-    except Exception:
-        return None, '回答本文を確認できません'
-    deadline = monotonic() + 110
-    last, stable = '', 0
-    while monotonic() < deadline:
-        text = response.inner_text().strip()
-        if text and text == last:
-            stable += 1
-        else:
-            stable = 0
-        last = text
-        if stable >= 5 and not page.get_by_role('button', name=re.compile('生成を停止|Stop generating|Stop response', re.I)).count():
-            break
-        page.wait_for_timeout(1000)
-    else:
-        return None, '回答完了を確認できません'
-    links = response.locator('a[href^="http"]').evaluate_all('nodes => nodes.map(a => a.href)')
-    # モデルが述べただけのURLは検索実行の証明にしない。表示された参照リンクと検索表示を確認。
-    # ユーザー自身の検索指示やAIの自己申告は検索実行の証拠にしない。Web検索の実UIコントロールを照合する。
-    if provider == 'copilot-web':
-        if urlsplit(page.url).hostname not in COPILOT_HOSTS:
-            return None, 'Microsoft Copilotの回答画面を確認できません'
-        # Copilotの検索入力トグルや自己申告だけではWeb参照を確認しない。回答領域の出典を要求。
-        links = external_copilot_links(links)
-        search_visible = response.locator(COPILOT_CITATION).count()
-    else:
-        search_visible = page.get_by_role('button', name=SEARCH_MARK).count() or page.locator('[data-testid*="search"], [data-test-id*="search"]').filter(has_text=SEARCH_MARK).count()
-    if not links or not search_visible:
-        return None, 'Web検索操作または出典リンクを確認できません'
-    return {'AI': provider, **row, '取得状態': '取得成功', '検索状態': '確認済み',
-            '検索操作記録': ['Webアプリの検索表示・参照リンクを確認'],
-            '取得終了': timestamp(), '回答': last + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}, None
 
 
 def overview_fields(record, row, raw, origin, captured):
@@ -402,7 +281,9 @@ def overview_fields(record, row, raw, origin, captured):
 
 
 def work_chrome_record(provider, row, raw, origin):
-    """仕事用Chromeの画面で確認できた観測のみ、既存の記録形式へ変換する。"""
+    """仕事用Chromeの、ログインしていない独立画面で確認できた観測のみ、既存の記録形式へ変換する。"""
+    if raw.get('signedOut') is not True:
+        return None
     captured = datetime.fromtimestamp(raw['captured_at'], JST).isoformat() if 'captured_at' in raw else timestamp()
     if provider == 'bing':
         if raw.get('searchConfirmed') is not True:
@@ -412,9 +293,10 @@ def work_chrome_record(provider, row, raw, origin):
         record = web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, origin, captured)
         if record['status'] != 'observed':
             return None
+        record['search_context'] = {**SIGNED_OUT_CONTEXT, 'language_requested': 'ja', 'region_requested': 'jp'}
     elif provider in GOOGLE_INCOGNITO.values():
         tokyo = provider == 'google-incognito-tokyo'
-        if raw.get('signedOut') is not True or raw.get('query') != row['検索語']:
+        if raw.get('query') != row['検索語']:
             return None
         links = [google_link(item) for item in raw.get('results', [])]
         record = web_result(row['検索ID'], row['検索語'], 'Google通常検索（ブラウザ実画面）' if tokyo else 'google-local', links, origin, captured)
@@ -422,11 +304,10 @@ def work_chrome_record(provider, row, raw, origin):
         if record['status'] != 'observed' or not location:
             return None
         record['search_context'] = {
-            'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True,
+            **SIGNED_OUT_CONTEXT,
             'language_requested': 'ja' if raw.get('language') == 'ja' else None,
             'region_requested': 'jp' if raw.get('region') == 'jp' else None,
-            'query_confirmed': True, 'device': 'desktop', 'personalization': 'disabled-requested',
-            'scope': 'observed-results-only', 'city_requested': None, 'location_method': 'no-override',
+            'personalization': 'disabled-requested', 'city_requested': None, 'location_method': 'no-override',
             'location_text': location, 'location_check': 'google-footer',
         }
         if tokyo:
@@ -441,15 +322,11 @@ def work_chrome_record(provider, row, raw, origin):
         links = [link for link in links if urlsplit(link).scheme in ('https', 'http') and urlsplit(link).hostname]
         if provider == 'google-ai-mode':
             links = [link for link in links if not (urlsplit(link).hostname or '').endswith('google.com')]
-        elif provider == 'copilot-web':
-            if raw.get('citationProof') is not True:
-                return None
-            links = external_copilot_links(links)
         if not links:
             return None
         record = {'AI': provider, **row, '取得状態': '取得成功', '検索状態': '確認済み',
                   '検索操作記録': ['仕事用Chromeの検索表示・実際の参照リンクを確認'],
-                  '取得終了': captured, '回答': raw['text'] + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}
+                  '取得終了': captured, 'search_context': dict(SIGNED_OUT_CONTEXT), '回答': raw['text'] + '\n参照リンク: ' + '\n'.join(dict.fromkeys(links))}
     record['browser_profile'] = 'work-chrome'
     return record
 
@@ -488,7 +365,7 @@ def execute_work_chrome(input_rows, provider, bridge, origin, output=None):
     # 公式サイトの有無を判定できない語が残る回は、取得できていても成功にせず、語数を理由に残す。
     unknown = sum(provider in GOOGLE_INCOGNITO.values() and record.get('official_link_observed') is None for record in observed)
     complete = response['status'] == 'ok' and len(observed) == len(input_rows)
-    detail = response['detail'] if response['status'] != 'ok' or complete else '検索表示・出典・アカウントの確認できた記録のみ保存しました'
+    detail = response['detail'] if response['status'] != 'ok' or complete else '検索表示・出典・観測条件を確認できた記録のみ保存しました'
     if unknown:
         detail = f'{"" if complete else detail + "／"}サイト名を読めない検索結果が残り、公式サイトの有無を判定できません（{unknown}語）'
     return {'status': 'ok' if complete and not unknown else 'partial', 'records': observed, 'detail': detail}
@@ -522,7 +399,7 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
                         cdp = context.new_cdp_session(page)
                         cdp.send('Network.enable')
                         cdp.send('Network.setCacheDisabled', {'cacheDisabled': True})
-                        record, reason = search(page, row, origin, clean_session=True,
+                        record, reason = search(page, row, origin,
                                                 **({'tokyo': True} if provider == 'google' else {'local': True} if provider == 'google-local' else {}))
                         if reason == LOCAL_LOCATION_UNCONFIRMED:
                             missing_location += 1
@@ -560,10 +437,13 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
             'detail': detail or '未ログインの独立した検索結果を取得しました'}
 
 
-def execute(input_rows, provider, profile, origin, *, signin=False, headed=False, output=None):
-    if provider in GOOGLE_INCOGNITO and not signin and (profile.parent / 'chrome-observation/config.json').is_file():
+def execute(input_rows, provider, profile, origin, *, headed=False, output=None):
+    """どの媒体もログインしていない画面だけで検索する。使える画面がなければ、ログインせず未取得として返す。"""
+    bridge = profile.parent / 'chrome-observation'
+    connected = (bridge / 'config.json').is_file()
+    if provider in GOOGLE_INCOGNITO and connected:
         # 普段の端末・回線で、Cookieを引き継がない画面を優先する。
-        result = execute_work_chrome(input_rows, GOOGLE_INCOGNITO[provider], profile.parent / 'chrome-observation', origin, output)
+        result = execute_work_chrome(input_rows, GOOGLE_INCOGNITO[provider], bridge, origin, output)
         # 東京指定は自動操作専用の画面では本人確認になるため、実際の理由だけを残す。
         if provider == 'google':
             return result
@@ -575,98 +455,29 @@ def execute(input_rows, provider, profile, origin, *, signin=False, headed=False
         if incognito_off and not result['records']:
             result['detail'] += connection_state.INCOGNITO_OFF
         return result
-    if provider in WEB_UI_PROVIDERS and not signin:
+    if provider in WEB_UI_PROVIDERS:
         return execute_clean_web(input_rows, provider, origin, headed=headed, output=output)
-    bridge = profile.parent / 'chrome-observation'
-    if (bridge / 'config.json').is_file() and not signin:
-        # 設定済みの仕事用Chromeで観測する。接続・本人確認失敗時は既存CLI補完に渡す。
+    if connected:
         return execute_work_chrome(input_rows, provider, bridge, origin, output)
-    from playwright.sync_api import sync_playwright
-    profile.mkdir(parents=True, exist_ok=True, mode=0o700)
-    profile.chmod(0o700)
-    # 起動済みの専用Chromeを強制終了せず、次回またはログイン後の再試行へ回す。
-    lock = profile / 'SingletonLock'
-    if lock.is_symlink():
-        try:
-            local_pid = int(os.readlink(lock).rsplit('-', 1)[-1])
-            os.kill(local_pid, 0)
-        except (OSError, ValueError):
-            pass
-        else:
-            return {'status': 'partial', 'records': [], 'detail': '専用Chromeが開いています。ログイン後に閉じると自動検索を再開できます。'}
-    records = []
-    result = None
-    try:
-        with sync_playwright() as engine:
-            browser = engine.chromium.launch_persistent_context(str(profile), headless=not (signin or headed),
-                                                                  **({'channel':'chrome'} if Path('/Applications/Google Chrome.app').is_dir() else {}),
-                                                                  locale='ja-JP', viewport={'width': 1280, 'height': 900})
-            try:
-                page = browser.pages[0] if browser.pages else browser.new_page()
-                if signin:
-                    page.goto('https://www.google.com/')
-                    for url, _ in APPS.values():
-                        browser.new_page().goto(url)
-                    print('専用ブラウザにサブスクのアカウントでログインし、確認後にブラウザを閉じてください。', flush=True)
-                    while browser.pages:
-                        page = browser.pages[0]
-                        page.wait_for_timeout(1000)
-                    result = {'status': 'ok', 'records': [], 'detail': 'ログイン用ブラウザ終了'}
-                else:
-                    for row in input_rows:
-                        if provider in WEB_UI_PROVIDERS:
-                            search = google_search if provider in ('google', 'google-local') else bing_search
-                            record, reason = search(page, row, origin)
-                        elif provider == 'google-ai-mode':
-                            record, reason = google_ai_mode_search(page, row)
-                        else:
-                            record, reason = app_search(page, provider, row)
-                        if reason:
-                            result = {'status': 'partial', 'records': records, 'detail': reason}
-                            break
-                        records.append(record)
-                        if output is not None:
-                            write_json(output, {'status': 'partial', 'records': records, 'detail': '検索の途中経過'})
-                        page.wait_for_timeout(1200)
-                    else:
-                        result = {'status': 'ok', 'records': records, 'detail': '検索結果取得済み'}
-            except Exception as error:
-                # 途中までの成功行だけ残す。未処理行はrecordsに入れず、結果を読んだ側の再試行対象にする。
-                if not records:
-                    raise
-                result = {'status': 'partial', 'records': records, 'detail': f'ブラウザ接続・検索確認待ち（{type(error).__name__}）'}
-            finally:
-                browser.close()
-    except Exception as error:
-        # 起動終了の例外で、確定済みの部分成功をmainのrecords=[]へ戻さない。
-        if result is not None and result['status'] == 'partial':
-            return result
-        if not records:
-            raise
-        result = {'status': 'partial', 'records': records, 'detail': f'ブラウザ接続・検索確認待ち（{type(error).__name__}）'}
-    return result
+    return {'status': 'partial', 'records': [], 'detail': BRIDGE_WAIT}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--provider', choices=[*WEB_UI_PROVIDERS, 'google-ai-mode', *APPS], default='google')
+    parser.add_argument('--provider', choices=[*WEB_UI_PROVIDERS, *AI_PROVIDERS], default='google')
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--origin', default='https://senpai-lab.com')
-    parser.add_argument('--input', type=Path)
-    parser.add_argument('--output', type=Path)
-    parser.add_argument('--signin', action='store_true')
+    parser.add_argument('--input', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--headed', action='store_true')
     args = parser.parse_args()
-    if not args.signin and (args.input is None or args.output is None):
-        parser.error('入力と結果ファイルを指定してください')
     try:
-        rows = [] if args.signin else json.loads(args.input.read_text())
-        result = execute(rows, args.provider, args.profile, args.origin, signin=args.signin, headed=args.headed, output=args.output)
+        rows = json.loads(args.input.read_text())
+        result = execute(rows, args.provider, args.profile, args.origin, headed=args.headed, output=args.output)
     except Exception as error:
         # ここに到達するのは確定した行がないときだけ。途中成功はexecuteがpartial recordsで返す。
         result = {'status': 'partial', 'records': [], 'detail': f'ブラウザ接続・検索確認待ち（{type(error).__name__}）'}
-    if args.output:
-        write_json(args.output, result)
+    write_json(args.output, result)
     return int(result['status'] != 'ok')
 
 

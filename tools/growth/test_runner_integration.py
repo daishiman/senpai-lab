@@ -697,7 +697,6 @@ class WeeklyTest(Sandbox):
         self.write_article('updated', '週次の読みもの')
         self.clean = self.stack.enter_context(patch.object(release_mod, 'clean_start', return_value=True))
         self.release = self.stack.enter_context(patch.object(release_mod, 'release'))
-        self.aio = self.stack.enter_context(patch('aio_observations.observe_week', return_value=True))
         self.ai = self.stack.enter_context(patch.object(insights, 'ai_analysis', return_value={'status': 'pending'}))
 
     def test_prepare_only_never_releases(self):
@@ -825,7 +824,6 @@ class WeeklyTest(Sandbox):
         self.assertEqual(code, 0)
         self.assertEqual(call.call_args.args[0][2:], ['--vault', '/vault', '--prepare-only', '--as-of', '2026-12-14'])
         self.improve.run.assert_not_called()
-        self.aio.assert_not_called()
         build.assert_not_called()
         self.release.assert_not_called()
         self.clean.assert_not_called()
@@ -867,13 +865,12 @@ class WeeklyTest(Sandbox):
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
         self.assertEqual(call.call_args.args[0][2:], ['--vault', '/vault'])
         self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=False, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
-        self.aio.assert_called_once()
         self.release.assert_called_once_with(True, ORIGIN, date(2026, 12, 19))
         d1.sync_from_d1.assert_called_once()
         updates.capture.assert_called_once()
         stages = self.read('operations/weekly-2026-12-13.json')['stages']
         self.assertEqual({name: item['status'] for name, item in stages.items()}, {
-            'article': 'ok', 'observation': 'ok', 'improvement': 'ok', 'analysis': 'ok', 'release': 'ok', 'db': 'ok'})
+            'article': 'ok', 'observation': 'not_applicable', 'improvement': 'ok', 'analysis': 'ok', 'release': 'ok', 'db': 'ok'})
         self.assertEqual(self.read('readings/2026-12-14/status.json')['status'], 'updated')
         self.assertFalse((self.history / 'readings/verification').exists())
         self.assertFalse((self.history / 'readings/2026-12-07').exists())
@@ -892,15 +889,14 @@ class WeeklyTest(Sandbox):
             self.main('weekly', '--vault', '/vault', '--as-of', '../2026-12-07')
         self.assertEqual(exit_.exception.code, 2)
 
-    def test_incomplete_observation_stops_improvement(self):
+    def test_weekly_job_never_searches_with_a_signed_in_command(self):
         (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
-        self.aio.return_value = False
-        with patch('subprocess.call', return_value=0):
+        with patch('subprocess.call', return_value=0), patch('subprocess.run', side_effect=forbid_process):
             code, _ = self.main('weekly', '--vault', '/vault')
-        self.assertEqual(code, 1)
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
-        self.release.assert_not_called()
-        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['observation']['status'], 'incomplete')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['observation'],
+                         {**self.read('operations/weekly-2026-12-13.json')['stages']['observation'],
+                          'status': 'not_applicable', 'detail': '検索の観測は、ログインなしの定点検索だけで行う'})
 
     def test_only_the_failed_stage_runs_again(self):
         (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
@@ -918,7 +914,6 @@ class WeeklyTest(Sandbox):
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
         self.assertEqual(len(calls), 1)
         self.assertEqual(self.improve.run.call_count, 1)
-        self.assertEqual(self.aio.call_count, 1)
         self.assertEqual(self.clean.call_count, 1)
         self.assertEqual(self.ai.call_count, 2)
 
@@ -1029,7 +1024,6 @@ class WeeklyTest(Sandbox):
         self.assertEqual(call.call_args.args[0][2:], ['--vault', '/vault', '--prepare-only', '--as-of', '2026-12-07'])
         self.release.assert_not_called()
         self.clean.assert_not_called()
-        self.aio.assert_not_called()
         self.improve.run.assert_not_called()
         self.assertEqual((self.history / 'operations/weekly-2026-12-13.json').read_text(), before)
         self.assertFalse((self.history / 'operations/weekly-verification-2026-12-07.json').exists())
@@ -1049,7 +1043,6 @@ class WeeklyTest(Sandbox):
         with patch('subprocess.call', return_value=0) as call:
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
         self.assertEqual(call.call_count, 1)
-        self.aio.assert_not_called()
         self.improve.run.assert_not_called()
         article = self.read('operations/weekly-2026-12-13.json')['stages']['article']
         self.assertEqual((article['status'], article['week']), ('ok', '2026-12-14'))
