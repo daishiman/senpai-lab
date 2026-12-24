@@ -66,7 +66,7 @@ export function resultBoard(cycle, groups) {
   if (!rows.length) return '<p class="notice">検索とAIの最新の結果は、次の集計が終わると表示します。</p>';
   const places = rows.some(row => row.group.startsWith('google') && row.group !== 'google-ai-mode');
   return `<p class="conclusion">${escape(headline(rows))}</p><ul class="result-cards">${rows.map(row => card(cycle, row)).join('')}</ul>
-    <p class="muted">${places ? '東京は端末の位置を東京に指定した検索、明石は場所を指定しない検索です。' : ''}1回の結果は揺れるため、1回の増減だけで良し悪しを決めません。</p>`;
+    <p class="muted">${places ? '東京は端末の位置を東京に指定した検索、明石は場所を指定しない検索です。' : ''}${cycle.signed_out_since ? `${Number(cycle.signed_out_since.slice(5, 7))}月${Number(cycle.signed_out_since.slice(8, 10))}日からは、どの検索もログインしていない状態で行います。` : ''}1回の結果は揺れるため、1回の増減だけで良し悪しを決めません。</p>`;
 }
 
 // 検索語（質問）ごとの結果。どれか1つでも出たものを先に見せ、どこにも出なかったものは畳む。

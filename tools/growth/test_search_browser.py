@@ -32,7 +32,7 @@ class SearchBrowserTest(unittest.TestCase):
 
     def test_local_google_uses_actual_footer_without_location_update(self):
         page,row,_,footer,controls,_ = self.tokyo_page('日本\n明石市、兵庫県 - IP アドレスに基づく\n現在地を更新')
-        result,error = browser.google_search(page,row,ORIGIN,clean_session=True,local=True)
+        result,error = browser.google_search(page,row,ORIGIN,local=True)
         self.assertIsNone(error)
         self.assertEqual(result['provider'],'google-local')
         self.assertEqual(result['search_context']['location_method'],'no-override')
@@ -41,11 +41,11 @@ class SearchBrowserTest(unittest.TestCase):
         controls.nth.return_value.click.assert_not_called()
         page.reload.assert_not_called()
         footer.inner_text.side_effect = ['日本\n現在地を更新','明石市、兵庫県 - IP アドレスに基づく']
-        self.assertIsNotNone(browser.google_search(page,row,ORIGIN,clean_session=True,local=True)[0])
+        self.assertIsNotNone(browser.google_search(page,row,ORIGIN,local=True)[0])
         page.wait_for_timeout.assert_called()
         footer.inner_text.side_effect = None
         footer.inner_text.return_value = '日本\n現在地を更新'
-        self.assertIsNone(browser.google_search(page,row,ORIGIN,clean_session=True,local=True)[0])
+        self.assertIsNone(browser.google_search(page,row,ORIGIN,local=True)[0])
 
     def test_local_context_does_not_request_or_grant_geolocation(self):
         from playwright import sync_api
@@ -59,7 +59,7 @@ class SearchBrowserTest(unittest.TestCase):
                 self.assertEqual(browser.execute([{}],'google-local',Path(temp),ORIGIN)['status'],'ok')
             self.assertNotIn('geolocation',engine.chromium.launch.return_value.new_context.call_args.kwargs)
             context.grant_permissions.assert_not_called()
-            self.assertEqual(search.call_args.kwargs,{'clean_session':True,'local':True})
+            self.assertEqual(search.call_args.kwargs,{'local':True})
             context.new_cdp_session.return_value.send.assert_any_call('Network.setCacheDisabled',{'cacheDisabled':True})
             context.close.assert_called_once()
 
@@ -85,7 +85,7 @@ class SearchBrowserTest(unittest.TestCase):
             controls.nth.return_value.click.assert_called_once_with(timeout=5000)
             return [{'title':'公式','url':ORIGIN+'/'}]
         results.evaluate_all.side_effect=scan
-        result,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        result,error=browser.google_search(page,row,ORIGIN,tokyo=True)
         self.assertIsNone(error)
         context=result['search_context']
         self.assertEqual(context['city_requested'],'東京')
@@ -100,7 +100,7 @@ class SearchBrowserTest(unittest.TestCase):
     def test_tokyo_already_recognized_without_update_button_is_rechecked(self):
         page,row,_,footer,controls,_=self.tokyo_page()
         controls.count.return_value=0
-        record,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        record,error=browser.google_search(page,row,ORIGIN,tokyo=True)
         self.assertIsNone(error)
         self.assertEqual(record['search_context']['city_requested'],'東京')
         page.reload.assert_called_once()
@@ -130,80 +130,78 @@ class SearchBrowserTest(unittest.TestCase):
         page,row,_,footer,controls,results=self.tokyo_page()
         footer.inner_text.return_value='明石市、兵庫県 - IP アドレスに基づく'
         controls.count.return_value=0
-        result,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        result,error=browser.google_search(page,row,ORIGIN,tokyo=True)
         self.assertIsNone(result);self.assertIn('現在地更新',error)
         controls.count.return_value=1
         controls.nth.return_value.is_visible.return_value=False
-        self.assertIsNone(browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[0])
+        self.assertIsNone(browser.google_search(page,row,ORIGIN,tokyo=True)[0])
         controls.nth.return_value.is_visible.return_value=True
         footer.inner_text.return_value='明石市、兵庫県 - デバイスに基づく'
-        result,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        result,error=browser.google_search(page,row,ORIGIN,tokyo=True)
         self.assertIsNone(result);self.assertIn('東京',error)
         page.reload.assert_not_called()
         footer.inner_text.side_effect=['東京都新宿区 - デバイスに基づく']+['東京都新宿区 - IPアドレスに基づく']*12
-        result,error=browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)
+        result,error=browser.google_search(page,row,ORIGIN,tokyo=True)
         self.assertIsNone(result);self.assertIn('再検索後',error)
         results.evaluate_all.assert_not_called()
         footer.inner_text.side_effect=None
         controls.nth.return_value.click.side_effect=TimeoutError('更新できない')
-        self.assertIn('東京',browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[1])
-        self.assertIn('独立検索',browser.google_search(page,row,ORIGIN,tokyo=True)[1])
+        self.assertIn('東京',browser.google_search(page,row,ORIGIN,tokyo=True)[1])
 
     def test_tokyo_confirmation_does_not_bypass_challenges_or_query_changes(self):
         page,row,_,footer,controls,results=self.tokyo_page('明石市、兵庫県 - IP アドレスに基づく')
         page.url='https://www.google.com/sorry/index'
-        self.assertIn('本人確認',browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[1])
+        self.assertIn('本人確認',browser.google_search(page,row,ORIGIN,tokyo=True)[1])
         controls.nth.return_value.click.assert_not_called()
         page.url='https://www.google.com/search?'+urlencode({'q':row['検索語'],'pws':'0'})
         def challenged(*args,**kwargs):
             page.url='https://www.google.com/sorry/index'
         controls.nth.return_value.click.side_effect=challenged
-        self.assertIn('本人確認',browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[1])
+        self.assertIn('本人確認',browser.google_search(page,row,ORIGIN,tokyo=True)[1])
         page.url='https://www.google.com/search?'+urlencode({'q':row['検索語'],'pws':'0'})
         controls.nth.return_value.click.side_effect=lambda *a,**k:setattr(footer.inner_text,'return_value','東京都新宿区 - デバイスに基づく')
         def wrong_query(*args,**kwargs):
             page.url='https://www.google.com/search?q=other&pws=0'
         page.reload.side_effect=wrong_query
-        self.assertIn('検索語',browser.google_search(page,row,ORIGIN,clean_session=True,tokyo=True)[1])
+        self.assertIn('検索語',browser.google_search(page,row,ORIGIN,tokyo=True)[1])
         results.evaluate_all.assert_not_called()
 
     def test_google_result_and_challenge(self):
-        page=Mock()
-        page.url='https://www.google.com/search?'+urlencode({'q':'明石 AI 研修'})
-        page.title.return_value='Google 検索'
-        page.locator.return_value.evaluate_all.return_value=[{'title':'公式','url':'https://www.google.com/url?q=https%3A%2F%2Fsenpai-lab.com%2F'}]
-        page.get_by_text.return_value.count.return_value=1
-        page.get_by_text.return_value.first.is_visible.return_value=True
-        page.get_by_text.return_value.first.locator.return_value.count.return_value=0
         row={'検索ID':'S041','検索語':'明石 AI 研修'}
+        address=lambda **extra:'https://www.google.com/search?'+urlencode({'q':row['検索語'],**extra})
+        page=Mock()
+        page.url=address(pws='0')
+        page.title.return_value='Google 検索'
+        page.get_by_role.return_value.count.return_value=1
+        links=page.locator.return_value.evaluate_all
+        links.return_value=[{'title':'公式','url':'https://www.google.com/url?q=https%3A%2F%2Fsenpai-lab.com%2F'}]
+        overview=page.get_by_text.return_value
+        overview.count.return_value=1
+        overview.first.is_visible.return_value=True
+        overview.first.locator.return_value.count.return_value=0
         result,error=browser.google_search(page,row,ORIGIN)
         self.assertIsNone(error)
         self.assertTrue(result['official_link_observed'])
         self.assertTrue(result['overview_seen'])
-        self.assertEqual(result['search_context']['account'], 'unconfirmed')
-        self.assertEqual(result['search_context']['scope'], 'observed-results-only')
+        self.assertEqual((result['search_context']['account'],result['search_context']['initial_cookie_count'],result['search_context']['scope']),
+                         ('signed-out',0,'observed-results-only'))
         self.assertTrue(result['search_context']['query_confirmed'])
-        page.url='https://www.google.com/search?q=other'
-        self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
-        page.url='https://www.google.com/sorry/index'
-        self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
-        page.url='https://www.google.com/search?'+urlencode({'q':'明石 AI 研修'})
+        # ログインのリンクが見えない画面は、ログイン済みの可能性があるため採用しない。
+        page.get_by_role.return_value.count.return_value=0
+        self.assertIn('未ログイン',browser.google_search(page,row,ORIGIN)[1])
+        page.get_by_role.return_value.count.return_value=1
+        for url in (address(),address(pws='0',udm='50'),'https://www.google.com/search?q=other&pws=0','https://www.google.com/sorry/index'):
+            page.url=url
+            self.assertIsNone(browser.google_search(page,row,ORIGIN)[0],url)
+        page.url='https://accounts.google.com/signin'
+        self.assertEqual(browser.google_search(page,row,ORIGIN),(None,browser.LOGIN_REQUESTED))
+        page.url=address(pws='0')
         page.title.return_value='Access denied'
         self.assertTrue(browser.browser_blocked(page))
         page.title.return_value='Google検索'
-        page.locator.return_value.evaluate_all.return_value=[]
+        links.return_value=[]
         self.assertIsNone(browser.google_search(page,row,ORIGIN)[0])
         self.assertEqual(browser.direct_url('https://example.com/a'),'https://example.com/a')
-        page.url='https://www.google.com/search?'+urlencode({'q':row['検索語'],'pws':'0'})
-        page.locator.return_value.evaluate_all.return_value=[{'title':'公式','url':ORIGIN+'/'}]
-        page.get_by_role.return_value.count.return_value=0
-        self.assertIsNone(browser.google_search(page,row,ORIGIN,clean_session=True)[0])
-        page.get_by_role.return_value.count.return_value=1
-        clean, error=browser.google_search(page,row,ORIGIN,clean_session=True)
-        self.assertIsNone(error)
-        self.assertEqual(clean['search_context']['account'],'signed-out')
-        self.assertEqual(clean['search_context']['initial_cookie_count'],0)
-
 
     def test_bing_search_decodes_only_verified_real_result_links(self):
         page=Mock(); row={'検索ID':'S135','検索語':'明石 AI 業務効率化'}
@@ -224,85 +222,45 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertIsNone(browser.bing_search(page,row,ORIGIN)[0])
         page.title.return_value='Access denied'
         self.assertIsNone(browser.bing_search(page,row,ORIGIN)[0])
-        raw={'searchConfirmed':True,'results':[{'url':correct,'title':'公式'}]}
+        raw={'signedOut':True,'searchConfirmed':True,'results':[{'url':correct,'title':'公式'}]}
         self.assertEqual(browser.work_chrome_record('bing',row,raw,ORIGIN)['provider'],record['provider'])
+        self.assertEqual(record['search_context']['account'],'signed-out')
         self.assertIsNone(browser.work_chrome_record('bing',row,{},ORIGIN))
+        self.assertIsNone(browser.work_chrome_record('bing',row,{**raw,'signedOut':False},ORIGIN))
         self.assertIsNone(browser.work_chrome_record('bing',row,{**raw,'results':[]},ORIGIN))
         with patch.object(browser,'run_request',return_value={'status':'ok','records':[raw],'detail':'確認済み'}) as native:
             self.assertEqual(browser.execute_work_chrome([row],'bing',Path('/unused'),ORIGIN)['status'],'ok')
         self.assertEqual(native.call_args.args[2],[row['検索語']])
 
-    def test_copilot_requires_answer_scoped_sources_and_external_links(self):
-        row={'質問ID':'Q267','質問':'明石の支援先を教えてください。','観点':'依頼先'}
-        raw={'text':'公開検索による回答です。','links':['https://example.com/','https://copilot.microsoft.com/'],'searchVisible':True,'citationProof':True}
-        self.assertIsNone(browser.work_chrome_record('copilot-web',row,{**raw,'citationProof':False},ORIGIN))
-        record=browser.work_chrome_record('copilot-web',row,raw,ORIGIN)
-        self.assertEqual(record['AI'],'copilot-web')
-        self.assertNotIn('https://copilot.microsoft.com/',record['回答'])
-        self.assertIsNone(browser.work_chrome_record('copilot-web',row,{**raw,'links':['https://copilot.microsoft.com/']},ORIGIN))
-        self.assertEqual(browser.external_copilot_links(['https://example.com/', 'https://[malformed']), ['https://example.com/'])
-        page=Mock();page.url='https://copilot.microsoft.com/';page.title.return_value='Copilot'
-        response=page.locator.return_value.last
-        response.inner_text.return_value='公開検索の回答です。'
-        response.locator.return_value.evaluate_all.return_value=['https://example.com/']
-        response.locator.return_value.count.return_value=1
-        page.get_by_role.return_value.count.return_value=0
-        record,error=browser.app_search(page,'copilot-web',row)
-        self.assertIsNone(error);self.assertEqual(record['AI'],'copilot-web')
-        response.locator.return_value.count.return_value=0
-        self.assertIsNone(browser.app_search(page,'copilot-web',row)[0])
-        page.url='https://copilot.com/'; page.title.return_value='Microsoft Copilot | サインイン'
-        self.assertIn('サインイン',browser.app_search(page,'copilot-web',row)[1])
-        page.url='https://other.example/'
-        self.assertIsNone(browser.app_search(page,'copilot-web',row)[0])
+    def test_only_answers_confirmed_as_signed_out_are_saved(self):
+        row={'質問ID':'Q223','質問':'会社のAI研修先','観点':'研修'}
+        raw={'signedOut':True,'text':'公開情報から回答','links':['https://example.com/','https://www.google.com/settings'],'searchVisible':True}
+        for provider in browser.AI_PROVIDERS:
+            record=browser.work_chrome_record(provider,row,raw,ORIGIN)
+            self.assertEqual(record['search_context'],browser.SIGNED_OUT_CONTEXT,provider)
+            for change in ({'signedOut':False},{'signedOut':None},{'signedOut':'true'},{'links':[]}):
+                self.assertIsNone(browser.work_chrome_record(provider,row,{**raw,**change},ORIGIN),(provider,change))
+            self.assertIsNone(browser.work_chrome_record(provider,row,{key:value for key,value in raw.items() if key!='signedOut'},ORIGIN),provider)
+        self.assertNotIn('https://www.google.com/settings',browser.work_chrome_record('google-ai-mode',row,raw,ORIGIN)['回答'])
 
-    def test_google_ai_mode_gives_actual_links_or_stops(self):
-        page=Mock()
-        page.url='https://www.google.com/search?udm=50'
-        page.title.return_value='Google AI Mode'
-        page.get_by_role.return_value.count.return_value=1
-        page.locator.return_value.first.inner_text.return_value='実際の検索結果に基づく説明。'*10
-        page.locator.return_value.first.locator.return_value.evaluate_all.return_value=['https://example.com/work','https://www.google.com/settings']
-        row={'質問ID':'Q223','観点':'研修','質問':'会社のAI研修先について'}
-        record,error=browser.google_ai_mode_search(page,row)
-        self.assertIsNone(error)
-        self.assertEqual(record['AI'],'google-ai-mode')
-        self.assertIn('https://example.com/work',record['回答'])
-        page.url='https://www.google.com/sorry/index'
-        self.assertTrue(browser.google_ai_mode_search(page,row)[1])
-        page.url='https://www.google.com/search?udm=50'
-        page.get_by_role.return_value.count.return_value=0
-        self.assertIn('移動',browser.google_ai_mode_search(page,row)[1])
-        page.get_by_role.return_value.count.return_value=1
-        page.locator.return_value.first.wait_for.side_effect=TimeoutError()
-        self.assertIn('回答本文',browser.google_ai_mode_search(page,row)[1])
-        page.locator.return_value.first.wait_for.side_effect=None
-        page.url='https://www.google.com/search'
-        self.assertIn('画面',browser.google_ai_mode_search(page,row)[1])
-        page.url='https://www.google.com/search?udm=50'
-        page.locator.return_value.first.locator.return_value.evaluate_all.return_value=[]
-        self.assertIn('出典',browser.google_ai_mode_search(page,row)[1])
-
-    def test_app_requires_source_control(self):
-        page=Mock()
-        page.url='https://claude.ai/new'
-        page.title.return_value='Claude'
-        loc=Mock()
-        page.locator.return_value=loc
-        response=loc.last
-        response.inner_text.return_value='公開検索で候補を確認しました。'
-        response.locator.return_value.evaluate_all.return_value=['https://example.com/']
-        page.get_by_role.side_effect=lambda *args,**kw:Mock(count=Mock(return_value=0 if 'Stop' in str(kw.get('name')) else 1))
-        row={'質問ID':'Q223','質問':'会社のAI研修先は？','観点':'研修'}
-        record,error=browser.app_search(page,'claude-web',row)
-        self.assertEqual(record['検索状態'],'確認済み')
-        self.assertIsNone(error)
-        page.get_by_role.return_value.count.return_value=0
-        page.get_by_role.side_effect=None
-        page.locator.return_value.filter.return_value.count.return_value=0
-        self.assertIsNone(browser.app_search(page,'claude-web',row)[0])
-        page.url='https://claude.ai/login'
-        self.assertIsNone(browser.app_search(page,'claude-web',row)[0])
+    def test_no_other_screen_is_used_when_the_signed_out_window_is_not_available(self):
+        """接続設定がなければ検索しない。ログイン用の画面や保存済みのログイン状態で代わりに検索しない。"""
+        import connection_state
+        from playwright import sync_api
+        with TemporaryDirectory() as temp, patch.object(sync_api,'sync_playwright') as engine, patch.object(browser,'run_request') as native:
+            for provider in browser.AI_PROVIDERS:
+                self.assertEqual(browser.execute([{}],provider,Path(temp)/'search-browser',ORIGIN),{'status':'partial','records':[],'detail':browser.BRIDGE_WAIT})
+            engine.assert_not_called()
+            native.assert_not_called()
+        self.assertEqual(connection_state.classify(browser.BRIDGE_WAIT,'chatgpt-web'),'config')
+        folder=Path(browser.__file__).parent
+        self.assertNotIn('launch_persistent_context',(folder/'search_browser.py').read_text(encoding='utf-8'))
+        worker=(folder/'chrome-observation-extension/worker.js').read_text(encoding='utf-8')
+        for text in (connection_state.SIGNED_OUT_UNCONFIRMED,browser.LOGIN_REQUESTED):
+            self.assertIn(text,worker)
+        # 仕事用Chromeの通常の画面（ログイン済み）でタブを開く処理を持たない。
+        self.assertNotIn('chrome.tabs.create',worker)
+        self.assertNotIn('incognito: false',worker)
 
     def test_parse_cli_and_browser_failure(self):
         with TemporaryDirectory() as temp:
@@ -317,19 +275,8 @@ class SearchBrowserTest(unittest.TestCase):
                 self.assertEqual(browser.main(),1)
             self.assertEqual(json.loads(out.read_text())['status'],'partial')
 
-    def test_browser_input_and_answer_failures(self):
-        page=Mock();page.url='https://claude.ai/new';page.title.return_value='Claude'
-        row={'質問ID':'Q223','質問':'会社のAI研修','観点':'研修'}
-        page.locator.return_value.filter.return_value.first.wait_for.side_effect=TimeoutError()
-        self.assertIn('ログイン',browser.app_search(page,'claude-web',row)[1])
-        page.locator.return_value.filter.return_value.first.wait_for.side_effect=None
-        page.locator.return_value.last.wait_for.side_effect=TimeoutError()
-        self.assertIn('回答本文',browser.app_search(page,'claude-web',row)[1])
-        page.locator.return_value.last.wait_for.side_effect=None
-        page.locator.return_value.last.inner_text.return_value='本文'
-        with patch.object(browser,'monotonic',side_effect=[0,111]):
-            self.assertIn('回答完了',browser.app_search(page,'claude-web',row)[1])
-        with patch('sys.argv',['search_browser','--profile','/tmp/profile']):
+    def test_output_path_is_required(self):
+        with patch('sys.argv',['search_browser','--profile','/tmp/profile']),patch('sys.stderr'):
             with self.assertRaises(SystemExit):browser.main()
 
     def test_execute_records_completed_rows_before_block(self):
@@ -362,26 +309,6 @@ class SearchBrowserTest(unittest.TestCase):
             mock=MagicMock();mock.__enter__.return_value=engine
             with patch.object(sync_api,'sync_playwright',return_value=mock),patch.object(browser,'google_search',return_value=({'query_id':'S041'},None)):
                 self.assertEqual(browser.execute([{}],'google',Path(temp),ORIGIN)['status'],'ok')
-
-    def test_existing_profile_lock_is_not_terminated(self):
-        from playwright import sync_api
-        import os
-        with TemporaryDirectory() as temp:
-            profile=Path(temp)
-            lock=profile/'SingletonLock'
-            lock.symlink_to('host-'+str(os.getpid()))
-            with patch.object(sync_api,'sync_playwright') as engine:
-                result=browser.execute([{}],'claude-web',profile,ORIGIN)
-                self.assertEqual(result['status'],'partial')
-                self.assertIn('専用Chromeが開いています',result['detail'])
-                engine.assert_not_called()
-            lock.unlink()
-            lock.symlink_to('invalid-pid')
-            mock=MagicMock()
-            engine=mock.__enter__.return_value
-            engine.chromium.launch_persistent_context.return_value.pages=[Mock()]
-            with patch.object(sync_api,'sync_playwright',return_value=mock), patch.object(browser,'app_search',return_value=({'query_id':'S041'},None)):
-                self.assertEqual(browser.execute([{}],'claude-web',profile,ORIGIN)['status'],'ok')
 
     def test_clean_search_missing_links_does_not_discard_other_queries(self):
         from playwright import sync_api
@@ -448,8 +375,7 @@ class SearchBrowserTest(unittest.TestCase):
             self.assertEqual(result['records'],[{'query_id':'S041'}])
             self.assertEqual(result['detail'],'本人確認')
             mock.__exit__.side_effect=None
-            def checkpoint(page, row, origin, *, clean_session=False, tokyo=False):
-                self.assertTrue(clean_session)
+            def checkpoint(page, row, origin, *, tokyo=False):
                 self.assertTrue(tokyo)
                 if row['検索ID']=='S041':
                     return done
@@ -465,13 +391,13 @@ class SearchBrowserTest(unittest.TestCase):
     def test_invalid_native_row_does_not_discard_verified_next_answer(self):
         with TemporaryDirectory() as temp:
             rows = [{'質問ID': 'Q001', '質問': '未確認'}, {'質問ID': 'Q002', '質問': '確認済み'}]
-            raw = [{'captured_at': 'invalid'}, {'captured_at': 1797724800, 'text': '確認済み回答', 'searchVisible': True, 'links': ['https://example.com/']}]
+            raw = [{'captured_at': 'invalid'}, {'signedOut': True, 'captured_at': 1797724800, 'text': '確認済み回答', 'searchVisible': True, 'links': ['https://example.com/']}]
             def native(root, provider, texts, deadline, checkpoint):
                 checkpoint(raw)
                 return {'status': 'ok', 'records': raw, 'detail': '取得'}
             path = Path(temp) / 'checkpoint.json'
             with patch.object(browser, 'run_request', side_effect=native):
-                result = browser.execute_work_chrome(rows, 'claude-web', Path(temp), ORIGIN, output=path)
+                result = browser.execute_work_chrome(rows, 'chatgpt-web', Path(temp), ORIGIN, output=path)
             self.assertEqual(result['status'], 'partial')
             self.assertEqual([record['質問ID'] for record in result['records']], ['Q002'])
             self.assertEqual(json.loads(path.read_text())['records'], result['records'])
@@ -508,7 +434,7 @@ class SearchBrowserTest(unittest.TestCase):
 
     def test_work_chrome_ai_requires_visible_sources(self):
         row={'質問ID':'Q223','質問':'会社のAI研修先','観点':'研修'}
-        raw={'text':'公開情報から回答','links':['https://www.google.com/settings'],'searchVisible':True}
+        raw={'signedOut':True,'text':'公開情報から回答','links':['https://www.google.com/settings'],'searchVisible':True}
         self.assertIsNone(browser.work_chrome_record('google-ai-mode',row,raw,ORIGIN))
         raw['links']=['https://senpai-lab.com/']
         self.assertIsNone(browser.work_chrome_record('chatgpt-web',row,{**raw,'searchVisible':False},ORIGIN))
@@ -519,7 +445,7 @@ class SearchBrowserTest(unittest.TestCase):
     def test_work_chrome_keeps_question_mapping_after_no_source(self):
         rows=[{'質問ID':'Q265','質問':'質問A'},{'質問ID':'Q281','質問':'質問B'}]
         raw=[{'error':'回答出典未確認','captured_at':1},
-             {'text':'検証済みの回答','searchVisible':True,'links':['https://example.com/'],'captured_at':2}]
+             {'signedOut':True,'text':'検証済みの回答','searchVisible':True,'links':['https://example.com/'],'captured_at':2}]
         with patch.object(browser,'run_request',return_value={'status':'partial','detail':'一部未確認','records':raw}):
             result=browser.execute_work_chrome(rows,'chatgpt-web',Path('/unused'),ORIGIN)
         self.assertEqual(result['status'],'partial')
@@ -538,7 +464,7 @@ class SearchBrowserTest(unittest.TestCase):
         self.assertIsNone(record['overview_seen'])
         self.assertIsNone(record['overview_official_link_observed'])
         row={'質問ID':'Q267','質問':'AI研修先','観点':'研修'}
-        ai={'text':'公開情報の回答','links':['https://example.com/'],'searchVisible':True}
+        ai={'signedOut':True,'text':'公開情報の回答','links':['https://example.com/'],'searchVisible':True}
         for provider in ('google-ai-mode','chatgpt-web'):
             with self.subTest(provider=provider):
                 def native(root, mode, texts, deadline, checkpoint):
@@ -563,7 +489,7 @@ class SearchBrowserTest(unittest.TestCase):
             (private / 'chrome-observation/config.json').write_text('{}')
             fallback = {'status': 'ok', 'records': [{'query_id': 'S041'}], 'detail': '新規画面'}
             for detail, records, used in (('検索サービスの本人確認が必要です', [], 0),
-                                          ('検索表示・出典・アカウントの確認できた記録のみ保存しました', [], 0),
+                                          ('検索表示・出典・観測条件を確認できた記録のみ保存しました', [], 0),
                                           ('シークレットウィンドウが開いているため、独立した検索環境を確認できません', [], 1),
                                           ('シークレットの許可を確認できません。接続設定待ち', [], 1),
                                           ('一部取得', [{'query_id': 'S041'}], 0)):

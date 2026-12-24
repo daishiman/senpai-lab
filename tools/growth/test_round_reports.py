@@ -45,6 +45,15 @@ class RoundReportsTest(unittest.TestCase):
         self.assertEqual(report['policy'], ['この回の評価が終わると、方針を表示する。', 'この回で取得できなかった分は掲載なしと数えず、次に同じ条件で検索する回で確かめる。'])
         self.assertIsNone(report['status'])
 
+    def test_answers_seen_while_signed_in_are_counted_but_never_compared(self):
+        signed_out = {'search_context': {'account': 'signed-out'}}
+        before = {**run(19, day='2026-12-24', chatgpt_web=1), 'finished_at': '2026-12-24T20:00:00+09:00'}
+        rows = [row('2026-12-24', 19, 'chatgpt-web', 'A', True), {**row('2026-12-25', 7, 'chatgpt-web', 'A', False), **signed_out},
+                {**row('2026-12-25', 13, 'chatgpt-web', 'A', True), **signed_out}]
+        noon, morning, evening = self.build([before, run(7, chatgpt_web=1), run(13, chatgpt_web=1)], rows)
+        self.assertEqual([(r['date'], r['results'][0]['observed'], r['results'][0]['compared'], r['results'][0]['gained']) for r in (evening, morning, noon)],
+                         [('2026-12-24', 1, 0, 0), ('2026-12-25', 1, 0, 0), ('2026-12-25', 1, 1, 1)])
+
     def test_policy_follows_the_recorded_decision(self):
         self.decide(DAY, 7, status='updated', detail='反映', path='/services/', next_evaluation='2027-01-15', release={'status': 'submitted', 'detail': '送信済み'})
         self.decide(DAY, 13, status='skipped', detail='見送り', path='/', recommendation_id='aio-Q308')

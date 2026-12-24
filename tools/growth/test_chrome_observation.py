@@ -96,7 +96,7 @@ class ChromeObservationTest(unittest.TestCase):
         self.assertEqual(state['records'][1]['text'],'根拠付き回答')
 
     def test_no_source_twice_does_not_discard_remaining_questions(self):
-        bridge.write(self.job/'request.json',{'provider':'claude-web','texts':['質問A','質問B','質問C'],'expires':500})
+        bridge.write(self.job/'request.json',{'provider':'gemini-web','texts':['質問A','質問B','質問C'],'expires':500})
         first=self.message('poll')['task']
         self.result(first,{'error':bridge.NO_SOURCE,'diagnostic':'search-and-citation-unconfirmed'})
         second=self.message('poll',now=3)['task']
@@ -269,7 +269,8 @@ class ChromeObservationTest(unittest.TestCase):
         self.assertNotIn('cookies',manifest['permissions'])
         self.assertNotIn('<all_urls>',manifest['host_permissions'])
         self.assertTrue({'https://www.bing.com/*','https://copilot.microsoft.com/*','https://copilot.com/*'} <= set(manifest['host_permissions']))
-        self.assertTrue({'bing','copilot-web'} <= bridge.PROVIDERS)
+        # ログインしないと使えない媒体と、ログインした検索は受け付けない。
+        self.assertFalse({'claude-web','copilot-web','google'} & bridge.PROVIDERS)
         config=bridge.read(root/'config.json')
         host=bridge.read(host_dir/(bridge.HOST+'.json'))
         self.assertEqual(host['allowed_origins'],[config['extension_origin']])
@@ -339,15 +340,58 @@ class ChromeObservationTest(unittest.TestCase):
             self.assertNotIn('reload', self.message('poll', now=400, build=build))
             self.assertIsNone(bridge.read(self.root / 'heartbeat.json')['build'])
 
+    def test_question_goes_only_to_the_extension_build_with_the_requested_conditions(self):
+        required = self.install_extension()[1]
+        self.assertEqual(bridge.required_build(self.root), required)
+        request = bridge.read(self.job / 'request.json')
+        bridge.write(self.job / 'request.json', {**request, 'build': required})
+        # 再読み込みの指示を出した直後で、まだ古い版が動いている間。
+        bridge.write(self.root / 'reload.json', {'build': required, 'at': 1})
+        for build in (None, '1.1.9-' + 'a' * 12):
+            self.assertEqual(self.message('poll', now=2, build=build), {})
+        self.assertIsNone(bridge.read(self.job / 'state.json')['claim'])
+        self.assertEqual(self.message('poll', now=3, build=required)['task']['text'], '明石 AI')
+
+    def test_request_without_the_right_build_is_not_searched(self):
+        self.install_extension()
+        clock = [1000]
+        def wait(seconds):
+            clock[0] += 30
+            self.assertNotIn('task', self.message('poll', now=clock[0], build='1.1.9-' + 'a' * 12))
+        bridge.finish(state := bridge.read(self.job / 'state.json'), '別の要求は終了済み')
+        bridge.write(self.job / 'state.json', state)
+        with patch.object(bridge, 'time', side_effect=lambda: clock[0]), patch.object(bridge, 'sleep', side_effect=wait):
+            state = bridge.run_request(self.root, 'chatgpt-web', ['質問A'], 3000, lambda rows: None)
+        self.assertEqual((state['status'], state['records']), ('partial', []))
+        self.assertIn('検索条件に合う版の拡張機能が動いていない', state['detail'])
+        self.assertLess(clock[0], 1000 + bridge.BUILD_WAIT + 60)
+
+    def test_two_unanswered_questions_without_any_success_stop_the_rest(self):
+        bad = {'error': bridge.ANSWER_UNCONFIRMED, 'diagnostic': 'answer-unconfirmed'}
+        good = {'signedOut': True, 'text': '根拠付き回答', 'searchVisible': True, 'links': ['https://example.com/']}
+        for results, saved in (([bad, bad, good, good], 2), ([bad, good, bad, bad], 4), ([good, bad, bad, bad], 4)):
+            bridge.write(self.job / 'request.json', {'provider': 'grok-web', 'texts': ['A', 'B', 'C', 'D'], 'expires': 500})
+            bridge.write(self.job / 'state.json', {'status': 'pending', 'records': [], 'claim': None})
+            for number, result in enumerate(results):
+                task = self.message('poll', now=number * 2 + 1).get('task')
+                if not task:
+                    break
+                self.result(task, result, now=number * 2 + 2)
+            state = bridge.read(self.job / 'state.json')
+            self.assertEqual((state['status'], len(state['records'])), ('partial', saved))
+            self.assertEqual('残りの質問は送りませんでした' in state['detail'], saved == 2)
+
     def test_failure_names_outdated_extension_only_when_it_is_connected_and_old(self):
         current = self.install_extension()[1]
         for build, expected in ((None, True), (current, False)):
+            clock = [1000]
             def poll(seconds):
-                task = self.message('poll', now=bridge.time(), build=build).get('task')
+                clock[0] += 30
+                task = self.message('poll', now=clock[0], build=build).get('task')
                 if task:
-                    self.result(task, {'error': '本人確認'}, now=bridge.time())
-            with patch.object(bridge, 'sleep', side_effect=poll):
-                state = bridge.run_request(self.root, 'google-incognito', ['質問A'], 60, lambda rows: None)
+                    self.result(task, {'error': '本人確認'}, now=clock[0])
+            with patch.object(bridge, 'time', side_effect=lambda: clock[0]), patch.object(bridge, 'sleep', side_effect=poll):
+                state = bridge.run_request(self.root, 'google-incognito', ['質問A'], 3000, lambda rows: None)
             self.assertEqual(state['status'], 'partial')
             self.assertEqual(bridge.STALE_EXTENSION in state['detail'], expected)
         self.assertFalse(bridge.stale_extension(self.root, {}))

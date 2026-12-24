@@ -5,7 +5,7 @@
 | 確かめること | 担当 | 方法 |
 |---|---|---|
 | 記録の形・ID・根拠の参照先と種別・一次情報の locator・表に当たる回答のページの種別・証跡の写しの置き場・観測条件の8項目・欠測・分母・重複計上・complete の未達 | `validate_run.py` | 機械検査（AIO-001） |
-| 再観測（`followup`）の検索サービス・場所・言語・デバイス・モードが基準と一致し、基準の実測がある | `validate_run.py` | 機械検査（AIO-014） |
+| 再観測（`followup`）の検索サービス・場所・言語・デバイス・モード・ログインの有無が基準と一致し、基準の実測がある | `validate_run.py` | 機械検査（AIO-014） |
 | 公開状態の診断・検索意図・検索機能の取り違え・根拠と文の対応・事業の事実・禁じ手・施策の検査・承認・秘密・知見・集計の比べ方・因果・確度の更新・API キーを使わないこと | 本評価者 | run.json と証跡の写しを読んで判定（AIO-002〜013・015〜017） |
 | 判定が今の run.json（SHA-256）に対して規則を各1回理由つきで判定し、機械検査の結果・当てはまり方（`applies_if`）・指摘の付け方・verdict の決め方と一致する | `check_verdict.py` | 機械検査（評価者が返す前に自分の判定に対して実行する） |
 | 直すこと・利用者への報告・記録の更新 | 呼出元（run-improve-aio・run-observe-aio） | 判定の `findings[].return_to` に従って局面を選ぶ |
@@ -48,10 +48,10 @@ validate_run.py を実行できない（Python がない）ときは、`mechanic
 
 - Claude Code: frontmatter の `context: fork` と `agent: general-purpose` で別文脈になる。道具は `Read`・`Glob`・`Grep` と、validate_run.py・check_verdict.py を呼ぶ `Bash` だけ。2つとも読み取りだけで、記録と証跡を書き換えない。
 - Codex・Grok・Antigravity: 呼出元が新しいセッションを読み取り専用で起動し、`prompts/R1-evaluate.md` に `skill`・`run_json`・`plugin_root` を埋めて渡す。
-- どの製品でも、AI の CLI と別セッションはサブスクリプションのログインで起動し、API キーの環境変数を設定も要求もしない。キーしか無い環境では起動せず、評価を未検査として報告する（AIO-017）。
+- どの製品でも、AI の CLI と別セッションはサブスクリプションのログインで起動し、API キーの環境変数を設定も要求もしない。キーしか無い環境では起動せず、評価を未検査として報告する（AIO-017）。検索の観測はこの決まりの対象ではなく、必ずログインしていない画面で行う。
 
 ## 機械検査の限界
 
 - validate_run.py は記録の形と参照、証跡の写し（`sources[].snapshot`）が run.json と同じフォルダの `evidence/` の下にあるかを確かめるだけで、写しの中身（実際の検索結果・引用の有無・ページの本文）を開かない。中身は評価者が `snapshot` の写しを読んで判定する。
 - 写しが無く外部のページだけのとき、評価者は開き直さない。該当する規則を `skip` にし、保存されていないことを `reason` に書き、写しを作る局面を `return_to` に書いた指摘を付ける。写しの無い資料があるあいだ、記録は `complete` にならない（validate_run.py の `unmet_checks` に出る）。
-- AIO-014 が照合するのは `service`・`region`・`language`・`device`・`mode` だけで、`session` と `model` は比べない。検索結果の個人化とモデルの更新は、AIO-013・015 で書き方として確かめる。
+- AIO-014 が照合するのは `service`・`region`・`language`・`device`・`mode`・`session` で、`model` は比べない。モデルの更新は、AIO-013・015 で書き方として確かめる。2026-12-25以降の実測が `signed_out` でない記録は、validate_run.py が終了コード1で拒む（AIO-001）。

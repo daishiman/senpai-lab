@@ -456,9 +456,34 @@ class ReobservationTest(unittest.TestCase):
         add_followup(self.run)
         self.assertEqual(self.gaps(), [])
 
-    def test_session_and_model_are_not_compared(self):
-        add_followup(self.run, session='signed_in', model='gemini-test')
+    def test_model_is_not_compared(self):
+        add_followup(self.run, model='gemini-test')
         self.assertEqual(self.gaps(), [])
+
+    def test_signed_in_baseline_is_not_compared_with_signed_out_followup(self):
+        self.run['observations'][0]['conditions']['session'] = 'signed_in'
+        self.run['observations'].pop(1)
+        add_followup(self.run, session='signed_out')
+        self.assertEqual(self.gaps(), ['followup: 再観測の条件が基準と違う（session）'])
+
+    def test_new_observation_must_be_signed_out(self):
+        for session in ('signed_in', 'unknown', 'Signed out'):
+            for observed_at in ('2026-12-25T00:00:00+09:00', LATER):
+                with self.subTest(session=session, observed_at=observed_at):
+                    self.run = fixture()
+                    add_followup(self.run, session=session)['observed_at'] = observed_at
+                    with self.assertRaisesRegex(ValueError, 'ログインしていない画面'):
+                        validate(self.run, self.catalog)
+
+    def test_past_signed_in_record_stays_readable(self):
+        add_followup(self.run, session='signed_in')['observed_at'] = '2026-12-24T23:59:59+09:00'
+        validate(self.run, self.catalog)
+
+    def test_login_request_can_be_recorded_as_unavailable(self):
+        row = add_followup(self.run, session='unknown')
+        row.update(status='unavailable', feature_present=None, coverage=None, target_links=None, mentioned=None,
+                   evidence_id=None, note='ログインを求められたため、検索しなかった')
+        validate(self.run, self.catalog)
 
     def test_different_conditions_are_named(self):
         add_followup(self.run, language='en', device='mobile')

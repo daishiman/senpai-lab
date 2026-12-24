@@ -22,8 +22,6 @@ WAITING = {
     'brand-source-check': ('manual', '回答が示す出典の確認', '出典の原文と検索登録の状態を確認する'),
     'not-allowed': ('manual', '自動改善の対象外ページ', '裏付けのある不足があれば手動で改善する'),
 }
-# 補完用CLIは、対応するWeb版を観測できていれば未完了に数えない。
-FALLBACK_OF = {'codex': 'chatgpt-web', 'gemini': 'gemini-web', 'claude': 'claude-web', 'grok': 'grok-web'}
 KINDS = {'weekly-article': '読みもの', 'site': 'サイトの公開内容', 'daily-copy': '公開ページの改善'}
 CONNECTION_STALE_DAYS = 7
 RESOLVED_LIMIT = 50
@@ -41,16 +39,14 @@ def entry(owner, title, detail, next_action, *, reason=None, evidence_at=None, r
 
 
 def _connections(history, now):
-    from search_rounds import PROVIDERS, WEB_CAPTURE_PROVIDERS
+    from search_rounds import BROWSER_PROVIDERS, WEB_DIRECT_PROVIDERS
     result = {}
     rows = connection_state.load(history)
     for provider, row in rows.items():
         at = connection_state.moment(row.get('checked_at'))
         if row.get('state') == 'ok' or at is None or now - at > timedelta(days=CONNECTION_STALE_DAYS):
             continue
-        if provider not in (*PROVIDERS, *WEB_CAPTURE_PROVIDERS):
-            continue
-        if (rows.get(FALLBACK_OF.get(provider)) or {}).get('state') == 'ok':
+        if provider not in (*BROWSER_PROVIDERS, *WEB_DIRECT_PROVIDERS):
             continue
         action = row.get('required_action')
         # 保留した回は前回の確認結果を保つため、過ぎた予定時刻は次の定点に直して示す。
