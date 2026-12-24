@@ -222,6 +222,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
   .scenarios li + li { margin: 0; }
   @media (min-width: 640px) {
     .scenarios:has(> li:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .scenarios > li:nth-child(n + 5):last-child:nth-child(odd) { grid-column: 1 / -1; max-width: none; padding-inline-end: max(1rem, calc(100% - 40em - 1rem)); }
   }
   .support-items, .related-services { list-style: none; padding: 0; margin: 0; }
   .support-items li, .related-services li { margin: 0; border-top: 1px solid var(--border); padding-block: var(--space-group); }

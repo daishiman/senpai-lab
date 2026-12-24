@@ -12,10 +12,24 @@ import ServiceComparison from '../../components/ServiceComparison.astro'
 import ToolPolicy from '../../components/ToolPolicy.astro'
 import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
+import { workPath, works } from '../../data/works'
+import { sentenceSegments } from '../../lib/phrase-text'
 import { canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
 const introParagraphs = ['独自の仕組みやアプリの開発、今あるツールと業務手順の見直し、社員向けAI研修から、困りごとに合う支援を選べます。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
 const description = '明石・神戸など兵庫県内と大阪市周辺の企業向け。業務自動化の仕組みやアプリの開発、今あるツールと手順を見直すAI導入・業務改善、社員向けAI研修をご案内します。迷う場合は、普段の仕事の困りごとからご相談ください。'
+// サービスごとに見せる代表例。企業への支援と自社の実践は、記録の種別からラベルを分ける。
+const serviceCases: Record<string, string[]> = {
+  workflows: ['dispatch-sheet-digitization', 'minutes-workflow-practice'],
+  'ai-adoption': ['minutes-adoption'],
+  training: ['ai-training-industry-experience'],
+}
+const caseLabels = { company: '企業への支援・研修', community: '地域での活動', own: '自社の実践' }
+const casesFor = (slug: string) => (serviceCases[slug] ?? []).map(id => {
+  const href = workPath(id)
+  const work = works.find(item => item.id === id)!
+  return { href, title: work.title, label: caseLabels[work.practiceKind!], summary: sentenceSegments(work.description ?? work.details?.context ?? '')[0] }
+})
 const outline = [
   { href: '#service-difference', label: '2つの支援の違い' },
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
@@ -87,6 +101,13 @@ const entity = {
               <p><PhraseText text={service.agreement.estimate} /></p>
               <SiteLink class="text-link" href={`${servicePath(service.slug)}#agreement`}>見積もりについて <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             </div>}
+            <ul class="service-cases" aria-label={`${service.title}の実績・実践例`}>
+              {casesFor(service.slug).map(item => <li>
+                <span class="case-label">{item.label}</span>
+                <SiteLink class="text-link" href={item.href}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+                <p><PhraseText text={item.summary} /></p>
+              </li>)}
+            </ul>
           </div>
         </section>
       ))}
@@ -123,6 +144,10 @@ const entity = {
   .comparison-links { display: flex; flex-wrap: wrap; gap: 0 1rem; margin-top: .5rem; }
   .comparison-links :global(.text-link) { font-size: var(--type-small); }
   .service-concern { color: var(--muted); font-size: .9rem; font-weight: 650; }
+  .service-cases { display: grid; gap: .75rem; margin: 1.25rem 0 0; padding: 0; list-style: none; }
+  .service-cases li { margin: 0; padding-inline-start: .85rem; border-inline-start: 2px solid var(--border); }
+  .service-cases .case-label { display: block; color: var(--muted); font-size: var(--type-label); font-weight: 700; }
+  .service-cases p { color: var(--muted); font-size: var(--type-small); }
   .service-aside :global(.service-pricing) { margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5rem), 1fr)); }
   .estimate-note { background: var(--surface); border: 1px solid var(--border); border-radius: .65rem; padding: .9rem 1rem; }
   .estimate-note p { margin-top: .35rem; font-size: .9rem; }
