@@ -204,7 +204,7 @@ class BrandReviewTest(unittest.TestCase):
         self.assertEqual(fetched, ['https://note.example/a', 'https://note.example/a?id=2'])
         self.assertEqual(set(review.cited_source_checks(self.history, DAY, report)), {(self.observation['observation_id'], 'other')})
 
-    def test_unreadable_cited_source_keeps_a_missing_claim_waiting(self):
+    def test_missing_claim_waits_only_while_a_cited_source_can_still_be_read(self):
         report = self.cited(('https://note.example/a', 'https://x.example/b'))
         failure = SourceRetry('HTTP 503', reached=True)
         def page(url):
@@ -217,11 +217,22 @@ class BrandReviewTest(unittest.TestCase):
             review.confirm_cited_sources(self.history, DAY, lambda *_: calls.append(1) or self.claims(*rows), fetch=page)
             return set(review.cited_source_checks(self.history, DAY, report))
         self.assertEqual(run(met, absent), set())
-        # 一時的な失敗は次の回で読み直す。取得が認められない出典は、同じ回答では繰り返さない。
+        # 一時的な失敗は次の回で読み直す。取得が認められない出典は待っても読めないため、裏付けなしと数を残して照合を終える。
         failure = SourceUnavailable('robots.txtで取得が認められていません')
-        self.assertEqual(run(met, absent), set())
-        self.assertEqual(run(met, absent), set())
+        finished = {(self.observation['observation_id'], 'other')}
+        self.assertEqual(run(met, absent), finished)
+        self.assertEqual(run(met, absent), finished)
         self.assertEqual(len(calls), 2)
+        claims = review.cited_source_checks(self.history, DAY, report)[(self.observation['observation_id'], 'other')]
+        self.assertEqual([(claim['result'], claim['unread_sources']) for claim in claims], [('supported', 1), ('not_found', 1)])
+        # 長いページや件数の上限で読み切れない出典は、読めない出典と同じに扱わない。
+        target = review.cited_check_path(self.history, DAY, report['input_version'])
+        proof = json.loads(target.read_text())
+        for state in ('partial', 'skipped', 'retry'):
+            with self.subTest(state):
+                next(row for row in proof['sources'][self.observation['observation_id']] if 'x.example' in row['url'])['state'] = state
+                target.write_text(json.dumps(proof, ensure_ascii=False))
+                self.assertEqual(review.cited_source_checks(self.history, DAY, report), {})
         review.cited_check_path(self.history, DAY, report['input_version']).unlink()
         self.assertEqual(run(met), {(self.observation['observation_id'], 'other')})
 

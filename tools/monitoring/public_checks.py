@@ -81,6 +81,34 @@ def verify_assets(assets, pool):
     return len(inspected)
 
 
+def released_config(repo, root=ROOT):
+    """本番へ配信済みの版の公開設定を返す。確かめられなければ None。作業ツリーとブランチは変えない。"""
+    if not repo:
+        return None
+
+    def run(*command):
+        return subprocess.run(command, cwd=root, text=True, capture_output=True, timeout=30)
+
+    try:
+        response = run("gh", "api", f"repos/{repo}/actions/workflows/publishing-refresh.yml/runs?branch=main&status=success&per_page=1")
+        if response.returncode:
+            return None
+        revision = json.loads(response.stdout)["workflow_runs"][0]["head_sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            return None
+        show = ("git", "show", f"{revision}:site/src/data/site.json")
+        shown = run(*show)
+        if shown.returncode:
+            # 手元にない版だけを取得する。ほかの作業が使うブランチの位置は動かさない。
+            if run("git", "fetch", "--quiet", "--no-tags", "origin", revision).returncode:
+                return None
+            shown = run(*show)
+        config = json.loads(shown.stdout) if not shown.returncode else None
+        return config if isinstance(config, dict) else None
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError):
+        return None
+
+
 def public_check(origin, previously_live, config):
     label = "独自ドメイン"
     initial_status = "fail" if previously_live else "pending"

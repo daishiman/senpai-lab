@@ -350,7 +350,8 @@ def valid_cited_results(result, findings, inputs, sources):
 def cited_source_checks(history, day, report):
     """出典との照合が終わった項目と、その説明ごとの結果を返す。
 
-    示された出典に見当たらない説明は、出典をすべて読めたときだけ照合済みとする。読めない出典が残る場合は確認待ちのままにする。
+    示された出典に見当たらない説明は、読み直せば確かめられる出典が残る間は確認待ちにする。
+    robots.txtなどで取得が認められない出典は待っても読めないため、数を添えて照合の作業を終える。説明は裏付けなしのまま残す。
     """
     version = report.get('input_version')
     if report.get('status') != 'reviewed' or not isinstance(version, str) or not re.fullmatch(r'[0-9a-f]{64}', version):
@@ -366,9 +367,12 @@ def cited_source_checks(history, day, report):
                        for rows in sources.values() for source in rows)
                 or not valid_cited_results(proof, findings, inputs, sources)):
             return {}
-        return {(row['observation_id'], row['field']): row['claims'] for row in proof['results']
+        states = {identifier: [source['state'] for source in rows] for identifier, rows in sources.items()}
+        return {(row['observation_id'], row['field']):
+                [{**claim, 'unread_sources': states[row['observation_id']].count('unavailable')} for claim in row['claims']]
+                for row in proof['results']
                 if all(claim['result'] != 'not_found' for claim in row['claims'])
-                or all(source['state'] == 'read' for source in sources[row['observation_id']])}
+                or set(states[row['observation_id']]) <= {'read', 'unavailable'}}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return {}
 
@@ -416,7 +420,7 @@ def confirm_cited_sources(history, day, generator, *, fetch=fetch_text):
             if set(findings) <= set(cited_source_checks(history, day, report)):
                 continue
             if target.exists() and not any(source['state'] == 'retry' for rows in json.loads(target.read_text(encoding='utf-8'))['sources'].values() for source in rows):
-                # 読めない出典が残る同じ回答を繰り返し照合しない。次の観測の回答で改めて確かめる。
+                # 長いページや件数の上限で読み切れない同じ回答を繰り返し照合しない。次の観測の回答で改めて確かめる。
                 continue
             inputs = {row['observation_id']: row for row in json.loads((folder / f'inputs-{version}.json').read_text(encoding='utf-8'))}
             official = {page_address(page['url']) for page in json.loads((folder / f'reference-{version}.json').read_text(encoding='utf-8'))['pages'].values()}
