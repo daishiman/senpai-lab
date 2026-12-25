@@ -362,16 +362,35 @@ class InterruptedPublicationTest(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, args)
             rows = [(name, 'fail') for name in failed] + [('lint', 'pass')]
             raise subprocess.CalledProcessError(1, args, output='\n'.join(f'{name}\t{state}\t1m\thttps://example.com' for name, state in rows))
-        with patch.object(weekly, 'require_release_authorizations'), self.github(answer):
-            for expected, names in ((1, ['test']), (2, ['test']), (1, ['build']), (2, ['build']), (3, ['build'])):
+        synced = []
+        open_items.record_sync(self.history, weekly.datetime.now(weekly.JST), True)
+        with patch.object(weekly, 'require_release_authorizations'), self.github(answer), patch.object(search_cycle, 'sync_dashboard', side_effect=self.sync_into(synced)):
+            for expected, names in ((1, ['test']), (2, ['test']), (1, ['build']), (2, ['build']), (3, ['build']), (4, ['build'])):
                 failed[:] = names
                 self.assertEqual(weekly.resume_publications(self.releases), [f'{self.NAME}-daily'])
                 record = json.loads(path.read_text())
                 self.assertEqual(record['check_failures'], {'reason': f'必須CIが不合格（{names[0]}）', 'count': expected})
-                self.assertEqual('手動の対応が必要です' in record['detail'], expected == 3)
+                self.assertEqual('手動の対応が必要です' in record['detail'], expected >= 3)
+                # 手動の対応へ切り替わったときだけ、先に未同期と残して1回送り直す。
+                self.assertEqual(synced, ['失敗'] if expected >= 3 else [])
         self.assertIn('pull/99', record['detail'])
         self.assertIn('PRを閉じて', record['detail'])
         self.assertIn('手動の対応が必要です', open_items.collect(self.history, weekly.datetime.now(weekly.JST), {})[0][f'release:{self.NAME}']['detail'])
+
+    def test_a_manual_fix_is_recorded_only_after_the_unsynced_mark(self):
+        path, _ = self.submitted()
+        path.write_text(json.dumps({**json.loads(path.read_text()), 'check_failures': {'reason': '止まる理由', 'count': release.CHECK_LIMIT - 1}}))
+
+        def fail():
+            raise ValueError('止まる理由')
+        # ほかの処理が同期している間は切り替えを記録せず、次の失敗で切り替える。
+        with patch.object(weekly, 'acquire', side_effect=BlockingIOError), redirect_stderr(io.StringIO()):
+            self.assertIs(weekly.attempt('公開', fail, path), False)
+        self.assertEqual(json.loads(path.read_text())['check_failures']['count'], release.CHECK_LIMIT - 1)
+        # 未同期と残した直後に止まっても、画面へ送り直す印は残る。
+        with patch.object(weekly, 'write_json', side_effect=KeyboardInterrupt), redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            weekly.attempt('公開', fail, path)
+        self.assertEqual(open_items.latest_sync(self.history)['status'], '失敗')
 
     def resume(self, info, live=False, **answers):
         """GitHubの応答を決めて、公開の続きを1回動かす。answers は操作ごとの失敗（fail）か時間切れ（slow）。"""
@@ -513,9 +532,9 @@ class InterruptedPublicationTest(unittest.TestCase):
         self.assertIsNone(self.blocked())
 
     IMAGE = 'site/src/assets/youtube/12345678901.jpg'
-    ARTICLES = [{'weekEnd': '2026-12-20', 'slug': 'weekly-workflows-2026-12-20', 'target': None, 'title': '記事の題名',
+    ARTICLES = [{'weekEnd': '2026-12-20', 'slug': 'weekly-workflows-2026-12-20', 'target': None, 'title': '記事の題名', 'description': '検収した概要です。', 'coreMessage': '検収した本質メッセージ。',
                  'sections': [{'title': '節の見出し', 'paragraphs': ['検収した本文です。[[source:weekly-a]]続きの文です。']}]}]
-    ARTICLE_PAGE = '<h1>記事の<wbr>題名</h1><h2>節の見出し</h2><p>検収した<wbr>本文です。<a href="https://note.com/a">資料</a>続きの文です。</p>'
+    ARTICLE_PAGE = '<h1>記事の<wbr>題名</h1><p>検収した<wbr>概要です。</p><p><span>この記事で伝えたいこと</span>検収した本質メッセージ。</p><h2>節の見出し</h2><p>検収した<wbr>本文です。<a href="https://note.com/a">資料</a>続きの文です。</p>'
 
     def approve(self):
         """読みものの原稿を本人が許可した記録。"""
@@ -631,8 +650,8 @@ class InterruptedPublicationTest(unittest.TestCase):
         self.assertEqual(self.resume_article(text='前の本文', mergedAt=self.ago(1)['mergedAt']), (0, ['view', 'checks', 'merge', 'view']))
         record = json.loads(path.read_text())
         self.assertEqual((record['status'], record['verified_at'], self.reading_item()['owner']), ('submitted', None, 'auto'))
-        # 題名だけ、本文だけでは終えない。続きは照合から行う。
-        for text in ('<h1>記事の題名</h1>', self.ARTICLE_PAGE.replace('題名', '別名'), None):
+        # 題名・概要・本質メッセージ・本文のどれかが違えば終えない。続きは照合から行う。
+        for text in ('<h1>記事の題名</h1>', self.ARTICLE_PAGE.replace('題名', '別名'), self.ARTICLE_PAGE.replace('概要です', '別の概要です'), self.ARTICLE_PAGE.replace('本質メッセージ', '別の一文'), None):
             self.assertEqual(self.resume_article(text=text, **self.ago(1)), (0, ['view', 'checks']))
             self.assertIsNotNone(self.reading_item())
         self.assertEqual(self.resume_article(**self.ago(1)), (0, ['view', 'checks']))
@@ -645,7 +664,16 @@ class InterruptedPublicationTest(unittest.TestCase):
         for count in range(1, release.CHECK_LIMIT + 1):
             self.assertEqual(self.resume_article(text='前の本文', **self.ago(5))[0], 1)
             self.assertEqual(self.reading_item()['owner'], 'manual' if count == release.CHECK_LIMIT else 'auto')
+            # 手動の対応へ切り替わったことは、評価や検索のない朝でも管理画面へ送る。
+            self.assertEqual(self.synced, ['失敗'] if count == release.CHECK_LIMIT else [])
         self.assertIn('統合済み', self.reading_item()['next_action'])
+
+    def test_a_reading_added_to_an_article_is_checked_by_what_that_page_shows(self):
+        import improve
+        row = {**self.ARTICLES[0], 'target': 'other'}
+        with self.page('<h2>節の見出し</h2><p>検収した本文です。資料続きの文です。</p>'):
+            self.assertTrue(improve.published_reading(row, weekly.ORIGIN))
+            self.assertFalse(improve.published_reading({**row, 'target': None}, weekly.ORIGIN))
 
     def test_a_closed_reading_ends_and_a_reading_merged_by_hand_ends_by_what_is_live(self):
         path = self.sent_article()

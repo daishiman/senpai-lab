@@ -31,6 +31,7 @@ import editorial_feedback
 import site_consistency
 import article_queue
 import owner_interview
+from check_report import validate
 from public_language import prohibited_terms, validate_public_copy, has_personal_revenue_goal
 from ai_review import AIReviewUnavailable, AIReviewExecutionError, included_allowance, codex_run
 from monitor_common import PRIVATE, atomic_write, write_json
@@ -494,6 +495,19 @@ def review_section_sources(run, record, sources):
     return report['counts']['supported'] == len(claims)
 
 
+def codex_judgment(run, name, prompt, schema, answered):
+    """Codexの判断。時間切れや応答の形の崩れは、原稿の内容の不備と分け、AIの実行の失敗として次の回に続ける。"""
+    try:
+        result = ai_json(run / name, prompt, schema)
+    except (AIReviewUnavailable, AIReviewExecutionError):
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise AIReviewExecutionError(f'Codexの判断を得られていません（{error}）。次の回に続けます') from error
+    if not answered(result):
+        raise AIReviewExecutionError('Codexの判断を確認できません。次の回に続けます')
+    return result
+
+
 def second_judgment(run, name, subject, prompt, schema, answered):
     """結論を出す前に、Codexと同じ指示と資料をClaude Codeへ別に渡す。answered は、判断の形をなしているかを確かめる関数。"""
     from search_cycle import daily_ai_json
@@ -515,9 +529,7 @@ def independent_reviews(run, prompt, schema):
         checks = review.get('checks')
         return (isinstance(review.get('passed'), bool) and isinstance(checks, dict)
                 and all(isinstance(checks.get(name), bool) for name in CHECK_NAMES))
-    codex = ai_json(run / 'review', prompt, schema)
-    if not answered(codex):
-        raise AIReviewUnavailable('独立評価について、Codexの判断を確認できません。次の回に続けます')
+    codex = codex_judgment(run, 'review', prompt, schema, answered)
     return {'codex': codex, 'claude': second_judgment(run, 'second-review', '独立評価', prompt, schema, answered)}
 
 
@@ -660,7 +672,7 @@ def main():
         previous = context['weekly']
         history = ROOT / 'knowledge/local'
         state = article_queue.last_status(history, PRIVATE, end.isoformat())
-        judging = article_queue.unjudged(read_json_object(production / 'attempt.json'), state)
+        judging = (production / 'attempt.json').is_file() or state.get('pending_reason') == AI_WAIT
         published = any(isinstance(row, dict) and row.get('weekEnd') == end.isoformat() for row in previous)
         # 確定済みの記録や評価履歴には触れず、再照合だけを別に保存する。
         separate_preparation = (args.prepare_only and not verifying and (published or judging or state.get('status') in
@@ -669,15 +681,29 @@ def main():
             run = production / 'preparation'
             run.mkdir(mode=0o700, parents=True, exist_ok=True)
         if not verifying and not args.prepare_only and (overlaps_published(end, previous, start=start) or state.get('status') == 'skipped'):
+            if not published and article_queue.standing(history, end.isoformat(), PRIVATE) == article_queue.CONTINUE:
+                record_status(run, {'status': 'skipped', 'detail': '掲載済みの読みものと編集期間が重なるため見送りました'})
             print(f'{end} の読みものは処理済みです')
             return 0
+        known, known_version = article_queue.approval(history, end.isoformat(), state)
+
+        def unread(status, detail):
+            """取得できず判断を始められなかったことを、同じ許可のもとで続いた回数とともに残す。"""
+            again = state.get('pending_reason') == article_queue.SOURCE_WAIT and state.get('interview_version') == known_version
+            count = state.get('attempts', 1) + 1 if again else 1
+            if count >= article_queue.ATTEMPTS:
+                detail = f'{detail}。{count}回続けて取得できなかったため、自動では続けません'
+            record_status(run, {'status': status, 'detail': detail, 'pending_reason': article_queue.SOURCE_WAIT, 'attempts': count,
+                                **({'interview_id': known['id']} if known else {}), **({'interview_version': known_version} if known_version else {})},
+                          notify=not separate_preparation and not verifying)
+
         # 12月21日からの事例中心の編集方針。過去の期間の検証結果は再現できるよう旧条件を保持。
         case_led = end >= date(2026, 12, 21)
         source_start = min(start, end - timedelta(days=30)) if case_led else start
         try:
             sources, missing = collect(args.vault.resolve(), start, end, source_start=source_start if case_led else None)
         except (*FEED_ERRORS, OSError, UnicodeError, KeyError, TypeError) as error:
-            record_status(run, {'status': 'failed', 'detail': f'一次情報の取得に失敗しました（{error}）'}, notify=not separate_preparation and not verifying)
+            unread('failed', f'一次情報の取得に失敗しました（{error}）')
             return 1
         used = used_keys(context)
         if case_led:
@@ -721,15 +747,18 @@ def main():
             else:
                 detail = (f'一次情報の照合完了・候補{len(candidates)}件、Xの主張{len(signals)}件、'
                           f'取得未確認{len(missing)}件。' + ('本人ヒアリング・公開範囲の確認待ち。' if interview and not owner_context else 'AI実行は費用条件確認待ち。'))
-            record_status(run, {'status': 'pending', 'detail': detail, 'candidates': len(candidates), 'signals': len(signals), 'missing': len(missing),
+            record_status(run, {'status': 'pending', 'prepared': True, 'detail': detail, 'candidates': len(candidates), 'signals': len(signals), 'missing': len(missing),
                                 **({'interview_id': interview['id']} if interview else {})}, notify=notify_status)
             print(f'{len(candidates)}件の一次情報候補を保存しました。')
             return 0
         if missing and not case_led:
-            record_status(run, {'status': 'pending', 'detail': f'一次情報の取得が未完了です（{len(missing)}件）。再取得後に実行してください。'})
+            unread('pending', f'一次情報の取得が未完了です（{len(missing)}件）')
             return 0
         if not candidates:
-            record_status(run, {'status': 'pending' if missing else 'skipped', 'detail': '取得未確認の情報が残っています' if missing else '新しい一次情報がありません'})
+            if missing:
+                unread('pending', '取得未確認の情報が残っています')
+            else:
+                record_status(run, {'status': 'skipped', 'detail': '新しい一次情報がありません'})
             return 0
         if owner_context is None:
             record_status(run, {'status': 'pending', 'detail': '本人ヒアリング・公開範囲の確認待ち。実際に使う一次情報と伝えたい内容を確認してください。',
@@ -743,31 +772,31 @@ def main():
         approved_draft = scope.get('draft')
         # 原稿は評価の入力に別に入るため、本人回答の側では重ねて渡さない。
         context['owner_interview'] = {**owner_context, 'public_scope': {key: value for key, value in scope.items() if key != 'draft'}}
-        attempts = 1
+        attempts, judged = 1, {'interview_id': interview['id'], 'interview_version': interview_version}
         model_sources = [{key: value for key, value in source.items() if key != 'vaultPath'} for source in candidates]
         try:
             config = PRIVATE / 'analytics.json'
             origin = json.loads(config.read_text()).get('origin', 'https://senpai-lab.com') if config.is_file() else 'https://senpai-lab.com'
-            context['site_pages'] = site_consistency.capture(origin)
+            try:
+                context['site_pages'] = site_consistency.capture(origin)
+            except (OSError, ValueError) as error:
+                unread('failed', f'公開ページを取得できませんでした（{error}）')
+                return 1
             payload = json.dumps({'existing': context, 'sources': model_sources}, ensure_ascii=False)
-            # 編集期間ごとに1回の試行を記録し、失敗してもモデルを繰り返し呼び出さない。両AIの判断待ちだけは、次の回で判断し直す。
+            # 編集期間ごとに試行を記録し、結論が出た期間と本人へ戻した期間では、モデルを繰り返し呼び出さない。
             attempt = run / 'attempt.json'
             if attempt.exists():
                 prior = read_json_object(attempt)
-                # 実行途中の撤回・変更で保留された場合だけ、改めて本人が確認した版を実行する。
-                same = prior.get('interview_version') == interview_version
-                waiting = article_queue.unjudged(prior, state)
-                if same and not article_queue.exhausted(prior, state) and (
-                        waiting or approved_draft and not article_queue.settled(history, PRIVATE, end.isoformat(), interview_version)):
-                    attempts = prior.get('attempts', 1) + 1
-                elif same or not prior.get('interview_version') or not (approved_draft or waiting or state.get('interview_reapproval_required')):
+                if article_queue.standing(history, end.isoformat(), PRIVATE) != article_queue.CONTINUE:
                     print('同じ編集期間のAI試行済み。結果を確認してください。')
                     return 0
-                else:
+                if prior.get('interview_version') == interview_version:
+                    attempts = prior.get('attempts', 1) + 1
+                elif prior.get('interview_version'):
                     owner_interview.archive_attempt(run, prior['interview_version'])
             permitted, detail = included_allowance()
             if not permitted:
-                record_status(run, {'status': 'pending', 'detail': (article_queue.WAITING_REVIEW if approved_draft else '') + detail,
+                record_status(run, {'status': 'pending', 'detail': (article_queue.WAITING_REVIEW if approved_draft else '') + detail, **judged,
                                     **({} if approved_draft else {'pending_reason': AI_WAIT})})
                 return 0
             trial = {'at': now.isoformat(), 'interview_version': interview_version, 'attempts': attempts}
@@ -776,7 +805,7 @@ def main():
             def reject(status):
                 # 不合格はこの許可での結論。状態記録が上書きされても、同じ原稿を評価し直さない。
                 write_json(attempt, {**trial, 'result': 'rejected'})
-                record_status(run, {'status': 'rejected', **status, **({'interview_id': interview['id']} if approved_draft else {})})
+                record_status(run, {'status': 'rejected', **status, **judged})
                 return 0
 
             def hold(detail):
@@ -784,7 +813,7 @@ def main():
                 if attempts >= article_queue.ATTEMPTS:
                     detail = f'{detail.removesuffix("次の回に続けます").rstrip("。")}。{attempts}回続けて判断がそろわなかったため、本人の確認へ回します'
                 # 台帳に示す回数を先に残し、間で止まっても、次に扱う期間の判定と食い違わないようにする。
-                record_status(run, {'status': 'pending', 'detail': detail, 'pending_reason': AI_WAIT, 'interview_id': interview['id'], 'attempts': attempts})
+                record_status(run, {'status': 'pending', 'detail': detail, 'pending_reason': AI_WAIT, **judged, 'attempts': attempts})
                 write_json(attempt, {**trial, 'result': article_queue.JUDGMENT_WAIT})
                 return 0
 
@@ -795,7 +824,7 @@ def main():
                 (run / 'draft').mkdir(mode=0o700, parents=True, exist_ok=True)
                 write_json(run / 'draft/result.json', draft)
             else:
-                draft = ai_json(run / 'draft', prompt, DRAFT_SCHEMA)
+                draft = codex_judgment(run, 'draft', prompt, DRAFT_SCHEMA, lambda result: not validate(result, DRAFT_SCHEMA))
             if draft.get('decision') == 'publish' and (draft.get('service') != scope['service'] or draft.get('target') != scope['article_target']):
                 raise ValueError('本人が確認したサービスまたは記事掲載先の範囲を外れています')
             record = validate_draft(draft, candidates, context, end, now.date(), start=start)
@@ -832,7 +861,7 @@ def main():
                 owner_interview.require_unchanged(ROOT / 'knowledge/local', interview, owner_context)
                 publish_record(record, previous, run)
             record_status(run, {'status': 'updated', 'detail': record['title'], 'coreMessage': record['coreMessage'], 'sources': record['sources'], 'checks': review['checks'], 'feedback_checks': review['feedback_checks'], 'site_consistency': review['site_consistency'],
-                                'reviewers': reviewers, 'interview_id': interview['id'], 'interview_version': interview_version,
+                                'reviewers': reviewers, **judged,
                                 'output_version': owner_interview.fingerprint(existing_records())})
             print('週次読みものを更新しました。')
         except owner_interview.ApprovalChanged as error:
@@ -841,7 +870,7 @@ def main():
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             if isinstance(error, (AIReviewUnavailable, AIReviewExecutionError)):
                 return hold(str(error))
-            record_status(run, {'status': 'failed', 'detail': str(error), **({'interview_id': interview['id'], 'attempts': attempts} if approved_draft else {})})
+            record_status(run, {'status': 'failed', 'detail': str(error), **judged, 'attempts': attempts})
             print(f'週次読みものの確認失敗: {error}', file=sys.stderr)
             return 1
     return 0

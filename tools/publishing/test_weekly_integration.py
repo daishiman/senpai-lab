@@ -562,7 +562,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
                 return sent.append(('git', 'push'))
             return git(*args[1:])
         row, = self.read_json(self.readings)
-        page = f'<main><h1>{row["title"]}</h1>' + ''.join(f'<h2>{part["title"]}</h2><p>{"".join(part["paragraphs"])}</p>' for part in row['sections']) + '</main>'
+        page = f'<main><h1>{row["title"]}</h1><p>{row["description"]}</p><p>{row["coreMessage"]}</p>' + ''.join(f'<h2>{part["title"]}</h2><p>{"".join(part["paragraphs"])}</p>' for part in row['sections']) + '</main>'
         path = history / 'releases/2026-12-27.json'
         path.parent.mkdir()
         with patch.multiple(release, ROOT=self.repo, HISTORY=history, deployment_ready=lambda origin: True, command=command), \
@@ -673,11 +673,114 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.source_review.side_effect = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
             self.run_weekly()
-        self.assertTrue(weekly.article_queue.awaiting_ai(self.repo / 'knowledge/local', self.private, self.END))
+        self.assertEqual(self.standing(), weekly.article_queue.CONTINUE)
         self.source_review.side_effect = None
         self.assertEqual(self.run_weekly(), 0)
         self.assert_status('updated')
         self.assertEqual(self.read_json(self.run_dir / 'attempt.json')['attempts'], 2)
+
+    def standing(self):
+        return weekly.article_queue.standing(self.repo / 'knowledge/local', self.END, self.private)
+
+    def ledger(self, day=19):
+        """台帳に残る、この編集期間の判断の1件。このMacだけの試行の記録は使わない。"""
+        import open_items
+        rows = open_items.collect(self.repo / 'knowledge/local', datetime(2026, 12, day, 9, tzinfo=weekly.JST))[0]
+        return rows.get(f'reading:{self.END}')
+
+    def next_period(self, day=25):
+        """次の編集期間に入った日に、次に扱う期間の終了日。なければ None。"""
+        local = self.repo / 'knowledge/local'
+        ends = weekly.article_queue.unfinished(weekly.date(2026, 12, day), local, self.read_json(self.readings), self.private)
+        return ends[0].isoformat() if ends else None
+
+    def approve_scope(self, confirmation='掲載範囲だけを確認'):
+        """原稿を添えず、サービス・掲載先・出典の範囲だけを許可する。"""
+        request = weekly.owner_interview.list_requests(self.repo / 'knowledge/local')[0]
+        return weekly.owner_interview.record_answers(self.repo / 'knowledge/local', request['id'], {
+            'approved': True, 'confirmation': confirmation, 'public_answer_keys': ['intent'], 'answers': dict.fromkeys(request['questions'], '確認済み'),
+            'public_scope': {'service': self.draft['service'], 'article_target': None, 'sources': ['youtube:12345678901'], 'description': '掲載範囲'}})
+
+    def test_a_scope_approved_after_the_due_day_is_written_even_in_the_next_period(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        # 回答を待つ間は、自動では動かさず、本人確認の1件だけを示す。
+        self.assertEqual((self.standing(), self.ledger()), (weekly.article_queue.OWNER, None))
+        self.approve_scope()
+        self.assertEqual(self.ledger()['owner'], 'auto')
+        self.assertTrue(weekly.article_queue.work_due(weekly.date(2026, 12, 15), self.repo / 'knowledge/local', [], self.private))
+        self.assertEqual(self.next_period(), self.END)
+        with patch.object(weekly.article_queue, 'article_period', return_value=(weekly.date(2026, 12, 21), weekly.date(2026, 12, 24))), \
+                patch.object(weekly, 'article_period', return_value=(weekly.date(2026, 12, 7), weekly.date(2026, 12, 14))):
+            self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual((self.standing(), self.ledger()), (None, None))
+
+    def test_failed_sources_are_read_again_up_to_the_limit_and_an_approval_starts_over(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.approve_scope()
+        self.feed_open.side_effect = ValueError('公式フィード不一致')
+        for count in range(1, weekly.article_queue.ATTEMPTS + 1):
+            self.assertEqual(self.run_weekly(), 1)
+            last = count == weekly.article_queue.ATTEMPTS
+            self.assertEqual((self.assert_status('failed')['attempts'], self.ledger()['owner'], self.next_period() == self.END), (count, 'manual' if last else 'auto', not last))
+        self.assertIn('自動では続けません', self.ledger()['detail'])
+        self.approve_scope('取得できるようになったため、もう一度許可')
+        self.assertEqual((self.next_period(), self.ledger()['owner']), (self.END, 'auto'))
+        self.assertNotIn('自動では続けません', self.ledger()['detail'])
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual(self.assert_status('failed')['attempts'], 1)
+        self.feed_open.side_effect = self.open_feed
+        with patch.object(weekly.site_consistency, 'capture', side_effect=OSError('接続できません')):
+            self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual((self.assert_status('failed')['attempts'], self.next_period()), (2, self.END))
+        self.ai.assert_not_called()
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def test_a_missing_codex_answer_waits_and_continues_the_next_morning(self):
+        def broken(workspace, prompt, output, **kwargs):
+            output.write_text('{')
+            return True
+
+        def incomplete(workspace, prompt, output, **kwargs):
+            self.write_json(output, {'decision': 'publish'})
+            return True
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.approve_scope()
+        for number, failure in enumerate((TimeoutError('Codexの実行時間上限'), broken, incomplete), 1):
+            with self.subTest(failure=failure):
+                if number == 3:
+                    # 上限までの回数だけを数え直し、応答の形の崩れも同じ扱いになることを確かめる。
+                    self.write_json(self.run_dir / 'attempt.json', {**self.read_json(self.run_dir / 'attempt.json'), 'attempts': 1})
+                self.ai.side_effect = failure
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual((saved['pending_reason'], self.next_period(), self.ledger()['owner']), (weekly.AI_WAIT, self.END, 'auto'))
+        self.assert_no_publish()
+        self.ai.side_effect = self.model_result
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def test_a_draft_that_fails_the_checks_returns_to_the_owner_instead_of_waiting(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.approve_scope()
+        self.draft['sections'][0]['evidence'][0]['quote'] = '一次情報に存在しない架空の引用です'
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertNotIn('pending_reason', self.assert_status('failed'))
+        self.assertEqual((self.standing(), self.next_period() == self.END, self.ledger()['owner']), (weekly.article_queue.RETURNED, False, 'owner'))
+        self.assertEqual(self.run_weekly(), 0)
+        self.ai.assert_called_once()
+
+    def test_a_period_overlapping_a_published_one_leaves_the_reason(self):
+        self.original = json.dumps([self.reading('2026-12-16')]) + '\n'
+        self.readings.write_text(self.original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertIn('重なる', self.assert_status('skipped')['detail'])
+        self.assertIsNone(self.standing())
 
     def test_article_outside_owner_scope_is_not_published(self):
         self.interview_auto_answer = False

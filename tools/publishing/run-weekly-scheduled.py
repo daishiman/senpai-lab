@@ -199,7 +199,7 @@ def end_closed_supplement(record_path, record):
 
 
 def merge_article_pr(record_path, wait=None):
-    """読みものを統合し、本番の記事ページで検収した題名と本文を照合する。"""
+    """読みものを統合し、本番の記事ページで検収した内容を照合する。"""
     record = json.loads(record_path.read_text(encoding='utf-8'))
     if reading_state(record) != 'waiting':
         return
@@ -235,7 +235,7 @@ def verify_reading(record_path, record, wait=None):
             now = datetime.now(JST)
             record_sync(ROOT / 'knowledge/local', now, False)
             record.pop('check_failures', None)
-            record.update(status='published', detail='本番の記事ページに、検収した題名と本文が載ったことを確認しました。', verified_at=now.isoformat())
+            record.update(status='published', detail='本番の記事ページに、検収した内容が載ったことを確認しました。', verified_at=now.isoformat())
             write_json(record_path, record)
 
 
@@ -633,8 +633,20 @@ def attempt(title, action, record_path=None):
                     detail = f'手動の対応が必要です。「{failure}」が{count}回続きました。'
                     if record.get('pr') and not record.get('mergedAt'):
                         detail += f'{record["pr"]} を直すか、PRを閉じてください。閉じると公開せずに終了し、{after_closing(record)}{HAND_MERGE}'
+                if count == CHECK_LIMIT and not unsynced():
+                    return False  # 記録を変えず、次の失敗でもう一度切り替える。
             write_json(record_path, {**record, 'detail': detail, 'failed_at': datetime.now(JST).isoformat()})
         return None if isinstance(error, Waiting) else False
+
+
+def unsynced():
+    """手動の対応へ切り替わったことを記録する前に、未同期と残し、管理画面へ送り直す。ほかの処理が同期中なら False。"""
+    try:
+        with exclusive():
+            record_sync(ROOT / 'knowledge/local', datetime.now(JST), False)
+        return True
+    except BlockingIOError:
+        return False
 
 
 def prepare_workspace(history):

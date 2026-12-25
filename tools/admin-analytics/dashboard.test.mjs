@@ -873,6 +873,23 @@ test('1日1回の定点と必要時の追加観測を混同せず、読みもの
   assert.match(readings,/2027-01-20/);
 });
 
+test('読みものの更新記録は、本番で確かめるまで公開済みと示さず、記事へのリンクも付けない', () => {
+  const input = structuredClone(snapshotV2);
+  const [record] = input.insights.readings;
+  const shown = publication => {
+    input.insights.readings = [{ ...record, ...(publication ? { publication } : {}) }];
+    const html = page(input, 'essence');
+    return [html.includes('公開済み'), html.includes(`href="/articles/${record.slug}/"`), html];
+  };
+  for (const [state, label] of [['waiting', '検収済み・送信待ち'], ['waiting', '検収済み・統合待ち'], ['waiting', '統合済み・本番の確認待ち'], ['withdrawn', '公開せずに終了']]) {
+    const [published, linked, html] = shown({ state, label });
+    assert.deepEqual([published, linked, html.includes(label)], [false, false, true], label);
+  }
+  assert.deepEqual(shown({ state: 'verified', label: '公開済み' }).slice(0, 2), [true, true]);
+  // 公開の判定を持たない過去の記録は、公開済みとして読む。
+  assert.deepEqual(shown(null).slice(0, 2), [true, true]);
+});
+
 test('認証済み情報のつながり画面は公開版の資産を取得し、失敗時も表示できる', async t => {
   const previous = globalThis.fetch;
   globalThis.fetch = fetchKeys;

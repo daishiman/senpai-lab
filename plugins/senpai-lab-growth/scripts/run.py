@@ -625,7 +625,8 @@ def main():
     full = not args.prepare_only
     # 上の refresh（分析を作り直す関数）と名前を分ける。同じ名前に集合を入れると、後の分析で関数として呼べなくなる。
     forced = set()
-    if (stages.get('article') or {}).get('week') != article_end.isoformat():
+    # 同じ期間でも、本人が許可し直したときなど、まだ続ける期間なら記事の段をやり直す。
+    if (stages.get('article') or {}).get('week') != article_end.isoformat() or article_end in article_queue.unfinished(now.date(), HISTORY, readings, PRIVATE):
         forced.add('article')
     plan = {name: planner(stages, deps, full, forced)(name) for name in deps}
     from release import clean_start, release
