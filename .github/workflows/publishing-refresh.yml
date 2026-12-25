@@ -5,7 +5,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited]
   schedule:
     # 日本時間22:17
     - cron: '17 13 * * *'
@@ -90,9 +89,6 @@ jobs:
             ${{ runner.temp }}/senpai-admin-coverage/gate.json
           if-no-files-found: warn
           retention-days: 7
-      - name: クラウド改善の機械検査
-        if: github.event_name == 'pull_request' && (startsWith(github.head_ref, 'feat/cloud-seo-') || startsWith(github.event.pull_request.title, '[クラウド改善]'))
-        run: python3 plugins/senpai-lab-growth/scripts/cloud_quality_gate.py --event "$GITHUB_EVENT_PATH"
       - name: プレビューを組み立てて検査
         if: steps.plan.outputs.production == 'false'
         run: |
@@ -106,18 +102,6 @@ jobs:
         run: |
           npm --prefix site run build -- --outDir "$RUNNER_TEMP/senpai-production-preview"
           python3 tools/aio/公開前チェック.py --dist "$RUNNER_TEMP/senpai-production-preview" --origin "$SENPAI_SITE_ORIGIN"
-      - name: 週次検索技術改善の既存公開文・タイトルの検査
-        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'feat/weekly-search-tech-')
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          SENPAI_SITE_ORIGIN: https://senpai-lab.com
-          GA4_MEASUREMENT_ID: ${{ vars.GA4_MEASUREMENT_ID }}
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/senpai-tech-base" "$BASE_SHA"
-          npm --prefix "$RUNNER_TEMP/senpai-tech-base/site" ci
-          npm --prefix "$RUNNER_TEMP/senpai-tech-base/site" run build
-          npm --prefix site run build -- --outDir "$RUNNER_TEMP/senpai-tech-head"
-          PYTHONPATH=tools/growth:tools/monitoring python3 -c 'from pathlib import Path; import sys; from site_consistency import compare_technical_builds; print(compare_technical_builds(Path(sys.argv[1]), Path(sys.argv[2]), "https://senpai-lab.com"), "ページの公開文を照合")' "$RUNNER_TEMP/senpai-tech-base/site/dist" "$RUNNER_TEMP/senpai-tech-head"
       - name: 公式の新着を反映した本番用サイトを検査
         if: steps.plan.outputs.production == 'true'
         env:

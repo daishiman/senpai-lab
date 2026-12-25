@@ -1,7 +1,7 @@
 {
   "package_mode": "bundle",
   "plugin_name": "senpai-lab-growth",
-  "entry_points": { "skills": ["run-maintain-site", "run-cross-review", "assign-growth-evaluator", "run-cloud-improvement"], "agents": [], "commands": [], "hooks": [] },
+  "entry_points": { "skills": ["run-maintain-site", "run-cross-review", "assign-growth-evaluator"], "agents": [], "commands": [], "hooks": [] },
   "distribution": { "distributable": true, "bundle_targets": ["local"], "category": "productivity", "tags": ["site-maintenance", "analytics"] },
   "depends_on": [],
   "runtime_dependencies": [],
