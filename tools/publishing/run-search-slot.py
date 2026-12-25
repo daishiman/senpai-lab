@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/growth'))
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import PRIVATE, JST, notify, write_json
-from open_items import entry, notify_owner
+from open_items import DONE, entry, notify_owner
 from operating_schedule import cycle_folder, search_hours
 from owner_interview import list_requests
 from search_cycle import refresh_progress
@@ -20,8 +20,7 @@ from search_rounds import access_limited, folder_for, read
 
 HISTORY = ROOT / 'knowledge/local'
 ORIGIN = 'https://senpai-lab.com'
-# failed は処理の失敗で、判断の結論ではない。上限まで再試行し、残れば次の回の評価へ引き継ぐ。
-CONCLUDED = ('updated', 'skipped', 'rejected')
+# 結論が出ていない評価は上限まで再試行し、残れば次の回の評価へ引き継ぐ。
 MAX_ATTEMPTS = 3
 # 次の定点の直前は新しい観測・評価を始めない。長引いて次の定点を欠測にしないため。
 GUARD = timedelta(minutes=30)
@@ -70,7 +69,7 @@ def evaluate(day, hour, command, publication_root):
     cycle = cycle_folder(HISTORY, day, hour)
     evaluation = read(cycle / 'status.json', {}) or {}
     attempts = read(cycle / 'scheduler.json', {}) or {}
-    if evaluation.get('status') in CONCLUDED or awaiting_owner(evaluation) or attempts.get('count', 0) >= MAX_ATTEMPTS:
+    if evaluation.get('status') in DONE or awaiting_owner(evaluation) or attempts.get('count', 0) >= MAX_ATTEMPTS:
         return 0
     code = run([*command, '--slot', str(hour)], publication_root)
     # 共通ロックが使用中なら回数に数えず、次の実行機会を使う。

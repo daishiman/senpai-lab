@@ -384,14 +384,17 @@ class CollectTest(Sandbox):
         code, out = self.main('status')
         self.assertIn('次の施策 [90] Search Consoleを接続する', out)
 
-    def test_insight_failure_keeps_basic_admin_sync(self):
-        with patch('subprocess.call', return_value=0), patch('admin_analytics.sync', return_value=True) as sync, \
+    def test_insight_failure_never_overwrites_the_admin_screen(self):
+        (self.private / 'admin-analytics.json').write_text('{}')
+        with patch('subprocess.call', return_value=0), patch('admin_analytics.urlopen') as opened, \
                 patch.object(insights, 'build', side_effect=ValueError('broken')):
             code, out = self.main('collect')
         self.assertEqual(code, 1)
-        self.assertIsNone(sync.call_args.args[7])
+        opened.assert_not_called()
         self.assertIn('次の施策の統合に失敗しました', out)
-        self.assertIsNone(self.read('collection/2026-12-19.json')['insights'])
+        record = self.read('collection/2026-12-19.json')
+        self.assertEqual((record['insights'], record['admin_sync']), (None, '失敗'))
+        self.assertEqual(self.read('operations/collect-2026-12-19.json')['stages']['sync']['status'], 'failed')
         with patch.object(insights, 'build', side_effect=ValueError('broken')):
             self.assertEqual(self.main('insights')[0], 1)
 
@@ -655,11 +658,11 @@ class CollectTest(Sandbox):
     def test_analysis_retry_without_insight_keeps_the_last_sync(self):
         self.config(ga_property='p')
         with patch('subprocess.call', return_value=0), patch('admin_analytics.sync', return_value=True) as sync, \
-                patch.object(insights, 'build', side_effect=ValueError('broken')):
+                patch.object(insights, 'build', side_effect=[{'recommendations': []}, ValueError('broken'), ValueError('broken')]):
             self.assertEqual(self.main('collect')[0], 1)
             self.assertEqual(sync.call_count, 1)
             self.assertEqual(self.main('collect')[0], 1)
-        # 施策を作れない再試行では、同期済みの内容を基本表示で上書きしない。
+        # 同期の後に手元の施策を作り直せなかった再試行では、同期済みの内容へ触れない。
         self.assertEqual(sync.call_count, 1)
         record = self.read('collection/2026-12-19.json')
         self.assertEqual((record['admin_sync'], record['detail']), ('成功', '集計・期間比較完了'))
@@ -673,7 +676,7 @@ class CollectTest(Sandbox):
 
         def sync(*args, **kwargs):
             seen['during'] = self.read('collection/2026-12-19.json')['admin_sync']
-            return True
+            return args[7] is not None
 
         with patch('subprocess.call', return_value=0) as call, patch('admin_analytics.sync', side_effect=sync) as synced, \
                 patch.object(insights, 'build', side_effect=[ValueError('broken'), rebuilt, rebuilt]):
@@ -1299,6 +1302,30 @@ class ReleaseBranchTest(Sandbox):
         with patch.object(release_mod,'command',side_effect=self.fake_command()),patch.object(release_mod.subprocess,'run') as run:
             release_mod.release(True,ORIGIN,day,daily=True)
         self.assertEqual(json.loads(path.read_text())['status'],'pending');run.assert_not_called()
+
+    def test_daily_body_change_is_committed_only_when_it_is_the_reviewed_sentence(self):
+        self.build_info()
+        day, site = date(2026, 12, 19), self.root / release_mod.SITE_FILE
+        base = json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'concern': '繰り返しの作業がある'}]}, ensure_ascii=False)
+        reviewed = base.replace('繰り返しの作業がある', '毎日の繰り返し作業がある')
+        site.parent.mkdir(parents=True, exist_ok=True)
+        status = self.history / 'improvements/2026-12-19/status.json'
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text(json.dumps({'status': 'updated', 'origin': ORIGIN, 'path': '/services/', 'place': 'services.workflows.concern',
+                                      'before': {'body': '繰り返しの作業がある'}, 'after': {'body': '毎日の繰り返し作業がある'}}))
+        path = release_mod.daily_release_path(self.history, day)
+        other = '\n M site/src/data/seo-overrides.json'
+        for text, also, expected in ((reviewed.replace('5万円', '3万円'), '', 'pending'), (reviewed, other, 'pending'), (reviewed, '', 'submitted')):
+            site.write_text(text)
+            command = self.fake_command({('git', 'status'): f' M {release_mod.SITE_FILE}{also}'})
+            with self.subTest(expected=expected, also=also), redirect_stdout(io.StringIO()), patch.object(release_mod, 'command', side_effect=command), \
+                    patch.object(release_mod.subprocess, 'check_output', return_value=base) as original, patch.object(release_mod.subprocess, 'run') as run:
+                release_mod.release(True, ORIGIN, day, daily=True)
+                record = json.loads(path.read_text())
+                self.assertEqual((record['status'], run.called), (expected, expected == 'submitted'))
+        self.assertEqual(original.call_args.args[0], ['git', 'show', f'abc123:{release_mod.SITE_FILE}'])
+        self.assertEqual((record['file'], release_mod.daily_file(record)), (release_mod.SITE_FILE, release_mod.SITE_FILE))
+        self.assertIn(['git', 'add', '--', release_mod.SITE_FILE], [call.args[0] for call in run.call_args_list])
 
     def test_push_failure_keeps_local_commit_pending(self):
         self.build_info()

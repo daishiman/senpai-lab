@@ -391,9 +391,10 @@ class SearchRoundsTest(unittest.TestCase):
     def test_unlisted_trouble_term_becomes_an_improvement_candidate(self):
         day = r.TROUBLE_WEB['startOn'] + timedelta(days=3)
         ready = {ORIGIN + '/services/ai-adoption/': '2026-12-18T00:00:00+09:00'}
+        tokyo = {**neutral_context(), 'city_requested': '東京', 'location_method': 'simulated-device', 'location_text': '東京都新宿区 - デバイスに基づく'}
         def candidates(sid):
             row = {'provider': 'google', 'kind': 'web', 'id': sid, 'query': self.web[sid]['検索語'], 'path': '/services/ai-adoption/', 'date': day.isoformat(),
-                   'at': datetime.combine(day, NOW.timetz()).isoformat(), 'hit': False, 'target_hit': False, 'official_urls': [], 'result_count': 10, 'search_context': neutral_context()}
+                   'at': datetime.combine(day, NOW.timetz()).isoformat(), 'hit': False, 'target_hit': False, 'official_urls': [], 'result_count': 10, 'search_context': tokyo}
             with patch.object(r, 'observations', return_value=[{**row, 'slot': slot} for slot in (7, 19)]):
                 return r.daily_candidates(self.history, ORIGIN, day, {}, ready)
         self.assertEqual([row['question_id'] for row in candidates('S234')], ['S234'])
@@ -546,7 +547,7 @@ class SearchRoundsTest(unittest.TestCase):
         groups = {row['provider']: row for row in summary['aio_quality']['groups']}
         self.assertEqual(set(groups), {'google-ai-mode', 'gemini-web', 'claude-web'})
         self.assertEqual([groups[name]['planned'] for name in ('google-ai-mode', 'gemini-web')], [1, 2])
-        # 版の違う回の続けての未掲載は、改善候補の根拠にしない。
+        # ログイン状態を記録していない回は、続けての未掲載の根拠にしない。
         pair = [row for row in r.observations(self.history, ORIGIN, new) if row['provider'] == 'gemini-web']
         self.assertEqual(len(pair), 2)
         self.assertEqual(list(r.repeated_misses([{**row, 'hit': False} for row in pair])), [])
@@ -617,10 +618,9 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(list(r.repeated_misses([a,{**b,'search_context':{'query_confirmed':False}}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'search_context':{'query_confirmed':True,'account':'signed-out'}}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'query':'別の語'}])),[])
-        self.assertEqual(list(r.repeated_misses([a,{**b,'result_count':1}])),[])
         self.assertEqual(list(r.repeated_misses([a,{**b,'position':1}])),[])
-        self.assertEqual(list(r.repeated_misses([a,{**b,'plan_version':'old'}])),[])
-        self.assertEqual(list(r.repeated_misses([{**a,'hit':False},{**b,'hit':False,'plan_version':'old'}])),[])
+        # 検索語一覧の版と、画面に出た結果の件数は、観測の条件に含めない。
+        self.assertEqual(len(list(r.repeated_misses([a,{**b,'result_count':1,'plan_version':'old'}]))),1)
         self.assertEqual(len(list(r.repeated_misses([{**a,'hit':False},{**b,'hit':False}]))),1)
         options=[{'scope':'aio','path':'/services/training/','source':{'region':region}} for region in ('神戸','明石')]
         self.assertEqual(r.select_improvement(options,[],{})[0],options[1])
@@ -647,14 +647,47 @@ class SearchRoundsTest(unittest.TestCase):
 
     def test_repeated_misses_require_latest_two_distinct_slots_of_same_provider(self):
         sample = {'id': 'Q305', 'path': '/services/workflows/', 'date': DAY.isoformat(), 'hit': False}
-        a, b = ({**sample, 'provider': 'claude', 'slot': hour} for hour in (7, 13))
-        c = {**a, 'provider': 'codex'}
+        a, b = ({**sample, 'provider': 'claude-web', 'search_context': SIGNED_IN, 'slot': hour} for hour in (7, 13))
+        c = {**a, 'provider': 'chatgpt-web'}
         self.assertEqual(list(r.repeated_misses([a, a, c])), [])
         self.assertEqual(list(r.repeated_misses([b, c, a])), [[a, b]])
         self.assertEqual(list(r.repeated_misses([a, b, {**a, 'slot': 19, 'hit': True}])), [])
+        self.assertEqual(list(r.repeated_misses([a, {**b, 'search_context': None}])), [])
+
+    def test_alternating_google_locations_are_compared_within_the_same_condition(self):
+        """7・19時の東京と13時の明石は別の条件。取れなかった回は飛ばし、同じ条件の直近2回を比べる。"""
+        day, sid = date(2026, 12, 26), 'S203'
+        base = {**SIGNED_OUT, 'language_requested': 'ja', 'region_requested': 'jp', 'personalization': 'disabled-requested'}
+        tokyo = {**base, 'city_requested': '東京', 'location_method': 'simulated-device', 'location_text': '西新宿、東京都新宿区 - デバイスに基づく'}
+        akashi = {**base, 'city_requested': None, 'location_method': 'no-override', 'location_text': '明石市、兵庫県 - IP アドレスに基づく'}
+
+        def observe(when, slot, provider, context, results, version=None):
+            folder = r.folder_for(self.history, when, slot)
+            folder.mkdir(parents=True)
+            at = f'{when}T{slot:02d}:00:00+09:00'
+            write_json(folder / 'status.json', {'origin': ORIGIN, 'date': str(when), 'slot': slot, 'status': 'ok', 'started_at': at, 'plan_version': version or r.plan_version_for(when),
+                                                'questions': [], 'web_queries': [sid], 'providers': [], 'web_provider_queries': {provider: [sid]}})
+            if results is not None:
+                links = [{'url': f'https://other{n}.example/', 'title': '他社'} for n in range(results)]
+                write_json(folder / f'{provider}-{sid}.json', {**r.web_result(sid, self.web[sid]['検索語'], provider, links, ORIGIN, at), 'search_context': context})
+
+        def found():
+            ready = {ORIGIN + self.web[sid]['照合先']: '2026-12-24T00:00:00+09:00'}
+            rows = [row for row in r.daily_candidates(self.history, ORIGIN, day, {}, ready) if row['question_id'] == sid]
+            return [[(item['provider'], item['observed_on']) for item in row['observations']] for row in rows]
+        before = day - timedelta(days=1)
+        observe(before, 7, 'google', tokyo, 9, version='以前の検索語一覧-dual-location-tokyo-device')
+        observe(before, 13, 'google-local', akashi, 10)
+        observe(before, 19, 'google', tokyo, None)
+        self.assertEqual(found(), [])
+        observe(day, 7, 'google', tokyo, 8)
+        self.assertEqual(found(), [[('google', str(before)), ('google', str(day))]])
+        # 表示された場所が違う2回は比べない。
+        observe(day, 13, 'google-local', {**akashi, 'location_text': '神戸市、兵庫県 - IP アドレスに基づく'}, 10)
+        self.assertEqual(len(found()), 1)
 
     def test_candidate_distinguishes_no_observation_from_zero_hits(self):
-        row={'provider':'claude','kind':'ai','id':'Q265','query':'明石のAI導入','path':'/services/ai-adoption/','date':DAY.isoformat(),'at':NOW.isoformat(),'hit':False,'target_hit':False,'official_urls':[],'answer':'候補他社'}
+        row={'provider':'claude-web','search_context':SIGNED_IN,'kind':'ai','id':'Q265','query':'明石のAI導入','path':'/services/ai-adoption/','date':DAY.isoformat(),'at':NOW.isoformat(),'hit':False,'target_hit':False,'official_urls':[],'answer':'候補他社'}
         observed=[{**row,'slot':slot} for slot in (7,13)]
         ready={ORIGIN+row['path']:'2026-12-18T00:00:00+09:00'}
         with patch.object(r,'observations',return_value=observed):
@@ -829,7 +862,7 @@ class SearchRoundsTest(unittest.TestCase):
         def browser(root,target,mode,rows,origin,config,private):
             if mode=='gemini-web':
                 for row in rows:
-                    self.put_ai(mode,row,target)
+                    self.put_ai(mode,row,target,context=SIGNED_IN)
                 return {}
             if mode=='google':
                 for row in rows:
@@ -875,18 +908,15 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(set(reason['basis']),{'aio','web'})
         self.assertEqual(reason['metrics']['ga4']['current']['sessions'],20)
         self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,{}),[])
-        # 過去の観測を保持しつつ、旧版・計画不一致の記録から日次施策を作らない。
-        for hour in (7,13):
-            status_path = r.folder_for(self.history, DAY, hour) / 'status.json'
-            current = r.read(status_path)
-            write_json(status_path, {**current, 'plan_version': 'old-plan'})
+        # 検索語一覧の版が変わった前後でも、条件が同じ観測は続けて比べる。
+        status_path = r.folder_for(self.history, DAY, 7) / 'status.json'
+        write_json(status_path, {**r.read(status_path), 'plan_version': 'old-plan'})
+        self.assertEqual([x['question_id'] for x in r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready)],[x['question_id'] for x in candidates])
+        # ログイン状態を確認できない観測からは、改善候補を作らない。
+        for file in (*status_path.parent.glob('gemini-web-Q*.json'), *status_path.parent.glob('google-S*.json')):
+            write_json(file, {key: value for key, value in r.read(file).items() if key != 'search_context'})
         self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready),[])
         self.assertTrue(list(r.observations(self.history,ORIGIN,DAY)))
-        for hour in (7,13):
-            status_path = r.folder_for(self.history, DAY, hour) / 'status.json'
-            current = r.read(status_path)
-            write_json(status_path, {**current, 'plan_version': r.plan_version_for(DAY), 'questions': []})
-        self.assertEqual(r.daily_candidates(self.history,ORIGIN,DAY,analysis,ready),[])
         self.assertIsNone(r.round_capture(r.ROOT,self.history,self.history,ORIGIN,NOW.replace(hour=6)))
 
     def test_retry_keeps_saved_records_and_sends_only_the_missing_ones(self):

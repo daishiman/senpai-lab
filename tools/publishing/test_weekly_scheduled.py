@@ -294,6 +294,73 @@ class WeeklyScheduledTest(unittest.TestCase):
         self.assertTrue(failed['failed_at'])
         self.assertEqual((releases / '2026-12-23-07-daily.json').read_text(), '{')
 
+    def body_workspace(self):
+        """本文の1つの文だけを検収した回の、公開用の作業場所。"""
+        base, seo, releases = self.workspace()
+        site, before, after = base / weekly.DAILY_FILES[1], '同じ作業を繰り返している', '同じ作業を毎日繰り返している'
+        site.write_text(json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'concern': before}]}, ensure_ascii=False, indent=2))
+        with patch.object(weekly, 'ROOT', base):
+            weekly.command('git', 'add', '.')
+            weekly.command('git', 'commit', '-m', 'Site')
+        name, reviewed = '2026-12-24-13', site.read_text().replace(before, after)
+        self.reviewed = {'place': 'services.workflows.concern', 'before': {'body': before}, 'after': {'body': after}}
+        self.body_improvement(releases, name, reviewed)
+        return base, site, releases, releases / f'{name}-daily.json', reviewed
+
+    def body_improvement(self, releases, name, text):
+        self.improvement(releases, name, json.loads(text))
+        status = releases.parent / 'improvements' / name / 'status.json'
+        status.write_text(json.dumps({**json.loads(status.read_text()), **self.reviewed}))
+
+    def test_body_change_is_published_only_when_it_is_the_one_reviewed_sentence(self):
+        base, site, releases, path, reviewed = self.body_workspace()
+        site.write_text(reviewed)
+        with patch.object(weekly, 'ROOT', base):
+            weekly.recover_daily_branch(releases)
+            record = json.loads(path.read_text())
+            self.assertEqual((record['status'], record['file']), ('awaiting_push', weekly.DAILY_FILES[1]))
+            self.assertEqual(list(record['interview_authorizations']), [weekly.DAILY_FILES[1]])
+            self.assertEqual(weekly.command('git', 'show', f'{record["branch"]}:{record["file"]}'), reviewed)
+            weekly.require_reviewed_commit(releases.parent, record, record['commit'])
+            # 送信する前と統合する前にも、コミットの中身を検収した1つの文と照合する。
+            weekly.command('git', 'switch', record['branch'])
+            site.write_text(reviewed.replace('月額5万円', '月額3万円'))
+            weekly.command('git', 'commit', '--amend', '-a', '--no-edit')
+            changed = {**record, 'commit': weekly.command('git', 'rev-parse', 'HEAD')}
+            actual = weekly.command
+            info = {'state': 'OPEN', 'headRefOid': changed['commit'], 'headRefName': record['branch'], 'baseRefName': 'main', 'files': [{'path': record['file']}]}
+            for state in ({'status': 'awaiting_push'}, {'status': 'submitted', 'pr': self.record['pr']}):
+                path.write_text(json.dumps({**changed, **state}))
+                sent = []
+
+                def run(*args, **kwargs):
+                    if args[0] == 'gh' or 'push' in args:
+                        sent.append(args)
+                        return json.dumps(info)
+                    return actual(*args, **kwargs)
+                with self.subTest(state=state['status']), patch.object(weekly, 'command', side_effect=run), self.assertRaisesRegex(ValueError, '検収した1つの文のほか'):
+                    weekly.merge_daily_pr(path)
+                self.assertEqual([args for args in sent if args[:3] != ('gh', 'pr', 'view')], [])
+
+    def test_body_change_with_anything_else_stays_uncommitted(self):
+        base, site, releases, path, reviewed = self.body_workspace()
+        extra = reviewed.replace('月額5万円', '月額3万円')
+        site.write_text(extra)
+        # 記録した版と一致しても、検収した文のほかに違いがあれば公開しない。
+        self.body_improvement(releases, '2026-12-24-13', extra)
+        with patch.object(weekly, 'ROOT', base):
+            with self.assertRaisesRegex(ValueError, '検収した1つの文のほか'):
+                weekly.recover_daily_branch(releases)
+            # 2つのファイルが同時に変わった作業場所は、どの検収の記録とも一致しない。
+            self.body_improvement(releases, '2026-12-24-13', reviewed)
+            site.write_text(reviewed)
+            (base / weekly.SEO_FILE).write_text('{"/": {}}')
+            with self.assertRaises(ValueError):
+                weekly.recover_daily_branch(releases)
+            self.assertEqual(weekly.command('git', 'log', '--format=%s'), 'Site\nBase')
+            self.assertEqual(weekly.command('git', 'branch', '--show-current'), 'main')
+        self.assertRaises(ValueError, weekly.daily_file, {'file': 'site/src/data/faq.ts'})
+
     def test_one_failed_publication_does_not_stop_the_next_one(self):
         base = Path(self.temp.name)
         releases = base / 'knowledge/local/releases'
@@ -316,6 +383,28 @@ class WeeklyScheduledTest(unittest.TestCase):
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'resume_publications', return_value=['x']), patch.object(weekly, 'prepare_pages'), \
                 patch.object(weekly.subprocess, 'run'), patch.object(weekly, 'merge_daily_pr', side_effect=merge), self.assertRaises(ValueError):
             weekly.daily_publication(7)
+
+    def test_failed_dashboard_sync_is_retried_without_search_or_ai(self):
+        import open_items
+        import search_cycle
+        base = Path(self.temp.name)
+        releases = base / 'knowledge/local/releases'
+        releases.mkdir(parents=True)
+        now = datetime.now(weekly.JST)
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
+                patch.object(weekly, 'settle_pending'), patch.object(weekly.subprocess, 'run') as run, patch.object(search_cycle, 'sync_dashboard') as sync:
+            weekly.daily_publication(recover_only=True)
+            open_items.record_sync(releases.parent, now, True)
+            weekly.daily_publication(recover_only=True)
+            sync.assert_not_called()
+            open_items.record_sync(releases.parent, now, False)
+            sync.return_value = ({}, False)
+            with self.assertRaisesRegex(ValueError, '管理画面への同期'):
+                weekly.daily_publication(recover_only=True)
+            sync.return_value = ({}, True)
+            weekly.daily_publication(recover_only=True)
+            self.assertEqual(sync.call_count, 2)
+            run.assert_not_called()
 
     def test_sync_does_not_overwrite_dirty_workspace(self):
         with patch.object(weekly, 'command', side_effect=['main', ' M file']) as cmd:

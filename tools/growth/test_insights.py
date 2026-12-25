@@ -346,7 +346,7 @@ class InsightsTest(unittest.TestCase):
         improvements = [{'period_end': '2026-11-15', 'status': 'updated', 'path': '/services/', 'next_evaluation': '2026-12-06', 'effect': None,
                          'recommendation_id': 'ctr-11111111'},
                         {'period_end': '2026-11-08', 'status': 'updated', 'path': '/', 'next_evaluation': '2026-11-29',
-                         'recommendation_id': 'cta-home', 'publication_verified_at': '2026-11-08T10:00:00+09:00',
+                         'recommendation_id': 'cta-home', 'publication': {'state': 'verified'},
                          'effect': {'baseline_rate': 0.05, 'observed_rate': 0.03, 'difference': -0.02, 'observation_end': '2026-11-29'}},
                         {'period_end': '2026-11-01', 'status': 'updated', 'path': '/', 'next_evaluation': '2099-01-01', 'effect': None}]
         status = {'configured': ['GA4'], 'ai_enabled': False, 'auto_reload_off_confirmed': False}
@@ -878,14 +878,20 @@ class InsightsTest(unittest.TestCase):
         folder = self.history / 'improvements' / day
         write(folder / 'status.json', {'origin': ORIGIN, 'status': 'updated', 'path': '/services/'})
         publication = self.history / 'search-cycle/publication' / f'{day}.json'
-        self.assertNotIn('publication_verified_at', insights.improvement_history(self.history)[0])
+        waiting = {'state': 'waiting', 'label': '公開待ち'}
+        self.assertEqual(insights.improvement_history(self.history)[0]['publication'], waiting)
         for proof in ({'origin':ORIGIN,'path':'/wrong/','verified_at':'2026-12-22T10:00:00+09:00'},
                       {'origin':ORIGIN,'path':'/services/','verified_at':'invalid'},
                       {'origin':ORIGIN,'path':'/services/','verified_at':'2026-12-22T10:00:00'}):
             write(publication, proof)
-            self.assertNotIn('publication_verified_at', insights.improvement_history(self.history)[0])
+            self.assertEqual(insights.improvement_history(self.history)[0]['publication'], waiting)
         write(publication, {'origin':ORIGIN,'path':'/services/','verified_at':'2026-12-22T10:00:00+09:00'})
-        self.assertEqual(insights.improvement_history(self.history)[0]['publication_verified_at'],'2026-12-22T10:00:00+09:00')
+        self.assertEqual(insights.improvement_history(self.history)[0]['publication'], {'state': 'verified', 'label': '本番確認済み', 'verified_at': '2026-12-22T10:00:00+09:00'})
+        publication.unlink()
+        write(self.history / 'releases' / f'{day}-daily.json', {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}})
+        self.assertEqual(insights.improvement_history(self.history)[0]['publication'], {'state': 'withdrawn', 'label': '公開せずに終了'})
+        write(folder / 'status.json', {'origin': ORIGIN, 'status': 'skipped', 'path': '/services/'})
+        self.assertNotIn('publication', insights.improvement_history(self.history)[0])
 
     def test_improvement_history_passes_recorded_change_fields_only_when_present(self):
         """T15: 変更前・記録日時・変更前の値・変更日・AI引用の観測結果を、記録にあるときだけ管理画面へ渡す。"""
@@ -1098,6 +1104,17 @@ class InsightsTest(unittest.TestCase):
         self.assertIn(f'観測 {END}', rows['aio-Q105']['evidence'][0])
         # 公開文の生成に渡さない元の観測は、効果測定の基準として候補に残す。
         self.assertIs(targets[0]['source'], opportunities[0])
+
+    def test_body_points_wait_only_for_updates_of_the_same_field(self):
+        point = {'scope': insights.daily_top_pages.SCOPE, 'path': '/services/training/', 'question_id': None, 'point_id': 'p1', 'field': 'body',
+                 'reason': '対応エリアを具体的にする', 'decided_on': END.isoformat()}
+        def target(**record):
+            row = {'status': 'updated', 'path': point['path'], 'period_end': END.isoformat(), **record}
+            return insights.improvement_targets([], [point], [row], END, intro=True)[0]
+        described = target(after={'description': '説明'}, before={'description': '前'})
+        self.assertEqual((described['change'], described['executable'], described['id']), ('body', True, 'top-point-p1'))
+        rewritten = target(after={'body': '本文'}, before={'body': '前'})
+        self.assertEqual((rewritten['executable'], rewritten['blocked'], rewritten['waiting_fields']), (False, 'recent', ['body']))
 
     def test_manual_home_update_uses_existing_observation_window(self):
         end = date(2026, 12, 22)

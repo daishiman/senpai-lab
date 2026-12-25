@@ -713,6 +713,14 @@ class WeeklyIntegrationTest(unittest.TestCase):
                 self.assert_original()
         self.fingerprint.assert_not_called()
 
+    def test_partial_edit_keeps_the_format_and_matches_the_reviewed_data(self):
+        with self.assertRaisesRegex(ValueError, '一致しません'):
+            publishing.publish_data(self.readings, [], [{'new': True}], self.run_dir, text='[{"new": false}]')
+        self.assert_no_publish()
+        text = '[{"new":   true}]\n'
+        publishing.publish_data(self.readings, [], [{'new': True}], self.run_dir, text=text)
+        self.assertEqual(self.readings.read_text(), text)
+
     def test_fingerprint_mismatch_restores_original(self):
         self.fingerprint.return_value = 'changed\n'
         self.assertEqual(self.run_weekly(), 1)

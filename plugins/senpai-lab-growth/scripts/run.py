@@ -341,7 +341,7 @@ def main():
             sync_from_d1(HISTORY, PRIVATE / 'admin-analytics.json')
 
     def refresh(analysis, use_ai=False):
-        # 施策の統合に失敗しても、集計と管理画面の基本表示は止めない。
+        # 施策の統合に失敗しても集計は止めない。管理画面は前回の表示を保つ。
         try:
             return build(origin, search_end, analysis, configured=configured, private=PRIVATE,
                          ga_end=now.date() - timedelta(days=1), use_ai=use_ai, history=HISTORY, root=root,
@@ -389,7 +389,7 @@ def main():
                 print(f'計測診断の根拠: {destination.relative_to(root)}', flush=True)
                 analysis = analyze(origin, search_end, now.date() - timedelta(days=1))
                 insight = refresh(analysis)
-                if args.sync and insight is not None:
+                if args.sync:
                     from admin_analytics import sync
                     synchronized = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(code), insight)
                     if synchronized is not True:

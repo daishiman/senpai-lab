@@ -7,7 +7,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import improve
 import insights
@@ -106,6 +106,29 @@ class CycleTest(unittest.TestCase):
         with patch.object(c,'settings',return_value={}):
             self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-round'),1)
 
+    def test_failed_dashboard_sync_is_never_a_success(self):
+        done={'status':'skipped','detail':'見送り'}
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value={'status':'ok','detail':'完了','mode':'supplemental'}), \
+                patch('measurements.refresh_search',return_value=0),patch.object(c,'improve_day',return_value=done), \
+                patch.object(c,'evaluate_service_answers'),patch.object(c,'review_external_sources'),patch.object(c,'collect_publications',return_value={}):
+            for synced,code in ((True,0),(None,0),(False,1)):
+                with self.subTest(synced=synced),patch.object(c,'sync_dashboard',return_value=(self.analysis,synced)):
+                    self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-round'),code)
+                    self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve'),code)
+
+    def test_interrupted_or_failed_analysis_leaves_the_sync_open(self):
+        (self.private/'admin-analytics.json').write_text('{}')
+        root=self.history.parent.parent
+        with patch('knowledge.analyze',return_value=self.analysis),patch('insights.build',side_effect=ValueError('broken')),patch('admin_analytics.urlopen') as opened:
+            analysis,synced=c.sync_dashboard(root,self.history,self.private,ORIGIN,NOW)
+            self.assertEqual((analysis,synced),(self.analysis,False))
+            opened.assert_not_called()
+        self.assertEqual(c.open_items.latest_sync(self.history)['status'],'失敗')
+        c.open_items.record_sync(self.history,NOW,True)
+        with patch('knowledge.analyze',side_effect=OSError('disk')),self.assertRaises(OSError):
+            c.sync_dashboard(root,self.history,self.private,ORIGIN,NOW)
+        self.assertEqual(c.open_items.latest_sync(self.history)['status'],'失敗')
+
     def test_unavailable_round_and_generation_invalid(self):
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value=None):
             self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-round'),0)
@@ -134,15 +157,6 @@ class CycleTest(unittest.TestCase):
         status = json.loads((self.history / 'search-cycle' / NOW.date().isoformat() / 'status.json').read_text())
         self.assertEqual(status['status'], 'pending')
 
-    def test_publication_snapshot_only_shares_public_source_fields(self):
-        original = {'observed_at': NOW.isoformat(), 'window_days': 30, 'status': 'partial', 'media': {},
-                    'sources': [], 'missing': [], 'excluded': [{'title': '非掲載の情報'}]}
-        with patch('daily_sources.collect_latest', return_value=original), patch.object(c, 'publication_vault', return_value=None):
-            self.assertEqual(c.collect_publications(self.history, self.private, ORIGIN, NOW), original)
-        folder = self.history/'search-cycle'/NOW.date().isoformat()/'editorial'
-        self.assertEqual(json.loads((folder/'snapshot.json').read_text())['excluded'], original['excluded'])
-        self.assertNotIn('excluded', json.loads((folder/'cloud-sources.json').read_text()))
-
     def test_editorial_completion_requires_public_text_and_source_link(self):
         folder = self.folder()
         path = folder/'status.json'
@@ -169,6 +183,62 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())['status'],'published')
         action = json.loads(next((self.history/'operations').glob('action-*.json')).read_text())
         self.assertEqual((action['status'],action['input_version']),('completed','a'*64))
+
+    def test_shortened_public_text_is_matched_only_after_both_ai_confirm_it(self):
+        path=self.folder()/'status.json'
+        snapshot,proposal,review=self.publication_fixture()
+        url=snapshot['sources'][0]['url'];final='完成条件と成果物を先に確認し、判断の手順を決めます。'
+        record={**self.ready_record(proposal,review,snapshot),'published_text':final}
+        write_json(path,record)
+        # 古い候補も、件数で照合の対象から外さない。
+        for day in range(1,32):
+            later=self.history/f'search-cycle/2027-01-{day:02d}/editorial/status.json'
+            later.parent.mkdir(parents=True);write_json(later,{'status':'skipped'})
+        page=lambda text:f'<link rel="canonical" href="{ORIGIN}/articles/example/"><main><section><p>{text}</p><a href="{url}">原典</a></section></main>'.encode()
+        answers=lambda *passed:dict(zip(('codex','claude'),({'passed':value,'reason':'照合した'} for value in passed)))
+        def check(text,judge):
+            with patch('public_checks.fetch',return_value=(page(text),'text/html',{})):
+                c.reconcile_published_editorial(self.history,ORIGIN,NOW,judge)
+            return json.loads(path.read_text())
+        # 公開ページにない文では、AIへ聞かない。
+        judge=Mock(return_value=answers(True,True))
+        self.assertEqual(check('別の説明です。',judge)['status'],'ready');judge.assert_not_called()
+        self.assertEqual(check(final,None)['status'],'ready')
+        self.assertEqual(check(final,Mock(side_effect=ValueError('利用枠')))['status'],'ready')
+        judge=Mock(return_value=answers(True,False))
+        held=check(final,judge)
+        self.assertEqual(held['status'],'ready');self.assertIn('両AIで確かめられません',held['detail'])
+        # 同じ文の同じ判断は繰り返さず、文を直した版だけを確かめ直す。
+        check(final,judge);judge.assert_called_once()
+        final='先に完成条件と成果物を確認し、判断の手順を決めます。'
+        write_json(path,{**held,'published_text':final})
+        done=check(final,Mock(return_value=answers(True,True)))
+        self.assertEqual((done['status'],done['published_text']),('published',final))
+
+    def test_only_transient_editorial_failures_are_retried_with_a_limit(self):
+        snapshot,proposal,review=self.publication_fixture()
+        pages={'/articles/example/':{'title':'既存記事','content':'現在の説明です。','faq':[]}}
+        def run(model,prepare_only=False,capture=None):
+            with patch.object(c,'settings',return_value=CONF),patch.object(c,'allowed',return_value=(True,'許可')), \
+                    patch.object(c,'publication_pages',side_effect=capture,return_value=pages),patch.object(c,'publication_candidates',return_value=[{'id':'r1','path':'/articles/example/'}]), \
+                    patch.object(c,'daily_ai_json',side_effect=model),patch.object(c,'reconcile_published_editorial'):
+                return c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[],prepare_only=prepare_only)
+        broken=Mock(side_effect=OSError('一時的な失敗'))
+        self.assertEqual([run(broken)['status'] for _ in range(4)],['failed']*4)
+        self.assertEqual(broken.call_count,c.EDITORIAL_ATTEMPTS)
+        self.assertEqual({row['key']:row['reason_code'] for row in c.open_items.update(self.history,NOW)['open']}['editorial:2026-12-19'],'failed')
+        write_json(self.folder()/'status.json',{'status':'pending'})
+        rejected=Mock(side_effect=lambda where,*_,**__:review|{'passed':False} if where.name=='review' else proposal)
+        self.assertEqual([run(rejected)['status'] for _ in range(2)],['rejected']*2)
+        self.assertEqual(rejected.call_count,2)
+        # 判断できない回が、出ている結論を未完了へ戻さない。
+        self.assertEqual(run(rejected,prepare_only=True)['status'],'rejected')
+        self.assertEqual(run(rejected,capture=OSError('offline'))['status'],'rejected')
+        self.assertEqual(rejected.call_count,2)
+        action=[json.loads(file.read_text()) for file in (self.history/'operations').glob('action-*.json')]
+        self.assertIn(('completed','rejected'),{(row['status'],row['editorial_status']) for row in action})
+        c.hold_editorial(self.history,NOW,'障害')
+        self.assertEqual(json.loads((self.folder()/'status.json').read_text())['status'],'rejected')
 
     def test_digest_reviews_only_actual_same_question_records(self):
         folder = self.history / 'aio/intraday/2026-12-19/13'
@@ -227,18 +297,18 @@ class CycleTest(unittest.TestCase):
         for patcher in (patch('daily_sources.collect_latest',side_effect=OSError('network')),
                         patch('daily_sources.collect_latest',return_value={})):
             with patcher,patch.object(c,'publication_vault',return_value=None):
-                self.assertEqual(c.collect_publications(self.history,self.private,ORIGIN,NOW)['status'],'unavailable')
+                self.assertEqual(c.collect_publications(self.history,self.private,NOW)['status'],'unavailable')
         snapshot,_,_=self.publication_fixture()
         with patch('daily_sources.collect_latest',return_value=snapshot),patch.object(c,'publication_vault',return_value=None), \
                 patch.object(c,'save',side_effect=sqlite3.Error('db')):
-            self.assertEqual(c.collect_publications(self.history,self.private,ORIGIN,NOW),snapshot)
+            self.assertEqual(c.collect_publications(self.history,self.private,NOW),snapshot)
 
     def test_publication_same_day_versions_are_preserved(self):
         snapshot,_,_=self.publication_fixture()
         newer={**snapshot,'observed_at':NOW.replace(hour=22).isoformat(),'missing':[{'reason':'再取得待ち'}]}
         with patch('daily_sources.collect_latest',side_effect=[snapshot,newer]),patch.object(c,'publication_vault',return_value=None):
-            c.collect_publications(self.history,self.private,ORIGIN,NOW)
-            c.collect_publications(self.history,self.private,ORIGIN,NOW.replace(hour=22))
+            c.collect_publications(self.history,self.private,NOW)
+            c.collect_publications(self.history,self.private,NOW.replace(hour=22))
         self.assertEqual(len(list((self.folder()/'snapshots').glob('*.json'))),2)
         self.assertEqual(json.loads((self.folder()/'snapshot.json').read_text()),newer)
 
@@ -338,9 +408,9 @@ class CycleTest(unittest.TestCase):
         write_json(self.folder()/'status.json',skipped)
         with patch.object(c,'settings',return_value={}),patch.object(c,'reconcile_published_editorial'), \
                 patch.object(c,'publication_candidates',return_value=[]),patch('daily_editorial.review_day',return_value=skipped) as evaluate:
-            result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[],retry=True)
+            result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
         self.assertEqual(result['status'],'skipped')
-        self.assertTrue(evaluate.call_args.kwargs['retry'])
+        self.assertFalse(evaluate.call_args.kwargs['retry'])
         action=json.loads(next((self.history/'operations').glob('action-*.json')).read_text())
         self.assertEqual(action['status'],'waiting')
         self.assertIn('確認済み原典の編集判断は完了',action['detail'])
@@ -367,7 +437,8 @@ class CycleTest(unittest.TestCase):
                 patch.object(c,'publication_candidates',return_value=[{'id':'r1','path':'/articles/example/'}]),patch.object(c,'daily_ai_json') as model:
             result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
         self.assertEqual(result['status'],'pending')
-        self.assertTrue((self.folder()/'integration-error.json').is_file())
+        self.assertIn('既存公開ページの照合待ち',json.loads((self.folder()/'status.json').read_text())['detail'])
+        self.assertIn('editorial:2026-12-19',{row['key'] for row in c.open_items.update(self.history,NOW)['open']})
         model.assert_not_called()
 
     def test_faq_completion_requires_visible_question_answer_structured_answer_and_same_source(self):

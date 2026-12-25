@@ -85,7 +85,7 @@ class RunSearchSlotTest(unittest.TestCase):
         for _ in range(4):
             self.process(8, 30)
         self.assertEqual(self.calls.count('evaluate-7'), 3)
-        for status in slot.CONCLUDED:
+        for status in slot.DONE:
             self.calls.clear()
             self.evaluated(7, {'status': status})
             self.evaluated(7, {'count': 0}, 'scheduler.json')

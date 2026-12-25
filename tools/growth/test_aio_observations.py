@@ -69,9 +69,10 @@ class AioObservationTest(unittest.TestCase):
 
     def test_editorial_priorities_share_daily_comparison_and_deduplicate_questions(self):
         sample = {'kind': 'ai', 'id': 'Q305', 'path': '/services/workflows/', 'query': '業務の相談',
-                  'date': self.end.isoformat(), 'hit': False}
-        a, b = ({**sample, 'provider': 'claude', 'slot': hour} for hour in (7, 13))
-        c, d = ({**sample, 'provider': 'codex', 'slot': hour} for hour in (7, 13))
+                  'date': self.end.isoformat(), 'hit': False,
+                  'search_context': {'session': 'work-chrome-profile', 'account': 'signed-in', 'query_confirmed': True}}
+        a, b = ({**sample, 'provider': 'claude-web', 'slot': hour} for hour in (7, 13))
+        c, d = ({**sample, 'provider': 'chatgpt-web', 'slot': hour} for hour in (7, 13))
         with patch('search_rounds.observations', return_value=[a, d]):
             self.assertEqual(aio.editorial_priorities(self.history, self.origin, self.end), [])
         with patch('search_rounds.observations', return_value=[a, b, c, d]):

@@ -21,13 +21,13 @@ import connection_state
 from monitor_common import JST, due_time
 import daily_top_pages
 import open_items
-from release import unpublished_paths
+from release import publication, unpublished_paths
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
 from review_events import publication_completion, publication_condition
 from search_visibility import summary as search_visibility_summary
 from search_rounds import summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings
-from operating_schedule import schedule_summary
+from operating_schedule import COLLECT_TIME, schedule_summary
 from public_source import redacted
 from visitor_profile import build_profile
 from measurement_policy import ga4_comparison_start
@@ -377,15 +377,8 @@ def improvement_history(history, limit=None):
         row.update({key: status[key] for key in RECORDED_CHANGE_KEYS if status.get(key) is not None})
         if isinstance(row.get('baseline'), dict):
             row['baseline'] = _baseline_record(row['baseline'])
-        publication = load(history / 'search-cycle' / 'publication' / f'{file.parent.name}.json', {})
-        if (row['status'] == 'updated' and isinstance(publication, dict) and row['path']
-                and publication.get('origin') == status.get('origin') and publication.get('path') == row['path']):
-            try:
-                verified = datetime.fromisoformat(publication['verified_at'])
-                if verified.tzinfo is not None:
-                    row['publication_verified_at'] = verified.isoformat()
-            except (KeyError, TypeError, ValueError):
-                pass
+        if state := publication(history, file.parent.name, status):
+            row['publication'] = state
         result.append(row)
     return result
 
@@ -523,7 +516,7 @@ def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, ur
             **({'review_basis': review_basis} if review_basis is not None else {})}
 
 
-# 週次の自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）は別に許可する。
+# 自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）は別に許可する。
 IMPROVABLE_PATHS = re.compile(r'^/(?:services/(?:workflows/|ai-adoption/|training/)?|articles/(?:[a-z0-9-]+/)?)?$')
 # 2026-12-24の本人指定で、同じページの次の改善までの待ちを21日から1日へ恒久的に短縮した。
 # 更新の翌日の定点観測がそろうまで待ち、翌々日から次の改善候補に戻す。
@@ -539,7 +532,7 @@ def week_end(day):
     return day - timedelta(days=(day.weekday() + 1) % 7)
 
 
-COPY_FIELDS = ('description', 'intro', 'cta')
+COPY_FIELDS = ('description', 'intro', 'body', 'cta')
 
 
 def recent_update_dates(records, end):
@@ -681,7 +674,7 @@ def improvement_targets(opportunities, aio_signals, records, end, *, intro=False
             recommendation = _point_item(source, blocked)
         else:
             recommendation = _opportunity_item(source, blocked)
-        change = 'cta' if scope == 'ga4' else 'title-description'
+        change = 'cta' if scope == 'ga4' else 'body' if fields == ['body'] else 'title-description'
         target = {'id': recommendation['id'], 'scope': scope, 'path': path, 'question_id': source.get('question_id'),
                   'change': change, 'executable': blocked is None, 'blocked': blocked, 'waiting_fields': sorted(waiting)}
         recommendation.update({key: target[key] for key in ('scope', 'path', 'change', 'executable', 'blocked')})
@@ -760,8 +753,8 @@ def form_journey_candidate(analysis, end):
 
 
 def collection_due(now):
-    """毎朝10:30の日次収集で取得済みのはずの最終日。GA4は前日、Search Consoleは米国太平洋時間の3日前まで。"""
-    ran = due_time(now, 10, 30)
+    """毎朝の日次収集で取得済みのはずの最終日。GA4は前日、Search Consoleは米国太平洋時間の3日前まで。"""
+    ran = due_time(now, *COLLECT_TIME)
     search = ran.astimezone(ZoneInfo('America/Los_Angeles')).date() - timedelta(days=3)
     return {'ga4': ran.date() - timedelta(days=1), 'search': search}
 
@@ -770,7 +763,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     """観測データだけから施策候補を作る。各候補は impact・confidence・urgency を 0〜1 で持つ。
 
     検索・相談導線・AI検索の改善候補は improvement_targets の結果（targets）をそのまま使う。
-    週次の自動改善も同じ関数で候補を作るため、施策IDと実行可能性が一致する。
+    自動改善も同じ関数で候補を作るため、施策IDと実行可能性が一致する。
     due は collection_due の結果。日付が変わった後、次の収集がまだ来ていない日を欠損に数えない。
     """
     result = []
@@ -822,7 +815,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
             count = len(uncollected)
             result.append(item(f'gap-{scope}', 'measurement', f'{labels.get(scope, scope)}の欠損日を補完する',
                                f'比較対象期間のうち{count}日が未取得または取得制限中です。',
-                               'クラウドとMacの日次収集で未取得日を補完します。Mac停止時もクラウドの確定集計・過去欠損補完が継続します。最新の取得記録・計測診断・同期状態を確認し、残る欠損は次回の補完で再確認します。',
+                               '未取得日の補完は、Macの日次収集だけで行います。Macが止まった日の分は、次に動いたときに補完します。最新の取得記録・計測診断・同期状態を確認し、残る欠損は次回の補完で再確認します。',
                                '取得日数 7/7日', [f'未取得 {", ".join(uncollected[:7])}'],
                                impact=0.6, confidence=1.0, urgency=min(1.0, 0.4 + count / 10), effort='small', automation='semi', review_basis=[scope, sorted(uncollected)]))
         if configured and empty and not warming:
@@ -856,7 +849,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
                        f'{record["period_end"]}の改善が効果の確認日を過ぎましたが、比較できる観測がまだありません。',
                        '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率',
                        [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto')
-        elif record.get('publication_verified_at') and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
+        elif (record.get('publication') or {}).get('state') == 'verified' and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
             row = item(f'revisit-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善を見直す',
                        f'改善後のクリック率が{effect["baseline_rate"]:.1%}から{effect["observed_rate"]:.1%}に下がりました。',
                        '変更前の表示に戻すか、別の仮説で1件だけ再提案します。', '改善前後のクリック率',
@@ -925,7 +918,7 @@ def rank(items):
     """施策を並べる。evidence_order の段を先に守り、同じ段の中は score() の高い順、同点は ID 順にする。
 
     段は、前提（公開・計測・運用）を直してから効果の確かめ・観測された変化へ進む運用の決まりで、効果の推計ではない。
-    管理画面の推奨と週次の自動改善（improve.run）が共用し、自動改善は更新できる最上位の1件を選ぶ。
+    管理画面の推奨と自動改善（improve.run）が共用し、自動改善は更新できる最上位の1件を選ぶ。
     """
     for candidate in items:
         candidate['priority'] = max(0, min(100, int(score(candidate))))
@@ -1263,7 +1256,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     status = system_status(history, private, configured, analysis, today=day)
     monitoring = monitor_timeline(history)
     cloudflare = cloudflare_observation(history)
-    # 週次の自動改善（improve.run）と同じ関数・同じ週の終わり・同じ登録の絞り込みで改善候補を作る。
+    # 自動改善（improve.run）と同じ関数・同じ期間・同じ登録の絞り込みで改善候補を作る。
     week = week_end(end)
     index = visibility['index']
     signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
@@ -1383,7 +1376,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
 
 
 def aio_signals(history, end, origin):
-    """週次の自動改善と同じAIO候補（同じ質問の2回の観測の比較）を読む。読めないときは候補なしとする。"""
+    """1日3回の定点検索を使わない設定のときの、自動改善と同じAIO候補（同じ質問の2回の観測の比較）を読む。読めないときは候補なしとする。"""
     from aio_observations import buyer_candidates as aio_candidates
     try:
         return aio_candidates(history, end, origin)
@@ -1395,7 +1388,7 @@ def registered_aio_signals(signals, index, origin, observed):
     """週次の AIO 候補から、観測の日（observed）より前に検索登録を確かめられていないページの候補を除く。
 
     未登録のページが引用されないことを、本文の品質の問題として扱わない。
-    管理画面（build）と週次の自動改善（improve.run）が同じ条件で絞るために共有する。
+    管理画面（build）と自動改善（improve.run）が同じ条件で絞るために共有する。
     index は search_visibility.summary の登録状況。記録が無い（空）ときは絞らない。
     """
     if not index:

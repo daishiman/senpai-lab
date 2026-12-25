@@ -19,18 +19,20 @@ def browser_python():
     return sys.executable if find_spec('playwright') else shutil.which('python3') or sys.executable
 
 
-def publish_data(data_path, previous, updated, report_dir):
+def publish_data(data_path, previous, updated, report_dir, *, text=None):
+    """text は、書式を保って一部だけを書き換えるときの全文。updated と同じ内容に限る。"""
+    if text is not None and json.loads(text) != updated:
+        raise ValueError('反映する全文とデータが一致しません')
     PRIVATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (PRIVATE / 'site-update.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        _publish_data(data_path, previous, updated, report_dir)
+        _publish_data(data_path, previous, text or json.dumps(updated, ensure_ascii=False, indent=2) + '\n', report_dir)
 
 
-def _publish_data(data_path, previous, updated, report_dir):
+def _publish_data(data_path, previous, candidate, report_dir):
     if json.loads(data_path.read_text()) != previous:
         raise ValueError('反映対象のデータが変更されました')
     original = data_path.read_text()
-    candidate = json.dumps(updated, ensure_ascii=False, indent=2) + '\n'
     atomic_write(data_path, candidate)
     try:
         with TemporaryDirectory(prefix='.site-build-', dir=ROOT / 'site') as directory:

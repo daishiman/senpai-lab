@@ -59,8 +59,10 @@ class ImprovementFlowTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.status_file = self.history / 'improvements' / self.end.isoformat() / 'status.json'
         self.origin = 'https://senpai-lab.com'
-        for name, value in {'ROOT': self.root, 'HISTORY': self.history, 'PRIVATE': self.private, 'OVERRIDES': self.overrides}.items():
-            patcher = patch.object(improve, name, value)
+        self.site = data / 'site.json'
+        for module, name, value in ((improve, 'ROOT', self.root), (improve, 'HISTORY', self.history), (improve, 'PRIVATE', self.private),
+                                    (improve, 'OVERRIDES', self.overrides), (improve, 'SITE_DATA', self.site), (improve.daily_top_pages, 'SITE_DATA', self.site)):
+            patcher = patch.object(module, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         # 既存の生成・検証・公開フローは本人確認を得た状態でテストする。
@@ -248,6 +250,83 @@ class ImprovementFlowTest(unittest.TestCase):
         with patch('improve.published_change', return_value=True):
             improve.run(self.origin, later, daily=daily)
         self.assertEqual(json.loads((self.history / 'improvements' / later.isoformat() / 'status.json').read_text())['status'], 'skipped')
+
+    def body_point(self):
+        """本文の1つの文を書き換える反映点と、包括承認。対象の文は公開ページに載っている。"""
+        self.analysis['opportunities'] = []
+        self.interview_auto_answer = False
+        owner_interview.set_standing(self.history, '本人の許可の記録')
+        site = {'brand': 'SenpAI Lab', 'services': [{'slug': 'workflows', 'price': '月額5万円', 'scenarios': ['AIの使い方が分からない', self.quote]}]}
+        self.site.write_text(json.dumps(site, ensure_ascii=False, indent=4))
+        self.decide_point(field='body', place='services.workflows.scenarios.1', current=self.quote)
+        text = 'AIによる業務の仕組み化では、いまの仕事の流れを聞いてから進めます。'
+        return {**self.proposal, 'title': 'AIによる業務の仕組み化｜明石', 'description': '概要', 'intro': '', 'body': text, 'top_page_points': []}
+
+    def test_body_point_changes_exactly_one_sentence_of_the_site_data(self):
+        proposal, before = self.body_point(), self.site.read_text()
+        facts = {'published_facts_only': {'passed': True, 'unsupported': [], 'evidence': '公開本文と照合'}}
+        generated, daily = self.daily(proposal, {**self.review, **facts})
+        with patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end, daily=daily)
+        record = json.loads(self.status_file.read_text())
+        self.assertEqual((record['status'], record['recommendation_id'], record['path'], record['place']),
+                         ('updated', 'top-point-20261212-1', self.path, 'services.workflows.scenarios.1'))
+        self.assertEqual((record['before'], record['after'], record['top_page_points']['used']),
+                         ({'body': self.quote}, {'body': proposal['body']}, ['20261212-1']))
+        path, previous, updated, _ = publish.call_args.args
+        text = publish.call_args.kwargs['text']
+        self.assertEqual((path, previous, json.loads(text)), (self.site, json.loads(before), updated))
+        self.assertEqual(text, before.replace(self.quote, proposal['body']))
+        self.assertTrue(improve.site_text.reviewed(before, text, record))
+        self.assertEqual(record['output_version'], owner_interview.fingerprint(updated))
+        prompt = generated.call_args_list[0].args[1]
+        self.assertIn('"body_text": {"place": "services.workflows.scenarios.1"', prompt)
+        self.assertNotIn('current_intro', prompt)
+        self.assertIn('body', generated.call_args_list[0].args[2]['required'])
+        # 本番の照合は、変えた文が本文に載ったことで確かめる。
+        page = '<title>x</title><main>{}</main>'
+        for shown, expected in ((self.quote, False), (proposal['body'], True)):
+            with patch('improve.fetch', return_value=(page.format(shown).encode(), 'text/html', [])):
+                self.assertEqual(improve.published_change(record, self.origin), expected)
+
+    def test_body_is_not_published_without_both_judgments_or_beyond_the_range(self):
+        proposal = self.body_point()
+        rejected = {**self.review, 'published_facts_only': {'passed': False, 'unsupported': ['新しい事実'], 'evidence': '公開本文にない'}}
+        for answer in (rejected, {**self.review, 'passed': False}, self.review):
+            generated, daily = self.daily(proposal, answer)
+            with self.subTest(review=answer.get('published_facts_only')), patch('improve.publish_data') as publish:
+                improve.run(self.origin, self.end, daily=daily)
+                self.assertEqual(self.status(), 'rejected')
+                publish.assert_not_called()
+                self.status_file.unlink()
+        for name, change in {'題名': {'title': '新しい題名'}, '説明文': {'description': '別の説明文'}, '冒頭文': {'intro': '加えた補足文'}, 'ボタン': {'cta': '無料相談へ'},
+                             '料金': {'body': proposal['body'] + '料金は後から決めます。'}, '数値': {'body': proposal['body'] + '3回で終わります。'},
+                             '強い主張': {'body': '必ず' + proposal['body']}, '長さ': {'body': proposal['body'] + 'あ' * 130}, '改行': {'body': proposal['body'] + '\n次の文'},
+                             '同じ文': {'body': self.quote}, '根拠': {'quote': '公開本文にない根拠の文章です。'}}.items():
+            generated, daily = self.daily({**proposal, **change}, self.review)
+            with self.subTest(change=name), patch('improve.publish_data') as publish, self.assertRaises(ValueError):
+                improve.run(self.origin, self.end, daily=daily)
+            self.assertEqual(self.status(), 'failed')
+            self.assertEqual(generated.call_count, 1)
+            publish.assert_not_called()
+        # 対象の文が公開ページに載っていなければ、書き換えても本番で照合できない。
+        page = self.root / 'site/dist' / self.path.lstrip('/') / 'index.html'
+        page.write_text(page.read_text().replace('<main>' + self.quote, '<main>根拠にできる別の文章が載っています。'))
+        generated, daily = self.daily({**proposal, 'quote': '根拠にできる別の文章が載っています。'}, self.review)
+        with patch('improve.publish_data') as publish, self.assertRaises(ValueError):
+            improve.run(self.origin, self.end, daily=daily)
+        publish.assert_not_called()
+
+    def test_body_heading_stays_short_and_numbers_are_kept(self):
+        page = improve.Page('<title>題</title><meta name="description" content="概要"><main>3つの進め方を順に説明します。</main>')
+        proposal = {'decision': 'apply', 'title': '題', 'description': '概要', 'intro': '', 'cta': '', 'quote': '3つの進め方を順に説明します。'}
+        check = lambda body, place='services.workflows.approach.0.title': improve.validate_body({**proposal, 'body': body}, page, place, '3つの進め方', '3つの進め方を順に説明します。')
+        self.assertEqual(check('進め方は3つです'), {'body': '進め方は3つです'})
+        with self.assertRaisesRegex(ValueError, '数値'):
+            check('進め方の説明です')
+        with self.assertRaisesRegex(ValueError, '長さ'):
+            check('3つの進め方' + 'あ' * 40)
+        self.assertTrue(check('3つの進め方' + 'あ' * 40, 'services.workflows.approach.0.description'))
 
     def test_structure_point_and_unpublished_page_are_not_rewritten(self):
         self.analysis['opportunities'] = []

@@ -829,12 +829,10 @@ def active_run(status, root):
     return status.get('plan_version') == plan_version_for(run_day) and matches
 
 
-def observations(history, origin, day, root=ROOT, days=7, *, include_partial=False, current_plan_only=False):
+def observations(history, origin, day, root=ROOT, days=7, *, include_partial=False):
     """非公開の原記録から、判定できた検索だけを媒体・質問・日時別に返す。"""
     qs, ws = questions(root), web_catalog(root)
     for folder, status in round_records(history, origin, day, days=days):
-        if current_plan_only and (status.get('plan_version') != plan_version_for(day) or not active_run(status, root)):
-            continue
         for provider in status.get('providers', []):
             for qid in status.get('provider_questions', {}).get(provider, status.get('questions', [])):
                 path = folder / f'{provider}-{qid}.json'
@@ -1024,9 +1022,8 @@ def summarize(history, origin, day, root=ROOT):
 
 def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
     """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。"""
-    records = [row for row in observations(history, origin, day, root, days=7, current_plan_only=True)
-               if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else IMPROVEMENT_WEB_IDS)
-               and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context')))]
+    records = [row for row in observations(history, origin, day, root, days=7)
+               if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else IMPROVEMENT_WEB_IDS) and comparable(row, day)]
     registered = [row for row in records if (started := ready.get(origin + row['path'])) and row['at'] >= started and row['date'] <= day.isoformat()]
     candidates = []
     positions = {row['region']: row for row in regional_gsc_positions(history, origin, day)}
@@ -1064,35 +1061,36 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
     return candidates + brand_service_review.candidates(history, day, list(observations(history, origin, day, root, days=1)), root)
 
 
+def observation_condition(row):
+    """続けて比べてよい観測の条件。ログイン状態・場所を確認できない観測はNoneとし、どの観測とも同じ条件とみなさない。"""
+    context, provider = row.get('search_context'), row['provider']
+    if not (clean_web_context(context, provider) if provider in WEB_DIRECT_PROVIDERS else ai_context_ok(provider, context)):
+        return None
+    quality = row.get('quality') or {}
+    return row.get('query'), json.dumps(context, ensure_ascii=False, sort_keys=True), quality.get('model'), quality.get('instruction_version')
+
+
 def repeated_misses(rows):
-    """同じ媒体・同じ質問の最新2時間帯で未掲載、または確認済みの順位が2番以降の観測を返す。"""
+    """同じ媒体・検索語・ページの最新の観測と、同じ条件で行った直前の観測が、どちらも未掲載または2番以降のものを返す。"""
     grouped = {}
     for row in rows:
-        grouped.setdefault((row['provider'], row['id'], row['path']), {})[(row['date'], row['slot'])] = row
-    for observations_by_slot in grouped.values():
-        slots = sorted(observations_by_slot)[-2:]
-        group = [observations_by_slot[slot] for slot in slots]
-        if len(group) != 2 or group[0].get('plan_version') != group[1].get('plan_version'):
-            continue
-        if group[0].get('provider') in WEB_DIRECT_PROVIDERS:
-            contexts = [row.get('search_context') for row in group]
-            if (not all(clean_web_context(context, group[0]['provider']) for context in contexts)
-                    or contexts[0] != contexts[1] or group[0].get('query') != group[1].get('query')
-                    or not all(type(row.get('result_count')) is int and row['result_count'] > 0 for row in group)
-                    or group[0]['result_count'] != group[1]['result_count']):
-                continue
-        if any(group[0].get('quality', {}).get(key) != group[1].get('quality', {}).get(key)
-               for key in ('model', 'instruction_version')):
-            continue
-        def miss(row):
-            quality = row.get('quality')
-            if not quality:
-                return not row['hit'] or (observed_rank(row) or 0) > 1
-            if quality['coverage'] != 'complete' or quality['branded'] or quality.get('confounded'):
-                return False
-            absent = not row['hit'] and quality['mention'] is False and quality['citation'] is False
-            return absent or (observed_rank(row) or 0) > 1
-        if all(miss(row) for row in group):
+        condition = observation_condition(row)
+        if condition is not None:
+            grouped.setdefault((row['provider'], row['id'], row['path']), {})[(row['date'], row['slot'])] = condition, row
+
+    def miss(row):
+        quality = row.get('quality')
+        if not quality:
+            return not row['hit'] or (observed_rank(row) or 0) > 1
+        if quality['coverage'] != 'complete' or quality['branded'] or quality.get('confounded'):
+            return False
+        absent = not row['hit'] and quality['mention'] is False and quality['citation'] is False
+        return absent or (observed_rank(row) or 0) > 1
+
+    for by_slot in grouped.values():
+        ordered = [by_slot[at] for at in sorted(by_slot)]
+        group = [row for condition, row in ordered if condition == ordered[-1][0]][-2:]
+        if len(group) == 2 and all(miss(row) for row in group):
             yield group
 
 
@@ -1189,7 +1187,7 @@ def select_improvement(candidates, signals, analysis, history=(), day=None, poin
         region_priority = {'明石': 0, '兵庫県': 0, '神戸': 1}.get(region, 2)
         repeated = (judged_today(target), sum(row['recommendation_id'] == target.get('id') for row in judged))
         # 相談導線の後退を最優先に保ち、その次に、決めたまま反映していない点のあるページを選ぶ。
-        waiting_point = path in pointed and target['scope'] != 'ga4'
+        waiting_point = target['scope'] == daily_top_pages.SCOPE or path in pointed and target['scope'] != 'ga4'
         urgent = 2 if target['scope'] == 'ga4' and not repeated[1] else int(waiting_point)
         reason = {'basis': sorted(scopes), 'top_page_points': waiting_point, 'judged': {'page_today': repeated[0], 'candidate_recent': repeated[1]}, 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region, 'primary_goal': primary_goal,
                   'explanation': '実際の相談導線の低下を優先し、次に、上位10ページの分析で決めた反映点が残っているページを選びます。根拠のある検索改善候補は本人指定の業務効率化2語と対応AI質問を最重点にし、次いで明石・兵庫県、神戸、その他の順に、根拠の一致件数と検索意図を確認します。同じ日に判断済みのページと最近判断済みの候補は、ほかの候補の後に回します。'}

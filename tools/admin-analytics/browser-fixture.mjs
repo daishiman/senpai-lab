@@ -90,7 +90,7 @@ if (localData && existsSync(localHistory)) {
     ['audience','2026-12-18','2026-12-18の訪問者データ','サンプルの訪問傾向を確認します。'],
     ['actions','query-9f8e7d6c','検索の確認事項','確認用の合成資料です。'],
     ['system','sample-monitor','点検結果の確認','確認用の合成資料です。'],
-    ['improvements','2026-12-18','反映した改善','確認用の合成資料です。'],
+    ['improvements','2026-12-18','改善の変更・本番確認済み','確認用の合成資料です。'],
   ]) {
     const detail = {kind,key,revision:'1',title,description,observed_on:'2026-12-18'};
     historyDb.prepare("INSERT INTO monitor_snapshots VALUES('admin_review_event',?,?,?)").run(kind+':'+key,JSON.stringify({detail}),'2026-12-18T12:00:00Z');

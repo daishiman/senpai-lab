@@ -175,6 +175,60 @@ class OpenItemsTest(unittest.TestCase):
         put(self.history / 'search-cycle/2026-12-25/sync.json', {'date': '2026-12-25T00:40:00+09:00', 'status': '成功'})
         self.assertNotIn('sync', self.open(tomorrow))
         self.assertEqual(self.resolution('sync'), 'done')
+        # どの処理から同期しても、最後に試した1件だけで判定する。
+        open_items.record_sync(self.history, tomorrow, False)
+        self.assertIn('sync', self.open(tomorrow))
+        self.assertNotIn("'key': 'sync'", str(open_items.public_view(open_items.load(self.history))['open']))
+        open_items.record_sync(self.history, tomorrow, True)
+        self.assertNotIn('sync', self.open(tomorrow))
+
+    def test_editorial_candidate_is_closed_only_by_its_own_publication_or_withdrawal(self):
+        def editorial(day, status, version):
+            put(self.history / f'search-cycle/{day}/editorial/status.json',
+                {'status': status, 'detail': f'{day}の判断', 'observed_at': f'{day}T08:00:00+09:00', 'input_version': version})
+
+        def action(name, **row):
+            put(self.history / f'operations/action-{name}.json', {
+                'recommendation_id': 'daily-publication-review', 'title': '発信の照合', 'detail': '確認', 'verification': '確認',
+                'recorded_at': '2026-12-24T08:30:00+09:00', 'status': 'completed', 'editorial_status': 'published', **row})
+
+        def keys():
+            return {key for key in self.open() if key.startswith('editorial')}
+        editorial('2026-12-21', 'ready', 'v1')
+        editorial('2026-12-22', 'ready', 'v2')
+        editorial('2026-12-23', 'pending', 'v3')
+        self.assertEqual(keys(), {'editorial:2026-12-21', 'editorial:2026-12-22', 'editorial:2026-12-23'})
+        # 別の日の不合格・別の候補の公開では、前の公開待ちを閉じない。終わらなかった照合は新しい日が引き継ぐ。
+        editorial('2026-12-24', 'rejected', 'v4')
+        action('other-day', editorial_observed_on='2026-12-24', input_version='v4')
+        action('other-version', editorial_observed_on='2026-12-21', input_version='v9')
+        self.assertEqual(keys(), {'editorial:2026-12-21', 'editorial:2026-12-22'})
+        self.assertEqual(self.resolution('editorial:2026-12-23'), 'carried')
+        action('withdrawn', editorial_observed_on='2026-12-21', input_version='v1', status='withdrawn', editorial_status='ready')
+        editorial('2026-12-22', 'published', 'v2')
+        self.assertEqual(keys(), set())
+        self.assertEqual([self.resolution(f'editorial:2026-12-{day}') for day in (21, 22)], ['done', 'done'])
+        # 日付のない古い項目は、完了ではなく日付ごとの項目への引き継ぎとして閉じる。
+        ledger = open_items.load(self.history)
+        put(self.history / 'search-cycle' / open_items.FILE, {**ledger, 'open': [{'key': 'editorial', 'title': '旧項目', 'owner': 'manual', 'first_seen': 'x'}]})
+        self.open()
+        self.assertEqual(self.resolution('editorial'), 'carried')
+
+    def test_improvement_is_done_only_after_production_verification(self):
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='updated')
+        status = self.history / 'improvements/2026-12-24-07/status.json'
+        item = {'cycle_id': '2026-12-24-07', 'recommendation_id': 'ctr-1', 'path': '/services/', 'recorded_at': '2026-12-24T08:00:00+09:00'}
+        release = self.history / 'releases/2026-12-24-07-daily.json'
+        for state, resolution in (({'status': 'submitted'}, 'carried'),
+                                  ({'status': 'published', 'admin_synced': True, 'verified_at': '2026-12-24T08:30:00+09:00'}, 'done')):
+            with self.subTest(resolution=resolution):
+                put(status, {**item, 'status': 'pending', 'detail': '判断待ち'})
+                self.assertIn('improvement:ctr-1', self.open())
+                put(status, {**item, 'status': 'updated'})
+                put(release, state)
+                self.assertNotIn('improvement:ctr-1', self.open())
+                self.assertEqual(self.resolution('improvement:ctr-1'), resolution)
 
     def test_lost_records_are_not_reported_as_done(self):
         self.round(7, status='ok', finished_at='x')
@@ -183,11 +237,11 @@ class OpenItemsTest(unittest.TestCase):
         put(editorial, {'status': 'failed', 'detail': '取得できない'})
         put(self.history / 'improvements/2026-12-24-07/candidates.json', {'recorded_at': '2026-12-24T08:00:00+09:00', 'candidates': [
             {'id': 'a', 'path': '/', 'blocked': 'recent', 'until': '2026-12-25'}]})
-        self.assertLessEqual({'editorial', 'waiting:recent'}, set(self.open()))
+        self.assertLessEqual({'editorial:2026-12-24', 'waiting:recent'}, set(self.open()))
         editorial.unlink()
         put(self.history / 'improvements/2026-12-24-13/candidates.json', {'recorded_at': '2026-12-24T14:00:00+09:00', 'candidates': []})
         self.assertEqual(self.open(), {})
-        self.assertEqual(self.resolution('editorial'), 'withdrawn')
+        self.assertEqual(self.resolution('editorial:2026-12-24'), 'withdrawn')
         self.assertEqual(self.resolution('waiting:recent'), 'withdrawn')
 
     def test_reopened_evaluation_is_visible_and_unpublished_page_shows_why_it_waits(self):

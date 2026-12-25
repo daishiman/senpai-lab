@@ -1,12 +1,14 @@
 """検証済みの自動更新だけを既存CI/CDに渡す。"""
 
-import json
 from contextlib import contextmanager, nullcontext
+from datetime import datetime
+import json
 import re
 import subprocess
 
 from knowledge import ROOT, HISTORY, save
 import owner_interview
+import site_text
 from operating_schedule import cycle_key
 
 # 既に検収して送信した旧運用のPRは、その時点の承認条件で復旧する。
@@ -18,7 +20,10 @@ def command(*args):
 
 
 SEO_FILE = 'site/src/data/seo-overrides.json'
-PUBLIC_FILES = ('site/src/data/weekly-readings.json', SEO_FILE)
+SITE_FILE = site_text.FILE
+# 日次の改善が1回に変えるのは、このどちらか1つだけ。
+DAILY_FILES = (SEO_FILE, SITE_FILE)
+PUBLIC_FILES = ('site/src/data/weekly-readings.json', *DAILY_FILES)
 
 
 def _record(path):
@@ -29,12 +34,56 @@ def _record(path):
     return value if isinstance(value, dict) else {}
 
 
+def daily_file(record):
+    """この公開で変えたファイル。記録がない公開は、検索用の説明文の変更。"""
+    file = record.get('file', SEO_FILE)
+    if file not in DAILY_FILES:
+        raise ValueError('日次公開の対象ファイルではありません')
+    return file
+
+
+def require_reviewed_text(root, history, identifier, file, base, text):
+    """site.json は、base との違いが、その回に検収した1つの文だけのときに限って公開する。"""
+    if file != SITE_FILE:
+        return
+    item = _record(history / 'improvements' / identifier / 'status.json')
+    original = subprocess.check_output(['git', 'show', f'{base}:{file}'], cwd=root, text=True, timeout=45)
+    if item.get('status') != 'updated' or not site_text.reviewed(original, text, item):
+        raise ValueError('検収した1つの文のほかにも、本文の変更があります')
+
+
+PUBLICATION = dict(waiting='公開待ち', verified='本番確認済み', withdrawn='公開せずに終了')
+
+
+def _moment(value):
+    try:
+        stamp = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return stamp.isoformat() if stamp.tzinfo is not None else None
+
+
+def publication(history, identifier, item):
+    """検収して公開用に変えた内容が、本番まで届いたか。画面・方針・通知・反映点・台帳は、この判定だけを使う。
+
+    本番の内容と照合した日時があるときだけ「本番確認済み」とする。確かめた記録がない変更は「公開待ち」のまま残す。
+    """
+    if item.get('status') != 'updated':
+        return None
+    record = _record(history / 'releases' / f'{identifier}-daily.json')
+    proof = _record(history / 'search-cycle' / 'publication' / f'{identifier}.json')
+    verified = _moment(record.get('verified_at')) if record.get('status') == 'published' else None
+    if item.get('path') and all(proof.get(key) == item.get(key) for key in ('origin', 'path')):
+        verified = verified or _moment(proof.get('verified_at'))
+    state = 'verified' if verified else 'withdrawn' if record.get('resolution') else 'waiting'
+    return dict(state=state, label=PUBLICATION[state], **(dict(verified_at=verified) if verified else dict()))
+
+
 def unpublished_paths(history):
     """日次の変更の公開をまだ確かめていないページ。公開されずに終わったと確かめた記録は含めない。"""
-    waiting = [path.name.removesuffix('-daily.json') for path in (history / 'releases').glob('*-daily.json')
-               for record in [_record(path)] if record.get('status') != 'published' and not record.get('resolution')]
-    pages = {_record(history / 'improvements' / identifier / 'status.json').get('path') for identifier in waiting}
-    return pages - {None}
+    names = [path.name.removesuffix('-daily.json') for path in (history / 'releases').glob('*-daily.json')]
+    items = [(name, _record(history / 'improvements' / name / 'status.json')) for name in names]
+    return set(item['path'] for name, item in items if item.get('path') and (publication(history, name, item) or dict()).get('state') == 'waiting')
 
 
 def settle_pending(history, now):
@@ -138,14 +187,18 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
             return
         allowed = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
         paths = [line[3:] for line in changes if line.startswith((' M ', '?? '))]
-        if (len(paths) != len(changes) or not all(allowed.fullmatch(path) for path in paths) or not any(path.endswith('.json') for path in paths)
-                or (daily and paths != [SEO_FILE])):
+        if (len(paths) != len(changes) or (paths not in ([file] for file in DAILY_FILES) if daily else
+                not all(allowed.fullmatch(path) for path in paths) or not any(path.endswith('.json') for path in paths))):
             record('pending', '自動更新以外の変更を確認したため配信を保留。')
             return
         head = command('git', 'rev-parse', 'HEAD')
         if daily:
             # ここから先で保留しても、次の実行が同じ変更だと確かめて再開できるようにする。
-            prepared = {'branch': f'feat/daily-{identifier}', 'base': head, 'blob': command('git', 'hash-object', SEO_FILE)}
+            file, = paths
+            if file == SITE_FILE:
+                metadata['file'] = file
+                require_reviewed_text(ROOT, HISTORY, identifier, file, head, (ROOT / file).read_text(encoding='utf-8'))
+            prepared = {'branch': f'feat/daily-{identifier}', 'base': head, 'blob': command('git', 'hash-object', file)}
         remote = command('git', 'remote', 'get-url', 'origin')
         if remote.rstrip('/') not in (f'git@github.com:{REPO}.git', f'https://github.com/{REPO}.git', f'https://github.com/{REPO}'):
             raise ValueError('公開リポジトリが一致しません')

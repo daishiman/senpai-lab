@@ -227,6 +227,10 @@ class ReviewEventTests(TestCase):
             self.assertEqual(next_item['completed_revisions'][0]['resolution']['evidence'], '公開URLを確認')
             self.assertNotIn('resolution', next_item)
             self.assertIsNone(resolve_review(history, {'operator_actions':[proof]}, next_item))
+            # 同じ候補の明示的な取り下げは公開待ちを閉じ、ほかの候補には影響しない。
+            withdrawn = {**proof,'status':'withdrawn','editorial_status':'ready'}
+            self.assertEqual(daily_publication_candidate([ready, other, withdrawn])['review_basis'][0]['input_version'], 'v2')
+            self.assertIsNone(daily_publication_candidate([ready, withdrawn]))
             done = update([ready, other, skipped, proof, {**proof,'input_version':'v2'}])
             self.assertEqual(done['resolution']['evidence'], '公開URLを確認')
 
@@ -417,6 +421,11 @@ class ReviewEventTests(TestCase):
             {'period_end':'2026-12-19','status':'rejected'}]},'2026-12-22'))
         self.assertEqual([row['kind'] for row in rows], ['improvements']*3)
         self.assertEqual([row['key'] for row in rows],['2026-12-22','2026-12-21','2026-12-19'])
+        # 本番で確かめる前の変更を、反映済みと知らせない。
+        self.assertEqual(rows[0]['title'],'改善の変更・公開待ち（/）')
+        verified = {'period_end':'2026-12-22','status':'updated','path':'/','after':{'description':'修正'},'publication':{'state':'verified','label':'本番確認済み'}}
+        self.assertEqual([(row['title'],row['revision']) for row in candidates({'improvements':[verified]},'2026-12-22')],
+                         [('改善の変更・本番確認済み（/）',rows[0]['revision'])])
 
     def test_new_counts_and_times_are_not_new_confirmation_targets(self):
         item = {'id':'search-observation-recovery','automation':'semi','title':'検索観測の再確認',

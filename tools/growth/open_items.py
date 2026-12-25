@@ -12,8 +12,10 @@ import article_queue
 import connection_state
 from monitor_common import JST, write_json
 from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
+from release import publication
 
 FILE = 'open-items.json'
+SYNC_FILE = 'sync.json'
 # 判断の結論が出た状態。独立した評価での不合格も結論に含める。failed と pending は結論ではない。
 DONE = ('updated', 'skipped', 'rejected')
 OWNERS = {'auto': '自動で継続', 'owner': '本人の操作待ち', 'wait': '時期・観測待ち', 'manual': '手動対応の候補'}
@@ -195,32 +197,52 @@ def _releases(history):
     return result
 
 
-def _latest_sync(history):
-    """最後に実際に反映を試した結果。日付が変わっても、成功を確かめるまで失敗を残す。"""
+def record_sync(history, now, synced):
+    """管理画面への同期を試した結果。どの処理から同期しても、この1件を更新する。"""
+    path = Path(history) / 'search-cycle' / SYNC_FILE
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_json(path, {'date': now.isoformat(), 'status': '成功' if synced else '失敗'})
+
+
+def latest_sync(history):
+    """最後に実際に同期を試した結果。日付が変わっても、成功を確かめるまで失敗を残す。"""
+    if saved := _read(history / 'search-cycle' / SYNC_FILE, {}):
+        return saved
+    # 回ごとに分けて残した過去の記録も読む。
     paths = [path for pattern in ('aio/intraday/*/*/sync.json', 'search-cycle/*/sync.json', 'search-cycle/*/rounds/*/sync.json')
              for path in history.glob(pattern)]
     rows = [row for row in (_read(path, {}) for path in paths) if row.get('date') and row.get('status') in ('成功', '失敗')]
     return max(rows, key=lambda row: row['date'], default={})
 
 
-def _latest_editorial(history, day):
-    paths = [path for path in sorted((history / 'search-cycle').glob('????-??-??/editorial/status.json')) if path.parent.parent.name <= str(day)]
-    return _read(paths[-1], {}) if paths else {}
+def _editorials(history, now):
+    """新しい発信の照合。検収済みの候補は、同じ日の同じ候補の公開確認か取り下げまで残す。
+    終わらなかった照合は、同じ原典を読み直す新しい日の1件へ引き継ぐ。"""
+    from insights import operator_action_history
+    from review_events import publication_completion
+    rows = {path.parent.parent.name: _read(path, {}) for path in (history / 'search-cycle').glob('????-??-??/editorial/status.json')
+            if path.parent.parent.name <= str(now.date())}
+    actions = [row for row in operator_action_history(history, limit=None) if row.get('recommendation_id') == 'daily-publication-review']
+    result = {}
+    for day, row in rows.items():
+        if row.get('status') in ('pending', 'failed') and day == max(rows):
+            result[f'editorial:{day}'] = entry('auto', '新しい発信と公開ページの照合', row.get('detail') or '照合が終わっていない',
+                                               '次の回で、同じ原典から照合をやり直す', reason=row['status'], evidence_at=row.get('observed_at'))
+        elif row.get('status') == 'ready':
+            condition = {'recorded_at': row.get('observed_at'), 'editorial_observed_on': day,
+                         'input_version': row.get('input_version'), 'editorial_status': 'ready'}
+            if not any(publication_completion(condition, action) for action in actions):
+                result[f'editorial:{day}'] = entry('manual', f'{day} に検収した編集候補の反映', row.get('detail') or '候補の検収は終わっている',
+                                                   '記事・FAQの編集経路で反映し、公開ページを照合する', reason='ready', evidence_at=row.get('observed_at'))
+    return result
 
 
 def _others(history, now):
-    result = {}
-    latest = _latest_sync(history)
+    result = _editorials(history, now)
+    latest = latest_sync(history)
     if latest.get('status') == '失敗':
-        result['sync'] = entry('auto', '管理画面への反映', '最後の反映に失敗した', '次の回の終わりに、もう一度反映する',
+        result['sync'] = entry('auto', '管理画面への反映', '最後の反映に失敗した', '次の実行で、検索と評価を繰り返さずに反映だけをやり直す',
                                reason='failed', evidence_at=latest['date'])
-    row = _latest_editorial(history, now.date())
-    if row.get('status') in ('pending', 'failed'):
-        result['editorial'] = entry('auto', '新しい発信と公開ページの照合', row.get('detail') or '照合が終わっていない',
-                                    '次の回で、同じ原典から照合をやり直す', reason=row['status'], evidence_at=row.get('observed_at'))
-    elif row.get('status') == 'ready':
-        result['editorial'] = entry('manual', '確認済みの編集候補の反映', row.get('detail') or '候補の検収は終わっている',
-                                    '記事・FAQの編集経路で反映し、公開ページを照合する', reason='ready', evidence_at=row.get('observed_at'))
     return result
 
 
@@ -246,9 +268,10 @@ def _top_pages(history, now):
             '次の回で、足りない分だけを読んで反映する点を決める' if today else '次の回で分析し、反映する点を決める',
             reason='incomplete' if today else 'not-analyzed', evidence_at=today.get('analyzed_at'))
     for point in daily_top_pages.open_points(history, day):
-        action = ('公開を確かめる' if point['state'] == 'publishing' else '見出し・構成を、サイトの改修で反映する' if point['field'] == 'site'
-                  else '次の改善で、説明文・冒頭の文に反映する')
-        result[f'top-point:{point["id"]}'] = entry('manual' if point['field'] == 'site' else 'auto', f'{point["path"]} への反映（{daily_top_pages.FIELDS[point["field"]]}）',
+        label = daily_top_pages.FIELDS[point['field']]
+        owner, action = (('auto', '公開を確かめる') if point['state'] == 'publishing' else ('auto', f'次の改善で、{label}に反映する') if point['field'] in daily_top_pages.AUTO
+                         else ('owner', f'本人の確認が必要。{label}を変えてよいかを決める') if point['field'] == 'owner' else ('manual', '改修が必要。サイトの改修で反映する'))
+        result[f'top-point:{point["id"]}'] = entry(owner, f'{point["path"]} への反映（{label}）',
                                                    point['change'], action, reason=point['state'], evidence_at=point['date'], path=point['path'])
     return result
 
@@ -283,7 +306,10 @@ def _resolution(history, key, now):
     if kind == 'improvement':
         rows = [_read(path, {}) for path in (history / 'improvements').glob('*/status.json')]
         latest = max((row for row in rows if row.get('recommendation_id') == name), key=lambda row: row.get('recorded_at') or '', default={})
-        return 'done' if latest.get('status') in ('updated', 'skipped') else 'withdrawn'
+        if state := publication(history, latest.get('cycle_id') or latest.get('period_end'), latest):
+            # 本番で確かめるまでは、公開の項目が引き継ぐ。
+            return {'verified': 'done', 'waiting': 'carried'}.get(state['state'], 'withdrawn')
+        return 'done' if latest.get('status') == 'skipped' else 'withdrawn'
     if kind == 'release':
         row = _read(history / 'releases' / f'{name}-daily.json', {})
         return 'done' if row.get('status') == 'published' and row.get('admin_synced') else 'withdrawn'
@@ -300,9 +326,11 @@ def _resolution(history, key, now):
         state = next((point['state'] for point in daily_top_pages.points(history, now.date()) if point['id'] == name), None)
         return 'done' if state in ('applied', 'settled') else 'withdrawn'
     if kind == 'sync':
-        return 'done' if _latest_sync(history).get('status') == '成功' else 'withdrawn'
+        return 'done' if latest_sync(history).get('status') == '成功' else 'withdrawn'
     if kind == 'editorial':
-        return 'done' if _latest_editorial(history, now.date()).get('status') else 'withdrawn'
+        # 日付のない古い項目は、日付ごとの項目が引き継ぐ。
+        status = _read(history / 'search-cycle' / name / 'editorial/status.json', {}).get('status') if name else 'pending'
+        return {'pending': 'carried', 'failed': 'carried', None: 'withdrawn'}.get(status, 'done')
     if kind == 'interview':
         from owner_interview import list_requests
         return 'done' if any(row['id'].startswith(name) and row['status'] == 'approved' for row in list_requests(history)) else 'withdrawn'
@@ -350,9 +378,10 @@ def update(history, now, *, extra=None):
 
 
 def public_view(ledger):
-    """管理画面へ渡す項目。通知の記録と確認IDは含めない。"""
+    """管理画面へ渡す項目。通知の記録と確認IDは含めない。画面が届いた時点で終わっている同期の失敗も出さない。"""
     keys = ('key', 'owner', 'title', 'detail', 'next_action', 'reason_code', 'resume_when', 'first_seen', 'attempts', 'count')
-    return {'updated_at': ledger['updated_at'], 'open': [{key: row[key] for key in keys if row.get(key) is not None} for row in ledger['open']],
+    return {'updated_at': ledger['updated_at'], 'open': [{key: row[key] for key in keys if row.get(key) is not None}
+                                                         for row in ledger['open'] if row['key'] != 'sync'],
             'resolved': ledger['resolved'][:10], 'missed': ledger['missed']}
 
 

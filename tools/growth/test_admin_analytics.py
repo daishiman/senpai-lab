@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
+import open_items
 from admin_analytics import sync
 
 
@@ -35,7 +36,27 @@ class SyncTest(unittest.TestCase):
 
     def run_sync(self, **kwargs):
         return sync(self.config, self.root, kwargs.get('origin', self.settings['origin']),
-                    datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False, kwargs.get('insights'))
+                    datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False,
+                    kwargs.get('insights', {'origin': self.settings['origin'], 'trend': {}}))
+
+    def recorded(self):
+        return open_items.latest_sync(self.root / 'knowledge/local').get('status')
+
+    @patch('admin_analytics.urlopen')
+    def test_failed_analysis_keeps_the_last_screen_and_is_recorded_for_retry(self, opened):
+        self.assertIsNone(self.run_sync(insights=None))
+        self.assertIsNone(self.recorded())
+        self.save_config()
+        self.assertFalse(self.run_sync(insights=None))
+        opened.assert_not_called()
+        self.assertEqual(self.recorded(), '失敗')
+        opened.side_effect = URLError('offline')
+        self.assertFalse(self.run_sync())
+        self.assertEqual(self.recorded(), '失敗')
+        opened.side_effect = None
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        self.assertTrue(self.run_sync())
+        self.assertEqual(self.recorded(), '成功')
 
     @patch('admin_analytics.urlopen')
     def test_ga4_comparison_exclusions_are_synced(self, opened):
@@ -121,8 +142,7 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(request.full_url.endswith('/values/latest'))
         self.assertEqual(request.get_header('Authorization'), 'Bearer test-value')
         snapshot = json.loads(request.data)
-        self.assertEqual(snapshot['version'], 1)
-        self.assertNotIn('trend', snapshot)
+        self.assertEqual(snapshot['version'], 3)
         self.assertEqual(snapshot['configured'], ['GA4'])
         self.assertEqual(snapshot['scopes']['ga4']['current'], {
             'views': 1, 'destination_status': 'unregistered_or_unavailable',
@@ -166,6 +186,7 @@ class SyncTest(unittest.TestCase):
         opened.side_effect = None
         opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":false}')
         self.assertFalse(self.run_sync())
+        self.assertEqual(opened.call_count, 2)
         self.token.write_text('')
         self.assertFalse(self.run_sync())
         self.token.write_text('one\ntwo')

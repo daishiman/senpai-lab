@@ -5,6 +5,7 @@
 from datetime import timedelta
 
 from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
+from release import publication
 
 DAYS = 7
 GROUPS = (('google', ('google',)), ('google-local', ('google-local',)), ('bing', ('bing',)),
@@ -79,11 +80,12 @@ def _policy(entry, candidates, results):
     from open_items import WAITING
     from search_rounds import JUDGMENT_DAYS
     status, path = entry.get('status'), 'トップページ' if entry.get('path') == '/' else entry.get('path')
-    release = entry.get('release') or {}
     lines = []
     if status == 'updated':
-        lines.append(f'{path or "対象ページ"} の変更後も同じ質問・検索語の観測を続け、{entry.get("next_evaluation") or "次の評価日"} に効果を確かめる。')
-        if release.get('status') != 'published':
+        state = entry['publication']['state']
+        lines.append(f'{path or "対象ページ"} の変更は公開せずに終えた。次の回で候補を選び直す。' if state == 'withdrawn' else
+                     f'{path or "対象ページ"} の変更後も同じ質問・検索語の観測を続け、{entry.get("next_evaluation") or "次の評価日"} に効果を確かめる。')
+        if state == 'waiting':
             lines.append('公開が終わったことを確認できていないため、公開と本番の照合を次の実行で再開する。')
     elif status in ('skipped', 'rejected') and entry.get('recommendation_id'):
         lines.append(f'{path or "対象ページ"} は変更せずに観測を続ける。同じ候補は{JUDGMENT_DAYS}日間は順番を後ろにし、次の回はほかの候補から確かめる。')
@@ -121,13 +123,14 @@ def build(history, day, runs, rows, *, read, rank):
                 continue
             # 公開は判断の後に進むため、判断時の写しではなく最新の公開記録を使う。
             released = read(history / 'releases' / f'{cycle_key(current, slot)}-daily.json', {}) or entry.get('release') or {}
-            entry = {**entry, 'release': {key: released.get(key) for key in ('status', 'detail')} if released else None}
+            entry = {**entry, 'release': {key: released.get(key) for key in ('status', 'detail')} if released else None,
+                     'publication': publication(history, cycle_key(current, slot), entry)}
             candidates = read(history / 'improvements' / cycle_key(current, slot) / 'candidates.json', {}) or {}
             results = _results(run, rows, rank) if run else []
             finished = entry.get('finished_at')
             reports.append({
                 'date': current.isoformat(), 'slot': slot,
-                **{key: entry.get(key) for key in ('status', 'detail', 'finished_at', 'path', 'next_evaluation', 'release')},
+                **{key: entry.get(key) for key in ('status', 'detail', 'finished_at', 'path', 'next_evaluation', 'release', 'publication')},
                 'editorial': {key: entry['editorial'].get(key) for key in ('status', 'detail')} if entry.get('editorial') else None,
                 'run_status': run['status'] if run else None, 'results': results, 'policy': _policy(entry, candidates, results),
                 # 判断の後に取り直した結果は表示に含むが、その回の判断には使っていない。

@@ -328,6 +328,9 @@ class GrowthTest(unittest.TestCase):
                 knowledge.save(history / 'improvements/2026-12-24-13/status.json', {'status': 'updated', 'path': '/services/'})
                 knowledge.save(history / 'improvements/2026-12-24-07/status.json', {'status': 'updated', 'path': '/'})
                 knowledge.save(history / 'releases/2026-12-24-07-daily.json', {'status': 'published'})
+                # 本番と照合した日時のない記録は、公開を確かめたことにしない。
+                self.assertEqual(unpublished_paths(history), {'/', '/services/'})
+                knowledge.save(history / 'releases/2026-12-24-07-daily.json', {'status': 'published', 'verified_at': '2026-12-24T07:40:00+09:00'})
                 self.assertEqual(unpublished_paths(history), {'/services/'})
                 # 壊れた公開記録も、公開を確かめたことにしない。
                 (history / 'releases/2026-12-24-07-daily.json').write_text('{')

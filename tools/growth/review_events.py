@@ -87,7 +87,9 @@ def candidates(insights, day):
         status = row.get('status')
         if status not in ('updated', 'failed', 'rejected') or not row.get('period_end'):
             continue
-        label = {'updated': '反映した改善', 'failed': '改善の実行失敗', 'rejected': '改善案の差し戻し'}[status]
+        # 変更した改善は、公開の進み具合をそのまま示す。本番で確かめる前に反映済みと知らせない。
+        published = (row.get('publication') or {}).get('label') or '公開待ち'
+        label = {'updated': f'改善の変更・{published}', 'failed': '改善の実行失敗', 'rejected': '改善案の差し戻し'}[status]
         basis = [status, row.get('after'), row.get('effect'), row.get('detail')]
         revision = sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         yield {'kind': 'improvements', 'key': row.get('cycle_id', row['period_end']), 'revision': revision,
@@ -118,12 +120,12 @@ def publication_condition(row):
 
 
 def publication_completion(condition, row, revision=None):
-    """別日の観測や同日の別候補では、元の公開待ちを完了させない。"""
+    """別日の観測や同日の別候補では、元の公開待ちを完了させない。同じ候補の明示的な取り下げは終わりとする。"""
     before = verified_at(condition.get('recorded_at'))
     stamp = verified_at(row.get('recorded_at'))
     target = publication_condition(row)
     if (before is None or stamp is None or stamp <= before or not target
-            or row.get('status') != 'completed' or not recorded(row, 'verification', 'detail')):
+            or row.get('status') not in ('completed', 'withdrawn') or not recorded(row, 'verification', 'detail')):
         return False
     observed_on = condition.get('editorial_observed_on') or before.date().isoformat()
     if target['editorial_observed_on'] != observed_on:
@@ -139,7 +141,7 @@ def publication_completion(condition, row, revision=None):
             return False
         if stamp.date() != before.date() and not (revision and row.get('review_revision') and row.get('editorial_observed_on')):
             return False
-    return condition.get('editorial_status') != 'ready' or target.get('editorial_status') == 'published'
+    return row['status'] == 'withdrawn' or condition.get('editorial_status') != 'ready' or target.get('editorial_status') == 'published'
 
 
 def monitor_resolution(history, insights, event):

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import daily_top_pages as t
 import open_items
@@ -63,7 +64,7 @@ class DailyTopPagesTest(unittest.TestCase):
         write = lambda path, data: (path.parent.mkdir(parents=True, exist_ok=True), write_json(path, data))
         write(self.history / 'improvements' / name / 'status.json', {'status': status, 'top_page_points': {'given': list(given), 'used': list(used)}})
         if released:
-            write(self.history / 'releases' / f'{name}-daily.json', {'status': released})
+            write(self.history / 'releases' / f'{name}-daily.json', {'status': released, 'verified_at': NOW.isoformat()})
 
     def state(self):
         return [row['state'] for row in t.points(self.history, NOW.date())]
@@ -89,7 +90,7 @@ class DailyTopPagesTest(unittest.TestCase):
     def test_only_points_supported_by_both_and_own_text_are_kept(self):
         proposed = {'codex': [point(), point('補助金を案内する', quote=OTHER), point('月額の料金を添える'), point('4件目')],
                     'claude': [point('地域を伝える'), point('トップの補足', path='/'), point('片方だけが賛成')]}
-        self.assertEqual(t.proposals({'codex': {'points': [point(path='/other/')]}, 'claude': {'points': [point('')]}}, [], {'/': FACT}, ALLOWED), [])
+        self.assertEqual(t.proposals({'codex': {'points': [point(path='/other/')]}, 'claude': {'points': [point('')]}}, [], {'/': FACT}, ALLOWED, {}), [])
         def verdict(name, row):
             if row['change'] == '地域を伝える':
                 return {'same_as': '20261224-1'}
@@ -194,7 +195,7 @@ class DailyTopPagesTest(unittest.TestCase):
         signals = t.signals(self.history, NOW.date())
         self.assertEqual([(row['scope'], row['path'], row['field'], row['point_id']) for row in signals], [('top-page', '/services/', 'intro', '20261224-1')])
         row = next(row for row in open_items.update(self.history, NOW)['open'] if row['key'] == 'top-point:20261224-2')
-        self.assertEqual((row['owner'], row['next_action']), ('manual', '見出し・構成を、サイトの改修で反映する'))
+        self.assertEqual((row['owner'], row['next_action']), ('manual', '改修が必要。サイトの改修で反映する'))
         # 反映点から作った改善が途中のときも、台帳では反映点の1件にまとめる。
         write_json(self.make('improvements/2026-12-24-19/status.json'), {'status': 'failed', 'recommendation_id': 'top-point-20261224-1', 'path': '/services/',
                                                                       'recorded_at': NOW.isoformat()})
@@ -206,6 +207,34 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertEqual(t.signals(self.history, NOW.date()), [])
         write_json(self.make('releases/2026-12-24-19-daily.json'), {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}})
         self.assertEqual(len(t.signals(self.history, NOW.date())), 1)
+
+    def test_body_points_name_one_published_sentence_and_the_rest_stay_open(self):
+        concern, place = '同じ作業を毎日繰り返している', 'services.workflows.concern'
+        site = self.make('site.json')
+        service = {'slug': 'workflows', 'concern': concern, 'guideDescription': 'まだページに載っていない案内', 'price': '月額5万円'}
+        write_json(site, {'services': [service]})
+        self.enterContext(patch.object(t, 'SITE_DATA', site))
+        body = lambda change, where, path='/services/': {**point(change, path=path, field='body'), 'place': where}
+        proposed = {'codex': [body('困りごとを具体的にする', place), body('一覧にない場所', 'services.workflows.price'), body('別のページ', place, '/')],
+                    'claude': [body('載っていない文', 'services.workflows.guideDescription'), point('題名を変える', field='owner'), body('月額の費用を加える', place)]}
+        own = {**OWN, '/services/': {'title': 'サービス', 'content': [FACT, concern]}}
+        t.review(self.history, NOW, self.candidates, own, ALLOWED, self.judge(proposed), fetch=page)
+        shown = {row['path']: row['body_texts'] for row in self.prompts[0][1]['own']}
+        self.assertEqual(shown, {'/': {}, '/services/': {place: concern}})
+        self.assertEqual([(row['change'], row['field']) for row in t.points(self.history, NOW.date())],
+                         [('困りごとを具体的にする', 'body'), ('一覧にない場所', 'site'), ('別のページ', 'site'), ('載っていない文', 'site'), ('題名を変える', 'owner')])
+        # 本文の点は1か所ずつ別の改善にし、説明文の改善には混ぜない。
+        signal, = t.signals(self.history, NOW.date())
+        self.assertEqual((signal['field'], signal['place'], signal['current'], signal['point_id']), ('body', place, concern, '20261224-1'))
+        self.assertEqual((t.points_for(self.history, '/services/', NOW.date()), t.pointed_paths(self.history, NOW.date())), ([], set()))
+        rows = {row['key']: (row['owner'], row['next_action']) for row in open_items.update(self.history, NOW)['open']}
+        self.assertEqual(rows['top-point:20261224-1'], ('auto', '次の改善で、本文・途中の見出しに反映する'))
+        self.assertEqual(rows['top-point:20261224-2'][0], 'manual')
+        self.assertEqual(rows['top-point:20261224-5'], ('owner', '本人の確認が必要。題名・料金・実績などを変えてよいかを決める'))
+        # 決めた後に対象の文が変わったら、別の文を書き換えず、改修が必要な点として残す。
+        write_json(site, {'services': [{**service, 'concern': '毎日の集計に時間がかかる'}]})
+        self.assertEqual(t.signals(self.history, NOW.date()), [])
+        self.assertEqual(t.open_points(self.history, NOW.date())[0]['field'], 'site')
 
     def make(self, name):
         path = self.history / name
@@ -232,6 +261,9 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertEqual(t.points_for(self.history, '/services/', NOW.date()), [])
         self.improvement('2026-12-25-07', 'updated', used=['20261224-1'], released='published')
         self.assertEqual(self.state(), ['applied'])
+        # 本番と照合した日時がない公開記録は、HPに反映したことにしない。
+        write_json(self.history / 'releases/2026-12-25-07-daily.json', {'status': 'published'})
+        self.assertEqual(self.state(), ['publishing'])
         self.improvement('2026-12-25-07', 'updated')
         self.assertEqual(self.state(), ['declined'])
 

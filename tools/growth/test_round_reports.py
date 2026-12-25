@@ -68,9 +68,12 @@ class RoundReportsTest(unittest.TestCase):
         self.assertEqual(len(evening['policy']), 1)
         self.assertRegex(evening['policy'][0], '更新直後の観測待ち：2件。最も早いもので2026-12-27から')
         # 公開が終わると、判断時の写しではなく最新の公開記録で方針と表示が変わる。
-        save(self.history / 'releases/2026-12-25-07-daily.json', {'status': 'published', 'detail': '本番と照合済み'})
+        save(self.history / 'releases/2026-12-25-07-daily.json', {'status': 'published', 'detail': '本番と照合済み', 'verified_at': '2026-12-25T07:40:00+09:00'})
         morning = self.build()[-1]
         self.assertEqual((morning['release'], len(morning['policy'])), ({'status': 'published', 'detail': '本番と照合済み'}, 1))
+        self.assertEqual(morning['publication']['label'], '本番確認済み')
+        save(self.history / 'releases/2026-12-25-07-daily.json', {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}})
+        self.assertEqual(self.build()[-1]['policy'], ['/services/ の変更は公開せずに終えた。次の回で候補を選び直す。'])
 
     def test_unfinished_decisions_say_what_resumes(self):
         for slot, entry, expected in ((7, {'status': 'pending', 'interview_id': 'x'}, '本人の確認後'), (13, {'status': 'pending'}, '足りない記録'), (19, {'status': 'failed'}, '次の実行でやり直す')):

@@ -85,11 +85,13 @@ class AioQualityTest(unittest.TestCase):
         self.assertEqual(quality['sentiment'], 'unknown')
         self.assertEqual(quality['coverage'], 'complete')
         from search_rounds import repeated_misses
-        base = {'provider': 'claude', 'kind': 'ai', 'id': 'Q309', 'query': '比較', 'path': '/services/workflows/',
-                'date': '2026-12-21', 'plan_version': 'v1', 'hit': False}
+        base = {'provider': 'claude-web', 'kind': 'ai', 'id': 'Q309', 'query': '比較', 'path': '/services/workflows/',
+                'date': '2026-12-21', 'plan_version': 'v1', 'hit': False,
+                'search_context': {'session': 'work-chrome-profile', 'account': 'signed-in', 'query_confirmed': True}}
         rows = [{**base, 'slot': 7, 'quality': self.quality('他社の候補です。')},
                 {**base, 'slot': 13, 'quality': quality}]
         self.assertEqual(list(repeated_misses(rows)), [])
+        self.assertEqual(len(list(repeated_misses([rows[0], {**rows[0], 'slot': 13}]))), 1)
         summary = summarize_quality(rows, [base] * 2)
         self.assertEqual(summary['groups'][0]['confounded'], 1)
         self.assertEqual(summary['groups'][0]['repeated_questions'], 0)

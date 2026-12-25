@@ -324,6 +324,11 @@ test('v2の各現行画面で施策、AI推論、取得済みデータの推移�
   assert.match(improvements, /\+1\.2pt/);
   const system = page(snapshotV2,'system');
   assert.match(system, /稼働状況/);
+  // 届いた画面は同期の成功なので、やり直す前の失敗の記録を今の状態として見せない。
+  const resynced = structuredClone(snapshotV2);
+  resynced.insights.system.collection = { date: '2026-12-19', exit_code: 0, admin_sync: '失敗', detail: '集計は記録済み・管理者画面への同期失敗' };
+  assert.match(page(resynced, 'system'), /管理画面への同期<\/dt><dd>(?:(?!<\/dd>).)*成功/);
+  assert.doesNotMatch(page(resynced, 'system'), /同期失敗/);
   for (const html of [overview,actions,trend,traffic,search,aio,essence,improvements,system]) {
     for (const raw of ['<script>', '<img src', '<i>小さく', '<a href=x']) assert.ok(!html.includes(raw), raw);
   }
@@ -492,11 +497,13 @@ test('T15: 改善記録に施策IDのリンクが表示され、消えた施策�
   assert.match(html, /href="\/admin\/analytics\/\?view=actions#action-ctr-1a2b3c4d"/);
   assert.match(html, /施策を見る/);
   assert.match(html, /具体的な変更理由/);
-  assert.match(html, /ローカル更新済み・公開確認待ち/);
+  assert.match(html, /<small>公開待ち<\/small>/);
+  assert.doesNotMatch(html, /反映済み/);
   assert.match(html, /具体的な変更内容/);
   assert.match(html, /記録日時 2026-12-01/);
+  // 前の形で保存された表示も、同じ判定で読む。
   input.insights.improvements[0].publication_verified_at = '2026-12-02T12:00:00+09:00';
-  assert.match(page(input, 'improvements'), /公開確認 2026-12-02/);
+  assert.match(page(input, 'improvements'), /<small>本番確認済み 2026-12-02/);
   // recommendation_id が無い場合はリンクなし
   const cards = html.split('<article class="improvement">');
   assert.ok(!cards[2].includes('施策を見る'));
@@ -679,7 +686,7 @@ test('T15: 推奨施策のカードから、同じ施策IDの判断・変更・�
   assert.match(ctr, /ほかの記録 1件を改善の記録で見る/);
   // 判断・変更・効果測定を文字で並べる
   assert.match(ctr, /<dt>判断<\/dt><dd>AIの見送りを提案・独立評価 不合格<\/dd>/);
-  assert.match(ctr, /<dt>変更<\/dt><dd>変更なし（確認待ち）<\/dd>/);
+  assert.match(ctr, /<dt>変更<\/dt><dd>変更なし（比較・利用条件待ち）<\/dd>/);
   assert.match(ctr, /<dt>効果測定<\/dt><dd>対象外（変更していません）<\/dd>/);
   assert.match(ctr, /<dt>変更<\/dt><dd>\/services\/ のタイトル・説明文・行動の呼びかけを変更<\/dd>/);
   assert.match(ctr, /<dt>効果測定<\/dt><dd>参考（公開確認待ち）・クリック率 5% → 6\.2%（\+1\.2pt）・2026-12-14まで<\/dd>/);
@@ -1044,12 +1051,12 @@ test('今日読んだ上位10ページは反映の結果を先に示し、外部
   const point = (state, field, change, extra = {}) => ({id:`p-${change}`, date:'2026-12-24', path:'/services/', field, change, reason:'公開済みの対応地域で説明できる', state, sites:['https://example.com/a'], reviewers:{Codex:'<img src=x onerror=1>', 'Claude Code':'相談先か分かる'}, ...extra});
   input.insights.aio.cycle = { top_pages: { date:'2026-12-24', sites:[{url:'https://example.com/a', observations:83, strengths:{Codex:'対象と地域が先に分かる <script>'}}, {url:'https://example.com/b', observations:50, strengths:{}}],
     unread:[{url:'https://example.com/x', reason:'取得できない'}],
-    open:[point('waiting','description','対応地域を説明文で示す'), point('waiting','site','流れの見出しを直す'), point('publishing','intro','準備を伝える')],
+    open:[point('waiting','description','対応地域を説明文で示す'), point('waiting','site','流れの見出しを直す'), point('waiting','body','困りごとを具体的にする'), point('waiting','owner','題名を変える'), point('publishing','intro','準備を伝える')],
     closed:[point('applied','intro','無料相談の内容を伝える'), point('declined','intro','見送った提案')],
     dropped:[{path:'/', change:'補助金を案内する', state:'unfit', reviewers:{Codex:'自社にない'}}] } };
   const html = page(input, 'search');
-  assert.match(html, /2026-12-24に2件を読みました。HPに反映 1件・反映待ち 3件/);
-  for (const text of ['次の改善で反映', 'サイトの改修で反映', '公開の確認待ち', '改善で検討し見送り', '両AIとも合わないと判断', '読めなかったページ 1件', '原文で確かめられた説明はありません']) assert.ok(html.includes(text), text);
+  assert.match(html, /2026-12-24に2件を読みました。HPに反映 1件・反映待ち 5件/);
+  for (const text of ['次の改善で反映', '改修が必要', '本人の確認が必要', '（本文・途中の見出し）', '公開の確認待ち', '改善で検討し見送り', '両AIとも合わないと判断', '読めなかったページ 1件', '原文で確かめられた説明はありません']) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /<img src=x|示す <script>|分かる <script>/);
   assert.ok(html.indexOf('id="top-pages"') < html.indexOf('id="ranking-pages"'));
   delete input.insights.aio.cycle.top_pages;
