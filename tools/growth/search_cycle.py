@@ -146,7 +146,7 @@ def review_external_sources(root, history, origin, now, slot, config):
     if not both_ready(config):
         print('上位10ページの分析と、他社の原文・Cloudflare公式更新・検索技術の更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
         return
-    label = 'daily' if slot is None else f'{slot:02d}'
+    label = f'{slot:02d}'
     judge = lambda where, prompt, schema: both_ai_json(where, prompt, schema, config)
 
     def competitors():
@@ -558,7 +558,7 @@ def reopen_evaluation(root, history, origin, day, slot):
     return True
 
 
-def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False, publications=None, slot=None):
+def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_only=False, publications=None):
     from improve import run
     from release import clean_start, release, daily_release_path
     day = now.date()
@@ -595,17 +595,14 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
                'planned_rounds': len(search_hours(day)), 'search_candidates': [{k:r[k] for k in ('path','scope','question_id','reason','combined')} for r in signals],
                'analytics_candidates': analysis.get('opportunities', []),
                'metrics': aggregate_metrics(analysis, '/'),
-               'detail': '定点検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running'}
-    if slot is not None:
-        payload.update(slot=slot, cycle_id=identifier)
-        payload['location_comparison'] = [row for row in observed.get('location_comparisons', []) if row['slot'] == slot]
+               'detail': '定点検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running', 'slot': slot, 'cycle_id': identifier,
+               'location_comparison': [row for row in observed.get('location_comparisons', []) if row['slot'] == slot]}
     if editorial is not None:
         payload['editorial'] = {key: editorial[key] for key in ('status', 'detail') if key in editorial}
     # AIの通信制限を維持し、公式の公開原典だけを先に取得してデータとして渡す。
     practices = practice_snapshot(history, now)
     save(folder / 'official-practices.json', practices)
-    if slot is not None:
-        save(cycle_folder(history, day) / 'official-practices.json', practices)
+    save(cycle_folder(history, day) / 'official-practices.json', practices)
     payload['official_practices'] = [{key: value for key, value in row.items() if key != 'excerpt'} for row in practices]
     save_cycle_status(history, day, payload, slot)
     clean = clean_start()
@@ -615,7 +612,7 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
             else '両方のAIの利用枠を確認できるまで、反映の判断を待ちます。' if not both_ready(config) else None)
     daily = {'analysis': analysis, 'signals': signals, 'settings': config, 'practices': practices,
              'slot': slot, 'location_comparison': observed.get('location_comparisons', []),
-             'observed': None if slot is None else observed_count(today_runs, day, slot),
+             'observed': observed_count(today_runs, day, slot),
              'hold': hold, 'generator': independent_generator(config)}
     try:
         run(origin, day, prepare_only=prepare_only or hold is not None, daily=daily)
@@ -631,7 +628,7 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
         if payload['status'] == 'updated' and not prepare_only:
             # 公開は既存のクリーンmain・検証済みビルド・CIの条件でのみ進む。公開を始めた回は、評価をやり直しても重ねて公開しない。
             if not daily_release_path(history, day, slot).is_file():
-                release(clean, origin, day, daily=True, **({'slot': slot} if slot is not None else {}))
+                release(clean, origin, day, daily=True, slot=slot)
             record = read(daily_release_path(history, day, slot), {}) or {}
             payload['release'] = {'status': record.get('status'), 'detail': record.get('detail'),
                                   **{key: record[key] for key in ('verified_at', 'pr') if record.get(key)}}
@@ -694,11 +691,10 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         print(status['detail'], flush=True)
         _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         return int(status['status'] != 'ok' or measurement_code != 0 or synchronized is False)
-    if slot is not None:
-        observation = read(history / 'aio/intraday' / now.date().isoformat() / f'{slot:02d}' / 'status.json', {}) or {}
-        if observation.get('status') not in ('ok', 'partial'):
-            print('当回の観測が完了していないため評価を保留')
-            return 1
+    observation = read(history / 'aio/intraday' / now.date().isoformat() / f'{slot:02d}' / 'status.json', {}) or {}
+    if observation.get('status') not in ('ok', 'partial'):
+        print('当回の観測が完了していないため評価を保留')
+        return 1
     # 最新発信の取得は計測欠損の影響を受けない。既存SEO更新と別の非公開編集記録を作る。
     publications = collect_publications(history, private, now)
     # 検索の確定対象日が日次集計後に切り替わっても、古い保存値だけで施策を作らない。
@@ -710,7 +706,7 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         previous = read(path, {}) or {}
         if previous.get('status') not in open_items.DONE:
             save_cycle_status(history, now.date(), {'origin': origin, 'date': now.date().isoformat(), 'status': 'pending',
-                        **({'slot': slot, 'cycle_id': cycle_key(now.date(), slot)} if slot is not None else {}),
+                        'slot': slot, 'cycle_id': cycle_key(now.date(), slot),
                         'detail': '検索集計の再取得待ち。取得結果を確かめてから改善を再判定します。'}, slot)
         try:
             review_publications(history, private, origin, now, publications, {}, [], prepare_only=True)
@@ -725,7 +721,7 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
     if not prepare_only:
         # その日に決めた反映点を同じ回の改善で使えるよう、上位ページの分析を先に行う。
         review_external_sources(root, history, origin, now, slot, config)
-    result = improve_day(root, history, private, origin, now, analysis, prepare_only=prepare_only, publications=publications, **({'slot': slot} if slot is not None else {}))
+    result = improve_day(root, history, private, origin, now, analysis, slot=slot, prepare_only=prepare_only, publications=publications)
     print(result['detail'], flush=True)
     _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
     return int(result['status'] not in open_items.DONE or synchronized is False)

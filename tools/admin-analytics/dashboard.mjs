@@ -213,7 +213,7 @@ function series(trend, key) {
 const anchor = id => typeof id === 'string' && /^[a-z0-9-]+$/i.test(id) ? `action-${id}` : null;
 const improvementKey = row => row.cycle_id ?? row.period_end;
 const improvementLabel = row => row.slot ? `${row.period_end} ${row.slot}:00` : row.period_end;
-const improvementAnchor = key => /^\d{4}-\d{2}-\d{2}(?:-(?:07|13|19))?$/.test(key ?? '') ? `improvement-${key}` : null;
+const improvementAnchor = key => /^\d{4}-\d{2}-\d{2}(?:-\d{2})?$/.test(key ?? '') ? `improvement-${key}` : null;
 const DECISION = { apply: '反映を提案', skip: '見送りを提案' };
 const FIELDS = { title: 'タイトル', description: '説明文', cta: '行動の呼びかけ', intro: '冒頭の補足説明', body: '本文' };
 
@@ -812,7 +812,7 @@ function roundReports(cycle) {
   const today = reports.filter(row => row.date === cycle.date);
   const waiting = list(cycle.scheduled_hours).filter(hour => !today.some(row => row.slot === hour));
   const past = [...new Set(reports.filter(row => row.date !== cycle.date).map(row => row.date))].sort().reverse();
-  return `<p class="muted">検索のたびに、掲載結果を前回と比べ、サイトを変更するかを判断した記録です。終わらなかった判断と公開は、毎時の取り直しと夜の再開で続けます。前回との差は、同じ媒体・同じ検索語（質問）どうしだけを比べています。1回の差だけでは、変更の効果とは判断しません。</p>
+  return `<p class="muted">検索のたびに、掲載結果を前回と比べ、サイトを変更するかを判断した記録です。終わらなかった判断と公開は、毎時の取り直しで続けます。前回との差は、同じ媒体・同じ検索語（質問）どうしだけを比べています。1回の差だけでは、変更の効果とは判断しません。</p>
     ${today.length ? cards([...today].sort((a, b) => (b.slot ?? 0) - (a.slot ?? 0))) : ''}
     ${waiting.length ? `<p class="notice">${waiting.map(hour => `${number(hour)}:00`).join('・')}の回は実行待ちです。</p>` : ''}
     ${past.map(date => fold(`${date}の評価と方針`, cards(reports.filter(row => row.date === date)))).join('')}`;

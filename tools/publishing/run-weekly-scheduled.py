@@ -14,18 +14,32 @@ from time import monotonic, sleep
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'tools/growth'))
+sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 from monitor_common import PRIVATE, write_json
 from reconcile import JST
 from ai_review import included_allowance
 import article_queue
 from open_items import latest_sync
-from operating_schedule import cycle_key, cycle_folder, improve_each_round
+from operating_schedule import SEARCH_HOURS, cycle_key, cycle_folder, lock_wait_seconds
 from owner_interview import fingerprint
 from release import DAILY_FILES, REPO, SEO_FILE, daily_file, deployment_ready, require_reviewed_text, require_release_authorizations, release_authorization_guard, settle_pending
+from run import acquire
 
 ORIGIN = 'https://senpai-lab.com'
 ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError)
 PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
+
+# CI・本番を待つ秒数の下限。評価の前と次の定点の直前は、済んでいるかだけを確かめる。
+GLANCE = 60
+
+
+def patience():
+    return lock_wait_seconds(datetime.now(JST))
+
+
+def exclusive():
+    """検索・評価・集計と同じ共通ロック。作業場所の版と記録を変える短い操作だけを囲み、検索の途中で版を変えない。"""
+    return acquire(PRIVATE, patience())
 
 
 def command(*args, timeout=120):
@@ -96,7 +110,8 @@ def merge_article_pr(record_path):
         raise ValueError('CI合格後の統合を確認できません')
     record.update(mergedAt=info['mergedAt'], detail='検査に合格した週次記事PRをmainへ統合しました。公開CIで本番配信を検査します。')
     write_json(record_path, record)
-    synchronize()
+    with exclusive():
+        synchronize()
     return True
 
 
@@ -129,12 +144,33 @@ def require_reviewed_commit(history, record, commit):
         require_reviewed_text(ROOT, history, daily_identifier(record), file, f'{commit}^', text)
 
 
-def merge_daily_pr(record_path):
-    """日次の検収済みの変更だけをCI合格後に統合し、実公開まで照合する。"""
+def push_daily_commit(record_path, record, day, branch, commit, file):
+    """検収済みのコミットを送り、PRを1つだけ作る。"""
+    if command('git', 'rev-parse', f'refs/heads/{branch}') != commit:
+        raise ValueError('再送するコミットが一致しません')
+    require_reviewed_commit(ROOT / 'knowledge/local', record, commit)
+    if not deployment_ready(record['origin']):
+        raise ValueError('公開CI/CD・独自ドメインの接続待ちです')
+    with release_authorization_guard(ROOT / 'knowledge/local', record, day, [file]):
+        command('git', 'push', 'origin', branch)
+        existing = json.loads(command('gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch, '--base', 'main', '--json', 'url,headRefOid,state'))
+        if existing:
+            if len(existing) != 1 or existing[0]['headRefOid'] != commit or existing[0]['state'] == 'CLOSED':
+                raise ValueError('再送するPRが一致しません')
+            pr = existing[0]['url']
+        else:
+            pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
+                         '--title', '日次の検索改善', '--body', '検証済みの変更をCIの合格後に統合します。')
+    record.update(status='submitted', pr=pr)
+    write_json(record_path, record)
+
+
+def merge_daily_pr(record_path, wait=None):
+    """日次の検収済みの変更だけをCI合格後に統合し、実公開まで照合する。wait はCI・本番を待つ秒数の上限。"""
     record = json.loads(record_path.read_text(encoding='utf-8'))
     if record.get('status') == 'published' and record.get('verified_at'):
         if not record.get('admin_synced'):
-            verify_daily_publication(record_path, record)
+            verify_daily_publication(record_path, record, wait)
         return
     if record.get('status') not in ('submitted', 'awaiting_push'):
         return
@@ -143,23 +179,11 @@ def merge_daily_pr(record_path):
         raise ValueError('日次公開の記録・対象ドメインを確認してください')
     file = daily_file(record)
     if record['status'] == 'awaiting_push':
-        if command('git', 'rev-parse', f'refs/heads/{branch}') != commit:
-            raise ValueError('再送するコミットが一致しません')
-        require_reviewed_commit(ROOT / 'knowledge/local', record, commit)
-        if not deployment_ready(record['origin']):
-            raise ValueError('公開CI/CD・独自ドメインの接続待ちです')
-        with release_authorization_guard(ROOT / 'knowledge/local', record, day, [file]):
-            command('git', 'push', 'origin', branch)
-            existing = json.loads(command('gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch, '--base', 'main', '--json', 'url,headRefOid,state'))
-            if existing:
-                if len(existing) != 1 or existing[0]['headRefOid'] != commit or existing[0]['state'] == 'CLOSED':
-                    raise ValueError('再送するPRが一致しません')
-                pr = existing[0]['url']
-            else:
-                pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
-                             '--title', '日次の検索改善', '--body', '検証済みの変更をCIの合格後に統合します。')
-        record.update(status='submitted', pr=pr)
-        write_json(record_path, record)
+        with exclusive():
+            # 評価の処理が送信の途中だったときは、終わった後の記録から続ける。
+            record = json.loads(record_path.read_text(encoding='utf-8'))
+            if record['status'] == 'awaiting_push':
+                push_daily_commit(record_path, record, day, branch, commit, file)
     pr = record.get('pr')
     if not isinstance(pr, str) or not re.fullmatch(r'https://github\.com/daishiman/senpai-lab/pull/\d+', pr):
         raise ValueError('日次改善のPRを確認してください')
@@ -172,7 +196,8 @@ def merge_daily_pr(record_path):
         if info['state'] == 'OPEN':
             require_reviewed_commit(ROOT / 'knowledge/local', record, commit)
             require_release_authorizations(ROOT / 'knowledge/local', record, day, [file])
-        command('gh', 'pr', 'checks', pr, '--repo', REPO, '--required', '--watch', '--interval', '15', timeout=1200)
+        command('gh', 'pr', 'checks', pr, '--repo', REPO, '--required', '--watch', '--interval', '15',
+                timeout=wait or max(GLANCE, min(1200, patience())))
     if info['state'] == 'OPEN':
         with release_authorization_guard(ROOT / 'knowledge/local', record, day, [file]):
             command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
@@ -181,15 +206,13 @@ def merge_daily_pr(record_path):
         raise ValueError('日次改善のCI合格後の統合を確認できません')
     record.update(mergedAt=info['mergedAt'], detail='日次改善をmainへ統合済み。本番反映の確認待ち。')
     write_json(record_path, record)
-    synchronize()
-    verify_daily_publication(record_path, record)
+    verify_daily_publication(record_path, record, wait)
 
 
-def verify_daily_publication(record_path, record):
+def verify_daily_publication(record_path, record, wait=None):
     sys.path.insert(0, str(ROOT / 'tools/growth'))
     from improve import published_change
-    from search_cycle import sync_dashboard, save_cycle_status
-    day, origin = record['date'], record['origin']
+    origin = record['origin']
     history = ROOT / 'knowledge/local'
     identifier = daily_identifier(record)
     improvement = history / 'improvements' / identifier
@@ -201,13 +224,21 @@ def verify_daily_publication(record_path, record):
     evidence = {'origin': origin, 'path': item['path'], 'commit': record['commit'], 'after': item['after']}
     verified = prior.get('verified_at') if all(prior.get(key) == value for key, value in evidence.items()) else None
     if not verified:
-        deadline = monotonic() + 900
+        deadline = monotonic() + (wait or max(GLANCE, min(900, patience())))
         while not published_change(item, origin):
             if monotonic() >= deadline:
                 raise ValueError('main統合済み。本番反映の再確認待ちです')
             sleep(15)
         verified = datetime.now(JST).isoformat()
         write_json(publication, {**evidence, 'verified_at': verified})
+    with exclusive():
+        record_publication(record_path, record, item, evidence, verified)
+
+
+def record_publication(record_path, record, item, evidence, verified):
+    """本番で確かめた結果を回の記録と管理画面へ反映する。"""
+    from search_cycle import sync_dashboard, save_cycle_status
+    history, day, identifier = ROOT / 'knowledge/local', record['date'], daily_identifier(record)
     record.update(status='published', detail='CI合格後に統合し、独自ドメインの変更内容を確認しました。', verified_at=verified, admin_synced=False)
     publication_record = history / 'search-cycle' / 'publication' / f'{identifier}.json'
     publication_record.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -220,7 +251,7 @@ def verify_daily_publication(record_path, record):
         data['release'] = {key: record[key] for key in ('status', 'detail', 'verified_at', 'pr')}
         save_cycle_status(history, day, data, record.get('slot'))
     write_json(record_path, record)
-    _, synced = sync_dashboard(ROOT, history, PRIVATE, origin, datetime.now(JST))
+    _, synced = sync_dashboard(ROOT, history, PRIVATE, record['origin'], datetime.now(JST))
     if not synced:
         raise ValueError('日次改善は公開済み。管理画面の同期を再試行します')
     record['admin_synced'] = True
@@ -271,7 +302,7 @@ def recover_daily_branch(history):
         file = next((file for file in DAILY_FILES if changes in (f'M {file}', f'M  {file}', f'MM {file}')), SEO_FILE)
         path, record = reviewed_change(history, file)
     else:
-        match = re.fullmatch(r'feat/daily-(\d{4}-\d{2}-\d{2}(?:-(?:07|13|19))?)', branch)
+        match = re.fullmatch(r'feat/daily-(\d{4}-\d{2}-\d{2}(?:-\d{2})?)', branch)
         if not match:
             raise ValueError('日次公開用の作業状態を確認してください')
         path = history / f'{match[1]}-daily.json'
@@ -326,57 +357,87 @@ def attempt(title, action, record_path=None):
         return False
 
 
-def resume_publications(history):
-    """中断・保留した公開を1件ずつ再開し、進められなかったものを返す。更新を重ねないよう、新しい評価の前に行う。"""
-    failed = [title for title, action in (('作業場所', lambda: recover_daily_branch(history)), ('mainとの同期', synchronize))
-              if not attempt(title, action)]
-    if not failed:
-        settle_pending(history.parent, datetime.now(JST))
-    failed += [path.stem for path in sorted(history.glob('*-daily.json'))
-               if not attempt(path.stem, lambda: merge_daily_pr(path), path)]
-    if latest_sync(history.parent).get('status') == '失敗' and not attempt('管理画面への同期', lambda: resync(history.parent)):
-        failed.append('管理画面への同期')
+def prepare_workspace(history):
+    """中断した変更を作業場所から退避し、最新のmainへそろえる。進められなかったものを返す。"""
+    with exclusive():
+        failed = [title for title, action in (('作業場所', lambda: recover_daily_branch(history)), ('mainとの同期', synchronize))
+                  if not attempt(title, action)]
+        if not failed:
+            settle_pending(history.parent, datetime.now(JST))
     return failed
+
+
+def merge_publications(history, wait=None):
+    """送信した公開を1件ずつ統合・照合し、進められなかったものを返す。"""
+    return [path.stem for path in sorted(history.glob('*-daily.json'))
+            if not attempt(path.stem, lambda: merge_daily_pr(path, wait), path)]
 
 
 def resync(history):
     """検索もAIの判断も繰り返さず、保存済みの記録から管理画面への同期だけをやり直す。"""
     from search_cycle import sync_dashboard
-    if sync_dashboard(ROOT, history, PRIVATE, ORIGIN, datetime.now(JST))[1] is False:
-        raise ValueError('管理画面へ同期できません')
+    with exclusive():
+        # 待つ間にほかの処理が同期を終えていれば、送り直さない。
+        if latest_sync(history).get('status') == '失敗' and sync_dashboard(ROOT, history, PRIVATE, ORIGIN, datetime.now(JST))[1] is False:
+            raise ValueError('管理画面へ同期できません')
 
 
-def daily_publication(slot=None, *, recover_only=False):
-    history = ROOT / 'knowledge/local/releases'
-    failed = resume_publications(history)
-    day = datetime.now(JST).date()
-    if recover_only or (slot is None and improve_each_round(day)):
-        if failed:
-            raise ValueError(f'再開できない公開があります（{"、".join(failed)}）')
-        return
-    # 過去の公開の失敗は、新しい評価を止めない。未公開の変更が残るページだけを、改善の候補から外す。
+def publishing(wait):
+    """公開の再開は同時に1つだけ動かす。検索・評価の排他とは別にし、CIと本番を待つ間も次の検索を始められるようにする。"""
+    return acquire(PRIVATE / 'search-cycle', wait, 'publication.lock')
+
+
+def resume_publications(history):
+    """公開の続き。CI・本番の確認を待ち、終わらなければ次の実行に続ける。"""
+    with publishing(patience()):
+        failed = merge_publications(history)
+        if latest_sync(history.parent).get('status') == '失敗' and not attempt('管理画面への同期', lambda: resync(history.parent)):
+            failed.append('管理画面への同期')
+    return failed
+
+
+def evaluate_round(history, slot):
+    """1回分の評価。過去の公開の失敗では止めず、未公開の変更が残るページだけを改善の候補から外す。"""
+    try:
+        # CIの済んだ公開は先に統合し、同じファイルの更新を重ねない。
+        with publishing(0):
+            merge_publications(history, GLANCE)
+    except BlockingIOError:
+        print('公開の続きは、別の処理が進めています。', flush=True)
+    prepare_workspace(history)
     prepare_pages()
     subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
-                    '--repo-root', str(ROOT), 'search-improve', *(['--slot', str(slot)] if slot is not None else [])], cwd=ROOT, check=True)
-    today = history / f'{cycle_key(day, slot)}-daily.json'
-    if today.is_file() and not attempt(today.stem, lambda: merge_daily_pr(today), today):
-        raise ValueError('この回の変更の公開を次の実行に続けます')
+                    '--repo-root', str(ROOT), 'search-improve', '--slot', str(slot)], cwd=ROOT, check=True)
+
+
+def daily_publication(slot=None, *, prepare=False):
+    history = ROOT / 'knowledge/local/releases'
+    if slot is not None:
+        return evaluate_round(history, slot)
+    failed = prepare_workspace(history) if prepare else resume_publications(history)
+    if failed:
+        raise ValueError(f'再開できない公開があります（{"、".join(failed)}）')
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--vault', type=Path)
-    cli.add_argument('--daily', action='store_true', help='日次検索改善の公開を実行する')
-    cli.add_argument('--slot', type=int, choices=(7, 13, 19))
-    cli.add_argument('--recover-only', action='store_true')
+    cli.add_argument('--daily', action='store_true', help='日次検索改善の公開を実行する。次の3つから1つを選ぶ')
+    step = cli.add_mutually_exclusive_group()
+    step.add_argument('--prepare', action='store_true', help='作業場所を整え、最新のmainへそろえる')
+    step.add_argument('--slot', type=int, choices=SEARCH_HOURS, help='その回の結果を評価し、採用案を送信する')
+    step.add_argument('--recover-only', action='store_true', help='送信した公開のCI・本番の確認を続ける')
     args = cli.parse_args()
+    if args.daily != (args.prepare or args.recover_only or args.slot is not None):
+        cli.error('--daily は --prepare・--slot・--recover-only のどれか1つと組み合わせてください')
     if not args.daily and args.vault is None:
         cli.error('週次記事にはVaultを指定してください')
     try:
         if args.daily:
-            daily_publication(**({'slot': args.slot} if args.slot is not None else {}), **({'recover_only': True} if args.recover_only else {}))
+            daily_publication(args.slot, prepare=args.prepare)
             return 0
-        synchronize()
+        with exclusive():
+            synchronize()
         history = ROOT / 'knowledge/local/releases'
         # 前回CIの待機中にMacが中断された場合も、記事PRを一度だけ扱う。
         day = datetime.now(JST).date()
@@ -407,7 +468,7 @@ def main():
         if today.is_file():
             merge_article_pr(today)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        if isinstance(error, subprocess.CalledProcessError) and error.returncode == 75:
+        if isinstance(error, BlockingIOError) or (isinstance(error, subprocess.CalledProcessError) and error.returncode == 75):
             print('別の処理が実行中のため、次の実行機会に再開します。', file=sys.stderr)
             return 75
         print(f'公開処理を保留しました（{type(error).__name__}）: {error}', file=sys.stderr)

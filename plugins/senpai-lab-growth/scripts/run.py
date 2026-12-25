@@ -49,10 +49,10 @@ LOCK_POLL = 5
 VERIFICATION_SKIP = '検証では通常の履歴に触れないため実行しない'
 
 
-def acquire(private, wait=0):
+def acquire(private, wait=0, name='run.lock'):
     """非公開領域の共通ロック。プロセスが終わると外れ、異常終了のあとも取り直せる。wait は使用中のときに待つ秒数。"""
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
-    handle = (private / 'run.lock').open('a')
+    handle = (private / name).open('a')
     # スリープ中も進む時計で数え、復帰後に次の定点へ食い込まないようにする。
     deadline = time.time() + wait
     while True:
@@ -64,6 +64,25 @@ def acquire(private, wait=0):
                 handle.close()
                 raise
         time.sleep(LOCK_POLL)
+
+
+def revision(root):
+    """いまのプログラムの版（コミット）。確かめられなければ None。"""
+    result = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=root, capture_output=True, text=True, check=False)
+    return result.stdout.strip() or None
+
+
+def remember_revision(write_json, folder, command, version, now):
+    """どの版で観測・評価したかを、試したたびに回の記録へ残す。"""
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    saved = read_json(folder / 'scheduler.json') or {}
+    revisions = [*saved.get('revisions', []), {'command': command, 'revision': version, 'at': now.isoformat()}]
+    write_json(folder / 'scheduler.json', {**saved, 'revisions': revisions})
+
+
+def restart(root):
+    """鍵を待つ間に専用コピーの版が進んだとき、新旧のプログラムを混ぜずに最初から動かす。"""
+    return subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], cwd=root)
 
 
 def load_stages(path):
@@ -192,10 +211,10 @@ def main():
     round_command = sub.add_parser('search-round', help='当日の定期検索を実行する')
     round_command.add_argument('--no-sync', action='store_true')
     round_command.add_argument('--retry-missing', action='store_true', help='当回に未確認だった媒体・質問だけ再試行する')
-    round_command.add_argument('--slot', type=int, choices=(7, 13, 19))
+    round_command.add_argument('--slot', type=int, help='定点の時刻。省略時は現在の時間帯')
     round_command.add_argument('--transient-only', action='store_true', help='認証・利用枠の制限を再試行せず、未取得分を補完')
     daily_command = sub.add_parser('search-improve', help='検索の回の結果から改善を判断する')
-    daily_command.add_argument('--slot', type=int, choices=(7, 13, 19))
+    daily_command.add_argument('--slot', type=int, required=True, help='評価する定点の時刻')
     daily_command.add_argument('--prepare-only', action='store_true')
     daily_command.add_argument('--no-sync', action='store_true')
     args = parser.parse_args()
@@ -213,7 +232,11 @@ def main():
     from knowledge import HISTORY, analyze, save
     from monitor_common import PRIVATE, write_json
     from monitoring_db import ingest, render, summary
+    from operating_schedule import SEARCH_HOURS, article_period, cycle_folder, lock_wait_seconds
     from owner_interview import awaiting_owner
+    if getattr(args, 'slot', None) not in (None, *SEARCH_HOURS):
+        parser.error(f'--slot は定点の時刻（{"・".join(map(str, SEARCH_HOURS))}）で指定してください')
+    started = revision(root)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import cloudflare_updates
 
@@ -243,7 +266,6 @@ def main():
 
     now = datetime.now(ZoneInfo('Asia/Tokyo'))
     import article_queue
-    from operating_schedule import article_period, lock_wait_seconds
     readings = article_queue.published_readings(root)
     if args.command == 'weekly' and args.scheduled and not as_of and not article_queue.work_due(now.date(), HISTORY, readings, PRIVATE):
         print('本日は読みものの編集予定日ではありません。')
@@ -404,16 +426,24 @@ def main():
 
     if args.command in ('search-round', 'search-improve'):
         from search_cycle import run_cycle
+        from search_rounds import slot as slot_of
         try:
-            with acquire(PRIVATE):
-                if args.command == 'search-improve':
-                    sync_hourly_measurements()
-                return run_cycle(root, HISTORY, PRIVATE, origin, now, args.command,
-                                 prepare_only=getattr(args, 'prepare_only', False), no_sync=args.no_sync, retry_missing=getattr(args,'retry_missing',False),
-                                 slot=getattr(args, 'slot', None), transient_only=getattr(args, 'transient_only', False))
+            # 集計などが動いていれば、終わるのを待ってから続ける。
+            with acquire(PRIVATE, lock_wait_seconds(now)):
+                if revision(root) == started:
+                    now = datetime.now(ZoneInfo('Asia/Tokyo'))
+                    hour = slot_of(now) if args.slot is None else args.slot
+                    if hour is not None:
+                        remember_revision(write_json, cycle_folder(HISTORY, now.date(), hour), args.command, started, now)
+                    if args.command == 'search-improve':
+                        sync_hourly_measurements()
+                    return run_cycle(root, HISTORY, PRIVATE, origin, now, args.command,
+                                     prepare_only=getattr(args, 'prepare_only', False), no_sync=args.no_sync, retry_missing=getattr(args,'retry_missing',False),
+                                     slot=args.slot, transient_only=getattr(args, 'transient_only', False))
         except BlockingIOError:
             print(BUSY, flush=True)
             return 75
+        return restart(root)
     if args.command in ('collect', 'weekly'):
         # 定期実行の集計と読みものは、定点検索の処理が終わるまで待つ。
         waits = args.command == 'collect' or args.scheduled
@@ -422,6 +452,9 @@ def main():
         except BlockingIOError:
             print(BUSY, flush=True)
             return 75
+        if revision(root) != started:
+            lock_handle.close()
+            return restart(root)
     else:
         lock_handle = None
 

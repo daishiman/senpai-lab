@@ -358,7 +358,7 @@ def observed_operation_comments(cycle, monitoring):
 def improvement_history(history, limit=None):
     result = []
     for file in sorted((file for file in (history / 'improvements').glob('*/status.json')
-                        if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-(?:07|13|19))?', file.parent.name)), reverse=True)[:limit]:
+                        if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-\d{2})?', file.parent.name)), reverse=True)[:limit]:
         status = load(file, {}) or {}
         effects = sorted((history / 'effects' / file.parent.name).glob('*.json'))
         effect = load(effects[-1], None) if effects else None

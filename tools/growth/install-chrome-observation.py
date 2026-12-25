@@ -8,12 +8,10 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 
-from chrome_observation import HOST, extension_files, read, write, write_extension
+from chrome_observation import HOST, extension_files, read, write, write_extension, write_host
 
 
 def install(root, account, manifest_dir):
@@ -22,7 +20,6 @@ def install(root, account, manifest_dir):
     (root / 'jobs').mkdir(exist_ok=True, mode=0o700)
     extension = root / 'extension'
     extension.mkdir(exist_ok=True, mode=0o700)
-    source = Path(__file__).resolve().parent
     previous = read(extension / 'manifest.json', {})
     key = previous.get('key')
     if not key:
@@ -37,13 +34,9 @@ def install(root, account, manifest_dir):
     origin = f'chrome-extension://{identifier}/'
     write_extension(extension, *extension_files(key))
     write(root / 'config.json', {'account': account, 'extension_origin': origin})
-    host = root / 'native-host'
-    # ホストはログインシェルのPATHやPlaywrightに依存せず、ローカル実行スクリプトだけを起動する。
-    command = ' '.join(shlex.quote(str(part)) for part in [sys.executable, source / 'chrome_observation.py', root])
-    host.write_text(f'#!/bin/sh\nexec {command} "$@"\n', encoding='utf-8')
-    host.chmod(0o700)
+    write_host(root)
     manifest_dir.mkdir(parents=True, exist_ok=True)
-    write(manifest_dir / (HOST + '.json'), {'name': HOST, 'description': 'SenpAI Lab検索観測', 'path': str(host), 'type': 'stdio', 'allowed_origins': [origin]})
+    write(manifest_dir / (HOST + '.json'), {'name': HOST, 'description': 'SenpAI Lab検索観測', 'path': str(root / 'native-host'), 'type': 'stdio', 'allowed_origins': [origin]})
     return extension, identifier
 
 
