@@ -19,9 +19,10 @@ from reconcile import JST
 from ai_review import included_allowance
 import article_queue
 from operating_schedule import cycle_key, cycle_folder, improve_each_round
-from release import require_release_authorizations, release_authorization_guard
+from owner_interview import fingerprint
+from release import REPO, SEO_FILE, deployment_ready, require_release_authorizations, release_authorization_guard, settle_pending
 
-REPO = 'daishiman/senpai-lab'
+ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError)
 PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
 
 
@@ -133,6 +134,8 @@ def merge_daily_pr(record_path):
     if record['status'] == 'awaiting_push':
         if command('git', 'rev-parse', f'refs/heads/{branch}') != commit:
             raise ValueError('再送するコミットが一致しません')
+        if not deployment_ready(record['origin']):
+            raise ValueError('公開CI/CD・独自ドメインの接続待ちです')
         with release_authorization_guard(ROOT / 'knowledge/local', record, day, ['site/src/data/seo-overrides.json']):
             command('git', 'push', 'origin', branch)
             existing = json.loads(command('gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch, '--base', 'main', '--json', 'url,headRefOid,state'))
@@ -195,7 +198,9 @@ def verify_daily_publication(record_path, record):
     record.update(status='published', detail='CI合格後に統合し、独自ドメインの変更内容を確認しました。', verified_at=verified, admin_synced=False)
     publication_record = history / 'search-cycle' / 'publication' / f'{identifier}.json'
     publication_record.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    write_json(publication_record, {**evidence, 'verified_at': verified})
+    # 施策と反映点のIDを添え、選んだときと同じIDで公開を確かめられるようにする。
+    write_json(publication_record, {**evidence, 'verified_at': verified, 'recommendation_id': item.get('recommendation_id'),
+                                    'top_page_points': (item.get('top_page_points') or {}).get('used', [])})
     cycle = cycle_folder(history, day, record.get('slot')) / 'status.json'
     if cycle.is_file():
         data = json.loads(cycle.read_text())
@@ -209,37 +214,68 @@ def verify_daily_publication(record_path, record):
     write_json(record_path, record)
 
 
+def load(path):
+    """読めない記録は空として扱う。1件の破損で、ほかの公開と評価を止めない。"""
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def reviewed_change(history):
+    """作業場所に残る変更と内容が一致する、検収済みの日次改善の公開記録。コミットの準備ができた形で返す。"""
+    blob = command('git', 'hash-object', SEO_FILE)
+    version = fingerprint(json.loads((ROOT / SEO_FILE).read_text(encoding='utf-8')))
+    improvements = history.parent / 'improvements'
+    names = {path.name.removesuffix('-daily.json') for path in history.glob('*-daily.json')}
+    # 公開記録を作る前に止まった回も、改善の記録から再開する。
+    names |= {path.parent.name for path in improvements.glob('*/status.json') if load(path).get('slot') is not None}
+    for name in sorted((name for name in names if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-\d{2})?', name)), reverse=True):
+        path, item = history / f'{name}-daily.json', load(improvements / name / 'status.json')
+        record = load(path)
+        if record.get('status', 'pending') not in ('pending', 'preparing'):
+            continue
+        if record.get('blob') != blob and (item.get('status') != 'updated' or item.get('output_version') != version):
+            continue
+        approval = {key: item[key] for key in ('interview_id', 'interview_version', 'output_version') if key in item}
+        return path, {'date': name[:10], 'origin': item.get('origin'), **({'cycle_id': name, 'slot': int(name[-2:])} if len(name) > 10 else {}),
+                      'base': command('git', 'rev-parse', 'HEAD'), 'branch': f'feat/daily-{name}',
+                      **({'interview_authorizations': {SEO_FILE: approval}} if approval.get('interview_id') else {}),
+                      **{key: value for key, value in record.items() if key != 'resolution'}, 'status': 'preparing', 'blob': blob}
+    raise ValueError('公開用の作業場所に、検収済みの記録と一致しない変更があります')
+
+
 def recover_daily_branch(history):
-    """日次コミットの前後に中断した場合、検収済みの差分だけを再開する。"""
+    """日次コミットの前後に中断・保留した場合、検収済みの差分だけを再開する。"""
     branch = command('git', 'branch', '--show-current')
+    changes = command('git', 'status', '--porcelain')
     if branch == 'main':
-        preparing = [path for path in sorted(history.glob('*-daily.json'))
-                     if json.loads(path.read_text()).get('status') == 'preparing']
-        if not preparing:
+        if not changes:
             return
-        if len(preparing) != 1:
-            raise ValueError('日次公開の準備記録が重複しています')
-        path = preparing[0]
+        path, record = reviewed_change(history)
     else:
         match = re.fullmatch(r'feat/daily-(\d{4}-\d{2}-\d{2}(?:-(?:07|13|19))?)', branch)
         if not match:
             raise ValueError('日次公開用の作業状態を確認してください')
         path = history / f'{match[1]}-daily.json'
-    record = json.loads(path.read_text())
+        record = json.loads(path.read_text())
     identifier = daily_identifier(record)
     expected = f"feat/daily-{identifier}"
     if (record.get('branch') != expected or branch not in ('main', expected)
             or path.name != f"{identifier}-daily.json" or record.get('origin') != 'https://senpai-lab.com'):
         raise ValueError('日次公開の準備記録が一致しません')
-    changes = command('git', 'status', '--porcelain')
     head = command('git', 'rev-parse', 'HEAD')
     if record.get('status') == 'preparing':
-        seo = 'site/src/data/seo-overrides.json'
+        seo = SEO_FILE
         if head == record['base']:
             if (changes not in (f'M {seo}', f'M  {seo}', f'MM {seo}')
                     or command('git', 'hash-object', seo) != record['blob']):
                 raise ValueError('検収済みの日次変更が一致しません')
             if branch == 'main':
+                # コミットの途中で止まっても、次の実行が同じ記録から続けられるようにする。
+                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                write_json(path, record)
                 command('git', 'switch', '-c', expected)
             command('git', 'add', '--', seo)
             command('git', 'commit', '-m', '日次の検索改善を反映')
@@ -258,22 +294,45 @@ def recover_daily_branch(history):
         command('git', 'switch', 'main')
 
 
+def attempt(title, action, record_path=None):
+    """1件の失敗を記録して先へ進む。成否だけを返す。"""
+    try:
+        action()
+        return True
+    except ERRORS as error:
+        reason = f'{type(error).__name__}: {str(error)[:160]}'
+        print(f'公開の再開（{title}）を次の実行に続けます。{reason}', file=sys.stderr)
+        if record_path and (record := load(record_path)):
+            write_json(record_path, {**record, 'detail': f'公開を再開できませんでした（{reason}）。次の実行で続けます。',
+                                     'failed_at': datetime.now(JST).isoformat()})
+        return False
+
+
+def resume_publications(history):
+    """中断・保留した公開を1件ずつ再開し、進められなかったものを返す。更新を重ねないよう、新しい評価の前に行う。"""
+    failed = [title for title, action in (('作業場所', lambda: recover_daily_branch(history)), ('mainとの同期', synchronize))
+              if not attempt(title, action)]
+    if not failed:
+        settle_pending(history.parent, datetime.now(JST))
+    return failed + [path.stem for path in sorted(history.glob('*-daily.json'))
+                     if not attempt(path.stem, lambda: merge_daily_pr(path), path)]
+
+
 def daily_publication(slot=None, *, recover_only=False):
     history = ROOT / 'knowledge/local/releases'
-    recover_daily_branch(history)
-    synchronize()
-    # 以前のPRがCI待ちや公開確認待ちなら先に再開する。更新を重ねない。
-    for path in sorted(history.glob('*-daily.json')):
-        merge_daily_pr(path)
+    failed = resume_publications(history)
     day = datetime.now(JST).date()
     if recover_only or (slot is None and improve_each_round(day)):
+        if failed:
+            raise ValueError(f'再開できない公開があります（{"、".join(failed)}）')
         return
+    # 過去の公開の失敗は、新しい評価を止めない。未公開の変更が残るページだけを、改善の候補から外す。
     prepare_pages()
     subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
                     '--repo-root', str(ROOT), 'search-improve', *(['--slot', str(slot)] if slot is not None else [])], cwd=ROOT, check=True)
     today = history / f'{cycle_key(day, slot)}-daily.json'
-    if today.is_file():
-        merge_daily_pr(today)
+    if today.is_file() and not attempt(today.stem, lambda: merge_daily_pr(today), today):
+        raise ValueError('この回の変更の公開を次の実行に続けます')
 
 
 def main():

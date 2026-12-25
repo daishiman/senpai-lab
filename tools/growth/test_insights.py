@@ -1106,17 +1106,52 @@ class InsightsTest(unittest.TestCase):
         updates = {'manualPageUpdates': [{'path': path, 'date': end.isoformat(), 'reason': '検査用'} for path in updated]}
         with patch.object(insights, 'load', return_value=updates):
             for path in updated:
-                self.assertIn(path, insights.recent_paths([], end))
-            self.assertIn('/', insights.recent_paths([], end + timedelta(days=1)))
-            self.assertNotIn('/', insights.recent_paths([], end + timedelta(days=2)))
-            self.assertNotIn('/', insights.recent_paths([], end - timedelta(days=1)))
-            self.assertNotIn('/news/', insights.recent_paths([], end))
+                self.assertIn(path, insights.recent_update_dates([], end))
+            self.assertIn('/', insights.recent_update_dates([], end + timedelta(days=1)))
+            self.assertNotIn('/', insights.recent_update_dates([], end + timedelta(days=2)))
+            self.assertNotIn('/', insights.recent_update_dates([], end - timedelta(days=1)))
+            self.assertNotIn('/news/', insights.recent_update_dates([], end))
         # 本番の記録も同じ形で読める。
         actual = json.loads((insights.ROOT / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))['manualPageUpdates']
         recorded = {(row['path'], row['date']) for row in actual}
         for day in ('2026-12-22', '2026-12-24'):  # 実際に公開面を変えた日の記録を欠かさない。
             self.assertLessEqual({(path, day) for path in updated}, recorded)
-        self.assertLessEqual(set(updated), insights.recent_paths([], date(2026, 12, 24)))
+        self.assertLessEqual(set(updated), set(insights.recent_update_dates([], date(2026, 12, 24))))
+
+    def test_recent_update_waits_only_for_the_changed_item(self):
+        path, day = '/services/training/', END
+        opportunity = {'scope': 'overall', 'path': path, 'views': 200, 'clicks': 2, 'previous_views': 200, 'previous_clicks': 9}
+        def record(updated=END, **fields):
+            return {'status': 'updated', 'path': path, 'period_end': updated.isoformat(), **fields}
+        intro = record(before={'description': '前'}, after={'description': '前', 'intro': '新しい補足'})
+        description = record(before={'intro': '補足'}, after={'description': '新しい説明', 'intro': '補足'})
+        def target(records, **options):
+            with patch.object(insights, 'load', return_value=options.pop('manual', {})):
+                return insights.improvement_targets([opportunity], [], records, day, **options)[0]
+        found = target([intro], intro=True)
+        self.assertEqual((found['blocked'], found['waiting_fields']), (None, ['intro']))
+        self.assertIsNone(target([description], intro=True)['blocked'])
+        # 説明文しか変えられない経路では、説明文の更新直後は待つ。
+        self.assertEqual(target([description])['blocked'], 'recent')
+        self.assertIsNone(target([intro])['blocked'])
+        both = target([intro, description], intro=True)
+        self.assertEqual((both['blocked'], both['recommendation']['waiting']['until']), ('recent', (END + timedelta(days=2)).isoformat()))
+        # 項目が分からない更新は、ページの全項目を変えたものとして待つ。
+        self.assertEqual(target([record()], intro=True)['blocked'], 'recent')
+        rows = [{'path': path, 'date': END.isoformat(), 'reason': '本文を追記'}]
+        self.assertEqual(target([], intro=True, manual={'manualPageUpdates': rows})['blocked'], 'recent')
+        rows[0]['fields'] = ['intro']
+        self.assertIsNone(target([], intro=True, manual={'manualPageUpdates': rows})['blocked'])
+
+    def test_top_page_points_are_candidates_with_their_own_id_and_unpublished_pages_wait(self):
+        signal = {'scope': 'top-page', 'path': '/services/training/', 'question_id': None, 'point_id': '20261224-1', 'field': 'intro',
+                  'reason': '訪問できる地域を伝える', 'decided_on': '2026-12-24'}
+        with patch.object(insights, 'load', return_value={}):
+            found = insights.improvement_targets([], [signal], [], END, intro=True)[0]
+            held = insights.improvement_targets([], [signal], [], END, intro=True, unpublished={signal['path']})[0]
+        self.assertEqual((found['id'], found['executable'], found['change']), ('top-point-20261224-1', True, 'title-description'))
+        self.assertIn('訪問できる地域を伝える', found['recommendation']['why'])
+        self.assertEqual((held['blocked'], held['recommendation']['automation']), ('unpublished', 'semi'))
 
     def test_build_reads_aio_candidates_for_the_weekly_improvement_week(self):
         """T15: 管理画面は、週次の自動改善と同じ週の終わりで AIO 候補を読む。"""

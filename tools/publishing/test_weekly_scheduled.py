@@ -17,6 +17,10 @@ class WeeklyScheduledTest(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        # 公開設定の確認は GitHub へ問い合わせるため、すべてのテストで差し替える。
+        ready = patch.object(weekly, 'deployment_ready', return_value=True)
+        self.deployment_ready = ready.start()
+        self.addCleanup(ready.stop)
         self.path = Path(self.temp.name) / 'release.json'
         self.record = {'status': 'submitted', 'branch': 'feat/weekly-2026-12-20', 'commit': 'abcd',
                        'pr': 'https://github.com/daishiman/senpai-lab/pull/99'}
@@ -120,13 +124,15 @@ class WeeklyScheduledTest(unittest.TestCase):
 
     def test_daily_verifies_actual_publication_and_updates_cycle(self):
         base=Path(self.temp.name);rec=self.daily_record(); history=base/'knowledge/local';improvement=history/'improvements/2026-12-20';improvement.mkdir(parents=True)
-        (improvement/'status.json').write_text(json.dumps({'status':'updated','path':'/services/training/','after':{'title':'研修'}}))
+        (improvement/'status.json').write_text(json.dumps({'status':'updated','path':'/services/training/','after':{'title':'研修'},'recommendation_id':'top-point-20261219-1','top_page_points':{'given':['20261219-1','20261219-2'],'used':['20261219-1']}}))
         cycle=history/'search-cycle/2026-12-20/status.json';cycle.parent.mkdir(parents=True);cycle.write_text('{}')
         sys.path.insert(0,str(weekly.ROOT / 'tools/growth'))
         import improve,search_cycle
         with patch.object(weekly,'ROOT',base),patch.object(improve,'published_change',side_effect=[False,True]),patch.object(weekly,'sleep'),patch.object(search_cycle,'sync_dashboard',return_value=({},True)) as sync:
             weekly.verify_daily_publication(self.path,rec)
         self.assertEqual(json.loads(self.path.read_text())['status'],'published');self.assertTrue((improvement/'publication.json').exists());self.assertTrue(json.loads(self.path.read_text())['admin_synced']);self.assertEqual(json.loads(cycle.read_text())['release']['status'],'published');sync.assert_called_once()
+        published=json.loads((history/'search-cycle/publication/2026-12-20.json').read_text())
+        self.assertEqual((published['recommendation_id'],published['top_page_points']),('top-point-20261219-1',['20261219-1']))
         # 本番確認完了後に同期が止まっても、確認日を上書きせず再試行する。
         verified=json.loads((improvement/'publication.json').read_text())['verified_at']
         with patch.object(weekly,'ROOT',base),patch.object(improve,'published_change') as fetch,patch.object(search_cycle,'sync_dashboard',return_value=({},False)),self.assertRaises(ValueError):weekly.verify_daily_publication(self.path,rec)
@@ -212,6 +218,104 @@ class WeeklyScheduledTest(unittest.TestCase):
                     self.assertEqual(cmd('git', 'rev-parse', f'{branch}:{seo}'), blob)
                     self.assertEqual(cmd('git', 'branch', '--show-current'), 'main')
                     self.assertEqual(cmd('git', 'status', '--porcelain'), '')
+
+    def workspace(self):
+        """公開用コピーと同じ形の作業場所。記録の置き場所はGitの対象外にする。"""
+        base = Path(self.temp.name) / 'repo'
+        seo = base / weekly.SEO_FILE
+        seo.parent.mkdir(parents=True)
+        seo.write_text('{}')
+        (base / '.gitignore').write_text('knowledge/\n')
+        with patch.object(weekly, 'ROOT', base):
+            for args in (('init', '-b', 'main'), ('config', 'user.name', 'Test'), ('config', 'user.email', 'test@example.com'), ('add', '.'), ('commit', '-m', 'Base')):
+                weekly.command('git', *args)
+        releases = base / 'knowledge/local/releases'
+        releases.mkdir(parents=True)
+        return base, seo, releases
+
+    def improvement(self, releases, name, data):
+        path = releases.parent / 'improvements' / name / 'status.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'status': 'updated', 'path': '/services/', 'origin': 'https://senpai-lab.com', 'period_end': name[:10], 'slot': int(name[-2:]),
+                                    'interview_id': 'a' * 64, 'interview_version': 'b', 'output_version': weekly.fingerprint(data)}))
+
+    def test_held_change_moves_to_its_branch_and_frees_the_workspace(self):
+        data = {'/services/': {'description': '改善'}}
+        for held in ({'status': 'pending'}, {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}}, None):
+            with self.subTest(held=held):
+                self.temp.cleanup()
+                Path(self.temp.name).mkdir()
+                base, seo, releases = self.workspace()
+                seo.write_text(json.dumps(data))
+                self.improvement(releases, '2026-12-24-13', data)
+                path = releases / '2026-12-24-13-daily.json'
+                if held:
+                    path.write_text(json.dumps({**held, 'date': '2026-12-24', 'slot': 13, 'cycle_id': '2026-12-24-13', 'origin': 'https://senpai-lab.com'}))
+                with patch.object(weekly, 'ROOT', base):
+                    weekly.recover_daily_branch(releases)
+                    record = json.loads(path.read_text())
+                    self.assertEqual((record['status'], record['branch'], record['slot']), ('awaiting_push', 'feat/daily-2026-12-24-13', 13))
+                    self.assertNotIn('resolution', record)
+                    self.assertEqual(record['interview_authorizations'][weekly.SEO_FILE]['interview_version'], 'b')
+                    self.assertEqual(weekly.command('git', 'show', f'{record["branch"]}:{weekly.SEO_FILE}'), json.dumps(data))
+                    self.assertEqual((weekly.command('git', 'branch', '--show-current'), weekly.command('git', 'status', '--porcelain')), ('main', ''))
+                    # 承認を確かめられない変更は、コミットしても送信しない。
+                    with self.assertRaisesRegex(ValueError, '本人確認'):
+                        weekly.merge_daily_pr(path)
+                    self.deployment_ready.return_value = False
+                    with self.assertRaisesRegex(ValueError, '接続待ち'):
+                        weekly.merge_daily_pr(path)
+                    self.deployment_ready.return_value = True
+
+    def test_unreviewed_change_is_never_committed_but_does_not_stop_the_evaluation(self):
+        base, seo, releases = self.workspace()
+        self.improvement(releases, '2026-12-24-13', {'/services/': {'description': '検収した文'}})
+        seo.write_text('{"/services/": {"description": "検収していない文"}}')
+        (releases / '2026-12-23-07-daily.json').write_text('{')
+        (releases / '2026-12-23-13-daily.json').write_text(json.dumps({'status': 'submitted', 'date': '2026-12-23', 'slot': 13}))
+        actual, started = subprocess.run, []
+        def run(args, **kwargs):
+            if args[0] == 'git':
+                return actual(args, **kwargs)
+            started.append(args)
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'prepare_pages') as pages, patch.object(weekly.subprocess, 'run', side_effect=run):
+            weekly.daily_publication(19)
+            pages.assert_called_once()
+            self.assertEqual(started[0][-3:], ['search-improve', '--slot', '19'])
+            self.assertEqual(weekly.command('git', 'log', '--format=%s'), 'Base')
+            self.assertIn('検収していない文', seo.read_text())
+            # 再開専用の実行は、進められなかった公開を失敗として知らせる。
+            with self.assertRaisesRegex(ValueError, '作業場所、mainとの同期、2026-12-23-07-daily、2026-12-23-13-daily'):
+                weekly.daily_publication(recover_only=True)
+            self.assertEqual(len(started), 1)
+        failed = json.loads((releases / '2026-12-23-13-daily.json').read_text())
+        self.assertEqual(failed['status'], 'submitted')
+        self.assertIn('次の実行で続けます', failed['detail'])
+        self.assertTrue(failed['failed_at'])
+        self.assertEqual((releases / '2026-12-23-07-daily.json').read_text(), '{')
+
+    def test_one_failed_publication_does_not_stop_the_next_one(self):
+        base = Path(self.temp.name)
+        releases = base / 'knowledge/local/releases'
+        releases.mkdir(parents=True)
+        for name in ('2026-12-23-07', '2026-12-23-13'):
+            (releases / f'{name}-daily.json').write_text('{"status": "submitted"}')
+        seen = []
+        def merge(path):
+            seen.append(path.name)
+            if '-07-' in path.name:
+                raise subprocess.CalledProcessError(1, 'checks')
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
+                patch.object(weekly, 'settle_pending') as settle, patch.object(weekly, 'merge_daily_pr', side_effect=merge):
+            self.assertEqual(weekly.resume_publications(releases), ['2026-12-23-07-daily'])
+            settle.assert_called_once()
+        self.assertEqual(seen, ['2026-12-23-07-daily.json', '2026-12-23-13-daily.json'])
+        # この回の変更の公開に失敗したときは、成功として終えない。
+        day = datetime.now(weekly.JST).date()
+        (releases / f'{day}-07-daily.json').write_text('{"status": "submitted"}')
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'resume_publications', return_value=['x']), patch.object(weekly, 'prepare_pages'), \
+                patch.object(weekly.subprocess, 'run'), patch.object(weekly, 'merge_daily_pr', side_effect=merge), self.assertRaises(ValueError):
+            weekly.daily_publication(7)
 
     def test_sync_does_not_overwrite_dirty_workspace(self):
         with patch.object(weekly, 'command', side_effect=['main', ' M file']) as cmd:

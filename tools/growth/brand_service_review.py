@@ -66,6 +66,37 @@ CITED_PROMPT = '''AIの回答が付け加えた説明を、その回答が示し
 推測で補わず、似た言葉があるだけで supported にしない。reason に判断の理由を日本語で書く。入力の全項目を、observation_id と field をそのまま使って一度ずつ出力する。'''
 
 
+# 回答の評価と出典の照合は、両方のAIが同じ資料で別々に行い、一致した項目だけを確定する。
+REVIEWERS = {'codex': 'Codex', 'claude': 'Claude Code'}
+
+
+def both_valid(answers, valid):
+    """両方のAIの結果がそろい、どちらも引用と根拠の検査を通ったときだけ真。"""
+    return isinstance(answers, dict) and all(name in answers and valid(answers[name]) for name in REVIEWERS)
+
+
+def agreed_checks(answers):
+    """項目ごとに両者の判定を比べる。回答の判定か、公式ページの不足の判定が分かれた項目は未確認にとどめる。"""
+    found = {name: {(row['observation_id'], check['field']): check for row in answers[name]['results'] for check in row['checks']} for name in REVIEWERS}
+    def agreed(key):
+        first, second = (found[name][key] for name in REVIEWERS)
+        place = lambda check: (check['public_status'], check['path'] if check['public_status'] == 'gap' else '')
+        if first['status'] == second['status'] and (first['status'] == 'correct' or place(first) == place(second)):
+            return first
+        return {**first, 'status': 'unconfirmed', 'public_status': 'unconfirmed', 'public_quote': '', 'improvement': '',
+                'reason': '両AIの判断が分かれたため未確認。' + '／'.join(f'{REVIEWERS[name]}：{found[name][key]["reason"]}' for name in REVIEWERS)}
+    return [{**row, 'checks': [agreed((row['observation_id'], check['field'])) for check in row['checks']]} for row in answers['codex']['results']]
+
+
+def agreed_claims(answers):
+    """出典との照合結果。裏付けの有無が両者で分かれた項目には印を付け、照合済みに数えない。"""
+    def outcome(row):
+        results = {claim['result'] for claim in row['claims']}
+        return next((result for result in ('contradicted', 'not_found') if result in results), 'supported')
+    second = {(row['observation_id'], row['field']): outcome(row) for row in answers['claude']['results']}
+    return [row if outcome(row) == second[row['observation_id'], row['field']] else {**row, 'disputed': True} for row in answers['codex']['results']]
+
+
 def normalized(text):
     return re.sub(r'\s+', '', str(text))
 
@@ -370,7 +401,7 @@ def cited_source_checks(history, day, report):
         states = {identifier: [source['state'] for source in rows] for identifier, rows in sources.items()}
         return {(row['observation_id'], row['field']):
                 [{**claim, 'unread_sources': states[row['observation_id']].count('unavailable')} for claim in row['claims']]
-                for row in proof['results']
+                for row in proof['results'] if not row.get('disputed')
                 if all(claim['result'] != 'not_found' for claim in row['claims'])
                 or set(states[row['observation_id']]) <= {'read', 'unavailable'}}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -437,11 +468,12 @@ def confirm_cited_sources(history, day, generator, *, fetch=fetch_text):
             work = folder / f'cited-evaluation-{version}'
             if work.exists():
                 work.rename(free_name(folder, work.name))
-            result = generator(work, CITED_PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), CITED_SCHEMA)
-            if not valid_cited_results(result, findings, inputs, sources):
-                raise ValueError('引用と原文の一致を確認できません')
+            answers = generator(work, CITED_PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), CITED_SCHEMA)
+            if not both_valid(answers, lambda result: valid_cited_results(result, findings, inputs, sources)):
+                raise ValueError('両AIの引用と原文の一致を確認できません')
             write_json(target, {'date': day.isoformat(), 'input_version': version, 'basis_version': report['basis_version'],
-                                'checked_at': datetime.now(JST).isoformat(), 'sources': sources, 'results': result['results']})
+                                'checked_at': datetime.now(JST).isoformat(), 'sources': sources,
+                                'reviewers': list(REVIEWERS), 'results': agreed_claims(answers)})
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, subprocess.SubprocessError) as error:
             print(f'出典の照合待ち：{type(error).__name__}')
 
@@ -467,7 +499,8 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
         input_path = path.parent / f'inputs-{version}.json'
         if not input_path.exists():
             write_json(input_path, rows)
-        if previous.get('status') == 'reviewed' and previous.get('input_version') == version and previous.get('basis_version') == basis:
+        if (previous.get('status') == 'reviewed' and previous.get('input_version') == version and previous.get('basis_version') == basis
+                and previous.get('reviewers') == list(REVIEWERS)):
             return previous
         write_json(path.parent / f'reference-{version}.json', reference)
         payload = {'reference': reference, 'observations': [{key: row[key] for key in ('observation_id', 'provider', 'question', 'answer', 'observed_at')} for row in rows]}
@@ -477,16 +510,16 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
             # 失敗した試行が残っていても同じ入力を再評価できるよう、記録を消さずに退避する。
             folder.rename(free_name(path.parent, folder.name))
         evaluated = generator(folder, PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), SCHEMA)
-        if basis_version(root) != basis or not valid_results(evaluated, rows, reference):
-            raise ValueError('評価結果の範囲・引用・根拠の一致を確認できません')
+        if basis_version(root) != basis or not both_valid(evaluated, lambda answer: valid_results(answer, rows, reference)):
+            raise ValueError('両AIの評価結果の範囲・引用・根拠の一致を確認できません')
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         result['detail'] = ('公式サービスページの照合待ちです。公式本文を再取得して評価してください。'
                             if stage == 'reference' else '回答評価：' + ai_review_failure(error))
         write_json(path.parent / f'pending-{version}.json', result)
     else:
-        result.update(status='reviewed', detail='公式サービスページと回答を根拠照合しました。',
+        result.update(status='reviewed', detail='公式サービスページと回答を根拠照合しました。', reviewers=list(REVIEWERS),
                       rows=[{**row, 'provider': inputs[row['observation_id']]['provider'],
-                              'observed_at': inputs[row['observation_id']]['observed_at']} for row in evaluated['results']],
+                              'observed_at': inputs[row['observation_id']]['observed_at']} for row in agreed_checks(evaluated)],
                       reviewed_at=datetime.now(JST).isoformat())
     # 事業情報が変わった場合や再評価が失敗した場合も、旧判定の証拠は保全する。
     previous_version = previous.get('input_version')

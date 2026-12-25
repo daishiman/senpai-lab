@@ -19,7 +19,9 @@ import sys
 from knowledge import HISTORY, ROOT, form_tracking_start, save
 import connection_state
 from monitor_common import JST, due_time
+import daily_top_pages
 import open_items
+from release import unpublished_paths
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
 from review_events import publication_completion, publication_condition
@@ -505,6 +507,8 @@ def recommendation_id(candidate):
     scope = candidate.get('scope', '')
     if scope == 'ga4':
         return 'cta-home'
+    if scope == daily_top_pages.SCOPE:
+        return f'top-point-{candidate["point_id"]}'
     if candidate.get('purpose') in ('brand-description', 'brand-source-check'):
         return ident('aio-brand', scope, candidate.get('path', ''), candidate['purpose'])
     if scope in ('aio', 'web'):
@@ -535,30 +539,29 @@ def week_end(day):
     return day - timedelta(days=(day.weekday() + 1) % 7)
 
 
+COPY_FIELDS = ('description', 'intro', 'cta')
+
+
 def recent_update_dates(records, end):
-    """更新後の観測を待っている最新の更新日を、ページごとに取得する。"""
+    """更新後の観測を待っている最新の更新日を、ページと変更した項目ごとに取得する。
+
+    変更した項目が分からない更新は、ページの全項目を変えたものとして扱う。手動の更新は fields で項目を示せる。
+    """
     since = (end - timedelta(days=RECENT_UPDATE_DAYS)).isoformat()
-    recent = {}
+    updates = []
     for record in records:
         if record.get('status') == 'updated' and record.get('path') and record.get('period_end', '') >= since:
-            path, updated = record['path'], record['period_end']
-            recent[path] = max(recent.get(path, ''), updated)
-    manual_updates = load(ROOT / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', [])
-    for row in manual_updates:
+            before, after = record.get('before') or {}, record.get('after') or {}
+            updates.append((record['path'], record['period_end'], [field for field in COPY_FIELDS if after.get(field) != before.get(field)]))
+    for row in load(ROOT / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', []):
         if since <= row['date'] <= end.isoformat():
-            recent[row['path']] = max(recent.get(row['path'], ''), row['date'])
+            updates.append((row['path'], row['date'], row.get('fields')))
+    recent = {}
+    for path, updated, fields in updates:
+        dates = recent.setdefault(path, {})
+        for field in fields or COPY_FIELDS:
+            dates[field] = max(dates.get(field, ''), updated)
     return recent
-
-
-def recent_paths(records, end):
-    return set(recent_update_dates(records, end))
-
-def _blocked(scope, path, recent):
-    if not IMPROVABLE_PATHS.fullmatch(path):
-        return 'not-allowed'
-    if path in recent:
-        return 'recent'
-    return None
 
 
 def _automation(blocked, how):
@@ -567,6 +570,8 @@ def _automation(blocked, how):
         return 'manual', '公式情報が十分に掲載されているか、回答が示す出典の原文・検索登録状態を確認して再観測します。'
     if blocked == 'recent':
         return 'semi', f'更新した直後のページです。更新の{RECENT_UPDATE_DAYS}日後までの定点観測がそろってから、次の改善を判定します。'
+    if blocked == 'unpublished':
+        return 'semi', '前の変更の公開をまだ確かめていないページです。公開を確かめてから、次の改善を判定します。'
     if blocked == 'registration-wait':
         return 'semi', f'Google登録確認日の{REGISTRATION_OBSERVATION_DAYS}日後以降に、同じ条件で2回の有効な観測を取得します。その結果と現行の説明を照合して改善を判断します。'
     if blocked == 'not-allowed':
@@ -633,19 +638,35 @@ def _aio_item(signal, blocked, observed):
                 impact=0.7, confidence=0.5, urgency=0.5, effort='medium', automation=automation)
 
 
-def improvement_targets(opportunities, aio_signals, records, end):
-    """管理画面の推奨と週次の自動改善が共有する改善候補を作る。
+def _point_item(signal, blocked):
+    """上位10ページの分析で、両AIが自社に合うと判断した反映点。"""
+    automation, how = _automation(blocked, '公開済みの事実だけを使って1件提案し、別のAIの独立評価に合格した場合だけ反映します。')
+    return item(recommendation_id(signal), 'content', f'{signal["path"]} の{daily_top_pages.FIELDS[signal["field"]]}に反映する',
+                f'上位10ページの分析で、CodexとClaude Codeの両方が自社に合うと判断しました。{plain(signal["reason"], limit=120)}', how,
+                '反映点が公開ページに載ったこと', [f'反映点 {signal["point_id"]}・決めた日 {signal["decided_on"]}'],
+                impact=0.6, confidence=0.6, urgency=0.5, effort='small', automation=automation)
 
-    opportunities は knowledge.analyze の比較結果、aio_signals は aio_observations.candidates の結果、
-    records は改善記録（status.json）の一覧、end は週の終わり。
-    各候補は施策ID（id）・対象（scope・path・question_id）・実行種別（change）・実行可能性（executable・blocked）と、
-    管理画面に表示する推奨（recommendation）を持つ。source は効果測定の基準に使う元の観測で、公開文の生成には渡さない。
+
+def improvement_targets(opportunities, aio_signals, records, end, *, intro=False, unpublished=()):
+    """管理画面の推奨と自動改善が共有する改善候補を作る。
+
+    opportunities は knowledge.analyze の比較結果、aio_signals は aio_observations.candidates などの観測と、上位10ページの反映点、
+    records は改善記録（status.json）の一覧、end は判断する日。intro は冒頭の補足文も変えられる日次の改善で真にする。
+    unpublished は公開を確かめていない変更が残るページ。
+    各候補は施策ID（id）・対象（scope・path・question_id）・実行種別（change）・実行可能性（executable・blocked）・
+    更新直後で変えない項目（waiting_fields）と、管理画面に表示する推奨（recommendation）を持つ。
+    source は効果測定の基準に使う元の観測で、公開文の生成には渡さない。
     """
     recent = recent_update_dates(records, end)
     result = []
     for source in [*opportunities, *aio_signals]:
         scope, path = source['scope'], source['path']
-        blocked = _blocked(scope, path, recent)
+        # トップページには補足文の枠がない。
+        fields = (['cta'] if scope == 'ga4' else [source['field']] if scope == daily_top_pages.SCOPE
+                  else ['description', 'intro'] if intro and path != '/' else ['description'])
+        waiting = recent.get(path, {})
+        blocked = ('not-allowed' if not IMPROVABLE_PATHS.fullmatch(path) else 'unpublished' if path in unpublished
+                   else 'recent' if all(field in waiting for field in fields) else None)
         if source.get('purpose') == 'brand-source-check':
             blocked = 'brand-source-check'
         if scope in ('aio','web'):
@@ -656,14 +677,16 @@ def improvement_targets(opportunities, aio_signals, records, end):
                 if len(observations) != 2 or not all(earliest <= (row.get('observed_on') or '') <= end.isoformat() for row in observations):
                     blocked = 'registration-wait'
             recommendation = _aio_item(source, blocked, end.isoformat())
+        elif scope == daily_top_pages.SCOPE:
+            recommendation = _point_item(source, blocked)
         else:
             recommendation = _opportunity_item(source, blocked)
         change = 'cta' if scope == 'ga4' else 'title-description'
         target = {'id': recommendation['id'], 'scope': scope, 'path': path, 'question_id': source.get('question_id'),
-                  'change': change, 'executable': blocked is None, 'blocked': blocked}
+                  'change': change, 'executable': blocked is None, 'blocked': blocked, 'waiting_fields': sorted(waiting)}
         recommendation.update({key: target[key] for key in ('scope', 'path', 'change', 'executable', 'blocked')})
         if blocked == 'recent':
-            until = date.fromisoformat(recent[path]) + timedelta(days=RECENT_UPDATE_DAYS + 1)
+            until = date.fromisoformat(min(waiting[field] for field in fields)) + timedelta(days=RECENT_UPDATE_DAYS + 1)
             recommendation['waiting'] = {'until': until.isoformat(), 'reason': recommendation['how']}
         result.append({**target, 'source': source, 'recommendation': recommendation})
     return result
@@ -1244,7 +1267,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     week = week_end(end)
     index = visibility['index']
     signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
-    targets = improvement_targets(analysis.get('opportunities', []), signals, improvements, day if daily_enabled else week)
+    targets = (improvement_targets(analysis.get('opportunities', []), [*signals, *daily_top_pages.signals(history, day)], improvements, day,
+                                   intro=True, unpublished=unpublished_paths(history)) if daily_enabled
+               else improvement_targets(analysis.get('opportunities', []), signals, improvements, week))
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end, collection_due(datetime.now(JST)))
     candidate_rows.extend(visitor_candidates(profile, configured))
     operator_actions = operator_action_history(history, limit=None)
@@ -1252,7 +1277,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
         candidate_rows.append(regional_reach)
     if publication := daily_publication_candidate(operator_actions):
         candidate_rows.append(publication)
-    article_decided_today = any(row.get('weekEnd') == day.isoformat() and row.get('status') in ('updated', 'skipped', 'rejected') for row in readings)
+    article_decided_today = any(row.get('weekEnd') == day.isoformat() and row.get('status') in open_items.DONE for row in readings)
     schedule = schedule_summary(day, article_decided_today=article_decided_today)
     due_reviews = [review for review in schedule['review_dates'] if review <= day.isoformat()]
     if due_reviews:

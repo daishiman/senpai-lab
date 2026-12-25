@@ -190,6 +190,28 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(self.resolution('editorial'), 'withdrawn')
         self.assertEqual(self.resolution('waiting:recent'), 'withdrawn')
 
+    def test_reopened_evaluation_is_visible_and_unpublished_page_shows_why_it_waits(self):
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='pending', recommendation_id=None, detail='取り直した観測が増えたため、もう一度評価します。')
+        put(self.history / 'improvements/2026-12-24-07/status.json', {'status': 'skipped', 'recommendation_id': 'ctr-1', 'path': '/', 'recorded_at': MORNING.isoformat()})
+        put(self.history / 'improvements/2026-12-24-07/candidates.json', {'recorded_at': MORNING.isoformat(), 'candidates': [{'id': 'a', 'path': '/', 'blocked': 'unpublished'}]})
+        rows = self.open()
+        self.assertIn('取り直した観測', rows['evaluation:2026-12-24-07']['detail'])
+        self.assertEqual((rows['waiting:unpublished']['owner'], rows['waiting:unpublished']['title']), ('auto', '前の変更の公開待ち'))
+
+    def test_failed_resume_counts_as_a_check_and_settled_release_is_not_reported_as_done(self):
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='skipped')
+        path = self.history / 'releases/2026-12-24-07-daily.json'
+        put(path, {'status': 'pending', 'detail': '接続待ち'})
+        self.assertEqual(self.open()['release:2026-12-24-07']['attempts'], 1)
+        put(path, {'status': 'pending', 'detail': '公開を再開できませんでした', 'failed_at': MORNING.isoformat()})
+        row = self.open()['release:2026-12-24-07']
+        self.assertEqual((row['attempts'], row['detail']), (2, '公開を再開できませんでした'))
+        put(path, {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}})
+        self.assertNotIn('release:2026-12-24-07', self.open())
+        self.assertEqual(self.resolution('release:2026-12-24-07'), 'withdrawn')
+
     def test_unreadable_release_is_reported_instead_of_hidden(self):
         path = self.history / 'releases/2026-12-24-07-daily.json'
         path.parent.mkdir(parents=True)

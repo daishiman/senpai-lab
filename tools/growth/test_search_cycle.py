@@ -401,31 +401,87 @@ class CycleTest(unittest.TestCase):
             c.reconcile_published_editorial(self.history,ORIGIN,NOW)
         self.assertEqual(json.loads((folder/'status.json').read_text())['published_path'],path)
 
-    def test_three_search_rounds_only_collect_editorial_at_daily_midpoint(self):
-        with patch.object(c,'settings',return_value=CONF),patch.object(c,'evaluate_service_answers'), \
-                patch('measurements.refresh_search',return_value=0),patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
-                patch.object(c,'visibility_summary',return_value={'index':{}}),patch.object(c,'daily_candidates',return_value=[]), \
+    def test_publications_and_answers_are_judged_only_by_the_evaluation(self):
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'evaluate_service_answers') as answers, \
+                patch('measurements.refresh_search',side_effect=[0,0,0,1]) as measured,patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
+                patch.object(c,'review_external_sources'),patch.object(c,'improve_day',return_value={'status':'skipped','detail':'見送り'}) as improve_day, \
                 patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect,patch.object(c,'review_publications') as review:
-            for slot in (7,13,19):
-                with patch.object(c,'round_capture',return_value={'slot':slot,'mode':'regular','status':'ok','detail':'完了'}):
-                    self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=slot),'search-round'),0)
-            collect.assert_called_once()
-            review.assert_called_once()
-            with patch.object(c,'round_capture',return_value={'slot':13,'mode':'supplemental','status':'ok','detail':'追加確認'}):
-                c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=13),'search-round')
-            collect.assert_called_once()
-        with patch.object(c,'settings',return_value=CONF),patch.object(c,'evaluate_service_answers'), \
-                patch('measurements.refresh_search',return_value=1),patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
-                patch.object(c,'round_capture',return_value={'slot':13,'mode':'regular','status':'ok','detail':'完了'}), \
-                patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect,patch.object(c,'review_publications') as review:
-            self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=13),'search-round'),1)
-            collect.assert_called_once()
-            self.assertTrue(review.call_args.kwargs['prepare_only'])
-        with patch.object(c,'settings',return_value=CONF),patch('measurements.refresh_search',side_effect=OSError('計測失敗')), \
-                patch.object(c,'round_capture',return_value={'slot':13,'mode':'regular','status':'ok','detail':'完了'}), \
-                patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect,self.assertRaises(OSError):
-            c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=13),'search-round')
-        collect.assert_called_once()
+            for slot,mode,code in ((7,'routine',0),(13,'routine',0),(19,'routine',0),(13,'routine',1),(19,'supplemental',0)):
+                with patch.object(c,'round_capture',return_value={'slot':slot,'mode':mode,'status':'ok','detail':'完了'}):
+                    self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=slot),'search-round'),code)
+            self.assertEqual(measured.call_count,4)
+            for unused in (answers,collect,review):
+                unused.assert_not_called()
+            measured.side_effect=None;measured.return_value=0
+            self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve'),0)
+            answers.assert_called_once();collect.assert_called_once()
+            self.assertEqual(improve_day.call_args.kwargs['publications'],{'status':'partial'})
+
+    def test_independent_rejection_is_a_normal_conclusion(self):
+        for status,code in (('updated',0),('skipped',0),('rejected',0),('pending',1),('failed',1)):
+            with self.subTest(status=status),patch.object(c,'settings',return_value=CONF),patch('measurements.refresh_search',return_value=0), \
+                    patch.object(c,'collect_publications',return_value={}),patch.object(c,'evaluate_service_answers'),patch.object(c,'review_external_sources'), \
+                    patch.object(c,'sync_dashboard',return_value=(self.analysis,True)),patch.object(c,'improve_day',return_value={'status':status,'detail':'結果'}):
+                self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve'),code)
+
+    def test_added_observations_are_evaluated_again_without_publishing_twice(self):
+        now=NOW.replace(hour=13);day=now.date();runs=[{'date':str(day),'slot':13,'status':'partial','providers':[{'provider':'google','observed':30,'planned':35}]}]
+        improvement=self.history/'improvements'/f'{day}-13'/'status.json';improvement.parent.mkdir(parents=True)
+        given=[]
+        def run(origin,when,**kwargs):
+            given.append(kwargs['daily']['observed'])
+            write_json(improvement,{'status':'updated','path':'/services/','detail':'改善','recommendation_id':'ctr-1','interview_id':'x'})
+        def release(*args,**kwargs):
+            path=self.history/'releases'/f'{day}-13-daily.json';path.parent.mkdir()
+            write_json(path,{'status':'submitted','detail':'送信','pr':'https://example.com/1'})
+        def evaluate():
+            return c.improve_day(self.path,self.history,self.private,ORIGIN,now,self.analysis,slot=13)
+        def observe():
+            with patch.object(c,'round_capture',return_value={'slot':13,'mode':'routine','status':'ok','detail':'完了'}),patch('measurements.refresh_search',return_value=0), \
+                    patch.object(c,'sync_dashboard',return_value=(self.analysis,True)):
+                c.run_cycle(self.path,self.history,self.private,ORIGIN,now,'search-round')
+            return json.loads((self.history/'search-cycle'/str(day)/'rounds/13/status.json').read_text())
+        with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}), \
+                patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',side_effect=lambda *_: {'runs':runs}),patch.object(c,'allowed',return_value=(True,'通常枠')), \
+                patch.object(improve,'run',side_effect=run),patch('release.clean_start',return_value=True),patch('release.release',side_effect=release) as published:
+            self.assertEqual(evaluate()['status'],'updated')
+            # 取得件数が増えていない再試行では、終えた評価を開き直さない。
+            self.assertEqual(observe()['status'],'updated')
+            runs=[{**runs[0],'status':'ok','providers':[{'provider':'google','observed':35,'planned':35}]}]
+            reopened=observe()
+            self.assertEqual((reopened['status'],reopened['recommendation_id'],reopened['interview_id']),('pending',None,None))
+            result=evaluate()
+            self.assertEqual((result['status'],result['rounds'][0]['providers'][0]['observed'],result['release']['pr']),('updated',35,'https://example.com/1'))
+            published.assert_called_once()
+        self.assertEqual(given,[30,35])
+
+    def test_public_data_is_rewritten_only_from_a_clean_workspace_with_both_ai(self):
+        def judged(clean,ready):
+            def run(origin,day,**kwargs):
+                path=self.history/'improvements'/day.isoformat()/'status.json';path.parent.mkdir(parents=True,exist_ok=True)
+                write_json(path,{'status':'pending','detail':kwargs['daily']['hold'] or '判断可'})
+            with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}), \
+                    patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',return_value={'runs':[]}),patch.object(c,'allowed',return_value=(ready,'枠')), \
+                    patch.object(improve,'run',side_effect=run) as actual,patch('release.clean_start',return_value=clean):
+                detail=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis)['detail']
+            return actual.call_args.kwargs['prepare_only'],detail
+        self.assertEqual(judged(True,True),(False,'判断可'))
+        for clean,ready,word in ((False,True,'未処理の変更'),(True,False,'利用枠')):
+            held,detail=judged(clean,ready)
+            self.assertTrue(held);self.assertIn(word,detail)
+
+    def test_service_answers_wait_until_both_ai_are_available(self):
+        def ask():
+            with patch.object(c,'round_records',return_value=[]),patch('aio_observations.questions',return_value={}), \
+                    patch.object(c.brand_service_review,'review_day') as run,patch.object(c.brand_service_review,'confirm_cited_sources'),patch.object(c.brand_service_review,'confirm_sources'):
+                c.evaluate_service_answers(self.path,self.history,ORIGIN,NOW,CONF)
+            return run.call_args.args[5]
+        with patch.object(c,'allowed',side_effect=lambda provider,config:(provider=='codex','枠')),patch.object(c,'daily_ai_json') as ai:
+            with self.assertRaises(c.AIReviewUnavailable):
+                ask()(self.path/'評価','資料',{})
+            ai.assert_not_called()
+        with patch.object(c,'allowed',return_value=(True,'枠')),patch.object(c,'daily_ai_json',side_effect=lambda *_,provider: {'by':provider}):
+            self.assertEqual(ask()(self.path/'評価','資料',{}),{'codex':{'by':'codex'},'claude':{'by':'claude'}})
 
     def test_editorial_unavailable_does_not_block_existing_daily_seo_review(self):
         def run(origin,day,**kwargs):
@@ -522,6 +578,7 @@ class CycleTest(unittest.TestCase):
     def test_top_pages_are_analysed_before_the_improvement_that_uses_them(self):
         order=[]
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
+                patch.object(c,'collect_publications',return_value={}),patch.object(c,'evaluate_service_answers'),patch('measurements.refresh_search',return_value=0), \
                 patch.object(c,'review_external_sources',side_effect=lambda *args: order.append('分析')), \
                 patch.object(c,'improve_day',side_effect=lambda *args,**kwargs: order.append('改善') or {'status':'skipped','detail':'見送り'}):
             c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',no_sync=True)

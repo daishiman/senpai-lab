@@ -14,10 +14,12 @@ from monitor_common import JST, write_json
 from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
 
 FILE = 'open-items.json'
+# 判断の結論が出た状態。独立した評価での不合格も結論に含める。failed と pending は結論ではない。
 DONE = ('updated', 'skipped', 'rejected')
 OWNERS = {'auto': '自動で継続', 'owner': '本人の操作待ち', 'wait': '時期・観測待ち', 'manual': '手動対応の候補'}
 WAITING = {
     'recent': ('wait', '更新直後の観測待ち', '更新翌日までの定点観測がそろい次第、自動で候補に戻す'),
+    'unpublished': ('auto', '前の変更の公開待ち', '公開を確かめ次第、自動で候補に戻す'),
     'registration-wait': ('wait', 'Google登録後の観測待ち', '登録確認の翌日以降に、同じ条件の観測が2回そろい次第、自動で候補に戻す'),
     'brand-source-check': ('manual', '回答が示す出典の確認', '出典の原文と検索登録の状態を確認する'),
     'not-allowed': ('manual', '自動改善の対象外ページ', '裏付けのある不足があれば手動で改善する'),
@@ -184,12 +186,12 @@ def _releases(history):
     result = {}
     for path in (history / 'releases').glob('*-daily.json'):
         row = _read(path, {})
-        if row.get('status') == 'published' and row.get('admin_synced'):
+        if (row.get('status') == 'published' and row.get('admin_synced')) or row.get('resolution'):
             continue
         result[f'release:{path.name.removesuffix("-daily.json")}'] = entry(
             'auto', f'{row.get("date") or path.stem} の改善の公開', row.get('detail') or '公開記録を読み取れない',
             '検査・公開・管理画面への反映を、次の実行で再開する', reason=row.get('status') or 'unreadable',
-            evidence_at=row.get('verified_at') or row.get('mergedAt'))
+            evidence_at=row.get('failed_at') or row.get('verified_at') or row.get('mergedAt'))
     return result
 
 
@@ -237,9 +239,12 @@ def _top_pages(history, now):
     """上位10ページの分析を今日終えたか。決めた反映点は、HPに載ったことか見送りを確かめるまで残す。"""
     import daily_top_pages
     day, result = now.date(), {}
-    if not (daily_top_pages.folder(history) / f'{day}.json').is_file():
-        result[f'top-pages:{day}'] = entry('auto', '今日の上位10ページの分析', '両AIによる今日の分析がまだ終わっていない', '次の回で分析し、反映する点を決める',
-                                           reason='not-analyzed')
+    today = daily_top_pages.on(history, day)
+    if not daily_top_pages.finished(today):
+        result[f'top-pages:{day}'] = entry(
+            'auto', '今日の上位10ページの分析', daily_top_pages.shortage(today) or '両AIによる今日の分析がまだ終わっていない',
+            '次の回で、足りない分だけを読んで反映する点を決める' if today else '次の回で分析し、反映する点を決める',
+            reason='incomplete' if today else 'not-analyzed', evidence_at=today.get('analyzed_at'))
     for point in daily_top_pages.open_points(history, day):
         action = ('公開を確かめる' if point['state'] == 'publishing' else '見出し・構成を、サイトの改修で反映する' if point['field'] == 'site'
                   else '次の改善で、説明文・冒頭の文に反映する')
@@ -253,8 +258,12 @@ def collect(history, now, extra=None):
     improvements = _improvements(history, candidates)
     rounds, missed = _rounds(history, now)
     covered = {row.get('interview_id') for row in improvements.values()}
+    top_pages = _top_pages(history, now)
+    # 反映点から作った改善は、本人の操作が必要なときを除き、反映点の1件として示す。
+    improvements = {key: row for key, row in improvements.items()
+                    if row['owner'] == 'owner' or key.replace('improvement:top-point-', 'top-point:') not in top_pages}
     items = {**_connections(history, now), **rounds, **improvements, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
-             **_releases(history), **_page_gaps(history, now), **_top_pages(history, now), **_others(history, now), **(extra or {})}
+             **_releases(history), **_page_gaps(history, now), **top_pages, **_others(history, now), **(extra or {})}
     return items, missed
 
 
@@ -285,7 +294,7 @@ def _resolution(history, key, now):
         return 'done' if ranking_pages.fixed(ranking_pages.summary(history, now.date()), *name.split('|')) else 'withdrawn'
     if kind == 'top-pages':
         import daily_top_pages
-        return 'done' if (daily_top_pages.folder(history) / f'{name}.json').is_file() else 'missed'
+        return 'done' if daily_top_pages.finished(daily_top_pages.on(history, name)) else 'missed'
     if kind == 'top-point':
         import daily_top_pages
         state = next((point['state'] for point in daily_top_pages.points(history, now.date()) if point['id'] == name), None)

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import knowledge
 from improve import Page, validate
-from release import release, settle_pending
+from release import release, settle_pending, unpublished_paths
 
 
 class GrowthTest(unittest.TestCase):
@@ -294,7 +294,46 @@ class GrowthTest(unittest.TestCase):
                 self.assertFalse(settle_pending(history, now))
                 knowledge.save(history / 'releases/2026-12-21.json', {'status': 'submitted'})
                 knowledge.save(path, pending)
-                self.assertFalse(settle_pending(history, now))  # 最新が保留でなければ触らない
+                self.assertTrue(settle_pending(history, now))  # 後の公開が進んでいても、残った保留を確かめる
+                self.assertEqual(json.loads((history / 'releases/2026-12-21.json').read_text()), {'status': 'submitted'})
+                # 作業場所が分からない準備中の記録は、変更が残っていないと判断しない。
+                preparing = history / 'releases/2026-12-22-07-daily.json'
+                knowledge.save(preparing, {'status': 'preparing'})
+                self.assertFalse(settle_pending(history, now))
+                knowledge.save(preparing, {'status': 'preparing', 'checkout': str(repo)})
+                self.assertTrue(settle_pending(history, now))
+
+    def test_held_daily_release_keeps_the_proof_to_resume_and_holds_only_its_page(self):
+        seo = 'site/src/data/seo-overrides.json'
+        def shell(*args):
+            if args[:2] == ('git', 'status'):
+                return f' M {seo}'
+            if args[:2] == ('git', 'rev-parse'):
+                return 'head'
+            if args[:2] == ('git', 'hash-object'):
+                return 'blob'
+            if args[:2] == ('git', 'remote'):
+                return 'https://github.com/daishiman/senpai-lab'
+            if args[:2] == ('gh', 'api'):
+                return json.dumps({'value': 'false'})
+            raise AssertionError(args)
+        with TemporaryDirectory() as folder:
+            history = Path(folder)
+            with patch.object(knowledge, 'HISTORY', history), patch('release.HISTORY', history), patch('release.command', side_effect=shell):
+                release(True, 'https://senpai-lab.com', date(2026, 12, 24), daily=True, slot=13)
+                path = history / 'releases/2026-12-24-13-daily.json'
+                record = json.loads(path.read_text())
+                self.assertEqual({key: record[key] for key in ('status', 'branch', 'base', 'blob', 'slot')},
+                                 {'status': 'pending', 'branch': 'feat/daily-2026-12-24-13', 'base': 'head', 'blob': 'blob', 'slot': 13})
+                knowledge.save(history / 'improvements/2026-12-24-13/status.json', {'status': 'updated', 'path': '/services/'})
+                knowledge.save(history / 'improvements/2026-12-24-07/status.json', {'status': 'updated', 'path': '/'})
+                knowledge.save(history / 'releases/2026-12-24-07-daily.json', {'status': 'published'})
+                self.assertEqual(unpublished_paths(history), {'/services/'})
+                # 壊れた公開記録も、公開を確かめたことにしない。
+                (history / 'releases/2026-12-24-07-daily.json').write_text('{')
+                self.assertEqual(unpublished_paths(history), {'/', '/services/'})
+                knowledge.save(path, {**record, 'resolution': {'status': 'no_unpublished_changes'}})
+                self.assertEqual(unpublished_paths(history), {'/'})
 
 
 if __name__ == '__main__':

@@ -127,8 +127,90 @@ class DailyTopPagesTest(unittest.TestCase):
         first = self.review(good, fetch=closed)
         self.assertEqual([row['state'] for row in first['points']], ['fit'])
         self.assertEqual(self.review(closed, fetch=closed), first)
-        with self.assertRaises(SourceUnavailable):
-            t.review(self.history, NOW + timedelta(days=1), [], OWN, ALLOWED, good, fetch=page)
+        # 読めるページがない日はAIを動かさず、終えたことにしない。管理画面には最後に読めた日の分析を残す。
+        empty = t.review(self.history, NOW + timedelta(days=1), [], OWN, ALLOWED, closed, fetch=page)
+        self.assertEqual((empty['sites'], empty['complete']), ([], False))
+        self.assertEqual(t.summary(self.history, NOW.date() + timedelta(days=1))['date'], '2026-12-24')
+
+    def test_short_day_stays_open_and_the_next_round_reads_only_the_rest(self):
+        down = {'/p2', '/p3'}
+        read = []
+        def fetch(url):
+            read.append(url)
+            if any(url.endswith(name) for name in down):
+                raise SourceRetry('混雑')
+            return page(url)
+        self.candidates = self.candidates[:10]
+        first = self.review(self.judge({'codex': [point()]}), fetch=fetch)
+        self.assertEqual((len(first['sites']), first['complete']), (8, False))
+        self.assertIn('8件を読んだ。読めなかった2件の理由: 混雑', t.shortage(first))
+        def opened(now=NOW):
+            return {row['key']: row for row in open_items.update(self.history, now)['open']}
+        row = opened()['top-pages:2026-12-24']
+        self.assertEqual((row['reason_code'], row['detail']), ('incomplete', t.shortage(first)))
+        # 何も読めなかった回は、AIを動かさず件数と理由だけを新しくする。
+        read.clear()
+        def unused(*_):
+            raise AssertionError('新しいページがない回はAIを動かさない')
+        self.assertEqual(self.review(unused, fetch=fetch)['sites'], first['sites'])
+        self.assertEqual(sorted(url[-3:] for url in read), ['/p2', '/p3'])
+        down.clear()
+        read.clear()
+        self.prompts.clear()
+        second = self.review(self.judge({'claude': [point('別の点', field='description')]}), fetch=fetch)
+        self.assertEqual(sorted(url[-3:] for url in read), ['/p2', '/p3'])
+        self.assertEqual([len(data['sites']) for name, data in self.prompts if name == 'propose'], [2])
+        self.assertEqual((len(second['sites']), second['complete'], second['unread']), (10, True, []))
+        self.assertEqual(len({row['id'] for row in second['sites']}), 10)
+        # 先に決めた点のIDは変えず、追加の点だけに新しいIDを付ける。
+        self.assertEqual([(row['id'], row['change']) for row in second['points']],
+                         [('20261224-1', '訪問できる地域を伝える'), ('20261224-2', '別の点')])
+        self.assertNotIn('top-pages:2026-12-24', opened())
+        self.assertEqual(self.review(unused, fetch=unused), second)
+
+    def test_only_refusals_by_the_sites_settle_a_short_day(self):
+        self.candidates = self.candidates[:10]
+        for reason, finished in (('robots.txtで取得が認められていません', True), ('HTTP 403 のため原文を確認できません', True),
+                                 ('HTTP 404 のため原文を確認できません', False)):
+            with self.subTest(reason=reason):
+                (t.folder(self.history) / '2026-12-24.json').unlink(missing_ok=True)
+                (t.folder(self.history) / 'reviews/2026-12-24/draft.json').unlink(missing_ok=True)
+                def fetch(url):
+                    if url.endswith('/p2'):
+                        raise SourceUnavailable(reason)
+                    return page(url)
+                result = self.review(self.judge(), fetch=fetch)
+                self.assertEqual((len(result['sites']), result['complete']), (9, finished))
+                self.assertIn(reason, t.summary(self.history, NOW.date())['shortage'])
+        # 候補そのものが足りない日は、拒否があっても終えたことにしない。
+        (t.folder(self.history) / '2026-12-24.json').unlink()
+        (t.folder(self.history) / 'reviews/2026-12-24/draft.json').unlink()
+        self.candidates = self.candidates[:3]
+        self.assertFalse(self.review(self.judge())['complete'])
+        self.assertIn('候補になる事業者のページが足りない', t.shortage(t.on(self.history, '2026-12-24')))
+
+    def test_copy_points_become_candidates_and_structure_points_stay_open(self):
+        self.review(self.judge({'codex': [point(), point('見出しを分ける', field='site')]}))
+        signals = t.signals(self.history, NOW.date())
+        self.assertEqual([(row['scope'], row['path'], row['field'], row['point_id']) for row in signals], [('top-page', '/services/', 'intro', '20261224-1')])
+        row = next(row for row in open_items.update(self.history, NOW)['open'] if row['key'] == 'top-point:20261224-2')
+        self.assertEqual((row['owner'], row['next_action']), ('manual', '見出し・構成を、サイトの改修で反映する'))
+        # 反映点から作った改善が途中のときも、台帳では反映点の1件にまとめる。
+        write_json(self.make('improvements/2026-12-24-19/status.json'), {'status': 'failed', 'recommendation_id': 'top-point-20261224-1', 'path': '/services/',
+                                                                      'recorded_at': NOW.isoformat()})
+        keys = {row['key'] for row in open_items.update(self.history, NOW)['open']}
+        self.assertIn('top-point:20261224-1', keys)
+        self.assertNotIn('improvement:top-point-20261224-1', keys)
+        # 公開されずに終わった変更の点は、もう一度候補に戻す。
+        self.improvement('2026-12-24-19', 'updated', used=['20261224-1'])
+        self.assertEqual(t.signals(self.history, NOW.date()), [])
+        write_json(self.make('releases/2026-12-24-19-daily.json'), {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}})
+        self.assertEqual(len(t.signals(self.history, NOW.date())), 1)
+
+    def make(self, name):
+        path = self.history / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
     def test_missing_verdict_is_not_treated_as_a_decision(self):
         def partial(where, prompt, schema):
