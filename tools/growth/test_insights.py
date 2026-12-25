@@ -101,6 +101,10 @@ class InsightsTest(unittest.TestCase):
         self.assertFalse(targets[1]['executable'])
         self.assertEqual(targets[1]['recommendation']['automation'],'manual')
         self.assertIn('指名回答',targets[1]['recommendation']['title'])
+        # 過ぎた日の回答から見つけた候補は、回答した日を根拠に示す。
+        past = [{**source['observations'][0],'observed_on':'2026-12-01'}]
+        found, = insights.improvement_targets([], [dict(source,purpose='brand-description',observations=past)], [], END)
+        self.assertIn('指名回答 2026-12-01',found['recommendation']['evidence'][0])
 
     def setUp(self):
         self.folder = TemporaryDirectory()

@@ -120,6 +120,9 @@ export function brandReview(review) {
   return { kind: 'none', rows: [] };
 }
 
+// 過ぎた日の回答を後から評価した結果。今日の判定の件数には混ぜない。
+export const lateBrandReviews = review => list(review?.late_reviews).filter(row => list(row.rows).length && canonical(row.pricing_facts) === currentPricing);
+
 export function aioSummary({ scope, connected, aio, recs }) {
   const cycle = aio.cycle ?? {}, visibility = aio.visibility ?? {};
   const groups = list(cycle.aio_quality?.groups);

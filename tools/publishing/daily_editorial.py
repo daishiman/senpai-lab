@@ -284,10 +284,10 @@ def complete_supplement(history, item, origin, verified_at):
     return True
 
 
-def withdraw_supplement(history, source, detail, recorded_at):
-    """検討の回数に達した補足を、公開せずに終わった編集候補として閉じる。候補の版が変われば、別の候補として検討する。"""
+def withdraw_supplement(history, source, detail, recorded_at, *, basis='改善の記録で検討した結果'):
+    """検討の回数に達したか、原典が変わった補足を、公開せずに終わった編集候補として閉じる。候補の版が変われば、別の候補として検討する。"""
     _record_supplement(history, source, recorded_at, title='よくある質問の補足を見送り', status='withdrawn', detail=detail,
-                       verification=f'{source["path"]} の「{source["question"]}」への補足を、改善の記録で検討した結果', editorial_status='ready',
+                       verification=f'{source["path"]} の「{source["question"]}」への補足を、{basis}', editorial_status='ready',
                        next_step='同じ候補は繰り返さず、新しい発信から検収した候補を検討する')
 
 

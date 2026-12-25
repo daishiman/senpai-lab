@@ -234,6 +234,28 @@ def waiting_days(history, day, days):
     return sorted(waiting, key=lambda row: (row[1].get('attempted_at') or '', row[0]))
 
 
+def late_reviews(history, day, root):
+    """過ぎた日の回答を、その日の後に評価し直して確定した評価を、日付と一緒に評価した順で返す。改善候補と管理画面の両方が使う。
+    回答は、最初に確定した評価の1回だけに数える。今日の評価にある回答も除く。"""
+    from open_items import MISSED_DAYS
+    reports, result = [], []
+    for offset in range(MISSED_DAYS, 0, -1):
+        past = day - timedelta(days=offset)
+        try:
+            basis = basis_version(root)
+            reports += [(datetime.fromisoformat(report['reviewed_at']), past, report) for report in reviewed_reports(history, past)
+                        if report.get('basis_version') == basis]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    seen = {entry['observation_id'] for entry in current_report(history, day, root).get('rows', [])}
+    for reviewed, past, report in sorted(reports, key=lambda row: row[:2]):
+        rows = [entry for entry in report['rows'] if entry['observation_id'] not in seen]
+        seen.update(entry['observation_id'] for entry in rows)
+        if rows and reviewed.astimezone(JST).date() > past:
+            result.append((past, {**report, 'rows': rows}))
+    return result
+
+
 def pricing_facts(root):
     site = json.loads((root / 'site/src/data/site.json').read_text(encoding='utf-8'))
     return [{'slug': service['slug'], 'prices': service.get('prices', []), 'agreement': service.get('agreement', {})}
@@ -565,6 +587,9 @@ def summary(history, day, root):
     report = current_report(history, day, root)
     result = {key: report.get(key) for key in ('date', 'status', 'observed', 'reviewed_at', 'detail', 'basis_version', 'pricing_facts')}
     result['rows'] = summary_rows(history, day, report)
+    # 過ぎた日の回答の評価は、今日の集計に混ぜず、日付ごとに分けて示す。
+    result['late_reviews'] = [{'date': past.isoformat(), **{key: late.get(key) for key in ('reviewed_at', 'pricing_facts')},
+                               'rows': summary_rows(history, past, late)} for past, late in late_reviews(history, day, root)]
     if report.get('status') != 'pending' or not report.get('basis_version'):
         return result
     current_basis = basis_version(root)
@@ -588,10 +613,36 @@ def summary(history, day, root):
     return result
 
 
+def _handled(history):
+    """過ぎた日の回答の改善点を、その後に扱い終えたかを答える関数を返す。同じ施策の公開・見送り・不合格か、評価した後の同じページの公開があれば終えている。公開せずに終わった変更は数えない。"""
+    from connection_state import moment
+    from insights import recommendation_id
+    from open_items import improvement_records, published_records
+    live, concluded = published_records(history), []
+    for name, row in improvement_records(history).items():
+        if (at := moment(row.get('recorded_at'))) and (name in live or row.get('status') in ('skipped', 'rejected')):
+            concluded.append((row.get('recommendation_id'), row.get('path') if name in live else None, at))
+
+    def handled(candidate, observed_at, reviewed_at):
+        identifier, observed, reviewed = recommendation_id(candidate), moment(observed_at), moment(reviewed_at)
+        return any(name == identifier and (observed is None or at > observed) or path == candidate['path'] and at > reviewed for name, path, at in concluded)
+    return handled
+
+
 def candidates(history, day, observations, root):
-    report = current_report(history, day, root)
-    if report.get('status') != 'reviewed':
-        return []
+    """今日の評価と、過ぎた日を後から評価し直した結果から、改善候補を作る。過ぎた日からは、公式ページの説明不足のうち、まだ扱っていないものだけを足す。"""
+    report, by_path = current_report(history, day, root), {}
+    if report.get('status') == 'reviewed':
+        _add_candidates(by_path, history, day, report, observations)
+    if late := late_reviews(history, day, root):
+        handled = _handled(history)
+        for past, report in reversed(late):
+            _add_candidates(by_path, history, past, report, observations, handled)
+    return list(by_path.values())
+
+
+def _add_candidates(by_path, history, day, report, observations, handled=None):
+    """1日の評価の指摘を、ページと目的ごとの候補へ足す。handled を渡すのは過ぎた日の評価で、観測は今日の観測より前に並べる。"""
     verified = verified_source_checks(history, day, report)
     observed = {row['quality']['observation_id']: row for row in observations if row['id'] == QUESTION_ID and row.get('quality')}
     # 日次定点に加えて、初回の手動実測の根拠を利用する。定点の観測予定・集計とは混在させない。
@@ -607,7 +658,7 @@ def candidates(history, day, observations, root):
                         'official_urls': [source['url'] for source in quality['source_urls'] if source['official']]})
         except (OSError, ValueError, TypeError, KeyError):
             pass
-    by_path = {}
+    added = {}
     for entry in report.get('rows', []):
         if entry['observation_id'] not in observed:
             continue
@@ -619,12 +670,16 @@ def candidates(history, day, observations, root):
                 continue
             path = check['path']
             purpose = 'brand-description' if check['public_status'] == 'gap' else 'brand-source-check'
-            candidate = by_path.setdefault((path, purpose), {'scope': 'aio', 'path': path, 'question_id': QUESTION_ID,
+            candidate = {'scope': 'aio', 'path': path, 'question_id': QUESTION_ID,
                 'purpose': purpose, 'reason': '指名回答の説明不足・誤りを公式情報と照合',
-                'observations': [], 'brand_description_findings': [], 'combined': {}})
-            candidate['brand_description_findings'].append(check)
-            if not any(item['provider'] == row['provider'] for item in candidate['observations']):
-                candidate['observations'].append({'provider': row['provider'], 'question': row['query'], 'question_id': QUESTION_ID,
+                'observations': [], 'brand_description_findings': [], 'combined': {}}
+            if handled and (purpose != 'brand-description' or handled(candidate, entry.get('observed_at'), report['reviewed_at'])):
+                continue
+            by_path.setdefault((path, purpose), candidate)['brand_description_findings'].append(check)
+            found = added.setdefault((path, purpose), [])
+            if not any(item['provider'] == row['provider'] for item in found):
+                found.append({'provider': row['provider'], 'question': row['query'], 'question_id': QUESTION_ID,
                     'observed_on': row['date'], 'answer': row['answer'], 'official_urls': row['official_urls'],
                     'target_cited': any(urlsplit(url).path.rstrip('/') == path.rstrip('/') for url in row['official_urls']), 'quality': row['quality']})
-    return list(by_path.values())
+    for key, found in added.items():
+        by_path[key]['observations'][:0] = found

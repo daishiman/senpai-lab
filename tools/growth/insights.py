@@ -667,7 +667,7 @@ def _aio_item(signal, blocked, observed):
         return item(recommendation_id(signal), 'aio', f'{signal["path"]} の指名回答と情報源を照合する' if source_check else f'{signal["path"]} の事業・サービス説明を改善する',
                     '指名回答の説明に不足・誤り・未確認があり、情報源の確認が必要です。' if source_check else '指名回答の説明と現行の公式ページに改善候補が見つかりました。',
                     how, '指名回答の説明の正確性・充足性',
-                    [f'{provider}の指名回答 {observed}', f'改善検討先 {signal["path"]}'],
+                    [f'{provider}の指名回答 {now.get("observed_on") or observed}', f'改善検討先 {signal["path"]}'],
                     impact=0.8, confidence=0.7, urgency=0.8, effort='medium', automation=automation)
     buyer = signal.get('purpose') == 'buyer-discovery'
     if buyer:

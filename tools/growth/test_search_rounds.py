@@ -942,6 +942,12 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(sent['chatgpt-web'], questions)
         self.assertEqual(kept.read_text(), before)
         self.assertEqual(status['attempt_count'], 2)
+        # 観測した時点の照合先を、回の記録に残す。
+        self.assertEqual(status['targets'], {**{qid: r.QUESTION_ROUTES[qid] for qid in questions}, **{sid: self.web[sid]['照合先'] for sid in queries}})
+        # 取り直しの間に一覧の照合先が変わっても、最初に観測した時点の値を保つ。
+        with patch.object(r,'settings',return_value=CONF), patch.object(r.subprocess,'run',side_effect=run), patch.dict(r.QUESTION_ROUTES,{questions[0]:'/contact/'}):
+            again = r.round_capture(r.ROOT,self.history,self.history,ORIGIN,now,hour=7,retry_missing=True)
+        self.assertEqual((again['attempt_count'], again['targets']), (3, status['targets']))
         self.assertIn(f'Web版AI 1/{len(questions) * len(r.BROWSER_PROVIDERS)}', status['detail'])
         # 取れなかった質問・検索語を、媒体ごとに残す。
         self.assertEqual(status['missing'], {**{provider: questions for provider in r.BROWSER_PROVIDERS}, 'gemini-web': questions[1:], 'google': queries})
@@ -967,6 +973,28 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIn(f'1/{len(questions) + len(queries)}件', status['detail'])
         run = r.summarize(self.history, ORIGIN, day)['runs'][0]
         self.assertEqual((run['status'], next(row['observed'] for row in run['providers'] if row['provider'] == 'gemini-web')), ('partial', 1))
+
+    def test_interrupted_round_ends_as_ok_only_when_nothing_is_missing_failed_or_blocked(self):
+        day, now = date(2026, 12, 25), datetime(2026, 12, 25, 9, tzinfo=JST)
+        folder = r.folder_for(self.history, day, 7)
+        folder.mkdir(parents=True)
+        path = folder / 'status.json'
+        questions = ['Q223', 'Q265']
+        def settle(**fields):
+            write_json(path, {'origin': ORIGIN, 'date': day.isoformat(), 'slot': 7, 'status': 'running', 'started_at': now.isoformat(), 'plan_version': r.plan_version_for(day),
+                              'questions': questions, 'web_queries': [], 'providers': ['gemini-web'], 'provider_questions': {'gemini-web': questions}, 'web_provider_queries': {}, **fields})
+            r.settle_interrupted(self.history, ORIGIN, now, private=self.history)
+            status = r.read(path)
+            return status['status'], status['missing']
+        self.put_ai('gemini-web', self.rows['Q223'], folder, context=SIGNED_IN)
+        self.assertEqual(settle(), ('partial', {'gemini-web': ['Q265']}))
+        self.put_ai('gemini-web', self.rows['Q265'], folder, context=SIGNED_IN)
+        self.assertEqual(settle(), ('ok', {}))
+        self.assertEqual(settle(blocked_providers=['bing']), ('partial', {}))
+        self.assertEqual(settle(failures={'gemini-web': '制限時間に到達'}), ('partial', {}))
+        # 予定の記録がない回と、一覧から消えて確かめられない質問は、取得できたことにしない。
+        self.assertEqual(settle(provider_questions={}), ('partial', {}))
+        self.assertEqual(settle(provider_questions={'gemini-web': [*questions, 'Q999']}), ('partial', {'gemini-web': ['Q999']}))
 
     def test_interrupted_round_takes_in_only_the_valid_checkpoints_of_that_round(self):
         day, started, now = date(2026, 12, 25), datetime(2026, 12, 25, 7, 1, tzinfo=JST), datetime(2026, 12, 25, 9, tzinfo=JST)
@@ -1062,6 +1090,36 @@ class SearchRoundsTest(unittest.TestCase):
             if row['kind'] == 'ai':
                 row.update(quality={**row['quality'], 'accuracy': 'correct', 'reviewed_at': NOW.isoformat()}, candidate_position=1)
         self.assertEqual(r.results_version(rows), versions[-1])
+
+    def test_results_version_ignores_edits_of_the_question_and_search_lists(self):
+        day = date(2026, 12, 23)
+        folder = r.folder_for(self.history, day, 7)
+        folder.mkdir(parents=True)
+        base = {'origin': ORIGIN, 'date': day.isoformat(), 'slot': 7, 'status': 'ok', 'started_at': NOW.isoformat(), 'plan_version': 'old',
+                'questions': ['Q223'], 'providers': ['gemini-web'], 'web_queries': ['S041'], 'web_provider_queries': {'web': ['S041']}}
+        targets = {'Q223': r.QUESTION_ROUTES['Q223'], 'S041': self.web['S041']['照合先']}
+        self.put_ai('gemini-web', self.rows['Q223'], folder, hit=True)
+        write_json(folder / 'web-S041.json', r.web_result('S041', self.web['S041']['検索語'], 'web', [{'title': '公式', 'url': ORIGIN + targets['S041']}], ORIGIN, NOW.isoformat()))
+        write_json(folder / 'status.json', base)
+        version = lambda: r.summarize(self.history, ORIGIN, day)['runs'][0]['version']
+        # 今の一覧で読んでいた過去の版とも一致する。
+        saved = r.results_version(r.observations(self.history, ORIGIN, day, include_partial=True))
+        self.assertEqual(version(), saved)
+        reworded = {**self.rows, 'Q223': {**self.rows['Q223'], '質問': '言い換えた質問'}}, {**self.web, 'S041': {**self.web['S041'], '検索語': '言い換えた検索語'}}
+        with patch.object(r, 'questions', return_value=reworded[0]), patch.object(r, 'web_catalog', return_value=reworded[1]):
+            self.assertEqual(version(), saved)
+            # 今の結果の集計には、言い換える前の観測を混ぜない。
+            self.assertEqual(list(r.observations(self.history, ORIGIN, day, include_partial=True)), [])
+        # 照合先の変更と一覧からの削除は、回の記録に残る照合先で確かめる。
+        write_json(folder / 'status.json', {**base, 'targets': targets})
+        moved = self.rows, {**self.web, 'S041': {**self.web['S041'], '照合先': '/contact/'}}
+        removed = ({key: row for key, row in rows.items() if key not in targets} for rows in (self.rows, self.web))
+        for name, (questions, web) in (('照合先', moved), ('削除', removed)):
+            with self.subTest(name), patch.object(r, 'questions', return_value=questions), patch.object(r, 'web_catalog', return_value=web), \
+                    patch.dict(r.QUESTION_ROUTES, {'Q223': '/contact/'}):
+                rows = list(r.observations(self.history, ORIGIN, day, include_partial=True, recorded=True))
+                self.assertEqual({row['id']: row['path'] for row in rows}, targets)
+                self.assertEqual(r.results_version(rows), saved)
 
     def test_incognito_context_requires_isolation_and_signed_out(self):
         base = {'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True, 'query_confirmed': True,
