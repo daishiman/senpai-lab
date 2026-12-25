@@ -31,6 +31,11 @@ class CycleTest(unittest.TestCase):
         path.mkdir(parents=True,exist_ok=True)
         return path
 
+    def observed(self, status='ok'):
+        path=self.history/'aio/intraday'/NOW.date().isoformat()/'19/status.json'
+        path.parent.mkdir(parents=True,exist_ok=True)
+        write_json(path,{'status':status})
+
     def publication_fixture(self, decision='existing_article', path='/articles/example/'):
         text='確認した情報から成果物を考え、完成の条件を決めてから業務を進めます。'
         source={'medium':'note','status':'confirmed','key':'note:/owner/n/n123456',
@@ -78,21 +83,22 @@ class CycleTest(unittest.TestCase):
     def test_daily_improvement_once_records_combined_evidence(self):
         def run(origin,day,**kwargs):
             self.assertTrue(kwargs['daily']['settings']['subscription_only'])
-            path=self.history/'improvements'/day.isoformat()/'status.json'
+            path=self.history/'improvements'/f'{day}-19'/'status.json'
             path.parent.mkdir(parents=True,exist_ok=True)
             write_json(path,{'status':'updated','path':'/services/training/','detail':'改善','next_evaluation':'2027-01-09'})
         def release(*args, **kwargs):
-            p=self.history/'releases'/'2026-12-19-daily.json';p.parent.mkdir()
+            p=self.history/'releases'/'2026-12-19-19-daily.json';p.parent.mkdir()
             write_json(p,{'status':'pending','detail':'変更はローカル'})
         with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}),              patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',return_value={'runs':[]}),              patch.object(c,'allowed',return_value=(True,'通常枠')),patch.object(improve,'run',side_effect=run) as actual,              patch('release.clean_start',return_value=False),patch('release.release',side_effect=release):
-            result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis)
+            result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis,slot=19)
             self.assertEqual(result['status'],'updated')
             self.assertEqual(result['release']['status'],'pending')
             self.assertEqual(result['planned_rounds'],3)
-            self.assertEqual(c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis),result)
+            self.assertEqual(c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis,slot=19),result)
             self.assertEqual(actual.call_count,1)
 
     def test_sync_and_commands(self):
+        self.observed()
         with patch('knowledge.analyze',return_value=self.analysis),patch('insights.build',return_value={'origin':ORIGIN}),              patch('admin_analytics.sync',return_value=True) as sync:
             _, result=c.sync_dashboard(self.path,self.history,self.private,ORIGIN,NOW)
             self.assertTrue(result)
@@ -101,12 +107,13 @@ class CycleTest(unittest.TestCase):
             self.assertIsNone(result)
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value={'status':'partial','detail':'一部取得'}),              patch.object(c,'sync_dashboard',return_value=(self.analysis,None)) as sync,patch.object(c,'improve_day',return_value={'status':'skipped','detail':'保留'}),patch.object(c,'collect_publications',return_value={'status':'partial'}):
             self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-round',no_sync=True),1)
-            self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',prepare_only=True),0)
+            self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',slot=19,prepare_only=True),0)
             self.assertEqual(sync.call_count,3)
         with patch.object(c,'settings',return_value={}):
             self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-round'),1)
 
     def test_failed_dashboard_sync_is_never_a_success(self):
+        self.observed()
         done={'status':'skipped','detail':'見送り'}
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value={'status':'ok','detail':'完了','mode':'supplemental'}), \
                 patch('measurements.refresh_search',return_value=0),patch.object(c,'improve_day',return_value=done), \
@@ -114,7 +121,7 @@ class CycleTest(unittest.TestCase):
             for synced,code in ((True,0),(False,1)):
                 with self.subTest(synced=synced),patch.object(c,'sync_dashboard',return_value=(self.analysis,synced)):
                     self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-round'),code)
-                    self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve'),code)
+                    self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',slot=19),code)
 
     def test_unset_dashboard_is_a_failure_that_stays_open_until_it_is_set(self):
         # 同期先の設定ファイルがないまま、実際の同期の処理まで通す。
@@ -149,22 +156,23 @@ class CycleTest(unittest.TestCase):
         with patch.object(c,'allowed',side_effect=[(False,'上限'),(True,'Max')]),              patch.object(c.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout='{"structured_output":null}')),self.assertRaises(ValueError):
             c.daily_ai_json(self.path/'invalid','public',{},CONF)
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}),              patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',return_value={'runs':[]}),              patch.object(c,'allowed',return_value=(False,'上限')),patch.object(improve,'run',side_effect=ValueError('failure')),patch('release.clean_start',return_value=False):
-            result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis)
+            result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis,slot=19)
             self.assertEqual(result['status'],'failed')
 
     def test_failed_search_refresh_does_not_use_stale_data_for_improvement(self):
+        self.observed()
         with patch.object(c, 'settings', return_value=CONF), patch('measurements.refresh_search', return_value=1), \
                 patch.object(c, 'sync_dashboard', return_value=(self.analysis, True)), patch.object(c, 'improve_day') as improve_day, \
                 patch.object(c,'collect_publications',return_value={'status':'partial'}) as collect, patch.object(c,'review_publications') as review, \
                 patch.object(c,'review_external_sources') as external:
-            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve'), 1)
+            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve', slot=19), 1)
             # 検索集計が失敗した回でも、他社の原文と公式更新の照合は続ける。
             external.assert_called_once()
             external.reset_mock()
-            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve', prepare_only=True), 1)
+            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve', slot=19, prepare_only=True), 1)
             external.assert_not_called()
             review.reset_mock(); collect.reset_mock()
-            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve'), 1)
+            self.assertEqual(c.run_cycle(self.path, self.history, self.private, ORIGIN, NOW, 'search-improve', slot=19), 1)
             improve_day.assert_not_called()
             collect.assert_called_once()
             self.assertTrue(review.call_args.kwargs['prepare_only'])
@@ -537,6 +545,7 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(json.loads((folder/'status.json').read_text())['published_path'],path)
 
     def test_publications_and_answers_are_judged_only_by_the_evaluation(self):
+        self.observed()
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'evaluate_service_answers') as answers, \
                 patch('measurements.refresh_search',side_effect=[0,0,0,1]) as measured,patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
                 patch.object(c,'review_external_sources'),patch.object(c,'improve_day',return_value={'status':'skipped','detail':'見送り'}) as improve_day, \
@@ -548,16 +557,25 @@ class CycleTest(unittest.TestCase):
             for unused in (answers,collect,review):
                 unused.assert_not_called()
             measured.side_effect=None;measured.return_value=0
-            self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve'),0)
+            self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',slot=19),0)
             answers.assert_called_once();collect.assert_called_once()
             self.assertEqual(improve_day.call_args.kwargs['publications'],{'status':'partial'})
 
+    def test_unfinished_observation_is_not_evaluated(self):
+        for status in (None,'running'):
+            if status:
+                self.observed(status)
+            with self.subTest(status=status),patch.object(c,'settings',return_value=CONF),patch.object(c,'collect_publications') as collect:
+                self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',slot=19),1)
+                collect.assert_not_called()
+
     def test_independent_rejection_is_a_normal_conclusion(self):
+        self.observed()
         for status,code in (('updated',0),('skipped',0),('rejected',0),('pending',1),('failed',1)):
             with self.subTest(status=status),patch.object(c,'settings',return_value=CONF),patch('measurements.refresh_search',return_value=0), \
                     patch.object(c,'collect_publications',return_value={}),patch.object(c,'evaluate_service_answers'),patch.object(c,'review_external_sources'), \
                     patch.object(c,'sync_dashboard',return_value=(self.analysis,True)),patch.object(c,'improve_day',return_value={'status':status,'detail':'結果'}):
-                self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve'),code)
+                self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',slot=19),code)
 
     def test_changed_observations_are_evaluated_again_without_publishing_twice(self):
         now=NOW.replace(hour=13);day=now.date();given=[]
@@ -607,12 +625,12 @@ class CycleTest(unittest.TestCase):
     def test_public_data_is_rewritten_only_from_a_clean_workspace_with_both_ai(self):
         def judged(clean,ready):
             def run(origin,day,**kwargs):
-                path=self.history/'improvements'/day.isoformat()/'status.json';path.parent.mkdir(parents=True,exist_ok=True)
+                path=self.history/'improvements'/f'{day}-19'/'status.json';path.parent.mkdir(parents=True,exist_ok=True)
                 write_json(path,{'status':'pending','detail':kwargs['daily']['hold'] or '判断可'})
             with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}), \
                     patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',return_value={'runs':[]}),patch.object(c,'allowed',return_value=(ready,'枠')), \
                     patch.object(improve,'run',side_effect=run) as actual,patch('release.clean_start',return_value=clean):
-                detail=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis)['detail']
+                detail=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis,slot=19)['detail']
             return actual.call_args.kwargs['prepare_only'],detail
         self.assertEqual(judged(True,True),(False,'判断可'))
         for clean,ready,word in ((False,True,'未処理の変更'),(True,False,'利用枠')):
@@ -634,7 +652,7 @@ class CycleTest(unittest.TestCase):
 
     def test_editorial_unavailable_does_not_block_existing_daily_seo_review(self):
         def run(origin,day,**kwargs):
-            path=self.history/'improvements'/day.isoformat()/'status.json'
+            path=self.history/'improvements'/f'{day}-19'/'status.json'
             path.parent.mkdir(parents=True,exist_ok=True)
             write_json(path,{'status':'skipped','detail':'既存SEO判断完了'})
         with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF), \
@@ -642,10 +660,10 @@ class CycleTest(unittest.TestCase):
                 patch.object(c,'summarize',return_value={'runs':[]}),patch.object(c,'allowed',return_value=(True,'通常枠')), \
                 patch.object(c,'review_publications',side_effect=sqlite3.Error('db')) as review,patch.object(improve,'run',side_effect=run) as actual, \
                 patch('release.clean_start',return_value=True):
-            result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis,publications={'status':'partial'})
+            result=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis,slot=19,publications={'status':'partial'})
             self.assertEqual(result['status'],'skipped')
             self.assertEqual(result['editorial']['status'],'pending')
-            again=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=22),self.analysis,publications={'status':'partial'})
+            again=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW.replace(hour=22),self.analysis,slot=19,publications={'status':'partial'})
             self.assertEqual(again['status'],'skipped')
             self.assertEqual(actual.call_count,1)
             self.assertEqual(review.call_count,2)
@@ -712,7 +730,7 @@ class CycleTest(unittest.TestCase):
                 patch.object(c.external_profiles,'check',return_value={'items':[{'status':'matched'}]}) as profiles, \
                 patch.object(c,'summarize',return_value={'competitor_candidates':['候補']}),patch.object(c,'publication_pages',return_value={'/':{}}), \
                 patch.object(c.ranking_pages,'review',return_value=found) as pages,patch.object(c.ranking_pages,'judge_fit') as fit:
-            c.review_external_sources(self.path,self.history,ORIGIN,NOW,None,CONF)
+            c.review_external_sources(self.path,self.history,ORIGIN,NOW,19,CONF)
             pages.assert_called_once_with(self.history,ORIGIN,NOW,['候補'],{'/':{}})
             fit.assert_not_called()
             cloudflare.assert_not_called()
@@ -726,21 +744,22 @@ class CycleTest(unittest.TestCase):
                 patch.object(c.ranking_pages,'review',return_value=found),patch.object(c.ranking_pages,'judge_fit',side_effect=ValueError('回答不正')) as fit, \
                 patch.object(c.daily_top_pages,'review',side_effect=ValueError('読めるページなし')) as top, \
                 patch.object(c.external_profiles,'check',return_value={'items':[]}),patch('cloudflare_review.review_changes',return_value={}):
-            c.review_external_sources(self.path,self.history,ORIGIN,NOW,None,CONF)
+            c.review_external_sources(self.path,self.history,ORIGIN,NOW,19,CONF)
             # 適合の判定に失敗しても、他社原文の照合は続ける。公開ページの取得は1回だけ。
             fit.assert_called_once()
             top.assert_called_once()
             self.assertEqual(practices.call_args.args[-1],{'/':'トップ'})
-            self.assertEqual(review.call_args.args[-1].name,'daily')
+            self.assertEqual(review.call_args.args[-1].name,'19')
             pages.assert_called_once()
 
     def test_top_pages_are_analysed_before_the_improvement_that_uses_them(self):
+        self.observed()
         order=[]
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'sync_dashboard',return_value=(self.analysis,True)), \
                 patch.object(c,'collect_publications',return_value={}),patch.object(c,'evaluate_service_answers'),patch('measurements.refresh_search',return_value=0), \
                 patch.object(c,'review_external_sources',side_effect=lambda *args: order.append('分析')), \
                 patch.object(c,'improve_day',side_effect=lambda *args,**kwargs: order.append('改善') or {'status':'skipped','detail':'見送り'}):
-            c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',no_sync=True)
+            c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve',slot=19,no_sync=True)
         self.assertEqual(order,['分析','改善'])
 
     def test_failed_round_is_retried_and_finished_round_is_not(self):

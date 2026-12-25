@@ -85,6 +85,7 @@ class Sandbox(unittest.TestCase):
         self.stack.enter_context(patch.object(sys, 'argv', ['run.py']))
         self.run_mod = load_run()
         self.stack.enter_context(patch.object(self.run_mod, 'datetime', FixedDatetime))
+        self.revision = self.stack.enter_context(patch.object(self.run_mod, 'revision', return_value='v1'))
 
     def config(self, **settings):
         (self.private / 'analytics.json').write_text(json.dumps(settings))
@@ -97,6 +98,78 @@ class Sandbox(unittest.TestCase):
 
     def read(self, relative):
         return json.loads((self.history / relative).read_text())
+
+
+class SearchCommandTest(Sandbox):
+    """定点検索・評価・集計は、同じ共通ロックを待って続きから進み、動いた版を回に残す。"""
+
+    def setUp(self):
+        super().setUp()
+        self.cycle = self.stack.enter_context(patch('search_cycle.run_cycle', return_value=0))
+        self.call = self.stack.enter_context(patch('subprocess.call', return_value=0))
+
+    def scheduler(self, slot='07'):
+        return self.read(f'search-cycle/2026-12-19/rounds/{slot}/scheduler.json')
+
+    def while_busy(self, *argv):
+        """ほかの処理が使っている間に始め、1回待つと空く。"""
+        handle = self.run_mod.acquire(self.private)
+        self.addCleanup(handle.close)
+        clock = types.SimpleNamespace(time=lambda: 0, sleep=lambda seconds: handle.close())
+        with patch.object(self.run_mod, 'time', clock):
+            return self.main(*argv)[0]
+
+    def test_round_waits_for_a_running_collection_and_then_continues(self):
+        self.assertEqual(self.while_busy('search-round'), 0)
+        self.assertEqual(self.cycle.call_args.args[5], 'search-round')
+        self.assertEqual(self.while_busy('search-improve', '--slot', '7'), 0)
+        rows = self.scheduler()['revisions']
+        self.assertEqual([(row['command'], row['revision']) for row in rows], [('search-round', 'v1'), ('search-improve', 'v1')])
+
+    def test_busy_shared_lock_is_reported_without_running(self):
+        handle = self.run_mod.acquire(self.private)
+        self.addCleanup(handle.close)
+        with patch('operating_schedule.lock_wait_seconds', return_value=0):
+            for argv in (('search-round',), ('search-improve', '--slot', '7'), ('collect',)):
+                self.assertEqual(self.main(*argv)[0], 75)
+        self.cycle.assert_not_called()
+
+    def test_version_change_during_the_wait_restarts_with_the_new_program(self):
+        for argv in (('search-round', '--slot', '7'), ('search-improve', '--slot', '7'), ('collect',)):
+            held = []
+            def restarted(command, cwd):
+                # 新しい処理が共通ロックを取れるよう、放してから起動する。
+                self.run_mod.acquire(self.private).close()
+                held.append(command)
+                return 4
+            self.revision.side_effect = ['v1', 'v2']
+            self.call.side_effect = restarted
+            with self.subTest(argv=argv):
+                self.assertEqual(self.main(*argv)[0], 4)
+                self.assertEqual(held[0][1:], [str(RUN_PY), '--repo-root', str(self.root), *argv])
+        self.cycle.assert_not_called()
+        self.assertFalse((self.history / 'search-cycle').exists())
+
+    def test_attempt_count_of_the_scheduler_is_kept(self):
+        folder = self.history / 'search-cycle/2026-12-19/rounds/07'
+        folder.mkdir(parents=True)
+        (folder / 'scheduler.json').write_text('{"count": 2}')
+        self.main('search-improve', '--slot', '7')
+        self.assertEqual((self.scheduler()['count'], len(self.scheduler()['revisions'])), (2, 1))
+
+    def test_slot_must_be_one_of_the_scheduled_rounds(self):
+        for argv in (('search-round', '--slot', '8'), ('search-improve', '--slot', '21'), ('search-improve',)):
+            with self.subTest(argv=argv), patch('sys.stderr'), self.assertRaises(SystemExit):
+                self.main(*argv)
+        self.cycle.assert_not_called()
+
+    def test_revision_is_the_commit_of_the_copy(self):
+        result = types.SimpleNamespace(stdout='abc\n')
+        with patch('subprocess.run', return_value=result) as git:
+            self.assertEqual(load_run().revision(self.root), 'abc')
+            self.assertEqual(git.call_args.kwargs['cwd'], self.root)
+            result.stdout = ''
+            self.assertIsNone(load_run().revision(self.root))
 
 
 class SkillResolutionTest(unittest.TestCase):

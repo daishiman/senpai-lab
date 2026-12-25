@@ -11,11 +11,10 @@ SEARCH_HOURS = (7, 13, 19)
 # 位置指定なしのGoogle検索と、1日1回だけ確かめる質問を行う回。
 DAILY_HOUR = 13
 # ほかの定期実行の開始時刻（時, 分）。
-RETRY_TIMES = tuple((hour, 30) for hour in range(SEARCH_HOURS[0], 21))
-RESUME_TIME = (21, 30)
+RETRY_TIMES = tuple((hour, 30) for hour in range(SEARCH_HOURS[0], 22))
 READINGS_TIME = (8, 0)
 COLLECT_TIME = (10, 30)
-# 集計と読みものが、共通の鍵を使う処理の終わりを待つ上限。次の定点の直前は、待たずに次の実行機会へ回す。
+# 共通の鍵を使う処理の終わりを待つ上限。次の定点の直前は、待たずに次の実行機会へ回す。
 LOCK_WAIT = timedelta(minutes=90)
 ROUND_GUARD = timedelta(minutes=30)
 # Googleの通常検索に東京のデバイス位置指定を加えた日。
@@ -24,10 +23,6 @@ TOKYO_SEARCH_START = date(2026, 12, 23)
 ALTERNATE_LOCATION_START = date(2026, 12, 25)
 # 2026-12-24の本人指定。検索のたびに評価・改善判断を行う運用を、終了日を設けずに続ける。
 ROUND_IMPROVEMENT_START = date(2026, 12, 24)
-
-
-def improve_each_round(day):
-    return day >= ROUND_IMPROVEMENT_START
 
 
 def cycle_key(day, slot=None):
@@ -47,15 +42,15 @@ def search_hours(day):
 
 
 def last_search_run(now):
-    """直近に始まる予定だった、検索の3つの定期実行（定点・取り直し・夜の再開）の時刻。"""
+    """直近に始まる予定だった、検索の2つの定期実行（定点・取り直し）の時刻。"""
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    times = (*((hour, 0) for hour in SEARCH_HOURS), *RETRY_TIMES, RESUME_TIME)
+    times = (*((hour, 0) for hour in SEARCH_HOURS), *RETRY_TIMES)
     return max(at for days in (0, 1) for hour, minute in times
                if (at := today - timedelta(days=days) + timedelta(hours=hour, minutes=minute)) <= now)
 
 
 def lock_wait_seconds(now):
-    """集計と読みものが鍵を待ってよい秒数。次の定点の開始を遅らせず、日もまたがない。"""
+    """鍵や公開の検査を待ってよい秒数。次の定点の開始を遅らせず、日もまたがない。"""
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     rounds = [today + timedelta(hours=hour) for hour in SEARCH_HOURS]
     limit = min((at - ROUND_GUARD for at in rounds if at > now), default=today + timedelta(days=1))

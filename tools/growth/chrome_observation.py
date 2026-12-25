@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import struct
 import sys
 from time import time, sleep
@@ -102,6 +103,31 @@ def sync_extension(root, source=EXTENSION_SOURCE):
     if installed == manifest or any(installed.get(name) != manifest.get(name) for name in ('permissions', 'host_permissions')):
         return False
     write_extension(folder, worker, manifest)
+    return True
+
+
+def host_command(root):
+    """ホストの起動文。ログインシェルのPATHやPlaywrightに依存せず、このフォルダのプログラムだけを起動する。"""
+    command = ' '.join(shlex.quote(str(part)) for part in (sys.executable, Path(__file__).resolve(), root))
+    return f'#!/bin/sh\nexec {command} "$@"\n'
+
+
+def write_host(root):
+    temporary = root / f'.native-host.{uuid4().hex}'
+    try:
+        temporary.write_text(host_command(root), encoding='utf-8')
+        temporary.chmod(0o700)
+        temporary.replace(root / 'native-host')
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def sync_host(root):
+    """導入済みのホスト側プログラムを、検索を動かすフォルダのものへそろえる。拡張機能と版を分けない。"""
+    host = root / 'native-host'
+    if not host.is_file() or host.read_text(encoding='utf-8') == host_command(root):
+        return False
+    write_host(root)
     return True
 
 
@@ -253,6 +279,7 @@ def run_request(root, provider, texts, deadline_seconds, checkpoint):
     if not texts:
         return {'status': 'ok', 'records': [], 'detail': '観測対象なし'}
     sync_extension(root)
+    sync_host(root)
     required = required_build(root)
     job_dir = root / 'jobs' / uuid4().hex
     job_dir.mkdir(mode=0o700, parents=True)

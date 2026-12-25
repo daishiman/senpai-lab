@@ -21,6 +21,11 @@ class WeeklyScheduledTest(unittest.TestCase):
         ready = patch.object(weekly, 'deployment_ready', return_value=True)
         self.deployment_ready = ready.start()
         self.addCleanup(ready.stop)
+        # 共通ロックは本物の定期ジョブと同じ場所を使うため、すべてのテストで差し替える。
+        self.private = Path(self.temp.name) / 'private'
+        private = patch.object(weekly, 'PRIVATE', self.private)
+        private.start()
+        self.addCleanup(private.stop)
         self.path = Path(self.temp.name) / 'release.json'
         self.record = {'status': 'submitted', 'branch': 'feat/weekly-2026-12-20', 'commit': 'abcd',
                        'pr': 'https://github.com/daishiman/senpai-lab/pull/99'}
@@ -156,25 +161,110 @@ class WeeklyScheduledTest(unittest.TestCase):
             weekly.recover_daily_branch(history);self.assertEqual(cmd.call_args_list[-1].args,('git','switch','main'))
         with patch.object(weekly,'command',return_value='other'),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
         with patch.object(weekly,'command',side_effect=[rec['branch'],'','wrong']),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
-        with patch.object(weekly,'ROOT',base),patch.object(weekly,'recover_daily_branch'),patch.object(weekly,'synchronize'),patch.object(weekly,'merge_daily_pr') as merge,patch.object(weekly,'prepare_pages') as pages,patch.object(weekly.subprocess,'run') as run:
-            # 各回の評価を始める前の日付では、従来どおり1日1回で改善する。
-            with patch.object(weekly,'improve_each_round',return_value=False):weekly.daily_publication()
-            self.assertIn('search-improve',run.call_args.args[0]);self.assertNotIn('--slot',run.call_args.args[0]);self.assertTrue(merge.called)
-            run.reset_mock();merge.reset_mock()
-            # 時間帯の指定がない実行と再開専用の実行は、公開の続きだけを進め、新しい評価を作らない。
-            with patch.object(weekly,'improve_each_round',return_value=True):weekly.daily_publication()
-            weekly.daily_publication(13,recover_only=True)
-            run.assert_not_called();self.assertEqual(merge.call_count,2);self.assertEqual(pages.call_count,1)
+        with patch.object(weekly,'ROOT',base),patch.object(weekly,'recover_daily_branch'),patch.object(weekly,'synchronize') as sync,patch.object(weekly,'merge_daily_pr') as merge,patch.object(weekly,'prepare_pages') as pages,patch.object(weekly.subprocess,'run') as run:
+            # 準備は作業場所だけ、再開は公開の続きだけを進め、どちらも新しい評価を作らない。
+            weekly.daily_publication(prepare=True)
+            self.assertEqual((sync.call_count,merge.call_count),(1,0))
+            weekly.daily_publication()
+            self.assertEqual((sync.call_count,merge.call_count),(1,1))
+            run.assert_not_called();pages.assert_not_called()
             # ページの実物を用意できないときは、根拠のない評価を始めない。
             pages.side_effect=ValueError('build')
             with self.assertRaises(ValueError):weekly.daily_publication(13)
             run.assert_not_called();pages.side_effect=None
             weekly.daily_publication(13);self.assertEqual(run.call_args.args[0][-3:],['search-improve','--slot','13'])
-        with patch.object(sys,'argv',['scheduled','--daily']),patch.object(weekly,'daily_publication') as run:
-            self.assertEqual(weekly.main(),0);run.assert_called_once()
-        for code in (75,1):
-            with patch.object(sys,'argv',['scheduled','--daily','--slot','13']),patch.object(weekly,'daily_publication',side_effect=subprocess.CalledProcessError(code,'x')) as run:
-                self.assertEqual(weekly.main(),code);run.assert_called_once_with(slot=13)
+        for option,expected in ((['--prepare'],((None,),{'prepare':True})),(['--recover-only'],((None,),{'prepare':False})),(['--slot','13'],((13,),{'prepare':False}))):
+            with patch.object(sys,'argv',['scheduled','--daily',*option]),patch.object(weekly,'daily_publication') as run:
+                self.assertEqual(weekly.main(),0);self.assertEqual((run.call_args.args,run.call_args.kwargs),expected)
+        # 何をするか決まらない実行と、定点にない時刻は受け付けない。
+        for option in (['--daily'],['--daily','--slot','8'],['--daily','--prepare','--slot','13'],['--prepare','--vault','x']):
+            with self.subTest(option=option),patch.object(sys,'argv',['scheduled',*option]),patch.object(weekly,'daily_publication') as run,patch('sys.stderr'),self.assertRaises(SystemExit):
+                weekly.main()
+            run.assert_not_called()
+        for error,code in ((subprocess.CalledProcessError(75,'x'),75),(BlockingIOError(),75),(subprocess.CalledProcessError(1,'x'),1)):
+            with patch.object(sys,'argv',['scheduled','--daily','--slot','13']),patch.object(weekly,'daily_publication',side_effect=error):
+                self.assertEqual(weekly.main(),code)
+
+    def busy(self, folder, name='run.lock'):
+        try:
+            weekly.acquire(folder, 0, name).close()
+        except BlockingIOError:
+            return True
+        return False
+
+    def test_ci_and_live_checks_never_hold_the_lock_of_the_search(self):
+        import improve
+        import search_cycle
+        base = Path(self.temp.name)
+        folder = base / 'knowledge/local/improvements/2026-12-20'
+        folder.mkdir(parents=True)
+        (folder / 'status.json').write_text(json.dumps({'status': 'updated', 'path': '/', 'after': {'description': '説明'}}))
+        record = self.daily_record()
+        info = {**self.info, 'headRefName': record['branch'], 'files': [{'path': weekly.SEO_FILE}]}
+        merged = {**info, 'state': 'MERGED', 'mergedAt': '2026-12-20T00:00:00Z'}
+        held = {}
+        def note(name, value):
+            held[name] = self.busy(self.private)
+            return value
+        def command(*args, **kwargs):
+            return note(args[2], json.dumps(merged if 'merge' in held else info) if args[2] == 'view' else '')
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'command', side_effect=command), \
+                patch.object(improve, 'published_change', side_effect=lambda *args: note('live', True)), \
+                patch.object(search_cycle, 'sync_dashboard', side_effect=lambda *args: note('sync', ({}, True))):
+            weekly.merge_daily_pr(self.path)
+        self.assertEqual(held, {'view': False, 'checks': False, 'merge': False, 'live': False, 'sync': True})
+        self.assertEqual(json.loads(self.path.read_text())['status'], 'published')
+
+    def test_version_changes_only_while_no_search_is_running(self):
+        releases = Path(self.temp.name) / 'knowledge/local/releases'
+        held = []
+        with patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'settle_pending'), \
+                patch.object(weekly, 'synchronize', side_effect=lambda: held.append(self.busy(self.private))) as sync:
+            self.assertEqual(weekly.prepare_workspace(releases), [])
+            self.assertEqual(held, [True])
+            # 検索・評価・集計が動いている間は、専用コピーの版を変えない。
+            with weekly.acquire(self.private), patch.object(weekly, 'patience', return_value=0), self.assertRaises(BlockingIOError):
+                weekly.prepare_workspace(releases)
+            sync.assert_called_once()
+
+    def test_checks_stop_waiting_before_the_next_round(self):
+        for (hour, minute), wait, expected in (((8, 0), None, 1200), ((12, 20), None, 600), ((12, 45), None, 60), ((8, 0), 60, 60)):
+            record = self.daily_record()
+            info = {**self.info, 'headRefName': record['branch'], 'files': [{'path': weekly.SEO_FILE}]}
+            with self.subTest(hour=hour, minute=minute, wait=wait), patch.object(weekly, 'datetime', wraps=datetime) as current, \
+                    patch.object(weekly, 'command', side_effect=[json.dumps(info), subprocess.TimeoutExpired('checks', 1)]) as cmd:
+                current.now.return_value = datetime(2026, 12, 24, hour, minute, tzinfo=weekly.JST)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    weekly.merge_daily_pr(self.path, wait)
+                self.assertEqual(cmd.call_args.kwargs['timeout'], expected)
+            self.assertEqual(json.loads(self.path.read_text())['status'], 'submitted')
+
+    def test_evaluation_starts_while_another_process_waits_for_a_publication(self):
+        base = Path(self.temp.name)
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'prepare_workspace', return_value=[]), patch.object(weekly, 'prepare_pages'), \
+                patch.object(weekly, 'merge_publications', return_value=[]) as merge, patch.object(weekly.subprocess, 'run') as run:
+            with weekly.publishing(0):
+                weekly.daily_publication(13)
+                merge.assert_not_called()
+                run.assert_called_once()
+                with patch.object(weekly, 'patience', return_value=0), self.assertRaises(BlockingIOError):
+                    weekly.daily_publication()
+            # 空いていれば、CIの済んだ公開を先に統合する。待つのは短い時間だけ。
+            weekly.daily_publication(13)
+            self.assertEqual(merge.call_args.args[1], weekly.GLANCE)
+
+    def test_commit_already_sent_by_the_evaluation_is_not_sent_again(self):
+        record = self.daily_record(status='awaiting_push')
+        info = {**self.info, 'headRefName': record['branch'], 'files': [{'path': weekly.SEO_FILE}], 'state': 'MERGED', 'mergedAt': 't'}
+        actual = weekly.exclusive
+        def waited():
+            # ロックを待つ間に、評価の処理が送信を終えた。
+            self.path.write_text(json.dumps({**record, 'status': 'submitted'}))
+            return actual()
+        with patch.object(weekly, 'exclusive', side_effect=waited), patch.object(weekly, 'command', return_value=json.dumps(info)) as cmd, \
+                patch.object(weekly, 'verify_daily_publication'):
+            weekly.merge_daily_pr(self.path)
+        self.assertEqual([call.args[:3] for call in cmd.call_args_list], [('gh', 'pr', 'view'), ('gh', 'pr', 'checks')])
 
     def test_round_records_keep_their_own_branch_and_journal(self):
         record={'date':'2026-12-24','slot':13,'cycle_id':'2026-12-24-13'}
@@ -284,9 +374,11 @@ class WeeklyScheduledTest(unittest.TestCase):
             self.assertEqual(started[0][-3:], ['search-improve', '--slot', '19'])
             self.assertEqual(weekly.command('git', 'log', '--format=%s'), 'Base')
             self.assertIn('検収していない文', seo.read_text())
-            # 再開専用の実行は、進められなかった公開を失敗として知らせる。
-            with self.assertRaisesRegex(ValueError, '作業場所、mainとの同期、2026-12-23-07-daily、2026-12-23-13-daily'):
-                weekly.daily_publication(recover_only=True)
+            # 準備と再開は、進められなかったものを失敗として知らせる。
+            with self.assertRaisesRegex(ValueError, '作業場所、mainとの同期'):
+                weekly.daily_publication(prepare=True)
+            with self.assertRaisesRegex(ValueError, '（2026-12-23-07-daily、2026-12-23-13-daily）'):
+                weekly.daily_publication()
             self.assertEqual(len(started), 1)
         failed = json.loads((releases / '2026-12-23-13-daily.json').read_text())
         self.assertEqual(failed['status'], 'submitted')
@@ -368,21 +460,16 @@ class WeeklyScheduledTest(unittest.TestCase):
         for name in ('2026-12-23-07', '2026-12-23-13'):
             (releases / f'{name}-daily.json').write_text('{"status": "submitted"}')
         seen = []
-        def merge(path):
+        def merge(path, wait):
             seen.append(path.name)
             if '-07-' in path.name:
                 raise subprocess.CalledProcessError(1, 'checks')
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
-                patch.object(weekly, 'settle_pending') as settle, patch.object(weekly, 'merge_daily_pr', side_effect=merge):
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'merge_daily_pr', side_effect=merge):
             self.assertEqual(weekly.resume_publications(releases), ['2026-12-23-07-daily'])
-            settle.assert_called_once()
-        self.assertEqual(seen, ['2026-12-23-07-daily.json', '2026-12-23-13-daily.json'])
-        # この回の変更の公開に失敗したときは、成功として終えない。
-        day = datetime.now(weekly.JST).date()
-        (releases / f'{day}-07-daily.json').write_text('{"status": "submitted"}')
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'resume_publications', return_value=['x']), patch.object(weekly, 'prepare_pages'), \
-                patch.object(weekly.subprocess, 'run'), patch.object(weekly, 'merge_daily_pr', side_effect=merge), self.assertRaises(ValueError):
-            weekly.daily_publication(7)
+            self.assertEqual(seen, ['2026-12-23-07-daily.json', '2026-12-23-13-daily.json'])
+            # 公開を続けられなかったときは、成功として終えない。
+            with self.assertRaises(ValueError):
+                weekly.daily_publication()
 
     def test_failed_dashboard_sync_is_retried_without_search_or_ai(self):
         import open_items
@@ -393,16 +480,20 @@ class WeeklyScheduledTest(unittest.TestCase):
         now = datetime.now(weekly.JST)
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
                 patch.object(weekly, 'settle_pending'), patch.object(weekly.subprocess, 'run') as run, patch.object(search_cycle, 'sync_dashboard') as sync:
-            weekly.daily_publication(recover_only=True)
+            weekly.daily_publication()
             open_items.record_sync(releases.parent, now, True)
-            weekly.daily_publication(recover_only=True)
+            weekly.daily_publication()
             sync.assert_not_called()
             open_items.record_sync(releases.parent, now, False)
             sync.return_value = ({}, False)
             with self.assertRaisesRegex(ValueError, '管理画面への同期'):
-                weekly.daily_publication(recover_only=True)
+                weekly.daily_publication()
             sync.return_value = ({}, True)
-            weekly.daily_publication(recover_only=True)
+            weekly.daily_publication()
+            self.assertEqual(sync.call_count, 2)
+            # ロックを待つ間にほかの処理が同期を終えていれば、送り直さない。
+            open_items.record_sync(releases.parent, now, True)
+            weekly.resync(releases.parent)
             self.assertEqual(sync.call_count, 2)
             run.assert_not_called()
 

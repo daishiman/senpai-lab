@@ -636,9 +636,9 @@ def missing_queries(folder, status, qs, ws):
     return {provider: identifiers for provider, identifiers in missing.items() if identifiers}
 
 
-def settle_interrupted(history, origin, now, root=ROOT, private=PRIVATE):
-    """検索中のまま止まった回を、取得できた分と欠測に分けて終え、評価へ進めるようにする。検索が実際に動いている間は触れない。"""
-    stopped = [folder for folder, status in round_records(history, origin, now.date(), days=3) if status.get('status') == 'running']
+def settle_interrupted(history, origin, now, root=ROOT, private=PRIVATE, *, skip=None):
+    """検索中のまま止まった回を、取得できた分と欠測に分けて終え、評価へ進めるようにする。検索が動いている間と、これから取り直す回（skip）には触れない。"""
+    stopped = [folder for folder, status in round_records(history, origin, now.date(), days=3) if status.get('status') == 'running' and folder != skip]
     if not stopped:
         return
     qs, ws = questions(root), web_catalog(root)

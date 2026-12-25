@@ -1,6 +1,7 @@
 import copy
 import json
 import re
+import shutil
 from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,6 +12,7 @@ import improve
 import insights
 import knowledge
 import owner_interview
+from search_rounds import CONFIG
 
 
 class ImprovementFlowTest(unittest.TestCase):
@@ -51,6 +53,8 @@ class ImprovementFlowTest(unittest.TestCase):
                        'thinking_review': {'passed': True, 'evidence': '30件の個別記録を評価'},
                        'elegant_checks': {key: {'status': 'PASS', 'evidence': '元ページと候補を確認', 'scope': f'{key}の候補評価'} for key in improve.QUALITY_IDS},
                        'feedback_checks': {rule['id']: {'passed': True, 'evidence': '公開本文と事業情報を確認した'} for rule in self.rules}}
+        # 説明文と冒頭の補足文の両方を変える案。どちらも、更新直後は次の変更を待つ。
+        self.whole = {**self.proposal, 'intro': '仕事の流れと、仕組みに必要な確認項目を整理し、実際に業務を進める際の仕上がりを確かめながら改善方法を考えます。'}
         self.agreed = {'passed': True, 'reason': '見送りに同意'}
         pages = {'/': {'text': ['公開済みの事業方針を紹介します。']}, self.path: {'text': [self.quote]}}
         self.review['site_consistency'] = {path: {'status': 'PASS', 'evidence': '元ページの条件と候補を照合', 'quote': pages[path]['text'][0]} for path in pages}
@@ -65,6 +69,8 @@ class ImprovementFlowTest(unittest.TestCase):
             patcher = patch.object(module, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # 1回分の改善に渡す観測・利用条件・AI。
+        self.signals, self.permitted, self.ai = [], False, unittest.mock.Mock()
         # 既存の生成・検証・公開フローは本人確認を得た状態でテストする。
         self.interview_auto_answer = True
         owner_request = owner_interview.request
@@ -88,21 +94,21 @@ class ImprovementFlowTest(unittest.TestCase):
     def test_owner_interview_blocks_generation_and_reuses_request(self):
         self.interview_auto_answer = False
         self.enabled()
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai, patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end, prepare_only=True)
+        with patch.object(self, 'ai') as ai, patch('improve.publish_data') as publish:
+            self.improve(prepare_only=True)
             self.assertNotIn('pending_reason', json.loads(self.status_file.read_text()))
-            improve.run(self.origin, self.end)
+            self.improve()
             first = json.loads(self.status_file.read_text())
             self.assertEqual(first['pending_reason'], owner_interview.OWNER_CONFIRMATION)
-            improve.run(self.origin, self.end)
+            self.improve()
             second = json.loads(self.status_file.read_text())
             self.assertEqual(first['status'], 'pending')
             self.assertEqual(first['interview_id'], second['interview_id'])
             ai.assert_not_called()
             publish.assert_not_called()
         self.interview_auto_answer = True
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[self.proposal, self.review]), patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai', side_effect=[self.proposal, self.review]), patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(self.status(), 'updated')
             publish.assert_called_once()
 
@@ -117,16 +123,16 @@ class ImprovementFlowTest(unittest.TestCase):
                 self.interview_auto_answer = False
                 return self.review
             return self.proposal
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=generate), patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai', side_effect=generate), patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(self.status(), 'pending')
             old = json.loads(self.status_file.read_text())['reapproval_version']
-            improve.run(self.origin, self.end)
+            self.improve()
             self.assertEqual(json.loads(self.status_file.read_text())['reapproval_version'], old)
             publish.assert_not_called()
         self.interview_auto_answer = True
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[self.proposal, self.review]), patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai', side_effect=[self.proposal, self.review]), patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(self.status(), 'updated')
             publish.assert_called_once()
         self.assertTrue((self.status_file.parent / 'attempt-history' / old / 'review/result.json').exists())
@@ -137,19 +143,19 @@ class ImprovementFlowTest(unittest.TestCase):
         page = self.root / 'site/dist' / self.path.lstrip('/') / 'index.html'
         original = page.read_text()
         page.unlink()
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai') as ai:
+            self.improve()
             self.assertIn('根拠', json.loads(self.status_file.read_text())['detail'])
             ai.assert_not_called()
             page.write_text(original)
-            improve.run(self.origin, self.end)
+            self.improve()
         record = owner_interview.list_requests(self.history)[0]
         with self.assertRaises(ValueError):
             owner_interview.record_answers(self.history, record['id'], {'approved': True, 'confirmation': '明示確認',
                 'answers': dict.fromkeys(record['questions'], '確認済み'), 'public_answer_keys': ['intent'],
                 'public_scope': {'target': self.path, 'change': 'title-description', 'fields': ['title'], 'description': 'タイトルのみ'}})
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai, patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai') as ai, patch('improve.publish_data') as publish:
+            self.improve()
             ai.assert_not_called()
             publish.assert_not_called()
 
@@ -164,7 +170,26 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertFalse(improve.elegant_passed({**self.review, 'elegant_checks': {**self.review['elegant_checks'], 'G1': {'status': 'PASS', 'evidence': ''}}}))
 
     def enabled(self):
-        (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')
+        self.permitted = True
+
+    def improve(self, end=None, **options):
+        """定点検索の回が渡すものをそろえて、1回分の改善を動かす。"""
+        improve.run(self.origin, end or self.end, **options, daily={
+            'analysis': self.analysis, 'signals': self.signals, 'settings': {'subscription_only': self.permitted}, 'generator': self.ai})
+
+    def published(self):
+        """最初の変更が本番に載ったことを確かめた記録を置く。効果は、確かめた後の観測だけで測る。"""
+        publication = self.history / 'search-cycle/publication' / f'{self.end}.json'
+        publication.parent.mkdir(parents=True, exist_ok=True)
+        publication.write_text(json.dumps({'origin': self.origin, 'path': self.path, 'verified_at': f'{self.end}T10:00:00+09:00'}))
+        patcher = patch('improve.published_change', return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def context(prompt):
+        """AIへ渡した資料。前半の指示文の後ろに、JSONで1つ付く。"""
+        return json.loads(prompt[prompt.index('{'):])
 
     def status(self):
         return json.loads(self.status_file.read_text())['status']
@@ -209,22 +234,19 @@ class ImprovementFlowTest(unittest.TestCase):
             self.assertEqual('"ranking_page_gaps_rule"' in prompt,bool(found))
             self.assertEqual('対象者を示す' in prompt,bool(found))
 
-    def test_adopted_search_practices_reach_only_the_daily_generation(self):
-        self.enabled()
+    def test_adopted_search_practices_reach_the_generation(self):
         adopted=[{'id':'20261213-1','topic':'説明文','change':'結論を先に書く','url':'https://example.com/a','field':'copy','reasons':{'codex':'内部の理由'}}]
-        for daily,found in ((True,adopted),(True,[]),(False,adopted)):
+        for found in (adopted,[]):
             generated=unittest.mock.Mock(side_effect=[self.proposal,self.review])
-            extra={'analysis':self.analysis,'signals':[],'settings':{'subscription_only':True},'generator':generated}
-            with self.subTest(daily=daily,found=bool(found)),patch('improve.publish_data'),patch('improve.analyze',return_value=self.analysis),patch('improve.ai_json',generated), \
-                    patch.object(improve.search_practices,'open_points',return_value=found) as points:
+            daily={'analysis':self.analysis,'signals':[],'settings':{'subscription_only':True},'generator':generated}
+            with self.subTest(found=bool(found)),patch('improve.publish_data'),patch.object(improve.search_practices,'open_points',return_value=found) as points:
                 self.status_file.unlink(missing_ok=True)
                 self.overrides.write_text('{}')
-                improve.run(self.origin,self.end,daily=extra if daily else None)
+                improve.run(self.origin,self.end,daily=daily)
             prompt=generated.call_args_list[0].args[1]
-            self.assertEqual('結論を先に書く' in prompt,daily and bool(found))
+            self.assertEqual('結論を先に書く' in prompt,bool(found))
             self.assertNotIn('内部の理由',prompt)
-            if daily:
-                points.assert_called_once_with(self.history,'copy')
+            points.assert_called_once_with(self.history,'copy')
 
     def test_points_from_top_pages_reach_generation_and_the_decision_is_recorded(self):
         points=[{'id':'20261213-1','field':'description','change':'進め方を先に伝える','evidence':self.quote}]
@@ -494,18 +516,18 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertTrue((effect.parent/f'{next_day.isoformat()}.json').is_file())
 
     def test_no_credits_and_insufficient_data_prevent_model_and_publish(self):
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json') as ai, patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai') as ai, patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(self.status(), 'pending')
             self.enabled()
-            improve.run(self.origin, self.end, prepare_only=True)
+            self.improve(prepare_only=True)
             self.assertEqual(self.status(), 'pending')
             self.analysis['opportunities'] = []
             self.analysis['scopes']['overall']['missing'] = ['2026-12-01']
-            improve.run(self.origin, self.end)
+            self.improve()
             self.assertEqual(self.status(), 'pending')
             self.analysis['scopes']['overall']['missing'] = []
-            improve.run(self.origin, self.end)
+            self.improve()
             self.assertEqual(self.status(), 'skipped')
             ai.assert_not_called()
             publish.assert_not_called()
@@ -513,62 +535,41 @@ class ImprovementFlowTest(unittest.TestCase):
     def test_independent_rejection_never_publishes(self):
         self.enabled()
         review = {**self.review, 'checks': {**self.review['checks'], 'business_alignment': False}}
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[self.proposal, review]) as ai, patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai', side_effect=[self.proposal, review]) as ai, patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(self.status(), 'rejected')
-            improve.run(self.origin, self.end)
+            self.improve()
             self.assertEqual(ai.call_count, 2)
             publish.assert_not_called()
 
     def test_verified_change_records_baseline_and_suppresses_repetition(self):
         self.enabled()
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[self.proposal, self.review]) as ai, patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai', side_effect=[self.whole, self.review]) as ai, patch('improve.publish_data') as publish:
+            self.improve()
             result = json.loads(self.status_file.read_text())
             self.assertEqual(result['status'], 'updated')
             self.assertEqual(result['baseline'], self.candidate)
             self.assertNotIn('title', publish.call_args.args[2][self.path])
             # 更新の翌日までは、変更後の観測を待つ。
-            improve.run(self.origin, self.end + timedelta(days=1))
+            self.improve(self.end + timedelta(days=1))
             self.assertEqual(ai.call_count, 2)
             self.assertEqual(publish.call_count, 1)
             self.analysis['opportunities'] = []
-            improve.run(self.origin, self.end + timedelta(days=28))
+            self.published()
+            self.improve(self.end + timedelta(days=28))
             effect = self.history / 'effects' / self.end.isoformat() / (self.end + timedelta(days=28)).isoformat()
             self.assertEqual(json.loads(effect.with_suffix('.json').read_text())['observed_rate'], 0.05)
 
-    def test_analysis_period_matches_dashboard_while_record_stays_weekly(self):
-        """管理画面と同じ確定期間で比べ、記録の置き場所と1週1件の判定は週の終わりのまま残す。"""
-        self.enabled()
-        confirmed, ga_end = self.end + timedelta(days=2), self.end + timedelta(days=5)
-        with patch('improve.analyze', return_value=dict(self.analysis, end=confirmed.isoformat())) as analyze, \
-                patch('improve.ai_json', side_effect=[self.proposal, self.review]), patch('improve.publish_data'):
-            improve.run(self.origin, self.end, analysis_end=confirmed, ga_end=ga_end)
-            self.assertEqual(analyze.call_args.args, (self.origin, confirmed, ga_end))
-            result = json.loads(self.status_file.read_text())
-            self.assertEqual((result['status'], result['period_end']), ('updated', self.end.isoformat()))
-            later = self.end + timedelta(days=28)
-            self.analysis['opportunities'] = []
-            analyze.return_value = dict(self.analysis, end=(later + timedelta(days=2)).isoformat())
-            improve.run(self.origin, later, analysis_end=later + timedelta(days=2))
-        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
-        self.assertEqual(effect['observation_end'], (later + timedelta(days=2)).isoformat())
-
-    def test_without_analysis_end_the_week_end_is_analyzed(self):
-        with patch('improve.analyze', return_value=self.analysis) as analyze:
-            improve.run(self.origin, self.end, prepare_only=True)
-        self.assertEqual(analyze.call_args.args, (self.origin, self.end, None))
-
     def test_model_skip_and_publish_failure_are_recorded(self):
         self.enabled()
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[{'decision': 'skip', 'reason': '根拠不足'}, self.agreed]), patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai', side_effect=[{'decision': 'skip', 'reason': '根拠不足'}, self.agreed]), patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(self.status(), 'skipped')
             publish.assert_not_called()
         self.status_file.unlink()
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[self.proposal, self.review]), patch('improve.publish_data', side_effect=ValueError('検証失敗')):
+        with patch.object(self, 'ai', side_effect=[self.proposal, self.review]), patch('improve.publish_data', side_effect=ValueError('検証失敗')):
             with self.assertRaises(ValueError):
-                improve.run(self.origin, self.end)
+                self.improve()
             self.assertEqual(self.status(), 'failed')
             self.assertEqual(self.overrides.read_text(), '{}')
 
@@ -576,14 +577,14 @@ class ImprovementFlowTest(unittest.TestCase):
         self.enabled()
         self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
         proposal = {**self.proposal, 'title': '', 'description': '', 'cta': '無料相談を申し込む'}
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[proposal, self.agreed]), patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai', side_effect=[proposal, self.agreed]), patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(self.status(), 'skipped')
             publish.assert_not_called()
         self.status_file.unlink()
         proposal['cta'] = '業務改善の無料相談'
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[proposal, self.review]), patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai', side_effect=[proposal, self.review]), patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(publish.call_args.args[2], {'/': {'cta': proposal['cta']}})
 
     def test_aio_feedback_is_actionable_without_ga4_or_search_counts(self):
@@ -592,38 +593,18 @@ class ImprovementFlowTest(unittest.TestCase):
         self.analysis['scopes']['overall']['missing'] = ['未取得']
         signal = {'scope': 'aio', 'path': self.path, 'question_id': 'Q204', 'reason': '同一質問の２回の直接出典未確認',
                   'observations': [{'answer': '候補が見つからず'}, {'answer': '該当なし'}]}
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.aio_candidates', return_value=[signal]), \
-             patch('improve.ai_json', side_effect=[self.proposal, self.review]) as model, patch('improve.publish_data') as publish:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'signals', [signal]), \
+             patch.object(self, 'ai', side_effect=[self.proposal, self.review]) as model, patch('improve.publish_data') as publish:
+            self.improve()
             self.assertEqual(self.status(), 'updated')
             self.assertEqual(json.loads(self.status_file.read_text())['baseline'], signal)
             self.assertIn('Q204', model.call_args_list[0].args[1])
             publish.assert_called_once()
 
-    def test_weekly_run_skips_aio_candidates_for_pages_not_yet_registered(self):
-        """週次の自動改善は、管理画面と同じく検索登録の前のページの AIO 候補を選ばない。"""
-        self.analysis['opportunities'] = []
-        observations = [{'answer': '候補が見つからず'}, {'answer': '該当なし'}]
-        unregistered = {'scope': 'aio', 'path': '/services/training/', 'question_id': 'Q271',
-                        'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'observations': observations}
-        registered = {'scope': 'aio', 'path': self.path, 'question_id': 'Q267',
-                      'reason': '同じ依頼先探索で公式URLが2回連続未掲載', 'observations': observations}
-        registered['observations'] = [{'answer': '候補なし', 'observed_on': (self.end - timedelta(days=7)).isoformat()}, {'answer': '該当なし', 'observed_on': self.end.isoformat()}]
-        visibility = {'index': {'ready_since': {self.origin + self.path: f'{self.end - timedelta(days=14)}T09:00:00+09:00'}}}
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.aio_candidates', return_value=[unregistered, registered]), \
-             patch('improve.search_visibility_summary', return_value=visibility) as visible, patch('improve.ai_json') as model:
-            improve.run(self.origin, self.end, prepare_only=True)
-        record = json.loads(self.status_file.read_text())
-        self.assertEqual((record['status'], [row['recommendation_id'] for row in record['candidates']]), ('pending', ['aio-Q267']))
-        self.assertEqual(visible.call_args.args[:2], (self.history, self.origin))
-        model.assert_not_called()
-
     def test_no_executable_improvement_explains_observed_wait(self):
         self.analysis['opportunities'] = []
         self.analysis['scopes']['overall']['missing'] = ['2026-12-19']
-        with patch('improve.analyze', return_value=self.analysis):
-            improve.run(self.origin, self.end)
+        self.improve()
         detail = json.loads(self.status_file.read_text())['detail']
         self.assertIn('検索全体', detail)
         self.assertIn('1日', detail)
@@ -671,9 +652,9 @@ class ImprovementFlowTest(unittest.TestCase):
                 return self.proposal
             site.write_text('{"services": [{"title": "変更された提供内容"}]}')
             return self.review
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=model), patch('improve.publish_data') as publish:
+        with patch.object(self, 'ai', side_effect=model), patch('improve.publish_data') as publish:
             with self.assertRaisesRegex(ValueError, '事業方針'):
-                improve.run(self.origin, self.end)
+                self.improve()
             self.assertEqual(self.status(), 'failed')
             publish.assert_not_called()
 
@@ -695,10 +676,9 @@ class ImprovementFlowTest(unittest.TestCase):
             if folder.name == 'draft':
                 return self.proposal
             return self.review
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=capture_prompt), \
+        with patch.object(self, 'ai', side_effect=capture_prompt), \
              patch('improve.publish_data'):
-            improve.run(self.origin, self.end)
+            self.improve()
         for prompt in prompts:
             self.assertNotIn('secret_query_term', prompt)
             self.assertNotIn('もう一つの秘密', prompt)
@@ -714,11 +694,10 @@ class ImprovementFlowTest(unittest.TestCase):
             self.path: {'leaked_admin_query_xyz': [100, 10]}}}
         leaked_proposal = {**self.proposal, 'title': 'leaked_admin_query_xyzを含む見出し',
                            'description': '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。'}
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=[leaked_proposal, self.review]), \
+        with patch.object(self, 'ai', side_effect=[leaked_proposal, self.review]), \
              patch('improve.publish_data') as publish:
             with self.assertRaises(ValueError):
-                improve.run(self.origin, self.end)
+                self.improve()
             publish.assert_not_called()
 
     def test_public_service_name_in_search_query_is_not_rejected(self):
@@ -732,10 +711,9 @@ class ImprovementFlowTest(unittest.TestCase):
         self.analysis['scopes']['queries'] = {'missing': [], 'previous_missing': [], 'current': {
             self.path: {service_name: [100, 10]}}}
         proposal = {**self.proposal, 'description': f'仕事の流れを聞き取り、{service_name}として進めます。'}
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=[proposal, self.review]), \
+        with patch.object(self, 'ai', side_effect=[proposal, self.review]), \
              patch('improve.publish_data'):
-            improve.run(self.origin, self.end)
+            self.improve()
         result = json.loads(self.status_file.read_text())
         self.assertEqual(result['status'], 'updated')
 
@@ -747,11 +725,10 @@ class ImprovementFlowTest(unittest.TestCase):
             self.path: {short_query: [100, 10]}}}
         leaked_proposal = {**self.proposal, 'title': f'{short_query}の活用支援',
                            'description': '仕事の流れを聞き取り、課題に合わせてAIを使った業務の仕組みを整備する支援です。'}
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=[leaked_proposal, self.review]), \
+        with patch.object(self, 'ai', side_effect=[leaked_proposal, self.review]), \
              patch('improve.publish_data') as publish:
             with self.assertRaises(ValueError):
-                improve.run(self.origin, self.end)
+                self.improve()
             publish.assert_not_called()
 
     def test_consultation_content_string_blocked_in_output(self):
@@ -761,11 +738,10 @@ class ImprovementFlowTest(unittest.TestCase):
         self.analysis['traffic'] = [{'path': self.path, 'queries': [
             {'query': consultation_term, 'clicks': 3, 'impressions': 50}], 'sources': []}]
         leaked_proposal = {**self.proposal, 'description': f'{consultation_term}の事例をもとに支援します。'}
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=[leaked_proposal, self.review]), \
+        with patch.object(self, 'ai', side_effect=[leaked_proposal, self.review]), \
              patch('improve.publish_data') as publish:
             with self.assertRaises(ValueError):
-                improve.run(self.origin, self.end)
+                self.improve()
             publish.assert_not_called()
 
     def test_published_json_does_not_contain_admin_data(self):
@@ -778,10 +754,9 @@ class ImprovementFlowTest(unittest.TestCase):
         published = {}
         def capture_publish(path, old, new, run_dir):
             published.update(new)
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=[self.proposal, self.review]), \
+        with patch.object(self, 'ai', side_effect=[self.proposal, self.review]), \
              patch('improve.publish_data', side_effect=capture_publish):
-            improve.run(self.origin, self.end)
+            self.improve()
         for value in published.values():
             text = json.dumps(value, ensure_ascii=False)
             self.assertNotIn('secret_query_term', text)
@@ -830,18 +805,19 @@ class ImprovementFlowTest(unittest.TestCase):
         def capture(folder, prompt, schema):
             prompts.append((folder.name, prompt))
             return self.proposal if folder.name == 'draft' else self.review
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=capture), \
+        with patch.object(self, 'ai', side_effect=capture), \
              patch('improve.publish_data'):
-            improve.run(self.origin, self.end)
+            self.improve()
         self.assertEqual(self.status(), 'updated')
         self.assertEqual([name for name, _ in prompts], ['draft', 'review'])
         for name, prompt in prompts:
             for fake in self.fake_strings():
                 with self.subTest(prompt=name, fake=fake):
                     self.assertNotIn(fake, prompt)
-        context = json.loads(prompts[0][1].split('\n', 1)[1])
+        context = self.context(prompts[0][1])
         self.assertEqual(set(context), {'scope', 'page_path', 'change', 'instruction', 'page_title', 'page_description',
-                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review', 'owner_interview', 'search_practices', 'site_pages'})
+                                        'page_content', 'business', 'previous_changes', 'feedback_rules', 'elegant_review', 'owner_interview', 'search_practices', 'site_pages',
+                                        'editorial_goal', 'official_practices', 'location_comparison', 'location_comparison_note'})
         self.assertIn('TH30 KJ法', context['elegant_review'])
         self.assertIn('https://developers.google.com/search/updates', context['search_practices'])
         self.assertEqual(context['instruction'], improve.INSTRUCTIONS['title-description'])
@@ -858,10 +834,10 @@ class ImprovementFlowTest(unittest.TestCase):
                                     'private_note': self.FAKE_CONSULTATION}],
                   'competitor_findings': [{'category': 'conditions_price', 'status': 'confirmed', 'public_summary':'公開条件を記載', 'question':'契約前の検証の流れはどうなっていますか？', 'action':'ask_owner', 'private_note':self.FAKE_CONSULTATION}]}
         self.analysis['opportunities'] = []
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.aio_candidates', return_value=[signal]), \
-             patch('improve.ai_json', side_effect=[self.proposal, self.review]) as model, patch('improve.publish_data'):
-            improve.run(self.origin, self.end)
-        context = json.loads(model.call_args_list[0].args[1].split('\n', 1)[1])
+        with patch.object(self, 'signals', [signal]), \
+             patch.object(self, 'ai', side_effect=[self.proposal, self.review]) as model, patch('improve.publish_data'):
+            self.improve()
+        context = self.context(model.call_args_list[0].args[1])
         self.assertEqual(context['observations'], [{'provider': 'Codex', 'question': '業務の仕組み化を相談できる先',
                                                     'question_id': 'Q204', 'target_cited': False, 'answer': '回答A'}])
         self.assertEqual((context['question_id'], context['reason']), ('Q204', signal['reason']))
@@ -887,11 +863,10 @@ class ImprovementFlowTest(unittest.TestCase):
             with self.subTest(leak=name):
                 if self.status_file.exists():
                     self.status_file.unlink()
-                with patch('improve.analyze', return_value=self.analysis), \
-                     patch('improve.ai_json', side_effect=[{**self.proposal, **change}, self.review]) as model, \
+                with patch.object(self, 'ai', side_effect=[{**self.proposal, **change}, self.review]) as model, \
                      patch('improve.publish_data') as publish:
                     with self.assertRaisesRegex(ValueError, message):
-                        improve.run(self.origin, self.end)
+                        self.improve()
                 publish.assert_not_called()
                 self.assertEqual(model.call_count, 1)
                 self.assertEqual(self.status(), 'failed')
@@ -906,10 +881,10 @@ class ImprovementFlowTest(unittest.TestCase):
                 if self.status_file.exists():
                     self.status_file.unlink()
                 proposal = {**self.proposal, 'title': '', 'description': '', 'cta': label}
-                with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', return_value=proposal), \
+                with patch.object(self, 'ai', return_value=proposal), \
                      patch('improve.publish_data') as publish:
                     with self.assertRaisesRegex(ValueError, '元ページにない数値を追加できません'):
-                        improve.run(self.origin, self.end)
+                        self.improve()
                 publish.assert_not_called()
                 self.assertEqual(self.status(), 'failed')
 
@@ -926,9 +901,9 @@ class ImprovementFlowTest(unittest.TestCase):
         (self.root / 'site/dist' / self.path.lstrip('/') / 'index.html').write_text(html)
         proposal = {**self.proposal, 'description': '仕事の流れを聞き取り、3つの段階でGoogleなどのAIを使った業務の仕組みを整備します。'}
         published = {}
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[proposal, self.review]), \
+        with patch.object(self, 'ai', side_effect=[proposal, self.review]), \
              patch('improve.publish_data', side_effect=lambda path, old, new, run_dir: published.update(new)):
-            improve.run(self.origin, self.end)
+            self.improve()
         self.assertEqual(self.status(), 'updated')
         self.assertEqual(published[self.path]['description'], proposal['description'])
 
@@ -958,16 +933,16 @@ class ImprovementFlowTest(unittest.TestCase):
         def answer(folder, prompt, schema):
             if folder.name == 'review':
                 return self.review
-            return cta if json.loads(prompt.split('\n', 1)[1])['scope'] == 'ga4' else self.proposal
+            return cta if self.context(prompt)['scope'] == 'ga4' else self.proposal
 
         def publish(path, old, new, run_dir):
             published.update(new)
             self.overrides.write_text(json.dumps(published, ensure_ascii=False))
         # 1回目に1件、翌日に直近更新を除いた次の1件を公開し、両方の公開文を集める。
         for end in (self.end, self.end + timedelta(days=1)):
-            with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=answer), \
+            with patch.object(self, 'ai', side_effect=answer), \
                  patch('improve.publish_data', side_effect=publish):
-                improve.run(self.origin, end)
+                self.improve(end)
             record = json.loads((self.history / 'improvements' / end.isoformat() / 'status.json').read_text())
             self.assertEqual(record['status'], 'updated')
         self.assertEqual(set(published), {'/', self.path})
@@ -983,7 +958,7 @@ class ImprovementFlowTest(unittest.TestCase):
             with self.subTest(fake=fake):
                 self.assertNotIn(fake, text)
 
-    # T15: 管理画面の推奨（insights.build）と週次の自動改善（improve.run）を同じ候補・同じ施策IDでつなぐ。
+    # T15: 管理画面の推奨（insights.build）と自動改善（improve.run）を同じ候補・同じ施策IDでつなぐ。
     AIO_PATH = '/services/ai-adoption/'
 
     def shared_fixture(self):
@@ -1005,17 +980,17 @@ class ImprovementFlowTest(unittest.TestCase):
                                       'next_evaluation': '2027-01-02', 'baseline': {'scope': 'ga4', 'path': '/', 'views': 300, 'clicks': 12}}))
 
     def dashboard(self, end=None):
-        """管理画面の推奨を作る。AIOの観測は週次の改善と同じ候補を返す。"""
-        with patch('aio_observations.buyer_candidates', return_value=self.signals) as observed:
+        """管理画面の推奨を作る。AIOの観測は自動改善と同じ候補を返す。"""
+        (self.private / CONFIG).write_text('{"enabled": true}')
+        shutil.copytree(Path(__file__).resolve().parents[1] / 'aio', self.root / 'tools/aio', dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.py', '*.md'))
+        with patch.object(insights, 'search_cycle_candidates', return_value=self.signals):
             result = insights.build(self.origin, end or self.end, self.analysis, configured=['GA4', 'Search Console'],
-                                    private=self.private, history=self.history, root=self.root)
-        observed.assert_called_once_with(self.history, insights.week_end(end or self.end), self.origin)
+                                    private=self.private, history=self.history, root=self.root, observation_day=end or self.end)
         return result['recommendations']
 
-    def improve_week(self, end=None):
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.aio_candidates', return_value=self.signals), \
-             patch('improve.ai_json', side_effect=[self.proposal, self.review]) as model, patch('improve.publish_data'):
-            improve.run(self.origin, end or self.end)
+    def improve_round(self, end=None):
+        with patch.object(self, 'ai', side_effect=[self.whole, self.review]) as model, patch('improve.publish_data'):
+            self.improve(end)
         return model
 
     def test_dashboard_top_executable_recommendation_is_the_one_improved(self):
@@ -1032,7 +1007,7 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual((rows[ctr]['change'], rows[ctr]['executable'], rows[ctr]['automation']), ('title-description', True, 'auto'))
         self.assertEqual((rows['aio-Q204']['path'], rows['aio-Q204']['executable']), (self.AIO_PATH, True))
         first = next(row for row in self.dashboard() if row.get('executable'))
-        self.improve_week()
+        self.improve_round()
         record = json.loads(self.status_file.read_text())
         self.assertEqual((record['status'], record['recommendation_id'], record['path']), ('updated', first['id'], first['path']))
         self.assertEqual(first['id'], ctr)
@@ -1049,7 +1024,7 @@ class ImprovementFlowTest(unittest.TestCase):
         following = self.end + timedelta(days=1)
         expected = next(row for row in self.dashboard(following) if row.get('executable'))
         self.assertEqual(expected['id'], 'aio-Q204')
-        self.improve_week(following)
+        self.improve_round(following)
         record = json.loads((self.history / 'improvements' / following.isoformat() / 'status.json').read_text())
         self.assertEqual((record['recommendation_id'], record['baseline']), ('aio-Q204', self.signals[0]))
 
@@ -1066,7 +1041,7 @@ class ImprovementFlowTest(unittest.TestCase):
         with patch.object(insights, 'score', side_effect=priority):
             rows = self.dashboard()
             first = next(row for row in rows if row.get('executable'))
-            self.improve_week()
+            self.improve_round()
         points = {row['id']: row['priority'] for row in rows}
         self.assertEqual((points['aio-Q204'], points[ctr]), (95, 5))
         self.assertEqual(first['id'], ctr)
@@ -1077,9 +1052,8 @@ class ImprovementFlowTest(unittest.TestCase):
         """T15: 設定確認待ちの記録は、更新可能な候補だけを管理画面と同じ順・同じIDで軽く残す。"""
         self.shared_fixture()
         executable = [row for row in self.dashboard() if row.get('executable')]
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.aio_candidates', return_value=self.signals), \
-             patch('improve.ai_json') as model:
-            improve.run(self.origin, self.end)
+        with patch.object(self, 'ai') as model:
+            self.improve()
         model.assert_not_called()
         record = json.loads(self.status_file.read_text())
         self.assertEqual(record['status'], 'pending')
@@ -1094,22 +1068,18 @@ class ImprovementFlowTest(unittest.TestCase):
         self.shared_fixture()
         self.analysis['opportunities'] = [self.candidate]
         self.signals = []
-        self.improve_week()
+        self.improve_round()
         record = json.loads(self.status_file.read_text())
         later = self.end + timedelta(days=28)
         later_analysis = {'opportunities': [], 'scopes': {
             'ga4': {'missing': ['未取得'], 'previous_missing': [], 'current': {'link_rates': {}}},
             'overall': {'missing': [], 'previous_missing': [], 'current': {self.path: (200, 1)}, 'previous': {self.path: (180, 10)}}}}
-        with patch('improve.analyze', return_value=later_analysis), patch('improve.aio_candidates', return_value=[]):
-            improve.run(self.origin, later)
+        self.analysis = later_analysis
+        self.assertFalse(any(row['id'] == f'revisit-{self.end}' for row in self.dashboard(later)))
+        self.published()
+        self.improve(later)
         effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
         self.assertEqual(effect['recommendation_id'], record['recommendation_id'])
-        self.analysis = later_analysis
-        rows = self.dashboard(later)
-        self.assertFalse(any(row['id'] == f'revisit-{self.end}' for row in rows))
-        publication = self.history / 'search-cycle' / 'publication' / f'{self.end}.json'
-        publication.parent.mkdir(parents=True, exist_ok=True)
-        publication.write_text(json.dumps({'origin': self.origin, 'path': record['path'], 'verified_at': f'{self.end}T10:00:00+09:00'}))
         rows = self.dashboard(later)
         revisit = next(row for row in rows if row['id'] == f'revisit-{self.end}')
         self.assertEqual(revisit['recommendation_id'], record['recommendation_id'])
@@ -1123,17 +1093,16 @@ class ImprovementFlowTest(unittest.TestCase):
         self.enabled()
         self.shared_fixture()
         self.analysis['opportunities'] = []
-        self.improve_week()
+        self.improve_round()
         status = json.loads(self.status_file.read_text())
         later = self.end + timedelta(days=21)
-        observation = {'provider': 'codex', 'question': '業務にAIを入れる相談先', 'question_id': 'Q204', 'target_cited': True,
-                       'official_urls': [f'{self.origin}{self.AIO_PATH}'], 'answer': '偽の回答本文'}
+        observation = {'provider': 'Codex', 'id': 'Q204', 'at': f'{later}T07:00:00+09:00', 'target_hit': True, 'hit': True, 'answer': '偽の回答本文'}
         later_analysis = {'opportunities': [], 'scopes': {'ga4': {'missing': ['未取得'], 'previous_missing': [], 'current': {}}}}
-        with patch('improve.analyze', return_value=later_analysis), patch('improve.aio_candidates', return_value=[]), \
-             patch('improve.current_evidence', return_value=observation):
-            improve.run(self.origin, later)
         self.analysis = later_analysis
         self.signals = []
+        self.published()
+        with patch('search_rounds.observations', return_value=[observation]):
+            self.improve(later)
         self.dashboard(later)
         saved = json.loads((self.history / 'insights' / f'{later}.json').read_text())
         record = next(item for item in saved['improvements'] if item['period_end'] == self.end.isoformat())
@@ -1147,17 +1116,16 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertIsNone(status['before'])
         self.assertNotIn('before', record)
         self.assertEqual(record['effect']['change_date'], self.end.isoformat())
-        self.assertEqual(record['effect']['observation'], {'target_cited': True, 'provider': 'codex'})
+        self.assertEqual(record['effect']['observation'], {'target_cited': True, 'provider': 'Codex'})
         for answer in ('偽の回答本文', '回答0', '回答1'):
             self.assertNotIn(answer, json.dumps(saved['improvements'], ensure_ascii=False))
 
     def test_recommendation_id_recorded_in_status(self):
         """T15: 改善の状態に施策IDが記録されることを確認する。"""
         self.enabled()
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=[self.proposal, self.review]), \
+        with patch.object(self, 'ai', side_effect=[self.proposal, self.review]), \
              patch('improve.publish_data'):
-            improve.run(self.origin, self.end)
+            self.improve()
         result = json.loads(self.status_file.read_text())
         self.assertEqual(result['status'], 'updated')
         self.assertIn('recommendation_id', result)
@@ -1169,10 +1137,9 @@ class ImprovementFlowTest(unittest.TestCase):
         # ga4スコープのCTAで同じデフォルト値のためスキップ
         self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
         same_cta = {**self.proposal, 'title': '', 'description': '', 'cta': '無料相談を申し込む'}
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=[same_cta, self.agreed]), \
+        with patch.object(self, 'ai', side_effect=[same_cta, self.agreed]), \
              patch('improve.publish_data'):
-            improve.run(self.origin, self.end)
+            self.improve()
         result = json.loads(self.status_file.read_text())
         self.assertEqual(result['status'], 'skipped')
         self.assertIn('recommendation_id', result)
@@ -1180,10 +1147,9 @@ class ImprovementFlowTest(unittest.TestCase):
         # 効果測定にも recommendation_id を含む
         self.status_file.unlink()
         self.analysis['opportunities'] = [self.candidate]
-        with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', side_effect=[self.proposal, self.review]), \
+        with patch.object(self, 'ai', side_effect=[self.proposal, self.review]), \
              patch('improve.publish_data'):
-            improve.run(self.origin, self.end)
+            self.improve()
         self.assertEqual(json.loads(self.status_file.read_text())['status'], 'updated')
         # 28日後に効果測定を実行する
         later = self.end + timedelta(days=28)
@@ -1191,8 +1157,9 @@ class ImprovementFlowTest(unittest.TestCase):
         later_analysis['opportunities'] = []
         later_analysis['scopes'] = {'overall': {'missing': [], 'previous_missing': [],
             'current': {self.path: (200, 15)}, 'previous': {self.path: (180, 10)}}}
-        with patch('improve.analyze', return_value=later_analysis):
-            improve.run(self.origin, later)
+        self.analysis = later_analysis
+        self.published()
+        self.improve(later)
         effect_file = self.history / 'effects' / self.end.isoformat() / f'{later.isoformat()}.json'
         self.assertTrue(effect_file.exists())
         effect = json.loads(effect_file.read_text())
@@ -1215,17 +1182,6 @@ class KnowledgeFlowTest(unittest.TestCase):
             analysis = knowledge.analyze(origin, end)
             self.assertEqual(analysis['opportunities'][0]['scope'], 'ga4')
             self.assertEqual(analysis['opportunities'][0]['clicks'], 21)
-
-    def test_weekly_copy_is_reviewed_by_the_other_ai(self):
-        with TemporaryDirectory() as tmp, patch('search_cycle.settings', return_value={}), patch('search_cycle.daily_ai_json', return_value={}) as ai:
-            folder = Path(tmp)
-            with self.assertRaises(ValueError):
-                improve.ai_json(folder / 'review', '評価', {})
-            ai.assert_not_called()
-            (folder / 'draft').mkdir()
-            (folder / 'draft/provider.json').write_text('{"provider":"codex"}')
-            improve.ai_json(folder / 'review', '評価', {})
-            self.assertEqual(ai.call_args.kwargs['provider'], 'claude')
 
     def test_published_facts_review_fails_closed(self):
         good = {'published_facts_only': {'passed': True, 'unsupported': [], 'evidence': '公開本文と照合'}}

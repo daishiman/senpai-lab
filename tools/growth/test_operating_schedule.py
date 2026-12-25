@@ -18,8 +18,8 @@ class OperatingScheduleTest(unittest.TestCase):
         self.assertEqual(schedule.search_rotation_index(start, 13), start.toordinal() * 3 + 1)
 
     def test_fixed_times_are_shared_by_the_registration_and_the_monitor(self):
-        self.assertEqual(schedule.RETRY_TIMES, tuple((hour, 30) for hour in range(7, 21)))
-        self.assertEqual((schedule.RESUME_TIME, schedule.READINGS_TIME, schedule.COLLECT_TIME), ((21, 30), (8, 0), (10, 30)))
+        self.assertEqual(schedule.RETRY_TIMES, tuple((hour, 30) for hour in range(7, 22)))
+        self.assertEqual((schedule.READINGS_TIME, schedule.COLLECT_TIME), ((8, 0), (10, 30)))
         at = datetime(2026, 12, 26)
         for now, expected in (((6, 59), (25, 21, 30)), ((7, 0), (26, 7, 0)), ((7, 31), (26, 7, 30)), ((12, 59), (26, 12, 30)),
                               ((13, 5), (26, 13, 0)), ((21, 29), (26, 20, 30)), ((23, 59), (26, 21, 30))):
@@ -77,11 +77,7 @@ class OperatingScheduleTest(unittest.TestCase):
         self.assertEqual(summary['review_dates'], ['2027-01-20', '2027-02-19', '2027-03-21'])
         self.assertEqual(schedule.schedule_summary(start, article_decided_today=True)['next_article'], '2026-12-24')
 
-    def test_each_round_improvement_has_no_end_date(self):
-        self.assertFalse(schedule.improve_each_round(date(2026, 12, 23)))
-        for day in (date(2026, 12, 24), date(2027, 1, 1), date(2028, 12, 31)):
-            self.assertTrue(schedule.improve_each_round(day))
-            self.assertEqual(schedule.search_hours(day), (7, 13, 19))
+    def test_cycle_key_accepts_only_the_scheduled_rounds(self):
         self.assertEqual(schedule.cycle_key(date(2027, 1, 1), 7), '2027-01-01-07')
         self.assertEqual(schedule.cycle_key(date(2027, 1, 1)), '2027-01-01')
         with self.assertRaises(ValueError):
