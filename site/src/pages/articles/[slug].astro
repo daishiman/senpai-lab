@@ -30,7 +30,7 @@ const [mainTitle, ...titleDetail] = article.title.split('｜')
 const indexedSections = article.sections.map((section, index) => ({ section, index }))
 // 部門別の具体例を早く見つけられる順にする。既存の目次ID・計測IDは元の番号を使う。
 const displaySections = article.slug === 'ai-business-efficiency-examples'
-  ? [indexedSections[0], indexedSections[2], indexedSections[1], ...indexedSections.slice(3)]
+  ? [indexedSections[0], indexedSections[2], indexedSections[7], indexedSections[1], ...indexedSections.slice(3, 7), ...indexedSections.slice(8)]
   : indexedSections
 const relatedService = site.services.find(item => item.slug === article.service)
 if (article.service && !relatedService) throw new Error(`記事に関連するサービスが見つかりません: ${article.slug}`)
