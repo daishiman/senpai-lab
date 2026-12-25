@@ -209,6 +209,23 @@ class ImprovementFlowTest(unittest.TestCase):
             self.assertEqual('"ranking_page_gaps_rule"' in prompt,bool(found))
             self.assertEqual('対象者を示す' in prompt,bool(found))
 
+    def test_adopted_search_practices_reach_only_the_daily_generation(self):
+        self.enabled()
+        adopted=[{'id':'20261213-1','topic':'説明文','change':'結論を先に書く','url':'https://example.com/a','field':'copy','reasons':{'codex':'内部の理由'}}]
+        for daily,found in ((True,adopted),(True,[]),(False,adopted)):
+            generated=unittest.mock.Mock(side_effect=[self.proposal,self.review])
+            extra={'analysis':self.analysis,'signals':[],'settings':{'subscription_only':True},'generator':generated}
+            with self.subTest(daily=daily,found=bool(found)),patch('improve.publish_data'),patch('improve.analyze',return_value=self.analysis),patch('improve.ai_json',generated), \
+                    patch.object(improve.search_practices,'open_points',return_value=found) as points:
+                self.status_file.unlink(missing_ok=True)
+                self.overrides.write_text('{}')
+                improve.run(self.origin,self.end,daily=extra if daily else None)
+            prompt=generated.call_args_list[0].args[1]
+            self.assertEqual('結論を先に書く' in prompt,daily and bool(found))
+            self.assertNotIn('内部の理由',prompt)
+            if daily:
+                points.assert_called_once_with(self.history,'copy')
+
     def test_points_from_top_pages_reach_generation_and_the_decision_is_recorded(self):
         points=[{'id':'20261213-1','field':'description','change':'進め方を先に伝える','evidence':self.quote}]
         skip={'decision':'skip','reason':'すでに伝わっている','top_page_points':[]}

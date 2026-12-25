@@ -17,6 +17,7 @@ import connection_state
 import daily_top_pages
 import ranking_pages
 import round_reports
+import search_practices
 from aio_competitor import summarize_competitors, web_quality, competitor_findings_for, review_queue
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
@@ -1017,6 +1018,7 @@ def summarize(history, origin, day, root=ROOT):
             'competitor_candidates': competitor_candidates, 'competitor_review_queue': review_queue(competitor_candidates),
             'ranking_pages': ranking_pages.summary(history, day),
             'top_pages': daily_top_pages.summary(history, day),
+            'search_practices': search_practices.summary(history),
             'focus_results': focus_results, 'regional_results': regional_results, 'regional_gsc': regional_gsc_positions(history, origin, day), 'latest': current, 'legacy_latest': legacy, 'verification': verification, 'improvement': daily}
 
 

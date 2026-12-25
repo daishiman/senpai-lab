@@ -1,81 +1,212 @@
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
-from hashlib import sha256
+from unittest.mock import patch
 
-import search_practices as practices
+import open_items
+import search_practices as s
+from public_source import SourceRetry
+from test_open_items import MORNING as NOW
 
-NOW = datetime(2026, 12, 22, tzinfo=timezone.utc)
+FIRST = next(iter(s.DAILY))
+OTHER = next(url for url in s.SOURCES if url not in s.DAILY)
+BASE = [f'以前からある説明の文章です。番号は{number}番です。' for number in range(20)]
+NEWS = 'Structured data for services is now supported in search results.'
+
+
+def html(*lines):
+    return 'text/html', 'utf-8', ('<title>資料</title><nav>共通の案内</nav><main>' + ''.join(f'<p>{line}</p>' for line in lines) + '</main>').encode()
 
 
 class PracticeTests(TestCase):
-    def test_current_source_hash_and_limit(self):
-        def reader(url):
-            return ('<html><main>確認済みの本文' + 'x' * 6000 + '</main><script>untrusted</script></html>').encode(), 'text/html', []
-        rows = practices.snapshot(NOW, reader)
-        self.assertEqual(len(rows), len(practices.DAILY))
-        self.assertTrue(all(row['status'] == 'retrieved' and row['truncated'] and row['changed'] is None for row in rows))
-        self.assertTrue(all(len(row['excerpt']) == practices.EXCERPT_LIMIT and 'untrusted' not in row['excerpt'] for row in rows))
-        self.assertTrue(all(row['changed'] is False for row in practices.snapshot(NOW, reader, rows)))
-        changed = practices.snapshot(NOW, lambda _: (b'<main>new</main>', 'text/html', []), rows)
-        self.assertTrue(all(row['changed'] is True for row in changed))
-        self.assertEqual(changed[0]['digest'], sha256(b'new').hexdigest())
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.history = Path(temp.name) / 'history'
+        self.technology = Path(temp.name) / 'technology.json'
+        self.technology.write_text('[]', encoding='utf-8')
+        changed = patch.object(s, 'TECHNOLOGY', self.technology)
+        changed.start()
+        self.addCleanup(changed.stop)
+        self.pages, self.calls = {}, []
 
-    def test_missing_and_non_html_do_not_claim_receipt(self):
-        def unavailable(url):
-            raise OSError('offline')
-        for reader in (unavailable, lambda _: (b'not html','text/plain',[]),
-                       lambda _: (b'<main></main>','text/html',[]),
-                       lambda _: (b'<title>Just a moment...</title><main>Challenge</main>','text/html',[])):
-            self.assertTrue(all(row['status'] == 'unavailable' and row['changed'] is None
-                                for row in practices.snapshot(NOW, reader)))
+    def fetch(self, url):
+        self.calls.append(url)
+        page = self.pages.get(url, html(*BASE))
+        if isinstance(page, Exception):
+            raise page
+        return page
 
-    def test_weekly_only_refreshes_after_seven_days(self):
-        calls = []
-        def reader(url):
-            calls.append(url)
-            return b'<main>weekly</main>', 'text/html', []
-        first = practices.weekly_snapshot(NOW, reader)
-        self.assertEqual(set(calls), set(practices.WEEKLY))
-        self.assertEqual(len(practices.EXPERTS), 10)
-        self.assertEqual(len({row['name'] for row in first['experts']}), 10)
-        self.assertTrue(all(row['source'] in calls for row in first['experts']))
-        calls.clear()
-        self.assertEqual(practices.weekly_snapshot(NOW + timedelta(days=6), reader, first), first)
-        self.assertFalse(calls)
-        later = practices.weekly_snapshot(NOW + timedelta(days=7), reader, first)
-        self.assertEqual(len(calls), len(practices.WEEKLY))
-        self.assertTrue(all(row['changed'] is False for row in later['sources']))
-        self.assertNotEqual(practices.weekly_snapshot(NOW, reader, later), later)
-        self.assertEqual(len(practices.weekly_snapshot(NOW, reader, {'date': 'invalid'})['sources']), len(practices.WEEKLY))
+    def refresh(self, days=0):
+        self.calls.clear()
+        return s.refresh(self.history, NOW + timedelta(days=days), self.fetch)
 
-    def test_weekly_retries_missing_source_without_refetching_successes(self):
-        missed = practices.WEEKLY[0]
-        calls = []
-        def reader(url):
-            calls.append(url)
-            if url == missed:
-                raise OSError('offline')
-            return b'<main>weekly</main>', 'text/html', []
-        first = practices.weekly_snapshot(NOW, reader)
-        calls.clear()
-        def recovered(url):
-            calls.append(url)
-            return b'<main>recovered</main>', 'text/html', []
-        later = practices.weekly_snapshot(NOW + timedelta(days=1), recovered, first)
-        self.assertEqual(calls, [missed])
-        self.assertEqual(later['date'], first['date'])
-        self.assertEqual(later['sources'][0]['status'], 'retrieved')
-        self.assertEqual(later['sources'][1:], first['sources'][1:])
+    def with_update(self, url=FIRST, *lines):
+        self.refresh()
+        self.pages[url] = html(*(lines or (NEWS,)), *BASE)
+        self.refresh(3)
+        return s.waiting_updates(s._judgments(self.history))
 
-    def test_weekly_catalog_expansion_reuses_existing_successful_sources(self):
-        first = practices.weekly_snapshot(NOW, lambda _: (b'<main>weekly</main>', 'text/html', []))
-        self.assertTrue({'Claude','Gemini','Grok (xAI)','Groq','Meta AI','Perplexity','AI search research'} <=
-                        {row['topic'] for row in first['source_catalog']})
-        omitted = first['sources'].pop()
-        calls = []
-        def reader(url):
-            calls.append(url)
-            return b'<main>new</main>', 'text/html', []
-        later = practices.weekly_snapshot(NOW + timedelta(days=1), reader, first)
-        self.assertEqual(calls,[omitted['url']])
-        self.assertEqual(later['date'],first['date'])
+    def judge(self, points=(), verdicts=None, summaries=None):
+        """1段目は両者が同じ提案を返し、2段目は担当ごとの判断を返す。"""
+        self.asked = []
+
+        def answer(folder, prompt, schema):
+            data = json.loads(prompt.partition('DATA:\n')[2])
+            self.asked.append((folder.name, data))
+            if folder.name == 'propose':
+                return {name: {'updates': [{'id': row['id'], 'summary': (summaries or {}).get(name, '構造化データの対象が増えた')} for row in data['updates']],
+                               'points': [dict(point) for point in points] if name == 'codex' else []} for name in s.REVIEWERS}
+            return {name: {'points': [{'id': row['id'], 'same_as': '', 'reason': f'{name}の理由', **(verdicts or {}).get(name, {}).get(row['id'], {'verdict': 'adopt'})}
+                                      for row in data['points'] if (verdicts or {}).get(name, {}).get(row['id'], True)]} for name in s.REVIEWERS}
+        return answer
+
+    def review(self, judge, days=3):
+        return s.review(self.history, NOW + timedelta(days=days), judge, self.history / 'run', {'/': 'トップ'})
+
+    def point(self, update, **changes):
+        return {'update_id': update['id'], 'quote': NEWS, 'topic': 'サービスの構造化データ', 'change': 'サービスの構造化データを足す', 'field': 'site',
+                'reason': 'サービスを正しく伝えられる', **changes}
+
+    def test_catalog_covers_official_industry_and_expert_sources(self):
+        self.assertEqual(len({row['name'] for row in s.EXPERTS}), 10)
+        self.assertTrue({'Claude', 'Gemini', 'Grok (xAI)', 'Groq', 'Meta AI', 'Perplexity', 'AI search research'} <= {row['topic'] for row in s.CATALOG})
+        self.assertTrue({row['source'] for row in s.EXPERTS} | {row['url'] for row in s.CATALOG} | set(s.DAILY) == set(s.SOURCES))
+
+    def test_official_pages_are_read_daily_and_the_rest_every_three_days(self):
+        self.refresh()
+        self.assertEqual(set(self.calls), set(s.SOURCES))
+        self.refresh()
+        self.assertEqual(self.calls, [])
+        for days, expected in ((1, set(s.DAILY)), (2, set(s.DAILY)), (3, set(s.SOURCES))):
+            self.refresh(days)
+            self.assertEqual(set(self.calls), expected)
+
+    def test_unread_official_page_is_retried_the_same_day_and_never_filled_with_old_text(self):
+        self.refresh()
+        self.pages[FIRST] = SourceRetry('HTTP 503')
+        self.pages[OTHER] = SourceRetry('HTTP 503')
+        row = s.snapshot(self.history, NOW + timedelta(days=3), self.fetch)[0]
+        self.assertEqual((row['status'], row['changed']), ('unavailable', None))
+        self.assertNotIn('excerpt', row)
+        self.refresh(3)
+        self.assertEqual(self.calls, [FIRST])
+        del self.pages[FIRST], self.pages[OTHER]
+        self.refresh(4)
+        self.assertEqual(set(self.calls), {*s.DAILY, OTHER})
+        self.assertEqual(s.snapshot(self.history, NOW + timedelta(days=4), self.fetch)[0]['status'], 'retrieved')
+
+    def test_first_read_is_only_a_baseline_and_reordering_is_not_an_update(self):
+        rows = s.snapshot(self.history, NOW, self.fetch)
+        self.assertTrue(all(row['changed'] is None and row['excerpt'] for row in rows))
+        self.pages[FIRST] = html(*reversed(BASE[3:]))
+        saved = self.refresh(1)
+        self.assertIs(saved[FIRST]['changed'], True)
+        self.pages[FIRST] = html(*BASE)
+        self.refresh(2)
+        self.assertEqual(s._judgments(self.history)['updates'], [])
+
+    def test_only_added_text_becomes_an_update_once(self):
+        update, = self.with_update()
+        self.assertEqual((update['text'], update['truncated'], update['tier']), (NEWS, False, 'official'))
+        # 保存の途中で止まり、情報源の記録だけが前の状態に戻っても、同じ更新を重ねない。
+        saved = s.read(self.history / 'search-practices/sources.json', {})
+        saved[FIRST].update(read_at=NOW.isoformat(), seen=[s.mark(line) for line in BASE])
+        s.store(self.history / 'search-practices/sources.json', saved)
+        self.refresh(3)
+        self.assertEqual(len(s._judgments(self.history)['updates']), 1)
+
+    def test_large_increment_is_cut_and_marked(self):
+        update, = self.with_update(FIRST, *(f'新しく増えた{number}番目の説明。' + 'あ' * 500 for number in range(30)))
+        self.assertTrue(update['truncated'])
+        self.assertLessEqual(len(update['text']), s.UPDATE_TEXT + 100)
+
+    def test_challenge_empty_and_unknown_formats_are_not_read(self):
+        self.pages = {FIRST: ('text/html', 'utf-8', ('<title>Just a moment...</title>' + '確認しています。' * 100).encode()),
+                      OTHER: html('短い'), list(s.DAILY)[1]: ('image/png', None, b'x'), list(s.DAILY)[2]: ('text/plain', 'utf-8', ('文章です。' * 100).encode())}
+        saved = self.refresh()
+        self.assertTrue(all(saved[url]['error'] and 'read_at' not in saved[url] for url in (FIRST, OTHER, list(s.DAILY)[1])))
+        self.assertIsNone(saved[list(s.DAILY)[2]]['error'])
+        report = s.summary(self.history)
+        self.assertEqual((report['read'], len(report['failed'])), (len(s.SOURCES) - 3, 3))
+
+    def test_short_main_falls_back_to_the_whole_page(self):
+        body = ('<main><p>見出しだけ</p></main><section>' + ''.join(f'<p>{line}</p>' for line in BASE) + '</section>').encode()
+        self.assertIn(BASE[0], s.page_lines('text/html', 'utf-8', body))
+        self.assertNotIn('共通の案内', s.page_lines(*html(*BASE, *(line * 3 for line in BASE))))
+
+    def test_no_update_means_no_ai(self):
+        self.refresh()
+        self.assertEqual(self.review(lambda *_: self.fail('AIを呼ばない')), {'judged': 0, 'adopted': 0, 'waiting': 0})
+
+    def test_update_without_a_proposal_is_closed_after_one_step(self):
+        self.with_update()
+        self.assertEqual(self.review(self.judge()), {'judged': 1, 'adopted': 0, 'waiting': 0})
+        self.assertEqual([name for name, _ in self.asked], ['propose'])
+        self.assertEqual(s.summary(self.history)['changes'][0]['summary'], '構造化データの対象が増えた')
+
+    def test_both_reviewers_must_adopt_and_the_point_stays_until_recorded(self):
+        update, = self.with_update()
+        self.assertEqual(self.review(self.judge([self.point(update)]))['adopted'], 1)
+        # 提案したAIの名前は、判断する側へ伝えない。
+        self.assertNotIn('proposed_by', self.asked[1][1]['points'][0])
+        point, = s.open_points(self.history)
+        self.assertEqual((point['id'], point['url']), ('20261227-1', FIRST))
+        self.assertEqual((s.open_points(self.history, 'copy'), len(s.open_points(self.history, 'site'))), ([], 1))
+        key = f'search-practice:{point["id"]}'
+        item = open_items._practices(self.history)[key]
+        self.assertEqual((item['owner'], item['detail']), ('manual', point['change']))
+        self.technology.write_text(json.dumps([{'topic': 't', 'decision': 'd', 'implementation': 'i', 'updates': [point['id']]}]), encoding='utf-8')
+        self.assertEqual((s.open_points(self.history), open_items._practices(self.history)), ([], {}))
+        self.assertEqual(open_items._resolution(self.history, key, NOW), 'done')
+        self.assertEqual(open_items._resolution(self.history, 'search-practice:なし', NOW), 'withdrawn')
+        self.assertEqual(s.summary(self.history)['closed'][0]['result'], '対応済み')
+
+    def test_disagreement_and_duplicates_are_not_adopted(self):
+        update, = self.with_update()
+        verdicts = {'claude': {'p1': {'verdict': 'watch'}, 'p3': {'verdict': 'adopt', 'same_as': 'p2'}}}
+        points = [self.point(update, change=change) for change in ('一つ目', '二つ目', '三つ目')]
+        self.review(self.judge(points, verdicts))
+        rows = s.points(self.history)
+        self.assertEqual([row['state'] for row in rows], ['disputed', 'adopt', 'duplicate'])
+        self.assertEqual(rows[2]['same_as'], rows[1]['id'])
+
+    def test_unsupported_proposals_are_dropped(self):
+        update, = self.with_update()
+        points = [self.point(update, quote='原文にない引用です。確認できません'), self.point(update, update_id='なし'), self.point(update, change=' ')]
+        self.assertEqual(self.review(self.judge(points)), {'judged': 1, 'adopted': 0, 'waiting': 0})
+        self.assertEqual(len(self.asked), 1)
+
+    def test_missing_answer_or_failure_leaves_the_update_waiting(self):
+        update, = self.with_update()
+        self.assertEqual(self.review(self.judge(summaries={'claude': ''}))['waiting'], 1)
+        self.assertEqual(self.review(self.judge([self.point(update)], {'claude': {'p1': None}})), {'judged': 0, 'adopted': 0, 'waiting': 1})
+
+        def broken(*_):
+            raise ValueError('利用枠の上限')
+        with self.assertRaises(ValueError):
+            self.review(broken)
+        self.assertEqual(s.points(self.history), [])
+        pending = open_items._practices(self.history)
+        self.assertEqual(pending['search-practices:pending']['owner'], 'auto')
+        self.assertEqual(open_items._resolution(self.history, 'search-practices:pending', NOW), 'withdrawn')
+        self.review(self.judge())
+        self.assertEqual(open_items._resolution(self.history, 'search-practices:pending', NOW), 'done')
+
+    def test_oldest_attempt_is_judged_first_within_the_limits(self):
+        self.refresh()
+        for number, url in enumerate(s.SOURCES):
+            self.pages[url] = html(f'新しく増えた説明の文章 {number}番', *BASE)
+        self.refresh(3)
+        self.review(self.judge())
+        self.assertEqual(len(self.asked[0][1]['updates']), s.UPDATES_PER_ROUND)
+        with patch.object(s, 'TEXT_PER_ROUND', 1):
+            self.review(self.judge())
+        self.assertEqual(len(self.asked[0][1]['updates']), 1)
+        with self.assertRaises(ValueError), patch.object(s, 'UPDATES_PER_ROUND', 1):
+            self.review(lambda *_: (_ for _ in ()).throw(ValueError()), days=4)
+        tried = [row['id'] for row in s._judgments(self.history)['updates'] if row['state'] == 'waiting' and row['tried_at']]
+        self.review(self.judge(), days=4)
+        self.assertNotIn(tried[0], [row['id'] for row in self.asked[0][1]['updates']])

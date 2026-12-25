@@ -26,6 +26,7 @@ import daily_top_pages
 import open_items
 import owner_interview
 import ranking_pages
+import search_practices
 import site_text
 from release import unpublished_paths
 from publish_data import publish_data
@@ -573,6 +574,9 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
         generation_context['search_practices'] = ELEGANT_REVIEW.with_name('search-practices.md').read_text(encoding='utf-8')
         if daily:
             generation_context['official_practices'] = daily.get('practices', [])
+            if adopted := search_practices.open_points(HISTORY, 'copy'):
+                generation_context['adopted_practices'] = [{key: row[key] for key in ('id', 'topic', 'change', 'url')} for row in adopted]
+                generation_context['adopted_practices_rule'] = search_practices.ADOPTED_RULE
             generation_context['location_comparison'] = [row for row in daily.get('location_comparison', []) if row.get('path') == path]
             generation_context['location_comparison_note'] = '同じ日・同じ語の、どちらも未ログインの観測。回を分けて行う日があり、各結果のslotが実施した回を示す。no_locationは場所の指定なし、tokyoは端末の位置を東京と指定した結果で、東京の回線からの検索ではない。取得時刻も異なり、差の原因を場所だけに帰属させない。nullは未確認であり未掲載扱いしない。明石・兵庫の目標は、兵庫県内と表示された場所の指定なしの結果を主に評価する。'
         generation_context['elegant_review'] = ELEGANT_REVIEW.read_text(encoding='utf-8')

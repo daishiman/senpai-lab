@@ -223,4 +223,4 @@ report-check と invariants が終了コード0になったら、[assign-growth-
 
 [本人の指摘を次の制作・改善に再利用する手順](../../README.md#本人の指摘を次の制作改善に再利用する手順) と [再発防止基準の正本](../../references/editorial-feedback.json) を使う。対象リポジトリの現行版を確認し、成果物ごとに該当する基準と検証結果を記録する。
 
-公開候補は `tools/growth/site_consistency.py` で全公開ページの実物と事業正本を照合し、各URLの意味の検証結果を独立評価に保存する。公開済みタイトルは維持し、変更研究は確定集計と本人の個別決定へつなぐ。週次の技術動向調査は共通の [検索指針](../../references/search-practices.md) に従う。
+公開候補は `tools/growth/site_consistency.py` で全公開ページの実物と事業正本を照合し、各URLの意味の検証結果を独立評価に保存する。公開済みタイトルは維持し、変更研究は確定集計と本人の個別決定へつなぐ。検索技術の情報収集（公式4資料は毎日、ほかは3日に1回）と採否は、共通の [検索指針](../../references/search-practices.md) に従う。

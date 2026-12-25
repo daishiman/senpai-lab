@@ -1046,6 +1046,22 @@ test('上位ページの共通点は反映の候補・本人確認・反映し�
   assert.match(page(input, 'search'), /タグ・見出しを調べています/);
 });
 
+test('検索技術の新しい情報は反映待ちを先に示し、読めなかった情報源と外部の文字列をそのまま実行しない', () => {
+  const input = structuredClone(snapshotV2);
+  const row = (id, state, result) => ({id, date:'2026-12-24', topic:'構造化データ <script>', change:`変更 ${id}`, url:'https://example.com/a', source:'Google', state, field:'タグ・構造化データ・構成', result, reasons:{Codex:'<img src=x onerror=1>', 'Claude Code':'自社に合う'}});
+  input.insights.aio.cycle = { search_practices: { sources:35, read:33, checked_at:'2026-12-24T07:00:00+09:00', waiting:2, open:[row('a','adopt','採用')], closed:[row('b','disputed','両AIの判断が一致しない')],
+    changes:[{url:'https://example.com/a', topic:'Google', found_at:'2026-12-24T07:00:00+09:00', summary:'仕様が増えた <script>', truncated:true}],
+    failed:[{url:'https://example.com/x', topic:'Meta AI', reason:'HTTP 403', last_read_at:null}] } };
+  const html = page(input, 'improvements');
+  assert.match(html, /採用してこれから反映 1件・両AIの判断待ち 2件・情報源 35件のうち 33件を確認/);
+  for (const text of ['変更 a', '最近の変化 1件', '（先頭だけを確認）', '両AIの判断が一致しない', '読めなかった情報源 1件', 'HTTP 403', '未取得']) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /<img src=x|構造化データ <script>|増えた <script>/);
+  input.insights.aio.cycle.search_practices = { sources:35, read:35, checked_at:'2026-12-24T07:00:00+09:00', waiting:0, open:[], closed:[], changes:[], failed:[] };
+  assert.match(page(input, 'improvements'), /いま反映を待っている点はありません/);
+  delete input.insights.aio.cycle.search_practices;
+  assert.match(page(input, 'improvements'), /検索技術の情報源の確認は、次の回の終了後に表示します/);
+});
+
 test('今日読んだ上位10ページは反映の結果を先に示し、外部の文字列を画面に実行させない', () => {
   const input = structuredClone(snapshotV2);
   const point = (state, field, change, extra = {}) => ({id:`p-${change}`, date:'2026-12-24', path:'/services/', field, change, reason:'公開済みの対応地域で説明できる', state, sites:['https://example.com/a'], reviewers:{Codex:'<img src=x onerror=1>', 'Claude Code':'相談先か分かる'}, ...extra});

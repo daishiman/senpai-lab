@@ -913,6 +913,19 @@ function changedText(entries) {
   return `<dl class="facts">${entries.map(([key, value]) => `<div><dt>${escape(FIELDS[key] ?? key)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;
 }
 
+function practiceUpdatesSection(report) {
+  const section = body => `<section id="practice-updates"><h2>検索技術の新しい情報と、HPへの反映</h2>${body}</section>`;
+  if (!report?.checked_at) return section('<p class="notice">検索技術の情報源の確認は、次の回の終了後に表示します。</p>');
+  const open = list(report.open), closed = list(report.closed), changes = list(report.changes), failed = list(report.failed);
+  const reasons = row => Object.entries(row.reasons ?? {}).map(([name, value]) => `${name}：${value}`).join('／') || '記録なし';
+  return section(`${conclusion(`採用してこれから反映 ${number(open.length)}件・両AIの判断待ち ${number(report.waiting)}件・情報源 ${number(report.sources)}件のうち ${number(report.read)}件を確認`)}
+    <p class="muted">公式の4資料は毎日、ほかは3日に1回読みます。増えた文だけをCodexとClaude Codeが別々に判断し、両方が採用とした点だけを反映します（${escape(observedAt(report.checked_at))}時点）。</p>
+    ${open.length ? dataTable(['新しい情報', '反映すること', '反映する場所'], open.map(row => [row.topic, row.change, row.field]), { caption: 'これから反映する点', text: [0, 1, 2], stacked: true }) : '<p class="notice">いま反映を待っている点はありません。</p>'}
+    ${changes.length ? fold(`最近の変化 ${changes.length}件`, `<ul>${changes.map(row => `<li>${escape(row.topic)}：${escape(row.summary)}${row.truncated ? '（先頭だけを確認）' : ''}<p>${externalLink(row.url)}</p></li>`).join('')}</ul>`) : ''}
+    ${open.length || closed.length ? fold('両AIの判断と理由', dataTable(['提案', '結果', '理由'], [...open, ...closed].map(row => [row.change, row.result, reasons(row)]), { caption: '両AIの判断と理由', text: [0, 1, 2], stacked: true })) : ''}
+    ${failed.length ? fold(`読めなかった情報源 ${failed.length}件`, dataTable(['情報源', '理由', '最後に読めた日時'], failed.map(row => [`${row.topic} ${row.url}`, row.reason, row.last_read_at ? observedAt(row.last_read_at) : '未取得']), { caption: '読めなかった情報源', text: [0, 1, 2], stacked: true })) : ''}`);
+}
+
 function searchTechnologySection() {
   const entries = [...technologyReviews].sort((a, b) => b.reviewedOn.localeCompare(a.reviewedOn));
   const rows = entries.map(row => `<details class="more"><summary>${escape(row.reviewedOn)}　${escape(row.topic)}　${escape(row.decision)}</summary><p>${escape(row.implementation)}</p><p class="muted">確認方法 ${escape(row.verification)}</p><p><a href="${escape(row.source)}" target="_blank" rel="noopener noreferrer">原典を開く</a>${Number.isInteger(row.pullRequest) ? ` ・ <a href="https://github.com/daishiman/senpai-lab/pull/${row.pullRequest}">変更PRを確認</a>` : ''}</p></details>`).join('');
@@ -1124,7 +1137,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     }
     case 'essence': body = essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object)); break;
     case 'journey': body = renderContentJourney(journey, scopes.ga4); break;
-    case 'improvements': body = operatorActionSection(insights.operator_actions) + (additional.improvementRecords ? renderImprovementRecords(additional.improvementRecords) : '') + improvementSection(list(insights.improvements).filter(object), recs, review) + searchTechnologySection(); break;
+    case 'improvements': body = operatorActionSection(insights.operator_actions) + (additional.improvementRecords ? renderImprovementRecords(additional.improvementRecords) : '') + improvementSection(list(insights.improvements).filter(object), recs, review) + practiceUpdatesSection(insights.aio?.cycle?.search_practices) + searchTechnologySection(); break;
     case 'system': body = renderOperationAlert(operations) + systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations, { showAlert: false }) + monitorHistory(snapshot.history ?? insights.history, (snapshot.history ?? insights.history)?.monitoring?.latest ? review('system', 'monitor-failure', 'latest-monitor') : '', operatorRecords.get('monitor-failure') ?? []); break;
     default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, catalog);
   }

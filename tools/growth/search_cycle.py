@@ -27,6 +27,7 @@ import external_profiles
 import open_items
 import daily_top_pages
 import ranking_pages
+import search_practices
 from search_practices import snapshot as practice_snapshot
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'publishing'))
 
@@ -136,8 +137,14 @@ def review_external_sources(root, history, origin, now, slot, config):
               f'反映の候補 {sum(row["state"] == "candidate" for row in found["traits"])}件', flush=True)
     except PUBLICATION_ERRORS as error:
         print(f'上位ページの構造: 確認できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
+    try:
+        # 増えた文の有無だけを確かめるため、AIの利用枠がない回でも続ける。
+        found = search_practices.refresh(history, now)
+        print(f'検索技術の情報源: 確認済み {sum(bool(row.get("read_at")) and not row["error"] for row in found.values())}件／全{len(search_practices.SOURCES)}件', flush=True)
+    except PUBLICATION_ERRORS as error:
+        print(f'検索技術の情報源: 確認できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
     if not both_ready(config):
-        print('上位10ページの分析と、他社の原文・Cloudflare公式更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
+        print('上位10ページの分析と、他社の原文・Cloudflare公式更新・検索技術の更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
         return
     label = 'daily' if slot is None else f'{slot:02d}'
     judge = lambda where, prompt, schema: both_ai_json(where, prompt, schema, config)
@@ -159,7 +166,13 @@ def review_external_sources(root, history, origin, now, slot, config):
         return (f'{len(found["sites"])}件を読み、両AIが合うと判断した反映点 {sum(row["state"] == "fit" for row in found["points"])}件・'
                 f'未反映 {len(daily_top_pages.open_points(history, now.date()))}件。{daily_top_pages.shortage(found)}')
 
-    for title, action in (('今日の上位10ページ', top_pages), ('自社に合う差', fit), ('他社の原文', competitors), ('Cloudflare公式更新', cloudflare)):
+    def practices():
+        found = search_practices.review(history, now, judge, history / 'search-practices' / 'reviews' / now.date().isoformat() / label,
+                                        {path: page['title'] for path, page in pages().items()})
+        return f'判断 {found["judged"]}件・採用 {found["adopted"]}件・未判断 {found["waiting"]}件'
+
+    for title, action in (('今日の上位10ページ', top_pages), ('自社に合う差', fit), ('他社の原文', competitors), ('Cloudflare公式更新', cloudflare),
+                          ('検索技術の更新', practices)):
         try:
             print(f'{title}: {action()}', flush=True)
         except PUBLICATION_ERRORS as error:
@@ -589,8 +602,7 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
     if editorial is not None:
         payload['editorial'] = {key: editorial[key] for key in ('status', 'detail') if key in editorial}
     # AIの通信制限を維持し、公式の公開原典だけを先に取得してデータとして渡す。
-    previous = read(history / 'search-cycle' / (day - timedelta(days=1)).isoformat() / 'official-practices.json', []) or []
-    practices = practice_snapshot(now, previous=previous)
+    practices = practice_snapshot(history, now)
     save(folder / 'official-practices.json', practices)
     if slot is not None:
         save(cycle_folder(history, day) / 'official-practices.json', practices)

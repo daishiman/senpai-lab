@@ -276,6 +276,21 @@ def _top_pages(history, now):
     return result
 
 
+def _practices(history):
+    """検索の新しい情報のうち、両AIが採用と判断した点は、技術判断の記録に番号が残るまで残す。"""
+    import search_practices
+    report = search_practices.summary(history)
+    result = {f'search-practice:{row["id"]}': entry(
+        'manual', f'検索の新しい情報への対応（{row["topic"]}）', row['change'],
+        '原典を読んで反映し、技術判断の記録の updates にこの番号を残す', reason='adopted', evidence_at=row['date'], source_url=row['url'])
+        for row in report['open']}
+    if report['waiting']:
+        result['search-practices:pending'] = entry(
+            'auto', '検索の新しい情報の判断', f'増えた文のうち、両AIの判断が済んでいないものが{report["waiting"]}件ある',
+            '次の回で、試した時刻の古い順に判断する', reason='undecided', evidence_at=report['checked_at'])
+    return result
+
+
 def collect(history, now, extra=None):
     candidates = _latest_candidates(history)
     improvements = _improvements(history, candidates)
@@ -286,7 +301,7 @@ def collect(history, now, extra=None):
     improvements = {key: row for key, row in improvements.items()
                     if row['owner'] == 'owner' or key.replace('improvement:top-point-', 'top-point:') not in top_pages}
     items = {**_connections(history, now), **rounds, **improvements, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
-             **_releases(history), **_page_gaps(history, now), **top_pages, **_others(history, now), **(extra or {})}
+             **_releases(history), **_page_gaps(history, now), **top_pages, **_practices(history), **_others(history, now), **(extra or {})}
     return items, missed
 
 
@@ -325,6 +340,11 @@ def _resolution(history, key, now):
         import daily_top_pages
         state = next((point['state'] for point in daily_top_pages.points(history, now.date()) if point['id'] == name), None)
         return 'done' if state in ('applied', 'settled') else 'withdrawn'
+    if kind in ('search-practice', 'search-practices'):
+        import search_practices
+        if kind == 'search-practices':
+            return 'withdrawn' if search_practices.summary(history)['waiting'] else 'done'
+        return 'done' if any(row['id'] == name and row['state'] == 'done' for row in search_practices.points(history)) else 'withdrawn'
     if kind == 'sync':
         return 'done' if latest_sync(history).get('status') == '成功' else 'withdrawn'
     if kind == 'editorial':
