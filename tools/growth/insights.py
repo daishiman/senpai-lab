@@ -20,6 +20,7 @@ from knowledge import HISTORY, ROOT, form_tracking_start, save
 import connection_state
 from monitor_common import JST, due_time
 import daily_top_pages
+from daily_top_pages import EDITORIAL, REREVIEW
 import open_items
 from release import publication, unpublished_paths
 from recommendation_rows import merge_recommendations
@@ -516,6 +517,10 @@ def recommendation_id(candidate):
         return 'cta-home'
     if scope == daily_top_pages.SCOPE:
         return f'top-point-{candidate["point_id"]}'
+    if scope == EDITORIAL:
+        return f'{EDITORIAL}-{candidate["editorial_observed_on"]}'
+    if scope == REREVIEW:
+        return f'{REREVIEW}-{candidate["cycle_id"]}'
     if candidate.get('purpose') in ('brand-description', 'brand-source-check'):
         return ident('aio-brand', scope, candidate.get('path', ''), candidate['purpose'])
     if scope in ('aio', 'web'):
@@ -547,9 +552,8 @@ def week_end(day):
 
 
 COPY_FIELDS = ('description', 'intro', 'body', 'cta', 'faq')
-EDITORIAL = 'editorial'
 # 比べる数値がない変更。公開ページに載ったことを確かめた時点で確認が終わる。
-UNMEASURED = (daily_top_pages.SCOPE, EDITORIAL)
+UNMEASURED = daily_top_pages.DECIDED
 # 効果の確かめ方（まだ確かめられない理由・次の確認・確認する指標）。クリック率で比べない変更は、変更の種類（baseline の scope）ごとに決める。
 _REOBSERVE = ('変更前と同じ質問・検索語の観測がまだありません。', '変更前と同じ媒体・同じ質問や検索語の定点検索が取れると、自動で比べます。その媒体を取得できているかを確認します。',
               '同じ質問・検索語での公式サイトの掲載')
@@ -564,6 +568,7 @@ def recent_update_dates(records, end):
 
     自動の更新は本番で確認できた日（publication）から、手動の更新は更新日から数える。公開をまだ確かめていない更新は、変えた日から数える。
     変更した項目が分からない更新は、ページの全項目を変えたものとして扱う。手動の更新は fields で項目を示せる。
+    よくある質問の補足は、どの質問か分かるときは質問ごと（faq.<質問ID>）に分ける。
     """
     since = (end - timedelta(days=RECENT_UPDATE_DAYS)).isoformat()
     updates = []
@@ -574,7 +579,9 @@ def recent_update_dates(records, end):
         updated = str(datetime.fromisoformat(state['verified_at']).astimezone(JST).date()) if state.get('verified_at') else record.get('period_end', '')
         if updated >= since:
             before, after = record.get('before') or {}, record.get('after') or {}
-            updates.append((record['path'], updated, [field for field in COPY_FIELDS if after.get(field) != before.get(field)]))
+            question = (record.get('baseline') or {}).get('faq_id')
+            updates.append((record['path'], updated, [f'faq.{question}' if field == 'faq' and question else field
+                                                      for field in COPY_FIELDS if after.get(field) != before.get(field)]))
     for row in load(ROOT / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', []):
         if since <= row['date'] <= end.isoformat():
             updates.append((row['path'], row['date'], row.get('fields')))
@@ -594,6 +601,8 @@ def _automation(blocked, how):
         return 'semi', f'更新した直後のページです。更新の{RECENT_UPDATE_DAYS}日後までの定点観測がそろってから、次の改善を判定します。'
     if blocked == 'unpublished':
         return 'semi', '前の変更の公開をまだ確かめていないページです。公開を確かめてから、次の改善を判定します。'
+    if blocked == 'asked':
+        return 'semi', '提案した文が、本人の確認か、承認した文の編集での反映を待っています。結論が出るまで作り直しません。'
     if blocked == 'registration-wait':
         return 'semi', f'Google登録確認日の{REGISTRATION_OBSERVATION_DAYS}日後以降に、同じ条件で2回の有効な観測を取得します。その結果と現行の説明を照合して改善を判断します。'
     if blocked == 'owner':
@@ -671,12 +680,34 @@ def _point_item(signal, blocked):
                 impact=0.6, confidence=0.6, urgency=0.5, effort='small', automation=automation)
 
 
-def improvement_targets(opportunities, aio_signals, records, end, *, intro=False, unpublished=()):
+def _faq_item(signal, blocked):
+    """両AIが検収した、既存のよくある質問への補足。"""
+    automation, how = _automation(blocked, '公開済みの事実だけを使って1〜2文を提案し、別のAIの独立評価に合格した場合だけ反映します。')
+    return item(recommendation_id(signal), 'content', f'{signal["path"]} のよくある質問の回答を補足する', signal['gap'], how,
+                '補足文が公開ページに載ったこと', [f'検収した編集候補 {signal["editorial_observed_on"]}'],
+                impact=0.6, confidence=0.6, urgency=0.5, effort='small', automation=automation)
+
+
+def _rereview_item(signal, blocked):
+    """公開した後の再検討で、どちらかのAIが見直すと判断した変更。"""
+    automation, how = _automation(blocked, '見直す理由を資料にして1件提案し、別のAIの独立評価に合格した場合だけ反映します。変えないときも、別のAIが見送りを認めたときだけ終えます。')
+    return item(recommendation_id(signal), 'content', f'{signal["path"]} の公開した変更を見直す',
+                f'公開した後に検索の結果が変わり、再検討で見直すと判断しました。{plain("／".join(signal["reasons"].values()), limit=240)}', how,
+                '見直した結論（変更か見送り）', [f'公開した回 {signal["cycle_id"]}'],
+                impact=0.6, confidence=0.6, urgency=0.6, effort='small', automation=automation)
+
+
+def decided_signals(history, day):
+    """検索の観測がない日でも選べる、反映・見直しを決めた改善候補。"""
+    return [*daily_top_pages.signals(history, day), *open_items.faq_supplements(history), *open_items.rereviews(history)]
+
+
+def improvement_targets(opportunities, aio_signals, records, end, *, intro=False, unpublished=(), asked=()):
     """管理画面の推奨と自動改善が共有する改善候補を作る。
 
     opportunities は knowledge.analyze の比較結果、aio_signals は aio_observations.candidates などの観測と、上位10ページの反映点、
     records は改善記録（status.json）の一覧、end は判断する日。intro は冒頭の補足文も変えられる日次の改善で真にする。
-    unpublished は公開を確かめていない変更が残るページ。
+    unpublished は公開を確かめていない変更が残るページ、asked は本人の確認か編集での反映を待つ文がある施策ID。
     各候補は施策ID（id）・対象（scope・path・question_id）・実行種別（change）・実行可能性（executable・blocked）・
     更新直後で変えない項目（waiting_fields）と、管理画面に表示する推奨（recommendation）を持つ。
     source は効果測定の基準に使う元の観測で、公開文の生成には渡さない。
@@ -686,10 +717,15 @@ def improvement_targets(opportunities, aio_signals, records, end, *, intro=False
     for source in [*opportunities, *aio_signals]:
         scope, path = source['scope'], source['path']
         # トップページには補足文の枠がない。
+        waiting, question = recent.get(path, {}), source.get('faq_id')
         fields = (['cta'] if scope == 'ga4' else [source['field']] if scope == daily_top_pages.SCOPE
+                  # どの質問を変えたか分からない更新は、すべての質問の更新として待つ。
+                  else ['faq' if 'faq' in waiting else f'faq.{question}'] if question
+                  else source['fields'] if scope == REREVIEW
                   else ['description', 'intro'] if intro and path != '/' else ['description'])
-        waiting = recent.get(path, {})
-        blocked = ('not-allowed' if not IMPROVABLE_PATHS.fullmatch(path) else 'unpublished' if path in unpublished
+        # よくある質問の補足は、検収のときに対象のページと質問を公開ページと照合している。
+        blocked = ('asked' if recommendation_id(source) in asked
+                   else 'not-allowed' if not question and not IMPROVABLE_PATHS.fullmatch(path) else 'unpublished' if path in unpublished
                    else 'recent' if all(field in waiting for field in fields) else None)
         if blocked is None and scope == 'ga4':
             # 相談ボタンの文言は本人が決める。ほかの候補は止めない。
@@ -704,11 +740,11 @@ def improvement_targets(opportunities, aio_signals, records, end, *, intro=False
                 if len(observations) != 2 or not all(earliest <= (row.get('observed_on') or '') <= end.isoformat() for row in observations):
                     blocked = 'registration-wait'
             recommendation = _aio_item(source, blocked, end.isoformat())
-        elif scope == daily_top_pages.SCOPE:
-            recommendation = _point_item(source, blocked)
+        elif scope in DECIDED_ITEMS:
+            recommendation = DECIDED_ITEMS[scope](source, blocked)
         else:
             recommendation = _opportunity_item(source, blocked)
-        change = 'cta' if scope == 'ga4' else 'body' if fields == ['body'] else 'title-description'
+        change = 'cta' if scope == 'ga4' else 'faq' if question else 'body' if fields == ['body'] else 'title-description'
         target = {'id': recommendation['id'], 'scope': scope, 'path': path, 'question_id': source.get('question_id'),
                   'change': change, 'executable': blocked is None, 'blocked': blocked, 'waiting_fields': sorted(waiting)}
         recommendation.update({key: target[key] for key in ('scope', 'path', 'change', 'executable', 'blocked')})
@@ -717,6 +753,9 @@ def improvement_targets(opportunities, aio_signals, records, end, *, intro=False
             recommendation['waiting'] = {'until': until.isoformat(), 'reason': recommendation['how']}
         result.append({**target, 'source': source, 'recommendation': recommendation})
     return result
+
+
+DECIDED_ITEMS = {daily_top_pages.SCOPE: _point_item, EDITORIAL: _faq_item, REREVIEW: _rereview_item}
 
 
 def cloudflare_observation(history):
@@ -1296,8 +1335,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     week = week_end(end)
     index = visibility['index']
     signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
-    targets = (improvement_targets(analysis.get('opportunities', []), [*signals, *daily_top_pages.signals(history, day)], improvements, day,
-                                   intro=True, unpublished=unpublished_paths(history)) if daily_enabled
+    targets = (improvement_targets(analysis.get('opportunities', []), [*signals, *decided_signals(history, day)], improvements, day,
+                                   intro=True, unpublished=unpublished_paths(history), asked=open_items.owner_changes(history)) if daily_enabled
                else improvement_targets(analysis.get('opportunities', []), signals, improvements, week))
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end, collection_due(datetime.now(JST)))
     candidate_rows.extend(visitor_candidates(profile, configured))

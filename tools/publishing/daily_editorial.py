@@ -271,14 +271,25 @@ def complete_supplement(history, item, origin, verified_at):
     if record.get('status') != 'ready' or record.get('input_version') != source.get('input_version'):
         return
     proof = f'{origin}{item["path"]} の「{source["question"]}」の回答に、検収した補足が載ったことを照合'
-    action = history / 'operations' / f'action-{datetime.fromisoformat(verified_at):%Y-%m-%d-%H%M}-editorial-{day}.json'
-    action.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    write_json(action, {'recorded_at': verified_at, 'recommendation_id': 'daily-publication-review',
-                        'title': '日次発信の改善を本番で確認', 'status': 'completed', 'detail': proof, 'verification': proof,
-                        'editorial_observed_on': day, 'input_version': record.get('input_version', ''), 'editorial_status': 'published',
-                        'next_step': '公開後の検索表示・引用・相談の実績を引き続き確認する'})
+    _record_supplement(history, source, verified_at, title='日次発信の改善を本番で確認', status='completed', detail=proof, verification=proof,
+                       editorial_status='published', next_step='公開後の検索表示・引用・相談の実績を引き続き確認する')
     write_json(path, {**record, 'status': 'published', 'detail': proof, 'verified_at': verified_at, 'published_path': item['path'],
                       'published_text': item['after']['faq'][source['faq_id']]})
+
+
+def withdraw_supplement(history, source, detail, recorded_at):
+    """検討の回数に達した補足を、公開せずに終わった編集候補として閉じる。候補の版が変われば、別の候補として検討する。"""
+    _record_supplement(history, source, recorded_at, title='よくある質問の補足を見送り', status='withdrawn', detail=detail,
+                       verification=f'{source["path"]} の「{source["question"]}」への補足を、改善の記録で検討した結果', editorial_status='ready',
+                       next_step='同じ候補は繰り返さず、新しい発信から検収した候補を検討する')
+
+
+def _record_supplement(history, source, recorded_at, **fields):
+    day = source['editorial_observed_on']
+    action = history / 'operations' / f'action-{datetime.fromisoformat(recorded_at):%Y-%m-%d-%H%M}-editorial-{day}.json'
+    action.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_json(action, {'recorded_at': recorded_at, 'recommendation_id': 'daily-publication-review', 'editorial_observed_on': day,
+                        'input_version': source.get('input_version') or '', **fields})
 
 
 def review_day(folder, snapshot, candidates, pages, generator=None, *, previous=(), business=None, retry=False):

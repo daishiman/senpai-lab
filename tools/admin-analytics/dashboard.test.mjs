@@ -1067,12 +1067,12 @@ test('今日読んだ上位10ページは反映の結果を先に示し、外部
   const point = (state, field, change, extra = {}) => ({id:`p-${change}`, date:'2026-12-24', path:'/services/', field, change, reason:'公開済みの対応地域で説明できる', state, sites:['https://example.com/a'], reviewers:{Codex:'<img src=x onerror=1>', 'Claude Code':'相談先か分かる'}, ...extra});
   input.insights.aio.cycle = { top_pages: { date:'2026-12-24', sites:[{url:'https://example.com/a', observations:83, strengths:{Codex:'対象と地域が先に分かる <script>'}}, {url:'https://example.com/b', observations:50, strengths:{}}],
     unread:[{url:'https://example.com/x', reason:'取得できない'}],
-    open:[point('waiting','description','対応地域を説明文で示す'), point('waiting','site','流れの見出しを直す'), point('waiting','body','困りごとを具体的にする'), point('waiting','owner','題名を変える'), point('publishing','intro','準備を伝える')],
+    open:[point('waiting','description','対応地域を説明文で示す'), point('waiting','site','流れの見出しを直す'), point('waiting','body','困りごとを具体的にする'), point('waiting','owner','題名を変える'), point('publishing','intro','準備を伝える'), point('asking','body','費用の決め方を伝える')],
     closed:[point('applied','intro','無料相談の内容を伝える'), point('declined','intro','見送った提案')],
     dropped:[{path:'/', change:'補助金を案内する', state:'unfit', reviewers:{Codex:'自社にない'}}] } };
   const html = page(input, 'search');
-  assert.match(html, /2026-12-24に2件を読みました。HPに反映 1件・反映待ち 5件/);
-  for (const text of ['次の改善で反映', '改修が必要', '本人の確認が必要', '（本文・途中の見出し）', '公開の確認待ち', '改善で検討し見送り', '両AIとも合わないと判断', '読めなかったページ 1件', '原文で確かめられた説明はありません']) assert.ok(html.includes(text), text);
+  assert.match(html, /2026-12-24に2件を読みました。HPに反映 1件・反映待ち 6件/);
+  for (const text of ['次の改善で反映', '本人の確認・編集での反映待ち', '改修が必要', '本人の確認が必要', '（本文・途中の見出し）', '公開の確認待ち', '改善で検討し見送り', '両AIとも合わないと判断', '読めなかったページ 1件', '原文で確かめられた説明はありません']) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /<img src=x|示す <script>|分かる <script>/);
   assert.ok(html.indexOf('id="top-pages"') < html.indexOf('id="ranking-pages"'));
   delete input.insights.aio.cycle.top_pages;
@@ -1118,6 +1118,7 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
     improvementRecord('2026-11-24', { effect: { scope:'aio', observation_end:'2026-12-14', observation:{ provider:'google', target_cited:false } } }),
     improvementRecord('2026-11-17', { effect:null, next_evaluation:'2026-12-08', baseline:{ scope:'top-page' }, place:'services.workflows.concern', before:{ body:'前の<b>文' }, before_display:{ title:'題名', description:'説明' }, after:{ body:'後の文' } }),
     improvementRecord('2026-11-10', { effect:null, next_evaluation:'2026-12-01', baseline:{ scope:'editorial' }, before:{}, after:{ faq:'回答に足した一文' } }),
+    improvementRecord('2026-11-03', { effect:null, next_evaluation:'2026-11-24', baseline:{ scope:'rereview' } }),
   ];
   const cards = page(input, 'improvements').split('<article class="improvement">').slice(1);
   assert.doesNotMatch(cards[0], /後続の更新/);
@@ -1130,6 +1131,7 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
   assert.match(cards[4], /変えた箇所 <code>services\.workflows\.concern<\/code>[\s\S]*<h4>変更後<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>後の文<\/dd><\/div><\/dl><h4>変更前<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>前の&lt;b&gt;文<\/dd><\/div><\/dl>/);
   assert.match(cards[5], /数値では比べません（公開ページに載ったことで確かめます）/);
   assert.match(cards[5], /<dt>よくある質問の補足<\/dt><dd>回答に足した一文<\/dd>/);
+  assert.match(cards[6], /数値では比べません/);
 });
 
 test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {

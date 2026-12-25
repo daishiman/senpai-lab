@@ -27,14 +27,12 @@ sys.path.insert(0, str(ROOT / "tools/growth"))
 from 公開前チェック import Page, required_routes, verify
 from 日次レポート import reporting_dates
 from 週次レポート import SEARCH, SEARCH_AI, SEARCH_QUERIES
-from operating_schedule import COLLECT_TIME, last_search_run
+from operating_schedule import COLLECT_TIME, WORK_LIMIT, last_search_run
 
 # browser_check が旧版の出力を識別するための目印。
 STALE_BUILD = "ソースが更新され再生成待ち"
 
 SEARCH_JOBS = {"search-round": "定点検索", "search-retry": "取り直し"}
-# 1回の処理と、終わらない作業を待つ上限。どちらも次の回が始まる前に知らせる。
-SEARCH_LIMIT = timedelta(hours=4)
 # 回ごとに終わるはずの作業。片方のAIが使えないときの判断待ち（open_items.AI_WAIT）だけは、決めた引き継ぎなので停止に数えない。
 ROUND_WORK = ("round", "evaluation", "release", "sync")
 
@@ -221,7 +219,7 @@ def search_check(now, running):
                 running.pop(key, None)
         if active:
             started = min(datetime.fromisoformat(running.setdefault(key, now.isoformat())) for key in active)
-            if now - started > SEARCH_LIMIT:
+            if now - started > WORK_LIMIT:
                 return Check("search", label, "fail", "検索・評価の処理が4時間以上実行中")
             return Check("search", label, "running", f"{SEARCH_JOBS[active[0]]}を実行中")
         # 終了コードは一部の媒体の未取得でも0にならない。動いたかどうかは、毎回の最後に書く台帳の時刻で見る。
@@ -235,7 +233,11 @@ def search_check(now, running):
             return Check("search", label, "fail", f"{due:%m/%d %H:%M}の処理の記録がありません（最終 {updated:%m/%d %H:%M}）")
         stalled = [row["title"] for row in ledger["open"]
                    if row["owner"] == "auto" and row["key"].split(":")[0] in ROUND_WORK and row.get("reason_code") != AI_WAIT
-                   and updated - datetime.fromisoformat(row["first_seen"]) > SEARCH_LIMIT]
+                   and updated - datetime.fromisoformat(row["first_seen"]) > WORK_LIMIT]
+        # 作業場所が止まると、どの変更も反映できない。ほかの手動の項目とは分けて、必要な操作を知らせる。
+        blocked = [f'{row["title"]}。{row["next_action"]}' for row in ledger["open"] if row["key"].split(":")[0] == "workspace"]
+        if blocked:
+            return Check("search", label, "fail", "／".join(blocked))
         if stalled:
             return Check("search", label, "fail", f"4時間以上終わらない作業 {len(stalled)}件（{'、'.join(stalled[:3])}）")
         counts = {name: sum(row["owner"] == owner for row in ledger["open"]) for owner, name in (("owner", "本人の操作待ち"), ("auto", "継続中"), ("manual", "手動対応の候補"))}

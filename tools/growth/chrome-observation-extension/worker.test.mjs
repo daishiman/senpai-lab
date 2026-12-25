@@ -115,7 +115,7 @@ test('検索とAIモードはシークレットの窓、AIの4媒体は通常タ
   assert.doesNotMatch(worker, /chrome\.cookies/);
 });
 
-test('決めたログイン状態を確認できない画面には質問を送らず、途中で変わった回答も採用しない', async () => {
+test('媒体の条件と違うログイン状態の画面には質問を送らず、途中で変わった回答も採用しない', async () => {
   for (const [provider, signedOut, message] of [
     ...ACCOUNT_PROVIDERS.map(provider => [provider, true, SIGN_IN_REQUIRED]), ['google-ai-mode', false, SIGNED_OUT_UNCONFIRMED],
   ]) {

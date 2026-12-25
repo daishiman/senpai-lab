@@ -276,6 +276,18 @@ class DailyTopPagesTest(unittest.TestCase):
         self.improvement('2026-12-25-07', 'updated')
         self.assertEqual(self.state(), ['declined'])
 
+    def test_point_used_in_a_sentence_waiting_for_the_owner_is_not_offered_again(self):
+        self.review(self.judge({'codex': [point()]}))
+        self.improvement('2026-12-25-07', 'pending', used=['20261224-1'])
+        self.assertEqual(self.state(), ['asking'])
+        self.assertEqual(t.points_for(self.history, '/services/', NOW.date()), [])
+        item = {row['key']: row for row in open_items.update(self.history, NOW)['open']}['top-point:20261224-1']
+        self.assertEqual((item['owner'], item['reason_code']), ('wait', 'asking'))
+        # 使わずに判断待ちで終わった回は、検討した回数に数えない。
+        for name in ('2026-12-25-07', '2026-12-25-13', '2026-12-25-19'):
+            self.improvement(name, 'pending')
+        self.assertEqual(self.state(), ['waiting'])
+
     def test_next_day_closes_only_what_both_find_on_the_page(self):
         self.review(self.judge({'codex': [point(field='site')]}))
         tomorrow = NOW + timedelta(days=1)

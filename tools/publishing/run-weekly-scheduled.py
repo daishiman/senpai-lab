@@ -19,11 +19,13 @@ from monitor_common import PRIVATE, write_json
 from reconcile import JST
 from ai_review import included_allowance
 import article_queue
-from open_items import WORKSPACE_FILE, latest_sync
-from operating_schedule import SEARCH_HOURS, cycle_key, cycle_folder, lock_wait_seconds
+import site_text
+from connection_state import moment
+from open_items import WORKSPACE_FILES, latest_sync
+from operating_schedule import SEARCH_HOURS, WORK_LIMIT, cycle_key, cycle_folder, lock_wait_seconds
 from owner_interview import fingerprint
-from publish_data import restore_interrupted
-from release import CHECK_LIMIT, DAILY_FILES, REPO, SEO_FILE, approval_of, daily_file, deployment_ready, require_reviewed_text, require_release_authorizations, release_authorization_guard, settle_pending
+from publish_data import restore_interrupted, workspace_name
+from release import CHECK_LIMIT, DAILY_FILES, REPO, SEO_FILE, SUPERSEDED, approval_of, daily_file, deployment_ready, require_reviewed_text, require_release_authorizations, release_authorization_guard, settle_pending
 from run import acquire
 
 ORIGIN = 'https://senpai-lab.com'
@@ -31,8 +33,16 @@ ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.S
 PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
 
 
-class ChecksFailed(ValueError):
-    """必須CIの不合格。"""
+class Waiting(ValueError):
+    """検査・本番の反映・管理画面の同期を待っている状態。失敗には数えない。"""
+
+
+def temporary(error):
+    """通信の失敗か、ほかの処理との重なりか。人が操作しなくても、後の実行で進む。"""
+    if isinstance(error, subprocess.CalledProcessError):
+        # 手元のGitの失敗は、待っても変わらない。
+        return error.cmd[0] != 'git' or error.cmd[1] in ('push', 'fetch')
+    return isinstance(error, (OSError, subprocess.SubprocessError))
 
 
 # CI・本番を待つ秒数の下限。評価の前と次の定点の直前は、済んでいるかだけを確かめる。
@@ -50,6 +60,25 @@ def exclusive():
 
 def command(*args, timeout=120):
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=timeout).strip()
+
+
+def reachable():
+    """GitHubへ届き、認証も通るか。"""
+    try:
+        command('gh', 'api', f'repos/{REPO}', '--jq', '.full_name')
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def accepted(action, *args):
+    """GitHubへの操作。GitHubへ届くのに断られたときは、通信の失敗と分けて知らせる。"""
+    try:
+        return command(*args)
+    except subprocess.CalledProcessError:
+        if not reachable():
+            raise
+        raise ValueError(f'GitHubが{action}を受け付けません') from None
 
 
 def committed(revision, file):
@@ -154,11 +183,13 @@ def require_reviewed_commit(history, record, commit):
 
 
 def failed_checks(checks):
-    """不合格の検査の名前。gh は不合格があると終了コード1で同じ一覧を返すので、失敗したときの出力も読む。"""
+    """不合格の検査の名前。gh は不合格があると終了コード1で同じ一覧を返すので、失敗したときの出力も読む。一覧がなければ None。"""
     try:
         table = command(*checks)
     except subprocess.CalledProcessError as error:
-        table = error.output or ''
+        table = error.output
+    if not table:
+        return None
     rows = (line.split('\t') for line in table.splitlines())
     return sorted(row[0] for row in rows if len(row) > 1 and row[1] == 'fail')
 
@@ -168,11 +199,15 @@ def require_checks(pr, timeout):
     checks = ('gh', 'pr', 'checks', pr, '--repo', REPO, '--required')
     try:
         command(*checks, '--watch', '--interval', '15', timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Waiting('必須CIの実行中です') from None
     except subprocess.CalledProcessError:
         failed = failed_checks(checks)
-        if not failed:
-            raise
-        raise ChecksFailed(f'必須CIが不合格（{"、".join(failed)}）') from None
+        if failed:
+            raise ValueError(f'必須CIが不合格（{"、".join(failed)}）') from None
+        if failed is None and reachable():
+            raise ValueError('必須CIの結果がありません') from None
+        raise
 
 
 def push_daily_commit(record_path, record, day, branch, commit, file):
@@ -183,15 +218,15 @@ def push_daily_commit(record_path, record, day, branch, commit, file):
     if not deployment_ready(record['origin']):
         raise ValueError('公開CI/CD・独自ドメインの接続待ちです')
     with release_authorization_guard(ROOT / 'knowledge/local', record, day, [file]):
-        command('git', 'push', 'origin', branch)
+        accepted('変更の送信', 'git', 'push', 'origin', branch)
         existing = json.loads(command('gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch, '--base', 'main', '--json', 'url,headRefOid,state'))
         if existing:
             if len(existing) != 1 or existing[0]['headRefOid'] != commit:
                 raise ValueError('再送するPRが一致しません')
             pr = existing[0]['url']
         else:
-            pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
-                         '--title', '日次の検索改善', '--body', '検証済みの変更をCIの合格後に統合します。')
+            pr = accepted('PRの作成', 'gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
+                          '--title', '日次の検索改善', '--body', '検証済みの変更をCIの合格後に統合します。')
     record.update(status='submitted', pr=pr)
     write_json(record_path, record)
 
@@ -220,7 +255,7 @@ def merge_daily_pr(record_path, wait=None):
     pr = record.get('pr')
     if not isinstance(pr, str) or not re.fullmatch(r'https://github\.com/daishiman/senpai-lab/pull/\d+', pr):
         raise ValueError('日次改善のPRを確認してください')
-    fields = 'state,headRefOid,headRefName,baseRefName,files,mergedAt'
+    fields = 'state,headRefOid,headRefName,baseRefName,files,mergedAt,mergeable,mergeCommit'
     info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
     if info.get('state') == 'CLOSED' and info.get('headRefName') == branch:
         # 統合せずに閉じたPRは公開されない。再開を続けず、ページを改善の候補へ戻す。
@@ -235,17 +270,34 @@ def merge_daily_pr(record_path, wait=None):
         if info['state'] == 'OPEN':
             require_reviewed_commit(ROOT / 'knowledge/local', record, commit)
             require_release_authorizations(ROOT / 'knowledge/local', record, day, [file])
+            if info.get('mergeable') == 'CONFLICTING':
+                raise ValueError('mainの別の変更と競合しているため、統合できません')
         require_checks(pr, wait or max(GLANCE, min(1200, patience())))
-        record.pop('check_failures', None)
     if info['state'] == 'OPEN':
         with release_authorization_guard(ROOT / 'knowledge/local', record, day, [file]):
-            command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
+            accepted('統合', 'gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
         info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
     if info['state'] != 'MERGED' or not info.get('mergedAt'):
         raise ValueError('日次改善のCI合格後の統合を確認できません')
-    record.update(mergedAt=info['mergedAt'], detail='日次改善をmainへ統合済み。本番反映の確認待ち。')
+    if not record.get('mergedAt'):
+        record.pop('check_failures', None)  # 統合できたため、統合前の失敗は数え終える。
+    record.update(mergedAt=info['mergedAt'], mergeCommit=(info.get('mergeCommit') or {}).get('oid'), detail='日次改善をmainへ統合済み。本番反映の確認待ち。')
     write_json(record_path, record)
     verify_daily_publication(record_path, record, wait)
+
+
+def replaced_later(record, item):
+    """統合した後に別の編集が同じ文を置き換え、本番もその編集のとおりになったか。確かめたmainの版を返し、確かめられなければ None。"""
+    from improve import replaced_by
+    try:
+        command('git', 'fetch', 'origin', 'main')
+        head = command('git', 'rev-parse', 'origin/main')
+        # 自分の統合を含むmainだけを、後の編集とみなす。
+        command('git', 'merge-base', '--is-ancestor', record['mergeCommit'], head)
+        current = site_text.current_copy(committed(head, daily_file(record)), item)
+        return head if replaced_by(item, record['origin'], current) else None
+    except ERRORS:
+        return None
 
 
 def verify_daily_publication(record_path, record, wait=None):
@@ -266,7 +318,16 @@ def verify_daily_publication(record_path, record, wait=None):
         deadline = monotonic() + (wait or max(GLANCE, min(900, patience())))
         while not published_change(item, origin):
             if monotonic() >= deadline:
-                raise ValueError('main統合済み。本番反映の再確認待ちです')
+                if head := replaced_later(record, item):
+                    record.pop('check_failures', None)
+                    record.update(detail='統合した後の編集で文が置き換わったため、この変更の公開を終えました。',
+                                  resolution={'status': SUPERSEDED, 'checked_at': datetime.now(JST).isoformat(), 'commit': head})
+                    write_json(record_path, record)
+                    return
+                merged = moment(record.get('mergedAt'))
+                if merged is not None and datetime.now(JST) - merged > WORK_LIMIT:
+                    raise ValueError('mainへ統合した文が本番にありません')
+                raise Waiting('main統合済み。本番反映の再確認待ちです')
             sleep(15)
         verified = datetime.now(JST).isoformat()
         write_json(publication, {**evidence, 'verified_at': verified})
@@ -279,6 +340,7 @@ def record_publication(record_path, record, item, evidence, verified):
     from daily_editorial import complete_supplement
     from search_cycle import sync_dashboard, save_cycle_status
     history, day, origin, identifier = ROOT / 'knowledge/local', record['date'], record['origin'], daily_identifier(record)
+    record.pop('check_failures', None)
     record.update(status='published', detail='CI合格後に統合し、独自ドメインの変更内容を確認しました。', verified_at=verified, admin_synced=False)
     publication_record = history / 'search-cycle' / 'publication' / f'{identifier}.json'
     publication_record.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -294,7 +356,7 @@ def record_publication(record_path, record, item, evidence, verified):
     write_json(record_path, record)
     _, synced = sync_dashboard(ROOT, history, PRIVATE, origin, datetime.now(JST))
     if not synced:
-        raise ValueError('日次改善は公開済み。管理画面の同期を再試行します')
+        raise Waiting('日次改善は公開済み。管理画面の同期を再試行します')
     record['admin_synced'] = True
     write_json(record_path, record)
     # 送った一覧にはこの公開がまだ未完了として載っているため、完了を記録した後の一覧で送り直す。失敗は同期の記録に残り、同期だけを再試行する。
@@ -335,18 +397,19 @@ def reviewed_change(history, file):
 
 
 def undo_unreviewed(history, changes):
-    """強制停止で残った、まだ検収していない書きかけの1ファイルだけを元へ戻す。評価は次の実行でやり直す。"""
-    found = re.fullmatch(r'M (\S+)', changes)
-    if not found:
+    """強制停止で残った、まだ検収していない書きかけの1ファイルと、一緒に保存した画像だけを元へ戻す。評価は次の実行でやり直す。"""
+    rows = [re.fullmatch(r' ?(M|\?\?) (\S+)', line) for line in changes.splitlines()]
+    if not all(rows):
         return False
-    path = ROOT / found[1]
-    if path.suffix != '.json':
-        return False
-    version = fingerprint(json.loads(path.read_text(encoding='utf-8')))
-    reviewed = (load(status) for kind in ('improvements', 'readings') for status in (history.parent / kind).glob('*/status.json'))
-    if any(row.get('status') == 'updated' and row.get('output_version') == version for row in reviewed):
-        return False
-    return restore_interrupted(ROOT, PRIVATE, found[1], lambda file: committed('HEAD', file))
+    changed, untracked = ([row[2] for row in rows if row[1] == kind] for kind in ('M', '??'))
+    for path in (ROOT / name for name in changed):
+        if path.suffix != '.json':
+            return False
+        version = fingerprint(json.loads(path.read_text(encoding='utf-8')))
+        reviewed = (load(status) for kind in ('improvements', 'readings') for status in (history.parent / kind).glob('*/status.json'))
+        if any(row.get('status') == 'updated' and row.get('output_version') == version for row in reviewed):
+            return False
+    return restore_interrupted(ROOT, PRIVATE, changed, untracked, lambda file: committed('HEAD', file))
 
 
 def recover_daily_branch(history):
@@ -362,7 +425,7 @@ def recover_daily_branch(history):
     else:
         match = re.fullmatch(r'feat/daily-(\d{4}-\d{2}-\d{2}(?:-\d{2})?)', branch)
         if not match:
-            raise ValueError('日次公開用の作業状態を確認してください')
+            raise ValueError('公開用の作業状態を確認してください')
         path = history / f'{match[1]}-daily.json'
         record = json.loads(path.read_text())
     identifier = daily_identifier(record)
@@ -402,21 +465,24 @@ def recover_daily_branch(history):
 
 
 def resume_workspace(history):
-    """作業場所に残った変更を片づける。確かめられない変更は触らず、反映が止まっていることを記録する。"""
-    path = history.parent / WORKSPACE_FILE
+    """作業場所に残った変更を片づける。確かめられない変更は触らず、反映が止まっていることを作業場所ごとに記録する。"""
+    path = history.parent / 'search-cycle' / WORKSPACE_FILES.replace('*', workspace_name(ROOT))
     try:
         recover_daily_branch(history)
     except ValueError as error:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        write_json(path, {'status': 'blocked', 'recorded_at': datetime.now(JST).isoformat(), 'detail': str(error)[:160],
+        write_json(path, {'status': 'blocked', 'checkout': ROOT.name, 'recorded_at': datetime.now(JST).isoformat(), 'detail': str(error)[:160],
                           'changes': command('git', 'status', '--porcelain').splitlines()[:10]})
         raise
     if load(path).get('status') == 'blocked':
-        write_json(path, {'status': 'clear', 'recorded_at': datetime.now(JST).isoformat()})
+        write_json(path, {'status': 'clear', 'checkout': ROOT.name, 'recorded_at': datetime.now(JST).isoformat()})
 
 
 def attempt(title, action, record_path=None):
-    """1件の失敗を記録して先へ進む。成否だけを返す。"""
+    """1件の失敗を記録して先へ進む。成否だけを返す。
+
+    同じ理由の失敗が続けば、手動の対応へ切り替える。切り替えた後も毎回試すため、状況が解ければ次の実行で進む。
+    """
     try:
         action()
         return True
@@ -424,14 +490,20 @@ def attempt(title, action, record_path=None):
         reason = f'{type(error).__name__}: {str(error)[:160]}'
         print(f'公開の再開（{title}）を次の実行に続けます。{reason}', file=sys.stderr)
         if record_path and (record := load(record_path)):
-            detail = f'公開を再開できませんでした（{reason}）。次の実行で続けます。'
-            if isinstance(error, ChecksFailed):
-                before = record.get('check_failures') or {}
-                count = before.get('count', 0) + 1 if before.get('reason') == str(error) else 1
-                record['check_failures'] = {'reason': str(error), 'count': count}
+            detail, before = f'公開を再開できませんでした（{reason}）。次の実行で続けます。', record.get('check_failures') or {}
+            if isinstance(error, Waiting):
+                record.pop('check_failures', None)
+            elif temporary(error):
+                if before.get('count', 0) >= CHECK_LIMIT:
+                    detail = record.get('detail')  # 通信の失敗で、手動の対応の案内を消さない。
+            else:
+                failure = str(error)[:160] or type(error).__name__
+                count = before.get('count', 0) + 1 if before.get('reason') == failure else 1
+                record['check_failures'] = {'reason': failure, 'count': count}
                 if count >= CHECK_LIMIT:
-                    detail = (f'手動の対応が必要です。{error}が{count}回続きました。{record.get("pr")} の検査を合格させるか、PRを閉じてください。'
-                              '閉じると公開せずに終了し、ページは改善の候補に戻ります。')
+                    detail = f'手動の対応が必要です。「{failure}」が{count}回続きました。'
+                    if record.get('pr') and not record.get('mergedAt'):
+                        detail += f'{record["pr"]} を直すか、PRを閉じてください。閉じると公開せずに終了し、ページは改善の候補に戻ります。'
             write_json(record_path, {**record, 'detail': detail, 'failed_at': datetime.now(JST).isoformat()})
         return False
 
@@ -515,9 +587,9 @@ def main():
         if args.daily:
             daily_publication(args.slot, prepare=args.prepare)
             return 0
-        with exclusive():
-            synchronize()
         history = ROOT / 'knowledge/local/releases'
+        if failed := prepare_workspace(history):
+            raise ValueError(f'読みものの作業場所を整えられません（{"、".join(failed)}）')
         # 前回CIの待機中にMacが中断された場合も、記事PRを一度だけ扱う。
         day = datetime.now(JST).date()
         records = sorted(history.glob('????-??-??.json'))

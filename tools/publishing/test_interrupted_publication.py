@@ -1,7 +1,9 @@
 """公開の途中で止まった場合の再開を、実際のGitの作業場所と、本当に止めたプロセスで確かめる。"""
 from contextlib import nullcontext
+from datetime import timedelta
 import fcntl
 import importlib.util
+import itertools
 import json
 from pathlib import Path
 import subprocess
@@ -44,7 +46,13 @@ if stage == 'written':
 publishing.subprocess.run = stop if stage == 'checking' else build
 publishing.subprocess.check_output = lambda *args, **kwargs: 'f'
 path = root / file
-publishing.publish_data(path, json.loads(path.read_text()), updated, private / 'run')
+images = [root / name for name in sys.argv[7:]]
+def fetch_images():
+    for image in images:
+        image.write_bytes(b'jpeg')
+    if stage == 'fetched':
+        stop()
+publishing.publish_data(path, json.loads(path.read_text()), updated, private / 'run', images=images, fetch_images=fetch_images)
 stop()
 '''
 
@@ -61,12 +69,18 @@ class InterruptedPublicationTest(unittest.TestCase):
         self.seo.parent.mkdir(parents=True)
         self.original = '{\n  "/": {"title": "題名"}\n}\n'
         self.seo.write_text(self.original)
+        self.readings, self.thumbnails = self.seo.with_name('weekly-readings.json'), self.seo.parent.parent / 'assets/youtube'
+        self.readings.write_text('[]\n')
+        self.thumbnails.mkdir(parents=True)
+        (self.thumbnails / 'old.jpg').write_bytes(b'old')
         (self.base / 'site/package.json').write_text('{"volta": {"node": "24", "npm": "11"}}')
         (self.base / '.gitignore').write_bytes((Path(__file__).resolve().parents[2] / '.gitignore').read_bytes())
         self.releases = self.base / 'knowledge/local/releases'
         self.releases.mkdir(parents=True)
         self.history = self.releases.parent
-        for name, value in (('ROOT', self.base), ('PRIVATE', self.private), ('synchronize', lambda: None), ('prepare_pages', lambda: None)):
+        for name, value in (('ROOT', self.base), ('PRIVATE', self.private), ('synchronize', lambda: None), ('prepare_pages', lambda: None),
+                            # 公開設定の確認は GitHub へ問い合わせるため、すべてのテストで差し替える。
+                            ('deployment_ready', lambda origin: True)):
             self.enterContext(patch.object(weekly, name, value))
         self.git('init', '-q', '-b', 'main')
         self.git('config', 'user.name', 'Test')
@@ -78,12 +92,14 @@ class InterruptedPublicationTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(['git', *args], cwd=self.base, text=True).strip()
 
-    def interrupt(self, stage):
+    def interrupt(self, stage, *images, path=None, updated=None):
+        path, updated = path or self.seo, updated or self.updated
+        before = path.read_text()
         child = subprocess.run([sys.executable, '-B', '-c', CHILD, str(Path(publishing.__file__).parent), str(self.base), str(self.private), stage,
-                                weekly.SEO_FILE, json.dumps(self.updated)], capture_output=True, text=True, timeout=30)
+                                str(path.relative_to(self.base)), json.dumps(updated), *images], capture_output=True, text=True, timeout=30)
         self.assertEqual(child.returncode, 9, child.stderr)
-        self.assertEqual(json.loads(self.seo.read_text()), self.updated)
-        self.assertEqual(self.git('status', '--porcelain'), f'M {weekly.SEO_FILE}')
+        self.assertEqual(path.read_text() == before, stage == 'fetched')
+        self.assertTrue(self.git('status', '--porcelain'))
 
     def improvement(self, **fields):
         path = self.history / 'improvements' / self.NAME / 'status.json'
@@ -93,7 +109,9 @@ class InterruptedPublicationTest(unittest.TestCase):
 
     def blocked(self):
         now = weekly.datetime.now(weekly.JST)
-        return next((row for row in open_items.update(self.history, now)['open'] if row['key'] == 'workspace'), None)
+        rows = [row for row in open_items.update(self.history, now)['open'] if row['key'].startswith('workspace:')]
+        self.assertLessEqual(len(rows), 1)
+        return rows[0] if rows else None
 
     def test_an_unreviewed_write_is_undone_and_evaluated_again_wherever_it_stopped(self):
         actual = subprocess.run
@@ -123,7 +141,7 @@ class InterruptedPublicationTest(unittest.TestCase):
 
     def test_other_changes_are_never_undone_and_stay_in_the_ledger_until_resolved(self):
         other = self.base / 'site/note.txt'
-        record = self.private / publishing.PREPARING
+        record = publishing.preparing_file(self.private, self.base)
 
         def edited():
             self.seo.write_text(self.seo.read_text() + ' ')
@@ -145,7 +163,7 @@ class InterruptedPublicationTest(unittest.TestCase):
                         weekly.resume_workspace(self.releases)
                 self.assertEqual(self.seo.read_text(), before)
                 item = self.blocked()
-                self.assertEqual((item['title'], item['owner']), ('作業場所に出どころ不明の変更があり反映が止まっている', 'manual'))
+                self.assertEqual((item['title'], item['owner']), ('作業場所（repo）に出どころ不明の変更があり反映が止まっている', 'manual'))
                 self.assertIn(weekly.SEO_FILE, item['detail'])
                 self.assertEqual(other.is_file(), name == '別のファイルも変更')
                 # 人が片づけた後の実行で、台帳から消える。
@@ -171,7 +189,7 @@ class InterruptedPublicationTest(unittest.TestCase):
             with self.assertRaises(BlockingIOError):
                 weekly.resume_workspace(self.releases)
         self.assertEqual(json.loads(self.seo.read_text()), self.updated)
-        self.assertFalse((self.history / open_items.WORKSPACE_FILE).exists())
+        self.assertIsNone(self.blocked())
 
     def test_resuming_needs_the_reviewed_version_file_and_approval(self):
         """同じ内容のファイルでも、検収した版・対象・承認のどれかが違えば再開しない。"""
@@ -256,6 +274,163 @@ class InterruptedPublicationTest(unittest.TestCase):
         self.assertIn('pull/99', record['detail'])
         self.assertIn('PRを閉じて', record['detail'])
         self.assertIn('手動の対応が必要です', open_items.collect(self.history, weekly.datetime.now(weekly.JST), {})[0][f'release:{self.NAME}']['detail'])
+
+    def resume(self, info, live=False, **answers):
+        """GitHubの応答を決めて、公開の続きを1回動かす。answers は操作ごとの失敗（fail）か時間切れ（slow）。"""
+        import improve
+
+        def answer(args):
+            kind = 'push' if 'push' in args else 'api' if args[1] == 'api' else 'watch' if '--watch' in args else args[2]
+            if answers.get(kind) == 'fail':
+                raise subprocess.CalledProcessError(1, args)
+            if answers.get(kind) == 'slow':
+                raise subprocess.TimeoutExpired(args, 1)
+            if kind == 'merge':
+                info.update(state='MERGED', mergedAt=weekly.datetime.now(weekly.JST).isoformat(), mergeCommit={'oid': 'x'})
+            return {'view': json.dumps(info), 'list': '[]', 'create': 'https://github.com/daishiman/senpai-lab/pull/99'}.get(kind, '')
+        with patch.object(weekly, 'require_release_authorizations'), patch.object(weekly, 'release_authorization_guard', side_effect=lambda *_: nullcontext()), \
+                patch.object(weekly, 'monotonic', side_effect=itertools.count(0, 10000)), patch.object(improve, 'published_change', return_value=live), \
+                patch.object(search_cycle, 'sync_dashboard', return_value=({}, True)), self.github(answer):
+            weekly.resume_publications(self.releases)
+        record = json.loads((self.releases / f'{self.NAME}-daily.json').read_text())
+        return record, open_items.collect(self.history, weekly.datetime.now(weekly.JST), {})[0].get(f'release:{self.NAME}')
+
+    def stops_and_recovers(self, reason, info, status='submitted', **answers):
+        """同じ理由で続けて止まれば手動へ切り替わり、状況が解ければ、記録を直さなくても最後まで進む。"""
+        path = self.releases / f'{self.NAME}-daily.json'
+        path.write_text(json.dumps({**json.loads(path.read_text()), 'status': status}))
+        for count in range(1, release.CHECK_LIMIT + 1):
+            record, item = self.resume(dict(info), **answers)
+            self.assertEqual(record['check_failures'], {'reason': reason, 'count': count})
+            self.assertEqual(item['owner'], 'manual' if count == release.CHECK_LIMIT else 'auto')
+        self.assertIn(reason, item['detail'])
+        # 通信できない回は失敗に数えず、手動の対応の案内も消さない。
+        lost, same = self.resume(dict(info), view='fail', push='fail', api='fail')
+        self.assertEqual((lost['check_failures'], same['owner'], same['detail']), (record['check_failures'], 'manual', item['detail']))
+        info.pop('mergeable', None)
+        record, item = self.resume(info, live=True)
+        self.assertEqual((record['status'], record['admin_synced'], item), ('published', True, None))
+        self.assertNotIn('check_failures', record)
+
+    def test_a_conflict_with_main_becomes_manual_and_recovers(self):
+        self.stops_and_recovers('mainの別の変更と競合しているため、統合できません', {**self.submitted()[1], 'mergeable': 'CONFLICTING'})
+
+    def test_a_refused_push_becomes_manual_and_recovers(self):
+        self.stops_and_recovers('GitHubが変更の送信を受け付けません', self.submitted()[1], status='awaiting_push', push='fail')
+
+    def test_a_refused_request_becomes_manual_and_recovers(self):
+        self.stops_and_recovers('GitHubがPRの作成を受け付けません', self.submitted()[1], status='awaiting_push', create='fail')
+
+    def test_a_refused_merge_becomes_manual_and_recovers(self):
+        self.stops_and_recovers('GitHubが統合を受け付けません', self.submitted()[1], merge='fail')
+
+    def test_waiting_and_lost_connections_never_become_manual(self):
+        _, info = self.submitted()
+        for answers in (dict(watch='slow'), dict(view='fail'), dict(view='slow'), dict(watch='fail', checks='fail', api='fail'), dict(merge='fail', api='fail')):
+            with self.subTest(answers=answers):
+                for _ in range(release.CHECK_LIMIT + 1):
+                    record, item = self.resume(dict(info), **answers)
+                self.assertNotIn('check_failures', record)
+                self.assertEqual(item['owner'], 'auto')
+        # 検査を待つ状態に戻れば、それまでの失敗は数え終える。
+        for _ in range(release.CHECK_LIMIT):
+            record, item = self.resume({**info, 'mergeable': 'CONFLICTING'})
+        self.assertEqual(item['owner'], 'manual')
+        record, item = self.resume(dict(info), watch='slow')
+        self.assertEqual((record.get('check_failures'), item['owner']), (None, 'auto'))
+
+    def test_a_merged_change_is_waited_for_and_then_becomes_manual(self):
+        _, info = self.submitted()
+        def merged(**ago):
+            return {**info, 'state': 'MERGED', 'mergedAt': (weekly.datetime.now(weekly.JST) - timedelta(**ago)).isoformat()}
+        for _ in range(release.CHECK_LIMIT + 1):
+            record, item = self.resume(merged(hours=3))
+        self.assertEqual((record.get('check_failures'), item['owner']), (None, 'auto'))
+        for count in range(1, release.CHECK_LIMIT + 1):
+            record, item = self.resume(merged(hours=5))
+            self.assertEqual(record['check_failures']['count'], count)
+        self.assertEqual(item['owner'], 'manual')
+        self.assertIn('統合済み', item['next_action'])
+        self.assertNotIn('PRを閉じて', item['detail'])
+        record, item = self.resume(merged(hours=6), live=True)
+        self.assertEqual((record['status'], record.get('check_failures'), item), ('published', None, None))
+
+    def test_a_merged_change_ends_only_when_a_later_edit_is_live(self):
+        import improve
+        path, info = self.submitted()
+        branch, remote = info['headRefName'], self.base.with_name('origin.git')
+        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', str(remote)], check=True)
+        self.git('remote', 'add', 'origin', str(remote))
+        self.git('merge', '-q', '--no-ff', '-m', 'Merge', branch)
+        own = self.git('rev-parse', 'HEAD')
+        self.git('push', '-q', 'origin', 'main')
+        merged = {**info, 'state': 'MERGED', 'mergedAt': weekly.datetime.now(weekly.JST).isoformat(), 'mergeCommit': {'oid': own}}
+        def ends(shown, commit=own):
+            page = f'<title>x</title><meta name="description" content="{shown}"><main></main>'
+            with patch.object(improve, 'fetch', return_value=(page.encode(), 'text/html', [])):
+                record, item = self.resume({**merged, 'mergeCommit': {'oid': commit}})
+            self.assertEqual('resolution' in record, item is None)
+            return 'resolution' in record
+        later = '後の編集で書き換えた文です。'
+        # 後の編集がないうちは、本番の文が違っていても終えない。
+        self.assertFalse(ends(later))
+        self.seo.write_text(json.dumps({**self.updated, '/services/': {'description': later}}))
+        self.git('commit', '-qam', 'Later')
+        self.git('push', '-q', 'origin', 'main')
+        for shown, commit in (('まだ古い文', own), (self.updated['/services/']['description'], own), (later, None), (later, 'f' * 40)):
+            with self.subTest(shown=shown, commit=commit):
+                self.assertFalse(ends(shown, commit))
+        self.assertTrue(ends(later))
+        record = json.loads(path.read_text())
+        self.assertEqual(record['resolution'], {'status': release.SUPERSEDED, 'checked_at': record['resolution']['checked_at'], 'commit': self.git('rev-parse', 'HEAD')})
+        item = json.loads((self.history / 'improvements' / self.NAME / 'status.json').read_text())
+        self.assertEqual(release.publication(self.history, self.NAME, item)['label'], '後の編集で置き換え')
+        self.assertNotIn('/services/', release.unpublished_paths(self.history))
+        self.resume(merged)
+        self.assertEqual(self.sent, [])
+
+    def run_readings(self):
+        """読みものの定期実行を、作業場所の片づけまで動かす。"""
+        with patch.object(sys, 'argv', ['scheduled', '--vault', str(self.base)]), patch.object(weekly.article_queue, 'work_due', return_value=False):
+            return weekly.main()
+
+    def test_an_interrupted_reading_is_undone_with_its_new_images(self):
+        image = 'site/src/assets/youtube/12345678901.jpg'
+        for stage in ('fetched', 'written', 'checking', 'unrecorded'):
+            with self.subTest(stage=stage):
+                self.interrupt(stage, image, path=self.readings, updated=[{'weekEnd': '2026-12-20'}])
+                self.assertTrue((self.base / image).is_file())
+                self.assertEqual(self.run_readings(), 0)
+                self.assertEqual((self.readings.read_text(), self.git('status', '--porcelain')), ('[]\n', ''))
+                self.assertIsNone(self.blocked())
+        # 記録にない画像が残っていれば、人の作業かもしれないため、どれも戻さず台帳に残す。
+        self.interrupt('checking', image, path=self.readings, updated=[{'weekEnd': '2026-12-20'}])
+        other = self.thumbnails / 'mine.jpg'
+        other.write_bytes(b'mine')
+        self.assertEqual(self.run_readings(), 1)
+        self.assertTrue(other.is_file() and (self.base / image).is_file())
+        self.assertEqual(self.blocked()['owner'], 'manual')
+        other.unlink()
+        self.assertEqual(self.run_readings(), 0)
+        self.assertIsNone(self.blocked())
+
+    def test_one_workspace_never_clears_or_uses_the_record_of_the_other(self):
+        readings = self.base.with_name('readings')
+        subprocess.run(['git', 'clone', '-q', str(self.base), str(readings)], check=True)
+        self.interrupt('checking')
+        changed = readings / weekly.SEO_FILE
+        changed.write_text(json.dumps(self.updated, ensure_ascii=False, indent=2) + '\n')
+        # 同じ内容の変更でも、別の作業場所の書きかけの記録では戻さない。
+        with patch.object(weekly, 'ROOT', readings), self.assertRaises(ValueError):
+            weekly.resume_workspace(self.releases)
+        self.assertEqual(json.loads(changed.read_text()), self.updated)
+        weekly.resume_workspace(self.releases)
+        self.assertEqual(self.seo.read_text(), self.original)
+        self.assertIn('（readings）', self.blocked()['title'])
+        changed.write_text(self.original)
+        with patch.object(weekly, 'ROOT', readings):
+            weekly.resume_workspace(self.releases)
+        self.assertIsNone(self.blocked())
 
     def test_the_last_list_sent_no_longer_has_the_finished_publication(self):
         path, info = self.submitted()

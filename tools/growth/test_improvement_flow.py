@@ -2,7 +2,7 @@ import copy
 import json
 import re
 import shutil
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,7 +11,9 @@ from unittest.mock import patch
 import improve
 import insights
 import knowledge
+import open_items
 import owner_interview
+from monitor_common import JST
 from search_rounds import CONFIG
 
 
@@ -69,6 +71,8 @@ class ImprovementFlowTest(unittest.TestCase):
             patcher = patch.object(module, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # 承認された文の照合は本番のページを読むため、すべてのテストで差し替える。
+        self.live = self.enterContext(patch.object(improve, 'fetch', side_effect=OSError('外部接続なし')))
         # 1回分の改善に渡す観測・利用条件・AI。
         self.signals, self.permitted, self.ai = [], False, unittest.mock.Mock()
         # 既存の生成・検証・公開フローは本人確認を得た状態でテストする。
@@ -385,7 +389,6 @@ class ImprovementFlowTest(unittest.TestCase):
                     asked = next(row for row in owner_interview.list_requests(self.history) if row['id'] == record['interview_id'])
                     self.assertIn(next(iter(change.values())), asked['questions']['decision'])
                     if not approved:
-                        import open_items
                         self.assertEqual(asked['status'], 'pending')
                         self.assertEqual(open_items._improvements(self.history, {})[f'improvement:{record["recommendation_id"]}']['owner'], 'owner')
                     self.status_file.unlink()
@@ -443,7 +446,7 @@ class ImprovementFlowTest(unittest.TestCase):
         page.write_text(page.read_text().replace('<script>', f'<details>{answer}</details><script>'))
         self.editorial = self.history / 'search-cycle/2026-12-12/editorial/status.json'
         self.editorial.parent.mkdir(parents=True)
-        self.editorial.write_text(json.dumps({'status': 'ready', 'reviewed_by': ['codex', 'claude'], 'input_version': 'c' * 64, 'proposal': {
+        self.editorial.write_text(json.dumps({'status': 'ready', 'reviewed_by': ['codex', 'claude'], 'input_version': 'c' * 64, 'observed_at': '2026-12-12T08:00:00+09:00', 'proposal': {
             'decision': 'existing_faq', 'path': self.path, 'faq_id': 'scope', 'question': 'どんな仕事を頼めますか？', 'gap': '始め方の説明が足りない',
             'proposal': '完成の条件を先に決めてから始めることを補足する。', **fields},
             'evidence': [{'key': 'note:1', 'title': '記事', 'url': 'https://note.com/x', 'quote': '完成の条件を先に決めてから始めます。', 'textHash': 'h'}]}))
@@ -495,13 +498,234 @@ class ImprovementFlowTest(unittest.TestCase):
             improve.run(self.origin, self.end, daily=daily)
             self.assertIn('質問が変わった', json.loads(self.status_file.read_text())['detail'])
             self.status_file.unlink()
+            # 変わった質問への検討は1回で終え、同じ版をもう一度候補にしない。
+            self.assertEqual(open_items.faq_supplements(self.history), [])
+            saved = {**saved, 'input_version': 'd' * 64}
             # 新しいFAQと、両AIの検収がそろっていない候補は、自動の候補にしない。
             for other in ({'proposal': {**saved['proposal'], 'decision': 'new_faq'}}, {'reviewed_by': ['codex']}, {'status': 'published'}):
                 self.editorial.write_text(json.dumps({**saved, **other}))
-                self.assertEqual(improve.faq_targets(self.history, set()), [])
+                self.assertEqual(open_items.faq_supplements(self.history), [])
             publish.assert_not_called()
         self.editorial.write_text(json.dumps(saved))
-        self.assertEqual([row['blocked'] for row in improve.faq_targets(self.history, {self.path})], ['unpublished'])
+        targets = insights.improvement_targets([], insights.decided_signals(self.history, self.end), [], self.end, intro=True, unpublished={self.path})
+        self.assertEqual([(row['id'], row['change'], row['blocked']) for row in targets], [('editorial-2026-12-12', 'faq', 'unpublished')])
+
+    def round(self, slot, *answers, days=0):
+        """指定した時刻の回を動かし、改善の記録とAIの呼び出しを返す。"""
+        generated, daily = self.daily(*answers, slot=slot)
+        with patch('improve.publish_data') as self.publishing:
+            improve.run(self.origin, self.end + timedelta(days=days), daily=daily)
+        return json.loads(self.of_round(slot, days).read_text()), generated
+
+    def of_round(self, slot, days=0):
+        return self.history / 'improvements' / f'{self.end + timedelta(days=days)}-{slot:02d}' / 'status.json'
+
+    def ledger(self):
+        now = datetime.combine(self.end, time(20), tzinfo=JST)
+        return {row['key']: row for row in open_items.update(self.history, now)['open']}
+
+    def resolution(self, key):
+        return next(row['resolution'] for row in open_items.load(self.history)['resolved'] if row['key'] == key)
+
+    def answer(self, identifier):
+        """本人が、提案した文に変えてよいと答えた。"""
+        record = next(row for row in owner_interview.list_requests(self.history) if row['id'] == identifier)
+        owner_interview.record_answers(self.history, identifier, {
+            'answers': dict.fromkeys(record['questions'], '変えてよい'), 'approved': True, 'public_answer_keys': list(record['questions']), 'confirmation': '明示の同意',
+            'public_scope': {**{key: record['context'][key] for key in ('change', 'fields')}, 'target': record['target'], 'description': '確認した文'}})
+
+    def show(self, html):
+        """本番のページの内容を決める。"""
+        self.live.side_effect = None
+        self.live.return_value = (html.encode(), 'text/html', [])
+
+    def test_approved_sentence_stays_manual_until_production_shows_it(self):
+        self.interview_auto_answer = False
+        owner_interview.set_standing(self.history, '本人の許可の記録')
+        text = self.proposal['description'] + '料金も相談できます。'
+        record, _ = self.round(7, {**self.proposal, 'description': text})
+        key = f'improvement:{record["recommendation_id"]}'
+        self.assertEqual(self.ledger()[key]['owner'], 'owner')
+        self.answer(record['interview_id'])
+        row = self.ledger()[key]
+        self.assertEqual(row['owner'], 'manual')
+        self.assertIn('承認済み。編集で反映する', row['next_action'])
+        self.assertIn(self.path, row['detail'])
+        self.assertIn(text, row['detail'])
+        # 承認だけでは公開せず、同じ施策の文も作り直さない。本番に別の文が載っている間も、終えたことにしない。
+        page = '<title>x</title><meta name="description" content="{}"><main></main>'
+        self.show(page.format('概要'))
+        for slot in (7, 13):
+            _, generated = self.round(slot)
+            generated.assert_not_called()
+            self.publishing.assert_not_called()
+        candidates = self.of_round(13).with_name('candidates.json')
+        self.assertEqual([row['blocked'] for row in json.loads(candidates.read_text())['candidates']], ['asked'])
+        # 候補の一覧に出なくなっても、承認した文の反映は残る。
+        candidates.write_text(json.dumps(dict(recorded_at='2030-01-01T00:00:00+09:00', candidates=[])))
+        self.assertEqual(self.ledger()[key]['owner'], 'manual')
+        self.show(page.format(text))
+        # 結論が出た後は、同じページのほかの項目をまた検討できる。
+        self.round(19, dict(decision='skip', reason='今の文を残す', top_page_points=[]), self.agreed)
+        saved = json.loads(self.of_round(7).read_text())
+        self.assertEqual((saved['status'], saved['after']), ('updated', {'description': text}))
+        self.assertNotIn('pending_reason', saved)
+        self.assertEqual(improve.publication_state(self.history, f'{self.end}-07', saved)['state'], 'verified')
+        self.assertNotIn(key, self.ledger())
+        self.assertEqual(self.resolution(key), 'done')
+
+    def test_dismissed_sentence_is_a_conclusion_and_frees_the_candidate(self):
+        self.interview_auto_answer = False
+        owner_interview.set_standing(self.history, '本人の許可の記録')
+        record, _ = self.round(7, {**self.proposal, 'description': self.proposal['description'] + '料金も相談できます。'})
+        owner_interview.dismiss_request(self.history, record['interview_id'], '載せない')
+        facts = {'published_facts_only': {'passed': True, 'unsupported': [], 'evidence': '公開本文と照合'}}
+        again, generated = self.round(13, self.proposal, {**self.review, **facts})
+        self.assertEqual((json.loads(self.of_round(7).read_text())['status'], again['status'], generated.call_count), ('skipped', 'updated', 2))
+
+    def test_point_used_in_an_approved_sentence_is_one_item_until_it_is_shown(self):
+        proposal, body = self.body_point(), self.quote + '料金は後から決めます。'
+        record, _ = self.round(7, {**proposal, 'body': body})
+        state = lambda: [row['state'] for row in improve.daily_top_pages.points(self.history, self.end)]
+        items = lambda: {key: row['owner'] for key, row in self.ledger().items() if 'top-point' in key}
+        self.assertEqual((record['status'], state(), items()), ('pending', ['asking'], {'top-point:20261212-1': 'owner'}))
+        self.answer(record['interview_id'])
+        self.assertEqual(items(), {'top-point:20261212-1': 'manual'})
+        self.show(f'<title>x</title><main>{body}</main>')
+        self.round(13)
+        self.assertEqual((state(), items()), (['applied'], {}))
+        self.assertEqual(self.resolution('top-point:20261212-1'), 'done')
+
+    def test_approved_faq_supplement_closes_the_editorial_candidate(self):
+        proposal, _ = self.supplement()
+        body = proposal['body'] + '費用もご案内します。'
+        record, _ = self.round(7, {**proposal, 'body': body})
+        self.answer(record['interview_id'])
+        self.assertEqual({key: row['owner'] for key, row in self.ledger().items() if 'editorial' in key}, {'editorial:2026-12-12': 'manual'})
+        self.show(f'<title>x</title><main>{body}</main>')
+        self.round(13)
+        self.assertEqual(json.loads(self.editorial.read_text())['status'], 'published')
+        self.assertNotIn('editorial:2026-12-12', self.ledger())
+
+    def test_faq_supplement_ends_after_the_same_reviews_as_points_and_a_new_version_starts_again(self):
+        proposal, review = self.supplement()
+        key, rejected = 'editorial:2026-12-12', {**review, 'passed': False}
+        self.assertEqual(improve.daily_top_pages.DECLINE_AFTER, 2)
+        for slot in (7, 13):
+            self.assertIn(key, self.ledger())
+            record, _ = self.round(slot, proposal, rejected)
+            self.assertEqual((record['status'], record['input_version']), ('rejected', 'c' * 64))
+        self.assertNotIn(key, self.ledger())
+        self.assertEqual(self.resolution(key), 'done')
+        record, generated = self.round(19)
+        generated.assert_not_called()
+        self.assertEqual((record['status'], record.get('recommendation_id')), ('skipped', None))
+        action, = (json.loads(path.read_text()) for path in (self.history / 'operations').glob('*.json'))
+        self.assertEqual((action['status'], action['input_version'], action['editorial_observed_on']), ('withdrawn', 'c' * 64, '2026-12-12'))
+        # 編集候補が新しい版になれば、前の回数を持ち越さず、もう一度検討する。
+        self.editorial.write_text(json.dumps({**json.loads(self.editorial.read_text()), 'input_version': 'd' * 64}))
+        self.assertIn(key, self.ledger())
+        record, _ = self.round(7, proposal, rejected, days=1)
+        self.assertEqual(record['input_version'], 'd' * 64)
+        self.assertIn(key, self.ledger())
+
+    def revisit(self, **fields):
+        """公開した変更を、公開した後の再検討で見直すと決めた記録。台帳の鍵を返す。"""
+        self.analysis['opportunities'] = []
+        self.revisited = self.history / 'improvements/2026-12-09-07'
+        self.revisited.mkdir(parents=True, exist_ok=True)
+        (self.revisited / 'status.json').write_text(json.dumps({
+            'status': 'updated', 'origin': self.origin, 'path': self.path, 'cycle_id': '2026-12-09-07', 'period_end': '2026-12-09', 'recorded_at': '2026-12-09T08:00:00+09:00',
+            'recommendation_id': 'aio-Q1', 'before': {'description': '前の説明'}, 'after': {'description': '概要'}, 'detail': '改善', **fields}))
+        self.decide('v2')
+        proof = self.history / 'search-cycle/publication/2026-12-09-07.json'
+        proof.parent.mkdir(parents=True, exist_ok=True)
+        proof.write_text(json.dumps({'origin': self.origin, 'path': self.path, 'verified_at': '2026-12-09T09:00:00+09:00'}))
+        return 'rereview:2026-12-09-07'
+
+    def decide(self, version, decision='revisit'):
+        (self.revisited / 'rereview.json').write_text(json.dumps({
+            'status': 'done', 'decision': decision, 'observation_version': version, 'recorded_at': '2026-12-09T14:00:00+09:00',
+            'reasons': {'codex': '相談先として示されなくなった', 'claude': '説明が質問に答えていない'}}))
+
+    def test_revisit_reaches_the_next_round_with_its_reasons_and_ends_with_a_change(self):
+        key = self.revisit()
+        row = self.ledger()[key]
+        self.assertEqual((row['owner'], row['path']), ('auto', self.path))
+        self.assertIn('相談先として示されなくなった', row['detail'])
+        record, generated = self.round(7, self.proposal, self.review)
+        self.assertEqual((record['status'], record['recommendation_id'], record['input_version']), ('updated', 'rereview-2026-12-09-07', 'v2'))
+        given = self.context(generated.call_args_list[0].args[1])['rereview']
+        self.assertEqual(given['reasons'], ['相談先として示されなくなった', '説明が質問に答えていない'])
+        self.assertEqual([row['after'] for row in given['changed']], ['概要'])
+        # 結論が出たら台帳から外し、同じ見直しを重ねて公開しない。
+        self.assertNotIn(key, self.ledger())
+        self.assertEqual(self.resolution(key), 'carried')
+        _, generated = self.round(13)
+        generated.assert_not_called()
+        # 公開せずに終わった変更は、見直しの結論に数えない。
+        release = self.history / f'releases/{self.end}-07-daily.json'
+        release.parent.mkdir()
+        release.write_text(json.dumps(dict(status='submitted', resolution=dict(status='pull_request_closed'))))
+        self.assertIn(key, self.ledger())
+
+    def test_revisit_ends_with_one_agreed_skip_or_the_same_reviews_as_points(self):
+        key, skip = self.revisit(), {'decision': 'skip', 'reason': '今の文を残す', 'top_page_points': []}
+        self.round(7, skip, {'passed': False, 'reason': '補える'})
+        self.assertIn(key, self.ledger())
+        self.round(13, skip, self.agreed)
+        self.assertNotIn(key, self.ledger())
+        self.assertEqual(self.resolution(key), 'done')
+        # 新しい観測でもう一度見直すと決まれば、前の結論とは別に検討する。
+        self.decide('v3')
+        for slot in (7, 13):
+            self.assertIn(key, self.ledger())
+            self.assertEqual(self.round(slot, self.proposal, {**self.review, 'passed': False}, days=1)[0]['status'], 'rejected')
+        self.assertNotIn(key, self.ledger())
+        self.decide('v4', 'keep')
+        self.assertNotIn(key, self.ledger())
+
+    def test_revisit_of_a_body_sentence_changes_only_the_same_place(self):
+        proposal = self.body_point()
+        (self.history / 'top-pages/2026-12-12.json').unlink()
+        place = 'services.workflows.scenarios.1'
+        copy_ = {'before': {'body': '前の文'}, 'after': {'body': self.quote}}
+        facts = {'published_facts_only': {'passed': True, 'unsupported': [], 'evidence': '公開本文と照合'}}
+        key = self.revisit(place=place, **copy_)
+        record, _ = self.round(7, proposal, {**self.review, **facts})
+        self.assertEqual((record['status'], record['place'], record['after']), ('updated', place, {'body': proposal['body']}))
+        self.assertNotIn(key, self.ledger())
+        # 対象の文がもう本文にないときは、別の場所を書き換えずに1回で終える。
+        self.of_round(7).unlink()
+        self.revisit(place='services.workflows.scenarios.9', **copy_)
+        self.assertIn(key, self.ledger())
+        record, generated = self.round(13)
+        self.assertEqual((record['status'], record['target_changed']), ('rejected', True))
+        generated.assert_not_called()
+        self.assertNotIn(key, self.ledger())
+
+    def test_revisit_of_a_faq_supplement_uses_the_same_question(self):
+        proposal, review = self.supplement()
+        self.editorial.unlink()
+        faq = {'faq': {'scope': '前に載せた補足。'}}
+        self.overrides.write_text(json.dumps({self.path: faq}))
+        self.revisit(before={}, after=faq, baseline={'scope': 'editorial', 'faq_id': 'scope', 'question': 'どんな仕事を頼めますか？', 'gap': '始め方', 'proposal': '補足する', 'evidence': []})
+        record, _ = self.round(7, proposal, review)
+        self.assertEqual((record['status'], record['recommendation_id'], list(record['after']['faq'])), ('updated', 'rereview-2026-12-09-07', ['scope']))
+
+    def test_replacement_is_confirmed_only_from_the_live_page(self):
+        item = {'path': self.path, 'before': {'description': '前', 'intro': '同じ補足'}, 'after': {'description': '自分の文', 'intro': '同じ補足'}}
+        page, later = '<title>x</title><meta name="description" content="{}"><main></main>', {'description': '後の編集の文'}
+        self.assertFalse(improve.replaced_by(item, self.origin, later))
+        # 変えていない項目が本番で違っていても、変えた項目だけで照合する。
+        self.show(page.format('自分の文'))
+        self.assertTrue(improve.published_change(item, self.origin))
+        for shown, current, expected in (('自分の文', later, False), ('まだ古い文', later, False), ('後の編集の文', later, True),
+                                         # 自分の文のままなら、配信が遅れているだけで置き換えではない。
+                                         ('まだ古い文', {'description': '自分の文'}, False)):
+            with self.subTest(shown=shown, current=current):
+                self.show(page.format(shown))
+                self.assertEqual(improve.replaced_by(item, self.origin, current), expected)
 
     def test_structure_point_and_unpublished_page_are_not_rewritten(self):
         self.analysis['opportunities'] = []

@@ -78,6 +78,16 @@ class SiteTextTest(unittest.TestCase):
                 self.assertFalse(reviewed(before, after))
         self.assertFalse(site_text.reviewed('{', '{}', item))
 
+    def test_changed_items_are_compared_with_the_same_items_of_a_later_version(self):
+        item = {'path': '/faq/', 'before': {'intro': SAME, 'faq': {'scope': '前', 'fee': '同じ'}}, 'after': {'intro': SAME, 'description': '説明', 'faq': {'scope': '後', 'fee': '同じ'}}}
+        self.assertEqual(site_text.changed_copy(item), {'description': '説明', 'faq': {'scope': '後'}})
+        later = {'/faq/': {'intro': '別の補足', 'description': '後の説明', 'faq': {'fee': '変えた'}}}
+        self.assertEqual(site_text.current_copy(json.dumps(later), item), {'description': '後の説明', 'faq': {'scope': None}})
+        self.assertEqual(site_text.current_copy('{}', item), {'description': None, 'faq': {'scope': None}})
+        body = {'place': 'services.workflows.concern', 'before': {'body': '前'}, 'after': {'body': '後'}}
+        self.assertEqual(site_text.current_copy(json.dumps(SITE), body), {'body': '同じ作業を繰り返している'})
+        self.assertEqual(site_text.current_copy(json.dumps(SITE), {**body, 'place': 'services.workflows.scenarios.9'}), {'body': None})
+
     def test_one_check_covers_every_field_published_without_the_owner(self):
         added = '完成の条件を先に決めます。'
         def item(field, before, after, **extra):

@@ -622,6 +622,36 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(given,['v1','v2','v2'])
         self.assertEqual(json.loads((improvement.parent/'rereview.json').read_text())['decision'],'keep')
 
+    def test_a_sentence_already_applied_by_editing_is_not_released_again(self):
+        now=NOW.replace(hour=13);day=now.date()
+        def run(origin,when,**kwargs):
+            path=self.history/'improvements'/f'{day}-13'/'status.json';path.parent.mkdir(parents=True,exist_ok=True)
+            write_json(path,{'status':'updated','origin':ORIGIN,'path':'/services/','detail':'編集で反映','recommendation_id':'ctr-1'})
+            proof=self.history/'search-cycle/publication'/f'{day}-13.json';proof.parent.mkdir(parents=True,exist_ok=True)
+            write_json(proof,{'origin':ORIGIN,'path':'/services/','verified_at':now.isoformat()})
+        with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}), \
+                patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',return_value={'runs':[]}),patch.object(c,'allowed',return_value=(True,'通常枠')), \
+                patch.object(improve,'run',side_effect=run),patch('release.clean_start',return_value=True),patch('release.release') as release:
+            result=c.improve_day(self.path,self.history,self.private,ORIGIN,now,self.analysis,slot=13)
+        release.assert_not_called()
+        self.assertEqual((result['status'],result.get('release')),('updated',None))
+
+    def test_a_finished_supplement_is_not_reported_as_waiting_again(self):
+        snapshot,proposal,review=self.publication_fixture('existing_faq','/faq/')
+        record=self.ready_record({**proposal,'faq_id':'scope','question':'何を頼めますか？'},review,snapshot)
+        action=self.history/'operations'/f'action-{NOW.date()}-daily-publication-review-{record["input_version"]}.json'
+        def again():
+            with patch.object(c,'settings',return_value=CONF),patch.object(c,'allowed',return_value=(True,'許可')),patch.object(c,'reconcile_published_editorial'), \
+                    patch.object(c,'publication_pages',return_value={}),patch.object(c,'publication_candidates',return_value=[]):
+                return c.review_publications(self.history,self.private,ORIGIN,NOW.replace(hour=22),{**snapshot,'sources':[]},self.analysis,[])
+        self.assertEqual(again()['status'],'ready')
+        self.assertTrue(action.is_file())
+        action.unlink()
+        source={'editorial_observed_on':str(NOW.date()),'input_version':record['input_version'],'path':'/faq/','question':'何を頼めますか？'}
+        daily_editorial.withdraw_supplement(self.history,source,'2回とも不合格',NOW.replace(hour=22).isoformat())
+        self.assertEqual(again()['status'],'ready')
+        self.assertFalse(action.exists())
+
     def test_public_data_is_rewritten_only_from_a_clean_workspace_with_both_ai(self):
         def judged(clean,ready):
             def run(origin,day,**kwargs):

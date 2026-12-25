@@ -1228,10 +1228,10 @@ def select_improvement(candidates, signals, analysis, history=(), day=None, poin
         region_priority = {'明石': 0, '兵庫県': 0, '神戸': 1}.get(region, 2)
         repeated = (judged_today(target), sum(row['recommendation_id'] == target.get('id') for row in judged))
         # 相談導線の後退を最優先に保ち、その次に、決めたまま反映していない点のあるページを選ぶ。
-        waiting_point = target['scope'] == daily_top_pages.SCOPE or path in pointed and target['scope'] != 'ga4'
+        waiting_point = target['scope'] in daily_top_pages.DECIDED or path in pointed and target['scope'] != 'ga4'
         urgent = 2 if target['scope'] == 'ga4' and not repeated[1] else int(waiting_point)
         reason = {'basis': sorted(scopes), 'top_page_points': waiting_point, 'judged': {'page_today': repeated[0], 'candidate_recent': repeated[1]}, 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region, 'primary_goal': primary_goal,
-                  'explanation': '実際の相談導線の低下を優先し、次に、上位10ページの分析で決めた反映点が残っているページを選びます。根拠のある検索改善候補は本人指定の業務効率化2語と対応AI質問を最重点にし、次いで明石・兵庫県、神戸、その他の順に、根拠の一致件数と検索意図を確認します。同じ日に判断済みのページと最近判断済みの候補は、ほかの候補の後に回します。'}
+                  'explanation': '実際の相談導線の低下を優先し、次に、反映・見直しを決めたまま終わっていない候補を選びます。根拠のある検索改善候補は本人指定の業務効率化2語と対応AI質問を最重点にし、次いで明石・兵庫県、神戸、その他の順に、根拠の一致件数と検索意図を確認します。同じ日に判断済みのページと最近判断済みの候補は、ほかの候補の後に回します。'}
         scores.append(((-repeated[0], urgent, -repeated[1], target['scope'] == 'ga4', primary_goal, -region_priority, len(scopes), -priority, -index), target, reason))
     _, target, reason = max(scores, key=lambda row: row[0])
     return target, reason

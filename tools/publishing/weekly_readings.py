@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from publish_data import publish_data
-from refresh import collect_posts, publication_profiles, FEED_ERRORS, cache_video_thumbnails
+from refresh import collect_posts, publication_profiles, FEED_ERRORS, cache_video_thumbnails, video_thumbnail
 from reconcile import JST, NOTE_DIRS, title_key, post_key, note_index
 from source_identity import checked_video, read_youtube_transcript, studio_records, transcript_candidates
 
@@ -514,8 +514,9 @@ def ai_json(folder, prompt, schema):
 def publish_record(record, previous, report_dir):
     if any(row['weekEnd'] == record['weekEnd'] for row in previous):
         raise ValueError('当週の読みものは反映済みです')
-    cache_video_thumbnails([{'url': source['url']} for source in record['sources']])
-    publish_data(READINGS, previous, [*previous, record], report_dir)
+    videos = [{'url': source['url']} for source in record['sources']]
+    publish_data(READINGS, previous, [*previous, record], report_dir, images=[path for row in videos if (path := video_thumbnail(row['url']))],
+                 fetch_images=lambda: cache_video_thumbnails(videos))
 
 
 def week_end(today):

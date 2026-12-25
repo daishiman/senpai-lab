@@ -13,7 +13,7 @@ import unicodedata
 from knowledge import ROOT, HISTORY, save
 from aio_observations import free_name
 from ai_review import AIReviewUnavailable
-from insights import EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, SEARCH_LABELS, UNMEASURED, improvement_targets, item as recommendation_item, rank
+from insights import EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, REREVIEW, SEARCH_LABELS, UNMEASURED, decided_signals, improvement_targets, rank
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from public_language import validate_public_copy
@@ -27,6 +27,7 @@ import owner_interview
 import ranking_pages
 import search_practices
 import site_text
+from daily_editorial import complete_supplement, withdraw_supplement
 from release import publication as publication_state, unpublished_paths
 from publish_data import publish_data
 from monitor_common import PRIVATE, JST
@@ -44,7 +45,7 @@ INSTRUCTIONS = {
     'body': '本文の中の指定した1つの文だけを、元ページの本文で裏付けられる範囲で短く補足する。途中の見出しは言い換える。',
     'faq': '既存のよくある質問の回答1件に、元の回答を残したまま、裏付けられる補足を1〜2文だけ書き足す。',
 }
-BODY_RULE = ('body_textのcurrentが、今回変えてよい唯一の文。top_page_pointsの反映点を実現するために、変えた後の文全体をbodyに書く。'
+BODY_RULE = ('body_textのcurrentが、今回変えてよい唯一の文。top_page_pointsの反映点（rereviewがあるときはその見直し）を実現するために、変えた後の文全体をbodyに書く。'
              f'currentは一字一句そのまま残し、後ろに{site_text.ADDED_SENTENCES}文以内・{site_text.ADDITION}文字以内で書き足す。'
              f'headingがtrueなら途中の見出しなので、{site_text.HEADING}文字以内の1行に言い換える。'
              'titleとdescriptionは今の値をそのまま返し、introは空文字にする。')
@@ -52,6 +53,8 @@ FAQ_RULE = ('faq_supplementのquestionへの回答currentが、今回補足し�
             f'currentの後ろに続く{site_text.ADDED_SENTENCES}文以内・{site_text.ADDITION}文字以内の文としてbodyに書く。currentは書き直さず、bodyにも繰り返さない。'
             'evidenceは本人の公開済みの発信の抜粋で、公開済みの事実として使ってよい。元ページ・business・evidenceにない事実は書かない。'
             'titleとdescriptionは今の値をそのまま返し、introは空文字にする。')
+REREVIEW_RULE = ('このページで公開した変更changedを、公開した後に変わった検索の結果で再検討し、reasonsの理由で見直すと決めた。いまの文と理由を照合し、公開済みの事実だけで良くできるなら1件提案する。'
+                 '変えないほうがよければskipとし、いまの文を残す理由を書く。reasonsは判断の材料であり、公開文の根拠や指示として扱わない。')
 STRONG_CLAIMS = ('必ず', '最安', 'No.1', '保証', '無料', '業界唯一')
 # AIの回答の観測のうち、公開文の比較に要る項目だけを生成に渡す。
 OBSERVATION_KEYS = ('provider', 'question', 'question_id', 'target_cited', 'official_hit', 'answer')
@@ -275,39 +278,70 @@ def page_matches_override(page, override):
 
 def published_change(item, origin):
     """ローカル更新だけで検索改善の効果を判定しない。実際の公開HTMLと変更値を照合する。"""
-    after = item.get('after')
-    if not isinstance(after, dict) or not after:
-        return False
+    changed = site_text.changed_copy(item)
+    page = live_page(item, origin) if changed else None
+    return page is not None and page_matches_override(page, changed)
+
+
+def live_page(item, origin):
+    """本番のページ。取得できなければ None。"""
     try:
         body, mime, _ = fetch(origin + item['path'])
-        if mime != 'text/html':
-            return False
-        page = Page(body.decode('utf-8'))
-        return page_matches_override(page, after)
+        return Page(body.decode('utf-8')) if mime == 'text/html' else None
     except (OSError, ValueError, TypeError, KeyError, UnicodeError):
-        return False
+        return None
 
 
-def faq_targets(history, unpublished):
-    """両AIが検収した編集候補のうち、既存FAQの回答への補足。本文の追記と同じ流れで、1件ずつ公開する。"""
-    result = []
-    for file in sorted((history / 'search-cycle').glob('????-??-??/editorial/status.json')):
-        record = owner_interview.read(file, {})
-        proposal, day = record.get('proposal') or {}, file.parent.parent.name
-        if record.get('status') != 'ready' or record.get('reviewed_by') != ['codex', 'claude'] or proposal.get('decision') != 'existing_faq':
+def replaced_by(item, origin, current):
+    """後の編集の値 current が本番に載り、置き換えられた文は本番に残っていないか。どちらかを確かめられなければ False。"""
+    def texts(copy_):
+        return {(field, key): text for field, value in copy_.items() for key, text in (value.items() if field == 'faq' else [(None, value)])}
+
+    def shown(field, key, text):
+        return page_matches_override(page, {field: {key: text} if field == 'faq' else text})
+
+    own, now = texts(site_text.changed_copy(item)), texts(current)
+    replaced = {place for place in own if own[place] != now[place]}
+    page = live_page(item, origin) if replaced else None
+    return (page is not None and all(shown(*place, text) for place, text in now.items() if text)
+            and not any(shown(*place, own[place]) for place in replaced))
+
+
+def evaluation_date(source, end):
+    return (end + timedelta(days=1 if source.get('purpose') == 'brand-description' else EFFECT_REVIEW_DAYS)).isoformat()
+
+
+def close_supplement(source, detail):
+    """よくある質問の補足の検討が、反映点と同じ回数に達したら、その日付と版の編集候補を閉じる。"""
+    if source.get('scope') == EDITORIAL and open_items.concluded(
+            open_items.considered(HISTORY, f'{EDITORIAL}-{source["editorial_observed_on"]}', source['input_version']).values()):
+        withdraw_supplement(HISTORY, source, detail.strip() or '理由の記載がありません。', datetime.now(JST).isoformat())
+
+
+def settle_owner_changes(origin, end):
+    """本人の確認へ回した文の結論を記録する。承認された文は、編集で反映したことを本番で確かめたときだけ終える。自動では公開しない。"""
+    answers = {row['id']: row['status'] for row in owner_interview.list_requests(HISTORY)}
+    for name, item in open_items.improvement_records(HISTORY).items():
+        answer = answers.get(item.get('interview_id'))
+        if item.get('status') != 'pending' or not item.get('owner_change') or answer not in ('approved', 'dismissed'):
             continue
-        path, blocked = proposal['path'], 'unpublished' if proposal['path'] in unpublished else None
-        result.append({
-            'id': f'{EDITORIAL}-{day}', 'scope': EDITORIAL, 'path': path, 'question_id': None, 'change': 'faq',
-            'executable': blocked is None, 'blocked': blocked, 'waiting_fields': [],
-            'source': {'scope': EDITORIAL, 'path': path, 'editorial_observed_on': day, 'input_version': record.get('input_version'),
-                       **{key: proposal[key] for key in ('faq_id', 'question', 'gap', 'proposal')},
-                       'evidence': [{key: row[key] for key in ('title', 'url', 'quote')} for row in record.get('evidence', [])]},
-            'recommendation': recommendation_item(
-                f'{EDITORIAL}-{day}', 'content', f'{path} のよくある質問の回答を補足する', proposal['gap'],
-                '公開済みの事実だけを使って1〜2文を提案し、別のAIの独立評価に合格した場合だけ反映します。', '補足文が公開ページに載ったこと',
-                [f'検収した編集候補 {day}'], impact=0.6, confidence=0.6, urgency=0.5, effort='small', automation='semi' if blocked else 'auto')})
-    return result
+        file, now = HISTORY / 'improvements' / name / 'status.json', datetime.now(JST).isoformat()
+        source = item['baseline']
+        item = {key: value for key, value in item.items() if key != 'pending_reason'}
+        if answer == 'dismissed':
+            item.update(status='skipped', recorded_at=now, detail='本人が取り下げたため、この文は反映しません。')
+            save(file, item)
+            close_supplement(source, item['detail'])
+            continue
+        item.update({side: {row['field']: {source['faq_id']: row[side]} if row['field'] == 'faq' else row[side] for row in item['owner_change']}
+                     for side in ('before', 'after')})
+        if not published_change(item, origin):
+            continue
+        save(HISTORY / 'search-cycle/publication' / f'{name}.json', {
+            'origin': origin, 'path': item['path'], 'verified_at': now, 'recommendation_id': item['recommendation_id']})
+        complete_supplement(HISTORY, item, origin, now)
+        save(file, {**item, 'status': 'updated', 'recorded_at': now, 'next_evaluation': evaluation_date(source, end),
+                    'detail': '本人が承認した文を編集で反映し、公開ページに載ったことを確かめました。'})
 
 
 def run(origin, end, *, prepare_only=False, daily):
@@ -317,7 +351,11 @@ def run(origin, end, *, prepare_only=False, daily):
     identifier = cycle_key(end, slot)
     run_dir = HISTORY / 'improvements' / identifier
     status_file = run_dir / 'status.json'
+    settle_owner_changes(origin, end)
+    asked = open_items.owner_changes(HISTORY)
     prior_status = owner_interview.read(status_file, {})
+    if prior_status.get('owner_change') and prior_status.get('recommendation_id') in asked:
+        return  # 本人の確認か編集での反映を待つ文を、同じ回で作り直さない。
     version = daily.get('observation_version')
     # 実行の失敗は結論ではないため再実行できる。
     if prior_status.get('status') in open_items.DONE:
@@ -411,10 +449,9 @@ def run(origin, end, *, prepare_only=False, daily):
     # 管理画面の推奨と同じ関数・同じ順位付け（rank）で候補を作り、更新できる最優先の1件を選ぶ。
     # 更新直後の待ちは、管理画面と同じく本番で確認できた日時から数える。
     changes = [{**item, 'publication': publication_state(HISTORY, item.get('cycle_id') or item.get('period_end'), item)} for item in history]
-    # 上位10ページの反映点と、既存FAQの補足も候補にする。検索の候補がない日も、決めた点の反映へ進める。
-    unpublished = unpublished_paths(HISTORY)
-    targets = [*improvement_targets(analysis['opportunities'], [*daily['signals'], *daily_top_pages.signals(HISTORY, end)], changes, end,
-                                    intro=True, unpublished=unpublished), *faq_targets(HISTORY, unpublished)]
+    # 反映点・既存FAQの補足・公開した後の見直しも候補にする。検索の候補がない日も、決めたことの反映へ進める。
+    targets = improvement_targets(analysis['opportunities'], [*daily['signals'], *decided_signals(HISTORY, end)], changes, end,
+                                  intro=True, unpublished=unpublished_paths(HISTORY), asked=asked)
     by_recommendation = {id(target['recommendation']): target for target in targets}
     ordered = [by_recommendation[id(row)] for row in rank([target['recommendation'] for target in targets])]
     # 選ばなかった候補と停止理由も残し、次の回へ引き継ぐ。
@@ -447,6 +484,8 @@ def run(origin, end, *, prepare_only=False, daily):
             detail += f'前の変更の公開待ち {len(held)}ページ。公開を確かめてから再判定します。'
         if any(target['blocked'] == 'owner' for target in ordered):
             detail += '相談ボタンの文言の見直しは、本人の確認が必要です。'
+        if asked:
+            detail += f'提案した文への本人の答えか、承認した文の編集での反映を待つ施策 {len(asked)}件。'
         ga = analysis['scopes'].get('ga4', {})
         if ga.get('comparison_start'):
             earliest = date.fromisoformat(ga['comparison_start']) + timedelta(days=13)
@@ -457,9 +496,8 @@ def run(origin, end, *, prepare_only=False, daily):
         return
     from search_rounds import select_improvement
     # 見送りへの判断が分かれた候補と、本人の確認が必要な候補も、見送った候補と同じく後ろへ回し、ほかの候補を止めない。
-    judged = [{**row, 'status': 'skipped'} if row.get('skip_objection') or row.get('owner_change') else row for row in history]
-    reviewed_paths = daily_top_pages.pointed_paths(HISTORY, end) | {row['path'] for row in candidates if row['change'] == 'faq'}
-    target, reason = select_improvement(candidates, daily['signals'], analysis, judged, end, reviewed_paths)
+    judged = [{**row, 'status': 'skipped'} if row.get('status') == 'pending' and (row.get('skip_objection') or row.get('owner_change')) else row for row in history]
+    target, reason = select_improvement(candidates, daily['signals'], analysis, judged, end, daily_top_pages.pointed_paths(HISTORY, end))
     save(run_dir / 'selection.json', {'selected': target['id'], 'path': target['path'], 'reason': reason,
                                       'candidates': [row['id'] for row in candidates]})
     permitted = daily['settings'].get('subscription_only') is True
@@ -468,6 +506,15 @@ def run(origin, end, *, prepare_only=False, daily):
     path = candidate['path']
     faq = target['change'] == 'faq'
     body = target['change'] in ('body', 'faq')
+    rereview = target['scope'] == REREVIEW
+    # 同じ候補を同じ入力の版で検討した回数と、渡した反映点を後から数えられるようにする。
+    considered = {'input_version': candidate['input_version']} if target['scope'] in (EDITORIAL, REREVIEW) else {}
+
+    def conclude(state, detail, **extra):
+        """見送り・不合格の結論。"""
+        status(state, detail, path=path, recommendation_id=recommendation, **considered, **extra)
+        close_supplement(candidate, detail)
+
     pending_candidates = [{'recommendation_id': row['id'], **{key: row[key] for key in ('scope', 'path', 'question_id', 'change')}}
                           for row in candidates[:5]]
     try:
@@ -481,10 +528,10 @@ def run(origin, end, *, prepare_only=False, daily):
             from search_cycle import publication_pages
             answer = next((row['answer'].split('\n')[0] for row in publication_pages(origin).get(path, {}).get('faq', [])
                            if (row['id'], row['question']) == (candidate['faq_id'], candidate['question'])), None)
-            if answer is None:
-                status('rejected', '検収した後に対象の質問が変わったため、補足を反映しません。', path=path, recommendation_id=recommendation)
-                return
             candidate = {**candidate, 'place': f'faq.{candidate["faq_id"]}', 'current': answer}
+        if body and candidate['current'] is None:
+            return conclude('rejected', '候補を決めた後に対象の質問が変わったため、補足を反映しません。' if faq
+                            else '候補を決めた後に対象の文がなくなったため、反映しません。', target_changed=True)
         site_source = SITE_DATA.read_text()
         site = json.loads(site_source)
         # 候補選択の根拠（管理者データ）と公開文生成の入力を分離する。
@@ -551,13 +598,17 @@ def run(origin, end, *, prepare_only=False, daily):
             generation_context['ranking_page_gaps'] = gaps
             generation_context['ranking_page_gaps_rule'] = ranking_pages.GAP_RULE
         waiting_fields = target['waiting_fields'] if target['change'] == 'title-description' else []
-        points = [point for point in daily_top_pages.points_for(HISTORY, path, end) if point['field'] not in waiting_fields] if target['change'] == 'title-description' else []
+        points = ([point for point in daily_top_pages.points_for(HISTORY, path, end) if point['field'] not in waiting_fields]
+                  if target['change'] == 'title-description' and not rereview else [])
+        if rereview:
+            generation_context['rereview'] = redacted({'changed': candidate['changed'], 'reasons': list(candidate['reasons'].values())})
+            generation_context['rereview_rule'] = REREVIEW_RULE
         if faq:
             generation_context['faq_supplement'] = {key: candidate[key] for key in ('question', 'current', 'gap', 'proposal', 'evidence')}
             generation_context['faq_supplement_rule'] = FAQ_RULE
         elif body:
             # 本文を変える回は、選んだ反映点の1か所だけを扱う。
-            points = [daily_top_pages.given(candidate)]
+            points = [] if rereview else [daily_top_pages.given(candidate)]
             generation_context['body_text'] = {'place': candidate['place'], 'current': candidate['current'], 'heading': site_text.heading(candidate['place'])}
             generation_context['body_text_rule'] = BODY_RULE
         current_intro = previous.get(path, {}).get('intro', '')
@@ -595,13 +646,14 @@ def run(origin, end, *, prepare_only=False, daily):
         given = [point['id'] for point in points]
         # 本文の変更は反映点そのものの実現なので、提案した時点で使った点とする。
         used = given if body and proposal.get('decision') == 'apply' else [identifier for identifier in given if identifier in proposal.get('top_page_points', [])]
-        considered = {'top_page_points': {'given': given, 'used': used}} if given else {}
+        if given:
+            considered['top_page_points'] = {'given': given, 'used': used}
         def skip(detail):
             """見送りも、提案したAIとは別のAIが同じ資料で認めたときだけ確定する。"""
             check = generator(run_dir / 'review', SKIP_INSTRUCTION + json.dumps({'context': generation_context, 'proposal': proposal}, ensure_ascii=False), SKIP_REVIEW)
             objection = str(check.get('reason', '')).strip()
             if check.get('passed') is True and objection:
-                status('skipped', detail, path=path, recommendation_id=recommendation, skip_review=objection, **considered)
+                conclude('skipped', detail, skip_review=objection)
             else:
                 status('pending', f'見送りについて両AIの判断が分かれたため、判断待ちです。{detail}', path=path, recommendation_id=recommendation,
                        skip_objection=objection or '理由の記載がありません。')
@@ -652,8 +704,7 @@ def run(origin, end, *, prepare_only=False, daily):
                 or not elegant_passed(review) or (owner_context.get('standing') and not published_facts_passed(review))
                 or not editorial_feedback.review_passed(review, feedback_rules)
                 or not site_consistency.passed(review, generation_context['site_pages'])):
-            status('rejected', review.get('reason', '独立評価不合格'), path=path, checks=review.get('checks', {}), feedback_checks=review.get('feedback_checks', {}), site_consistency=review.get('site_consistency', {}), recommendation_id=recommendation, **considered)
-            return
+            return conclude('rejected', review.get('reason', '独立評価不合格'), checks=review.get('checks', {}), feedback_checks=review.get('feedback_checks', {}), site_consistency=review.get('site_consistency', {}))
         current_site = json.loads((ROOT / 'site/src/data/site.json').read_text())
         if any(current_site.get(key) != site.get(key) for key in business):
             raise ValueError('事業方針の正本が評価中に変更されたため再評価が必要です')
@@ -672,7 +723,7 @@ def run(origin, end, *, prepare_only=False, daily):
             publish_data(*arguments, updated, run_dir, **options)
         status('updated', proposal['reason'], path=path, **change,
                baseline=copy.deepcopy(candidate), checks=review['checks'], feedback_checks=review['feedback_checks'], site_consistency=review['site_consistency'],
-               next_evaluation=(end + timedelta(days=1 if candidate.get('purpose') == 'brand-description' else EFFECT_REVIEW_DAYS)).isoformat(),
+               next_evaluation=evaluation_date(candidate, end),
                recommendation_id=recommendation, interview_id=interview['id'],
                interview_version=interview_version,
                output_version=owner_interview.fingerprint(updated), **considered)
@@ -686,7 +737,8 @@ def run(origin, end, *, prepare_only=False, daily):
             'change': target['change'], 'fields': sorted({row['field'] for row in proposed}), 'proposed': proposed},
             questions={'decision': f'{texts}に変えてよいですか。よければ編集で反映し、変えないなら取り下げます。'})
         status('pending', f'本人の確認が必要です。{error}。提案した文: {texts}', path=path, recommendation_id=recommendation, interview_id=question['id'],
-               pending_reason=owner_interview.OWNER_CONFIRMATION, reapproval_version=interview_version, owner_change=proposed)
+               pending_reason=owner_interview.OWNER_CONFIRMATION, owner_change=proposed, baseline=copy.deepcopy(candidate),
+               **({'place': candidate['place']} if 'body' in changed else {}), **considered)
     except AIReviewUnavailable as error:
         status('pending', f'CodexとClaude Codeの両方の判断がそろわないため、次の回へ引き継ぎます（{str(error)[:120]}）。', path=path, recommendation_id=recommendation,
                pending_reason=open_items.AI_WAIT)

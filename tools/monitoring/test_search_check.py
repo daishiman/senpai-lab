@@ -24,7 +24,7 @@ class SearchCheckTest(IsolatedTest):
 
     def ledger(self, updated, *rows, missed=()):
         self.write_json(self.saved, {"updated_at": updated.isoformat(), "missed": list(missed), "open": [
-            {"key": key, "owner": owner, "title": key, "reason_code": reason, "first_seen": (updated - timedelta(hours=hours)).isoformat()}
+            {"key": key, "owner": owner, "title": key, "next_action": f"{key}の操作", "reason_code": reason, "first_seen": (updated - timedelta(hours=hours)).isoformat()}
             for key, owner, reason, hours in rows]})
 
     def check(self, now=AT, running=None):
@@ -91,6 +91,15 @@ class SearchCheckTest(IsolatedTest):
         self.assert_check(self.check(), "warning", "手動対応の候補1件")
         self.write_json(self.saved, {"updated_at": "不明"})
         self.assert_check(self.check(), "fail", "確認できません")
+
+    def test_a_blocked_workspace_is_a_failure_that_names_the_action(self):
+        updated = AT - timedelta(minutes=20)
+        others = [("top-point:1", "manual", "waiting", 40), ("release:2026-12-26-07", "manual", "submitted", 40)]
+        self.ledger(updated, *others)
+        self.assert_check(self.check(), "warning", "手動対応の候補2件")
+        # 止まった直後でも、時間を待たずに知らせる。
+        self.ledger(updated, *others, ("workspace:daily-site", "manual", "unknown-change", 0))
+        self.assert_check(self.check(), "fail", "workspace:daily-site。workspace:daily-siteの操作")
 
     def test_the_search_check_is_part_of_the_monitor_report(self):
         with patch("monitor.public_check", return_value=(Check("public", "公開", "ok", "正常"), True)), \

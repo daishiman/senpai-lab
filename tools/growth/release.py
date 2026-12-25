@@ -60,6 +60,8 @@ def require_reviewed_text(root, history, identifier, file, base, text, authoriza
 
 
 PUBLICATION = dict(waiting='公開待ち', verified='本番確認済み', withdrawn='公開せずに終了')
+# 統合した後に、別の編集が同じ文を置き換えた公開。
+SUPERSEDED = 'superseded'
 
 
 def _moment(value):
@@ -70,7 +72,7 @@ def _moment(value):
     return stamp.isoformat() if stamp.tzinfo is not None else None
 
 
-# 必須の検査が同じ理由で続けて不合格になり、手動の対応へ切り替える回数。
+# 公開の再開が同じ理由で続けて失敗し、手動の対応へ切り替える回数。
 CHECK_LIMIT = 3
 
 
@@ -87,7 +89,8 @@ def publication(history, identifier, item):
     if item.get('path') and all(proof.get(key) == item.get(key) for key in ('origin', 'path')):
         verified = verified or _moment(proof.get('verified_at'))
     state = 'verified' if verified else 'withdrawn' if record.get('resolution') else 'waiting'
-    return dict(state=state, label=PUBLICATION[state], **(dict(verified_at=verified) if verified else dict()))
+    replaced = state == 'withdrawn' and record['resolution'].get('status') == SUPERSEDED
+    return dict(state=state, label='後の編集で置き換え' if replaced else PUBLICATION[state], **(dict(verified_at=verified) if verified else dict()))
 
 
 def unpublished_paths(history):

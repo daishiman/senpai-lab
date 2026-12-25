@@ -326,19 +326,58 @@ class OpenItemsTest(unittest.TestCase):
         path = self.history / 'releases/2026-12-24-07-daily.json'
         path.parent.mkdir(parents=True)
         path.write_text('{')
-        self.assertEqual(self.open()['release:2026-12-24-07']['reason_code'], 'unreadable')
+        item = self.open()['release:2026-12-24-07']
+        # 読めない記録は、待っても進まない。
+        self.assertEqual((item['owner'], item['reason_code']), ('manual', 'unreadable'))
         put(path, {'status': 'published', 'admin_synced': True})
         self.assertNotIn('release:2026-12-24-07', self.open())
         self.assertEqual(self.resolution('release:2026-12-24-07'), 'done')
 
+    def test_stopped_release_names_the_action_for_its_stage_and_a_replaced_one_ends(self):
+        path, key = self.history / 'releases/2026-12-24-07-daily.json', 'release:2026-12-24-07'
+        stopped = {'detail': '手動の対応が必要です。', 'check_failures': {'reason': 'x', 'count': open_items.CHECK_LIMIT}}
+        for stage, action in (({'status': 'awaiting_push'}, '送信できない理由'), ({'status': 'submitted', 'pr': 'p'}, 'PRを閉じる'),
+                              ({'status': 'submitted', 'pr': 'p', 'mergedAt': MORNING.isoformat()}, '統合済み')):
+            with self.subTest(action=action):
+                put(path, {**stopped, **stage})
+                item = self.open()[key]
+                self.assertEqual(item['owner'], 'manual')
+                self.assertIn(action, item['next_action'])
+        put(path, {'status': 'submitted', 'resolution': {'status': open_items.SUPERSEDED}})
+        self.assertNotIn(key, self.open())
+        self.assertEqual(open_items.RESOLUTIONS[self.resolution(key)], '後の編集で置き換え')
 
-    def test_unknown_workspace_change_is_its_own_item_until_it_is_cleared(self):
-        put(self.history / open_items.WORKSPACE_FILE, {'status': 'blocked', 'recorded_at': '2026-12-24T07:10:00+09:00', 'detail': '一致しない変更があります', 'changes': ['M a.json']})
-        item = self.open()['workspace']
-        self.assertEqual((item['owner'], item['title'], item['detail']), ('manual', '作業場所に出どころ不明の変更があり反映が止まっている', '一致しない変更があります（M a.json）'))
-        put(self.history / open_items.WORKSPACE_FILE, {'status': 'clear', 'recorded_at': '2026-12-24T13:10:00+09:00'})
-        self.assertNotIn('workspace', self.open())
-        self.assertEqual(self.resolution('workspace'), 'done')
+    def test_each_workspace_is_its_own_item_until_that_one_is_cleared(self):
+        def workspace(name, status, **fields):
+            put(self.history / f'search-cycle/workspace-{name}.json', {'status': status, 'checkout': name, 'recorded_at': '2026-12-24T07:10:00+09:00', **fields})
+        for name in ('daily-site', 'readings'):
+            workspace(name, 'blocked', detail='一致しない変更があります', changes=['M a.json'])
+        rows = self.open()
+        item = rows['workspace:daily-site']
+        self.assertEqual((item['owner'], item['title'], item['detail']), ('manual', '作業場所（daily-site）に出どころ不明の変更があり反映が止まっている', '一致しない変更があります（M a.json）'))
+        # 片方が直っても、もう片方の停止は残す。
+        workspace('daily-site', 'clear')
+        self.assertEqual({key for key in self.open() if key.startswith('workspace')}, {'workspace:readings'})
+        self.assertEqual(self.resolution('workspace:daily-site'), 'done')
+
+    def test_rounds_missed_while_the_mac_was_stopped_are_counted_from_the_last_ledger(self):
+        now = datetime(2027, 1, 20, 9, tzinfo=JST)
+        def missed(stopped):
+            saved = {} if stopped is None else {'updated_at': (now - timedelta(days=stopped)).isoformat()}
+            put(self.history / 'search-cycle' / open_items.FILE, saved)
+            self.open(now)
+            return {(row['date'], row['slot']) for row in open_items.load(self.history)['missed']}
+        def rounds(days):
+            """days 日前から、最新の回（20日の7時）の前まで。"""
+            return {(str((now - timedelta(days=day)).date()), hour) for day in range(1, days + 1) for hour in (7, 13, 19)}
+        for stopped, days in ((None, 2), (0, 2), (5, 5), (30, open_items.MISSED_DAYS)):
+            with self.subTest(stopped=stopped):
+                self.assertEqual(missed(stopped), rounds(days))
+        # 再試行の対象は最新の回だけ。止まる前の観測は、古くなった結果として評価へ引き継がない。
+        put(self.history / 'aio/intraday/2027-01-15/07/status.json', {'status': 'ok', 'finished_at': 'x'})
+        put(self.history / 'search-cycle' / open_items.FILE, {'updated_at': (now - timedelta(days=5)).isoformat()})
+        self.assertEqual({key for key in self.open(now) if key.split(':')[0] in ('round', 'evaluation')}, {'round:2027-01-20-07'})
+        self.assertNotIn(('2027-01-15', 7), {(row['date'], row['slot']) for row in open_items.load(self.history)['missed']})
 
 
 if __name__ == '__main__':

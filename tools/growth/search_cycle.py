@@ -524,7 +524,9 @@ def review_publications(history, private, origin, now, snapshot, analysis, signa
               'next_step': '独立確認済み候補は記事・FAQの既存編集経路で現行原典を再照合し、PR・公開確認を記録する。未取得は次の取得で再評価する。'}
     version = result.get('input_version', '')
     version = version if re.fullmatch(r'[0-9a-f]{64}', version or '') else 'unversioned'
-    save(history / 'operations' / f'action-{now.date().isoformat()}-daily-publication-review-{version}.json', action)
+    # 検討を終えた補足を、公開待ちとして出し直さない。
+    if not (result['status'] == 'ready' and open_items.editorial_closed(now.date().isoformat(), result, open_items.editorial_actions(history))):
+        save(history / 'operations' / f'action-{now.date().isoformat()}-daily-publication-review-{version}.json', action)
     return result
 
 
@@ -626,7 +628,7 @@ def rereview(folder, item, version, rows, judge):
 
 def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_only=False, publications=None):
     from improve import run
-    from release import clean_start, release, daily_release_path
+    from release import clean_start, publication, release, daily_release_path
     day = now.date()
     folder = cycle_folder(history, day, slot)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -694,12 +696,13 @@ def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_
                        interview_id=improvement.get('interview_id'),
                        **{key: improvement[key] for key in ('pending_reason',) if improvement.get(key)})
         if payload['status'] == 'updated' and not prepare_only:
-            # 公開は既存のクリーンmain・検証済みビルド・CIの条件でのみ進む。公開を始めた回は、評価をやり直しても重ねて公開しない。
-            if not daily_release_path(history, day, slot).is_file():
+            # 公開は既存のクリーンmain・検証済みビルド・CIの条件でのみ進む。公開を始めた回と、承認された文を編集で反映済みの回は、評価をやり直しても重ねて公開しない。
+            if publication(history, identifier, improvement)['state'] == 'waiting' and not daily_release_path(history, day, slot).is_file():
                 release(clean, origin, day, daily=True, slot=slot)
             record = read(daily_release_path(history, day, slot), {}) or {}
-            payload['release'] = {'status': record.get('status'), 'detail': record.get('detail'),
-                                  **{key: record[key] for key in ('verified_at', 'pr') if record.get(key)}}
+            if record:
+                payload['release'] = {'status': record.get('status'), 'detail': record.get('detail'),
+                                      **{key: record[key] for key in ('verified_at', 'pr') if record.get(key)}}
         if payload['status'] == 'updated':
             judge = (lambda where, prompt, schema: both_ai_json(where, prompt, schema, config)) if both and not prepare_only else None
             results = [row for row in observed.get('latest', []) if (row['date'], row['slot']) == (day.isoformat(), slot)]

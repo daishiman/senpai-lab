@@ -1181,6 +1181,24 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         rewritten = target(after={'body': '本文'}, before={'body': '前'})
         self.assertEqual((rewritten['executable'], rewritten['blocked'], rewritten['waiting_fields']), (False, 'recent', ['body']))
 
+    def test_faq_supplement_waits_only_for_an_update_of_the_same_question(self):
+        signal = {'scope': insights.EDITORIAL, 'path': '/services/training/', 'question_id': None, 'editorial_observed_on': END.isoformat(), 'faq_id': 'scope',
+                  'question': 'どんな仕事を頼めますか？', 'gap': '始め方の説明が足りない'}
+        def target(record, asked=()):
+            with patch.object(insights, 'load', return_value={}):
+                return insights.improvement_targets([], [signal], [{'status': 'updated', 'path': signal['path'], 'period_end': END.isoformat(), **record}], END, intro=True, asked=asked)[0]
+        def faq(question, **extra):
+            return {'before': {}, 'after': {'faq': {question: '補足'}}, **extra}
+        same = target(faq('scope', baseline={'faq_id': 'scope'}))
+        self.assertEqual((same['blocked'], same['change'], same['recommendation']['waiting']['until']), ('recent', 'faq', (END + timedelta(days=2)).isoformat()))
+        self.assertIsNone(target(faq('other', baseline={'faq_id': 'other'}))['blocked'])
+        self.assertIsNone(target({'before': {}, 'after': {'description': '説明'}})['blocked'])
+        # どの質問を変えたか分からない更新は、すべての質問の更新として待つ。
+        self.assertEqual(target(faq('other'))['blocked'], 'recent')
+        # 本人の答えか編集での反映を待つ文は、観測の時期にかかわらず作り直さない。
+        waiting = target({}, asked={'editorial-' + END.isoformat()})
+        self.assertEqual((waiting['blocked'], waiting['recommendation']['automation']), ('asked', 'semi'))
+
     def test_manual_home_update_uses_existing_observation_window(self):
         end = date(2026, 12, 22)
         # 本番の更新記録は増え続けるため、待ち期間の判定は固定した記録で確かめる。

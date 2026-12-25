@@ -332,7 +332,7 @@ async function stableAnswer(tabId, operation, argument, seconds, reload = '') {
       stable = 0;
       await reloadTab(tabId);
     }
-    // 回答した時点でも、決めたログイン状態のままだと確かめられた結果だけを採用する。
+    // 回答した時点でも、媒体の条件と違う画面の結果は採用しない。ログインありの媒体では、ログインの案内が出た画面を指す。
     if (stable >= 5 && text.length >= 80 && result.signedOut === signedOutExpected && (reload !== 'always' || reloaded)) {
       if (result.searchVisible && hasSource(result)) return {...result, reloaded};
       if (operation === 'answer' && !citationChecked) {

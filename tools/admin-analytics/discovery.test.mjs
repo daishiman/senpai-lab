@@ -336,7 +336,7 @@ test('外部由来の文字列は、要点・関連画面・効果測定待ち�
 const openLedger = () => ({ updated_at: '2027-01-05T07:40:00+09:00', open: [
   { key: 'connection:google-ai-mode', owner: 'owner', title: '印ログイン復旧', detail: 'ログイン切れ', next_action: '印ログインする', first_seen: '2026-12-24T07:00:00+09:00', attempts: 3 },
   { key: 'round:2027-01-05-07', owner: 'auto', title: '印自動の再試行', next_action: '印再試行', first_seen: '2027-01-05T07:00:00+09:00', attempts: 1 }],
-  resolved: [{ title: '印終えた作業', resolution: 'done', resolved_at: '2027-01-04T19:00:00+09:00' }], missed: [{ date: '2027-01-03', slot: 13, detail: '印欠測の扱い' }] });
+  resolved: [{ title: '印終えた作業', resolution: 'done', resolved_at: '2027-01-04T19:00:00+09:00' }, { title: '印置き換えた公開', resolution: 'superseded', resolved_at: '2027-01-04T18:00:00+09:00' }], missed: [{ date: '2027-01-03', slot: 13, detail: '印欠測の扱い' }] });
 
 test('未完了の作業は本人の操作を最初に見せ、欠測と完了を区別し、概要の要対応からたどれる', () => {
   const input = full();
@@ -346,7 +346,7 @@ test('未完了の作業は本人の操作を最初に見せ、欠測と完了�
   const visible = closedRemoved(section);
   assert.ok(visible.includes('印ログインする'));
   assert.ok(!visible.includes('印自動の再試行') && section.includes('印自動の再試行'));
-  assert.match(section, /印終えた作業[\s\S]*完了を確認/);
+  assert.match(section, /印終えた作業[\s\S]*完了を確認[\s\S]*印置き換えた公開[\s\S]*後の編集で置き換え/);
   assert.ok(section.includes('印欠測の扱い'));
   for (const view of ['search', 'aio']) assert.match(page(input, view), /本人の操作が必要な作業 1件[\s\S]*view=search#open-items/);
   input.insights.aio.cycle.open_items = { ...openLedger(), open: [] };

@@ -33,8 +33,11 @@ FIELDS = {'description': '検索用の説明文', 'intro': '冒頭の補足文',
 COPY = ('description', 'intro')
 AUTO = (*COPY, 'body')
 SITE_DATA = Path(__file__).resolve().parents[2] / site_text.FILE
-OPEN = ('waiting', 'publishing')
+OPEN = ('waiting', 'asking', 'publishing')
 SCOPE = 'top-page'
+# 検索の観測がなくても選ぶ、反映・見直しを決めた候補の種類。反映点・よくある質問の補足・公開した後の見直し。
+EDITORIAL, REREVIEW = 'editorial', 'rereview'
+DECIDED = (SCOPE, EDITORIAL, REREVIEW)
 # サイト側が取得を認めていないという理由。待っても読めないため、回避せずこの理由で確定する。
 REFUSED = re.compile(r'robots\.txtで取得が認められていません|HTTP (?:401|403|451) ')
 POINT_RULE = ('検索・AIの回答でよく表示される上位10ページを今日までに読み、CodexとClaude Codeの両方が自社に合うと判断した反映点。'
@@ -122,6 +125,10 @@ def outcomes(history):
     for path in sorted((Path(history) / 'improvements').glob('*/status.json')):
         row = read(path, {})
         points = row.get('top_page_points') or {}
+        if row.get('status') == 'pending':
+            # 本人の確認か編集での反映を待つ文に使った点は、結論が出るまで作り直さない。
+            used.update(dict.fromkeys(points.get('used', []), 'asking'))
+            continue
         for identifier in points.get('given', []):
             if row.get('status') == 'updated' and identifier in points.get('used', []):
                 state = publication(Path(history), path.parent.name, row)['state']

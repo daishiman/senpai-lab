@@ -77,6 +77,25 @@ def changes(item):
             yield field, before.get(field) or shown.get(field) or '', after.get(field) or ''
 
 
+def changed_copy(item):
+    """変えた項目だけの、新しい値。よくある質問は、変えた質問だけにする。"""
+    before, after = item.get('before') or {}, item.get('after') or {}
+    result = {field: value for field, value in after.items() if value != before.get(field)}
+    if isinstance(result.get('faq'), dict):
+        old = before.get('faq') or {}
+        result['faq'] = {key: text for key, text in result['faq'].items() if text != old.get(key)}
+    return result
+
+
+def current_copy(raw, item):
+    """changed_copy と同じ項目の、raw（site.json か、ページごとの設定の全文）での値。なくなった項目は None。"""
+    data, changed = json.loads(raw), changed_copy(item)
+    if 'place' in item:
+        return {'body': dict(pair for service in data['services'] for pair in _strings(service, f'services.{service["slug"]}')).get(item['place'])}
+    page = data.get(item['path']) or {}
+    return {field: {key: (page.get('faq') or {}).get(key) for key in value} if field == 'faq' else page.get(field) for field, value in changed.items()}
+
+
 def require_automatic(item):
     """確認なしで公開してよい変更か。文を作った直後と、公開の直前の両方で確かめる。"""
     found = list(changes(item))

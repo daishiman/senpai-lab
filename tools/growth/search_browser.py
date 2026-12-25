@@ -288,9 +288,9 @@ def overview_fields(record, row, raw, origin, captured):
 
 
 def work_chrome_record(provider, row, raw, origin):
-    """仕事用Chromeの、媒体ごとに決めたログイン状態で確認できた観測のみ、既存の記録形式へ変換する。"""
+    """仕事用Chromeの観測のうち、媒体の条件と違うログイン状態の結果を除き、既存の記録形式へ変換する。"""
     signed_in = provider in SIGNED_IN_PROVIDERS
-    # どちらの状態か分からない結果は、いずれの条件としても記録しない。
+    # 状態の記録がない結果は、いずれの条件としても残さない。ログインありの媒体で目印を確かめられなかった回は、login_state にそう残して採用する。
     if raw.get('signedOut') is not (not signed_in):
         return None
     captured = datetime.fromtimestamp(raw['captured_at'], JST).isoformat() if 'captured_at' in raw else timestamp()

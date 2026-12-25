@@ -238,7 +238,7 @@ def handle(root, message, now=None):
             diagnostic = result.get('diagnostic')
             diagnostic = diagnostic if isinstance(diagnostic, str) and diagnostic in DIAGNOSTICS else None
             # 回答・検索結果の確認に限った欠測は、その質問だけを未確認として順序を保つ。
-            # 決めたログイン状態を確認できない、ログインや本人確認を求められた、接続を照合できない場合は停止する。
+            # 媒体の条件と違うログイン状態、ログインや本人確認の要求、接続を照合できない場合は停止する。
             unsupported = error == NO_SOURCE and request['provider'] not in ('google-incognito', 'google-incognito-tokyo', 'bing')
             answer_unconfirmed = (error == ANSWER_UNCONFIRMED
                                   and diagnostic in DIAGNOSTICS and diagnostic.startswith(('answer-', 'search-', 'citation-')))

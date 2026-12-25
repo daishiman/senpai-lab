@@ -17,6 +17,8 @@ COLLECT_TIME = (10, 30)
 # 共通の鍵を使う処理の終わりを待つ上限。次の定点の直前は、待たずに次の実行機会へ回す。
 LOCK_WAIT = timedelta(minutes=90)
 ROUND_GUARD = timedelta(minutes=30)
+# 1回の処理と、終わらない作業・本番の反映を待つ上限。どちらも次の回が始まる前に知らせる。
+WORK_LIMIT = timedelta(hours=4)
 # Googleの通常検索に東京のデバイス位置指定を加えた日。
 TOKYO_SEARCH_START = date(2026, 12, 23)
 # 2026-12-24の本人指定。東京を1日2回（7時・19時）、位置指定なしを1日1回（13時）に分け、どちらも全語を検索する。

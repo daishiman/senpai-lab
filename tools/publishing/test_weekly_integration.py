@@ -87,7 +87,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
             (weekly, {'ROOT': self.repo, 'DATA': self.data, 'READINGS': self.readings,
                       'PRIVATE': self.private}),
             (publishing, {'ROOT': self.repo, 'PRIVATE': self.private}),
-            (refresh, {'SITE_CONFIG': self.data / 'site.json'}),
+            (refresh, {'SITE_CONFIG': self.data / 'site.json', 'VIDEO_THUMBNAILS': self.data.parent / 'assets/youtube'}),
         ):
             stack.enter_context(patch.multiple(module, **values))
         # 未定義の外部呼び出しは即座に失敗させる。
@@ -687,6 +687,20 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual(self.commands.call_count, 4)
         self.fingerprint.assert_not_called()
         self.assert_original()
+
+    def test_failed_publication_leaves_no_new_image_and_keeps_existing_ones(self):
+        image = refresh.VIDEO_THUMBNAILS / '12345678901.jpg'
+        image.parent.mkdir(parents=True)
+        self.thumbnails.side_effect = lambda videos: image.write_bytes(b'new')
+        self.fingerprint.return_value = 'changed\n'
+        for before in (None, b'old'):
+            with self.subTest(before=before):
+                if before:
+                    image.write_bytes(before)
+                with self.assertRaisesRegex(ValueError, 'ソースが変更'):
+                    weekly.publish_record(self.reading(self.END, [{'url': self.VIDEO + '&t=1s'}]), [], self.run_dir)
+                self.assertEqual(image.is_file(), before is not None)
+                self.assert_original()
 
     def test_browser_check_uses_a_python_that_has_playwright(self):
         # 定期実行用のPythonにPlaywrightがなく、画面検査が毎回不合格になっていた。

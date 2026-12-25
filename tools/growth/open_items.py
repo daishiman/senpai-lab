@@ -5,18 +5,21 @@
 """
 from datetime import datetime, timedelta
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 import article_queue
 import connection_state
+import site_text
 from monitor_common import JST, write_json
 from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
-from release import CHECK_LIMIT, publication
+from release import CHECK_LIMIT, SUPERSEDED, publication
 
 FILE = 'open-items.json'
 SYNC_FILE = 'sync.json'
-WORKSPACE_FILE = 'search-cycle/workspace.json'
+# 公開用の作業場所は日次と読みもので別にあるため、止まった記録も作業場所ごとに分ける。
+WORKSPACE_FILES = 'workspace-*.json'
 # 判断の結論が出た状態。独立した評価での不合格も結論に含める。failed と pending は結論ではない。
 DONE = ('updated', 'skipped', 'rejected')
 # 片方のAIを使えず、両方の判断を待っている状態。評価と改善の記録の pending_reason に残す。
@@ -33,6 +36,11 @@ WAITING = {
 KINDS = {'weekly-article': '読みもの', 'site': 'サイトの公開内容', 'daily-copy': '公開ページの改善'}
 CONNECTION_STALE_DAYS = 7
 RESOLVED_LIMIT = 50
+# 欠測を残す日数。止まっていた間の回をさかのぼって確かめる上限にも使う。
+MISSED_DAYS = 7
+# 最新の回と、評価を引き継ぐ回を探す日数。
+RECENT_DAYS = 2
+COPY_LABELS = {'title': '題名', 'description': '検索用の説明文', 'intro': '冒頭の補足文', 'body': '本文', 'cta': '相談ボタン', 'faq': 'よくある質問の補足'}
 
 
 def _read(path, default=None):
@@ -69,7 +77,7 @@ def _connections(history, now):
     return result
 
 
-def _past_rounds(now, days=2):
+def _past_rounds(now, days):
     for offset in range(days, -1, -1):
         day = now.date() - timedelta(days=offset)
         if day < ROUND_IMPROVEMENT_START:
@@ -88,14 +96,20 @@ def _gaps(status):
     return {'detail': f'欠測 {sum(counts.values())}件（{"、".join(f"{provider_label(name)} {count}件" for name, count in counts.items())}）', 'missing': counts}
 
 
-def _rounds(history, now):
-    """最新の回だけを再試行の対象にし、過ぎた回で取れなかった分は欠測として返す。評価は最後に観測できた回が引き受ける。"""
+def _rounds(history, now, updated_at=None):
+    """最新の回だけを再試行の対象にし、過ぎた回で取れなかった分は欠測として返す。評価は最後に観測できた回が引き受ける。
+
+    updated_at は前回の台帳の更新時刻。Macが止まっていた間の回も、その日から数えて欠測に残す。
+    """
     result, missed, observed = {}, [], None
-    rounds = list(_past_rounds(now))
+    before = connection_state.moment(updated_at)
+    stopped = (now.date() - before.astimezone(JST).date()).days if before else 0
+    rounds = list(_past_rounds(now, max(RECENT_DAYS, min(MISSED_DAYS, stopped))))
     for index, (day, hour) in enumerate(rounds):
         status = _read(history / 'aio/intraday' / str(day) / f'{hour:02d}' / 'status.json', {})
         if status.get('status') in ('ok', 'partial'):
-            observed = day, hour, status
+            if (now.date() - day).days <= RECENT_DAYS:
+                observed = day, hour, status
             if status['status'] == 'ok':
                 continue
             gaps = _gaps(status)
@@ -128,36 +142,99 @@ def _latest_candidates(history):
     return max((row for row in rows if row.get('recorded_at')), key=lambda row: row['recorded_at'], default={})
 
 
-def _improvements(history, candidates):
+def improvement_records(history):
+    """改善の記録。鍵は回の名前。"""
+    return {path.parent.name: _read(path, {}) for path in sorted((Path(history) / 'improvements').glob('*/status.json'))}
+
+
+def _latest_improvements(history):
+    """施策ごとの最新の記録。"""
     latest = {}
-    for path in (history / 'improvements').glob('*/status.json'):
-        row = _read(path, {})
+    for row in improvement_records(history).values():
         identifier = row.get('recommendation_id')
         if identifier and (row.get('recorded_at') or '') >= (latest.get(identifier, {}).get('recorded_at') or ''):
             latest[identifier] = row
-    ids = {row.get('id') for row in candidates.get('candidates', [])}
-    result = {}
-    for identifier, row in latest.items():
+    return latest
+
+
+def _answers(history):
+    """本人確認ごとの状態。"""
+    from owner_interview import list_requests
+    return {row['id']: row['status'] for row in list_requests(history)}
+
+
+def owner_changes(history):
+    """本人の確認へ回した文が、まだ終わっていない施策。承認された文も、編集で反映したことを本番で確かめるまで残す。"""
+    answers = _answers(history)
+    return {identifier for identifier, row in _latest_improvements(history).items()
+            if row.get('status') == 'pending' and row.get('owner_change') and answers.get(row.get('interview_id')) != 'dismissed'}
+
+
+def _improvements(history, candidates):
+    answers, ids, result = _answers(history), {row.get('id') for row in candidates.get('candidates', [])}, {}
+    for identifier, row in _latest_improvements(history).items():
         if row.get('status') not in ('pending', 'failed'):
             continue
-        if (candidates.get('recorded_at') or '') > (row.get('recorded_at') or '') and identifier not in ids:
+        change = row.get('owner_change') if row['status'] == 'pending' else None
+        # 本人の確認へ回した文は、候補の一覧から外れても、結論が出るまで残す。
+        if not change and (candidates.get('recorded_at') or '') > (row.get('recorded_at') or '') and identifier not in ids:
             continue
-        interview = _interview(history, row.get('interview_id'))
-        waiting = row['status'] == 'pending' and interview.get('status') == 'pending'
-        if row['status'] == 'pending' and interview.get('status') == 'dismissed':
+        answer = answers.get(row.get('interview_id')) if row['status'] == 'pending' else None
+        if answer == 'dismissed':
             continue
+        owner, detail, action = (('owner', row.get('detail') or '', '本人確認の質問に答え、公開してよい範囲を決める') if answer == 'pending'
+                                 else ('auto', row.get('detail') or '', '次の回で、最新の観測と照合してもう一度判断する'))
+        if change and answer == 'approved':
+            owner, action = 'manual', '承認済み。編集で反映する。公開ページでこの文を確かめたら閉じる'
+            detail = '／'.join(f'{row.get("path")} の{COPY_LABELS.get(part["field"], part["field"])}: 「{part["after"]}」' for part in change)
         result[f'improvement:{identifier}'] = entry(
-            'owner' if waiting else 'auto', f'{row.get("path") or "公開ページ"} の改善', row.get('detail') or '',
-            '本人確認の質問に答え、公開してよい範囲を決める' if waiting else '次の回で、最新の観測と照合してもう一度判断する',
+            owner, f'{row.get("path") or "公開ページ"} の改善', detail, action,
             reason=row['status'], evidence_at=row.get('recorded_at'), path=row.get('path'), interview_id=row.get('interview_id'))
     return result
 
 
-def _interview(history, identifier):
-    from owner_interview import list_requests
-    if not identifier:
-        return {}
-    return next((row for row in list_requests(history) if row['id'] == identifier), {})
+def considered(history, identifier, version):
+    """同じ施策を、同じ入力の版で検討した記録。鍵は回の名前。"""
+    return {name: row for name, row in improvement_records(history).items()
+            if row.get('recommendation_id') == identifier and row.get('input_version') == version}
+
+
+def concluded(records):
+    """見送り・不合格の結論が、上位10ページの反映点と同じ検討の回数に達したか。対象の文がなくなった候補は1回で終える。"""
+    from daily_top_pages import DECLINE_AFTER
+    rows = [row for row in records if row.get('status') in ('skipped', 'rejected')]
+    return len(rows) >= DECLINE_AFTER or any(row.get('target_changed') for row in rows)
+
+
+def rereviews(history):
+    """公開した後の再検討で見直すと決まり、変更か見送りの結論がまだ出ていない変更。改善候補の形で返す。"""
+    from daily_top_pages import body_texts
+    from insights import REREVIEW, recommendation_id
+    result, records, live = [], improvement_records(history), ('waiting', 'verified')
+    for path in sorted((Path(history) / 'improvements').glob('*/rereview.json')):
+        review, name = _read(path, {}), path.parent.name
+        item = records.get(name, {})
+        if review.get('decision') != 'revisit' or (publication(Path(history), name, item) or {}).get('state') not in live:
+            continue
+        base = item.get('baseline') or {}
+        changed = [{'field': field, 'before': before, 'after': after} for field, before, after in site_text.changes(item)]
+        source = {'scope': REREVIEW, 'path': item.get('path'), 'question_id': None, 'cycle_id': name, 'input_version': review.get('observation_version'),
+                  'reasons': review.get('reasons') or {}, 'decided_at': review.get('recorded_at'), 'fields': [row['field'] for row in changed], 'changed': changed,
+                  **({'place': item['place'], 'current': body_texts().get(item['place'])} if 'place' in item else {}),
+                  **({key: base.get(key) for key in ('faq_id', 'question', 'gap', 'proposal', 'evidence')} if base.get('faq_id') else {})}
+        answers = considered(history, recommendation_id(source), source['input_version'])
+        # 変更と見送りは1回で結論になる。公開せずに終わった変更は、結論に数えない。
+        if (concluded(answers.values()) or any(row.get('status') == 'skipped' for row in answers.values())
+                or any((publication(Path(history), cycle, row) or {}).get('state') in live for cycle, row in answers.items())):
+            continue
+        result.append(source)
+    return result
+
+
+def _rereviews(history):
+    return {f'rereview:{row["cycle_id"]}': entry(
+        'auto', f'{row["path"]} の公開した変更の見直し', '／'.join(row['reasons'].values()), '次の回で、変更するか見送るかを決める',
+        reason='revisit', evidence_at=row['decided_at'], path=row['path']) for row in rereviews(history)}
 
 
 def _interviews(history, covered):
@@ -194,7 +271,8 @@ def _drafts(history):
 def _waiting(candidates):
     groups = {}
     for row in candidates.get('candidates', []):
-        if row.get('blocked'):
+        # 本人の確認へ回した文は、改善の1件として別に示す。
+        if row.get('blocked') and row['blocked'] != 'asked':
             groups.setdefault(row['blocked'], []).append(row)
     result = {}
     for blocked, rows in groups.items():
@@ -212,10 +290,14 @@ def _releases(history):
         row = _read(path, {})
         if (row.get('status') == 'published' and row.get('admin_synced')) or row.get('resolution'):
             continue
-        stopped = (row.get('check_failures') or {}).get('count', 0) >= CHECK_LIMIT
+        # 読めない記録は、再試行しても進まない。
+        stopped = not row or (row.get('check_failures') or {}).get('count', 0) >= CHECK_LIMIT
+        manual = ('壊れた公開記録を直すか、PRを閉じて記録を片づける' if not row
+                  else '統合済み。本番のページに変更した文が載らない理由を確かめて直す' if row.get('mergedAt')
+                  else 'PRの検査・競合・承認を直すか、PRを閉じる' if row.get('pr') else '送信できない理由を確かめて直す')
         result[f'release:{path.name.removesuffix("-daily.json")}'] = entry(
             'manual' if stopped else 'auto', f'{row.get("date") or path.stem} の改善の公開', row.get('detail') or '公開記録を読み取れない',
-            'PRの検査を合格させるか、PRを閉じる' if stopped else '検査・公開・管理画面への反映を、次の実行で再開する', reason=row.get('status') or 'unreadable',
+            manual if stopped else '検査・公開・管理画面への反映を、次の実行で再開する', reason=row.get('status') or 'unreadable',
             evidence_at=row.get('failed_at') or row.get('verified_at') or row.get('mergedAt'))
     return result
 
@@ -252,28 +334,52 @@ def _unjudged(day, rows):
     return bool(left)
 
 
+def editorial_actions(history):
+    from insights import operator_action_history
+    return [row for row in operator_action_history(history, limit=None) if row.get('recommendation_id') == 'daily-publication-review']
+
+
+def editorial_closed(day, row, actions):
+    """検収した編集候補が、同じ日・同じ版の公開の確認か取り下げで終わったか。"""
+    from review_events import publication_completion
+    condition = {'recorded_at': row.get('observed_at'), 'editorial_observed_on': day,
+                 'input_version': row.get('input_version'), 'editorial_status': 'ready'}
+    return any(publication_completion(condition, action) for action in actions)
+
+
+def _is_supplement(row):
+    """両AIが検収した、既存のよくある質問への補足か。"""
+    return row.get('status') == 'ready' and row.get('reviewed_by') == ['codex', 'claude'] and (row.get('proposal') or {}).get('decision') == 'existing_faq'
+
+
+def faq_supplements(history):
+    """まだ終わっていない、既存のよくある質問への補足。改善候補の形で返す。"""
+    from insights import EDITORIAL
+    actions, result = editorial_actions(Path(history)), []
+    for file in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/status.json')):
+        row, day = _read(file, {}), file.parent.parent.name
+        if _is_supplement(row) and not editorial_closed(day, row, actions):
+            result.append({'scope': EDITORIAL, 'question_id': None, 'editorial_observed_on': day, 'input_version': row.get('input_version'),
+                           **{key: row['proposal'][key] for key in ('path', 'faq_id', 'question', 'gap', 'proposal')},
+                           'evidence': [{key: source[key] for key in ('title', 'url', 'quote')} for source in row.get('evidence', [])]})
+    return result
+
+
 def _editorials(history, now):
     """新しい発信の照合。検収済みの候補は、同じ日の同じ候補の公開確認か取り下げまで残す。
     終わらなかった照合は、同じ原典を判断し直すか、後の日の1件が引き継ぐまで残す。"""
-    from insights import operator_action_history
-    from review_events import publication_completion
     rows = {path.parent.parent.name: _read(path, {}) for path in (history / 'search-cycle').glob('????-??-??/editorial/status.json')
             if path.parent.parent.name <= str(now.date())}
-    actions = [row for row in operator_action_history(history, limit=None) if row.get('recommendation_id') == 'daily-publication-review']
-    result = {}
+    actions, result = editorial_actions(history), {}
     for day, row in rows.items():
         if row.get('status') in ('pending', 'failed') and _unjudged(day, rows):
             result[f'editorial:{day}'] = entry('auto', '新しい発信と公開ページの照合', row.get('detail') or '照合が終わっていない',
                                                '次の回で、同じ原典から照合をやり直す', reason=row['status'], evidence_at=row.get('observed_at'))
-        elif row.get('status') == 'ready':
-            condition = {'recorded_at': row.get('observed_at'), 'editorial_observed_on': day,
-                         'input_version': row.get('input_version'), 'editorial_status': 'ready'}
-            if not any(publication_completion(condition, action) for action in actions):
-                decision = (row.get('proposal') or {}).get('decision')
-                owner, action = (('auto', '次の回で補足文を作り、別のAIの評価に合格したら公開する') if decision == 'existing_faq' and row.get('reviewed_by') == ['codex', 'claude']
-                                 else ('owner', '新しい質問をFAQに載せてよいかを決める') if decision == 'new_faq'
-                                 else ('manual', '記事・FAQの編集経路で反映し、公開ページを照合する'))
-                result[f'editorial:{day}'] = entry(owner, f'{day} に検収した編集候補の反映', row.get('detail') or '候補の検収は終わっている', action, reason='ready', evidence_at=row.get('observed_at'))
+        elif row.get('status') == 'ready' and not editorial_closed(day, row, actions):
+            owner, action = (('auto', '次の回で補足文を作り、別のAIの評価に合格したら公開する') if _is_supplement(row)
+                             else ('owner', '新しい質問をFAQに載せてよいかを決める') if (row.get('proposal') or {}).get('decision') == 'new_faq'
+                             else ('manual', '記事・FAQの編集経路で反映し、公開ページを照合する'))
+            result[f'editorial:{day}'] = entry(owner, f'{day} に検収した編集候補の反映', row.get('detail') or '候補の検収は終わっている', action, reason='ready', evidence_at=row.get('observed_at'))
     return result
 
 
@@ -286,12 +392,14 @@ def _others(history, now):
     elif latest.get('status') == '失敗':
         result['sync'] = entry('auto', '管理画面への反映', '最後の反映に失敗した', '次の実行で、検索と評価を繰り返さずに反映だけをやり直す',
                                reason='failed', evidence_at=latest['date'])
-    workspace = _read(history / WORKSPACE_FILE, {})
-    if workspace.get('status') == 'blocked':
-        result['workspace'] = entry('manual', '作業場所に出どころ不明の変更があり反映が止まっている',
-                                    f'{workspace["detail"]}（{"、".join(workspace["changes"]) or "変更なし"}）',
-                                    '公開用の作業場所の変更を確かめ、必要な内容を別の場所へ残してから元に戻す',
-                                    reason='unknown-change', evidence_at=workspace['recorded_at'])
+    for path in sorted((history / 'search-cycle').glob(WORKSPACE_FILES)):
+        workspace = _read(path, {})
+        if workspace.get('status') == 'blocked':
+            result[f'workspace:{path.stem.removeprefix("workspace-")}'] = entry(
+                'manual', f'作業場所（{workspace["checkout"]}）に出どころ不明の変更があり反映が止まっている',
+                f'{workspace["detail"]}（{"、".join(workspace["changes"]) or "変更なし"}）',
+                f'公開用の作業場所（{workspace["checkout"]}）の変更を確かめ、必要な内容を別の場所へ残してから元に戻す',
+                reason='unknown-change', evidence_at=workspace['recorded_at'])
     return result
 
 
@@ -318,7 +426,8 @@ def _top_pages(history, now):
             reason='incomplete' if today else 'not-analyzed', evidence_at=today.get('analyzed_at'))
     for point in daily_top_pages.open_points(history, day):
         label = daily_top_pages.FIELDS[point['field']]
-        owner, action = (('auto', '公開を確かめる') if point['state'] == 'publishing' else ('auto', f'次の改善で、{label}に反映する') if point['field'] in daily_top_pages.AUTO
+        owner, action = (('auto', '公開を確かめる') if point['state'] == 'publishing'
+                         else ('wait', 'この点を使った文への本人の答えか、編集での反映を待つ') if point['state'] == 'asking' else ('auto', f'次の改善で、{label}に反映する') if point['field'] in daily_top_pages.AUTO
                          else ('owner', f'本人の確認が必要。{label}を変えてよいかを決める') if point['field'] == 'owner' else ('manual', '改修が必要。サイトの改修で反映する'))
         result[f'top-point:{point["id"]}'] = entry(owner, f'{point["path"]} への反映（{label}）',
                                                    point['change'], action, reason=point['state'], evidence_at=point['date'], path=point['path'])
@@ -342,22 +451,19 @@ def _practices(history):
     return result
 
 
-def collect(history, now, extra=None):
+def collect(history, now, extra=None, updated_at=None):
     candidates = _latest_candidates(history)
     improvements = _improvements(history, candidates)
-    rounds, missed = _rounds(history, now)
+    rounds, missed = _rounds(history, now, updated_at)
     covered = {row.get('interview_id') for row in improvements.values()}
-    top_pages = _top_pages(history, now)
-    # 反映点から作った改善は、本人の操作が必要なときを除き、反映点の1件として示す。
-    improvements = {key: row for key, row in improvements.items()
-                    if row['owner'] == 'owner' or key.replace('improvement:top-point-', 'top-point:') not in top_pages}
-    # 編集候補から作った改善は、公開ページの照合が終わるまで残る編集候補の1件に、今の状態を示す。
-    editorials = _editorials(history, now)
-    for key in editorials:
-        if row := improvements.pop(key.replace('editorial:', 'improvement:editorial-'), None):
-            editorials[key] = {**row, 'title': editorials[key]['title']}
-    items = {**_connections(history, now), **rounds, **improvements, **editorials, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
-             **_releases(history), **_page_gaps(history, now), **top_pages, **_practices(history), **_others(history, now), **(extra or {})}
+    # 反映点・編集候補・見直しから作った改善は、2件に分けず、元の1件に今の状態を示す。
+    decided = {**_top_pages(history, now), **_editorials(history, now), **_rereviews(history)}
+    for key in list(improvements):
+        origin = re.sub('^improvement:(top-point|editorial|rereview)-', r'\1:', key)
+        if origin in decided:
+            decided[origin] = {**improvements.pop(key), 'title': decided[origin]['title']}
+    items = {**_connections(history, now), **rounds, **improvements, **decided, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
+             **_releases(history), **_page_gaps(history, now), **_practices(history), **_others(history, now), **(extra or {})}
     return items, missed
 
 
@@ -374,16 +480,16 @@ def _resolution(history, key, now):
             return {'ok': 'done', 'partial': 'partial'}.get(status.get('status'), 'missed')
         status = _read(cycle_folder(history, day, hour) / 'status.json', {})
         return 'done' if status.get('status') in DONE else 'carried'
-    if kind == 'improvement':
-        rows = [_read(path, {}) for path in (history / 'improvements').glob('*/status.json')]
-        latest = max((row for row in rows if row.get('recommendation_id') == name), key=lambda row: row.get('recorded_at') or '', default={})
+    if kind in ('improvement', 'rereview'):
+        latest = _latest_improvements(history).get(name if kind == 'improvement' else f'rereview-{name}', {})
         if state := publication(history, latest.get('cycle_id') or latest.get('period_end'), latest):
             # 本番で確かめるまでは、公開の項目が引き継ぐ。
             return {'verified': 'done', 'waiting': 'carried'}.get(state['state'], 'withdrawn')
         return 'done' if latest.get('status') in ('skipped', 'rejected') else 'withdrawn'
     if kind == 'release':
         row = _read(history / 'releases' / f'{name}-daily.json', {})
-        return 'done' if row.get('status') == 'published' and row.get('admin_synced') else 'withdrawn'
+        return ('done' if row.get('status') == 'published' and row.get('admin_synced')
+                else SUPERSEDED if (row.get('resolution') or {}).get('status') == SUPERSEDED else 'withdrawn')
     if kind == 'draft':
         return 'done' if any((identifier or '').startswith(name) for identifier in _merged_interviews(history)) else 'withdrawn'
     if kind == 'page-gap':
@@ -417,7 +523,7 @@ def _resolution(history, key, now):
     return 'done' if kind == 'deploy' else 'withdrawn'
 
 
-RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'partial': '一部取得・欠測あり（終了）', 'short': '取得できた分で分析済み（10件に届かず）', 'missed': '欠測（後から観測しない）', 'withdrawn': '根拠または対象がなくなった'}
+RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'partial': '一部取得・欠測あり（終了）', 'short': '取得できた分で分析済み（10件に届かず）', 'missed': '欠測（後から観測しない）', 'withdrawn': '根拠または対象がなくなった', 'superseded': '後の編集で置き換え'}
 
 
 def load(history):
@@ -431,7 +537,7 @@ def update(history, now, *, extra=None):
     history = Path(history)
     saved = load(history)
     extra = saved['extra'] if extra is None else extra
-    items, missed = collect(history, now, extra)
+    items, missed = collect(history, now, extra, saved['updated_at'])
     previous = {row['key']: row for row in saved['open']}
     rows = []
     for key, item in items.items():
@@ -444,7 +550,7 @@ def update(history, now, *, extra=None):
                  'resolution': _resolution(history, key, now)} for key, row in previous.items() if key not in items]
     known = {(row['date'], row['slot']): row for row in saved['missed']}
     known.update({(row['date'], row['slot']): row for row in missed})
-    since = str(now.date() - timedelta(days=7))
+    since = str(now.date() - timedelta(days=MISSED_DAYS))
     order = {'owner': 0, 'auto': 1, 'wait': 2, 'manual': 3}
     ledger = {'updated_at': now.isoformat(), 'open': sorted(rows, key=lambda row: (order[row['owner']], row['first_seen'], row['key'])),
               'resolved': [*resolved, *saved['resolved']][:RESOLVED_LIMIT],

@@ -109,14 +109,16 @@ class WeeklyScheduledTest(unittest.TestCase):
         verify.assert_called_once();self.assertEqual(json.loads(self.path.read_text())['mergedAt'],merged['mergedAt'])
         self.daily_record()
         failure=subprocess.CalledProcessError(1,'checks')
-        # 不合格の検査が見つからない失敗（時間切れや接続の失敗）は、不合格として数えない。
+        # 不合格の検査が見つからない失敗（接続の失敗）は、不合格として数えない。
         # gh は不合格があると、終了コード1とともにタブ区切りの一覧を返す。
         listed=subprocess.CalledProcessError(1,'checks',output='公開前検査\tfail\t4m\thttps://example.com/1\n配信\tpass\t1m\thttps://example.com/2')
-        for table,error,text in (('公開前検査\tpass\t4m\thttps://example.com/1',subprocess.CalledProcessError,''),(subprocess.CalledProcessError(1,'checks'),subprocess.CalledProcessError,''),
-                                 (listed,weekly.ChecksFailed,'必須CIが不合格（公開前検査）')):
-            with patch.object(weekly,'command',side_effect=[json.dumps(info),failure,table]) as cmd, self.assertRaisesRegex(error,text):
+        lost=subprocess.CalledProcessError(1,'gh')
+        for answers,error,text in ((['公開前検査\tpass\t4m\thttps://example.com/1'],subprocess.CalledProcessError,''),([lost,lost],subprocess.CalledProcessError,''),
+                                   # 検査の一覧がないときは、GitHubへ届くことを確かめてから、待っても進まない失敗とする。
+                                   ([lost,weekly.REPO],ValueError,'必須CIの結果がありません'),([listed],ValueError,'必須CIが不合格（公開前検査）')):
+            with patch.object(weekly,'command',side_effect=[json.dumps(info),failure,*answers]) as cmd, self.assertRaisesRegex(error,text):
                 weekly.merge_daily_pr(self.path)
-            self.assertEqual(cmd.call_count,3)
+            self.assertEqual(cmd.call_count,2+len(answers))
         for invalid in ({'files':[{'path':'site/src/data/site.json'}]},{'headRefOid':'different'}):
             with patch.object(weekly,'command',return_value=json.dumps({**info,**invalid})),self.assertRaises(ValueError):weekly.merge_daily_pr(self.path)
         self.daily_record(origin='https://other.example');self.assertRaises(ValueError,weekly.merge_daily_pr,self.path)
@@ -243,7 +245,7 @@ class WeeklyScheduledTest(unittest.TestCase):
             with self.subTest(hour=hour, minute=minute, wait=wait), patch.object(weekly, 'datetime', wraps=datetime) as current, \
                     patch.object(weekly, 'command', side_effect=[json.dumps(info), subprocess.TimeoutExpired('checks', 1)]) as cmd:
                 current.now.return_value = datetime(2026, 12, 24, hour, minute, tzinfo=weekly.JST)
-                with self.assertRaises(subprocess.TimeoutExpired):
+                with self.assertRaises(weekly.Waiting):
                     weekly.merge_daily_pr(self.path, wait)
                 self.assertEqual(cmd.call_args.kwargs['timeout'], expected)
             self.assertEqual(json.loads(self.path.read_text())['status'], 'submitted')
@@ -590,7 +592,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         today.write_text('{}')
         private = base / 'private'
         self.enterContext(patch.object(weekly, 'PRIVATE', private))
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
              patch.object(weekly, 'merge_article_pr', return_value=False) as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(weekly, 'prepare_pages') as pages, \
@@ -604,7 +606,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         status = private / 'weekly-readings/2026-12-24/status.json'
         status.parent.mkdir(parents=True)
         status.write_text('{"status": "pending"}')
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
              patch.object(weekly, 'merge_article_pr') as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
@@ -612,14 +614,15 @@ class WeeklyScheduledTest(unittest.TestCase):
             self.assertEqual(weekly.main(), 0)
             merge.assert_not_called()
             run.assert_not_called()
-        with patch.object(weekly, 'synchronize', side_effect=ValueError('not clean')), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), \
+             patch.object(weekly, 'synchronize', side_effect=ValueError('not clean')), \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
             self.assertEqual(weekly.main(), 1)
 
     def run_main(self, day, allowance=(True, '利用可'), waiting=None):
         base = Path(self.temp.name)
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'PRIVATE', base / 'private'), \
-             patch.object(weekly, 'synchronize'), patch.object(weekly, 'prepare_pages'), \
+             patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), patch.object(weekly, 'prepare_pages'), \
              patch.object(weekly, 'datetime', wraps=datetime) as current, \
              patch.object(weekly, 'included_allowance', return_value=allowance), \
              patch.object(weekly.article_queue, 'waiting_draft', return_value=waiting), \
@@ -653,7 +656,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         history = base / 'knowledge/local/releases'; history.mkdir(parents=True)
         previous = history / '2026-12-21.json'; previous.write_text(json.dumps(self.record))
         second = history / '2026-12-24.json'; second.write_text(json.dumps(self.record))
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'synchronize'), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime', wraps=datetime) as current, \
              patch.object(weekly, 'merge_article_pr', return_value=True) as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
