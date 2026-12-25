@@ -29,8 +29,9 @@ const serviceFor = (slug: string) => {
 const workflows = serviceFor('workflows')
 const adoption = serviceFor('ai-adoption')
 const training = serviceFor('training')
-const xProfile = socialLinks.find(link => link.id === 'x')
-const otherProfiles = socialLinks.filter(link => link.id !== 'x')
+const profiles = socialLinks.map(link =>
+  link.id === 'x' ? { ...link, label: `代表のX（@${new URL(link.url).pathname.slice(1)}）` } : link
+)
 const faq = getFaqGroup(Astro.url.pathname)
 const outline = [
   { href: '#person', label: '代表メッセージ' },
@@ -139,13 +140,10 @@ const entity = {
       <section aria-labelledby="public-profiles">
         <h2 id="public-profiles">日々の発信</h2>
         <p><PhraseText text="仕事で試したAIの使い方や、勉強会での気づきを発信しています。" /></p>
-        <div class="consultation-links">
-          <SiteLink class="text-link" href="/works/publishing/">YouTube・noteの新着を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-          {xProfile && <SiteLink class="text-link" href={xProfile.url}>代表のX（@{new URL(xProfile.url).pathname.slice(1)}）<span class="motion-arrow" aria-hidden="true">→</span></SiteLink>}
-        </div>
+        <SiteLink class="text-link" href="/works/publishing/">YouTube・noteの新着を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <details class="related-sources" data-motion-disclosure>
-          <summary>その他のSNS・イベント参加先</summary>
-          <SocialLinks label="代表のSNSとイベント参加先" links={otherProfiles} variant="text" />
+          <summary>SNS・イベント参加先一覧</summary>
+          <SocialLinks label="代表のSNSとイベント参加先" links={profiles} variant="text" />
         </details>
       </section>
 
