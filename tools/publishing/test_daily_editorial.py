@@ -355,13 +355,20 @@ class DailyEditorialTest(unittest.TestCase):
         for other in ({**item, 'baseline': None}, {**item, 'baseline': {**baseline, 'input_version': 'old'}}, {**item, 'baseline': {**baseline, 'editorial_observed_on': '2026-12-22'}}):
             editorial.complete_supplement(history, other, 'https://senpai-lab.com', verified)
             self.assertEqual(json.loads(path.read_text()), ready)
+        # 根拠にした原典が記録になければ、本番に載っていても閉じない。
+        for evidence in ([], [{'title': '題名'}]):
+            path.write_text(json.dumps({**ready, 'evidence': evidence}))
+            self.assertFalse(editorial.complete_supplement(history, item, 'https://senpai-lab.com', verified))
+            self.assertIn('editorial:2026-12-23', open_items._editorials(history, now))
+        path.write_text(json.dumps({**ready, 'evidence': [{'title': '題名', 'url': 'https://note.com/a/n/b'}]}))
         for _ in range(2):
-            editorial.complete_supplement(history, item, 'https://senpai-lab.com', verified)
+            self.assertTrue(editorial.complete_supplement(history, item, 'https://senpai-lab.com', verified))
             saved = json.loads(path.read_text())
             self.assertEqual((saved['status'], saved['published_text'], saved['verified_at']), ('published', '補足します。', verified))
         self.assertEqual(open_items._editorials(history, now), {})
         action, = (history / 'operations').glob('*.json')
         self.assertEqual(json.loads(action.read_text())['editorial_status'], 'published')
+        self.assertIn('回答と構造化データに、検収した補足が載ったことを照合（根拠の原典: https://note.com/a/n/b）', saved['detail'])
 
 
 if __name__ == '__main__':

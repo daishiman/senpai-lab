@@ -1,5 +1,7 @@
+from contextlib import redirect_stderr
 import importlib.util
 from datetime import datetime
+from io import StringIO
 import json
 import subprocess
 import sys
@@ -36,8 +38,9 @@ class WeeklyScheduledTest(unittest.TestCase):
     def test_merge_requires_exact_head_and_required_checks(self):
         merged = {**self.info, 'state': 'MERGED', 'mergedAt': '2026-12-20T00:00:00Z'}
         with patch.object(weekly, 'command', side_effect=[json.dumps(self.info), '', '', json.dumps(merged)]) as cmd, \
-             patch.object(weekly, 'synchronize') as sync:
+             patch.object(weekly, 'synchronize') as sync, patch.object(weekly, 'verify_reading') as verify:
             weekly.merge_article_pr(self.path)
+        verify.assert_called_once()
         self.assertIn('--required', cmd.call_args_list[1].args)
         self.assertIn('--match-head-commit', cmd.call_args_list[2].args)
         self.assertEqual(json.loads(self.path.read_text())['mergedAt'], merged['mergedAt'])
@@ -571,14 +574,20 @@ class WeeklyScheduledTest(unittest.TestCase):
     def test_merge_resume_already_merged_and_closed(self):
         merged = {**self.info, 'state': 'MERGED', 'mergedAt': '2026-12-20T00:00:00Z'}
         with patch.object(weekly, 'command', return_value=json.dumps(merged)) as cmd, \
-             patch.object(weekly, 'synchronize') as sync:
+             patch.object(weekly, 'synchronize') as sync, patch.object(weekly, 'verify_reading') as verify:
             weekly.merge_article_pr(self.path)
             sync.assert_called_once()
-            cmd.assert_called_once()
+            self.assertEqual([call.args[2] for call in cmd.call_args_list], ['view', 'checks'])
+            # 統合した後の実行は、本番との照合だけを続ける。
+            weekly.merge_article_pr(self.path)
+            sync.assert_called_once()
+            self.assertEqual(verify.call_count, 2)
         self.path.write_text(json.dumps(self.record))
-        with patch.object(weekly, 'command', return_value=json.dumps({**self.info, 'state': 'CLOSED'})):
-            with self.assertRaises(ValueError):
-                weekly.merge_article_pr(self.path)
+        base = Path(self.temp.name)
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'PRIVATE', base / 'private'), \
+             patch.object(weekly, 'command', return_value=json.dumps({**self.info, 'state': 'CLOSED'})):
+            weekly.merge_article_pr(self.path)
+        self.assertEqual(json.loads(self.path.read_text())['resolution']['status'], 'pull_request_closed')
         self.path.write_text(json.dumps({**self.record, 'branch': 'not-weekly'}))
         with patch.object(weekly, 'command') as cmd:
             weekly.merge_article_pr(self.path)
@@ -658,16 +667,46 @@ class WeeklyScheduledTest(unittest.TestCase):
         second = history / '2026-12-24.json'; second.write_text(json.dumps(self.record))
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_branch'), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime', wraps=datetime) as current, \
-             patch.object(weekly, 'merge_article_pr', return_value=True) as merge, patch.object(weekly.subprocess, 'run') as run, \
+             patch.object(weekly, 'merge_article_pr') as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
             current.now.return_value = datetime(2026, 12, 24, 8, tzinfo=weekly.JST)
+            merge.side_effect = lambda path: path.write_text(json.dumps({**self.record, 'mergedAt': '2026-12-23T23:00:00Z', 'verified_at': None}))
             self.assertEqual(weekly.main(), 0)
             merge.assert_called_once_with(previous)
             run.assert_not_called()
-            previous.write_text(json.dumps({**self.record, 'mergedAt': '2026-12-23T23:00:00Z'}))
-            merge.reset_mock()
+            # 同じ日の次の実行は、統合した記事の照合だけを続ける。
             self.assertEqual(weekly.main(), 0)
-            merge.assert_not_called()
+            self.assertEqual([call.args for call in merge.call_args_list], [(previous,), (previous,)])
+            run.assert_not_called()
+
+    def test_one_failed_reading_does_not_stop_the_later_ones(self):
+        base = Path(self.temp.name)
+        history = base / 'knowledge/local/releases'; history.mkdir(parents=True)
+        broken, failing, later = (history / f'2026-12-{day}.json' for day in (18, 21, 24))
+        broken.write_text('{')
+        for path in (failing, later):
+            path.write_text(json.dumps({**self.record, 'files': {weekly.READINGS_FILE: 'b'}}))
+        merged = []
+
+        def merge(path):
+            json.loads(path.read_text())
+            if path == failing:
+                raise ValueError('公開範囲の承認が必要です')
+            merged.append(path)
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'PRIVATE', base / 'private'), patch.object(weekly, 'recover_branch'), \
+             patch.object(weekly, 'synchronize'), patch.object(weekly, 'prepare_pages'), patch.object(weekly, 'datetime', wraps=datetime) as current, \
+             patch.object(weekly, 'merge_article_pr', side_effect=merge), patch.object(weekly.subprocess, 'run') as run, \
+             patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]), redirect_stderr(StringIO()) as output:
+            current.now.return_value = datetime(2026, 12, 27, 8, tzinfo=weekly.JST)
+            for count in range(1, weekly.CHECK_LIMIT + 1):
+                # 後の公開と新しい編集まで進めたうえで、残った失敗を終了コードで知らせる。
+                self.assertEqual(weekly.main(), 1)
+                self.assertEqual((merged, run.call_count), ([later] * count, count))
+        self.assertIn('終わっていない公開があります（2026-12-18、2026-12-21）', output.getvalue())
+        record = json.loads(failing.read_text())
+        self.assertEqual(record['check_failures']['count'], weekly.CHECK_LIMIT)
+        self.assertIn('公開するには、本人がもう一度許可します', record['detail'])
+        self.assertIn(weekly.HAND_MERGE, record['detail'])
 
     def test_command_returns_stripped_output(self):
         with patch.object(weekly.subprocess, 'check_output', return_value=' ok\n') as command:

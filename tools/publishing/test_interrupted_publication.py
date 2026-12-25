@@ -231,6 +231,99 @@ class InterruptedPublicationTest(unittest.TestCase):
             return answer(args)
         return patch.object(weekly, 'command', side_effect=command)
 
+    def sync_into(self, synced):
+        """管理画面への同期の差し替え。送る前に残っていた状態を synced に加え、成功を記録する。"""
+        def sync(root, history, private, origin, now):
+            synced.append(open_items.latest_sync(history).get('status'))
+            open_items.record_sync(history, now, True)
+            return {}, True
+        return sync
+
+    def page(self, text):
+        """本番のページの差し替え。None のときは読めない。"""
+        import improve
+        return patch.object(improve, 'fetch', side_effect=OSError('読めない') if text is None else None, return_value=(f'<title>x</title><main>{text}</main>'.encode(), 'text/html', []))
+
+    def test_a_change_merged_by_hand_ends_by_what_is_live(self):
+        path, info = self.submitted()
+        saved = path.read_text()
+
+        def by_hand(hours, live=False, text='人が直した文', state='MERGED'):
+            path.write_text(saved)
+            merged = {'mergedAt': (weekly.datetime.now(weekly.JST) - timedelta(hours=hours)).isoformat()} if state == 'MERGED' else {}
+            with self.page(text):
+                record, item = self.resume({**info, 'state': state, 'headRefOid': 'f' * 40, 'files': [{'path': weekly.SEO_FILE}, {'path': 'site/other.json'}], **merged}, live=live)
+            self.assertFalse(any('merge' in args for args in self.sent))
+            return record, item
+        record, item = by_hand(1)
+        self.assertEqual((record.get('resolution'), record.get('check_failures'), item['owner']), (None, None, 'auto'))
+        # ページを読めない間は、載っていないと決めない。
+        record, item = by_hand(5, text=None)
+        self.assertEqual((record.get('resolution'), record['check_failures']['count']), (None, 1))
+        # 統合していない別の版は、こちらから統合しない。
+        record, item = by_hand(0, state='OPEN')
+        self.assertIn('一致しません', record['check_failures']['reason'])
+        record, item = by_hand(5)
+        self.assertEqual((record['resolution']['status'], item), (release.MANUAL_MERGE, None))
+        improvement = json.loads((self.history / 'improvements' / self.NAME / 'status.json').read_text())
+        self.assertEqual(release.publication(self.history, self.NAME, improvement)['label'], '手動で統合')
+        record, item = by_hand(1, live=True)
+        self.assertEqual((record['status'], item), ('published', None))
+        self.assertIn('手動で統合', record['detail'])
+
+    def supplement(self, text_hash='a'):
+        """改善のもとになった、よくある質問の補足の編集候補と、発信の一覧。text_hash は一覧の本文の版。"""
+        folder = self.history / 'search-cycle/2026-12-24/editorial'
+        folder.mkdir(parents=True, exist_ok=True)
+        proof = {'key': 'note:a', 'title': '題名', 'url': 'https://note.com/a/n/b', 'quote': '引用', 'textHash': 'a'}
+        (folder / 'status.json').write_text(json.dumps({
+            'status': 'ready', 'reviewed_by': ['codex', 'claude'], 'input_version': 'v', 'observed_at': '2026-12-24T07:10:00+09:00', 'evidence': [proof],
+            'proposal': {'decision': 'existing_faq', 'path': '/faq/', 'faq_id': 'q', 'question': '質問', 'gap': '不足', 'proposal': '案'}}))
+        (folder / 'snapshot.json').write_text(json.dumps({'status': 'complete', 'sources': [{**proof, 'textHash': text_hash}]}))
+        self.improvement(baseline={'editorial_observed_on': '2026-12-24', 'input_version': 'v', 'faq_id': 'q', 'question': '質問'})
+
+    def test_a_supplement_whose_source_changed_is_never_sent_or_merged(self):
+        path, info = self.submitted()
+        record = json.loads(path.read_text())
+        self.supplement(text_hash='changed')
+        path.write_text(json.dumps({**record, 'status': 'awaiting_push', 'pr': None}))
+        saved, item = self.resume(dict(info))
+        self.assertEqual((saved['resolution']['status'], item, self.sent), ('supplement_closed', None, []))
+        # CIを待つ間に原典が変わったときは、送ったPRを閉じて終える。
+        self.supplement()
+        path.write_text(json.dumps(record))
+        actual = weekly.require_checks
+
+        def changed(*args):
+            actual(*args)
+            self.supplement(text_hash='changed')
+        with patch.object(weekly, 'require_checks', side_effect=changed):
+            saved, item = self.resume(dict(info))
+        self.assertEqual((saved['resolution']['status'], item, [args[2] for args in self.sent]), ('supplement_closed', None, ['view', 'checks', 'close']))
+        self.assertIn('公開せずに終了', saved['detail'])
+
+    def test_a_supplement_that_ended_before_the_first_push_is_not_sent(self):
+        self.seo.write_text(json.dumps(self.updated))
+        self.supplement(text_hash='changed')
+        (self.base / 'site/dist').mkdir()
+        (self.base / 'site/dist/build-info.json').write_text('{"sourceFingerprint": "f"}')
+        actual, ran = release.command, []
+
+        def command(*args):
+            answers = {'remote': f'git@github.com:{release.REPO}.git', 'ls-remote': f'{self.git("rev-parse", "main")}\trefs/heads/main'}
+            return 'f' if args[0] == 'node' else answers.get(args[1]) or actual(*args)
+
+        def run(args, _run=subprocess.run, **kwargs):
+            ran.append(args[1])
+            return _run(args, **{'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE, **kwargs})
+        with patch.object(release, 'ROOT', self.base), patch.object(release, 'HISTORY', self.history), patch.object(release, 'deployment_ready', return_value=True), \
+                patch.object(release, 'command', side_effect=command), patch.object(release.subprocess, 'run', side_effect=run), \
+                patch.object(release, 'release_authorizations', return_value={}), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            release.release(True, weekly.ORIGIN, date(2026, 12, 24), daily=True, slot=13)
+        self.assertIn('commit', ran)
+        self.assertNotIn('push', ran)
+        self.assertEqual(json.loads((self.releases / f'{self.NAME}-daily.json').read_text())['status'], 'awaiting_push')
+
     def test_a_closed_request_ends_without_publication(self):
         for status in ('submitted', 'awaiting_push'):
             with self.subTest(status=status):
@@ -241,7 +334,8 @@ class InterruptedPublicationTest(unittest.TestCase):
                 path, info = self.submitted()
                 path.write_text(json.dumps({**json.loads(path.read_text()), 'status': status}))
                 listed = [{'url': 'https://github.com/daishiman/senpai-lab/pull/99', 'headRefOid': info['headRefOid'], 'state': 'CLOSED'}]
-                with patch.object(weekly, 'release_authorization_guard', return_value=nullcontext()), \
+                synced = []
+                with patch.object(weekly, 'release_authorization_guard', return_value=nullcontext()), patch.object(search_cycle, 'sync_dashboard', side_effect=self.sync_into(synced)), \
                         self.github(lambda args: json.dumps(listed if args[2] == 'list' else {**info, 'state': 'CLOSED'}) if args[0] == 'gh' else ''):
                     self.assertEqual(weekly.resume_publications(self.releases), [])
                     record = json.loads(path.read_text())
@@ -250,6 +344,8 @@ class InterruptedPublicationTest(unittest.TestCase):
                     self.assertEqual(weekly.resume_publications(self.releases), [])
                     self.assertEqual(len(self.sent), count)
                     self.assertFalse(any('merge' in args for args in self.sent))
+                # 終えたことも、未同期と残してから管理画面へ1回だけ送る。
+                self.assertEqual(synced, ['失敗'])
                 item = json.loads((self.history / 'improvements' / self.NAME / 'status.json').read_text())
                 self.assertEqual(release.publication(self.history, self.NAME, item)['label'], '公開せずに終了')
                 self.assertNotIn('/services/', release.unpublished_paths(self.history))
@@ -417,7 +513,9 @@ class InterruptedPublicationTest(unittest.TestCase):
         self.assertIsNone(self.blocked())
 
     IMAGE = 'site/src/assets/youtube/12345678901.jpg'
-    ARTICLES = [{'weekEnd': '2026-12-20', 'title': '記事'}]
+    ARTICLES = [{'weekEnd': '2026-12-20', 'slug': 'weekly-workflows-2026-12-20', 'target': None, 'title': '記事の題名',
+                 'sections': [{'title': '節の見出し', 'paragraphs': ['検収した本文です。[[source:weekly-a]]続きの文です。']}]}]
+    ARTICLE_PAGE = '<h1>記事の<wbr>題名</h1><h2>節の見出し</h2><p>検収した<wbr>本文です。<a href="https://note.com/a">資料</a>続きの文です。</p>'
 
     def approve(self):
         """読みものの原稿を本人が許可した記録。"""
@@ -453,8 +551,8 @@ class InterruptedPublicationTest(unittest.TestCase):
                 redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
             release.release(True, weekly.ORIGIN, date(2026, 12, 24))
 
-    def resume_article(self):
-        """GitHubだけを差し替えて、読みものの定期実行を1回動かす。"""
+    def resume_article(self, text=ARTICLE_PAGE, **changes):
+        """GitHubと本番のページだけを差し替えて、読みものの定期実行を1回動かす。changes はPRの状態の違い。"""
         branch, merged = 'feat/weekly-2026-12-24', []
 
         def answer(args):
@@ -462,9 +560,11 @@ class InterruptedPublicationTest(unittest.TestCase):
             if kind == 'merge':
                 merged.append(True)
             info = {'headRefOid': self.git('rev-parse', branch), 'headRefName': branch, 'baseRefName': 'main', 'files': [{'path': self.IMAGE}, {'path': weekly.READINGS_FILE}],
-                    'state': 'MERGED' if merged else 'OPEN', 'mergedAt': '2026-12-25T08:05:00+09:00' if merged else None}
+                    'state': 'MERGED' if merged else 'OPEN', 'mergedAt': '2026-12-25T08:05:00+09:00' if merged else None, **changes}
             return {'view': json.dumps(info), 'list': '[]', 'create': 'https://github.com/daishiman/senpai-lab/pull/99'}.get(kind, '')
-        with self.github(answer), redirect_stderr(io.StringIO()):
+        self.synced = []
+        with self.github(answer), self.page(text), patch.object(search_cycle, 'sync_dashboard', side_effect=self.sync_into(self.synced)), \
+                patch.object(weekly, 'monotonic', side_effect=itertools.count(0, 10000)), redirect_stderr(io.StringIO()):
             code = self.run_readings()
         return code, [('push' if 'push' in args else args[2]) for args in self.sent]
 
@@ -476,7 +576,8 @@ class InterruptedPublicationTest(unittest.TestCase):
                 self.assertEqual(json.loads(path.read_text())['status'] if path.is_file() else None, saved)
                 self.assertEqual(self.resume_article(), (0, ['push', 'list', 'create', 'view', 'checks', 'merge', 'view']))
                 record = json.loads(path.read_text())
-                self.assertEqual((record['status'], record['mergedAt']), ('submitted', '2026-12-25T08:05:00+09:00'))
+                self.assertEqual((record['status'], record['mergedAt']), ('published', '2026-12-25T08:05:00+09:00'))
+                self.assertTrue(record['verified_at'])
                 self.assertEqual(json.loads(self.git('show', f'{record["commit"]}:{weekly.READINGS_FILE}')), self.ARTICLES)
                 self.assertEqual(set(self.git('diff', '--name-only', 'main', record['commit']).splitlines()), {self.IMAGE, weekly.READINGS_FILE})
                 self.assertEqual((self.git('branch', '--show-current'), self.git('status', '--porcelain'), self.blocked()), ('main', '', None))
@@ -503,8 +604,95 @@ class InterruptedPublicationTest(unittest.TestCase):
                         path.unlink()
         self.reviewed_article('push')
         owner_interview.record_answers(self.history, self.interview, {'approved': False})
-        self.assertEqual(self.resume_article(), (1, []))
-        self.assertEqual(json.loads(path.read_text())['status'], 'awaiting_push')
+        for count in range(1, release.CHECK_LIMIT + 1):
+            self.assertEqual(self.resume_article(), (1, []))
+            record = json.loads(path.read_text())
+            self.assertEqual((record['status'], record['check_failures']['count']), ('awaiting_push', count))
+            self.assertEqual(self.reading_item()['owner'], 'manual' if count == release.CHECK_LIMIT else 'auto')
+
+    def reading_item(self):
+        """台帳に残る、読みものの公開の1件。"""
+        rows = {row['key']: row for row in open_items.update(self.history, weekly.datetime.now(weekly.JST))['open']}
+        return rows.get('release:reading-2026-12-24')
+
+    def sent_article(self):
+        """PRを送った読みものの記録。"""
+        self.reviewed_article('push')
+        self.assertEqual(self.resume_article(mergeable='CONFLICTING')[0], 1)
+        path = self.releases / '2026-12-24.json'
+        self.assertIn('競合', json.loads(path.read_text())['check_failures']['reason'])
+        return path
+
+    def ago(self, hours):
+        return {'state': 'MERGED', 'mergedAt': (weekly.datetime.now(weekly.JST) - timedelta(hours=hours)).isoformat()}
+
+    def test_a_merged_reading_is_finished_only_when_its_page_shows_it(self):
+        path = self.sent_article()
+        self.assertEqual(self.resume_article(text='前の本文', mergedAt=self.ago(1)['mergedAt']), (0, ['view', 'checks', 'merge', 'view']))
+        record = json.loads(path.read_text())
+        self.assertEqual((record['status'], record['verified_at'], self.reading_item()['owner']), ('submitted', None, 'auto'))
+        # 題名だけ、本文だけでは終えない。続きは照合から行う。
+        for text in ('<h1>記事の題名</h1>', self.ARTICLE_PAGE.replace('題名', '別名'), None):
+            self.assertEqual(self.resume_article(text=text, **self.ago(1)), (0, ['view', 'checks']))
+            self.assertIsNotNone(self.reading_item())
+        self.assertEqual(self.resume_article(**self.ago(1)), (0, ['view', 'checks']))
+        self.assertEqual((json.loads(path.read_text())['status'], self.synced, self.reading_item()), ('published', ['失敗'], None))
+        self.assertEqual(open_items.load(self.history)['resolved'][0]['resolution'], 'done')
+        self.assertEqual(self.resume_article(), (0, []))
+
+    def test_a_merged_reading_that_never_appears_becomes_manual(self):
+        self.sent_article()
+        for count in range(1, release.CHECK_LIMIT + 1):
+            self.assertEqual(self.resume_article(text='前の本文', **self.ago(5))[0], 1)
+            self.assertEqual(self.reading_item()['owner'], 'manual' if count == release.CHECK_LIMIT else 'auto')
+        self.assertIn('統合済み', self.reading_item()['next_action'])
+
+    def test_a_closed_reading_ends_and_a_reading_merged_by_hand_ends_by_what_is_live(self):
+        path = self.sent_article()
+        saved = path.read_text()
+        self.assertIn('自分で統合すると', release.HAND_MERGE)
+        cases = ((dict(state='CLOSED'), self.ARTICLE_PAGE, 'pull_request_closed'),
+                 ({**self.ago(5), 'headRefOid': 'f' * 40, 'files': [{'path': self.IMAGE}]}, '記事を外した', release.MANUAL_MERGE), ({**self.ago(5), 'headRefOid': 'f' * 40}, '人が直した本文', release.MANUAL_MERGE),
+                 ({**self.ago(1), 'headRefOid': 'f' * 40}, '人が直した本文', None), ({**self.ago(5), 'headRefOid': 'f' * 40}, None, None))
+        for changes, text, ended in cases:
+            with self.subTest(changes=changes, text=text):
+                path.write_text(saved)
+                _, sent = self.resume_article(text=text, **changes)
+                record = json.loads(path.read_text())
+                self.assertEqual((record.get('resolution') or {}).get('status'), ended)
+                self.assertEqual((self.synced, self.reading_item() is None), (['失敗'] if ended else [], bool(ended)))
+                self.assertNotIn('merge', sent)
+        path.write_text(saved)
+        self.resume_article(**{**self.ago(1), 'headRefOid': 'f' * 40})
+        record = json.loads(path.read_text())
+        self.assertEqual((record['status'], record['manual_merge']), ('published', True))
+        # 統合していない別の版は、こちらから統合しない。
+        path.write_text(saved)
+        self.assertEqual(self.resume_article(headRefOid='f' * 40), (1, ['view']))
+
+    def test_a_reading_removed_from_main_after_its_merge_is_ended(self):
+        path = self.sent_article()
+        remote = self.base.with_name('origin.git')
+        subprocess.run(['git', 'init', '-q', '--bare', '-b', 'main', str(remote)], check=True)
+        self.git('remote', 'add', 'origin', str(remote))
+        self.git('merge', '-q', '--no-ff', '-m', 'Merge', json.loads(path.read_text())['branch'])
+        merged = {**self.ago(1), 'mergeCommit': {'oid': self.git('rev-parse', 'HEAD')}}
+        self.git('push', '-q', 'origin', 'main')
+        self.resume_article(text='前の本文', **merged)
+        self.assertNotIn('resolution', json.loads(path.read_text()))
+        self.readings.write_text('[]\n')
+        self.git('commit', '-qam', 'Remove')
+        self.git('push', '-q', 'origin', 'main')
+        self.resume_article(text='前の本文', **merged)
+        self.assertEqual(json.loads(path.read_text())['resolution']['status'], release.SUPERSEDED)
+
+    def test_a_reading_merged_before_the_page_check_stays_finished(self):
+        path = self.releases / '2026-12-24.json'
+        path.write_text(json.dumps({'status': 'submitted', 'branch': 'feat/weekly-2026-12-24', 'commit': 'c', 'pr': 'p', 'files': {weekly.READINGS_FILE: 'b'},
+                                    'mergedAt': '2026-12-24T00:00:00Z'}))
+        with self.github(lambda args: self.fail('GitHubへ問い合わせない')):
+            self.assertEqual(self.run_readings(), 0)
+        self.assertEqual((self.sent, self.reading_item()), ([], None))
 
     def test_the_single_record_before_the_split_is_still_read(self):
         old, new = self.private / 'site-update.json', publishing.preparing_file(self.private, self.base)

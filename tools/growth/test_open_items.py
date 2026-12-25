@@ -240,15 +240,72 @@ class OpenItemsTest(unittest.TestCase):
         status = self.history / 'readings/2026-12-24/status.json'
         later = (datetime.now(JST) + timedelta(minutes=1)).isoformat()
         for row, owner in (({'status': 'failed', 'attempts': 1}, 'auto'), ({'status': 'failed', 'attempts': 3}, 'owner'),
+                           ({'status': 'pending', 'pending_reason': open_items.AI_WAIT, 'attempts': 2}, 'auto'), ({'status': 'pending', 'pending_reason': open_items.AI_WAIT, 'attempts': 3}, 'owner'),
                            ({'status': 'rejected'}, 'owner'), ({'status': 'updated'}, 'auto')):
             put(status, {**row, 'detail': '結果', 'interview_id': record['id'], 'recorded_at': later})
             self.assertEqual(self.open()[key]['owner'], owner, row)
         release = {'status': 'submitted', 'interview_authorizations': {'a': {'interview_id': record['id']}}}
         put(self.history / 'releases/2026-12-27.json', release)
         self.assertIn(key, self.open())
-        put(self.history / 'releases/2026-12-27.json', {**release, 'mergedAt': '2026-12-27T00:00:00Z'})
+        path = self.history / 'releases/2026-12-27.json'
+        # 統合しただけでは終えず、公開の状態を原稿の1件に示す。
+        release.update(files={'a': 'b'}, detail='本番反映の確認待ち', mergedAt='2026-12-27T00:00:00Z', verified_at=None)
+        put(path, release)
+        rows = self.open()
+        self.assertEqual((rows[key]['title'], rows[key]['detail'], rows[key]['owner']), ('読みもの（2026-12-24）の公開', '本番反映の確認待ち', 'auto'))
+        self.assertNotIn('release:reading-2026-12-27', rows)
+        put(path, {**release, 'check_failures': {'reason': 'x', 'count': open_items.CHECK_LIMIT}})
+        self.assertEqual(self.open()[key]['owner'], 'manual')
+        # PRを閉じて終えた原稿は、公開済みにせず本人へ戻す。
+        put(path, {**release, 'mergedAt': None, 'detail': 'PRが閉じられました', 'resolution': {'status': 'pull_request_closed', 'checked_at': later}})
+        row = self.open()[key]
+        self.assertEqual((row['owner'], row['detail']), ('owner', 'PRが閉じられました'))
+        for ended, expected in (({'verified_at': '2026-12-27T00:10:00Z'}, 'done'), ({'resolution': {'status': 'merged_manually', 'checked_at': later}}, 'merged_manually')):
+            put(path, release)
+            self.assertIn(key, self.open())
+            put(path, {**release, **ended})
+            self.assertNotIn(key, self.open())
+            self.assertEqual(self.resolution(key), expected)
+        # 本番との照合を始める前の統合済みの記録は、完了として読む。
+        put(path, release)
+        self.assertIn(key, self.open())
+        put(path, {name: value for name, value in release.items() if name != 'verified_at'})
         self.assertNotIn(key, self.open())
         self.assertEqual(self.resolution(key), 'done')
+
+    def test_a_reading_waiting_for_both_ai_stays_until_it_is_judged(self):
+        path, key = self.history / 'readings/2026-12-24/status.json', 'reading:2026-12-24'
+        waiting = {'status': 'pending', 'pending_reason': open_items.AI_WAIT, 'detail': '判断が分かれました', 'interview_id': 'a' * 64, 'recorded_at': '2026-12-24T08:30:00+09:00'}
+        for attempts, owner in ((1, 'auto'), (open_items.article_queue.ATTEMPTS, 'owner')):
+            put(path, {**waiting, 'attempts': attempts})
+            row = self.open()[key]
+            self.assertEqual((row['owner'], row['detail']), (owner, '判断が分かれました'))
+        put(path, {**waiting, 'status': 'rejected', 'pending_reason': None})
+        self.assertNotIn(key, self.open())
+        self.assertEqual(self.resolution(key), 'done')
+        put(path, waiting)
+        self.assertIn(key, self.open())
+        put(path, {**waiting, 'pending_reason': None})
+        self.assertNotIn(key, self.open())
+        self.assertEqual(self.resolution(key), 'withdrawn')
+
+    def test_a_reading_release_is_tracked_like_a_daily_one(self):
+        path, key = self.history / 'releases/2026-12-24.json', 'release:reading-2026-12-24'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{')
+        self.assertEqual(self.open()[key]['owner'], 'manual')
+        record = {'status': 'submitted', 'date': '2026-12-24', 'pr': 'p', 'files': {'a': 'b'}}
+        put(path, record)
+        row = self.open()[key]
+        self.assertEqual((row['title'], row['owner']), ('2026-12-24 の読みものの公開', 'auto'))
+        put(path, {**record, 'check_failures': {'reason': 'x', 'count': open_items.CHECK_LIMIT}})
+        self.assertEqual(self.open()[key]['owner'], 'manual')
+        put(path, {**record, 'resolution': {'status': 'pull_request_closed'}})
+        self.assertNotIn(key, self.open())
+        self.assertEqual(self.resolution(key), 'withdrawn')
+        # 変更ファイルの一覧がない過去の記録は、止まっていなければ出さない。
+        put(path, {'status': 'submitted', 'branch': 'feat/weekly-2026-12-24'})
+        self.assertNotIn(key, self.open())
 
     def test_extra_item_is_kept_until_explicitly_cleared(self):
         extra = {'deploy': open_items.entry('owner', '反映', '旧版', '統合する')}
@@ -502,9 +559,13 @@ class OpenItemsTest(unittest.TestCase):
                 item = self.open()[key]
                 self.assertEqual(item['owner'], 'manual')
                 self.assertIn(action, item['next_action'])
-        put(path, {'status': 'submitted', 'resolution': {'status': open_items.SUPERSEDED}})
-        self.assertNotIn(key, self.open())
-        self.assertEqual(open_items.RESOLUTIONS[self.resolution(key)], '後の編集で置き換え')
+        for ended, label in (('superseded', '後の編集で置き換え'), ('merged_manually', '手動で統合')):
+            with self.subTest(ended=ended):
+                put(path, {**stopped, 'status': 'submitted'})
+                self.assertIn(key, self.open())
+                put(path, {'status': 'submitted', 'resolution': {'status': ended}})
+                self.assertNotIn(key, self.open())
+                self.assertEqual(open_items.RESOLUTIONS[self.resolution(key)], label)
 
     def test_each_workspace_is_its_own_item_until_that_one_is_cleared(self):
         def workspace(name, status, **fields):

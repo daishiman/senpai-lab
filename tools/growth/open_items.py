@@ -14,9 +14,12 @@ import connection_state
 import site_text
 from monitor_common import JST, write_json
 from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
-from release import CHECK_LIMIT, SUPERSEDED, publication
+from release import CHECK_LIMIT, ENDED, publication, reading_state
 
+ROOT = Path(__file__).resolve().parents[2]
 FILE = 'open-items.json'
+# 読みものの公開の項目名の先頭。日次の改善の公開と、日付だけの名前が重ならないようにする。
+READING = 'reading-'
 SYNC_FILE = 'sync.json'
 # 公開用の作業場所は日次と読みもので別にあるため、止まった記録も作業場所ごとに分ける。
 WORKSPACE_FILES = 'workspace-*.json'
@@ -353,26 +356,59 @@ def _interviews(history, covered):
             if row['status'] == 'pending' and row['id'] not in covered and row['kind'] != 'daily-copy'}
 
 
+def _reading_releases(history):
+    """読みものの公開記録。鍵は統合する変更を作った日付。"""
+    return {path.stem: _read(path, {}) for path in sorted((history / 'releases').glob('????-??-??.json'))}
+
+
+def _interview_of(row):
+    """公開記録のもとになった本人確認のID。"""
+    return next((approval.get('interview_id') for approval in (row.get('interview_authorizations') or {}).values()), None)
+
+
 def _merged_interviews(history):
-    """公開用の変更が統合された本人確認のID。"""
-    return {approval.get('interview_id') for path in (history / 'releases').glob('*.json') for row in [_read(path, {})] if row.get('mergedAt')
-            for approval in (row.get('interview_authorizations') or {}).values()}
+    """公開が終わった読みものの本人確認。ID ごとに、台帳から外す理由を返す。"""
+    result = {}
+    for row in _reading_releases(history).values():
+        ended = 'done' if reading_state(row) == 'verified' else (row.get('resolution') or {}).get('status')
+        if ended in ('done', *ENDED):
+            result[_interview_of(row)] = ended
+    return result
 
 
 def _drafts(history):
-    """本人が確認した原稿は、許可した時点ではなく、公開用の変更が統合されるまで未完了として残す。"""
-    merged, result = _merged_interviews(history), {}
-    for target, record in article_queue.approved_drafts(history).items():
+    """本人が確認した原稿は、許可した時点ではなく、本番の記事ページで確かめるまで未完了として残す。両AIの判断を待つ期間も残す。"""
+    merged, drafts, result = _merged_interviews(history), article_queue.approved_drafts(history), {}
+    closed = {_interview_of(row): row for row in _reading_releases(history).values() if row.get('resolution')}
+    for target, record in drafts.items():
         if record['id'] in merged:
             continue
+        approved = record['approval']['recorded_at']
         saved = _read(history / 'readings' / target / 'status.json', {})
-        row = saved if saved.get('interview_id') == record['id'] and saved.get('recorded_at', '') > record['approval']['recorded_at'] else {}
-        returned = row.get('status') == 'rejected' or (row.get('status') == 'failed' and row.get('attempts', 1) >= article_queue.ATTEMPTS)
+        row = saved if saved.get('interview_id') == record['id'] and saved.get('recorded_at', '') > approved else {}
+        ended = closed.get(record['id'], {})
+        if ended and ended['resolution']['checked_at'] > approved:
+            # 閉じたPRは自動では作り直さない。本人が改めて許可すれば、もう一度公開まで進む。
+            owner, action = 'owner', '公開するなら原稿を確認して許可し直し、公開しないなら許可を取り下げる'
+            row = {'status': 'closed', 'detail': ended.get('detail'), 'recorded_at': ended['resolution']['checked_at']}
+        elif row.get('status') == 'rejected' or row.get('status') in ('failed', 'pending') and row.get('attempts', 1) >= article_queue.ATTEMPTS:
+            owner, action = 'owner', '確認の結果を読み、原稿を直して公開するかを決める'
+        else:
+            owner = 'auto' if row.get('status') in ('updated', 'failed') or row.get('pending_reason') == AI_WAIT else 'wait'
+            action = '毎朝8時に、別のAIの確認から公開までを続ける'
         result[f'draft:{record["id"][:12]}'] = entry(
-            'owner' if returned else 'auto' if row.get('status') in ('updated', 'failed') else 'wait',
-            f'読みもの（{target}）の公開', row.get('detail') or article_queue.WAITING_REVIEW,
-            '確認の結果を読み、原稿を直して公開するかを決める' if returned else '毎朝8時に、別のAIの確認から公開までを続ける',
-            reason=row.get('status') or 'review-wait', evidence_at=row.get('recorded_at') or record['approval']['recorded_at'], interview_id=record['id'])
+            owner, f'読みもの（{target}）の公開', row.get('detail') or article_queue.WAITING_REVIEW, action,
+            reason=row.get('status') or 'review-wait', evidence_at=row.get('recorded_at') or approved, interview_id=record['id'])
+    done, answers = article_queue.published_ends(article_queue.published_readings(ROOT)), _answers(history)
+    for path in sorted((history / 'readings').glob('????-??-??/status.json')):
+        row, target = _read(path, {}), path.parent.name
+        if row.get('pending_reason') != AI_WAIT or target in drafts or target in done or answers.get(row.get('interview_id')) == 'dismissed':
+            continue
+        returned = row.get('attempts', 1) >= article_queue.ATTEMPTS
+        result[f'reading:{target}'] = entry(
+            'owner' if returned else 'auto', f'読みもの（{target}）の判断', row.get('detail') or '両AIの判断がそろっていない',
+            '両AIの理由を読み、原稿を確認して許可するか、この期間の本人確認を取り下げるかを決める' if returned else '毎朝8時に、両AIでもう一度判断する',
+            reason=AI_WAIT, evidence_at=row.get('recorded_at'), interview_id=row.get('interview_id'))
     return result
 
 
@@ -397,19 +433,23 @@ def _waiting(candidates):
 
 def _releases(history):
     result = {}
-    for path in (history / 'releases').glob('*-daily.json'):
-        row = _read(path, {})
-        if (row.get('status') == 'published' and row.get('admin_synced')) or row.get('resolution'):
-            continue
+    rows = {path.name.removesuffix('-daily.json'): _read(path, {}) for path in (history / 'releases').glob('*-daily.json')}
+    rows = {name: row for name, row in rows.items() if not (row.get('status') == 'published' and row.get('admin_synced') or row.get('resolution'))}
+    # 変更ファイルの一覧がない過去の記録は、止まっていると分かるものだけを出す。
+    rows.update({f'{READING}{name}': row for name, row in _reading_releases(history).items()
+                 if not row or reading_state(row) == 'waiting' and (row.get('files') or row.get('check_failures'))})
+    for name, row in rows.items():
+        reading = name.startswith(READING)
         # 読めない記録は、再試行しても進まない。
         stopped = not row or (row.get('check_failures') or {}).get('count', 0) >= CHECK_LIMIT
         manual = ('壊れた公開記録を直すか、PRを閉じて記録を片づける' if not row
                   else '統合済み。本番のページに変更した文が載らない理由を確かめて直す' if row.get('mergedAt')
                   else 'PRの検査・競合・承認を直すか、PRを閉じる' if row.get('pr') else '送信できない理由を確かめて直す')
-        result[f'release:{path.name.removesuffix("-daily.json")}'] = entry(
-            'manual' if stopped else 'auto', f'{row.get("date") or path.stem} の改善の公開', row.get('detail') or '公開記録を読み取れない',
-            manual if stopped else '検査・公開・管理画面への反映を、次の実行で再開する', reason=row.get('status') or 'unreadable',
-            evidence_at=row.get('failed_at') or row.get('verified_at') or row.get('mergedAt'))
+        result[f'release:{name}'] = entry(
+            'manual' if stopped else 'auto', f'{row.get("date") or name.removeprefix(READING)} の{"読みもの" if reading else "改善"}の公開', row.get('detail') or '公開記録を読み取れない',
+            manual if stopped else '毎朝8時に、検査・公開・本番との照合を続ける' if reading else '検査・公開・管理画面への反映を、次の実行で再開する',
+            reason=row.get('status') or 'unreadable', evidence_at=row.get('failed_at') or row.get('verified_at') or row.get('mergedAt'),
+            **({'interview_id': _interview_of(row)} if reading else {}))
     return result
 
 
@@ -630,8 +670,13 @@ def collect(history, now, extra=None, updated_at=None):
         origin = DERIVED.sub(r'\1:', key.removeprefix('improvement:'), count=1)
         if origin in decided:
             decided[origin] = {**improvements.pop(key), 'title': decided[origin]['title']}
-    items = {**_connections(history, now), **rounds, **_brand_reviews(history, now), **improvements, **decided, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
-             **_releases(history), **_page_gaps(history, now), **_practices(history), **_others(history, now), **(extra or {})}
+    drafts, releases = _drafts(history), _releases(history)
+    for key, row in drafts.items():
+        # 本人が確認した原稿の公開は2件に分けず、原稿の1件に公開の今の状態を示す。
+        if release := next((name for name, item in releases.items() if item.get('interview_id') and item['interview_id'] == row['interview_id']), None):
+            drafts[key] = {**releases.pop(release), 'title': row['title']}
+    items = {**_connections(history, now), **rounds, **_brand_reviews(history, now), **improvements, **decided, **_interviews(history, covered), **drafts, **_waiting(candidates),
+             **releases, **_page_gaps(history, now), **_practices(history), **_others(history, now), **(extra or {})}
     return items, missed
 
 
@@ -661,11 +706,20 @@ def _resolution(history, key, now, row=None):
             return {'verified': 'done', 'waiting': 'carried'}.get(state['state'], 'withdrawn')
         return 'done' if latest.get('status') in ('skipped', 'rejected') else 'carried' if _gone(history).get(name, {}).get('merged') else 'withdrawn'
     if kind == 'release':
-        row = _read(history / 'releases' / f'{name}-daily.json', {})
-        return ('done' if row.get('status') == 'published' and row.get('admin_synced')
-                else SUPERSEDED if (row.get('resolution') or {}).get('status') == SUPERSEDED else 'withdrawn')
+        reading = name.startswith(READING)
+        row = _read(history / 'releases' / (f'{name.removeprefix(READING)}.json' if reading else f'{name}-daily.json'), {})
+        done = reading_state(row) == 'verified' if reading else row.get('status') == 'published' and row.get('admin_synced')
+        ended = (row.get('resolution') or {}).get('status')
+        # 本人が確認した原稿の1件が、公開の状態を引き継ぐことがある。
+        return 'done' if done else ended if ended in ENDED else 'carried' if reading and row and not ended else 'withdrawn'
     if kind == 'draft':
-        return 'done' if any((identifier or '').startswith(name) for identifier in _merged_interviews(history)) else 'withdrawn'
+        return next((ended for identifier, ended in _merged_interviews(history).items() if (identifier or '').startswith(name)), 'withdrawn')
+    if kind == 'reading':
+        row = _read(history / 'readings' / name / 'status.json', {})
+        if row.get('status') in DONE or name in article_queue.published_ends(article_queue.published_readings(ROOT)):
+            return 'done'
+        # 原稿を許可した期間は、その原稿の公開の1件が引き継ぐ。
+        return 'carried' if name in article_queue.approved_drafts(history) else 'withdrawn'
     if kind == 'page-gap':
         import ranking_pages
         return 'done' if ranking_pages.fixed(ranking_pages.summary(history, now.date()), *name.split('|')) else 'withdrawn'
@@ -714,7 +768,7 @@ def _resolution(history, key, now, row=None):
     return 'done' if kind == 'deploy' else 'withdrawn'
 
 
-RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'partial': '一部取得・欠測あり（終了）', 'short': '取得できた分で分析済み（10件に届かず）', 'unjudged': '両AIの判断がそろわないページを残して終了', 'missed': '欠測（後から観測しない）', 'expired': '評価しないまま引き継ぐ日数を過ぎた（終了）', 'withdrawn': '根拠または対象がなくなった', 'superseded': '後の編集で置き換え'}
+RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'partial': '一部取得・欠測あり（終了）', 'short': '取得できた分で分析済み（10件に届かず）', 'unjudged': '両AIの判断がそろわないページを残して終了', 'missed': '欠測（後から観測しない）', 'expired': '評価しないまま引き継ぐ日数を過ぎた（終了）', 'withdrawn': '根拠または対象がなくなった', **ENDED}
 
 
 def load(history):

@@ -69,6 +69,57 @@ class ArticleQueueTest(unittest.TestCase):
         self.approve('2026-12-24')
         self.assertTrue(due(date(2026, 12, 25)))
 
+    def test_a_waiting_judgment_is_finished_before_the_current_period_up_to_the_limit(self):
+        waiting = {'status': 'pending', 'pending_reason': 'ai-unavailable', 'recorded_at': '2026-12-24T08:30:00+09:00'}
+        self.save('2026-12-24', 'status.json', waiting)
+        self.save('2026-12-24', 'attempt.json', {'result': article_queue.JUDGMENT_WAIT, 'attempts': article_queue.ATTEMPTS - 1})
+        self.save('2026-12-27', 'status.json', {'status': 'skipped'})
+        day = date(2026, 12, 28)
+        self.assertEqual(self.next_end(day), '2026-12-24')
+        self.assertTrue(article_queue.work_due(day, self.history, [], self.private))
+        self.assertEqual(self.next_end(day, [{'weekEnd': '2026-12-24'}]), '2026-12-27')
+        # 本人が許可した原稿は、判断待ちの期間より先に公開まで進める。
+        self.approve('2026-12-27', version='w')
+        self.save('2026-12-27', 'status.json', {'status': 'pending'})
+        self.assertEqual(self.next_end(day), '2026-12-27')
+        self.save('2026-12-27', 'status.json', {'status': 'skipped'})
+        # 上限に達した期間は本人の確認へ回し、後の期間を止めない。
+        self.save('2026-12-24', 'attempt.json', {'result': article_queue.JUDGMENT_WAIT, 'attempts': article_queue.ATTEMPTS})
+        self.assertEqual(self.next_end(day), '2026-12-27')
+        self.assertFalse(article_queue.work_due(day, self.history, [], self.private))
+
+    def test_a_judgment_waits_for_the_owner_only_until_the_answer(self):
+        self.save('2026-12-24', 'attempt.json', {'result': article_queue.JUDGMENT_WAIT, 'attempts': 1})
+        record = self.approve('2026-12-24', draft=False)
+        status = {'status': 'pending', 'pending_reason': owner_interview.OWNER_CONFIRMATION, 'interview_id': record['id']}
+        self.save('2026-12-24', 'status.json', status)
+        self.assertEqual(self.next_end(date(2026, 12, 28)), '2026-12-24')
+        self.save('2026-12-24', 'status.json', {**status, 'interview_id': 'f' * 64})
+        self.assertEqual(self.next_end(date(2026, 12, 28)), '2026-12-27')
+
+    def test_an_attempt_without_a_later_record_was_interrupted(self):
+        self.save('2026-12-24', 'attempt.json', {'at': '2026-12-24T08:00:00+09:00', 'attempts': 1})
+        for recorded, expected in (('2026-12-23T08:00:00+09:00', '2026-12-24'), ('2026-12-24T08:10:00+09:00', '2026-12-27')):
+            self.save('2026-12-24', 'status.json', {'status': 'pending', 'recorded_at': recorded})
+            self.assertEqual(self.next_end(date(2026, 12, 28)), expected)
+        # 最後の試行が止まったときも、結果を残すまで続ける。残せば本人の確認へ回す。
+        self.save('2026-12-24', 'attempt.json', {'at': '2026-12-24T08:00:00+09:00', 'attempts': article_queue.ATTEMPTS})
+        for recorded, expected in (('2026-12-23T08:00:00+09:00', '2026-12-24'), ('2026-12-24T08:10:00+09:00', '2026-12-27')):
+            self.save('2026-12-24', 'status.json', {'status': 'pending', 'pending_reason': 'ai-unavailable', 'recorded_at': recorded})
+            self.assertEqual(self.next_end(date(2026, 12, 28)), expected)
+
+    def test_the_newer_of_the_two_records_is_used_and_a_new_approval_reopens_a_closed_reading(self):
+        version = article_queue.version_of(self.history, self.approve('2026-12-24'))
+        self.save('2026-12-24', 'status.json', {'status': 'pending', 'recorded_at': '2026-12-27T08:00:00+09:00'})
+        self.assertEqual(self.next_end(date(2026, 12, 28)), '2026-12-24')
+        shared = self.history / 'readings/2026-12-24/status.json'
+        shared.parent.mkdir(parents=True)
+        write_json(shared, {'status': 'updated', 'interview_version': version, 'recorded_at': '2026-12-27T08:10:00+09:00'})
+        self.assertEqual(article_queue.last_status(self.history, self.private, '2026-12-24')['status'], 'updated')
+        self.assertEqual(self.next_end(date(2026, 12, 28)), '2026-12-27')
+        self.approve('2026-12-24', version='v', title='本人が改めて許可した原稿')
+        self.assertEqual(self.next_end(date(2026, 12, 28)), '2026-12-24')
+
     def test_draft_must_match_the_approved_scope(self):
         for changes in ({'decision': 'skip'}, {'service': 'training'}, {'target': 'other'}):
             with self.assertRaises(ValueError):
