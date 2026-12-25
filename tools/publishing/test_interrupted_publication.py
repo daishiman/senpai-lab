@@ -691,9 +691,33 @@ class InterruptedPublicationTest(unittest.TestCase):
     def test_a_reading_added_to_an_article_is_checked_by_what_that_page_shows(self):
         import improve
         row = {**self.ARTICLES[0], 'target': 'other'}
-        with self.page('<h2>節の見出し</h2><p>検収した本文です。資料続きの文です。</p>'):
+        before = '<section data-interest-section="article_part_1"><h2>前からある節</h2><p>前からある本文です。</p></section>'
+        added = '<section data-interest-section="article_part_2"><h2>節の見出し</h2><p>検収した本文です。資料続きの文です。</p></section>'
+        with self.page(before + added):
             self.assertTrue(improve.published_reading(row, weekly.ORIGIN))
             self.assertFalse(improve.published_reading({**row, 'target': None}, weekly.ORIGIN))
+        # 追記した本文が、前からある節の見出しの下に載っているときは、検収した組ではない。
+        with self.page((before + added).replace('節の見出し', '仮').replace('前からある節', '節の見出し').replace('仮', '前からある節')):
+            self.assertFalse(improve.published_reading(row, weekly.ORIGIN))
+
+    def test_a_new_reading_with_swapped_sections_is_not_finished(self):
+        first, = self.ARTICLES[0]['sections']
+        second = {'title': '次の見出し', 'paragraphs': ['検収した次の本文です。']}
+        self.ARTICLES = [{**self.ARTICLES[0], 'sections': [first, second]}]
+        path, head = self.sent_article(), self.ARTICLE_PAGE.split('<section')[0]
+        texts = ['検収した本文です。資料続きの文です。', '検収した次の本文です。']
+
+        def article(titles, bodies):
+            return head + ''.join(f'<section data-interest-section="article_part_{index}"><h2>{title}</h2><p>{text}</p></section>'
+                                  for index, (title, text) in enumerate(zip(titles, bodies), 1))
+        titles = [first['title'], second['title']]
+        for name, page in (('本文の入れ替え', article(titles, texts[::-1])), ('節の順番', article(titles[::-1], texts[::-1])), ('節が1つない', article(titles[:1], texts))):
+            with self.subTest(name=name):
+                self.resume_article(text=page, **self.ago(1))
+                self.assertIsNone(json.loads(path.read_text())['verified_at'])
+                self.assertIsNotNone(self.reading_item())
+        self.resume_article(text=article(titles, texts), **self.ago(1))
+        self.assertTrue(json.loads(path.read_text())['verified_at'])
 
     def test_a_new_reading_is_matched_place_by_place(self):
         import improve
@@ -702,7 +726,7 @@ class InterruptedPublicationTest(unittest.TestCase):
         site = Path(__file__).resolve().parents[2] / 'site/src'
         template = (site / 'pages/articles/[slug].astro').read_text(encoding='utf-8')
         for mark in ('<h1><PhraseText text={mainTitle} />', '<p class="reading-lede"><PhraseText text={article.description} /></p>', '</span><PhraseText text={article.coreMessage} /></p>',
-                     '<p class="reading-core"><span>', 'data-interest-section={`article_part_${index + 1}`}>\n          <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>'):
+                     '<p class="reading-core"><span>', 'data-interest-section={`article_part_${index + 1}`}>\n          <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>\n          {section.paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph}'):
             self.assertIn(mark, template)
         self.assertIn("<span class:list={['phrase-text'", (site / 'components/PhraseText.astro').read_text(encoding='utf-8'))
         # 題名・概要・本質メッセージ・節の見出しと同じ文を、本文でも使う記事。

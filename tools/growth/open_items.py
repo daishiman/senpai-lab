@@ -377,11 +377,13 @@ def _merged_interviews(history):
     return result
 
 
-def _reading_step(row, returned):
+def _reading_step(target, row, returned):
     """結論の出ていない編集期間の、担当・今の状態・次にすること・理由。"""
     reason, detail = row.get('pending_reason'), row.get('detail')
     if reason == article_queue.SOURCE_WAIT:
-        return ('manual', detail, '一次情報か公開ページを取得できない理由を直す。本人確認が済んだ期間は、許可し直すと続きから進む。まだの期間は、後の期間がこの期間の投稿まで読めたら閉じる', reason) if returned else (
+        action = ('許可し直すと続きから進み、許可を取り下げるとこの期間を終える' if row.get('interview_id') else
+                  f'`python3 tools/growth/owner_interview.py read-again {target}` を実行すると、次の朝8時からもう一度取得する。終えるときは、取得できた後に出る本人確認を取り下げる。後の期間がこの期間の投稿まで読めたときは、自動で閉じる')
+        return ('manual', detail, f'一次情報か公開ページを取得できない理由を直す。{action}', reason) if returned else (
             'auto', detail, '毎朝8時に、もう一度取得して続ける', reason)
     if returned:
         return 'owner', detail or '両AIの判断がそろっていない', '結果の理由を読み、原稿を確認して許可するか、この期間の本人確認を取り下げるかを決める', reason or row.get('status')
@@ -421,7 +423,7 @@ def _drafts(history, now):
             continue
         row, returned = _read(history / 'readings' / target / 'status.json', {}), step == article_queue.RETURNED
         # 上限に達した後に本人が許可し直した期間は、始めからになる。
-        owner, detail, action, reason = _reading_step({} if not returned and row.get('attempts', 1) >= article_queue.ATTEMPTS else row, returned)
+        owner, detail, action, reason = _reading_step(target, {} if not returned and row.get('attempts', 1) >= article_queue.ATTEMPTS else row, returned)
         result[f'reading:{target}'] = entry(owner, f'読みもの（{target}）の判断', detail, action,
                                             reason=reason, evidence_at=row.get('recorded_at'), interview_id=row.get('interview_id'))
     return result

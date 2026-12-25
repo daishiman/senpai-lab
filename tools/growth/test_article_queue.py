@@ -165,6 +165,38 @@ class ArticleQueueTest(unittest.TestCase):
                 self.save(target, 'status.json', {**skipped, 'recorded_at': owner_interview.now()})
                 self.assertIsNone(article_queue.standing(self.history, target, self.private))
 
+    def test_a_broken_later_record_takes_nothing_over_and_stops_nothing_else(self):
+        unread = {'status': 'failed', 'pending_reason': article_queue.SOURCE_WAIT, 'attempts': article_queue.ATTEMPTS, 'recorded_at': '2026-12-24T08:10:00+09:00'}
+        shared, day = self.history / 'readings', date(2026, 12, 31)
+        for target, status in (('2026-12-24', unread), ('2026-12-27', {'status': 'skipped'}), ('2026-12-30', {'status': 'skipped'})):
+            (shared / target).mkdir(parents=True)
+            write_json(shared / target / 'status.json', {'recorded_at': f'{target}T08:10:00+09:00', **status})
+        (shared / '2027-01-02').mkdir()
+        complete = {'missing': [], 'sources': [{'medium': medium, 'publishedAt': '2026-12-20T09:00:00+09:00'} for medium in ('youtube', 'note')]}
+        broken = shared / '2026-12-27/sources.json'
+        for content in (b'{', b'\xff', b'[]', b'{"missing": [], "sources": 1}', b'{"missing": [], "sources": ["youtube"]}', b'{"missing": [], "sources": [{"medium": ["note"], "publishedAt": "2026-12-20T09:00:00+09:00"}]}'):
+            with self.subTest(content=content):
+                broken.write_bytes(content)
+                (shared / '2026-12-30/sources.json').unlink(missing_ok=True)
+                self.assertEqual(article_queue.standing(self.history, '2026-12-24'), article_queue.RETURNED)
+                # ほかの期間の判定は続き、読み切った別の期間があれば引き継ぐ。
+                self.assertEqual([str(end) for end in article_queue.unfinished(date(2027, 1, 2), self.history, [], self.private)], ['2027-01-02'])
+                write_json(shared / '2026-12-30/sources.json', complete)
+                self.assertIsNone(article_queue.standing(self.history, '2026-12-24'))
+        self.assertEqual(article_queue.unfinished(day, self.history, [], self.private), [])
+
+    def test_only_a_period_stopped_before_the_question_can_be_read_again(self):
+        target, unread = '2026-12-24', {'status': 'failed', 'pending_reason': article_queue.SOURCE_WAIT, 'recorded_at': '2026-12-24T08:10:00+09:00'}
+        record, limit = self.approve(target, draft=False), article_queue.ATTEMPTS
+        cases = ({**unread, 'attempts': 1}, {**unread, 'attempts': limit, 'interview_id': record['id'], 'interview_version': article_queue.version_of(self.history, record)},
+                 {**unread, 'attempts': limit, 'pending_reason': 'ai-unavailable'}, {'status': 'rejected'})
+        path = self.history / 'readings' / target / 'status.json'
+        path.parent.mkdir(parents=True)
+        for status in cases:
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                write_json(path, status)
+                article_queue.read_again(self.history, target)
+
     def test_draft_must_match_the_approved_scope(self):
         for changes in ({'decision': 'skip'}, {'service': 'training'}, {'target': 'other'}):
             with self.assertRaises(ValueError):

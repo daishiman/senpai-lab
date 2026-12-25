@@ -856,6 +856,80 @@ class WeeklyIntegrationTest(unittest.TestCase):
                 self.assertNotEqual(saved['interview_id'], approved['id'])
         self.ai.assert_not_called()
 
+    def case_led(self):
+        """取得漏れがあっても候補から進める、2026年12月21日からの編集期間にする。"""
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 24, 9, tzinfo=weekly.JST)
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(weekly, 'datetime', Later))
+        self.END = '2026-12-24'
+        self.run_dir = self.private / 'weekly-readings' / self.END
+
+    def test_an_approved_source_that_could_not_be_read_waits_without_a_new_question(self):
+        self.case_led()
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        approved, history = self.approve_scope(), self.repo / 'knowledge/local'
+        transcript = self.vault / weekly.NOTE_DIRS['youtube'] / f'{self.TITLE}.md'
+        original = transcript.read_text()
+
+        def failed_feed(request, **kwargs):
+            if 'youtube' in request.full_url:
+                raise ValueError('公式フィード不一致')
+            return self.open_feed(request, **kwargs)
+        # 媒体の一覧の取得失敗も、投稿1件の取得失敗も、同じ許可のまま上限まで続ける。
+        for count in range(1, weekly.article_queue.ATTEMPTS + 1):
+            with self.subTest(count=count):
+                last = count == weekly.article_queue.ATTEMPTS
+                self.feed_open.side_effect = failed_feed if count == 1 else self.open_feed
+                transcript.write_text(original if count == 1 else '# 本文なし\n')
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual((saved['pending_reason'], saved['attempts'], saved['interview_id']), (weekly.article_queue.SOURCE_WAIT, count, approved['id']))
+                self.assertIn(f'許可した出典を取得できませんでした（{self.TITLE}）', saved['detail'])
+                self.assertEqual((self.ledger(25)['owner'], self.next_period() == self.END), ('manual' if last else 'auto', not last))
+        self.assertIn('許可し直す', self.ledger(25)['next_action'])
+        self.assertEqual([row['id'] for row in weekly.owner_interview.list_requests(history)], [approved['id']])
+        self.ai.assert_not_called()
+        # 取得できたうえで内容が違うときは、本人に確かめる。
+        self.approve_scope('もう一度許可')
+        status = (self.run_dir / 'status.json').read_text()
+        transcript.write_text(original.replace(self.QUOTE, '書き換えた文です。' + self.QUOTE, 1))
+        self.assertEqual(self.run_weekly(), 0)
+        saved = self.assert_status('pending')
+        self.assertEqual(saved['pending_reason'], weekly.owner_interview.OWNER_CONFIRMATION)
+        self.assertNotEqual(saved['interview_id'], approved['id'])
+        # 元の内容で取得できれば、同じ許可のまま公開まで進む。
+        for folder in (self.run_dir, history / 'readings' / self.END):
+            (folder / 'status.json').write_text(status)
+        transcript.write_text(original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('updated')['interview_id'], approved['id'])
+
+    def test_a_period_stopped_before_the_question_can_be_read_again_and_then_ended(self):
+        def cli(*args):
+            with patch.object(sys, 'argv', ['owner_interview.py', '--history', str(self.repo / 'knowledge/local'), *args]):
+                weekly.owner_interview.main()
+        self.interview_auto_answer = False
+        self.feed_open.side_effect = ValueError('公式フィード不一致')
+        for _ in range(weekly.article_queue.ATTEMPTS):
+            self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual((self.standing(), self.next_period() == self.END, self.ledger()['owner']), (weekly.article_queue.RETURNED, False, 'manual'))
+        self.assertIn(f'owner_interview.py read-again {self.END}', self.ledger()['next_action'])
+        cli('read-again', self.END)
+        self.assertEqual((self.standing(), self.next_period(), self.ledger()['owner']), (weekly.article_queue.CONTINUE, self.END, 'auto'))
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual((self.assert_status('failed')['attempts'], self.next_period()), (1, self.END))
+        # 取得できれば本人確認が出て、取り下げるとこの期間を終える。
+        self.feed_open.side_effect = self.open_feed
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.standing(), weekly.article_queue.OWNER)
+        cli('dismiss', self.assert_status('pending')['interview_id'], '--reason', '今回は作らない')
+        self.assertEqual((self.standing(), self.next_period() == self.END, self.ledger()), (None, False, None))
+
     def test_a_draft_that_fails_the_checks_returns_to_the_owner_instead_of_waiting(self):
         self.interview_auto_answer = False
         self.assertEqual(self.run_weekly(), 0)
