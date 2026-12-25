@@ -121,15 +121,28 @@ class WeeklyAndGrowthTest(IsolatedTest):
                 self.assertEqual((check.status, check.reason), ("pending", ""))
         self.assert_check(reason(code=1), "fail", "終了コード 1")
 
-    def test_weekly_old_record_becomes_failure_at_monday_noon(self):
+    def test_missing_period_becomes_failure_at_noon_of_the_editorial_day(self):
         self.write_json(self.config, AI_SETTINGS)
         old = self.report.parent.parent / "2026-12-14/status.json"
-        self.write_json(old, {"status": "completed", "detail": "前週の結果"})
-        self.assert_check(monitor.weekly_readings_check(NOW - timedelta(minutes=1)), "ok", "前週")
-        self.assert_check(monitor.weekly_readings_check(NOW), "fail", "当週")
-        self.assert_check(monitor.weekly_readings_check(NOW + timedelta(days=1)), "fail", "当週")
-        self.write_json(self.report, {"status": "completed", "detail": "当週の結果"})
-        self.assert_check(monitor.weekly_readings_check(NOW), "ok", "当週の結果")
+        self.write_json(old, {"status": "completed", "detail": "前の期間の結果"})
+
+        def written(at):
+            os.utime(old, (at.timestamp(),) * 2)
+        written(NOW - timedelta(days=7))
+        self.assert_check(monitor.weekly_readings_check(NOW - timedelta(minutes=1)), "ok", "前の期間")
+        self.assert_check(monitor.weekly_readings_check(NOW), "fail", "2026-12-21まで")
+        self.assert_check(monitor.weekly_readings_check(NOW + timedelta(days=1)), "fail", "2026-12-21まで")
+        # 予定日に前の期間の原稿を扱った日は、次の日の正午まで待つ。
+        written(NOW - timedelta(hours=3))
+        self.assert_check(monitor.weekly_readings_check(NOW), "ok", "前の期間")
+        self.assert_check(monitor.weekly_readings_check(NOW + timedelta(days=1)), "fail", "2026-12-21まで")
+        self.write_json(self.report, {"status": "completed", "detail": "今回の結果"})
+        self.assert_check(monitor.weekly_readings_check(NOW), "ok", "今回の結果")
+        # 編集予定日は3日ごと。月曜でなくても、次の期間の記録がなければ知らせる。
+        os.utime(self.report, (NOW.timestamp(),) * 2)
+        thursday = NOW + timedelta(days=3)
+        self.assert_check(monitor.weekly_readings_check(thursday - timedelta(hours=1)), "ok", "今回の結果")
+        self.assert_check(monitor.weekly_readings_check(thursday), "fail", "2026-12-24まで")
 
     def test_weekly_corrupt_config_and_report(self):
         self.config.write_text("{", encoding="utf-8")
@@ -143,36 +156,28 @@ class WeeklyAndGrowthTest(IsolatedTest):
         self.job.side_effect = subprocess.TimeoutExpired("launchctl", 5)
         self.assert_check(monitor.weekly_readings_check(NOW), "fail", "記録を確認できません")
 
-    def test_growth_uses_latest_collection_and_improvement(self):
-        collection = self.root / "knowledge/local/collection/2026-12-21.json"
-        improvement = self.root / "knowledge/local/improvements/2026-12-21/status.json"
+    def test_growth_uses_only_the_latest_collection(self):
+        folder = self.root / "knowledge/local"
+        collection = folder / "collection/2026-12-21.json"
         self.assert_check(monitor.growth_check(), "pending", "初回")
-        self.write_json(collection, {"exit_code": 0, "configured": True, "detail": "集計"})
-        self.assert_check(monitor.growth_check(), "pending", "初回")
+        # 以前の週次改善・週次観測の記録は、今の状態の判断に使わない。
+        self.write_json(folder / "improvements/2026-12-14/status.json", {"status": "failed", "detail": "旧障害"})
+        self.write_json(folder / "aio/2026-12-14/status.json", {"status": "warning", "detail": "旧観測"})
         self.write_json(collection.with_name("2026-12-20.json"), {"exit_code": 1, "detail": "旧障害"})
-        self.write_json(improvement.parent.parent / "2026-12-14/status.json", {"status": "failed", "detail": "旧障害"})
-        for code, configured, recorded, status in (
-            (0, True, "completed", "ok"),
-            (0, False, "completed", "pending"),
-            (0, True, "pending", "pending"),
-            (0, True, "rejected", "warning"),
-            (1, True, "completed", "fail"),
-            (0, True, "failed", "fail"),
-        ):
-            with self.subTest(code=code, configured=configured, recorded=recorded):
+        for code, configured, status in ((0, True, "ok"), (0, False, "pending"), (1, True, "fail")):
+            with self.subTest(code=code, configured=configured):
                 self.write_json(collection, {"exit_code": code, "configured": configured, "detail": "新集計"})
-                self.write_json(improvement, {"status": recorded, "detail": "新改善"})
-                self.assert_check(monitor.growth_check(), status, "新集計。新改善")
+                check = monitor.growth_check()
+                self.assertEqual((check.status, check.detail), (status, "新集計"))
 
     def test_growth_corrupt_latest_record_is_not_masked_by_old_success(self):
         folder = self.root / "knowledge/local"
         self.write_json(folder / "collection/2026-12-20.json", {"exit_code": 0, "configured": True, "detail": "正常"})
-        self.write_json(folder / "improvements/2026-12-21/status.json", {"status": "completed", "detail": "正常"})
         newest = folder / "collection/2026-12-21.json"
         newest.write_text("{", encoding="utf-8")
-        self.assert_check(monitor.growth_check(), "fail", "履歴を確認できません")
+        self.assert_check(monitor.growth_check(), "fail", "記録を確認できません")
         self.write_json(newest, {"configured": True})
-        self.assert_check(monitor.growth_check(), "fail", "履歴を確認できません")
+        self.assert_check(monitor.growth_check(), "fail", "記録を確認できません")
 
 
 class AnalyticsFlowTest(IsolatedTest):
@@ -296,7 +301,7 @@ class MonitorOrchestrationTest(IsolatedTest):
         self.checks = {}
         for name, key in (("local_check", "local"), ("github_check", "ci"), ("disk_check", "disk"),
                           ("editorial_check", "editorial"), ("weekly_readings_check", "weekly-readings"),
-                          ("analytics_check", "analytics"), ("growth_check", "growth"), ("browser_check", "browser")):
+                          ("analytics_check", "analytics"), ("search_check", "search"), ("growth_check", "growth"), ("browser_check", "browser")):
             self.checks[key] = self.stack.enter_context(patch(f"monitor.{name}", return_value=Check(key, key, "ok", "正常")))
         self.notify = self.stack.enter_context(patch("monitor.notify"))
         self.review = self.stack.enter_context(patch("ai_review.review", return_value={"status": "completed", "detail": "隔離レビュー完了"}))

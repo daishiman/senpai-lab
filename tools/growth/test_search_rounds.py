@@ -578,79 +578,20 @@ class SearchRoundsTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     r.priority_intents(self.history)
 
-    @patch('operating_schedule.SEARCH_DAILY_FROM', date(2026, 12, 28))
-    def test_daily_rotation_and_only_needed_evening_observation(self):
+    def test_past_catchup_and_supplemental_records_are_still_read(self):
+        """過去記録用の区分を読めること。新しい回は、どの時刻もその回の計画で始める。"""
         day = date(2026, 12, 28)
-        seen_q, seen_s = set(), set()
-        for offset in range(120):
-            qs, ss = r.plan(r.ROOT, day + timedelta(days=offset), 13)
-            self.assertIn('Q101', qs)
-            self.assertIn(len(set(qs)), (10, 11))
-            self.assertIn(len(set(ss)), range(31, 36))
-            self.assertTrue(set(r.RANKING_WEB_IDS) <= set(ss))
-            seen_q.update(qs)
-            seen_s.update(ss)
-        self.assertEqual(seen_q, r.MONITORED_QUESTION_IDS)
-        self.assertEqual(seen_s, r.MONITORED_WEB_IDS)
-        for region in r.region_rotation(r.ROOT).values():
-            for kind, index in [('ai', 0), ('web', 1)]:
-                sequence = [set(region[kind]) & set(r.plan(r.ROOT, day + timedelta(days=offset), 13)[index]) for offset in range(len(region[kind]))]
-                self.assertEqual(set().union(*sequence), set(region[kind]))
-        now = datetime(2026, 12, 28, 7, tzinfo=JST)
-        self.assertIsNone(r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now))
-        regular = r.folder_for(self.history, day, 13)
-        regular.mkdir(parents=True)
-        write_json(regular / 'status.json', {'status': 'ok'})
-        with patch.object(r, 'supplemental_plan', return_value=([], [])):
-            self.assertIsNone(r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now.replace(hour=19)))
-        regular.joinpath('status.json').unlink()
+        version, (qids, sids) = r.plan_version_for(day), r.plan(r.ROOT, day, 13)
+        catchup = {'date': str(day), 'slot': 19, 'mode': 'catchup', 'plan_version': version, 'questions': qids, 'web_queries': sids,
+                   'web_provider_queries': {'google-local': sids}}
+        extra = {**catchup, 'mode': 'supplemental', 'questions': ['Q308'], 'web_queries': ['S203'], 'web_provider_queries': {'google': ['S203']}}
+        for status, active in ((catchup, True), ({**catchup, 'mode': 'routine'}, False), (extra, True),
+                               ({**extra, 'web_queries': sids}, False), ({**extra, 'slot': 13}, False)):
+            self.assertEqual(r.active_run(status, r.ROOT), active)
         with patch.object(r, 'browser_batch', return_value={}):
-            recovered = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now.replace(hour=19))
-        self.assertEqual((recovered['slot'], recovered['mode'], recovered['plan_version']), (19, 'catchup', r.plan_version_for(day)))
-        self.assertEqual(recovered['questions'], r.plan(r.ROOT, day, 13)[0])
+            started = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, tzinfo=JST))
+        self.assertEqual((started['mode'], started['questions']), ('routine', r.plan(r.ROOT, day, 19)[0]))
 
-    @patch('operating_schedule.SEARCH_DAILY_FROM', date(2026, 12, 28))
-    def test_supplemental_selects_only_changed_fixed_queries(self):
-        day = date(2026, 12, 28)
-        base = {'provider': 'google', 'kind': 'web', 'slot': 13, 'id': 'S203', 'hit': False, 'position': None, 'date': '2026-12-27'}
-        ai = {**base, 'kind': 'ai', 'provider': 'grok-web', 'id': 'Q308', 'hit': True, 'candidate_position': 1}
-        rows = [base, {**base, 'date': day.isoformat(), 'hit': True, 'position': 4}, ai, {**ai, 'date': day.isoformat(), 'candidate_position': 4},
-                {**base, 'id': 'S204'}, {**base, 'id': 'S204', 'date': day.isoformat()}, {**base, 'id': 'S205'}]
-        with patch.object(r, 'observations', return_value=iter(rows)):
-            self.assertEqual(r.supplemental_plan(self.history, ORIGIN, day), (['Q308'], ['S203']))
-        regular = r.folder_for(self.history, day, 13)
-        regular.mkdir(parents=True)
-        write_json(regular / 'status.json', {'status': 'ok'})
-        with patch.object(r, 'supplemental_plan', return_value=([], ['S203'])), patch.object(r, 'browser_batch', return_value={}):
-            record = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, tzinfo=JST))
-        self.assertEqual(record['mode'], 'supplemental')
-        self.assertEqual(record['web_queries'], ['S203'])
-        self.assertEqual(record['questions'], [])
-        summary = r.summarize(self.history, ORIGIN, day)
-        self.assertEqual(summary['scheduled_hours'], [13])
-        self.assertTrue(summary['runs'][0]['active'])
-
-    @patch('operating_schedule.SEARCH_DAILY_FROM', date(2026, 12, 28))
-    def test_supplemental_limits_transient_unfulfilled_observations(self):
-        day = date(2026, 12, 28)
-        regular = {'status': 'partial', 'questions': ['Q308', 'Q305', 'Q265'], 'web_queries': ['S203','S204','S135'],
-                   'failures': {'google': 'TimeoutError', 'grok-web': '接続が一時失敗', 'chatgpt-web': 'ログインを求められたため、検索しませんでした'}}
-        with patch.object(r, 'observations', return_value=iter([])), \
-             patch.object(r, 'observed_web_record', side_effect=lambda path, row: path.name == 'google-S203.json'), \
-             patch.object(r, 'observed_ai_record', side_effect=lambda path, row: path.name == 'grok-web-Q305.json'):
-            qids, sids = r.supplemental_plan(self.history, ORIGIN, day, regular=regular)
-        self.assertEqual(set(qids), {'Q308', 'Q265'})
-        self.assertEqual(set(sids), {'S204','S135'})
-        folder = r.folder_for(self.history, day, 13); folder.mkdir(parents=True)
-        regular['failures']['google'] = '本人確認が必要'
-        write_json(folder / 'status.json', regular)
-        with patch.object(r, 'supplemental_plan', return_value=(['Q308'], ['S203'])), patch.object(r, 'browser_batch', return_value={}) as browser:
-            status = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, tzinfo=JST))
-        # ログインを求められた媒体へは、同じ日に送り直さない。
-        self.assertEqual(set(status['blocked_providers']), {'google','google-local','chatgpt-web'})
-        self.assertFalse({call.args[2] for call in browser.call_args_list} & {'google','google-local','chatgpt-web'})
-        self.assertNotIn('google', status['web_provider_queries'])
-        self.assertNotIn('google-local', status['web_provider_queries'])
     def test_focus_resolution_and_recognition_policy_share_catalog(self):
         self.assertEqual(r.focus_for('S138')['focus']['purpose'], 'recognition')
         self.assertNotIn('S138', r.BUYER_WEB_IDS)
@@ -817,8 +758,7 @@ class SearchRoundsTest(unittest.TestCase):
                 self.assertTrue(r.allowed('claude',CONF)[0])
             with patch.object(r.subprocess,'run',return_value=SimpleNamespace(returncode=1,stdout='')):
                 self.assertFalse(r.allowed('claude',CONF)[0])
-            with patch.object(r,'read',return_value={'security':{'auth':{'selectedType':'oauth-personal'}}}):
-                self.assertTrue(r.allowed('gemini',CONF)[0])
+            self.assertEqual(r.allowed('gemini',CONF),(False,'gemini CLIは定期処理で使わない'))
             with patch.object(r,'read',return_value={'https://auth.x.ai::fixture':{}}):
                 self.assertTrue(r.allowed('grok',CONF)[0])
             with patch.object(r,'cli_allowed',side_effect=ValueError()):

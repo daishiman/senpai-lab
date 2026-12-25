@@ -11,9 +11,9 @@
 | Search Console | `senpai-lab.com` のDNS所有権証明完了（ドメインプロパティ） |
 | Google Cloud認証 | 専用プロジェクト `senpai-lab-analytics` の3つの計測APIを有効化。組織内の専用OAuthクライアントで読取認証済み |
 | GitHubの変数 | `SENPAI_SITE_ORIGIN` と `GA4_MEASUREMENT_ID` を登録し、実際のストリームとの一致を確認済み |
-| 日次集計 | Macで実行成功。GA4・Search Consoleの結果を保存し、履歴DBにも取り込み済み。毎日10:30に実行 |
+| 日次集計 | Macで実行成功。GA4・Search Consoleの結果を保存し、履歴DBにも取り込み済み。毎日実行 |
 | Googleフォーム・回答シート | [Googleフォーム](https://docs.google.com/forms/d/1aZ7-6BDARS9QaUOMTT6S6hra8FjB6Ts8znByJvmJ78A/edit) と [回答シート](https://docs.google.com/spreadsheets/d/1P6U2UCHw0HsxBwQ7uzZyaRWSK4X8MMHvdD-NpGVwb8o/edit) を接続。業務アカウントに編集者権限を付与し、テスト回答がシートに自動追加されることを確認済み |
-| Gmail通知 | `manjumoto.daishi@senpai-lab.com` のフォーム新着回答通知と毎日10:30の集計後の通知を有効化し、両方の実メールを受信トレイで確認済み。回答シートの編集通知も「変更が入ったとき」「メール - その都度」で登録済み |
+| Gmail通知 | `manjumoto.daishi@senpai-lab.com` のフォーム新着回答通知と毎日の集計後の通知を有効化し、両方の実メールを受信トレイで確認済み。回答シートの編集通知も「変更が入ったとき」「メール - その都度」で登録済み |
 | 問い合わせのGmail受信・返信 | 業務アカウントの送信用、受信用OAuthを別々に認証済み。専用ラベル `senpai-lab/お問い合わせ` を作成し、返信スレッド・フォーム連絡者・このラベルに限定する。管理画面の本番接続後に同期を開始 |
 | クリック先のカスタムディメンション | `クリック先`（イベントスコープ、`link_destination`）をGA4に登録済み |
 | 管理画面 | HPのCloudflare本番公開、管理者認証、非公開KV・D1の接続が必要。フォーム・Gmail返信連携は [問い合わせ管理の手順](../admin-analytics/contacts-README.md) を参照 |
@@ -235,7 +235,7 @@ GitHubの `SENPAI_SITE_ORIGIN` は、[リポジトリ変数](https://github.com/
 launchctl kickstart "gui/$(id -u)/jp.senpai-lab.analytics"
 ```
 
-以後は毎日10:30に自動集計します。最新の実行結果は `~/.senpai-lab/アクセス日次集計.log` で確認できます。
+以後は毎日自動で集計します（時刻は [日次検索と改善](../../knowledge/aio/日次検索と改善.md)）。最新の実行結果は `~/.senpai-lab/アクセス日次集計.log` で確認できます。
 
 日次集計後のGmail通知は、非公開の `~/.senpai-lab/analytics.json` の `gmail_daily_notification` を `true` に設定して有効化済みです。送信専用のOAuth資格情報 `~/.senpai-lab/google-contact-gmail-user.json` を使用し、業務アカウント本人であることを照合して同アドレスへ集計結果を送信します。2026-12-19の初回メールはGmailの受信トレイで確認できました。毎日の送信結果は `~/.senpai-lab/analytics-mail-YYYY-MM-DD.json` に記録されます。通信結果が不明な場合は重複送信を避けるため同日中の自動再送を保留し、Gmailの送信済みを確認します。
 
@@ -297,6 +297,6 @@ Search ConsoleでYouTube・X・Instagram・TikTokの対象プロパティを本�
 
 集計は既存の非公開D1の `monitor_snapshots`・種別 `hourly_analytics` に圧縮して保存します。公開CIのログには取得成否と保存量だけを記録し、計測行・認証情報を公開しません。Google認証はproduction環境のSecret `SENPAI_HOURLY_GOOGLE` にGA4・Search Consoleの読み取り専用OAuthと計測先のみを格納します。既存のD1用Secretを再利用します。DB単体400MB、合計4GBの保存上限確認とGA4割当残量の確認を行い、リポジトリ非公開化時は実行を停止します。利用枠の超過やAPI障害時には有料サービスへ切り替えません。
 
-Macが起動しているときの既存の日次計測・統合改善で、`hourly_cloud_enabled` が有効なら未取得のクラウド観測を `knowledge/local/hourly-analytics/` へ取り込みます。手動取り込みは `python3 tools/analytics/hourly_remote.py --import-local`、手元だけでの検収は `python3 tools/analytics/hourly_measurements.py` を使用します。継続改善の集計には最新速報の状態と原本の場所を記録します。
+Macが起動しているときの既存の日次計測と定点検索後の改善で、`hourly_cloud_enabled` が有効なら未取得のクラウド観測を `knowledge/local/hourly-analytics/` へ取り込みます。手動取り込みは `python3 tools/analytics/hourly_remote.py --import-local`、手元だけでの検収は `python3 tools/analytics/hourly_measurements.py` を使用します。継続改善の集計には最新速報の状態と原本の場所を記録します。
 
 公式仕様は [GA4 Data APIの利用上限](https://developers.google.com/analytics/devguides/reporting/data/v1/quotas)、[Search Consoleの時間別API](https://developers.google.com/search/blog/2025/04/san-hourly-data)、[GitHub Actionsの標準ランナー](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)、[Cloudflare D1の無料枠](https://developers.cloudflare.com/d1/platform/pricing/) を参照します。

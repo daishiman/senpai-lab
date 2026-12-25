@@ -73,7 +73,7 @@ node tools/admin-analytics/browser-fixture.mjs --local-data --port 4380
 chmod 600 ~/.senpai-lab/admin-analytics.json ~/.senpai-lab/admin-analytics-token
 ```
 
-以後、毎日10:30の既存の集計処理から画面へ自動同期します。`history_database_id` を設定すると、匿名の日次集計・期間分析・監視の履歴もD1に差分同期します。初回確認のために同じ処理を手動起動できます。
+以後、毎日の既存の集計処理から画面へ自動同期します。`history_database_id` を設定すると、匿名の日次集計・期間分析・監視の履歴もD1に差分同期します。初回確認のために同じ処理を手動起動できます。
 
 ```sh
 ~/.senpai-lab/analytics-venv/bin/python3 plugins/senpai-lab-growth/scripts/run.py --repo-root "$PWD" collect

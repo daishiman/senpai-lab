@@ -182,7 +182,23 @@ def decode_answer(provider, stdout, isolated):
     return result.get("text"), names, models or None, False, "Web Search" in names
 
 
-def observe(provider, row, output, timeout, *, env=None):
+class Held(Exception):
+    """利用枠の停止基準により、AIを起動しなかった。"""
+
+
+def codex_env():
+    """Codexの起動直前に共通の停止基準を確かめ、通れば起動に使う環境変数を返す。"""
+    monitoring = str(ROOT.parent / "monitoring")
+    if monitoring not in sys.path:
+        sys.path.insert(0, monitoring)
+    import ai_review
+    permitted, detail = ai_review.included_allowance()
+    if not permitted:
+        raise Held(detail)
+    return ai_review.subscription_env()
+
+
+def observe(provider, row, output, timeout):
     target = output / f"{provider}-{row['質問ID']}.json"
     record = {"取得開始": timestamp(), "AI": provider, **row, "取得状態": "取得失敗",
               "検索状態": "未確認", "検索操作記録": [], "指定モデル": SEARCH_MODELS[provider],
@@ -194,6 +210,7 @@ def observe(provider, row, output, timeout, *, env=None):
         with TemporaryDirectory(prefix="aio-public-") as directory:
             isolated = Path(directory)
             command, input_text = provider_command(provider, prompt, isolated)
+            env = codex_env() if provider == "codex" else None
             result = subprocess.run(command, input=input_text or "", cwd=isolated, capture_output=True,
                                     text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
             if result.returncode:
@@ -210,6 +227,8 @@ def observe(provider, row, output, timeout, *, env=None):
                     record["失敗理由"] = "CLIから有効な回答本文を取得できず"
                 else:
                     record.update({"取得状態": "取得成功", "回答": answer.strip()})
+    except Held as reason:
+        record["失敗理由"] = f"Codexを起動せず: {reason}"
     except subprocess.TimeoutExpired:
         record["失敗理由"] = "制限時間内に回答を取得できず"
     except (OSError, ValueError, TypeError, AttributeError) as error:

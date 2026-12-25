@@ -25,6 +25,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 from zoneinfo import ZoneInfo
 
 # 成功として再実行しない段階。prepared は意図した準備・保留、not_applicable は対象なし。
@@ -43,19 +44,26 @@ NOTIFY_STATES = {
     'pending': ('incomplete', '送信結果の確認待ち（管理者が送信済みを確認する）'),
     'failed': ('failed', 'Gmail通知に失敗しました（次回に再試行）'),
 }
+# 鍵が空いたかを確かめ直す間隔（秒）。
+LOCK_POLL = 5
 VERIFICATION_SKIP = '検証では通常の履歴に触れないため実行しない'
 
 
-def acquire(private):
-    """非公開領域の共通ロック。プロセスが終わると外れ、異常終了のあとも取り直せる。"""
+def acquire(private, wait=0):
+    """非公開領域の共通ロック。プロセスが終わると外れ、異常終了のあとも取り直せる。wait は使用中のときに待つ秒数。"""
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
     handle = (private / 'run.lock').open('a')
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        handle.close()
-        raise
-    return handle
+    # スリープ中も進む時計で数え、復帰後に次の定点へ食い込まないようにする。
+    deadline = time.time() + wait
+    while True:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except BlockingIOError:
+            if time.time() >= deadline:
+                handle.close()
+                raise
+        time.sleep(LOCK_POLL)
 
 
 def load_stages(path):
@@ -186,7 +194,7 @@ def main():
     round_command.add_argument('--retry-missing', action='store_true', help='当回に未確認だった媒体・質問だけ再試行する')
     round_command.add_argument('--slot', type=int, choices=(7, 13, 19))
     round_command.add_argument('--transient-only', action='store_true', help='認証・利用枠の制限を再試行せず、未取得分を補完')
-    daily_command = sub.add_parser('search-improve', help='検索・閲覧統合改善')
+    daily_command = sub.add_parser('search-improve', help='検索の回の結果から改善を判断する')
     daily_command.add_argument('--slot', type=int, choices=(7, 13, 19))
     daily_command.add_argument('--prepare-only', action='store_true')
     daily_command.add_argument('--no-sync', action='store_true')
@@ -235,7 +243,7 @@ def main():
 
     now = datetime.now(ZoneInfo('Asia/Tokyo'))
     import article_queue
-    from operating_schedule import article_period
+    from operating_schedule import article_period, lock_wait_seconds
     readings = article_queue.published_readings(root)
     if args.command == 'weekly' and args.scheduled and not as_of and not article_queue.work_due(now.date(), HISTORY, readings, PRIVATE):
         print('本日は読みものの編集予定日ではありません。')
@@ -279,7 +287,7 @@ def main():
         print('Search Console: ' + ('設定済み' if settings.get('search_property') else '未設定'))
         print('AI自動実行: ' + ('有効・実行前に利用枠を確認' if ai_enabled else '停止・追加料金の設定確認待ち'))
         failed = False
-        for scope, pattern in (('日次', 'collection/*.json'), ('分析', 'analysis/*.json'), ('読みもの', 'readings/*/status.json'), ('AIO定点観測', 'aio/*/status.json'), ('改善', 'improvements/*/status.json')):
+        for scope, pattern in (('日次', 'collection/*.json'), ('分析', 'analysis/*.json'), ('読みもの', 'readings/*/status.json'), ('改善', 'improvements/*/status.json')):
             files = sorted(HISTORY.glob(pattern))
             if files:
                 try:
@@ -290,7 +298,7 @@ def main():
                     failed = True
             else:
                 print(scope, '初回実行待ち')
-        for label, pattern in (('日次検索', 'aio/intraday/*/*/status.json'), ('統合改善', 'search-cycle/*/status.json')):
+        for label, pattern in (('定点検索', 'aio/intraday/*/*/status.json'), ('回ごとの改善', 'search-cycle/*/rounds/*/status.json')):
             files = sorted(HISTORY.glob(pattern))
             if files:
                 current = read_json(files[-1]) or {}
@@ -407,8 +415,10 @@ def main():
             print(BUSY, flush=True)
             return 75
     if args.command in ('collect', 'weekly'):
+        # 定期実行の集計と読みものは、定点検索の処理が終わるまで待つ。
+        waits = args.command == 'collect' or args.scheduled
         try:
-            lock_handle = acquire(PRIVATE)
+            lock_handle = acquire(PRIVATE, lock_wait_seconds(now) if waits else 0)
         except BlockingIOError:
             print(BUSY, flush=True)
             return 75
@@ -644,31 +654,10 @@ def main():
         hold_release()
     preparation = not full or not ai_enabled or bool(article_code)
     article_blocked = (stages.get('article') or {}).get('status') in BROKEN | {AWAITING_OWNER}
-    from search_rounds import settings as cycle_settings
-    cycle_enabled = cycle_settings(PRIVATE).get('enabled') is True
-    if plan['observation']:
-        # AIコマンドは契約アカウントのログインで動くため、検索の観測には使わない。
-        remember(ledger_path, stages, 'observation', 'not_applicable', '検索の観測は、1日3回の定点検索だけで行う')
-    if plan['improvement'] and cycle_enabled:
-        remember(ledger_path, stages, 'improvement', 'not_applicable', '1日1回の統合改善ジョブへ移行済み')
-    elif plan['improvement']:
-        from improve import run
-        hold = preparation
-        caught = None
-        try:
-            run(origin, end, prepare_only=hold, analysis_end=search_end, ga_end=now.date() - timedelta(days=1))
-        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
-            caught = error
-        if caught is not None:
-            remember(ledger_path, stages, 'improvement', 'failed', f'改善の確認に失敗しました（{caught}）')
-        elif hold:
-            remember(ledger_path, stages, 'improvement', 'prepared', '改善は準備または停止')
-        else:
-            improved = read_json(HISTORY / 'improvements' / end.isoformat() / 'status.json')
-            improvement_status, improvement_detail = stage_from_record(
-                improved, '改善', owner_wait=awaiting_owner(HISTORY, improved, 'daily-copy', (improved or {}).get('path')))
-            remember(ledger_path, stages, 'improvement', improvement_status, improvement_detail)
-        hold_release()
+    # 検索の観測とサイトの改善は、定点検索の回ごとの処理だけで行う。段階の名前は、過去の台帳と同じ形で残す。
+    for name, detail in (('observation', '検索の観測は、1日3回の定点検索だけで行う'), ('improvement', 'サイトの改善は、定点検索の回ごとに行う')):
+        if plan[name]:
+            remember(ledger_path, stages, name, 'not_applicable', detail)
     if plan['analysis']:
         insight = refresh(analyze(origin, search_end, now.date() - timedelta(days=1)), use_ai=not preparation)
         if insight is None:
@@ -683,8 +672,7 @@ def main():
         prior_release = (stages.get('release') or {}).get('status')
         # 保留・失敗した配信は、この実行でファイルが変わらなくても再試行する。変更は前回の作業ツリーに残っている。
         needs_release = changed or prior_release in BROKEN
-        improvement_ready = (stages.get('improvement') or {}).get('status') in {'ok', 'not_applicable'}
-        if not preparation and not article_blocked and not article_code and improvement_ready and needs_release:
+        if not preparation and not article_blocked and not article_code and needs_release:
             record_path = HISTORY / 'releases' / f'{now.date().isoformat()}.json'
             written = stamp(record_path)
             release(start_clean, origin, now.date())
@@ -701,7 +689,7 @@ def main():
             else:
                 remember(ledger_path, stages, 'release', 'failed', f'配信の状態が不明です（{released_state!r}）')
         elif needs_release and not preparation:
-            remember(ledger_path, stages, 'release', 'incomplete', '記事または改善の完了前のため配信を保留')
+            remember(ledger_path, stages, 'release', 'incomplete', '記事の完了前のため配信を保留')
         elif prior_release not in BROKEN | {'ok'}:
             # 配信済みの成功と、保留中の再試行対象は消さない。
             remember(ledger_path, stages, 'release', 'not_applicable', '配信条件を満たさない')

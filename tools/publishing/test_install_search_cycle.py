@@ -21,13 +21,12 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual([call.args[0] for call in register.call_args_list],['jp.senpai-lab.search-round','jp.senpai-lab.search-improve','jp.senpai-lab.search-retry'])
             for call in register.call_args_list:
                 self.assertIn(str(mod.ROOT/'tools/publishing/run-search-slot.py'),call.args[1])
-            # 再試行は定点と重ならない毎時30分。夜の実行だけが旧版の公開用コピーへの対応を持つ。
+            # 再試行は定点と重ならない毎時30分。3つのジョブは同じ処理を呼ぶ。
             self.assertEqual(register.call_args_list[2].args[2],[{'Hour':hour,'Minute':30} for hour in range(7,21)])
-            self.assertNotIn('--evening',register.call_args_list[2].args[1])
+            self.assertEqual(len({tuple(call.args[1]) for call in register.call_args_list}),1)
             self.assertEqual(register.call_args_list[0].args[1][:2], ['/usr/bin/caffeinate','-i'])
             self.assertEqual(register.call_args_list[0].args[2],[{'Hour':7,'Minute':0},{'Hour':13,'Minute':0},{'Hour':19,'Minute':0}])
             self.assertEqual(register.call_args_list[1].args[2],{'Hour':21,'Minute':30})
-            self.assertEqual(register.call_args_list[1].args[1][-1], '--evening')
             self.assertEqual(register.call_args_list[1].kwargs['workdir'],private/'daily-site')
             self.assertTrue(json.loads(config.read_text())['subscription_only'])
             self.assertEqual(json.loads(config.read_text())['preserve'],'yes')
