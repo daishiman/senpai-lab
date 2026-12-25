@@ -305,7 +305,13 @@ class CycleTest(unittest.TestCase):
     def test_changed_results_after_publication_are_reconsidered_without_publishing_again(self):
         folder=self.history/'improvements/2026-12-19-13';folder.mkdir(parents=True)
         item={'status':'updated','path':'/services/','before':{'description':'前'},'after':{'description':'後'},'detail':'改善','observation_version':'v1'}
-        rows=[{'provider':'google','query':'明石 AI','path':'/services/','hit':False,'answer':'第三者の回答'}]
+        quality={'mention':False,'citation':False,'accuracy':'not_applicable','evidence':['長い根拠'],'source_urls':[]}
+        found=[{'provider':'claude-web','query':'相談先は？','path':'/services/','hit':False,'answer':'訂正後の回答','quality':quality,'at':'2026-12-19T15:00:00+09:00'},
+               {'provider':'gemini-web','query':'費用は？','path':'/services/','hit':True,'answer':'変わらない回答','quality':quality,'at':'2026-12-19T13:05:00+09:00'},
+               {'provider':'google','query':'明石 AI','path':'/','hit':False,'leading':['他社の題名'],'at':'2026-12-19T13:06:00+09:00'}]
+        item['recorded_at']='2026-12-19T14:00:00+09:00'
+        rows=lambda:found
+        review=lambda:json.loads((folder/'rereview.json').read_text())
         self.assertEqual(c.rereview(folder,item,'v1',rows,None),{})
         # 版を残していない過去の公開は、やり直さない。
         self.assertEqual(c.rereview(folder,{**item,'observation_version':None},'v2',rows,None),{})
@@ -313,14 +319,80 @@ class CycleTest(unittest.TestCase):
         answer=lambda *decisions:Mock(return_value=dict(zip(('codex','claude'),({'decision':value,'reason':'照合した'} for value in decisions))))
         unavailable=c.rereview(folder,item,'v2',rows,Mock(side_effect=c.AIReviewUnavailable('利用枠')))
         self.assertEqual((unavailable['status'],unavailable['unavailable']),('pending',True))
+        self.assertEqual(review()['waiting']['reason'],c.open_items.AI_WAIT)
         self.assertEqual(c.rereview(folder,item,'v2',rows,answer('keep','不明'))['status'],'pending')
-        self.assertFalse((folder/'rereview.json').exists())
+        # 判断待ちを結論と取り違えない形で残し、試していない確認では書き直さない。
+        held=review()
+        self.assertEqual((held['status'],held['waiting']['version'],held.get('decision'),held.get('observation_version')),('pending','v2',None,None))
+        c.rereview(folder,item,'v2',rows,None)
+        self.assertEqual(review(),held)
         judge=answer('keep','keep')
         self.assertEqual(c.rereview(folder,item,'v2',rows,judge)['decision'],'keep')
-        self.assertNotIn('第三者の回答',judge.call_args.args[1])
+        # 変わった質問の訂正後の回答と判定だけを、本文まで渡す。
+        given=json.loads(judge.call_args.args[1].split('DATA:\n',1)[1])['observations']
+        self.assertEqual([row.get('answer') for row in given],['訂正後の回答',None,None])
+        self.assertEqual((given[0]['quality']['accuracy'],'evidence' in given[0]['quality'],'quality' in given[1]),('not_applicable',False,False))
+        # 変わった質問を特定できない回は、変更したページに関わる質問の本文を渡す。
+        shown=c.rereview_rows(item,'2026-12-19T16:00:00+09:00',found)
+        self.assertEqual([('answer' in row,'leading' in row) for row in shown],[(True,False),(True,False),(False,False)])
+        self.assertNotIn('waiting',review())
         c.rereview(folder,item,'v2',rows,judge);judge.assert_called_once()
         self.assertEqual(c.rereview(folder,item,'v3',rows,answer('keep','revisit'))['decision'],'revisit')
         self.assertEqual(json.loads((folder/'previous-rereview.json').read_text())['observation_version'],'v2')
+        # 判断待ちの間も前の結論を残し、結果が元の版に戻れば、判断待ちだけを取り消す。
+        c.rereview(folder,item,'v4',rows,None)
+        self.assertEqual((review()['status'],review()['decision'],review()['waiting']['version']),('pending','revisit','v4'))
+        self.assertEqual(c.rereview(folder,item,'v3',rows,None)['decision'],'revisit')
+        self.assertEqual((review()['status'],'waiting' in review()),('done',False))
+
+    def test_changed_past_rounds_wait_in_the_ledger_and_are_reconsidered_a_few_at_a_time(self):
+        import search_rounds as r
+        now=datetime(2026,12,26,13,40,tzinfo=JST);question=r.questions()['Q223']
+        def answer(day,text,at='07:05'):
+            folder=self.history/f'aio/intraday/2026-12-{day}/07';folder.mkdir(parents=True,exist_ok=True)
+            write_json(folder/'status.json',{'origin':ORIGIN,'date':f'2026-12-{day}','slot':7,'status':'ok','started_at':f'2026-12-{day}T07:00:00+09:00','providers':['claude'],
+                                             'provider_questions':{'claude':['Q223']},'web_provider_queries':{},'plan_version':'x'})
+            write_json(folder/'claude-Q223.json',{**question,'AI':'claude','取得状態':'取得成功','検索状態':'確認済み','取得終了':f'2026-12-{day}T{at}:00+09:00','回答':text})
+        def improvement(day,**fields):
+            path=self.history/f'improvements/2026-12-{day}-07/status.json';path.parent.mkdir(parents=True,exist_ok=True)
+            rows=r.observations(self.history,ORIGIN,now.date(),days=30,include_partial=True)
+            write_json(path,{'status':'updated','origin':ORIGIN,'path':'/services/','cycle_id':f'2026-12-{day}-07','recommendation_id':f'ctr-{day}','before':{'description':'前'},'after':{'description':'後'},'detail':'改善',
+                             'recorded_at':f'2026-12-{day}T08:00:00+09:00','observation_version':r.results_version(row for row in rows if row['date']==f'2026-12-{day}'),**fields})
+        def ledger():
+            return {row['key']:row for row in c.open_items.update(self.history,now)['open'] if row['key'].startswith('rereview')}
+        keep=dict.fromkeys(('codex','claude'),{'decision':'keep','reason':'変更の理由は変わらない'})
+        root=c.open_items.Path(r.ROOT)
+        def check(permitted=True,config=CONF,answers=keep):
+            with patch.object(c,'allowed',return_value=(permitted,'枠')),patch.object(c,'both_ai_json',return_value=answers) as judge:
+                c.review_changed_rounds(root,self.history,ORIGIN,now,config,skip='2026-12-26-07')
+            return [call.args[0].parts[-3] for call in judge.call_args_list],[call.args[1] for call in judge.call_args_list]
+        for day in (18,22,23,24,25,26):
+            answer(day,'前の回答');improvement(day)
+        self.assertEqual((check()[0],ledger()),([],{}))
+        for day in (18,22,23,24,26):
+            answer(day,f'訂正した{day}日の回答','10:00')
+        # AIを使わない確認でも、過ぎた回の判断待ちを残す。遡る日数より前の回は新しく開かない。
+        c.review_changed_rounds(root,self.history,ORIGIN,now)
+        names=lambda *days:{f'rereview:2026-12-{day}-07' for day in days}
+        self.assertEqual(set(ledger()),names(22,23,24,26))
+        self.assertEqual(check(False)[0],[])
+        self.assertEqual(ledger()['rereview:2026-12-22-07']['owner'],'auto')
+        judged,prompts=check()
+        self.assertEqual(judged,['2026-12-22-07','2026-12-23-07'])
+        self.assertIn('訂正した22日の回答',prompts[0])
+        self.assertEqual(set(ledger()),names(24,26))
+        self.assertEqual({row['resolution'] for row in c.open_items.load(self.history)['resolved'] if row['key'] in names(22,23)},{'done'})
+        # 見直すと決まった変更は、次の改善の候補として残る。この後に自分で判断する回は扱わない。
+        self.assertEqual(check(answers={**keep,'claude':{'decision':'revisit','reason':'説明が合わない'}})[0],['2026-12-24-07'])
+        self.assertEqual({key:row['reason_code'] for key,row in ledger().items()},{'rereview:2026-12-24-07':'revisit','rereview:2026-12-26-07':'pending'})
+        self.assertEqual([row['cycle_id'] for row in c.open_items.rereviews(self.history)],['2026-12-24-07'])
+        # 公開せずに終わった変更は、再検討しない。
+        write_json(self.history/'improvements/2026-12-25-07/rereview.json',{'status':'pending','decision':'keep','waiting':{'version':'x','detail':'待ち','recorded_at':'2026-12-26T08:00:00+09:00'}})
+        self.assertIn('rereview:2026-12-25-07',ledger())
+        release=self.history/'releases/2026-12-25-07-daily.json';release.parent.mkdir()
+        write_json(release,{'status':'pending','resolution':{'status':'no_unpublished_changes'}})
+        self.assertNotIn('rereview:2026-12-25-07',ledger())
+        self.assertEqual([row['resolution'] for row in c.open_items.load(self.history)['resolved'] if row['key']=='rereview:2026-12-25-07'],['withdrawn'])
 
     def test_digest_reviews_only_actual_same_question_records(self):
         folder = self.history / 'aio/intraday/2026-12-19/13'
@@ -371,6 +443,40 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(waiting(),[])
         # 一度評価に使った回は、次の評価に重ねて含めない。
         self.assertEqual(answers(),['26日7時'])
+
+    def test_brand_answers_left_waiting_on_past_days_are_judged_a_few_at_a_time(self):
+        from datetime import timedelta
+        now=datetime(2026,12,26,13,40,tzinfo=JST);question='SenpAI Labの支援内容は？';review=c.brand_service_review
+        (self.path/'site/src/data').mkdir(parents=True);(self.path/'site/src/data/site.json').write_text('{"services":[]}')
+        text='SenpAI LabはAI業務改善、業務自動化、AI研修を提供します。'
+        reference={'pages':{path:{'text':text,'url':ORIGIN+path} for path in review.PATHS},'facts':{}}
+        def put(day):
+            folder=self.history/f'aio/intraday/2026-12-{day}/13';folder.mkdir(parents=True)
+            write_json(folder/'status.json',{'origin':ORIGIN,'date':f'2026-12-{day}','slot':13,'status':'ok','provider_questions':{'claude':['Q101']}})
+            write_json(folder/'claude-Q101.json',{'AI':'claude','質問ID':'Q101','質問':question,'回答':text,'取得状態':'取得成功','検索状態':'確認済み','取得終了':f'2026-12-{day}T13:00:00+09:00'})
+            # その回の改善判断は終わっているため、次の日の入力には自動では入らない。
+            judged=self.history/f'search-cycle/2026-12-{day}/rounds/13/status.json';judged.parent.mkdir(parents=True)
+            write_json(judged,{'status':'skipped'})
+        def both(folder,prompt,schema,config):
+            checks=[{'field':field,'status':'correct','answer_quote':text,'path':'/services/','public_status':'clear','public_quote':text,'reason':'一致','improvement':''} for field in review.FIELDS]
+            rows=json.loads(prompt.split(review.PROMPT+'\n',1)[1])['observations']
+            return dict.fromkeys(('codex','claude'),{'results':[{'observation_id':row['observation_id'],'checks':checks} for row in rows]})
+        original=review.review_day
+        def evaluate(at,permitted):
+            with patch('aio_observations.questions',return_value={'Q101':{'質問':question}}),patch.object(c,'allowed',return_value=(permitted,'枠')), \
+                    patch.object(c,'both_ai_json',side_effect=both),patch.object(review,'review_day',side_effect=lambda *args:original(*args,load_reference=lambda *_:reference)) as run:
+                c.evaluate_service_answers(self.path,self.history,ORIGIN,at,CONF)
+            waiting={row['key'] for row in c.open_items.update(self.history,at)['open'] if row['key'].startswith('brand-review')}
+            return [str(call.args[3])[-2:] for call in run.call_args_list],waiting
+        for day in (22,23,24):
+            put(day);evaluate(now.replace(day=day),False)
+        days=lambda *names:{f'brand-review:2026-12-{name}' for name in names}
+        self.assertEqual(evaluate(now.replace(day=25),False),(['25'],days(22,23,24)))
+        # 1回に判断する過去の日は少数に抑え、残りは台帳に残して次の回で続ける。
+        self.assertEqual(evaluate(now,True),(['26','22','23'],days(24)))
+        self.assertEqual(evaluate(now+timedelta(hours=6),True),(['26','24'],set()))
+        self.assertEqual(review.read_report(self.history,now.date()-timedelta(days=2))['status'],'reviewed')
+        self.assertEqual(evaluate(now+timedelta(hours=7),True),(['26'],set()))
 
     def test_explicit_provider_does_not_replace_independent_evaluation(self):
         where=self.path/'codex'
@@ -649,11 +755,14 @@ class CycleTest(unittest.TestCase):
             reopened=observe()
             self.assertEqual((reopened['status'],reopened['recommendation_id'],reopened['interview_id']),('pending',None,None))
             self.assertEqual(json.loads((folder/'scheduler.json').read_text())['count'],0)
-            with patch.object(c,'both_ai_json',side_effect=c.AIReviewUnavailable('利用枠')):
+            corrected=[{'provider':'claude-web','query':'相談先は？','path':'/services/','slot':slot,'hit':False,'answer':f'{slot}時の回答'} for slot in (7,13)]
+            with patch.object(c,'both_ai_json',side_effect=c.AIReviewUnavailable('利用枠')),patch.object(c,'observations',return_value=corrected):
                 waiting=evaluate()
             self.assertEqual((waiting['status'],waiting['pending_reason']),('pending',c.open_items.AI_WAIT))
-            with patch.object(c,'both_ai_json',return_value=keep):
+            self.assertEqual(json.loads((improvement.parent/'rereview.json').read_text())['waiting']['version'],'v2')
+            with patch.object(c,'both_ai_json',return_value=keep) as judge,patch.object(c,'observations',return_value=corrected):
                 result=evaluate()
+            self.assertIn('13時の回答',judge.call_args.args[1]);self.assertNotIn('7時の回答',judge.call_args.args[1])
             self.assertEqual((result['status'],result['release']['pr']),('updated','https://example.com/1'))
             self.assertIn('変更を維持します',result['detail'])
             self.assertEqual(observe()['status'],'updated')

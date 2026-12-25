@@ -135,6 +135,11 @@ class SiteTextTest(unittest.TestCase):
                               ('平日のみ対応します。', '平日も対応します。'), ('事前の準備が必要です。', '事前の準備は不要です。'), ('後から変更できます。', '後から変更できません。'),
                               ('後から変更できないことがあります。', '後から変更できることがあります。'), ('個人の相談は対象外です。', '個人の相談も対象です。')):
             held[f'{before}→{after}'] = item('description', before, after)
+        # 数が同じでも、単位が違えば別の条件になる。
+        for before, after in (('研修は2時間です。', '研修は2日間です。'), ('期間は3か月です。', '期間は3年です。'), ('期間は３ヶ月です。', '期間は3月です。'), ('確認は2 時間です。', '確認は2 日です。'),
+                              ('1日3回確かめます。', '3日1回確かめます。'), ('三か月続けます。', '三年続けます。'), ('10人で使います。', '10社で使います。'), ('作業は2時間です。', '作業は2時間半です。'),
+                              ('5件を調べます。', '5万件を調べます。'), ('三十分で終えます。', '三十日で終えます。')):
+            held[f'{before}→{after}'] = item('description', before, after)
         held['同じ語の回数'] = item('description', '料金を示します。', '料金と料金の条件を示します。')
         for name, record in held.items():
             with self.subTest(held=name), self.assertRaises(site_text.OwnerReviewRequired):
@@ -151,6 +156,10 @@ class SiteTextTest(unittest.TestCase):
                         site_text.require_automatic(item('description', before, after))
         # 元の文にある条件をそのまま残す変更は止めない。文字の幅の違いは増減に数えない。
         site_text.require_automatic(item('description', '明石で３回の研修をします。', '3回の研修を明石で行います。'))
+        for before, after in (('期間は3か月です。', '３ヶ月の期間で進めます。'), ('期間は3カ月です。', '3箇月の期間で進めます。'), ('三ヵ月続けます。', '続けるのは三か月です。'), ('２ 時間の研修です。', '研修は2時間です。'),
+                              ('内容を確かめます。', '内容を十分に確かめます。'), ('内容を伝えます。', '一時的な変更も一度に伝えます。')):
+            with self.subTest(allowed=after):
+                site_text.require_automatic(item('description', before, after))
         site_text.require_automatic(item('intro', SAME, 'Onlineの場を使って進めます。'))
         for before, after in (('会議や期限前に通知し、完了したか分かる状態にします。', '期限の前に通知し、終わっていない作業が分かる状態にします。'), ('担当者が決まっていない場合は確認します。', '担当者が不明なら確認します。'),
                               ('日常の仕事で使えます。', '非常に細かい作業にも使えます。'), ('手間を減らします。', 'できるだけ手間を取り除き、AIだけでなく業務の手順も見直します。')):

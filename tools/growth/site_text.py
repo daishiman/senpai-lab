@@ -25,7 +25,10 @@ CONDITION = ('最短|最長|最大|最小|最低|最高|上限|下限|以上|以
 CONDITION_EXAMPLES = ('以上', '以内', '必ず', 'すべて', 'だけ', '限定', '不要', 'できない', '対象外')
 CONDITION_RULE = (f'範囲・制限・否定など条件を表す語（{"・".join(CONDITION_EXAMPLES)}など）は、今の文から増やしも減らしもしない。書き足す文にも使わない。'
                   '増減した文は自動で公開せず、本人の確認に回る。')
-# 確認なしで公開する変更では、増やしも減らしもしない語。料金・契約条件・実績・地域・連絡先・URL・数値と、条件・否定。
+# 数は直後の単位までを1語として比べる。漢数字では、一時・一度・一点のような数でない語になる単位を使わない。
+UNIT = '時間|分|秒|日間|日|週間|週|か月|月|年間|年|回|名|人|社|件|か所|割|倍|円|%|パーセント'
+DIGIT_UNIT = UNIT + '|時|歳|代|点|度|番|個|つ|本|枚|台|校|文字|ページ|ポイント'
+# 確認なしで公開する変更では、増やしも減らしもしない語。料金・契約条件・実績・地域・連絡先・URL・数値と単位、条件・否定。
 PROTECTED = re.compile('|'.join((
     CONDITION,
     RESTRICTED.pattern, '無料|有料|割引|税込|税抜|月額|年額|解約|返金|保証|事例|受賞|認定|満足度|成功率',
@@ -33,7 +36,7 @@ PROTECTED = re.compile('|'.join((
     '|奈良|和歌山|鳥取|島根|岡山|広島|山口|徳島|香川|愛媛|高知|福岡|佐賀|長崎|熊本|大分|宮崎|鹿児島|沖縄|明石|神戸|加古川|姫路',
     r'[\u4e00-\u9fff]{1,4}(?:県|市|区|町|村)|全国|関西|近畿|オンライン|県内|市内|対応地域',
     r'電話|メールアドレス|(?<![a-z])line(?![a-z])|連絡先|所在地|住所|[\w.+-]+@[\w.-]+|https?://[\w./?=&%#-]+|(?:[a-z0-9-]+\.)+(?:com|jp|net|org|ee|me|gle)',
-    r'[0-9][0-9,.]*|[一二三四五六七八九十百千万億]+(?:社|件|名|年|か月|ヶ月|カ月|割|倍|円|時間|週間)')))
+    rf'[0-9][0-9,.]*(?:\s*[十百千万億]+)?(?:\s*(?:{DIGIT_UNIT})半?)?|(?!十分)[一二三四五六七八九十百千万億]+(?:{UNIT})半?')))
 # 1回に書き足せる長さと文の数、途中の見出しの長さ。
 ADDITION = 120
 ADDED_SENTENCES = 2
@@ -69,8 +72,11 @@ def heading(place):
 
 
 def protected_changes(before, after):
-    """増減した、料金・契約条件・実績・地域・連絡先・URL・数値と、条件・否定の語。"""
-    old, new = (Counter(PROTECTED.findall(unicodedata.normalize('NFKC', text).casefold())) for text in (before, after))
+    """増減した、料金・契約条件・実績・地域・連絡先・URL・数値と単位、条件・否定の語。"""
+    def words(text):
+        text = re.sub('[ヶヵカケ箇](?=月|所)', 'か', unicodedata.normalize('NFKC', text).casefold())
+        return Counter(re.sub(r'\s+', '', word) for word in PROTECTED.findall(text))
+    old, new = words(before), words(after)
     return sorted((old - new) + (new - old))
 
 

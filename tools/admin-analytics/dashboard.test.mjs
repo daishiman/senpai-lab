@@ -1094,6 +1094,11 @@ test('10件に届かない日は理由と件数を示し、補っていないペ
   const full = show({ sites:sites(10), complete:true, shortage:'', counts:{read:10, refused:1, failed:0, substituted:1} });
   assert.match(full, /読めなかったページ 1件（次の順位のページ1件で補いました）/);
   assert.doesNotMatch(full, /10件に届かず/);
+  // 読めた件数と、両AIの判断がそろった件数を分けて示す。
+  assert.doesNotMatch(full, /判断がそろった/);
+  const unjudged = show({ sites:sites(10), complete:true, shortage:'', unjudged:'読めた10件のうち1件は、判断できなかった（<b>example.com</b>: Codexの引用を原文で確かめられない）', counts:{read:10, judged:9, refused:0, failed:0, substituted:0} });
+  assert.match(unjudged, /両AIの判断がそろった 9件/);
+  assert.match(unjudged, /1件は、判断できなかった（&lt;b&gt;/);
   // 件数の内訳がない過去の記録では、補ったとは示さない。
   assert.doesNotMatch(show({ sites:sites(10), complete:true, shortage:'' }), /補いました|次の順位で補った/);
 });

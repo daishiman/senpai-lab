@@ -1,6 +1,6 @@
 """指名質問のサービス説明を、公開ページと事業情報に照合する日次評価。"""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import json
 import re
@@ -219,6 +219,19 @@ def reviewed_reports(history, day):
             reports.append(archived)
     reports.sort(key=lambda report: report.get('reviewed_at') or '')
     return [report for report in (*reports, current) if report.get('status') == 'reviewed']
+
+
+def waiting_days(history, day, days):
+    """評価が失敗か判断待ちで残る日と、その記録。長く試していない順に返す。回答のすべてを、同じ基準の別の評価で判断した日は含めない。"""
+    span, judged = [day - timedelta(days=offset) for offset in range(days, -1, -1)], set()
+    for past in span:
+        try:
+            judged.update((report.get('basis_version'), entry['observation_id']) for report in reviewed_reports(history, past) for entry in report['rows'])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    waiting = [(past, report) for past in span if (report := read_report(history, past)).get('status') == 'pending'
+               and not (report.get('observation_ids') and {(report.get('basis_version'), row) for row in report['observation_ids']} <= judged)]
+    return sorted(waiting, key=lambda row: (row[1].get('attempted_at') or '', row[0]))
 
 
 def pricing_facts(root):
@@ -488,7 +501,8 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     version = input_version(rows, root)
     basis = basis_version(root)
-    result = {'date': day.isoformat(), 'input_version': version, 'basis_version': basis, 'pricing_facts': pricing_facts(root), 'status': 'pending', 'observed': len(rows)}
+    result = {'date': day.isoformat(), 'input_version': version, 'basis_version': basis, 'pricing_facts': pricing_facts(root), 'status': 'pending', 'observed': len(rows),
+              'observation_ids': sorted(inputs), 'attempted_at': datetime.now(JST).isoformat()}
     stage = 'reference'
     try:
         reference = load_reference(root, origin)

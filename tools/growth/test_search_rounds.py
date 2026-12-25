@@ -968,6 +968,38 @@ class SearchRoundsTest(unittest.TestCase):
         run = r.summarize(self.history, ORIGIN, day)['runs'][0]
         self.assertEqual((run['status'], next(row['observed'] for row in run['providers'] if row['provider'] == 'gemini-web')), ('partial', 1))
 
+    def test_interrupted_round_takes_in_only_the_valid_checkpoints_of_that_round(self):
+        day, started, now = date(2026, 12, 25), datetime(2026, 12, 25, 7, 1, tzinfo=JST), datetime(2026, 12, 25, 9, tzinfo=JST)
+        questions, queries = r.plan(r.ROOT, day, 7)
+        folder = r.folder_for(self.history, day, 7)
+        folder.mkdir(parents=True)
+        write_json(folder / 'status.json', {'origin': ORIGIN, 'date': day.isoformat(), 'slot': 7, 'status': 'running', 'started_at': started.isoformat(),
+                                            'plan_version': r.plan_version_for(day), 'questions': questions, 'web_queries': queries, 'providers': ['gemini-web'],
+                                            'provider_questions': {'gemini-web': questions}, 'web_provider_queries': {'google': queries}})
+        inside = (started + timedelta(minutes=5)).isoformat()
+        def ai(index, at=inside, context=SIGNED_IN, **fields):
+            self.put_ai('gemini-web', self.rows[questions[index]], self.target, context=context)
+            return {**json.loads((self.target / f'gemini-web-{questions[index]}.json').read_text()), '取得終了': at, **fields}
+        tokyo = {**neutral_context(), 'city_requested': '東京', 'location_method': 'simulated-device', 'location_text': '東京都新宿区 - デバイスに基づく'}
+        def web(index, context=tokyo):
+            row = self.web[queries[index]]
+            return {**r.web_result(row['検索ID'], row['検索語'], 'google', [{'url': ORIGIN + '/', 'title': '公式'}], ORIGIN, inside), 'search_context': context}
+        earlier, later = started - timedelta(minutes=1), now + timedelta(minutes=1)
+        # 質問・ログイン状態・取得時刻のどれかが合わない記録は、途中保存にあっても使わない。
+        for name, records in (('gemini-web--a', [ai(0), ai(1, context=SIGNED_OUT), ai(2, 質問='別の質問')]), ('gemini-web--b', [ai(3), ai(4, at=earlier.isoformat()), ai(5, at=later.isoformat()), ai(6, at=None)]),
+                              ('google--c', [web(0), web(1, neutral_context())])):
+            place = folder / f'attempts/browser-{name}'
+            place.mkdir(parents=True)
+            write_json(place / 'result.json', {'status': 'partial', 'records': records})
+        with patch.object(r.subprocess, 'run') as process:
+            r.settle_interrupted(self.history, ORIGIN, now, private=self.history)
+        process.assert_not_called()
+        status = r.read(folder / 'status.json')
+        self.assertEqual(status['status'], 'partial')
+        self.assertEqual(status['missing'], {'gemini-web': [qid for index, qid in enumerate(questions) if index not in (0, 3)], 'google': queries[1:]})
+        self.assertIn(f'3/{len(questions) + len(queries)}件', status['detail'])
+        self.assertEqual(sorted(path.name for path in folder.glob('g*.json')), sorted([f'gemini-web-{questions[0]}.json', f'gemini-web-{questions[3]}.json', f'google-{queries[0]}.json']))
+
     def test_results_version_follows_the_content_and_not_the_count(self):
         day = date(2026, 12, 25)
         questions, queries = r.plan(r.ROOT, day, 7)

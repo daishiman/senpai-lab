@@ -48,7 +48,7 @@ class DailyTopPagesTest(unittest.TestCase):
         def run(where, prompt, schema):
             data = json.loads(prompt.split('DATA:\n', 1)[1])
             self.prompts.append((where.name, data))
-            if where.name == 'propose':
+            if where.name == 'propose' or where.name.startswith('again'):
                 sites = [{'id': row['id'], 'strength': '地域が分かる', 'quote': '神戸の中小企業を支援'} for row in data['sites']]
                 return {name: {'sites': sites, 'points': (proposed or {}).get(name, [])} for name in t.REVIEWERS}
             answer = lambda name, row: {'id': row['id'], 'fit': True, 'same_as': '', 'quote': FACT, 'reason': '合う', **(verdict(name, row) if verdict else {})}
@@ -84,7 +84,7 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertNotIn('https://other21.example/p21', urls)
         self.assertEqual([row['url'] for row in result['unread']], ['https://other2.example/p2'])
         # 10番目までに読めなかった1件を、11番目のページで補っている。
-        self.assertEqual(result['counts'], {'read': 10, 'refused': 0, 'failed': 1, 'substituted': 1})
+        self.assertEqual(result['counts'], {'read': 10, 'judged': 10, 'refused': 0, 'failed': 1, 'substituted': 1})
         self.assertEqual([row['url'] for row in result['sites'] if row.get('substitute')], ['https://other11.example/p11'])
         self.assertFalse(any('substitute' in row for row in self.prompts[0][1]['sites']))
         self.assertEqual(result['sites'][0]['strengths'], {'Codex': '地域が分かる', 'Claude Code': '地域が分かる'})
@@ -186,7 +186,7 @@ class DailyTopPagesTest(unittest.TestCase):
                     return page(url)
                 result = self.review(self.judge(), fetch=fetch)
                 self.assertEqual((len(result['sites']), result['complete']), (9, finished))
-                self.assertEqual(result['counts'], {'read': 9, 'refused': int(finished), 'failed': int(not finished), 'substituted': 0})
+                self.assertEqual(result['counts'], {'read': 9, 'judged': 9, 'refused': int(finished), 'failed': int(not finished), 'substituted': 0})
                 shown = t.summary(self.history, NOW.date())
                 self.assertIn(reason, shown['shortage'])
                 self.assertIn('候補になる事業者のページが足りない', shown['shortage'])
@@ -215,6 +215,75 @@ class DailyTopPagesTest(unittest.TestCase):
         read = []
         result = self.review(self.judge(), fetch=lambda url: (read.append(url), page(url))[1])
         self.assertEqual((read, len(result['sites']), result['complete']), (['https://other20.example/p20'], 1, True))
+
+    def misquoting(self, bad):
+        """bad にあるAIとページの引用だけを、原文にない文にする。"""
+        def run(where, prompt, schema):
+            answers = self.judge({'codex': [point()]})(where, prompt, schema)
+            for name in t.REVIEWERS:
+                answers[name] = {**answers[name], **({'sites': [{**row, 'quote': '原文にない説明の抜粋です'} if (name, row['id']) in bad else row for row in answers[name]['sites']]}
+                                                     if 'sites' in answers[name] else {})}
+            return answers
+        return run
+
+    def test_page_without_a_real_quote_is_read_again_from_the_copy_once(self):
+        def ledger(now=NOW):
+            return {row['key']: row for row in open_items.update(self.history, now)['open']}
+        def closed(*_):
+            raise AssertionError('読み直さない')
+        key = 'top-pages:2026-12-24'
+        for again, count, resolution in (((), 10, 'done'), ((('claude', 's3'),), 9, 'unjudged')):
+            with self.subTest(again=again):
+                for name in ('2026-12-24.json', 'reviews/2026-12-24/draft.json'):
+                    (t.folder(self.history) / name).unlink(missing_ok=True)
+                first = self.review(self.misquoting({('codex', 's2'), ('claude', 's3')} if not again else {('claude', 's3')}))
+                self.assertEqual((first['counts']['read'], first['counts']['judged'], first['complete']), (10, 9 if again else 8, False))
+                row = ledger()[key]
+                self.assertIn('other3.example: Claude Codeの引用を原文で確かめられない', row['detail'])
+                self.assertIn('判断がそろわないページだけ', row['next_action'])
+                self.prompts.clear()
+                second = self.review(self.misquoting(set(again)), now=NOW + timedelta(minutes=30), fetch=closed)
+                # そろわないページだけを渡し、反映点は作り直さない。
+                (_, data), = self.prompts
+                self.assertEqual([site['id'] for site in data['sites']], ['s3'] if again else ['s2', 's3'])
+                self.assertIn('神戸の中小企業', data['sites'][0]['text'])
+                self.assertEqual((second['counts']['judged'], second['complete'], second['points']), (count, True, first['points']))
+                self.assertNotIn(key, ledger())
+                self.assertEqual(next(row['resolution'] for row in open_items.load(self.history)['resolved'] if row['key'] == key), resolution)
+                self.assertEqual(self.review(closed, now=NOW + timedelta(hours=1), fetch=closed), second)
+        shown = t.summary(self.history, NOW.date())
+        self.assertIn('読めた10件のうち1件は、判断できなかった', shown['unjudged'])
+        self.assertIn('other3.example', shown['unjudged'])
+
+    def test_short_day_repeats_the_analysis_before_reading_the_rest(self):
+        self.candidates, down = self.candidates[:10], {'/p9', '/p10'}
+        def fetch(url):
+            if any(url.endswith(name) for name in down):
+                raise SourceRetry('混雑')
+            return page(url)
+        self.assertEqual(self.review(self.misquoting({('codex', 's1')}), fetch=fetch)['counts']['judged'], 7)
+        down.clear()
+        # 分析し直しが終わらない回は、試したことにしない。
+        def unavailable(*_):
+            raise ValueError('回答なし')
+        with self.assertRaises(ValueError):
+            self.review(unavailable, fetch=fetch)
+        self.prompts.clear()
+        result = self.review(self.misquoting({('claude', 's10')}), fetch=fetch)
+        self.assertEqual([[site['id'] for site in data['sites']] for name, data in self.prompts if 'sites' in data], [['s1'], ['s9', 's10']])
+        self.assertEqual((result['counts']['read'], result['counts']['judged'], result['complete']), (10, 9, False))
+        # 写しが残っていないページは、判断できなかったものとして終える。
+        (t.folder(self.history) / 'reviews/2026-12-24/pages.json').unlink()
+        self.assertTrue(self.review(unavailable, fetch=unavailable)['complete'])
+
+    def test_records_without_the_number_of_judged_pages_are_read_as_before(self):
+        write_json(self.make('top-pages/2026-12-24.json'), {'date': '2026-12-24', 'analyzed_at': NOW.isoformat(), 'unread': [], 'points': [], 'complete': True,
+                                                              'counts': {'read': 10, 'refused': 0, 'failed': 0, 'substituted': 0},
+                                                              'sites': [{'id': f's{n}', 'url': f'https://other{n}.example/', 'observations': 9, 'strengths': {}} for n in range(10)]})
+        shown = t.summary(self.history, NOW.date())
+        self.assertEqual((shown['complete'], shown['unjudged']), (True, ''))
+        self.assertNotIn('top-pages:2026-12-24', {row['key'] for row in open_items.update(self.history, NOW)['open']})
+        self.assertEqual(open_items._resolution(self.history, 'top-pages:2026-12-24', NOW), 'done')
 
     def test_page_missing_from_one_answer_is_not_treated_as_analyzed(self):
         def partial(where, prompt, schema):

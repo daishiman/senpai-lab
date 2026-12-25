@@ -13,6 +13,7 @@ import insights
 import knowledge
 import open_items
 import owner_interview
+import round_reports
 from monitor_common import JST
 from search_rounds import CONFIG, web_catalog
 
@@ -566,6 +567,17 @@ class ImprovementFlowTest(unittest.TestCase):
     def resolution(self, key):
         return next(row['resolution'] for row in open_items.load(self.history)['resolved'] if row['key'] == key)
 
+    def shown_round(self, slot, record):
+        """その回の評価の記録を、改善の記録と同じ内容で残したときの、管理画面の表示。"""
+        path = self.history / f'search-cycle/{self.end}/rounds/{slot:02d}/status.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        saved = {key: record.get(key) for key in ('status', 'detail', 'path', 'origin', 'recommendation_id', 'interview_id')}
+        if not path.is_file():
+            path.write_text(json.dumps(saved))
+        shown = round_reports.build(self.history, self.end, [], [], read=improve.owner_interview.read, rank=None)[0]
+        self.assertEqual(json.loads(path.read_text())['status'], 'pending')
+        return shown
+
     def answer(self, identifier):
         """本人が、提案した文に変えてよいと答えた。"""
         record = next(row for row in owner_interview.list_requests(self.history) if row['id'] == identifier)
@@ -585,6 +597,8 @@ class ImprovementFlowTest(unittest.TestCase):
         record, _ = self.round(7, {**self.proposal, 'description': text})
         key = f'improvement:{record["recommendation_id"]}'
         self.assertEqual(self.ledger()[key]['owner'], 'owner')
+        self.enterContext(patch.object(round_reports, 'ROUND_IMPROVEMENT_START', self.end))
+        self.assertEqual(self.shown_round(7, record)['policy'], ['本人の確認後に再開する。'])
         self.answer(record['interview_id'])
         row = self.ledger()[key]
         self.assertEqual(row['owner'], 'manual')
@@ -609,6 +623,10 @@ class ImprovementFlowTest(unittest.TestCase):
         saved = json.loads(self.of_round(7).read_text())
         self.assertEqual((saved['status'], saved['after']), ('updated', {'description': text}))
         self.assertNotIn('pending_reason', saved)
+        # 元の回の表示も、本人確認待ちのままにせず、公開を確かめた結論で示す。
+        shown = self.shown_round(7, record)
+        self.assertEqual((shown['status'], shown['publication']['state'], shown['detail']), ('updated', 'verified', saved['detail']))
+        self.assertNotIn('本人の確認後', ''.join(shown['policy']))
         self.assertEqual(improve.publication_state(self.history, f'{self.end}-07', saved)['state'], 'verified')
         self.assertNotIn(key, self.ledger())
         self.assertEqual(self.resolution(key), 'done')
@@ -621,6 +639,10 @@ class ImprovementFlowTest(unittest.TestCase):
         facts = {'published_facts_only': {'passed': True, 'unsupported': [], 'evidence': '公開本文と照合'}}
         again, generated = self.round(13, self.proposal, {**self.review, **facts})
         self.assertEqual((json.loads(self.of_round(7).read_text())['status'], again['status'], generated.call_count), ('skipped', 'updated', 2))
+        with patch.object(round_reports, 'ROUND_IMPROVEMENT_START', self.end):
+            shown = self.shown_round(7, record)
+        self.assertEqual((shown['status'], shown['detail']), ('skipped', '本人が取り下げたため、この文は反映しません。'))
+        self.assertIn('変更せずに観測を続ける', shown['policy'][0])
 
     def test_point_used_in_an_approved_sentence_is_one_item_until_it_is_shown(self):
         proposal, body = self.body_point(), self.quote + '料金は後から決めます。'
@@ -756,6 +778,52 @@ class ImprovementFlowTest(unittest.TestCase):
         self.revisit(before={}, after=faq, baseline={'scope': 'editorial', 'faq_id': 'scope', 'question': 'どんな仕事を頼めますか？', 'gap': '始め方', 'proposal': '補足する', 'evidence': []})
         record, _ = self.round(7, proposal, review)
         self.assertEqual((record['status'], record['recommendation_id'], list(record['after']['faq'])), ('updated', 'rereview-2026-12-09-07', ['scope']))
+
+    def test_waiting_candidate_leaves_the_ledger_only_when_the_reason_is_recorded(self):
+        skip, key = {'decision': 'skip', 'reason': '根拠不足'}, f'improvement:{insights.recommendation_id(self.candidate)}'
+        self.round(7, skip, {'passed': False, 'reason': '補える'})
+        self.assertIn(key, self.ledger())
+        self.analysis['opportunities'] = []
+        # 比べる集計が欠けた回に候補がなくても、解消したとは分からない。
+        self.analysis['scopes']['overall']['missing'] = ['2026-12-13']
+        self.round(13)
+        self.assertIn(key, self.ledger())
+        self.analysis['scopes']['overall']['missing'] = []
+        self.round(13)
+        self.assertNotIn(key, self.ledger())
+        gone = lambda slot: json.loads(self.of_round(slot).with_name('candidates.json').read_text())['gone']
+        self.assertEqual(gone(13), [{'id': key.removeprefix('improvement:'), 'reason': '集計がそろい、改善の条件の対象外になった'}])
+        # 同じページの同じ項目を扱う別の候補が残るときは、そちらへ引き継ぐ。
+        self.analysis['scopes']['overall']['missing'] = ['2026-12-13']
+        self.analysis['opportunities'] = [{**self.candidate, 'scope': 'generativeAi'}]
+        self.round(19, skip, {'passed': False, 'reason': '補える'})
+        merged = insights.recommendation_id(self.analysis['opportunities'][0])
+        self.assertEqual([(row['reason'], row['merged']) for row in gone(19)], [(f'同じページの候補 {merged} へ統合', merged)])
+
+    def test_question_candidate_stays_until_a_later_search_shows_the_site(self):
+        path = self.history / 'improvements/2026-12-12-07/status.json'
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'status': 'failed', 'path': self.path, 'recommendation_id': 'aio-Q267', 'recorded_at': '2026-12-12T08:00:00+09:00'}))
+        def gone(targets=(), **row):
+            found = [{'id': 'Q267', 'at': '2026-12-13T07:10:00+09:00', 'hit': True, **row}] if row is not None else []
+            with patch('search_rounds.observations', return_value=found):
+                return [item['reason'] for item in open_items.gone_candidates(self.history, self.origin, self.end, self.analysis, targets)]
+        for row in ({'hit': False}, {'at': '2026-12-12T07:10:00+09:00'}, {'id': 'Q268'}):
+            self.assertEqual(gone(**row), [])
+        self.assertEqual(gone(), ['後の検索で掲載を確かめ、改善の条件の対象外になった'])
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps({**record, 'path': '/contact/'}))
+        self.assertEqual(gone(hit=False), ['自動改善の対象外のページ'])
+        # 同じページの後の変更は、本番で確かめたときだけ理由にする。
+        path.write_text(json.dumps(record))
+        later = self.history / 'improvements/2026-12-12-13/status.json'
+        later.parent.mkdir()
+        later.write_text(json.dumps({'status': 'updated', 'origin': self.origin, 'path': self.path, 'recommendation_id': 'ctr-2', 'recorded_at': '2026-12-12T14:00:00+09:00'}))
+        self.assertEqual(gone(hit=False), [])
+        proof = self.history / 'search-cycle/publication/2026-12-12-13.json'
+        proof.parent.mkdir(parents=True)
+        proof.write_text(json.dumps({'origin': self.origin, 'path': self.path, 'verified_at': '2026-12-12T15:00:00+09:00'}))
+        self.assertEqual(gone(hit=False), ['同じページの後の変更を公開済み'])
 
     def test_replacement_is_confirmed_only_from_the_live_page(self):
         item = {'path': self.path, 'before': {'description': '前', 'intro': '同じ補足'}, 'after': {'description': '自分の文', 'intro': '同じ補足'}}
@@ -911,7 +979,13 @@ class ImprovementFlowTest(unittest.TestCase):
                     self.assertNotIn('pending_reason', record)
                 # 10件に届いていなくても、読めた分に両方の判断があれば確定する。
                 self.analysed()
-                self.assertEqual(outcome(signals)['status'], 'skipped')
+                record = outcome(signals)
+                self.assertEqual(record['status'], 'skipped')
+                # 使った分析の日付と時刻を残し、この回のAIの判断と取り違えないように示す。
+                analysis = json.loads(today.read_text())
+                self.assertEqual(record['top_pages'], {'date': str(self.end), 'analyzed_at': analysis['analyzed_at']})
+                self.assertIn(f'{self.end} {analysis["analyzed_at"][11:16]}の両AIの分析', record['detail'])
+                self.assertIn('この回のAIの判断ではありません', record['detail'])
 
     def test_unchanged_intro_is_kept_instead_of_failing_the_round(self):
         intro='仕事の流れと、仕組みに必要な確認項目を整理し、実際に業務を進める際の仕上がりを確かめながら改善方法を考えます。'

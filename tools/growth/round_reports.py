@@ -117,6 +117,7 @@ def _policy(entry, candidates, results):
 
 def build(history, day, runs, rows, *, read, rank):
     """新しい順に直近7日分を返す。1日1回の評価だった日は、その日の判断だけを返す。"""
+    from open_items import settled
     reports = []
     for offset in range(DAYS):
         current = day - timedelta(days=offset)
@@ -129,6 +130,7 @@ def build(history, day, runs, rows, *, read, rank):
             # 公開は判断の後に進むため、判断時の写しではなく最新の公開記録を使う。
             released = read(history / 'releases' / f'{cycle_key(current, slot)}-daily.json', {}) or entry.get('release') or {}
             improvement = read(history / 'improvements' / cycle_key(current, slot) / 'status.json', {}) or {}
+            entry = settled(entry, improvement)
             entry = {**entry, 'scope': (improvement.get('baseline') or {}).get('scope'), 'release': {key: released.get(key) for key in ('status', 'detail')} if released else None,
                      'publication': publication(history, cycle_key(current, slot), entry)}
             candidates = read(history / 'improvements' / cycle_key(current, slot) / 'candidates.json', {}) or {}

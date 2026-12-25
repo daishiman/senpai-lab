@@ -545,8 +545,8 @@ def archive_record(path):
         path.rename(free_name(archive, path.name))
 
 
-def retain_browser_records(target, mode, rows, response):
-    """途中経過から未保存の同一条件の観測を取り込む。すでに成功した原記録は保持する。"""
+def retain_browser_records(target, mode, rows, response, *, since=None, until=None):
+    """途中経過から未保存の同一条件の観測を取り込む。すでに成功した原記録は保持する。since と until を渡すと、その間に取得したと分かる記録だけに限る。"""
     if not isinstance(response, dict) or not isinstance(response.get('records'), list):
         return
     is_web = mode in WEB_CAPTURE_PROVIDERS
@@ -565,6 +565,10 @@ def retain_browser_records(target, mode, rows, response):
             continue
         if not is_web and requires_session_proof(target) and not ai_context_ok(mode, record.get('search_context')):
             continue
+        if since is not None:
+            at = connection_state.moment(record.get('observed_at' if is_web else '取得終了'))
+            if at is None or not since <= at <= until:
+                continue
         observation = target / f'{mode}-{identifier}.json'
         already_observed = observed_web_record(observation, row) if is_web else observed_ai_record(observation, row)
         if already_observed:
@@ -573,15 +577,19 @@ def retain_browser_records(target, mode, rows, response):
         write_json(observation, record)
 
 
+def retain_checkpoints(target, mode, rows, **period):
+    """この回の途中保存を、時刻の古い試行も含めて取り込む。"""
+    # 親だけが中断して子が動作していても、再試行が前回の入出力を上書きしない。
+    archive = target / 'attempts'
+    for checkpoint in (target / f'{mode}-result.json', *sorted(archive.glob(f'{mode}-result*.json')), *sorted(archive.glob(f'browser-{mode}--*/result.json'))):
+        retain_browser_records(target, mode, rows, read(checkpoint, {}) or {}, **period)
+
+
 def browser_batch(root, target, mode, rows, origin, config, private):
     """媒体ごとに決めたログイン状態の画面で観測する。本人確認やログインを求められたら入らず、その場で終える。"""
     tool = root / 'tools/growth/search_browser.py'
     archive = target / 'attempts'
-    # 親だけが中断して子が動作していても、再試行が前回の入出力を上書きしない。
-    checkpoints = [target / f'{mode}-result.json', *sorted(archive.glob(f'{mode}-result*.json')),
-                   *sorted(archive.glob(f'browser-{mode}--*/result.json'))]
-    for checkpoint in checkpoints:
-        retain_browser_records(target, mode, rows, read(checkpoint, {}) or {})
+    retain_checkpoints(target, mode, rows)
     if mode in WEB_CAPTURE_PROVIDERS:
         pending = [row for row in rows if not observed_web_record(target / f"{mode}-{row['検索ID']}.json", row)]
     else:
@@ -651,6 +659,10 @@ def settle_interrupted(history, origin, now, root=ROOT, private=PRIVATE, *, skip
             status = read(folder / 'status.json', {}) or {}
             if status.get('status') != 'running':
                 continue
+            started = connection_state.moment(status.get('started_at'))
+            for key, catalog in (('provider_questions', qs), ('web_provider_queries', ws)):
+                for provider, identifiers in status.get(key, {}).items() if started else ():
+                    retain_checkpoints(folder, provider, [catalog[name] for name in identifiers if name in catalog], since=started, until=now)
             missing = missing_queries(folder, status, qs, ws)
             planned = sum(len(row) for key in ('provider_questions', 'web_provider_queries') for row in status.get(key, {}).values())
             save(folder / 'status.json', {**status, 'status': 'partial', 'finished_at': now.isoformat(), 'failures': status.get('failures', {}), 'missing': missing,

@@ -461,18 +461,23 @@ def run(origin, end, *, prepare_only=False, daily):
     # 選ばなかった候補と停止理由も残し、次の回へ引き継ぐ。
     save(run_dir / 'candidates.json', {'recorded_at': datetime.now(JST).isoformat(), 'period_end': end.isoformat(), 'candidates': [
         {'id': target['id'], 'path': target['path'], 'scope': target['scope'], 'blocked': target['blocked'],
-         'until': (target['recommendation'].get('waiting') or {}).get('until')} for target in ordered]})
+         'until': (target['recommendation'].get('waiting') or {}).get('until')} for target in ordered],
+        'gone': open_items.gone_candidates(HISTORY, origin, end, analysis, targets)})
     candidates = [target for target in ordered if target['executable']]
     if not candidates:
-        # 見送りは、比べる集計がそろい、今日の上位ページの分析に両方のAIの判断が残っている回だけ確定する。
+        # 見送りは、比べる集計がそろい、今日の上位ページの分析に両方のAIの判断が残っている回だけ確定する。使った分析の時刻も残す。
+        today = daily_top_pages.on(HISTORY, end)
+        used = {'top_pages': {'date': today.get('date'), 'analyzed_at': today.get('analyzed_at')}}
+        basis = (f'候補がないことは、集計・停止理由・本人が決めた範囲からプログラムが確かめた結果で、この回のAIの判断ではありません。'
+                 f'上位ページは、{today.get("date")} {(today.get("analyzed_at") or "")[11:16] or "（時刻の記録なし）"}の両AIの分析を使いました。')
         missing = {key: len(info['missing']) + len(info['previous_missing'])
                    for key, info in analysis['scopes'].items() if key in ('overall', 'generativeAi')
                    and (info['missing'] or info['previous_missing'])}
         undecided = (daily.get('hold') or prepare_only and 'AIの判断を行わない回のため、反映の判断を待ちます。'
-                     or not daily_top_pages.judged(daily_top_pages.on(HISTORY, end)) and '今日の上位ページの分析に両方のAIの判断がそろうまで、見送りの判断を待ちます。')
+                     or not daily_top_pages.judged(today) and '今日の上位ページの分析に両方のAIの判断がそろうまで、見送りの判断を待ちます。')
         observing = [target for target in ordered if target['blocked'] == 'registration-wait']
         if observing and not missing and not undecided:
-            status('skipped', 'Google登録後の観測期間中です。同じ質問の観測を続け、本文に改善根拠が揃ってから再判定します。',
+            status('skipped', f'Google登録後の観測期間中です。同じ質問の観測を続け、本文に改善根拠が揃ってから再判定します。{basis}', **used,
                    candidates=[{'recommendation_id': target['id'], 'path': target['path'], 'blocked': target['blocked']} for target in observing])
             return
         if missing:
@@ -498,8 +503,10 @@ def run(origin, end, *, prepare_only=False, daily):
             earliest = date.fromisoformat(ga['comparison_start']) + timedelta(days=13)
             if ga.get('end', '') < earliest.isoformat():
                 detail += f'GA4の14日比較は最短で{earliest.isoformat()}終了分の取得完了後です。'
-        status('pending' if missing or undecided else 'skipped', detail,
-               **({'pending_reason': daily['hold_reason']} if undecided and not missing and daily.get('hold_reason') else {}))
+        if not missing and not undecided:
+            status('skipped', detail + basis, **used)
+            return
+        status('pending', detail, **({'pending_reason': daily['hold_reason']} if undecided and not missing and daily.get('hold_reason') else {}))
         return
     from search_rounds import select_improvement
     # 見送りへの判断が分かれた候補と、本人の確認が必要な候補も、見送った候補と同じく後ろへ回し、ほかの候補を止めない。

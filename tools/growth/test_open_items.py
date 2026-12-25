@@ -89,7 +89,8 @@ class OpenItemsTest(unittest.TestCase):
         # (19時の評価, 13時が残るか, 13時を外した理由)
         for name, later, stays in (('入力に含めて結論', dict(status='skipped', rounds=[own, other]), False), ('入力に含めない', dict(status='skipped', rounds=[other]), True),
                                    ('読めない状態で含めた', dict(status='skipped', rounds=[{**own, 'status': 'running'}, other]), True),
-                                   ('含めたが判断待ち', dict(status='pending', rounds=[own, other]), True), ('改善候補まで決定', dict(status='pending', recommendation_id='ctr-1', rounds=[own, other]), False),
+                                   ('含めたが判断待ち', dict(status='pending', rounds=[own, other]), True), ('改善候補を選んだだけ', dict(status='pending', recommendation_id='ctr-1', rounds=[own, other]), True),
+                                   ('候補の処理に失敗', dict(status='failed', recommendation_id='ctr-1', rounds=[own, other]), True),
                                    ('入力の回が分からない過去の記録', dict(status='skipped', rounds=old), False), ('過去の判断待ち', dict(status='pending', rounds=old), True)):
             with self.subTest(name=name):
                 (self.history / 'search-cycle/2026-12-24/rounds/19/status.json').unlink(missing_ok=True)
@@ -136,11 +137,51 @@ class OpenItemsTest(unittest.TestCase):
         item = {'recommendation_id': 'ctr-1', 'path': '/', 'recorded_at': MORNING.isoformat()}
         self.evaluation(7, status='failed', recommendation_id='ctr-1')
         put(status, {**item, 'status': 'failed'})
-        self.assertEqual(set(self.open()), {'improvement:ctr-1'})
+        self.assertEqual(set(self.open()), {'evaluation:2026-12-24-07', 'improvement:ctr-1'})
         self.evaluation(7, status='rejected', recommendation_id='ctr-1')
         put(status, {**item, 'status': 'rejected'})
         self.assertEqual(self.open(), {})
         self.assertEqual(self.resolution('improvement:ctr-1'), 'done')
+
+    def test_candidate_that_left_the_list_is_closed_only_with_a_recorded_reason(self):
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='skipped')
+        put(self.history / 'improvements/2026-12-24-07/status.json',
+            {'recommendation_id': 'ctr-1', 'path': '/services/', 'status': 'pending', 'detail': '判断待ち', 'recorded_at': '2026-12-24T08:00:00+09:00'})
+        def listed(at, **fields):
+            put(self.history / 'improvements/2026-12-24-13/candidates.json', {'recorded_at': f'2026-12-24T{at}:00:00+09:00', 'candidates': [], **fields})
+            return 'improvement:ctr-1' in self.open()
+        self.assertTrue(listed('14'))
+        # 判断待ちになる前の理由は使わない。
+        self.assertTrue(listed('07', gone=[{'id': 'ctr-1', 'reason': '対象外'}]))
+        self.assertTrue(listed('14', gone=[{'id': 'ctr-2', 'reason': '対象外'}]))
+        self.assertFalse(listed('14', gone=[{'id': 'ctr-1', 'reason': '同じページの候補 aio-Q1 へ統合', 'merged': 'aio-Q1'}]))
+        self.assertEqual(self.resolution('improvement:ctr-1'), 'carried')
+        # 候補に戻れば、また残りに載る。
+        self.assertTrue(listed('15', candidates=[{'id': 'ctr-1', 'path': '/services/', 'blocked': None}], gone=[]))
+        self.assertFalse(listed('15', gone=[{'id': 'ctr-1', 'reason': '対象外'}]))
+        self.assertEqual(self.resolution('improvement:ctr-1'), 'withdrawn')
+
+    def test_unfinished_brand_answers_stay_open_by_day_until_they_are_judged(self):
+        def report(day, **fields):
+            put(self.history / f'aio/brand-service-review/2026-12-{day}/status.json', {'basis_version': 'b', **fields})
+        def days(now=MORNING):
+            return {key for key in self.open(now) if key.startswith('brand-review')}
+        rows = lambda *names: [{'observation_id': name, 'checks': []} for name in names]
+        for day, name in ((20, 'a'), (21, 'b'), (22, 'c')):
+            report(day, status='pending', detail='回答評価：失敗', observation_ids=[name])
+        report(23, status='reviewed', rows=rows('z'))
+        self.assertEqual(days(), {'brand-review:2026-12-20', 'brand-review:2026-12-21', 'brand-review:2026-12-22'})
+        report(21, status='reviewed', rows=rows('b'))
+        # 別の日の評価が同じ回答を判断していれば、その日へ引き継いだことにする。基準が違う評価は使わない。
+        report(23, status='reviewed', rows=rows('c'), basis_version='old')
+        self.assertEqual(days(), {'brand-review:2026-12-20', 'brand-review:2026-12-22'})
+        report(23, status='reviewed', rows=rows('c'))
+        self.assertEqual(days(), {'brand-review:2026-12-20'})
+        self.assertEqual([self.resolution(f'brand-review:2026-12-{day}') for day in (21, 22)], ['done', 'carried'])
+        self.assertEqual(days(MORNING + timedelta(days=open_items.MISSED_DAYS - 4)), {'brand-review:2026-12-20'})
+        self.assertEqual(days(MORNING + timedelta(days=open_items.MISSED_DAYS - 3)), set())
+        self.assertEqual(self.resolution('brand-review:2026-12-20'), 'expired')
 
     def test_connection_owner_attempts_and_recovery(self):
         self.round(7, status='ok', finished_at='x')
@@ -284,6 +325,8 @@ class OpenItemsTest(unittest.TestCase):
     def editorial(self, day, status, sources=None, **row):
         listed = {} if sources is None else {'sources': [{'key': key, 'textHash': text} for key, text in sources.items()]}
         reviewed = [{'key': key, 'textHash': text} for key, text in row.pop('reviewed', {}).items()]
+        # 独立した検収の不合格は、その判断を記録に残す。機械検査の不合格には判断がない。
+        row = {**({'review': {'passed': False, 'reason': '言い過ぎ'}} if status == 'rejected' else {}), **row}
         put(self.history / f'search-cycle/2026-12-{day}/editorial/status.json',
             {'status': status, 'observed_at': f'2026-12-{day}T08:00:00+09:00', 'source_status': 'complete', 'reviewed_sources': reviewed, **listed, **row})
 
@@ -310,6 +353,18 @@ class OpenItemsTest(unittest.TestCase):
                 self.assertEqual('editorial:2026-12-22' in self.editorial_keys(), stays)
                 if not stays:
                     self.assertEqual(self.resolution('editorial:2026-12-22'), resolution)
+
+    def test_machine_rejection_keeps_every_unjudged_source_until_a_later_day_judges_it(self):
+        self.editorial(21, 'failed', {'a': 'v1'})
+        self.editorial(22, 'rejected', {'a': 'v1', 'b': 'v1'}, review=None, detail='編集候補の機械検査不合格')
+        self.assertEqual(self.editorial_keys(), {'editorial:2026-12-22'})
+        self.assertIn('翌日の照合', self.open()['editorial:2026-12-22']['next_action'])
+        # 前の日の原典だけを判断した日が続いても、その日に初めて届いた原典を残す。
+        self.editorial(23, 'published', {'a': 'v1', 'b': 'v1'}, reviewed={'a': 'v1'})
+        self.assertEqual(self.editorial_keys(), {'editorial:2026-12-22'})
+        self.editorial(24, 'skipped', {'a': 'v1', 'b': 'v1'})
+        self.assertEqual(self.editorial_keys(), set())
+        self.assertEqual(self.resolution('editorial:2026-12-22'), 'carried')
 
     def test_the_same_unfinished_source_is_one_item_and_reopens_if_the_later_day_chose_another(self):
         self.editorial(21, 'failed', {'a': 'v1'})

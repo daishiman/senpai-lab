@@ -164,6 +164,11 @@ def review_batch(provider, packet, step, schema, workspace, env):
         if raw_file.exists() and raw_file.stat().st_size:
             result = structured(provider, read(raw_file))
         else:
+            # 抜けの聞き直しも新しい呼び出しになるため、始める前に利用枠を確かめる。
+            if attempt:
+                permitted, detail = allowed(provider, {'subscription_only': True})
+                if not permitted:
+                    raise RuntimeError(detail)
             prompt.write_text((LINK_PROMPT if subset['claims'][0].get('scope') == 'link' else PROMPT) + json.dumps(subset, ensure_ascii=False), encoding='utf-8')
             with (step / f'stderr{suffix}.log').open('w', encoding='utf-8') as log:
                 proc = subprocess.run(command(provider, prompt, schema, raw_file), cwd=workspace, env=env,
