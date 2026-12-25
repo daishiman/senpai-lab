@@ -15,6 +15,8 @@ import publish_data as publishing
 import refresh
 import weekly_readings as weekly
 
+# 外部の実行を止めた試験の中で、一時フォルダのGitだけを実際に動かす。
+POPEN, RUN, CHECK_OUTPUT = subprocess.Popen, subprocess.run, subprocess.check_output
 
 class WeeklyIntegrationTest(unittest.TestCase):
     END = '2026-12-14'
@@ -97,7 +99,8 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.allowance = stack.enter_context(patch.object(weekly, 'included_allowance', return_value=(True, '利用可')))
         self.ai = stack.enter_context(patch.object(weekly, 'codex_run', side_effect=self.model_result))
         self.source_review = stack.enter_context(patch.object(weekly, 'review_section_sources', return_value=True))
-        self.second = stack.enter_context(patch('search_cycle.daily_ai_json', side_effect=AssertionError('見送りのときだけ呼ぶ')))
+        self.second = stack.enter_context(patch('search_cycle.daily_ai_json', side_effect=self.claude_result))
+        self.second_review = self.review
         self.interview_auto_answer = True
         owner_request = weekly.owner_interview.request
 
@@ -205,6 +208,13 @@ class WeeklyIntegrationTest(unittest.TestCase):
             result = self.review
         self.write_json(output, result)
         return True
+
+    def claude_result(self, folder, prompt, schema, config, *, provider):
+        """原稿の独立評価。見送りの判断を受け取る試験は、返す値を個別に差し替える。"""
+        self.assertEqual((folder.name, provider, config), ('second-review', 'claude', {'subscription_only': True}))
+        # 2つのAIへ、同じ指示・資料・形式を渡す。
+        self.assertEqual((prompt, schema), (self.ai.call_args.args[1], self.read_json(self.run_dir / 'review/schema.json')))
+        return self.second_review
 
     def build_command(self, command, **kwargs):
         self.assertEqual(kwargs['cwd'], self.repo)
@@ -503,6 +513,75 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual({row['publishedAt'] for row in published['sources']}, {'2026-12-06T15:00:00+00:00'})
         self.assertEqual(self.read_json(self.run_dir / 'draft/result.json'), self.draft)
 
+    def test_approved_draft_goes_through_to_the_verified_article_page(self):
+        """本人が許可した原稿を、両AIの評価・出典照合・承認の照合・統合・本番の照合まで、実際のGitで通す。"""
+        import importlib.util
+        import improve
+        import open_items
+        import release
+        import search_cycle
+        spec = importlib.util.spec_from_file_location('scheduled_reading', Path(__file__).with_name('run-weekly-scheduled.py'))
+        scheduled = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scheduled)
+        history, origin = self.repo / 'knowledge/local', scheduled.ORIGIN
+
+        def git(*args):
+            with patch.multiple(subprocess, Popen=POPEN, run=RUN):
+                return CHECK_OUTPUT(['git', *args], cwd=self.repo, text=True).rstrip()
+        (self.repo / '.gitignore').write_text('knowledge/local/\nsite/dist/\n')
+        self.approve_draft()
+        for args in (('init', '-q', '-b', 'main'), ('config', 'user.name', 'Test'), ('config', 'user.email', 'test@example.com'), ('add', '.'), ('commit', '-qm', 'Base')):
+            git(*args)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual([call.args[2].parent.name for call in self.ai.call_args_list], ['review'])
+        self.assertEqual(self.second.call_args.args[0].name, 'second-review')
+        self.source_review.assert_called_once()
+        key = f'draft:{self.request_id[:12]}'
+        sent = []
+
+        def command(*args, **kwargs):
+            if args[0] in ('node', 'gh') or args[1] in ('remote', 'ls-remote'):
+                sent.append(args[1:3])
+                return answer(args)
+            return git(*args[1:])
+
+        def answer(args):
+            if args[0] == 'node':
+                return 'fingerprint'
+            if args[1] == 'remote':
+                return f'git@github.com:{release.REPO}.git'
+            if args[1] == 'ls-remote':
+                return f'{git("rev-parse", "main")}\trefs/heads/main'
+            merged = ('pr', 'merge') in sent
+            return {'create': 'https://github.com/daishiman/senpai-lab/pull/99', 'view': json.dumps({
+                'state': 'MERGED' if merged else 'OPEN', 'headRefOid': git('rev-parse', 'feat/weekly-2026-12-27'), 'headRefName': 'feat/weekly-2026-12-27', 'baseRefName': 'main',
+                'files': [{'path': release.READINGS_FILE}], 'mergedAt': datetime.now(weekly.JST).isoformat() if merged else None})}.get(args[2], '')
+
+        def run(args, **kwargs):
+            if 'push' in args:
+                return sent.append(('git', 'push'))
+            return git(*args[1:])
+        row, = self.read_json(self.readings)
+        page = f'<main><h1>{row["title"]}</h1>' + ''.join(f'<h2>{part["title"]}</h2><p>{"".join(part["paragraphs"])}</p>' for part in row['sections']) + '</main>'
+        path = history / 'releases/2026-12-27.json'
+        path.parent.mkdir()
+        with patch.multiple(release, ROOT=self.repo, HISTORY=history, deployment_ready=lambda origin: True, command=command), \
+                patch.multiple(scheduled, ROOT=self.repo, PRIVATE=self.private, command=command, committed=lambda revision, file: git('show', f'{revision}:{file}')), \
+                patch.object(scheduled, 'synchronize'), patch.object(scheduled, 'monotonic', side_effect=range(0, 10**6, 10**4)), patch.object(subprocess, 'run', side_effect=run), \
+                patch.object(search_cycle, 'sync_dashboard', return_value=({}, True)), patch.object(improve, 'fetch', return_value=(page.encode(), 'text/html', [])):
+            release.release(True, origin, weekly.date(2026, 12, 27))
+            record = self.read_json(path)
+            self.assertEqual(record['status'], 'submitted')
+            self.assertEqual(record['interview_authorizations'][release.READINGS_FILE]['interview_id'], self.request_id)
+            item = open_items.collect(history, datetime.now(weekly.JST))[0][key]
+            self.assertEqual((item['title'], item['owner'], item['reason_code']), (f'読みもの（{self.END}）の公開', 'auto', 'submitted'))
+            self.assertEqual(scheduled.resume_readings([path], weekly.date(2026, 12, 27)), [])
+        record = self.read_json(path)
+        self.assertEqual((record['status'], bool(record['verified_at'])), ('published', True))
+        self.assertLess(sent.index(('git', 'push')), sent.index(('pr', 'merge')))
+        items = open_items.collect(history, datetime.now(weekly.JST))[0]
+        self.assertFalse([name for name in items if name.startswith(('draft:', 'release:', 'reading:'))])
+
     def test_approved_draft_survives_the_next_period_and_changed_sources(self):
         self.approve_draft()
         self.note_page = self.note_page.replace(self.QUOTE, '公開後に追記した文です。' + self.QUOTE, 1)
@@ -534,12 +613,71 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.source_review.side_effect = weekly.AIReviewUnavailable('照合が終わっていない')
         with patch.object(weekly.article_queue, 'article_period', return_value=(weekly.date(2026, 12, 7), weekly.date(2026, 12, 14))):
             for count in range(1, weekly.article_queue.ATTEMPTS + 1):
-                self.assertEqual(self.run_weekly(), 1)
-                saved = self.assert_status('failed')
-                self.assertEqual((saved['attempts'], saved['interview_id']), (count, self.request_id))
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual((saved['attempts'], saved['interview_id'], saved['pending_reason']), (count, self.request_id, weekly.AI_WAIT))
+            self.assertIn('本人の確認へ回します', saved['detail'])
             self.assertEqual(self.run_weekly(), 0)
         self.assertEqual(self.source_review.call_count, weekly.article_queue.ATTEMPTS)
+        self.assertEqual(self.assert_status('pending'), saved)
         self.assert_no_publish()
+
+    def test_a_review_is_concluded_only_when_both_ai_agree(self):
+        failed = {**self.review, 'passed': False, 'reason': '根拠が足りない', 'checks': {**self.review['checks'], 'source_alignment': False}}
+        self.approve_draft()
+        for codex, claude, words in ((self.review, failed, 'Codexは合格: 評価結果／Claude Codeは不合格: 根拠が足りない'),
+                                     (failed, self.review, 'Codexは不合格: 根拠が足りない／Claude Codeは合格: 評価結果')):
+            with self.subTest(words=words):
+                self.review, self.second_review = codex, claude
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual(saved['pending_reason'], weekly.AI_WAIT)
+                self.assertIn(words, saved['detail'])
+                self.source_review.assert_not_called()
+                self.assert_no_publish()
+        self.review = self.second_review = failed
+        self.assertEqual(self.run_weekly(), 0)
+        saved = self.assert_status('rejected')
+        self.assertEqual(saved['reviewers'], {'codex': '根拠が足りない', 'claude': '根拠が足りない'})
+        self.assertFalse(saved['checks']['source_alignment'])
+        self.assert_no_publish()
+
+    def test_a_missing_or_malformed_opinion_is_not_a_conclusion(self):
+        self.approve_draft()
+        self.second.side_effect = weekly.AIReviewUnavailable('利用枠不足')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertIn('独立評価について、Claude Codeの判断を得られていません', self.assert_status('pending')['detail'])
+        self.second.side_effect, passing = self.claude_result, self.review
+        for review, second, words in ((passing, {'passed': False}, 'Claude Codeの判断を確認できません'), ({'passed': 'false', 'checks': {}}, passing, 'Codexの判断を確認できません')):
+            self.review, self.second_review = review, second
+            self.assertEqual(self.run_weekly(), 0)
+            self.assertIn(words, self.assert_status('pending')['detail'])
+        self.source_review.assert_not_called()
+        self.assert_no_publish()
+
+    def test_a_reading_stopped_between_its_two_records_is_not_evaluated_again(self):
+        self.approve_draft()
+        write, shared = weekly.write_json, self.repo / 'knowledge/local/readings' / self.END / 'status.json'
+
+        def stop(path, value):
+            if path == self.run_dir / 'status.json' and value['status'] == 'updated':
+                raise KeyboardInterrupt
+            write(path, value)
+        with patch.object(weekly, 'write_json', side_effect=stop), self.assertRaises(KeyboardInterrupt):
+            self.run_weekly()
+        # 公開の再開が照合する共有先には、検収した原稿の記録が残る。
+        self.assertEqual(self.read_json(shared)['output_version'], weekly.owner_interview.fingerprint(self.read_json(self.readings)))
+        self.assertIsNone(weekly.article_queue.waiting_draft(self.repo / 'knowledge/local', [], self.private))
+
+    def test_an_attempt_stopped_before_its_result_continues_in_the_next_round(self):
+        self.source_review.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_weekly()
+        self.assertTrue(weekly.article_queue.awaiting_ai(self.repo / 'knowledge/local', self.private, self.END))
+        self.source_review.side_effect = None
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual(self.read_json(self.run_dir / 'attempt.json')['attempts'], 2)
 
     def test_article_outside_owner_scope_is_not_published(self):
         self.interview_auto_answer = False
@@ -638,10 +776,12 @@ class WeeklyIntegrationTest(unittest.TestCase):
 
     def test_skip_without_agreement_waits_and_is_judged_again(self):
         self.draft.update(decision='skip', reason='新しい論点なし')
-        outcomes = ((weekly.AIReviewUnavailable('利用枠不足'), '得られていません'), (subprocess.TimeoutExpired('claude', 240), '得られていません'),
-                    ([{'reason': '判断なし'}], '確認できません'), ([{'decision': 'publish', 'reason': '具体例が新しい'}], '判断が分かれました'))
-        for number, (outcome, detail) in enumerate(outcomes, 1):
-            with self.subTest(detail=detail, number=number):
+        outcomes = ((weekly.AIReviewUnavailable('利用枠不足'), '得られていません', 1), (subprocess.TimeoutExpired('claude', 240), '得られていません', 2),
+                    ([{'reason': '判断なし'}], '確認できません', 1), ([{'decision': 'publish', 'reason': '具体例が新しい'}], '判断が分かれました', 2))
+        for outcome, detail, number in outcomes:
+            with self.subTest(detail=detail, outcome=outcome):
+                if number == 1:
+                    (self.run_dir / 'attempt.json').unlink(missing_ok=True)
                 self.second.side_effect = outcome
                 self.assertEqual(self.run_weekly(), 0)
                 saved = self.assert_status('pending')
@@ -654,6 +794,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
                 self.assertEqual(self.assert_status('pending'), saved)
         self.assert_no_publish()
         self.draft.update(decision='publish')
+        self.second.side_effect = self.claude_result
         self.assertEqual(self.run_weekly(), 0)
         self.assert_status('updated')
 
@@ -669,8 +810,10 @@ class WeeklyIntegrationTest(unittest.TestCase):
     def test_ai_failure_stops_before_publish(self):
         self.ai.side_effect = None
         self.ai.return_value = False
-        self.assertEqual(self.run_weekly(), 1)
-        self.assertIn('終了しません', self.assert_status('failed')['detail'])
+        self.assertEqual(self.run_weekly(), 0)
+        saved = self.assert_status('pending')
+        self.assertIn('終了しません', saved['detail'])
+        self.assertEqual(saved['pending_reason'], weekly.AI_WAIT)
         self.ai.assert_called_once()
         self.assert_no_publish()
 

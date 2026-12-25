@@ -261,20 +261,27 @@ def _read_status(path):
 
 
 def complete_supplement(history, item, origin, verified_at):
-    """既存FAQへの補足が本番に載ったことを確かめた編集候補を、公開済みとして閉じる。ほかの改善には何もしない。"""
+    """既存FAQへの補足が本番に載ったことを確かめた編集候補を、公開済みとして閉じる。ほかの改善には何もしない。
+
+    補足は文だけを足すため、原典はページのリンクではなく、候補の記録で確かめる。記録になければ閉じずに False を返す。
+    """
     source = item.get('baseline') or {}
     day = source.get('editorial_observed_on')
     if not day:
-        return
+        return True
     path = history / 'search-cycle' / day / 'editorial/status.json'
     record = _read_status(path)
     if record.get('status') != 'ready' or record.get('input_version') != source.get('input_version'):
-        return
-    proof = f'{origin}{item["path"]} の「{source["question"]}」の回答に、検収した補足が載ったことを照合'
+        return True
+    urls = [row.get('url') for row in record.get('evidence') or []]
+    if not urls or not all(urls):
+        return False
+    proof = f'{origin}{item["path"]} の「{source["question"]}」の回答と構造化データに、検収した補足が載ったことを照合（根拠の原典: {"、".join(dict.fromkeys(urls))}）'
     _record_supplement(history, source, verified_at, title='日次発信の改善を本番で確認', status='completed', detail=proof, verification=proof,
                        editorial_status='published', next_step='公開後の検索表示・引用・相談の実績を引き続き確認する')
     write_json(path, {**record, 'status': 'published', 'detail': proof, 'verified_at': verified_at, 'published_path': item['path'],
                       'published_text': item['after']['faq'][source['faq_id']]})
+    return True
 
 
 def withdraw_supplement(history, source, detail, recorded_at):

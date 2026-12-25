@@ -25,8 +25,9 @@ from open_items import WORKSPACE_FILES, latest_sync, record_sync
 from operating_schedule import SEARCH_HOURS, WORK_LIMIT, cycle_key, cycle_folder, lock_wait_seconds
 from owner_interview import fingerprint
 from publish_data import own_write, restore_interrupted, workspace_name
-from release import (CHECK_LIMIT, DAILY_FILES, PR_BODY, PUBLIC_UPDATE, READINGS_FILE, REPO, SEO_FILE, SUPERSEDED, TITLES, approval_of, daily_file, deployment_ready,
-                     release_authorization_guard, release_files, require_release_authorizations, require_reviewed_text, reviewed_reading, settle_pending)
+from release import (CHECK_LIMIT, DAILY_FILES, HAND_MERGE, MANUAL_MERGE, PR_BODY, PUBLIC_UPDATE, READINGS_FILE, REPO, SEO_FILE, SUPERSEDED, TITLES, approval_of, daily_file,
+                     deployment_ready, reading_state, release_authorization_guard, release_files, require_release_authorizations, require_reviewed_text, reviewed_reading,
+                     settle_pending, supplement_closed)
 from run import acquire
 
 ORIGIN = 'https://senpai-lab.com'
@@ -122,47 +123,127 @@ def prepare_pages():
             raise ValueError('評価に使うページのビルドがソースと一致しません')
 
 
-def merge_article_pr(record_path):
-    record = json.loads(record_path.read_text(encoding='utf-8'))
-    if record.get('status') == 'awaiting_push' and record.get('files'):
-        record = push_waiting(record_path)
-    if (record.get('status') != 'submitted' or record.get('mergedAt')
-            or not all(record.get(name) for name in ('pr', 'branch', 'commit'))):
-        return False
-    pr = record['pr']
-    branch = record['branch']
-    commit = record['commit']
-    if not re.fullmatch(r'feat/weekly-\d{4}-\d{2}-\d{2}', branch):
-        return False  # 週次記事用ではない過去の配信記録
-    fields = 'state,headRefOid,headRefName,baseRefName,files,mergedAt'
+def is_reading(record):
+    """読みものの公開記録か。週次記事用ではない過去の配信記録は含めない。"""
+    return bool(re.fullmatch(r'feat/weekly-\d{4}-\d{2}-\d{2}', record.get('branch') or ''))
+
+
+def after_closing(record):
+    return '公開するには、本人がもう一度許可します。' if is_reading(record) else 'ページは改善の候補に戻ります。'
+
+
+def finish(record_path, record, status, detail, **evidence):
+    """検収した文を公開せずに終えたことを記録する。先に未同期と残し、管理画面に公開待ちのまま残さない。"""
+    with exclusive():
+        now = datetime.now(JST)
+        record_sync(ROOT / 'knowledge/local', now, False)
+        record.pop('check_failures', None)
+        record.update(detail=detail, resolution={'status': status, 'checked_at': now.isoformat(), **evidence})
+        write_json(record_path, record)
+
+
+def merge_reviewed(record_path, record, wait=None):
+    """検収した変更のPRを、必須CIの合格後に統合する。本番の照合へ進むときだけ True。日次の改善と読みもので共通。
+
+    人がコミットを足したPRは、こちらからは統合しない。人が統合したものは、検収した文が本番に載ったかで終わり方を決める。
+    """
+    history, pr, branch, commit, reading = ROOT / 'knowledge/local', record['pr'], record['branch'], record['commit'], is_reading(record)
+    fields = 'state,headRefOid,headRefName,baseRefName,files,mergedAt,mergeable,mergeCommit'
     info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
-    paths = [item['path'] for item in info['files']]
-    if (info['headRefOid'] != commit or info['headRefName'] != branch or info['baseRefName'] != 'main'
-            or not paths or not all(PUBLIC_UPDATE.fullmatch(path) for path in paths)):
-        raise ValueError('検査対象の週次更新PRと一致しません')
-    if 'site/src/data/weekly-readings.json' not in paths:
-        return False  # 記事を含まない改善PRは、既存の運用と同じ扱い。
+    if info.get('state') == 'CLOSED' and info.get('headRefName') == branch:
+        # 統合せずに閉じたPRは公開されない。再開を続けずに終える。
+        finish(record_path, record, 'pull_request_closed', f'PRが閉じられたため、公開せずに終了しました。{after_closing(record)}', pr=pr)
+        return False
+    paths = [item['path'] for item in info.get('files', [])]
+    edited = info.get('state') == 'MERGED' and info.get('headRefOid') != commit
+    # ファイルの一覧を残していない過去の読みものは、自動更新の対象だけかを確かめる。
+    same = (bool(paths) and all(PUBLIC_UPDATE.fullmatch(path) for path in paths) if reading and 'files' not in record
+            else sorted(paths) == sorted(release_files(record)))
+    if info.get('headRefName') != branch or info.get('baseRefName') != 'main' or not edited and (info.get('headRefOid') != commit or not same):
+        raise ValueError('検収した変更のPRの差分・コミットと一致しません')
+    if reading and 'files' not in record and READINGS_FILE not in paths:
+        return False  # 記事を含まない過去の改善PRは扱わない。
+    day = branch.removeprefix('feat/weekly-') if reading else record['date']
     if info['state'] == 'OPEN':
-        require_release_authorizations(ROOT / 'knowledge/local', record, branch.removeprefix('feat/weekly-'), paths)
-        command('gh', 'pr', 'checks', pr, '--repo', REPO, '--required', '--watch', '--interval', '15', timeout=1200)
-        with release_authorization_guard(ROOT / 'knowledge/local', record, branch.removeprefix('feat/weekly-'), paths):
-            command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
+        if not reading:
+            require_reviewed_commit(history, record, commit)
+        require_release_authorizations(history, record, day, paths)
+        if info.get('mergeable') == 'CONFLICTING':
+            raise ValueError('mainの別の変更と競合しているため、統合できません')
+    if not edited:
+        require_checks(pr, wait or max(GLANCE, min(1200, patience())))
+    if info['state'] == 'OPEN':
+        if not reading and end_closed_supplement(record_path, record):
+            return False
+        with release_authorization_guard(history, record, day, paths):
+            accepted('統合', 'gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
         info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
     if info['state'] != 'MERGED' or not info.get('mergedAt'):
         raise ValueError('CI合格後の統合を確認できません')
-    record.update(mergedAt=info['mergedAt'], detail='検査に合格した週次記事PRをmainへ統合しました。公開CIで本番配信を検査します。')
+    if not record.get('mergedAt'):
+        record.pop('check_failures', None)  # 統合できたため、統合前の失敗は数え終える。
+    record.update(mergedAt=info['mergedAt'], mergeCommit=(info.get('mergeCommit') or {}).get('oid'), verified_at=None,
+                  detail='mainへ統合済み。本番反映の確認待ち。', **({'manual_merge': True} if edited else {}))
     write_json(record_path, record)
-    with exclusive():
-        synchronize()
     return True
+
+
+def end_closed_supplement(record_path, record):
+    """反映する編集候補が、取り下げか原典の変更で終わっていれば、送ったPRを閉じ、公開せずに終える。"""
+    if not supplement_closed(ROOT / 'knowledge/local', daily_identifier(record)):
+        return False
+    if record.get('pr'):
+        accepted('PRを閉じる操作', 'gh', 'pr', 'close', record['pr'], '--repo', REPO)
+    finish(record_path, record, 'supplement_closed', '補足の編集候補が、取り下げか根拠にした発信の変更で終わったため、公開せずに終了しました。')
+    return True
+
+
+def merge_article_pr(record_path, wait=None):
+    """読みものを統合し、本番の記事ページで検収した題名と本文を照合する。"""
+    record = json.loads(record_path.read_text(encoding='utf-8'))
+    if reading_state(record) != 'waiting':
+        return
+    if record.get('status') == 'awaiting_push' and record.get('files'):
+        record = push_waiting(record_path)
+    if record.get('status') != 'submitted' or not is_reading(record) or not all(record.get(name) for name in ('pr', 'commit')):
+        return
+    merged = record.get('mergedAt')
+    if merge_reviewed(record_path, record, wait):
+        if not merged:
+            with exclusive():
+                synchronize()
+        verify_reading(record_path, record, wait)
+
+
+def readings_at(revision):
+    return json.loads(committed(revision, READINGS_FILE))
+
+
+def verify_reading(record_path, record, wait=None):
+    from improve import published_reading, reading_path
+    origin, before = record.get('origin', ORIGIN), readings_at(f'{record["commit"]}^')
+    rows = [row for row in readings_at(record['commit']) if row not in before]
+    if len(rows) != 1:
+        raise ValueError('検収した読みものの記事を確認できません')
+    row, = rows
+
+    def replaced(head):
+        current = next((other for other in readings_at(head) if other.get('weekEnd') == row['weekEnd']), None)
+        return current is None or current != row and published_reading(current, origin)
+    if shown_or_ended(record_path, record, reading_path(row), lambda: published_reading(row, origin), replaced, wait):
+        with exclusive():
+            now = datetime.now(JST)
+            record_sync(ROOT / 'knowledge/local', now, False)
+            record.pop('check_failures', None)
+            record.update(status='published', detail='本番の記事ページに、検収した題名と本文が載ったことを確認しました。', verified_at=now.isoformat())
+            write_json(record_path, record)
 
 
 def article_merged_today(records, today):
     for path in records:
-        record = json.loads(path.read_text(encoding='utf-8'))
-        if not re.fullmatch(r'feat/weekly-\d{4}-\d{2}-\d{2}', record.get('branch') or '') or not record.get('mergedAt'):
-            continue
-        if datetime.fromisoformat(record['mergedAt'].replace('Z', '+00:00')).astimezone(JST).date() == today:
+        record = load(path)
+        merged = moment(record.get('mergedAt')) if is_reading(record) else None
+        if merged and merged.astimezone(JST).date() == today:
             return True
     return False
 
@@ -283,60 +364,56 @@ def merge_daily_pr(record_path, wait=None):
     day, branch, commit = (record.get(key) for key in ('date', 'branch', 'commit'))
     if not isinstance(day, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) or branch != f'feat/daily-{daily_identifier(record)}' or not commit or record.get('origin') != ORIGIN:
         raise ValueError('日次公開の記録・対象ドメインを確認してください')
-    file = daily_file(record)
+    daily_file(record)
     if record['status'] == 'awaiting_push':
+        if end_closed_supplement(record_path, record):
+            return
         record = push_waiting(record_path)
     pr = record.get('pr')
     if not isinstance(pr, str) or not re.fullmatch(r'https://github\.com/daishiman/senpai-lab/pull/\d+', pr):
         raise ValueError('日次改善のPRを確認してください')
-    fields = 'state,headRefOid,headRefName,baseRefName,files,mergedAt,mergeable,mergeCommit'
-    info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
-    if info.get('state') == 'CLOSED' and info.get('headRefName') == branch:
-        # 統合せずに閉じたPRは公開されない。再開を続けず、ページを改善の候補へ戻す。
-        record.update(detail='PRが閉じられたため、公開せずに終了しました。ページは改善の候補に戻ります。',
-                      resolution={'status': 'pull_request_closed', 'checked_at': datetime.now(JST).isoformat(), 'pr': pr})
-        write_json(record_path, record)
-        return
-    if (info.get('headRefOid') != commit or info.get('headRefName') != branch or info.get('baseRefName') != 'main'
-            or [item['path'] for item in info.get('files', [])] != [file]):
-        raise ValueError('検収した日次改善PRの差分・コミットと一致しません')
-    if info['state'] in ('OPEN', 'MERGED'):
-        if info['state'] == 'OPEN':
-            require_reviewed_commit(ROOT / 'knowledge/local', record, commit)
-            require_release_authorizations(ROOT / 'knowledge/local', record, day, [file])
-            if info.get('mergeable') == 'CONFLICTING':
-                raise ValueError('mainの別の変更と競合しているため、統合できません')
-        require_checks(pr, wait or max(GLANCE, min(1200, patience())))
-    if info['state'] == 'OPEN':
-        with release_authorization_guard(ROOT / 'knowledge/local', record, day, [file]):
-            accepted('統合', 'gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
-        info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
-    if info['state'] != 'MERGED' or not info.get('mergedAt'):
-        raise ValueError('日次改善のCI合格後の統合を確認できません')
-    if not record.get('mergedAt'):
-        record.pop('check_failures', None)  # 統合できたため、統合前の失敗は数え終える。
-    record.update(mergedAt=info['mergedAt'], mergeCommit=(info.get('mergeCommit') or {}).get('oid'), detail='日次改善をmainへ統合済み。本番反映の確認待ち。')
-    write_json(record_path, record)
-    verify_daily_publication(record_path, record, wait)
+    if merge_reviewed(record_path, record, wait):
+        verify_daily_publication(record_path, record, wait)
 
 
-def replaced_later(record, item):
+def replaced_later(record, replaced):
     """統合した後に別の編集が同じ文を置き換え、本番もその編集のとおりになったか。確かめたmainの版を返し、確かめられなければ None。"""
-    from improve import replaced_by
     try:
         command('git', 'fetch', 'origin', 'main')
         head = command('git', 'rev-parse', 'origin/main')
         # 自分の統合を含むmainだけを、後の編集とみなす。
         command('git', 'merge-base', '--is-ancestor', record['mergeCommit'], head)
-        current = site_text.current_copy(committed(head, daily_file(record)), item)
-        return head if replaced_by(item, record['origin'], current) else None
+        return head if replaced(head) else None
     except ERRORS:
         return None
 
 
+def shown_or_ended(record_path, record, path, shown, replaced, wait=None):
+    """検収した文が本番に載るまで待つ。載れば True。後の編集か手動の統合で別の文になっていれば、公開を終えて False。日次の改善と読みもので共通。"""
+    from improve import live_page
+    deadline = monotonic() + (wait or max(GLANCE, min(900, patience())))
+    while not shown():
+        if monotonic() < deadline:
+            sleep(15)
+            continue
+        merged, head = moment(record.get('mergedAt')), replaced_later(record, replaced)
+        late = merged is not None and datetime.now(JST) - merged > WORK_LIMIT
+        # 本番のページを読めない間は、載っていないと決めない。
+        if record.get('manual_merge') and (head or late and live_page({'path': path}, record.get('origin', ORIGIN)) is not None):
+            finish(record_path, record, MANUAL_MERGE, '人がコミットを足して統合し、検収した文は本番に載っていないため、この変更の公開を終えました。')
+            return False
+        if head:
+            finish(record_path, record, SUPERSEDED, '統合した後の編集で文が置き換わったため、この変更の公開を終えました。', commit=head)
+            return False
+        if late:
+            raise ValueError('mainへ統合した文が本番にありません')
+        raise Waiting('main統合済み。本番反映の再確認待ちです')
+    return True
+
+
 def verify_daily_publication(record_path, record, wait=None):
     sys.path.insert(0, str(ROOT / 'tools/growth'))
-    from improve import published_change
+    from improve import published_change, replaced_by
     origin = record['origin']
     history = ROOT / 'knowledge/local'
     identifier = daily_identifier(record)
@@ -349,20 +426,9 @@ def verify_daily_publication(record_path, record, wait=None):
     evidence = {'origin': origin, 'path': item['path'], 'commit': record['commit'], 'after': item['after']}
     verified = prior.get('verified_at') if all(prior.get(key) == value for key, value in evidence.items()) else None
     if not verified:
-        deadline = monotonic() + (wait or max(GLANCE, min(900, patience())))
-        while not published_change(item, origin):
-            if monotonic() >= deadline:
-                if head := replaced_later(record, item):
-                    record.pop('check_failures', None)
-                    record.update(detail='統合した後の編集で文が置き換わったため、この変更の公開を終えました。',
-                                  resolution={'status': SUPERSEDED, 'checked_at': datetime.now(JST).isoformat(), 'commit': head})
-                    write_json(record_path, record)
-                    return
-                merged = moment(record.get('mergedAt'))
-                if merged is not None and datetime.now(JST) - merged > WORK_LIMIT:
-                    raise ValueError('mainへ統合した文が本番にありません')
-                raise Waiting('main統合済み。本番反映の再確認待ちです')
-            sleep(15)
+        if not shown_or_ended(record_path, record, item['path'], lambda: published_change(item, origin),
+                              lambda head: replaced_by(item, origin, site_text.current_copy(committed(head, daily_file(record)), item)), wait):
+            return
         verified = datetime.now(JST).isoformat()
         write_json(publication, {**evidence, 'verified_at': verified})
     with exclusive():
@@ -374,14 +440,17 @@ def record_publication(record_path, record, item, evidence, verified):
     from daily_editorial import complete_supplement
     from search_cycle import sync_dashboard, save_cycle_status
     history, day, origin, identifier = ROOT / 'knowledge/local', record['date'], record['origin'], daily_identifier(record)
+    if not complete_supplement(history, item, origin, verified):
+        raise ValueError('補足の根拠にした原典の記録がないため、公開の確認を終えられません')
     record.pop('check_failures', None)
-    record.update(status='published', detail='CI合格後に統合し、独自ドメインの変更内容を確認しました。', verified_at=verified, admin_synced=False)
+    record.update(status='published', verified_at=verified, admin_synced=False,
+                  detail='手動で統合された変更に、検収した文が載ったことを独自ドメインで確認しました。' if record.get('manual_merge')
+                  else 'CI合格後に統合し、独自ドメインの変更内容を確認しました。')
     publication_record = history / 'search-cycle' / 'publication' / f'{identifier}.json'
     publication_record.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     # 施策と反映点のIDを添え、選んだときと同じIDで公開を確かめられるようにする。
     write_json(publication_record, {**evidence, 'verified_at': verified, 'recommendation_id': item.get('recommendation_id'),
                                     'top_page_points': (item.get('top_page_points') or {}).get('used', [])})
-    complete_supplement(history, item, origin, verified)
     cycle = cycle_folder(history, day, record.get('slot')) / 'status.json'
     if cycle.is_file():
         data = json.loads(cycle.read_text())
@@ -539,7 +608,7 @@ def resume_workspace(history):
 
 
 def attempt(title, action, record_path=None):
-    """1件の失敗を記録して先へ進む。成否だけを返す。
+    """1件の失敗を記録して先へ進む。成功は True、検査や本番の反映を待っているだけなら None、失敗は False を返す。
 
     同じ理由の失敗が続けば、手動の対応へ切り替える。切り替えた後も毎回試すため、状況が解ければ次の実行で進む。
     """
@@ -563,9 +632,9 @@ def attempt(title, action, record_path=None):
                 if count >= CHECK_LIMIT:
                     detail = f'手動の対応が必要です。「{failure}」が{count}回続きました。'
                     if record.get('pr') and not record.get('mergedAt'):
-                        detail += f'{record["pr"]} を直すか、PRを閉じてください。閉じると公開せずに終了し、ページは改善の候補に戻ります。'
+                        detail += f'{record["pr"]} を直すか、PRを閉じてください。閉じると公開せずに終了し、{after_closing(record)}{HAND_MERGE}'
             write_json(record_path, {**record, 'detail': detail, 'failed_at': datetime.now(JST).isoformat()})
-        return False
+        return None if isinstance(error, Waiting) else False
 
 
 def prepare_workspace(history):
@@ -601,10 +670,21 @@ def publishing(wait):
 def resume_publications(history):
     """公開の続き。CI・本番の確認を待ち、終わらなければ次の実行に続ける。"""
     with publishing(patience()):
-        failed = merge_publications(history)
-        if latest_sync(history.parent).get('status') == '失敗' and not attempt('管理画面への同期', lambda: resync(history.parent)):
-            failed.append('管理画面への同期')
-    return failed
+        return [*merge_publications(history), *sync_waiting(history)]
+
+
+def sync_waiting(history):
+    """未同期が残っていれば管理画面へ送り直し、送れなかったものを返す。"""
+    if latest_sync(history.parent).get('status') != '失敗' or attempt('管理画面への同期', lambda: resync(history.parent)):
+        return []
+    return ['管理画面への同期']
+
+
+def resume_readings(paths, today):
+    """読みものの公開の続き。1件の失敗で後の読みものを止めず、失敗したものを返す。統合は1日1本までにし、本番との照合だけなら続ける。"""
+    failed = [path.stem for path in paths if (load(path).get('mergedAt') or not article_merged_today(paths, today))
+              and attempt(path.stem, lambda: merge_article_pr(path), path) is False]
+    return [*failed, *sync_waiting(paths[0].parent)] if paths else failed
 
 
 def evaluate_round(history, slot):
@@ -630,6 +710,26 @@ def daily_publication(slot=None, *, prepare=False):
         raise ValueError(f'再開できない公開があります（{"、".join(failed)}）')
 
 
+def edit_reading(day, vault):
+    """編集予定日か、待っている期間があれば、読みものの評価と送信を1回進める。進めたときだけ True。"""
+    local, readings = ROOT / 'knowledge/local', article_queue.published_readings(ROOT)
+    if not article_queue.work_due(day, local, readings, PRIVATE):
+        print('本日は読みものの編集予定日ではありません。')
+        return False
+    waiting = article_queue.waiting_draft(local, readings, PRIVATE)
+    if waiting:
+        permitted, detail = included_allowance()
+        if not permitted:
+            # 利用枠の回復待ちは故障ではない。毎朝の起動を失敗として知らせない。
+            article_queue.record_waiting(local, PRIVATE, waiting, detail)
+            print(f'{waiting["target"]} の読みもの: {article_queue.WAITING_REVIEW}{detail}')
+            return False
+    prepare_pages()
+    subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
+                    '--repo-root', str(ROOT), 'weekly', '--vault', str(vault), '--scheduled'], cwd=ROOT, check=True)
+    return True
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--vault', type=Path)
@@ -650,34 +750,17 @@ def main():
         history = ROOT / 'knowledge/local/releases'
         if failed := prepare_workspace(history):
             raise ValueError(f'読みものの作業場所を整えられません（{"、".join(failed)}）')
-        # 前回CIの待機中にMacが中断された場合も、記事PRを一度だけ扱う。
+        # 前の実行で終わらなかった公開を先に続け、新しい記事と同じ日に重ねて統合しない。
         day = datetime.now(JST).date()
         records = sorted(history.glob('????-??-??.json'))
+        failed = resume_readings(records, day)
         if article_merged_today(records, day):
             print('本日の読みものの統合は完了しています。')
-            return 0
-        for path in records:
-            if merge_article_pr(path):
-                return 0  # 復旧した記事と新規記事を同じ日に重ねない。
-        readings = article_queue.published_readings(ROOT)
-        local = ROOT / 'knowledge/local'
-        if not article_queue.work_due(day, local, readings, PRIVATE):
-            print('本日は読みものの編集予定日ではありません。')
-            return 0
-        waiting = article_queue.waiting_draft(local, readings, PRIVATE)
-        if waiting:
-            permitted, detail = included_allowance()
-            if not permitted:
-                # 利用枠の回復待ちは故障ではない。毎朝の起動を失敗として知らせない。
-                article_queue.record_waiting(local, PRIVATE, waiting, detail)
-                print(f'{waiting["target"]} の読みもの: {article_queue.WAITING_REVIEW}{detail}')
-                return 0
-        prepare_pages()
-        subprocess.run([sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'),
-                        '--repo-root', str(ROOT), 'weekly', '--vault', str(args.vault), '--scheduled'], cwd=ROOT, check=True)
-        today = history / f'{datetime.now(JST).date().isoformat()}.json'
-        if today.is_file():
-            merge_article_pr(today)
+        elif edit_reading(day, args.vault):
+            today = history / f'{datetime.now(JST).date().isoformat()}.json'
+            failed += resume_readings([today] if today.is_file() else [], day)
+        if failed:
+            raise ValueError(f'終わっていない公開があります（{"、".join(dict.fromkeys(failed))}）')
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         if isinstance(error, BlockingIOError) or (isinstance(error, subprocess.CalledProcessError) and error.returncode == 75):
             print('別の処理が実行中のため、次の実行機会に再開します。', file=sys.stderr)

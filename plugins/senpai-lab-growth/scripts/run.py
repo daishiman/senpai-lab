@@ -664,7 +664,9 @@ def main():
             for name in ('status.json', 'draft/result.json', 'review/result.json', 'manual-draft.json', 'manual-review.json'):
                 file = run / name
                 if file.is_file():
-                    save(HISTORY / 'readings' / run.name / name, json.loads(file.read_text()))
+                    # 共有先へ先に書いた状態の記録を、このMacの古い記録で戻さない。
+                    save(HISTORY / 'readings' / run.name / name,
+                         article_queue.last_status(HISTORY, PRIVATE, run.name) if name == 'status.json' else json.loads(file.read_text()))
             sources = run / 'sources.json'
             if sources.is_file():
                 archived = json.loads(sources.read_text())
@@ -685,9 +687,8 @@ def main():
         elif not full:
             article_status, article_detail = 'prepared', '準備モードで一次情報を照合'
         else:
-            status_path = PRIVATE / 'weekly-readings' / article_end.isoformat() / 'status.json'
             # 費用条件が未確認の本番は照合だけを行い pending を残す（weekly_readings.py）。意図した準備として prepared にする。
-            article_record = read_json(status_path)
+            article_record = article_queue.last_status(HISTORY, PRIVATE, article_end.isoformat()) or None
             article_status, article_detail = stage_from_record(
                 article_record, '記事', pending='incomplete' if ai_enabled else 'prepared',
                 owner_wait=awaiting_owner(HISTORY, article_record, 'weekly-article', article_end.isoformat()))

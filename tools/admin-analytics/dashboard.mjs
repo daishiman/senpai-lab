@@ -771,7 +771,7 @@ function openItemsSection(cycle) {
   const table = (rows, caption) => dataTable(['作業','いまの状態','次にすること','再開・確認の時期','最初に見つけた日時','確かめた回数'],
     rows.map(row => [row.title,row.detail || '—',row.next_action,when(row.resume_when),when(row.first_seen),number(row.attempts)]),{text:[0,1,2,3,4],caption});
   const groups = [['auto','自動で続ける作業'],['wait','時期・観測がそろうのを待つ作業'],['manual','手動対応の候補']];
-  const results = {done:'完了を確認',carried:'次の回へ引き継ぎ',partial:'一部取得・欠測あり（終了）',short:'取得できた分で分析済み（10件に届かず）',missed:'欠測',expired:'評価しないまま引き継ぐ日数を過ぎた（終了）',withdrawn:'根拠・対象がなくなった',superseded:'後の編集で置き換え'};
+  const results = {done:'完了を確認',carried:'次の回へ引き継ぎ',partial:'一部取得・欠測あり（終了）',short:'取得できた分で分析済み（10件に届かず）',missed:'欠測',expired:'評価しないまま引き継ぐ日数を過ぎた（終了）',withdrawn:'根拠・対象がなくなった',superseded:'後の編集で置き換え',merged_manually:'手動で統合'};
   const resolved = list(ledger.resolved), missed = list(ledger.missed);
   return block('open-items', '終わっていない作業と必要な操作', `${conclusion(items.length ? `未完了 ${number(items.length)}件（本人の操作待ち ${number(owned('owner').length)}件・自動で継続 ${number(owned('auto').length)}件・時期待ち ${number(owned('wait').length)}件・手動の候補 ${number(owned('manual').length)}件）` : '未完了の作業はありません')}
     <p class="muted">更新 ${escape(when(ledger.updated_at))}。終わったことを記録で確かめるまで残し、次の回へ引き継ぎます。</p>

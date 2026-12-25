@@ -85,6 +85,12 @@ def require_reviewed_text(root, history, identifier, file, base, text, authoriza
 PUBLICATION = dict(waiting='公開待ち', verified='本番確認済み', withdrawn='公開せずに終了')
 # 統合した後に、別の編集が同じ文を置き換えた公開。
 SUPERSEDED = 'superseded'
+# 人がコミットを足して統合し、検収した文が本番に載らなかった公開。
+MANUAL_MERGE = 'merged_manually'
+# 統合された後に、検収した文を公開せずに終えたときの表示。
+ENDED = {SUPERSEDED: '後の編集で置き換え', MANUAL_MERGE: '手動で統合'}
+# 止まったPRを人が直すときの案内。
+HAND_MERGE = 'コミットを足したPRは自動では統合しません。自分で統合すると、検収した文が本番に載れば公開済み、載らなければ「手動で統合」として終わります。'
 
 
 def _moment(value):
@@ -112,8 +118,23 @@ def publication(history, identifier, item):
     if item.get('path') and all(proof.get(key) == item.get(key) for key in ('origin', 'path')):
         verified = verified or _moment(proof.get('verified_at'))
     state = 'verified' if verified else 'withdrawn' if record.get('resolution') else 'waiting'
-    replaced = state == 'withdrawn' and record['resolution'].get('status') == SUPERSEDED
-    return dict(state=state, label='後の編集で置き換え' if replaced else PUBLICATION[state], **(dict(verified_at=verified) if verified else dict()))
+    ended = record['resolution'].get('status') if state == 'withdrawn' else None
+    return dict(state=state, label=ENDED.get(ended, PUBLICATION[state]), **(dict(verified_at=verified) if verified else dict()))
+
+
+def reading_state(record):
+    """読みものの公開の状態。verified_at の項目がない統合済みの記録は、本番との照合を始める前に公開を終えたもの。"""
+    if record.get('verified_at') or record.get('mergedAt') and 'verified_at' not in record:
+        return 'verified'
+    return 'withdrawn' if record.get('resolution') else 'waiting'
+
+
+def supplement_closed(history, identifier):
+    """この回が反映する、よくある質問の補足の編集候補が、取り下げや原典の変更で終わったか。候補を選ぶときと同じ一覧で確かめる。"""
+    from open_items import faq_supplements
+    source = _record(history / 'improvements' / identifier / 'status.json').get('baseline') or {}
+    keys = ('editorial_observed_on', 'input_version')
+    return bool(source.get(keys[0])) and not any(all(row[key] == source.get(key) for key in keys) for row in faq_supplements(history))
 
 
 def unpublished_paths(history):
@@ -266,6 +287,8 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
         subprocess.run(['git', 'commit', '-m', f'{title}を反映'], cwd=ROOT, check=True, timeout=60)
         commit = command('git', 'rev-parse', 'HEAD')
         record('awaiting_push', '検証済みの更新を機能ブランチにコミットしました。', commit=commit, branch=branch)
+        if daily and supplement_closed(HISTORY, identifier):
+            raise ValueError('編集候補が終わったため送信しません')  # 公開の再開が、公開せずに終えたことを記録する。
         with release_authorization_guard(HISTORY, metadata, day, paths):
             subprocess.run(['git', 'push', '-u', 'origin', branch], cwd=ROOT, check=True, timeout=60)
             pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,

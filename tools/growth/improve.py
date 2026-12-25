@@ -287,6 +287,21 @@ def published_change(item, origin):
     return page is not None and page_matches_override(page, changed, {source.get('faq_id'): source.get('question')})
 
 
+def reading_path(row):
+    return f'/articles/{row.get("target") or row["slug"]}/'
+
+
+def published_reading(row, origin):
+    """検収した読みものの題名と本文が、本番の記事ページに載ったか。追記した節は追記先のページで確かめ、そこに出ない題名は比べない。"""
+    page = live_page({'path': reading_path(row)}, origin)
+    if page is None:
+        return False
+    texts = [text for section in row['sections'] for text in (section['title'], *section['paragraphs'])] + ([] if row.get('target') else [row['title']])
+    content = normalize(''.join(page.content))
+    # 本文の中の出典の印は、ページでは資料名のリンクになる。
+    return all(normalize(part) in content for text in texts for part in re.split(r'\[\[source:[^\]]+\]\]', text))
+
+
 def live_page(item, origin):
     """本番のページ。取得できなければ None。"""
     try:
@@ -339,11 +354,10 @@ def settle_owner_changes(origin, end):
             continue
         item.update({side: {row['field']: {source['faq_id']: row[side]} if row['field'] == 'faq' else row[side] for row in item['owner_change']}
                      for side in ('before', 'after')})
-        if not published_change(item, origin):
+        if not published_change(item, origin) or not complete_supplement(HISTORY, item, origin, now):
             continue
         save(HISTORY / 'search-cycle/publication' / f'{name}.json', {
             'origin': origin, 'path': item['path'], 'verified_at': now, 'recommendation_id': item['recommendation_id']})
-        complete_supplement(HISTORY, item, origin, now)
         save(file, {**item, 'status': 'updated', 'recorded_at': now, 'next_evaluation': evaluation_date(source, end),
                     'detail': '本人が承認した文を編集で反映し、公開ページに載ったことを確かめました。'})
 

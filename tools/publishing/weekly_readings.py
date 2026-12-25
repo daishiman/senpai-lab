@@ -494,19 +494,31 @@ def review_section_sources(run, record, sources):
     return report['counts']['supported'] == len(claims)
 
 
-def second_judgment(run, prompt):
-    """見送りを確定する前に、Codexと同じ資料をClaude Codeへ別に渡し、掲載するかの判断を受け取る。"""
+def second_judgment(run, name, subject, prompt, schema, answered):
+    """結論を出す前に、Codexと同じ指示と資料をClaude Codeへ別に渡す。answered は、判断の形をなしているかを確かめる関数。"""
     from search_cycle import daily_ai_json
-    folder = run / 'second-judgment'
+    folder = run / name
     if folder.is_dir():
         set_aside(folder)
     try:
-        result = daily_ai_json(folder, prompt, DRAFT_SCHEMA, {'subscription_only': True}, provider='claude')
+        result = daily_ai_json(folder, prompt, schema, {'subscription_only': True}, provider='claude')
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        raise AIReviewUnavailable('見送りについて、Claude Codeの判断を得られていません。次の回に続けます') from error
-    if result.get('decision') not in ('publish', 'skip'):
-        raise AIReviewUnavailable('見送りについて、Claude Codeの判断を確認できません。次の回に続けます')
+        raise AIReviewUnavailable(f'{subject}について、Claude Codeの判断を得られていません。次の回に続けます') from error
+    if not answered(result):
+        raise AIReviewUnavailable(f'{subject}について、Claude Codeの判断を確認できません。次の回に続けます')
     return result
+
+
+def independent_reviews(run, prompt, schema):
+    """原稿の独立評価。合格も不合格も、CodexとClaude Codeの両方の判断がそろったときだけ結論にする。"""
+    def answered(review):
+        checks = review.get('checks')
+        return (isinstance(review.get('passed'), bool) and isinstance(checks, dict)
+                and all(isinstance(checks.get(name), bool) for name in CHECK_NAMES))
+    codex = ai_json(run / 'review', prompt, schema)
+    if not answered(codex):
+        raise AIReviewUnavailable('独立評価について、Codexの判断を確認できません。次の回に続けます')
+    return {'codex': codex, 'claude': second_judgment(run, 'second-review', '独立評価', prompt, schema, answered)}
 
 
 def ai_json(folder, prompt, schema):
@@ -581,7 +593,13 @@ def read_json_object(path):
 
 
 def record_status(run, status, *, notify=True):
-    write_json(run / 'status.json', {**status, 'recorded_at': owner_interview.now()})
+    saved = {**status, 'recorded_at': owner_interview.now()}
+    if run.parent == PRIVATE / 'weekly-readings':
+        # 公開の再開は共有先の記録と照合する。先に書き、この後で止まっても検収した原稿を続きから公開できるようにする。
+        shared = ROOT / 'knowledge/local/readings' / run.name
+        shared.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_json(shared / 'status.json', saved)
+    write_json(run / 'status.json', saved)
     if not notify:
         return
     try:
@@ -637,14 +655,15 @@ def main():
         else:
             run = production
         run.mkdir(mode=0o700, parents=True, exist_ok=True)
-        status = production / 'status.json'
         context = public_context()
         context['campaign_theme'] = article_theme(end)
         previous = context['weekly']
-        state = read_json_object(status) if status.exists() else {}
+        history = ROOT / 'knowledge/local'
+        state = article_queue.last_status(history, PRIVATE, end.isoformat())
+        judging = article_queue.unjudged(read_json_object(production / 'attempt.json'), state)
         published = any(isinstance(row, dict) and row.get('weekEnd') == end.isoformat() for row in previous)
         # 確定済みの記録や評価履歴には触れず、再照合だけを別に保存する。
-        separate_preparation = (args.prepare_only and not verifying and (published or article_queue.awaiting_ai(production) or state.get('status') in
+        separate_preparation = (args.prepare_only and not verifying and (published or judging or state.get('status') in
                                 {'updated', 'skipped', 'rejected', 'failed'}))
         if separate_preparation:
             run = production / 'preparation'
@@ -737,8 +756,9 @@ def main():
                 prior = read_json_object(attempt)
                 # 実行途中の撤回・変更で保留された場合だけ、改めて本人が確認した版を実行する。
                 same = prior.get('interview_version') == interview_version
-                waiting = prior.get('result') == article_queue.JUDGMENT_WAIT
-                if same and (waiting or approved_draft and not article_queue.settled(run, interview_version)):
+                waiting = article_queue.unjudged(prior, state)
+                if same and not article_queue.exhausted(prior, state) and (
+                        waiting or approved_draft and not article_queue.settled(history, PRIVATE, end.isoformat(), interview_version)):
                     attempts = prior.get('attempts', 1) + 1
                 elif same or not prior.get('interview_version') or not (approved_draft or waiting or state.get('interview_reapproval_required')):
                     print('同じ編集期間のAI試行済み。結果を確認してください。')
@@ -760,9 +780,12 @@ def main():
                 return 0
 
             def hold(detail):
-                # 両AIの判断がそろわない回は結論にせず、次の回で同じ期間を判断し直す。
+                # 両AIの判断がそろわない回は結論にせず、次の回で同じ期間を判断し直す。上限に達したら本人の確認へ回す。
+                if attempts >= article_queue.ATTEMPTS:
+                    detail = f'{detail.removesuffix("次の回に続けます").rstrip("。")}。{attempts}回続けて判断がそろわなかったため、本人の確認へ回します'
+                # 台帳に示す回数を先に残し、間で止まっても、次に扱う期間の判定と食い違わないようにする。
+                record_status(run, {'status': 'pending', 'detail': detail, 'pending_reason': AI_WAIT, 'interview_id': interview['id'], 'attempts': attempts})
                 write_json(attempt, {**trial, 'result': article_queue.JUDGMENT_WAIT})
-                record_status(run, {'status': 'pending', 'detail': detail, 'pending_reason': AI_WAIT})
                 return 0
 
             prompt = DRAFT_INSTRUCTION + '\n' + payload
@@ -777,7 +800,7 @@ def main():
                 raise ValueError('本人が確認したサービスまたは記事掲載先の範囲を外れています')
             record = validate_draft(draft, candidates, context, end, now.date(), start=start)
             if record is None:
-                other = second_judgment(run, prompt)
+                other = second_judgment(run, 'second-judgment', '見送り', prompt, DRAFT_SCHEMA, lambda result: result.get('decision') in ('publish', 'skip'))
                 if other['decision'] != 'skip':
                     return hold(f'CodexとClaude Codeの判断が分かれました（見送り: {draft["reason"]}／掲載: {other["reason"]}）。次の回に続けます')
                 record_status(run, {'status': 'skipped', 'detail': draft['reason'], 'reviewers': {'codex': draft['reason'], 'claude': other['reason']}})
@@ -785,12 +808,20 @@ def main():
             selected = [s for s in model_sources if any(s['key'] == source_key(ref['url']) for ref in record['sources'])]
             review_input = {'draft': draft, 'record': record, 'sources': selected, 'existing': context}
             rules = context['feedback_rules']
-            review = ai_json(run / 'review', REVIEW_INSTRUCTION + '\n' + editorial_feedback.REVIEW_INSTRUCTION + '\n' + site_consistency.INSTRUCTION + '\n'
-                             + json.dumps(review_input, ensure_ascii=False), site_consistency.review_schema(editorial_feedback.review_schema(REVIEW_SCHEMA, rules), context['site_pages']))
-            if not review_passed(review, rules) or not site_consistency.passed(review, context['site_pages']):
-                return reject({'detail': review.get('reason', '独立評価不合格'), 'checks': review.get('checks', {}), 'feedback_checks': review.get('feedback_checks', {}), 'site_consistency': review.get('site_consistency', {})})
+            reviews = independent_reviews(run, REVIEW_INSTRUCTION + '\n' + editorial_feedback.REVIEW_INSTRUCTION + '\n' + site_consistency.INSTRUCTION + '\n'
+                                          + json.dumps(review_input, ensure_ascii=False), site_consistency.review_schema(editorial_feedback.review_schema(REVIEW_SCHEMA, rules), context['site_pages']))
+            passed = {name: review_passed(row, rules) and site_consistency.passed(row, context['site_pages']) for name, row in reviews.items()}
+            reviewers = {name: row.get('reason') or '理由の記載なし' for name, row in reviews.items()}
+            if passed['codex'] != passed['claude']:
+                opinions = '／'.join(f'{label}は{"合格" if passed[name] else "不合格"}: {reviewers[name]}' for name, label in (('codex', 'Codex'), ('claude', 'Claude Code')))
+                return hold(f'独立評価でCodexとClaude Codeの判断が分かれました（{opinions}）。次の回に続けます')
+            review = reviews['codex']
+            if not passed['codex']:
+                return reject({'detail': f'Codex: {reviewers["codex"]}／Claude Code: {reviewers["claude"]}', 'reviewers': reviewers,
+                               'checks': {name: all(row['checks'][name] for row in reviews.values()) for name in CHECK_NAMES},
+                               'feedback_checks': review.get('feedback_checks', {}), 'site_consistency': review.get('site_consistency', {})})
             if not review_section_sources(run, record, selected):
-                return reject({'detail': 'Claude Code・Codex・Grokの出典照合で、原典の裏付けを確認できない箇所があります', 'checks': review['checks'], 'feedback_checks': review['feedback_checks']})
+                return reject({'detail': 'Claude Code・Codex・Grokの出典照合で、原典の裏付けを確認できない箇所があります', 'reviewers': reviewers, 'checks': review['checks'], 'feedback_checks': review['feedback_checks']})
             if any(context[key] != value for key, value in business_context().items()):
                 raise ValueError('事業方針の正本が評価中に変更されたため再評価が必要です')
             if context['publication_holds'] != owner_interview.publication_holds(ROOT / 'knowledge/local'):
@@ -801,14 +832,14 @@ def main():
                 owner_interview.require_unchanged(ROOT / 'knowledge/local', interview, owner_context)
                 publish_record(record, previous, run)
             record_status(run, {'status': 'updated', 'detail': record['title'], 'coreMessage': record['coreMessage'], 'sources': record['sources'], 'checks': review['checks'], 'feedback_checks': review['feedback_checks'], 'site_consistency': review['site_consistency'],
-                                'interview_id': interview['id'], 'interview_version': interview_version,
+                                'reviewers': reviewers, 'interview_id': interview['id'], 'interview_version': interview_version,
                                 'output_version': owner_interview.fingerprint(existing_records())})
             print('週次読みものを更新しました。')
         except owner_interview.ApprovalChanged as error:
             record_status(run, {'status': 'pending', 'detail': str(error), 'interview_id': interview['id'],
                                 'pending_reason': owner_interview.OWNER_CONFIRMATION, 'interview_reapproval_required': True})
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-            if isinstance(error, AIReviewUnavailable) and not approved_draft:
+            if isinstance(error, (AIReviewUnavailable, AIReviewExecutionError)):
                 return hold(str(error))
             record_status(run, {'status': 'failed', 'detail': str(error), **({'interview_id': interview['id'], 'attempts': attempts} if approved_draft else {})})
             print(f'週次読みものの確認失敗: {error}', file=sys.stderr)
