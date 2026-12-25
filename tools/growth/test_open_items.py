@@ -133,11 +133,11 @@ class OpenItemsTest(unittest.TestCase):
     def test_waiting_candidates_show_when_they_resume(self):
         put(self.history / 'improvements/2026-12-24-07/candidates.json', {'recorded_at': MORNING.isoformat(), 'candidates': [
             {'id': 'a', 'path': '/', 'blocked': 'recent', 'until': '2026-12-26'}, {'id': 'b', 'path': '/faq/', 'blocked': 'recent', 'until': '2026-12-25'},
-            {'id': 'c', 'path': '/works/', 'blocked': 'not-allowed'}, {'id': 'd', 'path': '/about/', 'blocked': None}]})
+            {'id': 'c', 'path': '/works/', 'blocked': 'not-allowed'}, {'id': 'e', 'path': '/', 'blocked': 'owner'}, {'id': 'd', 'path': '/about/', 'blocked': None}]})
         rows = self.open()
         waiting = rows['waiting:recent']
         self.assertEqual((waiting['owner'], waiting['resume_when'], waiting['count']), ('wait', '2026-12-25', 2))
-        self.assertEqual(rows['waiting:not-allowed']['owner'], 'manual')
+        self.assertEqual([rows[f'waiting:{key}']['owner'] for key in ('not-allowed', 'owner')], ['manual', 'owner'])
 
     def test_owner_confirmation_is_one_item_and_dismissal_closes_it(self):
         copy = {'change': 'title-description', 'fields': ['title'], 'evidence_version': 'a'}
@@ -249,6 +249,23 @@ class OpenItemsTest(unittest.TestCase):
         self.open()
         self.assertEqual(self.resolution('editorial'), 'carried')
 
+    def test_editorial_candidate_shows_who_moves_it_and_is_listed_once(self):
+        saved = {'status': 'ready', 'detail': '検収済み', 'observed_at': '2026-12-24T08:00:00+09:00', 'input_version': 'v1'}
+        path = self.history / 'search-cycle/2026-12-24/editorial/status.json'
+        both = ['codex', 'claude']
+        for decision, reviewed, owner in (('existing_faq', both, 'auto'), ('existing_faq', ['codex'], 'manual'), ('new_faq', both, 'owner'), ('article', both, 'manual')):
+            with self.subTest(decision=decision, reviewed=reviewed):
+                put(path, {**saved, 'reviewed_by': reviewed, 'proposal': {'decision': decision}})
+                self.assertEqual(self.open()['editorial:2026-12-24']['owner'], owner)
+        # 補足文の改善が始まったら、同じ候補を2件に分けず、今の状態を1件で示す。
+        put(path, {**saved, 'reviewed_by': both, 'proposal': {'decision': 'existing_faq'}})
+        interview = owner_interview.request(self.history, 'daily-copy', '/faq/', '確認', {'change': 'faq'}, questions={'decision': '変えてよいですか。'})
+        put(self.history / 'improvements/2026-12-24-07/status.json', {
+            'status': 'pending', 'detail': '本人の確認が必要です。', 'path': '/faq/', 'recommendation_id': 'editorial-2026-12-24',
+            'recorded_at': '2026-12-24T08:10:00+09:00', 'interview_id': interview['id']})
+        rows = {key: row for key, row in self.open().items() if 'editorial' in key}
+        self.assertEqual({key: (row['owner'], row['detail']) for key, row in rows.items()}, {'editorial:2026-12-24': ('owner', '本人の確認が必要です。')})
+
     def test_improvement_is_done_only_after_production_verification(self):
         self.round(7, status='ok', finished_at='x')
         self.evaluation(7, status='updated')
@@ -296,7 +313,11 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(self.open()['release:2026-12-24-07']['attempts'], 1)
         put(path, {'status': 'pending', 'detail': '公開を再開できませんでした', 'failed_at': MORNING.isoformat()})
         row = self.open()['release:2026-12-24-07']
-        self.assertEqual((row['attempts'], row['detail']), (2, '公開を再開できませんでした'))
+        self.assertEqual((row['attempts'], row['detail'], row['owner']), (2, '公開を再開できませんでした', 'auto'))
+        # 同じ検査に続けて落ちた公開は、待っても進まないため手動に切り替える。
+        for count, owner in ((open_items.CHECK_LIMIT - 1, 'auto'), (open_items.CHECK_LIMIT, 'manual')):
+            put(path, {'status': 'pending', 'detail': 'x', 'check_failures': {'reason': 'x', 'count': count}})
+            self.assertEqual(self.open()['release:2026-12-24-07']['owner'], owner)
         put(path, {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}})
         self.assertNotIn('release:2026-12-24-07', self.open())
         self.assertEqual(self.resolution('release:2026-12-24-07'), 'withdrawn')

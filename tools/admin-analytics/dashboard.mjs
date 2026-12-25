@@ -215,7 +215,7 @@ const improvementKey = row => row.cycle_id ?? row.period_end;
 const improvementLabel = row => row.slot ? `${row.period_end} ${row.slot}:00` : row.period_end;
 const improvementAnchor = key => /^\d{4}-\d{2}-\d{2}(?:-\d{2})?$/.test(key ?? '') ? `improvement-${key}` : null;
 const DECISION = { apply: '反映を提案', skip: '見送りを提案' };
-const FIELDS = { title: 'タイトル', description: '説明文', cta: '行動の呼びかけ', intro: '冒頭の補足説明', body: '本文' };
+const FIELDS = { title: 'タイトル', description: '説明文', cta: '行動の呼びかけ', intro: '冒頭の補足説明', body: '本文', faq: 'よくある質問の補足' };
 
 // 推奨施策の id と改善の記録の recommendation_id は同じ施策を指す。新しい記録から並べる。
 function recordsByRecommendation(items) {
@@ -236,9 +236,12 @@ function reobserved(effect) {
   return `${providerName(key)}${isWebSearch(key) ? 'の定点検索で再観測' : 'への定点質問で再観測'}`;
 }
 
-// 効果測定の前に示す、次の確認方法。上位ページの反映点は、比べる数値がないため公開ページで確かめる。
+// 比べる数値がない変更（上位ページの反映点・FAQの補足）。公開ページに載ったことで確かめる。insights.py の UNMEASURED と同じ。
+const unmeasured = row => ['top-page', 'editorial'].includes(row.baseline?.scope);
+
+// 効果測定の前に示す、次の確認方法。
 function nextCheck(row) {
-  if (row.baseline?.scope === 'top-page') return publicationDate(row) ? '数値では比べません（公開ページに載ったことを確認済み）' : '数値では比べません（公開ページに載ったことで確かめます）';
+  if (unmeasured(row)) return publicationDate(row) ? '数値では比べません（公開ページに載ったことを確認済み）' : '数値では比べません（公開ページに載ったことで確かめます）';
   return row.next_evaluation ? `${row.next_evaluation}に測定予定` : '';
 }
 
@@ -272,7 +275,7 @@ function effectSummary(row) {
   if (effect && finite(effect.difference)) return `${publicationDate(row) ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)}（${points(effect.difference)}）・${effect.observation_end ?? '—'}まで`;
   if (effect) return `${effect.scope === 'aio' ? `${reobserved(effect)}（${effect.observation_end ?? '日付不明'}）・${citation(effect.observation)}` : '測定値は記録なし'}`;
   if (row.status !== 'updated') return '対象外（変更していません）';
-  return row.baseline?.scope === 'top-page' || date(row.next_evaluation) ? nextCheck(row) : '記録なし';
+  return unmeasured(row) || date(row.next_evaluation) ? nextCheck(row) : '記録なし';
 }
 
 function recordTrail(records) {

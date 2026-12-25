@@ -32,7 +32,7 @@ from operating_schedule import COLLECT_TIME, last_search_run
 # browser_check が旧版の出力を識別するための目印。
 STALE_BUILD = "ソースが更新され再生成待ち"
 
-SEARCH_JOBS = {"search-round": "定点検索", "search-retry": "取り直し", "search-improve": "夜の再開"}
+SEARCH_JOBS = {"search-round": "定点検索", "search-retry": "取り直し"}
 # 1回の処理と、終わらない作業を待つ上限。どちらも次の回が始まる前に知らせる。
 SEARCH_LIMIT = timedelta(hours=4)
 # 回ごとに終わるはずの作業。片方のAIが使えないときの判断待ち（open_items.AI_WAIT）だけは、決めた引き継ぎなので停止に数えない。
@@ -201,7 +201,7 @@ def weekly_readings_check(now):
 
 
 def search_check(now, running):
-    """定点検索・取り直し・夜の再開の3つが動いているかと、未完了の作業が残っていないかを台帳で確かめる。"""
+    """定点検索・取り直しの2つが動いているかと、未完了の作業が残っていないかを台帳で確かめる。"""
     label = "定点検索・評価・改善"
     try:
         from open_items import AI_WAIT, load

@@ -1,4 +1,4 @@
-"""検索の3つの定期実行（定点・取り直し・夜の再開）の停止と、終わらない作業を見つける監視の確認。"""
+"""検索の2つの定期実行（定点・取り直し）の停止と、終わらない作業を見つける監視の確認。"""
 
 from datetime import datetime, timedelta
 import os
@@ -51,7 +51,7 @@ class SearchCheckTest(IsolatedTest):
         self.ledger(AT.replace(hour=13, minute=50))
         self.assert_check(self.check(AT.replace(hour=14, minute=35)), "ok", "未完了なし")
         self.assert_check(self.check(AT.replace(hour=14, minute=45)), "fail", "12/26 14:30の処理の記録がありません")
-        # 夜の再開のあとは、翌朝7時の回まで次の予定がない。
+        # 21:30の取り直しのあとは、翌朝7時の回まで次の予定がない。
         self.ledger(AT.replace(hour=21, minute=40))
         tomorrow = AT + timedelta(days=1)
         self.assert_check(self.check(tomorrow.replace(hour=6, minute=50)), "ok", "未完了なし")

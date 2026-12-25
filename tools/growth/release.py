@@ -70,6 +70,10 @@ def _moment(value):
     return stamp.isoformat() if stamp.tzinfo is not None else None
 
 
+# 必須の検査が同じ理由で続けて不合格になり、手動の対応へ切り替える回数。
+CHECK_LIMIT = 3
+
+
 def publication(history, identifier, item):
     """検収して公開用に変えた内容が、本番まで届いたか。画面・方針・通知・反映点・台帳は、この判定だけを使う。
 

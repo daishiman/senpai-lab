@@ -23,14 +23,12 @@ from open_items import WORKSPACE_FILE, latest_sync
 from operating_schedule import SEARCH_HOURS, cycle_key, cycle_folder, lock_wait_seconds
 from owner_interview import fingerprint
 from publish_data import restore_interrupted
-from release import DAILY_FILES, REPO, SEO_FILE, approval_of, daily_file, deployment_ready, require_reviewed_text, require_release_authorizations, release_authorization_guard, settle_pending
+from release import CHECK_LIMIT, DAILY_FILES, REPO, SEO_FILE, approval_of, daily_file, deployment_ready, require_reviewed_text, require_release_authorizations, release_authorization_guard, settle_pending
 from run import acquire
 
 ORIGIN = 'https://senpai-lab.com'
 ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError)
 PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
-# 必須CIが同じ理由でこの回数続けて不合格になったら、手動の対応が必要だと示す。
-CHECK_LIMIT = 3
 
 
 class ChecksFailed(ValueError):

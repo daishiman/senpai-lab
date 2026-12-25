@@ -241,6 +241,16 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(improvements[0]['status'], 'pending')
         self.assertIsNone(improvements[0]['effect'])
         self.assertEqual(improvements[1]['after'], {'title': '新しい題'})
+        # よくある質問の補足は、今回変えた質問の文だけを、画面にそのまま出せる文で渡す。
+        write(self.history / 'improvements' / '2026-11-08' / 'status.json', {
+            'status': 'updated', 'path': '/faq/', 'period_end': '2026-11-08', 'before': {'intro': '冒頭', 'faq': {'a': '元の補足', 'b': '前の補足。'}},
+            'after': {'intro': '冒頭', 'faq': {'a': '元の補足', 'b': '前の補足。今回の補足。'}}})
+        supplement = insights.improvement_history(self.history)[2]
+        self.assertEqual((supplement['before'], supplement['after']),
+                         ({'intro': '冒頭', 'faq': '前の補足。'}, {'intro': '冒頭', 'faq': '前の補足。今回の補足。'}))
+        # 補足だけを足したページは、説明文など変えていない項目の改善を待たせない。
+        for record in (supplement, insights.load(self.history / 'improvements/2026-11-08/status.json', {})):
+            self.assertEqual(insights.recent_update_dates([record], date(2026, 11, 8)).get('/faq/'), {'faq': '2026-11-08'})
         self.assertEqual(improvements[1]['ai']['checks'], {'evidence': True})
         self.assertEqual(improvements[1]['effect']['difference'], -0.02)
 
@@ -381,7 +391,7 @@ class InsightsTest(unittest.TestCase):
         self.assertIn('gap-ga4', items)
         self.assertNotIn('gap-queries', items)
         self.assertIn('5.0%から1.0%', items['cta-home']['why'])
-        self.assertEqual(items['cta-home']['automation'], 'auto')
+        self.assertEqual((items['cta-home']['automation'], items['cta-home']['blocked']), ('manual', 'owner'))
         ctr = next(row for key, row in items.items() if key.startswith('ctr-'))
         self.assertEqual(ctr['area_label'], '検索')
         query = next(row for key, row in items.items() if key.startswith('query-'))
@@ -967,10 +977,11 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         self.assertIn('100表示', item('overall')['how'])
         self.assertIn('公開ページに載ったことを照合', item('top-page')['how'])
         self.assertIn('同じ媒体・同じ質問', item('aio')['how'])
-        for scope in ('top-page', 'aio', 'web'):
+        for scope in ('top-page', 'editorial', 'aio', 'web'):
             self.assertNotIn('100表示', item(scope)['how'])
-        # 公開ページで確かめ終えた反映点は、確認待ちとして出し続けない。
-        self.assertIsNone(item('top-page', publication={'state': 'verified'}))
+        # 公開ページで確かめ終えた反映点とFAQの補足は、確認待ちとして出し続けない。
+        for scope in insights.UNMEASURED:
+            self.assertIsNone(item(scope, publication={'state': 'verified'}))
 
     def test_wait_after_an_automatic_update_starts_when_production_is_verified(self):
         record = {'status': 'updated', 'path': '/services/', 'period_end': '2026-12-10', 'before': {}, 'after': {'description': '後'}}
@@ -1138,7 +1149,7 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         workflows = insights.recommendation_id(opportunities[1])
         about = insights.recommendation_id(opportunities[2])
         self.assertEqual(view, {
-            'cta-home': ('ga4', '/', None, 'cta', True, None, 'auto'),
+            'cta-home': ('ga4', '/', None, 'cta', False, 'owner', 'manual'),
             # 更新の当日と翌日は、変更後の観測がそろうのを待つ。翌々日（training）は次の改善へ進む。
             workflows: ('overall', '/services/workflows/', None, 'title-description', False, 'recent', 'semi'),
             # 自動改善の対象外のページは、手動で対応する候補にする。

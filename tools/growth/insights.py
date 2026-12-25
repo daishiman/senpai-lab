@@ -355,6 +355,18 @@ def observed_operation_comments(cycle, monitoring):
     return records
 
 
+def _changed_copy(status):
+    """改善記録の変更前と変更後。よくある質問の補足は質問ごとに保存するため、今回変えた質問の文だけを1つの文にして示す。"""
+    before, after = dict(status.get('before') or {}), dict(status.get('after') or {})
+    old, new = before.pop('faq', None) or {}, after.pop('faq', None) or {}
+    changed = [key for key in new if new[key] != old.get(key)]
+    if changed:
+        after['faq'] = '\n'.join(new[key] for key in changed)
+        if previous := '\n'.join(old[key] for key in changed if key in old):
+            before['faq'] = previous
+    return before, after
+
+
 def improvement_history(history, limit=None):
     result = []
     for file in sorted((file for file in (history / 'improvements').glob('*/status.json')
@@ -364,17 +376,19 @@ def improvement_history(history, limit=None):
         effect = load(effects[-1], None) if effects else None
         proposal = load(file.parent / 'draft' / 'result.json', {}) or {}
         review = load(file.parent / 'review' / 'result.json', {}) or {}
-        after = status.get('after') or {}
+        before, after = _changed_copy(status)
         row = {'period_end': file.parent.name[:10], **({'cycle_id': file.parent.name, 'slot': int(file.parent.name[-2:])} if len(file.parent.name) > 10 else {}), 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
                'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
                'recommendation_id': status.get('recommendation_id'),
-               'after': {key: after.get(key) for key in ('title', 'description', 'cta', 'intro', 'body') if after.get(key)},
+               'after': {key: after.get(key) for key in ('title', 'description', 'cta', 'intro', 'body', 'faq') if after.get(key)},
                'ai': {'decision': proposal.get('decision'), 'reason': proposal.get('reason'),
                       'review_passed': review.get('passed'), 'review_reason': review.get('reason'),
                       'checks': status.get('checks') or review.get('checks') or {}},
                'effect': _effect_record(effect) if isinstance(effect, dict) else None}
         # 変更前・記録日時・効果測定の基準は、improve.run が記録したときだけ渡す。無い項目は作らない。
         row.update({key: status[key] for key in RECORDED_CHANGE_KEYS if status.get(key) is not None})
+        if 'before' in row:
+            row['before'] = before
         if isinstance(row.get('baseline'), dict):
             row['baseline'] = _baseline_record(row['baseline'])
         if state := publication(history, file.parent.name, status):
@@ -532,13 +546,17 @@ def week_end(day):
     return day - timedelta(days=(day.weekday() + 1) % 7)
 
 
-COPY_FIELDS = ('description', 'intro', 'body', 'cta')
+COPY_FIELDS = ('description', 'intro', 'body', 'cta', 'faq')
+EDITORIAL = 'editorial'
+# 比べる数値がない変更。公開ページに載ったことを確かめた時点で確認が終わる。
+UNMEASURED = (daily_top_pages.SCOPE, EDITORIAL)
 # 効果の確かめ方（まだ確かめられない理由・次の確認・確認する指標）。クリック率で比べない変更は、変更の種類（baseline の scope）ごとに決める。
 _REOBSERVE = ('変更前と同じ質問・検索語の観測がまだありません。', '変更前と同じ媒体・同じ質問や検索語の定点検索が取れると、自動で比べます。その媒体を取得できているかを確認します。',
               '同じ質問・検索語での公式サイトの掲載')
 EFFECT_CHECKS = {None: ('比較できる観測がまだありません。', '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率'),
                  'aio': _REOBSERVE, 'web': _REOBSERVE,
-                 daily_top_pages.SCOPE: ('公開ページに載ったことをまだ確かめていません。', '数値では比べません。反映した内容が公開ページに載ったことを照合します。', '反映点が公開ページに載ったこと')}
+                 **dict.fromkeys(UNMEASURED, ('公開ページに載ったことをまだ確かめていません。', '数値では比べません。反映した内容が公開ページに載ったことを照合します。',
+                                              '反映した内容が公開ページに載ったこと'))}
 
 
 def recent_update_dates(records, end):
@@ -578,6 +596,8 @@ def _automation(blocked, how):
         return 'semi', '前の変更の公開をまだ確かめていないページです。公開を確かめてから、次の改善を判定します。'
     if blocked == 'registration-wait':
         return 'semi', f'Google登録確認日の{REGISTRATION_OBSERVATION_DAYS}日後以降に、同じ条件で2回の有効な観測を取得します。その結果と現行の説明を照合して改善を判断します。'
+    if blocked == 'owner':
+        return 'manual', '相談ボタンの文言は、本人が決めます。変える場合は、短いラベルの案を確かめてから編集で反映します。'
     if blocked == 'not-allowed':
         return 'manual', 'このページは自動改善の対象外です。検索意図、現行のタイトル・説明文・冒頭の記載を照合し、裏付けのある不足があれば手動で改善します。'
     return 'auto', how
@@ -588,7 +608,7 @@ def _opportunity_item(opportunity, blocked):
     after = opportunity['clicks'] / opportunity['views']
     evidence = [f'表示 {opportunity["views"]:g}回・クリック {opportunity["clicks"]:g}回']
     if opportunity['scope'] == 'ga4':
-        automation, how = _automation(blocked, '日次の自動改善でボタンの短いラベルを1件提案し、独立評価に合格した場合だけ反映します。')
+        automation, how = _automation(blocked, '')
         return item('cta-home', 'content', 'トップの相談ボタンの文言を見直す',
                     f'相談リンクのクリック率が{before:.1%}から{after:.1%}に下がりました。', how,
                     '相談リンクのクリック率', evidence,
@@ -671,6 +691,9 @@ def improvement_targets(opportunities, aio_signals, records, end, *, intro=False
         waiting = recent.get(path, {})
         blocked = ('not-allowed' if not IMPROVABLE_PATHS.fullmatch(path) else 'unpublished' if path in unpublished
                    else 'recent' if all(field in waiting for field in fields) else None)
+        if blocked is None and scope == 'ga4':
+            # 相談ボタンの文言は本人が決める。ほかの候補は止めない。
+            blocked = 'owner'
         if source.get('purpose') == 'brand-source-check':
             blocked = 'brand-source-check'
         if scope in ('aio','web'):
@@ -856,8 +879,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         effect = record.get('effect')
         row = None
         kind = (record.get('baseline') or {}).get('scope')
-        # 上位ページの反映点は、公開ページに載ったことを確かめた時点で確認が終わる。
-        confirmed = kind == daily_top_pages.SCOPE and (record.get('publication') or {}).get('state') == 'verified'
+        confirmed = kind in UNMEASURED and (record.get('publication') or {}).get('state') == 'verified'
         if record['status'] == 'updated' and record.get('next_evaluation') and record['next_evaluation'] <= end.isoformat() and not effect and not confirmed:
             why, how, metric = EFFECT_CHECKS.get(kind, EFFECT_CHECKS[None])
             row = item(f'evaluate-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善効果を確かめる',

@@ -12,7 +12,7 @@ import article_queue
 import connection_state
 from monitor_common import JST, write_json
 from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
-from release import publication
+from release import CHECK_LIMIT, publication
 
 FILE = 'open-items.json'
 SYNC_FILE = 'sync.json'
@@ -26,6 +26,7 @@ WAITING = {
     'recent': ('wait', '更新直後の観測待ち', '更新翌日までの定点観測がそろい次第、自動で候補に戻す'),
     'unpublished': ('auto', '前の変更の公開待ち', '公開を確かめ次第、自動で候補に戻す'),
     'registration-wait': ('wait', 'Google登録後の観測待ち', '登録確認の翌日以降に、同じ条件の観測が2回そろい次第、自動で候補に戻す'),
+    'owner': ('owner', '相談ボタンの文言の見直し', '相談ボタンの文言を変えてよいかを決める'),
     'brand-source-check': ('manual', '回答が示す出典の確認', '出典の原文と検索登録の状態を確認する'),
     'not-allowed': ('manual', '自動改善の対象外ページ', '裏付けのある不足があれば手動で改善する'),
 }
@@ -211,9 +212,10 @@ def _releases(history):
         row = _read(path, {})
         if (row.get('status') == 'published' and row.get('admin_synced')) or row.get('resolution'):
             continue
+        stopped = (row.get('check_failures') or {}).get('count', 0) >= CHECK_LIMIT
         result[f'release:{path.name.removesuffix("-daily.json")}'] = entry(
-            'auto', f'{row.get("date") or path.stem} の改善の公開', row.get('detail') or '公開記録を読み取れない',
-            '検査・公開・管理画面への反映を、次の実行で再開する', reason=row.get('status') or 'unreadable',
+            'manual' if stopped else 'auto', f'{row.get("date") or path.stem} の改善の公開', row.get('detail') or '公開記録を読み取れない',
+            'PRの検査を合格させるか、PRを閉じる' if stopped else '検査・公開・管理画面への反映を、次の実行で再開する', reason=row.get('status') or 'unreadable',
             evidence_at=row.get('failed_at') or row.get('verified_at') or row.get('mergedAt'))
     return result
 
@@ -267,13 +269,16 @@ def _editorials(history, now):
             condition = {'recorded_at': row.get('observed_at'), 'editorial_observed_on': day,
                          'input_version': row.get('input_version'), 'editorial_status': 'ready'}
             if not any(publication_completion(condition, action) for action in actions):
-                result[f'editorial:{day}'] = entry('manual', f'{day} に検収した編集候補の反映', row.get('detail') or '候補の検収は終わっている',
-                                                   '記事・FAQの編集経路で反映し、公開ページを照合する', reason='ready', evidence_at=row.get('observed_at'))
+                decision = (row.get('proposal') or {}).get('decision')
+                owner, action = (('auto', '次の回で補足文を作り、別のAIの評価に合格したら公開する') if decision == 'existing_faq' and row.get('reviewed_by') == ['codex', 'claude']
+                                 else ('owner', '新しい質問をFAQに載せてよいかを決める') if decision == 'new_faq'
+                                 else ('manual', '記事・FAQの編集経路で反映し、公開ページを照合する'))
+                result[f'editorial:{day}'] = entry(owner, f'{day} に検収した編集候補の反映', row.get('detail') or '候補の検収は終わっている', action, reason='ready', evidence_at=row.get('observed_at'))
     return result
 
 
 def _others(history, now):
-    result = _editorials(history, now)
+    result = {}
     latest = latest_sync(history)
     if latest.get('reason') == 'unset':
         result['sync'] = entry('owner', '管理画面への反映', '同期先が未設定のため、結果を反映していない', '管理画面の同期先を設定する',
@@ -346,7 +351,12 @@ def collect(history, now, extra=None):
     # 反映点から作った改善は、本人の操作が必要なときを除き、反映点の1件として示す。
     improvements = {key: row for key, row in improvements.items()
                     if row['owner'] == 'owner' or key.replace('improvement:top-point-', 'top-point:') not in top_pages}
-    items = {**_connections(history, now), **rounds, **improvements, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
+    # 編集候補から作った改善は、公開ページの照合が終わるまで残る編集候補の1件に、今の状態を示す。
+    editorials = _editorials(history, now)
+    for key in editorials:
+        if row := improvements.pop(key.replace('editorial:', 'improvement:editorial-'), None):
+            editorials[key] = {**row, 'title': editorials[key]['title']}
+    items = {**_connections(history, now), **rounds, **improvements, **editorials, **_interviews(history, covered), **_drafts(history), **_waiting(candidates),
              **_releases(history), **_page_gaps(history, now), **top_pages, **_practices(history), **_others(history, now), **(extra or {})}
     return items, missed
 

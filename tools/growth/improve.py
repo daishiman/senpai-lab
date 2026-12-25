@@ -13,7 +13,7 @@ import unicodedata
 from knowledge import ROOT, HISTORY, save
 from aio_observations import free_name
 from ai_review import AIReviewUnavailable
-from insights import EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, SEARCH_LABELS, improvement_targets, item as recommendation_item, rank
+from insights import EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, SEARCH_LABELS, UNMEASURED, improvement_targets, item as recommendation_item, rank
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from public_language import validate_public_copy
@@ -288,9 +288,6 @@ def published_change(item, origin):
         return False
 
 
-EDITORIAL = 'editorial'
-
-
 def faq_targets(history, unpublished):
     """両AIが検収した編集候補のうち、既存FAQの回答への補足。本文の追記と同じ流れで、1件ずつ公開する。"""
     result = []
@@ -384,7 +381,7 @@ def run(origin, end, *, prepare_only=False, daily):
                 save(HISTORY / 'effects' / item.get('cycle_id', item['period_end']) / f'{end.isoformat()}.json', effect)
                 item['subsequent_observation'] = effect
             continue
-        if baseline['scope'] in (daily_top_pages.SCOPE, EDITORIAL):
+        if baseline['scope'] in UNMEASURED:
             continue  # 反映点とFAQの補足には比べる数値がない。公開ページに載ったことを、そのIDで確かめる。
         data = analysis['scopes'][baseline['scope']]
         if (date.fromisoformat(data.get('end', end.isoformat())) - timedelta(days=6)).isoformat() < published_at[:10]:
@@ -418,10 +415,6 @@ def run(origin, end, *, prepare_only=False, daily):
     unpublished = unpublished_paths(HISTORY)
     targets = [*improvement_targets(analysis['opportunities'], [*daily['signals'], *daily_top_pages.signals(HISTORY, end)], changes, end,
                                     intro=True, unpublished=unpublished), *faq_targets(HISTORY, unpublished)]
-    for target in targets:
-        # 相談ボタンの文言は本人が決める。ほかの候補は止めずに進める。
-        if target['change'] == 'cta' and target['executable']:
-            target.update(executable=False, blocked='owner')
     by_recommendation = {id(target['recommendation']): target for target in targets}
     ordered = [by_recommendation[id(row)] for row in rank([target['recommendation'] for target in targets])]
     # 選ばなかった候補と停止理由も残し、次の回へ引き継ぐ。

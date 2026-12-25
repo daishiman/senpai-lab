@@ -1117,6 +1117,7 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
     improvementRecord('2026-12-01', { effect: { scope:'aio', observation_end:'2026-12-14', observation:{ provider:'chatgpt-web', official_hit:true } } }),
     improvementRecord('2026-11-24', { effect: { scope:'aio', observation_end:'2026-12-14', observation:{ provider:'google', target_cited:false } } }),
     improvementRecord('2026-11-17', { effect:null, next_evaluation:'2026-12-08', baseline:{ scope:'top-page' }, place:'services.workflows.concern', before:{ body:'前の<b>文' }, before_display:{ title:'題名', description:'説明' }, after:{ body:'後の文' } }),
+    improvementRecord('2026-11-10', { effect:null, next_evaluation:'2026-12-01', baseline:{ scope:'editorial' }, before:{}, after:{ faq:'回答に足した一文' } }),
   ];
   const cards = page(input, 'improvements').split('<article class="improvement">').slice(1);
   assert.doesNotMatch(cards[0], /後続の更新/);
@@ -1127,6 +1128,8 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
   assert.match(cards[4], /数値では比べません（公開ページに載ったことで確かめます）/);
   assert.doesNotMatch(cards[4], /測定予定/);
   assert.match(cards[4], /変えた箇所 <code>services\.workflows\.concern<\/code>[\s\S]*<h4>変更後<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>後の文<\/dd><\/div><\/dl><h4>変更前<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>前の&lt;b&gt;文<\/dd><\/div><\/dl>/);
+  assert.match(cards[5], /数値では比べません（公開ページに載ったことで確かめます）/);
+  assert.match(cards[5], /<dt>よくある質問の補足<\/dt><dd>回答に足した一文<\/dd>/);
 });
 
 test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {
