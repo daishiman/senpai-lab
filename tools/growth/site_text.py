@@ -1,10 +1,12 @@
-"""自動の改善で書き換えてよい、site.json にある本文の文字列1つを扱う。
+"""自動の改善で変えてよい公開文と、その変え方を決める。
 
-場所は services.<サービス>.<項目> で示す。一覧にない項目（題名・大見出し・料金・契約条件・地域・連絡先・実績）と、
+site.json の本文は、場所を services.<サービス>.<項目> で示す。一覧にない項目（題名・大見出し・料金・契約条件・地域・連絡先・実績）と、
 新しい項目の追加は扱わない。
 """
+from collections import Counter
 import json
 import re
+import unicodedata
 
 FILE = 'site/src/data/site.json'
 _PAIR = r'(?:title|description)'
@@ -14,6 +16,22 @@ PLACE = re.compile(r'services\.(?P<slug>workflows|ai-adoption|training)\.(?P<ite
 # 料金は料金の欄だけで案内し、条件の抜けた金額が説明文だけで広まらないようにする。
 PRICE = re.compile('円|料金|金額|価格|費用')
 RESTRICTED = re.compile(PRICE.pattern + '|契約|実績')
+# 確認なしで公開する変更では、増やしも減らしもしない語。料金・契約条件・実績・地域・連絡先・URL・数値。
+PROTECTED = re.compile('|'.join((
+    RESTRICTED.pattern, '無料|有料|割引|税込|税抜|月額|年額|解約|返金|保証|事例|受賞|認定|満足度|成功率',
+    '北海道|青森|岩手|宮城|秋田|山形|福島|茨城|栃木|群馬|埼玉|千葉|東京|神奈川|新潟|富山|石川|福井|山梨|長野|岐阜|静岡|愛知|三重|滋賀|京都|大阪|兵庫'
+    '|奈良|和歌山|鳥取|島根|岡山|広島|山口|徳島|香川|愛媛|高知|福岡|佐賀|長崎|熊本|大分|宮崎|鹿児島|沖縄|明石|神戸|加古川|姫路',
+    r'[\u4e00-\u9fff]{1,4}(?:県|市|区|町|村)|全国|関西|近畿|オンライン|県内|市内|対応地域',
+    r'電話|メールアドレス|(?<![a-z])line(?![a-z])|連絡先|所在地|住所|[\w.+-]+@[\w.-]+|https?://[\w./?=&%#-]+|(?:[a-z0-9-]+\.)+(?:com|jp|net|org|ee|me|gle)',
+    r'[0-9][0-9,.]*|[一二三四五六七八九十百千万億]+(?:社|件|名|年|か月|ヶ月|カ月|割|倍|円|時間|週間)')))
+# 1回に書き足せる長さと文の数、途中の見出しの長さ。
+ADDITION = 120
+ADDED_SENTENCES = 2
+HEADING = 40
+
+
+class OwnerReviewRequired(ValueError):
+    """確認なしで公開してよい範囲を外れた変更。本人が決めるまで公開しない。"""
 
 
 def _strings(value, prefix):
@@ -40,6 +58,44 @@ def heading(place):
     return place.endswith('.title')
 
 
+def protected_changes(before, after):
+    """増減した、料金・契約条件・実績・地域・連絡先・URL・数値。"""
+    old, new = (Counter(PROTECTED.findall(unicodedata.normalize('NFKC', text).casefold())) for text in (before, after))
+    return sorted((old - new) + (new - old))
+
+
+def changes(item):
+    """改善の記録から、変えた項目と、その元の文・新しい文を1つずつ返す。"""
+    before, after, shown = item.get('before') or {}, item.get('after') or {}, item.get('before_display') or {}
+    for field in sorted({*before, *after}):
+        if before.get(field) == after.get(field):
+            continue
+        if field == 'faq':
+            old, new = before.get(field) or {}, after.get(field) or {}
+            yield from ((field, old.get(key, ''), new.get(key, '')) for key in sorted({*old, *new}) if old.get(key) != new.get(key))
+        else:
+            yield field, before.get(field) or shown.get(field) or '', after.get(field) or ''
+
+
+def require_automatic(item):
+    """確認なしで公開してよい変更か。文を作った直後と、公開の直前の両方で確かめる。"""
+    found = list(changes(item))
+    if not found:
+        raise ValueError('公開する変更がありません')
+    for field, before, after in found:
+        if field not in ('description', 'intro', 'body', 'faq'):
+            raise OwnerReviewRequired('題名・相談ボタンの変更は、本人の確認が必要です')
+        if field == 'body' and heading(item['place']):
+            if len(after) > HEADING:
+                raise OwnerReviewRequired(f'途中の見出しは{HEADING}文字以内にします')
+        elif field in ('body', 'faq'):
+            added = after[len(before):].strip()
+            if not after.startswith(before) or not added or len(added) > ADDITION or len(re.findall('[。！？!?]', added)) > ADDED_SENTENCES:
+                raise OwnerReviewRequired(f'自動で公開できるのは、元の文を残した{ADDED_SENTENCES}文以内・{ADDITION}文字以内の追記だけです')
+        if words := protected_changes(before, after):
+            raise OwnerReviewRequired(f'料金・契約条件・実績・地域・連絡先・数値の語が増減しています（{"、".join(words)}）')
+
+
 def _set(site, place, value):
     _, slug, *keys = place.split('.')
     target = next(service for service in site['services'] if service['slug'] == slug)
@@ -64,8 +120,11 @@ def replaced(raw, place, before, after):
 
 
 def reviewed(base, raw, item):
-    """base との違いが、検収した1つの文だけか。"""
+    """base との違いが、検収した変更だけか。場所のない記録は、ページごとの設定（説明文・冒頭文・FAQの補足）の変更。"""
     try:
-        return raw == replaced(base, item['place'], item['before']['body'], item['after']['body'])
+        if 'place' in item:
+            return raw == replaced(base, item['place'], item['before']['body'], item['after']['body'])
+        old = json.loads(base)
+        return old.get(item['path']) == item['before'] and json.loads(raw) == {**old, item['path']: item['after']}
     except (ValueError, KeyError, TypeError):
         return False

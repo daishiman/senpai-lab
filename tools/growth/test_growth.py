@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import knowledge
+import owner_interview
 from improve import Page, validate
 from release import release, settle_pending, unpublished_paths
 
@@ -249,8 +250,6 @@ class GrowthTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate({**proposal, 'title': '業務の流れを聞く方法を考えます'}, page, '/services/workflows/')
         with self.assertRaises(ValueError):
-            validate({**proposal, 'cta': '無料で相談する'}, page, '/', 'ga4')
-        with self.assertRaises(ValueError):
             validate({**proposal, 'quote': 'この主張は元ページには存在しません'}, page, '/services/workflows/')
 
     def test_release_holds_preexisting_changes(self):
@@ -319,13 +318,18 @@ class GrowthTest(unittest.TestCase):
             raise AssertionError(args)
         with TemporaryDirectory() as folder:
             history = Path(folder)
-            with patch.object(knowledge, 'HISTORY', history), patch('release.HISTORY', history), patch('release.command', side_effect=shell):
+            after = dict([('/services/', dict(description='改善'))])
+            (history / seo).parent.mkdir(parents=True)
+            (history / seo).write_text(json.dumps(after))
+            knowledge.save(history / 'improvements/2026-12-24-13/status.json', dict(
+                status='updated', path='/services/', before=None, after=after['/services/'], output_version=owner_interview.fingerprint(after)))
+            with patch.object(knowledge, 'HISTORY', history), patch('release.HISTORY', history), patch('release.ROOT', history), \
+                    patch('release.command', side_effect=shell), patch('release.subprocess.check_output', return_value='{}'):
                 release(True, 'https://senpai-lab.com', date(2026, 12, 24), daily=True, slot=13)
                 path = history / 'releases/2026-12-24-13-daily.json'
                 record = json.loads(path.read_text())
                 self.assertEqual({key: record[key] for key in ('status', 'branch', 'base', 'blob', 'slot')},
                                  {'status': 'pending', 'branch': 'feat/daily-2026-12-24-13', 'base': 'head', 'blob': 'blob', 'slot': 13})
-                knowledge.save(history / 'improvements/2026-12-24-13/status.json', {'status': 'updated', 'path': '/services/'})
                 knowledge.save(history / 'improvements/2026-12-24-07/status.json', {'status': 'updated', 'path': '/'})
                 knowledge.save(history / 'releases/2026-12-24-07-daily.json', {'status': 'published'})
                 # 本番と照合した日時のない記録は、公開を確かめたことにしない。

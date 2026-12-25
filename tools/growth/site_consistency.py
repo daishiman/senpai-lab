@@ -124,21 +124,3 @@ def passed(review, pages):
 def require_unchanged(origin, pages):
     if capture(origin) != pages:
         raise ValueError('公開ページが評価中に変更されたため整合性の再評価が必要です')
-
-
-def compare_technical_builds(before, after, origin):
-    """技術改善PRでは既存の全タイトル・概要・公開本文を前後ビルドで保存する。"""
-    def paths(dist):
-        return public_sitemap_routes(sitemap_urls((dist / 'sitemap.xml').read_bytes()), origin)
-
-    previous_paths = paths(before)
-    if not required_routes() <= previous_paths or previous_paths != paths(after):
-        raise ValueError('技術改善で公開ページの一覧が変わりました')
-    for path in sorted(previous_paths):
-        def meaning(dist):
-            page = Page((dist / path.lstrip('/') / 'index.html').read_text(encoding='utf-8'))
-            return (page.titles, page.descriptions, compact(''.join(page.public_text)),
-                    compact(''.join(page.main_text)))
-        if meaning(before) != meaning(after):
-            raise ValueError(f'{path} のタイトル・概要または公開文が技術改善で変更されました')
-    return len(previous_paths)

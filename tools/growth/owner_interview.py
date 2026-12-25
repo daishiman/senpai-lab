@@ -236,11 +236,11 @@ def set_standing(history, confirmation):
 
 
 def standing_context(history, record):
-    """追加質問のない短文改善だけに適用する。個別に判断済み・取り下げ済みの対象は、その判断を優先する。"""
+    """追加質問のない短文改善だけに適用する。相談ボタンと、個別に判断済み・取り下げ済みの対象には適用しない。"""
     standing = read(history / 'owner-interviews' / STANDING, {})
     if (standing.get('enabled') is not True or not standing.get('confirmation') or standing.get('scope') != STANDING_SCOPE
             or record.get('kind') != 'daily-copy' or record.get('status') != 'pending' or record.get('reviewed_at')
-            or record.get('questions') != QUESTIONS):
+            or record.get('questions') != QUESTIONS or record['context']['change'] == 'cta'):
         return None
     scope = {'description': STANDING_SCOPE, 'target': record['target'], 'change': record['context']['change'],
              'fields': record['context'].get('fields')}

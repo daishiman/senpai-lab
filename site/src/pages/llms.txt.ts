@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro'
 import { articlePath, articles } from '../data/articles'
+import { supplementedQuestions } from '../data/faq'
 import { canonicalUrl, policyPages, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 // 公開本文と同じデータからAIエージェント向けの参照先を案内する。
@@ -19,6 +20,7 @@ export const GET: APIRoute = () => {
     `- [事業紹介](${canonicalUrl('/about/')}): 提供内容・対応地域`,
     `- [ご相談](${canonicalUrl('/contact/')}): 相談方法・費用の目安`,
     `- [よくある質問](${canonicalUrl('/faq/')}): 各サービスの質問と回答`,
+    ...supplementedQuestions.map(entry => `  - ${entry.question} ${entry.answer}`),
     `- [活動・公開実践](${canonicalUrl('/works/')}): 地域活動・実践事例と出典`,
     `- [AI勉強会・登壇・実践活動](${canonicalUrl('/works/practice/')}): 業務の仕組みと改善、明石商工会議所でのAI勉強会・質問会、活動写真・明石じゃーなるの開催案内`,
     `- [YouTube・noteの発信](${canonicalUrl('/works/publishing/')}): 業務改善、AIの仕組みづくり、AI活用の学びと地域活動のおすすめ・新着`,

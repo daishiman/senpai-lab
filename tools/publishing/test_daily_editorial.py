@@ -333,5 +333,36 @@ class DailyEditorialTest(unittest.TestCase):
         self.assertEqual(generator.call_count, 2)
 
 
+    def test_existing_faq_is_published_automatically_and_new_faq_waits_for_the_owner(self):
+        existing = {**self.proposal, 'path': '/services/workflows/', 'heading': '', 'decision': 'existing_faq', 'faq_id': 'scope',
+                    'question': self.pages['/services/workflows/']['faq'][0]['question']}
+        new = {**existing, 'decision': 'new_faq', 'faq_id': '', 'question': '自動化の前にどのような条件を揃えますか？', 'faq_reason': '相談前に短く確認したい具体的な疑問。'}
+        details = [self.run_review(self.folder / name, generator=self.generator(proposal))['detail'] for name, proposal in (('existing', existing), ('new', new))]
+        self.assertIn('自動で公開', details[0])
+        self.assertIn('本人の確認が必要です', details[1])
+
+    def test_published_supplement_closes_only_the_reviewed_candidate(self):
+        import open_items
+        history, verified = self.folder / 'history', '2026-12-24T07:40:00+09:00'
+        path = history / 'search-cycle/2026-12-23/editorial/status.json'
+        path.parent.mkdir(parents=True)
+        ready = {'status': 'ready', 'input_version': 'v', 'observed_at': '2026-12-23T19:00:00+09:00', 'detail': '検収済み'}
+        path.write_text(json.dumps(ready))
+        baseline = {'editorial_observed_on': '2026-12-23', 'input_version': 'v', 'question': 'どんな仕事？', 'faq_id': 'scope'}
+        item = {'path': '/services/workflows/', 'after': {'faq': {'scope': '補足します。'}}, 'baseline': baseline}
+        now = editorial.datetime.fromisoformat(verified)
+        self.assertIn('editorial:2026-12-23', open_items._editorials(history, now))
+        for other in ({**item, 'baseline': None}, {**item, 'baseline': {**baseline, 'input_version': 'old'}}, {**item, 'baseline': {**baseline, 'editorial_observed_on': '2026-12-22'}}):
+            editorial.complete_supplement(history, other, 'https://senpai-lab.com', verified)
+            self.assertEqual(json.loads(path.read_text()), ready)
+        for _ in range(2):
+            editorial.complete_supplement(history, item, 'https://senpai-lab.com', verified)
+            saved = json.loads(path.read_text())
+            self.assertEqual((saved['status'], saved['published_text'], saved['verified_at']), ('published', '補足します。', verified))
+        self.assertEqual(open_items._editorials(history, now), {})
+        action, = (history / 'operations').glob('*.json')
+        self.assertEqual(json.loads(action.read_text())['editorial_status'], 'published')
+
+
 if __name__ == '__main__':
     unittest.main()

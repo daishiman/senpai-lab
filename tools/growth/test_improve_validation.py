@@ -42,11 +42,11 @@ class ImproveValidationTests(unittest.TestCase):
         proposal = dict(self.proposal, title='明石・兵庫のAI業務効率化支援',
                         description='明石と兵庫の企業の業務効率化を支援し、日々の仕事の手順を整理して改善を進めます。',
                         quote='明石・兵庫の企業のAI業務効率化を支援')
-        self.assertEqual(set(improve.validate(proposal, home, '/', 'overall')), {'description'})
+        self.assertEqual(set(improve.validate(proposal, home, '/')), {'description'})
         with self.assertRaises(ValueError):
-            improve.validate(dict(proposal, intro='冒頭の説明'), home, '/', 'overall')
+            improve.validate(dict(proposal, intro='冒頭の説明'), home, '/')
         with self.assertRaises(ValueError):
-            improve.validate(dict(proposal, title='明石・兵庫の企業に向けたAI研修'), home, '/', 'overall')
+            improve.validate(dict(proposal, title='明石・兵庫の企業に向けたAI研修'), home, '/')
 
 
 if __name__ == '__main__':

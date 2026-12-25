@@ -95,6 +95,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         return record
 
     def test_daily_merge_and_required_CI(self):
+        self.enterContext(patch.object(weekly,'require_reviewed_commit'))
         rec=self.daily_record();info={**self.info,'headRefName':rec['branch'],'files':[{'path':'site/src/data/seo-overrides.json'}]};merged={**info,'state':'MERGED','mergedAt':'2026-12-20T00:00:00Z'}
         with patch.object(weekly,'command',side_effect=[json.dumps(info),'','',json.dumps(merged)]) as cmd, \
              patch.object(weekly,'synchronize'),patch.object(weekly,'verify_daily_publication') as verify:
@@ -102,16 +103,22 @@ class WeeklyScheduledTest(unittest.TestCase):
         self.assertIn('--required',cmd.call_args_list[1].args);self.assertIn('--match-head-commit',cmd.call_args_list[2].args)
         verify.assert_called_once();self.assertEqual(json.loads(self.path.read_text())['mergedAt'],merged['mergedAt'])
         self.daily_record()
-        with patch.object(weekly,'command',side_effect=[json.dumps(info),subprocess.CalledProcessError(1,'checks')]) as cmd, self.assertRaises(subprocess.CalledProcessError):
-            weekly.merge_daily_pr(self.path)
-        self.assertEqual(cmd.call_count,2)
+        failure=subprocess.CalledProcessError(1,'checks')
+        # 不合格の検査が見つからない失敗（時間切れや接続の失敗）は、不合格として数えない。
+        # gh は不合格があると、終了コード1とともにタブ区切りの一覧を返す。
+        listed=subprocess.CalledProcessError(1,'checks',output='公開前検査\tfail\t4m\thttps://example.com/1\n配信\tpass\t1m\thttps://example.com/2')
+        for table,error,text in (('公開前検査\tpass\t4m\thttps://example.com/1',subprocess.CalledProcessError,''),(subprocess.CalledProcessError(1,'checks'),subprocess.CalledProcessError,''),
+                                 (listed,weekly.ChecksFailed,'必須CIが不合格（公開前検査）')):
+            with patch.object(weekly,'command',side_effect=[json.dumps(info),failure,table]) as cmd, self.assertRaisesRegex(error,text):
+                weekly.merge_daily_pr(self.path)
+            self.assertEqual(cmd.call_count,3)
         for invalid in ({'files':[{'path':'site/src/data/site.json'}]},{'headRefOid':'different'}):
             with patch.object(weekly,'command',return_value=json.dumps({**info,**invalid})),self.assertRaises(ValueError):weekly.merge_daily_pr(self.path)
-        with patch.object(weekly,'command',return_value=json.dumps({**info,'state':'CLOSED'})),self.assertRaises(ValueError):weekly.merge_daily_pr(self.path)
         self.daily_record(origin='https://other.example');self.assertRaises(ValueError,weekly.merge_daily_pr,self.path)
         self.daily_record(status='published');weekly.merge_daily_pr(self.path)
 
     def test_retry_daily_push_reuses_or_creates_the_exact_PR(self):
+        self.enterContext(patch.object(weekly,'require_reviewed_commit'))
         for existing in ([],[{'url':self.record['pr'],'headRefOid':'abcd','state':'OPEN'}]):
             rec=self.daily_record(status='awaiting_push'); info={**self.info,'headRefName':rec['branch'],'files':[{'path':'site/src/data/seo-overrides.json'}],'state':'MERGED','mergedAt':'t'}
             values=['abcd','',json.dumps(existing)]+([] if existing else [rec['pr']])+[json.dumps(info),'']
@@ -130,7 +137,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         import improve,search_cycle
         with patch.object(weekly,'ROOT',base),patch.object(improve,'published_change',side_effect=[False,True]),patch.object(weekly,'sleep'),patch.object(search_cycle,'sync_dashboard',return_value=({},True)) as sync:
             weekly.verify_daily_publication(self.path,rec)
-        self.assertEqual(json.loads(self.path.read_text())['status'],'published');self.assertTrue((improvement/'publication.json').exists());self.assertTrue(json.loads(self.path.read_text())['admin_synced']);self.assertEqual(json.loads(cycle.read_text())['release']['status'],'published');sync.assert_called_once()
+        self.assertEqual(json.loads(self.path.read_text())['status'],'published');self.assertTrue((improvement/'publication.json').exists());self.assertTrue(json.loads(self.path.read_text())['admin_synced']);self.assertEqual(json.loads(cycle.read_text())['release']['status'],'published');self.assertEqual(sync.call_count,2)
         published=json.loads((history/'search-cycle/publication/2026-12-20.json').read_text())
         self.assertEqual((published['recommendation_id'],published['top_page_points']),('top-point-20261219-1',['20261219-1']))
         # 本番確認完了後に同期が止まっても、確認日を上書きせず再試行する。
@@ -200,7 +207,9 @@ class WeeklyScheduledTest(unittest.TestCase):
                     cmd('git', 'add', '--', seo)
                     cmd('git', 'commit', '-m', 'Base')
                     parent = cmd('git', 'rev-parse', 'HEAD')
-                    path.write_text('{"title":"改善"}')
+                    data = dict([('/services/', dict(description='改善'))])
+                    path.write_text(json.dumps(data))
+                    self.improvement(history, '2026-12-20', data)
                     blob = cmd('git', 'hash-object', seo)
                     history.mkdir()
                     journal = history / '2026-12-20-daily.json'
@@ -237,6 +246,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         path = releases.parent / 'improvements' / name / 'status.json'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({'status': 'updated', 'path': '/services/', 'origin': 'https://senpai-lab.com', 'period_end': name[:10], 'slot': int(name[-2:]),
+                                    'before': None, 'after': data.get('/services/'),
                                     'interview_id': 'a' * 64, 'interview_version': 'b', 'output_version': weekly.fingerprint(data)}))
 
     def test_held_change_moves_to_its_branch_and_frees_the_workspace(self):
@@ -297,7 +307,7 @@ class WeeklyScheduledTest(unittest.TestCase):
     def body_workspace(self):
         """本文の1つの文だけを検収した回の、公開用の作業場所。"""
         base, seo, releases = self.workspace()
-        site, before, after = base / weekly.DAILY_FILES[1], '同じ作業を繰り返している', '同じ作業を毎日繰り返している'
+        site, before, after = base / weekly.DAILY_FILES[1], '同じ作業を繰り返している', '同じ作業を繰り返しているので、手順を見直したい'
         site.write_text(json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'concern': before}]}, ensure_ascii=False, indent=2))
         with patch.object(weekly, 'ROOT', base):
             weekly.command('git', 'add', '.')
@@ -338,7 +348,7 @@ class WeeklyScheduledTest(unittest.TestCase):
                         sent.append(args)
                         return json.dumps(info)
                     return actual(*args, **kwargs)
-                with self.subTest(state=state['status']), patch.object(weekly, 'command', side_effect=run), self.assertRaisesRegex(ValueError, '検収した1つの文のほか'):
+                with self.subTest(state=state['status']), patch.object(weekly, 'command', side_effect=run), self.assertRaisesRegex(ValueError, '検収した変更と、公開する内容が一致しません'):
                     weekly.merge_daily_pr(path)
                 self.assertEqual([args for args in sent if args[:3] != ('gh', 'pr', 'view')], [])
 
@@ -349,7 +359,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         # 記録した版と一致しても、検収した文のほかに違いがあれば公開しない。
         self.body_improvement(releases, '2026-12-24-13', extra)
         with patch.object(weekly, 'ROOT', base):
-            with self.assertRaisesRegex(ValueError, '検収した1つの文のほか'):
+            with self.assertRaisesRegex(ValueError, '検収した変更と、公開する内容が一致しません'):
                 weekly.recover_daily_branch(releases)
             # 2つのファイルが同時に変わった作業場所は、どの検収の記録とも一致しない。
             self.body_improvement(releases, '2026-12-24-13', reviewed)

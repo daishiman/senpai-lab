@@ -16,6 +16,7 @@ from release import publication
 
 FILE = 'open-items.json'
 SYNC_FILE = 'sync.json'
+WORKSPACE_FILE = 'search-cycle/workspace.json'
 # 判断の結論が出た状態。独立した評価での不合格も結論に含める。failed と pending は結論ではない。
 DONE = ('updated', 'skipped', 'rejected')
 OWNERS = {'auto': '自動で継続', 'owner': '本人の操作待ち', 'wait': '時期・観測待ち', 'manual': '手動対応の候補'}
@@ -243,6 +244,12 @@ def _others(history, now):
     if latest.get('status') == '失敗':
         result['sync'] = entry('auto', '管理画面への反映', '最後の反映に失敗した', '次の実行で、検索と評価を繰り返さずに反映だけをやり直す',
                                reason='failed', evidence_at=latest['date'])
+    workspace = _read(history / WORKSPACE_FILE, {})
+    if workspace.get('status') == 'blocked':
+        result['workspace'] = entry('manual', '作業場所に出どころ不明の変更があり反映が止まっている',
+                                    f'{workspace["detail"]}（{"、".join(workspace["changes"]) or "変更なし"}）',
+                                    '公開用の作業場所の変更を確かめ、必要な内容を別の場所へ残してから元に戻す',
+                                    reason='unknown-change', evidence_at=workspace['recorded_at'])
     return result
 
 
@@ -347,6 +354,8 @@ def _resolution(history, key, now):
         return 'done' if any(row['id'] == name and row['state'] == 'done' for row in search_practices.points(history)) else 'withdrawn'
     if kind == 'sync':
         return 'done' if latest_sync(history).get('status') == '成功' else 'withdrawn'
+    if kind == 'workspace':
+        return 'done'
     if kind == 'editorial':
         # 日付のない古い項目は、日付ごとの項目が引き継ぐ。
         status = _read(history / 'search-cycle' / name / 'editorial/status.json', {}).get('status') if name else 'pending'

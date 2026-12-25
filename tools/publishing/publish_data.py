@@ -1,6 +1,7 @@
 """信頼済みのデータ更新を、検査済みのプレビューに反映する共通処理。"""
 
 import fcntl
+from hashlib import sha256
 from importlib.util import find_spec
 import json
 from pathlib import Path
@@ -11,7 +12,14 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
-from monitor_common import PRIVATE, atomic_write
+from monitor_common import PRIVATE, atomic_write, write_json
+
+# 書き換える前に残す記録。強制停止で残った変更を、次の実行が自分の書きかけだと確かめるために使う。
+PREPARING = 'site-update.json'
+
+
+def text_version(text):
+    return sha256(text.encode('utf-8')).hexdigest()
 
 
 def browser_python():
@@ -33,6 +41,8 @@ def _publish_data(data_path, previous, candidate, report_dir):
     if json.loads(data_path.read_text()) != previous:
         raise ValueError('反映対象のデータが変更されました')
     original = data_path.read_text()
+    write_json(PRIVATE / PREPARING, {'checkout': str(ROOT), 'file': str(data_path.relative_to(ROOT)),
+                                     'base': text_version(original), 'candidate': text_version(candidate)})
     atomic_write(data_path, candidate)
     try:
         with TemporaryDirectory(prefix='.site-build-', dir=ROOT / 'site') as directory:
@@ -73,3 +83,25 @@ def _publish_data(data_path, previous, candidate, report_dir):
         if data_path.read_text() == candidate:
             atomic_write(data_path, original)
         raise
+
+
+def restore_interrupted(root, private, file, committed):
+    """書きかけの記録と完全に一致する変更だけを、元の内容へ戻す。戻したときだけ True。
+
+    committed は、コミット済みの内容を返す関数。どれか1つでも一致しなければ、人の作業かもしれないため触らない。
+    別の処理が書き換えている途中なら、戻さずに BlockingIOError とする。
+    """
+    if not (private / PREPARING).is_file():
+        return False
+    with (private / 'site-update.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            record = json.loads((private / PREPARING).read_text(encoding='utf-8'))
+            path, original = root / file, committed(file)
+            same = ((record['checkout'], record['file']) == (str(root), file) and record['candidate'] == text_version(path.read_text(encoding='utf-8'))
+                    and record['base'] == text_version(original))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return False
+        if same:
+            atomic_write(path, original)
+        return same
