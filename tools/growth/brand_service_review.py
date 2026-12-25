@@ -614,20 +614,20 @@ def summary(history, day, root):
 
 
 def _handled(history):
-    """過ぎた日の回答の改善点を、その後に扱い終えたかを答える関数を返す。評価した後に同じページの公開があれば終えている。
-    同じ施策の公開・見送り・不合格は、その判断に渡した説明不足（finding_ids）だけを終える。渡した範囲の記録がない過去の判断は、判断より前の回答をすべて終えたとみなす。公開せずに終わった変更は数えない。"""
+    """過ぎた日の回答の改善点を、その後に扱い終えたかを答える関数を返す。同じ施策の公開・見送り・不合格が、その判断に渡した説明不足（finding_ids）だけを終える。
+    渡した範囲の記録がない過去の判断は、判断より前に評価まで終わっていた説明不足だけを終えたとみなす。公開せずに終わった変更は数えない。"""
     from connection_state import moment
     from insights import recommendation_id
     from open_items import improvement_records, published_records
     live, concluded = published_records(history), []
     for name, row in improvement_records(history).items():
         if (at := moment(row.get('recorded_at'))) and (name in live or row.get('status') in ('skipped', 'rejected')):
-            concluded.append((row.get('recommendation_id'), row.get('path') if name in live else None, at, row.get('finding_ids')))
+            concluded.append((row.get('recommendation_id'), at, row.get('finding_ids')))
 
-    def handled(candidate, finding, observed_at, reviewed_at):
-        identifier, observed, reviewed = recommendation_id(candidate), moment(observed_at), moment(reviewed_at)
-        return any(name == identifier and (observed is None or at > observed if judged is None else finding in judged)
-                   or path == candidate['path'] and at > reviewed for name, path, at, judged in concluded)
+    def handled(candidate, finding, reviewed_at):
+        identifier, reviewed = recommendation_id(candidate), moment(reviewed_at)
+        return any(name == identifier and (reviewed is not None and at > reviewed if judged is None else finding in judged)
+                   for name, at, judged in concluded)
     return handled
 
 
@@ -676,7 +676,7 @@ def _add_candidates(by_path, history, day, report, observations, handled=None):
                 'purpose': purpose, 'reason': '指名回答の説明不足・誤りを公式情報と照合',
                 'observations': [], 'brand_description_findings': [], 'finding_ids': [], 'combined': {}}
             finding = {'observation_id': entry['observation_id'], 'basis_version': report.get('basis_version'), 'field': check['field']}
-            if handled and (purpose != 'brand-description' or handled(candidate, finding, entry.get('observed_at'), report['reviewed_at'])):
+            if handled and (purpose != 'brand-description' or handled(candidate, finding, report.get('reviewed_at'))):
                 continue
             candidate = by_path.setdefault((path, purpose), candidate)
             candidate['brand_description_findings'].append(check)

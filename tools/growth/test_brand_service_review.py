@@ -156,18 +156,18 @@ class BrandReviewTest(unittest.TestCase):
         # (改善の記録, 公開の終わり方, 候補に残るか)
         cases = {'見送り': (dict(status='skipped'), None, False), '不合格': (dict(status='rejected'), None, False), '公開を始めた': (dict(status='updated'), None, False),
                  '公開せずに終了': (dict(status='updated'), 'pull_request_closed', True), '処理の失敗': (dict(status='failed'), None, True),
-                 '回答より前の見送り': (dict(status='skipped', recorded_at='2026-12-21T12:59:59+09:00'), None, True),
-                 '回答と同時刻の見送り': (dict(status='skipped', recorded_at=answered), None, True),
-                 '回答の直後の見送り': (dict(status='skipped', recorded_at='2026-12-21T13:00:01+09:00'), None, False),
+                 '評価の直後の見送り': (dict(status='skipped', recorded_at='2026-12-21T20:00:01+09:00'), None, False),
+                 # 見た範囲が分からない過去の判断は、その後に評価した説明不足を終えない。
+                 '回答の後で、評価より前の見送り': (dict(status='skipped', recorded_at='2026-12-21T19:59:59+09:00'), None, True),
+                 '評価と同時刻の不合格': (dict(status='rejected', recorded_at=judged), None, True),
+                 '回答の後で、評価より前の公開': (dict(status='updated', recorded_at='2026-12-21T13:00:01+09:00'), None, True),
                  'この説明不足を見た見送り': (dict(status='skipped', finding_ids=[seen]), None, False),
                  'この説明不足を見た公開': (dict(status='updated', finding_ids=[seen], recorded_at=judged), None, False),
                  '別の回答だけを見た見送り': (dict(status='skipped', finding_ids=[{**seen, 'observation_id': 'x'}]), None, True),
                  '別の項目だけを見た不合格': (dict(status='rejected', finding_ids=[{**seen, 'field': 'training'}]), None, True),
                  '別の基準の評価を見た見送り': (dict(status='skipped', finding_ids=[{**seen, 'basis_version': 'x'}]), None, True),
                  '別の回答だけを見て、評価より前に公開': (dict(status='updated', finding_ids=[{**seen, 'observation_id': 'x'}], recorded_at='2026-12-21T19:59:59+09:00'), None, True),
-                 '別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1'), None, False),
-                 '評価より前に、別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1', recorded_at='2026-12-21T19:59:59+09:00'), None, True),
-                 '評価と同時刻に、別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1', recorded_at=judged), None, True),
+                 '別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1'), None, True),
                  '別の施策の見送り': (dict(status='skipped', recommendation_id='ctr-1'), None, True)}
         for name, (fields, ended, stays) in cases.items():
             with self.subTest(name):

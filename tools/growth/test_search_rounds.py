@@ -1083,6 +1083,40 @@ class SearchRoundsTest(unittest.TestCase):
         write_json(broken / 'status.json', ['x'])
         self.assertEqual(len(r.summarize(self.history, ORIGIN, day)['runs']), 1)
 
+    def test_a_result_without_a_title_keeps_its_rank_and_does_not_stop_the_candidates(self):
+        day, sids = date(2026, 12, 23), ('S041', 'S103')
+        ready = {ORIGIN + self.web[sid]['照合先']: '2026-12-18T00:00:00+09:00' for sid in sids}
+        def put(slot, sid, **first):
+            folder = r.folder_for(self.history, day, slot)
+            folder.mkdir(parents=True, exist_ok=True)
+            at = f'{day}T{slot:02d}:05:00+09:00'
+            write_json(folder / 'status.json', {'origin': ORIGIN, 'date': str(day), 'slot': slot, 'status': 'ok', 'started_at': at, 'plan_version': 'old', 'questions': [], 'providers': [],
+                                                'web_queries': list(sids), 'web_provider_queries': {'bing': list(sids)}})
+            links = [{'title': f'{name}社', 'url': f'https://{name.lower()}.example/'} for name in 'AB']
+            record = r.web_result(sid, self.web[sid]['検索語'], 'bing', links, ORIGIN, at)
+            record['results'][0] = {key: value for key, value in {**record['results'][0], **first}.items() if value != 'なし'}
+            write_json(folder / f'bing-{sid}.json', {**record, 'search_context': {**neutral_context(), 'personalization': 'fresh-session'}})
+        def found():
+            summary = r.summarize(self.history, ORIGIN, day)
+            seen = [run['providers'][0]['observed'] for run in summary['runs']]
+            return seen, {row['question_id']: row['observations'][-1] for row in r.daily_candidates(self.history, ORIGIN, day, {}, ready)}
+        for slot in (7, 13):
+            for sid in sids:
+                put(slot, sid)
+        self.assertEqual((found()[0], set(found()[1])), ([2, 2], set(sids)))
+        for title in (None, 'なし', ''):
+            with self.subTest(title):
+                put(13, 'S041', title=title)
+                seen, rows = found()
+                self.assertEqual((seen, set(rows)), ([2, 2], set(sids)))
+                self.assertEqual((rows['S041']['answer'], rows['S041']['result_count']), ('検索結果の冒頭: 、B社', 2))
+        # 題名の型が違う記録は欠測にし、ほかの検索語の候補は残す。
+        for title in (0, 1, False, [], ['A社'], {}):
+            with self.subTest(title):
+                put(13, 'S041', title=title)
+                seen, rows = found()
+                self.assertEqual((seen, set(rows)), ([2, 1], {'S103'}))
+
     def test_results_version_follows_the_answer_and_listing_but_not_later_reviews(self):
         day = date(2026, 12, 23)
         folder = r.folder_for(self.history, day, 7)

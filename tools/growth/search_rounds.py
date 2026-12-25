@@ -206,15 +206,17 @@ def read(path, default=None):
 
 
 def saved_record(path, *, web):
-    """保存済みの検索1件を読む。辞書でない、質問文・検索語が空など形が違うものは、記録なし（欠測）としてNoneを返す。"""
+    """保存済みの検索1件を読む。辞書でない、質問文・検索語が空など形が違うものは、記録なし（欠測）としてNoneを返す。結果に題名がないだけなら、空の題名として読む。"""
     record = read(path)
     required = ('query_id', 'query', 'observed_at') if web else ('質問ID', '質問')
     if (not isinstance(record, dict) or not all(isinstance(record.get(key), str) and record[key].strip() for key in required)
             or not isinstance(record.get('search_context') or {}, dict) or not isinstance(record.get('取得終了') or '', str)):
         return None
-    if web and not (isinstance(record.get('results'), list) and all(
-            isinstance(item, dict) and isinstance(item.get('url'), str) and isinstance(item.get('title') or '', str) for item in record['results'])):
-        return None
+    if web:
+        if not (isinstance(record.get('results'), list) and all(
+                isinstance(item, dict) and isinstance(item.get('url'), str) and isinstance(item.get('title'), (str, type(None))) for item in record['results'])):
+            return None
+        record['results'] = [{**item, 'title': ''} if item.get('title', '') is None else item for item in record['results']]
     return record
 
 
@@ -518,7 +520,7 @@ def observed_web_record(path, row):
             and record['query_id'] == row['検索ID'] and record['query'] == row.get('検索語', record['query'])
             and record['results']
             # 題名がすべて空のBingの記録は、結果が画面に表示されていない（2026-12-23・24）。掲載なしの根拠にしない。
-            and (not is_bing or any((item.get('title') or '').strip() for item in record['results']))
+            and (not is_bing or any(item.get('title', '').strip() for item in record['results']))
             and (record.get('official_link_observed') is True
                  or not any(unresolved_link(item['url']) for item in record['results']))):
         return record
