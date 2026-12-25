@@ -328,6 +328,25 @@ class EditorialMain(HTMLParser):
                 block['text'].append(data)
 
 
+def faq_answer_blocks(html, text, *, identifier='', question=''):
+    """よくある質問の回答に text が載った区画。読者が開く回答と、構造化データ（FAQPage）の同じ質問の回答の両方にあるときだけ返す。
+    identifier と question は、対象の質問のうち分かっているものを渡す。"""
+    from public_checks import Page
+    from site_consistency import compact
+    expected, found = compact(text), []
+    blocks = [block for block in EditorialMain(html).blocks if block['tag'] == 'details' and expected in compact(''.join(block['text']))]
+    for entity in Page(html).entities:
+        if not isinstance(entity, dict) or entity.get('@type') != 'FAQPage':
+            continue
+        for entry in entity.get('mainEntity', []):
+            if not isinstance(entry, dict) or not isinstance(entry.get('name'), str) or (question and entry['name'] != question):
+                continue
+            own = entry.get('@id', '').partition('#faq-')[2]
+            if own and (not identifier or own == identifier) and expected in compact(entry.get('acceptedAnswer', {}).get('text', '')):
+                found += [block for block in blocks if block['id'] == 'faq-' + own and compact(entry['name']) in compact(''.join(block['text']))]
+    return found
+
+
 def editorial_content_matches(html, origin, target, proposal, keys):
     from public_checks import Page
     from reconcile import post_key
@@ -336,25 +355,14 @@ def editorial_content_matches(html, origin, target, proposal, keys):
     page = Page(html)
     if page.canonicals != [origin + target] or expected not in compact(''.join(page.main_text)):
         return False
-    blocks = [block for block in EditorialMain(html).blocks if expected in compact(''.join(block['text']))]
 
     def source_links(block):
         return keys <= {post_key(url) for url in block['links']}
 
     if proposal['decision'] in ('existing_faq', 'new_faq'):
-        for entity in page.entities:
-            if not isinstance(entity, dict) or entity.get('@type') != 'FAQPage':
-                continue
-            for question in entity.get('mainEntity', []):
-                if not isinstance(question, dict) or question.get('name') != proposal.get('question'):
-                    continue
-                identifier = question.get('@id', '').partition('#faq-')[2]
-                if (not identifier or (proposal.get('faq_id') and identifier != proposal['faq_id'])
-                        or expected not in compact(question.get('acceptedAnswer', {}).get('text', ''))):
-                    continue
-                return any(block['tag'] == 'details' and block['id'] == 'faq-' + identifier and source_links(block)
-                           and compact(proposal['question']) in compact(''.join(block['text'])) for block in blocks)
-        return False
+        return bool(proposal.get('question')) and any(map(source_links, faq_answer_blocks(
+            html, proposal['proposal'], identifier=proposal.get('faq_id'), question=proposal['question'])))
+    blocks = [block for block in EditorialMain(html).blocks if expected in compact(''.join(block['text']))]
     specific = [block for block in blocks if block['tag'] == 'section']
     # 記事の節が一致する場合は、その節内の原典リンクが必要。本文外や別の節のリンクを流用しない。
     if specific:
@@ -525,16 +533,25 @@ def review_publications(history, private, origin, now, snapshot, analysis, signa
     version = result.get('input_version', '')
     version = version if re.fullmatch(r'[0-9a-f]{64}', version or '') else 'unversioned'
     # 検討を終えた補足を、公開待ちとして出し直さない。
-    if not (result['status'] == 'ready' and open_items.editorial_closed(now.date().isoformat(), result, open_items.editorial_actions(history))):
+    if not (result['status'] == 'ready' and open_items.editorial_closed(history, now.date().isoformat(), result, open_items.editorial_actions(history))):
         save(history / 'operations' / f'action-{now.date().isoformat()}-daily-publication-review-{version}.json', action)
     return result
+
+
+def rounds_to_judge(history, now, rows):
+    """rows のうち、評価の入力に使う回。今日の回と、まだどの評価にも使っていない過ぎた回。"""
+    waiting = {(str(day), slot) for day, slot in open_items.unjudged_rounds(history, now)}
+    return [row for row in rows if row['date'] == str(now.date()) or (row['date'], row['slot']) in waiting]
 
 
 def evaluate_service_answers(root, history, origin, now, config):
     from aio_observations import questions
     identifier = brand_service_review.QUESTION_ID
     records = []
-    for folder, status in round_records(history, origin, now.date(), days=1):
+    rounds = {(status['date'], status['slot']): (folder, status) for folder, status in round_records(history, origin, now.date(), days=open_items.RECENT_DAYS + 1)}
+    # 改善候補には今日の回答を先に使う。
+    for chosen in sorted(rounds_to_judge(history, now, [status for _, status in rounds.values()]), key=lambda row: row['date'], reverse=True):
+        folder, status = rounds[chosen['date'], chosen['slot']]
         for provider, qids in status.get('provider_questions', {name: status.get('questions', []) for name in status.get('providers', [])}).items():
             if identifier in qids:
                 record = read(folder / f'{provider}-{identifier}.json')
@@ -551,6 +568,8 @@ def evaluate_service_answers(root, history, origin, now, config):
 
 
 def save_cycle_status(history, day, payload, slot=None):
+    """回の評価・公開の結果を保存する。管理画面へ送るまでに止まっても次の実行が送れるよう、先に未同期と記録する。"""
+    open_items.record_sync(history, datetime.now(JST), False)
     folder = cycle_folder(history, day, slot)
     save(folder / 'status.json', payload)
     if slot is not None:
@@ -656,10 +675,10 @@ def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_
         save_cycle_status(history, day, prior, slot)
         return prior
     observed = summarize(history, origin, day, root)
-    today_runs = [row for row in observed['runs'] if row['date'] == day.isoformat()]
-    # 施策判断の証跡は非公開。公開文章生成には公開済みの根拠だけを渡す。
+    judged_runs = rounds_to_judge(history, now, observed['runs'])
+    # 施策判断の証跡は非公開。公開文章生成には公開済みの根拠だけを渡す。rounds は、判断の入力に使った回。
     payload = {'origin': origin, 'date': day.isoformat(), 'started_at': now.isoformat(),
-               'rounds': [{k: row.get(k) for k in ('slot','status','detail','providers','mode','version')} for row in today_runs],
+               'rounds': [{k: row.get(k) for k in ('date','slot','status','detail','providers','mode','version')} for row in judged_runs],
                'planned_rounds': len(search_hours(day)), 'search_candidates': [{k:r[k] for k in ('path','scope','question_id','reason','combined')} for r in signals],
                'analytics_candidates': analysis.get('opportunities', []),
                'metrics': aggregate_metrics(analysis, '/'),
@@ -674,7 +693,7 @@ def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_
     payload['official_practices'] = [{key: value for key, value in row.items() if key != 'excerpt'} for row in practices]
     save_cycle_status(history, day, payload, slot)
     clean, both = clean_start(), both_ready(config)
-    version = observed_version(today_runs, day, slot)
+    version = observed_version(judged_runs, day, slot)
     # 出典や正本の評価、見た目の検収、直近の更新待ちは従来と同じ処理を使う。
     # 公開データの書き換えと見送りの確定は、作業場所に未処理の変更がなく、両方のAIを使える回だけ。評価はどの回でも進める。
     hold = ('公開用の作業場所に未処理の変更があるため、反映の判断を待ちます。' if not clean
@@ -737,12 +756,10 @@ def sync_dashboard(root, history, private, origin, now, *, do_sync=True):
     configured = [name for name,key in (('GA4','ga_property'), ('Search Console','search_property')) if config.get(key)]
     end = now.astimezone(ZoneInfo('America/Los_Angeles')).date() - timedelta(days=3)
     ga_end = now.date() - timedelta(days=1)
-    refresh_progress(root, history, origin, now)
-    target = private / 'admin-analytics.json'
-    unset = do_sync and not target.exists()
+    progress = refresh_progress(root, history, origin, now)
     if do_sync:
-        # 途中で止まっても失敗として残し、次の実行で同期だけをやり直す。同期先が未設定の間も、終わったことにしない。
-        open_items.record_sync(history, now, False, reason='unset' if unset else None)
+        # 途中で止まっても、次の実行で同期だけをやり直す。
+        open_items.record_sync(history, now, False)
     analysis = analyze(origin, end, ga_end)
     try:
         insight = build(origin, end, analysis, configured=configured, private=private, ga_end=ga_end,
@@ -751,10 +768,8 @@ def sync_dashboard(root, history, private, origin, now, *, do_sync=True):
         print(f'施策の統合に失敗しました（{type(error).__name__}）。集計記録は保持します。', file=sys.stderr, flush=True)
         insight = None
     collected = read(history / 'collection' / f'{now.date().isoformat()}.json', {}) or {}
-    synchronized = sync(target, root, origin, now, analysis, configured,
-                        bool(collected.get('exit_code')), insight) if do_sync else None
-    if unset:
-        print('管理画面の同期先が未設定のため、同期は終わっていません。', file=sys.stderr, flush=True)
+    synchronized = sync(private / 'admin-analytics.json', root, origin, now, analysis, configured, bool(collected.get('exit_code')), insight,
+                        history=history, progressed=progress is not None) if do_sync else None
     return analysis, bool(synchronized) if do_sync else None
 
 

@@ -77,14 +77,19 @@ def current(day, runs, rows, *, rank):
 
 def _policy(entry, candidates, results):
     """今後どうするか。判断の状態・候補の停止理由・取得できなかった媒体から決める。"""
+    from insights import UNMEASURED
     from open_items import WAITING
     from search_rounds import JUDGMENT_DAYS
     status, path = entry.get('status'), 'トップページ' if entry.get('path') == '/' else entry.get('path')
     lines = []
     if status == 'updated':
         state = entry['publication']['state']
+        # 数値で比べない変更は、公開ページへの掲載を確かめたら終える。
         lines.append(f'{path or "対象ページ"} の変更は公開せずに終えた。次の回で候補を選び直す。' if state == 'withdrawn' else
-                     f'{path or "対象ページ"} の変更後も同じ質問・検索語の観測を続け、{entry.get("next_evaluation") or "次の評価日"} に効果を確かめる。')
+                     f'{path or "対象ページ"} の変更後も同じ質問・検索語の観測を続け、{entry.get("next_evaluation") or "次の評価日"} に効果を確かめる。'
+                     if entry.get('scope') not in UNMEASURED else
+                     f'{path or "対象ページ"} への掲載を確かめた。数値では比べない変更のため、この変更の確認はここで終える。' if state == 'verified' else
+                     f'{path or "対象ページ"} への掲載を確かめたら、この変更の確認を終える。数値では比べない。')
         if state == 'waiting':
             lines.append('公開が終わったことを確認できていないため、公開と本番の照合を次の実行で再開する。')
     elif status in ('skipped', 'rejected') and entry.get('recommendation_id'):
@@ -123,7 +128,8 @@ def build(history, day, runs, rows, *, read, rank):
                 continue
             # 公開は判断の後に進むため、判断時の写しではなく最新の公開記録を使う。
             released = read(history / 'releases' / f'{cycle_key(current, slot)}-daily.json', {}) or entry.get('release') or {}
-            entry = {**entry, 'release': {key: released.get(key) for key in ('status', 'detail')} if released else None,
+            improvement = read(history / 'improvements' / cycle_key(current, slot) / 'status.json', {}) or {}
+            entry = {**entry, 'scope': (improvement.get('baseline') or {}).get('scope'), 'release': {key: released.get(key) for key in ('status', 'detail')} if released else None,
                      'publication': publication(history, cycle_key(current, slot), entry)}
             candidates = read(history / 'improvements' / cycle_key(current, slot) / 'candidates.json', {}) or {}
             results = _results(run, rows, rank) if run else []

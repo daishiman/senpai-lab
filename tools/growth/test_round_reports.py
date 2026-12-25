@@ -75,6 +75,22 @@ class RoundReportsTest(unittest.TestCase):
         save(self.history / 'releases/2026-12-25-07-daily.json', {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}})
         self.assertEqual(self.build()[-1]['policy'], ['/services/ の変更は公開せずに終えた。次の回で候補を選び直す。'])
 
+    def test_change_without_numbers_ends_when_the_page_is_confirmed(self):
+        def policy(scope, **release):
+            save(self.history / 'improvements/2026-12-25-07/status.json', {'status': 'updated', 'baseline': {'scope': scope}})
+            save(self.history / 'releases/2026-12-25-07-daily.json', release)
+            return self.build()[0]['policy']
+        self.decide(DAY, 7, status='updated', path='/services/', next_evaluation='2027-01-15')
+        verified = {'status': 'published', 'verified_at': '2026-12-25T07:40:00+09:00'}
+        for scope in ('top-page', 'editorial', 'rereview'):
+            with self.subTest(scope=scope):
+                self.assertEqual(policy(scope, **verified), ['/services/ への掲載を確かめた。数値では比べない変更のため、この変更の確認はここで終える。'])
+                waiting = policy(scope, status='submitted')
+                self.assertEqual(waiting[0], '/services/ への掲載を確かめたら、この変更の確認を終える。数値では比べない。')
+                self.assertIn('公開が終わったことを確認できていない', waiting[1])
+                self.assertIn('公開せずに終えた', policy(scope, status='pending', resolution={'status': 'no_unpublished_changes'})[0])
+        self.assertIn('2027-01-15 に効果を確かめる', policy('overall', **verified)[0])
+
     def test_unfinished_decisions_say_what_resumes(self):
         for slot, entry, expected in ((7, {'status': 'pending', 'interview_id': 'x'}, '本人の確認後'), (13, {'status': 'pending'}, '足りない記録'), (19, {'status': 'failed'}, '次の実行でやり直す')):
             self.decide(DAY, slot, **entry)

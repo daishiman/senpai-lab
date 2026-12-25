@@ -100,28 +100,37 @@ def _publish_data(data_path, previous, candidate, report_dir, images=(), fetch_i
         raise
 
 
+def written_record(private, root):
+    """この作業場所の書きかけの記録。作業場所ごとに分ける前の1件も読む。どちらもなければ None。"""
+    return next((path for path in (preparing_file(private, root), private / 'site-update.json') if path.is_file()), None)
+
+
+def own_write(root, private, changed, untracked, committed):
+    """残っている変更が、書きかけの記録と完全に一致するか。引数は restore_interrupted と同じ。"""
+    try:
+        record = json.loads(written_record(private, root).read_text(encoding='utf-8'))
+        file = record['file']
+        return (record['checkout'] == str(root) and record['base'] == text_version(committed(file)) and set(untracked) <= set(record.get('images', []))
+                and changed in ([], [file])
+                and (not changed or record['candidate'] == text_version((root / file).read_text(encoding='utf-8'))))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return False
+
+
 def restore_interrupted(root, private, changed, untracked, committed):
     """書きかけの記録と完全に一致する変更だけを、元の内容へ戻す。戻したときだけ True。
 
     changed は内容が変わったファイル、untracked は新しくできたファイル。committed は、コミット済みの内容を返す関数。
     どれか1つでも一致しなければ、人の作業かもしれないため触らない。別の処理が書き換えている途中なら、戻さずに BlockingIOError とする。
     """
-    journal = preparing_file(private, root)
-    if not journal.is_file():
+    if not written_record(private, root):
         return False
     with (private / 'site-update.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            record = json.loads(journal.read_text(encoding='utf-8'))
-            path, original = root / record['file'], committed(record['file'])
-            same = (record['checkout'] == str(root) and record['base'] == text_version(original) and set(untracked) <= set(record['images'])
-                    and changed in ([], [record['file']])
-                    and (not changed or record['candidate'] == text_version(path.read_text(encoding='utf-8'))))
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-            return False
+        same = own_write(root, private, changed, untracked, committed)
         if same:
             for name in untracked:
                 (root / name).unlink()
-            if changed:
-                atomic_write(path, original)
+            for name in changed:
+                atomic_write(root / name, committed(name))
         return same

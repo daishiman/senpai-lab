@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 import unittest
 
 import site_text
@@ -7,8 +8,8 @@ import site_text
 RAW = (Path(__file__).resolve().parents[2] / site_text.FILE).read_text(encoding='utf-8')
 SAME = '仕事の流れを聞き取ります。'
 SITE = {'brand': SAME, 'services': [
-    {'slug': 'workflows', 'title': '業務の仕組み化', 'heading': '大見出し', 'price': '月額5万円', 'description': SAME, 'concern': '同じ作業を繰り返している',
-     'scenarios': [SAME, '料金は月額5万円です。'], 'supportItems': [{'title': '聞き取り', 'description': SAME}],
+    {'slug': 'workflows', 'title': '業務の仕組み化', 'heading': '大見出し', 'price': '月額5万円', 'description': SAME, 'concern': '複数のページに載る困りごと', 'guideDescription': '複数のページに載る案内',
+     'scenarios': [SAME, '料金は月額5万円です。', '同じ作業を繰り返している'], 'supportItems': [{'title': '聞き取り', 'description': SAME}],
      'examples': [{'title': '日報', 'description': '集計を自動にする', 'steps': [{'kind': 'ai', 'text': '要点を書き出す'}]}]},
     {'slug': 'other', 'description': '対象外のサービス'}]}
 
@@ -16,20 +17,36 @@ SITE = {'brand': SAME, 'services': [
 class SiteTextTest(unittest.TestCase):
     def test_only_listed_texts_without_prices_or_results_are_editable(self):
         self.assertEqual(site_text.texts(SITE), {
-            'services.workflows.description': SAME, 'services.workflows.concern': '同じ作業を繰り返している', 'services.workflows.scenarios.0': SAME,
+            'services.workflows.description': SAME, 'services.workflows.scenarios.2': '同じ作業を繰り返している', 'services.workflows.scenarios.0': SAME,
             'services.workflows.supportItems.0.title': '聞き取り', 'services.workflows.supportItems.0.description': SAME,
             'services.workflows.examples.0.title': '日報', 'services.workflows.examples.0.description': '集計を自動にする',
             'services.workflows.examples.0.steps.0.text': '要点を書き出す'})
         self.assertEqual(site_text.texts({}), {})
 
     def test_page_and_heading_follow_the_place(self):
-        self.assertEqual(site_text.page_of('services.workflows.concern'), '/services/')
+        self.assertEqual(site_text.page_of('services.workflows.description'), '/services/workflows/')
         self.assertEqual(site_text.page_of('services.training.scenarios.1'), '/services/training/')
-        for place in ('services.workflows.title', 'services.workflows.price', 'services.other.description', 'contact.email', 'services.workflows.scenarios'):
+        for place in ('services.workflows.concern', 'services.workflows.guideDescription', 'services.workflows.title','services.workflows.price', 'services.other.description', 'contact.email', 'services.workflows.scenarios'):
             with self.subTest(place=place):
                 self.assertIsNone(site_text.page_of(place))
         self.assertTrue(site_text.heading('services.workflows.supportItems.0.title'))
-        self.assertFalse(site_text.heading('services.workflows.concern'))
+        self.assertFalse(site_text.heading('services.workflows.scenarios.2'))
+
+    def test_every_editable_text_is_used_only_on_the_page_of_its_service(self):
+        """公開後は page_of の1ページだけを照合するため、ほかのページにも載る文を自動の対象に含めない。"""
+        source = Path(__file__).resolve().parents[2] / 'site/src'
+        files = {path.relative_to(source).as_posix(): path.read_text(encoding='utf-8') for path in source.rglob('*') if path.suffix in ('.astro', '.ts')}
+        def used(item):
+            return {name for name, text in files.items() if re.search(rf'\b(?:service|item|workflow|adoption|training)[!?]?\.{item}\b', text)}
+        items = {place.split('.')[2] for place in site_text.texts(json.loads(RAW))}
+        self.assertTrue(items)
+        for item in items:
+            with self.subTest(item=item):
+                self.assertEqual(used(item), {'pages/services/[slug].astro'})
+        for item in ('concern', 'guideDescription'):
+            with self.subTest(item=item):
+                self.assertGreater(len(used(item)), 1)
+                self.assertNotIn(item, items)
 
     def test_every_real_place_can_be_replaced_alone_with_the_format_kept(self):
         places = site_text.texts(json.loads(RAW))
@@ -55,7 +72,7 @@ class SiteTextTest(unittest.TestCase):
 
     def test_only_the_reviewed_sentence_passes(self):
         raw = json.dumps(SITE, ensure_ascii=False, indent=2)
-        item = {'place': 'services.workflows.concern', 'before': {'body': '同じ作業を繰り返している'}, 'after': {'body': '同じ作業を何度も繰り返している'}}
+        item = {'place': 'services.workflows.scenarios.2', 'before': {'body': '同じ作業を繰り返している'}, 'after': {'body': '同じ作業を何度も繰り返している'}}
         text = site_text.replaced(raw, item['place'], item['before']['body'], item['after']['body'])
         self.assertTrue(site_text.reviewed(raw, text, item))
         self.assertFalse(site_text.reviewed(raw, text.replace('月額5万円', '月額3万円'), item))
@@ -84,7 +101,7 @@ class SiteTextTest(unittest.TestCase):
         later = {'/faq/': {'intro': '別の補足', 'description': '後の説明', 'faq': {'fee': '変えた'}}}
         self.assertEqual(site_text.current_copy(json.dumps(later), item), {'description': '後の説明', 'faq': {'scope': None}})
         self.assertEqual(site_text.current_copy('{}', item), {'description': None, 'faq': {'scope': None}})
-        body = {'place': 'services.workflows.concern', 'before': {'body': '前'}, 'after': {'body': '後'}}
+        body = {'place': 'services.workflows.scenarios.2', 'before': {'body': '前'}, 'after': {'body': '後'}}
         self.assertEqual(site_text.current_copy(json.dumps(SITE), body), {'body': '同じ作業を繰り返している'})
         self.assertEqual(site_text.current_copy(json.dumps(SITE), {**body, 'place': 'services.workflows.scenarios.9'}), {'body': None})
 
@@ -94,7 +111,7 @@ class SiteTextTest(unittest.TestCase):
             if field == 'faq':
                 before, after = {'scope': before} if before else {}, {'scope': after}
             return {'before': {field: before} if before else None, 'after': {field: after}, **extra}
-        place = {'place': 'services.workflows.concern'}
+        place = {'place': 'services.workflows.scenarios.2'}
         heading = {'place': 'services.workflows.supportItems.0.title'}
         shown = {'before_display': {'title': '題名', 'description': SAME}}
         allowed = {'説明文': item('description', '', '流れを伺って進めます。', **shown), '冒頭文': item('intro', SAME, added), '本文': item('body', SAME, SAME + added + added, **place),
@@ -122,6 +139,16 @@ class SiteTextTest(unittest.TestCase):
         for name, record in held.items():
             with self.subTest(held=name), self.assertRaises(site_text.OwnerReviewRequired):
                 site_text.require_automatic(record)
+        # 文を作る担当への指示に挙げた例は、どれも検査で止まる語と一致する。
+        import improve
+        for word in site_text.CONDITION_EXAMPLES:
+            with self.subTest(word=word):
+                self.assertTrue(re.fullmatch(site_text.CONDITION, word))
+                for rule in (improve.BODY_RULE, improve.FAQ_RULE):
+                    self.assertIn(word, rule)
+                for before, after in ((SAME, f'{SAME}{word}'), (f'{SAME}{word}', SAME)):
+                    with self.assertRaises(site_text.OwnerReviewRequired):
+                        site_text.require_automatic(item('description', before, after))
         # 元の文にある条件をそのまま残す変更は止めない。文字の幅の違いは増減に数えない。
         site_text.require_automatic(item('description', '明石で３回の研修をします。', '3回の研修を明石で行います。'))
         site_text.require_automatic(item('intro', SAME, 'Onlineの場を使って進めます。'))

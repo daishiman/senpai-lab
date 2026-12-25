@@ -23,7 +23,11 @@ SEO_FILE = 'site/src/data/seo-overrides.json'
 SITE_FILE = site_text.FILE
 # 日次の改善が1回に変えるのは、このどちらか1つだけ。
 DAILY_FILES = (SEO_FILE, SITE_FILE)
-PUBLIC_FILES = ('site/src/data/weekly-readings.json', *DAILY_FILES)
+READINGS_FILE = 'site/src/data/weekly-readings.json'
+PUBLIC_FILES = (READINGS_FILE, *DAILY_FILES)
+PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
+TITLES = {'daily': '日次の検索改善', 'weekly': '週次の読みものとサイト改善'}
+PR_BODY = '検証済みの公開データを変更しました。CIの合格後にmainへ統合します。'
 
 
 def _record(path):
@@ -42,9 +46,28 @@ def daily_file(record):
     return file
 
 
+def release_files(record):
+    """この公開で変えたファイルと、検収したときの版。読みものは、記事と一緒に保存した画像を含む。"""
+    if 'files' not in record:
+        return {daily_file(record): record.get('blob')}
+    files = record['files']
+    if not isinstance(files, dict) or not files or not all(PUBLIC_UPDATE.fullmatch(path) for path in files):
+        raise ValueError('公開の対象ファイルではありません')
+    return files
+
+
 def approval_of(item):
     """検収した変更と、それを許した承認の版。"""
     return {key: item[key] for key in ('interview_id', 'interview_version', 'output_version') if item.get(key)}
+
+
+def reviewed_reading(history, text):
+    """公開する内容が、検収した読みものと一致する記録。"""
+    version = owner_interview.fingerprint(json.loads(text))
+    rows = (_record(path) for path in sorted((history / 'readings').glob('*/status.json'), reverse=True))
+    if row := next((row for row in rows if row.get('status') == 'updated' and row.get('output_version') == version), None):
+        return row
+    raise ValueError('検収した読みものと、公開する内容が一致しません')
 
 
 def require_reviewed_text(root, history, identifier, file, base, text, authorizations=None):
@@ -187,7 +210,7 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
     metadata = {'cycle_id': identifier, 'slot': slot} if slot is not None else {}
     def record(status, detail, **extra):
         path = daily_release_path(HISTORY, day, slot) if daily else HISTORY / 'releases' / f'{day}.json'
-        save(path, {'status': status, 'detail': detail, **({'origin': origin, 'date': str(day)} if daily else {}), **({'checkout': str(ROOT)} if status in ('pending', 'preparing') else {}), **metadata, **extra})
+        save(path, {'status': status, 'detail': detail, 'origin': origin, 'date': str(day), **({'checkout': str(ROOT)} if status in ('pending', 'preparing') else {}), **metadata, **extra})
         print(detail)
 
     if not start_clean:
@@ -199,20 +222,23 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
         changes = command('git', 'status', '--porcelain', '--untracked-files=all').splitlines()
         if not changes:
             return
-        allowed = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
         paths = [line[3:] for line in changes if line.startswith((' M ', '?? '))]
         if (len(paths) != len(changes) or (paths not in ([file] for file in DAILY_FILES) if daily else
-                not all(allowed.fullmatch(path) for path in paths) or not any(path.endswith('.json') for path in paths))):
+                not all(PUBLIC_UPDATE.fullmatch(path) for path in paths) or not any(path.endswith('.json') for path in paths))):
             record('pending', '自動更新以外の変更を確認したため配信を保留。')
             return
         head = command('git', 'rev-parse', 'HEAD')
+        kind = 'daily' if daily else 'weekly'
         if daily:
-            # ここから先で保留しても、次の実行が同じ変更だと確かめて再開できるようにする。
             file, = paths
             if file == SITE_FILE:
                 metadata['file'] = file
             require_reviewed_text(ROOT, HISTORY, identifier, file, head, (ROOT / file).read_text(encoding='utf-8'))
-            prepared = {'branch': f'feat/daily-{identifier}', 'base': head, 'blob': command('git', 'hash-object', file)}
+            prepared = {'blob': command('git', 'hash-object', file)}
+        else:
+            metadata['files'] = {path: command('git', 'hash-object', path) for path in paths}
+        # ここから先で保留しても、次の実行が同じ変更だと確かめて再開できるようにする。
+        prepared.update(branch=f'feat/{kind}-{identifier}', base=head)
         remote = command('git', 'remote', 'get-url', 'origin')
         if remote.rstrip('/') not in (f'git@github.com:{REPO}.git', f'https://github.com/{REPO}.git', f'https://github.com/{REPO}'):
             raise ValueError('公開リポジトリが一致しません')
@@ -232,11 +258,9 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
             return
         if authorizations:
             metadata['interview_authorizations'] = authorizations
-        branch = f'feat/{"daily" if daily else "weekly"}-{identifier}'
-        title = '日次の検索改善' if daily else '週次の読みものとサイト改善'
-        if daily:
-            committing = True
-            record('preparing', '検収済みの日次変更を記録しました。コミットを準備します。', **prepared)
+        branch, title = prepared['branch'], TITLES[kind]
+        committing = True
+        record('preparing', '検収済みの変更を記録しました。コミットを準備します。', **prepared)
         subprocess.run(['git', 'switch', '-c', branch], cwd=ROOT, check=True, timeout=15)
         subprocess.run(['git', 'add', '--', *paths], cwd=ROOT, check=True, timeout=15)
         subprocess.run(['git', 'commit', '-m', f'{title}を反映'], cwd=ROOT, check=True, timeout=60)
@@ -245,15 +269,15 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
         with release_authorization_guard(HISTORY, metadata, day, paths):
             subprocess.run(['git', 'push', '-u', 'origin', branch], cwd=ROOT, check=True, timeout=60)
             pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
-                         '--title', title, '--body', '検証済みの公開データを変更しました。CIの合格後にmainへ統合します。')
+                         '--title', title, '--body', PR_BODY)
         subprocess.run(['git', 'switch', 'main'], cwd=ROOT, check=True, timeout=15)
         record('submitted', '検証済みの更新をPRに送信しました。CIが合格したmainの配信結果を監視します。', commit=commit, branch=branch, pr=pr)
     except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as error:
-        if daily and commit and branch:
-            record('awaiting_push', f'日次の送信を再試行待ち（{type(error).__name__}）', commit=commit, branch=branch)
+        if commit and branch:
+            record('awaiting_push', f'変更の送信を再試行待ち（{type(error).__name__}）', commit=commit, branch=branch)
             if command('git', 'branch', '--show-current') == branch and not command('git', 'status', '--porcelain'):
                 subprocess.run(['git', 'switch', 'main'], cwd=ROOT, check=True, timeout=15)
         elif committing:
-            record('preparing', f'日次コミットを再試行待ち（{type(error).__name__}）', **prepared)
+            record('preparing', f'コミットを再試行待ち（{type(error).__name__}）', **prepared)
         else:
             record('pending', f'配信処理の確認待ち（{type(error).__name__}）。Gitの作業状態を保持。', **prepared)

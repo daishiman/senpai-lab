@@ -32,21 +32,27 @@ def load_sync_credentials(config_path, root, origin):
     return config, token
 
 
-def sync(config_path, root, origin, now, analysis, configured, collection_failed, insights=None):
+def sync(config_path, root, origin, now, analysis, configured, collection_failed, insights=None, *, history=None, progressed=True):
     """未設定なら None、成功時 True、失敗時 False。実績や資格情報はログに出さない。
 
     insights（tools/growth/insights.py の統合結果）がない回は送らず、画面の前回の表示を保つ。
-    試した結果は open_items.record_sync に残し、失敗は次の定期処理が同期だけをやり直す。
+    progressed は未完了の台帳を更新できたか。できなかった回は、集計を送っても成功とはしない。
+    送る前に未同期と記録する。止まった回・失敗・未設定は open_items.record_sync に残り、次の定期処理が同期だけをやり直す。
     """
     from open_items import record_sync
+    history = history or root / 'knowledge/local'
     if not config_path.exists():
+        print('管理画面の同期先が未設定のため、同期は終わっていません。', flush=True)
+        record_sync(history, now, False, reason='unset')
         return None
+    record_sync(history, now, False)
     if insights:
-        synced = _send(config_path, root, origin, now, analysis, configured, collection_failed, insights)
+        synced = _send(config_path, root, origin, now, analysis, configured, collection_failed, insights) and progressed
     else:
         print('施策の統合に失敗したため、管理者画面の前回の表示を保ちます。', flush=True)
         synced = False
-    record_sync(root / 'knowledge/local', now, synced)
+    if synced:
+        record_sync(history, now, True)
     return synced
 
 

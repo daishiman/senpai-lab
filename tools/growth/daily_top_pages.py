@@ -97,6 +97,11 @@ def finished(record):
     return bool(record) and record.get('complete', True)
 
 
+def judged(record):
+    """読めたページに、両AIの判断が残っている日か。読めた件数の不足は問わない。"""
+    return any({LABELS[name] for name in REVIEWERS} <= set(site.get('strengths') or {}) for site in record.get('sites', []))
+
+
 def short(record):
     """取得できた分は分析したが、補う候補も尽きて10件に届いていない日か。"""
     return 'complete' in record and 0 < len(record['sites']) < SITES

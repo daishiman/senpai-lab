@@ -14,7 +14,7 @@ import knowledge
 import open_items
 import owner_interview
 from monitor_common import JST
-from search_rounds import CONFIG
+from search_rounds import CONFIG, web_catalog
 
 
 class ImprovementFlowTest(unittest.TestCase):
@@ -181,6 +181,27 @@ class ImprovementFlowTest(unittest.TestCase):
         improve.run(self.origin, end or self.end, **options, daily={
             'analysis': self.analysis, 'signals': self.signals, 'settings': {'subscription_only': self.permitted}, 'generator': self.ai})
 
+    def analysed(self, day=None, by=('Codex', 'Claude Code')):
+        """その日の上位ページの分析。1件しか読めず10件に届かないが、読めた分には by のAIの判断が残っている。"""
+        path = self.history / 'top-pages' / f'{day or self.end}.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'date': str(day or self.end), 'analyzed_at': f'{day or self.end}T07:40:00+09:00', 'unread': [], 'points': [], 'complete': False,
+                                    'sites': [{'id': 'P1', 'url': 'https://example.com/', 'strengths': dict.fromkeys(by, '進め方が分かる')}]}))
+
+    def observe(self, at):
+        """対象のページに関わる検索語を、at に観測した定点検索の1回分。"""
+        day, hour = at[:10], int(at[11:13])
+        folder = self.history / 'aio/intraday' / day / f'{hour:02d}'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'status.json').write_text(json.dumps({'origin': self.origin, 'date': day, 'slot': hour, 'status': 'partial', 'started_at': at, 'providers': [],
+                                                        'web_provider_queries': {'bing': ['S103']}}))
+        term = web_catalog()['S103']
+        self.assertEqual(term['照合先'], self.path)
+        (folder / 'bing-S103.json').write_text(json.dumps({
+            'query_id': 'S103', 'query': term['検索語'], 'provider': 'bing', 'observed_at': at, 'status': 'observed', 'results': [{'url': 'https://example.com/', 'title': '他社'}],
+            'search_context': {'session': 'work-chrome-incognito', 'session_isolated': True, 'account': 'signed-out', 'query_confirmed': True,
+                               'language_requested': 'ja', 'region_requested': 'jp', 'personalization': 'fresh-session'}}))
+
     def published(self):
         """最初の変更が本番に載ったことを確かめた記録を置く。効果は、確かめた後の観測だけで測る。"""
         publication = self.history / 'search-cycle/publication' / f'{self.end}.json'
@@ -290,6 +311,7 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual([row['state'] for row in improve.daily_top_pages.points(self.history, self.end)], ['publishing'])
         # 数値の比較対象がない反映点でも、後の回の効果測定を止めない。
         later = self.end + timedelta(days=22)
+        self.analysed(later)
         with patch('improve.published_change', return_value=True):
             improve.run(self.origin, later, daily=daily)
         self.assertEqual(json.loads((self.history / 'improvements' / later.isoformat() / 'status.json').read_text())['status'], 'skipped')
@@ -453,6 +475,13 @@ class ImprovementFlowTest(unittest.TestCase):
         facts = {'published_facts_only': {'passed': True, 'unsupported': [], 'evidence': '公開済みの発信と照合'}}
         return {**self.proposal, 'description': '概要', 'intro': '', 'body': '完成の条件を先に決めてから始めます。', 'top_page_points': []}, {**self.review, **facts}
 
+    def faq_page(self, answer, structured, other='', *, identifier='scope', question='どんな仕事を頼めますか？'):
+        """よくある質問の回答1件と、同じ質問の構造化データがある公開ページ。other は回答の外の本文。"""
+        entity = {'@type': 'FAQPage', 'mainEntity': [{'@type': 'Question', '@id': f'{self.origin}{self.path}#faq-{identifier}', 'name': question,
+                                                      'acceptedAnswer': {'@type': 'Answer', 'text': structured}}]}
+        return (f'<title>x</title><script type="application/ld+json">{json.dumps(entity)}</script><main>{other}'
+                f'<section><details id="faq-{identifier}"><summary>{question}</summary><p>{answer}</p></details></section></main>')
+
     def test_reviewed_faq_supplement_is_published_through_the_same_path(self):
         self.overrides.write_text(json.dumps({self.path: {'intro': '今の補足文'}, '/': {'title': '題名'}}))
         proposal, review = self.supplement()
@@ -469,10 +498,20 @@ class ImprovementFlowTest(unittest.TestCase):
         context = json.loads(prompt[prompt.index('{"'):])
         self.assertEqual(context['faq_supplement']['current'], '繰り返している仕事を伺って相談します。')
         self.assertEqual(context['faq_supplement']['evidence'], [{'title': '記事', 'url': 'https://note.com/x', 'quote': '完成の条件を先に決めてから始めます。'}])
-        page = '<title>x</title><main>今の補足文<p>{}</p></main>'
-        for shown, expected in (('', False), (proposal['body'], True)):
-            with patch('improve.fetch', return_value=(page.format(shown).encode(), 'text/html', [])):
+        text, before = proposal['body'], '繰り返している仕事を伺って相談します。'
+        shown, plain = f'{before}{text}', f'今の補足文<p>{text}</p>'
+        for name, html, expected in (('回答と構造化データの両方', self.faq_page(shown, shown), True), ('公開前', self.faq_page(before, before), False),
+                                     # 対象の質問の回答に入っていなければ、ページのどこにあっても公開済みとしない。
+                                     ('別の段落だけ', self.faq_page(before, before, plain), False), ('別の段落と構造化データ', self.faq_page(before, shown, plain), False),
+                                     ('回答だけ', self.faq_page(shown, before), False), ('別の質問', self.faq_page(shown, shown, identifier='fee'), False),
+                                     ('質問が変わった', self.faq_page(shown, shown, question='費用はいくらですか？'), False)):
+            with self.subTest(shown=name), patch('improve.fetch', return_value=(html.encode(), 'text/html', [])):
                 self.assertEqual(improve.published_change(record, self.origin), expected)
+        # 後の編集で置き換わったかも、同じ質問の回答で確かめる。
+        later = {'faq': {'scope': '後の編集の補足。'}}
+        for name, answer, expected in (('自分の補足のまま', shown, False), ('後の補足', before + '後の編集の補足。', True)):
+            with self.subTest(replaced=name), patch('improve.fetch', return_value=(self.faq_page(answer, answer, '<p>後の編集の補足。</p>').encode(), 'text/html', [])):
+                self.assertEqual(improve.replaced_by(record, self.origin, later), expected)
         # 比べる数値がなくても、後の回の効果測定を止めない。
         with patch('improve.published_change', return_value=True):
             improve.run(self.origin, self.end + timedelta(days=22), daily=self.daily({'decision': 'skip', 'reason': '十分'}, self.agreed)[1])
@@ -602,8 +641,11 @@ class ImprovementFlowTest(unittest.TestCase):
         record, _ = self.round(7, {**proposal, 'body': body})
         self.answer(record['interview_id'])
         self.assertEqual({key: row['owner'] for key, row in self.ledger().items() if 'editorial' in key}, {'editorial:2026-12-12': 'manual'})
-        self.show(f'<title>x</title><main>{body}</main>')
+        self.show(self.faq_page('', '', body))
         self.round(13)
+        self.assertEqual(json.loads(self.editorial.read_text())['status'], 'ready')
+        self.show(self.faq_page(body, body))
+        self.round(19)
         self.assertEqual(json.loads(self.editorial.read_text())['status'], 'published')
         self.assertNotIn('editorial:2026-12-12', self.ledger())
 
@@ -617,6 +659,7 @@ class ImprovementFlowTest(unittest.TestCase):
             self.assertEqual((record['status'], record['input_version']), ('rejected', 'c' * 64))
         self.assertNotIn(key, self.ledger())
         self.assertEqual(self.resolution(key), 'done')
+        self.analysed()
         record, generated = self.round(19)
         generated.assert_not_called()
         self.assertEqual((record['status'], record.get('recommendation_id')), ('skipped', None))
@@ -641,6 +684,7 @@ class ImprovementFlowTest(unittest.TestCase):
         proof = self.history / 'search-cycle/publication/2026-12-09-07.json'
         proof.parent.mkdir(parents=True, exist_ok=True)
         proof.write_text(json.dumps({'origin': self.origin, 'path': self.path, 'verified_at': '2026-12-09T09:00:00+09:00'}))
+        self.observe('2026-12-09T13:20:00+09:00')
         return 'rereview:2026-12-09-07'
 
     def decide(self, version, decision='revisit'):
@@ -730,6 +774,7 @@ class ImprovementFlowTest(unittest.TestCase):
     def test_structure_point_and_unpublished_page_are_not_rewritten(self):
         self.analysis['opportunities'] = []
         self.decide_point(field='site')
+        self.analysed()
         generated, daily = self.daily()
         improve.run(self.origin, self.end, daily=daily)
         self.assertEqual(self.status(), 'skipped')
@@ -843,6 +888,31 @@ class ImprovementFlowTest(unittest.TestCase):
             self.status_file.unlink()
             (self.history / 'top-pages/2026-12-12.json').unlink()
 
+    def test_no_candidate_waits_until_todays_analysis_holds_both_judgments(self):
+        self.analysis['opportunities'] = []
+        waiting = {'scope': 'aio', 'path': self.path, 'question_id': 'Q267', 'reason': '同一質問の未掲載',
+                   'registered_since': (self.end - timedelta(days=1)).isoformat(), 'observations': [{'answer': '候補なし'}]}
+        today = self.history / 'top-pages' / f'{self.end}.json'
+        def outcome(signals):
+            self.status_file.unlink(missing_ok=True)
+            improve.run(self.origin, self.end, daily=self.daily(signals=signals)[1])
+            return json.loads(self.status_file.read_text())
+        for signals in ([], [waiting]):
+            with self.subTest(signals=len(signals)):
+                today.unlink(missing_ok=True)
+                # 両方のAIを使える回でも、今日の判断の記録がなければ確定しない。前の日の判断や片方だけの判断も使わない。
+                self.analysed(self.end - timedelta(days=1))
+                for by in (None, ('Codex',), ('Claude Code',)):
+                    if by:
+                        self.analysed(by=by)
+                    record = outcome(signals)
+                    self.assertEqual(record['status'], 'pending')
+                    self.assertIn('両方のAIの判断がそろうまで', record['detail'])
+                    self.assertNotIn('pending_reason', record)
+                # 10件に届いていなくても、読めた分に両方の判断があれば確定する。
+                self.analysed()
+                self.assertEqual(outcome(signals)['status'], 'skipped')
+
     def test_unchanged_intro_is_kept_instead_of_failing_the_round(self):
         intro='仕事の流れと、仕組みに必要な確認項目を整理し、実際に業務を進める際の仕上がりを確かめながら改善方法を考えます。'
         self.overrides.write_text(json.dumps({self.path:{'intro':intro}}))
@@ -887,6 +957,7 @@ class ImprovementFlowTest(unittest.TestCase):
             self.improve()
             self.assertEqual(self.status(), 'pending')
             self.analysis['scopes']['overall']['missing'] = []
+            self.analysed()
             self.improve()
             self.assertEqual(self.status(), 'skipped')
             ai.assert_not_called()
@@ -965,6 +1036,7 @@ class ImprovementFlowTest(unittest.TestCase):
         prior.write_text(json.dumps({'status': 'updated', 'path': self.path, 'period_end': '2026-12-12'}))
         daily = {'analysis': self.analysis, 'signals': [], 'settings': {'subscription_only': True}}
         output = io.StringIO()
+        self.analysed()
         with redirect_stdout(output):
             improve.run(self.origin, self.end, daily=daily)
         result = json.loads(self.status_file.read_text())
@@ -977,12 +1049,50 @@ class ImprovementFlowTest(unittest.TestCase):
         improve.run(self.origin, self.end, daily=daily)
         self.assertNotIn('GA4の14日比較', json.loads(self.status_file.read_text())['detail'])
 
+    def test_updated_page_waits_until_an_observation_after_the_verification(self):
+        self.enabled()
+        earlier = self.history / 'improvements/2026-12-09-07/status.json'
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text(json.dumps({'status': 'updated', 'origin': self.origin, 'path': self.path, 'period_end': '2026-12-09', 'cycle_id': '2026-12-09-07',
+                                       'before': {'description': '前'}, 'after': {'description': '概要', 'intro': '補足'}}))
+        proof = self.history / 'search-cycle/publication/2026-12-09-07.json'
+        proof.parent.mkdir(parents=True)
+        proof.write_text(json.dumps({'origin': self.origin, 'path': self.path, 'verified_at': '2026-12-09T09:00:00+09:00'}))
+        self.analysed()
+        # 日数は過ぎたが、確かめる前の観測しかない。
+        self.observe('2026-12-09T07:20:00+09:00')
+        with patch.object(self, 'ai', side_effect=[self.proposal, self.review]) as ai, patch('improve.publish_data'):
+            self.improve()
+            record = json.loads(self.status_file.read_text())
+            self.assertEqual(record['status'], 'skipped')
+            self.assertIn('更新直後の観測待ち 1件。うち1件は、日数は過ぎましたが、本番で確かめた後の検索の観測がまだ取れていない', record['detail'])
+            ledger = self.ledger()['waiting:recent']
+            self.assertEqual((ledger['resume_when'], '観測がまだ取れていない' in ledger['detail']), (None, True))
+            # 管理画面も同じ条件で待ちを示す。
+            row = next(row for row in self.dashboard() if row['id'] == insights.recommendation_id(self.candidate))
+            self.assertEqual((row['blocked'], row['waiting']['until']), ('recent', None))
+            self.assertIn(insights.UNOBSERVED, row['waiting']['reason'])
+            # 確かめた後の観測が1回取れたら、次の改善へ進む。
+            self.status_file.unlink()
+            self.observe('2026-12-09T13:20:00+09:00')
+            self.improve()
+            self.assertEqual((self.status(), ai.call_count), ('updated', 2))
+
+    def test_observation_after_an_update_is_found_beyond_the_last_week(self):
+        self.observe('2026-12-02T13:20:00+09:00')
+        observed = insights.observed_after(self.history, self.origin, self.end)
+        self.assertTrue(observed(self.path, '2026-12-02T00:00:00+00:00'))
+        self.assertFalse(observed(self.path, '2026-12-02T05:00:00+00:00'))
+        # 定点検索の対象でないページは、観測で確かめられないため日数だけで待つ。
+        self.assertTrue(observed('/articles/', '2026-12-12T09:00:00+09:00'))
+
     def test_registration_wait_is_an_intentional_skip(self):
         self.analysis['opportunities'] = []
         signal = {'scope': 'aio', 'path': self.path, 'question_id': 'Q267', 'reason': '同一質問の未掲載',
                   'registered_since': (self.end - timedelta(days=1)).isoformat(), 'observations': [{'answer': '候補なし'}]}
         generator = unittest.mock.Mock()
         daily = {'analysis': self.analysis, 'signals': [signal], 'settings': {'subscription_only': True}, 'generator': generator}
+        self.analysed()
         with patch('improve.publish_data') as publish:
             improve.run(self.origin, self.end, daily=daily)
         self.assertEqual(self.status(), 'skipped')
@@ -1318,6 +1428,7 @@ class ImprovementFlowTest(unittest.TestCase):
         """管理画面の推奨を作る。AIOの観測は自動改善と同じ候補を返す。"""
         (self.private / CONFIG).write_text('{"enabled": true}')
         shutil.copytree(Path(__file__).resolve().parents[1] / 'aio', self.root / 'tools/aio', dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.py', '*.md'))
+        shutil.copy(insights.ROOT / 'site/src/data/search-intents.json', self.root / 'site/src/data')
         with patch.object(insights, 'search_cycle_candidates', return_value=self.signals):
             result = insights.build(self.origin, end or self.end, self.analysis, configured=['GA4', 'Search Console'],
                                     private=self.private, history=self.history, root=self.root, observation_day=end or self.end)

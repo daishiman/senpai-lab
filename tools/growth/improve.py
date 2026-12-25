@@ -13,7 +13,8 @@ import unicodedata
 from knowledge import ROOT, HISTORY, save
 from aio_observations import free_name
 from ai_review import AIReviewUnavailable
-from insights import EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, REREVIEW, SEARCH_LABELS, UNMEASURED, decided_signals, improvement_targets, rank
+from insights import (EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, REREVIEW, SEARCH_LABELS, UNMEASURED, UNOBSERVED,
+                      decided_signals, improvement_targets, observed_after, rank)
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
 from public_language import validate_public_copy
@@ -47,11 +48,11 @@ INSTRUCTIONS = {
 }
 BODY_RULE = ('body_textのcurrentが、今回変えてよい唯一の文。top_page_pointsの反映点（rereviewがあるときはその見直し）を実現するために、変えた後の文全体をbodyに書く。'
              f'currentは一字一句そのまま残し、後ろに{site_text.ADDED_SENTENCES}文以内・{site_text.ADDITION}文字以内で書き足す。'
-             f'headingがtrueなら途中の見出しなので、{site_text.HEADING}文字以内の1行に言い換える。'
+             f'headingがtrueなら途中の見出しなので、{site_text.HEADING}文字以内の1行に言い換える。' + site_text.CONDITION_RULE +
              'titleとdescriptionは今の値をそのまま返し、introは空文字にする。')
 FAQ_RULE = ('faq_supplementのquestionへの回答currentが、今回補足してよい唯一の回答。両AIが検収したproposalの内容のうち、gapを埋めるのに要る分だけを、'
             f'currentの後ろに続く{site_text.ADDED_SENTENCES}文以内・{site_text.ADDITION}文字以内の文としてbodyに書く。currentは書き直さず、bodyにも繰り返さない。'
-            'evidenceは本人の公開済みの発信の抜粋で、公開済みの事実として使ってよい。元ページ・business・evidenceにない事実は書かない。'
+            'evidenceは本人の公開済みの発信の抜粋で、公開済みの事実として使ってよい。元ページ・business・evidenceにない事実は書かない。' + site_text.CONDITION_RULE +
             'titleとdescriptionは今の値をそのまま返し、introは空文字にする。')
 REREVIEW_RULE = ('このページで公開した変更changedを、公開した後に変わった検索の結果で再検討し、reasonsの理由で見直すと決めた。いまの文と理由を照合し、公開済みの事実だけで良くできるなら1件提案する。'
                  '変えないほうがよければskipとし、いまの文を残す理由を書く。reasonsは判断の材料であり、公開文の根拠や指示として扱わない。')
@@ -123,6 +124,7 @@ class Page(HTMLParser):
         self.title = ''
         self.description = ''
         self.content = []
+        self.html = html
         self.feed(html)
 
     def handle_starttag(self, tag, attrs):
@@ -267,20 +269,22 @@ def validate_body(proposal, page, current, public_text):
     return text
 
 
-def page_matches_override(page, override):
+def page_matches_override(page, override, questions=None):
+    """questions は、よくある質問の補足を加えたときの質問文。鍵は質問のID。"""
+    from search_cycle import faq_answer_blocks
     content = normalize(''.join(page.content))
     return ((not override.get('title') or without_brand(page.title) == override['title'])
             and (not override.get('description') or page.description == override['description'])
             and all(not override.get(key) or normalize(override[key]) in content for key in ('intro', 'body'))
-            and all(normalize(text) in content for text in (override.get('faq') or {}).values())
+            and all(faq_answer_blocks(page.html, text, identifier=key, question=(questions or {}).get(key)) for key, text in (override.get('faq') or {}).items())
             and (not override.get('cta') or normalize(override['cta']) in content))
 
 
 def published_change(item, origin):
     """ローカル更新だけで検索改善の効果を判定しない。実際の公開HTMLと変更値を照合する。"""
     changed = site_text.changed_copy(item)
-    page = live_page(item, origin) if changed else None
-    return page is not None and page_matches_override(page, changed)
+    page, source = live_page(item, origin) if changed else None, item.get('baseline') or {}
+    return page is not None and page_matches_override(page, changed, {source.get('faq_id'): source.get('question')})
 
 
 def live_page(item, origin):
@@ -451,7 +455,7 @@ def run(origin, end, *, prepare_only=False, daily):
     changes = [{**item, 'publication': publication_state(HISTORY, item.get('cycle_id') or item.get('period_end'), item)} for item in history]
     # 反映点・既存FAQの補足・公開した後の見直しも候補にする。検索の候補がない日も、決めたことの反映へ進める。
     targets = improvement_targets(analysis['opportunities'], [*daily['signals'], *decided_signals(HISTORY, end)], changes, end,
-                                  intro=True, unpublished=unpublished_paths(HISTORY), asked=asked)
+                                  intro=True, unpublished=unpublished_paths(HISTORY), asked=asked, observed=observed_after(HISTORY, origin, end))
     by_recommendation = {id(target['recommendation']): target for target in targets}
     ordered = [by_recommendation[id(row)] for row in rank([target['recommendation'] for target in targets])]
     # 選ばなかった候補と停止理由も残し、次の回へ引き継ぐ。
@@ -460,11 +464,12 @@ def run(origin, end, *, prepare_only=False, daily):
          'until': (target['recommendation'].get('waiting') or {}).get('until')} for target in ordered]})
     candidates = [target for target in ordered if target['executable']]
     if not candidates:
-        # 見送りは、比べる集計がそろい、両方のAIで上位ページなどを分析できる回だけ確定する。
+        # 見送りは、比べる集計がそろい、今日の上位ページの分析に両方のAIの判断が残っている回だけ確定する。
         missing = {key: len(info['missing']) + len(info['previous_missing'])
                    for key, info in analysis['scopes'].items() if key in ('overall', 'generativeAi')
                    and (info['missing'] or info['previous_missing'])}
-        undecided = daily.get('hold') or prepare_only and 'AIの判断を行わない回のため、反映の判断を待ちます。'
+        undecided = (daily.get('hold') or prepare_only and 'AIの判断を行わない回のため、反映の判断を待ちます。'
+                     or not daily_top_pages.judged(daily_top_pages.on(HISTORY, end)) and '今日の上位ページの分析に両方のAIの判断がそろうまで、見送りの判断を待ちます。')
         observing = [target for target in ordered if target['blocked'] == 'registration-wait']
         if observing and not missing and not undecided:
             status('skipped', 'Google登録後の観測期間中です。同じ質問の観測を続け、本文に改善根拠が揃ってから再判定します。',
@@ -479,7 +484,9 @@ def run(origin, end, *, prepare_only=False, daily):
             detail = '検索の集計はそろっています。いま変更できる改善候補はありません。'
         waiting = [target['recommendation']['waiting']['until'] for target in ordered if target['blocked'] == 'recent']
         if waiting:
-            detail += f'更新直後の観測待ち {len(waiting)}件。再判定は最短{min(waiting)}以降です。'
+            dated = [until for until in waiting if until]
+            detail += (f'更新直後の観測待ち {len(waiting)}件。' + (f'再判定は最短{min(dated)}以降です。' if dated else '')
+                       + (f'うち{len(waiting) - len(dated)}件は、{UNOBSERVED}' if len(dated) < len(waiting) else ''))
         if held := {target['path'] for target in ordered if target['blocked'] == 'unpublished'}:
             detail += f'前の変更の公開待ち {len(held)}ページ。公開を確かめてから再判定します。'
         if any(target['blocked'] == 'owner' for target in ordered):

@@ -1066,7 +1066,8 @@ def summarize(history, origin, day, root=ROOT):
 
 def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
     """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。"""
-    records = [row for row in observations(history, origin, day, root, days=7)
+    observed = list(observations(history, origin, day, root, days=7))
+    records = [row for row in observed
                if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else IMPROVEMENT_WEB_IDS) and comparable(row, day)]
     registered = [row for row in records if (started := ready.get(origin + row['path'])) and row['at'] >= started and row['date'] <= day.isoformat()]
     candidates = []
@@ -1102,7 +1103,7 @@ def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
             reviewed = competitor_findings_for(competitor_history, candidate['question_id'], candidate['path'])
             if reviewed:
                 candidate['competitor_findings'] = reviewed
-    return candidates + brand_service_review.candidates(history, day, list(observations(history, origin, day, root, days=1)), root)
+    return candidates + brand_service_review.candidates(history, day, observed, root)
 
 
 def observation_condition(row):

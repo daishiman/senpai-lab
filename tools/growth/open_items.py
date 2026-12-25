@@ -3,7 +3,7 @@
 項目は保存済みの観測・評価・公開の記録から毎回導く。台帳だけが持つのは、最初に見つけた時刻・確かめた回数・解決の記録。
 後から観測し直せない過去の回は「欠測」として分け、完了には数えない。
 """
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import re
 import sys
@@ -22,6 +22,8 @@ SYNC_FILE = 'sync.json'
 WORKSPACE_FILES = 'workspace-*.json'
 # 判断の結論が出た状態。独立した評価での不合格も結論に含める。failed と pending は結論ではない。
 DONE = ('updated', 'skipped', 'rejected')
+# 観測の結果を評価に使える回の状態。
+OBSERVED = ('ok', 'partial')
 # 片方のAIを使えず、両方の判断を待っている状態。評価と改善の記録の pending_reason に残す。
 AI_WAIT = 'ai-unavailable'
 OWNERS = {'auto': '自動で継続', 'owner': '本人の操作待ち', 'wait': '時期・観測待ち', 'manual': '手動対応の候補'}
@@ -38,7 +40,7 @@ CONNECTION_STALE_DAYS = 7
 RESOLVED_LIMIT = 50
 # 欠測を残す日数。止まっていた間の回をさかのぼって確かめる上限にも使う。
 MISSED_DAYS = 7
-# 最新の回と、評価を引き継ぐ回を探す日数。
+# まだ評価していない過ぎた回を、後の回の評価に含める日数。
 RECENT_DAYS = 2
 COPY_LABELS = {'title': '題名', 'description': '検索用の説明文', 'intro': '冒頭の補足文', 'body': '本文', 'cta': '相談ボタン', 'faq': 'よくある質問の補足'}
 
@@ -96,20 +98,49 @@ def _gaps(status):
     return {'detail': f'欠測 {sum(counts.values())}件（{"、".join(f"{provider_label(name)} {count}件" for name, count in counts.items())}）', 'missing': counts}
 
 
+def _observation(history, day, hour):
+    return _read(Path(history) / 'aio/intraday' / str(day) / f'{hour:02d}' / 'status.json', {})
+
+
+def _evaluation(history, day, hour):
+    return _read(cycle_folder(Path(history), day, hour) / 'status.json', {})
+
+
+def _judged(evaluation):
+    """結論が出た評価か、改善候補まで決まり improvement 側の1件として扱う評価か。"""
+    return evaluation.get('status') in DONE or bool(evaluation.get('recommendation_id'))
+
+
+def _taken_over(history, now, day, hour):
+    """後の回の評価が、この回の結果も入力に使って判断したか。入力の回が分からない過去の記録は、同じ日の後の回が引き継いだとみなす。"""
+    for later, slot in _past_rounds(now, (now.date() - day).days):
+        evaluation = _evaluation(history, later, slot) if (later, slot) > (day, hour) else {}
+        rounds = evaluation.get('rounds') or []
+        if _judged(evaluation) and (later == day and not any(row.get('date') for row in rounds) or any(
+                (row.get('date'), row.get('slot')) == (str(day), hour) and row.get('status') in OBSERVED for row in rounds)):
+            return True
+    return False
+
+
+def unjudged_rounds(history, now):
+    """観測でき、まだどの評価の入力にも使っていない回。古い順に (日付, 時刻) を返す。次の評価の入力に含める。"""
+    return [(day, hour) for day, hour in _past_rounds(now, RECENT_DAYS)
+            if _observation(history, day, hour).get('status') in OBSERVED
+            and not _judged(_evaluation(history, day, hour)) and not _taken_over(history, now, day, hour)]
+
+
 def _rounds(history, now, updated_at=None):
-    """最新の回だけを再試行の対象にし、過ぎた回で取れなかった分は欠測として返す。評価は最後に観測できた回が引き受ける。
+    """最新の回だけを再試行の対象にし、過ぎた回で取れなかった分は欠測として返す。評価は、後の回の入力に入ったと分かるまで残す。
 
     updated_at は前回の台帳の更新時刻。Macが止まっていた間の回も、その日から数えて欠測に残す。
     """
-    result, missed, observed = {}, [], None
+    result, missed = {}, []
     before = connection_state.moment(updated_at)
     stopped = (now.date() - before.astimezone(JST).date()).days if before else 0
     rounds = list(_past_rounds(now, max(RECENT_DAYS, min(MISSED_DAYS, stopped))))
     for index, (day, hour) in enumerate(rounds):
-        status = _read(history / 'aio/intraday' / str(day) / f'{hour:02d}' / 'status.json', {})
-        if status.get('status') in ('ok', 'partial'):
-            if (now.date() - day).days <= RECENT_DAYS:
-                observed = day, hour, status
+        status = _observation(history, day, hour)
+        if status.get('status') in OBSERVED:
             if status['status'] == 'ok':
                 continue
             gaps = _gaps(status)
@@ -125,15 +156,13 @@ def _rounds(history, now, updated_at=None):
                 reason=status.get('status') or 'not-started', evidence_at=status.get('last_attempt_at') or status.get('started_at'))
         else:
             missed.append({'date': str(day), 'slot': hour, 'detail': '時間帯を過ぎたため、後から観測せず欠測として扱う'})
-    if observed:
-        day, hour, status = observed
-        evaluation = _read(cycle_folder(history, day, hour) / 'status.json', {})
-        # 改善候補まで決まっている回は、下の improvement 側の1件として扱う。
-        if evaluation.get('status') not in DONE and not evaluation.get('recommendation_id'):
-            result[f'evaluation:{cycle_key(day, hour)}'] = entry(
-                'auto', f'{day} {hour}時の結果の評価・改善判断', evaluation.get('detail') or '評価が始まっていない',
-                '次の実行で評価する。次の回が始まれば、その回の評価へ引き継ぐ',
-                reason=evaluation.get('pending_reason') or evaluation.get('status') or 'not-started', evidence_at=evaluation.get('finished_at') or status.get('finished_at'))
+    for day, hour in unjudged_rounds(history, now):
+        evaluation = _evaluation(history, day, hour)
+        result[f'evaluation:{cycle_key(day, hour)}'] = entry(
+            'auto', f'{day} {hour}時の結果の評価・改善判断', evaluation.get('detail') or '評価が始まっていない',
+            '次の実行で評価する。次の回が始まれば、その回の評価にこの回の結果も含める',
+            reason=evaluation.get('pending_reason') or evaluation.get('status') or 'not-started',
+            evidence_at=evaluation.get('finished_at') or _observation(history, day, hour).get('finished_at'))
     return result, missed
 
 
@@ -279,7 +308,10 @@ def _waiting(candidates):
         owner, title, action = WAITING.get(blocked, ('manual', '自動では進められない候補', '停止理由を確認する'))
         until = min((row['until'] for row in rows if row.get('until')), default=None)
         paths = sorted({row['path'] for row in rows if row.get('path')})
-        result[f'waiting:{blocked}'] = entry(owner, title, f'{len(rows)}件（{"、".join(paths[:4])}{" ほか" if len(paths) > 4 else ""}）', action,
+        # 再開日のない更新直後の待ちは、日数が過ぎても観測が取れていないもの。
+        unobserved = sum(not row.get('until') for row in rows) if blocked == 'recent' else 0
+        result[f'waiting:{blocked}'] = entry(owner, title, f'{len(rows)}件（{"、".join(paths[:4])}{" ほか" if len(paths) > 4 else ""}）'
+                                             + (f'。うち{unobserved}件は、本番で確かめた後の検索の観測がまだ取れていない' if unobserved else ''), action,
                                              reason=blocked, evidence_at=candidates.get('recorded_at'), resume_when=until, count=len(rows))
     return result
 
@@ -303,7 +335,7 @@ def _releases(history):
 
 
 def record_sync(history, now, synced, reason=None):
-    """管理画面への同期を試した結果。どの処理から同期しても、この1件を更新する。同期先が未設定のときは reason を unset にする。"""
+    """管理画面への同期の状態。どの処理から同期しても、この1件を更新する。送る前と失敗は synced を偽にし、同期先が未設定のときは reason を unset にする。"""
     path = Path(history) / 'search-cycle' / SYNC_FILE
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     write_json(path, {'date': now.isoformat(), 'status': '成功' if synced else '失敗', **({'reason': reason} if reason else {})})
@@ -320,18 +352,30 @@ def latest_sync(history):
     return max(rows, key=lambda row: row['date'], default={})
 
 
+def _editorial_rows(history, today):
+    """日付ごとの、発信の照合の記録。"""
+    return {path.parent.parent.name: _read(path, {}) for path in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/status.json'))
+            if path.parent.parent.name <= str(today)}
+
+
 def _unjudged(day, rows):
-    """終わらなかった照合の原典が、後の日の判断にも未完了にも入らずに残っているか。"""
-    keys = lambda row, name='sources': {source['key'] for source in row.get(name) or []}
-    left, later = keys(rows[day]), [rows[name] for name in sorted(rows) if name > day]
-    if not left:
-        # 原典を残していない記録は、新しい日の1件が引き継ぐ。
-        return not later
-    for row in later:
-        left -= keys(row, 'reviewed_sources' if row.get('status') in ('ready', 'published') else 'sources')
-        if row.get('status') in DONE and row.get('source_status') == 'complete':
-            left &= keys(row)
-    return bool(left)
+    """終わらなかった照合の原典を、まだ判断していないものと、一覧から消えて対象外になったものに分ける。
+    本文の版が変わった原典は、新しい版の判断が引き継ぐ。"""
+    def versions(row, name='sources'):
+        return {(source['key'], source.get('textHash')) for source in row.get(name) or []}
+
+    def keys(pairs):
+        return {key for key, _ in pairs}
+    own, gone = versions(rows[day]), set()
+    left = keys(own - versions(rows[day], 'reviewed_sources'))
+    for row in (rows[name] for name in sorted(rows) if name > day):
+        listed = versions(row)
+        # 見送り・不合格は、その日の原典をすべて見て決めている。ほかの日の確認済みの原典には、前の版の記録も含まれる。
+        left -= keys(listed if row.get('status') in ('skipped', 'rejected') else versions(row, 'reviewed_sources') & (listed | own))
+        if row.get('source_status') == 'complete' and 'sources' in row:
+            removed = left - keys(listed) - {source.get('key') for source in row.get('invalid_sources') or []}
+            left, gone = left - removed, gone | removed
+    return left, gone
 
 
 def editorial_actions(history):
@@ -339,12 +383,34 @@ def editorial_actions(history):
     return [row for row in operator_action_history(history, limit=None) if row.get('recommendation_id') == 'daily-publication-review']
 
 
-def editorial_closed(day, row, actions):
-    """検収した編集候補が、同じ日・同じ版の公開の確認か取り下げで終わったか。"""
+def _editorial_completed(day, row, actions):
+    """同じ日・同じ版の、公開の確認か取り下げの記録があるか。"""
     from review_events import publication_completion
     condition = {'recorded_at': row.get('observed_at'), 'editorial_observed_on': day,
                  'input_version': row.get('input_version'), 'editorial_status': 'ready'}
     return any(publication_completion(condition, action) for action in actions)
+
+
+def _source_replaced(history, day, row):
+    """検収した原典が、発信側で取り下げられたか、本文が変わったか。
+    一覧は新しい順の件数で区切るため、同じ媒体のもっと古い発信が載っているのに見当たらない原典だけを、取り下げとみなす。"""
+    at = lambda source: connection_state.moment(source.get('publishedAt'))
+    for file in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/snapshot.json')):
+        snapshot = _read(file, {}) if file.parent.parent.name >= day else {}
+        listed = {source.get('key'): source for source in snapshot.get('sources') or []}
+        for proof in row.get('evidence') or []:
+            if source := listed.get(proof.get('key')):
+                if proof.get('textHash') and source.get('textHash') != proof['textHash']:
+                    return True
+            elif snapshot.get('status') == 'complete' and at(proof) and any(
+                    other.get('medium') == proof.get('medium') and at(other) and at(other) < at(proof) for other in listed.values()):
+                return True
+    return False
+
+
+def editorial_closed(history, day, row, actions):
+    """検収した編集候補が終わったか。自動で公開する補足は、根拠にした原典が変わったときも終え、新しい版の照合に引き継ぐ。"""
+    return _editorial_completed(day, row, actions) or _is_supplement(row) and _source_replaced(history, day, row)
 
 
 def _is_supplement(row):
@@ -358,7 +424,7 @@ def faq_supplements(history):
     actions, result = editorial_actions(Path(history)), []
     for file in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/status.json')):
         row, day = _read(file, {}), file.parent.parent.name
-        if _is_supplement(row) and not editorial_closed(day, row, actions):
+        if _is_supplement(row) and not editorial_closed(history, day, row, actions):
             result.append({'scope': EDITORIAL, 'question_id': None, 'editorial_observed_on': day, 'input_version': row.get('input_version'),
                            **{key: row['proposal'][key] for key in ('path', 'faq_id', 'question', 'gap', 'proposal')},
                            'evidence': [{key: source[key] for key in ('title', 'url', 'quote')} for source in row.get('evidence', [])]})
@@ -367,15 +433,22 @@ def faq_supplements(history):
 
 def _editorials(history, now):
     """新しい発信の照合。検収済みの候補は、同じ日の同じ候補の公開確認か取り下げまで残す。
-    終わらなかった照合は、同じ原典を判断し直すか、後の日の1件が引き継ぐまで残す。"""
-    rows = {path.parent.parent.name: _read(path, {}) for path in (history / 'search-cycle').glob('????-??-??/editorial/status.json')
-            if path.parent.parent.name <= str(now.date())}
-    actions, result = editorial_actions(history), {}
-    for day, row in rows.items():
-        if row.get('status') in ('pending', 'failed') and _unjudged(day, rows):
-            result[f'editorial:{day}'] = entry('auto', '新しい発信と公開ページの照合', row.get('detail') or '照合が終わっていない',
-                                               '次の回で、同じ原典から照合をやり直す', reason=row['status'], evidence_at=row.get('observed_at'))
-        elif row.get('status') == 'ready' and not editorial_closed(day, row, actions):
+    終わらなかった照合は、同じ原典を判断し直すまで残す。同じ原典がいくつもの日に残るときは、最も新しい日の1件にまとめる。"""
+    rows = _editorial_rows(history, now.date())
+    actions, result, latest, tracked = editorial_actions(history), {}, max(rows, default=None), set()
+    for day, row in sorted(rows.items(), reverse=True):
+        if row.get('status') in ('pending', 'failed'):
+            left, _ = _unjudged(day, rows)
+            # 原典を残していない記録は、新しい日の1件が引き継ぐ。
+            if day == latest or left - tracked:
+                result[f'editorial:{day}'] = entry('auto', '新しい発信と公開ページの照合', row.get('detail') or '照合が終わっていない',
+                                                   '次の回で、同じ原典から照合をやり直す', reason=row['status'], evidence_at=row.get('observed_at'))
+            tracked |= left
+        elif day == latest and row.get('source_status', 'complete') != 'complete':
+            # 読めた分の判断が終わっても、読めなかった発信は残っている。
+            result['editorial-sources:unread'] = entry('auto', '新しい発信の取得', '一部の発信を取得できていない。取得できた分の判断は終わっている',
+                                                       '次の回で、発信をもう一度取得して照合する', reason=row['source_status'], evidence_at=row.get('observed_at'))
+        if row.get('status') == 'ready' and not editorial_closed(history, day, row, actions):
             owner, action = (('auto', '次の回で補足文を作り、別のAIの評価に合格したら公開する') if _is_supplement(row)
                              else ('owner', '新しい質問をFAQに載せてよいかを決める') if (row.get('proposal') or {}).get('decision') == 'new_faq'
                              else ('manual', '記事・FAQの編集経路で反映し、公開ページを照合する'))
@@ -390,7 +463,7 @@ def _others(history, now):
         result['sync'] = entry('owner', '管理画面への反映', '同期先が未設定のため、結果を反映していない', '管理画面の同期先を設定する',
                                reason='unset', evidence_at=latest['date'])
     elif latest.get('status') == '失敗':
-        result['sync'] = entry('auto', '管理画面への反映', '最後の反映に失敗した', '次の実行で、検索と評価を繰り返さずに反映だけをやり直す',
+        result['sync'] = entry('auto', '管理画面への反映', '最後の結果をまだ反映できていない', '次の実行で、検索と評価を繰り返さずに反映だけをやり直す',
                                reason='failed', evidence_at=latest['date'])
     for path in sorted((history / 'search-cycle').glob(WORKSPACE_FILES)):
         workspace = _read(path, {})
@@ -480,10 +553,10 @@ def _resolution(history, key, now, row=None):
     if kind in ('round', 'evaluation'):
         day, hour = name[:10], int(name[-2:])
         if kind == 'round':
-            status = _read(history / 'aio/intraday' / day / f'{hour:02d}' / 'status.json', {})
-            return {'ok': 'done', 'partial': 'partial'}.get(status.get('status'), 'missed')
-        status = _read(cycle_folder(history, day, hour) / 'status.json', {})
-        return 'done' if status.get('status') in DONE else 'carried'
+            return {'ok': 'done', 'partial': 'partial'}.get(_observation(history, day, hour).get('status'), 'missed')
+        evaluation = _evaluation(history, day, hour)
+        return ('done' if evaluation.get('status') in DONE
+                else 'carried' if _judged(evaluation) or _taken_over(history, now, date.fromisoformat(day), hour) else 'expired')
     if kind in ('improvement', 'rereview'):
         latest = _latest_improvements(history).get(name if kind == 'improvement' else f'rereview-{name}', {})
         if state := publication(history, latest.get('cycle_id') or latest.get('period_end'), latest):
@@ -521,9 +594,22 @@ def _resolution(history, key, now, row=None):
     if kind == 'workspace':
         return 'done'
     if kind == 'editorial':
-        # 日付のない古い項目は、日付ごとの項目が引き継ぐ。
-        status = _read(history / 'search-cycle' / name / 'editorial/status.json', {}).get('status') if name else 'pending'
-        return {'pending': 'carried', 'failed': 'carried', None: 'withdrawn'}.get(status, 'done')
+        rows = _editorial_rows(history, now.date())
+        if not name:
+            return 'carried'  # 日付のない古い項目は、日付ごとの項目が引き継ぐ。
+        row = rows.get(name) or {}
+        if row.get('status') in ('pending', 'failed'):
+            # 判断した原典は後の日が引き継ぐ。すべてが一覧から消えたときは、判断済みではなく対象外とする。
+            gone = _unjudged(name, rows)[1]
+            return 'withdrawn' if gone and gone == {source['key'] for source in row['sources']} else 'carried'
+        if row.get('status') == 'ready':
+            return 'done' if _editorial_completed(name, row, editorial_actions(history)) else 'withdrawn'
+        return 'done' if row.get('status') else 'withdrawn'
+    if kind == 'editorial-sources':
+        rows = _editorial_rows(history, now.date())
+        latest = rows[max(rows)] if rows else {}
+        # 照合が終わっていない日は、その日の1件が引き継ぐ。
+        return 'done' if latest.get('source_status') == 'complete' else 'carried' if latest.get('status') in ('pending', 'failed') else 'withdrawn'
     if kind == 'interview':
         from owner_interview import list_requests
         return 'done' if any(row['id'].startswith(name) and row['status'] == 'approved' for row in list_requests(history)) else 'withdrawn'
@@ -531,7 +617,7 @@ def _resolution(history, key, now, row=None):
     return 'done' if kind == 'deploy' else 'withdrawn'
 
 
-RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'partial': '一部取得・欠測あり（終了）', 'short': '取得できた分で分析済み（10件に届かず）', 'missed': '欠測（後から観測しない）', 'withdrawn': '根拠または対象がなくなった', 'superseded': '後の編集で置き換え'}
+RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'partial': '一部取得・欠測あり（終了）', 'short': '取得できた分で分析済み（10件に届かず）', 'missed': '欠測（後から観測しない）', 'expired': '評価しないまま引き継ぐ日数を過ぎた（終了）', 'withdrawn': '根拠または対象がなくなった', 'superseded': '後の編集で置き換え'}
 
 
 def load(history):
@@ -571,11 +657,11 @@ def update(history, now, *, extra=None):
 
 
 def public_view(ledger):
-    """管理画面へ渡す項目。通知の記録と確認IDは含めない。画面が届いた時点で終わっている同期の失敗も出さない。"""
+    """管理画面へ渡す項目。通知の記録と確認IDは含めない。画面が届いた時点で終わっている同期の項目も出さない。"""
     keys = ('key', 'owner', 'title', 'detail', 'next_action', 'reason_code', 'resume_when', 'first_seen', 'attempts', 'count')
     return {'updated_at': ledger['updated_at'], 'open': [{key: row[key] for key in keys if row.get(key) is not None}
                                                          for row in ledger['open'] if row['key'] != 'sync'],
-            'resolved': ledger['resolved'][:10], 'missed': ledger['missed']}
+            'resolved': [row for row in ledger['resolved'] if row['key'] != 'sync'][:10], 'missed': ledger['missed']}
 
 
 def notify_owner(history, now, send):

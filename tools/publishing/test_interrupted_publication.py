@@ -1,8 +1,9 @@
 """公開の途中で止まった場合の再開を、実際のGitの作業場所と、本当に止めたプロセスで確かめる。"""
-from contextlib import nullcontext
-from datetime import timedelta
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from datetime import date, timedelta
 import fcntl
 import importlib.util
+import io
 import itertools
 import json
 from pathlib import Path
@@ -18,6 +19,7 @@ spec = importlib.util.spec_from_file_location('scheduled_publication', Path(__fi
 weekly = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(weekly)
 import open_items
+import owner_interview
 import release
 import search_cycle
 
@@ -196,7 +198,7 @@ class InterruptedPublicationTest(unittest.TestCase):
         blob = {'status': 'pending', 'date': '2026-12-24', 'slot': 13, 'cycle_id': self.NAME, 'origin': weekly.ORIGIN}
         approval = {weekly.SEO_FILE: {'interview_id': 'a' * 64, 'interview_version': 'other', 'output_version': weekly.fingerprint(self.updated)}}
         cases = {'版': (dict(output_version='x'), {}), '検収前': (dict(status='pending'), {}), 'ページ': (dict(path='/'), {}), '承認': ({}, dict(interview_authorizations=approval)),
-                 '対象': (dict(place='services.workflows.concern'), {})}
+                 '対象': (dict(place='services.workflows.description'), {})}
         for name, (item, record) in cases.items():
             with self.subTest(name=name):
                 self.seo.write_text(json.dumps(self.updated))
@@ -414,6 +416,112 @@ class InterruptedPublicationTest(unittest.TestCase):
         self.assertEqual(self.run_readings(), 0)
         self.assertIsNone(self.blocked())
 
+    IMAGE = 'site/src/assets/youtube/12345678901.jpg'
+    ARTICLES = [{'weekEnd': '2026-12-20', 'title': '記事'}]
+
+    def approve(self):
+        """読みものの原稿を本人が許可した記録。"""
+        interview = owner_interview.request(self.history, 'weekly-article', '2026-12-20', '記事', {
+            'services': {'workflows': '支援'}, 'article_targets': {}, 'sources': {'source-a': {}}})
+        confirmed = owner_interview.record_answers(self.history, interview['id'], {
+            'approved': True, 'confirmation': 'テスト本人確認', 'answers': dict.fromkeys(interview['questions'], '確認済み'), 'public_answer_keys': ['intent'],
+            'public_scope': {'description': '記事公開', 'service': 'workflows', 'article_target': None, 'sources': ['source-a']}})
+        return interview['id'], owner_interview.publication_version(confirmed, owner_interview.approved_context(self.history, confirmed))
+
+    def reviewed_article(self, stop=None):
+        """検収して公開用に書き換えた読みもの。stop は、配信の処理を強制停止するGitの操作。"""
+        self.interrupt('unrecorded', self.IMAGE, path=self.readings, updated=self.ARTICLES)
+        self.interview, version = self.approve()
+        status = self.history / 'readings/2026-12-20/status.json'
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text(json.dumps({'status': 'updated', 'recorded_at': '2026-12-24T08:10:00+09:00', 'interview_id': self.interview, 'interview_version': version,
+                                      'output_version': weekly.fingerprint(self.ARTICLES)}))
+        if stop is None:
+            return
+        actual, run = release.command, subprocess.run
+
+        def command(*args):
+            answers = {'remote': f'git@github.com:{release.REPO}.git', 'ls-remote': f'{self.git("rev-parse", "main")}\trefs/heads/main'}
+            return 'f' if args[0] == 'node' else answers.get(args[1]) or actual(*args)
+
+        def killed(args, **kwargs):
+            if args[1] == stop:
+                raise KeyboardInterrupt
+            return run(args, **{'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE, **kwargs})
+        with patch.object(release, 'ROOT', self.base), patch.object(release, 'HISTORY', self.history), patch.object(release, 'deployment_ready', return_value=True), \
+                patch.object(release, 'command', side_effect=command), patch.object(release.subprocess, 'run', side_effect=killed), \
+                redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            release.release(True, weekly.ORIGIN, date(2026, 12, 24))
+
+    def resume_article(self):
+        """GitHubだけを差し替えて、読みものの定期実行を1回動かす。"""
+        branch, merged = 'feat/weekly-2026-12-24', []
+
+        def answer(args):
+            kind = 'push' if 'push' in args else args[2]
+            if kind == 'merge':
+                merged.append(True)
+            info = {'headRefOid': self.git('rev-parse', branch), 'headRefName': branch, 'baseRefName': 'main', 'files': [{'path': self.IMAGE}, {'path': weekly.READINGS_FILE}],
+                    'state': 'MERGED' if merged else 'OPEN', 'mergedAt': '2026-12-25T08:05:00+09:00' if merged else None}
+            return {'view': json.dumps(info), 'list': '[]', 'create': 'https://github.com/daishiman/senpai-lab/pull/99'}.get(kind, '')
+        with self.github(answer), redirect_stderr(io.StringIO()):
+            code = self.run_readings()
+        return code, [('push' if 'push' in args else args[2]) for args in self.sent]
+
+    def test_a_reviewed_reading_continues_from_wherever_it_stopped(self):
+        path = self.releases / '2026-12-24.json'
+        for stop, saved in ((None, None), ('switch', 'preparing'), ('add', 'preparing'), ('commit', 'preparing'), ('push', 'awaiting_push')):
+            with self.subTest(stop=stop):
+                self.reviewed_article(stop)
+                self.assertEqual(json.loads(path.read_text())['status'] if path.is_file() else None, saved)
+                self.assertEqual(self.resume_article(), (0, ['push', 'list', 'create', 'view', 'checks', 'merge', 'view']))
+                record = json.loads(path.read_text())
+                self.assertEqual((record['status'], record['mergedAt']), ('submitted', '2026-12-25T08:05:00+09:00'))
+                self.assertEqual(json.loads(self.git('show', f'{record["commit"]}:{weekly.READINGS_FILE}')), self.ARTICLES)
+                self.assertEqual(set(self.git('diff', '--name-only', 'main', record['commit']).splitlines()), {self.IMAGE, weekly.READINGS_FILE})
+                self.assertEqual((self.git('branch', '--show-current'), self.git('status', '--porcelain'), self.blocked()), ('main', '', None))
+                self.git('branch', '-D', record['branch'])
+                path.unlink()
+
+    def test_a_reading_changed_after_the_review_or_withdrawn_is_never_sent(self):
+        path = self.releases / '2026-12-24.json'
+        for stop in (None, 'commit'):
+            for name, change in (('本文', lambda: self.readings.write_text('[{"weekEnd": "2026-12-20"}]\n')), ('画像', lambda: (self.base / self.IMAGE).write_bytes(b'other')),
+                                 ('別のファイル', lambda: self.seo.write_text('{}'))):
+                if (stop, name) == (None, '画像'):
+                    continue  # 書きかけの記録は、画像の名前だけを持つ。
+                with self.subTest(stop=stop, name=name):
+                    self.reviewed_article(stop)
+                    change()
+                    self.assertEqual(self.resume_article(), (1, []))
+                    self.assertEqual((self.git('log', '--format=%s', '--all'), self.blocked()['owner']), ('Base', 'manual'))
+                    self.git('reset', '-q', '--hard')
+                    self.git('clean', '-fdq', 'site/src')
+                    if stop:
+                        self.git('switch', '-q', 'main')
+                        self.git('branch', '-D', 'feat/weekly-2026-12-24')
+                        path.unlink()
+        self.reviewed_article('push')
+        owner_interview.record_answers(self.history, self.interview, {'approved': False})
+        self.assertEqual(self.resume_article(), (1, []))
+        self.assertEqual(json.loads(path.read_text())['status'], 'awaiting_push')
+
+    def test_the_single_record_before_the_split_is_still_read(self):
+        old, new = self.private / 'site-update.json', publishing.preparing_file(self.private, self.base)
+        for checkout in (str(self.base), '/other'):
+            with self.subTest(checkout=checkout):
+                self.interrupt('checking')
+                saved = json.loads(new.read_text())
+                new.unlink()
+                old.write_text(json.dumps({**{key: saved[key] for key in ('file', 'base', 'candidate')}, 'checkout': checkout}))
+                if checkout == '/other':
+                    with self.assertRaises(ValueError):
+                        weekly.resume_workspace(self.releases)
+                    self.assertEqual(json.loads(self.seo.read_text()), self.updated)
+                else:
+                    weekly.resume_workspace(self.releases)
+                    self.assertEqual(self.seo.read_text(), self.original)
+
     def test_one_workspace_never_clears_or_uses_the_record_of_the_other(self):
         readings = self.base.with_name('readings')
         subprocess.run(['git', 'clone', '-q', str(self.base), str(readings)], check=True)
@@ -444,6 +552,25 @@ class InterruptedPublicationTest(unittest.TestCase):
             weekly.verify_daily_publication(path, json.loads(path.read_text()))
         self.assertIn(f'release:{self.NAME}', sent[0])
         self.assertNotIn(f'release:{self.NAME}', sent[-1])
+
+    def test_stopping_before_the_last_send_leaves_only_the_sync_to_retry(self):
+        path, _ = self.submitted()
+        calls = []
+
+        def sync(root, history, private, origin, now):
+            calls.append(now)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            open_items.record_sync(history, now, True)
+            return {}, True
+        import improve
+        with patch.object(improve, 'published_change', return_value=True), patch.object(search_cycle, 'sync_dashboard', side_effect=sync):
+            with self.assertRaises(KeyboardInterrupt):
+                weekly.verify_daily_publication(path, json.loads(path.read_text()))
+            self.assertTrue(json.loads(path.read_text())['admin_synced'])
+            self.assertEqual(open_items.latest_sync(self.history)['status'], '失敗')
+            self.assertEqual(weekly.resume_publications(self.releases), [])
+        self.assertEqual((len(calls), open_items.latest_sync(self.history)['status']), (3, '成功'))
 
 
 if __name__ == '__main__':

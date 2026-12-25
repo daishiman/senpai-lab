@@ -76,10 +76,42 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(set(rows), {'evaluation:2026-12-24-13'})
         self.assertEqual(self.resolution('round:2026-12-24-07'), 'missed')
         self.assertEqual([(row['date'], row['slot']) for row in open_items.load(self.history)['missed']], [('2026-12-24', 7)])
-        # 評価は次の回へ引き継ぎ、済んだことにはしない。
+        # 次の回の観測が終わっただけでは、過ぎた回の評価を引き継いだことにしない。
         self.round(19, status='ok', finished_at='2026-12-24T19:20:00+09:00')
-        self.assertEqual(set(self.open(MORNING.replace(hour=20))), {'evaluation:2026-12-24-19'})
-        self.assertEqual(self.resolution('evaluation:2026-12-24-13'), 'carried')
+        self.assertEqual(set(self.open(MORNING.replace(hour=20))), {'evaluation:2026-12-24-13', 'evaluation:2026-12-24-19'})
+
+    def test_passed_evaluation_is_carried_only_by_a_conclusion_that_used_its_results(self):
+        evening, key = MORNING.replace(hour=20), 'evaluation:2026-12-24-13'
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='skipped')
+        own, other = ({'date': '2026-12-24', 'slot': hour, 'status': 'ok'} for hour in (13, 19))
+        old = [{'slot': 19, 'status': 'ok'}]
+        # (19時の評価, 13時が残るか, 13時を外した理由)
+        for name, later, stays in (('入力に含めて結論', dict(status='skipped', rounds=[own, other]), False), ('入力に含めない', dict(status='skipped', rounds=[other]), True),
+                                   ('読めない状態で含めた', dict(status='skipped', rounds=[{**own, 'status': 'running'}, other]), True),
+                                   ('含めたが判断待ち', dict(status='pending', rounds=[own, other]), True), ('改善候補まで決定', dict(status='pending', recommendation_id='ctr-1', rounds=[own, other]), False),
+                                   ('入力の回が分からない過去の記録', dict(status='skipped', rounds=old), False), ('過去の判断待ち', dict(status='pending', rounds=old), True)):
+            with self.subTest(name=name):
+                (self.history / 'search-cycle/2026-12-24/rounds/19/status.json').unlink(missing_ok=True)
+                self.round(13, status='ok', finished_at='x')
+                self.round(19, status='ok', finished_at='x')
+                self.assertIn(key, self.open(evening))
+                self.evaluation(19, **later)
+                self.assertEqual(key in self.open(evening), stays)
+                self.assertEqual(('2026-12-24', 13) in {(str(day), hour) for day, hour in open_items.unjudged_rounds(self.history, evening)}, stays)
+                if not stays:
+                    self.assertEqual(self.resolution(key), 'carried')
+        # 日をまたいでも残し、翌日の評価の入力に入ったら閉じる。日付のない過去の記録は、翌日の回が引き継いだとはみなさない。
+        self.evaluation(19, status='skipped', rounds=[other])
+        tomorrow, following = evening + timedelta(days=1), self.history / 'search-cycle/2026-12-25/rounds/07/status.json'
+        for rounds, stays in ((old, True), ([own], False)):
+            put(following, {'status': 'skipped', 'rounds': rounds})
+            self.assertEqual(key in self.open(tomorrow), stays)
+        # どの評価にも入らないまま引き継ぐ日数を過ぎた回は、引き継いだとも完了したとも記録しない。
+        put(following, {'status': 'skipped', 'rounds': old})
+        self.assertIn(key, self.open(evening + timedelta(days=open_items.RECENT_DAYS)))
+        self.assertNotIn(key, self.open(evening + timedelta(days=open_items.RECENT_DAYS + 1)))
+        self.assertEqual(self.resolution(key), 'expired')
 
     def test_partial_round_is_closed_as_missing_and_never_as_done(self):
         self.round(7, status='partial', finished_at='x', missing={'grok-web': ['Q1']})
@@ -248,6 +280,78 @@ class OpenItemsTest(unittest.TestCase):
         put(self.history / 'search-cycle' / open_items.FILE, {**ledger, 'open': [{'key': 'editorial', 'title': '旧項目', 'owner': 'manual', 'first_seen': 'x'}]})
         self.open()
         self.assertEqual(self.resolution('editorial'), 'carried')
+
+    def editorial(self, day, status, sources=None, **row):
+        listed = {} if sources is None else {'sources': [{'key': key, 'textHash': text} for key, text in sources.items()]}
+        reviewed = [{'key': key, 'textHash': text} for key, text in row.pop('reviewed', {}).items()]
+        put(self.history / f'search-cycle/2026-12-{day}/editorial/status.json',
+            {'status': status, 'observed_at': f'2026-12-{day}T08:00:00+09:00', 'source_status': 'complete', 'reviewed_sources': reviewed, **listed, **row})
+
+    def editorial_keys(self):
+        return {key for key in self.open() if key.startswith('editorial')}
+
+    def test_unfinished_sources_are_closed_only_by_their_own_judgment_or_removal(self):
+        first, both = {'a': 'v1'}, {'a': 'v1', 'b': 'v1'}
+        # (後の日の記録, 残るか, 外した理由)。どの日も、取得は完全に終わっている。
+        cases = {'別の原典だけを採用': (dict(status='ready', sources=both, reviewed={'b': 'v1'}), True, None),
+                 '同じ原典を採用': (dict(status='published', sources=both, reviewed={'a': 'v1'}), False, 'carried'),
+                 '見送り': (dict(status='skipped', sources=both), False, 'carried'),
+                 '新しい版を判断': (dict(status='rejected', sources={'a': 'v2'}), False, 'carried'),
+                 '前の版の確認だけが残る': (dict(status='published', sources={'a': 'v2', 'b': 'v1'}, reviewed={'a': 'v0', 'b': 'v1'}), True, None),
+                 '一覧から消えた': (dict(status='rejected', sources={'b': 'v1'}), False, 'withdrawn'),
+                 '形式を確認できない': (dict(status='rejected', sources={'b': 'v1'}, invalid_sources=[{'key': 'a'}]), True, None),
+                 '一部だけ取得した日にない': (dict(status='rejected', sources={'b': 'v1'}, source_status='partial'), True, None)}
+        for name, (later, stays, resolution) in cases.items():
+            with self.subTest(name=name):
+                (self.history / 'search-cycle/2026-12-23/editorial/status.json').unlink(missing_ok=True)
+                self.editorial(22, 'failed', first)
+                self.assertEqual(self.editorial_keys(), {'editorial:2026-12-22'})
+                self.editorial(23, **later)
+                self.assertEqual('editorial:2026-12-22' in self.editorial_keys(), stays)
+                if not stays:
+                    self.assertEqual(self.resolution('editorial:2026-12-22'), resolution)
+
+    def test_the_same_unfinished_source_is_one_item_and_reopens_if_the_later_day_chose_another(self):
+        self.editorial(21, 'failed', {'a': 'v1'})
+        self.editorial(22, 'pending', {'a': 'v1', 'b': 'v1'})
+        self.assertEqual(self.editorial_keys(), {'editorial:2026-12-22'})
+        # 引き継いだ日がほかの原典だけを採用したら、前の日の1件に戻す。
+        self.editorial(22, 'published', {'a': 'v1', 'b': 'v1'}, reviewed={'b': 'v1'})
+        self.assertEqual(self.editorial_keys(), {'editorial:2026-12-21'})
+
+    def test_partly_collected_day_stays_open_until_a_complete_one(self):
+        self.editorial(23, 'skipped', {'a': 'v1'}, source_status='partial')
+        self.assertEqual(self.editorial_keys(), {'editorial-sources:unread'})
+        # 照合が終わっていない日は、その日の1件だけで示す。
+        self.editorial(24, 'pending', {'a': 'v1'}, source_status='partial', reviewed={'a': 'v1'})
+        self.assertEqual(self.editorial_keys(), {'editorial:2026-12-24'})
+        self.assertEqual(self.resolution('editorial-sources:unread'), 'carried')
+        self.editorial(24, 'skipped', {'a': 'v1'}, source_status='partial')
+        self.assertEqual(self.editorial_keys(), {'editorial-sources:unread'})
+        self.editorial(24, 'skipped', {'a': 'v1'})
+        self.assertEqual(self.editorial_keys(), set())
+        self.assertEqual(self.resolution('editorial-sources:unread'), 'done')
+
+    def test_supplement_whose_source_was_changed_or_removed_is_neither_a_candidate_nor_open(self):
+        proposal = {'decision': 'existing_faq', 'path': '/faq/', 'faq_id': 'scope', 'question': '何を頼めますか？', 'gap': '不足', 'proposal': '補足'}
+        def source(key, day, text='v1', medium='note'):
+            return {'key': key, 'medium': medium, 'publishedAt': f'2026-12-{day}T07:00:00+09:00', 'textHash': text, 'title': '題名', 'url': f'https://note.com/{key}', 'quote': '抜粋'}
+        own = source('a', 20)
+        self.editorial(22, 'ready', {'a': 'v1'}, input_version='v', reviewed={'a': 'v1'}, reviewed_by=['codex', 'claude'], proposal=proposal, evidence=[own])
+        def found(sources, status='complete'):
+            put(self.history / 'search-cycle/2026-12-23/editorial/snapshot.json', {'status': status, 'sources': sources})
+            keys, candidates = self.editorial_keys(), open_items.faq_supplements(self.history)
+            # 候補の選び方と台帳は、いつも同じ判定になる。
+            self.assertEqual('editorial:2026-12-22' in keys, bool(candidates))
+            return bool(candidates)
+        older, newer = source('b', 18), source('c', 22)
+        for name, sources, status, stays in (('そのまま', [own, older], 'complete', True), ('本文が変わった', [source('a', 20, 'v2'), older], 'complete', False),
+                                             ('もっと古い発信はあるのに消えた', [newer, older], 'complete', False), ('新しい発信に押し出された', [newer], 'complete', True),
+                                             ('ほかの媒体だけが古い', [newer, source('d', 18, medium='youtube')], 'complete', True), ('一部だけ取得', [newer, older], 'partial', True)):
+            with self.subTest(name=name):
+                self.assertEqual(found(sources, status), stays)
+                if not stays:
+                    self.assertEqual(self.resolution('editorial:2026-12-22'), 'withdrawn')
 
     def test_editorial_candidate_shows_who_moves_it_and_is_listed_once(self):
         saved = {'status': 'ready', 'detail': '検収済み', 'observed_at': '2026-12-24T08:00:00+09:00', 'input_version': 'v1'}

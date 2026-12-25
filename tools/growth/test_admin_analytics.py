@@ -44,8 +44,6 @@ class SyncTest(unittest.TestCase):
 
     @patch('admin_analytics.urlopen')
     def test_failed_analysis_keeps_the_last_screen_and_is_recorded_for_retry(self, opened):
-        self.assertIsNone(self.run_sync(insights=None))
-        self.assertIsNone(self.recorded())
         self.save_config()
         self.assertFalse(self.run_sync(insights=None))
         opened.assert_not_called()
@@ -99,9 +97,20 @@ class SyncTest(unittest.TestCase):
         opened.assert_not_called()
 
     @patch('admin_analytics.urlopen')
-    def test_optional_config(self, opened):
+    def test_unset_destination_is_left_open_for_the_owner(self, opened):
         self.assertIsNone(self.run_sync())
         opened.assert_not_called()
+        saved = open_items.latest_sync(self.root / 'knowledge/local')
+        self.assertEqual((saved['status'], saved['reason']), ('失敗', 'unset'))
+
+    @patch('admin_analytics.urlopen')
+    def test_a_round_whose_ledger_was_not_updated_is_sent_but_not_a_success(self, opened):
+        self.save_config()
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        self.assertFalse(sync(self.config, self.root, self.settings['origin'], datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False,
+                              {'origin': self.settings['origin'], 'trend': {}}, progressed=False))
+        opened.assert_called_once()
+        self.assertEqual(self.recorded(), '失敗')
 
     @patch('d1_history_sync.sync_history')
     @patch('admin_analytics.urlopen')

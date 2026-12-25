@@ -1119,6 +1119,7 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
     improvementRecord('2026-11-17', { effect:null, next_evaluation:'2026-12-08', baseline:{ scope:'top-page' }, place:'services.workflows.concern', before:{ body:'前の<b>文' }, before_display:{ title:'題名', description:'説明' }, after:{ body:'後の文' } }),
     improvementRecord('2026-11-10', { effect:null, next_evaluation:'2026-12-01', baseline:{ scope:'editorial' }, before:{}, after:{ faq:'回答に足した一文' } }),
     improvementRecord('2026-11-03', { effect:null, next_evaluation:'2026-11-24', baseline:{ scope:'rereview' } }),
+    improvementRecord('2026-10-27', { effect:null, next_evaluation:'2026-11-17', publication:{ state:'withdrawn', label:'公開せず終了' } }),
   ];
   const cards = page(input, 'improvements').split('<article class="improvement">').slice(1);
   assert.doesNotMatch(cards[0], /後続の更新/);
@@ -1132,6 +1133,8 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
   assert.match(cards[5], /数値では比べません（公開ページに載ったことで確かめます）/);
   assert.match(cards[5], /<dt>よくある質問の補足<\/dt><dd>回答に足した一文<\/dd>/);
   assert.match(cards[6], /数値では比べません/);
+  assert.match(cards[7], /対象外（公開せずに終えました）/);
+  assert.doesNotMatch(cards[7], /測定予定/);
 });
 
 test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {

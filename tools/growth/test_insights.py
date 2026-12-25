@@ -982,6 +982,11 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         # 公開ページで確かめ終えた反映点とFAQの補足は、確認待ちとして出し続けない。
         for scope in insights.UNMEASURED:
             self.assertIsNone(item(scope, publication={'state': 'verified'}))
+        # 公開せずに終えた変更には、測る効果がない。公開待ちと、数値で比べる公開済みの変更は残す。
+        for scope in ('overall', 'aio', *insights.UNMEASURED):
+            self.assertIsNone(item(scope, publication={'state': 'withdrawn'}))
+        self.assertIsNotNone(item('overall', publication={'state': 'waiting'}))
+        self.assertIsNotNone(item('overall', publication={'state': 'verified'}))
 
     def test_wait_after_an_automatic_update_starts_when_production_is_verified(self):
         record = {'status': 'updated', 'path': '/services/', 'period_end': '2026-12-10', 'before': {}, 'after': {'description': '後'}}

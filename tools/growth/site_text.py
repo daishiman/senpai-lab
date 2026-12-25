@@ -1,7 +1,7 @@
 """自動の改善で変えてよい公開文と、その変え方を決める。
 
 site.json の本文は、場所を services.<サービス>.<項目> で示す。一覧にない項目（題名・大見出し・料金・契約条件・地域・連絡先・実績）と、
-新しい項目の追加は扱わない。
+新しい項目の追加は扱わない。扱うのは各サービスのページだけに載る文で、複数のページに載る文（guideDescription・concern）は手動の改修に回す。
 """
 from collections import Counter
 import json
@@ -11,7 +11,7 @@ import unicodedata
 FILE = 'site/src/data/site.json'
 _PAIR = r'(?:title|description)'
 _EXAMPLE = rf'(?:{_PAIR}|steps\.\d+\.(?:title|description|text))'
-PLACE = re.compile(r'services\.(?P<slug>workflows|ai-adoption|training)\.(?P<item>description|guideDescription|concern|scenarios\.\d+'
+PLACE = re.compile(r'services\.(?P<slug>workflows|ai-adoption|training)\.(?:description|scenarios\.\d+'
                    rf'|(?:supportItems|approach)\.\d+\.{_PAIR}|example\.{_EXAMPLE}|(?:examples|additionalExamples)\.\d+\.{_EXAMPLE})')
 # 料金は料金の欄だけで案内し、条件の抜けた金額が説明文だけで広まらないようにする。
 PRICE = re.compile('円|料金|金額|価格|費用')
@@ -21,6 +21,10 @@ RESTRICTED = re.compile(PRICE.pattern + '|契約|実績')
 CONDITION = ('最短|最長|最大|最小|最低|最高|上限|下限|以上|以下|未満|以内|以外|超え|超過|必ず|必須|不要|すべて|全て|全部|一切|いつでも|誰でも'
              r'|(?<![\u4e00-\u9fff])常に|(?<!どれ)(?<!できる)だけ(?!で(?:は)?なく)|のみ|(?<!できる)限り|限定|原則|ただし|(?<!取り)除[きく]'
              '|(?:でき|出来)(?:ない|なく)|ません|対象外|不可|禁止')
+# 文を作る担当への指示。例は CONDITION で止まる語だけにする。
+CONDITION_EXAMPLES = ('以上', '以内', '必ず', 'すべて', 'だけ', '限定', '不要', 'できない', '対象外')
+CONDITION_RULE = (f'範囲・制限・否定など条件を表す語（{"・".join(CONDITION_EXAMPLES)}など）は、今の文から増やしも減らしもしない。書き足す文にも使わない。'
+                  '増減した文は自動で公開せず、本人の確認に回る。')
 # 確認なしで公開する変更では、増やしも減らしもしない語。料金・契約条件・実績・地域・連絡先・URL・数値と、条件・否定。
 PROTECTED = re.compile('|'.join((
     CONDITION,
@@ -55,9 +59,9 @@ def texts(site):
 
 
 def page_of(place):
-    """その文が載るページ。サービスを選ぶための案内は一覧に、ほかは各サービスのページに載る。"""
+    """その文が載る、ただ1つのページ。"""
     found = PLACE.fullmatch(place)
-    return None if not found else '/services/' if found['item'] in ('guideDescription', 'concern') else f'/services/{found["slug"]}/'
+    return f'/services/{found["slug"]}/' if found else None
 
 
 def heading(place):

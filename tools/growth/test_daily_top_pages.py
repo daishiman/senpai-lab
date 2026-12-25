@@ -245,30 +245,31 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertEqual(len(t.signals(self.history, NOW.date())), 1)
 
     def test_body_points_name_one_published_sentence_and_the_rest_stay_open(self):
-        concern, place = '同じ作業を毎日繰り返している', 'services.workflows.concern'
+        text, place, target = '同じ作業を毎日繰り返している', 'services.workflows.scenarios.0', '/services/workflows/'
         site = self.make('site.json')
-        service = {'slug': 'workflows', 'concern': concern, 'guideDescription': 'まだページに載っていない案内', 'price': '月額5万円'}
+        service = {'slug': 'workflows', 'scenarios': [text, 'まだページに載っていない案内'], 'concern': text, 'price': '月額5万円'}
         write_json(site, {'services': [service]})
         self.enterContext(patch.object(t, 'SITE_DATA', site))
-        body = lambda change, where, path='/services/': {**point(change, path=path, field='body'), 'place': where}
-        proposed = {'codex': [body('困りごとを具体的にする', place), body('一覧にない場所', 'services.workflows.price'), body('別のページ', place, '/')],
-                    'claude': [body('載っていない文', 'services.workflows.guideDescription'), point('題名を変える', field='owner'), body('月額の費用を加える', place)]}
-        own = {**OWN, '/services/': {'title': 'サービス', 'content': [FACT, concern]}}
-        t.review(self.history, NOW, self.candidates, own, ALLOWED, self.judge(proposed), fetch=page)
+        body = lambda change, where, path=target: {**point(change, path=path, field='body'), 'place': where}
+        # 複数のページに載る文は、1ページの照合では公開済みと確かめられないため、改修が必要な点として残す。
+        proposed = {'codex': [body('困りごとを具体的にする', place), body('複数のページに載る文', 'services.workflows.concern', '/services/'), body('別のページ', place, '/')],
+                    'claude': [body('載っていない文', 'services.workflows.scenarios.1'), point('題名を変える', field='owner'), body('月額の費用を加える', place)]}
+        own = {**OWN, '/services/': {'title': 'サービス', 'content': [FACT, text]}, target: {'title': '業務の仕組み化', 'content': [FACT, text]}}
+        t.review(self.history, NOW, self.candidates, own, [*ALLOWED, target], self.judge(proposed), fetch=page)
         shown = {row['path']: row['body_texts'] for row in self.prompts[0][1]['own']}
-        self.assertEqual(shown, {'/': {}, '/services/': {place: concern}})
+        self.assertEqual(shown, {'/': {}, '/services/': {}, target: {place: text}})
         self.assertEqual([(row['change'], row['field']) for row in t.points(self.history, NOW.date())],
-                         [('困りごとを具体的にする', 'body'), ('一覧にない場所', 'site'), ('別のページ', 'site'), ('載っていない文', 'site'), ('題名を変える', 'owner')])
+                         [('困りごとを具体的にする', 'body'), ('複数のページに載る文', 'site'), ('別のページ', 'site'), ('載っていない文', 'site'), ('題名を変える', 'owner')])
         # 本文の点は1か所ずつ別の改善にし、説明文の改善には混ぜない。
         signal, = t.signals(self.history, NOW.date())
-        self.assertEqual((signal['field'], signal['place'], signal['current'], signal['point_id']), ('body', place, concern, '20261224-1'))
-        self.assertEqual((t.points_for(self.history, '/services/', NOW.date()), t.pointed_paths(self.history, NOW.date())), ([], set()))
+        self.assertEqual((signal['field'], signal['place'], signal['current'], signal['point_id']), ('body', place, text, '20261224-1'))
+        self.assertEqual((t.points_for(self.history, target, NOW.date()), t.pointed_paths(self.history, NOW.date())), ([], set()))
         rows = {row['key']: (row['owner'], row['next_action']) for row in open_items.update(self.history, NOW)['open']}
         self.assertEqual(rows['top-point:20261224-1'], ('auto', '次の改善で、本文・途中の見出しに反映する'))
         self.assertEqual(rows['top-point:20261224-2'][0], 'manual')
         self.assertEqual(rows['top-point:20261224-5'], ('owner', '本人の確認が必要。題名・料金・実績などを変えてよいかを決める'))
         # 決めた後に対象の文が変わったら、別の文を書き換えず、改修が必要な点として残す。
-        write_json(site, {'services': [{**service, 'concern': '毎日の集計に時間がかかる'}]})
+        write_json(site, {'services': [{**service, 'scenarios': ['毎日の集計に時間がかかる']}]})
         self.assertEqual(t.signals(self.history, NOW.date()), [])
         self.assertEqual(t.open_points(self.history, NOW.date())[0]['field'], 'site')
 

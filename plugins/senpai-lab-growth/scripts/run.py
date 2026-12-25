@@ -372,6 +372,11 @@ def main():
             print('次の施策の統合に失敗しました。集計記録は保持します。', flush=True)
             return None
 
+    def progressed():
+        """管理画面へ送る前に、未完了の台帳を最新の記録に合わせる。更新できたかを返す。"""
+        from search_cycle import refresh_progress
+        return refresh_progress(root, HISTORY, origin, now) is not None
+
     if args.command == 'insights':
         result = refresh(analyze(origin, search_end, now.date() - timedelta(days=1)))
         if result is None:
@@ -410,10 +415,11 @@ def main():
                     print(f'計測診断 {DIAGNOSIS_LABELS.get(name, name)}: {detail}', flush=True)
                 print(f'計測診断の根拠: {destination.relative_to(root)}', flush=True)
                 analysis = analyze(origin, search_end, now.date() - timedelta(days=1))
+                progress = progressed() if args.sync else None
                 insight = refresh(analysis)
                 if args.sync:
                     from admin_analytics import sync
-                    synchronized = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(code), insight)
+                    synchronized = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(code), insight, history=HISTORY, progressed=progress)
                     if synchronized is not True:
                         return 1
                 return int(bool(code or insight is None or diagnosis.get('error') or not configured or
@@ -536,22 +542,21 @@ def main():
             # 分析を作る前に、当日の収集結果を同期前の状態で確定する。前回の同期失敗を分析へ持ち込まない。
             payload.update(admin_sync='未実施', exit_code=daily_code, detail=collection_detail(daily_code, configured))
             save(collection_path, payload)
+            progress = progressed()
             insight = refresh(analysis)
             if plan['sync'] or insight is not None:
                 # 分析だけの再試行でも、作り直した施策を同期先へ送る。同期の成功は同期の後にだけ記録する。
                 from admin_analytics import sync
-                synced = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(daily_code), insight)
+                synced = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(daily_code), insight, history=HISTORY, progressed=progress)
                 payload['admin_sync'] = '未設定' if synced is None else '成功' if synced else '失敗'
                 payload['insights'] = len(insight['recommendations']) if insight else None
                 if synced is False and not daily_code:
                     payload['detail'] = '集計は記録済み・管理者画面への同期失敗'
                 save(collection_path, payload)
-                if synced is None:
-                    remember(ledger_path, stages, 'sync', 'not_applicable', '同期先未設定')
-                elif synced:
+                if synced:
                     remember(ledger_path, stages, 'sync', 'ok', '成功')
                 else:
-                    remember(ledger_path, stages, 'sync', 'failed', '管理者画面への同期失敗')
+                    remember(ledger_path, stages, 'sync', 'failed', '同期先未設定' if synced is None else '管理者画面への同期失敗')
                 if insight is not None:
                     # 手元の施策には同期の結果を入れて残す。
                     insight = refresh(analysis)
@@ -633,6 +638,8 @@ def main():
         start_clean = False
         before = None
 
+    record_path = HISTORY / 'releases' / f'{now.date().isoformat()}.json'
+
     def public_changed():
         return before is not None and any((path.read_bytes() if path.is_file() else None) != original
                                           for path, original in zip(public_files, before))
@@ -644,7 +651,8 @@ def main():
         if not full or not ai_enabled or article_code:
             return
         if public_changed() and (stages.get('release') or {}).get('status') != 'incomplete':
-            remember(ledger_path, stages, 'release', 'incomplete', '公開データの変更を配信待ち')
+            resumable = {} if record_path.exists() else {'record': record_path.name}
+            remember(ledger_path, stages, 'release', 'incomplete', '公開データの変更を配信待ち', **resumable)
 
     article_code = 0
     if plan['article']:
@@ -702,11 +710,15 @@ def main():
             remember(ledger_path, stages, 'analysis', 'ok', '分析を更新')
     if plan['release']:
         changed = public_changed()
-        prior_release = (stages.get('release') or {}).get('status')
+        prior = stages.get('release') or {}
+        prior_release = prior.get('status')
         # 保留・失敗した配信は、この実行でファイルが変わらなくても再試行する。変更は前回の作業ツリーに残っている。
         needs_release = changed or prior_release in BROKEN
-        if not preparation and not article_blocked and not article_code and needs_release:
-            record_path = HISTORY / 'releases' / f'{now.date().isoformat()}.json'
+        resumed = read_json(HISTORY / 'releases' / prior['record']) if prior.get('record') and not changed else None
+        if resumed and resumed.get('status') == 'submitted':
+            # 止まった配信は、定期実行が作業場所の片づけの中で続きから送信する。
+            remember(ledger_path, stages, 'release', 'ok', '中断した配信を続きから送信済み')
+        elif not preparation and not article_blocked and not article_code and needs_release:
             written = stamp(record_path)
             release(start_clean, origin, now.date())
             # この実行で書かれた配信記録だけを結果にする。同じ日の前の記録を再利用しない。
@@ -717,8 +729,8 @@ def main():
                          '配信記録がありません（この実行で配信の記録が作られませんでした。作業ツリーの差分を確認してください）')
             elif released_state == 'submitted':
                 remember(ledger_path, stages, 'release', 'ok', '機能ブランチとPRの処理を実行')
-            elif released_state in {'pending', 'awaiting_push'}:
-                remember(ledger_path, stages, 'release', 'incomplete', released.get('detail') or '配信を保留')
+            elif released_state in {'pending', 'preparing', 'awaiting_push'}:
+                remember(ledger_path, stages, 'release', 'incomplete', released.get('detail') or '配信を保留', record=record_path.name)
             else:
                 remember(ledger_path, stages, 'release', 'failed', f'配信の状態が不明です（{released_state!r}）')
         elif needs_release and not preparation:

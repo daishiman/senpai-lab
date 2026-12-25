@@ -319,6 +319,19 @@ class EntryPointTest(Sandbox):
 
 
 class CollectTest(Sandbox):
+    def setUp(self):
+        super().setUp()
+        # 同期先がある通常の運用。通信だけを差し替え、設定と台帳は実際に読む。
+        for name in ('tools/aio', 'site/src/data'):
+            shutil.copytree(REPO / name, self.root / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.py', '*.md', 'site.json', '__pycache__'))
+        token, destination = self.private / 'token', self.private / 'admin-analytics.json'
+        token.write_text('test-value')
+        destination.write_text(json.dumps({'origin': ORIGIN, 'account_id': 'a' * 32, 'namespace_id': 'b' * 32, 'token_file': str(token)}))
+        for file in (token, destination):
+            file.chmod(0o600)
+        self.network = self.stack.enter_context(patch('admin_analytics.urlopen'))
+        self.network.return_value.__enter__.return_value.read.side_effect = lambda *args: b'{"success": true}'
+
     def test_collect_records_diagnosis_before_insights_and_only_once(self):
         from measurements import diagnosis_configuration
         settings = {'origin': ORIGIN, 'ga_property': '123'}
@@ -560,7 +573,7 @@ class CollectTest(Sandbox):
         record = self.read('collection/2026-12-19.json')
         self.assertEqual((record['date'], record['exit_code']), ('2026-12-19', 1))
         self.assertEqual(self.read('insights/2026-12-15.json')['system']['collection'], {
-            'date': '2026-12-19', 'detail': '取得失敗・既存記録を保持', 'exit_code': 1, 'admin_sync': '未設定'})
+            'date': '2026-12-19', 'detail': '取得失敗・既存記録を保持', 'exit_code': 1, 'admin_sync': '成功'})
         self.assertEqual(self.read('collection/2026-12-18.json')['date'], '2026-12-18')
 
     def test_unreadable_db_unit_fails_and_keeps_collection(self):
@@ -722,11 +735,37 @@ class CollectTest(Sandbox):
                                          ('2026-12-19', daily_code, state, detail))
                         self.assertEqual(self.read('insights/2026-12-15.json')['system']['collection'], {
                             'date': '2026-12-19', 'detail': detail, 'exit_code': daily_code, 'admin_sync': state})
-                        self.assertEqual(code, 1 if daily_code or synced is False else 0)
+                        self.assertEqual(code, 1 if daily_code or not synced else 0)
                         if has_yesterday:
                             self.assertEqual(self.read('collection/2026-12-18.json'), yesterday)
                         sync_stage = self.read('operations/collect-2026-12-19.json')['stages']['sync']['status']
-                        self.assertEqual(sync_stage, {True: 'ok', False: 'failed', None: 'not_applicable'}[synced])
+                        self.assertEqual(sync_stage, 'ok' if synced else 'failed')
+
+    def test_unset_destination_is_retried_and_stays_in_the_shared_sync_record(self):
+        # 集計だけの経路から、実際の同期の処理まで通す。
+        self.config(ga_property='p')
+        destination = self.private / 'admin-analytics.json'
+        settings = destination.read_text()
+        destination.unlink()
+        with patch('subprocess.call', return_value=0):
+            self.assertEqual(self.main('collect')[0], 1)
+            self.network.assert_not_called()
+            record = self.read('search-cycle/sync.json')
+            self.assertEqual((record['status'], record['reason']), ('失敗', 'unset'))
+            destination.write_text(settings)
+            destination.chmod(0o600)
+            self.assertEqual(self.main('collect')[0], 0)
+        self.network.assert_called()
+        self.assertEqual(self.read('search-cycle/sync.json')['status'], '成功')
+
+    def test_collection_whose_ledger_was_not_updated_is_not_synced(self):
+        self.config(ga_property='p')
+        with patch('subprocess.call', return_value=0):
+            with patch('open_items.update', side_effect=OSError('disk')):
+                self.assertEqual(self.main('collect')[0], 1)
+            self.assertEqual(self.read('search-cycle/sync.json')['status'], '失敗')
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual(self.read('search-cycle/sync.json')['status'], '成功')
 
     def test_analysis_retry_without_insight_keeps_the_last_sync(self):
         self.config(ga_property='p')
@@ -1149,14 +1188,22 @@ class WeeklyTest(Sandbox):
             (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
             return 0
 
-        def awaiting(*args, **kwargs):
-            knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'awaiting_push', 'detail': 'push待ち'})
+        def stopped(status):
+            return lambda *args, **kwargs: knowledge.save(self.history / 'releases/2026-12-19.json', {'status': status, 'detail': '再開待ち'})
 
-        self.release.side_effect = awaiting
-        with patch('subprocess.call', side_effect=change):
-            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
-        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'incomplete')
-        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['detail'], 'push待ち')
+        for status in ('preparing', 'awaiting_push'):
+            with self.subTest(status=status), patch('subprocess.call', side_effect=change):
+                self.release.side_effect = stopped(status)
+                self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+                stage = self.read('operations/weekly-2026-12-13.json')['stages']['release']
+                self.assertEqual((stage['status'], stage['detail']), ('incomplete', '再開待ち'))
+        # 定期実行が続きを送信した後は、配信をもう一度作らずに完了とする。
+        stopped('submitted')()
+        self.release.reset_mock()
+        with patch('subprocess.call', return_value=0):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+        self.release.assert_not_called()
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'ok')
 
     def test_new_article_week_keeps_a_successful_release_when_files_stay(self):
         self.enable_ai()
@@ -1354,7 +1401,8 @@ class ReleaseBranchTest(Sandbox):
     def test_verified_update_is_committed_and_pushed(self):
         self.build_info()
         record, run = self.release(self.fake_command())
-        self.assertEqual(record, {'status': 'submitted', 'commit': 'abc123', 'branch':'feat/weekly-2026-12-19',
+        self.assertEqual(record, {'status': 'submitted', 'commit': 'abc123', 'branch':'feat/weekly-2026-12-19', 'origin': ORIGIN, 'date': '2026-12-19',
+                                  'files': dict.fromkeys(('site/src/data/weekly-readings.json', 'site/src/assets/youtube/abcdefghijk.jpg'), 'blob123'),
                                   'pr':'https://github.com/daishiman/senpai-lab/pull/1',
                                   'detail': '検証済みの更新をPRに送信しました。CIが合格したmainの配信結果を監視します。'})
         calls = [c.args[0] for c in run.call_args_list]
@@ -1414,12 +1462,12 @@ class ReleaseBranchTest(Sandbox):
     def test_daily_body_change_is_committed_only_when_it_is_the_reviewed_sentence(self):
         self.build_info()
         day, site = date(2026, 12, 19), self.root / release_mod.SITE_FILE
-        base = json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'concern': '繰り返しの作業がある'}]}, ensure_ascii=False)
+        base = json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'description': '繰り返しの作業がある'}]}, ensure_ascii=False)
         reviewed = base.replace('繰り返しの作業がある', '繰り返しの作業があるので見直したい')
         site.parent.mkdir(parents=True, exist_ok=True)
         status = self.history / 'improvements/2026-12-19/status.json'
         status.parent.mkdir(parents=True, exist_ok=True)
-        status.write_text(json.dumps({'status': 'updated', 'origin': ORIGIN, 'path': '/services/', 'place': 'services.workflows.concern',
+        status.write_text(json.dumps({'status': 'updated', 'origin': ORIGIN, 'path': '/services/workflows/', 'place': 'services.workflows.description',
                                       'before': {'body': '繰り返しの作業がある'}, 'after': {'body': '繰り返しの作業があるので見直したい'},
                                       'output_version': release_mod.owner_interview.fingerprint(json.loads(reviewed))}))
         path = release_mod.daily_release_path(self.history, day)
@@ -1436,7 +1484,7 @@ class ReleaseBranchTest(Sandbox):
         self.assertEqual((record['file'], release_mod.daily_file(record)), (release_mod.SITE_FILE, release_mod.SITE_FILE))
         self.assertIn(['git', 'add', '--', release_mod.SITE_FILE], [call.args[0] for call in run.call_args_list])
 
-    def test_push_failure_keeps_local_commit_pending(self):
+    def test_push_failure_keeps_the_commit_to_send_later(self):
         self.build_info()
 
         def run(cmd, **kwargs):
@@ -1445,7 +1493,7 @@ class ReleaseBranchTest(Sandbox):
             return MagicMock(returncode=0)
 
         record, run_mock = self.release(self.fake_command(), MagicMock(side_effect=run))
-        self.assertEqual(record['status'], 'pending')
+        self.assertEqual((record['status'], record['commit'], record['branch']), ('awaiting_push', 'abc123', 'feat/weekly-2026-12-19'))
         self.assertIn('CalledProcessError', record['detail'])
         self.assertEqual(run_mock.call_count, 4)
 

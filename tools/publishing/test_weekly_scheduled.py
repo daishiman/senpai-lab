@@ -167,10 +167,10 @@ class WeeklyScheduledTest(unittest.TestCase):
     def test_daily_entry_and_recovery(self):
         base=Path(self.temp.name); history=base/'knowledge/local/releases';history.mkdir(parents=True); rec=self.daily_record();(history/'2026-12-20-daily.json').write_text(json.dumps(rec))
         with patch.object(weekly,'command',side_effect=[rec['branch'],'', 'abcd','']) as cmd:
-            weekly.recover_daily_branch(history);self.assertEqual(cmd.call_args_list[-1].args,('git','switch','main'))
-        with patch.object(weekly,'command',return_value='other'),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
-        with patch.object(weekly,'command',side_effect=[rec['branch'],'','wrong']),self.assertRaises(ValueError):weekly.recover_daily_branch(history)
-        with patch.object(weekly,'ROOT',base),patch.object(weekly,'recover_daily_branch'),patch.object(weekly,'synchronize') as sync,patch.object(weekly,'merge_daily_pr') as merge,patch.object(weekly,'prepare_pages') as pages,patch.object(weekly.subprocess,'run') as run:
+            weekly.recover_branch(history);self.assertEqual(cmd.call_args_list[-1].args,('git','switch','main'))
+        with patch.object(weekly,'command',return_value='other'),self.assertRaises(ValueError):weekly.recover_branch(history)
+        with patch.object(weekly,'command',side_effect=[rec['branch'],'','wrong']),self.assertRaises(ValueError):weekly.recover_branch(history)
+        with patch.object(weekly,'ROOT',base),patch.object(weekly,'recover_branch'),patch.object(weekly,'synchronize') as sync,patch.object(weekly,'merge_daily_pr') as merge,patch.object(weekly,'prepare_pages') as pages,patch.object(weekly.subprocess,'run') as run:
             # 準備は作業場所だけ、再開は公開の続きだけを進め、どちらも新しい評価を作らない。
             weekly.daily_publication(prepare=True)
             self.assertEqual((sync.call_count,merge.call_count),(1,0))
@@ -228,7 +228,7 @@ class WeeklyScheduledTest(unittest.TestCase):
     def test_version_changes_only_while_no_search_is_running(self):
         releases = Path(self.temp.name) / 'knowledge/local/releases'
         held = []
-        with patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'settle_pending'), \
+        with patch.object(weekly, 'recover_branch'), patch.object(weekly, 'settle_pending'), \
                 patch.object(weekly, 'synchronize', side_effect=lambda: held.append(self.busy(self.private))) as sync:
             self.assertEqual(weekly.prepare_workspace(releases), [])
             self.assertEqual(held, [True])
@@ -315,7 +315,7 @@ class WeeklyScheduledTest(unittest.TestCase):
                         cmd('git', 'add', '--', seo)
                     if boundary == 'committed':
                         cmd('git', 'commit', '-m', 'Daily')
-                    weekly.recover_daily_branch(history)
+                    weekly.recover_branch(history)
                     record = json.loads(journal.read_text())
                     self.assertEqual(record['status'], 'awaiting_push')
                     self.assertEqual(record['commit'], cmd('git', 'rev-parse', branch))
@@ -357,7 +357,7 @@ class WeeklyScheduledTest(unittest.TestCase):
                 if held:
                     path.write_text(json.dumps({**held, 'date': '2026-12-24', 'slot': 13, 'cycle_id': '2026-12-24-13', 'origin': 'https://senpai-lab.com'}))
                 with patch.object(weekly, 'ROOT', base):
-                    weekly.recover_daily_branch(releases)
+                    weekly.recover_branch(releases)
                     record = json.loads(path.read_text())
                     self.assertEqual((record['status'], record['branch'], record['slot']), ('awaiting_push', 'feat/daily-2026-12-24-13', 13))
                     self.assertNotIn('resolution', record)
@@ -405,12 +405,12 @@ class WeeklyScheduledTest(unittest.TestCase):
         """本文の1つの文だけを検収した回の、公開用の作業場所。"""
         base, seo, releases = self.workspace()
         site, before, after = base / weekly.DAILY_FILES[1], '同じ作業を繰り返している', '同じ作業を繰り返しているので、手順を見直したい'
-        site.write_text(json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'concern': before}]}, ensure_ascii=False, indent=2))
+        site.write_text(json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'description': before}]}, ensure_ascii=False, indent=2))
         with patch.object(weekly, 'ROOT', base):
             weekly.command('git', 'add', '.')
             weekly.command('git', 'commit', '-m', 'Site')
         name, reviewed = '2026-12-24-13', site.read_text().replace(before, after)
-        self.reviewed = {'place': 'services.workflows.concern', 'before': {'body': before}, 'after': {'body': after}}
+        self.reviewed = {'place': 'services.workflows.description', 'before': {'body': before}, 'after': {'body': after}}
         self.body_improvement(releases, name, reviewed)
         return base, site, releases, releases / f'{name}-daily.json', reviewed
 
@@ -423,7 +423,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         base, site, releases, path, reviewed = self.body_workspace()
         site.write_text(reviewed)
         with patch.object(weekly, 'ROOT', base):
-            weekly.recover_daily_branch(releases)
+            weekly.recover_branch(releases)
             record = json.loads(path.read_text())
             self.assertEqual((record['status'], record['file']), ('awaiting_push', weekly.DAILY_FILES[1]))
             self.assertEqual(list(record['interview_authorizations']), [weekly.DAILY_FILES[1]])
@@ -457,13 +457,13 @@ class WeeklyScheduledTest(unittest.TestCase):
         self.body_improvement(releases, '2026-12-24-13', extra)
         with patch.object(weekly, 'ROOT', base):
             with self.assertRaisesRegex(ValueError, '検収した変更と、公開する内容が一致しません'):
-                weekly.recover_daily_branch(releases)
+                weekly.recover_branch(releases)
             # 2つのファイルが同時に変わった作業場所は、どの検収の記録とも一致しない。
             self.body_improvement(releases, '2026-12-24-13', reviewed)
             site.write_text(reviewed)
             (base / weekly.SEO_FILE).write_text('{"/": {}}')
             with self.assertRaises(ValueError):
-                weekly.recover_daily_branch(releases)
+                weekly.recover_branch(releases)
             self.assertEqual(weekly.command('git', 'log', '--format=%s'), 'Site\nBase')
             self.assertEqual(weekly.command('git', 'branch', '--show-current'), 'main')
         self.assertRaises(ValueError, weekly.daily_file, {'file': 'site/src/data/faq.ts'})
@@ -493,7 +493,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         releases = base / 'knowledge/local/releases'
         releases.mkdir(parents=True)
         now = datetime.now(weekly.JST)
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_branch'), patch.object(weekly, 'synchronize'), \
                 patch.object(weekly, 'settle_pending'), patch.object(weekly.subprocess, 'run') as run, patch.object(search_cycle, 'sync_dashboard') as sync:
             weekly.daily_publication()
             open_items.record_sync(releases.parent, now, True)
@@ -592,7 +592,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         today.write_text('{}')
         private = base / 'private'
         self.enterContext(patch.object(weekly, 'PRIVATE', private))
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_branch'), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
              patch.object(weekly, 'merge_article_pr', return_value=False) as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(weekly, 'prepare_pages') as pages, \
@@ -606,7 +606,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         status = private / 'weekly-readings/2026-12-24/status.json'
         status.parent.mkdir(parents=True)
         status.write_text('{"status": "pending"}')
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_branch'), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime') as current, \
              patch.object(weekly, 'merge_article_pr') as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
@@ -614,7 +614,7 @@ class WeeklyScheduledTest(unittest.TestCase):
             self.assertEqual(weekly.main(), 0)
             merge.assert_not_called()
             run.assert_not_called()
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_branch'), \
              patch.object(weekly, 'synchronize', side_effect=ValueError('not clean')), \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):
             self.assertEqual(weekly.main(), 1)
@@ -622,7 +622,7 @@ class WeeklyScheduledTest(unittest.TestCase):
     def run_main(self, day, allowance=(True, '利用可'), waiting=None):
         base = Path(self.temp.name)
         with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'PRIVATE', base / 'private'), \
-             patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), patch.object(weekly, 'prepare_pages'), \
+             patch.object(weekly, 'recover_branch'), patch.object(weekly, 'synchronize'), patch.object(weekly, 'prepare_pages'), \
              patch.object(weekly, 'datetime', wraps=datetime) as current, \
              patch.object(weekly, 'included_allowance', return_value=allowance), \
              patch.object(weekly.article_queue, 'waiting_draft', return_value=waiting), \
@@ -656,7 +656,7 @@ class WeeklyScheduledTest(unittest.TestCase):
         history = base / 'knowledge/local/releases'; history.mkdir(parents=True)
         previous = history / '2026-12-21.json'; previous.write_text(json.dumps(self.record))
         second = history / '2026-12-24.json'; second.write_text(json.dumps(self.record))
-        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_daily_branch'), patch.object(weekly, 'synchronize'), \
+        with patch.object(weekly, 'ROOT', base), patch.object(weekly, 'recover_branch'), patch.object(weekly, 'synchronize'), \
              patch.object(weekly, 'datetime', wraps=datetime) as current, \
              patch.object(weekly, 'merge_article_pr', return_value=True) as merge, patch.object(weekly.subprocess, 'run') as run, \
              patch.object(sys, 'argv', ['scheduled', '--vault', str(base)]):

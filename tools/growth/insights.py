@@ -5,6 +5,7 @@
 """
 
 from datetime import date, datetime, timedelta
+from functools import cache
 from zoneinfo import ZoneInfo
 import hashlib
 import json
@@ -27,7 +28,9 @@ from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
 from review_events import publication_completion, publication_condition
 from search_visibility import summary as search_visibility_summary
-from search_rounds import summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings
+from search_rounds import (summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings,
+                           observations, web_catalog, MONITORED_QUESTION_IDS, MONITORED_WEB_IDS)
+from aio_observations import QUESTION_ROUTES
 from operating_schedule import COLLECT_TIME, schedule_summary
 from public_source import redacted
 from visitor_profile import build_profile
@@ -535,11 +538,12 @@ def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, ur
             **({'review_basis': review_basis} if review_basis is not None else {})}
 
 
-# 自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）は別に許可する。
+# 自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）の文言は自動では変えず、本人の確認に回す。
 IMPROVABLE_PATHS = re.compile(r'^/(?:services/(?:workflows/|ai-adoption/|training/)?|articles/(?:[a-z0-9-]+/)?)?$')
 # 2026-12-24の本人指定で、同じページの次の改善までの待ちを21日から1日へ恒久的に短縮した。
 # 更新の翌日の定点観測がそろうまで待ち、翌々日から次の改善候補に戻す。
 RECENT_UPDATE_DAYS = 1
+UNOBSERVED = '日数は過ぎましたが、本番で確かめた後の検索の観測がまだ取れていないため、待ちを続けます。'
 # 検索結果・クリック率への効果は遅れて表れるため別に測る。この日数は次の改善を止めない。
 EFFECT_REVIEW_DAYS = 21
 REGISTRATION_OBSERVATION_DAYS = 1
@@ -563,10 +567,30 @@ EFFECT_CHECKS = {None: ('比較できる観測がまだありません。', '同
                                               '反映した内容が公開ページに載ったこと'))}
 
 
-def recent_update_dates(records, end):
+def observed_after(history, origin, end):
+    """ページに関わる検索の観測が、指定した日時の後に取れたかを、各回の記録から答える関数を返す。定点検索の対象でないページは、日付だけで待つため真とする。"""
+    catalog = web_catalog()
+    monitored = {catalog[identifier]['照合先'] for identifier in MONITORED_WEB_IDS} | {QUESTION_ROUTES[identifier] for identifier in MONITORED_QUESTION_IDS}
+
+    @cache
+    def latest(days):
+        found = {}
+        for row in observations(history, origin, end, days=days):
+            found.setdefault(row['path'], set()).add(connection_state.moment(row['at']))
+        return {path: max(times - {None}, default=None) for path, times in found.items()}
+
+    def answer(path, since):
+        since = connection_state.moment(since)
+        # ほとんどの更新は直近7日の記録で確かめられる。足りないときだけ、更新した日までさかのぼる。
+        return path not in monitored or any((at := latest(days).get(path)) and at > since for days in (7, max(7, (end - since.astimezone(JST).date()).days + 1)))
+    return answer
+
+
+def recent_update_dates(records, end, observed=None):
     """更新後の観測を待っている最新の更新日を、ページと変更した項目ごとに取得する。
 
     自動の更新は本番で確認できた日（publication）から、手動の更新は更新日から数える。公開をまだ確かめていない更新は、変えた日から数える。
+    observed は observed_after の結果。渡したときは、日数が過ぎても、本番で確かめた後の観測が取れるまで待つ。
     変更した項目が分からない更新は、ページの全項目を変えたものとして扱う。手動の更新は fields で項目を示せる。
     よくある質問の補足は、どの質問か分かるときは質問ごと（faq.<質問ID>）に分ける。
     """
@@ -577,7 +601,7 @@ def recent_update_dates(records, end):
         if record.get('status') != 'updated' or not record.get('path') or state.get('state') == 'withdrawn':
             continue
         updated = str(datetime.fromisoformat(state['verified_at']).astimezone(JST).date()) if state.get('verified_at') else record.get('period_end', '')
-        if updated >= since:
+        if updated >= since or observed and state.get('verified_at') and not observed(record['path'], state['verified_at']):
             before, after = record.get('before') or {}, record.get('after') or {}
             question = (record.get('baseline') or {}).get('faq_id')
             updates.append((record['path'], updated, [f'faq.{question}' if field == 'faq' and question else field
@@ -702,17 +726,17 @@ def decided_signals(history, day):
     return [*daily_top_pages.signals(history, day), *open_items.faq_supplements(history), *open_items.rereviews(history)]
 
 
-def improvement_targets(opportunities, aio_signals, records, end, *, intro=False, unpublished=(), asked=()):
+def improvement_targets(opportunities, aio_signals, records, end, *, intro=False, unpublished=(), asked=(), observed=None):
     """管理画面の推奨と自動改善が共有する改善候補を作る。
 
     opportunities は knowledge.analyze の比較結果、aio_signals は aio_observations.candidates などの観測と、上位10ページの反映点、
     records は改善記録（status.json）の一覧、end は判断する日。intro は冒頭の補足文も変えられる日次の改善で真にする。
-    unpublished は公開を確かめていない変更が残るページ、asked は本人の確認か編集での反映を待つ文がある施策ID。
+    unpublished は公開を確かめていない変更が残るページ、asked は本人の確認か編集での反映を待つ文がある施策ID、observed は observed_after の結果。
     各候補は施策ID（id）・対象（scope・path・question_id）・実行種別（change）・実行可能性（executable・blocked）・
     更新直後で変えない項目（waiting_fields）と、管理画面に表示する推奨（recommendation）を持つ。
     source は効果測定の基準に使う元の観測で、公開文の生成には渡さない。
     """
-    recent = recent_update_dates(records, end)
+    recent = recent_update_dates(records, end, observed)
     result = []
     for source in [*opportunities, *aio_signals]:
         scope, path = source['scope'], source['path']
@@ -750,7 +774,9 @@ def improvement_targets(opportunities, aio_signals, records, end, *, intro=False
         recommendation.update({key: target[key] for key in ('scope', 'path', 'change', 'executable', 'blocked')})
         if blocked == 'recent':
             until = date.fromisoformat(min(waiting[field] for field in fields)) + timedelta(days=RECENT_UPDATE_DAYS + 1)
-            recommendation['waiting'] = {'until': until.isoformat(), 'reason': recommendation['how']}
+            if unobserved := until <= end:
+                recommendation['how'] += UNOBSERVED
+            recommendation['waiting'] = {'until': None if unobserved else until.isoformat(), 'reason': recommendation['how']}
         result.append({**target, 'source': source, 'recommendation': recommendation})
     return result
 
@@ -918,13 +944,15 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         effect = record.get('effect')
         row = None
         kind = (record.get('baseline') or {}).get('scope')
-        confirmed = kind in UNMEASURED and (record.get('publication') or {}).get('state') == 'verified'
-        if record['status'] == 'updated' and record.get('next_evaluation') and record['next_evaluation'] <= end.isoformat() and not effect and not confirmed:
+        state = (record.get('publication') or {}).get('state')
+        # 公開せずに終えた変更と、公開ページに載ったことだけを確かめる変更には、測る効果が残っていない。
+        settled = state == 'withdrawn' or kind in UNMEASURED and state == 'verified'
+        if record['status'] == 'updated' and record.get('next_evaluation') and record['next_evaluation'] <= end.isoformat() and not effect and not settled:
             why, how, metric = EFFECT_CHECKS.get(kind, EFFECT_CHECKS[None])
             row = item(f'evaluate-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善効果を確かめる',
                        f'{record["period_end"]}の改善が効果の確認日を過ぎましたが、{why}', how, metric,
                        [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto')
-        elif (record.get('publication') or {}).get('state') == 'verified' and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
+        elif state == 'verified' and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
             row = item(f'revisit-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善を見直す',
                        f'改善後のクリック率が{effect["baseline_rate"]:.1%}から{effect["observed_rate"]:.1%}に下がりました。',
                        '変更前の表示に戻すか、別の仮説で1件だけ再提案します。', '改善前後のクリック率',
@@ -1335,8 +1363,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     week = week_end(end)
     index = visibility['index']
     signals = search_cycle_candidates(history, origin, day, analysis, index.get('ready_since', {}), root) if daily_enabled else registered_aio_signals(aio_signals(history, week, origin), index, origin, week)
-    targets = (improvement_targets(analysis.get('opportunities', []), [*signals, *decided_signals(history, day)], improvements, day,
-                                   intro=True, unpublished=unpublished_paths(history), asked=open_items.owner_changes(history)) if daily_enabled
+    targets = (improvement_targets(analysis.get('opportunities', []), [*signals, *decided_signals(history, day)], improvements, day, intro=True,
+                                   unpublished=unpublished_paths(history), asked=open_items.owner_changes(history), observed=observed_after(history, origin, day)) if daily_enabled
                else improvement_targets(analysis.get('opportunities', []), signals, improvements, week))
     candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end, collection_due(datetime.now(JST)))
     candidate_rows.extend(visitor_candidates(profile, configured))

@@ -100,9 +100,13 @@ class CycleTest(unittest.TestCase):
     def test_sync_and_commands(self):
         self.observed()
         with patch('knowledge.analyze',return_value=self.analysis),patch('insights.build',return_value={'origin':ORIGIN}),              patch('admin_analytics.sync',return_value=True) as sync:
-            _, result=c.sync_dashboard(self.path,self.history,self.private,ORIGIN,NOW)
-            self.assertTrue(result)
-            self.assertEqual(sync.call_count,1)
+            # 台帳を更新できたかどうかを、同期の成否の記録へ渡す。
+            for progress in ({'rounds':[]},None):
+                with patch.object(c,'refresh_progress',return_value=progress):
+                    _, result=c.sync_dashboard(self.path,self.history,self.private,ORIGIN,NOW)
+                self.assertTrue(result)
+                self.assertIs(sync.call_args.kwargs['progressed'],progress is not None)
+            self.assertEqual(sync.call_count,2)
             _, result=c.sync_dashboard(self.path,self.history,self.private,ORIGIN,NOW,do_sync=False)
             self.assertIsNone(result)
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value={'status':'partial','detail':'一部取得'}),              patch.object(c,'sync_dashboard',return_value=(self.analysis,None)) as sync,patch.object(c,'improve_day',return_value={'status':'skipped','detail':'保留'}),patch.object(c,'collect_publications',return_value={'status':'partial'}):
@@ -136,6 +140,11 @@ class CycleTest(unittest.TestCase):
         self.assertEqual((opened()['sync']['owner'],opened()['sync']['reason_code']),('owner','unset'))
         c.open_items.record_sync(self.history,NOW,True)
         self.assertNotIn('sync',opened())
+
+    def test_saved_round_result_is_unsent_until_the_next_sync(self):
+        c.open_items.record_sync(self.history,NOW,True)
+        c.save_cycle_status(self.history,NOW.date(),{'origin':ORIGIN,'date':NOW.date().isoformat(),'status':'skipped'},19)
+        self.assertEqual(c.open_items.latest_sync(self.history)['status'],'失敗')
 
     def test_interrupted_or_failed_analysis_leaves_the_sync_open(self):
         (self.private/'admin-analytics.json').write_text('{}')
@@ -287,9 +296,11 @@ class CycleTest(unittest.TestCase):
             return {row['key'] for row in ledger['open'] if row['key'].startswith('editorial')}
         broken,rejected=Mock(side_effect=OSError('失敗')),Mock(side_effect=lambda where,*_,**__:review|{'passed':False} if where.name=='review' else {**proposal,'evidence':[{**proposal['evidence'][0],'key':other['key']}]})
         self.assertEqual(run(NOW,[first],broken),{'editorial:2026-12-19'})
-        # 翌日に別の原典だけを判断しても、前日に終わらなかった原典は残る。
-        self.assertEqual(run(later,[other],rejected,'partial'),{'editorial:2026-12-19'})
+        # 翌日に別の原典だけを判断しても、前日に終わらなかった原典は残る。取得できなかった発信があることも残す。
+        self.assertEqual(run(later,[other],rejected,'partial'),{'editorial:2026-12-19','editorial-sources:unread'})
         self.assertEqual(run(later+timedelta(days=1),[first,other],rejected),set())
+        self.assertEqual({row['key']:row['resolution'] for row in c.open_items.load(self.history)['resolved'] if row['key'].startswith('editorial')},
+                         {'editorial:2026-12-19':'carried','editorial-sources:unread':'done'})
 
     def test_changed_results_after_publication_are_reconsidered_without_publishing_again(self):
         folder=self.history/'improvements/2026-12-19-13';folder.mkdir(parents=True)
@@ -319,7 +330,7 @@ class CycleTest(unittest.TestCase):
         write_json(folder/'codex-Q101.json', record)
         write_json(folder/'claude-Q101.json', {**record,'AI':'claude','質問':'別の質問'})
         write_json(folder/'grok-Q101.json', {**record,'AI':'違う媒体'})
-        status = {'provider_questions':{'codex':['Q101'],'claude':['Q101'],'grok':['Q101'],'gemini':['Q102']}}
+        status = {'date':'2026-12-19','slot':13,'provider_questions':{'codex':['Q101'],'claude':['Q101'],'grok':['Q101'],'gemini':['Q102']}}
         with patch.object(c,'round_records',return_value=[(folder,status)]), \
                 patch('aio_observations.questions',return_value={'Q101':{'質問':question}}), \
                 patch.object(c.brand_service_review,'review_day',return_value={'status':'reviewed'}) as run, \
@@ -329,6 +340,37 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(run.call_args.args[4],[record])
         confirm.assert_called_once_with(self.path,self.history,ORIGIN,NOW.date(),{'status':'reviewed'})
         cited.assert_called_once_with(self.history,NOW.date(),run.call_args.args[5])
+
+    def test_unjudged_past_rounds_are_given_to_the_next_evaluation_and_recorded(self):
+        now=datetime(2026,12,26,7,40,tzinfo=JST);question='SenpAI Labの支援内容は？'
+        # 25日の13時は評価済み、19時は評価待ち、24日の7時は引き継ぐ日数の中の評価待ち。
+        for day,hour in ((24,7),(25,13),(25,19),(26,7)):
+            folder=self.history/f'aio/intraday/2026-12-{day}/{hour:02d}';folder.mkdir(parents=True)
+            write_json(folder/'status.json',{'origin':ORIGIN,'date':f'2026-12-{day}','slot':hour,'status':'ok','provider_questions':{'claude':['Q101']}})
+            write_json(folder/'claude-Q101.json',{'AI':'claude','質問ID':'Q101','質問':question,'回答':f'{day}日{hour}時'})
+        judged=self.history/'search-cycle/2026-12-25/rounds/13/status.json';judged.parent.mkdir(parents=True)
+        write_json(judged,{'status':'skipped','rounds':[{'date':'2026-12-25','slot':13,'status':'ok'}]})
+        def answers():
+            with patch('aio_observations.questions',return_value={'Q101':{'質問':question}}),patch.object(c.brand_service_review,'confirm_cited_sources'), \
+                    patch.object(c.brand_service_review,'confirm_sources'),patch.object(c.brand_service_review,'review_day',return_value={}) as review:
+                c.evaluate_service_answers(self.path,self.history,ORIGIN,now,CONF)
+            return [row['回答'] for row in review.call_args.args[4]]
+        self.assertEqual(answers(),['26日7時','25日19時','24日7時'])
+        runs=[{'date':f'2026-12-{day}','slot':hour,'status':'ok','version':f'{day}-{hour}'} for day,hour in ((24,7),(25,13),(25,19),(26,7))]
+        def run(origin,day,**kwargs):
+            self.assertEqual(kwargs['daily']['observation_version'],'26-7')
+            path=self.history/'improvements/2026-12-26-07/status.json';path.parent.mkdir(parents=True)
+            write_json(path,{'status':'skipped','detail':'見送り'})
+        waiting=lambda: [key for key in (row['key'] for row in c.open_items.update(self.history,now)['open']) if key.startswith('evaluation')]
+        self.assertEqual(sorted(waiting()),['evaluation:2026-12-24-07','evaluation:2026-12-25-19','evaluation:2026-12-26-07'])
+        with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}), \
+                patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',return_value={'runs':runs}),patch.object(c,'allowed',return_value=(True,'通常枠')), \
+                patch.object(improve,'run',side_effect=run),patch('release.clean_start',return_value=True):
+            result=c.improve_day(self.path,self.history,self.private,ORIGIN,now,self.analysis,slot=7)
+        self.assertEqual([(row['date'],row['slot']) for row in result['rounds']],[('2026-12-24',7),('2026-12-25',19),('2026-12-26',7)])
+        self.assertEqual(waiting(),[])
+        # 一度評価に使った回は、次の評価に重ねて含めない。
+        self.assertEqual(answers(),['26日7時'])
 
     def test_explicit_provider_does_not_replace_independent_evaluation(self):
         where=self.path/'codex'
