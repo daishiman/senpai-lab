@@ -680,12 +680,15 @@ def main():
         if separate_preparation:
             run = production / 'preparation'
             run.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not verifying and not args.prepare_only and (overlaps_published(end, previous, start=start) or state.get('status') == 'skipped'):
-            if not published and article_queue.standing(history, end.isoformat(), PRIVATE) == article_queue.CONTINUE:
-                record_status(run, {'status': 'skipped', 'detail': '掲載済みの読みものと編集期間が重なるため見送りました'})
+        known, known_version = article_queue.approval(history, end.isoformat(), state)
+        # 状態の記録に残す、いまの本人確認とその許可の版。
+        approved = {**({'interview_id': known['id']} if known else {}), **({'interview_version': known_version} if known_version else {})}
+        going = article_queue.standing(history, end.isoformat(), PRIVATE) == article_queue.CONTINUE
+        if not verifying and not args.prepare_only and (overlaps_published(end, previous, start=start) or state.get('status') == 'skipped' and not going):
+            if not published and going:
+                record_status(run, {'status': 'skipped', 'detail': '掲載済みの読みものと編集期間が重なるため見送りました', **approved})
             print(f'{end} の読みものは処理済みです')
             return 0
-        known, known_version = article_queue.approval(history, end.isoformat(), state)
 
         def unread(status, detail):
             """取得できず判断を始められなかったことを、同じ許可のもとで続いた回数とともに残す。"""
@@ -693,8 +696,7 @@ def main():
             count = state.get('attempts', 1) + 1 if again else 1
             if count >= article_queue.ATTEMPTS:
                 detail = f'{detail}。{count}回続けて取得できなかったため、自動では続けません'
-            record_status(run, {'status': status, 'detail': detail, 'pending_reason': article_queue.SOURCE_WAIT, 'attempts': count,
-                                **({'interview_id': known['id']} if known else {}), **({'interview_version': known_version} if known_version else {})},
+            record_status(run, {'status': status, 'detail': detail, 'pending_reason': article_queue.SOURCE_WAIT, 'attempts': count, **approved},
                           notify=not separate_preparation and not verifying)
 
         # 12月21日からの事例中心の編集方針。過去の期間の検証結果は再現できるよう旧条件を保持。
@@ -732,11 +734,12 @@ def main():
         if not verifying and not separate_preparation and candidates and not (missing and not case_led):
             article_targets = dict(re.findall(r"slug: '([^']+)',\s*draftedOn: '[^']+',\s*(?:revisedOn: '[^']+',\s*)?topic: '[^']+',\s*service: '([^']+)'", context['articles']))
             article_targets.update({row['slug']: row['service'] for row in context['weekly'] if not row.get('target')})
-            # 本人が原稿まで確認した期間は、出典や事業情報の版が変わっても同じ質問を出し直さない。内容は評価で照合し直す。
-            interview = article_queue.approved_drafts(ROOT / 'knowledge/local').get(end.isoformat()) or owner_interview.request(ROOT / 'knowledge/local', 'weekly-article', end.isoformat(), '公開一次情報から、相談者が意思決定に使える読みものを作成する。', {
+            asked = {source['key']: {'title': source['title'], 'url': source['url'], 'evidence_version': owner_interview.fingerprint(source['text'])} for source in candidates}
+            # 許可済みの期間は、ほかの候補や事業情報が変わっても同じ質問を出し直さない。内容は評価で照合し直す。
+            interview = article_queue.confirmed(history, end.isoformat(), state, asked) or owner_interview.request(ROOT / 'knowledge/local', 'weekly-article', end.isoformat(), '公開一次情報から、相談者が意思決定に使える読みものを作成する。', {
                 'period_start': start.isoformat(), 'theme': context['campaign_theme'], 'services': SERVICES,
                 'article_targets': article_targets,
-                'sources': {source['key']: {'title': source['title'], 'url': source['url'], 'evidence_version': owner_interview.fingerprint(source['text'])} for source in candidates},
+                'sources': asked,
                 'business_version': owner_interview.fingerprint(business_context()),
             })
             owner_context = owner_interview.approved_context(ROOT / 'knowledge/local', interview)
@@ -758,7 +761,7 @@ def main():
             if missing:
                 unread('pending', '取得未確認の情報が残っています')
             else:
-                record_status(run, {'status': 'skipped', 'detail': '新しい一次情報がありません'})
+                record_status(run, {'status': 'skipped', 'detail': '新しい一次情報がありません', **approved})
             return 0
         if owner_context is None:
             record_status(run, {'status': 'pending', 'detail': '本人ヒアリング・公開範囲の確認待ち。実際に使う一次情報と伝えたい内容を確認してください。',
@@ -809,9 +812,9 @@ def main():
                 return 0
 
             def hold(detail):
-                # 両AIの判断がそろわない回は結論にせず、次の回で同じ期間を判断し直す。上限に達したら本人の確認へ回す。
+                # 両AIの判断がそろわない回と、評価した公開ページを確かめ直せない回は結論にせず、次の回で同じ期間を判断し直す。上限に達したら本人の確認へ回す。
                 if attempts >= article_queue.ATTEMPTS:
-                    detail = f'{detail.removesuffix("次の回に続けます").rstrip("。")}。{attempts}回続けて判断がそろわなかったため、本人の確認へ回します'
+                    detail = f'{detail.removesuffix("次の回に続けます").rstrip("。")}。{attempts}回続けて判断を終えられなかったため、本人の確認へ回します'
                 # 台帳に示す回数を先に残し、間で止まっても、次に扱う期間の判定と食い違わないようにする。
                 record_status(run, {'status': 'pending', 'detail': detail, 'pending_reason': AI_WAIT, **judged, 'attempts': attempts})
                 write_json(attempt, {**trial, 'result': article_queue.JUDGMENT_WAIT})
@@ -832,7 +835,7 @@ def main():
                 other = second_judgment(run, 'second-judgment', '見送り', prompt, DRAFT_SCHEMA, lambda result: result.get('decision') in ('publish', 'skip'))
                 if other['decision'] != 'skip':
                     return hold(f'CodexとClaude Codeの判断が分かれました（見送り: {draft["reason"]}／掲載: {other["reason"]}）。次の回に続けます')
-                record_status(run, {'status': 'skipped', 'detail': draft['reason'], 'reviewers': {'codex': draft['reason'], 'claude': other['reason']}})
+                record_status(run, {'status': 'skipped', 'detail': draft['reason'], 'reviewers': {'codex': draft['reason'], 'claude': other['reason']}, **judged})
                 return 0
             selected = [s for s in model_sources if any(s['key'] == source_key(ref['url']) for ref in record['sources'])]
             review_input = {'draft': draft, 'record': record, 'sources': selected, 'existing': context}
@@ -855,7 +858,10 @@ def main():
                 raise ValueError('事業方針の正本が評価中に変更されたため再評価が必要です')
             if context['publication_holds'] != owner_interview.publication_holds(ROOT / 'knowledge/local'):
                 raise ValueError('本人が保留した内容が評価中に変更されたため再評価が必要です')
-            site_consistency.require_unchanged(origin, context['site_pages'])
+            try:
+                site_consistency.require_unchanged(origin, context['site_pages'])
+            except (OSError, ValueError) as error:
+                return hold(f'公開の直前に、評価した公開ページと同じ内容を確かめられませんでした（{error}）。次の回に続けます')
             editorial_feedback.require_unchanged(ROOT, 'article', rules)
             with owner_interview.locked(ROOT / 'knowledge/local'):
                 owner_interview.require_unchanged(ROOT / 'knowledge/local', interview, owner_context)

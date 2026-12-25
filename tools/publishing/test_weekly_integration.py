@@ -562,7 +562,8 @@ class WeeklyIntegrationTest(unittest.TestCase):
                 return sent.append(('git', 'push'))
             return git(*args[1:])
         row, = self.read_json(self.readings)
-        page = f'<main><h1>{row["title"]}</h1><p>{row["description"]}</p><p>{row["coreMessage"]}</p>' + ''.join(f'<h2>{part["title"]}</h2><p>{"".join(part["paragraphs"])}</p>' for part in row['sections']) + '</main>'
+        page = (f'<main><h1>{row["title"]}</h1><p class="reading-lede">{row["description"]}</p><p class="reading-core"><span>この記事で伝えたいこと</span><span class="phrase-text">{row["coreMessage"]}</span></p>'
+                + ''.join(f'<section data-interest-section="article_part_{index}"><h2>{part["title"]}</h2><p>{"".join(part["paragraphs"])}</p></section>' for index, part in enumerate(row['sections'], 1)) + '</main>')
         path = history / 'releases/2026-12-27.json'
         path.parent.mkdir()
         with patch.multiple(release, ROOT=self.repo, HISTORY=history, deployment_ready=lambda origin: True, command=command), \
@@ -763,6 +764,97 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.ai.side_effect = self.model_result
         self.assertEqual(self.run_weekly(), 0)
         self.assert_status('updated')
+
+    def test_pages_not_confirmed_before_publication_are_judged_again_up_to_the_limit(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.approve_scope()
+        changed = {**self.site_pages, '/': {'text': ['評価の間に書き換えた事業方針です。']}}
+        with patch.object(weekly.site_consistency, 'capture') as capture:
+            for count, later in enumerate((OSError('接続できません'), changed, ValueError('/ の公開本文を取得できません')), 1):
+                with self.subTest(count=count):
+                    capture.side_effect = [self.site_pages, later]
+                    self.assertEqual(self.run_weekly(), 0)
+                    saved, last = self.assert_status('pending'), count == weekly.article_queue.ATTEMPTS
+                    self.assertEqual((saved['pending_reason'], saved['attempts'], self.ledger()['owner'], self.next_period() == self.END),
+                                     (weekly.AI_WAIT, count, 'owner' if last else 'auto', not last))
+                    self.assertIn('公開の直前に', self.ledger()['detail'])
+            self.assertIn('本人の確認へ回します', saved['detail'])
+            # 前の評価のまま公開せず、毎回、両AIの評価からやり直す。
+            self.assertEqual((self.ai.call_count, self.second.call_count), (6, 3))
+            self.assert_no_publish()
+            capture.side_effect, capture.return_value = None, self.site_pages
+            self.approve_scope('もう一度許可')
+            self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def skip(self):
+        """両AIがそろって見送った状態を作る。"""
+        self.draft['decision'] = 'skip'
+        self.second.side_effect, self.second.return_value = None, {'decision': 'skip', 'reason': '掲載済みの内容と同じ'}
+        self.assertEqual(self.run_weekly(), 0)
+        self.draft['decision'] = 'publish'
+        self.second.side_effect = self.claude_result
+        return self.assert_status('skipped')
+
+    def test_a_draft_approved_after_a_skip_is_published(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.request_id = weekly.owner_interview.list_requests(self.repo / 'knowledge/local')[0]['id']
+        self.approve_scope()
+        saved, version = self.skip(), self.read_json(self.run_dir / 'attempt.json')['interview_version']
+        self.assertEqual((saved['interview_id'], saved['interview_version']), (self.request_id, version))
+        calls = self.ai.call_count
+        # 範囲だけの許可し直しでは、見送りを変えない。
+        self.approve_scope('範囲をもう一度確認')
+        self.assertEqual((self.standing(), self.ledger(), self.run_weekly(), self.ai.call_count), (None, None, 0, calls))
+        self.record_approval()
+        self.assertEqual((self.standing(), self.next_period()), (weekly.article_queue.CONTINUE, self.END))
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual(self.read_json(self.readings)[0]['title'], self.draft['title'])
+        self.assertTrue((self.run_dir / 'attempt-history' / version / 'draft/result.json').is_file())
+
+    def test_an_approved_draft_skipped_for_an_overlap_returns_to_the_owner(self):
+        import open_items
+        self.approve_draft()
+        self.original = json.dumps([self.reading('2026-12-16')]) + '\n'
+        self.readings.write_text(self.original)
+        for _ in range(2):
+            self.assertEqual(self.run_weekly(), 0)
+            saved = self.assert_status('skipped')
+            self.assertEqual((self.standing(), saved['interview_id']), (None, self.request_id))
+            row = open_items.collect(self.repo / 'knowledge/local', datetime(2026, 12, 19, 9, tzinfo=weekly.JST))[0][f'draft:{self.request_id[:12]}']
+            self.assertEqual((row['owner'], row['detail']), ('owner', saved['detail']))
+        self.ai.assert_not_called()
+
+    def test_only_the_approved_sources_decide_whether_a_scope_is_asked_again(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        approved, history = self.approve_scope(), self.repo / 'knowledge/local'
+        # 許可していない候補の内容・増減と、事業情報が変わっても、質問は1件のまま評価へ進む。
+        self.note_page = self.note_page.replace(self.QUOTE, '公開後に追記した文です。' + self.QUOTE, 1)
+        (self.data / 'evidence.ts').write_text('')
+        self.write_json(self.data / 'site.json', {**self.read_json(self.data / 'site.json'), 'workflowPrinciple': '課題から始めます。'})
+        self.allowance.return_value = (False, '利用枠不足')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('pending')['pending_reason'], weekly.AI_WAIT)
+        self.assertEqual([row['id'] for row in weekly.owner_interview.list_requests(history)], [approved['id']])
+        # 許可した出典そのものが変わったときと消えたときは、本人に確かめ直す。
+        transcript, shared = self.vault / weekly.NOTE_DIRS['youtube'] / f'{self.TITLE}.md', history / 'readings' / self.END / 'status.json'
+        original, status = transcript.read_text(), (self.run_dir / 'status.json').read_text()
+        for name in ('変わった', '消えた'):
+            with self.subTest(name=name):
+                (self.run_dir / 'status.json').write_text(status)
+                shared.write_text(status)
+                transcript.write_text(original.replace(self.QUOTE, '書き換えた文です。' + self.QUOTE, 1) if name == '変わった' else original)
+                if name == '消えた':
+                    (self.data / 'evidence.ts').write_text(f"'used-video': {{ label: '既存出典', url: '{self.VIDEO}' }},\n")
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual(saved['pending_reason'], weekly.owner_interview.OWNER_CONFIRMATION)
+                self.assertNotEqual(saved['interview_id'], approved['id'])
+        self.ai.assert_not_called()
 
     def test_a_draft_that_fails_the_checks_returns_to_the_owner_instead_of_waiting(self):
         self.interview_auto_answer = False

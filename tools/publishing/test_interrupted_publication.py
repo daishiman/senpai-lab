@@ -387,6 +387,21 @@ class InterruptedPublicationTest(unittest.TestCase):
         with patch.object(weekly, 'acquire', side_effect=BlockingIOError), redirect_stderr(io.StringIO()):
             self.assertIs(weekly.attempt('公開', fail, path), False)
         self.assertEqual(json.loads(path.read_text())['check_failures']['count'], release.CHECK_LIMIT - 1)
+        # 未同期の印と手動の対応は、同じ鍵の中で記録する。間にほかの処理の同期が入ると、送り直す印だけが消える。
+        write, before, during = weekly.write_json, path.read_text(), []
+
+        def written(target, value):
+            with self.assertRaises(BlockingIOError):
+                weekly.acquire(self.private)
+            during.append(open_items.latest_sync(self.history)['status'])
+            write(target, value)
+        with patch.object(weekly, 'write_json', side_effect=written), redirect_stderr(io.StringIO()):
+            self.assertIs(weekly.attempt('公開', fail, path), False)
+        self.assertEqual((during, json.loads(path.read_text())['check_failures']['count']), (['失敗'], release.CHECK_LIMIT))
+        # 記録の後は鍵を残さない。
+        weekly.acquire(self.private).close()
+        path.write_text(before)
+        open_items.record_sync(self.history, weekly.datetime.now(weekly.JST), True)
         # 未同期と残した直後に止まっても、画面へ送り直す印は残る。
         with patch.object(weekly, 'write_json', side_effect=KeyboardInterrupt), redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
             weekly.attempt('公開', fail, path)
@@ -534,7 +549,12 @@ class InterruptedPublicationTest(unittest.TestCase):
     IMAGE = 'site/src/assets/youtube/12345678901.jpg'
     ARTICLES = [{'weekEnd': '2026-12-20', 'slug': 'weekly-workflows-2026-12-20', 'target': None, 'title': '記事の題名', 'description': '検収した概要です。', 'coreMessage': '検収した本質メッセージ。',
                  'sections': [{'title': '節の見出し', 'paragraphs': ['検収した本文です。[[source:weekly-a]]続きの文です。']}]}]
-    ARTICLE_PAGE = '<h1>記事の<wbr>題名</h1><p>検収した<wbr>概要です。</p><p><span>この記事で伝えたいこと</span>検収した本質メッセージ。</p><h2>節の見出し</h2><p>検収した<wbr>本文です。<a href="https://note.com/a">資料</a>続きの文です。</p>'
+    # site/src/pages/articles/[slug].astro が書き出す形。
+    ARTICLE_PAGE = ('<header class="intro"><h1><span class="phrase-text"><span class="sentence">記事の<wbr>題名</span></span></h1>'
+                    '<p class="reading-lede"><span class="phrase-text"><span class="sentence">検収した<wbr>概要です。</span></span></p>'
+                    '<p class="reading-core"><span>この記事で伝えたいこと</span><span class="phrase-text"><span class="sentence">検収した本質メッセージ。</span></span></p></header>'
+                    '<section data-interest-section="article_part_1"><h2><span class="phrase-text"><span class="sentence">節の見出し</span></span></h2>'
+                    '<p><span class="phrase-text cited-text"><span class="sentence">検収した<wbr>本文です。</span><span class="sentence"><a href="https://note.com/a">資料</a>続きの文です。</span></span></p></section>')
 
     def approve(self):
         """読みものの原稿を本人が許可した記録。"""
@@ -674,6 +694,35 @@ class InterruptedPublicationTest(unittest.TestCase):
         with self.page('<h2>節の見出し</h2><p>検収した本文です。資料続きの文です。</p>'):
             self.assertTrue(improve.published_reading(row, weekly.ORIGIN))
             self.assertFalse(improve.published_reading({**row, 'target': None}, weekly.ORIGIN))
+
+    def test_a_new_reading_is_matched_place_by_place(self):
+        import improve
+        title, description, core = (self.ARTICLES[0][key] for key in ('title', 'description', 'coreMessage'))
+        # 照合に使う場所の目印は、公開する記事のテンプレートにもある。
+        site = Path(__file__).resolve().parents[2] / 'site/src'
+        template = (site / 'pages/articles/[slug].astro').read_text(encoding='utf-8')
+        for mark in ('<h1><PhraseText text={mainTitle} />', '<p class="reading-lede"><PhraseText text={article.description} /></p>', '</span><PhraseText text={article.coreMessage} /></p>',
+                     '<p class="reading-core"><span>', 'data-interest-section={`article_part_${index + 1}`}>\n          <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>'):
+            self.assertIn(mark, template)
+        self.assertIn("<span class:list={['phrase-text'", (site / 'components/PhraseText.astro').read_text(encoding='utf-8'))
+        # 題名・概要・本質メッセージ・節の見出しと同じ文を、本文でも使う記事。
+        text = f'{title}。{description}{core}節の見出しです。'
+        row = {**self.ARTICLES[0], 'sections': [{'title': '節の見出し', 'paragraphs': [text]}]}
+        head, body = self.ARTICLE_PAGE.split('<section')[0], f'<h2>節の見出し</h2><p>{text}</p>'
+
+        def shown(head=head, body=body, part='data-interest-section="article_part_1"'):
+            with self.page(f'{head}<section {part}>{body}</section>'):
+                return improve.published_reading(row, weekly.ORIGIN)
+        self.assertTrue(shown())
+        for name, changes in (('題名', {'head': head.replace('題名', '別名')}), ('題名への書き足し', {'head': head.replace('題名', '題名と続き')}),
+                              ('概要', {'head': head.replace('概要です', '別の概要です')}), ('本質メッセージ', {'head': head.replace('本質メッセージ', '別の一文')}),
+                              ('本質メッセージがない', {'head': head.replace('reading-core', 'other')}), ('節の見出し', {'body': body.replace('<h2>節の', '<h2>別の')}),
+                              ('本文', {'body': '<h2>節の見出し</h2><p>別の本文</p>'}), ('本文の場所', {'part': 'class="article-originals"'})):
+            with self.subTest(name=name):
+                self.assertFalse(shown(**changes))
+        # 本質メッセージのない過去の読みものは、ある項目だけを比べる。
+        del row['coreMessage']
+        self.assertTrue(shown(head=head.replace('reading-core', 'other')))
 
     def test_a_closed_reading_ends_and_a_reading_merged_by_hand_ends_by_what_is_live(self):
         path = self.sent_article()

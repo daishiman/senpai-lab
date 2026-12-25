@@ -151,6 +151,20 @@ class ArticleQueueTest(unittest.TestCase):
         owner_interview.dismiss_request(self.history, record['id'], '本人の取り下げ')
         self.assertIsNone(article_queue.standing(self.history, '2026-12-24', self.private))
 
+    def test_a_skipped_period_continues_only_for_a_newer_approved_draft(self):
+        target = '2026-12-24'
+        for name in ('版の記録がある', '版の記録がない過去の見送り'):
+            with self.subTest(name=name):
+                version = article_queue.version_of(self.history, self.approve(target, draft=False, version=name))
+                skipped = {'status': 'skipped', 'recorded_at': owner_interview.now()}
+                self.save(target, 'status.json', {**skipped, 'interview_version': version} if name == '版の記録がある' else skipped)
+                self.assertIsNone(article_queue.standing(self.history, target, self.private))
+                self.approve(target, version=name)
+                self.assertEqual(article_queue.standing(self.history, target, self.private), article_queue.CONTINUE)
+                # 許可が見送りより前なら、版の記録がなくても見送りのまま終える。
+                self.save(target, 'status.json', {**skipped, 'recorded_at': owner_interview.now()})
+                self.assertIsNone(article_queue.standing(self.history, target, self.private))
+
     def test_draft_must_match_the_approved_scope(self):
         for changes in ({'decision': 'skip'}, {'service': 'training'}, {'target': 'other'}):
             with self.assertRaises(ValueError):

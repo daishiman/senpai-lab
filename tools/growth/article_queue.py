@@ -7,7 +7,7 @@ import json
 
 import owner_interview
 from connection_state import moment
-from monitor_common import write_json
+from monitor_common import JST, write_json
 from operating_schedule import START, article_due, article_period
 
 # 通信や評価担当の都合で終わらなかった試行の上限。不合格の判定は再試行せず、本人へ戻す。
@@ -56,6 +56,14 @@ def approval(history, target, status):
     return record, version_of(history, record) if record else None
 
 
+def confirmed(history, target, status, sources):
+    """この期間の質問を作り直さずに使える本人確認。原稿まで許可した期間は常に使い、範囲だけの許可は、許可した出典が sources と同じ間だけ使う。"""
+    record, version = approval(history, target, status)
+    scope = record['public_scope'] if version else {}
+    asked = record['context']['sources'] if version else {}
+    return record if version and (scope.get('draft') or all(sources.get(key) == asked[key] for key in scope['sources'])) else None
+
+
 def _folders(history, private):
     return [*([private / 'weekly-readings'] if private else []), history / 'readings']
 
@@ -79,19 +87,18 @@ def standing(history, target, private=None):
     """
     from open_items import AI_WAIT
     status = last_status(history, private, target)
-    if status.get('status') == 'skipped':
-        return None
     attempt = _read(private / 'weekly-readings' / target / 'attempt.json') if private else {}
     record, version = approval(history, target, status)
     if version:
-        # 本人が改めて許可した版は、前の版の試行と結論を引き継がない。
+        # 本人が改めて許可した版は、前の版の試行と結論を引き継がない。見送った期間は、原稿まで許可したときだけ続ける。
         judged, recorded = status.get('interview_version'), status.get('recorded_at') or ''
-        if judged != version if judged else '' < recorded < record['approval']['recorded_at']:
+        renewed = judged != version if judged else '' < recorded < record['approval']['recorded_at']
+        if renewed and (status.get('status') != 'skipped' or record['public_scope'].get('draft')):
             status = {}
         if attempt.get('interview_version') != version:
             attempt = {}
     state, reason = status.get('status'), status.get('pending_reason')
-    if state in ('updated', 'rejected') or attempt.get('result') == 'rejected':
+    if state in ('updated', 'skipped', 'rejected') or attempt.get('result') == 'rejected':
         return None
     if not version and (record or reason == owner_interview.OWNER_CONFIRMATION):
         return None if record and record.get('status') == 'dismissed' else OWNER
@@ -109,10 +116,21 @@ def standing(history, target, private=None):
 
 
 def read_later(history, target, status):
-    """本人へ質問する前に取得できなかった期間を、後の期間が引き継いだか。どの期間も、過去30日の一次情報を読む。"""
+    """本人へ質問する前に取得できなかった期間の投稿を、後の期間が読み切ったか。記録で確かめられない期間は、引き継いだとみなさない。"""
     return status.get('pending_reason') == SOURCE_WAIT and not status.get('interview_id') and any(
-        path.parent.name > target and _read(path).get('pending_reason') != SOURCE_WAIT
+        path.parent.name > target and _read(path).get('pending_reason') != SOURCE_WAIT and _covers(_read(path.with_name('sources.json')), target)
         for path in (history / 'readings').glob('????-??-??/status.json'))
+
+
+def _covers(record, target):
+    """一次情報の記録が、対象の期間の投稿を、どの媒体でも残さず読んだか。
+
+    投稿は新しい順に上限の件数まで読む。取得の漏れがなく、対象の期間より前の投稿まで届いていれば、間の投稿も読んでいる。
+    """
+    start = article_period(date.fromisoformat(target))[0]
+    reached = {row.get('medium') for row in record.get('sources') or []
+               if (at := moment(row.get('publishedAt'))) and at.astimezone(JST).date() < start}
+    return record.get('missing') == [] and {'youtube', 'note'} <= reached
 
 
 def periods(day, history, private=None):

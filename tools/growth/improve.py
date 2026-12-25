@@ -292,15 +292,31 @@ def reading_path(row):
 
 
 def published_reading(row, origin):
-    """検収した読みものの題名・概要・本質メッセージ・本文が、本番の記事ページに載ったか。追記した節は追記先のページで確かめ、そこに出ない項目は比べない。"""
+    """検収した読みものの題名・概要・本質メッセージ・本文が、本番の記事ページのそれぞれの場所に載ったか。追記した節は追記先のページで確かめ、そこに出ない項目は比べない。"""
     page = live_page({'path': reading_path(row)}, origin)
     if page is None:
         return False
-    heading = [] if row.get('target') else [row[key] for key in ('title', 'description', 'coreMessage') if row.get(key)]
-    texts = heading + [text for section in row['sections'] for text in (section['title'], *section['paragraphs'])]
-    content = normalize(''.join(page.content))
-    # 本文の中の出典の印は、ページでは資料名のリンクになる。
-    return all(normalize(part) in content for text in texts for part in re.split(r'\[\[source:[^\]]+\]\]', text))
+
+    def placed(places, *texts):
+        # 本文の中の出典の印は、ページでは資料名のリンクになる。
+        return all(normalize(part) in places for text in texts for part in re.split(r'\[\[source:[^\]]+\]\]', text))
+
+    if row.get('target'):
+        return placed(normalize(''.join(page.content)), *(text for section in row['sections'] for text in (section['title'], *section['paragraphs'])))
+    from evidence_inventory import Page as Tree
+    nodes = [node for node in Tree(page.html).root.nodes() if node.parent]
+
+    def shown(selected):
+        return [normalize(node.content()) for node in nodes if selected(node)]
+
+    def section(node):
+        return node.tag == 'section' and node.attrs.get('data-interest-section', '').startswith('article_part_')
+    # 本質メッセージの前に付く案内の文は、比べる文に含めない。
+    heading = {'title': shown(lambda node: node.tag == 'h1'), 'description': shown(lambda node: 'reading-lede' in node.classes),
+               'coreMessage': shown(lambda node: 'phrase-text' in node.classes and 'reading-core' in node.parent.classes)}
+    titles, body = shown(lambda node: node.tag == 'h2' and section(node.parent)), ''.join(shown(section))
+    return (all(texts == [normalize(row[key])] for key, texts in heading.items() if row.get(key))
+            and all(normalize(part['title']) in titles and placed(body, *part['paragraphs']) for part in row['sections']))
 
 
 def live_page(item, origin):
