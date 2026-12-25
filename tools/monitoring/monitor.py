@@ -23,12 +23,20 @@ from public_checks import public_check, github_check, released_config
 
 sys.path.insert(0, str(ROOT / "tools/aio"))
 sys.path.insert(0, str(ROOT / "tools/analytics"))
+sys.path.insert(0, str(ROOT / "tools/growth"))
 from 公開前チェック import Page, required_routes, verify
 from 日次レポート import reporting_dates
 from 週次レポート import SEARCH, SEARCH_AI, SEARCH_QUERIES
+from operating_schedule import COLLECT_TIME, last_search_run
 
 # browser_check が旧版の出力を識別するための目印。
 STALE_BUILD = "ソースが更新され再生成待ち"
+
+SEARCH_JOBS = {"search-round": "定点検索", "search-retry": "取り直し", "search-improve": "夜の再開"}
+# 1回の処理と、終わらない作業を待つ上限。どちらも次の回が始まる前に知らせる。
+SEARCH_LIMIT = timedelta(hours=4)
+# 回ごとに終わるはずの作業。片方のAIが使えないときの判断待ち（pending）は、決めた引き継ぎなので停止に数えない。
+ROUND_WORK = ("round", "evaluation", "release", "sync")
 
 
 def local_check(expected_origin=None):
@@ -150,68 +158,103 @@ def contact_job_check(mode, now):
 
 
 def weekly_readings_check(now):
-    label = "週次読みもの・一次情報評価"
+    label = "読みもの・一次情報評価"
     config = PRIVATE / "weekly-readings.json"
     if not config.is_file():
-        return Check("weekly-readings", label, "pending", "週次ジョブの設定待ち")
+        return Check("weekly-readings", label, "pending", "読みもののジョブの設定待ち")
     try:
         settings = json.loads(config.read_text())
         job, code = launch_job("jp.senpai-lab.weekly-readings")
         if job is None:
-            return Check("weekly-readings", label, "fail", "週次ジョブが登録されていません")
+            return Check("weekly-readings", label, "fail", "読みもののジョブが登録されていません")
         if job == "running":
             return Check("weekly-readings", label, "running", "一次情報の照合・評価を実行中")
         if code not in (None, 0):
-            return Check("weekly-readings", label, "fail", f"週次ジョブの終了コード {code}")
+            return Check("weekly-readings", label, "fail", f"読みもののジョブの終了コード {code}")
         reports = sorted((PRIVATE / "weekly-readings").glob("????-??-??/status.json"), reverse=True)
         if not reports:
-            return Check("weekly-readings", label, "pending", "初回の週次照合待ち")
-        report = reports[0]
+            return Check("weekly-readings", label, "pending", "初回の照合待ち")
+        from article_queue import next_end, published_readings
+        due = next_end(now.date(), ROOT / "knowledge/local", published_readings(ROOT), PRIVATE)
+        current = PRIVATE / "weekly-readings" / due.isoformat() / "status.json"
+        if not current.is_file():
+            # 予定日に前の期間の原稿を扱ったときは、次の日の朝に今回の期間へ進む。
+            handled = datetime.fromtimestamp(max(path.stat().st_mtime for path in reports), JST).date()
+            start = max(due, handled + timedelta(days=1)) if handled >= due else due
+            if (now.date(), now.hour) >= (start, 12):
+                return Check("weekly-readings", label, "fail", f"今回の編集期間（{due}まで）の一次情報評価が記録されていません")
+        report = current if current.is_file() else reports[0]
         status = json.loads(report.read_text())
-        due = now.date() - timedelta(days=now.weekday())
-        if report.parent.name < due.isoformat() and (now.weekday() > 0 or now.hour >= 12):
-            return Check("weekly-readings", label, "fail", "当週の一次情報評価が記録されていません")
         if status["status"] == "failed":
             return Check("weekly-readings", label, "fail", status["detail"])
         if status["status"] == "rejected":
             return Check("weekly-readings", label, "warning", "一次情報評価が不合格のため掲載を見送り")
         if settings.get("ai_enabled") is not True or settings.get("auto_reload_off_confirmed") is not True:
             return Check("weekly-readings", label, "pending", f"一次情報の照合を登録済み。AI評価は費用条件確認待ち（最新 {report.parent.name}）")
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "growth"))
         from owner_interview import OWNER_CONFIRMATION, awaiting_owner
         if code == 0 and awaiting_owner(ROOT / "knowledge/local", status, "weekly-article", report.parent.name):
             return Check("weekly-readings", label, "pending", f"処理は正常に終了・本人の確認待ち。{status['detail']}",
                          OWNER_CONFIRMATION, str(status.get("recorded_at") or ""))
         return Check("weekly-readings", label, "pending" if status["status"] == "pending" else "ok", status["detail"])
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        return Check("weekly-readings", label, "fail", "週次ジョブの記録を確認できません")
+        return Check("weekly-readings", label, "fail", "読みもののジョブの記録を確認できません")
+
+
+def search_check(now, running):
+    """定点検索・取り直し・夜の再開の3つが動いているかと、未完了の作業が残っていないかを台帳で確かめる。"""
+    label = "定点検索・評価・改善"
+    try:
+        from open_items import load
+        from search_rounds import settings
+        if settings(PRIVATE).get("enabled") is not True:
+            return Check("search", label, "pending", "定点検索の設定待ち")
+        jobs = {key: launch_job("jp.senpai-lab." + key)[0] for key in SEARCH_JOBS}
+        missing = [SEARCH_JOBS[key] for key, state in jobs.items() if state is None]
+        if missing:
+            return Check("search", label, "fail", f"定期ジョブが登録されていません（{'、'.join(missing)}）")
+        ledger = load(ROOT / "knowledge/local")
+        updated = datetime.fromisoformat(ledger["updated_at"]) if ledger["updated_at"] else None
+        active = [key for key, state in jobs.items() if state == "running"]
+        for key in SEARCH_JOBS:
+            # 前の点検のあとに処理が終わっていれば、今動いているのは次の実行。
+            if key not in active or (key in running and updated and updated > datetime.fromisoformat(running[key])):
+                running.pop(key, None)
+        if active:
+            started = min(datetime.fromisoformat(running.setdefault(key, now.isoformat())) for key in active)
+            if now - started > SEARCH_LIMIT:
+                return Check("search", label, "fail", "検索・評価の処理が4時間以上実行中")
+            return Check("search", label, "running", f"{SEARCH_JOBS[active[0]]}を実行中")
+        if updated is None:
+            return Check("search", label, "pending", "初回の定点検索待ち")
+        # 終了コードは一部の媒体の未取得でも0にならない。動いたかどうかは、毎回の最後に書く台帳の時刻で見る。
+        due = last_search_run(now - timedelta(minutes=10))
+        if updated < due:
+            return Check("search", label, "fail", f"{due:%m/%d %H:%M}の処理の記録がありません（最終 {updated:%m/%d %H:%M}）")
+        stalled = [row["title"] for row in ledger["open"]
+                   if row["owner"] == "auto" and row["key"].split(":")[0] in ROUND_WORK and row.get("reason_code") != "pending"
+                   and updated - datetime.fromisoformat(row["first_seen"]) > SEARCH_LIMIT]
+        if stalled:
+            return Check("search", label, "fail", f"4時間以上終わらない作業 {len(stalled)}件（{'、'.join(stalled[:3])}）")
+        counts = {name: sum(row["owner"] == owner for row in ledger["open"]) for owner, name in (("owner", "本人の操作待ち"), ("auto", "継続中"))}
+        counts["本日の欠測"] = sum(row["date"] == str(now.date()) for row in ledger["missed"])
+        remaining = "・".join(f"{name}{count}件" for name, count in counts.items() if count)
+        return Check("search", label, "warning" if remaining else "ok",
+                     f"未完了あり（{remaining}）。詳しくは管理画面の未完了の一覧" if remaining else f"未完了なし・最終確認 {updated:%m/%d %H:%M}")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        return Check("search", label, "fail", "定点検索の状態・台帳を確認できません")
 
 
 def growth_check():
-    label = 'アクセス分析・継続改善'
-    folder = ROOT / 'knowledge/local'
+    label = 'アクセス分析'
     try:
-        daily = sorted((folder / 'collection').glob('*.json'))
-        weekly = sorted((folder / 'improvements').glob('*/status.json'))
-        if not daily or not weekly:
-            return Check('growth', label, 'pending', '初回の集計と改善記録を待機')
+        daily = sorted((ROOT / 'knowledge/local/collection').glob('*.json'))
+        if not daily:
+            return Check('growth', label, 'pending', '初回の集計を待機')
         collection = json.loads(daily[-1].read_text())
-        improvement = json.loads(weekly[-1].read_text())
-        if collection['exit_code'] or improvement['status'] == 'failed':
-            return Check('growth', label, 'fail', collection['detail'] + '。' + improvement['detail'])
-        state = 'warning' if improvement['status'] == 'rejected' else 'pending' if not collection['configured'] or improvement['status'] == 'pending' else 'ok'
-        detail = collection['detail'] + '。' + improvement['detail']
-        aio_records = sorted((folder / 'aio').glob('*/status.json'))
-        if aio_records:
-            aio = json.loads(aio_records[-1].read_text())
-            detail += '。AIO: ' + aio['detail']
-            if aio['status'] == 'warning':
-                state = 'warning'
-            elif aio['status'] == 'pending' and state == 'ok':
-                state = 'pending'
-        return Check('growth', label, state, detail)
+        state = 'fail' if collection['exit_code'] else 'ok' if collection['configured'] else 'pending'
+        return Check('growth', label, state, collection['detail'])
     except (OSError, ValueError, KeyError, TypeError):
-        return Check('growth', label, 'fail', '集計・改善履歴を確認できません')
+        return Check('growth', label, 'fail', '集計の記録を確認できません')
 
 
 def report_matches(output, date_expected, date_latest, label, origin):
@@ -241,7 +284,7 @@ def analytics_check(now, running, previously_ok=False, origin=None):
             return Check("analytics", result.label, "fail", "計測の対象URLが監視の公開オリジンと一致しません")
         output = knowledge_dir(config["output_dir"])
         timezone = config.get("timezone", "Asia/Tokyo")
-        ga, search = reporting_dates(due_time(now, 10, 30), timezone)
+        ga, search = reporting_dates(due_time(now, *COLLECT_TIME), timezone)
         newest_ga, newest_search = reporting_dates(now, timezone)
         expected = []
         if config.get("ga_property"):
@@ -374,7 +417,6 @@ def archive_monitor_report(report, history=None):
     }
     path = directory / f"{key}.json"
     write_json(path, record)
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "growth"))
     from analytics_history import upsert_monitor
     upsert_monitor(history, "monitor", f"monitor/{key}.json", record)
     return path
@@ -436,9 +478,10 @@ def run_monitor(settings, report_only, folder, now):
               capture("ci", "GitHub Actions", lambda: github_check(repo, previously_active=bool(last_ok.get("ci")))),
               capture("disk", "ローカル保存領域", disk_check),
               capture("editorial", "YouTube・note日次更新", lambda: editorial_check(now, running)),
-              capture("weekly-readings", "週次読みもの・一次情報評価", lambda: weekly_readings_check(now)),
+              capture("weekly-readings", "読みもの・一次情報評価", lambda: weekly_readings_check(now)),
               capture("analytics", "GA4・Search Console日次集計", lambda: analytics_check(now, running, bool(last_ok.get("analytics")), origin)),
-              capture("growth", "アクセス分析・継続改善", growth_check),
+              capture("search", "定点検索・評価・改善", lambda: search_check(now, running)),
+              capture("growth", "アクセス分析", growth_check),
               capture("browser", "ブラウザー操作・アニメーション", lambda: browser_check(settings, state, folder, now, local))]
     # 数分かかるブラウザー点検の間も連携は更新される。開始時刻と比べると、正常な更新を未来の記録と誤る。
     checks.extend(capture(f'contact-{mode}', label, lambda: contact_job_check(mode, datetime.now(JST)))

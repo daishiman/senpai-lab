@@ -11,10 +11,12 @@
 | `insights` | なし（外部取得・AI実行なし） | スキルが実行 | `knowledge/local/analysis/<検索の確定日>.json`（期間比較）、`knowledge/local/insights/<検索の確定日>.json`・`.md`、`knowledge/local/analytics-history.sqlite3`（分析の行を上書き保存） |
 | `cloudflare [--force]` | Cloudflare公開RSS・公式仕様・料金への無料GETと、既存非公開D1の公式観測の読取り | スキルと日次・週次の定期ジョブが同じ処理を使用 | `knowledge/local/cloudflare-updates/` |
 | `db` | なし（外部取得・AI実行なし）。正常な行は取り込む。読めない記録か読めない行があると終了コード1 | スキルが実行 | `knowledge/local/analytics-history.sqlite3` |
-| `weekly --prepare-only --vault <Vault>` | 準備。下の「週次の外部への影響」を参照 | スキルが実行 | `knowledge/local/readings/`・`aio/`・`improvements/`・`operations/`、`~/.senpai-lab/weekly-readings/`。あわせて `insights` と同じ `analysis/`・`insights/` を作り直し、`analytics-history.sqlite3` に取り込む |
+| `weekly --prepare-only --vault <Vault>` | 準備。下の「週次の外部への影響」を参照 | スキルが実行 | `knowledge/local/readings/`・`operations/`、`~/.senpai-lab/weekly-readings/`。あわせて `insights` と同じ `analysis/`・`insights/` を作り直し、`analytics-history.sqlite3` に取り込む |
 | `weekly --as-of <日付> --vault <Vault>` | 検証。記事の照合だけを行う。下の「週次の検証（`--as-of`）」を参照 | 利用者が検証のときだけ実行 | `~/.senpai-lab/weekly-readings/verification/<日付>/` だけ。`knowledge/local/` には書かない |
-| `collect` | GA4・Search Console の読み取りに加え、接続の照合・管理画面への同期・Gmail 通知を行うことがある | 毎日 10:30 の定期ジョブ | 上記に加えて外部サービス |
-| `weekly --vault <Vault>`（準備だけでない） | 通常実行。下の「週次の外部への影響」を参照 | 編集予定日 8:00 の定期ジョブ（集中30日間は3日ごと、以降は毎週月曜） | 上記に加えてリモートの機能ブランチと PR |
+| `collect` | GA4・Search Console の読み取りに加え、接続の照合・管理画面への同期・Gmail 通知を行うことがある | 毎日の定期ジョブ | 上記に加えて外部サービス |
+| `weekly --vault <Vault>`（準備だけでない） | 通常実行。下の「週次の外部への影響」を参照 | 編集予定日の定期ジョブ | 上記に加えてリモートの機能ブランチと PR |
+
+定期ジョブの時刻・編集予定日・ほかの処理と重なったときの待ち方は `knowledge/aio/日次検索と改善.md` にまとめてある。
 
 `check_invariants.py` は `baseline --out <ファイル>` で保護対象のハッシュ値を記録し、`check --baseline <ファイル>` で作業後に照合する。書き込むのは `--out` のファイルだけ。
 
@@ -22,11 +24,12 @@
 
 外部への影響の正本はこの節。他の文書はここを参照する。
 
-- **準備**（`--prepare-only`）: YouTube・note の公開ページと X の原稿を読む。AI・機能ブランチ・PR はしない。観測・改善・分析は準備モードで動く。
+- **準備**（`--prepare-only`）: YouTube・note の公開ページと X の原稿を読む。AI・機能ブランチ・PR はしない。分析は準備モードで動く。
 - **通常実行**（定期ジョブ）: 費用条件（`ai_enabled` と `auto_reload_off_confirmed`）がそろうと、AI で原稿を作って評価する。そろわないときは照合だけを行い、配信もしない。そのときの記事の段は、意図した準備として `prepared` になる。
 - **機能ブランチ**: 配信の条件がそろうと `feat/weekly-<日>` を作ってコミットする。main へ直接は push しない。
 - **PR**: そのブランチを push し、main への PR を作る。その後、手元を main に戻す。
 - **配信の保留**: 次のときは配信を保留し、変更はローカルに残す。main がクリーンでない。自動更新以外の変更がある。公開先と手元が一致しない。検証済みビルドと一致しない。配信条件を確認できない。保留は `incomplete` として台帳に残り、次の実行で再試行する。この実行で配信記録が作られなかったときと、配信記録の状態が不明なときは `failed` にする。
+- **検索の観測とサイトの改善**: `weekly` では行わない。定点検索の回ごとの処理だけが受け持ち、台帳の2つの段は `not_applicable` になる。
 - **X の原稿**: 公開を確認できない。題材の候補として読み、根拠にしない。
 
 ## 週次の検証（`--as-of`）
@@ -42,7 +45,7 @@
 - `~/.senpai-lab/weekly-readings/<週>/` から `knowledge/local/readings/` への転記もしない。
 - 同じ日付の検証をもう一度実行すると、前の検証の結果を使わずに照合をやり直す。
 - 検証のあとの通常の実行は、検証の記録の影響を受けない。
-- 例外が1つある。`tools/aio/cloudflare_aio_check.py` があるときは、週次の最初に Cloudflare 公式情報を取得し、`knowledge/local/cloudflare-updates/` に書く。検証のときも同じ。
+- Cloudflare 公式情報の取得も行わない。
 
 ## 段階の結果と終了コード
 
@@ -58,7 +61,7 @@
 ## 外部へ書き込む処理を定期ジョブに残す理由
 
 - `collect` は接続の照合・管理画面への同期・メール通知を行うことがある。準備だけでない `weekly` は、条件がそろったとき機能ブランチと PR を作る（「週次の外部への影響」）。どちらも取り消しにくく、利用者の確認なしに会話の中で走らせない。
-- 定期ジョブは `tools/publishing/install-weekly.py` が LaunchAgent として登録する（毎日 10:30 の集計と、編集予定日 8:00 の読みもの・改善（集中30日間は3日ごと、以降は毎週月曜））。実行条件（利用枠・追加料金の設定・公開データの変化・リモートと手元の一致・ビルドの指紋）はジョブ側で確かめる。
+- 定期ジョブは `tools/publishing/install-weekly.py` が LaunchAgent として登録する（毎日の集計と、編集予定日の読みもの）。実行条件（利用枠・追加料金の設定・公開データの変化・リモートと手元の一致・ビルドの指紋）はジョブ側で確かめる。
 - 利用者が今すぐ実行したい場合は、利用者自身が `! python3 "$PLUGIN_ROOT/scripts/run.py" --repo-root "$REPO" collect` のように実行する。スキルはコマンドを示すだけにする。
 
 ## 非公開の設定（`~/.senpai-lab/`）
@@ -93,7 +96,7 @@
 
 日次収集ではGA4の地域・利用環境・流入経路・訪問開始時間と入口ページの組み合わせ、Search Consoleの国・端末・検索語を日別原本とSQLiteに蓄積する。管理画面の「訪問者の傾向」で7日・28日と取得状態を確認し、十分な観測が揃えば地域・入口・時間帯・検索意図の検証候補を「次の施策」に反映する。SNS案内の表示と外部遷移クリックも同意済み集計に含める。取得失敗や行なしの再取得で同一対象日の実測値を上書きしない。施策の効果は反映後の同条件の観測で検証する。
 
-公開文の日次・週次改善は `../../references/elegant-review.md` の30思考法とG1〜G8を使用する。提案と独立評価が根拠付きで揃い、既存の公開検査を通過した場合だけ反映する。未掲載や初期の計測待ちだけを本文変更の根拠にしない。
+公開文の改善は `../../references/elegant-review.md` の30思考法とG1〜G8を使用する。提案と独立評価が根拠付きで揃い、既存の公開検査を通過した場合だけ反映する。未掲載や初期の計測待ちだけを本文変更の根拠にしない。
 登録直後の未掲載は登録確認日の7日後以降の同じ条件での有効な2回の観測を待つ。取得失敗は観測回数に含めず、追加の日次取得が失敗した日は公開文の改善を保留する。
 
 ## 本人確認と競合・回答品質の根拠照合

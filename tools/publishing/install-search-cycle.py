@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""既存のMac運用に定点検索・統合改善・欠測補完を登録する。"""
+"""定点検索・取り直し・夜の再開の3つの定期ジョブをMacに登録する。"""
 import argparse
 import importlib.util
 import json
@@ -9,7 +9,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/growth'))
-from search_rounds import HOURS, CONFIG
+from operating_schedule import RESUME_TIME, RETRY_TIMES, SEARCH_HOURS
+from search_rounds import CONFIG
 from monitor_common import PRIVATE, write_json
 
 spec = importlib.util.spec_from_file_location('install_weekly', Path(__file__).with_name('install-weekly.py'))
@@ -57,13 +58,11 @@ def main():
     script = ['/usr/bin/caffeinate', '-i', sys.executable, str(ROOT / 'tools/publishing/run-search-slot.py'), '--publication-repo', str(daily_root)]
     folder = PRIVATE / 'search-cycle'
     folder.mkdir(mode=0o700, exist_ok=True)
-    install.register('jp.senpai-lab.search-round', script,
-                     [{'Hour': h, 'Minute': 0} for h in HOURS], folder / 'search.log')
-    install.register('jp.senpai-lab.search-improve', [*script, '--evening'],
-                     {'Hour': 21, 'Minute': 30}, folder / 'improve.log', workdir=daily_root)
-    install.register('jp.senpai-lab.search-retry', script,
-                     [{'Hour': h, 'Minute': 30} for h in range(7, 21)], folder / 'retry.log')
-    print('毎日7時・13時・19時の定点検索、各回の評価・統合改善、未取得分の再試行と21時30分の再開を登録しました。')
+    # 3つとも同じ処理を呼ぶ。違うのは開始時刻とログだけ。
+    install.register('jp.senpai-lab.search-round', script, [install.at((h, 0)) for h in SEARCH_HOURS], folder / 'search.log')
+    install.register('jp.senpai-lab.search-improve', script, install.at(RESUME_TIME), folder / 'improve.log', workdir=daily_root)
+    install.register('jp.senpai-lab.search-retry', script, [install.at(time) for time in RETRY_TIMES], folder / 'retry.log')
+    print(f'毎日{"・".join(map(str, SEARCH_HOURS))}時の定点検索と各回の評価・改善、毎時30分の取り直し、{install.clock(RESUME_TIME)}の再開を登録しました。')
 
 
 if __name__ == '__main__':

@@ -14,13 +14,13 @@ mainへのマージを起点にGitHub Actionsがサイトを検査し、Cloudfla
 
 日次アクセス集計を新規環境に設定する場合は、Python 3.11以上の仮想環境へ `pip install -r tools/analytics/requirements.txt` で依存ライブラリを導入します。
 
-[監視とAI改善の設定](tools/monitoring/README.md) では、公開サイト、定期更新、アクセス分析を30分ごとに確認し、新たな障害や週次改善で必要なときにCodexを隔離環境で利用する構成を管理します。
+[監視とAI改善の設定](tools/monitoring/README.md) では、公開サイト、定期更新、アクセス分析を30分ごとに確認し、新たな障害や週1回の見直しで必要なときにCodexを隔離環境で利用する構成を管理します。
 
-[senpai-lab 継続改善プラグイン](plugins/senpai-lab-growth/README.md) は日次の集計・履歴保存、週次読みものの一次情報評価、検索や相談導線の改善を既存処理につなぎます。過去の観測と変更は[改善ナレッジ](knowledge/README.md)に蓄積します。
+[senpai-lab 継続改善プラグイン](plugins/senpai-lab-growth/README.md) は1日3回の定点検索と改善、日次の集計・履歴保存、読みものの一次情報評価をつなぎます。1日の流れと時刻は [日次検索と改善](knowledge/aio/日次検索と改善.md) にまとめています。過去の観測と変更は[改善ナレッジ](knowledge/README.md)に蓄積します。
 
 [HP管理者専用のアクセス分析画面](tools/admin-analytics/README.md) はGoogle Analytics・Search Consoleの日次集計を表示します。Cloudflare Accessで管理者だけに制限します。ローカル確認方法と問い合わせ・顧客管理は[管理者画面README](tools/admin-analytics/README.md)を参照してください。
 
-既存のAIO指名・非指名質問セットを利用した定点観測も週次改善に接続しています。テストは `python3 -m pip install coverage==7.15.2` で計測用ライブラリを導入し、`python3 tools/test-coverage.py --output knowledge/local/verification/coverage` で実行できます。CIではPythonの運用コード全体と各ファイル、管理者画面のJavaScriptについて行・分岐をそれぞれ80%以上とする基準を検査します。ブラウザー点検用スクリプトは実ブラウザーで実行し、レイアウト・操作・計測・認証を検査します。
+テストは `python3 -m pip install coverage==7.15.2` で計測用ライブラリを導入し、`python3 tools/test-coverage.py --output knowledge/local/verification/coverage` で実行できます。CIではPythonの運用コード全体と各ファイル、管理者画面のJavaScriptについて行・分岐をそれぞれ80%以上とする基準を検査します。ブラウザー点検用スクリプトは実ブラウザーで実行し、レイアウト・操作・計測・認証を検査します。
 
 ## どこを見ればよいか
 

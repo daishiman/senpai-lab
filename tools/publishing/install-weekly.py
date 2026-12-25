@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""プラグインの日次集計・週次更新をMacに登録する。"""
+"""プラグインの日次集計と読みものの更新をMacに登録する。"""
 
 import argparse
 import json
@@ -11,7 +11,17 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
+sys.path.insert(0, str(ROOT / 'tools/growth'))
 from monitor_common import PRIVATE, atomic_write
+from operating_schedule import COLLECT_TIME, READINGS_TIME
+
+
+def at(time):
+    return {'Hour': time[0], 'Minute': time[1]}
+
+
+def clock(time):
+    return f'{time[0]}時{time[1]:02d}分' if time[1] else f'{time[0]}時'
 
 
 def register(label, program, calendar, log, *, at_load=False, workdir=ROOT):
@@ -65,14 +75,14 @@ def main():
     else:
         weekly_root = ROOT
         weekly_command = [sys.executable, *script, 'weekly', '--vault', str(vault), '--scheduled']
-    register('jp.senpai-lab.weekly-readings', weekly_command, {'Hour': 8, 'Minute': 0},
+    register('jp.senpai-lab.weekly-readings', weekly_command, at(READINGS_TIME),
              folder / 'scheduler.log', at_load=not bool(args.weekly_repo), workdir=weekly_root)
     python = PRIVATE / 'analytics-venv/bin/python3'
     if not python.is_file():
         cli.error('日次集計のPython環境を準備してください')
     register('jp.senpai-lab.analytics', [str(python), *script, 'collect'],
-             {'Hour': 10, 'Minute': 30}, PRIVATE / 'アクセス日次集計.log', at_load=True)
-    print('毎日10時30分の集計と、編集予定日の8時の読みもの・改善ジョブを登録しました。')
+             at(COLLECT_TIME), PRIVATE / 'アクセス日次集計.log', at_load=True)
+    print(f'毎日{clock(COLLECT_TIME)}の集計と、編集予定日の{clock(READINGS_TIME)}の読みものを登録しました。')
 
 
 if __name__ == '__main__':

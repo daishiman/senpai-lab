@@ -245,6 +245,10 @@ class SearchBrowserTest(unittest.TestCase):
             record=browser.work_chrome_record(provider,row,raw,ORIGIN)
             self.assertEqual(record['search_context'],browser.SIGNED_OUT_CONTEXT if signed_out else browser.SIGNED_IN_CONTEXT,provider)
             self.assertTrue(search_rounds.ai_context_ok(provider,record['search_context']))
+            self.assertEqual(record['login_state'],'unconfirmed')
+            for state in browser.LOGIN_STATES:
+                self.assertEqual(browser.work_chrome_record(provider,row,{**raw,'loginState':state},ORIGIN)['login_state'],state)
+            self.assertEqual(browser.work_chrome_record(provider,row,{**raw,'loginState':'利用者の名前'},ORIGIN)['login_state'],'unconfirmed')
             for change in ({'signedOut':not signed_out},{'signedOut':None},{'signedOut':'true'},{'links':[]}):
                 self.assertIsNone(browser.work_chrome_record(provider,row,{**raw,**change},ORIGIN),(provider,change))
             self.assertIsNone(browser.work_chrome_record(provider,row,{key:value for key,value in raw.items() if key!='signedOut'},ORIGIN),provider)

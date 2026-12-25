@@ -158,9 +158,7 @@ REGIONAL_QUESTION_IDS = BUYER_QUESTION_IDS | FOCUSED_QUESTION_IDS
 MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS | set(QUALITY_QUESTION_IDS)
 PLAN_VERSION = 'akashi-hyogo-case-focus-20261221'
 QUALITY_PLAN_VERSION = PLAN_VERSION + '-aio-quality'
-DAILY_PLAN_VERSION = QUALITY_PLAN_VERSION + '-daily'
 BRAND_DAILY_START = date(2026, 12, 22)
-BRAND_DAILY_PLAN_VERSION = DAILY_PLAN_VERSION + '-brand-service'
 # 2026-12-24の本人の指示で決めた条件。Google検索・Google AIモード・Bingはログインなし、次の4媒体は仕事用Chromeのログイン状態で行う。
 SIGNED_IN_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web')
 # Google AIモードをログインなしに変えた日。この日から、AIモードはログインした状態の過去の結果とは別に集計する。
@@ -294,13 +292,12 @@ def slot(now):
 
 def plan_version_for(day):
     # Googleの2条件を回ごとに分けたことと、巡回する検索語を入れ替えたことでは版を変えない（語ごとの観測条件は同じため）。AIのログイン状態を媒体ごとに決めて記録し始めた日は、版を分ける。
-    reduced = len(search_hours(day)) == 1
     if day >= BRAND_DAILY_START:
-        version = BRAND_DAILY_PLAN_VERSION if reduced else QUALITY_PLAN_VERSION + '-brand-service'
+        version = QUALITY_PLAN_VERSION + '-brand-service'
     elif day < QUALITY_START:
         version = PLAN_VERSION
     else:
-        version = DAILY_PLAN_VERSION if reduced else QUALITY_PLAN_VERSION
+        version = QUALITY_PLAN_VERSION
     if day >= RANKING_GOALS['startOn']:
         version += '-ranking-goals-efficiency'
     if day >= BUSINESS_WEB['startOn']:
@@ -327,46 +324,6 @@ def same_day_blocked(regular):
              for key, reason in regular.get('failures', {}).items()):
         blocked.add('google-local')
     return blocked
-
-
-def supplemental_plan(history, origin, day, root=ROOT, *, regular=None):
-    """当日の固定語・質問の変動と、一時障害による未取得分を最大2件ずつ確認する。"""
-    fixed_questions = set(QUESTION_FIXED) | ({brand_service_review.QUESTION_ID} if day >= BRAND_DAILY_START else set())
-    by_query = {}
-    for row in observations(history, origin, day, root):
-        if row['id'] not in fixed_questions | fixed_web_for(day) or row['slot'] != DAILY_HOUR:
-            continue
-        by_query.setdefault((row['provider'], row['id']), []).append(row)
-    changed = {'ai': set(), 'web': set()}
-    for group in by_query.values():
-        group.sort(key=lambda row: row['date'])
-        if len(group) < 2 or group[-1]['date'] != day.isoformat():
-            continue
-        before, after = group[-2:]
-        old_rank, new_rank = observed_rank(before), observed_rank(after)
-        if before['hit'] != after['hit'] or (old_rank is not None and new_rank is not None and
-                ((old_rank == 1) != (new_rank == 1) or abs(old_rank - new_rank) >= 3)):
-            changed[after['kind']].add(after['id'])
-    # 認証・本人確認・利用枠などの継続的な制約に対して同日中の自動再送を増やさない。
-    if regular and regular.get('status') == 'partial':
-        folder = folder_for(history, day, DAILY_HOUR)
-        qs, ws = questions(root), web_catalog(root)
-        for provider, reason in regular.get('failures', {}).items():
-            if not isinstance(reason, str) or access_limited(reason, provider) or not any(word in reason for word in ('TimeoutError', '制限時間', '接続', '途中', '一時')):
-                continue
-            if provider in ('google', 'google-local'):
-                for identifier in set(regular.get('web_queries', [])) & fixed_web_for(day):
-                    if not observed_web_record(folder / f'{provider}-{identifier}.json', ws[identifier]):
-                        changed['web'].add(identifier)
-            elif provider in BROWSER_PROVIDERS:
-                for identifier in set(regular.get('questions', [])) & fixed_questions:
-                    if not observed_ai_record(folder / f'{provider}-{identifier}.json', qs[identifier]):
-                        changed['ai'].add(identifier)
-    # 調査を増やす場合も重点地域の優先順と固定IDを使い、各種最大2件に絞る。
-    priority = {brand_service_review.QUESTION_ID}
-    if day >= RANKING_GOALS['startOn']:
-        priority.update((*RANKING_WEB_IDS, *RANKING_QUESTION_IDS))
-    return tuple(sorted(changed[kind], key=lambda identifier: (identifier not in priority, focus_rank(identifier), identifier))[:2] for kind in ('ai', 'web'))
 
 
 def folder_for(history, day, hour):
@@ -562,10 +519,8 @@ def cli_allowed(provider, config):
         auth = json.loads(proc.stdout) if proc.returncode == 0 else {}
         ok = auth.get('loggedIn') is True and auth.get('authMethod') == 'claude.ai' and auth.get('subscriptionType') in ('pro', 'max', 'team', 'enterprise')
         return ok, 'Claudeのサブスクリプション認証' if ok else 'Claudeのサブスクリプション認証を確認できません'
-    if provider == 'gemini':
-        auth = read(Path.home() / '.gemini/settings.json', {})
-        method = auth.get('security', {}).get('auth', {}).get('selectedType') or auth.get('selectedAuthType')
-        return method == 'oauth-personal', 'Googleアカウント認証（利用枠・モデル利用可否は実行時に確認）'
+    if provider != 'grok':
+        return False, f'{provider} CLIは定期処理で使わない'
     # Grokの既存OAuthログインのみ。APIキー環境は共通のsubscription_envで除去する。
     auth = read(Path.home() / '.grok/auth.json', {})
     oauth = isinstance(auth, dict) and any(key.startswith('https://auth.x.ai::') for key in auth)
@@ -680,23 +635,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     previous = read(target / 'status.json', {}) or {}
     mode = 'routine'
     blocked = set()
-    if hour not in search_hours(day) and not previous:
-        if hour != 19:
-            return None
-        regular = read(folder_for(history, day, DAILY_HOUR) / 'status.json', {}) or {}
-        if regular.get('status') not in ('ok', 'partial'):
-            # 13時が欠測なら19時の実行で当日の定点を補う。時刻は実際の19時を保存。
-            mode = 'catchup'
-            qids, sids = plan(root, day, DAILY_HOUR)
-        else:
-            mode = 'supplemental'
-            qids, sids = supplemental_plan(history, origin, day, root, regular=regular)
-            if not qids and not sids:
-                return None
-            blocked = {provider for provider in same_day_blocked(regular)
-                       if (qids and provider in BROWSER_PROVIDERS) or (sids and provider in ('google-local', 'google'))}
-    else:
-        qids, sids = plan(root, day, hour)
+    qids, sids = plan(root, day, hour)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     # 同じ時間帯の再試行は当時の質問だけを用いる。改版後の定期検索は次の時間帯から行う。
     if previous and (set(previous.get('questions', [])) - MONITORED_QUESTION_IDS or set(previous.get('web_queries', [])) - MONITORED_WEB_IDS):
@@ -725,10 +664,10 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         shutil.copy2(target/'status.json', free_name(archive,'previous-status.json'))
     primary_providers = tuple(provider for provider in BROWSER_PROVIDERS if provider not in blocked)
     provider_questions = {provider: list(qids) for provider in primary_providers}
-    google_providers = google_conditions(day, DAILY_HOUR if mode == 'catchup' else hour)
+    google_providers = google_conditions(day, hour)
     web_provider_queries = {provider: list(sids) for provider in google_providers if provider not in blocked}
     # BingはGoogleと同じ検索語を毎回使う（2026-12-25、本人の指示）。始めた回の取り直しでは、その回の計画を変えない。
-    if mode != 'supplemental' and 'bing' not in blocked:
+    if 'bing' not in blocked:
         bing_ids = [sid for sid in (previous_web.get('bing', []) if previous else sids) if sid in sids]
         if bing_ids:
             web_provider_queries['bing'] = bing_ids
@@ -867,6 +806,7 @@ def observed_rank(row):
 def active_run(status, root):
     """観測時点の計画と実行内容が一致するかを照合する。"""
     run_day = date.fromisoformat(status['date'])
+    # catchup・supplemental は過去記録用。今の回はすべて routine で始める。
     mode = status.get('mode', 'routine')
     expected_hour = DAILY_HOUR if mode == 'catchup' else status['slot']
     expected_questions, expected_web = plan(root, run_day, expected_hour) if expected_hour in HOURS else (None, None)
