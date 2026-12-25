@@ -94,13 +94,26 @@ def finished(record):
     return bool(record) and record.get('complete', True)
 
 
+def short(record):
+    """取得できた分は分析したが、補う候補も尽きて10件に届いていない日か。"""
+    return 'complete' in record and 0 < len(record['sites']) < SITES
+
+
+def counts(record):
+    """取得できた数・サイト側が拒否した数・ほかの理由で読めなかった数・次の順位で補った数。"""
+    refused = sum(bool(REFUSED.search(row['reason'])) for row in record['unread'])
+    return {'read': len(record['sites']), 'refused': refused, 'failed': len(record['unread']) - refused,
+            'substituted': sum(row.get('substitute', False) for row in record['sites'])}
+
+
 def shortage(record):
     """10件に届いていないときの件数と理由。"""
     if not record or len(record.get('sites', [])) >= SITES or 'complete' not in record:
         return ''
-    reasons = list(dict.fromkeys(row['reason'] for row in record['unread']))
-    return f'{SITES}件のうち{len(record["sites"])}件を読んだ。' + (
-        f'読めなかった{len(record["unread"])}件の理由: {"、".join(reasons)}' if reasons else '読む候補になる事業者のページが足りない')
+    count, reasons = counts(record), list(dict.fromkeys(row['reason'] for row in record['unread']))
+    refused = f'（うちサイト側の拒否{count["refused"]}件）' if count['refused'] else ''
+    return (f'{SITES}件のうち{count["read"]}件を読んだ。' + (f'読めなかった{len(record["unread"])}件{refused}の理由: {"、".join(reasons)}。' if reasons else '')
+            + '次に読む候補になる事業者のページが足りない')
 
 
 def outcomes(history):
@@ -198,7 +211,8 @@ def read_sites(history, candidates, fetch, saved):
     """まだ読んでいない分だけを読む。取得を認めていないサイトは、同じ日に読み直さない。"""
     done = [row['url'] for row in saved.get('sites', [])]
     sites, unread = [], [row for row in saved.get('unread', []) if REFUSED.search(row['reason'])]
-    for row in shortlist(history, candidates, [*done, *(row['url'] for row in unread)]):
+    # 今日すでに読んだ分と拒否された分も順位に数え、10番目より後のページは「次の順位で補った」ものとして残す。
+    for rank, row in enumerate(shortlist(history, candidates, [*done, *(row['url'] for row in unread)]), len(done) + len(unread) + 1):
         if len(done) + len(sites) == SITES:
             break
         try:
@@ -209,7 +223,8 @@ def read_sites(history, candidates, fetch, saved):
         outline = page['outline'] or {}
         sites.append({'id': f's{len(done) + len(sites) + 1}', 'url': row['url'], 'observations': row['observations'],
                       **{key: outline.get(key) for key in ('title', 'description', 'schema_types')},
-                      'headings': [item['text'] for item in outline.get('headings', [])][:30], 'text': redact(page['text'][:SITE_TEXT])})
+                      'headings': [item['text'] for item in outline.get('headings', [])][:30], 'text': redact(page['text'][:SITE_TEXT]),
+                      **({'substitute': True} if rank > SITES else {})})
     return sites, unread
 
 
@@ -250,6 +265,7 @@ def strengths(answers, sites):
     for site in sites:
         text = '\n'.join((site['title'] or '', site['description'] or '', *site['headings'], site['text']))
         result.append({'id': site['id'], 'url': site['url'], 'observations': site['observations'], 'title': site['title'],
+                       **({'substitute': True} if site.get('substitute') else {}),
                        'strengths': {LABELS[name]: rows[site['id']]['strength'].strip()[:160] for name, rows in found.items()
                                      if site['id'] in rows and quoted(rows[site['id']]['quote'], text)}})
     return result
@@ -312,7 +328,7 @@ def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
             # 新しく読めたページがなければAIを動かさず、件数と理由だけを残す。
             return keep(history, day, {'read_at': now.isoformat(), 'analyzed_at': now.isoformat(), **saved, **before, 'unread': unread})
         answers = judge(where / 'propose', PROPOSAL_PROMPT + json.dumps({
-            'sites': sites, 'own': shown, 'past': past,
+            'sites': [{key: value for key, value in site.items() if key != 'substitute'} for site in sites], 'own': shown, 'past': past,
         }, ensure_ascii=False), PROPOSAL_SCHEMA)
         rows = proposals(answers, sites, own, allowed, body)
         draft = {'read_at': now.isoformat(), 'sites': strengths(answers, sites), 'unread': unread,
@@ -335,7 +351,7 @@ def keep(history, day, record):
     """分析を終えたと言えるのは、10件を読んだ日と、届かない分をすべてサイト側の拒否で説明できる日だけ。"""
     count, unread = len(record['sites']), record['unread']
     settled = all(REFUSED.search(row['reason']) for row in unread) and count + len(unread) >= SITES
-    result = {'date': day.isoformat(), **record, 'complete': count >= SITES or settled}
+    result = {'date': day.isoformat(), **record, 'counts': counts(record), 'complete': count >= SITES or settled}
     store(folder(history) / f'{day.isoformat()}.json', result)
     return result
 
@@ -352,7 +368,7 @@ def summary(history, day):
               'sites': [urls[point['date'], identifier] for identifier in point['sites'] if (point['date'], identifier) in urls]}
              for point in reversed(points(history, day))]
     return {'date': latest['date'], 'analyzed_at': latest['analyzed_at'], 'sites': latest['sites'], 'unread': latest['unread'],
-            'complete': finished(latest), 'shortage': shortage(latest),
+            'complete': finished(latest), 'shortage': shortage(latest), 'counts': latest.get('counts'),
             'open': [point for point in known if point['state'] in OPEN],
             'closed': [point for point in known if point['state'] not in OPEN][:SHOWN_CLOSED],
             'dropped': [{key: row[key] for key in ('path', 'change', 'state', 'reviewers')} for row in latest['points'] if row['state'] in ('unfit', 'disputed')]}

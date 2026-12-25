@@ -45,9 +45,15 @@ class OpenItemsTest(unittest.TestCase):
         self.assertIn('round:2026-12-24-07', self.open())
         self.round(7, status='running', started_at='2026-12-24T07:00:00+09:00')
         self.assertIn('round:2026-12-24-07', self.open())
-        self.round(7, status='partial', finished_at='2026-12-24T07:30:00+09:00')
+        self.round(7, status='partial', finished_at='2026-12-24T07:30:00+09:00', missing={'chatgpt-web': ['Q1', 'Q2'], 'bing': ['S1']})
         rows = self.open()
-        self.assertEqual(set(rows), {'evaluation:2026-12-24-07'})
+        self.assertEqual(set(rows), {'round:2026-12-24-07', 'evaluation:2026-12-24-07'})
+        partial = rows['round:2026-12-24-07']
+        self.assertEqual((partial['owner'], partial['reason_code']), ('wait', 'partial'))
+        self.assertIn('一部取得・欠測あり', partial['title'])
+        self.assertEqual(partial['detail'], '欠測 3件（ChatGPT 2件、Bing通常検索 1件）')
+        self.round(7, status='ok', finished_at='2026-12-24T07:35:00+09:00')
+        self.assertEqual(set(self.open()), {'evaluation:2026-12-24-07'})
         self.assertEqual(self.resolution('round:2026-12-24-07'), 'done')
         # 処理の失敗は結論ではないので、完了にしない。
         self.evaluation(7, status='failed', detail='取得できない', finished_at='2026-12-24T07:40:00+09:00')
@@ -74,6 +80,35 @@ class OpenItemsTest(unittest.TestCase):
         self.round(19, status='ok', finished_at='2026-12-24T19:20:00+09:00')
         self.assertEqual(set(self.open(MORNING.replace(hour=20))), {'evaluation:2026-12-24-19'})
         self.assertEqual(self.resolution('evaluation:2026-12-24-13'), 'carried')
+
+    def test_partial_round_is_closed_as_missing_and_never_as_done(self):
+        self.round(7, status='partial', finished_at='x', missing={'grok-web': ['Q1']})
+        self.open()
+        self.round(13, status='partial', finished_at='x')
+        rows = self.open(MORNING.replace(hour=14))
+        # 内訳を残していない過去の記録も読める。
+        self.assertEqual(rows['round:2026-12-24-13']['detail'], '欠測あり（内訳の記録なし）')
+        self.assertNotIn('round:2026-12-24-07', rows)
+        self.assertEqual(self.resolution('round:2026-12-24-07'), 'partial')
+        ledger = open_items.load(self.history)
+        self.assertEqual([(row['slot'], row['missing']) for row in ledger['missed']], [(7, {'grok-web': 1})])
+        self.assertIn('取得できなかった（終了）', ledger['missed'][0]['detail'])
+
+    def test_waiting_for_one_ai_is_distinguished_and_a_rejection_is_a_conclusion(self):
+        self.round(7, status='ok', finished_at='x')
+        self.evaluation(7, status='pending', pending_reason=open_items.AI_WAIT, detail='判断待ち')
+        self.assertEqual(self.open()['evaluation:2026-12-24-07']['reason_code'], open_items.AI_WAIT)
+        self.evaluation(7, status='pending', detail='公開の作業場所を確認')
+        self.assertEqual(self.open()['evaluation:2026-12-24-07']['reason_code'], 'pending')
+        status = self.history / 'improvements/2026-12-24-07/status.json'
+        item = {'recommendation_id': 'ctr-1', 'path': '/', 'recorded_at': MORNING.isoformat()}
+        self.evaluation(7, status='failed', recommendation_id='ctr-1')
+        put(status, {**item, 'status': 'failed'})
+        self.assertEqual(set(self.open()), {'improvement:ctr-1'})
+        self.evaluation(7, status='rejected', recommendation_id='ctr-1')
+        put(status, {**item, 'status': 'rejected'})
+        self.assertEqual(self.open(), {})
+        self.assertEqual(self.resolution('improvement:ctr-1'), 'done')
 
     def test_connection_owner_attempts_and_recovery(self):
         self.round(7, status='ok', finished_at='x')

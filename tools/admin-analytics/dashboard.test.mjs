@@ -719,7 +719,7 @@ test('T15: 記録が欠けたとき・施策が消えたときも「記録なし
   const improvements = page(input, 'improvements');
   const cards = improvements.split('<article class="improvement">').slice(1);
   // AIO の効果で引用の判定が無い
-  assert.match(cards[0], /Codexへの定点質問で再観測 <strong>引用の判定は記録なし<\/strong><small>日付不明の観測。第三者AIの回答で、Google検索の生成AI面の観測ではありません。/);
+  assert.match(cards[0], /定点観測で再観測（媒体は記録なし） <strong>引用の判定は記録なし<\/strong><small>日付不明の観測。第三者AIの回答で、Google検索の生成AI面の観測ではありません。/);
   assert.match(cards[0], /<h4>変更前<\/h4><p class="muted">記録なし<\/p>/);
   // 消えた施策は ID を文字で示し、リンクしない
   assert.match(cards[1], /施策ID ctr-removed99（現在の施策一覧にはありません）/);
@@ -734,7 +734,7 @@ test('T15: 記録が欠けたとき・施策が消えたときも「記録なし
   // 施策カード側の表示
   const actionsHtml = page(input, 'actions');
   const aio = actionCardOf(actionsHtml, 'aio-Q01');
-  assert.match(aio, /Codexへの定点質問で再観測（日付不明）・引用の判定は記録なし/);
+  assert.match(aio, /定点観測で再観測（媒体は記録なし）（日付不明）・引用の判定は記録なし/);
   const ctr = actionCardOf(actionsHtml, 'ctr-1a2b3c4d');
   assert.match(ctr, /<dt>判断<\/dt><dd>AIの提案は記録なし・独立評価 記録なし<\/dd>/);
   assert.match(ctr, /bad-dateの改善の記録 <span class="badge"[^>]*><span class="badge-icon" aria-hidden="true">–<\/span>記録なし<\/span>/);
@@ -1077,6 +1077,56 @@ test('今日読んだ上位10ページは反映の結果を先に示し、外部
   assert.ok(html.indexOf('id="top-pages"') < html.indexOf('id="ranking-pages"'));
   delete input.insights.aio.cycle.top_pages;
   assert.match(page(input, 'search'), /上位10ページの分析は、次の回の終了後に表示します/);
+});
+
+test('10件に届かない日は理由と件数を示し、補っていないページを補ったと表示しない', () => {
+  const input = structuredClone(snapshotV2);
+  const sites = count => Array.from({length:count}, (_, index) => ({url:`https://example.com/${index}`, observations:9, strengths:{}}));
+  const show = report => {
+    input.insights.aio.cycle = { top_pages: { date:'2026-12-24', unread:[{url:'https://example.com/x', reason:'HTTP 403'}], ...report } };
+    return page(input, 'search');
+  };
+  const short = show({ sites:sites(9), complete:true, shortage:'10件のうち9件を読んだ。次に読む候補が足りない', counts:{read:9, refused:1, failed:0, substituted:0} });
+  assert.match(short, /取得できた分で分析済み（10件に届かず）/);
+  assert.match(short, /次に読む候補が足りない。<\/p>/);
+  assert.match(short, /取得できた 9件・サイト側が拒否 1件・ほかの理由で読めない 0件・次の順位で補った 0件/);
+  assert.doesNotMatch(short, /補いました/);
+  const full = show({ sites:sites(10), complete:true, shortage:'', counts:{read:10, refused:1, failed:0, substituted:1} });
+  assert.match(full, /読めなかったページ 1件（次の順位のページ1件で補いました）/);
+  assert.doesNotMatch(full, /10件に届かず/);
+  // 件数の内訳がない過去の記録では、補ったとは示さない。
+  assert.doesNotMatch(show({ sites:sites(10), complete:true, shortage:'' }), /補いました|次の順位で補った/);
+});
+
+test('検索技術の採用点は番号・内容・状態と、対応結果の根拠を示す', () => {
+  const input = structuredClone(snapshotV2);
+  const row = (id, state, result, evidence = '') => ({id, date:'2026-12-24', topic:'構造化データ', change:`変更 ${id}`, url:'https://example.com/a', source:'Google', state, field:'構成', result, evidence, reasons:{Codex:'合う'}});
+  input.insights.aio.cycle = { search_practices: { sources:35, read:35, checked_at:'2026-12-24T07:00:00+09:00', waiting:0, failed:[],
+    open:[row('20261224-1','adopt','対応待ち'), row('20261224-2','adopt','本人の確認')], closed:[row('20261224-3','done','本番確認済み','本番の構造化データと照合'), row('20261224-4','done','変更不要','既に載っている')],
+    changes:[{url:'https://example.com/a', topic:'Google', found_at:'2026-12-24T07:00:00+09:00', summary:'仕様が増えた', truncated:false, parts:3}] } };
+  const html = page(input, 'improvements');
+  for (const text of ['20261224-1', '変更 20261224-1', '対応待ち', '20261224-2', '本人の確認', '20261224-3', '本番確認済み', '本番の構造化データと照合', '変更不要', '長い更新を3件に分けて全部を確認']) assert.ok(html.includes(text), text);
+});
+
+test('効果は重なった更新の件数と実際の媒体で示し、数値で比べない変更は次の確認方法を示す', () => {
+  const input = structuredClone(snapshotV2);
+  const measured = overlapping_updates => ({ scope:'overall', baseline_rate:0.05, observed_rate:0.06, difference:0.01, views:120, observation_end:'2026-12-14', overlapping_updates });
+  input.insights.improvements = [
+    improvementRecord('2026-12-15', { effect: measured([]) }),
+    improvementRecord('2026-12-08', { effect: measured(['2026-12-10-07', '2026-12-11-07']) }),
+    improvementRecord('2026-12-01', { effect: { scope:'aio', observation_end:'2026-12-14', observation:{ provider:'chatgpt-web', official_hit:true } } }),
+    improvementRecord('2026-11-24', { effect: { scope:'aio', observation_end:'2026-12-14', observation:{ provider:'google', target_cited:false } } }),
+    improvementRecord('2026-11-17', { effect:null, next_evaluation:'2026-12-08', baseline:{ scope:'top-page' }, place:'services.workflows.concern', before:{ body:'前の<b>文' }, before_display:{ title:'題名', description:'説明' }, after:{ body:'後の文' } }),
+  ];
+  const cards = page(input, 'improvements').split('<article class="improvement">').slice(1);
+  assert.doesNotMatch(cards[0], /後続の更新/);
+  assert.match(cards[1], /後続の更新が2件重なっている/);
+  assert.match(cards[2], /ChatGPTへの定点質問で再観測 <strong>公式URLの掲載あり/);
+  assert.match(cards[3], /Google通常検索の定点検索で再観測/);
+  assert.doesNotMatch(cards.slice(2).join(''), /Codexへの/);
+  assert.match(cards[4], /数値では比べません（公開ページに載ったことで確かめます）/);
+  assert.doesNotMatch(cards[4], /測定予定/);
+  assert.match(cards[4], /変えた箇所 <code>services\.workflows\.concern<\/code>[\s\S]*<h4>変更後<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>後の文<\/dd><\/div><\/dl><h4>変更前<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>前の&lt;b&gt;文<\/dd><\/div><\/dl>/);
 });
 
 test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {

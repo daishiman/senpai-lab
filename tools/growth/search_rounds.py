@@ -1,6 +1,7 @@
 """企業の相談意図を、媒体ごとに決めたログイン状態で定点観測し、原記録を保存する。"""
 import csv
 from datetime import date, datetime, timedelta
+import fcntl
 import json
 from pathlib import Path
 import re
@@ -21,6 +22,7 @@ import search_practices
 from aio_competitor import summarize_competitors, web_quality, competitor_findings_for, review_queue
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
+from owner_interview import fingerprint
 from ai_review import included_allowance, subscription_env
 from operating_schedule import (SEARCH_HOURS, DAILY_HOUR, TOKYO_SEARCH_START, search_hours, search_rotation_index,
                                 web_rotation_index, google_conditions)
@@ -625,6 +627,36 @@ def capture_order(batches, first):
     return [(provider, rows) for provider, rows in order if rows]
 
 
+def missing_queries(folder, status, qs, ws):
+    """予定した検索のうち、取得を確かめられなかった質問・検索語を媒体ごとに返す。"""
+    missing = {provider: [qid for qid in identifiers if qid in qs and not observed_ai_record(folder / f'{provider}-{qid}.json', qs[qid])]
+               for provider, identifiers in status.get('provider_questions', {}).items()}
+    missing.update({provider: [sid for sid in identifiers if sid in ws and observed_web_record(folder / f'{provider}-{sid}.json', ws[sid]) is None]
+                    for provider, identifiers in status.get('web_provider_queries', {}).items()})
+    return {provider: identifiers for provider, identifiers in missing.items() if identifiers}
+
+
+def settle_interrupted(history, origin, now, root=ROOT, private=PRIVATE):
+    """検索中のまま止まった回を、取得できた分と欠測に分けて終え、評価へ進めるようにする。検索が実際に動いている間は触れない。"""
+    stopped = [folder for folder, status in round_records(history, origin, now.date(), days=3) if status.get('status') == 'running']
+    if not stopped:
+        return
+    qs, ws = questions(root), web_catalog(root)
+    with (private / 'run.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        for folder in stopped:
+            status = read(folder / 'status.json', {}) or {}
+            if status.get('status') != 'running':
+                continue
+            missing = missing_queries(folder, status, qs, ws)
+            planned = sum(len(row) for key in ('provider_questions', 'web_provider_queries') for row in status.get(key, {}).values())
+            save(folder / 'status.json', {**status, 'status': 'partial', 'finished_at': now.isoformat(), 'failures': status.get('failures', {}), 'missing': missing,
+                                          'detail': f'検索が途中で止まりました。取得できた{planned - sum(map(len, missing.values()))}/{planned}件で評価します。'})
+
+
 def round_capture(root, history, private, origin, now, *, hour=None, retry_missing=False, transient_only=False):
     hour = slot(now) if hour is None else hour
     if hour not in HOURS:
@@ -708,7 +740,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     primary_total = sum(len(provider_questions[provider]) for provider in primary_providers)
     bing_total = len(web_provider_queries.get('bing', []))
     status.update(status='ok' if not blocked and observed_ai == primary_total and all(observed == planned for observed, planned in google_counts.values()) and observed_bing == bing_total else 'partial',
-                  finished_at=datetime.now(JST).isoformat(), failures=failures,
+                  finished_at=datetime.now(JST).isoformat(), failures=failures, missing=missing_queries(target, status, qs, ws),
                   detail=f'Web版AI {observed_ai}/{primary_total}、{google_detail}、Bing検索 {observed_bing}/{bing_total}')
     save(target / 'status.json', status)
     return status
@@ -919,6 +951,12 @@ def regional_gsc_positions(history, origin, day):
             for region, rows in data.items()]
 
 
+def results_version(rows):
+    """1つの回の観測の版。質問・媒体・掲載結果・検索の条件のどれかが変わると、別の版になる。"""
+    keys = ('provider', 'id', 'query', 'hit', 'target_hit', 'position', 'citation_position', 'search_context')
+    return fingerprint(sorted(fingerprint({key: row.get(key) for key in keys}) for row in rows))
+
+
 def summarize(history, origin, day, root=ROOT):
     all_rows = list(observations(history, origin, day, root, include_partial=True))
     rows = [row for row in all_rows if row.get('quality', {}).get('coverage', 'complete') == 'complete']
@@ -953,6 +991,7 @@ def summarize(history, origin, day, root=ROOT):
         active = active_run(status, root)
         runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
                      'finished_at': status.get('finished_at'), 'detail': status.get('detail'), 'providers': results,
+                     'version': results_version(row for row in all_rows if (row['date'], row['slot']) == (status['date'], status['slot'])),
                      'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version'), 'mode': mode})
     latest, timelines = {}, {}
     for row in rows:

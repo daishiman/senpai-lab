@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -928,6 +929,59 @@ class InsightsTest(unittest.TestCase):
                 self.assertNotIn(key, latest)
         self.assertNotIn('change_date', latest['effect'])
         self.assertNotIn('observation', latest['effect'])
+
+    def test_changed_body_and_effects_are_shown_on_the_actual_dashboard(self):
+        """改善の記録ファイルから管理画面のHTMLまでを通し、本文の前後の文・重なった更新・観測した媒体を確かめる。"""
+        body = {'status': 'updated', 'path': '/services/', 'before': {'body': '変える前の一文です。'}, 'after': {'body': '変えた後の一文です。'}, 'place': 'services.workflows.concern',
+                'before_display': {'title': '題名', 'description': '説明'}, 'baseline': {'scope': 'top-page', 'path': '/services/'}, 'next_evaluation': '2026-12-20'}
+        rate = {'scope': 'overall', 'baseline_rate': 0.05, 'observed_rate': 0.06, 'difference': 0.01, 'views': 120, 'observation_end': '2026-12-12'}
+        records = {'2026-12-10-07': (body, None),
+                   '2026-12-09-07': ({'status': 'updated', 'path': '/services/', 'after': {'description': '後'}}, {**rate, 'overlapping_updates': []}),
+                   '2026-12-08-07': ({'status': 'updated', 'path': '/services/', 'after': {'description': '後'}}, {**rate, 'overlapping_updates': ['2026-12-09-07', '2026-12-10-07']}),
+                   '2026-12-07-07': ({'status': 'updated', 'path': '/services/', 'after': {'description': '後'}},
+                                     {'scope': 'aio', 'observation_end': '2026-12-12', 'observation': {'provider': 'gemini-web', 'target_cited': True, 'answer': '第三者の回答'}})}
+        for name, (status, effect) in records.items():
+            write(self.history / 'improvements' / name / 'status.json', status)
+            if effect:
+                write(self.history / 'effects' / name / '2026-12-12.json', effect)
+        script = '''import { readFileSync } from 'node:fs';
+import { adminDashboard } from './tools/admin-analytics/dashboard.mjs';
+import { snapshotV2 } from './tools/admin-analytics/fixture.mjs';
+snapshotV2.insights.improvements = JSON.parse(readFileSync(0, 'utf8'));
+process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'improvements' })));'''
+        html = subprocess.run(['node', '--input-type=module', '-e', script], cwd=insights.ROOT, capture_output=True, text=True, timeout=60, check=True,
+                              input=json.dumps(insights.improvement_history(self.history), ensure_ascii=False)).stdout
+        changed, single, overlapped, observed = html.split('<article class="improvement">')[1:5]
+        for text in ('変える前の一文です。', '変えた後の一文です。', 'services.workflows.concern', '数値では比べません'):
+            self.assertIn(text, changed)
+        self.assertNotIn('測定予定', changed)
+        self.assertNotIn('後続の更新', single)
+        self.assertIn('後続の更新が2件', overlapped)
+        self.assertIn('Geminiへの定点質問で再観測', observed)
+        self.assertNotIn('第三者の回答', html)
+
+    def test_effect_that_is_not_a_click_rate_names_its_own_check(self):
+        def item(scope, **extra):
+            return self.candidates(improvements=[{'period_end': '2026-11-15', 'status': 'updated', 'path': '/services/', 'next_evaluation': '2026-12-06', 'effect': None,
+                                                  'baseline': {'scope': scope}, **extra}]).get('evaluate-2026-11-15')
+        self.assertIn('100表示', item('overall')['how'])
+        self.assertIn('公開ページに載ったことを照合', item('top-page')['how'])
+        self.assertIn('同じ媒体・同じ質問', item('aio')['how'])
+        for scope in ('top-page', 'aio', 'web'):
+            self.assertNotIn('100表示', item(scope)['how'])
+        # 公開ページで確かめ終えた反映点は、確認待ちとして出し続けない。
+        self.assertIsNone(item('top-page', publication={'state': 'verified'}))
+
+    def test_wait_after_an_automatic_update_starts_when_production_is_verified(self):
+        record = {'status': 'updated', 'path': '/services/', 'period_end': '2026-12-10', 'before': {}, 'after': {'description': '後'}}
+        dates = lambda **state: insights.recent_update_dates([{**record, 'publication': state}], END).get('/services/')
+        # 公開が遅れた変更は、変えた日ではなく、日本時間で確認できた日から数える。
+        with patch.object(insights, 'load', return_value={}):
+            self.assertEqual(dates(state='verified', verified_at='2026-12-12T16:00:00+00:00'), {'description': '2026-12-13'})
+            self.assertIsNone(dates(state='verified', verified_at='2026-12-11T09:00:00+09:00'))
+            self.assertIsNone(dates(state='withdrawn'))
+            self.assertIsNone(dates(state='waiting'))
+            self.assertEqual(insights.recent_update_dates([{**record, 'period_end': END.isoformat()}], END)['/services/'], {'description': END.isoformat()})
 
     def seed_saved_history(self, history):
         """DBに取り込まれる日次・期間分析・監視の記録を、偽の値で置く。"""

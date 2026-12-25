@@ -35,7 +35,7 @@ STALE_BUILD = "ソースが更新され再生成待ち"
 SEARCH_JOBS = {"search-round": "定点検索", "search-retry": "取り直し", "search-improve": "夜の再開"}
 # 1回の処理と、終わらない作業を待つ上限。どちらも次の回が始まる前に知らせる。
 SEARCH_LIMIT = timedelta(hours=4)
-# 回ごとに終わるはずの作業。片方のAIが使えないときの判断待ち（pending）は、決めた引き継ぎなので停止に数えない。
+# 回ごとに終わるはずの作業。片方のAIが使えないときの判断待ち（open_items.AI_WAIT）だけは、決めた引き継ぎなので停止に数えない。
 ROUND_WORK = ("round", "evaluation", "release", "sync")
 
 
@@ -204,8 +204,8 @@ def search_check(now, running):
     """定点検索・取り直し・夜の再開の3つが動いているかと、未完了の作業が残っていないかを台帳で確かめる。"""
     label = "定点検索・評価・改善"
     try:
-        from open_items import load
-        from search_rounds import settings
+        from open_items import AI_WAIT, load
+        from search_rounds import CONFIG, settings
         if settings(PRIVATE).get("enabled") is not True:
             return Check("search", label, "pending", "定点検索の設定待ち")
         jobs = {key: launch_job("jp.senpai-lab." + key)[0] for key in SEARCH_JOBS}
@@ -224,19 +224,24 @@ def search_check(now, running):
             if now - started > SEARCH_LIMIT:
                 return Check("search", label, "fail", "検索・評価の処理が4時間以上実行中")
             return Check("search", label, "running", f"{SEARCH_JOBS[active[0]]}を実行中")
-        if updated is None:
-            return Check("search", label, "pending", "初回の定点検索待ち")
         # 終了コードは一部の媒体の未取得でも0にならない。動いたかどうかは、毎回の最後に書く台帳の時刻で見る。
         due = last_search_run(now - timedelta(minutes=10))
+        if updated is None:
+            # 待ってよいのは、設定した後の最初の予定時刻まで。
+            if (PRIVATE / CONFIG).stat().st_mtime < due.timestamp():
+                return Check("search", label, "fail", f"{due:%m/%d %H:%M}の予定時刻を過ぎましたが、台帳がありません")
+            return Check("search", label, "pending", "初回の定点検索待ち")
         if updated < due:
             return Check("search", label, "fail", f"{due:%m/%d %H:%M}の処理の記録がありません（最終 {updated:%m/%d %H:%M}）")
         stalled = [row["title"] for row in ledger["open"]
-                   if row["owner"] == "auto" and row["key"].split(":")[0] in ROUND_WORK and row.get("reason_code") != "pending"
+                   if row["owner"] == "auto" and row["key"].split(":")[0] in ROUND_WORK and row.get("reason_code") != AI_WAIT
                    and updated - datetime.fromisoformat(row["first_seen"]) > SEARCH_LIMIT]
         if stalled:
             return Check("search", label, "fail", f"4時間以上終わらない作業 {len(stalled)}件（{'、'.join(stalled[:3])}）")
-        counts = {name: sum(row["owner"] == owner for row in ledger["open"]) for owner, name in (("owner", "本人の操作待ち"), ("auto", "継続中"))}
-        counts["本日の欠測"] = sum(row["date"] == str(now.date()) for row in ledger["missed"])
+        counts = {name: sum(row["owner"] == owner for row in ledger["open"]) for owner, name in (("owner", "本人の操作待ち"), ("auto", "継続中"), ("manual", "手動対応の候補"))}
+        # 今の回の一部取得は、次の回が始まるまで未完了の側に残っている。
+        counts["本日の欠測"] = (sum(row["date"] == str(now.date()) for row in ledger["missed"])
+                               + sum(row["key"].startswith(f"round:{now.date()}") and row.get("reason_code") == "partial" for row in ledger["open"]))
         remaining = "・".join(f"{name}{count}件" for name, count in counts.items() if count)
         return Check("search", label, "warning" if remaining else "ok",
                      f"未完了あり（{remaining}）。詳しくは管理画面の未完了の一覧" if remaining else f"未完了なし・最終確認 {updated:%m/%d %H:%M}")

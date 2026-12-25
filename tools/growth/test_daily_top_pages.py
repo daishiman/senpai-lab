@@ -83,6 +83,10 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertNotIn('https://other1.example/p1', urls)
         self.assertNotIn('https://other21.example/p21', urls)
         self.assertEqual([row['url'] for row in result['unread']], ['https://other2.example/p2'])
+        # 10番目までに読めなかった1件を、11番目のページで補っている。
+        self.assertEqual(result['counts'], {'read': 10, 'refused': 0, 'failed': 1, 'substituted': 1})
+        self.assertEqual([row['url'] for row in result['sites'] if row.get('substitute')], ['https://other11.example/p11'])
+        self.assertFalse(any('substitute' in row for row in self.prompts[0][1]['sites']))
         self.assertEqual(result['sites'][0]['strengths'], {'Codex': '地域が分かる', 'Claude Code': '地域が分かる'})
         # 提案がない日は、2回目のAI実行を省く。
         self.assertEqual([name for name, _ in self.prompts], ['propose'])
@@ -161,7 +165,7 @@ class DailyTopPagesTest(unittest.TestCase):
         second = self.review(self.judge({'claude': [point('別の点', field='description')]}), fetch=fetch)
         self.assertEqual(sorted(url[-3:] for url in read), ['/p2', '/p3'])
         self.assertEqual([len(data['sites']) for name, data in self.prompts if name == 'propose'], [2])
-        self.assertEqual((len(second['sites']), second['complete'], second['unread']), (10, True, []))
+        self.assertEqual((len(second['sites']), second['complete'], second['unread'], second['counts']['substituted']), (10, True, [], 0))
         self.assertEqual(len({row['id'] for row in second['sites']}), 10)
         # 先に決めた点のIDは変えず、追加の点だけに新しいIDを付ける。
         self.assertEqual([(row['id'], row['change']) for row in second['points']],
@@ -182,7 +186,12 @@ class DailyTopPagesTest(unittest.TestCase):
                     return page(url)
                 result = self.review(self.judge(), fetch=fetch)
                 self.assertEqual((len(result['sites']), result['complete']), (9, finished))
-                self.assertIn(reason, t.summary(self.history, NOW.date())['shortage'])
+                self.assertEqual(result['counts'], {'read': 9, 'refused': int(finished), 'failed': int(not finished), 'substituted': 0})
+                shown = t.summary(self.history, NOW.date())
+                self.assertIn(reason, shown['shortage'])
+                self.assertIn('候補になる事業者のページが足りない', shown['shortage'])
+                # 10件に届かない日を、10件の完了として台帳から外さない。
+                self.assertEqual(open_items._resolution(self.history, 'top-pages:2026-12-24', NOW), 'short')
         # 候補そのものが足りない日は、拒否があっても終えたことにしない。
         (t.folder(self.history) / '2026-12-24.json').unlink()
         (t.folder(self.history) / 'reviews/2026-12-24/draft.json').unlink()

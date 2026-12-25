@@ -110,7 +110,7 @@ class PracticeTests(TestCase):
 
     def test_only_added_text_becomes_an_update_once(self):
         update, = self.with_update()
-        self.assertEqual((update['text'], update['truncated'], update['tier']), (NEWS, False, 'official'))
+        self.assertEqual((update['text'], 'parts' in update, update['tier']), (NEWS, False, 'official'))
         # 保存の途中で止まり、情報源の記録だけが前の状態に戻っても、同じ更新を重ねない。
         saved = s.read(self.history / 'search-practices/sources.json', {})
         saved[FIRST].update(read_at=NOW.isoformat(), seen=[s.mark(line) for line in BASE])
@@ -118,10 +118,35 @@ class PracticeTests(TestCase):
         self.refresh(3)
         self.assertEqual(len(s._judgments(self.history)['updates']), 1)
 
-    def test_large_increment_is_cut_and_marked(self):
-        update, = self.with_update(FIRST, *(f'新しく増えた{number}番目の説明。' + 'あ' * 500 for number in range(30)))
-        self.assertTrue(update['truncated'])
-        self.assertLessEqual(len(update['text']), s.UPDATE_TEXT + 100)
+    def test_large_increment_is_split_in_order_and_closed_only_when_every_part_is_judged(self):
+        lines = [*(f'新しく増えた{number}番目の説明。' + 'あ' * 500 for number in range(60)), '1行だけで上限を超える説明。' + 'い' * s.UPDATE_TEXT * 2]
+        updates = self.with_update(FIRST, *lines)
+        total = len(updates)
+        self.assertEqual([(row['part'], row['parts'], row['group']) for row in updates], [(number, total, updates[0]['id']) for number in range(1, total + 1)])
+        self.assertTrue(all(len(row['text']) <= s.UPDATE_TEXT + 1 for row in updates))
+        # 増えた文を、1字も落とさずに残す。
+        self.assertEqual(''.join(row['text'] for row in updates).replace('\n', ''), ''.join(lines))
+        self.assertGreater(total * s.UPDATE_TEXT, s.TEXT_PER_ROUND)
+        self.refresh(3)
+        self.assertEqual(len(s._judgments(self.history)['updates']), total)
+        judged = 0
+        while s.waiting_updates(s._judgments(self.history)):
+            # 全部の判断が終わるまで、読んだ変化としては示さない。
+            self.assertEqual(s.summary(self.history)['changes'], [])
+            self.assertIn('search-practices:pending', open_items._practices(self.history))
+            judged += self.review(self.judge())['judged']
+            self.assertLessEqual(sum(len(row['text']) for row in self.asked[0][1]['updates']), s.TEXT_PER_ROUND + s.UPDATE_TEXT)
+        self.assertEqual(judged, total)
+        change, = s.summary(self.history)['changes']
+        self.assertEqual((change['parts'], change['truncated'], change['summary']), (total, False, '構造化データの対象が増えた'))
+
+    def test_old_cut_update_is_still_read_and_shown_as_partial(self):
+        update, = self.with_update()
+        path = self.history / 'search-practices/updates.json'
+        s.store(path, {'updates': [{**update, 'truncated': True}], 'points': []})
+        self.review(self.judge())
+        self.assertTrue(self.asked[0][1]['updates'][0]['truncated'])
+        self.assertTrue(s.summary(self.history)['changes'][0]['truncated'])
 
     def test_challenge_empty_and_unknown_formats_are_not_read(self):
         self.pages = {FIRST: ('text/html', 'utf-8', ('<title>Just a moment...</title>' + '確認しています。' * 100).encode()),
@@ -157,12 +182,25 @@ class PracticeTests(TestCase):
         self.assertEqual((s.open_points(self.history, 'copy'), len(s.open_points(self.history, 'site'))), ([], 1))
         key = f'search-practice:{point["id"]}'
         item = open_items._practices(self.history)[key]
-        self.assertEqual((item['owner'], item['detail']), ('manual', point['change']))
-        self.technology.write_text(json.dumps([{'topic': 't', 'decision': 'd', 'implementation': 'i', 'updates': [point['id']]}]), encoding='utf-8')
-        self.assertEqual((s.open_points(self.history), open_items._practices(self.history)), ([], {}))
-        self.assertEqual(open_items._resolution(self.history, key, NOW), 'done')
+        self.assertEqual((item['owner'], item['detail']), ('manual', f'対応待ち：{point["change"]}'))
+        self.assertIn(point['id'], item['title'])
+        def record(**outcome):
+            self.technology.write_text(json.dumps([{'topic': 't', 'decision': 'd', 'implementation': 'i', 'updates': [point['id']], **outcome}]), encoding='utf-8')
+            return s.summary(self.history)
+        # 番号だけ・根拠のない結果・決めた日より前の確認では、閉じない。
+        for outcome in ({}, {'verification': '確認'}, {'result': '変更不要'}, {'result': '本番確認済み', 'verification': '本番の構造化データ'},
+                        {'result': '本番確認済み', 'verification': '本番の構造化データ', 'verifiedOn': '2026-12-26'}):
+            with self.subTest(outcome=outcome):
+                self.assertEqual(record(**outcome)['open'][0]['result'], '対応待ち')
+        self.assertEqual(record(result='本人の確認')['open'][0]['result'], '本人の確認')
+        self.assertEqual(open_items._practices(self.history)[key]['owner'], 'owner')
+        for outcome in ({'result': '変更不要', 'verification': '既に載っている'}, {'result': '本番確認済み', 'verification': '本番の構造化データ', 'verifiedOn': '2026-12-28'}):
+            with self.subTest(outcome=outcome):
+                shown, = record(**outcome)['closed']
+                self.assertEqual((shown['id'], shown['result'], shown['evidence']), (point['id'], outcome['result'], outcome['verification']))
+                self.assertEqual((s.open_points(self.history), open_items._practices(self.history)), ([], {}))
+                self.assertEqual(open_items._resolution(self.history, key, NOW), 'done')
         self.assertEqual(open_items._resolution(self.history, 'search-practice:なし', NOW), 'withdrawn')
-        self.assertEqual(s.summary(self.history)['closed'][0]['result'], '対応済み')
 
     def test_disagreement_and_duplicates_are_not_adopted(self):
         update, = self.with_update()
