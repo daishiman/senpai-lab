@@ -82,7 +82,8 @@ const curatedFaqGroups = {
         id: 'regional-consultation',
         question: '兵庫県内やほかの地域でもAI導入・業務効率化を相談できますか？',
         answer: `はい。${site.contact.meeting}`,
-        references: [],
+        sourceContext: '動画では、直接会って話す機会を大切にしながら、距離に応じてオンラインも利用する理由をお話ししています。',
+        references: ['youtube-meeting-format'],
       },
       {
         id: 'combining-services',
@@ -290,7 +291,8 @@ const curatedFaqGroups = {
         id: 'training-company-cost-and-format',
         question: '明石・神戸の企業が社員向けAI研修を依頼するときの料金と開催方法は？',
         answer: `料金は${priceUnitLabels[trainingPrice.unit]}${formatYen(trainingPrice.amount)}（税抜）からです。${trainingDeliveryNote}${training.agreement.estimate}${site.toolPolicy.usageFeeNote}`,
-        references: [],
+        sourceContext: '動画では、参加者の様子から疑問に気づき、その場で声をかけられることが対面研修の良さだとお話ししています。',
+        references: ['youtube-training-reactions'],
       },
       {
         id: 'group-training-work',
@@ -408,6 +410,13 @@ const curatedFaqGroups = {
         references: ['youtube-initial-consultation', 'youtube-consultation-preparation', 'note-task-discovery-20261212'],
       },
       {
+        id: 'consultation-in-person',
+        question: '対面での相談を大切にしているのはなぜですか？',
+        answer: '普段の作業を一緒に見ながら話すと、相談の前には思い浮かばなかった困りごとにも気づけるからです。',
+        sourceContext: 'お店や会社を訪ねたとき、雑談をきっかけに、その場で働く方にも話を聞けた経験を動画で紹介しています。',
+        references: ['youtube-workplace-conversation'],
+      },
+      {
         id: 'sensitive-materials',
         question: '普段の作業を説明するとき、社内資料を共有する必要はありますか？',
         answer: "初回相談では社内資料の共有は必須ではありません。作業の流れと困っている箇所を説明できれば十分です。",
@@ -523,9 +532,8 @@ const curatedFaqGroups = {
         id: "akashi-lab-beginner",
         question: "AIを使った経験が浅くても参加できますか？",
         answer: "はい。AIの使い方で分からないことや試したいことを持ち寄れます。経験が異なる方の質問からも学べる形式です。",
-        references: [
-          "youtube-akashi-question-format"
-        ]
+        sourceContext: '勉強会での質問の様子と、直接顔を合わせると疑問を口にしやすいと感じた理由を、それぞれの動画で紹介しています。',
+        references: ['youtube-akashi-question-format', 'youtube-in-person-learning']
       },
       {
         id: "akashi-lab-own-task",
@@ -715,7 +723,8 @@ const curatedFaqGroups = {
         id: "business-area",
         question: "明石以外からも相談できますか？",
         answer: `はい。${site.contact.meeting}`,
-        references: [],
+        sourceContext: '動画では、遠方の方とのオンラインでの打ち合わせにも触れています。',
+        references: ['youtube-meeting-format'],
         relatedLinks: [
           {
             href: "/contact/",

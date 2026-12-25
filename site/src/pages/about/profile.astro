@@ -4,6 +4,7 @@ import ProfileName from "../../components/ProfileName.astro"
 import ChallengeInvitation from '../../components/ChallengeInvitation.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import { getFaqGroup } from '../../data/faq'
+import EvidenceLinks from '../../components/EvidenceLinks.astro'
 import EvidenceDisclosure from '../../components/EvidenceDisclosure.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
@@ -99,6 +100,8 @@ const entity = {
         <h2 id="principles-title">支援で大切にすること</h2>
         <p><PhraseText text="大切にしているのは、日々の業務で抱えている問題や課題を解決できる仕組みをつくることです。" /></p>
         <p><PhraseText text="現場の仕事を聞き、何を改善したいのかを明確にします。AIやアプリ、Excel、既存の業務手順などを組み合わせ、実際に課題が解決できる方法を選びます。使った結果を確かめ、担当者が継続できるよう改善します。" /></p>
+        <p><PhraseText text="私が直接お会いする時間を大切にしているのは、何気ない会話の中で、仕事の悩みを聞けることがあるからです。お店を訪ねて普段の作業を見せていただくと、打ち合わせに参加していない従業員の方とも話が広がります。" /></p>
+        <EvidenceLinks references={['youtube-direct-meeting']} />
         <EvidenceDisclosure label="業務の課題解決を大切にする理由" references={['youtube-method', 'youtube-hearing']} />
         <SiteLink class="text-link" href={aboutPages.approach.url}>支援方針を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>

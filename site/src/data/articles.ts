@@ -390,7 +390,7 @@ const baseArticles: Article[] = [
   {
     slug: 'find-the-first-task',
     draftedOn: '2026-12-17',
-    revisedOn: '2026-12-22',
+    revisedOn: '2026-12-25',
     topic: 'AI導入',
     service: 'ai-adoption',
     title: '企業のAI導入・業務効率化の相談｜最初に何を依頼するか',
@@ -400,10 +400,11 @@ const baseArticles: Article[] = [
       {
         title: '担当者と一日の流れをたどる',
         outlineTitle: '仕事の流れを聞く',
-        references: ['x-discovery', 'note-ai-listening', 'youtube-hearing'],
+        references: ['x-discovery', 'note-ai-listening', 'youtube-hearing', 'youtube-workplace-conversation'],
         paragraphs: [
           '以前、AIの導入支援で「次はどんなアプリを作りますか？」と先に聞いたことがあります。何を作るかに目が向いていたと、[[source:x-discovery]]で振り返りました。',
           'note「[[source:note-ai-listening]]」（2026年11月22日）では、事業者を訪ね、お店を一緒に見る中で、一日の作業で情報をうまく使いきれないという困りごとを聞いた経験を紹介しました。そこからさまざまな話題に広がったと振り返りました。',
+          'お店や会社で作業を見せてもらうと、気になったことをその場で尋ねられます。打ち合わせに参加していなかった従業員の方にも話を聞けたのは、こうした会話がきっかけでした。動画『[[source:youtube-workplace-conversation]]』で、そのときの様子をお話ししています。',
           '今は、解決したいことを伺い、担当者と普段の一日を順にたどります。現場や使用する資料も見ながら、時間がかかる作業や、作ったものを次に受け取る人からも、改善したい場面を探します。',
         ],
       },
@@ -433,7 +434,7 @@ const baseArticles: Article[] = [
         ],
       },
     ],
-    references: ['x-discovery', 'youtube-hearing', 'youtube-method', 'note-ai-listening', 'youtube-prototype'],
+    references: ['x-discovery', 'youtube-hearing', 'youtube-method', 'note-ai-listening', 'youtube-workplace-conversation', 'youtube-prototype'],
     faq: 'before-choosing',
     relatedLinks: [{ href: '/services/workflows/', label: '独自システム・アプリや自動化の開発を相談する' }],
   },
