@@ -34,11 +34,14 @@ const homeSections = [
   { href: '#news-title', label: 'お知らせ' },
 ]
 
+const siteUrl = canonicalUrl('/')
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'WebSite',
-  name: site.brand,
-  url: canonicalUrl('/'),
+  name: site.searchName,
+  // 第一希望が使われないときの候補。最後はドメイン名にする。
+  alternateName: [site.brand, ...(siteUrl ? [new URL(siteUrl).hostname] : [])],
+  url: siteUrl,
   publisher: person,
 }
 ---

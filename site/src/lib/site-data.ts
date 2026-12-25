@@ -119,6 +119,8 @@ const configuredOrigin = import.meta.env.SITE ? new URL(import.meta.env.SITE).or
 
 export const site = z.object({
   brand: text,
+  // 検索結果のサイト名としてGoogleへ伝える名前。画面と題名の表記は brand を使う。
+  searchName: text,
   workflowPrinciple: text,
   preview: z.boolean(),
   origin: origin.nullable(),
