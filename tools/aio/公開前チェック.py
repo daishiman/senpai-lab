@@ -351,6 +351,8 @@ def verify_public_page(page, route, origin):
         expected_type = {"/": "WebSite", "/about/": "AboutPage", "/about/profile/": "ProfilePage", "/services/": "CollectionPage"}.get(route)
     if expected_type and expected_type not in types:
         issues.append(f"{route} {expected_type} の構造化データがありません。")
+    if route == "/":
+        issues.extend(site_name_issues(page, origin))
     if any(set(address) - PUBLIC_ADDRESS for address in entities_of(page.entities, "PostalAddress")):
         issues.append(f"{route} 所在地の構造化データは市までにしてください。番地・郵便番号・建物名は公開しません。")
     if expected_type == "Article":
@@ -366,6 +368,15 @@ def verify_public_page(page, route, origin):
         if [item.get("position") for item in breadcrumbs] != [1, 2, 3] or parent not in page.links:
             issues.append(f"{route} パンくずリストの順番とページ内のリンクを確認してください。")
     return issues
+
+
+def site_name_issues(page, origin):
+    """検索結果に出すサイト名を、トップページの構造化データと共有情報でそろえる。"""
+    config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
+    website = next((item for item in page.entities if isinstance(item, dict) and item.get("@type") == "WebSite"), {})
+    actual = (website.get("name"), website.get("alternateName"), website.get("url"), page.social.get("og:site_name"))
+    expected = (config["searchName"], [config["brand"], urlsplit(origin).hostname], origin + "/", [config["searchName"]])
+    return [] if actual == expected else ["/ 検索結果に出すサイト名が、構造化データと共有情報でそろっていません。"]
 
 
 def entities_of(value, kind):

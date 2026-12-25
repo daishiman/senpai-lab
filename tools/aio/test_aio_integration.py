@@ -24,6 +24,8 @@ import aio調査 as aio  # noqa: E402
 import 公開前チェック as check  # noqa: E402
 
 ORIGIN = "https://example.invalid"
+SITE = json.loads(check.SITE_CONFIG.read_text(encoding="utf-8"))
+SITE_NAMES = {"name": SITE["searchName"], "alternateName": [SITE["brand"], "example.invalid"]}
 CATALOG = {
     "links": {"header_contact": "ヘッダーの相談"},
     "sections": {"home_intro": "トップの紹介"},
@@ -62,7 +64,8 @@ def page_html(route, origin):
             head.append(f'<meta property="{key}" content="{value}">')
         entities = []
         if route == "/":
-            entities.append({"@type": "WebSite"})
+            entities.append({"@type": "WebSite", **SITE_NAMES, "url": origin + "/"})
+            head.append(f'<meta property="og:site_name" content="{SITE_NAMES["name"]}">')
         if route == "/articles/a/":
             entities.append({"@type": "Article", "headline": "見出し", "description": "説明", "citation": ["https://other.example/article"]})
             entities.append({"@type": "BreadcrumbList", "itemListElement": [
@@ -169,9 +172,12 @@ class PublicCheckVerifyTest(PublicCheckFixture):
             ("/", f'content="{ORIGIN}/"', 'content="https://wrong.invalid/"', "og:url がHTMLの内容と一致"),
             ("/", f'content="{ORIGIN}/og.png"', 'content="https://cdn.invalid/og.png"', "共有画像が同一オリジンにありません"),
             ("/", '<meta property="og:image:alt" content="画像">', "", "og:image:alt を1件設定"),
-            ("/", '{"@type": "WebSite"}', '{"@type": "Thing"}', "WebSite の構造化データがありません"),
-            ("/", '{"@type": "WebSite"}', '{"@type": "WebSite", "publisher": {"address": {"@type": "PostalAddress", "streetAddress": "1-2-3"}}}',
+            ("/", '{"@type": "WebSite", ', '{"@type": "Thing", ', "WebSite の構造化データがありません"),
+            ("/", '{"@type": "WebSite", ', '{"@type": "WebSite", "publisher": {"address": {"@type": "PostalAddress", "streetAddress": "1-2-3"}}, ',
              "所在地の構造化データは市まで"),
+            ("/", f'"name": "{SITE_NAMES["name"]}"', '"name": "example.invalid"', "検索結果に出すサイト名"),
+            ("/", '"example.invalid"]', '"other.invalid"]', "検索結果に出すサイト名"),
+            ("/", f'site_name" content="{SITE_NAMES["name"]}"', 'site_name" content="別の名前"', "検索結果に出すサイト名"),
             ("/articles/a/", '"@type": "Article"', '"@type": "Thing"', "Article の構造化データがありません"),
             ("/articles/a/", f'"{ORIGIN}/articles/"', f'"{ORIGIN}/wrong/"', "パンくずリストの階層"),
             ("/articles/a/", '"position": 1', '"position": 9', "パンくずリストの順番"),
@@ -185,7 +191,7 @@ class PublicCheckVerifyTest(PublicCheckFixture):
             ("/", 'data-interest-link="header_contact"', 'data-interest-link="unknown"', "計測リンクの識別子"),
             ("/articles/a/", 'data-interest-section="article_part_2"', 'data-interest-section="article_part_0"',
              "計測セクションの識別子が未定義"),
-            ("/", '{"@type": "WebSite"}', '{"@type": ', "構造化データのJSONを読めません"),
+            ("/", '{"@type": "WebSite", ', '{"@type": ', "構造化データのJSONを読めません"),
             ("/", "#part", "#missing", "リンク先のIDが見つかりません"),
             ("/articles/", '<a href="/">', '<a href="/missing/">', "リンク先が見つかりません"),
             ("/articles/", '<a href="/">', '<a href="../../../../etc/passwd">', "リンク先が見つかりません"),

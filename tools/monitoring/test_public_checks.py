@@ -1,16 +1,20 @@
 from datetime import datetime, timedelta, timezone
 from http.client import IncompleteRead
 import json
+from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import patch
 
 import public_checks as checks
 
+SITE = json.loads((Path(__file__).resolve().parents[2] / "site/src/data/site.json").read_text(encoding="utf-8"))
+
 
 class PublicChecksTest(unittest.TestCase):
     origin = "https://example.invalid"
     routes = {"/", "/contact/"}
+    website = {"@type": "WebSite", "name": SITE["searchName"], "alternateName": [SITE["brand"], "example.invalid"], "url": origin + "/"}
     config = {"brand": "senpai-lab", "contact": {"formUrl": "https://forms.gle/example"}}
 
     def html(self, route, extra=""):
@@ -23,7 +27,8 @@ class PublicChecksTest(unittest.TestCase):
                 f'<meta property="og:image" content="{self.origin}/logo.svg">'
                 '<meta property="og:image:alt" content="ロゴ"><meta property="og:image:width" content="1">'
                 '<meta property="og:image:height" content="1">'
-                '<script type="application/ld+json">{"@type":"WebSite"}</script>'
+                f'<meta property="og:site_name" content="{SITE["searchName"]}">'
+                f'<script type="application/ld+json">{json.dumps(self.website)}</script>'
                 '<link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css">'
                 '<script src="/app.js"></script><a href="/contact/#form">連絡先</a>'
                 '<a id="form" href="https://forms.gle/example">相談</a>' + extra).encode()
