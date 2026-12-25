@@ -368,7 +368,7 @@ def improvement_history(history, limit=None):
         row = {'period_end': file.parent.name[:10], **({'cycle_id': file.parent.name, 'slot': int(file.parent.name[-2:])} if len(file.parent.name) > 10 else {}), 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
                'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
                'recommendation_id': status.get('recommendation_id'),
-               'after': {key: after.get(key) for key in ('title', 'description', 'cta', 'intro') if after.get(key)},
+               'after': {key: after.get(key) for key in ('title', 'description', 'cta', 'intro', 'body') if after.get(key)},
                'ai': {'decision': proposal.get('decision'), 'reason': proposal.get('reason'),
                       'review_passed': review.get('passed'), 'review_reason': review.get('reason'),
                       'checks': status.get('checks') or review.get('checks') or {}},
@@ -383,7 +383,7 @@ def improvement_history(history, limit=None):
     return result
 
 
-RECORDED_CHANGE_KEYS = ('before', 'before_display', 'recorded_at', 'baseline')
+RECORDED_CHANGE_KEYS = ('before', 'before_display', 'place', 'recorded_at', 'baseline')
 EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id', 'overlapping_updates')
 OBSERVED_KEYS = ('target_cited', 'provider', 'official_hit')
 
@@ -533,19 +533,30 @@ def week_end(day):
 
 
 COPY_FIELDS = ('description', 'intro', 'body', 'cta')
+# 効果の確かめ方（まだ確かめられない理由・次の確認・確認する指標）。クリック率で比べない変更は、変更の種類（baseline の scope）ごとに決める。
+_REOBSERVE = ('変更前と同じ質問・検索語の観測がまだありません。', '変更前と同じ媒体・同じ質問や検索語の定点検索が取れると、自動で比べます。その媒体を取得できているかを確認します。',
+              '同じ質問・検索語での公式サイトの掲載')
+EFFECT_CHECKS = {None: ('比較できる観測がまだありません。', '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率'),
+                 'aio': _REOBSERVE, 'web': _REOBSERVE,
+                 daily_top_pages.SCOPE: ('公開ページに載ったことをまだ確かめていません。', '数値では比べません。反映した内容が公開ページに載ったことを照合します。', '反映点が公開ページに載ったこと')}
 
 
 def recent_update_dates(records, end):
     """更新後の観測を待っている最新の更新日を、ページと変更した項目ごとに取得する。
 
+    自動の更新は本番で確認できた日（publication）から、手動の更新は更新日から数える。公開をまだ確かめていない更新は、変えた日から数える。
     変更した項目が分からない更新は、ページの全項目を変えたものとして扱う。手動の更新は fields で項目を示せる。
     """
     since = (end - timedelta(days=RECENT_UPDATE_DAYS)).isoformat()
     updates = []
     for record in records:
-        if record.get('status') == 'updated' and record.get('path') and record.get('period_end', '') >= since:
+        state = record.get('publication') or {}
+        if record.get('status') != 'updated' or not record.get('path') or state.get('state') == 'withdrawn':
+            continue
+        updated = str(datetime.fromisoformat(state['verified_at']).astimezone(JST).date()) if state.get('verified_at') else record.get('period_end', '')
+        if updated >= since:
             before, after = record.get('before') or {}, record.get('after') or {}
-            updates.append((record['path'], record['period_end'], [field for field in COPY_FIELDS if after.get(field) != before.get(field)]))
+            updates.append((record['path'], updated, [field for field in COPY_FIELDS if after.get(field) != before.get(field)]))
     for row in load(ROOT / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', []):
         if since <= row['date'] <= end.isoformat():
             updates.append((row['path'], row['date'], row.get('fields')))
@@ -844,10 +855,13 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     for record in improvements:
         effect = record.get('effect')
         row = None
-        if record['status'] == 'updated' and record.get('next_evaluation') and record['next_evaluation'] <= end.isoformat() and not effect:
+        kind = (record.get('baseline') or {}).get('scope')
+        # 上位ページの反映点は、公開ページに載ったことを確かめた時点で確認が終わる。
+        confirmed = kind == daily_top_pages.SCOPE and (record.get('publication') or {}).get('state') == 'verified'
+        if record['status'] == 'updated' and record.get('next_evaluation') and record['next_evaluation'] <= end.isoformat() and not effect and not confirmed:
+            why, how, metric = EFFECT_CHECKS.get(kind, EFFECT_CHECKS[None])
             row = item(f'evaluate-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善効果を確かめる',
-                       f'{record["period_end"]}の改善が効果の確認日を過ぎましたが、比較できる観測がまだありません。',
-                       '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率',
+                       f'{record["period_end"]}の改善が効果の確認日を過ぎましたが、{why}', how, metric,
                        [f'評価予定 {record["next_evaluation"]}'], impact=0.5, confidence=0.8, urgency=0.9, effort='small', automation='auto')
         elif (record.get('publication') or {}).get('state') == 'verified' and effect and isinstance(effect.get('difference'), (int, float)) and effect['difference'] < 0:
             row = item(f'revisit-{record.get("cycle_id", record["period_end"])}', 'evaluation', f'{record["path"]} の改善を見直す',

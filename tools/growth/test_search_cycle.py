@@ -111,10 +111,24 @@ class CycleTest(unittest.TestCase):
         with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value={'status':'ok','detail':'完了','mode':'supplemental'}), \
                 patch('measurements.refresh_search',return_value=0),patch.object(c,'improve_day',return_value=done), \
                 patch.object(c,'evaluate_service_answers'),patch.object(c,'review_external_sources'),patch.object(c,'collect_publications',return_value={}):
-            for synced,code in ((True,0),(None,0),(False,1)):
+            for synced,code in ((True,0),(False,1)):
                 with self.subTest(synced=synced),patch.object(c,'sync_dashboard',return_value=(self.analysis,synced)):
                     self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-round'),code)
                     self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve'),code)
+
+    def test_unset_dashboard_is_a_failure_that_stays_open_until_it_is_set(self):
+        # 同期先の設定ファイルがないまま、実際の同期の処理まで通す。
+        run=lambda **kwargs: c.run_cycle(insights.ROOT,self.history,self.private,ORIGIN,NOW,'search-round',**kwargs)
+        opened=lambda: {row['key']:row for row in c.open_items.update(self.history,NOW)['open']}
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'round_capture',return_value={'status':'ok','detail':'完了','mode':'supplemental'}), \
+                patch('knowledge.analyze',return_value=self.analysis),patch('insights.build',return_value={'origin':ORIGIN}),patch('admin_analytics.urlopen') as network:
+            self.assertEqual(run(no_sync=True),0)
+            self.assertNotIn('sync',opened())
+            self.assertEqual(run(),1)
+            network.assert_not_called()
+        self.assertEqual((opened()['sync']['owner'],opened()['sync']['reason_code']),('owner','unset'))
+        c.open_items.record_sync(self.history,NOW,True)
+        self.assertNotIn('sync',opened())
 
     def test_interrupted_or_failed_analysis_leaves_the_sync_open(self):
         (self.private/'admin-analytics.json').write_text('{}')
@@ -231,14 +245,63 @@ class CycleTest(unittest.TestCase):
         rejected=Mock(side_effect=lambda where,*_,**__:review|{'passed':False} if where.name=='review' else proposal)
         self.assertEqual([run(rejected)['status'] for _ in range(2)],['rejected']*2)
         self.assertEqual(rejected.call_count,2)
-        # 判断できない回が、出ている結論を未完了へ戻さない。
+        # 判断できない回が、同じ原典・同じ対象ページに出ている結論を未完了へ戻さない。
         self.assertEqual(run(rejected,prepare_only=True)['status'],'rejected')
-        self.assertEqual(run(rejected,capture=OSError('offline'))['status'],'rejected')
         self.assertEqual(rejected.call_count,2)
         action=[json.loads(file.read_text()) for file in (self.history/'operations').glob('action-*.json')]
         self.assertIn(('completed','rejected'),{(row['status'],row['editorial_status']) for row in action})
         c.hold_editorial(self.history,NOW,'障害')
-        self.assertEqual(json.loads((self.folder()/'status.json').read_text())['status'],'rejected')
+        status=self.folder()/'status.json';saved=json.loads(status.read_text())
+        self.assertEqual(saved['status'],'rejected')
+        # 本文・URL・対象ページのどれかが変わるか、対象ページを読めなければ、以前の結論を使わない。
+        source=snapshot['sources'][0];page=pages['/articles/example/']
+        for name,given,shown,capture in (('本文',{**source,'textHash':sha256('直した本文'.encode()).hexdigest(),'text':'直した本文'},page,None),
+                                         ('別の原典',{**source,'key':'note:/owner/n/n999999','url':'https://note.com/owner/n/n999999'},page,None),
+                                         ('対象ページ',source,{**page,'content':'直した説明です。'},None),('読めない',source,page,OSError('offline'))):
+            with self.subTest(name):
+                write_json(status,saved)
+                snapshot['sources'],pages['/articles/example/']=[given],shown
+                self.assertEqual(run(rejected,prepare_only=True,capture=capture)['status'],'pending')
+        self.assertEqual(rejected.call_count,2)
+
+    def test_failed_editorial_stays_open_until_the_same_source_is_judged_on_a_later_day(self):
+        from datetime import timedelta
+        snapshot,proposal,review=self.publication_fixture()
+        first,later=snapshot['sources'][0],NOW+timedelta(days=1)
+        other={**first,'key':'note:/owner/n/n999999','url':'https://note.com/owner/n/n999999'}
+        pages={'/articles/example/':{'title':'既存記事','content':'現在の説明です。','faq':[]}}
+        def run(now,sources,model,status='complete'):
+            with patch.object(c,'settings',return_value=CONF),patch.object(c,'allowed',return_value=(True,'許可')),patch.object(c,'publication_pages',return_value=pages), \
+                    patch.object(c,'publication_candidates',return_value=[{'id':'r1','path':'/articles/example/'}]),patch.object(c,'daily_ai_json',side_effect=model), \
+                    patch.object(c,'reconcile_published_editorial'):
+                c.review_publications(self.history,self.private,ORIGIN,now,{**snapshot,'observed_at':now.isoformat(),'status':status,'sources':sources},self.analysis,[])
+            ledger=c.open_items.update(self.history,now)
+            return {row['key'] for row in ledger['open'] if row['key'].startswith('editorial')}
+        broken,rejected=Mock(side_effect=OSError('失敗')),Mock(side_effect=lambda where,*_,**__:review|{'passed':False} if where.name=='review' else {**proposal,'evidence':[{**proposal['evidence'][0],'key':other['key']}]})
+        self.assertEqual(run(NOW,[first],broken),{'editorial:2026-12-19'})
+        # 翌日に別の原典だけを判断しても、前日に終わらなかった原典は残る。
+        self.assertEqual(run(later,[other],rejected,'partial'),{'editorial:2026-12-19'})
+        self.assertEqual(run(later+timedelta(days=1),[first,other],rejected),set())
+
+    def test_changed_results_after_publication_are_reconsidered_without_publishing_again(self):
+        folder=self.history/'improvements/2026-12-19-13';folder.mkdir(parents=True)
+        item={'status':'updated','path':'/services/','before':{'description':'前'},'after':{'description':'後'},'detail':'改善','observation_version':'v1'}
+        rows=[{'provider':'google','query':'明石 AI','path':'/services/','hit':False,'answer':'第三者の回答'}]
+        self.assertEqual(c.rereview(folder,item,'v1',rows,None),{})
+        # 版を残していない過去の公開は、やり直さない。
+        self.assertEqual(c.rereview(folder,{**item,'observation_version':None},'v2',rows,None),{})
+        self.assertEqual(c.rereview(folder,item,'v2',rows,None)['status'],'pending')
+        answer=lambda *decisions:Mock(return_value=dict(zip(('codex','claude'),({'decision':value,'reason':'照合した'} for value in decisions))))
+        unavailable=c.rereview(folder,item,'v2',rows,Mock(side_effect=c.AIReviewUnavailable('利用枠')))
+        self.assertEqual((unavailable['status'],unavailable['unavailable']),('pending',True))
+        self.assertEqual(c.rereview(folder,item,'v2',rows,answer('keep','不明'))['status'],'pending')
+        self.assertFalse((folder/'rereview.json').exists())
+        judge=answer('keep','keep')
+        self.assertEqual(c.rereview(folder,item,'v2',rows,judge)['decision'],'keep')
+        self.assertNotIn('第三者の回答',judge.call_args.args[1])
+        c.rereview(folder,item,'v2',rows,judge);judge.assert_called_once()
+        self.assertEqual(c.rereview(folder,item,'v3',rows,answer('keep','revisit'))['decision'],'revisit')
+        self.assertEqual(json.loads((folder/'previous-rereview.json').read_text())['observation_version'],'v2')
 
     def test_digest_reviews_only_actual_same_question_records(self):
         folder = self.history / 'aio/intraday/2026-12-19/13'
@@ -406,6 +469,7 @@ class CycleTest(unittest.TestCase):
         skipped={**self.ready_record(proposal,review,snapshot),'status':'skipped','detail':'確認済み原典の見送り',
                  'reviewed_sources':[{'key':snapshot['sources'][0]['key'],'textHash':snapshot['sources'][0]['textHash']}]}
         write_json(self.folder()/'status.json',skipped)
+        offline=patch.object(c,'publication_pages',side_effect=OSError('offline'));offline.start();self.addCleanup(offline.stop)
         with patch.object(c,'settings',return_value={}),patch.object(c,'reconcile_published_editorial'), \
                 patch.object(c,'publication_candidates',return_value=[]),patch('daily_editorial.review_day',return_value=skipped) as evaluate:
             result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
@@ -495,36 +559,50 @@ class CycleTest(unittest.TestCase):
                     patch.object(c,'sync_dashboard',return_value=(self.analysis,True)),patch.object(c,'improve_day',return_value={'status':status,'detail':'結果'}):
                 self.assertEqual(c.run_cycle(self.path,self.history,self.private,ORIGIN,NOW,'search-improve'),code)
 
-    def test_added_observations_are_evaluated_again_without_publishing_twice(self):
-        now=NOW.replace(hour=13);day=now.date();runs=[{'date':str(day),'slot':13,'status':'partial','providers':[{'provider':'google','observed':30,'planned':35}]}]
+    def test_changed_observations_are_evaluated_again_without_publishing_twice(self):
+        now=NOW.replace(hour=13);day=now.date();given=[]
+        runs=[{'date':str(day),'slot':13,'status':'partial','version':'v1','providers':[{'provider':'google','observed':35,'planned':35}]}]
         improvement=self.history/'improvements'/f'{day}-13'/'status.json';improvement.parent.mkdir(parents=True)
-        given=[]
         def run(origin,when,**kwargs):
-            given.append(kwargs['daily']['observed'])
-            write_json(improvement,{'status':'updated','path':'/services/','detail':'改善','recommendation_id':'ctr-1','interview_id':'x'})
+            given.append(kwargs['daily']['observation_version'])
+            if not improvement.is_file():
+                write_json(improvement,{'status':'updated','path':'/services/','detail':'改善','recommendation_id':'ctr-1','interview_id':'x','observation_version':'v1'})
         def release(*args,**kwargs):
             path=self.history/'releases'/f'{day}-13-daily.json';path.parent.mkdir()
             write_json(path,{'status':'submitted','detail':'送信','pr':'https://example.com/1'})
         def evaluate():
             return c.improve_day(self.path,self.history,self.private,ORIGIN,now,self.analysis,slot=13)
+        folder=self.history/'search-cycle'/str(day)/'rounds/13'
         def observe():
-            with patch.object(c,'round_capture',return_value={'slot':13,'mode':'routine','status':'ok','detail':'完了'}),patch('measurements.refresh_search',return_value=0), \
-                    patch.object(c,'sync_dashboard',return_value=(self.analysis,True)):
-                c.run_cycle(self.path,self.history,self.private,ORIGIN,now,'search-round')
-            return json.loads((self.history/'search-cycle'/str(day)/'rounds/13/status.json').read_text())
+            c.refresh_progress(self.path,self.history,ORIGIN,now)
+            return json.loads((folder/'status.json').read_text())
+        keep=dict.fromkeys(('codex','claude'),{'decision':'keep','reason':'変更の理由は変わらない'})
         with patch.object(c,'practice_snapshot',return_value=[]),patch.object(c,'settings',return_value=CONF),patch.object(c,'visibility_summary',return_value={'index':{}}), \
                 patch.object(c,'daily_candidates',return_value=[]),patch.object(c,'summarize',side_effect=lambda *_: {'runs':runs}),patch.object(c,'allowed',return_value=(True,'通常枠')), \
                 patch.object(improve,'run',side_effect=run),patch('release.clean_start',return_value=True),patch('release.release',side_effect=release) as published:
             self.assertEqual(evaluate()['status'],'updated')
-            # 取得件数が増えていない再試行では、終えた評価を開き直さない。
+            write_json(folder/'scheduler.json',{'count':3})
+            # 観測の版が同じ間は、終えた評価を開き直さない。
             self.assertEqual(observe()['status'],'updated')
-            runs=[{**runs[0],'status':'ok','providers':[{'provider':'google','observed':35,'planned':35}]}]
+            # 件数が同じでも、結果の中身が変わればもう一度評価する。
+            runs=[{**runs[0],'version':'v2'}]
             reopened=observe()
             self.assertEqual((reopened['status'],reopened['recommendation_id'],reopened['interview_id']),('pending',None,None))
-            result=evaluate()
-            self.assertEqual((result['status'],result['rounds'][0]['providers'][0]['observed'],result['release']['pr']),('updated',35,'https://example.com/1'))
+            self.assertEqual(json.loads((folder/'scheduler.json').read_text())['count'],0)
+            with patch.object(c,'both_ai_json',side_effect=c.AIReviewUnavailable('利用枠')):
+                waiting=evaluate()
+            self.assertEqual((waiting['status'],waiting['pending_reason']),('pending',c.open_items.AI_WAIT))
+            with patch.object(c,'both_ai_json',return_value=keep):
+                result=evaluate()
+            self.assertEqual((result['status'],result['release']['pr']),('updated','https://example.com/1'))
+            self.assertIn('変更を維持します',result['detail'])
+            self.assertEqual(observe()['status'],'updated')
             published.assert_called_once()
-        self.assertEqual(given,[30,35])
+            # 版を残していない過去の評価は、開き直さない。
+            write_json(folder/'status.json',{**result,'rounds':[{key:value for key,value in result['rounds'][0].items() if key!='version'}]})
+            self.assertEqual(observe()['status'],'updated')
+        self.assertEqual(given,['v1','v2','v2'])
+        self.assertEqual(json.loads((improvement.parent/'rereview.json').read_text())['decision'],'keep')
 
     def test_public_data_is_rewritten_only_from_a_clean_workspace_with_both_ai(self):
         def judged(clean,ready):

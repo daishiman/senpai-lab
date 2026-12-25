@@ -228,7 +228,21 @@ function recordsByRecommendation(items) {
   return result;
 }
 
-// Codexの再観測で、想定ページが引用されたか。記録が無いときは「記録なし」とする。
+// 効果を再観測した媒体。名前は観測の記録から出す。
+function reobserved(effect) {
+  const provider = effect.observation?.provider;
+  if (!provider) return '定点観測で再観測（媒体は記録なし）';
+  const key = String(provider).toLowerCase();
+  return `${providerName(key)}${isWebSearch(key) ? 'の定点検索で再観測' : 'への定点質問で再観測'}`;
+}
+
+// 効果測定の前に示す、次の確認方法。上位ページの反映点は、比べる数値がないため公開ページで確かめる。
+function nextCheck(row) {
+  if (row.baseline?.scope === 'top-page') return publicationDate(row) ? '数値では比べません（公開ページに載ったことを確認済み）' : '数値では比べません（公開ページに載ったことで確かめます）';
+  return row.next_evaluation ? `${row.next_evaluation}に測定予定` : '';
+}
+
+// 再観測で、想定ページが引用されたか。記録が無いときは「記録なし」とする。
 function citation(observation) {
   if (typeof observation?.official_hit === 'boolean') return observation.official_hit ? '公式URLの掲載あり' : '確認範囲に公式URLの掲載なし';
   if (!object(observation) || typeof observation.target_cited !== 'boolean') return '引用の判定は記録なし';
@@ -256,9 +270,9 @@ function publicationDate(row) {
 function effectSummary(row) {
   const effect = object(row.effect) ? row.effect : null;
   if (effect && finite(effect.difference)) return `${publicationDate(row) ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)}（${points(effect.difference)}）・${effect.observation_end ?? '—'}まで`;
-  if (effect) return `${effect.scope === 'aio' ? `Codexへの定点質問で再観測（${effect.observation_end ?? '日付不明'}）・${citation(effect.observation)}` : '測定値は記録なし'}`;
+  if (effect) return `${effect.scope === 'aio' ? `${reobserved(effect)}（${effect.observation_end ?? '日付不明'}）・${citation(effect.observation)}` : '測定値は記録なし'}`;
   if (row.status !== 'updated') return '対象外（変更していません）';
-  return date(row.next_evaluation) ? `${row.next_evaluation}に測定予定` : '記録なし';
+  return row.baseline?.scope === 'top-page' || date(row.next_evaluation) ? nextCheck(row) : '記録なし';
 }
 
 function recordTrail(records) {
@@ -433,12 +447,15 @@ function topPagesSection(report) {
   const reasons = row => Object.entries(row.reviewers ?? {}).map(([name, value]) => `${name}：${value}`).join('／') || '記録なし';
   const place = row => `${row.path}（${POINT_FIELDS[row.field] ?? row.field}）`;
   const next = row => row.state === 'publishing' ? '公開の確認待ち' : ({ site: '改修が必要', owner: '本人の確認が必要' })[row.field] ?? '次の改善で反映';
-  return block('top-pages', title, `${conclusion(`${escape(report.date)}に${number(sites.length)}件を読みました。HPに反映 ${number(applied.length)}件・反映待ち ${number(open.length)}件`)}
+  const counts = object(report.counts) ? report.counts : null, short = Boolean(report.shortage) && sites.length > 0;
+  return block('top-pages', title, `${conclusion(`${escape(report.date)}に${number(sites.length)}件を読みました。${short ? '取得できた分で分析済み（10件に届かず）。' : ''}HPに反映 ${number(applied.length)}件・反映待ち ${number(open.length)}件`)}
+    ${report.shortage ? `<p class="notice">${escape(report.shortage)}。${report.complete === false ? '同じ日の次の回で、足りない分だけを読みます。' : ''}</p>` : ''}
+    ${counts ? `<p class="muted">取得できた ${number(counts.read)}件・サイト側が拒否 ${number(counts.refused)}件・ほかの理由で読めない ${number(counts.failed)}件・次の順位で補った ${number(counts.substituted)}件</p>` : ''}
     <p class="muted">事業者のページを、直近30日の検索・AIの回答に出た回数が多い順に1社1ページずつ、1日1回読みます。反映するのは、CodexとClaude Codeの両方が自社に合うと判断し、自社の公開文に裏付けがある点だけです。</p>
     ${open.length ? `<h4>これから反映する点</h4>${dataTable(['場所', '反映すること', '自社に合う理由', 'いまの状態'], open.map(row => [place(row), row.change, row.reason, next(row)]), { caption: 'これから反映する点', text: [0, 1, 2, 3], stacked: true })}` : '<p class="notice">いま反映を待っている点はありません。</p>'}
     ${applied.length ? `<h4>HPに反映した点</h4>${dataTable(['場所', '反映したこと', '結果'], applied.map(row => [place(row), row.change, POINT_STATES[row.state]]), { caption: 'HPに反映した点', text: [0, 1, 2], stacked: true })}` : ''}
     ${open.length ? fold('反映する点の判断理由と、参考にしたページ', dataTable(['反映すること', '両AIの判断理由', '参考にしたページ'], open.map(row => [row.change, reasons(row), list(row.sites).join('、') || '記録なし']), { caption: '反映する点の判断理由', text: [0, 1, 2], stacked: true })) : ''}
-    ${fold(`読んだページのよい点 ${sites.length}件`, `<ul>${sites.map(row => `<li>${externalLink(row.url)}<p class="muted">表示 ${number(row.observations)}回</p>${Object.entries(row.strengths ?? {}).map(([name, value]) => `<p>${escape(name)}：${escape(value)}</p>`).join('') || '<p>原文で確かめられた説明はありません。</p>'}</li>`).join('')}</ul>${list(report.unread).length ? `<p class="muted">読めなかったページ ${number(report.unread.length)}件（次の順位のページで補いました）：${escape(report.unread.map(row => row.url).join('、'))}</p>` : ''}`)}
+    ${fold(`読んだページのよい点 ${sites.length}件`, `<ul>${sites.map(row => `<li>${externalLink(row.url)}<p class="muted">表示 ${number(row.observations)}回</p>${Object.entries(row.strengths ?? {}).map(([name, value]) => `<p>${escape(name)}：${escape(value)}</p>`).join('') || '<p>原文で確かめられた説明はありません。</p>'}</li>`).join('')}</ul>${list(report.unread).length ? `<p class="muted">読めなかったページ ${number(report.unread.length)}件${counts?.substituted ? `（次の順位のページ${number(counts.substituted)}件で補いました）` : ''}：${escape(report.unread.map(row => row.url).join('、'))}</p>` : ''}`)}
     ${dropped.length || closed.length > applied.length ? fold('反映しないと決めた点', dataTable(['場所', '提案', '結果', '理由'], [...dropped, ...closed.filter(row => !applied.includes(row))].map(row => [row.path, row.change, POINT_STATES[row.state] ?? row.state, reasons(row)]), { caption: '反映しないと決めた点', text: [0, 1, 2, 3], stacked: true })) : ''}`);
 }
 
@@ -750,13 +767,13 @@ function openItemsSection(cycle) {
   const table = (rows, caption) => dataTable(['作業','いまの状態','次にすること','再開・確認の時期','最初に見つけた日時','確かめた回数'],
     rows.map(row => [row.title,row.detail || '—',row.next_action,when(row.resume_when),when(row.first_seen),number(row.attempts)]),{text:[0,1,2,3,4],caption});
   const groups = [['auto','自動で続ける作業'],['wait','時期・観測がそろうのを待つ作業'],['manual','手動対応の候補']];
-  const results = {done:'完了を確認',carried:'次の回へ引き継ぎ',missed:'欠測',withdrawn:'根拠・対象がなくなった'};
+  const results = {done:'完了を確認',carried:'次の回へ引き継ぎ',partial:'一部取得・欠測あり（終了）',short:'取得できた分で分析済み（10件に届かず）',missed:'欠測',withdrawn:'根拠・対象がなくなった'};
   const resolved = list(ledger.resolved), missed = list(ledger.missed);
   return block('open-items', '終わっていない作業と必要な操作', `${conclusion(items.length ? `未完了 ${number(items.length)}件（本人の操作待ち ${number(owned('owner').length)}件・自動で継続 ${number(owned('auto').length)}件・時期待ち ${number(owned('wait').length)}件・手動の候補 ${number(owned('manual').length)}件）` : '未完了の作業はありません')}
     <p class="muted">更新 ${escape(when(ledger.updated_at))}。終わったことを記録で確かめるまで残し、次の回へ引き継ぎます。</p>
     ${owned('owner').length ? `<h4>本人の操作が必要な作業</h4>${table(owned('owner'), '本人の操作が必要な作業')}` : ''}
     ${groups.filter(([owner]) => owned(owner).length).map(([owner, title]) => fold(`${title}（${owned(owner).length}件）`, table(owned(owner), title))).join('')}
-    ${missed.length ? fold(`欠測になった回（直近7日・${missed.length}件）`, dataTable(['日付','時間帯','扱い'],missed.map(row => [row.date,`${row.slot}:00`,row.detail]),{text:[0,1,2],caption:'欠測になった回'})) : ''}
+    ${missed.length ? fold(`欠測になった回・欠測のある回（終了・直近7日・${missed.length}件）`, dataTable(['日付','時間帯','扱い'],missed.map(row => [row.date,`${row.slot}:00`,row.detail]),{text:[0,1,2],caption:'欠測になった回'})) : ''}
     ${resolved.length ? fold(`一覧から外れた作業（最新${resolved.length}件）`, dataTable(['作業','結果','日時'],resolved.map(row => [row.title,results[row.resolution] ?? '未確認',when(row.resolved_at)]),{text:[0,1,2],caption:'一覧から外れた作業'})) : ''}`);
 }
 
@@ -904,8 +921,9 @@ function essenceSection(essence, readings) {
 
 function effectParagraph(effect, publicDate) {
   if (!effect) return '';
-  if (finite(effect.difference)) return `<p class="effect">${publicDate ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} ${publicDate ? `<strong>${points(effect.difference)}</strong>` : points(effect.difference)}<small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。${effect.overlapping_updates ? '期間中に後続の更新が重なっているため、この変更だけの効果とは分けられません。' : ''}因果関係は追加検証が必要です。</small></p>`;
-  if (effect.scope === 'aio') return `<p class="effect">Codexへの定点質問で再観測 <strong>${escape(citation(effect.observation))}</strong><small>${escape(effect.observation_end ?? '日付不明')}の観測。第三者AIの回答で、Google検索の生成AI面の観測ではありません。</small></p>`;
+  const overlap = list(effect.overlapping_updates).length;
+  if (finite(effect.difference)) return `<p class="effect">${publicDate ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} ${publicDate ? `<strong>${points(effect.difference)}</strong>` : points(effect.difference)}<small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。${overlap ? `期間中に後続の更新が${number(overlap)}件重なっているため、この変更だけの効果とは分けられません。` : ''}因果関係は追加検証が必要です。</small></p>`;
+  if (effect.scope === 'aio') return `<p class="effect">${escape(reobserved(effect))} <strong>${escape(citation(effect.observation))}</strong><small>${escape(effect.observation_end ?? '日付不明')}の観測。${isWebSearch(String(effect.observation?.provider ?? '').toLowerCase()) ? '検索結果は時刻や場所でも変わります。' : '第三者AIの回答で、Google検索の生成AI面の観測ではありません。'}${overlap ? `後続の更新が${number(overlap)}件重なっています。` : ''}</small></p>`;
   return '<p class="effect">効果測定 <strong>記録なし</strong><small>測定値が記録されていません。</small></p>';
 }
 
@@ -920,9 +938,9 @@ function practiceUpdatesSection(report) {
   const reasons = row => Object.entries(row.reasons ?? {}).map(([name, value]) => `${name}：${value}`).join('／') || '記録なし';
   return section(`${conclusion(`採用してこれから反映 ${number(open.length)}件・両AIの判断待ち ${number(report.waiting)}件・情報源 ${number(report.sources)}件のうち ${number(report.read)}件を確認`)}
     <p class="muted">公式の4資料は毎日、ほかは3日に1回読みます。増えた文だけをCodexとClaude Codeが別々に判断し、両方が採用とした点だけを反映します（${escape(observedAt(report.checked_at))}時点）。</p>
-    ${open.length ? dataTable(['新しい情報', '反映すること', '反映する場所'], open.map(row => [row.topic, row.change, row.field]), { caption: 'これから反映する点', text: [0, 1, 2], stacked: true }) : '<p class="notice">いま反映を待っている点はありません。</p>'}
-    ${changes.length ? fold(`最近の変化 ${changes.length}件`, `<ul>${changes.map(row => `<li>${escape(row.topic)}：${escape(row.summary)}${row.truncated ? '（先頭だけを確認）' : ''}<p>${externalLink(row.url)}</p></li>`).join('')}</ul>`) : ''}
-    ${open.length || closed.length ? fold('両AIの判断と理由', dataTable(['提案', '結果', '理由'], [...open, ...closed].map(row => [row.change, row.result, reasons(row)]), { caption: '両AIの判断と理由', text: [0, 1, 2], stacked: true })) : ''}
+    ${open.length ? dataTable(['番号', '新しい情報', '反映すること', '反映する場所', '状態'], open.map(row => [row.id, row.topic, row.change, row.field, row.result]), { caption: 'これから反映する点', text: [0, 1, 2, 3, 4], stacked: true }) : '<p class="notice">いま反映を待っている点はありません。</p>'}
+    ${changes.length ? fold(`最近の変化 ${changes.length}件`, `<ul>${changes.map(row => `<li>${escape(row.topic)}：${escape(row.summary)}${row.truncated ? '（先頭だけを確認）' : row.parts > 1 ? `（長い更新を${number(row.parts)}件に分けて全部を確認）` : ''}<p>${externalLink(row.url)}</p></li>`).join('')}</ul>`) : ''}
+    ${open.length || closed.length ? fold('両AIの判断と理由', dataTable(['番号', '提案', '状態', '両AIの理由', '対応結果の根拠'], [...open, ...closed].map(row => [row.id, row.change, row.result, reasons(row), row.evidence || '記録なし']), { caption: '両AIの判断と理由', text: [0, 1, 2, 3, 4], stacked: true })) : ''}
     ${failed.length ? fold(`読めなかった情報源 ${failed.length}件`, dataTable(['情報源', '理由', '最後に読めた日時'], failed.map(row => [`${row.topic} ${row.url}`, row.reason, row.last_read_at ? observedAt(row.last_read_at) : '未取得']), { caption: '読めなかった情報源', text: [0, 1, 2], stacked: true })) : ''}`);
 }
 
@@ -956,7 +974,9 @@ function improvementSection(items, recommendations = [], reviewControl = () => '
     const cited = typeof hit === 'boolean' ? (hit ? 'good' : 'critical') : 'neutral';
     const measured = effect && finite(effect.difference) ? (effect.difference > 0 ? 'good' : effect.difference < 0 ? 'critical' : 'neutral') : cited;
     const after = object(row.after) ? Object.entries(row.after) : [];
-    const before = object(row.before_display) ? Object.entries(row.before_display).filter(([, value]) => value) : [];
+    // 変えた項目の前の文を示す。題名・説明文は、変えていなくても画面に出ていた文を添える。本文だけを変えたときは、その文だけを示す。
+    const beforeText = { ...(object(row.before) ? Object.fromEntries(Object.entries(row.before).filter(([key]) => after.some(([name]) => name === key))) : {}), ...(!row.after?.body && object(row.before_display) ? row.before_display : {}) };
+    const before = Object.entries(beforeText).filter(([, value]) => value);
     const recId = typeof row.recommendation_id === 'string' && row.recommendation_id ? row.recommendation_id : null;
     // 同じ文言のリンクが並ぶため、読み上げ用に施策名を添える。
     const recLink = !recId ? '' : active.has(recId) && anchor(recId) ? `<a href="/admin/analytics/?view=actions#${anchor(recId)}" class="muted">施策を見る<span class="visually-hidden">：${escape(active.get(recId) ?? recId)}</span></a>`
@@ -967,9 +987,9 @@ function improvementSection(items, recommendations = [], reviewControl = () => '
     return `<article class="improvement"><p class="when"${target ? ` id="${target}"` : ''}><strong>${escape(improvementLabel(row))}</strong> ${badge(...(decision(row) ?? ['neutral', '記録なし']))} <code>${escape(row.path ?? 'ページ未選定')}</code>${recLink ? ` ${recLink}` : ''}</p>
       ${recordedAt ? `<p class="muted">記録日時 ${escape(recordedAt)}</p>` : ''}
       ${row.detail ? `<p class="next-step"><strong>対応内容・判断理由</strong>${escape(row.detail)}</p>` : ''}
-      <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('実装・公開', publication(row) ? decision(row)[0] : 'neutral', publication(row) ? `${publication(row).label}${publicDate ? ` ${publicDate}` : ''}` : '対応未実施')}${step('効果測定', publicDate ? measured : 'neutral', effect ? publicDate ? '' : '参考観測・公開確認待ち' : row.next_evaluation ? `${row.next_evaluation}に測定予定` : '')}</ol>
+      <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('実装・公開', publication(row) ? decision(row)[0] : 'neutral', publication(row) ? `${publication(row).label}${publicDate ? ` ${publicDate}` : ''}` : '対応未実施')}${step('効果測定', publicDate ? measured : 'neutral', effect ? publicDate ? '' : '参考観測・公開確認待ち' : nextCheck(row))}</ol>
       ${effectParagraph(effect, publicDate)}
-      ${after.length ? `<details class="table-view" open><summary>具体的な変更内容（変更後・変更前）</summary><h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}${reviewControl('improvements', improvementKey(row), target)}</article>`;
+      ${after.length ? `<details class="table-view" open><summary>具体的な変更内容（変更後・変更前）</summary>${row.place ? `<p class="muted">変えた箇所 <code>${escape(row.place)}</code>（この1文だけ）</p>` : ''}<h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}${reviewControl('improvements', improvementKey(row), target)}</article>`;
   }).join('');
   return `<section id="improvements"><h2>自動改善の判断と実行記録</h2><p class="muted">施策を実施したか、保留・見送りになった理由、検査結果、公開確認とその後の効果を記録します。効果の比較は公開後の同条件の観測で行います。</p>${cards || '<p class="muted">改善の記録はまだありません。</p>'}</section>`;
 }

@@ -1,6 +1,7 @@
 """検索の3つの定期実行（定点・取り直し・夜の再開）の停止と、終わらない作業を見つける監視の確認。"""
 
 from datetime import datetime, timedelta
+import os
 import unittest
 from unittest.mock import patch
 
@@ -37,7 +38,12 @@ class SearchCheckTest(IsolatedTest):
                 self.assert_check(self.check(), "fail", f"登録されていません（{name}）")
                 self.states[key] = "not running"
         self.saved.unlink()
-        self.assert_check(self.check(), "pending", "初回")
+        config = self.private / "search-cycle.json"
+        # 14:30の予定より後に設定したときだけ、最初の実行を待つ。
+        for configured, status, detail in ((AT.replace(minute=0, hour=14), "fail", "12/26 14:30の予定時刻を過ぎましたが、台帳がありません"),
+                                           (AT.replace(minute=40, hour=14), "pending", "初回")):
+            os.utime(config, (configured.timestamp(), configured.timestamp()))
+            self.assert_check(self.check(), status, detail)
         self.write_json(self.private / "search-cycle.json", {"enabled": False})
         self.assert_check(self.check(), "pending", "設定待ち")
 
@@ -68,16 +74,21 @@ class SearchCheckTest(IsolatedTest):
     def test_unfinished_work_is_never_reported_as_ok(self):
         updated = AT - timedelta(minutes=20)
         for row in (("round:2026-12-26-13", "auto", "running"), ("evaluation:2026-12-26-13", "auto", "failed"),
-                    ("release:2026-12-26-07", "auto", "submitted"), ("sync", "auto", "failed")):
+                    ("release:2026-12-26-07", "auto", "submitted"), ("release:2026-12-26-07", "auto", "pending"),
+                    ("evaluation:2026-12-26-13", "auto", "pending"), ("sync", "auto", "failed")):
             with self.subTest(row=row):
                 self.ledger(updated, (*row, 5))
                 self.assert_check(self.check(), "fail", f"4時間以上終わらない作業 1件（{row[0]}）")
                 self.ledger(updated, (*row, 3))
                 self.assert_check(self.check(), "warning", "継続中1件")
         # 片方のAIを使えないときの判断待ちと本人の操作待ちは、停止ではなく未完了として示す。
-        self.ledger(updated, ("evaluation:2026-12-26-13", "auto", "pending", 9), ("connection:grok-web", "owner", "signed-out", 30),
-                    ("waiting:recent", "wait", "recent", 30), missed=[{"date": "2026-12-26", "slot": 7}, {"date": "2026-12-25", "slot": 7}])
-        self.assert_check(self.check(), "warning", "本人の操作待ち1件・継続中1件・本日の欠測1件")
+        self.ledger(updated, ("evaluation:2026-12-26-13", "auto", "ai-unavailable", 9), ("connection:grok-web", "owner", "signed-out", 30),
+                    ("waiting:recent", "wait", "recent", 30), ("round:2026-12-26-13", "wait", "partial", 1), ("top-point:1", "manual", "waiting", 40),
+                    missed=[{"date": "2026-12-26", "slot": 7}, {"date": "2026-12-25", "slot": 7}])
+        self.assert_check(self.check(), "warning", "本人の操作待ち1件・継続中1件・手動対応の候補1件・本日の欠測2件")
+        # 手動対応だけが残っているときも、未完了なしとは示さない。
+        self.ledger(updated, ("top-point:1", "manual", "waiting", 40))
+        self.assert_check(self.check(), "warning", "手動対応の候補1件")
         self.write_json(self.saved, {"updated_at": "不明"})
         self.assert_check(self.check(), "fail", "確認できません")
 

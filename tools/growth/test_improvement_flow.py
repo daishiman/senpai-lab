@@ -414,19 +414,52 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertIn('"waiting_fields": ["description"]', prompt)
         self.assertNotIn('20261212-1', prompt)
 
-    def test_more_observations_reopen_a_skip_but_never_a_published_change(self):
+    def test_changed_observations_reopen_a_skip_but_never_a_published_change(self):
         skip = {'decision': 'skip', 'reason': '根拠不足'}
-        generated, daily = self.daily(skip, self.agreed, {**self.proposal, 'intro': ''}, self.review, observed=30)
+        generated, daily = self.daily(skip, self.agreed, {**self.proposal, 'intro': ''}, self.review, observation_version='v1')
         with patch('improve.publish_data') as publish:
             improve.run(self.origin, self.end, daily=daily)
             improve.run(self.origin, self.end, daily=daily)
             self.assertEqual((self.status(), generated.call_count), ('skipped', 2))
-            improve.run(self.origin, self.end, daily={**daily, 'observed': 34})
+            # 版を残していない過去の見送りは、やり直さない。
+            skipped = json.loads(self.status_file.read_text())
+            self.status_file.write_text(json.dumps({key: value for key, value in skipped.items() if key != 'observation_version'}))
+            improve.run(self.origin, self.end, daily={**daily, 'observation_version': 'v2'})
+            self.assertEqual((self.status(), generated.call_count), ('skipped', 2))
+            self.status_file.write_text(json.dumps(skipped))
+            improve.run(self.origin, self.end, daily={**daily, 'observation_version': 'v2'})
             self.assertEqual((self.status(), generated.call_count), ('updated', 4))
-            improve.run(self.origin, self.end, daily={**daily, 'observed': 40})
+            improve.run(self.origin, self.end, daily={**daily, 'observation_version': 'v3'})
         self.assertEqual(generated.call_count, 4)
         publish.assert_called_once()
         self.assertEqual(json.loads((self.status_file.parent / 'previous-status.json').read_text())['status'], 'skipped')
+
+    def test_no_candidate_is_settled_only_when_both_ai_and_the_comparison_are_ready(self):
+        self.analysis['opportunities'] = []
+        waiting = {'scope': 'aio', 'path': self.path, 'question_id': 'Q267', 'reason': '同一質問の未掲載',
+                   'registered_since': (self.end - timedelta(days=1)).isoformat(), 'observations': [{'answer': '候補なし'}]}
+        for signals in ([], [waiting]):
+            generated, daily = self.daily({**self.proposal, 'top_page_points': ['20261212-1']}, self.review, signals=signals)
+            with self.subTest(signals=len(signals)), patch('improve.publish_data') as publish:
+                improve.run(self.origin, self.end, prepare_only=True, daily={**daily, 'hold': '両方のAIを待ちます。', 'hold_reason': improve.open_items.AI_WAIT})
+                record = json.loads(self.status_file.read_text())
+                self.assertEqual((record['status'], record['pending_reason']), ('pending', 'ai-unavailable'))
+                self.assertIn('両方のAIを待ちます', record['detail'])
+                # 比較集計の不足は、登録後の観測待ちの見送りより先に確かめる。
+                self.analysis['scopes']['overall']['missing'] = ['2026-12-13']
+                improve.run(self.origin, self.end, daily=daily)
+                record = json.loads(self.status_file.read_text())
+                self.assertEqual(record['status'], 'pending')
+                self.assertIn('検索全体 1日', record['detail'])
+                self.assertNotIn('pending_reason', record)
+                self.analysis['scopes']['overall']['missing'] = []
+                # 同じ回にAIが戻り、上位ページの反映点が決まれば、その回の続きとして進む。
+                self.decide_point()
+                improve.run(self.origin, self.end, daily=daily)
+                self.assertEqual(self.status(), 'updated')
+                publish.assert_called_once()
+            self.status_file.unlink()
+            (self.history / 'top-pages/2026-12-12.json').unlink()
 
     def test_unchanged_intro_is_kept_instead_of_failing_the_round(self):
         intro='仕事の流れと、仕組みに必要な確認項目を整理し、実際に業務を進める際の仕上がりを確かめながら改善方法を考えます。'

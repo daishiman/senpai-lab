@@ -943,6 +943,52 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(kept.read_text(), before)
         self.assertEqual(status['attempt_count'], 2)
         self.assertIn(f'Web版AI 1/{len(questions) * len(r.BROWSER_PROVIDERS)}', status['detail'])
+        # 取れなかった質問・検索語を、媒体ごとに残す。
+        self.assertEqual(status['missing'], {**{provider: questions for provider in r.BROWSER_PROVIDERS}, 'gemini-web': questions[1:], 'google': queries})
+
+    def test_interrupted_round_is_settled_with_its_missing_queries(self):
+        import fcntl
+        day, now = date(2026, 12, 25), datetime(2026, 12, 25, 9, tzinfo=JST)
+        questions, queries = r.plan(r.ROOT, day, 7)
+        folder = r.folder_for(self.history, day, 7)
+        folder.mkdir(parents=True)
+        path = folder / 'status.json'
+        write_json(path, {'origin': ORIGIN, 'date': day.isoformat(), 'slot': 7, 'status': 'running', 'started_at': now.isoformat(), 'attempt_count': 3,
+                          'plan_version': r.plan_version_for(day), 'questions': questions, 'web_queries': queries, 'providers': ['gemini-web'],
+                          'provider_questions': {'gemini-web': questions}, 'web_provider_queries': {'google': queries}})
+        self.put_ai('gemini-web', self.rows[questions[0]], folder, context=SIGNED_IN)
+        settle = lambda: r.settle_interrupted(self.history, ORIGIN, now, private=self.history) or r.read(path)
+        # 検索が動いている間は、途中の回を終えたことにしない。
+        with (self.history / 'run.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(settle()['status'], 'running')
+        status = settle()
+        self.assertEqual((status['status'], status['missing']), ('partial', {'gemini-web': questions[1:], 'google': queries}))
+        self.assertIn(f'1/{len(questions) + len(queries)}件', status['detail'])
+        run = r.summarize(self.history, ORIGIN, day)['runs'][0]
+        self.assertEqual((run['status'], next(row['observed'] for row in run['providers'] if row['provider'] == 'gemini-web')), ('partial', 1))
+
+    def test_results_version_follows_the_content_and_not_the_count(self):
+        day = date(2026, 12, 25)
+        questions, queries = r.plan(r.ROOT, day, 7)
+        folder = r.folder_for(self.history, day, 7)
+        folder.mkdir(parents=True)
+        write_json(folder / 'status.json', {'origin': ORIGIN, 'date': day.isoformat(), 'slot': 7, 'status': 'partial', 'started_at': NOW.isoformat(),
+                                            'plan_version': r.plan_version_for(day), 'questions': questions, 'web_queries': queries, 'providers': ['gemini-web'],
+                                            'provider_questions': {'gemini-web': questions}, 'web_provider_queries': {'google': queries}})
+        version = lambda: r.summarize(self.history, ORIGIN, day)['runs'][0]['version']
+        put = lambda index, **kwargs: self.put_ai('gemini-web', self.rows[questions[index]], folder, context=SIGNED_IN, **kwargs)
+        put(0)
+        first = version()
+        self.assertEqual(version(), first)
+        put(0, hit=True)
+        corrected = version()
+        put(1)
+        added = version()
+        (folder / f'gemini-web-{questions[0]}.json').unlink()
+        swapped = version()
+        self.assertEqual(len({first, corrected, added, swapped}), 4)
+
     def test_incognito_context_requires_isolation_and_signed_out(self):
         base = {'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True, 'query_confirmed': True,
                 'language_requested': 'ja', 'region_requested': 'jp', 'personalization': 'disabled-requested'}

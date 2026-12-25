@@ -28,7 +28,7 @@ import owner_interview
 import ranking_pages
 import search_practices
 import site_text
-from release import unpublished_paths
+from release import publication as publication_state, unpublished_paths
 from publish_data import publish_data
 from monitor_common import PRIVATE, JST
 from public_checks import fetch
@@ -317,17 +317,17 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
     run_dir = HISTORY / 'improvements' / identifier
     status_file = run_dir / 'status.json'
     prior_status = owner_interview.read(status_file, {})
-    observed = daily.get('observed') if daily else None
+    version = daily.get('observation_version') if daily else None
     # 日次・各回の実行失敗は結論ではないため再実行できる。週次は段階管理（run.py）が再試行を判断する。
     if prior_status.get('status') in (*open_items.DONE, *(() if daily else ('failed',))):
-        # 反映した回は変えない。見送り・不合格の回は、後から取り直せた観測が増えたときだけ、前の判断を残して判断し直す。
-        if prior_status['status'] == 'updated' or observed is None or observed <= prior_status.get('observed', observed):
+        # 反映した回は変えない。見送り・不合格の回は、観測の版が変わったときだけ、前の判断を残して判断し直す。版のない過去の記録はやり直さない。
+        if prior_status['status'] == 'updated' or version is None or prior_status.get('observation_version', version) == version:
             return
         save(free_name(run_dir, 'previous-status.json'), prior_status)
 
     def status(state, detail, **extra):
         save(status_file, {'status': state, 'detail': detail, 'origin': origin, 'period_end': end.isoformat(),
-                          'recorded_at': datetime.now(JST).isoformat(), **({'observed': observed} if observed is not None else {}),
+                          'recorded_at': datetime.now(JST).isoformat(), **({'observation_version': version} if version is not None else {}),
                           **({'cycle_id': identifier, 'slot': slot} if slot is not None else {}), **extra})
         if not daily:
             print(detail)
@@ -415,10 +415,12 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
     # 週次の経路では、管理画面と同じく検索登録の前のページの AIO 候補を除く（日次の候補は作るときに除いてある）。
     signals = daily['signals'] if daily else registered_aio_signals(
         aio_candidates(HISTORY, end, origin), search_visibility_summary(HISTORY, origin, date.today(), ROOT)['index'], origin, end)
+    # 更新直後の待ちは、管理画面と同じく本番で確認できた日時から数える。
+    changes = [{**item, 'publication': publication_state(HISTORY, item.get('cycle_id') or item.get('period_end'), item)} for item in history]
     # 日次は、上位10ページの反映点も候補にする。検索の候補がない日も、決めた点の反映へ進める。
-    targets = (improvement_targets(analysis['opportunities'], [*signals, *daily_top_pages.signals(HISTORY, end)], history, end,
+    targets = (improvement_targets(analysis['opportunities'], [*signals, *daily_top_pages.signals(HISTORY, end)], changes, end,
                                    intro=True, unpublished=unpublished_paths(HISTORY)) if daily
-               else improvement_targets(analysis['opportunities'], signals, history, end))
+               else improvement_targets(analysis['opportunities'], signals, changes, end))
     by_recommendation = {id(target['recommendation']): target for target in targets}
     ordered = [by_recommendation[id(row)] for row in rank([target['recommendation'] for target in targets])]
     if daily:
@@ -428,17 +430,21 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
              'until': (target['recommendation'].get('waiting') or {}).get('until')} for target in ordered]})
     candidates = [target for target in ordered if target['executable']]
     if not candidates:
-        observing = [target for target in ordered if target['blocked'] == 'registration-wait']
-        if observing:
-            status('skipped', 'Google登録後の観測期間中です。同じ質問の観測を続け、本文に改善根拠が揃ってから再判定します。',
-                   candidates=[{'recommendation_id': target['id'], 'path': target['path'], 'blocked': target['blocked']} for target in observing])
-            return
+        # 見送りは、比べる集計がそろい、両方のAIで上位ページなどを分析できる回だけ確定する。
         missing = {key: len(info['missing']) + len(info['previous_missing'])
                    for key, info in analysis['scopes'].items() if key in ('overall', 'generativeAi')
                    and (info['missing'] or info['previous_missing'])}
+        undecided = daily and (daily.get('hold') or prepare_only and 'AIの判断を行わない回のため、反映の判断を待ちます。')
+        observing = [target for target in ordered if target['blocked'] == 'registration-wait']
+        if observing and not missing and not undecided:
+            status('skipped', 'Google登録後の観測期間中です。同じ質問の観測を続け、本文に改善根拠が揃ってから再判定します。',
+                   candidates=[{'recommendation_id': target['id'], 'path': target['path'], 'blocked': target['blocked']} for target in observing])
+            return
         if missing:
             detail = '検索の比較集計に未取得日があります（' + '、'.join(
                 f'{SEARCH_LABELS[key]} {count}日' for key, count in missing.items()) + '）。取得完了後に再判定します。'
+        elif undecided:
+            detail = f'いま変更できる改善候補はまだありません。{undecided}'
         else:
             detail = '検索の集計はそろっています。いま変更できる改善候補はありません。'
         waiting = [target['recommendation']['waiting']['until'] for target in ordered if target['blocked'] == 'recent']
@@ -451,7 +457,8 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
             earliest = date.fromisoformat(ga['comparison_start']) + timedelta(days=13)
             if ga.get('end', '') < earliest.isoformat():
                 detail += f'GA4の14日比較は最短で{earliest.isoformat()}終了分の取得完了後です。'
-        status('pending' if missing else 'skipped', detail)
+        status('pending' if missing or undecided else 'skipped', detail,
+               **({'pending_reason': daily['hold_reason']} if undecided and not missing and daily.get('hold_reason') else {}))
         return
     if daily:
         from search_rounds import select_improvement
@@ -667,7 +674,8 @@ def run(origin, end, *, prepare_only=False, analysis_end=None, ga_end=None, dail
         status('pending', str(error), path=path, recommendation_id=recommendation, interview_id=interview['id'],
                pending_reason=owner_interview.OWNER_CONFIRMATION, reapproval_version=interview_version)
     except AIReviewUnavailable as error:
-        status('pending', f'CodexとClaude Codeの両方の判断がそろわないため、次の回へ引き継ぎます（{str(error)[:120]}）。', path=path, recommendation_id=recommendation)
+        status('pending', f'CodexとClaude Codeの両方の判断がそろわないため、次の回へ引き継ぎます（{str(error)[:120]}）。', path=path, recommendation_id=recommendation,
+               pending_reason=open_items.AI_WAIT)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         status('failed', f'改善の検証に失敗しました（{type(error).__name__}）。記録を保持。', path=path, recommendation_id=recommendation)
         raise

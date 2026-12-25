@@ -1,7 +1,7 @@
 """検索・生成AI検索の公式資料と専門家の情報を読み、増えた文だけを両AIで判断して、自社に合う点を改善へ渡す。
 
 公式の4資料は毎日、ほかの情報源は3日に1回読む。取得と差分の確認にはAIを使わない。
-採用は、CodexとClaude Codeが別々に「採用」と判断した点だけ。対応したことは技術判断の記録（TECHNOLOGY）で確かめる。
+採用は、CodexとClaude Codeが別々に「採用」と判断した点だけ。対応したことは、技術判断の記録（TECHNOLOGY）に残した結果と根拠で確かめる。
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -47,6 +47,8 @@ CHALLENGES = ('just a moment', 'one moment', 'access denied', 'attention require
 FIELDS = {'copy': '文章の書き方・見せ方', 'site': 'タグ・構造化データ・構成', 'observe': '検索・計測のしくみ'}
 VERDICTS = {'adopt': '採用', 'covered': '対応済みの内容', 'watch': '様子を見る', 'not-applicable': '自社に合わない'}
 CLOSED = {**VERDICTS, 'disputed': '両AIの判断が一致しない', 'duplicate': '前に決めた点と同じ', 'done': '対応済み'}
+# 採用した点の対応結果。技術判断の記録の result に、この表示名で残す。
+WAITING, OWNER, UNNEEDED, VERIFIED = '対応待ち', '本人の確認', '変更不要', '本番確認済み'
 ADOPTED_RULE = ('検索の公式資料・専門家の新しい情報のうち、CodexとClaude Codeの両方が採用と判断した、文章の書き方・見せ方の指針。'
                 '自社の公開済みの事実だけを使う範囲で、無理なく合うときに従う。該当しなければ使わなくてよい。検索順位の根拠にはしない。')
 
@@ -59,7 +61,7 @@ RULES = '''  - 無料の範囲で、今の公開HPか検索・計測のしくみ
   - 題名の変更、FAQや似たページの追加、検索語の詰め込み、順位を保証する説明、他社の文言の転用は不可。
 '''
 PROPOSAL_PROMPT = ROLE + f'''目的: 検索・生成AI検索の公式資料と専門家のページに増えた文を読み、公開HPと検索・計測のしくみに反映すべき変化があるかを決める。
-DATA.updates は前回から増えた文（id、情報源、種類、本文。truncated が true のものは先頭だけ）。DATA.guide は今の指針、DATA.decided はこれまでの技術判断、DATA.past は前に決めた点、DATA.pages は公開ページの題名。
+DATA.updates は前回から増えた文（id、情報源、種類、本文）。長い文は分けてあり、part は何番目か、parts は全部の数。truncated が true のものは先頭だけ。DATA.guide は今の指針、DATA.decided はこれまでの技術判断、DATA.past は前に決めた点、DATA.pages は公開ページの題名。
 - updates: 入力の全件について、何が新しくなったかを summary（日本語100字以内）に書く。案内・広告・並べ替えだけなら「内容の変化なし」と書く。
 - points: 反映すべき点を最大{PROPOSALS}件。なければ0件でよい。何でも取り入れることが目的ではない。
 {RULES}  - DATA.guide・DATA.decided・DATA.past に既にある内容は出さない。
@@ -125,16 +127,20 @@ def _fetcher():
     return lambda url: fetch_body(url, permitted)[1:]
 
 
-def _increment(url, lines, now):
-    """増えた文を、上限まで1件にまとめる。idは内容から決め、保存の途中で止まっても同じ更新を重ねない。"""
-    text, taken = '', 0
-    for line in lines:
-        if text and len(text) + len(line) > UPDATE_TEXT:
-            break
-        text, taken = f'{text}\n{line[:UPDATE_TEXT]}'.strip(), taken + 1
-    text = redact(text)
-    return {'id': sha256(f'{url}\n{text}'.encode()).hexdigest()[:12], 'url': url, **SOURCES[url], 'found_at': now.isoformat(),
-            'text': text, 'truncated': taken < len(lines), 'tried_at': None, 'state': 'waiting'}
+def _increments(url, lines, now):
+    """増えた文をすべて、上限ごとに順番を付けて分ける。idは内容から決め、保存の途中で止まっても同じ更新を重ねない。"""
+    texts = ['']
+    for line in redact('\n'.join(lines)).splitlines():
+        for start in range(0, len(line), UPDATE_TEXT):
+            piece = line[start:start + UPDATE_TEXT]
+            if texts[-1] and len(texts[-1]) + len(piece) > UPDATE_TEXT:
+                texts.append('')
+            texts[-1] = f'{texts[-1]}\n{piece}'.strip()
+    order = lambda number: f'{number}/{len(texts)}\n' if len(texts) > 1 else ''
+    ids = [sha256(f'{url}\n{order(number)}{text}'.encode()).hexdigest()[:12] for number, text in enumerate(texts, 1)]
+    return [{'id': identifier, 'url': url, **SOURCES[url], 'found_at': now.isoformat(), 'text': text, 'tried_at': None, 'state': 'waiting',
+             **({'group': ids[0], 'part': number, 'parts': len(texts)} if len(texts) > 1 else {})}
+            for number, (identifier, text) in enumerate(zip(ids, texts), 1)]
 
 
 def refresh(history, now, fetch=None):
@@ -164,8 +170,8 @@ def refresh(history, now, fetch=None):
                    changed=digest != before['digest'] if before.get('digest') else None,
                    seen=[*marks, *[key for key in seen if key not in marks][:max(0, SEEN_LIMIT - len(marks))]])
         added = [line for key, line in marks.items() if key not in set(seen)]
-        if seen and added and (update := _increment(url, added, now))['id'] not in known:
-            data['updates'].append(update)
+        if seen and added:
+            data['updates'].extend(update for update in _increments(url, added, now) if update['id'] not in known)
     # 更新を先に残す。逆の順では、途中で止まったときに増えた文を見落とす。
     if found:
         store(_file(history, 'updates'), data)
@@ -189,10 +195,38 @@ def waiting_updates(data):
     return sorted((row for row in data['updates'] if row['state'] == 'waiting'), key=lambda row: (row['tried_at'] or '', row['found_at']))
 
 
+def judged_updates(data):
+    """判断を終えた更新。分けた更新は、全部の判断が終わったときだけ1件にまとめて返す。"""
+    waiting = {row.get('group', row['id']) for row in data['updates'] if row['state'] == 'waiting'}
+    groups = {}
+    for row in data['updates']:
+        if row['state'] == 'judged' and (group := row.get('group', row['id'])) not in waiting:
+            groups.setdefault(group, []).append(row)
+    return [{**rows[-1], 'summary': '／'.join(dict.fromkeys(row['summary'] for row in sorted(rows, key=lambda row: row.get('part', 1))))} for rows in groups.values()]
+
+
+def _outcome(point, technology):
+    """採用した点の対応結果。番号だけの記録や、確かめた内容・本番で確かめた日のない記録は、対応待ちのまま残す。"""
+    row = next((row for row in reversed(technology) if point['id'] in row.get('updates', [])), {})
+    result, evidence = row.get('result'), str(row.get('verification') or '').strip()
+    if result == OWNER:
+        return OWNER, evidence
+    try:
+        verified = date.fromisoformat(str(row.get('verifiedOn'))) >= date.fromisoformat(point['date'])
+    except ValueError:
+        verified = False
+    return (result if evidence and (result == UNNEEDED or result == VERIFIED and verified) else WAITING), evidence
+
+
 def points(history):
-    """決めた点。採用した点は、技術判断の記録に番号が残ったときだけ対応済みにする。"""
-    recorded = {identifier for row in read(TECHNOLOGY, []) for identifier in row.get('updates', [])}
-    return [{**row, 'state': 'done' if row['state'] == 'adopt' and row['id'] in recorded else row['state']} for row in _judgments(history)['points']]
+    """決めた点。採用した点は対応結果（result）と根拠（evidence）を添え、変更不要か本番確認済みの根拠があるときだけ対応済みにする。"""
+    technology, rows = read(TECHNOLOGY, []), []
+    for row in _judgments(history)['points']:
+        if row['state'] == 'adopt':
+            result, evidence = _outcome(row, technology)
+            row = {**row, 'state': 'done' if result in (UNNEEDED, VERIFIED) else 'adopt', 'result': result, 'evidence': evidence}
+        rows.append(row)
+    return rows
 
 
 def open_points(history, field=None):
@@ -248,7 +282,7 @@ def review(history, now, judge, folder, titles):
                'past': [{**{key: row[key] for key in ('id', 'topic', 'change')}, 'state': CLOSED[row['state']]} for row in past]}
     ask = lambda name, prompt, schema, **extra: judge(folder / name, prompt + json.dumps({**extra, **context}, ensure_ascii=False), schema)
     first = ask('propose', PROPOSAL_PROMPT, PROPOSAL_SCHEMA,
-                updates=[{key: row[key] for key in ('id', 'url', 'topic', 'tier', 'text', 'truncated')} for row in chosen])
+                updates=[{key: row[key] for key in ('id', 'url', 'topic', 'tier', 'text', 'part', 'parts', 'truncated') if key in row} for row in chosen])
     summaries = {name: answers_by(first[name]['updates'], 'id') for name in REVIEWERS}
     answered = {key: row for key, row in updates.items() if all(summaries[name].get(key, {}).get('summary', '').strip() for name in REVIEWERS)}
     proposals = _proposals(first, answered)
@@ -280,13 +314,14 @@ def summary(history):
     """管理画面へ渡す結果。読めていない情報源と未判断の件数も、そのまま示す。"""
     saved, data, found = read(_file(history, 'sources'), {}), _judgments(history), points(history)
     label = lambda row: {**{key: row[key] for key in ('id', 'date', 'topic', 'change', 'url', 'source', 'state')}, 'field': FIELDS[row['field']],
-                         'result': CLOSED[row['state']], 'reasons': {LABELS[name]: entry['reason'] for name, entry in row['reviewers'].items()}}
-    judged = [row for row in data['updates'] if row['state'] == 'judged']
+                         'result': row.get('result') or CLOSED[row['state']], 'evidence': row.get('evidence', ''), 'reasons': {LABELS[name]: entry['reason'] for name, entry in row['reviewers'].items()}}
+    judged = judged_updates(data)
     return {'sources': len(SOURCES), 'checked_at': max((row.get('tried_at') or '' for row in saved.values()), default='') or None,
             'read': sum(bool(row.get('read_at')) and not row.get('error') for url, row in saved.items() if url in SOURCES),
             'failed': [{'url': url, 'topic': SOURCES[url]['topic'], 'reason': row['error'], 'last_read_at': row.get('read_at')}
                        for url, row in saved.items() if url in SOURCES and row.get('error')],
             'waiting': len(waiting_updates(data)),
-            'changes': [{key: row[key] for key in ('url', 'topic', 'found_at', 'summary', 'truncated')} for row in reversed(judged[-SHOWN:])],
+            'changes': [{**{key: row[key] for key in ('url', 'topic', 'found_at', 'summary')}, 'truncated': row.get('truncated', False), 'parts': row.get('parts', 1)}
+                        for row in reversed(judged[-SHOWN:])],
             'open': [label(row) for row in found if row['state'] == 'adopt'],
             'closed': [label(row) for row in reversed([row for row in found if row['state'] != 'adopt'][-SHOWN:])]}

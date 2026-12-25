@@ -18,6 +18,8 @@ FILE = 'open-items.json'
 SYNC_FILE = 'sync.json'
 # 判断の結論が出た状態。独立した評価での不合格も結論に含める。failed と pending は結論ではない。
 DONE = ('updated', 'skipped', 'rejected')
+# 片方のAIを使えず、両方の判断を待っている状態。評価と改善の記録の pending_reason に残す。
+AI_WAIT = 'ai-unavailable'
 OWNERS = {'auto': '自動で継続', 'owner': '本人の操作待ち', 'wait': '時期・観測待ち', 'manual': '手動対応の候補'}
 WAITING = {
     'recent': ('wait', '更新直後の観測待ち', '更新翌日までの定点観測がそろい次第、自動で候補に戻す'),
@@ -75,14 +77,32 @@ def _past_rounds(now, days=2):
                 yield day, hour
 
 
+def _gaps(status):
+    """一部だけ取れた回の欠測を、媒体ごとの件数で返す。内訳を残していない過去の記録は、そのことを示す。"""
+    from insights import provider_label
+    counts = {provider: len(identifiers) for provider, identifiers in (status.get('missing') or {}).items()}
+    if not counts:
+        return {'detail': '欠測あり（内訳の記録なし）'}
+    return {'detail': f'欠測 {sum(counts.values())}件（{"、".join(f"{provider_label(name)} {count}件" for name, count in counts.items())}）', 'missing': counts}
+
+
 def _rounds(history, now):
-    """最新の回だけを再試行の対象にし、過ぎた回の未観測は欠測として返す。評価は最後に観測できた回が引き受ける。"""
+    """最新の回だけを再試行の対象にし、過ぎた回で取れなかった分は欠測として返す。評価は最後に観測できた回が引き受ける。"""
     result, missed, observed = {}, [], None
     rounds = list(_past_rounds(now))
     for index, (day, hour) in enumerate(rounds):
         status = _read(history / 'aio/intraday' / str(day) / f'{hour:02d}' / 'status.json', {})
         if status.get('status') in ('ok', 'partial'):
             observed = day, hour, status
+            if status['status'] == 'ok':
+                continue
+            gaps = _gaps(status)
+            if index == len(rounds) - 1:
+                result[f'round:{cycle_key(day, hour)}'] = entry(
+                    'wait', f'{day} {hour}時の定点検索（一部取得・欠測あり）', gaps['detail'],
+                    '取り直せる分は次の再試行で続け、次の回が始まったら欠測として終える', reason='partial', evidence_at=status.get('finished_at'))
+            else:
+                missed.append({'date': str(day), 'slot': hour, **gaps, 'detail': f'一部取得・{gaps["detail"]}。取得できなかった（終了）'})
         elif index == len(rounds) - 1:
             result[f'round:{cycle_key(day, hour)}'] = entry(
                 'auto', f'{day} {hour}時の定点検索', '観測が完了していない', '次の再試行で、未取得の検索だけを続ける',
@@ -97,7 +117,7 @@ def _rounds(history, now):
             result[f'evaluation:{cycle_key(day, hour)}'] = entry(
                 'auto', f'{day} {hour}時の結果の評価・改善判断', evaluation.get('detail') or '評価が始まっていない',
                 '次の実行で評価する。次の回が始まれば、その回の評価へ引き継ぐ',
-                reason=evaluation.get('status') or 'not-started', evidence_at=evaluation.get('finished_at') or status.get('finished_at'))
+                reason=evaluation.get('pending_reason') or evaluation.get('status') or 'not-started', evidence_at=evaluation.get('finished_at') or status.get('finished_at'))
     return result, missed
 
 
@@ -116,7 +136,7 @@ def _improvements(history, candidates):
     ids = {row.get('id') for row in candidates.get('candidates', [])}
     result = {}
     for identifier, row in latest.items():
-        if row.get('status') not in ('pending', 'failed', 'rejected'):
+        if row.get('status') not in ('pending', 'failed'):
             continue
         if (candidates.get('recorded_at') or '') > (row.get('recorded_at') or '') and identifier not in ids:
             continue
@@ -197,11 +217,11 @@ def _releases(history):
     return result
 
 
-def record_sync(history, now, synced):
-    """管理画面への同期を試した結果。どの処理から同期しても、この1件を更新する。"""
+def record_sync(history, now, synced, reason=None):
+    """管理画面への同期を試した結果。どの処理から同期しても、この1件を更新する。同期先が未設定のときは reason を unset にする。"""
     path = Path(history) / 'search-cycle' / SYNC_FILE
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    write_json(path, {'date': now.isoformat(), 'status': '成功' if synced else '失敗'})
+    write_json(path, {'date': now.isoformat(), 'status': '成功' if synced else '失敗', **({'reason': reason} if reason else {})})
 
 
 def latest_sync(history):
@@ -215,9 +235,23 @@ def latest_sync(history):
     return max(rows, key=lambda row: row['date'], default={})
 
 
+def _unjudged(day, rows):
+    """終わらなかった照合の原典が、後の日の判断にも未完了にも入らずに残っているか。"""
+    keys = lambda row, name='sources': {source['key'] for source in row.get(name) or []}
+    left, later = keys(rows[day]), [rows[name] for name in sorted(rows) if name > day]
+    if not left:
+        # 原典を残していない記録は、新しい日の1件が引き継ぐ。
+        return not later
+    for row in later:
+        left -= keys(row, 'reviewed_sources' if row.get('status') in ('ready', 'published') else 'sources')
+        if row.get('status') in DONE and row.get('source_status') == 'complete':
+            left &= keys(row)
+    return bool(left)
+
+
 def _editorials(history, now):
     """新しい発信の照合。検収済みの候補は、同じ日の同じ候補の公開確認か取り下げまで残す。
-    終わらなかった照合は、同じ原典を読み直す新しい日の1件へ引き継ぐ。"""
+    終わらなかった照合は、同じ原典を判断し直すか、後の日の1件が引き継ぐまで残す。"""
     from insights import operator_action_history
     from review_events import publication_completion
     rows = {path.parent.parent.name: _read(path, {}) for path in (history / 'search-cycle').glob('????-??-??/editorial/status.json')
@@ -225,7 +259,7 @@ def _editorials(history, now):
     actions = [row for row in operator_action_history(history, limit=None) if row.get('recommendation_id') == 'daily-publication-review']
     result = {}
     for day, row in rows.items():
-        if row.get('status') in ('pending', 'failed') and day == max(rows):
+        if row.get('status') in ('pending', 'failed') and _unjudged(day, rows):
             result[f'editorial:{day}'] = entry('auto', '新しい発信と公開ページの照合', row.get('detail') or '照合が終わっていない',
                                                '次の回で、同じ原典から照合をやり直す', reason=row['status'], evidence_at=row.get('observed_at'))
         elif row.get('status') == 'ready':
@@ -240,7 +274,10 @@ def _editorials(history, now):
 def _others(history, now):
     result = _editorials(history, now)
     latest = latest_sync(history)
-    if latest.get('status') == '失敗':
+    if latest.get('reason') == 'unset':
+        result['sync'] = entry('owner', '管理画面への反映', '同期先が未設定のため、結果を反映していない', '管理画面の同期先を設定する',
+                               reason='unset', evidence_at=latest['date'])
+    elif latest.get('status') == '失敗':
         result['sync'] = entry('auto', '管理画面への反映', '最後の反映に失敗した', '次の実行で、検索と評価を繰り返さずに反映だけをやり直す',
                                reason='failed', evidence_at=latest['date'])
     return result
@@ -277,13 +314,15 @@ def _top_pages(history, now):
 
 
 def _practices(history):
-    """検索の新しい情報のうち、両AIが採用と判断した点は、技術判断の記録に番号が残るまで残す。"""
+    """検索の新しい情報のうち、両AIが採用と判断した点は、対応結果の根拠が技術判断の記録に残るまで残す。"""
     import search_practices
     report = search_practices.summary(history)
-    result = {f'search-practice:{row["id"]}': entry(
-        'manual', f'検索の新しい情報への対応（{row["topic"]}）', row['change'],
-        '原典を読んで反映し、技術判断の記録の updates にこの番号を残す', reason='adopted', evidence_at=row['date'], source_url=row['url'])
-        for row in report['open']}
+    result = {}
+    for row in report['open']:
+        owner, action = (('owner', '本人の確認が必要。反映してよいかを決める') if row['result'] == search_practices.OWNER
+                         else ('manual', '原典を読んで反映し、技術判断の記録にこの番号・対応結果・確かめた内容を残す'))
+        result[f'search-practice:{row["id"]}'] = entry(owner, f'検索の新しい情報への対応（{row["id"]}・{row["topic"]}）', f'{row["result"]}：{row["change"]}', action,
+                                                       reason='adopted', evidence_at=row['date'], source_url=row['url'])
     if report['waiting']:
         result['search-practices:pending'] = entry(
             'auto', '検索の新しい情報の判断', f'増えた文のうち、両AIの判断が済んでいないものが{report["waiting"]}件ある',
@@ -315,7 +354,7 @@ def _resolution(history, key, now):
         day, hour = name[:10], int(name[-2:])
         if kind == 'round':
             status = _read(history / 'aio/intraday' / day / f'{hour:02d}' / 'status.json', {})
-            return 'done' if status.get('status') in ('ok', 'partial') else 'missed'
+            return {'ok': 'done', 'partial': 'partial'}.get(status.get('status'), 'missed')
         status = _read(cycle_folder(history, day, hour) / 'status.json', {})
         return 'done' if status.get('status') in DONE else 'carried'
     if kind == 'improvement':
@@ -324,7 +363,7 @@ def _resolution(history, key, now):
         if state := publication(history, latest.get('cycle_id') or latest.get('period_end'), latest):
             # 本番で確かめるまでは、公開の項目が引き継ぐ。
             return {'verified': 'done', 'waiting': 'carried'}.get(state['state'], 'withdrawn')
-        return 'done' if latest.get('status') == 'skipped' else 'withdrawn'
+        return 'done' if latest.get('status') in ('skipped', 'rejected') else 'withdrawn'
     if kind == 'release':
         row = _read(history / 'releases' / f'{name}-daily.json', {})
         return 'done' if row.get('status') == 'published' and row.get('admin_synced') else 'withdrawn'
@@ -335,7 +374,8 @@ def _resolution(history, key, now):
         return 'done' if ranking_pages.fixed(ranking_pages.summary(history, now.date()), *name.split('|')) else 'withdrawn'
     if kind == 'top-pages':
         import daily_top_pages
-        return 'done' if daily_top_pages.finished(daily_top_pages.on(history, name)) else 'missed'
+        record = daily_top_pages.on(history, name)
+        return 'short' if daily_top_pages.short(record) else 'done' if daily_top_pages.finished(record) else 'missed'
     if kind == 'top-point':
         import daily_top_pages
         state = next((point['state'] for point in daily_top_pages.points(history, now.date()) if point['id'] == name), None)
@@ -358,7 +398,7 @@ def _resolution(history, key, now):
     return 'done' if kind == 'deploy' else 'withdrawn'
 
 
-RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'missed': '欠測（後から観測しない）', 'withdrawn': '根拠または対象がなくなった'}
+RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'partial': '一部取得・欠測あり（終了）', 'short': '取得できた分で分析済み（10件に届かず）', 'missed': '欠測（後から観測しない）', 'withdrawn': '根拠または対象がなくなった'}
 
 
 def load(history):
