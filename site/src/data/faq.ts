@@ -128,9 +128,9 @@ const curatedFaqGroups = {
         id: 'fit-for-ai',
         question: '今の仕事にAIが向いているか、どう判断しますか？',
         answer: "減らしたい手間やミスを一つ決め、既存のAIを使う方法と、既存システムの機能や業務手順の見直しで改善する方法を比べます。使う人が新しい操作を覚える時間や、他の担当者の負担も含め、会社全体で業務が改善されるかを考えます。",
-        example: "入力漏れが課題なら、今の確認手順を変える方法と、AIを使う方法を比べます。",
+        example: "今のExcelで作業がスムーズに進んでいる場合は、AIを加えることでかえって手間が増えないかを確かめ、今の方法を残すこともあります。AIを使いたい方と、使うことに乗り気でない方がいる場合は、それぞれの意見を伺い、どの作業までAIを使うかを一緒に決めます。",
         sourceContext: "動画では、既存ツールの活用、新しいAIの導入、担当者の負担や会社全体の効果の判断について話しています。noteでもExcelや手書きなどを含めた手段の選び方を紹介しています。",
-        references: ['youtube-existing-or-new', 'youtube-company-wide-benefit', 'note-task-discovery-20261212'],
+        references: ['youtube-existing-or-new', 'youtube-company-wide-benefit', 'note-task-discovery-20261212', 'note-adoption-scope-20261225'],
       },
       {
         id: 'choose-ai-plan',

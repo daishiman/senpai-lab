@@ -6,6 +6,8 @@ START = date(2026, 12, 21)
 ARTICLE_NORMAL_FROM = START + timedelta(days=30)
 ARTICLE_LAST_INTENSIVE = START + timedelta(days=27)
 FIRST_WEEKLY = ARTICLE_NORMAL_FROM + timedelta(days=(-ARTICLE_NORMAL_FROM.weekday()) % 7)
+OBSERVATION_LIMIT = 3
+
 # 定点検索の回。毎日続け、終了日は設けない。
 SEARCH_HOURS = (7, 13, 19)
 # 位置指定なしのGoogle検索と、1日1回だけ確かめる質問を行う回。

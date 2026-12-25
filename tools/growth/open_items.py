@@ -13,7 +13,7 @@ import article_queue
 import connection_state
 import site_text
 from monitor_common import JST, write_json
-from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
+from operating_schedule import RETRY_TIMES, ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
 from release import CHECK_LIMIT, ENDED, publication, reading_state
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,7 +37,7 @@ WAITING = {
     'unpublished': ('auto', '前の変更の公開待ち', '公開を確かめ次第、自動で候補に戻す'),
     'registration-wait': ('wait', 'Google登録後の観測待ち', '登録確認の翌日以降に、同じ条件の観測が2回そろい次第、自動で候補に戻す'),
     'owner': ('owner', '相談ボタンの文言の見直し', '相談ボタンの文言を変えてよいかを決める'),
-    'brand-source-check': ('manual', '回答が示す出典の確認', '出典の原文と検索登録の状態を確認する'),
+    'brand-source-check': ('manual', '指名回答と公式情報を照合する', '回答に挙がった肩書や実績は、発信元の本文で確認する。出典のURLが不明なら次の回答で引用先を確認する'),
     'not-allowed': ('manual', '自動改善の対象外ページ', '裏付けのある不足があれば手動で改善する'),
 }
 KINDS = {'weekly-article': '読みもの', 'site': 'サイトの公開内容', 'daily-copy': '公開ページの改善'}
@@ -63,7 +63,23 @@ def entry(owner, title, detail, next_action, *, reason=None, evidence_at=None, r
             'evidence_at': evidence_at, 'resume_when': resume_when, **extra}
 
 
+def _chrome_reconnected(history, checked_at, now):
+    # 台帳が他の端末のものなら、この端末の応答を使わない。応答は取得成功の証明にはしない。
+    from monitor_common import PRIVATE
+    import chrome_observation as bridge
+    if Path(history).resolve() != (PRIVATE / 'daily-site/knowledge/local').resolve():
+        return False
+    folder = PRIVATE / 'chrome-observation'
+    pulse = _read(folder / 'heartbeat.json', {})
+    seen = pulse.get('at')
+    checked = connection_state.moment(checked_at)
+    return (checked is not None and isinstance(seen, (int, float)) and checked.timestamp() < seen
+            and 0 <= now.timestamp() - seen <= 75 and isinstance(pulse.get('build'), str) and pulse['build'] != ''
+            and bridge.required_build(folder) == pulse['build'])
+
+
 def _connections(history, now):
+    from insights import provider_label
     from search_rounds import BROWSER_PROVIDERS, WEB_DIRECT_PROVIDERS
     result = {}
     rows = connection_state.load(history)
@@ -78,11 +94,27 @@ def _connections(history, now):
         probe = connection_state.moment(row.get('next_probe_at'))
         if probe and probe <= now:
             probe = connection_state.next_probe(now, row.get('reason_code'), provider)
+        if provider == 'grok-web' and row.get('reason_code') == 'quota':
+            action = 'この回のGrokは欠測のまま保留し、他の媒体で確認を続けます。次の定点で利用枠を再確認します'
         result[f'connection:{provider}'] = entry(
-            'owner' if action else 'wait' if row.get('reason_code') == 'quota' else 'auto',
-            f'{provider} の観測', f'{row.get("reason") or "未取得"}（{row.get("observed", 0)}/{row.get("planned", 0)}件）',
+            'wait' if row.get('reason_code') == 'quota' else 'owner' if action else 'auto',
+            f'{provider_label(provider)} の観測', f'{row.get("reason") or "未取得"}（{row.get("observed", 0)}/{row.get("planned", 0)}件）',
             action or '次の定点検索で、もう一度確かめる', reason=row.get('reason_code'), evidence_at=row.get('checked_at'),
             resume_when=probe.isoformat() if probe else None, provider=provider)
+    # 同時に切れた接続は1操作で復旧できる。別の回やログイン待ちは混ぜない。
+    offline = [row for row in result.values() if row['reason_code'] == 'chrome-unavailable']
+    if len(offline) > 1 and len({row['evidence_at'] for row in offline}) == 1:
+        for row in offline:
+            del result[f'connection:{row["provider"]}']
+        names = '、'.join(provider_label(row['provider']) for row in offline)
+        action = next((row['next_action'] for row in offline if 'chrome://extensions' in row['next_action']), offline[0]['next_action'])
+        recovered = _chrome_reconnected(history, offline[0]['evidence_at'], now)
+        result['connection:work-chrome'] = entry(
+            'wait' if recovered else 'owner', '仕事用Chromeの復旧確認' if recovered else '仕事用Chromeの接続を確認する',
+            f'拡張機能が再接続しました。検索結果の取得待ちです（{names}）。' if recovered else f'検索用の拡張機能から応答がありません（{names}）。',
+            '次の検索で、各媒体の回答と出典を確かめる' if recovered else action,
+            reason='chrome-reconnected' if recovered else 'chrome-unavailable', evidence_at=offline[0]['evidence_at'],
+            resume_when=min((row['resume_when'] for row in offline if row['resume_when']), default=None))
     return result
 
 
@@ -160,13 +192,28 @@ def _rounds(history, now, updated_at=None):
         if status.get('status') in OBSERVED:
             if status['status'] == 'ok':
                 continue
+            if 'missing' not in status and status.get('provider_questions') and status.get('web_provider_queries'):
+                # 旧版には内訳が無い。保存した実物を同じ検索条件で検査し、元の記録は変えない。
+                from search_rounds import missing_queries, questions, web_catalog, folder_for
+                status = {**status, 'missing': missing_queries(folder_for(Path(history), day, hour), status, questions(ROOT), web_catalog(ROOT))}
             gaps = _gaps(status)
+            plan = {**(status.get('provider_questions') or {}), **(status.get('web_provider_queries') or {})}
+            planned = {name: len(ids) for name, ids in plan.items() if isinstance(ids, list) and ids}
+            empty = bool(planned) and planned == gaps.get('missing')
+            label = '一部取得・欠測あり' if gaps.get('missing') else '欠測あり'
+            if empty:
+                label = '全件未取得'
             if index == len(rounds) - 1:
+                scheduled = any((now.hour, now.minute) < retry for retry in RETRY_TIMES)
+                if scheduled and connection_state.retry_available(status):
+                    action = '取り直せる分は次の再試行で続け、次の回が始まったら欠測として終える'
+                else:
+                    action = 'この回の再試行は終了。取得できなかった分は欠測として残し、次の定点で新たに検索する'
                 result[f'round:{cycle_key(day, hour)}'] = entry(
-                    'wait', f'{day} {hour}時の定点検索（一部取得・欠測あり）', gaps['detail'],
-                    '取り直せる分は次の再試行で続け、次の回が始まったら欠測として終える', reason='partial', evidence_at=status.get('finished_at'))
+                    'wait', f'{day} {hour}時の定点検索（{label}）', gaps['detail'], action,
+                    reason='partial', evidence_at=status.get('finished_at'))
             else:
-                missed.append({'date': str(day), 'slot': hour, **gaps, 'detail': f'一部取得・{gaps["detail"]}。取得できなかった（終了）'})
+                missed.append({'date': str(day), 'slot': hour, **gaps, 'detail': f'{label}。{gaps["detail"]}。取得できなかった（終了）'})
         elif index == len(rounds) - 1:
             result[f'round:{cycle_key(day, hour)}'] = entry(
                 'auto', f'{day} {hour}時の定点検索', '観測が完了していない', '次の再試行で、未取得の検索だけを続ける',
@@ -605,9 +652,18 @@ def _editorials(history, now):
                                                    f'{"翌日の照合" if rejected else "次の回"}で、同じ原典から照合をやり直す', reason=row['status'], evidence_at=row.get('observed_at'))
             tracked |= left
         elif day == latest and row.get('source_status', 'complete') != 'complete':
-            # 読めた分の判断が終わっても、読めなかった発信は残っている。
-            result['editorial-sources:unread'] = entry('auto', '新しい発信の取得', '一部の発信を取得できていない。取得できた分の判断は終わっている',
-                                                       '次の回で、発信をもう一度取得して照合する', reason=row['source_status'], evidence_at=row.get('observed_at'))
+            # 原典の再取得によって、検収済みの編集候補を上書きしない。照合待ちと取得待ちを区別する。
+            snapshot = _read(Path(history) / 'search-cycle' / day / 'editorial/snapshot.json', {})
+            captured = connection_state.moment(snapshot.get('observed_at'))
+            judged = connection_state.moment(row.get('observed_at'))
+            if snapshot.get('status') == 'complete' and snapshot.get('sources') and captured and judged and judged < captured <= now:
+                result['editorial-sources:unread'] = entry(
+                    'auto', '再取得した発信の照合', '公式フィードと対象の公開本文を取得しました。',
+                    '次の編集で、追加・更新された発信を照合する', reason='recovered', evidence_at=snapshot['observed_at'])
+            else:
+                # 読めた分の判断が終わっても、読めなかった発信は残っている。
+                result['editorial-sources:unread'] = entry('auto', '新しい発信の取得', '一部の発信を取得できていない。取得できた分の判断は終わっている',
+                                                           '次の回で、発信をもう一度取得して照合する', reason=row['source_status'], evidence_at=row.get('observed_at'))
         if row.get('status') == 'ready' and not editorial_closed(history, day, row, actions):
             owner, action = (('auto', '次の回で補足文を作り、別のAIの評価に合格したら公開する') if _is_supplement(row)
                              else ('owner', '新しい質問をFAQに載せてよいかを決める') if (row.get('proposal') or {}).get('decision') == 'new_faq'
