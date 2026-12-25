@@ -34,6 +34,23 @@ def web_catalog(root=ROOT):
     return catalog
 
 
+def trouble_web(data, catalog, pair_count):
+    """企業が困りごとをそのまま入力する検索語。1回の語数を保つため、開始日から企業向けの組を減らした枠で巡回する。"""
+    trouble = data['troubleWeb']
+    terms = trouble['terms']
+    if (not isinstance(terms, list) or not terms or len(set(terms)) != len(terms)
+            or type(trouble['perRound']) is not int or not 1 <= trouble['perRound'] <= len(terms)
+            or type(trouble['businessPairsPerRound']) is not int or not 1 <= trouble['businessPairsPerRound'] <= pair_count):
+        raise ValueError('困りごとの検索語の巡回設定を確認してください')
+    for identifier in terms:
+        row = catalog.get(identifier)
+        if row is None or not any(row['検索語'] in cluster['queries'] and row['照合先'] in (cluster['primaryPath'], *cluster['relatedPaths'])
+                                  for cluster in data['clusters']):
+            raise ValueError(f'困りごとの検索語と検索意図の対応がありません: {identifier}')
+    return {'startOn': date.fromisoformat(trouble['startOn']), 'perRound': trouble['perRound'],
+            'businessPairsPerRound': trouble['businessPairsPerRound'], 'terms': tuple(terms)}
+
+
 def ranking_goals(root=ROOT):
     """本人指定の最上位目標を、既存の観測IDと原検索語で識別する。"""
     data = json.loads((root / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))
@@ -65,11 +82,15 @@ def ranking_goals(root=ROOT):
                      for identifier, frequency in cluster.get('focus', {}).get('web', {}).items() if frequency == 'business'}
     if not business_only <= set(business_ids):
         raise ValueError('企業向け検索語が観測計画に含まれていません')
-    evaluation = list(dict.fromkeys([*secondary, *business_ids]))
+    trouble = trouble_web(data, catalog, len(pairs))
+    if set(trouble['terms']) & (focused | set(identifiers)):
+        raise ValueError('困りごとの検索語が重点の検索語と重複しています')
+    evaluation = list(dict.fromkeys([*secondary, *business_ids, *trouble['terms']]))
     return {'web': [{'id': identifier, 'query': catalog[identifier]['検索語']} for identifier in identifiers],
             'secondaryWeb': secondary, 'evaluationWeb': [identifier for identifier in evaluation if identifier not in identifiers],
             'businessWeb': {'startOn': date.fromisoformat(business['startOn']), 'fixed': business_fixed,
                             'rotationPairs': pairs, 'pairsPerRound': pairs_per_round, 'only': business_only},
+            'troubleWeb': trouble,
             'startOn': date.fromisoformat(goals['startOn']), 'stableDays': goals['stableDays']}
 
 
@@ -116,6 +137,7 @@ RANKING_GOALS = ranking_goals()
 RANKING_WEB_IDS = tuple(row['id'] for row in RANKING_GOALS['web'])
 SECONDARY_WEB_IDS = tuple(RANKING_GOALS['secondaryWeb'])
 BUSINESS_WEB = RANKING_GOALS['businessWeb']
+TROUBLE_WEB = RANKING_GOALS['troubleWeb']
 RANKING_QUESTION_IDS = frozenset(web_catalog()[identifier]['対応AI質問ID'] for identifier in RANKING_WEB_IDS)
 FOCUSED_WEB_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['web'])
 FOCUSED_QUESTION_IDS = frozenset(identifier for cluster in PRIORITY_INTENTS for identifier in cluster['focus']['ai'])
@@ -128,7 +150,10 @@ QUALITY_QUESTION_IDS = ('Q101', 'Q106', 'Q109', 'Q309')
 QUALITY_START = date(2026, 12, 21)
 TOPIC_WEB_IDS = frozenset(f'S{i:03}' for i in range(147, 182))
 REGIONAL_WEB_IDS = BUYER_WEB_IDS | REFERENCE_WEB_IDS
-MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS
+TROUBLE_WEB_IDS = frozenset(TROUBLE_WEB['terms'])
+MONITORED_WEB_IDS = REGIONAL_WEB_IDS | TOPIC_WEB_IDS | TROUBLE_WEB_IDS
+# 相談先を探す人の検索語。掲載されなければ改善候補にする。
+IMPROVEMENT_WEB_IDS = BUYER_WEB_IDS | TROUBLE_WEB_IDS
 REGIONAL_QUESTION_IDS = BUYER_QUESTION_IDS | FOCUSED_QUESTION_IDS
 MONITORED_QUESTION_IDS = REGIONAL_QUESTION_IDS | TOPIC_QUESTION_IDS | set(QUALITY_QUESTION_IDS)
 PLAN_VERSION = 'akashi-hyogo-case-focus-20261221'
@@ -252,10 +277,14 @@ def plan(root, day, hour):
     if day >= BUSINESS_WEB['startOn']:
         # 固定の自動化2語に加え、同じ業務目的の明石・兵庫の語を毎回指定数確認する。
         pairs = BUSINESS_WEB['rotationPairs']
-        count = BUSINESS_WEB['pairsPerRound']
+        count = TROUBLE_WEB['businessPairsPerRound'] if day >= TROUBLE_WEB['startOn'] else BUSINESS_WEB['pairsPerRound']
         offset = rotation_offset(len(pairs), count, day, hour, web=True)
         rotated = [identifier for step in range(count) for identifier in pairs[(offset + step) % len(pairs)]]
         web = list(dict.fromkeys([*web, *BUSINESS_WEB['fixed'], *rotated]))
+    if day >= TROUBLE_WEB['startOn']:
+        terms, count = TROUBLE_WEB['terms'], TROUBLE_WEB['perRound']
+        offset = rotation_offset(len(terms), count, day, hour, web=True)
+        web = list(dict.fromkeys([*web, *(terms[(offset + step) % len(terms)] for step in range(count))]))
     return ai, web
 
 
@@ -264,7 +293,7 @@ def slot(now):
 
 
 def plan_version_for(day):
-    # Googleの2条件を回ごとに分けたことでは版を変えない。AIのログイン状態を媒体ごとに決めて記録し始めた日は、版を分ける。
+    # Googleの2条件を回ごとに分けたことと、巡回する検索語を入れ替えたことでは版を変えない（語ごとの観測条件は同じため）。AIのログイン状態を媒体ごとに決めて記録し始めた日は、版を分ける。
     reduced = len(search_hours(day)) == 1
     if day >= BRAND_DAILY_START:
         version = BRAND_DAILY_PLAN_VERSION if reduced else QUALITY_PLAN_VERSION + '-brand-service'
@@ -911,7 +940,7 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                        'position_kind': 'retrieved-link-order', 'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
                        'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed'),
                        'search_context': record.get('search_context') if provider in WEB_DIRECT_PROVIDERS else None,
-                       'buyer_query': sid in BUYER_WEB_IDS, 'web_sources': web_review['source_urls'], 'web_observation_id': web_review['observation_id']}
+                       'buyer_query': sid in IMPROVEMENT_WEB_IDS, 'web_sources': web_review['source_urls'], 'web_observation_id': web_review['observation_id']}
 
 
 def regional_gsc_positions(history, origin, day):
@@ -1056,7 +1085,7 @@ def summarize(history, origin, day, root=ROOT):
 def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
     """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。"""
     records = [row for row in observations(history, origin, day, root, days=7, current_plan_only=True)
-               if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else BUYER_WEB_IDS)
+               if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else IMPROVEMENT_WEB_IDS)
                and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context')))]
     registered = [row for row in records if (started := ready.get(origin + row['path'])) and row['at'] >= started and row['date'] <= day.isoformat()]
     candidates = []
