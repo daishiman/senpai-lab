@@ -1,5 +1,5 @@
 import copy
-from datetime import date
+from datetime import date, datetime
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import brand_service_review as review
+from monitor_common import JST
 from public_source import SourceRetry, SourceUnavailable
 
 
@@ -20,6 +21,9 @@ class BrandReviewTest(unittest.TestCase):
     def setUp(self):
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # 評価・照合の時刻。実行した日によって、観測・公開との前後が変わらないようにする。
+        self.clock = self.enterContext(patch.object(review, 'datetime', wraps=datetime)).now
+        self.clock.return_value = datetime(2026, 12, 21, 20, tzinfo=JST)
         self.root = Path(self.tmp.name)
         self.history = self.root / 'history'
         config = self.root / 'site/src/data/site.json'
@@ -141,18 +145,33 @@ class BrandReviewTest(unittest.TestCase):
         self.checks[2].update(status='missing', answer_quote='', public_status='gap', public_quote='', improvement='提供範囲を明記', path=path)
         review.review_day(self.root, self.history, ORIGIN, past, [self.record], lambda *_: self.both(), load_reference=lambda *_: self.reference)
         own = recommendation_id({'scope': 'aio', 'path': path, 'purpose': 'brand-description'})
-        item, release = self.history / 'improvements/2027-01-01-07/status.json', self.history / 'releases/2027-01-01-07-daily.json'
+        # 回答は13時、評価は20時。
+        answered, judged, after = (f'2026-12-21T{hour}:00:00+09:00' for hour in (13, 20, 21))
+        report = review.read_report(self.history, past)
+        self.assertEqual((report['rows'][0]['observed_at'], report['reviewed_at']), (answered, judged))
+        seen = {'observation_id': self.observation['observation_id'], 'basis_version': report['basis_version'], 'field': 'workflows'}
+        item, release = self.history / 'improvements/2026-12-21-19/status.json', self.history / 'releases/2026-12-21-19-daily.json'
         for place in (item, release):
             place.parent.mkdir(parents=True)
         # (改善の記録, 公開の終わり方, 候補に残るか)
         cases = {'見送り': (dict(status='skipped'), None, False), '不合格': (dict(status='rejected'), None, False), '公開を始めた': (dict(status='updated'), None, False),
                  '公開せずに終了': (dict(status='updated'), 'pull_request_closed', True), '処理の失敗': (dict(status='failed'), None, True),
-                 '回答より前の見送り': (dict(status='skipped', recorded_at='2026-12-19T08:00:00+09:00'), None, True),
+                 '回答より前の見送り': (dict(status='skipped', recorded_at='2026-12-21T12:59:59+09:00'), None, True),
+                 '回答と同時刻の見送り': (dict(status='skipped', recorded_at=answered), None, True),
+                 '回答の直後の見送り': (dict(status='skipped', recorded_at='2026-12-21T13:00:01+09:00'), None, False),
+                 'この説明不足を見た見送り': (dict(status='skipped', finding_ids=[seen]), None, False),
+                 'この説明不足を見た公開': (dict(status='updated', finding_ids=[seen], recorded_at=judged), None, False),
+                 '別の回答だけを見た見送り': (dict(status='skipped', finding_ids=[{**seen, 'observation_id': 'x'}]), None, True),
+                 '別の項目だけを見た不合格': (dict(status='rejected', finding_ids=[{**seen, 'field': 'training'}]), None, True),
+                 '別の基準の評価を見た見送り': (dict(status='skipped', finding_ids=[{**seen, 'basis_version': 'x'}]), None, True),
+                 '別の回答だけを見て、評価より前に公開': (dict(status='updated', finding_ids=[{**seen, 'observation_id': 'x'}], recorded_at='2026-12-21T19:59:59+09:00'), None, True),
                  '別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1'), None, False),
+                 '評価より前に、別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1', recorded_at='2026-12-21T19:59:59+09:00'), None, True),
+                 '評価と同時刻に、別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1', recorded_at=judged), None, True),
                  '別の施策の見送り': (dict(status='skipped', recommendation_id='ctr-1'), None, True)}
         for name, (fields, ended, stays) in cases.items():
             with self.subTest(name):
-                review.write_json(item, {'recommendation_id': own, 'path': path, 'recorded_at': '2027-01-01T08:00:00+09:00', **fields})
+                review.write_json(item, {'recommendation_id': own, 'path': path, 'recorded_at': after, **fields})
                 review.write_json(release, {'status': 'submitted', **({'resolution': {'status': ended}} if ended else {})})
                 self.assertEqual(bool(review.candidates(self.history, DAY, [], self.root)), stays)
 

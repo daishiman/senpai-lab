@@ -1049,6 +1049,40 @@ class SearchRoundsTest(unittest.TestCase):
         swapped = version()
         self.assertEqual(len({first, corrected, added, swapped}), 4)
 
+    def test_a_record_of_unexpected_shape_is_missing_and_the_others_are_counted(self):
+        day = date(2026, 12, 23)
+        folder = r.folder_for(self.history, day, 7)
+        folder.mkdir(parents=True)
+        write_json(folder / 'status.json', {'origin': ORIGIN, 'date': day.isoformat(), 'slot': 7, 'status': 'partial', 'started_at': NOW.isoformat(), 'plan_version': 'old',
+                                            'questions': ['Q265', 'Q223'], 'providers': ['gemini-web'], 'web_queries': ['S041', 'S042'], 'web_provider_queries': {'web': ['S041', 'S042']}})
+        web = lambda sid: r.web_result(sid, self.web[sid]['検索語'], 'web', [{'title': 'A社', 'url': 'https://a.example/'}], ORIGIN, NOW.isoformat())
+        for identifier in ('Q265', 'Q223'):
+            self.put_ai('gemini-web', self.rows[identifier], folder)
+        for sid in ('S041', 'S042'):
+            write_json(folder / f'web-{sid}.json', web(sid))
+        def counted():
+            run = r.summarize(self.history, ORIGIN, day)['runs'][0]
+            self.assertEqual(r.daily_candidates(self.history, ORIGIN, day, {}, {}), [])
+            return {row['provider']: (row['planned'], row['observed'], row['hits']) for row in run['providers']}
+        self.assertEqual(counted(), {'gemini-web': (2, 2, 0), 'web': (2, 2, 0)})
+        good, answer = web('S041'), r.read(folder / 'gemini-web-Q265.json')
+        shapes = {'配列': ([1], ['x']), '文字列': ('x', 'x'), '検索語が空': ({**good, 'query': ' '}, {**answer, '質問': ''}),
+                  '検索語が文字列でない': ({**good, 'query': ['x']}, {**answer, '質問': 1}), '条件の形が違う': ({**good, 'search_context': 'x'}, {**answer, 'search_context': ['x']}),
+                  '日時・結果の形が違う': ({**good, 'results': [{'title': 'A社'}, 'x']}, {**answer, '取得終了': 1})}
+        for name, (searched, answered) in shapes.items():
+            with self.subTest(name):
+                write_json(folder / 'web-S041.json', searched)
+                write_json(folder / 'gemini-web-Q265.json', answered)
+                # 欠測として残し、掲載0件には数えない。未取得の一覧とも同じ結論にする。
+                self.assertEqual(counted(), {'gemini-web': (2, 1, 0), 'web': (2, 1, 0)})
+                self.assertIsNone(r.observed_web_record(folder / 'web-S041.json', self.web['S041']))
+                self.assertFalse(r.observed_ai_record(folder / 'gemini-web-Q265.json', self.rows['Q265']))
+        # 回の記録の形が違うときは、その回だけを除く。
+        broken = r.folder_for(self.history, day, 13)
+        broken.mkdir(parents=True)
+        write_json(broken / 'status.json', ['x'])
+        self.assertEqual(len(r.summarize(self.history, ORIGIN, day)['runs']), 1)
+
     def test_results_version_follows_the_answer_and_listing_but_not_later_reviews(self):
         day = date(2026, 12, 23)
         folder = r.folder_for(self.history, day, 7)

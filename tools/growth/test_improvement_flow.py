@@ -246,6 +246,40 @@ class ImprovementFlowTest(unittest.TestCase):
         self.assertEqual(publish.call_args.args[2][self.path]['intro'],intro)
         self.assertTrue((self.status_file.parent/'selection.json').is_file())
 
+    def test_a_skip_closes_only_the_brand_gaps_it_was_given(self):
+        import brand_service_review as review
+        question = {'AI': 'codex', '質問ID': 'Q101', '質問': 'SenpAI Labの支援内容は？', '回答': self.quote, '取得状態': '取得成功', '検索状態': '確認済み'}
+        reference = {'pages': {path: {'text': self.quote, 'url': self.origin + path} for path in review.PATHS}, 'facts': {}}
+        def judge(day, *fields):
+            """day の回答を、12月13日に評価する。fields の項目だけに、同じページの説明不足がある。"""
+            record = {**question, '取得終了': f'2026-12-{day}T07:05:00+09:00'}
+            checks = [{'field': field, 'status': 'correct', 'answer_quote': self.quote, 'path': self.path, 'public_status': 'clear', 'public_quote': self.quote, 'reason': '一致', 'improvement': ''}
+                      | ({'status': 'missing', 'answer_quote': '', 'public_status': 'gap', 'public_quote': '', 'improvement': '提供範囲を明記'} if field in fields else {})
+                      for field in review.FIELDS]
+            answer = {'results': [{'observation_id': review.record_for_review(record, self.origin)['observation_id'], 'checks': checks}]}
+            result = review.review_day(self.root, self.history, self.origin, date(2026, 12, day), [record], lambda *_: {'codex': answer, 'claude': answer}, load_reference=lambda *_: reference)
+            self.assertEqual(result['status'], 'reviewed')
+        def found():
+            self.signals = review.candidates(self.history, self.end, [], self.root)
+            return [(seen['observed_on'], [check['field'] for check in row['brand_description_findings']]) for row in self.signals for seen in row['observations']]
+        self.enabled()
+        self.analysis['opportunities'] = []
+        with patch.object(review, 'datetime', wraps=datetime) as reviewed, patch.object(improve, 'datetime', wraps=datetime) as decided, patch('improve.publish_data') as publish:
+            for hour, day, fields in ((7, 10, ['workflows', 'training']), (13, 11, ['identity'])):
+                reviewed.now.return_value = datetime(2026, 12, 13, hour, 10, tzinfo=JST)
+                decided.now.return_value = datetime(2026, 12, 13, hour, 20, tzinfo=JST)
+                judge(day, *fields)
+                # 先の見送りより前の回答でも、その判断が見ていない説明不足は次の判断へ渡す。
+                self.assertEqual(found(), [(f'2026-12-{day}', fields)])
+                self.ai = unittest.mock.Mock(side_effect=[{**self.proposal, 'decision': 'skip', 'reason': '本文に説明がある'}, self.agreed])
+                self.status_file = self.history / f'improvements/2026-12-13-{hour:02d}/status.json'
+                improve.run(self.origin, self.end, daily={'analysis': self.analysis, 'signals': self.signals, 'settings': {'subscription_only': True}, 'generator': self.ai, 'slot': hour})
+                self.assertEqual(self.status(), 'skipped')
+                self.assertEqual(len(self.context(self.ai.call_args_list[0].args[1])['brand_description_findings']), len(fields))
+                # 見送った説明不足は、次の回の候補に出さない。
+                self.assertEqual(found(), [])
+        publish.assert_not_called()
+
     def test_daily_generation_receives_only_fitting_differences_of_the_page(self):
         gaps=[{'feature':'検索用の説明文に対象者がある','support':self.quote,'changes':['対象者を示す']}]
         for found in (gaps,[]):

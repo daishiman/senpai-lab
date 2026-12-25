@@ -19,7 +19,7 @@ from knowledge import save
 from monitor_common import JST, write_json
 from aio_observations import free_name
 from search_rounds import (settings, round_capture, summarize, daily_candidates, aggregate_metrics,
-                           allowed, read, round_records, observations, results_version)
+                           allowed, read, round_records, saved_record, observations, results_version)
 from ai_review import AIReviewUnavailable, AIReviewExecutionError, subscription_env
 from search_visibility import summary as visibility_summary
 import brand_service_review
@@ -558,8 +558,8 @@ def evaluate_service_answers(root, history, origin, now, config):
         for folder, status in chosen:
             for provider, qids in status.get('provider_questions', {name: status.get('questions', []) for name in status.get('providers', [])}).items():
                 if identifier in qids:
-                    record = read(folder / f'{provider}-{identifier}.json')
-                    if isinstance(record, dict) and record.get('AI') == provider and record.get('質問') == questions(root)[identifier]['質問']:
+                    record = saved_record(folder / f'{provider}-{identifier}.json', web=False)
+                    if record and record.get('AI') == provider and record.get('質問') == questions(root)[identifier]['質問']:
                         records.append(record)
         return records
 

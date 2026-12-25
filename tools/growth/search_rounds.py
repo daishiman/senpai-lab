@@ -205,6 +205,19 @@ def read(path, default=None):
         return default
 
 
+def saved_record(path, *, web):
+    """保存済みの検索1件を読む。辞書でない、質問文・検索語が空など形が違うものは、記録なし（欠測）としてNoneを返す。"""
+    record = read(path)
+    required = ('query_id', 'query', 'observed_at') if web else ('質問ID', '質問')
+    if (not isinstance(record, dict) or not all(isinstance(record.get(key), str) and record[key].strip() for key in required)
+            or not isinstance(record.get('search_context') or {}, dict) or not isinstance(record.get('取得終了') or '', str)):
+        return None
+    if web and not (isinstance(record.get('results'), list) and all(
+            isinstance(item, dict) and isinstance(item.get('url'), str) and isinstance(item.get('title') or '', str) for item in record['results'])):
+        return None
+    return record
+
+
 def settings(private=PRIVATE):
     data = read(private / CONFIG, {})
     return data if isinstance(data, dict) else {}
@@ -404,7 +417,8 @@ def requires_session_proof(folder):
 def observed_ai_record(path, row):
     """質問と条件が一致し、回答を取得できた保存済み観測か。"""
     provider = path.stem.removesuffix(f"-{row['質問ID']}")
-    return reusable(path, row) and (not requires_session_proof(path.parent) or ai_context_ok(provider, (read(path, {}) or {}).get('search_context')))
+    record = saved_record(path, web=False)
+    return record is not None and reusable(path, row) and (not requires_session_proof(path.parent) or ai_context_ok(provider, record.get('search_context')))
 
 
 def current_condition(row, day):
@@ -487,24 +501,26 @@ def valid_web_context(context, provider, folder):
 
 
 def observed_web_record(path, row):
-    """検索語とIDが一致し、結果を取得できた保存済み観測だけを使う。"""
-    record = read(path, {})
+    """IDと検索語（row にあるとき）が一致し、結果を取得できた保存済み観測だけを使う。"""
+    record = saved_record(path, web=True)
+    if record is None:
+        return None
     is_bing = path.name.startswith('bing-')
-    record_bing = isinstance(record, dict) and record.get('provider') in ('bing', 'Bing通常検索（ブラウザ実画面）')
+    record_bing = record.get('provider') in ('bing', 'Bing通常検索（ブラウザ実画面）')
     if is_bing != record_bing:
         return None
     provider = path.stem.rsplit('-', 1)[0]
-    if provider == 'google-local' and (not isinstance(record, dict) or record.get('provider') != 'google-local'):
+    if provider == 'google-local' and record.get('provider') != 'google-local':
         return None
-    if provider in WEB_DIRECT_PROVIDERS and not valid_web_context(record.get('search_context') if isinstance(record, dict) else None, provider, path.parent):
+    if provider in WEB_DIRECT_PROVIDERS and not valid_web_context(record.get('search_context'), provider, path.parent):
         return None
-    if (isinstance(record, dict) and record.get('status') == 'observed'
-            and record.get('query_id') == row['検索ID'] and record.get('query') == row['検索語']
-            and record.get('results') and record.get('observed_at')
+    if (record.get('status') == 'observed'
+            and record['query_id'] == row['検索ID'] and record['query'] == row.get('検索語', record['query'])
+            and record['results']
             # 題名がすべて空のBingの記録は、結果が画面に表示されていない（2026-12-23・24）。掲載なしの根拠にしない。
-            and (not is_bing or any(isinstance(item, dict) and str(item.get('title') or '').strip() for item in record['results']))
+            and (not is_bing or any((item.get('title') or '').strip() for item in record['results']))
             and (record.get('official_link_observed') is True
-                 or not any(isinstance(item, dict) and unresolved_link(item.get('url')) for item in record['results']))):
+                 or not any(unresolved_link(item['url']) for item in record['results']))):
         return record
     return None
 
@@ -830,7 +846,7 @@ def round_records(history, origin, day, *, days=7):
     start = day - timedelta(days=days-1)
     for path in sorted((history / 'aio/intraday').glob('*/*/status.json')):
         status = read(path, {}) or {}
-        if status.get('origin') != origin or not start.isoformat() <= status.get('date', '') <= day.isoformat():
+        if not isinstance(status, dict) or status.get('origin') != origin or not start.isoformat() <= status.get('date', '') <= day.isoformat():
             continue
         yield path.parent, status
 
@@ -893,8 +909,8 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                 path = folder / f'{provider}-{qid}.json'
                 if qid not in qs and not recorded:
                     continue
-                record = read(path)
-                if not isinstance(record, dict) or record.get('質問ID') != qid or not recorded and record.get('質問') != qs[qid]['質問']:
+                record = saved_record(path, web=False)
+                if record is None or record.get('質問ID') != qid or not recorded and record.get('質問') != qs[qid]['質問']:
                     continue
                 if (provider == 'copilot-web') != (record.get('AI') == 'copilot-web'):
                     continue
@@ -917,7 +933,7 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
         for provider, identifiers in status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')}).items():
             for sid in identifiers:
                 path = folder / f'{provider}-{sid}.json'
-                row = {'検索ID': sid, '検索語': (read(path, {}) or {}).get('query')} if recorded else ws.get(sid)
+                row = {'検索ID': sid} if recorded else ws.get(sid)
                 record = observed_web_record(path, row) if row else None
                 if record is None:
                     continue
@@ -932,7 +948,7 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                        'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record['observed_at'],
                        'hit': bool(urls), 'target_hit': target_hit,
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
-                       'position_kind': 'retrieved-link-order', 'official_urls': urls[:8], 'leading': [row['title'] for row in record.get('results', [])[:3]],
+                       'position_kind': 'retrieved-link-order', 'official_urls': urls[:8], 'leading': [row.get('title', '') for row in record.get('results', [])[:3]],
                        'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed'),
                        'search_context': record.get('search_context') if provider in WEB_DIRECT_PROVIDERS else None,
                        'buyer_query': sid in IMPROVEMENT_WEB_IDS, 'web_sources': web_review['source_urls'], 'web_observation_id': web_review['observation_id']}
