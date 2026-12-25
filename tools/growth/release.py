@@ -42,14 +42,21 @@ def daily_file(record):
     return file
 
 
-def require_reviewed_text(root, history, identifier, file, base, text):
-    """site.json は、base との違いが、その回に検収した1つの文だけのときに限って公開する。"""
-    if file != SITE_FILE:
-        return
+def approval_of(item):
+    """検収した変更と、それを許した承認の版。"""
+    return {key: item[key] for key in ('interview_id', 'interview_version', 'output_version') if item.get(key)}
+
+
+def require_reviewed_text(root, history, identifier, file, base, text, authorizations=None):
+    """その回に検収した版・対象・承認と、公開する内容がすべて一致し、確認なしで公開してよい変更のときに限って通す。"""
     item = _record(history / 'improvements' / identifier / 'status.json')
     original = subprocess.check_output(['git', 'show', f'{base}:{file}'], cwd=root, text=True, timeout=45)
-    if item.get('status') != 'updated' or not site_text.reviewed(original, text, item):
-        raise ValueError('検収した1つの文のほかにも、本文の変更があります')
+    if (item.get('status') != 'updated' or (file == SITE_FILE) != ('place' in item)
+            or item.get('output_version') != owner_interview.fingerprint(json.loads(text)) or not site_text.reviewed(original, text, item)):
+        raise ValueError('検収した変更と、公開する内容が一致しません')
+    if authorizations and authorizations != {file: approval_of(item)}:
+        raise ValueError('検収した変更と、公開の承認が一致しません')
+    site_text.require_automatic(item)
 
 
 PUBLICATION = dict(waiting='公開待ち', verified='本番確認済み', withdrawn='公開せずに終了')
@@ -131,21 +138,21 @@ def daily_release_path(history, day, slot=None):
     return history / 'releases' / f'{cycle_key(day, slot)}-daily.json'
 
 
-def release_authorizations(paths, day):
-    """実際に公開するJSON全体と、生成・検収時の公開承認を照合する。"""
+def release_authorizations(paths, day, identifier=None):
+    """実際に公開するJSON全体と、生成・検収時の公開承認を照合する。日次は、その回（identifier）の記録だけを使う。"""
     authorizations = {}
     for path in paths:
         if not path.endswith('.json'):
             continue
         directory = 'readings' if path.endswith('/weekly-readings.json') else 'improvements'
-        records = [owner_interview.read(file) for file in sorted((HISTORY / directory).glob('*/status.json'), reverse=True)]
+        records = [owner_interview.read(file) for file in sorted((HISTORY / directory).glob(f'{identifier or "*"}/status.json'), reverse=True)]
         if str(day) < OWNER_INTERVIEW_SINCE and not any(row.get('interview_id') for row in records if row.get('status') == 'updated'):
             continue
         output = owner_interview.fingerprint(owner_interview.read(ROOT / path))
         checked = next((row for row in records if row.get('status') == 'updated' and row.get('output_version') == output), None)
         if checked is None or not owner_interview.publication_allowed(HISTORY, checked):
             raise ValueError('変更内容に対応する現在有効な本人確認・公開範囲が必要です')
-        authorizations[path] = {key: checked[key] for key in ('interview_id', 'interview_version', 'output_version')}
+        authorizations[path] = approval_of(checked)
     return authorizations
 
 
@@ -197,7 +204,7 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
             file, = paths
             if file == SITE_FILE:
                 metadata['file'] = file
-                require_reviewed_text(ROOT, HISTORY, identifier, file, head, (ROOT / file).read_text(encoding='utf-8'))
+            require_reviewed_text(ROOT, HISTORY, identifier, file, head, (ROOT / file).read_text(encoding='utf-8'))
             prepared = {'branch': f'feat/daily-{identifier}', 'base': head, 'blob': command('git', 'hash-object', file)}
         remote = command('git', 'remote', 'get-url', 'origin')
         if remote.rstrip('/') not in (f'git@github.com:{REPO}.git', f'https://github.com/{REPO}.git', f'https://github.com/{REPO}'):
@@ -212,7 +219,7 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
         if json.loads((ROOT / 'site/dist/build-info.json').read_text())['sourceFingerprint'] != digest:
             raise ValueError('検査済みビルドのソースが一致しません')
         try:
-            authorizations = release_authorizations(paths, day)
+            authorizations = release_authorizations(paths, day, identifier if daily else None)
         except ValueError:
             record('pending', '本人ヒアリング・現在有効な公開範囲の確認待ち。', **prepared)
             return

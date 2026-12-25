@@ -19,15 +19,23 @@ from monitor_common import PRIVATE, write_json
 from reconcile import JST
 from ai_review import included_allowance
 import article_queue
-from open_items import latest_sync
+from open_items import WORKSPACE_FILE, latest_sync
 from operating_schedule import SEARCH_HOURS, cycle_key, cycle_folder, lock_wait_seconds
 from owner_interview import fingerprint
-from release import DAILY_FILES, REPO, SEO_FILE, daily_file, deployment_ready, require_reviewed_text, require_release_authorizations, release_authorization_guard, settle_pending
+from publish_data import restore_interrupted
+from release import DAILY_FILES, REPO, SEO_FILE, approval_of, daily_file, deployment_ready, require_reviewed_text, require_release_authorizations, release_authorization_guard, settle_pending
 from run import acquire
 
 ORIGIN = 'https://senpai-lab.com'
 ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError)
 PUBLIC_UPDATE = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
+# 必須CIが同じ理由でこの回数続けて不合格になったら、手動の対応が必要だと示す。
+CHECK_LIMIT = 3
+
+
+class ChecksFailed(ValueError):
+    """必須CIの不合格。"""
+
 
 # CI・本番を待つ秒数の下限。評価の前と次の定点の直前は、済んでいるかだけを確かめる。
 GLANCE = 60
@@ -44,6 +52,11 @@ def exclusive():
 
 def command(*args, timeout=120):
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=timeout).strip()
+
+
+def committed(revision, file):
+    """コミット済みの内容。前後の空白や改行も変えずに返す。"""
+    return subprocess.check_output(['git', 'show', f'{revision}:{file}'], cwd=ROOT, text=True, timeout=120)
 
 
 def synchronize():
@@ -139,9 +152,29 @@ def daily_identifier(record):
 def require_reviewed_commit(history, record, commit):
     """コミットの中身が、検収した変更だけか。"""
     file = daily_file(record)
-    if file != SEO_FILE:
-        text = subprocess.check_output(['git', 'show', f'{commit}:{file}'], cwd=ROOT, text=True, timeout=120)
-        require_reviewed_text(ROOT, history, daily_identifier(record), file, f'{commit}^', text)
+    require_reviewed_text(ROOT, history, daily_identifier(record), file, f'{commit}^', committed(commit, file), record.get('interview_authorizations'))
+
+
+def failed_checks(checks):
+    """不合格の検査の名前。gh は不合格があると終了コード1で同じ一覧を返すので、失敗したときの出力も読む。"""
+    try:
+        table = command(*checks)
+    except subprocess.CalledProcessError as error:
+        table = error.output or ''
+    rows = (line.split('\t') for line in table.splitlines())
+    return sorted(row[0] for row in rows if len(row) > 1 and row[1] == 'fail')
+
+
+def require_checks(pr, timeout):
+    """必須CIの合格を、timeout 秒まで待つ。不合格なら、同じ理由が続いているか分かるよう、検査の名前を示す。"""
+    checks = ('gh', 'pr', 'checks', pr, '--repo', REPO, '--required')
+    try:
+        command(*checks, '--watch', '--interval', '15', timeout=timeout)
+    except subprocess.CalledProcessError:
+        failed = failed_checks(checks)
+        if not failed:
+            raise
+        raise ChecksFailed(f'必須CIが不合格（{"、".join(failed)}）') from None
 
 
 def push_daily_commit(record_path, record, day, branch, commit, file):
@@ -155,7 +188,7 @@ def push_daily_commit(record_path, record, day, branch, commit, file):
         command('git', 'push', 'origin', branch)
         existing = json.loads(command('gh', 'pr', 'list', '--repo', REPO, '--state', 'all', '--head', branch, '--base', 'main', '--json', 'url,headRefOid,state'))
         if existing:
-            if len(existing) != 1 or existing[0]['headRefOid'] != commit or existing[0]['state'] == 'CLOSED':
+            if len(existing) != 1 or existing[0]['headRefOid'] != commit:
                 raise ValueError('再送するPRが一致しません')
             pr = existing[0]['url']
         else:
@@ -168,6 +201,8 @@ def push_daily_commit(record_path, record, day, branch, commit, file):
 def merge_daily_pr(record_path, wait=None):
     """日次の検収済みの変更だけをCI合格後に統合し、実公開まで照合する。wait はCI・本番を待つ秒数の上限。"""
     record = json.loads(record_path.read_text(encoding='utf-8'))
+    if record.get('resolution'):
+        return
     if record.get('status') == 'published' and record.get('verified_at'):
         if not record.get('admin_synced'):
             verify_daily_publication(record_path, record, wait)
@@ -189,6 +224,12 @@ def merge_daily_pr(record_path, wait=None):
         raise ValueError('日次改善のPRを確認してください')
     fields = 'state,headRefOid,headRefName,baseRefName,files,mergedAt'
     info = json.loads(command('gh', 'pr', 'view', pr, '--repo', REPO, '--json', fields))
+    if info.get('state') == 'CLOSED' and info.get('headRefName') == branch:
+        # 統合せずに閉じたPRは公開されない。再開を続けず、ページを改善の候補へ戻す。
+        record.update(detail='PRが閉じられたため、公開せずに終了しました。ページは改善の候補に戻ります。',
+                      resolution={'status': 'pull_request_closed', 'checked_at': datetime.now(JST).isoformat(), 'pr': pr})
+        write_json(record_path, record)
+        return
     if (info.get('headRefOid') != commit or info.get('headRefName') != branch or info.get('baseRefName') != 'main'
             or [item['path'] for item in info.get('files', [])] != [file]):
         raise ValueError('検収した日次改善PRの差分・コミットと一致しません')
@@ -196,8 +237,8 @@ def merge_daily_pr(record_path, wait=None):
         if info['state'] == 'OPEN':
             require_reviewed_commit(ROOT / 'knowledge/local', record, commit)
             require_release_authorizations(ROOT / 'knowledge/local', record, day, [file])
-        command('gh', 'pr', 'checks', pr, '--repo', REPO, '--required', '--watch', '--interval', '15',
-                timeout=wait or max(GLANCE, min(1200, patience())))
+        require_checks(pr, wait or max(GLANCE, min(1200, patience())))
+        record.pop('check_failures', None)
     if info['state'] == 'OPEN':
         with release_authorization_guard(ROOT / 'knowledge/local', record, day, [file]):
             command('gh', 'pr', 'merge', pr, '--repo', REPO, '--squash', '--match-head-commit', commit)
@@ -237,25 +278,29 @@ def verify_daily_publication(record_path, record, wait=None):
 
 def record_publication(record_path, record, item, evidence, verified):
     """本番で確かめた結果を回の記録と管理画面へ反映する。"""
+    from daily_editorial import complete_supplement
     from search_cycle import sync_dashboard, save_cycle_status
-    history, day, identifier = ROOT / 'knowledge/local', record['date'], daily_identifier(record)
+    history, day, origin, identifier = ROOT / 'knowledge/local', record['date'], record['origin'], daily_identifier(record)
     record.update(status='published', detail='CI合格後に統合し、独自ドメインの変更内容を確認しました。', verified_at=verified, admin_synced=False)
     publication_record = history / 'search-cycle' / 'publication' / f'{identifier}.json'
     publication_record.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     # 施策と反映点のIDを添え、選んだときと同じIDで公開を確かめられるようにする。
     write_json(publication_record, {**evidence, 'verified_at': verified, 'recommendation_id': item.get('recommendation_id'),
                                     'top_page_points': (item.get('top_page_points') or {}).get('used', [])})
+    complete_supplement(history, item, origin, verified)
     cycle = cycle_folder(history, day, record.get('slot')) / 'status.json'
     if cycle.is_file():
         data = json.loads(cycle.read_text())
         data['release'] = {key: record[key] for key in ('status', 'detail', 'verified_at', 'pr')}
         save_cycle_status(history, day, data, record.get('slot'))
     write_json(record_path, record)
-    _, synced = sync_dashboard(ROOT, history, PRIVATE, record['origin'], datetime.now(JST))
+    _, synced = sync_dashboard(ROOT, history, PRIVATE, origin, datetime.now(JST))
     if not synced:
         raise ValueError('日次改善は公開済み。管理画面の同期を再試行します')
     record['admin_synced'] = True
     write_json(record_path, record)
+    # 送った一覧にはこの公開がまだ未完了として載っているため、完了を記録した後の一覧で送り直す。失敗は同期の記録に残り、同期だけを再試行する。
+    sync_dashboard(ROOT, history, PRIVATE, origin, datetime.now(JST))
 
 
 def load(path):
@@ -278,11 +323,11 @@ def reviewed_change(history, file):
     for name in sorted((name for name in names if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-\d{2})?', name)), reverse=True):
         path, item = history / f'{name}-daily.json', load(improvements / name / 'status.json')
         record = load(path)
-        if record.get('status', 'pending') not in ('pending', 'preparing'):
+        if record.get('status', 'pending') not in ('pending', 'preparing') or record.get('blob', blob) != blob:
             continue
-        if record.get('blob') != blob and (item.get('status') != 'updated' or item.get('output_version') != version):
+        if item.get('status') != 'updated' or item.get('output_version') != version:
             continue
-        approval = {key: item[key] for key in ('interview_id', 'interview_version', 'output_version') if key in item}
+        approval = approval_of(item)
         return path, {'date': name[:10], 'origin': item.get('origin'), **({'cycle_id': name, 'slot': int(name[-2:])} if len(name) > 10 else {}),
                       'base': command('git', 'rev-parse', 'HEAD'), 'branch': f'feat/daily-{name}',
                       **({'interview_authorizations': {file: approval}} if approval.get('interview_id') else {}),
@@ -291,12 +336,27 @@ def reviewed_change(history, file):
     raise ValueError('公開用の作業場所に、検収済みの記録と一致しない変更があります')
 
 
+def undo_unreviewed(history, changes):
+    """強制停止で残った、まだ検収していない書きかけの1ファイルだけを元へ戻す。評価は次の実行でやり直す。"""
+    found = re.fullmatch(r'M (\S+)', changes)
+    if not found:
+        return False
+    path = ROOT / found[1]
+    if path.suffix != '.json':
+        return False
+    version = fingerprint(json.loads(path.read_text(encoding='utf-8')))
+    reviewed = (load(status) for kind in ('improvements', 'readings') for status in (history.parent / kind).glob('*/status.json'))
+    if any(row.get('status') == 'updated' and row.get('output_version') == version for row in reviewed):
+        return False
+    return restore_interrupted(ROOT, PRIVATE, found[1], lambda file: committed('HEAD', file))
+
+
 def recover_daily_branch(history):
     """日次コミットの前後に中断・保留した場合、検収済みの差分だけを再開する。"""
     branch = command('git', 'branch', '--show-current')
     changes = command('git', 'status', '--porcelain')
     if branch == 'main':
-        if not changes:
+        if not changes or undo_unreviewed(history, changes):
             return
         # 2つ以上のファイルが変わっていれば、どの記録とも一致しない。
         file = next((file for file in DAILY_FILES if changes in (f'M {file}', f'M  {file}', f'MM {file}')), SEO_FILE)
@@ -319,7 +379,7 @@ def recover_daily_branch(history):
             if (changes not in (f'M {file}', f'M  {file}', f'MM {file}')
                     or command('git', 'hash-object', file) != record['blob']):
                 raise ValueError('検収済みの日次変更が一致しません')
-            require_reviewed_text(ROOT, history.parent, identifier, file, head, (ROOT / file).read_text(encoding='utf-8'))
+            require_reviewed_text(ROOT, history.parent, identifier, file, head, (ROOT / file).read_text(encoding='utf-8'), record.get('interview_authorizations'))
             if branch == 'main':
                 # コミットの途中で止まっても、次の実行が同じ記録から続けられるようにする。
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -343,6 +403,20 @@ def recover_daily_branch(history):
         command('git', 'switch', 'main')
 
 
+def resume_workspace(history):
+    """作業場所に残った変更を片づける。確かめられない変更は触らず、反映が止まっていることを記録する。"""
+    path = history.parent / WORKSPACE_FILE
+    try:
+        recover_daily_branch(history)
+    except ValueError as error:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_json(path, {'status': 'blocked', 'recorded_at': datetime.now(JST).isoformat(), 'detail': str(error)[:160],
+                          'changes': command('git', 'status', '--porcelain').splitlines()[:10]})
+        raise
+    if load(path).get('status') == 'blocked':
+        write_json(path, {'status': 'clear', 'recorded_at': datetime.now(JST).isoformat()})
+
+
 def attempt(title, action, record_path=None):
     """1件の失敗を記録して先へ進む。成否だけを返す。"""
     try:
@@ -352,15 +426,22 @@ def attempt(title, action, record_path=None):
         reason = f'{type(error).__name__}: {str(error)[:160]}'
         print(f'公開の再開（{title}）を次の実行に続けます。{reason}', file=sys.stderr)
         if record_path and (record := load(record_path)):
-            write_json(record_path, {**record, 'detail': f'公開を再開できませんでした（{reason}）。次の実行で続けます。',
-                                     'failed_at': datetime.now(JST).isoformat()})
+            detail = f'公開を再開できませんでした（{reason}）。次の実行で続けます。'
+            if isinstance(error, ChecksFailed):
+                before = record.get('check_failures') or {}
+                count = before.get('count', 0) + 1 if before.get('reason') == str(error) else 1
+                record['check_failures'] = {'reason': str(error), 'count': count}
+                if count >= CHECK_LIMIT:
+                    detail = (f'手動の対応が必要です。{error}が{count}回続きました。{record.get("pr")} の検査を合格させるか、PRを閉じてください。'
+                              '閉じると公開せずに終了し、ページは改善の候補に戻ります。')
+            write_json(record_path, {**record, 'detail': detail, 'failed_at': datetime.now(JST).isoformat()})
         return False
 
 
 def prepare_workspace(history):
     """中断した変更を作業場所から退避し、最新のmainへそろえる。進められなかったものを返す。"""
     with exclusive():
-        failed = [title for title, action in (('作業場所', lambda: recover_daily_branch(history)), ('mainとの同期', synchronize))
+        failed = [title for title, action in (('作業場所', lambda: resume_workspace(history)), ('mainとの同期', synchronize))
                   if not attempt(title, action)]
         if not failed:
             settle_pending(history.parent, datetime.now(JST))

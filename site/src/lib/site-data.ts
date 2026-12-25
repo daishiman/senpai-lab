@@ -10,6 +10,8 @@ export const pageOverrides = z.record(z.string(), z.strictObject({
   description: text.max(130).optional(),
   cta: text.max(18).optional(),
   intro: text.max(180).optional(),
+  // 既存FAQの回答の末尾へ足す補足。キーは質問のID。
+  faq: z.record(z.string(), text.max(360)).optional(),
 })).parse(overrides)
 const slug = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 export const policyPages = z.array(z.strictObject({

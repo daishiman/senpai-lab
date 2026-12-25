@@ -1364,12 +1364,47 @@ class ReleaseBranchTest(Sandbox):
         self.assertEqual(calls[3], ['git', 'push', '-u', 'origin', 'feat/weekly-2026-12-19'])
         self.assertEqual(calls[4], ['git','switch','main'])
 
+    def reviewed_overrides(self, **fields):
+        """説明文だけを検収した回の、記録と書き換え済みのファイル。"""
+        after = {'/services/': {'description': '仕事の流れを聞いて進めます。'}}
+        (self.root / release_mod.SEO_FILE).write_text(json.dumps(after))
+        status = self.history / 'improvements/2026-12-19/status.json'
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text(json.dumps({'status': 'updated', 'origin': ORIGIN, 'path': '/services/', 'before': None, 'after': after['/services/'],
+                                      'output_version': release_mod.owner_interview.fingerprint(after), **fields}))
+        return after
+
+    def test_daily_release_stops_when_another_page_or_field_also_changed(self):
+        self.build_info()
+        day = date(2026, 12, 19)
+        path = release_mod.daily_release_path(self.history, day)
+        after = self.reviewed_overrides()
+        file = self.root / release_mod.SEO_FILE
+        old = '{"/": {"title": "題名"}, "/services/": {"cta": "相談"}}'
+        fingerprint = release_mod.owner_interview.fingerprint
+        cases = {'別のページ': ({**after, '/': {'title': '別の題名'}}, {}, '{}'), '別の項目': ({'/services/': {**after['/services/'], 'title': '題名'}}, {}, '{}'),
+                 '消えた設定': (after, {}, old), '版の違い': (after, {'output_version': 'x'}, '{}'), '検収前': (after, {'status': 'pending'}, '{}'),
+                 '相談ボタン': ({'/services/': {'cta': '相談する'}}, {'after': {'cta': '相談する'}}, '{}'),
+                 '料金': ({'/services/': {'description': '料金は無料です'}}, {'after': {'description': '料金は無料です'}}, '{}')}
+        for name, (text, fields, base) in cases.items():
+            self.reviewed_overrides(**{'output_version': fingerprint(text), **fields})
+            file.write_text(json.dumps(text))
+            command = self.fake_command({('git', 'status'): f' M {release_mod.SEO_FILE}'})
+            with self.subTest(name=name), redirect_stdout(io.StringIO()), patch.object(release_mod, 'command', side_effect=command), \
+                    patch.object(release_mod.subprocess, 'check_output', return_value=base), patch.object(release_mod.subprocess, 'run') as run:
+                release_mod.release(True, ORIGIN, day, daily=True)
+                record = json.loads(path.read_text())
+                self.assertEqual((record['status'], run.called), ('pending', False))
+                self.assertNotIn('branch', record)
+
     def test_daily_release_is_separate_and_preserves_weekly(self):
         self.build_info()
         day=date(2026,12,19)
-        with patch.object(release_mod,'command',side_effect=self.fake_command({('git','status'):' M site/src/data/seo-overrides.json'})),patch.object(release_mod.subprocess,'run') as run:
-            release_mod.release(True,ORIGIN,day,daily=True)
+        self.reviewed_overrides()
         path=release_mod.daily_release_path(self.history,day)
+        status=' M site/src/data/seo-overrides.json'
+        with patch.object(release_mod,'command',side_effect=self.fake_command(dict([(('git','status'),status)]))),patch.object(release_mod.subprocess,'check_output',return_value='{}'),patch.object(release_mod.subprocess,'run') as run:
+            release_mod.release(True,ORIGIN,day,daily=True)
         record=json.loads(path.read_text());self.assertEqual(record['branch'],'feat/daily-2026-12-19');self.assertEqual(record['status'],'submitted');self.assertEqual(record['origin'],ORIGIN)
         self.assertFalse((self.history/'releases/2026-12-19.json').exists());self.assertIn(['git','add','--','site/src/data/seo-overrides.json'],[call.args[0] for call in run.call_args_list])
         with patch.object(release_mod,'command',side_effect=self.fake_command()),patch.object(release_mod.subprocess,'run') as run:
@@ -1380,12 +1415,13 @@ class ReleaseBranchTest(Sandbox):
         self.build_info()
         day, site = date(2026, 12, 19), self.root / release_mod.SITE_FILE
         base = json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'concern': '繰り返しの作業がある'}]}, ensure_ascii=False)
-        reviewed = base.replace('繰り返しの作業がある', '毎日の繰り返し作業がある')
+        reviewed = base.replace('繰り返しの作業がある', '繰り返しの作業があるので見直したい')
         site.parent.mkdir(parents=True, exist_ok=True)
         status = self.history / 'improvements/2026-12-19/status.json'
         status.parent.mkdir(parents=True, exist_ok=True)
         status.write_text(json.dumps({'status': 'updated', 'origin': ORIGIN, 'path': '/services/', 'place': 'services.workflows.concern',
-                                      'before': {'body': '繰り返しの作業がある'}, 'after': {'body': '毎日の繰り返し作業がある'}}))
+                                      'before': {'body': '繰り返しの作業がある'}, 'after': {'body': '繰り返しの作業があるので見直したい'},
+                                      'output_version': release_mod.owner_interview.fingerprint(json.loads(reviewed))}))
         path = release_mod.daily_release_path(self.history, day)
         other = '\n M site/src/data/seo-overrides.json'
         for text, also, expected in ((reviewed.replace('5万円', '3万円'), '', 'pending'), (reviewed, other, 'pending'), (reviewed, '', 'submitted')):

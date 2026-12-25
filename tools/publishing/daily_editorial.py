@@ -22,6 +22,9 @@ from reconcile import post_key, title_key
 
 DECISIONS = ('skip', 'existing_faq', 'existing_article', 'service_explanation', 'new_article', 'new_faq')
 FAQ_DECISIONS = ('existing_faq', 'new_faq')
+# 検収した後の進め方。既存FAQの補足は日次の改善が公開し、新しいFAQは本人が決めるまで公開しない。
+READY = {'existing_faq': '既存FAQの回答への補足1件を独立検収しました。次の改善で、本文の追記と同じ検査を通して自動で公開します。',
+         'new_faq': '本人の確認が必要です。新しいFAQの候補1件を独立検収しました。追加するかを本人が決めるまで公開しません。'}
 CHECKS = ('source_alignment', 'daily_relevance', 'target_alignment', 'novelty',
           'faq_granularity', 'business_alignment', 'public_scope')
 STRING = {'type': 'string'}
@@ -257,6 +260,27 @@ def _read_status(path):
         return {}
 
 
+def complete_supplement(history, item, origin, verified_at):
+    """既存FAQへの補足が本番に載ったことを確かめた編集候補を、公開済みとして閉じる。ほかの改善には何もしない。"""
+    source = item.get('baseline') or {}
+    day = source.get('editorial_observed_on')
+    if not day:
+        return
+    path = history / 'search-cycle' / day / 'editorial/status.json'
+    record = _read_status(path)
+    if record.get('status') != 'ready' or record.get('input_version') != source.get('input_version'):
+        return
+    proof = f'{origin}{item["path"]} の「{source["question"]}」の回答に、検収した補足が載ったことを照合'
+    action = history / 'operations' / f'action-{datetime.fromisoformat(verified_at):%Y-%m-%d-%H%M}-editorial-{day}.json'
+    action.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_json(action, {'recorded_at': verified_at, 'recommendation_id': 'daily-publication-review',
+                        'title': '日次発信の改善を本番で確認', 'status': 'completed', 'detail': proof, 'verification': proof,
+                        'editorial_observed_on': day, 'input_version': record.get('input_version', ''), 'editorial_status': 'published',
+                        'next_step': '公開後の検索表示・引用・相談の実績を引き続き確認する'})
+    write_json(path, {**record, 'status': 'published', 'detail': proof, 'verified_at': verified_at, 'published_path': item['path'],
+                      'published_text': item['after']['faq'][source['faq_id']]})
+
+
 def review_day(folder, snapshot, candidates, pages, generator=None, *, previous=(), business=None, retry=False):
     """1日最大1件の独立検収済み候補を非公開記録に保存する。公開ページは変更しない。
 
@@ -366,6 +390,6 @@ def _review_day(folder, snapshot, candidates, pages, generator, previous, busine
     payload['reviewed_sources'] = [*reviewed.values(), *consumed]
     if proposal['decision'] == 'skip':
         return finish('skipped', proposal['reason'], proposal=proposal, review=review)
-    return finish('ready', '原典・日次施策・既存公開内容に照合した編集候補1件を独立検収しました。',
+    return finish('ready', READY.get(proposal['decision'], '原典・日次施策・既存公開内容に照合した編集候補1件を独立検収しました。'),
                   proposal=proposal, evidence=evidence, review=review,
                   candidate_path=candidate_rows[proposal['recommendation_id']]['path'] or proposal['path'])

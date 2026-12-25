@@ -311,5 +311,14 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(self.resolution('release:2026-12-24-07'), 'done')
 
 
+    def test_unknown_workspace_change_is_its_own_item_until_it_is_cleared(self):
+        put(self.history / open_items.WORKSPACE_FILE, {'status': 'blocked', 'recorded_at': '2026-12-24T07:10:00+09:00', 'detail': '一致しない変更があります', 'changes': ['M a.json']})
+        item = self.open()['workspace']
+        self.assertEqual((item['owner'], item['title'], item['detail']), ('manual', '作業場所に出どころ不明の変更があり反映が止まっている', '一致しない変更があります（M a.json）'))
+        put(self.history / open_items.WORKSPACE_FILE, {'status': 'clear', 'recorded_at': '2026-12-24T13:10:00+09:00'})
+        self.assertNotIn('workspace', self.open())
+        self.assertEqual(self.resolution('workspace'), 'done')
+
+
 if __name__ == '__main__':
     unittest.main()

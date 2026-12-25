@@ -64,5 +64,54 @@ class SiteTextTest(unittest.TestCase):
         self.assertFalse(site_text.reviewed(raw, text, {}))
 
 
+    def test_page_settings_pass_only_when_the_reviewed_page_alone_changed(self):
+        base = {'/': {'title': '題名'}, '/faq/': {'intro': SAME}}
+        item = {'path': '/faq/', 'before': base['/faq/'], 'after': {'intro': SAME, 'faq': {'scope': '補足します。'}}}
+        text = {**base, '/faq/': item['after']}
+        def reviewed(before, after, record=item):
+            return site_text.reviewed(json.dumps(before), json.dumps(after), record)
+        self.assertTrue(reviewed(base, text))
+        self.assertTrue(reviewed({}, {'/faq/': {'intro': SAME}}, {'path': '/faq/', 'before': None, 'after': {'intro': SAME}}))
+        for name, (before, after) in {'別のページ': (base, {**text, '/': {'title': '別の題名'}}), '別の項目': (base, {**text, '/faq/': {**item['after'], 'title': '題名'}}),
+                                      '元の版': ({**base, '/faq/': {}}, text), '消えたページ': (base, {'/faq/': item['after']}), '変更なし': (base, base)}.items():
+            with self.subTest(name=name):
+                self.assertFalse(reviewed(before, after))
+        self.assertFalse(site_text.reviewed('{', '{}', item))
+
+    def test_one_check_covers_every_field_published_without_the_owner(self):
+        added = '完成の条件を先に決めます。'
+        def item(field, before, after, **extra):
+            if field == 'faq':
+                before, after = {'scope': before} if before else {}, {'scope': after}
+            return {'before': {field: before} if before else None, 'after': {field: after}, **extra}
+        place = {'place': 'services.workflows.concern'}
+        heading = {'place': 'services.workflows.supportItems.0.title'}
+        shown = {'before_display': {'title': '題名', 'description': SAME}}
+        allowed = {'説明文': item('description', '', '流れを伺って進めます。', **shown), '冒頭文': item('intro', SAME, added), '本文': item('body', SAME, SAME + added + added, **place),
+                   '見出し': item('body', '聞き取り', '仕事の流れの聞き取り', **heading), 'FAQの補足': item('faq', '', added), 'FAQの2回目の補足': item('faq', added, added + SAME)}
+        for name, record in allowed.items():
+            with self.subTest(allowed=name):
+                site_text.require_automatic(record)
+        held = {'題名': item('title', '', '別の題名', **shown), '相談ボタン': item('cta', '', '相談する'), '書き換え': item('body', SAME, '流れを聞き取ります。', **place),
+                '3つの文': item('body', SAME, SAME + added * 3, **place), '長い追記': item('body', SAME, SAME + 'あ' * 121, **place), '長い見出し': item('body', '聞き取り', 'あ' * 41, **heading),
+                'FAQの元の補足を消す': item('faq', added, SAME), 'FAQの長い補足': item('faq', '', 'あ' * 121)}
+        for word in ('費用', '無料', '契約', '解約', '実績', '100社', '３回', '三か月', '明石', '神戸', '全国', '電話', 'LINE', 'a@example.com', 'https://example.com/'):
+            text = f'{SAME}{word}'
+            held.update({f'{field}:{word}': item(field, before, before + text, **extra) for field, before, extra in (
+                ('description', '', shown), ('intro', SAME, {}), ('body', SAME, place), ('faq', '', {}))})
+            held[f'見出し:{word}'] = item('body', '聞き取り', f'{word}の聞き取り', **heading)
+            # 元の文にある条件を消すことも、増やすことと同じように確かめる。
+            held[f'減らす:{word}'] = item('description', f'{SAME}{word}', SAME)
+        held['同じ語の回数'] = item('description', '料金を示します。', '料金と料金の条件を示します。')
+        for name, record in held.items():
+            with self.subTest(held=name), self.assertRaises(site_text.OwnerReviewRequired):
+                site_text.require_automatic(record)
+        # 元の文にある条件をそのまま残す変更は止めない。文字の幅の違いは増減に数えない。
+        site_text.require_automatic(item('description', '明石で３回の研修をします。', '3回の研修を明石で行います。'))
+        site_text.require_automatic(item('intro', SAME, 'Onlineの場を使って進めます。'))
+        with self.assertRaisesRegex(ValueError, '公開する変更がありません'):
+            site_text.require_automatic({'before': {'intro': SAME}, 'after': {'intro': SAME}})
+
+
 if __name__ == '__main__':
     unittest.main()

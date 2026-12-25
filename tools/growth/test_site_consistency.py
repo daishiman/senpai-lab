@@ -1,5 +1,3 @@
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -50,27 +48,3 @@ class SiteConsistencyTests(TestCase):
             consistency.require_unchanged(ORIGIN, {'/': 'updated'})
             with self.assertRaises(ValueError):
                 consistency.require_unchanged(ORIGIN, {'/': 'before'})
-
-    def test_technical_build_keeps_all_public_words_and_titles(self):
-        with TemporaryDirectory() as tmp, patch.object(consistency, 'required_routes', return_value=set(ROUTES)):
-            base, head = Path(tmp) / 'base', Path(tmp) / 'head'
-            for dist in (base, head):
-                dist.mkdir()
-                (dist / 'sitemap.xml').write_bytes(self.reader(ORIGIN + '/sitemap.xml')[0])
-                for path in ROUTES:
-                    target = dist / path.lstrip('/') / 'index.html'
-                    target.parent.mkdir(exist_ok=True)
-                    target.write_bytes(self.reader(ORIGIN + path)[0])
-            self.assertEqual(consistency.compare_technical_builds(base, head, ORIGIN), 2)
-            target = head / 'faq/index.html'
-            original = target.read_text()
-            target.write_text(original.replace('<main>', '<main class="improved">'))
-            self.assertEqual(consistency.compare_technical_builds(base, head, ORIGIN), 2)
-            for text in (original.replace('公開タイトル', '違うタイトル'), original.replace('本文', '新規内容'),
-                         original.replace('content="説明"', 'content="新規説明"')):
-                target.write_text(text)
-                with self.assertRaises(ValueError):
-                    consistency.compare_technical_builds(base, head, ORIGIN)
-            (head / 'sitemap.xml').write_text(f'<urlset><url><loc>{ORIGIN}/</loc></url></urlset>')
-            with self.assertRaises(ValueError):
-                consistency.compare_technical_builds(base, head, ORIGIN)

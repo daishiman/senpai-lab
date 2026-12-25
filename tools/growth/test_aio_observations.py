@@ -153,7 +153,7 @@ class AioObservationTest(unittest.TestCase):
         for description in ('必ず成果が得られる業務を企業向けに設計して支援する仕組みを提供します。',
                             '相談料100円で中小企業の仕事の流れを確認し設計する支援を提供します。'):
             with self.assertRaises(ValueError):
-                improve.validate({**proposal, 'description': description}, page, '/services/workflows/', 'aio')
+                improve.validate({**proposal, 'description': description}, page, '/services/workflows/')
 
 
 if __name__ == '__main__':
