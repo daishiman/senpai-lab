@@ -27,10 +27,14 @@ PUBLISHER = [sys.executable, str(ROOT / 'tools/publishing/run-weekly-scheduled.p
 MAX_ATTEMPTS = 3
 
 
+def attempts_of(status):
+    return status.get('attempt_count', 1) if status else 0
+
+
 def observation_needed(status):
     if not status:
         return True
-    if status.get('attempt_count', 1) >= MAX_ATTEMPTS:
+    if attempts_of(status) >= MAX_ATTEMPTS:
         return False
     if status.get('status') == 'running':
         return True
@@ -64,7 +68,8 @@ def observe(day, hour):
         if not observation_needed(status):
             break
         code = run([*command, *(['--retry-missing', '--transient-only'] if status else [])])
-        if code == 75:
+        # 仕事用Chromeが閉じていて検索できなかった試行は回数が増えない。続けて試さず、次の実行機会に取り直す。
+        if code == 75 or attempts_of(read(path, {})) == attempts_of(status):
             break
     # 検索の排他はこの処理が自分で取る。取れない間は検索が動いているので、何も変えない。
     settle_interrupted(HISTORY, ORIGIN, datetime.now(JST), ROOT, PRIVATE,

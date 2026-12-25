@@ -19,6 +19,7 @@ import daily_top_pages
 import ranking_pages
 import round_reports
 import search_practices
+from chrome_observation import UNREACHABLE
 from aio_competitor import summarize_competitors, web_quality, competitor_findings_for, review_queue
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
@@ -741,16 +742,18 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         bing_ids = [sid for sid in (previous_web.get('bing', []) if previous else sids) if sid in sids]
         if bing_ids:
             web_provider_queries['bing'] = bing_ids
+    earlier_attempts = previous.get('attempt_count', 1) if previous else 0
     status = {'origin': origin, 'date': day.isoformat(), 'slot': hour, 'questions': qids, 'web_queries': sids,
               'started_at': previous.get('started_at') or now.isoformat(), 'status': 'running',
               'providers': list(primary_providers), 'primary_providers': list(primary_providers),
               'provider_questions': provider_questions, 'web_provider_queries': web_provider_queries,
               'plan_version': plan_version, 'mode': mode, 'blocked_providers': sorted(blocked),
               'targets': {**{qid: QUESTION_ROUTES[qid] for qid in qids}, **{sid: ws[sid]['照合先'] for sid in sids}, **previous.get('targets', {})},
-              'attempt_count': previous.get('attempt_count', 1 if previous else 0) + 1,
+              'attempt_count': earlier_attempts + 1,
               'last_attempt_at': now.isoformat()}
     save(target / 'status.json', status)
     failures = {provider: '定点観測で認証または利用枠の制約があったため、同日の追加検索を保留' for provider in blocked}
+    missing_before, tried = missing_queries(target, status, qs, ws), []
     # ブラウザの処理競合を避けるため逐次実行する。取得できない分を、条件の違う検索で補わない。
     batches = ([(provider, [ws[sid] for sid in identifiers]) for provider, identifiers in web_provider_queries.items()]
                + [(provider, [qs[qid] for qid in provider_questions[provider]]) for provider in primary_providers])
@@ -765,7 +768,9 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
                 failures[mode] = ('位置指定なしのGoogleで本人確認・アクセス制限が発生したため、東京指定も今回の未取得として記録' if mode == 'google'
                                   else '東京指定のGoogleで本人確認・アクセス制限が発生したため、位置指定なしの残りも今回の未取得として記録')
             continue
-        for key, reason in browser_batch(root, target, mode, rows, origin, config, private).items():
+        failed = browser_batch(root, target, mode, rows, origin, config, private)
+        tried += failed.values()
+        for key, reason in failed.items():
             # 重点語と残りの両方で失敗したときは先の理由も残す。制限に当たった理由は、分類が変わらないよう単独で残す。
             failures[key] = reason if failures.get(key) in (None, reason) or access_limited(reason, mode) else f'{failures[key]}／{reason}'
     observed_ai = sum(observed_ai_record(target / f'{provider}-{qid}.json', qs[qid]) for provider in primary_providers for qid in provider_questions[provider])
@@ -779,6 +784,9 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     bing_total = len(web_provider_queries.get('bing', []))
     status.update(finished_at=datetime.now(JST).isoformat(), failures=failures, missing=missing_queries(target, status, qs, ws),
                   detail=f'Web版AI {observed_ai}/{primary_total}、{google_detail}、Bing検索 {observed_bing}/{bing_total}')
+    if tried and set(tried) == {UNREACHABLE} and status['missing'] == missing_before:
+        # 仕事用Chromeが閉じていて1件も検索していない試行は、回数の上限に数えない。開いた後の取り直しで取得する。
+        status['attempt_count'] = earlier_attempts
     status['status'] = finished_status(status)
     save(target / 'status.json', status)
     return status

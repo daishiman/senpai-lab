@@ -520,7 +520,7 @@ def run(origin, end, *, prepare_only=False, daily):
         elif undecided:
             detail = f'いま変更できる改善候補はまだありません。{undecided}'
         else:
-            detail = '検索の集計はそろっています。いま変更できる改善候補はありません。'
+            detail = '比較に使うGoogle検索の実績はそろっています。いま変更できる改善候補はありません。'
         waiting = [target['recommendation']['waiting']['until'] for target in ordered if target['blocked'] == 'recent']
         if waiting:
             dated = [until for until in waiting if until]
