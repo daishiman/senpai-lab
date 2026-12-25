@@ -825,6 +825,15 @@ test('位置指定なしと東京指定のGoogle検索結果を別々に表示�
   cycle.location_comparisons = [{date:'2026-12-23',slot:13,id:'S203',query:row.query,path:'/',no_location:{position:2,hit:true},tokyo:null}];
   const incognito = page(input,'search');
   assert.match(incognito,/位置指定なし（明石市、兵庫県 - IP アドレスに基づく）/);
+  // Bingも同じシークレットの条件だけを、条件を確認できた観測として扱う。
+  const bingShown = change => {
+    const local = structuredClone(input), item = local.insights.aio.cycle.latest[0];
+    Object.assign(item,{provider:'bing'});
+    Object.assign(item.search_context,{personalization:'fresh-session'},change);
+    local.insights.aio.cycle.latest = [item];
+    return !/条件を確認できた観測はまだありません/.test(page(local,'search'));
+  };
+  assert.deepEqual([bingShown({}),bingShown({session_isolated:false}),bingShown({account:'signed-in'})],[true,false,false]);
   assert.match(incognito,/東京のデバイス位置を指定（東京都新宿区/);
   assert.match(incognito,/比較できた件数 0\/1件/);
   assert.match(incognito,/東京指定は1件が未取得/);

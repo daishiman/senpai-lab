@@ -26,6 +26,8 @@ EXTENSION_SOURCE = Path(__file__).resolve().parent / 'chrome-observation-extensi
 STALE_EXTENSION = '仕事用Chromeの検索観測は更新前の版で動作中です。chrome://extensions で一度だけ再読み込みしてください'
 # 拡張機能（worker.js）の TOKYO_UNCONFIRMED と同じ文言にする。
 LOCATION_UNCONFIRMED = 'Google検索フッターの東京・デバイス位置情報を確認できません'
+# 拡張機能（worker.js）の UNCONFIRMED と同じ文言にする。
+RESULTS_UNCONFIRMED = '検索画面・回答を確認できません'
 ANSWER_UNCONFIRMED = '検索結果の回答完了または出典URLを確認できません'
 NO_SOURCE = "回答は確認しましたがWeb検索表示または引用元URLを確認できません"
 DIAGNOSTICS = {
@@ -35,6 +37,7 @@ DIAGNOSTICS = {
     'session-unconfirmed': 'ログイン状態の表示未確認',
     'ai-mode-navigation-unconfirmed': 'AIモードへの遷移未確認',
     'search-results-unconfirmed': '検索結果の表示・安定確認未達',
+    'search-results-hidden': '検索結果が画面に表示されない',
     'location-unconfirmed': '東京の位置表示未確認',
     'answer-unconfirmed': '回答本文の検出未確認',
     'answer-completion-unconfirmed': '回答生成完了・安定確認未達',
@@ -217,7 +220,10 @@ def handle(root, message, now=None):
             # 位置の表示は1語だけの一時的な失敗があり得る。続けて2語なら残りを検索せずに止める。
             location_unconfirmed = (error == LOCATION_UNCONFIRMED and diagnostic == 'location-unconfirmed' and request['provider'] == 'google-incognito-tokyo'
                                     and not (state['records'] and state['records'][-1].get('error')))
-            if error and not (unsupported or answer_unconfirmed or location_unconfirmed):
+            # Bingの結果の表示も同じ扱いにする。本人確認やログインの案内は文言が違うため、ここには入らない。
+            results_unconfirmed = (error == RESULTS_UNCONFIRMED and diagnostic in ('search-results-unconfirmed', 'search-results-hidden') and request['provider'] == 'bing'
+                                   and not (state['records'] and state['records'][-1].get('error')))
+            if error and not (unsupported or answer_unconfirmed or location_unconfirmed or results_unconfirmed):
                 if diagnostic:
                     state['failure_diagnostic'] = diagnostic
                 finish(state, str(error)[:200])
@@ -230,6 +236,7 @@ def handle(root, message, now=None):
                 if len(state['records']) == len(request['texts']):
                     if any(row.get('error') for row in state['records']):
                         finish(state, '一部の検索語は東京のデバイス位置情報が未確認です' if request['provider'] == 'google-incognito-tokyo'
+                               else '一部の検索語は検索表示が未確認です' if request['provider'] == 'bing'
                                else '一部の質問は回答完了・Web検索表示または引用元URLが未確認です')
                     else:
                         state.update(status='ok', detail='仕事用Chromeで検索結果を取得しました')

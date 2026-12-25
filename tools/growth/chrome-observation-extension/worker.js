@@ -36,7 +36,7 @@ function operationDiagnostic(operation, result) {
   if (operation === 'ai-mode-link') return 'ai-mode-navigation-unconfirmed';
   if (operation === 'google-signed-out') return 'search-results-unconfirmed';
   if (operation === 'google-location-update') return 'location-unconfirmed';
-  if (operation === 'bing') return 'search-results-unconfirmed';
+  if (operation === 'bing') return !result.searchConfirmed ? (result.hidden ? 'search-results-hidden' : 'search-results-unconfirmed') : result.signedOut ? 'search-results-unconfirmed' : 'session-unconfirmed';
   if (operation === 'citation-links') return 'citation-links-unconfirmed';
   return 'answer-unconfirmed';
 }
@@ -81,8 +81,13 @@ function observe(operation, argument) {
   if (operation === 'session') return {signedOut, ready: !!inputBox()};
   if (operation === 'bing') {
     if (location.hostname !== 'www.bing.com' || location.pathname !== '/search' || new URL(location.href).searchParams.get('q') !== argument) return {};
-    const results = elements('#b_results li.b_algo h2 a').filter(a => !a.closest('.b_ad, [data-ad]')).map(a => ({title: a.innerText, url: a.href})).slice(0, 20);
-    return {searchConfirmed: results.length > 0, results, signedOut};
+    const listed = [...document.querySelectorAll('#b_results li.b_algo h2 a')].filter(a => !a.closest('.b_ad, [data-ad]'));
+    // 題名を読めない結果は、画面に表示された結果として数えない。
+    const results = listed.filter(visible).map(a => ({title: a.innerText.trim(), url: a.href})).filter(item => item.title).slice(0, 20);
+    // Bingの「ログイン」は文字のないアイコンで、リンクの中の要素だけが名前を持つ。アカウント名が出ているときは未ログインとしない。
+    const invited = elements('#id_l, #id_l [aria-label], #id_l input').some(el => [...names(el), el.value?.trim() || ''].some(name => /^(?:ログイン|サインイン|Log ?in|Sign ?in)$/i.test(name)));
+    const named = elements('#id_n').some(el => el.innerText?.trim());
+    return {searchConfirmed: results.length > 0, results, hidden: listed.length > 0 && !results.length, signedOut: (signedOut || invited) && !named};
   }
   const googleSearch = () => {
     const results = elements('#search h3').flatMap(h => {

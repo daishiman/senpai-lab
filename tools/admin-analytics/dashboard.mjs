@@ -613,10 +613,10 @@ function independentAioSection(visibility) {
 
 const directWeb = provider => ['google-local', 'google', 'bing'].includes(provider);
 function cleanWebContext(context, provider) {
-  // シークレットウィンドウは、位置指定なしか東京指定のGoogle検索を1語ごとに開き直した記録だけを扱う。
+  // シークレットウィンドウは、Bingと、位置指定なしか東京指定のGoogle検索を1語ごとに開き直した記録だけを扱う。
   const isolated = context?.session === 'fresh-browser-context' ? context.initial_cookie_count === 0 && context.cache_disabled === true :
     context?.session === 'work-chrome-incognito' && context.session_isolated === true &&
-      (provider === 'google-local' || (provider === 'google' && context.city_requested === '東京'));
+      (['google-local', 'bing'].includes(provider) || (provider === 'google' && context.city_requested === '東京'));
   return isolated && context.account === 'signed-out' && context.query_confirmed === true &&
     context.language_requested === 'ja' && context.region_requested === 'jp' &&
     context.personalization === (['google','google-local'].includes(provider) ? 'disabled-requested' : 'fresh-session');
@@ -700,7 +700,7 @@ function searchCycleParts(cycle, web) {
     results: `${conclusion(latest.length ? `最新の確認 ${number(latest.length)}件のうち、公式サイトの掲載あり ${number(listed)}件（対象ページ ${number(latest.filter(row => row.target_hit).length)}件${pageUnknown ? `・ページ未確認 ${number(pageUnknown)}件` : ''}）` : '条件を確認できた観測はまだありません。')}
       ${focus.length ? fold(`重点検索の直近7日間の掲載状況（${focus.length}件）`, `<p class="muted">媒体別の取得成功件数を母数とします。観測のない媒体は未確認です。先頭は${web ? '通常検索の取得順' : 'AI回答内のURL出現順'}です。同じ検索IDで推移を比較できます。</p>${splitObserved(focus, rows => dataTable(['検索意図','媒体','観測件数','公式URLあり','対象ページあり','先頭のURLが公式'],rows.map(row=>[row.cluster,name(row.provider),row.observed > 0 ? number(row.observed) : '未確認',number(row.hits),`${number(row.target_hits)}${row.target_unconfirmed ? `（ほかにページ未確認 ${number(row.target_unconfirmed)}）` : ''}`,number(row.first)]),{text:[0,1],caption:'重点検索の掲載状況'}), cycle)}`) : ''}
       ${latest.length ? fold(`${web ? '検索語' : 'AI質問'}ごとの掲載推移（${latest.length}件）`, `<p class="muted">○は対象ページ、△はほかの公式ページ、□は公式サイトの掲載あり・ページは未確認、「なし」は取得範囲で未掲載。</p>${observations(latest, '最新条件の掲載推移')}`) : ''}`,
-    conditions: `<p class="muted">${web ? `Google・Bingの未ログイン・新規セッションで確認します。ログインを求められた回は検索せず、未取得として残します。${list(cycle.google_location_conditions).includes('no-override') && list(cycle.google_location_conditions).includes('simulated-device') ? 'Googleは位置指定なし（実際の現在地表示を記録）と東京デバイス位置指定で同じ検索語を観測します。${googleHours(cycle)}実際の東京回線は未確認です。' : tokyo ? 'Googleは東京のデバイス位置を指定し、確認済みの位置を集計します。実際の東京回線は未確認です。' : ''}` : 'ChatGPT・Gemini・Claude・Grokは仕事用Chromeのログイン状態で質問ごとに新しい会話を開き、Google AIモードはログインしていないシークレットウィンドウで質問ごとに開き直して観測します。ログインが切れているときや本人確認を求められたときは質問を送らず、未取得として残します。Microsoft Copilotは2026-12-25から対象外です。Google AIモードの、それ以前のログインした状態の記録は比較に使いません。'}</p>
+    conditions: `<p class="muted">${web ? `Google・Bingの未ログイン・新規セッションで、毎回同じ検索語を確認します。ログインを求められた回は検索せず、未取得として残します。${list(cycle.google_location_conditions).includes('no-override') && list(cycle.google_location_conditions).includes('simulated-device') ? 'Googleは位置指定なし（実際の現在地表示を記録）と東京デバイス位置指定で同じ検索語を観測します。${googleHours(cycle)}実際の東京回線は未確認です。' : tokyo ? 'Googleは東京のデバイス位置を指定し、確認済みの位置を集計します。実際の東京回線は未確認です。' : ''}` : 'ChatGPT・Gemini・Claude・Grokは仕事用Chromeのログイン状態で質問ごとに新しい会話を開き、Google AIモードはログインしていないシークレットウィンドウで質問ごとに開き直して観測します。ログインが切れているときや本人確認を求められたときは質問を送らず、未取得として残します。Microsoft Copilotは2026-12-25から対象外です。Google AIモードの、それ以前のログインした状態の記録は比較に使いません。'}</p>
       ${conclusion(`${cycle.date}の確認 ${count(today.flatMap(run => run.providers))}件・1日${scheduled.length || 1}回の予定`)}
       ${dataTable(['時刻','回全体の状態',web ? 'Google・Bing検索 確認/予定' : 'Web版AI 確認/予定','補完 確認/予定'],slots,{text:[1,2,3],caption:`${cycle.date}の時刻別の取得状況`})}
       ${failures.length ? fold(`取得できなかった条件（${failures.length}件）`, dataTable(['時間帯','媒体・質問','理由'],failures.map(row=>[row.hour,`${name(row.provider)}${row.question ? `・${row.question}` : ''}`,row.value]),{text:[1,2],caption:'今日取得できなかった条件'})) : ''}
@@ -850,7 +850,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
   const waiting = '<p class="notice">定点検索の記録を待っています。</p>';
   return discoveryPage({
     id: 'search',
-    summary: resultBoard(cycle, ['google', 'google-local', 'bing']) + resultFacts(cycle) + resultTable(cycle, ['google', 'google-local'], { title: '検索語ごとの掲載順位', item: '検索語', labels: { google: '東京', 'google-local': '明石' } }) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs, googleRows: cleanGoogleRows(visibility.google_results) }),
+    summary: resultBoard(cycle, ['google', 'google-local', 'bing']) + resultFacts(cycle) + resultTable(cycle, ['google', 'google-local', 'bing'], { title: '検索語ごとの掲載順位', item: '検索語', labels: { google: 'Google（東京）', 'google-local': 'Google（明石）', bing: 'Bing' } }) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs, googleRows: cleanGoogleRows(visibility.google_results) }),
     groups: [
       { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎回の検索結果をどう評価し、次に何をするかの記録です。', blocks: [improvementCycleSection(cycle)] },
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [

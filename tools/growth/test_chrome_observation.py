@@ -80,6 +80,29 @@ class ChromeObservationTest(unittest.TestCase):
         self.assertEqual((blocked['records'],blocked['detail']),([],'検索サービスが本人確認またはアクセス制限を要求しています'))
         self.assertIn(bridge.LOCATION_UNCONFIRMED,(Path(bridge.__file__).parent/'chrome-observation-extension/worker.js').read_text(encoding='utf-8'))
 
+    def test_unconfirmed_bing_results_skip_one_word_but_stop_after_two_in_a_row(self):
+        good={'signedOut':True,'results':[{'title':'公式','url':'https://senpai-lab.com/'}]}
+        def run(provider, results):
+            bridge.write(self.job/'request.json',{'provider':provider,'texts':['語A','語B','語C','語D'],'expires':500})
+            bridge.write(self.job/'state.json',{'status':'pending','records':[],'claim':None})
+            for number, result in enumerate(results):
+                task=self.message('poll',now=number*2+1).get('task')
+                if not task:
+                    break
+                self.result(task,result,now=number*2+2)
+            return bridge.read(self.job/'state.json')
+        for diagnostic in ('search-results-unconfirmed','search-results-hidden'):
+            bad={'error':bridge.RESULTS_UNCONFIRMED,'diagnostic':diagnostic}
+            state=run('bing',[bad,good,bad,good])
+            self.assertEqual([bool(row.get('error')) for row in state['records']],[True,False,True,False])
+            self.assertEqual((state['status'],state['detail']),('partial','一部の検索語は検索表示が未確認です'))
+            self.assertEqual(len(run('bing',[good,bad,bad,good])['records']),2)
+            self.assertEqual(run('google-incognito',[bad,good])['records'],[])
+        # ログイン状態を確認できない画面と本人確認では、次の語へ進まない。
+        self.assertEqual(run('bing',[{'error':bridge.RESULTS_UNCONFIRMED,'diagnostic':'session-unconfirmed'},good])['records'],[])
+        self.assertEqual(run('bing',[{'error':'ログイン・本人確認が必要','diagnostic':'search-results-unconfirmed'},good])['records'],[])
+        self.assertIn(f"'{bridge.RESULTS_UNCONFIRMED}'",(Path(bridge.__file__).parent/'chrome-observation-extension/worker.js').read_text(encoding='utf-8'))
+
     def test_signed_in_google_search_is_no_longer_accepted(self):
         self.assertNotIn('google',bridge.PROVIDERS)
 

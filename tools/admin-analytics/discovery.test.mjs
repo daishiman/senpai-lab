@@ -429,7 +429,7 @@ function withBoard() {
     current_results: [
       boardRow('google', { found: [{ text: '印両方の語', rank: 2 }, { text: '印順位不明の語', rank: null }], absent: ['印東京だけ不掲載', '印どちらもなし'] }),
       boardRow('google-local', { date: '2026-12-24', slot: 13, observed: 12, hits: 2, missed_since: true, found: [{ text: '印両方の語', rank: 1 }, { text: '印東京だけ不掲載', rank: 5 }], absent: ['印どちらもなし'] }),
-      boardRow('bing', { planned: 5, observed: 0, hits: null, first: null, compared: 0, gained: 0, lost: 0 }),
+      boardRow('bing', { planned: 35, observed: 0, hits: null, first: null, compared: 0, gained: 0, lost: 0 }),
       boardRow('ai', { planned: 59, observed: 52, hits: 0, unclear: 3, first: null, compared: 0 }),
       boardRow('chatgpt-web', { planned: 11, observed: 10, hits: 1, first: null, found: [{ text: '印AIの質問', rank: null }], absent: ['印AIの掲載なし'] })],
     round_evaluations: [{ date: '2026-12-24', slot: 19, status: 'updated', policy: ['印前日の方針'], results: [] }, { date: '2026-12-25', slot: 7, status: 'skipped', policy: ['印今後の方針', '印2つ目'], results: [] }, { date: '2026-12-25', slot: 13, policy: ['印評価待ち'], results: [] }] });

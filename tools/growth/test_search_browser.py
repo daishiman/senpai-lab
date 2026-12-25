@@ -542,6 +542,28 @@ class SearchBrowserTest(unittest.TestCase):
                 self.assertEqual(clean.call_count, used, detail)
                 self.assertEqual(result, fallback if used else primary)
 
+    def test_bing_uses_the_incognito_window_and_keeps_its_real_reason(self):
+        rows = [{'検索ID': 'S041', '検索語': '明石 AI 研修'}]
+        with TemporaryDirectory() as temp:
+            private = Path(temp)
+            fallback = {'status': 'ok', 'records': [{'query_id': 'S041'}], 'detail': '新規画面'}
+            stopped = {'status': 'partial', 'records': [], 'detail': '検索画面・回答を確認できません'}
+            with patch.object(browser, 'execute_work_chrome', return_value=stopped) as work, \
+                 patch.object(browser, 'execute_clean_web', return_value=fallback) as clean:
+                # 仕事用Chromeとつながっていないときだけ、自動操作専用の画面を使う。
+                self.assertEqual(browser.execute(rows, 'bing', private / 'search-browser', ORIGIN), fallback)
+                self.assertEqual((work.call_count, clean.call_count), (0, 1))
+                (private / 'chrome-observation').mkdir()
+                (private / 'chrome-observation/config.json').write_text('{}')
+                self.assertEqual(browser.execute(rows, 'bing', private / 'search-browser', ORIGIN), stopped)
+                self.assertEqual((work.call_args.args[1], work.call_count, clean.call_count), ('bing', 1, 1))
+            found = {'signedOut': True, 'searchConfirmed': True, 'results': [{'title': '公式', 'url': 'https://senpai-lab.com/'}]}
+            with patch.object(browser, 'run_request', return_value={'status': 'ok', 'records': [found], 'detail': '検索結果取得済み'}):
+                record = browser.execute_work_chrome(rows, 'bing', Path('/unused'), ORIGIN)['records'][0]
+        from search_rounds import clean_web_context
+        # 取得した記録の条件が、集計側の受け取り条件とも一致する。
+        self.assertTrue(clean_web_context(record['search_context'], 'bing'))
+
     def test_incognito_permission_is_named_only_when_it_is_off(self):
         import connection_state
         rows = [{'検索ID': 'S041', '検索語': '明石 AI 研修'}]

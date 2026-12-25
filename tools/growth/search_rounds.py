@@ -145,7 +145,6 @@ BROWSER_PROVIDERS = (*SIGNED_IN_PROVIDERS, 'google-ai-mode')
 CLI_PROVIDERS = ('claude', 'codex', 'grok', 'gemini')
 WEB_DIRECT_PROVIDERS = ('google-local', 'google', 'bing')
 WEB_CAPTURE_PROVIDERS = (*WEB_DIRECT_PROVIDERS, 'web')
-BING_FIXED = ('S135', 'S136', 'S203')
 # 過去の記録を読むための一覧。Copilotと、Web画面とは条件が違うコマンドは観測をやめた。
 PROVIDERS = (*BROWSER_PROVIDERS, 'copilot-web', *CLI_PROVIDERS)
 CONFIG = 'search-cycle.json'
@@ -235,10 +234,6 @@ def fixed_web_for(day):
     if day >= BUSINESS_WEB['startOn']:
         ids.update(BUSINESS_WEB['fixed'])
     return ids
-
-
-def bing_fixed_for(day):
-    return (*BING_FIXED, *BUSINESS_WEB['fixed']) if day >= BUSINESS_WEB['startOn'] else BING_FIXED
 
 
 def plan(root, day, hour):
@@ -383,7 +378,7 @@ def clean_web_context(context, provider):
     isolated = (context.get('initial_cookie_count') == 0 and context.get('cache_disabled') is True
                 if context.get('session') == 'fresh-browser-context'
                 else context.get('session') == 'work-chrome-incognito' and context.get('session_isolated') is True
-                and (provider == 'google-local' or provider == 'google' and context.get('city_requested') == '東京'))
+                and (provider in ('google-local', 'bing') or provider == 'google' and context.get('city_requested') == '東京'))
     return (isolated and context.get('account') == 'signed-out' and context.get('query_confirmed') is True
             and context.get('language_requested') == 'ja' and context.get('region_requested') == 'jp'
             and context.get('personalization') == ('disabled-requested' if provider in ('google', 'google-local') else 'fresh-session'))
@@ -517,6 +512,8 @@ def observed_web_record(path, row):
     if (isinstance(record, dict) and record.get('status') == 'observed'
             and record.get('query_id') == row['検索ID'] and record.get('query') == row['検索語']
             and record.get('results') and record.get('observed_at')
+            # 題名がすべて空のBingの記録は、結果が画面に表示されていない（2026-12-23・24）。掲載なしの根拠にしない。
+            and (not is_bing or any(isinstance(item, dict) and str(item.get('title') or '').strip() for item in record['results']))
             and (record.get('official_link_observed') is True
                  or not any(isinstance(item, dict) and unresolved_link(item.get('url')) for item in record['results']))):
         return record
@@ -697,15 +694,13 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
         archive.mkdir(exist_ok=True, mode=0o700)
         # コピーしてから状態を書き換え、途中停止でも前回の計画を失わない。
         shutil.copy2(target/'status.json', free_name(archive,'previous-status.json'))
-    daily_bing = day >= QUALITY_START and (hour == DAILY_HOUR or mode == 'catchup') and mode != 'supplemental'
     primary_providers = tuple(provider for provider in BROWSER_PROVIDERS if provider not in blocked)
     provider_questions = {provider: list(qids) for provider in primary_providers}
     google_providers = google_conditions(day, DAILY_HOUR if mode == 'catchup' else hour)
     web_provider_queries = {provider: list(sids) for provider in google_providers if provider not in blocked}
-    # Bingは1日1回、既存の固定語だけを使う。旧記録の再試行へ追加しない。
-    if daily_bing and (not previous or 'bing' in previous.get('web_provider_queries', {})) and 'bing' not in blocked:
-        planned_bing = previous.get('web_provider_queries', {}).get('bing', bing_fixed_for(day))
-        bing_ids = [sid for sid in planned_bing if sid in sids]
+    # BingはGoogleと同じ検索語を毎回使う（2026-12-25、本人の指示）。始めた回の取り直しでは、その回の計画を変えない。
+    if mode != 'supplemental' and 'bing' not in blocked:
+        bing_ids = [sid for sid in (previous_web.get('bing', []) if previous else sids) if sid in sids]
         if bing_ids:
             web_provider_queries['bing'] = bing_ids
     status = {'origin': origin, 'date': day.isoformat(), 'slot': hour, 'questions': qids, 'web_queries': sids,
@@ -1048,8 +1043,7 @@ def summarize(history, origin, day, root=ROOT):
         and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context'))))
     return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'google_search_city': '東京' if day >= TOKYO_SEARCH_START else None, 'google_location_conditions': ['no-override', 'simulated-device'] if day >= TOKYO_SEARCH_START else ['no-override'], 'signed_out_since': SIGNED_OUT_START.isoformat(), 'scheduled_hours': list(search_hours(day)), 'runs': runs, 'google_hours': {provider: [hour for hour in search_hours(day) if provider in google_conditions(day, hour)] for provider in ('google', 'google-local')},
             'location_comparisons': [row for row in comparisons if row['date'] == day.isoformat()], 'location_trend': location_trend(comparisons), 'round_evaluations': round_evaluations, 'current_results': current_results,
-            'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan,
-                     'microsoft': {'scheduled_hour': DAILY_HOUR, 'bing_queries': list(bing_fixed_for(day))}},
+            'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan},
             'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai' and current_condition(row, day)], planned_ai),
             'brand_service_review': brand_service_review.summary(history, day, root),
             'competitor_candidates_window_days': 30,
