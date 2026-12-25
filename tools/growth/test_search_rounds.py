@@ -310,7 +310,7 @@ class SearchRoundsTest(unittest.TestCase):
                 else:
                     self.assertEqual(len(set(qs)), 10)
                 if DAY + timedelta(days=offset) >= r.BUSINESS_WEB['startOn']:
-                    self.assertIn(len(set(ss)), (33, 34, 35))
+                    self.assertIn(len(set(ss)), range(31, 36) if DAY + timedelta(days=offset) >= r.TROUBLE_WEB['startOn'] else (33, 34, 35))
                     self.assertEqual(tuple(ss[:2]), r.RANKING_WEB_IDS)
                     self.assertIn('S208', ss)
                     self.assertIn('S209', ss)
@@ -340,23 +340,65 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIsNone(r.slot(NOW.replace(hour=6)))
         self.assertEqual(r.slot(NOW.replace(hour=14)),13)
 
-    def test_regional_business_terms_are_paired_and_complete_in_two_rounds(self):
-        day = date(2026, 12, 28)
-        expected = {identifier for pair in r.BUSINESS_WEB['rotationPairs'] for identifier in pair}
-        seen = set()
-        self.assertEqual(r.BUSINESS_WEB['pairsPerRound'], 10)
-        self.assertEqual(r.search_hours(day), (7, 13, 19))
-        # 東京指定は7時と19時の2回で全組を確認する。
-        for hour in (7, 19):
-            _, web = r.plan(r.ROOT, day, hour)
-            self.assertTrue({'S208', 'S209'} <= set(web))
-            self.assertEqual(len(web), len(set(web)))
-            seen.update(web)
-        self.assertTrue(expected <= seen)
+    def test_regional_business_and_trouble_terms_complete_every_two_days(self):
+        pairs = {identifier for pair in r.BUSINESS_WEB['rotationPairs'] for identifier in pair}
+        self.assertEqual((r.BUSINESS_WEB['pairsPerRound'], r.TROUBLE_WEB['businessPairsPerRound'], r.TROUBLE_WEB['perRound']), (10, 6, 6))
+        # 東京指定（7時・19時）は2日、位置指定なし（13時）は4日で、企業向けの全組と困りごとの全語を確認する。
+        for hours, days in (((7, 19), 2), ((13,), 4)):
+            for start in range(7):
+                seen = set()
+                for offset in range(days):
+                    day = r.TROUBLE_WEB['startOn'] + timedelta(days=start + offset)
+                    self.assertEqual(r.search_hours(day), (7, 13, 19))
+                    for hour in hours:
+                        _, web = r.plan(r.ROOT, day, hour)
+                        self.assertTrue({'S208', 'S209'} <= set(web))
+                        self.assertEqual(len(web), len(set(web)))
+                        self.assertEqual(len(r.TROUBLE_WEB_IDS & set(web)), 6)
+                        seen.update(web)
+                self.assertTrue(pairs | r.TROUBLE_WEB_IDS <= seen, (hours, start))
         self.assertEqual(self.web['S208']['検索語'], '兵庫 AI 自動化')
         self.assertEqual(self.web['S209']['検索語'], '明石 AI 自動化')
-        self.assertTrue(expected <= set(r.RANKING_GOALS['evaluationWeb']))
+        self.assertTrue(pairs | r.TROUBLE_WEB_IDS <= set(r.RANKING_GOALS['evaluationWeb']))
         self.assertFalse(r.BUSINESS_WEB['only'] & set(r.plan(r.ROOT, date(2026, 12, 22), 13)[1]))
+
+    def test_trouble_terms_start_on_their_day_without_changing_the_plan_version(self):
+        start = r.TROUBLE_WEB['startOn']
+        for hour in r.HOURS:
+            self.assertFalse(r.TROUBLE_WEB_IDS & set(r.plan(r.ROOT, start - timedelta(days=1), hour)[1]))
+        self.assertEqual(r.plan_version_for(start), r.plan_version_for(start - timedelta(days=1)))
+        self.assertTrue(r.TROUBLE_WEB_IDS <= r.IMPROVEMENT_WEB_IDS)
+        texts = [self.web[identifier]['検索語'] for identifier in r.TROUBLE_WEB['terms']]
+        self.assertTrue(any('明石' in text for text in texts) and any('兵庫' in text for text in texts))
+        # AIと書かずに困りごとだけを入力する会社が対象。
+        self.assertLessEqual(sum('AI' in text for text in texts), 1)
+
+    def test_trouble_terms_reject_invalid_configuration(self):
+        source = json.loads((r.ROOT / 'site/src/data/search-intents.json').read_text())
+        trouble = source['troubleWeb']
+        for invalid in ({'terms': []}, {'terms': ['S232', 'S232']}, {'terms': ['S999']}, {'terms': ['S135']}, {'perRound': 0},
+                        {'perRound': 21}, {'perRound': True}, {'businessPairsPerRound': 0}, {'businessPairsPerRound': 21}):
+            with self.subTest(invalid), self.assertRaises(ValueError):
+                r.trouble_web({**source, 'troubleWeb': {**trouble, **invalid}}, self.web, 20)
+        path = self.history / 'site/src/data/search-intents.json'
+        path.parent.mkdir(parents=True)
+        cluster = next(row for row in source['clusters'] if row['id'] == 'company-troubles')
+        cluster['queries'].append(self.web['S135']['検索語'])
+        write_json(path, {**source, 'troubleWeb': {**trouble, 'terms': [*trouble['terms'], 'S135']}})
+        with patch.object(r, 'web_catalog', return_value=self.web), self.assertRaisesRegex(ValueError, '重複'):
+            r.ranking_goals(self.history)
+
+    def test_unlisted_trouble_term_becomes_an_improvement_candidate(self):
+        day = r.TROUBLE_WEB['startOn'] + timedelta(days=3)
+        ready = {ORIGIN + '/services/ai-adoption/': '2026-12-18T00:00:00+09:00'}
+        def candidates(sid):
+            row = {'provider': 'google', 'kind': 'web', 'id': sid, 'query': self.web[sid]['検索語'], 'path': '/services/ai-adoption/', 'date': day.isoformat(),
+                   'at': datetime.combine(day, NOW.timetz()).isoformat(), 'hit': False, 'target_hit': False, 'official_urls': [], 'result_count': 10, 'search_context': neutral_context()}
+            with patch.object(r, 'observations', return_value=[{**row, 'slot': slot} for slot in (7, 19)]):
+                return r.daily_candidates(self.history, ORIGIN, day, {}, ready)
+        self.assertEqual([row['question_id'] for row in candidates('S234')], ['S234'])
+        # 課題別の情報収集の語は、これまでどおり改善候補にしない。
+        self.assertEqual(candidates('S147'), [])
 
     def test_ranking_goals_reject_invalid_configuration(self):
         path = self.history / 'site/src/data/search-intents.json'
@@ -544,7 +586,7 @@ class SearchRoundsTest(unittest.TestCase):
             qs, ss = r.plan(r.ROOT, day + timedelta(days=offset), 13)
             self.assertIn('Q101', qs)
             self.assertIn(len(set(qs)), (10, 11))
-            self.assertIn(len(set(ss)), (33, 34, 35))
+            self.assertIn(len(set(ss)), range(31, 36))
             self.assertTrue(set(r.RANKING_WEB_IDS) <= set(ss))
             seen_q.update(qs)
             seen_s.update(ss)

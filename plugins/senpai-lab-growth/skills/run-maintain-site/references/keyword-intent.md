@@ -48,6 +48,7 @@ Search Console / AI検索観測で効果を確認（週次）
 4. **対応AI質問IDは非指名CSVのIDに対応させる**
 5. **一度に追加する数は控えめに**。観測枠に過大負荷をかけないため、1回の更新で20件以内を目安にする
 6. **重点の観測は `search-intents.json` の `focus.web` / `focus.ai` で設定する。** 初期調査や実測、相談者の意図を根拠とし、`focus.purpose` で依頼先探索（`consultation`）と認知・活動探索（`recognition`）を指定する。既存の固定（`fixed`）はWeb10語・AI6問、その他は入れ替え（`rotation`）とする。企業向けの追加語（`business`）は `businessWeb` の固定・地域別の巡回ペアに対応し、既存の定点を維持したまま、本人指定の「兵庫 AI 自動化」「明石 AI 自動化」と同じ業務目的の明石・兵庫の語を観測する。観測担当と既存のカタログを照合する。既存の観測IDを変えない。
+7. **企業が困りごとをそのまま入力する語は `troubleWeb` で設定する。** サービス名や「AI」を使わない言葉を選び、`terms` に観測ID、`perRound` に1回の語数、`businessPairsPerRound` に同じ期間の企業向けの組数を書く。検索語はクラスタ `company-troubles` の `queries`、照合先はその `primaryPath` か `relatedPaths` に含める。`focus` や `rankingGoals` の語とは重ねない。1回の合計は35語以内に保つ。
 
 ## 記事改善の原則
 
