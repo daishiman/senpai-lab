@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import open_items
 import search_practices as s
-from public_source import SourceRetry
+from public_source import SourceRetry, SourceUnavailable
 from test_open_items import MORNING as NOW
 
 FIRST = next(iter(s.DAILY))
@@ -91,12 +91,43 @@ class PracticeTests(TestCase):
         row = s.snapshot(self.history, NOW + timedelta(days=3), self.fetch)[0]
         self.assertEqual((row['status'], row['changed']), ('unavailable', None))
         self.assertNotIn('excerpt', row)
+        # 同じ回の中では取りに行かず、次の回に読み直す。
         self.refresh(3)
+        self.assertEqual(self.calls, [])
+        self.refresh(3 + 1 / 24)
         self.assertEqual(self.calls, [FIRST])
         del self.pages[FIRST], self.pages[OTHER]
         self.refresh(4)
         self.assertEqual(set(self.calls), {*s.DAILY, OTHER})
         self.assertEqual(s.snapshot(self.history, NOW + timedelta(days=4), self.fetch)[0]['status'], 'retrieved')
+
+    def test_unread_source_stays_open_until_read_and_refused_ones_are_only_shown(self):
+        third, fourth = [url for url in s.SOURCES if url not in s.DAILY][1:3]
+        self.pages = {FIRST: SourceRetry('HTTP 503'), OTHER: SourceRetry('時間切れ'), third: SourceUnavailable('HTTP 403 のため原文を確認できません'),
+                      fourth: ('text/html', 'utf-8', ('<title>Just a moment...</title>' + '確認しています。' * 100).encode())}
+        def ledger(hours):
+            now = NOW + timedelta(hours=hours)
+            s.refresh(self.history, now, self.fetch)
+            saved = open_items.update(self.history, now)
+            return {row['key']: row for row in saved['open']}, {row['key']: row['resolution'] for row in reversed(saved['resolved'])}
+        key = 'search-practices:unread'
+        item = ledger(0)[0][key]
+        self.assertEqual((item['owner'], item['next_action'], set(item['detail'].split('、'))),
+                         ('auto', '自動で次の取得機会に取り直す', {f'{s.SOURCES[FIRST]["topic"]}: HTTP 503', f'{s.SOURCES[OTHER]["topic"]}: 時間切れ'}))
+        self.assertEqual(len(s.summary(self.history)['failed']), 4)
+        del self.pages[FIRST]
+        self.assertEqual(ledger(6)[0][key]['sources'], [OTHER])
+        # 後からサイト側に拒否された資料は、読めたことにして閉じない。
+        self.pages[OTHER] = SourceUnavailable('robots.txtで取得が認められていません')
+        opened, resolved = ledger(24)
+        self.assertEqual((key in opened, resolved[key]), (False, 'withdrawn'))
+        self.pages[OTHER] = SourceRetry('時間切れ')
+        self.assertIn(key, ledger(48)[0])
+        del self.pages[OTHER]
+        opened, resolved = ledger(72)
+        self.assertEqual((key in opened, resolved[key]), (False, 'done'))
+        # 拒否された資料は、管理画面の一覧には残す。
+        self.assertEqual({row['url'] for row in s.summary(self.history)['failed']}, {third, fourth})
 
     def test_first_read_is_only_a_baseline_and_reordering_is_not_an_update(self):
         rows = s.snapshot(self.history, NOW, self.fetch)

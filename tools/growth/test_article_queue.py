@@ -58,6 +58,14 @@ class ArticleQueueTest(unittest.TestCase):
         self.save('2026-12-24', 'status.json', {'status': 'pending'})
         self.assertFalse(due(date(2026, 12, 25)))
         self.assertTrue(due(date(2026, 12, 27)))
+        # 両AIの判断を待つ期間は、予定日でなくても続ける。状態の記録が上書きされても、試行の記録から続ける。
+        self.save('2026-12-24', 'status.json', {'status': 'pending', 'pending_reason': 'ai-unavailable'})
+        self.assertTrue(due(date(2026, 12, 25)))
+        self.save('2026-12-24', 'status.json', {'status': 'pending'})
+        self.save('2026-12-24', 'attempt.json', {'result': article_queue.JUDGMENT_WAIT})
+        self.assertTrue(due(date(2026, 12, 25)))
+        self.save('2026-12-24', 'attempt.json', {'result': 'rejected'})
+        self.assertFalse(due(date(2026, 12, 25)))
         self.approve('2026-12-24')
         self.assertTrue(due(date(2026, 12, 25)))
 

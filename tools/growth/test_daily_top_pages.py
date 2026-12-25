@@ -199,6 +199,33 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertFalse(self.review(self.judge())['complete'])
         self.assertIn('候補になる事業者のページが足りない', t.shortage(t.on(self.history, '2026-12-24')))
 
+    def test_day_without_a_page_judged_by_both_stays_open_until_a_new_candidate_is_read(self):
+        def refused(url):
+            raise SourceUnavailable('HTTP 403 のため原文を確認できません')
+        def unused(*_):
+            raise AssertionError('読めたページがない回はAIを動かさない')
+        result = self.review(unused, fetch=refused)
+        self.assertEqual((result['sites'], len(result['unread']), result['complete']), ([], 14, False))
+        row, = [row for row in open_items.update(self.history, NOW)['open'] if row['key'] == 'top-pages:2026-12-24']
+        self.assertIn('0件を読んだ。読めなかった14件（うちサイト側の拒否14件）', row['detail'])
+        self.assertEqual(open_items._resolution(self.history, 'top-pages:2026-12-24', NOW), 'missed')
+        # 次の回に新しい候補が出たら、拒否されたページは読み直さずに続ける。
+        self.candidates.append(candidate(20))
+        self.known(self.candidates)
+        read = []
+        result = self.review(self.judge(), fetch=lambda url: (read.append(url), page(url))[1])
+        self.assertEqual((read, len(result['sites']), result['complete']), (['https://other20.example/p20'], 1, True))
+
+    def test_page_missing_from_one_answer_is_not_treated_as_analyzed(self):
+        def partial(where, prompt, schema):
+            answers = self.judge()(where, prompt, schema)
+            answers['claude']['sites'].pop()
+            return answers
+        with self.assertRaisesRegex(ValueError, 'そろっていません'):
+            self.review(partial)
+        self.assertFalse(t.finished(t.on(self.history, NOW.date())))
+        self.assertTrue(self.review(self.judge())['complete'])
+
     def test_copy_points_become_candidates_and_structure_points_stay_open(self):
         self.review(self.judge({'codex': [point(), point('見出しを分ける', field='site')]}))
         signals = t.signals(self.history, NOW.date())

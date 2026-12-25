@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 
 from competitor_review import LABELS, REVIEWERS, STRING, answers_by, plain, quoted, read, shape, store
-from daily_top_pages import ROLE
+from daily_top_pages import REFUSED, ROLE
 from public_source import HTML_TYPES, MIN_TEXT, SourceUnavailable, body_text, decoded_text, fetch_body, html_text, redact, robots_checker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +44,7 @@ PROPOSALS = 3
 PAST = 30
 SHOWN = 10
 CHALLENGES = ('just a moment', 'one moment', 'access denied', 'attention required')
+CHALLENGED = '取得先のアクセス確認の画面'
 FIELDS = {'copy': '文章の書き方・見せ方', 'site': 'タグ・構造化データ・構成', 'observe': '検索・計測のしくみ'}
 VERDICTS = {'adopt': '採用', 'covered': '対応済みの内容', 'watch': '様子を見る', 'not-applicable': '自社に合わない'}
 CLOSED = {**VERDICTS, 'disputed': '両AIの判断が一致しない', 'duplicate': '前に決めた点と同じ', 'done': '対応済み'}
@@ -99,7 +100,7 @@ def page_lines(kind, charset, body):
         page = decoded_text(body, charset)
         title = re.search(r'<title[^>]*>(.*?)</title>', page, re.S | re.I)
         if title and any(term in title[1].casefold() for term in CHALLENGES):
-            raise SourceUnavailable('取得先のアクセス確認の画面')
+            raise SourceUnavailable(CHALLENGED)
         main = re.search(r'<main\b.*</main>', page, re.S | re.I)
         text = html_text(main[0].encode()) if main else ''
         if len(text) < MAIN_TEXT:
@@ -111,10 +112,14 @@ def page_lines(kind, charset, body):
     return text.splitlines()
 
 
-def due(saved, day):
-    """公式の4資料は今日まだ読めていないもの、ほかは今日まだ試しておらず、前回の取得から3日たったもの。"""
+def due(saved, now):
+    """公式の4資料は今日まだ読めていないもの、ほかは今日まだ試しておらず、前回の取得から3日たったもの。同じ回（同じ now）で試した資料は、続けて取りに行かない。"""
+    day = now.date()
+
     def waiting(url):
         row = saved.get(url, {})
+        if row.get('tried_at') == now.isoformat():
+            return False
         last = date.fromisoformat(row['read_at'][:10]) if row.get('read_at') else None
         if url in DAILY:
             return last != day
@@ -146,7 +151,7 @@ def _increments(url, lines, now):
 def refresh(history, now, fetch=None):
     """読む時期の来た情報源だけを取得し、前に見ていない文を未判断の更新として残す。初回は比べる基準だけを保存する。"""
     saved = {url: row for url, row in read(_file(history, 'sources'), {}).items() if url in SOURCES}
-    targets, fetch = due(saved, now.date()), fetch or _fetcher()
+    targets, fetch = due(saved, now), fetch or _fetcher()
 
     def load(url):
         try:
@@ -318,7 +323,9 @@ def summary(history):
     judged = judged_updates(data)
     return {'sources': len(SOURCES), 'checked_at': max((row.get('tried_at') or '' for row in saved.values()), default='') or None,
             'read': sum(bool(row.get('read_at')) and not row.get('error') for url, row in saved.items() if url in SOURCES),
-            'failed': [{'url': url, 'topic': SOURCES[url]['topic'], 'reason': row['error'], 'last_read_at': row.get('read_at')}
+            'failed': [{'url': url, 'topic': SOURCES[url]['topic'], 'reason': row['error'], 'last_read_at': row.get('read_at'),
+                        # サイト側の拒否は待っても自動では読めないため、取り直しの未完了には数えない。
+                        'retry': not (row['error'] == CHALLENGED or REFUSED.search(row['error']))}
                        for url, row in saved.items() if url in SOURCES and row.get('error')],
             'waiting': len(waiting_updates(data)),
             'changes': [{**{key: row[key] for key in ('url', 'topic', 'found_at', 'summary')}, 'truncated': row.get('truncated', False), 'parts': row.get('parts', 1)}

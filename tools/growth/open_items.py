@@ -448,6 +448,10 @@ def _practices(history):
         result['search-practices:pending'] = entry(
             'auto', '検索の新しい情報の判断', f'増えた文のうち、両AIの判断が済んでいないものが{report["waiting"]}件ある',
             '次の回で、試した時刻の古い順に判断する', reason='undecided', evidence_at=report['checked_at'])
+    if unread := [row for row in report['failed'] if row['retry']]:
+        result['search-practices:unread'] = entry(
+            'auto', f'検索技術の資料の取得（{len(unread)}件）', '、'.join(f'{row["topic"]}: {row["reason"]}' for row in unread[:4]) + (' ほか' if len(unread) > 4 else ''),
+            '自動で次の取得機会に取り直す', reason='unread', evidence_at=report['checked_at'], sources=[row['url'] for row in unread])
     return result
 
 
@@ -467,7 +471,7 @@ def collect(history, now, extra=None, updated_at=None):
     return items, missed
 
 
-def _resolution(history, key, now):
+def _resolution(history, key, now, row=None):
     """台帳から外す理由。確かめた完了と、引き継ぎ・根拠の消失を混同しない。"""
     kind, _, name = key.partition(':')
     if kind == 'connection':
@@ -505,6 +509,10 @@ def _resolution(history, key, now):
         return 'done' if state in ('applied', 'settled') else 'withdrawn'
     if kind in ('search-practice', 'search-practices'):
         import search_practices
+        if name == 'unread':
+            # 読めたことを確かめた資料だけを完了とする。後からサイト側に拒否された資料は、読めないまま残っている。
+            failed = {source['url'] for source in search_practices.summary(history)['failed']}
+            return 'withdrawn' if failed & set((row or {}).get('sources', [])) else 'done'
         if kind == 'search-practices':
             return 'withdrawn' if search_practices.summary(history)['waiting'] else 'done'
         return 'done' if any(row['id'] == name and row['state'] == 'done' for row in search_practices.points(history)) else 'withdrawn'
@@ -547,7 +555,7 @@ def update(history, now, *, extra=None):
         rows.append({'key': key, **item, 'first_seen': before.get('first_seen') or now.isoformat(),
                      'last_checked': now.isoformat(), 'attempts': before.get('attempts', 0) + int(checked)})
     resolved = [{**{name: row.get(name) for name in ('key', 'title', 'owner', 'first_seen', 'attempts')}, 'resolved_at': now.isoformat(),
-                 'resolution': _resolution(history, key, now)} for key, row in previous.items() if key not in items]
+                 'resolution': _resolution(history, key, now, row)} for key, row in previous.items() if key not in items]
     known = {(row['date'], row['slot']): row for row in saved['missed']}
     known.update({(row['date'], row['slot']): row for row in missed})
     since = str(now.date() - timedelta(days=MISSED_DAYS))

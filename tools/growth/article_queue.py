@@ -11,6 +11,8 @@ from operating_schedule import article_due, article_period
 
 # 通信や評価担当の都合で終わらなかった試行の上限。不合格の判定は再試行せず、本人へ戻す。
 ATTEMPTS = 3
+# 両AIの判断がそろわず、次の回で判断し直す試行の result。
+JUDGMENT_WAIT = 'waiting'
 WAITING_REVIEW = '本人が確認した原稿を、別のAIが確認するまで公開を待っています。'
 
 
@@ -63,10 +65,17 @@ def next_end(day, history, readings, private):
     return date.fromisoformat(record['target']) if record else article_period(day)[1]
 
 
+def awaiting_ai(run):
+    """両AIの判断を待っている期間か。利用枠を待って始めていない期間も含める。"""
+    from open_items import AI_WAIT
+    return _read(run / 'attempt.json').get('result') == JUDGMENT_WAIT or _read(run / 'status.json').get('pending_reason') == AI_WAIT
+
+
 def work_due(day, history, readings, private):
-    """編集予定日か、待っている原稿があるか、予定日に始められなかった期間が残っているか。"""
+    """編集予定日か、待っている原稿があるか、予定日に始められなかった期間・両AIの判断を待つ期間が残っているか。"""
+    run = private / 'weekly-readings' / article_period(day)[1].isoformat()
     return (article_due(day) or waiting_draft(history, readings, private) is not None
-            or not (private / 'weekly-readings' / article_period(day)[1].isoformat() / 'status.json').is_file())
+            or not (run / 'status.json').is_file() or awaiting_ai(run))
 
 
 def record_waiting(history, private, record, reason):

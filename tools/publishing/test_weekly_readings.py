@@ -78,6 +78,14 @@ class WeeklyReadingTest(unittest.TestCase):
                 launch.assert_called_once()
                 wait.assert_called_once()
                 summarize.return_value['status']['grok']['ok'] = False
+                with self.assertRaisesRegex(weekly.AIReviewUnavailable, '終わっていません'):
+                    weekly.review_section_sources(run, record, [self.source])
+                launch.side_effect = FileNotFoundError('tmux')
+                with self.assertRaisesRegex(weekly.AIReviewUnavailable, '終わっていません'):
+                    weekly.review_section_sources(run, record, [self.source])
+                # 全員の判定がそろい、原典の裏付けがない箇所があれば不合格。
+                launch.side_effect = None
+                summarize.return_value = {'counts': {'supported': 0}, 'status': {name: {'ok': True} for name in ('claude', 'codex', 'grok')}}
                 self.assertFalse(weekly.review_section_sources(run, record, [self.source]))
 
     def test_technical_terms_are_kept_out_of_headings(self):

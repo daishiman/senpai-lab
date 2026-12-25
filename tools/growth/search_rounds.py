@@ -952,9 +952,12 @@ def regional_gsc_positions(history, origin, day):
 
 
 def results_version(rows):
-    """1つの回の観測の版。質問・媒体・掲載結果・検索の条件のどれかが変わると、別の版になる。"""
-    keys = ('provider', 'id', 'query', 'hit', 'target_hit', 'position', 'citation_position', 'search_context')
-    return fingerprint(sorted(fingerprint({key: row.get(key) for key in keys}) for row in rows))
+    """1つの回の観測の版。質問・媒体・回答の本文・掲載結果・検索の条件のどれかが変わると、別の版になる。
+    後からの照合で書き換わる値（quality と、掲載先の確認結果）と、回答から導く候補の順位は、照合のたびに評価をやり直さないよう含めない。"""
+    keys = ('provider', 'id', 'query', 'answer', 'hit', 'target_hit', 'position', 'citation_position', 'result_count', 'leading',
+            'overview_seen', 'overview_hit', 'search_context')
+    return fingerprint(sorted(fingerprint({**{key: row.get(key) for key in keys}, 'results': [source['url'] for source in row.get('web_sources', [])]})
+                              for row in rows))
 
 
 def summarize(history, origin, day, root=ROOT):
