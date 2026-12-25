@@ -24,6 +24,8 @@ UNANSWERED_LIMIT = 2
 # 拡張機能の自動再読み込みを待つ秒数。
 BUILD_WAIT = 300
 EXTENSION_SOURCE = Path(__file__).resolve().parent / 'chrome-observation-extension'
+# 仕事用Chromeが閉じているなどで、検索を1件も始められなかった理由。
+UNREACHABLE = '指定の仕事用Chromeから接続を確認できません。Chromeと検索観測の拡張機能をご確認ください'
 STALE_EXTENSION = '仕事用Chromeの検索観測は更新前の版で動作中です。chrome://extensions で一度だけ再読み込みしてください'
 # 拡張機能（worker.js）の TOKYO_UNCONFIRMED と同じ文言にする。
 LOCATION_UNCONFIRMED = 'Google検索フッターの東京・デバイス位置情報を確認できません'
@@ -306,7 +308,7 @@ def run_request(root, provider, texts, deadline_seconds, checkpoint):
             if not state.get('claim') and now - started > 45 and now - heartbeat.get('at', 0) > 45 and now >= heartbeat.get('busy_until', 0):
                 # 他の要求が実行中なら順番を待つ。処理期限の切れた要求は接続中と見なさない。
                 if not any(claim.get('expires', 0) > now for claim in active_claims(root)):
-                    finish(state, '指定の仕事用Chromeから接続を確認できません。Chromeと検索観測の拡張機能をご確認ください')
+                    finish(state, UNREACHABLE)
                     break
             if (required and not state.get('claim') and heartbeat.get('build') != required and now - started > BUILD_WAIT
                     and not state['records'] and not any(claim.get('expires', 0) > now for claim in active_claims(root))):

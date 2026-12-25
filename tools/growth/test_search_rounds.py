@@ -953,6 +953,27 @@ class SearchRoundsTest(unittest.TestCase):
         # 取れなかった質問・検索語を、媒体ごとに残す。
         self.assertEqual(status['missing'], {**{provider: questions for provider in r.BROWSER_PROVIDERS}, 'gemini-web': questions[1:], 'google': queries})
 
+    def test_attempts_with_chrome_closed_are_not_counted(self):
+        day, now = date(2026, 12, 25), datetime(2026, 12, 25, 19, tzinfo=JST)
+        questions, _ = r.plan(r.ROOT, day, 19)
+        folder = r.folder_for(self.history, day, 19)
+        def attempt(batch, **options):
+            with patch.object(r, 'settings', return_value=CONF), patch.object(r, 'browser_batch', side_effect=batch):
+                return r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now, hour=19, **options)
+        def closed(root, target, mode, *rest):
+            return {mode: r.UNREACHABLE}
+        def closed_after_one(root, target, mode, *rest):
+            if mode == 'gemini-web':
+                self.put_ai('gemini-web', self.rows[questions[0]], folder, context=SIGNED_IN)
+            return closed(root, target, mode)
+        def mixed(root, target, mode, *rest):
+            return {mode: '制限時間内に完了しません' if mode == 'gemini-web' else r.UNREACHABLE}
+        first = attempt(closed)
+        self.assertEqual((first['status'], first['attempt_count']), ('partial', 0))
+        # 1件でも取れた試行と、ほかの理由で終わった媒体がある試行は数える。
+        for batch, count in ((closed, 0), (closed_after_one, 1), (closed, 1), (mixed, 2), (closed, 2)):
+            self.assertEqual(attempt(batch, retry_missing=True, transient_only=True)['attempt_count'], count)
+
     def test_interrupted_round_is_settled_with_its_missing_queries(self):
         import fcntl
         day, now = date(2026, 12, 25), datetime(2026, 12, 25, 9, tzinfo=JST)

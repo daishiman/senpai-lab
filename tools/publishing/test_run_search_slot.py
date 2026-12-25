@@ -110,6 +110,20 @@ class RunSearchSlotTest(unittest.TestCase):
         self.main(7)
         self.assertEqual(self.calls, ['prepare', 'observe', 'observe-retry', 'evaluate-7', 'recover'])
 
+    def test_closed_chrome_waits_for_the_next_retry_without_using_attempts(self):
+        closed = {'status': 'partial', 'attempt_count': 0, 'failures': {'bing': '接続を確認できません'}}
+        self.after['observe'] = [lambda: self.observed(7, closed)]
+        self.main(7)
+        self.assertEqual(self.calls, ROUND)
+        # Chromeが閉じている間は、何度目の実行機会でも1回ずつ試す。開いたら続きから取得する。
+        for hour in (7, 8, 9, 10):
+            self.main(hour, 30)
+            self.assertEqual(self.calls.count('observe-retry'), 1)
+        self.after['observe-retry'] = [lambda: self.observed(7, {**DONE, 'attempt_count': 1})]
+        self.main(11, 30)
+        self.main(12, 0)
+        self.assertEqual(self.calls.count('observe-retry'), 0)
+
     def test_login_failure_is_not_retried_but_the_rest_is_still_evaluated(self):
         self.observed(7, {**DONE, 'status': 'partial', 'failures': {'google-ai-mode': 'ログインが必要です'}})
         self.main(7, 30)
