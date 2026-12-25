@@ -11,13 +11,15 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from monitor_common import JST, write_json
-from operating_schedule import google_conditions, search_hours
+from chrome_observation import UNREACHABLE, STALE_EXTENSION
+from operating_schedule import OBSERVATION_LIMIT, google_conditions, search_hours
 
 FILE = 'connections.json'
 CLEAN_BROWSER = ('google', 'google-local', 'bing')
 # 本人の操作か設定変更がなければ、同じ回に繰り返しても解消しない理由。
 LIMITED = ('login', 'signed-out', 'bot-check', 'quota', 'config', 'held')
-LABELS = {'login': 'ログイン切れ', 'signed-out': 'ログインなしでは確認できない', 'bot-check': '検索サービスの本人確認', 'quota': '利用枠の上限', 'config': '接続設定の不足',
+LABELS = {'chrome-unavailable': '仕事用Chromeに未接続',
+          'login': 'ログイン切れ', 'signed-out': 'ログインなしでは確認できない', 'bot-check': '検索サービスの本人確認', 'quota': '利用枠の上限', 'config': '接続設定の不足',
           'answer': '回答・出典の表示を確認できない', 'temporary': '一時的な接続失敗', 'error': '処理の失敗', 'held': '確認を保留'}
 # 仕事用Chromeのログイン状態で観測する媒体。search_rounds.py の SIGNED_IN_PROVIDERS と同じにする。
 SITES = {'chatgpt-web': 'ChatGPT', 'gemini-web': 'Gemini', 'claude-web': 'Claude', 'grok-web': 'Grok'}
@@ -32,6 +34,11 @@ SIGNED_OUT_UNCONFIRMED = '未ログインの画面を確認できない'
 HELD = '接続設定の不足のため、本日は再確認しません'
 
 
+def chrome_unavailable(reason):
+    # 版の違いを示す補足だけを許す。質問の途中で切れた場合は送信済みの可能性がある。
+    return reason in (UNREACHABLE, f'{UNREACHABLE}（{STALE_EXTENSION}）')
+
+
 def classify(reason, provider=None):
     """失敗理由の文章を、次に取る行動が決まる種類へまとめる。"""
     if not isinstance(reason, str) or not reason:
@@ -40,6 +47,8 @@ def classify(reason, provider=None):
         return any(word in reason for word in words)
     if has(HELD, '同日の追加検索を保留', '今回の未取得として記録'):
         return 'held'
+    if chrome_unavailable(reason):
+        return 'chrome-unavailable'
     if has('実行時間上限', '制限時間', '検索期限を超過', '中断', '接続を確認できません', 'ブラウザ接続', '検索環境を確認できません', '専用Chromeが開いています'):
         return 'temporary'
     if has('Cloud プロジェクト', 'Cloudプロジェクト', '設定待ち', '未接続'):
@@ -62,6 +71,19 @@ def limited(reason, provider=None):
     return classify(reason, provider) in LIMITED
 
 
+def retry_available(status):
+    """現行の時間帯に未取得分を取り直す条件。台帳と定期処理で共有する。"""
+    if not status:
+        return True
+    if status.get('attempt_count', 1) >= OBSERVATION_LIMIT:
+        return False
+    if status.get('status') == 'running':
+        return True
+    failures = status.get('failures', {})
+    return status.get('status') == 'partial' and (not failures or any(
+        not limited(reason, re.sub(r'-[QS]\d+$', '', key)) for key, reason in failures.items()))
+
+
 def provider_reason(failures, provider):
     """「媒体」または「媒体-質問ID」のキーから、その媒体の理由だけを取り出す。"""
     pattern = re.compile(rf'{re.escape(provider)}(?:-[QS]\d+)?')
@@ -70,6 +92,10 @@ def provider_reason(failures, provider):
 
 def required_action(provider, code, reason=''):
     """本人にしかできない操作だけを返す。待てば解消するものと、ログインなしで行う検索には操作を求めない。"""
+    if code == 'chrome-unavailable':
+        if STALE_EXTENSION in reason:
+            return STALE_EXTENSION
+        return '仕事用Chromeを開き、検索観測の拡張機能が有効か確認する'
     if code == 'login' and provider in SITES:
         return f'仕事用Chrome（senpai-lab.com）で{SITES[provider]}にログインする'
     if code == 'bot-check' and provider in SITES:

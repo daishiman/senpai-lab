@@ -248,6 +248,20 @@ test('読み込み時の版を伝え、更新の指示を受けたときだけ�
   }
 });
 
+test('Grokの利用枠の通知だけを保留し、回答内の説明や他の媒体を巻き込まない', () => {
+  const notice = '<div role="alert">You have reached your usage limit</div>';
+  const limited = page('https://grok.com/', notice)('session');
+  assert.match(limited.error, /利用枠/);
+  const session = value => page('https://grok.com/', '<div role="alert">' + value + '</div>')('session');
+  assert.match(session('使用率：100％').error, /利用枠/);
+  for (const value of ['100%', '利用率 99%', '利用率100%未満', '残り100%', '100% available']) {
+    assert.ok(!session(value).error);
+  }
+  assert.ok(!page('https://grok.com/', '<div data-message-author-role="assistant">' + notice + '</div>')('session').error);
+  assert.ok(!page('https://grok.com/', '<div hidden>' + notice + '</div>')('session').error);
+  assert.ok(!page('https://claude.ai/', notice)('session').error);
+});
+
 // linkedomに無い表示判定だけを補う。hidden属性と、背景タブで演出を待つ.pendingを画面に出ていない要素とする。
 function page(url, html) {
   const {window, document} = parseHTML(`<html><head><title></title></head><body>${html}</body></html>`);

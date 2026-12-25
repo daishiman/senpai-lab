@@ -183,6 +183,39 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(days(MORNING + timedelta(days=open_items.MISSED_DAYS - 3)), set())
         self.assertEqual(self.resolution('brand-review:2026-12-20'), 'expired')
 
+    def test_all_missing_and_quota_do_not_indicate_no_listings_or_immediate_retry(self):
+        self.round(7, status='partial', provider_questions={'grok-web': ['Q1']}, missing={'grok-web': ['Q1']},
+                   failures={'grok-web-Q1': '利用枠の上限に達しました'})
+        result = self.open()['round:2026-12-24-07']
+        self.assertIn('全件未取得', result['title'])
+        self.assertIn('再試行は終了', result['next_action'])
+        self.round(7, status='partial', attempt_count=3, failures={'google': '一時的な失敗'})
+        self.assertIn('再試行は終了', self.open()['round:2026-12-24-07']['next_action'])
+
+    def test_shared_chrome_issue_keeps_quota_and_other_actions_separate(self):
+        from chrome_observation import UNREACHABLE
+        rows = [{'provider': name, 'observed': 0, 'planned': 1} for name in ('google', 'bing', 'grok-web')]
+        run = dict(date='2026-12-24', slot=7, finished_at=MORNING.isoformat(), providers=rows,
+                   failures={'google': UNREACHABLE, 'bing': UNREACHABLE, 'grok-web': '利用枠の上限に達しました'})
+        connection_state.update(self.history, [run], MORNING)
+        tasks = open_items._connections(self.history, MORNING)
+        self.assertEqual(set(tasks), {'connection:work-chrome', 'connection:grok-web'})
+        self.assertEqual(tasks['connection:work-chrome']['owner'], 'owner')
+        self.assertEqual(tasks['connection:grok-web']['owner'], 'wait')
+        self.assertIn('他の媒体', tasks['connection:grok-web']['next_action'])
+
+    def test_chrome_reconnection_requires_recent_response_matching_the_installed_version(self):
+        from unittest.mock import patch
+        import monitor_common
+        base = self.history / 'local'
+        history = base / 'daily-site/knowledge/local'
+        folder = base / 'chrome-observation'
+        with patch.object(monitor_common, 'PRIVATE', base):
+            for seconds, version, expected in ((15, 'v2', True), (20, 'v1', False), (100, 'v2', False), (-1, 'v2', False)):
+                put(folder / 'heartbeat.json', {'at': MORNING.timestamp() - seconds, 'build': version})
+                with patch('chrome_observation.required_build', return_value='v2'):
+                    self.assertEqual(open_items._chrome_reconnected(history, (MORNING-timedelta(minutes=5)).isoformat(), MORNING), expected)
+
     def test_connection_owner_attempts_and_recovery(self):
         self.round(7, status='ok', finished_at='x')
         self.evaluation(7, status='skipped')
@@ -419,6 +452,15 @@ class OpenItemsTest(unittest.TestCase):
 
     def editorial_keys(self):
         return {key for key in self.open() if key.startswith('editorial')}
+
+    def test_new_feed_snapshot_does_not_mark_an_earlier_proposal_as_published(self):
+        self.editorial(24, 'ready', {'note:a': 'v1'}, source_status='partial')
+        file = self.history / 'search-cycle/2026-12-24/editorial/snapshot.json'
+        for at, expected in (('07:00', 'partial'), ('08:30', 'recovered'), ('10:00', 'partial')):
+            put(file, {'status': 'complete', 'observed_at': f'2026-12-24T{at}:00+09:00', 'sources': [{'key': 'youtube:b'}]})
+            items = self.open()
+            self.assertEqual(items['editorial-sources:unread']['reason_code'], expected)
+            self.assertIn('editorial:2026-12-24', items)
 
     def test_unfinished_sources_are_closed_only_by_their_own_judgment_or_removal(self):
         first, both = {'a': 'v1'}, {'a': 'v1', 'b': 'v1'}

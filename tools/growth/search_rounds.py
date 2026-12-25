@@ -19,7 +19,7 @@ import daily_top_pages
 import ranking_pages
 import round_reports
 import search_practices
-from chrome_observation import UNREACHABLE
+
 from aio_competitor import summarize_competitors, web_quality, competitor_findings_for, review_queue
 from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
@@ -784,7 +784,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     bing_total = len(web_provider_queries.get('bing', []))
     status.update(finished_at=datetime.now(JST).isoformat(), failures=failures, missing=missing_queries(target, status, qs, ws),
                   detail=f'Web版AI {observed_ai}/{primary_total}、{google_detail}、Bing検索 {observed_bing}/{bing_total}')
-    if tried and set(tried) == {UNREACHABLE} and status['missing'] == missing_before:
+    if tried and all(connection_state.chrome_unavailable(reason) for reason in tried) and status['missing'] == missing_before:
         # 仕事用Chromeが閉じていて1件も検索していない試行は、回数の上限に数えない。開いた後の取り直しで取得する。
         status['attempt_count'] = earlier_attempts
     status['status'] = finished_status(status)

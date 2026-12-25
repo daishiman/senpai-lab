@@ -80,6 +80,17 @@ function observe(operation, argument) {
   const loginState = accountShown ? 'signed-in' : signInShown ? 'signed-out' : 'unconfirmed';
   const signedOut = loginState === 'signed-out';
   const inputBox = () => elements('#prompt-textarea, .ql-editor[contenteditable="true"], .ProseMirror[contenteditable="true"], [contenteditable="true"], textarea').find(el => !el.disabled);
+  // Grokの通知だけを対象にし、質問や回答に書かれた制限の説明は採用しない。
+  if (location.hostname === 'grok.com') {
+    const notices = elements('[role="alert"], [role="dialog"], [data-testid="rate-limit"]');
+    const blocked = notices.some(el => {
+      if (el.closest('[data-message-author-role], [contenteditable="true"], .response-content-markdown, [data-response-markdown]')) return false;
+      const message = el.innerText;
+      return /(?:you(?:'ve| have)? (?:reached|hit) (?:the |your )?(?:message |usage |rate )?limit|rate limit (?:reached|exceeded)|(?:利用枠|使用量|利用回数|メッセージ数)(?:の上限)?に達しました)/i.test(message)
+        || /(?:利用枠|利用率|使用率|使用量)\s*[:：]?\s*100\s*[%％](?!\s*(?:未満|まで|以下))|\b100%\s+of\s+your\s+(?:messages|usage|quota)\s+used\b/i.test(message);
+    });
+    if (blocked) return {error: 'Grokの利用枠が上限に達したため、残りの質問を保留しました'};
+  }
   if (operation === 'session') return {signedOut, loginState, ready: !!inputBox()};
   if (operation === 'bing') {
     if (location.hostname !== 'www.bing.com' || location.pathname !== '/search' || new URL(location.href).searchParams.get('q') !== argument) return {};

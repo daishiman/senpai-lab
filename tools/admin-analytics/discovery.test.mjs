@@ -354,6 +354,24 @@ const openLedger = () => ({ updated_at: '2027-01-05T07:40:00+09:00', open: [
   { key: 'round:2027-01-05-07', owner: 'auto', title: '印自動の再試行', next_action: '印再試行', first_seen: '2027-01-05T07:00:00+09:00', attempts: 1 }],
   resolved: [{ title: '印終えた作業', resolution: 'done', resolved_at: '2027-01-04T19:00:00+09:00' }, { title: '印置き換えた公開', resolution: 'superseded', resolved_at: '2027-01-04T18:00:00+09:00' }, { title: '印手動の統合', resolution: 'merged_manually', resolved_at: '2027-01-04T17:30:00+09:00' }, { title: '印期限切れ', resolution: 'expired', resolved_at: '2027-01-04T17:00:00+09:00' }], missed: [{ date: '2027-01-03', slot: 13, detail: '印欠測の扱い' }] });
 
+test('自動処理だけが残る回と手動確認できる回で、概要の案内と作業の表示をそろえる', () => {
+  const input = full();
+  const cycle = input.insights.aio.cycle;
+  cycle.open_items = openLedger();
+  cycle.open_items.open = [{key: 'waiting:brand-source-check', owner: 'manual', reason_code: 'brand-source-check', title: '指名回答の根拠',
+    detail: '<img src=x onerror=alert(1)>', next_action: '公式ページの原文を読む', attempts: 1}];
+  const summary = page(input, 'search');
+  const visible = closedRemoved(part(summary, 'open-items'));
+  assert.match(visible, /指名回答の根拠[\s\S]*公式ページの原文を読む/);
+  assert.doesNotMatch(visible, /<img src=x/);
+  assert.match(visible, /view=aio#brand-service/);
+  const overview = main(page(input, 'overview'));
+  assert.match(overview, /手動で確認できる改善候補 1件/);
+  assert.doesNotMatch(overview, /必要な操作はありません/);
+  cycle.open_items.open = [];
+  assert.doesNotMatch(main(page(input, 'overview')), /手動で確認できる改善候補/);
+});
+
 test('未完了の作業は本人の操作を最初に見せ、欠測と完了を区別し、概要の要対応からたどれる', () => {
   const input = full();
   input.insights.aio.cycle.open_items = openLedger();

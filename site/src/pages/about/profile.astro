@@ -11,18 +11,31 @@ import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import ProfilePhoto from '../../components/ProfilePhoto.astro'
 import ProfileAffiliations from '../../components/ProfileAffiliations.astro'
+import ServicePriceBrief from '../../components/ServicePriceBrief.astro'
 import SocialLinks from '../../components/SocialLinks.astro'
+import { socialLinks } from '../../lib/social'
 import { akashiAiLab, challengePath, hyogoAiLabel, workPath } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 import { aboutPages, canonicalUrl, person, profilePhoto, servicePath, site } from '../../lib/site-data'
 
 const { url, label } = aboutPages.representative
 const description = `${site.brand}代表の${site.profile.name}。明石を拠点に、企業や事業者の業務自動化・システムやアプリ開発、AI導入・業務改善、法人向けAI研修を支援し、仲間と${hyogoAiLabel}を立ち上げました。`
+
+const serviceFor = (slug: string) => {
+  const service = site.services.find(item => item.slug === slug)
+  if (!service) throw new Error(`代表紹介のサービスを確認してください（${slug}）`)
+  return service
+}
+const workflows = serviceFor('workflows')
+const adoption = serviceFor('ai-adoption')
+const training = serviceFor('training')
+const xProfile = socialLinks.find(link => link.id === 'x')
+const otherProfiles = socialLinks.filter(link => link.id !== 'x')
 const faq = getFaqGroup(Astro.url.pathname)
 const outline = [
   { href: '#person', label: '代表メッセージ' },
   { href: '#career-title', label: 'これまでの経験' },
-  { href: '#areas-title', label: '取り組んできた領域' },
+  { href: '#areas-title', label: '企業向けの支援内容と料金の目安' },
   { href: '#principles-title', label: '支援で大切にすること' },
   { href: '#challenge-title', label: '現在の挑戦と地域の活動' },
   { href: '#public-profiles', label: '日々の発信' },
@@ -73,24 +86,27 @@ const entity = {
       </section>
 
       <section aria-labelledby="areas-title">
-        <h2 id="areas-title">取り組んできた領域</h2>
+        <h2 id="areas-title">企業向けの支援内容と料金の目安</h2>
         <ul class="areas">
           <li>
-            <h3><SiteLink class="text-link" href={servicePath('workflows')}>AI業務自動化支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-            <p><PhraseText text="運送会社で配車表を撮影画像からデータ化するツールを開発しました。自身の業務では議事録作成から共有までの自動化や、SNS原稿づくりの仕組みを構築・改善しています。" /></p>
+            <h3><SiteLink class="text-link" href={servicePath(workflows.slug)}>{workflows.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <ServicePriceBrief service={workflows} />
+            <p><PhraseText text="独自のアプリや業務自動化の仕組みが必要な場合は、設計・開発まで担当します。運送会社で配車表を撮影画像からデータ化するツールを開発しました。自身の業務では議事録作成から共有までの自動化や、SNS原稿づくりの仕組みを構築・改善しています。" /></p>
             <SiteLink class="text-link" href={workPath('dispatch-sheet-digitization')}>運送会社の配車表データ化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href={workPath('minutes-workflow-practice')}>議事録作成・共有の自動化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href="/works/practice/#own-tools">自社で開発・活用している仕組み一覧 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
           <li>
-            <h3><SiteLink class="text-link" href={servicePath('ai-adoption')}>AI導入・業務改善支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-            <p><PhraseText text="コンサルティング事業者、店舗、福祉施設、運送会社などの仕事を聞き、既存のAI・アプリや業務手順を活用できる方法を考えてきました。企業での議事録作成支援では、AI未経験の担当者も使える作成手順を整えました。" /></p>
+            <h3><SiteLink class="text-link" href={servicePath(adoption.slug)}>{adoption.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <ServicePriceBrief service={adoption} />
+            <p><PhraseText text="既存のAIやアプリの標準機能を試し、業務手順の見直しだけで改善できるかも確かめます。企業での議事録作成支援では、AI未経験の担当者も使える作成手順を整えました。" /></p>
             <SiteLink class="text-link" href={workPath('minutes-adoption')}>企業での議事録作成支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
             <SiteLink class="text-link" href={aboutPages.approach.url}>仕事の流れから課題を見つける支援方針 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
           <li>
-            <h3><SiteLink class="text-link" href={servicePath('training')}>AIの使い方相談・研修 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-            <p><PhraseText text="上場企業でのプロンプト研修などを経験し、参加者によってAIの理解度や知りたいことが異なると学びました。現在は一人ひとりの担当業務の疑問を聞き、その場で実演や操作を行う実務型の研修を実施しています。" /></p>
+            <h3><SiteLink class="text-link" href={servicePath(training.slug)}>{training.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <ServicePriceBrief service={training} />
+            <p><PhraseText text="上場企業でのプロンプト研修などを経験し、参加者によってAIの理解度や知りたいことが異なると学びました。法人研修では、社員が2時間、自分の担当業務に取り組みます。作業中に質問を受け、必要に応じてその場で操作を実演します。" /></p>
             <SiteLink class="text-link" href={workPath('individual-training')}>仕事の疑問を一人ずつ聞く研修 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           </li>
         </ul>
@@ -123,10 +139,13 @@ const entity = {
       <section aria-labelledby="public-profiles">
         <h2 id="public-profiles">日々の発信</h2>
         <p><PhraseText text="仕事で試したAIの使い方や、勉強会での気づきを発信しています。" /></p>
-        <SiteLink class="text-link" href="/works/publishing/">YouTube・noteの新着を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <div class="consultation-links">
+          <SiteLink class="text-link" href="/works/publishing/">YouTube・noteの新着を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          {xProfile && <SiteLink class="text-link" href={xProfile.url}>代表のX（@{new URL(xProfile.url).pathname.slice(1)}）<span class="motion-arrow" aria-hidden="true">→</span></SiteLink>}
+        </div>
         <details class="related-sources" data-motion-disclosure>
-          <summary>SNS・イベント参加先一覧</summary>
-          <SocialLinks label="代表のSNSとイベント参加先" variant="text" />
+          <summary>その他のSNS・イベント参加先</summary>
+          <SocialLinks label="代表のSNSとイベント参加先" links={otherProfiles} variant="text" />
         </details>
       </section>
 

@@ -1,6 +1,11 @@
 import { youtubeVideo } from '../lib/youtube'
 
 export const evidence = {
+  'note-adoption-scope-20261225': {
+    label: 'note｜仕事の流れを聞いて、AIを使う範囲を決める',
+    originalTitle: '時間を取られているのに、どこをAIに置き換えるか分からない。作業の流れを話すと見えてくる',
+    url: 'https://note.com/ishida_man/n/ne94e51b7a2de',
+  },
   'note-task-discovery-20261212': {
     label: 'note（2026年12月12日）｜業務の課題を先に洗い出す理由',
     url: 'https://note.com/ishida_man/n/n6ae300a02a73',

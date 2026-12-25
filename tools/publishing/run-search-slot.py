@@ -3,7 +3,6 @@
 import argparse
 from datetime import datetime
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -13,34 +12,22 @@ sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 from monitor_common import PRIVATE, JST, notify, write_json
 from open_items import DONE, notify_owner
+from connection_state import retry_available as observation_needed
 from operating_schedule import ROUND_GUARD, cycle_folder, lock_wait_seconds, search_hours
 from owner_interview import list_requests
 from run import acquire, revision
 from search_cycle import refresh_progress
-from search_rounds import access_limited, folder_for, read, settle_interrupted
+from search_rounds import folder_for, read, settle_interrupted
 
 HISTORY = ROOT / 'knowledge/local'
 ORIGIN = 'https://senpai-lab.com'
 RUNNER = [sys.executable, str(ROOT / 'plugins/senpai-lab-growth/scripts/run.py'), '--repo-root', str(ROOT)]
 PUBLISHER = [sys.executable, str(ROOT / 'tools/publishing/run-weekly-scheduled.py'), '--daily']
-# 結論が出ていない評価は上限まで再試行し、残れば次の回の評価へ引き継ぐ。
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 3  # 評価の上限。検索の再試行とは別に数える。
 
 
 def attempts_of(status):
     return status.get('attempt_count', 1) if status else 0
-
-
-def observation_needed(status):
-    if not status:
-        return True
-    if attempts_of(status) >= MAX_ATTEMPTS:
-        return False
-    if status.get('status') == 'running':
-        return True
-    failures = status.get('failures', {})
-    return status.get('status') == 'partial' and (not failures or any(
-        not access_limited(reason, re.sub(r'-[QS]\d+$', '', key)) for key, reason in failures.items()))
 
 
 def awaiting_owner(evaluation):
