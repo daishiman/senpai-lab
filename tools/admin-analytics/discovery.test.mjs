@@ -202,6 +202,22 @@ test('C2: 再評価が失敗・待機のときは、前回合格した判定を�
   assert.doesNotMatch(main(page(input, 'aio')), /前回合格した判定/);
 });
 
+test('C2: 過ぎた日の回答を後から評価した結果は、今日の件数に混ぜず日付ごとに示す', () => {
+  const input = full(), cycle = input.insights.aio.cycle, review = cycle.brand_service_review;
+  const count = html => part(html, 'brand-service').match(/確認項目 \d+件/)?.[0];
+  const before = count(main(page(input, 'aio')));
+  const row = { provider: 'gemini-web', status: 'missing', observed_at: '2026-12-20T13:00:00+09:00', checks: [{ field: '印過去の項目', status: 'missing', path: '/印過去の確認先/', action: 'information' }] };
+  review.late_reviews = [{ date: '2026-12-20', reviewed_at: '2026-12-23T07:40:00+09:00', pricing_facts: pricing, rows: [row] }];
+  const html = main(page(input, 'aio'));
+  assert.equal(count(html), before);
+  assert.match(part(html, 'brand-service'), /2026-12-20 の回答を後から評価した結果（適切でない項目 1件）[\s\S]*印過去の項目（説明不足）/);
+  // 今日の評価を待つ間も示す。料金・契約条件が変わった後の判定は示さない。
+  cycle.brand_service_review = { status: 'pending', date: '2026-12-23', detail: '待機', rows: [], late_reviews: review.late_reviews };
+  assert.match(part(main(page(input, 'aio')), 'brand-service'), /待機[\s\S]*印過去の項目/);
+  review.late_reviews[0].pricing_facts = [];
+  assert.doesNotMatch(part(main(page(input, 'aio')), 'brand-service'), /印過去の項目/);
+});
+
 test('C3: Bingは検索実績だけの失敗と接続失敗を別の状態として説明する', () => {
   const input = full();
   const bing = input.insights.aio.bing_webmaster;

@@ -517,7 +517,9 @@ def review_publications(history, private, origin, now, snapshot, analysis, signa
     detail = str(result.get('reason') or result.get('detail') or '発信と日次施策の照合結果を記録しました')
     if result['status'] == 'ready':
         detail = f"{proposal.get('path', '')} の {proposal.get('decision', '')} を独立確認。{proposal.get('gap', '')} {proposal.get('proposal', '')}"
-    action_status = {'ready': 'partial', 'skipped': 'completed', 'rejected': 'completed', 'published': 'completed', 'failed': 'failed'}.get(result['status'], 'waiting')
+    # 機械検査で止まった不合格は、台帳と同じ判定で、判断が終わっていないものとして残す。
+    action_status = 'waiting' if open_items.machine_rejected(result) else {
+        'ready': 'partial', 'skipped': 'completed', 'rejected': 'completed', 'published': 'completed', 'failed': 'failed'}.get(result['status'], 'waiting')
     if snapshot.get('status') != 'complete' and result['status'] in ('skipped', 'rejected', 'published'):
         action_status = 'partial' if result['status'] == 'published' else 'waiting'
         if result['status'] == 'published' or (result.get('reviewed_by') == ['codex', 'claude'] and result.get('reviewed_sources')):
@@ -703,7 +705,7 @@ def review_changed_rounds(root, history, origin, now, config=None, *, skip=None)
         finished = {cycle_key(status['date'], status['slot']) for _, status in round_records(history, origin, now.date(), days=days)
                     if status.get('status') in open_items.OBSERVED}
         rows = {}
-        for row in observations(history, origin, now.date(), root, days=days, include_partial=True):
+        for row in observations(history, origin, now.date(), root, days=days, include_partial=True, recorded=True):
             rows.setdefault(cycle_key(row['date'], row['slot']), []).append(row)
         targets = {name: item for name, item in targets.items() if name in finished and name in rows}
 
@@ -799,7 +801,7 @@ def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_
                                       **{key: record[key] for key in ('verified_at', 'pr') if record.get(key)}}
         if payload['status'] == 'updated':
             judge = (lambda where, prompt, schema: both_ai_json(where, prompt, schema, config)) if both and not prepare_only else None
-            results = lambda: [row for row in observations(history, origin, day, root, days=1, include_partial=True) if row['slot'] == slot]
+            results = lambda: [row for row in observations(history, origin, day, root, days=1, include_partial=True, recorded=True) if row['slot'] == slot]
             again = rereview(history / 'improvements' / identifier, improvement, version, results, judge)
             if again:
                 payload['detail'] = again['detail'] if again['status'] == 'pending' else f'{payload["detail"]} {again["detail"]}'
@@ -811,12 +813,21 @@ def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_
     return payload
 
 
+def withdraw_replaced_supplements(history):
+    """原典が変わって終わった補足に取り下げの施策記録を残し、管理画面の公開待ちも台帳と同じ結論にする。"""
+    from daily_editorial import withdraw_supplement
+    for source in open_items.replaced_supplements(history):
+        withdraw_supplement(history, source, '根拠にした発信が変わったか取り下げられたため、公開せずに終えました。', datetime.now(JST).isoformat(),
+                            basis='根拠にした原典と、取得した発信の一覧を照合した結果')
+
+
 def refresh_progress(root, history, origin, now, *, extra=None):
     """接続状態と未完了の台帳を最新の記録に合わせる。失敗しても前回の台帳を残し、観測・公開は止めない。"""
     try:
         runs = summarize(history, origin, now.date(), root)['runs']
         reopen_evaluation(history, now.date(), runs)
         review_changed_rounds(root, history, origin, now)
+        withdraw_replaced_supplements(history)
         connection_state.update(history, runs, now)
         return open_items.update(history, now, extra=extra)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:

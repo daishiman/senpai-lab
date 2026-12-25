@@ -482,6 +482,26 @@ class OpenItemsTest(unittest.TestCase):
         rows = {key: row for key, row in self.open().items() if 'editorial' in key}
         self.assertEqual({key: (row['owner'], row['detail']) for key, row in rows.items()}, {'editorial:2026-12-24': ('owner', '本人の確認が必要です。')})
 
+    def test_a_new_rereview_wait_is_not_hidden_by_the_improvement_of_the_former_decision(self):
+        name = '2026-12-24-07'
+        put(self.history / f'improvements/{name}/status.json', {'cycle_id': name, 'recommendation_id': 'ctr-1', 'path': '/services/', 'status': 'updated', 'after': {'description': '後'}})
+        put(self.history / 'improvements/2026-12-24-13/candidates.json', {'recorded_at': '2026-12-24T13:20:00+09:00', 'candidates': [{'id': f'rereview-{name}', 'path': '/services/', 'blocked': None}]})
+        review = {'status': 'done', 'decision': 'revisit', 'observation_version': 'v2', 'reasons': {'codex': '合わない'}, 'recorded_at': '2026-12-24T13:00:00+09:00'}
+        waiting = {**review, 'status': 'pending', 'waiting': {'version': 'v3', 'detail': '再検討を待ちます。', 'recorded_at': '2026-12-24T14:00:00+09:00', 'reason': 'pending'}}
+        def shown(review, **fields):
+            put(self.history / f'improvements/{name}/rereview.json', review)
+            put(self.history / 'improvements/2026-12-24-13/status.json', {'recommendation_id': f'rereview-{name}', 'path': '/services/', 'status': 'pending', 'detail': '見直し案の判断待ち', 'recorded_at': '2026-12-24T13:10:00+09:00', **fields})
+            rows = {key: row for key, row in self.open().items() if name in key and 'rereview' in key}
+            self.assertEqual(set(rows), {f'rereview:{name}'})
+            return tuple(rows[f'rereview:{name}'][key] for key in ('owner', 'detail', 'reason_code'))
+        self.assertEqual(shown(review), ('auto', '見直し案の判断待ち', 'pending'))
+        self.assertEqual(len(open_items.rereviews(self.history)), 1)
+        self.assertEqual(shown(waiting), ('auto', '再検討を待ちます。', 'pending'))
+        self.assertEqual(open_items.rereviews(self.history), [])
+        # 本人の答えを待つ文は、判断待ちと同じ1件に残す。
+        asked = owner_interview.request(self.history, 'daily-copy', '/services/', '確認', {'change': 'title-description'}, questions={'decision': '変えてよいですか。'})
+        self.assertEqual(shown(waiting, interview_id=asked['id']), ('owner', '再検討を待ちます。見直し案の判断待ち', 'pending'))
+
     def test_improvement_is_done_only_after_production_verification(self):
         self.round(7, status='ok', finished_at='x')
         self.evaluation(7, status='updated')

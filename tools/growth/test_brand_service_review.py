@@ -104,6 +104,58 @@ class BrandReviewTest(unittest.TestCase):
         self.assertTrue(list(review.report_path(self.history,DAY).parent.glob('reviewed-*.json')))
         self.assertTrue(list(review.report_path(self.history,DAY).parent.glob('pending-*.json')))
 
+    def test_gaps_found_by_a_later_evaluation_of_a_past_day_become_candidates_once(self):
+        past, load = date(2026, 12, 20), lambda *_: self.reference
+        self.checks[2].update(status='missing', answer_quote='', public_status='gap', public_quote='', improvement='提供範囲を明記', path='/services/workflows/')
+        self.checks[3].update(status='missing', answer_quote='', path='/services/training/')
+        def judge(day, *records):
+            rows = [{'observation_id': review.record_for_review(record, ORIGIN)['observation_id'], 'checks': self.checks} for record in records]
+            answer = {'results': rows}
+            return review.review_day(self.root, self.history, ORIGIN, day, records, lambda *_: {'codex': answer, 'claude': answer}, load_reference=load)
+        def found():
+            return [(row['purpose'], row['path'], [seen['observed_on'] for seen in row['observations']], len(row['brand_description_findings']))
+                    for row in review.candidates(self.history, DAY, [], self.root)]
+        old = {**self.record, '取得終了': '2026-12-20T13:00:00+09:00'}
+        report = judge(past, old)
+        gap = ('brand-description', '/services/workflows/', ['2026-12-20'], 1)
+        # 今日の評価がなくても渡す。公式ページに説明がある項目は、過ぎた日の分からは候補にしない。
+        self.assertEqual(found(), [gap])
+        late, = review.summary(self.history, DAY, self.root)['late_reviews']
+        self.assertEqual((late['date'], [check['status'] for check in late['rows'][0]['checks']].count('missing')), ('2026-12-20', 2))
+        self.assertEqual(review.summary(self.history, DAY, self.root)['rows'], [])
+        # その日のうちに確定した評価は、その日の候補として扱い終えている。
+        review.write_json(review.report_path(self.history, past), {**report, 'reviewed_at': '2026-12-20T14:00:00+09:00'})
+        self.assertEqual((found(), review.summary(self.history, DAY, self.root)['late_reviews']), ([], []))
+        review.write_json(review.report_path(self.history, past), report)
+        # 今日の回答にも同じ不足があれば1つの候補にまとめ、新しい観測を後に並べる。
+        judge(DAY, self.record)
+        self.assertEqual(found()[0], ('brand-description', '/services/workflows/', ['2026-12-20', '2026-12-21'], 2))
+        # 今日の評価に入っている同じ回答は、重ねて数えない。
+        judge(DAY, self.record, old)
+        self.assertEqual(found()[0][2:], (['2026-12-21'], 2))
+        self.assertEqual(review.summary(self.history, DAY, self.root)['late_reviews'], [])
+
+    def test_a_past_gap_is_not_offered_again_after_a_conclusion(self):
+        from insights import recommendation_id
+        past, path = date(2026, 12, 20), '/services/workflows/'
+        self.checks[2].update(status='missing', answer_quote='', public_status='gap', public_quote='', improvement='提供範囲を明記', path=path)
+        review.review_day(self.root, self.history, ORIGIN, past, [self.record], lambda *_: self.both(), load_reference=lambda *_: self.reference)
+        own = recommendation_id({'scope': 'aio', 'path': path, 'purpose': 'brand-description'})
+        item, release = self.history / 'improvements/2027-01-01-07/status.json', self.history / 'releases/2027-01-01-07-daily.json'
+        for place in (item, release):
+            place.parent.mkdir(parents=True)
+        # (改善の記録, 公開の終わり方, 候補に残るか)
+        cases = {'見送り': (dict(status='skipped'), None, False), '不合格': (dict(status='rejected'), None, False), '公開を始めた': (dict(status='updated'), None, False),
+                 '公開せずに終了': (dict(status='updated'), 'pull_request_closed', True), '処理の失敗': (dict(status='failed'), None, True),
+                 '回答より前の見送り': (dict(status='skipped', recorded_at='2026-12-19T08:00:00+09:00'), None, True),
+                 '別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1'), None, False),
+                 '別の施策の見送り': (dict(status='skipped', recommendation_id='ctr-1'), None, True)}
+        for name, (fields, ended, stays) in cases.items():
+            with self.subTest(name):
+                review.write_json(item, {'recommendation_id': own, 'path': path, 'recorded_at': '2027-01-01T08:00:00+09:00', **fields})
+                review.write_json(release, {'status': 'submitted', **({'resolution': {'status': ended}} if ended else {})})
+                self.assertEqual(bool(review.candidates(self.history, DAY, [], self.root)), stays)
+
     def test_pending_evaluation_displays_only_previous_review_of_same_basis(self):
         load = lambda *_: self.reference
         result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.both(),load_reference=load)

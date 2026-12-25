@@ -231,6 +231,8 @@ class ReviewEventTests(TestCase):
             withdrawn = {**proof,'status':'withdrawn','editorial_status':'ready'}
             self.assertEqual(daily_publication_candidate([ready, other, withdrawn])['review_basis'][0]['input_version'], 'v2')
             self.assertIsNone(daily_publication_candidate([ready, withdrawn]))
+            self.assertEqual(resolve_review(history, {'operator_actions':[withdrawn]}, current)['evidence'], withdrawn['verification'])
+            self.assertIsNone(resolve_review(history, {'operator_actions':[withdrawn]}, next_item))
             done = update([ready, other, skipped, proof, {**proof,'input_version':'v2'}])
             self.assertEqual(done['resolution']['evidence'], '公開URLを確認')
 

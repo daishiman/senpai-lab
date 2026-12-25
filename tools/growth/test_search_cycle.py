@@ -347,12 +347,13 @@ class CycleTest(unittest.TestCase):
 
     def test_changed_past_rounds_wait_in_the_ledger_and_are_reconsidered_a_few_at_a_time(self):
         import search_rounds as r
-        now=datetime(2026,12,26,13,40,tzinfo=JST);question=r.questions()['Q223']
+        now=datetime(2026,12,26,13,40,tzinfo=JST);question,other=(r.questions()[identifier] for identifier in ('Q223','Q265'))
         def answer(day,text,at='07:05'):
             folder=self.history/f'aio/intraday/2026-12-{day}/07';folder.mkdir(parents=True,exist_ok=True)
             write_json(folder/'status.json',{'origin':ORIGIN,'date':f'2026-12-{day}','slot':7,'status':'ok','started_at':f'2026-12-{day}T07:00:00+09:00','providers':['claude'],
-                                             'provider_questions':{'claude':['Q223']},'web_provider_queries':{},'plan_version':'x'})
-            write_json(folder/'claude-Q223.json',{**question,'AI':'claude','取得状態':'取得成功','検索状態':'確認済み','取得終了':f'2026-12-{day}T{at}:00+09:00','回答':text})
+                                             'provider_questions':{'claude':['Q223','Q265']},'web_provider_queries':{},'plan_version':'x'})
+            for asked,time,value in ((question,at,text),(other,'07:06','変わらない回答')):
+                write_json(folder/f'claude-{asked["質問ID"]}.json',{**asked,'AI':'claude','取得状態':'取得成功','検索状態':'確認済み','取得終了':f'2026-12-{day}T{time}:00+09:00','回答':value})
         def improvement(day,**fields):
             path=self.history/f'improvements/2026-12-{day}-07/status.json';path.parent.mkdir(parents=True,exist_ok=True)
             rows=r.observations(self.history,ORIGIN,now.date(),days=30,include_partial=True)
@@ -369,6 +370,9 @@ class CycleTest(unittest.TestCase):
         for day in (18,22,23,24,25,26):
             answer(day,'前の回答');improvement(day)
         self.assertEqual((check()[0],ledger()),([],{}))
+        # 質問の一覧を編集しただけでは、観測が変わったとみなさない。
+        with patch.object(r,'questions',return_value={**r.questions(),'Q265':{**other,'質問':'言い換えた質問'}}):
+            self.assertEqual((check()[0],ledger()),([],{}))
         for day in (18,22,23,24,26):
             answer(day,f'訂正した{day}日の回答','10:00')
         # AIを使わない確認でも、過ぎた回の判断待ちを残す。遡る日数より前の回は新しく開かない。
@@ -386,6 +390,11 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(check(answers={**keep,'claude':{'decision':'revisit','reason':'説明が合わない'}})[0],['2026-12-24-07'])
         self.assertEqual({key:row['reason_code'] for key,row in ledger().items()},{'rereview:2026-12-24-07':'revisit','rereview:2026-12-26-07':'pending'})
         self.assertEqual([row['cycle_id'] for row in c.open_items.rereviews(self.history)],['2026-12-24-07'])
+        # 結果がもう一度変わったら、前の「見直す」を候補に出さず、判断待ちだけを示す。前の結論は記録に残す。
+        answer(24,'もう一度変わった回答','11:00')
+        c.review_changed_rounds(root,self.history,ORIGIN,now)
+        self.assertEqual((c.open_items.rereviews(self.history),ledger()['rereview:2026-12-24-07']['reason_code']),([],'pending'))
+        self.assertEqual(json.loads((self.history/'improvements/2026-12-24-07/rereview.json').read_text())['decision'],'revisit')
         # 公開せずに終わった変更は、再検討しない。
         write_json(self.history/'improvements/2026-12-25-07/rereview.json',{'status':'pending','decision':'keep','waiting':{'version':'x','detail':'待ち','recorded_at':'2026-12-26T08:00:00+09:00'}})
         self.assertIn('rereview:2026-12-25-07',ledger())
@@ -460,7 +469,9 @@ class CycleTest(unittest.TestCase):
         def both(folder,prompt,schema,config):
             checks=[{'field':field,'status':'correct','answer_quote':text,'path':'/services/','public_status':'clear','public_quote':text,'reason':'一致','improvement':''} for field in review.FIELDS]
             rows=json.loads(prompt.split(review.PROMPT+'\n',1)[1])['observations']
-            return dict.fromkeys(('codex','claude'),{'results':[{'observation_id':row['observation_id'],'checks':checks} for row in rows]})
+            # 22日の回答だけに、公式ページの説明不足がある。
+            gap=[{**checks[0],'status':'missing','answer_quote':'','path':'/services/workflows/','public_status':'gap','public_quote':'','improvement':'提供範囲を明記'},*checks[1:]]
+            return dict.fromkeys(('codex','claude'),{'results':[{'observation_id':row['observation_id'],'checks':gap if row['observed_at'].startswith('2026-12-22') else checks} for row in rows]})
         original=review.review_day
         def evaluate(at,permitted):
             with patch('aio_observations.questions',return_value={'Q101':{'質問':question}}),patch.object(c,'allowed',return_value=(permitted,'枠')), \
@@ -473,7 +484,15 @@ class CycleTest(unittest.TestCase):
         days=lambda *names:{f'brand-review:2026-12-{name}' for name in names}
         self.assertEqual(evaluate(now.replace(day=25),False),(['25'],days(22,23,24)))
         # 1回に判断する過去の日は少数に抑え、残りは台帳に残して次の回で続ける。
+        import search_rounds
+        def found():
+            with patch.object(search_rounds,'questions',return_value={}),patch.object(search_rounds,'web_catalog',return_value={}):
+                return [(row['path'],row['purpose'],[seen['observed_on'] for seen in row['observations']]) for row in c.daily_candidates(self.history,ORIGIN,now.date(),self.analysis,{},self.path)]
+        self.assertEqual(found(),[])
         self.assertEqual(evaluate(now,True),(['26','22','23'],days(24)))
+        # 過ぎた日の評価で見つけた説明不足を、その回の改善候補と管理画面の両方へ渡す。
+        self.assertEqual(found(),[('/services/workflows/','brand-description',['2026-12-22'])])
+        self.assertEqual([row['date'] for row in review.summary(self.history,now.date(),self.path)['late_reviews']],['2026-12-22','2026-12-23'])
         self.assertEqual(evaluate(now+timedelta(hours=6),True),(['26','24'],set()))
         self.assertEqual(review.read_report(self.history,now.date()-timedelta(days=2))['status'],'reviewed')
         self.assertEqual(evaluate(now+timedelta(hours=7),True),(['26'],set()))
@@ -802,6 +821,61 @@ class CycleTest(unittest.TestCase):
         daily_editorial.withdraw_supplement(self.history,source,'2回とも不合格',NOW.replace(hour=22).isoformat())
         self.assertEqual(again()['status'],'ready')
         self.assertFalse(action.exists())
+
+    def test_a_machine_rejected_candidate_waits_in_the_ledger_and_in_the_action(self):
+        snapshot,proposal,review=self.publication_fixture()
+        pages={'/articles/example/':{'title':'既存記事','content':'現在の説明です。','faq':[]}}
+        def run(given,passed):
+            with patch.object(c,'settings',return_value=CONF),patch.object(c,'allowed',return_value=(True,'許可')),patch.object(c,'publication_pages',return_value=pages), \
+                    patch.object(c,'publication_candidates',return_value=[{'id':'r1','path':'/articles/example/'}]),patch.object(c,'reconcile_published_editorial'), \
+                    patch.object(c,'daily_ai_json',side_effect=lambda where,*_,**__:{**review,'passed':passed} if where.name=='review' else given):
+                result=c.review_publications(self.history,self.private,ORIGIN,NOW,snapshot,self.analysis,[])
+            action,=(json.loads(file.read_text()) for file in (self.history/'operations').glob('action-*.json'))
+            opened='editorial:2026-12-19' in {row['key'] for row in c.open_items.update(self.history,NOW)['open']}
+            return result['status'],action['status'],opened,bool(insights.daily_publication_candidate([action]))
+        unfounded={**proposal,'evidence':[{**proposal['evidence'][0],'quote':'原典のどこにも書かれていない引用の文'}]}
+        self.assertEqual(run(unfounded,True),('rejected','waiting',True,True))
+        # 独立した検収まで進んだ不合格は、台帳でも施策でも結論とする。
+        (self.folder()/'status.json').unlink()
+        self.assertEqual(run(proposal,False),('rejected','completed',False,False))
+
+    def test_a_supplement_whose_source_changed_leaves_the_same_conclusion_everywhere(self):
+        snapshot,proposal,review=self.publication_fixture('existing_faq','/faq/')
+        source=snapshot['sources'][0]
+        record={**self.ready_record({**proposal,'faq_id':'scope','question':'何を頼めますか？'},review,snapshot),'evidence':[{**source,'quote':'引用'}]}
+        write_json(self.folder()/'status.json',record)
+        with patch.object(c,'settings',return_value=CONF),patch.object(c,'allowed',return_value=(True,'許可')),patch.object(c,'reconcile_published_editorial'):
+            c.review_publications(self.history,self.private,ORIGIN,NOW,{**snapshot,'sources':[]},self.analysis,[])
+        def refresh(digest):
+            write_json(self.folder()/'snapshot.json',{'status':'complete','sources':[{**source,'textHash':digest}]})
+            with patch.object(c,'summarize',return_value={'runs':[]}):
+                ledger=c.refresh_progress(self.path,self.history,ORIGIN,NOW)
+            actions=c.open_items.editorial_actions(self.history)
+            return 'editorial:2026-12-19' in {row['key'] for row in ledger['open']},bool(insights.daily_publication_candidate(actions)),[row for row in actions if row['status']=='withdrawn']
+        self.assertEqual(refresh(source['textHash']),(True,True,[]))
+        # 公開を始めた補足は、PRを閉じて公開を終えるまで取り下げを記録しない。
+        improvement=self.history/'improvements/2026-12-19-19/status.json';improvement.parent.mkdir(parents=True)
+        write_json(improvement,{'status':'updated','path':'/faq/','baseline':{'editorial_observed_on':'2026-12-19','input_version':record['input_version']}})
+        self.assertEqual(refresh('changed')[1:],(True,[]))
+        release=self.history/'releases/2026-12-19-19-daily.json';release.parent.mkdir()
+        write_json(release,{'status':'submitted','resolution':{'status':'supplement_closed'}})
+        for _ in range(2):
+            opened,waiting,(withdrawn,)=refresh('changed')
+            self.assertEqual((opened,waiting,withdrawn['editorial_observed_on'],withdrawn['input_version']),(False,False,'2026-12-19',record['input_version']))
+        self.assertEqual([row['resolution'] for row in c.open_items.load(self.history)['resolved'] if row['key']=='editorial:2026-12-19'],['withdrawn'])
+        # PRを作っていない補足も、原典が変わった時点で同じ結論にする。
+        improvement.unlink();release.unlink()
+        for file in (self.history/'operations').glob('*-editorial-*.json'):
+            file.unlink()
+        ended=lambda: [row['resolution'] for row in c.open_items.load(self.history)['resolved'] if row['key']=='editorial:2026-12-19'][0]
+        self.assertEqual(refresh(source['textHash'])[:2],(True,True))
+        self.assertEqual((refresh('changed')[:2],ended()),((False,False),'withdrawn'))
+        # 公開を確かめた後に原典が変わっても、完了のまま示す。
+        action,=(self.history/'operations').glob('*-editorial-*.json')
+        saved=json.loads(action.read_text());action.unlink()
+        self.assertTrue(refresh(source['textHash'])[0])
+        write_json(action,{**saved,'status':'completed','editorial_status':'published'})
+        self.assertEqual((refresh('changed')[:2],ended()),((False,False),'done'))
 
     def test_public_data_is_rewritten_only_from_a_clean_workspace_with_both_ai(self):
         def judged(clean,ready):

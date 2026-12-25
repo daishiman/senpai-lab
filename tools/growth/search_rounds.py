@@ -637,11 +637,17 @@ def capture_order(batches, first):
 
 def missing_queries(folder, status, qs, ws):
     """予定した検索のうち、取得を確かめられなかった質問・検索語を媒体ごとに返す。"""
-    missing = {provider: [qid for qid in identifiers if qid in qs and not observed_ai_record(folder / f'{provider}-{qid}.json', qs[qid])]
+    missing = {provider: [qid for qid in identifiers if qid not in qs or not observed_ai_record(folder / f'{provider}-{qid}.json', qs[qid])]
                for provider, identifiers in status.get('provider_questions', {}).items()}
-    missing.update({provider: [sid for sid in identifiers if sid in ws and observed_web_record(folder / f'{provider}-{sid}.json', ws[sid]) is None]
+    missing.update({provider: [sid for sid in identifiers if sid not in ws or observed_web_record(folder / f'{provider}-{sid}.json', ws[sid]) is None]
                     for provider, identifiers in status.get('web_provider_queries', {}).items()})
     return {provider: identifiers for provider, identifiers in missing.items() if identifiers}
+
+
+def finished_status(status):
+    """終えた回の状態。予定した検索がすべて取れ、止められた媒体も失敗もない回だけを ok とする。"""
+    planned = any(row for key in ('provider_questions', 'web_provider_queries') for row in status.get(key, {}).values())
+    return 'ok' if planned and not any(status.get(key) for key in ('missing', 'failures', 'blocked_providers')) else 'partial'
 
 
 def settle_interrupted(history, origin, now, root=ROOT, private=PRIVATE, *, skip=None):
@@ -665,8 +671,9 @@ def settle_interrupted(history, origin, now, root=ROOT, private=PRIVATE, *, skip
                     retain_checkpoints(folder, provider, [catalog[name] for name in identifiers if name in catalog], since=started, until=now)
             missing = missing_queries(folder, status, qs, ws)
             planned = sum(len(row) for key in ('provider_questions', 'web_provider_queries') for row in status.get(key, {}).values())
-            save(folder / 'status.json', {**status, 'status': 'partial', 'finished_at': now.isoformat(), 'failures': status.get('failures', {}), 'missing': missing,
-                                          'detail': f'検索が途中で止まりました。取得できた{planned - sum(map(len, missing.values()))}/{planned}件で評価します。'})
+            status.update(finished_at=now.isoformat(), failures=status.get('failures', {}), missing=missing,
+                          detail=f'検索が途中で止まりました。取得できた{planned - sum(map(len, missing.values()))}/{planned}件で評価します。')
+            save(folder / 'status.json', {**status, 'status': finished_status(status)})
 
 
 def round_capture(root, history, private, origin, now, *, hour=None, retry_missing=False, transient_only=False):
@@ -721,6 +728,7 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
               'providers': list(primary_providers), 'primary_providers': list(primary_providers),
               'provider_questions': provider_questions, 'web_provider_queries': web_provider_queries,
               'plan_version': plan_version, 'mode': mode, 'blocked_providers': sorted(blocked),
+              'targets': {**{qid: QUESTION_ROUTES[qid] for qid in qids}, **{sid: ws[sid]['照合先'] for sid in sids}, **previous.get('targets', {})},
               'attempt_count': previous.get('attempt_count', 1 if previous else 0) + 1,
               'last_attempt_at': now.isoformat()}
     save(target / 'status.json', status)
@@ -751,9 +759,9 @@ def round_capture(root, history, private, origin, now, *, hour=None, retry_missi
     observed_bing = sum(observed_web_record(target / f'bing-{sid}.json', ws[sid]) is not None for sid in web_provider_queries.get('bing', []))
     primary_total = sum(len(provider_questions[provider]) for provider in primary_providers)
     bing_total = len(web_provider_queries.get('bing', []))
-    status.update(status='ok' if not blocked and observed_ai == primary_total and all(observed == planned for observed, planned in google_counts.values()) and observed_bing == bing_total else 'partial',
-                  finished_at=datetime.now(JST).isoformat(), failures=failures, missing=missing_queries(target, status, qs, ws),
+    status.update(finished_at=datetime.now(JST).isoformat(), failures=failures, missing=missing_queries(target, status, qs, ws),
                   detail=f'Web版AI {observed_ai}/{primary_total}、{google_detail}、Bing検索 {observed_bing}/{bing_total}')
+    status['status'] = finished_status(status)
     save(target / 'status.json', status)
     return status
 
@@ -874,17 +882,19 @@ def active_run(status, root):
     return status.get('plan_version') == plan_version_for(run_day) and matches
 
 
-def observations(history, origin, day, root=ROOT, days=7, *, include_partial=False):
-    """非公開の原記録から、判定できた検索だけを媒体・質問・日時別に返す。"""
+def observations(history, origin, day, root=ROOT, days=7, *, include_partial=False, recorded=False):
+    """非公開の原記録から、判定できた検索だけを媒体・質問・日時別に返す。
+    recorded は、観測した時点の質問文・検索語・照合先のまま読む。一覧の編集を観測の変化とみなさないため、版と再検討に使う。"""
     qs, ws = questions(root), web_catalog(root)
     for folder, status in round_records(history, origin, day, days=days):
+        targets = status.get('targets', {}) if recorded else {}
         for provider in status.get('providers', []):
             for qid in status.get('provider_questions', {}).get(provider, status.get('questions', [])):
                 path = folder / f'{provider}-{qid}.json'
-                if qid not in qs:
+                if qid not in qs and not recorded:
                     continue
                 record = read(path)
-                if not isinstance(record, dict) or record.get('質問ID') != qid or record.get('質問') != qs[qid]['質問']:
+                if not isinstance(record, dict) or record.get('質問ID') != qid or not recorded and record.get('質問') != qs[qid]['質問']:
                     continue
                 if (provider == 'copilot-web') != (record.get('AI') == 'copilot-web'):
                     continue
@@ -896,8 +906,8 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                 answer = record['回答']
                 urls = answer_urls(answer)
                 official_urls = [u for u in urls if official(u, origin)]
-                target = QUESTION_ROUTES[qid]
-                yield {'provider': provider, 'kind': 'ai', 'id': qid, 'query': qs[qid]['質問'], 'path': target,
+                target = targets.get(qid) or QUESTION_ROUTES.get(qid, '不明')
+                yield {'provider': provider, 'kind': 'ai', 'id': qid, 'query': record.get('質問'), 'path': target,
                        'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record.get('取得終了') or status['started_at'],
                        'hit': bool(official_urls), 'target_hit': any(urlsplit(u).path.rstrip('/') == target.rstrip('/') for u in official_urls),
                        'citation_position': urls.index(official_urls[0]) + 1 if official_urls else None,
@@ -906,17 +916,19 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                        'official_urls': official_urls[:8], 'answer': answer[:4000]}
         for provider, identifiers in status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')}).items():
             for sid in identifiers:
-                record = observed_web_record(folder / f'{provider}-{sid}.json', ws[sid]) if sid in ws else None
+                path = folder / f'{provider}-{sid}.json'
+                row = {'検索ID': sid, '検索語': (read(path, {}) or {}).get('query')} if recorded else ws.get(sid)
+                record = observed_web_record(path, row) if row else None
                 if record is None:
                     continue
-                target = ws[sid]['照合先']
+                target = targets.get(sid) or ws.get(sid, {}).get('照合先', '不明')
                 shown = [row for row in record.get('results', []) if official(row['url'], origin)]
                 urls = [row['url'] for row in shown]
                 target_hit = any(row.get('page_confirmed') is not False and urlsplit(row['url']).path.rstrip('/') == target.rstrip('/') for row in shown)
                 if not target_hit and any(row.get('page_confirmed') is False for row in shown):
                     target_hit = None  # 公式サイトの表示は確認できたが、どのページかは確認できない。
                 web_review = apply_recorded_review(history, web_quality(record, origin))
-                yield {'provider': provider, 'kind': 'web', 'id': sid, 'query': ws[sid]['検索語'], 'path': target,
+                yield {'provider': provider, 'kind': 'web', 'id': sid, 'query': record['query'], 'path': target,
                        'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record['observed_at'],
                        'hit': bool(urls), 'target_hit': target_hit,
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
@@ -964,7 +976,7 @@ def regional_gsc_positions(history, origin, day):
 
 
 def results_version(rows):
-    """1つの回の観測の版。質問・媒体・回答の本文・掲載結果・検索の条件のどれかが変わると、別の版になる。
+    """1つの回の観測の版。rows は、観測した時点の質問・検索語・照合先のまま読んだもの（observations の recorded）。質問・媒体・回答の本文・掲載結果・検索の条件のどれかが変わると、別の版になる。
     後からの照合で書き換わる値（quality と、掲載先の確認結果）と、回答から導く候補の順位は、照合のたびに評価をやり直さないよう含めない。"""
     keys = ('provider', 'id', 'query', 'answer', 'hit', 'target_hit', 'position', 'citation_position', 'result_count', 'leading',
             'overview_seen', 'overview_hit', 'search_context')
@@ -974,6 +986,9 @@ def results_version(rows):
 
 def summarize(history, origin, day, root=ROOT):
     all_rows = list(observations(history, origin, day, root, include_partial=True))
+    recorded = {}
+    for row in observations(history, origin, day, root, include_partial=True, recorded=True):
+        recorded.setdefault((row['date'], row['slot']), []).append(row)
     rows = [row for row in all_rows if row.get('quality', {}).get('coverage', 'complete') == 'complete']
     planned_ai = []
     qs, ws = questions(root), web_catalog(root)
@@ -1006,7 +1021,7 @@ def summarize(history, origin, day, root=ROOT):
         active = active_run(status, root)
         runs.append({'date': status['date'], 'slot': status['slot'], 'status': status.get('status'), 'started_at': status.get('started_at'),
                      'finished_at': status.get('finished_at'), 'detail': status.get('detail'), 'providers': results,
-                     'version': results_version(row for row in all_rows if (row['date'], row['slot']) == (status['date'], status['slot'])),
+                     'version': results_version(recorded.get((status['date'], status['slot']), [])),
                      'failures': status.get('failures', {}), 'active': active, 'plan_version': status.get('plan_version'), 'mode': mode})
     latest, timelines = {}, {}
     for row in rows:

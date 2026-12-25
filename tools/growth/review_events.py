@@ -367,8 +367,10 @@ def recorded(row, *keys):
 
 def explicit_completion(insights, event):
     """人またはAIが明示的に記録した完了も、通知の版と根拠が一致する場合だけ扱う。"""
+    # 発信の候補は、取り下げの記録でも終わる。
+    ended = ('completed', 'withdrawn') if event['key'] == 'daily-publication-review' else ('completed',)
     for row in insights.get('operator_actions', []):
-        if (row.get('recommendation_id') != event['key'] or row.get('status') != 'completed'
+        if (row.get('recommendation_id') != event['key'] or row.get('status') not in ended
                 or not recorded(row, 'verification', 'detail')
                 or (stamp := verified_at(row.get('recorded_at'))) is None):
             continue

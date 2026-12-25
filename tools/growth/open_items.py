@@ -319,7 +319,8 @@ def rereviews(history):
     result, records = [], published_records(history)
     for path in sorted((Path(history) / 'improvements').glob('*/rereview.json')):
         review, name = _read(path, {}), path.parent.name
-        if review.get('decision') != 'revisit' or name not in records:
+        # 新しい結果での再検討を待つ間は、前の結論を使わない。
+        if review.get('decision') != 'revisit' or review.get('waiting') or name not in records:
             continue
         item = records[name]
         base = item.get('baseline') or {}
@@ -477,14 +478,14 @@ def _editorial_rows(history, today):
             if path.parent.parent.name <= str(today)}
 
 
-def _machine_rejected(row):
+def machine_rejected(row):
     """案の文の機械検査で止まり、独立した検収まで進まなかった不合格か。原典を見た判断は出ていない。"""
     return row.get('status') == 'rejected' and not row.get('review')
 
 
 def _unfinished(row):
     """発信の照合で、原典の判断が終わっていない日か。"""
-    return row.get('status') in ('pending', 'failed') or _machine_rejected(row)
+    return row.get('status') in ('pending', 'failed') or machine_rejected(row)
 
 
 def _unjudged(day, rows):
@@ -500,7 +501,7 @@ def _unjudged(day, rows):
     for row in (rows[name] for name in sorted(rows) if name > day):
         listed = versions(row)
         # 見送りと独立検収の不合格は、その日の原典をすべて見て決めている。ほかの日の確認済みの原典には、前の版の記録も含まれる。
-        left -= keys(listed if row.get('status') in ('skipped', 'rejected') and not _machine_rejected(row) else versions(row, 'reviewed_sources') & (listed | own))
+        left -= keys(listed if row.get('status') in ('skipped', 'rejected') and not machine_rejected(row) else versions(row, 'reviewed_sources') & (listed | own))
         if row.get('source_status') == 'complete' and 'sources' in row:
             removed = left - keys(listed) - {source.get('key') for source in row.get('invalid_sources') or []}
             left, gone = left - removed, gone | removed
@@ -547,17 +548,31 @@ def _is_supplement(row):
     return row.get('status') == 'ready' and row.get('reviewed_by') == ['codex', 'claude'] and (row.get('proposal') or {}).get('decision') == 'existing_faq'
 
 
-def faq_supplements(history):
-    """まだ終わっていない、既存のよくある質問への補足。改善候補の形で返す。"""
+def _open_supplements(history):
+    """公開の確認も取り下げの記録もまだない、既存のよくある質問への補足。改善候補の形と、根拠にした原典が変わったかを返す。"""
     from insights import EDITORIAL
     actions, result = editorial_actions(Path(history)), []
     for file in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/status.json')):
         row, day = _read(file, {}), file.parent.parent.name
-        if _is_supplement(row) and not editorial_closed(history, day, row, actions):
-            result.append({'scope': EDITORIAL, 'question_id': None, 'editorial_observed_on': day, 'input_version': row.get('input_version'),
-                           **{key: row['proposal'][key] for key in ('path', 'faq_id', 'question', 'gap', 'proposal')},
-                           'evidence': [{key: source[key] for key in ('title', 'url', 'quote')} for source in row.get('evidence', [])]})
+        if _is_supplement(row) and not _editorial_completed(day, row, actions):
+            source = {'scope': EDITORIAL, 'question_id': None, 'editorial_observed_on': day, 'input_version': row.get('input_version'),
+                      **{key: row['proposal'][key] for key in ('path', 'faq_id', 'question', 'gap', 'proposal')},
+                      'evidence': [{key: proof[key] for key in ('title', 'url', 'quote')} for proof in row.get('evidence', [])]}
+            result.append((source, _source_replaced(history, day, row)))
     return result
+
+
+def faq_supplements(history):
+    """まだ終わっていない、既存のよくある質問への補足。改善候補の形で返す。"""
+    return [source for source, replaced in _open_supplements(history) if not replaced]
+
+
+def replaced_supplements(history):
+    """原典が変わって終わり、取り下げの記録がまだない補足。公開を始めたものは、公開を終えるまで含めない。"""
+    keys = ('editorial_observed_on', 'input_version')
+    live = [row.get('baseline') or {} for row in published_records(history).values()]
+    return [source for source, replaced in _open_supplements(history)
+            if replaced and not any(all(base.get(key) == source[key] for key in keys) for base in live)]
 
 
 def _editorials(history, now):
@@ -567,7 +582,7 @@ def _editorials(history, now):
     actions, result, latest, tracked = editorial_actions(history), {}, max(rows, default=None), set()
     for day, row in sorted(rows.items(), reverse=True):
         if _unfinished(row):
-            left, rejected = _unjudged(day, rows)[0], _machine_rejected(row)
+            left, rejected = _unjudged(day, rows)[0], machine_rejected(row)
             # 原典を残していない記録は、新しい日の1件が引き継ぐ。
             if day == latest and not rejected or left - tracked:
                 result[f'editorial:{day}'] = entry('auto', '新しい発信と公開ページの照合', row.get('detail') or '照合が終わっていない',
@@ -669,7 +684,13 @@ def collect(history, now, extra=None, updated_at=None):
     for key in list(improvements):
         origin = DERIVED.sub(r'\1:', key.removeprefix('improvement:'), count=1)
         if origin in decided:
-            decided[origin] = {**improvements.pop(key), 'title': decided[origin]['title']}
+            row, own = improvements.pop(key), decided[origin]
+            if origin.startswith('rereview:') and own['reason_code'] != 'revisit':
+                # 再検討の判断待ちを、前の結論から作った改善の状態で隠さない。本人の答えか編集での反映を待つ文だけは、同じ1件に添える。
+                if row['owner'] == 'auto':
+                    continue
+                row = {**row, 'detail': f'{own["detail"]}{row["detail"]}', 'reason_code': own['reason_code']}
+            decided[origin] = {**row, 'title': own['title']}
     drafts, releases = _drafts(history), _releases(history)
     for key, row in drafts.items():
         # 本人が確認した原稿の公開は2件に分けず、原稿の1件に公開の今の状態を示す。
@@ -754,7 +775,11 @@ def _resolution(history, key, now, row=None):
             gone = _unjudged(name, rows)[1]
             return 'withdrawn' if gone and gone == {source['key'] for source in row.get('sources') or []} else 'carried'
         if row.get('status') == 'ready':
-            return 'done' if _editorial_completed(name, row, editorial_actions(history)) else 'withdrawn'
+            actions = editorial_actions(history)
+            if _is_supplement(row) and _source_replaced(history, name, row):
+                # 原典が変わったための取り下げは、公開の確認と分ける。
+                actions = [action for action in actions if action.get('status') != 'withdrawn']
+            return 'done' if _editorial_completed(name, row, actions) else 'withdrawn'
         return 'done' if row.get('status') else 'withdrawn'
     if kind == 'editorial-sources':
         rows = _editorial_rows(history, now.date())

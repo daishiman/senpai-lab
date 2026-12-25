@@ -11,7 +11,7 @@ import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles, adminReadingStyles } 
 import { trendPage, historyStyles } from './history-panel.mjs';
 import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, publishedPageRows, publishedPagesSummary, formClickMetric, pageLabel } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
-import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, failureKey, fold, isWebSearch, observedAt, providerName, relatedPages, searchSummary, splitObserved } from './discovery-summary.mjs';
+import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, failureKey, fold, isWebSearch, lateBrandReviews, observedAt, providerName, relatedPages, searchSummary, splitObserved } from './discovery-summary.mjs';
 import { decision, publication, resultBoard, resultFacts, resultStyles, resultTable } from './result-board.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
@@ -382,17 +382,22 @@ function brandServiceSection(review) {
   const title = '自社サービスの説明は正しいか';
   const { kind, rows, label } = brandReview(review);
   const lead = '<p class="muted">会社・3サービス・追加説明について、AIへの指名質問の回答を公式情報と照合します。</p>';
-  if (kind === 'stale') return block('brand-service', title, `${lead}<p class="notice">現在の料金・契約条件と旧評価の再照合待ちです。</p>`);
-  if (kind === 'none') return block('brand-service', title, `${lead}<p class="notice">${escape(review?.detail || '指名質問の検索確認済み回答と公式情報の照合待ちです。')}</p>`);
   const statuses = {correct: '適切', missing: '説明不足', incorrect: '誤り', unconfirmed: '未確認'};
   const actions = {information: '対象ページの説明を改善検討', source_check: '出典・再観測を確認', reobserve: '公式原文を確認済み・回答の再観測待ち', cited_source: '回答が示した出典と照合済み・回答の再観測待ち', none: '確認済み'};
-  const checks = rows.flatMap(row => list(row.checks).map(check => ({ row, check })));
+  const checksOf = values => values.flatMap(row => list(row.checks).map(check => ({ row, check })));
+  const checks = checksOf(rows);
   const render = (values, caption) => dataTable(['媒体', '観測日時', '全体判定', '確認項目', '公開情報の確認先', '次の対応'], values.map(({ row, check }) => [providerName(row.provider), observedAt(row.observed_at) ?? '未記録', statuses[row.status] ?? '未確認', `${check.field}（${statuses[check.status] ?? '未確認'}）`, check.path, actions[check.action] ?? '確認待ち']), {caption, text:[1,3,4,5]});
+  const late = lateBrandReviews(review).map(row => {
+    const found = checksOf(row.rows).filter(({ check }) => check.status !== 'correct');
+    return fold(`${row.date} の回答を後から評価した結果（適切でない項目 ${found.length}件）`, found.length ? render(found, `${row.date} の指名回答の説明確認`) : '<p>すべて適切と確認しました。</p>');
+  }).join('');
+  if (kind === 'stale') return block('brand-service', title, `${lead}<p class="notice">現在の料金・契約条件と旧評価の再照合待ちです。</p>${late}`);
+  if (kind === 'none') return block('brand-service', title, `${lead}<p class="notice">${escape(review?.detail || '指名質問の検索確認済み回答と公式情報の照合待ちです。')}</p>${late}`);
   const rest = checks.filter(({ check }) => check.status === 'correct'), open = checks.filter(({ check }) => check.status !== 'correct');
   const count = status => checks.filter(({ check }) => check.status === status).length;
   return block('brand-service', title, `${lead}${kind === 'previous' ? `<p class="notice">最新の再評価は未確定です。${escape(review.detail ?? '')} 以下は${escape(label)}です。</p>` : `<p class="muted">${escape(label)}</p>`}
     ${conclusion(`確認項目 ${checks.length}件：適切 ${count('correct')}・説明不足 ${count('missing')}・誤り ${count('incorrect')}・未確認 ${checks.length - count('correct') - count('missing') - count('incorrect')}`)}
-    ${open.length ? render(open, '指名回答の説明確認') : ''}${rest.length ? fold(`適切と確認した項目 ${rest.length}件`, render(rest, '指名回答で適切と確認した項目')) : ''}`);
+    ${open.length ? render(open, '指名回答の説明確認') : ''}${rest.length ? fold(`適切と確認した項目 ${rest.length}件`, render(rest, '指名回答で適切と確認した項目')) : ''}${late}`);
 }
 
 function aioQualitySection(quality, cycle) {
