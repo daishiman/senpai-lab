@@ -17,15 +17,37 @@ def command(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=45).rstrip('\n')
 
 
-PUBLIC_FILES = ('site/src/data/weekly-readings.json', 'site/src/data/seo-overrides.json')
+SEO_FILE = 'site/src/data/seo-overrides.json'
+PUBLIC_FILES = ('site/src/data/weekly-readings.json', SEO_FILE)
+
+
+def _record(path):
+    try:
+        value = owner_interview.read(path, {})
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def unpublished_paths(history):
+    """日次の変更の公開をまだ確かめていないページ。公開されずに終わったと確かめた記録は含めない。"""
+    waiting = [path.name.removesuffix('-daily.json') for path in (history / 'releases').glob('*-daily.json')
+               for record in [_record(path)] if record.get('status') != 'published' and not record.get('resolution')]
+    pages = {_record(history / 'improvements' / identifier / 'status.json').get('path') for identifier in waiting}
+    return pages - {None}
 
 
 def settle_pending(history, now):
-    """最新の保留について、未公開の更新が残っていない証拠を追記する。元の保留記録は変えない。"""
-    files = sorted((history / 'releases').glob('*.json'))
-    record = owner_interview.read(files[-1]) if files else None
-    if not isinstance(record, dict) or record.get('status') != 'pending' or record.get('resolution'):
+    """コミット前の保留について、未公開の更新が残っていない証拠を追記する。元の保留記録は変えない。"""
+    return any([_settle(path, now) for path in sorted((history / 'releases').glob('*.json'))])
+
+
+def _settle(path, now):
+    record = _record(path)
+    if record.get('status') not in ('pending', 'preparing') or record.get('resolution'):
         return False
+    if record['status'] == 'preparing' and not record.get('checkout'):
+        return False  # 準備中の変更がどの作業場所にあるか分からない記録は、残っていないと判断しない。
     # 保留した作業場所そのものを確かめる。記録のない旧形式は、現在の作業場所で確かめる。
     checkout = record.get('checkout') or str(ROOT)
     try:
@@ -35,7 +57,7 @@ def settle_pending(history, now):
         return False
     if not same:
         return False
-    save(files[-1], {**record, 'resolution': {'status': 'no_unpublished_changes', 'checked_at': now.isoformat(), 'base': base}})
+    save(path, {**record, 'resolution': {'status': 'no_unpublished_changes', 'checked_at': now.isoformat(), 'base': base}})
     return True
 
 
@@ -44,6 +66,16 @@ def clean_start():
         return command('git', 'branch', '--show-current') == 'main' and not command('git', 'status', '--porcelain')
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+REPO = 'daishiman/senpai-lab'
+
+
+def deployment_ready(origin):
+    """公開CI/CDが有効で、公開先が対象ドメインと一致するか。"""
+    variables = {key: json.loads(command('gh', 'api', f'repos/{REPO}/actions/variables/{key}'))['value']
+                 for key in ('SENPAI_DEPLOY_ENABLED', 'SENPAI_SITE_ORIGIN')}
+    return variables['SENPAI_DEPLOY_ENABLED'] == 'true' and variables['SENPAI_SITE_ORIGIN'] == origin
 
 
 def daily_release_path(history, day, slot=None):
@@ -92,14 +124,14 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
     metadata = {'cycle_id': identifier, 'slot': slot} if slot is not None else {}
     def record(status, detail, **extra):
         path = daily_release_path(HISTORY, day, slot) if daily else HISTORY / 'releases' / f'{day}.json'
-        save(path, {'status': status, 'detail': detail, **({'origin': origin, 'date': str(day)} if daily else {}), **({'checkout': str(ROOT)} if status == 'pending' else {}), **metadata, **extra})
+        save(path, {'status': status, 'detail': detail, **({'origin': origin, 'date': str(day)} if daily else {}), **({'checkout': str(ROOT)} if status in ('pending', 'preparing') else {}), **metadata, **extra})
         print(detail)
 
     if not start_clean:
         record('pending', '公開用mainのクリーンな作業状態を確認待ち。更新はローカルに保存。')
         return
     branch = commit = None
-    prepared = {}
+    prepared, committing = {}, False
     try:
         changes = command('git', 'status', '--porcelain', '--untracked-files=all').splitlines()
         if not changes:
@@ -107,21 +139,21 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
         allowed = re.compile(r'^site/src/(?:data/(?:weekly-readings|seo-overrides)\.json|assets/youtube/[A-Za-z0-9_-]{11}\.jpg)$')
         paths = [line[3:] for line in changes if line.startswith((' M ', '?? '))]
         if (len(paths) != len(changes) or not all(allowed.fullmatch(path) for path in paths) or not any(path.endswith('.json') for path in paths)
-                or (daily and paths != ['site/src/data/seo-overrides.json'])):
+                or (daily and paths != [SEO_FILE])):
             record('pending', '自動更新以外の変更を確認したため配信を保留。')
             return
-        repo = 'daishiman/senpai-lab'
-        remote = command('git', 'remote', 'get-url', 'origin')
-        if remote.rstrip('/') not in (f'git@github.com:{repo}.git', f'https://github.com/{repo}.git', f'https://github.com/{repo}'):
-            raise ValueError('公開リポジトリが一致しません')
-        variables = {key: json.loads(command('gh', 'api', f'repos/{repo}/actions/variables/{key}'))['value']
-                     for key in ('SENPAI_DEPLOY_ENABLED', 'SENPAI_SITE_ORIGIN')}
-        if variables['SENPAI_DEPLOY_ENABLED'] != 'true' or variables['SENPAI_SITE_ORIGIN'] != origin:
-            record('pending', '公開CI/CD・独自ドメインの接続待ち。')
-            return
         head = command('git', 'rev-parse', 'HEAD')
+        if daily:
+            # ここから先で保留しても、次の実行が同じ変更だと確かめて再開できるようにする。
+            prepared = {'branch': f'feat/daily-{identifier}', 'base': head, 'blob': command('git', 'hash-object', SEO_FILE)}
+        remote = command('git', 'remote', 'get-url', 'origin')
+        if remote.rstrip('/') not in (f'git@github.com:{REPO}.git', f'https://github.com/{REPO}.git', f'https://github.com/{REPO}'):
+            raise ValueError('公開リポジトリが一致しません')
+        if not deployment_ready(origin):
+            record('pending', '公開CI/CD・独自ドメインの接続待ち。', **prepared)
+            return
         if command('git', 'ls-remote', 'origin', 'refs/heads/main').split()[0] != head:
-            record('pending', '公開mainとの同期が必要です。')
+            record('pending', '公開mainとの同期が必要です。', **prepared)
             return
         digest = command('node', str(ROOT / 'site/scripts/build-fingerprint.mjs'))
         if json.loads((ROOT / 'site/dist/build-info.json').read_text())['sourceFingerprint'] != digest:
@@ -129,14 +161,14 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
         try:
             authorizations = release_authorizations(paths, day)
         except ValueError:
-            record('pending', '本人ヒアリング・現在有効な公開範囲の確認待ち。')
+            record('pending', '本人ヒアリング・現在有効な公開範囲の確認待ち。', **prepared)
             return
         if authorizations:
             metadata['interview_authorizations'] = authorizations
         branch = f'feat/{"daily" if daily else "weekly"}-{identifier}'
         title = '日次の検索改善' if daily else '週次の読みものとサイト改善'
         if daily:
-            prepared = {'branch': branch, 'base': head, 'blob': command('git', 'hash-object', paths[0])}
+            committing = True
             record('preparing', '検収済みの日次変更を記録しました。コミットを準備します。', **prepared)
         subprocess.run(['git', 'switch', '-c', branch], cwd=ROOT, check=True, timeout=15)
         subprocess.run(['git', 'add', '--', *paths], cwd=ROOT, check=True, timeout=15)
@@ -145,7 +177,7 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
         record('awaiting_push', '検証済みの更新を機能ブランチにコミットしました。', commit=commit, branch=branch)
         with release_authorization_guard(HISTORY, metadata, day, paths):
             subprocess.run(['git', 'push', '-u', 'origin', branch], cwd=ROOT, check=True, timeout=60)
-            pr = command('gh', 'pr', 'create', '--repo', repo, '--base', 'main', '--head', branch,
+            pr = command('gh', 'pr', 'create', '--repo', REPO, '--base', 'main', '--head', branch,
                          '--title', title, '--body', '検証済みの公開データを変更しました。CIの合格後にmainへ統合します。')
         subprocess.run(['git', 'switch', 'main'], cwd=ROOT, check=True, timeout=15)
         record('submitted', '検証済みの更新をPRに送信しました。CIが合格したmainの配信結果を監視します。', commit=commit, branch=branch, pr=pr)
@@ -154,7 +186,7 @@ def release(start_clean, origin, day, *, daily=False, slot=None):
             record('awaiting_push', f'日次の送信を再試行待ち（{type(error).__name__}）', commit=commit, branch=branch)
             if command('git', 'branch', '--show-current') == branch and not command('git', 'status', '--porcelain'):
                 subprocess.run(['git', 'switch', 'main'], cwd=ROOT, check=True, timeout=15)
-        elif prepared:
+        elif committing:
             record('preparing', f'日次コミットを再試行待ち（{type(error).__name__}）', **prepared)
         else:
-            record('pending', f'配信処理の確認待ち（{type(error).__name__}）。Gitの作業状態を保持。')
+            record('pending', f'配信処理の確認待ち（{type(error).__name__}）。Gitの作業状態を保持。', **prepared)

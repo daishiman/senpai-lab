@@ -153,7 +153,7 @@ def review_external_sources(root, history, origin, now, slot, config):
     def top_pages():
         found = daily_top_pages.review(history, now, cycle().get('competitor_candidates', []), pages(), ranking_pages.own_paths(pages()), judge)
         return (f'{len(found["sites"])}件を読み、両AIが合うと判断した反映点 {sum(row["state"] == "fit" for row in found["points"])}件・'
-                f'未反映 {len(daily_top_pages.open_points(history, now.date()))}件')
+                f'未反映 {len(daily_top_pages.open_points(history, now.date()))}件。{daily_top_pages.shortage(found)}')
 
     for title, action in (('今日の上位10ページ', top_pages), ('自社に合う差', fit), ('他社の原文', competitors), ('Cloudflare公式更新', cloudflare)):
         try:
@@ -470,7 +470,9 @@ def evaluate_service_answers(root, history, origin, now, config):
                 if isinstance(record, dict) and record.get('AI') == provider and record.get('質問') == questions(root)[identifier]['質問']:
                     records.append(record)
     def generator(folder, prompt, schema):
-        return daily_ai_json(folder, prompt, schema, config)
+        if not both_ready(config):
+            raise AIReviewUnavailable('CodexとClaude Codeの両方の利用枠を確認できるまで、評価を待ちます')
+        return both_ai_json(folder, prompt, schema, config)
     report = brand_service_review.review_day(root, history, origin, now.date(), records, generator)
     brand_service_review.confirm_sources(root, history, origin, now.date(), report)
     brand_service_review.confirm_cited_sources(history, now.date(), generator)
@@ -487,6 +489,26 @@ def save_cycle_status(history, day, payload, slot=None):
             save(latest, payload)
 
 
+def observed_count(runs, day, slot):
+    """その回で取得できた検索の件数。回の記録がなければ None。"""
+    row = next((row for row in runs if row.get('slot') == slot and row.get('date', str(day)) == str(day)), None)
+    return None if row is None else sum(provider.get('observed') or 0 for provider in row.get('providers') or [])
+
+
+def reopen_evaluation(root, history, origin, day, slot):
+    """評価を終えた後に観測が増えた回は、増えた分を含めてもう一度評価する。"""
+    prior = read(cycle_folder(history, day, slot) / 'status.json', {}) or {}
+    before = observed_count(prior.get('rounds') or [], day, slot)
+    if prior.get('status') not in open_items.DONE or before is None:
+        return False
+    if (observed_count(summarize(history, origin, day, root)['runs'], day, slot) or 0) <= before:
+        return False
+    # 台帳では、前の改善候補ではなくこの回の評価の続きとして扱う。
+    save_cycle_status(history, day, {**prior, 'status': 'pending', 'recommendation_id': None, 'interview_id': None,
+                                     'detail': '取り直した観測が増えたため、増えた分を含めてもう一度評価します。'}, slot)
+    return True
+
+
 def improve_day(root, history, private, origin, now, analysis, *, prepare_only=False, publications=None, slot=None):
     from improve import run
     from release import clean_start, release, daily_release_path
@@ -497,7 +519,7 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
     status_file = folder / 'status.json'
     prior = read(status_file, {}) or {}
     # 同じ回の改善判断・反映を重複させない。実行の失敗は結論ではないため、次の実行機会にやり直す。
-    terminal = prior.get('status') in ('updated', 'skipped', 'rejected')
+    terminal = prior.get('status') in open_items.DONE
     if terminal and publications is None:
         return prior
     config = settings(private)
@@ -540,11 +562,15 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
     save_cycle_status(history, day, payload, slot)
     clean = clean_start()
     # 出典や正本の評価、見た目の検収、直近の更新待ちは従来と同じ処理を使う。
+    # 公開データを書き換えるのは、作業場所に未処理の変更がなく、両方のAIを使える回だけ。評価はどの回でも進める。
+    hold = ('公開用の作業場所に未処理の変更があるため、反映の判断を待ちます。' if not clean
+            else '両方のAIの利用枠を確認できるまで、反映の判断を待ちます。' if not both_ready(config) else None)
     daily = {'analysis': analysis, 'signals': signals, 'settings': config, 'practices': practices,
              'slot': slot, 'location_comparison': observed.get('location_comparisons', []),
-             'generator': independent_generator(config)}
+             'observed': None if slot is None else observed_count(today_runs, day, slot),
+             'hold': hold, 'generator': independent_generator(config)}
     try:
-        run(origin, day, prepare_only=prepare_only or not both_ready(config), daily=daily)
+        run(origin, day, prepare_only=prepare_only or hold is not None, daily=daily)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         payload.update(status='failed', detail=f'改善実行の検査失敗（{type(error).__name__}）')
     else:
@@ -555,10 +581,12 @@ def improve_day(root, history, private, origin, now, analysis, *, prepare_only=F
                        selection=selected, next_evaluation=improvement.get('next_evaluation'),
                        interview_id=improvement.get('interview_id'))
         if payload['status'] == 'updated' and not prepare_only:
-            # 公開は既存のクリーンmain・検証済みビルド・CIの条件でのみ進む。
-            release(clean, origin, day, daily=True, **({'slot': slot} if slot is not None else {}))
+            # 公開は既存のクリーンmain・検証済みビルド・CIの条件でのみ進む。公開を始めた回は、評価をやり直しても重ねて公開しない。
+            if not daily_release_path(history, day, slot).is_file():
+                release(clean, origin, day, daily=True, **({'slot': slot} if slot is not None else {}))
             record = read(daily_release_path(history, day, slot), {}) or {}
-            payload['release'] = {'status': record.get('status'), 'detail': record.get('detail')}
+            payload['release'] = {'status': record.get('status'), 'detail': record.get('detail'),
+                                  **{key: record[key] for key in ('verified_at', 'pr') if record.get(key)}}
     payload['finished_at'] = datetime.now(JST).isoformat()
     save_cycle_status(history, day, payload, slot)
     return payload
@@ -603,25 +631,10 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         if status is None:
             print('この時間帯は定点・追加検索の対象外です。')
             return 0
-        sources = None
-        if not prepare_only and status.get('slot') == 13 and status.get('mode') != 'supplemental':
-            # 計測や指名回答の検収が失敗しても、クラウド判断資料用の発信取得は先に済ませる。
-            sources = collect_publications(history, private, origin, now)
+        # 発信の取得・編集判断・指名回答の評価は search-improve が行う。ここでは観測と計測だけを進める。
         measurement_code = refresh_search(root, history, private, origin, now) if status.get('mode') != 'supplemental' else 0
-        if not prepare_only:
-            evaluate_service_answers(root, history, origin, now, config)
-            if sources is not None:
-                try:
-                    if measurement_code:
-                        review_publications(history, private, origin, now, sources, {}, [], prepare_only=True)
-                    else:
-                        analysis, _ = sync_dashboard(root, history, private, origin, now, do_sync=False)
-                        ready = visibility_summary(history, origin, now.date(), root).get('index', {}).get('ready_since', {})
-                        signals = daily_candidates(history, origin, now.date(), analysis, ready, root)
-                        review_publications(history, private, origin, now, sources, analysis, signals)
-                except PUBLICATION_ERRORS as error:
-                    record_editorial_error(history / 'search-cycle' / now.date().isoformat() / 'editorial', now,
-                                           f'発信照合の再確認待ち（{type(error).__name__}）')
+        if status.get('slot') is not None:
+            reopen_evaluation(root, history, origin, now.date(), status['slot'])
         print(status['detail'], flush=True)
         _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         folder = history / 'aio/intraday' / now.date().isoformat() / f"{status.get('slot', now.hour):02d}"
@@ -642,7 +655,7 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
     if measurement_code:
         path = cycle_folder(history, now.date(), slot) / 'status.json'
         previous = read(path, {}) or {}
-        if previous.get('status') not in ('updated', 'skipped', 'rejected'):
+        if previous.get('status') not in open_items.DONE:
             save_cycle_status(history, now.date(), {'origin': origin, 'date': now.date().isoformat(), 'status': 'pending',
                         **({'slot': slot, 'cycle_id': cycle_key(now.date(), slot)} if slot is not None else {}),
                         'detail': '検索集計の再取得待ち。取得結果を確かめてから改善を再判定します。'}, slot)
@@ -665,4 +678,4 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
     folder = cycle_folder(history, now.date(), slot)
     if folder.is_dir():
         write_json(folder / 'sync.json', {'date': now.isoformat(), 'status': '未実施・未設定' if synchronized is None else '成功' if synchronized else '失敗'})
-    return int(result['status'] not in ('updated','skipped') or measurement_code != 0)
+    return int(result['status'] not in open_items.DONE)

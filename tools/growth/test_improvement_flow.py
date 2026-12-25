@@ -51,6 +51,7 @@ class ImprovementFlowTest(unittest.TestCase):
                        'thinking_review': {'passed': True, 'evidence': '30件の個別記録を評価'},
                        'elegant_checks': {key: {'status': 'PASS', 'evidence': '元ページと候補を確認', 'scope': f'{key}の候補評価'} for key in improve.QUALITY_IDS},
                        'feedback_checks': {rule['id']: {'passed': True, 'evidence': '公開本文と事業情報を確認した'} for rule in self.rules}}
+        self.agreed = {'passed': True, 'reason': '見送りに同意'}
         pages = {'/': {'text': ['公開済みの事業方針を紹介します。']}, self.path: {'text': [self.quote]}}
         self.review['site_consistency'] = {path: {'status': 'PASS', 'evidence': '元ページの条件と候補を照合', 'quote': pages[path]['text'][0]} for path in pages}
         patcher = patch.object(improve.site_consistency, 'capture', return_value=pages)
@@ -221,6 +222,116 @@ class ImprovementFlowTest(unittest.TestCase):
                 self.assertEqual(self.status(),state)
                 self.assertEqual(json.loads(self.status_file.read_text())['top_page_points'],{'given':['20261213-1'],'used':used})
 
+    def daily(self, *answers, **extra):
+        generated = unittest.mock.Mock(side_effect=answers)
+        return generated, {'analysis': self.analysis, 'signals': [], 'settings': {'subscription_only': True}, 'generator': generated, **extra}
+
+    def decide_point(self, **fields):
+        """上位10ページの分析が残す形で、両AIが合うと判断した反映点を1件置く。"""
+        folder = self.history / 'top-pages'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / '2026-12-12.json').write_text(json.dumps({'date': '2026-12-12', 'sites': [], 'unread': [], 'points': [
+            {'id': '20261212-1', 'path': self.path, 'field': 'description', 'change': '進め方を先に伝える', 'quote': self.quote, 'state': 'fit', **fields}]}))
+
+    def test_point_is_applied_without_any_search_candidate_and_keeps_its_id(self):
+        self.analysis['opportunities'] = []
+        self.decide_point()
+        generated, daily = self.daily({**self.proposal, 'top_page_points': ['20261212-1']}, self.review)
+        with patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end, daily=daily)
+        record = json.loads(self.status_file.read_text())
+        self.assertEqual((record['status'], record['recommendation_id'], record['top_page_points']['used']), ('updated', 'top-point-20261212-1', ['20261212-1']))
+        publish.assert_called_once()
+        self.assertEqual([row['state'] for row in improve.daily_top_pages.points(self.history, self.end)], ['publishing'])
+        # 数値の比較対象がない反映点でも、後の回の効果測定を止めない。
+        later = self.end + timedelta(days=22)
+        with patch('improve.published_change', return_value=True):
+            improve.run(self.origin, later, daily=daily)
+        self.assertEqual(json.loads((self.history / 'improvements' / later.isoformat() / 'status.json').read_text())['status'], 'skipped')
+
+    def test_structure_point_and_unpublished_page_are_not_rewritten(self):
+        self.analysis['opportunities'] = []
+        self.decide_point(field='site')
+        generated, daily = self.daily()
+        improve.run(self.origin, self.end, daily=daily)
+        self.assertEqual(self.status(), 'skipped')
+        self.decide_point()
+        self.status_file.unlink()
+        earlier = self.history / 'improvements/2026-12-10-07/status.json'
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text(json.dumps({'status': 'updated', 'path': self.path, 'period_end': '2026-12-10', 'cycle_id': '2026-12-10-07'}))
+        release = self.history / 'releases/2026-12-10-07-daily.json'
+        release.parent.mkdir()
+        release.write_text(json.dumps({'status': 'pending'}))
+        improve.run(self.origin, self.end, daily=daily)
+        self.assertIn('公開待ち 1ページ', json.loads(self.status_file.read_text())['detail'])
+        candidates = json.loads((self.status_file.parent / 'candidates.json').read_text())['candidates']
+        self.assertEqual([(row['id'], row['blocked']) for row in candidates], [('top-point-20261212-1', 'unpublished')])
+        generated.assert_not_called()
+
+    def test_skip_is_settled_only_when_the_other_ai_agrees(self):
+        skip = {'decision': 'skip', 'reason': '根拠不足', 'top_page_points': []}
+        objection = {'passed': False, 'reason': '進め方は公開本文から補える'}
+        self.decide_point()
+        generated, daily = self.daily(skip, objection)
+        improve.run(self.origin, self.end, daily=daily)
+        record = json.loads(self.status_file.read_text())
+        self.assertEqual((record['status'], record['skip_objection']), ('pending', '進め方は公開本文から補える'))
+        # 結論が出ていない判断を、反映点の見送りに数えない。
+        self.assertEqual(improve.daily_top_pages.outcomes(self.history), ({}, {}))
+        generated, daily = self.daily(skip, self.agreed)
+        improve.run(self.origin, self.end, daily=daily)
+        self.assertIn('進め方は公開本文から補える', generated.call_args_list[0].args[1])
+        self.assertEqual([call.args[0].name for call in generated.call_args_list], ['draft', 'review'])
+        record = json.loads(self.status_file.read_text())
+        self.assertEqual((record['status'], record['skip_review']), ('skipped', '見送りに同意'))
+        # 片方のAIを使えない回は、見送りにも失敗にもせず、判断待ちとして引き継ぐ。
+        self.status_file.unlink()
+        generated, daily = self.daily(skip, improve.AIReviewUnavailable('利用枠80%'))
+        improve.run(self.origin, self.end, daily=daily)
+        self.assertEqual(self.status(), 'pending')
+        self.assertIn('利用枠80%', json.loads(self.status_file.read_text())['detail'])
+
+    def test_disputed_skip_does_not_keep_other_candidates_waiting(self):
+        other = {**self.candidate, 'path': '/'}
+        self.analysis['opportunities'] = [self.candidate, other]
+        prior = self.history / 'improvements/2026-12-13-07/status.json'
+        prior.parent.mkdir(parents=True)
+        prior.write_text(json.dumps({'status': 'pending', 'path': self.path, 'period_end': self.end.isoformat(), 'cycle_id': '2026-12-13-07', 'skip_objection': '反対',
+                                     'recorded_at': '2026-12-13T07:30:00+09:00', 'recommendation_id': insights.recommendation_id(self.candidate)}))
+        generated, daily = self.daily({'decision': 'skip', 'reason': '根拠不足'}, self.agreed, slot=13)
+        improve.run(self.origin, self.end, daily=daily)
+        self.assertEqual(json.loads((self.history / 'improvements/2026-12-13-13/status.json').read_text())['path'], '/')
+
+    def test_item_under_observation_is_left_as_it_is(self):
+        self.decide_point()
+        intro = '仕事の流れと、仕組みに必要な確認項目を整理し、実際に業務を進める際の仕上がりを確かめながら改善方法を考えます。'
+        prior = self.history / 'improvements/2026-12-12/status.json'
+        prior.parent.mkdir(parents=True)
+        prior.write_text(json.dumps({'status': 'updated', 'path': self.path, 'period_end': '2026-12-12', 'before': None, 'after': {'description': '前日の説明'}}))
+        self.overrides.write_text(json.dumps({self.path: {'description': '前日の説明'}}))
+        generated, daily = self.daily({**self.proposal, 'intro': intro, 'top_page_points': []}, self.review)
+        with patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end, daily=daily)
+        self.assertEqual(publish.call_args.args[2][self.path], {'description': '前日の説明', 'intro': intro})
+        prompt = generated.call_args_list[0].args[1]
+        self.assertIn('"waiting_fields": ["description"]', prompt)
+        self.assertNotIn('20261212-1', prompt)
+
+    def test_more_observations_reopen_a_skip_but_never_a_published_change(self):
+        skip = {'decision': 'skip', 'reason': '根拠不足'}
+        generated, daily = self.daily(skip, self.agreed, {**self.proposal, 'intro': ''}, self.review, observed=30)
+        with patch('improve.publish_data') as publish:
+            improve.run(self.origin, self.end, daily=daily)
+            improve.run(self.origin, self.end, daily=daily)
+            self.assertEqual((self.status(), generated.call_count), ('skipped', 2))
+            improve.run(self.origin, self.end, daily={**daily, 'observed': 34})
+            self.assertEqual((self.status(), generated.call_count), ('updated', 4))
+            improve.run(self.origin, self.end, daily={**daily, 'observed': 40})
+        self.assertEqual(generated.call_count, 4)
+        publish.assert_called_once()
+        self.assertEqual(json.loads((self.status_file.parent / 'previous-status.json').read_text())['status'], 'skipped')
+
     def test_unchanged_intro_is_kept_instead_of_failing_the_round(self):
         intro='仕事の流れと、仕組みに必要な確認項目を整理し、実際に業務を進める際の仕上がりを確かめながら改善方法を考えます。'
         self.overrides.write_text(json.dumps({self.path:{'intro':intro}}))
@@ -321,7 +432,7 @@ class ImprovementFlowTest(unittest.TestCase):
 
     def test_model_skip_and_publish_failure_are_recorded(self):
         self.enabled()
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', return_value={'decision': 'skip', 'reason': '根拠不足'}), patch('improve.publish_data') as publish:
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[{'decision': 'skip', 'reason': '根拠不足'}, self.agreed]), patch('improve.publish_data') as publish:
             improve.run(self.origin, self.end)
             self.assertEqual(self.status(), 'skipped')
             publish.assert_not_called()
@@ -336,7 +447,7 @@ class ImprovementFlowTest(unittest.TestCase):
         self.enabled()
         self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
         proposal = {**self.proposal, 'title': '', 'description': '', 'cta': '無料相談を申し込む'}
-        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', return_value=proposal), patch('improve.publish_data') as publish:
+        with patch('improve.analyze', return_value=self.analysis), patch('improve.ai_json', side_effect=[proposal, self.agreed]), patch('improve.publish_data') as publish:
             improve.run(self.origin, self.end)
             self.assertEqual(self.status(), 'skipped')
             publish.assert_not_called()
@@ -930,7 +1041,7 @@ class ImprovementFlowTest(unittest.TestCase):
         self.analysis['opportunities'] = [{**self.candidate, 'scope': 'ga4', 'path': '/'}]
         same_cta = {**self.proposal, 'title': '', 'description': '', 'cta': '無料相談を申し込む'}
         with patch('improve.analyze', return_value=self.analysis), \
-             patch('improve.ai_json', return_value=same_cta), \
+             patch('improve.ai_json', side_effect=[same_cta, self.agreed]), \
              patch('improve.publish_data'):
             improve.run(self.origin, self.end)
         result = json.loads(self.status_file.read_text())

@@ -34,13 +34,55 @@ class BrandReviewTest(unittest.TestCase):
                        for field in review.FIELDS]
         self.payload = {'results':[{'observation_id':self.observation['observation_id'],'checks':self.checks}]}
 
+    def both(self, claude=None):
+        return {'codex': self.payload, 'claude': claude or self.payload}
+
+    def test_answer_is_settled_only_where_both_ai_agree(self):
+        self.checks[1].update(status='missing', answer_quote='', path='/services/ai-adoption/')
+        self.checks[2].update(status='missing', answer_quote='', public_status='gap', public_quote='', improvement='提供範囲を明記', path='/services/workflows/')
+        other = copy.deepcopy(self.payload)
+        other['results'][0]['checks'][0]['reason'] = '別の言い方でも同じ結論'
+        other['results'][0]['checks'][1].update(status='correct', answer_quote=ANSWER)
+        other['results'][0]['checks'][2]['path'] = '/services/'
+        load = lambda *_: self.reference
+        run = lambda answers: review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: answers, load_reference=load)
+        # 片方の結果しかない回と、片方の引用が検査に通らない回は、確定しない。
+        broken = copy.deepcopy(other)
+        broken['results'][0]['checks'][0]['answer_quote'] = '回答にない引用'
+        for answers in (self.payload, {'codex': self.payload}, self.both(broken)):
+            self.assertEqual(run(answers)['status'], 'pending')
+        result = run(self.both(other))
+        self.assertEqual((result['status'], result['reviewers']), ('reviewed', ['codex', 'claude']))
+        self.assertEqual([check['status'] for check in result['rows'][0]['checks']], ['correct', 'unconfirmed', 'unconfirmed', 'correct', 'correct'])
+        self.assertIn('Claude Code：', result['rows'][0]['checks'][1]['reason'])
+        # 判断が分かれた不足は、公開ページの改善候補にしない。
+        self.assertEqual({row['purpose'] for row in review.candidates(self.history, DAY, [], self.root)}, {'brand-source-check'})
+        # 片方だけで確定した過去の記録は読めるまま残し、同じ日の評価は両者でやり直す。
+        single = {key: value for key, value in result.items() if key != 'reviewers'}
+        review.write_json(review.report_path(self.history, DAY), single)
+        self.assertEqual(review.summary(self.history, DAY, self.root)['status'], 'reviewed')
+        self.assertEqual(run(self.both())['rows'][0]['checks'][1]['status'], 'missing')
+
+    def test_cited_sources_wait_when_the_two_ai_disagree(self):
+        report = self.cited()
+        page = lambda url: {'url': url, 'text': '1ヶ月に100人くらいの方と面談しています。'}
+        supported = self.claims(('月100件の面談', 'supported', '1ヶ月に100人くらいの方と面談'))['codex']
+        absent = self.claims(('月100件の面談', 'not_found', ''))['codex']
+        review.confirm_cited_sources(self.history, DAY, lambda *_: {'codex': supported}, fetch=page)
+        path = review.cited_check_path(self.history, DAY, report['input_version'])
+        self.assertFalse(path.exists())
+        review.confirm_cited_sources(self.history, DAY, lambda *_: {'codex': supported, 'claude': absent}, fetch=page)
+        self.assertTrue(json.loads(path.read_text())['results'][0]['disputed'])
+        self.assertEqual(review.cited_source_checks(self.history, DAY, report), {})
+        self.assertEqual(review.summary(self.history, DAY, self.root)['rows'][0]['checks'][4]['action'], 'source_check')
+
     def test_diagnosis_and_cache(self):
         self.checks[2].update(status='missing',answer_quote='',public_status='gap',public_quote='',improvement='提供範囲を明記')
         self.checks[3].update(status='incorrect',public_status='clear',improvement='出典を確認')
         calls = []
         def generator(*args):
             calls.append(args)
-            return self.payload
+            return self.both()
         load = lambda *_: self.reference
         result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record,self.record],generator,load_reference=load)
         self.assertEqual(result['status'],'reviewed')
@@ -64,7 +106,7 @@ class BrandReviewTest(unittest.TestCase):
 
     def test_pending_evaluation_displays_only_previous_review_of_same_basis(self):
         load = lambda *_: self.reference
-        result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,load_reference=load)
+        result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.both(),load_reference=load)
         old = review.summary(self.history,DAY,self.root)
         later = {**self.record,'取得終了':'2026-12-21T14:00:00+09:00'}
         review.review_day(self.root,self.history,ORIGIN,DAY,[later],lambda *_:None,load_reference=load)
@@ -77,7 +119,7 @@ class BrandReviewTest(unittest.TestCase):
         self.assertNotIn('previous_review', review.summary(self.history,DAY,self.root))
 
     def test_price_change_invalidates_prior_review_without_deleting_evidence(self):
-        result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,
+        result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.both(),
                                    load_reference=lambda *_:self.reference)
         self.assertEqual(result['status'], 'reviewed')
         config = self.root / 'site/src/data/site.json'
@@ -91,7 +133,7 @@ class BrandReviewTest(unittest.TestCase):
         self.assertEqual(failed['status'], 'pending')
         archived = review.report_path(self.history,DAY).parent / f"reviewed-{result['input_version']}.json"
         self.assertEqual(json.loads(archived.read_text()), result)
-        updated = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,
+        updated = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.both(),
                                     load_reference=lambda *_:self.reference)
         self.assertEqual(updated['status'], 'reviewed')
         self.assertNotEqual(updated['basis_version'], result['basis_version'])
@@ -102,7 +144,7 @@ class BrandReviewTest(unittest.TestCase):
         self.checks[3].update(status='missing', answer_quote='', public_status='gap', public_quote='',
                               improvement='説明を補う', path='/services/training/')
         load = lambda *_: self.reference
-        result = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.payload, load_reference=load)
+        result = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.both(), load_reference=load)
         self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
         proof = review.verify_source_checks(self.root, self.history, ORIGIN, DAY, load_reference=load)
         self.assertEqual(len(proof['checks']), 1)
@@ -125,7 +167,7 @@ class BrandReviewTest(unittest.TestCase):
         changed['pages']['/services/ai-adoption/']['text'] += '異なる説明'
         with self.assertRaises(ValueError):
             review.verify_source_checks(self.root, self.history, ORIGIN, DAY, load_reference=lambda *_: changed)
-        updated = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_:self.payload, load_reference=lambda *_:changed)
+        updated = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_:self.both(), load_reference=lambda *_:changed)
         self.assertNotEqual(updated['input_version'], result['input_version'])
         self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
         self.assertEqual(json.loads(proof_path.read_text()), proof)
@@ -135,7 +177,7 @@ class BrandReviewTest(unittest.TestCase):
         self.checks[3].update(status='missing', answer_quote='', public_status='gap', public_quote='',
                               improvement='説明を補う', path='/services/training/')
         load = lambda *_: self.reference
-        result = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.payload, load_reference=load)
+        result = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.both(), load_reference=load)
         proof_path = review.source_check_path(self.history, DAY, result['input_version'])
         changed = copy.deepcopy(self.reference)
         changed['pages']['/services/ai-adoption/']['text'] += '異なる説明'
@@ -160,13 +202,14 @@ class BrandReviewTest(unittest.TestCase):
         self.checks[4].update(status='unconfirmed', answer_quote='', path='/works/practice/', public_status='unconfirmed',
                               public_quote='', reason='面談の件数と、未経験でも使えるという説明を公式本文で確認できない')
         with patch.object(review, 'record_for_review', return_value=self.observation):
-            return review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.payload,
+            return review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.both(),
                                      load_reference=lambda *_: self.reference)
 
     def claims(self, *rows):
-        return {'results':[{'observation_id':self.observation['observation_id'], 'field':'other', 'claims':[
+        found = {'results':[{'observation_id':self.observation['observation_id'], 'field':'other', 'claims':[
             {'answer_quote':answer, 'result':result, 'source_url':'https://note.example/a' if quote else '', 'source_quote':quote, 'reason':'照合'}
             for answer, result, quote in rows]}]}
+        return {'codex': found, 'claude': found}
 
     def test_cited_sources_close_only_claims_backed_by_the_original_text(self):
         report = self.cited()
@@ -244,7 +287,7 @@ class BrandReviewTest(unittest.TestCase):
             raise ValueError('起動失敗')
         def succeeding(folder, *_):
             folder.mkdir()
-            return self.payload
+            return self.both()
         self.assertEqual(review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],failing,load_reference=load)['status'],'pending')
         result = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],succeeding,load_reference=load)
         self.assertEqual(result['status'],'reviewed')
@@ -313,7 +356,7 @@ class BrandReviewTest(unittest.TestCase):
 
     def test_status_missing_and_unconfirmed(self):
         self.checks[1].update(status='missing',answer_quote='')
-        result=review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.payload,load_reference=lambda *_:self.reference)
+        result=review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.both(),load_reference=lambda *_:self.reference)
         self.assertEqual(review.summary(self.history,DAY,self.root)['rows'][0]['status'],'missing')
         result['rows'][0]['checks'][1]['status']='unconfirmed'
         review.write_json(review.report_path(self.history,DAY),result)
