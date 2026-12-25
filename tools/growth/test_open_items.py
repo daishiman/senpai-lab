@@ -302,6 +302,19 @@ class OpenItemsTest(unittest.TestCase):
         status(24, **unread, attempts=open_items.article_queue.ATTEMPTS)
         self.assertEqual(self.open(now)[key]['owner'], 'manual')
         status(27, status='skipped')
+
+        def read(medium, day):
+            return {'medium': medium, 'publishedAt': f'2026-12-{day}T09:00:00+09:00'}
+        sources, reached = self.history / 'readings/2026-12-27/sources.json', [read('youtube', 25), read('youtube', 20), read('note', 20)]
+        # 後の期間の記録があるだけでは閉じない。対象の期間（21〜23日）より前の投稿まで、どの媒体も漏れなく読めたときだけ引き継ぐ。
+        for name, record in (('取得前の見送り', None), ('取得漏れの記録がない', {'sources': reached}), ('未取得の媒体がある', {'sources': reached, 'missing': [{'medium': 'note', 'reason': '公開フィード未取得'}]}),
+                             ('件数の上限で対象の期間の途中まで', {'sources': [*reached[:2], read('note', 21)], 'missing': []}), ('対象の期間まで届かない媒体がある', {'sources': reached[:2], 'missing': []}),
+                             ('日付がない', {'sources': [{'medium': 'youtube'}, {'medium': 'note'}], 'missing': []})):
+            with self.subTest(name=name):
+                if record:
+                    put(sources, record)
+                self.assertEqual({name: row['owner'] for name, row in self.open(now).items() if name.startswith('reading:')}, {key: 'manual'})
+        put(sources, {'sources': reached, 'missing': []})
         rows = self.open(now)
         self.assertFalse([name for name in rows if name.startswith('reading:')])
         self.assertEqual((self.resolution(key), self.resolution('reading:2026-12-27')), ('carried', 'done'))

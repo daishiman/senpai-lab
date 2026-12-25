@@ -619,7 +619,7 @@ def attempt(title, action, record_path=None):
         reason = f'{type(error).__name__}: {str(error)[:160]}'
         print(f'公開の再開（{title}）を次の実行に続けます。{reason}', file=sys.stderr)
         if record_path and (record := load(record_path)):
-            detail, before = f'公開を再開できませんでした（{reason}）。次の実行で続けます。', record.get('check_failures') or {}
+            save, detail, before = write_json, f'公開を再開できませんでした（{reason}）。次の実行で続けます。', record.get('check_failures') or {}
             if isinstance(error, Waiting):
                 record.pop('check_failures', None)
             elif temporary(error):
@@ -633,20 +633,20 @@ def attempt(title, action, record_path=None):
                     detail = f'手動の対応が必要です。「{failure}」が{count}回続きました。'
                     if record.get('pr') and not record.get('mergedAt'):
                         detail += f'{record["pr"]} を直すか、PRを閉じてください。閉じると公開せずに終了し、{after_closing(record)}{HAND_MERGE}'
-                if count == CHECK_LIMIT and not unsynced():
-                    return False  # 記録を変えず、次の失敗でもう一度切り替える。
-            write_json(record_path, {**record, 'detail': detail, 'failed_at': datetime.now(JST).isoformat()})
+                if count == CHECK_LIMIT:
+                    save = become_manual
+            save(record_path, {**record, 'detail': detail, 'failed_at': datetime.now(JST).isoformat()})
         return None if isinstance(error, Waiting) else False
 
 
-def unsynced():
-    """手動の対応へ切り替わったことを記録する前に、未同期と残し、管理画面へ送り直す。ほかの処理が同期中なら False。"""
+def become_manual(record_path, record):
+    """手動の対応へ切り替わったことを、先に残す未同期の印と同じ鍵の中で記録し、管理画面へ送り直す。ほかの処理が同期中なら記録を変えず、次の失敗でもう一度切り替える。"""
     try:
         with exclusive():
             record_sync(ROOT / 'knowledge/local', datetime.now(JST), False)
-        return True
+            write_json(record_path, record)
     except BlockingIOError:
-        return False
+        pass
 
 
 def prepare_workspace(history):

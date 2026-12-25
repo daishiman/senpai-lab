@@ -381,7 +381,7 @@ def _reading_step(row, returned):
     """結論の出ていない編集期間の、担当・今の状態・次にすること・理由。"""
     reason, detail = row.get('pending_reason'), row.get('detail')
     if reason == article_queue.SOURCE_WAIT:
-        return ('manual', detail, '一次情報か公開ページを取得できない理由を直す。本人確認が済んだ期間は、許可し直すと続きから進む', reason) if returned else (
+        return ('manual', detail, '一次情報か公開ページを取得できない理由を直す。本人確認が済んだ期間は、許可し直すと続きから進む。まだの期間は、後の期間がこの期間の投稿まで読めたら閉じる', reason) if returned else (
             'auto', detail, '毎朝8時に、もう一度取得して続ける', reason)
     if returned:
         return 'owner', detail or '両AIの判断がそろっていない', '結果の理由を読み、原稿を確認して許可するか、この期間の本人確認を取り下げるかを決める', reason or row.get('status')
@@ -399,13 +399,13 @@ def _drafts(history, now):
             continue
         approved = record['approval']['recorded_at']
         saved = _read(history / 'readings' / target / 'status.json', {})
-        row = saved if saved.get('interview_id') == record['id'] and saved.get('recorded_at', '') > approved else {}
+        row = saved if saved.get('interview_id') in (None, record['id']) and saved.get('recorded_at', '') > approved else {}
         ended = closed.get(record['id'], {})
         if ended and ended['resolution']['checked_at'] > approved:
             # 閉じたPRは自動では作り直さない。本人が改めて許可すれば、もう一度公開まで進む。
             owner, action = 'owner', '公開するなら原稿を確認して許可し直し、公開しないなら許可を取り下げる'
             row = {'status': 'closed', 'detail': ended.get('detail'), 'recorded_at': ended['resolution']['checked_at']}
-        elif row.get('status') == 'rejected' or article_queue.standing(history, target) == article_queue.RETURNED:
+        elif row.get('status') != 'updated' and article_queue.standing(history, target) != article_queue.CONTINUE:
             owner, action = 'owner', '確認の結果を読み、原稿を直して公開するかを決める'
         else:
             owner = 'auto' if row.get('status') in ('updated', 'failed') or row.get('pending_reason') in (AI_WAIT, article_queue.SOURCE_WAIT) else 'wait'
