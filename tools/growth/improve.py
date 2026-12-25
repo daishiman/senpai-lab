@@ -536,8 +536,8 @@ def run(origin, end, *, prepare_only=False, daily):
     faq = target['change'] == 'faq'
     body = target['change'] in ('body', 'faq')
     rereview = target['scope'] == REREVIEW
-    # 同じ候補を同じ入力の版で検討した回数と、渡した反映点を後から数えられるようにする。
-    considered = {'input_version': candidate['input_version']} if target['scope'] in (EDITORIAL, REREVIEW) else {}
+    # 同じ候補を同じ入力の版で検討した回数と、渡した反映点・指名回答の説明不足を後から確かめられるようにする。
+    considered = {key: candidate[key] for key in ('input_version', 'finding_ids') if key in candidate}
 
     def conclude(state, detail, **extra):
         """見送り・不合格の結論。"""

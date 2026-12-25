@@ -573,13 +573,13 @@ class WeeklyIntegrationTest(unittest.TestCase):
             record = self.read_json(path)
             self.assertEqual(record['status'], 'submitted')
             self.assertEqual(record['interview_authorizations'][release.READINGS_FILE]['interview_id'], self.request_id)
-            item = open_items.collect(history, datetime.now(weekly.JST))[0][key]
+            item = open_items.collect(history, weekly.datetime.now(weekly.JST))[0][key]
             self.assertEqual((item['title'], item['owner'], item['reason_code']), (f'読みもの（{self.END}）の公開', 'auto', 'submitted'))
             self.assertEqual(scheduled.resume_readings([path], weekly.date(2026, 12, 27)), [])
         record = self.read_json(path)
         self.assertEqual((record['status'], bool(record['verified_at'])), ('published', True))
         self.assertLess(sent.index(('git', 'push')), sent.index(('pr', 'merge')))
-        items = open_items.collect(history, datetime.now(weekly.JST))[0]
+        items = open_items.collect(history, weekly.datetime.now(weekly.JST))[0]
         self.assertFalse([name for name in items if name.startswith(('draft:', 'release:', 'reading:'))])
 
     def test_approved_draft_survives_the_next_period_and_changed_sources(self):
