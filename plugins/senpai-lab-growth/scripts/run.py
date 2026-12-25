@@ -25,6 +25,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 from zoneinfo import ZoneInfo
 
 # 成功として再実行しない段階。prepared は意図した準備・保留、not_applicable は対象なし。
@@ -43,19 +44,45 @@ NOTIFY_STATES = {
     'pending': ('incomplete', '送信結果の確認待ち（管理者が送信済みを確認する）'),
     'failed': ('failed', 'Gmail通知に失敗しました（次回に再試行）'),
 }
+# 鍵が空いたかを確かめ直す間隔（秒）。
+LOCK_POLL = 5
 VERIFICATION_SKIP = '検証では通常の履歴に触れないため実行しない'
 
 
-def acquire(private):
-    """非公開領域の共通ロック。プロセスが終わると外れ、異常終了のあとも取り直せる。"""
+def acquire(private, wait=0, name='run.lock'):
+    """非公開領域の共通ロック。プロセスが終わると外れ、異常終了のあとも取り直せる。wait は使用中のときに待つ秒数。"""
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
-    handle = (private / 'run.lock').open('a')
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        handle.close()
-        raise
-    return handle
+    handle = (private / name).open('a')
+    # スリープ中も進む時計で数え、復帰後に次の定点へ食い込まないようにする。
+    deadline = time.time() + wait
+    while True:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except BlockingIOError:
+            if time.time() >= deadline:
+                handle.close()
+                raise
+        time.sleep(LOCK_POLL)
+
+
+def revision(root):
+    """いまのプログラムの版（コミット）。確かめられなければ None。"""
+    result = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=root, capture_output=True, text=True, check=False)
+    return result.stdout.strip() or None
+
+
+def remember_revision(write_json, folder, command, version, now):
+    """どの版で観測・評価したかを、試したたびに回の記録へ残す。"""
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    saved = read_json(folder / 'scheduler.json') or {}
+    revisions = [*saved.get('revisions', []), {'command': command, 'revision': version, 'at': now.isoformat()}]
+    write_json(folder / 'scheduler.json', {**saved, 'revisions': revisions})
+
+
+def restart(root):
+    """鍵を待つ間に専用コピーの版が進んだとき、新旧のプログラムを混ぜずに最初から動かす。"""
+    return subprocess.call([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], cwd=root)
 
 
 def load_stages(path):
@@ -184,10 +211,10 @@ def main():
     round_command = sub.add_parser('search-round', help='当日の定期検索を実行する')
     round_command.add_argument('--no-sync', action='store_true')
     round_command.add_argument('--retry-missing', action='store_true', help='当回に未確認だった媒体・質問だけ再試行する')
-    round_command.add_argument('--slot', type=int, choices=(7, 13, 19))
+    round_command.add_argument('--slot', type=int, help='定点の時刻。省略時は現在の時間帯')
     round_command.add_argument('--transient-only', action='store_true', help='認証・利用枠の制限を再試行せず、未取得分を補完')
-    daily_command = sub.add_parser('search-improve', help='検索・閲覧統合改善')
-    daily_command.add_argument('--slot', type=int, choices=(7, 13, 19))
+    daily_command = sub.add_parser('search-improve', help='検索の回の結果から改善を判断する')
+    daily_command.add_argument('--slot', type=int, required=True, help='評価する定点の時刻')
     daily_command.add_argument('--prepare-only', action='store_true')
     daily_command.add_argument('--no-sync', action='store_true')
     args = parser.parse_args()
@@ -205,7 +232,11 @@ def main():
     from knowledge import HISTORY, analyze, save
     from monitor_common import PRIVATE, write_json
     from monitoring_db import ingest, render, summary
+    from operating_schedule import SEARCH_HOURS, article_period, cycle_folder, lock_wait_seconds
     from owner_interview import awaiting_owner
+    if getattr(args, 'slot', None) not in (None, *SEARCH_HOURS):
+        parser.error(f'--slot は定点の時刻（{"・".join(map(str, SEARCH_HOURS))}）で指定してください')
+    started = revision(root)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import cloudflare_updates
 
@@ -235,7 +266,6 @@ def main():
 
     now = datetime.now(ZoneInfo('Asia/Tokyo'))
     import article_queue
-    from operating_schedule import article_period
     readings = article_queue.published_readings(root)
     if args.command == 'weekly' and args.scheduled and not as_of and not article_queue.work_due(now.date(), HISTORY, readings, PRIVATE):
         print('本日は読みものの編集予定日ではありません。')
@@ -279,7 +309,7 @@ def main():
         print('Search Console: ' + ('設定済み' if settings.get('search_property') else '未設定'))
         print('AI自動実行: ' + ('有効・実行前に利用枠を確認' if ai_enabled else '停止・追加料金の設定確認待ち'))
         failed = False
-        for scope, pattern in (('日次', 'collection/*.json'), ('分析', 'analysis/*.json'), ('読みもの', 'readings/*/status.json'), ('AIO定点観測', 'aio/*/status.json'), ('改善', 'improvements/*/status.json')):
+        for scope, pattern in (('日次', 'collection/*.json'), ('分析', 'analysis/*.json'), ('読みもの', 'readings/*/status.json'), ('改善', 'improvements/*/status.json')):
             files = sorted(HISTORY.glob(pattern))
             if files:
                 try:
@@ -290,7 +320,7 @@ def main():
                     failed = True
             else:
                 print(scope, '初回実行待ち')
-        for label, pattern in (('日次検索', 'aio/intraday/*/*/status.json'), ('統合改善', 'search-cycle/*/status.json')):
+        for label, pattern in (('定点検索', 'aio/intraday/*/*/status.json'), ('回ごとの改善', 'search-cycle/*/rounds/*/status.json')):
             files = sorted(HISTORY.glob(pattern))
             if files:
                 current = read_json(files[-1]) or {}
@@ -333,7 +363,7 @@ def main():
             sync_from_d1(HISTORY, PRIVATE / 'admin-analytics.json')
 
     def refresh(analysis, use_ai=False):
-        # 施策の統合に失敗しても、集計と管理画面の基本表示は止めない。
+        # 施策の統合に失敗しても集計は止めない。管理画面は前回の表示を保つ。
         try:
             return build(origin, search_end, analysis, configured=configured, private=PRIVATE,
                          ga_end=now.date() - timedelta(days=1), use_ai=use_ai, history=HISTORY, root=root,
@@ -341,6 +371,11 @@ def main():
         except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, ZeroDivisionError):
             print('次の施策の統合に失敗しました。集計記録は保持します。', flush=True)
             return None
+
+    def progressed():
+        """管理画面へ送る前に、未完了の台帳を最新の記録に合わせる。更新できたかを返す。"""
+        from search_cycle import refresh_progress
+        return refresh_progress(root, HISTORY, origin, now) is not None
 
     if args.command == 'insights':
         result = refresh(analyze(origin, search_end, now.date() - timedelta(days=1)))
@@ -380,10 +415,11 @@ def main():
                     print(f'計測診断 {DIAGNOSIS_LABELS.get(name, name)}: {detail}', flush=True)
                 print(f'計測診断の根拠: {destination.relative_to(root)}', flush=True)
                 analysis = analyze(origin, search_end, now.date() - timedelta(days=1))
+                progress = progressed() if args.sync else None
                 insight = refresh(analysis)
-                if args.sync and insight is not None:
+                if args.sync:
                     from admin_analytics import sync
-                    synchronized = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(code), insight)
+                    synchronized = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(code), insight, history=HISTORY, progressed=progress)
                     if synchronized is not True:
                         return 1
                 return int(bool(code or insight is None or diagnosis.get('error') or not configured or
@@ -396,22 +432,35 @@ def main():
 
     if args.command in ('search-round', 'search-improve'):
         from search_cycle import run_cycle
+        from search_rounds import slot as slot_of
         try:
-            with acquire(PRIVATE):
-                if args.command == 'search-improve':
-                    sync_hourly_measurements()
-                return run_cycle(root, HISTORY, PRIVATE, origin, now, args.command,
-                                 prepare_only=getattr(args, 'prepare_only', False), no_sync=args.no_sync, retry_missing=getattr(args,'retry_missing',False),
-                                 slot=getattr(args, 'slot', None), transient_only=getattr(args, 'transient_only', False))
+            # 集計などが動いていれば、終わるのを待ってから続ける。
+            with acquire(PRIVATE, lock_wait_seconds(now)):
+                if revision(root) == started:
+                    now = datetime.now(ZoneInfo('Asia/Tokyo'))
+                    hour = slot_of(now) if args.slot is None else args.slot
+                    if hour is not None:
+                        remember_revision(write_json, cycle_folder(HISTORY, now.date(), hour), args.command, started, now)
+                    if args.command == 'search-improve':
+                        sync_hourly_measurements()
+                    return run_cycle(root, HISTORY, PRIVATE, origin, now, args.command,
+                                     prepare_only=getattr(args, 'prepare_only', False), no_sync=args.no_sync, retry_missing=getattr(args,'retry_missing',False),
+                                     slot=args.slot, transient_only=getattr(args, 'transient_only', False))
         except BlockingIOError:
             print(BUSY, flush=True)
             return 75
+        return restart(root)
     if args.command in ('collect', 'weekly'):
+        # 定期実行の集計と読みものは、定点検索の処理が終わるまで待つ。
+        waits = args.command == 'collect' or args.scheduled
         try:
-            lock_handle = acquire(PRIVATE)
+            lock_handle = acquire(PRIVATE, lock_wait_seconds(now) if waits else 0)
         except BlockingIOError:
             print(BUSY, flush=True)
             return 75
+        if revision(root) != started:
+            lock_handle.close()
+            return restart(root)
     else:
         lock_handle = None
 
@@ -493,22 +542,21 @@ def main():
             # 分析を作る前に、当日の収集結果を同期前の状態で確定する。前回の同期失敗を分析へ持ち込まない。
             payload.update(admin_sync='未実施', exit_code=daily_code, detail=collection_detail(daily_code, configured))
             save(collection_path, payload)
+            progress = progressed()
             insight = refresh(analysis)
             if plan['sync'] or insight is not None:
                 # 分析だけの再試行でも、作り直した施策を同期先へ送る。同期の成功は同期の後にだけ記録する。
                 from admin_analytics import sync
-                synced = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(daily_code), insight)
+                synced = sync(PRIVATE / 'admin-analytics.json', root, origin, now, analysis, configured, bool(daily_code), insight, history=HISTORY, progressed=progress)
                 payload['admin_sync'] = '未設定' if synced is None else '成功' if synced else '失敗'
                 payload['insights'] = len(insight['recommendations']) if insight else None
                 if synced is False and not daily_code:
                     payload['detail'] = '集計は記録済み・管理者画面への同期失敗'
                 save(collection_path, payload)
-                if synced is None:
-                    remember(ledger_path, stages, 'sync', 'not_applicable', '同期先未設定')
-                elif synced:
+                if synced:
                     remember(ledger_path, stages, 'sync', 'ok', '成功')
                 else:
-                    remember(ledger_path, stages, 'sync', 'failed', '管理者画面への同期失敗')
+                    remember(ledger_path, stages, 'sync', 'failed', '同期先未設定' if synced is None else '管理者画面への同期失敗')
                 if insight is not None:
                     # 手元の施策には同期の結果を入れて残す。
                     insight = refresh(analysis)
@@ -577,7 +625,8 @@ def main():
     full = not args.prepare_only
     # 上の refresh（分析を作り直す関数）と名前を分ける。同じ名前に集合を入れると、後の分析で関数として呼べなくなる。
     forced = set()
-    if (stages.get('article') or {}).get('week') != article_end.isoformat():
+    # 同じ期間でも、本人が許可し直したときなど、まだ続ける期間なら記事の段をやり直す。
+    if (stages.get('article') or {}).get('week') != article_end.isoformat() or article_end in article_queue.unfinished(now.date(), HISTORY, readings, PRIVATE):
         forced.add('article')
     plan = {name: planner(stages, deps, full, forced)(name) for name in deps}
     from release import clean_start, release
@@ -590,6 +639,8 @@ def main():
         start_clean = False
         before = None
 
+    record_path = HISTORY / 'releases' / f'{now.date().isoformat()}.json'
+
     def public_changed():
         return before is not None and any((path.read_bytes() if path.is_file() else None) != original
                                           for path, original in zip(public_files, before))
@@ -601,7 +652,8 @@ def main():
         if not full or not ai_enabled or article_code:
             return
         if public_changed() and (stages.get('release') or {}).get('status') != 'incomplete':
-            remember(ledger_path, stages, 'release', 'incomplete', '公開データの変更を配信待ち')
+            resumable = {} if record_path.exists() else {'record': record_path.name}
+            remember(ledger_path, stages, 'release', 'incomplete', '公開データの変更を配信待ち', **resumable)
 
     article_code = 0
     if plan['article']:
@@ -609,22 +661,34 @@ def main():
         if args.prepare_only:
             cmd.append('--prepare-only')
         article_code = subprocess.call(cmd, cwd=root)
-        for run in (PRIVATE / 'weekly-readings').glob('????-??-??'):
-            for name in ('status.json', 'draft/result.json', 'review/result.json', 'manual-draft.json', 'manual-review.json'):
+        unreadable = []
+        for run in sorted((PRIVATE / 'weekly-readings').glob('????-??-??')):
+            for name in ('status.json', 'draft/result.json', 'review/result.json', 'manual-draft.json', 'manual-review.json', 'sources.json'):
                 file = run / name
-                if file.is_file():
-                    save(HISTORY / 'readings' / run.name / name, json.loads(file.read_text()))
-            sources = run / 'sources.json'
-            if sources.is_file():
-                archived = json.loads(sources.read_text())
-                archived = archived if isinstance(archived, dict) else {}
+                if not file.is_file():
+                    continue
+                try:
+                    archived = json.loads(file.read_text())
+                except (OSError, ValueError):
+                    archived = None
+                if archived is None or name in ('status.json', 'sources.json') and not isinstance(archived, dict):
+                    # 壊れた記録では共有先を書き換えず、ほかの記録と期間の共有を続ける。
+                    unreadable.append(f'{run.name}/{name}')
+                    continue
+                if name != 'sources.json':
+                    # 共有先へ先に書いた状態の記録を、このMacの古い記録で戻さない。
+                    save(HISTORY / 'readings' / run.name / name,
+                         article_queue.last_status(HISTORY, PRIVATE, run.name) if name == 'status.json' else archived)
+                    continue
                 # Xの主張は記事の題材候補（根拠ではない）として、本質メッセージの推移と並べて別に残す。
                 signals = archived.get('signals')
                 save(HISTORY / 'readings' / run.name / 'signals.json', signals if isinstance(signals, list) else [])
                 # 週次の評価が一次情報（YouTube・noteと文字起こし）と照らし合わせられるよう、照合済みの出典・
                 # 既出かどうかを含む候補・取得できなかったものを残す。Xの主張はここに入れない。
                 kept = {key: archived.get(key) for key in ('start', 'end')}
-                kept.update({key: archived[key] if isinstance(archived.get(key), list) else [] for key in ('sources', 'candidates', 'missing')})
+                kept.update({key: archived[key] if isinstance(archived.get(key), list) else [] for key in ('sources', 'candidates')})
+                # 取得漏れの記録がないことを、漏れがなかったことにしない。
+                kept['missing'] = archived['missing'] if isinstance(archived.get('missing'), list) else None
                 for key in ('sourceStart', 'feedback_rules', 'priority_search_intents', 'aio_priorities'):
                     if key in archived:
                         kept[key] = archived[key]
@@ -634,41 +698,23 @@ def main():
         elif not full:
             article_status, article_detail = 'prepared', '準備モードで一次情報を照合'
         else:
-            status_path = PRIVATE / 'weekly-readings' / article_end.isoformat() / 'status.json'
             # 費用条件が未確認の本番は照合だけを行い pending を残す（weekly_readings.py）。意図した準備として prepared にする。
-            article_record = read_json(status_path)
+            article_record = article_queue.last_status(HISTORY, PRIVATE, article_end.isoformat()) or None
             article_status, article_detail = stage_from_record(
                 article_record, '記事', pending='incomplete' if ai_enabled else 'prepared',
                 owner_wait=awaiting_owner(HISTORY, article_record, 'weekly-article', article_end.isoformat()))
+        if unreadable:
+            notice = f'壊れて読めず共有しなかった記録 {len(unreadable)}件（{"、".join(unreadable)}）'
+            article_detail = f'{article_detail}・{notice}'
+            print(notice, file=sys.stderr)
         remember(ledger_path, stages, 'article', article_status, article_detail, week=article_end.isoformat())
         hold_release()
     preparation = not full or not ai_enabled or bool(article_code)
     article_blocked = (stages.get('article') or {}).get('status') in BROKEN | {AWAITING_OWNER}
-    from search_rounds import settings as cycle_settings
-    cycle_enabled = cycle_settings(PRIVATE).get('enabled') is True
-    if plan['observation']:
-        # AIコマンドは契約アカウントのログインで動くため、検索の観測には使わない。
-        remember(ledger_path, stages, 'observation', 'not_applicable', '検索の観測は、1日3回の定点検索だけで行う')
-    if plan['improvement'] and cycle_enabled:
-        remember(ledger_path, stages, 'improvement', 'not_applicable', '1日1回の統合改善ジョブへ移行済み')
-    elif plan['improvement']:
-        from improve import run
-        hold = preparation
-        caught = None
-        try:
-            run(origin, end, prepare_only=hold, analysis_end=search_end, ga_end=now.date() - timedelta(days=1))
-        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
-            caught = error
-        if caught is not None:
-            remember(ledger_path, stages, 'improvement', 'failed', f'改善の確認に失敗しました（{caught}）')
-        elif hold:
-            remember(ledger_path, stages, 'improvement', 'prepared', '改善は準備または停止')
-        else:
-            improved = read_json(HISTORY / 'improvements' / end.isoformat() / 'status.json')
-            improvement_status, improvement_detail = stage_from_record(
-                improved, '改善', owner_wait=awaiting_owner(HISTORY, improved, 'daily-copy', (improved or {}).get('path')))
-            remember(ledger_path, stages, 'improvement', improvement_status, improvement_detail)
-        hold_release()
+    # 検索の観測とサイトの改善は、定点検索の回ごとの処理だけで行う。段階の名前は、過去の台帳と同じ形で残す。
+    for name, detail in (('observation', '検索の観測は、1日3回の定点検索だけで行う'), ('improvement', 'サイトの改善は、定点検索の回ごとに行う')):
+        if plan[name]:
+            remember(ledger_path, stages, name, 'not_applicable', detail)
     if plan['analysis']:
         insight = refresh(analyze(origin, search_end, now.date() - timedelta(days=1)), use_ai=not preparation)
         if insight is None:
@@ -680,12 +726,15 @@ def main():
             remember(ledger_path, stages, 'analysis', 'ok', '分析を更新')
     if plan['release']:
         changed = public_changed()
-        prior_release = (stages.get('release') or {}).get('status')
+        prior = stages.get('release') or {}
+        prior_release = prior.get('status')
         # 保留・失敗した配信は、この実行でファイルが変わらなくても再試行する。変更は前回の作業ツリーに残っている。
         needs_release = changed or prior_release in BROKEN
-        improvement_ready = (stages.get('improvement') or {}).get('status') in {'ok', 'not_applicable'}
-        if not preparation and not article_blocked and not article_code and improvement_ready and needs_release:
-            record_path = HISTORY / 'releases' / f'{now.date().isoformat()}.json'
+        resumed = read_json(HISTORY / 'releases' / prior['record']) if prior.get('record') and not changed else None
+        if resumed and resumed.get('status') == 'submitted':
+            # 止まった配信は、定期実行が作業場所の片づけの中で続きから送信する。
+            remember(ledger_path, stages, 'release', 'ok', '中断した配信を続きから送信済み')
+        elif not preparation and not article_blocked and not article_code and needs_release:
             written = stamp(record_path)
             release(start_clean, origin, now.date())
             # この実行で書かれた配信記録だけを結果にする。同じ日の前の記録を再利用しない。
@@ -696,12 +745,12 @@ def main():
                          '配信記録がありません（この実行で配信の記録が作られませんでした。作業ツリーの差分を確認してください）')
             elif released_state == 'submitted':
                 remember(ledger_path, stages, 'release', 'ok', '機能ブランチとPRの処理を実行')
-            elif released_state in {'pending', 'awaiting_push'}:
-                remember(ledger_path, stages, 'release', 'incomplete', released.get('detail') or '配信を保留')
+            elif released_state in {'pending', 'preparing', 'awaiting_push'}:
+                remember(ledger_path, stages, 'release', 'incomplete', released.get('detail') or '配信を保留', record=record_path.name)
             else:
                 remember(ledger_path, stages, 'release', 'failed', f'配信の状態が不明です（{released_state!r}）')
         elif needs_release and not preparation:
-            remember(ledger_path, stages, 'release', 'incomplete', '記事または改善の完了前のため配信を保留')
+            remember(ledger_path, stages, 'release', 'incomplete', '記事の完了前のため配信を保留')
         elif prior_release not in BROKEN | {'ok'}:
             # 配信済みの成功と、保留中の再試行対象は消さない。
             remember(ledger_path, stages, 'release', 'not_applicable', '配信条件を満たさない')

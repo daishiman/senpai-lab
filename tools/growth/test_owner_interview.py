@@ -270,5 +270,15 @@ class OwnerInterviewTest(unittest.TestCase):
         self.assertIsNone(interview.approved_context(self.history, dismissed))
 
 
+    def test_standing_approval_excludes_the_consultation_button_but_keeps_past_decisions(self):
+        copy = {'change': 'cta', 'fields': ['cta'], 'evidence_version': 'a'}
+        record = self.request(copy)
+        interview.set_standing(self.history, '本人の許可の言葉')
+        self.assertIsNone(interview.approved_context(self.history, record))
+        # 本人が個別に答えた過去の記録は、そのまま読める。
+        approved = self.approve(record, public_scope={**self.scope, 'change': 'cta', 'fields': ['cta']})
+        self.assertEqual(interview.approved_context(self.history, approved)['public_scope']['fields'], ['cta'])
+
+
 if __name__ == '__main__':
     unittest.main()

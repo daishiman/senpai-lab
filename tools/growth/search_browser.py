@@ -40,6 +40,8 @@ SIGNED_OUT_CONTEXT = {'session': 'work-chrome-incognito', 'account': 'signed-out
 # 仕事用Chromeのログイン状態で、新しい会話を開いて確認できた観測に付ける条件。アカウントの設定・履歴の影響を受けうる。
 SIGNED_IN_CONTEXT = {'session': 'work-chrome-profile', 'account': 'signed-in', 'session_isolated': False, 'query_confirmed': True,
                      'device': 'desktop', 'personalization': 'account', 'scope': 'observed-results-only'}
+# 画面の目印から分かったログイン状態。確認できない画面を、ログイン済みと同じに扱わないために記録へ残す。
+LOGIN_STATES = ('signed-in', 'signed-out', 'unconfirmed')
 GOOGLE_FOOTER = 'footer, [role="contentinfo"], #fbar'
 LOCAL_LOCATION_UNCONFIRMED = '位置指定なしのGoogle検索で現在地表示を確認できません'
 LOCATION_UPDATE = re.compile(r'^(?:現在地を更新|現在の位置を更新|正確な(?:現在地|位置情報)を使用(?:する)?|Update location|Use precise location)$', re.I)
@@ -286,9 +288,9 @@ def overview_fields(record, row, raw, origin, captured):
 
 
 def work_chrome_record(provider, row, raw, origin):
-    """仕事用Chromeの、媒体ごとに決めたログイン状態で確認できた観測のみ、既存の記録形式へ変換する。"""
+    """仕事用Chromeの観測のうち、媒体の条件と違うログイン状態の結果を除き、既存の記録形式へ変換する。"""
     signed_in = provider in SIGNED_IN_PROVIDERS
-    # どちらの状態か分からない結果は、いずれの条件としても記録しない。
+    # 状態の記録がない結果は、いずれの条件としても残さない。ログインありの媒体で目印を確かめられなかった回は、login_state にそう残して採用する。
     if raw.get('signedOut') is not (not signed_in):
         return None
     captured = datetime.fromtimestamp(raw['captured_at'], JST).isoformat() if 'captured_at' in raw else timestamp()
@@ -343,6 +345,7 @@ def work_chrome_record(provider, row, raw, origin):
                   '取得終了': captured, 'search_context': dict(SIGNED_IN_CONTEXT if signed_in else SIGNED_OUT_CONTEXT), '回答': raw['text'] + ('\n参照リンク: ' + '\n'.join(dict.fromkeys(links)) if links else ''),
                   **({'参照先不明': unknown} if unknown else {}), **({'本文の確認': REREAD} if raw.get('reloaded') is True else {})}
     record['browser_profile'] = 'work-chrome'
+    record['login_state'] = raw['loginState'] if raw.get('loginState') in LOGIN_STATES else 'unconfirmed'
     return record
 
 

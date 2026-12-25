@@ -236,11 +236,11 @@ def set_standing(history, confirmation):
 
 
 def standing_context(history, record):
-    """追加質問のない短文改善だけに適用する。個別に判断済み・取り下げ済みの対象は、その判断を優先する。"""
+    """追加質問のない短文改善だけに適用する。相談ボタンと、個別に判断済み・取り下げ済みの対象には適用しない。"""
     standing = read(history / 'owner-interviews' / STANDING, {})
     if (standing.get('enabled') is not True or not standing.get('confirmation') or standing.get('scope') != STANDING_SCOPE
             or record.get('kind') != 'daily-copy' or record.get('status') != 'pending' or record.get('reviewed_at')
-            or record.get('questions') != QUESTIONS):
+            or record.get('questions') != QUESTIONS or record['context']['change'] == 'cta'):
         return None
     scope = {'description': STANDING_SCOPE, 'target': record['target'], 'change': record['context']['change'],
              'fields': record['context'].get('fields')}
@@ -347,6 +347,8 @@ def main():
     dismiss = commands.add_parser('dismiss', help='本人が保留・取り下げを指定した確認待ちを一覧から除く')
     dismiss.add_argument('id')
     dismiss.add_argument('--reason', required=True)
+    again = commands.add_parser('read-again', help='本人確認の前に取得の上限に達した読みものの期間を、次の実行からもう一度取得する')
+    again.add_argument('period', help='編集期間の終了日')
     facts = commands.add_parser('record-facts', help='本人確認済みの事実を記録する')
     facts.add_argument('--file', type=Path, required=True)
     standing = commands.add_parser('standing', help='公開済み事実の言い換えに限る包括承認の確認・記録・取り消し')
@@ -366,6 +368,10 @@ def main():
     elif args.command == 'dismiss':
         record = dismiss_request(args.history, args.id, args.reason)
         print(f'{record["id"]} {record["status"]}')
+    elif args.command == 'read-again':
+        import article_queue
+        article_queue.read_again(args.history, args.period)
+        print(f'{args.period} の読みものを、次の実行からもう一度取得します。')
     elif args.command == 'record-facts':
         record_facts(args.history, read(args.file))
         print('本人確認済み事実を保存しました。')

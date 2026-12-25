@@ -82,7 +82,8 @@ function full() {
       latest: [observation('claude', 'ai', 'Q200'), observation('google', 'web', 'S200'), observation('bing', 'web', 'S201')],
       legacy_latest: [observation('grok', 'ai', 'Q300'), observation('web', 'web', 'S300')],
       verification: { date: '印別途確認日', results: [{ id: 'V1', provider: 'gemini-web', hit: true, query: '印別途確認AI', detail: '印別途確認AIの内容' }, { id: 'V2', provider: 'google', hit: false, query: '印別途確認検索', detail: '印別途確認検索の内容', search_context: cleanGoogle }] },
-      improvement: { status: 'updated', detail: '印統合改善の詳細', path: '/印改善対象/', next_evaluation: '印次の評価', release: { detail: '印公開処理' }, selection: { reason: { explanation: '印選定理由' } },
+      round_evaluations: [{ slot: 7, status: 'updated', detail: '印統合改善の詳細', policy: ['/印改善対象/ を印次の評価に確かめる'], release: { detail: '印公開処理' }, results: [] }],
+      improvement: { selection: { reason: { explanation: '印選定理由' } },
         metrics: { overall: { previous: [6501, 6502], current: [6503, 6504], previous_missing: [], missing: [] },
           ga4: { previous: { sessions: 6505, active_users_daily_average: 6506, new_users: 6507, form_clicks: 6508, form_referral_days: 7, contact_link: { actions: 6509, views: 6510 }, form_link: { actions: 6511, views: 6512 } },
             current: { sessions: 6513, active_users_daily_average: 6514, new_users: 6515, form_clicks: 6516, form_referral_days: 7, contact_link: { actions: 6517, views: 6518 }, form_link: { actions: 6519, views: 6520 } }, previous_missing: [], missing: [] } } },
@@ -199,6 +200,22 @@ test('C2: 再評価が失敗・待機のときは、前回合格した判定を�
   assert.doesNotMatch(part(main(page(changed, 'aio')), 'brand-service'), /前回合格した判定/);
   delete input.insights.aio.cycle.brand_service_review.previous_review;
   assert.doesNotMatch(main(page(input, 'aio')), /前回合格した判定/);
+});
+
+test('C2: 過ぎた日の回答を後から評価した結果は、今日の件数に混ぜず日付ごとに示す', () => {
+  const input = full(), cycle = input.insights.aio.cycle, review = cycle.brand_service_review;
+  const count = html => part(html, 'brand-service').match(/確認項目 \d+件/)?.[0];
+  const before = count(main(page(input, 'aio')));
+  const row = { provider: 'gemini-web', status: 'missing', observed_at: '2026-12-20T13:00:00+09:00', checks: [{ field: '印過去の項目', status: 'missing', path: '/印過去の確認先/', action: 'information' }] };
+  review.late_reviews = [{ date: '2026-12-20', reviewed_at: '2026-12-23T07:40:00+09:00', pricing_facts: pricing, rows: [row] }];
+  const html = main(page(input, 'aio'));
+  assert.equal(count(html), before);
+  assert.match(part(html, 'brand-service'), /2026-12-20 の回答を後から評価した結果（適切でない項目 1件）[\s\S]*印過去の項目（説明不足）/);
+  // 今日の評価を待つ間も示す。料金・契約条件が変わった後の判定は示さない。
+  cycle.brand_service_review = { status: 'pending', date: '2026-12-23', detail: '待機', rows: [], late_reviews: review.late_reviews };
+  assert.match(part(main(page(input, 'aio')), 'brand-service'), /待機[\s\S]*印過去の項目/);
+  review.late_reviews[0].pricing_facts = [];
+  assert.doesNotMatch(part(main(page(input, 'aio')), 'brand-service'), /印過去の項目/);
 });
 
 test('C3: Bingは検索実績だけの失敗と接続失敗を別の状態として説明する', () => {
@@ -335,7 +352,7 @@ test('外部由来の文字列は、要点・関連画面・効果測定待ち�
 const openLedger = () => ({ updated_at: '2027-01-05T07:40:00+09:00', open: [
   { key: 'connection:google-ai-mode', owner: 'owner', title: '印ログイン復旧', detail: 'ログイン切れ', next_action: '印ログインする', first_seen: '2026-12-24T07:00:00+09:00', attempts: 3 },
   { key: 'round:2027-01-05-07', owner: 'auto', title: '印自動の再試行', next_action: '印再試行', first_seen: '2027-01-05T07:00:00+09:00', attempts: 1 }],
-  resolved: [{ title: '印終えた作業', resolution: 'done', resolved_at: '2027-01-04T19:00:00+09:00' }], missed: [{ date: '2027-01-03', slot: 13, detail: '印欠測の扱い' }] });
+  resolved: [{ title: '印終えた作業', resolution: 'done', resolved_at: '2027-01-04T19:00:00+09:00' }, { title: '印置き換えた公開', resolution: 'superseded', resolved_at: '2027-01-04T18:00:00+09:00' }, { title: '印手動の統合', resolution: 'merged_manually', resolved_at: '2027-01-04T17:30:00+09:00' }, { title: '印期限切れ', resolution: 'expired', resolved_at: '2027-01-04T17:00:00+09:00' }], missed: [{ date: '2027-01-03', slot: 13, detail: '印欠測の扱い' }] });
 
 test('未完了の作業は本人の操作を最初に見せ、欠測と完了を区別し、概要の要対応からたどれる', () => {
   const input = full();
@@ -345,7 +362,7 @@ test('未完了の作業は本人の操作を最初に見せ、欠測と完了�
   const visible = closedRemoved(section);
   assert.ok(visible.includes('印ログインする'));
   assert.ok(!visible.includes('印自動の再試行') && section.includes('印自動の再試行'));
-  assert.match(section, /印終えた作業[\s\S]*完了を確認/);
+  assert.match(section, /印終えた作業[\s\S]*完了を確認[\s\S]*印置き換えた公開[\s\S]*後の編集で置き換え[\s\S]*印手動の統合[\s\S]*手動で統合[\s\S]*印期限切れ[\s\S]*評価しないまま引き継ぐ日数を過ぎた/);
   assert.ok(section.includes('印欠測の扱い'));
   for (const view of ['search', 'aio']) assert.match(page(input, view), /本人の操作が必要な作業 1件[\s\S]*view=search#open-items/);
   input.insights.aio.cycle.open_items = { ...openLedger(), open: [] };
@@ -406,7 +423,7 @@ test('各回の掲載結果・前回との差・判断・今後の方針を示�
   const input = full(), cycle = input.insights.aio.cycle;
   Object.assign(cycle, { date: '2026-12-25', improvement: { ...cycle.improvement, detail: '印重複' }, round_evaluations: [
     { date: '2026-12-25', slot: 13, run_status: 'ok', results: [{ group: 'google-local', planned: 35, observed: 0, hits: null, compared: 0 }], policy: ['印評価後の方針'] },
-    { date: '2026-12-25', slot: 7, status: 'updated', detail: '印<b>反映', policy: ['印次の確認', '印観測の継続'], release: { status: 'published', detail: '印公開' }, editorial: { status: 'published', detail: '印照合' }, results_after_decision: true,
+    { date: '2026-12-25', slot: 7, status: 'updated', detail: '印<b>反映', policy: ['印次の確認', '印観測の継続'], release: { status: 'published', detail: '印公開' }, publication: { state: 'verified', label: '本番確認済み' }, editorial: { status: 'rejected', detail: '印照合' }, results_after_decision: true,
       results: [{ group: 'google', planned: 35, observed: 34, hits: 9, first: 4, compared: 30, gained: 2, lost: 1, up: 3, down: 0 }, { group: 'ai', planned: 50, observed: 41, hits: 0, first: null, compared: 8, gained: 0, lost: 0 }] },
     { date: '2026-12-24', slot: 19, status: 'skipped', detail: '印前日の判断', policy: ['印前日の方針'], results: [] },
     { date: '2026-12-23', slot: null, status: 'pending', detail: '印1日1回の判断', policy: [], results: [] }] });
@@ -414,12 +431,26 @@ test('各回の掲載結果・前回との差・判断・今後の方針を示�
   assert.match(section, /34\/35語を確認し、公式サイトの掲載は9語（1位 4語）。前回と比べられた30語のうち、新たに掲載 2・掲載されなくなった 1・順位が上昇 3</);
   assert.match(section, /AIの回答：41\/50問を確認し、公式サイトの掲載は0問。前回と比べられた8問のうち、変化なし/);
   assert.match(section, /位置指定なし・明石）：取得できず（予定35語）/);
-  assert.match(section, /13:00の回[\s\S]*評価待ち[\s\S]*印評価後の方針[\s\S]*7:00の回[\s\S]*反映済み[\s\S]*印&lt;b&gt;反映[\s\S]*印次の確認[\s\S]*印観測の継続/);
+  assert.match(section, /13:00の回[\s\S]*評価待ち[\s\S]*印評価後の方針[\s\S]*7:00の回[\s\S]*本番確認済み[\s\S]*印&lt;b&gt;反映[\s\S]*印次の確認[\s\S]*印観測の継続[\s\S]*検収で不合格：印照合/);
   assert.match(section, /取り直した分は、この回の判断には使っていません/);
   assert.match(section, /19:00の回は実行待ちです/);
   assert.match(section, /<summary>2026-12-24の評価と方針<\/summary>[\s\S]*印前日の方針[\s\S]*<summary>2026-12-23の評価と方針<\/summary>[\s\S]*2026-12-23の評価[\s\S]*印1日1回の判断/);
   assert.ok(html.indexOf('id="improvement-cycle"') < html.indexOf('id="search-traffic"'));
   assert.match(part(page(input, 'aio'), 'related'), /\?view=search#improvement-cycle/);
+});
+
+test('変更した回は、本番で確かめるまでどの画面でも公開待ちと示す', () => {
+  const input = full(), cycle = input.insights.aio.cycle, record = { ...input.insights.improvements[0], status: 'updated' };
+  for (const [publication, label, others] of [[undefined, '公開待ち', /反映済み|本番確認済み/], [{ state: 'waiting', label: '公開待ち' }, '公開待ち', /反映済み|本番確認済み/],
+    [{ state: 'verified', label: '本番確認済み', verified_at: '2026-12-25T07:40:00+09:00' }, '本番確認済み', /反映済み|公開待ち/], [{ state: 'withdrawn', label: '公開せずに終了' }, '公開せずに終了', /反映済み|本番確認済み|公開待ち/]]) {
+    cycle.round_evaluations = [{ date: cycle.date, slot: 7, status: 'updated', policy: ['印方針'], results: [], publication }];
+    input.insights.improvements = [{ ...record, publication }];
+    const views = { overview: main(page(input, 'overview')).match(/<dt>サイトの変更<\/dt><dd>.*?<\/dd>/s)[0], search: part(page(input, 'search'), 'improvement-cycle'), improvements: part(page(input, 'improvements'), 'improvements') };
+    for (const [view, html] of Object.entries(views)) {
+      assert.ok(html.includes(label), `${view}: ${label}`);
+      assert.doesNotMatch(html, others, view);
+    }
+  }
 });
 
 const boardRow = (group, extra = {}) => ({ group, date: '2026-12-25', slot: 7, planned: 35, observed: 35, hits: 9, first: 4, compared: 30, gained: 2, lost: 1, up: 0, down: 0, missed_since: false, found: [], absent: [], ...extra });

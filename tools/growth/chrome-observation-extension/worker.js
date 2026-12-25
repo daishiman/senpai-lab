@@ -76,9 +76,11 @@ function observe(operation, argument) {
   const signInShown = controls.some(el => names(el).some(name => /^(?:ログイン|サインイン|Log ?in|Sign ?in)$/i.test(name)));
   const accountShown = controls.some(el => /Google\s*(?:アカウント|Account)\s*[:：]|^(?:プロフィール メニューを開く|プロフィールメニューを開く|Open profile menu)$/i.test(el.getAttribute('aria-label') || ''))
     || elements('[data-testid="accounts-profile-button"], [data-testid="profile-button"]').some(el => !names(el).some(name => /ログイン|Log ?in|Sign ?in/i.test(name)));
-  const signedOut = signInShown && !accountShown;
+  // 目印が両方とも見えない画面は「確認できない」とし、どちらの状態とも決めない。
+  const loginState = accountShown ? 'signed-in' : signInShown ? 'signed-out' : 'unconfirmed';
+  const signedOut = loginState === 'signed-out';
   const inputBox = () => elements('#prompt-textarea, .ql-editor[contenteditable="true"], .ProseMirror[contenteditable="true"], [contenteditable="true"], textarea').find(el => !el.disabled);
-  if (operation === 'session') return {signedOut, ready: !!inputBox()};
+  if (operation === 'session') return {signedOut, loginState, ready: !!inputBox()};
   if (operation === 'bing') {
     if (location.hostname !== 'www.bing.com' || location.pathname !== '/search' || new URL(location.href).searchParams.get('q') !== argument) return {};
     const listed = [...document.querySelectorAll('#b_results li.b_algo h2 a')].filter(a => !a.closest('.b_ad, [data-ad]'));
@@ -87,7 +89,8 @@ function observe(operation, argument) {
     // Bingの「ログイン」は文字のないアイコンで、リンクの中の要素だけが名前を持つ。アカウント名が出ているときは未ログインとしない。
     const invited = elements('#id_l, #id_l [aria-label], #id_l input').some(el => [...names(el), el.value?.trim() || ''].some(name => /^(?:ログイン|サインイン|Log ?in|Sign ?in)$/i.test(name)));
     const named = elements('#id_n').some(el => el.innerText?.trim());
-    return {searchConfirmed: results.length > 0, results, hidden: listed.length > 0 && !results.length, signedOut: (signedOut || invited) && !named};
+    const state = named || loginState === 'signed-in' ? 'signed-in' : invited ? 'signed-out' : loginState;
+    return {searchConfirmed: results.length > 0, results, hidden: listed.length > 0 && !results.length, signedOut: state === 'signed-out', loginState: state};
   }
   const googleSearch = () => {
     const results = elements('#search h3').flatMap(h => {
@@ -109,8 +112,8 @@ function observe(operation, argument) {
   };
   if (operation === 'google-signed-out') {
     const found = googleSearch();
-    if (!signedOut || !found || found.params.get('pws') !== '0') return {signedOut: false};
-    return {...found.page, signedOut: true, footer: found.footer.slice(0, 1000)};
+    if (!signedOut || !found || found.params.get('pws') !== '0') return {signedOut: false, loginState};
+    return {...found.page, signedOut: true, loginState, footer: found.footer.slice(0, 1000)};
   }
   if (operation === 'google-location-update') {
     // Googleのフッターにある現在地の更新だけを押す。検索結果や広告の文言からは選ばない。
@@ -139,7 +142,7 @@ function observe(operation, argument) {
       const site = shown.find(text => /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(text));
       return {url: a.href, title: (shown[0] || shown[1]).slice(0, 160), ...(site ? {site} : {})};
     }).slice(0, 100);
-    return {text: answer.innerText?.trim(), links: direct, sources, searchVisible: true, signedOut};
+    return {text: answer.innerText?.trim(), links: direct, sources, searchVisible: true, signedOut, loginState};
   }
   if (operation === 'input' || operation === 'send') {
     // この2つの操作は、ログインありで観測する媒体だけで使う。ログインの案内が出た画面には送らない。
@@ -190,7 +193,7 @@ function observe(operation, argument) {
       for (const block of copy.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, tr, br')) block.after('\n');
       text = copy.textContent.replace(/\s*\n\s*/g, '\n');
     }
-    return {text: text?.trim(), links: links(isGrok ? response : answer), searchVisible, generating, signedOut};
+    return {text: text?.trim(), links: links(isGrok ? response : answer), searchVisible, generating, signedOut, loginState};
   }
   if (operation === 'open-citation') {
     const answer = elements(argument).at(-1);
@@ -329,7 +332,7 @@ async function stableAnswer(tabId, operation, argument, seconds, reload = '') {
       stable = 0;
       await reloadTab(tabId);
     }
-    // 回答した時点でも、決めたログイン状態のままだと確かめられた結果だけを採用する。
+    // 回答した時点でも、媒体の条件と違う画面の結果は採用しない。ログインありの媒体では、ログインの案内が出た画面を指す。
     if (stable >= 5 && text.length >= 80 && result.signedOut === signedOutExpected && (reload !== 'always' || reloaded)) {
       if (result.searchVisible && hasSource(result)) return {...result, reloaded};
       if (operation === 'answer' && !citationChecked) {
@@ -400,6 +403,7 @@ async function confirmSignedOut(tabId) {
 }
 
 // 質問を送る前に、入力欄があり、ログインの案内がない画面だと続けて確かめる。案内が出たままなら、ログインせずに終える。
+// アカウントの表示は目印を持たない媒体があるため送信の条件にせず、見えたかどうかを loginState として結果に残す。
 async function confirmSignedIn(tabId) {
   let last = {}, stable = 0;
   try {

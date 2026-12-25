@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -100,6 +101,10 @@ class InsightsTest(unittest.TestCase):
         self.assertFalse(targets[1]['executable'])
         self.assertEqual(targets[1]['recommendation']['automation'],'manual')
         self.assertIn('指名回答',targets[1]['recommendation']['title'])
+        # 過ぎた日の回答から見つけた候補は、回答した日を根拠に示す。
+        past = [{**source['observations'][0],'observed_on':'2026-12-01'}]
+        found, = insights.improvement_targets([], [dict(source,purpose='brand-description',observations=past)], [], END)
+        self.assertIn('指名回答 2026-12-01',found['recommendation']['evidence'][0])
 
     def setUp(self):
         self.folder = TemporaryDirectory()
@@ -211,6 +216,32 @@ class InsightsTest(unittest.TestCase):
         with patch('aio_observations.questions', side_effect=OSError):
             self.assertEqual(insights.aio_summary(self.history, ORIGIN, END, rows)['questions'], [])
 
+    def test_reading_history_uses_the_publication_record_of_the_reviewed_version(self):
+        reviewed = {'interview_id': 'a' * 64, 'interview_version': 'v2', 'output_version': 'o2'}
+        path = self.history / 'releases' / '2026-12-27.json'
+
+        def shown(release=None, **status):
+            write(self.history / 'readings' / '2026-12-27' / 'status.json', {'status': 'updated', 'detail': '題', **status})
+            path.unlink(missing_ok=True)
+            if release:
+                write(path, {'branch': 'feat/weekly-2026-12-27', **release})
+            row, = insights.reading_history(self.history, self.root)
+            return tuple(row['publication'][key] for key in ('state', 'label')) if 'publication' in row else None
+        sent = {'status': 'submitted', 'interview_authorizations': {'site/src/data/weekly-readings.json': reviewed}}
+        merged = {**sent, 'mergedAt': '2026-12-27T00:00:00Z', 'verified_at': None}
+        ended = {'status': 'pull_request_closed', 'checked_at': '2026-12-27T09:00:00+09:00'}
+        for release, expected in ((None, ('waiting', '検収済み・送信待ち')), ({**sent, 'status': 'awaiting_push'}, ('waiting', '検収済み・送信待ち')), (sent, ('waiting', '検収済み・統合待ち')),
+                                  (merged, ('waiting', '統合済み・本番の確認待ち')), ({**merged, 'status': 'published', 'verified_at': '2026-12-27T00:10:00Z'}, ('verified', '公開済み')),
+                                  ({**sent, 'resolution': ended}, ('withdrawn', '公開せずに終了')), ({**merged, 'resolution': {**ended, 'status': 'merged_manually'}}, ('withdrawn', '手動で統合'))):
+            with self.subTest(expected=expected, release=release):
+                self.assertEqual(shown(release, **reviewed), expected)
+        # 許可し直して検収した版は、前の版のPRの結果を引き継がない。
+        self.assertEqual(shown({**sent, 'resolution': ended}, **{**reviewed, 'interview_version': 'v3'}), ('waiting', '検収済み・送信待ち'))
+        # 版の項目がない記録、許可の項目がない統合済みの公開記録は、過去の公開済みの記事として読む。
+        for release, status in ((None, {}), ({'status': 'submitted', 'mergedAt': '2026-12-27T00:00:00Z'}, reviewed), ({key: value for key, value in merged.items() if key != 'verified_at'}, reviewed)):
+            self.assertEqual(shown(release, **status), ('verified', '公開済み'))
+        self.assertIsNone(shown(status='rejected'))
+
     def test_reading_improvement_essence_and_system_records_are_combined(self):
         week = self.history / 'readings' / '2026-12-14'
         write(week / 'status.json', {'status': 'updated', 'detail': '題', 'coreMessage': '目的を先に言葉にする。',
@@ -240,6 +271,16 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(improvements[0]['status'], 'pending')
         self.assertIsNone(improvements[0]['effect'])
         self.assertEqual(improvements[1]['after'], {'title': '新しい題'})
+        # よくある質問の補足は、今回変えた質問の文だけを、画面にそのまま出せる文で渡す。
+        write(self.history / 'improvements' / '2026-11-08' / 'status.json', {
+            'status': 'updated', 'path': '/faq/', 'period_end': '2026-11-08', 'before': {'intro': '冒頭', 'faq': {'a': '元の補足', 'b': '前の補足。'}},
+            'after': {'intro': '冒頭', 'faq': {'a': '元の補足', 'b': '前の補足。今回の補足。'}}})
+        supplement = insights.improvement_history(self.history)[2]
+        self.assertEqual((supplement['before'], supplement['after']),
+                         ({'intro': '冒頭', 'faq': '前の補足。'}, {'intro': '冒頭', 'faq': '前の補足。今回の補足。'}))
+        # 補足だけを足したページは、説明文など変えていない項目の改善を待たせない。
+        for record in (supplement, insights.load(self.history / 'improvements/2026-11-08/status.json', {})):
+            self.assertEqual(insights.recent_update_dates([record], date(2026, 11, 8)).get('/faq/'), {'faq': '2026-11-08'})
         self.assertEqual(improvements[1]['ai']['checks'], {'evidence': True})
         self.assertEqual(improvements[1]['effect']['difference'], -0.02)
 
@@ -346,7 +387,7 @@ class InsightsTest(unittest.TestCase):
         improvements = [{'period_end': '2026-11-15', 'status': 'updated', 'path': '/services/', 'next_evaluation': '2026-12-06', 'effect': None,
                          'recommendation_id': 'ctr-11111111'},
                         {'period_end': '2026-11-08', 'status': 'updated', 'path': '/', 'next_evaluation': '2026-11-29',
-                         'recommendation_id': 'cta-home', 'publication_verified_at': '2026-11-08T10:00:00+09:00',
+                         'recommendation_id': 'cta-home', 'publication': {'state': 'verified'},
                          'effect': {'baseline_rate': 0.05, 'observed_rate': 0.03, 'difference': -0.02, 'observation_end': '2026-11-29'}},
                         {'period_end': '2026-11-01', 'status': 'updated', 'path': '/', 'next_evaluation': '2099-01-01', 'effect': None}]
         status = {'configured': ['GA4'], 'ai_enabled': False, 'auto_reload_off_confirmed': False}
@@ -380,7 +421,7 @@ class InsightsTest(unittest.TestCase):
         self.assertIn('gap-ga4', items)
         self.assertNotIn('gap-queries', items)
         self.assertIn('5.0%から1.0%', items['cta-home']['why'])
-        self.assertEqual(items['cta-home']['automation'], 'auto')
+        self.assertEqual((items['cta-home']['automation'], items['cta-home']['blocked']), ('manual', 'owner'))
         ctr = next(row for key, row in items.items() if key.startswith('ctr-'))
         self.assertEqual(ctr['area_label'], '検索')
         query = next(row for key, row in items.items() if key.startswith('query-'))
@@ -878,14 +919,20 @@ class InsightsTest(unittest.TestCase):
         folder = self.history / 'improvements' / day
         write(folder / 'status.json', {'origin': ORIGIN, 'status': 'updated', 'path': '/services/'})
         publication = self.history / 'search-cycle/publication' / f'{day}.json'
-        self.assertNotIn('publication_verified_at', insights.improvement_history(self.history)[0])
+        waiting = {'state': 'waiting', 'label': '公開待ち'}
+        self.assertEqual(insights.improvement_history(self.history)[0]['publication'], waiting)
         for proof in ({'origin':ORIGIN,'path':'/wrong/','verified_at':'2026-12-22T10:00:00+09:00'},
                       {'origin':ORIGIN,'path':'/services/','verified_at':'invalid'},
                       {'origin':ORIGIN,'path':'/services/','verified_at':'2026-12-22T10:00:00'}):
             write(publication, proof)
-            self.assertNotIn('publication_verified_at', insights.improvement_history(self.history)[0])
+            self.assertEqual(insights.improvement_history(self.history)[0]['publication'], waiting)
         write(publication, {'origin':ORIGIN,'path':'/services/','verified_at':'2026-12-22T10:00:00+09:00'})
-        self.assertEqual(insights.improvement_history(self.history)[0]['publication_verified_at'],'2026-12-22T10:00:00+09:00')
+        self.assertEqual(insights.improvement_history(self.history)[0]['publication'], {'state': 'verified', 'label': '本番確認済み', 'verified_at': '2026-12-22T10:00:00+09:00'})
+        publication.unlink()
+        write(self.history / 'releases' / f'{day}-daily.json', {'status': 'pending', 'resolution': {'status': 'no_unpublished_changes'}})
+        self.assertEqual(insights.improvement_history(self.history)[0]['publication'], {'state': 'withdrawn', 'label': '公開せずに終了'})
+        write(folder / 'status.json', {'origin': ORIGIN, 'status': 'skipped', 'path': '/services/'})
+        self.assertNotIn('publication', insights.improvement_history(self.history)[0])
 
     def test_improvement_history_passes_recorded_change_fields_only_when_present(self):
         """T15: 変更前・記録日時・変更前の値・変更日・AI引用の観測結果を、記録にあるときだけ管理画面へ渡す。"""
@@ -922,6 +969,65 @@ class InsightsTest(unittest.TestCase):
                 self.assertNotIn(key, latest)
         self.assertNotIn('change_date', latest['effect'])
         self.assertNotIn('observation', latest['effect'])
+
+    def test_changed_body_and_effects_are_shown_on_the_actual_dashboard(self):
+        """改善の記録ファイルから管理画面のHTMLまでを通し、本文の前後の文・重なった更新・観測した媒体を確かめる。"""
+        body = {'status': 'updated', 'path': '/services/', 'before': {'body': '変える前の一文です。'}, 'after': {'body': '変えた後の一文です。'}, 'place': 'services.workflows.concern',
+                'before_display': {'title': '題名', 'description': '説明'}, 'baseline': {'scope': 'top-page', 'path': '/services/'}, 'next_evaluation': '2026-12-20'}
+        rate = {'scope': 'overall', 'baseline_rate': 0.05, 'observed_rate': 0.06, 'difference': 0.01, 'views': 120, 'observation_end': '2026-12-12'}
+        records = {'2026-12-10-07': (body, None),
+                   '2026-12-09-07': ({'status': 'updated', 'path': '/services/', 'after': {'description': '後'}}, {**rate, 'overlapping_updates': []}),
+                   '2026-12-08-07': ({'status': 'updated', 'path': '/services/', 'after': {'description': '後'}}, {**rate, 'overlapping_updates': ['2026-12-09-07', '2026-12-10-07']}),
+                   '2026-12-07-07': ({'status': 'updated', 'path': '/services/', 'after': {'description': '後'}},
+                                     {'scope': 'aio', 'observation_end': '2026-12-12', 'observation': {'provider': 'gemini-web', 'target_cited': True, 'answer': '第三者の回答'}})}
+        for name, (status, effect) in records.items():
+            write(self.history / 'improvements' / name / 'status.json', status)
+            if effect:
+                write(self.history / 'effects' / name / '2026-12-12.json', effect)
+        script = '''import { readFileSync } from 'node:fs';
+import { adminDashboard } from './tools/admin-analytics/dashboard.mjs';
+import { snapshotV2 } from './tools/admin-analytics/fixture.mjs';
+snapshotV2.insights.improvements = JSON.parse(readFileSync(0, 'utf8'));
+process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'improvements' })));'''
+        html = subprocess.run(['node', '--input-type=module', '-e', script], cwd=insights.ROOT, capture_output=True, text=True, timeout=60, check=True,
+                              input=json.dumps(insights.improvement_history(self.history), ensure_ascii=False)).stdout
+        changed, single, overlapped, observed = html.split('<article class="improvement">')[1:5]
+        for text in ('変える前の一文です。', '変えた後の一文です。', 'services.workflows.concern', '数値では比べません'):
+            self.assertIn(text, changed)
+        self.assertNotIn('測定予定', changed)
+        self.assertNotIn('後続の更新', single)
+        self.assertIn('後続の更新が2件', overlapped)
+        self.assertIn('Geminiへの定点質問で再観測', observed)
+        self.assertNotIn('第三者の回答', html)
+
+    def test_effect_that_is_not_a_click_rate_names_its_own_check(self):
+        def item(scope, **extra):
+            return self.candidates(improvements=[{'period_end': '2026-11-15', 'status': 'updated', 'path': '/services/', 'next_evaluation': '2026-12-06', 'effect': None,
+                                                  'baseline': {'scope': scope}, **extra}]).get('evaluate-2026-11-15')
+        self.assertIn('100表示', item('overall')['how'])
+        self.assertIn('公開ページに載ったことを照合', item('top-page')['how'])
+        self.assertIn('同じ媒体・同じ質問', item('aio')['how'])
+        for scope in ('top-page', 'editorial', 'aio', 'web'):
+            self.assertNotIn('100表示', item(scope)['how'])
+        # 公開ページで確かめ終えた反映点とFAQの補足は、確認待ちとして出し続けない。
+        for scope in insights.UNMEASURED:
+            self.assertIsNone(item(scope, publication={'state': 'verified'}))
+        # 公開せずに終えた変更には、測る効果がない。公開待ちと、数値で比べる公開済みの変更は残す。
+        for scope in ('overall', 'aio', *insights.UNMEASURED):
+            self.assertIsNone(item(scope, publication={'state': 'withdrawn'}))
+        self.assertIsNotNone(item('overall', publication={'state': 'waiting'}))
+        self.assertIsNotNone(item('overall', publication={'state': 'verified'}))
+
+    def test_wait_after_an_automatic_update_starts_when_production_is_verified(self):
+        record = {'status': 'updated', 'path': '/services/', 'period_end': '2026-12-10', 'before': {}, 'after': {'description': '後'}}
+        dates = lambda **state: insights.recent_update_dates([{**record, 'publication': state}], END).get('/services/')
+        # 公開が遅れた変更は、変えた日ではなく、日本時間で確認できた日から数える。
+        with patch.object(insights, 'load', return_value={}):
+            self.assertEqual(dates(state='verified', verified_at='2026-12-12T16:00:00+00:00'), {'description': '2026-12-13'})
+            self.assertIsNone(dates(state='verified', verified_at='2026-12-11T09:00:00+09:00'))
+            self.assertIsNone(dates(state='withdrawn'))
+            self.assertIsNone(dates(state='waiting'))
+            self.assertEqual(insights.recent_update_dates([{**record, 'period_end': END.isoformat()}], END)['/services/'], {'description': END.isoformat()})
 
     def seed_saved_history(self, history):
         """DBに取り込まれる日次・期間分析・監視の記録を、偽の値で置く。"""
@@ -1078,7 +1184,7 @@ class InsightsTest(unittest.TestCase):
         workflows = insights.recommendation_id(opportunities[1])
         about = insights.recommendation_id(opportunities[2])
         self.assertEqual(view, {
-            'cta-home': ('ga4', '/', None, 'cta', True, None, 'auto'),
+            'cta-home': ('ga4', '/', None, 'cta', False, 'owner', 'manual'),
             # 更新の当日と翌日は、変更後の観測がそろうのを待つ。翌々日（training）は次の改善へ進む。
             workflows: ('overall', '/services/workflows/', None, 'title-description', False, 'recent', 'semi'),
             # 自動改善の対象外のページは、手動で対応する候補にする。
@@ -1099,6 +1205,35 @@ class InsightsTest(unittest.TestCase):
         # 公開文の生成に渡さない元の観測は、効果測定の基準として候補に残す。
         self.assertIs(targets[0]['source'], opportunities[0])
 
+    def test_body_points_wait_only_for_updates_of_the_same_field(self):
+        point = {'scope': insights.daily_top_pages.SCOPE, 'path': '/services/training/', 'question_id': None, 'point_id': 'p1', 'field': 'body',
+                 'reason': '対応エリアを具体的にする', 'decided_on': END.isoformat()}
+        def target(**record):
+            row = {'status': 'updated', 'path': point['path'], 'period_end': END.isoformat(), **record}
+            return insights.improvement_targets([], [point], [row], END, intro=True)[0]
+        described = target(after={'description': '説明'}, before={'description': '前'})
+        self.assertEqual((described['change'], described['executable'], described['id']), ('body', True, 'top-point-p1'))
+        rewritten = target(after={'body': '本文'}, before={'body': '前'})
+        self.assertEqual((rewritten['executable'], rewritten['blocked'], rewritten['waiting_fields']), (False, 'recent', ['body']))
+
+    def test_faq_supplement_waits_only_for_an_update_of_the_same_question(self):
+        signal = {'scope': insights.EDITORIAL, 'path': '/services/training/', 'question_id': None, 'editorial_observed_on': END.isoformat(), 'faq_id': 'scope',
+                  'question': 'どんな仕事を頼めますか？', 'gap': '始め方の説明が足りない'}
+        def target(record, asked=()):
+            with patch.object(insights, 'load', return_value={}):
+                return insights.improvement_targets([], [signal], [{'status': 'updated', 'path': signal['path'], 'period_end': END.isoformat(), **record}], END, intro=True, asked=asked)[0]
+        def faq(question, **extra):
+            return {'before': {}, 'after': {'faq': {question: '補足'}}, **extra}
+        same = target(faq('scope', baseline={'faq_id': 'scope'}))
+        self.assertEqual((same['blocked'], same['change'], same['recommendation']['waiting']['until']), ('recent', 'faq', (END + timedelta(days=2)).isoformat()))
+        self.assertIsNone(target(faq('other', baseline={'faq_id': 'other'}))['blocked'])
+        self.assertIsNone(target({'before': {}, 'after': {'description': '説明'}})['blocked'])
+        # どの質問を変えたか分からない更新は、すべての質問の更新として待つ。
+        self.assertEqual(target(faq('other'))['blocked'], 'recent')
+        # 本人の答えか編集での反映を待つ文は、観測の時期にかかわらず作り直さない。
+        waiting = target({}, asked={'editorial-' + END.isoformat()})
+        self.assertEqual((waiting['blocked'], waiting['recommendation']['automation']), ('asked', 'semi'))
+
     def test_manual_home_update_uses_existing_observation_window(self):
         end = date(2026, 12, 22)
         # 本番の更新記録は増え続けるため、待ち期間の判定は固定した記録で確かめる。
@@ -1106,17 +1241,52 @@ class InsightsTest(unittest.TestCase):
         updates = {'manualPageUpdates': [{'path': path, 'date': end.isoformat(), 'reason': '検査用'} for path in updated]}
         with patch.object(insights, 'load', return_value=updates):
             for path in updated:
-                self.assertIn(path, insights.recent_paths([], end))
-            self.assertIn('/', insights.recent_paths([], end + timedelta(days=1)))
-            self.assertNotIn('/', insights.recent_paths([], end + timedelta(days=2)))
-            self.assertNotIn('/', insights.recent_paths([], end - timedelta(days=1)))
-            self.assertNotIn('/news/', insights.recent_paths([], end))
+                self.assertIn(path, insights.recent_update_dates([], end))
+            self.assertIn('/', insights.recent_update_dates([], end + timedelta(days=1)))
+            self.assertNotIn('/', insights.recent_update_dates([], end + timedelta(days=2)))
+            self.assertNotIn('/', insights.recent_update_dates([], end - timedelta(days=1)))
+            self.assertNotIn('/news/', insights.recent_update_dates([], end))
         # 本番の記録も同じ形で読める。
         actual = json.loads((insights.ROOT / 'site/src/data/search-intents.json').read_text(encoding='utf-8'))['manualPageUpdates']
         recorded = {(row['path'], row['date']) for row in actual}
         for day in ('2026-12-22', '2026-12-24'):  # 実際に公開面を変えた日の記録を欠かさない。
             self.assertLessEqual({(path, day) for path in updated}, recorded)
-        self.assertLessEqual(set(updated), insights.recent_paths([], date(2026, 12, 24)))
+        self.assertLessEqual(set(updated), set(insights.recent_update_dates([], date(2026, 12, 24))))
+
+    def test_recent_update_waits_only_for_the_changed_item(self):
+        path, day = '/services/training/', END
+        opportunity = {'scope': 'overall', 'path': path, 'views': 200, 'clicks': 2, 'previous_views': 200, 'previous_clicks': 9}
+        def record(updated=END, **fields):
+            return {'status': 'updated', 'path': path, 'period_end': updated.isoformat(), **fields}
+        intro = record(before={'description': '前'}, after={'description': '前', 'intro': '新しい補足'})
+        description = record(before={'intro': '補足'}, after={'description': '新しい説明', 'intro': '補足'})
+        def target(records, **options):
+            with patch.object(insights, 'load', return_value=options.pop('manual', {})):
+                return insights.improvement_targets([opportunity], [], records, day, **options)[0]
+        found = target([intro], intro=True)
+        self.assertEqual((found['blocked'], found['waiting_fields']), (None, ['intro']))
+        self.assertIsNone(target([description], intro=True)['blocked'])
+        # 説明文しか変えられない経路では、説明文の更新直後は待つ。
+        self.assertEqual(target([description])['blocked'], 'recent')
+        self.assertIsNone(target([intro])['blocked'])
+        both = target([intro, description], intro=True)
+        self.assertEqual((both['blocked'], both['recommendation']['waiting']['until']), ('recent', (END + timedelta(days=2)).isoformat()))
+        # 項目が分からない更新は、ページの全項目を変えたものとして待つ。
+        self.assertEqual(target([record()], intro=True)['blocked'], 'recent')
+        rows = [{'path': path, 'date': END.isoformat(), 'reason': '本文を追記'}]
+        self.assertEqual(target([], intro=True, manual={'manualPageUpdates': rows})['blocked'], 'recent')
+        rows[0]['fields'] = ['intro']
+        self.assertIsNone(target([], intro=True, manual={'manualPageUpdates': rows})['blocked'])
+
+    def test_top_page_points_are_candidates_with_their_own_id_and_unpublished_pages_wait(self):
+        signal = {'scope': 'top-page', 'path': '/services/training/', 'question_id': None, 'point_id': '20261224-1', 'field': 'intro',
+                  'reason': '訪問できる地域を伝える', 'decided_on': '2026-12-24'}
+        with patch.object(insights, 'load', return_value={}):
+            found = insights.improvement_targets([], [signal], [], END, intro=True)[0]
+            held = insights.improvement_targets([], [signal], [], END, intro=True, unpublished={signal['path']})[0]
+        self.assertEqual((found['id'], found['executable'], found['change']), ('top-point-20261224-1', True, 'title-description'))
+        self.assertIn('訪問できる地域を伝える', found['recommendation']['why'])
+        self.assertEqual((held['blocked'], held['recommendation']['automation']), ('unpublished', 'semi'))
 
     def test_build_reads_aio_candidates_for_the_weekly_improvement_week(self):
         """T15: 管理画面は、週次の自動改善と同じ週の終わりで AIO 候補を読む。"""

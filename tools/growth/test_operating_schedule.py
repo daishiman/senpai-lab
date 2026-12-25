@@ -1,12 +1,11 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import unittest
-from unittest.mock import patch
 
 import operating_schedule as schedule
 
 
 class OperatingScheduleTest(unittest.TestCase):
-    def test_three_observations_continue_until_a_reduction_date_is_confirmed(self):
+    def test_three_observations_continue_every_day(self):
         start = schedule.START
         self.assertEqual(schedule.search_hours(start - timedelta(days=1)), (7, 13, 19))
         for offset in range(7):
@@ -16,13 +15,22 @@ class OperatingScheduleTest(unittest.TestCase):
             self.assertEqual(schedule.search_hours(day), (7, 13, 19))
             self.assertEqual(schedule.search_rotation_index(day + timedelta(days=1), 7),
                              schedule.search_rotation_index(day, 19) + 1)
-        self.assertIsNone(schedule.schedule_summary(start)['search_daily_from'])
         self.assertEqual(schedule.search_rotation_index(start, 13), start.toordinal() * 3 + 1)
-        with patch.object(schedule, 'SEARCH_DAILY_FROM', start + timedelta(days=7)):
-            day = start + timedelta(days=7)
-            self.assertEqual(schedule.search_hours(day), (13,))
-            self.assertEqual(schedule.search_rotation_index(day + timedelta(days=1), 13),
-                             schedule.search_rotation_index(day, 13) + 1)
+
+    def test_fixed_times_are_shared_by_the_registration_and_the_monitor(self):
+        self.assertEqual(schedule.RETRY_TIMES, tuple((hour, 30) for hour in range(7, 22)))
+        self.assertEqual((schedule.READINGS_TIME, schedule.COLLECT_TIME), ((8, 0), (10, 30)))
+        at = datetime(2026, 12, 26)
+        for now, expected in (((6, 59), (25, 21, 30)), ((7, 0), (26, 7, 0)), ((7, 31), (26, 7, 30)), ((12, 59), (26, 12, 30)),
+                              ((13, 5), (26, 13, 0)), ((21, 29), (26, 20, 30)), ((23, 59), (26, 21, 30))):
+            last = schedule.last_search_run(at.replace(hour=now[0], minute=now[1]))
+            self.assertEqual((last.day, last.hour, last.minute), expected, now)
+
+    def test_waiting_for_the_lock_never_delays_the_next_round(self):
+        at = datetime(2026, 12, 26)
+        for now, minutes in (((8, 0), 90), ((10, 30), 90), ((11, 30), 60), ((12, 30), 0), ((12, 50), 0), ((6, 45), 0), ((13, 0), 90),
+                             ((18, 20), 10), ((19, 0), 90), ((23, 30), 30)):
+            self.assertEqual(schedule.lock_wait_seconds(at.replace(hour=now[0], minute=now[1])), minutes * 60, now)
 
     def test_google_conditions_alternate_from_the_confirmed_date(self):
         both = ('google-local', 'google')
@@ -32,8 +40,6 @@ class OperatingScheduleTest(unittest.TestCase):
         for day in (date(2026, 12, 25), date(2027, 6, 1)):
             self.assertEqual([schedule.google_conditions(day, hour) for hour in (7, 13, 19)],
                              [('google',), ('google-local',), ('google',)])
-        with patch.object(schedule, 'SEARCH_DAILY_FROM', date(2027, 6, 1)):
-            self.assertEqual(schedule.google_conditions(date(2027, 6, 1), 13), both)
 
     def test_web_rotation_pairs_conditions_and_covers_every_word(self):
         start = schedule.ALTERNATE_LOCATION_START
@@ -71,11 +77,7 @@ class OperatingScheduleTest(unittest.TestCase):
         self.assertEqual(summary['review_dates'], ['2027-01-20', '2027-02-19', '2027-03-21'])
         self.assertEqual(schedule.schedule_summary(start, article_decided_today=True)['next_article'], '2026-12-24')
 
-    def test_each_round_improvement_has_no_end_date(self):
-        self.assertFalse(schedule.improve_each_round(date(2026, 12, 23)))
-        for day in (date(2026, 12, 24), date(2027, 1, 1), date(2028, 12, 31)):
-            self.assertTrue(schedule.improve_each_round(day))
-            self.assertEqual(schedule.schedule_summary(day)['improvement_hours'], [7, 13, 19])
+    def test_cycle_key_accepts_only_the_scheduled_rounds(self):
         self.assertEqual(schedule.cycle_key(date(2027, 1, 1), 7), '2027-01-01-07')
         self.assertEqual(schedule.cycle_key(date(2027, 1, 1)), '2027-01-01')
         with self.assertRaises(ValueError):

@@ -18,7 +18,8 @@ class AioTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             output = Path(directory)
             row = {"質問ID": "Q01", "質問": "質問", "観点": "観点"}
-            with patch.object(aio.subprocess, "run", return_value=CompletedProcess([], 0, self.codex_events(), "")):
+            with patch.object(aio, "codex_env", return_value={}), \
+                    patch.object(aio.subprocess, "run", return_value=CompletedProcess([], 0, self.codex_events(), "")):
                 self.assertFalse(aio.observe("codex", row, output, 1))
             record = json.loads((output / "codex-Q01.json").read_text())
             self.assertEqual(record["取得状態"], "取得成功")

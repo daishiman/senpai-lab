@@ -69,9 +69,10 @@ class AioObservationTest(unittest.TestCase):
 
     def test_editorial_priorities_share_daily_comparison_and_deduplicate_questions(self):
         sample = {'kind': 'ai', 'id': 'Q305', 'path': '/services/workflows/', 'query': '業務の相談',
-                  'date': self.end.isoformat(), 'hit': False}
-        a, b = ({**sample, 'provider': 'claude', 'slot': hour} for hour in (7, 13))
-        c, d = ({**sample, 'provider': 'codex', 'slot': hour} for hour in (7, 13))
+                  'date': self.end.isoformat(), 'hit': False,
+                  'search_context': {'session': 'work-chrome-profile', 'account': 'signed-in', 'query_confirmed': True}}
+        a, b = ({**sample, 'provider': 'claude-web', 'slot': hour} for hour in (7, 13))
+        c, d = ({**sample, 'provider': 'chatgpt-web', 'slot': hour} for hour in (7, 13))
         with patch('search_rounds.observations', return_value=[a, d]):
             self.assertEqual(aio.editorial_priorities(self.history, self.origin, self.end), [])
         with patch('search_rounds.observations', return_value=[a, b, c, d]):
@@ -152,7 +153,7 @@ class AioObservationTest(unittest.TestCase):
         for description in ('必ず成果が得られる業務を企業向けに設計して支援する仕組みを提供します。',
                             '相談料100円で中小企業の仕事の流れを確認し設計する支援を提供します。'):
             with self.assertRaises(ValueError):
-                improve.validate({**proposal, 'description': description}, page, '/services/workflows/', 'aio')
+                improve.validate({**proposal, 'description': description}, page, '/services/workflows/')
 
 
 if __name__ == '__main__':

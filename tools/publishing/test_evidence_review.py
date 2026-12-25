@@ -30,7 +30,7 @@ class EvidenceReviewTest(unittest.TestCase):
             step = Path(folder)
             (step / 'raw.json').write_text(json.dumps({'structured_output': {'judgements': [self.result('one')]}}))
             (step / 'schema.json').write_text('{}')
-            with patch.object(review.subprocess, 'run') as process:
+            with patch.object(review, 'allowed', return_value=(True, '利用可')), patch.object(review.subprocess, 'run') as process:
                 process.return_value.returncode = 0
                 process.return_value.stdout = json.dumps({'structured_output': {'judgements': [self.result('two')]}})
                 rows = review.review_batch('claude', self.packet, step, step / 'schema.json', step, {})
@@ -136,7 +136,7 @@ class EvidenceReviewTest(unittest.TestCase):
             schema.write_text('{}')
             first = {'structuredOutput': {'judgements': [self.result('one'), self.result('one'), self.result('two'), self.result('unknown')]}}
             second = {'structuredOutput': {'judgements': [self.result('one')]}}
-            with patch.object(review.subprocess, 'run', side_effect=[
+            with patch.object(review, 'allowed', return_value=(True, '利用可')), patch.object(review.subprocess, 'run', side_effect=[
                 subprocess.CompletedProcess([], 0, stdout=json.dumps(first)),
                 subprocess.CompletedProcess([], 0, stdout=json.dumps(second)),
             ]) as process:
@@ -172,7 +172,7 @@ class EvidenceReviewTest(unittest.TestCase):
             schema = step / 'schema.json'
             schema.write_text('{}')
             empty = json.dumps({'structured_output': {'judgements': []}})
-            with patch.object(review.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=empty)) as process:
+            with patch.object(review, 'allowed', return_value=(True, '利用可')), patch.object(review.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=empty)) as process:
                 with self.assertRaisesRegex(ValueError, '2件'):
                     review.review_batch('claude', self.packet, step, schema, step, {})
             self.assertEqual(process.call_count, 3)
@@ -212,6 +212,30 @@ class EvidenceReviewTest(unittest.TestCase):
                 exit_record = review.read(run / provider / 'exit.json')
                 self.assertFalse(exit_record['ok'])
                 self.assertIn(message, exit_record['reason'])
+
+    def test_retry_does_not_start_when_the_allowance_ran_out_and_resumes_only_the_missing_claim(self):
+        with TemporaryDirectory() as folder:
+            run = Path(folder)
+            review.write_json(run / 'corpus.json', self.packet)
+
+            def answer(*claims):
+                def write_result(args, **kwargs):
+                    Path(args[args.index('-o') + 1]).write_text(json.dumps({'judgements': [self.result(claim) for claim in claims]}))
+                    return subprocess.CompletedProcess(args, 0)
+                return write_result
+
+            with patch.object(review.launcher, 'subscription_env', return_value={}):
+                with patch.object(review, 'allowed', side_effect=[(True, '利用可'), (False, 'Codexの週間利用枠が80%を超えています')]), \
+                     patch.object(review.subprocess, 'run', side_effect=answer('one')) as process:
+                    self.assertEqual(review.run_agent(run, 'codex'), 1)
+                process.assert_called_once()
+                self.assertEqual(review.read(run / 'codex/exit.json'), {'ok': False, 'reason': 'Codexの週間利用枠が80%を超えています'})
+                self.assertIsNone(review.completed_result(run, 'codex'))
+                # 枠が戻った回は、保存済みの判定を使い、抜けた分だけを聞き直す。
+                with patch.object(review, 'allowed', return_value=(True, '利用可')), patch.object(review.subprocess, 'run', side_effect=answer('two')) as process:
+                    self.assertEqual(review.run_agent(run, 'codex'), 0)
+                process.assert_called_once()
+            self.assertEqual({row['id'] for row in review.completed_result(run, 'codex')}, {'one', 'two'})
 
     def test_start_copies_corpus_skips_complete_or_running_sessions_and_starts_failed_sessions(self):
         with TemporaryDirectory() as folder:

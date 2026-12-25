@@ -396,6 +396,27 @@ class ChromeObservationTest(unittest.TestCase):
             self.assertFalse(bridge.sync_extension(self.root), name)
             self.assertEqual(bridge.read(folder / 'manifest.json')['version_name'], '1.1.1')
 
+    def test_host_program_follows_the_copy_that_searches(self):
+        host = self.root / 'native-host'
+        self.assertFalse(bridge.sync_host(self.root))  # 未導入なら作らない
+        self.assertFalse(host.exists())
+        host.write_text('#!/bin/sh\nexec python3 /old/tools/growth/chrome_observation.py "$@"\n')
+        # 検索の要求を出すと、拡張機能と同じ版のホストへそろう。
+        with patch.object(bridge, 'sleep', side_effect=lambda seconds: None), patch.object(bridge, 'time', side_effect=iter(range(0, 10000, 50)).__next__):
+            bridge.run_request(self.root, 'google-incognito', ['明石 AI'], 60, lambda rows: None)
+        self.assertEqual(host.read_text(), bridge.host_command(self.root))
+        self.assertIn(str(Path(bridge.__file__).resolve()), host.read_text())
+        self.assertEqual(host.stat().st_mode & 0o777, 0o700)
+        self.assertFalse(bridge.sync_host(self.root))
+        self.assertEqual([path.name for path in self.root.iterdir() if path.name.startswith('.native-host')], [])
+
+    def test_host_command_starts_the_program_with_the_given_arguments(self):
+        bridge.write_host(self.root)
+        body = json.dumps({'account': self.account, 'action': 'unknown'}).encode()
+        result = subprocess.run([str(self.root / 'native-host'), self.extension_origin], input=struct.pack('=I', len(body)) + body, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout[4:]), {'error': '観測操作が不正です'})
+
     def test_build_changes_with_worker_even_when_version_number_is_unchanged(self):
         source = self.root / 'source'
         source.mkdir()

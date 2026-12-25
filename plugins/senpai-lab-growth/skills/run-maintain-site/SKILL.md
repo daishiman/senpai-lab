@@ -105,7 +105,7 @@ senpai-lab のサイトを継続運用するためのスキル。GA4・Search Co
 - **ゴール**: 利用者が、いま何が観測されていて、次に何をするか（誰が・どの根拠で・どの指標で確かめるか）を報告1つで決められる状態。
 - **出力**: `knowledge/local/maintain-site/<実行ID>/` に `baseline.json`（作業前の保護対象のハッシュ値）と `report.json`（`schemas/run-report.schema.json`）。あわせて `insights`・`db`・`weekly --prepare-only` が `knowledge/local/` の下に書く記録。どれも Git の外に置く。
 - **本人確認**: 新規の公開文・記事は `references/editorial-feedback.json` の `owner-interview` と `tools/growth/owner_interview.py` に従い、本人への質問・回答・公開範囲を原稿生成前に確かめる。未回答でも計測・調査は継続する。
-- **境界**: 実行するのは `status`・`measurement-refresh`・`insights`・`db`・`cloudflare`・`weekly --prepare-only` と `check_invariants.py`・`check_report.py` だけ。`collect` と準備だけでない `weekly` は定期ジョブ（毎日 10:30・読みものの編集予定日 8:00（最初30日間は3日ごと、以降は月曜））が受け持つ。外部への影響（準備・通常実行・機能ブランチ・PR・配信の保留・X の原稿が公開未確認であること）と検証用の `--as-of` は、`references/operations.md` にまとめてある。
+- **境界**: 実行するのは `status`・`measurement-refresh`・`insights`・`db`・`cloudflare`・`weekly --prepare-only` と `check_invariants.py`・`check_report.py` だけ。`collect` と準備だけでない `weekly` は定期ジョブが受け持つ（時刻は `knowledge/aio/日次検索と改善.md`）。外部への影響（準備・通常実行・機能ブランチ・PR・配信の保留・X の原稿が公開未確認であること）と検証用の `--as-of` は、`references/operations.md` にまとめてある。
 - **事業の前提**: 主力はAI業務自動化支援（独自システム・アプリや自動化の仕組みの開発）。既存のAI・アプリ・システム、業務手順やルールによる改善はAI導入・業務改善支援とする。明石を拠点とした兵庫県内・大阪市周辺の中小企業支援、課題解決を重視する事業方針、料金、個人情報の扱い、公開できる実績は `site/src/data/site.json` などの確認済みデータを正本とする。
 
 <!-- runtime-root-contract:v1 -->
@@ -223,4 +223,4 @@ report-check と invariants が終了コード0になったら、[assign-growth-
 
 [本人の指摘を次の制作・改善に再利用する手順](../../README.md#本人の指摘を次の制作改善に再利用する手順) と [再発防止基準の正本](../../references/editorial-feedback.json) を使う。対象リポジトリの現行版を確認し、成果物ごとに該当する基準と検証結果を記録する。
 
-公開候補は `tools/growth/site_consistency.py` で全公開ページの実物と事業正本を照合し、各URLの意味の検証結果を独立評価に保存する。公開済みタイトルは維持し、変更研究は確定集計と本人の個別決定へつなぐ。週次の技術動向調査は共通の [検索指針](../../references/search-practices.md) に従う。
+公開候補は `tools/growth/site_consistency.py` で全公開ページの実物と事業正本を照合し、各URLの意味の検証結果を独立評価に保存する。公開済みタイトルは維持し、変更研究は確定集計と本人の個別決定へつなぐ。検索技術の情報収集（公式4資料は毎日、ほかは3日に1回）と採否は、共通の [検索指針](../../references/search-practices.md) に従う。

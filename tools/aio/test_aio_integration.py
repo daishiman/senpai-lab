@@ -21,6 +21,8 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import aio調査 as aio  # noqa: E402
+sys.path.insert(0, str(HERE.parent / "monitoring"))
+import ai_review  # noqa: E402
 import 公開前チェック as check  # noqa: E402
 
 ORIGIN = "https://example.invalid"
@@ -361,6 +363,12 @@ class AioFixture(unittest.TestCase):
             patcher = patch.object(aio.subprocess, name, side_effect=no_external_process)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # 利用枠の確認もCodexを起動するため、既定では余裕がある答えを返す。
+        self.used = 20
+        patcher = patch.object(ai_review.launcher, "codex_allowance", side_effect=lambda decide, env: decide(
+            {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": self.used}, "secondary": {"usedPercent": 10}}}))
+        self.allowance = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def observe(self, provider, *, result=None, effect=None):
         out = io.StringIO()
@@ -523,6 +531,26 @@ class AioObserveTest(AioFixture):
                 self.assertFalse(captured)
                 self.assertIn(reason, record["失敗理由"])
                 self.assertEqual(record["検索状態"], "未確認")
+
+    def test_codex_never_starts_at_the_shared_usage_limit(self):
+        self.used = ai_review.launcher.USAGE_LIMIT
+        captured, record, run, _ = self.observe("codex", effect=AssertionError("Codexを起動した"))
+        self.assertFalse(captured)
+        run.assert_not_called()
+        self.assertEqual((record["取得状態"], record["検索状態"]), ("取得失敗", "未確認"))
+        self.assertIn("Codexを起動せず", record["失敗理由"])
+        (self.output / "codex-Q01.json").unlink()
+        # 余裕があるときは、APIキーを渡さない共通の環境で起動する。
+        self.used = ai_review.launcher.USAGE_LIMIT - 1
+        stdout = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "回答"}})
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "test-only"}):
+            _, record, run, _ = self.observe("codex", result=CompletedProcess([], 0, stdout, ""))
+        self.assertEqual(record["取得状態"], "取得成功")
+        self.assertNotIn("OPENAI_API_KEY", run.call_args.kwargs["env"])
+        # ほかのAIの起動では、Codexの利用枠を確かめない。
+        self.allowance.reset_mock()
+        self.observe("claude", result=CompletedProcess([], 0, self.claude_stdout(), ""))
+        self.allowance.assert_not_called()
 
     def test_grok_success_uses_exported_transcript(self):
         def fake_run(command, **kwargs):

@@ -1,14 +1,18 @@
+#!/usr/bin/env python3
 """公開済みの新規・変更ページだけをIndexNowに通知する。"""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from hashlib import sha256
 import json
+import os
 import re
+import sys
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
 from xml.etree.ElementTree import ParseError
 
-from hourly_remote import ORIGIN, ERRORS, query
+from hourly_remote import ORIGIN, ERRORS, JST, DATABASE, Cloudflare, query, required, verify_storage
 from public_checks import fetch, public_page, public_sitemap_routes, sitemap_urls, MAX_ROUTES
 from verify_deployed import NoRedirect
 
@@ -77,3 +81,25 @@ def notify(client, database, key, now, inspect=current_pages, sender=submit):
     except (*ERRORS, ParseError):
         result['status'] = 'unavailable'
     return result
+
+
+def run(env):
+    database = required(env, 'HISTORY_DATABASE_ID', DATABASE)
+    client = Cloudflare(env)
+    verify_storage(client, database, writing=True)
+    result = notify(client, database, env.get('SENPAI_INDEXNOW_KEY', ''), datetime.now(JST))
+    print(f'IndexNow 更新通知 {result["status"]}、対象 {result["count"]} 件。')
+    return int(result['status'] == 'unavailable')
+
+
+def main():
+    try:
+        return run(os.environ)
+    except Exception as error:
+        # 公開ログには接続情報を含みうる例外の本文を出さない。
+        print(f'IndexNow 更新通知の処理失敗（{type(error).__name__}）。', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

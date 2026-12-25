@@ -282,12 +282,12 @@
   "scheduled_only": [
     {
       "command": "collect",
-      "owner": "tools/publishing/install-weekly.py の毎日 10:30 の LaunchAgent",
+      "owner": "tools/publishing/install-weekly.py が登録する毎日の LaunchAgent",
       "reason": "GitHub の変数設定・管理画面への同期・Gmail 通知を行うことがある"
     },
     {
       "command": "weekly --vault <Vault>",
-      "owner": "tools/publishing/install-weekly.py の編集予定日 8:00 の LaunchAgent",
+      "owner": "tools/publishing/install-weekly.py が登録する編集予定日の LaunchAgent",
       "reason": "AI の実行と、条件がそろえば機能ブランチへの git commit・push と main への PR 作成を行う（tools/growth/release.py の release()）"
     }
   ],

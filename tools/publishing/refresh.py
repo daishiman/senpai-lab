@@ -207,14 +207,22 @@ def cache_jpeg_thumbnail(url: str, target: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def video_thumbnail(address: str) -> Path | None:
+    """公開動画のサムネイルを保存する場所。動画のURLでなければ None。"""
+    url = urlsplit(address)
+    video_id = parse_qs(url.query).get("v", [""])[0]
+    if (url.scheme, url.hostname, url.path) != ("https", "www.youtube.com", "/watch") or not re.fullmatch(r"[\w-]{11}", video_id, re.ASCII):
+        return None
+    return VIDEO_THUMBNAILS / f"{video_id}.jpg"
+
+
 def cache_video_thumbnails(posts: list[dict[str, str]]) -> None:
     """公開動画の公式サムネイルを保存する。取得できない場合も動画リンクは表示できる。"""
     for post in posts:
-        url = urlsplit(post["url"])
-        video_id = parse_qs(url.query).get("v", [""])[0]
-        if (url.scheme, url.hostname, url.path) != ("https", "www.youtube.com", "/watch") or not re.fullmatch(r"[\w-]{11}", video_id, re.ASCII):
+        target = video_thumbnail(post["url"])
+        if target is None:
             continue
-        target = VIDEO_THUMBNAILS / f"{video_id}.jpg"
+        video_id = target.stem
         try:
             cache_jpeg_thumbnail(f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg", target)
         except (URLError, HTTPException, TimeoutError, OSError, ValueError) as error:

@@ -44,7 +44,7 @@ def web_quality(record, origin):
     sources = [{'url': row['url'], 'official': is_official(row['url'], origin), 'role': 'search_result',
                 'source_kind': 'first_party' if is_official(row['url'], origin) else 'external',
                 'verification': 'unreviewed', 'position': position, **({'page_confirmed': False} if row.get('page_confirmed') is False else {}),
-                'material_tokens': material_tokens(str(row.get('title', '')))}
+                'material_tokens': material_tokens(str(row.get('title') or ''))}
                for position, row in enumerate(record.get('results', []), 1) if isinstance(row, dict) and isinstance(row.get('url'), str)]
     return {'coverage': 'complete' if record.get('status') == 'observed' and sources else 'missing',
             'observation_id': sha256(data.encode()).hexdigest(), 'accuracy': 'not_applicable',

@@ -4,7 +4,7 @@
 すべて一時ディレクトリと mock に置き換える。subprocess.Popen を例外化し、mock漏れを検出する。
 """
 
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from datetime import date, datetime
 import gc
 import importlib.util
@@ -85,6 +85,7 @@ class Sandbox(unittest.TestCase):
         self.stack.enter_context(patch.object(sys, 'argv', ['run.py']))
         self.run_mod = load_run()
         self.stack.enter_context(patch.object(self.run_mod, 'datetime', FixedDatetime))
+        self.revision = self.stack.enter_context(patch.object(self.run_mod, 'revision', return_value='v1'))
 
     def config(self, **settings):
         (self.private / 'analytics.json').write_text(json.dumps(settings))
@@ -97,6 +98,78 @@ class Sandbox(unittest.TestCase):
 
     def read(self, relative):
         return json.loads((self.history / relative).read_text())
+
+
+class SearchCommandTest(Sandbox):
+    """定点検索・評価・集計は、同じ共通ロックを待って続きから進み、動いた版を回に残す。"""
+
+    def setUp(self):
+        super().setUp()
+        self.cycle = self.stack.enter_context(patch('search_cycle.run_cycle', return_value=0))
+        self.call = self.stack.enter_context(patch('subprocess.call', return_value=0))
+
+    def scheduler(self, slot='07'):
+        return self.read(f'search-cycle/2026-12-19/rounds/{slot}/scheduler.json')
+
+    def while_busy(self, *argv):
+        """ほかの処理が使っている間に始め、1回待つと空く。"""
+        handle = self.run_mod.acquire(self.private)
+        self.addCleanup(handle.close)
+        clock = types.SimpleNamespace(time=lambda: 0, sleep=lambda seconds: handle.close())
+        with patch.object(self.run_mod, 'time', clock):
+            return self.main(*argv)[0]
+
+    def test_round_waits_for_a_running_collection_and_then_continues(self):
+        self.assertEqual(self.while_busy('search-round'), 0)
+        self.assertEqual(self.cycle.call_args.args[5], 'search-round')
+        self.assertEqual(self.while_busy('search-improve', '--slot', '7'), 0)
+        rows = self.scheduler()['revisions']
+        self.assertEqual([(row['command'], row['revision']) for row in rows], [('search-round', 'v1'), ('search-improve', 'v1')])
+
+    def test_busy_shared_lock_is_reported_without_running(self):
+        handle = self.run_mod.acquire(self.private)
+        self.addCleanup(handle.close)
+        with patch('operating_schedule.lock_wait_seconds', return_value=0):
+            for argv in (('search-round',), ('search-improve', '--slot', '7'), ('collect',)):
+                self.assertEqual(self.main(*argv)[0], 75)
+        self.cycle.assert_not_called()
+
+    def test_version_change_during_the_wait_restarts_with_the_new_program(self):
+        for argv in (('search-round', '--slot', '7'), ('search-improve', '--slot', '7'), ('collect',)):
+            held = []
+            def restarted(command, cwd):
+                # 新しい処理が共通ロックを取れるよう、放してから起動する。
+                self.run_mod.acquire(self.private).close()
+                held.append(command)
+                return 4
+            self.revision.side_effect = ['v1', 'v2']
+            self.call.side_effect = restarted
+            with self.subTest(argv=argv):
+                self.assertEqual(self.main(*argv)[0], 4)
+                self.assertEqual(held[0][1:], [str(RUN_PY), '--repo-root', str(self.root), *argv])
+        self.cycle.assert_not_called()
+        self.assertFalse((self.history / 'search-cycle').exists())
+
+    def test_attempt_count_of_the_scheduler_is_kept(self):
+        folder = self.history / 'search-cycle/2026-12-19/rounds/07'
+        folder.mkdir(parents=True)
+        (folder / 'scheduler.json').write_text('{"count": 2}')
+        self.main('search-improve', '--slot', '7')
+        self.assertEqual((self.scheduler()['count'], len(self.scheduler()['revisions'])), (2, 1))
+
+    def test_slot_must_be_one_of_the_scheduled_rounds(self):
+        for argv in (('search-round', '--slot', '8'), ('search-improve', '--slot', '21'), ('search-improve',)):
+            with self.subTest(argv=argv), patch('sys.stderr'), self.assertRaises(SystemExit):
+                self.main(*argv)
+        self.cycle.assert_not_called()
+
+    def test_revision_is_the_commit_of_the_copy(self):
+        result = types.SimpleNamespace(stdout='abc\n')
+        with patch('subprocess.run', return_value=result) as git:
+            self.assertEqual(load_run().revision(self.root), 'abc')
+            self.assertEqual(git.call_args.kwargs['cwd'], self.root)
+            result.stdout = ''
+            self.assertIsNone(load_run().revision(self.root))
 
 
 class SkillResolutionTest(unittest.TestCase):
@@ -231,7 +304,7 @@ class EntryPointTest(Sandbox):
         self.assertEqual(code, 0)
         self.assertIn('GA4: 未設定', out)
         self.assertIn('Search Console: 未設定', out)
-        self.assertEqual(out.count('初回実行待ち'), 5)
+        self.assertEqual(out.count('初回実行待ち'), 4)
 
     def test_status_reports_latest_records(self):
         self.config(ga_property='properties/1', search_property='sc-domain:senpai-lab.com')
@@ -246,6 +319,19 @@ class EntryPointTest(Sandbox):
 
 
 class CollectTest(Sandbox):
+    def setUp(self):
+        super().setUp()
+        # 同期先がある通常の運用。通信だけを差し替え、設定と台帳は実際に読む。
+        for name in ('tools/aio', 'site/src/data'):
+            shutil.copytree(REPO / name, self.root / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.py', '*.md', 'site.json', '__pycache__'))
+        token, destination = self.private / 'token', self.private / 'admin-analytics.json'
+        token.write_text('test-value')
+        destination.write_text(json.dumps({'origin': ORIGIN, 'account_id': 'a' * 32, 'namespace_id': 'b' * 32, 'token_file': str(token)}))
+        for file in (token, destination):
+            file.chmod(0o600)
+        self.network = self.stack.enter_context(patch('admin_analytics.urlopen'))
+        self.network.return_value.__enter__.return_value.read.side_effect = lambda *args: b'{"success": true}'
+
     def test_collect_records_diagnosis_before_insights_and_only_once(self):
         from measurements import diagnosis_configuration
         settings = {'origin': ORIGIN, 'ga_property': '123'}
@@ -384,14 +470,17 @@ class CollectTest(Sandbox):
         code, out = self.main('status')
         self.assertIn('次の施策 [90] Search Consoleを接続する', out)
 
-    def test_insight_failure_keeps_basic_admin_sync(self):
-        with patch('subprocess.call', return_value=0), patch('admin_analytics.sync', return_value=True) as sync, \
+    def test_insight_failure_never_overwrites_the_admin_screen(self):
+        (self.private / 'admin-analytics.json').write_text('{}')
+        with patch('subprocess.call', return_value=0), patch('admin_analytics.urlopen') as opened, \
                 patch.object(insights, 'build', side_effect=ValueError('broken')):
             code, out = self.main('collect')
         self.assertEqual(code, 1)
-        self.assertIsNone(sync.call_args.args[7])
+        opened.assert_not_called()
         self.assertIn('次の施策の統合に失敗しました', out)
-        self.assertIsNone(self.read('collection/2026-12-19.json')['insights'])
+        record = self.read('collection/2026-12-19.json')
+        self.assertEqual((record['insights'], record['admin_sync']), (None, '失敗'))
+        self.assertEqual(self.read('operations/collect-2026-12-19.json')['stages']['sync']['status'], 'failed')
         with patch.object(insights, 'build', side_effect=ValueError('broken')):
             self.assertEqual(self.main('insights')[0], 1)
 
@@ -484,7 +573,7 @@ class CollectTest(Sandbox):
         record = self.read('collection/2026-12-19.json')
         self.assertEqual((record['date'], record['exit_code']), ('2026-12-19', 1))
         self.assertEqual(self.read('insights/2026-12-15.json')['system']['collection'], {
-            'date': '2026-12-19', 'detail': '取得失敗・既存記録を保持', 'exit_code': 1, 'admin_sync': '未設定'})
+            'date': '2026-12-19', 'detail': '取得失敗・既存記録を保持', 'exit_code': 1, 'admin_sync': '成功'})
         self.assertEqual(self.read('collection/2026-12-18.json')['date'], '2026-12-18')
 
     def test_unreadable_db_unit_fails_and_keeps_collection(self):
@@ -557,15 +646,23 @@ class CollectTest(Sandbox):
                 proc.wait(timeout=5)
         self.addCleanup(stop)
         self.assertEqual(proc.stdout.readline().strip(), 'locked')
-        code, out = self.main('collect')
-        self.assertEqual(code, 75)
+        # 定期実行の集計は、次の定点の30分前（この時刻では90分後の11時30分）まで待ち、空かなければ保留する。
+        clock, waited = [0], []
+
+        def pause(seconds):
+            clock[0] += seconds
+            waited.append(seconds)
+        with patch.object(self.run_mod, 'time', types.SimpleNamespace(time=lambda: clock[0], sleep=pause)):
+            code, out = self.main('collect')
+        self.assertEqual((code, sum(waited)), (75, 90 * 60))
         self.assertIn('保留しました', out)
         self.assertFalse((self.history / 'collection/2026-12-19.json').exists())
         code, out = self.main('weekly', '--vault', '/vault', '--prepare-only')
         self.assertEqual(code, 75)
         self.assertIn('保留しました', out)
-        stop()
-        with patch('subprocess.call', return_value=0):
+        # 待っている間に先の処理が終われば、そのまま集計する。
+        with patch.object(self.run_mod, 'time', types.SimpleNamespace(time=lambda: 0, sleep=lambda seconds: stop())), \
+                patch('subprocess.call', return_value=0):
             self.assertEqual(self.main('collect')[0], 0)
         self.assertEqual(self.read('collection/2026-12-19.json')['date'], '2026-12-19')
 
@@ -638,20 +735,46 @@ class CollectTest(Sandbox):
                                          ('2026-12-19', daily_code, state, detail))
                         self.assertEqual(self.read('insights/2026-12-15.json')['system']['collection'], {
                             'date': '2026-12-19', 'detail': detail, 'exit_code': daily_code, 'admin_sync': state})
-                        self.assertEqual(code, 1 if daily_code or synced is False else 0)
+                        self.assertEqual(code, 1 if daily_code or not synced else 0)
                         if has_yesterday:
                             self.assertEqual(self.read('collection/2026-12-18.json'), yesterday)
                         sync_stage = self.read('operations/collect-2026-12-19.json')['stages']['sync']['status']
-                        self.assertEqual(sync_stage, {True: 'ok', False: 'failed', None: 'not_applicable'}[synced])
+                        self.assertEqual(sync_stage, 'ok' if synced else 'failed')
+
+    def test_unset_destination_is_retried_and_stays_in_the_shared_sync_record(self):
+        # 集計だけの経路から、実際の同期の処理まで通す。
+        self.config(ga_property='p')
+        destination = self.private / 'admin-analytics.json'
+        settings = destination.read_text()
+        destination.unlink()
+        with patch('subprocess.call', return_value=0):
+            self.assertEqual(self.main('collect')[0], 1)
+            self.network.assert_not_called()
+            record = self.read('search-cycle/sync.json')
+            self.assertEqual((record['status'], record['reason']), ('失敗', 'unset'))
+            destination.write_text(settings)
+            destination.chmod(0o600)
+            self.assertEqual(self.main('collect')[0], 0)
+        self.network.assert_called()
+        self.assertEqual(self.read('search-cycle/sync.json')['status'], '成功')
+
+    def test_collection_whose_ledger_was_not_updated_is_not_synced(self):
+        self.config(ga_property='p')
+        with patch('subprocess.call', return_value=0):
+            with patch('open_items.update', side_effect=OSError('disk')):
+                self.assertEqual(self.main('collect')[0], 1)
+            self.assertEqual(self.read('search-cycle/sync.json')['status'], '失敗')
+            self.assertEqual(self.main('collect')[0], 0)
+        self.assertEqual(self.read('search-cycle/sync.json')['status'], '成功')
 
     def test_analysis_retry_without_insight_keeps_the_last_sync(self):
         self.config(ga_property='p')
         with patch('subprocess.call', return_value=0), patch('admin_analytics.sync', return_value=True) as sync, \
-                patch.object(insights, 'build', side_effect=ValueError('broken')):
+                patch.object(insights, 'build', side_effect=[{'recommendations': []}, ValueError('broken'), ValueError('broken')]):
             self.assertEqual(self.main('collect')[0], 1)
             self.assertEqual(sync.call_count, 1)
             self.assertEqual(self.main('collect')[0], 1)
-        # 施策を作れない再試行では、同期済みの内容を基本表示で上書きしない。
+        # 同期の後に手元の施策を作り直せなかった再試行では、同期済みの内容へ触れない。
         self.assertEqual(sync.call_count, 1)
         record = self.read('collection/2026-12-19.json')
         self.assertEqual((record['admin_sync'], record['detail']), ('成功', '集計・期間比較完了'))
@@ -665,7 +788,7 @@ class CollectTest(Sandbox):
 
         def sync(*args, **kwargs):
             seen['during'] = self.read('collection/2026-12-19.json')['admin_sync']
-            return True
+            return args[7] is not None
 
         with patch('subprocess.call', return_value=0) as call, patch('admin_analytics.sync', side_effect=sync) as synced, \
                 patch.object(insights, 'build', side_effect=[ValueError('broken'), rebuilt, rebuilt]):
@@ -683,15 +806,9 @@ class CollectTest(Sandbox):
 class WeeklyTest(Sandbox):
     def setUp(self):
         super().setUp()
+        # サイトの改善は定点検索の回だけが行う。週次から呼び出したら失敗にする。
         self.improve = types.ModuleType('improve')
-
-        def improved(origin, end, *, prepare_only, analysis_end=None, ga_end=None):
-            # 本物の improve.run と同じく、本番の実行では週の状態記録を残す。
-            if not prepare_only:
-                knowledge.save(self.history / 'improvements' / end.isoformat() / 'status.json',
-                               {'status': 'updated', 'detail': '改善を反映'})
-
-        self.improve.run = MagicMock(side_effect=improved)
+        self.improve.run = MagicMock(side_effect=AssertionError('週次から改善を呼び出した'))
         self.stack.enter_context(patch.dict(sys.modules, {'improve': self.improve}))
         # 本物の weekly_readings.py と同じく、記事の処理は本番の週の状態記録を残す。
         self.write_article('updated', '週次の読みもの')
@@ -706,7 +823,7 @@ class WeeklyTest(Sandbox):
         cmd = call.call_args.args[0]
         self.assertTrue(cmd[1].endswith('tools/publishing/weekly_readings.py'))
         self.assertEqual(cmd[2:], ['--vault', '/vault', '--prepare-only'])
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
+        self.improve.run.assert_not_called()
         self.release.assert_not_called()
         self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['article']['status'], 'prepared')
 
@@ -723,7 +840,7 @@ class WeeklyTest(Sandbox):
             code, _ = self.main('weekly', '--vault', '/vault')
         self.assertEqual(code, 0)
         self.clean.assert_called_once()
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=False, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
+        self.improve.run.assert_not_called()
         self.release.assert_called_once_with(True, ORIGIN, date(2026, 12, 19))
         self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'ok')
 
@@ -739,7 +856,7 @@ class WeeklyTest(Sandbox):
         with patch('subprocess.call', return_value=2):
             code, _ = self.main('weekly', '--vault', '/vault')
         self.assertEqual(code, 2)
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
+        self.improve.run.assert_not_called()
         self.release.assert_not_called()
 
     def test_unconfirmed_billing_cannot_release_even_if_data_changed(self):
@@ -750,7 +867,7 @@ class WeeklyTest(Sandbox):
         with patch('subprocess.call', side_effect=update):
             code, _ = self.main('weekly', '--vault', '/vault')
         self.assertEqual(code, 0)
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=True, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
+        self.improve.run.assert_not_called()
         self.release.assert_not_called()
         # 費用条件の確認待ちは意図した準備。障害（incomplete）と分ける。
         article = self.read('operations/weekly-2026-12-13.json')['stages']['article']
@@ -792,11 +909,73 @@ class WeeklyTest(Sandbox):
         self.assertEqual(kept['feedback_rules'], [{'id': 'test-rule'}])
         self.assertNotIn('signals', kept)
         self.assertEqual(self.read('readings/2026-12-07/sources.json'),
-                         {'start': None, 'end': None, 'sources': [], 'candidates': [], 'missing': []})
+                         {'start': None, 'end': None, 'sources': [], 'candidates': [], 'missing': None})
         ai.assert_called_once()
         self.assertFalse(ai.call_args.kwargs.get('use_ai', True))
         self.assertEqual(self.read('readings/2026-12-14/review/result.json'), {'passed': True})
         self.assertFalse((self.history / 'readings/notes').exists())
+
+    def test_a_period_is_taken_over_only_when_the_shared_record_proves_nothing_was_missed(self):
+        import open_items
+        stopped, later = (self.private / 'weekly-readings' / day for day in ('2026-12-24', '2026-12-27'))
+        for folder, status in ((stopped, {'status': 'failed', 'pending_reason': open_items.article_queue.SOURCE_WAIT, 'attempts': 3, 'detail': '取得できない'}), (later, {'status': 'skipped'})):
+            folder.mkdir(parents=True)
+            (folder / 'status.json').write_text(json.dumps({**status, 'recorded_at': f'{folder.name}T08:10:00+09:00'}))
+        reached = [{'medium': medium, 'publishedAt': '2026-12-20T09:00:00+09:00'} for medium in ('youtube', 'note')]
+        for name, record, shared, kept in (('記録がない', {}, None, True), ('配列でない', {'missing': {}}, None, True), ('漏れがない', {'missing': []}, [], False)):
+            with self.subTest(name=name):
+                (later / 'sources.json').write_text(json.dumps({'sources': reached, **record}))
+                (self.history / 'operations/weekly-2026-12-13.json').unlink(missing_ok=True)
+                with patch('subprocess.call', return_value=0):
+                    self.main('weekly', '--vault', '/vault', '--prepare-only')
+                self.assertEqual(self.read('readings/2026-12-27/sources.json')['missing'], shared)
+                rows = open_items.collect(self.history, datetime(2026, 12, 28, 9, tzinfo=JST))[0]
+                self.assertEqual('reading:2026-12-24' in rows, kept)
+
+    def test_a_broken_period_record_does_not_stop_the_other_periods_or_the_later_stages(self):
+        import open_items
+        # 編集予定日ではなく、続ける期間が残っているため動く日。
+        self.stack.enter_context(patch.dict(globals(), FIXED_NOW=datetime(2026, 12, 31, 10, 0, tzinfo=JST)))
+        stopped, day, later = '2026-12-24', '2026-12-27', '2026-12-30'
+        skipped = {'status': 'skipped', 'detail': '見送り', 'recorded_at': '2026-12-27T08:10:00+09:00'}
+        reached = [{'medium': medium, 'publishedAt': '2026-12-20T09:00:00+09:00'} for medium in ('youtube', 'note')]
+        records = {'status.json': skipped, 'sources.json': {'sources': reached, 'missing': [{'reason': '取得失敗'}]}, 'draft/result.json': {'decision': 'skip'},
+                   'review/result.json': {'passed': False}, 'manual-draft.json': {'title': '下書き'}, 'manual-review.json': ['手作業の評価']}
+        mine, shared = self.private / 'weekly-readings', self.history / 'readings'
+
+        def put(folder, rows):
+            for name, row in rows.items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text(json.dumps(row))
+        cases = [(name, content, kept) for name in records for kept in (True, False)
+                 for content in (b'{', b'\xff', *((b'[]',) if name in ('status.json', 'sources.json') else ()))]
+        for name, content, kept in cases:
+            with self.subTest(name=name, content=content, kept=kept):
+                for folder in (mine, shared, self.history / 'operations'):
+                    shutil.rmtree(folder, ignore_errors=True)
+                put(mine / day, records)
+                put(mine / later, {'status.json': {**skipped, 'status': 'pending', 'prepared': True, 'detail': '後の期間'}, 'sources.json': {'missing': []}})
+                # 取得できないまま上限に達した期間。漏れの有無が分からない記録では閉じない。
+                put(shared / stopped, {'status.json': {**skipped, 'status': 'failed', 'pending_reason': open_items.article_queue.SOURCE_WAIT, 'attempts': 3}})
+                saved = {**skipped, 'detail': '共有済み', 'missing': None}
+                if kept:
+                    put(shared / day, {name: saved})
+                (mine / day / name).write_bytes(content)
+                errors = io.StringIO()
+                with patch('subprocess.call', return_value=0), redirect_stderr(errors):
+                    self.assertEqual(self.main('weekly', '--vault', '/vault', '--prepare-only', '--scheduled')[0], 0)
+                self.assertEqual(self.read(f'readings/{day}/{name}') if kept else (shared / day / name).exists(), saved if kept else False)
+                for other in set(records) - {name}:
+                    self.assertTrue((shared / day / other).is_file(), other)
+                self.assertEqual((self.read(f'readings/{later}/status.json')['detail'], self.read(f'readings/{later}/sources.json')['missing']), ('後の期間', []))
+                ledger, = (self.history / 'operations').glob('weekly-*.json')
+                stages = json.loads(ledger.read_text())['stages']
+                self.assertEqual({key: row['status'] for key, row in stages.items()}, {
+                    'article': 'prepared', 'observation': 'not_applicable', 'improvement': 'not_applicable', 'analysis': 'prepared', 'release': 'not_applicable', 'db': 'ok'})
+                self.assertIn(f'1件（{day}/{name}）', stages['article']['detail'])
+                self.assertEqual(errors.getvalue().count(f'{day}/{name}'), 1)
+                rows = open_items.collect(self.history, FIXED_NOW)[0]
+                self.assertEqual(rows[f'reading:{stopped}']['owner'], 'manual')
 
     def verified(self, day):
         def check(*args, **kwargs):
@@ -864,13 +1043,13 @@ class WeeklyTest(Sandbox):
         with patch('subprocess.call', side_effect=change) as call:
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
         self.assertEqual(call.call_args.args[0][2:], ['--vault', '/vault'])
-        self.improve.run.assert_called_once_with(ORIGIN, date(2026, 12, 13), prepare_only=False, analysis_end=date(2026, 12, 15), ga_end=date(2026, 12, 18))
+        self.improve.run.assert_not_called()
         self.release.assert_called_once_with(True, ORIGIN, date(2026, 12, 19))
         d1.sync_from_d1.assert_called_once()
         updates.capture.assert_called_once()
         stages = self.read('operations/weekly-2026-12-13.json')['stages']
         self.assertEqual({name: item['status'] for name, item in stages.items()}, {
-            'article': 'ok', 'observation': 'not_applicable', 'improvement': 'ok', 'analysis': 'ok', 'release': 'ok', 'db': 'ok'})
+            'article': 'ok', 'observation': 'not_applicable', 'improvement': 'not_applicable', 'analysis': 'ok', 'release': 'ok', 'db': 'ok'})
         self.assertEqual(self.read('readings/2026-12-14/status.json')['status'], 'updated')
         self.assertFalse((self.history / 'readings/verification').exists())
         self.assertFalse((self.history / 'readings/2026-12-07').exists())
@@ -913,7 +1092,7 @@ class WeeklyTest(Sandbox):
             knowledge.save(self.history / 'operations/weekly-2026-12-13.json', ledger)
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
         self.assertEqual(len(calls), 1)
-        self.assertEqual(self.improve.run.call_count, 1)
+        self.improve.run.assert_not_called()
         self.assertEqual(self.clean.call_count, 1)
         self.assertEqual(self.ai.call_count, 2)
 
@@ -977,6 +1156,42 @@ class WeeklyTest(Sandbox):
             self.release.assert_not_called()
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
         self.assertEqual(call.call_count, 2)
+
+    def test_a_reading_approved_again_in_the_same_week_runs_once_more(self):
+        """PRを閉じた読みものを本人が許可し直すと、集計週が替わる前の翌朝に、記事の段から公開まで進む。"""
+        import article_queue
+        import owner_interview
+        self.enable_ai()
+        for draft in (None, {'decision': 'publish', 'service': 'workflows', 'target': None, 'title': '題名'}):
+            with self.subTest(draft=bool(draft)):
+                record = owner_interview.request(self.history, 'weekly-article', '2026-12-14', '読みもの', {
+                    'services': {'workflows': '支援'}, 'article_targets': {}, 'sources': {'a': {}}, 'draft': bool(draft)})
+
+                def approve(confirmation):
+                    owner_interview.record_answers(self.history, record['id'], {
+                        'approved': True, 'confirmation': confirmation, 'answers': dict.fromkeys(record['questions'], '回答'), 'public_answer_keys': ['intent'],
+                        'public_scope': {'service': 'workflows', 'article_target': None, 'sources': ['a'], 'description': '記事', **({'draft': draft} if draft else {})}})
+
+                def written(*args, **kwargs):
+                    approved = owner_interview.read(self.history / f'owner-interviews/{record["id"]}.json')
+                    (self.private / 'weekly-readings/2026-12-14/status.json').write_text(json.dumps({
+                        'status': 'updated', 'detail': '題名', 'recorded_at': owner_interview.now(), 'interview_id': record['id'],
+                        'interview_version': article_queue.version_of(self.history, approved)}))
+                    return 0
+                approve('最初の許可')
+                with patch('subprocess.call', side_effect=written) as call:
+                    self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+                    count = call.call_count
+                    self.assertEqual(count, 1)
+                    # 許可が変わらない日は、記事の段を繰り返さない。
+                    self.main('weekly', '--vault', '/vault', '--scheduled')
+                    self.main('weekly', '--vault', '/vault')
+                    self.assertEqual(call.call_count, count)
+                    approve('PRを閉じた後の許可')
+                    self.assertEqual(self.main('weekly', '--vault', '/vault', '--scheduled')[0], 0)
+                    self.assertEqual(call.call_count, count + 1)
+                    self.main('weekly', '--vault', '/vault')
+                    self.assertEqual(call.call_count, count + 1)
 
     def test_skipped_article_is_not_rerun(self):
         self.enable_ai()
@@ -1071,14 +1286,22 @@ class WeeklyTest(Sandbox):
             (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
             return 0
 
-        def awaiting(*args, **kwargs):
-            knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'awaiting_push', 'detail': 'push待ち'})
+        def stopped(status):
+            return lambda *args, **kwargs: knowledge.save(self.history / 'releases/2026-12-19.json', {'status': status, 'detail': '再開待ち'})
 
-        self.release.side_effect = awaiting
-        with patch('subprocess.call', side_effect=change):
-            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
-        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'incomplete')
-        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['detail'], 'push待ち')
+        for status in ('preparing', 'awaiting_push'):
+            with self.subTest(status=status), patch('subprocess.call', side_effect=change):
+                self.release.side_effect = stopped(status)
+                self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+                stage = self.read('operations/weekly-2026-12-13.json')['stages']['release']
+                self.assertEqual((stage['status'], stage['detail']), ('incomplete', '再開待ち'))
+        # 定期実行が続きを送信した後は、配信をもう一度作らずに完了とする。
+        stopped('submitted')()
+        self.release.reset_mock()
+        with patch('subprocess.call', return_value=0):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+        self.release.assert_not_called()
+        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['release']['status'], 'ok')
 
     def test_new_article_week_keeps_a_successful_release_when_files_stay(self):
         self.enable_ai()
@@ -1096,45 +1319,39 @@ class WeeklyTest(Sandbox):
         self.assertEqual((release['status'], release['detail']), ('ok', '機能ブランチとPRの処理を実行'))
         self.release.assert_not_called()
 
-    def test_improvement_failure_holds_release(self):
+    def test_past_improvement_failure_does_not_block_the_article_release(self):
         self.enable_ai()
+        knowledge.save(self.history / 'operations/weekly-2026-12-13.json', {'stages': {
+            'improvement': {'status': 'failed', 'detail': '以前の週次改善の失敗'}}})
 
         def change(*args, **kwargs):
             (self.root / 'site/src/data/weekly-readings.json').write_text('[]')
             return 0
 
-        self.improve.run.side_effect = ValueError('検証失敗')
+        self.release.side_effect = lambda *args: knowledge.save(self.history / 'releases/2026-12-19.json', {'status': 'submitted', 'detail': 'PRを作成'})
         with patch('subprocess.call', side_effect=change):
-            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
         stages = self.read('operations/weekly-2026-12-13.json')['stages']
-        self.assertEqual(stages['improvement']['status'], 'failed')
-        self.assertEqual(stages['release']['status'], 'incomplete')
-        self.release.assert_not_called()
+        self.assertEqual((stages['improvement']['status'], stages['release']['status']), ('not_applicable', 'ok'))
+        self.release.assert_called_once()
+        self.improve.run.assert_not_called()
 
     def test_missing_or_unknown_child_records_are_not_success(self):
         self.enable_ai()
         status = self.private / 'weekly-readings/2026-12-14/status.json'
-        for case in ('記事なし', '記事が不明', '改善なし', '改善が不明'):
+        for case in ('記事なし', '記事が不明'):
             with self.subTest(case=case):
                 (self.history / 'operations/weekly-2026-12-13.json').unlink(missing_ok=True)
-                (self.history / 'improvements/2026-12-13/status.json').unlink(missing_ok=True)
-                self.write_article('updated', '週次の読みもの')
                 if case == '記事なし':
                     status.unlink()
-                elif case == '記事が不明':
-                    self.write_article('完了', '想定外の値')
-                elif case == '改善なし':
-                    self.improve.run.side_effect = None
                 else:
-                    self.improve.run.side_effect = lambda origin, end, **kwargs: knowledge.save(
-                        self.history / 'improvements/2026-12-13/status.json', {'detail': '状態なし'})
+                    self.write_article('完了', '想定外の値')
                 with patch('subprocess.call', return_value=0):
                     self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
-                stages = self.read('operations/weekly-2026-12-13.json')['stages']
-                name = 'article' if case.startswith('記事') else 'improvement'
+                article = self.read('operations/weekly-2026-12-13.json')['stages']['article']
                 expected = ('incomplete', '状態記録がありません') if case.endswith('なし') else ('failed', '状態が不明です')
-                self.assertEqual(stages[name]['status'], expected[0])
-                self.assertIn(expected[1], stages[name]['detail'])
+                self.assertEqual(article['status'], expected[0])
+                self.assertIn(expected[1], article['detail'])
                 self.release.assert_not_called()
 
     def test_missing_release_record_fails_and_is_retried(self):
@@ -1175,17 +1392,6 @@ class WeeklyTest(Sandbox):
         release = self.read('operations/weekly-2026-12-13.json')['stages']['release']
         self.assertEqual(release['status'], 'failed')
         self.assertIn('不明', release['detail'])
-
-    def test_improvement_pending_is_not_success(self):
-        self.enable_ai()
-
-        def pending(*args, **kwargs):
-            knowledge.save(self.history / 'improvements/2026-12-13/status.json', {'status': 'pending', 'detail': '比較待ち'})
-
-        self.improve.run.side_effect = pending
-        with patch('subprocess.call', return_value=0):
-            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
-        self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['improvement']['status'], 'incomplete')
 
 
 class ReleaseBranchTest(Sandbox):
@@ -1293,7 +1499,8 @@ class ReleaseBranchTest(Sandbox):
     def test_verified_update_is_committed_and_pushed(self):
         self.build_info()
         record, run = self.release(self.fake_command())
-        self.assertEqual(record, {'status': 'submitted', 'commit': 'abc123', 'branch':'feat/weekly-2026-12-19',
+        self.assertEqual(record, {'status': 'submitted', 'commit': 'abc123', 'branch':'feat/weekly-2026-12-19', 'origin': ORIGIN, 'date': '2026-12-19',
+                                  'files': dict.fromkeys(('site/src/data/weekly-readings.json', 'site/src/assets/youtube/abcdefghijk.jpg'), 'blob123'),
                                   'pr':'https://github.com/daishiman/senpai-lab/pull/1',
                                   'detail': '検証済みの更新をPRに送信しました。CIが合格したmainの配信結果を監視します。'})
         calls = [c.args[0] for c in run.call_args_list]
@@ -1303,19 +1510,79 @@ class ReleaseBranchTest(Sandbox):
         self.assertEqual(calls[3], ['git', 'push', '-u', 'origin', 'feat/weekly-2026-12-19'])
         self.assertEqual(calls[4], ['git','switch','main'])
 
+    def reviewed_overrides(self, **fields):
+        """説明文だけを検収した回の、記録と書き換え済みのファイル。"""
+        after = {'/services/': {'description': '仕事の流れを聞いて進めます。'}}
+        (self.root / release_mod.SEO_FILE).write_text(json.dumps(after))
+        status = self.history / 'improvements/2026-12-19/status.json'
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text(json.dumps({'status': 'updated', 'origin': ORIGIN, 'path': '/services/', 'before': None, 'after': after['/services/'],
+                                      'output_version': release_mod.owner_interview.fingerprint(after), **fields}))
+        return after
+
+    def test_daily_release_stops_when_another_page_or_field_also_changed(self):
+        self.build_info()
+        day = date(2026, 12, 19)
+        path = release_mod.daily_release_path(self.history, day)
+        after = self.reviewed_overrides()
+        file = self.root / release_mod.SEO_FILE
+        old = '{"/": {"title": "題名"}, "/services/": {"cta": "相談"}}'
+        fingerprint = release_mod.owner_interview.fingerprint
+        cases = {'別のページ': ({**after, '/': {'title': '別の題名'}}, {}, '{}'), '別の項目': ({'/services/': {**after['/services/'], 'title': '題名'}}, {}, '{}'),
+                 '消えた設定': (after, {}, old), '版の違い': (after, {'output_version': 'x'}, '{}'), '検収前': (after, {'status': 'pending'}, '{}'),
+                 '相談ボタン': ({'/services/': {'cta': '相談する'}}, {'after': {'cta': '相談する'}}, '{}'),
+                 '料金': ({'/services/': {'description': '料金は無料です'}}, {'after': {'description': '料金は無料です'}}, '{}')}
+        for name, (text, fields, base) in cases.items():
+            self.reviewed_overrides(**{'output_version': fingerprint(text), **fields})
+            file.write_text(json.dumps(text))
+            command = self.fake_command({('git', 'status'): f' M {release_mod.SEO_FILE}'})
+            with self.subTest(name=name), redirect_stdout(io.StringIO()), patch.object(release_mod, 'command', side_effect=command), \
+                    patch.object(release_mod.subprocess, 'check_output', return_value=base), patch.object(release_mod.subprocess, 'run') as run:
+                release_mod.release(True, ORIGIN, day, daily=True)
+                record = json.loads(path.read_text())
+                self.assertEqual((record['status'], run.called), ('pending', False))
+                self.assertNotIn('branch', record)
+
     def test_daily_release_is_separate_and_preserves_weekly(self):
         self.build_info()
         day=date(2026,12,19)
-        with patch.object(release_mod,'command',side_effect=self.fake_command({('git','status'):' M site/src/data/seo-overrides.json'})),patch.object(release_mod.subprocess,'run') as run:
-            release_mod.release(True,ORIGIN,day,daily=True)
+        self.reviewed_overrides()
         path=release_mod.daily_release_path(self.history,day)
+        status=' M site/src/data/seo-overrides.json'
+        with patch.object(release_mod,'command',side_effect=self.fake_command(dict([(('git','status'),status)]))),patch.object(release_mod.subprocess,'check_output',return_value='{}'),patch.object(release_mod.subprocess,'run') as run:
+            release_mod.release(True,ORIGIN,day,daily=True)
         record=json.loads(path.read_text());self.assertEqual(record['branch'],'feat/daily-2026-12-19');self.assertEqual(record['status'],'submitted');self.assertEqual(record['origin'],ORIGIN)
         self.assertFalse((self.history/'releases/2026-12-19.json').exists());self.assertIn(['git','add','--','site/src/data/seo-overrides.json'],[call.args[0] for call in run.call_args_list])
         with patch.object(release_mod,'command',side_effect=self.fake_command()),patch.object(release_mod.subprocess,'run') as run:
             release_mod.release(True,ORIGIN,day,daily=True)
         self.assertEqual(json.loads(path.read_text())['status'],'pending');run.assert_not_called()
 
-    def test_push_failure_keeps_local_commit_pending(self):
+    def test_daily_body_change_is_committed_only_when_it_is_the_reviewed_sentence(self):
+        self.build_info()
+        day, site = date(2026, 12, 19), self.root / release_mod.SITE_FILE
+        base = json.dumps({'services': [{'slug': 'workflows', 'price': '月額5万円', 'description': '繰り返しの作業がある'}]}, ensure_ascii=False)
+        reviewed = base.replace('繰り返しの作業がある', '繰り返しの作業があるので見直したい')
+        site.parent.mkdir(parents=True, exist_ok=True)
+        status = self.history / 'improvements/2026-12-19/status.json'
+        status.parent.mkdir(parents=True, exist_ok=True)
+        status.write_text(json.dumps({'status': 'updated', 'origin': ORIGIN, 'path': '/services/workflows/', 'place': 'services.workflows.description',
+                                      'before': {'body': '繰り返しの作業がある'}, 'after': {'body': '繰り返しの作業があるので見直したい'},
+                                      'output_version': release_mod.owner_interview.fingerprint(json.loads(reviewed))}))
+        path = release_mod.daily_release_path(self.history, day)
+        other = '\n M site/src/data/seo-overrides.json'
+        for text, also, expected in ((reviewed.replace('5万円', '3万円'), '', 'pending'), (reviewed, other, 'pending'), (reviewed, '', 'submitted')):
+            site.write_text(text)
+            command = self.fake_command({('git', 'status'): f' M {release_mod.SITE_FILE}{also}'})
+            with self.subTest(expected=expected, also=also), redirect_stdout(io.StringIO()), patch.object(release_mod, 'command', side_effect=command), \
+                    patch.object(release_mod.subprocess, 'check_output', return_value=base) as original, patch.object(release_mod.subprocess, 'run') as run:
+                release_mod.release(True, ORIGIN, day, daily=True)
+                record = json.loads(path.read_text())
+                self.assertEqual((record['status'], run.called), (expected, expected == 'submitted'))
+        self.assertEqual(original.call_args.args[0], ['git', 'show', f'abc123:{release_mod.SITE_FILE}'])
+        self.assertEqual((record['file'], release_mod.daily_file(record)), (release_mod.SITE_FILE, release_mod.SITE_FILE))
+        self.assertIn(['git', 'add', '--', release_mod.SITE_FILE], [call.args[0] for call in run.call_args_list])
+
+    def test_push_failure_keeps_the_commit_to_send_later(self):
         self.build_info()
 
         def run(cmd, **kwargs):
@@ -1324,7 +1591,7 @@ class ReleaseBranchTest(Sandbox):
             return MagicMock(returncode=0)
 
         record, run_mock = self.release(self.fake_command(), MagicMock(side_effect=run))
-        self.assertEqual(record['status'], 'pending')
+        self.assertEqual((record['status'], record['commit'], record['branch']), ('awaiting_push', 'abc123', 'feat/weekly-2026-12-19'))
         self.assertIn('CalledProcessError', record['detail'])
         self.assertEqual(run_mock.call_count, 4)
 

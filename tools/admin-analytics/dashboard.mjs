@@ -11,8 +11,8 @@ import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles, adminReadingStyles } 
 import { trendPage, historyStyles } from './history-panel.mjs';
 import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, publishedPageRows, publishedPagesSummary, formClickMetric, pageLabel } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
-import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, failureKey, fold, isWebSearch, observedAt, providerName, relatedPages, searchSummary, splitObserved } from './discovery-summary.mjs';
-import { DECISIONS, resultBoard, resultFacts, resultStyles, resultTable } from './result-board.mjs';
+import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, failureKey, fold, isWebSearch, lateBrandReviews, observedAt, providerName, relatedPages, searchSummary, splitObserved } from './discovery-summary.mjs';
+import { decision, publication, resultBoard, resultFacts, resultStyles, resultTable } from './result-board.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
@@ -47,8 +47,8 @@ const points = value => finite(value) ? `${change(Math.round(value * 1000) / 10)
 
 // 状態は記録ごとに文言だけ変え、色と記号は「良い・注意・問題」の段階でそろえる。
 const TONE = { updated: 'good', published: 'good', submitted: 'good', resolved: 'good', pending: 'warning', awaiting_push: 'warning', preparing: 'warning', skipped: 'neutral', rejected: 'serious', failed: 'critical' };
+// 検収した読みものの公開の進み具合は、集計側の判定（publication）を使う。updated の表示名は、その項目がない過去の記録だけに使う。
 const READING = { updated: '公開済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '停止' };
-const IMPROVEMENT = { updated: 'ローカル反映済み', pending: '確認待ち', skipped: '見送り', rejected: '評価で差し戻し', failed: '失敗' };
 const RELEASE = { published: '公開確認済み', submitted: 'PR作成済み', awaiting_push: '送信待ち', preparing: 'コミット準備中', pending: '保留中', resolved: '保留は解消済み', failed: '失敗' };
 const AUTOMATION = { auto: 'good', semi: 'warning', manual: 'serious' };
 const EFFORT = { small: '工数 小', medium: '工数 中', large: '工数 大' };
@@ -214,9 +214,9 @@ function series(trend, key) {
 const anchor = id => typeof id === 'string' && /^[a-z0-9-]+$/i.test(id) ? `action-${id}` : null;
 const improvementKey = row => row.cycle_id ?? row.period_end;
 const improvementLabel = row => row.slot ? `${row.period_end} ${row.slot}:00` : row.period_end;
-const improvementAnchor = key => /^\d{4}-\d{2}-\d{2}(?:-(?:07|13|19))?$/.test(key ?? '') ? `improvement-${key}` : null;
+const improvementAnchor = key => /^\d{4}-\d{2}-\d{2}(?:-\d{2})?$/.test(key ?? '') ? `improvement-${key}` : null;
 const DECISION = { apply: '反映を提案', skip: '見送りを提案' };
-const FIELDS = { title: 'タイトル', description: '説明文', cta: '行動の呼びかけ', intro: '冒頭の補足説明' };
+const FIELDS = { title: 'タイトル', description: '説明文', cta: '行動の呼びかけ', intro: '冒頭の補足説明', body: '本文', faq: 'よくある質問の補足' };
 
 // 推奨施策の id と改善の記録の recommendation_id は同じ施策を指す。新しい記録から並べる。
 function recordsByRecommendation(items) {
@@ -229,7 +229,25 @@ function recordsByRecommendation(items) {
   return result;
 }
 
-// Codexの再観測で、想定ページが引用されたか。記録が無いときは「記録なし」とする。
+// 効果を再観測した媒体。名前は観測の記録から出す。
+function reobserved(effect) {
+  const provider = effect.observation?.provider;
+  if (!provider) return '定点観測で再観測（媒体は記録なし）';
+  const key = String(provider).toLowerCase();
+  return `${providerName(key)}${isWebSearch(key) ? 'の定点検索で再観測' : 'への定点質問で再観測'}`;
+}
+
+// 比べる数値がない変更（上位ページの反映点・FAQの補足・公開した後の見直し）。公開ページに載ったことで確かめる。insights.py の UNMEASURED と同じ。
+const unmeasured = row => ['top-page', 'editorial', 'rereview'].includes(row.baseline?.scope);
+
+// 効果測定の前に示す、次の確認方法。
+function nextCheck(row) {
+  if (publication(row)?.state === 'withdrawn') return '対象外（公開せずに終えました）';
+  if (unmeasured(row)) return publicationDate(row) ? '数値では比べません（公開ページに載ったことを確認済み）' : '数値では比べません（公開ページに載ったことで確かめます）';
+  return row.next_evaluation ? `${row.next_evaluation}に測定予定` : '';
+}
+
+// 再観測で、想定ページが引用されたか。記録が無いときは「記録なし」とする。
 function citation(observation) {
   if (typeof observation?.official_hit === 'boolean') return observation.official_hit ? '公式URLの掲載あり' : '確認範囲に公式URLの掲載なし';
   if (!object(observation) || typeof observation.target_cited !== 'boolean') return '引用の判定は記録なし';
@@ -244,21 +262,22 @@ function decisionSummary(row) {
 }
 
 function changeSummary(row) {
-  if (row.status !== 'updated') return `変更なし（${IMPROVEMENT[row.status] ?? '状態は記録なし'}）`;
+  if (row.status !== 'updated') return `変更なし（${decision(row)?.[1] ?? '状態は記録なし'}）`;
   const fields = Object.keys(object(row.after) ? row.after : {}).map(key => FIELDS[key] ?? key);
   return `${row.path ?? 'ページ未選定'} の${fields.length ? fields.join('・') : '表示'}を変更`;
 }
 
 function publicationDate(row) {
-  return row.status === 'updated' && typeof row.publication_verified_at === 'string' && Number.isFinite(Date.parse(row.publication_verified_at)) ? row.publication_verified_at : null;
+  const at = publication(row)?.verified_at;
+  return typeof at === 'string' && Number.isFinite(Date.parse(at)) ? at : null;
 }
 
 function effectSummary(row) {
   const effect = object(row.effect) ? row.effect : null;
   if (effect && finite(effect.difference)) return `${publicationDate(row) ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)}（${points(effect.difference)}）・${effect.observation_end ?? '—'}まで`;
-  if (effect) return `${effect.scope === 'aio' ? `Codexへの定点質問で再観測（${effect.observation_end ?? '日付不明'}）・${citation(effect.observation)}` : '測定値は記録なし'}`;
+  if (effect) return `${effect.scope === 'aio' ? `${reobserved(effect)}（${effect.observation_end ?? '日付不明'}）・${citation(effect.observation)}` : '測定値は記録なし'}`;
   if (row.status !== 'updated') return '対象外（変更していません）';
-  return date(row.next_evaluation) ? `${row.next_evaluation}に測定予定` : '記録なし';
+  return unmeasured(row) || date(row.next_evaluation) ? nextCheck(row) : '記録なし';
 }
 
 function recordTrail(records) {
@@ -267,7 +286,7 @@ function recordTrail(records) {
   const items = records.slice(0, 3).map(row => {
     const target = improvementAnchor(improvementKey(row));
     const label = `${improvementLabel(row)}の改善の記録`;
-    return `<li><p class="when">${target ? `<a href="/admin/analytics/?view=improvements#${target}">${escape(label)}</a>` : escape(label)} ${state(row.status, IMPROVEMENT)}</p>
+    return `<li><p class="when">${target ? `<a href="/admin/analytics/?view=improvements#${target}">${escape(label)}</a>` : escape(label)} ${badge(...(decision(row) ?? ['neutral', '記録なし']))}</p>
       <dl class="facts record-facts"><div><dt>判断</dt><dd>${escape(decisionSummary(row))}${row.ai?.reason ? `<p>${escape(row.ai.reason)}</p>` : ''}</dd></div><div><dt>変更</dt><dd>${escape(changeSummary(row))}${row.detail ? `<p>${escape(row.detail)}</p>` : ''}</dd></div><div><dt>効果測定</dt><dd>${escape(effectSummary(row))}</dd></div></dl></li>`;
   }).join('');
   const more = records.length > 3 ? `<p><a href="/admin/analytics/?view=improvements">ほかの記録 ${records.length - 3}件を改善の記録で見る</a></p>` : '';
@@ -364,17 +383,22 @@ function brandServiceSection(review) {
   const title = '自社サービスの説明は正しいか';
   const { kind, rows, label } = brandReview(review);
   const lead = '<p class="muted">会社・3サービス・追加説明について、AIへの指名質問の回答を公式情報と照合します。</p>';
-  if (kind === 'stale') return block('brand-service', title, `${lead}<p class="notice">現在の料金・契約条件と旧評価の再照合待ちです。</p>`);
-  if (kind === 'none') return block('brand-service', title, `${lead}<p class="notice">${escape(review?.detail || '指名質問の検索確認済み回答と公式情報の照合待ちです。')}</p>`);
   const statuses = {correct: '適切', missing: '説明不足', incorrect: '誤り', unconfirmed: '未確認'};
   const actions = {information: '対象ページの説明を改善検討', source_check: '出典・再観測を確認', reobserve: '公式原文を確認済み・回答の再観測待ち', cited_source: '回答が示した出典と照合済み・回答の再観測待ち', none: '確認済み'};
-  const checks = rows.flatMap(row => list(row.checks).map(check => ({ row, check })));
+  const checksOf = values => values.flatMap(row => list(row.checks).map(check => ({ row, check })));
+  const checks = checksOf(rows);
   const render = (values, caption) => dataTable(['媒体', '観測日時', '全体判定', '確認項目', '公開情報の確認先', '次の対応'], values.map(({ row, check }) => [providerName(row.provider), observedAt(row.observed_at) ?? '未記録', statuses[row.status] ?? '未確認', `${check.field}（${statuses[check.status] ?? '未確認'}）`, check.path, actions[check.action] ?? '確認待ち']), {caption, text:[1,3,4,5]});
+  const late = lateBrandReviews(review).map(row => {
+    const found = checksOf(row.rows).filter(({ check }) => check.status !== 'correct');
+    return fold(`${row.date} の回答を後から評価した結果（適切でない項目 ${found.length}件）`, found.length ? render(found, `${row.date} の指名回答の説明確認`) : '<p>すべて適切と確認しました。</p>');
+  }).join('');
+  if (kind === 'stale') return block('brand-service', title, `${lead}<p class="notice">現在の料金・契約条件と旧評価の再照合待ちです。</p>${late}`);
+  if (kind === 'none') return block('brand-service', title, `${lead}<p class="notice">${escape(review?.detail || '指名質問の検索確認済み回答と公式情報の照合待ちです。')}</p>${late}`);
   const rest = checks.filter(({ check }) => check.status === 'correct'), open = checks.filter(({ check }) => check.status !== 'correct');
   const count = status => checks.filter(({ check }) => check.status === status).length;
   return block('brand-service', title, `${lead}${kind === 'previous' ? `<p class="notice">最新の再評価は未確定です。${escape(review.detail ?? '')} 以下は${escape(label)}です。</p>` : `<p class="muted">${escape(label)}</p>`}
     ${conclusion(`確認項目 ${checks.length}件：適切 ${count('correct')}・説明不足 ${count('missing')}・誤り ${count('incorrect')}・未確認 ${checks.length - count('correct') - count('missing') - count('incorrect')}`)}
-    ${open.length ? render(open, '指名回答の説明確認') : ''}${rest.length ? fold(`適切と確認した項目 ${rest.length}件`, render(rest, '指名回答で適切と確認した項目')) : ''}`);
+    ${open.length ? render(open, '指名回答の説明確認') : ''}${rest.length ? fold(`適切と確認した項目 ${rest.length}件`, render(rest, '指名回答で適切と確認した項目')) : ''}${late}`);
 }
 
 function aioQualitySection(quality, cycle) {
@@ -422,8 +446,8 @@ const PAGE_KINDS = { business: '事業者のサービスページ', public: '公
 const FIT_STATES = { fit: '両AIとも自社に合うと判断。次の改善で反映', unfit: '両AIとも合わないと判断。反映しない', disputed: '両AIの判断が分かれたため反映しない' };
 const TRAIT_STATES = { uncommon: 'よく表示されるページでも少ない', no_difference: '表示が少ないページとの差が10ポイント未満', insufficient: '比べるページが足りない' };
 
-const POINT_FIELDS = { description: '検索用の説明文', intro: '冒頭の補足文', site: '見出し・構成' };
-const POINT_STATES = { waiting: '反映待ち', publishing: '公開の確認待ち', applied: 'HPに反映', settled: 'HPに載っていることを確認', declined: '改善で検討し見送り', obsolete: '自社に合わなくなり終了', unfit: '両AIとも合わないと判断', disputed: '両AIの判断が分かれた' };
+const POINT_FIELDS = { description: '検索用の説明文', intro: '冒頭の補足文', body: '本文・途中の見出し', site: '構成・構造化データ', owner: '題名・料金・実績など' };
+const POINT_STATES = { waiting: '反映待ち', asking: '本人の確認・編集での反映待ち', publishing: '公開の確認待ち', applied: 'HPに反映', settled: 'HPに載っていることを確認', declined: '改善で検討し見送り', obsolete: '自社に合わなくなり終了', unfit: '両AIとも合わないと判断', disputed: '両AIの判断が分かれた' };
 
 function topPagesSection(report) {
   const title = '今日読んだ上位10ページと、HPへの反映';
@@ -432,13 +456,17 @@ function topPagesSection(report) {
   const applied = closed.filter(row => ['applied', 'settled'].includes(row.state));
   const reasons = row => Object.entries(row.reviewers ?? {}).map(([name, value]) => `${name}：${value}`).join('／') || '記録なし';
   const place = row => `${row.path}（${POINT_FIELDS[row.field] ?? row.field}）`;
-  const next = row => row.state === 'publishing' ? '公開の確認待ち' : row.field === 'site' ? 'サイトの改修で反映' : '次の改善で反映';
-  return block('top-pages', title, `${conclusion(`${escape(report.date)}に${number(sites.length)}件を読みました。HPに反映 ${number(applied.length)}件・反映待ち ${number(open.length)}件`)}
+  const next = row => ['asking', 'publishing'].includes(row.state) ? POINT_STATES[row.state] : ({ site: '改修が必要', owner: '本人の確認が必要' })[row.field] ?? '次の改善で反映';
+  const counts = object(report.counts) ? report.counts : null, short = Boolean(report.shortage) && sites.length > 0;
+  return block('top-pages', title, `${conclusion(`${escape(report.date)}に${number(sites.length)}件を読みました。${short ? '取得できた分で分析済み（10件に届かず）。' : ''}HPに反映 ${number(applied.length)}件・反映待ち ${number(open.length)}件`)}
+    ${report.shortage ? `<p class="notice">${escape(report.shortage)}。${report.complete === false ? '同じ日の次の回で、足りない分だけを読みます。' : ''}</p>` : ''}
+    ${report.unjudged ? `<p class="notice">${escape(report.unjudged)}。</p>` : ''}
+    ${counts ? `<p class="muted">取得できた ${number(counts.read)}件・サイト側が拒否 ${number(counts.refused)}件・ほかの理由で読めない ${number(counts.failed)}件・次の順位で補った ${number(counts.substituted)}件${finite(counts.judged) ? `・両AIの判断がそろった ${number(counts.judged)}件` : ''}</p>` : ''}
     <p class="muted">事業者のページを、直近30日の検索・AIの回答に出た回数が多い順に1社1ページずつ、1日1回読みます。反映するのは、CodexとClaude Codeの両方が自社に合うと判断し、自社の公開文に裏付けがある点だけです。</p>
     ${open.length ? `<h4>これから反映する点</h4>${dataTable(['場所', '反映すること', '自社に合う理由', 'いまの状態'], open.map(row => [place(row), row.change, row.reason, next(row)]), { caption: 'これから反映する点', text: [0, 1, 2, 3], stacked: true })}` : '<p class="notice">いま反映を待っている点はありません。</p>'}
     ${applied.length ? `<h4>HPに反映した点</h4>${dataTable(['場所', '反映したこと', '結果'], applied.map(row => [place(row), row.change, POINT_STATES[row.state]]), { caption: 'HPに反映した点', text: [0, 1, 2], stacked: true })}` : ''}
     ${open.length ? fold('反映する点の判断理由と、参考にしたページ', dataTable(['反映すること', '両AIの判断理由', '参考にしたページ'], open.map(row => [row.change, reasons(row), list(row.sites).join('、') || '記録なし']), { caption: '反映する点の判断理由', text: [0, 1, 2], stacked: true })) : ''}
-    ${fold(`読んだページのよい点 ${sites.length}件`, `<ul>${sites.map(row => `<li>${externalLink(row.url)}<p class="muted">表示 ${number(row.observations)}回</p>${Object.entries(row.strengths ?? {}).map(([name, value]) => `<p>${escape(name)}：${escape(value)}</p>`).join('') || '<p>原文で確かめられた説明はありません。</p>'}</li>`).join('')}</ul>${list(report.unread).length ? `<p class="muted">読めなかったページ ${number(report.unread.length)}件（次の順位のページで補いました）：${escape(report.unread.map(row => row.url).join('、'))}</p>` : ''}`)}
+    ${fold(`読んだページのよい点 ${sites.length}件`, `<ul>${sites.map(row => `<li>${externalLink(row.url)}<p class="muted">表示 ${number(row.observations)}回</p>${Object.entries(row.strengths ?? {}).map(([name, value]) => `<p>${escape(name)}：${escape(value)}</p>`).join('') || '<p>原文で確かめられた説明はありません。</p>'}</li>`).join('')}</ul>${list(report.unread).length ? `<p class="muted">読めなかったページ ${number(report.unread.length)}件${counts?.substituted ? `（次の順位のページ${number(counts.substituted)}件で補いました）` : ''}：${escape(report.unread.map(row => row.url).join('、'))}</p>` : ''}`)}
     ${dropped.length || closed.length > applied.length ? fold('反映しないと決めた点', dataTable(['場所', '提案', '結果', '理由'], [...dropped, ...closed.filter(row => !applied.includes(row))].map(row => [row.path, row.change, POINT_STATES[row.state] ?? row.state, reasons(row)]), { caption: '反映しないと決めた点', text: [0, 1, 2, 3], stacked: true })) : ''}`);
 }
 
@@ -750,20 +778,19 @@ function openItemsSection(cycle) {
   const table = (rows, caption) => dataTable(['作業','いまの状態','次にすること','再開・確認の時期','最初に見つけた日時','確かめた回数'],
     rows.map(row => [row.title,row.detail || '—',row.next_action,when(row.resume_when),when(row.first_seen),number(row.attempts)]),{text:[0,1,2,3,4],caption});
   const groups = [['auto','自動で続ける作業'],['wait','時期・観測がそろうのを待つ作業'],['manual','手動対応の候補']];
-  const results = {done:'完了を確認',carried:'次の回へ引き継ぎ',missed:'欠測',withdrawn:'根拠・対象がなくなった'};
+  const results = {done:'完了を確認',carried:'次の回へ引き継ぎ',partial:'一部取得・欠測あり（終了）',short:'取得できた分で分析済み（10件に届かず）',unjudged:'両AIの判断がそろわないページを残して終了',missed:'欠測',expired:'評価しないまま引き継ぐ日数を過ぎた（終了）',withdrawn:'根拠・対象がなくなった',superseded:'後の編集で置き換え',merged_manually:'手動で統合'};
   const resolved = list(ledger.resolved), missed = list(ledger.missed);
   return block('open-items', '終わっていない作業と必要な操作', `${conclusion(items.length ? `未完了 ${number(items.length)}件（本人の操作待ち ${number(owned('owner').length)}件・自動で継続 ${number(owned('auto').length)}件・時期待ち ${number(owned('wait').length)}件・手動の候補 ${number(owned('manual').length)}件）` : '未完了の作業はありません')}
     <p class="muted">更新 ${escape(when(ledger.updated_at))}。終わったことを記録で確かめるまで残し、次の回へ引き継ぎます。</p>
     ${owned('owner').length ? `<h4>本人の操作が必要な作業</h4>${table(owned('owner'), '本人の操作が必要な作業')}` : ''}
     ${groups.filter(([owner]) => owned(owner).length).map(([owner, title]) => fold(`${title}（${owned(owner).length}件）`, table(owned(owner), title))).join('')}
-    ${missed.length ? fold(`欠測になった回（直近7日・${missed.length}件）`, dataTable(['日付','時間帯','扱い'],missed.map(row => [row.date,`${row.slot}:00`,row.detail]),{text:[0,1,2],caption:'欠測になった回'})) : ''}
+    ${missed.length ? fold(`欠測になった回・欠測のある回（終了・直近7日・${missed.length}件）`, dataTable(['日付','時間帯','扱い'],missed.map(row => [row.date,`${row.slot}:00`,row.detail]),{text:[0,1,2],caption:'欠測になった回'})) : ''}
     ${resolved.length ? fold(`一覧から外れた作業（最新${resolved.length}件）`, dataTable(['作業','結果','日時'],resolved.map(row => [row.title,results[row.resolution] ?? '未確認',when(row.resolved_at)]),{text:[0,1,2],caption:'一覧から外れた作業'})) : ''}`);
 }
 
 function improvementCycleSection(cycle) {
   if (!cycle?.date) return null;
   const improvement = cycle.improvement || {};
-  const stateLabels = DECISIONS;
   const metrics = object(improvement.metrics) ? improvement.metrics : {};
   const ga = metrics.ga4 || {};
   const searchValue = period => Array.isArray(period) ? period.map(v => number(v)).join(' / ') : '未確認';
@@ -781,23 +808,16 @@ function improvementCycleSection(cycle) {
     metricRows.push(['トップの直接フォーム案内（クリック / 表示）',linkValue(ga.previous?.form_link),linkValue(ga.current?.form_link),'取得条件に合わせた比較']);
     metricRows.push(['Googleフォームへのクリック',number(ga.previous?.form_clicks),number(ga.current?.form_clicks),`前期 ${number(ga.previous?.form_referral_days ?? 0)}/7日・今期 ${number(ga.current?.form_referral_days ?? 0)}/7日取得`]);
   }
-  const intensive = cycle.date >= '2026-12-24';
   const measured = metricRows.length ? dataTable(['統合する実測','前期間','今期間','確認範囲'],metricRows,{text:[3],caption:'統合改善に使った実測'}) : '';
   const explanation = improvement.selection?.reason?.explanation ? `<p>${escape(improvement.selection.reason.explanation)}</p>` : '';
-  if (intensive) return block('improvement-cycle', '各回の評価結果と今後の方針', roundReports(cycle, stateLabels) +
+  return block('improvement-cycle', '各回の評価結果と今後の方針', roundReports(cycle) +
     (explanation || measured ? fold('最新の判断で使った選び方と実測', `${explanation}<p class="muted">取得した日がない指標は「—」で示します。</p>${measured}`) : ''));
-  return block('improvement-cycle', '毎日21:30の統合改善', `<p class="muted">検索・AI回答・訪問の実測を合わせて、その日に変更するかを判断した結果です。取得した日がない指標は「—」で示します。</p>
-    ${conclusion(stateLabels[improvement.status] || '実行待ち')}${improvement.detail ? `<p>${escape(improvement.detail)}</p>` : ''}
-    ${explanation}
-    ${improvement.path ? `<p>改善対象 ${escape(improvement.path)}・次の評価 ${escape(improvement.next_evaluation || '待機')}</p>` : ''}
-    ${improvement.release?.detail ? `<p class="muted">公開処理・${escape(improvement.release.detail)}</p>` : ''}
-    ${measured}`);
 }
 
 // 各回の掲載結果・前回との差・判断・今後の方針。本日分を開いて示し、前日以前は日ごとに畳む。
-function roundReports(cycle, stateLabels) {
+function roundReports(cycle) {
   const groups = { google: 'Google検索（東京指定）', 'google-local': 'Google検索（位置指定なし・明石）', bing: 'Bing検索', ai: 'AIの回答' };
-  const editorialStates = { published: '公開済み', ready: '公開前の候補あり', skipped: '追加なし', failed: '照合できず', pending: '照合待ち' };
+  const editorialStates = { published: '公開済み', ready: '公開前の候補あり', skipped: '追加なし', rejected: '検収で不合格', failed: '照合できず', pending: '照合待ち' };
   const reports = list(cycle.round_evaluations).map(row => ({ ...row, date: row.date ?? cycle.date }));
   const result = row => {
     const name = groups[row.group] ?? row.group, unit = row.group === 'ai' ? '問' : '語';
@@ -807,10 +827,9 @@ function roundReports(cycle, stateLabels) {
   };
   const items = rows => rows.length ? `<ul class="fact-points">${rows.map(text => `<li>${escape(text)}</li>`).join('')}</ul>` : '—';
   const card = row => {
-    const decided = Object.hasOwn(stateLabels, row.status ?? '');
-    const state = decided ? stateLabels[row.status] : row.run_status === 'running' ? '検索中' : row.run_status ? '評価待ち' : '実行待ち';
+    const state = decision(row) ?? ['neutral', row.run_status === 'running' ? '検索中' : row.run_status ? '評価待ち' : '実行待ち'];
     const fact = (label, html) => html ? `<div><dt>${label}</dt><dd>${html}</dd></div>` : '';
-    return `<article class="action"><div><h4>${row.slot == null ? `${escape(row.date)}の評価` : `${escape(row.date)} ${number(row.slot)}:00の回`}</h4><p class="chips">${badge(row.status === 'updated' ? 'good' : row.status === 'failed' ? 'warning' : 'neutral', state)}</p></div><dl class="facts action-facts">
+    return `<article class="action"><div><h4>${row.slot == null ? `${escape(row.date)}の評価` : `${escape(row.date)} ${number(row.slot)}:00の回`}</h4><p class="chips">${badge(...state)}</p></div><dl class="facts action-facts">
       ${fact('掲載結果', list(row.results).length ? `${items(row.results.map(result))}${row.results_after_decision ? '<p class="muted">判断の後に取り直した結果を含みます。取り直した分は、この回の判断には使っていません。</p>' : ''}` : '')}
       ${fact('判断と理由', row.detail ? prose(row.detail) : '')}
       ${fact('今後の方針', list(row.policy).length ? items(row.policy) : '')}
@@ -821,7 +840,7 @@ function roundReports(cycle, stateLabels) {
   const today = reports.filter(row => row.date === cycle.date);
   const waiting = list(cycle.scheduled_hours).filter(hour => !today.some(row => row.slot === hour));
   const past = [...new Set(reports.filter(row => row.date !== cycle.date).map(row => row.date))].sort().reverse();
-  return `<p class="muted">検索のたびに、掲載結果を前回と比べ、サイトを変更するかを判断した記録です。前回との差は、同じ媒体・同じ検索語（質問）どうしだけを比べています。1回の差だけでは、変更の効果とは判断しません。</p>
+  return `<p class="muted">検索のたびに、掲載結果を前回と比べ、サイトを変更するかを判断した記録です。終わらなかった判断と公開は、毎時の取り直しで続けます。前回との差は、同じ媒体・同じ検索語（質問）どうしだけを比べています。1回の差だけでは、変更の効果とは判断しません。</p>
     ${today.length ? cards([...today].sort((a, b) => (b.slot ?? 0) - (a.slot ?? 0))) : ''}
     ${waiting.length ? `<p class="notice">${waiting.map(hour => `${number(hour)}:00`).join('・')}の回は実行待ちです。</p>` : ''}
     ${past.map(date => fold(`${date}の評価と方針`, cards(reports.filter(row => row.date === date)))).join('')}`;
@@ -896,8 +915,8 @@ function essenceSection(essence, readings) {
     const values = Object.values(object(checks) ? checks : {});
     return values.length ? `評価 ${values.filter(value => value === true).length}/${values.length}項目合格` : '評価 未実施';
   };
-  const timeline = readings.length ? `<ol class="timeline">${readings.map(row => `<li><p class="when">${escape(row.weekEnd)}（対象期間終了） ${state(row.status, READING)}</p>
-    <h4>${slug(row.slug) && row.title ? `<a href="/articles/${row.slug}/">${escape(row.title)}</a>` : escape(row.title || row.detail || '記事は未作成です')}</h4>
+  const timeline = readings.length ? `<ol class="timeline">${readings.map(row => `<li><p class="when">${escape(row.weekEnd)}（対象期間終了） ${row.publication ? badge(...decision(row)) : state(row.status, READING)}</p>
+    <h4>${slug(row.slug) && row.title && (row.publication?.state ?? 'verified') === 'verified' ? `<a href="/articles/${row.slug}/">${escape(row.title)}</a>` : escape(row.title || row.detail || '記事は未作成です')}</h4>
     ${row.coreMessage ? `<blockquote class="core"><small>この記事で伝えたいこと</small>${escape(row.coreMessage)}</blockquote>` : ''}
     <p class="muted">一次情報 ${number(row.sources)}件・${passed(row.checks)}・Xの主張 ${number(list(row.signals).length)}件</p></li>`).join('')}</ol>`
     : '<p class="muted">読みものの記録はまだありません。</p>';
@@ -913,13 +932,27 @@ function essenceSection(essence, readings) {
 
 function effectParagraph(effect, publicDate) {
   if (!effect) return '';
-  if (finite(effect.difference)) return `<p class="effect">${publicDate ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} ${publicDate ? `<strong>${points(effect.difference)}</strong>` : points(effect.difference)}<small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。${effect.overlapping_updates ? '期間中に後続の更新が重なっているため、この変更だけの効果とは分けられません。' : ''}因果関係は追加検証が必要です。</small></p>`;
-  if (effect.scope === 'aio') return `<p class="effect">Codexへの定点質問で再観測 <strong>${escape(citation(effect.observation))}</strong><small>${escape(effect.observation_end ?? '日付不明')}の観測。第三者AIの回答で、Google検索の生成AI面の観測ではありません。</small></p>`;
+  const overlap = list(effect.overlapping_updates).length;
+  if (finite(effect.difference)) return `<p class="effect">${publicDate ? '' : '参考（公開確認待ち）・'}クリック率 ${rate(effect.baseline_rate)} → ${rate(effect.observed_rate)} ${publicDate ? `<strong>${points(effect.difference)}</strong>` : points(effect.difference)}<small>表示 ${number(effect.views)}回・${escape(effect.observation_end ?? '—')}まで。${overlap ? `期間中に後続の更新が${number(overlap)}件重なっているため、この変更だけの効果とは分けられません。` : ''}因果関係は追加検証が必要です。</small></p>`;
+  if (effect.scope === 'aio') return `<p class="effect">${escape(reobserved(effect))} <strong>${escape(citation(effect.observation))}</strong><small>${escape(effect.observation_end ?? '日付不明')}の観測。${isWebSearch(String(effect.observation?.provider ?? '').toLowerCase()) ? '検索結果は時刻や場所でも変わります。' : '第三者AIの回答で、Google検索の生成AI面の観測ではありません。'}${overlap ? `後続の更新が${number(overlap)}件重なっています。` : ''}</small></p>`;
   return '<p class="effect">効果測定 <strong>記録なし</strong><small>測定値が記録されていません。</small></p>';
 }
 
 function changedText(entries) {
   return `<dl class="facts">${entries.map(([key, value]) => `<div><dt>${escape(FIELDS[key] ?? key)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;
+}
+
+function practiceUpdatesSection(report) {
+  const section = body => `<section id="practice-updates"><h2>検索技術の新しい情報と、HPへの反映</h2>${body}</section>`;
+  if (!report?.checked_at) return section('<p class="notice">検索技術の情報源の確認は、次の回の終了後に表示します。</p>');
+  const open = list(report.open), closed = list(report.closed), changes = list(report.changes), failed = list(report.failed);
+  const reasons = row => Object.entries(row.reasons ?? {}).map(([name, value]) => `${name}：${value}`).join('／') || '記録なし';
+  return section(`${conclusion(`採用してこれから反映 ${number(open.length)}件・両AIの判断待ち ${number(report.waiting)}件・情報源 ${number(report.sources)}件のうち ${number(report.read)}件を確認`)}
+    <p class="muted">公式の4資料は毎日、ほかは3日に1回読みます。増えた文だけをCodexとClaude Codeが別々に判断し、両方が採用とした点だけを反映します（${escape(observedAt(report.checked_at))}時点）。</p>
+    ${open.length ? dataTable(['番号', '新しい情報', '反映すること', '反映する場所', '状態'], open.map(row => [row.id, row.topic, row.change, row.field, row.result]), { caption: 'これから反映する点', text: [0, 1, 2, 3, 4], stacked: true }) : '<p class="notice">いま反映を待っている点はありません。</p>'}
+    ${changes.length ? fold(`最近の変化 ${changes.length}件`, `<ul>${changes.map(row => `<li>${escape(row.topic)}：${escape(row.summary)}${row.truncated ? '（先頭だけを確認）' : row.parts > 1 ? `（長い更新を${number(row.parts)}件に分けて全部を確認）` : ''}<p>${externalLink(row.url)}</p></li>`).join('')}</ul>`) : ''}
+    ${open.length || closed.length ? fold('両AIの判断と理由', dataTable(['番号', '提案', '状態', '両AIの理由', '対応結果の根拠'], [...open, ...closed].map(row => [row.id, row.change, row.result, reasons(row), row.evidence || '記録なし']), { caption: '両AIの判断と理由', text: [0, 1, 2, 3, 4], stacked: true })) : ''}
+    ${failed.length ? fold(`読めなかった情報源 ${failed.length}件`, dataTable(['情報源', '理由', '最後に読めた日時'], failed.map(row => [`${row.topic} ${row.url}`, row.reason, row.last_read_at ? observedAt(row.last_read_at) : '未取得']), { caption: '読めなかった情報源', text: [0, 1, 2], stacked: true })) : ''}`);
 }
 
 function searchTechnologySection() {
@@ -952,7 +985,9 @@ function improvementSection(items, recommendations = [], reviewControl = () => '
     const cited = typeof hit === 'boolean' ? (hit ? 'good' : 'critical') : 'neutral';
     const measured = effect && finite(effect.difference) ? (effect.difference > 0 ? 'good' : effect.difference < 0 ? 'critical' : 'neutral') : cited;
     const after = object(row.after) ? Object.entries(row.after) : [];
-    const before = object(row.before_display) ? Object.entries(row.before_display).filter(([, value]) => value) : [];
+    // 変えた項目の前の文を示す。題名・説明文は、変えていなくても画面に出ていた文を添える。本文だけを変えたときは、その文だけを示す。
+    const beforeText = { ...(object(row.before) ? Object.fromEntries(Object.entries(row.before).filter(([key]) => after.some(([name]) => name === key))) : {}), ...(!row.after?.body && object(row.before_display) ? row.before_display : {}) };
+    const before = Object.entries(beforeText).filter(([, value]) => value);
     const recId = typeof row.recommendation_id === 'string' && row.recommendation_id ? row.recommendation_id : null;
     // 同じ文言のリンクが並ぶため、読み上げ用に施策名を添える。
     const recLink = !recId ? '' : active.has(recId) && anchor(recId) ? `<a href="/admin/analytics/?view=actions#${anchor(recId)}" class="muted">施策を見る<span class="visually-hidden">：${escape(active.get(recId) ?? recId)}</span></a>`
@@ -960,12 +995,12 @@ function improvementSection(items, recommendations = [], reviewControl = () => '
     const target = improvementAnchor(improvementKey(row));
     const publicDate = publicationDate(row);
     const recordedAt = typeof row.recorded_at === 'string' && Number.isFinite(Date.parse(row.recorded_at)) ? row.recorded_at : null;
-    return `<article class="improvement"><p class="when"${target ? ` id="${target}"` : ''}><strong>${escape(improvementLabel(row))}</strong> ${state(row.status, IMPROVEMENT)} <code>${escape(row.path ?? 'ページ未選定')}</code>${recLink ? ` ${recLink}` : ''}</p>
+    return `<article class="improvement"><p class="when"${target ? ` id="${target}"` : ''}><strong>${escape(improvementLabel(row))}</strong> ${badge(...(decision(row) ?? ['neutral', '記録なし']))} <code>${escape(row.path ?? 'ページ未選定')}</code>${recLink ? ` ${recLink}` : ''}</p>
       ${recordedAt ? `<p class="muted">記録日時 ${escape(recordedAt)}</p>` : ''}
       ${row.detail ? `<p class="next-step"><strong>対応内容・判断理由</strong>${escape(row.detail)}</p>` : ''}
-      <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('実装・公開', row.status === 'updated' && publicDate ? 'good' : 'neutral', row.status === 'updated' ? publicDate ? `公開確認 ${publicDate}` : 'ローカル更新済み・公開確認待ち' : '対応未実施')}${step('効果測定', publicDate ? measured : 'neutral', effect ? publicDate ? '' : '参考観測・公開確認待ち' : row.next_evaluation ? `${row.next_evaluation}に測定予定` : '')}</ol>
+      <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('実装・公開', publication(row) ? decision(row)[0] : 'neutral', publication(row) ? `${publication(row).label}${publicDate ? ` ${publicDate}` : ''}` : '対応未実施')}${step('効果測定', publicDate ? measured : 'neutral', effect ? publicDate ? '' : '参考観測・公開確認待ち' : nextCheck(row))}</ol>
       ${effectParagraph(effect, publicDate)}
-      ${after.length ? `<details class="table-view" open><summary>具体的な変更内容（変更後・変更前）</summary><h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}${reviewControl('improvements', improvementKey(row), target)}</article>`;
+      ${after.length ? `<details class="table-view" open><summary>具体的な変更内容（変更後・変更前）</summary>${row.place ? `<p class="muted">変えた箇所 <code>${escape(row.place)}</code>（この1文だけ）</p>` : ''}<h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}${reviewControl('improvements', improvementKey(row), target)}</article>`;
   }).join('');
   return `<section id="improvements"><h2>自動改善の判断と実行記録</h2><p class="muted">施策を実施したか、保留・見送りになった理由、検査結果、公開確認とその後の効果を記録します。効果の比較は公開後の同条件の観測で行います。</p>${cards || '<p class="muted">改善の記録はまだありません。</p>'}</section>`;
 }
@@ -974,7 +1009,8 @@ function systemSection(system, snapshot) {
   const collection = object(system.collection) ? system.collection : {};
   const release = object(system.release) ? system.release : {};
   const collected = collection.exit_code === 0 ? badge('good', '正常') : finite(collection.exit_code) ? badge('critical', '失敗') : badge('neutral', '記録なし');
-  const synced = { 成功: badge('good', '成功'), 失敗: badge('critical', '失敗') }[collection.admin_sync] ?? badge('neutral', collection.admin_sync ?? '記録なし');
+  // この表示が届いたこと自体が同期の成功。収集時の同期失敗は、やり直しで解消している。
+  const collectionDetail = collection.admin_sync === '失敗' ? '' : collection.detail ?? '';
   const ai = system.ai_enabled && system.auto_reload_off_confirmed ? badge('good', '有効（定額枠の確認後に実行）') : badge('neutral', '停止中（費用条件の確認待ち）');
   const labels = { ga4: 'GA4', overall: '検索全体', generativeAi: '生成AI面', queries: '検索語' };
   const days = Object.entries(object(system.days) ? system.days : {}).map(([key, value]) => `<li><span>${escape(labels[key] ?? key)}</span>${meter(value, 7, `${labels[key] ?? key} ${value}/7日`)}<span class="num">${number(value)}/7日</span></li>`).join('');
@@ -986,8 +1022,8 @@ function systemSection(system, snapshot) {
     badge('neutral', '確認待ち');
   const publicationDetail = latest?.checked_at ? [latest.checked_at, ...publicChecks.map(row => `${row.label} ${row.detail ?? row.status}`)].join('・') : '公開監視の記録なし';
   const rows = [
-    ['日次収集', collected, collection.date ? `${collection.date}・${collection.detail ?? ''}` : ''],
-    ['管理画面への同期', synced, ''],
+    ['日次収集', collected, collection.date ? [collection.date, collectionDetail].filter(Boolean).join('・') : ''],
+    ['管理画面への同期', badge('good', '成功'), snapshot.updated_at ?? ''],
     ['本番サイトの公開状況', publication, publicationDetail],
     ['自動更新の公開履歴', state(release.status, RELEASE), [release.date, release.detail].filter(Boolean).join('・')],
     ['AIの自動実行', ai, '週次記事・改善提案・施策の見立てに使います'],
@@ -1132,7 +1168,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     }
     case 'essence': body = essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object)); break;
     case 'journey': body = renderContentJourney(journey, scopes.ga4); break;
-    case 'improvements': body = operatorActionSection(insights.operator_actions) + (additional.improvementRecords ? renderImprovementRecords(additional.improvementRecords) : '') + improvementSection(list(insights.improvements).filter(object), recs, review) + searchTechnologySection(); break;
+    case 'improvements': body = operatorActionSection(insights.operator_actions) + (additional.improvementRecords ? renderImprovementRecords(additional.improvementRecords) : '') + improvementSection(list(insights.improvements).filter(object), recs, review) + practiceUpdatesSection(insights.aio?.cycle?.search_practices) + searchTechnologySection(); break;
     case 'system': body = renderOperationAlert(operations) + systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations, { showAlert: false }) + monitorHistory(snapshot.history ?? insights.history, (snapshot.history ?? insights.history)?.monitoring?.latest ? review('system', 'monitor-failure', 'latest-monitor') : '', operatorRecords.get('monitor-failure') ?? []); break;
     default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, catalog);
   }

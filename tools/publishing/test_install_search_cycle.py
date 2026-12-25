@@ -11,83 +11,55 @@ mod=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 class InstallerTest(unittest.TestCase):
-    def test_rounds_evening_and_retry_jobs_preserve_settings(self):
+    def install(self, private, copy):
+        with patch.object(mod,'PRIVATE',private),patch.object(mod.install,'publication_root',return_value=copy) as root,patch.object(mod.install,'register') as register, \
+                patch.object(mod.install,'unregister') as unregister,patch.object(sys,'argv',['install-search-cycle','--subscription-only','--publication-repo',str(copy)]):
+            mod.main()
+        root.assert_called_once_with(copy)
+        return register.call_args_list,[call.args[0] for call in unregister.call_args_list]
+
+    def test_rounds_and_retries_run_from_the_copy_and_preserve_settings(self):
         with TemporaryDirectory() as temp:
-            private=Path(temp)
+            private=Path(temp);copy=private/'daily-site'
             config=private/mod.CONFIG
             config.write_text('{"preserve":"yes"}')
-            with patch.object(mod,'PRIVATE',private),patch.object(mod,'publication_root',return_value=private/'daily-site'),patch.object(mod.install,'register') as register,patch.object(sys,'argv',['install-search-cycle','--subscription-only']):
-                mod.main()
-            self.assertEqual([call.args[0] for call in register.call_args_list],['jp.senpai-lab.search-round','jp.senpai-lab.search-improve','jp.senpai-lab.search-retry'])
-            for call in register.call_args_list:
-                self.assertIn(str(mod.ROOT/'tools/publishing/run-search-slot.py'),call.args[1])
-            # 再試行は定点と重ならない毎時30分。夜の実行だけが旧版の公開用コピーへの対応を持つ。
-            self.assertEqual(register.call_args_list[2].args[2],[{'Hour':hour,'Minute':30} for hour in range(7,21)])
-            self.assertNotIn('--evening',register.call_args_list[2].args[1])
-            self.assertEqual(register.call_args_list[0].args[1][:2], ['/usr/bin/caffeinate','-i'])
-            self.assertEqual(register.call_args_list[0].args[2],[{'Hour':7,'Minute':0},{'Hour':13,'Minute':0},{'Hour':19,'Minute':0}])
-            self.assertEqual(register.call_args_list[1].args[2],{'Hour':21,'Minute':30})
-            self.assertEqual(register.call_args_list[1].args[1][-1], '--evening')
-            self.assertEqual(register.call_args_list[1].kwargs['workdir'],private/'daily-site')
+            jobs,removed=self.install(private,copy)
+            self.assertEqual([call.args[0] for call in jobs],['jp.senpai-lab.search-round','jp.senpai-lab.search-retry'])
+            # どちらも専用コピーの同じ処理を呼ぶ。このフォルダのブランチには影響されない。
+            for call in jobs:
+                self.assertEqual(call.args[1],['/usr/bin/caffeinate','-i',sys.executable,str(copy/'tools/publishing/run-search-slot.py')])
+                self.assertEqual(call.kwargs['workdir'],copy)
+            self.assertEqual(jobs[0].args[2],[{'Hour':7,'Minute':0},{'Hour':13,'Minute':0},{'Hour':19,'Minute':0}])
+            # 再試行は定点と重ならない毎時30分。21時30分も同じ登録に含む。
+            self.assertEqual(jobs[1].args[2],[{'Hour':hour,'Minute':30} for hour in range(7,22)])
+            self.assertEqual(removed,['jp.senpai-lab.search-improve'])
             self.assertTrue(json.loads(config.read_text())['subscription_only'])
             self.assertEqual(json.loads(config.read_text())['preserve'],'yes')
             config.unlink()
-            with patch.object(mod,'PRIVATE',private),patch.object(mod,'publication_root',return_value=private/'daily-site'),patch.object(mod.install,'register'),patch.object(sys,'argv',['install-search-cycle','--subscription-only']):
-                mod.main()
+            self.install(private,copy)
             self.assertTrue(json.loads(config.read_text())['enabled'])
-
-    def test_publication_root_creates_shared_history_and_refuses_wrong_copy(self):
-        with TemporaryDirectory() as temp:
-            base=Path(temp);source=base/'root';source.mkdir(); target=base/'daily'
-            with patch.object(mod,'ROOT',source), self.assertRaises(ValueError):
-                mod.publication_root(source)
-            def clone(*args,**kwargs):
-                target.mkdir();(target/'.git').mkdir(); file=target/'tools/publishing/run-weekly-scheduled.py';file.parent.mkdir(parents=True);file.touch()
-            with patch.object(mod,'ROOT',source),patch.object(mod.subprocess,'run',side_effect=clone) as git:
-                self.assertEqual(mod.publication_root(target),target.resolve());git.assert_called_once()
-                self.assertEqual((target/'knowledge/local').resolve(),(source/'knowledge/local').resolve())
-                self.assertEqual(mod.publication_root(target),target.resolve())
-                (target/'knowledge/local').unlink();(target/'knowledge/local').mkdir()
-                with self.assertRaises(ValueError):mod.publication_root(target)
-
-    def test_publication_shared_link_is_git_ignored(self):
-        import subprocess
-        with TemporaryDirectory() as temp:
-            base = Path(temp)
-            source = base / 'root'
-            source.mkdir()
-            target = base / 'daily'
-            target.mkdir()
-            def git(*args):
-                return subprocess.check_output(['git', *args], cwd=target, text=True).strip()
-            git('init', '-b', 'main')
-            git('config', 'user.name', 'Test')
-            git('config', 'user.email', 'test@example.com')
-            script = target / 'tools/publishing/run-weekly-scheduled.py'
-            script.parent.mkdir(parents=True)
-            script.touch()
-            (target / '.gitignore').write_text('/knowledge/local/\n')
-            git('add', '.')
-            git('commit', '-m', 'Base')
-            with patch.object(mod, 'ROOT', source):
-                mod.publication_root(target)
-                mod.publication_root(target)
-            self.assertEqual(git('check-ignore', 'knowledge/local'), 'knowledge/local')
-            self.assertEqual(git('status', '--porcelain'), '')
-            self.assertEqual((target / '.git/info/exclude').read_text().splitlines().count('/knowledge/local'), 1)
 
     def test_script_entry_with_fake_launchctl(self):
         import runpy
         import subprocess
         import monitor_common
+        entries=mod.install.ENTRIES
         with TemporaryDirectory() as temp:
-            directory=Path(temp);private=directory/'private'; target=private/'daily-site'; target.mkdir(parents=True); (target/'.git').mkdir(); script=target/'tools/publishing/run-weekly-scheduled.py';script.parent.mkdir(parents=True);script.touch(); link=target/'knowledge/local';link.parent.mkdir();link.symlink_to(mod.ROOT/'knowledge/local',target_is_directory=True)
-            with patch.object(monitor_common,'PRIVATE',private),patch('pathlib.Path.home',return_value=directory),                  patch.object(sys,'argv',['install-search-cycle','--subscription-only']),                  patch('subprocess.run',return_value=subprocess.CompletedProcess([],1)) as launch:
-                # launchctl print may fail for a new job; lint and bootstrap succeed.
-                launch.side_effect=[subprocess.CompletedProcess([],1),subprocess.CompletedProcess([],0),subprocess.CompletedProcess([],0)]*3
+            home=Path(temp).resolve();private=home/'private';target=private/'daily-site'
+            (target/'.git/info').mkdir(parents=True)
+            for name in entries:
+                (target/name).parent.mkdir(parents=True,exist_ok=True)
+                (target/name).write_bytes((mod.ROOT/name).read_bytes())
+            link=target/'knowledge/local';link.parent.mkdir();link.symlink_to(mod.ROOT/'knowledge/local',target_is_directory=True)
+            old=home/'Library/LaunchAgents/jp.senpai-lab.search-improve.plist'
+            old.parent.mkdir(parents=True);old.touch()
+            def command(args,**kwargs):
+                return subprocess.CompletedProcess(args,int(args[1]=='print'),'main\n' if 'branch' in args else '')
+            with patch.object(monitor_common,'PRIVATE',private),patch('pathlib.Path.home',return_value=home), \
+                    patch.object(sys,'argv',['install-search-cycle','--subscription-only']),patch('subprocess.run',side_effect=command) as run:
                 runpy.run_path(str(Path(__file__).with_name('install-search-cycle.py')),run_name='__main__')
-            for name in ('round','improve','retry'):
-                self.assertTrue((directory/f'Library/LaunchAgents/jp.senpai-lab.search-{name}.plist').exists())
+            self.assertEqual(sorted(path.name for path in old.parent.iterdir()),['jp.senpai-lab.search-retry.plist','jp.senpai-lab.search-round.plist'])
+            self.assertIn(['git','merge','--ff-only','origin/main'],[call.args[0] for call in run.call_args_list])
 
 if __name__=='__main__':
     unittest.main()

@@ -2,6 +2,8 @@
 
 反映する点は、提案したAIとは別のAIも自社に合うと判断し、引用した裏付けが自社の公開文に実在するものだけ。
 決めた点は、HPに載ったことを確かめるか、見送りの理由が決まるまで残す。
+10件に届かない日は件数と理由を残して未完了とし、次の回で足りない分だけを読む。
+両AIの引用を原文で確かめられないページは、読めた件数とは分けて数え、次の回で保存した写しから1回だけ分析し直す。
 """
 from datetime import date
 import json
@@ -12,9 +14,11 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 import ranking_pages
-from competitor_review import LABELS, REVIEWERS, STRING, answers_by, own_text, quoted, read, shape, store
+import site_text
+from competitor_review import LABELS, REVIEWERS, STRING, answers_by, own_text, plain, quoted, read, shape, store
 from page_structure import fetch_page
 from public_source import SourceRetry, SourceUnavailable, redact, robots_checker
+from release import publication
 
 SITES = 10
 SITE_TEXT = 2200
@@ -25,12 +29,20 @@ PROPOSALS = 3
 DECLINE_AFTER = 2
 PAST = 20
 SHOWN_CLOSED = 10
-FIELDS = {'description': '検索用の説明文', 'intro': '冒頭の補足文', 'site': '見出し・構成・構造化データ'}
-OPEN = ('waiting', 'publishing')
-# 料金は料金の欄だけで案内し、条件の抜けた金額が説明文だけで広まらないようにする。
-PRICE = re.compile('円|料金|金額|価格|費用')
+FIELDS = {'description': '検索用の説明文', 'intro': '冒頭の補足文', 'body': '本文・途中の見出し', 'site': '構成・構造化データ', 'owner': '題名・料金・実績など'}
+# 自動で反映できる場所。site はサイトの改修、owner は本人の確認が必要なものとして台帳に残す。
+COPY = ('description', 'intro')
+AUTO = (*COPY, 'body')
+SITE_DATA = Path(__file__).resolve().parents[2] / site_text.FILE
+OPEN = ('waiting', 'asking', 'publishing')
+SCOPE = 'top-page'
+# 検索の観測がなくても選ぶ、反映・見直しを決めた候補の種類。反映点・よくある質問の補足・公開した後の見直し。
+EDITORIAL, REREVIEW = 'editorial', 'rereview'
+DECIDED = (SCOPE, EDITORIAL, REREVIEW)
+# サイト側が取得を認めていないという理由。待っても読めないため、回避せずこの理由で確定する。
+REFUSED = re.compile(r'robots\.txtで取得が認められていません|HTTP (?:401|403|451) ')
 POINT_RULE = ('検索・AIの回答でよく表示される上位10ページを今日までに読み、CodexとClaude Codeの両方が自社に合うと判断した反映点。'
-              'fieldが示す場所（description＝検索用の説明文、intro＝冒頭の補足文）で、evidenceにある自社の公開済みの事実だけを使って反映する。'
+              'fieldが示す場所（description＝検索用の説明文、intro＝冒頭の補足文、body＝body_textの文）で、evidenceにある自社の公開済みの事実だけを使って反映する。'
               '他社の文言・実績・資格・制度は写さない。1回の変更で無理なく伝わる分だけを使い、使った点のidをtop_page_pointsに入れる。'
               'AIの回答に誤解が見つからない場合も、反映点は改善の根拠になる。'
               '使わなければtop_page_pointsを空にし、理由を書く。反映点があることだけを理由に、不自然な文や既にある説明の繰り返しを作らない。')
@@ -39,17 +51,24 @@ ROLE = '''あなたはSenpAI Lab（兵庫県明石市のAI業務効率化支援�
 '''
 PROPOSAL_SCHEMA = shape(
     sites={'type': 'array', 'items': shape(id=STRING, strength=STRING, quote=STRING)},
-    points={'type': 'array', 'items': shape(path=STRING, field={'type': 'string', 'enum': list(FIELDS)}, change=STRING, quote=STRING,
+    points={'type': 'array', 'items': shape(path=STRING, field={'type': 'string', 'enum': list(FIELDS)}, place=STRING, change=STRING, quote=STRING,
                                             sites={'type': 'array', 'items': STRING}, reason=STRING)})
 PROPOSAL_PROMPT = ROLE + f'''目的: 地域名入りの検索・AIの回答でよく表示される事業者のページを読み、訪問者に好まれている情報を見つけ、自社HPのどこに何を反映するとよいかを決める。
 DATA.sites は他社のページ（id、表示回数、題名・説明文・見出し・構造化データの種類、本文の先頭）。DATA.own は自社の公開ページ。DATA.past は既に決めた点・見送った点。
 - sites: 入力の全件について、訪問者が相談先を選ぶ助けになっている情報と見せ方を strength（80字以内）に、その根拠になる他社ページの短い抜粋（8〜60字、連続して一字一句そのまま）を quote に書く。
 - points: 自社HPに反映する点を最大{PROPOSALS}件。本当に合うものがなければ0件でよい。何でも取り入れることが目的ではない。
   - 次をすべて満たすものだけ。(1) 自社のサービス・仕組みに本質的に合う。(2) 訪問者が自分の課題を見つけ、相談へ進む助けになる。(3) DATA.own にある公開済みの事実だけで実現できる。(4) 対象ページにまだ無いか、伝わりにくい。(5) DATA.past と同じ内容ではない。
-  - path は DATA.own の paths_allowed が true のページ。field は description（検索用の説明文）、intro（冒頭の補足文。トップページは不可）、site（見出し・構成・構造化データ）。description か intro で伝えられる点を優先する。
+  - path は DATA.own の paths_allowed が true のページ。field は description（検索用の説明文）、intro（冒頭の補足文。トップページは不可）、body（本文の今ある文1つを残した短い追記か、途中の見出し1つの言い換え）、site（項目の追加・構成・構造化データ）、owner（題名・大見出し・料金・実績など、本人の確認が必要な変更）。description・intro・body で伝えられる点を優先する。
+  - field が body のときは、対象ページの body_texts にある場所の名前を place に一字一句そのまま書く。一覧にない場所は選べない。ほかの field では place を空にする。
   - change は、どの情報をどう伝えるか（120字以内）。quote は (3) の裏付けになる DATA.own の短い抜粋（8〜60字、連続して一字一句そのまま）。sites は参考にした他社ページの id。reason は自社に合う理由（120字以内）。
   - 他社の文言・実績・料金・資格・制度を写さない。FAQや記事を増やす提案、検索語を並べるだけの提案、順位を保証する説明は不可。上位に表示されることだけを理由にしない。
-  - 料金・費用は自社ページの料金の欄で案内している。description と intro に金額や費用の条件を入れる提案は不可。
+  - 料金・費用は自社ページの料金の欄で案内している。description・intro・body に金額や費用の条件を入れる提案は不可。
+DATA:
+'''
+AGAIN_SCHEMA = {**PROPOSAL_SCHEMA, 'properties': {'sites': PROPOSAL_SCHEMA['properties']['sites']}, 'required': ['sites']}
+AGAIN_PROMPT = ROLE + '''目的: 前の分析で引用を原文で確かめられなかった他社ページを、もう一度読む。
+DATA.sites は他社のページ（id、表示回数、題名・説明文・見出し・構造化データの種類、本文の先頭）。
+- sites: 入力の全件について、訪問者が相談先を選ぶ助けになっている情報と見せ方を strength（80字以内）に、その根拠になる短い抜粋（8〜60字）を quote に書く。抜粋は、要約や言い換えをせず、離れた文をつながずに、連続して一字一句そのまま写す。
 DATA:
 '''
 REVIEW_SCHEMA = shape(
@@ -76,25 +95,103 @@ def records(history, day):
     return [read(path, {}) for path in sorted(folder(history).glob('????-??-??.json')) if date.fromisoformat(path.stem) <= day]
 
 
+def on(history, day):
+    return read(folder(history) / f'{day}.json', {})
+
+
+def finished(record):
+    """その日の分析を終えたか。完了の印がない過去の記録は、終えたものとして読む。"""
+    return bool(record) and record.get('complete', True)
+
+
+def _missing_reviewers(site):
+    return [LABELS[name] for name in REVIEWERS if LABELS[name] not in (site.get('strengths') or {})]
+
+
+def judged(record):
+    """読めたページに、両AIの判断が残っている日か。読めた件数の不足は問わない。"""
+    return any(not _missing_reviewers(site) for site in record.get('sites', []))
+
+
+def unjudged(record):
+    """読めたが、両AIの有効な判断がそろっていないページ。判断の件数を数えていない過去の記録は、そろったものとして読む。"""
+    return [site for site in record['sites'] if _missing_reviewers(site)] if 'judged' in (record.get('counts') or {}) else []
+
+
+def doubt(record):
+    """両AIの判断がそろっていないページの件数と理由。"""
+    rows = unjudged(record)
+    if not rows:
+        return ''
+    reasons = '、'.join(f'{company(row["url"])}: {"と".join(_missing_reviewers(row))}の引用を原文で確かめられない' for row in rows)
+    return f'読めた{len(record["sites"])}件のうち{len(rows)}件は、{"両AIの判断をもう一度確かめる" if not finished(record) else "判断できなかった"}（{reasons}）'
+
+
+def short(record):
+    """取得できた分は分析したが、補う候補も尽きて10件に届いていない日か。"""
+    return 'complete' in record and 0 < len(record['sites']) < SITES
+
+
+def enough(record):
+    """10件を読んだか、読めた分があり、届かない分をすべてサイト側の拒否で説明できるか。"""
+    count, unread = len(record['sites']), record['unread']
+    return count >= SITES or count > 0 and all(REFUSED.search(row['reason']) for row in unread) and count + len(unread) >= SITES
+
+
+def counts(record):
+    """取得できた数・両AIの判断がそろった数・サイト側が拒否した数・ほかの理由で読めなかった数・次の順位で補った数。"""
+    refused = sum(bool(REFUSED.search(row['reason'])) for row in record['unread'])
+    return {'read': len(record['sites']), 'judged': sum(not _missing_reviewers(row) for row in record['sites']), 'refused': refused, 'failed': len(record['unread']) - refused,
+            'substituted': sum(row.get('substitute', False) for row in record['sites'])}
+
+
+def shortage(record):
+    """10件に届いていないときの件数と理由。"""
+    if not record or len(record.get('sites', [])) >= SITES or 'complete' not in record:
+        return ''
+    count, reasons = counts(record), list(dict.fromkeys(row['reason'] for row in record['unread']))
+    refused = f'（うちサイト側の拒否{count["refused"]}件）' if count['refused'] else ''
+    return (f'{SITES}件のうち{count["read"]}件を読んだ。' + (f'読めなかった{len(record["unread"])}件{refused}の理由: {"、".join(reasons)}。' if reasons else '')
+            + '次に読む候補になる事業者のページが足りない')
+
+
 def outcomes(history):
     """改善の記録から、反映点ごとの使われ方を数える。反映済みと呼ぶのは、公開まで確かめた変更だけ。"""
     used, unused = {}, {}
     for path in sorted((Path(history) / 'improvements').glob('*/status.json')):
         row = read(path, {})
         points = row.get('top_page_points') or {}
+        if row.get('status') == 'pending':
+            # 本人の確認か編集での反映を待つ文に使った点は、結論が出るまで作り直さない。
+            used.update(dict.fromkeys(points.get('used', []), 'asking'))
+            continue
         for identifier in points.get('given', []):
             if row.get('status') == 'updated' and identifier in points.get('used', []):
-                release = read(Path(history) / 'releases' / f'{path.parent.name}-daily.json', {})
-                used[identifier] = 'applied' if release.get('status') == 'published' else 'publishing'
+                state = publication(Path(history), path.parent.name, row)['state']
+                if state == 'withdrawn':
+                    continue  # 公開されずに終わった変更は、反映にも見送りにも数えない。
+                used[identifier] = 'applied' if state == 'verified' else 'publishing'
             else:
                 unused[identifier] = unused.get(identifier, 0) + 1
     return used, unused
+
+
+def body_texts():
+    """自動で変えてよい本文・途中の見出しの場所と、今の文。"""
+    return site_text.texts(read(SITE_DATA, {}))
+
+
+def editable(pages):
+    """公開ページに載っていると確かめられた文だけ。載っていない文は、公開後に照合できないため選ばせない。"""
+    return {place: text for place, text in body_texts().items()
+            if (page := pages.get(site_text.page_of(place))) and plain(text) in plain(own_text(page))}
 
 
 def points(history, day):
     """両AIが合うと判断した点と、いまの状態。"""
     rows = records(history, day)
     used, unused = outcomes(history)
+    current = body_texts()
     checked = {identifier: value for row in rows for identifier, value in row.get('checked', {}).items()}
     result = []
     for row in rows:
@@ -104,7 +201,9 @@ def points(history, day):
             identifier = point['id']
             state = ((checked.get(identifier) or {}).get('state') if used.get(identifier) != 'applied' else None) or used.get(identifier) \
                 or ('declined' if unused.get(identifier, 0) >= DECLINE_AFTER else 'waiting')
-            result.append({**point, 'state': state, 'date': row['date']})
+            # 決めた後に対象の文が変わった点は、別の文を書き換えないよう自動では反映しない。
+            moved = point['field'] == 'body' and state == 'waiting' and current.get(point['place']) != point['current']
+            result.append({**point, 'state': state, 'date': row['date'], **({'field': 'site'} if moved else {})})
     return result
 
 
@@ -112,30 +211,52 @@ def open_points(history, day):
     return [point for point in points(history, day) if point['state'] in OPEN]
 
 
+def copy_points(history, day):
+    """自動で反映できる、まだ使っていない点。"""
+    return [point for point in open_points(history, day) if point['state'] == 'waiting' and point['field'] in AUTO]
+
+
+def given(point):
+    """改善の担当に渡す形。"""
+    return {'id': point.get('point_id') or point['id'], 'field': point['field'], 'change': point['change'], 'evidence': point['quote']}
+
+
 def points_for(history, path, day):
-    """対象ページの説明文・冒頭の補足文で反映できる、まだ使っていない点。"""
-    return [{'id': point['id'], 'field': point['field'], 'change': point['change'], 'evidence': point['quote']}
-            for point in open_points(history, day) if point['state'] == 'waiting' and point['path'] == path and point['field'] != 'site']
+    """説明文・冒頭の補足文でまとめて反映できる点。本文の点は1か所ずつ別の改善にする。"""
+    return [given(point) for point in copy_points(history, day) if point['path'] == path and point['field'] in COPY]
 
 
 def pointed_paths(history, day):
-    return {point['path'] for point in open_points(history, day) if point['state'] == 'waiting' and point['field'] != 'site'}
+    return {point['path'] for point in copy_points(history, day) if point['field'] in COPY}
 
 
-def shortlist(history, candidates):
+def signals(history, day):
+    """反映点を、検索の観測がない日でも選べる改善候補にする。点のIDを、公開後の照合まで変えずに使う。"""
+    return [{'scope': SCOPE, 'path': point['path'], 'question_id': None, 'point_id': point['id'], 'reason': point['change'], 'decided_on': point['date'],
+             **{key: point[key] for key in ('field', 'change', 'quote', 'place', 'current') if key in point}} for point in copy_points(history, day)]
+
+
+def company(url):
+    return (urlsplit(url).hostname or '').removeprefix('www.')
+
+
+def shortlist(history, candidates, done=()):
     """事業者のページを表示回数の多い順に並べる。同じ会社の複数ページで枠が埋まらないよう、1社1ページにする。"""
-    known, seen = read(ranking_pages.folder(history) / 'pages.json', {}), set()
+    known, seen = read(ranking_pages.folder(history) / 'pages.json', {}), {company(url) for url in done}
     for row in sorted(candidates, key=lambda row: (-row['observations'], row['url'])):
-        host = (urlsplit(row['url']).hostname or '').removeprefix('www.')
+        host = company(row['url'])
         if (known.get(row['source_id']) or {}).get('kind') == 'business' and host not in seen:
             seen.add(host)
             yield row
 
 
-def read_sites(history, candidates, fetch):
-    sites, unread = [], []
-    for row in shortlist(history, candidates):
-        if len(sites) == SITES:
+def read_sites(history, candidates, fetch, saved):
+    """まだ読んでいない分だけを読む。取得を認めていないサイトは、同じ日に読み直さない。"""
+    done = [row['url'] for row in saved.get('sites', [])]
+    sites, unread = [], [row for row in saved.get('unread', []) if REFUSED.search(row['reason'])]
+    # 今日すでに読んだ分と拒否された分も順位に数え、10番目より後のページは「次の順位で補った」ものとして残す。
+    for rank, row in enumerate(shortlist(history, candidates, [*done, *(row['url'] for row in unread)]), len(done) + len(unread) + 1):
+        if len(done) + len(sites) == SITES:
             break
         try:
             page = fetch(row['url'])
@@ -143,9 +264,10 @@ def read_sites(history, candidates, fetch):
             unread.append({'url': row['url'], 'reason': str(error)[:120]})
             continue
         outline = page['outline'] or {}
-        sites.append({'id': f's{len(sites) + 1}', 'url': row['url'], 'observations': row['observations'],
+        sites.append({'id': f's{len(done) + len(sites) + 1}', 'url': row['url'], 'observations': row['observations'],
                       **{key: outline.get(key) for key in ('title', 'description', 'schema_types')},
-                      'headings': [item['text'] for item in outline.get('headings', [])][:30], 'text': redact(page['text'][:SITE_TEXT])})
+                      'headings': [item['text'] for item in outline.get('headings', [])][:30], 'text': redact(page['text'][:SITE_TEXT]),
+                      **({'substitute': True} if rank > SITES else {})})
     return sites, unread
 
 
@@ -161,30 +283,57 @@ def own_material(history, day, pages):
     return result
 
 
-def proposals(answers, sites, own, allowed):
+def proposals(answers, sites, own, allowed, body):
     """形式と裏付けを満たす提案だけを残す。引用が自社の公開文にないものは、他社の内容の転用とみなして外す。"""
     known, source, rows = {row['id'] for row in sites}, '\n'.join(own.values()), []
     for name in REVIEWERS:
         for point in answers[name]['points'][:PROPOSALS]:
             # トップページには補足文の枠がないため、構成の変更として扱う。
             field = 'site' if point['path'] == '/' and point['field'] == 'intro' else point['field']
-            priced = field != 'site' and PRICE.search(point['change'])
+            place = point.get('place', '')
+            if field == 'body' and (place not in body or site_text.page_of(place) != point['path']):
+                field = 'site'
+            priced = field in AUTO and site_text.PRICE.search(point['change'])
             if point['path'] in allowed and point['change'].strip() and not priced and quoted(point['quote'], source):
-                rows.append({'author': name, 'path': point['path'], 'field': field, 'change': point['change'].strip()[:200], 'quote': point['quote'].strip()[:200],
+                rows.append({'author': name, 'path': point['path'], 'field': field, **({'place': place, 'current': body[place]} if field == 'body' else {}),
+                             'change': point['change'].strip()[:200], 'quote': point['quote'].strip()[:200],
                              'sites': [identifier for identifier in point['sites'] if identifier in known], 'reason': point['reason'].strip()[:200]})
     return rows
+
+
+def confirmed(rows, site):
+    """1つの他社ページについて、原文に実在する引用が付いた説明。"""
+    text = '\n'.join((site['title'] or '', site['description'] or '', *site['headings'], site['text']))
+    return {LABELS[name]: found[site['id']]['strength'].strip()[:160] for name, found in rows.items()
+            if site['id'] in found and found[site['id']]['strength'].strip() and quoted(found[site['id']]['quote'], text)}
 
 
 def strengths(answers, sites):
     """他社ページのよい点。原文に実在する引用が付いた説明だけを残す。"""
     found = {name: answers_by(answers[name]['sites'], 'id') for name in REVIEWERS}
-    result = []
-    for site in sites:
-        text = '\n'.join((site['title'] or '', site['description'] or '', *site['headings'], site['text']))
-        result.append({'id': site['id'], 'url': site['url'], 'observations': site['observations'], 'title': site['title'],
-                       'strengths': {LABELS[name]: rows[site['id']]['strength'].strip()[:160] for name, rows in found.items()
-                                     if site['id'] in rows and quoted(rows[site['id']]['quote'], text)}})
-    return result
+    if any(site['id'] not in rows for site in sites for rows in found.values()):
+        raise ValueError('ページへの判断がそろっていません')
+    return [{**{key: site[key] for key in ('id', 'url', 'observations', 'title')}, **({'substitute': True} if site.get('substitute') else {}),
+             'strengths': confirmed(found, site)} for site in sites]
+
+
+def given_sites(sites):
+    return [{key: value for key, value in site.items() if key != 'substitute'} for site in sites]
+
+
+def judge_again(history, now, saved, where, judge):
+    """両AIの判断がそろわないページだけを、保存した写しからもう一度分析する。1ページにつき1日1回で終える。"""
+    waiting = {site['id'] for site in unjudged(saved) if not site.get('rejudged')}
+    if not waiting:
+        return saved
+    copies = {site['id']: site for site in read(where / 'pages.json', []) if site['id'] in waiting}
+    found = {}
+    if copies:
+        answers = judge(where / f'again-{now:%H%M}', AGAIN_PROMPT + json.dumps({'sites': given_sites(copies.values())}, ensure_ascii=False), AGAIN_SCHEMA)
+        found = {name: answers_by(answers[name]['sites'], 'id') for name in REVIEWERS}
+    sites = [{**site, 'strengths': {**(confirmed(found, copies[site['id']]) if site['id'] in copies else {}), **(site.get('strengths') or {})}, 'rejudged': True}
+             if site['id'] in waiting else site for site in saved['sites']]
+    return keep(history, now.date(), {**saved, 'sites': sites, 'analyzed_at': now.isoformat()})
 
 
 def decide(rows, answers, own, known):
@@ -217,15 +366,23 @@ def recheck(waiting, answers, own):
 
 
 def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
-    """その日の分析を最後まで行い、結果を残す。同じ日に終わっていれば何もしない。途中で失敗した日は次の回に続ける。"""
+    """その日の分析を最後まで行い、結果を残す。同じ日に終わっていれば何もしない。途中で失敗した日、10件に届かない日、両AIの判断がそろわない日は次の回に続ける。"""
     day = now.date()
-    path = folder(history) / f'{day.isoformat()}.json'
-    if saved := read(path, {}):
+    saved = on(history, day)
+    if finished(saved):
         return saved
-    where = folder(history) / 'reviews' / day.isoformat()
+    copies = folder(history) / 'reviews' / day.isoformat()
+    if saved:
+        saved = judge_again(history, now, saved, copies, judge)
+        if finished(saved) or enough(saved):
+            return saved
+    before = {'sites': saved.get('sites', []), 'points': saved.get('points', []), 'checked': saved.get('checked', {})}
+    where = copies / f'from-{len(before["sites"]) + 1}' if before['sites'] else copies
     allowed = [target for target in allowed if target in pages]
     own = own_material(history, day, pages)
-    shown = [{'path': target, 'paths_allowed': target in allowed, 'text': own[target]} for target in own if target in allowed]
+    body = editable(pages)
+    shown = [{'path': target, 'paths_allowed': target in allowed, 'text': own[target],
+              'body_texts': {place: text for place, text in body.items() if site_text.page_of(place) == target}} for target in own if target in allowed]
     known = points(history, day)
     past = [{key: row[key] for key in ('path', 'change', 'state')}
             for row in [row for record in records(history, day) for row in record['points'] if row['state'] in ('unfit', 'disputed')][-PAST:] + known[-PAST:]]
@@ -234,33 +391,45 @@ def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
         if fetch is None:
             permitted = robots_checker()
             fetch = lambda url: fetch_page(url, permitted)
-        sites, unread = read_sites(history, candidates, fetch)
+        sites, unread = read_sites(history, candidates, fetch, saved)
         if not sites:
-            raise SourceUnavailable('読める上位ページがありません')
+            # 新しく読めたページがなければAIを動かさず、件数と理由だけを残す。
+            return keep(history, day, {'read_at': now.isoformat(), 'analyzed_at': now.isoformat(), **saved, **before, 'unread': unread})
+        known_ids = {site['id'] for site in sites}
+        store(copies / 'pages.json', [*(site for site in read(copies / 'pages.json', []) if site['id'] not in known_ids), *sites])
         answers = judge(where / 'propose', PROPOSAL_PROMPT + json.dumps({
-            'sites': sites, 'own': shown, 'past': past,
+            'sites': given_sites(sites), 'own': shown, 'past': past,
         }, ensure_ascii=False), PROPOSAL_SCHEMA)
-        rows = proposals(answers, sites, own, allowed)
+        rows = proposals(answers, sites, own, allowed, body)
         draft = {'read_at': now.isoformat(), 'sites': strengths(answers, sites), 'unread': unread,
-                 'points': [{'id': f'{day:%Y%m%d}-{number}', **row} for number, row in enumerate(rows, 1)]}
+                 'points': [{'id': f'{day:%Y%m%d}-{number}', **row} for number, row in enumerate(rows, len(before['points']) + 1)]}
         # 照合だけが失敗した日に、他社のページを読み直さない。
         store(where / 'draft.json', draft)
     rows, waiting, checked = draft['points'], [point for point in known if point['state'] in OPEN], {}
     if rows or waiting:
         # 提案者は伏せる。自分の提案かどうかで判断を変えないため。
         answers = judge(where / 'review', REVIEW_PROMPT + json.dumps({
-            'points': [{key: row[key] for key in ('id', 'path', 'field', 'change', 'quote', 'reason')} for row in rows],
+            'points': [{key: row[key] for key in ('id', 'path', 'field', 'place', 'current', 'change', 'quote', 'reason') if key in row} for row in rows],
             'open': [{key: point[key] for key in ('id', 'path', 'field', 'change')} for point in waiting], 'own': shown}, ensure_ascii=False), REVIEW_SCHEMA)
         rows = decide(rows, answers, own, [point['id'] for point in waiting])
         checked = recheck(waiting, answers, own)
-    result = {'date': day.isoformat(), 'analyzed_at': now.isoformat(), **draft, 'points': rows, 'checked': checked}
-    store(path, result)
+    return keep(history, day, {'analyzed_at': now.isoformat(), **draft, 'sites': [*before['sites'], *draft['sites']],
+                               'points': [*before['points'], *rows], 'checked': {**before['checked'], **checked}})
+
+
+def keep(history, day, record):
+    """分析を終えたと言えるのは、読む件数が足り、読めた全ページに両AIの判断がそろったか、分析し直してもそろわないと確かめた日だけ。"""
+    result = {'date': day.isoformat(), **record, 'counts': counts(record)}
+    result['complete'] = enough(result) and all(site.get('rejudged') for site in unjudged(result))
+    store(folder(history) / f'{day.isoformat()}.json', result)
     return result
 
 
 def summary(history, day):
     """管理画面へ渡す分。最新の分析と、反映点のいまの状態。"""
-    latest = next(iter(reversed(records(history, day))), {})
+    found = records(history, day)
+    # 1件も読めていない日は、最後に読めた日の分析を示し続ける。
+    latest = next((row for row in reversed(found) if row['sites']), found[-1] if found else {})
     if not latest:
         return {}
     urls = {(row['date'], site['id']): site['url'] for row in records(history, day) for site in row['sites']}
@@ -268,6 +437,7 @@ def summary(history, day):
               'sites': [urls[point['date'], identifier] for identifier in point['sites'] if (point['date'], identifier) in urls]}
              for point in reversed(points(history, day))]
     return {'date': latest['date'], 'analyzed_at': latest['analyzed_at'], 'sites': latest['sites'], 'unread': latest['unread'],
+            'complete': finished(latest), 'shortage': shortage(latest), 'unjudged': doubt(latest), 'counts': latest.get('counts'),
             'open': [point for point in known if point['state'] in OPEN],
             'closed': [point for point in known if point['state'] not in OPEN][:SHOWN_CLOSED],
             'dropped': [{key: row[key] for key in ('path', 'change', 'state', 'reviewers')} for row in latest['points'] if row['state'] in ('unfit', 'disputed')]}

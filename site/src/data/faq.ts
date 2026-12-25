@@ -1,6 +1,7 @@
 import type { EvidenceId, EvidenceSource } from './evidence'
 import { articlePath, articles } from './articles'
-import { formatYen, priceUnitLabels, sharedMinimumMonths, site } from '../lib/site-data'
+import { addFaqSupplements } from '../lib/faq-supplements'
+import { formatYen, pageOverrides, priceUnitLabels, sharedMinimumMonths, site } from '../lib/site-data'
 import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
@@ -1238,6 +1239,8 @@ for (const article of articles) {
     }],
   }
 }
+
+export const supplementedQuestions = addFaqSupplements(faqGroups, pageOverrides)
 
 export function getFaqGroup(path: string) {
   return faqGroups[path]

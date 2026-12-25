@@ -1,6 +1,6 @@
 """指名質問のサービス説明を、公開ページと事業情報に照合する日次評価。"""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import json
 import re
@@ -64,6 +64,37 @@ CITED_PROMPT = '''AIの回答が付け加えた説明を、その回答が示し
 項目ごとに、finding が確認できないとした説明をすべて取り上げ、別々の事実を1件ずつの claims に分ける。answer_quote は回答にある連続した文字列をそのまま写す。
 原文に同じ意味の記載があれば supported とし、source_url と、根拠になる原文の連続した文字列（8文字以上）を source_quote にそのまま写す。数字を含む説明は、同じ数字が source_quote にも含まれる範囲で answer_quote を短く選ぶ。原文と食い違えば contradicted とし、食い違う原文を source_quote に写す。どの原文にも記載がなければ not_found とし、source_url と source_quote は空にする。
 推測で補わず、似た言葉があるだけで supported にしない。reason に判断の理由を日本語で書く。入力の全項目を、observation_id と field をそのまま使って一度ずつ出力する。'''
+
+
+# 回答の評価と出典の照合は、両方のAIが同じ資料で別々に行い、一致した項目だけを確定する。
+REVIEWERS = {'codex': 'Codex', 'claude': 'Claude Code'}
+
+
+def both_valid(answers, valid):
+    """両方のAIの結果がそろい、どちらも引用と根拠の検査を通ったときだけ真。"""
+    return isinstance(answers, dict) and all(name in answers and valid(answers[name]) for name in REVIEWERS)
+
+
+def agreed_checks(answers):
+    """項目ごとに両者の判定を比べる。回答の判定か、公式ページの不足の判定が分かれた項目は未確認にとどめる。"""
+    found = {name: {(row['observation_id'], check['field']): check for row in answers[name]['results'] for check in row['checks']} for name in REVIEWERS}
+    def agreed(key):
+        first, second = (found[name][key] for name in REVIEWERS)
+        place = lambda check: (check['public_status'], check['path'] if check['public_status'] == 'gap' else '')
+        if first['status'] == second['status'] and (first['status'] == 'correct' or place(first) == place(second)):
+            return first
+        return {**first, 'status': 'unconfirmed', 'public_status': 'unconfirmed', 'public_quote': '', 'improvement': '',
+                'reason': '両AIの判断が分かれたため未確認。' + '／'.join(f'{REVIEWERS[name]}：{found[name][key]["reason"]}' for name in REVIEWERS)}
+    return [{**row, 'checks': [agreed((row['observation_id'], check['field'])) for check in row['checks']]} for row in answers['codex']['results']]
+
+
+def agreed_claims(answers):
+    """出典との照合結果。裏付けの有無が両者で分かれた項目には印を付け、照合済みに数えない。"""
+    def outcome(row):
+        results = {claim['result'] for claim in row['claims']}
+        return next((result for result in ('contradicted', 'not_found') if result in results), 'supported')
+    second = {(row['observation_id'], row['field']): outcome(row) for row in answers['claude']['results']}
+    return [row if outcome(row) == second[row['observation_id'], row['field']] else {**row, 'disputed': True} for row in answers['codex']['results']]
 
 
 def normalized(text):
@@ -188,6 +219,41 @@ def reviewed_reports(history, day):
             reports.append(archived)
     reports.sort(key=lambda report: report.get('reviewed_at') or '')
     return [report for report in (*reports, current) if report.get('status') == 'reviewed']
+
+
+def waiting_days(history, day, days):
+    """評価が失敗か判断待ちで残る日と、その記録。長く試していない順に返す。回答のすべてを、同じ基準の別の評価で判断した日は含めない。"""
+    span, judged = [day - timedelta(days=offset) for offset in range(days, -1, -1)], set()
+    for past in span:
+        try:
+            judged.update((report.get('basis_version'), entry['observation_id']) for report in reviewed_reports(history, past) for entry in report['rows'])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    waiting = [(past, report) for past in span if (report := read_report(history, past)).get('status') == 'pending'
+               and not (report.get('observation_ids') and {(report.get('basis_version'), row) for row in report['observation_ids']} <= judged)]
+    return sorted(waiting, key=lambda row: (row[1].get('attempted_at') or '', row[0]))
+
+
+def late_reviews(history, day, root):
+    """過ぎた日の回答を、その日の後に評価し直して確定した評価を、日付と一緒に評価した順で返す。改善候補と管理画面の両方が使う。
+    回答は、最初に確定した評価の1回だけに数える。今日の評価にある回答も除く。"""
+    from open_items import MISSED_DAYS
+    reports, result = [], []
+    for offset in range(MISSED_DAYS, 0, -1):
+        past = day - timedelta(days=offset)
+        try:
+            basis = basis_version(root)
+            reports += [(datetime.fromisoformat(report['reviewed_at']), past, report) for report in reviewed_reports(history, past)
+                        if report.get('basis_version') == basis]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    seen = {entry['observation_id'] for entry in current_report(history, day, root).get('rows', [])}
+    for reviewed, past, report in sorted(reports, key=lambda row: row[:2]):
+        rows = [entry for entry in report['rows'] if entry['observation_id'] not in seen]
+        seen.update(entry['observation_id'] for entry in rows)
+        if rows and reviewed.astimezone(JST).date() > past:
+            result.append((past, {**report, 'rows': rows}))
+    return result
 
 
 def pricing_facts(root):
@@ -370,7 +436,7 @@ def cited_source_checks(history, day, report):
         states = {identifier: [source['state'] for source in rows] for identifier, rows in sources.items()}
         return {(row['observation_id'], row['field']):
                 [{**claim, 'unread_sources': states[row['observation_id']].count('unavailable')} for claim in row['claims']]
-                for row in proof['results']
+                for row in proof['results'] if not row.get('disputed')
                 if all(claim['result'] != 'not_found' for claim in row['claims'])
                 or set(states[row['observation_id']]) <= {'read', 'unavailable'}}
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -437,11 +503,12 @@ def confirm_cited_sources(history, day, generator, *, fetch=fetch_text):
             work = folder / f'cited-evaluation-{version}'
             if work.exists():
                 work.rename(free_name(folder, work.name))
-            result = generator(work, CITED_PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), CITED_SCHEMA)
-            if not valid_cited_results(result, findings, inputs, sources):
-                raise ValueError('引用と原文の一致を確認できません')
+            answers = generator(work, CITED_PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), CITED_SCHEMA)
+            if not both_valid(answers, lambda result: valid_cited_results(result, findings, inputs, sources)):
+                raise ValueError('両AIの引用と原文の一致を確認できません')
             write_json(target, {'date': day.isoformat(), 'input_version': version, 'basis_version': report['basis_version'],
-                                'checked_at': datetime.now(JST).isoformat(), 'sources': sources, 'results': result['results']})
+                                'checked_at': datetime.now(JST).isoformat(), 'sources': sources,
+                                'reviewers': list(REVIEWERS), 'results': agreed_claims(answers)})
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, subprocess.SubprocessError) as error:
             print(f'出典の照合待ち：{type(error).__name__}')
 
@@ -456,7 +523,8 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     version = input_version(rows, root)
     basis = basis_version(root)
-    result = {'date': day.isoformat(), 'input_version': version, 'basis_version': basis, 'pricing_facts': pricing_facts(root), 'status': 'pending', 'observed': len(rows)}
+    result = {'date': day.isoformat(), 'input_version': version, 'basis_version': basis, 'pricing_facts': pricing_facts(root), 'status': 'pending', 'observed': len(rows),
+              'observation_ids': sorted(inputs), 'attempted_at': datetime.now(JST).isoformat()}
     stage = 'reference'
     try:
         reference = load_reference(root, origin)
@@ -467,7 +535,8 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
         input_path = path.parent / f'inputs-{version}.json'
         if not input_path.exists():
             write_json(input_path, rows)
-        if previous.get('status') == 'reviewed' and previous.get('input_version') == version and previous.get('basis_version') == basis:
+        if (previous.get('status') == 'reviewed' and previous.get('input_version') == version and previous.get('basis_version') == basis
+                and previous.get('reviewers') == list(REVIEWERS)):
             return previous
         write_json(path.parent / f'reference-{version}.json', reference)
         payload = {'reference': reference, 'observations': [{key: row[key] for key in ('observation_id', 'provider', 'question', 'answer', 'observed_at')} for row in rows]}
@@ -477,16 +546,16 @@ def review_day(root, history, origin, day, records, generator, *, load_reference
             # 失敗した試行が残っていても同じ入力を再評価できるよう、記録を消さずに退避する。
             folder.rename(free_name(path.parent, folder.name))
         evaluated = generator(folder, PROMPT + '\n' + json.dumps(payload, ensure_ascii=False), SCHEMA)
-        if basis_version(root) != basis or not valid_results(evaluated, rows, reference):
-            raise ValueError('評価結果の範囲・引用・根拠の一致を確認できません')
+        if basis_version(root) != basis or not both_valid(evaluated, lambda answer: valid_results(answer, rows, reference)):
+            raise ValueError('両AIの評価結果の範囲・引用・根拠の一致を確認できません')
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         result['detail'] = ('公式サービスページの照合待ちです。公式本文を再取得して評価してください。'
                             if stage == 'reference' else '回答評価：' + ai_review_failure(error))
         write_json(path.parent / f'pending-{version}.json', result)
     else:
-        result.update(status='reviewed', detail='公式サービスページと回答を根拠照合しました。',
+        result.update(status='reviewed', detail='公式サービスページと回答を根拠照合しました。', reviewers=list(REVIEWERS),
                       rows=[{**row, 'provider': inputs[row['observation_id']]['provider'],
-                              'observed_at': inputs[row['observation_id']]['observed_at']} for row in evaluated['results']],
+                              'observed_at': inputs[row['observation_id']]['observed_at']} for row in agreed_checks(evaluated)],
                       reviewed_at=datetime.now(JST).isoformat())
     # 事業情報が変わった場合や再評価が失敗した場合も、旧判定の証拠は保全する。
     previous_version = previous.get('input_version')
@@ -518,6 +587,9 @@ def summary(history, day, root):
     report = current_report(history, day, root)
     result = {key: report.get(key) for key in ('date', 'status', 'observed', 'reviewed_at', 'detail', 'basis_version', 'pricing_facts')}
     result['rows'] = summary_rows(history, day, report)
+    # 過ぎた日の回答の評価は、今日の集計に混ぜず、日付ごとに分けて示す。
+    result['late_reviews'] = [{'date': past.isoformat(), **{key: late.get(key) for key in ('reviewed_at', 'pricing_facts')},
+                               'rows': summary_rows(history, past, late)} for past, late in late_reviews(history, day, root)]
     if report.get('status') != 'pending' or not report.get('basis_version'):
         return result
     current_basis = basis_version(root)
@@ -541,10 +613,38 @@ def summary(history, day, root):
     return result
 
 
+def _handled(history):
+    """過ぎた日の回答の改善点を、その後に扱い終えたかを答える関数を返す。同じ施策の公開・見送り・不合格が、その判断に渡した説明不足（finding_ids）だけを終える。
+    渡した範囲の記録がない過去の判断は、判断より前に評価まで終わっていた説明不足だけを終えたとみなす。公開せずに終わった変更は数えない。"""
+    from connection_state import moment
+    from insights import recommendation_id
+    from open_items import improvement_records, published_records
+    live, concluded = published_records(history), []
+    for name, row in improvement_records(history).items():
+        if (at := moment(row.get('recorded_at'))) and (name in live or row.get('status') in ('skipped', 'rejected')):
+            concluded.append((row.get('recommendation_id'), at, row.get('finding_ids')))
+
+    def handled(candidate, finding, reviewed_at):
+        identifier, reviewed = recommendation_id(candidate), moment(reviewed_at)
+        return any(name == identifier and (reviewed is not None and at > reviewed if judged is None else finding in judged)
+                   for name, at, judged in concluded)
+    return handled
+
+
 def candidates(history, day, observations, root):
-    report = current_report(history, day, root)
-    if report.get('status') != 'reviewed':
-        return []
+    """今日の評価と、過ぎた日を後から評価し直した結果から、改善候補を作る。過ぎた日からは、公式ページの説明不足のうち、まだ扱っていないものだけを足す。"""
+    report, by_path = current_report(history, day, root), {}
+    if report.get('status') == 'reviewed':
+        _add_candidates(by_path, history, day, report, observations)
+    if late := late_reviews(history, day, root):
+        handled = _handled(history)
+        for past, report in reversed(late):
+            _add_candidates(by_path, history, past, report, observations, handled)
+    return list(by_path.values())
+
+
+def _add_candidates(by_path, history, day, report, observations, handled=None):
+    """1日の評価の指摘を、ページと目的ごとの候補へ足す。handled を渡すのは過ぎた日の評価で、観測は今日の観測より前に並べる。"""
     verified = verified_source_checks(history, day, report)
     observed = {row['quality']['observation_id']: row for row in observations if row['id'] == QUESTION_ID and row.get('quality')}
     # 日次定点に加えて、初回の手動実測の根拠を利用する。定点の観測予定・集計とは混在させない。
@@ -560,7 +660,7 @@ def candidates(history, day, observations, root):
                         'official_urls': [source['url'] for source in quality['source_urls'] if source['official']]})
         except (OSError, ValueError, TypeError, KeyError):
             pass
-    by_path = {}
+    added = {}
     for entry in report.get('rows', []):
         if entry['observation_id'] not in observed:
             continue
@@ -572,12 +672,19 @@ def candidates(history, day, observations, root):
                 continue
             path = check['path']
             purpose = 'brand-description' if check['public_status'] == 'gap' else 'brand-source-check'
-            candidate = by_path.setdefault((path, purpose), {'scope': 'aio', 'path': path, 'question_id': QUESTION_ID,
+            candidate = {'scope': 'aio', 'path': path, 'question_id': QUESTION_ID,
                 'purpose': purpose, 'reason': '指名回答の説明不足・誤りを公式情報と照合',
-                'observations': [], 'brand_description_findings': [], 'combined': {}})
+                'observations': [], 'brand_description_findings': [], 'finding_ids': [], 'combined': {}}
+            finding = {'observation_id': entry['observation_id'], 'basis_version': report.get('basis_version'), 'field': check['field']}
+            if handled and (purpose != 'brand-description' or handled(candidate, finding, report.get('reviewed_at'))):
+                continue
+            candidate = by_path.setdefault((path, purpose), candidate)
             candidate['brand_description_findings'].append(check)
-            if not any(item['provider'] == row['provider'] for item in candidate['observations']):
-                candidate['observations'].append({'provider': row['provider'], 'question': row['query'], 'question_id': QUESTION_ID,
+            candidate['finding_ids'].append(finding)
+            found = added.setdefault((path, purpose), [])
+            if not any(item['provider'] == row['provider'] for item in found):
+                found.append({'provider': row['provider'], 'question': row['query'], 'question_id': QUESTION_ID,
                     'observed_on': row['date'], 'answer': row['answer'], 'official_urls': row['official_urls'],
                     'target_cited': any(urlsplit(url).path.rstrip('/') == path.rstrip('/') for url in row['official_urls']), 'quality': row['quality']})
-    return list(by_path.values())
+    for key, found in added.items():
+        by_path[key]['observations'][:0] = found

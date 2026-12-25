@@ -36,6 +36,11 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
     { ...event, startAt: future, endAt: futureEnd },
   ]
   await writeFile(eventsPath, JSON.stringify(eventSnapshot))
+  const supplement = '検証専用の補足として、進める順番を一緒に決めます。'
+  const overridesPath = join(fixture, 'src/data/seo-overrides.json')
+  const overrides = JSON.parse(await readFile(overridesPath, 'utf8'))
+  overrides['/services/'] = { ...overrides['/services/'], faq: { 'combining-services': supplement } }
+  await writeFile(overridesPath, JSON.stringify(overrides))
   await promisify(execFile)(process.execPath, [join(root, 'node_modules/astro/bin/astro.mjs'), 'build'], {
     cwd: fixture,
     env: { ...process.env, SENPAI_SITE_ORIGIN: 'https://senpai-lab.com' },
@@ -89,6 +94,14 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
     assert.ok(question, faq)
     for (const time of seconds) assert.ok(question.includes(`https://youtu.be/${video}?openExternalBrowser=1&amp;t=${time}s`), `${faq}: ${time}`)
   }
+  // 既存FAQの補足は、対象の回答の表示・構造化データ・llms.txt に同じ文で出る。
+  const supplemented = services.match(/<details[^>]*id="faq-combining-services"[\s\S]*?<\/details>/)?.[0]
+  assert.ok(supplemented?.replace(/<[^>]*>/g, '').includes(supplement), '回答の表示')
+  const faqEntities = DomUtils.findAll(node => node.name === 'script' && node.attribs.type === 'application/ld+json', parseDocument(services).children)
+    .map(node => JSON.parse(node.children.map(child => child.data ?? '').join('')))
+    .filter(entity => entity['@type'] === 'FAQPage').flatMap(entity => entity.mainEntity)
+  assert.deepEqual(faqEntities.filter(entity => entity.acceptedAnswer.text.includes(supplement)).map(entity => entity['@id'].split('#')[1]), ['faq-combining-services'])
+  assert.ok((await readFile(join(fixture, 'dist/llms.txt'), 'utf8')).includes(supplement), 'llms.txt')
   const trainingRules = trainingPage.match(/<details[^>]*id="faq-group-training-rules"[\s\S]*?<\/details>/)?.[0]
   assert.ok(trainingRules?.includes('https://youtu.be/xNku461riB8?openExternalBrowser=1&amp;t=625s'))
   const workshop = await readFile(join(fixture, 'dist/works/akashi-ai-lab/index.html'), 'utf8')

@@ -9,7 +9,20 @@ const name = group => NAMES[group] ?? providerName(group);
 const unit = group => SEARCHES.includes(group) ? '語' : group === 'ai' ? '件' : '問';
 const at = row => `${Number(row.date.slice(5, 7))}月${Number(row.date.slice(8, 10))}日 ${row.slot}:00の回`;
 
-export const DECISIONS = { pending: '比較・利用条件待ち', updated: '反映済み', skipped: '変更見送り', rejected: '評価不合格', failed: '実行失敗', running: '実行中' };
+const DECISIONS = { pending: ['warning', '比較・利用条件待ち'], skipped: ['neutral', '変更見送り'], rejected: ['neutral', '評価不合格'], failed: ['critical', '実行失敗'], running: ['neutral', '実行中'] };
+const PUBLICATION = { verified: 'good', withdrawn: 'neutral' };
+
+// 公開の進み具合は集計側の判定（publication）をそのまま使う。本番で確かめた記録が届いていなければ、公開待ちとする。
+export function publication(row) {
+  if (row?.status !== 'updated') return null;
+  return row.publication ?? (row.publication_verified_at ? { state: 'verified', label: '本番確認済み', verified_at: row.publication_verified_at } : { state: 'waiting', label: '公開待ち' });
+}
+
+// 判断の結果の色と表示名。変更した場合は、公開の進み具合を結果とする。どの画面もこの関数を使う。
+export function decision(row) {
+  const published = publication(row);
+  return published ? [PUBLICATION[published.state] ?? 'warning', published.label] : Object.hasOwn(DECISIONS, row?.status ?? '') ? DECISIONS[row.status] : null;
+}
 
 const pick = (cycle, groups) => groups.map(group => list(cycle?.current_results).find(row => row.group === group)).filter(Boolean);
 
@@ -54,10 +67,9 @@ export function nextSearch(cycle, now = Date.now()) {
 
 export function resultFacts(cycle, owner = null, now = Date.now()) {
   const row = (label, html) => html ? `<div><dt>${label}</dt><dd>${html}</dd></div>` : '';
-  const decided = list(cycle?.round_evaluations).filter(item => Object.hasOwn(DECISIONS, item.status ?? ''))
+  const decided = list(cycle?.round_evaluations).filter(decision)
     .sort((a, b) => `${b.date ?? ''}`.localeCompare(`${a.date ?? ''}`) || (b.slot ?? 0) - (a.slot ?? 0))[0];
-  const kind = { updated: 'good', failed: 'warning' }[decided?.status] ?? 'neutral';
-  const changed = decided ? `${badge(kind, DECISIONS[decided.status])} ${decided.date && finite(decided.slot) ? `${escape(at(decided))} ` : ''}<a href="/admin/analytics/?view=search#improvement-cycle">理由と方針を見る →</a>` : '';
+  const changed = decided ? `${badge(...decision(decided))} ${decided.date && finite(decided.slot) ? `${escape(at(decided))} ` : ''}<a href="/admin/analytics/?view=search#improvement-cycle">理由と方針を見る →</a>` : '';
   const html = row('サイトの変更', changed) + row('次にすること', decided && list(decided.policy).length ? escape(decided.policy[0]) : '') + row('次の検索', cycle?.date ? escape(nextSearch(cycle, now)) : '') + row('本人の操作', owner);
   return html ? `<dl class="result-next">${html}</dl>` : '';
 }

@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
+import open_items
 from admin_analytics import sync
 
 
@@ -35,7 +36,25 @@ class SyncTest(unittest.TestCase):
 
     def run_sync(self, **kwargs):
         return sync(self.config, self.root, kwargs.get('origin', self.settings['origin']),
-                    datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False, kwargs.get('insights'))
+                    datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False,
+                    kwargs.get('insights', {'origin': self.settings['origin'], 'trend': {}}))
+
+    def recorded(self):
+        return open_items.latest_sync(self.root / 'knowledge/local').get('status')
+
+    @patch('admin_analytics.urlopen')
+    def test_failed_analysis_keeps_the_last_screen_and_is_recorded_for_retry(self, opened):
+        self.save_config()
+        self.assertFalse(self.run_sync(insights=None))
+        opened.assert_not_called()
+        self.assertEqual(self.recorded(), '失敗')
+        opened.side_effect = URLError('offline')
+        self.assertFalse(self.run_sync())
+        self.assertEqual(self.recorded(), '失敗')
+        opened.side_effect = None
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        self.assertTrue(self.run_sync())
+        self.assertEqual(self.recorded(), '成功')
 
     @patch('admin_analytics.urlopen')
     def test_ga4_comparison_exclusions_are_synced(self, opened):
@@ -78,9 +97,20 @@ class SyncTest(unittest.TestCase):
         opened.assert_not_called()
 
     @patch('admin_analytics.urlopen')
-    def test_optional_config(self, opened):
+    def test_unset_destination_is_left_open_for_the_owner(self, opened):
         self.assertIsNone(self.run_sync())
         opened.assert_not_called()
+        saved = open_items.latest_sync(self.root / 'knowledge/local')
+        self.assertEqual((saved['status'], saved['reason']), ('失敗', 'unset'))
+
+    @patch('admin_analytics.urlopen')
+    def test_a_round_whose_ledger_was_not_updated_is_sent_but_not_a_success(self, opened):
+        self.save_config()
+        opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":true}')
+        self.assertFalse(sync(self.config, self.root, self.settings['origin'], datetime(2026, 12, 19, tzinfo=timezone.utc), self.analysis, ['GA4'], False,
+                              {'origin': self.settings['origin'], 'trend': {}}, progressed=False))
+        opened.assert_called_once()
+        self.assertEqual(self.recorded(), '失敗')
 
     @patch('d1_history_sync.sync_history')
     @patch('admin_analytics.urlopen')
@@ -121,8 +151,7 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(request.full_url.endswith('/values/latest'))
         self.assertEqual(request.get_header('Authorization'), 'Bearer test-value')
         snapshot = json.loads(request.data)
-        self.assertEqual(snapshot['version'], 1)
-        self.assertNotIn('trend', snapshot)
+        self.assertEqual(snapshot['version'], 3)
         self.assertEqual(snapshot['configured'], ['GA4'])
         self.assertEqual(snapshot['scopes']['ga4']['current'], {
             'views': 1, 'destination_status': 'unregistered_or_unavailable',
@@ -166,6 +195,7 @@ class SyncTest(unittest.TestCase):
         opened.side_effect = None
         opened.return_value.__enter__.return_value = io.BytesIO(b'{"success":false}')
         self.assertFalse(self.run_sync())
+        self.assertEqual(opened.call_count, 2)
         self.token.write_text('')
         self.assertFalse(self.run_sync())
         self.token.write_text('one\ntwo')

@@ -32,13 +32,31 @@ def load_sync_credentials(config_path, root, origin):
     return config, token
 
 
-def sync(config_path, root, origin, now, analysis, configured, collection_failed, insights=None):
+def sync(config_path, root, origin, now, analysis, configured, collection_failed, insights=None, *, history=None, progressed=True):
     """未設定なら None、成功時 True、失敗時 False。実績や資格情報はログに出さない。
 
-    insights（tools/growth/insights.py の統合結果）があれば、全日推移・集計履歴情報を含む version 3 を送る。
+    insights（tools/growth/insights.py の統合結果）がない回は送らず、画面の前回の表示を保つ。
+    progressed は未完了の台帳を更新できたか。できなかった回は、集計を送っても成功とはしない。
+    送る前に未同期と記録する。止まった回・失敗・未設定は open_items.record_sync に残り、次の定期処理が同期だけをやり直す。
     """
+    from open_items import record_sync
+    history = history or root / 'knowledge/local'
     if not config_path.exists():
+        print('管理画面の同期先が未設定のため、同期は終わっていません。', flush=True)
+        record_sync(history, now, False, reason='unset')
         return None
+    record_sync(history, now, False)
+    if insights:
+        synced = _send(config_path, root, origin, now, analysis, configured, collection_failed, insights) and progressed
+    else:
+        print('施策の統合に失敗したため、管理者画面の前回の表示を保ちます。', flush=True)
+        synced = False
+    if synced:
+        record_sync(history, now, True)
+    return synced
+
+
+def _send(config_path, root, origin, now, analysis, configured, collection_failed, insights):
     try:
         if analysis['origin'] != origin:
             raise ValueError('対象ドメイン不一致')
@@ -46,7 +64,7 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
         account, namespace = config['account_id'], config['namespace_id']
         # 既存の集計済み比較値だけを送信し、日次の生ファイルや認証情報は含めない。
         snapshot = {
-            'version': 3 if insights else 1, 'origin': origin, 'updated_at': now.isoformat(),
+            'version': 3, 'origin': origin, 'updated_at': now.isoformat(),
             'configured': configured, 'collection_failed': bool(collection_failed),
             'scopes': {},
         }
@@ -76,25 +94,23 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
                         metrics.setdefault('click_destinations', None)
                         metrics.setdefault('click_destination_days', 0)
         snapshot['traffic'] = analysis.get('traffic', [])
-        if insights:
-            if insights['origin'] != origin:
-                raise ValueError('対象ドメイン不一致')
-            # 日次推移と施策・記録の要約だけを送る。第三者AIの回答本文や一次情報の本文は含めない。
-            snapshot['trend'] = insights['trend']
-            snapshot['insights'] = {key: insights[key] for key in INSIGHT_KEYS if key in insights}
+        if insights['origin'] != origin:
+            raise ValueError('対象ドメイン不一致')
+        # 日次推移と施策・記録の要約だけを送る。第三者AIの回答本文や一次情報の本文は含めない。
+        snapshot['trend'] = insights['trend']
+        snapshot['insights'] = {key: insights[key] for key in INSIGHT_KEYS if key in insights}
         # D1には非公開SQLiteの匿名集計・期間分析・監視状態を履歴として同期する。
         # KVは画面の最新スナップショットを提供する。
         if config.get('history_database_id'):
             from d1_history_sync import sync_history
-            if insights:
-                from review_events import record_events
-                try:
-                    record_events(root / 'knowledge/local', insights, now.date().isoformat())
-                except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
-                    snapshot['review_state'] = 'unavailable'
-                    print('確認待ちの新規保存に失敗しました。既存の集計同期を継続します。', flush=True)
+            from review_events import record_events
+            try:
+                record_events(root / 'knowledge/local', insights, now.date().isoformat())
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+                snapshot['review_state'] = 'unavailable'
+                print('確認待ちの新規保存に失敗しました。既存の集計同期を継続します。', flush=True)
             sync_history(root / 'knowledge/local', account, config['history_database_id'], token, urlopen)
-            if insights and isinstance(snapshot['insights'].get('history', {}).get('database'), dict):
+            if isinstance(snapshot['insights'].get('history', {}).get('database'), dict):
                 snapshot['insights']['history'] = {**snapshot['insights']['history'], 'database': {**snapshot['insights']['history']['database'], 'd1_status': '同期済み'}}
         body = json.dumps(snapshot, ensure_ascii=False, allow_nan=False).encode('utf-8')
         if len(body) > 5_000_000:

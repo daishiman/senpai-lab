@@ -115,7 +115,7 @@ test('検索とAIモードはシークレットの窓、AIの4媒体は通常タ
   assert.doesNotMatch(worker, /chrome\.cookies/);
 });
 
-test('決めたログイン状態を確認できない画面には質問を送らず、途中で変わった回答も採用しない', async () => {
+test('媒体の条件と違うログイン状態の画面には質問を送らず、途中で変わった回答も採用しない', async () => {
   for (const [provider, signedOut, message] of [
     ...ACCOUNT_PROVIDERS.map(provider => [provider, true, SIGN_IN_REQUIRED]), ['google-ai-mode', false, SIGNED_OUT_UNCONFIRMED],
   ]) {
@@ -276,12 +276,13 @@ test('Bingは画面に見える題名つきの結果だけを読み、ログイ�
   const read = (header, rows, words = q) => page(url, `${header}<ol id="b_results">${rows}</ol>`)('bing', words);
   const shown = row('公式', 'https://senpai-lab.com/');
   const mixed = read(icon, `<li class="b_ad"><ul>${row('広告', 'https://ad.example/')}</ul></li>${row('', 'https://blank.example/')}${row('隠れた結果', 'https://hidden.example/', 'hidden')}${shown}`);
-  assert.deepEqual(mixed, {searchConfirmed: true, results: [{title: '公式', url: 'https://senpai-lab.com/'}], hidden: false, signedOut: true});
+  assert.deepEqual(mixed, {searchConfirmed: true, results: [{title: '公式', url: 'https://senpai-lab.com/'}], hidden: false, signedOut: true, loginState: 'signed-out'});
   // アカウント名が出ている画面と、ログインの表示がない画面は、未ログインとしない。
+  assert.equal(read(icon.replace('id="id_n">', 'id="id_n">利用者'), shown).loginState, 'signed-in');
   assert.equal(read(icon.replace('id="id_n">', 'id="id_n">利用者'), shown).signedOut, false);
-  assert.equal(read('', shown).signedOut, false);
+  assert.deepEqual([read('', shown).signedOut, read('', shown).loginState], [false, 'unconfirmed']);
   // 結果はあるのに見えていない画面は、0件とせず理由を分ける。
-  assert.deepEqual(read(icon, row('隠れた結果', 'https://hidden.example/', 'hidden')), {searchConfirmed: false, results: [], hidden: true, signedOut: true});
+  assert.deepEqual(read(icon, row('隠れた結果', 'https://hidden.example/', 'hidden')), {searchConfirmed: false, results: [], hidden: true, signedOut: true, loginState: 'signed-out'});
   assert.deepEqual(read(icon, shown, '別の検索語'), {});
 });
 
@@ -291,6 +292,9 @@ test('ChatGPTの現在の画面で回答、出典、生成中の表示を読み�
   const result = observe('answer', selectors['chatgpt-web']);
   assert.ok(result.text.startsWith(body));
   assert.deepEqual([result.searchVisible, result.generating, result.links], [true, false, ['https://example.com/a']]);
+  // アカウントの表示を確かめられたかどうかは、採用した回答と一緒に残す。
+  assert.equal(result.loginState, 'unconfirmed');
+  assert.equal(page('https://chatgpt.com/c/1', `<div data-testid="accounts-profile-button">W</div>${turn('')}`)('answer', selectors['chatgpt-web']).loginState, 'signed-in');
   assert.equal(page('https://chatgpt.com/c/1', turn('<button aria-label="停止"></button>'))('answer', selectors['chatgpt-web']).generating, true);
 });
 
@@ -312,16 +316,16 @@ test('Geminiは回答内で表示演出を待つ本文と引用だけを読み�
   assert.equal(page('https://chatgpt.com/c/1', `<div data-markdown-text-style="assistant-message">見える文<p class="pending">${body}</p></div>`)('answer', selectors['chatgpt-web']).text, '見える文');
 });
 
-test('ログインの案内が見え、アカウントの表示がない画面だけを未ログインとする', () => {
+test('ログイン済み・未ログイン・確認できない画面を、目印だけで分ける', () => {
   const login = '<button>ログイン</button>';
   const url = 'https://chatgpt.com/';
   for (const [html, expected] of [
-    [login, true], ['<a href="/x">Log in</a>', true], ['<a aria-label="ログイン" href="/x"></a>', true],
-    ['', false], ['<button hidden>ログイン</button>', false], ['<p>ログイン</p>', false], ['<button>ログイン方法を見る</button>', false],
-    [`${login}<a href="/x" aria-label="Google アカウント: work@example.com">W</a>`, false],
-    [`${login}<button aria-label="プロフィール メニューを開く">W</button>`, false],
-    [`${login}<div data-testid="accounts-profile-button">W</div>`, false],
-  ]) assert.deepEqual(page(url, html)('session'), {signedOut: expected, ready: false}, html);
+    [login, 'signed-out'], ['<a href="/x">Log in</a>', 'signed-out'], ['<a aria-label="ログイン" href="/x"></a>', 'signed-out'],
+    ['', 'unconfirmed'], ['<button hidden>ログイン</button>', 'unconfirmed'], ['<p>ログイン</p>', 'unconfirmed'], ['<button>ログイン方法を見る</button>', 'unconfirmed'],
+    [`${login}<a href="/x" aria-label="Google アカウント: work@example.com">W</a>`, 'signed-in'],
+    [`${login}<button aria-label="プロフィール メニューを開く">W</button>`, 'signed-in'],
+    [`${login}<div data-testid="accounts-profile-button">W</div>`, 'signed-in'],
+  ]) assert.deepEqual(page(url, html)('session'), {signedOut: expected === 'signed-out', loginState: expected, ready: false}, html);
   for (const path of ['login', 'auth/login', 'signin']) {
     assert.equal(page(`https://chatgpt.com/${path}`, login)('session').error, SIGN_IN_REQUIRED);
     assert.match(page(`https://www.google.com/${path}`, login)('session').error, /ログインを求められた/);
@@ -332,7 +336,7 @@ test('ログインの案内が見え、アカウントの表示がない画面�
 
 test('入力欄の有無を伝え、ログインの案内が出た画面では入力も送信もしない', () => {
   const html = '<textarea></textarea><button aria-label="送信">送信</button>';
-  assert.deepEqual(page('https://claude.ai/new', html)('session'), {signedOut: false, ready: true});
+  assert.deepEqual(page('https://claude.ai/new', html)('session'), {signedOut: false, loginState: 'unconfirmed', ready: true});
   const observe = page('https://claude.ai/new', `<button>ログイン</button>${html}`);
   for (const operation of ['input', 'send']) assert.deepEqual(observe(operation, '質問'), {error: SIGN_IN_REQUIRED});
 });
@@ -457,6 +461,10 @@ test('東京の座標は検索ページの位置の問い合わせだけに返�
 test('未ログインの検索結果は、中継URLを開かず表示されたサイト名を渡す', () => {
   const html = '<main><button>ログイン</button><div id="search"><div><a href="https://www.google.com/goto?url=A"><h3>公式</h3><cite>https://senpai-lab.com<span> › 支援内容</span></cite></a></div><div><a href="https://www.google.com/goto?url=B"><h3>表示なし</h3></a></div><div><a href="https://www.google.com/goto?url=C"><h3><span>投稿</span></h3><div><span>Instagram</span><cite><span>高評価 2 件 · 10 か月前</span></cite></div></a></div></div></main>';
   const found = page('https://www.google.com/search?q=x&hl=ja&gl=jp&pws=0', html)('google-signed-out');
+  assert.deepEqual([found.signedOut, found.loginState], [true, 'signed-out']);
+  // ログイン済みと分かった画面も、確認できない画面も、検索結果を渡さない。
+  for (const [button, loginState] of [['<div data-testid="accounts-profile-button">W</div>', 'signed-in'], ['', 'unconfirmed']])
+    assert.deepEqual(page('https://www.google.com/search?q=x&hl=ja&gl=jp&pws=0', html.replace('<button>ログイン</button>', button))('google-signed-out'), {signedOut: false, loginState});
   assert.deepEqual(found.results, [
     {title: '公式', url: 'https://www.google.com/goto?url=A', site: 'https://senpai-lab.com › 支援内容'},
     {title: '表示なし', url: 'https://www.google.com/goto?url=B'},

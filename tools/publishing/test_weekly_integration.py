@@ -15,6 +15,8 @@ import publish_data as publishing
 import refresh
 import weekly_readings as weekly
 
+# 外部の実行を止めた試験の中で、一時フォルダのGitだけを実際に動かす。
+POPEN, RUN, CHECK_OUTPUT = subprocess.Popen, subprocess.run, subprocess.check_output
 
 class WeeklyIntegrationTest(unittest.TestCase):
     END = '2026-12-14'
@@ -87,7 +89,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
             (weekly, {'ROOT': self.repo, 'DATA': self.data, 'READINGS': self.readings,
                       'PRIVATE': self.private}),
             (publishing, {'ROOT': self.repo, 'PRIVATE': self.private}),
-            (refresh, {'SITE_CONFIG': self.data / 'site.json'}),
+            (refresh, {'SITE_CONFIG': self.data / 'site.json', 'VIDEO_THUMBNAILS': self.data.parent / 'assets/youtube'}),
         ):
             stack.enter_context(patch.multiple(module, **values))
         # 未定義の外部呼び出しは即座に失敗させる。
@@ -97,6 +99,8 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.allowance = stack.enter_context(patch.object(weekly, 'included_allowance', return_value=(True, '利用可')))
         self.ai = stack.enter_context(patch.object(weekly, 'codex_run', side_effect=self.model_result))
         self.source_review = stack.enter_context(patch.object(weekly, 'review_section_sources', return_value=True))
+        self.second = stack.enter_context(patch('search_cycle.daily_ai_json', side_effect=self.claude_result))
+        self.second_review = self.review
         self.interview_auto_answer = True
         owner_request = weekly.owner_interview.request
 
@@ -204,6 +208,13 @@ class WeeklyIntegrationTest(unittest.TestCase):
             result = self.review
         self.write_json(output, result)
         return True
+
+    def claude_result(self, folder, prompt, schema, config, *, provider):
+        """原稿の独立評価。見送りの判断を受け取る試験は、返す値を個別に差し替える。"""
+        self.assertEqual((folder.name, provider, config), ('second-review', 'claude', {'subscription_only': True}))
+        # 2つのAIへ、同じ指示・資料・形式を渡す。
+        self.assertEqual((prompt, schema), (self.ai.call_args.args[1], self.read_json(self.run_dir / 'review/schema.json')))
+        return self.second_review
 
     def build_command(self, command, **kwargs):
         self.assertEqual(kwargs['cwd'], self.repo)
@@ -406,7 +417,8 @@ class WeeklyIntegrationTest(unittest.TestCase):
     def test_allowance_denied_before_attempt(self):
         self.allowance.return_value = (False, '利用枠不足')
         self.assertEqual(self.run_weekly(), 0)
-        self.assertEqual(self.assert_status('pending')['detail'], '利用枠不足')
+        saved = self.assert_status('pending')
+        self.assertEqual((saved['detail'], saved['pending_reason']), ('利用枠不足', weekly.AI_WAIT))
         self.assertFalse((self.run_dir / 'attempt.json').exists())
         self.ai.assert_not_called()
         self.assert_no_publish()
@@ -501,6 +513,76 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual({row['publishedAt'] for row in published['sources']}, {'2026-12-06T15:00:00+00:00'})
         self.assertEqual(self.read_json(self.run_dir / 'draft/result.json'), self.draft)
 
+    def test_approved_draft_goes_through_to_the_verified_article_page(self):
+        """本人が許可した原稿を、両AIの評価・出典照合・承認の照合・統合・本番の照合まで、実際のGitで通す。"""
+        import importlib.util
+        import improve
+        import open_items
+        import release
+        import search_cycle
+        spec = importlib.util.spec_from_file_location('scheduled_reading', Path(__file__).with_name('run-weekly-scheduled.py'))
+        scheduled = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scheduled)
+        history, origin = self.repo / 'knowledge/local', scheduled.ORIGIN
+
+        def git(*args):
+            with patch.multiple(subprocess, Popen=POPEN, run=RUN):
+                return CHECK_OUTPUT(['git', *args], cwd=self.repo, text=True).rstrip()
+        (self.repo / '.gitignore').write_text('knowledge/local/\nsite/dist/\n')
+        self.approve_draft()
+        for args in (('init', '-q', '-b', 'main'), ('config', 'user.name', 'Test'), ('config', 'user.email', 'test@example.com'), ('add', '.'), ('commit', '-qm', 'Base')):
+            git(*args)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual([call.args[2].parent.name for call in self.ai.call_args_list], ['review'])
+        self.assertEqual(self.second.call_args.args[0].name, 'second-review')
+        self.source_review.assert_called_once()
+        key = f'draft:{self.request_id[:12]}'
+        sent = []
+
+        def command(*args, **kwargs):
+            if args[0] in ('node', 'gh') or args[1] in ('remote', 'ls-remote'):
+                sent.append(args[1:3])
+                return answer(args)
+            return git(*args[1:])
+
+        def answer(args):
+            if args[0] == 'node':
+                return 'fingerprint'
+            if args[1] == 'remote':
+                return f'git@github.com:{release.REPO}.git'
+            if args[1] == 'ls-remote':
+                return f'{git("rev-parse", "main")}\trefs/heads/main'
+            merged = ('pr', 'merge') in sent
+            return {'create': 'https://github.com/daishiman/senpai-lab/pull/99', 'view': json.dumps({
+                'state': 'MERGED' if merged else 'OPEN', 'headRefOid': git('rev-parse', 'feat/weekly-2026-12-27'), 'headRefName': 'feat/weekly-2026-12-27', 'baseRefName': 'main',
+                'files': [{'path': release.READINGS_FILE}], 'mergedAt': datetime.now(weekly.JST).isoformat() if merged else None})}.get(args[2], '')
+
+        def run(args, **kwargs):
+            if 'push' in args:
+                return sent.append(('git', 'push'))
+            return git(*args[1:])
+        row, = self.read_json(self.readings)
+        page = (f'<main><h1>{row["title"]}</h1><p class="reading-lede">{row["description"]}</p><p class="reading-core"><span>この記事で伝えたいこと</span><span class="phrase-text">{row["coreMessage"]}</span></p>'
+                + ''.join(f'<section data-interest-section="article_part_{index}"><h2>{part["title"]}</h2><p>{"".join(part["paragraphs"])}</p></section>' for index, part in enumerate(row['sections'], 1)) + '</main>')
+        path = history / 'releases/2026-12-27.json'
+        path.parent.mkdir()
+        with patch.multiple(release, ROOT=self.repo, HISTORY=history, deployment_ready=lambda origin: True, command=command), \
+                patch.multiple(scheduled, ROOT=self.repo, PRIVATE=self.private, command=command, committed=lambda revision, file: git('show', f'{revision}:{file}')), \
+                patch.object(scheduled, 'synchronize'), patch.object(scheduled, 'monotonic', side_effect=range(0, 10**6, 10**4)), patch.object(subprocess, 'run', side_effect=run), \
+                patch.object(search_cycle, 'sync_dashboard', return_value=({}, True)), patch.object(improve, 'fetch', return_value=(page.encode(), 'text/html', [])):
+            release.release(True, origin, weekly.date(2026, 12, 27))
+            record = self.read_json(path)
+            self.assertEqual(record['status'], 'submitted')
+            self.assertEqual(record['interview_authorizations'][release.READINGS_FILE]['interview_id'], self.request_id)
+            item = open_items.collect(history, weekly.datetime.now(weekly.JST))[0][key]
+            self.assertEqual((item['title'], item['owner'], item['reason_code']), (f'読みもの（{self.END}）の公開', 'auto', 'submitted'))
+            self.assertEqual(scheduled.resume_readings([path], weekly.date(2026, 12, 27)), [])
+        record = self.read_json(path)
+        self.assertEqual((record['status'], bool(record['verified_at'])), ('published', True))
+        self.assertLess(sent.index(('git', 'push')), sent.index(('pr', 'merge')))
+        items = open_items.collect(history, weekly.datetime.now(weekly.JST))[0]
+        self.assertFalse([name for name in items if name.startswith(('draft:', 'release:', 'reading:'))])
+
     def test_approved_draft_survives_the_next_period_and_changed_sources(self):
         self.approve_draft()
         self.note_page = self.note_page.replace(self.QUOTE, '公開後に追記した文です。' + self.QUOTE, 1)
@@ -532,12 +614,339 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.source_review.side_effect = weekly.AIReviewUnavailable('照合が終わっていない')
         with patch.object(weekly.article_queue, 'article_period', return_value=(weekly.date(2026, 12, 7), weekly.date(2026, 12, 14))):
             for count in range(1, weekly.article_queue.ATTEMPTS + 1):
-                self.assertEqual(self.run_weekly(), 1)
-                saved = self.assert_status('failed')
-                self.assertEqual((saved['attempts'], saved['interview_id']), (count, self.request_id))
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual((saved['attempts'], saved['interview_id'], saved['pending_reason']), (count, self.request_id, weekly.AI_WAIT))
+            self.assertIn('本人の確認へ回します', saved['detail'])
             self.assertEqual(self.run_weekly(), 0)
         self.assertEqual(self.source_review.call_count, weekly.article_queue.ATTEMPTS)
+        self.assertEqual(self.assert_status('pending'), saved)
         self.assert_no_publish()
+
+    def test_a_review_is_concluded_only_when_both_ai_agree(self):
+        failed = {**self.review, 'passed': False, 'reason': '根拠が足りない', 'checks': {**self.review['checks'], 'source_alignment': False}}
+        self.approve_draft()
+        for codex, claude, words in ((self.review, failed, 'Codexは合格: 評価結果／Claude Codeは不合格: 根拠が足りない'),
+                                     (failed, self.review, 'Codexは不合格: 根拠が足りない／Claude Codeは合格: 評価結果')):
+            with self.subTest(words=words):
+                self.review, self.second_review = codex, claude
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual(saved['pending_reason'], weekly.AI_WAIT)
+                self.assertIn(words, saved['detail'])
+                self.source_review.assert_not_called()
+                self.assert_no_publish()
+        self.review = self.second_review = failed
+        self.assertEqual(self.run_weekly(), 0)
+        saved = self.assert_status('rejected')
+        self.assertEqual(saved['reviewers'], {'codex': '根拠が足りない', 'claude': '根拠が足りない'})
+        self.assertFalse(saved['checks']['source_alignment'])
+        self.assert_no_publish()
+
+    def test_a_missing_or_malformed_opinion_is_not_a_conclusion(self):
+        self.approve_draft()
+        self.second.side_effect = weekly.AIReviewUnavailable('利用枠不足')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertIn('独立評価について、Claude Codeの判断を得られていません', self.assert_status('pending')['detail'])
+        self.second.side_effect, passing = self.claude_result, self.review
+        for review, second, words in ((passing, {'passed': False}, 'Claude Codeの判断を確認できません'), ({'passed': 'false', 'checks': {}}, passing, 'Codexの判断を確認できません')):
+            self.review, self.second_review = review, second
+            self.assertEqual(self.run_weekly(), 0)
+            self.assertIn(words, self.assert_status('pending')['detail'])
+        self.source_review.assert_not_called()
+        self.assert_no_publish()
+
+    def test_a_reading_stopped_between_its_two_records_is_not_evaluated_again(self):
+        self.approve_draft()
+        write, shared = weekly.write_json, self.repo / 'knowledge/local/readings' / self.END / 'status.json'
+
+        def stop(path, value):
+            if path == self.run_dir / 'status.json' and value['status'] == 'updated':
+                raise KeyboardInterrupt
+            write(path, value)
+        with patch.object(weekly, 'write_json', side_effect=stop), self.assertRaises(KeyboardInterrupt):
+            self.run_weekly()
+        # 公開の再開が照合する共有先には、検収した原稿の記録が残る。
+        self.assertEqual(self.read_json(shared)['output_version'], weekly.owner_interview.fingerprint(self.read_json(self.readings)))
+        self.assertIsNone(weekly.article_queue.waiting_draft(self.repo / 'knowledge/local', [], self.private))
+
+    def test_an_attempt_stopped_before_its_result_continues_in_the_next_round(self):
+        self.source_review.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_weekly()
+        self.assertEqual(self.standing(), weekly.article_queue.CONTINUE)
+        self.source_review.side_effect = None
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual(self.read_json(self.run_dir / 'attempt.json')['attempts'], 2)
+
+    def standing(self):
+        return weekly.article_queue.standing(self.repo / 'knowledge/local', self.END, self.private)
+
+    def ledger(self, day=19):
+        """台帳に残る、この編集期間の判断の1件。このMacだけの試行の記録は使わない。"""
+        import open_items
+        rows = open_items.collect(self.repo / 'knowledge/local', datetime(2026, 12, day, 9, tzinfo=weekly.JST))[0]
+        return rows.get(f'reading:{self.END}')
+
+    def next_period(self, day=25):
+        """次の編集期間に入った日に、次に扱う期間の終了日。なければ None。"""
+        local = self.repo / 'knowledge/local'
+        ends = weekly.article_queue.unfinished(weekly.date(2026, 12, day), local, self.read_json(self.readings), self.private)
+        return ends[0].isoformat() if ends else None
+
+    def approve_scope(self, confirmation='掲載範囲だけを確認'):
+        """原稿を添えず、サービス・掲載先・出典の範囲だけを許可する。"""
+        request = weekly.owner_interview.list_requests(self.repo / 'knowledge/local')[0]
+        return weekly.owner_interview.record_answers(self.repo / 'knowledge/local', request['id'], {
+            'approved': True, 'confirmation': confirmation, 'public_answer_keys': ['intent'], 'answers': dict.fromkeys(request['questions'], '確認済み'),
+            'public_scope': {'service': self.draft['service'], 'article_target': None, 'sources': ['youtube:12345678901'], 'description': '掲載範囲'}})
+
+    def test_a_scope_approved_after_the_due_day_is_written_even_in_the_next_period(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        # 回答を待つ間は、自動では動かさず、本人確認の1件だけを示す。
+        self.assertEqual((self.standing(), self.ledger()), (weekly.article_queue.OWNER, None))
+        self.approve_scope()
+        self.assertEqual(self.ledger()['owner'], 'auto')
+        self.assertTrue(weekly.article_queue.work_due(weekly.date(2026, 12, 15), self.repo / 'knowledge/local', [], self.private))
+        self.assertEqual(self.next_period(), self.END)
+        with patch.object(weekly.article_queue, 'article_period', return_value=(weekly.date(2026, 12, 21), weekly.date(2026, 12, 24))), \
+                patch.object(weekly, 'article_period', return_value=(weekly.date(2026, 12, 7), weekly.date(2026, 12, 14))):
+            self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual((self.standing(), self.ledger()), (None, None))
+
+    def test_failed_sources_are_read_again_up_to_the_limit_and_an_approval_starts_over(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.approve_scope()
+        self.feed_open.side_effect = ValueError('公式フィード不一致')
+        for count in range(1, weekly.article_queue.ATTEMPTS + 1):
+            self.assertEqual(self.run_weekly(), 1)
+            last = count == weekly.article_queue.ATTEMPTS
+            self.assertEqual((self.assert_status('failed')['attempts'], self.ledger()['owner'], self.next_period() == self.END), (count, 'manual' if last else 'auto', not last))
+        self.assertIn('自動では続けません', self.ledger()['detail'])
+        self.approve_scope('取得できるようになったため、もう一度許可')
+        self.assertEqual((self.next_period(), self.ledger()['owner']), (self.END, 'auto'))
+        self.assertNotIn('自動では続けません', self.ledger()['detail'])
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual(self.assert_status('failed')['attempts'], 1)
+        self.feed_open.side_effect = self.open_feed
+        with patch.object(weekly.site_consistency, 'capture', side_effect=OSError('接続できません')):
+            self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual((self.assert_status('failed')['attempts'], self.next_period()), (2, self.END))
+        self.ai.assert_not_called()
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def test_a_missing_codex_answer_waits_and_continues_the_next_morning(self):
+        def broken(workspace, prompt, output, **kwargs):
+            output.write_text('{')
+            return True
+
+        def incomplete(workspace, prompt, output, **kwargs):
+            self.write_json(output, {'decision': 'publish'})
+            return True
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.approve_scope()
+        for number, failure in enumerate((TimeoutError('Codexの実行時間上限'), broken, incomplete), 1):
+            with self.subTest(failure=failure):
+                if number == 3:
+                    # 上限までの回数だけを数え直し、応答の形の崩れも同じ扱いになることを確かめる。
+                    self.write_json(self.run_dir / 'attempt.json', {**self.read_json(self.run_dir / 'attempt.json'), 'attempts': 1})
+                self.ai.side_effect = failure
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual((saved['pending_reason'], self.next_period(), self.ledger()['owner']), (weekly.AI_WAIT, self.END, 'auto'))
+        self.assert_no_publish()
+        self.ai.side_effect = self.model_result
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def test_pages_not_confirmed_before_publication_are_judged_again_up_to_the_limit(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.approve_scope()
+        changed = {**self.site_pages, '/': {'text': ['評価の間に書き換えた事業方針です。']}}
+        with patch.object(weekly.site_consistency, 'capture') as capture:
+            for count, later in enumerate((OSError('接続できません'), changed, ValueError('/ の公開本文を取得できません')), 1):
+                with self.subTest(count=count):
+                    capture.side_effect = [self.site_pages, later]
+                    self.assertEqual(self.run_weekly(), 0)
+                    saved, last = self.assert_status('pending'), count == weekly.article_queue.ATTEMPTS
+                    self.assertEqual((saved['pending_reason'], saved['attempts'], self.ledger()['owner'], self.next_period() == self.END),
+                                     (weekly.AI_WAIT, count, 'owner' if last else 'auto', not last))
+                    self.assertIn('公開の直前に', self.ledger()['detail'])
+            self.assertIn('本人の確認へ回します', saved['detail'])
+            # 前の評価のまま公開せず、毎回、両AIの評価からやり直す。
+            self.assertEqual((self.ai.call_count, self.second.call_count), (6, 3))
+            self.assert_no_publish()
+            capture.side_effect, capture.return_value = None, self.site_pages
+            self.approve_scope('もう一度許可')
+            self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def skip(self):
+        """両AIがそろって見送った状態を作る。"""
+        self.draft['decision'] = 'skip'
+        self.second.side_effect, self.second.return_value = None, {'decision': 'skip', 'reason': '掲載済みの内容と同じ'}
+        self.assertEqual(self.run_weekly(), 0)
+        self.draft['decision'] = 'publish'
+        self.second.side_effect = self.claude_result
+        return self.assert_status('skipped')
+
+    def test_a_draft_approved_after_a_skip_is_published(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.request_id = weekly.owner_interview.list_requests(self.repo / 'knowledge/local')[0]['id']
+        self.approve_scope()
+        saved, version = self.skip(), self.read_json(self.run_dir / 'attempt.json')['interview_version']
+        self.assertEqual((saved['interview_id'], saved['interview_version']), (self.request_id, version))
+        calls = self.ai.call_count
+        # 範囲だけの許可し直しでは、見送りを変えない。
+        self.approve_scope('範囲をもう一度確認')
+        self.assertEqual((self.standing(), self.ledger(), self.run_weekly(), self.ai.call_count), (None, None, 0, calls))
+        self.record_approval()
+        self.assertEqual((self.standing(), self.next_period()), (weekly.article_queue.CONTINUE, self.END))
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+        self.assertEqual(self.read_json(self.readings)[0]['title'], self.draft['title'])
+        self.assertTrue((self.run_dir / 'attempt-history' / version / 'draft/result.json').is_file())
+
+    def test_an_approved_draft_skipped_for_an_overlap_returns_to_the_owner(self):
+        import open_items
+        self.approve_draft()
+        self.original = json.dumps([self.reading('2026-12-16')]) + '\n'
+        self.readings.write_text(self.original)
+        for _ in range(2):
+            self.assertEqual(self.run_weekly(), 0)
+            saved = self.assert_status('skipped')
+            self.assertEqual((self.standing(), saved['interview_id']), (None, self.request_id))
+            row = open_items.collect(self.repo / 'knowledge/local', datetime(2026, 12, 19, 9, tzinfo=weekly.JST))[0][f'draft:{self.request_id[:12]}']
+            self.assertEqual((row['owner'], row['detail']), ('owner', saved['detail']))
+        self.ai.assert_not_called()
+
+    def test_only_the_approved_sources_decide_whether_a_scope_is_asked_again(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        approved, history = self.approve_scope(), self.repo / 'knowledge/local'
+        # 許可していない候補の内容・増減と、事業情報が変わっても、質問は1件のまま評価へ進む。
+        self.note_page = self.note_page.replace(self.QUOTE, '公開後に追記した文です。' + self.QUOTE, 1)
+        (self.data / 'evidence.ts').write_text('')
+        self.write_json(self.data / 'site.json', {**self.read_json(self.data / 'site.json'), 'workflowPrinciple': '課題から始めます。'})
+        self.allowance.return_value = (False, '利用枠不足')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('pending')['pending_reason'], weekly.AI_WAIT)
+        self.assertEqual([row['id'] for row in weekly.owner_interview.list_requests(history)], [approved['id']])
+        # 許可した出典そのものが変わったときと消えたときは、本人に確かめ直す。
+        transcript, shared = self.vault / weekly.NOTE_DIRS['youtube'] / f'{self.TITLE}.md', history / 'readings' / self.END / 'status.json'
+        original, status = transcript.read_text(), (self.run_dir / 'status.json').read_text()
+        for name in ('変わった', '消えた'):
+            with self.subTest(name=name):
+                (self.run_dir / 'status.json').write_text(status)
+                shared.write_text(status)
+                transcript.write_text(original.replace(self.QUOTE, '書き換えた文です。' + self.QUOTE, 1) if name == '変わった' else original)
+                if name == '消えた':
+                    (self.data / 'evidence.ts').write_text(f"'used-video': {{ label: '既存出典', url: '{self.VIDEO}' }},\n")
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual(saved['pending_reason'], weekly.owner_interview.OWNER_CONFIRMATION)
+                self.assertNotEqual(saved['interview_id'], approved['id'])
+        self.ai.assert_not_called()
+
+    def case_led(self):
+        """取得漏れがあっても候補から進める、2026年12月21日からの編集期間にする。"""
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 24, 9, tzinfo=weekly.JST)
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(weekly, 'datetime', Later))
+        self.END = '2026-12-24'
+        self.run_dir = self.private / 'weekly-readings' / self.END
+
+    def test_an_approved_source_that_could_not_be_read_waits_without_a_new_question(self):
+        self.case_led()
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        approved, history = self.approve_scope(), self.repo / 'knowledge/local'
+        transcript = self.vault / weekly.NOTE_DIRS['youtube'] / f'{self.TITLE}.md'
+        original = transcript.read_text()
+
+        def failed_feed(request, **kwargs):
+            if 'youtube' in request.full_url:
+                raise ValueError('公式フィード不一致')
+            return self.open_feed(request, **kwargs)
+        # 媒体の一覧の取得失敗も、投稿1件の取得失敗も、同じ許可のまま上限まで続ける。
+        for count in range(1, weekly.article_queue.ATTEMPTS + 1):
+            with self.subTest(count=count):
+                last = count == weekly.article_queue.ATTEMPTS
+                self.feed_open.side_effect = failed_feed if count == 1 else self.open_feed
+                transcript.write_text(original if count == 1 else '# 本文なし\n')
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertEqual((saved['pending_reason'], saved['attempts'], saved['interview_id']), (weekly.article_queue.SOURCE_WAIT, count, approved['id']))
+                self.assertIn(f'許可した出典を取得できませんでした（{self.TITLE}）', saved['detail'])
+                self.assertEqual((self.ledger(25)['owner'], self.next_period() == self.END), ('manual' if last else 'auto', not last))
+        self.assertIn('許可し直す', self.ledger(25)['next_action'])
+        self.assertEqual([row['id'] for row in weekly.owner_interview.list_requests(history)], [approved['id']])
+        self.ai.assert_not_called()
+        # 取得できたうえで内容が違うときは、本人に確かめる。
+        self.approve_scope('もう一度許可')
+        status = (self.run_dir / 'status.json').read_text()
+        transcript.write_text(original.replace(self.QUOTE, '書き換えた文です。' + self.QUOTE, 1))
+        self.assertEqual(self.run_weekly(), 0)
+        saved = self.assert_status('pending')
+        self.assertEqual(saved['pending_reason'], weekly.owner_interview.OWNER_CONFIRMATION)
+        self.assertNotEqual(saved['interview_id'], approved['id'])
+        # 元の内容で取得できれば、同じ許可のまま公開まで進む。
+        for folder in (self.run_dir, history / 'readings' / self.END):
+            (folder / 'status.json').write_text(status)
+        transcript.write_text(original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('updated')['interview_id'], approved['id'])
+
+    def test_a_period_stopped_before_the_question_can_be_read_again_and_then_ended(self):
+        def cli(*args):
+            with patch.object(sys, 'argv', ['owner_interview.py', '--history', str(self.repo / 'knowledge/local'), *args]):
+                weekly.owner_interview.main()
+        self.interview_auto_answer = False
+        self.feed_open.side_effect = ValueError('公式フィード不一致')
+        for _ in range(weekly.article_queue.ATTEMPTS):
+            self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual((self.standing(), self.next_period() == self.END, self.ledger()['owner']), (weekly.article_queue.RETURNED, False, 'manual'))
+        self.assertIn(f'owner_interview.py read-again {self.END}', self.ledger()['next_action'])
+        cli('read-again', self.END)
+        self.assertEqual((self.standing(), self.next_period(), self.ledger()['owner']), (weekly.article_queue.CONTINUE, self.END, 'auto'))
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertEqual((self.assert_status('failed')['attempts'], self.next_period()), (1, self.END))
+        # 取得できれば本人確認が出て、取り下げるとこの期間を終える。
+        self.feed_open.side_effect = self.open_feed
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.standing(), weekly.article_queue.OWNER)
+        cli('dismiss', self.assert_status('pending')['interview_id'], '--reason', '今回は作らない')
+        self.assertEqual((self.standing(), self.next_period() == self.END, self.ledger()), (None, False, None))
+
+    def test_a_draft_that_fails_the_checks_returns_to_the_owner_instead_of_waiting(self):
+        self.interview_auto_answer = False
+        self.assertEqual(self.run_weekly(), 0)
+        self.approve_scope()
+        self.draft['sections'][0]['evidence'][0]['quote'] = '一次情報に存在しない架空の引用です'
+        self.assertEqual(self.run_weekly(), 1)
+        self.assertNotIn('pending_reason', self.assert_status('failed'))
+        self.assertEqual((self.standing(), self.next_period() == self.END, self.ledger()['owner']), (weekly.article_queue.RETURNED, False, 'owner'))
+        self.assertEqual(self.run_weekly(), 0)
+        self.ai.assert_called_once()
+
+    def test_a_period_overlapping_a_published_one_leaves_the_reason(self):
+        self.original = json.dumps([self.reading('2026-12-16')]) + '\n'
+        self.readings.write_text(self.original)
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertIn('重なる', self.assert_status('skipped')['detail'])
+        self.assertIsNone(self.standing())
 
     def test_article_outside_owner_scope_is_not_published(self):
         self.interview_auto_answer = False
@@ -550,15 +959,16 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertIn('範囲', self.assert_status('failed')['detail'])
         self.assert_no_publish()
 
-    def test_allowance_denied_before_review_and_no_retry(self):
+    def test_allowance_denied_before_review_waits_for_the_next_round(self):
         self.allowance.side_effect = [(True, '利用可'), (True, '利用可'), (False, '利用枠不足')]
-        self.assertEqual(self.run_weekly(), 1)
-        self.assertEqual(self.assert_status('failed')['detail'], '利用枠不足')
-        self.assertTrue((self.run_dir / 'attempt.json').exists())
         self.assertEqual(self.run_weekly(), 0)
-        self.ai.assert_called_once()
-        self.assertEqual(self.allowance.call_count, 3)
+        saved = self.assert_status('pending')
+        self.assertEqual((saved['detail'], saved['pending_reason']), ('利用枠不足', weekly.AI_WAIT))
+        self.assertEqual(self.read_json(self.run_dir / 'attempt.json')['result'], weekly.article_queue.JUDGMENT_WAIT)
         self.assert_no_publish()
+        self.allowance.side_effect = None
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
 
     def test_invalid_quote_stops_before_review(self):
         self.draft['sections'][0]['evidence'][0]['quote'] = '一次情報に存在しない架空の引用です'
@@ -620,17 +1030,59 @@ class WeeklyIntegrationTest(unittest.TestCase):
 
     def test_model_skip_is_persisted_and_prevents_retry(self):
         self.draft.update(decision='skip', reason='新しい論点なし')
+        self.second.side_effect = None
+        self.second.return_value = {'decision': 'skip', 'reason': '掲載済みの内容と同じ'}
         self.assertEqual(self.run_weekly(), 0)
-        self.assertEqual(self.assert_status('skipped')['detail'], '新しい論点なし')
+        saved = self.assert_status('skipped')
+        self.assertEqual((saved['detail'], saved['reviewers']), ('新しい論点なし', {'codex': '新しい論点なし', 'claude': '掲載済みの内容と同じ'}))
+        # 2つのAIへ、同じ指示と資料を渡す。
+        self.assertEqual(self.second.call_args.args[1], self.ai.call_args.args[1])
+        self.assertEqual(self.second.call_args.kwargs, {'provider': 'claude'})
         self.assertEqual(self.run_weekly(), 0)
         self.ai.assert_called_once()
+        self.second.assert_called_once()
         self.assert_no_publish()
+
+    def test_skip_without_agreement_waits_and_is_judged_again(self):
+        self.draft.update(decision='skip', reason='新しい論点なし')
+        outcomes = ((weekly.AIReviewUnavailable('利用枠不足'), '得られていません', 1), (subprocess.TimeoutExpired('claude', 240), '得られていません', 2),
+                    ([{'reason': '判断なし'}], '確認できません', 1), ([{'decision': 'publish', 'reason': '具体例が新しい'}], '判断が分かれました', 2))
+        for outcome, detail, number in outcomes:
+            with self.subTest(detail=detail, outcome=outcome):
+                if number == 1:
+                    (self.run_dir / 'attempt.json').unlink(missing_ok=True)
+                self.second.side_effect = outcome
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertIn(detail, saved['detail'])
+                self.assertEqual(saved['pending_reason'], weekly.AI_WAIT)
+                attempt = self.read_json(self.run_dir / 'attempt.json')
+                self.assertEqual((attempt['result'], attempt['attempts']), (weekly.article_queue.JUDGMENT_WAIT, number))
+                # 準備だけの実行は、判断待ちの記録を変えない。
+                self.assertEqual(self.run_weekly('--prepare-only'), 0)
+                self.assertEqual(self.assert_status('pending'), saved)
+        self.assert_no_publish()
+        self.draft.update(decision='publish')
+        self.second.side_effect = self.claude_result
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def test_unfinished_source_review_waits_instead_of_being_rejected(self):
+        self.source_review.side_effect = weekly.AIReviewUnavailable('出典照合が終わっていません')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('pending')['pending_reason'], weekly.AI_WAIT)
+        self.assert_no_publish()
+        self.source_review.side_effect = None
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
 
     def test_ai_failure_stops_before_publish(self):
         self.ai.side_effect = None
         self.ai.return_value = False
-        self.assertEqual(self.run_weekly(), 1)
-        self.assertIn('終了しません', self.assert_status('failed')['detail'])
+        self.assertEqual(self.run_weekly(), 0)
+        saved = self.assert_status('pending')
+        self.assertIn('終了しません', saved['detail'])
+        self.assertEqual(saved['pending_reason'], weekly.AI_WAIT)
         self.ai.assert_called_once()
         self.assert_no_publish()
 
@@ -688,6 +1140,20 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.fingerprint.assert_not_called()
         self.assert_original()
 
+    def test_failed_publication_leaves_no_new_image_and_keeps_existing_ones(self):
+        image = refresh.VIDEO_THUMBNAILS / '12345678901.jpg'
+        image.parent.mkdir(parents=True)
+        self.thumbnails.side_effect = lambda videos: image.write_bytes(b'new')
+        self.fingerprint.return_value = 'changed\n'
+        for before in (None, b'old'):
+            with self.subTest(before=before):
+                if before:
+                    image.write_bytes(before)
+                with self.assertRaisesRegex(ValueError, 'ソースが変更'):
+                    weekly.publish_record(self.reading(self.END, [{'url': self.VIDEO + '&t=1s'}]), [], self.run_dir)
+                self.assertEqual(image.is_file(), before is not None)
+                self.assert_original()
+
     def test_browser_check_uses_a_python_that_has_playwright(self):
         # 定期実行用のPythonにPlaywrightがなく、画面検査が毎回不合格になっていた。
         for installed, path, expected in ((True, '/other/python3', sys.executable), (False, '/other/python3', '/other/python3'),
@@ -712,6 +1178,14 @@ class WeeklyIntegrationTest(unittest.TestCase):
                     publishing.publish_data(self.readings, [], [{'new': True}], self.run_dir)
                 self.assert_original()
         self.fingerprint.assert_not_called()
+
+    def test_partial_edit_keeps_the_format_and_matches_the_reviewed_data(self):
+        with self.assertRaisesRegex(ValueError, '一致しません'):
+            publishing.publish_data(self.readings, [], [{'new': True}], self.run_dir, text='[{"new": false}]')
+        self.assert_no_publish()
+        text = '[{"new":   true}]\n'
+        publishing.publish_data(self.readings, [], [{'new': True}], self.run_dir, text=text)
+        self.assertEqual(self.readings.read_text(), text)
 
     def test_fingerprint_mismatch_restores_original(self):
         self.fingerprint.return_value = 'changed\n'
