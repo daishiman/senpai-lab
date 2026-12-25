@@ -736,7 +736,13 @@ def main():
             article_targets.update({row['slug']: row['service'] for row in context['weekly'] if not row.get('target')})
             asked = {source['key']: {'title': source['title'], 'url': source['url'], 'evidence_version': owner_interview.fingerprint(source['text'])} for source in candidates}
             # 許可済みの期間は、ほかの候補や事業情報が変わっても同じ質問を出し直さない。内容は評価で照合し直す。
-            interview = article_queue.confirmed(history, end.isoformat(), state, asked) or owner_interview.request(ROOT / 'knowledge/local', 'weekly-article', end.isoformat(), '公開一次情報から、相談者が意思決定に使える読みものを作成する。', {
+            unavailable = {row.get('medium') or source_key(row['url']) for row in missing}
+            interview, waiting = article_queue.confirmed(history, end.isoformat(), state, asked, unavailable)
+            if waiting:
+                titles = '、'.join(interview['context']['sources'][key]['title'] for key in waiting)
+                unread('pending', f'許可した出典を取得できませんでした（{titles}）')
+                return 0
+            interview = interview or owner_interview.request(ROOT / 'knowledge/local', 'weekly-article', end.isoformat(), '公開一次情報から、相談者が意思決定に使える読みものを作成する。', {
                 'period_start': start.isoformat(), 'theme': context['campaign_theme'], 'services': SERVICES,
                 'article_targets': article_targets,
                 'sources': asked,

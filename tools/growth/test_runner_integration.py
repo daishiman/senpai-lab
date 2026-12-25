@@ -909,11 +909,28 @@ class WeeklyTest(Sandbox):
         self.assertEqual(kept['feedback_rules'], [{'id': 'test-rule'}])
         self.assertNotIn('signals', kept)
         self.assertEqual(self.read('readings/2026-12-07/sources.json'),
-                         {'start': None, 'end': None, 'sources': [], 'candidates': [], 'missing': []})
+                         {'start': None, 'end': None, 'sources': [], 'candidates': [], 'missing': None})
         ai.assert_called_once()
         self.assertFalse(ai.call_args.kwargs.get('use_ai', True))
         self.assertEqual(self.read('readings/2026-12-14/review/result.json'), {'passed': True})
         self.assertFalse((self.history / 'readings/notes').exists())
+
+    def test_a_period_is_taken_over_only_when_the_shared_record_proves_nothing_was_missed(self):
+        import open_items
+        stopped, later = (self.private / 'weekly-readings' / day for day in ('2026-12-24', '2026-12-27'))
+        for folder, status in ((stopped, {'status': 'failed', 'pending_reason': open_items.article_queue.SOURCE_WAIT, 'attempts': 3, 'detail': '取得できない'}), (later, {'status': 'skipped'})):
+            folder.mkdir(parents=True)
+            (folder / 'status.json').write_text(json.dumps({**status, 'recorded_at': f'{folder.name}T08:10:00+09:00'}))
+        reached = [{'medium': medium, 'publishedAt': '2026-12-20T09:00:00+09:00'} for medium in ('youtube', 'note')]
+        for name, record, shared, kept in (('記録がない', {}, None, True), ('配列でない', {'missing': {}}, None, True), ('漏れがない', {'missing': []}, [], False)):
+            with self.subTest(name=name):
+                (later / 'sources.json').write_text(json.dumps({'sources': reached, **record}))
+                (self.history / 'operations/weekly-2026-12-13.json').unlink(missing_ok=True)
+                with patch('subprocess.call', return_value=0):
+                    self.main('weekly', '--vault', '/vault', '--prepare-only')
+                self.assertEqual(self.read('readings/2026-12-27/sources.json')['missing'], shared)
+                rows = open_items.collect(self.history, datetime(2026, 12, 28, 9, tzinfo=JST))[0]
+                self.assertEqual('reading:2026-12-24' in rows, kept)
 
     def verified(self, day):
         def check(*args, **kwargs):

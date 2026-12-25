@@ -7,7 +7,7 @@
 
 読むファイル:
 
-- `knowledge/local/readings/{{week}}/sources.json` — `sources` が本人の公開発信（YouTube・note と文字起こし・公開済み自社記事）、`candidates` が確認済み候補（既出かを記録）、`missing` が取得を確かめられなかったもの
+- `knowledge/local/readings/{{week}}/sources.json` — `sources` が本人の公開発信（YouTube・note と文字起こし・公開済み自社記事）、`candidates` が確認済み候補（既出かを記録）、`missing` が取得を確かめられなかったもの（`null` なら漏れの有無は不明）
 - `knowledge/local/readings/{{week}}/signals.json` — X の投稿から拾った主張。題材の候補で、根拠にはしない
 - `knowledge/local/readings/{{week}}/status.json` — 準備の結果
 

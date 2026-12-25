@@ -56,12 +56,18 @@ def approval(history, target, status):
     return record, version_of(history, record) if record else None
 
 
-def confirmed(history, target, status, sources):
-    """この期間の質問を作り直さずに使える本人確認。原稿まで許可した期間は常に使い、範囲だけの許可は、許可した出典が sources と同じ間だけ使う。"""
+def confirmed(history, target, status, sources, unavailable):
+    """この期間の質問を作り直さずに使える本人確認と、取得を待つ出典。原稿まで許可した期間は常に使い、範囲だけの許可は、許可した出典が sources と同じ間だけ使う。
+
+    unavailable は、今回取得できなかった出典と媒体の集合。取得できなかっただけの出典は、変わったとも消えたとも決めない。
+    """
     record, version = approval(history, target, status)
-    scope = record['public_scope'] if version else {}
-    asked = record['context']['sources'] if version else {}
-    return record if version and (scope.get('draft') or all(sources.get(key) == asked[key] for key in scope['sources'])) else None
+    if not version or record['public_scope'].get('draft'):
+        return (record if version else None), []
+    scope, asked = record['public_scope']['sources'], record['context']['sources']
+    waiting = [key for key in scope if key not in sources and unavailable & {key, key.split(':', 1)[0]}]
+    same = all(sources.get(key) == asked[key] for key in scope if key not in waiting)
+    return (record, waiting) if same else (None, [])
 
 
 def _folders(history, private):
@@ -118,19 +124,32 @@ def standing(history, target, private=None):
 def read_later(history, target, status):
     """本人へ質問する前に取得できなかった期間の投稿を、後の期間が読み切ったか。記録で確かめられない期間は、引き継いだとみなさない。"""
     return status.get('pending_reason') == SOURCE_WAIT and not status.get('interview_id') and any(
-        path.parent.name > target and _read(path).get('pending_reason') != SOURCE_WAIT and _covers(_read(path.with_name('sources.json')), target)
+        path.parent.name > target and _read(path).get('pending_reason') != SOURCE_WAIT and _covers(path.with_name('sources.json'), target)
         for path in (history / 'readings').glob('????-??-??/status.json'))
 
 
-def _covers(record, target):
-    """一次情報の記録が、対象の期間の投稿を、どの媒体でも残さず読んだか。
+def _covers(path, target):
+    """一次情報の記録が、対象の期間の投稿を、どの媒体でも残さず読んだか。壊れた記録や形の違う記録では、読んだとみなさない。
 
     投稿は新しい順に上限の件数まで読む。取得の漏れがなく、対象の期間より前の投稿まで届いていれば、間の投稿も読んでいる。
     """
     start = article_period(date.fromisoformat(target))[0]
-    reached = {row.get('medium') for row in record.get('sources') or []
-               if (at := moment(row.get('publishedAt'))) and at.astimezone(JST).date() < start}
+    try:
+        record = _read(path)
+        reached = {row.get('medium') for row in record.get('sources') or []
+                   if (at := moment(row.get('publishedAt'))) and at.astimezone(JST).date() < start}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
     return record.get('missing') == [] and {'youtube', 'note'} <= reached
+
+
+def read_again(history, target):
+    """本人確認の前に取得の上限に達した期間を、回数を数え直して、次の実行からもう一度取得する。"""
+    status = last_status(history, None, target)
+    if standing(history, target) != RETURNED or status.get('pending_reason') != SOURCE_WAIT or status.get('interview_id'):
+        raise ValueError('本人確認の前に取得の上限に達した編集期間の終了日を指定してください')
+    write_json(history / 'readings' / target / 'status.json',
+               {**status, 'detail': '本人の指定で、もう一度取得する', 'attempts': 0, 'recorded_at': owner_interview.now()})
 
 
 def periods(day, history, private=None):

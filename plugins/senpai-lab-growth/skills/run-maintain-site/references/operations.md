@@ -77,7 +77,7 @@
 ## 記録の読み方
 
 - `knowledge/local/insights/<日付>.json` の `recommendations[]` は、`id`・`title`・`why`・`how`・`metric`・`evidence`・`priority`・`priority_reason`・`automation`（`auto`・`semi`・`manual`。報告の `owner` はここから決まる）を持つ。`priority` は `tools/growth/insights.py` の `score()` の値（0〜100）。並び順は `rank()` が決め、`evidence_order` の段を先に守り、同じ段の中を `priority` の高い順にする（`priority_method: evidence_order+score`）。
-- `knowledge/local/readings/<週>/status.json` は週次の読みものの状態、`sources.json` は照合済みの出典・既出かを含む候補・取得できなかったもの（X の主張は入れない）、`signals.json` は X の主張を記事の題材候補（根拠ではない）として分けて残したもの、`manual-draft.json`・`manual-review.json` は手作業の下書きと評価。
+- `knowledge/local/readings/<週>/status.json` は週次の読みものの状態、`sources.json` は照合済みの出典・既出かを含む候補・取得できなかったもの（X の主張は入れない。`missing` が `null` なら、取得漏れの有無は不明）、`signals.json` は X の主張を記事の題材候補（根拠ではない）として分けて残したもの、`manual-draft.json`・`manual-review.json` は手作業の下書きと評価。
 - `knowledge/local/cloudflare-updates/latest.json` はCloudflare公式文書の取得・差分・再評価待ちの記録。判断・設定適用・本番検収は `cloudflare-operations.md` と `tools/deployment/CloudflareのAI検索向け設定と検収.md` に沿って行う。
 - `knowledge/local/aio/<週>/status.json` は AIO 定点観測の状態。外部 AI の回答は観測であって根拠ではない。
 - `knowledge/monitoring/catalog.json`・`schema.sql` は監視項目と DB の定義（Git の正本）。値は `knowledge/local/analytics-history.sqlite3` に入る。
