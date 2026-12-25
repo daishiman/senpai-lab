@@ -263,7 +263,7 @@ def bing_search(page, row, origin):
     result_url = urlsplit(page.url)
     if result_url.hostname not in ('bing.com', 'www.bing.com') or result_url.path != '/search' or parse_qs(result_url.query).get('q', [None])[0] != row['検索語']:
         return None, 'Bing通常検索の画面と検索語を確認できません'
-    links = page.locator('#b_results li.b_algo h2 a').evaluate_all("""nodes => nodes.filter(a => a.getClientRects().length && !a.closest('.b_ad, [data-ad]')).map(a => ({title:a.innerText,url:a.href}))""")
+    links = page.locator('#b_results li.b_algo h2 a').evaluate_all("""nodes => nodes.filter(a => a.getClientRects().length && getComputedStyle(a).visibility !== 'hidden' && !a.closest('.b_ad, [data-ad]')).map(a => ({title:a.innerText.trim(),url:a.href})).filter(item => item.title)""")
     links = [{**item, 'url': direct_url(item['url'])} for item in links[:20]]
     links = [item for item in links if item['url'] and urlsplit(item['url']).hostname not in ('bing.com', 'www.bing.com')]
     record = web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, origin, timestamp())
@@ -456,11 +456,11 @@ def execute(input_rows, provider, profile, origin, *, headed=False, output=None)
     """媒体ごとに決めたログイン状態の画面だけで検索する。使える画面がなければ、別の条件で取り直さず未取得として返す。"""
     bridge = profile.parent / 'chrome-observation'
     connected = (bridge / 'config.json').is_file()
-    if provider in GOOGLE_INCOGNITO and connected:
+    if provider in WEB_UI_PROVIDERS and connected:
         # 普段の端末・回線で、Cookieを引き継がない画面を優先する。
-        result = execute_work_chrome(input_rows, GOOGLE_INCOGNITO[provider], bridge, origin, output)
-        # 東京指定は自動操作専用の画面では本人確認になるため、実際の理由だけを残す。
-        if provider == 'google':
+        result = execute_work_chrome(input_rows, GOOGLE_INCOGNITO.get(provider, provider), bridge, origin, output)
+        # 自動操作専用の画面では、東京指定は本人確認になり、Bingは結果が表示されない。取り直さず、実際の理由だけを残す。
+        if provider != 'google-local':
             return result
         # 本人確認・読み取り失敗は別の経路で取り直さず、実際の理由を残す。許可前・未接続のときだけ従来の新規画面を使う。
         if result['records'] or connection_state.classify(result['detail'], provider) in ('bot-check', 'answer'):

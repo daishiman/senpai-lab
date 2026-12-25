@@ -77,8 +77,8 @@ class ConnectionStateTest(unittest.TestCase):
         # 計画していない媒体と、終わっていない回からは状態を作らない。
         self.assertEqual(state.derive([round_record('bing', 0, 0), {**round_record('grok-web', 0, 5), 'finished_at': None}]), {})
 
-    def test_daily_provider_is_probed_only_at_its_daily_hour(self):
-        for at, expected in ((7, '2026-12-24T13:00:00+09:00'), (13, '2026-12-25T13:00:00+09:00'), (16, '2026-12-25T13:00:00+09:00')):
+    def test_bing_is_probed_at_every_regular_hour(self):
+        for at, expected in ((7, '2026-12-24T13:00:00+09:00'), (13, '2026-12-24T19:00:00+09:00'), (19, '2026-12-25T07:00:00+09:00')):
             now = datetime(2026, 12, 24, at, tzinfo=JST)
             self.assertEqual(state.next_probe(now, 'signed-out', 'bing').isoformat(), expected)
         self.assertEqual(state.next_probe(datetime(2026, 12, 24, 13, 30, tzinfo=JST), 'signed-out', 'google').isoformat(), '2026-12-24T19:00:00+09:00')

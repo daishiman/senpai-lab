@@ -186,7 +186,7 @@ class SearchRoundsTest(unittest.TestCase):
         for provider in ('google-local','google'):
             ids = [sid for mode,group in google if mode == provider for sid in group]
             self.assertEqual(sorted(ids),sorted(status['web_queries']))
-        self.assertEqual(sorted(mode for mode,_ in calls if mode not in ('google-local','google')),sorted(status['primary_providers']))
+        self.assertEqual(sorted(mode for mode,_ in calls if mode not in ('google-local','google')),sorted(['bing',*status['primary_providers']]))
         self.assertTrue(r.active_run(status,r.ROOT))
 
     def test_google_stops_both_conditions_after_challenge_and_keeps_reason(self):
@@ -372,7 +372,7 @@ class SearchRoundsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.ranking_goals(self.history)
 
-    def test_bing_is_observed_once_a_day_and_retired_providers_are_not_planned(self):
+    def test_bing_uses_every_google_word_and_retired_providers_are_not_planned(self):
         day = date(2026, 12, 28)
         now = datetime(2026, 12, 28, 13, tzinfo=JST)
         def browser(root, target, mode, rows, origin, config, private):
@@ -392,21 +392,48 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(set(result['provider_questions']), set(r.BROWSER_PROVIDERS))
         self.assertFalse(set(result['providers']) & {'copilot-web', *r.CLI_PROVIDERS})
         self.assertNotIn('web', result['web_provider_queries'])
-        self.assertEqual(result['web_provider_queries']['bing'], list(r.bing_fixed_for(day)))
+        self.assertEqual(result['web_provider_queries']['bing'], result['web_provider_queries']['google-local'])
+        self.assertEqual(result['web_provider_queries']['bing'], result['web_queries'])
         self.assertEqual(result['status'], 'partial')
         summary = r.summarize(self.history, ORIGIN, day)
         providers = {v['provider']: v for v in summary['runs'][0]['providers']}
-        self.assertEqual((providers['bing']['planned'], providers['bing']['observed'], providers['bing']['role']), (5, 5, 'primary'))
+        self.assertEqual((providers['bing']['planned'], providers['bing']['observed'], providers['bing']['role']), (*[len(result['web_queries'])] * 2, 'primary'))
         self.assertEqual((providers['gemini-web']['planned'], providers['gemini-web']['observed']), (len(result['questions']), 1))
         row = next(x for x in summary['aio_quality']['groups'] if x['provider'] == 'gemini-web')
         self.assertGreater(row['planned'], 0)
         self.assertTrue(any(x['web_observations'] for x in summary['competitor_candidates']))
         # 別媒体のWebレコードをBingの観測として再利用しない。
         folder = r.folder_for(self.history, day, 13)
-        sid = r.BING_FIXED[0]
+        sid = result['web_queries'][0]
         wrong = r.read(folder / f'bing-{sid}.json')
         write_json(folder/f'bing-{sid}.json', {**wrong, 'provider':'Google通常検索（ブラウザ実画面）'})
         self.assertIsNone(r.observed_web_record(folder/f'bing-{sid}.json', self.web[sid]))
+
+    def test_bing_record_without_visible_titles_is_not_evidence_of_absence(self):
+        row = {'検索ID': 'S135', '検索語': '明石 AI 業務効率化'}
+        context = {'session': 'fresh-browser-context', 'initial_cookie_count': 0, 'cache_disabled': True, 'account': 'signed-out',
+                   'query_confirmed': True, 'language_requested': 'ja', 'region_requested': 'jp', 'personalization': 'fresh-session'}
+        path = self.history / 'bing-S135.json'
+        for titles, usable in ((['', ''], False), (['', '公式'], True)):
+            links = [{'title': title, 'url': f'https://example.com/{number}'} for number, title in enumerate(titles)]
+            write_json(path, {**r.web_result(row['検索ID'], row['検索語'], 'Bing通常検索（ブラウザ実画面）', links, ORIGIN, '2026-12-24T13:00:00+09:00'), 'search_context': context})
+            self.assertEqual(r.observed_web_record(path, row) is not None, usable, titles)
+
+    def test_bing_is_planned_every_round_without_changing_a_started_round(self):
+        for hour in (7, 13, 19):
+            now = datetime(2026, 12, 28, hour, tzinfo=JST)
+            with self.subTest(hour=hour), patch.object(r, 'browser_batch', return_value={}):
+                status = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, now)
+            self.assertEqual(status['web_provider_queries']['bing'], status['web_queries'])
+        # 始めた回の取り直しは、その回の計画のまま。以前の少ない語数へ足さず、計画になかった回にも後から加えない。
+        path = r.folder_for(self.history, date(2026, 12, 28), 19) / 'status.json'
+        started = r.read(path)
+        for before in (started['web_queries'][:3], None):
+            plans = {**started['web_provider_queries'], 'bing': before}
+            write_json(path, {**started, 'web_provider_queries': {k: v for k, v in plans.items() if v}})
+            with patch.object(r, 'browser_batch', return_value={}):
+                again = r.round_capture(r.ROOT, self.history, self.history, ORIGIN, datetime(2026, 12, 28, 19, 40, tzinfo=JST), hour=19, retry_missing=True)
+            self.assertEqual(again['web_provider_queries'].get('bing'), before)
 
     def test_answers_in_another_login_state_are_never_accepted(self):
         row = self.rows['Q305']
@@ -910,11 +937,15 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertTrue(r.clean_web_context(base, 'google-local'))
         for change in ({'session_isolated': False}, {'account': 'signed-in'}, {'query_confirmed': False}, {'session': 'work-chrome'}):
             self.assertFalse(r.clean_web_context({**base, **change}, 'google-local'), change)
-        # 東京指定やBingの条件として読み替えない。
+        # 東京指定の条件として読み替えない。
         self.assertFalse(r.clean_web_context(base, 'google'))
         self.assertTrue(r.clean_web_context({**base, 'city_requested': '東京'}, 'google'))
         self.assertFalse(r.clean_web_context({**base, 'city_requested': '東京', 'account': 'signed-in'}, 'google'))
-        self.assertFalse(r.clean_web_context({**base, 'personalization': 'fresh-session'}, 'bing'))
+        # Bingも1語ごとに開き直したシークレットの画面だけを認める。Googleの指定（pws=0）とは混ぜない。
+        bing = {**base, 'personalization': 'fresh-session'}
+        self.assertTrue(r.clean_web_context(bing, 'bing'))
+        for change in ({'personalization': 'disabled-requested'}, {'session_isolated': False}, {'account': 'signed-in'}, {'session': 'work-chrome'}):
+            self.assertFalse(r.clean_web_context({**bing, **change}, 'bing'), change)
 
 if __name__=='__main__':
     unittest.main()

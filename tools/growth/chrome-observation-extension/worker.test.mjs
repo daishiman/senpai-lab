@@ -269,6 +269,22 @@ function page(url, html) {
 }
 const selectors = vm.runInContext('Object.fromEntries(Object.entries(APPS).map(([name, app]) => [name, app[1]]))', browser(() => ({})).context);
 
+test('Bingは画面に見える題名つきの結果だけを読み、ログインの表示を文字のないアイコンからも確かめる', () => {
+  const q = '明石 AI 研修', url = 'https://www.bing.com/search?q=' + encodeURIComponent(q);
+  const icon = '<a id="id_l"><span id="id_n"></span><span aria-label="ログイン"></span></a>';
+  const row = (title, link, attributes = '') => `<li class="b_algo" ${attributes}><h2><a href="${link}">${title}</a></h2></li>`;
+  const read = (header, rows, words = q) => page(url, `${header}<ol id="b_results">${rows}</ol>`)('bing', words);
+  const shown = row('公式', 'https://senpai-lab.com/');
+  const mixed = read(icon, `<li class="b_ad"><ul>${row('広告', 'https://ad.example/')}</ul></li>${row('', 'https://blank.example/')}${row('隠れた結果', 'https://hidden.example/', 'hidden')}${shown}`);
+  assert.deepEqual(mixed, {searchConfirmed: true, results: [{title: '公式', url: 'https://senpai-lab.com/'}], hidden: false, signedOut: true});
+  // アカウント名が出ている画面と、ログインの表示がない画面は、未ログインとしない。
+  assert.equal(read(icon.replace('id="id_n">', 'id="id_n">利用者'), shown).signedOut, false);
+  assert.equal(read('', shown).signedOut, false);
+  // 結果はあるのに見えていない画面は、0件とせず理由を分ける。
+  assert.deepEqual(read(icon, row('隠れた結果', 'https://hidden.example/', 'hidden')), {searchConfirmed: false, results: [], hidden: true, signedOut: true});
+  assert.deepEqual(read(icon, shown, '別の検索語'), {});
+});
+
 test('ChatGPTの現在の画面で回答、出典、生成中の表示を読み取る', () => {
   const turn = stop => `<main>${stop}<div data-markdown-text-style="assistant-message"><p>${body}<button aria-label="出典：example.com">example.com</button><a href="https://example.com/a">example.com</a></p></div></main>`;
   const observe = page('https://chatgpt.com/c/1', turn(''));

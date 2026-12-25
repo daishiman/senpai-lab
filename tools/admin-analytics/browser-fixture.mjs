@@ -107,7 +107,7 @@ async function withLatestResults() {
     current_results: [
       row('google', { hits: 2, first: 1, compared: 30, gained: 2, lost: 1, found: [{ text: '確認用 業務自動化', rank: 1 }, { text: long, rank: 8 }], absent: ['確認用 掲載なし'] }),
       row('google-local', { slot: 13, observed: 12, hits: 1, missed_since: true, found: [{ text: '確認用 業務自動化', rank: 3 }], absent: ['確認用 掲載なし'] }),
-      row('bing', { planned: 5, observed: 0, hits: null }),
+      row('bing', { planned: 35, observed: 0, hits: null }),
       row('ai', { planned: 59, observed: 52, hits: 11 }),
       row('chatgpt-web', { planned: 11, observed: 10, hits: 1, found: [{ text: long, rank: null }], absent: ['確認用 掲載なし'] }),
     ],

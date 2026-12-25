@@ -11,11 +11,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from monitor_common import JST, write_json
-from operating_schedule import DAILY_HOUR, google_conditions, search_hours
+from operating_schedule import google_conditions, search_hours
 
 FILE = 'connections.json'
 CLEAN_BROWSER = ('google', 'google-local', 'bing')
-DAILY_PROVIDERS = ('bing',)
 # 本人の操作か設定変更がなければ、同じ回に繰り返しても解消しない理由。
 LIMITED = ('login', 'signed-out', 'bot-check', 'quota', 'config', 'held')
 LABELS = {'login': 'ログイン切れ', 'signed-out': 'ログインなしでは確認できない', 'bot-check': '検索サービスの本人確認', 'quota': '利用枠の上限', 'config': '接続設定の不足',
@@ -86,10 +85,8 @@ def required_action(provider, code, reason=''):
 
 
 def next_probe(now, code, provider=None):
-    """次に実際の検索で確かめる時刻。設定不足は翌日、Bingは1日1回の時刻、Googleはその条件を行う回、ほかは次の定点。"""
+    """次に実際の検索で確かめる時刻。設定不足は翌日、Googleはその条件を行う回、ほかは次の定点。"""
     def hours(day):
-        if provider in DAILY_PROVIDERS:
-            return (DAILY_HOUR,)
         if provider in ('google', 'google-local'):
             return tuple(hour for hour in search_hours(day) if provider in google_conditions(day, hour)) or search_hours(day)
         return search_hours(day)
