@@ -4,7 +4,7 @@
 すべて一時ディレクトリと mock に置き換える。subprocess.Popen を例外化し、mock漏れを検出する。
 """
 
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from datetime import date, datetime
 import gc
 import importlib.util
@@ -931,6 +931,51 @@ class WeeklyTest(Sandbox):
                 self.assertEqual(self.read('readings/2026-12-27/sources.json')['missing'], shared)
                 rows = open_items.collect(self.history, datetime(2026, 12, 28, 9, tzinfo=JST))[0]
                 self.assertEqual('reading:2026-12-24' in rows, kept)
+
+    def test_a_broken_period_record_does_not_stop_the_other_periods_or_the_later_stages(self):
+        import open_items
+        # 編集予定日ではなく、続ける期間が残っているため動く日。
+        self.stack.enter_context(patch.dict(globals(), FIXED_NOW=datetime(2026, 12, 31, 10, 0, tzinfo=JST)))
+        stopped, day, later = '2026-12-24', '2026-12-27', '2026-12-30'
+        skipped = {'status': 'skipped', 'detail': '見送り', 'recorded_at': '2026-12-27T08:10:00+09:00'}
+        reached = [{'medium': medium, 'publishedAt': '2026-12-20T09:00:00+09:00'} for medium in ('youtube', 'note')]
+        records = {'status.json': skipped, 'sources.json': {'sources': reached, 'missing': [{'reason': '取得失敗'}]}, 'draft/result.json': {'decision': 'skip'},
+                   'review/result.json': {'passed': False}, 'manual-draft.json': {'title': '下書き'}, 'manual-review.json': ['手作業の評価']}
+        mine, shared = self.private / 'weekly-readings', self.history / 'readings'
+
+        def put(folder, rows):
+            for name, row in rows.items():
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_text(json.dumps(row))
+        cases = [(name, content, kept) for name in records for kept in (True, False)
+                 for content in (b'{', b'\xff', *((b'[]',) if name in ('status.json', 'sources.json') else ()))]
+        for name, content, kept in cases:
+            with self.subTest(name=name, content=content, kept=kept):
+                for folder in (mine, shared, self.history / 'operations'):
+                    shutil.rmtree(folder, ignore_errors=True)
+                put(mine / day, records)
+                put(mine / later, {'status.json': {**skipped, 'status': 'pending', 'prepared': True, 'detail': '後の期間'}, 'sources.json': {'missing': []}})
+                # 取得できないまま上限に達した期間。漏れの有無が分からない記録では閉じない。
+                put(shared / stopped, {'status.json': {**skipped, 'status': 'failed', 'pending_reason': open_items.article_queue.SOURCE_WAIT, 'attempts': 3}})
+                saved = {**skipped, 'detail': '共有済み', 'missing': None}
+                if kept:
+                    put(shared / day, {name: saved})
+                (mine / day / name).write_bytes(content)
+                errors = io.StringIO()
+                with patch('subprocess.call', return_value=0), redirect_stderr(errors):
+                    self.assertEqual(self.main('weekly', '--vault', '/vault', '--prepare-only', '--scheduled')[0], 0)
+                self.assertEqual(self.read(f'readings/{day}/{name}') if kept else (shared / day / name).exists(), saved if kept else False)
+                for other in set(records) - {name}:
+                    self.assertTrue((shared / day / other).is_file(), other)
+                self.assertEqual((self.read(f'readings/{later}/status.json')['detail'], self.read(f'readings/{later}/sources.json')['missing']), ('後の期間', []))
+                ledger, = (self.history / 'operations').glob('weekly-*.json')
+                stages = json.loads(ledger.read_text())['stages']
+                self.assertEqual({key: row['status'] for key, row in stages.items()}, {
+                    'article': 'prepared', 'observation': 'not_applicable', 'improvement': 'not_applicable', 'analysis': 'prepared', 'release': 'not_applicable', 'db': 'ok'})
+                self.assertIn(f'1件（{day}/{name}）', stages['article']['detail'])
+                self.assertEqual(errors.getvalue().count(f'{day}/{name}'), 1)
+                rows = open_items.collect(self.history, FIXED_NOW)[0]
+                self.assertEqual(rows[f'reading:{stopped}']['owner'], 'manual')
 
     def verified(self, day):
         def check(*args, **kwargs):

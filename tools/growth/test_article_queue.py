@@ -185,6 +185,30 @@ class ArticleQueueTest(unittest.TestCase):
                 self.assertIsNone(article_queue.standing(self.history, '2026-12-24'))
         self.assertEqual(article_queue.unfinished(day, self.history, [], self.private), [])
 
+    def test_a_broken_status_falls_back_to_the_readable_copy_and_proves_nothing(self):
+        target, later, day = '2026-12-24', '2026-12-27', date(2026, 12, 28)
+        shared, private = (folder / target / 'status.json' for folder in (self.history / 'readings', self.private / 'weekly-readings'))
+        done = {'status': 'skipped', 'recorded_at': '2026-12-24T08:10:00+09:00'}
+        unread = {**done, 'status': 'failed', 'pending_reason': article_queue.SOURCE_WAIT, 'attempts': article_queue.ATTEMPTS}
+        complete = {'missing': [], 'sources': [{'medium': medium, 'publishedAt': '2026-12-20T09:00:00+09:00'} for medium in ('youtube', 'note')]}
+        for path in (shared, private, shared.parents[1] / later / 'status.json'):
+            path.parent.mkdir(parents=True)
+        write_json(shared.parents[1] / later / 'sources.json', complete)
+        for content in (b'{', b'\xff', b'[]'):
+            with self.subTest(content=content):
+                for broken, readable in ((shared, private), (private, shared)):
+                    write_json(readable, done)
+                    broken.write_bytes(content)
+                    self.assertIsNone(article_queue.standing(self.history, target, self.private))
+                    self.assertEqual(self.next_end(day), later)
+                # どちらも読めない期間は、終えたことにせず続ける。
+                shared.write_bytes(content)
+                self.assertEqual(self.next_end(day), target)
+                # 状態を読めない後の期間が、取得できなかった期間を引き継いだとはみなさない。
+                write_json(shared, unread)
+                (shared.parents[1] / later / 'status.json').write_bytes(content)
+                self.assertEqual(article_queue.standing(self.history, target), article_queue.RETURNED)
+
     def test_only_a_period_stopped_before_the_question_can_be_read_again(self):
         target, unread = '2026-12-24', {'status': 'failed', 'pending_reason': article_queue.SOURCE_WAIT, 'recorded_at': '2026-12-24T08:10:00+09:00'}
         record, limit = self.approve(target, draft=False), article_queue.ATTEMPTS

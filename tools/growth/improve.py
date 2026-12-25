@@ -292,14 +292,14 @@ def reading_path(row):
 
 
 def published_reading(row, origin):
-    """検収した読みものの題名・概要・本質メッセージ・本文が、本番の記事ページのそれぞれの場所に載ったか。節は見出しと本文を組にして、検収した順番で確かめる。追記した節は追記先のページで確かめ、そこに出ない項目は比べない。"""
+    """検収した読みものの題名・概要・本質メッセージ・本文が、本番の記事ページのそれぞれの場所に載ったか。節は見出しと本文を組にして、検収した順番で確かめる。本文は段落ごとに、全文が同じかを比べる。追記した節は追記先のページで確かめ、そこに出ない項目は比べない。"""
     page = live_page({'path': reading_path(row)}, origin)
     if page is None:
         return False
 
-    def placed(places, *texts):
-        # 本文の中の出典の印は、ページでは資料名のリンクになる。
-        return all(normalize(part) in places for text in texts for part in re.split(r'\[\[source:[^\]]+\]\]', text))
+    def prose(node):
+        # 本文の中の出典の印は、ページでは資料名のリンクになる。どちらも除いて比べる。
+        return ''.join(child if isinstance(child, str) else '' if 'inline-source' in child.classes else prose(child) for child in node.children)
 
     from evidence_inventory import Page as Tree
     nodes = [node for node in Tree(page.html).root.nodes() if node.parent]
@@ -308,8 +308,9 @@ def published_reading(row, origin):
         return [normalize(node.content()) for node in nodes if selected(node)]
 
     def matches(part, node):
-        titles, texts = ([normalize(child.content()) for child in node.children if getattr(child, 'tag', None) == tag] for tag in ('h2', 'p'))
-        return titles == [normalize(part['title'])] and placed(''.join(texts), *part['paragraphs'])
+        titles, texts = ([child for child in node.children if getattr(child, 'tag', None) == tag] for tag in ('h2', 'p'))
+        return ([normalize(child.content()) for child in titles] == [normalize(part['title'])]
+                and [normalize(prose(child)) for child in texts] == [normalize(re.sub(r'\[\[source:[a-zA-Z0-9_-]+\]\]', '', text)) for text in part['paragraphs']])
     sections = iter([node for node in nodes if node.tag == 'section' and node.attrs.get('data-interest-section', '').startswith('article_part_')])
     if not all(any(matches(part, node) for node in sections) for part in row['sections']):
         return False

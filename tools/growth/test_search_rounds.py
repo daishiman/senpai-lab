@@ -8,6 +8,7 @@ from unittest.mock import patch
 import subprocess
 
 from aio_quality import REREAD
+import aio_quality_review
 import search_rounds as r
 from monitor_common import JST, write_json
 
@@ -1116,6 +1117,50 @@ class SearchRoundsTest(unittest.TestCase):
                 put(13, 'S041', title=title)
                 seen, rows = found()
                 self.assertEqual((seen, set(rows)), ([2, 1], {'S103'}))
+
+    def web_round(self, results):
+        """S041の結果だけを差し替えた、2語の回。"""
+        day = date(2026, 12, 23)
+        folder = r.folder_for(self.history, day, 7)
+        folder.mkdir(parents=True, exist_ok=True)
+        write_json(folder / 'status.json', {'origin': ORIGIN, 'date': str(day), 'slot': 7, 'status': 'ok', 'started_at': NOW.isoformat(), 'plan_version': 'old', 'questions': [], 'providers': [],
+                                            'web_queries': ['S041', 'S042'], 'web_provider_queries': {'web': ['S041', 'S042']}})
+        good = [{'title': 'A社', 'url': 'https://a.example/'}]
+        for sid, rows in (('S041', results), ('S042', good)):
+            write_json(folder / f'web-{sid}.json', {**r.web_result(sid, self.web[sid]['検索語'], 'web', good, ORIGIN, NOW.isoformat()), 'results': rows})
+        return day, folder
+
+    def test_a_manual_review_of_a_result_without_a_title_is_found_by_the_summary(self):
+        url = 'https://a.example/'
+        for title in ({'title': None}, {}, {'title': ''}, {'title': 'A社'}):
+            with self.subTest(title):
+                day, folder = self.web_round([{'url': url, **title}])
+                path, review = folder / 'web-S041.json', self.history / 'review.json'
+                raw = path.read_bytes()
+                write_json(review, {'sources': [{'url': url, 'status': 'verified', 'scope': '照合した範囲', 'evidence': '照合メモ'}]})
+                with patch('builtins.print'):
+                    aio_quality_review.main(['--history', str(self.history), '--observation', str(path), '--review', str(review)])
+                found = {row['id']: row for row in r.observations(self.history, ORIGIN, day)}
+                self.assertEqual([source['verification'] for source in found['S041']['web_sources']], ['verified'])
+                self.assertEqual([source['verification'] for source in found['S042']['web_sources']], ['unreviewed'])
+                self.assertEqual((found['S041']['leading'], path.read_bytes()), ([title.get('title') or ''], raw))
+
+    def test_a_saved_result_without_a_usable_address_is_missing_everywhere(self):
+        good = {'title': 'A社', 'url': 'https://a.example/'}
+
+        def outcome(results):
+            day, folder = self.web_round(results)
+            listed = r.missing_queries(folder, r.read(folder / 'status.json'), self.rows, self.web)
+            run = r.summarize(self.history, ORIGIN, day)['runs'][0]['providers'][0]
+            return listed, (run['planned'], run['observed'], run['hits'])
+        self.assertEqual(outcome([good]), ({}, (2, 2, 0)))
+        for url in ('', ' ', '/services/', 'a.example', 'ftp://a.example/', 'https:///path', 'https://[broken/', None, 1):
+            broken = {'title': 'B社', 'url': url}
+            for results in ([broken], [good, broken]):
+                with self.subTest(url=url, results=len(results)):
+                    self.assertEqual(outcome(results), ({'web': ['S041']}, (2, 1, 0)))
+            # 新しく取得するときも、同じ結果を使わない。
+            self.assertEqual([row['url'] for row in r.web_result('S041', 'x', 'web', [good, broken], ORIGIN, NOW.isoformat())['results']], [good['url']])
 
     def test_results_version_follows_the_answer_and_listing_but_not_later_reviews(self):
         day = date(2026, 12, 23)

@@ -206,17 +206,15 @@ def read(path, default=None):
 
 
 def saved_record(path, *, web):
-    """保存済みの検索1件を読む。辞書でない、質問文・検索語が空など形が違うものは、記録なし（欠測）としてNoneを返す。結果に題名がないだけなら、空の題名として読む。"""
+    """保存済みの検索1件を読む。辞書でない、質問文・検索語が空など形が違うものと、行き先を確かめられない結果を含むものは、記録なし（欠測）としてNoneを返す。中身は変えずに返す（観測の識別子を、原記録から計算するため）。"""
     record = read(path)
     required = ('query_id', 'query', 'observed_at') if web else ('質問ID', '質問')
     if (not isinstance(record, dict) or not all(isinstance(record.get(key), str) and record[key].strip() for key in required)
             or not isinstance(record.get('search_context') or {}, dict) or not isinstance(record.get('取得終了') or '', str)):
         return None
-    if web:
-        if not (isinstance(record.get('results'), list) and all(
-                isinstance(item, dict) and isinstance(item.get('url'), str) and isinstance(item.get('title'), (str, type(None))) for item in record['results'])):
-            return None
-        record['results'] = [{**item, 'title': ''} if item.get('title', '') is None else item for item in record['results']]
+    if web and not (isinstance(record.get('results'), list) and all(
+            isinstance(item, dict) and web_address(item.get('url')) and isinstance(item.get('title'), (str, type(None))) for item in record['results'])):
+        return None
     return record
 
 
@@ -348,14 +346,16 @@ def folder_for(history, day, hour):
     return history / 'aio/intraday' / day.isoformat() / f'{hour:02d}'
 
 
+def web_address(url):
+    """検索結果の行き先として扱えるURLか。httpかhttpsで、ホストがあるものに限る。"""
+    try:
+        return isinstance(url, str) and urlsplit(url).scheme in ('http', 'https') and bool(urlsplit(url).hostname)
+    except ValueError:
+        return False
+
+
 def web_result(identifier, query, provider, links, origin, at):
-    usable = []
-    for row in links:
-        try:
-            if isinstance(row, dict) and isinstance(row.get('url'), str) and urlsplit(row['url']).scheme in ('http','https') and urlsplit(row['url']).hostname:
-                usable.append(row)
-        except ValueError:
-            continue
+    usable = [row for row in links if isinstance(row, dict) and web_address(row.get('url'))]
     # 表示されたサイト名へ置き換えた結果は同じURLになり得るため、元のリンクで重複を除き、順位を保つ。
     unique = {}
     for row in usable:
@@ -520,7 +520,7 @@ def observed_web_record(path, row):
             and record['query_id'] == row['検索ID'] and record['query'] == row.get('検索語', record['query'])
             and record['results']
             # 題名がすべて空のBingの記録は、結果が画面に表示されていない（2026-12-23・24）。掲載なしの根拠にしない。
-            and (not is_bing or any(item.get('title', '').strip() for item in record['results']))
+            and (not is_bing or any((item.get('title') or '').strip() for item in record['results']))
             and (record.get('official_link_observed') is True
                  or not any(unresolved_link(item['url']) for item in record['results']))):
         return record
@@ -950,7 +950,7 @@ def observations(history, origin, day, root=ROOT, days=7, *, include_partial=Fal
                        'date': status['date'], 'slot': status['slot'], 'plan_version': status.get('plan_version'), 'at': record['observed_at'],
                        'hit': bool(urls), 'target_hit': target_hit,
                        'position': record.get('first_position'), 'result_count': record.get('displayed_source_count'),
-                       'position_kind': 'retrieved-link-order', 'official_urls': urls[:8], 'leading': [row.get('title', '') for row in record.get('results', [])[:3]],
+                       'position_kind': 'retrieved-link-order', 'official_urls': urls[:8], 'leading': [row.get('title') or '' for row in record.get('results', [])[:3]],
                        'overview_seen':record.get('overview_seen'),'overview_hit':record.get('overview_official_link_observed'),
                        'search_context': record.get('search_context') if provider in WEB_DIRECT_PROVIDERS else None,
                        'buyer_query': sid in IMPROVEMENT_WEB_IDS, 'web_sources': web_review['source_urls'], 'web_observation_id': web_review['observation_id']}

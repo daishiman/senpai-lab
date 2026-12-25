@@ -22,7 +22,11 @@ CONTINUE, OWNER, RETURNED = 'continue', 'owner', 'returned'
 
 
 def _read(path):
-    value = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    """期間の記録。壊れて読めない記録は、ないものとして扱い、ほかの期間の判定を止めない。"""
+    try:
+        value = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    except (OSError, ValueError):
+        return {}
     return value if isinstance(value, dict) else {}
 
 
@@ -124,7 +128,7 @@ def standing(history, target, private=None):
 def read_later(history, target, status):
     """本人へ質問する前に取得できなかった期間の投稿を、後の期間が読み切ったか。記録で確かめられない期間は、引き継いだとみなさない。"""
     return status.get('pending_reason') == SOURCE_WAIT and not status.get('interview_id') and any(
-        path.parent.name > target and _read(path).get('pending_reason') != SOURCE_WAIT and _covers(path.with_name('sources.json'), target)
+        path.parent.name > target and (later := _read(path)) and later.get('pending_reason') != SOURCE_WAIT and _covers(path.with_name('sources.json'), target)
         for path in (history / 'readings').glob('????-??-??/status.json'))
 
 

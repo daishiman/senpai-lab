@@ -661,17 +661,25 @@ def main():
         if args.prepare_only:
             cmd.append('--prepare-only')
         article_code = subprocess.call(cmd, cwd=root)
-        for run in (PRIVATE / 'weekly-readings').glob('????-??-??'):
-            for name in ('status.json', 'draft/result.json', 'review/result.json', 'manual-draft.json', 'manual-review.json'):
+        unreadable = []
+        for run in sorted((PRIVATE / 'weekly-readings').glob('????-??-??')):
+            for name in ('status.json', 'draft/result.json', 'review/result.json', 'manual-draft.json', 'manual-review.json', 'sources.json'):
                 file = run / name
-                if file.is_file():
+                if not file.is_file():
+                    continue
+                try:
+                    archived = json.loads(file.read_text())
+                except (OSError, ValueError):
+                    archived = None
+                if archived is None or name in ('status.json', 'sources.json') and not isinstance(archived, dict):
+                    # 壊れた記録では共有先を書き換えず、ほかの記録と期間の共有を続ける。
+                    unreadable.append(f'{run.name}/{name}')
+                    continue
+                if name != 'sources.json':
                     # 共有先へ先に書いた状態の記録を、このMacの古い記録で戻さない。
                     save(HISTORY / 'readings' / run.name / name,
-                         article_queue.last_status(HISTORY, PRIVATE, run.name) if name == 'status.json' else json.loads(file.read_text()))
-            sources = run / 'sources.json'
-            if sources.is_file():
-                archived = json.loads(sources.read_text())
-                archived = archived if isinstance(archived, dict) else {}
+                         article_queue.last_status(HISTORY, PRIVATE, run.name) if name == 'status.json' else archived)
+                    continue
                 # Xの主張は記事の題材候補（根拠ではない）として、本質メッセージの推移と並べて別に残す。
                 signals = archived.get('signals')
                 save(HISTORY / 'readings' / run.name / 'signals.json', signals if isinstance(signals, list) else [])
@@ -695,6 +703,10 @@ def main():
             article_status, article_detail = stage_from_record(
                 article_record, '記事', pending='incomplete' if ai_enabled else 'prepared',
                 owner_wait=awaiting_owner(HISTORY, article_record, 'weekly-article', article_end.isoformat()))
+        if unreadable:
+            notice = f'壊れて読めず共有しなかった記録 {len(unreadable)}件（{"、".join(unreadable)}）'
+            article_detail = f'{article_detail}・{notice}'
+            print(notice, file=sys.stderr)
         remember(ledger_path, stages, 'article', article_status, article_detail, week=article_end.isoformat())
         hold_release()
     preparation = not full or not ai_enabled or bool(article_code)

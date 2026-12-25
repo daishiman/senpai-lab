@@ -554,7 +554,7 @@ class InterruptedPublicationTest(unittest.TestCase):
                     '<p class="reading-lede"><span class="phrase-text"><span class="sentence">検収した<wbr>概要です。</span></span></p>'
                     '<p class="reading-core"><span>この記事で伝えたいこと</span><span class="phrase-text"><span class="sentence">検収した本質メッセージ。</span></span></p></header>'
                     '<section data-interest-section="article_part_1"><h2><span class="phrase-text"><span class="sentence">節の見出し</span></span></h2>'
-                    '<p><span class="phrase-text cited-text"><span class="sentence">検収した<wbr>本文です。</span><span class="sentence"><a href="https://note.com/a">資料</a>続きの文です。</span></span></p></section>')
+                    '<p><span class="phrase-text cited-text"><span class="sentence">検収した<wbr>本文です。</span><span class="sentence"><a class="inline-source" href="https://note.com/a">資料</a>続きの文です。</span></span></p></section>')
 
     def approve(self):
         """読みものの原稿を本人が許可した記録。"""
@@ -692,7 +692,7 @@ class InterruptedPublicationTest(unittest.TestCase):
         import improve
         row = {**self.ARTICLES[0], 'target': 'other'}
         before = '<section data-interest-section="article_part_1"><h2>前からある節</h2><p>前からある本文です。</p></section>'
-        added = '<section data-interest-section="article_part_2"><h2>節の見出し</h2><p>検収した本文です。資料続きの文です。</p></section>'
+        added = '<section data-interest-section="article_part_2"><h2>節の見出し</h2><p>検収した本文です。<a class="inline-source">資料</a>続きの文です。</p></section>'
         with self.page(before + added):
             self.assertTrue(improve.published_reading(row, weekly.ORIGIN))
             self.assertFalse(improve.published_reading({**row, 'target': None}, weekly.ORIGIN))
@@ -705,7 +705,7 @@ class InterruptedPublicationTest(unittest.TestCase):
         second = {'title': '次の見出し', 'paragraphs': ['検収した次の本文です。']}
         self.ARTICLES = [{**self.ARTICLES[0], 'sections': [first, second]}]
         path, head = self.sent_article(), self.ARTICLE_PAGE.split('<section')[0]
-        texts = ['検収した本文です。資料続きの文です。', '検収した次の本文です。']
+        texts = ['検収した本文です。<a class="inline-source">資料</a>続きの文です。', '検収した次の本文です。']
 
         def article(titles, bodies):
             return head + ''.join(f'<section data-interest-section="article_part_{index}"><h2>{title}</h2><p>{text}</p></section>'
@@ -718,6 +718,41 @@ class InterruptedPublicationTest(unittest.TestCase):
                 self.assertIsNotNone(self.reading_item())
         self.resume_article(text=article(titles, texts), **self.ago(1))
         self.assertTrue(json.loads(path.read_text())['verified_at'])
+
+    def test_the_body_is_matched_paragraph_by_paragraph_in_full(self):
+        import improve
+        site = Path(__file__).resolve().parents[2] / 'site/src'
+        for file, mark in (('components/ArticleParagraph.astro', '<span class="phrase-text cited-text">'), ('components/ArticleParagraph.astro', '<SiteLink class="inline-source" href={part.source.url}'),
+                           ('components/SiteLink.astro', '<a {...attributes}'), ('data/articles.ts', r'inlineSourcePattern = /\[\[source:([a-zA-Z0-9_-]+)\]\]/g')):
+            self.assertIn(mark, (site / file).read_text(encoding='utf-8'))
+        row = {**self.ARTICLES[0], 'sections': [{'title': '節の見出し', 'paragraphs': [
+            '1日で下書きを作りました。note「[[source:weekly-a]]」で紹介し、人が2回確かめます。', '次の段落です。  続きの\n文です。']}]}
+
+        def phrases(*sentences):
+            return f'<span class="phrase-text">{"<wbr>".join(f"""<span class="sentence">{text}</span>""" for text in sentences)}</span>'
+        opening, closing = '1日で<wbr>下書きを作りました。', '」で紹介し、<wbr>人が2回確かめます。'
+        link = f'<a class="inline-source" href="https://note.com/a" data-source-id="weekly-a">{phrases("資料の<wbr>題名。", "2026年版")}</a>'
+        first = (f'<p><span class="phrase-text cited-text"><span class="sentence">{phrases(opening)}</span>'
+                 f'<span class="sentence">{phrases("note「")}{link}{phrases(closing)}</span></span></p>')
+        second = f'<p>\n  {phrases("次の段落です。", "続きの<wbr>文です。")}\n</p>'
+        # 節の中には、本文の段落のほかに、写真・表・箇条書き・図・出典・案内のリンクも並ぶ。
+        others = ('<figure class="activity-photo"><img src="/a.jpg" alt="写真"><figcaption>写真の説明</figcaption></figure><table><tbody><tr><th>項目</th><td>表の文</td></tr></tbody></table>'
+                  '<ul class="reading-points"><li>要点</li></ul><figure class="service-flow"><ol><li><h3>手順</h3><p>手順の説明</p></li></ol></figure>'
+                  '<ul class="compact-evidence"><li><a href="https://note.com/a">資料の題名</a></li></ul><ul class="reading-related"><li><a href="/services/">支援の内容</a></li></ul>')
+        head, added = self.ARTICLE_PAGE.split('<section')[0], '<p>足した段落です。</p>'
+
+        def shown(body):
+            with self.page(f'{head}<section data-interest-section="article_part_1"><h2>節の見出し</h2>{body}</section>'):
+                return improve.published_reading(row, weekly.ORIGIN)
+        self.assertTrue(shown(first + second))
+        self.assertTrue(shown(first + second + others))
+        for name, body in (('冒頭の数値', first.replace('1日で', '11日で') + second), ('末尾の数値', first.replace('2回', '12回') + second), ('末尾への書き足し', first + second.replace('文です。', '文です。3回目です。')),
+                           ('出典を挟んだ文の順序', f'<p><span class="phrase-text cited-text">{phrases(closing)}{link}{phrases(opening, "note「")}</span></p>' + second),
+                           ('段落の追加', first + second + added), ('段落の間への追加', first + added + second), ('図の後への段落の追加', first + second + others + added),
+                           ('段落の欠落', first), ('段落の順序', second + first), ('段落の結合', first.removesuffix('</p>') + second.removeprefix('<p>')),
+                           ('段落の分割', first + f'<p>{phrases("次の段落です。")}</p><p>{phrases("続きの文です。")}</p>')):
+            with self.subTest(name=name):
+                self.assertFalse(shown(body + others))
 
     def test_a_new_reading_is_matched_place_by_place(self):
         import improve
