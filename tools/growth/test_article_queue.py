@@ -120,6 +120,37 @@ class ArticleQueueTest(unittest.TestCase):
         self.approve('2026-12-24', version='v', title='本人が改めて許可した原稿')
         self.assertEqual(self.next_end(date(2026, 12, 28)), '2026-12-24')
 
+    def test_a_period_never_started_behind_a_long_wait_is_started_in_order(self):
+        # 利用枠を待つ期間が次の予定日を2回またいだ。間の期間も飛ばさず、古い順に始める。
+        self.save('2026-12-24', 'status.json', {'status': 'pending', 'pending_reason': 'ai-unavailable'})
+        day, readings = date(2026, 12, 31), [{'weekEnd': '2026-12-21'}]
+        self.assertEqual([str(end) for end in article_queue.unfinished(day, self.history, readings, self.private)], ['2026-12-24', '2026-12-27', '2026-12-30'])
+        self.assertEqual(self.next_end(day, readings), '2026-12-24')
+        self.save('2026-12-24', 'status.json', {'status': 'skipped'})
+        self.save('2026-12-30', 'status.json', {'status': 'skipped'})
+        self.assertEqual(self.next_end(day, readings), '2026-12-27')
+        self.assertTrue(article_queue.work_due(day, self.history, readings, self.private))
+        self.save('2026-12-27', 'status.json', {'status': 'skipped'})
+        self.assertFalse(article_queue.work_due(day, self.history, readings, self.private))
+        # 記録を始める前の期間は、さかのぼって始めない。
+        self.assertEqual([str(end) for end in article_queue.periods(day, self.history, self.private)], ['2026-12-24', '2026-12-27', '2026-12-30'])
+
+    def test_a_changed_approval_does_not_inherit_the_previous_conclusion(self):
+        status = {'status': 'pending', 'pending_reason': owner_interview.OWNER_CONFIRMATION}
+        record = self.approve('2026-12-24', draft=False)
+        version = article_queue.version_of(self.history, record)
+        for name, before, after in (('不合格', {'status': 'rejected'}, None), ('公開用に反映', {'status': 'updated'}, None), ('内容の検査の失敗', {'status': 'failed'}, article_queue.RETURNED),
+                                    ('途中で許可が変わった', status, article_queue.CONTINUE)):
+            with self.subTest(name=name):
+                self.save('2026-12-24', 'attempt.json', {'interview_version': version, 'attempts': 1, 'at': '2026-12-24T08:00:00+09:00'})
+                self.save('2026-12-24', 'status.json', {**before, 'interview_id': record['id'], 'interview_version': version, 'recorded_at': '2026-12-24T08:10:00+09:00'})
+                self.assertEqual(article_queue.standing(self.history, '2026-12-24', self.private), after)
+                self.approve('2026-12-24', draft=False)
+                self.assertEqual(article_queue.standing(self.history, '2026-12-24', self.private), article_queue.CONTINUE)
+                version = article_queue.version_of(self.history, owner_interview.read(self.history / f'owner-interviews/{record["id"]}.json'))
+        owner_interview.dismiss_request(self.history, record['id'], '本人の取り下げ')
+        self.assertIsNone(article_queue.standing(self.history, '2026-12-24', self.private))
+
     def test_draft_must_match_the_approved_scope(self):
         for changes in ({'decision': 'skip'}, {'service': 'training'}, {'target': 'other'}):
             with self.assertRaises(ValueError):

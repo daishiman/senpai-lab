@@ -1095,6 +1095,42 @@ class WeeklyTest(Sandbox):
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
         self.assertEqual(call.call_count, 2)
 
+    def test_a_reading_approved_again_in_the_same_week_runs_once_more(self):
+        """PRを閉じた読みものを本人が許可し直すと、集計週が替わる前の翌朝に、記事の段から公開まで進む。"""
+        import article_queue
+        import owner_interview
+        self.enable_ai()
+        for draft in (None, {'decision': 'publish', 'service': 'workflows', 'target': None, 'title': '題名'}):
+            with self.subTest(draft=bool(draft)):
+                record = owner_interview.request(self.history, 'weekly-article', '2026-12-14', '読みもの', {
+                    'services': {'workflows': '支援'}, 'article_targets': {}, 'sources': {'a': {}}, 'draft': bool(draft)})
+
+                def approve(confirmation):
+                    owner_interview.record_answers(self.history, record['id'], {
+                        'approved': True, 'confirmation': confirmation, 'answers': dict.fromkeys(record['questions'], '回答'), 'public_answer_keys': ['intent'],
+                        'public_scope': {'service': 'workflows', 'article_target': None, 'sources': ['a'], 'description': '記事', **({'draft': draft} if draft else {})}})
+
+                def written(*args, **kwargs):
+                    approved = owner_interview.read(self.history / f'owner-interviews/{record["id"]}.json')
+                    (self.private / 'weekly-readings/2026-12-14/status.json').write_text(json.dumps({
+                        'status': 'updated', 'detail': '題名', 'recorded_at': owner_interview.now(), 'interview_id': record['id'],
+                        'interview_version': article_queue.version_of(self.history, approved)}))
+                    return 0
+                approve('最初の許可')
+                with patch('subprocess.call', side_effect=written) as call:
+                    self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+                    count = call.call_count
+                    self.assertEqual(count, 1)
+                    # 許可が変わらない日は、記事の段を繰り返さない。
+                    self.main('weekly', '--vault', '/vault', '--scheduled')
+                    self.main('weekly', '--vault', '/vault')
+                    self.assertEqual(call.call_count, count)
+                    approve('PRを閉じた後の許可')
+                    self.assertEqual(self.main('weekly', '--vault', '/vault', '--scheduled')[0], 0)
+                    self.assertEqual(call.call_count, count + 1)
+                    self.main('weekly', '--vault', '/vault')
+                    self.assertEqual(call.call_count, count + 1)
+
     def test_skipped_article_is_not_rerun(self):
         self.enable_ai()
 

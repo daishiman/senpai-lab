@@ -376,8 +376,21 @@ def _merged_interviews(history):
     return result
 
 
-def _drafts(history):
-    """本人が確認した原稿は、許可した時点ではなく、本番の記事ページで確かめるまで未完了として残す。両AIの判断を待つ期間も残す。"""
+def _reading_step(row, returned):
+    """結論の出ていない編集期間の、担当・今の状態・次にすること・理由。"""
+    reason, detail = row.get('pending_reason'), row.get('detail')
+    if reason == article_queue.SOURCE_WAIT:
+        return ('manual', detail, '一次情報か公開ページを取得できない理由を直す。本人確認が済んだ期間は、許可し直すと続きから進む', reason) if returned else (
+            'auto', detail, '毎朝8時に、もう一度取得して続ける', reason)
+    if returned:
+        return 'owner', detail or '両AIの判断がそろっていない', '結果の理由を読み、原稿を確認して許可するか、この期間の本人確認を取り下げるかを決める', reason or row.get('status')
+    if reason == AI_WAIT:
+        return 'auto', detail or '両AIの判断がそろっていない', '毎朝8時に、両AIでもう一度判断する', reason
+    return 'auto', 'この期間の読みものを、まだ作成していない', '毎朝8時に、古い期間から順に進める', 'not-started'
+
+
+def _drafts(history, now):
+    """本人が確認した原稿は、許可した時点ではなく、本番の記事ページで確かめるまで未完了として残す。結論の出ていない編集期間も残す。"""
     merged, drafts, result = _merged_interviews(history), article_queue.approved_drafts(history), {}
     closed = {_interview_of(row): row for row in _reading_releases(history).values() if row.get('resolution')}
     for target, record in drafts.items():
@@ -391,24 +404,25 @@ def _drafts(history):
             # 閉じたPRは自動では作り直さない。本人が改めて許可すれば、もう一度公開まで進む。
             owner, action = 'owner', '公開するなら原稿を確認して許可し直し、公開しないなら許可を取り下げる'
             row = {'status': 'closed', 'detail': ended.get('detail'), 'recorded_at': ended['resolution']['checked_at']}
-        elif row.get('status') == 'rejected' or row.get('status') in ('failed', 'pending') and row.get('attempts', 1) >= article_queue.ATTEMPTS:
+        elif row.get('status') == 'rejected' or article_queue.standing(history, target) == article_queue.RETURNED:
             owner, action = 'owner', '確認の結果を読み、原稿を直して公開するかを決める'
         else:
-            owner = 'auto' if row.get('status') in ('updated', 'failed') or row.get('pending_reason') == AI_WAIT else 'wait'
+            owner = 'auto' if row.get('status') in ('updated', 'failed') or row.get('pending_reason') in (AI_WAIT, article_queue.SOURCE_WAIT) else 'wait'
             action = '毎朝8時に、別のAIの確認から公開までを続ける'
         result[f'draft:{record["id"][:12]}'] = entry(
             owner, f'読みもの（{target}）の公開', row.get('detail') or article_queue.WAITING_REVIEW, action,
             reason=row.get('status') or 'review-wait', evidence_at=row.get('recorded_at') or approved, interview_id=record['id'])
-    done, answers = article_queue.published_ends(article_queue.published_readings(ROOT)), _answers(history)
-    for path in sorted((history / 'readings').glob('????-??-??/status.json')):
-        row, target = _read(path, {}), path.parent.name
-        if row.get('pending_reason') != AI_WAIT or target in drafts or target in done or answers.get(row.get('interview_id')) == 'dismissed':
+    done = article_queue.published_ends(article_queue.published_readings(ROOT))
+    for target in map(str, article_queue.periods(now.date(), history)):
+        step = article_queue.standing(history, target)
+        # 本人の回答を待つ期間は、本人確認の1件が示す。
+        if step not in (article_queue.CONTINUE, article_queue.RETURNED) or target in drafts or target in done:
             continue
-        returned = row.get('attempts', 1) >= article_queue.ATTEMPTS
-        result[f'reading:{target}'] = entry(
-            'owner' if returned else 'auto', f'読みもの（{target}）の判断', row.get('detail') or '両AIの判断がそろっていない',
-            '両AIの理由を読み、原稿を確認して許可するか、この期間の本人確認を取り下げるかを決める' if returned else '毎朝8時に、両AIでもう一度判断する',
-            reason=AI_WAIT, evidence_at=row.get('recorded_at'), interview_id=row.get('interview_id'))
+        row, returned = _read(history / 'readings' / target / 'status.json', {}), step == article_queue.RETURNED
+        # 上限に達した後に本人が許可し直した期間は、始めからになる。
+        owner, detail, action, reason = _reading_step({} if not returned and row.get('attempts', 1) >= article_queue.ATTEMPTS else row, returned)
+        result[f'reading:{target}'] = entry(owner, f'読みもの（{target}）の判断', detail, action,
+                                            reason=reason, evidence_at=row.get('recorded_at'), interview_id=row.get('interview_id'))
     return result
 
 
@@ -670,7 +684,7 @@ def collect(history, now, extra=None, updated_at=None):
         origin = DERIVED.sub(r'\1:', key.removeprefix('improvement:'), count=1)
         if origin in decided:
             decided[origin] = {**improvements.pop(key), 'title': decided[origin]['title']}
-    drafts, releases = _drafts(history), _releases(history)
+    drafts, releases = _drafts(history, now), _releases(history)
     for key, row in drafts.items():
         # 本人が確認した原稿の公開は2件に分けず、原稿の1件に公開の今の状態を示す。
         if release := next((name for name, item in releases.items() if item.get('interview_id') and item['interview_id'] == row['interview_id']), None):
@@ -718,8 +732,9 @@ def _resolution(history, key, now, row=None):
         row = _read(history / 'readings' / name / 'status.json', {})
         if row.get('status') in DONE or name in article_queue.published_ends(article_queue.published_readings(ROOT)):
             return 'done'
-        # 原稿を許可した期間は、その原稿の公開の1件が引き継ぐ。
-        return 'carried' if name in article_queue.approved_drafts(history) else 'withdrawn'
+        # 原稿を許可した期間はその公開の1件、回答待ちの期間は本人確認の1件、取得できなかった期間は後の編集期間が引き継ぐ。
+        return ('carried' if name in article_queue.approved_drafts(history) or article_queue.standing(history, name)
+                or article_queue.read_later(history, name, row) else 'withdrawn')
     if kind == 'page-gap':
         import ranking_pages
         return 'done' if ranking_pages.fixed(ranking_pages.summary(history, now.date()), *name.split('|')) else 'withdrawn'

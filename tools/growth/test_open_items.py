@@ -289,6 +289,23 @@ class OpenItemsTest(unittest.TestCase):
         self.assertNotIn(key, self.open())
         self.assertEqual(self.resolution(key), 'withdrawn')
 
+    def test_unread_and_unstarted_readings_stay_until_a_later_period_takes_them_over(self):
+        def status(day, **fields):
+            put(self.history / f'readings/2026-12-{day}/status.json', {'recorded_at': f'2026-12-{day}T08:10:00+09:00', **fields})
+        unread = {'status': 'failed', 'pending_reason': open_items.article_queue.SOURCE_WAIT, 'detail': '取得できない'}
+        key, now = 'reading:2026-12-24', MORNING.replace(day=31)
+        status(24, **unread, attempts=1)
+        self.assertEqual(self.open()[key]['owner'], 'auto')
+        # 始めないまま次の期間に入った期間も示す。まだ予定日の続きにある今の期間は、待ちに数えない。
+        rows = self.open(now)
+        self.assertEqual((rows['reading:2026-12-27']['reason_code'], 'reading:2026-12-30' in rows), ('not-started', False))
+        status(24, **unread, attempts=open_items.article_queue.ATTEMPTS)
+        self.assertEqual(self.open(now)[key]['owner'], 'manual')
+        status(27, status='skipped')
+        rows = self.open(now)
+        self.assertFalse([name for name in rows if name.startswith('reading:')])
+        self.assertEqual((self.resolution(key), self.resolution('reading:2026-12-27')), ('carried', 'done'))
+
     def test_a_reading_release_is_tracked_like_a_daily_one(self):
         path, key = self.history / 'releases/2026-12-24.json', 'release:reading-2026-12-24'
         path.parent.mkdir(parents=True, exist_ok=True)

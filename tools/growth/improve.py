@@ -292,11 +292,12 @@ def reading_path(row):
 
 
 def published_reading(row, origin):
-    """検収した読みものの題名と本文が、本番の記事ページに載ったか。追記した節は追記先のページで確かめ、そこに出ない題名は比べない。"""
+    """検収した読みものの題名・概要・本質メッセージ・本文が、本番の記事ページに載ったか。追記した節は追記先のページで確かめ、そこに出ない項目は比べない。"""
     page = live_page({'path': reading_path(row)}, origin)
     if page is None:
         return False
-    texts = [text for section in row['sections'] for text in (section['title'], *section['paragraphs'])] + ([] if row.get('target') else [row['title']])
+    heading = [] if row.get('target') else [row[key] for key in ('title', 'description', 'coreMessage') if row.get(key)]
+    texts = heading + [text for section in row['sections'] for text in (section['title'], *section['paragraphs'])]
     content = normalize(''.join(page.content))
     # 本文の中の出典の印は、ページでは資料名のリンクになる。
     return all(normalize(part) in content for text in texts for part in re.split(r'\[\[source:[^\]]+\]\]', text))

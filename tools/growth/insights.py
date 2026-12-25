@@ -23,7 +23,7 @@ from monitor_common import JST, due_time
 import daily_top_pages
 from daily_top_pages import EDITORIAL, REREVIEW
 import open_items
-from release import publication, unpublished_paths
+from release import publication, reading_publication, unpublished_paths
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
 from review_events import publication_completion, publication_condition
@@ -287,11 +287,13 @@ def reading_history(history, root=ROOT, limit=None):
         week = file.parent.name
         record = published.get(week, {})
         signals = load(file.parent / 'signals.json', []) or []
+        publication_state = reading_publication(history, week, status)
         result.append({'weekEnd': week, 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
                        'title': record.get('title'), 'slug': record.get('slug'),
                        'coreMessage': status.get('coreMessage') or record.get('coreMessage'),
                        'sources': len(status.get('sources', record.get('sources', []))),
-                       'checks': status.get('checks', {}), 'signals': signals[:7]})
+                       'checks': status.get('checks', {}), 'signals': signals[:7],
+                       **({'publication': publication_state} if publication_state else {})})
     return result
 
 

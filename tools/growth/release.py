@@ -129,6 +129,28 @@ def reading_state(record):
     return 'withdrawn' if record.get('resolution') else 'waiting'
 
 
+def reading_publication(history, target, status):
+    """検収した読みものが、本番の記事ページまで届いたか。履歴と管理画面は、この判定だけを使う。
+
+    検収した版と許可が一致する公開記録で決める。版か許可の項目がない過去の記録は、公開済みとして読む。
+    """
+    if status.get('status') != 'updated':
+        return None
+    rows = [_record(path) for path in sorted((history / 'releases').glob('????-??-??.json'), reverse=True) if path.stem >= target]
+    approved = approval_of(status)
+    row = next((row for row in rows if (row.get('interview_authorizations') or {}).get(READINGS_FILE) == approved), {})
+    past = not row and (not status.get('output_version') or any(
+        str(old.get('branch')).startswith('feat/weekly-') and not old.get('interview_authorizations') and reading_state(old) == 'verified' for old in rows))
+    state = 'verified' if past else reading_state(row)
+    if state == 'withdrawn':
+        label = ENDED.get(row['resolution'].get('status'), PUBLICATION[state])
+    elif state == 'verified':
+        label = '公開済み'
+    else:
+        label = ('統合済み・本番の確認待ち' if row.get('mergedAt') else '検収済み・統合待ち' if row.get('status') == 'submitted' else '検収済み・送信待ち')
+    return {'state': state, 'label': label}
+
+
 def supplement_closed(history, identifier):
     """この回が反映する、よくある質問の補足の編集候補が、取り下げや原典の変更で終わったか。候補を選ぶときと同じ一覧で確かめる。"""
     from open_items import faq_supplements

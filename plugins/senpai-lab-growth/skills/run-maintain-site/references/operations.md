@@ -102,7 +102,7 @@
 ## 本人確認と競合・回答品質の根拠照合
 
 - 日次・週次の原稿は、非公開 `knowledge/local/owner-interviews/` の本人回答・用途・公開範囲を確認してから生成する。`python3 tools/growth/owner_interview.py list` で確認待ちを取得し、本人の実際の回答を `record <ID> --file <非公開JSON>` で登録する。`show` は回答を含むため非公開の端末で使用する。未回答・承認失効は公開処理に進めない。管理画面「次の施策」および既存の日次通知から確認できる。
-- 本人が読みものの原稿まで確認した場合は、`public_scope.draft` に原稿（`weekly_readings.py` の `DRAFT_SCHEMA` 形式）を入れて `record` する。文章は書き直さず、CodexとClaude Codeの両方の独立評価と、3者の出典照合に合格したときだけ公開する。編集期間が切り替わっても公開を先に終え、別のAIを使えない日は待つ。不合格と、3回試しても終わらない場合は本人へ戻す。本番の記事ページで題名と本文を確かめるまで、未完了の台帳に `draft:` として残る。
+- 本人が読みものの原稿まで確認した場合は、`public_scope.draft` に原稿（`weekly_readings.py` の `DRAFT_SCHEMA` 形式）を入れて `record` する。文章は書き直さず、CodexとClaude Codeの両方の独立評価と、3者の出典照合に合格したときだけ公開する。編集期間が切り替わっても公開を先に終え、別のAIを使えない日は待つ。不合格と、3回試しても終わらない場合は本人へ戻す。本番の記事ページで確かめるまで、未完了の台帳に `draft:` として残る。原稿を確認していない編集期間は、結論が出るまで `reading:` として残る。
 - 週次の読みものは、末尾の「この記事のもとになった動画・note」に、出典の動画とnoteを1件ずつ画像・公開日つきで案内する。節ごとの出典は該当箇所を示すために残す。
 - AI観測の実原本と公式サイト等の原文を照合した場合、`python3 tools/growth/aio_quality_review.py --observation <非公開の原観測JSON> --review <非公開の根拠付き判定JSON>` を使う。`accuracy` は correct/incorrect、`comparison_review` は aligned/misaligned、出典は sources の URL・status（verified/mismatch）・scope・evidence。未照合の項目は指定しない。競合の記録は回答や検索の実URLと原文に基づき、原本未取得・セッションの交絡・出典未確認を別に記録する。
 - Q101の指名質問は、1日1回だけの確認を行う回（`operating_schedule.py` の `DAILY_HOUR`）に毎日含める。定点検索で得たWeb版AIの回答だけを使い、AIのコマンドで補完しない。`tools/growth/brand_service_review.py` が検索確認済み回答を自社の現在の事業情報と実際に取得した公式ページに照合し、会社・AI導入・業務自動化・研修・追加説明（料金・地域等）の正確性と充足性を個別判定する。回答の誤り、説明不足、未確認、公式ページの情報不足を区別し、引用原文が確認できない判定を採用しない。通常利用枠で一括評価する。認証・取得・評価が失敗した場合は未確認のままにし、同じ回答・同じ根拠の評価を再送しない。

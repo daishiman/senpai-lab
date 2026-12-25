@@ -212,6 +212,32 @@ class InsightsTest(unittest.TestCase):
         with patch('aio_observations.questions', side_effect=OSError):
             self.assertEqual(insights.aio_summary(self.history, ORIGIN, END, rows)['questions'], [])
 
+    def test_reading_history_uses_the_publication_record_of_the_reviewed_version(self):
+        reviewed = {'interview_id': 'a' * 64, 'interview_version': 'v2', 'output_version': 'o2'}
+        path = self.history / 'releases' / '2026-12-27.json'
+
+        def shown(release=None, **status):
+            write(self.history / 'readings' / '2026-12-27' / 'status.json', {'status': 'updated', 'detail': '題', **status})
+            path.unlink(missing_ok=True)
+            if release:
+                write(path, {'branch': 'feat/weekly-2026-12-27', **release})
+            row, = insights.reading_history(self.history, self.root)
+            return tuple(row['publication'][key] for key in ('state', 'label')) if 'publication' in row else None
+        sent = {'status': 'submitted', 'interview_authorizations': {'site/src/data/weekly-readings.json': reviewed}}
+        merged = {**sent, 'mergedAt': '2026-12-27T00:00:00Z', 'verified_at': None}
+        ended = {'status': 'pull_request_closed', 'checked_at': '2026-12-27T09:00:00+09:00'}
+        for release, expected in ((None, ('waiting', '検収済み・送信待ち')), ({**sent, 'status': 'awaiting_push'}, ('waiting', '検収済み・送信待ち')), (sent, ('waiting', '検収済み・統合待ち')),
+                                  (merged, ('waiting', '統合済み・本番の確認待ち')), ({**merged, 'status': 'published', 'verified_at': '2026-12-27T00:10:00Z'}, ('verified', '公開済み')),
+                                  ({**sent, 'resolution': ended}, ('withdrawn', '公開せずに終了')), ({**merged, 'resolution': {**ended, 'status': 'merged_manually'}}, ('withdrawn', '手動で統合'))):
+            with self.subTest(expected=expected, release=release):
+                self.assertEqual(shown(release, **reviewed), expected)
+        # 許可し直して検収した版は、前の版のPRの結果を引き継がない。
+        self.assertEqual(shown({**sent, 'resolution': ended}, **{**reviewed, 'interview_version': 'v3'}), ('waiting', '検収済み・送信待ち'))
+        # 版の項目がない記録、許可の項目がない統合済みの公開記録は、過去の公開済みの記事として読む。
+        for release, status in ((None, {}), ({'status': 'submitted', 'mergedAt': '2026-12-27T00:00:00Z'}, reviewed), ({key: value for key, value in merged.items() if key != 'verified_at'}, reviewed)):
+            self.assertEqual(shown(release, **status), ('verified', '公開済み'))
+        self.assertIsNone(shown(status='rejected'))
+
     def test_reading_improvement_essence_and_system_records_are_combined(self):
         week = self.history / 'readings' / '2026-12-14'
         write(week / 'status.json', {'status': 'updated', 'detail': '題', 'coreMessage': '目的を先に言葉にする。',

@@ -1,20 +1,24 @@
-"""本人が確認した原稿と、まだ始めていない編集期間を、予定日を過ぎても取りこぼさないための判定。
+"""本人が確認した原稿と、まだ結論の出ていない編集期間を、予定日を過ぎても取りこぼさないための判定。
 
-起動・記録・公開の3か所が同じ期間を扱うよう、対象の選び方はここだけに置く。
+起動・記録・公開・未完了の台帳が同じ期間を扱うよう、対象の選び方はここだけに置く。
 """
-from datetime import date
+from datetime import date, timedelta
 import json
 
 import owner_interview
 from connection_state import moment
 from monitor_common import write_json
-from operating_schedule import article_due, article_period
+from operating_schedule import START, article_due, article_period
 
 # 通信や評価担当の都合で終わらなかった試行の上限。不合格の判定は再試行せず、本人へ戻す。
 ATTEMPTS = 3
 # 両AIの判断がそろわず、次の回で判断し直す試行の result。
 JUDGMENT_WAIT = 'waiting'
 WAITING_REVIEW = '本人が確認した原稿を、別のAIが確認するまで公開を待っています。'
+# 一次情報か公開ページを取得できず、判断を始められなかった期間。状態記録の pending_reason に残す。
+SOURCE_WAIT = 'sources-unavailable'
+# 結論が出ていない期間の段階。次の実行で続ける・本人の回答を待つ・自動では続けず本人へ戻した。
+CONTINUE, OWNER, RETURNED = 'continue', 'owner', 'returned'
 
 
 def _read(path):
@@ -40,38 +44,26 @@ def approved_drafts(history):
 
 
 def version_of(history, record):
-    return owner_interview.publication_version(record, owner_interview.approved_context(history, record))
+    """本人の許可の版。許可されていなければ None。"""
+    context = owner_interview.approved_context(history, record)
+    return None if context is None else owner_interview.publication_version(record, context)
+
+
+def approval(history, target, status):
+    """この期間の本人確認の記録と、許可の版。原稿まで確認した記録があれば、それを使う。"""
+    record = approved_drafts(history).get(target) or next(
+        (row for row in owner_interview.records(history / 'owner-interviews') if row['id'] == status.get('interview_id')), None)
+    return record, version_of(history, record) if record else None
+
+
+def _folders(history, private):
+    return [*([private / 'weekly-readings'] if private else []), history / 'readings']
 
 
 def last_status(history, private, target):
     """編集期間の状態の記録。共有先とこのMacの一方だけに書いて止まっても、新しいほうから続ける。"""
-    rows = [_read(folder / target / 'status.json') for folder in (private / 'weekly-readings', history / 'readings')]
+    rows = [_read(folder / target / 'status.json') for folder in _folders(history, private)]
     return max(rows, key=lambda row: row.get('recorded_at') or '')
-
-
-def _attempt(private, target):
-    return _read(private / 'weekly-readings' / target / 'attempt.json')
-
-
-def settled(history, private, target, version):
-    """この許可での処理が終わっているか。本人が改めて許可した版は、前の版の結論では終わりにしない。"""
-    status = last_status(history, private, target)
-    if status.get('status') == 'skipped' or status.get('status') == 'updated' and status.get('interview_version', version) == version:
-        return True
-    attempt = _attempt(private, target)
-    return attempt.get('interview_version') == version and (attempt.get('result') == 'rejected' or exhausted(attempt, status))
-
-
-def waiting_draft(history, readings, private):
-    """公開を待っている原稿のうち、最も古い期間の本人確認記録。"""
-    published = published_ends(readings)
-    return next((record for target, record in sorted(approved_drafts(history).items())
-                 if target not in published
-                 and not settled(history, private, target, version_of(history, record))), None)
-
-
-def published_ends(readings):
-    return {row.get('weekEnd') for row in readings if isinstance(row, dict)}
 
 
 def interrupted(attempt, status):
@@ -80,48 +72,86 @@ def interrupted(attempt, status):
     return not attempt.get('result') and begun is not None and (recorded is None or recorded < begun)
 
 
-def exhausted(attempt, status):
-    """試行の上限に達したか。途中で止まった試行は、本人に示す結果がないため、もう一度行う。"""
-    return attempt.get('attempts', 1) >= ATTEMPTS and not interrupted(attempt, status)
+def standing(history, target, private=None):
+    """編集期間の今の段階。結論が出た期間は None。次に扱う期間・試行の再開・未完了の台帳は、この判定だけを使う。
 
-
-def unjudged(attempt, status):
-    """前の試行が、両AIの判断待ちか、途中で止まったままか。利用枠を待って始めていない期間も含める。"""
+    private は、このMacにある試行の記録の置き場所。台帳は共有先の状態の記録だけで判定する。
+    """
     from open_items import AI_WAIT
-    return attempt.get('result') != 'rejected' and (
-        attempt.get('result') == JUDGMENT_WAIT or status.get('pending_reason') == AI_WAIT or interrupted(attempt, status))
+    status = last_status(history, private, target)
+    if status.get('status') == 'skipped':
+        return None
+    attempt = _read(private / 'weekly-readings' / target / 'attempt.json') if private else {}
+    record, version = approval(history, target, status)
+    if version:
+        # 本人が改めて許可した版は、前の版の試行と結論を引き継がない。
+        judged, recorded = status.get('interview_version'), status.get('recorded_at') or ''
+        if judged != version if judged else '' < recorded < record['approval']['recorded_at']:
+            status = {}
+        if attempt.get('interview_version') != version:
+            attempt = {}
+    state, reason = status.get('status'), status.get('pending_reason')
+    if state in ('updated', 'rejected') or attempt.get('result') == 'rejected':
+        return None
+    if not version and (record or reason == owner_interview.OWNER_CONFIRMATION):
+        return None if record and record.get('status') == 'dismissed' else OWNER
+    if not status and not attempt:
+        return CONTINUE
+    stopped = interrupted(attempt, status)
+    if not stopped and max(row.get('attempts', 1) for row in (attempt, status)) >= ATTEMPTS:
+        return None if read_later(history, target, status) else RETURNED
+    if (stopped or attempt.get('result') == JUDGMENT_WAIT or reason in (AI_WAIT, SOURCE_WAIT, owner_interview.OWNER_CONFIRMATION)
+            or status.get('prepared') or version and record['public_scope'].get('draft')):
+        return CONTINUE
+    if state == 'failed':
+        return RETURNED if version else None
+    return CONTINUE if version and not attempt else None
 
 
-def awaiting_ai(history, private, target):
-    """次の実行で両AIの判断を続ける期間か。試行の上限に達した期間と、本人の回答を待つ期間は含めない。"""
-    attempt, status = _attempt(private, target), last_status(history, private, target)
-    if exhausted(attempt, status) or status.get('pending_reason') == owner_interview.OWNER_CONFIRMATION and not any(
-            record['id'] == status.get('interview_id') and owner_interview.approved_context(history, record) is not None
-            for record in owner_interview.records(history / 'owner-interviews')):
-        return False
-    return unjudged(attempt, status)
+def read_later(history, target, status):
+    """本人へ質問する前に取得できなかった期間を、後の期間が引き継いだか。どの期間も、過去30日の一次情報を読む。"""
+    return status.get('pending_reason') == SOURCE_WAIT and not status.get('interview_id') and any(
+        path.parent.name > target and _read(path).get('pending_reason') != SOURCE_WAIT
+        for path in (history / 'readings').glob('????-??-??/status.json'))
 
 
-def waiting_judgment(day, history, readings, private):
-    """両AIの判断を待っている、最も古い編集期間の終了日。次の編集期間に入っても外さない。"""
+def periods(day, history, private=None):
+    """記録のある編集期間と、始めないまま次の期間に入った編集期間の終了日。古い順。"""
+    recorded = {date.fromisoformat(path.name) for folder in _folders(history, private) for path in folder.glob('????-??-??')}
+    current = article_period(day)[1]
+    first = max(min(recorded, default=current), START)
+    passed = {first + timedelta(days=days) for days in range((current - first).days)}
+    return sorted(end for end in recorded | passed if end <= day and article_due(end))
+
+
+def published_ends(readings):
+    return {row.get('weekEnd') for row in readings if isinstance(row, dict)}
+
+
+def waiting_draft(history, readings, private):
+    """公開を待っている原稿のうち、最も古い期間の本人確認記録。"""
     published = published_ends(readings)
-    targets = {path.name for folder in (private / 'weekly-readings', history / 'readings') for path in folder.glob('????-??-??')}
-    return next((end for end in map(date.fromisoformat, sorted(targets)) if end <= day and article_due(end)
-                 and end.isoformat() not in published and awaiting_ai(history, private, end.isoformat())), None)
+    return next((record for target, record in sorted(approved_drafts(history).items())
+                 if target not in published and standing(history, target, private) == CONTINUE), None)
+
+
+def unfinished(day, history, readings, private):
+    """次の実行で続ける編集期間の終了日。古い順。次の編集期間に入っても、結論が出るまで外さない。"""
+    published = published_ends(readings)
+    return [end for end in sorted({*periods(day, history, private), article_period(day)[1]})
+            if end.isoformat() not in published and standing(history, end.isoformat(), private) == CONTINUE]
 
 
 def next_end(day, history, readings, private):
-    """今回扱う編集期間の終了日。本人が確認した原稿、両AIの判断を待つ期間の順に、期間が切り替わっていても先に終える。"""
+    """今回扱う編集期間の終了日。本人が確認した原稿、結論の出ていない期間の順に、期間が切り替わっていても先に終える。"""
     if record := waiting_draft(history, readings, private):
         return date.fromisoformat(record['target'])
-    return waiting_judgment(day, history, readings, private) or article_period(day)[1]
+    return next(iter(unfinished(day, history, readings, private)), article_period(day)[1])
 
 
 def work_due(day, history, readings, private):
-    """編集予定日か、待っている原稿があるか、予定日に始められなかった期間・両AIの判断を待つ期間が残っているか。"""
-    return (article_due(day) or waiting_draft(history, readings, private) is not None
-            or not last_status(history, private, article_period(day)[1].isoformat())
-            or waiting_judgment(day, history, readings, private) is not None)
+    """編集予定日か、待っている原稿か、次の実行で続ける期間があるか。"""
+    return article_due(day) or waiting_draft(history, readings, private) is not None or bool(unfinished(day, history, readings, private))
 
 
 def record_waiting(history, private, record, reason):
