@@ -238,12 +238,16 @@ def search_check(now, running):
                    and updated - datetime.fromisoformat(row["first_seen"]) > SEARCH_LIMIT]
         if stalled:
             return Check("search", label, "fail", f"4時間以上終わらない作業 {len(stalled)}件（{'、'.join(stalled[:3])}）")
-        counts = {name: sum(row["owner"] == owner for row in ledger["open"]) for owner, name in (("owner", "本人の操作待ち"), ("auto", "継続中"), ("manual", "手動対応の候補"))}
-        # 今の回の一部取得は、次の回が始まるまで未完了の側に残っている。
-        counts["本日の欠測"] = (sum(row["date"] == str(now.date()) for row in ledger["missed"])
-                               + sum(row["key"].startswith(f"round:{now.date()}") and row.get("reason_code") == "partial" for row in ledger["open"]))
+        # 今の回の一部取得は、次の回が始まるまで未完了の側に残っている。欠測として数え、待ちには重ねない。
+        partial = [row for row in ledger["open"] if row["key"].startswith(f"round:{now.date()}") and row.get("reason_code") == "partial"]
+        counts = {name: sum(row["owner"] == owner and row not in partial for row in ledger["open"])
+                  for owner, name in (("owner", "本人の操作待ち"), ("auto", "継続中"), ("manual", "手動対応の候補"), ("wait", "観測・時期待ち"))}
+        counts["本日の欠測"] = sum(row["date"] == str(now.date()) for row in ledger["missed"]) + len(partial)
         remaining = "・".join(f"{name}{count}件" for name, count in counts.items() if count)
-        return Check("search", label, "warning" if remaining else "ok",
+        # 予定どおりの待ちだけなら警告にしない。
+        waiting = counts.pop("観測・時期待ち") and not any(counts.values())
+        return Check("search", label, "warning" if remaining and not waiting else "ok",
+                     f"{remaining}・最終確認 {updated:%m/%d %H:%M}" if waiting else
                      f"未完了あり（{remaining}）。詳しくは管理画面の未完了の一覧" if remaining else f"未完了なし・最終確認 {updated:%m/%d %H:%M}")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         return Check("search", label, "fail", "定点検索の状態・台帳を確認できません")

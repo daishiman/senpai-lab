@@ -85,10 +85,17 @@ class SearchCheckTest(IsolatedTest):
         self.ledger(updated, ("evaluation:2026-12-26-13", "auto", "ai-unavailable", 9), ("connection:grok-web", "owner", "signed-out", 30),
                     ("waiting:recent", "wait", "recent", 30), ("round:2026-12-26-13", "wait", "partial", 1), ("top-point:1", "manual", "waiting", 40),
                     missed=[{"date": "2026-12-26", "slot": 7}, {"date": "2026-12-25", "slot": 7}])
-        self.assert_check(self.check(), "warning", "本人の操作待ち1件・継続中1件・手動対応の候補1件・本日の欠測2件")
+        self.assert_check(self.check(), "warning", "本人の操作待ち1件・継続中1件・手動対応の候補1件・観測・時期待ち1件・本日の欠測2件")
         # 手動対応だけが残っているときも、未完了なしとは示さない。
         self.ledger(updated, ("top-point:1", "manual", "waiting", 40))
         self.assert_check(self.check(), "warning", "手動対応の候補1件")
+        # 観測・時期待ちだけのときは、警告にはせず件数を示す。
+        self.ledger(updated, ("waiting:recent", "wait", "recent", 30), ("waiting:registration-wait", "wait", "registration-wait", 30))
+        self.assert_check(self.check(), "ok", "観測・時期待ち2件")
+        self.assertNotIn("未完了なし", self.check().detail)
+        # 今の回の一部取得は、待ちではなく欠測として数える。
+        self.ledger(updated, ("round:2026-12-26-13", "wait", "partial", 1))
+        self.assert_check(self.check(), "warning", "未完了あり（本日の欠測1件）")
         self.write_json(self.saved, {"updated_at": "不明"})
         self.assert_check(self.check(), "fail", "確認できません")
 

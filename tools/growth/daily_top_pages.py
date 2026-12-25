@@ -54,7 +54,7 @@ DATA.sites は他社のページ（id、表示回数、題名・説明文・見�
 - sites: 入力の全件について、訪問者が相談先を選ぶ助けになっている情報と見せ方を strength（80字以内）に、その根拠になる他社ページの短い抜粋（8〜60字、連続して一字一句そのまま）を quote に書く。
 - points: 自社HPに反映する点を最大{PROPOSALS}件。本当に合うものがなければ0件でよい。何でも取り入れることが目的ではない。
   - 次をすべて満たすものだけ。(1) 自社のサービス・仕組みに本質的に合う。(2) 訪問者が自分の課題を見つけ、相談へ進む助けになる。(3) DATA.own にある公開済みの事実だけで実現できる。(4) 対象ページにまだ無いか、伝わりにくい。(5) DATA.past と同じ内容ではない。
-  - path は DATA.own の paths_allowed が true のページ。field は description（検索用の説明文）、intro（冒頭の補足文。トップページは不可）、body（本文・途中の見出しの、今ある文1つの書き換えか短い追記）、site（項目の追加・構成・構造化データ）、owner（題名・大見出し・料金・実績など、本人の確認が必要な変更）。description・intro・body で伝えられる点を優先する。
+  - path は DATA.own の paths_allowed が true のページ。field は description（検索用の説明文）、intro（冒頭の補足文。トップページは不可）、body（本文の今ある文1つを残した短い追記か、途中の見出し1つの言い換え）、site（項目の追加・構成・構造化データ）、owner（題名・大見出し・料金・実績など、本人の確認が必要な変更）。description・intro・body で伝えられる点を優先する。
   - field が body のときは、対象ページの body_texts にある場所の名前を place に一字一句そのまま書く。一覧にない場所は選べない。ほかの field では place を空にする。
   - change は、どの情報をどう伝えるか（120字以内）。quote は (3) の裏付けになる DATA.own の短い抜粋（8〜60字、連続して一字一句そのまま）。sites は参考にした他社ページの id。reason は自社に合う理由（120字以内）。
   - 他社の文言・実績・料金・資格・制度を写さない。FAQや記事を増やす提案、検索語を並べるだけの提案、順位を保証する説明は不可。上位に表示されることだけを理由にしない。
@@ -134,7 +134,7 @@ def outcomes(history):
 
 
 def body_texts():
-    """自動で書き換えてよい本文の場所と、今の文。"""
+    """自動で変えてよい本文・途中の見出しの場所と、今の文。"""
     return site_text.texts(read(SITE_DATA, {}))
 
 
@@ -261,6 +261,8 @@ def proposals(answers, sites, own, allowed, body):
 def strengths(answers, sites):
     """他社ページのよい点。原文に実在する引用が付いた説明だけを残す。"""
     found = {name: answers_by(answers[name]['sites'], 'id') for name in REVIEWERS}
+    if any(site['id'] not in rows for site in sites for rows in found.values()):
+        raise ValueError('ページへの判断がそろっていません')
     result = []
     for site in sites:
         text = '\n'.join((site['title'] or '', site['description'] or '', *site['headings'], site['text']))
@@ -348,9 +350,9 @@ def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
 
 
 def keep(history, day, record):
-    """分析を終えたと言えるのは、10件を読んだ日と、届かない分をすべてサイト側の拒否で説明できる日だけ。"""
+    """分析を終えたと言えるのは、10件を読んだ日と、読めた分があり、届かない分をすべてサイト側の拒否で説明できる日だけ。"""
     count, unread = len(record['sites']), record['unread']
-    settled = all(REFUSED.search(row['reason']) for row in unread) and count + len(unread) >= SITES
+    settled = count > 0 and all(REFUSED.search(row['reason']) for row in unread) and count + len(unread) >= SITES
     result = {'date': day.isoformat(), **record, 'counts': counts(record), 'complete': count >= SITES or settled}
     store(folder(history) / f'{day.isoformat()}.json', result)
     return result

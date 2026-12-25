@@ -989,6 +989,48 @@ class SearchRoundsTest(unittest.TestCase):
         swapped = version()
         self.assertEqual(len({first, corrected, added, swapped}), 4)
 
+    def test_results_version_follows_the_answer_and_listing_but_not_later_reviews(self):
+        day = date(2026, 12, 23)
+        folder = r.folder_for(self.history, day, 7)
+        folder.mkdir(parents=True)
+        question = self.rows['Q265']
+        write_json(folder / 'status.json', {'origin': ORIGIN, 'date': day.isoformat(), 'slot': 7, 'status': 'partial', 'started_at': NOW.isoformat(), 'plan_version': 'old',
+                                            'questions': ['Q265'], 'providers': ['gemini-web'], 'web_queries': ['S041'], 'web_provider_queries': {'web': ['S041']}})
+        def observed():
+            return list(r.observations(self.history, ORIGIN, day, include_partial=True))
+        versions = []
+        def changed():
+            versions.append(r.summarize(self.history, ORIGIN, day)['runs'][0]['version'])
+            self.assertEqual(len(set(versions)), len(versions))
+        def answer(text):
+            self.put_ai('gemini-web', question, folder)
+            path = folder / 'gemini-web-Q265.json'
+            write_json(path, {**r.read(path), '回答': text})
+        def listed(*rows, **extra):
+            write_json(folder / 'web-S041.json', {**r.web_result('S041', self.web['S041']['検索語'], 'web', [{'title': title, 'url': url} for title, url in rows], ORIGIN, NOW.isoformat()), **extra})
+        first, others = ('A社', 'https://a.example/'), [(f'{name}社', f'https://{name.lower()}.example/') for name in 'BCD']
+        answer('候補はA社です。 https://a.example/')
+        listed(first, *others)
+        self.assertEqual({row['kind'] for row in observed()}, {'ai', 'web'})
+        changed()
+        # 公式サイトの掲載が同じでも、回答の本文・掲載されたページ・題名・AI概要の表示が変われば別の版にする。
+        answer('候補はB社です。 https://a.example/')
+        changed()
+        listed(first, *others[:2], ('D社', 'https://d.example/other/'))
+        changed()
+        listed(('A社の新しい題名', first[1]), *others)
+        changed()
+        listed(first, *others, overview_seen=True)
+        changed()
+        # 同じ観測を後から照合しただけでは、版を変えない。
+        rows = observed()
+        web = next(row for row in rows if row['kind'] == 'web')
+        web['web_sources'][0].update(verification='verified', competitor_reviewed_at=NOW.isoformat())
+        for row in rows:
+            if row['kind'] == 'ai':
+                row.update(quality={**row['quality'], 'accuracy': 'correct', 'reviewed_at': NOW.isoformat()}, candidate_position=1)
+        self.assertEqual(r.results_version(rows), versions[-1])
+
     def test_incognito_context_requires_isolation_and_signed_out(self):
         base = {'session': 'work-chrome-incognito', 'account': 'signed-out', 'session_isolated': True, 'query_confirmed': True,
                 'language_requested': 'ja', 'region_requested': 'jp', 'personalization': 'disabled-requested'}

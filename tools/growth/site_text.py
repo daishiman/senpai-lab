@@ -16,8 +16,14 @@ PLACE = re.compile(r'services\.(?P<slug>workflows|ai-adoption|training)\.(?P<ite
 # 料金は料金の欄だけで案内し、条件の抜けた金額が説明文だけで広まらないようにする。
 PRICE = re.compile('円|料金|金額|価格|費用')
 RESTRICTED = re.compile(PRICE.pattern + '|契約|実績')
-# 確認なしで公開する変更では、増やしも減らしもしない語。料金・契約条件・実績・地域・連絡先・URL・数値。
+# 範囲・制限・否定を表す語。入れ替えるだけで条件の意味が逆になるか広がる。
+# 「ない」「場合」「必要」は、困りごとや手順のふつうの言い換えで増減するため含めない。意味の違いは、別のAIの評価で確かめる。
+CONDITION = ('最短|最長|最大|最小|最低|最高|上限|下限|以上|以下|未満|以内|以外|超え|超過|必ず|必須|不要|すべて|全て|全部|一切|いつでも|誰でも'
+             r'|(?<![\u4e00-\u9fff])常に|(?<!どれ)(?<!できる)だけ(?!で(?:は)?なく)|のみ|(?<!できる)限り|限定|原則|ただし|(?<!取り)除[きく]'
+             '|(?:でき|出来)(?:ない|なく)|ません|対象外|不可|禁止')
+# 確認なしで公開する変更では、増やしも減らしもしない語。料金・契約条件・実績・地域・連絡先・URL・数値と、条件・否定。
 PROTECTED = re.compile('|'.join((
+    CONDITION,
     RESTRICTED.pattern, '無料|有料|割引|税込|税抜|月額|年額|解約|返金|保証|事例|受賞|認定|満足度|成功率',
     '北海道|青森|岩手|宮城|秋田|山形|福島|茨城|栃木|群馬|埼玉|千葉|東京|神奈川|新潟|富山|石川|福井|山梨|長野|岐阜|静岡|愛知|三重|滋賀|京都|大阪|兵庫'
     '|奈良|和歌山|鳥取|島根|岡山|広島|山口|徳島|香川|愛媛|高知|福岡|佐賀|長崎|熊本|大分|宮崎|鹿児島|沖縄|明石|神戸|加古川|姫路',
@@ -59,7 +65,7 @@ def heading(place):
 
 
 def protected_changes(before, after):
-    """増減した、料金・契約条件・実績・地域・連絡先・URL・数値。"""
+    """増減した、料金・契約条件・実績・地域・連絡先・URL・数値と、条件・否定の語。"""
     old, new = (Counter(PROTECTED.findall(unicodedata.normalize('NFKC', text).casefold())) for text in (before, after))
     return sorted((old - new) + (new - old))
 
@@ -93,7 +99,7 @@ def require_automatic(item):
             if not after.startswith(before) or not added or len(added) > ADDITION or len(re.findall('[。！？!?]', added)) > ADDED_SENTENCES:
                 raise OwnerReviewRequired(f'自動で公開できるのは、元の文を残した{ADDED_SENTENCES}文以内・{ADDITION}文字以内の追記だけです')
         if words := protected_changes(before, after):
-            raise OwnerReviewRequired(f'料金・契約条件・実績・地域・連絡先・数値の語が増減しています（{"、".join(words)}）')
+            raise OwnerReviewRequired(f'料金・契約条件・実績・地域・連絡先・数値か、条件・否定の語が増減しています（{"、".join(words)}）')
 
 
 def _set(site, place, value):

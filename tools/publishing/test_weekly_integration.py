@@ -97,6 +97,7 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.allowance = stack.enter_context(patch.object(weekly, 'included_allowance', return_value=(True, '利用可')))
         self.ai = stack.enter_context(patch.object(weekly, 'codex_run', side_effect=self.model_result))
         self.source_review = stack.enter_context(patch.object(weekly, 'review_section_sources', return_value=True))
+        self.second = stack.enter_context(patch('search_cycle.daily_ai_json', side_effect=AssertionError('見送りのときだけ呼ぶ')))
         self.interview_auto_answer = True
         owner_request = weekly.owner_interview.request
 
@@ -406,7 +407,8 @@ class WeeklyIntegrationTest(unittest.TestCase):
     def test_allowance_denied_before_attempt(self):
         self.allowance.return_value = (False, '利用枠不足')
         self.assertEqual(self.run_weekly(), 0)
-        self.assertEqual(self.assert_status('pending')['detail'], '利用枠不足')
+        saved = self.assert_status('pending')
+        self.assertEqual((saved['detail'], saved['pending_reason']), ('利用枠不足', weekly.AI_WAIT))
         self.assertFalse((self.run_dir / 'attempt.json').exists())
         self.ai.assert_not_called()
         self.assert_no_publish()
@@ -550,15 +552,16 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertIn('範囲', self.assert_status('failed')['detail'])
         self.assert_no_publish()
 
-    def test_allowance_denied_before_review_and_no_retry(self):
+    def test_allowance_denied_before_review_waits_for_the_next_round(self):
         self.allowance.side_effect = [(True, '利用可'), (True, '利用可'), (False, '利用枠不足')]
-        self.assertEqual(self.run_weekly(), 1)
-        self.assertEqual(self.assert_status('failed')['detail'], '利用枠不足')
-        self.assertTrue((self.run_dir / 'attempt.json').exists())
         self.assertEqual(self.run_weekly(), 0)
-        self.ai.assert_called_once()
-        self.assertEqual(self.allowance.call_count, 3)
+        saved = self.assert_status('pending')
+        self.assertEqual((saved['detail'], saved['pending_reason']), ('利用枠不足', weekly.AI_WAIT))
+        self.assertEqual(self.read_json(self.run_dir / 'attempt.json')['result'], weekly.article_queue.JUDGMENT_WAIT)
         self.assert_no_publish()
+        self.allowance.side_effect = None
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
 
     def test_invalid_quote_stops_before_review(self):
         self.draft['sections'][0]['evidence'][0]['quote'] = '一次情報に存在しない架空の引用です'
@@ -620,11 +623,48 @@ class WeeklyIntegrationTest(unittest.TestCase):
 
     def test_model_skip_is_persisted_and_prevents_retry(self):
         self.draft.update(decision='skip', reason='新しい論点なし')
+        self.second.side_effect = None
+        self.second.return_value = {'decision': 'skip', 'reason': '掲載済みの内容と同じ'}
         self.assertEqual(self.run_weekly(), 0)
-        self.assertEqual(self.assert_status('skipped')['detail'], '新しい論点なし')
+        saved = self.assert_status('skipped')
+        self.assertEqual((saved['detail'], saved['reviewers']), ('新しい論点なし', {'codex': '新しい論点なし', 'claude': '掲載済みの内容と同じ'}))
+        # 2つのAIへ、同じ指示と資料を渡す。
+        self.assertEqual(self.second.call_args.args[1], self.ai.call_args.args[1])
+        self.assertEqual(self.second.call_args.kwargs, {'provider': 'claude'})
         self.assertEqual(self.run_weekly(), 0)
         self.ai.assert_called_once()
+        self.second.assert_called_once()
         self.assert_no_publish()
+
+    def test_skip_without_agreement_waits_and_is_judged_again(self):
+        self.draft.update(decision='skip', reason='新しい論点なし')
+        outcomes = ((weekly.AIReviewUnavailable('利用枠不足'), '得られていません'), (subprocess.TimeoutExpired('claude', 240), '得られていません'),
+                    ([{'reason': '判断なし'}], '確認できません'), ([{'decision': 'publish', 'reason': '具体例が新しい'}], '判断が分かれました'))
+        for number, (outcome, detail) in enumerate(outcomes, 1):
+            with self.subTest(detail=detail, number=number):
+                self.second.side_effect = outcome
+                self.assertEqual(self.run_weekly(), 0)
+                saved = self.assert_status('pending')
+                self.assertIn(detail, saved['detail'])
+                self.assertEqual(saved['pending_reason'], weekly.AI_WAIT)
+                attempt = self.read_json(self.run_dir / 'attempt.json')
+                self.assertEqual((attempt['result'], attempt['attempts']), (weekly.article_queue.JUDGMENT_WAIT, number))
+                # 準備だけの実行は、判断待ちの記録を変えない。
+                self.assertEqual(self.run_weekly('--prepare-only'), 0)
+                self.assertEqual(self.assert_status('pending'), saved)
+        self.assert_no_publish()
+        self.draft.update(decision='publish')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
+
+    def test_unfinished_source_review_waits_instead_of_being_rejected(self):
+        self.source_review.side_effect = weekly.AIReviewUnavailable('出典照合が終わっていません')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertEqual(self.assert_status('pending')['pending_reason'], weekly.AI_WAIT)
+        self.assert_no_publish()
+        self.source_review.side_effect = None
+        self.assertEqual(self.run_weekly(), 0)
+        self.assert_status('updated')
 
     def test_ai_failure_stops_before_publish(self):
         self.ai.side_effect = None

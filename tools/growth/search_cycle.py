@@ -521,7 +521,7 @@ def review_publications(history, private, origin, now, snapshot, analysis, signa
               'editorial_status': result['status'],
               'detail': detail, 'reason': '既存の本文・FAQの不足を確認し、原典に基づく具体的な改善だけを選ぶ',
               'verification': f"公開原典の確認済み件数 {len(snapshot.get('sources', []))}件。取得状態 {snapshot.get('status')}。{detail}",
-              'next_step': '独立確認済み候補は記事・FAQの既存編集経路で現行原典を再照合し、PR・公開確認を記録する。未取得は次の取得で再評価する。'}
+              'next_step': '既存FAQの補足は次の改善で公開し、新しいFAQは本人の確認、記事と関連説明は手動の編集PRへ引き継ぐ。どれも公開ページで確かめて完了とする。未取得は次の取得で再評価する。'}
     version = result.get('input_version', '')
     version = version if re.fullmatch(r'[0-9a-f]{64}', version or '') else 'unversioned'
     save(history / 'operations' / f'action-{now.date().isoformat()}-daily-publication-review-{version}.json', action)

@@ -102,6 +102,12 @@ class SiteTextTest(unittest.TestCase):
             held[f'見出し:{word}'] = item('body', '聞き取り', f'{word}の聞き取り', **heading)
             # 元の文にある条件を消すことも、増やすことと同じように確かめる。
             held[f'減らす:{word}'] = item('description', f'{SAME}{word}', SAME)
+        # 数値や保護する語の数が同じでも、条件の意味が逆になるか広がる変更は止める。
+        for before, after in (('進め方の確認は最短で行います。', '進め方の確認は最長で行います。'), ('3名以上で始めます。', '3名以下で始めます。'), ('3名以上で始めます。', '3名未満で始めます。'),
+                              ('希望する作業を確認します。', '希望する作業を必ず確認します。'), ('一部の作業を整えます。', 'すべての作業を整えます。'), ('担当者も確認します。', '担当者だけが確認します。'),
+                              ('平日のみ対応します。', '平日も対応します。'), ('事前の準備が必要です。', '事前の準備は不要です。'), ('後から変更できます。', '後から変更できません。'),
+                              ('後から変更できないことがあります。', '後から変更できることがあります。'), ('個人の相談は対象外です。', '個人の相談も対象です。')):
+            held[f'{before}→{after}'] = item('description', before, after)
         held['同じ語の回数'] = item('description', '料金を示します。', '料金と料金の条件を示します。')
         for name, record in held.items():
             with self.subTest(held=name), self.assertRaises(site_text.OwnerReviewRequired):
@@ -109,6 +115,10 @@ class SiteTextTest(unittest.TestCase):
         # 元の文にある条件をそのまま残す変更は止めない。文字の幅の違いは増減に数えない。
         site_text.require_automatic(item('description', '明石で３回の研修をします。', '3回の研修を明石で行います。'))
         site_text.require_automatic(item('intro', SAME, 'Onlineの場を使って進めます。'))
+        for before, after in (('会議や期限前に通知し、完了したか分かる状態にします。', '期限の前に通知し、終わっていない作業が分かる状態にします。'), ('担当者が決まっていない場合は確認します。', '担当者が不明なら確認します。'),
+                              ('日常の仕事で使えます。', '非常に細かい作業にも使えます。'), ('手間を減らします。', 'できるだけ手間を取り除き、AIだけでなく業務の手順も見直します。')):
+            with self.subTest(allowed=after):
+                site_text.require_automatic(item('description', before, after))
         with self.assertRaisesRegex(ValueError, '公開する変更がありません'):
             site_text.require_automatic({'before': {'intro': SAME}, 'after': {'intro': SAME}})
 
