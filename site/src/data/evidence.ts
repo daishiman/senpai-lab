@@ -55,6 +55,26 @@ export const evidence = {
     label: 'note｜子どもと親子でAIに触れる場を作りたいと思った理由',
     url: 'https://note.com/ishida_man/n/ne4ef762504fa',
   },
+  'youtube-direct-meeting': {
+    label: 'YouTube｜AI時代でも、あえて「直接会う」を大事にする理由',
+    url: 'https://www.youtube.com/watch?v=0QNaguezqHQ',
+  },
+  'youtube-meeting-format': {
+    label: 'YouTube｜訪問とオンラインをどう使い分けるか',
+    url: 'https://www.youtube.com/watch?v=0QNaguezqHQ&t=41s',
+  },
+  'youtube-workplace-conversation': {
+    label: 'YouTube｜お店で仕事を見ながら、従業員の方にも話を聞く',
+    url: 'https://www.youtube.com/watch?v=0QNaguezqHQ&t=192s',
+  },
+  'youtube-in-person-learning': {
+    label: 'YouTube｜対面の勉強会で質問が生まれる理由',
+    url: 'https://www.youtube.com/watch?v=0QNaguezqHQ&t=310s',
+  },
+  'youtube-training-reactions': {
+    label: 'YouTube｜対面研修で、参加者の疑問に気づくきっかけ',
+    url: 'https://www.youtube.com/watch?v=0QNaguezqHQ&t=354s',
+  },
   'youtube-initial-consultation': {
     label: 'YouTube｜AI導入の無料相談で、僕が最初に聞くこと',
     url: 'https://www.youtube.com/watch?v=iMtZTUjqwMM&t=141s',
@@ -421,6 +441,7 @@ export const evidence = {
 // 元の公開タイトルは、本人の公開フィード、YouTube公式oEmbed、参照ページのog:titleで確認したものを保持する。
 // 参照箇所の説明（label）と公開タイトルを分け、動画の開始位置はURLのまま使う。
 const publicationTitles: Record<string, string> = {
+  "https://www.youtube.com/watch?v=0QNaguezqHQ": "AI時代でも、あえて「直接会う」を大事にする理由",
   "https://note.com/ishida_man/n/n6ae300a02a73": "AIがあるから、AIを使わないといけない？まず課題を全部洗い出す理由",
   "https://note.com/ishida_man/n/n8bfcf248233d": "SNSを見ていると、何でもAI化したら自動でできそうに見える。1ヶ月では簡単に作れない理由",
   "https://www.youtube.com/watch?v=Rtz-Yw2F5v8": "AIが作った物が違う時、試してから一つ伝え直す？",
