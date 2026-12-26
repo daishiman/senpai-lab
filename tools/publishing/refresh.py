@@ -34,8 +34,12 @@ PROFILE_URLS = {
     "youtube": r"https://www\.youtube\.com/channel/UC[a-zA-Z0-9_-]{22}",
     "note": r"https://note\.com/[a-zA-Z0-9_-]+",
 }
-# 一時的な障害のときに待つ秒数。YouTubeの503は続けて出ることがあり、1回の取り直しでは配信全体が止まる。
-RETRY_WAITS = (2, 5, 10, 20, 40)
+POST_URLS = {
+    "youtube": r"https://www\.youtube\.com/watch\?v=[a-zA-Z0-9_-]{11}",
+    "note": r"https://note\.com/[a-zA-Z0-9_-]+/n/[a-zA-Z0-9_-]+",
+}
+# 一時的な障害のときに待つ秒数。続く障害では、本番に掲載中の一覧を引き継ぐ。
+RETRY_WAITS = (2, 5, 10)
 FEED_ERRORS = (URLError, HTTPException, TimeoutError, ElementTree.ParseError, ValueError)
 
 
@@ -161,29 +165,42 @@ def collect_posts(profiles: dict[str, str], *, transient_failures: set[str] | No
     return published, failed
 
 
-def published_snapshot_unchanged(origin: str, profiles: dict[str, str], failed: list[str], previous: dict) -> bool:
-    """一時障害の媒体について、保存済みの一覧と現在の公開一覧が完全一致する場合だけ保全できる。"""
+def live_post(key: str, item: dict) -> dict[str, str]:
+    """本番の公開一覧の1件を、フィードと同じ形式の検査に通す。"""
+    if not re.fullmatch(POST_URLS[key], item["url"]):
+        raise ValueError("掲載中の投稿URLを確認できません")
+    checked = post(item["title"], datetime.fromisoformat(item["publishedAt"]), item["url"])
+    if key == "note" and NOTE_THUMBNAIL_URL.fullmatch(item.get("thumbnailUrl", "")):
+        checked["thumbnailUrl"] = item["thumbnailUrl"]
+    return checked
+
+
+def live_posts(origin: str, profiles: dict[str, str], failed: list[str], previous: dict) -> dict[str, list[dict[str, str]]] | None:
+    """一時障害の媒体に使う投稿。本番に掲載中の一覧と保存済みの一覧のうち、新しい投稿を含む方を返す。本番を確かめられなければNone。"""
     try:
         parsed = urlsplit(origin)
         if parsed.scheme != "https" or not parsed.hostname or origin != f"https://{parsed.netloc}" or parsed.username is not None:
-            return False
+            return None
         url = f"{origin}/publishing-snapshot.json"
         request = Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; SenpAI-Lab-Publishing/1.0)",
                                         "Cache-Control": "no-cache"})
         with urlopen(request, timeout=8) as response:
             if response.geturl() != url:
-                return False
+                return None
             body = response.read(LIMIT + 1)
         if len(body) > LIMIT:
-            return False
+            return None
         current = json.loads(body)
-        return all(
-            current["sources"][key] == previous["sources"][key] == profiles[key]
-            and isinstance(previous[key], list) and bool(previous[key]) and current[key] == previous[key]
-            for key in failed
-        )
-    except (*FEED_ERRORS, OSError, KeyError, TypeError):
-        return False
+        result = {}
+        for key in failed:
+            if not current["sources"][key] == previous["sources"][key] == profiles[key]:
+                return None
+            live = [live_post(key, item) for item in current[key]]
+            newest = [max(datetime.fromisoformat(item["publishedAt"]) for item in posts) for posts in (live, previous[key])]
+            result[key] = live if newest[0] >= newest[1] else previous[key]
+        return result
+    except (*FEED_ERRORS, OSError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def cache_jpeg_thumbnail(url: str, target: Path) -> None:
@@ -307,10 +324,12 @@ def main() -> int:
         expected_previous = None
         if failed and origin:
             expected_previous = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-            if set(failed) != transient_failures or not published_snapshot_unchanged(origin, profiles, failed, expected_previous):
+            live = live_posts(origin, profiles, failed, expected_previous) if set(failed) == transient_failures else None
+            if live is None:
                 print("公開済みの新着を古い版で上書きしないよう、再配信を止めました。", file=sys.stderr)
                 return 1
-            print("一時障害の媒体は現在の公開一覧と保存済み一覧が完全一致しました。投稿を保全して配信を続けます。", flush=True)
+            published |= live
+            print("一時障害の媒体は、本番に掲載中の投稿を引き継いで配信を続けます。", flush=True)
         save_snapshot(profiles, published, expected_previous=expected_previous)
         cache_reference_video_thumbnails()
     except (*FEED_ERRORS, OSError, KeyError, TypeError) as error:
