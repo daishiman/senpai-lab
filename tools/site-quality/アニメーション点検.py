@@ -119,7 +119,7 @@ def check_text_markers(page, route):
 
 def check_link_contract(page, route):
     # JSが無効でも自社リンクは現在のタブ、外部Webリンクは新しいタブで開く。
-    errors = page.locator('a[href]').evaluate_all("""links => links.flatMap(link => {
+    errors = page.locator('a[href]').evaluate_all(r"""links => links.flatMap(link => {
       const href = link.getAttribute('href');
       const url = new URL(href, document.baseURI);
       const expectedNewTab = href.trim() && ['http:', 'https:'].includes(url.protocol)
