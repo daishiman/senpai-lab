@@ -12,7 +12,7 @@ import { trendPage, historyStyles } from './history-panel.mjs';
 import { complete, trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, pendingViews, publishedPageRows, publishedPagesSummary, formClickMetric, pageLabel } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
 import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, fold, lateBrandReviews, observedAt, providerName, relatedPages, searchSummary, verificationBlock } from './discovery-summary.mjs';
-import { decision, officialBoard, publication, resultBoard, resultFacts, resultStyles, resultTable, STOPPED, unit } from './result-board.mjs';
+import { decision, officialBoard, publication, resultBoard, resultFacts, resultStyles, resultTable, reviewTime, STOPPED, unit } from './result-board.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
@@ -670,7 +670,7 @@ function roundReports(cycle) {
   const card = row => {
     const state = decision(row) ?? ['neutral', row.run_status === 'running' ? '確認中' : row.run_status ? '評価待ち' : '実行待ち'];
     const fact = (label, html) => html ? `<div><dt>${label}</dt><dd>${html}</dd></div>` : '';
-    return `<article class="action"><div><h4>${row.slot == null ? `${escape(row.date)}の評価` : `${escape(row.date)} ${number(row.slot)}:00の回`}</h4><p class="chips">${badge(...state)}</p></div><dl class="facts action-facts">
+    return `<article class="action"><div><h4>${row.slot == null ? `${escape(row.date)}の評価` : `${escape(row.date)} ${reviewTime(row.slot, row.minute)}の回`}</h4><p class="chips">${badge(...state)}</p></div><dl class="facts action-facts">
       ${fact('掲載結果', list(row.results).length ? `${items(row.results.map(result))}${row.results_after_decision ? '<p class="muted">判断の後に取り直した結果を含みます。取り直した分は、この回の判断には使っていません。</p>' : ''}` : '')}
       ${fact('判断と理由', row.detail ? prose(row.detail) : '')}
       ${fact('今後の方針', list(row.policy).length ? items(row.policy) : '')}
@@ -683,7 +683,7 @@ function roundReports(cycle) {
   const past = [...new Set(reports.filter(row => row.date !== cycle.date).map(row => row.date))].sort().reverse();
   return `<p class="muted">毎日1回、Search ConsoleとGA4の実績からサイトを変更するかを判断した記録です。公開は週に1件までです。終わらなかった判断と公開は、同じ日の予備の時刻に続けます。${STOPPED}までの回には、自動検索の掲載結果も残しています。</p>
     ${today.length ? cards([...today].sort((a, b) => (b.slot ?? 0) - (a.slot ?? 0))) : ''}
-    ${waiting.length ? `<p class="notice">${waiting.map(hour => `${number(hour)}:00`).join('・')}の回は実行待ちです。</p>` : ''}
+    ${waiting.length ? `<p class="notice">${waiting.map(hour => reviewTime(hour, cycle.review_minute)).join('・')}の回は実行待ちです。</p>` : ''}
     ${past.map(date => fold(`${date}の評価と方針`, cards(reports.filter(row => row.date === date)))).join('')}`;
 }
 

@@ -145,7 +145,7 @@ class InstallWeeklyTest(unittest.TestCase):
             settings = json.loads(config.read_text())
             self.assertEqual(settings['other_setting'], 'preserved')
             self.assertTrue(settings['ai_enabled'])
-            for label, hour, minute in (('jp.senpai-lab.analytics', 10, 30), ('jp.senpai-lab.weekly-readings', 8, 0)):
+            for label, hour, minute in (('jp.senpai-lab.analytics', 7, 0), ('jp.senpai-lab.weekly-readings', 8, 0)):
                 path = home / 'Library/LaunchAgents' / f'{label}.plist'
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 plist = plistlib.loads(path.read_bytes())

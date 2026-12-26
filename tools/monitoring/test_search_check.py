@@ -51,11 +51,11 @@ class SearchCheckTest(IsolatedTest):
         self.ledger(AT.replace(hour=12, minute=50))
         self.assert_check(self.check(AT.replace(hour=15, minute=35)), "ok", "未完了なし")
         self.assert_check(self.check(AT.replace(hour=15, minute=45)), "fail", "12/26 15:30の処理の記録がありません")
-        # 21:30の予備のあとは、翌日11時の確認まで次の予定がない。
+        # 21:30の予備のあとは、翌日7時30分の確認まで次の予定がない。
         self.ledger(AT.replace(hour=21, minute=40))
         tomorrow = AT + timedelta(days=1)
-        self.assert_check(self.check(tomorrow.replace(hour=10, minute=50)), "ok", "未完了なし")
-        self.assert_check(self.check(tomorrow.replace(hour=11, minute=15)), "fail", "12/27 11:00")
+        self.assert_check(self.check(tomorrow.replace(hour=7, minute=39)), "ok", "未完了なし")
+        self.assert_check(self.check(tomorrow.replace(hour=7, minute=40)), "fail", "12/27 07:30")
 
     def test_a_long_run_is_a_failure_but_consecutive_runs_are_not(self):
         self.ledger(AT.replace(hour=12))

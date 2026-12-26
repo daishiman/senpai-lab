@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from monitor_common import read_json
-from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, review_hours
+from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, review_hours, review_minute
 from release import publication
 
 DAYS = 7
@@ -140,7 +140,7 @@ def build(history, day, runs, rows, *, rank):
             results = _results(run, rows, rank) if run else []
             finished = entry.get('finished_at')
             reports.append({
-                'date': current.isoformat(), 'slot': slot,
+                'date': current.isoformat(), 'slot': slot, 'minute': review_minute(current),
                 **{key: entry.get(key) for key in ('status', 'detail', 'finished_at', 'path', 'next_evaluation', 'release', 'publication')},
                 'editorial': {key: entry['editorial'].get(key) for key in ('status', 'detail')} if entry.get('editorial') else None,
                 'run_status': run['status'] if run else None, 'results': results, 'policy': _policy(entry, candidates, results),

@@ -5,7 +5,8 @@ import { fold, providerName } from './discovery-summary.mjs';
 const list = value => Array.isArray(value) ? value : [];
 const SEARCHES = ['google', 'google-local', 'bing'];
 export const unit = group => SEARCHES.includes(group) ? '語' : '問';
-const at = row => `${Number(row.date.slice(5, 7))}月${Number(row.date.slice(8, 10))}日 ${row.slot}:00の回`;
+export const reviewTime = (hour, minute = 0) => `${number(hour)}:${String(Number(minute)).padStart(2, '0')}`;
+const at = row => `${Number(row.date.slice(5, 7))}月${Number(row.date.slice(8, 10))}日 ${reviewTime(row.slot, row.minute)}の回`;
 
 const DECISIONS = { pending: ['warning', '比較・利用条件待ち'], skipped: ['neutral', '変更見送り'], rejected: ['neutral', '評価不合格'], failed: ['critical', '実行失敗'], running: ['neutral', '実行中'] };
 const PUBLICATION = { verified: 'good', withdrawn: 'neutral' };
@@ -73,12 +74,14 @@ export function officialBoard(cycle) {
 // 日本時間で次に確認する時刻。確認中の回があれば、その回を示す。
 export function nextReview(cycle, now = Date.now()) {
   const running = list(cycle.runs).find(row => row.date === cycle.date && row.status === 'running');
-  if (running) return `${running.slot}:00の回を確認中`;
+  const time = hour => reviewTime(hour, cycle.review_minute);
+  if (running) return `${time(running.slot)}の回を確認中`;
   const hours = list(cycle.review_hours);
   if (!hours.length) return '';
-  const hour = new Date(now + 9 * 3600000).getUTCHours();
-  const next = hours.find(value => value > hour);
-  return next === undefined ? `明日 ${hours[0]}:00` : `今日 ${next}:00`;
+  const jst = new Date(now + 9 * 3600000);
+  const minutes = jst.getUTCHours() * 60 + jst.getUTCMinutes();
+  const next = hours.find(hour => hour * 60 + (cycle.review_minute ?? 0) > minutes);
+  return next === undefined ? `明日 ${time(hours[0])}` : `今日 ${time(next)}`;
 }
 
 export function resultFacts(cycle, owner = null, now = Date.now()) {
