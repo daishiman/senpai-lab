@@ -13,6 +13,13 @@ PERSONAL_REVENUE_GOAL = re.compile(
     r"|[0-9一二三四五六七八九十百千,.]+(?:万|億)円?(?:を)?(?:目指|稼)"
 )
 
+# 企業規模を問わず相談を受けるため、会社の人数や採算を依頼の条件に見せる文は公開しない。
+COMPANY_SIZE_CONDITION = re.compile(
+    r"(?:社員|従業員|規模)[^。！？、]{0,8}[0-9一二三四五六七八九十百]+(?:人|名)(?:以上|を?超|以下|未満|から|規模|に限)(?!が)"
+    r"|[0-9一二三四五六七八九十百]+(?:人|名)(?:以上|を?超(?:える)?|以下|未満|規模)の?(?:規模感?の)?(?:会社|企業|法人|事業者)"
+    r"|(?<![手身足])(?:元|もと)[がをはも]?(?:取|と)(?:れ|る|り)"
+)
+
 
 def has_personal_revenue_goal(text):
     return bool(PERSONAL_REVENUE_GOAL.search(re.sub(r'\s+', '', unicodedata.normalize('NFKC', text))))
@@ -25,6 +32,8 @@ def prohibited_terms(text):
     found = [term for term in PROHIBITED_TERMS if term.casefold() in compact]
     if has_personal_revenue_goal(text):
         found.append('個人的な売上・収入の金額目標')
+    if COMPANY_SIZE_CONDITION.search(compact):
+        found.append('会社の人数や採算を条件にする表現')
     return found
 
 
