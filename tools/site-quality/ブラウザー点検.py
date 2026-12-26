@@ -135,7 +135,8 @@ async def inspect(browser, options, route, width, limiter):
                 headingCount: document.querySelectorAll('main h1').length,
                 headingOffset,
                 outlineLayoutOK,
-                initialOpen: document.querySelectorAll('details[open]').length,
+                // 初回の計測設定は開いて選択肢を示す。本文・目次・メニューは初期展開しない。
+                initialOpen: document.querySelectorAll('details[open]:not(footer > #analytics-settings[data-analytics])').length,
                 horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
                 cardOverflow: [...document.querySelectorAll('.price-card, .price-amount, .service-section-content, .question-heading')]
                   .filter(element => element.checkVisibility({checkVisibilityCSS: true}) && element.scrollWidth > element.clientWidth + 1)
