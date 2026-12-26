@@ -1178,16 +1178,16 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
     def test_days_before_the_next_collection_are_not_gaps(self):
         jst = insights.JST
         due = insights.collection_due
-        # 日本時間17時に検索の終了日が進んでも、次の10:30の収集までは前日までを対象にする。
+        # 日本時間17時に検索の終了日が進んでも、翌朝7時の集計開始から1時間は前回の集計を使う。
         self.assertEqual(due(datetime(2026,12,24,17,42,tzinfo=jst)), {'ga4':date(2026,12,23),'search':date(2026,12,20)})
-        self.assertEqual(due(datetime(2026,12,25,11,29,tzinfo=jst)), due(datetime(2026,12,24,17,42,tzinfo=jst)))
-        self.assertEqual(due(datetime(2026,12,25,11,30,tzinfo=jst)), {'ga4':date(2026,12,24),'search':date(2026,12,21)})
+        self.assertEqual(due(datetime(2026,12,25,7,59,tzinfo=jst)), due(datetime(2026,12,24,17,42,tzinfo=jst)))
+        self.assertEqual(due(datetime(2026,12,25,8,0,tzinfo=jst)), {'ga4':date(2026,12,24),'search':date(2026,12,21)})
         data = {'scopes':{'overall':{'missing':['2026-12-21'],'previous_missing':[]},'ga4':{'missing':['2026-12-24'],'previous_missing':[]}}}
         def gaps(missing, now):
             data['scopes']['overall']['missing'] = missing
             rows = insights.candidates(data, {'queries':[]}, [], [], [], {'configured':['GA4','Search Console']}, date(2026,12,21), due(now))
             return {row['id']:row['evidence'][0] for row in rows if row['id'].startswith('gap-')}
-        before, after = datetime(2026,12,25,9,tzinfo=jst), datetime(2026,12,25,12,tzinfo=jst)
+        before, after = datetime(2026,12,25,7,59,tzinfo=jst), datetime(2026,12,25,9,tzinfo=jst)
         self.assertEqual(gaps(['2026-12-21'], before), {})
         self.assertEqual(gaps(['2026-12-20','2026-12-21'], before), {'gap-overall':'未取得 2026-12-20'})
         self.assertEqual(set(gaps(['2026-12-21'], after)), {'gap-overall','gap-ga4'})
