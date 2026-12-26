@@ -506,7 +506,7 @@ test('検索語の上位50件以降も含め、施策・前期比は同じ語句
   const id = 'query-00000001';
   terms.current = { [path]: { [query]: [100, 1], ...Object.fromEntries(Array.from({length: 51}, (_, i) => ['質問' + i, [20, 2]])) } };
   terms.previous = { [path]: { [query]: [120, 6] } };
-  input.insights.aio.cycle.plan.web_queries = [{text:query,path:'/services'}, {text:'質問0',path:'/faq/'}];
+  terms.targets = { [query]: ['/services'], '質問0': ['/faq/'] };
   terms.missing = terms.previous_missing = [];
   input.insights.end = terms.end;
   input.insights.acquisition = { queries: [{ query, path, impressions: 100, clicks: 1, recommendation_id: id }] };

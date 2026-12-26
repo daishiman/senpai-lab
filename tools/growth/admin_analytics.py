@@ -92,6 +92,15 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                 continue
             scope = analysis['scopes'][source]
             snapshot['scopes'][source] = {key: deepcopy(scope[key]) for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
+            if source == 'queries':
+                # 公式集計に現れた検索語だけを、保存済みの相談語の照合先と突き合わせる。
+                from search_rounds import web_catalog
+                observed = {term for rows in scope['current'].values() for term in rows}
+                destinations = {}
+                for row in web_catalog().values():
+                    if row['検索語'] in observed:
+                        destinations.setdefault(row['検索語'], set()).add(row['照合先'])
+                snapshot['scopes'][source]['targets'] = {term: sorted(paths) for term, paths in destinations.items()}
             for collection_key in ('collection', 'previous_collection'):
                 if collection_key in scope:
                     snapshot['scopes'][source][collection_key] = {key: scope[collection_key][key] for key in ('empty_days', 'destination_api_days', 'excluded_days') if key in scope[collection_key]}

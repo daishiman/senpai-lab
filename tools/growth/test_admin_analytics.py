@@ -69,7 +69,8 @@ class SyncTest(unittest.TestCase):
     @patch('admin_analytics.urlopen')
     def test_syncs_terms_and_observation_decisions_without_raw_answers(self, opened):
         self.save_config()
-        self.analysis['scopes']['queries'] = dict(self.analysis['scopes']['overall'], current={'/': {'相談': [55, 1]}})
+        self.analysis['scopes']['queries'] = dict(self.analysis['scopes']['overall'], current={
+            '/': {'相談': [55, 1], '問い合わせ 返信 自動化 承認': [10, 0]}})
         row = {'scope': 'web', 'provider': 'bing', 'path': '/', 'id': 'W1', 'state': 'listed',
                'dates': ['2026-12-21', '2026-12-20'], 'answer': '非公開回答', 'condition': '内部の指紋'}
         insights = {'origin': self.settings['origin'], 'trend': {}, 'search_memory': {
@@ -80,6 +81,7 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(self.run_sync(insights=insights))
         snapshot = json.loads(opened.call_args.args[0].data)
         self.assertEqual(snapshot['scopes']['queries']['current']['/']['相談'], [55, 1])
+        self.assertEqual(snapshot['scopes']['queries']['targets'], {'問い合わせ 返信 自動化 承認': ['/services/workflows/']})
         memory = snapshot['insights']['search_memory']
         self.assertEqual(memory['active'][0]['state'], 'listed')
         self.assertEqual(memory['review'][0]['state'], 'unknown')

@@ -129,13 +129,6 @@ const ratio = (part, whole) => finite(part) && finite(whole) && whole > 0 ? part
 function querySearch(scope, catalog, insights) {
   checkScope(scope);
   const compare = complete(scope);
-  const planned = new Map();
-  for (const entry of list(insights?.aio?.cycle?.plan?.web_queries)) {
-    const target = pageKey(entry.path);
-    if (!target) continue;
-    if (!planned.has(entry.text)) planned.set(entry.text, new Set());
-    planned.get(entry.text).add(target);
-  }
   const actions = new Map(list(insights?.recommendations).map(row => [row.id, row]));
   const terms = compare && insights && insights.end === scope.end ? list(insights.acquisition?.queries) : [];
   const rows = Object.entries(scope.current).flatMap(([path, queries]) => Object.entries(queries).map(([query, counts]) => {
@@ -145,13 +138,13 @@ function querySearch(scope, catalog, insights) {
     return { path, query, counts, prior };
   })).sort((a, b) => b.counts[1] - a.counts[1] || b.counts[0] - a.counts[0]);
   const intention = (query, path) => {
-    if (!planned.size) return '計画待ち';
-    const targets = planned.get(query);
-    if (!targets) return '同じ語句なし';
+    if (!object(scope.targets)) return '照合先の集計待ち';
+    const targets = new Set(Object.hasOwn(scope.targets, query) ? list(scope.targets[query]).map(pageKey).filter(Boolean) : []);
+    if (!targets.size) return '同じ語句なし';
     if (targets.has(pageKey(path))) return '予定ページと一致';
     return `予定先を確認　${[...targets].map(target => pageLabel(target, catalog)).join('・')}`;
   };
-  const table = entries => dataTable(['検索語', '訪問先ページ', '表示', 'クリック', 'クリック率', '前期比クリック', '前期のクリック率', '定点検索との照合'],
+  const table = entries => dataTable(['検索語', '訪問先ページ', '表示', 'クリック', 'クリック率', '前期比クリック', '前期のクリック率', '想定したページとの照合'],
     entries.map(({ path, query, counts, prior }) => [
       query, pageLabel(path, catalog), number(counts[0]), number(counts[1]), rate(ratio(counts[1], counts[0])),
       change(prior ? counts[1] - prior[1] : null), rate(ratio(prior?.[1], prior?.[0])), intention(query, path),
@@ -174,7 +167,7 @@ function querySearch(scope, catalog, insights) {
   }
   const section = block('search-queries', '検索語と訪問先', `${period(scope)}${next}<h4>Google検索で使われた語句</h4>
     ${table(rows.slice(0, 50))}${rows.length > 50 ? fold(`ほかの検索語と訪問先 ${number(rows.length - 50)}件`, table(rows.slice(50))) : ''}
-    <p class="muted">Search Consoleで取得した検索語とページの組み合わせ ${number(rows.length)}件。匿名化された語句と取得上限外の行を含みません。前期比は両期間で取得された語句を対象とします。定点検索は現在の計画と検索語が完全に一致するときだけ予定先を照合します。サイト内の質問検索は入力内容を収集していません。</p>`);
+    <p class="muted">Search Consoleで取得した検索語とページの組み合わせ ${number(rows.length)}件。匿名化された語句と取得上限外の行を含みません。前期比は両期間で取得された語句を対象とします。相談語の一覧と検索語が完全に一致する場合に、想定したページと実際の訪問先を照合しています。サイト内の質問検索は入力内容を収集していません。</p>`);
   section.guide = scope.missing.length >= 7 ? 'Search Consoleの検索語は取得待ちです'
     : `Search Consoleの検索語と訪問先　${number(rows.length)}件（${dayCount(scope.missing)}/7日取得）`;
   return section;
