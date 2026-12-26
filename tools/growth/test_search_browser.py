@@ -13,6 +13,26 @@ import search_rounds
 
 ORIGIN='https://senpai-lab.com'
 class SearchBrowserTest(unittest.TestCase):
+    def setUp(self):
+        # 停止前の記録の読み方を確かめるため、停止の判定だけを外す。
+        self.stopped = patch.object(browser, 'search_stopped', return_value=False).start()
+        self.addCleanup(patch.stopall)
+
+    def test_nothing_is_searched_after_the_owner_stopped_it(self):
+        self.stopped.return_value = True
+        with TemporaryDirectory() as temp, patch.object(browser, 'execute_work_chrome') as chrome, patch.object(browser, 'execute_clean_web') as clean:
+            for provider in (*browser.WEB_UI_PROVIDERS, *browser.AI_PROVIDERS):
+                self.assertEqual(browser.execute([{}], provider, Path(temp) / 'search-browser', ORIGIN), {'status': 'partial', 'records': [], 'detail': browser.STOPPED})
+        chrome.assert_not_called()
+        clean.assert_not_called()
+
+    def test_the_stop_follows_the_recorded_moment(self):
+        patch.stopall()
+        for minute, stopped in ((14, False), (15, True)):
+            with patch.object(browser, 'datetime') as clock:
+                clock.now.return_value = browser.SCREEN_SEARCH_STOP.replace(minute=minute, tzinfo=browser.JST)
+                self.assertIs(browser.search_stopped(), stopped)
+
     def tokyo_page(self, footer_text='日本\n西新宿、東京都新宿区 - デバイスに基づく\n現在地を更新'):
         page=Mock()
         row={'検索ID':'S041','検索語':'明石 AI 研修'}

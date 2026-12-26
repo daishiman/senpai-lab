@@ -1,0 +1,148 @@
+from datetime import datetime
+import importlib.util
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('run_daily_review', Path(__file__).with_name('run-daily-review.py'))
+daily = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(daily)
+JST, write_json = daily.JST, daily.write_json
+DAY = datetime(2026, 12, 28, tzinfo=JST)
+REVIEW = ['prepare', 'evaluate-11', 'recover']
+
+
+class RunDailyReviewTest(unittest.TestCase):
+    """main() を通して確かめる。外部プロセスの代わりに、呼んだ順番と、そのとき排他を持っていたかを残す。"""
+
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.history = self.root / 'history'
+        self.private = self.root / 'private'
+        self.calls, self.held, self.codes, self.after = [], {}, {}, {}
+        self.version = 'a'
+        for name, value in (('HISTORY', self.history), ('PRIVATE', self.private), ('run', self.fake_run),
+                            ('notify', lambda text: None), ('revision', lambda root: self.version)):
+            self.enterContext(patch.object(daily, name, value))
+
+    def evaluated(self, value, name='status.json', day=DAY):
+        path = daily.cycle_folder(self.history, day.date(), 11) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, value)
+
+    def busy(self, folder, name):
+        try:
+            daily.acquire(folder, 0, name).close()
+        except BlockingIOError:
+            return True
+        return False
+
+    def fake_run(self, command):
+        name = f'evaluate-{command[-1]}' if '--slot' in command else {'--prepare': 'prepare', '--recover-only': 'recover'}.get(command[-1], 'restart')
+        self.calls.append(name)
+        self.held[name] = self.busy(self.private / 'search-cycle', 'scheduler.lock'), self.busy(self.private, 'run.lock')
+        if self.after.get(name):
+            self.after[name].pop(0)()
+        return self.codes.get(name, 0)
+
+    def main(self, hour, minute=0, day=DAY):
+        self.calls.clear()
+        with patch.object(daily, 'datetime', wraps=datetime) as clock, patch.object(daily, 'refresh_progress') as self.refresh, \
+                patch.object(daily, 'notify_owner'), patch('sys.argv', ['run-daily-review']):
+            clock.now.return_value = day.replace(hour=hour, minute=minute)
+            return daily.main()
+
+    def test_review_evaluates_then_resumes_publication_without_searching(self):
+        self.assertEqual(self.main(11), 0)
+        self.assertEqual(self.calls, REVIEW)
+        # 台帳は、評価の後と公開の確認の後に合わせる。
+        self.assertEqual([call.kwargs['extra'] for call in self.refresh.call_args_list], [{}, {}])
+
+    def test_nothing_is_evaluated_before_the_review_time(self):
+        self.assertEqual(self.main(10, 59), 0)
+        self.assertEqual(self.calls, ['prepare', 'recover'])
+
+    def test_the_day_the_search_stopped_continues_its_last_round(self):
+        self.main(15, 30, DAY.replace(day=26))
+        self.assertEqual(self.calls, ['prepare', 'evaluate-13', 'recover'])
+
+    def test_publication_checks_wait_outside_the_lock(self):
+        self.main(11)
+        self.assertEqual([self.held[name][0] for name in REVIEW], [True, True, False])
+        # 共通ロックは子の処理が取る。親が持ったまま呼ぶと、子がいつまでも始まらない。
+        self.assertFalse(any(run_lock for _, run_lock in self.held.values()))
+
+    def test_new_version_restarts_before_the_review_begins(self):
+        self.after['prepare'] = [lambda: setattr(self, 'version', 'b')]
+        self.codes['restart'] = 3
+        self.assertEqual(self.main(11), 3)
+        self.assertEqual(self.calls, ['prepare', 'restart'])
+        self.assertEqual(self.held['restart'], (False, False))
+
+    def test_unprepared_workspace_still_evaluates_and_reports_the_failure(self):
+        self.codes['prepare'] = 1
+        self.assertEqual(self.main(11), 1)
+        self.assertEqual(self.calls, REVIEW)
+
+    def test_failed_evaluation_is_retried_but_a_conclusion_is_not_repeated(self):
+        self.evaluated({'status': 'failed'})
+        self.codes['evaluate-11'] = 1
+        attempts = 0
+        for hour, minute in ((11, 0), *daily.RETRY_TIMES, (22, 0)):
+            self.main(hour, minute)
+            attempts += self.calls.count('evaluate-11')
+        self.assertEqual(attempts, daily.MAX_ATTEMPTS)
+        for status in daily.DONE:
+            with self.subTest(status=status):
+                self.evaluated({'status': status})
+                self.evaluated({'count': 0}, 'scheduler.json')
+                self.main(12, 30)
+                self.assertEqual(self.calls, ['prepare', 'recover'])
+
+    def test_attempt_count_keeps_the_versions_recorded_during_the_evaluation(self):
+        self.after['evaluate-11'] = [lambda: self.evaluated({'revisions': [{'revision': 'a'}]}, 'scheduler.json')]
+        self.main(11)
+        saved = daily.read(daily.cycle_folder(self.history, DAY.date(), 11) / 'scheduler.json')
+        self.assertEqual((saved['count'], saved['revisions']), (1, [{'revision': 'a'}]))
+
+    def test_busy_lock_is_not_counted_as_an_attempt(self):
+        self.codes['evaluate-11'] = 75
+        self.assertEqual(self.main(11), 1)
+        self.assertFalse((daily.cycle_folder(self.history, DAY.date(), 11) / 'scheduler.json').exists())
+
+    def test_owner_confirmation_waits_without_using_attempts(self):
+        self.evaluated({'status': 'pending', 'interview_id': 'x'})
+        for status, calls in (('pending', ['prepare', 'recover']), ('approved', REVIEW)):
+            with self.subTest(status=status), patch.object(daily, 'list_requests', return_value=[{'id': 'x', 'status': status}]):
+                self.main(12, 30)
+                self.assertEqual(self.calls, calls)
+
+    def test_overlapping_scheduler_exits_without_touching_records(self):
+        with daily.acquire(self.private / 'search-cycle', 0, 'scheduler.lock'), patch.object(daily, 'patience', return_value=0):
+            self.assertEqual(self.main(12, 30), 75)
+        self.assertEqual(self.calls, [])
+
+    def test_last_ledger_update_yields_to_a_running_collection(self):
+        lock = []
+        self.addCleanup(lambda: [handle.close() for handle in lock])
+        self.after['recover'] = [lambda: lock.append(daily.acquire(self.private))]
+        self.assertEqual(self.main(11), 0)
+        self.assertEqual(self.refresh.call_count, 1)
+
+    def test_children_run_from_the_same_copy(self):
+        self.assertEqual(daily.PUBLISHER[1], str(daily.ROOT / 'tools/publishing/run-weekly-scheduled.py'))
+
+
+class ChildProcessTest(unittest.TestCase):
+    def test_child_runs_in_the_copy_and_returns_its_code(self):
+        with patch.object(daily.subprocess, 'run') as run:
+            run.return_value.returncode = 75
+            self.assertEqual(daily.run(['x']), 75)
+        self.assertEqual(run.call_args.kwargs['cwd'], daily.ROOT)
+
+
+if __name__ == '__main__':
+    unittest.main()

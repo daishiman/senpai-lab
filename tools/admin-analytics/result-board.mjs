@@ -54,11 +54,30 @@ function card(cycle, row) {
   return `<li class="result-card"><h3>${escape(label)}</h3><p class="result-value">${number(row.hits)}<small>/ ${number(row.observed)}${size}で掲載</small></p>${meter(row.hits, row.observed, `${label} ${row.observed}${size}中${row.hits}${size}`)}<ul class="result-facts">${facts.map(text => `<li>${escape(text)}</li>`).join('')}</ul></li>`;
 }
 
+// 画面の自動検索を止めた日。記録側が止めた日を渡したときだけ、公式の実績を先頭に出す画面へ切り替える。
+export const searchStopped = cycle => typeof cycle?.search_stopped_on === 'string' ? cycle.search_stopped_on : '';
+const day = value => `${Number(value.slice(5, 7))}月${Number(value.slice(8, 10))}日`;
+
+const KINDS = { query: '検索語', page: 'クリックなし', ai: 'AI検索に表示', rotation: '読み直しの順番' };
+
+// 公式の実績から選んだ改善の候補。実績のある候補と、順番の読み直しを分けて数える。
+export function officialBoard(cycle) {
+  const official = cycle?.official ?? {}, signals = list(official.signals), measured = signals.filter(row => row.kind !== 'rotation');
+  const stopped = `<p class="muted">${escape(day(searchStopped(cycle)))}に、画面での自動検索（Google・Bing・各AI）をすべて止めました。いまはSearch ConsoleとGA4の実績だけで候補を選びます。止める前の結果は、過去の記録として残しています。</p>`;
+  if (!official.date) return `<p class="notice">実績から選んだ改善の候補は、次の確認が終わると表示します。</p>${stopped}`;
+  const usable = finite(official.days) && official.days > 0
+    ? `自分の自動検索が混ざっていない${number(official.days)}日分（${day(official.from)}〜${day(official.end)}）の実績を使いました。`
+    : '自分の自動検索が混ざっていない日の集計は、まだ届いていません。届くまでは、答える検索意図が多く、確認した日が古いページから順番に読み直します。';
+  return `<p class="conclusion">${escape(measured.length ? `実績に根拠がある改善の候補は${number(measured.length)}件です。` : '実績に根拠がある改善の候補は、まだありません。')}</p>
+    ${dataTable(['ページ', '種類', '選んだ理由', '根拠'], signals.map(row => [row.path, KINDS[row.kind] ?? row.kind, row.reason, list(row.evidence).join('／')]), { caption: '改善の候補', text: [1, 2, 3], stacked: true, empty: '候補はありません。' })}
+    <p class="muted">${escape(usable)}（${escape(day(official.date))}に確認）</p>${stopped}`;
+}
+
 // 日本時間の次の定点。検索中の回があれば、その回を示す。
 export function nextSearch(cycle, now = Date.now()) {
   const running = list(cycle.runs).find(row => row.date === cycle.date && row.status === 'running');
   if (running) return `${running.slot}:00の回を検索中`;
-  const hours = list(cycle.scheduled_hours);
+  const hours = list(searchStopped(cycle) ? cycle.review_hours : cycle.scheduled_hours);
   if (!hours.length) return '';
   const hour = new Date(now + 9 * 3600000).getUTCHours();
   const next = hours.find(value => value > hour);
@@ -70,7 +89,7 @@ export function resultFacts(cycle, owner = null, now = Date.now()) {
   const decided = list(cycle?.round_evaluations).filter(decision)
     .sort((a, b) => `${b.date ?? ''}`.localeCompare(`${a.date ?? ''}`) || (b.slot ?? 0) - (a.slot ?? 0))[0];
   const changed = decided ? `${badge(...decision(decided))} ${decided.date && finite(decided.slot) ? `${escape(at(decided))} ` : ''}<a href="/admin/analytics/?view=search#improvement-cycle">理由と方針を見る →</a>` : '';
-  const html = row('サイトの変更', changed) + row('次にすること', decided && list(decided.policy).length ? escape(decided.policy[0]) : '') + row('次の検索', cycle?.date ? escape(nextSearch(cycle, now)) : '') + row('本人の操作', owner);
+  const html = row('サイトの変更', changed) + row('次にすること', decided && list(decided.policy).length ? escape(decided.policy[0]) : '') + row(searchStopped(cycle) ? '次の確認' : '次の検索', cycle?.date ? escape(nextSearch(cycle, now)) : '') + row('本人の操作', owner);
   return html ? `<dl class="result-next">${html}</dl>` : '';
 }
 

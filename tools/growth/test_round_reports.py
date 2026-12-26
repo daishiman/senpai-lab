@@ -42,7 +42,7 @@ class RoundReportsTest(unittest.TestCase):
         self.assertEqual(report['results'], [
             {'group': 'google', 'planned': 6, 'observed': 5, 'hits': 3, 'first': 1, 'compared': 4, 'gained': 1, 'lost': 1, 'up': 1, 'down': 0},
             {'group': 'google-local', 'planned': 4, 'observed': 0, 'hits': None, 'first': None, 'compared': 0, 'gained': 0, 'lost': 0, 'up': 0, 'down': 0}])
-        self.assertEqual(report['policy'], ['この回の評価が終わると、方針を表示する。', 'この回で取得できなかった分は掲載なしと数えず、次に同じ条件で検索する回で確かめる。'])
+        self.assertEqual(report['policy'], ['この回の評価が終わると、方針を表示する。', 'この回で取得できなかった分は、掲載なしと数えない。'])
         self.assertIsNone(report['status'])
 
     def test_answers_seen_while_signed_in_are_counted_but_never_compared(self):
@@ -66,7 +66,7 @@ class RoundReportsTest(unittest.TestCase):
         self.assertIn('トップページ は変更せずに観測を続ける', noon['policy'][0])
         self.assertTrue(noon['results_after_decision'])
         self.assertEqual(len(evening['policy']), 1)
-        self.assertRegex(evening['policy'][0], '更新直後の観測待ち：2件。最も早いもので2026-12-27から')
+        self.assertRegex(evening['policy'][0], '更新直後の待ち：2件。最も早いもので2026-12-27から')
         # 公開が終わると、判断時の写しではなく最新の公開記録で方針と表示が変わる。
         save(self.history / 'releases/2026-12-25-07-daily.json', {'status': 'published', 'detail': '本番と照合済み', 'verified_at': '2026-12-25T07:40:00+09:00'})
         morning = self.build()[-1]
@@ -84,9 +84,9 @@ class RoundReportsTest(unittest.TestCase):
         verified = {'status': 'published', 'verified_at': '2026-12-25T07:40:00+09:00'}
         for scope in ('top-page', 'editorial', 'rereview'):
             with self.subTest(scope=scope):
-                self.assertEqual(policy(scope, **verified), ['/services/ への掲載を確かめた。数値では比べない変更のため、この変更の確認はここで終える。'])
+                self.assertEqual(policy(scope, **verified), ['/services/ への掲載を確かめた。この変更の確認はここで終え、公開前後28日の表示とクリックは参考として1回だけ比べる。'])
                 waiting = policy(scope, status='submitted')
-                self.assertEqual(waiting[0], '/services/ への掲載を確かめたら、この変更の確認を終える。数値では比べない。')
+                self.assertEqual(waiting[0], '/services/ への掲載を確かめたら、この変更の確認を終える。公開前後28日の表示とクリックは参考として1回だけ比べる。')
                 self.assertIn('公開が終わったことを確認できていない', waiting[1])
                 self.assertIn('公開せずに終えた', policy(scope, status='pending', resolution={'status': 'no_unpublished_changes'})[0])
         self.assertIn('2027-01-15 に効果を確かめる', policy('overall', **verified)[0])

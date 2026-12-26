@@ -1075,7 +1075,7 @@ class WeeklyTest(Sandbox):
         self.assertEqual(code, 0)
         self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['observation'],
                          {**self.read('operations/weekly-2026-12-13.json')['stages']['observation'],
-                          'status': 'not_applicable', 'detail': '検索の観測は、1日3回の定点検索だけで行う'})
+                          'status': 'not_applicable', 'detail': '画面の自動検索は停止している'})
 
     def test_only_the_failed_stage_runs_again(self):
         (self.private / 'weekly-readings.json').write_text('{"ai_enabled": true, "auto_reload_off_confirmed": true}')

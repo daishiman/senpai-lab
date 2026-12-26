@@ -1,4 +1,4 @@
-"""検索の2つの定期実行（定点・取り直し）の停止と、終わらない作業を見つける監視の確認。"""
+"""毎日1回の確認の停止と、終わらない作業を見つける監視の確認。"""
 
 from datetime import datetime, timedelta
 import os
@@ -39,35 +39,35 @@ class SearchCheckTest(IsolatedTest):
                 self.states[key] = "not running"
         self.saved.unlink()
         config = self.private / "search-cycle.json"
-        # 14:30の予定より後に設定したときだけ、最初の実行を待つ。
-        for configured, status, detail in ((AT.replace(minute=0, hour=14), "fail", "12/26 14:30の予定時刻を過ぎましたが、台帳がありません"),
-                                           (AT.replace(minute=40, hour=14), "pending", "初回")):
+        # 直近の予定（12:30）より後に設定したときだけ、最初の実行を待つ。
+        for configured, status, detail in ((AT.replace(minute=0, hour=12), "fail", "12/26 12:30の予定時刻を過ぎましたが、台帳がありません"),
+                                           (AT.replace(minute=40, hour=12), "pending", "初回")):
             os.utime(config, (configured.timestamp(), configured.timestamp()))
             self.assert_check(self.check(), status, detail)
         self.write_json(self.private / "search-cycle.json", {"enabled": False})
         self.assert_check(self.check(), "pending", "設定待ち")
 
     def test_a_stopped_job_is_found_from_the_ledger_time(self):
-        self.ledger(AT.replace(hour=13, minute=50))
-        self.assert_check(self.check(AT.replace(hour=14, minute=35)), "ok", "未完了なし")
-        self.assert_check(self.check(AT.replace(hour=14, minute=45)), "fail", "12/26 14:30の処理の記録がありません")
-        # 21:30の取り直しのあとは、翌朝7時の回まで次の予定がない。
+        self.ledger(AT.replace(hour=12, minute=50))
+        self.assert_check(self.check(AT.replace(hour=15, minute=35)), "ok", "未完了なし")
+        self.assert_check(self.check(AT.replace(hour=15, minute=45)), "fail", "12/26 15:30の処理の記録がありません")
+        # 21:30の予備のあとは、翌日11時の確認まで次の予定がない。
         self.ledger(AT.replace(hour=21, minute=40))
         tomorrow = AT + timedelta(days=1)
-        self.assert_check(self.check(tomorrow.replace(hour=6, minute=50)), "ok", "未完了なし")
-        self.assert_check(self.check(tomorrow.replace(hour=7, minute=15)), "fail", "12/27 07:00")
+        self.assert_check(self.check(tomorrow.replace(hour=10, minute=50)), "ok", "未完了なし")
+        self.assert_check(self.check(tomorrow.replace(hour=11, minute=15)), "fail", "12/27 11:00")
 
     def test_a_long_run_is_a_failure_but_consecutive_runs_are_not(self):
         self.ledger(AT.replace(hour=12))
-        self.states["search-round"] = "running"
+        self.states["daily-review"] = "running"
         running, started = {}, AT.replace(hour=13)
-        self.assert_check(self.check(started, running), "running", "定点検索を実行中")
+        self.assert_check(self.check(started, running), "running", "毎日の確認を実行中")
         self.assert_check(self.check(started + timedelta(hours=4), running), "running", "実行中")
         self.assert_check(self.check(started + timedelta(hours=4, minutes=1), running), "fail", "4時間以上実行中")
         # 途中で1回終わっていれば、次の実行として数え直す。
         self.ledger(started + timedelta(hours=4))
         self.assert_check(self.check(started + timedelta(hours=4, minutes=30), running), "running", "実行中")
-        self.states["search-round"] = "not running"
+        self.states["daily-review"] = "not running"
         self.check(AT, running)
         self.assertEqual(running, {})
 
@@ -85,13 +85,13 @@ class SearchCheckTest(IsolatedTest):
         self.ledger(updated, ("evaluation:2026-12-26-13", "auto", "ai-unavailable", 9), ("connection:grok-web", "owner", "signed-out", 30),
                     ("waiting:recent", "wait", "recent", 30), ("round:2026-12-26-13", "wait", "partial", 1), ("top-point:1", "manual", "waiting", 40),
                     missed=[{"date": "2026-12-26", "slot": 7}, {"date": "2026-12-25", "slot": 7}])
-        self.assert_check(self.check(), "warning", "本人の操作待ち1件・継続中1件・手動対応の候補1件・観測・時期待ち1件・本日の欠測2件")
+        self.assert_check(self.check(), "warning", "本人の操作待ち1件・継続中1件・手動対応の候補1件・時期待ち1件・本日の欠測2件")
         # 手動対応だけが残っているときも、未完了なしとは示さない。
         self.ledger(updated, ("top-point:1", "manual", "waiting", 40))
         self.assert_check(self.check(), "warning", "手動対応の候補1件")
-        # 観測・時期待ちだけのときは、警告にはせず件数を示す。
+        # 時期待ちだけのときは、警告にはせず件数を示す。
         self.ledger(updated, ("waiting:recent", "wait", "recent", 30), ("waiting:registration-wait", "wait", "registration-wait", 30))
-        self.assert_check(self.check(), "ok", "観測・時期待ち2件")
+        self.assert_check(self.check(), "ok", "時期待ち2件")
         self.assertNotIn("未完了なし", self.check().detail)
         # 今の回の一部取得は、待ちではなく欠測として数える。
         self.ledger(updated, ("round:2026-12-26-13", "wait", "partial", 1))
@@ -113,7 +113,7 @@ class SearchCheckTest(IsolatedTest):
                 patch("monitor.released_config", return_value={}):
             for name in ("local_check", "github_check", "disk_check", "editorial_check", "analytics_check", "browser_check"):
                 self.stack.enter_context(patch(f"monitor.{name}", return_value=Check(name, name, "ok", "正常")))
-            self.states["search-retry"] = None
+            self.states["daily-review"] = None
             self.assertEqual(monitor.run_monitor({"origin": ORIGIN}, True, self.folder, AT), 1)
         rows = {row["key"]: row for row in self.read_json(self.folder / "latest.json")["checks"]}
         self.assertEqual(rows["search"]["status"], "fail")

@@ -22,6 +22,7 @@ import connection_state
 from monitor_common import JST, due_time
 import daily_top_pages
 from daily_top_pages import EDITORIAL, REREVIEW
+import official_signals
 import open_items
 from release import publication, reading_publication, unpublished_paths
 from recommendation_rows import merge_recommendations
@@ -31,7 +32,7 @@ from search_visibility import summary as search_visibility_summary
 from search_rounds import (summarize as search_cycle_summary, daily_candidates as search_cycle_candidates, settings as search_cycle_settings,
                            observations, web_catalog, MONITORED_QUESTION_IDS, MONITORED_WEB_IDS)
 from aio_observations import QUESTION_ROUTES
-from operating_schedule import COLLECT_TIME, schedule_summary
+from operating_schedule import COLLECT_TIME, schedule_summary, search_hours
 from public_source import redacted
 from visitor_profile import build_profile
 from measurement_policy import ga4_comparison_start
@@ -57,7 +58,7 @@ PRINCIPLES = [
     '事業方針・サービス・地域・料金は自動で変更しない',
     'AIの回答は観測として扱い、主張の根拠に使わない',
     'AIは定額の利用枠と追加料金の停止を確認した後だけ実行する',
-    '検索は1日3回。検索のたびに結果を評価し、改善は1回に1件まで。同じ条件で効果を確かめる',
+    '検索サービスとAIの画面を自動で操作して順位を調べない。Search ConsoleとGA4の実績を毎日1回確かめ、公開は週に1件まで。28日の前後で効果を比べる',
 ]
 AI_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['summary', 'focus', 'actions', 'cloudflare_review'],
@@ -348,7 +349,7 @@ def observed_operation_comments(cycle, monitoring):
                         'title': '定点検索の実行結果', 'status': 'partial' if incomplete else 'completed',
                         'detail': '・'.join(checks) or '取得数の記録なし',
                         'verification': '。'.join(failures) or '取得状況を媒体ごとの原記録で照合しました。',
-                        'next_step': '未確認の媒体・質問のみ再試行します。' if incomplete else '次回の定点観測を継続します。'})
+                        'next_step': '画面の自動検索は停止したため、取り直しません。改善の根拠にはSearch ConsoleとGA4の実績を使います。' if cycle.get('search_stopped_on') else '未確認の媒体・質問のみ再試行します。' if incomplete else '次回の定点観測を継続します。'})
     latest = monitoring.get('latest') or {}
     checks = latest.get('checks', [])
     if latest.get('checked_at') and checks:
@@ -405,6 +406,8 @@ def improvement_history(history, limit=None):
 
 RECORDED_CHANGE_KEYS = ('before', 'before_display', 'place', 'recorded_at', 'baseline')
 EFFECT_KEYS = ('scope', 'baseline_rate', 'observed_rate', 'difference', 'views', 'observation_end', 'recommendation_id', 'overlapping_updates')
+# 公開前後28日を直接比べた記録だけが持つ項目。
+OPTIONAL_EFFECT_KEYS = ('change_date', 'status', 'reason', 'baseline_views', 'baseline_days', 'observed_days')
 OBSERVED_KEYS = ('target_cited', 'provider', 'official_hit')
 
 
@@ -424,9 +427,7 @@ def _baseline_record(baseline):
 
 def _effect_record(effect):
     """効果測定の記録。変更した日と、AI引用の観測（引用の判定と回答元）は記録にあるときだけ渡す。"""
-    result = {key: effect.get(key) for key in EFFECT_KEYS}
-    if effect.get('change_date') is not None:
-        result['change_date'] = effect['change_date']
+    result = {**{key: effect.get(key) for key in EFFECT_KEYS}, **{key: effect[key] for key in OPTIONAL_EFFECT_KEYS if effect.get(key) is not None}}
     observation = effect.get('observation')
     observed = _observed(observation) if isinstance(observation, dict) else {}
     if observed:
@@ -473,13 +474,16 @@ def system_status(history, private, configured, analysis, *, today=None):
             'days': {name: 7 - len(scope.get('missing', [])) for name, scope in analysis.get('scopes', {}).items()}}
     if ga_start := analysis.get('scopes', {}).get('ga4', {}).get('comparison_start'):
         result['ga4_comparison_start'] = ga_start
+    if search_start := analysis.get('scopes', {}).get('overall', {}).get('comparison_start'):
+        result['search_comparison_start'] = search_start
     if start:
         result['measurement_started_on'] = start.isoformat()
         scope_ends = [data.get('end') for data in analysis.get('scopes', {}).values() if data.get('end')]
         result['measurement_warming'] = bool(scope_ends and min(scope_ends) < (start + timedelta(days=13)).isoformat())
-    if ga_start:
-        ga_end = analysis['scopes']['ga4']['end']
-        result['measurement_warming'] = result.get('measurement_warming', False) or ga_end < (date.fromisoformat(ga_start) + timedelta(days=13)).isoformat()
+    for name, began in (('ga4', ga_start), ('overall', search_start)):
+        if began:
+            ended = analysis['scopes'][name]['end']
+            result['measurement_warming'] = result.get('measurement_warming', False) or ended < (date.fromisoformat(began) + timedelta(days=13)).isoformat()
     diagnostics = sorted((history / 'measurement-checks').glob('????-??-??T??????.json'))
     result['measurement_diagnosis_state'] = 'unverified'
     if analytics_settings.get('origin'):
@@ -526,6 +530,8 @@ def recommendation_id(candidate):
         return f'{EDITORIAL}-{candidate["editorial_observed_on"]}'
     if scope == REREVIEW:
         return f'{REREVIEW}-{candidate["cycle_id"]}'
+    if scope == official_signals.SCOPE:
+        return ident(official_signals.SCOPE, candidate['kind'], candidate['path'])
     if candidate.get('purpose') in ('brand-description', 'brand-source-check'):
         return ident('aio-brand', scope, candidate.get('path', ''), candidate['purpose'])
     if scope in ('aio', 'web'):
@@ -543,11 +549,12 @@ def item(id_, area, title, why, how, metric, evidence, *, impact, confidence, ur
 # 自動改善が書き換えてよい公開ページ。トップの相談ボタン（ga4 の '/'）の文言は自動では変えず、本人の確認に回す。
 IMPROVABLE_PATHS = re.compile(r'^/(?:services/(?:workflows/|ai-adoption/|training/)?|articles/(?:[a-z0-9-]+/)?)?$')
 # 2026-12-24の本人指定で、同じページの次の改善までの待ちを21日から1日へ恒久的に短縮した。
-# 更新の翌日の定点観測がそろうまで待ち、翌々日から次の改善候補に戻す。
+# 更新の翌日まで待ち、翌々日から次の改善候補に戻す。画面の定点検索を行う日は、更新後の観測がそろうまで待つ。
 RECENT_UPDATE_DAYS = 1
 UNOBSERVED = '日数は過ぎましたが、本番で確かめた後の検索の観測がまだ取れていないため、待ちを続けます。'
 # 検索結果・クリック率への効果は遅れて表れるため別に測る。この日数は次の改善を止めない。
-EFFECT_REVIEW_DAYS = 21
+# 公式の集計は約3日遅れて確定するため、28日の前後を比べる日に、その分を足す。
+EFFECT_REVIEW_DAYS = official_signals.WINDOW + 3
 REGISTRATION_OBSERVATION_DAYS = 1
 SEARCH_LABELS = {'ga4': 'GA4', 'overall': '検索全体', 'generativeAi': '生成AI面', 'queries': '検索語'}
 
@@ -558,19 +565,22 @@ def week_end(day):
 
 
 COPY_FIELDS = ('description', 'intro', 'body', 'cta', 'faq')
-# 比べる数値がない変更。公開ページに載ったことを確かめた時点で確認が終わる。
+# 判断の根拠が数値ではない変更。公開ページに載ったことを確かめた時点で確認が終わる。公開前後28日の数字は参考として残す。
 UNMEASURED = daily_top_pages.DECIDED
 # 効果の確かめ方（まだ確かめられない理由・次の確認・確認する指標）。クリック率で比べない変更は、変更の種類（baseline の scope）ごとに決める。
-_REOBSERVE = ('変更前と同じ質問・検索語の観測がまだありません。', '変更前と同じ媒体・同じ質問や検索語の定点検索が取れると、自動で比べます。その媒体を取得できているかを確認します。',
-              '同じ質問・検索語での公式サイトの掲載')
-EFFECT_CHECKS = {None: ('比較できる観測がまだありません。', '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率'),
-                 'aio': _REOBSERVE, 'web': _REOBSERVE,
-                 **dict.fromkeys(UNMEASURED, ('公開ページに載ったことをまだ確かめていません。', '数値では比べません。反映した内容が公開ページに載ったことを照合します。',
+_COMPARE = ('公開後28日間の集計がまだ確定していません。', '公開した日の前後28日の表示とクリックを、同じページで自動で比べます。記録が足りないときは「測定不能」と記録します。',
+            '公開前後28日の表示回数とクリック率')
+EFFECT_CHECKS = {None: _COMPARE,
+                 'ga4': ('比較できる観測がまだありません。', '同じ指標が100表示以上たまると自動で比較します。計測の欠損がないかを確認します。', '改善前後のクリック率'),
+                 **dict.fromkeys(UNMEASURED, ('公開ページに載ったことをまだ確かめていません。', '反映した内容が公開ページに載ったことを照合します。公開前後28日の表示とクリックも、参考として1回だけ比べます。',
                                               '反映した内容が公開ページに載ったこと'))}
 
 
 def observed_after(history, origin, end):
-    """ページに関わる検索の観測が、指定した日時の後に取れたかを、各回の記録から答える関数を返す。定点検索の対象でないページは、日付だけで待つため真とする。"""
+    """ページに関わる検索の観測が、指定した日時の後に取れたかを、各回の記録から答える関数を返す。画面の自動検索がない日と、検索の対象でないページは、日付だけで待つため真とする。"""
+    if not search_hours(end):
+        # 画面の自動検索を行わない日は、待っても観測は増えない。日付だけで待つ。
+        return lambda path, since: True
     catalog = web_catalog()
     monitored = {catalog[identifier]['照合先'] for identifier in MONITORED_WEB_IDS} | {QUESTION_ROUTES[identifier] for identifier in MONITORED_QUESTION_IDS}
 
@@ -622,9 +632,9 @@ def recent_update_dates(records, end, observed=None):
 def _automation(blocked, how):
     """実行可能性から担当を決める。自動で直せない理由は方法の欄に書く。"""
     if blocked == 'brand-source-check':
-        return 'manual', '公式情報が十分に掲載されているか、回答が示す出典の原文・検索登録状態を確認して再観測します。'
+        return 'manual', '公式情報が十分に掲載されているか、回答が示す出典の原文・検索登録状態を確認します。'
     if blocked == 'recent':
-        return 'semi', f'更新した直後のページです。更新の{RECENT_UPDATE_DAYS}日後までの定点観測がそろってから、次の改善を判定します。'
+        return 'semi', f'更新した直後のページです。更新の{RECENT_UPDATE_DAYS}日後を過ぎてから、次の改善を判定します。'
     if blocked == 'unpublished':
         return 'semi', '前の変更の公開をまだ確かめていないページです。公開を確かめてから、次の改善を判定します。'
     if blocked == 'asked':
@@ -723,9 +733,23 @@ def _rereview_item(signal, blocked):
                 impact=0.6, confidence=0.6, urgency=0.6, effort='small', automation=automation)
 
 
+KIND_TITLES = {'query': 'に、検索された語への答えを補う', 'page': 'の説明文を、選ばれる内容に直す', 'ai': 'の具体例を、AI検索向けにも補う', 'rotation': 'を読み直し、足りない1点を補う'}
+
+
+def _official_item(signal, blocked):
+    """Search Consoleの実績と公開文の照合から選んだ改善候補。"""
+    automation, how = _automation(blocked, '公開済みの事実だけを使って1件提案し、別のAIの独立評価に合格した場合だけ、週1回の公開で反映します。')
+    turn = signal['kind'] == 'rotation'
+    return item(recommendation_id(signal), 'content' if turn else 'search', signal['path'] + KIND_TITLES[signal['kind']], signal['reason'], how,
+                '公開前後28日の表示回数とクリック率', [plain(row, limit=120) for row in signal['evidence']],
+                # 実績のない読み直しは、実績に基づく候補より後にし、決めた順番を保つ。
+                impact=0.3 - 0.05 * signal['order'] if turn else min(0.8, 0.4 + signal['impressions'] / 500 + 0.1 * signal['path'].startswith('/services/')),
+                confidence=0.4 if turn else 0.6, urgency=0.3 if turn else 0.5, effort='small', automation=automation)
+
+
 def decided_signals(history, day):
-    """検索の観測がない日でも選べる、反映・見直しを決めた改善候補。"""
-    return [*daily_top_pages.signals(history, day), *open_items.faq_supplements(history), *open_items.rereviews(history)]
+    """画面の検索によらない改善候補。反映・見直しを決めた点と、公式の実績から選んだページ。"""
+    return [*daily_top_pages.signals(history, day), *open_items.faq_supplements(history), *open_items.rereviews(history), *official_signals.signals(history, day)]
 
 
 def improvement_targets(opportunities, aio_signals, records, end, *, intro=False, unpublished=(), asked=(), observed=None):
@@ -783,7 +807,7 @@ def improvement_targets(opportunities, aio_signals, records, end, *, intro=False
     return result
 
 
-DECIDED_ITEMS = {daily_top_pages.SCOPE: _point_item, EDITORIAL: _faq_item, REREVIEW: _rereview_item}
+DECIDED_ITEMS = {daily_top_pages.SCOPE: _point_item, EDITORIAL: _faq_item, REREVIEW: _rereview_item, official_signals.SCOPE: _official_item}
 
 
 def cloudflare_observation(history):
@@ -870,6 +894,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     result = []
     start = status.get('measurement_started_on')
     ga_start = status.get('ga4_comparison_start')
+    search_start = status.get('search_comparison_start') or start
     warming = status.get('measurement_warming', False)
     diagnosis = status.get('measurement_diagnosis') or {}
     checks = diagnosis.get('checks') or {}
@@ -885,7 +910,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         if diagnosis_current and not diagnosis.get('error') and checks.get('click_dimension_registered', {}).get('status') == 'ok' and checks.get('click_dimension_registered', {}).get('value') is True:
             evidence.append('GA4クリック先のカスタムディメンション登録を確認済み')
         result.append(item('measurement-warmup', 'measurement', '運用開始後の観測を蓄積する',
-                           (f'比較の基準日は検索{start}・GA4 {ga_start}です。' if ga_start else f'比較の基準日は{start}です。') + '7日間と前の7日間の比較対象となる2週間が経過するまで観測を続けます。',
+                           (f'比較の基準日は検索{search_start}・GA4 {ga_start}です。' if ga_start else f'比較の基準日は{search_start}です。') + '7日間と前の7日間の比較対象となる2週間が経過するまで観測を続けます。',
                            'GA4とSearch Consoleの日次取得を継続し、運用開始後の欠損は補完します。公開・登録状況と実測イベントを照合してから変更の効果を評価します。',
                            '運用開始後の取得日数・同じ条件の14日間の比較',
                            evidence,
@@ -907,7 +932,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     for scope, data in analysis.get('scopes', {}).items():
         configured = ('GA4' if scope == 'ga4' else 'Search Console') in status['configured']
         empty = data.get('collection', {}).get('empty_days', []) if scope == 'ga4' else []
-        scope_start = ga_start if scope == 'ga4' and ga_start else start
+        scope_start = ga_start if scope == 'ga4' and ga_start else search_start if scope != 'ga4' else start
         limit = due['ga4' if scope == 'ga4' else 'search'].isoformat() if due else None
         uncollected = [day for day in dict.fromkeys([*data.get('missing', []), *data.get('previous_missing', [])])
                        if day not in empty and day not in data.get('previous_collection', {}).get('empty_days', []) and (not scope_start or day >= scope_start)
@@ -1201,7 +1226,7 @@ def visitor_candidates(profile, configured):
             country, device, query = row['keys']
             reason = f'{country}・{device}の「{query}」が検索表示{row["impressions"]:g}回、クリック{row["clicks"]:g}回です。'
             result.append(item('audience-search-intent', 'search', '国・端末別に見られている検索語の意図を確認する',
-                               reason, '検索語と掲載ページの対応を確認し、読者の疑問に関連する公開済みの実践や説明を点検します。同じ検索条件で再観測します。',
+                               reason, '検索語と掲載ページの対応を確認し、読者の疑問に関連する公開済みの実践や説明を点検します。変更したページは、公開前後28日の表示とクリックで比べます。',
                                '同一検索語・国・端末の表示回数とクリック数',
                                [f'{period["search_start"]}〜{period["search_end"]}', f'Search Console実測{search["days"]["ok"]}日', reason],
                                impact=0.6, confidence=0.65, urgency=0.4, effort='small', automation='manual', review_basis=[country, device, query]))
@@ -1232,7 +1257,10 @@ def compact_search_cycle(cycle):
 
 
 def search_recovery_candidate(cycle, day):
-    """現行計画の実観測成立と、旧計画の記録・取得0件の試行を区別する。"""
+    """現行計画の実観測成立と、旧計画の記録・取得0件の試行を区別する。画面の自動検索を止めた後は、取り直さないため出さない。"""
+    if cycle.get('search_stopped_on'):
+        return None
+
     def incomplete(run):
         return [row for row in run.get('providers', [])
                 if row.get('role') == 'primary' and row.get('observed', 0) < row.get('planned', 0)]
@@ -1350,7 +1378,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     if daily_enabled or (history / 'aio/intraday').is_dir():
         if daily_enabled and aio['status'] == 'pending' and not aio['questions']:
             # 観測前に移行した週次記録の「待機」を、現在の待ち状態として出し続けない。
-            aio.update(end=None, status='not_applicable', detail='週次の定点質問は、1日3回の検索観測へ移行済みです。現在の結果は各検索媒体の観測欄で確認できます。')
+            aio.update(end=None, status='not_applicable', detail='AIへの定点質問は行っていません。GoogleのAI検索での表示は、Search Consoleの生成AI面で確認します。')
         aio['cycle'] = compact_search_cycle(search_cycle_summary(history, origin, day, root))
         aio['cycle']['open_items'] = open_items.public_view(open_items.load(history))
         aio['cycle']['connections'] = connection_state.load(history)
@@ -1390,8 +1418,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
         registration_wait = public_ready and status.get('measurement_warming') and index.get('registration_waiting') is True
         candidate_rows.append(item('search-availability', 'search', 'Googleの登録状況を観測する' if registration_wait else 'Googleの未登録URLの状態を確認する' if public_ready else '公式サイトの公開・検索登録を整える',
                                    index.get('detail', '検索掲載の前提に問題が確認されています'),
-                                   '公開経路とサイトマップ登録は確認済みです。日次のURL検査で未登録ページと理由、クロール・登録状況を自動記録します。公開不備や継続する問題が見つかった場合は個別の対応を判断します。' if registration_wait else '公開経路とサイトマップ登録は確認済みです。URL検査で未登録のページと理由を確認し、公開後のクロール・登録を観測します。問題が確認されたページだけを改善し、登録後に同じ質問を再観測します。' if public_ready else '正式ドメインの配信・robots・noindex・canonical・サイトマップを照合し、正常な公開後にSearch Consoleでサイトマップ登録とURL検査を確認する。登録後、同じ質問を3AIで再観測する。',
-                                   '公開検査の全項目合格・登録済みURL数・同一質問の直接出典',
+                                   '公開経路とサイトマップ登録は確認済みです。日次のURL検査で未登録ページと理由、クロール・登録状況を自動記録します。公開不備や継続する問題が見つかった場合は個別の対応を判断します。' if registration_wait else '公開経路とサイトマップ登録は確認済みです。URL検査で未登録のページと理由を確認し、公開後のクロール・登録を観測します。問題が確認されたページだけを改善し、登録後の表示をSearch Consoleで確認します。' if public_ready else '正式ドメインの配信・robots・noindex・canonical・サイトマップを照合し、正常な公開後にSearch Consoleでサイトマップ登録とURL検査を確認する。登録後の表示は、Search Consoleで確認する。',
+                                   '公開検査の全項目合格・登録済みURL数・Search Consoleの表示回数',
                                    [f'観測日 {index["date"]}・{index.get("detail", "")}', *[f'{row["path"]} {row["detail"]}' for row in index.get('public_checks', []) if row.get('status') != 'ok'],
                                     *[f'{row.get("url", "")}・{row.get("coverage", "未確認")}' for row in index.get('checks', []) if row.get('verdict') != 'PASS']],
                                    impact=1, confidence=1, urgency=0.4 if registration_wait else 1, effort='small' if registration_wait else 'medium', automation='auto' if registration_wait else 'manual',
@@ -1403,7 +1431,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
         if missing:
             candidate_rows.append(item('aio-independent-review', 'aio', '3AIで引用されなかった質問の掲載内容を再点検する',
                                        f'3AIの検索確認済み・対象ページ未引用の質問 {len(missing)}件。',
-                                       '該当ページの検索意図・具体的な業務・料金条件・一次情報との対応を確認し、必要な箇所を改善する。同一質問を再観測する。',
+                                       '該当ページの検索意図・具体的な業務・料金条件・一次情報との対応を確認し、必要な箇所を改善する。',
                                        '同一質問・AI別の対象ページ引用数',
                                        [f'{row["id"]} {row["target"]}' for row in missing],
                                        impact=0.7, confidence=0.7, urgency=0.5, effort='medium', automation='semi',
@@ -1421,7 +1449,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     candidate = cloudflare_candidate(cloudflare)
     if candidate:
         candidate_rows.append(candidate)
-    recovery = search_recovery_candidate(aio.get('cycle', {}), day) if daily_enabled else None
+    recovery = search_recovery_candidate(aio.get('cycle', {}), day) if daily_enabled and search_hours(day) else None
     if recovery:
         candidate_rows.append(recovery)
     latest_checks = (monitoring.get('latest') or {}).get('checks', [])
@@ -1453,7 +1481,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    'カスタムディメンションの登録状態と同意後のクリックを確認し、24〜48時間後の日別集計と照合します。' if api_days else 'GA4のイベントスコープのlink_destinationの登録・権限・API応答を確認し、実測の反映まで観測します。', 'API取得日数・実際のクリック先がある日数',
                                    [f'API取得 {api_days}/7日・実測 {destination.get("click_destination_days",0)}/7日'],
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
-    competitor_queue = aio.get('cycle', {}).get('competitor_review_queue', [])
+    # 画面の自動検索を止めた後は、自動検索で見つけた他社ページを新しい対応項目にしない。
+    competitor_queue = [] if aio.get('cycle', {}).get('search_stopped_on') else aio.get('cycle', {}).get('competitor_review_queue', [])
     page_gaps = [row for row in (aio.get('cycle', {}).get('ranking_pages') or {}).get('traits', []) if row['state'] == 'candidate']
     if competitor_queue:
         cycle = aio['cycle']
@@ -1481,7 +1510,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
 
 
 def aio_signals(history, end, origin):
-    """1日3回の定点検索を使わない設定のときの、自動改善と同じAIO候補（同じ質問の2回の観測の比較）を読む。読めないときは候補なしとする。"""
+    """毎日の確認を使わない設定のときの、自動改善と同じAIO候補（同じ質問の2回の観測の比較）を読む。読めないときは候補なしとする。"""
     from aio_observations import buyer_candidates as aio_candidates
     try:
         return aio_candidates(history, end, origin)

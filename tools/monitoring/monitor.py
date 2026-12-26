@@ -27,12 +27,12 @@ sys.path.insert(0, str(ROOT / "tools/growth"))
 from 公開前チェック import Page, required_routes, verify
 from 日次レポート import reporting_dates
 from 週次レポート import SEARCH, SEARCH_AI, SEARCH_QUERIES
-from operating_schedule import COLLECT_TIME, WORK_LIMIT, last_search_run
+from operating_schedule import COLLECT_TIME, WORK_LIMIT, last_review_run
 
 # browser_check が旧版の出力を識別するための目印。
 STALE_BUILD = "ソースが更新され再生成待ち"
 
-SEARCH_JOBS = {"search-round": "定点検索", "search-retry": "取り直し"}
+SEARCH_JOBS = {"daily-review": "毎日の確認"}
 # 回ごとに終わるはずの作業。片方のAIが使えないときの判断待ち（open_items.AI_WAIT）だけは、決めた引き継ぎなので停止に数えない。
 ROUND_WORK = ("round", "evaluation", "release", "sync")
 
@@ -199,13 +199,13 @@ def weekly_readings_check(now):
 
 
 def search_check(now, running):
-    """定点検索・取り直しの2つが動いているかと、未完了の作業が残っていないかを台帳で確かめる。"""
-    label = "定点検索・評価・改善"
+    """毎日1回の確認が動いているかと、未完了の作業が残っていないかを台帳で確かめる。"""
+    label = "毎日の確認・改善"
     try:
         from open_items import AI_WAIT, load
         from search_rounds import CONFIG, settings
         if settings(PRIVATE).get("enabled") is not True:
-            return Check("search", label, "pending", "定点検索の設定待ち")
+            return Check("search", label, "pending", "毎日の確認の設定待ち")
         jobs = {key: launch_job("jp.senpai-lab." + key)[0] for key in SEARCH_JOBS}
         missing = [SEARCH_JOBS[key] for key, state in jobs.items() if state is None]
         if missing:
@@ -220,15 +220,15 @@ def search_check(now, running):
         if active:
             started = min(datetime.fromisoformat(running.setdefault(key, now.isoformat())) for key in active)
             if now - started > WORK_LIMIT:
-                return Check("search", label, "fail", "検索・評価の処理が4時間以上実行中")
+                return Check("search", label, "fail", "毎日の確認が4時間以上実行中")
             return Check("search", label, "running", f"{SEARCH_JOBS[active[0]]}を実行中")
         # 終了コードは一部の媒体の未取得でも0にならない。動いたかどうかは、毎回の最後に書く台帳の時刻で見る。
-        due = last_search_run(now - timedelta(minutes=10))
+        due = last_review_run(now - timedelta(minutes=10))
         if updated is None:
             # 待ってよいのは、設定した後の最初の予定時刻まで。
             if (PRIVATE / CONFIG).stat().st_mtime < due.timestamp():
                 return Check("search", label, "fail", f"{due:%m/%d %H:%M}の予定時刻を過ぎましたが、台帳がありません")
-            return Check("search", label, "pending", "初回の定点検索待ち")
+            return Check("search", label, "pending", "初回の確認待ち")
         if updated < due:
             return Check("search", label, "fail", f"{due:%m/%d %H:%M}の処理の記録がありません（最終 {updated:%m/%d %H:%M}）")
         stalled = [row["title"] for row in ledger["open"]
@@ -243,16 +243,16 @@ def search_check(now, running):
         # 今の回の一部取得は、次の回が始まるまで未完了の側に残っている。欠測として数え、待ちには重ねない。
         partial = [row for row in ledger["open"] if row["key"].startswith(f"round:{now.date()}") and row.get("reason_code") == "partial"]
         counts = {name: sum(row["owner"] == owner and row not in partial for row in ledger["open"])
-                  for owner, name in (("owner", "本人の操作待ち"), ("auto", "継続中"), ("manual", "手動対応の候補"), ("wait", "観測・時期待ち"))}
+                  for owner, name in (("owner", "本人の操作待ち"), ("auto", "継続中"), ("manual", "手動対応の候補"), ("wait", "時期待ち"))}
         counts["本日の欠測"] = sum(row["date"] == str(now.date()) for row in ledger["missed"]) + len(partial)
         remaining = "・".join(f"{name}{count}件" for name, count in counts.items() if count)
         # 予定どおりの待ちだけなら警告にしない。
-        waiting = counts.pop("観測・時期待ち") and not any(counts.values())
+        waiting = counts.pop("時期待ち") and not any(counts.values())
         return Check("search", label, "warning" if remaining and not waiting else "ok",
                      f"{remaining}・最終確認 {updated:%m/%d %H:%M}" if waiting else
                      f"未完了あり（{remaining}）。詳しくは管理画面の未完了の一覧" if remaining else f"未完了なし・最終確認 {updated:%m/%d %H:%M}")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
-        return Check("search", label, "fail", "定点検索の状態・台帳を確認できません")
+        return Check("search", label, "fail", "毎日の確認の状態・台帳を確認できません")
 
 
 def growth_check():
@@ -491,7 +491,7 @@ def run_monitor(settings, report_only, folder, now):
               capture("editorial", "YouTube・note日次更新", lambda: editorial_check(now, running)),
               capture("weekly-readings", "読みもの・一次情報評価", lambda: weekly_readings_check(now)),
               capture("analytics", "GA4・Search Console日次集計", lambda: analytics_check(now, running, bool(last_ok.get("analytics")), origin)),
-              capture("search", "定点検索・評価・改善", lambda: search_check(now, running)),
+              capture("search", "毎日の確認・改善", lambda: search_check(now, running)),
               capture("growth", "アクセス分析", growth_check),
               capture("browser", "ブラウザー操作・アニメーション", lambda: browser_check(settings, state, folder, now, local))]
     # 数分かかるブラウザー点検の間も連携は更新される。開始時刻と比べると、正常な更新を未来の記録と誤る。

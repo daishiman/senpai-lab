@@ -1142,6 +1142,7 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
     improvementRecord('2026-11-10', { effect:null, next_evaluation:'2026-12-01', baseline:{ scope:'editorial' }, before:{}, after:{ faq:'回答に足した一文' } }),
     improvementRecord('2026-11-03', { effect:null, next_evaluation:'2026-11-24', baseline:{ scope:'rereview' } }),
     improvementRecord('2026-10-27', { effect:null, next_evaluation:'2026-11-17', publication:{ state:'withdrawn', label:'公開せず終了' } }),
+    improvementRecord('2026-10-20', { effect:{ scope:'official', status:'unmeasurable', reason:'公開前の記録が7日に届きません', observation_end:'2026-11-17' } }),
   ];
   const cards = page(input, 'improvements').split('<article class="improvement">').slice(1);
   assert.doesNotMatch(cards[0], /後続の更新/);
@@ -1149,14 +1150,16 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
   assert.match(cards[2], /ChatGPTへの定点質問で再観測 <strong>公式URLの掲載あり/);
   assert.match(cards[3], /Google通常検索の定点検索で再観測/);
   assert.doesNotMatch(cards.slice(2).join(''), /Codexへの/);
-  assert.match(cards[4], /数値では比べません（公開ページに載ったことで確かめます）/);
+  assert.match(cards[4], /公開ページに載ったことで確かめます/);
   assert.doesNotMatch(cards[4], /測定予定/);
   assert.match(cards[4], /変えた箇所 <code>services\.workflows\.concern<\/code>[\s\S]*<h4>変更後<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>後の文<\/dd><\/div><\/dl><h4>変更前<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>前の&lt;b&gt;文<\/dd><\/div><\/dl>/);
-  assert.match(cards[5], /数値では比べません（公開ページに載ったことで確かめます）/);
+  assert.match(cards[5], /公開ページに載ったことで確かめます/);
   assert.match(cards[5], /<dt>よくある質問の補足<\/dt><dd>回答に足した一文<\/dd>/);
-  assert.match(cards[6], /数値では比べません/);
+  assert.match(cards[6], /公開ページに載ったことで確かめます/);
   assert.match(cards[7], /対象外（公開せずに終えました）/);
   assert.doesNotMatch(cards[7], /測定予定/);
+  assert.match(cards[8], /効果測定 <strong>測定不能<\/strong><small>公開前の記録が7日に届きません。成功にも、変化なしにも数えません/);
+  assert.doesNotMatch(cards[8], /クリック率 <strong>/);
 });
 
 test('GA4の比較基準日と除外日を管理画面で明示し検索集計は残す', () => {

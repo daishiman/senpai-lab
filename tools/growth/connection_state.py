@@ -117,6 +117,8 @@ def next_probe(now, code, provider=None):
             return tuple(hour for hour in search_hours(day) if provider in google_conditions(day, hour)) or search_hours(day)
         return search_hours(day)
 
+    if not search_hours(now.date() + timedelta(days=1)):
+        return None
     slots = [now.replace(hour=hour, minute=0, second=0, microsecond=0) for hour in hours(now.date())]
     tomorrow = now + timedelta(days=1)
     first = tomorrow.replace(hour=hours(tomorrow.date())[0], minute=0, second=0, microsecond=0)
@@ -154,12 +156,13 @@ def derive(runs, previous=None):
             elif code is None:
                 code = 'answer'
             checked = moment(at)
+            probe = next_probe(checked, code, provider) if checked else None
             result[provider] = {
                 'state': 'ok' if code is None else 'partial' if observed else 'blocked',
                 'reason_code': code, 'reason': LABELS.get(code), 'checked_at': at,
                 'last_success_at': at if observed else before.get('last_success_at'),
                 'observed': observed, 'planned': planned, 'required_action': required_action(provider, code, reason),
-                'next_probe_at': next_probe(checked, code, provider).isoformat() if checked else None}
+                'next_probe_at': probe.isoformat() if probe else None}
     return result
 
 

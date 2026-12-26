@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { adminDashboard } from './dashboard.mjs';
-import { nextSearch } from './result-board.mjs';
+import { nextSearch, officialBoard } from './result-board.mjs';
 import { snapshotV2 } from './fixture.mjs';
 import site from '../../site/src/data/site.json' with { type: 'json' };
 
@@ -503,6 +503,43 @@ test('今日の要点は、媒体ごとの最新の結果を最初に示し、�
   assert.doesNotMatch(board, /印2つ目|印評価待ち|印前日の方針/);
 });
 
+// 画面の自動検索を止めた後の入力。止める前の記録は残っている。
+function stoppedBoard(official = {}) {
+  const input = withBoard();
+  input.scopes.overall.comparison_start = '2026-12-26';
+  Object.assign(input.insights.aio.cycle, { search_stopped_on: '2026-12-26', review_hours: [11], official, top_pages: null });
+  return input;
+}
+
+test('自動検索を止めた後は、成果と公式の実績から選んだ候補を先に示し、過去の自動検索を今の結果に見せない', () => {
+  const input = stoppedBoard({ date: '2027-01-05', from: '2026-12-26', end: '2027-01-02', days: 8, signals: [
+    { kind: 'query', path: '/services/', reason: '印<選んだ理由>', evidence: ['印根拠1', '印根拠2'] },
+    { kind: 'rotation', path: '/articles/a/', reason: '印順番', evidence: ['印最後の確認'] }] });
+  const overview = main(page(input, 'overview')), board = part(overview, 'latest-results');
+  assert.ok(overview.indexOf('直近7日の成果') < overview.indexOf('改善の候補と、次にすること'));
+  assert.match(overview, /検索の表示・クリックの比較基準日 2026-12-26/);
+  assert.match(board, /実績に根拠がある改善の候補は1件です[\s\S]*印&lt;選んだ理由&gt;[\s\S]*印根拠1／印根拠2/);
+  assert.match(board, /8日分（12月26日〜1月2日）の実績[\s\S]*1月5日に確認[\s\S]*次の確認<\/dt>/);
+  assert.doesNotMatch(board, /次の検索|35語中/);
+  const search = main(page(input, 'search'));
+  assert.doesNotMatch(part(search, 'search-summary'), /35語中|取得できていません。/);
+  assert.match(part(search, 'search-last'), /印両方の語/);
+  assert.match(search, /過去の自動検索の記録[\s\S]*今後は増えません/);
+  assert.match(part(search, 'top-pages'), /まだ読んだページはありません。本人が選んだURLを渡すと/);
+  const aio = main(page(input, 'aio'));
+  assert.doesNotMatch(part(aio, 'aio-summary'), /Codexの定点質問|印AIの質問/);
+  assert.match(part(aio, 'ai-last'), /印AIの質問/);
+});
+
+test('自動検索を止めた後の候補は、確認前・集計待ち・候補なしを別の状態として示す', () => {
+  const cycle = official => ({ search_stopped_on: '2026-12-26', official });
+  assert.match(officialBoard(cycle()), /次の確認が終わると表示します/);
+  const waiting = officialBoard(cycle({ date: '2026-12-27', from: null, end: '2026-12-24', days: 0, signals: [{ kind: '新しい種類', path: '/', reason: '印', evidence: [] }] }));
+  assert.match(waiting, /混ざっていない日の集計は、まだ届いていません/);
+  assert.match(waiting, /新しい種類/);
+  assert.match(officialBoard(cycle({ date: '2027-01-05', from: '2026-12-26', end: '2027-01-02', days: 8, signals: [] })), /実績に根拠がある改善の候補は、まだありません/);
+});
+
 test('検索とAI引用は、語・質問ごとの順位を先に見せ、どこにも出なかったものを畳む', () => {
   const input = withBoard();
   const search = part(main(page(input, 'search')), 'search-summary'), visible = closedRemoved(search);
@@ -523,6 +560,9 @@ test('次の検索は日本時間の定点で示し、検索中と最終回の�
   const at = time => nextSearch(cycle, Date.parse(`2026-12-25T${time}:00+09:00`));
   assert.deepEqual([at('06:59'), at('07:00'), at('18:59'), at('19:30')], ['今日 7:00', '今日 13:00', '今日 19:00', '明日 7:00']);
   assert.equal(nextSearch({ ...cycle, runs: [{ date: '2026-12-25', slot: 13, status: 'running' }] }), '13:00の回を検索中');
+  // 自動検索を止めた後は、毎日の確認の時刻を示す。
+  const daily = { ...cycle, search_stopped_on: '2026-12-26', review_hours: [11], scheduled_hours: [] };
+  assert.deepEqual(['10:59', '11:00'].map(time => nextSearch(daily, Date.parse(`2026-12-27T${time}:00+09:00`))), ['今日 11:00', '明日 11:00']);
 });
 
 test('本人ヒアリングと、検索を進めるための操作を二重に数えない', () => {

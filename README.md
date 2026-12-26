@@ -16,7 +16,7 @@ mainへのマージを起点にGitHub Actionsがサイトを検査し、Cloudfla
 
 [監視とAI改善の設定](tools/monitoring/README.md) では、公開サイト、定期更新、アクセス分析を30分ごとに確認し、新たな障害や週1回の見直しで必要なときにCodexを隔離環境で利用する構成を管理します。
 
-[senpai-lab 継続改善プラグイン](plugins/senpai-lab-growth/README.md) は1日3回の定点検索と改善、日次の集計・履歴保存、読みものの一次情報評価をつなぎます。1日の流れと時刻は [日次検索と改善](knowledge/aio/日次検索と改善.md) にまとめています。過去の観測と変更は[改善ナレッジ](knowledge/README.md)に蓄積します。
+[senpai-lab 継続改善プラグイン](plugins/senpai-lab-growth/README.md) はSearch Console・GA4の日次集計、毎日1回の確認と週1回までの改善の公開、読みものの一次情報評価をつなぎます。1日の流れと時刻は [日次検索と改善](knowledge/aio/日次検索と改善.md) にまとめています。過去の観測と変更は[改善ナレッジ](knowledge/README.md)に蓄積します。
 
 [HP管理者専用のアクセス分析画面](tools/admin-analytics/README.md) はGoogle Analytics・Search Consoleの日次集計を表示します。Cloudflare Accessで管理者だけに制限します。ローカル確認方法と問い合わせ・顧客管理は[管理者画面README](tools/admin-analytics/README.md)を参照してください。
 

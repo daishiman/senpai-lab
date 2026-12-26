@@ -5,32 +5,41 @@ import operating_schedule as schedule
 
 
 class OperatingScheduleTest(unittest.TestCase):
-    def test_three_observations_continue_every_day(self):
-        start = schedule.START
-        self.assertEqual(schedule.search_hours(start - timedelta(days=1)), (7, 13, 19))
+    def test_screen_searches_stop_and_one_daily_review_continues(self):
+        stop = schedule.SCREEN_SEARCH_STOP.date()
+        for offset in range(5):
+            day = schedule.START + timedelta(days=offset)
+            self.assertEqual((schedule.search_hours(day), schedule.review_hours(day)), ((7, 13, 19), (7, 13, 19)))
+        # 止めた日は、止める前に終えた2回だけが記録に残る。
+        self.assertEqual((schedule.search_hours(stop), schedule.review_hours(stop)), ((7, 13), (7, 13)))
+        for offset in range(1, 90):
+            day = stop + timedelta(days=offset)
+            self.assertEqual((schedule.search_hours(day), schedule.review_hours(day)), ((), (11,)))
+        self.assertEqual(schedule.search_rotation_index(schedule.START, 13), schedule.START.toordinal() * 3 + 1)
+
+    def test_publication_week_runs_from_monday_to_sunday(self):
+        week = date(2026, 12, 21), date(2026, 12, 27)
         for offset in range(7):
-            self.assertEqual(schedule.search_hours(start + timedelta(days=offset)), (7, 13, 19))
-        for offset in range(7, 90):
-            day = start + timedelta(days=offset)
-            self.assertEqual(schedule.search_hours(day), (7, 13, 19))
-            self.assertEqual(schedule.search_rotation_index(day + timedelta(days=1), 7),
-                             schedule.search_rotation_index(day, 19) + 1)
-        self.assertEqual(schedule.search_rotation_index(start, 13), start.toordinal() * 3 + 1)
+            self.assertEqual(schedule.publication_week(week[0] + timedelta(days=offset)), week)
+        self.assertEqual(schedule.publication_week(date(2026, 12, 28)), (date(2026, 12, 28), date(2027, 1, 3)))
 
     def test_fixed_times_are_shared_by_the_registration_and_the_monitor(self):
-        self.assertEqual(schedule.RETRY_TIMES, tuple((hour, 30) for hour in range(7, 22)))
+        self.assertEqual(schedule.RETRY_TIMES, ((12, 30), (15, 30), (18, 30), (21, 30)))
         self.assertEqual((schedule.READINGS_TIME, schedule.COLLECT_TIME), ((8, 0), (10, 30)))
-        at = datetime(2026, 12, 26)
-        for now, expected in (((6, 59), (25, 21, 30)), ((7, 0), (26, 7, 0)), ((7, 31), (26, 7, 30)), ((12, 59), (26, 12, 30)),
-                              ((13, 5), (26, 13, 0)), ((21, 29), (26, 20, 30)), ((23, 59), (26, 21, 30))):
-            last = schedule.last_search_run(at.replace(hour=now[0], minute=now[1]))
+        # 集計の後に確認する。順番が逆になると、前日の数字で判断してしまう。
+        self.assertLess(schedule.COLLECT_TIME, (schedule.REVIEW_HOUR, 0))
+        at = datetime(2026, 12, 28)
+        for now, expected in (((10, 59), (27, 21, 30)), ((11, 0), (28, 11, 0)), ((12, 29), (28, 11, 0)), ((12, 30), (28, 12, 30)),
+                              ((18, 29), (28, 15, 30)), ((23, 59), (28, 21, 30))):
+            last = schedule.last_review_run(at.replace(hour=now[0], minute=now[1]))
             self.assertEqual((last.day, last.hour, last.minute), expected, now)
 
-    def test_waiting_for_the_lock_never_delays_the_next_round(self):
-        at = datetime(2026, 12, 26)
-        for now, minutes in (((8, 0), 90), ((10, 30), 90), ((11, 30), 60), ((12, 30), 0), ((12, 50), 0), ((6, 45), 0), ((13, 0), 90),
-                             ((18, 20), 10), ((19, 0), 90), ((23, 30), 30)):
-            self.assertEqual(schedule.lock_wait_seconds(at.replace(hour=now[0], minute=now[1])), minutes * 60, now)
+    def test_waiting_for_the_lock_never_crosses_the_day_or_delays_a_past_round(self):
+        before, after = datetime(2026, 12, 25), datetime(2026, 12, 28)
+        for at, now, minutes in ((before, (8, 0), 90), (before, (11, 30), 60), (before, (12, 30), 0), (before, (6, 45), 0),
+                                 (before, (18, 20), 10), (before, (23, 30), 30),
+                                 (after, (10, 30), 90), (after, (12, 50), 90), (after, (18, 45), 90), (after, (23, 30), 30)):
+            self.assertEqual(schedule.lock_wait_seconds(at.replace(hour=now[0], minute=now[1])), minutes * 60, (at, now))
 
     def test_google_conditions_alternate_from_the_confirmed_date(self):
         both = ('google-local', 'google')
@@ -79,6 +88,7 @@ class OperatingScheduleTest(unittest.TestCase):
 
     def test_cycle_key_accepts_only_the_scheduled_rounds(self):
         self.assertEqual(schedule.cycle_key(date(2027, 1, 1), 7), '2027-01-01-07')
+        self.assertEqual(schedule.cycle_key(date(2027, 1, 1), 11), '2027-01-01-11')
         self.assertEqual(schedule.cycle_key(date(2027, 1, 1)), '2027-01-01')
         with self.assertRaises(ValueError):
             schedule.cycle_key(date(2027, 1, 1), 8)

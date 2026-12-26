@@ -4,7 +4,7 @@
 """
 from datetime import timedelta
 
-from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
+from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, review_hours
 from release import publication
 
 DAYS = 7
@@ -84,12 +84,12 @@ def _policy(entry, candidates, results):
     lines = []
     if status == 'updated':
         state = entry['publication']['state']
-        # 数値で比べない変更は、公開ページへの掲載を確かめたら終える。
+        # 反映点・FAQの補足・見直しは、公開ページへの掲載を確かめたら終える。前後の数値は参考にとどめる。
         lines.append(f'{path or "対象ページ"} の変更は公開せずに終えた。次の回で候補を選び直す。' if state == 'withdrawn' else
-                     f'{path or "対象ページ"} の変更後も同じ質問・検索語の観測を続け、{entry.get("next_evaluation") or "次の評価日"} に効果を確かめる。'
+                     f'{path or "対象ページ"} の変更後の表示・クリックを集計し、{entry.get("next_evaluation") or "次の評価日"} に効果を確かめる。'
                      if entry.get('scope') not in UNMEASURED else
-                     f'{path or "対象ページ"} への掲載を確かめた。数値では比べない変更のため、この変更の確認はここで終える。' if state == 'verified' else
-                     f'{path or "対象ページ"} への掲載を確かめたら、この変更の確認を終える。数値では比べない。')
+                     f'{path or "対象ページ"} への掲載を確かめた。この変更の確認はここで終え、公開前後28日の表示とクリックは参考として1回だけ比べる。' if state == 'verified' else
+                     f'{path or "対象ページ"} への掲載を確かめたら、この変更の確認を終える。公開前後28日の表示とクリックは参考として1回だけ比べる。')
         if state == 'waiting':
             lines.append('公開が終わったことを確認できていないため、公開と本番の照合を次の実行で再開する。')
     elif status in ('skipped', 'rejected') and entry.get('recommendation_id'):
@@ -109,9 +109,9 @@ def _policy(entry, candidates, results):
         until = min((row['until'] for row in rows if row.get('until')), default=None)
         lines.append(f'{title}：{len(rows)}件。{f"最も早いもので{until}から、" if until else ""}{action}。')
     if not lines:
-        lines.append('同じ質問・検索語の観測を続け、改善の根拠がそろった回で判断する。')
+        lines.append('Search Consoleと閲覧の実績を毎日確かめ、改善の根拠がそろった回で判断する。')
     if any(row['observed'] < row['planned'] for row in results):
-        lines.append('この回で取得できなかった分は掲載なしと数えず、次に同じ条件で検索する回で確かめる。')
+        lines.append('この回で取得できなかった分は、掲載なしと数えない。')
     return lines
 
 
@@ -122,7 +122,7 @@ def build(history, day, runs, rows, *, read, rank):
     for offset in range(DAYS):
         current = day - timedelta(days=offset)
         by_hour = current >= ROUND_IMPROVEMENT_START
-        for slot in reversed(search_hours(current)) if by_hour else (None,):
+        for slot in reversed(review_hours(current)) if by_hour else (None,):
             entry = read(cycle_folder(history, current, slot) / 'status.json', {}) or {}
             run = next((row for row in runs if by_hour and (row['date'], row['slot']) == (current.isoformat(), slot)), None)
             if not entry and not run:
