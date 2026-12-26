@@ -34,6 +34,8 @@ PROFILE_URLS = {
     "youtube": r"https://www\.youtube\.com/channel/UC[a-zA-Z0-9_-]{22}",
     "note": r"https://note\.com/[a-zA-Z0-9_-]+",
 }
+# 一時的な障害のときに待つ秒数。YouTubeの503は続けて出ることがあり、1回の取り直しでは配信全体が止まる。
+RETRY_WAITS = (2, 5, 10, 20, 40)
 FEED_ERRORS = (URLError, HTTPException, TimeoutError, ElementTree.ParseError, ValueError)
 
 
@@ -138,16 +140,16 @@ def collect_posts(profiles: dict[str, str], *, transient_failures: set[str] | No
     published = {}
     failed = []
     for key, profile_url in profiles.items():
-        for attempt in range(2):
+        for wait in (*RETRY_WAITS, None):
             try:
                 published[key] = fetch_posts(key, profile_url)
             except FEED_ERRORS as error:
                 transient = isinstance(error, (URLError, HTTPException, TimeoutError))
                 if isinstance(error, HTTPError):
                     transient = error.code == 429 or 500 <= error.code < 600
-                if transient and attempt == 0:
-                    print(f"{key}: {error}。2秒後に再試行します。", file=sys.stderr, flush=True)
-                    sleep(2)
+                if transient and wait is not None:
+                    print(f"{key}: {error}。{wait}秒後に再試行します。", file=sys.stderr, flush=True)
+                    sleep(wait)
                     continue
                 print(f"{key}: {error}。前回確認した投稿を保持します。", file=sys.stderr, flush=True)
                 failed.append(key)

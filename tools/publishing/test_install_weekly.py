@@ -64,6 +64,22 @@ class PublicationRootTest(unittest.TestCase):
         self.assertEqual((self.target / install.ENTRIES[0]).read_text(), 'v2')
         self.assertFalse((self.target / 'other.txt').exists())
 
+    def test_copy_made_before_a_start_file_was_added_still_moves_forward(self):
+        git(self.root, 'rm', install.ENTRIES[0])
+        self.commit({'other.txt': '起動ファイルを追加する前の版'})
+        git(self.base, 'clone', str(self.root), str(self.target))
+        self.commit({install.ENTRIES[0]: 'v2'})
+        self.prepare()
+        self.assertEqual((self.target / install.ENTRIES[0]).read_text(), 'v2')
+
+    def test_start_file_missing_from_main_is_not_registered(self):
+        git(self.root, 'rm', install.ENTRIES[0])
+        self.commit({'other.txt': '起動ファイルを追加する前の版'})
+        git(self.root, 'switch', '-c', 'work')
+        self.commit({install.ENTRIES[0]: 'v2'})
+        with self.assertRaisesRegex(ValueError, 'mainへ統合'):
+            self.prepare()
+
     def test_unmerged_start_method_is_not_registered(self):
         git(self.root, 'switch', '-c', 'work')
         self.commit({install.ENTRIES[0]: 'v2'})

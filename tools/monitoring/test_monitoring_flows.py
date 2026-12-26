@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import signal
 import subprocess
 import sys
@@ -178,6 +179,37 @@ class WeeklyAndGrowthTest(IsolatedTest):
         self.assert_check(monitor.growth_check(), "fail", "記録を確認できません")
         self.write_json(newest, {"configured": True})
         self.assert_check(monitor.growth_check(), "fail", "記録を確認できません")
+
+
+class EditorialSourceTest(IsolatedTest):
+    """監視と日次更新が別のコピーで動いていても、更新した側の一覧で鮮度を見る。"""
+
+    PROFILES = {"youtube": "https://example.invalid/youtube", "note": "https://example.invalid/note"}
+
+    def setUp(self):
+        super().setUp()
+        self.updated = self.directory / "updated"
+        self.agent = self.directory / "Library/LaunchAgents/jp.senpai-lab.editorial.plist"
+        self.agent.parent.mkdir(parents=True)
+        for root, age in ((self.root, 72), (self.updated, 3)):
+            posts = [{"publishedAt": (NOW - timedelta(hours=age)).isoformat()}]
+            (root / "site/src/data").mkdir(parents=True)
+            (root / "site/src/data/publishing.json").write_text(json.dumps({"sources": self.PROFILES, "youtube": posts, "note": posts}))
+        self.stack.enter_context(patch("pathlib.Path.home", return_value=self.directory))
+        self.stack.enter_context(patch("monitor.job_check", return_value=Check("editorial", "発信", "ok", "正常")))
+        self.stack.enter_context(patch("importlib.import_module", return_value=MagicMock(publication_profiles=lambda: self.PROFILES)))
+
+    def test_freshness_is_read_from_the_folder_the_update_job_writes(self):
+        self.agent.write_bytes(plistlib.dumps({"WorkingDirectory": str(self.updated)}))
+        self.assertEqual(monitor.editorial_check(NOW, {}).status, "ok")
+
+    def test_unreadable_registration_falls_back_to_this_folder(self):
+        for body in (None, b"broken", b"<?xml version='1.0'?><plist><dict>", plistlib.dumps({"Label": "x"})):
+            with self.subTest(body=body):
+                self.agent.unlink(missing_ok=True)
+                if body is not None:
+                    self.agent.write_bytes(body)
+                self.assertEqual(monitor.editorial_check(NOW, {}).status, "warning")
 
 
 class AnalyticsFlowTest(IsolatedTest):

@@ -11,12 +11,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 from urllib.parse import urlsplit
+from xml.parsers.expat import ExpatError
 
 from monitor_common import Check, JST, PRIVATE, ROOT, FOLDER, CONTACT_CONFIG_NAME, CONTACT_JOBS, atomic_write, knowledge_dir, write_json, launch_job, notify, load_state, due_time
 from public_checks import public_check, github_check, released_config
@@ -96,6 +98,15 @@ def job_check(key, label, log_path, now, configured=True, running=None):
         return Check(key, label, "fail", "定期ジョブの状態を確認できません")
 
 
+def editorial_root():
+    """投稿の日次更新が一覧を書き込むフォルダー。監視を別のコピーで動かしても、更新する側と同じ一覧を確かめる。"""
+    try:
+        agent = plistlib.loads((Path.home() / "Library/LaunchAgents/jp.senpai-lab.editorial.plist").read_bytes())
+        return Path(agent["WorkingDirectory"])
+    except (OSError, ValueError, TypeError, KeyError, ExpatError):
+        return ROOT
+
+
 def editorial_check(now, running):
     result = job_check("editorial", "YouTube・note日次更新", PRIVATE / "発信日次更新.log", now, running=running)
     if result.status != "ok":
@@ -104,7 +115,7 @@ def editorial_check(now, running):
         from importlib import import_module
         sys.path.insert(0, str(ROOT / "tools/publishing"))
         profiles = import_module("refresh").publication_profiles()
-        snapshot = json.loads((ROOT / "site/src/data/publishing.json").read_text())
+        snapshot = json.loads((editorial_root() / "site/src/data/publishing.json").read_text())
         if snapshot["sources"] != profiles:
             raise ValueError("発信元が一致しない")
         latest = {key: datetime.fromisoformat(snapshot[key][0]["publishedAt"]) for key in ("youtube", "note")}

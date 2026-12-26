@@ -35,7 +35,7 @@ def publication_root(destination):
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(['git', 'clone', '--branch', 'main', 'https://github.com/daishiman/senpai-lab.git', str(target)], check=True)
-    if target == ROOT.resolve() or not (target / '.git').is_dir() or not all((target / name).is_file() for name in ENTRIES):
+    if target == ROOT.resolve() or not (target / '.git').is_dir() or not any((target / name).is_file() for name in ENTRIES):
         raise ValueError('日次公開専用のリポジトリを確認してください')
     shared = ROOT / 'knowledge/local'
     shared.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -68,7 +68,7 @@ def follow_main(target):
         raise ValueError('専用コピーに公開途中の変更があります。公開が終わってから登録してください')
     git('fetch', 'origin', 'main')
     git('merge', '--ff-only', 'origin/main')
-    if any((target / name).read_bytes() != (ROOT / name).read_bytes() for name in ENTRIES):
+    if any(not (target / name).is_file() or (target / name).read_bytes() != (ROOT / name).read_bytes() for name in ENTRIES):
         raise ValueError('このフォルダとmainで定期ジョブの起動方法が違います。mainへ統合し、このフォルダも最新のmainにしてから登録してください')
 
 
