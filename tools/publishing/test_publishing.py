@@ -42,7 +42,7 @@ class PublishingTest(unittest.TestCase):
 
     def test_feed_retry_distinguishes_quota_and_permission_failures(self):
         profiles = {'note': 'https://note.com/example'}
-        for code, expected in ((403, 1), (429, 2)):
+        for code, expected in ((403, 1), (429, 1 + len(refresh.RETRY_WAITS))):
             error = HTTPError(profiles['note'], code, 'fixture', {}, None)
             with patch.object(refresh, 'fetch_posts', side_effect=error) as fetch, patch.object(refresh, 'sleep'):
                 self.assertEqual(refresh.collect_posts(profiles), ({}, ['note']))
@@ -218,13 +218,18 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual([item['title'] for item in saved['youtube']], ['売上の集計をAIで効率化'])
         self.assertEqual([item['title'] for item in saved['note']], ['業務自動化の料金について'])
 
+    @staticmethod
+    def outage(error):
+        """すべての取り直しが失敗する、長い一時障害。"""
+        return [error] * (1 + len(refresh.RETRY_WAITS))
+
     def test_production_transient_failure_preserves_matching_public_media(self):
         origin = "https://example.invalid"
         error = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
         response = BytesIO(json.dumps(self.previous).encode())
         response.geturl = lambda: origin + "/publishing-snapshot.json"
         with patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": origin}), \
-                patch.object(refresh, "fetch_posts", side_effect=[error, error, self.posts["note"]]), \
+                patch.object(refresh, "fetch_posts", side_effect=[*self.outage(error), self.posts["note"]]), \
                 patch.object(refresh, "sleep"), patch.object(refresh, "urlopen", return_value=response):
             self.assertEqual(refresh.main(), 0)
         self.assertEqual(json.loads(self.snapshot.read_text()), {**self.previous, "note": self.posts["note"]})
@@ -240,7 +245,7 @@ class RefreshTest(unittest.TestCase):
             response.geturl = lambda: final
             limit = 1 if body == self.previous and final == url else refresh.LIMIT
             with self.subTest(body=body, final=final), patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": origin}), \
-                    patch.object(refresh, "fetch_posts", side_effect=[error, error, self.posts["note"]]), \
+                    patch.object(refresh, "fetch_posts", side_effect=[*self.outage(error), self.posts["note"]]), \
                     patch.object(refresh, "sleep"), patch.object(refresh, "urlopen", return_value=response), \
                     patch.object(refresh, "LIMIT", limit):
                 self.assertEqual(refresh.main(), 1)
@@ -258,7 +263,7 @@ class RefreshTest(unittest.TestCase):
             return response
 
         with patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": origin}), \
-                patch.object(refresh, "fetch_posts", side_effect=[error, error, self.posts["note"]]), \
+                patch.object(refresh, "fetch_posts", side_effect=[*self.outage(error), self.posts["note"]]), \
                 patch.object(refresh, "sleep"), patch.object(refresh, "urlopen", side_effect=concurrent_update):
             self.assertEqual(refresh.main(), 1)
         self.assertEqual(json.loads(self.snapshot.read_text()), changed)
@@ -281,6 +286,13 @@ class RefreshTest(unittest.TestCase):
                 patch.object(refresh, "fetch_posts", side_effect=ValueError("出典違い")):
             self.assertEqual(refresh.main(), 0)
         self.assertEqual(self.snapshot.read_bytes(), self.original)
+
+    def test_repeated_transient_failures_wait_longer_each_time(self):
+        error = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
+        with patch.object(refresh, "fetch_posts", side_effect=[error, error, error, self.posts["youtube"], self.posts["note"]]), \
+                patch.object(refresh, "sleep") as wait:
+            self.assertEqual(refresh.collect_posts(self.profiles), (self.posts, []))
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [2, 5, 10])
 
     def test_transient_failure_retries_once(self):
         with patch.object(refresh, "fetch_posts", side_effect=[URLError("一時障害"), self.posts["youtube"], self.posts["note"]]) as fetch, \
