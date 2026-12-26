@@ -42,7 +42,7 @@ mainへのマージを起点にGitHub Actionsがサイトを検査し、Cloudfla
 | [senpai-labの再確認](docs/research/runs/2026-12-17-senpai-lab/再確認.md) | 事業紹介の追加、参考サイトとの差、Xと動画の照合、画面の再点検 |
 | [AI・SEOの調査](docs/research/reports/05_AIOとSEOの定点調査.md) | 参考サイトの調査、検索の検証結果、調査の根拠 |
 | [技術選定の調査](docs/research/reports/06_技術選定の調査.md) | 最新版の互換性、GrokによるX検索と運用事例、CMS・復元・維持費の比較 |
-| [調査ツール](tools/aio/使い方.md) | 自社用の質問・観測条件を準備し、tmuxで再観測する |
+| [検索語・質問の一覧と公開前の検査](tools/aio/使い方.md) | 検索語とAI質問の一覧の決まり、公開前のHTML検査 |
 
 ## 継続改善の画面品質
 

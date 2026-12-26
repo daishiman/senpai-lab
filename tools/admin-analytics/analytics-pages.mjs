@@ -1,7 +1,7 @@
 import site from '../../site/src/data/site.json' with { type: 'json' };
 import interest from '../../site/src/data/interest.json' with { type: 'json' };
 import policies from '../../site/src/data/policies.json' with { type: 'json' };
-import { badge, change, dataTable, escape, finite, number, rankedBars, rate, statTile } from './charts.mjs';
+import { change, dataTable, escape, finite, number, rankedBars, rate, statTile } from './charts.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
 const sum = values => values.reduce((result, value) => result + value, 0);

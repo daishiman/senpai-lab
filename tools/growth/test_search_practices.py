@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import open_items
 import search_practices as s
+from monitor_common import read_json, store_json
 from public_source import SourceRetry, SourceUnavailable
 from test_open_items import MORNING as NOW
 
@@ -143,9 +144,9 @@ class PracticeTests(TestCase):
         update, = self.with_update()
         self.assertEqual((update['text'], 'parts' in update, update['tier']), (NEWS, False, 'official'))
         # 保存の途中で止まり、情報源の記録だけが前の状態に戻っても、同じ更新を重ねない。
-        saved = s.read(self.history / 'search-practices/sources.json', {})
+        saved = read_json(self.history / 'search-practices/sources.json', {})
         saved[FIRST].update(read_at=NOW.isoformat(), seen=[s.mark(line) for line in BASE])
-        s.store(self.history / 'search-practices/sources.json', saved)
+        store_json(self.history / 'search-practices/sources.json', saved)
         self.refresh(3)
         self.assertEqual(len(s._judgments(self.history)['updates']), 1)
 
@@ -174,7 +175,7 @@ class PracticeTests(TestCase):
     def test_old_cut_update_is_still_read_and_shown_as_partial(self):
         update, = self.with_update()
         path = self.history / 'search-practices/updates.json'
-        s.store(path, {'updates': [{**update, 'truncated': True}], 'points': []})
+        store_json(path, {'updates': [{**update, 'truncated': True}], 'points': []})
         self.review(self.judge())
         self.assertTrue(self.asked[0][1]['updates'][0]['truncated'])
         self.assertTrue(s.summary(self.history)['changes'][0]['truncated'])

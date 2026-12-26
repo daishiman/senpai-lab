@@ -8,7 +8,6 @@ import gzip
 import io
 import json
 import os
-from pathlib import Path
 import sys
 
 from hourly_measurements import ROOT, JST, ERRORS, collect, summarize, request_api

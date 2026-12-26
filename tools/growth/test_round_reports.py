@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from search_rounds import observed_rank, read
+from search_rounds import observed_rank
 import round_reports
 from knowledge import save
 
@@ -30,7 +30,7 @@ class RoundReportsTest(unittest.TestCase):
         save(self.history / f'search-cycle/{day}/rounds/{slot:02d}/status.json', {'slot': slot, 'finished_at': f'{day}T{slot + 1:02d}:00:00+09:00', **entry})
 
     def build(self, runs=(), rows=()):
-        return round_reports.build(self.history, DAY, list(runs), list(rows), read=read, rank=observed_rank)
+        return round_reports.build(self.history, DAY, list(runs), list(rows), rank=observed_rank)
 
     def test_results_compare_only_the_same_provider_and_query_with_the_previous_round(self):
         yesterday = '2026-12-24'
@@ -67,6 +67,9 @@ class RoundReportsTest(unittest.TestCase):
         self.assertTrue(noon['results_after_decision'])
         self.assertEqual(len(evening['policy']), 1)
         self.assertRegex(evening['policy'][0], '更新直後の待ち：2件。最も早いもので2026-12-27から')
+        # 止める前の回だけに残る理由も、表示名のまま読める。
+        save(self.history / 'improvements/2026-12-25-19/candidates.json', {'candidates': [{'id': 'd', 'blocked': 'brand-source-check'}]})
+        self.assertRegex(self.build()[0]['policy'][0], '^指名回答と公式情報を照合する：1件。')
         # 公開が終わると、判断時の写しではなく最新の公開記録で方針と表示が変わる。
         save(self.history / 'releases/2026-12-25-07-daily.json', {'status': 'published', 'detail': '本番と照合済み', 'verified_at': '2026-12-25T07:40:00+09:00'})
         morning = self.build()[-1]
@@ -112,14 +115,14 @@ class RoundReportsTest(unittest.TestCase):
                 seen('2026-12-24', 19, 'google', 'A', False), seen('2026-12-25', 7, 'google', 'A', True, 3), seen('2026-12-25', 7, 'google', 'B', False),
                 seen('2026-12-25', 13, 'google-local', 'A', False), seen('2026-12-25', 7, 'chatgpt-web', 'Q', True), seen('2026-12-18', 7, 'copilot-web', 'Q', True)]
         results = {r['group']: r for r in round_reports.current(DAY, runs, rows, rank=observed_rank)}
-        self.assertEqual(set(results), {'google', 'google-local', 'bing', 'ai', 'chatgpt-web'})
+        self.assertEqual(set(results), {'google', 'google-local', 'bing', 'chatgpt-web'})
         google, local = results['google'], results['google-local']
         self.assertEqual((google['date'], google['slot'], google['hits'], google['gained'], google['missed_since']), ('2026-12-25', 7, 1, 1, False))
         self.assertEqual((google['found'], google['absent']), ([{'text': 'A', 'rank': 3}], ['B']))
         # 朝は取得できず、昼は実行中。最後に取れた前日の回を示し、その後が欠けていることを残す。
         self.assertEqual((local['date'], local['slot'], local['hits'], local['missed_since']), ('2026-12-24', 13, 1, True))
         self.assertEqual((results['bing']['observed'], results['bing']['hits'], results['bing']['missed_since']), (0, None, False))
-        self.assertEqual((results['chatgpt-web']['found'], results['ai'].get('found')), ([{'text': 'Q', 'rank': None}], None))
+        self.assertEqual(results['chatgpt-web']['found'], [{'text': 'Q', 'rank': None}])
 
     def test_answers_with_unknown_destinations_are_not_counted_as_unlisted(self):
         def seen(day, query, hit, citation):

@@ -251,7 +251,7 @@ launchctl kickstart "gui/$(id -u)/jp.senpai-lab.analytics"
 
 管理者画面の接続後は `/admin/analytics/` でも全保存期間の連続推移を確認できます。GA4のクリック先レポートはイベントスコープのカスタムディメンションが登録済みで、APIから取得できる場合にのみ数値を出します。
 
-公開後、実サイトのフッターから計測に同意して操作し、GA4のリアルタイムレポートとSearch Consoleの取得状況を確認します。実装の検証は仮の測定IDで実施済みです。定点観測と自動改善は、[継続改善プラグインの手順](../../plugins/senpai-lab-growth/README.md) に従います。
+公開後、実サイトのフッターから計測に同意して操作し、GA4のリアルタイムレポートとSearch Consoleの取得状況を確認します。実装の検証は仮の測定IDで実施済みです。毎日の確認と自動改善は、[継続改善プラグインの手順](../../plugins/senpai-lab-growth/README.md) に従います。
 
 管理者画面への表示は [HP管理者画面の公開と初回設定](../admin-analytics/README.md) に沿って、Cloudflareの管理者認証と非公開KVを接続し、本人のログインと許可されていないアクセスの拒否を確認します。
 

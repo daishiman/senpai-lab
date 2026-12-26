@@ -15,7 +15,6 @@ class OperatingScheduleTest(unittest.TestCase):
         for offset in range(1, 90):
             day = stop + timedelta(days=offset)
             self.assertEqual((schedule.search_hours(day), schedule.review_hours(day)), ((), (11,)))
-        self.assertEqual(schedule.search_rotation_index(schedule.START, 13), schedule.START.toordinal() * 3 + 1)
 
     def test_publication_week_runs_from_monday_to_sunday(self):
         week = date(2026, 12, 21), date(2026, 12, 27)
@@ -34,36 +33,10 @@ class OperatingScheduleTest(unittest.TestCase):
             last = schedule.last_review_run(at.replace(hour=now[0], minute=now[1]))
             self.assertEqual((last.day, last.hour, last.minute), expected, now)
 
-    def test_waiting_for_the_lock_never_crosses_the_day_or_delays_a_past_round(self):
-        before, after = datetime(2026, 12, 25), datetime(2026, 12, 28)
-        for at, now, minutes in ((before, (8, 0), 90), (before, (11, 30), 60), (before, (12, 30), 0), (before, (6, 45), 0),
-                                 (before, (18, 20), 10), (before, (23, 30), 30),
-                                 (after, (10, 30), 90), (after, (12, 50), 90), (after, (18, 45), 90), (after, (23, 30), 30)):
-            self.assertEqual(schedule.lock_wait_seconds(at.replace(hour=now[0], minute=now[1])), minutes * 60, (at, now))
-
-    def test_google_conditions_alternate_from_the_confirmed_date(self):
-        both = ('google-local', 'google')
-        self.assertEqual(schedule.google_conditions(date(2026, 12, 22), 13), ('google',))
-        for hour in schedule.SEARCH_HOURS:
-            self.assertEqual(schedule.google_conditions(date(2026, 12, 24), hour), both)
-        for day in (date(2026, 12, 25), date(2027, 6, 1)):
-            self.assertEqual([schedule.google_conditions(day, hour) for hour in (7, 13, 19)],
-                             [('google',), ('google-local',), ('google',)])
-
-    def test_web_rotation_pairs_conditions_and_covers_every_word(self):
-        start = schedule.ALTERNATE_LOCATION_START
-        before = start - timedelta(days=1)
-        self.assertEqual(schedule.web_rotation_index(before, 19, 5), schedule.search_rotation_index(before, 19))
-        for steps in range(1, 80):
-            tokyo, local = set(), set()
-            for offset in range(steps):
-                day = start + timedelta(days=offset)
-                morning, noon, evening = (schedule.web_rotation_index(day, hour, steps) % steps for hour in (7, 13, 19))
-                self.assertEqual(morning, noon)
-                local.add(noon)
-                if offset < (steps + 1) // 2:
-                    tokyo |= {morning, evening}
-            self.assertEqual((len(tokyo), len(local)), (steps, steps))
+    def test_waiting_for_the_lock_never_crosses_the_day(self):
+        at = datetime(2026, 12, 28)
+        for now, minutes in (((10, 30), 90), ((18, 45), 90), ((23, 30), 30)):
+            self.assertEqual(schedule.lock_wait_seconds(at.replace(hour=now[0], minute=now[1])), minutes * 60, now)
 
     def test_thirty_day_article_periods_then_weekly_without_gaps(self):
         start = schedule.START

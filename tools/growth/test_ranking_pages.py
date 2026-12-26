@@ -7,7 +7,7 @@ import unittest
 import open_items
 import page_structure
 import ranking_pages as r
-from monitor_common import JST
+from monitor_common import JST, store_json
 from public_source import SourceRetry, SourceUnavailable
 from test_public_source import headers, site
 
@@ -66,17 +66,21 @@ class RankingPagesTest(unittest.TestCase):
         self.candidates = [candidate(n, 20) for n in range(6)] + [candidate(n, 2) for n in range(6, 12)]
         self.markup = {row['url']: GOOD if row['observations'] >= r.FREQUENT else PLAIN for row in self.candidates}
         self.markup.update({ORIGIN + path: OWN_HTML for path in ('/', '/services/', '/services/ai-adoption/')})
-        self.seen = []
+        self.save_known()
+
+    def save_known(self):
+        """画面の検索を止めた日までに保存した、他社ページの一覧と読み取り結果。"""
+        store_json(r.folder(self.history) / 'candidates.json', self.candidates)
+        store_json(r.folder(self.history) / 'pages.json', {row['source_id']: r.inspect(row['url'], self.fetch, NOW.isoformat()) for row in self.candidates})
 
     def fetch(self, url):
-        self.seen.append(url)
         found = self.markup[url]
         if isinstance(found, Exception):
             raise found
         return source(url, found)
 
-    def review(self, now=NOW, candidates=None, pages=OWN):
-        return r.review(self.history, ORIGIN, now, self.candidates if candidates is None else candidates, pages, fetch=self.fetch)
+    def review(self, now=NOW, pages=OWN):
+        return r.review(self.history, ORIGIN, now, pages, fetch=self.fetch)
 
     def states(self, result):
         return {row['key']: row['state'] for row in result['traits']}
@@ -97,8 +101,8 @@ class RankingPagesTest(unittest.TestCase):
         # 表示が少ないページにも同じだけ多ければ、差として扱わない。
         for row in self.candidates:
             self.markup[row['url']] = GOOD
-        later = NOW + timedelta(days=r.REFRESH_DAYS)
-        self.assertEqual(self.states(self.review(later))['h1_service'], 'no_difference')
+        self.save_known()
+        self.assertEqual(self.states(self.review())['h1_service'], 'no_difference')
 
     def test_small_difference_is_not_treated_as_a_gap(self):
         trait = next(trait for trait in r.TRAITS if trait.key == 'h1_service')
@@ -106,8 +110,13 @@ class RankingPagesTest(unittest.TestCase):
             self.assertEqual(r.judge(trait, {'have': 25, 'pages': 44}, {'have': rare, 'pages': 48}, ['/services/'], {'/services/': {}}), state)
 
     def test_too_few_pages_and_unread_own_page_give_no_conclusion(self):
-        self.assertEqual(self.states(self.review(candidates=self.candidates[:4]))['h1_service'], 'insufficient')
+        known = self.candidates
+        self.candidates = known[:4]
+        self.save_known()
+        self.assertEqual(self.states(self.review())['h1_service'], 'insufficient')
         (self.history / f'ranking-pages/{NOW.date()}.json').unlink()
+        self.candidates = known
+        self.save_known()
         for path in ('/', '/services/', '/services/ai-adoption/'):
             self.markup[ORIGIN + path] = SourceRetry('混雑')
         self.assertEqual(self.states(self.review())['title_service'], 'insufficient')
@@ -133,26 +142,15 @@ class RankingPagesTest(unittest.TestCase):
         found = next(entry for entry in row['evidence'] if entry['target'] == '/services/ai-adoption/')
         self.assertEqual(found['quote'], '明石・神戸の企業向けにAI導入支援を行います。')
 
-    def test_each_round_advances_and_old_records_are_not_starved(self):
-        many = [candidate(n, 100 - n) for n in range(60)]
-        self.markup.update({row['url']: GOOD for row in many})
-        self.assertEqual(self.review(candidates=many)['inspected_total'], r.FETCH_LIMIT)
-        self.assertEqual(self.seen[0], many[0]['url'])
-        self.seen.clear()
-        self.assertEqual(self.review(candidates=many)['waiting'], 60 - 2 * r.FETCH_LIMIT)
-        self.assertNotIn(many[0]['url'], self.seen)
-        self.seen.clear()
-        self.review(NOW + timedelta(days=r.REFRESH_DAYS), many)
-        self.assertEqual(sum(url in {row['url'] for row in many[:48]} for url in self.seen), 12)
+    def test_pages_that_could_not_be_read_are_counted_apart(self):
+        self.markup[self.candidates[0]['url']] = SourceUnavailable('robots.txt')
+        self.save_known()
+        found = self.review()
+        self.assertEqual((found['inspected_total'], found['unavailable']), (11, 1))
 
-    def test_failures_are_recorded_and_do_not_erase_the_last_reading(self):
-        url = self.candidates[0]['url']
-        self.markup[self.candidates[1]['url']] = SourceUnavailable('robots.txt')
-        self.assertEqual(self.review()['unavailable'], 1)
-        self.markup[url] = SourceRetry('混雑')
-        self.assertEqual(self.review(NOW + timedelta(days=r.REFRESH_DAYS))['inspected_total'], 11)
-        self.markup[url] = SourceUnavailable('HTTP 404')
-        self.assertEqual(self.review(NOW + timedelta(days=2 * r.REFRESH_DAYS))['inspected_total'], 10)
+    def test_missing_saved_pages_give_no_conclusion(self):
+        (r.folder(self.history) / 'pages.json').unlink()
+        self.assertEqual(self.states(self.review())['h1_service'], 'insufficient')
 
     def test_page_kinds_are_counted_apart(self):
         outline = {'title': '支援'}

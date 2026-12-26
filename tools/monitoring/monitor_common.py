@@ -1,7 +1,7 @@
 """監視・AIレビュー・登録で共有する状態と非公開ファイルの扱い。"""
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import os
 import re
@@ -45,6 +45,31 @@ def write_json(path, data):
     atomic_write(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
+def store_json(path, data):
+    """置き場所がなければ、本人だけが読めるフォルダーを作って保存する。"""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write_json(path, data)
+
+
+def free_name(folder, name):
+    """退避先に同じ名前があれば番号を足す。path.replace は既存のファイルを黙って上書きするため。"""
+    target = folder / name
+    count = 1
+    while target.exists():
+        target = folder / f'{Path(name).stem}-{count}{Path(name).suffix}'
+        count += 1
+    return target
+
+
+def read_json(path, default=None):
+    """保存済みの記録。ない・壊れている記録は default とし、default と型が違う中身も同じに扱う。1件の破損で、ほかの処理を止めない。"""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+    return value if default is None or isinstance(value, type(default)) else default
+
+
 def knowledge_dir(value):
     if not value:
         return None
@@ -52,6 +77,15 @@ def knowledge_dir(value):
     if not path.is_dir() or path.is_relative_to(ROOT):
         raise ValueError("監視記録の保存先は公開ワークツリー外の既存フォルダーを指定")
     return path
+
+
+def moment(value):
+    """記録にある時刻。読めなければ None、時差がなければ日本時間とみなす。"""
+    try:
+        at = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo is not None else at.replace(tzinfo=JST)
 
 
 def due_time(now, hour, minute):

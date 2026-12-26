@@ -6,8 +6,7 @@ from datetime import date, timedelta
 import json
 
 import owner_interview
-from connection_state import moment
-from monitor_common import JST, write_json
+from monitor_common import JST, moment, read_json, write_json
 from operating_schedule import START, article_due, article_period
 
 # 通信や評価担当の都合で終わらなかった試行の上限。不合格の判定は再試行せず、本人へ戻す。
@@ -19,15 +18,6 @@ WAITING_REVIEW = '本人が確認した原稿を、別のAIが確認するまで
 SOURCE_WAIT = 'sources-unavailable'
 # 結論が出ていない期間の段階。次の実行で続ける・本人の回答を待つ・自動では続けず本人へ戻した。
 CONTINUE, OWNER, RETURNED = 'continue', 'owner', 'returned'
-
-
-def _read(path):
-    """期間の記録。壊れて読めない記録は、ないものとして扱い、ほかの期間の判定を止めない。"""
-    try:
-        value = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def published_readings(root):
@@ -80,7 +70,7 @@ def _folders(history, private):
 
 def last_status(history, private, target):
     """編集期間の状態の記録。共有先とこのMacの一方だけに書いて止まっても、新しいほうから続ける。"""
-    rows = [_read(folder / target / 'status.json') for folder in _folders(history, private)]
+    rows = [read_json(folder / target / 'status.json', {}) for folder in _folders(history, private)]
     return max(rows, key=lambda row: row.get('recorded_at') or '')
 
 
@@ -97,7 +87,7 @@ def standing(history, target, private=None):
     """
     from open_items import AI_WAIT
     status = last_status(history, private, target)
-    attempt = _read(private / 'weekly-readings' / target / 'attempt.json') if private else {}
+    attempt = read_json(private / 'weekly-readings' / target / 'attempt.json', {}) if private else {}
     record, version = approval(history, target, status)
     if version:
         # 本人が改めて許可した版は、前の版の試行と結論を引き継がない。見送った期間は、原稿まで許可したときだけ続ける。
@@ -128,7 +118,7 @@ def standing(history, target, private=None):
 def read_later(history, target, status):
     """本人へ質問する前に取得できなかった期間の投稿を、後の期間が読み切ったか。記録で確かめられない期間は、引き継いだとみなさない。"""
     return status.get('pending_reason') == SOURCE_WAIT and not status.get('interview_id') and any(
-        path.parent.name > target and (later := _read(path)) and later.get('pending_reason') != SOURCE_WAIT and _covers(path.with_name('sources.json'), target)
+        path.parent.name > target and (later := read_json(path, {})) and later.get('pending_reason') != SOURCE_WAIT and _covers(path.with_name('sources.json'), target)
         for path in (history / 'readings').glob('????-??-??/status.json'))
 
 
@@ -139,7 +129,7 @@ def _covers(path, target):
     """
     start = article_period(date.fromisoformat(target))[0]
     try:
-        record = _read(path)
+        record = read_json(path, {})
         reached = {row.get('medium') for row in record.get('sources') or []
                    if (at := moment(row.get('publishedAt'))) and at.astimezone(JST).date() < start}
     except (OSError, ValueError, TypeError, AttributeError):

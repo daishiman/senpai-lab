@@ -36,6 +36,7 @@ from public_language import prohibited_terms, validate_public_copy, has_personal
 from ai_review import AIReviewUnavailable, AIReviewExecutionError, included_allowance, codex_run
 from monitor_common import PRIVATE, atomic_write, write_json
 from open_items import AI_WAIT
+from paired_review import STRING, object_schema
 from operating_schedule import article_period, article_due, article_theme
 
 SERVICES = {'workflows': 'AI業務自動化', 'ai-adoption': 'AI導入・業務改善支援', 'training': 'AIの使い方相談・研修'}
@@ -222,10 +223,7 @@ def business_context():
 def public_context():
     # 公開済みの内容と実際のサービスだけを参照する。
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/growth'))
-    from aio_observations import editorial_priorities
     from search_rounds import editorial_intents
-    config = PRIVATE / 'analytics.json'
-    origin = json.loads(config.read_text()).get('origin', 'https://senpai-lab.com') if config.is_file() else 'https://senpai-lab.com'
     daily_editorial = []
     for path in sorted((ROOT / 'knowledge/local/search-cycle').glob('????-??-??/editorial/status.json'), reverse=True)[:10]:
         record = read_json_object(path)
@@ -239,7 +237,6 @@ def public_context():
         'publication_holds': owner_interview.publication_holds(ROOT / 'knowledge/local'),
         'feedback_rules': editorial_feedback.load_rules(ROOT, 'article'),
         'priority_search_intents': editorial_intents(),
-        'aio_priorities': editorial_priorities(ROOT / 'knowledge/local', origin, datetime.now(JST).date()),
         'daily_editorial': daily_editorial,
         'editorial_guide': EDITORIAL_GUIDE.read_text(encoding='utf-8').split('## 採用した根拠・期待・確かめ方', 1)[0],
     }
@@ -305,11 +302,6 @@ def normalize(text):
     return re.sub(r'\s+', '', text)
 
 
-def object_schema(properties):
-    return {'type': 'object', 'additionalProperties': False, 'required': list(properties), 'properties': properties}
-
-
-STRING = {'type': 'string'}
 PROOF_SCHEMA = object_schema({'key': STRING, 'quote': STRING})
 SECTION_SCHEMA = object_schema({'title': STRING, 'paragraph': STRING,
                                 'evidence': {'type': 'array', 'items': PROOF_SCHEMA}})
@@ -334,7 +326,7 @@ editorial_guideとfeedback_rulesの全適用基準に沿って、businessとserv
 coreMessageは読者が仕事に生かせる記事の中心的なメッセージとして冒頭に表示する。全節はこの主張を支える。FAQの生成を目的にせず、記事本文で疑問を解決する。
 見出しの専門用語は避け、本文で必要な用語の意味を日常の言葉で説明する。
 sourcesを原典とする。自社の実践・顧客実績・想定例を明示し、未公表の事例や数値は作らない。既存記事の再利用では、別の公開原典と照合して新たな具体的価値を加え、追記する記事自体を出典に指定しない。公開未確認の発信原稿はローカルで候補を確認するための資料であり、生成に使用できない。
-priority_search_intentsとaio_prioritiesを参照し、一次情報が裏付ける論点のうち重点の検索意図・疑問へ自然に答える題材を優先する。
+priority_search_intentsを参照し、一次情報が裏付ける論点のうち重点の検索意図・疑問へ自然に答える題材を優先する。
 daily_editorialの独立確認済み候補を一次情報候補・既存FAQと照合する。掲載済みの同じ主張や元のFAQで十分な場合は見送り、既存記事で具体化する余地がある場合はその候補を優先する。候補の記述自体を原典にしない。
 campaign_themeがある場合はそのテーマを優先候補にする。裏付けが十分な別の題材や既存記事への追記も選択できる。
 サービスとの実際の関係からserviceを選び、検索質問や優先方針は主張の根拠に使わない。
@@ -723,7 +715,7 @@ def main():
         else:
             signal_error = None
         write_json(run / 'sources.json', {'start': start.isoformat(), 'end': end.isoformat(), 'sourceStart': source_start.isoformat(), 'sources': sources, 'candidates': candidates, 'signals': signals, 'missing': missing, 'signal_error': signal_error,
-                                          'priority_search_intents': context['priority_search_intents'], 'aio_priorities': context['aio_priorities'],
+                                          'priority_search_intents': context['priority_search_intents'],
                                           'feedback_rules': context['feedback_rules']})
         settings_file = PRIVATE / 'weekly-readings.json'
         settings = json.loads(settings_file.read_text()) if settings_file.exists() else {}

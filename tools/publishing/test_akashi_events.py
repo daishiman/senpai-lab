@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-import json
 from pathlib import Path
 import tempfile
 import unittest

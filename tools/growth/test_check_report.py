@@ -75,8 +75,9 @@ class CheckReportTest(unittest.TestCase):
         self.assertIn("'collect'", detail)
         self.assertEqual(cr.check(self.root, ['not', 'object'])['checks'][0]['status'], 'fail')
         # 定期ジョブだけが行う処理は、スキーマの列挙値にも入っていない。
-        self.assertNotIn('collect', cr.COMMANDS)
-        self.assertNotIn('weekly', cr.COMMANDS)
+        commands = cr.SCHEMA['properties']['commands']['items']['properties']['command']['enum']
+        self.assertNotIn('collect', commands)
+        self.assertNotIn('weekly', commands)
 
     def test_shape_checks_nested_items_types_and_counts(self):
         observed = [{'metric': 'm', 'value': 1, 'period': 'p', 'source': 'knowledge/local/insights/2026-12-15.md',

@@ -6,7 +6,7 @@ import plistlib
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 
 import contact_integrations as integrations
 

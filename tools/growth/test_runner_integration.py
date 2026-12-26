@@ -19,7 +19,6 @@ from tempfile import TemporaryDirectory
 import types
 import unittest
 from unittest.mock import MagicMock, patch
-from zoneinfo import ZoneInfo
 
 GROWTH = Path(__file__).resolve().parent
 REPO = GROWTH.parents[1]
@@ -34,7 +33,7 @@ import release as release_mod  # noqa: E402
 RUN_PY = REPO / 'plugins/senpai-lab-growth/scripts/run.py'
 SKILL = REPO / 'plugins/senpai-lab-growth/skills/run-maintain-site/SKILL.md'
 ORIGIN = 'https://senpai-lab.com'
-JST = ZoneInfo('Asia/Tokyo')
+JST = monitor_common.JST
 FIXED_NOW = datetime(2026, 12, 19, 10, 0, tzinfo=JST)  # LA 12-18 → search_end 12-15
 
 
@@ -101,7 +100,7 @@ class Sandbox(unittest.TestCase):
 
 
 class SearchCommandTest(Sandbox):
-    """定点検索・評価・集計は、同じ共通ロックを待って続きから進み、動いた版を回に残す。"""
+    """毎日の確認と集計は、同じ共通ロックを待って続きから進み、動いた版を回に残す。"""
 
     def setUp(self):
         super().setUp()
@@ -119,23 +118,21 @@ class SearchCommandTest(Sandbox):
         with patch.object(self.run_mod, 'time', clock):
             return self.main(*argv)[0]
 
-    def test_round_waits_for_a_running_collection_and_then_continues(self):
-        self.assertEqual(self.while_busy('search-round'), 0)
-        self.assertEqual(self.cycle.call_args.args[5], 'search-round')
+    def test_review_waits_for_a_running_collection_and_then_continues(self):
         self.assertEqual(self.while_busy('search-improve', '--slot', '7'), 0)
-        rows = self.scheduler()['revisions']
-        self.assertEqual([(row['command'], row['revision']) for row in rows], [('search-round', 'v1'), ('search-improve', 'v1')])
+        self.cycle.assert_called_once()
+        self.assertEqual([(row['command'], row['revision']) for row in self.scheduler()['revisions']], [('search-improve', 'v1')])
 
     def test_busy_shared_lock_is_reported_without_running(self):
         handle = self.run_mod.acquire(self.private)
         self.addCleanup(handle.close)
         with patch('operating_schedule.lock_wait_seconds', return_value=0):
-            for argv in (('search-round',), ('search-improve', '--slot', '7'), ('collect',)):
+            for argv in (('search-improve', '--slot', '7'), ('collect',)):
                 self.assertEqual(self.main(*argv)[0], 75)
         self.cycle.assert_not_called()
 
     def test_version_change_during_the_wait_restarts_with_the_new_program(self):
-        for argv in (('search-round', '--slot', '7'), ('search-improve', '--slot', '7'), ('collect',)):
+        for argv in (('search-improve', '--slot', '7'), ('collect',)):
             held = []
             def restarted(command, cwd):
                 # 新しい処理が共通ロックを取れるよう、放してから起動する。
@@ -158,7 +155,7 @@ class SearchCommandTest(Sandbox):
         self.assertEqual((self.scheduler()['count'], len(self.scheduler()['revisions'])), (2, 1))
 
     def test_slot_must_be_one_of_the_scheduled_rounds(self):
-        for argv in (('search-round', '--slot', '8'), ('search-improve', '--slot', '21'), ('search-improve',)):
+        for argv in (('search-improve', '--slot', '21'), ('search-improve',)):
             with self.subTest(argv=argv), patch('sys.stderr'), self.assertRaises(SystemExit):
                 self.main(*argv)
         self.cycle.assert_not_called()

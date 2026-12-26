@@ -240,14 +240,14 @@ class WeeklyScheduledTest(unittest.TestCase):
                 weekly.prepare_workspace(releases)
             sync.assert_called_once()
 
-    def test_checks_stop_waiting_before_the_next_round(self):
+    def test_checks_stop_waiting_before_the_day_ends(self):
         self.enterContext(patch.object(weekly, 'require_reviewed_commit'))
-        for (hour, minute), wait, expected in (((8, 0), None, 1200), ((12, 20), None, 600), ((12, 45), None, 60), ((8, 0), 60, 60)):
+        for time, wait, expected in (((8, 0), None, 1200), ((23, 50), None, 600), ((23, 59, 30), None, 60), ((8, 0), 60, 60)):
             record = self.daily_record()
             info = {**self.info, 'headRefName': record['branch'], 'files': [{'path': weekly.SEO_FILE}]}
-            with self.subTest(hour=hour, minute=minute, wait=wait), patch.object(weekly, 'datetime', wraps=datetime) as current, \
+            with self.subTest(time=time, wait=wait), patch.object(weekly, 'datetime', wraps=datetime) as current, \
                     patch.object(weekly, 'command', side_effect=[json.dumps(info), subprocess.TimeoutExpired('checks', 1)]) as cmd:
-                current.now.return_value = datetime(2026, 12, 24, hour, minute, tzinfo=weekly.JST)
+                current.now.return_value = datetime(2026, 12, 24, *time, tzinfo=weekly.JST)
                 with self.assertRaises(weekly.Waiting):
                     weekly.merge_daily_pr(self.path, wait)
                 self.assertEqual(cmd.call_args.kwargs['timeout'], expected)

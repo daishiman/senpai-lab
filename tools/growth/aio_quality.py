@@ -3,7 +3,6 @@
 import json
 import re
 from hashlib import sha256
-from collections import defaultdict
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 
@@ -263,74 +262,3 @@ def source_identity(url):
         return {'url': display, 'source_id': sha256(identity.encode()).hexdigest(), 'query_removed': bool(query)}
     except (TypeError, ValueError, AttributeError, UnicodeError):
         return None
-
-
-def summarize_quality(rows, planned):
-    """実際に予定された媒体×質問条件ごとに母数と判定可能な観測を集計する。"""
-    def key(row):
-        profile = row.get('quality') or question_profile(row)
-        return row['provider'], profile['question_kind'], profile['branded']
-
-    groups = defaultdict(list)
-    planned_counts = defaultdict(int)
-    for row in planned:
-        planned_counts[key(row)] += 1
-    for row in rows:
-        if row.get('quality'):
-            groups[key(row)].append(row)
-    sources = {}
-    summaries = []
-    for provider, kind, branded in sorted(set(groups) | set(planned_counts)):
-        group_key = (provider, kind, branded)
-        entries = groups[group_key]
-        complete = [r for r in entries if r['quality']['coverage'] == 'complete']
-        total = planned_counts[group_key]
-        metrics = {}
-        for name in ('citation', 'mention', 'candidate', 'recommendation'):
-            applicable = name in ('citation', 'mention') or kind in ('discovery', 'comparison')
-            values = [r['quality'][name] for r in complete] if applicable else []
-            positive, negative = sum(v is True for v in values), sum(v is False for v in values)
-            verified = positive + negative
-            metrics[name] = {'positive': positive, 'negative': negative, 'unknown': len(values) - verified,
-                             'eligible': len(values), 'verified': verified,
-                             'rate': round(positive / len(values), 4) if values else None,
-                             'rate_upper_bound': round((positive + len(values) - verified) / len(values), 4) if values else None}
-        repeated = defaultdict(set)
-        for r in complete:
-            quality = r['quality']
-            condition = (r['id'], r['query'], r.get('plan_version'), quality.get('model'), quality.get('instruction_version'))
-            if not quality['confounded']:
-                repeated[condition].add((r.get('date'), r.get('slot')))
-            # 同じページへの複数のリンク・クエリ差分は1回答で1回として数える。
-            seen = {}
-            for source in quality['source_urls']:
-                identity = source_identity(source['url'])
-                if identity:
-                    source_id = identity['source_id']
-                    if source_id not in seen or source['role'] == 'citation':
-                        seen[source_id] = {**{key: value for key, value in source.items() if key != 'competitor'}, **identity}
-            for source_id, source in seen.items():
-                item = sources.setdefault(source_id, {**source, 'observations': 0, 'citation_observations': 0,
-                                                         'verified_observations': 0, 'mismatch_observations': 0})
-                item['observations'] += 1
-                item['citation_observations'] += int(source['role'] == 'citation')
-                item['verified_observations'] += int(source['verification'] == 'verified')
-                item['mismatch_observations'] += int(source['verification'] == 'mismatch')
-                item['verification'] = ('mismatch' if item['mismatch_observations'] else 'verified'
-                                        if item['verified_observations'] == item['observations'] else 'unreviewed')
-                if source['role'] == 'citation':
-                    item['role'] = 'citation'
-        repeated_questions = len({condition[0] for condition, slots in repeated.items() if len(slots) >= 2})
-        repeated_days = len({condition[0] for condition, slots in repeated.items() if len({day for day, _ in slots}) >= 2})
-        summaries.append({'provider': provider, 'question_kind': kind, 'branded': branded,
-                          'planned': total, 'observed': len(complete), 'partial': len(entries) - len(complete),
-                          'missing': max(0, total - len(entries)), 'acquisition_rate': round(len(complete) / total, 4) if total else None,
-                          'metrics': metrics, 'repeated_questions': repeated_questions, 'repeated_days': repeated_days,
-                          'confounded': sum(r['quality']['confounded'] for r in complete),
-                          'accuracy_unreviewed': sum(r['quality']['accuracy'] == 'unreviewed' for r in complete),
-                          'accuracy_correct': sum(r['quality']['accuracy'] == 'correct' for r in complete),
-                          'accuracy_incorrect': sum(r['quality']['accuracy'] == 'incorrect' for r in complete),
-                          'comparison_unreviewed': sum(r['quality']['comparison_review'] == 'unreviewed' for r in complete),
-                          'comparison_aligned': sum(r['quality']['comparison_review'] == 'aligned' for r in complete),
-                          'comparison_misaligned': sum(r['quality']['comparison_review'] == 'misaligned' for r in complete)})
-    return {'groups': summaries, 'source_urls': sorted(sources.values(), key=lambda s: (-s['citation_observations'], -s['observations'], s['url'], s['source_id']))}

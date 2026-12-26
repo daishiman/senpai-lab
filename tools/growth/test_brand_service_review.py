@@ -59,8 +59,6 @@ class BrandReviewTest(unittest.TestCase):
         self.assertEqual((result['status'], result['reviewers']), ('reviewed', ['codex', 'claude']))
         self.assertEqual([check['status'] for check in result['rows'][0]['checks']], ['correct', 'unconfirmed', 'unconfirmed', 'correct', 'correct'])
         self.assertIn('Claude Code：', result['rows'][0]['checks'][1]['reason'])
-        # 判断が分かれた不足は、公開ページの改善候補にしない。
-        self.assertEqual({row['purpose'] for row in review.candidates(self.history, DAY, [], self.root)}, {'brand-source-check'})
         # 片方だけで確定した過去の記録は読めるまま残し、同じ日の評価は両者でやり直す。
         single = {key: value for key, value in result.items() if key != 'reviewers'}
         review.write_json(review.report_path(self.history, DAY), single)
@@ -97,83 +95,29 @@ class BrandReviewTest(unittest.TestCase):
         self.assertEqual(row['status'],'incorrect')
         self.assertEqual(row['checks'][2]['action'],'information')
         self.assertEqual(row['checks'][3]['action'],'source_check')
-        raw = {'id':'Q101','query':'SenpAI Labの支援内容は？','quality':self.observation['quality'],'provider':'codex',
-               'date':DAY.isoformat(),'answer':ANSWER,'official_urls':[],'target_hit':False}
-        candidates = review.candidates(self.history,DAY,[raw],self.root)
-        self.assertEqual({item['purpose'] for item in candidates},{'brand-description','brand-source-check'})
-        self.assertEqual(len(review.candidates(self.history,DAY,[],self.root)), len(candidates))
         later = {**self.record,'取得終了':'2026-12-21T14:00:00+09:00'}
         self.assertEqual(review.review_day(self.root,self.history,ORIGIN,DAY,[later],lambda *a:None,load_reference=load)['status'],'pending')
-        self.assertEqual(review.candidates(self.history,DAY,[],self.root),[])
         self.assertTrue(list(review.report_path(self.history,DAY).parent.glob('reviewed-*.json')))
         self.assertTrue(list(review.report_path(self.history,DAY).parent.glob('pending-*.json')))
 
-    def test_gaps_found_by_a_later_evaluation_of_a_past_day_become_candidates_once(self):
+    def test_answers_evaluated_after_their_day_are_shown_once(self):
         past, load = date(2026, 12, 20), lambda *_: self.reference
-        self.checks[2].update(status='missing', answer_quote='', public_status='gap', public_quote='', improvement='提供範囲を明記', path='/services/workflows/')
-        self.checks[3].update(status='missing', answer_quote='', path='/services/training/')
         def judge(day, *records):
             rows = [{'observation_id': review.record_for_review(record, ORIGIN)['observation_id'], 'checks': self.checks} for record in records]
             answer = {'results': rows}
             return review.review_day(self.root, self.history, ORIGIN, day, records, lambda *_: {'codex': answer, 'claude': answer}, load_reference=load)
-        def found():
-            return [(row['purpose'], row['path'], [seen['observed_on'] for seen in row['observations']], len(row['brand_description_findings']))
-                    for row in review.candidates(self.history, DAY, [], self.root)]
+        def late():
+            return [(row['date'], len(row['rows'])) for row in review.summary(self.history, DAY, self.root)['late_reviews']]
         old = {**self.record, '取得終了': '2026-12-20T13:00:00+09:00'}
         report = judge(past, old)
-        gap = ('brand-description', '/services/workflows/', ['2026-12-20'], 1)
-        # 今日の評価がなくても渡す。公式ページに説明がある項目は、過ぎた日の分からは候補にしない。
-        self.assertEqual(found(), [gap])
-        late, = review.summary(self.history, DAY, self.root)['late_reviews']
-        self.assertEqual((late['date'], [check['status'] for check in late['rows'][0]['checks']].count('missing')), ('2026-12-20', 2))
-        self.assertEqual(review.summary(self.history, DAY, self.root)['rows'], [])
-        # その日のうちに確定した評価は、その日の候補として扱い終えている。
+        self.assertEqual((late(), review.summary(self.history, DAY, self.root)['rows']), ([('2026-12-20', 1)], []))
+        # その日のうちに確定した評価は、後から評価した分として示さない。
         review.write_json(review.report_path(self.history, past), {**report, 'reviewed_at': '2026-12-20T14:00:00+09:00'})
-        self.assertEqual((found(), review.summary(self.history, DAY, self.root)['late_reviews']), ([], []))
+        self.assertEqual(late(), [])
         review.write_json(review.report_path(self.history, past), report)
-        # 今日の回答にも同じ不足があれば1つの候補にまとめ、新しい観測を後に並べる。
-        judge(DAY, self.record)
-        self.assertEqual(found()[0], ('brand-description', '/services/workflows/', ['2026-12-20', '2026-12-21'], 2))
         # 今日の評価に入っている同じ回答は、重ねて数えない。
         judge(DAY, self.record, old)
-        self.assertEqual(found()[0][2:], (['2026-12-21'], 2))
-        self.assertEqual(review.summary(self.history, DAY, self.root)['late_reviews'], [])
-
-    def test_a_past_gap_is_not_offered_again_after_a_conclusion(self):
-        from insights import recommendation_id
-        past, path = date(2026, 12, 20), '/services/workflows/'
-        self.checks[2].update(status='missing', answer_quote='', public_status='gap', public_quote='', improvement='提供範囲を明記', path=path)
-        review.review_day(self.root, self.history, ORIGIN, past, [self.record], lambda *_: self.both(), load_reference=lambda *_: self.reference)
-        own = recommendation_id({'scope': 'aio', 'path': path, 'purpose': 'brand-description'})
-        # 回答は13時、評価は20時。
-        answered, judged, after = (f'2026-12-21T{hour}:00:00+09:00' for hour in (13, 20, 21))
-        report = review.read_report(self.history, past)
-        self.assertEqual((report['rows'][0]['observed_at'], report['reviewed_at']), (answered, judged))
-        seen = {'observation_id': self.observation['observation_id'], 'basis_version': report['basis_version'], 'field': 'workflows'}
-        item, release = self.history / 'improvements/2026-12-21-19/status.json', self.history / 'releases/2026-12-21-19-daily.json'
-        for place in (item, release):
-            place.parent.mkdir(parents=True)
-        # (改善の記録, 公開の終わり方, 候補に残るか)
-        cases = {'見送り': (dict(status='skipped'), None, False), '不合格': (dict(status='rejected'), None, False), '公開を始めた': (dict(status='updated'), None, False),
-                 '公開せずに終了': (dict(status='updated'), 'pull_request_closed', True), '処理の失敗': (dict(status='failed'), None, True),
-                 '評価の直後の見送り': (dict(status='skipped', recorded_at='2026-12-21T20:00:01+09:00'), None, False),
-                 # 見た範囲が分からない過去の判断は、その後に評価した説明不足を終えない。
-                 '回答の後で、評価より前の見送り': (dict(status='skipped', recorded_at='2026-12-21T19:59:59+09:00'), None, True),
-                 '評価と同時刻の不合格': (dict(status='rejected', recorded_at=judged), None, True),
-                 '回答の後で、評価より前の公開': (dict(status='updated', recorded_at='2026-12-21T13:00:01+09:00'), None, True),
-                 'この説明不足を見た見送り': (dict(status='skipped', finding_ids=[seen]), None, False),
-                 'この説明不足を見た公開': (dict(status='updated', finding_ids=[seen], recorded_at=judged), None, False),
-                 '別の回答だけを見た見送り': (dict(status='skipped', finding_ids=[{**seen, 'observation_id': 'x'}]), None, True),
-                 '別の項目だけを見た不合格': (dict(status='rejected', finding_ids=[{**seen, 'field': 'training'}]), None, True),
-                 '別の基準の評価を見た見送り': (dict(status='skipped', finding_ids=[{**seen, 'basis_version': 'x'}]), None, True),
-                 '別の回答だけを見て、評価より前に公開': (dict(status='updated', finding_ids=[{**seen, 'observation_id': 'x'}], recorded_at='2026-12-21T19:59:59+09:00'), None, True),
-                 '別の施策で同じページを公開': (dict(status='updated', recommendation_id='ctr-1'), None, True),
-                 '別の施策の見送り': (dict(status='skipped', recommendation_id='ctr-1'), None, True)}
-        for name, (fields, ended, stays) in cases.items():
-            with self.subTest(name):
-                review.write_json(item, {'recommendation_id': own, 'path': path, 'recorded_at': after, **fields})
-                review.write_json(release, {'status': 'submitted', **({'resolution': {'status': ended}} if ended else {})})
-                self.assertEqual(bool(review.candidates(self.history, DAY, [], self.root)), stays)
+        self.assertEqual(late(), [])
 
     def test_pending_evaluation_displays_only_previous_review_of_same_basis(self):
         load = lambda *_: self.reference
@@ -197,7 +141,6 @@ class BrandReviewTest(unittest.TestCase):
         config.write_text(json.dumps({'brand':'SenpAI Lab','services':[{'slug':'workflows','prices':[{'amount':598000}]}]}))
         self.assertEqual(review.summary(self.history,DAY,self.root)['status'], 'pending')
         self.assertEqual(review.summary(self.history,DAY,self.root)['rows'], [])
-        self.assertEqual(review.candidates(self.history,DAY,[],self.root), [])
         self.assertEqual(review.read_report(self.history,DAY), result)
         failed = review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:None,
                                    load_reference=lambda *_:self.reference)
@@ -216,23 +159,19 @@ class BrandReviewTest(unittest.TestCase):
                               improvement='説明を補う', path='/services/training/')
         load = lambda *_: self.reference
         result = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_: self.both(), load_reference=load)
-        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
+        actions = lambda: [check['action'] for check in review.summary(self.history, DAY, self.root)['rows'][0]['checks'][1:4]]
+        self.assertEqual(actions(), ['source_check', 'source_check', 'information'])
         proof = review.verify_source_checks(self.root, self.history, ORIGIN, DAY, load_reference=load)
         self.assertEqual(len(proof['checks']), 1)
         self.assertEqual(proof['checks'][0]['official_url'], ORIGIN+'/services/ai-adoption/')
         self.assertEqual(review.read_report(self.history, DAY), result)
-        remaining = review.candidates(self.history, DAY, [], self.root)
-        self.assertEqual({row['path'] for row in remaining}, {'/services/workflows/','/services/training/'})
-        row = review.summary(self.history, DAY, self.root)['rows'][0]
-        self.assertEqual(row['checks'][1]['status'], 'missing')
-        self.assertEqual(row['checks'][1]['action'], 'reobserve')
-        self.assertEqual(row['checks'][2]['action'], 'source_check')
-        self.assertEqual(row['checks'][3]['action'], 'information')
+        self.assertEqual(actions(), ['reobserve', 'source_check', 'information'])
+        self.assertEqual(review.summary(self.history, DAY, self.root)['rows'][0]['checks'][1]['status'], 'missing')
         proof_path = review.source_check_path(self.history, DAY, result['input_version'])
         tampered = copy.deepcopy(proof)
         tampered['checks'][0]['page_sha256'] = 'incorrect'
         review.write_json(proof_path, tampered)
-        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
+        self.assertEqual(actions()[0], 'source_check')
         review.write_json(proof_path, proof)
         changed = copy.deepcopy(self.reference)
         changed['pages']['/services/ai-adoption/']['text'] += '異なる説明'
@@ -240,7 +179,7 @@ class BrandReviewTest(unittest.TestCase):
             review.verify_source_checks(self.root, self.history, ORIGIN, DAY, load_reference=lambda *_: changed)
         updated = review.review_day(self.root, self.history, ORIGIN, DAY, [self.record], lambda *_:self.both(), load_reference=lambda *_:changed)
         self.assertNotEqual(updated['input_version'], result['input_version'])
-        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 3)
+        self.assertEqual(actions()[0], 'source_check')
         self.assertEqual(json.loads(proof_path.read_text()), proof)
 
     def test_confirm_sources_closes_only_clear_items_and_leaves_changed_pages_waiting(self):
@@ -254,9 +193,8 @@ class BrandReviewTest(unittest.TestCase):
         changed['pages']['/services/ai-adoption/']['text'] += '異なる説明'
         review.confirm_sources(self.root, self.history, ORIGIN, DAY, result, load_reference=lambda *_: changed)
         self.assertFalse(proof_path.exists())
-        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 2)
         review.confirm_sources(self.root, self.history, ORIGIN, DAY, result, load_reference=load)
-        self.assertEqual([row['path'] for row in review.candidates(self.history, DAY, [], self.root)], ['/services/training/'])
+        self.assertEqual([check['action'] for check in review.summary(self.history, DAY, self.root)['rows'][0]['checks'][1:4:2]], ['reobserve', 'information'])
         self.assertEqual(review.read_report(self.history, DAY), result)
         def unused(*_):
             raise AssertionError('照合済みの評価は公開ページを再取得しない')
@@ -294,10 +232,8 @@ class BrandReviewTest(unittest.TestCase):
                 review.confirm_cited_sources(self.history, DAY, lambda *_: self.claims(*rows), fetch=page)
                 self.assertFalse(path.exists())
                 self.assertEqual(action()['action'], 'source_check')
-        self.assertEqual(len(review.candidates(self.history, DAY, [], self.root)), 1)
         review.confirm_cited_sources(self.history, DAY, lambda *_: self.claims(met, ('未経験でも使えます', 'not_found', '')), fetch=page)
         self.assertEqual((action()['action'], action()['status']), ('cited_source', 'unconfirmed'))
-        self.assertEqual(review.candidates(self.history, DAY, [], self.root), [])
         self.assertEqual(review.read_report(self.history, DAY), report)
         def unused(*_):
             raise AssertionError('照合済みの回答を再び照合しない')

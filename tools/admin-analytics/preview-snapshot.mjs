@@ -65,14 +65,13 @@ export function previewSnapshot() {
   rec.title='サービスページの検索からの訪問を改善する';
   rec.why='サービスページの検索表示に対してクリックが少ないため、見出しを確認する。';
   rec.how='検索語とサービスページの説明を照合し、相談者が知りたい内容を具体化する。';
-  rec.metric='検索結果のクリック率（変更後21日）';
+  rec.metric='検索結果のクリック率（変更後28日）';
   rec.evidence=[`直近7日の検索表示 ${searchStats[0]}回・クリック ${searchStats[1]}回（合成データ）`];
   snapshot.insights.end=searchEnd;
   snapshot.insights.recommendations=snapshot.insights.recommendations.slice(0,2);
   snapshot.insights.ai.summary='検索表示の増加に対し、相談につながる検索語とページの内容を確認する。';
   snapshot.insights.ai.focus='サービスページの見出しと説明文';
   snapshot.insights.acquisition.queries=snapshot.insights.acquisition.queries.filter(row=>!row.query.includes('<'));
-  snapshot.insights.aio.questions=snapshot.insights.aio.questions.map(row=>({...row,question:row.question.replace(/<script>.*?<\/script>/g,'')}));
   snapshot.history={database:{schema_version:1,status:'表示確認用',daily_rows:days.length*3,analysis_rows:days.length,monitor_rows:days.length,d1_status:'サンプル'}};
   return snapshot;
 }

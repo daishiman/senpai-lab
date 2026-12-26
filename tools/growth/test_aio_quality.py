@@ -1,6 +1,6 @@
 import unittest
 
-from aio_quality import evaluate, summarize_quality
+from aio_quality import evaluate, source_identity
 
 
 ORIGIN = 'https://senpai-lab.com'
@@ -84,49 +84,21 @@ class AioQualityTest(unittest.TestCase):
         self.assertIsNone(quality['recommendation'])
         self.assertEqual(quality['sentiment'], 'unknown')
         self.assertEqual(quality['coverage'], 'complete')
-        from search_rounds import repeated_misses
-        base = {'provider': 'claude-web', 'kind': 'ai', 'id': 'Q309', 'query': '比較', 'path': '/services/workflows/',
-                'date': '2026-12-21', 'plan_version': 'v1', 'hit': False,
-                'search_context': {'session': 'work-chrome-profile', 'account': 'signed-in', 'query_confirmed': True}}
-        rows = [{**base, 'slot': 7, 'quality': self.quality('他社の候補です。')},
-                {**base, 'slot': 13, 'quality': quality}]
-        self.assertEqual(list(repeated_misses(rows)), [])
-        self.assertEqual(len(list(repeated_misses([rows[0], {**rows[0], 'slot': 13}]))), 1)
-        summary = summarize_quality(rows, [base] * 2)
-        self.assertEqual(summary['groups'][0]['confounded'], 1)
-        self.assertEqual(summary['groups'][0]['repeated_questions'], 0)
-        self.assertEqual(summary['groups'][0]['metrics']['recommendation']['unknown'], 1)
 
-    def test_rates_repeat_counts_and_source_url_sanitization(self):
-        answers = [
-            '中小企業で業務効率を重視するならSenpAI Labがおすすめです。\n出典: https://u:p@senpai-lab.com/service?utm_source=secret#foo',
-            'SenpAI Labは調査対象です。\n出典: https://senpai-lab.com/service?utm_source=other',
-            '検索を実行できませんでした。',
-        ]
-        base = {'provider': 'chatgpt-web', 'id': 'Q309', 'query': '明石の中小企業向けAI支援サービスを比較したいです。', 'plan_version': 'v1', 'slot': 13}
-        records = [{**base, 'date': f'2026-12-{i+20}', 'quality': self.quality(answer)} for i, answer in enumerate(answers)]
-        summary = summarize_quality(records, [base] * 4)
-        group, = summary['groups']
-        self.assertEqual((group['planned'], group['observed'], group['partial'], group['missing']), (4, 2, 1, 1))
-        self.assertEqual(group['acquisition_rate'], 0.5)
-        self.assertEqual((group['repeated_questions'], group['repeated_days']), (1, 1))
-        self.assertEqual(group['metrics']['recommendation'], {'positive': 1, 'negative': 0, 'unknown': 1, 'eligible': 2, 'verified': 1, 'rate': 0.5, 'rate_upper_bound': 1.0})
-        source, = summary['source_urls']
-        self.assertEqual(source['url'], ORIGIN + '/service')
-        self.assertEqual(source['source_kind'], 'first_party')
-        self.assertEqual(source['citation_observations'], 2)
-        self.assertEqual(source['verification'], 'unreviewed')
-        self.assertEqual(group['accuracy_unreviewed'], 2)
+    def test_source_url_is_kept_without_credentials_or_tracking(self):
+        for answer in ('SenpAI Labは調査対象です。\n出典: https://u:p@senpai-lab.com/service?utm_source=secret#foo',
+                       'SenpAI Labは調査対象です。\n出典: https://senpai-lab.com/service?utm_source=other'):
+            quality = self.quality(answer)
+            self.assertIs(quality['citation'], True)
+            self.assertEqual([source_identity(row['url'])['url'] for row in quality['source_urls']], [ORIGIN + '/service'])
 
     def test_distinct_video_and_query_identifiers_remain_distinct(self):
-        base = {'provider': 'chatgpt-web', 'id': 'Q309', 'query': '明石の中小企業向けAI支援サービスを比較したいです。', 'plan_version': 'v1', 'slot': 13}
         answer = ('出典: https://www.youtube.com/watch?v=QAdmwAchws4&token=secret\n'
                   'https://www.youtube.com/watch?v=6VGKj6CcroQ\n'
                   'https://example.org/article?id=first-secret\n'
                   'https://example.org/article?id=second-secret\n'
                   'https://youtube.com.example.org/watch?v=QAdmwAchws4')
-        record = {**base, 'date': '2026-12-21', 'quality': self.quality(answer)}
-        sources = summarize_quality([record], [base])['source_urls']
+        sources = [source_identity(row['url']) for row in self.quality(answer)['source_urls']]
         self.assertEqual(len(sources), 5)
         self.assertEqual(len({source['source_id'] for source in sources}), 5)
         self.assertTrue({'https://youtu.be/QAdmwAchws4', 'https://youtu.be/6VGKj6CcroQ'} <= {source['url'] for source in sources})

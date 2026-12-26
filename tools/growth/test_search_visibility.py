@@ -6,7 +6,6 @@ import unittest
 from unittest.mock import patch
 
 import search_visibility as visibility
-from aio_observations import questions
 
 ORIGIN = 'https://senpai-lab.com'
 TODAY = date(2026, 12, 19)
@@ -154,26 +153,11 @@ class SearchVisibilityTest(unittest.TestCase):
         put(self.history/'search-visibility/2026-12-19.json', {'date':'2026-12-19','origin':ORIGIN,'total':2,'checks':[{'verdict':'PASS'},{'verdict':None}]})
         put(self.history/'search-visibility/2026-12-20.json', {'date':'2026-12-20','origin':ORIGIN,'total':3})
         put(self.history/'search-visibility/wrong.json', {'date':'2026-12-19','origin':'https://other.example'})
-        q = questions()['Q211']
-        run = self.history/'aio/independent/run'
-        status = {'date':TODAY.isoformat(), 'origin':ORIGIN, 'questions':['Q211','Q999'], 'candidate_positions':{'grok-Q211':2}, 'leading_examples':{'grok-Q211':{'name':'別候補'}}}
-        put(run/'status.json',status)
-        base = {**q,'取得状態':'取得成功','検索状態':'確認済み','取得終了':'2026-12-19T10:00:00+09:00'}
-        put(run/'grok-Q211.json',{**base,'AI':'grok','回答':'万壽本の名のみ'})
-        put(run/'codex-Q211.json',{**base,'AI':'codex','回答':ORIGIN+'/services/training/'})
-        put(run/'claude-Q211.json',{**base,'AI':'claude','検索状態':'未確認','回答':ORIGIN})
-        put(self.history/'aio/google-overviews/new.json', {'origin':ORIGIN,'observed_at':TODAY.isoformat(),'observations':[]})
         put(self.history/'search-visibility/findings/new.json', {'origin':ORIGIN,'date':TODAY.isoformat(),'items':[]})
         result = visibility.summary(self.history,ORIGIN,TODAY)
         self.assertEqual((result['index']['indexed_count'], result['index']['judged_count']), (1,1))
-        self.assertEqual([row['cited'] for row in result['independent'][0]['providers']],[None,True,False])
-        self.assertEqual(result['independent'][0]['providers'][2]['candidate_position'],2)
-        self.assertEqual(result['google_overviews']['observed_at'],TODAY.isoformat())
         self.assertEqual(result['findings']['date'],TODAY.isoformat())
-        self.assertEqual(visibility.summary(self.history,ORIGIN,date(2026,12,18))['independent'],[])
         self.assertEqual(visibility.summary(self.history,'https://other.com',TODAY)['index'],{})
-        with patch.object(visibility,'questions',side_effect=ValueError):
-            self.assertEqual(visibility.independent_summary(self.history,ORIGIN,TODAY),[])
 
     def test_already_indexed_page_stays_ready_when_other_pages_are_pending(self):
         url = ORIGIN+'/services/training/'

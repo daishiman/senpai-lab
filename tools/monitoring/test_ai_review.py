@@ -157,7 +157,7 @@ class AIReviewTest(unittest.TestCase):
     def test_codex_arguments_exclude_temporary_folders_and_network(self):
         for write in (False, True):
             args = launcher.codex_args(write, effort="low")
-            for setting in ("sandbox_workspace_write.network_access=false",
+            for setting in ('web_search="disabled"', "sandbox_workspace_write.network_access=false",
                             "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                             "sandbox_workspace_write.exclude_slash_tmp=true"):
                 self.assertEqual(args[args.index(setting) - 1], "-c")

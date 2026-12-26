@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 HISTORY = ROOT / 'knowledge/local'
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
-from monitor_common import atomic_write, write_json
+from monitor_common import atomic_write, store_json
 from analytics_history import record_file, upsert_analysis, upsert_daily
 from visitor_profile import retain_measurement, profile_record
 from measurement_policy import ga4_comparison_start, search_comparison_start
@@ -22,8 +22,7 @@ def save(path, value):
     if path.resolve().is_relative_to(HISTORY.resolve()):
         HISTORY.mkdir(parents=True, exist_ok=True, mode=0o700)
         HISTORY.chmod(0o700)
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    write_json(path, value)
+    store_json(path, value)
     record_file(HISTORY, path, value)
 
 

@@ -2,7 +2,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
 import sqlite3
-import sys
 import unittest
 from history_view import monitor_timeline
 from monitor import archive_monitor_report

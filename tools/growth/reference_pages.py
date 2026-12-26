@@ -8,12 +8,11 @@
 
 import argparse
 from datetime import date, datetime
-import json
 from pathlib import Path
 
 from aio_quality import source_identity
 from knowledge import HISTORY
-from monitor_common import JST, write_json
+from monitor_common import JST, read_json, store_json
 
 # 開けない日がこの回数に達したURLは、読めないものとして終える。
 ATTEMPTS = 3
@@ -24,10 +23,7 @@ def file(history):
 
 
 def load(history):
-    try:
-        return json.loads(file(history).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return []
+    return read_json(file(history), [])
 
 
 def add(history, url, query, searched_on, now):
@@ -38,8 +34,7 @@ def add(history, url, query, searched_on, now):
     if searched_on > now.date():
         raise ValueError('検索した日に未来の日付は使えません')
     row = {'url': identity['url'], 'source_id': identity['source_id'], 'query': query.strip(), 'searched_on': searched_on.isoformat(), 'added_at': now.isoformat()}
-    file(history).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    write_json(file(history), [*(saved for saved in load(history) if saved['source_id'] != row['source_id']), row])
+    store_json(file(history), [*(saved for saved in load(history) if saved['source_id'] != row['source_id']), row])
     return row
 
 
@@ -52,7 +47,7 @@ def waiting(history, day, records):
         since = [record for record in records if (record.get('analyzed_at') or record['date']) >= row['added_at']]
         found = lambda key: sum(site['url'] == row['url'] for record in since for site in record.get(key, []))
         return not found('sites') and found('unread') < ATTEMPTS
-    return [{**row, 'reference': True, 'observations': 0} for row in load(history) if row['added_at'][:10] <= day.isoformat() and left(row)]
+    return [row for row in load(history) if row['added_at'][:10] <= day.isoformat() and left(row)]
 
 
 def main(arguments=None, history=HISTORY):

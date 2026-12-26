@@ -308,7 +308,7 @@ def brand_source_resolution(history, event):
     if corrected:
         results.append(f'{corrected}件は同じページの公式原文を引用した評価のやり直しで正しいと判定が変わったことを確認')
     return {'verified_at': datetime.now(timezone.utc).isoformat(),
-            'evidence': f'{"・".join(confirmed)}の指名回答の指摘{total}件（{path}）のうち、{"、".join(results)}しました。回答側の不足・誤りの判定は保持し、次回の検索で再評価します。'
+            'evidence': f'{"・".join(confirmed)}の指名回答の指摘{total}件（{path}）のうち、{"、".join(results)}しました。回答側の不足・誤りの判定は、自動検索を止める前の記録として残します。'
                         + (f'示された出典で裏付けられなかった説明{unsupported}件は、未確認のまま残します。' if unsupported else '')
                         + (f'うち{unread}件には、取得が認められず読めない出典があり、そこに記載があるかは確かめられていません。' if unread else '')}
 

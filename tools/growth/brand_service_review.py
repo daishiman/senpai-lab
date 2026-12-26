@@ -3,18 +3,20 @@
 from datetime import datetime, timedelta
 import hashlib
 import json
+from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 import unicodedata
 from urllib.parse import urlsplit
 
-from aio_observations import free_name
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from aio_quality import evaluate
-from knowledge import write_json
 from ai_review import ai_review_failure
 from public_source import SourceRetry, SourceUnavailable, fetch_text, redact
-from monitor_common import JST
+from monitor_common import JST, free_name, write_json
+from paired_review import STRING, object_schema
 
 
 QUESTION_ID = 'Q101'
@@ -26,11 +28,6 @@ STATUSES = ('correct', 'missing', 'incorrect', 'unconfirmed')
 PUBLIC_STATUSES = ('clear', 'gap', 'unconfirmed')
 
 
-def object_schema(properties):
-    return {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}
-
-
-STRING = {'type': 'string'}
 SCHEMA = object_schema({'results': {'type': 'array', 'items': object_schema({
     'observation_id': STRING, 'checks': {'type': 'array', 'items': object_schema({
         'field': {'type': 'string', 'enum': list(FIELDS)},
@@ -235,7 +232,7 @@ def waiting_days(history, day, days):
 
 
 def late_reviews(history, day, root):
-    """過ぎた日の回答を、その日の後に評価し直して確定した評価を、日付と一緒に評価した順で返す。改善候補と管理画面の両方が使う。
+    """過ぎた日の回答を、その日の後に評価し直して確定した評価を、日付と一緒に評価した順で返す。管理画面が使う。
     回答は、最初に確定した評価の1回だけに数える。今日の評価にある回答も除く。"""
     from open_items import MISSED_DAYS
     reports, result = [], []
@@ -360,7 +357,7 @@ def verify_source_checks(root, history, origin, day, *, load_reference=reference
              'basis_version':report['basis_version'], 'checked_at':datetime.now(JST).isoformat(),
              'answer_inputs':f'inputs-{version}.json', 'reference':f'reference-{version}.json', 'checks':checks,
              'external_checks':list(external_checks),
-             'detail':'現行公式本文に必要情報を確認。観測された回答の説明不足・誤り・未確認は次回の検索で再評価する。'}
+             'detail':'現行公式本文に必要情報を確認。観測された回答の説明不足・誤り・未確認は、自動検索を止める前の記録として残す。'}
     write_json(source_check_path(history, day, version), proof)
     return proof
 
@@ -611,80 +608,3 @@ def summary(history, day, root):
         result['previous_review'] = {key: archived.get(key) for key in ('reviewed_at', 'date', 'observed')}
         result['previous_review']['rows'] = rows
     return result
-
-
-def _handled(history):
-    """過ぎた日の回答の改善点を、その後に扱い終えたかを答える関数を返す。同じ施策の公開・見送り・不合格が、その判断に渡した説明不足（finding_ids）だけを終える。
-    渡した範囲の記録がない過去の判断は、判断より前に評価まで終わっていた説明不足だけを終えたとみなす。公開せずに終わった変更は数えない。"""
-    from connection_state import moment
-    from insights import recommendation_id
-    from open_items import improvement_records, published_records
-    live, concluded = published_records(history), []
-    for name, row in improvement_records(history).items():
-        if (at := moment(row.get('recorded_at'))) and (name in live or row.get('status') in ('skipped', 'rejected')):
-            concluded.append((row.get('recommendation_id'), at, row.get('finding_ids')))
-
-    def handled(candidate, finding, reviewed_at):
-        identifier, reviewed = recommendation_id(candidate), moment(reviewed_at)
-        return any(name == identifier and (reviewed is not None and at > reviewed if judged is None else finding in judged)
-                   for name, at, judged in concluded)
-    return handled
-
-
-def candidates(history, day, observations, root):
-    """今日の評価と、過ぎた日を後から評価し直した結果から、改善候補を作る。過ぎた日からは、公式ページの説明不足のうち、まだ扱っていないものだけを足す。"""
-    report, by_path = current_report(history, day, root), {}
-    if report.get('status') == 'reviewed':
-        _add_candidates(by_path, history, day, report, observations)
-    if late := late_reviews(history, day, root):
-        handled = _handled(history)
-        for past, report in reversed(late):
-            _add_candidates(by_path, history, past, report, observations, handled)
-    return list(by_path.values())
-
-
-def _add_candidates(by_path, history, day, report, observations, handled=None):
-    """1日の評価の指摘を、ページと目的ごとの候補へ足す。handled を渡すのは過ぎた日の評価で、観測は今日の観測より前に並べる。"""
-    verified = verified_source_checks(history, day, report)
-    observed = {row['quality']['observation_id']: row for row in observations if row['id'] == QUESTION_ID and row.get('quality')}
-    # 日次定点に加えて、初回の手動実測の根拠を利用する。定点の観測予定・集計とは混在させない。
-    version = report.get('input_version')
-    if isinstance(version, str) and re.fullmatch(r'[0-9a-f]{64}', version):
-        try:
-            inputs = json.loads((report_path(history, day).parent / f'inputs-{version}.json').read_text(encoding='utf-8'))
-            for value in inputs:
-                quality = value['quality']
-                if quality['coverage'] == 'complete' and not quality['confounded']:
-                    observed.setdefault(value['observation_id'], {'provider': value['provider'], 'query': value['question'],
-                        'date': day.isoformat(), 'answer': value['answer'], 'quality': quality,
-                        'official_urls': [source['url'] for source in quality['source_urls'] if source['official']]})
-        except (OSError, ValueError, TypeError, KeyError):
-            pass
-    added = {}
-    for entry in report.get('rows', []):
-        if entry['observation_id'] not in observed:
-            continue
-        row = observed[entry['observation_id']]
-        for check in entry['checks']:
-            if check['status'] == 'correct':
-                continue
-            if (entry['observation_id'], check['field']) in verified:
-                continue
-            path = check['path']
-            purpose = 'brand-description' if check['public_status'] == 'gap' else 'brand-source-check'
-            candidate = {'scope': 'aio', 'path': path, 'question_id': QUESTION_ID,
-                'purpose': purpose, 'reason': '指名回答の説明不足・誤りを公式情報と照合',
-                'observations': [], 'brand_description_findings': [], 'finding_ids': [], 'combined': {}}
-            finding = {'observation_id': entry['observation_id'], 'basis_version': report.get('basis_version'), 'field': check['field']}
-            if handled and (purpose != 'brand-description' or handled(candidate, finding, report.get('reviewed_at'))):
-                continue
-            candidate = by_path.setdefault((path, purpose), candidate)
-            candidate['brand_description_findings'].append(check)
-            candidate['finding_ids'].append(finding)
-            found = added.setdefault((path, purpose), [])
-            if not any(item['provider'] == row['provider'] for item in found):
-                found.append({'provider': row['provider'], 'question': row['query'], 'question_id': QUESTION_ID,
-                    'observed_on': row['date'], 'answer': row['answer'], 'official_urls': row['official_urls'],
-                    'target_cited': any(urlsplit(url).path.rstrip('/') == path.rstrip('/') for url in row['official_urls']), 'quality': row['quality']})
-    for key, found in added.items():
-        by_path[key]['observations'][:0] = found

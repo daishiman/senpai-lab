@@ -11,8 +11,9 @@ import json
 from pathlib import Path
 import re
 
-from competitor_review import LABELS, REVIEWERS, STRING, answers_by, plain, quoted, read, shape, store
 from daily_top_pages import REFUSED, ROLE
+from monitor_common import read_json, store_json
+from paired_review import LABELS, REVIEWERS, STRING, answers_by, object_schema, plain, quoted
 from public_source import HTML_TYPES, MIN_TEXT, SourceUnavailable, body_text, decoded_text, fetch_body, html_text, redact, robots_checker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,10 +54,10 @@ WAITING, OWNER, UNNEEDED, VERIFIED = '対応待ち', '本人の確認', '変更�
 ADOPTED_RULE = ('検索の公式資料・専門家の新しい情報のうち、CodexとClaude Codeの両方が採用と判断した、文章の書き方・見せ方の指針。'
                 '自社の公開済みの事実だけを使う範囲で、無理なく合うときに従う。該当しなければ使わなくてよい。検索順位の根拠にはしない。')
 
-PROPOSAL_SCHEMA = shape(
-    updates={'type': 'array', 'items': shape(id=STRING, summary=STRING)},
-    points={'type': 'array', 'items': shape(update_id=STRING, quote=STRING, topic=STRING, change=STRING,
-                                            field={'type': 'string', 'enum': list(FIELDS)}, reason=STRING)})
+PROPOSAL_SCHEMA = object_schema(dict(
+    updates={'type': 'array', 'items': object_schema(dict(id=STRING, summary=STRING))},
+    points={'type': 'array', 'items': object_schema(dict(update_id=STRING, quote=STRING, topic=STRING, change=STRING,
+                                            field={'type': 'string', 'enum': list(FIELDS)}, reason=STRING))}))
 RULES = '''  - 無料の範囲で、今の公開HPか検索・計測のしくみに実際に効くものだけ。自社のサービスに本質的に合い、訪問者が相談へ進む助けになるもの。
   - 人気・一つの事例・専門家の意見だけで効果を断定しない。公式の仕様と、経験則・予測を区別する。見出しや一覧の1行だけで内容が分からないものは採用しない。
   - 題名の変更、FAQや似たページの追加、検索語の詰め込み、順位を保証する説明、他社の文言の転用は不可。
@@ -70,7 +71,7 @@ DATA.updates は前回から増えた文（id、情報源、種類、本文）�
   - field は copy（文章の書き方・見せ方）、site（タグ・構造化データ・構成）、observe（検索・計測・クローラーのしくみ）。
 DATA:
 '''
-REVIEW_SCHEMA = shape(points={'type': 'array', 'items': shape(id=STRING, verdict={'type': 'string', 'enum': list(VERDICTS)}, same_as=STRING, reason=STRING)})
+REVIEW_SCHEMA = object_schema(dict(points={'type': 'array', 'items': object_schema(dict(id=STRING, verdict={'type': 'string', 'enum': list(VERDICTS)}, same_as=STRING, reason=STRING))}))
 REVIEW_PROMPT = ROLE + f'''目的: 検索の新しい情報から出た提案のうち、反映してよいものだけを選ぶ。
 DATA.points は提案（id、根拠にした更新の本文 source、引用 quote、変更 change）。DATA.guide は今の指針、DATA.decided はこれまでの技術判断、DATA.past は前に決めた点、DATA.pages は公開ページの題名。
 - 全件を1件ずつ返す。verdict は adopt（反映する）、covered（既に対応している）、watch（内容や効果がまだ分からない）、not-applicable（自社に合わない）。迷うときは adopt にしない。
@@ -87,7 +88,7 @@ def _file(history, name):
 
 
 def _judgments(history):
-    return {'updates': [], 'points': [], **read(_file(history, 'updates'), {})}
+    return {'updates': [], 'points': [], **read_json(_file(history, 'updates'), {})}
 
 
 def mark(line):
@@ -150,7 +151,7 @@ def _increments(url, lines, now):
 
 def refresh(history, now, fetch=None):
     """読む時期の来た情報源だけを取得し、前に見ていない文を未判断の更新として残す。初回は比べる基準だけを保存する。"""
-    saved = {url: row for url, row in read(_file(history, 'sources'), {}).items() if url in SOURCES}
+    saved = {url: row for url, row in read_json(_file(history, 'sources'), {}).items() if url in SOURCES}
     targets, fetch = due(saved, now), fetch or _fetcher()
 
     def load(url):
@@ -179,8 +180,8 @@ def refresh(history, now, fetch=None):
             data['updates'].extend(update for update in _increments(url, added, now) if update['id'] not in known)
     # 更新を先に残す。逆の順では、途中で止まったときに増えた文を見落とす。
     if found:
-        store(_file(history, 'updates'), data)
-        store(_file(history, 'sources'), saved)
+        store_json(_file(history, 'updates'), data)
+        store_json(_file(history, 'sources'), saved)
     return saved
 
 
@@ -225,7 +226,7 @@ def _outcome(point, technology):
 
 def points(history):
     """決めた点。採用した点は対応結果（result）と根拠（evidence）を添え、変更不要か本番確認済みの根拠があるときだけ対応済みにする。"""
-    technology, rows = read(TECHNOLOGY, []), []
+    technology, rows = read_json(TECHNOLOGY, []), []
     for row in _judgments(history)['points']:
         if row['state'] == 'adopt':
             result, evidence = _outcome(row, technology)
@@ -279,11 +280,11 @@ def review(history, now, judge, folder, titles):
     # 判断できない更新が先頭に残り続けて後ろを止めないように、試した時刻を先に記録する。
     for row in chosen:
         row['tried_at'] = now.isoformat()
-    store(_file(history, 'updates'), data)
+    store_json(_file(history, 'updates'), data)
     updates = {row['id']: row for row in chosen}
     past = points(history)[-PAST:]
     context = {'guide': GUIDE.read_text(encoding='utf-8'), 'pages': titles,
-               'decided': [{key: row[key] for key in ('topic', 'decision', 'implementation')} for row in read(TECHNOLOGY, [])],
+               'decided': [{key: row[key] for key in ('topic', 'decision', 'implementation')} for row in read_json(TECHNOLOGY, [])],
                'past': [{**{key: row[key] for key in ('id', 'topic', 'change')}, 'state': CLOSED[row['state']]} for row in past]}
     ask = lambda name, prompt, schema, **extra: judge(folder / name, prompt + json.dumps({**extra, **context}, ensure_ascii=False), schema)
     first = ask('propose', PROPOSAL_PROMPT, PROPOSAL_SCHEMA,
@@ -311,13 +312,13 @@ def review(history, now, judge, folder, titles):
     for key in answered.keys() - undecided:
         updates[key].update(state='judged', judged_at=now.isoformat(), summary=summaries['claude'][key]['summary'].strip())
     data['updates'] = [*waiting_updates(data), *[row for row in data['updates'] if row['state'] == 'judged'][-UPDATE_HISTORY:]]
-    store(_file(history, 'updates'), data)
+    store_json(_file(history, 'updates'), data)
     return {'judged': len(answered.keys() - undecided), 'adopted': adopted, 'waiting': len(waiting_updates(data))}
 
 
 def summary(history):
     """管理画面へ渡す結果。読めていない情報源と未判断の件数も、そのまま示す。"""
-    saved, data, found = read(_file(history, 'sources'), {}), _judgments(history), points(history)
+    saved, data, found = read_json(_file(history, 'sources'), {}), _judgments(history), points(history)
     label = lambda row: {**{key: row[key] for key in ('id', 'date', 'topic', 'change', 'url', 'source', 'state')}, 'field': FIELDS[row['field']],
                          'result': row.get('result') or CLOSED[row['state']], 'evidence': row.get('evidence', ''), 'reasons': {LABELS[name]: entry['reason'] for name, entry in row['reviewers'].items()}}
     judged = judged_updates(data)

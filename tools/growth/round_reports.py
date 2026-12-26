@@ -3,7 +3,11 @@
 方針は記録された状態から決め、記録にない予定や効果は書かない。条件の違う結果（東京指定と位置指定なし、媒体の違い、ログインの有無）は比べない。
 """
 from datetime import timedelta
+from pathlib import Path
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
+from monitor_common import read_json
 from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, review_hours
 from release import publication
 
@@ -56,21 +60,20 @@ def _results(run, rows, rank, groups=GROUPS):
 
 
 def current(day, runs, rows, *, rank):
-    """画面の先頭に出す最新の結果。媒体ごとに検索する時刻が違うため、直近7日で最後に取得できた回をそれぞれ選ぶ。"""
+    """止める前の自動検索の、媒体ごとの最後の結果。検索した時刻が違うため、直近7日で最後に取得できた回をそれぞれ選ぶ。"""
     since = (day - timedelta(days=DAYS - 1)).isoformat()
     finished = sorted((run for run in runs if since <= run['date'] <= day.isoformat() and run['status'] in ('ok', 'partial')),
                       key=lambda run: (run['date'], run['slot']), reverse=True)
     latest = []
-    for group in (*GROUPS, *AI_GROUPS):
+    for group in (*GROUPS[:-1], *AI_GROUPS):
         attempts = [(run, result) for run in finished for result in _results(run, rows, rank, (group,))]
         if not attempts:
             continue
         run, result = next(((run, result) for run, result in attempts if result['observed']), attempts[0])
         result = {**result, 'date': run['date'], 'slot': run['slot'], 'missed_since': run is not attempts[0][0]}
-        if group[0] != 'ai':  # AI全体の内訳は、AIごとの行にある。
-            seen = [row for row in rows if (row['date'], row['slot'], row['provider']) == (run['date'], run['slot'], group[0])]
-            result['found'] = [{'text': row['query'], 'rank': rank(row) if group[0] in SEARCH_GROUPS else None} for row in seen if row['hit']]
-            result['absent'] = [row['query'] for row in seen if not row['hit'] and not unclear(row)]
+        seen = [row for row in rows if (row['date'], row['slot'], row['provider']) == (run['date'], run['slot'], group[0])]
+        result['found'] = [{'text': row['query'], 'rank': rank(row) if group[0] in SEARCH_GROUPS else None} for row in seen if row['hit']]
+        result['absent'] = [row['query'] for row in seen if not row['hit'] and not unclear(row)]
         latest.append(result)
     return latest
 
@@ -115,7 +118,7 @@ def _policy(entry, candidates, results):
     return lines
 
 
-def build(history, day, runs, rows, *, read, rank):
+def build(history, day, runs, rows, *, rank):
     """新しい順に直近7日分を返す。1日1回の評価だった日は、その日の判断だけを返す。"""
     from open_items import settled
     reports = []
@@ -123,17 +126,17 @@ def build(history, day, runs, rows, *, read, rank):
         current = day - timedelta(days=offset)
         by_hour = current >= ROUND_IMPROVEMENT_START
         for slot in reversed(review_hours(current)) if by_hour else (None,):
-            entry = read(cycle_folder(history, current, slot) / 'status.json', {}) or {}
+            entry = read_json(cycle_folder(history, current, slot) / 'status.json', {}) or {}
             run = next((row for row in runs if by_hour and (row['date'], row['slot']) == (current.isoformat(), slot)), None)
             if not entry and not run:
                 continue
             # 公開は判断の後に進むため、判断時の写しではなく最新の公開記録を使う。
-            released = read(history / 'releases' / f'{cycle_key(current, slot)}-daily.json', {}) or entry.get('release') or {}
-            improvement = read(history / 'improvements' / cycle_key(current, slot) / 'status.json', {}) or {}
+            released = read_json(history / 'releases' / f'{cycle_key(current, slot)}-daily.json', {}) or entry.get('release') or {}
+            improvement = read_json(history / 'improvements' / cycle_key(current, slot) / 'status.json', {}) or {}
             entry = settled(entry, improvement)
             entry = {**entry, 'scope': (improvement.get('baseline') or {}).get('scope'), 'release': {key: released.get(key) for key in ('status', 'detail')} if released else None,
                      'publication': publication(history, cycle_key(current, slot), entry)}
-            candidates = read(history / 'improvements' / cycle_key(current, slot) / 'candidates.json', {}) or {}
+            candidates = read_json(history / 'improvements' / cycle_key(current, slot) / 'candidates.json', {}) or {}
             results = _results(run, rows, rank) if run else []
             finished = entry.get('finished_at')
             reports.append({

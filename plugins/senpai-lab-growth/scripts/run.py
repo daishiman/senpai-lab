@@ -208,11 +208,6 @@ def main():
     visibility.add_argument('--force', action='store_true')
     measurement = sub.add_parser('measurement-refresh', help='Google計測の読み取り診断・日次取得・欠損補完・施策の再計算')
     measurement.add_argument('--sync', action='store_true', help='再計算した集計を既存の非公開管理画面へ同期する')
-    round_command = sub.add_parser('search-round', help='画面の自動検索（2026-12-26に停止。停止後は何も検索しない）')
-    round_command.add_argument('--no-sync', action='store_true')
-    round_command.add_argument('--retry-missing', action='store_true', help='当回に未確認だった媒体・質問だけ再試行する')
-    round_command.add_argument('--slot', type=int, help='定点の時刻。省略時は現在の時間帯')
-    round_command.add_argument('--transient-only', action='store_true', help='認証・利用枠の制限を再試行せず、未取得分を補完')
     daily_command = sub.add_parser('search-improve', help='毎日の確認。集計から改善を判断する')
     daily_command.add_argument('--slot', type=int, required=True, help='判断する回の時刻')
     daily_command.add_argument('--prepare-only', action='store_true')
@@ -430,22 +425,16 @@ def main():
             print(BUSY, flush=True)
             return 75
 
-    if args.command in ('search-round', 'search-improve'):
+    if args.command == 'search-improve':
         from search_cycle import run_cycle
-        from search_rounds import slot as slot_of
         try:
             # 集計などが動いていれば、終わるのを待ってから続ける。
             with acquire(PRIVATE, lock_wait_seconds(now)):
                 if revision(root) == started:
                     now = datetime.now(ZoneInfo('Asia/Tokyo'))
-                    hour = slot_of(now) if args.slot is None else args.slot
-                    if hour is not None:
-                        remember_revision(write_json, cycle_folder(HISTORY, now.date(), hour), args.command, started, now)
-                    if args.command == 'search-improve':
-                        sync_hourly_measurements()
-                    return run_cycle(root, HISTORY, PRIVATE, origin, now, args.command,
-                                     prepare_only=getattr(args, 'prepare_only', False), no_sync=args.no_sync, retry_missing=getattr(args,'retry_missing',False),
-                                     slot=args.slot, transient_only=getattr(args, 'transient_only', False))
+                    remember_revision(write_json, cycle_folder(HISTORY, now.date(), args.slot), args.command, started, now)
+                    sync_hourly_measurements()
+                    return run_cycle(root, HISTORY, PRIVATE, origin, now, slot=args.slot, prepare_only=args.prepare_only, no_sync=args.no_sync)
         except BlockingIOError:
             print(BUSY, flush=True)
             return 75
@@ -689,7 +678,7 @@ def main():
                 kept.update({key: archived[key] if isinstance(archived.get(key), list) else [] for key in ('sources', 'candidates')})
                 # 取得漏れの記録がないことを、漏れがなかったことにしない。
                 kept['missing'] = archived['missing'] if isinstance(archived.get('missing'), list) else None
-                for key in ('sourceStart', 'feedback_rules', 'priority_search_intents', 'aio_priorities'):
+                for key in ('sourceStart', 'feedback_rules', 'priority_search_intents'):
                     if key in archived:
                         kept[key] = archived[key]
                 save(HISTORY / 'readings' / run.name / 'sources.json', kept)
