@@ -33,6 +33,15 @@ export async function readArticleEntries(dir, nodes, origin) {
   }))
 }
 
+// 公開ページに明示された説明だけを使い、本文からの要約や補足は生成しない。
+export async function readPageDescription(dir, path) {
+  const document = parseDocument(await readFile(new URL(path.slice(1) + 'index.html', dir), 'utf8'))
+  const descriptions = DomUtils.findAll(node => node.name === 'meta' && node.attribs.name === 'description', document.children)
+    .map(node => (node.attribs.content ?? '').replace(/\s+/g, ' ').trim())
+  if (descriptions.length !== 1 || !descriptions[0]) throw new Error(`公開ページの説明を確認してください: ${path}`)
+  return descriptions[0]
+}
+
 export function makeSitemap(nodes, origin, articles, manualUpdates = []) {
   const articleDates = new Map(articles.map(article => [article.path, article.lastmod]))
   // 本文の変更を確認して記録した日付だけを使用する。ビルド日時は更新日にしない。

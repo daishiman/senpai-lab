@@ -8,6 +8,12 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 
+def check_initially_closed(page, view):
+    # 非表示のモバイルメニューや閉じた親の内側も、操作前に検査する。
+    assert page.locator('details').count(), view
+    assert not page.locator('details[open]').count(), view
+
+
 def check_metric_alignment(page, width, view):
     # 同じ横並びの行では、ラベルの文字数にかかわらず数値の上端が揃う。
     misaligned = page.evaluate("""() => {
@@ -115,6 +121,7 @@ def main():
                     page = context.new_page()
                     allowed = page.goto(url + '/admin/analytics/')
                     assert allowed.status == 200
+                    check_initially_closed(page, 'overview')
                     assert page.get_by_role('heading', name='今日の要点', exact=True).is_visible()
                     # 入口の画面では、成果、実績から選んだ候補の順に置き、止めた自動検索の結果は出さない。
                     assert page.locator('main h2').all_inner_texts()[:2] == ['直近7日の成果', '改善の候補と、次にすること']
@@ -123,7 +130,7 @@ def main():
                     page.get_by_text('公開ページ一覧（4件）', exact=True).click()
                     public_pages = page.get_by_role('table', name='現在の公開ページと取得済みの閲覧記録')
                     assert public_pages.is_visible()
-                    assert '未取得' in public_pages.get_by_role('row').filter(has_text='業務の具体例').inner_text()
+                    assert '閲覧記録なし' in public_pages.get_by_role('row').filter(has_text='業務の具体例').inner_text()
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 公開ページ一覧で横にあふれます'
                     assert not page.get_by_role('heading', name='Google Analytics', exact=True).count()
                     assert 'no-store' in allowed.headers['cache-control']
@@ -132,6 +139,7 @@ def main():
                     def open_view(view, expected):
                         loaded = page.goto(url + '/admin/analytics/?view=' + view)
                         assert loaded.status == 200, view
+                        check_initially_closed(page, view)
                         assert page.get_by_role('heading', name=expected, exact=True).first.is_visible(), view
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px {view}で横にあふれます'
                         assert page.locator('nav a[aria-current="page"]').count() >= 1
@@ -162,11 +170,20 @@ def main():
                     assert page.get_by_role('heading',name='実際に対応した変更').is_visible()
                     assert page.get_by_text('閲覧データの表示を改善（確認用）',exact=True).is_visible()
                     assert page.get_by_text('取得した速報を表示',exact=True).is_visible()
+                    changes = page.locator('#improvements details.table-view').first
+                    changes.locator('summary').click()
+                    assert changes.get_by_role('heading', name='変更後', exact=True).is_visible()
+                    assert changes.get_by_role('heading', name='変更前', exact=True).is_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     # 各画面で判別できるバッジと、同じサーバー保存状態への反映を確認する。
                     open_view('contacts','問い合わせ')
                     menu = page.locator('.admin-nav-wide' if width >= 960 else '.admin-mobile-menu')
                     if width < 960:
-                        menu.locator('summary').first.click()
+                        menu.locator(':scope > summary').press('Enter')
+                        group = menu.locator('details.admin-group:has(a[aria-current="page"])')
+                        assert group.get_attribute('open') is None
+                        group.locator(':scope > summary').press('Space')
+                        assert group.locator('a[aria-current="page"]').is_visible()
                     badge = menu.locator('a[href="/admin/analytics/?view=contacts"] .review-badge')
                     initial = int(badge.inner_text()) if badge.count() else 0
                     if initial:
@@ -189,6 +206,14 @@ def main():
                         first, second = cards.nth(0).bounding_box(), cards.nth(1).bounding_box()
                         assert second['y'] >= first['y'] + first['height'] - 1
                         assert cards.first.locator('.action-details').get_attribute('open') is None
+                    # 直リンクで対象の親だけを開き、閉じ直せることを確認する。
+                    extra = page.locator('details.more:has(#action-article-resume)')
+                    assert extra.is_visible() and not extra.locator('#action-article-resume').is_visible()
+                    page.goto(page.url + '#action-article-resume')
+                    assert extra.locator('#action-article-resume').is_visible()
+                    assert not page.locator('details.action-details[open]').count()
+                    extra.locator(':scope > summary').press('Enter')
+                    assert extra.get_attribute('open') is None
                     action_review = page.locator('#action-query-9f8e7d6c .review-control button')
                     if action_review.count():
                         assert action_review.is_visible()
@@ -207,10 +232,12 @@ def main():
                     page.get_by_role('link', name='検索クリック率',exact=True).click()
                     assert 'metric=ctr' in page.url
                     open_view('traffic','閲覧の増減')
+                    page.get_by_text('ページ別の変化と関連情報を見る', exact=True).click()
+                    check_metric_alignment(page, width, 'traffic')
                     traffic_card = page.locator('.traffic-page').first
                     assert traffic_card.get_by_role('heading', name='サービス一覧', exact=True).is_visible()
                     assert traffic_card.locator('.traffic-path').inner_text() == '/services/'
-                    assert traffic_card.locator('.traffic-metric-value strong').all_text_contents() == ['120', '+10', '32']
+                    assert traffic_card.locator('.traffic-metric-value strong').all_text_contents() == ['120', '+24', '32']
                     records = traffic_card.locator('.traffic-records')
                     assert records.get_attribute('open') is None
                     assert not records.get_by_role('heading', name='流入元', exact=True).is_visible()
@@ -224,6 +251,9 @@ def main():
                     assert not page.locator('img[src=x]').count()
                     open_view('search','検索')
                     check_result_first(page, url, width, 'search', 'search-last', '検索語と訪問先', 'search-queries')
+                    assert page.locator('#search-verification').is_visible()
+                    assert '公開ページの登録と閲覧' in page.locator('#search-verification').inner_text()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     assert page.locator('script').count() == 1
                     assert 'table-sort-button' in page.locator('script').text_content()
                     assert not page.locator('[onclick], [onerror]').count()
@@ -236,6 +266,7 @@ def main():
                     assert 'source=google_form' in page.url
                     page.get_by_role('link', name='料金について',exact=True).click()
                     assert not page.get_by_role('link',name='最新の受信記録を表示',exact=True).count()
+                    check_initially_closed(page, '問い合わせ詳細')
                     assert page.get_by_role('heading', name='Googleフォームの回答').is_visible()
                     assert page.get_by_text('具体的に相談したいこと（任意）',exact=True).is_visible()
                     assert page.get_by_text('その他のご質問・ご要望（任意）',exact=True).is_visible()
@@ -247,6 +278,7 @@ def main():
                     assert not page.get_by_role('button', name='Gmailから送信する').count()
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 問い合わせ詳細で横にあふれます'
                     page.get_by_role('link',name='佐藤 花子',exact=True).click()
+                    check_initially_closed(page, '顧客詳細')
                     page.get_by_text('フォーム回答の詳細',exact=True).first.click()
                     assert page.get_by_text('具体的に相談したいこと（任意）',exact=True).first.is_visible()
                     assert page.get_by_text('その他のご質問・ご要望（任意）',exact=True).is_visible()
@@ -256,11 +288,17 @@ def main():
                     configured = browser.new_context(viewport={'width': width, 'height': 900}, extra_http_headers={'X-Test-Identity': 'admin','X-Test-Contact-Integrations':'enabled'})
                     page = configured.new_page()
                     assert page.goto(url + '/admin/analytics/?view=contacts&id=c-002').status == 200
+                    check_initially_closed(page, '返信機能の設定済み画面')
                     assert page.get_by_role('radio',name='先方へ送信・自分へ控え',exact=False).is_checked()
                     page.get_by_role('radio',name='自分だけに確認送信',exact=False).check()
                     assert page.get_by_role('button',name='Gmailから送信する').is_visible()
                     if width == 375:
+                        preview = page.locator('details.reply-ai')
                         consent = page.locator('input[name="ai_confirm"]')
+                        assert not consent.is_visible()
+                        preview.locator('summary').press('Enter')
+                        assert preview.locator('.facts').is_visible()
+                        assert consent.is_visible() and not consent.is_checked()
                         consent_label = consent.locator('xpath=..').inner_text()
                         assert '個人情報に関する請求や本人確認資料を含まない' in consent_label
                         assert 'MacのCodexへ渡します' in consent_label
@@ -268,6 +306,8 @@ def main():
                         page.get_by_role('button',name='AIで返信文を作成（Codex）').click()
                         assert page.get_by_text('Codexの作成待ち',exact=True).is_visible()
                         page.get_by_role('link',name='AI下書きの状況を更新').click()
+                        check_initially_closed(page, 'AI下書きの状況更新後')
+                        preview.locator('summary').click()
                         assert page.get_by_role('button',name='AIで返信文を作成（Codex）').is_disabled()
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px 返信機能の設定済み画面で横にあふれます'
                     configured.close()

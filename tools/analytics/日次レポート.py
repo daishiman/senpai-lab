@@ -18,12 +18,13 @@ from search_extended import collect_extended, render_extended
 
 from 週次レポート import (
     FORM_CLICK_EVENT, PAGE_EVENT_LABELS, PAGE_EVENTS, SEARCH, SEARCH_AI, SEARCH_QUERIES, ga_limited, private_directory, private_output,
-    request_api, safe_cell, search_report, write_report,
+    ga_page_report, request_api, safe_cell, search_report, write_report,
 )
 
 
 CATALOG = Path(__file__).resolve().parents[2] / "site/src/data/interest.json"
 sys.path.insert(0, str(CATALOG.parents[3] / 'tools/growth'))
+from knowledge import safe_destination
 from traffic_quality import QUALITY_REPORTS, assess_day, collect_traffic_quality
 from visitor_profile import collect_ga_profile
 
@@ -78,7 +79,10 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
                 }}}
                 event_filter = {"orGroup": {"expressions": [event_filter, article_filter]}}
             payload["dimensionFilter"] = {"andGroup": {"expressions": [site_filter, event_filter]}}
-        response = fetch(endpoint, payload)
+        if dimensions in (["landingPage"], ["pagePath"], ["pagePath", "eventName"]):
+            response = ga_page_report(fetch, endpoint, payload)
+        else:
+            response = fetch(endpoint, payload)
         rows = [
             (
                 tuple(dim["value"] for dim in row["dimensionValues"]),
@@ -305,9 +309,10 @@ def render(day, origin, data, catalog):
         lines.append(f"\n表示5回以上で率が最も高かったリンク {safe_cell(path)} の「{label}」（{clicks}/{views}）。")
 
     if data.get("destination_status") == "available" and not data.get("destination_limited"):
-        destinations = [(safe_cell(path), safe_cell(event.removeprefix("interest_click_")), safe_cell(destination), int(metrics[0]))
+        destinations = [(safe_cell(path), "サイト内リンク" if event == "site_link_click" else safe_cell(event.removeprefix("interest_click_")),
+                         safe_cell(safe_destination(destination, origin) or "対象外"), int(metrics[0]))
                         for (path, event, destination), metrics in data.get("click_destinations", [])
-                        if path.startswith("/") and event.startswith("interest_click_")]
+                        if path.startswith("/") and (event.startswith("interest_click_") or event == "site_link_click")]
         table("実測クリック先（カスタムディメンション登録後）", ("クリック元ページ", "リンク", "遷移先", "クリック"), destinations)
     else:
         lines.extend(["", "## 実際のクリック先", "", "遷移先は未登録または取得できません。GA4カスタムディメンション登録後の実測値を待っています。"])

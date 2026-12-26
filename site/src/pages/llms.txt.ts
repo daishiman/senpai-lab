@@ -19,7 +19,7 @@ export const GET: APIRoute = () => {
     `- [代表 ${site.profile.name}](${canonicalUrl('/about/profile/')}): 経験・専門領域・所属団体・公開発信`,
     `- [事業紹介](${canonicalUrl('/about/')}): 提供内容・対応地域`,
     `- [ご相談](${canonicalUrl('/contact/')}): 相談方法・費用の目安`,
-    `- [よくある質問](${canonicalUrl('/faq/')}): 各サービスの質問と回答`,
+    `- [よくある質問](${canonicalUrl('/faq/')}): 初回相談、支援内容・料金、事業、地域活動、読みもの、情報管理の質問と回答`,
     ...supplementedQuestions.map(entry => `  - ${entry.question} ${entry.answer}`),
     `- [活動・公開実践](${canonicalUrl('/works/')}): 地域活動・実践事例と出典`,
     `- [AI勉強会・登壇・実践活動](${canonicalUrl('/works/practice/')}): 業務の仕組みと改善、明石商工会議所でのAI勉強会・質問会、活動写真・明石じゃーなるの開催案内`,
@@ -31,7 +31,7 @@ export const GET: APIRoute = () => {
     ...articles.map(article => `- [${article.title}](${canonicalUrl(articlePath(article.slug))}): ${article.description}`),
     '',
     '## サイトの方針',
-    ...policyPages.map(policy => `- [${policy.title}](${canonicalUrl(policy.path)})`),
+    ...policyPages.map(policy => `- [${policy.title}](${canonicalUrl(policy.path)}): ${policy.description}`),
     '',
   ]
   return new Response(links.join('\n'), { headers })

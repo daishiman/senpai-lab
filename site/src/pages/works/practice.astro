@@ -5,7 +5,7 @@ import ActivityRecord from '../../components/ActivityRecord.astro'
 import PageIntro from '../../components/PageIntro.astro'
 import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
-import { practiceCapabilities, practiceTitle, workPath, works } from '../../data/works'
+import { practiceCapabilities, practiceTitle, workById, workPath, works } from '../../data/works'
 import Base from '../../layouts/Base.astro'
 
 const title = practiceTitle
@@ -53,7 +53,7 @@ const outline = [
               {capability.examples.map(example => <li><PhraseText text={example} /></li>)}
             </ul>
             <p class="practice-consultation"><strong>ご相談例</strong> <PhraseText text={capability.consultation} /></p>
-            {capability.related.map(id => <p class="related-practice"><SiteLink class="text-link" href={workPath(id)}><PhraseText text={works.find(work => work.id === id)!.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
+            {capability.related.map(workById).map(work => <p class="related-practice"><SiteLink class="text-link" href={workPath(work)}><PhraseText text={work.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
           </section>)}
         </div>
         <SiteLink class="text-link" href="/services/workflows/">AI業務自動化・アプリ開発の相談を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -85,5 +85,4 @@ const outline = [
   .practice-consultation { margin-block: .4rem .65rem; }
   .related-practice { margin-block: .25rem; }
   @media (max-width: 768px) { .practice-capabilities { grid-template-columns: 1fr; } }
-  .bottom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
 </style>

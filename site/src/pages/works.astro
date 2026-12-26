@@ -101,8 +101,8 @@ const outline = [
   .feedback-link a { display: inline-flex; align-items: center; min-height: 44px; }
   .activity-entry :global(.activity-photo) { width: 100%; max-width: 24rem; }
   .practice-list { list-style: none; margin: 0; padding: 0; }
-  .practice-list li { margin: 0; border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
-  .practice-list li:last-child { border-bottom: 1px solid var(--border); }
+  .practice-list li { margin: 0; border-top: var(--row-rule); scroll-margin-top: 1rem; }
+  .practice-list li:last-child { border-bottom: var(--row-rule); }
   .practice-list a { display: flex; align-items: center; justify-content: space-between; min-height: 44px; gap: .65rem; color: var(--text); font-weight: 650; padding-block: .65rem; text-decoration: none; }
   .practice-list a:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
   .practice-list a .motion-arrow { flex-shrink: 0; color: var(--accent); }

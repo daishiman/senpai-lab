@@ -31,8 +31,8 @@ const noteThumbnails = import.meta.glob<string>('../assets/note/*.jpg', { eager:
 
 <style>
   .publishing-entries { margin: 0 0 .4rem; padding: 0; list-style: none; }
-  li { margin: 0; padding-block: .45rem; border-bottom: 1px solid var(--border); }
-  li:first-child { border-top: 1px solid var(--border); }
+  li { margin: 0; padding-block: .45rem; border-bottom: var(--row-rule); }
+  li:first-child { border-top: var(--row-rule); }
   .note-link { display: grid; gap: .75rem; align-items: center; min-height: 44px; padding: .3rem 0; color: var(--text); text-decoration: none; }
   .publishing-entries :global(.video-link-card) { border: 0; border-radius: 0; }
   .publishing-entries :global(.video-link) { padding: .3rem 0; }

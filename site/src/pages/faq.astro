@@ -4,10 +4,11 @@ import FaqSection from '../components/FaqSection.astro'
 import PageIntro from '../components/PageIntro.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
 import { faqGroups, type FaqGroup } from '../data/faq'
+import { relatedPages } from '../lib/faq-catalog'
 import { policyPages } from '../lib/site-data'
 import Base from '../layouts/Base.astro'
 
-const description = 'AI導入、仕組みづくり、研修、相談準備について分野別に確認できます。'
+const description = 'AI導入支援・業務自動化・法人向けAI研修の料金や契約条件、初回相談の準備について、質問と回答を検索できます。地域の勉強会や情報管理の方針も分野別に確認できます。'
 const groups: [string, FaqGroup][] = Object.entries(faqGroups)
 const topics: [string, FaqGroup][] = [
   ['/faq/', faqGroups['/faq/']],
@@ -21,7 +22,7 @@ const categoryOf = (path: string) => {
   if (path.startsWith('/works/') || path === '/news/') return 'activities'
   if (['/articles/', '/reading-questions/'].includes(path)) return 'reading'
   if (policyPages.some(policy => policy.path === path)) return 'policies'
-  throw new Error(`FAQの分野を確認してください: ${path}`)
+  return 'other'
 }
 const categories = [
   { id: 'start', title: 'サービス選び・初回相談' },
@@ -30,31 +31,43 @@ const categories = [
   { id: 'activities', title: '地域活動・イベント・発信' },
   { id: 'reading', title: '読みもの・実践の質問' },
   { id: 'policies', title: '情報管理・運営方針' },
-].map(category => ({ ...category, groups: topics.filter(([path]) => categoryOf(path) === category.id).map(([, group]) => group) }))
+  { id: 'other', title: 'その他の質問' },
+].map(category => ({ ...category, groups: topics.filter(([path]) => categoryOf(path) === category.id).map(([, group]) => group) })).filter(category => category.groups.length)
 const total = topics.reduce((sum, [, group]) => sum + group.questions.length, 0)
-const sourcePaths = Object.fromEntries(groups
-  .filter(([path]) => path !== '/faq/')
-  .flatMap(([path, group]) => group.questions.map(entry => [entry.id, path])))
 ---
 
 <Base title="よくある質問" description={description} layout="wide">
   <OutlineLayout label="分野から探す" links={categories.map(category => ({href: `#faq-category-${category.id}`, label: category.title, children: category.groups.map(group => ({ href: `#${group.id}`, label: group.directoryTitle ?? group.title }))}))} followMobile>
-    <PageIntro slot="intro" title="よくある質問" {description}>
+    <PageIntro slot="intro" title="よくある質問">
       <div class="faq-search" data-faq-search hidden>
-        <label for="faq-query">質問を検索</label>
-        <div class="faq-search-controls"><input id="faq-query" type="search" placeholder="例：料金・契約期間・研修" /><button type="button" data-faq-clear>クリア</button></div>
-        <p data-faq-result role="status">全{total}件の質問</p>
+        <label for="faq-query">質問と回答を検索</label>
+        <div class="faq-search-controls"><input id="faq-query" type="search" placeholder="例：研修の費用" autocomplete="off" maxlength="160" /><button type="button" data-faq-clear aria-label="検索と直前の話題をクリア">クリア</button></div>
+        <p data-faq-result role="status" aria-atomic="true">全{total}件の質問</p>
       </div>
     </PageIntro>
     <div class="content-column faq-directory">
-      <p class="faq-empty" data-faq-empty hidden>該当する質問はありません。別の言葉で検索するか、無料相談をご利用ください。</p>
+      <p class="faq-empty" data-faq-empty hidden>該当する質問が見つかりません。別の言葉でお試しください。</p>
+      <div class="faq-matches" data-faq-matches hidden>
+        <div data-top></div>
+        <details class="faq-fold" data-more hidden>
+          <summary><span data-more-label></span><span class="fold-mark" aria-hidden="true"></span></summary>
+          <div data-rest></div>
+        </details>
+        <details class="faq-fold" data-pages hidden>
+          <summary>関連するページ<span class="fold-mark" aria-hidden="true"></span></summary>
+          <ul>{relatedPages.map(page => <li data-page-topic={page.path} data-hints={page.hints} data-description={page.description}>
+            <SiteLink class="text-link" href={page.path}>{page.title}</SiteLink>
+          </li>)}
+          <template data-extra-pages></template></ul>
+        </details>
+      </div>
       {categories.map(category => <section class="faq-category" id={`faq-category-${category.id}`} aria-labelledby={`faq-category-title-${category.id}`}>
-        <details class="faq-fold" open={category.id === 'start'}>
+        <details class="faq-fold">
           <summary>
             <h2 id={`faq-category-title-${category.id}`}>{category.title} <span class="category-count">（{category.groups.reduce((sum, group) => sum + group.questions.length, 0)}件）</span></h2>
             <span class="fold-mark" aria-hidden="true"></span>
           </summary>
-          {category.groups.map(group => <FaqSection {group} title={group.directoryTitle} {sourcePaths} heading="h3" showCount />)}
+          {category.groups.map(group => <FaqSection {group} title={group.directoryTitle} directory heading="h3" showCount />)}
         </details>
       </section>)}
       <SiteLink class="action" href="/contact/">無料相談を申し込む</SiteLink>
@@ -63,75 +76,35 @@ const sourcePaths = Object.fromEntries(groups
 </Base>
 
 <script>
-  const search = document.querySelector<HTMLElement>('[data-faq-search]')
-  const input = search?.querySelector<HTMLInputElement>('input')
-  const result = search?.querySelector<HTMLElement>('[data-faq-result]')
-  const empty = document.querySelector<HTMLElement>('[data-faq-empty]')
-  const directory = document.querySelector<HTMLElement>('.faq-directory')
-  if (search && input && result && empty && directory) {
-    const categories = [...directory.querySelectorAll<HTMLElement>('.faq-category')]
-    const normalize = (text: string) => text.normalize('NFKC').toLocaleLowerCase('ja-JP')
-    const questions = [...directory.querySelectorAll<HTMLDetailsElement>('.question')].map(element => ({ element, text: normalize(element.textContent ?? '') }))
-    // 最初の分野だけを開き、ほかは選んだときに開く。検索中は該当する分野を開き、終えたら元の開閉へ戻す。
-    const folds = [...directory.querySelectorAll<HTMLDetailsElement>('.faq-fold')]
-    let foldsBeforeSearch: boolean[] | undefined
-    const apply = () => {
-      const tokens = normalize(input.value).trim().split(/\s+/).filter(Boolean)
-      if (tokens.length) {
-        foldsBeforeSearch ??= folds.map(fold => fold.open)
-        for (const fold of folds) fold.open = true
-      } else if (foldsBeforeSearch) {
-        folds.forEach((fold, index) => { fold.open = foldsBeforeSearch![index] })
-        foldsBeforeSearch = undefined
-      }
-      let found = 0
-      for (const { element, text } of questions) {
-        element.hidden = !tokens.every(token => text.includes(token))
-        if (!element.hidden) found++
-      }
-      for (const category of categories) {
-        for (const group of category.querySelectorAll<HTMLElement>('.faq-section')) group.hidden = !group.querySelector('.question:not([hidden])')
-        category.hidden = !category.querySelector('.faq-section:not([hidden])')
-      }
-      result.textContent = tokens.length ? `${found}件／全${questions.length}件` : `全${questions.length}件の質問`
-      empty.hidden = found > 0
-    }
-    const clear = () => { input.value = ''; apply() }
-    input.addEventListener('input', apply)
-    search.querySelector('[data-faq-clear]')?.addEventListener('click', () => { clear(); input.focus() })
-    // 閉じた分野や検索で隠れた質問へのリンクでも、行き先を開いてから移動する。
-    const reveal = (hash: string) => {
-      const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null
-      if (!target || !directory.contains(target)) return null
-      if (input.value && target.closest('[hidden]')) clear()
-      const fold = target.closest('.faq-category')?.querySelector<HTMLDetailsElement>('.faq-fold')
-      if (fold) fold.open = true
-      return target
-    }
-    document.addEventListener('click', event => {
-      const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="#"]')
-      if (link) reveal(link.hash)
-    })
-    window.addEventListener('hashchange', () => reveal(location.hash)?.scrollIntoView())
-    reveal(location.hash)?.scrollIntoView()
-    search.hidden = false
-  }
+  import { setupFaqSearch } from '../lib/faq-directory'
+  import { setupFaqJourney } from '../lib/faq-journey'
+
+  setupFaqJourney(setupFaqSearch())
 </script>
 
 <style>
   [data-faq-search][hidden], .faq-directory :global([hidden]) { display: none !important; }
   .faq-search { margin-block: .75rem 0; max-width: 44rem; }
   .faq-search label { display: block; margin-bottom: .35rem; font-weight: 650; }
+  .faq-matches { margin-bottom: var(--space-group); border-bottom: var(--row-rule); }
+  .faq-matches > details { border-top: var(--row-rule); font-weight: 600; }
+  .faq-matches > details[open] { padding-bottom: .75rem; }
+  .faq-matches ul { padding-left: 1.35rem; margin: 0; }
+  .faq-matches li + li { margin-top: .75rem; }
+  .faq-matches :global(.question) { font-weight: 400; }
+  .faq-search [role="status"] { color: var(--text); font-weight: 600; }
   .faq-search-controls { display: flex; gap: .5rem; }
-  .faq-search input { flex: 1; min-width: 0; border: 1px solid var(--muted); border-radius: .4rem; min-height: 44px; padding: .6rem; font: inherit; color: var(--text); background: var(--surface); }
+  .faq-search input { flex: 1; min-width: 0; border: 1px solid var(--muted); border-radius: .4rem; min-height: 44px; padding: .6rem; font: inherit; font-size: 1rem; color: var(--text); background: var(--surface); }
   .faq-search button { border: 1px solid var(--border); border-radius: .4rem; padding-inline: .85rem; background: var(--surface); color: var(--accent); font: inherit; cursor: pointer; }
   .faq-search :global(p) { margin: .35rem 0 0; font-size: var(--type-small); }
-  .faq-category { padding-block: 0; border-top: 1px solid var(--border); scroll-margin-top: calc(var(--site-header-height) + 1rem); }
-  .faq-category:last-of-type { border-bottom: 1px solid var(--border); margin-bottom: var(--space-group); }
-  .faq-fold > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; min-height: 56px; padding: 1.1rem clamp(.35rem, 2vw, .85rem) 1.1rem 0; cursor: pointer; }
+  .faq-category { padding-block: 0; border-top: var(--row-rule); scroll-margin-top: 1rem; }
+  .faq-category:last-of-type { border-bottom: var(--row-rule); margin-bottom: var(--space-group); }
+  .faq-fold > summary { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: .75rem; min-height: 56px; padding: .9rem clamp(.35rem, 2vw, .85rem) .9rem 0; cursor: pointer; }
   .faq-fold > summary::-webkit-details-marker { display: none; }
-  .faq-fold[open] { padding-bottom: var(--space-group); }
-  .faq-category h2 { margin: 0; }
+  .faq-fold[open] { margin-block: .65rem; padding-bottom: var(--space-group); }
+  .faq-category:has(> .faq-fold[open]), .faq-category:has(> .faq-fold[open]) + .faq-category { border-top: 0; }
+  .faq-category .faq-fold[open] :global(.faq-section + .faq-section) { border-top: var(--row-rule); }
+  .faq-category h2 { margin: 0; font-size: clamp(1.125rem, 1rem + .5vw, 1.4rem); line-height: 1.55; }
   .fold-mark { width: .65rem; height: .65rem; border: solid var(--accent); border-width: 0 2px 2px 0; transform: translateY(-.15rem) rotate(45deg); transition: transform var(--motion-quick) ease; }
   .faq-fold[open] > summary .fold-mark { transform: translateY(.15rem) rotate(225deg); }
   @media (hover: hover) {
