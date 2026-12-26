@@ -195,12 +195,30 @@ class ImprovementFlowTest(unittest.TestCase):
 
     def test_weekly_limit_also_counts_the_day_production_was_verified(self):
         row = {'period_end': '2026-12-20'}
-        days = lambda at: improve.publication_days(row, at and {'state': 'verified', 'verified_at': at})
+        days = lambda at: improve.publication_days(row, at and {'state': 'verified', 'verified_at': at}, {}, date(2026, 12, 28))
         self.assertEqual(days(None), ['2026-12-20'])
         # 日曜に判断し、月曜に載った変更は、どちらの週の1件にも数える。日付は日本時間で見る。
         self.assertEqual(days('2026-12-20T16:00:00+00:00'), ['2026-12-20', '2026-12-21'])
-        # 何週間も前の変更を後から照合しただけの日は、公開に数えない。
-        self.assertEqual(days('2027-01-20T10:00:00+09:00'), ['2026-12-20'])
+        # 判断から何日たっても、本番に載った日を数える。
+        self.assertEqual(days('2026-12-27T10:00:00+09:00'), ['2026-12-20', '2026-12-27'])
+        # 公開待ちの変更は今日にも載りうるため、今週の1件に数える。手動の対応へ切り替わったら、ほかの改善を止めない。
+        for release, expected in (({'status': 'submitted'}, ['2026-12-20', '2026-12-28']), ({}, ['2026-12-20']),
+                                  ({'status': 'submitted', 'check_failures': {'count': improve.open_items.CHECK_LIMIT}}, ['2026-12-20'])):
+            self.assertEqual(improve.publication_days(row, {'state': 'waiting'}, release, date(2026, 12, 28)), expected)
+
+    def test_a_change_still_waiting_for_production_uses_this_week(self):
+        self.enabled()
+        self.week.side_effect = operating_schedule.publication_week
+        prior = self.history / 'improvements/2026-11-29/status.json'
+        prior.parent.mkdir(parents=True)
+        prior.write_text(json.dumps({'status': 'updated', 'origin': self.origin, 'path': '/', 'period_end': '2026-11-29', 'before': None, 'after': {'description': '前の説明'}}))
+        release = self.history / 'releases/2026-11-29-daily.json'
+        release.parent.mkdir(parents=True)
+        release.write_text(json.dumps({'status': 'submitted'}))
+        with patch.object(self, 'ai') as ai:
+            self.improve()
+            ai.assert_not_called()
+        self.assertEqual(self.status(), 'skipped')
 
     def test_unsettled_candidates_go_behind_others(self):
         """検証の失敗や対象ページの実物待ちが続いても、同じ候補だけを毎日選ばない。"""
@@ -1737,6 +1755,24 @@ class ImprovementFlowTest(unittest.TestCase):
             {'recommendation_id': row['id'], 'scope': row['scope'], 'path': row['path'],
              'question_id': 'Q204' if row['scope'] == 'aio' else None, 'change': row['change']} for row in executable])
         self.assertNotIn('views', json.dumps(record['candidates']))
+
+    def test_a_change_replaced_by_a_later_one_still_leaves_its_effect(self):
+        self.enabled()
+        with patch.object(self, 'ai', side_effect=[self.whole, self.review]), patch('improve.publish_data'):
+            self.improve()
+        self.published()
+        later = self.end + timedelta(days=31)
+        self.compared(later)
+        first = json.loads(self.status_file.read_text())
+        after = (self.end + timedelta(days=8)).isoformat()
+        second = self.history / 'improvements' / after / 'status.json'
+        second.parent.mkdir(parents=True)
+        second.write_text(json.dumps({**first, 'period_end': after, 'cycle_id': after, 'next_evaluation': '2099-01-01'}))
+        # 後の変更で文が置き換わり、本番の文とは一致しなくなっている。
+        with patch('improve.published_change', return_value=False):
+            self.improve(later, prepare_only=True)
+        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
+        self.assertEqual(effect['overlapping_updates'], [after])
 
     def test_effect_measurement_keeps_the_same_recommendation_id(self):
         """T15: 提案・判断・変更・効果測定を同じ施策IDで追える。"""

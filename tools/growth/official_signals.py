@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 from knowledge import ROOT, daily_report, save
 from measurement_policy import search_comparison_start
+from operating_schedule import SCREEN_SEARCH_STOP
+from owner_interview import OWNER_CONFIRMATION
 
 SCOPE = 'official'
 PACIFIC = ZoneInfo('America/Los_Angeles')  # Search Consoleの日付。
@@ -196,7 +198,7 @@ def page_signals(history, origin, days, allowed, entries):
 def set_aside(row):
     """結論は出ていないが、同じ候補だけで止まらないよう、見送りと同じく後ろへ回す記録。"""
     return row.get('status') == 'failed' or row.get('status') == 'pending' and any(
-        row.get(key) for key in ('skip_objection', 'owner_change', 'interview_id', 'page_missing'))
+        row.get(key) for key in ('skip_objection', 'owner_change', 'page_missing')) or row.get('pending_reason') == OWNER_CONFIRMATION
 
 
 def last_checked(history, root=ROOT):
@@ -214,13 +216,14 @@ def last_checked(history, root=ROOT):
 def rotation_signals(history, day, allowed, used, entries, root=ROOT):
     """検索の実績がたまるまでの間も読み直しを止めないための順番。確認からの日数に、答える検索意図の多さを掛けて並べる。
 
-    意図の多いページほど早く回り、意図のないページも日数がたてば必ず回る。
+    意図の多いページほど早く回り、意図のないページも日数がたてば必ず回る。日数に上限を置くと、意図の多いページに負け続けて回らないページが出る。
+    記録のないページは、この順番制を始めた日の WINDOW 日前に確認したものとして数える。
     """
     checked = last_checked(history, root)
 
     def turn(path):
-        waited = min((day - date.fromisoformat(checked[path])).days, WINDOW) if checked.get(path) else WINDOW
-        return waited * (1 + sum(2 * (row['primaryPath'] == path) + (path in row['relatedPaths']) for row in entries))
+        since = date.fromisoformat(checked[path]) if checked.get(path) else SCREEN_SEARCH_STOP.date() - timedelta(days=WINDOW)
+        return (day - since).days * (1 + sum(2 * (row['primaryPath'] == path) + (path in row['relatedPaths']) for row in entries))
 
     waiting = sorted((path for path in allowed if path not in used), key=lambda path: (-turn(path), path))
     return [{**signal('rotation', path, '答える検索意図の多さと、最後に確認した日から選びました。', [f'最後の確認 {checked.get(path) or "記録なし"}'], entries=entries), 'order': order}

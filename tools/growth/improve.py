@@ -281,16 +281,16 @@ def page_matches_override(page, override, questions=None):
             and (not override.get('cta') or normalize(override['cta']) in content))
 
 
-def publication_days(row, state):
+def publication_days(row, state, release, today):
     """週1回の上限で数える公開の日。判断した日と、本番で確かめた日。
 
-    古い変更を後から照合した日は、公開した日ではないため数えない。
+    公開待ちの変更は今日にも載りうるため、今週の1件に数える。手動の対応へ切り替わった公開は、ほかの改善を止めないよう数えない。
     """
-    days = [row['period_end']]
-    if verified := (state or {}).get('verified_at'):
-        day = datetime.fromisoformat(verified).astimezone(JST).date()
-        if (day - date.fromisoformat(row['period_end'])).days < 7:
-            days.append(day.isoformat())
+    days, state = [row['period_end']], state or {}
+    if state.get('verified_at'):
+        days.append(datetime.fromisoformat(state['verified_at']).astimezone(JST).date().isoformat())
+    elif state.get('state') == 'waiting' and release and (release.get('check_failures') or {}).get('count', 0) < open_items.CHECK_LIMIT:
+        days.append(today.isoformat())
     return days
 
 
@@ -438,7 +438,8 @@ def run(origin, end, *, prepare_only=False, daily):
         baseline = item['baseline']
         publication = HISTORY / 'search-cycle' / 'publication' / f"{item.get('cycle_id', item['period_end'])}.json"
         published_at = json.loads(publication.read_text()).get('verified_at') if publication.is_file() else None
-        if (not published_at or item.get('next_evaluation', '') <= end.isoformat()) and not published_change(item, origin):
+        # 後から同じページを変えた変更は、本番の文がもう一致しない。確かめた記録があれば「更新の重なりあり」として比べる。
+        if (not published_at or item.get('next_evaluation', '') <= end.isoformat()) and not (published_at and overlapping(item)) and not published_change(item, origin):
             continue
         if not published_at:
             published_at = datetime.now(JST).isoformat()
@@ -520,7 +521,8 @@ def run(origin, end, *, prepare_only=False, daily):
     candidates = [target for target in ordered if target['executable']]
     first, last = (day.isoformat() for day in publication_week(end))
     published = next((row for name, row in open_items.published_records(HISTORY).items()
-                      if any(first <= day <= last for day in publication_days(row, open_items.publication(HISTORY, name, row)))), None)
+                      if any(first <= day <= last for day in publication_days(row, open_items.publication(HISTORY, name, row),
+                                                                                      official_signals.read(HISTORY / 'releases' / f'{name}-daily.json', {}), end))), None)
     if published and candidates and not (candidates := [target for target in candidates if target['scope'] == 'rereview']):
         # 効果を1件ずつ確かめるため、公開は週に1件まで。公開した変更の見直しだけは、誤った説明を残さないよう同じ週でも進める。
         status('skipped', f'今週（{first}〜{last}）の公開は {published["path"]} で済んでいます。ほかの候補は記録し、次の週に選び直します。')

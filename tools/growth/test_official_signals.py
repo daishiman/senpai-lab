@@ -128,6 +128,27 @@ class OfficialSignalsTest(unittest.TestCase):
                 rows = official.rotation_signals(self.history, date(2027, 2, 20), ['/z/', '/y/', '/x/'], set(), entries)
                 self.assertEqual([row['path'] for row in insights.rank([insights._official_item(row, None) | {'path': row['path']} for row in rows])], order)
 
+    def test_every_page_gets_its_turn(self):
+        """毎日1ページずつ見送っても、意図のないページが後回しのまま残らない。"""
+        names = [f'/{number}/' for number in range(17)]
+        entries = [{'primaryPath': path, 'relatedPaths': names[:4], 'queries': [], 'intent': '目的'} for path in names[:6] for _ in range(3)]
+        checked, turns = {}, []
+        with patch.object(official, 'last_checked', return_value=checked):
+            for offset in range(180):
+                day = date(2026, 12, 27) + timedelta(days=offset)
+                path = official.rotation_signals(self.history, day, names, set(), entries)[0]['path']
+                checked[path] = day.isoformat()
+                turns.append(path)
+        self.assertEqual(set(turns), set(names))
+        self.assertGreater(turns.count('/0/'), turns.count('/16/'))
+
+    def test_only_a_wait_for_the_owner_puts_a_page_behind_others(self):
+        waiting = {'status': 'pending', 'interview_id': 'a' * 64}
+        self.assertTrue(official.set_aside({**waiting, 'pending_reason': official.OWNER_CONFIRMATION}))
+        # AIの利用枠を待っただけの日は、判断していないため、確かめた日に数えない。
+        self.assertFalse(official.set_aside(waiting))
+        self.assertFalse(official.set_aside({**waiting, 'pending_reason': 'ai_wait'}))
+
     def test_candidates_are_not_made_without_public_pages(self):
         with self.assertRaises(ValueError):
             self.refresh(allowed=['/missing/'])
