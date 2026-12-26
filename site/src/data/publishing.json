@@ -5,6 +5,11 @@
   },
   "youtube": [
     {
+      "title": "AI導入の無料相談で、僕が最初に聞くこと",
+      "publishedAt": "2026-12-25T09:05:12+00:00",
+      "url": "https://www.youtube.com/watch?v=iMtZTUjqwMM"
+    },
+    {
       "title": "チームでAIを使うとき、誰が使っても成果を出すには？",
       "publishedAt": "2026-12-24T09:05:12+00:00",
       "url": "https://www.youtube.com/watch?v=ai2qHlNOFFY"
@@ -48,14 +53,27 @@
       "title": "AIで作るものに、自分の考えを乗せるには",
       "publishedAt": "2026-12-16T09:05:30+00:00",
       "url": "https://www.youtube.com/watch?v=_CsuidzNBHA"
-    },
-    {
-      "title": "AIでSNS発信しても、自分らしさは残せる",
-      "publishedAt": "2026-12-15T09:05:09+00:00",
-      "url": "https://www.youtube.com/watch?v=UZJ_awTyxM8"
     }
   ],
   "note": [
+    {
+      "title": "「どれを使ったらいいか迷ってる」新しいAIやツール選び。何のためにやるのかで決まる理由",
+      "publishedAt": "2026-12-26T04:04:10+00:00",
+      "url": "https://note.com/ishida_man/n/n60180c6d0505",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/355205709/rectangle_large_type_2_8d25fd19ff4e592f5a66b9d3e8d82ade.png?width=800"
+    },
+    {
+      "title": "時間を取られているのに、どこをAIに置き換えるか分からない。作業の流れを話すと見えてくる",
+      "publishedAt": "2026-12-24T23:05:11+00:00",
+      "url": "https://note.com/ishida_man/n/ne94e51b7a2de",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/354626650/rectangle_large_type_2_97ca2258f62d78eff4ce6bbe9cbc1cd1.png?width=800"
+    },
+    {
+      "title": "チームでAIを使うと、毎日使う方もいれば、使っていない方もいる。10回中8回を目指す理由",
+      "publishedAt": "2026-12-23T22:11:30+00:00",
+      "url": "https://note.com/ishida_man/n/nf7b06de6757e",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/354083048/rectangle_large_type_2_aada7c53eb3ae19e54505f4cf35145c2.png?width=800"
+    },
     {
       "title": "頼んだのに「これ違う」のやり取りが何度も何度も続く。AIにも人にも、先に決めておくこと",
       "publishedAt": "2026-12-22T22:14:24+00:00",
@@ -97,24 +115,6 @@
       "publishedAt": "2026-12-15T08:19:31+00:00",
       "url": "https://note.com/ishida_man/n/n9f1c9a1b0d92",
       "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/350094273/rectangle_large_type_2_308d86ef7dd2d334d1d8f3576a93b31e.png?width=800"
-    },
-    {
-      "title": "1人でやることが多く、人に会いに行くことからも逃げていた。120人の目標で成長できた理由",
-      "publishedAt": "2026-12-13T23:22:24+00:00",
-      "url": "https://note.com/ishida_man/n/n3ba041f7a842",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/348792890/rectangle_large_type_2_e3a82ded2701b9cc9107064583126b77.png?width=800"
-    },
-    {
-      "title": "やる前に思っていたことと、アンケートの結果がずれていた。次の会の形を決めたきっかけ",
-      "publishedAt": "2026-12-12T22:28:08+00:00",
-      "url": "https://note.com/ishida_man/n/na77f9bb0504f",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/348333440/rectangle_large_type_2_0b89ccde6197886284bb3c2e540e8db8.png?width=800"
-    },
-    {
-      "title": "AIがあるから、AIを使わないといけない？まず課題を全部洗い出す理由",
-      "publishedAt": "2026-12-12T00:02:09+00:00",
-      "url": "https://note.com/ishida_man/n/n6ae300a02a73",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/347800342/rectangle_large_type_2_0e5f4cb3ec47380b5cf1ae0b3a150740.png?width=800"
     }
   ]
 }

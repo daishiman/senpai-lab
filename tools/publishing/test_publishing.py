@@ -234,12 +234,35 @@ class RefreshTest(unittest.TestCase):
             self.assertEqual(refresh.main(), 0)
         self.assertEqual(json.loads(self.snapshot.read_text()), {**self.previous, "note": self.posts["note"]})
 
+    def test_production_transient_failure_takes_over_the_newer_list(self):
+        """長い障害では、本番と保存済みの一覧のうち新しい投稿を含む方を使い、掲載済みの新着を戻さない。"""
+        origin = "https://example.invalid"
+        older, newer = ([{**posts[0], "publishedAt": f"2026-12-{day}T09:05:00+00:00"} for posts in (self.posts["youtube"],)] for day in (10, 20))
+        for live, saved in ((newer, older), (older, newer)):
+            self.snapshot.write_text(json.dumps({**self.previous, "youtube": saved}), encoding="utf-8")
+            response = BytesIO(json.dumps({**self.previous, "youtube": live}).encode())
+            response.geturl = lambda: origin + "/publishing-snapshot.json"
+            with self.subTest(live=live), patch.dict("os.environ", {"SENPAI_SITE_ORIGIN": origin}), \
+                    patch.object(refresh, "fetch_posts", side_effect=[*self.outage(URLError("一時障害")), self.posts["note"]]), \
+                    patch.object(refresh, "sleep"), patch.object(refresh, "urlopen", return_value=response):
+                self.assertEqual(refresh.main(), 0)
+            self.assertEqual(json.loads(self.snapshot.read_text())["youtube"], newer)
+
+    def test_live_note_posts_keep_only_official_thumbnails(self):
+        thumbnail = "https://assets.st-note.com/production/a.png"
+        note = self.posts["note"][0]
+        self.assertEqual(refresh.live_post("note", {**note, "thumbnailUrl": thumbnail})["thumbnailUrl"], thumbnail)
+        self.assertEqual(refresh.live_post("note", {**note, "thumbnailUrl": "https://other.invalid/a.png"}), note)
+
     def test_production_transient_failure_stops_on_unverified_public_media(self):
         origin = "https://example.invalid"
         url = origin + "/publishing-snapshot.json"
         error = HTTPError(self.profiles["youtube"], 503, "fixture", {}, None)
-        changed = {**self.previous, "youtube": self.posts["youtube"]}
-        for body, final in ((changed, url), ({}, url), (self.previous, "https://other.invalid/"),
+        video = self.posts["youtube"][0]
+        broken = [{**self.previous, "youtube": rows} for rows in (
+            [], [{**video, "url": "https://other.invalid/"}], [{**video, "publishedAt": "2026-12-17"}], [{**video, "title": " "}], ["文字列"])]
+        moved = {**self.previous, "sources": {**self.profiles, "youtube": "https://www.youtube.com/channel/UC" + "b" * 22}}
+        for body, final in (*((row, url) for row in (*broken, moved, {})), (self.previous, "https://other.invalid/"),
                             (self.previous, url)):
             response = BytesIO(json.dumps(body).encode())
             response.geturl = lambda: final
@@ -272,7 +295,7 @@ class RefreshTest(unittest.TestCase):
         with patch.object(refresh, "urlopen") as connection:
             for origin in ("http://example.invalid", "https://example.invalid/path", "https://user@example.invalid"):
                 with self.subTest(origin=origin):
-                    self.assertFalse(refresh.published_snapshot_unchanged(origin, self.profiles, ["youtube"], self.previous))
+                    self.assertIsNone(refresh.live_posts(origin, self.profiles, ["youtube"], self.previous))
             connection.assert_not_called()
 
     def test_preview_preserves_failed_medium(self):
