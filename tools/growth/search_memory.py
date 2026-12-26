@@ -6,6 +6,7 @@ import json
 import re
 
 from knowledge import daily_report
+from measurement_policy import search_comparison_start
 from monitor_common import JST
 import search_rounds as rounds
 import search_agreement
@@ -257,7 +258,9 @@ def collect(history, origin, day, end, root, changes):
                 if (run['date'], run['slot'], provider, code) not in received:
                     missing.add((provider, code, run['date']))
     active, review = search_results(rows, day, edits, missing=missing)
-    if 0 <= (day - end).days <= WINDOW:
+    comparison_start = search_comparison_start(history, origin)
+    first_day = end - timedelta(days=2 * WINDOW - 1)
+    if 0 <= (day - end).days <= WINDOW and (not comparison_start or first_day >= comparison_start):
         metrics, gaps = search_metrics(history, end, origin, edits)
     else:
         metrics, gaps = [], ['overall', 'generativeAi']

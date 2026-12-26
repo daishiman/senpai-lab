@@ -130,6 +130,21 @@ class SearchMemoryTest(unittest.TestCase):
         with patch.object(memory, 'daily_report', side_effect=ValueError):
             self.assertEqual(len(memory.search_metrics(None, DAY, ORIGIN, {})[1]), 2)
 
+    def test_both_weeks_must_follow_the_search_policy(self):
+        with TemporaryDirectory() as tmp, patch.object(memory, 'daily_report', return_value={'rows': {'/': [100, 5]}}) as report:
+            root = Path(tmp)
+            history = root / 'history'
+            (root / 'monitoring').mkdir()
+            (root / 'monitoring/catalog.json').write_text(json.dumps({
+                'search_comparison_policy': {'origin': ORIGIN, 'from': DAY.isoformat()}}))
+            early = DAY + timedelta(days=2 * memory.WINDOW - 2)
+            held = memory.collect(history, ORIGIN, early, early, root, [])
+            self.assertEqual(held['missing_periods'], ['overall', 'generativeAi'])
+            self.assertFalse(held['metrics'])
+            report.assert_not_called()
+            ready = early + timedelta(days=1)
+            self.assertEqual(len(memory.collect(history, ORIGIN, ready, ready, root, [])['metrics']), 2)
+
     def test_report_keeps_only_confirmed_data_and_surfaces_missing_tracking(self):
         rows = [self.row, dict(self.row, date='2026-12-25')]
         plan = {'date': DAY.isoformat(), 'slot': 7, 'web_provider_queries': {
