@@ -700,9 +700,11 @@ def form_journey_candidate(analysis, end):
     guide_clicks = {name.split(' / ')[0]: count for name, count in journey.get('events', {}).items()
                     if name.endswith(' / contact_guide_click')}
     if full_days < 7 and (observed_days or date.fromisoformat(ga.get('end') or end.isoformat()) >= form_tracking_start()):
+        first_week_end = form_tracking_start() + timedelta(days=7)  # 設置日は一部の時間のみ計測
+        schedule = f'最初の丸7日間は{first_week_end}までです。' if date.fromisoformat(ga.get('end') or end.isoformat()) < first_week_end else ''
         return item('form-journey-observe', 'measurement', 'Googleフォームまでの誘導元を蓄積する',
                     f'フォームへの誘導元は直近7日のうち{observed_days}日取得済みです（全日取得{full_days}日）。',
-                    'ページから相談ページへのクリック、フォームへのクリック、実際に受け付けた相談を確認します。取得日数が揃った段階で導線を比較します。',
+                    schedule + '7日分がそろったら、誘導元ごとに相談ページとフォームへのクリック数、実際の相談件数を比較します。',
                     '誘導元別のフォームクリック数・取得日数・実受付数', [f'GA4誘導元 {observed_days}/7日取得'],
                     impact=1, confidence=1, urgency=0.7, effort='small', automation='auto')
     if full_days == 7 and sum(guide_clicks.values()) >= 5 and form_clicks is not None and form_clicks < sum(guide_clicks.values()):
@@ -748,9 +750,14 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
             evidence.append(f'直近のGA4対象ドメインの訪問集計行 {len(visits["value"])}日・診断 {diagnosis.get("checked_at", "未確認")}')
         if diagnosis_current and not diagnosis.get('error') and checks.get('click_dimension_registered', {}).get('status') == 'ok' and checks.get('click_dimension_registered', {}).get('value') is True:
             evidence.append('GA4クリック先のカスタムディメンション登録を確認済み')
+        periods = []
+        for label, first_day in (('GA4', ga_start), ('検索', search_start)):
+            if first_day:
+                last_day = date.fromisoformat(first_day) + timedelta(days=13)
+                periods.append(f'{label}は{first_day}〜{last_day}')
         result.append(item('measurement-warmup', 'measurement', '運用開始後の観測を蓄積する',
-                           (f'比較の基準日は検索{search_start}・GA4 {ga_start}です。' if ga_start else f'比較の基準日は{search_start}です。') + '7日間と前の7日間の比較対象となる2週間が経過するまで観測を続けます。',
-                           'GA4とSearch Consoleの日次取得を継続し、運用開始後の欠損は補完します。公開・登録状況と実測イベントを照合してから変更の効果を評価します。',
+                           ('、'.join(periods) + 'が最初の比較期間です。' if periods else '') + '前半7日間と後半7日間を比較するため、14日分の確定データを待っています。',
+                           'GA4とSearch Consoleで毎日データを取得し、欠けた日を補います。公開日・登録状況と実際のクリックを照合してから変更の効果を評価します。',
                            '運用開始後の取得日数・同じ条件の14日間の比較',
                            evidence,
                            impact=0.5, confidence=1.0, urgency=0.3, effort='small', automation='auto'))

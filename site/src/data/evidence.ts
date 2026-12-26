@@ -426,6 +426,11 @@ export const evidence = {
     url: "https://note.com/ishida_man/n/ncc6f82176bb8",
     originalTitle: "AIに頼んでも、一発で求めていたものは、まず出ない。なぜ使えるまで最低3ヶ月かかるのか",
   },
+  "note-retest-workflow": {
+    label: "note｜改善した後に、以前できていたことも確かめ直す",
+    url: "https://note.com/ishida_man/n/nf7b06de6757e",
+    originalTitle: "チームでAIを使うと、毎日使う方もいれば、使っていない方もいる。10回中8回を目指す理由",
+  },
   "note-event-survey-results": {
     label: "note｜AI交流会アンケートで分かった参加者の要望",
     url: "https://note.com/ishida_man/n/na77f9bb0504f",

@@ -374,6 +374,18 @@ class InsightsTest(unittest.TestCase):
         terms['current']['/services/']['説明'] = [100, 2]
         self.assertEqual(linked(), [])
 
+    def test_comparison_windows_use_each_start_and_exclude_partial_installation_day(self):
+        current = ga({}, form_referral_days=4, form_referral_full_days=4)
+        info = {'scopes': {'ga4': {**scope(current, ga({})), 'end': '2026-12-26'}}}
+        status = {'configured': ['GA4'], 'measurement_warming': True, 'ga4_comparison_start': '2026-12-23',
+                  'search_comparison_start': '2026-12-26'}
+        rows = {row['id']: row for row in insights.candidates(info, {'queries': []}, [], [], [], status, END)}
+        self.assertIn('2026-12-29', rows['form-journey-observe']['how'])
+        self.assertIn('2026-12-23〜2027-01-05', rows['measurement-warmup']['why'])
+        self.assertIn('2026-12-26〜2027-01-08', rows['measurement-warmup']['why'])
+        info['scopes']['ga4']['end'] = '2027-01-02'
+        self.assertNotIn('2026-12-29', insights.form_journey_candidate(info, END)['how'])
+
     def test_form_journey_produces_observation_or_action_only_from_collected_data(self):
         def candidates(days, via):
             current = ga({}, form_referral_days=days, form_via_contact_clicks=via,
