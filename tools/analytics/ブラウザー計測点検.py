@@ -81,6 +81,7 @@ def check_all_pages(browser, url, dist):
             for path in routes:
                 page.goto(url + path + '?test=private#check', wait_until='load')
                 expect(page.locator(f'[data-analytics-choice="{choice}"]')).to_have_attribute('aria-pressed', 'true')
+                expect(page.locator('footer > details#analytics-settings[open]')).to_be_visible()
                 assert page.evaluate("localStorage.getItem('analytics-consent')") is None, path
                 assert page.locator('[data-analytics]').get_attribute('data-analytics') == 'G-LOCALTEST', path
                 if choice == 'allow':
