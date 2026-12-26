@@ -1,4 +1,5 @@
 import { change, dataTable, escape, finite, lineChart, number, rate, tableFrame } from './charts.mjs';
+import { reviewBadge } from './review-panel.mjs';
 
 const METRICS = {
   sessions: { label: 'セッション', source: 'ga', unit: '回' },
@@ -102,13 +103,14 @@ export function trendPage(trend, params = new URLSearchParams(), view = 'trend',
   const caption = `${metric.label}の日別の記録（${start} 〜 ${end}）`;
   const dailyRows = current.slice().reverse();
   const controls = view === 'audience' ? dailyRows.map(row => review('audience', row.day, `visitors-${row.day}`)) : [];
-  const records = controls.some(Boolean) ? tableFrame(caption, ['日付', metric.label, '確認'], dailyRows.map((row, index) =>
+  const reviewCount = controls.filter(Boolean).length;
+  const records = reviewCount ? tableFrame(caption, ['日付', metric.label, '確認'], dailyRows.map((row, index) =>
     `<tr id="visitors-${row.day}"><th scope="row">${escape(row.day)}</th><td class="num">${escape(formatValue(row.value, metric))}</td><td>${controls[index]}</td></tr>`).join(''), { numeric: [1] }) :
     dataTable(['日付', metric.label], dailyRows.map(row => [row.day, formatValue(row.value, metric)]), { caption });
   return `<section class="history-panel"><div class="panel-top"><div><h2>${escape(metric.label)}の推移</h2><p class="muted">保存済み ${escape(first)} 〜 ${escape(end)}</p></div>${options(RANGES, range, view, range, metricKey, 'range', params.get('audience_range'))}</div>
     ${options(metricKeys.map(key => [key, METRICS[key].label]), metricKey, view, range, metricKey, 'metric', params.get('audience_range'))}
     <div class="history-kpis"><div><span>${periodLabel}（取得分）</span><strong>${formatValue(now.value, metric)}</strong><small>${now.count}/${now.total}日取得</small></div><div><span>前の同期間</span><strong>${formatValue(before.value, metric)}</strong><small>${before.total ? `${before.count}/${before.total}日取得` : '比較期間なし'}</small></div><div><span>増減</span><strong class="${finite(difference) && difference > 0 ? 'trend-up' : finite(difference) && difference < 0 ? 'trend-down' : ''}">${escape(deltaText)}</strong><small>${range === 'all' ? '最初の記録から表示' : '同じ日数が取得済みの場合に比較'}</small></div></div>
-    ${chart}<p class="muted">${buckets.size > 1 ? `グラフは${buckets.size}日単位。欠測のある区間と端の短い区間は空欄です。` : '値のない日は未取得です。'}${metric.average ? ' 日ごとの人数の平均で、期間内の重複のない人数ではありません。' : ''}</p>${buckets.size > 1 || controls.some(Boolean) ? `<details class="more history-records"${controls.some(Boolean) ? ' open' : ''}><summary>日別の記録をすべて表示（${current.length}日）</summary>${records}</details>` : ''}</section>`;
+    ${chart}<p class="muted">${buckets.size > 1 ? `グラフは${buckets.size}日単位。欠測のある区間と端の短い区間は空欄です。` : '値のない日は未取得です。'}${metric.average ? ' 日ごとの人数の平均で、期間内の重複のない人数ではありません。' : ''}</p>${buckets.size > 1 || reviewCount ? `<details class="more history-records"><summary>日別の記録をすべて表示（${current.length}日）${reviewBadge(reviewCount)}</summary>${records}</details>` : ''}</section>`;
 }
 
 export const historyStyles = `

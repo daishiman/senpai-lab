@@ -370,6 +370,7 @@ def check_sections(page, origin, reduce):
     finally:
         page.context.unroute(destination)
     page.goto(origin + "/faq/", wait_until="load")
+    page.locator('.faq-category .faq-fold > summary').first.click()
     question = page.locator('details.question').first
     references = question.locator('.reference-body a[data-source-id]')
     assert references.count() > 0
@@ -464,6 +465,7 @@ def check_motion_changes(page, origin):
     # 開いたままのFAQも設定解除だけで動かない。次に開く操作では通常の演出を行う。
     page.emulate_media(reduced_motion="reduce")
     page.goto(origin + "/faq/", wait_until="load")
+    page.locator('.faq-category .faq-fold > summary').first.click()
     question = page.locator('details.question > summary').first
     question.click()
     page.wait_for_function("document.querySelector('details.question').open")
@@ -636,6 +638,120 @@ def check_short_viewport(page, origin):
     page.keyboard.press("Enter")
     expect(page).to_have_url(origin + "/faq/")
     assert len(page.context.pages) == tabs
+    # スマホの上部から1操作で質問へ。入力中は該当分野を開き、回答は選んだときに開く。
+    page.goto(origin + "/")
+    faq_link = page.locator('.site-header a[href="/faq/"]')
+    expect(faq_link).to_be_in_viewport()
+    faq_link.click()
+    expect(page).to_have_url(origin + "/faq/")
+    expect(faq_link).to_have_attribute("aria-current", "page")
+    expect(page.locator('.faq-fold[open]')).to_have_count(0)
+    query = page.locator('#faq-query')
+    expect(page.locator('#faq-hint')).to_have_count(0)
+    expect(page.locator('.question[open]')).to_have_count(0)
+    first = page.locator('[data-top] details.question').first
+    query.fill('研修')
+    expect(first.locator('.question-text')).to_contain_text('研修')
+    query.fill('いくら？')
+    expect(first.locator('.question-text')).to_contain_text('研修')
+    query.fill('オンラインで受講できますか')
+    expect(first.locator('.question-text')).to_contain_text('研修')
+    query.fill('初回相談 料金')
+    expect(first.locator('.question-text')).to_contain_text('初回相談')
+    query.fill('研修の費用を教えてください')
+    expect(first.locator('.question-text')).to_contain_text('研修')
+    first.locator('summary').focus()
+    page.keyboard.press('Enter')
+    suggestions = first.locator('[data-next] a')
+    expect(suggestions.first).to_be_visible()
+    assert 1 <= suggestions.count() <= 3
+    source = first.get_attribute('id')
+    target = suggestions.first.get_attribute('href')
+    assert target.startswith('#faq-') and target != '#' + source
+    value = query.input_value()
+    order = page.locator('[data-top] details').evaluate_all('items => items.map(item => item.id)')
+    previous_url = page.url
+    suggestions.first.focus()
+    page.keyboard.press('Enter')
+    destination = page.locator(target)
+    title = destination.locator(':scope > summary')
+    expect(page).to_have_url(previous_url + target)
+    expect(title).to_be_focused()
+    expect(destination.locator('.faq-body')).to_be_visible()
+    expect(page.locator('.question[open]')).to_have_count(1)
+    expect(destination.locator('.faq-body')).to_have_count(1)
+    assert not destination.locator('.answer details.question').count()
+    page.wait_for_function('''selector => {
+      const heading = document.querySelector(selector + ' > summary').getBoundingClientRect()
+      const header = document.querySelector('.site-header').getBoundingClientRect()
+      const outline = innerWidth < 1024 ? document.querySelector('[data-follow-mobile]').getBoundingClientRect() : header
+      return heading.top >= Math.max(header.bottom, outline.bottom) && heading.bottom <= innerHeight
+    }''', arg=target)
+    expect(destination.locator(f'[data-next] a[href="#{source}"]')).to_have_count(0)
+    expect(destination.locator(f'[data-next] a[href="{target}"]')).to_have_count(0)
+    destination.locator('[data-back]').click()
+    expect(page).to_have_url(previous_url)
+    expect(first.locator('summary')).to_be_focused()
+    expect(query).to_have_value(value)
+    assert page.locator('[data-top] details').evaluate_all('items => items.map(item => item.id)') == order
+    page.go_forward()
+    expect(title).to_be_focused()
+    page.go_back()
+    expect(first.locator('summary')).to_be_focused()
+    # 絞り込み中の目次。別タブで開く操作は元のページに影響せず、通常移動は戻ると元の順で開く。
+    outline = page.locator('[data-follow-mobile] > details')
+    outline.evaluate("el => el.open = true")
+    link = outline.locator('a[href^="#faq-category-"]').first
+    link.evaluate('''el => {
+      const event = new MouseEvent('click', { ctrlKey: true, bubbles: true, cancelable: true })
+      document.addEventListener('click', e => e.preventDefault(), { once: true })
+      el.dispatchEvent(event)
+    }''')
+    expect(query).to_have_value(value)
+    assert outline.evaluate('el => el.open')
+    link.focus()
+    page.keyboard.press('Enter')
+    expect(query).to_have_value('')
+    page.go_back()
+    expect(query).to_have_value(value)
+    expect(first.locator('summary')).to_be_visible()
+    assert page.locator('[data-top] details').evaluate_all('items => items.map(item => item.id)') == order
+    assert first.evaluate('q => q.open')
+    # 起点を手で選び直したあともURL、戻る操作、リロードが同じ質問を指す。
+    page.goto(origin + '/faq/#faq-readings-video')
+    origin_question = page.locator('#faq-readings-video')
+    expect(origin_question.locator('summary')).to_be_focused()
+    for _ in range(2):
+        origin_question.locator('[data-suggest]').first.click()
+        expect(page.locator('.question[data-current]')).to_be_visible()
+        if not origin_question.evaluate('el => el.open'):
+            origin_question.locator('summary').click()
+    page.locator('.question[data-current] [data-back]').click()
+    expect(page).to_have_url(origin + '/faq/#faq-readings-video')
+    expect(origin_question.locator('summary')).to_be_focused()
+    page.reload()
+    expect(origin_question.locator('summary')).to_be_focused()
+    page.locator('[data-faq-clear]').click()
+    query.fill("研修の費用はいくらですか？")
+    hits = page.locator('details.question:not([hidden])')
+    expect(hits.first.locator('summary')).to_be_visible()
+    expect(hits.first.locator('.question-text')).to_contain_text("料金")
+    expect(hits.first.locator('.question-text')).to_contain_text("研修")
+    assert not page.locator('.question[open]').count()
+    current_ids = page.locator('details.question').evaluate_all('items => items.map(item => item.id)')
+    assert len(current_ids) == len(set(current_ids)), '検索中に質問のDOMが重複しました'
+    expected = hits.count()
+    expect(page.locator('[data-faq-result]')).to_contain_text(f"{expected}件／")
+    query.fill("講習　値段")
+    expect(hits).to_have_count(expected)
+    query.fill("該当しない語句12345")
+    expect(page.locator('[data-faq-empty]')).to_be_visible()
+    expect(hits).to_have_count(0)
+    page.locator('[data-faq-clear]').click()
+    expect(page.locator('.faq-fold[open]')).to_have_count(0)
+    expect(hits).to_have_count(page.locator('details.question').count())
+    expect(query).to_be_focused()
+
 
 
 def check_social_switch(page, origin):
@@ -715,7 +831,7 @@ def check_social_directory(page, origin):
 
 def check_service_reading(page, origin):
     page.goto(origin + "/services/training/", wait_until="load")
-    outline = page.locator('.page-outline')
+    outline = page.locator('.page-outline > details')
     if not outline.evaluate("element => element.open"):
         outline.locator('summary').click()
     link = outline.locator('a[href="#cases"]')
@@ -723,7 +839,33 @@ def check_service_reading(page, origin):
     page.keyboard.press('Enter')
     page.wait_for_function("location.hash === '#cases'")
     expect(link).to_have_attribute('aria-current', 'location')
-    check_bounded_heading(page, '#cases')
+    # 目次の現在位置を開閉時で共有。見出しの下、相談ボタンの上に表示する。
+    if page.viewport_size['width'] >= 1024:
+        current = page.locator('[data-outline-current]')
+        expect(current).to_be_hidden()
+        outline.locator(':scope > summary').click()
+        for target in ('#deliverables', '#cases'):
+            page.locator(target).evaluate("el => el.scrollIntoView({block:'start', behavior:'instant'})")
+            expect(current).to_have_text(page.locator(target).text_content().strip())
+            expect(current).to_be_in_viewport()
+            assert current.evaluate('''el => {
+              const hint = el.getBoundingClientRect()
+              const box = el.closest('[data-page-outline]')
+              const count = box.querySelector('.outline-count').getBoundingClientRect()
+              const button = box.querySelector('.outline-consultation').getBoundingClientRect()
+              return hint.top > count.bottom && hint.bottom < button.top && el.scrollWidth <= el.clientWidth
+            }''')
+        outline.locator(':scope > summary').click()
+        expect(current).to_be_hidden()
+        expect(link).to_have_attribute('aria-current', 'location')
+        outline.locator(':scope > summary').click()
+        expect(current).to_be_visible()
+    # 本文と同じ列に固定した見出しが、スクロール中に文章を切り取らないこと。
+    heading = page.locator('#cases')
+    assert in_reading_area(heading)
+    assert heading.evaluate("h => getComputedStyle(h).position === 'static' || getComputedStyle(h).position === 'relative'")
+    page.evaluate("window.scrollBy({top: 180, behavior:'instant'})")
+    assert heading.evaluate("h => h.getBoundingClientRect().bottom <= document.querySelector('.site-header').getBoundingClientRect().bottom")
 
     assert page.locator('.service-case').filter(has_text='方法').first.evaluate("""element => {
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -773,7 +915,11 @@ def check_short_outline(page, origin):
         page.wait_for_function("document.fonts.status === 'loaded'")
         outline = page.locator('[data-page-outline]')
         expect(outline).to_have_count(1)
-        assert outline.evaluate('element => element.open')
+        expect(outline.locator('details[open]')).to_have_count(0)
+        if route != '/contact/':
+            expect(outline.locator('[data-interest-link="outline_contact"]')).to_be_visible()
+        outline.locator(':scope > details > summary').click()
+        expect(outline.locator('nav')).to_be_visible()
         assert outline.evaluate('''element => {
           const box = element.getBoundingClientRect();
           const contact = element.querySelector('[data-interest-link="outline_contact"]');
@@ -869,7 +1015,8 @@ def main():
 
         try:
             for motion in ("no-preference", "reduce"):
-                for width, height in ((1280, 760), (375, 812)):
+                # 冒頭を短くしても最初の帯・件数がスクロールで入る高さで検査する。
+                for width, height in ((1280, 600), (375, 812)):
                     def check(page, origin):
                         check_home(page, origin, motion == "reduce")
                         check_sections(page, origin, motion == "reduce")
@@ -878,14 +1025,14 @@ def main():
                     with_page(width, height, motion, check)
                     report["conditions"].append({"width": width, "height": height, "motion": motion})
                     print(f"{width}px/{motion} 背景色、線、見出し、数値、写真の切り替え、ダイアログ、FAQを確認しました。", flush=True)
-            with_page(1280, 760, "reduce", check_motion_changes)
+            with_page(1280, 600, "reduce", check_motion_changes)
             report["auxiliary_checks"].append("軽減設定の双方向変更・再演出の抑制")
             print("軽減設定の双方向変更・再演出の抑制を確認しました。", flush=True)
             original_text = {}
             with_page(1280, 760, "no-preference", lambda page, origin: check_text_contract(page, origin, report["text_motion"], original_text))
-            # 大画面では初期表示に含まれる活動ページの見出しも、小画面でスクロール演出を確認する。
+            # 大画面では初期表示に含まれるトップや活動ページの見出しも、小画面でスクロール演出を確認する。
             with_page(375, 568, "no-preference", lambda page, origin: check_text_contract(
-                page, origin, report["text_motion"], original_text, ["/works/akashi-ai-lab/", "/works/hyogo-ai/"]))
+                page, origin, report["text_motion"], original_text, ["/", "/works/akashi-ai-lab/", "/works/hyogo-ai/"]))
             observed = {(row["route"], heading) for row in report["text_motion"] for heading in row["revealed"]}
             assert observed == {(route, heading) for route, (_, reveals) in TEXT_MOTION.items() for heading in reveals}, observed
             with_page(375, 812, "reduce", lambda page, origin: check_text_without_javascript(page, origin, original_text), javascript=False)
@@ -908,8 +1055,8 @@ def main():
             with_page(375, 812, "reduce", check_service_reading)
             with_page(1280, 760, "reduce", check_service_list_reading)
             with_page(375, 812, "reduce", check_service_list_reading)
-            report["auxiliary_checks"].append("サービス詳細・一覧の区間内見出し固定と解除・目次の現在位置・文脈に沿う改行")
-            print("サービス詳細・一覧で区間内の見出し固定と解除、目次の現在位置、文脈に沿う改行を確認しました。", flush=True)
+            report["auxiliary_checks"].append("サービス詳細の本文との重なり、一覧の見出し固定と解除、目次と改行")
+            print("サービス詳細での本文の見え方、一覧での見出し固定と解除、目次の現在位置、改行を確認しました。", flush=True)
             with_page(1280, 400, "reduce", check_short_outline)
             report["auxiliary_checks"].append("高さ400pxの目次・無料相談・キーボードによる項目移動")
             print("高さ400pxのデスクトップで目次と無料相談の見え方を確認しました。", flush=True)

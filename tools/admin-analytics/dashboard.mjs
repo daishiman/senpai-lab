@@ -1,6 +1,6 @@
 import { renderHourlyTraffic } from './hourly-traffic.mjs';
 import { renderImprovementRecords } from './improvement-records.mjs';
-import { findReview, renderReviewControl, renderReviews, reviewKey, reviewStyles } from './review-panel.mjs';
+import { findReview, renderReviewControl, renderReviews, reviewBadge, reviewKey, reviewStyles } from './review-panel.mjs';
 import { renderContentJourney } from './content-journey.mjs';
 import theme from '../../site/src/data/theme.json' with { type: 'json' };
 import site from '../../site/src/data/site.json' with { type: 'json' };
@@ -9,9 +9,9 @@ import technologyReviews from '../../knowledge/aio/search-technology-reviews.jso
 import { badge, change, chartStyles, dataTable, escape, externalLink, finite, lineChart, meter, number, rate, shortDate, statTile } from './charts.mjs';
 import { ADMIN_PAGES, renderAdminShell, adminLayoutStyles, adminReadingStyles } from './layout.mjs';
 import { trendPage, historyStyles } from './history-panel.mjs';
-import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, publishedPageRows, publishedPagesSummary, formClickMetric, pageLabel } from './analytics-pages.mjs';
+import { complete, trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, pendingViews, publishedPageRows, publishedPagesSummary, formClickMetric, pageLabel } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
-import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, fold, lateBrandReviews, observedAt, providerName, relatedPages, searchSummary } from './discovery-summary.mjs';
+import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, fold, lateBrandReviews, observedAt, providerName, relatedPages, searchSummary, verificationBlock } from './discovery-summary.mjs';
 import { decision, officialBoard, publication, resultBoard, resultFacts, resultStyles, resultTable, STOPPED, unit } from './result-board.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
@@ -124,18 +124,65 @@ function attributionRows(grouped) {
     .sort((a, b) => b[2] - a[2]).slice(0, 30).map(([path, source, count]) => [`${path} / ${source}`, number(count)]);
 }
 
-function querySearch(scope, catalog) {
-  const compare = !scope.missing.length && !scope.previous_missing.length;
-  const rows = Object.entries(scope.current).flatMap(([path, terms]) => Object.entries(terms).map(([query, counts]) => {
-    const old = scope.previous[path]?.[query];
-    return [path, query, counts, compare && old ? counts[1] - old[1] : null];
-  })).sort((a, b) => b[2][1] - a[2][1] || b[2][0] - a[2][0]).slice(0, 50);
-  return block('search-queries', '検索語と訪問先', `${period(scope)}<h4>Google検索で使われた語句</h4>${dataTable(['検索語', '訪問先ページ', '表示', 'クリック', 'クリック率', '前期比クリック'], rows.map(([path, query, counts, delta]) => [query, pageLabel(path, catalog), number(counts[0]), number(counts[1]), rate(counts[0] ? counts[1] / counts[0] : null), change(delta)]), {caption:'Google検索で使われた語句',text:[1]})}<p class="muted">匿名化された語句と取得上限外の行を含みません。前期比は両期間で取得された語句を対象とします。</p>`);
+const ratio = (part, whole) => finite(part) && finite(whole) && whole > 0 ? part / whole : null;
+
+function querySearch(scope, catalog, insights) {
+  checkScope(scope);
+  const compare = complete(scope);
+  const planned = new Map();
+  for (const entry of list(insights?.aio?.cycle?.plan?.web_queries)) {
+    const target = pageKey(entry.path);
+    if (!target) continue;
+    if (!planned.has(entry.text)) planned.set(entry.text, new Set());
+    planned.get(entry.text).add(target);
+  }
+  const actions = new Map(list(insights?.recommendations).map(row => [row.id, row]));
+  const terms = compare && insights && insights.end === scope.end ? list(insights.acquisition?.queries) : [];
+  const rows = Object.entries(scope.current).flatMap(([path, queries]) => Object.entries(queries).map(([query, counts]) => {
+    const earlier = Object.hasOwn(scope.previous, path) ? scope.previous[path] : null;
+    const old = earlier && Object.hasOwn(earlier, query) ? earlier[query] : null;
+    const prior = compare ? old : null;
+    return { path, query, counts, prior };
+  })).sort((a, b) => b.counts[1] - a.counts[1] || b.counts[0] - a.counts[0]);
+  const intention = (query, path) => {
+    if (!planned.size) return '計画待ち';
+    const targets = planned.get(query);
+    if (!targets) return '同じ語句なし';
+    if (targets.has(pageKey(path))) return '予定ページと一致';
+    return `予定先を確認　${[...targets].map(target => pageLabel(target, catalog)).join('・')}`;
+  };
+  const table = entries => dataTable(['検索語', '訪問先ページ', '表示', 'クリック', 'クリック率', '前期比クリック', '前期のクリック率', '定点検索との照合'],
+    entries.map(({ path, query, counts, prior }) => [
+      query, pageLabel(path, catalog), number(counts[0]), number(counts[1]), rate(ratio(counts[1], counts[0])),
+      change(prior ? counts[1] - prior[1] : null), rate(ratio(prior?.[1], prior?.[0])), intention(query, path),
+    ]), { caption: 'Google検索で使われた語句', text: [1, 7] });
+  const ideas = terms.flatMap(term => {
+    const id = term.recommendation_id;
+    const rec = actions.get(id);
+    const counts = scope.current[term.path]?.[term.query];
+    if (!rec || rec.waiting || !/^query-[a-f0-9]{8}$/.test(id)) return [];
+    if (!counts || counts[0] !== term.impressions || counts[1] !== term.clicks) return [];
+    return [`<li><a href="/admin/analytics/?view=actions#${anchor(id)}">${escape(rec.title)}</a>　${escape(rec.why)} 次回は${escape(rec.metric)}を確認します。</li>`];
+  });
+  let next = '';
+  if (scope.missing.length) {
+    next = `<p class="notice">未取得日 ${escape(scope.missing.join('、'))}。検索語の比較と改善判断を保留します。</p>`;
+  } else if (scope.previous_missing.length) {
+    next = `<p class="notice">前の7日間で未取得の日 ${escape(scope.previous_missing.join('、'))}。前期比は集計待ちです。</p>`;
+  } else if (ideas.length) {
+    next = `<h4>回答を見直す候補</h4><ul class="fact-points">${ideas.join('')}</ul><p class="muted">表示回数が多く、クリック率が低い語句を抽出しています。検索意図と公開済みの根拠を確かめ、変更後に同じ語句とページを比較します。</p>`;
+  }
+  const section = block('search-queries', '検索語と訪問先', `${period(scope)}${next}<h4>Google検索で使われた語句</h4>
+    ${table(rows.slice(0, 50))}${rows.length > 50 ? fold(`ほかの検索語と訪問先 ${number(rows.length - 50)}件`, table(rows.slice(50))) : ''}
+    <p class="muted">Search Consoleで取得した検索語とページの組み合わせ ${number(rows.length)}件。匿名化された語句と取得上限外の行を含みません。前期比は両期間で取得された語句を対象とします。定点検索は現在の計画と検索語が完全に一致するときだけ予定先を照合します。サイト内の質問検索は入力内容を収集していません。</p>`);
+  section.guide = scope.missing.length >= 7 ? 'Search Consoleの検索語は取得待ちです'
+    : `Search Consoleの検索語と訪問先　${number(rows.length)}件（${dayCount(scope.missing)}/7日取得）`;
+  return section;
 }
 
-function trafficMetric(label, value, unit, comparison = false) {
+function trafficMetric(label, value, unit, comparison = false, empty = '未取得') {
   const available = finite(value) && (comparison || value >= 0);
-  const text = available ? (comparison ? change(value) : number(value)) : comparison ? '比較待ち' : '未取得';
+  const text = available ? (comparison ? change(value) : number(value)) : comparison ? '比較待ち' : empty;
   const direction = comparison && available ? value > 0 ? ' trend-up' : value < 0 ? ' trend-down' : '' : '';
   return `<div><dt>${escape(label)}</dt><dd class="traffic-metric-value${available ? '' : ' unavailable'}${direction}"><strong>${escape(text)}</strong>${available ? `<small>${escape(unit)}</small>` : ''}</dd></div>`;
 }
@@ -149,7 +196,7 @@ function trafficGroups(page) {
   ];
 }
 
-function trafficPageCard(page, groups, hasRelatedRecords, catalog) {
+function trafficPageCard(page, groups, hasRelatedRecords, catalog, scope) {
   const name = pageName(page.path, catalog);
   const recordedCount = groups.filter(([, , rows]) => rows.length).length;
   const details = recordedCount
@@ -157,22 +204,38 @@ function trafficPageCard(page, groups, hasRelatedRecords, catalog) {
     : hasRelatedRecords ? '<p class="traffic-records-empty">取得・記録済みの関連情報なし</p>' : '';
   return `<article class="traffic-page">
     <div class="traffic-page-row"><div class="traffic-page-label"><h4>${escape(name ?? page.path)}</h4>${name ? `<p class="traffic-path">${escape(page.path)}</p>` : ''}</div>
-    <dl class="traffic-metrics">${trafficMetric('閲覧', page.views, '回')}${trafficMetric('前期比', page.change, '回', true)}${trafficMetric('平均アクティブ時間', page.seconds_per_view, '秒')}</dl></div>
+    <dl class="traffic-metrics">${trafficMetric('閲覧', page.views, '回', false, catalog.has(pageKey(page.path)) ? pendingViews(scope) : '未取得')}${trafficMetric('前期比', page.change, '回', true)}${trafficMetric('平均アクティブ時間', page.seconds_per_view, '秒')}</dl></div>
     ${details}</article>`;
 }
 
-function traffic(pages, publicRows, catalog) {
+function traffic(pages, publicRows, catalog, scope) {
   // 公開ページは全件。過去に観測されたページも従来の上位15件を残す。
-  const observed = list(pages).filter((page, index) => index < 15 || catalog.has(pageKey(page.path)));
-  const known = new Set(observed.map(page => pageKey(page.path)));
-  const cards = [...observed, ...publicRows.filter(page => !known.has(page.path))]
-    .map(page => ({ page, groups: trafficGroups(page) }));
+  const remaining = new Map(publicRows.map(row => [row.path, row]));
+  const observed = new Map();
+  for (const [index, item] of list(pages).entries()) {
+    const path = pageKey(item.path);
+    if (!catalog.has(path)) {
+      if (index < 15) observed.set(item.path, item);
+      continue;
+    }
+    // GA4の期間値は一覧と同じ集計を使い、元のURLごとに記録した関連情報も保持する。
+    const previous = observed.get(path);
+    if (!previous) {
+      observed.set(path, { ...item, ...remaining.get(path) });
+      remaining.delete(path);
+    } else {
+      for (const key of ['sources', 'queries', 'sections', 'changes']) {
+        previous[key] = [...list(previous[key]), ...list(item[key])];
+      }
+    }
+  }
+  const cards = [...observed.values(), ...remaining.values()].map(page => ({ page, groups: trafficGroups(page) }));
   const hasRelatedRecords = cards.some(({ groups }) => groups.some(([, , rows]) => rows.length));
   const unavailable = cards.length && !hasRelatedRecords
     ? '<p class="data-empty data-empty-group"><strong>各ページの関連記録</strong><span>流入元・検索語・本文の反応・期間中の編集記録の取得・記録済みの行がありません。</span></p>' : '';
   return `<section id="traffic" class="analytics-detail-panel"><h3>閲覧の増減と関連する情報</h3>
     <p class="muted">流入元・検索語・本文の反応をページごとに比較します。各集計の対象日と計測条件は異なります。因果関係は追加検証が必要です。</p>
-    ${cards.length ? `<div class="traffic-list">${cards.map(({ page, groups }) => trafficPageCard(page, groups, hasRelatedRecords, catalog)).join('')}</div>${unavailable}`
+    ${cards.length ? `<div class="traffic-list">${cards.map(({ page, groups }) => trafficPageCard(page, groups, hasRelatedRecords, catalog, scope)).join('')}</div>${unavailable}`
       : '<p class="data-empty">集計を待っています。</p>'}</section>`;
 }
 
@@ -357,11 +420,12 @@ function actions(recs, ai, notes, records = new Map(), review = () => '', operat
       operatorRecords.get(rec.id) ?? []) };
   });
   const visible = cards.filter(card => card.visible), waiting = cards.filter(card => card.waiting);
+  const waitingReviews = waiting.filter(card => card.control).length;
   const rest = cards.filter(card => !card.visible && !card.waiting);
   return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データに基づく優先順。SEO・AIOの改善判断は日次で実施し、週次の補足分析も参照できます。</p>
     ${visible.length ? `<div class="actions">${visible.map(card => card.html).join('')}</div>` : '<p>現在のデータから優先すべき施策はありません。</p>'}
     ${rest.length ? `<details class="more"><summary>ほかの施策 ${rest.length}件</summary><div class="actions">${rest.map(card => card.html).join('')}</div></details>` : ''}
-    ${waiting.length ? `<details class="more"${waiting.some(card => card.control) ? ' open' : ''}><summary>効果測定待ち ${waiting.length}件</summary><p class="muted">直近の更新の効果を測定している施策です。いま必要な対応はありません。優先順は全体の順位のまま表示します。</p><div class="actions">${waiting.map(card => card.html).join('')}</div></details>` : ''}${summary}</section>`;
+    ${waiting.length ? `<details class="more"><summary>効果測定待ち ${waiting.length}件${reviewBadge(waitingReviews)}</summary><p class="muted">直近の更新の効果を測定している施策です。いま必要な対応はありません。優先順は全体の順位のまま表示します。</p><div class="actions">${waiting.map(card => card.html).join('')}</div></details>` : ''}${summary}</section>`;
 }
 
 function audienceActions(recs, notes, records, review, operatorRecords) {
@@ -659,9 +723,9 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
     id: 'search',
     summary: officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
-      { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [improvementCycleSection(cycle)] },
+      { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [verificationBlock(snapshot, true, catalog), improvementCycleSection(cycle)] },
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
-        block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },
+        block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog, snapshot.insights) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },
       { id: 'search-status', title: '登録・公開状態', lead: '各ページが公開され、Googleに登録されているかを確かめます。', blocks: [searchVisibilitySection(visibility)] },
       { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '参考にしたページと自社のページを比べ、足りない情報を見つけます。', blocks: [topPagesSection(cycle.top_pages), rankingPagesSection(cycle.ranking_pages)] },
       { id: 'search-conditions', title: '終わっていない作業', lead: '次の確認へ引き継ぐ作業と、本人の操作が必要な作業です。', blocks: [openItemsSection(cycle)] },
@@ -675,7 +739,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
 // 同じ質問を続けていた、Web版のAI。
 const AI_WEB = ['chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode'];
 
-function aioPage(snapshot, aio, recs, cases) {
+function aioPage(snapshot, aio, recs, cases, catalog) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const connected = snapshot.configured.includes('Search Console');
   return discoveryPage({
@@ -684,7 +748,7 @@ function aioPage(snapshot, aio, recs, cases) {
     groups: [
       { id: 'aio-official', title: '公式集計', lead: '検索事業者が集計した、実際の利用者への表示と引用です。', blocks: [
         connected && scopes.generativeAi ? search(scopes.generativeAi, 'Google生成AI面（Search Console）', 'search-ai', 'Search Consoleから取得した、生成AI面での表示回数とクリック数です。') : null, bingAiSection(aio.bing_webmaster)] },
-      { id: 'aio-reasons', title: '出る・出ない理由と次の改善', lead: '確かめた事実から考えられる要因と、改善の取り組みです。', blocks: [searchFindingsSection(visibility.findings)] },
+      { id: 'aio-reasons', title: '出る・出ない理由と次の改善', lead: '確かめた事実から考えられる要因と、改善の取り組みです。', blocks: [verificationBlock(snapshot, false, catalog), searchFindingsSection(visibility.findings)] },
       { id: 'aio-presence', title: '過去の自動検索の記録', lead: `${STOPPED}までに、決めた質問をAIへ尋ねた記録です。今後は増えません。`, blocks: [
         lastResults(cycle, 'ai-last', AI_WEB, { title: '質問ごとの公式サイトの掲載', item: '質問', labels: { 'google-ai-mode': 'AIモード' } }), brandServiceSection(cycle.brand_service_review)] },
     ],
@@ -784,7 +848,7 @@ function improvementSection(items, recommendations = [], reviewControl = () => '
       ${row.detail ? `<p class="next-step"><strong>対応内容・判断理由</strong>${escape(row.detail)}</p>` : ''}
       <ol class="steps">${step('AIの提案', ai.decision ? 'good' : 'neutral', ai.reason)}${step('独立評価', review, ai.review_reason)}${step('実装・公開', publication(row) ? decision(row)[0] : 'neutral', publication(row) ? `${publication(row).label}${publicDate ? ` ${publicDate}` : ''}` : '対応未実施')}${step('効果測定', publicDate ? measured : 'neutral', effect ? publicDate ? '' : '参考観測・公開確認待ち' : nextCheck(row))}</ol>
       ${effectParagraph(effect, publicDate)}
-      ${after.length ? `<details class="table-view" open><summary>具体的な変更内容（変更後・変更前）</summary>${row.place ? `<p class="muted">変えた箇所 <code>${escape(row.place)}</code>（この1文だけ）</p>` : ''}<h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}${reviewControl('improvements', improvementKey(row), target)}</article>`;
+      ${after.length ? `<details class="table-view"><summary>具体的な変更内容（変更後・変更前）</summary>${row.place ? `<p class="muted">変えた箇所 <code>${escape(row.place)}</code>（この1文だけ）</p>` : ''}<h4>変更後</h4>${changedText(after)}<h4>変更前</h4>${before.length ? changedText(before) : '<p class="muted">記録なし</p>'}</details>` : ''}${reviewControl('improvements', improvementKey(row), target)}</article>`;
   }).join('');
   return `<section id="improvements"><h2>自動改善の判断と実行記録</h2><p class="muted">施策を実施したか、保留・見送りになった理由、検査結果、公開確認とその後の効果を記録します。効果の比較は公開後の同条件の観測で行います。</p>${cards || '<p class="muted">改善の記録はまだありません。</p>'}</section>`;
 }
@@ -938,13 +1002,13 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'trend': body = trendPage(trend, params); break;
     case 'traffic':
       body = `<nav class="admin-quicklinks" aria-label="閲覧分析の内容"><a href="#traffic-overview">直近7日の増減</a>${additional.hourlyTraffic ? '<a href="#hourly-traffic">ページ閲覧速報（暫定）</a>' : ''}${gaScope || publicRows.length ? '<a href="#traffic-details">ページ・流入の詳しい記録</a>' : ''}</nav>` + trafficOverview(gaScope, catalog) + (additional.hourlyTraffic ? renderHourlyTraffic(additional.hourlyTraffic, catalog) : '') + (gaScope || publicRows.length ? `<section id="traffic-details" class="traffic-details"><h2>ページ・流入の詳しい記録</h2>
-        <details class="more analytics-disclosure" open><summary>ページ別の変化と関連情報を見る</summary>${traffic(gaScope ? snapshot.traffic ?? [] : [], publicRows, catalog)}</details>
+        <details class="more analytics-disclosure"><summary>ページ別の変化と関連情報を見る</summary>${traffic(gaScope ? snapshot.traffic ?? [] : [], publicRows, catalog, gaScope)}</details>
         ${gaScope ? `<details class="more analytics-disclosure"><summary>Google Analyticsの集計表を見る</summary>${ga(gaScope)}</details>` : ''}</section>` : '');
       break;
     case 'reach': body = renderReachSummary(cases, snapshot); break;
     case 'destinations': body = destinationsPage(scopes.ga4, catalog); break;
     case 'search': body = searchPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog); break;
-    case 'aio': body = aioPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases); break;
+    case 'aio': body = aioPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog); break;
     case 'audience': body = visitorDetails(insights.audience, catalog, params) + snsReaction(gaScope) + audienceBreakdown(gaScope) + trendPage(trend, params, 'audience', review) + audienceActions(recs, notes, records, review, operatorRecords); break;
     case 'contacts': body = renderContactPage(contacts, review, cases) + (contacts?.view==='contacts' && contacts.connected && !contacts.error ? renderCaseSummary(cases, { compact: true }) : '') + (contacts?.view==='contact_detail'?renderCasePanel(cases):''); break;
     case 'people': body = renderPeoplePage(contacts, review); break;

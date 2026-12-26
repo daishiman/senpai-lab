@@ -4,7 +4,22 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { makeRss, makeSitemap, readArticleEntries } from './search-feeds.mjs'
+import { makeRss, makeSitemap, readArticleEntries, readPageDescription } from './search-feeds.mjs'
+
+test('公開ページの説明を1行で読み取り、欠落・空・重複を検出する', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'senpai-page-description-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dir = pathToFileURL(`${root}/`)
+  await mkdir(join(root, 'new'))
+  const meta = content => `<meta name="description" content="${content}">`
+  const write = head => writeFile(join(root, 'new/index.html'), `<head>${head}</head><main><p>本文</p></main>`)
+  await write(meta('相談 &amp; 研修の\n  ご案内'))
+  assert.equal(await readPageDescription(dir, '/new/'), '相談 & 研修の ご案内')
+  for (const head of ['', meta(' '), meta('一つ目') + meta('二つ目')]) {
+    await write(head)
+    await assert.rejects(readPageDescription(dir, '/new/'), /公開ページの説明/)
+  }
+})
 
 test('公開記事だけをRSSに出し、公開日・更新日のある記事だけをサイトマップに記録する', async t => {
   const root = await mkdtemp(join(tmpdir(), 'senpai-search-feeds-'))

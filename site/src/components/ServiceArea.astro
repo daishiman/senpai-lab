@@ -45,5 +45,12 @@ const { headingLevel: Heading = 'h3' } = Astro.props
     .area-steps > li { grid-template-columns: minmax(0, 1fr); align-content: start; gap: .6rem; padding: 1.2rem; }
     .area-steps > li + li { border-top: 0; border-left: 1px solid var(--border); }
     .area-reach { margin-left: -.95rem; }
+    /* 地域名が2段に折り返しても、列ごとの説明を同じ行から読めるようにする。 */
+    @supports (grid-template-rows: subgrid) {
+      .area-steps > li { grid-row: span 4; grid-template-rows: subgrid; }
+      .area-copy { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: .25rem; }
+      .area-places { align-content: start; margin-top: 0; }
+      .area-copy > p { margin-top: 0; }
+    }
   }
 </style>

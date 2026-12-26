@@ -41,11 +41,12 @@ BODIES = {
 
 def page_html(route, origin):
     title = f"ページ{route}"
-    head = [f"<title>{title}</title>", '<meta name="description" content="説明">']
+    description = "説明" if route == "/articles/a/" else f"説明{route}"
+    head = [f"<title>{title}</title>", f'<meta name="description" content="{description}">']
     if origin:
         head.append(f'<link rel="canonical" href="{origin}{route}">')
         head.append(f'<link rel="alternate" type="application/rss+xml" href="{origin}/rss.xml">')
-        for key, value in (("og:url", origin + route), ("og:title", title), ("og:description", "説明"),
+        for key, value in (("og:url", origin + route), ("og:title", title), ("og:description", description),
                            ("og:locale", "ja_JP"), ("og:image", origin + "/og.png"),
                            ("og:image:alt", "画像"), ("og:image:width", "1200"), ("og:image:height", "630")):
             head.append(f'<meta property="{key}" content="{value}">')
@@ -60,6 +61,8 @@ def page_html(route, origin):
                 {"position": 2, "item": origin + "/articles/"},
                 {"position": 3, "item": origin + route},
             ]})
+        if not entities:
+            entities.append({"@type": "WebPage", "url": origin + route, "description": description})
         head.extend(f'<script type="application/ld+json">{json.dumps(e)}</script>' for e in entities)
     else:
         head.append('<meta name="robots" content="noindex, nofollow">')
@@ -105,6 +108,11 @@ class PublicCheckFixture(unittest.TestCase):
         temp = TemporaryDirectory(prefix="aio-public-check-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        self.overrides = self.root / "seo-overrides.json"
+        self.overrides.write_text("{}", encoding="utf-8")
+        patcher = patch.object(check, "SEO_OVERRIDES", self.overrides)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         catalog = self.root / "interest.json"
         catalog.write_text(json.dumps(CATALOG), encoding="utf-8")
         patcher = patch.object(check, "INTEREST_CATALOG", catalog)
@@ -171,7 +179,7 @@ class PublicCheckVerifyTest(PublicCheckFixture):
             ("/articles/a/", '"itemListElement": [', '"itemListElement": ["bad", ', "パンくずリストの階層"),
             ("/articles/a/", '<a href="/articles/">記事一覧</a>', "", "パンくずリストの順番とページ内のリンク"),
             ("/", "<h1>見出し</h1>", "<h1>見出し</h1><h1>二つ目</h1>", "タイトル・主見出し・ページ説明"),
-            ("/", '<meta name="description" content="説明">', "", "タイトル・主見出し・ページ説明"),
+            ("/", '<meta name="description" content="説明/">', "", "タイトル・主見出し・ページ説明"),
             ("/articles/a/", "</section>", '</section><p id="part"></p>', "IDが重複しています。part"),
             ("/", '<a href="/articles/a/#part" data-interest-link="header_contact">',
              '<button data-interest-link="header_contact">', "計測リンクの識別子またはリンク先"),
@@ -236,6 +244,36 @@ class PublicCheckVerifyTest(PublicCheckFixture):
         self.assertIn("robots.txtのサイトマップ指定が公開モードと一致していません。", failures)
         failures, _ = self.run_verify(None, sitemap=f"<urlset><url><loc>{ORIGIN}/</loc></url></urlset>")
         self.assertIn("サイトマップのURLと静的HTMLの出力が一致していません。", failures)
+
+
+@patch.object(check, "policy_routes", return_value=set())
+class PublicMetadataTest(PublicCheckFixture):
+    def test_extra_page_metadata(self, _policies):
+        self.overrides.write_text('{"/extra/": {}, "/unknown/": {}}', encoding="utf-8")
+        html = page_html("/", ORIGIN) + "<svg><title>図</title></svg>"
+        issues, _ = self.run_verify(ORIGIN, pages={"/extra/": html})
+        self.assertIn("ページのタイトルが重複しています。ページ/", issues)
+        self.assertIn("ページの説明（meta description）が重複しています。説明/", issues)
+        self.assertEqual(check.Page(html).titles, ["ページ/"])
+        self.assertEqual([issue for issue in issues if "seo-overrides" in issue],
+                         ["seo-overrides.jsonに未知のパスがあります。/unknown/"])
+        for empty in ("<title>　</title>", '<meta name="description" content=" ">'):
+            head = '<meta name="description" content="別">' if empty.startswith("<title") else "<title>別</title>"
+            issues, _ = self.run_verify(ORIGIN, pages={"/extra/": head + empty + "<h1>見出し</h1>"})
+            self.assertIn("/extra/ タイトル・主見出し・ページ説明を各1件設定してください。", issues)
+
+    def test_measurement_on_every_page(self, _policies):
+        tag = '<details data-analytics="G-TEST"></details>'
+        pages = {route: page_html(route, ORIGIN) + tag for route in BODIES}
+        for markup in (tag, "", tag * 2, tag.replace("G-TEST", "G-OTHER"), tag + tag.replace("G-TEST", "G-OTHER")):
+            with self.subTest(markup=markup):
+                pages["/extra/"] = page_html("/", ORIGIN) + markup
+                build_site(self.dist, ORIGIN, pages=pages)
+                issues, _ = check.verify(self.dist, ORIGIN, measurement_id="G-TEST")
+                self.assertEqual([issue.split()[0] for issue in issues if "GA4" in issue],
+                                 [] if markup == tag else ["/extra/"])
+        issues, _ = check.verify(self.dist, None, measurement_id="G-TEST")
+        self.assertFalse(any("GA4" in issue for issue in issues))
 
 
 class PublicCheckHelpersTest(unittest.TestCase):
@@ -328,6 +366,22 @@ class PublicCheckEntryTest(PublicCheckFixture):
         self.assertEqual(raised.exception.code, 0)
         self.assertIn("--origin", out.getvalue())
 
+
+    def test_measurement_cli(self):
+        with patch.object(check, "os") as system, patch.object(check, "required_routes", return_value={"/"}), \
+                patch.object(check, "verify", return_value=([], 1)) as verify:
+            system.getenv.return_value = "G-ENV"
+            self.assertEqual(self.call_main("--measurement-id", "G-TEST")[0], 0)
+            self.assertIsNone(verify.call_args.kwargs["measurement_id"])
+            self.assertEqual(self.call_main("--origin", ORIGIN, "--ga4-measurement-id", "G-TEST")[0], 0)
+            self.assertEqual(verify.call_args.kwargs["measurement_id"], "G-TEST")
+            system.getenv.assert_not_called()
+            self.assertEqual(self.call_main("--origin", ORIGIN)[0], 0)
+            system.getenv.assert_called_once_with("GA4_MEASUREMENT_ID")
+            self.assertEqual(verify.call_args.kwargs["measurement_id"], "G-ENV")
+            system.getenv.return_value = None
+            self.assertEqual(self.call_main("--origin", ORIGIN)[0], 0)
+            self.assertIsNone(verify.call_args.kwargs["measurement_id"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -67,6 +67,30 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result['collection']['excluded_days'], ['2026-12-22'])
 
     @patch('admin_analytics.urlopen')
+    def test_syncs_terms_and_observation_decisions_without_raw_answers(self, opened):
+        self.save_config()
+        self.analysis['scopes']['queries'] = dict(self.analysis['scopes']['overall'], current={'/': {'相談': [55, 1]}})
+        row = {'scope': 'web', 'provider': 'bing', 'path': '/', 'id': 'W1', 'state': 'listed',
+               'dates': ['2026-12-21', '2026-12-20'], 'answer': '非公開回答', 'condition': '内部の指紋'}
+        insights = {'origin': self.settings['origin'], 'trend': {}, 'search_memory': {
+            'as_of': '2026-12-21', 'active': [dict(row, placement='target', shared_hosts=2)], 'review': [dict(row, state='unknown')],
+            'api_comparison': [{'profile': 'test', 'provider':'google', 'paired': 3, 'urls':['非公開回答']}],
+            'missing_by_scope': {'web': 4}, 'internal': '非公開回答'}}
+        opened.return_value.__enter__.return_value = io.StringIO('{"success":true}')
+        self.assertTrue(self.run_sync(insights=insights))
+        snapshot = json.loads(opened.call_args.args[0].data)
+        self.assertEqual(snapshot['scopes']['queries']['current']['/']['相談'], [55, 1])
+        memory = snapshot['insights']['search_memory']
+        self.assertEqual(memory['active'][0]['state'], 'listed')
+        self.assertEqual(memory['review'][0]['state'], 'unknown')
+        self.assertEqual(memory['active'][0]['shared_hosts'], 2)
+        self.assertEqual(memory['active'][0]['placement'], 'target')
+        self.assertEqual(memory['api_comparison'][0], {'profile':'test','provider':'google','paired':3})
+        self.assertEqual(memory['missing_by_scope'], {'web': 4})
+        self.assertNotIn('非公開回答', str(snapshot))
+        self.assertNotIn('内部の指紋', str(snapshot))
+
+    @patch('admin_analytics.urlopen')
     def test_excluded_reference_is_synced_with_only_contract_fields(self, opened):
         self.save_config()
         reference = {'start': '2026-12-09', 'end': '2026-12-22', 'days': ['2026-12-22'],

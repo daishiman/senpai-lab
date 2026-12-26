@@ -436,3 +436,99 @@ test('本人ヒアリングと、検索を進めるための操作を二重に�
   input.insights.aio.cycle.open_items = { open: [] };
   assert.match(part(main(page(input, 'overview')), 'latest-results'), /本人の操作<\/dt><dd>必要な操作はありません/);
 });
+
+test('通常検索とAI引用の再確認を分け、欠測・更新直後・単発の結果を改善根拠にしない', () => {
+  const input = full();
+  const cycle = input.insights.aio.cycle;
+  const path = '/services/';
+  cycle.plan = { web_queries: [{ id: 'W1', text: '検索語<確認>', path }], questions: [{ id: 'Q1', text: '生成AIへの質問', path }] };
+  const row = { scope: 'web', id: 'W1', provider: 'bing', path, dates: ['2026-12-22','2026-12-21'] };
+  const memory = input.insights.search_memory = {
+    as_of: cycle.date, search_end: input.scopes.overall.end,
+    active: [{ ...row, state: 'listed' }, { ...row, scope: 'ai', provider: 'gemini-web', id: 'Q1', state: 'absent' }],
+    review: ['unknown','changed','waiting','single'].map(state => ({ ...row, state })),
+    missing_by_scope: { web: 501, ai: 302 }, missing_periods: [],
+    pages: [{path: '/new/', indexed: false, ga4: 'unseen'}, {path: '/', indexed: true, ga4: 'incomplete'}],
+    metrics: [{ scope: 'overall', path, previous: [100, 3], current: [100, 5] }],
+  };
+  input.scopes.overall.missing = [];
+  input.scopes.overall.previous_missing = [];
+  const summary = part(page(input,'search'), 'search-summary');
+  assert.match(summary, /href="#search-queries"/);
+  assert.match(summary, /href="#search-verification"/);
+  assert.match(part(page(input,'aio'), 'aio-summary'), /href="#aio-verification"/);
+  const search = part(page(input,'search'), 'search-verification');
+  assert.match(search, /検索語&lt;確認&gt;/);
+  assert.match(search, /両日とも確認 1件/);
+  assert.match(search, /再確認待ち 4件/);
+  assert.match(search, /501件/);
+  assert.match(search, /閲覧行なし/);
+  assert.match(search, /集計不足/);
+  assert.match(search, /URL検査と内部リンク/);
+  cycle.search_stopped_on = '2026-12-26';
+  const archived = part(page(input, 'search'), 'search-verification');
+  assert.match(archived, /画面の自動検索は2026-12-26に停止/);
+  assert.match(archived, /公開ページの登録と閲覧/);
+  assert.doesNotMatch(archived, /再確認待ち|検索語&lt;確認&gt;/);
+  delete cycle.search_stopped_on;
+  assert.match(search, /3% → 5%/);
+  assert.doesNotMatch(search, /生成AIへの質問|302件/);
+  const ai = part(page(input,'aio'), 'aio-verification');
+  assert.match(ai, /生成AIへの質問/);
+  assert.match(ai, /両日とも取得範囲で未確認 1件/);
+  assert.match(ai, /302件/);
+  assert.doesNotMatch(ai, /3% → 5%|検索語&lt;確認&gt;/);
+  input.scopes.overall.previous_missing = ['2026-12-12'];
+  assert.match(part(page(input, 'search'), 'search-verification'), /ページ比較を保留/);
+  input.scopes.overall.previous_missing = [];
+  memory.active.push({ ...row, state: 'absent', placement: 'other', shared_hosts: 2 });
+  memory.review.push({ ...row, state: 'changed', placement: 'target', previous_placement: 'outside' });
+  memory.api_comparison = [{profile: 'pilot', provider: 'google', paired: 2, google_only: 1, target_same: 1}];
+  const gaps = part(page(input,'search'), 'search-verification');
+  assert.match(gaps, /自社の別ページのみ/);
+  assert.match(gaps, /共通の外部サイト 2件/);
+  assert.match(gaps, /取得範囲に自社なし → 対象ページあり/);
+  assert.match(gaps, /検索APIとGoogle検索画面の照合/);
+  assert.doesNotMatch(part(page(input,'aio'), 'aio-verification'), /共通の外部サイト|検索APIとGoogle/);
+  memory.search_end = '2026-12-11';
+  assert.match(part(page(input,'search'), 'search-verification'), /ページ比較を保留/);
+  memory.as_of = '2026-11-01';
+  assert.match(part(page(input,'aio'), 'aio-verification'), /基準日/);
+  delete input.insights.search_memory;
+  assert.doesNotMatch(page(input, 'search'), /id="search-verification"/);
+});
+
+test('検索語の上位50件以降も含め、施策・前期比は同じ語句とページの一致した集計に限る', () => {
+  const input = full();
+  const terms = input.scopes.queries;
+  const path = '/services/';
+  const query = '説明<提案>';
+  const id = 'query-00000001';
+  terms.current = { [path]: { [query]: [100, 1], ...Object.fromEntries(Array.from({length: 51}, (_, i) => ['質問' + i, [20, 2]])) } };
+  terms.previous = { [path]: { [query]: [120, 6] } };
+  input.insights.aio.cycle.plan.web_queries = [{text:query,path:'/services'}, {text:'質問0',path:'/faq/'}];
+  terms.missing = terms.previous_missing = [];
+  input.insights.end = terms.end;
+  input.insights.acquisition = { queries: [{ query, path, impressions: 100, clicks: 1, recommendation_id: id }] };
+  input.insights.recommendations.push({ id, title: query, why: '改善理由', metric: '検索語のクリック率' });
+  const queries = () => part(page(input, 'search'), 'search-queries');
+  assert.match(queries(), /ほかの検索語と訪問先 2件/);
+  assert.match(queries(), /説明&lt;提案&gt;/);
+  assert.match(queries(), /action-query-00000001/);
+  assert.match(queries(), /予定ページと一致/);
+  assert.match(queries(), /予定先を確認/);
+  assert.match(queries(), /同じ語句なし/);
+  assert.match(queries(), /5%/);
+  assert.doesNotMatch(queries(), /説明<提案>/);
+  terms.current[path][query][1] = 2;
+  assert.doesNotMatch(queries(), /action-query/);
+  terms.current[path][query][1] = 1;
+  terms.missing = ['2026-12-13'];
+  assert.doesNotMatch(queries(), /action-query|5%/);
+  assert.match(queries(), /保留/);
+  assert.match(queries(), /2026-12-13/);
+  terms.missing = [];
+  terms.previous_missing = ['2026-12-10'];
+  assert.match(queries(), /前期比は集計待ち/);
+  assert.doesNotMatch(queries(), /action-query|5%/);
+});

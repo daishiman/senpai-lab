@@ -32,6 +32,10 @@ export interface FaqGroup {
   questions: Array<{
     id: string
     question: string
+    // FAQ一覧だけに使う、個々の質問に即した検索の手がかり。
+    // 次に役立つ質問が明確なときだけ指定。その他の候補は自動で選ぶ。
+    nextIds?: readonly string[]
+    searchTerms?: string[]
     // 冒頭は質問に直接答える短い文。理由や具体例、条件は後続の短い文やpointsで補う。
     answer: string
     points?: string[]
@@ -52,8 +56,7 @@ const curatedFaqGroups = {
       {
         id: 'choose-service',
         question: 'AIで業務効率化を進めたいとき、どのサービスを選べばよいですか？',
-        answer: `既存のAI・アプリや業務手順の見直しで改善を進めたい場合は${adoption.title}です。業務に合わせたシステム・アプリや自動化の仕組みを開発するなら${workflow.title}が適しています。社員や担当者が自分の仕事でAIを使う方法を学ぶなら${training.title}です。迷っている段階でもご相談いただけます。`,
-        example: "業務自動化では会議終了や指定時刻をきっかけに、情報整理、関係者への連絡、次の作業・予定登録までをつなげます。",
+        answer: `メールの受信などをきっかけに動く仕組みの開発は${workflow.title}、導入したAIが現場に定着しない場合の手順や設定の見直しは${adoption.title}にご相談ください。担当者が自分の仕事で疑問に思ったことを質問したい場合は${training.title}があります。迷うときは、困っている仕事を一つお聞かせください。`,
         sourceContext: '交流会で、研修・仕組みづくり・アプリ開発などの支援内容を紹介しました。',
         references: ['youtube-event'],
       },
@@ -89,13 +92,12 @@ const curatedFaqGroups = {
       {
         id: 'combining-services',
         question: 'AI業務自動化支援とAI導入・業務改善支援の違いは何ですか？',
-        answer: `${workflow.title}では、${workflow.guideDescription} ${adoption.title}では、${adoption.guideDescription} 既存ツールの標準機能による自動化も導入・業務改善支援の対象です。個別開発と既存ツールの導入支援の両方が必要な場合は、支援範囲・費用を相談して決めます。必要に応じて研修も組み合わせてご相談いただけます。`,
+        answer: `独自の開発は${workflow.title}、既存機能や手順の見直しは${adoption.title}です。両方が必要なときは範囲と費用を相談して決めます。`,
         points: [
-          `AI導入・業務改善支援で得られるものは、${adoption.comparison?.outcome ?? adoption.agreement.deliverables}`,
-          `AI業務自動化支援で得られるものは、${workflow.comparison?.outcome ?? workflow.agreement.deliverables}`,
-          "社員のAI活用方法を学びたい場合は、使い方相談・研修をご利用いただけます。",
+          `${workflow.title}では、${workflow.guideDescription}`,
+          `${adoption.title}では、${adoption.guideDescription}標準機能でできる自動化も対象です。`,
         ],
-        example: "例えば日報なら、導入・業務改善支援で既存のフォーム・表、記入項目や確認手順を見直します。業務自動化支援では専用の日報アプリや、作成・承認・共有を自動でつなぐ機能を開発します。研修では社員がAIの使い方を学びます。",
+        example: '日報なら、導入・業務改善支援では今のフォームの入力欄と提出手順を見直します。業務自動化支援では、日報の下書きを作り、上司が承認すると日報を共有し、確定した翌日の予定を登録する仕組みを開発します。',
         sourceContext: '動画では、目的や課題を先に整理し、今あるツールを活用するか新しい仕組みを導入するかを考える進め方を紹介しています。日報は支援を選ぶときの例です。',
         references: ['youtube-existing-or-new', 'youtube-consultation-options', 'youtube-event', 'youtube-training'],
       },
@@ -118,10 +120,25 @@ const curatedFaqGroups = {
       },
       {
         id: 'adoption-price-and-duration',
+        searchTerms: ['最低利用期間', '契約は何ヶ月'],
         question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
         answer: `費用の目安は${adoptionPriceLabel}、最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}${adoption.agreement.duration}`,
         points: adoption.agreement.conditions,
         example: adoption.agreement.scopeNote,
+        references: [],
+      },
+      {
+        id: 'ai-not-used',
+        nextIds: ['measure-first-trial', 'fit-for-ai', 'combining-services'],
+        searchTerms: ['社内に定着しない', '使ってくれない', '活用が進まない', '使われない'],
+        question: 'AIを導入したのに社員が使わない場合も相談できますか？',
+        answer: 'はい。最近の仕事を一つ取り上げ、どこで以前の手順に戻ったのか、その理由を担当者に伺います。',
+        points: [
+          '入力が二度手間なら、今使っているフォームの記録をそのまま使えるかを調べます。',
+          '確認に時間がかかるなら、誰がどの項目を確かめるか決めます。',
+          '次に同じ作業をするとき、担当者が一人で進められたか、転記や手直しが減ったかを確かめます。負担が残れば設定や手順を調整します。',
+        ],
+        example: '例えば、メールのたびにAIへ本文を貼り付ける手間が残る場合、受信時に返信案を準備する方法も検討します。独自の連携機能が必要な場合は、業務自動化支援の範囲と費用を事前に相談して決めます。',
         references: [],
       },
       {
@@ -134,6 +151,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'choose-ai-plan',
+        searchTerms: ['有料版', '課金が必要', '無料プラン'],
         question: '業務でAIを試すときに有料プランは必要ですか？',
         answer: "個人ならまず無料枠で試し、企業では管理のしやすい有料のチーム向けプランをおすすめしています。必要な機能や利用上限、社内ルールに応じて選びます。",
         points: [
@@ -155,6 +173,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'no-ai-specialist',
+        searchTerms: ['AI担当者がいない', '専門部署がない'],
         question: '社内にAIに詳しい人がいない場合、誰が相談に参加するとよいですか？',
         answer: "普段その仕事をしている方が参加すると、具体的な流れを確認できます。",
         example: "別の方が出来上がった資料や結果を確認している場合は、その方が何を見ているかも材料になります。",
@@ -177,7 +196,17 @@ const curatedFaqGroups = {
     directoryTitle: 'AI業務自動化',
     questions: [
       {
+        id: 'inquiry-approval',
+        nextIds: ['try-a-prototype', 'requirements-before-building', 'daily-report-next-action'],
+        searchTerms: ['問い合わせ対応', 'メールの自動返信', '対応漏れ', '毎回指示する'],
+        question: '毎回AIに指示しなくても、問い合わせの返信案を用意できますか？',
+        answer: 'はい。連携に必要な機能と権限があれば、メールの受信やフォームの送信をきっかけに処理を始められます。',
+        example: '例えば、AIが返信案を作り、担当者が宛先・文面・日程を確認します。承認後に返信し、確定した日程を予定表に登録します。情報が足りないときは送信を保留し、未対応のまま期限が近づいたら担当者に知らせます。',
+        references: [],
+      },
+      {
         id: 'try-a-prototype',
+        searchTerms: ['試作', 'プロトタイプ', '導入前に試したい'],
         question: '本格的に作る前に、使えるか試せますか？',
         answer: "ご相談内容やご希望に合わせて、試作の必要性と実施範囲を調整します。試作を行う場合は、実際の担当者と結果を確認し、完成の基準をすり合わせます。",
         points: [
@@ -190,6 +219,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'skills-harness-plugins',
+        searchTerms: ['会議後の送信'],
         question: '会議が終わったら、議事録の送付や予定登録、リマインドまで自動化できますか？',
         answer: "必要な機能や権限があり、社内ルールに合う場合は自動化できます。Google Meetでは、文字起こしが利用可能になった時点を起点にできます。議事録の作成からメール送信、予定やタスク登録までをつなぎます。リマインドも含め、実現可能な範囲を個別に相談します。",
         points: [
@@ -202,6 +232,8 @@ const curatedFaqGroups = {
       },
       {
         id: 'minimum-service-period',
+        nextIds: ['included-workflow-support'],
+        searchTerms: ['最低契約期間', '最低利用期間', '契約は何ヶ月'],
         question: 'AI業務自動化支援の契約期間はどのくらいですか？',
         answer: `${workflowMinimumPeriod}${workflowAgreementDuration}`,
         sourceContext: '動画は実務で使いながら改善する理由と、数か月単位で調整するという考え方を紹介しています。現在の契約条件は上記の案内をご確認ください。',
@@ -216,6 +248,8 @@ const curatedFaqGroups = {
       },
       {
         id: 'included-workflow-support',
+        nextIds: ['minimum-service-period', 'requirements-before-building', 'try-a-prototype'],
+        searchTerms: ['業務自動化', 'AI業務自動化支援', '自動化の料金', '月々のサポート'],
         question: '月額料金には、どのような対応が含まれますか？',
         answer: `${workflowPriceLabel}設計・開発の支援範囲に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}構築後の調整・改善支援と、以下の対応が含まれます。`,
         points: workflow.agreement.conditions,
@@ -224,6 +258,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'requirements-before-building',
+        searchTerms: ['開発の事前準備', '要件が決まっていない'],
         question: '業務自動化やシステム・アプリ開発を相談する際に、何を伝えればよいですか？',
         answer: "最初は困っている仕事や目指す成果、ご希望を共有できる範囲でお聞かせください。契約後に業務の詳細を伺い、実行する範囲や人が判断する範囲、完了の基準などを一緒に具体化します。",
         points: [
@@ -236,6 +271,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'build-company-knowledge',
+        searchTerms: ['社内のノウハウ', '社内の知識を残したい'],
         question: '自社のナレッジを蓄積し、業務自動化に活用できますか？',
         answer: 'はい、自社のナレッジを業務自動化に活用できます。対象業務や連携する工程に応じて、実務で得た知見を蓄積します。AIが次の仕事で参照できる仕組みを構築します。',
         points: [
@@ -290,6 +326,8 @@ const curatedFaqGroups = {
     questions: [
       {
         id: 'training-company-cost-and-format',
+        nextIds: ['training-format', 'training-with-own-work', 'training-company-rules'],
+        searchTerms: ['社員研修', '社内研修', '生成AI研修', '法人研修', '研修料金'],
         question: '明石・神戸の企業が社員向けAI研修を依頼するときの料金と開催方法は？',
         answer: `料金は${priceUnitLabels[trainingPrice.unit]}${formatYen(trainingPrice.amount)}（税抜）からです。${trainingDeliveryNote}${training.agreement.estimate}${site.toolPolicy.usageFeeNote}`,
         sourceContext: '動画では、参加者の様子から疑問に気づき、その場で声をかけられることが対面研修の良さだとお話ししています。',
@@ -304,13 +342,16 @@ const curatedFaqGroups = {
       },
       {
         id: 'training-format',
+        nextIds: ['training-with-own-work', 'different-training-levels', 'training-company-rules'],
+        searchTerms: ['カリキュラム', '講座内容', '研修で学べること'],
         question: 'AI研修では決まった内容を学びますか？',
-        answer: "現在は固定カリキュラムを設けていません。担当業務やAIの経験により、必要な知識が異なるためです。各自の実務を進めながら、困りごとに合わせて質問・相談できます。",
+        answer: "固定のカリキュラムはありません。会社ごとに扱う資料や手順が違うため、参加者がそれぞれ自分の仕事を進めながら、困ったところで質問します。",
         sourceContext: '動画では、固定の研修内容から一人ひとりの仕事の相談へ切り替えた理由を話しています。',
         references: ['youtube-training-consultation-format'],
       },
       {
         id: 'group-training-rules',
+        searchTerms: ['途中退出', '遅刻', '早退'],
         question: '研修中の入退室や会話、参加時のルールはありますか？',
         answer: 'はい。研修時間中の入退室や会話には基本ルールがあります。各自が仕事に集中でき、質問や回答を共有できる場を目指します。開催前に企業のルールに合わせて協議します。',
         points: training.agreement.conditions,
@@ -319,6 +360,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'training-company-rules',
+        searchTerms: ['自社ルール', '社内規定に合わせたい'],
         question: '会社独自のルールに合わせて研修を開催できますか？',
         answer: 'はい、会社独自のルールに合わせて調整できます。利用できるAI、情報の取り扱い、入退室や会話などを事前に協議します。',
         references: ['youtube-company-rules'],
@@ -326,6 +368,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'training-with-own-work',
+        searchTerms: ['研修に仕事を持ち込みたい', '自社の実務'],
         question: '企業向けAI研修で、自社の仕事を題材にできますか？',
         answer: "はい。社員や業務担当者が普段の仕事を進めながら、AI活用で困っている場面を相談できます。",
         example: "例えば報告書なら、元の資料と必要な項目をAIに伝えます。下書きを確認し、提出先と次に行う作業へつなぐ方法も考えます。",
@@ -333,6 +376,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'interactive-training',
+        searchTerms: ['ハンズオン', '実際に操作', '自分で試す'],
         question: '研修は実演を見る形式ですか、自分でも操作しますか？',
         answer: "実演と参加者による操作を、質問に応じて使い分けます。",
         references: ['youtube-training-demo'],
@@ -347,6 +391,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'different-training-levels',
+        searchTerms: ['初心者', '未経験', '研修のレベル', '経験差'],
         question: '研修の参加者で、AIの使用経験に差がある場合はどう進めますか？',
         answer: "AIを使った経験や担当業務、知りたいことに合わせて、一人ひとりの質問を伺います。自分の疑問をその場で解決することを目指し、他の方への説明も自分の業務に置き換えて学べます。",
         references: ['youtube-training', 'youtube-training-peer-learning'],
@@ -378,12 +423,16 @@ const curatedFaqGroups = {
       },
       {
         id: 'hyogo-ai-participation',
+        nextIds: ['article-hyogo-next', 'activities-choose'],
+        searchTerms: ['初心者', '未経験'],
         question: 'AIを学び始めたばかりでも、明石のHyogo AI交流会に参加できますか？',
         answer: 'はい。AIを学び始めた方、仕事でAIを使う方、学生の方も歓迎しています。開催日や参加方法はHyogo AIのPeatixで確認できます。',
         references: ['peatix-hyogo-group'],
       },
       {
         id: 'event-feedback',
+        nextIds: ['article-hyogo-next', 'activities-choose'],
+        searchTerms: ['交流会の感想'],
         question: '明石のAI交流会で、参加者からどんな要望がありましたか？',
         answer: "実例トークをもっと長く聞きたいという要望が最も多くありました。相談できる時間や場所がほしいという声が続きました。",
         sourceContext: 'noteには12月6日に開いたAIイベントのアンケート結果が記録されています。',
@@ -398,6 +447,8 @@ const curatedFaqGroups = {
     questions: [
       {
         id: 'initial-consultation-cost',
+        nextIds: ['discuss-scope-and-cost', 'consultation-preparation', 'sensitive-materials'],
+        searchTerms: ['初回無料相談', '相談料', '無料相談', '初めの相談'],
         question: '初回相談に費用はかかりますか？',
         answer: `${site.contact.initialConsultation}具体的なご要望は、相談フォームからお知らせください。`,
         references: [],
@@ -405,6 +456,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'consultation-preparation',
+        searchTerms: ['初めての相談', '事前準備', '何から相談'],
         question: '相談したいことがまだ漠然としていても大丈夫ですか？',
         answer: 'はい。例えば毎週の報告書づくりなど、手間に感じる仕事を一つ挙げてください。1日の仕事の流れや、1か月の中で時間がかかる業務を伺い、見直す箇所を一緒に整理します。思いつく範囲でお話しいただければ大丈夫です。',
         sourceContext: '無料相談で最初に聞く内容と、相談前に準備しておくと話が進めやすい内容を動画で紹介しています。',
@@ -412,6 +464,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'consultation-in-person',
+        searchTerms: ['訪問相談'],
         question: '対面での相談を大切にしているのはなぜですか？',
         answer: '普段の作業を一緒に見ながら話すと、相談の前には思い浮かばなかった困りごとにも気づけるからです。',
         sourceContext: 'お店や会社を訪ねたとき、雑談をきっかけに、その場で働く方にも話を聞けた経験を動画で紹介しています。',
@@ -419,6 +472,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'sensitive-materials',
+        searchTerms: ['機密資料', '相談で資料は必須', '資料を見せたくない'],
         question: '普段の作業を説明するとき、社内資料を共有する必要はありますか？',
         answer: "初回相談では社内資料の共有は必須ではありません。作業の流れと困っている箇所を説明できれば十分です。",
         example: "具体例を用意する場合は、社内の共有ルールを確認し、個人名や取引先名を伏せたサンプルを使います。",
@@ -427,6 +481,7 @@ const curatedFaqGroups = {
       },
       {
         id: 'discuss-scope-and-cost',
+        searchTerms: ['相談で話すこと', '相談のときに伝えること'],
         question: '初回相談では、どんな内容を伝えればよいですか？',
         answer: "困っている仕事や目指す成果、ご希望の時期など、分かる範囲でお聞かせください。契約前に支援の方向性・費用をご案内し、契約後に業務の詳細を確認しながら必要な支援内容を具体化します。",
         points: [
@@ -531,6 +586,7 @@ const curatedFaqGroups = {
       },
       {
         id: "akashi-lab-beginner",
+        searchTerms: ['初心者', '未経験'],
         question: "AIを使った経験が浅くても参加できますか？",
         answer: "はい。AIの使い方で分からないことや試したいことを持ち寄れます。経験が異なる方の質問からも学べる形式です。",
         sourceContext: '勉強会での質問の様子と、直接顔を合わせると疑問を口にしやすいと感じた理由を、それぞれの動画で紹介しています。',
@@ -555,6 +611,7 @@ const curatedFaqGroups = {
       },
       {
         id: "akashi-lab-parent",
+        searchTerms: ['子どもと参加'],
         question: "親子で参加できる勉強会もありますか？",
         answer: "親子で参加する勉強会の開催実績があります。2026年10月17日には、親子で一つのゲームを作り、遊びながら改善する勉強会を開催しました。次回の開催日や参加条件はPeatixでご確認ください。",
         references: [
@@ -606,6 +663,7 @@ const curatedFaqGroups = {
       },
       {
         id: "practice-training-method",
+        searchTerms: ['生成AI研修', '社員研修'],
         question: "AI研修ではどのように実際の仕事を進めますか？",
         answer: "各自の仕事を進める時間を設け、必要なときにAI活用について質問・相談できる形式です。",
         references: [
@@ -722,6 +780,7 @@ const curatedFaqGroups = {
       },
       {
         id: "business-area",
+        searchTerms: ['遠方から相談', '県外から相談'],
         question: "明石以外からも相談できますか？",
         answer: `はい。${site.contact.meeting}`,
         sourceContext: '動画では、遠方の方とのオンラインでの打ち合わせにも触れています。',
@@ -847,6 +906,7 @@ const curatedFaqGroups = {
     questions: [
       {
         id: "news-event",
+        searchTerms: ['勉強会の日程', '次回の開催予定'],
         question: "勉強会や交流会の開催予定はどこで確認できますか？",
         answer: "明石AIラボ・Hyogo AIの参加案内に掲載される最新の開催情報をご覧ください。",
         references: [
@@ -856,6 +916,7 @@ const curatedFaqGroups = {
       },
       {
         id: "news-follow",
+        searchTerms: ['最新の発信', '新着動画'],
         question: "新しい動画や記事を確認したいときは？",
         answer: "YouTube・noteの発信ページに新着投稿をまとめています。",
         references: [],
@@ -899,6 +960,7 @@ const curatedFaqGroups = {
       },
       {
         id: "policy-ai-review",
+        searchTerms: ['成果物の確認者', '誰がチェック'],
         question: "AIで作った成果物は誰が確認しますか？",
         answer: "人が確認する手順を設けます。元の資料との違い、数字・固有名詞・抜けている項目を照合します。",
         sourceContext: "noteでは、人が成果物を確認する工程が必要だという考え方を紹介しています。動画では、目指す成果の具体的なイメージを持ち、評価基準と照らして確かめる方法を話しています。",
@@ -919,6 +981,7 @@ const curatedFaqGroups = {
       },
       {
         id: "privacy-request",
+        searchTerms: ['個人情報の問い合わせ'],
         question: "個人情報の取り扱いについて質問したい場合は？",
         answer: "情報の開示・訂正・削除などのご希望は、相談窓口からご連絡ください。内容に応じて本人確認方法をご案内します。",
         references: [],
@@ -957,6 +1020,7 @@ const curatedFaqGroups = {
     questions: [
       {
         id: 'security-incident-contact',
+        searchTerms: ['事故の連絡先'],
         question: '情報の漏えいやセキュリティ上の問題に気づいた場合は？',
         answer: '相談窓口へご連絡ください。状況を確認し、影響に応じて被害の拡大防止など必要な対応に取り組みます。法令や契約に従って必要な報告を行います。',
         references: [],
@@ -971,6 +1035,7 @@ const curatedFaqGroups = {
     questions: [
       {
         id: 'site-terms-citation',
+        searchTerms: ['リンクを貼りたい'],
         question: 'サイトの記事を引用したり、リンクを紹介したりできますか？',
         answer: '法律で認められる引用や当サイトへの通常のリンクは可能です。SenpAI Labが権利を持つ記事や教材の転載・配布などで許諾が必要な場合は、事前に運営者であるSenpAI Labの許諾を得てください。第三者の著作物については、許諾が必要な場合にその権利者の許諾を得てください。',
         references: [],
@@ -1218,6 +1283,10 @@ const publishedArticleQuestions: Record<string, { question: string; sourceIds: s
     question: 'この読みものの考え方を自分の仕事でどう生かせますか？',
     sourceIds: ['weekly-note--ishida_man-n-n11128a20875b', 'weekly-youtube-_CsuidzNBHA'],
   },
+}
+
+for (const slug of Object.keys(publishedArticleQuestions)) {
+  if (!articles.some(article => article.slug === slug)) throw new Error(`掲載済みの質問に対応する記事が見つかりません: ${slug}`)
 }
 
 export const faqGroups: Record<string, FaqGroup> = { ...curatedFaqGroups }

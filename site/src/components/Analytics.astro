@@ -25,6 +25,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
 </details>
 
 <script>
+  import { questionId } from '../lib/faq-anchor'
   import { createInterestRecorder, safeInterestDestination } from '../lib/interest'
   import interestCatalog from '../data/interest.json'
   import { contentViewportInsets } from '../lib/viewport'
@@ -282,6 +283,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
       }
 
       const target = new URL(link.href)
+      const linkedQuestion = target.origin === location.origin && questionId(target.hash)
       const faqId = link.closest<HTMLElement>('[data-faq-id]')?.dataset.faqId
       const channel = publicationChannel(link)
       if (link.dataset.contactChannel) {
@@ -295,8 +297,8 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
         }
       } else if (target.origin === location.origin && target.pathname === '/contact/' && location.pathname !== '/contact/') {
         gtag('event', 'contact_guide_click')
-      } else if (target.origin === location.origin && /^#faq-[a-z0-9-]+$/.test(target.hash)) {
-        gtag('event', 'faq_select', { faq_id: target.hash.slice(5), destination_path: target.pathname })
+      } else if (linkedQuestion) {
+        gtag('event', 'faq_select', { faq_id: linkedQuestion, destination_path: target.pathname })
       } else if (faqId && link.dataset.sourceId) {
         gtag('event', 'faq_source_click', { faq_id: faqId, source_id: link.dataset.sourceId })
       }

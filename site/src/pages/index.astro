@@ -16,13 +16,20 @@ import ServiceArea from '../components/ServiceArea.astro'
 import SectionCount from '../components/SectionCount.astro'
 import ServiceGuide from '../components/ServiceGuide.astro'
 import ServicePriceBrief from '../components/ServicePriceBrief.astro'
-import { challengePath, hyogoAiLabel, workPath } from '../data/works'
+import { sentenceSegments } from '../lib/phrase-text'
+import { challengePath, hyogoAiLabel, workById, workPath } from '../data/works'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
 import { aboutPages, canonicalUrl, mainService, pageOverrides, person, servicePath, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const configuredCta = pageOverrides['/']?.cta
 const consultationCta = configuredCta?.includes(site.contact.label) ? `${configuredCta}（Googleフォーム）` : 'Googleフォームで無料相談'
+const homeCases = [
+  'dispatch-sheet-digitization',
+  'ai-adoption-design-practice',
+  'ai-evaluation-practice',
+  'minutes-adoption',
+].map(workById)
 const homeSections = [
   { href: '#services', label: '支援内容', interest: 'home_outline_services' },
   { href: '#efficiency-practice', label: '実績・実践例' },
@@ -53,8 +60,12 @@ const entity = {
       <div class="hero-copy">
         <p class="hero-label">人材不足・時間不足から仕事の仕組みを見直す</p>
         <MotionHeading as="h1" motion="stagger"><span class="motion-phrase">明石・兵庫の</span><span class="motion-phrase">AI業務効率化支援</span></MotionHeading>
-        <p class="hero-offering"><PhraseText text="業務自動化・AI導入・社員向けAI研修" /></p>
-        <p class="hero-summary"><PhraseText text="明石を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の企業の業務改善を支援します。その他の地域からもオンラインでご相談いただけます。" /></p>
+        <p class="hero-offering"><PhraseText text="業務の自動化と、導入したAIの定着支援" /></p>
+        <p class="hero-example"><PhraseText text="日程調整の例では、メールが届くとAIが返信案を作ります。担当者が宛先・文面・日程を承認すると、返信と予定の登録まで自動で進みます。" /></p>
+        <div class="hero-summary">
+          <p><strong>対応地域</strong><PhraseText text="明石・神戸・加古川・姫路など兵庫県内と大阪市周辺" /></p>
+          <p><strong>オンライン</strong>全国からご相談いただけます</p>
+        </div>
         <div class="hero-actions">
           <FormConsultationLink label={consultationCta} interest="home_form" />
           <div class="hero-secondary">
@@ -84,7 +95,7 @@ const entity = {
           <MotionHeading as="h2" motion="reveal" id="services-title">業務の困りごとから支援を探す</MotionHeading>
           <p class="section-count"><SectionCount count={servicesInDisplayOrder.length} />つの支援</p>
         </div>
-        <p class="subtle"><PhraseText text="既存ツールや業務手順を見直す支援、独自の仕組みを開発する支援、社員向けAI研修から選べます。現場や部署ごとに届く日報の集計、紙からExcelへの転記、見積書づくりなど、多くの社員が毎日のように行う仕事から見直せます。" /></p>
+        <p class="subtle"><PhraseText text="日報の集計、紙からExcelへの転記、見積書づくりなど、毎日の仕事で時間がかかる作業からご相談ください。AIを導入しても二重入力や確認待ちが続くときは、以前の手順に戻る理由を担当者と一緒に探ります。" /></p>
         <ServiceGuide />
       </div>
       <ul class="service-links" data-motion-line>
@@ -114,26 +125,13 @@ const entity = {
         <p><PhraseText text="実際の仕事で使う資料や手順をもとに、AIを使う範囲、人が確認する部分、次の仕事への引き継ぎを一緒に整理します。" /></p>
       </div>
       <ul class="efficiency-cases">
-        <li>
-          <p class="case-kind">企業への支援事例</p>
-          <h3><SiteLink class="text-link" href={workPath('minutes-adoption')}>企業での議事録作成支援 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-          <p>企業の既存の仕組みに合わせて議事録作成用のプロンプトと作成手順を整え、導入先から作業時間を削減できたとの報告を受けました。</p>
-        </li>
-        <li>
-          <p class="case-kind">企業への支援事例</p>
-          <h3><SiteLink class="text-link" href={workPath('dispatch-sheet-digitization')}>運送会社の配車表データ化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-          <p>手書きの配車表をスマートフォンで撮影し、専用システムへの入力に使うデータへ変換するツールを開発しました。</p>
-        </li>
-        <li>
-          <p class="case-kind">自社の実践例</p>
-          <h3><SiteLink class="text-link" href={workPath('minutes-workflow-practice')}>議事録作成から共有までの自動化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-          <p>自身の業務でGoogle Meetから議事録を作成し、Slackへの共有までつなぐ仕組みを構築・運用しました。</p>
-        </li>
-        <li>
-          <p class="case-kind">自社の実践例</p>
-          <h3><SiteLink class="text-link" href={workPath('ai-evaluation-practice')}>AIの出力精度を確認し改善する仕組み <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
-          <p>AIの成果物を評価する基準を設け、出力を確認しながら改善する仕組みを自身で構築・検証しています。</p>
-        </li>
+        {homeCases.map(work => (
+          <li>
+            <p class="case-kind">{work.practiceKind === 'own' ? '自社の実践例' : '企業への支援事例'}</p>
+            <h3><SiteLink class="text-link" href={workPath(work)}>{work.title} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+            <p><PhraseText text={work.description ?? sentenceSegments(work.details?.context ?? '')[0]} sentenceBreaks /></p>
+          </li>
+        ))}
       </ul>
       <div class="section-actions">
         <SiteLink class="text-link" href="/articles/ai-business-efficiency-examples/">部門別のAI業務効率化の具体例と始め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -229,9 +227,12 @@ const entity = {
   .hero h1 span { display: block; }
   .hero-label { font-size: var(--type-small); margin: 0 0 .65rem; color: var(--accent); font-weight: 700; }
   .hero-offering { font-size: var(--type-lead); font-weight: 650; margin: 1rem 0 .5rem; }
-  .hero-summary { margin: 0 0 1rem; font-size: var(--type-body); color: var(--muted); }
+  .hero-example { margin: 0 0 1rem; }
+  .hero-summary { display: grid; gap: .25rem; margin: 0 0 1rem; color: var(--muted); }
+  .hero-summary p { display: flex; align-items: baseline; gap: .65rem; margin: 0; font-size: var(--type-body); line-height: 1.65; }
+  .hero-summary strong { min-width: 6em; flex-shrink: 0; font-size: var(--type-small); color: var(--accent); }
   .hero-actions { display: grid; justify-items: start; gap: .35rem; }
-  .hero-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: 0 1.25rem; }
+  .hero-secondary { display: flex; align-items: center; flex-wrap: wrap; gap: var(--link-row-gap) 1.25rem; }
   .hero-secondary .text-link { font-size: var(--type-small); }
   .hero-lede { margin: .3rem 0 0; color: var(--muted); font-size: var(--type-small); }
   .hero-lede summary { cursor: pointer; min-height: 44px; width: fit-content; padding-block: .5rem; color: var(--accent); font-weight: 600; }
@@ -242,7 +243,7 @@ const entity = {
   .home-content { min-width: 0; width: 100%; }
   .home-layout > :global(.page-outline) { margin: 0 var(--frame-gutter); }
   @media (max-width: 1023px) {
-    .home-content :global([id]) { scroll-margin-top: 4.5rem; }
+    .home-layout .home-content :global([id]) { scroll-margin-top: 7.5rem; }
   }
 
   .section-heading-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
@@ -274,12 +275,12 @@ const entity = {
   .service-description { grid-area: 4 / 1 / 5 / 3; font-size: var(--type-body); color: var(--muted); }
   .service-rate { grid-area: 3 / 1 / 4 / 3; padding: .55rem 0; border-block: 1px solid var(--border); font-variant-numeric: tabular-nums; }
   .service-links .motion-arrow { grid-area: 1 / 2; color: var(--accent); }
-  .section-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 1.5rem; margin-top: .75rem; }
+  .section-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--link-row-gap) 1.5rem; margin-top: .75rem; }
   .section-actions :global(.text-link) { font-size: var(--type-small); }
 
   .efficiency-practice > div:first-child p { margin: 0 0 1rem; }
-  .efficiency-cases { display: grid; list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
-  .efficiency-cases li { margin: 0; padding-block: .8rem; border-bottom: 1px solid var(--border); }
+  .efficiency-cases { display: grid; list-style: none; margin: 0; padding: 0; border-top: var(--row-rule); }
+  .efficiency-cases li { margin: 0; padding-block: .8rem; border-bottom: var(--row-rule); }
   .efficiency-cases h3 { margin: 0; font-size: var(--type-h4); }
   .efficiency-cases p { margin: .2rem 0 0; color: var(--muted); }
   .efficiency-cases .case-kind { margin: 0 0 .15rem; font-size: var(--type-label); font-weight: 650; color: var(--accent); }
@@ -300,7 +301,7 @@ const entity = {
   .profile-story p { margin: 0; }
   .profile-story p + p { margin-top: .55rem; }
   .profile-story :global(.text-link) { display: inline; }
-  .profile-links { grid-area: links; display: flex; flex-wrap: wrap; gap: 0 1.2rem; min-width: 0; padding-top: .5rem; border-top: 1px solid var(--border); }
+  .profile-links { grid-area: links; display: flex; flex-wrap: wrap; gap: var(--link-row-gap) 1.2rem; min-width: 0; padding-top: .5rem; border-top: var(--row-rule); }
   .profile-links :global(.text-link) { font-size: var(--type-small); }
 
   .home-area h2 { margin: 0 0 .4rem; }
@@ -309,7 +310,7 @@ const entity = {
   .home-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
   .home-columns > :global(*) { min-width: 0; }
   .home-columns > :global(section), .home-columns > div > :global(section) { padding-block: 0; border-top: 0; }
-  .home-columns > :global(section:not(:first-child)) { border-top: 1px solid var(--border); padding-top: var(--space-group); }
+  .home-columns > :global(section:not(:first-child)) { border-top: var(--row-rule); padding-top: var(--space-group); }
   .home-columns :global(h2) { font-size: var(--type-h2); }
   .home-columns :global(.article-list h3) { font-size: var(--type-h4); }
   .home-columns :global(.news-list h3) { font-size: var(--type-h4); }

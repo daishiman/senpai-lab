@@ -5,7 +5,7 @@ import { workPageLinks } from '../data/works'
 
 interface Props { pathname: string }
 interface NavLink { url: string; label: string; description?: string }
-interface NavItem extends NavLink { children?: NavLink[] }
+interface NavItem extends NavLink { shortLabel?: string; children?: NavLink[] }
 
 const { pathname } = Astro.props
 const links: NavItem[] = [
@@ -15,20 +15,21 @@ const links: NavItem[] = [
     ],
   },
   {
-    url: '/works/', label: '活動・発信', children: [
+    url: '/works/', label: '活動・発信', shortLabel: '活動', children: [
       ...workPageLinks.map(link => ({ url: link.href, label: link.label })),
     ],
   },
   { url: '/articles/', label: '読みもの' },
-  { url: aboutPages.overview.url, label: '事業紹介', children: Object.values(aboutPages) },
+  { url: aboutPages.overview.url, label: '事業紹介', shortLabel: '事業', children: Object.values(aboutPages) },
 ]
 ---
 
 <nav class="primary-nav" aria-label="主なページ">
-  {links.map(({ url, label, children }) => children ? (
+  {links.map(({ url, label, children, shortLabel }) => children ? (
     <details class="nav-group">
-      <summary aria-current={pathname.startsWith(url) ? 'location' : undefined}>
-        {label}<span class="nav-chevron" aria-hidden="true"></span>
+      <summary aria-label={label} aria-current={pathname.startsWith(url) ? 'location' : undefined}>
+        <span>{shortLabel ? <>{shortLabel}<span class="nav-tail">{label.slice(shortLabel.length)}</span></> : label}</span>
+        <span class="nav-chevron" aria-hidden="true"></span>
       </summary>
       <ul class="nav-panel" aria-label={`${label}のサブメニュー`}>
         {children.map(child => (
@@ -41,6 +42,9 @@ const links: NavItem[] = [
   ) : (
     <SiteLink href={url} aria-current={url === pathname ? 'page' : pathname.startsWith(url) ? 'location' : undefined}>{label}</SiteLink>
   ))}
+  <SiteLink class="nav-faq" href="/faq/" aria-label="よくある質問（FAQ）" aria-current={pathname === '/faq/' ? 'page' : undefined}>
+    <span class="faq-title">よくある質問</span><span class="faq-short">FAQ</span>
+  </SiteLink>
   <SiteLink class="nav-contact" href="/contact/" data-interest-link="header_contact" aria-current={pathname === '/contact/' ? 'page' : undefined}>{site.contact.label}</SiteLink>
 </nav>
 
@@ -130,12 +134,24 @@ const links: NavItem[] = [
     .nav-group[open] .nav-panel { animation: nav-reveal var(--motion-quick) var(--motion-ease); }
   }
   @keyframes nav-reveal { from { opacity: 0; transform: translateY(-.25rem); } to { opacity: 1; transform: none; } }
-  @media (max-width: 800px) {
+  .faq-short { display: none; }
+  @media (min-width: 901px) and (max-width: 1010px) {
+    .primary-nav { column-gap: .45rem; }
+    .primary-nav > a, .nav-group > summary { padding-inline: .2rem; gap: .25rem; }
+  }
+  @media (max-width: 900px) {
     .primary-nav { position: relative; width: 100%; justify-content: space-between; gap: .1rem; }
     .primary-nav > a, .nav-group > summary { font-size: .83rem; padding-inline: .18rem; gap: .2rem; }
     .primary-nav .nav-contact { min-width: 3.5rem; padding-inline: .25rem; }
     .nav-group { position: static; }
     .nav-panel, .nav-group:first-child .nav-panel { inset-inline: 0; width: 100%; max-width: none; min-width: 0; }
+  }
+  @media (max-width: 530px) {
+    .faq-title { display: none; }
+    .faq-short { display: inline; }
+  }
+  @media (max-width: 462px) {
+    .nav-tail { display: none; }
   }
   @media (max-width: 400px) {
     .primary-nav > a, .nav-group > summary { font-size: .78rem; gap: .12rem; padding-inline: .1rem; }

@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import re
 import sys
 import unicodedata
@@ -22,6 +23,7 @@ ARTICLE_SOURCE = SITE_CONFIG.with_name("articles.ts")
 WEEKLY_SOURCE = SITE_CONFIG.with_name("weekly-readings.json")
 POLICY_CATALOG = SITE_CONFIG.with_name("policies.json")
 SEARCH_INTENTS = SITE_CONFIG.with_name("search-intents.json")
+SEO_OVERRIDES = SITE_CONFIG.with_name("seo-overrides.json")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "publishing"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins/senpai-lab-growth/scripts"))
 from editorial_feedback import load_rules
@@ -95,6 +97,8 @@ class Page(HTMLParser):
         self.robots = []
         self.descriptions = []
         self.titles = []
+        self.measurement_ids = []
+        self._svg_depth = 0
         self.social = {}
         self.entities = []
         self.assets = set()
@@ -137,6 +141,9 @@ class Page(HTMLParser):
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if tag == "svg":
+            self._svg_depth += 1
+        self.measurement_ids.extend(value for key, value in attributes if key == "data-analytics")
         if "fixed-footer" in attrs.get("class", "").split():
             self.fixed_footer = True
         if tag == "main":
@@ -230,12 +237,12 @@ class Page(HTMLParser):
             if name in {"description", "keywords", "author", "twitter:title", "twitter:description", "twitter:image:alt"} or prop in {"og:title", "og:description", "og:image:alt"}:
                 self.public_attributes.append(attrs.get("content", ""))
             if name == "description":
-                self.descriptions.append(attrs.get("content", "").strip())
+                self.descriptions.append((attrs.get("content") or "").strip())
             if prop.startswith("og:") or name == "twitter:card":
                 self.social.setdefault(prop or name, []).append(attrs.get("content", "").strip())
             if prop == "og:image" and attrs.get("content"):
                 self.assets.add(attrs["content"].strip())
-        if tag == "title":
+        if tag == "title" and not self._svg_depth:
             self._title = []
         if tag == "script" and attrs.get("type") == "application/ld+json":
             self._structured_data = []
@@ -266,6 +273,8 @@ class Page(HTMLParser):
             self._title.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "svg" and self._svg_depth:
+            self._svg_depth -= 1
         if tag == "a":
             if self._source_title:
                 self.source_titles.append("".join(self._source_title_parts))
@@ -342,14 +351,23 @@ def verify_public_page(page, route, origin):
             issues.append(f"{route} 共有画像が同一オリジンにありません。")
 
     types = {entity.get("@type") for entity in page.entities if isinstance(entity, dict)}
-    nested = route.startswith(("/articles/", "/services/")) and route.strip("/").count("/") == 1
+    nested = route.strip("/").count("/") == 1
     if route.startswith("/articles/") and nested:
         expected_type = "Article"
     elif route.startswith("/services/") and nested:
         expected_type = "Service"
     else:
-        expected_type = {"/": "WebSite", "/about/": "AboutPage", "/about/profile/": "ProfilePage", "/services/": "CollectionPage"}.get(route)
-    if expected_type and expected_type not in types:
+        expected_type = {"/": "WebSite", "/about/": "AboutPage", "/about/profile/": "ProfilePage", "/services/": "CollectionPage",
+                         "/contact/": "ContactPage"}.get(route, "WebPage")
+    if expected_type in ("WebPage", "ContactPage"):
+        bodies = [item for item in page.entities if isinstance(item, dict)
+                  and item.get("@type") not in (None, "BreadcrumbList", "FAQPage") and item.get("url") == canonical]
+        if not bodies:
+            issues.append(f"{route} 正規URLに対応するページ本体の構造化データがありません。")
+        if any(item.get("@type") in ("WebPage", "ContactPage") and [item.get("description")] != page.descriptions
+               for item in bodies):
+            issues.append(f"{route} ページ本体の説明がHTMLと一致しません。")
+    elif expected_type not in types:
         issues.append(f"{route} {expected_type} の構造化データがありません。")
     if route == "/":
         issues.extend(site_name_issues(page, origin))
@@ -938,7 +956,7 @@ def feed_issues(dist, origin, pages):
     return issues
 
 
-def verify(dist, origin, expected_routes=("/",)):
+def verify(dist, origin, expected_routes=("/",), *, measurement_id=None):
     pages = {}
     emitted_routes = set()
     failures = []
@@ -954,15 +972,27 @@ def verify(dist, origin, expected_routes=("/",)):
 
         pages[route] = page
         failures.extend(page_issues(page, route, origin, catalog))
+        if origin and measurement_id and page.measurement_ids != [measurement_id]:
+            failures.append(f"{route} GA4の指定測定IDをdata-analyticsに1件だけ設定してください。")
 
     if "/" not in emitted_routes:
         failures.append("トップの静的HTMLが見つかりません。先にサイトをビルドしてください。")
     for route in sorted(set(expected_routes).difference(emitted_routes, {"/"})):
         failures.append(f"{route} 必須ページの静的HTMLが見つかりません。")
-    titles = Counter(title for page in pages.values() for title in page.titles)
-    for title, count in titles.items():
-        if count > 1:
-            failures.append(f"ページのタイトルが重複しています。{title}")
+    for field, label in (("titles", "タイトル"), ("descriptions", "説明（meta description）")):
+        values = Counter(value for page in pages.values() for value in getattr(page, field) if value)
+        for value, count in values.items():
+            if count > 1:
+                failures.append(f"ページの{label}が重複しています。{value}")
+    try:
+        overrides = json.loads(SEO_OVERRIDES.read_text(encoding="utf-8"))
+        if not isinstance(overrides, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        failures.append("seo-overrides.jsonのパス一覧を読み込めません。")
+    else:
+        for route in sorted(overrides.keys() - emitted_routes):
+            failures.append(f"seo-overrides.jsonに未知のパスがあります。{route}")
 
     def file_exists(target):
         file = (dist / unquote(target.path).lstrip("/")).resolve()
@@ -1035,6 +1065,8 @@ def verify(dist, origin, expected_routes=("/",)):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--dist", type=Path, default=Path("site/dist"))
+    cli.add_argument("--ga4-measurement-id", "--measurement-id", dest="measurement_id",
+                      help="本番HTMLのGA4測定ID。省略時はGA4_MEASUREMENT_IDを使用します。")
     cli.add_argument("--origin", help="本番ビルドのHTTPSオリジン。省略時はプレビューを検査します。")
     args = cli.parse_args()
     if args.origin:
@@ -1045,12 +1077,18 @@ def main():
         expected_routes = required_routes()
     except (OSError, ValueError) as error:
         cli.exit(1, f"必須ページを検査するためのサイト設定を確認してください。{error}\n")
-    issues, count = verify(args.dist, args.origin, expected_routes)
+    measurement_id = None
+    if args.origin:
+        measurement_id = args.measurement_id or os.getenv("GA4_MEASUREMENT_ID")
+        if measurement_id and not re.fullmatch(r"G-[A-Z0-9]+", measurement_id):
+            cli.error("GA4測定IDはG-に続く英大文字と数字で指定してください。")
+    issues, count = verify(args.dist, args.origin, expected_routes, measurement_id=measurement_id)
     if issues:
         print("\n".join(issues), file=sys.stderr)
         return 1
     mode = "本番設定" if args.origin else "プレビュー設定"
-    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・公開文章・サイトマップ・RSS・内部リンク・計測識別子・サービス構成と料金表示は正常です。")
+    measurement = "GA4測定ID照合済み" if measurement_id else "GA4測定ID未照合"
+    print(f"{mode}の{count}ページを検査しました。検索・共有メタ・構造化データ・公開文章・サイトマップ・RSS・内部リンク・サービス構成と料金表示は正常です。{measurement}。")
     return 0
 
 

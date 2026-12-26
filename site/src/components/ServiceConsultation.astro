@@ -1,0 +1,10 @@
+---
+import FormConsultationLink from './FormConsultationLink.astro'
+import SiteLink from './SiteLink.astro'
+import { site } from '../lib/site-data'
+---
+
+<div class="bottom-actions">
+  <FormConsultationLink />
+  {site.contact.formUrl && <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>}
+</div>
