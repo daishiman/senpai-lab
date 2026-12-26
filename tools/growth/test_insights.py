@@ -165,6 +165,9 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(result['channels'][1]['change'], 8)
         self.assertEqual(result['queries'][0]['change'], -2)
         self.assertAlmostEqual(result['queries'][0]['ctr'], 1 / 80)
+        self.assertEqual(result['queries'][0]['recommendation_id'], insights.ident('query', 'AI 研修', '/services/'))
+        analysis['scopes']['queries']['missing'] = ['2026-12-11']
+        self.assertIsNone(insights.acquisition(analysis)['queries'][0]['recommendation_id'])
         self.assertIsNone(result['queries'][1]['change'])
         self.assertIsNone(result['search']['overall']['previous_impressions'])
         self.assertEqual(result['search']['overall']['days'], 6)
@@ -354,6 +357,22 @@ class InsightsTest(unittest.TestCase):
                       improvements=improvements, status=status, end=END)
         values.update(overrides)
         return {row['id']: row for row in insights.candidates(**values)}
+
+    def test_term_decisions_resume_after_backfill_with_the_same_query_and_page(self):
+        terms = scope({'/services/': {'説明': [100, 1]}}, {}, missing=['2026-12-10'])
+        analysis = {'scopes': {'queries': terms}, 'traffic': [], 'opportunities': []}
+        def linked():
+            rows = self.candidates(analysis=analysis, acquisition_data=insights.acquisition(analysis))
+            return [key for key in rows if key.startswith('query-')]
+        self.assertEqual(linked(), [])
+        terms['missing'] = []
+        self.assertEqual(linked(), [insights.ident('query', '説明', '/services/')])
+        terms['current']['/services/']['説明'] = [49, 0]
+        self.assertEqual(linked(), [])
+        terms['current']['/services/']['説明'] = [50, 0]
+        self.assertEqual(linked(), [insights.ident('query', '説明', '/services/')])
+        terms['current']['/services/']['説明'] = [100, 2]
+        self.assertEqual(linked(), [])
 
     def test_form_journey_produces_observation_or_action_only_from_collected_data(self):
         def candidates(days, via):

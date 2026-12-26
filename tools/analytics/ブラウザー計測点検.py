@@ -43,6 +43,59 @@ def check_pageview_configuration(page):
     assert events(page).count('page_view') == 0  # Googleタグがページごとに1件を自動生成する。
 
 
+def check_faq_selection(page, enabled):
+    # 分野の選択と、質問そのものへの移動を混同しない。同意したローカル画面で検証する。
+    category_link = page.locator('[data-page-outline] a[href^="#faq-category-"]').first
+    category_link.evaluate('a => a.click()')
+    assert 'faq_select' not in events(page)
+    question = page.locator('.faq-category .question').first
+    question.locator(':scope > summary').evaluate('s => s.click()')
+    if not enabled:
+        assert 'faq_select' not in events(page)
+        return
+    expect_once(page, 'faq_select')
+    assert event_parameters(page, 'faq_select')['faq_id'] == question.get_attribute('data-faq-id')
+    suggestion = question.locator('a[data-suggest]').first
+    expect(suggestion).to_be_attached()
+    question_id = suggestion.get_attribute('data-suggest')
+    suggestion.evaluate('a => a.click()')
+    assert events(page).count('faq_select') == 2
+    last_id = page.evaluate("[...dataLayer].filter(item => item[1] === 'faq_select').at(-1)[2].faq_id")
+    assert last_id == question_id
+
+
+def check_all_pages(browser, url, dist):
+    """新設したURLも含め、外部に測定データを送らずページごとの設定・同意を確認する。"""
+    routes = sorted('/' + file.relative_to(dist).as_posix().removesuffix('index.html')
+                    for file in dist.rglob('index.html'))
+    if not routes or '/' not in routes:
+        raise ValueError('検査対象の公開ページがありません。')
+    for choice in ('allow', 'deny'):
+        context = browser.new_context(service_workers='block')
+        try:
+            context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(url + '/') else route.abort())
+            # 新しいURLへ直接来た初回の閲覧。選択を保存しているときの優先動作は check_default で確かめる。
+            context.route('**/api/analytics-default', lambda route: route.fulfill(json={'enabled': choice == 'allow'}))
+            context.add_init_script("sessionStorage.removeItem('analytics-default-region')")
+            page = context.new_page()
+            for path in routes:
+                page.goto(url + path + '?test=private#check', wait_until='load')
+                expect(page.locator(f'[data-analytics-choice="{choice}"]')).to_have_attribute('aria-pressed', 'true')
+                assert page.evaluate("localStorage.getItem('analytics-consent')") is None, path
+                assert page.locator('[data-analytics]').get_attribute('data-analytics') == 'G-LOCALTEST', path
+                if choice == 'allow':
+                    check_pageview_configuration(page)
+                    assert page.evaluate("() => window.dataLayer.find(item => item[0] === 'config')[1]") == 'G-LOCALTEST', path
+                else:
+                    assert not page.evaluate("() => (window.dataLayer ?? []).some(item => item[0] === 'config')"), path
+                    assert not events(page), path
+                if path == '/faq/':
+                    check_faq_selection(page, choice == 'allow')
+        finally:
+            context.close()
+    print(f"全{len(routes)}ページで閲覧計測を点検しました。同意時のみ正規パスを1回設定、外部送信は遮断。", flush=True)
+
+
 def check_default(browser, url, enabled):
     context = browser.new_context()
     context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
@@ -333,6 +386,7 @@ def main():
         with sync_playwright() as engine:
             browser = engine.chromium.launch(executable_path=args.chrome) if args.chrome else engine.chromium.launch()
             try:
+                check_all_pages(browser, url, args.dist)
                 for width in (1280, 375):
                     check_form_journey(browser, url, width)
                 print("Googleフォームへの直接・相談ページ経由のクリックと計測停止を確認しました。", flush=True)

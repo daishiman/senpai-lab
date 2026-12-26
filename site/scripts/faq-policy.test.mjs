@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { DomUtils, parseDocument } from 'htmlparser2'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { createFaqIndex } from '../src/lib/faq-ranking.ts'
 
 test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定した公開範囲を守る', async t => {
   const root = fileURLToPath(new URL('../', import.meta.url))
@@ -23,6 +24,19 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   const newSlug = 'weekly-faq-policy-fixture'
   readings.push({ ...published, slug: newSlug, target: null, title: '検証専用の新規記事' })
   await writeFile(dataPath, JSON.stringify(readings))
+  // テスト用の新分野を一時ビルドだけに加え、一覧への二重登録を不要にする。
+  const faqPath = join(fixture, 'src/data/faq.ts')
+  const newPage = '/fixture-support/'
+  await writeFile(faqPath, await readFile(faqPath, 'utf8') + `
+    faqGroups['${newPage}'] = {
+      id: 'fixture-group', title: '新しい分野の質問',
+      questions: [{ id: 'fixture-request', question: '追加機能の利用方法は？', answer: '設定から選びます。', references: [] }],
+    }
+  `)
+  const template = await readFile(join(fixture, 'src/pages/news.astro'), 'utf8')
+  await writeFile(join(fixture, 'src/pages/fixture-support.astro'), template
+    .replace("const title = 'お知らせ'", "const title = '追加ページの検証'")
+    .replace(/^const description = .*$/m, "const description = '追加した固定ページの利用方法を確認できます。'"))
   const eventsPath = join(fixture, 'src/data/akashi-events.json')
   const eventSnapshot = JSON.parse(await readFile(eventsPath, 'utf8'))
   const event = {
@@ -43,7 +57,7 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   await writeFile(overridesPath, JSON.stringify(overrides))
   await promisify(execFile)(process.execPath, [join(root, 'node_modules/astro/bin/astro.mjs'), 'build'], {
     cwd: fixture,
-    env: { ...process.env, SENPAI_SITE_ORIGIN: 'https://senpai-lab.com' },
+    env: { ...process.env, GA4_MEASUREMENT_ID: 'G-LOCALTEST', SENPAI_SITE_ORIGIN: 'https://senpai-lab.com' },
   })
   const article = slug => readFile(join(fixture, 'dist/articles', slug, 'index.html'), 'utf8')
   const existing = await article(published.slug)
@@ -57,6 +71,61 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
 
   const adoptionPage = await readFile(join(fixture, 'dist/services/ai-adoption/index.html'), 'utf8')
   const feeFaq = await readFile(join(fixture, 'dist/faq/index.html'), 'utf8')
+  // FAQを設けない新規記事も公開後の関連リンクに入る。質問の審査は従来どおり別途行う。
+  assert.ok(feeFaq.includes(`href="/articles/${newSlug}/"`), '新規記事へのリンクがFAQ検索の対象になる')
+  assert.ok(feeFaq.includes(readings.at(-1).title), '新しい記事名を表示する')
+  assert.doesNotMatch(feeFaq, /faq-hint|「値段」「いくら」でも探せます/)
+  const directory = parseDocument(feeFaq)
+  const pagePaths = DomUtils.findAll(node => node.attribs?.['data-page-topic'], directory.children)
+    .map(node => node.attribs['data-page-topic'])
+  assert.equal(new Set(pagePaths).size, pagePaths.length, '記事と固定ページを重ねて表示しない')
+  assert.ok(pagePaths.includes(newPage) && pagePaths.includes(`/articles/${newSlug}/`))
+  const questions = DomUtils.findAll(node => node.attribs?.['data-faq-id'], directory.children)
+  // 公開HTMLと同じ索引に、今後追加される質問や記事も含めて言い換えの順位を点検する。
+  const faqIndex = createFaqIndex(questions.map(node => {
+    const read = cls => DomUtils.textContent(DomUtils.findOne(child =>
+      child.attribs?.class?.split(' ').includes(cls), node.children))
+    return {
+      id: node.attribs['data-faq-id'], topic: node.attribs['data-faq-topic'],
+      question: read('question-text'), answer: read('faq-body'), hints: node.attribs['data-faq-terms'] ?? '',
+    }
+  }))
+  for (const [query, id] of [
+    ['有料版', 'choose-ai-plan'], ['社内のノウハウ', 'build-company-knowledge'],
+    ['途中退出', 'group-training-rules'], ['ハンズオン', 'interactive-training'],
+    ['子どもと参加', 'akashi-lab-parent'], ['追加機能の利用方法', 'fixture-request'],
+    ['社員が使わない', 'ai-not-used'], ['定着しない', 'ai-not-used'],
+    ['問い合わせ対応', 'inquiry-approval'], ['メール 自動返信', 'inquiry-approval'],
+  ]) {
+    assert.ok(faqIndex.search(query).slice(0, 3).includes(id), query)
+  }
+  assert.deepEqual(faqIndex.search('研修の費用と助成金'), [])
+  const ids = new Set(questions.map(question => question.attribs['data-faq-id']))
+  assert.ok(feeFaq.includes(`href="${newPage}"`), '公開済みの新規固定ページも見出しを自動登録する')
+  assert.ok(ids.has('fixture-request') && feeFaq.includes('faq-category-other'))
+  assert.ok(feeFaq.includes(`href="${newPage}#faq-fixture-request"`))
+  const newPageHtml = await readFile(join(fixture, 'dist/fixture-support/index.html'), 'utf8')
+  const sitemap = await readFile(join(fixture, 'dist/sitemap.xml'), 'utf8')
+  const guide = await readFile(join(fixture, 'dist/llms.txt'), 'utf8')
+  for (const [path, html] of [[newPage, newPageHtml], [`/articles/${newSlug}/`, added]]) {
+    const url = 'https://senpai-lab.com' + path
+    assert.ok(sitemap.includes(`<loc>${url}</loc>`))
+    assert.ok(guide.includes(`(${url})`))
+    assert.ok(html.includes(`rel="canonical" href="${url}"`))
+    assert.equal(html.split('data-analytics="G-LOCALTEST"').length, 2)
+  }
+  assert.ok(guide.includes('追加した固定ページの利用方法を確認できます。'))
+  assert.match(newPageHtml, /data-faq-id="fixture-request"/)
+  assert.equal(ids.size, questions.length, '一覧内でIDを使い回さない')
+  for (const question of questions) {
+    const id = question.attribs['data-faq-id']
+    assert.ok(question.attribs['data-faq-topic'] && !('open' in question.attribs), id)
+    const box = DomUtils.findOne(node => node.attribs?.['data-next'], question.children)
+    if (!box) continue
+    const next = JSON.parse(box.attribs['data-next'])
+    assert.ok(new Set(next).size === next.length, id)
+    assert.ok(next.every(key => key !== id && ids.has(key)), id)
+  }
   assert.match(adoptionPage.replace(/<[^>]*>/g, ''), /498,000円〜／月（税抜）最低契約期間\s*3か月/)
   assert.match(feeFaq.replace(/<[^>]*>/g, ''), /月額498,000円（税抜）から、最低契約期間は3か月/)
   assert.match(adoptionPage, /"minPrice":498000,"priceCurrency":"JPY","valueAddedTaxIncluded":false,"unitText":"月"/)
@@ -132,14 +201,40 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
 
   const pages = (await readdir(join(fixture, 'dist'), { recursive: true }))
     .filter(path => path.endsWith('index.html'))
+  // FAQ一覧から各原本の質問・回答と構造化データを照合する。新しい掲載元も対象。
+  const owners = new Map()
+  const faqText = (node, cls) => DomUtils.textContent(DomUtils.findOne(
+    child => child.attribs?.class?.split(' ').includes(cls), node.children)).replace(/\s/g, '')
+  for (const item of questions) {
+    assert.equal(item.attribs.id, 'faq-' + item.attribs['data-faq-id'])
+    const link = DomUtils.findOne(child => child.name === 'a' && child.attribs.href?.endsWith('#' + item.attribs.id), item.children)
+    const sourcePath = link?.attribs.href.split('#')[0] ?? '/faq/'
+    const owner = sourcePath.slice(1) + 'index.html'
+    assert.ok(pages.includes(owner), `${item.attribs.id} 掲載先が存在しません: ${owner}`)
+    if (!owners.has(owner)) owners.set(owner, new Map())
+    owners.get(owner).set(item.attribs.id, item)
+  }
   for (const path of pages) {
     const html = await readFile(join(fixture, 'dist', path), 'utf8')
     assert.doesNotMatch(html, /(?:id|href)="[^"\n]*(?:in-house-development|faq-in-house-app)|xNku461riB8[^"\s]*[?&]t=817s|xNku461riB8[^"\s]*&amp;t=817s/, path)
     const document = parseDocument(html)
+    const entities = DomUtils.findAll(node => node.name === 'script' && node.attribs.type === 'application/ld+json', document.children)
+      .map(node => JSON.parse(node.children.map(child => child.data ?? '').join('')))
+    const structured = entities.filter(entity => entity['@type'] === 'FAQPage').flatMap(entity => entity.mainEntity)
+    const originals = owners.get(path) ?? new Map()
+    const visible = DomUtils.findAll(node => node.attribs?.['data-faq-id'], document.children)
+    const expected = [...originals.keys()].sort()
+    if (path !== 'faq/index.html') assert.deepEqual(visible.map(n => n.attribs.id).sort(), expected, path)
+    assert.deepEqual(structured.map(q => q['@id'].split('#')[1]).sort(), expected, path)
+    for (const node of visible) {
+      const copy = originals.get(node.attribs.id)
+      if (copy) {
+        assert.equal(faqText(node, 'question-text'), faqText(copy, 'question-text'), node.attribs.id)
+        assert.equal(faqText(node, 'faq-body'), faqText(copy, 'faq-body'), node.attribs.id)
+      }
+    }
     const links = DomUtils.findAll(node => node.name === 'a' && !!node.attribs.href, document.children)
     if (/^articles\/[^/]+\/index\.html$/.test(path)) {
-      const entities = DomUtils.findAll(node => node.name === 'script' && node.attribs.type === 'application/ld+json', document.children)
-        .map(node => JSON.parse(node.children.map(child => child.data ?? '').join('')))
       const articleEntity = entities.find(entity => entity['@type'] === 'Article')
       assert.ok(articleEntity, `${path}: 記事の構造化データ`)
       const citations = articleEntity.citation

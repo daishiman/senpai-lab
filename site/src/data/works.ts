@@ -32,7 +32,7 @@ interface WorkFields {
 
 // 分類は公開する説明文から推定せず、実績の性質を独立した属性として保存する。
 export type Work = WorkFields & (
-  { group: 'practice'; practiceKind: 'company' | 'community' | 'own' }
+  { group: 'practice'; practiceKind: 'company' | 'community' | 'own'; featuredCase?: boolean }
   | { group: Exclude<WorkGroup, 'practice'>; practiceKind?: never }
 )
 
@@ -233,6 +233,7 @@ export const works: Work[] = [
     practiceKind: 'company',
     category: '業務自動化の開発事例',
     title: '運送会社の手書き配車表をスマートフォンでデータ化',
+    featuredCase: true,
     services: ['workflows'],
     description: '運送会社で手書きの配車表の情報を既存の専用システムへ入力する業務を見直し、スマートフォンの撮影画像をデータに変換するツールを開発しました。',
     details: {
@@ -247,6 +248,7 @@ export const works: Work[] = [
     practiceKind: 'company',
     category: '導入支援の設計・振り返り',
     title: '業務のヒアリングから利用後の改善につなげる仕組み',
+    featuredCase: true,
     services: ['ai-adoption'],
     articleSlug: 'set-a-finish-line',
     details: {
@@ -262,6 +264,7 @@ export const works: Work[] = [
     practiceKind: 'company',
     category: '研修実績',
     title: 'AI研修の実績',
+    featuredCase: true,
     services: ['training'],
     description: '建築業、エンターテインメント業、不動産業、福祉業、製造業などでAI研修を行ってきました。',
     references: [],
@@ -334,6 +337,7 @@ export const works: Work[] = [
     practiceKind: 'own',
     category: '自身の開発・公開検証',
     title: 'AIの成果物を評価基準に沿って確認・改善する仕組み',
+    featuredCase: true,
     services: ['workflows'],
     articleSlug: 'review-an-ai-workflow',
     details: {
@@ -440,9 +444,14 @@ export const practiceCapabilities = [
   },
 ] satisfies { id: string; title: string; examples: string[]; consultation: string; related: string[] }[]
 
-export function workPath(id: string) {
+export function workById(id: string) {
   const work = works.find(item => item.id === id)
   if (!work) throw new Error(`活動「${id}」が見つかりません。`)
+  return work
+}
+
+export function workPath(input: string | Work) {
+  const work = typeof input === 'string' ? workById(input) : input
   return `/works/${work.group}/#${work.id}`
 }
 

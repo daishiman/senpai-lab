@@ -19,7 +19,9 @@ class PublicChecksTest(unittest.TestCase):
 
     def html(self, route, extra=""):
         title = f"senpai-lab {route}"
+        entity = self.website if route == '/' else {'@type': 'WebPage', 'url': self.origin + route, 'description': '説明'}
         return (f'<title>{title}</title><meta name="description" content="説明">'
+                '<details data-analytics="G-SAMPLE"></details>'
                 f'<h1>見出し</h1><link rel="canonical" href="{self.origin + route}">'
                 f'<meta property="og:url" content="{self.origin + route}">'
                 f'<meta property="og:title" content="{title}">'
@@ -28,7 +30,7 @@ class PublicChecksTest(unittest.TestCase):
                 '<meta property="og:image:alt" content="ロゴ"><meta property="og:image:width" content="1">'
                 '<meta property="og:image:height" content="1">'
                 f'<meta property="og:site_name" content="{SITE["searchName"]}">'
-                f'<script type="application/ld+json">{json.dumps(self.website)}</script>'
+                f'<script type="application/ld+json">{json.dumps(entity)}</script>'
                 '<link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css">'
                 '<script src="/app.js"></script><a href="/contact/#form">連絡先</a>'
                 '<a id="form" href="https://forms.gle/example">相談</a>' + extra).encode()
@@ -65,6 +67,17 @@ class PublicChecksTest(unittest.TestCase):
             result, activated = checks.public_check(self.origin, False, self.config)
         self.assertEqual((result.status, activated), ("ok", True), result.detail)
         self.assertIn(self.origin + "/new-page/", {call.args[0] for call in fetch.call_args_list})
+
+    @patch("public_checks.required_routes", return_value=routes)
+    def test_new_url_must_use_the_same_single_ga4_tag_without_sending_a_view(self, _):
+        path = "/new-page/"
+        self.routes = self.routes | {path}
+        for value in (b'', b'data-analytics="G-OTHER"', b'data-analytics="G-SAMPLE" data-analytics="G-SAMPLE"'):
+            html = self.html(path).replace(b'data-analytics="G-SAMPLE"', value)
+            with self.subTest(value=value), patch('public_checks.fetch', side_effect=lambda url: (html, 'text/html', [])
+                                                 if url == self.origin + path else self.respond(url)):
+                result, _ = checks.public_check(self.origin, False, self.config)
+                self.assertIn('/new-page/ GA4', result.detail)
 
     @patch("public_checks.required_routes", return_value=routes)
     def test_partial_publication_does_not_mark_live(self, _):

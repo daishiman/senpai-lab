@@ -1,5 +1,6 @@
 """検索・閲覧実績に基づく小さな改善を、独立評価とビルド検証を通して適用する。"""
 
+import search_memory
 import copy
 from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
@@ -480,6 +481,7 @@ def run(origin, end, *, prepare_only=False, daily):
     # 管理画面の推奨と同じ関数・同じ順位付け（rank）で候補を作り、更新できる最優先の1件を選ぶ。
     # 更新直後の待ちは、管理画面と同じく本番で確認できた日時から数える。
     changes = [{**item, 'publication': publication_state(HISTORY, item.get('cycle_id') or item.get('period_end'), item)} for item in history]
+    memory = search_memory.collect(HISTORY, origin, end, date.fromisoformat(str(analysis.get('end') or end)), ROOT, changes)
     # 反映点・既存FAQの補足・公開した後の見直しも候補にする。
     targets = improvement_targets(analysis['opportunities'], decided_signals(HISTORY, end), changes, end,
                                   unpublished=unpublished_paths(HISTORY), asked=asked)
@@ -544,7 +546,8 @@ def run(origin, end, *, prepare_only=False, daily):
     judged = [{**row, 'status': 'skipped'} if official_signals.set_aside(row) else row for row in history]
     target, reason = select_improvement(candidates, analysis, judged, end, daily_top_pages.pointed_paths(HISTORY, end))
     save(run_dir / 'selection.json', {'selected': target['id'], 'path': target['path'], 'reason': reason,
-                                      'candidates': [row['id'] for row in candidates]})
+                                      'candidates': [row['id'] for row in candidates],
+                                      'search_checks': search_memory.for_page(memory, target['path'])})
     permitted = daily['settings'].get('subscription_only') is True
     candidate = target['source']
     recommendation = target['id']
@@ -616,10 +619,7 @@ def run(origin, end, *, prepare_only=False, daily):
             'site_pages': site_consistency.capture(origin),
             'owner_interview': owner_context,
             **({'published_facts_rule': PUBLISHED_FACTS_RULE} if owner_context.get('standing') else {}),
-            'previous_changes': [{'path': item.get('path'), 'status': item.get('status'),
-                                  'period_end': item.get('period_end')}
-                                 for item in history[:12]
-                                 if item.get('path') == path and item.get('status') in ('updated', 'skipped', 'rejected')],
+            'previous_changes': search_memory.previous_changes(history, path),
         }
         if target['scope'] == official_signals.SCOPE:
             generation_context['official_focus'] = official_signals.focus(candidate)

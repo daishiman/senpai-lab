@@ -75,6 +75,8 @@ const service = z.object({
   slug,
   concern: text,
   guideDescription: text,
+  areaSupport: text,
+  supportReadings: z.array(slug).refine(ids => new Set(ids).size === ids.length, '支援内容の関連する読みものが重複しています。').default([]),
   comparison: z.object({ outcome: text, example: text }).optional(),
   title: text,
   searchName: text,

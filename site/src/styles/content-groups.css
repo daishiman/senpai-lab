@@ -1,0 +1,95 @@
+/* 本文の開閉項目は、見出しから最後の操作までを一つの範囲にする。目次は独自の固定配置。 */
+main {
+  --link-row-gap: .5rem;
+  /* 章の境目、繰り返す行、展開中の範囲を同じ配色から作る。 */
+  --section-rule: 2px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  --row-rule: 1px solid color-mix(in srgb, var(--accent) 12%, var(--border));
+  --group-line: color-mix(in srgb, var(--accent) 68%, var(--border));
+  --group-inset: clamp(.75rem, 2vw, 1.25rem);
+  --group-radius: .7rem;
+}
+
+/* 本文は章ごとに区切り、章の見出しは続く段落に寄せる。 */
+main .content-column > section > :is(h2, h3):first-child + :where(p, ul, ol, dl) {
+  margin-top: 0;
+}
+main :where(.content-column, .contact-guide) > section > h2:first-child {
+  margin-bottom: clamp(.9rem, 1.6vw, 1.35rem);
+}
+
+/* 同じ章の中に複数の話題が続く場合は、本文の間隔よりも小見出しの手前を広く取る。 */
+main .content-column > section > :where(p, a, ul, ol, dl) + h3 {
+  margin-block-start: var(--space-group);
+}
+main .content-column > section > h3 + p {
+  margin-block-start: .4rem;
+}
+
+/* 行をまたいだリンクのタップ領域が上下で接しないようにする。 */
+main li > .text-link + .text-link { margin-block-start: var(--link-row-gap); }
+
+/* 本文末の案内は、主操作と補足リンクを折り返しても一緒に読める間隔にする。 */
+main .bottom-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1.5rem;
+  padding-block: .65rem;
+}
+main .bottom-actions > .action { margin-top: 0; max-width: 100%; }
+main .bottom-actions > .text-link { min-height: 44px; }
+main .bottom-actions > a { text-wrap: pretty; }
+@media (max-width: 600px) {
+  main .bottom-actions { flex-direction: column; align-items: flex-start; gap: .2rem; }
+  main .bottom-actions > .action { width: 100%; }
+}
+main details[open]:where(:not(.page-outline details)) {
+  border: 1px solid var(--group-line);
+  border-radius: var(--group-radius);
+  background-color: var(--surface);
+}
+
+main details[open]:where(:not(.page-outline details, .panel, .question, .price-conditions, .faq-fold)) {
+  padding-inline: var(--group-inset);
+  padding-bottom: 1rem;
+}
+
+main details:where(:not(.page-outline details)) > summary {
+  min-height: 44px;
+  cursor: pointer;
+}
+
+main details[open]:where(:not(.page-outline details)) > summary {
+  color: var(--accent);
+}
+
+/* 長い回答でも先頭と末尾を見分けられるよう、開いた部分の上下に間を取る。 */
+main details[open]:is(.question, .faq-fold) > summary {
+  background: var(--surface-alt);
+  border-radius: calc(var(--group-radius) - 1px) calc(var(--group-radius) - 1px) 0 0;
+}
+
+/* 入れ子の中は横幅を使い切り、外側と同じ濃い枠を重ねない。 */
+main details[open] :is(details.price-conditions, details.related-sources) {
+  max-inline-size: 100%;
+  margin-block-start: .75rem;
+  border-color: var(--border);
+}
+main details[open].faq-fold {
+  border-color: var(--border);
+  padding-bottom: var(--space-group);
+}
+main details[open].faq-fold > :not(summary) {
+  margin-inline: clamp(.45rem, 1.8vw, 1.25rem);
+}
+main details[open].faq-fold > summary {
+  padding-inline: var(--group-inset);
+}
+
+/* フォーカス枠を見出しの中に保ち、展開範囲の枠と区別する。 */
+main details[open]:where(:not(.page-outline details)) > summary:focus-visible {
+  outline-offset: -4px;
+}
+@media (forced-colors: active) {
+  main details[open]:where(:not(.page-outline details)) { border-color: CanvasText; }
+}

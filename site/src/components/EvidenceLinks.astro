@@ -13,13 +13,15 @@ interface Props {
   officialTitles?: boolean
 }
 
-const { references = [], sources = [], compact = false, officialTitles = false } = Astro.props
+const { references = [], sources, compact = false, officialTitles = false } = Astro.props
 type VideoReference = { url: string; title: string; sourceId: string }
 type EvidenceRow = { kind: 'video'; links: VideoReference[] } | { kind: 'link'; source: EvidenceSource }
 const rows: EvidenceRow[] = []
 const videos = new Map<string, VideoReference[]>()
 
-for (const source of resolveEvidenceSources(references, sources)) {
+// 解決済みの出典だけを受け取ったときは、その順序をそのまま利用する。
+const entries = sources && !references.length ? sources : resolveEvidenceSources(references, sources)
+for (const source of entries) {
   const video = !compact && youtubeVideo(source.url)
   if (!video) {
     rows.push({ kind: 'link', source })

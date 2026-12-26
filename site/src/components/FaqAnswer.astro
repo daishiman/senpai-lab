@@ -1,0 +1,39 @@
+---
+import SiteLink from './SiteLink.astro'
+import EvidenceLinks from './EvidenceLinks.astro'
+import PhraseText from './PhraseText.astro'
+import type { FaqGroup } from '../data/faq'
+import type { EvidenceSource } from '../data/evidence'
+
+interface Props {
+  sources: EvidenceSource[]
+  entry: FaqGroup['questions'][number]
+}
+
+const { entry, sources } = Astro.props
+---
+
+<div class="faq-body">
+  <p><PhraseText text={entry.answer} /></p>
+  {entry.points && <ul class="answer-points">{entry.points.map(item => <li><PhraseText text={item} /></li>)}</ul>}
+  {entry.example && <p class="answer-example"><PhraseText text={entry.example} /></p>}
+  {sources.length > 0 && (
+    <div class="reference-body">
+      <p class="reference-label">回答に関連する参考情報</p>
+      {entry.sourceContext && <p><PhraseText text={entry.sourceContext} /></p>}
+      <EvidenceLinks sources={sources} />
+    </div>
+  )}
+  {entry.relatedLinks?.map(link => <p class="faq-related"><SiteLink class="text-link" href={link.href}>{link.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
+</div>
+
+<style>
+  .faq-body p { margin: 0; }
+  .answer-points { margin: .55rem 0 0; max-width: 39rem; padding-inline-start: 1.35rem; }
+  .answer-points li + li { margin-top: .35rem; }
+  .faq-body .answer-example { margin-top: .6rem; color: var(--muted); }
+  .reference-body { margin-top: .85rem; padding: .75rem .9rem; background: var(--surface-alt); border-radius: .65rem; }
+  .reference-body p { font-size: .9rem; color: var(--muted); }
+  .reference-body .reference-label { margin-bottom: .25rem; color: var(--text); font-weight: 650; }
+  .faq-body .faq-related { margin-top: .6rem; }
+</style>

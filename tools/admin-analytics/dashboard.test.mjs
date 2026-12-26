@@ -796,6 +796,8 @@ test('新しい公開ページは集計前でも概要・閲覧一覧へ自動�
   data.scopes.ga4.current.pages['/alias']={views:5,seconds_per_view:10};
   data.scopes.ga4.current.pages['/zero/']={views:0,seconds_per_view:0};
   data.traffic.push({path:'/alias',views:5,change:null,seconds_per_view:10,sources:[],queries:[],sections:[],changes:[]});
+  data.scopes.ga4.current.pages['/alias/']={views:2,seconds_per_view:24};
+  data.traffic.push({path:'/alias/',views:2,sources:[{source:'両方のURLを記録',views:2}],queries:[],sections:[],changes:[]});
   let calls=0;
   const env={...mockEnv,ASSETS:{fetch:async req=>{
     assert.equal(new URL(req.url).pathname,'/content-journey.json');
@@ -808,12 +810,17 @@ test('新しい公開ページは集計前でも概要・閲覧一覧へ自動�
     const html=await result.text();
     assert.match(html,/新規公開ページ19/);
     assert.match(html,/新しいページ名 &lt;img&gt;/);
-    assert.match(html,/新規公開ページ19[\s\S]*?未取得/);
+    assert.match(html,/新規公開ページ19[\s\S]*?閲覧記録なし/);
     assert.match(html,/取得済みゼロ/);
     if(view==='traffic'){
       const card=html.match(/<article class="traffic-page">[\s\S]*?<\/article>/g);
       assert.equal(card.filter(row=>row.includes('新しいページ名')).length,1);
-      assert.match(card.find(row=>row.includes('新規公開ページ19')),/<dt>閲覧<\/dt><dd class="traffic-metric-value unavailable"><strong>未取得/);
+      const alias = card.find(row=>row.includes('新しいページ名'));
+      assert.match(alias, /<strong>7<\/strong><small>回/);
+      assert.match(alias, /<strong>14<\/strong><small>秒/);
+      assert.match(alias, /両方のURLを記録/);
+
+      assert.match(card.find(row=>row.includes('新規公開ページ19')),/<dt>閲覧<\/dt><dd class="traffic-metric-value unavailable"><strong>閲覧記録なし/);
       assert.match(card.find(row=>row.includes('取得済みゼロ')),/<dt>閲覧<\/dt><dd class="traffic-metric-value"><strong>0/);
     } else {
       assert.match(html,/公開ページ一覧（26件）/);
@@ -828,7 +835,7 @@ test('新しい公開ページは集計前でも概要・閲覧一覧へ自動�
     assert.equal(result.status,200);
     const html=await result.text();
     assert.match(html,/新規公開ページ19/);
-    assert.match(html,/未取得/);
+    assert.match(html,/集計待ち/);
   }
   const unavailable={...env,ASSETS:{fetch:async()=>{throw Error('asset unavailable')}}};
   const result=await onRequest({request:await request({}, {}, 'https://senpai-lab.com/admin/analytics/'),env:unavailable});

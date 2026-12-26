@@ -212,6 +212,15 @@ def current_condition(row, day):
     return ai_context_ok(row['provider'], row.get('search_context'))
 
 
+def observation_condition(row):
+    """続けて比べてよい観測の条件。ログイン状態・場所を確認できない観測はNoneとし、どの観測とも同じ条件とみなさない。"""
+    context, provider = row.get('search_context'), row['provider']
+    if not (clean_web_context(context, provider) if provider in WEB_DIRECT_PROVIDERS else ai_context_ok(provider, context)):
+        return None
+    quality = row.get('quality') or {}
+    return row.get('query'), json.dumps(context, ensure_ascii=False, sort_keys=True), quality.get('model'), quality.get('instruction_version')
+
+
 def comparable(row, day):
     """掲載数・順位を比べてよい結果か。位置指定なしのGoogleは、兵庫県内の表示を確認できたものに限る。"""
     return current_condition(row, day) and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context')))

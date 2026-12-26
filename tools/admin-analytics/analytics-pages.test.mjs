@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trafficOverview, searchOverview, destinationsPage, audienceBreakdown, publishedPageCatalog, publishedPageRows, publishedPagesSummary } from './analytics-pages.mjs';
+import { trafficOverview, searchOverview, destinationsPage, formJourneyPanel, audienceBreakdown, publishedPageCatalog, publishedPageRows, publishedPagesSummary } from './analytics-pages.mjs';
 import { trendPage } from './history-panel.mjs';
 import { renderAdminShell } from './layout.mjs';
 
@@ -13,6 +13,9 @@ test('アクセスと検索の前期比較は未取得・ゼロ・増減を区�
   assert.match(trafficOverview(period({}, {})), /閲覧されたページ/);
   const traffic = period({ pages: { '/lost': { views: 2 }, '/new': { views: 5 } }, sources: { direct: 4 } },
     { pages: { '/lost': { views: 10 }, '/old': { views: 5 } }, sources: { search: 5 } });
+  const report = trafficOverview(traffic)
+  assert.match(report, /<tr[^>]*>[^<]*<t[hd][^>]*>\/old<\/t[hd]><td[^>]*>未取得<\/td>/)
+  assert.doesNotMatch(report.split('閲覧が減ったページ').at(-1), /\/old/)
   assert.match(trafficOverview(traffic), /閲覧が減ったページ/);
   // 表だけを読み上げたときも内容が分かるよう、列名を並べただけの既定の名前にしない。
   assert.doesNotMatch(trafficOverview(traffic), /の表<\/caption>/);
@@ -34,6 +37,41 @@ test('フォームへの誘導元はクリック実績・不明・未取得を�
   assert.match(html, /取得 2\/7日/);
   assert.match(destinationsPage(period({form_referral_days: 1, form_clicks: 0, form_referrals: {}}, {})), /0回です/);
   assert.match(destinationsPage(period({}, {})), /誘導元の集計を待っています/);
+});
+
+test('フォーム誘導は両期の丸一日取得日数と比較可否を表の前に示す', () => {
+  const current = { form_referral_days: 7, form_referral_full_days: 7, form_clicks: 4, form_referrals: { '/': 4 } };
+  const previous = { ...current, form_clicks: 3, form_referrals: { '/': 3 } };
+  const partial = formJourneyPanel(period({ ...current, form_referral_full_days: 6 }, previous));
+  const intro = partial.split('<table')[0];
+  assert.match(intro, /クリック数.*相談受付件数/);
+  assert.match(intro, /比較待ち.*丸一日取得：今期 6\/7日・前期 7\/7日/);
+  assert.match(partial, /取得 7\/7日/);
+  assert.match(partial, /同じ利用者の複数回のクリック.*直前の自社ページ/);
+  assert.match(partial, /計測開始日.*部分計測.*部分取得は集計のみ.*欠測は除外/);
+  assert.match(partial, /<td[^>]*>比較待ち<\/td>/);
+  const missingPrior = formJourneyPanel(period(current, {}));
+  assert.match(missingPrior, /前期未取得.*今期 7\/7日・前期 0\/7日/);
+  assert.match(missingPrior, /<td[^>]*>未取得<\/td>/);
+  assert.doesNotMatch(partial, /<details\b[^>]*\sopen\b/);
+  assert.match(formJourneyPanel(period(current, { ...previous, form_referral_full_days: 5 })), /比較待ち.*今期 7\/7日・前期 5\/7日/);
+  assert.match(formJourneyPanel(period(current, previous, { previous_missing: ['欠測'] })), /比較待ち/);
+  const full = formJourneyPanel(period(current, previous));
+  assert.match(full, /比較できます.*今期 7\/7日・前期 7\/7日/);
+  assert.match(full, /<td[^>]*>3<\/td>/);
+});
+
+test('フォーム誘導の未取得と取得済みのゼロを区別する', () => {
+  for (const scope of [undefined, period({}, {}), period({}, {}, { missing: Array(7).fill('欠測') })]) {
+    const html = formJourneyPanel(scope);
+    assert.match(html, /前期未取得.*今期 0\/7日・前期 0\/7日/);
+    assert.match(html, /誘導元の集計を待っています/);
+    assert.equal(html.match(/class="tile-value">—/g)?.length, 2);
+    assert.doesNotMatch(html, /0回です/);
+  }
+  const zero = formJourneyPanel(period({ form_referral_days: 1, form_clicks: 0, events: {} }, {}));
+  assert.match(zero, /0回です/);
+  assert.equal(zero.match(/class="tile-value">0</g)?.length, 2);
 });
 
 test('リンクの実測値と現行定義は別々に表示し、古い集計形式も読める', () => {
@@ -93,6 +131,9 @@ test('履歴表示の期間・指標指定、欠測、ゼロ割と長期集約�
   assert.match(render('range=7&metric=ctr'), /trend-up/);
   assert.match(render('range=7&metric=ctr'), /ポイント/);
   assert.match(render('range=7&metric=active_users', 'audience'), /1日平均/);
+  const daily = trendPage(history, new URLSearchParams('range=7'), 'audience', (_, day) => day === days.at(-1) ? '<button>確認済みにする</button>' : '');
+  assert.doesNotMatch(daily, /<details\b[^>]*\sopen\b/);
+  assert.match(daily, /日別の記録をすべて表示（7日）.*未確認 1件.*<\/summary>[\s\S]*確認済みにする/);
   assert.match(render('range=all&metric=sessions'), /全期間表示/);
   assert.match(render('range=all&metric=sessions'), /日単位/);
   assert.match(render('range=365&metric=sessions'), /7日単位/);
@@ -131,9 +172,14 @@ test('公開ページとGA計測はカタログで照合し、未取得・0・�
   assert.deepEqual(rows.map(row=>[row.path,row.views,row.previous_views,row.change,row.seconds_per_view]),[
     ['/new/',null,null,null,null],['/measured/',5,2,3,14],['/zero/',0,null,null,0]
   ]);
+  const overview = trafficOverview(scope, catalog);
+  assert.match(overview, /<tr[^>]*><t[hd][^>]*>\/measured\/<\/t[hd]><td[^>]*>5<\/td><td[^>]*>2<\/td><td[^>]*>\+3<\/td>/);
+  assert.doesNotMatch(overview, /<t[hd][^>]*>\/measured<\/t[hd]>/);
   const summary=publishedPagesSummary(rows,scope);
   assert.match(summary,/現在の公開ページ 3件・閲覧データあり 2件/);
-  assert.match(summary,/新しく公開したページ.*未取得/);
+  assert.match(summary,/新しく公開したページ.*閲覧記録なし/);
+  assert.match(publishedPagesSummary(publishedPageRows(catalog,undefined), undefined),/集計待ち 3件/);
+  assert.match(publishedPagesSummary(rows, {...scope, missing:['欠測']}),/一部未取得 1件/);
   assert.doesNotMatch(summary,/外部フォーム|存在しないページ|外部URL/);
   assert.equal(publishedPageRows(catalog,{...scope,previous_missing:['欠測']})[1].change,null);
   assert.equal(publishedPageRows(catalog,{...scope,missing:Array(7).fill('欠測')})[1].views,null);

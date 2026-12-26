@@ -21,6 +21,51 @@ DAY = date(2026, 12, 17)
 
 
 class DailyReportTest(unittest.TestCase):
+    def test_page_reports_fetch_only_remaining_rows(self):
+        calls = []
+
+        def fetch(endpoint, payload):
+            names = tuple(dim["name"] for dim in payload["dimensions"])
+            if names not in (("landingPage",), ("pagePath",), ("pagePath", "eventName")):
+                return {}
+            if names == ("landingPage",) and len(payload["metrics"]) > 1:
+                return {}  # 訪問者属性の補助集計は対象外
+            calls.append(payload)
+            offset = int(payload.get("offset", 0))
+            total = 5001 if len(names) == 2 else 251
+            return {"rowCount": total, "rows": [
+                {"dimensionValues": [{"value": f"/{i}"}] + ([{"value": "faq_select"}] if len(names) == 2 else []),
+                 "metricValues": [{"value": "1"} for _ in payload["metrics"]]}
+                for i in range(offset, offset + int(payload["limit"]))
+            ]}
+
+        data = ga_daily(fetch, "123", "example.com", DAY, CATALOG)
+        self.assertEqual(len(calls), 6)
+        for key, offset in (("entry", 250), ("pages", 250), ("events", 5000)):
+            self.assertEqual(data[key][-1][0][0], f"/{offset}")
+            self.assertEqual(len(data[key]), offset + 1)
+        for first, second in zip(calls[::2], calls[1::2]):
+            self.assertEqual(second, first | {"offset": first["limit"], "limit": "1"})
+            self.assertEqual(first["orderBys"][-1]["dimension"]["dimensionName"], first["dimensions"][-1]["name"])
+        self.assertFalse(data["limited"])
+
+    def test_ga_page_limits_and_inconsistent_continuations(self):
+        payload = {"dimensions": [{"name": "pagePath"}], "limit": "1"}
+        row = {"dimensionValues": [{"value": "/a"}]}
+        first = {"rowCount": 2, "rows": [row]}
+        for response in (first | {"metadata": {"subjectToThresholding": True}},
+                         first | {"rows": []}, first | {"rowCount": 1}):
+            fetch = Mock(return_value=response)
+            self.assertEqual(weekly.ga_page_report(fetch, "mock", payload), response)
+            fetch.assert_called_once()
+        for extra in (first, {}, {"rowCount": 2, "rows": []}, first | {"rowCount": 3}):
+            fetch = Mock(side_effect=[first, extra])
+            with self.assertRaises(ValueError):
+                weekly.ga_page_report(fetch, "mock", payload)
+            self.assertEqual(fetch.call_count, 2)
+        fetch = Mock(side_effect=[first, first | {"metadata": {"dataLossFromOtherRow": True}}])
+        self.assertTrue(weekly.ga_limited(weekly.ga_page_report(fetch, "mock", payload)))
+
     def test_refreshes_service_account_with_only_source_scope(self):
         class AuthError(Exception):
             pass
@@ -123,6 +168,7 @@ class DailyReportTest(unittest.TestCase):
                 ],
                 ("pagePath", "eventName", "customEvent:link_destination"): [
                     (["/", "interest_click_home_contact", "/contact/"], [3]),
+                    (["/", "site_link_click", "/faq/"], [2]),
                 ],
                 ("sessionSource", "sessionMedium"): [(["note.com", "referral"], [8])],
                 ("sessionSource", "sessionMedium", "sessionManualCampaignName"): [(["youtube", "social", "ai-intro"], [3])],
@@ -141,7 +187,7 @@ class DailyReportTest(unittest.TestCase):
         output = render(DAY, "https://example.com", ga_daily(fetch, "123", "example.com", DAY, CATALOG), CATALOG)
         for text in ("13 件", "note.com", "42.5秒", "30.0%", "現在の挑戦 | 8 | 4 | 50.0%",
                      "現在の挑戦 | — | 2 | —", "入口ページ別の流入元", "閲覧ページ別のセッション流入元",
-                     "実測クリック先", "/contact/ | 3"):
+                     "実測クリック先", "/contact/ | 3", "/faq/ | 2"):
             self.assertIn(text, output)
 
     def test_bot_check_shows_evidence_and_keeps_totals(self):

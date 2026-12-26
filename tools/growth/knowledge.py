@@ -31,18 +31,61 @@ def safe_path(value):
     return str(value).split('?', 1)[0].split('#', 1)[0]
 
 
+def _public_segment(value):
+    return (isinstance(value, str) and re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', value)
+            and value not in {'admin', 'api', 'private', 'secret', 'internal', 'draft', 'preview', 'user', 'users'})
+
+
+def _public_slugs(items):
+    if not isinstance(items, list):
+        return
+    for item in items:
+        # target 付きの週次原稿は既存記事への追記で、独立したページを生成しない。
+        if (isinstance(item, dict) and _public_segment(item.get('slug'))
+                and not item.get('target') and not item.get('draft') and item.get('published', True) is True
+                and item.get('status', 'published') == 'published' and not item.get('private')):
+            yield item['slug']
+
+
+def _article_slugs(articles):
+    # baseArticles の各記事直下だけを対象にし、別の配列や本文中のリンクを拾わない。
+    base = re.search(r'^const baseArticles\b[^=]*=\s*\[(.*?)^\]', articles, re.M | re.S)
+    if not base:
+        return
+    for entry in re.findall(r'^  \{\n(.*?)^  \},?', base[1], re.M | re.S):
+        if re.search(r"^    (?:draft: true|private: true|published: false|status: '(?!published'))", entry, re.M):
+            continue
+        slug = re.search(r"""^    slug:\s*['"]([a-z0-9-]+)['"],""", entry, re.M)
+        if slug and _public_segment(slug[1]):
+            yield slug[1]
+
+
 @lru_cache(maxsize=1)
 def public_paths():
-    """原稿から得た公開ページのパス。長いページ名を個人識別値と取り違えないために使う。"""
+    """Analytics.astro と同じ末尾スラッシュ付きの公開パスだけを伏せ字の例外にする。"""
     source = ROOT / 'site/src'
+    pages = source / 'pages'
+    data = source / 'data'
+    paths = set()
     try:
-        pages = {'/' + path.relative_to(source / 'pages').with_suffix('').as_posix()
-                 for path in (source / 'pages').rglob('*.astro') if '[' not in path.name}
-        slugs = set(re.findall(r"^    slug: '([a-z0-9-]+)',$", (source / 'data/articles.ts').read_text(), re.M))
-        slugs |= {item['slug'] for item in json.loads((source / 'data/weekly-readings.json').read_text()) if item.get('slug')}
+        for page in pages.rglob('*.astro'):
+            parts = page.relative_to(pages).with_suffix('').parts
+            if parts[-1] == 'index':
+                parts = parts[:-1]
+            if all(map(_public_segment, parts)) and page.is_file() and not page.is_symlink():
+                paths.add('/' + ''.join(part + '/' for part in parts))
+
+        site = json.loads((data / 'site.json').read_text())
+        if isinstance(site, dict):
+            paths.update(f'/services/{slug}/' for slug in _public_slugs(site.get('services')))
+
+        articles = (data / 'articles.ts').read_text()
+        paths.update(f'/articles/{slug}/' for slug in _article_slugs(articles))
+        readings = json.loads((data / 'weekly-readings.json').read_text())
+        paths.update(f'/articles/{slug}/' for slug in _public_slugs(readings))
     except (OSError, ValueError):
         return frozenset()  # 一覧を読めない場合は、伏せる側に倒す。
-    return frozenset(pages | {f'/articles/{slug}' for slug in slugs})
+    return frozenset(paths)
 
 
 def safe_destination(value, origin=None):
@@ -76,7 +119,7 @@ def safe_destination(value, origin=None):
     except ValueError:
         return None
     # 自サイトの公開ページと完全に一致するパスは、個人情報ではない。
-    if destination.rstrip('/') in public_paths():
+    if destination in public_paths() or (not destination.endswith('/') and destination + '/' in public_paths()):
         return destination
     segments = []
     for segment in destination.split('/'):

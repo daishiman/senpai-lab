@@ -104,7 +104,7 @@ async def inspect(browser, options, route, width, limiter):
                 const layout = outline.closest('[data-outline-layout]');
                 const intro = layout?.querySelector(':scope > [data-outline-intro]');
                 const body = layout?.querySelector(':scope > .content-column');
-                const navigation = outline.querySelector(':scope > nav');
+                const navigation = outline.querySelector(':scope > details > nav');
                 if (!intro?.querySelector('h1') || !body || !navigation) return false;
                 const anchors = [...navigation.querySelectorAll('a')].map(link => link.getAttribute('href'));
                 if (!anchors.length || new Set(anchors).size !== anchors.length || anchors.some(anchor => !anchor?.startsWith('#') || !body.contains(document.getElementById(decodeURIComponent(anchor.slice(1)))))) return false;
@@ -113,7 +113,7 @@ async def inspect(browser, options, route, width, limiter):
                 const consultations = [...outline.querySelectorAll('[data-interest-link="outline_contact"]')];
                 if (consultations.length !== (consultationExpected ? 1 : 0)) return false;
                 const consultation = consultations[0];
-                if (consultation && (consultation.getAttribute('href') !== '/contact/' || navigation.nextElementSibling !== consultation.parentElement || getComputedStyle(consultation).backgroundColor === 'rgba(0, 0, 0, 0)')) return false;
+                if (consultation && (consultation.getAttribute('href') !== '/contact/' || navigation.parentElement.nextElementSibling !== consultation.parentElement || getComputedStyle(consultation).backgroundColor === 'rgba(0, 0, 0, 0)')) return false;
                 if (layout.classList.contains('home-layout')) {
                   const bodyBox = body.getBoundingClientRect();
                   return innerWidth >= 1024
@@ -135,6 +135,7 @@ async def inspect(browser, options, route, width, limiter):
                 headingCount: document.querySelectorAll('main h1').length,
                 headingOffset,
                 outlineLayoutOK,
+                initialOpen: document.querySelectorAll('details[open]').length,
                 horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
                 cardOverflow: [...document.querySelectorAll('.price-card, .price-amount, .service-section-content, .question-heading')]
                   .filter(element => element.checkVisibility({checkVisibilityCSS: true}) && element.scrollWidth > element.clientWidth + 1)
@@ -185,10 +186,12 @@ async def inspect(browser, options, route, width, limiter):
                 await page.screenshot(path=options.output / name, type="jpeg", quality=76, full_page=True, timeout=90000)
                 result["screenshot"] = name
                 result["viewportScreenshot"] = viewport_name
-            # 展開したFAQも含め、本文の複数文が同じ行に連続していないことを確認する。
+            # 展開したFAQ・想定例・契約条件も含め、本文の複数文が同じ行に連続していないことを確認する。
             sentence_layout = await page.evaluate(r"""() => {
-              const closedFaqs = [...document.querySelectorAll('details[data-faq-id]:not([open]), details.faq-fold:not([open])')];
-              closedFaqs.forEach(details => details.open = true);
+              // 本文の開閉範囲を新規ページも含めて点検する。目次は固定配置の検査で扱う。
+              const panels = [...document.querySelectorAll('main details:not(.page-outline details)')];
+              const closedPanels = panels.filter(panel => !panel.open);
+              closedPanels.forEach(details => details.open = true);
               // 正式な出典タイトルには原文の句点を保持する。本文自体の文区切りだけを確認する。
               const proseText = element => {
                 let text = element.innerText;
@@ -215,8 +218,60 @@ async def inspect(browser, options, route, width, limiter):
                     return excess > 1 ? [{text: sentence.textContent.trim().slice(0, 50), excess}] : [];
                   });
                 });
-              closedFaqs.forEach(details => details.open = false);
-              return {unbrokenSentences: violations, sentenceGaps: excessGaps};
+              const groupIssues = [];
+              // 本文では枠の有無を問わず、章の見出しと説明の距離、隣り合う操作の重なりを測る。
+              let headingCountInFlow = 0;
+              for (const title of document.querySelectorAll('main section > :is(h2, h3)')) {
+                if (title.closest('details') || !title.getClientRects().length) continue;
+                const body = title.nextElementSibling;
+                if (!body?.getClientRects().length || !body.matches('p, ul, ol, dl, .service-section-content')) continue;
+                const heading = title.getBoundingClientRect();
+                const content = body.getBoundingClientRect();
+                if (heading.right <= content.left || content.right <= heading.left) continue;
+                headingCountInFlow++;
+                const after = content.top - heading.bottom;
+                const previous = title.previousElementSibling;
+                const label = title.textContent.trim().slice(0, 26);
+                if (after < -1) groupIssues.push(label + ' 見出しが本文と重なる');
+                if (previous?.matches('p, ul, ol, dl, a') && previous.getClientRects().length) {
+                  const before = heading.top - previous.getBoundingClientRect().bottom;
+                  if (before >= 0 && before + 1 < after && !parseFloat(getComputedStyle(title).borderTopWidth)) {
+                    groupIssues.push(label + ' 前の話題に近い');
+                  }
+                }
+              }
+              for (const link of document.querySelectorAll('main a:is(.text-link, .action) + a:is(.text-link, .action)')) {
+                if (link.closest('details') || !link.getClientRects().length || !link.previousElementSibling.getClientRects().length) continue;
+                // 文章の途中にあるリンクは、改行されたテキストの外接矩形が重なるため対象から外す。
+                if (link.previousSibling?.nodeType === Node.TEXT_NODE && link.previousSibling.textContent.trim()) continue;
+                const a = link.previousElementSibling.getBoundingClientRect();
+                const b = link.getBoundingClientRect();
+                if (Math.max(b.left-a.right, a.left-b.right, b.top-a.bottom, a.top-b.bottom) < 1) {
+                  groupIssues.push(link.textContent.trim().slice(0, 26) + ' 隣の操作と接触');
+                }
+              }
+              let groupCount = 0;
+              for (const panel of panels) {
+                if (!panel.getClientRects().length) continue;
+                const style = getComputedStyle(panel);
+                const header = panel.querySelector(':scope > summary');
+                const children = [...panel.children].filter(el => el.getClientRects().length);
+                const frame = panel.getBoundingClientRect();
+                const label = panel.id || panel.className || 'details';
+                groupCount++;
+                if (!header || header.getBoundingClientRect().height < 43.9 ||
+                    ['Top','Right','Bottom','Left'].some(side => parseFloat(style['border'+side+'Width']) < 1)) {
+                  groupIssues.push(label + ' 開閉見出しまたは外枠');
+                }
+                if (style.display === 'contents' ||
+                    frame.right > document.documentElement.clientWidth + 1 || frame.left < -1 ||
+                    children.some(el => {
+                      const r = el.getBoundingClientRect();
+                      return r.right > frame.right + 1 || r.left < frame.left - 1 || r.bottom > frame.bottom + 1;
+                    })) groupIssues.push(label + ' 展開時のはみ出し');
+              }
+              closedPanels.forEach(details => details.open = false);
+              return {unbrokenSentences: violations, sentenceGaps: excessGaps, groupIssues, groupCount, headingCountInFlow};
             }""")
             result.update(sentence_layout)
             return {
@@ -271,12 +326,12 @@ def main():
     failures = [
         row for row in results
         if (row["status"] != 200 or row["headingCount"] != 1 or row["headingOffset"] is None or row["headingOffset"] > 2 or row["horizontalOverflow"]
-            or row["cardOverflow"] or row["longProse"] or row["unbrokenSentences"] or row["sentenceGaps"] or row["smallControls"] or not row["fixedBarsOK"] or not row["outlineLayoutOK"] or row["errors"])
+            or row["groupIssues"] or row["cardOverflow"] or row["longProse"] or row["unbrokenSentences"] or row["sentenceGaps"] or row["smallControls"] or not row["fixedBarsOK"] or row["initialOpen"] or not row["outlineLayoutOK"] or row["errors"])
     ]
     for row in failures:
         print(f'{row["page"]} {row["width"]}px HTTP={row["status"]} 見出し={row["headingCount"]} 左端差={row["headingOffset"]} '
-              f'横はみ出し={row["horizontalOverflow"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 文の連続={row["unbrokenSentences"]} 余分な空行={row["sentenceGaps"]} 操作領域が小さい項目={row["smallControls"]} '
-              f'固定ヘッダー・SNS欄・通常フッター={row["fixedBarsOK"]} 目次配置={row["outlineLayoutOK"]} エラー={row["errors"]}')
+              f'横はみ出し={row["horizontalOverflow"]} まとまり={row["groupIssues"]} カード超過={row["cardOverflow"]} 本文幅超過={row["longProse"]} 文の連続={row["unbrokenSentences"]} 余分な空行={row["sentenceGaps"]} 操作領域が小さい項目={row["smallControls"]} '
+              f'固定ヘッダー・SNS欄・通常フッター={row["fixedBarsOK"]} 初期展開={row["initialOpen"]} 目次配置={row["outlineLayoutOK"]} エラー={row["errors"]}')
         if not row["fixedBarsOK"]:
             print(f'ヘッダー・SNS欄・フッター実測 {row["fixedBars"]}')
     print(f"{len(routes)}ページ・{len(options.widths)}幅を確認。要確認 {len(failures)}件。")

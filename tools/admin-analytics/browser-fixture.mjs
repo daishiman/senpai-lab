@@ -112,6 +112,13 @@ async function withLatestResults() {
       row('chatgpt-web', { planned: 11, observed: 10, hits: 1, found: [{ text: long, rank: null }], absent: ['確認用 掲載なし'] }),
     ],
     round_evaluations: [{ date: '2026-12-18', slot: 7, status: 'skipped', detail: '確認用の判断', policy: ['確認用の今後の方針'], results: [] }] };
+  insights.search_memory = {
+    as_of: aio.cycle.date, search_end: snapshot.scopes.overall.end,
+    active: [{ scope: 'web', provider: 'bing', id: 'W1', state: 'listed', path: '/', dates: ['2026-12-18','2026-12-17'] }],
+    review: [{ scope: 'ai', provider: 'gemini-web', id: 'Q2', state: 'unknown', path: '/services/', dates: ['2026-12-18'] }],
+    pages: [{ path: '/faq/', indexed: true, ga4: 'unseen' }],
+    metrics: [], missing_periods: ['generativeAi'],
+  };
   return snapshot;
 }
 

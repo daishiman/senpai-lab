@@ -40,6 +40,7 @@ SEARCH = "通常検索を含む全体"
 SEARCH_AI = "Googleの生成AI"
 SEARCH_QUERIES = "検索語とページ"
 SEARCH_ROW_LIMIT = 25000
+GA_PAGE_LIMIT = 250000
 
 
 class GaReport(NamedTuple):
@@ -56,11 +57,50 @@ class SearchReport(NamedTuple):
     extended: list[dict] | None = None
 
 
-def ga_limited(report):
+def ga_restricted(report):
     metadata = report.get("metadata", {})
     return bool(metadata.get("subjectToThresholding") or metadata.get("dataLossFromOtherRow")
-                or metadata.get("samplingMetadatas") or metadata.get("schemaRestrictionResponse", {}).get("activeMetricRestrictions")
-                or report.get("rowCount", 0) > len(report.get("rows", [])))
+                or metadata.get("samplingMetadatas") or metadata.get("schemaRestrictionResponse", {}).get("activeMetricRestrictions"))
+
+
+def ga_limited(report):
+    return ga_restricted(report) or report.get("rowCount", 0) > len(report.get("rows", []))
+
+
+def ga_page_report(fetch, endpoint, payload):
+    # 同数の行でも境界がぶれないように、既存の指標順に全ディメンションを加える。
+    tie_breakers = [{"dimension": {"dimensionName": dim["name"]}} for dim in payload["dimensions"]]
+    payload = payload | {"orderBys": payload.get("orderBys", []) + tie_breakers}
+    first = fetch(endpoint, payload)
+    rows = first.get("rows", [])
+    total = first.get("rowCount")
+    limit = int(payload["limit"])
+    if not isinstance(rows, list):
+        raise ValueError("GA4の取得行が不正です。")
+    if total is None and len(rows) < limit:
+        return first
+    if type(total) is not int or total < len(rows) or len(rows) > limit:
+        raise ValueError("GA4の行数が不正です。")
+    if total == len(rows) or len(rows) < limit or ga_restricted(first):
+        return first
+
+    # 追加は1回まで。残りが多い場合は元の総行数で取得制限を判定する。
+    limit = min(total - len(rows), GA_PAGE_LIMIT)
+    second = fetch(endpoint, payload | {"offset": str(len(rows)), "limit": str(limit)})
+    if ga_restricted(second):
+        return first
+    extra = second.get("rows", [])
+    if (second.get("rowCount") != total or not isinstance(extra, list) or len(extra) != limit
+            or second.get("metadata", {}).get("timeZone") != first.get("metadata", {}).get("timeZone")):
+        raise ValueError("GA4の続きの取得結果が一致しません。")
+    combined = rows + extra
+    seen = set()
+    for row in combined:
+        key = tuple(dim["value"] for dim in row["dimensionValues"])
+        if len(key) != len(payload["dimensions"]) or key in seen:
+            raise ValueError("GA4の取得行に欠落または重複があります。")
+        seen.add(key)
+    return first | {"rows": combined}
 
 
 def ga_metrics(report):
@@ -90,14 +130,14 @@ def ga_reports(fetch, property_id, hostname, start, end):
     totals_report = fetch(endpoint, base | {"metrics": [{"name": "activeUsers"}, {"name": "sessions"}]})
     totals = ga_metrics(totals_report)
     collected_events = (*PAGE_EVENTS, *PUBLICATION_EVENTS)
-    activity_report = fetch(endpoint, base | {
+    activity_report = ga_page_report(fetch, endpoint, base | {
         "dimensions": [{"name": "pagePath"}, {"name": "eventName"}],
         "metrics": [{"name": "eventCount"}],
         "dimensionFilter": {"andGroup": {"expressions": [
             base["dimensionFilter"],
             {"filter": {"fieldName": "eventName", "inListFilter": {"values": collected_events}}},
         ]}},
-        "limit": "250000",
+        "limit": str(GA_PAGE_LIMIT),
     })
     activity = defaultdict(dict)
     for row in activity_report.get("rows", []):
@@ -137,7 +177,7 @@ def ga_publication_referrals(fetch, property_id, hostname, start, end):
 def search_report(fetch, property_url, origin, start, end, scope):
     queries = scope == "queries"
     endpoint = "https://www.googleapis.com/webmasters/v3/sites/" + quote(property_url, safe="") + "/searchAnalytics/query"
-    response = fetch(endpoint, {
+    payload = {
         "startDate": start,
         "endDate": end,
         "type": "web",
@@ -150,17 +190,39 @@ def search_report(fetch, property_url, origin, start, end, scope):
             "expression": "^" + re.escape(origin) + "/",
         }]}],
         "rowLimit": SEARCH_ROW_LIMIT,
-    })
-    rows = response.get("rows", [])
+    }
     result = {}
-    for row in rows:
-        url = row["keys"][0]
-        if url.startswith(origin + "/"):
+    seen = set()
+    limited = False
+    for offset in (0, SEARCH_ROW_LIMIT):
+        request = payload | {"startRow": offset} if offset else payload
+        response = fetch(endpoint, request)
+        if offset and "rows" not in response and "responseAggregationType" not in response:
+            raise ValueError("検索の続きの取得結果が不完全です。")
+        rows = response.get("rows", [])
+        if not isinstance(rows, list) or len(rows) > SEARCH_ROW_LIMIT:
+            raise ValueError("検索の取得行が不正です。")
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("keys"), list) or len(row["keys"]) != len(payload["dimensions"]):
+                raise ValueError("検索の取得キーが不正です。")
+            url = row["keys"][0]
+            if not url.startswith(origin + "/"):
+                continue
+            # パラメータ違いは従来どおり合算し、同一URLの再取得だけを除く。
+            if not queries:
+                if url in seen:
+                    limited = True
+                    continue
+                seen.add(url)
             path = urlsplit(url).path
             target, key = (result.setdefault(path, {}), row["keys"][1]) if queries else (result, path)
             impressions, clicks = target.get(key, (0, 0))
             target[key] = impressions + int(row["impressions"]), clicks + int(row["clicks"])
-    return SearchReport(result, len(rows) >= SEARCH_ROW_LIMIT)
+        full = len(rows) == SEARCH_ROW_LIMIT
+        if not full or queries or limited or offset:
+            limited = limited or full
+            break
+    return SearchReport(result, limited)
 
 
 def collect(args, fetch, start, end):

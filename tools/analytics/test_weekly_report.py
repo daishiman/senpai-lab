@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import 週次レポート as report
 
@@ -29,6 +29,58 @@ def response(url, payload, token):
 
 
 class WeeklyReportFlowTest(unittest.TestCase):
+    @patch.object(report, 'SEARCH_ROW_LIMIT', 2)
+    def test_search_pages_only_and_bounded_requests(self):
+        origin = 'https://example.com'
+
+        def sample(path):
+            return {'keys': [origin + path], 'impressions': 3, 'clicks': 1}
+
+        first = {'rows': [sample('/a'), sample('/b')]}
+        for scope in ('overall', 'generativeAi'):
+            for more, limited in (([], False), (['/new'], False), (['/a'], True),
+                                  (['/new', '/next'], True), (['/a?x=1'], False)):
+                with self.subTest(scope=scope, more=more):
+                    fetch = Mock(side_effect=[first, {'rows': [sample(path) for path in more]}])
+                    data = report.search_report(fetch, 'example.com', origin, '2026-01-01', '2026-01-07', scope)
+                    self.assertEqual(fetch.call_count, 2)
+                    initial, following = (call.args[1] for call in fetch.call_args_list)
+                    self.assertEqual(following, initial | {'startRow': 2})
+                    self.assertEqual(data.limited, limited)
+                    self.assertEqual(data.rows['/a'], (6, 2) if '/a?x=1' in more else (3, 1))
+                    self.assertEqual('/new' in data.rows, '/new' in more)
+        queries = [sample('/a') | {'keys': [origin + '/a', term]} for term in ('one', 'two')]
+        fetch = Mock(return_value={'rows': queries})
+        self.assertTrue(report.search_report(fetch, 'example.com', origin, '2026-01-01', '2026-01-01', 'queries').limited)
+        fetch.assert_called_once()
+
+    @patch.object(report, 'SEARCH_ROW_LIMIT', 1)
+    def test_search_continuation_failure_propagates_without_retry(self):
+        origin = 'https://example.com'
+        first = {'rows': [{'keys': [origin + '/a'], 'impressions': 2, 'clicks': 1}]}
+        for failure in ({}, {'rows': None}, OSError('fixture')):
+            fetch = Mock(side_effect=[first, failure])
+            with self.assertRaises((ValueError, OSError)):
+                report.search_report(fetch, 'example.com', origin, '2026-01-01', '2026-01-01', 'overall')
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_weekly_page_events_use_full_dimension_key(self):
+        first = {'rows': [row(['/a', 'page_view'], [2]), row(['/b', 'page_view'], [1])], 'rowCount': 4}
+        extra = {'rows': [row(['/a', 'faq_select'], [1]), row(['/new', 'page_view'], [1])], 'rowCount': 4}
+        fetch = Mock(side_effect=[{}, first, extra])
+        with patch.object(report, 'GA_PAGE_LIMIT', 2):
+            data = report.ga_reports(fetch, '123', 'example.com', '2026-01-01', '2026-01-07')
+        self.assertEqual(data.activity['/new']['page_view'], 1)
+        self.assertEqual(data.activity['/a']['faq_select'], 1)
+        self.assertFalse(data.activity_limited)
+        self.assertEqual(fetch.call_args.args[1]['offset'], '2')
+        first, extra = (page | {'rowCount': 5} for page in (first, extra))
+        fetch = Mock(side_effect=[{}, first, extra])
+        with patch.object(report, 'GA_PAGE_LIMIT', 2):
+            data = report.ga_reports(fetch, '123', 'example.com', '2026-01-01', '2026-01-07')
+        self.assertTrue(data.activity_limited)
+        self.assertEqual(fetch.call_count, 3)
+
     def test_form_click_and_sns_columns_stay_aligned(self):
         ga = report.GaReport([1, 1], 'Asia/Tokyo', {'/contact/': {report.FORM_CLICK_EVENT: 3, 'sns_follow_prompt_view': 10}}, False, False)
         output = report.report_period('今週', '2026-12-22', '2026-12-28', {'GA4': ga}, [])

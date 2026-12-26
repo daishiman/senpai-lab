@@ -12,7 +12,7 @@ import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
 import { servicesInDisplayOrder, site } from '../lib/site-data'
 
-const description = '初回相談は無料です。会議後の連絡や確認、何度も同じ情報を入力する仕事など、困りごとをお聞かせください。独自システム・アプリや自動化の開発、既存ツール・業務手順の見直し、AIの使い方相談・研修についてご相談いただけます。'
+const description = '初回相談は無料です。受信時に返信案を用意し、担当者の承認後に自動で返信したい、導入したAIが職場で使われないなど、お困りの仕事を一つお聞かせください。既存ツールの設定や手順の見直し、独自システム・アプリの開発、実務に合わせたAIの使い方相談・研修をご案内します。'
 const { formUrl, preparation } = site.contact
 const intro = '仕事やAI活用で気になっていることをお聞かせください。' + (formUrl ? 'Googleフォームからご相談ください。' : '')
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
@@ -44,7 +44,7 @@ const outline = [
     <div class="content-column">
       <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
         <h2 id="intake-title">お問い合わせ窓口</h2>
-        <p><PhraseText text="企業規模や役職を問わず、人材不足・時間不足・業務改善のお悩みをご相談いただけます。地域活動へのご協力や、一緒に取り組みたいというご連絡もお待ちしています。" /></p>
+        <p><PhraseText text="「問い合わせのたびにメールを転記している」「AIを導入したのに以前の手順に戻っている」など、困っている仕事を一つお聞かせください。企業規模や役職を問わずご相談いただけます。地域活動へのご協力や、一緒に取り組みたいというご連絡もお待ちしています。" /></p>
         {formUrl && (
           <div class="channel">
             <div>
@@ -113,8 +113,8 @@ const outline = [
   .contact-quick { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; margin: .8rem 0 0; padding-inline-start: 1.2em; font-size: var(--type-small); }
   .contact-quick li { margin: 0; }
   .contact-prepare { font-size: var(--type-small); }
-  .contact-prices { list-style: none; margin: var(--space-group) 0 .5rem; padding: 0; border-top: 1px solid var(--border); }
-  .contact-prices li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem 1rem; align-items: baseline; margin: 0; padding-block: .75rem; border-bottom: 1px solid var(--border); }
+  .contact-prices { list-style: none; margin: var(--space-group) 0 .5rem; padding: 0; border-top: var(--row-rule); }
+  .contact-prices li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem 1rem; align-items: baseline; margin: 0; padding-block: .75rem; border-bottom: var(--row-rule); }
   .contact-final { margin-top: .6rem; }
   .intake { margin-bottom: var(--space-group); padding: var(--space-card); border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-alt); }
   .intake h2 { margin-bottom: .7rem; }
@@ -127,7 +127,7 @@ const outline = [
   .contact-guide ul { padding-inline-start: 1.2rem; }
   .contact-guide p { font-size: var(--type-body); }
   .consultation-details { max-width: 45rem; margin: 0; }
-  .consultation-details > div { display: grid; grid-template-columns: minmax(8rem, .34fr) minmax(0, 1fr); gap: .2rem 1.2rem; padding-block: .7rem; border-top: 1px solid var(--border); }
+  .consultation-details > div { display: grid; grid-template-columns: minmax(8rem, .34fr) minmax(0, 1fr); gap: .2rem 1.2rem; padding-block: .7rem; border-top: var(--row-rule); }
   .consultation-details dt { font-weight: 700; }
   .consultation-details dd { margin: 0; color: var(--muted); }
   .consultation-details dd p { margin: 0; }

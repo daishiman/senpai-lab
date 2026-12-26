@@ -20,6 +20,9 @@ try {
   } else if (mode === 'production') {
     if (!origin) throw new Error('公開ビルドには本番のHTTPSオリジンを指定してください。')
 
+    if (!/^G-[A-Z0-9]+$/.test(env.GA4_MEASUREMENT_ID ?? '') || env.GA4_MEASUREMENT_ID === 'G-LOCALTEST') {
+      throw new Error('本番のGA4測定IDを指定してください。')
+    }
     run('npm', ['run', 'check'], env)
     run('npm', ['run', 'build:publishing'], env)
     run('python3', ['../tools/aio/公開前チェック.py', '--dist', 'dist', '--origin', origin], env)

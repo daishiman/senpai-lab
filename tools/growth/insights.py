@@ -20,6 +20,7 @@ from knowledge import HISTORY, ROOT, form_tracking_start, save
 from monitor_common import JST, due_time, read_json
 import daily_top_pages
 from daily_top_pages import EDITORIAL, REREVIEW
+import search_memory
 import official_signals
 import open_items
 from release import publication, reading_publication, unpublished_paths
@@ -199,6 +200,10 @@ def complete(scope):
     return bool(scope) and not scope.get('missing') and not scope.get('previous_missing')
 
 
+def query_candidate(row):
+    return row['impressions'] >= 50 and row['ctr'] is not None and row['ctr'] < 0.02
+
+
 def acquisition(analysis):
     scopes = analysis.get('scopes', {})
     ga = scopes.get('ga4', {})
@@ -213,9 +218,13 @@ def acquisition(analysis):
     for path, rows in terms.get('current', {}).items():
         for query, (impressions, clicks) in rows.items():
             old = terms.get('previous', {}).get(path, {}).get(query)
-            queries.append({'query': query, 'path': path, 'impressions': impressions, 'clicks': clicks,
-                            'ctr': clicks / impressions if impressions else None,
-                            'change': clicks - old[1] if complete(terms) and old else None})
+            row = {'query': query, 'path': path, 'impressions': impressions, 'clicks': clicks,
+                   'ctr': clicks / impressions if impressions else None,
+                   'change': clicks - old[1] if complete(terms) and old else None}
+            if query_candidate(row):
+                # 部分集計は実績として残し、次の施策には確定後に載せる。
+                row['recommendation_id'] = None if terms.get('missing') else ident('query', query, path)
+            queries.append(row)
     search = {}
     for name in ('overall', 'generativeAi'):
         scope = scopes.get(name, {})
@@ -782,8 +791,9 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
                                impact=0.6, confidence=1.0, urgency=0.6, effort='small', automation='manual', review_basis=['ga4-empty-days']))
     result.extend(target['recommendation'] for target in targets)
     for query in acquisition_data['queries']:
-        if query['impressions'] >= 50 and query['ctr'] is not None and query['ctr'] < 0.02:
-            result.append(item(ident('query', query['query'], query['path']), 'search',
+        if query_candidate(query) and query.get('recommendation_id', True):
+            key = query.get('recommendation_id') or ident('query', query['query'], query['path'])
+            result.append(item(key, 'search',
                                f'検索語「{plain(query["query"])}」への答えを {query["path"]} に示す',
                                f'表示{query["impressions"]:g}回に対してクリック{query["clicks"]:g}回（{query["ctr"]:.1%}）です。',
                                'この検索語の意図に答える見出しか説明を、一次情報の裏付けがある範囲で追加します。',
@@ -1228,6 +1238,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
         result['hourly_measurement'] = hourly
     ai = ai_analysis(history, end, result, private, root=root) if use_ai else latest_ai(history, end)
     result['ai'] = align_ai(ai, result['recommendations'], end)
+    memory = search_memory.collect(history, origin, day, end, root, improvements)
+    memory['pages'] = search_memory.coverage(history, origin, day, index)
+    result['search_memory'] = memory
     return persist(history, end, origin, result)
 
 
@@ -1323,4 +1336,6 @@ def markdown(insights):
         lines.append(f'- {message["weekEnd"]}　{message["text"]}')
     if not insights['essence']['core_messages']:
         lines.append('週次記事の本質メッセージはまだ記録されていません。')
+    if memory := insights.get('search_memory'):
+        lines.extend(search_memory.report(memory))
     return '\n'.join(lines) + '\n'

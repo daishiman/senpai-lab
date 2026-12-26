@@ -1,6 +1,7 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
 import FormConsultationLink from '../../components/FormConsultationLink.astro'
+import ServiceConsultation from '../../components/ServiceConsultation.astro'
 import Base from '../../layouts/Base.astro'
 import { serviceEvidence } from '../../data/evidence'
 import EvidenceLinks from '../../components/EvidenceLinks.astro'
@@ -30,12 +31,7 @@ export function getStaticPaths() {
 type Props = InferGetStaticPropsType<typeof getStaticPaths>
 const { service } = Astro.props
 const faq = getFaqGroup(servicePath(service.slug))
-const supportReadingByService: Record<string, string[]> = {
-  workflows: ['ai-harness-design', 'ai-business-efficiency-examples', 'review-an-ai-workflow'],
-  'ai-adoption': ['find-the-first-task', 'akashi-ai-consultation', 'ai-business-efficiency-examples'],
-  training: ['akashi-ai-consultation'],
-}
-const supportReadingSlugs = supportReadingByService[service.slug] ?? []
+const supportReadingSlugs = service.supportReadings
 const supportReadings = supportReadingSlugs.map(articleLink)
 const rationaleReading = service.rationale ? 'training-by-individual-questions' : undefined
 const linkedReadings = new Set([rationaleReading, ...supportReadingSlugs])
@@ -60,8 +56,14 @@ const searchTitle = service.slug === 'ai-adoption'
   : service.slug === 'workflows'
     ? 'AI業務自動化・AIエージェント構築支援｜明石・神戸・兵庫・大阪'
     : `${service.searchName}｜明石・神戸・兵庫・大阪`
-const introduction = service.description
-const description = [introduction, site.profile.serviceArea].filter(Boolean).join('')
+const description = [service.description, site.profile.serviceArea].filter(Boolean).join('')
+const introSentences = sentenceSegments(service.description).filter(Boolean)
+// 想定例は見せ方が同じなので、掲載順に1つの一覧へまとめる。
+const examples = [
+  ...(service.example ? [service.example] : []),
+  ...(service.examples ?? []),
+  ...(service.additionalExamples ?? []),
+]
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'Service',
@@ -89,21 +91,14 @@ const entity = {
     },
   })),
 }
-// 対応エリアの冒頭で、どの地域の企業に何を支援するかを一文で言い切る。
-const areaSupport: Record<string, string> = {
-  workflows: '企業のAI業務自動化と、業務に合わせたシステム・アプリの開発を支援しています。',
-  'ai-adoption': '企業のAI導入支援と、既存のツールを活用した業務改善を行っています。',
-  training: '企業向けに、社員が自分の仕事を進めながら学べるAI研修を行っています。',
-}
 const audience = '明石・神戸など兵庫県内、大阪市周辺の企業向け'
-// 見出しがサービス名で始まるページでは、すぐ上に同じ名前を重ねない。
 // 見出しの1行目がサービス名なら、上の小さな行では繰り返さない。
 const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ? audience : `${audience}｜${service.searchName}`
 ---
 
 <Base title={service.title} {searchTitle} {description} entity={entity} layout="wide">
   <OutlineLayout class="service-layout" links={outline}>
-      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={eyebrow} description={sentenceSegments(introduction).filter(Boolean).join('\n')} detailLabel="支援内容の補足・具体例" textMotion={service.headline.includes('\n') ? 'stagger' : 'arrive'} compact>
+      <PageIntro slot="intro" title={service.headline.replace('\n', '')} titleParts={service.headline.split('\n')} eyebrow={eyebrow} description={introSentences.join('\n')} detailLabel="支援内容の補足・具体例" textMotion={service.headline.includes('\n') ? 'stagger' : 'arrive'} compact>
         {service.prices?.length && <a class="intro-price" href="#agreement"><ServicePriceBrief {service} /><span aria-hidden="true">↓</span></a>}
         <div class="intro-actions">
           <FormConsultationLink />
@@ -116,7 +111,18 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         <ServiceComparison current={service.slug} />
       </ServiceSection>}
       <ServiceSection id="scenarios" title="こんな困りごとから">
-        <ul class="scenarios">{service.scenarios.map(scenario => <li><PhraseText text={scenario} /></li>)}</ul>
+        <ul class="scenarios">
+          {service.scenarios.map(scenario => <li><PhraseText text={scenario} /></li>)}
+          {service.slug === 'workflows' && <li>
+            <PhraseText text="紙とシステムに同じ情報を二重入力している" />
+            <ol class="case-steps" role="list" aria-label="配車表をデータ化する流れ">
+              <li>配車表を撮影</li>
+              <li>画像をデータ化</li>
+              <li>転記に使う</li>
+            </ol>
+            <SiteLink class="text-link scenario-case" href={workPath('dispatch-sheet-digitization')}>開発事例：運送会社の配車表をデータ化 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+          </li>}
+        </ul>
       </ServiceSection>
       {service.rationale && <ServiceSection id="why-this-format" title="一人ひとりに合う研修を行う理由">
         <ul class="reason-list">{service.rationale.map(reason => <li><PhraseText text={reason} /></li>)}</ul>
@@ -128,20 +134,22 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
           {service.supportItems.map(item => <li><h3><PhraseText text={item.title} /></h3><p><PhraseText text={item.description} /></p></li>)}
         </ul>
         <ToolPolicy />
-        {supportReadings.map(item => <p><SiteLink class="text-link" href={item.href}><PhraseText text={item.label} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
-        {service.example && <div class="panel example">
-          {service.example.steps ? <ServiceFlow steps={service.example.steps} label={service.example.title} compact={service.slug !== 'workflows'} /> : <h3><PhraseText text={service.example.title} /></h3>}
-          <p><PhraseText text={service.example.description} /></p>
-        </div>}
-        {service.slug === 'workflows' && <p class="example-context">業務と社内ルールに合わせて必要な機能を設計し、処理の開始条件・連携先・承認・通知などを決めます。</p>}
-        {service.examples?.map((example, index) => (
-          <details class="panel example workflow-example" open={index === 0}>
+        {supportReadings.length > 0 && (
+          <nav class="support-reading" aria-labelledby="support-reading-title">
+            <h3 id="support-reading-title">関連する読みもの</h3>
+            <ul>
+              {supportReadings.map(item => <li><SiteLink class="text-link" href={item.href}><PhraseText text={item.label} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></li>)}
+            </ul>
+          </nav>
+        )}
+        {service.slug === 'workflows' && <p class="example-context">社内ルールに合わせて、処理を始める条件や連携先、誰が承認し、どこへ通知するかを決めます。</p>}
+        {examples.map(example => (
+          <details class:list={['panel example', { 'workflow-example': example.steps?.some(step => 'kind' in step) }]}>
             <summary><span><span class="example-kind">想定例</span><PhraseText text={example.title} /></span></summary>
             <p><PhraseText text={example.description} /></p>
             {example.steps && <ServiceFlow steps={example.steps} label={example.title} />}
           </details>
         ))}
-        {service.additionalExamples?.map(example => <details class="panel example"><summary>{example.title}</summary><p><PhraseText text={example.description} /></p>{example.steps && <ServiceFlow steps={example.steps} label={example.title} />}</details>)}
       </ServiceSection>
       <ServiceSection id="approach" title="進め方" reveal>
         <ServiceFlow steps={service.approach} label={`${service.title}の進行手順`} motion />
@@ -156,7 +164,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
           <div class="case-list">
             {cases.map(item => <article class="service-case">
               <p class="eyebrow">{item.category}</p>
-              <h3><SiteLink class="text-link" href={workPath(item.id)}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
+              <h3><SiteLink class="text-link" href={workPath(item)}><PhraseText text={item.title} /> <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></h3>
               {(item.description ?? item.details?.context) && <p><PhraseText text={sentenceSegments(item.description ?? item.details?.context ?? '')[0]} /></p>}
             </article>)}
           </div>
@@ -185,9 +193,8 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
           <ul class="case-list">{reading.map(article => <li><SiteLink class="text-link" href={articlePath(article.slug)}><PhraseText text={article.title} /></SiteLink></li>)}</ul>
         </details>}
       </ServiceSection>
-      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応エリア"><p><PhraseText text={`兵庫県明石市を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の${areaSupport[service.slug]}`} /></p><ServiceArea />{service.agreement.deliveryNote && <><p><PhraseText text="研修は原則として対面で実施し、出張費が別途かかります。オンラインをご希望の場合は、開催方法を事前に調整します。" /></p><p><SiteLink class="text-link" href="#agreement">研修の開催方法・出張費を見る <span aria-hidden="true">→</span></SiteLink></p></>}</ServiceSection>}
-      <FormConsultationLink />
-      <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
+      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応エリア"><p><PhraseText text={`兵庫県明石市を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の${service.areaSupport}`} /></p><ServiceArea />{service.agreement.deliveryNote && <p><SiteLink class="text-link" href="#agreement">研修の開催方法・出張費を見る <span aria-hidden="true">→</span></SiteLink></p>}</ServiceSection>}
+      <ServiceConsultation />
     </div>
   </OutlineLayout>
 </Base>
@@ -204,52 +211,61 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
     }
   }
-  @media (min-height: 650px) {
-    :global(.service-layout) :global(.service-section-title) {
-      position: sticky;
-      top: var(--site-header-height);
-      z-index: 2;
-      background: var(--page);
-      padding-block: .45rem;
-    }
-  }
   .intro-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; margin-top: .85rem; }
   .intro-actions :global(.action) { margin-top: 0; }
   .intro-actions :global(.text-link) { font-size: var(--type-small); }
   .agreement-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: 1rem; }
   .scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; margin: 0; padding: 0; list-style: none; }
-  .scenarios li { margin: 0; padding: .8rem 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: .45rem; font-weight: 600; }
-  .scenarios li + li { margin: 0; }
+  .scenarios > li { margin: 0; padding: .8rem 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: .45rem; font-weight: 600; }
+  .scenarios > li + li { margin: 0; }
+  .case-steps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .5rem;
+    margin: .5rem 0;
+    padding: 0;
+    list-style: none;
+    color: var(--muted);
+    font-size: var(--type-small);
+    font-weight: 500;
+  }
+  .case-steps li { margin: 0; white-space: nowrap; }
+  .case-steps li + li::before { content: '→'; margin-inline-end: .5rem; color: var(--accent); }
+  .scenarios :global(.scenario-case) { display: flex; width: fit-content; max-width: 100%; font-size: var(--type-small); }
   @media (min-width: 640px) {
     .scenarios:has(> li:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .scenarios > li:nth-child(n + 5):last-child:nth-child(odd) { grid-column: 1 / -1; max-width: none; padding-inline-end: max(1rem, calc(100% - 40em - 1rem)); }
   }
   .support-items, .related-services { list-style: none; padding: 0; margin: 0; }
-  .support-items li, .related-services li { margin: 0; border-top: 1px solid var(--border); padding-block: var(--space-group); }
+  .support-items li, .related-services li { margin: 0; border-top: var(--row-rule); padding-block: var(--space-group); }
   .support-items li { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); align-items: baseline; gap: .3rem 1rem; }
   .support-items h3 { font-size: var(--type-h4); }
   .support-items li p { margin: 0; }
   .reason-list { padding-inline-start: 1.25rem; margin-block: 0 .7rem; }
-  .support-items li:last-child, .related-services li:last-child { border-bottom: 1px solid var(--border); }
+  .support-items li:last-child, .related-services li:last-child { border-bottom: var(--row-rule); }
   .support-items p, .related-services p { margin: .25rem 0 0; color: var(--muted); }
   .related-services a { display: flex; justify-content: space-between; align-items: center; gap: .75rem; min-height: 44px; }
-  details.example > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+  .support-reading { margin-block: var(--space-group); }
+  .support-reading h3 { color: var(--muted); font-size: var(--type-small); }
+  .support-reading ul { list-style: none; padding: 0; margin: .4rem 0 0; }
+  .support-reading li { margin: 0; }
+  .support-reading li + li { border-top: var(--row-rule); }
+  .support-reading :global(.text-link) { display: flex; justify-content: space-between; gap: .8rem; padding-block: .55rem; line-height: 1.55; }
   .example-context { margin: 1.15rem 0 0; color: var(--muted); }
-  .example { max-width: 46rem; margin: 1.3rem 0 0; background: var(--surface-alt); }
-  .example > p { margin: .65rem 0 0; }
-  .workflow-example { margin-top: .65rem; padding-block: .55rem; }
-  .workflow-example > summary { justify-content: space-between; gap: .75rem; font: 600 var(--type-h4)/1.5 var(--font-display); color: var(--text); }
+  .example { max-width: 46rem; margin: .65rem 0 0; padding-block: .55rem; background: var(--surface-alt); }
+  .example > summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: .75rem; cursor: pointer; font: 600 var(--type-h4)/1.5 var(--font-display); color: var(--text); }
   .example-kind { display: inline-block; margin-inline-end: .65rem; font-size: var(--type-small); color: var(--accent); }
-  .workflow-example > summary::after { content: '+'; flex: 0 0 auto; color: var(--accent); font-size: 1.35em; }
-  .workflow-example[open] > summary::after { content: '−'; }
-  .workflow-example > summary::-webkit-details-marker { display: none; }
-  .workflow-example > p { color: var(--muted); font-size: var(--type-small); margin: .15rem 0 .45rem; }
+  .example > summary::after { content: '+'; flex: 0 0 auto; color: var(--accent); font-size: 1.35em; }
+  .example[open] > summary::after { content: '−'; }
+  .example > summary::-webkit-details-marker { display: none; }
+  .example > p { color: var(--muted); font-size: var(--type-small); margin: .15rem 0 .45rem; }
   .agreement { max-width: 43rem; margin: 1.4rem 0 0; }
   .agreement p { margin: .35rem 0 0; color: var(--muted); }
   .case-list { padding: 0; margin: 0; list-style: none; }
   .case-list li { margin: 0; }
-  .service-case { border-top: 1px solid var(--border); padding-block: var(--space-group); }
-  .service-case:last-child { border-bottom: 1px solid var(--border); }
+  .service-case { border-top: var(--row-rule); padding-block: var(--space-group); }
+  .service-case:last-child { border-bottom: var(--row-rule); }
   .service-case p { margin: .4rem 0; }
   .service-case .eyebrow { margin: 0 0 .35rem; }
 </style>

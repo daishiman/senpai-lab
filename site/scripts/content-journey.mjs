@@ -85,6 +85,9 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
       }
       const navigation = find(outline, 'nav')[0]
       const anchors = navigation ? find(navigation, 'a').map(link => link.attribs.href) : []
+      if (navigation?.parent?.name !== 'details' || navigation.parent.parent !== outline) {
+        throw new Error(`目次のリンクを開閉する要素がありません: ${path}`)
+      }
       if (!anchors.length || new Set(anchors).size !== anchors.length) {
         throw new Error(`目次の項目が空または重複しています: ${path}`)
       }
@@ -103,7 +106,7 @@ export async function buildContentJourney(dir, pages, fingerprint, builtAt) {
         if (consultation.length) throw new Error(`無料相談ページの目次に自身への案内があります: ${path}`)
       } else if (consultation.length !== 1 || consultation[0].attribs.href !== '/contact/' ||
           !consultation[0].parent || consultation[0].parent.parent !== outline ||
-          outline.children.indexOf(consultation[0].parent) <= outline.children.indexOf(navigation)) {
+          outline.children.indexOf(consultation[0].parent) <= outline.children.indexOf(navigation.parent)) {
         throw new Error(`目次のナビゲーションより後に無料相談の案内を配置してください: ${path}`)
       }
     }

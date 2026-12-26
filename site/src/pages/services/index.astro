@@ -1,6 +1,6 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
-import FormConsultationLink from '../../components/FormConsultationLink.astro'
+import ServiceConsultation from '../../components/ServiceConsultation.astro'
 import Base from '../../layouts/Base.astro'
 import FaqSection from '../../components/FaqSection.astro'
 import PageIntro from '../../components/PageIntro.astro'
@@ -16,19 +16,16 @@ import { workPath, works } from '../../data/works'
 import { sentenceSegments } from '../../lib/phrase-text'
 import { canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
-const introParagraphs = ['独自の仕組みやアプリの開発、今あるツールと業務手順の見直し、社員向けAI研修から、困りごとに合う支援を選べます。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
-const description = '明石・神戸など兵庫県内と大阪市周辺の企業向け。業務自動化の仕組みやアプリの開発、今あるツールと手順を見直すAI導入・業務改善、社員向けAI研修をご案内します。迷う場合は、普段の仕事の困りごとからご相談ください。'
+const introParagraphs = ['毎回AIを開いて指示する手間を減らす仕組みを開発します。導入したAIが使われないときは、今あるツールの設定や仕事の手順から見直せます。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
+const description = '明石・神戸など兵庫県内と大阪市周辺の企業向け。業務自動化の仕組みやアプリの開発、導入後にAIが定着しない職場の業務改善、社員の仕事に合わせた相談型のAI研修をご案内します。迷う場合は、普段の仕事の困りごとからご相談ください。'
 // サービスごとに見せる代表例。企業への支援と自社の実践は、記録の種別からラベルを分ける。
-const serviceCases: Record<string, string[]> = {
-  workflows: ['dispatch-sheet-digitization', 'minutes-workflow-practice'],
-  'ai-adoption': ['minutes-adoption'],
-  training: ['ai-training-industry-experience'],
-}
 const caseLabels = { company: '企業への支援・研修', community: '地域での活動', own: '自社の実践' }
-const casesFor = (slug: string) => (serviceCases[slug] ?? []).map(id => {
-  const href = workPath(id)
-  const work = works.find(item => item.id === id)!
-  return { href, title: work.title, label: caseLabels[work.practiceKind!], summary: sentenceSegments(work.description ?? work.details?.context ?? '')[0] }
+const casesFor = (slug: string) => works.flatMap(work => {
+  if (work.group !== 'practice' || !work.featuredCase || !work.services.includes(slug)) return []
+  return [{
+    href: workPath(work), title: work.title, label: caseLabels[work.practiceKind],
+    summary: sentenceSegments(work.description ?? work.details?.context ?? '')[0],
+  }]
 })
 const outline = [
   { href: '#service-difference', label: '2つの支援の違い' },
@@ -115,16 +112,15 @@ const entity = {
         <ToolPolicy />
       </div>
       <FaqSection group={faqGroups['/services/']} title="よくある質問" />
-      <FormConsultationLink />
-      <SiteLink class="text-link" href="/contact/">相談の流れ・内容を見る <span aria-hidden="true">→</span></SiteLink>
+      <ServiceConsultation />
     </div>
   </OutlineLayout>
 </Base>
 
 <style>
   .usage-fee-note { color: var(--muted); font-size: var(--type-small); }
-  .service-index { margin: .8rem 0 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
-  .service-index li { margin: 0; border-bottom: 1px solid var(--border); }
+  .service-index { margin: .8rem 0 0; padding: 0; list-style: none; border-top: var(--row-rule); }
+  .service-index li { margin: 0; border-bottom: var(--row-rule); }
   .service-index li > a { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto; align-items: center; gap: .35rem 1rem; padding-block: .65rem; color: var(--text); text-decoration: none; }
   .service-index li > a:hover strong { color: var(--accent); text-decoration: underline; }
   .service-index li > a > span:first-child { display: grid; gap: .25rem; }
@@ -141,7 +137,7 @@ const entity = {
   .service-entry p { margin: 0; }
   .service-entry p + p { margin-top: .5rem; }
   .service-entry .service-reading { margin-top: var(--space-group); }
-  .comparison-links { display: flex; flex-wrap: wrap; gap: 0 1rem; margin-top: .5rem; }
+  .comparison-links { display: flex; flex-wrap: wrap; gap: var(--link-row-gap) 1rem; margin-top: .5rem; }
   .comparison-links :global(.text-link) { font-size: var(--type-small); }
   .service-concern { color: var(--muted); font-size: .9rem; font-weight: 650; }
   .service-cases { display: grid; gap: .75rem; margin: 1.25rem 0 0; padding: 0; list-style: none; }

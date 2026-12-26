@@ -2,13 +2,14 @@
 import SiteLink from '../components/SiteLink.astro'
 import Analytics from '../components/Analytics.astro'
 import '../styles/motion.css'
+import '../styles/content-groups.css'
 import Breadcrumbs from '../components/Breadcrumbs.astro'
 import PhraseText from '../components/PhraseText.astro'
 import SiteNavigation from '../components/SiteNavigation.astro'
 import SocialDock from '../components/SocialDock.astro'
 import SocialLinks from '../components/SocialLinks.astro'
 import { works } from '../data/works'
-import { analyticsId, canonicalUrl, locationLabel, pageOverrides, palette, policyPages, site } from '../lib/site-data'
+import { aboutPages, analyticsId, canonicalUrl, locationLabel, pageOverrides, palette, policyPages, site } from '../lib/site-data'
 import { primarySocialLinks } from '../lib/social'
 
 interface Props {
@@ -30,7 +31,7 @@ const canonical = canonicalUrl(pathname)
 const services = { url: '/services/', label: 'サービス' }
 const articles = { url: '/articles/', label: '読みもの' }
 const activities = { url: '/works/', label: '活動・発信' }
-const parent = [services, articles, activities].find(({ url }) => url !== pathname && pathname.startsWith(url))
+const parent = [services, articles, activities, aboutPages.overview].find(({ url }) => url !== pathname && pathname.startsWith(url))
 const socialImage = shareImage ?? works.find(work => work.id === 'akashi-ai-meetup')?.photos?.[0]
 const socialImageUrl = socialImage && canonicalUrl(socialImage.src)
 const socialType = entity?.['@type'] === 'Article' ? 'article' : 'website'
@@ -45,8 +46,17 @@ const themeStyle = {
   '--accent-text': palette.accentText,
   '--border': palette.border,
 }
-const structuredData = !site.preview && entity
-  ? JSON.stringify(entity).replace(/</g, '\\u003c')
+// 固定ページも画面と同じ情報を参照する。記事やサービスの個別データを優先する。
+const pageEntity = entity ?? {
+  '@context': 'https://schema.org',
+  '@type': pathname === '/contact/' ? 'ContactPage' : 'WebPage',
+  name: title,
+  description: pageDescription,
+  url: canonical,
+  inLanguage: 'ja',
+}
+const structuredData = canonical
+  ? JSON.stringify(pageEntity).replace(/</g, '\\u003c')
   : null
 ---
 
@@ -265,7 +275,7 @@ const structuredData = !site.preview && entity
     word-break: auto-phrase;
     text-wrap: pretty;
   }
-  main section { padding-block: var(--space-section); border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
+  main section { padding-block: var(--space-section); border-top: var(--section-rule); scroll-margin-top: 1rem; }
   li + li { margin-top: .3rem; }
   .subtle { color: var(--muted); font-size: var(--type-small); line-height: 1.65; }
   .eyebrow { margin: 0 0 .45rem; color: var(--muted); font-size: var(--type-label); font-weight: 700; }
@@ -333,7 +343,7 @@ const structuredData = !site.preview && entity
   @media (min-width: 1200px) {
     html { --frame-gutter: clamp(1rem, 3vw, 3.25rem); }
   }
-  @media (max-width: 800px) {
+  @media (max-width: 900px) {
     html {
       --site-header-height: calc(6.65rem + 1px);
       --type-h3: 1.25rem;

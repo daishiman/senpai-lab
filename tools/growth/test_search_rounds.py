@@ -239,6 +239,13 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertEqual(primary['entry'], '/services/workflows/')
         self.assertIn(self.rows['Q305']['質問'], primary['questions'])
 
+    def test_adoption_and_approval_have_distinct_landing_pages(self):
+        expected = {'導入したツール 社員が使わない': '/services/ai-adoption/',
+                    '問い合わせ 返信 自動化 承認': '/services/workflows/'}
+        actual = {self.web[key]['検索語']: self.web[key]['照合先'] for key in r.TROUBLE_WEB_IDS}
+        for query, path in expected.items():
+            self.assertEqual(actual[query], path)
+
     def test_goal_and_trouble_words_must_match_the_catalog_and_the_intents(self):
         source = json.loads((r.ROOT / 'site/src/data/search-intents.json').read_text())
         path = self.history / 'site/src/data/search-intents.json'

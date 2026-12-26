@@ -129,10 +129,10 @@ const entity = {
         <p><PhraseText text="仲間と立ち上げたAI交流コミュニティで、明石でのAI交流会を主催しています。" /></p>
         <ChallengeInvitation />
         <SiteLink class="text-link" href={challengePath}>{hyogoAiLabel}での取り組みを見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <h3 class="activity-name">明石AIラボ</h3>
+        <h3>明石AIラボ</h3>
         <p><PhraseText text={akashiAiLab.introduction} /></p>
         <SiteLink class="text-link" href="/works/akashi-ai-lab/">明石AIラボの活動を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <h3 class="activity-name">明石商工会議所でのAI勉強会</h3>
+        <h3>明石商工会議所でのAI勉強会</h3>
         <p>AI勉強会や質問会を開催し、明石じゃーなるにも開催案内が掲載されています。</p>
         <SiteLink class="text-link" href={workPath('akashi-training-announcements')}>勉強会の写真・掲載情報を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </section>
@@ -174,8 +174,8 @@ const entity = {
   .areas { list-style: none; margin: 0; padding: 0; }
   .areas li { margin: 0; padding-block: .4rem .7rem; }
   .areas li + li { border-top: 1px solid var(--border); }
+  .areas li > :global(.text-link) { display: flex; width: fit-content; }
   .areas p { margin: 0; }
-  .activity-name { margin-top: .8rem; }
   .consultation-links { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.1rem; }
   @media (max-width: 640px) {
     .identity h2 { font-size: var(--type-h2); }

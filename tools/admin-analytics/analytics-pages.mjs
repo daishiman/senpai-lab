@@ -5,7 +5,7 @@ import { change, dataTable, escape, finite, number, rankedBars, rate, statTile }
 
 const list = value => Array.isArray(value) ? value : [];
 const sum = values => values.reduce((result, value) => result + value, 0);
-const complete = scope => scope && !scope.missing?.length && !scope.previous_missing?.length;
+export const complete = scope => scope && !scope.missing?.length && !scope.previous_missing?.length;
 const received = scope => scope && Array.isArray(scope.missing) && scope.missing.length < 7;
 const n = value => finite(value) ? number(value) : '未取得';
 const titleFor = (path, name) => `${interest.links[name] ?? name ?? 'リンク'}（${path}）`;
@@ -18,6 +18,7 @@ const fallbackPageNames = new Map([
   ['/about/approach/', '支援方針'],
   ['/about/profile/', '代表紹介'],
   ['/works/', '活動・発信'],
+  ['/works/publishing/', 'YouTube・noteの発信'],
   ['/works/hyogo-ai/', '兵庫AI（Hyogo AI）'],
   ['/works/akashi-ai-lab/', '明石AIラボ'],
   ['/works/practice/', '仕事に関する取り組み'],
@@ -56,15 +57,22 @@ function pageMetrics(pages) {
     const previous = metrics.get(key);
     const seconds = finite(row.seconds_per_view) && row.seconds_per_view >= 0 ? row.seconds_per_view : null;
     if (!previous) {
-      metrics.set(key, { views: row.views, seconds_per_view: seconds });
+      metrics.set(key, { path, views: row.views, seconds_per_view: seconds });
       continue;
     }
     const views = previous.views + row.views;
     const time = previous.seconds_per_view !== null && seconds !== null && views > 0
       ? (previous.seconds_per_view * previous.views + seconds * row.views) / views : null;
-    metrics.set(key, { views, seconds_per_view: time });
+    metrics.set(key, { path: key, views, seconds_per_view: time });
   }
   return metrics;
+}
+
+// GA4に当該URLの行がなくても、公開ページと計測対象には含める。
+export function pendingViews(scope, previous = false) {
+  const gaps = previous ? scope?.previous_missing : scope?.missing;
+  if (!Array.isArray(gaps) || gaps.length >= 7) return '集計待ち';
+  return gaps.length ? '一部未取得' : '閲覧記録なし';
 }
 
 export function publishedPageRows(catalog, scope) {
@@ -83,16 +91,17 @@ export function publishedPageRows(catalog, scope) {
 export function publishedPagesSummary(rows, scope) {
   if (!rows.length) return '<section><h2>公開ページの閲覧状況</h2><p class="notice">公開版のページ一覧を取得できません。</p></section>';
   const measured = rows.filter(row => finite(row.views)).length;
+  const empty = rows.length - measured;
   const period = received(scope) ? `終了日 ${escape(scope.end)}・直近7日（${7-scope.missing.length}/7日取得）` : '直近7日の計測待ち';
   const previousPeriod = scope?.previous_missing?.length < 7
     ? `・前の7日（${7-scope.previous_missing.length}/7日取得）` : '・前の7日の計測待ち';
-  return `<section><div class="panel-top"><h2>公開ページの閲覧状況</h2><a href="/admin/analytics/?view=traffic">閲覧の増減を見る →</a></div><p class="muted">現在の公開ページ ${number(rows.length)}件・閲覧データあり ${number(measured)}件。 ${period}${previousPeriod}。取得したページ行がない場合は未取得と表示します。</p><details class="more"><summary>公開ページ一覧（${number(rows.length)}件）</summary>${dataTable(['ページ名','URLパス','閲覧回数','前の7日'],rows.map(row=>[row.title,row.path,n(row.views),n(row.previous_views)]),{text:[0,1],caption:'現在の公開ページと取得済みの閲覧記録'})}</details></section>`;
+  return `<section><div class="panel-top"><h2>公開ページの閲覧状況</h2><a href="/admin/analytics/?view=traffic">閲覧の増減を見る →</a></div><p class="muted">現在の公開ページ ${number(rows.length)}件・閲覧データあり ${number(measured)}件。 ${period}${previousPeriod}。${empty ? `${pendingViews(scope)} ${number(empty)}件。` : ''}新しいURLも公開時から掲載します。0回はGA4の集計値です。閲覧記録なしは、そのURLの行が届いていない状態です。</p><details class="more"><summary>公開ページ一覧（${number(rows.length)}件）</summary>${dataTable(['ページ名','URLパス','閲覧回数','前の7日'],rows.map(row=>[row.title,row.path,finite(row.views) ? n(row.views) : pendingViews(scope),finite(row.previous_views) ? n(row.previous_views) : pendingViews(scope, true)]),{text:[0,1],caption:'現在の公開ページと取得済みの閲覧記録'})}</details></section>`;
 }
 
-function comparisonRows(current = {}, previous = {}, comparable, read = value => value) {
+function comparisonRows(current = {}, previous = {}, comparable, read = value => value, absent = 0) {
   return [...new Set([...Object.keys(current), ...Object.keys(previous)])].map(label => {
-    const value = Object.hasOwn(current, label) ? read(current[label]) : comparable ? 0 : null;
-    const before = comparable ? Object.hasOwn(previous, label) ? read(previous[label]) : 0 : null;
+    const value = Object.hasOwn(current, label) ? read(current[label]) : comparable ? absent : null;
+    const before = comparable ? Object.hasOwn(previous, label) ? read(previous[label]) : absent : null;
     return { label, value, previous: before, delta: finite(value) && finite(before) ? value - before : null };
   }).sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || (b.previous ?? 0) - (a.previous ?? 0));
 }
@@ -108,7 +117,11 @@ function comparisonBlock(title, rows, unit = '回', catalog = null, level = 3) {
 export function trafficOverview(scope, catalog = new Map()) {
   if (!received(scope)) return '<section id="traffic-overview"><h2>ページと流入元</h2><p class="notice">Google Analyticsの集計を待っています。</p></section>';
   const current = scope.current, previous = scope.previous;
-  const pages = comparisonRows(current.pages, previous.pages, complete(scope), page => page?.views);
+  // 公開一覧と同じ単位で前後を比較。表示には観測したURLを使う。
+  const currentPages = Object.fromEntries(pageMetrics(current.pages));
+  const previousPages = Object.fromEntries(pageMetrics(previous.pages));
+  const pages = comparisonRows(currentPages, previousPages, complete(scope), page => page.views, null)
+    .map(row => ({ ...row, label: (currentPages[row.label] ?? previousPages[row.label]).path }));
   const sources = comparisonRows(current.sources, previous.sources, complete(scope));
   const losses = pages.filter(row => finite(row.delta) && row.delta < 0).sort((a,b) => a.delta - b.delta).slice(0, 5);
   return `<section id="traffic-overview"><h2>どのページに人が集まっているか</h2><p class="muted">${escape(scope.end)}までの直近7日 ${7-scope.missing.length}/7日取得・前の7日 ${7-(scope.previous_missing?.length ?? 0)}/7日取得${complete(scope) ? '' : '（比較待ち）'}</p><div class="split">${comparisonBlock('閲覧されたページ', pages, '回', catalog)}${comparisonBlock('訪問につながった流入元', sources)}</div>${losses.length ? `<div class="attention"><h3>閲覧が減ったページ</h3>${dataTable(['ページ','閲覧','前の7日','減少'], losses.map(row => [row.label,n(row.value),n(row.previous),change(row.delta)]),{caption:'閲覧が減ったページ（直近7日と前の7日）'})}<p class="muted">流入の減少や編集記録をページの詳細で照合できます。</p></div>` : ''}</section>`;
@@ -235,13 +248,25 @@ export function formJourneyPanel(scope, catalog) {
     .map(([name, count]) => [name.slice(0, -' / contact_guide_click'.length), count]).sort((a,b) => b[1] - a[1]);
   const metric = formClickMetric(scope);
   const { comparable } = metric;
+  const previous = scope?.previous;
+  const priorMeasured = (previous?.form_referral_days ?? 0) > 0;
+  const status = comparable ? '比較できます' : priorMeasured ? '比較待ち' : '前期未取得';
+  const previousCount = path => comparable
+    ? number(previous.form_referrals?.[path] ?? 0)
+    : priorMeasured ? '比較待ち' : '未取得';
+  const fullDays = period => number(period?.form_referral_full_days ?? 0);
+  const guideTotal = received(scope) && current?.events ? sum(guideClicks.map(([, count]) => count)) : null;
   const pageLabel = path => path === '(不明)' ? '相談ページへの直前経路が不明' : pageName(path, catalog) ?? path;
   return `<section id="form-journey"><h2>Googleフォームへの誘導</h2>
-    <p class="muted">フォームを開くリンクのクリックを集計します。相談ページを経由する場合は直前の自社ページを記録します。フォームの読み込みや回答送信は別の指標です。</p>
-    <div class="tiles compact-tiles">${statTile({label:'フォームへのクリック',...metric})}${statTile({label:'相談ページへのクリック',value:received(scope)?sum(guideClicks.map(([,count])=>count)):null,note:'相談ページまでの誘導'})}</div>
-    ${days ? attribution.length ? dataTable(['誘導元のページ','パス','直接クリック','相談ページ経由','合計','前の7日'],attribution.map(([path,count])=>[pageLabel(path),path==='(不明)'?'—':path,number(count-(current.form_via_contact?.[path]??0)),number(current.form_via_contact?.[path]??0),number(count),comparable?number(scope.previous.form_referrals?.[path]??0):'未取得'])) : '<p class="muted">取得済み期間のフォームクリック記録は0回です。</p>' : '<p class="notice">フォームへの誘導元の集計を待っています。</p>'}
+    <p>フォームへのクリック数を集計します。相談受付件数は含みません。</p>
+    <p class="muted"><strong>${status}</strong>｜丸一日取得：今期 ${fullDays(current)}/7日・前期 ${fullDays(previous)}/7日</p>
+    <div class="tiles compact-tiles">${statTile({label:'フォームへのクリック',...metric})}${statTile({label:'相談ページへのクリック',value:guideTotal,note:'相談ページまでの誘導'})}</div>
+    ${days ? attribution.length ? dataTable(['誘導元のページ','パス','直接クリック','相談ページ経由','合計','前の7日'],attribution.map(([path,count])=>[pageLabel(path),path==='(不明)'?'—':path,number(count-(current.form_via_contact?.[path]??0)),number(current.form_via_contact?.[path]??0),number(count),previousCount(path)])) : '<p class="muted">取得済み期間のフォームクリック記録は0回です。</p>' : '<p class="notice">フォームへの誘導元の集計を待っています。</p>'}
     ${guideClicks.length ? `<h3>相談ページへのクリック元</h3>${dataTable(['ページ','相談ページへのクリック'],guideClicks.map(([path,count])=>[pageLabel(path)+' ('+path+')',number(count)]))}` : ''}
-    <p class="muted">計測開始日は公開時点からの部分計測です。前後の全日取得が7日ずつ揃ったときに比較します。同じ利用者の複数回のクリックを含みます。</p></section>`;
+    <details class="more"><summary>集計方法と比較の条件</summary>
+      <p class="muted">同じ利用者の複数回のクリックを含みます。相談ページ経由は直前の自社ページを記録します。</p>
+      <p class="muted">計測開始日は公開時点からの部分計測です。部分取得は集計のみ、欠測は除外。両期とも全日取得が7日そろうと比較します。</p>
+    </details></section>`;
 }
 
 export function destinationsPage(scope, catalog) {

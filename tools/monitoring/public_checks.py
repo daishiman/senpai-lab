@@ -139,6 +139,12 @@ def public_check(origin, previously_live, config):
         with ThreadPoolExecutor(max_workers=5) as pool:
             pages = dict(zip(remaining, pool.map(lambda route: public_page(origin, route, catalog), remaining)))
             pages["/"] = home
+            expected = home.measurement_ids
+            if len(expected) != 1 or not re.fullmatch(r'G-[A-Z0-9]+', expected[0]) or expected[0] == 'G-LOCALTEST':
+                raise ValueError('トップのGA4測定IDを確認してください。')
+            for path, page in pages.items():
+                if page.measurement_ids != expected:
+                    raise ValueError(f"{path} GA4測定IDの欠落・重複・トップとの差異を確認してください。")
             titles = Counter(title for page in pages.values() for title in page.titles)
             if any(count > 1 for count in titles.values()):
                 raise ValueError("ページのタイトルが重複しています。")

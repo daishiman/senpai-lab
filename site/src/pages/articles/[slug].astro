@@ -15,6 +15,7 @@ import { articleLink, articlePath, articles, articleSummary, sectionSources, sec
 import { nextReadings } from '../../data/content-journey'
 import { articleEvidenceLabel, resolveEvidenceSources } from '../../data/evidence'
 import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/works'
+import { faqHash } from '../../lib/faq-anchor'
 import { getFaqGroup } from '../../data/faq'
 import Base from '../../layouts/Base.astro'
 import { canonicalUrl, pageOverrides, person, servicePath, site } from '../../lib/site-data'
@@ -175,7 +176,7 @@ const entity = {
       {(question || relatedWork || otherLinks.length > 0) && <section aria-labelledby="article-next">
         <h2 id="article-next">サービス・活動の関連情報</h2>
         <ul>
-          {relatedPath && question && <li><SiteLink href={`${relatedPath}#faq-${question.id}`}>{question.question}</SiteLink></li>}
+          {relatedPath && question && <li><SiteLink href={`${relatedPath}${faqHash(question.id)}`}>{question.question}</SiteLink></li>}
           {relatedWork && <li><SiteLink href={relatedWorkPath}>活動記録{relatedWork.photos?.length ? '・写真' : ''}を見る</SiteLink></li>}
           {otherLinks.map(link => <li><SiteLink href={link.href}>{link.label}</SiteLink></li>)}
         </ul>
@@ -203,8 +204,8 @@ const entity = {
   .reading-core > span:first-child { display: block; margin-bottom: .2rem; font-size: var(--type-label); font-weight: 650; color: var(--muted); }
   .reading-quick { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; margin-block: .7rem; }
   .reading-quick a { display: flex; align-items: center; min-height: 44px; font-size: var(--type-small); font-weight: 650; }
-  .reading-choices { display: grid; gap: 0; border-top: 1px solid var(--border); }
-  .reading-choices a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; align-items: baseline; padding-block: .4rem; border-bottom: 1px solid var(--border); text-decoration: none; }
+  .reading-choices { display: grid; gap: 0; border-top: var(--row-rule); }
+  .reading-choices a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; align-items: baseline; padding-block: .4rem; border-bottom: var(--row-rule); text-decoration: none; }
   .reading-choices a span { color: var(--muted); font-weight: 400; }
   .reading-choices a strong { text-decoration: underline; }
   .reading-body section { padding-block: clamp(1.8rem, 3.5vw, 3rem); }
@@ -212,7 +213,12 @@ const entity = {
   /* 段落の間を文の間よりはっきり空けて、話のまとまりを見分けやすくする。 */
   .reading-body section[data-interest-section] > p + p { margin-top: 1.6em; }
   .reading-body section > p, .reading-points li { text-wrap: wrap; }
-  .reading-body :global(.text-evidence + .text-evidence) { border-top: 0; }
+  /* 出典の一覧は段落から離し、タイトル同士は薄い線で区切る。 */
+  .reading-body section[data-interest-section] > :global(.compact-evidence) {
+    margin-top: var(--space-group);
+    padding-top: .55rem;
+    border-top: 1px dashed var(--border);
+  }
   .reading-body :global(.text-evidence a) { text-decoration: none; }
   .reading-body :global(.evidence-title) { text-decoration: underline; }
   .reading-body section p:last-child { margin-bottom: 0; }
@@ -226,7 +232,7 @@ const entity = {
   .reading-consultation { background: var(--surface-alt); padding-inline: var(--space-card); border-radius: .75rem; margin-block: 1rem; }
   .reading-consultation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; margin-top: .6rem; }
   .next-readings { list-style: none; padding: 0; margin: 0; }
-  .next-readings li + li { border-top: 1px solid var(--border); }
+  .next-readings li + li { border-top: var(--row-rule); }
   .next-readings a { display: block; padding-block: .9rem; text-decoration: none; }
   .next-readings h3 { font-size: var(--type-h3); margin: 0 0 .35rem; text-decoration: underline; text-underline-offset: .2em; }
   .next-readings p { color: var(--muted); margin: 0; }

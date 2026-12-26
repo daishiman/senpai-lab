@@ -118,8 +118,6 @@ export const ADMIN_PAGES = [
 const html = value => typeof value === 'string' ? value : '';
 
 function navigation(view, mobile = false, counts = {}) {
-  const current = ADMIN_PAGES.find(page => page.id === view);
-  const activeGroup = current?.group ?? GROUPS[0];
   return GROUPS.map(group => {
     const pages = ADMIN_PAGES.filter(page => page.group === group);
     const links = pages.map(page => {
@@ -127,8 +125,7 @@ function navigation(view, mobile = false, counts = {}) {
       return `<li><a href="/admin/analytics/?view=${page.id}"${currentAttr}>${escape(page.label)}${reviewBadge(counts[page.id])}</a></li>`;
     }).join('');
     const groupCount = pages.reduce((total, page) => total + (counts[page.id] ?? 0), 0);
-    const open = group === activeGroup ? ' open' : '';
-    return mobile ? `<details class="admin-group"${open}><summary>${escape(group)}${reviewBadge(groupCount)}</summary><ul>${links}</ul></details>` : `<div class="admin-group"><p class="group-name">${escape(group)}</p><ul>${links}</ul></div>`;
+    return mobile ? `<details class="admin-group"><summary>${escape(group)}${reviewBadge(groupCount)}</summary><ul>${links}</ul></details>` : `<div class="admin-group"><p class="group-name">${escape(group)}</p><ul>${links}</ul></div>`;
   }).join('');
 }
 

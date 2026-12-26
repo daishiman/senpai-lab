@@ -12,6 +12,25 @@ from urllib.error import URLError
 INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'audience', 'aio', 'owner_interviews', 'readings', 'improvements', 'essence', 'system', 'ai', 'history', 'operator_actions')
 
 
+def search_summary(memory):
+    """日次の判定結果だけを同期する。条件の指紋・質問原文・回答・内部メモは送らない。"""
+    result = {key: memory[key] for key in ('as_of', 'search_end', 'days', 'min_impressions', 'missing_periods') if key in memory}
+    result['missing_by_scope'] = {key: value for key, value in memory.get('missing_by_scope', {}).items()
+                                  if key in ('ai', 'web') and isinstance(value, int)}
+    for group, keys in (
+        ('active', ('scope', 'provider', 'id', 'path', 'dates', 'state', 'placement', 'shared_hosts')),
+        ('review', ('scope', 'provider', 'id', 'path', 'dates', 'state', 'placement', 'previous_placement', 'shared_hosts')),
+        ('metrics', ('scope', 'path', 'previous', 'current')),
+        ('pages', ('path', 'indexed', 'ga4')),
+    ):
+        result[group] = [{key: row[key] for key in keys if key in row} for row in memory.get(group, [])]
+    if 'api_comparison' in memory:
+        result['api_comparison'] = [{key: row[key] for key in ('profile', 'provider', 'paired', 'unmatched',
+                                                              'target_known', 'target_same', 'google_only', 'api_only') if key in row}
+                                    for row in memory['api_comparison']]
+    return result
+
+
 def load_sync_credentials(config_path, root, origin):
     """日次同期と復元後の同期で、同じ非公開設定・認証情報を照合する。"""
     config_path = config_path.resolve(strict=True)
@@ -73,6 +92,15 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                 continue
             scope = analysis['scopes'][source]
             snapshot['scopes'][source] = {key: deepcopy(scope[key]) for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
+            if source == 'queries':
+                # 公式集計に現れた検索語だけを、保存済みの相談語の照合先と突き合わせる。
+                from search_rounds import web_catalog
+                observed = {term for rows in scope['current'].values() for term in rows}
+                destinations = {}
+                for row in web_catalog().values():
+                    if row['検索語'] in observed:
+                        destinations.setdefault(row['検索語'], set()).add(row['照合先'])
+                snapshot['scopes'][source]['targets'] = {term: sorted(paths) for term, paths in destinations.items()}
             for collection_key in ('collection', 'previous_collection'):
                 if collection_key in scope:
                     snapshot['scopes'][source][collection_key] = {key: scope[collection_key][key] for key in ('empty_days', 'destination_api_days', 'excluded_days') if key in scope[collection_key]}
@@ -99,6 +127,8 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
         # 日次推移と施策・記録の要約だけを送る。第三者AIの回答本文や一次情報の本文は含めない。
         snapshot['trend'] = insights['trend']
         snapshot['insights'] = {key: insights[key] for key in INSIGHT_KEYS if key in insights}
+        if isinstance(insights.get('search_memory'), dict):
+            snapshot['insights']['search_memory'] = search_summary(insights['search_memory'])
         # D1には非公開SQLiteの匿名集計・期間分析・監視状態を履歴として同期する。
         # KVは画面の最新スナップショットを提供する。
         if config.get('history_database_id'):
