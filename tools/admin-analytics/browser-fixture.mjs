@@ -97,18 +97,18 @@ if (localData && existsSync(localHistory)) {
   }
 }
 
-// 検索とAIの最新の結果。取得済み・途中まで・未取得と、長い検索語を狭い画面でも確かめる。
+// 改善の候補と、最後の自動検索の結果。取得済み・途中まで・未取得と、長い検索語を狭い画面でも確かめる。
 async function withLatestResults() {
   const snapshot = structuredClone(await mockEnv.ADMIN_ANALYTICS.get('latest', 'json'));
   const row = (group, values) => ({ group, date: '2026-12-18', slot: 7, planned: 35, observed: 35, hits: 0, first: null, compared: 0, gained: 0, lost: 0, up: 0, down: 0, missed_since: false, found: [], absent: [], ...values });
   const long = '兵庫県明石市の小さな会社が業務自動化と生成AIの導入支援を相談できる窓口';
   const insights = snapshot.insights ??= {}, aio = insights.aio ??= {};
-  aio.cycle = { ...aio.cycle, date: '2026-12-18', scheduled_hours: [7, 13, 19], google_hours: { google: [7, 19], 'google-local': [13] },
+  aio.cycle = { ...aio.cycle, date: '2026-12-18', review_hours: [11],
+    official: { date: '2026-12-18', from: '2026-12-08', end: '2026-12-15', days: 8, signals: [{ kind: 'query', path: '/services/workflows/', reason: `確認用の理由（${long}）`, evidence: ['確認用 表示40回', '確認用 クリック0回'] }] },
     current_results: [
       row('google', { hits: 2, first: 1, compared: 30, gained: 2, lost: 1, found: [{ text: '確認用 業務自動化', rank: 1 }, { text: long, rank: 8 }], absent: ['確認用 掲載なし'] }),
       row('google-local', { slot: 13, observed: 12, hits: 1, missed_since: true, found: [{ text: '確認用 業務自動化', rank: 3 }], absent: ['確認用 掲載なし'] }),
       row('bing', { planned: 35, observed: 0, hits: null }),
-      row('ai', { planned: 59, observed: 52, hits: 11 }),
       row('chatgpt-web', { planned: 11, observed: 10, hits: 1, found: [{ text: long, rank: null }], absent: ['確認用 掲載なし'] }),
     ],
     round_evaluations: [{ date: '2026-12-18', slot: 7, status: 'skipped', detail: '確認用の判断', policy: ['確認用の今後の方針'], results: [] }] };

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from knowledge import ROOT, daily_report, save
 from measurement_policy import search_comparison_start
+from monitor_common import read_json
 from operating_schedule import SCREEN_SEARCH_STOP
 from owner_interview import OWNER_CONFIRMATION
 
@@ -41,13 +42,6 @@ FOCUS_RULE = 'official_focusは、このページで補う点。intentsは運営
 
 def folder(history):
     return Path(history) / 'official-signals'
-
-
-def read(path, default):
-    try:
-        return json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return default
 
 
 def normalized(text):
@@ -205,8 +199,8 @@ def last_checked(history, root=ROOT):
     """ページごとの、最後に変更か見送りを決めた日。決着しなかった日も、確かめた日に数える。"""
     result = {}
     rows = [(row.get('path'), (row.get('recorded_at') or row.get('period_end') or '')[:10]) for file in (Path(history) / 'improvements').glob('*/status.json')
-            if (row := read(file, {})).get('status') in ('updated', 'skipped', 'rejected') or set_aside(row)]
-    manual = read(root / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', [])
+            if (row := read_json(file, {})).get('status') in ('updated', 'skipped', 'rejected') or set_aside(row)]
+    manual = read_json(root / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', [])
     for path, day in [*rows, *((row['path'], row['date']) for row in manual)]:
         if path:
             result[path] = max(result.get(path, ''), day)
@@ -247,7 +241,7 @@ def refresh(history, origin, day, end, pages, allowed, references=(), root=ROOT)
 def latest(history, day):
     """直近の候補の記録。古い記録は、今の公開文と合わないおそれがあるため使わない。"""
     for offset in range(KEEP_DAYS):
-        found = read(folder(history) / f'{(day - timedelta(days=offset)).isoformat()}.json', {})
+        found = read_json(folder(history) / f'{(day - timedelta(days=offset)).isoformat()}.json', {})
         if found:
             return found
     return {}

@@ -1,7 +1,6 @@
 import json
 import unittest
-from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -189,107 +188,6 @@ class DailySourcesTest(unittest.TestCase):
         for invalid in (0, -1, True, 1.5):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 daily.collect_latest(None, NOW, max_recent=invalid)
-
-
-class VerifiedVideoMergeTest(unittest.TestCase):
-    def setUp(self):
-        self.video = published('youtube', 1)
-        self.note = published('note', 2)
-        self.transcript = '1:01 公開動画の文字起こしです。'
-        self.checked_at = NOW - timedelta(hours=1)
-        self.previous = self.capture(VAULT, self.checked_at)
-        self.fresh = self.capture(None, NOW)
-
-    def capture(self, vault, now, *, videos=None, failed=None, note_body='確認済みnote本文'):
-        videos = [self.video] if videos is None else videos
-        failed = [] if failed is None else failed
-        feeds = {'youtube': videos, 'note': [self.note]}
-        for medium in failed:
-            del feeds[medium]
-        with patch.object(daily, 'publication_profiles', return_value=PROFILES), \
-                patch.object(daily, 'collect_posts', return_value=(feeds, failed)), \
-                patch.object(daily, 'note_index', return_value=({}, {})), \
-                patch('weekly_readings.youtube_text', return_value=(self.transcript, '/private/vault/source.md')), \
-                patch('weekly_readings.note_text', side_effect=note_body if isinstance(note_body, Exception) else None,
-                      return_value=note_body):
-            return daily.collect_latest(vault, now)
-
-    def test_merge_exact_confirmed_video_preserves_previous_body_confirmation_time(self):
-        previous = deepcopy(self.previous)
-        fresh = deepcopy(self.fresh)
-        # D1の旧フォーマットに付随する私的な値も、補完する公開原典には引き継がない。
-        previous['sources'][0]['vaultPath'] = '/private/vault/source.md'
-        merged = daily.merge_verified_videos(fresh, previous, NOW)
-        self.assertEqual(merged['status'], 'complete')
-        self.assertEqual(merged['observed_at'], NOW.isoformat())
-        self.assertEqual(merged['media']['youtube']['status'], 'complete')
-        self.assertEqual(merged['media']['youtube']['confirmed_count'], 1)
-        self.assertEqual(merged['media']['youtube']['missing_count'], 0)
-        self.assertFalse(merged['missing'])
-        video = next(source for source in merged['sources'] if source['medium'] == 'youtube')
-        self.assertEqual(video['text'], self.transcript)
-        self.assertEqual(video['textHash'], sha256(self.transcript.encode()).hexdigest())
-        self.assertEqual(video['confirmed_at'], self.checked_at.isoformat())
-        self.assertEqual(video['title'], self.video['title'])
-        self.assertEqual(video['url'], self.video['url'])
-        self.assertNotIn('/private/', json.dumps(merged))
-        self.assertEqual(fresh, self.fresh)
-        self.assertEqual(previous['sources'][0]['vaultPath'], '/private/vault/source.md')
-
-    def test_latest_video_not_in_previous_stays_missing_and_counts_remain_partial(self):
-        new_video = published('youtube', 3, at='2026-12-23T12:30:00+09:00')
-        fresh = self.capture(None, NOW, videos=[new_video, self.video])
-        merged = daily.merge_verified_videos(fresh, self.previous, NOW)
-        self.assertEqual(merged['status'], 'partial')
-        self.assertEqual(merged['media']['youtube']['selected_count'], 2)
-        self.assertEqual(merged['media']['youtube']['confirmed_count'], 1)
-        self.assertEqual(merged['media']['youtube']['missing_count'], 1)
-        self.assertEqual([row['url'] for row in merged['missing']], [new_video['url']])
-
-    def test_latest_feed_unavailable_never_uses_old_videos(self):
-        fresh = self.capture(None, NOW, failed=['youtube'])
-        self.assertEqual(fresh['media']['youtube']['status'], 'unavailable')
-        self.assertEqual(daily.merge_verified_videos(fresh, self.previous, NOW), fresh)
-        self.assertEqual([source['medium'] for source in fresh['sources']], ['note'])
-
-    def test_note_missing_is_not_replaced_by_old_note(self):
-        fresh = self.capture(None, NOW, note_body=URLError('本文取得失敗'))
-        merged = daily.merge_verified_videos(fresh, self.previous, NOW)
-        self.assertEqual(merged['status'], 'partial')
-        self.assertEqual(merged['media']['note']['status'], 'partial')
-        self.assertEqual([source['medium'] for source in merged['sources']], ['youtube'])
-        self.assertEqual([row['medium'] for row in merged['missing']], ['note'])
-
-    def test_changed_title_url_or_date_and_bad_hash_body_status_or_timestamp_cannot_merge(self):
-        invalid_fields = (
-            {'title': '変更されたタイトル'},
-            {'url': 'https://youtu.be/00000000001'},
-            {'publishedAt': '2026-12-23T09:01:00+09:00'},
-            {'textHash': '0' * 64},
-            {'text': 'ハッシュと異なる本文'},
-            {'text': '', 'textHash': sha256(b'').hexdigest()},
-            {'status': 'unverified'},
-            {'medium': 'note'},
-            {'confirmed_at': '2026-12-23T12:00:00'},
-            {'confirmed_at': '2026-12-23T08:00:00+09:00'},
-            {'confirmed_at': '2026-12-23T12:30:00+09:00'},
-        )
-        for invalid in invalid_fields:
-            with self.subTest(invalid=invalid):
-                previous = deepcopy(self.previous)
-                previous['sources'][0].update(invalid)
-                self.assertEqual(daily.merge_verified_videos(self.fresh, previous, NOW), self.fresh)
-
-    def test_invalid_or_ambiguous_previous_snapshot_cannot_merge(self):
-        previous = deepcopy(self.previous)
-        previous['sources'].append(previous['sources'][0].copy())
-        self.assertEqual(daily.merge_verified_videos(self.fresh, previous, NOW), self.fresh)
-        self.assertEqual(daily.merge_verified_videos(self.fresh, None, NOW), self.fresh)
-        for invalid_at in (None, '2026-12-23T12:00:00', '2026-12-23T14:00:00+09:00'):
-            with self.subTest(invalid_at=invalid_at):
-                previous = {**self.previous, 'observed_at': invalid_at}
-                self.assertEqual(daily.merge_verified_videos(self.fresh, previous, NOW), self.fresh)
-        self.assertEqual(daily.merge_verified_videos(self.fresh, self.previous, NOW + timedelta(days=1)), self.fresh)
 
 
 if __name__ == '__main__':

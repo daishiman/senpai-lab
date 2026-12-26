@@ -174,12 +174,12 @@ def edit_denies(paths):
 
 
 def codex_args(write, *, effort, writable=()):
-    """Codex の共通の起動引数。通信を切り、一時領域（$TMPDIR と /tmp）は書き込み先から外す。
+    """Codex の共通の起動引数。通信とAI側のウェブ検索を切り、一時領域（$TMPDIR と /tmp）は書き込み先から外す。
 
     改善のときだけ writable に挙げた非公開の一時フォルダーを書き込み先に足す（テストの一時ファイル用）。
     """
     args = ['codex', 'exec', '--ignore-user-config', '--sandbox', 'workspace-write' if write else 'read-only', '--ephemeral',
-            '-c', 'model_provider="openai"', '-c', 'approval_policy="never"', '-c', f'model_reasoning_effort="{effort}"',
+            '-c', 'model_provider="openai"', '-c', 'approval_policy="never"', '-c', f'model_reasoning_effort="{effort}"', '-c', 'web_search="disabled"',
             '-c', 'sandbox_workspace_write.network_access=false',
             '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true',
             '-c', 'sandbox_workspace_write.exclude_slash_tmp=true']

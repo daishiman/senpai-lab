@@ -13,13 +13,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/growth'))
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
-from monitor_common import PRIVATE, JST, notify, write_json
+from monitor_common import PRIVATE, JST, notify, read_json, write_json
 from open_items import DONE, notify_owner
 from operating_schedule import RETRY_TIMES, cycle_folder, lock_wait_seconds, review_hours
 from owner_interview import list_requests
 from run import acquire, revision
 from search_cycle import refresh_progress
-from search_rounds import read
 
 HISTORY = ROOT / 'knowledge/local'
 ORIGIN = 'https://senpai-lab.com'
@@ -44,15 +43,15 @@ def patience():
 
 def evaluate(day, hour):
     cycle = cycle_folder(HISTORY, day, hour)
-    evaluation = read(cycle / 'status.json', {}) or {}
-    attempts = (read(cycle / 'scheduler.json', {}) or {}).get('count', 0)
+    evaluation = read_json(cycle / 'status.json', {}) or {}
+    attempts = (read_json(cycle / 'scheduler.json', {}) or {}).get('count', 0)
     if evaluation.get('status') in DONE or awaiting_owner(evaluation) or attempts >= MAX_ATTEMPTS:
         return 0
     code = run([*PUBLISHER, '--slot', str(hour)])
     # 共通ロックが使用中なら回数に数えず、次の実行機会を使う。
     if code != 75:
         cycle.mkdir(parents=True, exist_ok=True, mode=0o700)
-        saved = read(cycle / 'scheduler.json', {}) or {}
+        saved = read_json(cycle / 'scheduler.json', {}) or {}
         write_json(cycle / 'scheduler.json', {**saved, 'count': attempts + 1, 'last_attempt': datetime.now(JST).isoformat(), 'exit_code': code})
     return code
 

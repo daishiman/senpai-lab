@@ -2,7 +2,6 @@ from datetime import date, timedelta
 import unittest
 from urllib.error import HTTPError
 
-import traffic_quality as quality
 from traffic_quality import (FIELDS, QUALITY_METRICS, QUALITY_REPORTS, assess, assess_day, build_quality,
                              collect_traffic_quality, decide_verdict, find_signs, quality_rows)
 

@@ -15,12 +15,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'tools/growth'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
-from monitor_common import PRIVATE, write_json
-from reconcile import JST
+from monitor_common import JST, PRIVATE, moment, read_json, write_json
 from ai_review import included_allowance
 import article_queue
 import site_text
-from connection_state import moment
 from open_items import WORKSPACE_FILES, latest_sync, record_sync
 from operating_schedule import CYCLE_HOURS, WORK_LIMIT, cycle_key, cycle_folder, lock_wait_seconds
 from owner_interview import fingerprint
@@ -241,7 +239,7 @@ def verify_reading(record_path, record, wait=None):
 
 def article_merged_today(records, today):
     for path in records:
-        record = load(path)
+        record = read_json(path, {})
         merged = moment(record.get('mergedAt')) if is_reading(record) else None
         if merged and merged.astimezone(JST).date() == today:
             return True
@@ -467,15 +465,6 @@ def record_publication(record_path, record, item, evidence, verified):
     sync_dashboard(ROOT, history, PRIVATE, origin, datetime.now(JST))
 
 
-def load(path):
-    """読めない記録は空として扱う。1件の破損で、ほかの公開と評価を止めない。"""
-    try:
-        value = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
 def reviewed_change(history, file):
     """作業場所に残る変更と内容が一致する、検収済みの日次改善の公開記録。コミットの準備ができた形で返す。"""
     blob = command('git', 'hash-object', file)
@@ -483,10 +472,10 @@ def reviewed_change(history, file):
     improvements = history.parent / 'improvements'
     names = {path.name.removesuffix('-daily.json') for path in history.glob('*-daily.json')}
     # 公開記録を作る前に止まった回も、改善の記録から再開する。
-    names |= {path.parent.name for path in improvements.glob('*/status.json') if load(path).get('slot') is not None}
+    names |= {path.parent.name for path in improvements.glob('*/status.json') if read_json(path, {}).get('slot') is not None}
     for name in sorted((name for name in names if re.fullmatch(r'\d{4}-\d{2}-\d{2}(?:-\d{2})?', name)), reverse=True):
-        path, item = history / f'{name}-daily.json', load(improvements / name / 'status.json')
-        record = load(path)
+        path, item = history / f'{name}-daily.json', read_json(improvements / name / 'status.json', {})
+        record = read_json(path, {})
         if record.get('status', 'pending') not in ('pending', 'preparing') or record.get('blob', blob) != blob:
             continue
         if item.get('status') != 'updated' or item.get('output_version') != version:
@@ -509,9 +498,9 @@ def reviewed_article(history):
         raise ValueError('公開用の作業場所に、検収済みの記録と一致しない変更があります')
     files = {file: command('git', 'hash-object', file) for file in (*changed, *untracked)}
     # 公開記録を作る前に止まった回は、検収した日の記録として始める。
-    path = next((path for path in sorted(history.glob('????-??-??.json'), reverse=True) if load(path).get('files') == files),
+    path = next((path for path in sorted(history.glob('????-??-??.json'), reverse=True) if read_json(path, {}).get('files') == files),
                 history / f'{row["recorded_at"][:10]}.json')
-    record = load(path)
+    record = read_json(path, {})
     if record.get('status', 'pending') not in ('pending', 'preparing'):
         raise ValueError('検収した日の公開記録が、別の公開に使われています')
     return path, {'date': path.stem, 'origin': ORIGIN, 'base': command('git', 'rev-parse', 'HEAD'), 'branch': f'feat/weekly-{path.stem}',
@@ -529,7 +518,7 @@ def undo_unreviewed(history, changes):
         if path.suffix != '.json':
             return False
         version = fingerprint(json.loads(path.read_text(encoding='utf-8')))
-        reviewed = (load(status) for kind in ('improvements', 'readings') for status in (history.parent / kind).glob('*/status.json'))
+        reviewed = (read_json(status, {}) for kind in ('improvements', 'readings') for status in (history.parent / kind).glob('*/status.json'))
         if any(row.get('status') == 'updated' and row.get('output_version') == version for row in reviewed):
             return False
     return restore_interrupted(ROOT, PRIVATE, changed, untracked, lambda file: committed('HEAD', file))
@@ -603,7 +592,7 @@ def resume_workspace(history):
         write_json(path, {'status': 'blocked', 'checkout': ROOT.name, 'recorded_at': datetime.now(JST).isoformat(), 'detail': str(error)[:160],
                           'changes': command('git', 'status', '--porcelain').splitlines()[:10]})
         raise
-    if load(path).get('status') == 'blocked':
+    if read_json(path, {}).get('status') == 'blocked':
         write_json(path, {'status': 'clear', 'checkout': ROOT.name, 'recorded_at': datetime.now(JST).isoformat()})
 
 
@@ -618,7 +607,7 @@ def attempt(title, action, record_path=None):
     except ERRORS as error:
         reason = f'{type(error).__name__}: {str(error)[:160]}'
         print(f'公開の再開（{title}）を次の実行に続けます。{reason}', file=sys.stderr)
-        if record_path and (record := load(record_path)):
+        if record_path and (record := read_json(record_path, {})):
             save, detail, before = write_json, f'公開を再開できませんでした（{reason}）。次の実行で続けます。', record.get('check_failures') or {}
             if isinstance(error, Waiting):
                 record.pop('check_failures', None)
@@ -694,7 +683,7 @@ def sync_waiting(history):
 
 def resume_readings(paths, today):
     """読みものの公開の続き。1件の失敗で後の読みものを止めず、失敗したものを返す。統合は1日1本までにし、本番との照合だけなら続ける。"""
-    failed = [path.stem for path in paths if (load(path).get('mergedAt') or not article_merged_today(paths, today))
+    failed = [path.stem for path in paths if (read_json(path, {}).get('mergedAt') or not article_merged_today(paths, today))
               and attempt(path.stem, lambda: merge_article_pr(path), path) is False]
     return [*failed, *sync_waiting(paths[0].parent)] if paths else failed
 

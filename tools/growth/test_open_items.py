@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import connection_state
 import open_items
 import owner_interview
 from monitor_common import JST, write_json
@@ -31,31 +30,21 @@ class OpenItemsTest(unittest.TestCase):
     def evaluation(self, hour, **status):
         put(self.history / f'search-cycle/2026-12-24/rounds/{hour:02d}/status.json', status)
 
-    def connection(self, **row):
-        put(self.history / 'search-cycle' / connection_state.FILE, {'providers': {'google-ai-mode': {
-            'state': 'blocked', 'reason_code': 'login', 'reason': 'ログイン切れ', 'checked_at': '2026-12-24T07:20:00+09:00', 'observed': 0,
-            'planned': 10, 'required_action': 'Googleにログインする', 'next_probe_at': '2026-12-24T13:00:00+09:00', **row}}})
-
     def open(self, now=MORNING, **kwargs):
         return {row['key']: row for row in open_items.update(self.history, now, **kwargs)['open']}
 
     def resolution(self, key):
         return next(row['resolution'] for row in open_items.load(self.history)['resolved'] if row['key'] == key)
 
-    def test_unfinished_round_and_evaluation_stay_open_until_a_record_proves_completion(self):
-        self.assertIn('round:2026-12-24-07', self.open())
-        self.round(7, status='running', started_at='2026-12-24T07:00:00+09:00')
-        self.assertIn('round:2026-12-24-07', self.open())
+    def missed(self):
+        """台帳に欠測として残した回。"""
+        return {(row['date'], row['slot']): row for row in open_items.load(self.history)['missed']}
+
+    def test_unfinished_evaluation_stays_open_until_a_record_proves_completion(self):
         self.round(7, status='partial', finished_at='2026-12-24T07:30:00+09:00', missing={'chatgpt-web': ['Q1', 'Q2'], 'bing': ['S1']})
-        rows = self.open()
-        self.assertEqual(set(rows), {'round:2026-12-24-07', 'evaluation:2026-12-24-07'})
-        partial = rows['round:2026-12-24-07']
-        self.assertEqual((partial['owner'], partial['reason_code']), ('wait', 'partial'))
-        self.assertIn('一部取得・欠測あり', partial['title'])
-        self.assertEqual(partial['detail'], '欠測 3件（ChatGPT 2件、Bing通常検索 1件）')
-        self.round(7, status='ok', finished_at='2026-12-24T07:35:00+09:00')
+        # 取れなかった分は欠測として記録し、取り直しを待つ項目にはしない。
         self.assertEqual(set(self.open()), {'evaluation:2026-12-24-07'})
-        self.assertEqual(self.resolution('round:2026-12-24-07'), 'done')
+        self.assertEqual(self.missed()['2026-12-24', 7]['detail'], '一部取得・欠測あり。欠測 3件（ChatGPT 2件、Bing通常検索 1件）。取得できなかった（終了）')
         # 処理の失敗は結論ではないので、完了にしない。
         self.evaluation(7, status='failed', detail='取得できない', finished_at='2026-12-24T07:40:00+09:00')
         self.assertEqual(self.open()['evaluation:2026-12-24-07']['reason_code'], 'failed')
@@ -63,20 +52,13 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(self.open(), {})
         self.assertEqual(self.resolution('evaluation:2026-12-24-07'), 'done')
 
-    def test_past_probe_time_is_replaced_with_the_next_slot(self):
-        self.connection()
-        key = 'connection:google-ai-mode'
-        self.assertEqual(self.open()[key]['resume_when'], '2026-12-24T13:00:00+09:00')
-        self.assertEqual(self.open(MORNING.replace(hour=14))[key]['resume_when'], '2026-12-24T19:00:00+09:00')
-
     def test_passed_rounds_become_missing_and_never_count_as_done(self):
         self.open()
         later = MORNING.replace(hour=14)
         self.round(13, status='ok', finished_at='2026-12-24T13:20:00+09:00')
         rows = self.open(later)
         self.assertEqual(set(rows), {'evaluation:2026-12-24-13'})
-        self.assertEqual(self.resolution('round:2026-12-24-07'), 'missed')
-        self.assertEqual([(row['date'], row['slot']) for row in open_items.load(self.history)['missed']], [('2026-12-24', 7)])
+        self.assertEqual(set(self.missed()), {('2026-12-24', 7)})
         # 次の回の観測が終わっただけでは、過ぎた回の評価を引き継いだことにしない。
         self.round(19, status='ok', finished_at='2026-12-24T19:20:00+09:00')
         self.assertEqual(set(self.open(MORNING.replace(hour=20))), {'evaluation:2026-12-24-13', 'evaluation:2026-12-24-19'})
@@ -115,18 +97,14 @@ class OpenItemsTest(unittest.TestCase):
         self.assertNotIn(key, self.open(evening + timedelta(days=open_items.RECENT_DAYS + 1)))
         self.assertEqual(self.resolution(key), 'expired')
 
-    def test_partial_round_is_closed_as_missing_and_never_as_done(self):
+    def test_partial_round_keeps_the_missing_counts(self):
         self.round(7, status='partial', finished_at='x', missing={'grok-web': ['Q1']})
-        self.open()
         self.round(13, status='partial', finished_at='x')
-        rows = self.open(MORNING.replace(hour=14))
+        self.open(MORNING.replace(hour=14))
+        missed = self.missed()
+        self.assertEqual(missed['2026-12-24', 7]['missing'], {'grok-web': 1})
         # 内訳を残していない過去の記録も読める。
-        self.assertEqual(rows['round:2026-12-24-13']['detail'], '欠測あり（内訳の記録なし）')
-        self.assertNotIn('round:2026-12-24-07', rows)
-        self.assertEqual(self.resolution('round:2026-12-24-07'), 'partial')
-        ledger = open_items.load(self.history)
-        self.assertEqual([(row['slot'], row['missing']) for row in ledger['missed']], [(7, {'grok-web': 1})])
-        self.assertIn('取得できなかった（終了）', ledger['missed'][0]['detail'])
+        self.assertIn('欠測あり（内訳の記録なし）', missed['2026-12-24', 13]['detail'])
 
     def test_waiting_for_one_ai_is_distinguished_and_a_rejection_is_a_conclusion(self):
         self.round(7, status='ok', finished_at='x')
@@ -184,58 +162,10 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(days(MORNING + timedelta(days=open_items.MISSED_DAYS - 3)), set())
         self.assertEqual(self.resolution('brand-review:2026-12-20'), 'expired')
 
-    def test_all_missing_and_quota_do_not_indicate_no_listings_or_immediate_retry(self):
-        self.round(7, status='partial', provider_questions={'grok-web': ['Q1']}, missing={'grok-web': ['Q1']},
-                   failures={'grok-web-Q1': '利用枠の上限に達しました'})
-        result = self.open()['round:2026-12-24-07']
-        self.assertIn('全件未取得', result['title'])
-        self.assertIn('再試行は終了', result['next_action'])
-        self.round(7, status='partial', attempt_count=3, failures={'google': '一時的な失敗'})
-        self.assertIn('再試行は終了', self.open()['round:2026-12-24-07']['next_action'])
-
-    def test_shared_chrome_issue_keeps_quota_and_other_actions_separate(self):
-        from chrome_observation import UNREACHABLE
-        rows = [{'provider': name, 'observed': 0, 'planned': 1} for name in ('google', 'bing', 'grok-web')]
-        run = dict(date='2026-12-24', slot=7, finished_at=MORNING.isoformat(), providers=rows,
-                   failures={'google': UNREACHABLE, 'bing': UNREACHABLE, 'grok-web': '利用枠の上限に達しました'})
-        connection_state.update(self.history, [run], MORNING)
-        tasks = open_items._connections(self.history, MORNING)
-        self.assertEqual(set(tasks), {'connection:work-chrome', 'connection:grok-web'})
-        self.assertEqual(tasks['connection:work-chrome']['owner'], 'owner')
-        self.assertEqual(tasks['connection:grok-web']['owner'], 'wait')
-        self.assertIn('他の媒体', tasks['connection:grok-web']['next_action'])
-
-    def test_chrome_reconnection_requires_recent_response_matching_the_installed_version(self):
-        from unittest.mock import patch
-        import monitor_common
-        base = self.history / 'local'
-        history = base / 'daily-site/knowledge/local'
-        folder = base / 'chrome-observation'
-        with patch.object(monitor_common, 'PRIVATE', base):
-            for seconds, version, expected in ((15, 'v2', True), (20, 'v1', False), (100, 'v2', False), (-1, 'v2', False)):
-                put(folder / 'heartbeat.json', {'at': MORNING.timestamp() - seconds, 'build': version})
-                with patch('chrome_observation.required_build', return_value='v2'):
-                    self.assertEqual(open_items._chrome_reconnected(history, (MORNING-timedelta(minutes=5)).isoformat(), MORNING), expected)
-
-    def test_connection_owner_attempts_and_recovery(self):
-        self.round(7, status='ok', finished_at='x')
-        self.evaluation(7, status='skipped')
-        self.connection()
-        row = self.open()['connection:google-ai-mode']
-        self.assertEqual((row['owner'], row['attempts'], row['next_action']), ('owner', 1, 'Googleにログインする'))
-        # 確認結果が増えていない更新は、試した回数に入れない。
-        self.assertEqual(self.open(MORNING + timedelta(hours=1))['connection:google-ai-mode']['attempts'], 1)
-        self.connection(checked_at='2026-12-24T10:20:00+09:00', required_action=None, reason_code='answer')
-        row = self.open(MORNING + timedelta(hours=2))['connection:google-ai-mode']
-        self.assertEqual((row['owner'], row['attempts'], row['first_seen']), ('auto', 2, MORNING.isoformat()))
-        self.connection(state='ok')
-        self.assertEqual(self.open(), {})
-        self.assertEqual(self.resolution('connection:google-ai-mode'), 'done')
-        # 長く確かめていない状態は現在の障害として出さず、復旧したとも記録しない。
-        self.connection()
+    def test_round_without_any_result_is_not_read_as_no_listing(self):
+        self.round(7, status='partial', provider_questions={'grok-web': ['Q1']}, missing={'grok-web': ['Q1']})
         self.open()
-        self.assertNotIn('connection:google-ai-mode', self.open(MORNING + timedelta(days=8)))
-        self.assertEqual(self.resolution('connection:google-ai-mode'), 'withdrawn')
+        self.assertIn('全件未取得', self.missed()['2026-12-24', 7]['detail'])
 
     def test_waiting_candidates_show_when_they_resume(self):
         put(self.history / 'improvements/2026-12-24-07/candidates.json', {'recorded_at': MORNING.isoformat(), 'candidates': [
@@ -378,10 +308,10 @@ class OpenItemsTest(unittest.TestCase):
         self.assertNotIn('deploy', self.open(extra={}))
 
     def test_notifies_new_owner_items_once_a_day_and_hides_it_from_the_admin_view(self):
-        self.connection()
-        self.open()
+        owner_interview.request(self.history, 'site', '/services/', '確認', {'change': 'title-description'}, questions={'decision': '変えてよいですか。'})
+        key, = (key for key, row in self.open().items() if row['owner'] == 'owner')
         sent = []
-        self.assertEqual(open_items.notify_owner(self.history, MORNING, sent.append), ['connection:google-ai-mode'])
+        self.assertEqual(open_items.notify_owner(self.history, MORNING, sent.append), [key])
         self.open()
         self.assertEqual(open_items.notify_owner(self.history, MORNING, sent.append), [])
         self.assertEqual(open_items.notify_owner(self.history, MORNING + timedelta(days=1), sent.append), [])
@@ -652,13 +582,13 @@ class OpenItemsTest(unittest.TestCase):
                 item = self.open()[key]
                 self.assertEqual(item['owner'], 'manual')
                 self.assertIn(action, item['next_action'])
-        for ended, label in (('superseded', '後の編集で置き換え'), ('merged_manually', '手動で統合')):
+        for ended in ('superseded', 'merged_manually'):
             with self.subTest(ended=ended):
                 put(path, {**stopped, 'status': 'submitted'})
                 self.assertIn(key, self.open())
                 put(path, {'status': 'submitted', 'resolution': {'status': ended}})
                 self.assertNotIn(key, self.open())
-                self.assertEqual(open_items.RESOLUTIONS[self.resolution(key)], label)
+                self.assertEqual(self.resolution(key), ended)
 
     def test_each_workspace_is_its_own_item_until_that_one_is_cleared(self):
         def workspace(name, status, **fields):
@@ -677,41 +607,39 @@ class OpenItemsTest(unittest.TestCase):
         # 画面の自動検索を続けていた場合の数え方を、止める前の日程に戻して確かめる。
         for name in ('search_hours', 'review_hours'):
             self.enterContext(patch.object(open_items, name, return_value=(7, 13, 19)))
-        self.enterContext(patch.object(open_items, 'SCREEN_SEARCH_STOP', datetime.max))
         now = datetime(2027, 1, 20, 9, tzinfo=JST)
         def missed(stopped):
             saved = {} if stopped is None else {'updated_at': (now - timedelta(days=stopped)).isoformat()}
             put(self.history / 'search-cycle' / open_items.FILE, saved)
             self.open(now)
-            return {(row['date'], row['slot']) for row in open_items.load(self.history)['missed']}
+            return set(self.missed())
         def rounds(days):
-            """days 日前から、最新の回（20日の7時）の前まで。"""
-            return {(str((now - timedelta(days=day)).date()), hour) for day in range(1, days + 1) for hour in (7, 13, 19)}
+            """days 日前から、最新の回（20日の7時）まで。"""
+            return {(str((now - timedelta(days=day)).date()), hour) for day in range(1, days + 1) for hour in (7, 13, 19)} | {('2027-01-20', 7)}
         for stopped, days in ((None, 2), (0, 2), (5, 5), (30, open_items.MISSED_DAYS)):
             with self.subTest(stopped=stopped):
                 self.assertEqual(missed(stopped), rounds(days))
-        # 再試行の対象は最新の回だけ。止まる前の観測は、古くなった結果として評価へ引き継がない。
+        # 止まる前の観測は、古くなった結果として評価へ引き継がない。
         put(self.history / 'aio/intraday/2027-01-15/07/status.json', {'status': 'ok', 'finished_at': 'x'})
         put(self.history / 'search-cycle' / open_items.FILE, {'updated_at': (now - timedelta(days=5)).isoformat()})
-        self.assertEqual({key for key in self.open(now) if key.split(':')[0] in ('round', 'evaluation')}, {'round:2027-01-20-07'})
-        self.assertNotIn(('2027-01-15', 7), {(row['date'], row['slot']) for row in open_items.load(self.history)['missed']})
+        self.assertFalse([key for key in self.open(now) if key.startswith('evaluation')])
+        self.assertNotIn(('2027-01-15', 7), self.missed())
 
     def test_after_the_search_stopped_only_the_latest_daily_review_stays_open(self):
-        self.connection()
         put(self.history / 'aio/intraday/2026-12-26/13/status.json', {'status': 'partial', 'finished_at': 'x', 'missing': {'bing': ['S1']}})
         put(self.history / 'search-cycle/2026-12-26/rounds/13/status.json', {'status': 'skipped'})
         def rows(now):
-            return {key for key in self.open(now) if key.split(':')[0] in ('round', 'evaluation', 'connection')}
-        # 最後の検索の欠測は記録に残すが、取り直しや媒体の接続の復旧は待たない。
+            return {key for key in self.open(now) if key.startswith('evaluation')}
+        # 最後の検索の欠測は記録に残すが、取り直しは待たない。
         self.assertEqual(rows(datetime(2026, 12, 27, 10, tzinfo=JST)), set())
-        self.assertIn(('2026-12-26', 13), {(row['date'], row['slot']) for row in open_items.load(self.history)['missed']})
+        self.assertIn(('2026-12-26', 13), self.missed())
         self.assertEqual(rows(datetime(2026, 12, 27, 11, 5, tzinfo=JST)), {'evaluation:2026-12-27-11'})
         # 前の日に結論が出なくても、次の日の確認が最新の集計で引き継ぐ。
         self.assertEqual(rows(datetime(2026, 12, 28, 11, 5, tzinfo=JST)), {'evaluation:2026-12-28-11'})
         self.assertEqual(self.resolution('evaluation:2026-12-27-11'), 'carried')
         put(self.history / 'search-cycle/2026-12-28/rounds/11/status.json', {'status': 'skipped'})
         self.assertEqual(rows(datetime(2026, 12, 28, 12, 30, tzinfo=JST)), set())
-        self.assertFalse([row for row in open_items.load(self.history)['missed'] if row['date'] > '2026-12-26'])
+        self.assertFalse([day for day, _ in self.missed() if day > '2026-12-26'])
 
     def test_a_review_waiting_for_the_owner_is_not_an_unfinished_automatic_job(self):
         asked = owner_interview.request(self.history, 'daily-copy', '/services/', '確認', {'change': 'title-description'}, questions={'decision': '変えてよいですか。'})

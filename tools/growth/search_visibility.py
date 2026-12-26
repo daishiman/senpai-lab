@@ -11,15 +11,13 @@ from urllib.request import Request, urlopen
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
-from aio_observations import QUESTION_ROUTES, evidence, questions
 from external_profiles import attention
 from knowledge import ROOT
-from monitor_common import write_json
+from monitor_common import read_json, write_json
 from public_checks import MAX_ROUTES, fetch
 from 公開前チェック import SITE_FAVICON, Page, public_sitemap_routes, required_routes, robots_issues, sitemap_urls
 from verify_deployed import BLOCKED_ROBOTS, read_response
 
-PROVIDERS = ('claude', 'codex', 'grok')
 VERDICTS = {'PASS', 'FAIL', 'NEUTRAL'}
 WAITING_COVERAGE = {
     'URL が Google に認識されていません', '検出 - インデックス未登録', 'クロール済み - インデックス未登録',
@@ -63,16 +61,8 @@ def registration_waiting(index):
         for row in pending)
 
 
-def read(path):
-    try:
-        value = json.loads(path.read_text(encoding='utf-8'))
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
 def records_for(files, origin, today, key='date'):
-    records = [read(path) for path in sorted(files)]
+    records = [read_json(path, {}) for path in sorted(files)]
     matching = [row for row in records if row.get('origin') == origin
                 and isinstance(row.get(key), str) and row[key][:10] <= today.isoformat()]
     return sorted(matching, key=lambda row: (row[key], row.get('checked_at', '')))
@@ -235,47 +225,7 @@ def capture(history, origin, property_url, now, *, force=False, credentials_file
     return result
 
 
-def independent_summary(history, origin, today, root=ROOT):
-    """同一質問・AIごとの最新観測を採用。週次Codexの時系列とは独立する。"""
-    try:
-        catalog = questions(root)
-    except (OSError, ValueError, KeyError):
-        return []
-    paths = list((history / 'aio/service-search').glob('*/status.json'))
-    paths += list((history / 'aio/independent').glob('*/status.json'))
-    latest = {}
-    for path in sorted(paths):
-        status = read(path)
-        day = status.get('date', '')
-        if status.get('origin') != origin or not isinstance(day, str) or not day or day > today.isoformat():
-            continue
-        for identifier in status.get('questions', []):
-            if identifier not in catalog or identifier not in QUESTION_ROUTES:
-                continue
-            for provider in PROVIDERS:
-                record = read(path.parent / f'{provider}-{identifier}.json')
-                observed = evidence(record, catalog[identifier], origin) if record.get('AI') == provider else None
-                time = record.get('取得終了') or day
-                row = {'provider': provider, 'date': time, 'cited': observed['target_cited'] if observed else None,
-                       'official_urls': len(observed['official_urls']) if observed else None,
-                       'mentioned': bool(re.search(r'senpai[- ]lab|万[壽寿]本', record.get('回答', ''), re.I)) if observed else None}
-                example = status.get('leading_examples', {}).get(f'{provider}-{identifier}', {})
-                if observed and isinstance(example, dict) and isinstance(example.get('name'), str):
-                    row['leading_example'] = example['name'][:100]
-                position = status.get('candidate_positions', {}).get(f'{provider}-{identifier}')
-                if observed and type(position) is int and 1 <= position <= 3:
-                    row['candidate_position'] = position
-                key = (identifier, provider)
-                if key not in latest or time >= latest[key]['date']:
-                    latest[key] = row
-    result = []
-    for identifier in sorted({key[0] for key in latest}):
-        result.append({'id': identifier, 'question': catalog[identifier]['質問'], 'category': catalog[identifier]['観点'],
-                       'target': QUESTION_ROUTES[identifier], 'providers': [latest[(identifier, provider)] for provider in PROVIDERS]})
-    return result
-
-
-def summary(history, origin, today, root=ROOT):
+def summary(history, origin, today):
     index_records = records_for((history / 'search-visibility').glob('*.json'), origin, today)
     index = index_records[-1] if index_records else {}
     if index:
@@ -314,13 +264,5 @@ def summary(history, origin, today, root=ROOT):
                 ready_since.setdefault(url, observed_at)
         # 最新の実測で確認できたURLだけを改善判定に渡す。
         index['ready_since'] = {url: ready_since[url] for url in passed}
-    google = latest_record((history / 'aio/google-overviews').glob('*.json'), origin, today, 'observed_at')
-    web = latest_record((history / 'aio/web-search').glob('*.json'), origin, today, 'observed_at')
-    google_mode = latest_record((history / 'aio/google-ai-mode').glob('*.json'), origin, today, 'observed_at')
-    google_results = latest_record((history / 'aio/google-search').glob('*.json'), origin, today, 'observed_at')
-    chatgpt = latest_record((history / 'aio/chatgpt-search').glob('*.json'), origin, today, 'observed_at')
     findings = latest_record((history / 'search-visibility/findings').glob('*.json'), origin, today)
-    return {'index': index, 'independent': independent_summary(history, origin, today, root),
-            'google_overviews': google, 'web_search': web, 'google_ai_mode': google_mode,
-            'google_results': google_results, 'chatgpt_search': chatgpt, 'findings': findings,
-            'external_profiles': attention(history, origin, today)}
+    return {'index': index, 'findings': findings, 'external_profiles': attention(history, origin, today)}

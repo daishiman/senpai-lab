@@ -16,23 +16,21 @@ const page = (data, view = 'overview', extra = {}) => adminDashboard(data, new U
 test('施策・稼働状況・改善記録の同じ根拠に確認ボタンと実際の対応記録を表示する', () => {
   const input = structuredClone(snapshotV2);
   const example = input.insights.recommendations[1];
-  input.insights.recommendations.push({...example, id:'monitor-failure', title:'監視を再確認する'}, {...example, id:'competitor-source-review', title:'他社情報を照合する', evidence:['https://example.com/service・原文照合', 'javascript:alert(1)']});
-  input.insights.operator_actions = [{recommendation_id:'competitor-source-review', title:'実際の原文確認', status:'completed', recorded_at:'2026-12-22T18:00:00+09:00', detail:'公開ページの提供範囲を照合', verification:'原文で確認', next_step:'自社の公開情報を比較'}];
-  input.insights.aio.cycle = {competitor_candidates:[{url:'https://example.com/service', reviewed_observations:1, public_findings:[{category:'audience_use',public_summary:'法人向け',action:'ask_owner',question:'対象の事業者は誰か'}]}]};
+  input.insights.recommendations.push({...example, id:'monitor-failure', title:'監視を再確認する'}, {...example, id:'editorial-refresh', title:'公開情報を照合する', evidence:['https://example.com/service・原文照合', 'javascript:alert(1)']});
+  input.insights.operator_actions = [{recommendation_id:'editorial-refresh', title:'実際の原文確認', status:'completed', recorded_at:'2026-12-22T18:00:00+09:00', detail:'公開ページの提供範囲を照合', verification:'原文で確認', next_step:'自社の公開情報を比較'}];
   input.history = {monitoring:{days:[{date:'2026-12-22',failed_runs:1}],latest:{checked_at:'2026-12-22T18:00:00+09:00',checks:[{label:'検索',status:'fail',detail:'再取得が必要'}]}}};
   const event = (kind,key) => ({kind,key,revision:'1',title:'確認対象',description:'根拠',observed_on:'2026-12-22'});
   const date = input.insights.improvements[0].period_end;
-  const reviews = {groups:{actions:[event('actions','competitor-source-review')],system:[event('system','monitor-failure')],improvements:[event('improvements',date)]},counts:{actions:1,system:1,improvements:1},unavailable:[]};
+  const reviews = {groups:{actions:[event('actions','editorial-refresh')],system:[event('system','monitor-failure')],improvements:[event('improvements',date)]},counts:{actions:1,system:1,improvements:1},unavailable:[]};
   const render = view => adminDashboard(input,new URLSearchParams({view}),null,'',null,null,false,null,reviews);
   const actions = render('actions');
-  const competitor = actionCardOf(actions,'competitor-source-review');
-  assert.match(competitor,/name="item_key" value="competitor-source-review"/);
-  assert.match(competitor,/実際の原文確認/);
-  assert.match(competitor,/公開ページの提供範囲を照合/);
-  assert.match(competitor,/href="https:\/\/example\.com\/service"/);
-  assert.match(competitor,/本人の情報を確認する/);
-  assert.doesNotMatch(competitor,/href="javascript:/);
-  assert.equal(actions.split('name="item_key" value="competitor-source-review"').length,2);
+  const card = actionCardOf(actions,'editorial-refresh');
+  assert.match(card,/name="item_key" value="editorial-refresh"/);
+  assert.match(card,/実際の原文確認/);
+  assert.match(card,/公開ページの提供範囲を照合/);
+  assert.match(card,/href="https:\/\/example\.com\/service"/);
+  assert.doesNotMatch(card,/href="javascript:/);
+  assert.equal(actions.split('name="item_key" value="editorial-refresh"').length,2);
   assert.doesNotMatch(actions,/class="review-panel"/);
   assert.match(actionCardOf(actions,'monitor-failure'),/name="kind" value="system"/);
   const system = render('system');
@@ -62,20 +60,6 @@ test('本番公開の点検結果と過去の自動更新履歴を独立して�
   delete input.history.monitoring.latest;
   html = page(input, 'system');
   assert.match(html, /本番サイトの公開状況[\s\S]*?確認待ち[\s\S]*?公開監視の記録なし/);
-});
-
-test('Googleの実画面では新規シークレット検索の順位だけを表示する', () => {
-  const input = structuredClone(snapshotV2);
-  const context = {session:'fresh-incognito-window',account:'signed-out',fresh_session_confirmed:true,query_confirmed:true,personalization:'disabled-requested',language_requested:'ja',region_requested:'jp'};
-  input.insights.aio.visibility = {google_results:{observed_at:'2026-12-22T18:24:00+09:00',condition:'未ログインで実測',observations:[
-    {query_id:'S135',query:'明石 AI 業務効率化',first_position:1,official_link_observed:true,displayed_source_count:9,search_context:context},
-    {query_id:'S203',query:'兵庫 AI 業務効率化',first_position:null,official_link_observed:false,displayed_source_count:9,search_context:context},
-    {query_id:'S137',query:'旧条件の検索語',first_position:2,official_link_observed:true,search_context:{account:'signed-in'}},
-  ]}};
-  const html = page(input, 'search');
-  assert.match(html,/明石 AI 業務効率化[\s\S]*1位/);
-  assert.match(html,/兵庫 AI 業務効率化[\s\S]*確認範囲に掲載なし/);
-  assert.doesNotMatch(html,/旧条件の検索語/);
 });
 
 test('許可された管理者の署名付きトークンのみ受け入れる', async () => {
@@ -215,7 +199,7 @@ test('認証済み管理者のダッシュボードと未接続・障害表示',
       trend: ['過去の推移', 'セッションの推移', '期間合計'],
       destinations: ['実際にクリックされた遷移先', '現在の遷移先設定'],
       actions: ['次の施策', 'AIの見立て（推論・未検証）'],
-      aio: ['Google生成AI面（Search Console）', 'Codexへの定点質問（引用観測）'],
+      aio: ['Google生成AI面（Search Console）', 'BingなどのAI回答での引用（公式集計）'],
       audience: ['訪問者の利用状況'],
       contacts: ['問い合わせ'], people: ['顧客'], system: ['稼働状況', '履歴データベース'],
     };
@@ -311,10 +295,7 @@ test('v2の各現行画面で施策、AI推論、取得済みデータの推移�
   assert.match(search, /検索語と訪問先/);
   assert.match(search, /\+0\.7pt/);
   const aio = page(snapshotV2,'aio');
-  assert.match(aio, /Codexへの定点質問（引用観測）/);
-  assert.match(aio, /Google検索の生成AI面とは別の観測/);
   assert.match(aio, /Google生成AI面（Search Console）/);
-  assert.match(aio, /1<small>\/2問/);
   const essence = page(snapshotV2,'essence');
   assert.match(essence, /記事と本質メッセージ/);
   assert.match(essence, /href="\/articles\/weekly-2026-12-13\/"/);
@@ -340,7 +321,7 @@ test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正デ�
   input.configured = ['GA4'];
   Object.assign(input.insights, {
     recommendations: [{ id: 'bad id!', title: '識別子が不正', priority: 10, evidence: [] }],
-    ai: { status: 'pending', detail: 'AIの自動実行は停止中です' }, aio: { status: 'pending', detail: '初回の観測待ち', questions: [] },
+    ai: { status: 'pending', detail: 'AIの自動実行は停止中です' }, aio: {},
     readings: [], improvements: [], essence: {},
     system: { collection: { exit_code: 1, admin_sync: '失敗' }, release: { status: 'submitted' }, ai_enabled: true, auto_reload_off_confirmed: true },
   });
@@ -351,7 +332,7 @@ test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正デ�
   const actions=page(input,'actions');
   assert.match(actions, /AIの自動実行は停止中です/);
   assert.doesNotMatch(actions, /id="action-bad|ほかの施策/);
-  assert.match(page(input,'aio'), /初回の観測待ち/);
+  assert.match(page(input,'aio'), /次の確認が終わると表示します/);
   assert.match(page(input,'trend'), /日次集計の初回保存を待っています/);
   assert.match(page(input,'essence'), /読みものの記録はまだありません/);
   assert.match(page(input,'improvements'), /改善の記録はまだありません/);
@@ -359,11 +340,9 @@ test('v1・v2・v3の現行画面で欠測・未接続・未分析・不正デ�
   assert.match(system, /有効（定額枠の確認後に実行）/);
   assert.match(system, /PR作成済み/);
   input.insights.recommendations = [];
-  input.insights.aio = { end: '2026-12-14', detail: '', questions: [] };
   input.insights.system = {};
   input.configured = [];
   assert.match(page(input,'actions'), /現在のデータから優先すべき施策はありません/);
-  assert.match(page(input,'aio'), /判定できた質問がありません/);
   assert.match(page(input,'system'), /記録なし/);
   // 旧版に無い分析項目も同期待ちとして扱う。版やサイトが不正な場合は拒否する。
   assert.match(page({...snapshotV2, insights:null},'actions'), /週次のAI分析待ち/);
@@ -448,29 +427,6 @@ test('ページ別の閲覧一覧は名称・値・欠測を区別し、関連�
   assert.doesNotMatch(populated, /<strong>各ページの関連記録<\/strong>/);
 });
 
-test('T16: Codex定点質問とSearch Console生成AI面の出典・説明が区別される', () => {
-  const aio = page(snapshotV2, 'aio');
-  // Codex定点質問のセクション
-  assert.match(aio, /Codexへの定点質問（引用観測）/);
-  assert.match(aio, /Google検索の生成AI面とは別の観測/);
-  assert.match(aio, /回答元 Codex/);
-  // Search Console生成AI面のセクション - 取得区分名（generativeAi）まで確認できる範囲で記述
-  assert.match(aio, /Google生成AI面（Search Console）/);
-  assert.match(aio, /Search Consoleから取得した生成AI面/);
-  assert.doesNotMatch(aio, /生成AI面（AI Overviews）/);
-  // 両セクションがそれぞれidを持つ
-  assert.match(aio, /id="aio"/);
-  assert.match(aio, /id="search-ai"/);
-  // 実装にない取得条件が表示されていないこと
-  assert.doesNotMatch(aio, /searchAppearance/);
-  // Search Console未接続時は生成AI面を表示しない
-  const noSC = structuredClone(snapshotV2);
-  noSC.configured = ['GA4'];
-  const limited = page(noSC, 'aio');
-  assert.match(limited, /Codexへの定点質問/);
-  assert.doesNotMatch(limited, /Google生成AI面/);
-});
-
 test('実際の運用施策と検証結果を改善記録へ表示する', () => {
   const input = structuredClone(snapshotV2);
   input.insights.operator_actions = [{title:'計測確認',status:'completed',recorded_at:'2026-12-22T16:53:00+09:00',detail:'ページ行取得',reason:'表示改善',verification:'同期成功',next_step:'確定待ち'},
@@ -524,34 +480,18 @@ const sectionOf = (html, id) => {
   return html.slice(start, end);
 };
 
-test('T16: 出典・単位・期間で区別し、Codexの観測をAI Overviewsの観測として出さない', () => {
-  const input = structuredClone(snapshotV2);
-  input.insights.aio.history = [{ date: '2026-12-07', judged: 2, cited: 1 }, { date: '2026-12-14', judged: 2, cited: 1 }];
-  const html = page(input, 'aio');
-  const codex = sectionOf(html, 'aio');
-  const console = sectionOf(html, 'search-ai');
-  // Codex 定点質問：出典は第三者AI、単位は質問数、期間は1回の観測日
-  assert.match(codex, /<dt>出典<\/dt><dd>Codexの検索回答（第三者AI）/);
-  assert.match(codex, /<dt>単位<\/dt><dd>質問数（当サイトが引用された質問 ÷ 判定できた質問）/);
-  assert.match(codex, /<dt>期間<\/dt><dd>観測日 2026-12-14（1回の観測）/);
-  assert.match(codex, /GoogleのAI Overviewsでの表示や引用を直接観測したものではありません/);
-  assert.doesNotMatch(codex, /Search Console|表示回数|クリック数/);
-  // Search Console 生成AI面：出典・単位・期間が Codex と異なる
-  assert.match(console, /<dt>出典<\/dt><dd>Google Search Console（検索結果のうち生成AI面の区分）/);
-  assert.match(console, /<dt>単位<\/dt><dd>回（表示回数・クリック数。取得したページ行の合計）/);
-  assert.match(console, new RegExp(`<dt>期間</dt><dd>直近7日（${snapshotV2.scopes.generativeAi.end}まで）と前の7日`));
-  assert.doesNotMatch(console, /Codexの検索回答|引用された質問|観測日/);
-  // 見出しも別々で、「AI Overviews」は否定の説明文の中にだけ出る
-  assert.match(codex, /<h3>Codexへの定点質問（引用観測）<\/h3>/);
-  assert.match(console, /<h3>Google生成AI面（Search Console）<\/h3>/);
-  assert.doesNotMatch(html, /<h[1-6][^>]*>[^<]*AI Overviews/);
-  assert.equal((html.match(/AI Overviews/g) ?? []).length, (html.match(/AI Overviewsでの表示や引用を直接観測したものではありません/g) ?? []).length);
-  // 表の caption も取得元を名乗る
-  assert.match(codex, /<caption class="visually-hidden">Codexへの定点質問の過去の引用観測<\/caption>/);
-  // 観測前は期間を「観測待ち」と出す
-  const pending = structuredClone(snapshotV2);
-  pending.insights.aio = { status: 'pending', detail: '初回の観測待ち', questions: [], history: [] };
-  assert.match(sectionOf(page(pending, 'aio'), 'aio'), /<dt>期間<\/dt><dd>観測待ち<\/dd>/);
+test('T16: 生成AI面の公式集計は出典・単位・期間を示し、未接続なら出さない', () => {
+  const html = page(snapshotV2, 'aio');
+  const official = sectionOf(html, 'search-ai');
+  assert.match(official, /<h3>Google生成AI面（Search Console）<\/h3>/);
+  assert.match(official, /Search Consoleから取得した、生成AI面での表示回数/);
+  assert.match(official, /<dt>出典<\/dt><dd>Google Search Console（検索結果のうち生成AI面の区分）/);
+  assert.match(official, /<dt>単位<\/dt><dd>回（表示回数・クリック数。取得したページ行の合計）/);
+  assert.match(official, new RegExp(`<dt>期間</dt><dd>直近7日（${snapshotV2.scopes.generativeAi.end}まで）と前の7日`));
+  assert.doesNotMatch(html, /AI Overviews|searchAppearance/);
+  const limited = structuredClone(snapshotV2);
+  limited.configured = ['GA4'];
+  assert.doesNotMatch(page(limited, 'aio'), /Google生成AI面（Search Console）/);
 });
 
 test('狭い画面：表は横スクロールの容器に入り、キーボードで動かせる', () => {
@@ -692,9 +632,9 @@ test('T15: 推奨施策のカードから、同じ施策IDの判断・変更・�
   assert.match(ctr, /<dt>効果測定<\/dt><dd>参考（公開確認待ち）・クリック率 5% → 6\.2%（\+1\.2pt）・2026-12-14まで<\/dd>/);
   assert.match(ctr, /<dt>判断<\/dt><dd>AIの提案あり・独立評価 記録なし<\/dd>/);
   assert.match(ctr, /<dt>効果測定<\/dt><dd>2026-12-15に測定予定<\/dd>/);
-  // AI引用の施策は Codex の再観測として出す
+  // AI引用の施策は、確かめた媒体の名前を示す
   const aio = actionCardOf(actionsHtml, 'aio-Q01');
-  assert.match(aio, /Codexへの定点質問で再観測（2026-12-14）・想定ページの引用あり/);
+  assert.match(aio, /Codexで再観測（2026-12-14）・想定ページの引用あり/);
   // 記録の無い施策は「記録なし」
   assert.match(actionCardOf(actionsHtml, 'query-9f8e7d6c'), /記録なし（この施策の改善の記録はまだありません）/);
   // リンク先の id が改善の記録の画面にあり、そこから施策へ戻れる
@@ -719,7 +659,7 @@ test('T15: 記録が欠けたとき・施策が消えたときも「記録なし
   const improvements = page(input, 'improvements');
   const cards = improvements.split('<article class="improvement">').slice(1);
   // AIO の効果で引用の判定が無い
-  assert.match(cards[0], /定点観測で再観測（媒体は記録なし） <strong>引用の判定は記録なし<\/strong><small>日付不明の観測。第三者AIの回答で、Google検索の生成AI面の観測ではありません。/);
+  assert.match(cards[0], /再観測（媒体は記録なし） <strong>引用の判定は記録なし<\/strong><small>日付不明の観測。1回の結果は、時刻や場所でも変わります。/);
   assert.match(cards[0], /<h4>変更前<\/h4><p class="muted">記録なし<\/p>/);
   // 消えた施策は ID を文字で示し、リンクしない
   assert.match(cards[1], /施策ID ctr-removed99（現在の施策一覧にはありません）/);
@@ -734,7 +674,7 @@ test('T15: 記録が欠けたとき・施策が消えたときも「記録なし
   // 施策カード側の表示
   const actionsHtml = page(input, 'actions');
   const aio = actionCardOf(actionsHtml, 'aio-Q01');
-  assert.match(aio, /定点観測で再観測（媒体は記録なし）（日付不明）・引用の判定は記録なし/);
+  assert.match(aio, /再観測（媒体は記録なし）（日付不明）・引用の判定は記録なし/);
   const ctr = actionCardOf(actionsHtml, 'ctr-1a2b3c4d');
   assert.match(ctr, /<dt>判断<\/dt><dd>AIの提案は記録なし・独立評価 記録なし<\/dd>/);
   assert.match(ctr, /bad-dateの改善の記録 <span class="badge"[^>]*><span class="badge-icon" aria-hidden="true">–<\/span>記録なし<\/span>/);
@@ -755,118 +695,39 @@ test('T15: 記録が欠けたとき・施策が消えたときも「記録なし
   assert.match(actionCardOf(page(none, 'actions'), 'ctr-1a2b3c4d'), /記録なし（この施策の改善の記録はまだありません）/);
 });
 
-test('検索の公開・登録、独立AI観測、比較による不足情報を分けて表示する', () => {
+test('検索の公開・登録と、比較による不足情報を分けて表示する', () => {
   const input = structuredClone(snapshotV2);
   input.insights.aio.visibility = {
     index: { date: '2026-12-19', status: 'warning', indexed_count: 1, judged_count: 2, total: 3, sitemap_registered: true,
       detail: '登録検査と公開状態が異なる', public_checks: [{path:'/',status:'fail',detail:'noindex'},{path:'/robots.txt',status:'ok',detail:'取得'},{path:'/sitemap.xml',status:'unknown',detail:'応答なし'}],
       checks:[{url:'https://senpai-lab.com/',verdict:'PASS',coverage:'登録済み'},{url:'https://senpai-lab.com/services/',verdict:'NEUTRAL',coverage:'検出'},{url:'https://senpai-lab.com/faq/',verdict:null,coverage:'未取得'}]},
-    independent:[{id:'Q211',question:'法人研修',target:'/services/training/',providers:[{provider:'claude',cited:true,date:'2026-12-19',official_urls:1},{provider:'codex',cited:false,date:'2026-12-19',official_urls:0,mentioned:false},{provider:'grok',cited:false,date:'2026-12-19',official_urls:0,mentioned:true,candidate_position:2,leading_example:'他社<script>'}]},
-      {id:'Q212',question:'AI導入',target:'/services/ai-adoption/',providers:[{provider:'claude',cited:null,date:'2026-12-19'},{provider:'codex',cited:false,date:'2026-12-19',official_urls:1}]}],
-    google_overviews:{observed_at:'2026-12-19',condition:'初期表示',observations:[{query_id:'S1',query:'AI',overview_seen:true,official_link_observed:false},{query_id:'S2',query:'AI導入',overview_seen:null,official_link_observed:null}]},
-    web_search:{observed_at:'2026-12-19',condition:'公開検索',observations:[{query_id:'S3',query:'AI',displayed_source_count:3,official_link_observed:true}]},
     findings:{date:'2026-12-19',reference:'セルフアチーブ',items:[{status:'対応必要',title:'顧客事例',observation:'公開例',gap:'測定条件',action:'根拠整理',validation:'再観測',sources:['https://selfachieve.jp/']},{status:'ローカル反映済み',title:'研修',observation:'名称'}]}
   };
   const rendered = page(input,'aio') + page(input,'search');
-  for (const label of ['Google登録済みURL','判定 2 / 対象 3ページ','サイトマップ登録','要対応','未登録','未確認','対象URLの出典あり','他の公式URLあり','本人の候補順 2番','名称の言及あり・公式URLなし','未観測','セルフアチーブ','測定条件','Google AIによる概要','確認範囲に表示なし']) assert.ok(rendered.includes(label),label);
-  assert.match(rendered,/他社&lt;script&gt;/);
-  assert.doesNotMatch(rendered,/他社<script>/);
-  assert.match(page(input,'search'),/通常のWeb検索ツール観測/);
+  for (const label of ['Google登録済みURL','判定 2 / 対象 3ページ','サイトマップ登録','要対応','未登録','未確認','セルフアチーブ','測定条件']) assert.ok(rendered.includes(label),label);
   input.insights.aio.visibility.index.status='ok';
   input.insights.aio.visibility.index.sitemap_registered=false;
   input.insights.aio.visibility.index.public_checks=[];
   input.insights.aio.visibility.index.checks=[];
   assert.match(page(input,'search'),/公開HTTPの個別検査は未取得/);
-  input.insights.aio.visibility.index.status='unknown';
-  input.insights.aio.visibility.index.sitemap_registered=null;
-  input.insights.aio.visibility.independent=[{id:'Q1',question:'欠測',providers:[]}];
-  assert.match(page(input,'aio'),/予定 3観測/);
 });
 
 
-test('地域の依頼先検索の現行条件・実測と旧条件を表示する', () => {
+test('地域名を含む検索語の平均掲載順位は公式集計だけで示し、取得行がなければ未確認とする', () => {
   const input = structuredClone(snapshotV2);
-  input.insights.aio.cycle = {date:'2026-12-19',scheduled_hours:[7,13,19],plan:{questions:[{id:'Q265',text:'明石でAI導入を相談できる会社はありますか。',fixed:true}],web_queries:[{id:'S111',text:'神戸 AI導入支援',fixed:false}]},
-    runs:[{date:'2026-12-19',slot:7,status:'partial',active:false,providers:[{provider:'claude',planned:8,observed:4,hits:0}],failures:{codex:'通常利用枠待ち'}}],
-    regional_results:[{region:'明石',provider:'google',observed:3,hits:1,rank_checked:3,top:1},{region:'神戸',provider:'grok',observed:2,hits:1,rank_checked:1,top:0},{region:'兵庫県',provider:'gemini',observed:0,hits:null,rank_checked:0,top:null}],
-    regional_gsc:[{region:'明石',start:'2026-12-11',end:'2026-12-17',days:7,impressions:null,average_position:null},{region:'神戸',start:'2026-12-11',end:'2026-12-17',days:7,impressions:4,average_position:3.25}],
-    focus_results:[{cluster:'明石の業務自動化',path:'/services/workflows/',provider:'claude',observed:3,hits:1,target_hits:1,first:1},{cluster:'未観測の重点',provider:'gemini',observed:0,hits:null,target_hits:null,first:null}],
-    latest:[{id:'Q305',query:'業務自動化',provider:'claude',kind:'ai',hit:true,target_hit:true,citation_position:2,history:[]},{id:'S137',query:'明石 AI',provider:'google',kind:'web',hit:true,target_hit:true,position:3,result_count:9,search_context:{account:'signed-in',personalization:'unconfirmed',query_confirmed:true},history:[]}],legacy_latest:[{id:'Q204',query:'旧質問',provider:'claude',hit:false,kind:'ai',history:[]},{id:'Q223',query:'行き先不明の質問',provider:'google-ai-mode',hit:false,unclear:true,kind:'ai',history:[{date:'2026-12-18',slot:7,hit:false,unclear:true}]}],verification:{date:'2026-12-19T20:16:00+09:00',results:[{provider:'claude',id:'Q265',hit:false}]},improvement:{status:'pending'}};
-  const rendered = page(input,'aio') + page(input,'search');
-  for (const label of ['現在のAI質問（文章・1問）','現在のWeb検索語（短語・1語）','明石でAI導入を相談できる会社はありますか。','神戸 AI導入支援','旧条件・一部未確認','改版後の別途確認','旧条件の検索観測','確認範囲に表示なし','通常利用枠待ち']) assert.ok(rendered.includes(label),label);
-  assert.match(rendered,/行き先不明の質問[\s\S]*?判定できず（参照先のURLが不明）[\s\S]*?12-18 7時 不明/);
-  assert.match(rendered,/重点検索の直近7日間の掲載状況/);
-  assert.match(rendered,/明石・神戸・兵庫県の上位掲載目標/);
-  assert.match(rendered,/Search Consoleの地域別平均掲載順位/);
-  assert.match(rendered,/神戸.*3\.25/);
-  assert.match(rendered,/公式URL 2番目（回答内URL順）/);
-  assert.doesNotMatch(rendered,/取得リンクの3番目|ログイン済み/);
-  assert.match(rendered,/地域住民全体の検索順位は未確認/);
-  assert.match(rendered,/未観測の重点.*Gemini.*未確認/);
-});
-
-test('位置指定なしと東京指定のGoogle検索結果を別々に表示する', () => {
-  const input = structuredClone(snapshotV2);
-  const clean = {session:'fresh-browser-context', account:'signed-out', query_confirmed:true, initial_cookie_count:0,
-    cache_disabled:true, language_requested:'ja', region_requested:'jp', personalization:'disabled-requested'};
-  const row = {id:'S203',query:'兵庫 AI 業務効率化',kind:'web',result_count:9,history:[]};
-  input.insights.aio.cycle = {date:'2026-12-23',web_conditions:'fresh-signed-out',scheduled_hours:[7,13,19],
-    google_search_city:'東京',google_location_conditions:['no-override','simulated-device'],
-    runs:[{date:'2026-12-23',slot:13,status:'ok',providers:[
-      {provider:'google-local',role:'primary',planned:34,observed:34,hits:1},
-      {provider:'google',role:'primary',planned:34,observed:34,hits:0}]}],
-    latest:[{...row,provider:'google-local',hit:true,position:2,search_context:{...clean,location_method:'no-override',location_text:'明石市、兵庫県 - IP アドレスに基づく'},history:[{date:'2026-12-22',slot:13,target_hit:true,local_hyogo_confirmed:false},{date:'2026-12-23',slot:13,target_hit:true,local_hyogo_confirmed:true},{date:'2026-12-21',slot:13,target_hit:true}]},
-      {...row,provider:'google',hit:false,search_context:{...clean,city_requested:'東京',location_method:'simulated-device',location_text:'東京都新宿区 - デバイスに基づく'}}]};
+  assert.doesNotMatch(page(input,'search'),/id="regional-goals"/);
+  input.insights.aio.cycle = {regional_gsc:[{region:'明石',start:'2026-12-11',end:'2026-12-17',days:7,impressions:null,average_position:null},{region:'神戸',start:'2026-12-11',end:'2026-12-17',days:7,impressions:4,average_position:3.25}]};
   const rendered = page(input,'search');
-  assert.match(rendered,/Google通常検索（位置指定なし）/);
-  assert.match(rendered,/Google通常検索（東京指定）/);
-  assert.match(rendered,/位置指定なし（明石市、兵庫県 - IP アドレスに基づく）/);
-  assert.match(rendered,/東京のデバイス位置を指定（東京都新宿区/);
-  assert.match(rendered,/68\/68/);
-  assert.match(rendered,/県外（目標の評価対象外）/);
-  assert.match(rendered,/兵庫県内 ○/);
-  assert.match(rendered,/所在地未判定 ○/);
-  // 仕事用Chromeのシークレット画面の記録も、同じ2つの条件として表示する。
-  const cycle = input.insights.aio.cycle;
-  for (const item of cycle.latest) Object.assign(item.search_context,{session:'work-chrome-incognito',session_isolated:true,initial_cookie_count:null,cache_disabled:null});
-  cycle.location_comparisons = [{date:'2026-12-23',slot:13,id:'S203',query:row.query,path:'/',no_location:{position:2,hit:true},tokyo:null}];
-  const incognito = page(input,'search');
-  assert.match(incognito,/位置指定なし（明石市、兵庫県 - IP アドレスに基づく）/);
-  // Bingも同じシークレットの条件だけを、条件を確認できた観測として扱う。
-  const bingShown = change => {
-    const local = structuredClone(input), item = local.insights.aio.cycle.latest[0];
-    Object.assign(item,{provider:'bing'});
-    Object.assign(item.search_context,{personalization:'fresh-session'},change);
-    local.insights.aio.cycle.latest = [item];
-    return !/条件を確認できた観測はまだありません/.test(page(local,'search'));
-  };
-  assert.deepEqual([bingShown({}),bingShown({session_isolated:false}),bingShown({account:'signed-in'})],[true,false,false]);
-  assert.match(incognito,/東京のデバイス位置を指定（東京都新宿区/);
-  assert.match(incognito,/比較できた件数 0\/1件/);
-  assert.match(incognito,/東京指定は1件が未取得/);
-  // どのページかを読めない掲載を「対象ページ0件・△」と言い切らず、上に判定できない結果がある語は順位を出さない。
-  Object.assign(cycle.latest[0],{target_hit:null,position:null,history:[{date:'2026-12-23',slot:13,hit:true,target_hit:null,local_hyogo_confirmed:true}]});
-  cycle.location_comparisons[0].no_location = {position:null,hit:true};
-  cycle.focus_results = [{cluster:'重点',provider:'google-local',observed:3,hits:2,target_hits:0,target_unconfirmed:2,first:0}];
-  const unknown = page(input,'search');
-  assert.match(unknown,/対象ページ 0件・ページ未確認 1件/);
-  assert.match(unknown,/兵庫県内 □/);
-  assert.match(unknown,/□は公式サイトの掲載あり・ページは未確認/);
-  assert.match(unknown,/0（ほかにページ未確認 2）/);
-  assert.match(unknown,/公式URLあり（順位は未確認）／取得9件/);
-  assert.equal(unknown.match(/公式URLあり（順位は未確認）/g).length,2);
+  assert.match(rendered,/地域名を含む検索語の平均掲載順位/);
+  assert.match(rendered,/明石[\s\S]*?未確認[\s\S]*?神戸[\s\S]*?3\.25/);
+  assert.match(rendered,/検索者の所在地は確認できません/);
+  assert.doesNotMatch(rendered,/平均掲載順位は未確認です/);
+  input.insights.aio.cycle.regional_gsc[1].average_position = null;
+  assert.match(page(input,'search'),/平均掲載順位は未確認です/);
 });
 
-test('1日1回の定点と必要時の追加観測を混同せず、読みものの予定を表示する', () => {
+test('読みものの予定を表示する', () => {
   const input = structuredClone(snapshotV2);
-  input.insights.aio.cycle = {date:'2026-12-28', web_conditions:'fresh-signed-out', scheduled_hours:[13], runs:[
-    {date:'2026-12-28',slot:13,status:'ok',active:true,mode:'routine',providers:[{provider:'google',role:'primary',planned:14,observed:14,hits:3}]},
-    {date:'2026-12-28',slot:19,status:'ok',active:true,mode:'supplemental',providers:[{provider:'google',role:'primary',planned:2,observed:2,hits:1}]}
-  ]};
-  const rendered = page(input,'search');
-  assert.match(rendered,/1日1回の予定/);
-  assert.match(rendered,/13:00.*14\/14/);
-  assert.match(rendered,/19:00.*追加・取得完了.*2\/2/);
   input.insights.essence.schedule = {article_interval:3,next_article:'2026-12-30',theme:'具体的な実践',review_dates:['2027-01-20']};
   const readings = page(input,'essence');
   assert.match(readings,/3日に1回.*2026-12-30/);
@@ -976,13 +837,11 @@ test('新しい公開ページは集計前でも概要・閲覧一覧へ自動�
 });
 
 
-test('AI検索の回答品質と本人確認待ちを独立して表示する', () => {
+test('自社サービスの説明の照合結果と本人確認待ちを独立して表示する', () => {
   const data = structuredClone(snapshotV2);
   data.insights.owner_interviews = [{id:'test-id', target:'/service/', purpose:'意図の確認', status:'pending', questions:{intent:'どんな思いですか？'}, created_at:'2026-12-21', answers:{intent:'非公開の回答'}}];
-  data.insights.aio.cycle = {aio_quality:{groups:[{provider:'chatgpt',question_kind:'comparison',branded:true,planned:4,observed:3,partial:1,repeated_days:1,accuracy_unreviewed:2,comparison_unreviewed:3,metrics:{citation:{eligible:3,positive:1,negative:1,unknown:1},mention:{eligible:3,positive:2,negative:1,unknown:0},candidate:{eligible:3,positive:1,negative:2,unknown:0},recommendation:{eligible:3,positive:0,negative:1,unknown:2}}}],source_urls:[{url:'https://example.invalid/source',official:false,citation_observations:1,observations:2}]}};
+  data.insights.aio.cycle = {};
   data.insights.aio.bing_webmaster = {registration:{status:'verified'},sitemap:{status:'observed'},search:{status:'observed',scope:'all_verticals',start:'2026-12-14',end:'2026-12-20',clicks:5,impressions:123},ai_performance:{status:'unavailable',detail:'集計待ち'}};
-  data.insights.aio.cycle.competitor_candidates = [{url:'https://example.invalid/company',observations:5,ai_observations:3,web_observations:2,citation_observations:1,reviewed_observations:1,contexts:[{provider:'web',question_id:'Q267',query:'支援先を探す',date:'2026-12-21',position:1}],category_counts:{conditions_price:{confirmed:1,unknown:0}},public_findings:[{category:'conditions_price',public_summary:'契約前の確認条件を掲載',question:'初回の確認内容は何ですか？'}]}];
-  data.insights.aio.cycle.competitor_review_queue = [{url:'https://example.invalid/another-company',observations:2,citation_observations:1,reason:'出典で複数回表示'}];
   data.insights.aio.cycle.brand_service_review = {date:'2026-12-21',status:'reviewed',pricing_facts:site.services.map(service=>({slug:service.slug,prices:service.prices??[],agreement:service.agreement??{}})),rows:[{provider:'codex',status:'missing',checks:[{field:'AI業務自動化',status:'missing',path:'/services/workflows/',action:'information'},{field:'研修',status:'correct',path:'/services/training/',action:'none'},{field:'事業の説明',status:'incorrect',path:'/services/',action:'source_check'}]}]};
   const actions = page(data,'actions');
   assert.match(page(data), /本人ヒアリング 1件が確認待ち/);
@@ -997,41 +856,21 @@ test('AI検索の回答品質と本人確認待ちを独立して表示する', 
   assert.match(page(reordered,'aio'),/対象ページの説明を改善検討/);
   const stale = structuredClone(data);
   delete stale.insights.aio.cycle.brand_service_review.pricing_facts;
-  assert.match(page(stale,'aio'),/現在の料金・契約条件と旧評価の再照合待ち/);
-  assert.doesNotMatch(page(stale,'aio'),/対象ページの説明を改善検討/);
-  assert.match(aio,/出典・再観測を確認/);
+  assert.doesNotMatch(page(stale,'aio'),/自社サービスの説明は正しいか|対象ページの説明を改善検討/);
+  assert.match(aio,/出典を確認/);
   const sourceConfirmed = structuredClone(data);
   sourceConfirmed.insights.aio.cycle.brand_service_review.rows[0].checks[2].action = 'reobserve';
   const reobserve = page(sourceConfirmed,'aio');
-  assert.match(reobserve,/公式原文を確認済み・回答の再観測待ち/);
+  assert.match(reobserve,/公式原文を確認済み/);
   assert.match(reobserve,/事業の説明（誤り）/);
   sourceConfirmed.insights.aio.cycle.brand_service_review.rows[0].checks[2].action = 'cited_source';
-  assert.match(page(sourceConfirmed,'aio'),/回答が示した出典と照合済み・回答の再観測待ち/);
-  assert.match(aio,/条件付き推奨/);
+  assert.match(page(sourceConfirmed,'aio'),/回答が示した出典と照合済み/);
   assert.match(search,/Bing検索（Bing Webmaster Toolsの公式集計）/);
   assert.match(search,/認証済み/);
   assert.match(search,/検索面合算/);
   assert.match(aio,/集計待ち/);
   data.insights.aio.bing_webmaster.ai_performance = {status:'observed',start:'2026-12-14',end:'2026-12-20',citations:10,grounding_queries:[{label:'AI業務効率化',citations:3}]};
   assert.match(page(data,'aio'),/AI回答の根拠となる検索語 1件/);
-  assert.match(search,/契約前の確認条件を掲載/);
-  assert.match(search,/初回の確認内容は何ですか？/);
-  assert.match(page(data,'search'),/出典で複数回表示/);
-  assert.match(aio,/0\/1件（未判定2）/);
-  assert.match(aio,/https:\/\/example.invalid\/source/);
-});
-
-test('他社情報の優先候補は総未照合件数と再確認を区別して表示する', () => {
-  const input = structuredClone(snapshotV2);
-  input.insights.aio.cycle = { competitor_candidates: [{url:'https://example.com/', observations:1}],
-    competitor_candidates_total: 70, competitor_pending_total: 32,
-    competitor_review_queue: [{url:'https://example.com/', reason:'前回照合から30日経過したため再確認', required_categories:[]}] };
-  const html = page(input, 'search');
-  assert.match(html, /原文照合・再確認の優先候補/);
-  assert.match(html, /未照合・再確認 32件のうち優先 1件/);
-  assert.match(html, /前回照合から30日経過したため再確認/);
-  delete input.insights.aio.cycle.competitor_pending_total;
-  assert.match(page(input, 'search'), /優先 1件・全数未確認/);
 });
 
 test('上位ページの共通点は反映の候補・本人確認・反映しないものを分けて先に示す', () => {
@@ -1039,7 +878,7 @@ test('上位ページの共通点は反映の候補・本人確認・反映し�
   const trait = (key, label, state, extra = {}) => ({key, label, state, reason: '', evidence: [], frequent: {pages:44, have:33}, rare: {pages:33, have:22}, ...extra});
   const entry = (target, fit) => ({target, path: target, quote: '明石の企業向けに支援します', ...(fit ? {fit} : {})});
   const reviewers = {codex:{fit:true,reason:'相談先か判断しやすい'}, claude:{fit:true,reason:'対象が伝わる'}};
-  input.insights.aio.cycle = { ranking_pages: { date:'2026-12-24', inspected_total:105, waiting:661, frequent_from:10,
+  input.insights.aio.cycle = { ranking_pages: { date:'2026-12-24', inspected_total:105, unavailable:7, frequent_from:10,
     traits: [
       trait('g','サービスの構造化データがある','candidate',{evidence:[entry('/services/',{state:'fit',reviewers})]}),
       trait('a','説明文に対象者がある','candidate',{copy:true, evidence:[entry('/services/',{state:'fit',reviewers}), entry('/services/workflows/'), entry('/services/training/',{state:'disputed',reviewers})]}),
@@ -1057,10 +896,10 @@ test('上位ページの共通点は反映の候補・本人確認・反映し�
   assert.match(html, /自社の支援範囲にない/);
   assert.match(html, /見出しにサービス名がある（\/services\/ai-adoption\/）/);
   assert.match(html, /順位の原因とは限らない/);
+  assert.match(html, /確認済み 105件・内容を読めなかったもの 7件・2026-12-24時点/);
   assert.doesNotMatch(html, /<img src=x/);
-  assert.ok(html.indexOf('id="ranking-pages"') < html.indexOf('id="competitor-evidence"'));
   delete input.insights.aio.cycle.ranking_pages;
-  assert.match(page(input, 'search'), /タグ・見出しを調べています/);
+  assert.doesNotMatch(page(input, 'search'), /id="ranking-pages"/);
 });
 
 test('検索技術の新しい情報は反映待ちを先に示し、読めなかった情報源と外部の文字列をそのまま実行しない', () => {
@@ -1079,7 +918,7 @@ test('検索技術の新しい情報は反映待ちを先に示し、読めな�
   assert.match(page(input, 'improvements'), /検索技術の情報源の確認は、次の回の終了後に表示します/);
 });
 
-test('今日読んだ上位10ページは反映の結果を先に示し、外部の文字列を画面に実行させない', () => {
+test('参考にした他社ページは反映の結果を先に示し、外部の文字列を画面に実行させない', () => {
   const input = structuredClone(snapshotV2);
   const point = (state, field, change, extra = {}) => ({id:`p-${change}`, date:'2026-12-24', path:'/services/', field, change, reason:'公開済みの対応地域で説明できる', state, sites:['https://example.com/a'], reviewers:{Codex:'<img src=x onerror=1>', 'Claude Code':'相談先か分かる'}, ...extra});
   input.insights.aio.cycle = { top_pages: { date:'2026-12-24', sites:[{url:'https://example.com/a', observations:83, strengths:{Codex:'対象と地域が先に分かる <script>'}}, {url:'https://example.com/b', observations:50, strengths:{}}],
@@ -1091,12 +930,11 @@ test('今日読んだ上位10ページは反映の結果を先に示し、外部
   assert.match(html, /2026-12-24に2件を読みました。HPに反映 1件・反映待ち 6件/);
   for (const text of ['次の改善で反映', '本人の確認・編集での反映待ち', '改修が必要', '本人の確認が必要', '（本文・途中の見出し）', '公開の確認待ち', '改善で検討し見送り', '両AIとも合わないと判断', '読めなかったページ 1件', '原文で確かめられた説明はありません']) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /<img src=x|示す <script>|分かる <script>/);
-  assert.ok(html.indexOf('id="top-pages"') < html.indexOf('id="ranking-pages"'));
   delete input.insights.aio.cycle.top_pages;
-  assert.match(page(input, 'search'), /上位10ページの分析は、次の回の終了後に表示します/);
+  assert.match(page(input, 'search'), /本人が選んだURLを渡すと、次の確認で読みます/);
 });
 
-test('10件に届かない日は理由と件数を示し、補っていないページを補ったと表示しない', () => {
+test('読めた件数が足りない日は理由と内訳を示し、両AIの判断がそろった件数と分ける', () => {
   const input = structuredClone(snapshotV2);
   const sites = count => Array.from({length:count}, (_, index) => ({url:`https://example.com/${index}`, observations:9, strengths:{}}));
   const show = report => {
@@ -1106,18 +944,15 @@ test('10件に届かない日は理由と件数を示し、補っていないペ
   const short = show({ sites:sites(9), complete:true, shortage:'10件のうち9件を読んだ。次に読む候補が足りない', counts:{read:9, refused:1, failed:0, substituted:0} });
   assert.match(short, /取得できた分で分析済み（10件に届かず）/);
   assert.match(short, /次に読む候補が足りない。<\/p>/);
-  assert.match(short, /取得できた 9件・サイト側が拒否 1件・ほかの理由で読めない 0件・次の順位で補った 0件/);
-  assert.doesNotMatch(short, /補いました/);
+  assert.match(short, /取得できた 9件・サイト側が拒否 1件・ほかの理由で読めない 0件/);
   const full = show({ sites:sites(10), complete:true, shortage:'', counts:{read:10, refused:1, failed:0, substituted:1} });
-  assert.match(full, /読めなかったページ 1件（次の順位のページ1件で補いました）/);
+  assert.match(full, /読めなかったページ 1件：/);
   assert.doesNotMatch(full, /10件に届かず/);
   // 読めた件数と、両AIの判断がそろった件数を分けて示す。
   assert.doesNotMatch(full, /判断がそろった/);
   const unjudged = show({ sites:sites(10), complete:true, shortage:'', unjudged:'読めた10件のうち1件は、判断できなかった（<b>example.com</b>: Codexの引用を原文で確かめられない）', counts:{read:10, judged:9, refused:0, failed:0, substituted:0} });
   assert.match(unjudged, /両AIの判断がそろった 9件/);
   assert.match(unjudged, /1件は、判断できなかった（&lt;b&gt;/);
-  // 件数の内訳がない過去の記録では、補ったとは示さない。
-  assert.doesNotMatch(show({ sites:sites(10), complete:true, shortage:'' }), /補いました|次の順位で補った/);
 });
 
 test('検索技術の採用点は番号・内容・状態と、対応結果の根拠を示す', () => {
@@ -1147,9 +982,9 @@ test('効果は重なった更新の件数と実際の媒体で示し、数値�
   const cards = page(input, 'improvements').split('<article class="improvement">').slice(1);
   assert.doesNotMatch(cards[0], /後続の更新/);
   assert.match(cards[1], /後続の更新が2件重なっている/);
-  assert.match(cards[2], /ChatGPTへの定点質問で再観測 <strong>公式URLの掲載あり/);
-  assert.match(cards[3], /Google通常検索の定点検索で再観測/);
-  assert.doesNotMatch(cards.slice(2).join(''), /Codexへの/);
+  assert.match(cards[2], /ChatGPTで再観測 <strong>公式URLの掲載あり/);
+  assert.match(cards[3], /Google検索（東京）で再観測/);
+  assert.doesNotMatch(cards.slice(2).join(''), /Codexで/);
   assert.match(cards[4], /公開ページに載ったことで確かめます/);
   assert.doesNotMatch(cards[4], /測定予定/);
   assert.match(cards[4], /変えた箇所 <code>services\.workflows\.concern<\/code>[\s\S]*<h4>変更後<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>後の文<\/dd><\/div><\/dl><h4>変更前<\/h4><dl class="facts"><div><dt>本文<\/dt><dd>前の&lt;b&gt;文<\/dd><\/div><\/dl>/);

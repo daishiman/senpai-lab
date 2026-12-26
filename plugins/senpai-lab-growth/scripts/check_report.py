@@ -29,7 +29,6 @@ import sys
 
 SCHEMA = json.loads((Path(__file__).resolve().parents[1] / 'skills/run-maintain-site/schemas/run-report.schema.json')
                     .read_text(encoding='utf-8'))
-COMMANDS = SCHEMA['properties']['commands']['items']['properties']['command']['enum']
 # この検査が解釈するスキーマの語。これ以外の語をスキーマに足したら、黙って無視せずテストで気づけるようにする。
 SUPPORTED = {'$schema', '$id', 'title', 'description', 'type', 'enum', 'required', 'properties', 'additionalProperties',
              'items', 'maxItems'}

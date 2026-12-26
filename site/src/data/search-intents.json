@@ -3,37 +3,7 @@
   "source": "2026-12-20の非指名検索実測と2026-12-21の兵庫県内の業務効率化・AI導入支援の重点化方針、および2026-12-22の本人指定の明石 AI 業務効率化・兵庫 AI 業務効率化の最重点検索目標と関連語の継続改善、2026-12-23の本人指定の自動化・企業の依頼先探索語の追加、2026-12-25の本人指定の企業が悩みをそのまま入力する検索語の追加",
   "updatedOn": "2026-12-25",
   "rankingGoals": {
-    "web": ["S135", "S203"],
-    "secondaryWeb": ["S137", "S027"],
-    "startOn": "2026-12-22",
-    "stableDays": 7
-  },
-  "businessWeb": {
-    "startOn": "2026-12-23",
-    "pairsPerRound": 10,
-    "fixed": ["S208", "S209"],
-    "rotationPairs": [
-      ["S136", "S206"],
-      ["S145", "S205"],
-      ["S041", "S210"],
-      ["S105", "S211"],
-      ["S140", "S212"],
-      ["S138", "S213"],
-      ["S214", "S215"],
-      ["S216", "S217"],
-      ["S193", "S218"],
-      ["S219", "S220"],
-      ["S192", "S221"],
-      ["S222", "S223"],
-      ["S139", "S224"],
-      ["S190", "S225"],
-      ["S226", "S207"],
-      ["S227", "S228"],
-      ["S101", "S125"],
-      ["S108", "S132"],
-      ["S229", "S230"],
-      ["S008", "S231"]
-    ]
+    "web": ["S135", "S203"]
   },
   "manualPageUpdates": [
     {"path": "/works/publishing/", "date": "2026-12-25", "fields": ["body"], "reason": "業務改善・AI導入のおすすめに、直接会って話す理由を伝える動画を追加"},
@@ -85,39 +55,8 @@
     { "path": "/articles/set-a-finish-line/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化。Googleフォームへの直接相談導線を追加" },
     { "path": "/articles/review-an-ai-workflow/", "date": "2026-12-22", "reason": "既存ツールの活用・業務手順の改善と個別開発のサービス区分・相談導線を明確化。Googleフォームへの直接相談導線を追加" }
   ],
-  "troubleWeb": { "startOn": "2026-12-26", "perRound": 6, "businessPairsPerRound": 6,
+  "troubleWeb": {
     "terms": ["S232", "S233", "S234", "S235", "S236", "S237", "S238", "S239", "S240", "S241", "S242", "S243", "S244", "S245", "S246", "S247", "S248", "S249", "S250", "S251"] },
-  "regionalRotation": {
-    "神戸": {
-      "ai": [
-        "Q273",
-        "Q275",
-        "Q276",
-        "Q279"
-      ],
-      "web": [
-        "S115",
-        "S198",
-        "S119",
-        "S202"
-      ]
-    },
-    "兵庫県": {
-      "ai": [
-        "Q283",
-        "Q284",
-        "Q287"
-      ],
-      "web": [
-        "S127",
-        "S197",
-        "S131",
-        "S027",
-        "S205",
-        "S206"
-      ]
-    }
-  },
   "clusters": [
     {
       "id": "regional-automation",
@@ -168,44 +107,8 @@
       "focus": {
         "purpose": "consultation",
         "goal": "AIで作った成果を確認・判断・共有し、確定した予定・タスクを次の担当者の行動につなげる。業務全体を継続して改善する。",
-        "web": {
-          "S139": "fixed",
-          "S190": "fixed",
-          "S191": "rotation",
-          "S104": "rotation",
-          "S116": "rotation",
-          "S128": "rotation",
-          "S193": "rotation",
-          "S194": "rotation",
-          "S195": "rotation",
-          "S196": "rotation",
-          "S197": "rotation",
-          "S198": "rotation",
-          "S199": "rotation",
-          "S200": "rotation",
-          "S115": "rotation",
-          "S127": "rotation",
-          "S208": "business",
-          "S209": "business",
-          "S214": "business",
-          "S215": "business",
-          "S216": "business",
-          "S217": "business",
-          "S218": "business",
-          "S224": "business",
-          "S225": "business",
-          "S227": "business",
-          "S228": "business"
-        },
-        "ai": {
-          "Q305": "fixed",
-          "Q268": "rotation",
-          "Q276": "rotation",
-          "Q284": "rotation",
-          "Q307": "rotation",
-          "Q275": "rotation",
-          "Q283": "rotation"
-        }
+        "web": ["S139", "S190", "S191", "S104", "S116", "S128", "S193", "S194", "S195", "S196", "S197", "S198", "S199", "S200", "S115", "S127", "S208", "S209", "S214", "S215", "S216", "S217", "S218", "S224", "S225", "S227", "S228"],
+        "ai": ["Q305", "Q268", "Q276", "Q284", "Q307", "Q275", "Q283"]
       }
     },
     {
@@ -253,36 +156,8 @@
       "focus": {
         "purpose": "consultation",
         "goal": "課題を聞き、仕事の流れを整理して、自社に合うAI活用と必要な支援を選べるようにする。",
-        "web": {
-          "S136": "fixed",
-          "S111": "fixed",
-          "S123": "fixed",
-          "S140": "rotation",
-          "S182": "rotation",
-          "S186": "rotation",
-          "S145": "rotation",
-          "S204": "fixed",
-          "S206": "rotation",
-          "S105": "rotation",
-          "S211": "business",
-          "S212": "business",
-          "S219": "business",
-          "S220": "business",
-          "S222": "business",
-          "S223": "business",
-          "S101": "rotation",
-          "S125": "rotation",
-          "S008": "business",
-          "S231": "business"
-        },
-        "ai": {
-          "Q265": "fixed",
-          "Q267": "fixed",
-          "Q273": "rotation",
-          "Q281": "fixed",
-          "Q301": "rotation",
-          "Q302": "rotation"
-        }
+        "web": ["S136", "S111", "S123", "S140", "S182", "S186", "S145", "S204", "S206", "S105", "S211", "S212", "S219", "S220", "S222", "S223", "S101", "S125", "S008", "S231"],
+        "ai": ["Q265", "Q267", "Q273", "Q281", "Q301", "Q302"]
       }
     },
     {
@@ -310,16 +185,8 @@
       "focus": {
         "purpose": "consultation",
         "goal": "AIで業務効率化を検討する企業が支援内容と進め方を理解し、自社の課題に合う依頼先として相談できるようにする。",
-        "web": {
-          "S135": "fixed",
-          "S203": "fixed",
-          "S205": "rotation",
-          "S207": "business",
-          "S226": "business"
-        },
-        "ai": {
-          "Q308": "fixed"
-        }
+        "web": ["S135", "S203", "S205", "S207", "S226"],
+        "ai": ["Q308"]
       }
     },
     {
@@ -351,27 +218,8 @@
       "focus": {
         "purpose": "consultation",
         "goal": "学ぶだけで終わらず、社員の仕事でAIを使えるようにする。",
-        "web": {
-          "S041": "fixed",
-          "S192": "rotation",
-          "S119": "rotation",
-          "S184": "rotation",
-          "S188": "rotation",
-          "S131": "rotation",
-          "S210": "business",
-          "S221": "business",
-          "S108": "rotation",
-          "S132": "rotation",
-          "S229": "business",
-          "S230": "business"
-        },
-        "ai": {
-          "Q287": "rotation",
-          "Q271": "fixed",
-          "Q279": "rotation",
-          "Q303": "rotation",
-          "Q304": "rotation"
-        }
+        "web": ["S041", "S192", "S119", "S184", "S188", "S131", "S210", "S221", "S108", "S132", "S229", "S230"],
+        "ai": ["Q287", "Q271", "Q279", "Q303", "Q304"]
       }
     },
     {
@@ -403,20 +251,8 @@
       "focus": {
         "purpose": "recognition",
         "goal": "AI活用を身近にし、地域で学んだ疑問や企業の仕事を改善する支援へ必要に応じてつなげる。",
-        "web": {
-          "S137": "fixed",
-          "S138": "rotation",
-          "S142": "rotation",
-          "S143": "rotation",
-          "S144": "rotation",
-          "S201": "rotation",
-          "S202": "rotation",
-          "S027": "rotation",
-          "S213": "business"
-        },
-        "ai": {
-          "Q306": "rotation"
-        }
+        "web": ["S137", "S138", "S142", "S143", "S144", "S201", "S202", "S027", "S213"],
+        "ai": ["Q306"]
       }
     },
     {

@@ -6,7 +6,6 @@ START = date(2026, 12, 21)
 ARTICLE_NORMAL_FROM = START + timedelta(days=30)
 ARTICLE_LAST_INTENSIVE = START + timedelta(days=27)
 FIRST_WEEKLY = ARTICLE_NORMAL_FROM + timedelta(days=(-ARTICLE_NORMAL_FROM.weekday()) % 7)
-OBSERVATION_LIMIT = 3
 
 # 画面の自動検索（Google・Bing・各AI）の回。2026-12-26の本人の決定で、すべて止めた。
 # 検索サービス・AIの規約が画面の自動操作を認めず、自分の検索がSearch Consoleの表示回数にも混ざるため。
@@ -16,21 +15,16 @@ SCREEN_SEARCH_STOP = datetime(2026, 12, 26, 14, 15)
 # 毎日1回の確認。Search Console・GA4の集計（10時30分）の後に、改善の候補を選んで判断する。
 REVIEW_HOUR = 11
 CYCLE_HOURS = (*SEARCH_HOURS, REVIEW_HOUR)
-# 位置指定なしのGoogle検索と、1日1回だけ確かめる質問を行う回。
-DAILY_HOUR = 13
 # ほかの定期実行の開始時刻（時, 分）。
 RETRY_TIMES = ((12, 30), (15, 30), (18, 30), (21, 30))
 READINGS_TIME = (8, 0)
 COLLECT_TIME = (10, 30)
-# 共通の鍵を使う処理の終わりを待つ上限。定点検索があった日は、次の定点の直前は待たずに次の実行機会へ回す。
+# 共通の鍵を使う処理の終わりを待つ上限。
 LOCK_WAIT = timedelta(minutes=90)
-ROUND_GUARD = timedelta(minutes=30)
 # 1回の処理と、終わらない作業・本番の反映を待つ上限。どちらもその日のうちに知らせる。
 WORK_LIMIT = timedelta(hours=4)
 # Googleの通常検索に東京のデバイス位置指定を加えた日。
 TOKYO_SEARCH_START = date(2026, 12, 23)
-# 2026-12-24の本人指定。東京を1日2回（7時・19時）、位置指定なしを1日1回（13時）に分け、どちらも全語を検索する。
-ALTERNATE_LOCATION_START = date(2026, 12, 25)
 # 2026-12-24の本人指定。この日から、改善の判断を回ごとに記録する。2026-12-27からは毎日1回。
 ROUND_IMPROVEMENT_START = date(2026, 12, 24)
 
@@ -73,35 +67,9 @@ def last_review_run(now):
 
 
 def lock_wait_seconds(now):
-    """鍵や公開の検査を待ってよい秒数。日をまたがず、定点検索があった日は次の定点の開始も遅らせない。"""
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    rounds = [today + timedelta(hours=hour) for hour in search_hours(now.date())]
-    limit = min((at - ROUND_GUARD for at in rounds if at > now), default=today + timedelta(days=1))
-    return max(0, min(LOCK_WAIT, limit - now).total_seconds())
-
-
-def search_rotation_index(day, hour):
-    return day.toordinal() * len(SEARCH_HOURS) + SEARCH_HOURS.index(hour)
-
-
-def google_conditions(day, hour):
-    """その回に行うGoogle検索の条件。google は東京指定、google-local は位置指定なし（明石の実際の所在地）。"""
-    if day < TOKYO_SEARCH_START:
-        return ('google',)
-    if day < ALTERNATE_LOCATION_START:
-        return ('google-local', 'google')
-    return ('google-local',) if hour == DAILY_HOUR else ('google',)
-
-
-def web_rotation_index(day, hour, steps):
-    """steps回で一巡する検索語の順番。
-
-    13時の位置指定なしは、同じ日に比べられるよう7時の東京と同じ語にする。19時の東京は半周先の語にして、
-    東京は約steps/2日、位置指定なしはsteps日で全語を一巡する。
-    """
-    if day < ALTERNATE_LOCATION_START:
-        return search_rotation_index(day, hour)
-    return day.toordinal() + ((steps + 1) // 2 if hour == SEARCH_HOURS[-1] else 0)
+    """鍵や公開の検査を待ってよい秒数。日をまたがない。"""
+    tomorrow = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    return min(LOCK_WAIT, tomorrow - now).total_seconds()
 
 
 def article_period(day):

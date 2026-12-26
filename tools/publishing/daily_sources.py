@@ -1,6 +1,5 @@
 """最新の公開発信を、日次改善の一次情報として確認する。"""
 
-from copy import deepcopy
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -12,7 +11,6 @@ from refresh import FEED_ERRORS, collect_posts, public_posts, publication_profil
 MEDIA = ('youtube', 'note')
 SOURCE_ERRORS = (*FEED_ERRORS, OSError, UnicodeError, KeyError, TypeError)
 WINDOW_DAYS = 30
-POST_FIELDS = ('key', 'title', 'url', 'publishedAt')
 VIDEO_SOURCE_KIND = '公開動画と照合した時刻付き文字起こし'
 
 
@@ -165,71 +163,3 @@ def collect_latest(vault: Path | None, now: datetime, *, max_recent: int = 5) ->
 
     packet['status'] = _overall_status(packet)
     return packet
-
-
-def merge_verified_videos(fresh: dict, previous: dict | None, now: datetime) -> dict:
-    """今回取得した公式フィードと一致する、過去に確認済みの公開動画本文を利用する。
-
-    最新のフィードが未取得であれば補完しない。過去の本文確認時刻と
-    今回のフィード確認時刻を別々に残し、確認済みでない旧本文や
-    表示情報が変わった投稿を今回の根拠として採用しない。
-    """
-    if not isinstance(previous, dict) or now.utcoffset() is None:
-        return fresh
-    fresh_at = _timestamp(fresh.get('observed_at'))
-    previous_at = _timestamp(previous.get('observed_at'))
-    if (fresh_at is None or previous_at is None or not previous_at <= fresh_at <= now
-            or fresh_at.astimezone(JST).date() != now.astimezone(JST).date()):
-        return fresh
-    state = fresh['media']['youtube']
-    old_sources = previous.get('sources')
-    if state['status'] != 'partial' or state['feed_count'] < 1 or not isinstance(old_sources, list):
-        return fresh
-
-    result = deepcopy(fresh)
-    existing = {source.get('key') for source in result['sources']}
-    remaining = []
-    for missing in result['missing']:
-        if missing.get('medium') != 'youtube' or not all(
-                isinstance(missing.get(field), str) for field in POST_FIELDS):
-            remaining.append(missing)
-            continue
-        key = missing['key']
-        # 同じ動画に複数の旧候補があるときは、確認済みの本文を一意に選べない。
-        matches = [source for source in old_sources if isinstance(source, dict) and source.get('key') == key]
-        published_at = _timestamp(missing['publishedAt'])
-        if (key in existing or len(matches) != 1 or post_key(missing['url']) != key
-                or not key.startswith('youtube:') or published_at is None or not public_posts([missing])):
-            remaining.append(missing)
-            continue
-        source = matches[0]
-        confirmed_at = _timestamp(source.get('confirmed_at'))
-        if (source.get('medium') != 'youtube' or source.get('status') != 'confirmed'
-                or any(source.get(field) != missing[field] for field in POST_FIELDS)
-                or confirmed_at is None or not published_at <= confirmed_at <= previous_at):
-            remaining.append(missing)
-            continue
-        body = source.get('text')
-        try:
-            body_hash = sha256(body.encode('utf-8')).hexdigest() if isinstance(body, str) and body.strip() else None
-        except UnicodeError:
-            body_hash = None
-        if body_hash is None or source.get('textHash') != body_hash:
-            remaining.append(missing)
-            continue
-        result['sources'].append({
-            **{field: missing[field] for field in POST_FIELDS},
-            'medium': 'youtube', 'status': 'confirmed', 'sourceKind': VIDEO_SOURCE_KIND,
-            'text': body, 'textHash': body_hash, 'confirmed_at': source['confirmed_at'],
-        })
-        existing.add(key)
-
-    result['missing'] = remaining
-    video_state = result['media']['youtube']
-    video_state['missing_count'] = sum(row.get('medium') == 'youtube' for row in remaining)
-    video_state['confirmed_count'] = sum(
-        source.get('medium') == 'youtube' and source.get('status') == 'confirmed'
-        for source in result['sources'])
-    video_state['status'] = 'partial' if video_state['missing_count'] else 'complete'
-    result['status'] = _overall_status(result)
-    return result

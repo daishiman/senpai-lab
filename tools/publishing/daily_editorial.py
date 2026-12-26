@@ -16,23 +16,18 @@ for module_path in ('tools/growth', 'tools/monitoring', 'tools/aio'):
 from ai_review import ai_review_failure
 from monitor_common import write_json
 from owner_interview import fingerprint
+from paired_review import STRING, object_schema
 from public_language import has_personal_revenue_goal, validate_public_copy
 from reconcile import post_key, title_key
 
 
 DECISIONS = ('skip', 'existing_faq', 'existing_article', 'service_explanation', 'new_article', 'new_faq')
-FAQ_DECISIONS = ('existing_faq', 'new_faq')
 # 検収した後の進め方。既存FAQの補足は日次の改善が公開し、新しいFAQは本人が決めるまで公開しない。
 READY = {'existing_faq': '既存FAQの回答への補足1件を独立検収しました。次の改善で、本文の追記と同じ検査を通して自動で公開します。',
          'new_faq': '本人の確認が必要です。新しいFAQの候補1件を独立検収しました。追加するかを本人が決めるまで公開しません。'}
 CHECKS = ('source_alignment', 'daily_relevance', 'target_alignment', 'novelty',
           'faq_granularity', 'business_alignment', 'public_scope')
-STRING = {'type': 'string'}
 PATH = re.compile(r'^/(?:[a-z0-9-]+/)*$')
-
-
-def object_schema(properties):
-    return {'type': 'object', 'additionalProperties': False, 'required': list(properties), 'properties': properties}
 
 
 PROPOSAL_SCHEMA = object_schema({

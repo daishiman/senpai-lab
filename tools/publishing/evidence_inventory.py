@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import hashlib
@@ -14,7 +14,7 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from reconcile import post_key, title_key
+from reconcile import post_key
 from refresh import collect_posts, publication_profiles
 from weekly_readings import read_note_source
 from source_identity import checked_video, studio_records, transcript_candidates

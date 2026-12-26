@@ -192,12 +192,6 @@ def _ingest_monitor(connection, history, updated_at):
     return count
 
 
-def ingest_monitor_files(history):
-    history = Path(history)
-    with _database(history) as connection:
-        return _ingest_monitor(connection, history, _now())
-
-
 def _ingest_saved(connection, history, updated_at):
     imported = {'daily': 0, 'period': 0, 'insights': 0}
     for folder in sorted((history / 'daily').glob('????-??-??')):
@@ -224,13 +218,6 @@ def _ingest_saved(connection, history, updated_at):
             _upsert_analysis(connection, path.stem, payload['origin'], kind, _json(payload), updated_at)
             imported[kind] += 1
     return imported
-
-
-def ingest_saved_history(history):
-    """保持された非公開JSONをDBへ初回・差分取り込みする。JSON原本は変更しない。"""
-    history = Path(history)
-    with _database(history) as connection:
-        return _ingest_saved(connection, history, _now())
 
 
 def _counts(connection, d1_status):

@@ -128,7 +128,7 @@ PR #8のCI/CDが成功し、Pagesの本番配信版 `50458814969-1`（main `42ab
 
 - `.com` の親ゾーンと公開DNS（Cloudflare・Google）で、割り当て済みのCloudflareネームサーバーへの切替を確認。CloudflareのDNS画面でルートドメインと `www` のCNAMEが `senpai-lab.pages.dev` を指していることを確認した。旧権威DNSと新権威DNSのMX、ルートTXT、Google DKIMおよびDomain Connect CNAMEは一致した。ローカルのDNSには旧サイトのキャッシュが残るため、反映完了までは到達するサイトが異なる場合がある。
 - Cloudflareの配信先を指定したHTTPS検査で正式ドメインの配信版 `50463423013-1` を取得し、サイトマップ全25ページのHTTP 200、正式canonical、検索除外指定なし、robots.txtの管理・API除外を確認した。正式URLとPages別名の管理画面は未認証で403、`noindex`、`private, no-store` を確認した。
-- Search Consoleのドメインプロパティ `senpai-lab.com` に `https://senpai-lab.com/sitemap.xml` を送信し、ステータス成功、検出ページ数25を確認した。トップページのインデックス登録リクエストも受理された。検索掲載の実績は日次のSearch Consoleと定点調査で確認する。
+- Search Consoleのドメインプロパティ `senpai-lab.com` に `https://senpai-lab.com/sitemap.xml` を送信し、ステータス成功、検出ページ数25を確認した。トップページのインデックス登録リクエストも受理された。検索掲載の実績は日次のSearch Consoleの集計で確認する。
 - CloudflareのCrawler Hintsを有効化した。Agent Readinessの正式ドメイン診断でrobots.txtとサイトマップの形式、Content Signalsの存在を確認した。AI Crawl ControlでGooglebot、BingBot、OAI-SearchBot、Claude-SearchBot、PerplexityBot等のブロックが無効であることを確認した。Markdown for AgentsはPro以上が必要との表示を確認した。
 - Zero Trustの無料プランは月額0ドル・50ユーザーまで。初回有効化では利用規約および無料枠超過時のカード課金への同意が求められている。管理者メールの指定・同意の確認後に、Accessアプリの許可ポリシーとPagesのJWT検証設定を整合させ、実認証を検収する。未認証アクセスは拒否されているため、実認証が完了するまでは本番管理画面の利用開始としない。
 

@@ -17,7 +17,7 @@ import re
 import sys
 from time import sleep
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'aio'))
-from public_language import PERSONAL_REVENUE_GOAL, has_personal_revenue_goal
+from public_language import has_personal_revenue_goal
 
 SNAPSHOT = Path(__file__).resolve().parents[2] / "site" / "src" / "data" / "publishing.json"
 SITE_CONFIG = SNAPSHOT.with_name("site.json")

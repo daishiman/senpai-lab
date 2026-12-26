@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'plugins/senpai-lab-growth/scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 import cloudflare_updates
-from competitor_review import LABELS, REVIEWERS, answers_by
+from paired_review import LABELS, REVIEWERS, answers_by
 from monitor_common import write_json
 
 

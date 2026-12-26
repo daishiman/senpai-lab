@@ -4,7 +4,8 @@ from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
-from zoneinfo import ZoneInfo
+
+from monitor_common import JST
 
 
 def monitor_timeline(history):
@@ -19,7 +20,7 @@ def monitor_timeline(history):
         for (payload,) in records:
             try:
                 record = json.loads(payload)
-                timestamp = datetime.fromisoformat(record['date']).astimezone(ZoneInfo('Asia/Tokyo'))
+                timestamp = datetime.fromisoformat(record['date']).astimezone(JST)
                 checks = record['checks']
                 if not isinstance(checks, list):
                     continue

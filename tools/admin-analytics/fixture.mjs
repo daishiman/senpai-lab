@@ -96,11 +96,7 @@ export const snapshotV2 = {
       queries: [{ query: 'AI 構築', path: '/services/', impressions: 120, clicks: 12, ctr: 0.1, change: 6 }, { query: '<b>相談</b>', path: '/', impressions: 40, clicks: 0, ctr: 0, change: null }],
       search: {},
     },
-    aio: { end: '2026-12-14', status: 'updated', detail: '3問を観測', questions: [
-      { id: 'Q01', question: '中小企業のAI導入は誰に相談する？', target: '/services/', cited: true, official_urls: 2, provider: 'Codex' },
-      { id: 'Q02', question: '<script>q</script>業務自動化の進め方', target: '/', cited: false, official_urls: 0, provider: 'Codex' },
-      { id: 'Q03', question: '生成AIの社内研修', target: '/services/', cited: null, official_urls: 0, provider: null },
-    ] },
+    aio: {},
     readings: [
       { weekEnd: '2026-12-13', status: 'updated', detail: '公開', title: '道具より先に、仕事の流れを書き出す', slug: 'weekly-2026-12-13', coreMessage: 'AI導入は道具選びより先に、仕事の流れを言葉にすることから始まる。', sources: 3, checks: { essence: true, sources: true, claims: true }, signals: [{ claims: ['流れの可視化'] }] },
       { weekEnd: '2026-12-06', status: 'rejected', detail: '独立評価不合格', title: null, slug: '../evil', coreMessage: null, sources: 0, checks: { essence: false, sources: true }, signals: [] },

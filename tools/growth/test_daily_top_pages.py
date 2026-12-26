@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import daily_top_pages as t
 import open_items
+import reference_pages
 from monitor_common import JST, write_json
 from public_source import SourceRetry, SourceUnavailable
 from search_rounds import select_improvement
@@ -16,10 +17,6 @@ FACT = '初回のご相談は無料で、明石・神戸へ伺います。'
 OTHER = '月額5万円から補助金に対応します。'
 OWN = {'/': {'title': 'トップ', 'content': ['明石のAI業務効率化支援です。']}, '/services/': {'title': 'サービス', 'content': [FACT]}}
 ALLOWED = ['/', '/services/', '/services/missing/']
-
-
-def candidate(number, host=None, observations=None):
-    return {'source_id': f's{number}', 'url': f'https://{host or f"other{number}.example"}/p{number}', 'observations': observations or 100 - number}
 
 
 def page(url):
@@ -35,14 +32,16 @@ class DailyTopPagesTest(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.history = Path(temporary.name)
-        self.candidates = [candidate(number) for number in range(1, 15)]
-        self.known(self.candidates)
+        self.choose(range(1, 11))
         self.prompts = []
 
-    def known(self, rows, **kinds):
-        folder = self.history / 'ranking-pages'
-        folder.mkdir(exist_ok=True)
-        write_json(folder / 'pages.json', {row['source_id']: {'kind': kinds.get(row['source_id'], 'business')} for row in rows})
+    def choose(self, numbers, now=NOW - timedelta(hours=1)):
+        """本人が検索して選んだ他社ページを、参考にする一覧へ登録する。"""
+        for number in numbers:
+            reference_pages.add(self.history, f'https://other{number}.example/p{number}', '', now.date(), now)
+
+    def forget(self):
+        reference_pages.file(self.history).unlink()
 
     def judge(self, proposed=None, verdict=None, opened=None):
         def run(where, prompt, schema):
@@ -58,7 +57,7 @@ class DailyTopPagesTest(unittest.TestCase):
         return run
 
     def review(self, judge, now=NOW, fetch=page):
-        return t.review(self.history, now, self.candidates, OWN, ALLOWED, judge, fetch=fetch)
+        return t.review(self.history, now, OWN, ALLOWED, judge, fetch=fetch)
 
     def improvement(self, name, status, used=(), released=None, given=('20261224-1',)):
         write = lambda path, data: (path.parent.mkdir(parents=True, exist_ok=True), write_json(path, data))
@@ -69,27 +68,27 @@ class DailyTopPagesTest(unittest.TestCase):
     def state(self):
         return [row['state'] for row in t.points(self.history, NOW.date())]
 
-    def test_reads_ten_companies_and_fills_unreadable_pages(self):
-        self.candidates += [candidate(20, 'www.other1.example', 200), candidate(21, observations=300)]
-        self.known(self.candidates, s21='public')
-        def fetch(url):
-            if url.endswith('/p2'):
-                raise SourceRetry('混雑')
-            return page(url)
-        result = self.review(self.judge(), fetch=fetch)
-        urls = [row['url'] for row in result['sites']]
-        self.assertEqual(len(urls), 10)
-        self.assertEqual(urls[0], 'https://www.other1.example/p20')
-        self.assertNotIn('https://other1.example/p1', urls)
-        self.assertNotIn('https://other21.example/p21', urls)
-        self.assertEqual([row['url'] for row in result['unread']], ['https://other2.example/p2'])
-        # 10番目までに読めなかった1件を、11番目のページで補っている。
-        self.assertEqual(result['counts'], {'read': 10, 'judged': 10, 'refused': 0, 'failed': 1, 'substituted': 1})
-        self.assertEqual([row['url'] for row in result['sites'] if row.get('substitute')], ['https://other11.example/p11'])
-        self.assertFalse(any('substitute' in row for row in self.prompts[0][1]['sites']))
+    def test_reads_the_chosen_pages_up_to_the_daily_limit_and_the_rest_on_the_next_day(self):
+        self.choose([11])
+        result = self.review(self.judge())
+        self.assertEqual([row['url'] for row in result['sites']], [f'https://other{number}.example/p{number}' for number in range(1, 11)])
+        self.assertEqual((result['counts'], result['complete']), ({'read': 10, 'judged': 10, 'refused': 0, 'failed': 0}, True))
         self.assertEqual(result['sites'][0]['strengths'], {'Codex': '地域が分かる', 'Claude Code': '地域が分かる'})
         # 提案がない日は、2回目のAI実行を省く。
         self.assertEqual([name for name, _ in self.prompts], ['propose'])
+        self.assertEqual([row['url'] for row in self.review(self.judge(), now=NOW + timedelta(days=1))['sites']], ['https://other11.example/p11'])
+
+    def test_day_without_chosen_pages_reads_nothing_and_only_checks_open_points(self):
+        self.review(self.judge({'codex': [point()]}))
+        self.prompts.clear()
+        def closed(*_):
+            raise AssertionError('他社のページを読まない')
+        result = self.review(self.judge(), now=NOW + timedelta(days=1), fetch=closed)
+        self.assertEqual((result['requested'], result['sites'], result['complete'], t.shortage(result)), (0, [], True, ''))
+        (name, data), = self.prompts
+        self.assertEqual((name, data['points'], [row['id'] for row in data['open']]), ('review', [], ['20261224-1']))
+        # 管理画面には、最後に読めた日の分析を残す。
+        self.assertEqual(t.summary(self.history, NOW.date() + timedelta(days=1))['date'], '2026-12-24')
 
     def test_only_points_supported_by_both_and_own_text_are_kept(self):
         proposed = {'codex': [point(), point('補助金を案内する', quote=OTHER), point('月額の料金を添える'), point('4件目')],
@@ -115,6 +114,7 @@ class DailyTopPagesTest(unittest.TestCase):
         result = self.review(self.judge({'codex': [point()]}, lambda name, row: {'quote': OTHER} if name == 'claude' else {}))
         self.assertEqual(result['points'][0]['state'], 'disputed')
         # 採用しなかった提案も翌日の資料に入れ、同じ提案を繰り返させない。
+        self.choose([11], NOW + timedelta(hours=1))
         self.review(self.judge(), now=NOW + timedelta(days=1))
         self.assertEqual(self.prompts[-1][1]['past'], [{'path': '/services/', 'change': '訪問できる地域を伝える', 'state': 'disputed'}])
 
@@ -132,10 +132,6 @@ class DailyTopPagesTest(unittest.TestCase):
         first = self.review(good, fetch=closed)
         self.assertEqual([row['state'] for row in first['points']], ['fit'])
         self.assertEqual(self.review(closed, fetch=closed), first)
-        # 読めるページがない日はAIを動かさず、終えたことにしない。管理画面には最後に読めた日の分析を残す。
-        empty = t.review(self.history, NOW + timedelta(days=1), [], OWN, ALLOWED, closed, fetch=page)
-        self.assertEqual((empty['sites'], empty['complete']), ([], False))
-        self.assertEqual(t.summary(self.history, NOW.date() + timedelta(days=1))['date'], '2026-12-24')
 
     def test_short_day_stays_open_and_the_next_round_reads_only_the_rest(self):
         down = {'/p2', '/p3'}
@@ -145,10 +141,9 @@ class DailyTopPagesTest(unittest.TestCase):
             if any(url.endswith(name) for name in down):
                 raise SourceRetry('混雑')
             return page(url)
-        self.candidates = self.candidates[:10]
         first = self.review(self.judge({'codex': [point()]}), fetch=fetch)
         self.assertEqual((len(first['sites']), first['complete']), (8, False))
-        self.assertIn('8件を読んだ。読めなかった2件の理由: 混雑', t.shortage(first))
+        self.assertIn('10件のうち8件を読んだ。読めなかった2件の理由: 混雑', t.shortage(first))
         def opened(now=NOW):
             return {row['key']: row for row in open_items.update(self.history, now)['open']}
         row = opened()['top-pages:2026-12-24']
@@ -165,7 +160,7 @@ class DailyTopPagesTest(unittest.TestCase):
         second = self.review(self.judge({'claude': [point('別の点', field='description')]}), fetch=fetch)
         self.assertEqual(sorted(url[-3:] for url in read), ['/p2', '/p3'])
         self.assertEqual([len(data['sites']) for name, data in self.prompts if name == 'propose'], [2])
-        self.assertEqual((len(second['sites']), second['complete'], second['unread'], second['counts']['substituted']), (10, True, [], 0))
+        self.assertEqual((len(second['sites']), second['complete'], second['unread']), (10, True, []))
         self.assertEqual(len({row['id'] for row in second['sites']}), 10)
         # 先に決めた点のIDは変えず、追加の点だけに新しいIDを付ける。
         self.assertEqual([(row['id'], row['change']) for row in second['points']],
@@ -174,47 +169,31 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertEqual(self.review(unused, fetch=unused), second)
 
     def test_only_refusals_by_the_sites_settle_a_short_day(self):
-        self.candidates = self.candidates[:10]
         for reason, finished in (('robots.txtで取得が認められていません', True), ('HTTP 403 のため原文を確認できません', True),
                                  ('HTTP 404 のため原文を確認できません', False)):
             with self.subTest(reason=reason):
-                (t.folder(self.history) / '2026-12-24.json').unlink(missing_ok=True)
-                (t.folder(self.history) / 'reviews/2026-12-24/draft.json').unlink(missing_ok=True)
+                for name in ('2026-12-24.json', 'reviews/2026-12-24/draft.json'):
+                    (t.folder(self.history) / name).unlink(missing_ok=True)
                 def fetch(url):
                     if url.endswith('/p2'):
                         raise SourceUnavailable(reason)
                     return page(url)
                 result = self.review(self.judge(), fetch=fetch)
                 self.assertEqual((len(result['sites']), result['complete']), (9, finished))
-                self.assertEqual(result['counts'], {'read': 9, 'judged': 9, 'refused': int(finished), 'failed': int(not finished), 'substituted': 0})
-                shown = t.summary(self.history, NOW.date())
-                self.assertIn(reason, shown['shortage'])
-                self.assertIn('候補になる事業者のページが足りない', shown['shortage'])
-                # 10件に届かない日を、10件の完了として台帳から外さない。
-                self.assertEqual(open_items._resolution(self.history, 'top-pages:2026-12-24', NOW), 'short')
-        # 候補そのものが足りない日は、拒否があっても終えたことにしない。
-        (t.folder(self.history) / '2026-12-24.json').unlink()
-        (t.folder(self.history) / 'reviews/2026-12-24/draft.json').unlink()
-        self.candidates = self.candidates[:3]
-        self.assertFalse(self.review(self.judge())['complete'])
-        self.assertIn('候補になる事業者のページが足りない', t.shortage(t.on(self.history, '2026-12-24')))
+                self.assertEqual(result['counts'], {'read': 9, 'judged': 9, 'refused': int(finished), 'failed': int(not finished)})
+                self.assertEqual(reason in t.summary(self.history, NOW.date())['shortage'], not finished)
+                self.assertEqual(open_items._resolution(self.history, 'top-pages:2026-12-24', NOW), 'done' if finished else 'missed')
 
-    def test_day_without_a_page_judged_by_both_stays_open_until_a_new_candidate_is_read(self):
+    def test_pages_refused_by_every_site_finish_without_ai_and_are_not_read_again(self):
+        self.forget()
+        self.choose([1, 2])
         def refused(url):
             raise SourceUnavailable('HTTP 403 のため原文を確認できません')
         def unused(*_):
             raise AssertionError('読めたページがない回はAIを動かさない')
         result = self.review(unused, fetch=refused)
-        self.assertEqual((result['sites'], len(result['unread']), result['complete']), ([], 14, False))
-        row, = [row for row in open_items.update(self.history, NOW)['open'] if row['key'] == 'top-pages:2026-12-24']
-        self.assertIn('0件を読んだ。読めなかった14件（うちサイト側の拒否14件）', row['detail'])
-        self.assertEqual(open_items._resolution(self.history, 'top-pages:2026-12-24', NOW), 'missed')
-        # 次の回に新しい候補が出たら、拒否されたページは読み直さずに続ける。
-        self.candidates.append(candidate(20))
-        self.known(self.candidates)
-        read = []
-        result = self.review(self.judge(), fetch=lambda url: (read.append(url), page(url))[1])
-        self.assertEqual((read, len(result['sites']), result['complete']), (['https://other20.example/p20'], 1, True))
+        self.assertEqual((result['sites'], len(result['unread']), result['complete']), ([], 2, True))
+        self.assertEqual(self.review(unused, fetch=unused), result)
 
     def misquoting(self, bad):
         """bad にあるAIとページの引用だけを、原文にない文にする。"""
@@ -256,7 +235,7 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertIn('other3.example', shown['unjudged'])
 
     def test_short_day_repeats_the_analysis_before_reading_the_rest(self):
-        self.candidates, down = self.candidates[:10], {'/p9', '/p10'}
+        down = {'/p9', '/p10'}
         def fetch(url):
             if any(url.endswith(name) for name in down):
                 raise SourceRetry('混雑')
@@ -324,7 +303,7 @@ class DailyTopPagesTest(unittest.TestCase):
         proposed = {'codex': [body('困りごとを具体的にする', place), body('複数のページに載る文', 'services.workflows.concern', '/services/'), body('別のページ', place, '/')],
                     'claude': [body('載っていない文', 'services.workflows.scenarios.1'), point('題名を変える', field='owner'), body('月額の費用を加える', place)]}
         own = {**OWN, '/services/': {'title': 'サービス', 'content': [FACT, text]}, target: {'title': '業務の仕組み化', 'content': [FACT, text]}}
-        t.review(self.history, NOW, self.candidates, own, [*ALLOWED, target], self.judge(proposed), fetch=page)
+        t.review(self.history, NOW, own, [*ALLOWED, target], self.judge(proposed), fetch=page)
         shown = {row['path']: row['body_texts'] for row in self.prompts[0][1]['own']}
         self.assertEqual(shown, {'/': {}, '/services/': {}, target: {place: text}})
         self.assertEqual([(row['change'], row['field']) for row in t.points(self.history, NOW.date())],
@@ -412,7 +391,7 @@ class DailyTopPagesTest(unittest.TestCase):
     def test_page_with_waiting_points_is_selected_after_consultation_regression(self):
         target = lambda name, path, scope='aio': {'id': name, 'path': path, 'scope': scope, 'question_id': None, 'source': {}}
         rows = [target('a', '/services/training/'), target('b', '/services/')]
-        chosen = lambda found, **extra: select_improvement(found, [], {}, (), NOW.date(), **extra)
+        chosen = lambda found, **extra: select_improvement(found, {}, (), NOW.date(), **extra)
         self.assertEqual(chosen(rows)[0]['id'], 'a')
         found, reason = chosen(rows, pointed={'/services/'})
         self.assertEqual((found['id'], reason['top_page_points']), ('b', True))

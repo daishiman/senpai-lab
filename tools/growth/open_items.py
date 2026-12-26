@@ -10,10 +10,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 import article_queue
-import connection_state
 import site_text
-from monitor_common import JST, write_json
-from operating_schedule import RETRY_TIMES, ROUND_IMPROVEMENT_START, SCREEN_SEARCH_STOP, cycle_folder, cycle_key, review_hours, search_hours
+from monitor_common import JST, moment, read_json, write_json
+from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, review_hours, search_hours
 from release import CHECK_LIMIT, ENDED, publication, reading_state
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,17 +30,15 @@ OBSERVED = ('ok', 'partial')
 AI_WAIT = 'ai-unavailable'
 # 公開を始めた変更のうち、取りやめていない状態。
 LIVE = ('waiting', 'verified')
-OWNERS = {'auto': '自動で継続', 'owner': '本人の操作待ち', 'wait': '時期・観測待ち', 'manual': '手動対応の候補'}
 WAITING = {
     'recent': ('wait', '更新直後の待ち', '本番で確かめた翌日を過ぎ次第、自動で候補に戻す'),
     'unpublished': ('auto', '前の変更の公開待ち', '公開を確かめ次第、自動で候補に戻す'),
-    'registration-wait': ('wait', 'Google登録後の待ち', '登録を確かめた後の集計がそろい次第、自動で候補に戻す'),
     'owner': ('owner', '相談ボタンの文言の見直し', '相談ボタンの文言を変えてよいかを決める'),
-    'brand-source-check': ('manual', '指名回答と公式情報を照合する', '回答に挙がった肩書や実績は、発信元の本文で確認する。出典のURLが不明なら次の回答で引用先を確認する'),
+    # 止める前の回の記録に残る理由。新しくは付かない。
+    'brand-source-check': ('manual', '指名回答と公式情報を照合する', '回答に挙がった肩書や実績は、発信元の本文で確認する'),
     'not-allowed': ('manual', '自動改善の対象外ページ', '裏付けのある不足があれば手動で改善する'),
 }
 KINDS = {'weekly-article': '読みもの', 'site': 'サイトの公開内容', 'daily-copy': '公開ページの改善'}
-CONNECTION_STALE_DAYS = 7
 RESOLVED_LIMIT = 50
 # 欠測を残す日数。止まっていた間の回をさかのぼって確かめる上限にも使う。
 MISSED_DAYS = 7
@@ -52,77 +49,9 @@ DERIVED = re.compile('(top-point|editorial|rereview)-')
 COPY_LABELS = {'title': '題名', 'description': '検索用の説明文', 'intro': '冒頭の補足文', 'body': '本文', 'cta': '相談ボタン', 'faq': 'よくある質問の補足'}
 
 
-def _read(path, default=None):
-    from search_rounds import read
-    value = read(path, default)
-    return value if isinstance(value, type(default)) else default
-
-
 def entry(owner, title, detail, next_action, *, reason=None, evidence_at=None, resume_when=None, **extra):
     return {'owner': owner, 'title': title, 'detail': detail, 'next_action': next_action, 'reason_code': reason,
             'evidence_at': evidence_at, 'resume_when': resume_when, **extra}
-
-
-def _chrome_reconnected(history, checked_at, now):
-    # 台帳が他の端末のものなら、この端末の応答を使わない。応答は取得成功の証明にはしない。
-    from monitor_common import PRIVATE
-    import chrome_observation as bridge
-    if Path(history).resolve() != (PRIVATE / 'daily-site/knowledge/local').resolve():
-        return False
-    folder = PRIVATE / 'chrome-observation'
-    pulse = _read(folder / 'heartbeat.json', {})
-    seen = pulse.get('at')
-    checked = connection_state.moment(checked_at)
-    return (checked is not None and isinstance(seen, (int, float)) and checked.timestamp() < seen
-            and 0 <= now.timestamp() - seen <= 75 and isinstance(pulse.get('build'), str) and pulse['build'] != ''
-            and bridge.required_build(folder) == pulse['build'])
-
-
-def screen_search_stopped(now):
-    """画面の自動検索を止めた後か。止めた後は、取り直しや接続の復旧を待たない。"""
-    return now.astimezone(JST).replace(tzinfo=None) >= SCREEN_SEARCH_STOP
-
-
-def _connections(history, now):
-    if screen_search_stopped(now):
-        return {}
-    from insights import provider_label
-    from search_rounds import BROWSER_PROVIDERS, WEB_DIRECT_PROVIDERS
-    result = {}
-    rows = connection_state.load(history)
-    for provider, row in rows.items():
-        at = connection_state.moment(row.get('checked_at'))
-        if row.get('state') == 'ok' or at is None or now - at > timedelta(days=CONNECTION_STALE_DAYS):
-            continue
-        if provider not in (*BROWSER_PROVIDERS, *WEB_DIRECT_PROVIDERS):
-            continue
-        action = row.get('required_action')
-        # 保留した回は前回の確認結果を保つため、過ぎた予定時刻は次の定点に直して示す。
-        probe = connection_state.moment(row.get('next_probe_at'))
-        if probe and probe <= now:
-            probe = connection_state.next_probe(now, row.get('reason_code'), provider)
-        if provider == 'grok-web' and row.get('reason_code') == 'quota':
-            action = 'この回のGrokは欠測のまま保留し、他の媒体で確認を続けます。次の定点で利用枠を再確認します'
-        result[f'connection:{provider}'] = entry(
-            'wait' if row.get('reason_code') == 'quota' else 'owner' if action else 'auto',
-            f'{provider_label(provider)} の観測', f'{row.get("reason") or "未取得"}（{row.get("observed", 0)}/{row.get("planned", 0)}件）',
-            action or '次の定点検索で、もう一度確かめる', reason=row.get('reason_code'), evidence_at=row.get('checked_at'),
-            resume_when=probe.isoformat() if probe else None, provider=provider)
-    # 同時に切れた接続は1操作で復旧できる。別の回やログイン待ちは混ぜない。
-    offline = [row for row in result.values() if row['reason_code'] == 'chrome-unavailable']
-    if len(offline) > 1 and len({row['evidence_at'] for row in offline}) == 1:
-        for row in offline:
-            del result[f'connection:{row["provider"]}']
-        names = '、'.join(provider_label(row['provider']) for row in offline)
-        action = next((row['next_action'] for row in offline if 'chrome://extensions' in row['next_action']), offline[0]['next_action'])
-        recovered = _chrome_reconnected(history, offline[0]['evidence_at'], now)
-        result['connection:work-chrome'] = entry(
-            'wait' if recovered else 'owner', '仕事用Chromeの復旧確認' if recovered else '仕事用Chromeの接続を確認する',
-            f'拡張機能が再接続しました。検索結果の取得待ちです（{names}）。' if recovered else f'検索用の拡張機能から応答がありません（{names}）。',
-            '次の検索で、各媒体の回答と出典を確かめる' if recovered else action,
-            reason='chrome-reconnected' if recovered else 'chrome-unavailable', evidence_at=offline[0]['evidence_at'],
-            resume_when=min((row['resume_when'] for row in offline if row['resume_when']), default=None))
-    return result
 
 
 def _past_rounds(now, days):
@@ -136,9 +65,26 @@ def _past_rounds(now, days):
                 yield day, hour
 
 
+# 表示名は管理画面の discovery-summary.mjs の PROVIDERS に合わせる。
+PROVIDER_NAMES = {
+    'claude': 'Claude Code', 'codex': 'Codex', 'grok': 'Grok CLI', 'gemini': 'Gemini CLI',
+    'claude-web': 'Claude', 'gemini-web': 'Gemini', 'chatgpt-web': 'ChatGPT', 'grok-web': 'Grok',
+    'google-ai-mode': 'Google AIモード', 'copilot-web': 'Microsoft Copilot', 'web': 'Web検索（検索ツール）',
+    'google': 'Google通常検索', 'google-local': 'Google通常検索（位置指定なし）', 'bing': 'Bing通常検索',
+}
+
+
+def provider_label(key):
+    """「媒体」または「媒体-質問ID」を、画面で読める名前にする。"""
+    name = next((name for name in sorted(PROVIDER_NAMES, key=len, reverse=True) if key == name or key.startswith(name + '-')), None)
+    if name is None:
+        return key
+    question = key[len(name) + 1:]
+    return PROVIDER_NAMES[name] + (f'（質問 {question}）' if question else '')
+
+
 def _gaps(status):
     """一部だけ取れた回の欠測を、媒体ごとの件数で返す。内訳を残していない過去の記録は、そのことを示す。"""
-    from insights import provider_label
     counts = {provider: len(identifiers) for provider, identifiers in (status.get('missing') or {}).items()}
     if not counts:
         return {'detail': '欠測あり（内訳の記録なし）'}
@@ -146,7 +92,7 @@ def _gaps(status):
 
 
 def _observation(history, day, hour):
-    return _read(Path(history) / 'aio/intraday' / str(day) / f'{hour:02d}' / 'status.json', {})
+    return read_json(Path(history) / 'aio/intraday' / str(day) / f'{hour:02d}' / 'status.json', {})
 
 
 def settled(evaluation, improvement):
@@ -159,8 +105,8 @@ def settled(evaluation, improvement):
 
 
 def _evaluation(history, day, hour):
-    return settled(_read(cycle_folder(Path(history), day, hour) / 'status.json', {}),
-                   _read(Path(history) / 'improvements' / cycle_key(day, hour) / 'status.json', {}))
+    return settled(read_json(cycle_folder(Path(history), day, hour) / 'status.json', {}),
+                   read_json(Path(history) / 'improvements' / cycle_key(day, hour) / 'status.json', {}))
 
 
 def _judged(evaluation):
@@ -187,17 +133,15 @@ def unjudged_rounds(history, now):
 
 
 def _rounds(history, now, updated_at=None):
-    """最新の回だけを再試行の対象にし、過ぎた回で取れなかった分は欠測として返す。評価は、後の回の入力に入ったと分かるまで残す。
+    """検索を止めるまでの回で取れなかった分は欠測として返す。評価は、後の回の入力に入ったと分かるまで残す。
 
     updated_at は前回の台帳の更新時刻。Macが止まっていた間の回も、その日から数えて欠測に残す。
     """
     result, missed = {}, []
-    before = connection_state.moment(updated_at)
+    before = moment(updated_at)
     stopped = (now.date() - before.astimezone(JST).date()).days if before else 0
     past = list(_past_rounds(now, max(RECENT_DAYS, min(MISSED_DAYS, stopped))))
     rounds = [(day, hour) for day, hour in past if hour in search_hours(day)]
-    # 検索を止めた後は取り直さないため、最後の回も過ぎた回として扱う。
-    current = None if screen_search_stopped(now) or not rounds else rounds[-1]
     for day, hour in rounds:
         status = _observation(history, day, hour)
         if status.get('status') in OBSERVED:
@@ -214,21 +158,7 @@ def _rounds(history, now, updated_at=None):
             label = '一部取得・欠測あり' if gaps.get('missing') else '欠測あり'
             if empty:
                 label = '全件未取得'
-            if (day, hour) == current:
-                scheduled = any((now.hour, now.minute) < retry for retry in RETRY_TIMES)
-                if scheduled and connection_state.retry_available(status):
-                    action = '取り直せる分は次の再試行で続け、次の回が始まったら欠測として終える'
-                else:
-                    action = 'この回の再試行は終了。取得できなかった分は欠測として残し、次の定点で新たに検索する'
-                result[f'round:{cycle_key(day, hour)}'] = entry(
-                    'wait', f'{day} {hour}時の定点検索（{label}）', gaps['detail'], action,
-                    reason='partial', evidence_at=status.get('finished_at'))
-            else:
-                missed.append({'date': str(day), 'slot': hour, **gaps, 'detail': f'{label}。{gaps["detail"]}。取得できなかった（終了）'})
-        elif (day, hour) == current:
-            result[f'round:{cycle_key(day, hour)}'] = entry(
-                'auto', f'{day} {hour}時の定点検索', '観測が完了していない', '次の再試行で、未取得の検索だけを続ける',
-                reason=status.get('status') or 'not-started', evidence_at=status.get('last_attempt_at') or status.get('started_at'))
+            missed.append({'date': str(day), 'slot': hour, **gaps, 'detail': f'{label}。{gaps["detail"]}。取得できなかった（終了）'})
         else:
             missed.append({'date': str(day), 'slot': hour, 'detail': '時間帯を過ぎたため、後から観測せず欠測として扱う'})
     answers = _answers(history)
@@ -263,13 +193,13 @@ def _brand_reviews(history, now):
 
 
 def _latest_candidates(history):
-    rows = [_read(path, {}) for path in (history / 'improvements').glob('*/candidates.json')]
+    rows = [read_json(path, {}) for path in (history / 'improvements').glob('*/candidates.json')]
     return max((row for row in rows if row.get('recorded_at')), key=lambda row: row['recorded_at'], default={})
 
 
 def improvement_records(history):
     """改善の記録。鍵は回の名前。"""
-    return {path.parent.name: _read(path, {}) for path in sorted((Path(history) / 'improvements').glob('*/status.json'))}
+    return {path.parent.name: read_json(path, {}) for path in sorted((Path(history) / 'improvements').glob('*/status.json'))}
 
 
 def _latest_improvements(history):
@@ -299,17 +229,16 @@ def gone_candidates(history, origin, day, analysis, targets):
     """判断待ち・失敗のまま今回の候補から外れた施策と、その理由。理由を記録で確かめられない施策は含めず、台帳に残す。"""
     import official_signals
     from insights import IMPROVABLE_PATHS, recommendation_id
-    from search_rounds import observations
-    ids, records, result, rows = {target['id'] for target in targets}, improvement_records(history), [], None
-    published = [(row.get('path'), connection_state.moment(state['verified_at'])) for name, row in records.items()
+    ids, records, result = {target['id'] for target in targets}, improvement_records(history), []
+    published = [(row.get('path'), moment(state['verified_at'])) for name, row in records.items()
                  if (state := publication(Path(history), name, row)) and state['state'] == 'verified']
     for identifier, row in _latest_improvements(history).items():
         if row.get('status') not in ('pending', 'failed') or row.get('owner_change') or identifier in ids or DERIVED.match(identifier):
             continue
-        path, at = row.get('path'), connection_state.moment(row.get('recorded_at'))
+        path, at = row.get('path'), moment(row.get('recorded_at'))
         change = 'cta' if identifier == 'cta-home' else 'title-description'
         merged = next((target['id'] for target in targets if (target['path'], target['change']) == (path, change)
-                       and target['blocked'] not in ('owner', 'not-allowed', 'brand-source-check')), None)
+                       and target['blocked'] not in ('owner', 'not-allowed')), None)
         scope = 'ga4' if change == 'cta' else next((name for name in ('overall', 'generativeAi', 'queries')
                                                    if recommendation_id({'scope': name, 'path': path or ''}) == identifier), None)
         outdated = identifier.startswith(f'{official_signals.SCOPE}-') and at and (known := official_signals.latest(Path(history), day)) and known['date'] > at.date().isoformat()
@@ -325,15 +254,8 @@ def gone_candidates(history, origin, day, analysis, targets):
         elif outdated:
             turn = identifier == recommendation_id({'scope': official_signals.SCOPE, 'kind': 'rotation', 'path': path or ''})
             reason = '読み直しの順番が、ほかのページより後になった' if turn else '検索の実績が、改善の条件の対象外になった'
-        elif question and not search_hours(day):
+        elif question:
             reason = '画面の自動検索を止めたため、根拠を更新できない'
-        elif question and at:
-            if rows is None:
-                rows = list(observations(Path(history), origin, day, days=MISSED_DAYS + 1))
-            latest = max((seen for seen in rows if seen['id'] == question[1]), key=lambda seen: seen['at'], default=None)
-            if not latest or not latest['hit'] or connection_state.moment(latest['at']) <= at:
-                continue
-            reason = '後の検索で掲載を確かめ、改善の条件の対象外になった'
         else:
             continue
         result.append({'id': identifier, 'reason': reason, **({'merged': merged} if reason.endswith('統合') else {})})
@@ -342,7 +264,7 @@ def gone_candidates(history, origin, day, analysis, targets):
 
 def _gone(history):
     """候補から外れた理由の記録。鍵は施策。"""
-    files = [_read(path, {}) for path in (Path(history) / 'improvements').glob('*/candidates.json')]
+    files = [read_json(path, {}) for path in (Path(history) / 'improvements').glob('*/candidates.json')]
     return {row['id']: {**row, 'recorded_at': file['recorded_at']} for file in sorted((file for file in files if file.get('gone')), key=lambda file: file['recorded_at'])
             for row in file['gone']}
 
@@ -396,7 +318,7 @@ def rereviews(history):
     from insights import REREVIEW, recommendation_id
     result, records = [], published_records(history)
     for path in sorted((Path(history) / 'improvements').glob('*/rereview.json')):
-        review, name = _read(path, {}), path.parent.name
+        review, name = read_json(path, {}), path.parent.name
         # 新しい結果での再検討を待つ間は、前の結論を使わない。
         if review.get('decision') != 'revisit' or review.get('waiting') or name not in records:
             continue
@@ -421,7 +343,7 @@ def _rereviews(history):
         'auto', f'{item.get("path")} の公開した変更の再検討', held['detail'], '次の回で、変わった検索の結果を両方のAIが確かめ、維持するか見直すかを決める',
         reason=held.get('reason'), evidence_at=held.get('attempted_at') or held['recorded_at'], path=item.get('path'))
         for name, item in published_records(history).items()
-        if (held := _read(Path(history) / 'improvements' / name / 'rereview.json', {}).get('waiting'))}
+        if (held := read_json(Path(history) / 'improvements' / name / 'rereview.json', {}).get('waiting'))}
     return {**waiting, **{f'rereview:{row["cycle_id"]}': entry(
         'auto', f'{row["path"]} の公開した変更の見直し', '／'.join(row['reasons'].values()), '次の回で、変更するか見送るかを決める',
         reason='revisit', evidence_at=row['decided_at'], path=row['path']) for row in rereviews(history)}}
@@ -437,7 +359,7 @@ def _interviews(history, covered):
 
 def _reading_releases(history):
     """読みものの公開記録。鍵は統合する変更を作った日付。"""
-    return {path.stem: _read(path, {}) for path in sorted((history / 'releases').glob('????-??-??.json'))}
+    return {path.stem: read_json(path, {}) for path in sorted((history / 'releases').glob('????-??-??.json'))}
 
 
 def _interview_of(row):
@@ -478,7 +400,7 @@ def _drafts(history, now):
         if record['id'] in merged:
             continue
         approved = record['approval']['recorded_at']
-        saved = _read(history / 'readings' / target / 'status.json', {})
+        saved = read_json(history / 'readings' / target / 'status.json', {})
         row = saved if saved.get('interview_id') in (None, record['id']) and saved.get('recorded_at', '') > approved else {}
         ended = closed.get(record['id'], {})
         if ended and ended['resolution']['checked_at'] > approved:
@@ -499,7 +421,7 @@ def _drafts(history, now):
         # 本人の回答を待つ期間は、本人確認の1件が示す。
         if step not in (article_queue.CONTINUE, article_queue.RETURNED) or target in drafts or target in done:
             continue
-        row, returned = _read(history / 'readings' / target / 'status.json', {}), step == article_queue.RETURNED
+        row, returned = read_json(history / 'readings' / target / 'status.json', {}), step == article_queue.RETURNED
         # 上限に達した後に本人が許可し直した期間は、始めからになる。
         owner, detail, action, reason = _reading_step(target, {} if not returned and row.get('attempts', 1) >= article_queue.ATTEMPTS else row, returned)
         result[f'reading:{target}'] = entry(owner, f'読みもの（{target}）の判断', detail, action,
@@ -518,17 +440,14 @@ def _waiting(candidates):
         owner, title, action = WAITING.get(blocked, ('manual', '自動では進められない候補', '停止理由を確認する'))
         until = min((row['until'] for row in rows if row.get('until')), default=None)
         paths = sorted({row['path'] for row in rows if row.get('path')})
-        # 再開日のない更新直後の待ちは、日数が過ぎても観測が取れていないもの。
-        unobserved = sum(not row.get('until') for row in rows) if blocked == 'recent' else 0
-        result[f'waiting:{blocked}'] = entry(owner, title, f'{len(rows)}件（{"、".join(paths[:4])}{" ほか" if len(paths) > 4 else ""}）'
-                                             + (f'。うち{unobserved}件は、本番で確かめた後の検索の観測がまだ取れていない' if unobserved else ''), action,
+        result[f'waiting:{blocked}'] = entry(owner, title, f'{len(rows)}件（{"、".join(paths[:4])}{" ほか" if len(paths) > 4 else ""}）', action,
                                              reason=blocked, evidence_at=candidates.get('recorded_at'), resume_when=until, count=len(rows))
     return result
 
 
 def _releases(history):
     result = {}
-    rows = {path.name.removesuffix('-daily.json'): _read(path, {}) for path in (history / 'releases').glob('*-daily.json')}
+    rows = {path.name.removesuffix('-daily.json'): read_json(path, {}) for path in (history / 'releases').glob('*-daily.json')}
     rows = {name: row for name, row in rows.items() if not (row.get('status') == 'published' and row.get('admin_synced') or row.get('resolution'))}
     # 変更ファイルの一覧がない過去の記録は、止まっていると分かるものだけを出す。
     rows.update({f'{READING}{name}': row for name, row in _reading_releases(history).items()
@@ -557,18 +476,18 @@ def record_sync(history, now, synced, reason=None):
 
 def latest_sync(history):
     """最後に実際に同期を試した結果。日付が変わっても、成功を確かめるまで失敗を残す。"""
-    if saved := _read(history / 'search-cycle' / SYNC_FILE, {}):
+    if saved := read_json(history / 'search-cycle' / SYNC_FILE, {}):
         return saved
     # 回ごとに分けて残した過去の記録も読む。
     paths = [path for pattern in ('aio/intraday/*/*/sync.json', 'search-cycle/*/sync.json', 'search-cycle/*/rounds/*/sync.json')
              for path in history.glob(pattern)]
-    rows = [row for row in (_read(path, {}) for path in paths) if row.get('date') and row.get('status') in ('成功', '失敗')]
+    rows = [row for row in (read_json(path, {}) for path in paths) if row.get('date') and row.get('status') in ('成功', '失敗')]
     return max(rows, key=lambda row: row['date'], default={})
 
 
 def _editorial_rows(history, today):
     """日付ごとの、発信の照合の記録。"""
-    return {path.parent.parent.name: _read(path, {}) for path in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/status.json'))
+    return {path.parent.parent.name: read_json(path, {}) for path in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/status.json'))
             if path.parent.parent.name <= str(today)}
 
 
@@ -618,9 +537,9 @@ def _editorial_completed(day, row, actions):
 def _source_replaced(history, day, row):
     """検収した原典が、発信側で取り下げられたか、本文が変わったか。
     一覧は新しい順の件数で区切るため、同じ媒体のもっと古い発信が載っているのに見当たらない原典だけを、取り下げとみなす。"""
-    at = lambda source: connection_state.moment(source.get('publishedAt'))
+    at = lambda source: moment(source.get('publishedAt'))
     for file in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/snapshot.json')):
-        snapshot = _read(file, {}) if file.parent.parent.name >= day else {}
+        snapshot = read_json(file, {}) if file.parent.parent.name >= day else {}
         listed = {source.get('key'): source for source in snapshot.get('sources') or []}
         for proof in row.get('evidence') or []:
             if source := listed.get(proof.get('key')):
@@ -647,7 +566,7 @@ def _open_supplements(history):
     from insights import EDITORIAL
     actions, result = editorial_actions(Path(history)), []
     for file in sorted((Path(history) / 'search-cycle').glob('????-??-??/editorial/status.json')):
-        row, day = _read(file, {}), file.parent.parent.name
+        row, day = read_json(file, {}), file.parent.parent.name
         if _is_supplement(row) and not _editorial_completed(day, row, actions):
             source = {'scope': EDITORIAL, 'question_id': None, 'editorial_observed_on': day, 'input_version': row.get('input_version'),
                       **{key: row['proposal'][key] for key in ('path', 'faq_id', 'question', 'gap', 'proposal')},
@@ -684,9 +603,9 @@ def _editorials(history, now):
             tracked |= left
         elif day == latest and row.get('source_status', 'complete') != 'complete':
             # 原典の再取得によって、検収済みの編集候補を上書きしない。照合待ちと取得待ちを区別する。
-            snapshot = _read(Path(history) / 'search-cycle' / day / 'editorial/snapshot.json', {})
-            captured = connection_state.moment(snapshot.get('observed_at'))
-            judged = connection_state.moment(row.get('observed_at'))
+            snapshot = read_json(Path(history) / 'search-cycle' / day / 'editorial/snapshot.json', {})
+            captured = moment(snapshot.get('observed_at'))
+            judged = moment(row.get('observed_at'))
             if snapshot.get('status') == 'complete' and snapshot.get('sources') and captured and judged and judged < captured <= now:
                 result['editorial-sources:unread'] = entry(
                     'auto', '再取得した発信の照合', '公式フィードと対象の公開本文を取得しました。',
@@ -713,7 +632,7 @@ def _others(history, now):
         result['sync'] = entry('auto', '管理画面への反映', '最後の結果をまだ反映できていない', '次の実行で、検索と評価を繰り返さずに反映だけをやり直す',
                                reason='failed', evidence_at=latest['date'])
     for path in sorted((history / 'search-cycle').glob(WORKSPACE_FILES)):
-        workspace = _read(path, {})
+        workspace = read_json(path, {})
         if workspace.get('status') == 'blocked':
             result[f'workspace:{path.stem.removeprefix("workspace-")}'] = entry(
                 'manual', f'作業場所（{workspace["checkout"]}）に出どころ不明の変更があり反映が止まっている',
@@ -799,7 +718,7 @@ def collect(history, now, extra=None, updated_at=None):
         # 本人が確認した原稿の公開は2件に分けず、原稿の1件に公開の今の状態を示す。
         if release := next((name for name, item in releases.items() if item.get('interview_id') and item['interview_id'] == row['interview_id']), None):
             drafts[key] = {**releases.pop(release), 'title': row['title']}
-    items = {**_connections(history, now), **rounds, **_brand_reviews(history, now), **improvements, **decided, **_interviews(history, covered), **drafts, **_waiting(candidates),
+    items = {**rounds, **_brand_reviews(history, now), **improvements, **decided, **_interviews(history, covered), **drafts, **_waiting(candidates),
              **releases, **_page_gaps(history, now), **_practices(history), **_others(history, now), **(extra or {})}
     return items, missed
 
@@ -807,9 +726,6 @@ def collect(history, now, extra=None, updated_at=None):
 def _resolution(history, key, now, row=None):
     """台帳から外す理由。確かめた完了と、引き継ぎ・根拠の消失を混同しない。"""
     kind, _, name = key.partition(':')
-    if kind == 'connection':
-        row = connection_state.load(history).get(name) or {}
-        return 'done' if row.get('state') == 'ok' else 'withdrawn'
     if kind in ('round', 'evaluation'):
         day, hour = name[:10], int(name[-2:])
         if kind == 'round':
@@ -822,7 +738,7 @@ def _resolution(history, key, now, row=None):
         report = brand_service_review.read_report(Path(history), date.fromisoformat(name))
         return ('withdrawn' if not report else 'done' if report.get('status') == 'reviewed'
                 else 'expired' if now.date() - date.fromisoformat(name) > timedelta(days=MISSED_DAYS) else 'carried')
-    if kind == 'rereview' and (review := _read(history / 'improvements' / name / 'rereview.json', {})).get('decision') == 'keep' and not review.get('waiting'):
+    if kind == 'rereview' and (review := read_json(history / 'improvements' / name / 'rereview.json', {})).get('decision') == 'keep' and not review.get('waiting'):
         return 'done'
     if kind in ('improvement', 'rereview'):
         latest = _latest_improvements(history).get(name if kind == 'improvement' else f'rereview-{name}', {})
@@ -832,7 +748,7 @@ def _resolution(history, key, now, row=None):
         return 'done' if latest.get('status') in ('skipped', 'rejected') else 'carried' if _gone(history).get(name, {}).get('merged') else 'withdrawn'
     if kind == 'release':
         reading = name.startswith(READING)
-        row = _read(history / 'releases' / (f'{name.removeprefix(READING)}.json' if reading else f'{name}-daily.json'), {})
+        row = read_json(history / 'releases' / (f'{name.removeprefix(READING)}.json' if reading else f'{name}-daily.json'), {})
         done = reading_state(row) == 'verified' if reading else row.get('status') == 'published' and row.get('admin_synced')
         ended = (row.get('resolution') or {}).get('status')
         # 本人が確認した原稿の1件が、公開の状態を引き継ぐことがある。
@@ -840,7 +756,7 @@ def _resolution(history, key, now, row=None):
     if kind == 'draft':
         return next((ended for identifier, ended in _merged_interviews(history).items() if (identifier or '').startswith(name)), 'withdrawn')
     if kind == 'reading':
-        row = _read(history / 'readings' / name / 'status.json', {})
+        row = read_json(history / 'readings' / name / 'status.json', {})
         if row.get('status') in DONE or name in article_queue.published_ends(article_queue.published_readings(ROOT)):
             return 'done'
         # 原稿を許可した期間はその公開の1件、回答待ちの期間は本人確認の1件、取得できなかった期間は後の編集期間が引き継ぐ。
@@ -898,11 +814,8 @@ def _resolution(history, key, now, row=None):
     return 'done' if kind == 'deploy' else 'withdrawn'
 
 
-RESOLUTIONS = {'done': '完了を確認', 'carried': '次の回へ引き継ぎ', 'partial': '一部取得・欠測あり（終了）', 'short': '取得できた分で分析済み（10件に届かず）', 'unjudged': '両AIの判断がそろわないページを残して終了', 'missed': '欠測（後から観測しない）', 'expired': '評価しないまま引き継ぐ日数を過ぎた（終了）', 'withdrawn': '根拠または対象がなくなった', **ENDED}
-
-
 def load(history):
-    saved = _read(Path(history) / 'search-cycle' / FILE, {})
+    saved = read_json(Path(history) / 'search-cycle' / FILE, {})
     return {'updated_at': saved.get('updated_at'), 'open': saved.get('open') or [], 'resolved': saved.get('resolved') or [],
             'missed': saved.get('missed') or [], 'notified': saved.get('notified') or {}, 'extra': saved.get('extra') or {}}
 

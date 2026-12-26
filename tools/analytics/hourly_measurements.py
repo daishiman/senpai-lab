@@ -15,10 +15,9 @@ from zoneinfo import ZoneInfo
 from 日次レポート import google_token
 from 週次レポート import FORM_CLICK_EVENT, PAGE_EVENTS, ga_limited, request_api
 from knowledge import form_referral_path, safe_destination
-from monitor_common import PRIVATE, write_json
+from monitor_common import JST, PRIVATE, write_json
 
 ROOT = Path(__file__).resolve().parents[2]
-JST = ZoneInfo('Asia/Tokyo')
 PACIFIC = ZoneInfo('America/Los_Angeles')
 LIMIT = 5000
 GA_REPORTS = {

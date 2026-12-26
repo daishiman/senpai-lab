@@ -1,19 +1,15 @@
-"""既存の自社AIO質問セットを定点観測し、公開ページの改善根拠を抽出する。"""
+"""過去のAI検索記録を読むための、質問と対象ページの対応と、使える記録の条件。"""
 
-import json
+import csv
 import re
-import sys
-from datetime import date, timedelta
-from pathlib import Path
-from urllib.parse import urlsplit
 
-from knowledge import ROOT, save
-from aio_quality import evaluate, coverage_for, urls_in as answer_urls, is_official as official
-from aio_quality_review import apply_recorded_review
+from knowledge import ROOT
+from monitor_common import read_json
+from aio_quality import coverage_for, urls_in as answer_urls, is_official as official
 
-sys.path.insert(0, str(ROOT / 'tools/aio'))
-from aio調査 import read_questions, BUYER_QUESTION_IDS
 
+# 依頼先を探す人の質問。地域活動などの認知の質問と分けて数える。
+BUYER_QUESTION_IDS = frozenset(f'Q{number}' for number in (*range(265, 289), *range(301, 306), 307, 308))
 
 QUESTION_ROUTES = {
     'Q101': '/services/', 'Q102': '/contact/', 'Q103': '/works/', 'Q104': '/services/workflows/',
@@ -111,30 +107,25 @@ QUESTION_ROUTES = {
     'Q308': '/',
     'Q309': '/services/workflows/',
 }
-OBSERVATION_FILE = re.compile(r'^codex-Q\d+\.json$')
 
 
 def questions(root=ROOT):
-    rows = [row for kind in ('指名', '非指名') for row in read_questions(root / 'tools/aio' / f'senpai-lab-{kind}.csv', None)]
+    rows = []
+    for kind in ('指名', '非指名'):
+        with (root / 'tools/aio' / f'senpai-lab-{kind}.csv').open(encoding='utf-8-sig', newline='') as source:
+            rows += csv.DictReader(source)
+    if not rows or any(not re.fullmatch(r'Q[0-9]{2,3}', row.get('質問ID') or '')
+                       or not (row.get('質問') or '').strip() or not (row.get('観点') or '').strip() for row in rows):
+        raise ValueError('質問の一覧の質問ID・観点・質問を確認してください')
     catalog = {row['質問ID']: row for row in rows}
     if len(rows) != len(catalog):
         raise ValueError('指名・非指名の質問IDは全体で一意にしてください')
     return catalog
 
 
-def load_json(path):
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return None
-    return record if isinstance(record, dict) else None
-
-
 def reusable(path, question=None):
     """取得成功かつ検索確認済みで、質問ID・質問文・回答が揃う記録だけを再利用する。"""
-    record = load_json(path)
-    if record is None:
-        return False
+    record = read_json(path, {})
     answer = record.get('回答')
     if coverage_for(record) != 'complete':
         return False
@@ -147,131 +138,3 @@ def reusable(path, question=None):
     if question is not None and (record.get('質問ID') != question.get('質問ID') or record.get('質問') != question.get('質問')):
         return False
     return True
-
-
-def free_name(folder, name):
-    """退避先に同じ名前があれば番号を足す。path.replace は既存のファイルを黙って上書きするため。"""
-    target = folder / name
-    count = 1
-    while target.exists():
-        target = folder / f'{Path(name).stem}-{count}{Path(name).suffix}'
-        count += 1
-    return target
-
-
-def evidence(record, question, origin, history=None):
-    if record.get('質問') != question['質問'] or record.get('質問ID') != question['質問ID'] or record.get('取得状態') != '取得成功' or record.get('検索状態') != '確認済み':
-        return None
-    answer = record.get('回答')
-    if not isinstance(answer, str) or not answer.strip():
-        return None
-    quality = evaluate(record, origin)
-    if history is not None:
-        quality = apply_recorded_review(history, quality)
-    if quality['coverage'] != 'complete':
-        return None
-    target = QUESTION_ROUTES[question['質問ID']]
-    official_urls = [url for url in answer_urls(answer) if official(url, origin)]
-    cited = any(urlsplit(url).path.rstrip('/') == target.rstrip('/') for url in official_urls)
-    return {'provider': record.get('AI'), 'question': question['質問'], 'question_id': question['質問ID'],
-            'target_cited': cited, 'official_urls': official_urls[:8], 'answer': answer[:6000], 'quality': quality,
-            **({'official_hit': bool(official_urls)} if question['質問ID'] in BUYER_QUESTION_IDS else {})}
-
-
-def candidates(history, end, origin):
-    rows = questions()
-    current_folder = history / 'aio' / end.isoformat()
-    if not same_origin_run(current_folder, origin):
-        return []
-    result = []
-    for file in sorted(current_folder.glob('codex-Q*.json')):
-        if not OBSERVATION_FILE.fullmatch(file.name):
-            continue
-        record = load_json(file)
-        if record is None:
-            continue
-        identifier = record.get('質問ID')
-        if identifier not in rows or identifier not in QUESTION_ROUTES:
-            continue
-        now = evidence(record, rows[identifier], origin, history)
-        if now is None:
-            continue
-        now['observed_on'] = end.isoformat()
-        # 直前の同一質問・同一プロバイダーの有効観測と比較する。
-        previous = None
-        for past in sorted((history / 'aio').glob(f'*/{file.name}'), reverse=True):
-            if past.parent.name >= end.isoformat() or not same_origin_run(past.parent, origin):
-                continue
-            past_record = load_json(past)
-            if past_record is None:
-                continue
-            previous = evidence(past_record, rows[identifier], origin, history)
-            if previous and previous['provider'] == now['provider']:
-                if not all(previous['quality'][key] == now['quality'][key] for key in ('model', 'instruction_version')):
-                    previous = None
-                    break
-                previous['observed_on'] = past.parent.name
-                break
-            previous = None
-        if not previous or previous['provider'] != now['provider']:
-            continue
-        if any(item['quality'].get('confounded') for item in (now, previous)):
-            continue
-        buyer = identifier in BUYER_QUESTION_IDS
-        missing_citation = (not now['official_urls'] and not previous['official_urls']) if buyer else (not now['target_cited'] and not previous['target_cited'])
-        if buyer and any(item['quality']['mention'] is True or item['quality']['candidate'] is True
-                         for item in (now, previous)):
-            missing_citation = False
-        if missing_citation or identifier == 'Q104':
-            result.append({'scope': 'aio', 'path': QUESTION_ROUTES[identifier], 'question_id': identifier,
-                           'reason': ('同じ依頼先探索で公式URLが2回連続未掲載' if buyer else '同一質問の２回の直接出典未確認') if missing_citation else '専門性の説明・事実の一致を比較',
-                           **({'purpose': 'buyer-discovery'} if buyer else {}),
-                           'observations': [previous, now]})
-    return sorted(result, key=lambda item: (item['path'] != '/services/workflows/', item['question_id'] == 'Q104', item['question_id']))
-
-
-def buyer_candidates(history, end, origin):
-    return [row for row in candidates(history, end, origin) if row['question_id'] in BUYER_QUESTION_IDS]
-
-
-def same_origin_run(folder, origin):
-    try:
-        return json.loads((folder / 'status.json').read_text()).get('origin') == origin
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
-def current_evidence(history, end, origin, question_id):
-    folder = history / 'aio' / end.isoformat()
-    file = folder / f'codex-{question_id}.json'
-    record = load_json(file) if file.is_file() else None
-    if same_origin_run(folder, origin) and record is not None and question_id in QUESTION_ROUTES:
-        return evidence(record, questions()[question_id], origin, history)
-    return None
-
-
-def editorial_priorities(history, origin, today):
-    """AIの他社回答を原稿の出典にせず、確認済みの検索質問だけを記事選定へ渡す。"""
-    from search_rounds import observations, repeated_misses, focus_rank
-    recent = [row for row in observations(history, origin, today) if row['kind'] == 'ai' and row['id'] in BUYER_QUESTION_IDS]
-    priorities = {}
-    for group in repeated_misses(recent):
-        row = group[-1]
-        priorities[row['id']] = {'question_id': row['id'], 'question': row['query'], 'target': row['path'],
-                                 'reason': '同じ媒体・同じ依頼先探索で2回続けて先頭の候補を確認できず、回答内容を再確認'}
-    if priorities:
-        return sorted(priorities.values(), key=lambda item: focus_rank(item['question_id']))[:3]
-    for folder in sorted((history / 'aio').glob('????-??-??'), reverse=True):
-        try:
-            end = date.fromisoformat(folder.name)
-        except ValueError:
-            continue
-        if not today - timedelta(days=28) <= end <= today:
-            continue
-        selected = [item for item in buyer_candidates(history, end, origin)
-                    if not any(row['id'] == item['question_id'] for row in recent)]
-        if selected:
-            selected.sort(key=lambda item: focus_rank(item['question_id']))
-            return [{'question_id': item['question_id'], 'question': item['observations'][-1]['question'], 'target': item['path'],
-                     'reason': item['reason']} for item in selected[:3]]
-    return []

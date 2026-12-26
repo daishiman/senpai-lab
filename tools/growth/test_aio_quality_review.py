@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from aio_quality import evaluate, summarize_quality
+from aio_quality import evaluate
 from aio_quality_review import apply_recorded_review, main, save_review, validate_review, review_directory
 
 
@@ -45,11 +45,6 @@ class QualityReviewTest(unittest.TestCase):
         self.assertNotIn('非公開の照合メモ', json.dumps(reviewed, ensure_ascii=False))
         changed = evaluate({**RAW, '回答': RAW['回答'] + ' 変更された事実。'}, ORIGIN)
         self.assertEqual(apply_recorded_review(self.history, changed)['accuracy'], 'unreviewed')
-        base = {'provider': RAW['AI'], 'id': RAW['質問ID'], 'query': RAW['質問'], 'date': '2026-12-21', 'slot': 13}
-        aggregate = summarize_quality([{**base, 'quality': reviewed}], [base])
-        self.assertEqual(aggregate['groups'][0]['accuracy_incorrect'], 1)
-        self.assertEqual(aggregate['groups'][0]['comparison_misaligned'], 1)
-        self.assertEqual(aggregate['source_urls'][0]['verified_observations'], 1)
 
     def test_rejects_unsupported_findings(self):
         for payload in (None, {}, {'extra': True}, {'accuracy': {'status': 'correct'}},

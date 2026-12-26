@@ -105,7 +105,7 @@ class RunDailyReviewTest(unittest.TestCase):
     def test_attempt_count_keeps_the_versions_recorded_during_the_evaluation(self):
         self.after['evaluate-11'] = [lambda: self.evaluated({'revisions': [{'revision': 'a'}]}, 'scheduler.json')]
         self.main(11)
-        saved = daily.read(daily.cycle_folder(self.history, DAY.date(), 11) / 'scheduler.json')
+        saved = daily.read_json(daily.cycle_folder(self.history, DAY.date(), 11) / 'scheduler.json')
         self.assertEqual((saved['count'], saved['revisions']), (1, [{'revision': 'a'}]))
 
     def test_busy_lock_is_not_counted_as_an_attempt(self):

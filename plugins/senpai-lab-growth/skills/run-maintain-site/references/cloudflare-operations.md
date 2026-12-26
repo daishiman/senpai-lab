@@ -23,11 +23,11 @@ Cloudflareの新機能、仕様・提供条件、料金改定を既存の日次�
 1. 変更のURL、取得日時、前回との意味のある差分を読む。新機能の名称、公開・ベータ段階、提供プラン、追加料金・無料枠・従量上限、認証・権限・既定設定、予定日・廃止日を必要範囲で確認する。新しい記述は公式仕様書と公式料金表を突き合わせる。
 2. 現在の構成と設定値を `tools/deployment/CloudflareのAI検索向け設定と検収.md`、公開HTTP、Cloudflare所有アカウントのゾーン・Pages・各機能の読み取り情報、既存監視結果に照合する。文書の古い実績を現在の観測と取り違えない。費用・設定権限・利用目的、管理やAPIの秘匿性、検索・学習・第三者統計共有は個別に判断する。
 3. 公開コンテンツや検査処理・運用規約に改善が必要なら、既存のコードと検査を再利用して変更し、相互レビューと検収を通す。Cloudflare側の変更が必要な場合も、既に許可された範囲なら適用して直後の公開検査まで行う。利用者の判断が必要な追加料金、学習方針・外部への統計共有・未付与権限、DNS・認証の変更は理由と解消条件を記録する。
-4. 対象の版・設定値・日時と、公開前の検査、本番HTTP・検索可読性・管理/APIの拒否・キャッシュ禁止・配信版の一致、次回監視・AIOの再観測を保存する。検査に失敗したら未完了のまま再評価する。期待効果と実測を分け、検索順位やAIの推薦を保証しない。
+4. 対象の版・設定値・日時と、公開前の検査、本番HTTP・検索可読性・管理/APIの拒否・キャッシュ禁止・配信版の一致、次回監視・公式集計の確認を保存する。検査に失敗したら未完了のまま再評価する。期待効果と実測を分け、検索順位やAIの推薦を保証しない。
 
 判断は `knowledge/local/cloudflare-updates/decisions/<changesと同じID>.json` に保存する。差分は過去の記録を維持する。`state` は `pending`（判断前）、`planned`（適用・検収待ち）、`defer`（条件待ち）、`disputed`（CodexとClaudeの判断が不一致、または有料・費用不明）、`not-applicable`（根拠付き対象外）、`verified`（適用・検収済み）。費用や権限が未確定ならその状態と確認手順を書く。
 
-2026年12月24日以降の判断は、CodexとClaudeがそれぞれ独立に行い、両者の結論と根拠を `reviewers` に残す（本人指示。片方のAIだけで判断しない）。未判断の差分は `tools/growth/cloudflare_review.py` が毎回の検索の後に最大8件ずつ照合し、両者とも対象外なら `not-applicable`、両者とも採用で無料なら `planned`、それ以外は `disputed` にする。`planned` は無料の範囲で適用・検収してから `verified` にする。例は以下。
+2026年12月24日以降の判断は、CodexとClaudeがそれぞれ独立に行い、両者の結論と根拠を `reviewers` に残す（本人指示。片方のAIだけで判断しない）。未判断の差分は `tools/growth/cloudflare_review.py` が毎日の確認の中で最大8件ずつ照合し、両者とも対象外なら `not-applicable`、両者とも採用で無料なら `planned`、それ以外は `disputed` にする。`planned` は無料の範囲で適用・検収してから `verified` にする。例は以下。
 
 ```json
 {
@@ -55,4 +55,4 @@ Cloudflareの新機能、仕様・提供条件、料金改定を既存の日次�
 - robots.txt・Content Signals・HTTPヘッダーの意図を揃え、公開経路を検索・AI回答に許可し、管理・受信APIの除外と実際のアクセス拒否を検収する。Crawler HintsとAgent Readinessは有効条件、診断結果、変更後再診断を確認する。
 - Markdown for AgentsとSearch for Agentsのプラン・無料枠・従量課金を取得時点の公式資料で確認する。公開サイトだけに適用し、サイトマップを索引対象として非公開経路を除外する。Search for Agentsの有料利用につながる検索リクエストは、承認済みの利用枠と条件を確認してから既存検査の `--search` を使用する。
 - `python3 tools/aio/cloudflare_aio_check.py --origin https://senpai-lab.com` と `tools/publishing/verify_deployed.py`、`tools/monitoring/public_checks.py` の既存検査を用いる。DNS切替中はPages公開先と独自ドメインを別々に確認し、正規URL・robots.txt・sitemap・Content Signals・管理/API経路の本番応答を記録する。Markdown機能を適用済みの場合は `--require-markdown` を使う。
-- 独自ドメインの公開200、noindex解除、robots.txtとサイトマップ、canonicalの整合、Google Search Consoleの所有権・サイトマップ・URL検査を確認する。`tools/aio/senpai-lab-検索語.csv` と指名/非指名の既存CSVの固定質問を使い、検索語・表示ページ・公式URLの露出・未確認を日時とともに記録する。定点観測は `tools/aio/使い方.md` と `tools/growth/aio_observations.py` に従い、無料検索の確認とAIによる観測、検索登録状況を区別する。
+- 独自ドメインの公開200、noindex解除、robots.txtとサイトマップ、canonicalの整合、Google Search Consoleの所有権・サイトマップ・URL検査を確認する。検索語ごとの表示とページはSearch Consoleで確かめ、検索登録の状況と区別する。
