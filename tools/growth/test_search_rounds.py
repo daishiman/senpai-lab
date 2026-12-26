@@ -178,6 +178,17 @@ class SearchRoundsTest(unittest.TestCase):
         write_json(before / 'gemini-web-Q305.json', record(None))
         self.assertTrue(r.observed_ai_record(before / 'gemini-web-Q305.json', row))
 
+    def test_archived_search_keeps_its_date_and_absent_words_after_a_week(self):
+        stopped = r.SCREEN_SEARCH_STOP.date()
+        where = self.save_round(stopped, 7, web_provider_queries={'bing': ['S135', 'S203']})
+        self.put_web(where, 'bing', 'S135', [{'url': 'https://other.example/', 'title': '他社'}], context=neutral_context('bing'))
+        later = date(2027, 2, 1)
+        report = r.summarize(self.history, ORIGIN, later)
+        self.assertEqual(report['date'], later.isoformat())
+        self.assertEqual(report['review_hours'], [7])
+        latest = next(row for row in report['current_results'] if row['group'] == 'bing')
+        self.assertEqual((latest['date'], latest['absent']), (stopped.isoformat(), [self.web['S135']['検索語']]))
+
     def test_history_is_continued_only_for_providers_whose_login_state_did_not_change(self):
         old, new = date(2026, 12, 24), date(2026, 12, 25)
         self.assertNotIn(r.SIGNED_OUT_VERSION, version(old))

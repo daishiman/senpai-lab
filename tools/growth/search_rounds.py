@@ -23,7 +23,7 @@ from knowledge import ROOT
 from monitor_common import PRIVATE, read_json
 from owner_interview import fingerprint
 from ai_review import included_allowance, subscription_env
-from operating_schedule import TOKYO_SEARCH_START, review_hours, review_minute
+from operating_schedule import SCREEN_SEARCH_STOP, TOKYO_SEARCH_START, review_hours, review_minute
 
 
 def web_catalog(root=ROOT):
@@ -477,12 +477,14 @@ def results_version(rows):
 
 def summarize(history, origin, day, root=ROOT):
     """管理画面と改善の判断に渡す1日分のまとめ。自動検索の記録は、回ごとの集計と、媒体ごとの最後の結果だけにする。"""
+    # 過去の順位表は検索停止日で固定する。毎朝の公式集計・評価日だけが先へ進む。
+    last_search = min(day, SCREEN_SEARCH_STOP.date())
     recorded = {}
-    for row in observations(history, origin, day, root, include_partial=True, recorded=True):
+    for row in observations(history, origin, last_search, root, include_partial=True, recorded=True):
         recorded.setdefault((row['date'], row['slot']), []).append(row)
-    rows = list(observations(history, origin, day, root))
+    rows = list(observations(history, origin, last_search, root))
     runs = []
-    for _, status in round_records(history, origin, day):
+    for _, status in round_records(history, origin, last_search):
         matching = [row for row in rows if row['date'] == status['date'] and row['slot'] == status['slot']]
         results = []
         web_plan_by_provider = status.get('web_provider_queries', {mode: status.get('web_queries', []) for mode in ('web', 'google')})
@@ -512,7 +514,7 @@ def summarize(history, origin, day, root=ROOT):
             'search_practices': search_practices.summary(history),
             'runs': runs, 'round_evaluations': round_reports.build(history, day, runs, round_rows, rank=observed_rank),
             'signed_out_since': SIGNED_OUT_START.isoformat(),
-            'current_results': round_reports.current(day, current_runs, [row for row in rows if comparable(row, day)], rank=observed_rank)}
+            'current_results': round_reports.current(last_search, current_runs, [row for row in rows if comparable(row, last_search)], rank=observed_rank)}
 
 
 def null_unobserved_ga4_metrics(ga4):

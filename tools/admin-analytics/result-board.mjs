@@ -101,8 +101,46 @@ export function resultBoard(cycle, groups) {
     <p class="muted">${places ? '東京は端末の位置を東京に指定した検索、明石は場所を指定しない検索です。' : ''}${cycle.signed_out_since ? `${Number(cycle.signed_out_since.slice(5, 7))}月${Number(cycle.signed_out_since.slice(8, 10))}日からは、Google検索・Google AIモード・Bingはログインしていない状態、ChatGPT・Gemini・Claude・Grokは仕事用アカウントの新しい会話で行いました。` : ''}1回の結果は揺れるため、1回の増減だけで良し悪しを決めません。</p>`;
 }
 
-// 検索語（質問）ごとの結果。どれか1つでも出たものを先に見せ、どこにも出なかったものは畳む。
-export function resultTable(cycle, groups, { title, item, labels = {} }) {
+// 検索した場所ではなく語句の先頭で分類。市・県の表記だけをまとめ、原文はそのまま残す。
+const REGIONS = ['明石', '兵庫', '神戸', '姫路', '加古川', '播磨', '西宮', '尼崎', '大阪', '京都', '東京', '関西', '全国'];
+export function regionalGroups(rows, textOf) {
+  const grouped = new Map();
+  for (const row of rows) {
+    const text = textOf(row).normalize('NFKC').trim();
+    const region = REGIONS.find(place => text.startsWith(place)) ?? 'その他の検索語';
+    if (!grouped.has(region)) grouped.set(region, []);
+    grouped.get(region).push(row);
+  }
+  return [...REGIONS, 'その他の検索語'].filter(name => grouped.has(name)).map(name => [name, grouped.get(name)]);
+}
+
+function regionalRanks(entries, sources, columns, title) {
+  const regions = regionalGroups(entries, ([term]) => term);
+  const totals = regions.map(([region, terms]) => [region, ...sources.map((_, index) => {
+    const checked = terms.filter(([, results]) => results[index] !== undefined);
+    if (!checked.length) return '未確認';
+    const shown = checked.filter(([, results]) => results[index] !== false).length;
+    return `${shown}/${checked.length}語（${Math.round(shown / checked.length * 100)}%）`;
+  })]);
+  const comparison = dataTable(['検索語の地域', ...columns], totals, { caption: '地域別に公式サイトが表示された検索語の割合', text: [1, 2, 3] });
+  const groups = regions.map(([region, terms]) => {
+    const best = entry => Math.min(...Object.values(entry).filter(finite), Object.values(entry).includes(true) ? 999 : 1000);
+    const ordered = terms.sort(([, a], [, b]) => best(a) - best(b));
+    const status = value => value === undefined ? '未確認' : value === false ? '表示なし' : value === true ? '表示あり（順位不明）' : `${value}位`;
+    const rows = ordered.map(([term, results]) => [term, ...sources.map((_, index) => status(results[index]))]);
+    const hits = terms.filter(([, values]) => Object.values(values).some(value => value !== false)).length;
+    return `<section class="region-terms"><h4>${escape(region)}（${number(terms.length)}語）</h4>
+      <p>いずれかで表示あり ${number(hits)}語・確認した範囲で表示なし ${number(terms.length - hits)}語</p>
+      ${dataTable(['検索語', ...columns], rows, { caption: region + 'の検索語と掲載順位', text: [1, 2, 3], stacked: true })}</section>`;
+  });
+  return `<h3>${escape(title)}</h3>
+    <p class="muted">地域は検索語の先頭から判定します。「兵庫県」は「兵庫」に含めます。列の地名は検索した場所です。</p>
+    <p>表示された語数 ÷ 確認できた語数。確認できなかった語を分母から外しています。実際に自社が表示された回数はSearch Consoleで確認できます。</p>
+    ${comparison}<p class="muted">「表示なし」はその時の調査範囲で公式サイトが出なかった場合、「未確認」はその語の調査記録を取得できなかった場合です。</p>${groups.join('')}`;
+}
+
+// 画面検索を止めた時点の順位と、AIへの質問の結果。
+export function resultTable(cycle, groups, { title, item, labels = {}, regional = false }) {
   const rows = pick(cycle, groups).filter(row => row.observed > 0);
   if (!rows.length) return '';
   const texts = new Map();
@@ -110,16 +148,21 @@ export function resultTable(cycle, groups, { title, item, labels = {} }) {
     for (const found of list(row.found)) texts.set(found.text, { ...texts.get(found.text), [index]: found.rank ?? true });
     for (const text of list(row.absent)) texts.set(text, { ...texts.get(text), [index]: false });
   });
+  const columns = rows.map(row => labels[row.group] ?? providerName(row.group));
+  if (regional) return regionalRanks([...texts], rows, columns, title);
   const cell = value => value === undefined ? '未確認' : value === false ? 'なし' : value === true ? 'あり' : `${value}位`;
   const hits = entry => Object.values(entry).filter(value => value !== false);
   const best = entry => Math.min(...hits(entry).map(value => finite(value) ? value : 999));
   const shown = [...texts].filter(([, entry]) => hits(entry).length).sort(([, a], [, b]) => best(a) - best(b) || hits(b).length - hits(a).length);
   const none = [...texts].filter(([, entry]) => !hits(entry).length).map(([text]) => text);
-  const table = dataTable([item, ...rows.map(row => labels[row.group] ?? providerName(row.group))], shown.map(([text, entry]) => [text, ...rows.map((_, index) => cell(entry[index]))]), { caption: title, empty: `公式サイトが出た${item}はありません。` });
+  const table = dataTable([item, ...columns], shown.map(([text, entry]) => [text, ...rows.map((_, index) => cell(entry[index]))]), { caption: title, empty: `公式サイトが出た${item}はありません。` });
   return `<h3>${escape(title)}</h3>${table}${none.length ? fold(`確認した範囲で公式サイトが出なかった${item}（${number(none.length)}件）`, `<ul class="fact-points">${none.map(text => `<li>${escape(text)}</li>`).join('')}</ul>`) : ''}`;
 }
 
 export const resultStyles = `
+.region-terms{border-top:1px solid var(--border);padding-top:.75rem;margin-top:1.5rem}
+.region-terms h4{font-size:1.1rem;margin:0}
+.region-terms p{margin:.45rem 0 .8rem;color:var(--muted)}
 .result-cards{list-style:none;margin:14px 0 10px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
 .result-card{min-width:0;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);display:grid;gap:6px;align-content:start}
 .admin-workspace .result-card h3{margin:0;font-size:1rem}.result-card p{margin:0}
