@@ -1,11 +1,14 @@
-"""1日1回、検索・AIの回答でよく表示される事業者の上位10ページを読み、自社HPに反映する点を両AIで決めて改善へ渡す。
+"""他社の公開ページを読み、自社HPに反映する点を両AIで決めて改善へ渡す。
+
+読むのは、本人が選んだページ（reference_pages）。選んだページがない日は、反映待ちの点が載ったかだけを確かめて終える。
+画面の自動検索を行っていた2026-12-26までは、検索・AIの回答でよく表示される事業者の上位10ページを1日1回読んでいた。
 
 反映する点は、提案したAIとは別のAIも自社に合うと判断し、引用した裏付けが自社の公開文に実在するものだけ。
 決めた点は、HPに載ったことを確かめるか、見送りの理由が決まるまで残す。
 10件に届かない日は件数と理由を残して未完了とし、次の回で足りない分だけを読む。
 両AIの引用を原文で確かめられないページは、読めた件数とは分けて数え、次の回で保存した写しから1回だけ分析し直す。
 """
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import re
@@ -14,6 +17,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 import ranking_pages
+import reference_pages
 import site_text
 from competitor_review import LABELS, REVIEWERS, STRING, answers_by, own_text, plain, quoted, read, shape, store
 from page_structure import fetch_page
@@ -41,7 +45,7 @@ EDITORIAL, REREVIEW = 'editorial', 'rereview'
 DECIDED = (SCOPE, EDITORIAL, REREVIEW)
 # サイト側が取得を認めていないという理由。待っても読めないため、回避せずこの理由で確定する。
 REFUSED = re.compile(r'robots\.txtで取得が認められていません|HTTP (?:401|403|451) ')
-POINT_RULE = ('検索・AIの回答でよく表示される上位10ページを今日までに読み、CodexとClaude Codeの両方が自社に合うと判断した反映点。'
+POINT_RULE = ('検索・AIの回答でよく表示されたページか、本人が選んだページを今日までに読み、CodexとClaude Codeの両方が自社に合うと判断した反映点。'
               'fieldが示す場所（description＝検索用の説明文、intro＝冒頭の補足文、body＝body_textの文）で、evidenceにある自社の公開済みの事実だけを使って反映する。'
               '他社の文言・実績・資格・制度は写さない。1回の変更で無理なく伝わる分だけを使い、使った点のidをtop_page_pointsに入れる。'
               'AIの回答に誤解が見つからない場合も、反映点は改善の根拠になる。'
@@ -53,7 +57,7 @@ PROPOSAL_SCHEMA = shape(
     sites={'type': 'array', 'items': shape(id=STRING, strength=STRING, quote=STRING)},
     points={'type': 'array', 'items': shape(path=STRING, field={'type': 'string', 'enum': list(FIELDS)}, place=STRING, change=STRING, quote=STRING,
                                             sites={'type': 'array', 'items': STRING}, reason=STRING)})
-PROPOSAL_PROMPT = ROLE + f'''目的: 地域名入りの検索・AIの回答でよく表示される事業者のページを読み、訪問者に好まれている情報を見つけ、自社HPのどこに何を反映するとよいかを決める。
+PROPOSAL_PROMPT = ROLE + f'''目的: 地域名入りの検索・AIの回答でよく表示されたか、本人が参考に選んだ事業者のページを読み、訪問者に好まれている情報を見つけ、自社HPのどこに何を反映するとよいかを決める。
 DATA.sites は他社のページ（id、表示回数、題名・説明文・見出し・構造化データの種類、本文の先頭）。DATA.own は自社の公開ページ。DATA.past は既に決めた点・見送った点。
 - sites: 入力の全件について、訪問者が相談先を選ぶ助けになっている情報と見せ方を strength（80字以内）に、その根拠になる他社ページの短い抜粋（8〜60字、連続して一字一句そのまま）を quote に書く。
 - points: 自社HPに反映する点を最大{PROPOSALS}件。本当に合うものがなければ0件でよい。何でも取り入れることが目的ではない。
@@ -113,6 +117,11 @@ def judged(record):
     return any(not _missing_reviewers(site) for site in record.get('sites', []))
 
 
+def settled(record):
+    """見送りを確定してよい日か。本人が選んだページを読む日は、選んだページがないことも含めて、終えていれば足りる。"""
+    return judged(record) or 'requested' in record and finished(record)
+
+
 def unjudged(record):
     """読めたが、両AIの有効な判断がそろっていないページ。判断の件数を数えていない過去の記録は、そろったものとして読む。"""
     return [site for site in record['sites'] if _missing_reviewers(site)] if 'judged' in (record.get('counts') or {}) else []
@@ -129,12 +138,14 @@ def doubt(record):
 
 def short(record):
     """取得できた分は分析したが、補う候補も尽きて10件に届いていない日か。"""
-    return 'complete' in record and 0 < len(record['sites']) < SITES
+    return 'complete' in record and 'requested' not in record and 0 < len(record['sites']) < SITES
 
 
 def enough(record):
-    """10件を読んだか、読めた分があり、届かない分をすべてサイト側の拒否で説明できるか。"""
+    """10件を読んだか、読めた分があり、届かない分をすべてサイト側の拒否で説明できるか。本人が選んだページは、その件数で判定する。"""
     count, unread = len(record['sites']), record['unread']
+    if 'requested' in record:
+        return count + sum(bool(REFUSED.search(row['reason'])) for row in unread) >= record['requested']
     return count >= SITES or count > 0 and all(REFUSED.search(row['reason']) for row in unread) and count + len(unread) >= SITES
 
 
@@ -149,10 +160,12 @@ def shortage(record):
     """10件に届いていないときの件数と理由。"""
     if not record or len(record.get('sites', [])) >= SITES or 'complete' not in record:
         return ''
+    if 'requested' in record and enough(record):
+        return ''
     count, reasons = counts(record), list(dict.fromkeys(row['reason'] for row in record['unread']))
     refused = f'（うちサイト側の拒否{count["refused"]}件）' if count['refused'] else ''
-    return (f'{SITES}件のうち{count["read"]}件を読んだ。' + (f'読めなかった{len(record["unread"])}件{refused}の理由: {"、".join(reasons)}。' if reasons else '')
-            + '次に読む候補になる事業者のページが足りない')
+    return (f'{record.get("requested", SITES)}件のうち{count["read"]}件を読んだ。' + (f'読めなかった{len(record["unread"])}件{refused}の理由: {"、".join(reasons)}。' if reasons else '')
+            + ('開けなかったページは、次の確認でもう一度読む' if 'requested' in record else '次に読む候補になる事業者のページが足りない'))
 
 
 def outcomes(history):
@@ -241,7 +254,9 @@ def company(url):
 
 
 def shortlist(history, candidates, done=()):
-    """事業者のページを表示回数の多い順に並べる。同じ会社の複数ページで枠が埋まらないよう、1社1ページにする。"""
+    """事業者のページを表示回数の多い順に並べる。同じ会社の複数ページで枠が埋まらないよう、1社1ページにする。本人が選んだページは、登録した順にすべて使う。"""
+    yield from (row for row in candidates if row.get('reference') and row['url'] not in done)
+    candidates = [row for row in candidates if not row.get('reference')]
     known, seen = read(ranking_pages.folder(history) / 'pages.json', {}), {company(url) for url in done}
     for row in sorted(candidates, key=lambda row: (-row['observations'], row['url'])):
         host = company(row['url'])
@@ -264,7 +279,7 @@ def read_sites(history, candidates, fetch, saved):
             unread.append({'url': row['url'], 'reason': str(error)[:120]})
             continue
         outline = page['outline'] or {}
-        sites.append({'id': f's{len(done) + len(sites) + 1}', 'url': row['url'], 'observations': row['observations'],
+        sites.append({'id': f's{len(done) + len(sites) + 1}', 'url': row['url'], 'observations': row['observations'], **({'reference': True} if row.get('reference') else {}),
                       **{key: outline.get(key) for key in ('title', 'description', 'schema_types')},
                       'headings': [item['text'] for item in outline.get('headings', [])][:30], 'text': redact(page['text'][:SITE_TEXT]),
                       **({'substitute': True} if rank > SITES else {})})
@@ -365,8 +380,16 @@ def recheck(waiting, answers, own):
     return result
 
 
-def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
-    """その日の分析を最後まで行い、結果を残す。同じ日に終わっていれば何もしない。途中で失敗した日、10件に届かない日、両AIの判断がそろわない日は次の回に続ける。"""
+def chosen(history, day):
+    """本人が選び、前の日までにまだ読んでいないページ。"""
+    return reference_pages.waiting(history, day, records(history, day - timedelta(days=1)))[:SITES]
+
+
+def review(history, now, candidates, pages, allowed, judge, *, fetch=None, requested=None):
+    """その日の分析を最後まで行い、結果を残す。同じ日に終わっていれば何もしない。途中で失敗した日、10件に届かない日、両AIの判断がそろわない日は次の回に続ける。
+
+    requested は、本人が選んだページを読む日の件数。0件なら他社のページは読まず、反映待ちの点だけを確かめる。
+    """
     day = now.date()
     saved = on(history, day)
     if finished(saved):
@@ -378,6 +401,7 @@ def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
             return saved
     before = {'sites': saved.get('sites', []), 'points': saved.get('points', []), 'checked': saved.get('checked', {})}
     where = copies / f'from-{len(before["sites"]) + 1}' if before['sites'] else copies
+    target_count = {} if requested is None else {'requested': requested}
     allowed = [target for target in allowed if target in pages]
     own = own_material(history, day, pages)
     body = editable(pages)
@@ -386,7 +410,7 @@ def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
     known = points(history, day)
     past = [{key: row[key] for key in ('path', 'change', 'state')}
             for row in [row for record in records(history, day) for row in record['points'] if row['state'] in ('unfit', 'disputed')][-PAST:] + known[-PAST:]]
-    draft = read(where / 'draft.json', {})
+    draft = {'read_at': now.isoformat(), 'sites': [], 'unread': [], 'points': []} if requested == 0 else read(where / 'draft.json', {})
     if not draft:
         if fetch is None:
             permitted = robots_checker()
@@ -394,7 +418,7 @@ def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
         sites, unread = read_sites(history, candidates, fetch, saved)
         if not sites:
             # 新しく読めたページがなければAIを動かさず、件数と理由だけを残す。
-            return keep(history, day, {'read_at': now.isoformat(), 'analyzed_at': now.isoformat(), **saved, **before, 'unread': unread})
+            return keep(history, day, {'read_at': now.isoformat(), 'analyzed_at': now.isoformat(), **saved, **before, **target_count, 'unread': unread})
         known_ids = {site['id'] for site in sites}
         store(copies / 'pages.json', [*(site for site in read(copies / 'pages.json', []) if site['id'] not in known_ids), *sites])
         answers = judge(where / 'propose', PROPOSAL_PROMPT + json.dumps({
@@ -413,7 +437,7 @@ def review(history, now, candidates, pages, allowed, judge, *, fetch=None):
             'open': [{key: point[key] for key in ('id', 'path', 'field', 'change')} for point in waiting], 'own': shown}, ensure_ascii=False), REVIEW_SCHEMA)
         rows = decide(rows, answers, own, [point['id'] for point in waiting])
         checked = recheck(waiting, answers, own)
-    return keep(history, day, {'analyzed_at': now.isoformat(), **draft, 'sites': [*before['sites'], *draft['sites']],
+    return keep(history, day, {'analyzed_at': now.isoformat(), **target_count, **draft, 'sites': [*before['sites'], *draft['sites']],
                                'points': [*before['points'], *rows], 'checked': {**before['checked'], **checked}})
 
 

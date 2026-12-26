@@ -18,7 +18,7 @@ from operating_schedule import COLLECT_TIME, READINGS_TIME
 from run import acquire
 
 # 定期ジョブが専用コピーから起動するプログラム。
-ENTRIES = ('tools/publishing/run-search-slot.py', 'tools/publishing/run-weekly-scheduled.py', 'plugins/senpai-lab-growth/scripts/run.py')
+ENTRIES = ('tools/publishing/run-daily-review.py', 'tools/publishing/run-weekly-scheduled.py', 'plugins/senpai-lab-growth/scripts/run.py')
 
 
 def at(time):

@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import atomic_write, write_json
 from analytics_history import record_file, upsert_analysis, upsert_daily
 from visitor_profile import retain_measurement, profile_record
-from measurement_policy import ga4_comparison_start
+from measurement_policy import ga4_comparison_start, search_comparison_start
 
 
 def save(path, value):
@@ -221,7 +221,7 @@ def period(end, origin, scope, collection=None):
     """終了日を含む７日分。行制限・未取得の日を数値のゼロに変換しない。"""
     rows = []
     missing = []
-    comparison_start = ga4_comparison_start(HISTORY, origin) if scope == 'ga4' else None
+    comparison_start = (ga4_comparison_start if scope == 'ga4' else search_comparison_start)(HISTORY, origin)
     for offset in range(6, -1, -1):
         day = end - timedelta(days=offset)
         if comparison_start and day < comparison_start:
@@ -511,6 +511,10 @@ def analyze(origin, end, ga_end=None):
                 result['scopes'][scope]['comparison_start'] = comparison_start.isoformat()
                 if reference := excluded_ga_reference(origin, comparison_start, measured_since):
                     result['scopes'][scope]['excluded_reference'] = reference
+        elif comparison_start := search_comparison_start(HISTORY, origin):
+            # 自動検索の表示が混ざった日は、取得漏れではなく比較の対象外として区別する。
+            result['scopes'][scope].update(comparison_start=comparison_start.isoformat(), collection={'excluded_days': collection.get('excluded_days', [])},
+                                           previous_collection={'excluded_days': previous_collection.get('excluded_days', [])})
         if missing or previous_missing or scope == 'queries':
             continue
         if scope == 'ga4':

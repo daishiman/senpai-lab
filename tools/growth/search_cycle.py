@@ -13,7 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
-from operating_schedule import search_hours, cycle_key, cycle_folder
+from operating_schedule import cycle_folder, cycle_key, review_hours, search_hours
 
 from knowledge import save
 from monitor_common import JST, write_json
@@ -25,10 +25,12 @@ from search_visibility import summary as visibility_summary
 import brand_service_review
 import connection_state
 import external_profiles
+import official_signals
 import open_items
 from owner_interview import fingerprint
 import daily_top_pages
 import ranking_pages
+import reference_pages
 import search_practices
 from search_practices import snapshot as practice_snapshot
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'publishing'))
@@ -125,6 +127,7 @@ def review_external_sources(root, history, origin, now, slot, config):
     """他社の原文とCloudflare公式更新を両AIで照合する。失敗は次の回に残し、計測と公開を止めない。"""
     from cloudflare_review import review_changes
     from competitor_review import review_round
+    from insights import IMPROVABLE_PATHS, collection_due
     try:
         # 記載の有無だけを確かめるため、AIの利用枠がない回でも続ける。
         items = external_profiles.check(root, history, origin, now)['items']
@@ -136,11 +139,20 @@ def review_external_sources(root, history, origin, now, slot, config):
     pages = cache(lambda: publication_pages(origin))
     try:
         # タグ・見出し・構造化データの比較はAIを使わないため、利用枠がない回でも続ける。
-        found = ranking_pages.review(history, origin, now, cycle().get('competitor_candidates', []), pages())
+        searching = not open_items.screen_search_stopped(now)
+        ranked = ranking_pages.ranked_candidates(history, cycle().get('competitor_candidates', []), searching)
+        found = ranking_pages.review(history, origin, now, ranked, pages(), refetch=searching)
         print(f'上位ページの構造: 今回 {found["inspected_now"]}件・確認済み {found["inspected_total"]}件・未確認 {found["waiting"]}件・'
               f'反映の候補 {sum(row["state"] == "candidate" for row in found["traits"])}件', flush=True)
     except PUBLICATION_ERRORS as error:
         print(f'上位ページの構造: 確認できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
+    try:
+        # 保存済みの集計と公開文だけで選ぶため、AIの利用枠がない回でも続ける。失敗した日は直近の候補を使う。
+        found = official_signals.refresh(history, origin, now.date(), collection_due(now)['search'], pages(),
+                                         [path for path in pages() if IMPROVABLE_PATHS.fullmatch(path)], reference_pages.load(history), root)
+        print(f'公式データからの改善候補: {len(found["signals"])}件（検索の集計 {found["days"]}日分）', flush=True)
+    except PUBLICATION_ERRORS as error:
+        print(f'公式データからの改善候補: 作れず、直近の候補を使います（{type(error).__name__}）', file=sys.stderr, flush=True)
     try:
         # 増えた文の有無だけを確かめるため、AIの利用枠がない回でも続ける。
         found = search_practices.refresh(history, now)
@@ -148,7 +160,7 @@ def review_external_sources(root, history, origin, now, slot, config):
     except PUBLICATION_ERRORS as error:
         print(f'検索技術の情報源: 確認できず、次の回に続けます（{type(error).__name__}）', file=sys.stderr, flush=True)
     if not both_ready(config):
-        print('上位10ページの分析と、他社の原文・Cloudflare公式更新・検索技術の更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
+        print('参考にする他社ページの分析と、他社の原文・Cloudflare公式更新・検索技術の更新の照合は、両方のAIの利用枠を確認できた回に続けます。', flush=True)
         return
     label = f'{slot:02d}'
     judge = lambda where, prompt, schema: both_ai_json(where, prompt, schema, config)
@@ -166,7 +178,10 @@ def review_external_sources(root, history, origin, now, slot, config):
         return f'判断 {len(found)}件・合う {sum(row["state"] == "fit" for row in found.values())}件'
 
     def top_pages():
-        found = daily_top_pages.review(history, now, cycle().get('competitor_candidates', []), pages(), ranking_pages.own_paths(pages()), judge)
+        # 画面の自動検索がない日は、本人が選んだページだけを読む。
+        chosen = daily_top_pages.chosen(history, now.date()) if open_items.screen_search_stopped(now) else None
+        found = daily_top_pages.review(history, now, cycle().get('competitor_candidates', []) if chosen is None else chosen, pages(),
+                                       ranking_pages.own_paths(pages()), judge, requested=None if chosen is None else len(chosen))
         return (f'{len(found["sites"])}件を読み、両AIが合うと判断した反映点 {sum(row["state"] == "fit" for row in found["points"])}件・'
                 f'未反映 {len(daily_top_pages.open_points(history, now.date()))}件。{daily_top_pages.shortage(found)}')
 
@@ -175,8 +190,10 @@ def review_external_sources(root, history, origin, now, slot, config):
                                         {path: page['title'] for path, page in pages().items()})
         return f'判断 {found["judged"]}件・採用 {found["adopted"]}件・未判断 {found["waiting"]}件'
 
-    for title, action in (('今日の上位10ページ', top_pages), ('自社に合う差', fit), ('他社の原文', competitors), ('Cloudflare公式更新', cloudflare),
-                          ('検索技術の更新', practices)):
+    # 他社の原文は、画面の自動検索で見つけたページを読む処理。自動検索を行わない日は、本人が選んだページ（top_pages）だけを読む。
+    actions = (('参考にする他社ページ', top_pages), ('自社に合う差', fit), *(() if open_items.screen_search_stopped(now) else (('他社の原文', competitors),)),
+               ('Cloudflare公式更新', cloudflare), ('検索技術の更新', practices))
+    for title, action in actions:
         try:
             print(f'{title}: {action()}', flush=True)
         except PUBLICATION_ERRORS as error:
@@ -756,10 +773,10 @@ def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_
     # 施策判断の証跡は非公開。公開文章生成には公開済みの根拠だけを渡す。rounds は、判断の入力に使った回。
     payload = {'origin': origin, 'date': day.isoformat(), 'started_at': now.isoformat(),
                'rounds': [{k: row.get(k) for k in ('date','slot','status','detail','providers','mode','version')} for row in judged_runs],
-               'planned_rounds': len(search_hours(day)), 'search_candidates': [{k:r[k] for k in ('path','scope','question_id','reason','combined')} for r in signals],
+               'planned_rounds': len(review_hours(day)), 'search_candidates': [{k:r[k] for k in ('path','scope','question_id','reason','combined')} for r in signals],
                'analytics_candidates': analysis.get('opportunities', []),
                'metrics': aggregate_metrics(analysis, '/'),
-               'detail': '定点検索・検索実績・閲覧・相談導線を同時に評価', 'status': 'running', 'slot': slot, 'cycle_id': identifier,
+               'detail': '検索実績・閲覧・相談導線を同時に評価', 'status': 'running', 'slot': slot, 'cycle_id': identifier,
                'location_comparison': [row for row in observed.get('location_comparisons', []) if row['slot'] == slot]}
     if editorial is not None:
         payload['editorial'] = {key: editorial[key] for key in ('status', 'detail') if key in editorial}
@@ -869,7 +886,7 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
     if command == 'search-round':
         status = round_capture(root, history, private, origin, now, hour=slot, retry_missing=retry_missing, transient_only=transient_only)
         if status is None:
-            print('この時間帯は定点・追加検索の対象外です。')
+            print('画面の自動検索は停止しています。')
             return 0
         # 発信の取得・編集判断・指名回答の評価は search-improve が行う。ここでは観測と計測だけを進める。
         measurement_code = refresh_search(root, history, private, origin, now) if status.get('mode') != 'supplemental' else 0
@@ -877,7 +894,8 @@ def run_cycle(root, history, private, origin, now, command, *, prepare_only=Fals
         _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
         return int(status['status'] != 'ok' or measurement_code != 0 or synchronized is False)
     observation = read(history / 'aio/intraday' / now.date().isoformat() / f'{slot:02d}' / 'status.json', {}) or {}
-    if observation.get('status') not in ('ok', 'partial'):
+    # 画面の自動検索がない日は、Search Console・GA4の集計だけで判断を進める。
+    if slot in search_hours(now.date()) and observation.get('status') not in open_items.OBSERVED:
         print('当回の観測が完了していないため評価を保留')
         return 1
     # 最新発信の取得は計測欠損の影響を受けない。既存SEO更新と別の非公開編集記録を作る。

@@ -22,7 +22,7 @@ import article_queue
 import site_text
 from connection_state import moment
 from open_items import WORKSPACE_FILES, latest_sync, record_sync
-from operating_schedule import SEARCH_HOURS, WORK_LIMIT, cycle_key, cycle_folder, lock_wait_seconds
+from operating_schedule import CYCLE_HOURS, WORK_LIMIT, cycle_key, cycle_folder, lock_wait_seconds
 from owner_interview import fingerprint
 from publish_data import own_write, restore_interrupted, workspace_name
 from release import (CHECK_LIMIT, DAILY_FILES, HAND_MERGE, MANUAL_MERGE, PR_BODY, PUBLIC_UPDATE, READINGS_FILE, REPO, SEO_FILE, SUPERSEDED, TITLES, approval_of, daily_file,
@@ -46,7 +46,7 @@ def temporary(error):
     return isinstance(error, (OSError, subprocess.SubprocessError))
 
 
-# CI・本番を待つ秒数の下限。評価の前と次の定点の直前は、済んでいるかだけを確かめる。
+# CI・本番を待つ秒数の下限。評価の前は、済んでいるかだけを確かめる。
 GLANCE = 60
 
 
@@ -748,7 +748,7 @@ def main():
     cli.add_argument('--daily', action='store_true', help='日次検索改善の公開を実行する。次の3つから1つを選ぶ')
     step = cli.add_mutually_exclusive_group()
     step.add_argument('--prepare', action='store_true', help='作業場所を整え、最新のmainへそろえる')
-    step.add_argument('--slot', type=int, choices=SEARCH_HOURS, help='その回の結果を評価し、採用案を送信する')
+    step.add_argument('--slot', type=int, choices=CYCLE_HOURS, help='その回の結果を評価し、採用案を送信する')
     step.add_argument('--recover-only', action='store_true', help='送信した公開のCI・本番の確認を続ける')
     args = cli.parse_args()
     if args.daily != (args.prepare or args.recover_only or args.slot is not None):

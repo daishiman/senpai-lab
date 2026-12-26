@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import connection_state
 import open_items
@@ -673,6 +674,10 @@ class OpenItemsTest(unittest.TestCase):
         self.assertEqual(self.resolution('workspace:daily-site'), 'done')
 
     def test_rounds_missed_while_the_mac_was_stopped_are_counted_from_the_last_ledger(self):
+        # 画面の自動検索を続けていた場合の数え方を、止める前の日程に戻して確かめる。
+        for name in ('search_hours', 'review_hours'):
+            self.enterContext(patch.object(open_items, name, return_value=(7, 13, 19)))
+        self.enterContext(patch.object(open_items, 'SCREEN_SEARCH_STOP', datetime.max))
         now = datetime(2027, 1, 20, 9, tzinfo=JST)
         def missed(stopped):
             saved = {} if stopped is None else {'updated_at': (now - timedelta(days=stopped)).isoformat()}
@@ -690,6 +695,46 @@ class OpenItemsTest(unittest.TestCase):
         put(self.history / 'search-cycle' / open_items.FILE, {'updated_at': (now - timedelta(days=5)).isoformat()})
         self.assertEqual({key for key in self.open(now) if key.split(':')[0] in ('round', 'evaluation')}, {'round:2027-01-20-07'})
         self.assertNotIn(('2027-01-15', 7), {(row['date'], row['slot']) for row in open_items.load(self.history)['missed']})
+
+    def test_after_the_search_stopped_only_the_latest_daily_review_stays_open(self):
+        self.connection()
+        put(self.history / 'aio/intraday/2026-12-26/13/status.json', {'status': 'partial', 'finished_at': 'x', 'missing': {'bing': ['S1']}})
+        put(self.history / 'search-cycle/2026-12-26/rounds/13/status.json', {'status': 'skipped'})
+        def rows(now):
+            return {key for key in self.open(now) if key.split(':')[0] in ('round', 'evaluation', 'connection')}
+        # 最後の検索の欠測は記録に残すが、取り直しや媒体の接続の復旧は待たない。
+        self.assertEqual(rows(datetime(2026, 12, 27, 10, tzinfo=JST)), set())
+        self.assertIn(('2026-12-26', 13), {(row['date'], row['slot']) for row in open_items.load(self.history)['missed']})
+        self.assertEqual(rows(datetime(2026, 12, 27, 11, 5, tzinfo=JST)), {'evaluation:2026-12-27-11'})
+        # 前の日に結論が出なくても、次の日の確認が最新の集計で引き継ぐ。
+        self.assertEqual(rows(datetime(2026, 12, 28, 11, 5, tzinfo=JST)), {'evaluation:2026-12-28-11'})
+        self.assertEqual(self.resolution('evaluation:2026-12-27-11'), 'carried')
+        put(self.history / 'search-cycle/2026-12-28/rounds/11/status.json', {'status': 'skipped'})
+        self.assertEqual(rows(datetime(2026, 12, 28, 12, 30, tzinfo=JST)), set())
+        self.assertFalse([row for row in open_items.load(self.history)['missed'] if row['date'] > '2026-12-26'])
+
+    def test_a_review_waiting_for_the_owner_is_not_an_unfinished_automatic_job(self):
+        asked = owner_interview.request(self.history, 'daily-copy', '/services/', '確認', {'change': 'title-description'}, questions={'decision': '変えてよいですか。'})
+        now, status = datetime(2026, 12, 28, 12, 30, tzinfo=JST), self.history / 'search-cycle/2026-12-28/rounds/11/status.json'
+        for fields, owner in (({'interview_id': asked['id']}, 'wait'), ({'interview_id': 'a' * 64}, 'auto'), ({}, 'auto')):
+            with self.subTest(fields=fields):
+                put(status, {'status': 'pending', 'detail': '判断待ち', **fields})
+                self.assertEqual(self.open(now)['evaluation:2026-12-28-11']['owner'], owner)
+        put(status, {'status': 'pending', 'detail': '判断待ち', 'interview_id': asked['id']})
+        owner_interview.dismiss_request(self.history, asked['id'], '本人の取り下げ')
+        self.assertEqual(self.open(now)['evaluation:2026-12-28-11']['owner'], 'auto')
+
+    def test_a_reread_that_lost_its_turn_says_so(self):
+        import official_signals
+        from insights import recommendation_id
+        for number, (kind, reason) in enumerate((('rotation', '読み直しの順番が、ほかのページより後になった'), ('unclicked', '検索の実績が、改善の条件の対象外になった'))):
+            identifier = recommendation_id({'scope': official_signals.SCOPE, 'kind': kind, 'path': '/services/'})
+            self.assertTrue(identifier.startswith(f'{official_signals.SCOPE}-'))
+            with self.subTest(kind=kind), patch.object(official_signals, 'latest', return_value={'date': '2026-12-29'}):
+                put(self.history / f'improvements/2026-12-{27 + number}-11/status.json', {'status': 'pending', 'path': '/services/',
+                    'recommendation_id': identifier, 'recorded_at': f'2026-12-{27 + number}T11:10:00+09:00'})
+                gone = open_items.gone_candidates(self.history, 'https://example.com', date(2026, 12, 29), {}, [])
+                self.assertEqual({row['id']: row['reason'] for row in gone}[identifier], reason)
 
 
 if __name__ == '__main__':

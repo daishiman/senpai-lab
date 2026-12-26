@@ -297,6 +297,6 @@ Search ConsoleでYouTube・X・Instagram・TikTokの対象プロパティを本�
 
 集計は既存の非公開D1の `monitor_snapshots`・種別 `hourly_analytics` に圧縮して保存します。公開CIのログには取得成否と保存量だけを記録し、計測行・認証情報を公開しません。Google認証はproduction環境のSecret `SENPAI_HOURLY_GOOGLE` にGA4・Search Consoleの読み取り専用OAuthと計測先のみを格納します。既存のD1用Secretを再利用します。DB単体400MB、合計4GBの保存上限確認とGA4割当残量の確認を行い、リポジトリ非公開化時は実行を停止します。利用枠の超過やAPI障害時には有料サービスへ切り替えません。
 
-Macが起動しているときの既存の日次計測と定点検索後の改善で、`hourly_cloud_enabled` が有効なら未取得のクラウド観測を `knowledge/local/hourly-analytics/` へ取り込みます。手動取り込みは `python3 tools/analytics/hourly_remote.py --import-local`、手元だけでの検収は `python3 tools/analytics/hourly_measurements.py` を使用します。継続改善の集計には最新速報の状態と原本の場所を記録します。
+Macが起動しているときの既存の日次計測と毎日の確認で、`hourly_cloud_enabled` が有効なら未取得のクラウド観測を `knowledge/local/hourly-analytics/` へ取り込みます。手動取り込みは `python3 tools/analytics/hourly_remote.py --import-local`、手元だけでの検収は `python3 tools/analytics/hourly_measurements.py` を使用します。継続改善の集計には最新速報の状態と原本の場所を記録します。
 
 公式仕様は [GA4 Data APIの利用上限](https://developers.google.com/analytics/devguides/reporting/data/v1/quotas)、[Search Consoleの時間別API](https://developers.google.com/search/blog/2025/04/san-hourly-data)、[GitHub Actionsの標準ランナー](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)、[Cloudflare D1の無料枠](https://developers.cloudflare.com/d1/platform/pricing/) を参照します。

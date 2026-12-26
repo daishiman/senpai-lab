@@ -19,6 +19,7 @@ from search_rounds import SIGNED_IN_PROVIDERS, web_result, tokyo_location_proof,
 from aio調査 import BUYER_QUESTION_IDS, BUYER_INSTRUCTIONS
 from aio_quality import REREAD, REREAD_PROVIDERS, unresolved_link
 from monitor_common import write_json
+from operating_schedule import SCREEN_SEARCH_STOP
 from chrome_observation import run_request
 import connection_state
 
@@ -26,6 +27,7 @@ JST = ZoneInfo('Asia/Tokyo')
 AI_PROVIDERS = ('google-ai-mode', *SIGNED_IN_PROVIDERS)
 CHALLENGE_MARK = re.compile(r'/sorry/|challenge', re.I)
 LOGIN_REQUESTED = 'ログインを求められたため、検索しませんでした'
+STOPPED = '画面の自動検索は、2026-12-26の決定で停止しています'
 BRIDGE_WAIT = '検索観測の拡張機能の接続設定待ち'
 LOGIN_MARK = re.compile(r'accounts\.google\.com|/login|/signin|/auth/login', re.I)
 WEB_UI_PROVIDERS = ('google-local', 'google', 'bing')
@@ -455,8 +457,15 @@ def execute_clean_web(input_rows, provider, origin, *, headed=False, output=None
             'detail': detail or '未ログインの独立した検索結果を取得しました'}
 
 
+def search_stopped():
+    """画面の自動検索を止めたか。手で直接起動しても検索しない。"""
+    return datetime.now(JST).replace(tzinfo=None) >= SCREEN_SEARCH_STOP
+
+
 def execute(input_rows, provider, profile, origin, *, headed=False, output=None):
     """媒体ごとに決めたログイン状態の画面だけで検索する。使える画面がなければ、別の条件で取り直さず未取得として返す。"""
+    if search_stopped():
+        return {'status': 'partial', 'records': [], 'detail': STOPPED}
     bridge = profile.parent / 'chrome-observation'
     connected = (bridge / 'config.json').is_file()
     if provider in WEB_UI_PROVIDERS and connected:

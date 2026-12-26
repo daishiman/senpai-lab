@@ -16,6 +16,7 @@ from aio_quality_review import apply_recorded_review
 import brand_service_review
 import connection_state
 import daily_top_pages
+import official_signals
 import ranking_pages
 import round_reports
 import search_practices
@@ -25,7 +26,7 @@ from knowledge import ROOT, save
 from monitor_common import PRIVATE, JST, write_json
 from owner_interview import fingerprint
 from ai_review import included_allowance, subscription_env
-from operating_schedule import (SEARCH_HOURS, DAILY_HOUR, TOKYO_SEARCH_START, search_hours, search_rotation_index,
+from operating_schedule import (SCREEN_SEARCH_STOP, SEARCH_HOURS, DAILY_HOUR, TOKYO_SEARCH_START, review_hours, search_hours, search_rotation_index,
                                 web_rotation_index, google_conditions)
 
 
@@ -696,10 +697,11 @@ def settle_interrupted(history, origin, now, root=ROOT, private=PRIVATE, *, skip
 
 
 def round_capture(root, history, private, origin, now, *, hour=None, retry_missing=False, transient_only=False):
+    """画面の自動検索の唯一の入口。検索サービス・AIの規約に合わせて止めたため、停止時刻からは手動の取り直しも含めて何も検索しない。"""
     hour = slot(now) if hour is None else hour
-    if hour not in HOURS:
-        return None
     day = now.date()
+    if hour not in search_hours(day) or now.replace(tzinfo=None) >= SCREEN_SEARCH_STOP:
+        return None
     target = folder_for(history, day, hour)
     config = settings(private)
     qs, ws = questions(root), web_catalog(root)
@@ -1104,7 +1106,8 @@ def summarize(history, origin, day, root=ROOT):
     competitor_candidates = summarize_competitors(row for row in observations(history, origin, day, root, days=30)
         if (row['provider'] != 'google' or day < TOKYO_SEARCH_START or tokyo_context(row.get('search_context')))
         and (row['provider'] != 'google-local' or hyogo_local_context(row.get('search_context'))))
-    return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'google_search_city': '東京' if day >= TOKYO_SEARCH_START else None, 'google_location_conditions': ['no-override', 'simulated-device'] if day >= TOKYO_SEARCH_START else ['no-override'], 'signed_out_since': SIGNED_OUT_START.isoformat(), 'scheduled_hours': list(search_hours(day)), 'runs': runs, 'google_hours': {provider: [hour for hour in search_hours(day) if provider in google_conditions(day, hour)] for provider in ('google', 'google-local')},
+    return {'date': day.isoformat(), 'web_conditions': 'fresh-signed-out', 'google_search_city': '東京' if day >= TOKYO_SEARCH_START else None, 'google_location_conditions': ['no-override', 'simulated-device'] if day >= TOKYO_SEARCH_START else ['no-override'], 'signed_out_since': SIGNED_OUT_START.isoformat(), 'scheduled_hours': list(search_hours(day)), 'review_hours': list(review_hours(day)),
+            'search_stopped_on': SCREEN_SEARCH_STOP.date().isoformat() if day >= SCREEN_SEARCH_STOP.date() else None, 'official': official_signals.latest(history, day), 'runs': runs, 'google_hours': {provider: [hour for hour in search_hours(day) if provider in google_conditions(day, hour)] for provider in ('google', 'google-local')},
             'location_comparisons': [row for row in comparisons if row['date'] == day.isoformat()], 'location_trend': location_trend(comparisons), 'round_evaluations': round_evaluations, 'current_results': current_results,
             'plan': {'version': plan_version_for(day), 'questions': question_plan, 'web_queries': web_plan},
             'aio_quality': summarize_quality([row for row in all_rows if row['kind'] == 'ai' and current_condition(row, day)], planned_ai),
@@ -1118,7 +1121,9 @@ def summarize(history, origin, day, root=ROOT):
 
 
 def daily_candidates(history, origin, day, analysis, ready, root=ROOT):
-    """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。"""
+    """同じ質問2回以上の観測・登録済みURLから改善根拠を抽出。Web・閲覧・検索実績を照合。画面の自動検索がない日は、古い観測を根拠にしない。"""
+    if not search_hours(day):
+        return []
     observed = list(observations(history, origin, day, root, days=7))
     records = [row for row in observed
                if row['id'] in (BUYER_QUESTION_IDS if row['kind'] == 'ai' else IMPROVEMENT_WEB_IDS) and comparable(row, day)]
@@ -1261,9 +1266,12 @@ def select_improvement(candidates, signals, analysis, history=(), day=None, poin
     """相談導線の実測後退、本人指定の重点語、優先地域と証拠の一致を踏まえて採用理由を決める。
 
     同じ日に判断済みのページと、7日以内に判断済みの候補は後ろへ回す。除外はしないので、ほかに候補がなければ再び選ぶ。
-    pointed は、上位10ページの分析で両AIが合うと判断した点がまだ反映されていないページ。
+    pointed は、他社ページの分析で両AIが合うと判断した点がまだ反映されていないページ。
     """
     judged = recent_judgments(history, day) if day else []
+    # 更新の前後28日を比べている間に同じページをまた変えると、どちらの変更の効果か分からなくなる。
+    measuring = {row.get('path') for row in history if row.get('status') == 'updated'
+                 and (row.get('period_end') or '') > (day - timedelta(days=official_signals.WINDOW)).isoformat()} if day else set()
     # 1つのページの説明文は候補が違っても同じ文なので、同じ日の判断は候補ではなくページと変更種別で数える。
     def judged_today(target):
         return sum(row['period_end'] == day.isoformat() and row.get('path') == target['path']
@@ -1271,12 +1279,15 @@ def select_improvement(candidates, signals, analysis, history=(), day=None, poin
     scores = []
     for index, target in enumerate(candidates):
         path = target['path']
+        measured = target.get('source', {}).get('kind') != 'rotation'
         scopes = {row['scope'] for row in signals if row['path'] == path}
         scopes.update(row['scope'] for row in analysis.get('opportunities', []) if row['path'] == path)
         traffic = next((r for r in analysis.get('traffic', []) if r.get('path') == path), {})
         seconds = traffic.get('seconds_per_view')
         if isinstance(traffic.get('views'), (int,float)) and traffic['views'] >= 30 and isinstance(seconds, (int,float)) and seconds < 15:
             scopes.add('engagement')
+        if target['scope'] == 'official' and measured:
+            scopes.add('official')
         identifier = target.get('question_id')
         focus_id = FOCUS_BY_ID.get(identifier)
         priority = focus_rank(identifier)
@@ -1286,9 +1297,11 @@ def select_improvement(candidates, signals, analysis, history=(), day=None, poin
         repeated = (judged_today(target), sum(row['recommendation_id'] == target.get('id') for row in judged))
         # 相談導線の後退を最優先に保ち、その次に、決めたまま反映していない点のあるページを選ぶ。
         waiting_point = target['scope'] in daily_top_pages.DECIDED or path in pointed and target['scope'] != 'ga4'
-        urgent = 2 if target['scope'] == 'ga4' and not repeated[1] else int(waiting_point)
-        reason = {'basis': sorted(scopes), 'top_page_points': waiting_point, 'judged': {'page_today': repeated[0], 'candidate_recent': repeated[1]}, 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region, 'primary_goal': primary_goal,
-                  'explanation': '実際の相談導線の低下を優先し、次に、反映・見直しを決めたまま終わっていない候補を選びます。根拠のある検索改善候補は本人指定の業務効率化2語と対応AI質問を最重点にし、次いで明石・兵庫県、神戸、その他の順に、根拠の一致件数と検索意図を確認します。同じ日に判断済みのページと最近判断済みの候補は、ほかの候補の後に回します。'}
-        scores.append(((-repeated[0], urgent, -repeated[1], target['scope'] == 'ga4', primary_goal, -region_priority, len(scopes), -priority, -index), target, reason))
+        # 決着しないまま最近判断した候補は、優先を外す。残すと毎日同じ候補だけを選び、ほかのページへ進めない。
+        urgent = 0 if repeated[1] else 2 if target['scope'] == 'ga4' else int(waiting_point)
+        comparing = path in measuring and not waiting_point and target['scope'] != 'ga4'
+        reason = {'basis': sorted(scopes), 'top_page_points': waiting_point, 'comparing': comparing, 'judged': {'page_today': repeated[0], 'candidate_recent': repeated[1]}, 'metrics': aggregate_metrics(analysis, path), 'focus': focus_id, 'region': region, 'primary_goal': primary_goal,
+                  'explanation': '実際の相談導線の低下を優先し、次に、反映・見直しを決めたまま終わっていない候補を選びます。その次に、Search ConsoleとGA4の実績に根拠があるページを、根拠の一致件数の多い順に選びます。実績に根拠があるページがなければ、確認した日が古いページを読み直します。同じ日に判断済みのページ、更新前後の28日を比べている間のページ、最近判断済みの候補は、ほかの候補の後に回します。'}
+        scores.append(((-repeated[0], urgent, not comparing, -repeated[1], target['scope'] == 'ga4', measured, primary_goal, -region_priority, len(scopes), -priority, -index), target, reason))
     _, target, reason = max(scores, key=lambda row: row[0])
     return target, reason

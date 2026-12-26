@@ -754,7 +754,7 @@ class InsightsTest(unittest.TestCase):
                 aio = insights.build(ORIGIN, END, {'scopes': {}, 'opportunities': [], 'traffic': []}, configured=[],
                                      private=self.private, history=self.history, root=self.root, observation_day=END)['aio']
             self.assertEqual(aio['status'], expected)
-            self.assertEqual('移行済み' in aio['detail'], expected == 'not_applicable')
+            self.assertEqual('定点質問は行っていません' in aio['detail'], expected == 'not_applicable')
 
     def test_disabled_search_does_not_recommend_observation(self):
         write(self.root / 'site/src/data/site.json', {'mainService': 'workflows', 'services': []})
@@ -779,6 +779,11 @@ class InsightsTest(unittest.TestCase):
         cycle['runs'][0]['providers'][1]['observed']=9
         self.assertIsNone(insights.search_recovery_candidate(cycle, END))
         self.assertIsNone(insights.search_recovery_candidate({}, END))
+        # 画面の自動検索を止めた後は、未取得が残っていても取り直しを求めない。
+        cycle['runs'][0]['providers'][1]['observed']=0
+        for plan in ('new', 'newer'):
+            self.assertIsNotNone(insights.search_recovery_candidate({**cycle, 'plan': {'version': plan}}, END))
+            self.assertIsNone(insights.search_recovery_candidate({**cycle, 'plan': {'version': plan}, 'search_stopped_on': END.isoformat()}, END))
 
     def test_search_recovery_retains_prior_day_and_handles_no_old_plan(self):
         run = {'date': (END - timedelta(days=1)).isoformat(), 'slot': 19, 'status': 'partial',
@@ -992,7 +997,7 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         html = subprocess.run(['node', '--input-type=module', '-e', script], cwd=insights.ROOT, capture_output=True, text=True, timeout=60, check=True,
                               input=json.dumps(insights.improvement_history(self.history), ensure_ascii=False)).stdout
         changed, single, overlapped, observed = html.split('<article class="improvement">')[1:5]
-        for text in ('変える前の一文です。', '変えた後の一文です。', 'services.workflows.concern', '数値では比べません'):
+        for text in ('変える前の一文です。', '変えた後の一文です。', 'services.workflows.concern', '公開ページに載ったことで確かめます'):
             self.assertIn(text, changed)
         self.assertNotIn('測定予定', changed)
         self.assertNotIn('後続の更新', single)
@@ -1004,10 +1009,10 @@ process.stdout.write(adminDashboard(snapshotV2, new URLSearchParams({ view: 'imp
         def item(scope, **extra):
             return self.candidates(improvements=[{'period_end': '2026-11-15', 'status': 'updated', 'path': '/services/', 'next_evaluation': '2026-12-06', 'effect': None,
                                                   'baseline': {'scope': scope}, **extra}]).get('evaluate-2026-11-15')
-        self.assertIn('100表示', item('overall')['how'])
+        self.assertIn('100表示', item('ga4')['how'])
         self.assertIn('公開ページに載ったことを照合', item('top-page')['how'])
-        self.assertIn('同じ媒体・同じ質問', item('aio')['how'])
-        for scope in ('top-page', 'editorial', 'aio', 'web'):
+        self.assertIn('前後28日の表示とクリック', item('aio')['how'])
+        for scope in ('top-page', 'editorial', 'aio', 'web', 'overall', 'queries'):
             self.assertNotIn('100表示', item(scope)['how'])
         # 公開ページで確かめ終えた反映点とFAQの補足は、確認待ちとして出し続けない。
         for scope in insights.UNMEASURED:

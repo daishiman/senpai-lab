@@ -208,13 +208,13 @@ def main():
     visibility.add_argument('--force', action='store_true')
     measurement = sub.add_parser('measurement-refresh', help='Google計測の読み取り診断・日次取得・欠損補完・施策の再計算')
     measurement.add_argument('--sync', action='store_true', help='再計算した集計を既存の非公開管理画面へ同期する')
-    round_command = sub.add_parser('search-round', help='当日の定期検索を実行する')
+    round_command = sub.add_parser('search-round', help='画面の自動検索（2026-12-26に停止。停止後は何も検索しない）')
     round_command.add_argument('--no-sync', action='store_true')
     round_command.add_argument('--retry-missing', action='store_true', help='当回に未確認だった媒体・質問だけ再試行する')
     round_command.add_argument('--slot', type=int, help='定点の時刻。省略時は現在の時間帯')
     round_command.add_argument('--transient-only', action='store_true', help='認証・利用枠の制限を再試行せず、未取得分を補完')
-    daily_command = sub.add_parser('search-improve', help='検索の回の結果から改善を判断する')
-    daily_command.add_argument('--slot', type=int, required=True, help='評価する定点の時刻')
+    daily_command = sub.add_parser('search-improve', help='毎日の確認。集計から改善を判断する')
+    daily_command.add_argument('--slot', type=int, required=True, help='判断する回の時刻')
     daily_command.add_argument('--prepare-only', action='store_true')
     daily_command.add_argument('--no-sync', action='store_true')
     args = parser.parse_args()
@@ -232,10 +232,10 @@ def main():
     from knowledge import HISTORY, analyze, save
     from monitor_common import PRIVATE, write_json
     from monitoring_db import ingest, render, summary
-    from operating_schedule import SEARCH_HOURS, article_period, cycle_folder, lock_wait_seconds
+    from operating_schedule import CYCLE_HOURS, article_period, cycle_folder, lock_wait_seconds
     from owner_interview import awaiting_owner
-    if getattr(args, 'slot', None) not in (None, *SEARCH_HOURS):
-        parser.error(f'--slot は定点の時刻（{"・".join(map(str, SEARCH_HOURS))}）で指定してください')
+    if getattr(args, 'slot', None) not in (None, *CYCLE_HOURS):
+        parser.error(f'--slot は回の時刻（{"・".join(map(str, CYCLE_HOURS))}）で指定してください')
     started = revision(root)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import cloudflare_updates
@@ -320,7 +320,7 @@ def main():
                     failed = True
             else:
                 print(scope, '初回実行待ち')
-        for label, pattern in (('定点検索', 'aio/intraday/*/*/status.json'), ('回ごとの改善', 'search-cycle/*/rounds/*/status.json')):
+        for label, pattern in (('停止前の定点検索', 'aio/intraday/*/*/status.json'), ('回ごとの改善', 'search-cycle/*/rounds/*/status.json')):
             files = sorted(HISTORY.glob(pattern))
             if files:
                 current = read_json(files[-1]) or {}
@@ -451,7 +451,7 @@ def main():
             return 75
         return restart(root)
     if args.command in ('collect', 'weekly'):
-        # 定期実行の集計と読みものは、定点検索の処理が終わるまで待つ。
+        # 定期実行の集計と読みものは、毎日の確認の処理が終わるまで待つ。
         waits = args.command == 'collect' or args.scheduled
         try:
             lock_handle = acquire(PRIVATE, lock_wait_seconds(now) if waits else 0)
@@ -711,8 +711,8 @@ def main():
         hold_release()
     preparation = not full or not ai_enabled or bool(article_code)
     article_blocked = (stages.get('article') or {}).get('status') in BROKEN | {AWAITING_OWNER}
-    # 検索の観測とサイトの改善は、定点検索の回ごとの処理だけで行う。段階の名前は、過去の台帳と同じ形で残す。
-    for name, detail in (('observation', '検索の観測は、1日3回の定点検索だけで行う'), ('improvement', 'サイトの改善は、定点検索の回ごとに行う')):
+    # サイトの改善は、毎日の確認だけで行う。画面の自動検索は止めた。段階の名前は、過去の台帳と同じ形で残す。
+    for name, detail in (('observation', '画面の自動検索は停止している'), ('improvement', 'サイトの改善は、毎日の確認で行う')):
         if plan[name]:
             remember(ledger_path, stages, name, 'not_applicable', detail)
     if plan['analysis']:

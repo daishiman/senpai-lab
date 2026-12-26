@@ -986,7 +986,7 @@ class CycleTest(unittest.TestCase):
                 patch.object(c,'summarize',return_value={'competitor_candidates':['候補']}),patch.object(c,'publication_pages',return_value={'/':{}}), \
                 patch.object(c.ranking_pages,'review',return_value=found) as pages,patch.object(c.ranking_pages,'judge_fit') as fit:
             c.review_external_sources(self.path,self.history,ORIGIN,NOW,19,CONF)
-            pages.assert_called_once_with(self.history,ORIGIN,NOW,['候補'],{'/':{}})
+            pages.assert_called_once_with(self.history,ORIGIN,NOW,['候補'],{'/':{}},refetch=True)
             fit.assert_not_called()
             cloudflare.assert_not_called()
             # 検索技術の情報源の確認は続け、両AIの判断だけを次の回へ残す。
@@ -1006,6 +1006,22 @@ class CycleTest(unittest.TestCase):
             self.assertEqual(practices.call_args.args[-1],{'/':'トップ'})
             self.assertEqual(review.call_args.args[-1].name,'19')
             pages.assert_called_once()
+
+    def test_after_the_search_stopped_only_pages_chosen_by_the_owner_are_read(self):
+        now=datetime(2026,12,28,11,5,tzinfo=c.JST)
+        found={'inspected_now':0,'inspected_total':1,'waiting':0,'traits':[]}
+        for chosen in ([],[{'url':'https://example.com/'}]):
+            with patch.object(c,'allowed',return_value=(True,'')),patch.object(c,'summarize',return_value={'competitor_candidates':['自動検索の一覧']}), \
+                    patch.object(c,'publication_pages',return_value={'/':{'title':'トップ'}}),patch('competitor_review.review_round') as review, \
+                    patch.object(c.ranking_pages,'ranked_candidates',return_value=[]) as ranked, \
+                    patch.object(c.ranking_pages,'review',return_value=found) as pages,patch.object(c.ranking_pages,'judge_fit',return_value={}), \
+                    patch.object(c.daily_top_pages,'chosen',return_value=chosen),patch.object(c.daily_top_pages,'review',side_effect=ValueError('確認はここまで')) as top, \
+                    patch.object(c.external_profiles,'check',return_value={'items':[]}),patch('cloudflare_review.review_changes',return_value={}), \
+                    patch.object(c.search_practices,'refresh',return_value={}),patch.object(c.search_practices,'review',return_value={}):
+                c.review_external_sources(self.path,self.history,ORIGIN,now,11,CONF)
+            review.assert_not_called()
+            self.assertEqual((ranked.call_args.args[-1],pages.call_args.kwargs['refetch']),(False,False))
+            self.assertEqual((top.call_args.args[2],top.call_args.kwargs['requested']),(chosen,len(chosen)))
 
     def test_top_pages_are_analysed_before_the_improvement_that_uses_them(self):
         self.observed()

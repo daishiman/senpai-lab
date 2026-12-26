@@ -76,9 +76,9 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
             for collection_key in ('collection', 'previous_collection'):
                 if collection_key in scope:
                     snapshot['scopes'][source][collection_key] = {key: scope[collection_key][key] for key in ('empty_days', 'destination_api_days', 'excluded_days') if key in scope[collection_key]}
+            if scope.get('comparison_start'):
+                snapshot['scopes'][source]['comparison_start'] = scope['comparison_start']
             if source == 'ga4':
-                if scope.get('comparison_start'):
-                    snapshot['scopes'][source]['comparison_start'] = scope['comparison_start']
                 if 'GA4' in configured and scope.get('excluded_reference'):
                     reference = scope['excluded_reference']
                     snapshot['scopes'][source]['excluded_reference'] = {

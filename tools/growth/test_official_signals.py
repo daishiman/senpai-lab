@@ -1,0 +1,192 @@
+from copy import deepcopy
+from datetime import date, timedelta
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import insights
+import official_signals as official
+
+ORIGIN = 'https://example.com'
+END = date(2027, 2, 20)
+START = date(2026, 12, 26)
+PAGES = {path: {'title': title, 'content': content} for path, title, content in (
+    ('/services/', '支援内容', '業務の相談を受けます'), ('/services/workflows/', '業務改善', '転記を減らします'),
+    ('/articles/a/', '記事', '日報の話'), ('/about/', '紹介', '紹介文'))}
+ALLOWED = ['/services/', '/services/workflows/', '/articles/a/']
+INTENTS = {'clusters': [
+    {'intent': '転記をなくしたい', 'primaryPath': '/services/workflows/', 'relatedPaths': ['/services/'], 'queries': ['兵庫 転記 自動化']},
+    {'intent': '費用を知りたい', 'primaryPath': '/services/workflows/', 'relatedPaths': [], 'queries': ['業務改善 費用']}],
+    'manualPageUpdates': [{'path': '/articles/a/', 'date': '2027-02-01'}]}
+
+
+class OfficialSignalsTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.history = self.root / 'history'
+        self.write(self.root / 'site/src/data/search-intents.json', INTENTS)
+        self.data = {}
+        for target in (patch.object(official, 'daily_report', self.report), patch.object(official, 'search_comparison_start', return_value=START)):
+            target.start()
+            self.addCleanup(target.stop)
+
+    def write(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+
+    def report(self, history, day, origin, scope):
+        found = self.data.get((day, scope))
+        if found is None:
+            raise ValueError('未取得')
+        return found
+
+    def fill(self, scope, first, last, rows, **extra):
+        for offset in range((last - first).days + 1):
+            self.data[(first + timedelta(days=offset), scope)] = deepcopy({'rows': rows, **extra})
+
+    def ranks(self, *rows, scope='overall', kind='web'):
+        return [{'scope': scope, 'dimensions': ['page', 'query'], 'searchType': kind,
+                 'rows': [{'keys': [ORIGIN + path, query], 'impressions': views, 'position': position} for path, query, views, position in rows]}]
+
+    def refresh(self, references=(), end=END, allowed=ALLOWED):
+        return official.refresh(self.history, ORIGIN, end + timedelta(days=3), end, PAGES, allowed, references, self.root)
+
+    def kinds(self, found):
+        return [(row['kind'], row['path']) for row in found['signals']]
+
+    def test_days_with_our_own_automatic_searches_are_never_used(self):
+        self.fill('overall', date(2026, 12, 1), date(2026, 12, 27), {'/services/': [900, 0]})
+        found = self.refresh(end=date(2026, 12, 25))
+        self.assertEqual((found['days'], found['from']), (0, None))
+        self.assertEqual({kind for kind, _ in self.kinds(found)}, {'rotation'})
+        found = self.refresh(end=date(2026, 12, 27))
+        self.assertEqual((found['days'], found['from']), (2, '2026-12-26'))
+        with patch.object(official, 'search_comparison_start', return_value=None):
+            self.assertEqual(len(official.usable_days(self.history, ORIGIN, date(2026, 12, 1), date(2026, 12, 3))), 3)
+
+    def test_query_needs_repeated_views_a_reachable_position_and_a_word_missing_from_the_page(self):
+        days = END - timedelta(days=1), END
+        self.fill('queries', *days, {'/services/': {'兵庫 転記': [2, 1], '業務 相談': [9, 0], '圏外 語': [9, 0], '順位不明 語': [9, 0]}, '/about/': {'兵庫 転記': [9, 0]}})
+        self.data[(END, 'queries')]['rows']['/services/']['一日 だけ'] = [9, 0]
+        self.fill('overall', *days, {'/services/': [30, 1]}, extended=[
+            *self.ranks(('/services/', '兵庫 転記', 1, 4), ('/services/', '兵庫 転記', 3, 8), ('/services/', '業務 相談', 1, 3), ('/services/', '圏外 語', 1, 40), ('/services/', '一日 だけ', 1, 3),
+                        ('/services/', '順位不明 語', 1, None)),
+            *self.ranks(('/services/', '順位不明 語', 1, 3), kind='image'), '壊れた行'])
+        found = [row for row in self.refresh()['signals'] if row['kind'] == 'query']
+        self.assertEqual([row['path'] for row in found], ['/services/'])
+        self.assertEqual(found[0]['evidence'], ['「兵庫 転記」表示 4回・クリック 2回・2日・平均順位 7.0'])
+        self.assertEqual((found[0]['impressions'], found[0]['intents']), (4, ['転記をなくしたい']))
+        self.assertNotIn('兵庫', json.dumps(official.focus(found[0]), ensure_ascii=False))
+
+    def test_words_written_without_spaces_are_compared_word_by_word(self):
+        words = official.vocabulary([{'queries': ['兵庫 AI 業務効率化', 'AI業務効率化 事例']}])
+        text = official.normalized('兵庫県の会社で、AIを使い業務効率化を進めます')
+        for query, missing in (('兵庫AI業務効率化', False), ('AIの業務効率化', False), ('AI業務効率化', False),
+                               ('AI業務効率化事例', True), ('AI業務効率化の事例', True), ('兵庫 事例', True),
+                               # 1語に続けて書かれ、登録済みの単語に分けられない語は、公開文にないと言い切れない。
+                               ('AI配車表作成', False), ('のに', False), ('兵庫 配車', True)):
+            with self.subTest(query):
+                self.assertIs(official.lacks(query, text, words), missing)
+
+    def test_searches_made_by_the_owner_do_not_become_evidence(self):
+        days = END - timedelta(days=1), END
+        self.fill('queries', *days, {'/services/': {'兵庫　転記': [5, 0]}})
+        self.fill('overall', *days, {}, extended=self.ranks(('/services/', '兵庫　転記', 5, 4)))
+        self.assertIn(('query', '/services/'), self.kinds(self.refresh([{'query': '別の語', 'searched_on': END.isoformat()}, {'query': '', 'searched_on': END.isoformat()}])))
+        # 日本時間で検索した日は、米国太平洋時間では前日にもまたがる。
+        self.assertNotIn(('query', '/services/'), self.kinds(self.refresh([{'query': '兵庫 転記', 'searched_on': END.isoformat()}])))
+
+    def test_unclicked_pages_and_ai_appearances_become_candidates(self):
+        self.fill('overall', END - timedelta(days=1), END, {'/services/': [25, 0], '/services/workflows/': [40, 1], '/articles/a/': [24, 0], '/about/': [90, 0]}, extended=None)
+        self.fill('generativeAi', END - timedelta(days=1), END, {'/services/workflows/': [1, 0]})
+        self.data[(END, 'generativeAi')] = {'rows': {'/services/workflows/': [1, 0], '/articles/a/': [1, 0], '/services/': [0, 0]}}
+        found = self.refresh()
+        self.assertEqual(self.kinds(found), [('page', '/services/'), ('ai', '/services/workflows/'), ('rotation', '/articles/a/')])
+        self.assertEqual(found['signals'][1]['intents'], ['転記をなくしたい', '費用を知りたい'])
+
+    def test_turn_comes_sooner_for_pages_with_more_intents_and_never_skips_the_rest(self):
+        for name, row in {'a': {'status': 'updated', 'path': '/services/', 'recorded_at': '2027-02-10T11:00:00+09:00'},
+                          'b': {'status': 'skipped', 'path': '/services/', 'period_end': '2027-01-01'},
+                          'c': {'status': 'pending', 'path': '/services/workflows/', 'period_end': '2027-02-19'},
+                          'd': {'status': 'pending', 'path': '/articles/a/', 'period_end': '2027-02-03', 'page_missing': True},
+                          'e': {'status': 'failed', 'path': '/articles/a/', 'period_end': '2027-02-05'}}.items():
+            self.write(self.history / 'improvements' / name / 'status.json', row)
+        found = self.refresh()
+        self.assertEqual({path: row['evidence'][0] for (_, path), row in zip(self.kinds(found), found['signals'])},
+                         {'/services/workflows/': '最後の確認 記録なし', '/services/': '最後の確認 2027-02-10', '/articles/a/': '最後の確認 2027-02-05'})
+        # 同じ日に確認したページは意図の多い方が先。意図のないページも、日数がたてば先に回る。
+        entries = [{'primaryPath': '/x/', 'relatedPaths': ['/y/'], 'queries': [], 'intent': '目的'}]
+        for checked, order in (({'/x/': '2027-02-10', '/y/': '2027-02-10', '/z/': '2027-02-10'}, ['/x/', '/y/', '/z/']),
+                               ({'/x/': '2027-02-18', '/y/': '2027-02-18', '/z/': '2027-02-01'}, ['/z/', '/x/', '/y/'])):
+            with patch.object(official, 'last_checked', return_value=checked):
+                self.assertEqual([row['path'] for row in official.rotation_signals(self.history, date(2027, 2, 20), ['/z/', '/y/', '/x/'], set(), entries)], order)
+                # 管理画面の推奨と自動改善も、同じ順番で並ぶ。
+                rows = official.rotation_signals(self.history, date(2027, 2, 20), ['/z/', '/y/', '/x/'], set(), entries)
+                self.assertEqual([row['path'] for row in insights.rank([insights._official_item(row, None) | {'path': row['path']} for row in rows])], order)
+
+    def test_every_page_gets_its_turn(self):
+        """毎日1ページずつ見送っても、意図のないページが後回しのまま残らない。"""
+        names = [f'/{number}/' for number in range(17)]
+        entries = [{'primaryPath': path, 'relatedPaths': names[:4], 'queries': [], 'intent': '目的'} for path in names[:6] for _ in range(3)]
+        checked, turns = {}, []
+        with patch.object(official, 'last_checked', return_value=checked):
+            for offset in range(180):
+                day = date(2026, 12, 27) + timedelta(days=offset)
+                path = official.rotation_signals(self.history, day, names, set(), entries)[0]['path']
+                checked[path] = day.isoformat()
+                turns.append(path)
+        self.assertEqual(set(turns), set(names))
+        self.assertGreater(turns.count('/0/'), turns.count('/16/'))
+
+    def test_only_a_wait_for_the_owner_puts_a_page_behind_others(self):
+        waiting = {'status': 'pending', 'interview_id': 'a' * 64}
+        self.assertTrue(official.set_aside({**waiting, 'pending_reason': official.OWNER_CONFIRMATION}))
+        # AIの利用枠を待っただけの日は、判断していないため、確かめた日に数えない。
+        self.assertFalse(official.set_aside(waiting))
+        self.assertFalse(official.set_aside({**waiting, 'pending_reason': 'ai_wait'}))
+
+    def test_candidates_are_not_made_without_public_pages(self):
+        with self.assertRaises(ValueError):
+            self.refresh(allowed=['/missing/'])
+        self.assertEqual(official.signals(self.history, END), [])
+
+    def test_latest_record_is_reused_only_for_a_week(self):
+        saved = self.refresh()
+        day = END + timedelta(days=3)
+        self.assertEqual(official.latest(self.history, day + timedelta(days=official.KEEP_DAYS - 1)), saved)
+        self.assertEqual(official.signals(self.history, day), saved['signals'])
+        self.assertEqual(official.latest(self.history, day + timedelta(days=official.KEEP_DAYS)), {})
+
+    def test_effect_waits_for_28_days_then_compares_the_same_page(self):
+        verified, changed = '2027-01-23T11:00:00+09:00', date(2027, 1, 22)
+        compare = lambda end=changed + timedelta(days=28): official.compare(self.history, ORIGIN, '/services/', verified, end)
+        self.assertIsNone(compare(changed + timedelta(days=27)))
+        self.fill('overall', changed - timedelta(days=10), changed - timedelta(days=1), {'/services/': [10, 1]})
+        self.fill('overall', changed, changed, {'/services/': [999, 999]})
+        self.fill('overall', changed + timedelta(days=1), changed + timedelta(days=10), {'/services/': [20, 4]})
+        found = compare()
+        self.assertEqual((found['baseline_days'], found['observed_days'], found['baseline_views'], found['views']), (10, 10, 100, 200))
+        self.assertAlmostEqual(found['difference'], 0.1)
+        self.assertNotIn('status', found)
+
+    def test_effect_without_enough_records_is_unmeasurable_not_zero(self):
+        verified, changed = '2027-01-23T11:00:00+09:00', date(2027, 1, 22)
+        end = changed + timedelta(days=28)
+        self.fill('overall', changed + timedelta(days=1), end, {'/services/': [10, 1]})
+        self.fill('overall', changed - timedelta(days=3), changed - timedelta(days=1), {'/services/': [100, 1]})
+        found = official.compare(self.history, ORIGIN, '/services/', verified, end)
+        self.assertEqual(found['status'], official.UNMEASURABLE)
+        self.assertIn('変更前 3日・300表示', found['reason'])
+        self.assertNotIn('difference', found)
+        # 集計はあるがページの行がない日は、0回として日数に数える。
+        self.fill('overall', changed - timedelta(days=10), changed - timedelta(days=1), {})
+        found = official.compare(self.history, ORIGIN, '/services/', verified, end)
+        self.assertEqual((found['baseline_days'], found['baseline_views'], found['status']), (10, 0, official.UNMEASURABLE))
+
+
+if __name__ == '__main__':
+    unittest.main()

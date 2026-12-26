@@ -12,6 +12,7 @@ import aio_quality_review
 import search_rounds as r
 from chrome_observation import UNREACHABLE, STALE_EXTENSION
 from monitor_common import JST, write_json
+import operating_schedule
 
 ORIGIN = 'https://senpai-lab.com'
 DAY = date(2026, 12, 19)
@@ -35,6 +36,18 @@ class SearchRoundsTest(unittest.TestCase):
         self.target.mkdir()
         self.rows = r.questions()
         self.web = r.web_catalog()
+        # 画面の自動検索は2026-12-26に止めた。止めるまでの記録の形は、止める前の日程に戻して確かめる。
+        self.stop = self.enterContext(patch.object(r, 'SCREEN_SEARCH_STOP', datetime.max))
+        self.hours = self.enterContext(patch.object(r, 'search_hours', return_value=(7, 13, 19)))
+
+    def test_screen_search_never_starts_after_the_stop(self):
+        self.hours.side_effect, now = operating_schedule.search_hours, datetime(2026, 12, 26, 13, tzinfo=JST)
+        with patch.object(r, 'SCREEN_SEARCH_STOP', operating_schedule.SCREEN_SEARCH_STOP), patch.object(r, 'browser_batch') as browser:
+            for at, hour in ((now.replace(hour=15), 13), (now + timedelta(days=1), 13), (now + timedelta(days=2, hours=-6), 7), (now + timedelta(days=1, hours=-2), 11)):
+                self.assertIsNone(r.round_capture(r.ROOT, self.history, self.history, ORIGIN, at, hour=hour, retry_missing=True))
+        browser.assert_not_called()
+        self.assertEqual(r.daily_candidates(self.history, ORIGIN, date(2026, 12, 27), {}, {}), [])
+        self.assertEqual(list(self.history.rglob('status.json')), [])
 
     def test_aggregate_metrics_null_when_no_ga4_days_observed(self):
         scope = {'missing': ['2026-12-19'] * 7, 'previous_missing': ['2026-12-12'] * 7,
@@ -351,7 +364,6 @@ class SearchRoundsTest(unittest.TestCase):
                 seen = set()
                 for offset in range(days):
                     day = r.TROUBLE_WEB['startOn'] + timedelta(days=start + offset)
-                    self.assertEqual(r.search_hours(day), (7, 13, 19))
                     for hour in hours:
                         _, web = r.plan(r.ROOT, day, hour)
                         self.assertTrue({'S208', 'S209'} <= set(web))
@@ -746,8 +758,18 @@ class SearchRoundsTest(unittest.TestCase):
         # 翌日はページを戻し、判断済みの候補だけを後ろに置く。期間を過ぎれば本来の優先順に戻す。
         self.assertEqual(choose(options, noon, tomorrow), home_web)
         self.assertEqual(choose(options, noon, DAY + timedelta(days=r.JUDGMENT_DAYS)), home)
-        # 更新後の本文に、更新前の見送りを当てはめない。保留・失敗は判断に数えない。
-        self.assertEqual(choose(options, [*morning, judged(home, DAY, 'updated', '13:30')], tomorrow), home)
+        # 更新後の本文に、更新前の見送りを当てはめない。更新前後の28日を比べている間は、ほかのページを先にする。
+        updated = [*morning, judged(home, DAY, 'updated', '13:30')]
+        self.assertEqual(r.recent_judgments(updated, tomorrow), [])
+        self.assertEqual(choose(options, updated, tomorrow), training)
+        self.assertEqual(choose([home], updated, tomorrow), home)
+        self.assertEqual(choose([training, button], updated, tomorrow), button)
+        self.assertEqual(choose(options, updated, DAY + timedelta(days=28)), home)
+        # 決めたまま反映していない点は、比べている間でも先に進める。決着しなければ翌日はほかの候補へ譲る。
+        point = target('P1', '/', 'top-page')
+        self.assertEqual(choose([training, point], updated, tomorrow), point)
+        self.assertEqual(choose([training, point], [judged(point, DAY)], tomorrow), training)
+        # 保留・失敗をここでは判断に数えない。呼び出し側が、後ろへ回す記録だけを見送りとして渡す。
         self.assertEqual(choose(options, [judged(home, DAY, state) for state in ('pending', 'failed')]), home)
 
     def test_ai_url_sequence_uses_distinct_links_in_answer(self):

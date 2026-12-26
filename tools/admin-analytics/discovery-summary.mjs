@@ -133,10 +133,14 @@ export function aioSummary({ scope, connected, aio, recs }) {
   const review = brandReview(cycle.brand_service_review);
   const correct = review.rows.filter(row => row.status === 'correct').length;
   const bing = aio.bing_webmaster?.ai_performance ?? {};
+  // 画面の自動検索を止めた後は、もう増えない観測を「いまの数字」「まだ分からないこと」に並べない。
+  const stopped = Boolean(cycle.search_stopped_on);
   const tiles = [
+    ...(stopped ? [] : [
     { label: 'Codexの定点質問で引用あり', value: codexJudged.length ? codexJudged.filter(row => row.cited).length : null, note: codexJudged.length ? `判定${number(codexJudged.length)}問中・${aio.end ?? '日付未記録'}の1回の観測（判定不可${number(codexQuestions.length - codexJudged.length)}問）` : '定点質問の判定待ち' },
     { label: 'AI回答で公式サイトが引用された数（複数媒体）', value: judged ? positive : null, note: judged ? `判定できた${number(judged)}回答中・直近7日の定点質問` : '定点質問の判定待ち' },
     { label: '自社サービスの説明が適切だったAI', value: review.rows.length ? correct : null, note: review.rows.length ? `確認した${review.rows.length}媒体中・${review.label}` : '評価待ち' },
+    ]),
     { label: 'Googleの生成AI面での表示', value: scopeTotal(scope, 0), note: scopeNote(scope, connected) },
     { label: 'BingなどのAI回答での引用', value: bing.status === 'observed' ? bing.citations : null, note: bing.status === 'observed' ? `Bing公式集計・${bing.start ?? '開始日不明'}〜${bing.end ?? '終了日不明'}` : 'Bing公式集計は未取得' },
   ];
@@ -153,6 +157,7 @@ export function aioSummary({ scope, connected, aio, recs }) {
   const silent = [...observed].filter(([, count]) => !count).map(([provider]) => provider);
   const failed = failureText(cycle, [...currentFailures(cycle).keys()].filter(provider => !isWebSearch(provider)));
   const unknown = [
+    ...(stopped ? [] : [
     ...(!groups.length ? [['定点質問の回答はまだ観測されていません。', '#aio-quality', '回答の質を見る']] : []),
     ...(silent.length ? [[`${silent.map(providerName).join('・')}の回答は、直近7日で1件も取得できていません。`, '#aio-quality', '未観測の内訳']] : []),
     ...(failed ? [[`今日の取得失敗：${failed}。`, '#ai-cycle', '時刻別の状況']] : []),
@@ -160,6 +165,7 @@ export function aioSummary({ scope, connected, aio, recs }) {
       : review.kind !== 'current' ? [['自社の説明が正しいかは、評価の完了を待っています。', '#brand-service', '状態を見る']] : []),
     ...(checks.length - fix > 0 ? [[`説明の誤り・不足 ${checks.length - fix}件は、出典の確認か再観測の途中です。`, '#brand-service', '判定を見る']] : []),
     ...(aio.status === 'pending' ? [[`Codexへの定点質問は待機中です（最終観測 ${aio.end ?? 'なし'}）。`, '#aio', '理由を見る']] : []),
+    ]),
     ...(bing.status !== 'observed' ? [['BingなどのAI回答での引用数は未取得です。', '#bing-ai', '理由を見る']] : []),
   ];
   return summaryBody('直近の集計', tiles, todo, unknown);
@@ -168,11 +174,12 @@ export function aioSummary({ scope, connected, aio, recs }) {
 export function searchSummary({ scope, connected, aio, recs, googleRows }) {
   const cycle = aio.cycle ?? {}, index = aio.visibility?.index ?? {}, bing = aio.bing_webmaster ?? {};
   const judged = googleRows.filter(row => typeof row.official_link_observed === 'boolean');
+  const stopped = Boolean(cycle.search_stopped_on);
   const labels = ['Google検索の表示回数', 'Google検索からのクリック', 'Google検索のクリック率'];
   const tiles = [
     ...searchMetrics(scope).map((metric,index) => ({ ...metric, label: labels[index] })),
     // 定点検索の結果が先頭にあるときは、別の日の実画面の件数を並べない（詳細は「検索結果での掲載順」に残る）。
-    ...(list(cycle.current_results).some(row => row.group.startsWith('google') && row.observed > 0 && row.group !== 'google-ai-mode') ? [] : [{ label: 'Google検索の画面で自社が見えた検索語', value: judged.length ? judged.filter(row => row.official_link_observed).length : null, note: judged.length ? `確認した${judged.length}語中・${observedAt(aio.visibility.google_results.observed_at) ?? '日時未記録'}` : '実画面の観測待ち' }]),
+    ...(stopped || list(cycle.current_results).some(row => row.group.startsWith('google') && row.observed > 0 && row.group !== 'google-ai-mode') ? [] : [{ label: 'Google検索の画面で自社が見えた検索語', value: judged.length ? judged.filter(row => row.official_link_observed).length : null, note: judged.length ? `確認した${judged.length}語中・${observedAt(aio.visibility.google_results.observed_at) ?? '日時未記録'}` : '実画面の観測待ち' }]),
     { label: 'Googleに登録済みのページ', value: index.indexed_count, note: index.date ? `対象${number(index.total)}ページ中・${index.date}の検査` : '登録状態の検査待ち' },
   ];
   const failedChecks = list(index.public_checks).filter(row => row.status === 'fail').length;
@@ -184,7 +191,7 @@ export function searchSummary({ scope, connected, aio, recs, googleRows }) {
     ...(failedChecks ? [[`公開検査で要対応 ${failedChecks}件`, '#search-availability', '検査結果を見る']] : []),
     ...(index.sitemap_registered === false ? [['サイトマップがSearch Consoleに未登録です。', '#search-availability', '登録状態を見る']] : []),
     ...(connection === 'error' || sitemapFailed || searchFailed ? [[`Bing公式データの取得に失敗しています（${connection === 'error' ? '接続' : [sitemapFailed && 'サイトマップ', searchFailed && '検索実績'].filter(Boolean).join('・')}）。`, '#bing-webmaster', '状態を見る']] : []),
-    ...(queue ? [[`自社が載らなかった検索の情報源 優先${queue}件の原文を確かめる`, '#competitor-evidence', '情報源を見る']] : []),
+    ...(queue && !stopped ? [[`自社が載らなかった検索の情報源 優先${queue}件の原文を確かめる`, '#competitor-evidence', '情報源を見る']] : []),
     ...firstAction(recs, 'search'),
   ];
   const observed = new Map();
@@ -195,8 +202,8 @@ export function searchSummary({ scope, connected, aio, recs, googleRows }) {
   const unjudged = finite(index.total) && finite(index.judged_count) ? index.total - index.judged_count : 0;
   const unknown = [
     ...(!received(scope) ? [[connected ? '検索からの訪問は、Search Consoleの確定データを待っています。' : 'Search Consoleが未接続のため、検索からの訪問は分かりません。', '#search-traffic', '状態を見る']] : []),
-    ...(silent.length ? [[`自動の定点検索では、${silent.map(providerName).join('・')}の結果を直近7日で1件も取得できていません。`, '#search-rounds', '時刻別の状況']] : []),
-    ...(failed ? [[`今日の取得失敗：${failed}。`, '#search-rounds', '時刻別の状況']] : []),
+    ...(silent.length && !stopped ? [[`自動の定点検索では、${silent.map(providerName).join('・')}の結果を直近7日で1件も取得できていません。`, '#search-rounds', '時刻別の状況']] : []),
+    ...(failed && !stopped ? [[`今日の取得失敗：${failed}。`, '#search-rounds', '時刻別の状況']] : []),
     ...(bing.search?.status !== 'observed' ? [['Bing検索の表示・クリックは未取得です。', '#bing-webmaster', '理由を見る']] : []),
     ...(unjudged > 0 ? [[`Googleの登録判定が未取得のページが ${unjudged}件あります。`, '#search-availability', '内訳を見る']] : []),
     ...(regional.length && !regional.some(row => finite(row.average_position)) ? [['地域名を含む検索語の平均掲載順位は、取得行がなく未確認です。', '#regional-goals', '集計期間を見る']] : []),

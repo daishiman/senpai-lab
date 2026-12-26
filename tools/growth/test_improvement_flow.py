@@ -13,6 +13,7 @@ import improve
 import insights
 import knowledge
 import open_items
+import operating_schedule
 import owner_interview
 import round_reports
 from monitor_common import JST
@@ -75,6 +76,8 @@ class ImprovementFlowTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
         # 承認された文の照合は本番のページを読むため、すべてのテストで差し替える。
         self.live = self.enterContext(patch.object(improve, 'fetch', side_effect=OSError('外部接続なし')))
+        # 週に1件までの上限は test_weekly_limit で確かめる。ほかのテストは上限を外し、それぞれの規則だけを確かめる。
+        self.week = self.enterContext(patch.object(improve, 'publication_week', return_value=(date.max, date.max)))
         # 1回分の改善に渡す観測・利用条件・AI。
         self.signals, self.permitted, self.ai = [], False, unittest.mock.Mock()
         # 既存の生成・検証・公開フローは本人確認を得た状態でテストする。
@@ -165,6 +168,71 @@ class ImprovementFlowTest(unittest.TestCase):
             ai.assert_not_called()
             publish.assert_not_called()
 
+    def test_weekly_limit_keeps_candidates_and_still_corrects_a_published_change(self):
+        self.enabled()
+        self.week.side_effect = operating_schedule.publication_week
+        prior = self.history / 'improvements/2026-12-07/status.json'
+        prior.parent.mkdir(parents=True)
+        prior.write_text(json.dumps({'status': 'updated', 'origin': self.origin, 'path': '/', 'period_end': '2026-12-07', 'before': None, 'after': {'description': '前の説明'}}))
+        with patch.object(self, 'ai') as ai, patch('improve.publish_data') as publish:
+            self.improve()
+            record = json.loads(self.status_file.read_text())
+            self.assertEqual(record['status'], 'skipped')
+            self.assertIn('今週（2026-12-07〜2026-12-13）の公開は / で済んでいます', record['detail'])
+            ai.assert_not_called()
+            publish.assert_not_called()
+        # 公開した変更の見直しは、同じ週でも進める。
+        candidate = {'id': 'rereview', 'path': self.path, 'scope': 'rereview', 'executable': True, 'blocked': None, 'recommendation': {}}
+        self.status_file.unlink()
+        with patch.object(improve, 'improvement_targets', return_value=[candidate]), patch.object(improve, 'rank', side_effect=lambda rows: rows), patch('search_rounds.select_improvement', side_effect=RuntimeError('選択へ進んだ')) as select:
+            with self.assertRaisesRegex(RuntimeError, '選択へ進んだ'):
+                self.improve()
+        self.assertEqual([row['id'] for row in select.call_args.args[0]], ['rereview'])
+        # 週が替われば、残した候補から選び直す。
+        with patch.object(self, 'ai', side_effect=[self.whole, self.review]), patch('improve.publish_data') as publish:
+            self.improve(self.end + timedelta(days=1))
+            publish.assert_called_once()
+
+    def test_weekly_limit_also_counts_the_day_production_was_verified(self):
+        row = {'period_end': '2026-12-20'}
+        days = lambda at: improve.publication_days(row, at and {'state': 'verified', 'verified_at': at}, {}, date(2026, 12, 28))
+        self.assertEqual(days(None), ['2026-12-20'])
+        # 日曜に判断し、月曜に載った変更は、どちらの週の1件にも数える。日付は日本時間で見る。
+        self.assertEqual(days('2026-12-20T16:00:00+00:00'), ['2026-12-20', '2026-12-21'])
+        # 判断から何日たっても、本番に載った日を数える。
+        self.assertEqual(days('2026-12-27T10:00:00+09:00'), ['2026-12-20', '2026-12-27'])
+        # 公開待ちの変更は今日にも載りうるため、今週の1件に数える。手動の対応へ切り替わったら、ほかの改善を止めない。
+        for release, expected in (({'status': 'submitted'}, ['2026-12-20', '2026-12-28']), ({}, ['2026-12-20']),
+                                  ({'status': 'submitted', 'check_failures': {'count': improve.open_items.CHECK_LIMIT}}, ['2026-12-20'])):
+            self.assertEqual(improve.publication_days(row, {'state': 'waiting'}, release, date(2026, 12, 28)), expected)
+
+    def test_a_change_still_waiting_for_production_uses_this_week(self):
+        self.enabled()
+        self.week.side_effect = operating_schedule.publication_week
+        prior = self.history / 'improvements/2026-11-29/status.json'
+        prior.parent.mkdir(parents=True)
+        prior.write_text(json.dumps({'status': 'updated', 'origin': self.origin, 'path': '/', 'period_end': '2026-11-29', 'before': None, 'after': {'description': '前の説明'}}))
+        release = self.history / 'releases/2026-11-29-daily.json'
+        release.parent.mkdir(parents=True)
+        release.write_text(json.dumps({'status': 'submitted'}))
+        with patch.object(self, 'ai') as ai:
+            self.improve()
+            ai.assert_not_called()
+        self.assertEqual(self.status(), 'skipped')
+
+    def test_unsettled_candidates_go_behind_others(self):
+        """検証の失敗や対象ページの実物待ちが続いても、同じ候補だけを毎日選ばない。"""
+        self.enabled()
+        (self.root / 'site/dist' / self.path.lstrip('/') / 'index.html').unlink()
+        self.improve()
+        record = json.loads(self.status_file.read_text())
+        self.assertTrue(record['page_missing'])
+        for row in (record, {**record, 'status': 'failed', 'page_missing': None}):
+            self.status_file.write_text(json.dumps(row))
+            with patch('search_rounds.select_improvement', side_effect=RuntimeError('選択へ進んだ')) as select, self.assertRaisesRegex(RuntimeError, '選択へ進んだ'):
+                self.improve(self.end + timedelta(days=1))
+            self.assertEqual([(row['recommendation_id'], row['status']) for row in select.call_args.args[3]], [(record['recommendation_id'], 'skipped')])
+
     def test_elegant_review_requires_each_thinking_method_and_quality_condition(self):
         self.assertTrue(improve.thinking_complete(self.proposal))
         self.assertFalse(improve.thinking_complete({**self.proposal, 'thinking': {}}))
@@ -210,6 +278,12 @@ class ImprovementFlowTest(unittest.TestCase):
         publication.parent.mkdir(parents=True, exist_ok=True)
         publication.write_text(json.dumps({'origin': self.origin, 'path': self.path, 'verified_at': f'{self.end}T10:00:00+09:00'}))
         patcher = patch('improve.published_change', return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def compared(self, day, **result):
+        """公開した日の前後28日を比べた結果を置く。"""
+        patcher = patch.object(improve.official_signals, 'compare', return_value={'observation_end': day.isoformat(), 'views': 200, **result})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -286,7 +360,7 @@ class ImprovementFlowTest(unittest.TestCase):
             release.write_text(json.dumps({'status': 'published', 'verified_at': '2026-12-13T14:00:00+09:00'}))
             self.assertEqual(self.brand_gaps(1), gap)
             run(7, days=1).assert_not_called()
-            self.assertIn('更新直後の観測待ち 1件', item(7, 1)['detail'])
+            self.assertIn('更新直後の待ち 1件', item(7, 1)['detail'])
             # 観測がそろえば説明不足を判断し、それを渡した変更の公開を始めたら出し直さない。
             self.observe('2026-12-14T07:20:00+09:00')
             self.assertEqual(self.brand_gaps(2), gap)
@@ -1043,7 +1117,7 @@ class ImprovementFlowTest(unittest.TestCase):
                         self.analysed(by=by)
                     record = outcome(signals)
                     self.assertEqual(record['status'], 'pending')
-                    self.assertIn('両方のAIの判断がそろうまで', record['detail'])
+                    self.assertIn('今日の他社ページの分析が終わるまで', record['detail'])
                     self.assertNotIn('pending_reason', record)
                 # 10件に届いていなくても、読めた分に両方の判断があれば確定する。
                 self.analysed()
@@ -1085,7 +1159,38 @@ class ImprovementFlowTest(unittest.TestCase):
         publish.write_text(json.dumps({'verified_at':'2026-12-21T08:00:00+09:00'}))
         with patch('improve.published_change',return_value=True):
             improve.run(self.origin,next_day,daily=daily)
-        self.assertTrue((effect.parent/f'{next_day.isoformat()}.json').is_file())
+        # 検索の数字から選んだ以前の変更も、公式データの前後28日で比べる。記録がなければ「測定不能」と残す。
+        self.assertEqual([json.loads(file.read_text())['status'] for file in effect.parent.glob('*.json')], ['unmeasurable'])
+
+    def test_official_effect_is_saved_once_and_shortage_is_not_success(self):
+        """公式データで選んだ変更は、前後28日を1回だけ比べる。足りない記録は「測定不能」のまま残す。"""
+        self.status_file.parent.mkdir(parents=True)
+        self.status_file.write_text(json.dumps({'scope': 'official', 'period_end': self.end.isoformat(), 'status': 'updated', 'path': self.path,
+                                                'baseline': {'scope': 'official', 'path': self.path}, 'after': {'description': '公開した説明'},
+                                                'recommendation_id': 'R1', 'next_evaluation': (self.end + timedelta(days=21)).isoformat()}))
+        self.published()
+        self.analysis['opportunities'] = []
+        later = self.end + timedelta(days=32)
+        folder = self.history / 'effects' / self.end.isoformat()
+        with patch.object(improve.official_signals, 'compare', return_value=None):
+            self.improve(later)
+        self.assertFalse(folder.exists())
+        shortage = {'observation_end': later.isoformat(), 'status': 'unmeasurable', 'reason': '比べられる記録が足りません'}
+        for offset, views in ((0, 1), (1, 2)):
+            with patch.object(improve.official_signals, 'compare', return_value={**shortage, 'views': views}):
+                self.improve(later + timedelta(days=offset))
+        saved = json.loads((folder / f'{later}.json').read_text())
+        self.assertEqual((len(list(folder.glob('*.json'))), saved['status'], saved['views'], saved['recommendation_id']), (1, 'unmeasurable', 1, 'R1'))
+
+    def test_official_candidate_gives_the_ai_a_purpose_not_the_search_terms(self):
+        self.enabled()
+        self.analysis['opportunities'] = []
+        self.signals = [improve.official_signals.signal('query', self.path, '検索で表示された語の一部がありません。', ['「秘密の検索語」表示 5回'], 5)]
+        with patch.object(self, 'ai', side_effect=[{**self.proposal, 'decision': 'skip', 'reason': '本文に説明がある'}, self.agreed]) as ai:
+            self.improve()
+        prompt = str(ai.call_args_list[0])
+        self.assertIn(improve.official_signals.FOCUS['query'], prompt)
+        self.assertNotIn('秘密の検索語', prompt)
 
     def test_no_credits_and_insufficient_data_prevent_model_and_publish(self):
         with patch.object(self, 'ai') as ai, patch('improve.publish_data') as publish:
@@ -1129,8 +1234,9 @@ class ImprovementFlowTest(unittest.TestCase):
             self.assertEqual(publish.call_count, 1)
             self.analysis['opportunities'] = []
             self.published()
-            self.improve(self.end + timedelta(days=28))
-            effect = self.history / 'effects' / self.end.isoformat() / (self.end + timedelta(days=28)).isoformat()
+            self.compared(self.end + timedelta(days=31), observed_rate=0.05)
+            self.improve(self.end + timedelta(days=31))
+            effect = self.history / 'effects' / self.end.isoformat() / (self.end + timedelta(days=31)).isoformat()
             self.assertEqual(json.loads(effect.with_suffix('.json').read_text())['observed_rate'], 0.05)
 
     def test_model_skip_and_publish_failure_are_recorded(self):
@@ -1207,7 +1313,7 @@ class ImprovementFlowTest(unittest.TestCase):
             self.improve()
             record = json.loads(self.status_file.read_text())
             self.assertEqual(record['status'], 'skipped')
-            self.assertIn('更新直後の観測待ち 1件。うち1件は、日数は過ぎましたが、本番で確かめた後の検索の観測がまだ取れていない', record['detail'])
+            self.assertIn('更新直後の待ち 1件。うち1件は、日数は過ぎましたが、本番で確かめた後の検索の観測がまだ取れていない', record['detail'])
             ledger = self.ledger()['waiting:recent']
             self.assertEqual((ledger['resume_when'], '観測がまだ取れていない' in ledger['detail']), (None, True))
             # 管理画面も同じ条件で待ちを示す。
@@ -1650,6 +1756,24 @@ class ImprovementFlowTest(unittest.TestCase):
              'question_id': 'Q204' if row['scope'] == 'aio' else None, 'change': row['change']} for row in executable])
         self.assertNotIn('views', json.dumps(record['candidates']))
 
+    def test_a_change_replaced_by_a_later_one_still_leaves_its_effect(self):
+        self.enabled()
+        with patch.object(self, 'ai', side_effect=[self.whole, self.review]), patch('improve.publish_data'):
+            self.improve()
+        self.published()
+        later = self.end + timedelta(days=31)
+        self.compared(later)
+        first = json.loads(self.status_file.read_text())
+        after = (self.end + timedelta(days=8)).isoformat()
+        second = self.history / 'improvements' / after / 'status.json'
+        second.parent.mkdir(parents=True)
+        second.write_text(json.dumps({**first, 'period_end': after, 'cycle_id': after, 'next_evaluation': '2099-01-01'}))
+        # 後の変更で文が置き換わり、本番の文とは一致しなくなっている。
+        with patch('improve.published_change', return_value=False):
+            self.improve(later, prepare_only=True)
+        effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
+        self.assertEqual(effect['overlapping_updates'], [after])
+
     def test_effect_measurement_keeps_the_same_recommendation_id(self):
         """T15: 提案・判断・変更・効果測定を同じ施策IDで追える。"""
         self.enabled()
@@ -1658,13 +1782,14 @@ class ImprovementFlowTest(unittest.TestCase):
         self.signals = []
         self.improve_round()
         record = json.loads(self.status_file.read_text())
-        later = self.end + timedelta(days=28)
+        later = self.end + timedelta(days=31)
         later_analysis = {'opportunities': [], 'scopes': {
             'ga4': {'missing': ['未取得'], 'previous_missing': [], 'current': {'link_rates': {}}},
             'overall': {'missing': [], 'previous_missing': [], 'current': {self.path: (200, 1)}, 'previous': {self.path: (180, 10)}}}}
         self.analysis = later_analysis
         self.assertFalse(any(row['id'] == f'revisit-{self.end}' for row in self.dashboard(later)))
         self.published()
+        self.compared(later, baseline_rate=0.06, observed_rate=0.005, difference=-0.055)
         self.improve(later)
         effect = json.loads((self.history / 'effects' / self.end.isoformat() / f'{later}.json').read_text())
         self.assertEqual(effect['recommendation_id'], record['recommendation_id'])
@@ -1683,13 +1808,13 @@ class ImprovementFlowTest(unittest.TestCase):
         self.analysis['opportunities'] = []
         self.improve_round()
         status = json.loads(self.status_file.read_text())
-        later = self.end + timedelta(days=21)
+        later = self.end + timedelta(days=31)
         observation = {'provider': 'Codex', 'id': 'Q204', 'at': f'{later}T07:00:00+09:00', 'target_hit': True, 'hit': True, 'answer': '偽の回答本文'}
         later_analysis = {'opportunities': [], 'scopes': {'ga4': {'missing': ['未取得'], 'previous_missing': [], 'current': {}}}}
         self.analysis = later_analysis
         self.signals = []
         self.published()
-        with patch('search_rounds.observations', return_value=[observation]):
+        with patch('search_rounds.observations', return_value=[observation]), patch.object(improve, 'search_hours', return_value=(7,)):
             self.improve(later)
         self.dashboard(later)
         saved = json.loads((self.history / 'insights' / f'{later}.json').read_text())
@@ -1738,14 +1863,15 @@ class ImprovementFlowTest(unittest.TestCase):
              patch('improve.publish_data'):
             self.improve()
         self.assertEqual(json.loads(self.status_file.read_text())['status'], 'updated')
-        # 28日後に効果測定を実行する
-        later = self.end + timedelta(days=28)
+        # 公開後28日分の集計が確定する31日後に、効果測定を実行する
+        later = self.end + timedelta(days=31)
         later_analysis = copy.deepcopy(self.analysis)
         later_analysis['opportunities'] = []
         later_analysis['scopes'] = {'overall': {'missing': [], 'previous_missing': [],
             'current': {self.path: (200, 15)}, 'previous': {self.path: (180, 10)}}}
         self.analysis = later_analysis
         self.published()
+        self.compared(later)
         self.improve(later)
         effect_file = self.history / 'effects' / self.end.isoformat() / f'{later.isoformat()}.json'
         self.assertTrue(effect_file.exists())

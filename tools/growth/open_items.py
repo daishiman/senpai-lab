@@ -13,7 +13,7 @@ import article_queue
 import connection_state
 import site_text
 from monitor_common import JST, write_json
-from operating_schedule import RETRY_TIMES, ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, search_hours
+from operating_schedule import RETRY_TIMES, ROUND_IMPROVEMENT_START, SCREEN_SEARCH_STOP, cycle_folder, cycle_key, review_hours, search_hours
 from release import CHECK_LIMIT, ENDED, publication, reading_state
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,9 +33,9 @@ AI_WAIT = 'ai-unavailable'
 LIVE = ('waiting', 'verified')
 OWNERS = {'auto': '自動で継続', 'owner': '本人の操作待ち', 'wait': '時期・観測待ち', 'manual': '手動対応の候補'}
 WAITING = {
-    'recent': ('wait', '更新直後の観測待ち', '更新翌日までの定点観測がそろい次第、自動で候補に戻す'),
+    'recent': ('wait', '更新直後の待ち', '本番で確かめた翌日を過ぎ次第、自動で候補に戻す'),
     'unpublished': ('auto', '前の変更の公開待ち', '公開を確かめ次第、自動で候補に戻す'),
-    'registration-wait': ('wait', 'Google登録後の観測待ち', '登録確認の翌日以降に、同じ条件の観測が2回そろい次第、自動で候補に戻す'),
+    'registration-wait': ('wait', 'Google登録後の待ち', '登録を確かめた後の集計がそろい次第、自動で候補に戻す'),
     'owner': ('owner', '相談ボタンの文言の見直し', '相談ボタンの文言を変えてよいかを決める'),
     'brand-source-check': ('manual', '指名回答と公式情報を照合する', '回答に挙がった肩書や実績は、発信元の本文で確認する。出典のURLが不明なら次の回答で引用先を確認する'),
     'not-allowed': ('manual', '自動改善の対象外ページ', '裏付けのある不足があれば手動で改善する'),
@@ -78,7 +78,14 @@ def _chrome_reconnected(history, checked_at, now):
             and bridge.required_build(folder) == pulse['build'])
 
 
+def screen_search_stopped(now):
+    """画面の自動検索を止めた後か。止めた後は、取り直しや接続の復旧を待たない。"""
+    return now.astimezone(JST).replace(tzinfo=None) >= SCREEN_SEARCH_STOP
+
+
 def _connections(history, now):
+    if screen_search_stopped(now):
+        return {}
     from insights import provider_label
     from search_rounds import BROWSER_PROVIDERS, WEB_DIRECT_PROVIDERS
     result = {}
@@ -119,11 +126,12 @@ def _connections(history, now):
 
 
 def _past_rounds(now, days):
+    """始まった評価の回。検索していた日は検索のたび、止めた後は毎日1回。"""
     for offset in range(days, -1, -1):
         day = now.date() - timedelta(days=offset)
         if day < ROUND_IMPROVEMENT_START:
             continue
-        for hour in search_hours(day):
+        for hour in review_hours(day):
             if day < now.date() or hour <= now.hour:
                 yield day, hour
 
@@ -186,8 +194,11 @@ def _rounds(history, now, updated_at=None):
     result, missed = {}, []
     before = connection_state.moment(updated_at)
     stopped = (now.date() - before.astimezone(JST).date()).days if before else 0
-    rounds = list(_past_rounds(now, max(RECENT_DAYS, min(MISSED_DAYS, stopped))))
-    for index, (day, hour) in enumerate(rounds):
+    past = list(_past_rounds(now, max(RECENT_DAYS, min(MISSED_DAYS, stopped))))
+    rounds = [(day, hour) for day, hour in past if hour in search_hours(day)]
+    # 検索を止めた後は取り直さないため、最後の回も過ぎた回として扱う。
+    current = None if screen_search_stopped(now) or not rounds else rounds[-1]
+    for day, hour in rounds:
         status = _observation(history, day, hour)
         if status.get('status') in OBSERVED:
             if status['status'] == 'ok':
@@ -203,7 +214,7 @@ def _rounds(history, now, updated_at=None):
             label = '一部取得・欠測あり' if gaps.get('missing') else '欠測あり'
             if empty:
                 label = '全件未取得'
-            if index == len(rounds) - 1:
+            if (day, hour) == current:
                 scheduled = any((now.hour, now.minute) < retry for retry in RETRY_TIMES)
                 if scheduled and connection_state.retry_available(status):
                     action = '取り直せる分は次の再試行で続け、次の回が始まったら欠測として終える'
@@ -214,19 +225,32 @@ def _rounds(history, now, updated_at=None):
                     reason='partial', evidence_at=status.get('finished_at'))
             else:
                 missed.append({'date': str(day), 'slot': hour, **gaps, 'detail': f'{label}。{gaps["detail"]}。取得できなかった（終了）'})
-        elif index == len(rounds) - 1:
+        elif (day, hour) == current:
             result[f'round:{cycle_key(day, hour)}'] = entry(
                 'auto', f'{day} {hour}時の定点検索', '観測が完了していない', '次の再試行で、未取得の検索だけを続ける',
                 reason=status.get('status') or 'not-started', evidence_at=status.get('last_attempt_at') or status.get('started_at'))
         else:
             missed.append({'date': str(day), 'slot': hour, 'detail': '時間帯を過ぎたため、後から観測せず欠測として扱う'})
+    answers = _answers(history)
+
+    def carried(evaluation, action):
+        # 本人の回答を待つ間は、施策の項目が本人の操作待ちとして示す。ここでは、終わらない自動の作業に数えない。
+        return ('wait', '本人確認に回答があれば、次の実行で続ける') if evaluation.get('status') == 'pending' and answers.get(evaluation.get('interview_id')) == 'pending' else ('auto', action)
     for day, hour in unjudged_rounds(history, now):
         evaluation = _evaluation(history, day, hour)
+        owner, action = carried(evaluation, '次の実行で評価する。次の回が始まれば、その回の評価にこの回の結果も含める')
         result[f'evaluation:{cycle_key(day, hour)}'] = entry(
-            'auto', f'{day} {hour}時の結果の評価・改善判断', evaluation.get('detail') or '評価が始まっていない',
-            '次の実行で評価する。次の回が始まれば、その回の評価にこの回の結果も含める',
+            owner, f'{day} {hour}時の結果の評価・改善判断', evaluation.get('detail') or '評価が始まっていない',
+            action,
             reason=evaluation.get('pending_reason') or evaluation.get('status') or 'not-started',
             evidence_at=evaluation.get('finished_at') or _observation(history, day, hour).get('finished_at'))
+    # 検索のない日の確認は、毎回最新の集計から判断する。残すのは最新の1回だけで、過ぎた日の分は次の確認が引き継ぐ。
+    day, hour = past[-1] if past else (None, None)
+    if past and not search_hours(day) and not _judged(evaluation := _evaluation(history, day, hour)):
+        owner, action = carried(evaluation, '次の実行で続ける')
+        result[f'evaluation:{cycle_key(day, hour)}'] = entry(
+            owner, f'{day} の確認・改善判断', evaluation.get('detail') or '確認が始まっていない', action,
+            reason=evaluation.get('pending_reason') or evaluation.get('status') or 'not-started', evidence_at=evaluation.get('finished_at'))
     return result, missed
 
 
@@ -273,6 +297,7 @@ def owner_changes(history):
 
 def gone_candidates(history, origin, day, analysis, targets):
     """判断待ち・失敗のまま今回の候補から外れた施策と、その理由。理由を記録で確かめられない施策は含めず、台帳に残す。"""
+    import official_signals
     from insights import IMPROVABLE_PATHS, recommendation_id
     from search_rounds import observations
     ids, records, result, rows = {target['id'] for target in targets}, improvement_records(history), [], None
@@ -287,6 +312,7 @@ def gone_candidates(history, origin, day, analysis, targets):
                        and target['blocked'] not in ('owner', 'not-allowed', 'brand-source-check')), None)
         scope = 'ga4' if change == 'cta' else next((name for name in ('overall', 'generativeAi', 'queries')
                                                    if recommendation_id({'scope': name, 'path': path or ''}) == identifier), None)
+        outdated = identifier.startswith(f'{official_signals.SCOPE}-') and at and (known := official_signals.latest(Path(history), day)) and known['date'] > at.date().isoformat()
         question = re.fullmatch(r'(?:aio|web)-([QS]\d+)', identifier)
         if at and any(page == path and verified > at for page, verified in published):
             reason = '同じページの後の変更を公開済み'
@@ -296,6 +322,11 @@ def gone_candidates(history, origin, day, analysis, targets):
             reason = f'同じページの候補 {merged} へ統合'
         elif scope and (data := analysis.get('scopes', {}).get(scope)) and not data.get('missing') and not data.get('previous_missing'):
             reason = '集計がそろい、改善の条件の対象外になった'
+        elif outdated:
+            turn = identifier == recommendation_id({'scope': official_signals.SCOPE, 'kind': 'rotation', 'path': path or ''})
+            reason = '読み直しの順番が、ほかのページより後になった' if turn else '検索の実績が、改善の条件の対象外になった'
+        elif question and not search_hours(day):
+            reason = '画面の自動検索を止めたため、根拠を更新できない'
         elif question and at:
             if rows is None:
                 rows = list(observations(Path(history), origin, day, days=MISSED_DAYS + 1))
@@ -704,13 +735,13 @@ def _page_gaps(history, now):
 
 
 def _top_pages(history, now):
-    """上位10ページの分析を今日終えたか。決めた反映点は、HPに載ったことか見送りを確かめるまで残す。"""
+    """参考にする他社ページの分析を今日終えたか。決めた反映点は、HPに載ったことか見送りを確かめるまで残す。"""
     import daily_top_pages
     day, result = now.date(), {}
     today = daily_top_pages.on(history, day)
     if not daily_top_pages.finished(today):
         result[f'top-pages:{day}'] = entry(
-            'auto', '今日の上位10ページの分析', '。'.join(filter(None, (daily_top_pages.shortage(today), today and daily_top_pages.doubt(today))))
+            'auto', '今日の他社ページの分析と、反映待ちの点の確認', '。'.join(filter(None, (daily_top_pages.shortage(today), today and daily_top_pages.doubt(today))))
             or '両AIによる今日の分析がまだ終わっていない',
             '次の回で分析し、反映する点を決める' if not today else '次の回で、判断がそろわないページだけを分析し直す' if daily_top_pages.enough(today)
             else '次の回で、足りない分だけを読んで反映する点を決める',
@@ -784,7 +815,8 @@ def _resolution(history, key, now, row=None):
         if kind == 'round':
             return {'ok': 'done', 'partial': 'partial'}.get(_observation(history, day, hour).get('status'), 'missed')
         evaluation = _evaluation(history, day, hour)
-        return 'done' if _judged(evaluation) else 'carried' if _taken_over(history, now, date.fromisoformat(day), hour) else 'expired'
+        reviewed = date.fromisoformat(day)
+        return ('done' if _judged(evaluation) else 'carried' if not search_hours(reviewed) or _taken_over(history, now, reviewed, hour) else 'expired')
     if kind == 'brand-review':
         import brand_service_review
         report = brand_service_review.read_report(Path(history), date.fromisoformat(name))

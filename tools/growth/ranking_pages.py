@@ -1,4 +1,6 @@
-"""検索・AIの回答でよく表示されるページの構造を繰り返し調べ、自社に合う差だけを改善の候補にする。
+"""検索・AIの回答でよく表示されたページの構造と自社のページを比べ、自社に合う差だけを改善の候補にする。
+
+比べる相手は、画面の自動検索をやめるまでに集めた一覧で固定する（ranked_candidates）。自社のページは毎日読み直す。
 
 特徴の抽出・集計・自社との比較はプログラムで行い、AIの利用枠がない回でも進める。
 よく表示されるページに多い特徴は、順位の原因とは限らない。候補の採用は、両AIの判断と公開前の検査が決める。
@@ -295,21 +297,37 @@ def reports(history, day):
     return sorted((row for row in found if day - timedelta(days=SUMMARY_DAYS) <= row[0] <= day), reverse=True)
 
 
-def review(history, origin, now, candidates, pages, *, fetch=None):
-    """1回分の調査。まだ調べていないページを進め、自社の現在のページと比べた結果を日付ごとに残す。"""
+def ranked_candidates(history, found, searching):
+    """比べる相手の一覧。画面の自動検索がない日は新しい順位が増えないため、最後の一覧のうち調べ終えたページで固定する。"""
+    path = folder(history) / 'candidates.json'
+    saved = read(path, [])
+    if found and (searching or not saved):
+        folder(history).mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_json(path, found)
+        saved = found
+    if searching:
+        return found
+    known = read(folder(history) / 'pages.json', {})
+    return [row for row in saved if row['source_id'] in known]
+
+
+def review(history, origin, now, candidates, pages, *, fetch=None, refetch=True):
+    """1回分の調査。まだ調べていないページを進め、自社の現在のページと比べた結果を日付ごとに残す。refetch が偽なら、他社のページは保存済みの記録だけを使う。"""
     if fetch is None:
         permitted = robots_checker()
         fetch = lambda url: fetch_page(url, permitted)
     path, at = folder(history) / 'pages.json', now.isoformat()
     ranked = {row['source_id']: row for row in candidates}
-    known = {key: value for key, value in read(path, {}).items() if key in ranked}
-    turn = queue(candidates, known, now)
+    stored = read(path, {})
+    known = {key: value for key, value in stored.items() if key in ranked}
+    turn = queue(candidates, known, now) if refetch else []
     for row in turn:
         found = inspect(row['url'], fetch, at)
         # 一時的に開けない日は、前に確かめた内容を残し、試した時刻だけを進める。
         known[row['source_id']] = {**known[row['source_id']], 'tried_at': at} if found['status'] == 'retry' and known.get(row['source_id'], {}).get('status') == 'observed' else found
     folder(history).mkdir(parents=True, exist_ok=True, mode=0o700)
-    write_json(path, known)
+    # 候補の一覧から外れたページの記録も消さない。集め直せないため。
+    write_json(path, {**stored, **known})
     own = {target: inspect(origin + target, fetch, at) for target in own_paths(pages)}
     # 自社のページが一時的に開けない回は、最後に読めた内容で比べる。
     latest = next((read(file, {}) for _, file in reports(history, now.date())), {})

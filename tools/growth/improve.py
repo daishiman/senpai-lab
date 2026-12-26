@@ -13,7 +13,7 @@ import unicodedata
 from knowledge import ROOT, HISTORY, save
 from aio_observations import free_name
 from ai_review import AIReviewUnavailable
-from insights import (EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, REREVIEW, SEARCH_LABELS, UNMEASURED, UNOBSERVED,
+from insights import (EDITORIAL, EFFECT_REVIEW_DAYS, IMPROVABLE_PATHS, REREVIEW, SEARCH_LABELS, UNOBSERVED,
                       decided_signals, improvement_targets, observed_after, rank)
 sys.path.insert(0, str(ROOT / 'tools/publishing'))
 sys.path.insert(0, str(ROOT / 'tools/aio'))
@@ -23,6 +23,7 @@ import editorial_feedback
 import site_consistency
 import competitor_review
 import daily_top_pages
+import official_signals
 import open_items
 import owner_interview
 import ranking_pages
@@ -33,7 +34,7 @@ from release import publication as publication_state, unpublished_paths
 from publish_data import publish_data
 from monitor_common import PRIVATE, JST
 from public_checks import fetch
-from operating_schedule import cycle_key
+from operating_schedule import cycle_key, publication_week, search_hours
 from public_source import redacted
 
 OVERRIDES = ROOT / 'site/src/data/seo-overrides.json'
@@ -280,6 +281,19 @@ def page_matches_override(page, override, questions=None):
             and (not override.get('cta') or normalize(override['cta']) in content))
 
 
+def publication_days(row, state, release, today):
+    """週1回の上限で数える公開の日。判断した日と、本番で確かめた日。
+
+    公開待ちの変更は今日にも載りうるため、今週の1件に数える。手動の対応へ切り替わった公開は、ほかの改善を止めないよう数えない。
+    """
+    days, state = [row['period_end']], state or {}
+    if state.get('verified_at'):
+        days.append(datetime.fromisoformat(state['verified_at']).astimezone(JST).date().isoformat())
+    elif state.get('state') == 'waiting' and release and (release.get('check_failures') or {}).get('count', 0) < open_items.CHECK_LIMIT:
+        days.append(today.isoformat())
+    return days
+
+
 def published_change(item, origin):
     """ローカル更新だけで検索改善の効果を判定しない。実際の公開HTMLと変更値を照合する。"""
     changed = site_text.changed_copy(item)
@@ -383,7 +397,7 @@ def settle_owner_changes(origin, end):
 
 
 def run(origin, end, *, prepare_only=False, daily):
-    """定点検索の1回分の改善。end は回の日付、daily は同じ回にそろえた集計・観測・設定。"""
+    """1回分の改善。end は回の日付、daily は同じ回にそろえた集計・観測・設定。"""
     analysis = daily['analysis']
     slot = daily.get('slot')
     identifier = cycle_key(end, slot)
@@ -424,14 +438,15 @@ def run(origin, end, *, prepare_only=False, daily):
         baseline = item['baseline']
         publication = HISTORY / 'search-cycle' / 'publication' / f"{item.get('cycle_id', item['period_end'])}.json"
         published_at = json.loads(publication.read_text()).get('verified_at') if publication.is_file() else None
-        if (not published_at or item.get('next_evaluation', '') <= end.isoformat()) and not published_change(item, origin):
+        # 後から同じページを変えた変更は、本番の文がもう一致しない。確かめた記録があれば「更新の重なりあり」として比べる。
+        if (not published_at or item.get('next_evaluation', '') <= end.isoformat()) and not (published_at and overlapping(item)) and not published_change(item, origin):
             continue
         if not published_at:
             published_at = datetime.now(JST).isoformat()
             save(publication, {'origin': origin, 'path':item['path'], 'verified_at':published_at})
         if item.get('next_evaluation', '') > end.isoformat():
             continue
-        if baseline['scope'] in ('aio','web'):
+        if baseline['scope'] in ('aio','web') and search_hours(end):
             observation = None
             from search_rounds import observations
             matches = [row for row in observations(HISTORY, origin, end, ROOT, days=7) if row['id'] == baseline.get('question_id') and row['provider'] == baseline.get('observations', [{}])[-1].get('provider') and row['at'] >= published_at]
@@ -457,22 +472,28 @@ def run(origin, end, *, prepare_only=False, daily):
                 save(HISTORY / 'effects' / item.get('cycle_id', item['period_end']) / f'{end.isoformat()}.json', effect)
                 item['subsequent_observation'] = effect
             continue
-        if baseline['scope'] in UNMEASURED:
-            continue  # 反映点とFAQの補足には比べる数値がない。公開ページに載ったことを、そのIDで確かめる。
+        if baseline['scope'] != 'ga4':
+            # 公開した日の前後28日を、同じページで1回だけ比べる。記録が足りなければ「測定不能」と残す。
+            compared = official_signals.compare(HISTORY, origin, item['path'], published_at, date.fromisoformat(analysis['scopes']['overall'].get('end', end.isoformat())))
+            if compared:
+                file = HISTORY / 'effects' / item.get('cycle_id', item['period_end']) / f'{compared["observation_end"]}.json'
+                effect = {'path': item['path'], 'scope': baseline['scope'], 'change_date': item['period_end'], 'overlapping_updates': overlapping(item),
+                          'recommendation_id': item.get('recommendation_id'), **compared}
+                if not file.is_file():
+                    save(file, effect)
+                item['subsequent_observation'] = effect
+            continue
         data = analysis['scopes'][baseline['scope']]
         if (date.fromisoformat(data.get('end', end.isoformat())) - timedelta(days=6)).isoformat() < published_at[:10]:
             continue
         if data['missing']:
             continue
-        if baseline['scope'] == 'ga4':
-            from knowledge import home_cta_key
-            key = baseline.get('link_key', '/ / interest_view_home_contact')
-            if key != home_cta_key(date.fromisoformat(data.get('end', end.isoformat()))):
-                continue
-            link = data['current']['link_rates'].get(key, {})
-            views, clicks = link.get('views', 0), link.get('actions', 0)
-        else:
-            views, clicks = data['current'].get(item['path'], (0, 0))
+        from knowledge import home_cta_key
+        key = baseline.get('link_key', '/ / interest_view_home_contact')
+        if key != home_cta_key(date.fromisoformat(data.get('end', end.isoformat()))):
+            continue
+        link = data['current']['link_rates'].get(key, {})
+        views, clicks = link.get('views', 0), link.get('actions', 0)
         if views >= 100:
             before_rate = baseline['clicks'] / baseline['views']
             effect = {'path': item['path'], 'scope': baseline['scope'], 'baseline_rate': before_rate,
@@ -498,17 +519,27 @@ def run(origin, end, *, prepare_only=False, daily):
          'until': (target['recommendation'].get('waiting') or {}).get('until')} for target in ordered],
         'gone': open_items.gone_candidates(HISTORY, origin, end, analysis, targets)})
     candidates = [target for target in ordered if target['executable']]
+    first, last = (day.isoformat() for day in publication_week(end))
+    published = next((row for name, row in open_items.published_records(HISTORY).items()
+                      if any(first <= day <= last for day in publication_days(row, open_items.publication(HISTORY, name, row),
+                                                                                      official_signals.read(HISTORY / 'releases' / f'{name}-daily.json', {}), end))), None)
+    if published and candidates and not (candidates := [target for target in candidates if target['scope'] == 'rereview']):
+        # 効果を1件ずつ確かめるため、公開は週に1件まで。公開した変更の見直しだけは、誤った説明を残さないよう同じ週でも進める。
+        status('skipped', f'今週（{first}〜{last}）の公開は {published["path"]} で済んでいます。ほかの候補は記録し、次の週に選び直します。')
+        return
     if not candidates:
-        # 見送りは、比べる集計がそろい、今日の上位ページの分析に両方のAIの判断が残っている回だけ確定する。使った分析の時刻も残す。
+        # 見送りは、比べる集計がそろい、今日の他社ページの分析を終えた回だけ確定する。使った分析の時刻も残す。
         today = daily_top_pages.on(HISTORY, end)
         used = {'top_pages': {'date': today.get('date'), 'analyzed_at': today.get('analyzed_at')}}
         basis = (f'候補がないことは、集計・停止理由・本人が決めた範囲からプログラムが確かめた結果で、この回のAIの判断ではありません。'
-                 f'上位ページは、{today.get("date")} {(today.get("analyzed_at") or "")[11:16] or "（時刻の記録なし）"}の両AIの分析を使いました。')
-        missing = {key: len(info['missing']) + len(info['previous_missing'])
-                   for key, info in analysis['scopes'].items() if key in ('overall', 'generativeAi')
-                   and (info['missing'] or info['previous_missing'])}
+                 + (f'他社ページは、{today.get("date")} {(today.get("analyzed_at") or "")[11:16] or "（時刻の記録なし）"}の両AIの分析を使いました。'
+                    if today.get('sites') else '新しく読む他社ページはありませんでした。'))
+        # 自動検索の表示が混ざり、比較から外すと決めた日は、待っても埋まらないため未取得に数えない。
+        excluded = {key: sum(len(info.get(name, {}).get('excluded_days', [])) for name in ('collection', 'previous_collection')) for key, info in analysis['scopes'].items()}
+        missing = {key: count for key, info in analysis['scopes'].items() if key in ('overall', 'generativeAi')
+                   and (count := len(info['missing']) + len(info['previous_missing']) - excluded[key]) > 0}
         undecided = (daily.get('hold') or prepare_only and 'AIの判断を行わない回のため、反映の判断を待ちます。'
-                     or not daily_top_pages.judged(today) and '今日の上位ページの分析に両方のAIの判断がそろうまで、見送りの判断を待ちます。')
+                     or not daily_top_pages.settled(today) and '今日の他社ページの分析が終わるまで、見送りの判断を待ちます。')
         observing = [target for target in ordered if target['blocked'] == 'registration-wait']
         if observing and not missing and not undecided:
             status('skipped', f'Google登録後の観測期間中です。同じ質問の観測を続け、本文に改善根拠が揃ってから再判定します。{basis}', **used,
@@ -520,11 +551,11 @@ def run(origin, end, *, prepare_only=False, daily):
         elif undecided:
             detail = f'いま変更できる改善候補はまだありません。{undecided}'
         else:
-            detail = '比較に使うGoogle検索の実績はそろっています。いま変更できる改善候補はありません。'
+            detail = ('自動検索の表示が混ざった期間は比較から外しています。' if excluded.get('overall') else '比較に使うGoogle検索の実績はそろっています。') + 'いま変更できる改善候補はありません。'
         waiting = [target['recommendation']['waiting']['until'] for target in ordered if target['blocked'] == 'recent']
         if waiting:
             dated = [until for until in waiting if until]
-            detail += (f'更新直後の観測待ち {len(waiting)}件。' + (f'再判定は最短{min(dated)}以降です。' if dated else '')
+            detail += (f'更新直後の待ち {len(waiting)}件。' + (f'再判定は最短{min(dated)}以降です。' if dated else '')
                        + (f'うち{len(waiting) - len(dated)}件は、{UNOBSERVED}' if len(dated) < len(waiting) else ''))
         if held := {target['path'] for target in ordered if target['blocked'] == 'unpublished'}:
             detail += f'前の変更の公開待ち {len(held)}ページ。公開を確かめてから再判定します。'
@@ -532,19 +563,20 @@ def run(origin, end, *, prepare_only=False, daily):
             detail += '相談ボタンの文言の見直しは、本人の確認が必要です。'
         if asked:
             detail += f'提案した文への本人の答えか、承認した文の編集での反映を待つ施策 {len(asked)}件。'
-        ga = analysis['scopes'].get('ga4', {})
-        if ga.get('comparison_start'):
-            earliest = date.fromisoformat(ga['comparison_start']) + timedelta(days=13)
-            if ga.get('end', '') < earliest.isoformat():
-                detail += f'GA4の14日比較は最短で{earliest.isoformat()}終了分の取得完了後です。'
+        for key, label in (('overall', '検索'), ('ga4', 'GA4')):
+            info = analysis['scopes'].get(key, {})
+            if info.get('comparison_start'):
+                earliest = date.fromisoformat(info['comparison_start']) + timedelta(days=13)
+                if info.get('end', '') < earliest.isoformat():
+                    detail += f'{label}の14日比較は最短で{earliest.isoformat()}終了分の取得完了後です。'
         if not missing and not undecided:
             status('skipped', detail + basis, **used)
             return
         status('pending', detail, **({'pending_reason': daily['hold_reason']} if undecided and not missing and daily.get('hold_reason') else {}))
         return
     from search_rounds import select_improvement
-    # 見送りへの判断が分かれた候補と、本人の確認が必要な候補も、見送った候補と同じく後ろへ回し、ほかの候補を止めない。
-    judged = [{**row, 'status': 'skipped'} if row.get('status') == 'pending' and (row.get('skip_objection') or row.get('owner_change')) else row for row in history]
+    # 見送りへの判断が分かれた候補、本人の確認が必要な候補、検証に失敗した候補も、見送った候補と同じく後ろへ回し、ほかの候補を止めない。
+    judged = [{**row, 'status': 'skipped'} if official_signals.set_aside(row) else row for row in history]
     target, reason = select_improvement(candidates, daily['signals'], analysis, judged, end, daily_top_pages.pointed_paths(HISTORY, end))
     save(run_dir / 'selection.json', {'selected': target['id'], 'path': target['path'], 'reason': reason,
                                       'candidates': [row['id'] for row in candidates]})
@@ -569,7 +601,7 @@ def run(origin, end, *, prepare_only=False, daily):
         previous = json.loads(OVERRIDES.read_text())
         page_path = ROOT / 'site/dist' / path.lstrip('/') / 'index.html'
         if not page_path.is_file():
-            status('pending', '対象ページの実物・根拠の確認待ちです。', path=path, recommendation_id=recommendation, candidates=pending_candidates)
+            status('pending', '対象ページの実物・根拠の確認待ちです。', path=path, recommendation_id=recommendation, candidates=pending_candidates, page_missing=True)
             return
         page = Page(page_path.read_text())
         if faq:
@@ -637,6 +669,9 @@ def run(origin, end, *, prepare_only=False, daily):
             generation_context['question_id'] = target['question_id']
             generation_context['observations'] = [{key: redacted(observation.get(key)) for key in OBSERVATION_KEYS if key != 'official_hit' or key in observation}
                                                   for observation in candidate.get('observations', [])]
+        if target['scope'] == official_signals.SCOPE:
+            generation_context['official_focus'] = official_signals.focus(candidate)
+            generation_context['official_focus_rule'] = official_signals.FOCUS_RULE
         if competitor_findings:
             generation_context['competitor_findings'] = competitor_findings
         if (adoptions := competitor_review.adoptions_for(HISTORY, path, end)):
