@@ -324,14 +324,14 @@ test('未完了の作業は本人の操作を最初に見せ、欠測と完了�
 
 test('各回の統合改善は2027年以降も続く', () => {
   const input = full();
-  input.insights.aio.cycle.date = '2027-02-01';
-  input.insights.aio.cycle.round_evaluations = [{ slot: 11, status: 'skipped', detail: '印見送りの根拠' }];
+  Object.assign(input.insights.aio.cycle, { date: '2027-02-01', review_hours: [7], review_minute: 30 });
+  input.insights.aio.cycle.round_evaluations = [{ slot: 7, minute: 30, status: 'skipped', detail: '印見送りの根拠' }];
   const section = part(page(input, 'search'), 'improvement-cycle');
   assert.match(section, /各回の評価結果と今後の方針/);
-  assert.match(section, /2027-02-01 11:00の回[\s\S]*変更見送り[\s\S]*印見送りの根拠/);
+  assert.match(section, /2027-02-01 7:30の回[\s\S]*変更見送り[\s\S]*印見送りの根拠/);
   assert.doesNotMatch(section, /実行待ち/);
   input.insights.aio.cycle.round_evaluations = [];
-  assert.match(part(page(input, 'search'), 'improvement-cycle'), /11:00の回は実行待ちです/);
+  assert.match(part(page(input, 'search'), 'improvement-cycle'), /7:30の回は実行待ちです/);
 });
 
 test('各回の掲載結果・前回との差・判断・今後の方針を示し、前日以前も日ごとに残す', () => {
@@ -425,6 +425,8 @@ test('次の確認は日本時間の時刻で示し、確認中と当日の回�
   assert.deepEqual(['10:59', '11:00'].map(time => nextReview(cycle, Date.parse(`2026-12-27T${time}:00+09:00`))), ['今日 11:00', '明日 11:00']);
   assert.equal(nextReview({ ...cycle, runs: [{ date: '2026-12-27', slot: 11, status: 'running' }] }), '11:00の回を確認中');
   assert.equal(nextReview({ ...cycle, review_hours: [] }), '');
+  const morning = { ...cycle, review_hours: [7], review_minute: 30 };
+  assert.deepEqual(['07:29', '07:30'].map(time => nextReview(morning, Date.parse(`2026-12-27T${time}:00+09:00`))), ['今日 7:30', '明日 7:30']);
 });
 
 test('本人ヒアリングと、検索を進めるための操作を二重に数えない', () => {

@@ -28,8 +28,8 @@ class InstallerTest(unittest.TestCase):
             # 専用コピーの処理を呼ぶ。このフォルダのブランチには影響されない。
             self.assertEqual(jobs[0].args[1],['/usr/bin/caffeinate','-i',sys.executable,str(copy/'tools/publishing/run-daily-review.py')])
             self.assertEqual(jobs[0].kwargs['workdir'],copy)
-            # 集計が終わる10時30分より後の11時と、終わらなかった日の予備の時刻。
-            self.assertEqual(jobs[0].args[2],[{'Hour':11,'Minute':0},*({'Hour':hour,'Minute':30} for hour in (12,15,18,21))])
+            # 7時の集計から30分後と、終わらなかった日の予備の時刻。
+            self.assertEqual(jobs[0].args[2],[{'Hour':7,'Minute':30},*({'Hour':hour,'Minute':30} for hour in (12,15,18,21))])
             # 止めた自動検索のジョブは、登録し直しても残さない。
             self.assertEqual(removed,['jp.senpai-lab.search-round','jp.senpai-lab.search-retry','jp.senpai-lab.search-improve'])
             self.assertTrue(json.loads(config.read_text())['subscription_only'])

@@ -631,26 +631,26 @@ class OpenItemsTest(unittest.TestCase):
         def rows(now):
             return {key for key in self.open(now) if key.startswith('evaluation')}
         # 最後の検索の欠測は記録に残すが、取り直しは待たない。
-        self.assertEqual(rows(datetime(2026, 12, 27, 10, tzinfo=JST)), set())
+        self.assertEqual(rows(datetime(2026, 12, 27, 7, 29, tzinfo=JST)), set())
         self.assertIn(('2026-12-26', 13), self.missed())
-        self.assertEqual(rows(datetime(2026, 12, 27, 11, 5, tzinfo=JST)), {'evaluation:2026-12-27-11'})
+        self.assertEqual(rows(datetime(2026, 12, 27, 7, 30, tzinfo=JST)), {'evaluation:2026-12-27-07'})
         # 前の日に結論が出なくても、次の日の確認が最新の集計で引き継ぐ。
-        self.assertEqual(rows(datetime(2026, 12, 28, 11, 5, tzinfo=JST)), {'evaluation:2026-12-28-11'})
-        self.assertEqual(self.resolution('evaluation:2026-12-27-11'), 'carried')
-        put(self.history / 'search-cycle/2026-12-28/rounds/11/status.json', {'status': 'skipped'})
+        self.assertEqual(rows(datetime(2026, 12, 28, 11, 5, tzinfo=JST)), {'evaluation:2026-12-28-07'})
+        self.assertEqual(self.resolution('evaluation:2026-12-27-07'), 'carried')
+        put(self.history / 'search-cycle/2026-12-28/rounds/07/status.json', {'status': 'skipped'})
         self.assertEqual(rows(datetime(2026, 12, 28, 12, 30, tzinfo=JST)), set())
         self.assertFalse([day for day, _ in self.missed() if day > '2026-12-26'])
 
     def test_a_review_waiting_for_the_owner_is_not_an_unfinished_automatic_job(self):
         asked = owner_interview.request(self.history, 'daily-copy', '/services/', '確認', {'change': 'title-description'}, questions={'decision': '変えてよいですか。'})
-        now, status = datetime(2026, 12, 28, 12, 30, tzinfo=JST), self.history / 'search-cycle/2026-12-28/rounds/11/status.json'
+        now, status = datetime(2026, 12, 28, 12, 30, tzinfo=JST), self.history / 'search-cycle/2026-12-28/rounds/07/status.json'
         for fields, owner in (({'interview_id': asked['id']}, 'wait'), ({'interview_id': 'a' * 64}, 'auto'), ({}, 'auto')):
             with self.subTest(fields=fields):
                 put(status, {'status': 'pending', 'detail': '判断待ち', **fields})
-                self.assertEqual(self.open(now)['evaluation:2026-12-28-11']['owner'], owner)
+                self.assertEqual(self.open(now)['evaluation:2026-12-28-07']['owner'], owner)
         put(status, {'status': 'pending', 'detail': '判断待ち', 'interview_id': asked['id']})
         owner_interview.dismiss_request(self.history, asked['id'], '本人の取り下げ')
-        self.assertEqual(self.open(now)['evaluation:2026-12-28-11']['owner'], 'auto')
+        self.assertEqual(self.open(now)['evaluation:2026-12-28-07']['owner'], 'auto')
 
     def test_a_reread_that_lost_its_turn_says_so(self):
         import official_signals

@@ -308,10 +308,10 @@ class AnalyticsFlowTest(IsolatedTest):
         self.assert_check(self.check_analytics(), "fail", label)
 
     def test_analytics_due_time_accepts_yesterdays_result_only_before_grace(self):
-        self.configure({**self.settings, "search_property": ""}, age=33)
+        self.configure({**self.settings, "search_property": ""}, age=37)
         self.report(NOW.date() - timedelta(days=2), "senpai-labアクセス分析")
-        self.assert_check(self.check_analytics(now=NOW.replace(hour=11, minute=29)), "pending", "一部未接続")
-        self.assert_check(self.check_analytics(now=NOW.replace(hour=11, minute=30)), "fail", "日次集計がありません")
+        self.assert_check(self.check_analytics(now=NOW.replace(hour=7, minute=59)), "pending", "一部未接続")
+        self.assert_check(self.check_analytics(now=NOW.replace(hour=8, minute=0)), "fail", "日次集計がありません")
 
     def test_analytics_corrupt_config_and_unsafe_output(self):
         self.configure({**self.settings, "output_dir": str(self.root)})

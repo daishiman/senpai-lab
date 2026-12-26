@@ -12,13 +12,13 @@ FIRST_WEEKLY = ARTICLE_NORMAL_FROM + timedelta(days=(-ARTICLE_NORMAL_FROM.weekda
 # 時刻は、止めるまでの記録を読むために残す。
 SEARCH_HOURS = (7, 13, 19)
 SCREEN_SEARCH_STOP = datetime(2026, 12, 26, 14, 15)
-# 毎日1回の確認。Search Console・GA4の集計（10時30分）の後に、改善の候補を選んで判断する。
-REVIEW_HOUR = 11
-CYCLE_HOURS = (*SEARCH_HOURS, REVIEW_HOUR)
+# 9時の作業開始までに管理画面で確認できるよう、集計から30分空けて判断を始める。
+COLLECT_TIME = (7, 0)
+REVIEW_TIME = (7, 30)
+CYCLE_HOURS = tuple(sorted({*SEARCH_HOURS, REVIEW_TIME[0]}))
 # ほかの定期実行の開始時刻（時, 分）。
 RETRY_TIMES = ((12, 30), (15, 30), (18, 30), (21, 30))
 READINGS_TIME = (8, 0)
-COLLECT_TIME = (10, 30)
 # 共通の鍵を使う処理の終わりを待つ上限。
 LOCK_WAIT = timedelta(minutes=90)
 # 1回の処理と、終わらない作業・本番の反映を待つ上限。どちらもその日のうちに知らせる。
@@ -49,7 +49,17 @@ def search_hours(day):
 
 def review_hours(day):
     """その日に、改善の候補を選んで判断する回。検索を止めるまでは検索のたび、止めた後は毎日1回。"""
-    return search_hours(day) or (REVIEW_HOUR,)
+    return search_hours(day) or (REVIEW_TIME[0],)
+
+
+def review_minute(day):
+    """停止前の記録は正時。毎日の確認は集計後に始まる。"""
+    return 0 if day <= SCREEN_SEARCH_STOP.date() else REVIEW_TIME[1]
+
+
+def due_review_hours(now):
+    return tuple(hour for hour in review_hours(now.date())
+                 if (hour, review_minute(now.date())) <= (now.hour, now.minute))
 
 
 def publication_week(day):
@@ -61,7 +71,7 @@ def publication_week(day):
 def last_review_run(now):
     """直近に始まる予定だった、毎日の確認（予備の時刻を含む）の時刻。"""
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    times = ((REVIEW_HOUR, 0), *RETRY_TIMES)
+    times = (REVIEW_TIME, *RETRY_TIMES)
     return max(at for days in (0, 1) for hour, minute in times
                if (at := today - timedelta(days=days) + timedelta(hours=hour, minutes=minute)) <= now)
 

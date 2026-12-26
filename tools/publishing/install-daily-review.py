@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/growth'))
-from operating_schedule import RETRY_TIMES, REVIEW_HOUR
+from operating_schedule import RETRY_TIMES, REVIEW_TIME
 from search_rounds import CONFIG
 from monitor_common import PRIVATE, write_json
 
@@ -31,8 +31,8 @@ def main():
     script = ['/usr/bin/caffeinate', '-i', sys.executable, str(daily_root / 'tools/publishing/run-daily-review.py')]
     folder = PRIVATE / 'search-cycle'
     folder.mkdir(mode=0o700, exist_ok=True)
-    # 11時に終わらなかった日は、予備の時刻に同じ処理が続きから進める。
-    times = ((REVIEW_HOUR, 0), *RETRY_TIMES)
+    # 確認が終わらなかった日は、予備の時刻に同じ処理が続きから進める。
+    times = (REVIEW_TIME, *RETRY_TIMES)
     install.register('jp.senpai-lab.daily-review', script, [install.at(time) for time in times], folder / 'review.log', workdir=daily_root)
     for retired in ('search-round', 'search-retry', 'search-improve'):
         install.unregister(f'jp.senpai-lab.{retired}')

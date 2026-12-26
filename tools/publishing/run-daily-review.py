@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 from monitor_common import PRIVATE, JST, notify, read_json, write_json
 from open_items import DONE, notify_owner
-from operating_schedule import RETRY_TIMES, cycle_folder, lock_wait_seconds, review_hours
+from operating_schedule import RETRY_TIMES, cycle_folder, lock_wait_seconds, due_review_hours
 from owner_interview import list_requests
 from run import acquire, revision
 from search_cycle import refresh_progress
@@ -58,7 +58,7 @@ def evaluate(day, hour):
 
 def review(now):
     """始まっている最新の回の評価。結論が出ていれば何もしない。"""
-    hour = max((hour for hour in review_hours(now.date()) if hour <= now.hour), default=None)
+    hour = max(due_review_hours(now), default=None)
     return 0 if hour is None else evaluate(now.date(), hour)
 
 

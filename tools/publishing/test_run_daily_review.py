@@ -10,7 +10,7 @@ daily = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(daily)
 JST, write_json = daily.JST, daily.write_json
 DAY = datetime(2026, 12, 28, tzinfo=JST)
-REVIEW = ['prepare', 'evaluate-11', 'recover']
+REVIEW = ['prepare', 'evaluate-7', 'recover']
 
 
 class RunDailyReviewTest(unittest.TestCase):
@@ -29,7 +29,7 @@ class RunDailyReviewTest(unittest.TestCase):
             self.enterContext(patch.object(daily, name, value))
 
     def evaluated(self, value, name='status.json', day=DAY):
-        path = daily.cycle_folder(self.history, day.date(), 11) / name
+        path = daily.cycle_folder(self.history, day.date(), 7) / name
         path.parent.mkdir(parents=True, exist_ok=True)
         write_json(path, value)
 
@@ -56,13 +56,13 @@ class RunDailyReviewTest(unittest.TestCase):
             return daily.main()
 
     def test_review_evaluates_then_resumes_publication_without_searching(self):
-        self.assertEqual(self.main(11), 0)
+        self.assertEqual(self.main(7, 30), 0)
         self.assertEqual(self.calls, REVIEW)
         # 台帳は、評価の後と公開の確認の後に合わせる。
         self.assertEqual([call.kwargs['extra'] for call in self.refresh.call_args_list], [{}, {}])
 
     def test_nothing_is_evaluated_before_the_review_time(self):
-        self.assertEqual(self.main(10, 59), 0)
+        self.assertEqual(self.main(7, 29), 0)
         self.assertEqual(self.calls, ['prepare', 'recover'])
 
     def test_the_day_the_search_stopped_continues_its_last_round(self):
@@ -70,7 +70,7 @@ class RunDailyReviewTest(unittest.TestCase):
         self.assertEqual(self.calls, ['prepare', 'evaluate-13', 'recover'])
 
     def test_publication_checks_wait_outside_the_lock(self):
-        self.main(11)
+        self.main(7, 30)
         self.assertEqual([self.held[name][0] for name in REVIEW], [True, True, False])
         # 共通ロックは子の処理が取る。親が持ったまま呼ぶと、子がいつまでも始まらない。
         self.assertFalse(any(run_lock for _, run_lock in self.held.values()))
@@ -78,22 +78,22 @@ class RunDailyReviewTest(unittest.TestCase):
     def test_new_version_restarts_before_the_review_begins(self):
         self.after['prepare'] = [lambda: setattr(self, 'version', 'b')]
         self.codes['restart'] = 3
-        self.assertEqual(self.main(11), 3)
+        self.assertEqual(self.main(7, 30), 3)
         self.assertEqual(self.calls, ['prepare', 'restart'])
         self.assertEqual(self.held['restart'], (False, False))
 
     def test_unprepared_workspace_still_evaluates_and_reports_the_failure(self):
         self.codes['prepare'] = 1
-        self.assertEqual(self.main(11), 1)
+        self.assertEqual(self.main(7, 30), 1)
         self.assertEqual(self.calls, REVIEW)
 
     def test_failed_evaluation_is_retried_but_a_conclusion_is_not_repeated(self):
         self.evaluated({'status': 'failed'})
-        self.codes['evaluate-11'] = 1
+        self.codes['evaluate-7'] = 1
         attempts = 0
-        for hour, minute in ((11, 0), *daily.RETRY_TIMES, (22, 0)):
+        for hour, minute in ((7, 30), *daily.RETRY_TIMES, (22, 0)):
             self.main(hour, minute)
-            attempts += self.calls.count('evaluate-11')
+            attempts += self.calls.count('evaluate-7')
         self.assertEqual(attempts, daily.MAX_ATTEMPTS)
         for status in daily.DONE:
             with self.subTest(status=status):
@@ -103,15 +103,15 @@ class RunDailyReviewTest(unittest.TestCase):
                 self.assertEqual(self.calls, ['prepare', 'recover'])
 
     def test_attempt_count_keeps_the_versions_recorded_during_the_evaluation(self):
-        self.after['evaluate-11'] = [lambda: self.evaluated({'revisions': [{'revision': 'a'}]}, 'scheduler.json')]
-        self.main(11)
-        saved = daily.read_json(daily.cycle_folder(self.history, DAY.date(), 11) / 'scheduler.json')
+        self.after['evaluate-7'] = [lambda: self.evaluated({'revisions': [{'revision': 'a'}]}, 'scheduler.json')]
+        self.main(7, 30)
+        saved = daily.read_json(daily.cycle_folder(self.history, DAY.date(), 7) / 'scheduler.json')
         self.assertEqual((saved['count'], saved['revisions']), (1, [{'revision': 'a'}]))
 
     def test_busy_lock_is_not_counted_as_an_attempt(self):
-        self.codes['evaluate-11'] = 75
-        self.assertEqual(self.main(11), 1)
-        self.assertFalse((daily.cycle_folder(self.history, DAY.date(), 11) / 'scheduler.json').exists())
+        self.codes['evaluate-7'] = 75
+        self.assertEqual(self.main(7, 30), 1)
+        self.assertFalse((daily.cycle_folder(self.history, DAY.date(), 7) / 'scheduler.json').exists())
 
     def test_owner_confirmation_waits_without_using_attempts(self):
         self.evaluated({'status': 'pending', 'interview_id': 'x'})
@@ -129,7 +129,7 @@ class RunDailyReviewTest(unittest.TestCase):
         lock = []
         self.addCleanup(lambda: [handle.close() for handle in lock])
         self.after['recover'] = [lambda: lock.append(daily.acquire(self.private))]
-        self.assertEqual(self.main(11), 0)
+        self.assertEqual(self.main(7, 30), 0)
         self.assertEqual(self.refresh.call_count, 1)
 
     def test_children_run_from_the_same_copy(self):

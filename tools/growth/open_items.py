@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 import article_queue
 import site_text
 from monitor_common import JST, moment, read_json, write_json
-from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, review_hours, search_hours
+from operating_schedule import ROUND_IMPROVEMENT_START, cycle_folder, cycle_key, due_review_hours, review_hours, search_hours
 from release import CHECK_LIMIT, ENDED, publication, reading_state
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,9 +60,8 @@ def _past_rounds(now, days):
         day = now.date() - timedelta(days=offset)
         if day < ROUND_IMPROVEMENT_START:
             continue
-        for hour in review_hours(day):
-            if day < now.date() or hour <= now.hour:
-                yield day, hour
+        for hour in review_hours(day) if day < now.date() else due_review_hours(now):
+            yield day, hour
 
 
 # 表示名は管理画面の discovery-summary.mjs の PROVIDERS に合わせる。

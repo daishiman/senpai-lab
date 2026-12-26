@@ -23,7 +23,7 @@ from knowledge import ROOT
 from monitor_common import PRIVATE, read_json
 from owner_interview import fingerprint
 from ai_review import included_allowance, subscription_env
-from operating_schedule import TOKYO_SEARCH_START, review_hours
+from operating_schedule import TOKYO_SEARCH_START, review_hours, review_minute
 
 
 def web_catalog(root=ROOT):
@@ -503,7 +503,8 @@ def summarize(history, origin, day, root=ROOT):
     if ga4 := daily.get('metrics', {}).get('ga4'):
         null_unobserved_ga4_metrics(ga4)
     zero_recorded_search_totals(daily.get('metrics') or {})
-    return {'date': day.isoformat(), 'review_hours': list(review_hours(day)), 'official': official_signals.latest(history, day), 'improvement': daily,
+    return {'date': day.isoformat(), 'review_hours': list(review_hours(day)), 'review_minute': review_minute(day),
+            'official': official_signals.latest(history, day), 'improvement': daily,
             'regional_gsc': regional_gsc_positions(history, origin, day),
             'brand_service_review': brand_service_review.summary(history, day, root),
             'ranking_pages': ranking_pages.summary(history, day),
