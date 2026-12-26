@@ -93,11 +93,17 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
             scope = analysis['scopes'][source]
             snapshot['scopes'][source] = {key: deepcopy(scope[key]) for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
             if source == 'queries':
-                # 公式集計に現れた検索語だけを、保存済みの相談語の照合先と突き合わせる。
-                from search_rounds import web_catalog
+                # 実績のある検索語の照合先と、取得行のない語も確認するための重点語を分ける。
+                from search_rounds import FOCUSED_WEB_IDS, RANKING_GOALS, TROUBLE_WEB_IDS, web_catalog
+                catalog = web_catalog()
+                goals = RANKING_GOALS['web']
+                watch = [*goals, *sorted((FOCUSED_WEB_IDS | TROUBLE_WEB_IDS) - set(goals))]
+                snapshot['scopes'][source]['watch'] = [
+                    {'term': catalog[key]['検索語'], 'path': catalog[key]['照合先'], 'priority': key in goals}
+                    for key in watch]
                 observed = {term for rows in scope['current'].values() for term in rows}
                 destinations = {}
-                for row in web_catalog().values():
+                for row in catalog.values():
                     if row['検索語'] in observed:
                         destinations.setdefault(row['検索語'], set()).add(row['照合先'])
                 snapshot['scopes'][source]['targets'] = {term: sorted(paths) for term, paths in destinations.items()}

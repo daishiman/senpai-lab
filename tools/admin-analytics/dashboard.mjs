@@ -126,6 +126,59 @@ function attributionRows(grouped) {
 
 const ratio = (part, whole) => finite(part) && finite(whole) && whole > 0 ? part / whole : null;
 
+// Search Consoleのページ別の行を検索語単位にまとめる。行がない場合はゼロと区別する。
+function keywordReport(scope, catalog, cycle) {
+  const watch = list(scope.watch);
+  if (!watch.length) return null;
+  checkScope(scope);
+  const key = text => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+  const words = new Map();
+  for (const { term, path, priority } of watch) {
+    const id = key(term);
+    if (!words.has(id)) words.set(id, { term, priority, targets: new Set(), paths: new Set(), views: 0, clicks: 0 });
+    words.get(id).targets.add(pageKey(path));
+  }
+  const days = dayCount(scope.missing);
+  if (days) {
+    for (const [path, queries] of Object.entries(scope.current)) {
+      for (const [query, counts] of Object.entries(queries)) {
+        const word = words.get(key(query));
+        if (!word || !counts || !(counts[0] > 0)) continue;
+        word.views += counts[0];
+        word.clicks += counts[1];
+        word.paths.add(path);
+      }
+    }
+  }
+  const terms = [...words.values()].sort((a, b) => Number(b.priority) - Number(a.priority) || b.clicks - a.clicks || b.views - a.views);
+  const visible = terms.filter(row => row.views > 0).length;
+  const clicked = terms.filter(row => row.clicks > 0).length;
+  const waiting = days === 0;
+  const label = row => row.clicks ? 'クリックあり' : row.views ? '表示のみ' : waiting ? '集計待ち' : '表示未確認';
+  const pages = paths => [...paths].map(path => pageLabel(path, catalog)).join('、');
+  const rows = terms.map(row => [
+    row.term, label(row), row.views ? number(row.views) : '—', row.views ? number(row.clicks) : '—',
+    row.views ? pages(row.paths) : '—', pages(row.targets),
+  ]);
+  const count = number(terms.length);
+  const summary = waiting ? `重点検索語${count}件の表示実績は集計待ちです。`
+    : `重点検索語${count}件のうち、クリックあり ${number(clicked)}件、表示のみ ${number(visible - clicked)}件、表示未確認 ${number(terms.length - visible)}件。`;
+  const excluded = list(scope.collection?.excluded_days).length;
+  const note = excluded && date(scope.comparison_start) ? `自動検索の影響を除くため、${escape(scope.comparison_start)}より前の${number(excluded)}日分を除外しました。` : '';
+  const history = list(cycle.current_results).some(row => ['google', 'google-local', 'bing'].includes(row.group) && row.observed > 0);
+  const section = block('search-keywords', '重点検索語ごとの表示とクリック', `${conclusion(summary)}
+    <p class="muted">Google Search Console・${escape(scope.end)}までの7日間のうち${days}日分。${note}</p>
+    <p>「表示のみ」は検索結果に出て、クリックが0回だった語です。「表示未確認」は取得したデータで表示を確認できなかった語です。少数の検索語は匿名化されるため、検索圏外とは断定できません。</p>
+    <label class="keyword-filter">検索語を絞り込む <input id="keyword-filter" type="search" placeholder="明石、兵庫、研修など" autocomplete="off" aria-controls="keyword-list"></label>
+    <output for="keyword-filter" aria-live="polite" class="muted">${count}件</output>
+    <div id="keyword-list">${dataTable(['重点検索語', '確認結果', '表示回数', 'クリック数', '表示されたページ', '狙っているページ'], rows,
+      { caption: '重点検索語とGoogle検索での表示状況', text: [1, 4, 5] })}</div>
+    <p class="muted">全角・半角、大文字・小文字、連続する空白をそろえて照合しています。表示回数は検索結果に出たページごとの合計です。</p>
+    <p><a href="#search-queries">登録外の語を含む検索実績を見る →</a>${history ? '　<a href="#search-last">過去の検索で表示された語・出なかった語を見る →</a>' : ''}</p>`);
+  section.guide = summary;
+  return section;
+}
+
 function querySearch(scope, catalog, insights) {
   checkScope(scope);
   const compare = complete(scope);
@@ -158,7 +211,9 @@ function querySearch(scope, catalog, insights) {
     return [`<li><a href="/admin/analytics/?view=actions#${anchor(id)}">${escape(rec.title)}</a>　${escape(rec.why)} 次回は${escape(rec.metric)}を確認します。</li>`];
   });
   let next = '';
-  if (scope.missing.length) {
+  if (scope.missing.length && scope.missing.length === list(scope.collection?.excluded_days).length) {
+    next = '<p class="notice">自動検索の影響を除くため、比較開始日以降の集計を待っています。</p>';
+  } else if (scope.missing.length) {
     next = `<p class="notice">未取得日 ${escape(scope.missing.join('、'))}。検索語の比較と改善判断を保留します。</p>`;
   } else if (scope.previous_missing.length) {
     next = `<p class="notice">前の7日間で未取得の日 ${escape(scope.previous_missing.join('、'))}。前期比は集計待ちです。</p>`;
@@ -712,10 +767,19 @@ function lastResults(cycle, id, groups, options) {
 
 function searchPage(snapshot, aio, recs, cases, catalog) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
+  const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle) : null;
+  const shortcuts = [
+    scopes.queries && ['search-queries', '実際の検索語とページ'],
+    cycle.top_pages?.date && ['top-pages', '他社比較と反映履歴'],
+    list(cycle.ranking_pages?.traits).length && ['ranking-pages', '自社に足りない情報'],
+  ].filter(Boolean).map(([id, text]) => `<a href="#${id}">${text} →</a>`);
   return discoveryPage({
     id: 'search',
-    summary: officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
+    summary: (shortcuts.length ? `<nav class="keyword-links" aria-label="検索の実績と他社比較">${shortcuts.join('')}</nav>` : '')
+      + officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
+      { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語ごとに、表示とクリックの有無、実際に表示されたページを確認します。',
+        blocks: [keywords] },
       { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [verificationBlock(snapshot, true, catalog), improvementCycleSection(cycle)] },
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
         block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog, snapshot.insights) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },

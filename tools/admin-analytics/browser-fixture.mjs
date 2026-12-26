@@ -102,6 +102,10 @@ async function withLatestResults() {
   const snapshot = structuredClone(await mockEnv.ADMIN_ANALYTICS.get('latest', 'json'));
   const row = (group, values) => ({ group, date: '2026-12-18', slot: 7, planned: 35, observed: 35, hits: 0, first: null, compared: 0, gained: 0, lost: 0, up: 0, down: 0, missed_since: false, found: [], absent: [], ...values });
   const long = '兵庫県明石市の小さな会社が業務自動化と生成AIの導入支援を相談できる窓口';
+  snapshot.scopes.queries.watch = [
+    { term: '確認用 業務自動化', path: '/', priority: true },
+    { term: long, path: '/services/', priority: false },
+  ];
   const insights = snapshot.insights ??= {}, aio = insights.aio ??= {};
   aio.cycle = { ...aio.cycle, date: '2026-12-18', review_hours: [11],
     official: { date: '2026-12-18', from: '2026-12-08', end: '2026-12-15', days: 8, signals: [{ kind: 'query', path: '/services/workflows/', reason: `確認用の理由（${long}）`, evidence: ['確認用 表示40回', '確認用 クリック0回'] }] },

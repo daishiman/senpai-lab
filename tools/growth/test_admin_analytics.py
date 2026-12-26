@@ -82,6 +82,9 @@ class SyncTest(unittest.TestCase):
         snapshot = json.loads(opened.call_args.args[0].data)
         self.assertEqual(snapshot['scopes']['queries']['current']['/']['相談'], [55, 1])
         self.assertEqual(snapshot['scopes']['queries']['targets'], {'問い合わせ 返信 自動化 承認': ['/services/workflows/']})
+        watch = snapshot['scopes']['queries']['watch']
+        self.assertEqual([row['term'] for row in watch if row['priority']], ['明石 AI 業務効率化', '兵庫 AI 業務効率化'])
+        self.assertNotIn('相談', [row['term'] for row in watch])
         memory = snapshot['insights']['search_memory']
         self.assertEqual(memory['active'][0]['state'], 'listed')
         self.assertEqual(memory['review'][0]['state'], 'unknown')

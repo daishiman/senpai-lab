@@ -534,3 +534,32 @@ test('検索語の上位50件以降も含め、施策・前期比は同じ語句
   assert.match(queries(), /前期比は集計待ち/);
   assert.doesNotMatch(queries(), /action-query|5%/);
 });
+
+test('重点検索語をページ間で合算し、クリックなしと実績を確認できない語を区別する', () => {
+  const input = full(), terms = input.scopes.queries;
+  terms.watch = [
+    { term: '明石 ＡＩ 業務効率化', path: '/', priority: true },
+    { term: '神戸 AI 業務改善', path: '/services/', priority: false },
+    { term: '兵庫 AI 業務効率化', path: '/', priority: true },
+    { term: '印<未確認>', path: '/services/', priority: false },
+  ];
+  terms.current = { '/': { '明石 ai 業務効率化': [4, 2] }, '/services/': {
+    '明石 AI  業務効率化': [5, 0], '神戸 AI 業務改善': [7, 0], '兵庫 AI 業務効率化 企業': [22, 3] } };
+  terms.missing = [];
+  const html = () => page(input, 'search');
+  assert.match(part(html(), 'search-summary'), /href="#search-keywords"/);
+  const report = () => part(html(), 'search-keywords');
+  assert.match(report(), /クリックあり 1件、表示のみ 1件、表示未確認 2件/);
+  assert.match(report(), /明石 ＡＩ 業務効率化[\s\S]*?>9<[^]*?>2<[^]*?サービス一覧/);
+  assert.match(report(), /神戸 AI 業務改善[\s\S]*?>7<[^]*?>0</);
+  assert.match(report(), /兵庫 AI 業務効率化<\/th>[\s\S]*?表示未確認/);
+  assert.match(report(), /印&lt;未確認&gt;/);
+  assert.doesNotMatch(report(), /印<未確認>|業務効率化 企業/);
+  terms.current = {};
+  terms.comparison_start = '2026-12-26';
+  terms.missing = Array.from({ length: 7 }, (_, i) => '2026-12-' + (12 + i));
+  terms.collection = { excluded_days: terms.missing };
+  assert.match(report(), /集計待ち[\s\S]*2026-12-26より前の7日分を除外/);
+  assert.doesNotMatch(report(), /表示未確認 4件|>0<\/td>/);
+  assert.doesNotMatch(part(html(), 'search-queries'), /未取得日 2026/);
+});

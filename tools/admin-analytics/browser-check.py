@@ -251,6 +251,13 @@ def main():
                     assert not page.locator('img[src=x]').count()
                     open_view('search','検索')
                     check_result_first(page, url, width, 'search', 'search-last', '検索語と訪問先', 'search-queries')
+                    field = page.locator('#keyword-filter')
+                    field.fill('確認用')
+                    assert page.locator('#keyword-list tbody tr:visible').count() == 1
+                    field.fill('該当しない語')
+                    assert page.locator('#keyword-list tbody tr:visible').count() == 0
+                    field.clear()
+                    assert page.locator('#keyword-list tbody tr:visible').count() == 2
                     assert page.locator('#search-verification').is_visible()
                     assert '公開ページの登録と閲覧' in page.locator('#search-verification').inner_text()
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')

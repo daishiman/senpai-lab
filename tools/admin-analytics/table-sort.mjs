@@ -80,6 +80,22 @@ export const tableSortScript = String.raw`(() => {
       else { const [column, order] = select.value.split(':'); apply(Number(column), order === '1'); }
     });
   }
+  // 入力は画面内の照合だけに使う。絞り込みと並べ替えは同じ行に対して行う。
+  const filter = document.getElementById('keyword-filter');
+  if (filter) {
+    const rows = document.querySelectorAll('#keyword-list tbody tr');
+    const count = document.querySelector('output[for="keyword-filter"]');
+    const normalize = text => text.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+    filter.addEventListener('input', () => {
+      const query = normalize(filter.value);
+      let shown = 0;
+      for (const row of rows) {
+        row.hidden = !normalize(row.cells[0].textContent).includes(query);
+        if (!row.hidden) shown++;
+      }
+      count.textContent = shown ? shown + '件' : '一致する重点検索語がありません';
+    });
+  }
   function reveal() {
     let id;
     try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
@@ -102,6 +118,10 @@ export const tableSortScript = String.raw`(() => {
 export const tableSortHash = createHash('sha256').update(tableSortScript).digest('base64');
 
 export const tableSortStyles = `
+.keyword-links{display:flex;gap:.5rem 1.4rem;flex-wrap:wrap;margin-bottom:1rem}
+.keyword-filter{display:inline-flex;align-items:center;flex-wrap:wrap;gap:.5rem;margin:.5rem .75rem .8rem 0;max-width:100%}
+.keyword-filter input{font:inherit;color:inherit;max-width:100%;min-height:44px;border:1px solid var(--border);border-radius:6px;padding:.5rem .75rem}
+#keyword-list tr[hidden]{display:none!important}
 .table-sort-button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:.35rem;margin:0;padding:0;min-height:32px;text-align:inherit;white-space:normal;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .num .table-sort-button{justify-content:flex-end}
 .table-sort-button:hover{color:var(--accent);text-decoration:underline}
