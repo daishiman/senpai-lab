@@ -412,12 +412,30 @@ test('自動検索を止めた後の候補は、確認前・集計待ち・候�
   assert.match(officialBoard(cycle({ date: '2027-01-05', from: '2026-12-26', end: '2027-01-02', days: 8, signals: [] })), /実績に根拠がある改善の候補は、まだありません/);
 });
 
-test('語ごとの順位を先に見せ、どこにも出なかったものを畳む', () => {
+test('検索語の順位表は、表示がなかった語も同じ行形式にし、調べられなかった媒体を区別する', () => {
   const last = part(main(page(full(), 'search')), 'search-last'), visible = closedRemoved(last);
   const cells = text => [...visible.slice(visible.indexOf(`>${text}<`)).split('</tr>')[0].matchAll(/<td[^>]*>([^<]*)</g)].map(match => match[1]);
-  assert.deepEqual([cells('印両方の語'), cells('印東京だけ不掲載'), cells('印順位不明の語')], [['2位', '1位'], ['なし', '5位'], ['あり', '未確認']]);
+  assert.deepEqual(cells('印両方の語'), ['2位', '1位']);
+  assert.deepEqual(cells('印東京だけ不掲載'), ['表示なし', '5位']);
+  assert.deepEqual(cells('印順位不明の語'), ['表示あり（順位不明）', '未確認']);
+  assert.deepEqual(cells('印どちらもなし'), ['表示なし', '表示なし']);
   assert.ok(visible.indexOf('印両方の語') < visible.indexOf('印東京だけ不掲載'));
-  assert.ok(!visible.includes('印どちらもなし') && last.includes('公式サイトが出なかった検索語（1件）'));
+});
+
+test('検索地点と語の先頭の地域を分け、兵庫県と兵庫をまとめ、地域名のない語を残す', () => {
+  const input = full();
+  input.insights.aio.cycle.current_results = [
+    boardRow('google', { observed: 4, found: [{ text: '明石 AI 業務自動化', rank: 2 }, { text: '兵庫県 AI 自動化', rank: 1 }],
+      absent: ['日報 記録 明石', '明石 AI 業務改善'] }),
+    boardRow('google-local', { observed: 2, found: [], absent: ['明石 AI 業務自動化','兵庫 AI 自動化'] }),
+  ];
+  const html = part(page(input, 'search'), 'search-last');
+  assert.match(html, /検索語の地域[\s\S]*明石<\/th><td[^>]*>1\/2語（50%）<[^]*?>0\/1語（0%）/);
+  assert.match(html, /兵庫<\/th><td[^>]*>1\/1語（100%）<[^]*?>0\/1語（0%）/);
+  const start = html.indexOf('<h4>明石（2語）'), next = html.indexOf('<h4>兵庫（2語）');
+  assert.ok(start >= 0 && next > start);
+  assert.match(html.slice(start, next), /明石 AI 業務自動化[\s\S]*?2位[\s\S]*?表示なし[\s\S]*?明石 AI 業務改善/);
+  assert.match(html.slice(next), /兵庫県 AI 自動化[\s\S]*?兵庫 AI 自動化[\s\S]*?その他の検索語[\s\S]*?日報 記録 明石/);
 });
 
 test('次の確認は日本時間の時刻で示し、確認中と当日の回の後を区別する', () => {
@@ -550,6 +568,7 @@ test('重点検索語をページ間で合算し、クリックなしと実績�
   assert.match(part(html(), 'search-summary'), /href="#search-keywords"/);
   const report = () => part(html(), 'search-keywords');
   assert.match(report(), /クリックあり 1件、表示のみ 1件、表示未確認 2件/);
+  assert.match(report(), /地域名別の検索実績[\s\S]*?明石<\/th>[\s\S]*?>9<[^]*?>2</);
   assert.match(report(), /明石 ＡＩ 業務効率化[\s\S]*?>9<[^]*?>2<[^]*?サービス一覧/);
   assert.match(report(), /神戸 AI 業務改善[\s\S]*?>7<[^]*?>0</);
   assert.match(report(), /兵庫 AI 業務効率化<\/th>[\s\S]*?表示未確認/);

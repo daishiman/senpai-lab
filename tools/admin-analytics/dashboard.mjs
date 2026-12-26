@@ -12,7 +12,7 @@ import { trendPage, historyStyles } from './history-panel.mjs';
 import { complete, trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, pendingViews, publishedPageRows, publishedPagesSummary, formClickMetric, pageLabel } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
 import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, fold, lateBrandReviews, observedAt, providerName, relatedPages, searchSummary, verificationBlock } from './discovery-summary.mjs';
-import { decision, officialBoard, publication, resultBoard, resultFacts, resultStyles, resultTable, reviewTime, STOPPED, unit } from './result-board.mjs';
+import { decision, officialBoard, publication, resultBoard, resultFacts, resultStyles, resultTable, regionalGroups, reviewTime, STOPPED, unit } from './result-board.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
@@ -156,10 +156,17 @@ function keywordReport(scope, catalog, cycle) {
   const waiting = days === 0;
   const label = row => row.clicks ? 'クリックあり' : row.views ? '表示のみ' : waiting ? '集計待ち' : '表示未確認';
   const pages = paths => [...paths].map(path => pageLabel(path, catalog)).join('、');
-  const rows = terms.map(row => [
-    row.term, label(row), row.views ? number(row.views) : '—', row.views ? number(row.clicks) : '—',
+  const regions = regionalGroups(terms, row => row.term);
+  const rows = regions.flatMap(([region, group]) => group.map(row => [
+    row.term, region, label(row), row.views ? number(row.views) : '—', row.views ? number(row.clicks) : '—',
     row.views ? pages(row.paths) : '—', pages(row.targets),
-  ]);
+  ]));
+  const totals = regions.map(([name, group]) => {
+    const views = group.reduce((sum, row) => sum + row.views, 0);
+    const clicks = group.reduce((sum, row) => sum + row.clicks, 0);
+    return [name, number(group.length), waiting ? '集計待ち' : number(group.filter(row => row.views).length),
+      views ? number(views) : '—', views ? number(clicks) : '—'];
+  });
   const count = number(terms.length);
   const summary = waiting ? `重点検索語${count}件の表示実績は集計待ちです。`
     : `重点検索語${count}件のうち、クリックあり ${number(clicked)}件、表示のみ ${number(visible - clicked)}件、表示未確認 ${number(terms.length - visible)}件。`;
@@ -169,10 +176,14 @@ function keywordReport(scope, catalog, cycle) {
   const section = block('search-keywords', '重点検索語ごとの表示とクリック', `${conclusion(summary)}
     <p class="muted">Google Search Console・${escape(scope.end)}までの7日間のうち${days}日分。${note}</p>
     <p>「表示のみ」は検索結果に出て、クリックが0回だった語です。「表示未確認」は取得したデータで表示を確認できなかった語です。少数の検索語は匿名化されるため、検索圏外とは断定できません。</p>
+    <h4>地域別の表示とクリック</h4>
+    <p class="muted">検索語の先頭にある地域名でまとめています。「兵庫県」は「兵庫」に含めます。表示回数は、自社のページが表示された回数です。検索語全体の検索回数や、検索した人の住所は分かりません。</p>
+    ${dataTable(['地域', '重点語数', '表示を確認した語数', '表示回数', 'クリック数'], totals, { caption: '地域名別の検索実績' })}
+    <h4>重点語の一覧</h4>
     <label class="keyword-filter">検索語を絞り込む <input id="keyword-filter" type="search" placeholder="明石、兵庫、研修など" autocomplete="off" aria-controls="keyword-list"></label>
     <output for="keyword-filter" aria-live="polite" class="muted">${count}件</output>
-    <div id="keyword-list">${dataTable(['重点検索語', '確認結果', '表示回数', 'クリック数', '表示されたページ', '狙っているページ'], rows,
-      { caption: '重点検索語とGoogle検索での表示状況', text: [1, 4, 5] })}</div>
+    <div id="keyword-list">${dataTable(['重点検索語', '地域', '確認結果', '表示回数', 'クリック数', '表示されたページ', '狙っているページ'], rows,
+      { caption: '重点検索語とGoogle検索での表示状況', text: [1, 2, 5, 6] })}</div>
     <p class="muted">全角・半角、大文字・小文字、連続する空白をそろえて照合しています。表示回数は検索結果に出たページごとの合計です。</p>
     <p><a href="#search-queries">登録外の語を含む検索実績を見る →</a>${history ? '　<a href="#search-last">過去の検索で表示された語・出なかった語を見る →</a>' : ''}</p>`);
   section.guide = summary;
@@ -769,6 +780,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle) : null;
   const shortcuts = [
+    list(cycle.current_results).some(row => ['google', 'google-local', 'bing'].includes(row.group) && row.observed > 0) && ['search-last', '地域別の掲載順位と表示なしの語'],
     scopes.queries && ['search-queries', '実際の検索語とページ'],
     cycle.top_pages?.date && ['top-pages', '他社比較と反映履歴'],
     list(cycle.ranking_pages?.traits).length && ['ranking-pages', '自社に足りない情報'],
@@ -787,7 +799,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
       { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '参考にしたページと自社のページを比べ、足りない情報を見つけます。', blocks: [topPagesSection(cycle.top_pages), rankingPagesSection(cycle.ranking_pages)] },
       { id: 'search-conditions', title: '終わっていない作業', lead: '次の確認へ引き継ぐ作業と、本人の操作が必要な作業です。', blocks: [openItemsSection(cycle)] },
       { id: 'search-ranking', title: '過去の自動検索の記録', lead: `${STOPPED}までの自動検索で、公式サイトが見えた位置の記録です。今後は増えません。`, blocks: [
-        lastResults(cycle, 'search-last', ['google', 'google-local', 'bing'], { title: '検索語ごとの掲載順位', item: '検索語' })] },
+        lastResults(cycle, 'search-last', ['google', 'google-local', 'bing'], { title: '検索語ごとの掲載順位', item: '検索語', regional: true })] },
     ],
     related: relatedPages('search', { aio, cases }),
   });
