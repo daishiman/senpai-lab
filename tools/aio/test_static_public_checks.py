@@ -81,6 +81,14 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertTrue(public_language_issues(Page('<p>月商８３０万円への挑戦</p>'), '/'))
         self.assertFalse(public_language_issues(Page('<p>サービス料金は月額49.8万円からです。</p>'), '/'))
 
+    def test_company_size_is_never_shown_as_a_condition(self):
+        for text in ('社員２０人以上の会社に限ります。', '10名以上の企業向けです。', '10人を超える規模の会社におすすめです。', '従業員10人未満はお受けできません。', '半年で元が取れます。'):
+            with self.subTest(text=text):
+                self.assertTrue(public_language_issues(Page(f'<p>{text}</p>'), '/'))
+        for text in ('企業規模や役職を問わずご相談いただけます。', '交流会には50人以上が参加しました。', '多くの社員が毎日書く日報を見直します。', '手元の資料をもとに取り組みます。'):
+            with self.subTest(text=text):
+                self.assertFalse(public_language_issues(Page(f'<p>{text}</p>'), '/'))
+
     def test_workflow_description_and_normal_footer_are_required(self):
         full = '<main>議事録を作成し、関係者へメールで共有し、次の作業につなげます。</main>'
         self.assertFalse(workflow_description_issues(Page(full), '/services/workflows/'))
