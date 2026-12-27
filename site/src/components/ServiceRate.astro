@@ -11,7 +11,7 @@ const { price, size = 'full', showMinimum = true } = Astro.props
 ---
 
 <p class:list={['rate', `rate-${size}`]}><strong>{formatYen(price.amount)}〜</strong><span class="rate-unit">／{priceUnitLabels[price.unit]}</span><span class="tax-note">（税抜）</span></p>
-{showMinimum && price.minimumMonths && <p class:list={['minimum-period', { 'term-brief': size === 'brief' }]}>最低契約期間 {price.minimumMonths}か月</p>}
+{showMinimum && price.minimumMonths && <p class:list={['minimum-period', { 'term-brief': size === 'brief' }]}><span>最低契約期間 {price.minimumMonths}か月</span>{price.unit === 'month' && <span>標準支援期間 {price.standardMonths}か月</span>}</p>}
 
 <style>
   .rate { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
@@ -22,6 +22,6 @@ const { price, size = 'full', showMinimum = true } = Astro.props
   .rate-brief { gap: 0 .2rem; }
   .rate-brief strong { font-family: inherit; font-weight: 700; font-size: 1.2rem; letter-spacing: normal; line-height: 1.45; }
   .rate-brief .rate-unit, .rate-brief .tax-note { font-size: var(--type-label); }
-  .minimum-period { margin: .5rem 0 0; font-size: .95rem; font-weight: 600; color: var(--text); }
+  .minimum-period { display: flex; flex-wrap: wrap; gap: .1rem 1em; margin: .5rem 0 0; font-size: .95rem; font-weight: 600; color: var(--text); }
   .term-brief { margin: .12rem 0 0; font-size: var(--type-small); font-weight: 400; line-height: 1.45; }
 </style>

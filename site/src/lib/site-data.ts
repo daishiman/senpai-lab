@@ -53,6 +53,7 @@ const servicePrice = z.discriminatedUnion('unit', [
   z.object({
     ...priceFields,
     unit: z.literal('month'),
+    standardMonths: z.number().int().positive(),
     minimumMonths: z.number().int().positive().optional(),
   }),
   z.object({
@@ -89,7 +90,7 @@ const service = z.object({
   example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
   examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
   additionalExamples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
-  approach: z.array(z.object({ title: text, description: text })).min(1),
+  approach: z.array(z.object({ period: text.optional(), title: text, description: text })).min(1),
   agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional(), deliveryNote: text.optional() }),
 })
 export type Service = z.infer<typeof service>

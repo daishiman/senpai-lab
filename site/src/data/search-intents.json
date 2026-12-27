@@ -6,6 +6,12 @@
     "web": ["S135", "S203"]
   },
   "manualPageUpdates": [
+    {"path": "/", "date": "2026-12-27", "fields": ["body"], "reason": "月額支援2件の料金に標準6か月と最低契約期間3か月を併記。"},
+    {"path": "/services/", "date": "2026-12-27", "fields": ["body"], "reason": "企業規模を問わず相談できる業務例を案内し、両支援の月額と期間を併記。"},
+    {"path": "/services/ai-adoption/", "date": "2026-12-27", "fields": ["body"], "reason": "標準6か月・最低3か月の月額支援について、聞き取りから試作、実務での運用、社内手順書と改善候補の共有までを明示。"},
+    {"path": "/services/workflows/", "date": "2026-12-27", "fields": ["body"], "reason": "標準6か月・最低3か月の月額支援について、聞き取りから試作、実務での運用、社内手順書と改善候補の共有までを明示。"},
+    {"path": "/contact/", "date": "2026-12-27", "fields": ["body"], "reason": "両月額支援の標準支援期間と最低契約期間を見積もり前に確認できるようにした。"},
+    {"path": "/faq/", "date": "2026-12-27", "fields": ["body"], "reason": "両支援の契約期間の回答に標準期間と短期契約時の対応範囲を明記。"},
     {"path": "/", "date": "2026-12-27", "fields": ["body", "description"], "reason": "最初のカードの見出しを入力や連絡の繰り返しに広げ、冒頭のメールとカードの日報・翌日の引き継ぎで別の仕事を示す。"},
     {"path": "/services/", "date": "2026-12-27", "fields": ["body"], "reason": "支援の選び方とサービス一覧で、繰り返す入力や連絡の悩みから業務自動化の開発へ案内。"},
     {"path": "/services/workflows/", "date": "2026-12-27", "fields": ["body", "intro", "description"], "reason": "問い合わせの振り分け・日報作成・会議後の連絡の3例を冒頭と検索説明に掲載。"},
