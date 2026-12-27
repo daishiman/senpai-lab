@@ -16,6 +16,7 @@ import { decision, officialBoard, publication, resultBoard, resultFacts, resultS
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
+import { groundingAreas, regionComparison, regionalAnswers, regionalStyles } from './regional-discovery.mjs';
 import { tableSortHash, tableSortScript, tableSortStyles } from './table-sort.mjs';
 
 const headers = {
@@ -133,9 +134,9 @@ function keywordReport(scope, catalog, cycle) {
   checkScope(scope);
   const key = text => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
   const words = new Map();
-  for (const { term, path, priority } of watch) {
+  for (const { term, path, priority, topic, area, ranking } of watch) {
     const id = key(term);
-    if (!words.has(id)) words.set(id, { term, priority, targets: new Set(), paths: new Set(), views: 0, clicks: 0 });
+    if (!words.has(id)) words.set(id, { term, priority, topic, area, ranking, targets: new Set(), paths: new Set(), views: 0, clicks: 0 });
     words.get(id).targets.add(pageKey(path));
   }
   const days = dayCount(scope.missing);
@@ -179,8 +180,9 @@ function keywordReport(scope, catalog, cycle) {
     <h4>地域別の表示とクリック</h4>
     <p class="muted">検索語の先頭にある地域名でまとめています。「兵庫県」は「兵庫」に含めます。表示回数は、自社のページが表示された回数です。検索語全体の検索回数や、検索した人の住所は分かりません。</p>
     ${dataTable(['地域', '重点語数', '表示を確認した語数', '表示回数', 'クリック数'], totals, { caption: '地域名別の検索実績' })}
+    ${regionComparison(terms, days)}
     <h4>重点語の一覧</h4>
-    <label class="keyword-filter">検索語を絞り込む <input id="keyword-filter" type="search" placeholder="明石、兵庫、研修など" autocomplete="off" aria-controls="keyword-list"></label>
+    <label class="keyword-filter">検索語を絞り込む <input id="keyword-filter" type="search" placeholder="明石、兵庫、神戸、研修など" autocomplete="off" aria-controls="keyword-list"></label>
     <output for="keyword-filter" aria-live="polite" class="muted">${count}件</output>
     <div id="keyword-list">${dataTable(['重点検索語', '地域', '確認結果', '表示回数', 'クリック数', '表示されたページ', '狙っているページ'], rows,
       { caption: '重点検索語とGoogle検索での表示状況', text: [1, 2, 5, 6] })}</div>
@@ -605,7 +607,7 @@ function bingAiSection(bing) {
   return block('bing-ai', 'BingなどのAI回答での引用（公式集計）', `<p class="muted">Microsoft Copilot等のAI回答への掲載を、Bing Webmaster ToolsのAI Performanceで確認します。引用数は検索回答での推薦やサイト訪問数とは別の値です。相談フォームの自己申告とは集計元が異なります。</p>
     ${conclusion(report.status === 'observed' ? `AI引用数 ${bingValue(report,'citations')}・1日あたり引用ページ平均 ${bingValue(report,'average_cited_pages')}` : `AI Performanceは「${bingState(report.status)}」です。`)}
     ${dataTable(['公式報告','数値','期間'],[['AI引用数',bingValue(report,'citations'),bingPeriod(report)],['1日あたり引用ページ平均',bingValue(report,'average_cited_pages'),bingPeriod(report)]],{caption:'BingのAI回答の公式実測',text:[2]})}
-    <p class="muted">AI Performance ${escape(bingState(report.status))}${report.detail ? `・${escape(report.detail.replace(/。$/, ''))}` : ''}。データが取得された場合は引用ページ、根拠検索語・テーマも確認できます。</p>${details}${bingLink}`);
+    <p class="muted">AI Performance ${escape(bingState(report.status))}${report.detail ? `・${escape(report.detail.replace(/。$/, ''))}` : ''}。データが取得された場合は引用ページ、根拠検索語・テーマも確認できます。</p>${groundingAreas(report)}${details}${bingLink}`);
 }
 
 function searchVisibilitySection(visibility) {
@@ -780,6 +782,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle) : null;
   const shortcuts = [
+    list(scopes.queries?.watch).some(term => term.topic) && ['regional-keywords', '明石・兵庫・神戸を同じ語で比較'],
     list(cycle.current_results).some(row => ['google', 'google-local', 'bing'].includes(row.group) && row.observed > 0) && ['search-last', '地域別の掲載順位と表示なしの語'],
     scopes.queries && ['search-queries', '実際の検索語とページ'],
     cycle.top_pages?.date && ['top-pages', '他社比較と反映履歴'],
@@ -808,15 +811,18 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
 // 同じ質問を続けていた、Web版のAI。
 const AI_WEB = ['chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode'];
 
-function aioPage(snapshot, aio, recs, cases, catalog) {
+function aioPage(snapshot, aio, recs, cases, catalog, params, checks) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const connected = snapshot.configured.includes('Search Console');
   return discoveryPage({
     id: 'aio',
-    summary: officialBoard(cycle) + resultFacts(cycle) + aioSummary({ scope: connected ? scopes.generativeAi : null, connected, aio, recs }),
+    summary: (snapshot.regional_ai?.prompts?.length ? '<nav class="keyword-links" aria-label="AI引用の地域比較"><a href="#ai-regions">明石・兵庫・神戸の質問と引用を見る →</a><a href="#ai-same">同じ質問でAI別に比べる →</a></nav>' : '')
+      + officialBoard(cycle) + resultFacts(cycle) + aioSummary({ scope: connected ? scopes.generativeAi : null, connected, aio, recs }),
     groups: [
       { id: 'aio-official', title: '公式集計', lead: '検索事業者が集計した、実際の利用者への表示と引用です。', blocks: [
         connected && scopes.generativeAi ? search(scopes.generativeAi, 'Google生成AI面（Search Console）', 'search-ai', 'Search Consoleから取得した、生成AI面での表示回数とクリック数です。') : null, bingAiSection(aio.bing_webmaster)] },
+      { id: 'aio-local', title: '地域別の質問と回答', lead: '質問の地域名をそろえ、各AIが自社をどこで取り上げたか確認します。', blocks: [
+        regionalAnswers(snapshot.regional_ai, params, checks)] },
       { id: 'aio-reasons', title: '出る・出ない理由と次の改善', lead: '確かめた事実から考えられる要因と、改善の取り組みです。', blocks: [verificationBlock(snapshot, false, catalog), searchFindingsSection(visibility.findings)] },
       { id: 'aio-presence', title: '過去の自動検索の記録', lead: `${STOPPED}までに、決めた質問をAIへ尋ねた記録です。今後は増えません。`, blocks: [
         lastResults(cycle, 'ai-last', AI_WEB, { title: '質問ごとの公式サイトの掲載', item: '質問', labels: { 'google-ai-mode': 'AIモード' } }), brandServiceSection(cycle.brand_service_review)] },
@@ -1077,7 +1083,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'reach': body = renderReachSummary(cases, snapshot); break;
     case 'destinations': body = destinationsPage(scopes.ga4, catalog); break;
     case 'search': body = searchPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog); break;
-    case 'aio': body = aioPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog); break;
+    case 'aio': body = aioPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog, params, additional.aiChecks); break;
     case 'audience': body = visitorDetails(insights.audience, catalog, params) + snsReaction(gaScope) + audienceBreakdown(gaScope) + trendPage(trend, params, 'audience', review) + audienceActions(recs, notes, records, review, operatorRecords); break;
     case 'contacts': body = renderContactPage(contacts, review, cases) + (contacts?.view==='contacts' && contacts.connected && !contacts.error ? renderCaseSummary(cases, { compact: true }) : '') + (contacts?.view==='contact_detail'?renderCasePanel(cases):''); break;
     case 'people': body = renderPeoplePage(contacts, review); break;
@@ -1131,7 +1137,7 @@ export function document(title, body, workspace = false) {
 .coverage{list-style:none;margin:0;padding:0;display:grid;gap:8px}.coverage li{display:grid;grid-template-columns:8em 1fr 4em;gap:10px;align-items:center}
 @media (max-width:520px){.hero-body{grid-template-columns:1fr}.status-list div{grid-template-columns:1fr}}
 ${chartStyles}
-${workspace ? tableSortStyles : ''}
+${workspace ? tableSortStyles + regionalStyles : ''}
 ${workspace ? `${adminLayoutStyles}\n${reviewStyles}\n${historyStyles}\n${analyticsPageStyles}\n${visitorStyles}\n${contactStyles}\n${caseStyles}\n${discoveryStyles}\n${resultStyles}\n${adminReadingStyles}` : ''}
 </style></head><body>${workspace ? body : `<header><nav><strong>${escape(site.brand)} 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}${workspace ? `<script>${tableSortScript}</script>` : ''}</body></html>`;
 }

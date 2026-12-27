@@ -1,3 +1,4 @@
+import { readChecks, recordCheck } from '../../tools/admin-analytics/regional-checks.mjs';
 import { isAdministrator } from '../../tools/admin-analytics/access.mjs';
 import { emailAdministrator, emailAuthReady } from '../../tools/admin-analytics/email-auth.mjs';
 import { adminDashboard, validAnalyticsSnapshot, document, response } from '../../tools/admin-analytics/dashboard.mjs';
@@ -14,7 +15,8 @@ export async function onRequest({ request, env }) {
   const url = new URL(request.url);
   const view = url.searchParams.get('view') ?? 'overview';
   const statusUpdate = request.method === 'POST' && view === 'contacts';
-  if (!['GET', 'HEAD'].includes(request.method) && !statusUpdate) {
+  const aiUpdate = request.method === 'POST' && view === 'aio';
+  if (!['GET', 'HEAD'].includes(request.method) && !statusUpdate && !aiUpdate) {
     return response('許可されていない操作です。', 405, { Allow: 'GET, HEAD' });
   }
   const emailLogin = await emailAdministrator(request, env);
@@ -24,6 +26,22 @@ export async function onRequest({ request, env }) {
   }
   if (!['/admin/analytics', '/admin/analytics/'].includes(url.pathname)) {
     return response('管理者画面のページが見つかりません。', 404);
+  }
+  if (aiUpdate) {
+    if (request.headers.get('Origin') !== url.origin) return response('この画面から操作してください。', 403);
+    let form;
+    try { form = await request.formData(); } catch { return response('入力内容を確認してください。', 400); }
+    try {
+      const latest = await env.ADMIN_ANALYTICS.get('latest', 'json');
+      const prompts = latest?.regional_ai?.prompts;
+      if (!validAnalyticsSnapshot(latest) || !Array.isArray(prompts)) return response('質問の同期を待っています。', 503);
+      const status = await recordCheck(form, env.ANALYTICS_HISTORY_DB, prompts, latest.origin);
+      if (status !== 303) return response('質問・媒体・確認日を確認し、引用やリンクのあるときだけ公式ページのURLを入力してください。', status);
+      const query = new URLSearchParams({ view, ask: form.get('prompt'), saved: 'yes' });
+      return response(null, 303, { Location: '/admin/analytics/?' + query + '#ai-check' });
+    } catch {
+      return response('確認結果を保存できませんでした。集計の稼働状況を確認してください。', 503);
+    }
   }
   if (statusUpdate) {
     if (request.headers.get('Origin') !== url.origin) {
@@ -118,7 +136,8 @@ export async function onRequest({ request, env }) {
       view === 'improvements' ? loadImprovementRecords(env) : null,
     ]);
     reviews.syncFailed = snapshot?.review_state === 'unavailable';
-    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations, emailLogin, journey, reviews, { hourlyTraffic, improvementRecords });
+    const aiChecks = view === 'aio' && snapshot?.regional_ai ? await readChecks(env.ANALYTICS_HISTORY_DB) : null;
+    const body = adminDashboard(snapshot, url.searchParams, contacts, message, cases, operations, emailLogin, journey, reviews, { hourlyTraffic, improvementRecords, aiChecks });
     return response(request.method === 'HEAD' ? null : document('管理者ダッシュボード', body, true), status);
   } catch {
     return response(document('アクセス分析', '<h1>アクセス分析</h1><p role="alert">集計を読み込めません。時間をおいてもう一度お試しください。</p>'), 503);

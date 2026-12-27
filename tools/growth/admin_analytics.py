@@ -66,7 +66,7 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
         return None
     record_sync(history, now, False)
     if insights:
-        synced = _send(config_path, root, origin, now, analysis, configured, collection_failed, insights) and progressed
+        synced = _send(config_path, root, origin, now, analysis, configured, collection_failed, insights, history=history) and progressed
     else:
         print('施策の統合に失敗したため、管理者画面の前回の表示を保ちます。', flush=True)
         synced = False
@@ -75,7 +75,7 @@ def sync(config_path, root, origin, now, analysis, configured, collection_failed
     return synced
 
 
-def _send(config_path, root, origin, now, analysis, configured, collection_failed, insights):
+def _send(config_path, root, origin, now, analysis, configured, collection_failed, insights, *, history=None):
     try:
         if analysis['origin'] != origin:
             raise ValueError('対象ドメイン不一致')
@@ -94,13 +94,12 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
             snapshot['scopes'][source] = {key: deepcopy(scope[key]) for key in ('end', 'missing', 'previous_missing', 'current', 'previous')}
             if source == 'queries':
                 # 実績のある検索語の照合先と、取得行のない語も確認するための重点語を分ける。
-                from search_rounds import FOCUSED_WEB_IDS, RANKING_GOALS, TROUBLE_WEB_IDS, web_catalog
+                from regional_discovery import regional_report
+                from search_rounds import web_catalog, SCREEN_SEARCH_STOP
                 catalog = web_catalog()
-                goals = RANKING_GOALS['web']
-                watch = [*goals, *sorted((FOCUSED_WEB_IDS | TROUBLE_WEB_IDS) - set(goals))]
-                snapshot['scopes'][source]['watch'] = [
-                    {'term': catalog[key]['検索語'], 'path': catalog[key]['照合先'], 'priority': key in goals}
-                    for key in watch]
+                watch, answers = regional_report(history or root / 'knowledge/local', origin, scope)
+                snapshot['scopes'][source]['watch'] = watch
+                snapshot['regional_ai'] = {**answers, 'archive_end': SCREEN_SEARCH_STOP.date().isoformat()}
                 observed = {term for rows in scope['current'].values() for term in rows}
                 destinations = {}
                 for row in catalog.values():
