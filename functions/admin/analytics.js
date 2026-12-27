@@ -1,5 +1,6 @@
 import { readChecks, recordCheck } from '../../tools/admin-analytics/regional-checks.mjs';
 import { isAdministrator } from '../../tools/admin-analytics/access.mjs';
+import { youtubePage } from '../../tools/admin-analytics/youtube-page.mjs';
 import { emailAdministrator, emailAuthReady } from '../../tools/admin-analytics/email-auth.mjs';
 import { adminDashboard, validAnalyticsSnapshot, document, response } from '../../tools/admin-analytics/dashboard.mjs';
 import { escape } from '../../tools/admin-analytics/charts.mjs';
@@ -16,7 +17,7 @@ export async function onRequest({ request, env }) {
   const view = url.searchParams.get('view') ?? 'overview';
   const statusUpdate = request.method === 'POST' && view === 'contacts';
   const aiUpdate = request.method === 'POST' && view === 'aio';
-  if (!['GET', 'HEAD'].includes(request.method) && !statusUpdate && !aiUpdate) {
+  if (!['GET', 'HEAD'].includes(request.method) && !statusUpdate && !aiUpdate && !(request.method === 'POST' && view === 'youtube')) {
     return response('許可されていない操作です。', 405, { Allow: 'GET, HEAD' });
   }
   const emailLogin = await emailAdministrator(request, env);
@@ -27,6 +28,7 @@ export async function onRequest({ request, env }) {
   if (!['/admin/analytics', '/admin/analytics/'].includes(url.pathname)) {
     return response('管理者画面のページが見つかりません。', 404);
   }
+  if (view === 'youtube') return youtubePage(request, env.ANALYTICS_HISTORY_DB, emailLogin);
   if (aiUpdate) {
     if (request.headers.get('Origin') !== url.origin) return response('この画面から操作してください。', 403);
     let form;

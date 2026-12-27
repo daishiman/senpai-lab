@@ -100,6 +100,13 @@ export const ADMIN_PAGES = [
     description: '検索の入口、関連情報、支援、無料相談までのつながりを確認します。',
   },
   {
+    id: 'youtube',
+    label: 'YouTube収録',
+    group: '記事と稼働',
+    title: 'YouTube収録',
+    description: '業種、職種、課題、時間の目安で台本を探し、収録済みの動画と実測記録を確認します。',
+  },
+  {
     id: 'improvements',
     label: '改善の記録',
     group: '記事と稼働',

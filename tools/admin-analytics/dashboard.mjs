@@ -793,7 +793,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
   ].filter(Boolean).map(([id, text]) => `<a href="#${id}">${text} →</a>`);
   return discoveryPage({
     id: 'search',
-    summary: (shortcuts.length ? `<nav class="keyword-links" aria-label="検索の実績と他社比較">${shortcuts.join('')}</nav>` : '')
+    summary: `<nav class="keyword-links" aria-label="検索の実績と収録管理">${shortcuts.join('')}<a href="/admin/analytics/?view=youtube">YouTubeの台本と収録記録 →</a></nav>`
       + officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
       { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語ごとに、表示とクリックの有無、実際に表示されたページを確認します。',
@@ -1006,7 +1006,8 @@ function summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, 
   const results = `<section id="latest-results" class="page-summary"><div class="panel-top"><h2>改善の候補と、次にすること</h2><a href="/admin/analytics/?view=search#search-improvement">判断の記録を見る →</a></div>${officialBoard(cycle)}${resultFacts(cycle, owner)}</section>`;
   const priority = `<section class="overview-priority"><div class="panel-top"><h2>優先して取り組むこと</h2><a href="/admin/analytics/?view=actions">施策をすべて見る →</a></div>${hero(recs, notes)}</section>`;
   const focus = `<section class="overview-focus"><div class="panel-top"><h2>直近7日の成果</h2><a href="/admin/analytics/?view=trend">過去の推移を見る →</a></div><p class="muted overview-period">前の7日と比較・小さな線は28日の推移${gaScope ? `・訪問 ${shortDate(gaScope.end)}まで（GA4）` : ''}${searchScope ? `・検索 ${shortDate(searchScope.end)}まで（Search Console）` : ''}</p><div class="tiles">${tiles.join('')}</div>${comparisonNotice(snapshot)}</section>`;
-  return `${focus}${results}${compactContactSummary(contacts)}${priority}${visitorSummary(snapshot.insights?.audience, catalog)}${publishedPagesSummary(publicRows, gaScope)}`;
+  const recordings = '<nav class="admin-quicklinks" aria-label="動画の収録管理"><a href="/admin/analytics/?view=youtube">YouTube収録管理　業種・職種から台本を探す →</a></nav>';
+  return `${recordings}${focus}${results}${compactContactSummary(contacts)}${priority}${visitorSummary(snapshot.insights?.audience, catalog)}${publishedPagesSummary(publicRows, gaScope)}`;
 }
 
 function contactAction(contacts, cases) {
