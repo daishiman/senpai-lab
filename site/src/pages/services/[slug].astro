@@ -20,7 +20,7 @@ import ToolPolicy from '../../components/ToolPolicy.astro'
 import { articleLink, articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { workPath, works } from '../../data/works'
-import { canonicalUrl, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { canonicalUrl, formatYen, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 import { sentenceSegments } from '../../lib/phrase-text'
 import type { InferGetStaticPropsType } from 'astro'
 
@@ -159,7 +159,6 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         {Array.isArray(service.agreement.deliverables)
           ? <ul class="handover-items">{service.agreement.deliverables.map(item => <li><PhraseText text={item} /></li>)}</ul>
           : <p><PhraseText text={service.agreement.deliverables} /></p>}
-        {service.slug === 'workflows' && <p>保守の範囲は個別にご相談ください。</p>}
         {serviceEvidence[service.slug] && <EvidenceDisclosure label="支援の考え方に関連する発信を見る" references={serviceEvidence[service.slug].references} description={serviceEvidence[service.slug].description} />}
       </ServiceSection>
       {cases.length > 0 && (
@@ -178,10 +177,23 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         {!service.prices && <p><PhraseText text={service.agreement.estimate} /></p>}
         {service.prices && <ServicePricing {service} />}
         {service.agreement.duration && <div class="agreement">
-          <h3>{service.slug === 'workflows' ? '契約期間中の改善' : '導入・改善に必要な期間'}</h3>
+          <h3>3か月で依頼する場合</h3>
           <p><PhraseText text={service.agreement.duration} /></p>
           {service.slug === 'workflows' && <EvidenceLinks references={['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period']} />}
         </div>}
+        {service.prices?.[0]?.unit === 'month' && (
+          <aside class="operation-support" aria-labelledby="operation-support">
+            <h3 id="operation-support">導入・開発後の運用支援（任意）</h3>
+            <p>3か月で導入・開発を終えた場合は、4か月目から運用支援を選べます。</p>
+            <p>月額の目安は<strong>{formatYen(site.operationSupport.amount)}（税抜）</strong>です。</p>
+            <p><PhraseText text={site.operationSupport.cycle} /></p>
+            <ul>
+              <li><PhraseText text={site.operationSupport.included} /></li>
+              <li><PhraseText text={site.operationSupport.extra} /></li>
+              <li><PhraseText text={site.operationSupport.end} /></li>
+            </ul>
+          </aside>
+        )}
         <div class="agreement-actions">
           <FormConsultationLink />
           <SiteLink class="text-link" href="/contact/#consultation-conditions">初回無料相談のご案内 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
@@ -218,6 +230,12 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
   .intro-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; margin-top: .85rem; }
   .intro-actions :global(.action) { margin-top: 0; }
   .intro-actions :global(.text-link) { font-size: var(--type-small); }
+  .operation-support { margin-top: 1.25rem; padding: 1rem 1.2rem; border-left: .2rem solid var(--accent); background: var(--surface-alt); }
+  .operation-support h3 { margin: 0 0 .55rem; font-size: var(--type-h4); }
+  .operation-support p { margin: .1rem 0; }
+  .operation-support ul { margin: .6rem 0 0; padding-left: 1.15rem; }
+  .operation-support li { margin: .23rem 0; }
+  .operation-support li::marker { color: var(--accent); }
   .agreement-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: 1rem; }
   .scenarios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .65rem; margin: 0; padding: 0; list-style: none; }
   .scenarios > li { margin: 0; padding: .8rem 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: .45rem; font-weight: 600; }

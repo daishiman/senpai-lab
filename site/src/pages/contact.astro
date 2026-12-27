@@ -10,7 +10,7 @@ import ServicePricing from '../components/ServicePricing.astro'
 import ServicePriceBrief from '../components/ServicePriceBrief.astro'
 import { faqGroups } from '../data/faq'
 import Base from '../layouts/Base.astro'
-import { servicesInDisplayOrder, site } from '../lib/site-data'
+import { operationSummary, servicesInDisplayOrder, site } from '../lib/site-data'
 
 const description = '初回相談は無料です。受信時に返信案を用意し、担当者の承認後に自動で返信したい、導入したAIが職場で使われないなど、お困りの仕事を一つお聞かせください。既存ツールの設定や手順の見直し、独自システム・アプリの開発、実務に合わせたAIの使い方相談・研修をご案内します。'
 const { formUrl, preparation } = site.contact
@@ -94,6 +94,7 @@ const outline = [
           <>
             <ul class="contact-prices" aria-label="支援サービスの料金の目安">{pricedServices.map(service => <li><strong>{service.title}</strong><ServicePriceBrief {service} showLabel={false} /></li>)}</ul>
             <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
+            <p><PhraseText text={operationSummary + site.operationSupport.extra} /></p>
             <details class="related-sources" data-motion-disclosure>
               <summary>各サービスの見積もり・契約条件の詳細を見る</summary>
               {pricedServices.map(service => <ServicePricing {service} compact />)}

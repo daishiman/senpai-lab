@@ -149,6 +149,8 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   for (const html of [adoptionPage, workflowsPage]) {
     const body = html.replace(/<[^>]*>/g, '')
     assert.match(body, /原則として、支援料金は表示の月額です。/)
+    assert.match(body, /月額の目安は88,000円（税抜）です。/)
+    assert.match(body, /大幅な機能追加や新規開発が必要な場合は、その都度、着手前に別途お見積もりします。/)
     assert.match(body, /AIサービスや外部ツールの導入費・利用料は、原則としてお客様のご負担です。/)
     assert.match(body, /最低契約期間\s*3か月\s*標準支援期間\s*6か月/)
     assert.equal((html.match(/class="step-tasks"/g) ?? []).length, 4)
