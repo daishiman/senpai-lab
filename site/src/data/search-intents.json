@@ -6,6 +6,11 @@
     "web": ["S135", "S203"]
   },
   "manualPageUpdates": [
+    {"path": "/services/", "date": "2026-12-27", "fields": ["body"], "reason": "運用支援の内容と月額の目安、大幅な機能追加や新規開発はその都度別途見積もることを明記。"},
+    {"path": "/services/ai-adoption/", "date": "2026-12-27", "fields": ["body"], "reason": "運用支援の内容と月額の目安、大幅な機能追加や新規開発はその都度別途見積もることを明記。"},
+    {"path": "/services/workflows/", "date": "2026-12-27", "fields": ["body"], "reason": "運用支援の内容と月額の目安、大幅な機能追加や新規開発はその都度別途見積もることを明記。"},
+    {"path": "/contact/", "date": "2026-12-27", "fields": ["body"], "reason": "運用支援の内容と月額の目安、大幅な機能追加や新規開発はその都度別途見積もることを明記。"},
+    {"path": "/faq/", "date": "2026-12-27", "fields": ["body"], "reason": "運用支援の内容と月額の目安、大幅な機能追加や新規開発はその都度別途見積もることを明記。"},
     {"path": "/", "date": "2026-12-27", "fields": ["body"], "reason": "月額の支援はそれぞれ表示の金額が基本料金と分かるようにした。"},
     {"path": "/about/profile/", "date": "2026-12-27", "fields": ["body"], "reason": "サービス紹介の月額に基本料金と明記。"},
     {"path": "/services/", "date": "2026-12-27", "fields": ["body"], "reason": "月額支援の基本料金と、AIや外部ツールを使う際の別途費用を明記。"},

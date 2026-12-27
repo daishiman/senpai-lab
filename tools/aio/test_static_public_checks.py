@@ -249,6 +249,14 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertTrue(service_content_issues({"/services/": Page(card.replace("（税抜）", "（税抜）税込330,000円〜"))}, [service]))
         self.assertTrue(service_content_issues({"/services/": Page("")}, [service]))
 
+    def test_operation_support_requires_the_fee_and_the_estimate_condition(self):
+        support = {"amount": 88000, "extra": "大幅な機能追加はその都度別途お見積もりします。"}
+        def issues(note):
+            return service_content_issues({"/faq/": Page(f"<main>{note}</main>")}, [], operation_support=support)
+        self.assertFalse(issues("月額の目安は88,000円です。" + support["extra"]))
+        self.assertTrue(issues("月額の目安は88,000円です。"))
+        self.assertTrue(issues("月額の目安は98,000円です。" + support["extra"]))
+
     def test_removed_price_in_faq_prose_or_structured_answer_is_rejected(self):
         price = {"name":"連携支援", "amount":598000, "unit":"month", "tax":"exclusive"}
         services = [{"slug":"workflows", "prices":[price]}]

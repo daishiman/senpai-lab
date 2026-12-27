@@ -14,7 +14,7 @@ import { faqGroups } from '../../data/faq'
 import { articlePath } from '../../data/articles'
 import { workPath, works } from '../../data/works'
 import { sentenceSegments } from '../../lib/phrase-text'
-import { canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { operationSummary, canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
 const introParagraphs = ['毎回AIを開いて指示する手間を減らす仕組みを開発します。導入したAIが使われないときは、今あるツールの設定や仕事の手順から見直せます。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
 const description = '明石・神戸など兵庫県内と大阪市周辺の企業向け。業務自動化の仕組みやアプリの開発、導入後にAIが定着しない職場の業務改善、社員の仕事に合わせた相談型のAI研修をご案内します。迷う場合は、普段の仕事の困りごとからご相談ください。'
@@ -80,6 +80,7 @@ const entity = {
         </div>
       </section>
       <p class="usage-fee-note"><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
+      <p class="usage-fee-note"><PhraseText text={operationSummary + site.operationSupport.extra} /></p>
       {servicesInDisplayOrder.map(service => (
         <section class="service-entry content-split" aria-labelledby={`service-${service.slug}`}>
           <div class="service-description">

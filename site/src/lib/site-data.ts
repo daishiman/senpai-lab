@@ -163,6 +163,14 @@ export const site = z.object({
   }),
   mainService: slug,
   toolPolicy: z.object({ statement: text, usageFeeNote: text, tools: z.array(text).min(1) }),
+  operationSupport: z.object({
+    amount: z.number().int().positive(),
+    available: text,
+    cycle: text,
+    included: text,
+    extra: text,
+    end: text,
+  }),
   services: z.array(service).min(1).refine(
     items => new Set(items.map(item => item.slug)).size === items.length,
     'サービスのURLが重複しています。',
@@ -210,6 +218,8 @@ export const palette = z.object({
   serious: color,
   danger: color,
 }).parse(theme)
+
+export const operationSummary = `${site.operationSupport.available}月額の目安は${formatYen(site.operationSupport.amount)}（税抜）です。${site.operationSupport.cycle}`
 
 export function servicePath(slug: string) {
   return `/services/${slug}/`

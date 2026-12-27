@@ -1,7 +1,7 @@
 import type { EvidenceId, EvidenceSource } from './evidence'
 import { articlePath, articles } from './articles'
 import { addFaqSupplements } from '../lib/faq-supplements'
-import { formatYen, pageOverrides, priceUnitLabels, sharedMinimumMonths, site } from '../lib/site-data'
+import { formatYen, operationSummary, pageOverrides, priceUnitLabels, sharedMinimumMonths, site } from '../lib/site-data'
 import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
@@ -109,6 +109,13 @@ const curatedFaqGroups = {
     directoryTitle: 'AI導入',
     questions: [
       {
+        id: 'ai-adoption-operation-fee',
+        searchTerms: ['運用支援', '保守費用', '別途見積もり', '追加開発'],
+        question: 'AI導入・業務改善の後も、調整や機能追加を相談できますか？',
+        answer: `${operationSummary}${site.operationSupport.included}${site.operationSupport.extra}`,
+        references: [],
+      },
+      {
         id: 'before-choosing',
         question: '明石・兵庫県内でAI導入を検討しています。何をAIに任せるか決まっていなくても相談できますか？',
         answer: "はい。明石や兵庫県内・大阪市周辺では、対面またはオンラインでご相談いただけます。見直したい仕事が一つあれば、そこから相談できます。",
@@ -122,7 +129,7 @@ const curatedFaqGroups = {
         id: 'adoption-price-and-duration',
         searchTerms: ['標準支援期間', '最低利用期間', '契約は何ヶ月'],
         question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
-        answer: `基本料金は${adoptionPriceLabel}です。最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}標準の支援期間は${adoptionPrice.standardMonths}か月です。前半に手順を整え、後半は実際の仕事で使いながら調整します。${adoption.agreement.duration}`,
+        answer: `基本料金は${adoptionPriceLabel}です。最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}標準の支援期間は${adoptionPrice.standardMonths}か月です。${adoption.agreement.duration}`,
         points: adoption.agreement.conditions,
         example: adoption.agreement.scopeNote,
         references: [],
@@ -196,6 +203,13 @@ const curatedFaqGroups = {
     directoryTitle: 'AI業務自動化',
     questions: [
       {
+        id: 'workflows-operation-fee',
+        searchTerms: ['運用支援', '保守費用', '別途見積もり', '追加開発'],
+        question: '自動化の仕組みを導入したの後も、調整や機能追加を相談できますか？',
+        answer: `${operationSummary}${site.operationSupport.included}${site.operationSupport.extra}`,
+        references: [],
+      },
+      {
         id: 'inquiry-approval',
         nextIds: ['try-a-prototype', 'requirements-before-building', 'daily-report-next-action'],
         searchTerms: ['問い合わせ対応', 'メールの自動返信', '対応漏れ', '毎回指示する'],
@@ -235,7 +249,7 @@ const curatedFaqGroups = {
         nextIds: ['included-workflow-support'],
         searchTerms: ['標準支援期間', '最低契約期間', '最低利用期間', '契約は何ヶ月'],
         question: 'AI業務自動化支援の契約期間はどのくらいですか？',
-        answer: `${workflowMinimumPeriod}標準の支援期間は${monthlyPlans[0].standardMonths}か月です。前半に仕組みを作り、後半に実務で運用しながら改善します。${workflowAgreementDuration}`,
+        answer: `${workflowMinimumPeriod}標準の支援期間は${monthlyPlans[0].standardMonths}か月です。${workflowAgreementDuration}`,
         sourceContext: '動画は実務で使いながら改善する理由と、数か月単位で調整するという考え方を紹介しています。現在の契約条件は上記の案内をご確認ください。',
         references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-practical-use-20261222'],
       },

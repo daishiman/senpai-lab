@@ -752,7 +752,7 @@ def monthly_agreement_issues(pages, services, *, require_offers=True):
     return issues
 
 
-def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None, *, require_offers=True):
+def service_content_issues(pages, services, usage_fee_note=None, initial_consultation=None, *, require_offers=True, operation_support=None):
     issues = monthly_agreement_issues(pages, services, require_offers=require_offers)
     all_prices = [price for service in services for price in service.get("prices", [])]
     expected_prices = {"/services/": all_prices, "/contact/": all_prices}
@@ -806,6 +806,14 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
             issues.append(f"{route} 正本に対応しない料金表示があります。")
     # このサービス・相談・FAQの案内に掲載する価格は現行公開価格と照合する。
     approved_amounts = {price["amount"] for price in all_prices}
+    if operation_support:
+        approved_amounts.add(operation_support["amount"])
+        required = [f'{operation_support["amount"]:,}円', operation_support["extra"]]
+        for route in ("/services/", "/contact/", "/services/ai-adoption/", "/services/workflows/", "/faq/"):
+            if route in pages:
+                content = compact("".join(pages[route].main_text))
+                if any(compact(term) not in content for term in required):
+                    issues.append(f"{route} 運用支援の目安額または追加開発の見積もり条件が正本と一致していません。")
     for route in {*expected_prices, "/faq/"}:
         if route not in pages or not approved_amounts:
             continue
@@ -1004,7 +1012,7 @@ def verify(dist, origin, expected_routes=("/",), *, measurement_id=None):
     if {"/services/", "/contact/"}.issubset(expected_routes):
         config = json.loads(SITE_CONFIG.read_text(encoding="utf-8"))
         load_rules(Path(__file__).resolve().parents[2], "site")
-        failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"], config["contact"]["initialConsultation"], require_offers=bool(origin)))
+        failures.extend(service_content_issues(pages, config["services"], config["toolPolicy"]["usageFeeNote"], config["contact"]["initialConsultation"], require_offers=bool(origin), operation_support=config["operationSupport"]))
         for route, page in pages.items():
             if page.favicons != [SITE_FAVICON]:
                 failures.append(f"{route} 180×180の共通ファビコンを1件指定してください。")
