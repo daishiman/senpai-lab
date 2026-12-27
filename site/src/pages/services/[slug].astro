@@ -152,7 +152,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         ))}
       </ServiceSection>
       <ServiceSection id="approach" title="進め方" reveal>
-        {service.prices?.[0]?.unit === 'month' && <p>標準の支援期間は{service.prices[0].standardMonths}か月です。前半は仕事の流れを伺って仕組みを作り、後半は実際の業務で使いながら改善します。</p>}
+        {service.prices?.[0]?.unit === 'month' && <p>標準の支援期間は{service.prices[0].standardMonths}か月です。</p>}
         <ServiceFlow steps={service.approach} label={`${service.title}の進行手順`} motion />
       </ServiceSection>
       <ServiceSection id="deliverables" title="支援でお渡しするもの">
