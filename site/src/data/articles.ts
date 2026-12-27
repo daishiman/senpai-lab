@@ -547,7 +547,7 @@ const baseArticles: Article[] = [
   {
     slug: 'review-an-ai-workflow',
     draftedOn: '2026-12-17',
-    revisedOn: '2026-12-24',
+    revisedOn: '2026-12-27',
     topic: 'AIの精度改善・業務自動化',
     service: 'workflows',
     title: '業務で使うAIの精度を上げる方法｜プロンプト・ナレッジ・検証',
@@ -605,8 +605,9 @@ const baseArticles: Article[] = [
           '一方、note「[[source:note-harness-overevaluation]]」（2026年8月27日）では、AIによる評価・修正の工程を増やしすぎて、仕組みづくりが進まなかった経験を振り返りました。今は一通り使えるものを作って人が確かめ、必要な確認を組み込んで改善することを重視しています。',
           'AIを仕事で使える精度に近づけるには時間がかかります。問題を記録し、資料・指示・手順やAIの選定を見直して、修正した箇所が以前できていた仕事に影響していないかも確認します。',
           '実際の担当者が使うと、最初の試作では分からなかった改善点が見つかることがあります。業務自動化支援では、そのフィードバックを受けて調整し、再利用して確かめる過程を重ねます。',
+          '利用しているAIの性能が変わると、これまで使えていた仕組みにも調整が必要になることがあります。例えば議事録なら、以前うまく処理できた会議記録をもう一度使い、決定事項・担当者・期限が従来の基準を満たすか確認します。仕上がりが変わった場合は、指示や参照資料を見直し、同じ記録で再度確かめます。',
         ],
-        references: ['youtube-quality-feedback', 'youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
+        references: ['note-instruction-priority', 'note-retest-workflow', 'youtube-quality-feedback', 'youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period', 'youtube-writing', 'note-harness-overevaluation'],
       },
       {
         title: '業務でのAIの精度改善を相談したい方へ',
