@@ -6,6 +6,7 @@
 
 from datetime import date, datetime, timedelta
 import json
+import re
 from pathlib import Path
 import unicodedata
 from zoneinfo import ZoneInfo
@@ -33,6 +34,7 @@ UNMEASURABLE = 'unmeasurable'
 # 改善文を作るAIへ渡す目的。検索語と集計値は渡さず、種類ごとに固定した文だけを使う。
 FOCUS = {
     'query': 'このページを見つけた人が知りたいことのうち、本文にまだ答えがない点を、公開済みの事実だけで具体的に説明する。',
+    'regional': '企業が依頼先を決める際に必要な対応地域、相談できる業務、料金の条件、確認できる事例のうち、最も分かりにくい点を簡潔に補う。地域名の羅列や未確認の実績を加えない。',
     'page': '検索結果の説明文だけで、だれの、どの困りごとに答えるページかが分かるようにする。',
     'ai': '仕事の具体的な場面と、頼める支援の内容を、公開済みの事実だけで具体的に示す。',
     'rotation': 'ページを読み直し、具体例・相談までの案内・ほかの公開ページとの食い違いのうち、最も不足している1点だけを補う。',
@@ -143,24 +145,51 @@ def lacks(query, text, words):
     return False
 
 
+def regional_key(term):
+    return re.sub(r'^(兵庫県|明石市|神戸市)', lambda m: m[1][:-1], normalized(term).replace(' ', ''))
+
+
 def query_signals(history, origin, days, pages, allowed, references, entries):
-    """2日以上表示された検索語のうち、着地したページの公開文に出てこない語を含むもの。"""
+    """取得した掲載実績から、本文で答えが不足する検索語と地域の相談で未クリックの語を選ぶ。"""
     own, totals = manual_searches(references), {}
     for day, report in reports(history, origin, days, 'queries').items():
         for path, rows in report['rows'].items():
             for query, (views, clicks) in rows.items() if path in allowed and path in pages else ():
-                if views and (day, normalized(query)) not in own:
+                key = normalized(query)
+                compact = key.replace(' ', '')
+                if views and (day, key) not in own and '補助金' not in compact and '助成金' not in compact:
                     total = totals.setdefault((path, query), [0, 0, 0])
                     for index, value in enumerate((1, views, clicks)):
                         total[index] += value
+    # 正規の集計に実在し、運営者が登録した相談目的と着地先が一致する行だけを使用。
+    # 空白のない「神戸AI業務効率化」にも同じ条件を適用する。
+    targets = {}
+    for entry in entries:
+        if entry.get('focus', {}).get('purpose') != 'consultation':
+            continue
+        for term in entry['queries']:
+            if term.startswith(('兵庫 ', '明石 ', '神戸 ')):
+                targets.setdefault(regional_key(term), set()).update(
+                    [entry['primaryPath'], *entry['relatedPaths']])
+    regional = {}
     words = vocabulary(entries)
     ranks, found = positions(reports(history, origin, days, 'overall')), {}
     for (path, query), (seen, views, clicks) in totals.items():
         position = ranks.get((path, query))
+        if seen < QUERY_DAYS or views < QUERY_VIEWS or not position or not 1 <= position <= QUERY_POSITION:
+            continue
         text = normalized(f'{pages[path].get("title", "")} {pages[path].get("content", "")}')
-        if seen >= QUERY_DAYS and views >= QUERY_VIEWS and position and position <= QUERY_POSITION and lacks(query, text, words):
+        term = regional_key(query)
+        if not clicks and path in targets.get(term, ()):
+            regional.setdefault(path, []).append((views, clicks, seen, position, query))
+        elif lacks(query, text, words):
             found.setdefault(path, []).append((views, clicks, seen, position, query))
     result = []
+    for path, rows in regional.items():
+        rows.sort(reverse=True)
+        result.append(signal('regional', path, '地域の相談に関する検索で表示され、クリックがありません。対応範囲や事例を確認します。',
+                             [f'「{query}」表示 {views:g}回・クリック 0回・{seen}日・平均順位 {position:.1f}' for views, _, seen, position, query in rows[:3]],
+                             sum(row[0] for row in rows), [row[4] for row in rows], entries))
     for path, rows in found.items():
         rows.sort(reverse=True)
         result.append(signal('query', path, '検索で表示された語の一部が、このページの公開文にありません。',

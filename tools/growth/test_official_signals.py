@@ -100,6 +100,24 @@ class OfficialSignalsTest(unittest.TestCase):
         # 日本時間で検索した日は、米国太平洋時間では前日にもまたがる。
         self.assertNotIn(('query', '/services/'), self.kinds(self.refresh([{'query': '兵庫 転記', 'searched_on': END.isoformat()}])))
 
+    def test_regional_query_with_a_complete_page_still_gets_a_review_when_not_clicked(self):
+        data = deepcopy(INTENTS)
+        data['clusters'][0]['focus'] = {'purpose': 'consultation'}
+        self.write(self.root / 'site/src/data/search-intents.json', data)
+        days = END - timedelta(days=1), END
+        path = '/services/workflows/'
+        self.fill('queries', *days, {path: {'兵庫県転記自動化': [4, 0], '神戸 相談': [8, 2], '兵庫 補助金': [8, 0], '神戸 助成 金': [10, 0]}})
+        self.fill('overall', *days, {}, extended=self.ranks((path, '兵庫県転記自動化', 4, 12),
+                                                              (path, '兵庫 補助金', 8, 2), (path, '神戸 助成 金', 10, 2)))
+        signals = self.refresh()['signals']
+        self.assertNotIn(('query', path), [(row['kind'], row['path']) for row in signals])
+        rows = [row for row in signals if row['kind'] == 'regional']
+        self.assertEqual([(row['path'], row['impressions']) for row in rows], [(path, 8)])
+        self.assertNotIn('兵庫県転記', str(official.focus(rows[0])))
+        self.assertIn('対応地域', official.focus(rows[0])['aim'])
+        self.fill('queries', *days, {path: {'兵庫県転記自動化': [4, 1]}})
+        self.assertNotIn(('regional', path), self.kinds(self.refresh()))
+
     def test_unclicked_pages_and_ai_appearances_become_candidates(self):
         self.fill('overall', END - timedelta(days=1), END, {'/services/': [25, 0], '/services/workflows/': [40, 1], '/articles/a/': [24, 0], '/about/': [90, 0]}, extended=None)
         self.fill('generativeAi', END - timedelta(days=1), END, {'/services/workflows/': [1, 0]})

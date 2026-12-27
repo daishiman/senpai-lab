@@ -17,12 +17,10 @@ class RegionalTest(unittest.TestCase):
         self.assertEqual(len(terms), len(watch))
         compared = [{reg.normalized(reg.PREFIX.fullmatch(row['term'])[2]) for row in watch if row.get('area') == region}
                     for region in reg.REGIONS]
-        self.assertEqual(compared[0], compared[1])
-        self.assertEqual(compared[1], compared[2])
+        self.assertTrue(all(group == compared[0] for group in compared))
         self.assertEqual(len({sum(row.get('area') == place for row in watch) for place in reg.REGIONS}), 1)
         self.assertIn('明石市 ai 業務自動化', terms)
         self.assertIn('神戸市 ai 業務自動化', terms)
-        self.assertGreaterEqual(len(prompts), 150)
         self.assertEqual(len({prompt['question'] for prompt in prompts}), len(prompts))
         self.assertEqual(len({prompt['id'] for prompt in prompts}), len(prompts))
         for place in reg.REGIONS:
@@ -36,6 +34,33 @@ class RegionalTest(unittest.TestCase):
             self.assertEqual([row['region'] for row in prompts if row['topic'] == term],list(reg.REGIONS))
         self.assertIsNone(reg.region_of('明石と神戸で相談できるのは？'))
         self.assertEqual(reg.region_of('兵庫県明石市でAIを導入したい'), '明石')
+
+    def test_same_daily_topics_and_answer_pages(self):
+        watch, prompts = reg.comparison_catalog()
+        self.assertEqual(len({row['id'] for row in prompts}), 350)
+        self.assertEqual(len(watch), 384)
+        indexed = {item['term']:item for item in watch}
+        for region in reg.REGIONS:
+            self.assertEqual(sum(item.get('area') == region for item in watch), 75)
+            for topic in ('AI 導入支援', 'AI 業務効率化', 'AI 無料相談', 'AI 社内研修', 'AI ツール連携', 'AI 日報 自動化'):
+                term = region + ' ' + topic
+                target = next(row for row in prompts if row['region'] == region and row['topic'] == topic)
+                self.assertEqual(indexed[term]['path'], target['path'])
+            self.assertEqual(indexed[region + ' AI 業務効率化']['priority'], region in ('明石', '兵庫', '神戸'))
+        self.assertEqual(reg.region_of('兵庫県加古川市の相談先は？'), '加古川')
+        self.assertFalse(any('補助金' in term or '助成金' in term for term in indexed))
+
+    def test_aliases_count_each_search_term_once(self):
+        actual = {'兵庫県ＡＩ導入支援', '兵庫 AI 導入支援', '神戸市AI導入支援', '神戸市AI導入支援事例', '補助金'}
+        watch, _ = reg.comparison_catalog()
+        aliases = reg.match_terms(watch, actual)
+        self.assertEqual(aliases, {'兵庫県ai導入支援': '兵庫県 ai導入支援', '神戸市ai導入支援': '神戸市 ai導入支援'})
+        with patch.object(reg, 'average_positions', return_value={
+                '兵庫ai導入支援': {'position': 3, 'impressions': 2},
+                '兵庫 ai 導入支援': {'position': 6, 'impressions': 1}}), patch.object(reg,'archived_answers',return_value=({},{})):
+            terms, _ = reg.regional_report(Path('.'), 'https://test.example', {'current':{'/':dict.fromkeys(actual)}})
+        target = next(row for row in terms if row['term'] == '兵庫 AI 導入支援')
+        self.assertEqual(target['ranking'], {'impressions': 3, 'position': 4})
 
     def test_average_position_matches_only_measured_days_and_own_pages(self):
         origin = 'https://example.com'

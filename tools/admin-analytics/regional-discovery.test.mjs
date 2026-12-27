@@ -21,7 +21,7 @@ sample.regional_ai = { prompts, archive_end:'2026-12-26', other:[{region:'神戸
   comparison:{date:'2026-12-26',slot:13,questions:2,providers:{'grok-web':['cited','absent'],'google-ai-mode':['unclear','unclear']}} };
 const path = '/admin/analytics/?view=aio';
 
-test('同一のテーマの3地域の検索実績を並べ、県名付きも表示回数で加重する', () => {
+test('同一のテーマの5地域の検索実績を並べ、県名付きも表示回数で加重する', () => {
   const terms = sample.scopes.queries;
   terms.watch = ['明石','兵庫','兵庫県','神戸'].map(prefix => ({
     term: prefix + ' AI 業務自動化', area: prefix.slice(0,2), topic:'AI 業務自動化', path:'/',
@@ -34,6 +34,18 @@ test('同一のテーマの3地域の検索実績を並べ、県名付きも表�
   assert.match(output,/明石[^]*兵庫[^]*神戸[^]*表示未確認[^]*3.0位・4回表示・2クリック[^]*順位未取得・4回表示・0クリック/);
   terms.missing = Array(7).fill('2026-12-26');
   assert.match(page(), /id="regional-keywords"[^]*集計待ち/);
+});
+
+test('APIで取得した空白なしの地域語は1回だけ集計し、平均順位を一覧にも出す', () => {
+  const fixture = structuredClone(sample);
+  const scope = fixture.scopes.queries;
+  scope.missing = [];
+  scope.watch = [{ term:'加古川 AI 業務自動化', area:'加古川', topic:'AI 業務自動化', path:'/',
+    ranking:{ impressions:4, position:3.5 }, aliases:['加古川市ai業務自動化'] }];
+  scope.current = {'/':{'加古川市ＡＩ業務自動化':[4,1]}};
+  const page = adminDashboard(fixture,new URLSearchParams({view:'search'}));
+  assert.match(page,/id="regional-keywords"[^]*加古川[^]*姫路[^]*3.5位・4回表示・1クリック/);
+  assert.match(page,/id="keyword-list"[^]*加古川 AI 業務自動化[^]*クリックあり[^]*3.5位/);
 });
 
 test('質問カードは地域ごとに結果を掲載し、引用品質と未判定・手入力・過去を分ける', () => {
@@ -49,7 +61,7 @@ test('質問カードは地域ごとに結果を掲載し、引用品質と未�
   assert.match(page,/対象質問[^]*手動確認済み[^]*判定不能/);
   assert.ok(page.includes('神戸&lt;旧質問&gt;') && !page.includes('神戸<旧質問>'));
   assert.match(page,/id="ai-check"/);
-  assert.match(page,/テーマ別に3地域の引用を比較する[^]*手動 1 \/ 1媒体[^]*引用未判定[^]*手動 0 \/ 1媒体/);
+  assert.match(page,/テーマ別に5地域の引用を比較する[^]*手動 1 \/ 1媒体[^]*引用未判定[^]*手動 0 \/ 1媒体/);
   assert.match(page,/手動で調べたAIごとの引用/);
   assert.match(page,/Grokで引用があり、ほかのAIで差があった質問/);
   assert.match(show('view=aio',[]),/過去 1 \/ 3媒体/);
@@ -114,9 +126,9 @@ test('AIの手動記録は管理者の同一オリジンだけに限定し、失
 test('Bing公式の根拠語は手動回答と分離して数え、地域の重複を避ける',()=>{
   const input = structuredClone(sample);
   input.insights.aio.bing_webmaster = {ai_performance:{status:'observed', grounding_queries:[
-    {label:'兵庫県明石市 AI',citations:3}, {label:'神戸と明石', citations:2},
+    {label:'兵庫県明石市 AI',citations:3}, {label:'兵庫県加古川市 AI',citations:2}, {label:'神戸と明石', citations:2},
     {label:'AI 神戸',citations:6},{label:'業務効率化',citations:2},
   ]}};
   const html=adminDashboard(input,new URLSearchParams({view:'aio'}));
-  assert.match(html,/BingのAI引用に使われた検索語と引用数[^]*明石<[^]*?>3<[^]*兵庫<[^]*報告行なし[^]*神戸<[^]*?>6<[^]*複数地域/);
+  assert.match(html,/BingのAI引用に使われた検索語と引用数[^]*明石<[^]*?>3<[^]*兵庫<[^]*報告行なし[^]*神戸<[^]*?>6<[^]*加古川<[^]*?>2<[^]*複数地域/);
 });

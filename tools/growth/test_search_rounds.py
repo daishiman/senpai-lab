@@ -266,7 +266,7 @@ class SearchRoundsTest(unittest.TestCase):
             with self.subTest(key, value=invalid), patch.object(r, 'web_catalog', return_value=self.web):
                 write_json(path, {**source, key: {field: invalid}})
                 self.assertRaises(ValueError, r.ranking_goals, self.history)
-        self.assertEqual(r.RANKING_GOALS['web'], ('S135', 'S203'))
+        self.assertEqual(r.RANKING_GOALS['web'], ('S135', 'S203', 'S254'))
         self.assertTrue(r.TROUBLE_WEB_IDS <= r.IMPROVEMENT_WEB_IDS)
         # AIと書かずに困りごとだけを入力する会社が対象。
         self.assertLessEqual(sum('AI' in self.web[identifier]['検索語'] for identifier in r.TROUBLE_WEB_IDS), 1)

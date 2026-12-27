@@ -133,17 +133,19 @@ function keywordReport(scope, catalog, cycle) {
   if (!watch.length) return null;
   checkScope(scope);
   const key = text => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
-  const words = new Map();
-  for (const { term, path, priority, topic, area, ranking } of watch) {
+  const words = new Map(), aliasKeys = new Map();
+  for (const { term, path, priority, topic, area, ranking, aliases } of watch) {
     const id = key(term);
     if (!words.has(id)) words.set(id, { term, priority, topic, area, ranking, targets: new Set(), paths: new Set(), views: 0, clicks: 0 });
     words.get(id).targets.add(pageKey(path));
+    for (const variant of list(aliases)) aliasKeys.set(key(variant), id);
   }
   const days = dayCount(scope.missing);
   if (days) {
     for (const [path, queries] of Object.entries(scope.current)) {
       for (const [query, counts] of Object.entries(queries)) {
-        const word = words.get(key(query));
+        const id = key(query);
+        const word = words.get(id) ?? words.get(aliasKeys.get(id));
         if (!word || !counts || !(counts[0] > 0)) continue;
         word.views += counts[0];
         word.clicks += counts[1];
@@ -161,6 +163,7 @@ function keywordReport(scope, catalog, cycle) {
   const rows = regions.flatMap(([region, group]) => group.map(row => [
     row.term, region, label(row), row.views ? number(row.views) : '—', row.views ? number(row.clicks) : '—',
     row.views ? pages(row.paths) : '—', pages(row.targets),
+    row.views && row.ranking?.impressions === row.views && finite(row.ranking.position) ? row.ranking.position.toFixed(1) + '位' : '—',
   ]));
   const totals = regions.map(([name, group]) => {
     const views = group.reduce((sum, row) => sum + row.views, 0);
@@ -184,9 +187,9 @@ function keywordReport(scope, catalog, cycle) {
     <h4>重点語の一覧</h4>
     <label class="keyword-filter">検索語を絞り込む <input id="keyword-filter" type="search" placeholder="明石、兵庫、神戸、研修など" autocomplete="off" aria-controls="keyword-list"></label>
     <output for="keyword-filter" aria-live="polite" class="muted">${count}件</output>
-    <div id="keyword-list">${dataTable(['重点検索語', '地域', '確認結果', '表示回数', 'クリック数', '表示されたページ', '狙っているページ'], rows,
-      { caption: '重点検索語とGoogle検索での表示状況', text: [1, 2, 5, 6] })}</div>
-    <p class="muted">全角・半角、大文字・小文字、連続する空白をそろえて照合しています。表示回数は検索結果に出たページごとの合計です。</p>
+    <div id="keyword-list">${dataTable(['重点検索語', '地域', '確認結果', '表示回数', 'クリック数', '表示されたページ', '狙っているページ', '平均掲載順位'], rows,
+      { caption: '重点検索語とGoogle検索での表示状況', text: [1, 2, 5, 6, 7] })}</div>
+    <p class="muted">全角・半角と英字の大小をそろえ、地域語では「兵庫AI業務自動化」のような空白なしの表記も一度だけ数えます。表示回数は検索結果に出たページごとの合計です。</p>
     <p><a href="#search-queries">登録外の語を含む検索実績を見る →</a>${history ? '　<a href="#search-last">過去の検索で表示された語・出なかった語を見る →</a>' : ''}</p>`);
   section.guide = summary;
   return section;
@@ -782,7 +785,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle) : null;
   const shortcuts = [
-    list(scopes.queries?.watch).some(term => term.topic) && ['regional-keywords', '明石・兵庫・神戸を同じ語で比較'],
+    list(scopes.queries?.watch).some(term => term.topic) && ['regional-keywords', '明石・兵庫・神戸ほか地域別に比較'],
     list(cycle.current_results).some(row => ['google', 'google-local', 'bing'].includes(row.group) && row.observed > 0) && ['search-last', '地域別の掲載順位と表示なしの語'],
     scopes.queries && ['search-queries', '実際の検索語とページ'],
     cycle.top_pages?.date && ['top-pages', '他社比較と反映履歴'],
@@ -816,7 +819,7 @@ function aioPage(snapshot, aio, recs, cases, catalog, params, checks) {
   const connected = snapshot.configured.includes('Search Console');
   return discoveryPage({
     id: 'aio',
-    summary: (snapshot.regional_ai?.prompts?.length ? '<nav class="keyword-links" aria-label="AI引用の地域比較"><a href="#ai-regions">明石・兵庫・神戸の質問と引用を見る →</a><a href="#ai-same">同じ質問でAI別に比べる →</a></nav>' : '')
+    summary: (snapshot.regional_ai?.prompts?.length ? '<nav class="keyword-links" aria-label="AI引用の地域比較"><a href="#ai-regions">明石・兵庫・神戸ほか地域別の質問と引用を見る →</a><a href="#ai-same">同じ質問でAI別に比べる →</a></nav>' : '')
       + officialBoard(cycle) + resultFacts(cycle) + aioSummary({ scope: connected ? scopes.generativeAi : null, connected, aio, recs }),
     groups: [
       { id: 'aio-official', title: '公式集計', lead: '検索事業者が集計した、実際の利用者への表示と引用です。', blocks: [

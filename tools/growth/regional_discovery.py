@@ -12,9 +12,9 @@ from operating_schedule import SCREEN_SEARCH_STOP
 from search_rounds import (BROWSER_PROVIDERS, FOCUSED_WEB_IDS, RANKING_GOALS, TROUBLE_WEB_IDS,
                            observations, official, web_catalog)
 
-REGIONS = ('明石', '兵庫', '神戸')
+REGIONS = ('明石', '兵庫', '神戸', '加古川', '姫路')
 # 県・市をつけたものも保存した原文のまま表示する。
-PREFIX = re.compile(r'^(明石市?|兵庫県?|神戸市?)\s+(.+)$')
+PREFIX = re.compile(r'^(明石市?|兵庫県?|神戸市?|加古川市?|姫路市?)\s+(.+)$')
 PROVIDERS = (*BROWSER_PROVIDERS, 'copilot-web')
 
 
@@ -35,10 +35,10 @@ def comparison_catalog():
     # 広いAI探索には兵庫 ai (S027) と同じ見出しを用い、重点の照合先を採用。
     topics[normalized('AI')] = 'S137'
     topics[normalized('AI導入 費用')] = 'S047'
-    # 新しい重点語も自動で3地域に展開し、個別の質問が未設定の間は共通の相談文を使う。
+    # 新しい重点語も自動で全地域に展開し、個別の質問が未設定の間は共通の相談文を使う。
     known = {normalized(row['term']) for row in watch}
-    # 兵庫県で観測していた語の市名付きの形も、3地域で同じように確認する。
-    spelled = {normalized(match[2]) for row in watch if (match := PREFIX.match(row['term'])) and len(match[1]) == 3}
+    # 兵庫県で観測していた語の市名付きの形も、全地域で同じように確認する。
+    spelled = {normalized(match[2]) for row in watch if (match := PREFIX.match(row['term'])) and match[1].endswith(('市', '県'))}
     prompts = []
     for key in topics.values():
         row = catalog[key]
@@ -48,6 +48,7 @@ def comparison_catalog():
             for place in (region, area) if normalized(subject) in spelled else (region,):
                 term = f'{place} {subject}'
                 if normalized(term) not in known:
+                    known.add(normalized(term))
                     watch.append({'term': term, 'path': row['照合先'], 'priority': False})
             area = '兵庫県' if region == '兵庫' else region
             question = area + templates.get(key, f'で「{subject}」について相談できる会社と根拠となる公式サイトを教えてください。')
@@ -57,9 +58,31 @@ def comparison_catalog():
         if match := PREFIX.match(row['term']):
             region, term = match.groups()
             # 県名・市名付きの原検索語は、比較表の該当する地域と目的に合算する。
-            row['area'] = region[:2]
+            row['area'] = region.rstrip('市県')
             row['topic'] = catalog[topics[normalized(term)]]['検索語'].split(' ', 1)[1]
     return watch, prompts
+
+
+def match_terms(watch, actual):
+    """取得した表記を一語にだけ割り当てる。空白の有無・全半角・県市名を吸収し、原語を保持する。"""
+    exact = {normalized(row['term']) for row in watch}
+    compact = {}
+    for row in watch:
+        if row.get('area'):
+            compact.setdefault(normalized(row['term']).replace(' ', ''), row)
+    aliases = {}
+    for key in sorted({normalized(query) for query in actual} - exact):
+        short = key.replace(' ', '')
+        row = compact.get(short)
+        if row is None:
+            for place in REGIONS:
+                full = place + ('県' if place == '兵庫' else '市')
+                if short.startswith(full):
+                    row = compact.get(place + short[len(full):])
+                    break
+        if row:
+            aliases[key] = normalized(row['term'])
+    return aliases
 
 
 def average_positions(history, origin, scope):
@@ -92,7 +115,7 @@ def average_positions(history, origin, scope):
 
 def region_of(query):
     # 「兵庫県明石市」は市の質問。「明石や神戸」のような複数地域の比較は別枠。
-    text = query.replace('兵庫県明石市', '明石市').replace('兵庫県神戸市', '神戸市')
+    text = re.sub(r'兵庫県(明石|神戸|加古川|姫路)市', r'\1市', query)
     places = [name for name in REGIONS if name in text]
     return places[0] if len(places) == 1 else None
 
@@ -146,9 +169,20 @@ def archived_answers(history, origin):
 def regional_report(history, origin, scope):
     watch, prompts = comparison_catalog()
     positions = average_positions(history, origin, scope)
-    for row in watch:
-        if stats := positions.get(normalized(row['term'])):
-            row['ranking'] = stats
+    queries = {query for group in scope.get('current', {}).values() for query in group}
+    aliases = match_terms(watch, queries | set(positions))
+    by_term = {normalized(row['term']): row for row in watch}
+    for query, target in aliases.items():
+        by_term[target].setdefault('aliases', []).append(query)
+    totals = defaultdict(lambda: [0, 0])
+    for query, stats in positions.items():
+        target = aliases.get(query, query)
+        if target in by_term:
+            count = stats['impressions']
+            totals[target][0] += count
+            totals[target][1] += count * stats['position']
+    for term, (count, weighted) in totals.items():
+        by_term[term]['ranking'] = {'impressions': count, 'position': weighted / count}
     latest, common = archived_answers(history, origin)
     answers = {}
     registered = {prompt['question'] for prompt in prompts}
