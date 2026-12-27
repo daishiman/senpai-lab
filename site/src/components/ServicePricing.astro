@@ -1,6 +1,6 @@
 ---
 import PhraseText from './PhraseText.astro'
-import { sharedMinimumMonths, site, type Service } from '../lib/site-data'
+import { standardFee, sharedMinimumMonths, site, type Service } from '../lib/site-data'
 import ServiceRate from './ServiceRate.astro'
 
 interface Props {
@@ -29,6 +29,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
       </div>
       <div class="price-amount">
         <ServiceRate {price} size={compact ? 'compact' : 'full'} showMinimum={!commonMinimum} />
+        {price.unit === 'month' && <p class="standard-fee"><PhraseText text={standardFee(price)} /></p>}
         {!commonEstimateNote && <p class="estimate-note"><PhraseText text={price.estimateNote ?? agreement.estimate} /></p>}
       </div>
       {!compact && <>
@@ -67,6 +68,7 @@ const comparePlans = prices.length > 1 && prices.every(price => price.supportExa
   .price-card h3 { font-size: var(--type-h3); }
   p { margin: 0; }
   .price-audience { margin-top: .35rem; color: var(--muted); font-size: var(--type-small); }
+  .standard-fee { font-weight: 600; color: var(--accent); font-size: var(--type-small); }
   .price-amount { container-type: inline-size; padding-top: .8rem; border-top: 1px solid var(--border); }
   .price-amount p + p { margin-top: .3rem; }
   .estimate-note { color: var(--muted); font-size: var(--type-small); }

@@ -1,7 +1,7 @@
 import type { EvidenceId, EvidenceSource } from './evidence'
 import { articlePath, articles } from './articles'
 import { addFaqSupplements } from '../lib/faq-supplements'
-import { formatYen, operationSummary, pageOverrides, priceUnitLabels, sharedMinimumMonths, site } from '../lib/site-data'
+import { formatYen, standardFee, operationSummary, pageOverrides, priceUnitLabels, sharedMinimumMonths, site } from '../lib/site-data'
 import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
@@ -17,7 +17,7 @@ const workflowPriceLabel = monthlyPlans.length === 1
   : `${monthlyPlans.map(price => `${price.name}は月額${formatYen(price.amount)}（税抜）から`).join('、')}です。`
 const commonWorkflowMinimum = sharedMinimumMonths(monthlyPlans)
 const workflowMinimumPeriod = commonWorkflowMinimum
-  ? `最低${commonWorkflowMinimum}か月です。`
+  ? `最低契約期間は${commonWorkflowMinimum}か月です。`
   : `${monthlyPlans.map(price => `${price.name}は最低${price.minimumMonths}か月`).join('、')}です。`
 
 const training = site.services.find(service => service.slug === 'training')
@@ -129,7 +129,7 @@ const curatedFaqGroups = {
         id: 'adoption-price-and-duration',
         searchTerms: ['標準支援期間', '最低利用期間', '契約は何ヶ月'],
         question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
-        answer: `基本料金は${adoptionPriceLabel}です。最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}標準の支援期間は${adoptionPrice.standardMonths}か月です。${adoption.agreement.duration}`,
+        answer: `標準の支援期間は${adoptionPrice.standardMonths}か月です。基本料金は${adoptionPriceLabel}です。${standardFee(adoptionPrice)}${adoption.agreement.duration}最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}`,
         points: adoption.agreement.conditions,
         example: adoption.agreement.scopeNote,
         references: [],
@@ -249,7 +249,7 @@ const curatedFaqGroups = {
         nextIds: ['included-workflow-support'],
         searchTerms: ['標準支援期間', '最低契約期間', '最低利用期間', '契約は何ヶ月'],
         question: 'AI業務自動化支援の契約期間はどのくらいですか？',
-        answer: `${workflowMinimumPeriod}標準の支援期間は${monthlyPlans[0].standardMonths}か月です。${workflowAgreementDuration}`,
+        answer: `標準の支援期間は${monthlyPlans[0].standardMonths}か月です。${monthlyPlans.map(standardFee).join('')}${workflowAgreementDuration}${workflowMinimumPeriod}`,
         sourceContext: '動画は実務で使いながら改善する理由と、数か月単位で調整するという考え方を紹介しています。現在の契約条件は上記の案内をご確認ください。',
         references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-practical-use-20261222'],
       },

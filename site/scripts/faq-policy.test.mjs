@@ -126,8 +126,8 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
     assert.ok(new Set(next).size === next.length, id)
     assert.ok(next.every(key => key !== id && ids.has(key)), id)
   }
-  assert.match(adoptionPage.replace(/<[^>]*>/g, ''), /498,000円〜／月（税抜）最低契約期間\s*3か月/)
-  assert.match(feeFaq.replace(/<[^>]*>/g, ''), /基本料金は月額498,000円（税抜）です。最低契約期間は3か月/)
+  assert.match(adoptionPage.replace(/<[^>]*>/g, ''), /498,000円〜／月（税抜）標準支援期間\s*6か月/)
+  assert.match(feeFaq.replace(/<[^>]*>/g, ''), /基本料金は月額498,000円（税抜）です。標準6か月分の支援料は2,988,000円（税抜）です。/)
   assert.match(adoptionPage, /"minPrice":498000,"priceCurrency":"JPY","valueAddedTaxIncluded":false,"unitText":"月"/)
 
   const practice = await readFile(join(fixture, 'dist/works/practice/index.html'), 'utf8')
@@ -152,7 +152,11 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
     assert.match(body, /月額の目安は88,000円（税抜）です。/)
     assert.match(body, /大幅な機能追加や新規開発が必要な場合は、その都度、着手前に別途お見積もりします。/)
     assert.match(body, /AIサービスや外部ツールの導入費・利用料は、原則としてお客様のご負担です。/)
-    assert.match(body, /最低契約期間\s*3か月\s*標準支援期間\s*6か月/)
+    assert.match(body, /標準支援期間\s*6か月\s*最低契約期間\s*3か月/)
+    assert.doesNotMatch(body, /3か月で依頼する場合|4か月目から運用支援|まずは3か月/)
+    const total = html === adoptionPage ? '2,988,000円' : '3,588,000円'
+    assert.ok(body.includes(`標準6か月分の支援料は${total}（税抜）です。`))
+    assert.ok(body.includes('運用支援は導入・開発の支援が終了した後に、ご希望に応じて追加できます。'))
     assert.equal((html.match(/class="step-tasks"/g) ?? []).length, 4)
     assert.match(body, /1か月目.*2〜3か月目.*4〜5か月目.*6か月目.*社内マニュアル/s)
     assert.match(html, /"description":"[^"]*標準支援期間6か月。 最低契約期間3か月。/)
