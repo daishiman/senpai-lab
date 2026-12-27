@@ -90,8 +90,8 @@ const service = z.object({
   example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
   examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
   additionalExamples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
-  approach: z.array(z.object({ period: text.optional(), title: text, description: text })).min(1),
-  agreement: z.object({ deliverables: text, estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional(), deliveryNote: text.optional() }),
+  approach: z.array(z.object({ period: text.optional(), title: text, description: z.union([text, z.array(text).min(1)]) })).min(1),
+  agreement: z.object({ deliverables: z.union([text, z.array(text).min(1)]), estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional(), deliveryNote: text.optional() }),
 })
 export type Service = z.infer<typeof service>
 
