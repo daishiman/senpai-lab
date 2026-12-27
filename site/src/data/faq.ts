@@ -7,13 +7,13 @@ import { akashiAiLab, currentChallenge, hyogoAiLabel } from './works'
 const adoption = site.services.find(service => service.slug === 'ai-adoption')
 const adoptionPrice = adoption?.prices?.find(price => price.unit === 'month')
 if (!adoption || !adoptionPrice?.minimumMonths || !adoption.agreement.duration || !adoption.agreement.conditions?.length) throw new Error('AI導入支援の料金・最低契約期間・契約条件を設定してください。')
-const adoptionPriceLabel = `${priceUnitLabels[adoptionPrice.unit]}額${formatYen(adoptionPrice.amount)}（税抜）から`
+const adoptionPriceLabel = `${priceUnitLabels[adoptionPrice.unit]}額${formatYen(adoptionPrice.amount)}（税抜）`
 const workflow = site.services.find(service => service.slug === 'workflows')
 const workflowAgreementDuration = workflow?.agreement.duration
 const monthlyPlans = (workflow?.prices ?? []).filter(price => price.unit === 'month')
 if (!workflowAgreementDuration || !monthlyPlans.length || monthlyPlans.some(price => !price.minimumMonths)) throw new Error('AI業務自動化支援の契約期間を設定してください。')
 const workflowPriceLabel = monthlyPlans.length === 1
-  ? `月額${formatYen(monthlyPlans[0].amount)}（税抜）からです。`
+  ? `月額${formatYen(monthlyPlans[0].amount)}（税抜）です。`
   : `${monthlyPlans.map(price => `${price.name}は月額${formatYen(price.amount)}（税抜）から`).join('、')}です。`
 const commonWorkflowMinimum = sharedMinimumMonths(monthlyPlans)
 const workflowMinimumPeriod = commonWorkflowMinimum
@@ -122,7 +122,7 @@ const curatedFaqGroups = {
         id: 'adoption-price-and-duration',
         searchTerms: ['標準支援期間', '最低利用期間', '契約は何ヶ月'],
         question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
-        answer: `費用の目安は${adoptionPriceLabel}、最低契約期間は${adoptionPrice.minimumMonths}か月です。標準の支援期間は${adoptionPrice.standardMonths}か月です。前半に手順を整え、後半は実際の仕事で使いながら調整します。${adoption.agreement.duration}${site.toolPolicy.usageFeeNote}`,
+        answer: `基本料金は${adoptionPriceLabel}です。最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}標準の支援期間は${adoptionPrice.standardMonths}か月です。前半に手順を整え、後半は実際の仕事で使いながら調整します。${adoption.agreement.duration}`,
         points: adoption.agreement.conditions,
         example: adoption.agreement.scopeNote,
         references: [],
@@ -251,7 +251,7 @@ const curatedFaqGroups = {
         nextIds: ['minimum-service-period', 'requirements-before-building', 'try-a-prototype'],
         searchTerms: ['業務自動化', 'AI業務自動化支援', '自動化の料金', '月々のサポート'],
         question: '月額料金には、どのような対応が含まれますか？',
-        answer: `${workflowPriceLabel}設計・開発の支援範囲に応じて個別にお見積もりします。${site.toolPolicy.usageFeeNote}構築後の調整・改善支援と、以下の対応が含まれます。`,
+        answer: `基本料金は${workflowPriceLabel}${site.toolPolicy.usageFeeNote}構築後の調整・改善支援と、以下の対応が含まれます。`,
         points: workflow.agreement.conditions,
         example: workflow.agreement.scopeNote,
         references: [],

@@ -12,7 +12,7 @@ const prices = service.prices ?? []
 ---
 
 {prices.length > 0 && <div class="price-brief">
-  {showLabel && <span class="price-brief-label">料金の目安</span>}
+  {showLabel && <span class="price-brief-label">{prices[0].unit === 'month' ? '基本料金' : '料金の目安'}</span>}
   {prices.map(price => <div>
     {prices.length > 1 && <p class="price-brief-label">{price.name}</p>}
     <ServiceRate {price} size="brief" />

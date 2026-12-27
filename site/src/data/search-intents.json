@@ -6,6 +6,14 @@
     "web": ["S135", "S203"]
   },
   "manualPageUpdates": [
+    {"path": "/", "date": "2026-12-27", "fields": ["body"], "reason": "月額の支援はそれぞれ表示の金額が基本料金と分かるようにした。"},
+    {"path": "/about/profile/", "date": "2026-12-27", "fields": ["body"], "reason": "サービス紹介の月額に基本料金と明記。"},
+    {"path": "/services/", "date": "2026-12-27", "fields": ["body"], "reason": "月額支援の基本料金と、AIや外部ツールを使う際の別途費用を明記。"},
+    {"path": "/services/ai-adoption/", "date": "2026-12-27", "fields": ["body"], "reason": "月額の支援料とAIや外部ツールの導入費・利用料を区別し、料金欄、FAQ、構造化データに反映。"},
+    {"path": "/services/workflows/", "date": "2026-12-27", "fields": ["body"], "reason": "月額の支援料とAIや外部ツールの導入費・利用料を区別し、料金欄、FAQ、構造化データに反映。"},
+    {"path": "/services/training/", "date": "2026-12-27", "fields": ["body"], "reason": "外部ツールの利用料に関する共通の補足を更新。"},
+    {"path": "/contact/", "date": "2026-12-27", "fields": ["body"], "reason": "外部サービスの費用について、見積もりの詳細を開く前に案内。"},
+    {"path": "/faq/", "date": "2026-12-27", "fields": ["body"], "reason": "支援料金とAIや外部ツールの利用料の違いを説明。"},
     {"path": "/", "date": "2026-12-27", "fields": ["body"], "reason": "月額支援2件の料金に標準6か月と最低契約期間3か月を併記。"},
     {"path": "/services/", "date": "2026-12-27", "fields": ["body"], "reason": "企業規模を問わず相談できる業務例を案内し、両支援の月額と期間を併記。"},
     {"path": "/services/ai-adoption/", "date": "2026-12-27", "fields": ["body"], "reason": "標準6か月・最低3か月の月額支援について、聞き取りから試作、実務での運用、社内手順書と改善候補の共有までを明示。"},

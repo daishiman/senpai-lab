@@ -3,7 +3,7 @@ import PhraseText from './PhraseText.astro'
 import type { WorkflowKind } from '../lib/site-data'
 
 interface Props {
-  steps: { period?: string, title: string, description: string }[] | { kind: WorkflowKind, text: string }[]
+  steps: { period?: string, title: string, description: string | string[] }[] | { kind: WorkflowKind, text: string }[]
   label: string
   compact?: boolean
   motion?: boolean
@@ -26,7 +26,9 @@ const flowSteps = steps.map(step => 'kind' in step
         <div class="flow-card">
           <div class="flow-copy">
             <h3>{step.period && <span class="flow-period">{step.period}</span>}<PhraseText text={step.title} /></h3>
-            <p data-workflow-description={workflow ? '' : undefined}><PhraseText text={step.description} /></p>
+            {Array.isArray(step.description)
+              ? <ul class="step-tasks">{step.description.map(task => <li><PhraseText text={task} /></li>)}</ul>
+              : <p data-workflow-description={workflow ? '' : undefined}><PhraseText text={step.description} /></p>}
           </div>
         </div>
         {compact && !workflow && index < flowSteps.length - 1 && <span class="flow-arrow" aria-hidden="true"></span>}
@@ -40,14 +42,17 @@ const flowSteps = steps.map(step => 'kind' in step
   .flow-caption { margin-bottom: .65rem; }
   .flow-caption h3 { color: var(--text); margin: 0; }
   .flow-steps { display: grid; list-style: none; padding: 0; margin: 0; gap: 0; }
-  .flow-steps li { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+  .flow-steps > li { display: flex; flex-direction: column; min-width: 0; margin: 0; }
   .flow-card { min-width: 0; display: flex; align-items: flex-start; gap: .75rem; padding: .3rem 0; }
   .flow-copy { min-width: 0; flex: 1; }
   .flow-copy h3 { color: var(--text); margin: 0; font-size: var(--type-h4); line-height: 1.5; }
   .flow-period { display: block; color: var(--accent); font-size: var(--type-small); margin-bottom: .18rem; font-variant-numeric: tabular-nums; }
   .flow-copy p { color: var(--muted); margin: .25rem 0 0; line-height: 1.7; overflow-wrap: anywhere; }
+  .step-tasks { margin: .35rem 0 0; padding-left: 1.15em; color: var(--muted); list-style: disc; }
+  .step-tasks li { margin: 0; line-height: 1.65; }
+  .step-tasks li::marker { color: var(--accent); }
   .numbered { --flow-marker-size: 2rem; --flow-marker-offset: .8rem; }
-  .numbered .flow-steps li {
+  .numbered .flow-steps > li {
     position: relative;
     display: grid;
     grid-template-columns: var(--flow-marker-size) minmax(0, 1fr);
@@ -55,7 +60,7 @@ const flowSteps = steps.map(step => 'kind' in step
     column-gap: .85rem;
     padding-bottom: .85rem;
   }
-  .numbered .flow-steps li:last-child { padding-bottom: 0; }
+  .numbered .flow-steps > li:last-child { padding-bottom: 0; }
   .flow-order {
     display: grid;
     place-items: center;
@@ -69,22 +74,22 @@ const flowSteps = steps.map(step => 'kind' in step
     line-height: 1;
   }
   /* 説明の高さに合わせ、次の番号まで線と矢印を伸ばす。 */
-  .numbered .flow-steps li:not(:last-child)::before,
-  .numbered .flow-steps li:not(:last-child)::after {
+  .numbered .flow-steps > li:not(:last-child)::before,
+  .numbered .flow-steps > li:not(:last-child)::after {
     content: '';
     position: absolute;
     left: calc(var(--flow-marker-size) / 2);
     bottom: calc(.5rem - var(--flow-marker-offset));
     pointer-events: none;
   }
-  .numbered .flow-steps li:not(:last-child)::before {
+  .numbered .flow-steps > li:not(:last-child)::before {
     top: calc(var(--flow-marker-offset) + var(--flow-marker-size) + .15rem);
     width: 2px;
     transform: translateX(-50%);
     background: var(--accent);
     opacity: .7;
   }
-  .numbered .flow-steps li:not(:last-child)::after {
+  .numbered .flow-steps > li:not(:last-child)::after {
     width: .45rem;
     height: .45rem;
     border-right: 2px solid var(--accent);
@@ -104,7 +109,7 @@ const flowSteps = steps.map(step => 'kind' in step
   .compact .flow-copy h3 { font-size: 1rem; }
   .compact .flow-copy p { font-size: .92rem; }
   .workflow .flow-steps { margin-top: .65rem; }
-  .workflow .flow-steps li { border-top: 1px solid var(--border); }
+  .workflow .flow-steps > li { border-top: 1px solid var(--border); }
   .workflow .flow-card { display: block; padding: .55rem 0; }
   .workflow .flow-copy { display: grid; grid-template-columns: 5.6rem minmax(0, 1fr); gap: .15rem .65rem; align-items: start; }
   .workflow .flow-copy h3 { font-size: var(--type-small); color: var(--accent); font-weight: 700; }
@@ -114,11 +119,12 @@ const flowSteps = steps.map(step => 'kind' in step
   }
   @container (min-width: 36rem) {
     .numbered .flow-copy { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: baseline; gap: .6rem 1rem; }
-    .numbered .flow-copy p { margin: 0; }
+    .numbered .flow-copy p, .numbered .step-tasks { margin: 0; }
+    .numbered .flow-copy:has(.step-tasks) { align-items: center; }
   }
   @container (min-width: 37rem) {
     .compact .flow-steps { display: flex; align-items: stretch; }
-    .compact .flow-steps li { flex: 1 1 0; flex-direction: row; }
+    .compact .flow-steps > li { flex: 1 1 0; flex-direction: row; }
     .compact .flow-card { flex: 1 1 0; }
     .compact .flow-arrow { width: 1rem; height: 1px; flex: 0 0 1rem; margin: auto .15rem; }
     .compact .flow-arrow::after { left: auto; right: 0; bottom: 50%; transform: translateY(50%) rotate(-45deg); }

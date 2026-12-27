@@ -93,9 +93,9 @@ const outline = [
         {pricedServices.length > 0 && (
           <>
             <ul class="contact-prices" aria-label="支援サービスの料金の目安">{pricedServices.map(service => <li><strong>{service.title}</strong><ServicePriceBrief {service} showLabel={false} /></li>)}</ul>
+            <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
             <details class="related-sources" data-motion-disclosure>
               <summary>各サービスの見積もり・契約条件の詳細を見る</summary>
-              <p><PhraseText text={site.toolPolicy.usageFeeNote} /></p>
               {pricedServices.map(service => <ServicePricing {service} compact />)}
             </details>
           </>
