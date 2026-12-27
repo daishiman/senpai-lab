@@ -120,9 +120,9 @@ const curatedFaqGroups = {
       },
       {
         id: 'adoption-price-and-duration',
-        searchTerms: ['最低利用期間', '契約は何ヶ月'],
+        searchTerms: ['標準支援期間', '最低利用期間', '契約は何ヶ月'],
         question: 'AI導入・業務改善支援の費用や期間はどのくらいですか？',
-        answer: `費用の目安は${adoptionPriceLabel}、最低契約期間は${adoptionPrice.minimumMonths}か月です。${site.toolPolicy.usageFeeNote}${adoption.agreement.duration}`,
+        answer: `費用の目安は${adoptionPriceLabel}、最低契約期間は${adoptionPrice.minimumMonths}か月です。標準の支援期間は${adoptionPrice.standardMonths}か月です。前半に手順を整え、後半は実際の仕事で使いながら調整します。${adoption.agreement.duration}${site.toolPolicy.usageFeeNote}`,
         points: adoption.agreement.conditions,
         example: adoption.agreement.scopeNote,
         references: [],
@@ -233,9 +233,9 @@ const curatedFaqGroups = {
       {
         id: 'minimum-service-period',
         nextIds: ['included-workflow-support'],
-        searchTerms: ['最低契約期間', '最低利用期間', '契約は何ヶ月'],
+        searchTerms: ['標準支援期間', '最低契約期間', '最低利用期間', '契約は何ヶ月'],
         question: 'AI業務自動化支援の契約期間はどのくらいですか？',
-        answer: `${workflowMinimumPeriod}${workflowAgreementDuration}`,
+        answer: `${workflowMinimumPeriod}標準の支援期間は${monthlyPlans[0].standardMonths}か月です。前半に仕組みを作り、後半に実務で運用しながら改善します。${workflowAgreementDuration}`,
         sourceContext: '動画は実務で使いながら改善する理由と、数か月単位で調整するという考え方を紹介しています。現在の契約条件は上記の案内をご確認ください。',
         references: ['youtube-workflow-feedback-cycle', 'youtube-workflow-practical-use-20261222'],
       },

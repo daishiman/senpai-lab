@@ -81,7 +81,7 @@ const entity = {
     '@type': 'Offer',
     name: price.name,
     url: canonicalUrl(`${servicePath(service.slug)}#agreement`),
-    description: [price.detail, service.agreement.sharedPlanSupport, price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', service.agreement.conditions?.map(condition => condition.replace(/。?$/, '。')).join(''), price.estimateNote ?? service.agreement.estimate, service.agreement.scopeNote, service.agreement.deliveryNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
+    description: [price.detail, service.agreement.sharedPlanSupport, price.unit === 'month' ? `標準支援期間${price.standardMonths}か月。` : '', price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', service.agreement.conditions?.map(condition => condition.replace(/。?$/, '。')).join(''), price.estimateNote ?? service.agreement.estimate, service.agreement.scopeNote, service.agreement.deliveryNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
     priceSpecification: {
       '@type': 'UnitPriceSpecification',
       minPrice: price.amount,
@@ -152,6 +152,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         ))}
       </ServiceSection>
       <ServiceSection id="approach" title="進め方" reveal>
+        {service.prices?.[0]?.unit === 'month' && <p>標準の支援期間は{service.prices[0].standardMonths}か月です。前半は仕事の流れを伺って仕組みを作り、後半は実際の業務で使いながら改善します。</p>}
         <ServiceFlow steps={service.approach} label={`${service.title}の進行手順`} motion />
       </ServiceSection>
       <ServiceSection id="deliverables" title="支援でお渡しするもの">

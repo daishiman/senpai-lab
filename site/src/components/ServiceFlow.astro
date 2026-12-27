@@ -3,7 +3,7 @@ import PhraseText from './PhraseText.astro'
 import type { WorkflowKind } from '../lib/site-data'
 
 interface Props {
-  steps: { title: string, description: string }[] | { kind: WorkflowKind, text: string }[]
+  steps: { period?: string, title: string, description: string }[] | { kind: WorkflowKind, text: string }[]
   label: string
   compact?: boolean
   motion?: boolean
@@ -13,7 +13,7 @@ const workflowLabels: Record<WorkflowKind, string> = { trigger: '開始', proces
 const workflow = steps.some(step => 'kind' in step)
 const numbered = !compact && !workflow
 const flowSteps = steps.map(step => 'kind' in step
-  ? { title: workflowLabels[step.kind], description: step.text, kind: step.kind }
+  ? { period: undefined, title: workflowLabels[step.kind], description: step.text, kind: step.kind }
   : { ...step, kind: undefined })
 ---
 
@@ -25,7 +25,7 @@ const flowSteps = steps.map(step => 'kind' in step
         {numbered && <span class="flow-order" aria-hidden="true">{index + 1}</span>}
         <div class="flow-card">
           <div class="flow-copy">
-            <h3><PhraseText text={step.title} /></h3>
+            <h3>{step.period && <span class="flow-period">{step.period}</span>}<PhraseText text={step.title} /></h3>
             <p data-workflow-description={workflow ? '' : undefined}><PhraseText text={step.description} /></p>
           </div>
         </div>
@@ -44,6 +44,7 @@ const flowSteps = steps.map(step => 'kind' in step
   .flow-card { min-width: 0; display: flex; align-items: flex-start; gap: .75rem; padding: .3rem 0; }
   .flow-copy { min-width: 0; flex: 1; }
   .flow-copy h3 { color: var(--text); margin: 0; font-size: var(--type-h4); line-height: 1.5; }
+  .flow-period { display: block; color: var(--accent); font-size: var(--type-small); margin-bottom: .18rem; font-variant-numeric: tabular-nums; }
   .flow-copy p { color: var(--muted); margin: .25rem 0 0; line-height: 1.7; overflow-wrap: anywhere; }
   .numbered { --flow-marker-size: 2rem; --flow-marker-offset: .8rem; }
   .numbered .flow-steps li {

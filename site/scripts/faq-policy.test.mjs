@@ -146,6 +146,14 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
 
   const workflowsPage = await readFile(join(fixture, 'dist/services/workflows/index.html'), 'utf8')
   const trainingPage = await readFile(join(fixture, 'dist/services/training/index.html'), 'utf8')
+  for (const html of [adoptionPage, workflowsPage]) {
+    const body = html.replace(/<[^>]*>/g, '')
+    assert.match(body, /最低契約期間\s*3か月\s*標準支援期間\s*6か月/)
+    assert.match(body, /1か月目.*2〜3か月目.*4〜5か月目.*6か月目.*社内マニュアル/s)
+    assert.match(html, /"description":"[^"]*標準支援期間6か月。 最低契約期間3か月。/)
+    assert.doesNotMatch(body, /最初の約1か月で構築|卒業判断/)
+  }
+  assert.equal(feeFaq.replace(/<[^>]*>/g, '').split('標準の支援期間は6か月です。').length - 1, 2)
   const teamQuestion = workflowsPage.match(/<details[^>]*id="faq-handover-for-team"[\s\S]*?<\/details>/)?.[0]
   assert.ok(teamQuestion, '既存のFAQへの直リンクを維持する')
   for (const time of [58, 200, 319]) assert.ok(teamQuestion.includes(`https://youtu.be/ai2qHlNOFFY?openExternalBrowser=1&amp;t=${time}s`))
