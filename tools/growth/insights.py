@@ -585,7 +585,7 @@ def _rereview_item(signal, blocked):
                 impact=0.6, confidence=0.6, urgency=0.6, effort='small', automation=automation)
 
 
-KIND_TITLES = {'query': 'に、検索された語への答えを補う', 'page': 'の説明文を、選ばれる内容に直す', 'ai': 'の具体例を、AI検索向けにも補う', 'rotation': 'を読み直し、足りない1点を補う'}
+KIND_TITLES = {'regional': 'で、地域の企業が依頼を判断できる情報を補う', 'query': 'に、検索された語への答えを補う', 'page': 'の説明文を、選ばれる内容に直す', 'ai': 'の具体例を、AI検索向けにも補う', 'rotation': 'を読み直し、足りない1点を補う'}
 
 
 def _official_item(signal, blocked):
