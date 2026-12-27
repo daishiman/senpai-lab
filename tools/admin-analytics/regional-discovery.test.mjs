@@ -67,6 +67,7 @@ test('質問カードは地域ごとに結果を掲載し、引用品質と未�
   assert.match(show('view=aio',[]),/過去 1 \/ 3媒体/);
   assert.match(show('view=aio',null),/手動記録を読み込めません/);
   assert.doesNotMatch(show('view=search',[]),/id="ai-check"/);
+  assert.match(show('view=search',[]),/href="\/admin\/analytics\/\?view=youtube">YouTubeの台本と収録記録/);
 });
 
 test('公式ドメイン・実在の質問ID・日時と集計状態を検査し、不正な入力を保存しない',async()=>{
