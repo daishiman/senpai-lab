@@ -679,6 +679,8 @@ def required_price_text(price):
         text.append("（税込）")
     else:
         text.append("税の扱いは見積もり時にご案内")
+    if price.get("unit") == "month" and (standard := price.get("standardMonths")):
+        text.extend([f"標準支援期間{standard}か月", f"標準{standard}か月分の支援料は{amount * standard:,}円"])
     if months := price.get("minimumMonths"):
         text.append(f"最低契約期間{months}か月")
     return [compact(item) for item in text]
@@ -806,6 +808,8 @@ def service_content_issues(pages, services, usage_fee_note=None, initial_consult
             issues.append(f"{route} 正本に対応しない料金表示があります。")
     # このサービス・相談・FAQの案内に掲載する価格は現行公開価格と照合する。
     approved_amounts = {price["amount"] for price in all_prices}
+    approved_amounts.update(price["amount"] * price["standardMonths"] for price in all_prices
+                            if price.get("unit") == "month" and price.get("standardMonths"))
     if operation_support:
         approved_amounts.add(operation_support["amount"])
         required = [f'{operation_support["amount"]:,}円', operation_support["extra"]]

@@ -102,6 +102,10 @@ export function formatYen(amount: number) {
   return `${yenFormat.format(amount)}円`
 }
 
+export function standardFee(price: Extract<ServicePrice, { unit: 'month' }>) {
+  return `標準${price.standardMonths}か月分の支援料は${formatYen(price.amount * price.standardMonths)}（税抜）です。`
+}
+
 export function sharedMinimumMonths(prices: ServicePrice[]) {
   const months = prices[0]?.minimumMonths
   return months && prices.every(price => price.minimumMonths === months) ? months : undefined

@@ -20,7 +20,7 @@ import ToolPolicy from '../../components/ToolPolicy.astro'
 import { articleLink, articlePath, articles } from '../../data/articles'
 import { getFaqGroup } from '../../data/faq'
 import { workPath, works } from '../../data/works'
-import { canonicalUrl, formatYen, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
+import { canonicalUrl, formatYen, standardFee, priceUnitLabels, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 import { sentenceSegments } from '../../lib/phrase-text'
 import type { InferGetStaticPropsType } from 'astro'
 
@@ -81,7 +81,7 @@ const entity = {
     '@type': 'Offer',
     name: price.name,
     url: canonicalUrl(`${servicePath(service.slug)}#agreement`),
-    description: [price.detail, service.agreement.sharedPlanSupport, price.unit === 'month' ? `標準支援期間${price.standardMonths}か月。` : '', price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', service.agreement.conditions?.map(condition => condition.replace(/。?$/, '。')).join(''), price.estimateNote ?? service.agreement.estimate, service.agreement.scopeNote, service.agreement.deliveryNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
+    description: [price.detail, service.agreement.sharedPlanSupport, price.unit === 'month' ? `標準支援期間${price.standardMonths}か月。` : '', price.minimumMonths ? `最低契約期間${price.minimumMonths}か月。` : '', price.unit === 'month' ? standardFee(price) : '', service.agreement.conditions?.map(condition => condition.replace(/。?$/, '。')).join(''), price.estimateNote ?? service.agreement.estimate, service.agreement.scopeNote, service.agreement.deliveryNote, site.toolPolicy.usageFeeNote].filter(Boolean).join(' '),
     priceSpecification: {
       '@type': 'UnitPriceSpecification',
       minPrice: price.amount,
@@ -176,15 +176,17 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
       <ServiceSection id="agreement" title="料金と契約条件">
         {!service.prices && <p><PhraseText text={service.agreement.estimate} /></p>}
         {service.prices && <ServicePricing {service} />}
-        {service.agreement.duration && <div class="agreement">
-          <h3>3か月で依頼する場合</h3>
+        {service.agreement.duration && service.prices?.[0]?.unit === 'month' && <div class="agreement">
+          <h3>標準の{service.prices[0].standardMonths}か月で取り組むこと</h3>
           <p><PhraseText text={service.agreement.duration} /></p>
+          <p>最低契約期間は{service.prices[0].minimumMonths}か月です。<br />ご希望の期間に合わせて、優先する業務と対応範囲を事前に決めます。</p>
           {service.slug === 'workflows' && <EvidenceLinks references={['youtube-workflow-feedback-cycle', 'youtube-workflow-improvement-period']} />}
         </div>}
         {service.prices?.[0]?.unit === 'month' && (
           <aside class="operation-support" aria-labelledby="operation-support">
             <h3 id="operation-support">導入・開発後の運用支援（任意）</h3>
-            <p>3か月で導入・開発を終えた場合は、4か月目から運用支援を選べます。</p>
+            <p>標準期間内に実務で試して調整する費用は、月額の支援料金に含まれます。</p>
+            <p><PhraseText text={site.operationSupport.available} /></p>
             <p>月額の目安は<strong>{formatYen(site.operationSupport.amount)}（税抜）</strong>です。</p>
             <p><PhraseText text={site.operationSupport.cycle} /></p>
             <ul>
