@@ -104,7 +104,7 @@ def check_youtube(page, url, width):
     pattern = '**/admin/analytics/?view=youtube&format=json'
     rows = [draft, dict(draft,id='TEST2',done=True), dict(draft,id='TEST3'), dict(draft,id='TEST4',title='検索外',workflow=None)]
     records = {'rows':rows, 'history':[]}
-    damaged = False
+    damaged = ''
 
     def record_request(route):
         if route.request.method == 'POST':
@@ -112,8 +112,11 @@ def check_youtube(page, url, width):
             assert change['id'] in ('TEST1','TEST3') and change['done']
             records['history'].insert(0, dict(change, previous=f'00000000-0000-4000-8000-{len(records["history"])+1:012d}',
                                            at='2026-12-28T00:00:00.000Z'))
-        if damaged and route.request.method == 'POST':
+        if route.request.method == 'POST' and damaged == 'history':
             route.fulfill(json={**records,'history':records['history']+[None]})
+            return
+        if route.request.method == 'POST' and damaged == 'jobs':
+            route.fulfill(json={**records,'rows':[dict(rows[0],jobs={}),*rows[1:]]})
             return
         route.fulfill(json=records)
 
@@ -182,14 +185,16 @@ def check_youtube(page, url, width):
         page.locator('[data-pick="TEST1"] small').filter(has_text='撮影日 2024-02-28').wait_for(state='attached')
         assert [v['id'] for v in records['history']] == ['TEST1','TEST1']
         # 応答だけが壊れた場合。サーバーで保存されていても、画面の別の台本を変更させない。
-        damaged = True
         page.locator('[data-tab="todo"]').click()
         page.locator('[data-pick="TEST3"]').click()
-        page.locator('#yt-shot').click()
-        page.locator('#yt-status').filter(has_text='保存を確認できません').wait_for()
-        assert not page.locator('#yt-shot').is_checked()
-        assert page.locator('.entry.chosen').get_attribute('data-pick') == 'TEST3'
-        assert page.locator('#yt-size').inner_text() == '未収録 1本'
+        for damaged in ['history','jobs']:
+            page.locator('#yt-shot').click()
+            page.locator('#yt-status').filter(has_text='保存を確認できません').wait_for()
+            assert not page.locator('#yt-shot').is_checked()
+            assert page.locator('.entry.chosen').get_attribute('data-pick') == 'TEST3'
+            assert page.locator('#yt-size').inner_text() == '未収録 1本'
+            if damaged == 'history':
+                records['history'].pop(0)  # 2通りの破損を同じ直前状態から試す
         page.locator('#yt-refresh').click()
         page.locator('#yt-size').filter(has_text='未収録 0本').wait_for()
         assert page.locator('#yt-shot').count() == 0

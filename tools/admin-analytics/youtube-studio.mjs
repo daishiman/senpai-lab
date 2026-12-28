@@ -105,15 +105,17 @@ export const studioScript = String.raw`(function youtubeStudio() {
   function validatePlans(data) {
     const {rows,history}=data||{};
     if (!Array.isArray(rows)||!Array.isArray(history)||
-        !rows.every(v=>v&&typeof v.id==='string'&&typeof v.title==='string'&&Array.isArray(v.industry))) throw Error('台本の形式を確認してください。');
+        !rows.every(v=>v&&typeof v.id==='string'&&typeof v.title==='string'&&Array.isArray(v.industry)&&
+          (v.jobs==null || Array.isArray(v.jobs)) && (v.notes==null || Array.isArray(v.notes) &&
+          v.notes.every(part=>Array.isArray(part)&&typeof part[0]==='string'&&Array.isArray(part[1]))))) throw Error('台本の形式を確認してください。');
     const ids=new Set(rows.map(v=>v.id));
-    if (ids.size!==rows.length || !history.every(e=>e && ids.has(e.id) && typeof e.done==='boolean' &&
+    if (ids.size!==rows.length || !history.every(e=>e && typeof e.id==='string' && typeof e.done==='boolean' &&
         typeof e.at==='string' && Number.isFinite(Date.parse(e.at)) &&
         (e.recordedOn==null||/^\d{4}-\d{2}-\d{2}$/.test(e.recordedOn)))) throw Error('台本の番号か収録履歴を確認してください。');
   }
   function setData(data) {
     validatePlans(data);
-    // 不正な応答で、表示中の台本と照合する履歴だけが入れ替わらないようにする。
+    // 不正な応答は反映せず、チェックと一覧の復元に同じ履歴を使う。
     collection=data.rows;log=data.history;
   }
   function fromLocal() {
