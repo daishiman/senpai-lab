@@ -2,6 +2,7 @@
 import SiteLink from '../components/SiteLink.astro'
 import FormConsultationLink from '../components/FormConsultationLink.astro'
 import ProfileName from "../components/ProfileName.astro"
+import ProfileInterview from '../components/ProfileInterview.astro'
 import MotionHeading from '../components/MotionHeading.astro'
 import ActivitySwitcher from '../components/ActivitySwitcher.astro'
 import ArticleList from '../components/ArticleList.astro'
@@ -148,14 +149,16 @@ const entity = {
         <h2 id="profile-title"><ProfileName /></h2>
       </div>
       <div class="profile-story">
-        <p><PhraseText text="建設業の現場管理とソフトウェア開発を経験してきました。普段の仕事でAIを試し、うまくいかなかった理由まで振り返り、改善の過程をYouTubeやnoteで発信しています。" /></p>
-        <p>明石で仕事にAIを活用する勉強会・交流会を続けており、<SiteLink class="text-link" href={workPath('akashi-training-announcements')}>地域メディアの掲載・開催記録</SiteLink>もご覧いただけます。</p>
+        <p><PhraseText text="かつて仕事を一人で抱え込んでいた私が、仲間と一緒にAIを試す楽しさを知りました。仕事の悩みを気軽に話せる場を地元にもつくりたくて、明石でAIの勉強会や交流会を開いています。" /></p>
+        <p><PhraseText text="自分の仕事でAIを試した過程や、失敗から学んだことをYouTubeやnoteで発信しています。" /></p>
+        <ProfileInterview />
       </div>
       <div class="profile-links">
         <SiteLink class="text-link" href={aboutPages.representative.url}>{aboutPages.representative.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href={aboutPages.approach.url} data-interest-link="home_approach">{aboutPages.approach.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href={challengePath} data-interest-link="home_challenge">明石のAI交流会（{hyogoAiLabel}） <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/works/akashi-ai-lab/">明石AIラボの勉強会 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href={workPath('akashi-training-announcements')}>地域メディアの掲載・開催記録 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石でAI活用を相談・学ぶ方法 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
     </section>

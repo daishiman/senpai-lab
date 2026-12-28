@@ -1,0 +1,22 @@
+---
+import PhraseText from './PhraseText.astro'
+import SiteLink from './SiteLink.astro'
+import { evidence } from '../data/evidence'
+import { formatSiteDate } from '../lib/site-data'
+
+const interview = evidence['academy-interview']
+---
+
+<aside class="interview" aria-label="メディア掲載">
+  <div><time datetime={interview.publishedAt}>{formatSiteDate(interview.publishedAt)}</time> 代表インタビュー掲載</div>
+  <p><PhraseText text="現場監督からAI導入支援に転じた経緯をお話ししました。私がAIを試す姿を見て、「自分もやってみよう」と思ってもらえたらうれしいです。" /></p>
+  <SiteLink class="text-link" href={interview.url}>{interview.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+</aside>
+
+<style>
+  .interview { margin-top: 1rem; padding-left: 1rem; border-left: 3px solid var(--accent); }
+  .interview div { color: var(--muted); font-size: var(--type-label); font-weight: 600; }
+  .interview :global(.text-link) { display: inline-block; padding-block: .35rem; line-height: 1.6; }
+  .interview p { margin: .25rem 0 0; font-size: var(--type-small); line-height: 1.75; }
+  time { margin-right: .5em; white-space: nowrap; }
+</style>

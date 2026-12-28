@@ -233,6 +233,11 @@ export const evidence = {
     label: 'YouTube｜参加者から寄せられた実例トークと相談時間の要望',
     url: 'https://www.youtube.com/watch?v=zeeK-gRb-5I&t=321s',
   },
+  'academy-interview': {
+    label: '北原孝彦アカデミー名鑑で記事を読む',
+    url: 'https://academy-meikan.kitaharatakahiko-academy.com/2026/12/27/manjyumotodaishi/',
+    publishedAt: '2026-12-27',
+  },
   'akashi-event': {
     label: '明石じゃーなる｜AI交流会の開催案内',
     url: 'https://akashi-journal.com/event/hyogo-ai202612/',
