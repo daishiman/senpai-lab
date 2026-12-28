@@ -208,6 +208,9 @@ class OpenItemsTest(unittest.TestCase):
                            ({'status': 'rejected'}, 'owner'), ({'status': 'updated'}, 'auto')):
             put(status, {**row, 'detail': '結果', 'interview_id': record['id'], 'recorded_at': later})
             self.assertEqual(self.open()[key]['owner'], owner, row)
+        put(status, {**row, 'status': 'pending', 'pending_reason': open_items.AI_WAIT, 'attempts': 2,
+                     'review_disagreement': True, 'detail': '独立評価の不一致', 'recorded_at': later})
+        self.assertIn('両者の合格まで', self.open()[key]['next_action'])
         release = {'status': 'submitted', 'interview_authorizations': {'a': {'interview_id': record['id']}}}
         put(self.history / 'releases/2026-12-27.json', release)
         self.assertIn(key, self.open())

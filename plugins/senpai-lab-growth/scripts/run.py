@@ -34,6 +34,8 @@ DONE = {'ok', 'prepared', 'not_applicable'}
 BROKEN = {'failed', 'incomplete'}
 # 本人の回答待ち。処理は正常に終わっているので障害にはしないが、完了でもないので次回にやり直す。
 AWAITING_OWNER = 'awaiting_owner'
+AWAITING_REVIEW = 'awaiting_review'
+WAITING = {AWAITING_OWNER, AWAITING_REVIEW}
 BUSY = '別の日次または週次が共有資源を更新中のため、この実行は保留しました。'
 # 子処理（記事・改善）の status と段階の結果の対応。ここに無い値は不明として failed にする。
 RECORD_STATES = {'updated': 'ok', 'skipped': 'not_applicable', 'pending': 'incomplete',
@@ -118,11 +120,17 @@ def planner(previous, deps, full, refresh=()):
 
 
 def outcome(stages, required=(), primary=0):
-    """必要な段階がすべて DONE か本人の回答待ちのときだけ 0。欠けた段階・障害・未知の値は 1。"""
+    """完了か確認待ちの段階だけなら0。記事の独立評価待ちは他の段階に適用しない。"""
     if primary:
         return primary
     names = set(required) | set(stages)
-    return int(any((stages.get(name) or {}).get('status') not in DONE | {AWAITING_OWNER} for name in names))
+    for name in names:
+        status = (stages.get(name) or {}).get('status')
+        if status == AWAITING_REVIEW and name == 'article':
+            continue
+        if status not in DONE | {AWAITING_OWNER}:
+            return 1
+    return 0
 
 
 def read_json(path):
@@ -649,6 +657,8 @@ def main():
         cmd = [sys.executable, str(article_script), '--vault', str(args.vault)]
         if args.prepare_only:
             cmd.append('--prepare-only')
+        status_file = PRIVATE / 'weekly-readings' / article_end.isoformat() / 'status.json'
+        previous_status = stamp(status_file)
         article_code = subprocess.call(cmd, cwd=root)
         unreadable = []
         for run in sorted((PRIVATE / 'weekly-readings').glob('????-??-??')):
@@ -692,6 +702,12 @@ def main():
             article_status, article_detail = stage_from_record(
                 article_record, '記事', pending='incomplete' if ai_enabled else 'prepared',
                 owner_wait=awaiting_owner(HISTORY, article_record, 'weekly-article', article_end.isoformat()))
+            # 今回の評価が正常に両者の結論を記録した時だけ、障害と区別する。
+            # 古い記録、取得失敗、AIの実行不能、原稿の取り違えは従来どおり未完了に残す。
+            if (article_status == 'incomplete' and not unreadable and stamp(status_file) != previous_status
+                    and article_record == read_json(status_file)
+                    and article_queue.confirmed_split(HISTORY, article_end.isoformat(), article_record)):
+                article_status = AWAITING_OWNER if article_record['attempts'] == article_queue.ATTEMPTS else AWAITING_REVIEW
         if unreadable:
             notice = f'壊れて読めず共有しなかった記録 {len(unreadable)}件（{"、".join(unreadable)}）'
             article_detail = f'{article_detail}・{notice}'
@@ -699,7 +715,7 @@ def main():
         remember(ledger_path, stages, 'article', article_status, article_detail, week=article_end.isoformat())
         hold_release()
     preparation = not full or not ai_enabled or bool(article_code)
-    article_blocked = (stages.get('article') or {}).get('status') in BROKEN | {AWAITING_OWNER}
+    article_blocked = (stages.get('article') or {}).get('status') in BROKEN | WAITING
     # サイトの改善は、毎日の確認だけで行う。画面の自動検索は止めた。段階の名前は、過去の台帳と同じ形で残す。
     for name, detail in (('observation', '画面の自動検索は停止している'), ('improvement', 'サイトの改善は、毎日の確認で行う')):
         if plan[name]:

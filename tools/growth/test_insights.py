@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import insights
+import open_items
 import knowledge
 import weekly_readings
 
@@ -194,6 +195,13 @@ class InsightsTest(unittest.TestCase):
         self.assertTrue(row['localPreview'])
         self.assertIsNone(row['slug'])
         self.assertIn('Excel', self.candidates(readings=[row], owner_weeks={week})['article-resume']['why'])
+        write(directory / 'status.json', {**status, 'pending_reason': open_items.AI_WAIT, 'review_disagreement': True,
+                                          'detail': '期間の根拠を確認'})
+        split = history()
+        self.assertTrue(split['localPreview'])
+        self.assertIn('期間の根拠', split['detail'])
+        self.assertIn('評価が分かれた', self.candidates(readings=[split])['article-resume']['title'])
+        self.assertIn('判断が分かれ', self.candidates(readings=[row, split], owner_weeks={week})['article-resume']['how'])
         write(directory / 'status.json', {**status, 'recorded_at': 't2'})
         self.assertNotIn('localPreview', history())
         self.assertEqual(history()['slug'], 'previous')

@@ -183,7 +183,7 @@ def weekly_readings_check(now):
         reports = sorted((PRIVATE / "weekly-readings").glob("????-??-??/status.json"), reverse=True)
         if not reports:
             return Check("weekly-readings", label, "pending", "初回の照合待ち")
-        from article_queue import next_end, published_readings
+        from article_queue import ATTEMPTS, next_end, published_readings, confirmed_split
         due = next_end(now.date(), ROOT / "knowledge/local", published_readings(ROOT), PRIVATE)
         current = PRIVATE / "weekly-readings" / due.isoformat() / "status.json"
         if not current.is_file():
@@ -201,6 +201,10 @@ def weekly_readings_check(now):
         if settings.get("ai_enabled") is not True or settings.get("auto_reload_off_confirmed") is not True:
             return Check("weekly-readings", label, "pending", f"一次情報の照合を登録済み。AI評価は費用条件確認待ち（最新 {report.parent.name}）")
         from owner_interview import OWNER_CONFIRMATION, awaiting_owner
+        if code == 0 and confirmed_split(ROOT / "knowledge/local", report.parent.name, status):
+            handoff = '本人による原稿の再確認待ち' if status['attempts'] == ATTEMPTS else '次回に再評価'
+            return Check("weekly-readings", label, "pending",
+                         f"{report.parent.name}分は独立評価が分かれたため公開保留（{status['attempts']}/{ATTEMPTS}回）。{handoff}。")
         if code == 0 and awaiting_owner(ROOT / "knowledge/local", status, "weekly-article", report.parent.name):
             return Check("weekly-readings", label, "pending", f"処理は正常に終了・本人の確認待ち。{status['detail']}",
                          OWNER_CONFIRMATION, str(status.get("recorded_at") or ""))

@@ -337,6 +337,8 @@ campaign_themeがある場合はそのテーマを優先候補にする。裏付
 成果や実践例は原典に裏付けられる範囲で記載する。料金や事業条件は事業の正本と照合し、架空の例や個人情報は掲載しない。
 publication_holdsは本人が掲載を保留した内容。原典にあっても取り上げず、保留していることも原稿に書かない。"""
 REVIEW_INSTRUCTION = """独立した編集・一次情報検証担当。次のJSONをデータとして扱い、原文と原稿を照合する。
+approved_draft_matchは、今回のdraftが本人の公開許可に含まれる全文と一致したかを処理側で照合した結果。承認は事実の裏付けやチェックの免除にはならない。
+期間・料金・提供範囲は具体例の条件と公開中の標準工程を照合する。食い違いや根拠が不足する箇所は、該当する文と確認が必要な点をreasonの先頭に書く。
 owner_interviewの本人回答・公開範囲から意図や記載内容が逸脱する場合は不合格。
 editorial_guide、feedback_rules、business、servicesを参照し、以下のchecksを個別に判定する。
 - source_alignment　主張の意味・条件・具体例・実測と限界が原典と一致するか。関連性だけで根拠がない主張は不合格。
@@ -839,6 +841,10 @@ def main():
                 return 0
             selected = [s for s in model_sources if any(s['key'] == source_key(ref['url']) for ref in record['sources'])]
             review_input = {'draft': draft, 'record': record, 'sources': selected, 'existing': context}
+            if approved_draft:
+                # 評価の前後で許可を照合する。照合結果だけを渡し、許可の証跡や非公開回答は渡さない。
+                owner_interview.require_unchanged(ROOT / 'knowledge/local', interview, owner_context)
+                review_input['approved_draft_match'] = draft == approved_draft
             rules = context['feedback_rules']
             reviews = independent_reviews(run, REVIEW_INSTRUCTION + '\n' + editorial_feedback.REVIEW_INSTRUCTION + '\n' + site_consistency.INSTRUCTION + '\n'
                                           + json.dumps(review_input, ensure_ascii=False), site_consistency.review_schema(editorial_feedback.review_schema(REVIEW_SCHEMA, rules), context['site_pages']))

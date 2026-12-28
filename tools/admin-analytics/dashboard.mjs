@@ -848,6 +848,7 @@ function essenceSection(essence, readings) {
   };
   const timeline = readings.length ? `<ol class="timeline">${readings.map(row => `<li><p class="when">${escape(row.weekEnd)}（対象期間終了） ${row.publication ? badge(...decision(row)) : state(row.status, READING)}</p>
     <h4>${slug(row.slug) && row.title && (row.publication?.state ?? 'verified') === 'verified' ? `<a href="/articles/${row.slug}/">${escape(row.title)}</a>` : escape(row.title || row.detail || '記事は未作成です')}</h4>
+    ${row.reviewDisagreement && row.status === 'pending' ? `<p class="notice"><strong>独立評価が分かれたため公開保留</strong><br>${escape(row.detail)}</p>` : ''}
     ${row.coreMessage ? `<blockquote class="core"><small>この記事で伝えたいこと</small>${escape(row.coreMessage)}</blockquote>` : ''}
     <p class="muted">${row.candidates != null ? `記事の候補 ${number(row.candidates)}件` : `記事に使った資料 ${number(row.sources)}件`}・${passed(row.checks)}・Xの投稿で見つけた話題 ${number(list(row.signals).length)}件</p></li>`).join('')}</ol>`
     : '<p class="muted">読みものの記録はまだありません。</p>';
