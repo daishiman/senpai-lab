@@ -29,11 +29,16 @@ export function actionEvidence(snapshot, contacts, cases) {
   const ga = snapshot.configured.includes('GA4') ? scopes.ga4 : null;
   const current = measured(ga) ? ga.current : null;
   const audience = insights.audience?.periods?.['7'];
-  const organic = audience?.ga?.channels?.rows?.find(r => r.keys?.[0] === 'Organic Search');
-  const home = audience?.ga?.landings?.rows?.find(r => r.keys?.[0] === '/');
+  function audienceCount(record, key, unit) {
+    const days = record?.days?.ok;
+    if (!days || !Array.isArray(record.rows)) return '未取得';
+    const row = record.rows.find(r => r?.keys?.[0] === key);
+    const value = row ? row.sessions : record.row_count === record.rows.length ? 0 : null;
+    return count(value,unit) + '（実測' + count(days,'日') + '）';
+  }
   const contactLinks = current?.click_destinations;
-  const toContact = current?.click_destination_days > 0 && Array.isArray(contactLinks) && contactLinks.every(row => typeof row?.destination === 'string')
-    ? total(contactLinks.filter(row => row.destination === '/contact/'), 'clicks') : null;
+  const toContact = current?.click_destination_days > 0 && Array.isArray(contactLinks) && contactLinks.every(row => typeof row?.destination === 'string' && typeof row?.source === 'string')
+    ? total(contactLinks.filter(row => row.destination === '/contact/' && row.source !== '/contact/'), 'clicks') : null;
   const form = current ? formClickMetric(ga).value : null;
   const inbox = contacts?.connected && !contacts.error ? contacts : null;
   const casesNow = cases?.connected && cases.ready && !cases.error && cases.windows?.current ? cases.current : null;
@@ -46,6 +51,7 @@ export function actionEvidence(snapshot, contacts, cases) {
     !inbox || !casesNow ? '相談の集計を確認' :
     !current || !Number.isFinite(form) ? '計測を確認' :
     form > 0 ? 'フォームから受付までを照合' : '相談につながる入口を確認';
+  if (!inbox || !casesNow) steps.push('未取得の受信・相談台帳の接続を確認し、受付を集計できてから成果を判断します。');
   if (pending) {
     steps.push('新着の連絡と判定保留の相談を確認し、相談を知ったきっかけを台帳に残します。');
   } else if (!current || !Number.isFinite(form)) {
@@ -53,7 +59,7 @@ export function actionEvidence(snapshot, contacts, cases) {
   } else if (form > 0 && inbox?.received === 0) {
     steps.push('フォームの回答と受信台帳を照合し、送信前に離れたのか、受付に届いていないのかを確かめます。');
   } else if (toContact > 0 && form === 0) {
-    steps.push('相談ページを開き、入力する内容と返信の目安がフォームの近くで分かるかスマホで確認し、ページごとにボタンを押した回数を比べます。');
+    steps.push('スマホで相談の記入例と受付の流れを確かめ、ページ別のフォームクリックと実際の受信を別々に追います。');
   } else if (toContact === 0 && form === 0 && current.sessions > 0) {
     steps.push('訪問の多い入口ページから、関連する相談先へ進めるか確認します。');
   }
@@ -71,8 +77,8 @@ export function actionEvidence(snapshot, contacts, cases) {
   return `<section id="action-evidence"><h2>次の施策を決める材料</h2>
     <dl class="facts action-facts">
       <div><dt>${detail('audience','訪問の傾向')}</dt><dd>${current ? escape(ga.end)+'までの'+number(7-ga.missing.length)+'日で'+count(current.sessions,'訪問')+'。' : '訪問は未取得。'}
-        ${audience?.ga_end === ga?.end && current ? '自然検索から'+count(organic?.sessions,'訪問')+'、トップから開始した訪問は'+count(home?.sessions,'件')+'。' : ''}</dd></div>
-      <div><dt>${detail('destinations','リンクの反応')}</dt><dd>相談ページへ ${count(toContact,'クリック')}、フォームへ ${count(form,'クリック')}。フォームの計測は${count(current?.form_referral_days,'日')}。</dd></div>
+        ${audience?.ga_end === ga?.end && current ? '自然検索から'+audienceCount(audience?.ga?.channels,'Organic Search','訪問')+'、トップから開始した訪問は'+audienceCount(audience?.ga?.landings,'/','件')+'。' : ''}</dd></div>
+      <div><dt>${detail('destinations','リンクの反応')}</dt><dd>相談ページへ ${count(toContact,'クリック')}（計測${count(current?.click_destination_days,'日')}）、フォームへ ${count(form,'クリック')}。フォームの計測は${count(current?.form_referral_days,'日')}。</dd></div>
       <div><dt>${detail('contacts','問い合わせ')}・${detail('people','顧客')}</dt><dd>昨日までの7日間に受信 ${count(inbox?.received,'件')}。登録者の累計 ${count(inbox?.totalPeople,'人')}。
         ${casesNow ? escape(cases.windows.current.start)+'〜'+escape(cases.windows.current.end)+'の' : ''}登録済み相談 ${count(casesNow?.registered,'件')}、有効相談 ${count(casesNow?.valid,'件')}。</dd></div>
       <div><dt>${detail('search','通常検索・SEO')}</dt><dd>${status}${search ? searchEvidence(seo) : 'Search Console 未接続。'}</dd></div>

@@ -11,14 +11,14 @@ const scope = current => ({end:'2026-12-27',missing:[],current});
 const data = () => ({
   ...snapshot, configured:['GA4','Search Console'],
   scopes:{
-    ga4:scope({sessions:30,click_destination_days:5,click_destinations:[{destination:'/contact/',clicks:1}],
+    ga4:scope({sessions:30,click_destination_days:5,click_destinations:[{source:'/',destination:'/contact/',clicks:1}],
       form_referral_days:5, form_clicks:0}),
     overall:{end:'2026-12-25',missing:Array(7).fill('-'),comparison_start:'2026-12-26'},
     generativeAi:scope({'/':[0,0]}),
   },
   insights:{ audience:{periods:{'7':{ga_end:'2026-12-27',ga:{
-    channels:{rows:[{keys:['Organic Search'],sessions:20}]},
-    landings:{rows:[{keys:['/'],sessions:17}]},
+    channels:{days:{ok:4},row_count:1,rows:[{keys:['Organic Search'],sessions:20}]},
+    landings:{days:{ok:5},row_count:1,rows:[{keys:['/'],sessions:17}]},
   }}}},aio:{visibility:{index:{status:'ok',indexed_count:34,total:34}}} },
 });
 
@@ -62,4 +62,18 @@ test('フォームクリック、受信、保留、有効相談と引用観測�
   s.scopes.ga4.current.click_destinations=[];
   s.scopes.ga4.current.form_clicks=0;
   assert.match(actionEvidence(s,contacts,cases),/入口ページ/);
+});
+
+test('相談ページ内の移動は流入に数えず、内訳の観測日と欠測を分ける', () => {
+  const s = data();
+  const profile = s.insights.audience.periods[7].ga;
+  s.scopes.ga4.current.click_destinations.push({source:'/contact/',destination:'/contact/',clicks:9});
+  const panel = actionEvidence(s,contacts,cases);
+  assert.ok(panel.includes('1クリック（計測5日）'));
+  assert.ok(panel.includes('20訪問（実測4日）'));
+  profile.channels = {days:{ok:3},row_count:0,rows:[]};
+  profile.landings = {days:{ok:0},row_count:0,rows:[]};
+  assert.match(actionEvidence(s,contacts,cases),/自然検索から0訪問（実測3日）.*未取得/);
+  profile.channels.row_count=9;
+  assert.match(actionEvidence(s,contacts,cases),/自然検索から未取得/);
 });
