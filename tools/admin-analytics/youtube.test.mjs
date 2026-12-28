@@ -87,3 +87,24 @@ test('収録画面は管理者のみ。台本の取得・更新は同一サイ�
   assert.equal((await result.json()).rows[0].title,example.title);
   assert.equal((await call(getData(),mockEnv)).status,503);
 });
+
+test('企画ごとの課題と接続例を保持し、追加項目のない元データも再読込できる', async t => {
+  const sql = new DatabaseSync(':memory:');
+  t.after(()=>sql.close());
+  sql.exec(migration);
+  const db = createD1Wrapper(sql);
+  const add = item=>recordingData(db,{operation:'import',rows:[item]});
+  const workflow = {
+    problem:'変更が届かない', connections:['受付票','担当表'], steps:['AIが差分を整理','担当が更新']
+  };
+  for (const patch of [{problem:''},{steps:[]},{connections:[2,'受付表']},{proposal:'false'}]) {
+    assert.equal(await add({...example,workflow:{...workflow,...patch}}),400);
+  }
+  const full={...example,workflow};
+  assert.deepEqual((await add(full)).rows,[full]);
+  assert.deepEqual((await add(example)).rows,[full]);
+  const proposal={...example,workflow:{...workflow,proposal:true}};
+  assert.deepEqual((await add(proposal)).rows,[proposal]);
+  const other={...example,title:'別のテーマ'};
+  assert.deepEqual((await add(other)).rows,[other]);
+});

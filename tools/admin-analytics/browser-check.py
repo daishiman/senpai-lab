@@ -94,6 +94,39 @@ def check_result_first(page, url, width, view, record, inner_heading, inner_id):
     check_metric_alignment(page, width, view)
 
 
+def check_youtube(page, url, width):
+    # チャートの棒グラフ用CSSが台本の操作列に適用されると、左上に重なる。
+    draft = {'id':'TEST1', 'title':'変更の引継ぎ', 'industry':['製造'], 'done':False,
+             'script':'現場の確認', 'workflow':{
+                 'problem':'倉庫に変更が届かない', 'connections':['受付メール','出荷台帳'],
+                 'steps':['AIが変更を抽出','責任者が承認','倉庫が受領']}}
+    pattern = '**/admin/analytics/?view=youtube&format=json'
+    page.route(pattern, lambda route: route.fulfill(json={'rows':[draft, dict(draft,id='TEST2',done=True)], 'history':[]}))
+    try:
+        assert page.goto(url + '/admin/analytics/?view=youtube').status == 200
+        page.locator('[data-pick="TEST1"]').wait_for(state='visible')
+        assert page.locator('#yt-sums').inner_text().startswith('全 2本')
+        assert page.evaluate("""() => {
+          const box = document.querySelector('.panbox').getBoundingClientRect();
+          const buttons = document.querySelectorAll('.panbox button');
+          return buttons.length === 6 && Array.from(buttons).every(button => {
+            const r = button.getBoundingClientRect();
+            return r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right;
+          }) && document.documentElement.scrollWidth <= innerWidth;
+        }"""), width
+        page.locator('[data-filter="kw"]').fill('倉庫 出荷台帳')
+        assert page.locator('#yt-size').inner_text() == '1本'
+        page.locator('[data-tab="done"]').click()
+        page.locator('[data-pick="TEST2"]').click()
+        assert page.locator('.workflow p').inner_text() == draft['workflow']['problem']
+        assert page.locator('.workflow .systems li').all_text_contents() == draft['workflow']['connections']
+        assert page.locator('.workflow .process li').all_text_contents() == draft['workflow']['steps']
+        assert page.locator('#yt-shot').is_checked()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    finally:
+        page.unroute(pattern)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node', default='node')
@@ -264,6 +297,7 @@ def main():
                     assert page.locator('script').count() == 1
                     assert 'table-sort-button' in page.locator('script').text_content()
                     assert not page.locator('[onclick], [onerror]').count()
+                    check_youtube(page, url, width)
                     open_view('aio','AI引用')
                     check_result_first(page, url, width, 'aio', 'ai-last', 'BingなどのAI回答での引用（公式集計）', 'bing-ai')
                     open_view('contacts','問い合わせ')
