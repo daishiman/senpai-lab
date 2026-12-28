@@ -116,7 +116,7 @@ jobs:
           "$RUNNER_TEMP/senpai-quality-venv/bin/python" -m pip install -r tools/site-quality/requirements.txt
           "$RUNNER_TEMP/senpai-quality-venv/bin/python" -m playwright install --with-deps chromium
           "$RUNNER_TEMP/senpai-quality-venv/bin/python" tools/site-quality/quality.py --dist site/dist --output "$RUNNER_TEMP/senpai-quality"
-          "$RUNNER_TEMP/senpai-quality-venv/bin/python" tools/admin-analytics/browser-check.py
+          "$RUNNER_TEMP/senpai-quality-venv/bin/python" tools/admin-analytics/browser-check.py --pages-bundle "$RUNNER_TEMP/senpai-admin-function/index.js"
       - name: ブラウザー点検結果を保存
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
