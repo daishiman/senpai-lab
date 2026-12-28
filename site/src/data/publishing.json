@@ -5,6 +5,11 @@
   },
   "youtube": [
     {
+      "title": "AI時代でも、あえて「直接会う」を大事にする理由",
+      "publishedAt": "2026-12-28T09:05:20+00:00",
+      "url": "https://www.youtube.com/watch?v=0QNaguezqHQ"
+    },
+    {
       "title": "AIが作った成果物の品質を、どう評価して高めるか",
       "publishedAt": "2026-12-27T09:05:12+00:00",
       "url": "https://www.youtube.com/watch?v=I39L5oZ51lo"
@@ -48,14 +53,15 @@
       "title": "AIで仕事の仕組みを作るのが簡単じゃない理由",
       "publishedAt": "2026-12-19T09:05:33+00:00",
       "url": "https://www.youtube.com/watch?v=zaVJ0dz01a0"
-    },
-    {
-      "title": "部活が変わる明石で、学生がAIを試せる場を",
-      "publishedAt": "2026-12-18T09:05:26+00:00",
-      "url": "https://www.youtube.com/watch?v=3RJ75_br7QU"
     }
   ],
   "note": [
+    {
+      "title": "情報漏洩がちょっと不安で、仕事でAIをなかなか使えない。100%は防げないから決める線引き",
+      "publishedAt": "2026-12-27T22:37:23+00:00",
+      "url": "https://note.com/ishida_man/n/n75f74a310485",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/356607106/rectangle_large_type_2_1ed5c223c0bd070bbdf65609183b22a9.png?width=800"
+    },
     {
       "title": "AIに同じことを頼んでも、毎回同じものが返ってこなかった。差を埋めて品質を高めたやり方",
       "publishedAt": "2026-12-26T22:32:28+00:00",
@@ -109,12 +115,6 @@
       "publishedAt": "2026-12-17T20:18:49+00:00",
       "url": "https://note.com/ishida_man/n/nbd53a7db5e4a",
       "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/351200136/rectangle_large_type_2_6a730d2c2bfa1d0bc81e469bcd72144e.png?width=800"
-    },
-    {
-      "title": "なぜAIに作らせると、パッと見はいい感じでも薄っぺらいのか。作る前に足りないこと",
-      "publishedAt": "2026-12-17T11:26:10+00:00",
-      "url": "https://note.com/ishida_man/n/n11128a20875b",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/350106381/rectangle_large_type_2_8e83c91bc92eb4557c6c35d6e5815f67.png?width=800"
     }
   ]
 }
