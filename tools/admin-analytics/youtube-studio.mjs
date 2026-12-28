@@ -103,9 +103,12 @@ export const studioScript = String.raw`(function youtubeStudio() {
     return item?(item.before-item.after-item.extra)/item.workdays:null;
   }
   function setData(data) {
-    collection=data.rows;log=data.history;
-    const names=new Set(collection.map(v=>v.id));
-    if (names.size!==collection.length||!collection.every(v=>v&&typeof v.id==='string'&&typeof v.title==='string'&&Array.isArray(v.industry))) throw new Error('企画の形式または番号を確認してください。');
+    const {rows,history}=data;
+    if (!Array.isArray(rows)||!Array.isArray(history)||
+        !rows.every(v=>v&&typeof v.id==='string'&&typeof v.title==='string'&&Array.isArray(v.industry))||
+        new Set(rows.map(v=>v.id)).size!==rows.length) throw Error('企画の形式または番号を確認してください。');
+    // 不正な応答で、表示中の台本と照合する履歴だけが入れ替わらないようにする。
+    collection=rows;log=history;
   }
   function fromLocal() {
     const pack=JSON.parse(embedded.textContent);
@@ -142,15 +145,15 @@ export const studioScript = String.raw`(function youtubeStudio() {
   }
   function renderList() {
     const list=collection.filter(matched).sort(order);
-    el('size').textContent=list.length+'本';
+    const scope=filters.state==='all'?'すべて':filters.state==='done'?'収録済み':'未収録';
+    el('size').textContent=scope+' '+list.length+'本';
     for (const elem of root.querySelectorAll('[data-tab]')) {
       elem.classList.toggle('chosen',filters.state===elem.dataset.tab);
       elem.setAttribute('aria-pressed',String(filters.state===elem.dataset.tab));
     }
     if (!list.some(t=>t.id===focus)) {
-      // 保存した台本が絞り込みから外れたら、同じ位置の次の台本を選ぶ。
-      const slot=focus?[...el('list').children].findIndex(b=>b.dataset.pick===focus):0;
-      focus=(list[slot]||list.at(-1))?.id||'';
+      // 保存直後に別の台本のチェック欄を同じ位置へ出さない。
+      focus='';
       el('split').classList.remove('open');
     }
     limit=Math.max(limit,list.findIndex(t=>t.id===focus)+1);
@@ -158,10 +161,12 @@ export const studioScript = String.raw`(function youtubeStudio() {
       const s=state(t);
       const w=workflow(t);
       const preview=t.notes?.[2]?.[1]?.[0] || (isPlan(t)?'試算 '+fmt(t.day)+'分／日平均　'+(t.margin||t.score):'ノート日付 '+t.refdate);
-      return '<button class="entry '+(t.id===focus?'chosen':'')+'" data-pick="'+esc(t.id)+'"><small>'+esc(t.id)+'　'+esc(t.theme)+'　'+(s.done?'✓ 収録済み':'未収録')+'</small>'+
+      return '<button class="entry'+(s.done?' recorded':'')+(t.id===focus?' chosen':'')+'" data-pick="'+esc(t.id)+'">'+
+        '<span class="itemHead"><span class="flag">'+(s.done?'✓ 収録済み':'○ 未収録')+'</span><small>'+esc(t.id+'　'+t.theme)+'</small></span>'+
         '<b>'+esc(t.title)+'</b><small>'+esc(w?(w.proposal?'活用案　':'課題　')+w.problem:preview)+'</small>'+(filmingLabel(s)?'<small>'+esc(filmingLabel(s))+'</small>':'')+'</button>';
     }).join('')+(limit<list.length?'<button id="yt-more">さらに表示</button>':'')+
       (!list.length?'<p class="note">該当する企画がありません。業種や収録状況を変更してください。</p>':'');
+    return list.length;
   }
 
   function companyCase(t) {
@@ -243,7 +248,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
     const v=state(t),saved=totals(t);
     let view='<button type="button" id="yt-back" class="backBtn">一覧へ戻る</button>'+
       '<p class="head">'+esc(t.id+'　／　'+t.theme)+'</p><h2>'+esc(t.title)+'</h2>'+
-      '<div class="yt-controls"><label class="tick"><input type="checkbox" id="yt-shot" '+(v.done?'checked':'')+ '>'+(v.done?'この台本は収録済み':'この1本を収録済みにする')+'</label>'+
+      '<div class="yt-controls"><label class="tick"><input type="checkbox" id="yt-shot" '+(v.done?'checked':'')+'>'+esc(t.id)+' '+(v.done?'収録済み':'この1本を収録済みにする')+'</label>'+
       (v.done?'<label>撮影日 <input type="date" id="yt-filmed" max="'+today()+'" value="'+esc(v.recordedOn)+'"></label>':'')+
       '<span class="note">'+esc(v.at?dayText(v.at)+' 更新':t.done?'文字起こしを確認済み':'チェックすると撮影日も保存')+'</span></div>';
     if (t.watch && /^https:\/\/youtu\.be\/[\w-]{11}$/.test(t.watch))view+='<p class="links"><a target="_blank" rel="noreferrer" href="'+esc(t.watch)+'">YouTubeで開く ↗</a></p>';
@@ -286,9 +291,19 @@ export const studioScript = String.raw`(function youtubeStudio() {
       history.replaceState(null,'','#'+focus);
     }
   }
-  function paint() {
-    refreshInfo();renderList();
-    if (focus)showPlan(activePlan());else el('detail').innerHTML='';
+  function paint(saved) {
+    refreshInfo();
+    const size=renderList();
+    if (focus) return showPlan(activePlan());
+    const detail=el('detail');
+    if (!saved){
+      detail.textContent=size?'一覧から台本を選ぶと、ここに収録状況と台本を表示します。':'';
+      return;
+    }
+    const hint=size?'次の台本を一覧から選んでください。':'この絞り込みに該当する台本は残っていません。';
+    detail.innerHTML='<p class="head">'+esc(saved.id)+'　'+status(saved)+'で保存</p>'+
+      '<h2>'+esc(saved.title)+'</h2><p>'+hint+'</p>';
+    detail.scrollTop=0;
   }
   function filterChanged() {
     focus=''; limit=35;el('list').scrollTop=0;paint();
@@ -316,18 +331,30 @@ export const studioScript = String.raw`(function youtubeStudio() {
       if((data.history.find(e=>e.id===t.id)?.previous||'')!==previous)throw Error('別のタブで変更されています。開き直してください。');
       data.history.unshift({...delta,previous:crypto.randomUUID(),at:new Date().toISOString()});
       store(data);
-    }else setData(await remote(delta));
-    msg(t.id+' の1本を'+(done?'収録済み':'未収録')+'として保存しました。');
-    paint();
+    }else{
+      const data=await remote(delta);
+      const event=data.history.find(e=>e.id===t.id);
+      if (!event?.previous || event.previous===previous || event.done!==done ||
+          (event.recordedOn??null)!==delta.recordedOn || !data.rows.some(r=>r.id===t.id)) {
+        throw Error('台本の保存結果が一致しません。');
+      }
+      setData(data);
+    }
+    msg(t.id+' の1本を'+status(t)+'として保存しました。');
+    paint(t);
     syncSelection();
-    el('list').querySelector('.chosen')?.scrollIntoView({block:'nearest'});
+    (el('list').querySelector('.chosen')||el('status')).scrollIntoView({block:'nearest'});
   }
   async function runAction(job) {
     if (pending)return;
     disable(true);
     try{await job()}catch(error){
       msg('保存を確認できません。'+error.message+' 最新の状態を読み直してください。');
-      if (el('shot'))el('shot').checked=state(activePlan()).done;
+      el('status').scrollIntoView({block:'nearest'});
+      if (el('shot')){
+        el('shot').checked=state(activePlan()).done;
+        el('shot').indeterminate=false;
+      }
       if (el('filmed'))el('filmed').value=state(activePlan()).recordedOn||'';
     }finally{disable(false)}
   }
@@ -366,6 +393,8 @@ export const studioScript = String.raw`(function youtubeStudio() {
       const t=activePlan();
       const val=a.checked;
       if(!val&&!confirm('「'+t.title+'」を未収録に戻しますか？')){a.checked=true;return}
+      // サーバーの保存結果を確認するまでチェックを確定しない。
+      a.indeterminate=true;
       runAction(()=>update(t,val,state(t).measurement,val?today():null));
     }
     if(a.id==='yt-filmed') {
@@ -420,7 +449,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
     }
     if(btn.id==='yt-refresh')runAction(init);
     if(btn.id==='yt-more'){const top=el('list').scrollTop;limit+=35;renderList();el('list').scrollTop=top}
-    if(btn.id==='yt-back'){el('split').classList.remove('open');el('list').querySelector('.chosen').scrollIntoView({block:'nearest'})}
+    if(btn.id==='yt-back'){el('split').classList.remove('open');el('list').querySelector('.chosen')?.scrollIntoView({block:'nearest'})}
     if(btn.id==='yt-export')saveCopy('YouTube-収録記録.json',{rows:collection,history:log});
     if(btn.id==='yt-import')el('importfile').click();
     if(['yt-daily','yt-staff','yt-clear'].includes(btn.id)){
@@ -507,11 +536,16 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt .trace{overflow:auto;max-height:74vh;padding:0 6px 0 0}
 #studioYt .entry{display:block;margin:0 0 7px;width:100%;padding:12px;line-height:1.45}
 #studioYt .entry b{display:block;margin:5px 0 6px;line-height:1.52}
-#studioYt .entry.chosen{box-shadow:inset 4px 0 var(--yt)}
+#studioYt .itemHead{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+#studioYt .flag{display:inline-block;font-size:13px;font-weight:700;line-height:1.6;padding:2px 8px;border-radius:5px;background:#e4f5ef;color:#075347}
+#studioYt .entry.recorded{background:#f0f2f4;border-color:#c7cfd6;color:#384956}
+#studioYt .recorded .flag{background:#dce1e6;color:#263a48}
+#studioYt .entry.chosen{box-shadow:inset 4px 0 var(--yt);border-color:var(--yt)}
+#studioYt .entry:hover{border-color:var(--yt)}
 #studioYt .entry small{display:block}
 #studioYt .sheet,#studioYt .panbox{background:white;border:1px solid var(--edge);padding:18px;border-radius:12px;margin:0}
 #studioYt .sheet{max-height:74vh;overflow:auto;scrollbar-gutter:stable}
-#studioYt .tick{display:flex;padding:11px 14px;align-items:center;gap:9px;background:#edf7f2;border:1px solid #b4dacf;border-radius:9px;font-weight:700;cursor:pointer}
+#studioYt .tick{display:flex;padding:11px 14px;align-items:center;gap:9px;background:#e6eaee;border:1px solid #b6c4ce;border-radius:9px;font-weight:700;cursor:pointer}
 #studioYt .tick:not(:has(:checked)){background:#fff;border-color:#bdcecd}
 #studioYt .tick input{height:21px;width:21px;accent-color:#006253;margin:0;min-height:0;cursor:pointer}
 #studioYt .sheet>div+div{margin-top:12px}
