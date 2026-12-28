@@ -14,6 +14,9 @@ export const studioScript = String.raw`(function youtubeStudio() {
   const dayText=s=>new Date(s).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
   const el=id=>root.querySelector('#yt-'+id);
   const isPlan=ob=>Boolean(ob.details)||ob.volume!=null;
+  // Wrangler は関数名を保持する __name を Worker の外側で定義する。
+  // ここで埋め込む検証関数だけをブラウザーで動かすため、命名用の処理は不要。
+  const __name = fn => fn;
   const { validBackup, guideLabels }=(${recordingRules})();
   const primaryFilters=[
     ['sector','業種から探す','industry',true],
