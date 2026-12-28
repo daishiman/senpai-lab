@@ -99,6 +99,7 @@ def check_youtube(page, url, width):
     draft = {'id':'TEST1', 'title':'変更の引継ぎ', 'industry':['製造'], 'done':False,
              'script':'現場の確認', 'workflow':{
                  'problem':'倉庫に変更が届かない', 'connections':['受付メール','出荷台帳'],
+                 'agent':['同じ注文番号で出荷票と回答を追う','訂正票を受付','AIが改訂番号を照合','班長に通知','担当が承認','出荷指示を更新','不一致は保留'],
                  'steps':['AIが変更を抽出','責任者が承認','倉庫が受領']}}
     pattern = '**/admin/analytics/?view=youtube&format=json'
     page.route(pattern, lambda route: route.fulfill(json={'rows':[draft, dict(draft,id='TEST2',done=True)], 'history':[]}))
@@ -114,11 +115,12 @@ def check_youtube(page, url, width):
             return r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right;
           }) && document.documentElement.scrollWidth <= innerWidth;
         }"""), width
-        page.locator('[data-filter="kw"]').fill('倉庫 出荷台帳')
+        page.locator('[data-filter="kw"]').fill('倉庫 出荷台帳 改訂番号')
         assert page.locator('#yt-size').inner_text() == '1本'
         page.locator('[data-tab="done"]').click()
         page.locator('[data-pick="TEST2"]').click()
         assert page.locator('.workflow p').inner_text() == draft['workflow']['problem']
+        assert page.locator('.yt-guide li span').all_text_contents() == draft['workflow']['agent']
         assert page.locator('.workflow .systems li').all_text_contents() == draft['workflow']['connections']
         assert page.locator('.workflow .process li').all_text_contents() == draft['workflow']['steps']
         assert page.locator('#yt-shot').is_checked()

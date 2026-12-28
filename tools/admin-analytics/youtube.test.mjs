@@ -105,6 +105,16 @@ test('企画ごとの課題と接続例を保持し、追加項目のない元�
   assert.deepEqual((await add(example)).rows,[full]);
   const proposal={...example,workflow:{...workflow,proposal:true}};
   assert.deepEqual((await add(proposal)).rows,[proposal]);
+  const agent=['伝票を番号で照合','受付','AIで照合','担当に通知','責任者が承認','回答を記録','相違は確認待ち'];
+  for (const invalid of ['入力',agent.slice(1),[...agent,'追加'],[...agent.slice(1),42]]) {
+    assert.equal(await add({...example,workflow:{...workflow,agent:invalid}}),400);
+  }
+  const guided={...example,workflow:{...workflow,agent}};
+  assert.deepEqual((await add(guided)).rows,[guided]);
+  assert.deepEqual((await add(full)).rows,[guided]);
+  assert.deepEqual((await add(example)).rows,[guided]);
+  const update={...example,workflow:{...workflow,problem:'連絡が重なる'}};
+  assert.deepEqual((await add(update)).rows,[update]);
   const other={...example,title:'別のテーマ'};
   assert.deepEqual((await add(other)).rows,[other]);
 });
