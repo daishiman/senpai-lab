@@ -3,7 +3,7 @@ import SiteLink from './SiteLink.astro'
 import { site } from '../lib/site-data'
 ---
 
-<ul class="affiliations" aria-label="所属団体">
+<ul class="affiliations" aria-label="加盟団体">
   {site.profile.affiliations.map(affiliation => (
     <li><SiteLink href={affiliation.url}>{affiliation.name}{affiliation.alternateName && `（${affiliation.alternateName}）`}</SiteLink></li>
   ))}
