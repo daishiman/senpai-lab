@@ -22,6 +22,33 @@ def search_record(history, day, scope='overall'):
     (folder / f'{scope}.json').write_text(json.dumps({'origin': ORIGIN, 'date': day, 'limited': False, 'rows': {}}))
 
 class ReviewEventTests(TestCase):
+    def test_snapshot_uses_saved_revision_for_current_occurrence_only(self):
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            row = {'id': 'search', 'automation': 'semi', 'title': '検索', 'why': '照合', 'review_basis': ['A']}
+
+            def update(*rows):
+                return record_events(history, {'recommendations': list(rows)}, '2026-12-22')
+
+            first = update(row)[0]['review_revision']
+            self.assertNotIn('review_revision', row)
+            self.assertEqual(update(row)[0]['review_revision'], first)
+            for change in ({'automation': 'auto'}, {'waiting': {'until': '2027-01-01'}}):
+                self.assertNotIn('review_revision', update({**row, **change, 'review_revision': first})[0])
+                old = stored_events(history)['actions:search']['detail']
+                self.assertFalse(old['active'])
+                self.assertNotIn('resolution', old)
+                self.assertTrue(all('review_revision' not in item for item in update(row, row)))
+                current = update(row)[0]['review_revision']
+                self.assertEqual(current, stored_events(history)['actions:search']['detail']['revision'])
+                self.assertNotEqual(current, first)
+            other = {**row, 'review_basis': ['B']}
+            with patch('review_events.upsert_review_events'):
+                self.assertNotIn('review_revision', update(other)[0])
+            changed = update(other)[0]['review_revision']
+            self.assertNotEqual(changed, current)
+            self.assertEqual(changed, stored_events(history)['actions:search']['detail']['revision'])
+
     def test_effect_wait_resolves_only_same_recommendation_evidence(self):
         with TemporaryDirectory() as tmp:
             history = Path(tmp)

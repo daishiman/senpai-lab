@@ -15,11 +15,11 @@ const page = (data, view = 'overview', extra = {}) => adminDashboard(data, new U
 
 test('施策・稼働状況・改善記録の同じ根拠に確認ボタンと実際の対応記録を表示する', () => {
   const input = structuredClone(snapshotV2);
-  const example = input.insights.recommendations[1];
+  const example = {...input.insights.recommendations[1], review_revision:'1'};
   input.insights.recommendations.push({...example, id:'monitor-failure', title:'監視を再確認する'}, {...example, id:'editorial-refresh', title:'公開情報を照合する', evidence:['https://example.com/service・原文照合', 'javascript:alert(1)']});
   input.insights.operator_actions = [{recommendation_id:'editorial-refresh', title:'実際の原文確認', status:'completed', recorded_at:'2026-12-22T18:00:00+09:00', detail:'公開ページの提供範囲を照合', verification:'原文で確認', next_step:'自社の公開情報を比較'}];
   input.history = {monitoring:{days:[{date:'2026-12-22',failed_runs:1}],latest:{checked_at:'2026-12-22T18:00:00+09:00',checks:[{label:'検索',status:'fail',detail:'再取得が必要'}]}}};
-  const event = (kind,key) => ({kind,key,revision:'1',title:'確認対象',description:'根拠',observed_on:'2026-12-22'});
+  const event = (kind,key) => ({kind,key,revision:'1',active:true,title:'確認対象',description:'根拠',observed_on:'2026-12-22'});
   const date = input.insights.improvements[0].period_end;
   const reviews = {groups:{actions:[event('actions','editorial-refresh')],system:[event('system','monitor-failure')],improvements:[event('improvements',date)]},counts:{actions:1,system:1,improvements:1},unavailable:[]};
   const render = view => adminDashboard(input,new URLSearchParams({view}),null,'',null,null,false,null,reviews);
@@ -39,6 +39,42 @@ test('施策・稼働状況・改善記録の同じ根拠に確認ボタンと�
   const improvements = render('improvements');
   assert.match(improvements,new RegExp('name="item_key" value="'+date+'"'));
   assert.doesNotMatch(improvements,/class="review-panel"/);
+});
+
+test('対象外・旧版・再発前の未確認を現行施策に結び付けず、元の確認待ちに残す', () => {
+  const input = structuredClone(snapshotV2);
+  const rec = {...input.insights.recommendations[1], review_revision:'current'};
+  const item = {kind:'actions', key:rec.id, revision:'current', active:true, title:'以前の確認待ち', observed_on:'2026-12-22'};
+  const render = (row, events, view = 'actions') => {
+    input.insights.recommendations = [row];
+    const kind = events[0].kind;
+    const reviews = {groups:{[kind]:events},counts:{[kind]:events.length},unavailable:[]};
+    return adminDashboard(input,new URLSearchParams({view}),null,'',null,null,false,null,reviews);
+  };
+  for (const [row, event] of [
+    [{...rec,automation:'auto'},item],
+    [{...rec,waiting:{until:'2027-01-01'}},item],
+    [{...rec,review_revision:undefined},item],
+    [rec,{...item,revision:'old'}],
+    [rec,{...item,active:false}],
+    [{...rec,review_revision:'recurrence'},{...item,revision:'first',fingerprint:'first'}],
+  ]) {
+    const html = render(row,[event]);
+    assert.doesNotMatch(actionCardOf(html,row.id),/review-control/);
+    assert.match(html,/id="other-reviews"[\s\S]*以前の確認待ち/);
+    assert.equal(html.split('name="item_key" value="'+row.id+'"').length,2);
+  }
+  const again = {...item,revision:'recurrence',fingerprint:'first'};
+  assert.match(actionCardOf(render({...rec,review_revision:'recurrence'},[again]),rec.id),/name="revision" value="recurrence"/);
+  const ambiguous = render(rec,[item,{...item,revision:'old',active:false}]);
+  assert.doesNotMatch(actionCardOf(ambiguous,rec.id),/review-control/);
+  assert.match(ambiguous,/id="other-reviews"[\s\S]*name="revision" value="current"[\s\S]*name="revision" value="old"/);
+  const audience = {...rec,id:'audience-region',automation:'manual'};
+  const old = {...item,kind:'audience',key:audience.id,revision:'old'};
+  for (const view of ['actions','audience']) {
+    assert.doesNotMatch(actionCardOf(render(audience,[old],view),audience.id),/review-control/);
+    assert.match(actionCardOf(render(audience,[{...old,revision:'current'}],view),audience.id),/review-control/);
+  }
 });
 
 test('本番公開の点検結果と過去の自動更新履歴を独立して表示する', () => {

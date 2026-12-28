@@ -140,7 +140,9 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
             from d1_history_sync import sync_history
             from review_events import record_events
             try:
-                record_events(root / 'knowledge/local', insights, now.date().isoformat())
+                snapshot['insights']['recommendations'] = record_events(
+                    root / 'knowledge/local', insights, now.date().isoformat()
+                )
             except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
                 snapshot['review_state'] = 'unavailable'
                 print('確認待ちの新規保存に失敗しました。既存の集計同期を継続します。', flush=True)

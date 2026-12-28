@@ -22,7 +22,10 @@ const engagement = row => row.sessions > 0 ? rate(row.engaged_sessions / row.ses
 
 function coverage(record, length) {
   const value = days(record);
-  const details = [['取得行なし', value.no_rows], ['取得制限', value.limited], ['取得失敗', value.unavailable], ['記録なし', value.missing]].filter(([, count]) => count > 0).map(([name, count]) => `${name}${number(count)}日`);
+  const details = [
+    ['比較開始前', value.excluded], ['取得行なし', value.no_rows], ['取得制限', value.limited],
+    ['形式エラー', value.invalid], ['取得失敗', value.unavailable], ['記録なし', value.missing],
+  ].filter(([, count]) => count > 0).map(([name, count]) => `${name}${number(count)}日`);
   return `<p class="muted visitor-coverage">実測 ${number(value.ok ?? 0)}/${number(length)}日${value.retained ? '（うち前回取得値を保持 '+number(value.retained)+'日）' : ''}${details.length ? '・' + escape(details.join('・')) : ''}</p>`;
 }
 
@@ -47,7 +50,9 @@ function facts(period, catalog) {
 export function visitorSummary(profile, catalog, { range = '7', detail = false } = {}) {
   const period = selected(profile, range);
   const heading = detail ? '集計の要点' : '訪問者の傾向（直近7日）';
-  return `<section class="visitor-summary"><div class="panel-top"><div><h2>${heading}</h2><p class="muted">${period ? `GA4 ${escape(period.ga_start)}〜${escape(period.ga_end)}・地域の実測 ${number(days(period.ga.regions).ok ?? 0)}/${number(period.length)}日` : '集計の初回同期を待っています。'}</p></div>${detail ? '' : '<a href="/admin/analytics/?view=audience">訪問者の詳しい情報 →</a>'}</div>
+  const start = period?.ga_comparison_start;
+  const note = start && start > period.ga_start ? `・${escape(start)}から比較対象` : '';
+  return `<section class="visitor-summary"><div class="panel-top"><div><h2>${heading}</h2><p class="muted">${period ? `GA4 ${escape(period.ga_start)}〜${escape(period.ga_end)}・地域の実測 ${number(days(period.ga.regions).ok ?? 0)}/${number(period.length)}日${note}` : '集計の初回同期を待っています。'}</p></div>${detail ? '' : '<a href="/admin/analytics/?view=audience">訪問者の詳しい情報 →</a>'}</div>
     ${period ? `<dl class="visitor-facts">${facts(period,catalog).map(([title, value, sessions, unit = 'セッション'])=>`<div><dt>${escape(title)}</dt><dd><strong>${escape(value)}</strong>${finite(sessions) ? `<small>${number(sessions)} ${escape(unit)}</small>` : ''}</dd></div>`).join('')}</dl>
     ${(days(period.ga.regions).ok ?? 0) < 7 || (period.ga.regions?.total ?? 0) < 20 ? '<p class="notice">集計を蓄積している段階です。取得済みの訪問は確認できます。施策の判断は十分な標本が揃ってから行います。</p>' : '<p class="muted">観測された上位区分です。日数・セッション数を確認し、検証する施策を選びます。</p>'}` : ''}</section>`;
 }
@@ -100,8 +105,19 @@ function timingPanel(period) {
     ${dataTable(['曜日','実測日数','0〜5時','6〜11時','12〜17時','18〜23時'],(timing.weekdays ?? []).map(row=>[`${names[row.weekday]}曜`,number(row.days),...row.slots.map(count=>row.days ? number(count/row.days):'—')]),{caption:'曜日別の平均訪問開始数'})}` : '<p class="notice">時間帯の実測とタイムゾーンの確認を待っています。</p>'}</section>`;
 }
 
+function searchComparison(period) {
+  const start = period.search_comparison_start;
+  if (!start || start <= period.search_start) return '';
+  if (start > period.search_end) {
+    return `<p class="notice">この期間はすべて比較開始前です。${escape(start)}以降のデータが確定すると、検索の実測を表示できます。</p>`;
+  }
+  return `<p class="muted">${escape(start)}以降の検索データを実測に使用しています。</p>`;
+}
+
 function searchTable(record, length, title, describe) {
-  return `<div class="visitor-group"><h3>${escape(title)}</h3>${coverage(record,length)}
+  const heading = `<h3>${escape(title)}</h3>${coverage(record,length)}`;
+  if (days(record).excluded === length) return `<div class="visitor-group">${heading}</div>`;
+  return `<div class="visitor-group">${heading}
     ${moreTable(['区分','検索表示','クリック','CTR'], rows(record).map(row=>[describe(row.keys),number(row.impressions),number(row.clicks),row.impressions>0?rate(row.clicks/row.impressions):'—']),title,record?.row_count ?? 0)}</div>`;
 }
 
@@ -133,6 +149,7 @@ export function visitorDetails(profile, catalog, params = new URLSearchParams())
       <p><a href="/admin/analytics/?view=traffic">ページ別の閲覧・本文への反応を見る →</a></p></section>
     ${qualityPanel(period)}
     <section id="visitor-search"><h2>Google検索で届いた地域・検索語</h2><p class="muted">Search Console・通常Web検索の確定日 ${escape(period.search_start)}〜${escape(period.search_end)}。検索元は国・端末の集計です。匿名化された検索語は含まれません。</p>
+      ${searchComparison(period)}
       ${searchTable(search.country_devices,count,'検索元の国と端末',keys=>`${country(keys[0])} / ${label(keys[1],deviceNames)}`)}
       ${searchTable(search.country_device_queries,count,'国・端末別の検索語',keys=>`${country(keys[0])} / ${label(keys[1],deviceNames)} / ${keys[2]}`)}
       <p><a href="/admin/analytics/?view=search">検索語と掲載ページを見る →</a></p></section>

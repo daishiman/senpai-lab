@@ -27,18 +27,43 @@ SEARCH_REPORTS = {
 GA_METRICS = ['sessions', 'engagedSessions']
 
 
+def normalize_hours(rows):
+    """新規取得と保存済みの時刻を共通の2桁に揃え、同じ時刻の訪問開始を合算する。"""
+    if not isinstance(rows, list):
+        return []
+    totals = {}
+    for row in rows:
+        if not valid_ga_row(row, GA_REPORTS['hours'], 1):
+            return []
+        (hour,), (count,) = row
+        if not re.fullmatch(r'[01]?[0-9]|2[0-3]', hour):
+            return []
+        key = hour.zfill(2)
+        totals[key] = totals.get(key, 0) + count
+        if not math.isfinite(totals[key]):
+            return []
+    return [[[key], [count]] for key, count in totals.items()]
+
+
 def collect_optional_ga_report(report, limited, dimensions, metrics, *, limit=5000, **options):
     """任意の日次内訳を取得する。取得制限と失敗を他の集計へ波及させない。"""
     before = len(limited)
     try:
-        values = []
-        for keys, counts in report(list(dimensions), metrics, limit=limit, **options):
-            row = [list(keys), list(counts)]
-            if not valid_ga_row(row, dimensions, len(metrics)):
-                raise ValueError('GA4の内訳の集計形式不一致')
-            if dimensions[-1] == 'landingPage':
-                row[0][-1] = row[0][-1].split('?', 1)[0].split('#', 1)[0]
-            values.append(row)
+        rows = report(list(dimensions), metrics, limit=limit, **options)
+        if dimensions == GA_REPORTS['hours']:
+            raw = list(rows)
+            values = normalize_hours(raw)
+            if raw and not values:
+                return {'status': 'invalid', 'rows': []}
+        else:
+            values = []
+            for keys, counts in rows:
+                row = [list(keys), list(counts)]
+                if not valid_ga_row(row, dimensions, len(metrics)):
+                    raise ValueError('GA4の内訳の集計形式不一致')
+                if dimensions[-1] == 'landingPage':
+                    row[0][-1] = row[0][-1].split('?', 1)[0].split('#', 1)[0]
+                values.append(row)
         status = 'limited' if len(limited) > before else 'ok' if values else 'no_rows'
         return {'status': status, 'rows': values if status == 'ok' else []}
     except (HTTPError, OSError, ValueError, KeyError, TypeError, IndexError) as error:
@@ -106,11 +131,11 @@ def stored_ga_rows(record, name, dimensions, metric_count):
     if status != 'ok':
         return status, []
     rows = data.get('rows', [])
-    if not isinstance(rows, list) or not rows:
-        return 'unavailable', []
-    if not all(valid_ga_row(row, dimensions, metric_count) for row in rows):
-        return 'unavailable', []
-    if name == 'hours' and any(not re.fullmatch(r'(?:[01][0-9]|2[0-3])', keys[0]) for keys, _ in rows):
+    if name == 'hours':
+        rows = normalize_hours(rows)
+        if not rows:
+            return 'invalid', []
+    elif not isinstance(rows, list) or not rows or not all(valid_ga_row(row, dimensions, metric_count) for row in rows):
         return 'unavailable', []
     return ('retained' if data.get('latest_status') else 'ok'), rows
 
@@ -148,15 +173,21 @@ def search_rows(record, name):
 
 def summarize_rows(daily, name, extract, metrics, *, row_limit=100):
     """集計の母数は常に全区分。画面用の表示件数だけを制限する。"""
-    counts = {'ok': 0, 'no_rows': 0, 'limited': 0, 'unavailable': 0, 'missing': 0, 'retained': 0}
+    counts = {'ok': 0, 'no_rows': 0, 'limited': 0, 'unavailable': 0, 'missing': 0, 'retained': 0,
+              'excluded': 0, 'invalid': 0}
     totals = {}
     for _, record in daily:
-        status, rows = extract(record, name)
-        counts[status if status in counts else 'unavailable'] += 1
-        if status == 'retained':
-            counts['ok'] += 1
-        if status not in ('ok', 'retained'):
+        # 比較開始前は None。比較対象日の記録欠損（空の辞書）とは分ける。
+        if record is None:
+            counts['excluded'] += 1
             continue
+        status, rows = extract(record, name)
+        if status not in ('ok', 'retained') or not rows:
+            counts[status if status in ('no_rows', 'limited', 'missing', 'invalid') else 'unavailable'] += 1
+            continue
+        counts['ok'] += 1
+        if status == 'retained':
+            counts['retained'] += 1
         for dimensions, values in rows:
             key = tuple(dimensions)
             total = totals.setdefault(key, [0] * len(metrics))
@@ -174,6 +205,8 @@ def weekday_hours(daily):
     groups = [{'weekday': index, 'days': 0, 'slots': [0, 0, 0, 0]} for index in range(7)]
     zones = set()
     for day, record in daily:
+        if record is None:
+            continue
         status, rows = ga_rows(record, 'hours')
         if status not in ('ok', 'retained'):
             continue
@@ -197,10 +230,10 @@ def build_profile(history, origin, ga_end, search_end):
     from measurement_policy import ga4_comparison_start, search_comparison_start
     from traffic_quality import build_quality
     comparison_start = ga4_comparison_start(history, origin)
-    ga_daily = [(day, profile_record(history, day, origin, 'ga4') if not comparison_start or day >= comparison_start else {})
+    ga_daily = [(day, profile_record(history, day, origin, 'ga4') if not comparison_start or day >= comparison_start else None)
                 for day in calendar(ga_end, 28)]
     search_start = search_comparison_start(history, origin)
-    search_daily = [(day, profile_record(history, day, origin, 'overall') if not search_start or day >= search_start else {})
+    search_daily = [(day, profile_record(history, day, origin, 'overall') if not search_start or day >= search_start else None)
                     for day in calendar(search_end, 28)]
     periods = {}
     for length in (7, 28):
@@ -211,6 +244,8 @@ def build_profile(history, origin, ga_end, search_end):
         periods[str(length)] = {
             'length': length, 'ga_start': ga_daily[-length][0].isoformat(), 'ga_end': ga_end.isoformat(),
             'search_start': search_daily[-length][0].isoformat(), 'search_end': search_end.isoformat(),
+            'ga_comparison_start': comparison_start.isoformat() if comparison_start else None,
+            'search_comparison_start': search_start.isoformat() if search_start else None,
             'ga': ga, 'search': search, 'timing': timing, 'quality': build_quality(ga_daily, length),
         }
     return {'periods': periods}
