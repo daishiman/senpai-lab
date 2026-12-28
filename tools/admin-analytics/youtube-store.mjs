@@ -3,11 +3,18 @@ export const videoId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/;
 const revisionId = /^[a-f0-9-]{36}$/;
 const numberFields = ['volume', 'old', 'new', 'check', 'days'];
 const validNumber = n => Number.isFinite(n) && n >= 0 && n <= 10000;
+function validWorkflow(flow) {
+  const text = s => typeof s === 'string' && s.trim().length > 0 && s.length <= 500;
+  const series = a => Array.isArray(a) && a.length >= 2 && a.length <= 20 && a.every(text);
+  return flow && text(flow.problem) && series(flow.connections) && series(flow.steps) &&
+    (flow.proposal == null || typeof flow.proposal === 'boolean');
+}
 function validEntry(row) {
   return row && videoId.test(row.id) && typeof row.id === 'string' &&
     typeof row.title === 'string' && row.title.trim() && row.title.length <= 230 &&
     typeof row.script === 'string' && row.script.length <= 12000 &&
     typeof row.done === 'boolean' &&
+    (row.workflow == null || validWorkflow(row.workflow)) &&
     Array.isArray(row.industry) && row.industry.every(x => typeof x === 'string' && x.length <= 120) &&
     (row.jobs == null || (Array.isArray(row.jobs) && row.jobs.every(x => typeof x === 'string' && x.length <= 100))) &&
     (row.notes == null || (Array.isArray(row.notes) && row.notes.every(part =>
@@ -44,7 +51,11 @@ export async function recordingData(db, data) {
       // A later import refreshes the draft, never a saved state or its audit trail.
       const drafts = db.prepare("INSERT INTO youtube_plans (id, script_data, initial_flag) " +
         "SELECT json_extract(value,'$.id'),value,json_extract(value,'$.done') FROM json_each(?) WHERE 1 " +
-        "ON CONFLICT(id) DO UPDATE SET script_data=excluded.script_data")
+        "ON CONFLICT(id) DO UPDATE SET script_data=CASE " +
+        "WHEN json_type(excluded.script_data,'$.workflow') IS NULL AND " +
+        "json_type(script_data,'$.workflow')='object' AND json_extract(script_data,'$.title')=json_extract(excluded.script_data,'$.title') " +
+        "THEN json_set(excluded.script_data,'$.workflow',json_extract(script_data,'$.workflow')) " +
+        "ELSE excluded.script_data END")
         .bind(JSON.stringify(rows));
       if (history.length) {
         // Keep the order of each plan's changes, and preserve existing history on re-import.

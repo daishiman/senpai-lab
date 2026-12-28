@@ -20,8 +20,28 @@ export const studioScript = String.raw`(function youtubeStudio() {
   const filmingLabel=e=>e.done&&e.recordedOn?'撮影日 '+e.recordedOn:'';
   const msg=s=>{el('status').textContent=s};
   const activePlan=()=>collection.find(u=>u.id===focus);
+  function workflow(t) {
+    const w=t.workflow;
+    if (typeof w?.problem==='string' && Array.isArray(w.connections) && Array.isArray(w.steps)) return w;
+    if (t.pain && typeof t.hop==='string') {
+      return {problem:t.pain, connections:[], steps:t.hop.split('→').map(step=>step.trim())};
+    }
+    return null;
+  }
+  function workflowCard(w) {
+    if (!w) return '';
+    const heading=w.proposal?'想定する課題':'現場の課題';
+    const tools=w.connections.map(tool=>'<li>'+esc(tool)+'</li>').join('');
+    const steps=w.steps.map(step=>'<li>'+esc(step)+'</li>').join('');
+    return '<section class="workflow"><h3>'+heading+'</h3><p>'+esc(w.problem)+'</p>'+
+      (w.proposal?'<small>タイトルをもとにした活用案です。</small>':'')+
+      (tools?'<h3>つなぐツール・帳票</h3><ol class="systems">'+tools+'</ol>':'')+
+      '<h3>AIと人の役割・完了までの流れ</h3><ol class="process">'+steps+'</ol></section>';
+  }
   function dataKey(row) {
-    return norm([row.id,row.title,row.role,row.idea,row.section,row.theme,row.pain,row.question,row.terms,row.form,row.refdate,row.watch,state(row).recordedOn,row.jobs?.join(' '),row.industry.join(' ')].join(' '));
+    const w=workflow(row);
+    const terms=w?[w.problem,...w.connections,...w.steps].join(' '):'';
+    return norm([row.id,row.title,terms,row.role,row.idea,row.section,row.theme,row.pain,row.question,row.terms,row.form,row.refdate,row.watch,state(row).recordedOn,row.jobs?.join(' '),row.industry.join(' ')].join(' '));
   }
   function matched(t) {
     const done=state(t).done;
@@ -81,22 +101,27 @@ export const studioScript = String.raw`(function youtubeStudio() {
   }
   function refreshInfo() {
     const count=collection.filter(t=>state(t).done).length;
-    el('sums').textContent='全社企画 '+collection.filter(t=>t.details&&!state(t).done).length+'本が未収録　／　'+'未収録 '+(collection.length-count)+'本　／　収録済み '+count+'本　／　実測済み '+collection.filter(t=>state(t).measurement).length+'本';
+    el('sums').textContent='全 '+collection.length+'本　／　未収録 '+(collection.length-count)+'本　／　収録済み '+count+'本　／　実測済み '+collection.filter(t=>state(t).measurement).length+'本';
   }
   function choices(title,key,vals) {
     const opts=Array.from(new Set(vals.filter(Boolean))).sort((a,b)=>a.localeCompare(b,'ja'));
     return '<label>'+esc(title)+'<select data-filter="'+key+'"><option value="">すべて</option>'+opts.map(x=>'<option>'+esc(x)+'</option>').join('')+'</select></label>';
   }
   function setup() {
+    const expanded=el('filters').querySelector('details')?.open ||
+      ['scope','entry','target','margin','method','score'].some(key=>filters[key]);
     el('filters').innerHTML='<label>業種から探す<select data-filter="sector"><option value="">すべての業種</option>'+
       [...new Set(collection.flatMap(r=>r.industry))].sort((a,b)=>a.localeCompare(b,'ja')).map(x=>'<option>'+esc(x)+'</option>').join('')+
-      '</select></label>'+choices('職種から探す','job',collection.flatMap(r=>r.jobs||[]))+choices('課題','topic',collection.map(r=>r.theme))+choices('社内試算','score',collection.map(r=>r.score))+
+      '</select></label>'+choices('職種から探す','job',collection.flatMap(r=>r.jobs||[]))+choices('課題','topic',collection.map(r=>r.theme))+
+      '<label>キーワード検索<input type="search" data-filter="kw" placeholder="課題、LINE、受注表、台本ID…"></label>'+
+      '<details class="moreFilters"'+(expanded?' open':'')+'><summary>その他の絞り込み</summary><div class="pan">'+
+      choices('社内試算','score',collection.map(r=>r.score))+
       choices('対象と収録の判断','scope',collection.map(r=>r.scope))+
       choices('受付の手段','entry',collection.map(r=>r.entryGroup))+
       choices('企業との対応','target',collection.map(r=>r.companyMatch))+
       choices('件数が少ない月','margin',collection.map(r=>r.margin))+
       choices('取り組み方','method',collection.map(r=>r.form))+
-      '<label>キーワード検索<input type="search" data-filter="kw" placeholder="日報、LINE、欠勤、仕入先、建設業、M03…"></label>';
+      '</div></details>';
     for (const e of root.querySelectorAll('[data-filter]')) e.value=filters[e.dataset.filter];
     refreshInfo();
   }
@@ -114,9 +139,10 @@ export const studioScript = String.raw`(function youtubeStudio() {
     limit=Math.max(limit,list.findIndex(t=>t.id===focus)+1);
     el('list').innerHTML=list.slice(0,limit).map(t=>{
       const s=state(t);
-      const tt=t.notes?.length?t.notes[2][1][0]:isPlan(t)?'試算 '+fmt(t.day)+'分／日平均　'+(t.margin||t.score):'ノート日付 '+t.refdate;
+      const w=workflow(t);
+      const preview=t.notes?.[2]?.[1]?.[0] || (isPlan(t)?'試算 '+fmt(t.day)+'分／日平均　'+(t.margin||t.score):'ノート日付 '+t.refdate);
       return '<button class="entry '+(t.id===focus?'chosen':'')+'" data-pick="'+esc(t.id)+'"><small>'+esc(t.id)+'　'+esc(t.theme)+'　'+(s.done?'✓ 収録済み':'未収録')+'</small>'+
-        '<b>'+esc(t.title)+'</b><small>'+esc(filmingLabel(s)||tt)+'</small></button>';
+        '<b>'+esc(t.title)+'</b><small>'+esc(w?(w.proposal?'活用案　':'課題　')+w.problem:preview)+'</small>'+(filmingLabel(s)?'<small>'+esc(filmingLabel(s))+'</small>':'')+'</button>';
     }).join('')+(limit<list.length?'<button id="yt-more">さらに表示</button>':'')+
       (!list.length?'<p class="note">該当する企画がありません。業種や収録状況を変更してください。</p>':'');
   }
@@ -200,10 +226,11 @@ export const studioScript = String.raw`(function youtubeStudio() {
     const v=state(t),saved=totals(t);
     let view='<button type="button" id="yt-back" class="backBtn">一覧へ戻る</button>'+
       '<p class="head">'+esc(t.id+'　／　'+t.theme)+'</p><h2>'+esc(t.title)+'</h2>'+
-      '<div class="bar"><label class="tick"><input type="checkbox" id="yt-shot" '+(v.done?'checked':'')+'>収録済み</label>'+
+      '<div class="yt-controls"><label class="tick"><input type="checkbox" id="yt-shot" '+(v.done?'checked':'')+'>収録済み</label>'+
       (v.done?'<label>撮影日 <input type="date" id="yt-filmed" max="'+today()+'" value="'+esc(v.recordedOn)+'"></label>':'')+
       '<span class="note">'+esc(v.at?dayText(v.at)+' 更新':t.done?'文字起こしを確認済み':'チェックすると撮影日も保存')+'</span></div>';
     if (t.watch && /^https:\/\/youtu\.be\/[\w-]{11}$/.test(t.watch))view+='<p class="links"><a target="_blank" rel="noreferrer" href="'+esc(t.watch)+'">YouTubeで開く ↗</a></p>';
+    view+=workflowCard(workflow(t));
     const parts=t.notes||[];
     const cue=parts.map(([heading,points],i)=>{
       const label='<h4>'+esc(heading.replace(/：$/,''))+'</h4>';
@@ -283,8 +310,8 @@ export const studioScript = String.raw`(function youtubeStudio() {
   }
   async function init() {
     root.innerHTML='<div class="top"><div><h2>収録する台本を選ぶ</h2><p class="note">'+(local?'チェックと撮影日をこのブラウザに保存。端末を変える前に記録を書き出してください。':'管理者用のデータベースに自動保存。')+'</p></div><div class="row"><button id="yt-refresh">再読込</button><button id="yt-export">記録を書き出す</button><button id="yt-import">データを読み込む</button><input hidden type="file" id="yt-importfile" accept=".json"></div></div>'+
-      '<p class="note" id="yt-status" role="status" aria-live="polite"></p><div class="panbox"><div class="bar"><div class="row"><button data-tab="todo">未収録</button><button data-tab="done">収録済み</button><button data-tab="all">すべて</button></div><span id="yt-sums"></span></div>'+
-      '<div class="pan" id="yt-filters"></div><div class="bar"><span class="green" id="yt-size"></span><div class="row"><button id="yt-daily">全社のAI導入企画</button><button id="yt-staff">人員調整</button><button id="yt-clear">参考案も見る</button></div></div></div>'+
+      '<p class="note" id="yt-status" role="status" aria-live="polite"></p><div class="panbox"><div class="yt-controls"><div class="row"><button data-tab="todo">未収録</button><button data-tab="done">収録済み</button><button data-tab="all">すべて</button></div><span class="note" id="yt-sums"></span></div>'+
+      '<div class="pan" id="yt-filters"></div><div class="yt-controls"><span class="green" aria-live="polite" id="yt-size"></span><div class="row"><button id="yt-daily">全社のAI導入企画</button><button id="yt-staff">人員調整</button><button id="yt-clear">絞り込みを解除</button></div></div></div>'+
       '<div class="split" id="yt-split"><div class="trace" id="yt-list"></div><div class="sheet" id="yt-detail"></div></div>';
     msg('');
     let data;
@@ -301,7 +328,6 @@ export const studioScript = String.raw`(function youtubeStudio() {
         el('split').classList.add('open');
       }
     }
-    if(!focus&&filters.state==='todo'&&collection.some(t=>t.details))filters.scope=collection.find(t=>t.details).scope;
     setup();paint();
     if (location.hash)el('list').querySelector('.chosen')?.scrollIntoView({block:'nearest'});
   }
@@ -361,13 +387,12 @@ export const studioScript = String.raw`(function youtubeStudio() {
       filters.state='all';focus=jumpTo.id;setup();paint();uiFocus();return;
     }
     if(input.pick){
+      el('detail').scrollTop=0;
       focus=input.pick;
       uiFocus();
     }
     if(input.tab){
       filters.state=input.tab;
-      if(input.tab!=='todo')filters.scope='';
-      else if(!filters.kw)filters.scope=collection.find(t=>t.details)?.scope||'';
       setup();msg('');filterChanged();
     }
     if(btn.id==='yt-refresh')runAction(init);
@@ -418,15 +443,32 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt [disabled]{opacity:.55}
 #studioYt :focus-visible{outline:3px solid #d18b2f;outline-offset:3px}
 #studioYt a{color:var(--yt)}
-#studioYt .top,#studioYt .bar{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+#studioYt .top,#studioYt .yt-controls{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;justify-content:space-between}
 #studioYt .row{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
 #studioYt .top{margin-block:6px 13px}
+#studioYt .yt-controls{position:static;height:auto;width:auto}
+#studioYt [data-tab][aria-pressed="true"]{background:var(--yt);color:white;border-color:var(--yt);font-weight:700}
+#studioYt .moreFilters{grid-column:1/-1;border:0;padding:0;margin:3px 0}
+#studioYt .moreFilters summary{color:var(--yt);width:fit-content;font-size:14px;cursor:pointer}
+#studioYt .moreFilters .pan{margin-top:10px;padding:0}
+#studioYt .workflow{background:#f2f8f6;border:1px solid #c9e2db;border-radius:10px;padding:15px;margin:14px 0}
+#studioYt .workflow h3{font-size:14px;color:var(--yt);margin:0 0 5px}
+#studioYt .workflow h3:not(:first-child){margin-top:14px}
+#studioYt .workflow p{font-size:16px;font-weight:650;margin:0}
+#studioYt .workflow ol{margin:0}
+#studioYt .systems{display:flex;flex-wrap:wrap;gap:6px 0;align-items:center;list-style:none;padding:0}
+#studioYt .systems li{display:flex;align-items:center;max-width:100%;font-size:14px}
+#studioYt .systems li::after{content:"→";padding:0 7px;color:var(--yt)}
+#studioYt .systems li:last-child::after{content:none}
+#studioYt .process{padding-left:1.55em;display:grid;gap:6px}
+#studioYt .process li::marker{font-weight:700;color:var(--yt)}
 #studioYt .note,#studioYt small{color:var(--mut);font-size:13px}
-#studioYt .sums{padding:10px 0 15px;font-weight:600}
+#studioYt #yt-sums{font-weight:600}
+#studioYt #yt-filters{margin-top:14px}
 #studioYt fieldset{margin:12px 0;padding:12px;border:1px solid var(--edge);border-radius:8px;min-width:0}#studioYt legend{font-weight:700}#studioYt .pan{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;padding-bottom:15px;margin:0}
 #studioYt .pan label,#studioYt .nums label{display:grid;gap:4px;color:var(--mut);font-size:13px;font-weight:600}
 #studioYt :is(input,select){width:100%;font-size:15px;color:#1c3742;font-weight:400}
-#studioYt .pan label:last-child{grid-column:span 2}
+#studioYt .moreFilters .pan{grid-template-columns:repeat(3,minmax(0,1fr))}
 #studioYt .split{display:grid;grid-template-columns:minmax(255px,39%) minmax(0,1fr);gap:15px;align-items:start;margin-top:12px}
 #studioYt .trace{overflow:auto;max-height:74vh;padding:0 6px 0 0}
 #studioYt .entry{display:block;margin:0 0 7px;width:100%;padding:12px;line-height:1.45}
@@ -457,14 +499,22 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt .note:empty{display:none}
 @media(max-width:830px){
  #studioYt .pan{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
- #studioYt .pan label:last-child{grid-column:1/-1}
+ #studioYt .moreFilters .pan{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #studioYt .top .row{display:grid;grid-template-columns:auto 1fr 1fr;width:100%}
+ #studioYt .top button{text-align:center;padding:7px 5px;font-size:13px}
+ #studioYt .yt-controls{flex-direction:column}
+ #studioYt .yt-controls .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ #studioYt .yt-controls button{text-align:center;font-size:14px;padding:6px 4px}
+ #studioYt .systems{display:block}
+ #studioYt .systems li{display:block}
+ #studioYt .systems li::after{display:block;content:"↓";padding:0;line-height:1.3}
  #studioYt .nums{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
  #studioYt .split{display:block}#studioYt .trace,#studioYt .sheet{max-height:none;overflow:visible;padding-right:0}
  #studioYt .sheet{padding:13px}#studioYt .backBtn{display:block}
  #studioYt .split.open .trace,#studioYt .split:not(.open) .sheet{display:none}
  #studioYt .panbox{padding:12px}#studioYt .tick{width:100%}
  #studioYt :is(input,select){font-size:16px}
- #studioYt .entry{padding:10px}#studioYt .bar{align-items:stretch}
+ #studioYt .entry{padding:10px}#studioYt .yt-controls{align-items:stretch}
 }
 
 #studioYt #yt-outline{padding:0;border:0}
