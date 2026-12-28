@@ -102,11 +102,21 @@ def check_youtube(page, url, width):
                  'agent':['同じ注文番号で出荷票と回答を追う','訂正票を受付','AIが改訂番号を照合','班長に通知','担当が承認','出荷指示を更新','不一致は保留'],
                  'steps':['AIが変更を抽出','責任者が承認','倉庫が受領']}}
     pattern = '**/admin/analytics/?view=youtube&format=json'
-    page.route(pattern, lambda route: route.fulfill(json={'rows':[draft, dict(draft,id='TEST2',done=True)], 'history':[]}))
+    records = {'rows':[draft, dict(draft,id='TEST2',done=True), dict(draft,id='TEST3')], 'history':[]}
+
+    def record_request(route):
+        if route.request.method == 'POST':
+            change = route.request.post_data_json
+            assert change['id'] == 'TEST1' and change['done']
+            records['history'].append(dict(change, previous='00000000-0000-4000-8000-000000000001',
+                                           at='2026-12-28T00:00:00.000Z'))
+        route.fulfill(json=records)
+
+    page.route(pattern, record_request)
     try:
         assert page.goto(url + '/admin/analytics/?view=youtube').status == 200
         page.locator('[data-pick="TEST1"]').wait_for(state='visible')
-        assert page.locator('#yt-sums').inner_text().startswith('全 2本')
+        assert page.locator('#yt-sums').inner_text().startswith('全 3本')
         assert page.evaluate("""() => {
           const box = document.querySelector('.panbox').getBoundingClientRect();
           const buttons = document.querySelectorAll('.panbox button');
@@ -116,8 +126,18 @@ def check_youtube(page, url, width):
           }) && document.documentElement.scrollWidth <= innerWidth;
         }"""), width
         page.locator('[data-filter="kw"]').fill('倉庫 出荷台帳 改訂番号')
+        assert page.locator('#yt-size').inner_text() == '2本'
+        # 保存しても未収録の絞り込みを維持し、次の台本にはチェックを付けない。
+        page.locator('[data-pick="TEST1"]').click()
+        page.locator('#yt-shot').click()
+        page.locator('#yt-status').filter(has_text='TEST1 の1本を収録済み').wait_for()
+        assert page.locator('[data-tab="todo"]').get_attribute('aria-pressed') == 'true'
         assert page.locator('#yt-size').inner_text() == '1本'
+        assert page.locator('.entry.chosen').get_attribute('data-pick') == 'TEST3'
+        assert not page.locator('#yt-shot').is_checked()
+        assert len(records['history']) == 1
         page.locator('[data-tab="done"]').click()
+        assert set(page.locator('.entry').evaluate_all('xs=>xs.map(b=>b.dataset.pick)')) == {'TEST1', 'TEST2'}
         page.locator('[data-pick="TEST2"]').click()
         assert page.locator('.workflow p').inner_text() == draft['workflow']['problem']
         assert page.locator('.yt-guide li span').all_text_contents() == draft['workflow']['agent']
