@@ -148,7 +148,9 @@ export const studioScript = String.raw`(function youtubeStudio() {
       elem.setAttribute('aria-pressed',String(filters.state===elem.dataset.tab));
     }
     if (!list.some(t=>t.id===focus)) {
-      focus=list[0]?.id||'';
+      // 保存した台本が絞り込みから外れたら、同じ位置の次の台本を選ぶ。
+      const slot=focus?[...el('list').children].findIndex(b=>b.dataset.pick===focus):0;
+      focus=(list[slot]||list.at(-1))?.id||'';
       el('split').classList.remove('open');
     }
     limit=Math.max(limit,list.findIndex(t=>t.id===focus)+1);
@@ -241,7 +243,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
     const v=state(t),saved=totals(t);
     let view='<button type="button" id="yt-back" class="backBtn">一覧へ戻る</button>'+
       '<p class="head">'+esc(t.id+'　／　'+t.theme)+'</p><h2>'+esc(t.title)+'</h2>'+
-      '<div class="yt-controls"><label class="tick"><input type="checkbox" id="yt-shot" '+(v.done?'checked':'')+'>収録済み</label>'+
+      '<div class="yt-controls"><label class="tick"><input type="checkbox" id="yt-shot" '+(v.done?'checked':'')+ '>'+(v.done?'この台本は収録済み':'この1本を収録済みにする')+'</label>'+
       (v.done?'<label>撮影日 <input type="date" id="yt-filmed" max="'+today()+'" value="'+esc(v.recordedOn)+'"></label>':'')+
       '<span class="note">'+esc(v.at?dayText(v.at)+' 更新':t.done?'文字起こしを確認済み':'チェックすると撮影日も保存')+'</span></div>';
     if (t.watch && /^https:\/\/youtu\.be\/[\w-]{11}$/.test(t.watch))view+='<p class="links"><a target="_blank" rel="noreferrer" href="'+esc(t.watch)+'">YouTubeで開く ↗</a></p>';
@@ -279,12 +281,18 @@ export const studioScript = String.raw`(function youtubeStudio() {
     el('detail').scrollTop=0;
     for (const h of root.querySelectorAll('[data-calc]')) calculation(h);
   }
+  function syncSelection() {
+    if (local && history.replaceState && location.hash.slice(1)!==focus) {
+      history.replaceState(null,'','#'+focus);
+    }
+  }
   function paint() {
     refreshInfo();renderList();
     if (focus)showPlan(activePlan());else el('detail').innerHTML='';
   }
   function filterChanged() {
     focus=''; limit=35;el('list').scrollTop=0;paint();
+    if (local && location.hash) syncSelection();
   }
   function fromBackup(value) {
     if (Array.isArray(value)) return {rows:value,history:[]};
@@ -309,9 +317,9 @@ export const studioScript = String.raw`(function youtubeStudio() {
       data.history.unshift({...delta,previous:crypto.randomUUID(),at:new Date().toISOString()});
       store(data);
     }else setData(await remote(delta));
-    if (filters.state!=='all')filters.state=done?'done':'todo';
-    msg(t.id+' を'+(done?'収録済み':'未収録')+'として保存しました。'+(done?' 「収録済み」から開けます。':''));
+    msg(t.id+' の1本を'+(done?'収録済み':'未収録')+'として保存しました。');
     paint();
+    syncSelection();
     el('list').querySelector('.chosen')?.scrollIntoView({block:'nearest'});
   }
   async function runAction(job) {
@@ -440,7 +448,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
     el('split').classList.add('open');
     el('list').querySelectorAll('.entry').forEach(b=>b.classList.toggle('chosen',b.dataset.pick===focus));
     showPlan(activePlan());
-    if (local && history.replaceState) history.replaceState(null,'','#'+focus);
+    syncSelection();
     if(matchMedia('(max-width:830px)').matches)el('detail').scrollIntoView({block:'start'});
   }
   if (local) window.addEventListener('hashchange',()=>runAction(init));
@@ -504,6 +512,7 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt .sheet,#studioYt .panbox{background:white;border:1px solid var(--edge);padding:18px;border-radius:12px;margin:0}
 #studioYt .sheet{max-height:74vh;overflow:auto;scrollbar-gutter:stable}
 #studioYt .tick{display:flex;padding:11px 14px;align-items:center;gap:9px;background:#edf7f2;border:1px solid #b4dacf;border-radius:9px;font-weight:700;cursor:pointer}
+#studioYt .tick:not(:has(:checked)){background:#fff;border-color:#bdcecd}
 #studioYt .tick input{height:21px;width:21px;accent-color:#006253;margin:0;min-height:0;cursor:pointer}
 #studioYt .sheet>div+div{margin-top:12px}
 #studioYt .tip{border-left:4px solid #ce8823;background:#fff6dd;padding:12px 16px;border-radius:4px;font-size:14px;margin:8px 0}
