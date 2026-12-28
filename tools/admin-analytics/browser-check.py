@@ -1,5 +1,6 @@
 """合成集計と署名付きテスト鍵を使い、管理画面のページ切替・狭い幅・認証を実ブラウザーで確認する。"""
 import argparse
+import json
 from contextlib import suppress
 import os
 import signal
@@ -226,10 +227,46 @@ def check_youtube(page, url, width):
         page.unroute(pattern)
 
 
+def check_youtube_bundle(browser, node, bundle):
+    # 元のモジュールの検査では、Wrangler が埋め込み関数に足す外部参照を検出できない。
+    # 配信ファイルはそのままに、検査プロセス内だけで画面生成処理を起動する。
+    render = """
+init_youtube_page();
+const pageResult = await youtubePage(new Request('https://site.test/admin/analytics/?view=youtube'), null, false);
+const htmlResult = [await pageResult.text(), pageResult.headers.get('Content-Security-Policy')];
+(await import('node:fs')).writeFileSync(1, JSON.stringify(htmlResult));
+"""
+    html, csp = json.loads(subprocess.check_output(
+        [node, '--input-type=module'], input=bundle.read_text(encoding='utf-8') + '\n' + render, text=True))
+    page = browser.new_page()
+    errors, requests = [], []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+
+    def serve(route):
+        if route.request.resource_type == 'document':
+            return route.fulfill(body=html, content_type='text/html; charset=utf-8',
+                                 headers={'Content-Security-Policy': csp})
+        if route.request.url == 'https://site.test/admin/analytics/?view=youtube&format=json':
+            requests.append(route.request.method)
+            return route.fulfill(json={'rows': [{'id':'Q06', 'title':'テスト', 'industry':[],
+                                                'done':False, 'script':'台本'}], 'history':[]})
+        route.abort()
+
+    try:
+        page.route('**/*', serve)
+        page.goto('https://site.test/admin/analytics/?view=youtube', wait_until='networkidle')
+        assert not errors, errors
+        assert requests == ['GET'], requests
+        assert page.locator('[data-pick="Q06"]').is_visible()
+    finally:
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node', default='node')
     parser.add_argument('--chrome')
+    parser.add_argument('--pages-bundle', type=Path)
     args = parser.parse_args()
     # nodeが版管理の起動役のときは本体が孫プロセスになる。組ごと止め、検査後にサーバーを残さない。
     server = subprocess.Popen([args.node, str(Path(__file__).with_name('browser-fixture.mjs'))], stdout=subprocess.PIPE, text=True,
@@ -241,6 +278,8 @@ def main():
         with sync_playwright() as engine:
             browser = engine.chromium.launch(executable_path=args.chrome) if args.chrome else engine.chromium.launch()
             try:
+                if args.pages_bundle:
+                    check_youtube_bundle(browser, args.node, args.pages_bundle)
                 for width in (375, 768, 1280, 1600):
                     context = browser.new_context(viewport={'width': width, 'height': 900})
                     page = context.new_page()
