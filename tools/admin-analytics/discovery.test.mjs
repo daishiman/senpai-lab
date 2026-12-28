@@ -567,6 +567,10 @@ test('重点検索語をページ間で合算し、クリックなしと実績�
   const html = () => page(input, 'search');
   assert.match(part(html(), 'search-summary'), /href="#search-keywords"/);
   const report = () => part(html(), 'search-keywords');
+  assert.doesNotMatch(report(), /地域の検索語と案内先/);
+  input.insights.regional_routes = [{ query: '神戸 AI 業務改善', role: '想定外', primary: '/', path: '/services/',
+    impressions: 7, clicks: 0, position: 5, days: 3 }];
+  assert.match(report(), /地域の検索語と案内先[^]*?神戸 AI 業務改善[^]*?想定外[^]*?5位/);
   assert.match(report(), /クリックあり 1件、表示のみ 1件、表示未確認 2件/);
   assert.match(report(), /地域名別の検索実績[\s\S]*?明石<\/th>[\s\S]*?>9<[^]*?>2</);
   assert.match(report(), /明石 ＡＩ 業務効率化[\s\S]*?>9<[^]*?>2<[^]*?サービス一覧/);
@@ -579,6 +583,6 @@ test('重点検索語をページ間で合算し、クリックなしと実績�
   terms.missing = Array.from({ length: 7 }, (_, i) => '2026-12-' + (12 + i));
   terms.collection = { excluded_days: terms.missing };
   assert.match(report(), /集計待ち[\s\S]*2026-12-26より前の7日分を除外/);
-  assert.doesNotMatch(report(), /表示未確認 4件|>0<\/td>/);
+  assert.doesNotMatch(report(), /地域の検索語と案内先|表示未確認 4件|>0<\/td>/);
   assert.doesNotMatch(part(html(), 'search-queries'), /未取得日 2026/);
 });

@@ -886,16 +886,16 @@ const curatedFaqGroups = {
       {
         id: "readings-start",
         question: "AI業務効率化について最初にどの記事を読めばよいですか？",
-        answer: "具体例を知りたい方は『業務効率化の具体例』をご覧ください。どの作業から試すか迷う方は『最初の仕事の選び方』が適しています。",
+        answer: "部署ごとの使い方を知りたい方は「企業のAI業務効率化・自動化の具体例」を、最初に何を頼むか迷っている方は「企業のAI導入・業務効率化の相談」をご覧ください。",
         references: [],
         relatedLinks: [
           {
             href: "/articles/ai-business-efficiency-examples/",
-            label: "業務効率化の具体例"
+            label: "企業のAI業務効率化・自動化の具体例"
           },
           {
             href: "/articles/find-the-first-task/",
-            label: "最初の仕事の選び方"
+            label: "企業のAI導入・業務効率化の相談"
           }
         ]
       },

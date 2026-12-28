@@ -6,15 +6,14 @@ import re
 from hashlib import sha256
 from urllib.parse import urlsplit
 
-from official_signals import normalized
+from official_signals import REGION_NAMES, REGIONS, normalized
 from knowledge import ROOT, daily_report
 from operating_schedule import SCREEN_SEARCH_STOP
 from search_rounds import (BROWSER_PROVIDERS, FOCUSED_WEB_IDS, RANKING_GOALS, TROUBLE_WEB_IDS,
                            observations, official, web_catalog)
 
-REGIONS = ('明石', '兵庫', '神戸', '加古川', '姫路')
-# 県・市をつけたものも保存した原文のまま表示する。
-PREFIX = re.compile(r'^(明石市?|兵庫県?|神戸市?|加古川市?|姫路市?)\s+(.+)$')
+# 公式集計と同じ地域の表記を認識し、元の検索語を保つ。
+PREFIX = re.compile(r'^(' + '|'.join(name + '?' for name in REGION_NAMES.values()) + r')\s+(.+)$')
 PROVIDERS = (*BROWSER_PROVIDERS, 'copilot-web')
 
 
@@ -44,7 +43,7 @@ def comparison_catalog():
         row = catalog[key]
         subject = PREFIX.fullmatch(row['検索語'])[2]
         for region in REGIONS:
-            area = '兵庫県' if region == '兵庫' else region + '市'
+            area = REGION_NAMES[region]
             for place in (region, area) if normalized(subject) in spelled else (region,):
                 term = f'{place} {subject}'
                 if normalized(term) not in known:

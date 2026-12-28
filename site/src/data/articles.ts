@@ -147,6 +147,7 @@ const baseArticles: Article[] = [
     relatedLinks: [
       { href: '/works/practice/#minutes-adoption', label: '企業の議事録作成支援の実績' },
       { href: '/works/practice/#dispatch-sheet-digitization', label: '運送会社の配車表データ化の事例' },
+      { href: '/services/workflows/', label: '問い合わせの返信案を人が確認してから送る仕組み' },
       { href: '/services/ai-adoption/', label: '既存のAI・ツールを活用するAI導入・業務改善支援' },
       { href: '/services/training/', label: '法人向けAI研修・使い方相談' },
       { href: '/works/akashi-ai-lab/', label: '明石AIラボのAI勉強会' },
@@ -246,6 +247,8 @@ const baseArticles: Article[] = [
     ],
     references: ['akashi-workshop', 'akashi-event', 'youtube-event-recap', 'youtube-training', 'youtube-method', 'note-ai-listening', 'x-discovery'],
     relatedLinks: [
+      { href: '/works/practice/#minutes-adoption', label: '企業の議事録作成支援の実績' },
+      { href: '/works/practice/#dispatch-sheet-digitization', label: '運送会社の配車表データ化の事例' },
       { href: '/works/akashi-ai-lab/', label: '明石AIラボの勉強会・質問会' },
       { href: hyogoAiPath, label: `${hyogoAiLabel}の交流会・参加案内` },
       { href: '/services/training/', label: '法人向けAI研修の内容を見る' },
@@ -547,7 +550,7 @@ const baseArticles: Article[] = [
   {
     slug: 'review-an-ai-workflow',
     draftedOn: '2026-12-17',
-    revisedOn: '2026-12-27',
+    revisedOn: '2026-12-28',
     topic: 'AIの精度改善・業務自動化',
     service: 'workflows',
     title: '業務で使うAIの精度を上げる方法｜プロンプト・ナレッジ・検証',
@@ -560,6 +563,7 @@ const baseArticles: Article[] = [
         references: ['youtube-workflow', 'youtube-quality-criteria'],
         paragraphs: [
           'AIの回答精度を高めるには、何を正しいと判断するかを決め、必要な情報を渡し、出てきた結果を実際の業務に照らして確かめ、問題が起きた原因を改善することが大切です。',
+          '例えば、AIが作った議事録で、担当者は合っていても、まだ相談中の期限が決定事項として書かれていたらどうでしょうか。元の会議記録と見比べて、確定した期限と相談中の候補日を区別できているかを確かめます。',
           '以前は手順を細かく指定していました。今は背景、目的、目標、完了条件を伝える形も使っています。例えば議事録なら、決定事項・担当者・期限が元の会議記録と一致し、未確定の内容を区別できるかを担当者と決めます。連絡や予定登録も含む仕事なら、いつ始め、どこまで進めば完了かも確かめます。',
         ],
         points: ['事実の正しさと抜け漏れ。', '依頼した書式・表現・目的との一致。', '次の作業に進める状態か、必要な確認が残っていないか。'],

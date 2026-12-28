@@ -642,6 +642,17 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertFalse(saved['checks']['source_alignment'])
         self.assert_no_publish()
 
+    def test_disagreement_is_distinct_from_unavailable_review(self):
+        self.approve_draft()
+        self.second_review = {**self.review, 'passed': False, 'reason': '支援期間を再確認'}
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertTrue(self.assert_status('pending')['review_disagreement'])
+        self.assert_no_publish()
+        self.second.side_effect = weekly.AIReviewUnavailable('利用枠不足')
+        self.assertEqual(self.run_weekly(), 0)
+        self.assertNotIn('review_disagreement', self.assert_status('pending'))
+        self.assert_no_publish()
+
     def test_a_missing_or_malformed_opinion_is_not_a_conclusion(self):
         self.approve_draft()
         self.second.side_effect = weekly.AIReviewUnavailable('利用枠不足')

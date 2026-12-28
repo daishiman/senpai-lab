@@ -177,6 +177,27 @@ class InsightsTest(unittest.TestCase):
         self.assertEqual(empty['channels'], [])
         self.assertEqual(empty['search']['overall']['days'], 0)
 
+    def test_preview_is_not_published_and_expires_on_a_new_status(self):
+        week = '2026-12-27'
+        directory = self.history / 'readings' / week
+        status = {'status': 'pending', 'recorded_at': 't1', 'prepared': True, 'candidates': 27, 'missing': 0,
+                  'detail': '一次情報の照合完了・候補27件、Xの主張3件、取得未確認0件。本人ヒアリング・公開範囲の確認待ち。'}
+        write(directory / 'status.json', status)
+        history = lambda: insights.reading_history(self.history, self.root)[0]
+        self.assertIn('27件確認しました', history()['detail'])
+        self.assertNotIn('取得未確認', history()['detail'])
+        write(directory / 'local-preview.json', {'status_at': 't1', 'title': 'Excelで困っていること'})
+        # 同じ週の記事が公開済みでも、確認中の原稿に旧版のリンクを紐づけない。
+        write(self.root / 'site/src/data/weekly-readings.json',
+              [{'weekEnd': week, 'title': '以前の題名', 'slug': 'previous'}])
+        row = history()
+        self.assertTrue(row['localPreview'])
+        self.assertIsNone(row['slug'])
+        self.assertIn('Excel', self.candidates(readings=[row], owner_weeks={week})['article-resume']['why'])
+        write(directory / 'status.json', {**status, 'recorded_at': 't2'})
+        self.assertNotIn('localPreview', history())
+        self.assertEqual(history()['slug'], 'previous')
+
     def test_reading_history_uses_the_publication_record_of_the_reviewed_version(self):
         reviewed = {'interview_id': 'a' * 64, 'interview_version': 'v2', 'output_version': 'o2'}
         path = self.history / 'releases' / '2026-12-27.json'
@@ -387,13 +408,38 @@ class InsightsTest(unittest.TestCase):
         self.assertNotIn('2026-12-29', insights.form_journey_candidate(info, END)['how'])
 
     def test_form_journey_produces_observation_or_action_only_from_collected_data(self):
-        def candidates(days, via):
-            current = ga({}, form_referral_days=days, form_via_contact_clicks=via,
+        def candidates(days, via, full=None):
+            current = ga({}, form_referral_days=days, form_referral_full_days=full, form_via_contact_clicks=via,
                          events={'/services/ / contact_guide_click': 6})
+            if full is None:
+                current.pop('form_referral_full_days')
             return self.candidates(analysis={'scopes': {'ga4': scope(current, ga({}))}, 'traffic': []})
-        self.assertIn('form-journey-observe', candidates(1, 0))
-        self.assertIn('form-journey-review', candidates(7, 2))
-        self.assertNotIn('form-journey-review', candidates(7, 6))
+        self.assertIn('form-journey-observe', candidates(1, 0, 0))
+        self.assertIn('form-journey-observe', candidates(7, 2, 6))
+        self.assertIn('form-journey-review', candidates(7, 2, 7))
+        self.assertNotIn('form-journey-review', candidates(7, 6, 7))
+        legacy = candidates(7, 2)
+        self.assertNotIn('form-journey-review', legacy)
+        self.assertIn('再集計', legacy['form-journey-observe']['how'])
+
+    def test_reading_wait_matches_only_the_current_pending_week(self):
+        week = '2026-12-27'
+        def instruction(weeks, state='pending'):
+            readings = [{'weekEnd': week, 'status': state, 'detail': '候補27件'}]
+            return self.candidates(readings=readings, owner_weeks=weeks)['article-resume']['how']
+        self.assertIn('記事に載せてよい経験', instruction({week}))
+        self.assertIn('ai_enabled', instruction({'2026-12-24'}))
+        self.assertIn('ai_enabled', instruction({week}, 'failed'))
+        recent = [{'weekEnd': week, 'status': 'pending', 'detail': '取得未確認0件'},
+                  {'weekEnd': '2026-12-24', 'status': 'pending', 'reviewWaiting': True}]
+        guidance = self.candidates(readings=recent, owner_weeks={week})['article-resume']['how']
+        self.assertIn('記事に載せてよい経験', guidance)
+        self.assertIn('2026-12-24', guidance)
+        self.assertIn('修正後の全文', guidance)
+        self.assertNotIn('判断が分かれ', guidance)
+        recent[1]['reviewDisagreement'] = True
+        guidance = self.candidates(readings=recent, owner_weeks={week})['article-resume']['how']
+        self.assertIn('判断が分かれ', guidance)
 
     def test_unverified_publication_is_not_a_measured_regression(self):
         items = self.candidates(improvements=[{

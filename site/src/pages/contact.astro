@@ -14,7 +14,7 @@ import { operationSummary, servicesInDisplayOrder, site } from '../lib/site-data
 
 const description = '初回相談は無料です。受信時に返信案を用意し、担当者の承認後に自動で返信したい、導入したAIが職場で使われないなど、お困りの仕事を一つお聞かせください。既存ツールの設定や手順の見直し、独自システム・アプリの開発、実務に合わせたAIの使い方相談・研修をご案内します。'
 const { formUrl, preparation } = site.contact
-const intro = '仕事やAI活用で気になっていることをお聞かせください。' + (formUrl ? 'Googleフォームからご相談ください。' : '')
+const intro = '「日報を何度も入力している」など、時間のかかる仕事を一つ教えてください。今のツールでできることや、開発が必要な場合の費用の目安をご案内します。' + (formUrl ? 'Googleフォームからご相談ください。' : '')
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
 const consultationSteps = [
   { title: '相談内容を送る', description: '困っている仕事と現在の流れをお聞かせください。' },

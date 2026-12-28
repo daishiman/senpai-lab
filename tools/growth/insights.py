@@ -18,6 +18,7 @@ import sys
 
 from knowledge import HISTORY, ROOT, form_tracking_start, save
 from monitor_common import JST, due_time, read_json
+import article_queue
 import daily_top_pages
 from daily_top_pages import EDITORIAL, REREVIEW
 import search_memory
@@ -245,11 +246,23 @@ def reading_history(history, root=ROOT, limit=None):
     for file in sorted((history / 'readings').glob('????-??-??/status.json'), reverse=True)[:limit]:
         status = read_json(file, {}) or {}
         week = file.parent.name
-        record = published.get(week, {})
+        preview = article_queue.current_preview(file.parent, status)
+        # 旧版の公開URLや根拠を、確認中の原稿に混ぜない。
+        record = preview or published.get(week, {})
         signals = read_json(file.parent / 'signals.json', []) or []
         publication_state = reading_publication(history, week, status)
-        result.append({'weekEnd': week, 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
+        detail = status.get('detail', '')
+        if preview:
+            detail = '原稿を用意しました。公開前に、内容をご確認ください。'
+        elif status.get('prepared') and 'candidates' in status and detail.startswith('一次情報の照合完了・候補'):
+            detail = article_queue.preparation_message(status['candidates'], status.get('missing', 0),
+                                                       ask_owner='本人ヒアリング' in detail)
+        result.append({'weekEnd': week, 'status': status.get('status', 'pending'), 'detail': detail,
+                       **({'candidates': status['candidates']} if status.get('prepared') and 'candidates' in status else {}),
+                       **({'reviewWaiting': True, 'reviewDisagreement': status.get('review_disagreement') is True}
+                          if status.get('pending_reason') == open_items.AI_WAIT else {}),
                        'title': record.get('title'), 'slug': record.get('slug'),
+                       **({'localPreview': True} if preview else {}),
                        'coreMessage': status.get('coreMessage') or record.get('coreMessage'),
                        'sources': len(status.get('sources', record.get('sources', []))),
                        'checks': status.get('checks', {}), 'signals': signals[:7],
@@ -695,7 +708,14 @@ def form_journey_candidate(analysis, end):
     if 'form_referral_days' not in journey:
         return None
     observed_days = journey['form_referral_days']
-    full_days = journey.get('form_referral_full_days', observed_days)
+    full_days = journey.get('form_referral_full_days')
+    if full_days is None and observed_days:
+        return item('form-journey-observe', 'measurement', 'Googleフォームの終日計測を確認する',
+                    f'誘導元を取得した{observed_days}日について、丸一日分の記録か確認できません。',
+                    '設置日を除いた日別記録から終日取得の日数を再集計します。確認できるまで件数の比較を保留します。',
+                    '終日取得を確認できた日数', [f'GA4誘導元 {observed_days}/7日取得'],
+                    impact=1, confidence=1, urgency=0.7, effort='small', automation='manual')
+    full_days = full_days or 0
     form_clicks = journey.get('form_via_contact_clicks')
     guide_clicks = {name.split(' / ')[0]: count for name, count in journey.get('events', {}).items()
                     if name.endswith(' / contact_guide_click')}
@@ -725,7 +745,7 @@ def collection_due(now):
     return {'ga4': ran.date() - timedelta(days=1), 'search': search}
 
 
-def candidates(analysis, acquisition_data, targets, readings, improvements, status, end, due=None):
+def candidates(analysis, acquisition_data, targets, readings, improvements, status, end, due=None, *, owner_weeks=()):
     """観測データだけから施策候補を作る。各候補は impact・confidence・urgency を 0〜1 で持つ。
 
     検索・相談導線・AI検索の改善候補は improvement_targets の結果（targets）をそのまま使う。
@@ -810,7 +830,7 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         seconds = page.get('seconds_per_view')
         if page.get('views', 0) >= 30 and seconds is not None and seconds < 15:
             result.append(item(ident('engage', page['path']), 'content', f'{page["path"]} の冒頭で要点を示す',
-                               f'閲覧{page["views"]:g}回・平均{seconds:.0f}秒で、本文まで読まれていない可能性があります。',
+                               f'閲覧{page["views"]:g}回、1回あたりの平均アクティブ時間は{seconds:.0f}秒です。本文の表示回数と、20秒以上表示された回数も確かめます。',
                                '最初の画面で「誰の・どんな判断に役立つか」を一文で示し、本文の節見出しを要点の順に並べます。',
                                '平均アクティブ時間・本文の20秒以上閲覧', [f'閲覧 {page["views"]:g}回'],
                                impact=min(1.0, page['views'] / 300), confidence=0.5, urgency=0.4, effort='medium', automation='manual'))
@@ -838,12 +858,28 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
     recent = readings[:2]
     if recent and all(item_['status'] != 'updated' for item_ in recent):
         gate = not (status['ai_enabled'] and status['auto_reload_off_confirmed'])
-        result.append(item('article-resume', 'article', '記事の更新条件を確認する',
-                           f'直近{len(recent)}回の記事更新が見送りまたは未完了です（{plain(recent[0]["detail"], 60)}）。',
-                           '`~/.senpai-lab/weekly-readings.json` で ai_enabled と auto_reload_off_confirmed を確認します。' if gate else
-                           '取得できなかった一次情報と独立評価の理由を確認し、次の編集予定日に根拠のある題材を検討します。',
+        needs_owner = recent[0]['status'] == 'pending' and recent[0].get('weekEnd') in owner_weeks
+        title = '記事の更新条件を確認する'
+        reason = f'直近{len(recent)}回の記事更新が見送りまたは未完了です（{plain(recent[0]["detail"], 60)}）。'
+        if recent[0].get('localPreview'):
+            title = '週次記事の原稿を読む'
+            reason = f'「{recent[0]["title"]}」の原稿ができました。'
+            step = 'お手元のプレビューをお読みください。ご自身の経験と違うところや、伏せたいことがあれば教えてください。'
+        elif needs_owner:
+            title = '記事に載せる内容を確認する'
+            reason = '記事に使えるご自身の経験を伺っています。'
+            step = '誰に何を伝えたいですか？ 記事に載せてよい経験と、伏せたいことも教えてください。'
+            if len(recent) > 1 and recent[1].get('reviewWaiting') and recent[1]['status'] == 'pending':
+                state = 'Claude CodeとCodexの判断が分かれました' if recent[1].get('reviewDisagreement') else '原稿のチェックがまだ終わっていません'
+                step += f'前回（{recent[1]["weekEnd"]}）は{state}。承認済みの原稿に手を入れたら、公開前に修正後の全文をお見せします。'
+        elif gate:
+            step = '`~/.senpai-lab/weekly-readings.json` で ai_enabled と auto_reload_off_confirmed を確認します。'
+        else:
+            step = '最新の編集記録で、情報の取得、原稿の作成、独立評価のどこで止まったかを確認し、その工程から再開します。'
+        result.append(item('article-resume', 'article', title, reason,
+                           step,
                            '根拠を確認した読みものの更新', [f'最新 {recent[0]["weekEnd"]} {recent[0]["status"]}'],
-                           impact=0.6, confidence=0.9, urgency=0.6, effort='small', automation='manual' if gate else 'semi'))
+                           impact=0.6, confidence=0.9, urgency=0.6, effort='small', automation='manual' if gate and not needs_owner else 'semi'))
     return result
 
 
@@ -1163,7 +1199,9 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     # 自動改善（improve.run）と同じ関数で改善候補を作る。
     targets = improvement_targets(analysis.get('opportunities', []), decided_signals(history, day), improvements, day,
                                   unpublished=unpublished_paths(history), asked=open_items.owner_changes(history))
-    candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end, collection_due(datetime.now(JST)))
+    owner_weeks = {row['target'] for row in interviews if row['kind'] == 'weekly-article'}
+    candidate_rows = candidates(analysis, acquisition_data, targets, readings, improvements, status, end,
+                                collection_due(datetime.now(JST)), owner_weeks=owner_weeks)
     candidate_rows.extend(visitor_candidates(profile, configured))
     operator_actions = operator_action_history(history, limit=None)
     if regional_reach := regional_reach_candidate(operator_actions):
@@ -1248,6 +1286,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
     memory = search_memory.collect(history, origin, day, end, root, improvements)
     memory['pages'] = search_memory.coverage(history, origin, day, index)
     result['search_memory'] = memory
+    # 記録の対象は地域の登録語のみ。AIの原稿作成用データとは分ける。
+    result['regional_routes'] = official_signals.latest(history, day).get('regional_routes', [])
     return persist(history, end, origin, result)
 
 
@@ -1343,6 +1383,11 @@ def markdown(insights):
         lines.append(f'- {message["weekEnd"]}　{message["text"]}')
     if not insights['essence']['core_messages']:
         lines.append('週次記事の本質メッセージはまだ記録されていません。')
+    if routes := insights.get('regional_routes'):
+        lines.extend(['', '## 地域の検索語でどのページが表示されたか', ''])
+        for route in routes:
+            lines.append(f"- {plain(route['query'], 70)}　{route['role']} {route['path']}（想定した案内先 {route['primary'] or '複数あり'}）"
+                         f"　表示{route['impressions']:g}回、クリック{route['clicks']:g}回、平均{route['position']:g}位、{route['days']}日分")
     if memory := insights.get('search_memory'):
         lines.extend(search_memory.report(memory))
     return '\n'.join(lines) + '\n'

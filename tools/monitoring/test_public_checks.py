@@ -110,6 +110,23 @@ class PublicChecksTest(unittest.TestCase):
         with patch('public_checks.fetch', side_effect=lambda url: (b'wrong', 'text/plain', []) if url.endswith('sitemap.xml') else self.respond(url)):
             self.assertEqual(checks.public_check(self.origin, False, self.config)[0].status, 'fail')
 
+    @patch("public_checks.required_routes", return_value=routes)
+    def test_optional_support_amount_and_terms_are_checked(self, _):
+        support = SITE["operationSupport"]
+        config = {**self.config, "services": [{"slug": "example"}], "operationSupport": support}
+        for amount, extra, expected in (
+            (support["amount"], support["extra"], "ok"),
+            (support["amount"] + 1, support["extra"], "fail"),
+            (support["amount"], "", "fail"),
+        ):
+            contact = self.html("/contact/", f"<main>{amount:,}円。{extra}</main>")
+            with self.subTest(amount=amount, extra=extra), patch("public_checks.fetch", side_effect=lambda url:
+                    (contact, "text/html", []) if url == self.origin + "/contact/" else self.respond(url)):
+                result, _ = checks.public_check(self.origin, True, config)
+                self.assertEqual(result.status, expected, result.detail)
+                if expected == "fail":
+                    self.assertIn("/contact/", result.detail)
+
     def test_first_home_failure_and_live_failure_are_distinct(self):
         response = self.html("/", '<meta name="robots" content="max-snippet: 0">'), "text/html", []
         with patch("public_checks.fetch", return_value=response):
