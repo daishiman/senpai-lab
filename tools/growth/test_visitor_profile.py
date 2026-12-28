@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 
 from insights import visitor_candidates
@@ -97,12 +98,45 @@ class VisitorCollectionTest(unittest.TestCase):
         for invalid in (None, [], ['x'], [[['Chrome']]], [[[], [3, 1]]], [[[9], [3, 1]]], [[['Chrome'], [3, 4]]]):
             with self.subTest(invalid=invalid):
                 self.assertEqual(ga_rows(ga_report('browsers', invalid), 'browsers'), ('unavailable', []))
-        for hour in ('24', '9', 'bad'):
-            self.assertEqual(ga_rows(ga_report('hours', [[[hour], [3]]]), 'hours'), ('unavailable', []))
-        self.assertEqual(ga_rows(ga_report('hours', [[['12'], [3, 1]]]), 'hours'), ('unavailable', []))
         rows = [[['12'], [0]]]
         self.assertEqual(ga_rows(ga_report('hours', rows), 'hours'), ('ok', rows))
         self.assertEqual(ga_rows(ga_report('hours', rows, latest_status='unavailable'), 'hours'), ('retained', rows))
+
+    def test_hour_collection_and_archives_merge_padded_and_unpadded_hours(self):
+        raw = [[[str(hour)], [1]] for hour in range(24)]
+        raw.extend([[['03'], [2]], [['00'], [1]]])
+        expected = [[[f'{hour:02}'], [1]] for hour in range(24)]
+        expected[0] = [['00'], [2]]
+        expected[3] = [['03'], [3]]
+        result = collect_ga_profile(lambda dims, *args, **opts: raw if dims == ['hour'] else [], [])
+        self.assertEqual(result['hours'], {'status': 'ok', 'rows': expected})
+        archived = ga_report('hours', raw, latest_status='limited')
+        self.assertEqual(ga_rows(archived, 'hours'), ('retained', expected))
+        self.assertEqual(raw[3], [['3'], [1]])
+        self.assertEqual(len(raw), 26)
+
+    def test_bad_hour_rejects_only_that_breakdown_and_preserves_previous_measurement(self):
+        old = {'status': 'ok', 'rows': [[['3'], [7]]]}
+
+        def report(dims, *args, **opts):
+            return rows if dims == ['hour'] else [[['x'] * len(dims), [2, 1]]]
+
+        for value in ('24', '99', '', ' ', ' 3', '3 ', '+3', '-1', '３', '3.0', '003', 'bad', 3, None):
+            with self.subTest(hour=value):
+                rows = [[['12'], [1]], [[value], [3]]]
+                result = collect_ga_profile(report, [])
+                self.assertEqual(result['hours']['status'], 'invalid')
+                self.assertEqual(result['hours']['rows'], [])
+                self.assertEqual(result['browsers']['status'], 'ok')
+                self.assertEqual(ga_rows(ga_report('hours', rows), 'hours'), ('invalid', []))
+                saved = retain_measurement(old, result['hours'])
+                self.assertEqual(ga_rows({'visitor_profile': {'hours': saved}}, 'hours'), ('retained', [[['03'], [7]]]))
+        for row in (['3', [1]], [['12'], [3, 1]], [['1'], [-1]], [['2'], [True]],
+                    [['3'], [float('nan')]], [['4'], [float('inf')]]):
+            with self.subTest(row=row):
+                rows = [row]
+                self.assertEqual(collect_ga_profile(report, [])['hours'], {'status': 'invalid', 'rows': []})
+                self.assertEqual(ga_rows(ga_report('hours', rows), 'hours'), ('invalid', []))
 
     def test_search_row_read_filters_scopes_and_rejects_bad_rows(self):
         name = 'country_device_queries'
@@ -136,7 +170,8 @@ class VisitorCollectionTest(unittest.TestCase):
                  (END, {})]
         metrics = ('sessions', 'engaged_sessions')
         result = summarize_rows(daily, 'browsers', ga_rows, metrics)
-        self.assertEqual(result['days'], {'ok': 3, 'retained': 1, 'no_rows': 1, 'limited': 1, 'unavailable': 2, 'missing': 1})
+        self.assertEqual(result['days'], {'ok': 3, 'retained': 1, 'no_rows': 1, 'limited': 1, 'unavailable': 2,
+                                          'missing': 1, 'excluded': 0, 'invalid': 0})
         self.assertEqual(result['total'], 103)
         self.assertEqual(result['row_count'], 102)
         self.assertEqual(len(result['rows']), 100)
@@ -195,6 +230,68 @@ class VisitorProfileTest(unittest.TestCase):
             self.assertEqual(period['search']['country_devices']['total'], total*12)
             self.assertEqual(period['ga']['landings']['days']['missing'], days-total)
             self.assertEqual(period['ga']['browsers']['days']['missing'], days)
+
+    def test_comparison_windows_count_each_day_once_across_all_reports(self):
+        ga_end = date(2026, 12, 27)
+        search_end = date(2026, 12, 25)
+        for offset in range(7):
+            day = ga_end - timedelta(days=offset)
+            hour = '3' if offset in (1, 2, 3) else '03'
+            data = ga_report('hours', [[[hour], [1]], [['12'], [2]]])
+            if offset == 0:
+                data['visitor_profile']['hours']['latest_status'] = 'unavailable'
+            data['visitor_profile']['quality_channels'] = {'status': 'ok', 'rows': [[['Direct'], [3, 1, 2, 1, 4, 10]]]}
+            data['visitor_profile']['regions'] = {'status': 'ok', 'rows': [[['Japan', 'Hyogo'], [3, 1]]]}
+            data['visitor_profile']['landings'] = {'status': 'ok', 'rows': [[['/services/'], [3, 1]]]}
+            self.save(day, 'ga4', data)
+            self.save(search_end - timedelta(days=offset), 'overall', {'extended': [
+                search_report('country_devices', [{'keys': ['jpn', 'MOBILE'], 'impressions': 8, 'clicks': 1}])]})
+
+        with patch('measurement_policy.ga4_comparison_start', return_value=date(2026, 12, 23)), \
+             patch('measurement_policy.search_comparison_start', return_value=date(2026, 12, 26)):
+            periods = build_profile(self.history, ORIGIN, ga_end, search_end)['periods']
+        for length in (7, 28):
+            period = periods[str(length)]
+            self.assertEqual(period['ga_comparison_start'], '2026-12-23')
+            self.assertEqual(period['search_comparison_start'], '2026-12-26')
+            for source in ('ga', 'search', 'quality'):
+                for name, report in period[source].items():
+                    counts = report['days']
+                    self.assertEqual(counts['excluded'], length if source == 'search' else length - 5, name)
+                    self.assertEqual(counts['missing'], 0 if source == 'search' or counts['ok'] else 5, name)
+                    self.assertEqual(sum(counts.values()) - counts['retained'], length, name)
+            self.assertEqual(period['quality']['quality_channels']['days']['ok'], 5)
+            self.assertEqual(period['ga']['regions']['total'], 15)
+            self.assertEqual(period['ga']['landings']['total'], 15)
+            self.assertEqual(period['search']['country_devices']['total'], 0)
+            hours = period['ga']['hours']
+            self.assertEqual((hours['days']['ok'], hours['days']['retained']), (5, 1))
+            self.assertEqual(hours['rows'], [{'keys': ['12'], 'sessions': 10}, {'keys': ['03'], 'sessions': 5}])
+            weekdays = period['timing']['weekdays']
+            self.assertEqual(sum(row['days'] for row in weekdays), 5)
+            self.assertEqual(sum(sum(row['slots']) for row in weekdays), hours['total'])
+
+    def test_partial_window_separates_missing_invalid_and_failed_days(self):
+        for offset, status in enumerate(('ok', 'ok', 'unavailable', 'no_rows', 'limited')):
+            hour = '24' if offset == 1 else '9'
+            self.save(END - timedelta(days=offset), 'ga4', ga_report('hours', [[[hour], [4]]], status=status))
+            reports = []
+            for name, keys in (('country_devices', ['jpn', 'MOBILE']), ('country_device_queries', ['jpn', 'MOBILE', 'AI'])):
+                row = {'keys': keys, 'impressions': 8, 'clicks': 1}
+                reports.append(search_report(name, [row], status=status, latest_status='limited' if offset == 0 else None))
+            self.save(END - timedelta(days=offset), 'overall', {'extended': reports})
+        start = END - timedelta(days=5)
+        with patch('measurement_policy.ga4_comparison_start', return_value=start), \
+             patch('measurement_policy.search_comparison_start', return_value=start):
+            periods = build_profile(self.history, ORIGIN, END, END)['periods']
+        for length in (7, 28):
+            period = periods[str(length)]
+            expected = {'ok': 1, 'retained': 0, 'no_rows': 1, 'limited': 1, 'unavailable': 1,
+                        'missing': 1, 'excluded': length - 6, 'invalid': 1}
+            self.assertEqual(period['ga']['hours']['days'], expected)
+            for report in period['search'].values():
+                self.assertEqual(report['days'], {**expected, 'ok': 2, 'invalid': 0, 'retained': 1})
+                self.assertEqual(report['total'], 16)
 
     def test_candidates_require_configured_source_and_sufficient_independent_evidence(self):
         for offset in range(7):

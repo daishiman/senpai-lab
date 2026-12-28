@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { actionEvidence } from './action-evidence.mjs';
+import { adminDashboard } from './dashboard.mjs';
+import { snapshot } from './fixture.mjs';
+
+const cases = { connected:true, ready:true, windows:{current:{start:'2026-12-01',end:'2026-12-27'}},
+  current:{registered:0,valid:0,pending:0} };
+const contacts = {connected:true,received:0,totalPeople:0,byStatus:{}};
+const scope = current => ({end:'2026-12-27',missing:[],current});
+const data = () => ({
+  ...snapshot, configured:['GA4','Search Console'],
+  scopes:{
+    ga4:scope({sessions:30,click_destination_days:5,click_destinations:[{destination:'/contact/',clicks:1}],
+      form_referral_days:5, form_clicks:0}),
+    overall:{end:'2026-12-25',missing:Array(7).fill('-'),comparison_start:'2026-12-26'},
+    generativeAi:scope({'/':[0,0]}),
+  },
+  insights:{ audience:{periods:{'7':{ga_end:'2026-12-27',ga:{
+    channels:{rows:[{keys:['Organic Search'],sessions:20}]},
+    landings:{rows:[{keys:['/'],sessions:17}]},
+  }}}},aio:{visibility:{index:{status:'ok',indexed_count:34,total:34}}} },
+});
+
+test('施策で訪問、クリック、受信、顧客台帳、SEO、AIの引用を分けて判断できる', () => {
+  const panel = actionEvidence(data(), contacts, cases);
+  for (const expected of ['20訪問','17件','1クリック','0クリック','受信 0件','0人','34/34','2026-12-26','2026-12-25','スマホ','未取得']) {
+    assert.ok(panel.includes(expected),expected);
+  }
+  const page = view => adminDashboard(data(),new URLSearchParams({view}),contacts,'',cases);
+  assert.ok(page('actions').includes('action-evidence'));
+  assert.ok(!adminDashboard(snapshot,new URLSearchParams({view:'audience'})).includes('action-evidence'));
+});
+
+test('未接続の指標と期間違いは0件にせず、未計測なら計測確認を優先する', () => {
+  const empty = actionEvidence({configured:[],scopes:{}},null,null);
+  assert.doesNotMatch(empty, /0件|0人|0クリック|0訪問/);
+  const s = data();
+  s.insights.audience.periods[7].ga_end = '2026-12-25';
+  s.scopes.ga4.current.form_referral_days = 0;
+  s.scopes.ga4.current.click_destinations = null;
+  const panel = actionEvidence(s,{connected:true,error:true},null);
+  assert.doesNotMatch(panel, /20訪問|0クリック|受信 0件/);
+  assert.match(panel,/計測設定/);
+});
+
+test('フォームクリック、受信、保留、有効相談と引用観測で次の確認を切り替える', () => {
+  const s = data();
+  s.scopes.ga4.current.form_clicks=2;
+  s.scopes.overall=scope({'/':[90,5],'/services/':[10,1]});
+  s.insights.aio.bing_webmaster={ai_performance:{status:'observed',citations:2}};
+  const panel = actionEvidence(s,contacts,cases);
+  assert.match(panel,/受信台帳/);
+  assert.match(panel,/クリック率6%/);
+  assert.match(panel,/引用されたページ/);
+  assert.match(panel,/2件/);
+  const received = {connected:true,received:1,totalPeople:1,byStatus:{new:1}};
+  const valid = {...cases,current:{registered:1,valid:1,pending:0}};
+  const active = actionEvidence(s,received,valid);
+  assert.match(active,/判定保留/);
+  assert.match(active,/有効相談の/);
+  s.scopes.ga4.current.click_destinations=[];
+  s.scopes.ga4.current.form_clicks=0;
+  assert.match(actionEvidence(s,contacts,cases),/入口ページ/);
+});

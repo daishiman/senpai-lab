@@ -1,3 +1,4 @@
+import { actionEvidence } from './action-evidence.mjs';
 import { renderHourlyTraffic } from './hourly-traffic.mjs';
 import { renderImprovementRecords } from './improvement-records.mjs';
 import { findReview, renderReviewControl, renderReviews, reviewBadge, reviewKey, reviewStyles } from './review-panel.mjs';
@@ -483,7 +484,7 @@ function actions(recs, ai, notes, records = new Map(), review = () => '', operat
     : `<p class="ai-pending">${badge('neutral', '週次の補足分析')}${escape(ai.detail || '週次のAI分析待ち')}</p>`;
   let active = 0;
   const cards = recs.map((rec, index) => {
-    const control = review(actionReviewKind(rec), rec.id, anchor(rec.id));
+    const control = review(rec);
     const waiting = object(rec.waiting);
     return { waiting, control: Boolean(control), visible: !waiting && (active++ < 3 || Boolean(control)), html: actionCard(rec, notes[rec.id], index + 1, records.get(rec.id) ?? [], control,
       operatorRecords.get(rec.id) ?? []) };
@@ -501,7 +502,7 @@ function audienceActions(recs, notes, records, review, operatorRecords) {
   const candidates = recs.filter(rec => actionReviewKind(rec) === 'audience');
   if (!candidates.length) return '';
   return `<section><h2>訪問者の分析と施策</h2><div class="actions">${candidates.map(rec => actionCard(rec, notes[rec.id], recs.indexOf(rec) + 1,
-    records.get(rec.id) ?? [], review('audience', rec.id, anchor(rec.id)), operatorRecords.get(rec.id) ?? [])).join('')}</div></section>`;
+    records.get(rec.id) ?? [], review(rec), operatorRecords.get(rec.id) ?? [])).join('')}</div></section>`;
 }
 
 function interviewSection(interviews, review = () => '') {
@@ -1079,6 +1080,17 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     inline.add(reviewKey(kind, key));
     return renderReviewControl(item, view, target, returnId);
   };
+  const actionReview = rec => {
+    if (!['manual', 'semi'].includes(rec.automation) || rec.waiting ||
+        typeof rec.review_revision !== 'string' || !rec.review_revision.trim()) return '';
+    const kind = actionReviewKind(rec);
+    const matches = (reviews?.groups?.[kind] ?? []).filter(item => item.key === rec.id);
+    // 一覧からの除外は種類とID単位。複数版があれば全件を元の確認待ちに残す。
+    if (matches.length !== 1) return '';
+    const [item] = matches;
+    if (item.kind !== kind || item.active !== true || item.resolution || item.revision !== rec.review_revision) return '';
+    return review(kind, rec.id, anchor(rec.id));
+  };
   const records = recordsByRecommendation(list(insights.improvements).filter(object));
   const operatorRecords = recordsByRecommendation(list(insights.operator_actions).filter(object));
   let body;
@@ -1093,13 +1105,13 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     case 'destinations': body = destinationsPage(scopes.ga4, catalog); break;
     case 'search': body = searchPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog); break;
     case 'aio': body = aioPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog, params, additional.aiChecks); break;
-    case 'audience': body = visitorDetails(insights.audience, catalog, params) + snsReaction(gaScope) + audienceBreakdown(gaScope) + trendPage(trend, params, 'audience', review) + audienceActions(recs, notes, records, review, operatorRecords); break;
+    case 'audience': body = visitorDetails(insights.audience, catalog, params) + snsReaction(gaScope) + audienceBreakdown(gaScope) + trendPage(trend, params, 'audience', review) + audienceActions(recs, notes, records, actionReview, operatorRecords); break;
     case 'contacts': body = renderContactPage(contacts, review, cases) + (contacts?.view==='contacts' && contacts.connected && !contacts.error ? renderCaseSummary(cases, { compact: true }) : '') + (contacts?.view==='contact_detail'?renderCasePanel(cases):''); break;
     case 'people': body = renderPeoplePage(contacts, review); break;
     case 'actions': {
       const interviews = interviewSection(insights.owner_interviews, review);
       const waitingForOwner = list(insights.owner_interviews).some(row => row.status === 'pending');
-      body = contactAction(contacts, cases) + actions(recs, ai, notes, records, review, operatorRecords);
+      body = contactAction(contacts, cases) + actionEvidence(snapshot, contacts, cases) + actions(recs, ai, notes, records, actionReview, operatorRecords);
       body = waitingForOwner ? interviews + body : body + interviews;
       break;
     }

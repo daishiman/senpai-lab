@@ -38,6 +38,43 @@ test('訪問傾向の要約と7・28日の詳細、期間と集計の種類を�
   assert.match(detail,/audience_range=28/);
 });
 
+test('検索の全日が比較開始前なら、実測を使える確定日と対象外の日数を示す', () => {
+  const profile = structuredClone(visitorFixture);
+  for (const length of [7, 28]) {
+    const period = profile.periods[length];
+    period.search_end = '2026-12-25';
+    period.search_comparison_start = '2026-12-26';
+    for (const report of Object.values(period.search)) {
+      report.days = {ok:0, missing:0, excluded:length};
+      report.rows = [];
+      report.row_count = 0;
+    }
+    const html = visitorDetails(profile,catalog,new URLSearchParams({audience_range:String(length)}));
+    const search = html.split('id="visitor-search"')[1].split('</section>')[0];
+    assert.match(search,/2026-12-26以降のデータが確定すると、検索の実測を表示できます/);
+    assert.equal(search.split(`実測 0/${length}日・比較開始前${length}日`).length - 1, 2);
+    assert.doesNotMatch(search,/記録なし|取得失敗|取得済みの集計行はありません/);
+  }
+});
+
+test('比較開始前・形式エラー・取得失敗・記録なしを区別し、保持日は実測の内数にする', () => {
+  const profile = structuredClone(visitorFixture);
+  const period = profile.periods['7'];
+  period.ga_comparison_start = '2026-12-16';
+  period.search_comparison_start = '2026-12-14';
+  period.ga.hours.days = {ok:2, retained:1, excluded:2, invalid:1, unavailable:1, missing:1};
+  period.search.country_devices.days = {ok:2, excluded:3, no_rows:1, missing:1};
+  period.quality.quality_channels.days = {ok:5, excluded:2};
+  const detail = visitorDetails(profile,catalog);
+  assert.match(detail,/実測 2\/7日（うち前回取得値を保持 1日）・比較開始前2日・形式エラー1日・取得失敗1日・記録なし1日/);
+  assert.match(detail,/実測 5\/7日・比較開始前2日/);
+  assert.match(detail,/実測 2\/7日・比較開始前3日・取得行なし1日・記録なし1日/);
+  assert.match(detail,/2026-12-14以降の検索データ/);
+  assert.match(visitorSummary(profile,catalog),/2026-12-16/);
+  assert.doesNotMatch(detail,/確定すると、検索の実測/);
+  assert.doesNotMatch(visitorDetails(visitorFixture,catalog),/比較開始前|形式エラー|undefined/);
+});
+
 test('ボット混入の兆候は根拠と影響を示し、未取得を「兆候なし」と表示しない', () => {
   const detail = visitorDetails(visitorFixture,catalog);
   assert.match(detail,/ボット混入の点検/);

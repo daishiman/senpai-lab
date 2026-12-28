@@ -1,10 +1,11 @@
 """確認を必要とする観測を、既存の非公開履歴へ重複なく保存する。"""
+from collections import Counter
 from hashlib import sha256
 from datetime import date, datetime, timedelta, timezone
 import json
 import re
 
-from analytics_history import upsert_review_events
+from analytics_history import _database, upsert_review_events
 from owner_interview import OWNER_CONFIRMATION
 from math import isfinite
 
@@ -27,6 +28,14 @@ def revision_of(basis):
     return sha256(json.dumps(basis, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
+def recommendation_kind(key):
+    return 'system' if key == 'monitor-failure' else 'audience' if key.startswith('audience-') else 'actions'
+
+
+def needs_review(row):
+    return row.get('automation') in ('manual', 'semi') and not row.get('waiting')
+
+
 def candidates(insights, day):
     trend = insights.get('trend', {})
     # 取得欠損・自分の検証を除外した比較開始日前・訪問ゼロは通知しない。
@@ -36,10 +45,10 @@ def candidates(insights, day):
                    'description': '訪問者の端末・地域・流入元や閲覧傾向を確認できます。', 'observed_on': label}
 
     for row in insights.get('recommendations', []):
-        if row.get('automation') not in ('manual', 'semi') or row.get('waiting'):
+        if not needs_review(row):
             continue
         key = row['id']
-        kind = 'system' if key == 'monitor-failure' else 'audience' if key.startswith('audience-') else 'actions'
+        kind = recommendation_kind(key)
         # 監視時刻だけが変わった場合は再通知しない。失敗内容が変われば確認が必要。
         if kind == 'system':
             basis = monitor_basis(row.get('evidence', []))
@@ -383,10 +392,41 @@ def explicit_completion(insights, event):
     return None
 
 
+def recommendations_with_reviews(history, recommendations, events):
+    """再発時は判定条件が同じでも保存された版が異なる。今回の候補と照合してから画面へ渡す。"""
+    rows = [row.copy() for row in recommendations]
+    if not rows:
+        return rows
+    counts = Counter(row['id'] for row in rows)
+    with _database(history) as db:
+        for row in rows:
+            row.pop('review_revision', None)
+            key = row['id']
+            kind = recommendation_kind(key)
+            event = events.get((kind, key))
+            if not event or counts[key] != 1 or not needs_review(row):
+                continue
+            saved = db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='admin_review_event' AND record_key=?",
+                               (f'{kind}:{key}',)).fetchone()
+            if not saved:
+                continue
+            payload = json.loads(saved[0])
+            detail = payload['detail']
+            if (payload['status'] == 'pending_review' and detail.get('active') is True and not detail.get('resolution')
+                    and (detail['kind'], detail['key']) == (kind, key)
+                    and detail.get('fingerprint') == event['revision'] and detail.get('revision')):
+                row['review_revision'] = detail['revision']
+    return rows
+
+
 def record_events(history, insights, day):
+    """確認待ちを保存し、画面用に現行版を付けた施策のコピーを返す。"""
     from insights import operator_action_history
     # 画面の表示件数に関わらず、完了した版の原記録を照合する。
     actions = operator_action_history(history, limit=None)
     evidence = {**insights, 'operator_actions': [*actions, *insights.get('operator_actions', [])]}
-    upsert_review_events(history, candidates(insights, day),
+    # 同一キーの二重保存で再発時の版が初版に戻るのを防ぐ。
+    events = {(event['kind'], event['key']): event for event in candidates(insights, day)}
+    upsert_review_events(history, events.values(),
                          resolve=lambda event: resolve_review(history, evidence, event))
+    return recommendations_with_reviews(history, insights.get('recommendations', []), events)
