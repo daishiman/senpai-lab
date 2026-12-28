@@ -151,7 +151,8 @@ def public_check(origin, previously_live, config):
             contact = config["contact"]
             if config.get("services"):
                 service_issues = service_content_issues(pages, config["services"], config.get("toolPolicy", {}).get("usageFeeNote"),
-                                                        contact.get("initialConsultation"))
+                                                        contact.get("initialConsultation"),
+                                                        operation_support=config.get("operationSupport"))
                 if service_issues:
                     raise ValueError(service_issues[0])
             if not all(url in pages["/contact/"].links for url in (contact.get("lineUrl"), contact.get("formUrl")) if url):

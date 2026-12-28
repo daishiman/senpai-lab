@@ -597,7 +597,7 @@ def run(origin, end, *, prepare_only=False, daily):
         })
         owner_context = owner_interview.approved_context(HISTORY, interview)
         if prepare_only or not permitted or owner_context is None:
-            detail = ('検索改善の候補を記録しました。本人ヒアリング・公開範囲の確認待ち。' if owner_context is None
+            detail = ('検索から来た方に伝わるよう、書き直す箇所を選びました。ここで伝えたいことと、載せてよい事例を教えてください。' if owner_context is None
                       else '検索改善の候補を記録しました。' + (daily.get('hold') or 'AI実行は利用条件の確認待ち。'))
             status('pending', detail, path=path, recommendation_id=recommendation, candidates=pending_candidates, interview_id=interview['id'],
                    **({'pending_reason': owner_interview.OWNER_CONFIRMATION} if permitted and not prepare_only else {}),

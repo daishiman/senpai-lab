@@ -128,7 +128,7 @@ function attributionRows(grouped) {
 const ratio = (part, whole) => finite(part) && finite(whole) && whole > 0 ? part / whole : null;
 
 // Search Consoleのページ別の行を検索語単位にまとめる。行がない場合はゼロと区別する。
-function keywordReport(scope, catalog, cycle) {
+function keywordReport(scope, catalog, cycle, routes) {
   const watch = list(scope.watch);
   if (!watch.length) return null;
   checkScope(scope);
@@ -184,6 +184,11 @@ function keywordReport(scope, catalog, cycle) {
     <p class="muted">検索語の先頭にある地域名でまとめています。「兵庫県」は「兵庫」に含めます。表示回数は、自社のページが表示された回数です。検索語全体の検索回数や、検索した人の住所は分かりません。</p>
     ${dataTable(['地域', '重点語数', '表示を確認した語数', '表示回数', 'クリック数'], totals, { caption: '地域名別の検索実績' })}
     ${regionComparison(terms, days)}
+    ${!waiting && list(routes).length ? fold('検索した方にどのページが表示されたか',
+      '<p>直近28日以内の確定分から、2日以上で3回以上表示され、平均20位以内だった組み合わせを見ています。想定外のページからも相談先や事例を見つけられるか確認します。</p>' +
+      dataTable(['検索語', '表示されたページ', '役割', '主な案内先', '表示回数', 'クリック数', '平均順位', '日数'],
+        list(routes).map(row => [row.query, row.path, row.role, row.primary || '複数あり', number(row.impressions),
+          number(row.clicks), number(row.position) + '位', number(row.days)]), { caption: '地域の検索語と案内先' })) : ''}
     <h4>重点語の一覧</h4>
     <label class="keyword-filter">検索語を絞り込む <input id="keyword-filter" type="search" placeholder="明石、兵庫、神戸、研修など" autocomplete="off" aria-controls="keyword-list"></label>
     <output for="keyword-filter" aria-live="polite" class="muted">${count}件</output>
@@ -501,8 +506,8 @@ function audienceActions(recs, notes, records, review, operatorRecords) {
 
 function interviewSection(interviews, review = () => '') {
   const pending = list(interviews).filter(row => row.status === 'pending');
-  if (!pending.length) return '<section><h2>本人ヒアリング</h2><p>現在、公開内容について回答待ちの質問はありません。</p></section>';
-  return `<section id="owner-interviews"><h2>本人ヒアリング ${number(pending.length)}件</h2><p class="muted">公開原稿を作る前に意図と実際の根拠、公開可能な範囲を確認します。担当AIとの会話で回答してください。</p>${pending.map(row => `<details class="more"><summary>${escape(row.target)} ${badge('warning', '本人確認待ち')}</summary><p>${escape(row.purpose)}</p><ul>${Object.values(object(row.questions) ? row.questions : {}).map(question => `<li>${escape(question)}</li>`).join('')}</ul><small>受付 ${escape(row.created_at)}・識別子 ${escape(row.id)}</small>${review('actions', 'interview-' + row.id, 'owner-interviews')}</details>`).join('')}</section>`;
+  if (!pending.length) return '<section><h2>本人ヒアリング</h2><p>いま、お答えいただく質問はありません。</p></section>';
+  return `<section id="owner-interviews"><h2>本人ヒアリング ${number(pending.length)}件</h2><p class="muted">項目を開いて、いつものAIとの会話でお答えください。「確認済み」にすると、一覧から片づけられます。記事の公開は別に決められます。</p>${pending.map(row => `<details class="more"><summary>${escape(row.target)} ${badge('warning', '本人確認待ち')}</summary><p>${escape(row.kind === 'weekly-article' ? '今回の記事について、次の点を教えてください。' : row.purpose)}</p><ul>${Object.values(object(row.questions) ? row.questions : {}).map(question => `<li>${escape(question)}</li>`).join('')}</ul><small>受付 ${escape(row.created_at)}・識別子 ${escape(row.id)}</small>${review('actions', 'interview-' + row.id, 'owner-interviews')}</details>`).join('')}</section>`;
 }
 
 function brandServiceSection(review) {
@@ -783,7 +788,7 @@ function lastResults(cycle, id, groups, options) {
 
 function searchPage(snapshot, aio, recs, cases, catalog) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
-  const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle) : null;
+  const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle, snapshot.insights?.regional_routes) : null;
   const shortcuts = [
     list(scopes.queries?.watch).some(term => term.topic) && ['regional-keywords', '明石・兵庫・神戸ほか地域別に比較'],
     list(cycle.current_results).some(row => ['google', 'google-local', 'bing'].includes(row.group) && row.observed > 0) && ['search-last', '地域別の掲載順位と表示なしの語'],
@@ -843,7 +848,7 @@ function essenceSection(essence, readings) {
   const timeline = readings.length ? `<ol class="timeline">${readings.map(row => `<li><p class="when">${escape(row.weekEnd)}（対象期間終了） ${row.publication ? badge(...decision(row)) : state(row.status, READING)}</p>
     <h4>${slug(row.slug) && row.title && (row.publication?.state ?? 'verified') === 'verified' ? `<a href="/articles/${row.slug}/">${escape(row.title)}</a>` : escape(row.title || row.detail || '記事は未作成です')}</h4>
     ${row.coreMessage ? `<blockquote class="core"><small>この記事で伝えたいこと</small>${escape(row.coreMessage)}</blockquote>` : ''}
-    <p class="muted">一次情報 ${number(row.sources)}件・${passed(row.checks)}・Xの主張 ${number(list(row.signals).length)}件</p></li>`).join('')}</ol>`
+    <p class="muted">${row.candidates != null ? `記事の候補 ${number(row.candidates)}件` : `記事に使った資料 ${number(row.sources)}件`}・${passed(row.checks)}・Xの投稿で見つけた話題 ${number(list(row.signals).length)}件</p></li>`).join('')}</ol>`
     : '<p class="muted">読みものの記録はまだありません。</p>';
   const claims = list(essence.x_claims);
   const schedule = essence.schedule || {};

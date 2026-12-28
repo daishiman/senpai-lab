@@ -118,6 +118,51 @@ class OfficialSignalsTest(unittest.TestCase):
         self.fill('queries', *days, {path: {'兵庫県転記自動化': [4, 1]}})
         self.assertNotIn(('regional', path), self.kinds(self.refresh()))
 
+    def test_regional_variants_share_days_but_not_page_metrics(self):
+        data = deepcopy(INTENTS)
+        data['clusters'][0]['focus'] = {'purpose': 'consultation'}
+        self.write(self.root / 'site/src/data/search-intents.json', data)
+        first, last = END - timedelta(days=1), END
+        primary, related, other = '/services/workflows/', '/services/', '/articles/a/'
+        for day, query in [(first, '兵庫県転記自動化'), (last, '兵庫 転記 自動化')]:
+            self.fill('queries', day, day, {path: {query: [n, 0]} for path, n in [(primary, 2), (related, 6), (other, 5)]})
+            self.fill('overall', day, day, {}, extended=self.ranks((primary, query, 2, 6), (related, query, 6, 4), (other, query, 5, 3)))
+        result = self.refresh()
+        self.assertEqual({r['role'] for r in result['regional_routes']}, {'主ページ', '関連ページ', '想定外'})
+        region = [row for row in result['signals'] if row['kind'] == 'regional']
+        self.assertEqual([(r['path'], r['impressions']) for r in region], [(primary, 4)])
+        self.assertEqual(region[0]['intents'], [INTENTS['clusters'][0]['intent']])
+        self.assertNotIn(('query', other), self.kinds(result))
+        self.assertFalse(self.refresh([{'query': '兵庫 転記 自動化', 'searched_on': last.isoformat()}])['regional_routes'])
+        self.data[(first, 'overall')]['extended'] = []
+        self.assertFalse(self.refresh()['regional_routes'])
+
+    def test_kobe_efficiency_has_one_primary_destination_in_the_live_config(self):
+        matches = {entry['primaryPath'] for entry in official.clusters()
+                   for term in entry['queries'] if official.regional_key(term) == official.regional_key('神戸市AI業務効率化')}
+        self.assertEqual(matches, {'/'})
+
+    def test_related_click_even_on_one_day_blocks_zero_click_suggestion(self):
+        day = END - timedelta(days=1)
+        path, related = '/services/workflows/', '/services/'
+        query = '姫路 転記 自動化'
+        data = deepcopy(INTENTS)
+        data['clusters'][0]['queries'] = [query]
+        file = self.root / 'site/src/data/search-intents.json'
+        self.write(file, data)
+        self.fill('queries', day, END, {path: {'姫路市転記自動化': [4, 0]}})
+        self.fill('overall', day, END, {}, extended=self.ranks((path, '姫路市転記自動化', 4, 8)))
+        self.assertIn(('regional', path), self.kinds(self.refresh()))
+        self.data[(END, 'queries')]['rows'][related] = {query: [1, 1]}
+        self.assertNotIn(('regional', path), self.kinds(self.refresh()))
+        data['clusters'][1]['queries'] = [query]
+        data['clusters'][1]['primaryPath'] = related
+        self.write(file, data)
+        self.data[(END, 'queries')]['rows'].pop(related)
+        result = self.refresh()
+        self.assertEqual(result['regional_routes'][0]['role'], '要確認')
+        self.assertNotIn(('regional', path), self.kinds(result))
+
     def test_unclicked_pages_and_ai_appearances_become_candidates(self):
         self.fill('overall', END - timedelta(days=1), END, {'/services/': [25, 0], '/services/workflows/': [40, 1], '/articles/a/': [24, 0], '/about/': [90, 0]}, extended=None)
         self.fill('generativeAi', END - timedelta(days=1), END, {'/services/workflows/': [1, 0]})

@@ -20,6 +20,37 @@ SOURCE_WAIT = 'sources-unavailable'
 CONTINUE, OWNER, RETURNED = 'continue', 'owner', 'returned'
 
 
+def current_preview(directory, status):
+    """編集中の版に対応する題名だけを返す。作成の許可と公開の許可は別に扱う。"""
+    if status.get('status') != 'pending' or not status.get('recorded_at'):
+        return {}
+    preview = read_json(directory / 'local-preview.json', {}) or {}
+    if (not isinstance(preview, dict) or preview.get('status_at') != status['recorded_at']
+            or not isinstance(preview.get('title'), str) or not preview['title'].strip()):
+        return {}
+    return {'title': preview['title']}
+
+
+def previews(history):
+    for file in sorted((history / 'readings').glob('????-??-??/local-preview.json'), reverse=True):
+        if preview := current_preview(file.parent, read_json(file.parent / 'status.json', {}) or {}):
+            yield preview
+
+
+def preparation_message(candidates, missing, *, verify=False, ask_owner=False):
+    if missing:
+        progress = f'記事の資料を確認しています。あと{missing}件を読み込めていません。'
+    elif candidates:
+        progress = f'記事に使えそうな資料を{candidates}件確認しました。'
+    else:
+        progress = '今回の記事に使える資料は見つかりませんでした。'
+    if verify:
+        return progress + '検証用に資料を確認しました。'
+    if ask_owner:
+        return progress + '記事で紹介してよい経験と、伏せたいことを教えてください。'
+    return progress + 'AIで原稿を書く前に、費用条件をご確認ください。'
+
+
 def published_readings(root):
     path = root / 'site/src/data/weekly-readings.json'
     return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else []

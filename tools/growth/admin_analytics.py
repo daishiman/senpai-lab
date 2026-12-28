@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError
 
 
-INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'audience', 'aio', 'owner_interviews', 'readings', 'improvements', 'essence', 'system', 'ai', 'history', 'operator_actions')
+INSIGHT_KEYS = ('end', 'recommendations', 'acquisition', 'audience', 'aio', 'regional_routes', 'owner_interviews', 'readings', 'improvements', 'essence', 'system', 'ai', 'history', 'operator_actions')
 
 
 def search_summary(memory):

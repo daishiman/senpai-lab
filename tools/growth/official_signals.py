@@ -68,22 +68,21 @@ def reports(history, origin, days, scope):
     return result
 
 
-def positions(found):
+def positions(report, origin):
     """検索語別の平均順位（表示回数で加重）。分からない語は含めない。"""
     totals = {}
-    for report in found.values():
-        extended = report.get('extended')
-        for block in extended if isinstance(extended, list) else []:
-            if not isinstance(block, dict) or (block.get('scope'), block.get('dimensions')) != ('overall', ['page', 'query']) or block.get('searchType') != 'web':
-                continue
-            for row in block.get('rows') or []:
-                url, query = row['keys']
-                views, position = row.get('impressions') or 0, row.get('position')
-                if views and position:
-                    path = '/' + url.partition('://')[2].partition('/')[2].partition('?')[0].partition('#')[0]
-                    total = totals.setdefault((path, query), [0, 0])
-                    total[0] += views
-                    total[1] += views * position
+    extended = report.get('extended')
+    for block in extended if isinstance(extended, list) else []:
+        if not isinstance(block, dict) or (block.get('scope'), block.get('dimensions')) != ('overall', ['page', 'query']) or block.get('searchType') != 'web':
+            continue
+        for row in block.get('rows') or []:
+            url, query = row['keys']
+            views, position = row.get('impressions') or 0, row.get('position')
+            if views and position and url.startswith(origin.rstrip('/') + '/'):
+                path = '/' + url.partition('://')[2].partition('/')[2].partition('?')[0].partition('#')[0]
+                total = totals.setdefault((path, query), [0, 0])
+                total[0] += views
+                total[1] += views * position
     return {key: weighted / views for key, (views, weighted) in totals.items()}
 
 
@@ -93,6 +92,11 @@ def clusters(root=ROOT):
 
 def intents_for(path, queries, entries):
     """検索語を、運営者が登録した検索意図に対応づける。対応するものがなければ、そのページを主な掲載先とする意図を使う。"""
+    keys = {regional_key(query) for query in queries}
+    exact = [row['intent'] for row in entries if path in (row['primaryPath'], *row['relatedPaths'])
+             and any(regional_key(query) in keys for query in row['queries'])]
+    if exact:
+        return list(dict.fromkeys(exact))[:3]
     terms = {term for query in queries for term in normalized(query).split()}
     primary = [row for row in entries if row['primaryPath'] == path]
     related = [row for row in entries if path == row['primaryPath'] or path in row['relatedPaths']]
@@ -145,50 +149,92 @@ def lacks(query, text, words):
     return False
 
 
+REGION_NAMES = {name[:-1]: name for name in ('明石市', '兵庫県', '神戸市', '加古川市', '姫路市')}
+REGIONS = tuple(REGION_NAMES)
+
+
 def regional_key(term):
-    return re.sub(r'^(兵庫県|明石市|神戸市)', lambda m: m[1][:-1], normalized(term).replace(' ', ''))
+    key = normalized(term).replace(' ', '')
+    for region, name in REGION_NAMES.items():
+        if key.startswith(name):
+            return region + key[len(name):]
+    return key
 
 
-def query_signals(history, origin, days, pages, allowed, references, entries):
-    """取得した掲載実績から、本文で答えが不足する検索語と地域の相談で未クリックの語を選ぶ。"""
-    own, totals = manual_searches(references), {}
-    for day, report in reports(history, origin, days, 'queries').items():
-        for path, rows in report['rows'].items():
-            for query, (views, clicks) in rows.items() if path in allowed and path in pages else ():
-                key = normalized(query)
-                compact = key.replace(' ', '')
-                if views and (day, key) not in own and '補助金' not in compact and '助成金' not in compact:
-                    total = totals.setdefault((path, query), [0, 0, 0])
-                    for index, value in enumerate((1, views, clicks)):
-                        total[index] += value
-    # 正規の集計に実在し、運営者が登録した相談目的と着地先が一致する行だけを使用。
-    # 空白のない「神戸AI業務効率化」にも同じ条件を適用する。
+def regional_targets(entries):
+    """地域の相談ごとに主ページと関連ページをまとめ、主ページの競合も残す。"""
     targets = {}
     for entry in entries:
-        if entry.get('focus', {}).get('purpose') != 'consultation':
+        if entry.get('focus', {}).get('purpose') == 'recognition':
             continue
-        for term in entry['queries']:
-            if term.startswith(('兵庫 ', '明石 ', '神戸 ')):
-                targets.setdefault(regional_key(term), set()).update(
-                    [entry['primaryPath'], *entry['relatedPaths']])
-    regional = {}
+        for query in entry['queries']:
+            key = regional_key(query)
+            if key.startswith(REGIONS):
+                targets.setdefault(key, {}).setdefault(entry['primaryPath'], set()).update(entry['relatedPaths'])
+    return targets
+
+
+def query_signals(history, origin, days, pages, allowed, references, entries, routes=None):
+    """取得した掲載実績から、本文で答えが不足する検索語と地域の相談で未クリックの語を選ぶ。"""
+    targets = regional_targets(entries)
+    own = {(day, regional_key(query)) for day, query in manual_searches(references)}
+    totals, clicked = {}, set()
+    overall = reports(history, origin, days, 'overall')
+    for day, report in reports(history, origin, days, 'queries').items():
+        ranks = positions(overall.get(day, {}), origin)
+        for path, rows in report['rows'].items():
+            if path not in pages:
+                continue
+            for query, (views, clicks) in rows.items():
+                key = regional_key(query)
+                if not views or (day, key) in own or '補助金' in key or '助成金' in key:
+                    continue
+                if clicks and key in targets:
+                    clicked.add(key)
+                position = ranks.get((path, query))
+                if not position:
+                    continue
+                # 未登録語は従来どおり別集計。表記が違っても同じ日は一度だけ数える。
+                term = key if key in targets else query
+                row = totals.setdefault((path, term), {'days': set(), 'views': 0, 'clicks': 0, 'weight': 0, 'query': query})
+                row['days'].add(day)
+                row['views'] += views
+                row['clicks'] += clicks
+                row['weight'] += views * position
+
     words = vocabulary(entries)
-    ranks, found = positions(reports(history, origin, days, 'overall')), {}
-    for (path, query), (seen, views, clicks) in totals.items():
-        position = ranks.get((path, query))
-        if seen < QUERY_DAYS or views < QUERY_VIEWS or not position or not 1 <= position <= QUERY_POSITION:
+    regional, found, result = {}, {}, []
+    for (path, term), total in totals.items():
+        seen, views, clicks = len(total['days']), total['views'], total['clicks']
+        position, query = total['weight'] / views, total['query']
+        if seen < QUERY_DAYS or views < QUERY_VIEWS or not 1 <= position <= QUERY_POSITION:
             continue
-        text = normalized(f'{pages[path].get("title", "")} {pages[path].get("content", "")}')
-        term = regional_key(query)
-        if not clicks and path in targets.get(term, ()):
-            regional.setdefault(path, []).append((views, clicks, seen, position, query))
-        elif lacks(query, text, words):
-            found.setdefault(path, []).append((views, clicks, seen, position, query))
-    result = []
-    for path, rows in regional.items():
+        if term in targets:
+            regional.setdefault(term, []).append((views, clicks, seen, position, query, path))
+        elif path in allowed:
+            text = normalized(f'{pages[path].get("title", "")} {pages[path].get("content", "")}')
+            if lacks(query, text, words):
+                found.setdefault(path, []).append((views, clicks, seen, position, query))
+
+    by_page = {}
+    for term, rows in regional.items():
+        destinations = targets[term]
+        # 主な案内先が複数あるときは自動で選ばず、照合記録だけに残す。
+        primary = next(iter(destinations)) if len(destinations) == 1 else None
+        eligible = [row for row in rows if row[-1] in allowed and row[-1] in destinations]
+        if routes is not None:
+            for views, clicks, seen, position, query, path in rows:
+                role = ('要確認' if not primary else '主ページ' if path == primary
+                        else '関連ページ' if path in destinations[primary] else '想定外')
+                routes.append({'query': query, 'path': path, 'primary': primary, 'role': role,
+                               'impressions': views, 'clicks': clicks, 'days': seen, 'position': round(position, 2)})
+        if primary and eligible and term not in clicked:
+            selected = max(eligible, key=lambda row: (row[-1] == primary, row[0], row[-1]))
+            by_page.setdefault(selected[-1], []).append(selected)
+    for path, rows in by_page.items():
         rows.sort(reverse=True)
         result.append(signal('regional', path, '地域の相談に関する検索で表示され、クリックがありません。対応範囲や事例を確認します。',
-                             [f'「{query}」表示 {views:g}回・クリック 0回・{seen}日・平均順位 {position:.1f}' for views, _, seen, position, query in rows[:3]],
+                             [f'「{query}」表示 {views:g}回・クリック 0回・{seen}日・平均順位 {position:.1f}' for views, _, seen, position, query, _ in rows[:3]],
                              sum(row[0] for row in rows), [row[4] for row in rows], entries))
     for path, rows in found.items():
         rows.sort(reverse=True)
@@ -259,10 +305,11 @@ def refresh(history, origin, day, end, pages, allowed, references=(), root=ROOT)
     if not allowed:
         raise ValueError('公開中のページを確認できないため、候補を作れません')
     days, entries = usable_days(history, origin, end - timedelta(days=WINDOW - 1), end), clusters(root)
-    found = [*query_signals(history, origin, days, pages, allowed, references, entries), *page_signals(history, origin, days, allowed, entries)]
+    routes = []
+    found = [*query_signals(history, origin, days, pages, allowed, references, entries, routes), *page_signals(history, origin, days, allowed, entries)]
     found += rotation_signals(history, day, allowed, {row['path'] for row in found}, entries, root)
     result = {'date': day.isoformat(), 'end': end.isoformat(), 'from': days[0].isoformat() if days else None,
-              'days': len(reports(history, origin, days, 'overall')), 'signals': found}
+              'days': len(reports(history, origin, days, 'overall')), 'signals': found, 'regional_routes': routes}
     save(folder(history) / f'{day.isoformat()}.json', result)
     return result
 

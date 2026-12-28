@@ -233,6 +233,7 @@ def public_context():
         'articles': (DATA / 'articles.ts').read_text(encoding='utf-8'),
         'faq': (DATA / 'faq.ts').read_text(encoding='utf-8'),
         'weekly': existing_records(),
+        'preview_titles': [row['title'] for row in article_queue.previews(ROOT / 'knowledge/local')],
         **business_context(),
         'publication_holds': owner_interview.publication_holds(ROOT / 'knowledge/local'),
         'feedback_rules': editorial_feedback.load_rules(ROOT, 'article'),
@@ -328,6 +329,7 @@ coreMessageは読者が仕事に生かせる記事の中心的なメッセージ
 sourcesを原典とする。自社の実践・顧客実績・想定例を明示し、未公表の事例や数値は作らない。既存記事の再利用では、別の公開原典と照合して新たな具体的価値を加え、追記する記事自体を出典に指定しない。公開未確認の発信原稿はローカルで候補を確認するための資料であり、生成に使用できない。
 priority_search_intentsを参照し、一次情報が裏付ける論点のうち重点の検索意図・疑問へ自然に答える題材を優先する。
 daily_editorialの独立確認済み候補を一次情報候補・既存FAQと照合する。掲載済みの同じ主張や元のFAQで十分な場合は見送り、既存記事で具体化する余地がある場合はその候補を優先する。候補の記述自体を原典にしない。
+preview_titlesは未公開の原稿の題材。題材の重複を防ぐ照合だけに使い、本文の出典・公開実績・追記先として扱わない。
 campaign_themeがある場合はそのテーマを優先候補にする。裏付けが十分な別の題材や既存記事への追記も選択できる。
 サービスとの実際の関係からserviceを選び、検索質問や優先方針は主張の根拠に使わない。
 新しい具体的な一次情報がなければskip。既存記事への追記はtargetを既存slugにして1節、新記事は1〜3節（2〜3節を目安）とする。
@@ -734,7 +736,7 @@ def main():
                 titles = '、'.join(interview['context']['sources'][key]['title'] for key in waiting)
                 unread('pending', f'許可した出典を取得できませんでした（{titles}）')
                 return 0
-            interview = interview or owner_interview.request(ROOT / 'knowledge/local', 'weekly-article', end.isoformat(), '公開一次情報から、相談者が意思決定に使える読みものを作成する。', {
+            interview = interview or owner_interview.request(ROOT / 'knowledge/local', 'weekly-article', end.isoformat(), '仕事でAIをどう使うか迷っている方に向けて、記事を書きます。', {
                 'period_start': start.isoformat(), 'theme': context['campaign_theme'], 'services': SERVICES,
                 'article_targets': article_targets,
                 'sources': asked,
@@ -742,12 +744,8 @@ def main():
             })
             owner_context = owner_interview.approved_context(ROOT / 'knowledge/local', interview)
         if verifying or args.prepare_only or settings.get('ai_enabled') is not True or settings.get('auto_reload_off_confirmed') is not True:
-            if verifying:
-                detail = (f'検証用の照合です。本番の公開先と状態には書いていません。候補{len(candidates)}件、'
-                          f'Xの主張{len(signals)}件、取得未確認{len(missing)}件。')
-            else:
-                detail = (f'一次情報の照合完了・候補{len(candidates)}件、Xの主張{len(signals)}件、'
-                          f'取得未確認{len(missing)}件。' + ('本人ヒアリング・公開範囲の確認待ち。' if interview and not owner_context else 'AI実行は費用条件確認待ち。'))
+            detail = article_queue.preparation_message(len(candidates), len(missing), verify=verifying,
+                                                       ask_owner=bool(interview and not owner_context))
             record_status(run, {'status': 'pending', 'prepared': True, 'detail': detail, 'candidates': len(candidates), 'signals': len(signals), 'missing': len(missing),
                                 **({'interview_id': interview['id']} if interview else {})}, notify=notify_status)
             print(f'{len(candidates)}件の一次情報候補を保存しました。')
@@ -762,7 +760,7 @@ def main():
                 record_status(run, {'status': 'skipped', 'detail': '新しい一次情報がありません', **approved})
             return 0
         if owner_context is None:
-            record_status(run, {'status': 'pending', 'detail': '本人ヒアリング・公開範囲の確認待ち。実際に使う一次情報と伝えたい内容を確認してください。',
+            record_status(run, {'status': 'pending', 'detail': '記事で一番伝えたいことと、紹介してよい経験を教えてください。',
                                 'interview_id': interview['id'], 'pending_reason': owner_interview.OWNER_CONFIRMATION,
                                 'candidates': len(candidates), 'missing': len(missing),
                                 'interview_reapproval_required': state.get('interview_reapproval_required', False)})
@@ -809,12 +807,16 @@ def main():
                 record_status(run, {'status': 'rejected', **status, **judged})
                 return 0
 
-            def hold(detail):
+            def hold(detail, *, disagreement=False):
                 # 両AIの判断がそろわない回と、評価した公開ページを確かめ直せない回は結論にせず、次の回で同じ期間を判断し直す。上限に達したら本人の確認へ回す。
                 if attempts >= article_queue.ATTEMPTS:
                     detail = f'{detail.removesuffix("次の回に続けます").rstrip("。")}。{attempts}回続けて判断を終えられなかったため、本人の確認へ回します'
                 # 台帳に示す回数を先に残し、間で止まっても、次に扱う期間の判定と食い違わないようにする。
-                record_status(run, {'status': 'pending', 'detail': detail, 'pending_reason': AI_WAIT, **judged, 'attempts': attempts})
+                pending = {'status': 'pending', 'detail': detail, 'pending_reason': AI_WAIT, **judged, 'attempts': attempts}
+                # 再試行の条件を維持し、評価を取得できたが判定が割れた場合を識別する。
+                if disagreement:
+                    pending['review_disagreement'] = True
+                record_status(run, pending)
                 write_json(attempt, {**trial, 'result': article_queue.JUDGMENT_WAIT})
                 return 0
 
@@ -844,7 +846,8 @@ def main():
             reviewers = {name: row.get('reason') or '理由の記載なし' for name, row in reviews.items()}
             if passed['codex'] != passed['claude']:
                 opinions = '／'.join(f'{label}は{"合格" if passed[name] else "不合格"}: {reviewers[name]}' for name, label in (('codex', 'Codex'), ('claude', 'Claude Code')))
-                return hold(f'独立評価でCodexとClaude Codeの判断が分かれました（{opinions}）。次の回に続けます')
+                return hold(f'独立評価でCodexとClaude Codeの判断が分かれました（{opinions}）。次の回に続けます',
+                            disagreement=True)
             review = reviews['codex']
             if not passed['codex']:
                 return reject({'detail': f'Codex: {reviewers["codex"]}／Claude Code: {reviewers["claude"]}', 'reviewers': reviewers,
