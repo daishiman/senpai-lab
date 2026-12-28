@@ -7,6 +7,7 @@ function validWorkflow(flow) {
   const text = s => typeof s === 'string' && s.trim().length > 0 && s.length <= 500;
   const series = a => Array.isArray(a) && a.length >= 2 && a.length <= 20 && a.every(text);
   return flow && text(flow.problem) && series(flow.connections) && series(flow.steps) &&
+    (flow.agent == null || (Array.isArray(flow.agent) && flow.agent.length === 7 && flow.agent.every(text))) &&
     (flow.proposal == null || typeof flow.proposal === 'boolean');
 }
 function validEntry(row) {
@@ -52,9 +53,12 @@ export async function recordingData(db, data) {
       const drafts = db.prepare("INSERT INTO youtube_plans (id, script_data, initial_flag) " +
         "SELECT json_extract(value,'$.id'),value,json_extract(value,'$.done') FROM json_each(?) WHERE 1 " +
         "ON CONFLICT(id) DO UPDATE SET script_data=CASE " +
-        "WHEN json_type(excluded.script_data,'$.workflow') IS NULL AND " +
-        "json_type(script_data,'$.workflow')='object' AND json_extract(script_data,'$.title')=json_extract(excluded.script_data,'$.title') " +
+        "WHEN json_extract(script_data,'$.title') IS NOT json_extract(excluded.script_data,'$.title') THEN excluded.script_data " +
+        "WHEN json_type(excluded.script_data,'$.workflow') IS NULL AND json_type(script_data,'$.workflow')='object' " +
         "THEN json_set(excluded.script_data,'$.workflow',json_extract(script_data,'$.workflow')) " +
+        "WHEN json_type(excluded.script_data,'$.workflow')='object' AND json_type(excluded.script_data,'$.workflow.agent') IS NULL " +
+        "AND json_type(script_data,'$.workflow.agent')='array' AND json_extract(script_data,'$.workflow.problem')=json_extract(excluded.script_data,'$.workflow.problem') " +
+        "THEN json_set(excluded.script_data,'$.workflow.agent',json_extract(script_data,'$.workflow.agent')) " +
         "ELSE excluded.script_data END")
         .bind(JSON.stringify(rows));
       if (history.length) {

@@ -28,19 +28,34 @@ export const studioScript = String.raw`(function youtubeStudio() {
     }
     return null;
   }
+  const guideLabels=['連携のコツ','きっかけ','AIで読み取る','担当に振り分ける','確認して実行','結果を記録する','判断に迷ったら'];
+  function guideSteps(w) {
+    const items=w?.agent;
+    return Array.isArray(items) && items.length===guideLabels.length && items.every(s=>typeof s==='string')?items:[];
+  }
+  function agentGuide(w) {
+    const items=guideSteps(w);
+    if (!items.length) return '';
+    const render=(label,value)=>'<li><strong>'+esc(label)+'</strong><span>'+esc(value)+'</span></li>';
+    return '<section class="yt-guide"><h3>AIエージェントの組み方（例）</h3><ol>'+
+      items.map((item,i)=>render(guideLabels[i],item)).join('')+'</ol></section>';
+  }
   function workflowCard(w) {
     if (!w) return '';
     const heading=w.proposal?'想定する課題':'現場の課題';
     const tools=w.connections.map(tool=>'<li>'+esc(tool)+'</li>').join('');
+    const guided=guideSteps(w).length>0;
     const steps=w.steps.map(step=>'<li>'+esc(step)+'</li>').join('');
     return '<section class="workflow"><h3>'+heading+'</h3><p>'+esc(w.problem)+'</p>'+
       (w.proposal?'<small>タイトルをもとにした活用案です。</small>':'')+
+      agentGuide(w)+
       (tools?'<h3>つなぐツール・帳票</h3><ol class="systems">'+tools+'</ol>':'')+
-      '<h3>AIと人の役割・完了までの流れ</h3><ol class="process">'+steps+'</ol></section>';
+      (guided?'<details><summary>元の業務手順を見る</summary>':'<h3>AIと人の役割・完了までの流れ</h3>')+
+      '<ol class="process">'+steps+'</ol>'+(guided?'</details>':'')+'</section>';
   }
   function dataKey(row) {
     const w=workflow(row);
-    const terms=w?[w.problem,...w.connections,...w.steps].join(' '):'';
+    const terms=w?[w.problem,...w.connections,...w.steps,...guideSteps(w)].join(' '):'';
     return norm([row.id,row.title,terms,row.role,row.idea,row.section,row.theme,row.pain,row.question,row.terms,row.form,row.refdate,row.watch,state(row).recordedOn,row.jobs?.join(' '),row.industry.join(' ')].join(' '));
   }
   function matched(t) {
@@ -456,12 +471,23 @@ export const studioCss = String.raw`#studioYt{color:#142f3c;font:15px/1.68 syste
 #studioYt .workflow h3:not(:first-child){margin-top:14px}
 #studioYt .workflow p{font-size:16px;font-weight:650;margin:0}
 #studioYt .workflow ol{margin:0}
+#studioYt .yt-guide{margin-top:14px}
+#studioYt .yt-guide ol{display:grid;list-style:none;padding:0;border:1px solid var(--edge);background:white;border-radius:8px;overflow:hidden}
+#studioYt .yt-guide li{display:grid;grid-template-columns:9em minmax(0,1fr);align-items:baseline;gap:2px 12px;padding:9px 12px}
+#studioYt .yt-guide li+li{border-top:1px solid var(--edge)}
+#studioYt .yt-guide li strong{color:var(--yt);font-size:14px}
+#studioYt .yt-guide li:first-child{background:#e1f3ee;font-weight:650}
+#studioYt .yt-guide li:last-child{background:#fff6e5}
+#studioYt .yt-guide li:last-child strong{color:#805009}
+@media(max-width:1100px){#studioYt .yt-guide li{grid-template-columns:minmax(0,1fr)}}
 #studioYt .systems{display:flex;flex-wrap:wrap;gap:6px 0;align-items:center;list-style:none;padding:0}
 #studioYt .systems li{display:flex;align-items:center;max-width:100%;font-size:14px}
 #studioYt .systems li::after{content:"→";padding:0 7px;color:var(--yt)}
 #studioYt .systems li:last-child::after{content:none}
 #studioYt .process{padding-left:1.55em;display:grid;gap:6px}
 #studioYt .process li::marker{font-weight:700;color:var(--yt)}
+#studioYt .workflow details{padding:9px 12px;background:white;margin:12px 0 0;font-size:14px}
+#studioYt .workflow details ol{margin-top:8px}
 #studioYt .note,#studioYt small{color:var(--mut);font-size:13px}
 #studioYt #yt-sums{font-weight:600}
 #studioYt #yt-filters{margin-top:14px}
