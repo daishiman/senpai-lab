@@ -13,6 +13,28 @@ const migration = readFileSync(new URL('../../migrations/analytics/0005_youtube_
 const example = { id:'T01',jobs:['総務・庶務','労務・勤怠'],title:'確認の手間',industry:['倉庫','製造'],done:false,script:'問い' };
 const measure = { count:10, before:60, after:20, extra:5, workdays:1 };
 
+test('Q06を1本収録し再読込・取り消しをしても、他の台本の状態と履歴は維持する', async t => {
+  const sql = new DatabaseSync(':memory:');
+  t.after(()=>sql.close());
+  sql.exec(migration);
+  const db = createD1Wrapper(sql);
+  const rows = Array.from({length:225},(_,i)=>({...example,id:'T'+i,done:i<63}));
+  rows[63].id='Q06';
+  const seed=await recordingData(db,{operation:'import',rows});
+  const saved={operation:'save',id:'Q06',previous:'',done:true,recordedOn:'2026-12-28',measurement:measure};
+  const done=({rows,history})=>rows.filter(t=>history.find(e=>e.id===t.id)?.done??t.done).map(t=>t.id);
+  assert.equal(done(seed).length,63);
+  const after=await recordingData(db,saved);
+  assert.deepEqual(done(after),['Q06',...done(seed)]);
+  assert.deepEqual(after.history.map(e=>e.id),['Q06']);
+  assert.equal(await recordingData(db,saved),409);
+  assert.deepEqual(await recordingData(db),after);
+  const undo=await recordingData(db,{...saved,previous:after.history[0].previous,done:false,recordedOn:null});
+  assert.deepEqual(done(undo),done(seed));
+  assert.deepEqual(undo.history.map(e=>[e.id,e.done,e.recordedOn]),[['Q06',false,null],['Q06',true,'2026-12-28']]);
+  assert.deepEqual(undo.history[0].measurement,measure);
+});
+
 test('収録の取り消し・実測・再登録で履歴を残し、古い画面からの上書きを防ぐ', async t => {
   const sql = new DatabaseSync(':memory:');
   t.after(()=>sql.close());

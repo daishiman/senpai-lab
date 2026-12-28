@@ -108,21 +108,29 @@ def check_youtube(page, url, width):
     draft['notes'] = [['テーマ', [draft['title']]], ['対象', ['出荷担当']], ['実例', [draft['scene']]]]
     draft.update(volume=4, old=15, new=5, check=5, days=20, day=35)
     pattern = '**/admin/analytics/?view=youtube&format=json'
-    records = {'rows':[draft, dict(draft,id='TEST2',done=True), dict(draft,id='TEST3')], 'history':[]}
+    rows = [draft, dict(draft,id='TEST2',done=True), dict(draft,id='TEST3'), dict(draft,id='TEST4',title='検索外',workflow=None)]
+    records = {'rows':rows, 'history':[]}
+    damaged = ''
 
     def record_request(route):
         if route.request.method == 'POST':
             change = route.request.post_data_json
-            assert change['id'] == 'TEST1' and change['done']
-            records['history'].append(dict(change, previous='00000000-0000-4000-8000-000000000001',
+            assert change['id'] in ('TEST1','TEST3') and change['done']
+            records['history'].insert(0, dict(change, previous=f'00000000-0000-4000-8000-{len(records["history"])+1:012d}',
                                            at='2026-12-28T00:00:00.000Z'))
+        if route.request.method == 'POST' and damaged == 'history':
+            route.fulfill(json={**records,'history':records['history']+[None]})
+            return
+        if route.request.method == 'POST' and damaged == 'jobs':
+            route.fulfill(json={**records,'rows':[dict(rows[0],jobs={}),*rows[1:]]})
+            return
         route.fulfill(json=records)
 
     page.route(pattern, record_request)
     try:
         assert page.goto(url + '/admin/analytics/?view=youtube').status == 200
         page.locator('[data-pick="TEST1"]').wait_for(state='visible')
-        assert page.locator('#yt-sums').inner_text().startswith('全 3本')
+        assert page.locator('#yt-sums').inner_text().startswith('全 4本')
         assert page.evaluate("""() => {
           const box = document.querySelector('.panbox').getBoundingClientRect();
           const buttons = document.querySelectorAll('.panbox button');
@@ -132,16 +140,34 @@ def check_youtube(page, url, width):
           }) && document.documentElement.scrollWidth <= innerWidth;
         }"""), width
         page.locator('[data-filter="kw"]').fill('倉庫 出荷台帳 改訂番号')
-        assert page.locator('#yt-size').inner_text() == '2本'
-        # 保存しても未収録の絞り込みを維持し、次の台本にはチェックを付けない。
+        assert page.locator('#yt-size').inner_text() == '未収録 2本'
+        # 1件の保存で、別の台本を同じチェック欄に自動で割り当てない。
         page.locator('[data-pick="TEST1"]').click()
         page.locator('#yt-shot').click()
         page.locator('#yt-status').filter(has_text='TEST1 の1本を収録済み').wait_for()
         assert page.locator('[data-tab="todo"]').get_attribute('aria-pressed') == 'true'
-        assert page.locator('#yt-size').inner_text() == '1本'
-        assert page.locator('.entry.chosen').get_attribute('data-pick') == 'TEST3'
+        assert page.locator('[data-filter="kw"]').input_value() == '倉庫 出荷台帳 改訂番号'
+        assert page.locator('#yt-size').inner_text() == '未収録 1本'
+        assert page.locator('#yt-sums').inner_text().startswith('全 4本　／　未収録 2本　／　収録済み 2本')
+        assert page.locator('.entry').get_attribute('data-pick') == 'TEST3'
+        assert page.locator('#yt-shot').count() == 0
+        assert 'TEST1' in page.locator('#yt-detail').text_content()
+        page.locator('[data-tab="all"]').click()
+        assert page.locator('#yt-shot').count() == 0
+        page.locator('[data-filter="kw"]').fill('TEST3')
+        assert page.locator('#yt-shot').count() == 0
+        page.locator('[data-filter="kw"]').fill('倉庫 出荷台帳 改訂番号')
+        page.locator('[data-pick="TEST3"]').click()
         assert not page.locator('#yt-shot').is_checked()
-        assert len(records['history']) == 1
+        assert [item['id'] for item in records['history']] == ['TEST1']
+        assert page.locator('.entry.recorded').count() == 2
+        assert page.locator('.entry:not(.recorded) .flag').all_inner_texts() == ['○ 未収録']
+        assert page.locator('.entry.recorded .flag').all_inner_texts() == ['✓ 収録済み'] * 2
+        assert page.evaluate(r"""() => {
+          const color = q => getComputedStyle(document.querySelector(q)).backgroundColor;
+          const gray = color('.entry.recorded').match(/[0-9]+/g).map(Number);
+          return Math.max(...gray)-Math.min(...gray)<12 && color('.entry.recorded')!==color('.entry:not(.recorded)');
+        }""")
         page.locator('[data-tab="done"]').click()
         assert set(page.locator('.entry').evaluate_all('xs=>xs.map(b=>b.dataset.pick)')) == {'TEST1', 'TEST2'}
         page.locator('[data-pick="TEST2"]').click()
@@ -157,11 +183,45 @@ def check_youtube(page, url, width):
         assert draft['scene'] in page.locator('#yt-outline').inner_text()
         assert draft['final'] in memo
         # 壊れた応答を受けても直前の台本や収録済みの表示を保つ。
-        page.route(pattern, lambda route: route.fulfill(json={'rows':[draft], 'history':[{}]}))
+        def broken_read(route):
+            if route.request.method == 'GET':
+                return route.fulfill(json={'rows':[draft], 'history':[{}]})
+            route.fallback()
+
+        page.route(pattern, broken_read)
         page.locator('#yt-refresh').click()
         page.locator('#yt-status').get_by_text('保存先を読み込めません', exact=False).wait_for()
         assert page.locator('#yt-shot').is_checked()
-        assert page.locator('#yt-sums').inner_text().startswith('全 3本')
+        assert page.locator('#yt-sums').inner_text().startswith('全 4本')
+        # 撮影日の編集中に1桁だけの変更を保存しない。
+        if page.locator('#yt-back').is_visible():
+            page.locator('#yt-back').click()
+        page.locator('[data-pick="TEST1"]').click()
+        filmed = page.locator('#yt-filmed')
+        filmed.fill('0002-02-02')
+        assert not filmed.evaluate('el=>el.validity.valid')
+        filmed.fill('2024-02-02')
+        filmed.fill('2024-02-28')
+        assert len(records['history']) == 1
+        page.locator('#yt-date button').click()
+        page.locator('[data-pick="TEST1"] small').filter(has_text='撮影日 2024-02-28').wait_for(state='attached')
+        assert [v['id'] for v in records['history']] == ['TEST1','TEST1']
+        # 応答だけが壊れた場合。サーバーで保存されていても、画面の別の台本を変更させない。
+        page.unroute(pattern, broken_read)
+        page.locator('[data-tab="todo"]').click()
+        page.locator('[data-pick="TEST3"]').click()
+        for damaged in ['history','jobs']:
+            page.locator('#yt-shot').click()
+            page.locator('#yt-status').filter(has_text='保存を確認できません').wait_for()
+            assert not page.locator('#yt-shot').is_checked()
+            assert page.locator('.entry.chosen').get_attribute('data-pick') == 'TEST3'
+            assert page.locator('#yt-size').inner_text() == '未収録 1本'
+            if damaged == 'history':
+                records['history'].pop(0)  # 2通りの破損を同じ直前状態から試す
+        page.locator('#yt-refresh').click()
+        page.locator('#yt-size').filter(has_text='未収録 0本').wait_for()
+        assert page.locator('#yt-shot').count() == 0
+        assert [item['id'] for item in records['history']] == ['TEST3', 'TEST1', 'TEST1']
     finally:
         page.unroute(pattern)
 
