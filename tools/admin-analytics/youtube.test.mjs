@@ -45,6 +45,11 @@ test('収録の取り消し・実測・再登録で履歴を残し、古い画�
   sql.exec('DELETE FROM youtube_plan_events');
   const restore = history => load({operation:'import',rows:undo.rows,history});
   assert.equal(await restore([{}]),400);
+  const last=undo.history[0];
+  for (const history of [[last,last],[{...last,id:'MISSING'}],[{...last,at:'invalid'}]]) {
+    assert.equal(await restore(history),400);
+    assert.deepEqual((await load()).history,[]);
+  }
   assert.deepEqual(await restore(undo.history),undo);
   assert.deepEqual(await restore(undo.history),undo);
   const legacy=await load({...save,id:'D02',recordedOn:undefined});
@@ -113,6 +118,8 @@ test('企画ごとの課題と接続例を保持し、追加項目のない元�
   assert.deepEqual((await add(guided)).rows,[guided]);
   assert.deepEqual((await add(full)).rows,[guided]);
   assert.deepEqual((await add(example)).rows,[guided]);
+  assert.deepEqual((await add({...example,workflow:null})).rows,[guided]);
+  assert.deepEqual((await add({...example,workflow:{...workflow,agent:null}})).rows,[guided]);
   const update={...example,workflow:{...workflow,problem:'連絡が重なる'}};
   assert.deepEqual((await add(update)).rows,[update]);
   const other={...example,title:'別のテーマ'};
