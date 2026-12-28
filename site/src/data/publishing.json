@@ -5,6 +5,11 @@
   },
   "youtube": [
     {
+      "title": "AIが作った成果物の品質を、どう評価して高めるか",
+      "publishedAt": "2026-12-27T09:05:12+00:00",
+      "url": "https://www.youtube.com/watch?v=I39L5oZ51lo"
+    },
+    {
       "title": "今のツールを使うか、新しいAI・仕組みを入れるか",
       "publishedAt": "2026-12-26T09:05:29+00:00",
       "url": "https://www.youtube.com/watch?v=9KYwHtlAGac"
@@ -48,14 +53,15 @@
       "title": "部活が変わる明石で、学生がAIを試せる場を",
       "publishedAt": "2026-12-18T09:05:26+00:00",
       "url": "https://www.youtube.com/watch?v=3RJ75_br7QU"
-    },
-    {
-      "title": "AIを約4年、毎日使って考える力は落ちたのか？",
-      "publishedAt": "2026-12-17T09:05:26+00:00",
-      "url": "https://www.youtube.com/watch?v=f3j9xW2U-vA"
     }
   ],
   "note": [
+    {
+      "title": "AIに同じことを頼んでも、毎回同じものが返ってこなかった。差を埋めて品質を高めたやり方",
+      "publishedAt": "2026-12-26T22:32:28+00:00",
+      "url": "https://note.com/ishida_man/n/n28ce1064dc31",
+      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/355933154/rectangle_large_type_2_2ac98fe7fb41c97a53fa27287d2d4951.png?width=800"
+    },
     {
       "title": "「どれを使ったらいいか迷ってる」新しいAIやツール選び。何のためにやるのかで決まる理由",
       "publishedAt": "2026-12-26T04:04:10+00:00",
@@ -109,12 +115,6 @@
       "publishedAt": "2026-12-17T11:26:10+00:00",
       "url": "https://note.com/ishida_man/n/n11128a20875b",
       "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/350106381/rectangle_large_type_2_8e83c91bc92eb4557c6c35d6e5815f67.png?width=800"
-    },
-    {
-      "title": "毎日投稿しているのに「ポエムになってる」と言われた。喋った言葉をAIに整えてもらうやり方",
-      "publishedAt": "2026-12-15T08:19:31+00:00",
-      "url": "https://note.com/ishida_man/n/n9f1c9a1b0d92",
-      "thumbnailUrl": "https://assets.st-note.com/production/uploads/images/350094273/rectangle_large_type_2_308d86ef7dd2d334d1d8f3576a93b31e.png?width=800"
     }
   ]
 }

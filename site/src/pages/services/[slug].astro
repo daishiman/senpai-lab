@@ -103,6 +103,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
         <div class="intro-actions">
           <FormConsultationLink />
           <SiteLink class="text-link" href="/contact/">初回無料相談のご案内 <span aria-hidden="true">→</span></SiteLink>
+          {service.slug === 'workflows' && <SiteLink class="text-link" href={workPath('dispatch-sheet-digitization')}>運送会社の配車表をデータ化した事例 <span aria-hidden="true">→</span></SiteLink>}
           <SiteLink class="text-link" href="#agreement">依頼する範囲と費用 <span aria-hidden="true">↓</span></SiteLink>
         </div>
       </PageIntro>
