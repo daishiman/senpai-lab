@@ -503,6 +503,8 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual(self.run_weekly(), 0)
         self.assert_status('updated')
         self.assertEqual([call.args[2].parent.name for call in self.ai.call_args_list], ['review'])
+        self.assertIn('"approved_draft_match": true', self.ai.call_args.args[1])
+        self.assertNotIn('本人が原稿を確認', self.ai.call_args.args[1])
         published = self.read_json(self.readings)[0]
         self.assertEqual([published[key] for key in ('title', 'description', 'coreMessage')],
                          [self.draft[key] for key in ('title', 'description', 'coreMessage')])

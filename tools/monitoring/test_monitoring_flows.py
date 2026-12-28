@@ -96,6 +96,24 @@ class WeeklyAndGrowthTest(IsolatedTest):
                 self.write_json(self.report, {"status": recorded, "detail": "照合結果"})
                 self.assert_check(monitor.weekly_readings_check(NOW), status, detail)
 
+    def test_weekly_split_review_is_a_publication_hold_only_after_a_clean_run(self):
+        from open_items import AI_WAIT
+        self.write_json(self.config, AI_SETTINGS)
+        stamp = NOW.isoformat()
+        self.write_json(self.report, {'status': 'pending', 'pending_reason': AI_WAIT, 'detail': '意見が分かれた',
+                                      'review_disagreement': True, 'attempts': 2, 'recorded_at': stamp})
+        with patch('article_queue.confirmed_split', return_value=True):
+            result = monitor.weekly_readings_check(NOW)
+        self.assert_check(result, 'pending', '公開保留')
+        self.assertIn('次回に再評価', result.detail)
+        # 処理の記録だけでは、別の段階で起きた過去の障害を完了扱いにできない。
+        self.assertEqual((result.reason, result.evidence_at), ('', ''))
+        self.write_json(self.report, {**self.read_json(self.report), 'attempts': 3})
+        with patch('article_queue.confirmed_split', return_value=True):
+            self.assert_check(monitor.weekly_readings_check(NOW), 'pending', '本人による原稿の再確認待ち')
+        self.job.return_value = ('not running', 1)
+        self.assert_check(monitor.weekly_readings_check(NOW), 'fail', '終了コード 1')
+
     def test_weekly_owner_wait_is_labelled_but_job_failure_wins(self):
         self.write_json(self.config, AI_SETTINGS)
         identity = "a" * 64

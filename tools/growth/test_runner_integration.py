@@ -217,6 +217,9 @@ class StageRuleTest(unittest.TestCase):
         self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'failed'}}, required), 1)
         self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'awaiting_owner'}}, required), 0)
         self.assertEqual(outcome({'a': {'status': 'failed'}, 'b': {'status': 'awaiting_owner'}}, required), 1)
+        self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': 'awaiting_review'}}, required), 1)
+        self.assertEqual(outcome({'article': {'status': 'awaiting_review'}, 'db': {'status': 'failed'}}), 1)
+        self.assertEqual(outcome({'article': {'status': 'awaiting_review'}}, primary=75), 75)
         # 終了コードは正常でも完了ではないので、次回にやり直す。
         self.assertTrue(self.run_mod.planner({'b': {'status': 'awaiting_owner'}}, {'b': ()}, True)('b'))
         self.assertEqual(outcome({'a': {'status': 'ok'}, 'b': {'status': '成功'}}, required), 1)
@@ -1153,6 +1156,35 @@ class WeeklyTest(Sandbox):
             self.release.assert_not_called()
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
         self.assertEqual(call.call_count, 2)
+
+    def test_split_review_never_releases_and_only_waits_for_the_current_attempt(self):
+        import article_queue
+        from open_items import AI_WAIT
+        self.enable_ai()
+        row = {'status': 'pending', 'detail': '意見が分かれた', 'pending_reason': AI_WAIT,
+               'review_disagreement': True, 'attempts': 2, 'interview_id': 'i', 'interview_version': 'v'}
+        folder = self.private / 'weekly-readings' / '2026-12-14'
+        record = {'kind': 'weekly-article', 'target': folder.name, 'id': 'i', 'public_scope': {'draft': {'title': '確認した原稿'}}}
+        def split(*args, **kwargs):
+            self.write_article('pending', '評価')
+            (folder / 'status.json').write_text(json.dumps(row))
+            return 0
+        with patch.object(article_queue, 'approval', return_value=(record, 'v')), patch('subprocess.call', side_effect=split) as child:
+            for _ in range(2):
+                self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+                self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['article']['status'], 'awaiting_review')
+            self.assertEqual(child.call_count, 2)
+            # 前回の判断待ちのまま、処理が新しい結果を残せなかった。
+            child.side_effect = None
+            child.return_value = 0
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+            child.side_effect = split
+            row['attempts'] = article_queue.ATTEMPTS
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+            self.assertEqual(self.read('operations/weekly-2026-12-13.json')['stages']['article']['status'], 'awaiting_owner')
+            row['review_disagreement'] = False
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 1)
+        self.release.assert_not_called()
 
     def test_a_reading_approved_again_in_the_same_week_runs_once_more(self):
         """PRを閉じた読みものを本人が許可し直すと、集計週が替わる前の翌朝に、記事の段から公開まで進む。"""

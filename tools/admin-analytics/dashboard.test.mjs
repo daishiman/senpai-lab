@@ -333,6 +333,11 @@ test('v2の各現行画面で施策、AI推論、取得済みデータの推移�
   const aio = page(snapshotV2,'aio');
   assert.match(aio, /Google生成AI面（Search Console）/);
   const essence = page(snapshotV2,'essence');
+  const hold = {weekEnd:'2026-12-24', title:'確認中の原稿', status:'pending', localPreview:true,
+    reviewDisagreement:true, detail:'試用期間と標準工程を照合 <script>unsafe</script>'};
+  const reviewed = status => page({...snapshotV2, insights:{...snapshotV2.insights, readings:[{...hold,status}]}},'essence');
+  assert.match(reviewed('pending'),/確認中の原稿[\s\S]+独立評価が分かれたため公開保留[\s\S]+試用期間と標準工程を照合 &lt;script&gt;/);
+  assert.doesNotMatch(reviewed('updated'),/独立評価が分かれたため公開保留/);
   assert.match(essence, /記事と本質メッセージ/);
   assert.match(essence, /href="\/articles\/weekly-2026-12-13\/"/);
   assert.doesNotMatch(essence, /\.\.\/evil/);

@@ -411,6 +411,8 @@ def _drafts(history, now):
         else:
             owner = 'auto' if row.get('status') in ('updated', 'failed') or row.get('pending_reason') in (AI_WAIT, article_queue.SOURCE_WAIT) else 'wait'
             action = '毎朝8時に、別のAIの確認から公開までを続ける'
+            if article_queue.review_split(row, include_legacy=True):
+                action = '原稿の不合格理由を一次情報と照合します。両者の合格まで公開を保留し、原稿の修正には本人の再確認が必要です。'
         result[f'draft:{record["id"][:12]}'] = entry(
             owner, f'読みもの（{target}）の公開', row.get('detail') or article_queue.WAITING_REVIEW, action,
             reason=row.get('status') or 'review-wait', evidence_at=row.get('recorded_at') or approved, interview_id=record['id'])

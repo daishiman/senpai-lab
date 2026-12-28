@@ -252,14 +252,17 @@ def reading_history(history, root=ROOT, limit=None):
         signals = read_json(file.parent / 'signals.json', []) or []
         publication_state = reading_publication(history, week, status)
         detail = status.get('detail', '')
-        if preview:
+        split = article_queue.review_split(status, include_legacy=True)
+        if split:
+            detail = '公開保留。' + plain(detail, 480)
+        elif preview:
             detail = '原稿を用意しました。公開前に、内容をご確認ください。'
         elif status.get('prepared') and 'candidates' in status and detail.startswith('一次情報の照合完了・候補'):
             detail = article_queue.preparation_message(status['candidates'], status.get('missing', 0),
                                                        ask_owner='本人ヒアリング' in detail)
         result.append({'weekEnd': week, 'status': status.get('status', 'pending'), 'detail': detail,
                        **({'candidates': status['candidates']} if status.get('prepared') and 'candidates' in status else {}),
-                       **({'reviewWaiting': True, 'reviewDisagreement': status.get('review_disagreement') is True}
+                       **({'reviewWaiting': True, 'reviewDisagreement': split}
                           if status.get('pending_reason') == open_items.AI_WAIT else {}),
                        'title': record.get('title'), 'slug': record.get('slug'),
                        **({'localPreview': True} if preview else {}),
@@ -861,7 +864,11 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
         needs_owner = recent[0]['status'] == 'pending' and recent[0].get('weekEnd') in owner_weeks
         title = '記事の更新条件を確認する'
         reason = f'直近{len(recent)}回の記事更新が見送りまたは未完了です（{plain(recent[0]["detail"], 60)}）。'
-        if recent[0].get('localPreview'):
+        if recent[0].get('reviewDisagreement') and recent[0]['status'] == 'pending':
+            title = '週次記事の評価が分かれた箇所を確認する'
+            reason = recent[0]['detail']
+            step = '不合格の理由を原稿、一次情報、サービスページと照合します。修正する場合は、変更後の全文を本人が確認してから両者で再評価します。'
+        elif recent[0].get('localPreview'):
             title = '週次記事の原稿を読む'
             reason = f'「{recent[0]["title"]}」の原稿ができました。'
             step = 'お手元のプレビューをお読みください。ご自身の経験と違うところや、伏せたいことがあれば教えてください。'
@@ -869,13 +876,13 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
             title = '記事に載せる内容を確認する'
             reason = '記事に使えるご自身の経験を伺っています。'
             step = '誰に何を伝えたいですか？ 記事に載せてよい経験と、伏せたいことも教えてください。'
-            if len(recent) > 1 and recent[1].get('reviewWaiting') and recent[1]['status'] == 'pending':
-                state = 'Claude CodeとCodexの判断が分かれました' if recent[1].get('reviewDisagreement') else '原稿のチェックがまだ終わっていません'
-                step += f'前回（{recent[1]["weekEnd"]}）は{state}。承認済みの原稿に手を入れたら、公開前に修正後の全文をお見せします。'
         elif gate:
             step = '`~/.senpai-lab/weekly-readings.json` で ai_enabled と auto_reload_off_confirmed を確認します。'
         else:
             step = '最新の編集記録で、情報の取得、原稿の作成、独立評価のどこで止まったかを確認し、その工程から再開します。'
+        if len(recent) > 1 and recent[1].get('reviewWaiting') and recent[1]['status'] == 'pending':
+            state = 'Claude CodeとCodexの判断が分かれました' if recent[1].get('reviewDisagreement') else '原稿のチェックがまだ終わっていません'
+            step += f' 前回（{recent[1]["weekEnd"]}）は{state}。原稿を修正する場合は、公開前に修正後の全文をお見せします。'
         result.append(item('article-resume', 'article', title, reason,
                            step,
                            '根拠を確認した読みものの更新', [f'最新 {recent[0]["weekEnd"]} {recent[0]["status"]}'],

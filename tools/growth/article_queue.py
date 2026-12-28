@@ -105,6 +105,25 @@ def last_status(history, private, target):
     return max(rows, key=lambda row: row.get('recorded_at') or '')
 
 
+def review_split(status, *, include_legacy=False):
+    """旧版の理由文は状況の説明にだけ使用し、公開や終了コードの判定には使わない。"""
+    from open_items import AI_WAIT
+    if status.get('status') != 'pending' or status.get('pending_reason') != AI_WAIT:
+        return False
+    if include_legacy and 'review_disagreement' not in status:
+        return str(status.get('detail')).startswith('独立評価でCodexとClaude Codeの判断が分かれました（')
+    return status.get('review_disagreement') is True
+
+
+def confirmed_split(history, target, status):
+    """原稿の許可が今も同じ版で有効で、今回の評価結果が割れた場合に限る。"""
+    if not review_split(status) or type(status.get('attempts')) is not int or not 1 <= status['attempts'] <= ATTEMPTS:
+        return False
+    record, version = approval(history, target, status)
+    return bool(version and record['public_scope'].get('draft') and status.get('interview_version') == version and record.get('target') == target
+                and record.get('id') == status.get('interview_id') and record.get('kind') == 'weekly-article')
+
+
 def interrupted(attempt, status):
     """試行が、結果を記録する前に止まったままか。"""
     begun, recorded = moment(attempt.get('at')), moment(status.get('recorded_at'))

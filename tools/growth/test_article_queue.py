@@ -221,6 +221,24 @@ class ArticleQueueTest(unittest.TestCase):
                 write_json(path, status)
                 article_queue.read_again(self.history, target)
 
+    def test_only_a_disagreement_for_the_same_authorization_can_defer_publication(self):
+        from open_items import AI_WAIT
+        target = '2026-12-24'
+        approved = self.approve(target)
+        row = {'status': 'pending', 'pending_reason': AI_WAIT, 'review_disagreement': True, 'attempts': 2,
+               'interview_id': approved['id'], 'interview_version': article_queue.version_of(self.history, approved)}
+        self.assertTrue(article_queue.confirmed_split(self.history, target, row))
+        for fields in ({'attempts': True}, {'attempts': 4}, {'pending_reason': 'cost'}, {'status': 'failed'},
+                       {'interview_version': 'other'}, {'review_disagreement': 1}, {'interview_id': 'other'}):
+            self.assertFalse(article_queue.confirmed_split(self.history, target, {**row, **fields}))
+        legacy = {**row, 'detail': '独立評価でCodexとClaude Codeの判断が分かれました（詳しい理由）'}
+        del legacy['review_disagreement']
+        self.assertTrue(article_queue.review_split(legacy, include_legacy=True))
+        self.assertFalse(article_queue.confirmed_split(self.history, target, legacy))
+        scope_only = self.approve('2026-12-27', draft=False)
+        self.assertFalse(article_queue.confirmed_split(self.history, '2026-12-27', {
+            **row, 'interview_id': scope_only['id'], 'interview_version': article_queue.version_of(self.history, scope_only)}))
+
     def test_draft_must_match_the_approved_scope(self):
         for changes in ({'decision': 'skip'}, {'service': 'training'}, {'target': 'other'}):
             with self.assertRaises(ValueError):
