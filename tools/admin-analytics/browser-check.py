@@ -101,6 +101,12 @@ def check_youtube(page, url, width):
                  'problem':'倉庫に変更が届かない', 'connections':['受付メール','出荷台帳'],
                  'agent':['同じ注文番号で出荷票と回答を追う','訂正票を受付','AIが改訂番号を照合','班長に通知','担当が承認','出荷指示を更新','不一致は保留'],
                  'steps':['AIが変更を抽出','責任者が承認','倉庫が受領']}}
+    draft['pain'] = draft['workflow']['problem']
+    draft['hop'] = ' → '.join(draft['workflow']['steps'])
+    draft['scene'] = '訂正前後の注文票を重ねる'
+    draft['final'] = '別便の受領書を確認'
+    draft['notes'] = [['テーマ', [draft['title']]], ['対象', ['出荷担当']], ['実例', [draft['scene']]]]
+    draft.update(volume=4, old=15, new=5, check=5, days=20, day=35)
     pattern = '**/admin/analytics/?view=youtube&format=json'
     records = {'rows':[draft, dict(draft,id='TEST2',done=True), dict(draft,id='TEST3')], 'history':[]}
 
@@ -145,6 +151,17 @@ def check_youtube(page, url, width):
         assert page.locator('.workflow .process li').all_text_contents() == draft['workflow']['steps']
         assert page.locator('#yt-shot').is_checked()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        memo = page.locator('.staffNotes').text_content()
+        for repeated in (draft['pain'], draft['hop'], draft['scene']):
+            assert repeated not in memo
+        assert draft['scene'] in page.locator('#yt-outline').inner_text()
+        assert draft['final'] in memo
+        # 壊れた応答を受けても直前の台本や収録済みの表示を保つ。
+        page.route(pattern, lambda route: route.fulfill(json={'rows':[draft], 'history':[{}]}))
+        page.locator('#yt-refresh').click()
+        page.locator('#yt-status').get_by_text('保存先を読み込めません', exact=False).wait_for()
+        assert page.locator('#yt-shot').is_checked()
+        assert page.locator('#yt-sums').inner_text().startswith('全 3本')
     finally:
         page.unroute(pattern)
 

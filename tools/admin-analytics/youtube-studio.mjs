@@ -1,3 +1,5 @@
+import { recordingRules } from './youtube-rules.mjs';
+
 // Admin and the portable HTML use the same renderer. Keep private drafts out of the bundle.
 export const studioScript = String.raw`(function youtubeStudio() {
   const root=document.getElementById('studioYt');
@@ -12,9 +14,29 @@ export const studioScript = String.raw`(function youtubeStudio() {
   const dayText=s=>new Date(s).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
   const el=id=>root.querySelector('#yt-'+id);
   const isPlan=ob=>Boolean(ob.details)||ob.volume!=null;
-  const filters={state:'todo',scope:'',sector:'',job:'',entry:'',margin:'',target:'',topic:'',method:'',score:'',kw:''};
+  const { validBackup, guideLabels }=(${recordingRules})();
+  const primaryFilters=[
+    ['sector','業種から探す','industry',true],
+    ['job','職種から探す','jobs',true],
+    ['topic','課題','theme']
+  ];
+  const otherFilters=[
+    ['score','社内試算','score'],
+    ['scope','対象と収録の判断','scope'],
+    ['entry','受付の手段','entryGroup'],
+    ['target','企業との対応','companyMatch'],
+    ['margin','件数が少ない月','margin'],
+    ['method','取り組み方','form']
+  ];
+  const categories=[...primaryFilters,...otherFilters];
+  const blankFilters={kw:'',...Object.fromEntries(categories.map(([key])=>[key,'']))};
+  const filters={...blankFilters,state:'todo'};
+  function resetFilters(overrides={}) {
+    Object.assign(filters,blankFilters,overrides);
+  }
   let collection=[],log=[],focus='',pending=false,limit=35;
-  const state=t=>log.find(x=>x.id===t.id) || {done:t.done,previous:'',measurement:null};
+  const eventsByPlan=new Map();
+  const state=t=>eventsByPlan.get(t.id)?.[0] || {done:t.done,previous:'',measurement:null};
   const status=t=>state(t).done?'収録済み':'未収録';
   const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
   const filmingLabel=e=>e.done&&e.recordedOn?'撮影日 '+e.recordedOn:'';
@@ -28,13 +50,8 @@ export const studioScript = String.raw`(function youtubeStudio() {
     }
     return null;
   }
-  const guideLabels=['連携のコツ','きっかけ','AIで読み取る','担当に振り分ける','確認して実行','結果を記録する','判断に迷ったら'];
-  function guideSteps(w) {
-    const items=w?.agent;
-    return Array.isArray(items) && items.length===guideLabels.length && items.every(s=>typeof s==='string')?items:[];
-  }
-  function agentGuide(w) {
-    const items=guideSteps(w);
+
+  function agentGuide(items) {
     if (!items.length) return '';
     const render=(label,value)=>'<li><strong>'+esc(label)+'</strong><span>'+esc(value)+'</span></li>';
     return '<section class="yt-guide"><h3>AIエージェントの組み方（例）</h3><ol>'+
@@ -44,33 +61,29 @@ export const studioScript = String.raw`(function youtubeStudio() {
     if (!w) return '';
     const heading=w.proposal?'想定する課題':'現場の課題';
     const tools=w.connections.map(tool=>'<li>'+esc(tool)+'</li>').join('');
-    const guided=guideSteps(w).length>0;
+    const guide=agentGuide(w.agent??[]);
     const steps=w.steps.map(step=>'<li>'+esc(step)+'</li>').join('');
     return '<section class="workflow"><h3>'+heading+'</h3><p>'+esc(w.problem)+'</p>'+
       (w.proposal?'<small>タイトルをもとにした活用案です。</small>':'')+
-      agentGuide(w)+
+      guide+
       (tools?'<h3>つなぐツール・帳票</h3><ol class="systems">'+tools+'</ol>':'')+
-      (guided?'<details><summary>元の業務手順を見る</summary>':'<h3>AIと人の役割・完了までの流れ</h3>')+
-      '<ol class="process">'+steps+'</ol>'+(guided?'</details>':'')+'</section>';
+      (guide?'<details><summary>元の業務手順を見る</summary>':'<h3>AIと人の役割・完了までの流れ</h3>')+
+      '<ol class="process">'+steps+'</ol>'+(guide?'</details>':'')+'</section>';
   }
   function dataKey(row) {
     const w=workflow(row);
-    const terms=w?[w.problem,...w.connections,...w.steps,...guideSteps(w)].join(' '):'';
-    return norm([row.id,row.title,terms,row.role,row.idea,row.section,row.theme,row.pain,row.question,row.terms,row.form,row.refdate,row.watch,state(row).recordedOn,row.jobs?.join(' '),row.industry.join(' ')].join(' '));
+    const terms=w?[w.problem,...w.connections,...w.steps,...(w.agent??[])].join(' '):'';
+    return norm([row.id,row.title,terms,row.role,row.idea,row.section,row.theme,w?.problem===row.pain?'':row.pain,row.question,row.terms,row.form,row.refdate,row.watch,state(row).recordedOn,row.jobs?.join(' '),row.industry.join(' ')].join(' '));
   }
-  function matched(t) {
-    const done=state(t).done;
-    return (!filters.scope || filters.scope===t.scope)
-      && (!filters.sector || t.industry.includes(filters.sector))
-      && (!filters.target || t.companyMatch===filters.target)
-      && (!filters.margin || t.margin===filters.margin)
-      && (!filters.entry||t.entryGroup===filters.entry)
-      && (!filters.job || t.jobs?.includes(filters.job))
-      && (!filters.topic || t.theme===filters.topic)
-      && (!filters.method || t.form===filters.method)
-      && (!filters.score || t.score===filters.score)
-      && (filters.state==='all'||(filters.state==='done'&&done)||(filters.state==='todo'&&!done))
-      && filters.kw.trim().split(/\s+/).every(term=>dataKey(t).includes(norm(term)));
+  function matched(t,words) {
+    if (filters.state!=='all' && state(t).done!==(filters.state==='done')) return false;
+    for(const [key,,field,multiple] of categories) {
+      const value=filters[key];
+      if (value && !(multiple?t[field]?.includes(value):t[field]===value)) return false;
+    }
+    if(!words.length) return true;
+    const content=dataKey(t);
+    return words.every(word=>content.includes(word));
   }
   const order=(x,y)=>{
     if (filters.state==='done') {
@@ -91,21 +104,26 @@ export const studioScript = String.raw`(function youtubeStudio() {
     if (reply.status===409) throw new Error('別の画面から変更されています。再読込して最新のチェックを確認してください。');
     if (reply.status===403 || reply.redirected) throw new Error('管理画面にログインし直してください。');
     if (!reply.ok) throw new Error('管理用データを保存・読込できませんでした。');
-    const payload=await reply.json();
-    if (!Array.isArray(payload.rows)||!Array.isArray(payload.history)) throw new Error('管理用データの形式を確認してください。');
-    return payload;
+    return reply.json();
   }
   const math=(jobs,bef,aft,extra,days)=>((bef-aft)*jobs-extra)*days/20;
   const labelTime=n=>n<30?'30分未満':n<=60?'30〜60分':'60分超';
   const signed=n=>n<0?fmt(-n)+'分増':fmt(n)+'分減';
+  const measuredMinutes=m=>(m.before-m.after-m.extra)/m.workdays;
   function totals(t) {
     const item=state(t).measurement;
-    return item?(item.before-item.after-item.extra)/item.workdays:null;
+    return item?measuredMinutes(item):null;
   }
-  function setData(data) {
+  function setData(data,writeLocal=false) {
+    if (!Array.isArray(data?.history) || !validBackup(data,{allowEmpty:true})) throw Error('データの形式か企画番号が正しくありません。');
+    if (writeLocal) localStorage.setItem(storage,JSON.stringify(data.history));
+    // 履歴は新しい順。台本ごとに先頭の状態と変更履歴を同じ順序で参照する。
     collection=data.rows;log=data.history;
-    const names=new Set(collection.map(v=>v.id));
-    if (names.size!==collection.length||!collection.every(v=>v&&typeof v.id==='string'&&typeof v.title==='string'&&Array.isArray(v.industry))) throw new Error('企画の形式または番号を確認してください。');
+    eventsByPlan.clear();
+    for(const event of log){
+      if(!eventsByPlan.has(event.id))eventsByPlan.set(event.id,[]);
+      eventsByPlan.get(event.id).push(event);
+    }
   }
   function fromLocal() {
     const pack=JSON.parse(embedded.textContent);
@@ -118,30 +136,25 @@ export const studioScript = String.raw`(function youtubeStudio() {
     const count=collection.filter(t=>state(t).done).length;
     el('sums').textContent='全 '+collection.length+'本　／　未収録 '+(collection.length-count)+'本　／　収録済み '+count+'本　／　実測済み '+collection.filter(t=>state(t).measurement).length+'本';
   }
-  function choices(title,key,vals) {
-    const opts=Array.from(new Set(vals.filter(Boolean))).sort((a,b)=>a.localeCompare(b,'ja'));
-    return '<label>'+esc(title)+'<select data-filter="'+key+'"><option value="">すべて</option>'+opts.map(x=>'<option>'+esc(x)+'</option>').join('')+'</select></label>';
+  function choices([key,title,field,multiple]) {
+    const values=collection.flatMap(row=>multiple?row[field]||[]:[row[field]]);
+    const opts=Array.from(new Set(values.filter(Boolean))).sort((a,b)=>a.localeCompare(b,'ja'));
+    const any=key==='sector'?'すべての業種':'すべて';
+    return '<label>'+esc(title)+'<select data-filter="'+key+'"><option value="">'+any+'</option>'+opts.map(x=>'<option>'+esc(x)+'</option>').join('')+'</select></label>';
   }
   function setup() {
     const expanded=el('filters').querySelector('details')?.open ||
-      ['scope','entry','target','margin','method','score'].some(key=>filters[key]);
-    el('filters').innerHTML='<label>業種から探す<select data-filter="sector"><option value="">すべての業種</option>'+
-      [...new Set(collection.flatMap(r=>r.industry))].sort((a,b)=>a.localeCompare(b,'ja')).map(x=>'<option>'+esc(x)+'</option>').join('')+
-      '</select></label>'+choices('職種から探す','job',collection.flatMap(r=>r.jobs||[]))+choices('課題','topic',collection.map(r=>r.theme))+
+      otherFilters.some(([key])=>filters[key]);
+    el('filters').innerHTML=primaryFilters.map(choices).join('')+
       '<label>キーワード検索<input type="search" data-filter="kw" placeholder="課題、LINE、受注表、台本ID…"></label>'+
       '<details class="moreFilters"'+(expanded?' open':'')+'><summary>その他の絞り込み</summary><div class="pan">'+
-      choices('社内試算','score',collection.map(r=>r.score))+
-      choices('対象と収録の判断','scope',collection.map(r=>r.scope))+
-      choices('受付の手段','entry',collection.map(r=>r.entryGroup))+
-      choices('企業との対応','target',collection.map(r=>r.companyMatch))+
-      choices('件数が少ない月','margin',collection.map(r=>r.margin))+
-      choices('取り組み方','method',collection.map(r=>r.form))+
-      '</div></details>';
+      otherFilters.map(choices).join('')+'</div></details>';
     for (const e of root.querySelectorAll('[data-filter]')) e.value=filters[e.dataset.filter];
     refreshInfo();
   }
   function renderList() {
-    const list=collection.filter(matched).sort(order);
+    const words=filters.kw.trim().split(/\s+/).filter(Boolean).map(norm);
+    const list=collection.filter(t=>matched(t,words)).sort(order);
     el('size').textContent=list.length+'本';
     for (const elem of root.querySelectorAll('[data-tab]')) {
       elem.classList.toggle('chosen',filters.state===elem.dataset.tab);
@@ -222,20 +235,23 @@ export const studioScript = String.raw`(function youtubeStudio() {
       '" step="'+(['count','volume','volumeB','workdays','days'].includes(key)?1:0.1)+'" max="'+(['days','workdays'].includes(key)?31:10000)+'" value="'+esc(vals[key]??'')+'"></label>').join('')+
       '</div><output aria-live="polite"></output>'+(real?'<button type="submit" class="call">実測を保存</button>':'<button type="reset">想定に戻す</button>')+'</form>';
   }
+  function validInputs(form) {
+    return Array.from(form.querySelectorAll('input')).every(field=>field.value.trim()!=='' && field.validity.valid);
+  }
   function calculation(form) {
     const n=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]));
     if(form.dataset.calc==='company'){
-      const valid=Array.from(form.querySelectorAll('input')).every(k=>k.value!==''&&k.validity.valid);
+      const valid=validInputs(form);
       form.querySelector('output').textContent=valid?companyNet(n):'件数と時間、費用を確認してください。';
       return;
     }
     const real=form.dataset.calc==='fact';
     const paired='volumeB' in n;
     const savings=(n.old-n.new)*n.volume+(n.oldB-n.newB)*n.volumeB-n.check;
-    const net=paired?savings/n.days:real?(n.before-n.after-n.extra)/n.workdays:math(n.volume,n.old,n.new,n.check,n.days);
+    const net=paired?savings/n.days:real?measuredMinutes(n):math(n.volume,n.old,n.new,n.check,n.days);
     const s=real?'実測値　':'試算　';
     const message=s+'担当者の参考値 '+signed(net)+'（'+labelTime(net)+'）';
-    form.querySelector('output').textContent=[...form.querySelectorAll('input')].every(field=>field.value.trim()!=='' && field.validity.valid)&&Number.isFinite(net)?
+    form.querySelector('output').textContent=validInputs(form)&&Number.isFinite(net)?
       message+(real&&net<30?'　時短の目標に届いていません':'')+(paired?' ／ 月合計 '+signed(savings)+(net<30?'　この条件は30分を下回ります':''):real?'':' ／ 対象日は'+signed((n.old-n.new)*n.volume-n.check)):'件数と作業時間を入力してください';
     return n;
   }
@@ -247,7 +263,9 @@ export const studioScript = String.raw`(function youtubeStudio() {
       (v.done?'<label>撮影日 <input type="date" id="yt-filmed" max="'+today()+'" value="'+esc(v.recordedOn)+'"></label>':'')+
       '<span class="note">'+esc(v.at?dayText(v.at)+' 更新':t.done?'文字起こしを確認済み':'チェックすると撮影日も保存')+'</span></div>';
     if (t.watch && /^https:\/\/youtu\.be\/[\w-]{11}$/.test(t.watch))view+='<p class="links"><a target="_blank" rel="noreferrer" href="'+esc(t.watch)+'">YouTubeで開く ↗</a></p>';
-    view+=workflowCard(workflow(t));
+    const card=workflow(t);
+    const sameSteps=card?.steps.join(' → ')===t.hop;
+    view+=workflowCard(card);
     const parts=t.notes||[];
     const cue=parts.map(([heading,points],i)=>{
       const label='<h4>'+esc(heading.replace(/：$/,''))+'</h4>';
@@ -258,24 +276,33 @@ export const studioScript = String.raw`(function youtubeStudio() {
     }).join('');
     view+='<article class="qr" id="yt-outline" tabindex="-1"><h3>'+(parts.length?'【動画全体】':'収録記録')+'</h3>'+(cue||'<p>'+esc(t.script)+'</p>')+'</article>';
     let memo='';
+    // Keep the speaking cues intact. Only omit identical sentences from the private production notes.
+    const said=new Set(parts.flatMap(([,points])=>points));
+    const additional=(label,value)=>value && !said.has(value)?'<p><strong>'+label+'</strong>　'+esc(value)+'</p>':'';
     if (t.details) {
-      memo+='<div class="box"><h3>'+esc(t.scope)+'</h3><p>'+esc(t.hop)+'</p><p><strong>'+esc(t.summary)+'</strong></p><p>'+esc(t.threshold)+'</p></div>'+companyCase(t);
+      memo+='<div class="box"><h3>'+esc(t.scope)+'</h3>'+(sameSteps?'':'<p>'+esc(t.hop)+'</p>')+'<p><strong>'+esc(t.summary)+'</strong></p><p>'+esc(t.threshold)+'</p></div>'+companyCase(t);
     } else if (isPlan(t)) {
       if(t.scope)memo+='<div class="tip"><b>'+esc(t.scope)+' ／ 単独の収録は保留</b><p>'+esc(t.scopeReason)+'</p><button type="button" data-enterprise="'+esc(t.relatedWhole)+'">全社の企画 '+esc(t.relatedWhole)+' を開く</button></div>';
-      if(t.hop) memo+='<section class="links"><h3>この回でつなぐ仕事</h3><p>'+esc(t.hop)+'</p><p><strong>実演する一件</strong>　'+esc(t.scene)+'</p><p><strong>最後の確認</strong>　'+esc(t.final)+'</p></section>';
+      if (t.hop) {
+        const example=additional('実演する一件',t.scene)+additional('最後の確認',t.final);
+        if (!sameSteps || example) memo+='<section class="links"><h3>この回でつなぐ仕事</h3>'+
+          (sameSteps?'':'<p>'+esc(t.hop)+'</p>')+example+'</section>';
+      }
       if(t.pair&&!t.scope)memo+='<p class="links"><strong>'+esc(t.summary)+'</strong><br>'+esc(t.margin)+' ／ '+esc(t.companyMatch||'')+'</p>';
-      memo+='<div class="who note">'+esc(t.role)+' ／ '+esc((t.jobs||[]).join('、'))+'<br>'+esc(t.industry.join('、'))+'</div><div class="qr"><h3>困っていること</h3><p>'+esc(t.pain)+'</p><b>最初の取り組み</b><p>'+esc(t.reform)+'</p></div>'+
+      memo+='<div class="who note">'+esc(t.role)+' ／ '+esc((t.jobs||[]).join('、'))+'<br>'+esc(t.industry.join('、'))+'</div><div class="qr">'+
+      (card?.problem===t.pain?'':'<h3>困っていること</h3><p>'+esc(t.pain)+'</p>')+additional('最初の取り組み',t.reform)+'</div>'+
       '<div class="tip"><b>想定例　'+esc(t.example)+'</b><br>'+esc(t.math)+'<br>'+esc(t.frequency)+(t.pair?'<br>'+esc(t.threshold):'')+'<br><b>'+esc(t.score)+'</b>　'+esc(t.form)+'</div>'+
       '<p class="note">試算の件数と日数は仮定です。同じ担当者の実働で測り、確認や手直しの追加時間を一度だけ引きます。</p>'+
       '<details><summary>うちの件数で試算する</summary><p class="note">初期条件は月20勤務日です。試算の変更はこの画面だけに反映されます。</p>'+(t.pair?'<p>① '+esc(t.pair[0][0])+'<br>② '+esc(t.pair[1][0])+'</p><p class="note">担当が違う作業は件数を0にします。二つの工程で同じ時間を二度計上しません。</p>':'')+editor(t,false)+'</details>'+
       '<details'+(saved!==null?' open':'')+'><summary>実測記録'+(saved===null?'を残す':'　1人1日 '+signed(saved))+'</summary><p class="note">同じ人の同じ件数を前後で比較します。変更後の合計に含めた確認は追加欄に入れません。発生しなかった勤務日も含めます。</p>'+editor(t,true)+'</details>'+
-      '<div class="qr"><h3>何が変わるか</h3><p>'+esc(t.plan)+'</p><p class="note">'+esc(t.flow2||t.chain)+'</p><p>確かめること　'+esc(t.kpi)+'</p></div>';
+      '<div class="qr">'+additional('何が変わるか',t.plan)+
+      additional('手順の補足',t.flow2||t.chain)+'<p>確かめること　'+esc(t.kpi)+'</p></div>';
     }
     if(parts.length)view+='<details class="staffNotes"><summary>制作メモ・社内試算（撮影用の要点とは別に表示）</summary>'+memo+'</details>';
-    const old=log.filter(j=>j.id===t.id);
+    const old=eventsByPlan.get(t.id)||[];
     if (old.length) view+='<details><summary>変更履歴　'+old.length+'件</summary>'+old.map(e=>{
       const f=e.measurement;
-      return '<div class="past0">'+dayText(e.at)+' 更新　'+(e.done?'収録済み':'未収録')+esc(filmingLabel(e))+(f?' ／ 実測 '+signed((f.before-f.after-f.extra)/f.workdays)+'・'+f.count+'件':'')+'</div>';
+      return '<div class="past0">'+dayText(e.at)+' 更新　'+(e.done?'収録済み':'未収録')+esc(filmingLabel(e))+(f?' ／ 実測 '+signed(measuredMinutes(f))+'・'+f.count+'件':'')+'</div>';
     }).join('')+'</details>';
     el('detail').innerHTML=view;
     el('detail').scrollTop=0;
@@ -295,17 +322,13 @@ export const studioScript = String.raw`(function youtubeStudio() {
     if (local && location.hash) syncSelection();
   }
   function fromBackup(value) {
-    if (Array.isArray(value)) return {rows:value,history:[]};
-    if (!Array.isArray(value.rows)||!Array.isArray(value.history)||!value.history.every(e=>e && typeof e.id==='string' && typeof e.done==='boolean'&&typeof e.at==='string' && (e.recordedOn==null||/^\d{4}-\d{2}-\d{2}$/.test(e.recordedOn))))throw Error('収録データの形式が違います。');
-    return value;
+    const pack=Array.isArray(value)?{rows:value,history:[]}:value;
+    if (!pack || !Array.isArray(pack.history) || !validBackup(pack)) throw Error('企画と履歴の形式・番号・撮影日をご確認ください。');
+    return pack;
   }
   function disable(lock) {
     pending=lock;
     root.querySelectorAll('button,select,input').forEach(b=>{b.disabled=lock});
-  }
-  function store(data) {
-    localStorage.setItem(storage,JSON.stringify(data.history));
-    setData(data);
   }
   async function update(t,done,measurement,recordedOn=state(t).recordedOn??null) {
     const previous=state(t).previous;
@@ -315,7 +338,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
       const data=fromLocal();
       if((data.history.find(e=>e.id===t.id)?.previous||'')!==previous)throw Error('別のタブで変更されています。開き直してください。');
       data.history.unshift({...delta,previous:crypto.randomUUID(),at:new Date().toISOString()});
-      store(data);
+      setData(data,true);
     }else setData(await remote(delta));
     msg(t.id+' の1本を'+(done?'収録済み':'未収録')+'として保存しました。');
     paint();
@@ -332,21 +355,19 @@ export const studioScript = String.raw`(function youtubeStudio() {
     }finally{disable(false)}
   }
   async function init() {
-    root.innerHTML='<div class="top"><div><h2>収録する台本を選ぶ</h2><p class="note">'+(local?'チェックと撮影日をこのブラウザに保存。端末を変える前に記録を書き出してください。':'管理者用のデータベースに自動保存。')+'</p></div><div class="row"><button id="yt-refresh">再読込</button><button id="yt-export">記録を書き出す</button><button id="yt-import">データを読み込む</button><input hidden type="file" id="yt-importfile" accept=".json"></div></div>'+
+    if (!el('status'))root.innerHTML='<div class="top"><div><h2>収録する台本を選ぶ</h2><p class="note">'+(local?'チェックと撮影日をこのブラウザに保存。端末を変える前に記録を書き出してください。':'管理者用のデータベースに自動保存。')+'</p></div><div class="row"><button id="yt-refresh">再読込</button><button id="yt-export">記録を書き出す</button><button id="yt-import">データを読み込む</button><input hidden type="file" id="yt-importfile" accept=".json"></div></div>'+
       '<p class="note" id="yt-status" role="status" aria-live="polite"></p><div class="panbox"><div class="yt-controls"><div class="row"><button data-tab="todo">未収録</button><button data-tab="done">収録済み</button><button data-tab="all">すべて</button></div><span class="note" id="yt-sums"></span></div>'+
       '<div class="pan" id="yt-filters"></div><div class="yt-controls"><span class="green" aria-live="polite" id="yt-size"></span><div class="row"><button id="yt-daily">全社のAI導入企画</button><button id="yt-staff">人員調整</button><button id="yt-clear">絞り込みを解除</button></div></div></div>'+
       '<div class="split" id="yt-split"><div class="trace" id="yt-list"></div><div class="sheet" id="yt-detail"></div></div>';
     msg('');
-    let data;
-    try{data=local?fromLocal():await remote()}
+    try{setData(local?fromLocal():await remote())}
     catch{msg('保存先を読み込めません。再読込してください。');return}
-    setData(data);
     if (!collection.length)msg('「データを読み込む」で、非公開の企画ファイルを登録できます。');
     else if(!local)msg('');
     if(local) {
       const target=collection.find(t=>t.id===location.hash.slice(1));
       if(target){
-        Object.assign(filters,{state:state(target).done?'done':'todo',scope:'',sector:'',job:'',entry:'',margin:'',target:'',topic:'',method:'',score:'',kw:''});
+        resetFilters({state:state(target).done?'done':'todo'});
         focus=target.id;
         el('split').classList.add('open');
       }
@@ -383,7 +404,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
           const keys=new Set(current.history.map(o=>o.id));
           const printable=new Set(current.rows.map(o=>o.id));
           const more=pack.history.filter(x=>printable.has(x.id)&&!keys.has(x.id));
-          store({rows:current.rows,history:[...current.history,...more]});
+          setData({rows:current.rows,history:[...current.history,...more]},true);
         }else{
           setData(await remote({operation:'import',rows:pack.rows,history:pack.history}));
         }
@@ -406,8 +427,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
     if(input.enterprise){
       const jumpTo=collection.find(t=>t.id===input.enterprise);
       if(!jumpTo){msg('新しい企画集を読み込んでください。');return}
-      for(const k of Object.keys(filters))filters[k]='';
-      filters.state='all';focus=jumpTo.id;setup();paint();uiFocus();return;
+      resetFilters({state:'all'});focus=jumpTo.id;setup();paint();uiFocus();return;
     }
     if(input.pick){
       el('detail').scrollTop=0;
@@ -420,15 +440,14 @@ export const studioScript = String.raw`(function youtubeStudio() {
     }
     if(btn.id==='yt-refresh')runAction(init);
     if(btn.id==='yt-more'){const top=el('list').scrollTop;limit+=35;renderList();el('list').scrollTop=top}
-    if(btn.id==='yt-back'){el('split').classList.remove('open');el('list').querySelector('.chosen').scrollIntoView({block:'nearest'})}
+    if(btn.id==='yt-back'){el('split').classList.remove('open');el('list').querySelector('.chosen')?.scrollIntoView({block:'nearest'})}
     if(btn.id==='yt-export')saveCopy('YouTube-収録記録.json',{rows:collection,history:log});
     if(btn.id==='yt-import')el('importfile').click();
     if(['yt-daily','yt-staff','yt-clear'].includes(btn.id)){
-      if(btn.id==='yt-clear')for(const key of Object.keys(filters))if(key!=='state')filters[key]='';
+      resetFilters();
       if(btn.id==='yt-daily'){
         const whole=collection.find(t=>t.details);
         if(whole){
-          for (const k of Object.keys(filters))filters[k]='';
           filters.state='todo';filters.scope=whole.scope;
           msg('部署をまたいでAIを使う企画を表示しています。');
           setup();filterChanged();return;
@@ -438,7 +457,6 @@ export const studioScript = String.raw`(function youtubeStudio() {
         else filters.score='日常の候補';
       }
       if(btn.id==='yt-staff'){
-        for(const key of Object.keys(filters))if(key!=='state')filters[key]='';
         filters.kw='シフト';
       }
       msg('');setup();filterChanged();
