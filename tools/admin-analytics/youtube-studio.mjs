@@ -102,13 +102,19 @@ export const studioScript = String.raw`(function youtubeStudio() {
     const item=state(t).measurement;
     return item?(item.before-item.after-item.extra)/item.workdays:null;
   }
-  function setData(data) {
-    const {rows,history}=data;
+  function validatePlans(data) {
+    const {rows,history}=data||{};
     if (!Array.isArray(rows)||!Array.isArray(history)||
-        !rows.every(v=>v&&typeof v.id==='string'&&typeof v.title==='string'&&Array.isArray(v.industry))||
-        new Set(rows.map(v=>v.id)).size!==rows.length) throw Error('企画の形式または番号を確認してください。');
+        !rows.every(v=>v&&typeof v.id==='string'&&typeof v.title==='string'&&Array.isArray(v.industry))) throw Error('台本の形式を確認してください。');
+    const ids=new Set(rows.map(v=>v.id));
+    if (ids.size!==rows.length || !history.every(e=>e && ids.has(e.id) && typeof e.done==='boolean' &&
+        typeof e.at==='string' && Number.isFinite(Date.parse(e.at)) &&
+        (e.recordedOn==null||/^\d{4}-\d{2}-\d{2}$/.test(e.recordedOn)))) throw Error('台本の番号か収録履歴を確認してください。');
+  }
+  function setData(data) {
+    validatePlans(data);
     // 不正な応答で、表示中の台本と照合する履歴だけが入れ替わらないようにする。
-    collection=rows;log=history;
+    collection=data.rows;log=data.history;
   }
   function fromLocal() {
     const pack=JSON.parse(embedded.textContent);
@@ -249,7 +255,8 @@ export const studioScript = String.raw`(function youtubeStudio() {
     let view='<button type="button" id="yt-back" class="backBtn">一覧へ戻る</button>'+
       '<p class="head">'+esc(t.id+'　／　'+t.theme)+'</p><h2>'+esc(t.title)+'</h2>'+
       '<div class="yt-controls"><label class="tick"><input type="checkbox" id="yt-shot" '+(v.done?'checked':'')+'>'+esc(t.id)+' '+(v.done?'収録済み':'この1本を収録済みにする')+'</label>'+
-      (v.done?'<label>撮影日 <input type="date" id="yt-filmed" max="'+today()+'" value="'+esc(v.recordedOn)+'"></label>':'')+
+      (v.done?'<form id="yt-date" class="row"><label>撮影日 <input type="date" id="yt-filmed" min="2005-01-01" max="'+today()+'" value="'+esc(v.recordedOn)+'"></label>'+
+        '<button type="submit">日付を保存</button></form>':'')+
       '<span class="note">'+esc(v.at?dayText(v.at)+' 更新':t.done?'文字起こしを確認済み':'チェックすると撮影日も保存')+'</span></div>';
     if (t.watch && /^https:\/\/youtu\.be\/[\w-]{11}$/.test(t.watch))view+='<p class="links"><a target="_blank" rel="noreferrer" href="'+esc(t.watch)+'">YouTubeで開く ↗</a></p>';
     view+=workflowCard(workflow(t));
@@ -310,9 +317,9 @@ export const studioScript = String.raw`(function youtubeStudio() {
     if (local && location.hash) syncSelection();
   }
   function fromBackup(value) {
-    if (Array.isArray(value)) return {rows:value,history:[]};
-    if (!Array.isArray(value.rows)||!Array.isArray(value.history)||!value.history.every(e=>e && typeof e.id==='string' && typeof e.done==='boolean'&&typeof e.at==='string' && (e.recordedOn==null||/^\d{4}-\d{2}-\d{2}$/.test(e.recordedOn))))throw Error('収録データの形式が違います。');
-    return value;
+    const pack=Array.isArray(value)?{rows:value,history:[]}:value;
+    validatePlans(pack);
+    return pack;
   }
   function disable(lock) {
     pending=lock;
@@ -333,7 +340,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
       store(data);
     }else{
       const data=await remote(delta);
-      const event=data.history.find(e=>e.id===t.id);
+      const event=data.history.find(e=>e?.id===t.id);
       if (!event?.previous || event.previous===previous || event.done!==done ||
           (event.recordedOn??null)!==delta.recordedOn || !data.rows.some(r=>r.id===t.id)) {
         throw Error('台本の保存結果が一致しません。');
@@ -386,7 +393,7 @@ export const studioScript = String.raw`(function youtubeStudio() {
     if(f){filters[f]=e.target.value;msg('');filterChanged()}
     if(e.target.form?.dataset.calc)calculation(e.target.form);
   });
-  root.addEventListener('reset',e=>queueMicrotask(()=>calculation(e.target)));
+  root.addEventListener('reset',e=>{if(e.target.dataset.calc)queueMicrotask(()=>calculation(e.target))});
   root.addEventListener('change',e=>{
     const a=e.target;
     if(a.id==='yt-shot') {
@@ -396,11 +403,6 @@ export const studioScript = String.raw`(function youtubeStudio() {
       // サーバーの保存結果を確認するまでチェックを確定しない。
       a.indeterminate=true;
       runAction(()=>update(t,val,state(t).measurement,val?today():null));
-    }
-    if(a.id==='yt-filmed') {
-      const t=activePlan(),day=a.value||null;
-      if(!a.validity.valid){a.value=state(t).recordedOn||'';msg('撮影日は今日までの日付で入力してください。');return}
-      if(day!==(state(t).recordedOn??null))runAction(()=>update(t,true,state(t).measurement,day));
     }
     if(a.id==='yt-importfile' && a.files[0]){
       const file=a.files[0];a.value='';
@@ -422,6 +424,12 @@ export const studioScript = String.raw`(function youtubeStudio() {
   });
   root.addEventListener('submit',e=>{
     e.preventDefault();
+    if (e.target.id==='yt-date'){
+      // キー入力の途中でも change が発火するので、明示的に確定した日付だけ保存する。
+      const t=activePlan(),day=el('filmed').value||null;
+      if(day!==(state(t).recordedOn??null))runAction(()=>update(t,true,state(t).measurement,day));
+      return;
+    }
     if (e.target.dataset.calc==='fact'){
       const a=calculation(e.target);
       const u=activePlan();

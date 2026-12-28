@@ -109,11 +109,11 @@ def check_youtube(page, url, width):
     def record_request(route):
         if route.request.method == 'POST':
             change = route.request.post_data_json
-            assert change['id'] == ('TEST3' if damaged else 'TEST1') and change['done']
-            records['history'].insert(0, dict(change, previous='00000000-0000-4000-8000-00000000000'+change['id'][-1],
+            assert change['id'] in ('TEST1','TEST3') and change['done']
+            records['history'].insert(0, dict(change, previous=f'00000000-0000-4000-8000-{len(records["history"])+1:012d}',
                                            at='2026-12-28T00:00:00.000Z'))
         if damaged and route.request.method == 'POST':
-            route.fulfill(json={**records,'rows':rows+[draft]})
+            route.fulfill(json={**records,'history':records['history']+[None]})
             return
         route.fulfill(json=records)
 
@@ -168,6 +168,19 @@ def check_youtube(page, url, width):
         assert page.locator('.workflow .process li').all_text_contents() == draft['workflow']['steps']
         assert page.locator('#yt-shot').is_checked()
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        # 撮影日の編集中に1桁だけの変更を保存しない。
+        if page.locator('#yt-back').is_visible():
+            page.locator('#yt-back').click()
+        page.locator('[data-pick="TEST1"]').click()
+        filmed = page.locator('#yt-filmed')
+        filmed.fill('0002-02-02')
+        assert not filmed.evaluate('el=>el.validity.valid')
+        filmed.fill('2024-02-02')
+        filmed.fill('2024-02-28')
+        assert len(records['history']) == 1
+        page.locator('#yt-date button').click()
+        page.locator('[data-pick="TEST1"] small').filter(has_text='撮影日 2024-02-28').wait_for(state='attached')
+        assert [v['id'] for v in records['history']] == ['TEST1','TEST1']
         # 応答だけが壊れた場合。サーバーで保存されていても、画面の別の台本を変更させない。
         damaged = True
         page.locator('[data-tab="todo"]').click()
@@ -180,7 +193,7 @@ def check_youtube(page, url, width):
         page.locator('#yt-refresh').click()
         page.locator('#yt-size').filter(has_text='未収録 0本').wait_for()
         assert page.locator('#yt-shot').count() == 0
-        assert [item['id'] for item in records['history']] == ['TEST3', 'TEST1']
+        assert [item['id'] for item in records['history']] == ['TEST3', 'TEST1', 'TEST1']
     finally:
         page.unroute(pattern)
 
