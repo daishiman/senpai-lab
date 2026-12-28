@@ -1,6 +1,7 @@
 ---
 import SiteLink from '../../components/SiteLink.astro'
 import ProfileName from "../../components/ProfileName.astro"
+import ProfileInterview from '../../components/ProfileInterview.astro'
 import ChallengeInvitation from '../../components/ChallengeInvitation.astro'
 import PageFaq from '../../components/PageFaq.astro'
 import { getFaqGroup } from '../../data/faq'
@@ -68,10 +69,10 @@ const entity = {
           <ProfileAffiliations />
         </div>
         <div class="message">
-          <h3>AIに助けられた経験を、次の人へ</h3>
-          <p><PhraseText text="以前は仕事が思うように進まない時期があり、AIもどう使えばいいか分かりませんでした。" /></p>
-          <p><PhraseText text="AIとのやり取りを重ねるうちに、困っていることを整理し、少しずつ手順を改善できるようになりました。" /></p>
-          <p><PhraseText text="その経験から、仕事に困っている人の力になりたいと思い、AIの活用支援や研修に取り組んでいます。" /></p>
+          <h3>仕事の悩みを、気軽に話せる相手でありたい</h3>
+          <p><PhraseText text="現場監督の頃は、人に頼るのが苦手で、仕事を一人で抱え込んでいました。エンジニアに転職してからは、AIにどう伝えたらプログラムが思いどおりに動くのか、仲間と夜中まで話し込むほど夢中になりました。" /></p>
+          <p><PhraseText text="明石で勉強会や交流会を始めたのは、AIに興味を持ったときに、近くに気軽に聞ける人がいたらいいなと思ったからです。勉強会では、皆さんが普段の仕事で困っていることを聞いて、その場で一緒にAIを試しています。" /></p>
+          <ProfileInterview />
           <EvidenceDisclosure label="AIを使い始めた経緯と、使い続けて考えたこと" description="noteはAIで解決する課題を見つけた経緯、動画は毎日の利用を通じて考える力について振り返った内容です。" references={['note-learning-ai', 'youtube-ai-reflection']} />
         </div>
       </section>
