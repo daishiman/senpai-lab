@@ -19,6 +19,9 @@ import 公開前チェック as check  # noqa: E402
 ORIGIN = "https://example.invalid"
 SITE = json.loads(check.SITE_CONFIG.read_text(encoding="utf-8"))
 SITE_NAMES = {"name": SITE["searchName"], "alternateName": [SITE["brand"], "example.invalid"]}
+SIGNAL = "Content-signal: search=yes, ai-input=yes\n"
+PERSON = {"@type": "Person", "@id": f"{ORIGIN}/about/profile/#person", "name": SITE["profile"]["name"],
+          "url": f"{ORIGIN}/about/profile/"}
 CATALOG = {
     "links": {"header_contact": "ヘッダーの相談"},
     "sections": {"home_intro": "トップの紹介"},
@@ -55,7 +58,8 @@ def page_html(route, origin):
             entities.append({"@type": "WebSite", **SITE_NAMES, "url": origin + "/"})
             head.append(f'<meta property="og:site_name" content="{SITE_NAMES["name"]}">')
         if route == "/articles/a/":
-            entities.append({"@type": "Article", "headline": "見出し", "description": "説明", "citation": ["https://other.example/article"]})
+            entities.append({"@type": "Article", "headline": "見出し", "description": "説明", "citation": ["https://other.example/article"],
+                             "mainEntityOfPage": origin + route, "author": PERSON, "publisher": PERSON})
             entities.append({"@type": "BreadcrumbList", "itemListElement": [
                 {"position": 1, "item": origin + "/"},
                 {"position": 2, "item": origin + "/articles/"},
@@ -82,7 +86,7 @@ def build_site(dist, origin, pages=None, robots=None, sitemap=None):
     for asset in ("og.png", "app.js", "img.png", "img2.png"):
         (dist / asset).write_bytes(b"x")
     if robots is None:
-        robots = "# 検索向け\nUser-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\n" +(f"Sitemap: {origin}/sitemap.xml\n" if origin else "")
+        robots = "# 検索向け\nUser-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\n" + (f"{SIGNAL}Sitemap: {origin}/sitemap.xml\n" if origin else "")
     if sitemap is None:
         urls = "".join(f"<url><loc>{origin}{route}</loc></url>" for route in contents
                        if origin and contents[route] is not None)
@@ -174,6 +178,9 @@ class PublicCheckVerifyTest(PublicCheckFixture):
             ("/", '"example.invalid"]', '"other.invalid"]', "検索結果に出すサイト名"),
             ("/", f'site_name" content="{SITE_NAMES["name"]}"', 'site_name" content="別の名前"', "検索結果に出すサイト名"),
             ("/articles/a/", '"@type": "Article"', '"@type": "Thing"', "Article の構造化データがありません"),
+            ("/articles/a/", f'"mainEntityOfPage": "{ORIGIN}/articles/a/"', f'"mainEntityOfPage": "{ORIGIN}/articles/"',
+             "記事の構造化データのURLが正規URLと一致していません"),
+            ("/articles/a/", f'"author": {json.dumps(PERSON)}', '"author": "別の人"', "記事の著者が代表紹介の人物情報と一致していません"),
             ("/articles/a/", f'"{ORIGIN}/articles/"', f'"{ORIGIN}/wrong/"', "パンくずリストの階層"),
             ("/articles/a/", '"position": 1', '"position": 9', "パンくずリストの順番"),
             ("/articles/a/", '"itemListElement": [', '"itemListElement": ["bad", ', "パンくずリストの階層"),
@@ -199,6 +206,32 @@ class PublicCheckVerifyTest(PublicCheckFixture):
                 self.assertIn(old, html)
                 failures, _ = self.run_verify(ORIGIN, pages={route: html.replace(old, new, 1)})
                 self.assertTrue(any(expected in failure for failure in failures), failures)
+
+    def test_search_crawler_specific_blocks_are_rejected_on_public_pages(self):
+        def failures_with(meta, route="/articles/a/", origin=ORIGIN):
+            html = page_html(route, origin).replace("<head>", "<head>" + meta, 1)
+            return self.run_verify(origin, pages={route: html})[0]
+
+        for name in ("OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "Claude-Agent", "meta-webindexer",
+                     "meta-externalfetcher", "PerplexityBot", "Perplexity-User", "Bingbot", "Applebot"):
+            with self.subTest(name=name):
+                for directive in ("noindex", "follow, NOSNIPPET"):
+                    self.assertEqual(failures_with(f'<meta name="{name.lower()}" content="{directive}">'),
+                                     [f"/articles/a/ {name}宛てに検索掲載・スニペットを抑止する指定があります。"])
+                self.assertEqual(failures_with(f'<meta name="{name}" content="index, follow">'), [])
+        for directive in ("noindex", "nosnippet"):
+            with self.subTest(name="Googlebot", directive=directive):
+                self.assertEqual(failures_with(f'<meta name="Googlebot" content="{directive}">'),
+                                 ["/articles/a/ 検索掲載・スニペットを抑止する指定があります。"])
+        # 学習専用のクローラ宛ての拒否は、検索掲載の抑止として扱わない。
+        for name in ("GPTBot", "ClaudeBot", "CCBot", "Google-Extended", "Applebot-Extended", "meta-externalagent"):
+            with self.subTest(name=name):
+                self.assertEqual(failures_with(f'<meta name="{name}" content="noindex, nosnippet">'), [])
+
+    def test_crawler_specific_noindex_does_not_replace_preview_noindex(self):
+        html = page_html("/", None).replace('name="robots"', 'name="OAI-SearchBot"')
+        failures, _ = self.run_verify(None, pages={"/": html})
+        self.assertIn("/ プレビューの検索除外と公開用データを確認してください。", failures)
 
     def test_preview_build_with_public_data_is_rejected(self):
         for injected in (f'<link rel="canonical" href="{ORIGIN}/">', '<meta property="og:title" content="x">',
@@ -227,6 +260,7 @@ class PublicCheckVerifyTest(PublicCheckFixture):
             ({"sitemap": False}, "robots.txtとサイトマップをビルドに含めてください。"),
             ({"robots": "User-agent: *\nAllow: /\nDisallow: /private\n"}, "robots.txtのアクセス指定を確認してください。"),
             ({"robots": "User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\n"}, "robots.txtのサイトマップ指定が公開モードと一致していません。"),
+            ({"robots": f"User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {ORIGIN}/sitemap.xml\n"}, "robots.txtのContent-signalは"),
             ({"sitemap": "<urlset><url><loc>x"}, "サイトマップを読み込めません。"),
             ({"sitemap": "<sitemapindex/>"}, "サイトマップを読み込めません。"),
             ({"sitemap": f"<urlset><url><loc>{ORIGIN}/</loc></url></urlset>"},

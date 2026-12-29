@@ -11,6 +11,7 @@ from monitor_common import read_json, store_json
 from public_source import SourceRetry, SourceUnavailable
 from test_open_items import MORNING as NOW
 
+META = 'https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers'
 FIRST = next(iter(s.DAILY))
 OTHER = next(url for url in s.SOURCES if url not in s.DAILY)
 BASE = [f'以前からある説明の文章です。番号は{number}番です。' for number in range(20)]
@@ -76,6 +77,110 @@ class PracticeTests(TestCase):
         self.assertTrue({'Claude', 'Gemini', 'Grok (xAI)', 'Groq', 'Meta AI', 'Perplexity', 'AI search research'} <= {row['topic'] for row in s.CATALOG})
         self.assertTrue({row['source'] for row in s.EXPERTS} | {row['url'] for row in s.CATALOG} | set(s.DAILY) == set(s.SOURCES))
 
+    def test_daily_catalog_and_initial_snapshot(self):
+        urls = [row['url'] for row in s.CATALOG]
+        self.assertEqual(len(urls), len(set(urls)))
+        rows = s.snapshot(self.history, NOW, self.fetch)
+        self.assertEqual({row['url'] for row in rows if row.get('excerpt')}, {
+            'https://developers.google.com/search/updates',
+            'https://developers.google.com/search/docs/fundamentals/ai-optimization-guide',
+            'https://blogs.bing.com/webmaster/',
+            'https://developers.openai.com/api/docs/bots',
+            next(url for url in urls if '/8896518-' in url), META,
+            'https://docs.perplexity.ai/docs/resources/perplexity-crawlers',
+            'https://support.apple.com/en-us/119829',
+            'https://docs.grok.com/developers/tools/web-search',
+            'https://deploymentsafety.openai.com/expanding-dots-to-chatgpt-plus',
+            'https://ai.meta.com/muse/',
+            'https://support.claude.com/en/articles/18234133-how-do-anthropic-hosted-browsers-identify-themselves-when-they-browse-the-web-on-a-user-s-behalf'})
+        self.assertEqual(len(rows), 12)
+        self.assertCountEqual(self.calls, list(s.SOURCES))
+
+    def test_markdown_only_for_meta_as_inert_text(self):
+        body = '\n'.join(['# Meta-ExternalFetcher', '[外部リンク](https://example.org/)', *BASE]).encode()
+        self.pages[META] = self.pages[FIRST] = ('text/markdown', None, body)
+        saved = self.refresh()
+        self.assertEqual(saved[META]['excerpt'], body.decode())
+        self.assertTrue(saved[FIRST]['error'])
+        for bad in (b'', b' ' * 300, b'\xff' + body, b'\x00' + body, b'# Access denied\n' + body, b'x' * (s.MAX_BYTES + 1)):
+            with self.assertRaises((SourceUnavailable, UnicodeError)):
+                s.page_lines('text/markdown', None, bad, url=META)
+
+    def test_new_unverified_name_on_its_own_line_is_only_a_review_candidate(self):
+        self.refresh()
+        self.pages[FIRST]=html(*BASE, 'FutureBot')
+        self.refresh(1)
+        update,=s._judgments(self.history)['updates']
+        self.assertIn('FutureBot',update['text'])
+        self.assertEqual(update['state'],'waiting')
+        self.assertEqual(s.summary(self.history)['open'],[])
+
+    def test_policy_disappearance_retry_replay_and_reappearance(self):
+        name = 'Meta-ExternalFetcher'
+        def page(*names):
+            return 'text/markdown', None, '\n'.join([*BASE, *names]).encode()
+        self.pages[META] = page(name)
+        self.refresh()
+        for day, failed in enumerate((SourceRetry('HTTP 503'), ('text/markdown', None, b'')), 1):
+            self.pages[META] = failed
+            row = next(row for row in s.snapshot(self.history, NOW + timedelta(days=day), self.fetch) if row['url'] == META)
+            self.assertNotIn('excerpt', row)
+            self.assertFalse(s._judgments(self.history)['updates'])
+        path = self.history / 'search-practices/sources.json'
+        before = read_json(path, {})
+        self.pages[META] = page()
+        self.refresh(2 + 1 / 24)
+        store_json(path, before)
+        self.refresh(2 + 2 / 24)
+        self.refresh(3)
+        update, = s.waiting_updates(s._judgments(self.history))
+        self.assertIn('見当たらない', update['text'])
+        self.assertTrue(update['notice'])
+        self.assertEqual(self.review(self.judge([self.point(update, quote=name, field='observe')]))['adopted'], 0)
+        self.assertEqual(s.open_points(self.history), [])
+        self.pages[META] = page(name)
+        self.refresh(4)
+        self.pages[META] = page()
+        self.refresh(5)
+        self.assertEqual(len({row['id'] for row in s._judgments(self.history)['updates']}), 3)
+
+    def test_short_policy_name_beyond_excerpt_and_old_baseline(self):
+        url = 'https://support.apple.com/en-us/119829'
+        self.pages[url] = html('x' * s.EXCERPT_LIMIT, 'Applebot')
+        saved = self.refresh()
+        del saved[url]['policy_names']
+        store_json(self.history / 'search-practices/sources.json', saved)
+        self.refresh(1)
+        self.assertFalse(s._judgments(self.history)['updates'])
+        self.pages[url] = html('x' * s.EXCERPT_LIMIT)
+        self.refresh(2)
+        update, = s.waiting_updates(s._judgments(self.history))
+        self.assertIn('Applebot', update['text'])
+
+    def test_removal_of_a_sentence_without_keywords_is_a_notice(self):
+        self.pages[META] = html('All are included by default.', *BASE)
+        self.refresh()
+        self.pages[META] = html(*BASE)
+        self.refresh(1)
+        item, = s.waiting_updates(s._judgments(self.history))
+        self.assertTrue(item['notice'])
+        self.assertEqual(s.open_points(self.history), [])
+
+    def test_name_stays_while_terms_change_then_return_after_outage(self):
+        baseline = 'Crawlers follow robots.txt for search requests.'
+        self.pages[FIRST] = html('Googlebot', baseline, *BASE)
+        self.refresh()
+        self.pages[FIRST] = html('Googlebot', *BASE)
+        self.refresh(1)
+        self.pages[FIRST] = SourceRetry('HTTP 503')
+        self.refresh(2)
+        self.pages[FIRST] = html('Googlebot', baseline, *BASE)
+        self.refresh(3)
+        changes = [item['text'] for item in s._judgments(self.history)['updates']]
+        self.assertEqual(len(changes), 2)
+        self.assertIn('見当たりません', changes[0])
+        self.assertEqual(changes[1], baseline)
+
     def test_official_pages_are_read_daily_and_the_rest_every_three_days(self):
         self.refresh()
         self.assertEqual(set(self.calls), set(s.SOURCES))
@@ -129,6 +234,19 @@ class PracticeTests(TestCase):
         self.assertEqual((key in opened, resolved[key]), (False, 'done'))
         # 拒否された資料は、管理画面の一覧には残す。
         self.assertEqual({row['url'] for row in s.summary(self.history)['failed']}, {third, fourth})
+
+    def test_refused_daily_source_needs_a_manual_check_until_recovery(self):
+        key = 'search-practices:restricted'
+        self.pages[FIRST] = SourceRetry('HTTP 503')
+        self.refresh()
+        self.assertNotIn(key, open_items._practices(self.history))
+        self.pages[FIRST] = SourceUnavailable('HTTP 403 のため原文を確認できません')
+        self.refresh(1)
+        self.assertEqual(open_items._practices(self.history)[key]['owner'], 'manual')
+        del self.pages[FIRST]
+        self.refresh(2)
+        self.assertNotIn(key, open_items._practices(self.history))
+        self.assertEqual(open_items._resolution(self.history, key, NOW), 'done')
 
     def test_first_read_is_only_a_baseline_and_reordering_is_not_an_update(self):
         rows = s.snapshot(self.history, NOW, self.fetch)
@@ -246,8 +364,12 @@ class PracticeTests(TestCase):
     def test_unsupported_proposals_are_dropped(self):
         update, = self.with_update()
         points = [self.point(update, quote='原文にない引用です。確認できません'), self.point(update, update_id='なし'), self.point(update, change=' ')]
-        self.assertEqual(self.review(self.judge(points)), {'judged': 1, 'adopted': 0, 'waiting': 0})
+        self.assertEqual(self.review(self.judge(points)), {'judged': 0, 'adopted': 0, 'waiting': 1})
         self.assertEqual(len(self.asked), 1)
+        for days in (4, 5):
+            self.review(self.judge(points), days)
+        self.assertEqual(open_items._practices(self.history)['search-practices:pending']['owner'], 'manual')
+        self.assertEqual(self.review(self.judge(), 6)['waiting'], 0)
 
     def test_missing_answer_or_failure_leaves_the_update_waiting(self):
         update, = self.with_update()
@@ -260,7 +382,7 @@ class PracticeTests(TestCase):
             self.review(broken)
         self.assertEqual(s.points(self.history), [])
         pending = open_items._practices(self.history)
-        self.assertEqual(pending['search-practices:pending']['owner'], 'auto')
+        self.assertEqual(pending['search-practices:pending']['owner'], 'manual')
         self.assertEqual(open_items._resolution(self.history, 'search-practices:pending', NOW), 'withdrawn')
         self.review(self.judge())
         self.assertEqual(open_items._resolution(self.history, 'search-practices:pending', NOW), 'done')

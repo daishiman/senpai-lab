@@ -966,7 +966,9 @@ class CycleTest(unittest.TestCase):
                 mocks['cloudflare']=stack.enter_context(patch('cloudflare_review.review_changes',return_value={'a':'planned'}))
                 mocks['public']=enter(c,'publication_pages',{'/':{'title':'トップ'}})
                 enter(c,'allowed',(ready,''))
+                agent = stack.enter_context(patch.object(c.agent_access, 'refresh', return_value={'status':'ok'}))
                 c.review_external_sources(self.path,self.history,ORIGIN,NOW,19,CONF)
+                agent.assert_called_once_with(self.history,ORIGIN,NOW)
             return mocks
         judged=('top','fit','cloudflare','practices')
         found=review()

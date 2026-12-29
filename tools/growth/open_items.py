@@ -681,6 +681,12 @@ def _practices(history):
     import search_practices
     report = search_practices.summary(history)
     result = {}
+    access = report.get('agent_access', {})
+    if access.get('status') in ('fail', 'unknown'):
+        result['agent-access:public'] = entry(
+            'manual' if access.get('attempts', 0) >= 2 else 'auto', 'AI検索で使う公開ページの取得を再確認する', '・'.join(access['issues'][:3]),
+            '次回も自動で再確認する。異常が続く場合は配信設定と取得先を点検する',
+            reason=access['status'], evidence_at=access['checked_at'])
     for row in report['open']:
         owner, action = (('owner', '本人の確認が必要。反映してよいかを決める') if row['result'] == search_practices.OWNER
                          else ('manual', '原典を読んで反映し、技術判断の記録にこの番号・対応結果・確かめた内容を残す'))
@@ -688,8 +694,13 @@ def _practices(history):
                                                        reason='adopted', evidence_at=row['date'], source_url=row['url'])
     if report['waiting']:
         result['search-practices:pending'] = entry(
-            'auto', '検索の新しい情報の判断', f'増えた文のうち、両AIの判断が済んでいないものが{report["waiting"]}件ある',
-            '次の回で、試した時刻の古い順に判断する', reason='undecided', evidence_at=report['checked_at'])
+            'manual' if report.get('repeated') else 'auto', '検索の新しい情報の判断', f'資料の変更のうち、両AIの判断が済んでいないものが{report["waiting"]}件ある',
+            '原典・引用・AI利用枠を確認する' if report.get('repeated') else '次の回で、試した時刻の古い順に判断する', reason='undecided', evidence_at=report['checked_at'])
+    if restricted := [row for row in report['failed'] if not row['retry'] and row['url'] in search_practices.DAILY]:
+        result['search-practices:restricted'] = entry(
+            'manual', '公式資料の取得制限を確認する', '・'.join(row['topic'] for row in restricted),
+            '取得先の制限を尊重し、公式の別資料か公開URLの変更を確認する',
+            reason='restricted', evidence_at=report['checked_at'], sources=[row['url'] for row in restricted])
     if unread := [row for row in report['failed'] if row['retry']]:
         result['search-practices:unread'] = entry(
             'auto', f'検索技術の資料の取得（{len(unread)}件）', '、'.join(f'{row["topic"]}: {row["reason"]}' for row in unread[:4]) + (' ほか' if len(unread) > 4 else ''),
@@ -774,9 +785,11 @@ def _resolution(history, key, now, row=None):
         import daily_top_pages
         state = next((point['state'] for point in daily_top_pages.points(history, now.date()) if point['id'] == name), None)
         return 'done' if state in ('applied', 'settled') else 'withdrawn'
+    if kind == 'agent-access':
+        return 'done' if read_json(history / 'agent-access.json', {}).get('status') == 'ok' else 'carried'
     if kind in ('search-practice', 'search-practices'):
         import search_practices
-        if name == 'unread':
+        if name in ('unread', 'restricted'):
             # 読めたことを確かめた資料だけを完了とする。後からサイト側に拒否された資料は、読めないまま残っている。
             failed = {source['url'] for source in search_practices.summary(history)['failed']}
             return 'withdrawn' if failed & set((row or {}).get('sources', [])) else 'done'

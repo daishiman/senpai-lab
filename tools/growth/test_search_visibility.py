@@ -30,7 +30,7 @@ class SearchVisibilityTest(unittest.TestCase):
 
     def test_public_checks_verify_independent_requirements(self):
         good = [(f'<title>senpai-lab</title><link rel="canonical" href="{ORIGIN}/">'.encode(), 'text/html', []),
-                (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', []),
+                (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nContent-signal: search=yes, ai-input=yes\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', []),
                 (f'<urlset><url><loc>{ORIGIN}/</loc></url></urlset>'.encode(), 'application/xml', [])]
         with patch.object(visibility, 'fetch', side_effect=good):
             self.assertEqual([row['status'] for row in visibility.inspect_public(ORIGIN, ['/'])], ['ok']*3)
@@ -70,7 +70,7 @@ class SearchVisibilityTest(unittest.TestCase):
 
     def test_favicon_warning_does_not_invalidate_indexing_requirements(self):
         home = (f'<title>SenpAI Lab</title><link rel="canonical" href="{ORIGIN}/"><link rel="icon" href="/apple-touch-icon.png" type="image/png" sizes="180x180">'.encode(), 'text/html', [])
-        robots = (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', [])
+        robots = (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nContent-signal: search=yes, ai-input=yes\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', [])
         sitemap = (f'<urlset><url><loc>{ORIGIN}/</loc></url></urlset>'.encode(), 'application/xml', [])
         with patch.object(visibility, 'fetch', side_effect=[home, robots, sitemap]), \
                 patch.object(visibility, 'read_response', side_effect=ValueError('HTTP 403')):
@@ -93,7 +93,7 @@ class SearchVisibilityTest(unittest.TestCase):
 
     def test_new_public_routes_are_discovered_without_local_registration(self):
         home = (f'<title>senpai-lab</title><link rel="canonical" href="{ORIGIN}/">'.encode(), 'text/html', [])
-        robots = (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', [])
+        robots = (f'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\nContent-signal: search=yes, ai-input=yes\nSitemap: {ORIGIN}/sitemap.xml'.encode(), 'text/plain', [])
 
         def sitemap(*urls):
             return ('<urlset>' + ''.join(f'<url><loc>{url}</loc></url>' for url in urls) + '</urlset>').encode(), 'application/xml', []
