@@ -87,9 +87,9 @@ const service = z.object({
   supportItems: z.array(z.object({ title: text, description: text })).min(1),
   prices: z.array(servicePrice).min(1).optional(),
   scenarios: z.array(text).min(1),
-  example: z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
-  examples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
-  additionalExamples: z.array(z.object({ title: text, description: text, steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
+  example: z.object({ title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({ title: text, description: text })).min(2).optional() }).optional(),
+  examples: z.array(z.object({ title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({kind: z.enum(workflowKinds), text})).min(2).optional() })).optional(),
+  additionalExamples: z.array(z.object({ title: text, description: text, readingSlug: slug.optional(), steps: z.array(z.object({ title: text, description: text })).min(2).optional() })).optional(),
   approach: z.array(z.object({ period: text.optional(), title: text, description: z.union([text, z.array(text).min(1)]) })).min(1),
   agreement: z.object({ deliverables: z.union([text, z.array(text).min(1)]), estimate: text, duration: text.optional(), conditions: z.array(text).min(1).optional(), scopeNote: text.optional(), sharedPlanSupport: text.optional(), deliveryNote: text.optional() }),
 })

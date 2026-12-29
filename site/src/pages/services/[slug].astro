@@ -34,7 +34,16 @@ const faq = getFaqGroup(servicePath(service.slug))
 const supportReadingSlugs = service.supportReadings
 const supportReadings = supportReadingSlugs.map(articleLink)
 const rationaleReading = service.rationale ? 'training-by-individual-questions' : undefined
-const linkedReadings = new Set([rationaleReading, ...supportReadingSlugs])
+// 記事に直結する想定例は、その場で案内し、末尾の読みもの一覧からは省く。
+const examples = [
+  ...(service.example ? [service.example] : []),
+  ...(service.examples ?? []),
+  ...(service.additionalExamples ?? []),
+].map(example => ({
+  ...example,
+  reading: example.readingSlug ? articleLink(example.readingSlug) : undefined,
+}))
+const linkedReadings = new Set([rationaleReading, ...supportReadingSlugs, ...examples.map(example => example.readingSlug)])
 const reading = articles.filter(article => article.service === service.slug && !linkedReadings.has(article.slug))
 const cases = works.filter(item => item.services.includes(service.slug))
 const relatedServices = servicesInDisplayOrder.filter(item => item.slug !== service.slug)
@@ -58,12 +67,6 @@ const searchTitle = service.slug === 'ai-adoption'
     : `${service.searchName}｜明石・神戸・兵庫・大阪`
 const description = [service.description, site.profile.serviceArea].filter(Boolean).join('')
 const introSentences = sentenceSegments(service.description).filter(Boolean)
-// 想定例は見せ方が同じなので、掲載順に1つの一覧へまとめる。
-const examples = [
-  ...(service.example ? [service.example] : []),
-  ...(service.examples ?? []),
-  ...(service.additionalExamples ?? []),
-]
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'Service',
@@ -149,6 +152,9 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
             <summary><span><span class="example-kind">想定例</span><PhraseText text={example.title} /></span></summary>
             <p><PhraseText text={example.description} /></p>
             {example.steps && <ServiceFlow steps={example.steps} label={example.title} />}
+            {example.reading && (
+              <SiteLink class="text-link" href={example.reading.href}>{example.reading.label} <span aria-hidden="true">→</span></SiteLink>
+            )}
           </details>
         ))}
       </ServiceSection>

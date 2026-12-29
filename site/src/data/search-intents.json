@@ -1,11 +1,15 @@
 {
   "version": 1,
   "source": "2026-12-20の非指名検索実測と2026-12-21の兵庫県内の業務効率化・AI導入支援の重点化方針、および2026-12-22の本人指定の明石 AI 業務効率化・兵庫 AI 業務効率化の最重点検索目標と関連語の継続改善、2026-12-23の本人指定の自動化・企業の依頼先探索語の追加、2026-12-25の本人指定の企業が悩みをそのまま入力する検索語の追加、2026-12-27の本人指定による兵庫・明石・神戸の検索語とAI質問の重点化",
-  "updatedOn": "2026-12-28",
+  "updatedOn": "2026-12-29",
   "rankingGoals": {
     "web": ["S135", "S203", "S254"]
   },
   "manualPageUpdates": [
+    {"path": "/articles/fax-order-ai-workflow/", "date": "2026-12-29", "fields": ["body"], "reason": "建設業でFAX注文を送った経験から、受注側での読み取り・発注・連絡を想定した記事を公開。"},
+    {"path": "/services/ai-adoption/", "date": "2026-12-29", "fields": ["body"], "reason": "FAX注文書を今のExcelに転記する想定例から読みものへ案内。"},
+    {"path": "/services/workflows/", "date": "2026-12-29", "fields": ["body"], "reason": "FAXの注文から発注状況の管理と顧客連絡までの想定例と読みものを追加。"},
+    {"path": "/articles/ai-business-efficiency-examples/", "date": "2026-12-29", "fields": ["body"], "reason": "受注・購買の行を追加し、FAX注文の読みものに接続。"},
     {"path": "/contact/", "date": "2026-12-28", "fields": ["body"], "reason": "日報をExcelへ転記する作業と、人が確認したい数値を相談内容として例示。受信件数とフォームを開いた回数は区別して確認する。"},
     {"path": "/articles/", "date": "2026-12-28", "fields": ["body"], "reason": "見積書やメールを例に、試す業務を選び、具体例に進む手順を一覧の冒頭に追加。"},
     {"path": "/articles/review-an-ai-workflow/", "date": "2026-12-28", "fields": ["body"], "reason": "決定事項と相談中の期限を区別し、会議の元記録に戻って確認する例を冒頭に追加。"},
@@ -405,11 +409,15 @@
       "queries": [
         "AI OCR",
         "AI 受発注",
+        "FAX 注文書 AI 読み取り",
+        "FAX 受注 自動化",
+        "FAX 注文書 Excel 転記",
         "AI 見積",
         "AI Excel"
       ],
       "primaryPath": "/articles/ai-business-efficiency-examples/",
       "relatedPaths": [
+        "/articles/fax-order-ai-workflow/",
         "/services/ai-adoption/",
         "/services/workflows/"
       ],
