@@ -81,7 +81,10 @@ class PracticeTests(TestCase):
         urls = [row['url'] for row in s.CATALOG]
         self.assertEqual(len(urls), len(set(urls)))
         rows = s.snapshot(self.history, NOW, self.fetch)
-        self.assertEqual({row['url'] for row in rows if row.get('excerpt')}, {
+        official = {row['url'] for row in s.CATALOG if row['tier'] == 'official'}
+        self.assertEqual({row['url'] for row in rows if row.get('excerpt')}, official)
+        # 既存の日次資料はカタログから取り除かれても検知する。
+        self.assertLessEqual({
             'https://developers.google.com/search/updates',
             'https://developers.google.com/search/docs/fundamentals/ai-optimization-guide',
             'https://blogs.bing.com/webmaster/',
@@ -92,8 +95,9 @@ class PracticeTests(TestCase):
             'https://docs.grok.com/developers/tools/web-search',
             'https://deploymentsafety.openai.com/expanding-dots-to-chatgpt-plus',
             'https://ai.meta.com/muse/',
-            'https://support.claude.com/en/articles/18234133-how-do-anthropic-hosted-browsers-identify-themselves-when-they-browse-the-web-on-a-user-s-behalf'})
-        self.assertEqual(len(rows), 12)
+            'https://support.claude.com/en/articles/18234133-how-do-anthropic-hosted-browsers-identify-themselves-when-they-browse-the-web-on-a-user-s-behalf'}, official)
+        self.assertEqual(len(rows), len(official))
+        self.assertTrue(any('gemini' in url for url in official))
         self.assertCountEqual(self.calls, list(s.SOURCES))
 
     def test_markdown_only_for_meta_as_inert_text(self):

@@ -609,17 +609,19 @@ def _rereview_item(signal, blocked):
                 impact=0.6, confidence=0.6, urgency=0.6, effort='small', automation=automation)
 
 
-KIND_TITLES = {'regional': 'で、地域の企業が依頼を判断できる情報を補う', 'query': 'に、検索された語への答えを補う', 'page': 'の説明文を、選ばれる内容に直す', 'ai': 'の具体例を、AI検索向けにも補う', 'rotation': 'を読み直し、足りない1点を補う'}
+KIND_TITLES = {'citation': 'で、AI回答の出典を読んだ人に判断条件を伝える', 'regional': 'で、地域の企業が依頼を判断できる情報を補う', 'query': 'に、検索された語への答えを補う', 'page': 'の説明文を、選ばれる内容に直す', 'ai': 'の具体例を、AI検索向けにも補う', 'rotation': 'を読み直し、足りない1点を補う'}
 
 
 def _official_item(signal, blocked):
     """Search Consoleの実績と公開文の照合から選んだ改善候補。"""
     automation, how = _automation(blocked, '公開済みの事実だけを使って1件提案し、別のAIの独立評価に合格した場合だけ、週1回の公開で反映します。')
     turn = signal['kind'] == 'rotation'
+    # AIの引用件数は別集計。表示回数への換算はせず、候補の基本点だけを使う。
+    views = signal.get('impressions') or 0
     return item(recommendation_id(signal), 'content' if turn else 'search', signal['path'] + KIND_TITLES[signal['kind']], signal['reason'], how,
                 '公開前後28日の表示回数とクリック率', [plain(row, limit=120) for row in signal['evidence']],
                 # 実績のない読み直しは、実績に基づく候補より後にし、決めた順番を保つ。
-                impact=0.3 - 0.05 * signal['order'] if turn else min(0.8, 0.4 + signal['impressions'] / 500 + 0.1 * signal['path'].startswith('/services/')),
+                impact=0.3 - 0.05 * signal['order'] if turn else min(0.8, 0.4 + views / 500 + 0.1 * signal['path'].startswith('/services/')),
                 confidence=0.4 if turn else 0.6, urgency=0.3 if turn else 0.5, effort='small', automation=automation)
 
 

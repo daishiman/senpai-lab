@@ -37,6 +37,7 @@ FOCUS = {
     'regional': '企業が依頼先を決める際に必要な対応地域、相談できる業務、料金の条件、確認できる事例のうち、最も分かりにくい点を簡潔に補う。地域名の羅列や未確認の実績を加えない。',
     'page': '検索結果の説明文だけで、だれの、どの困りごとに答えるページかが分かるようにする。',
     'ai': '仕事の具体的な場面と、頼める支援の内容を、公開済みの事実だけで具体的に示す。',
+    'citation': '引用元を開いた読者が、どの業務をAIに任せ、何を人が判断するかを、条件と具体例から確認できるようにする。',
     'rotation': 'ページを読み直し、具体例・相談までの案内・ほかの公開ページとの食い違いのうち、最も不足している1点だけを補う。',
 }
 FOCUS_RULE = 'official_focusは、このページで補う点。intentsは運営者が登録した想定読者の目的で、文にそのまま写さない。公開済みの事実で補えなければskipとし、不足している事実を理由に書く。'
@@ -264,6 +265,33 @@ def page_signals(history, origin, days, allowed, entries):
     return result
 
 
+def citation_signals(history, origin, day, allowed, entries):
+    """直近のBing公式ページ別レポート。引用を検索表示やクリックに加算しない。"""
+    from bing_webmaster import load_summary
+
+    report = load_summary(history, origin)['ai_performance']
+    if report.get('status') != 'observed' or report.get('source') != 'bing_ai_performance_csv':
+        return []
+    try:
+        first, last = (date.fromisoformat(report[key]) for key in ('start', 'end'))
+    except (KeyError, TypeError, ValueError):
+        return []
+    if not day - timedelta(days=WINDOW - 1) <= first <= last <= day:
+        return []
+    # 掲載先として確かめた正規URLと一致した行だけを利用し、外部URL・クエリや元CSVを渡さない。
+    own = {origin.rstrip('/') + path: path for path in allowed}
+    found = []
+    for row in report.get('pages') or []:
+        if not isinstance(row, dict) or not isinstance(row.get('label'), str):
+            continue
+        path, count = own.get(row['label']), row.get('citations')
+        if path and type(count) is int and count > 0:
+            evidence = [f'Bing AI Performance　{first}〜{last}　引用 {count}回']
+            found.append({**signal('citation', path, 'AI回答の出典をたどった人が、本文で判断の条件を確認できるか点検します。',
+                                   evidence, entries=entries), 'citations': count, 'impressions': None})
+    return found
+
+
 def set_aside(row):
     """結論は出ていないが、同じ候補だけで止まらないよう、見送りと同じく後ろへ回す記録。"""
     return row.get('status') == 'failed' or row.get('status') == 'pending' and any(
@@ -307,6 +335,7 @@ def refresh(history, origin, day, end, pages, allowed, references=(), root=ROOT)
     days, entries = usable_days(history, origin, end - timedelta(days=WINDOW - 1), end), clusters(root)
     routes = []
     found = [*query_signals(history, origin, days, pages, allowed, references, entries, routes), *page_signals(history, origin, days, allowed, entries)]
+    found += citation_signals(history, origin, day, allowed, entries)
     found += rotation_signals(history, day, allowed, {row['path'] for row in found}, entries, root)
     result = {'date': day.isoformat(), 'end': end.isoformat(), 'from': days[0].isoformat() if days else None,
               'days': len(reports(history, origin, days, 'overall')), 'signals': found, 'regional_routes': routes}

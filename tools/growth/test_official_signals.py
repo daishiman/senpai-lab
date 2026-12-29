@@ -58,6 +58,28 @@ class OfficialSignalsTest(unittest.TestCase):
     def kinds(self, found):
         return [(row['kind'], row['path']) for row in found['signals']]
 
+    def test_only_reported_recent_ai_citations_for_an_exact_public_page_count(self):
+        path = '/services/workflows/'
+        end = END + timedelta(days=3)
+        page = {'label': ORIGIN + path, 'citations': 4}
+        data = {'source': 'bing_ai_performance_csv', 'status': 'observed', 'start': END.isoformat(),
+                'end': end.isoformat(), 'pages': [page, {}, None, {**page, 'citations': True},
+                        {**page, 'citations': 0}, {**page, 'label': ORIGIN + '/private/'},
+                        {**page, 'label': ORIGIN + path + '?q=1'}, {**page, 'label': ORIGIN + '.example.org' + path}]}
+        with patch('bing_webmaster.load_summary', return_value={'ai_performance': data}):
+            result = self.refresh()
+            self.assertEqual(self.kinds(result).count(('citation', path)), 1)
+            row = next(row for row in result['signals'] if row['kind'] == 'citation')
+            self.assertIsNone(row['impressions'])
+            self.assertEqual(row['citations'], 4)
+            self.assertNotIn('4', str(official.focus(row)))
+            self.assertIn(path, insights._official_item(row, None)['title'])
+            for change in ({'end': (end + timedelta(days=1)).isoformat()}, {'start': end.isoformat(), 'end': END.isoformat()},
+                           {'start': (end - timedelta(days=28)).isoformat()}, {'end': None}, {'pages': None},
+                           {'status': 'unavailable'}, {'source': 'bing_webmaster_ui'}):
+                with self.subTest(change=change), patch.dict(data, change):
+                    self.assertNotIn(('citation', path), self.kinds(self.refresh()))
+
     def test_days_with_our_own_automatic_searches_are_never_used(self):
         self.fill('overall', date(2026, 12, 1), date(2026, 12, 27), {'/services/': [900, 0]})
         found = self.refresh(end=date(2026, 12, 25))
