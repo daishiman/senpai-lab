@@ -89,6 +89,15 @@ class DailySessionTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 regional_pages.inspect_html('<h1>確認待ち</h1>')
             self.assertEqual(browser.close.call_count,2)
+            # ヘッドレス検査専用のCLI入口も、構造の件数だけを標準出力に返す。
+            import io
+            import runpy
+            transport.send.side_effect = lambda method, *args: (
+                {'root':{'nodeId':12}} if method == 'DOM.getDocument' else {'nodeIds':[]})
+            with patch('sys.stdin',io.StringIO('<script>任意の文言</script>')),patch('sys.stdout',new_callable=io.StringIO) as output:
+                runpy.run_path(regional_pages.__file__, run_name='__main__')
+            self.assertEqual(json.loads(output.getvalue())['h1'],0)
+            self.assertNotIn('任意の文言',output.getvalue())
 
     def test_chromium_checks_only_the_downloaded_document(self):
         doc = '<h1>確認すること</h1>'
