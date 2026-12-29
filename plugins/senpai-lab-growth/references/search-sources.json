@@ -28,22 +28,26 @@
     {
       "topic": "Google",
       "tier": "official",
-      "url": "https://developers.google.com/search/blog"
+      "url": "https://developers.google.com/search/blog",
+      "daily": true
     },
     {
       "topic": "Google",
       "tier": "official",
-      "url": "https://status.search.google.com/"
+      "url": "https://status.search.google.com/",
+      "daily": true
     },
     {
       "topic": "Search Console",
       "tier": "official",
-      "url": "https://developers.google.com/webmaster-tools/v1/searchanalytics/query"
+      "url": "https://developers.google.com/webmaster-tools/v1/searchanalytics/query",
+      "daily": true
     },
     {
       "topic": "Web performance",
       "tier": "official",
-      "url": "https://web.dev/blog"
+      "url": "https://web.dev/blog",
+      "daily": true
     },
     {
       "topic": "Search Engine Land",
@@ -58,7 +62,8 @@
     {
       "topic": "Perplexity",
       "tier": "official",
-      "url": "https://www.perplexity.ai/hub/blog"
+      "url": "https://www.perplexity.ai/hub/blog",
+      "daily": true
     },
     {
       "topic": "Claude",
@@ -69,42 +74,50 @@
     {
       "topic": "Claude",
       "tier": "official",
-      "url": "https://claude.com/resources/articles/web-search"
+      "url": "https://claude.com/resources/articles/web-search",
+      "daily": true
     },
     {
       "topic": "Claude",
       "tier": "official",
-      "url": "https://www.anthropic.com/news"
+      "url": "https://www.anthropic.com/news",
+      "daily": true
     },
     {
       "topic": "Gemini",
       "tier": "official",
-      "url": "https://support.google.com/gemini/answer/14143489"
+      "url": "https://support.google.com/gemini/answer/14143489",
+      "daily": true
     },
     {
       "topic": "Gemini",
       "tier": "official",
-      "url": "https://blog.google/products-and-platforms/products/gemini/"
+      "url": "https://blog.google/products-and-platforms/products/gemini/",
+      "daily": true
     },
     {
       "topic": "Grok (xAI)",
       "tier": "official",
-      "url": "https://x.ai/news"
+      "url": "https://x.ai/news",
+      "daily": true
     },
     {
       "topic": "Grok (xAI)",
       "tier": "official",
-      "url": "https://docs.grok.com/developers/rest-api-reference/inference/responses"
+      "url": "https://docs.grok.com/developers/rest-api-reference/inference/responses",
+      "daily": true
     },
     {
       "topic": "Groq",
       "tier": "official",
-      "url": "https://console.groq.com/docs/tool-use/built-in-tools/browser-search"
+      "url": "https://console.groq.com/docs/tool-use/built-in-tools/browser-search",
+      "daily": true
     },
     {
       "topic": "Groq",
       "tier": "official",
-      "url": "https://console.groq.com/docs/changelog"
+      "url": "https://console.groq.com/docs/changelog",
+      "daily": true
     },
     {
       "topic": "Meta AI",
@@ -115,7 +128,8 @@
     {
       "topic": "Meta AI",
       "tier": "official",
-      "url": "https://about.fb.com/news/category/technologies/"
+      "url": "https://about.fb.com/news/category/technologies/",
+      "daily": true
     },
     {
       "topic": "Perplexity",

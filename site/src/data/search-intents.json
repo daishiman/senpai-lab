@@ -6,6 +6,7 @@
     "web": ["S135", "S203", "S254"]
   },
   "manualPageUpdates": [
+    {"path": "/services/workflows/", "date": "2026-12-29", "fields": ["description"], "reason": "日報をまとめ直す悩み、AIが整理する内容、上司の判断と承認後の登録を検索説明に明記。"},
     {"path": "/articles/fax-order-ai-workflow/", "date": "2026-12-29", "fields": ["body"], "reason": "建設業でFAX注文を送った経験から、受注側での読み取り・発注・連絡を想定した記事を公開。"},
     {"path": "/services/ai-adoption/", "date": "2026-12-29", "fields": ["body"], "reason": "FAX注文書を今のExcelに転記する想定例から読みものへ案内。"},
     {"path": "/services/workflows/", "date": "2026-12-29", "fields": ["body"], "reason": "FAXの注文から発注状況の管理と顧客連絡までの想定例と読みものを追加。"},

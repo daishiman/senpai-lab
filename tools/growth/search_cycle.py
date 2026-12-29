@@ -102,14 +102,20 @@ def both_ai_json(folder, prompt, schema, config):
 
 
 def independent_generator(config):
-    """公開文は、改善案を作ったAIとは別のAIが必ず評価する。作成者を確認できなければ公開へ進めない。"""
+    """改善・評価は工程ごとに両AIを新規セッションで起動。統合した1案だけを検査する。"""
+
     def generate(where, prompt, schema):
-        if where.name != 'review':
-            return daily_sessions.in_tmux(where, prompt, schema, config, provider='codex')
+        if where.name == 'draft':
+            return daily_sessions.compose(where, prompt, schema, config)
         author = (read_json(where.parent / 'draft' / 'provider.json', {}) or {}).get('provider')
-        if author not in ('codex', 'claude'):
-            raise ValueError('改善案を作ったAIを確認できないため、独立した評価を実行できません')
-        return daily_sessions.in_tmux(where, prompt, schema, config, provider='claude' if author == 'codex' else 'codex')
+        if author != 'codex':
+            raise ValueError('統合案の作成者を確認できないため、独立した評価を実行できません')
+        answers = daily_sessions.pair(where, prompt, schema, config)
+        if set(answers) != {'claude', 'codex'} or not all(isinstance(row, dict) for row in answers.values()):
+            raise AIReviewUnavailable('統合案の評価がそろっていません')
+        # 統合担当と別の評価者の記録を従来の検収先にも残す。
+        write_json(where / 'result.json', answers['claude'])
+        return {'evaluations': answers}
     return generate
 
 

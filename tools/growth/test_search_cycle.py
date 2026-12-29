@@ -920,20 +920,40 @@ class CycleTest(unittest.TestCase):
                 patch('weekly_readings.ai_json',side_effect=AIReviewExecutionError('元の失敗')),self.assertRaisesRegex(AIReviewExecutionError,'元の失敗'):
             c.daily_ai_json(self.path/'none','public',{},CONF)
 
-    def test_public_copy_is_reviewed_by_the_other_ai(self):
-        generate=c.independent_generator(CONF)
-        for author,reviewer in (('codex','claude'),('claude','codex')):
-            run=self.path/author
-            (run/'draft').mkdir(parents=True)
-            write_json(run/'draft/provider.json',{'provider':author})
-            with patch.object(c.daily_sessions,'in_tmux',return_value={}) as ai:
-                generate(run/'draft','案',{})
-                self.assertEqual(ai.call_args.kwargs['provider'],'codex')
-                generate(run/'review','評価',{})
-                self.assertEqual(ai.call_args.kwargs['provider'],reviewer)
-        with patch.object(c.daily_sessions,'in_tmux') as ai,self.assertRaisesRegex(ValueError,'独立した評価'):
-            generate(self.path/'unknown/review','評価',{})
-        ai.assert_not_called()
+    def test_daily_pair_compares_both_and_checks_the_same_merged_copy(self):
+        generate = c.independent_generator(CONF)
+        called = []
+        def fake(folder, prompt, schema, config, *, provider):
+            folder.mkdir(parents=True, exist_ok=True)
+            called.append((folder.parent.name, provider, prompt))
+            if folder.name == 'draft':
+                write_json(folder / 'provider.json', {'provider': provider})
+                return {'description': '統合文'}
+            return {**dict.fromkeys(schema.get('required', []), provider), 'passed': True, 'reason': '確認済み', 'by': provider, 'step': folder.parent.name}
+
+        with patch.object(c.daily_sessions, 'in_tmux', side_effect=fake):
+            self.assertEqual(generate(self.path/'draft', '根拠', {}), {'description': '統合文'})
+            result = generate(self.path/'review', '統合文の評価', {})
+        for stage in ('analysis', 'options', 'comparison', 'review'):
+            tasks = [(who, prompt) for name, who, prompt in called if name == stage]
+            self.assertCountEqual([who for who, _ in tasks], ['codex', 'claude'])
+            self.assertEqual(tasks[0][1], tasks[1][1])
+        self.assertEqual(len(called), 9)
+        self.assertIn('"step": "analysis"', called[2][2])
+        self.assertIn('"step": "options"', called[4][2])
+        self.assertIn('"step": "comparison"', called[6][2])
+        self.assertTrue(improve.independent_verdict(result, lambda row: row['passed'])['passed'])
+        for who in ('codex', 'claude'):
+            rejected = improve.independent_verdict(result, lambda row: row['by'] != who)
+            self.assertFalse(rejected['passed'])
+            self.assertIn(who, rejected['reason'])
+        for incomplete in ({'codex': {}}, {'claude': {}, 'codex': None}):
+            with patch.object(c.daily_sessions, 'pair', return_value=incomplete), self.assertRaises(c.AIReviewUnavailable):
+                generate(self.path/'review', '文の評価', {})
+        with patch.object(c.daily_sessions, 'pair', return_value={'claude': {}, 'codex': {}}), self.assertRaises(c.AIReviewUnavailable):
+            generate(self.path/'draft', '根拠', {})
+        with self.assertRaisesRegex(ValueError, '独立した評価'):
+            generate(self.path/'unknown/review', '評価', {})
 
     def test_both_ai_results_are_required(self):
         with patch.object(c.daily_sessions,'in_tmux',side_effect=lambda where,*_,provider: {'by':provider,'at':where.name}):
