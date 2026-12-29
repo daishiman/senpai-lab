@@ -53,8 +53,13 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
     selected = articles[day.toordinal() % len(articles)]
     # 毎日の標本は継続し、直前の異常記事だけを復旧まで追加でたどる。
     sample = ['/', '/services/workflows/', selected]
-    sample.extend(sorted(set(path for path in retry_articles if isinstance(path, str)).intersection(articles) - set(sample)))
-    retry = []
+    outstanding = {path for path in retry_articles if isinstance(path, str)}
+    sample.extend(sorted(outstanding.intersection(articles) - set(sample)))
+    # 消えたURLは再取得せず、復旧か廃止を確認するまで記録を残す。
+    retry = sorted(path for path in outstanding.difference(articles)
+                   if path.startswith('/articles/') and '?' not in path and '#' not in path)
+    for path in retry:
+        issues.append(f'{path} 前回の異常記事がサイトマップにありません。復旧か廃止を確認してください')
     for path in sample:
         count = len(issues) + len(unavailable)
         if path not in routes:
@@ -70,6 +75,8 @@ def inspect(origin, day, fetcher=fetch, *, retry_articles=()):
         if page:
             if page.canonicals != [origin + path] or page.headings != 1 or not ''.join(page.main_text).strip():
                 issues.append(f'{path} 正規URL・見出し・本文を確認してください')
+            if page.main_nosnippet:
+                issues.append(f'{path} 本文に抜粋の制限あり')
             if BLOCKED_ROBOTS.search(' '.join(page.robots)):
                 issues.append(f'{path} 検索掲載・抜粋の制限あり')
             for name, value in page.crawler_robots:

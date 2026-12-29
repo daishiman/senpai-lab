@@ -692,13 +692,19 @@ def _practices(history):
                          else ('manual', '原典を読んで反映し、技術判断の記録にこの番号・対応結果・確かめた内容を残す'))
         result[f'search-practice:{row["id"]}'] = entry(owner, f'検索の新しい情報への対応（{row["id"]}・{row["topic"]}）', f'{row["result"]}：{row["change"]}', action,
                                                        reason='adopted', evidence_at=row['date'], source_url=row['url'])
+    for notice in search_practices.pending_notices(history):
+        key = notice['id']
+        result[f'search-notice:{key}'] = entry(
+            'manual', f'公式資料の変更を確認する（{notice["topic"]}・{key}）', notice['text'][:200],
+            '原典を照合し、技術判断の記録にこの番号と対応結果・根拠を残す',
+            reason='removed', evidence_at=notice['found_at'], source_url=notice['url'])
     if report['waiting']:
         result['search-practices:pending'] = entry(
             'manual' if report.get('repeated') else 'auto', '検索の新しい情報の判断', f'資料の変更のうち、両AIの判断が済んでいないものが{report["waiting"]}件ある',
             '原典・引用・AI利用枠を確認する' if report.get('repeated') else '次の回で、試した時刻の古い順に判断する', reason='undecided', evidence_at=report['checked_at'])
     if restricted := [row for row in report['failed'] if not row['retry'] and row['url'] in search_practices.DAILY]:
         result['search-practices:restricted'] = entry(
-            'manual', '公式資料の取得制限を確認する', '・'.join(row['topic'] for row in restricted),
+            'manual', '公式資料の取得先と制限を確認する', '・'.join(row['topic'] for row in restricted),
             '取得先の制限を尊重し、公式の別資料か公開URLの変更を確認する',
             reason='restricted', evidence_at=report['checked_at'], sources=[row['url'] for row in restricted])
     if unread := [row for row in report['failed'] if row['retry']]:
@@ -787,6 +793,9 @@ def _resolution(history, key, now, row=None):
         return 'done' if state in ('applied', 'settled') else 'withdrawn'
     if kind == 'agent-access':
         return 'done' if read_json(history / 'agent-access.json', {}).get('status') == 'ok' else 'carried'
+    if kind == 'search-notice':
+        import search_practices
+        return 'carried' if any(note['id'] == name for note in search_practices.pending_notices(history)) else 'done'
     if kind in ('search-practice', 'search-practices'):
         import search_practices
         if name in ('unread', 'restricted'):

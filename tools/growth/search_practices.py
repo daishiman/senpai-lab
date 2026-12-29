@@ -183,7 +183,10 @@ def refresh(history, now, fetch=None):
         before = saved.get(url, {})
         saved[url] = row = {**before, 'tried_at': now.isoformat(), 'error': error}
         if error:
+            if url in DAILY and (before.get('tried_at') or '')[:10] != now.date().isoformat():
+                row['failed_days'] = before.get('failed_days', 0) + 1
             continue
+        row.pop('failed_days', None)
         marks = {mark(line): line for line in lines if len(plain(line)) >= MIN_LINE}
         seen, text = before.get('seen', []), redact('\n'.join(lines))
         digest = sha256(text.encode()).hexdigest()
@@ -206,6 +209,7 @@ def refresh(history, now, fetch=None):
                 removed_lines = previous_lines - rules.keys()
                 added.extend(line for key, line in rules.items() if key not in previous_lines and (key in prior or key not in marks))
                 if removed_lines:
+                    row["last_removal"] = now.isoformat()
                     notices.append(f'前回の原典の関連箇所{len(removed_lines)}行が見当たりません。削除・置換・読み取り範囲の変化を原典で再確認してください。')
                 if removed_lines or rules.keys() != previous_lines:
                     revision = before['read_at'] + '\n'
@@ -223,7 +227,11 @@ def refresh(history, now, fetch=None):
                 if appeared:
                     added.extend(names[key] for key in appeared)
         if added:
-            data['updates'].extend(update for update in _increments(url, added, now, revision=revision) if update['id'] not in known)
+            for update in _increments(url, added, now, revision=revision):
+                if update['id'] not in known:
+                    if url in DAILY:
+                        update['evidence_lines'] = [mark(line) for line in update['text'].splitlines()]
+                    data['updates'].append(update)
         # 見つからない記載は担当者の再確認用。今回の原文に由来する提案とは別の記録にする。
         if notices:
             for notice in _increments(url, notices, now, revision=revision):
@@ -275,6 +283,21 @@ def _outcome(point, technology):
     return (result if evidence and (result == UNNEEDED or result == VERIFIED and verified) else WAITING), evidence
 
 
+def _superseded(update, source):
+    # 判断待ちの間に原文が撤回された場合は、AIが旧文を引用できても反映しない。
+    if update.get('notice') or update['url'] not in DAILY:
+        return False
+    if source.get('last_removal', '') <= update['found_at']:
+        return False
+    return not set(update.get('evidence_lines') or [None]).issubset(source.get('policy_lines', []))
+
+
+def pending_notices(history):
+    technology = read_json(TECHNOLOGY, [])
+    return [row for row in _judgments(history)['updates'] if row.get('notice') and
+            _outcome({'id': row['id'], 'date': row['found_at'][:10]}, technology)[0] not in (UNNEEDED, VERIFIED)]
+
+
 def points(history):
     """決めた点。採用した点は対応結果（result）と根拠（evidence）を添え、変更不要か本番確認済みの根拠があるときだけ対応済みにする。"""
     technology, rows = read_json(TECHNOLOGY, []), []
@@ -321,13 +344,23 @@ def _decide(proposals, judgments, past):
 def review(history, now, judge, folder, titles):
     """未判断の更新を、試した時刻の古い順に両AIで判断する。途中で失敗した更新は未判断のまま次の回へ残す。"""
     data, chosen, size = _judgments(history), [], 0
-    for row in waiting_updates(data)[:UPDATES_PER_ROUND]:
+    saved = read_json(_file(history, 'sources'), {})
+    for row in waiting_updates(data):
+        source = saved.get(row['url'], {})
+        if row['url'] in DAILY and (source.get('error') or not source.get('read_at')):
+            continue
+        if _superseded(row, source):
+            row.update(state='judged', judged_at=now.isoformat(), summary='原典の該当箇所が見当たらないため旧文からの提案を停止。削除通知で確認。')
+            continue
+        if len(chosen) >= UPDATES_PER_ROUND:
+            break
         if chosen and size + len(row['text']) > TEXT_PER_ROUND:
             break
         chosen.append(row)
         size += len(row['text'])
     if not chosen:
-        return {'judged': 0, 'adopted': 0, 'waiting': 0}
+        store_json(_file(history, 'updates'), data)
+        return {'judged': 0, 'adopted': 0, 'waiting': len(waiting_updates(data))}
     # 判断できない更新が先頭に残り続けて後ろを止めないように、試した時刻を先に記録する。
     for row in chosen:
         row['tried_at'] = now.isoformat()
@@ -371,7 +404,11 @@ def review(history, now, judge, folder, titles):
         row = updates[key]
         summary = row['text'][:100] if row.get('notice') else summaries['claude'][key]['summary'].strip()
         row.update(state='judged', judged_at=now.isoformat(), summary=summary)
-    data['updates'] = [*waiting_updates(data), *[row for row in data['updates'] if row['state'] == 'judged'][-UPDATE_HISTORY:]]
+    # 要約済みでも、担当者が根拠を記録するまで削除通知は履歴の上限で落とさない。
+    pending = {row['id'] for row in pending_notices(history)}
+    recent = [row for row in data['updates'] if row['state'] == 'judged' and row['id'] not in pending]
+    data['updates'] = [*waiting_updates(data), *[row for row in data['updates'] if row['state'] == 'judged' and row['id'] in pending],
+                       *recent[-UPDATE_HISTORY:]]
     store_json(_file(history, 'updates'), data)
     return {'judged': len(answered.keys() - undecided), 'adopted': adopted, 'waiting': len(waiting_updates(data))}
 
@@ -389,7 +426,8 @@ def summary(history):
             'read': sum(bool(row.get('read_at')) and not row.get('error') for url, row in saved.items() if url in SOURCES),
             'failed': [{'url': url, 'topic': SOURCES[url]['topic'], 'reason': row['error'], 'last_read_at': row.get('read_at'),
                         # サイト側の拒否は待っても自動では読めないため、取り直しの未完了には数えない。
-                        'retry': not (row['error'] == CHALLENGED or REFUSED.search(row['error']))}
+                        'retry': not (row['error'] == CHALLENGED or REFUSED.search(row['error'])
+                                      or url in DAILY and (re.search(r'HTTP (?:404|410)\b', row['error']) or row.get('failed_days', 0) >= 3))}
                        for url, row in saved.items() if url in SOURCES and row.get('error')],
             'waiting': len(waiting_updates(data)),
             'repeated': sum(row.get('attempts', 0) >= 3 for row in waiting_updates(data)),

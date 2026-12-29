@@ -219,6 +219,10 @@ class PublicCheckVerifyTest(PublicCheckFixture):
                     self.assertEqual(failures_with(f'<meta name="{name.lower()}" content="{directive}">'),
                                      [f"/articles/a/ {name}宛てに検索掲載・スニペットを抑止する指定があります。"])
                 self.assertEqual(failures_with(f'<meta name="{name}" content="index, follow">'), [])
+        self.assertTrue(failures_with('<meta name="bingbot" content="noarchive">'))
+        route = "/articles/a/"
+        html = page_html(route, ORIGIN).replace("</body>", '<main><div data-nosnippet>非表示</div></main></body>')
+        self.assertTrue(any('スニペット' in issue for issue in self.run_verify(ORIGIN, pages={route: html})[0]))
         for directive in ("noindex", "nosnippet"):
             with self.subTest(name="Googlebot", directive=directive):
                 self.assertEqual(failures_with(f'<meta name="Googlebot" content="{directive}">'),

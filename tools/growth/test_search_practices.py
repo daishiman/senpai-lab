@@ -144,6 +144,44 @@ class PracticeTests(TestCase):
         self.refresh(5)
         self.assertEqual(len({row['id'] for row in s._judgments(self.history)['updates']}), 3)
 
+    def test_pending_daily_change_cannot_use_unavailable_or_retracted_evidence(self):
+        update, = self.with_update(META)
+        self.pages[META] = SourceRetry('HTTP 503')
+        self.refresh(4)
+        self.assertEqual(self.review(self.judge([self.point(update)]), 4)['waiting'], 1)
+        self.assertFalse(self.asked)
+        self.pages[META] = html(*BASE)
+        self.refresh(5)
+        with patch.object(s, 'UPDATE_HISTORY', 1):
+            self.assertEqual(self.review(self.judge([self.point(update)]), 5)['adopted'], 0)
+            self.assertNotIn(update['id'], [row['id'] for row in self.asked[0][1]['updates']])
+            self.assertEqual(s.open_points(self.history), [])
+            self.assertEqual(s.summary(self.history)['waiting'], 0)
+            self.refresh(6)
+            self.pages[META] = html(NEWS, *BASE)
+            self.refresh(7)
+            self.review(self.judge(), 7)
+        notice, = s.pending_notices(self.history)
+        key = 'search-notice:' + notice['id']
+        self.assertEqual(open_items._practices(self.history)[key]['owner'], 'manual')
+        self.technology.write_text(json.dumps([{'updates': [notice['id']], 'result': s.UNNEEDED, 'verification': '原典で移動先を確認'}]))
+        self.assertNotIn(key, open_items._practices(self.history))
+        self.assertEqual(open_items._resolution(self.history, key, NOW), 'done')
+
+    def test_missing_and_repeatedly_failing_daily_url_requires_manual_attention(self):
+        key = 'search-practices:restricted'
+        self.pages[FIRST] = SourceRetry('HTTP 404')
+        self.refresh()
+        self.assertIn(key, open_items._practices(self.history))
+        del self.pages[FIRST]
+        self.refresh(1)
+        self.pages[FIRST] = SourceRetry('HTTP 503')
+        for day in [2, 2.1, 3]:
+            self.refresh(day)
+            self.assertNotIn(key, open_items._practices(self.history))
+        self.refresh(4)
+        self.assertIn(key, open_items._practices(self.history))
+
     def test_short_policy_name_beyond_excerpt_and_old_baseline(self):
         url = 'https://support.apple.com/en-us/119829'
         self.pages[url] = html('x' * s.EXCERPT_LIMIT, 'Applebot')

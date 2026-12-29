@@ -11,7 +11,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
-BLOCKED_ROBOTS = re.compile(r"\b(?:noindex|none|nosnippet)\b|\bmax-snippet\s*:\s*0\b", re.IGNORECASE)
+BLOCKED_ROBOTS = re.compile(r"\b(?:noindex|none|nosnippet|noarchive|nocache)\b|\bmax-snippet\s*:\s*0\b", re.IGNORECASE)
 # Cloudflare Web Analyticsはプロキシ経由のHTMLに計測タグを自動挿入する。
 # 標準の計測タグ1個の追加を許容し、その他の本文・属性・スクリプトはバイト一致を要求する。
 CLOUDFLARE_BEACON = re.compile(

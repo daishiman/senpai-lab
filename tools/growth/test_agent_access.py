@@ -161,6 +161,26 @@ class AccessTest(unittest.TestCase):
         self.paths[wrong] = response('text/html', self.paths[right].body.replace(right, wrong))
         self.assertEqual(self.check(later + timedelta(hours=1))['status'], 'ok')
 
+    def test_missing_route_does_not_clear_previous_error_or_fetch_it(self):
+        self.paths[SAMPLE].status = 403
+        self.assertEqual(self.check()['retry_articles'], [SAMPLE])
+        self.get.reset_mock()
+        for path in ['/sitemap.xml', '/llms.txt']:
+            self.paths[path].body = self.paths[path].body.replace(SAMPLE, '/articles/new/')
+        self.paths['/articles/new/'] = response('text/html', self.paths[SAMPLE].body.replace(SAMPLE, '/articles/new/'))
+        result = self.check(NOW + timedelta(days=1))
+        self.assertEqual((result['status'], result['retry_articles']), ('fail', [SAMPLE]))
+        self.assertNotIn(SAMPLE, [call.args[1] for call in self.get.call_args_list])
+        self.set_live()
+        self.assertEqual(self.check(NOW + timedelta(days=2))['status'], 'ok')
+
+    def test_excerpt_limits_in_body_and_bing_metadata(self):
+        page = self.paths[SAMPLE]
+        body = page.body
+        for tag in ('<div data-nosnippet>抜粋なし</div>', '<meta name="bingbot" content="noarchive">'):
+            page.body = body.replace('</main>', tag + '</main>')
+            self.assertEqual(self.check(NOW + timedelta(hours=len(tag)))['status'], 'fail')
+
     def test_invalid_json_ld_cannot_close_failures(self):
         self.paths[SAMPLE].body += '<meta name="robots" content="noindex"><script type="application/ld+json">{</script>'
         status = self.check()

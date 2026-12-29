@@ -105,6 +105,7 @@ class Page(HTMLParser):
         self.robots = []
         # 個別クローラ宛ての指定。プレビュー全体の検索除外と取り違えないよう、robotsとは分ける。
         self.crawler_robots = []
+        self.main_nosnippet = False
         self.descriptions = []
         self.titles = []
         self.measurement_ids = []
@@ -158,6 +159,8 @@ class Page(HTMLParser):
             self.fixed_footer = True
         if tag == "main":
             self._main = True
+        if self._main and tag in ("span", "section", "div") and "data-nosnippet" in attrs:
+            self.main_nosnippet = True
         if tag == "footer":
             self._footer = True
         if self._dock is not None and tag == self._dock["tag"]:
@@ -646,7 +649,7 @@ def page_issues(page, route, origin, catalog):
         if key not in catalog["sections"] and not (key and article_section.fullmatch(key)):
             issues.append(f"{route} 計測セクションの識別子が未定義です。{key}")
     if origin:
-        if BLOCKED_ROBOTS.search(" ".join(page.robots)):
+        if page.main_nosnippet or BLOCKED_ROBOTS.search(" ".join(page.robots)):
             issues.append(f"{route} 検索掲載・スニペットを抑止する指定があります。")
         if blocked := sorted({name for name, content in page.crawler_robots if BLOCKED_ROBOTS.search(content)}):
             issues.append(f"{route} {', '.join(blocked)}宛てに検索掲載・スニペットを抑止する指定があります。")
