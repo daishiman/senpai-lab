@@ -48,6 +48,10 @@ export const evidence = {
     label: 'X｜2026年10月17日・親子でAIゲームを作った勉強会の開催報告と写真',
     url: 'https://x.com/ManjumotoDaishi/status/2111385974240604179',
   },
+  'youtube-fax-order': {
+    label: 'YouTube｜FAXの注文をAIで読み取り、発注と連絡に使うには',
+    url: 'https://www.youtube.com/watch?v=eqIKxdEtKDw',
+  },
   'youtube-parent-game-workshop': {
     label: 'YouTube｜親子でAIゲームを作った勉強会の振り返り',
     url: 'https://www.youtube.com/watch?v=Rtz-Yw2F5v8&t=184s',
