@@ -1,10 +1,92 @@
 import { evidence } from './evidence'
 import type { EvidenceId, EvidenceSource } from './evidence'
+import publishing from './publishing.json'
+import { site } from '../lib/site-data'
 import weeklyReadings from './weekly-readings.json'
 import { sentenceSegments } from '../lib/phrase-text'
 import { akashiAiLab, currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
 
+// 動画に先行して公開した想定例。公式の新着で公開を確認した動画だけを出典に加える。
+const faxVideo = publishing.sources.youtube === site.profile.profiles.find(profile => profile.id === 'youtube')?.url
+  ? publishing.youtube.find(post => post.title.trim() === 'FAXの注文をAIで読み取り、発注と連絡に使うには'
+    && Date.parse(post.publishedAt) >= Date.parse('2026-12-30T00:00:00+09:00')
+    && Date.parse(post.publishedAt) <= Date.now())
+  : undefined
+
 const baseArticles: Article[] = [
+  {
+    slug: 'fax-order-ai-workflow',
+    draftedOn: '2026-12-29',
+    topic: 'FAX注文書の読み取りと受発注',
+    service: 'workflows',
+    title: 'FAXの注文をAIで読み取り、発注と連絡に使うには',
+    description: 'FAX注文書をAIやOCRで読み取り、Excelに転記する想定例です。担当者が内容を確認して仕入れ先に発注し、一覧を「発注済み」に更新すると、お客様に自動で連絡が届きます。',
+    coreMessage: 'FAXを一枚見ながら、誰がどの欄を書き写し、その情報を発注や連絡にどう使うかを決めます。',
+    publishedOn: '2026-12-29',
+    sections: [
+      {
+        title: '届いたFAXの注文を一件も見落とさないために',
+        outlineTitle: '注文を受け取る側の仕事',
+        paragraphs: [
+          '建設業で働いていた頃、私はよくFAXで注文を送っていました。送る側の私にとっては、注文書を送ればひと区切りでした。',
+          '一方、受け取る側なら、届いた注文を一件も見落としたくありません。以下は、私が受注側の仕事を想像して考えた仕組みの案です。',
+          '例えば、お客様から「先日の注文、もう手配できていますか」と電話がかかってきたとします。Excelに品名と数量しか残っていないと、仕入れ先への発注が済んだかどうか、発注書の控えを探すこともあるでしょう。',
+          '私なら、届いたFAXと注文一覧を突き合わせて記録漏れを確認します。同じ一覧で「発注待ち」と「発注済み」も見分けられれば、電話を受けた人がその場で答えられます。',
+        ],
+      },
+      {
+        title: 'FAX注文書をAIやOCRで読み取り、Excelに記録するには',
+        outlineTitle: 'FAXからExcelへの転記',
+        paragraphs: [
+          'まず、受信したFAXをパソコンやサーバーに直接保存できるか、機種や設定を確認します。保存できる場合はそのファイルを使います。紙で届く場合はスキャンするか、社内で業務利用を認めた端末で撮影し、決めたフォルダーに保存します。',
+          'OCRは、画像の中の文字を読み取ってデータに変える技術です。例えば、OCRで読み取った文字の中からAIが品名と数量を拾い、Excelの注文一覧に書き込みます。',
+        ],
+        table: {
+          caption: '注文一覧に残す情報の例',
+          headers: ['項目', '何に使うか'],
+          rows: [
+            ['注文元・連絡先', '注文を受けた相手と、発注後に連絡する宛先を確かめる。'],
+            ['品名・数量', '原本と照らし合わせ、仕入れ先への発注書に使う。'],
+            ['発注先', 'どの仕入れ先に発注するかを担当者が確認し、記録する。'],
+            ['発注状況', '発注待ちの注文を探し、発注が済んだらお客様に知らせる。'],
+          ],
+        },
+      },
+      {
+        title: '発注待ちと発注済みをどう区別するか',
+        outlineTitle: '発注とお客様への連絡',
+        paragraphs: [
+          '注文書を読み取った時点では、まだ「発注待ち」です。例えば、FAXの数量がかすれていたら、担当者がお客様に数量を確かめてから仕入れ先に発注します。',
+          'お客様への連絡を自動化する場合、何をきっかけに「発注しました」と知らせるかを決めます。ここでは、担当者が注文一覧を更新したときに連絡する例を考えます。',
+        ],
+        flow: [
+          { title: '注文を受け付ける', description: 'FAXから読み取った内容を注文一覧に記録します。発注状況は「発注待ち」にします。' },
+          { title: '原本を確認して発注する', description: '担当者が品名と数量を原本と照らし合わせ、確認した内容で仕入れ先に発注します。' },
+          { title: 'お客様に発注を知らせる', description: '担当者が仕入れ先への発注内容とお客様の連絡先を確かめて「発注済み」に更新すると、お客様に自動で連絡が届きます。' },
+        ],
+      },
+      {
+        title: '一枚の注文書で、どこまで試せばよいか',
+        outlineTitle: '最初に試す範囲',
+        paragraphs: [
+          '普段の注文書を一枚選びます。私なら「この欄は誰が、どの表に書き写しますか」「その後、同じ内容をどこにもう一度入力しますか」と伺います。',
+          '作業の流れを聞いてからAIを使う範囲を決める理由は、note「[[source:note-adoption-scope-20261225]]」に書きました。',
+          '転記に時間がかかる場合は、普段のExcelに読み取り結果を入れ、担当者が直した箇所を記録します。発注書や連絡文に同じ内容を何度も打ち込んでいる場合は、確認済みの品名や数量を使って下書きを作る仕組みまで検討します。',
+          '転記を減らしても、確認に時間がかかれば、仕事全体の手間は増えるかもしれません。実際に試して、書き写さずに済んだ箇所と、新たに確認が必要になった箇所を担当者と見比べます。',
+        ],
+        relatedArticles: ['review-an-ai-workflow'],
+      },
+    ],
+    references: ['note-adoption-scope-20261225'],
+    sources: faxVideo ? [{
+      id: 'youtube-fax-order', label: 'YouTube｜' + faxVideo.title, originalTitle: faxVideo.title,
+      url: faxVideo.url, publishedAt: faxVideo.publishedAt,
+    }] : [],
+    relatedLinks: [
+      { href: '/services/ai-adoption/', label: '今のExcelを使って転記を見直すAI導入・業務改善支援' },
+      { href: '/articles/ai-business-efficiency-examples/', label: 'ほかの業務でのAI活用例を見る' },
+    ],
+  },
   {
     slug: 'ai-business-efficiency-examples',
     draftedOn: '2026-12-20',
@@ -61,13 +143,14 @@ const baseArticles: Article[] = [
           rows: [
             ['事務・総務・バックオフィス', '議事録作成、報連相の整理・共有、データ入力、Excelやスプレッドシートの集計・確認、業務マニュアルの下書き'],
             ['営業・顧客対応', '問い合わせの分類、メール返信案の作成、対応期限・日程の通知、見積書の下書き作成'],
+            ['受注・購買', 'FAX注文書の品名・数量を読み取り、仕入れ先への発注やお客様への連絡に活用'],
             ['経理・会計事務所', '請求書や領収書のAI OCR読み取り・データ入力、経費精算や入金記録の照合で要確認箇所を抽出、受発注データの突合'],
             ['建設業', '現場日報の作成、工事の進捗集計、上司による対応判断、確定した翌日の予定・担当タスクの登録、申し送りの共有'],
             ['製造業', '実績・在庫表の集計、異常報告の整理と担当者への通知'],
             ['ソフトウェア開発', 'テストの自動化と実行結果の整理、コードレビューの補助、修正後の確認'],
           ],
         },
-        relatedArticles: ['ai-harness-design'],
+        relatedArticles: ['fax-order-ai-workflow', 'ai-harness-design'],
       },
       {
         title: '生成AI・AIエージェント・自動化ツールの選び方',
