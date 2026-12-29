@@ -295,11 +295,31 @@ def coverage(history, origin, day, index):
             for url in sorted(urls)]
 
 
-def previous_changes(history, path):
-    """新しい順の記録から、対象ページ分に絞ってから上限を適用する。"""
-    return [{'path': path, 'status': item['status'], 'period_end': item.get('period_end')}
-            for item in history if item.get('path') == path
-            and item.get('status') in ('updated', 'skipped', 'rejected')][:12]
+def previous_changes(history, path, *, checks=(), rules=()):
+    """判断に戻すのは既知の検査名と比較の向きだけ。原稿・評価者の自由記述・実数を渡さない。"""
+    result = []
+    for item in history:
+        state = item.get('status')
+        if item.get('path') != path or state not in ('updated', 'skipped', 'rejected'):
+            continue
+        row = {'path': path, 'status': state, 'period_end': item.get('period_end')}
+        if state == 'rejected':
+            failed = [name for name in checks if (item.get('checks') or {}).get(name) is False]
+            criteria = item.get('feedback_checks') or {}
+            failed_rules = [rule['id'] for rule in rules if (criteria.get(rule['id']) or {}).get('passed') is False]
+            if failed:
+                row['failed_checks'] = failed
+            if failed_rules:
+                row['failed_rules'] = failed_rules
+        effect = item.get('subsequent_observation') or {}
+        difference = effect.get('difference')
+        if (state == 'updated' and effect.get('path') == path and effect.get('scope') and effect.get('scope') != 'ga4'
+                and not effect.get('overlapping_updates') and type(difference) in (int, float) and -1 <= difference <= 1):
+            row['search_ctr'] = '低下' if difference < 0 else '上昇' if difference > 0 else '同率'
+        result.append(row)
+        if len(result) == 12:
+            break
+    return result
 
 
 def for_page(memory, path):

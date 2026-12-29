@@ -541,7 +541,7 @@ const POINT_STATES = { waiting: '反映待ち', asking: '本人の確認・編�
 
 function topPagesSection(report) {
   const title = '参考にした他社ページと、HPへの反映';
-  if (!report?.date) return block('top-pages', title, '<p class="notice">まだ読んだページはありません。本人が選んだURLを渡すと、次の確認で読みます。</p>');
+  if (!report?.date) return block('top-pages', title, '<p class="notice">まだ読んだページはありません。本人が選んだURLを渡すと、次の確認で読みます。兵庫県・明石市の定点は毎朝照合します。</p>');
   const sites = list(report.sites), open = list(report.open), closed = list(report.closed), dropped = list(report.dropped);
   const applied = closed.filter(row => ['applied', 'settled'].includes(row.state));
   const reasons = row => Object.entries(row.reviewers ?? {}).map(([name, value]) => `${name}：${value}`).join('／') || '記録なし';
@@ -552,11 +552,12 @@ function topPagesSection(report) {
     ${report.shortage ? `<p class="notice">${escape(report.shortage)}。</p>` : ''}
     ${report.unjudged ? `<p class="notice">${escape(report.unjudged)}。</p>` : ''}
     ${counts ? `<p class="muted">取得できた ${number(counts.read)}件・サイト側が拒否 ${number(counts.refused)}件・ほかの理由で読めない ${number(counts.failed)}件${finite(counts.judged) ? `・両AIの判断がそろった ${number(counts.judged)}件` : ''}</p>` : ''}
-    <p class="muted">他社のページは、本人が選んで渡したURLだけを読みます。反映するのは、CodexとClaude Codeの両方が自社に合うと判断し、自社の公開文に裏付けがある点だけです。</p>
+    ${report.regional ? '<p class="muted">地域ごとに相談条件・事例・見出し・よくある質問を照合します。公開HTMLの構造はChrome DevToolsで調べます。これらは検索順位を示す数値ではありません。</p>' : ''}
+    <p class="muted">兵庫県と明石市の比較先を毎朝読みます。追加したURLも順に確認します。反映するのは、CodexとClaude Codeの両方が自社に合うと判断し、自社の公開文に裏付けがある点だけです。</p>
     ${open.length ? `<h4>これから反映する点</h4>${dataTable(['場所', '反映すること', '自社に合う理由', 'いまの状態'], open.map(row => [place(row), row.change, row.reason, next(row)]), { caption: 'これから反映する点', text: [0, 1, 2, 3], stacked: true })}` : '<p class="notice">いま反映を待っている点はありません。</p>'}
     ${applied.length ? `<h4>HPに反映した点</h4>${dataTable(['場所', '反映したこと', '結果'], applied.map(row => [place(row), row.change, POINT_STATES[row.state]]), { caption: 'HPに反映した点', text: [0, 1, 2], stacked: true })}` : ''}
     ${open.length ? fold('反映する点の判断理由と、参考にしたページ', dataTable(['反映すること', '両AIの判断理由', '参考にしたページ'], open.map(row => [row.change, reasons(row), list(row.sites).join('、') || '記録なし']), { caption: '反映する点の判断理由', text: [0, 1, 2], stacked: true })) : ''}
-    ${fold(`読んだページのよい点 ${sites.length}件`, `<ul>${sites.map(row => `<li>${externalLink(row.url)}<p class="muted">${row.reference ? '本人が選んだページ' : `表示 ${number(row.observations)}回`}</p>${Object.entries(row.strengths ?? {}).map(([name, value]) => `<p>${escape(name)}：${escape(value)}</p>`).join('') || '<p>原文で確かめられた説明はありません。</p>'}</li>`).join('')}</ul>${list(report.unread).length ? `<p class="muted">読めなかったページ ${number(report.unread.length)}件：${escape(report.unread.map(row => row.url).join('、'))}</p>` : ''}`)}
+    ${fold(`読んだページのよい点 ${sites.length}件`, `<ul>${sites.map(row => `<li>${externalLink(row.url)}<p class="muted">${row.area ? escape(row.area) + 'の比較先' + (row.devtools ? '・H1 ' + number(row.devtools.h1) + '件・質問欄 ' + number(row.devtools.questions) + '件・表 ' + number(row.devtools.tables) + '件' : '') : row.reference ? '本人が選んだページ' : `表示 ${number(row.observations)}回`}</p>${Object.entries(row.strengths ?? {}).map(([name, value]) => `<p>${escape(name)}：${escape(value)}</p>`).join('') || '<p>原文で確かめられた説明はありません。</p>'}</li>`).join('')}</ul>${list(report.unread).length ? `<p class="muted">読めなかったページ ${number(report.unread.length)}件：${escape(report.unread.map(row => row.url).join('、'))}</p>` : ''}`)}
     ${dropped.length || closed.length > applied.length ? fold('反映しないと決めた点', dataTable(['場所', '提案', '結果', '理由'], [...dropped, ...closed.filter(row => !applied.includes(row))].map(row => [row.path, row.change, POINT_STATES[row.state] ?? row.state, reasons(row)]), { caption: '反映しないと決めた点', text: [0, 1, 2, 3], stacked: true })) : ''}`);
 }
 
@@ -848,6 +849,7 @@ function essenceSection(essence, readings) {
   };
   const timeline = readings.length ? `<ol class="timeline">${readings.map(row => `<li><p class="when">${escape(row.weekEnd)}（対象期間終了） ${row.publication ? badge(...decision(row)) : state(row.status, READING)}</p>
     <h4>${slug(row.slug) && row.title && (row.publication?.state ?? 'verified') === 'verified' ? `<a href="/articles/${row.slug}/">${escape(row.title)}</a>` : escape(row.title || row.detail || '記事は未作成です')}</h4>
+    ${row.revisionRequired && row.title ? `<p class="notice"><strong>原稿の修正と再承認が必要です</strong><br>${escape(row.detail)}</p>` : ''}
     ${row.reviewDisagreement && row.status === 'pending' ? `<p class="notice"><strong>独立評価が分かれたため公開保留</strong><br>${escape(row.detail)}</p>` : ''}
     ${row.coreMessage ? `<blockquote class="core"><small>この記事で伝えたいこと</small>${escape(row.coreMessage)}</blockquote>` : ''}
     <p class="muted">${row.candidates != null ? `記事の候補 ${number(row.candidates)}件` : `記事に使った資料 ${number(row.sources)}件`}・${passed(row.checks)}・Xの投稿で見つけた話題 ${number(list(row.signals).length)}件</p></li>`).join('')}</ol>`

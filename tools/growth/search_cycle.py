@@ -1,5 +1,4 @@
 """毎日の確認の入口。集計・発信・外部資料の照合と、改善の判断・公開・管理画面への同期を順に進める。"""
-from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta, datetime
 from functools import cache
 from html.parser import HTMLParser
@@ -24,8 +23,9 @@ import brand_service_review
 import external_profiles
 import official_signals
 import open_items
-from owner_interview import fingerprint
+from owner_interview import awaiting_owner, fingerprint
 import daily_top_pages
+import daily_sessions
 import ranking_pages
 import reference_pages
 import search_practices
@@ -96,22 +96,19 @@ def daily_ai_json(folder, prompt, schema, config, *, provider=None):
 
 
 def both_ai_json(folder, prompt, schema, config):
-    """同じ資料をCodexとClaude Codeへ別々に渡す。片方でも結果がなければ例外とし、単独の判断を残さない。"""
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = {provider: pool.submit(daily_ai_json, folder / provider, prompt, schema, config, provider=provider)
-                for provider in ('codex', 'claude')}
-        return {provider: job.result() for provider, job in jobs.items()}
+    """両者に同じ資料を渡し、提案・相互評価・効果の再検討をそれぞれ新規のtmuxで実行する。"""
+    return daily_sessions.pair(folder, prompt, schema, config)
 
 
 def independent_generator(config):
     """公開文は、改善案を作ったAIとは別のAIが必ず評価する。作成者を確認できなければ公開へ進めない。"""
     def generate(where, prompt, schema):
         if where.name != 'review':
-            return daily_ai_json(where, prompt, schema, config)
+            return daily_sessions.in_tmux(where, prompt, schema, config, provider='codex')
         author = (read_json(where.parent / 'draft' / 'provider.json', {}) or {}).get('provider')
         if author not in ('codex', 'claude'):
             raise ValueError('改善案を作ったAIを確認できないため、独立した評価を実行できません')
-        return daily_ai_json(where, prompt, schema, config, provider='claude' if author == 'codex' else 'codex')
+        return daily_sessions.in_tmux(where, prompt, schema, config, provider='claude' if author == 'codex' else 'codex')
     return generate
 
 
@@ -166,7 +163,7 @@ def review_external_sources(root, history, origin, now, slot, config):
         return f'判断 {len(found)}件・合う {sum(row["state"] == "fit" for row in found.values())}件'
 
     def top_pages():
-        found = daily_top_pages.review(history, now, pages(), ranking_pages.own_paths(pages()), judge)
+        found = daily_top_pages.review(history, now, pages(), ranking_pages.own_paths(pages()), judge, regional=True)
         return (f'{len(found["sites"])}件を読み、両AIが合うと判断した反映点 {sum(row["state"] == "fit" for row in found["points"])}件・'
                 f'未反映 {len(daily_top_pages.open_points(history, now.date()))}件。{daily_top_pages.shortage(found)}')
 
@@ -769,6 +766,9 @@ def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_
     # 公開データの書き換えと見送りの確定は、作業場所に未処理の変更がなく、両方のAIを使える回だけ。評価はどの回でも進める。
     hold = ('公開用の作業場所に未処理の変更があるため、反映の判断を待ちます。' if not clean
             else '両方のAIの利用枠を確認できるまで、反映の判断を待ちます。' if not both else None)
+    scan = daily_top_pages.on(history, day) or {}
+    if not hold and not prepare_only and (not (scan or {}).get('regional') or not daily_top_pages.settled(scan)):
+        hold = daily_top_pages.shortage(scan or {}) or '兵庫県・明石市の比較は両者の照合待ちです。'
     daily = {'analysis': analysis, 'settings': config, 'practices': practices,
              'slot': slot, 'observation_version': version,
              'hold': hold, 'hold_reason': open_items.AI_WAIT if clean and not both else None, 'generator': independent_generator(config)}
@@ -884,9 +884,12 @@ def run_cycle(root, history, private, origin, now, *, slot, prepare_only=False, 
         return 1
     analysis, _ = sync_dashboard(root, history, private, origin, now, do_sync=False)
     if not prepare_only:
-        # その日に決めた反映点を同じ回の改善で使えるよう、上位ページの分析を先に行う。
+        # 自社HPの編集に先立ち、地域ごとに両担当の原文照合を確認する。
         review_external_sources(root, history, origin, now, slot, config)
     result = improve_day(root, history, private, origin, now, analysis, slot=slot, prepare_only=prepare_only, publications=publications)
     print(result['detail'], flush=True)
     _, synchronized = sync_dashboard(root, history, private, origin, now, do_sync=not no_sync)
-    return int(result['status'] not in open_items.DONE or synchronized is False)
+    # 判断と同期が済み、同じページの本人確認だけが残る場合も、回答までは台帳の保留を維持する。
+    waiting = (synchronized is True and not prepare_only and result.get('path')
+               and awaiting_owner(history, result, 'daily-copy', result['path']))
+    return int(synchronized is False or (result['status'] not in open_items.DONE and not waiting))

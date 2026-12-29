@@ -78,6 +78,40 @@ class DailyTopPagesTest(unittest.TestCase):
         self.assertEqual([name for name, _ in self.prompts], ['propose'])
         self.assertEqual([row['url'] for row in self.review(self.judge(), now=NOW + timedelta(days=1))['sites']], ['https://other11.example/p11'])
 
+    def test_missing_prefecture_or_city_is_not_a_success_and_waits_for_retry(self):
+        self.forget()
+        def fetch(url):
+            if t.regional_pages.AREA[url]=='明石市':
+                raise SourceRetry('サイトの応答待ち')
+            return page(url)
+        result = t.review(self.history, NOW, OWN, ALLOWED, self.judge({'codex':[point()]}), regional=True, fetch=fetch)
+        self.assertEqual(result['counts']['read'],2)
+        self.assertFalse(t.settled(result))
+        self.assertIn('明石市', t.shortage(result))
+        self.assertFalse(result['points'])
+        self.assertFalse(t.regions_verified(result))
+
+    def test_daily_prefecture_and_city_are_refetched_once_per_day_even_without_manual_urls(self):
+        self.forget()
+        self.review(self.judge())
+        reads = []
+        def fetch(url):
+            reads.append(url)
+            return {**page(url), 'outline': {**page(url)['outline'], 'devtools': {'h1': 1}}}
+        def run(day):
+            return t.review(self.history, day, OWN, ALLOWED, self.judge({'codex':[point()]}), regional=True, fetch=fetch)
+        result = run(NOW)
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['counts']['judged'],4)
+        self.assertEqual({s['area'] for s in result['sites']}, {'兵庫県','明石市'})
+        self.assertTrue(all(s['devtools']['h1'] == 1 for s in result['sites']))
+        self.assertEqual(result,run(NOW))
+        self.assertEqual(len(reads),4)
+        self.assertEqual(self.prompts[-1][1]['sites'][0]['id'],'s1')
+        self.assertTrue(run(NOW+timedelta(days=1))['complete'])
+        self.assertEqual(reads[:4],reads[4:])
+        self.assertEqual(t.summary(self.history, NOW.date())['requested'],4)
+
     def test_day_without_chosen_pages_reads_nothing_and_only_checks_open_points(self):
         self.review(self.judge({'codex': [point()]}))
         self.prompts.clear()

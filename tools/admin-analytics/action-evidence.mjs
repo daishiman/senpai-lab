@@ -7,6 +7,50 @@ const total = (rows, field) => rows.every(row => Number.isFinite(row?.[field]) &
 const count = (value,unit) => Number.isFinite(value) && value >= 0 ? number(value) + unit : '未取得';
 const detail = (view,label) => `<a href="/admin/analytics/?view=${view}">${label} →</a>`;
 
+const YYYYMMDD = /^\d{4}-\d\d-\d\d$/;
+
+function dailyProgress(snapshot) {
+  const { system, improvements, aio } = snapshot.insights ?? {};
+  const collection = system?.collection;
+  const today = typeof snapshot.updated_at === 'string' ? snapshot.updated_at.slice(0,10) : '';
+  if (!Array.isArray(improvements) || !YYYYMMDD.test(today)) return '';
+  const start = new Date(today);
+  if (!Number.isFinite(start.getTime()) || start.toISOString().slice(0,10) !== today) return '';
+  start.setUTCDate(start.getUTCDate() - 6);
+  const first = start.toISOString().slice(0,10);
+  const rows = improvements.filter(row => YYYYMMDD.test(row?.period_end) && row.period_end >= first && row.period_end <= today);
+  const days = new Set(rows.map(row => row.period_end)).size;
+  const verified = rows.filter(row => row.status === 'updated' && row.publication?.state === 'verified');
+  const owner = rows.filter(row => row.status === 'pending' && row.owner_wait === true).length;
+  const states = { pending: '保留', skipped: '見送り', rejected: '不合格', updated: '変更', failed: '失敗' };
+  const counts = Object.entries(states).map(([state,label]) => {
+    const n = rows.filter(row => row.status === state).length;
+    return n ? label + number(n) + '件' : '';
+  }).filter(Boolean);
+  if (owner) counts.push('保留のうち本人確認待ち' + number(owner) + '件');
+  const report = aio?.cycle?.top_pages;
+  const regional = ['兵庫県','明石市'].map(area => {
+    const sites = (Array.isArray(report?.sites) && report.date === today ? report.sites : []).filter(site => site?.area === area && site.devtools);
+    const reviewed = sites.filter(site => site.strengths?.Codex && site.strengths?.['Claude Code']);
+    return area + ' ' + reviewed.length + '件';
+  });
+  const status = collection?.exit_code === 0 ? '集計完了' : '集計を確認';
+  const last = aio?.cycle?.improvement;
+  const failures = Object.entries({evidence:'裏付け',business_alignment:'事業との一致',search_intent:'検索意図',readability:'読みやすさ'})
+    .filter(([key]) => rows.find(row => row.cycle_id && row.cycle_id === last?.cycle_id)?.ai?.checks?.[key] === false)
+    .map(([,label]) => label);
+  return `<section id="daily-progress"><div class="panel-top"><h2>SEO・AI検索の自動改善</h2>${detail('improvements','判断の記録')}</div>
+    <p>${first} 〜 ${today}の7日間に、${days}日分の判断を記録しました。</p>
+    <dl class="facts action-facts">
+      <div><dt>直近の集計</dt><dd>${collection?.date ? escape(collection.date) + ' ' + status : '記録待ち'}</dd></div>
+      <div><dt>${detail('search','同業のページを両者が確認')}</dt><dd>${report?.date === today && report.regional ? regional.join('、') : '当日の比較記録待ち'}</dd></div>
+      <div><dt>判断 ${number(rows.length)}件</dt><dd>${counts.join('、') || '判断の記録待ち'}</dd></div>
+      <div><dt>この期間の判断で本番反映を確認</dt><dd>${number(verified.length)}件</dd></div>
+    </dl>
+    ${last?.date === today && last.status === 'rejected' && failures.length ? `<p class="notice">${escape(last.path)} の提案は公開保留です。次回このページで「${failures.join('・')}」を再確認します。</p>` : ''}
+    <p class="muted">毎朝7時に集計し、7時30分から候補を比較します。本人確認が必要な文は回答まで保留します。検索の効果は本番反映の前後28日で比較します。</p></section>`;
+}
+
 function searchEvidence(scope, ai = false) {
   if (!measured(scope) || !scope.current) {
     if (scope?.comparison_start && scope.end < scope.comparison_start) {
@@ -85,5 +129,5 @@ export function actionEvidence(snapshot, contacts, cases) {
       <div><dt>${detail('aio','AI検索・引用')}</dt><dd>Googleの生成AI面：${search ? searchEvidence(scopes.generativeAi,true) : '未接続。'} BingのAI回答での引用は${count(citations,'件')}。</dd></div>
     </dl>
     <p class="muted">クリックは送信前の操作です。受信・相談・顧客は別の集計で、同じ人の行動とは限りません。検索登録、検索表示、AIの引用も別の指標です。</p>
-    <h3>次に確かめること｜${priority}</h3><ol class="fact-points">${steps.map(line=>'<li>'+line+'</li>').join('')}</ol></section>`;
+    <h3>次に確かめること｜${priority}</h3><ol class="fact-points">${steps.map(line=>'<li>'+line+'</li>').join('')}</ol></section>${dailyProgress(snapshot)}`;
 }

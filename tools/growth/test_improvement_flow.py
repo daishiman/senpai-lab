@@ -1124,6 +1124,26 @@ class ImprovementFlowTest(unittest.TestCase):
             self.assertEqual(ai.call_count, 2)
             publish.assert_not_called()
 
+    def test_next_day_uses_failed_criteria_and_stops_an_identical_resubmission(self):
+        self.enabled()
+        rule = improve.editorial_feedback.load_rules(improve.ROOT, 'copy')[0]['id']
+        failed = {**self.review, 'reason': '評価担当の非公開発言',
+                  'checks': {**self.review['checks'], 'readability': False},
+                  'feedback_checks': {rule: {'passed': False, 'evidence': '非公開の指摘'}}}
+        with patch.object(self, 'ai', side_effect=[self.proposal, failed, self.proposal]) as ai, patch('improve.publish_data') as publish:
+            self.improve()
+            self.assertEqual(self.status(), 'rejected')
+            self.improve(self.end + timedelta(days=1))
+            prompt = ai.call_args.args[1]
+            self.assertNotIn('非公開発言', prompt)
+            self.assertNotIn('非公開の指摘', prompt)
+            prior = self.context(prompt)['previous_changes'][0]
+            self.assertEqual(prior['failed_checks'], ['readability'])
+            self.assertEqual(prior['failed_rules'], [rule])
+            self.assertEqual(ai.call_count, 3)
+            self.assertEqual(json.loads((self.status_file.parent.parent / str(self.end + timedelta(days=1)) / 'status.json').read_text())['status'], 'skipped')
+            publish.assert_not_called()
+
     def test_verified_change_records_baseline_and_suppresses_repetition(self):
         self.enabled()
         with patch.object(self, 'ai', side_effect=[self.whole, self.review]) as ai, patch('improve.publish_data') as publish:

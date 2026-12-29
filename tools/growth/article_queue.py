@@ -11,6 +11,7 @@ from operating_schedule import START, article_due, article_period
 
 # 通信や評価担当の都合で終わらなかった試行の上限。不合格の判定は再試行せず、本人へ戻す。
 ATTEMPTS = 3
+REVISION_MESSAGE = '両者の評価で掲載を見送りました。指摘を一次情報と照合し、修正後の全文を本人が再承認してから再評価します。'
 # 両AIの判断がそろわず、次の回で判断し直す試行の result。
 JUDGMENT_WAIT = 'waiting'
 WAITING_REVIEW = '本人が確認した原稿を、別のAIが確認するまで公開を待っています。'
@@ -119,6 +120,19 @@ def confirmed_split(history, target, status):
     """原稿の許可が今も同じ版で有効で、今回の評価結果が割れた場合に限る。"""
     if not review_split(status) or type(status.get('attempts')) is not int or not 1 <= status['attempts'] <= ATTEMPTS:
         return False
+    return same_draft(history, target, status)
+
+
+def confirmed_return(history, target, status):
+    """本人が許可した同じ原稿に対する、両者の不合格が確定した記録に限る。"""
+    if status.get('status') != 'rejected' or status.get('both_rejected') is not True:
+        return False
+    peers = status.get('reviewers')
+    return (isinstance(peers, dict) and all(isinstance(peers.get(key), str) and peers[key].strip() for key in ('codex', 'claude'))
+            and same_draft(history, target, status))
+
+
+def same_draft(history, target, status):
     record, version = approval(history, target, status)
     return bool(version and record['public_scope'].get('draft') and status.get('interview_version') == version and record.get('target') == target
                 and record.get('id') == status.get('interview_id') and record.get('kind') == 'weekly-article')

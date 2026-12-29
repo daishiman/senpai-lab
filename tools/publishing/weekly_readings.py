@@ -856,7 +856,7 @@ def main():
                             disagreement=True)
             review = reviews['codex']
             if not passed['codex']:
-                return reject({'detail': f'Codex: {reviewers["codex"]}／Claude Code: {reviewers["claude"]}', 'reviewers': reviewers,
+                return reject({'both_rejected': bool(approved_draft), 'detail': f'Codex: {reviewers["codex"]}／Claude Code: {reviewers["claude"]}', 'reviewers': reviewers,
                                'checks': {name: all(row['checks'][name] for row in reviews.values()) for name in CHECK_NAMES},
                                'feedback_checks': review.get('feedback_checks', {}), 'site_consistency': review.get('site_consistency', {})})
             if not review_section_sources(run, record, selected):

@@ -119,6 +119,21 @@ class SearchMemoryTest(unittest.TestCase):
         confirmed = dict(current, publication={'state': 'verified', 'verified_at': DAY.isoformat()})
         self.assertEqual(memory.revision_dates([confirmed, current])['/faq/'], DAY.isoformat())
 
+    def test_return_only_the_direction_of_a_comparable_page_observation(self):
+        effect = {'path': '/', 'scope': 'official', 'difference': -0.01, 'observed_rate': 0.05}
+        def label(**fields):
+            row = {'path': '/', 'status': 'updated', 'subsequent_observation': {**effect, **fields}}
+            return memory.previous_changes([row], '/')[0].get('search_ctr')
+        self.assertEqual(label(), '低下')
+        self.assertEqual(label(difference=0), '同率')
+        self.assertEqual(label(difference=.02), '上昇')
+        for fields in ({'path': '/other/'}, {'difference': None}, {'difference': True}, {'difference': float('nan')},
+                       {'overlapping_updates': ['other']}, {'scope': 'ga4'}):
+            self.assertIsNone(label(**fields))
+        item = {'status': 'rejected', 'path': '/', 'checks': {'任意の文字列': False}, 'feedback_checks': {}}
+        self.assertNotIn('failed_checks', memory.previous_changes([item] * 15, '/', checks=['readability'])[0])
+        self.assertEqual(len(memory.previous_changes([item] * 15, '/')), 12)
+
     def test_fresh_periods_do_not_add_ai_to_overall(self):
         with patch.object(memory, 'daily_report', return_value={'rows': {'/': [100, 5], '/faq/': [1, 0]}}):
             rows, missing = memory.search_metrics(None, DAY, ORIGIN, {})

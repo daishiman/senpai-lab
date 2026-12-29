@@ -183,7 +183,7 @@ def weekly_readings_check(now):
         reports = sorted((PRIVATE / "weekly-readings").glob("????-??-??/status.json"), reverse=True)
         if not reports:
             return Check("weekly-readings", label, "pending", "初回の照合待ち")
-        from article_queue import ATTEMPTS, next_end, published_readings, confirmed_split
+        from article_queue import ATTEMPTS, next_end, published_readings, confirmed_split, confirmed_return, REVISION_MESSAGE
         due = next_end(now.date(), ROOT / "knowledge/local", published_readings(ROOT), PRIVATE)
         current = PRIVATE / "weekly-readings" / due.isoformat() / "status.json"
         if not current.is_file():
@@ -197,6 +197,8 @@ def weekly_readings_check(now):
         if status["status"] == "failed":
             return Check("weekly-readings", label, "fail", status["detail"])
         if status["status"] == "rejected":
+            if code == 0 and confirmed_return(ROOT / "knowledge/local", report.parent.name, status):
+                return Check("weekly-readings", label, "pending", f"{report.parent.name}分。{REVISION_MESSAGE}")
             return Check("weekly-readings", label, "warning", "一次情報評価が不合格のため掲載を見送り")
         if settings.get("ai_enabled") is not True or settings.get("auto_reload_off_confirmed") is not True:
             return Check("weekly-readings", label, "pending", f"一次情報の照合を登録済み。AI評価は費用条件確認待ち（最新 {report.parent.name}）")
