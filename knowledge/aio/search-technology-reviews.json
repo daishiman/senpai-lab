@@ -110,5 +110,13 @@
     "implementation": "Metaの公式クローラー資料と最新情報を週次の観測先に追加。用途・対象地域・提供条件を確かめ、自社サイトの公開方針と整合する技術だけ採用する。",
     "verification": "公式仕様を確認し、媒体による取得・回答・引用を区別する運用を追加。順位の保証は観測できていない。",
     "pullRequest": 84
+  },
+  {
+    "reviewedOn": "2026-12-29",
+    "topic": "AI検索と回答時の取得条件を定期的に点検",
+    "source": "https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers",
+    "decision": "日次点検に採用・引用効果は継続観測",
+    "implementation": "日次資料を4件から12件へ拡張。本文と識別名の変更を追跡し、削除と欠測は再確認する。一般公開のページと管理・APIの除外を照合する。",
+    "verification": "公式資料、公開サイトのサイトマップ35件と記事12件を照合。取得の可否と検索面の実際の引用を個別に計測する。"
   }
 ]

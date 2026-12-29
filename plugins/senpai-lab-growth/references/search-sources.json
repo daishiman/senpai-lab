@@ -1,6 +1,30 @@
 {
-  "verified_on": "2026-12-22",
+  "verified_on": "2026-12-29",
   "sources": [
+    {
+      "topic": "Google検索の更新情報",
+      "tier": "official",
+      "url": "https://developers.google.com/search/updates",
+      "daily": true
+    },
+    {
+      "topic": "Googleの生成AI検索向けガイド",
+      "tier": "official",
+      "url": "https://developers.google.com/search/docs/fundamentals/ai-optimization-guide",
+      "daily": true
+    },
+    {
+      "topic": "Bingのウェブマスター向け情報",
+      "tier": "official",
+      "url": "https://blogs.bing.com/webmaster/",
+      "daily": true
+    },
+    {
+      "topic": "OpenAIのクローラー",
+      "tier": "official",
+      "url": "https://developers.openai.com/api/docs/bots",
+      "daily": true
+    },
     {
       "topic": "Google",
       "tier": "official",
@@ -39,7 +63,8 @@
     {
       "topic": "Claude",
       "tier": "official",
-      "url": "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler"
+      "url": "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler",
+      "daily": true
     },
     {
       "topic": "Claude",
@@ -84,7 +109,8 @@
     {
       "topic": "Meta AI",
       "tier": "official",
-      "url": "https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers"
+      "url": "https://developers.facebook.com/documentation/sharing/webmasters/web-crawlers",
+      "daily": true
     },
     {
       "topic": "Meta AI",
@@ -94,7 +120,8 @@
     {
       "topic": "Perplexity",
       "tier": "official",
-      "url": "https://docs.perplexity.ai/docs/resources/perplexity-crawlers"
+      "url": "https://docs.perplexity.ai/docs/resources/perplexity-crawlers",
+      "daily": true
     },
     {
       "topic": "AI search research",
@@ -115,6 +142,36 @@
       "topic": "SEO field research",
       "tier": "industry",
       "url": "https://ahrefs.com/blog/"
+    },
+    {
+      "topic": "Applebot",
+      "tier": "official",
+      "url": "https://support.apple.com/en-us/119829",
+      "daily": true
+    },
+    {
+      "topic": "Grok (xAI)",
+      "tier": "official",
+      "url": "https://docs.grok.com/developers/tools/web-search",
+      "daily": true
+    },
+    {
+      "topic": "OpenAI Dots",
+      "tier": "official",
+      "url": "https://deploymentsafety.openai.com/expanding-dots-to-chatgpt-plus",
+      "daily": true
+    },
+    {
+      "topic": "Meta Muse",
+      "tier": "official",
+      "url": "https://ai.meta.com/muse/",
+      "daily": true
+    },
+    {
+      "topic": "Claude Agent",
+      "tier": "official",
+      "url": "https://support.claude.com/en/articles/18234133-how-do-anthropic-hosted-browsers-identify-themselves-when-they-browse-the-web-on-a-user-s-behalf",
+      "daily": true
     }
   ]
 }

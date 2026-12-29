@@ -33,6 +33,14 @@ from public_language import github_profile_or_repository, prohibited_terms, has_
 # 公開してよい所在地は市まで。
 PUBLIC_ADDRESS = {"@type", "addressCountry", "addressRegion", "addressLocality"}
 SITE_FAVICON = ("/apple-touch-icon.png", "image/png", "180x180")
+# robots.txtで示す利用範囲。検索と回答時の参照だけを許可し、学習の許可は示さない。
+ROBOTS_CONTENT_SIGNALS = ["ai-input=yes", "search=yes"]
+# 検索・回答時の取得に使うクローラ。GPTBotなど学習専用のものは検索掲載に関わらないため含めない。
+# googlebot宛ての指定は、全体向けのrobotsと同じ欄（Page.robots）で検査する。
+SEARCH_CRAWLERS = {name.lower(): name for name in (
+    "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "Claude-Agent", "meta-webindexer", "meta-externalfetcher",
+    "PerplexityBot", "Perplexity-User", "Bingbot", "Applebot",
+)}
 
 REQUIRED_PAGES = {
     "/", "/about/", "/about/approach/", "/about/profile/", "/articles/", "/contact/",
@@ -95,6 +103,9 @@ class Page(HTMLParser):
         self.rss_links = []
         self.article_dates = []
         self.robots = []
+        # 個別クローラ宛ての指定。プレビュー全体の検索除外と取り違えないよう、robotsとは分ける。
+        self.crawler_robots = []
+        self.main_nosnippet = False
         self.descriptions = []
         self.titles = []
         self.measurement_ids = []
@@ -148,6 +159,8 @@ class Page(HTMLParser):
             self.fixed_footer = True
         if tag == "main":
             self._main = True
+        if self._main and tag in ("span", "section", "div") and "data-nosnippet" in attrs:
+            self.main_nosnippet = True
         if tag == "footer":
             self._footer = True
         if self._dock is not None and tag == self._dock["tag"]:
@@ -234,6 +247,8 @@ class Page(HTMLParser):
             prop = attrs.get("property", "").lower()
             if name in {"robots", "googlebot"}:
                 self.robots.extend(attrs.get("content", "").lower().replace(",", " ").split())
+            if name in SEARCH_CRAWLERS:
+                self.crawler_robots.append((SEARCH_CRAWLERS[name], attrs.get("content") or ""))
             if name in {"description", "keywords", "author", "twitter:title", "twitter:description", "twitter:image:alt"} or prop in {"og:title", "og:description", "og:image:alt"}:
                 self.public_attributes.append(attrs.get("content", ""))
             if name == "description":
@@ -375,6 +390,7 @@ def verify_public_page(page, route, origin):
         issues.append(f"{route} 所在地の構造化データは市までにしてください。番地・郵便番号・建物名は公開しません。")
     if expected_type == "Article":
         issues.extend(article_citation_issues(page, route))
+        issues.extend(article_identity_issues(page, route, origin))
     if nested:
         breadcrumbs = next((item.get("itemListElement", []) for item in page.entities
                             if isinstance(item, dict) and item.get("@type") == "BreadcrumbList"), [])
@@ -417,6 +433,26 @@ def article_citation_issues(page, route):
     if len(set(citations)) != len(citations) or any(url not in page.links for url in citations):
         return [f"{route} 記事の出典に重複、または本文のリンクとの不一致があります。"]
     return []
+
+
+def article_identity_issues(page, route, origin):
+    """記事の構造化データが、自分の正規URLと代表紹介ページの本人だけを指しているか確認する。"""
+    articles = [item for item in page.entities if isinstance(item, dict) and item.get("@type") == "Article"]
+    if not articles:
+        return []  # Articleの欠落はverify_public_pageが報告する。
+    if len(articles) != 1:
+        return [f"{route} Articleの構造化データを1件にしてください。"]
+    issues = []
+    if articles[0].get("mainEntityOfPage") != origin + route:
+        issues.append(f"{route} 記事の構造化データのURLが正規URLと一致していません。")
+    profile = origin + "/about/profile/"
+    expected = {"@type": "Person", "@id": profile + "#person", "url": profile,
+                "name": json.loads(SITE_CONFIG.read_text(encoding="utf-8"))["profile"]["name"]}
+    for key, label in (("author", "著者"), ("publisher", "発行者")):
+        actual = articles[0].get(key)
+        if not isinstance(actual, dict) or any(actual.get(field) != value for field, value in expected.items()):
+            issues.append(f"{route} 記事の{label}が代表紹介の人物情報と一致していません。")
+    return issues
 
 
 def article_entity(page):
@@ -613,8 +649,10 @@ def page_issues(page, route, origin, catalog):
         if key not in catalog["sections"] and not (key and article_section.fullmatch(key)):
             issues.append(f"{route} 計測セクションの識別子が未定義です。{key}")
     if origin:
-        if BLOCKED_ROBOTS.search(" ".join(page.robots)):
+        if page.main_nosnippet or BLOCKED_ROBOTS.search(" ".join(page.robots)):
             issues.append(f"{route} 検索掲載・スニペットを抑止する指定があります。")
+        if blocked := sorted({name for name, content in page.crawler_robots if BLOCKED_ROBOTS.search(content)}):
+            issues.append(f"{route} {', '.join(blocked)}宛てに検索掲載・スニペットを抑止する指定があります。")
         if page.canonicals != [origin + route]:
             issues.append(f"{route} 本番の正規URLが一致していません。")
         issues.extend(verify_public_page(page, route, origin))
@@ -857,10 +895,15 @@ def robots_issues(content, origin):
     if (not access or access[0] != ("user-agent", "*")
             or len(access) != 4 or set(access[1:]) != public_rules):
         return ["robots.txtのアクセス指定を確認してください。"]
+    issues = []
     sitemaps = [value for key, value in directives if key == "sitemap"]
     if sitemaps != ([f"{origin}/sitemap.xml"] if origin else []):
-        return ["robots.txtのサイトマップ指定が公開モードと一致していません。"]
-    return []
+        issues.append("robots.txtのサイトマップ指定が公開モードと一致していません。")
+    # 同じ内容でも行や値が重なれば、読み手によって解釈が変わるため不合格とする。
+    signals = [sorted(part.strip().lower() for part in value.split(",")) for key, value in directives if key == "content-signal"]
+    if signals != ([ROBOTS_CONTENT_SIGNALS] if origin else []):
+        issues.append("robots.txtのContent-signalは、本番ではsearch=yes, ai-input=yesの1行だけ、プレビューでは指定なしにしてください。")
+    return issues
 
 
 def manual_sitemap_dates(updates):

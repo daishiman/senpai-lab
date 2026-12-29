@@ -965,6 +965,11 @@ test('検索技術の新しい情報は反映待ちを先に示し、読めな�
   assert.doesNotMatch(html, /<img src=x|構造化データ <script>|増えた <script>/);
   input.insights.aio.cycle.search_practices = { sources:35, read:35, checked_at:'2026-12-24T07:00:00+09:00', waiting:0, open:[], closed:[], changes:[], failed:[] };
   assert.match(page(input, 'improvements'), /いま反映を待っている点はありません/);
+  input.insights.aio.cycle.search_practices.agent_access = {checked_at:'2026-12-29T07:30:00+09:00',status:'ok',routes:35,samples:['/','/services/workflows/','/articles/a/']};
+  assert.match(page(input, 'improvements'), /公開設定.*35ページが一致。HTMLは3ページを抜き取り確認/);
+  Object.assign(input.insights.aio.cycle.search_practices.agent_access, {status:'fail',issues:['<untrusted>']});
+  assert.match(page(input, 'improvements'), /&lt;untrusted&gt;/);
+  assert.doesNotMatch(page(input, 'improvements'), /35ページが一致/);
   delete input.insights.aio.cycle.search_practices;
   assert.match(page(input, 'improvements'), /検索技術の情報源の確認は、次の回の終了後に表示します/);
 });

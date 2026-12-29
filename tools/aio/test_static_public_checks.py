@@ -1,7 +1,8 @@
 import copy
+import json
 import unittest
 
-from 公開前チェック import (Page, article_citation_issues, article_lastmod, dock_content_issues, footer_content_issues, llms_issues, manual_sitemap_dates, public_language_issues, public_sitemap_routes, recognition_privacy_issues, required_routes,
+from 公開前チェック import (SITE_CONFIG, Page, article_citation_issues, article_identity_issues, article_lastmod, dock_content_issues, footer_content_issues, llms_issues, manual_sitemap_dates, public_language_issues, public_sitemap_routes, recognition_privacy_issues, required_routes,
                        robots_issues, monthly_agreement_issues, service_content_issues, service_offer_issues, sitemap_entries, sitemap_urls, workflow_description_issues,
                        workflow_example_issues)
 
@@ -33,6 +34,29 @@ class StaticPublicChecksTest(unittest.TestCase):
         self.assertTrue(article_citation_issues(Page(data), "/articles/test/"))
         self.assertTrue(article_citation_issues(Page(link + data.replace(f'"{source}"]', f'"{source}","{source}"]')), "/articles/test/"))
         self.assertTrue(article_citation_issues(Page(link + data.replace(f'"{source}"', 'null')), "/articles/test/"))
+
+    def test_article_identity_matches_canonical_url_and_representative_profile(self):
+        origin, route = "https://example.invalid", "/articles/test/"
+        person = {"@type": "Person", "@id": origin + "/about/profile/#person", "url": origin + "/about/profile/",
+                  "name": json.loads(SITE_CONFIG.read_text(encoding="utf-8"))["profile"]["name"]}
+        article = {"@type": "Article", "mainEntityOfPage": origin + route, "author": person, "publisher": person}
+
+        def issues(*entities):
+            return article_identity_issues(Page("".join(
+                f'<script type="application/ld+json">{json.dumps(entity)}</script>' for entity in entities)), route, origin)
+
+        self.assertEqual(issues(article, {"@type": "BreadcrumbList"}), [])
+        self.assertEqual(len(issues(article, article)), 1)
+        for url in (None, route, origin + "/articles/other/", "https://other.invalid" + route):
+            with self.subTest(url=url):
+                self.assertEqual(issues({**article, "mainEntityOfPage": url}),
+                                 [f"{route} 記事の構造化データのURLが正規URLと一致していません。"])
+        for key, label in (("author", "著者"), ("publisher", "発行者")):
+            for value in (None, person["name"], [], {**person, "@type": "Organization"}, {**person, "name": "別の人"},
+                          {**person, "@id": origin + "/#person"}, {**person, "url": "https://other.invalid/"}):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(issues({**article, key: value}),
+                                     [f"{route} 記事の{label}が代表紹介の人物情報と一致していません。"])
 
     def test_llms_references_match_public_pages_and_preview(self):
         origin = "https://example.invalid"
@@ -337,12 +361,35 @@ class StaticPublicChecksTest(unittest.TestCase):
 
     def test_robots_directives_normalized_and_root_block_detected(self):
         origin = "https://example.invalid"
-        allowed = f"USER-AGENT: *\nAllow: /  # all\nDisallow: /admin\nDisallow: /api\nSitemap: {origin}/sitemap.xml\n"
+        allowed = f"USER-AGENT: *\nAllow: /  # all\nDisallow: /admin\nDisallow: /api\nContent-signal: search=yes, ai-input=yes\nSitemap: {origin}/sitemap.xml\n"
         self.assertFalse(robots_issues(allowed, origin))
         self.assertTrue(robots_issues(allowed + "dISAllow : /  # blocked\n", origin))
         self.assertTrue(robots_issues(allowed.replace("Disallow: /api\n", ""), origin))
         self.assertTrue(robots_issues(allowed.replace("Disallow: /api", "Disallow: /api/"), origin))
         self.assertTrue(robots_issues(allowed.replace("Disallow: /api", "User-agent: Cloudflare-AI-Search\nDisallow: /api"), origin))
+
+    def test_robots_content_signal_allows_only_search_and_ai_input_in_production(self):
+        origin = "https://example.invalid"
+        access = "User-agent: *\nDisallow: /admin\nDisallow: /api\nAllow: /\n"
+        sitemap = f"Sitemap: {origin}/sitemap.xml\n"
+        signal = "Content-signal: search=yes, ai-input=yes\n"
+        for valid in (signal, "CONTENT-SIGNAL: AI-Input=yes,search=YES  # 検索と回答\n", "# Content-signal: ai-train=yes\n" + signal):
+            with self.subTest(valid=valid):
+                self.assertEqual(robots_issues(access + valid + sitemap, origin), [])
+        for invalid in ("", "Content-signal:\n", "# " + signal, "Content-signal: search=yes\n", "Content-signal: ai-input=yes\n",
+                        signal * 2, "Content-signal: search=yes\nContent-signal: ai-input=yes\n",
+                        "Content-signal: search=yes, search=yes, ai-input=yes\n",
+                        "Content-signal: search=yes, ai-input=yes, ai-train=yes\n", signal + "Content-signal: ai-train=yes\n",
+                        "Content-signal: search=yes, ai-input=no\n", "Content-signal: search=yes, ai-input=yes, ai-input=no\n",
+                        signal + "Content-signal: search=no\n"):
+            with self.subTest(invalid=invalid):
+                issues = robots_issues(access + invalid + sitemap, origin)
+                self.assertEqual(len(issues), 1)
+                self.assertIn("Content-signal", issues[0])
+        self.assertEqual(robots_issues(access, None), [])
+        for invalid in (signal, "Content-signal: search=no\n", "Content-signal:\n"):
+            with self.subTest(preview=invalid):
+                self.assertEqual(len(robots_issues(access + invalid, None)), 1)
 
     def test_duplicate_or_incomplete_sitemap_rejected(self):
         for xml in ("<sitemapindex/>", "<urlset><url/></urlset>", "<urlset><url><loc>/</loc></url><url><loc>/</loc></url></urlset>"):

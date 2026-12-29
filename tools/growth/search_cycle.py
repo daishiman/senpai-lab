@@ -21,6 +21,7 @@ from search_rounds import (settings, summarize, aggregate_metrics,
 from ai_review import AIReviewUnavailable, AIReviewExecutionError, subscription_env
 import brand_service_review
 import external_profiles
+import agent_access
 import official_signals
 import open_items
 from owner_interview import awaiting_owner, fingerprint
@@ -120,6 +121,11 @@ def both_ready(config):
 def review_external_sources(root, history, origin, now, slot, config):
     """他社ページ・Cloudflare公式更新・検索技術の更新を両AIで照合する。失敗は次の回に残し、計測と公開を止めない。"""
     from cloudflare_review import review_changes
+    try:
+        access = agent_access.refresh(history, origin, now)
+        print(f'AI検索向けの公開経路: {access["status"]}・{access.get("routes", 0)}ページ（実際の引用は別集計）', flush=True)
+    except PUBLICATION_ERRORS as error:
+        print(f'AI検索向けの配信を確認できません（{type(error).__name__}）', file=sys.stderr, flush=True)
     from insights import IMPROVABLE_PATHS, collection_due
     try:
         # 記載の有無だけを確かめるため、AIの利用枠がない回でも続ける。
@@ -144,7 +150,7 @@ def review_external_sources(root, history, origin, now, slot, config):
     except PUBLICATION_ERRORS as error:
         print(f'公式データからの改善候補: 作れず、直近の候補を使います（{type(error).__name__}）', file=sys.stderr, flush=True)
     try:
-        # 増えた文の有無だけを確かめるため、AIの利用枠がない回でも続ける。
+        # 原文の差分を調べるため、AIの利用枠がない回でも続ける。
         found = search_practices.refresh(history, now)
         print(f'検索技術の情報源: 確認済み {sum(bool(row.get("read_at")) and not row["error"] for row in found.values())}件／全{len(search_practices.SOURCES)}件', flush=True)
     except PUBLICATION_ERRORS as error:

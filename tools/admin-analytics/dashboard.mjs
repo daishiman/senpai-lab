@@ -881,9 +881,15 @@ function practiceUpdatesSection(report) {
   const section = body => `<section id="practice-updates"><h2>検索技術の新しい情報と、HPへの反映</h2>${body}</section>`;
   if (!report?.checked_at) return section('<p class="notice">検索技術の情報源の確認は、次の回の終了後に表示します。</p>');
   const open = list(report.open), closed = list(report.closed), changes = list(report.changes), failed = list(report.failed);
+  const access = report.agent_access;
+  const retrieval = access?.status === 'ok'
+    ? `サイトマップとAI向け案内の${Number(access.routes)}ページが一致。HTMLは${list(access.samples).length}ページを抜き取り確認`
+    : access?.status === 'fail' ? '要対応' : '取得状況を確認できません';
   const reasons = row => Object.entries(row.reasons ?? {}).map(([name, value]) => `${name}：${value}`).join('／') || '記録なし';
   return section(`${conclusion(`採用してこれから反映 ${number(open.length)}件・両AIの判断待ち ${number(report.waiting)}件・情報源 ${number(report.sources)}件のうち ${number(report.read)}件を確認`)}
-    <p class="muted">公式の4資料は毎日、ほかは3日に1回読みます。増えた文だけをCodexとClaude Codeが別々に判断し、両方が採用とした点だけを反映します（${escape(observedAt(report.checked_at))}時点）。</p>
+    ${access?.checked_at ? `<p><strong>AI検索の公開設定</strong>　${escape(retrieval)}（${escape(observedAt(access.checked_at))}時点）</p>
+      <p class="muted">${escape(list(access.issues).slice(0,3).join('・') || '公開の許可と取得条件を確認します。実際の巡回・引用は別に計測します。')}</p>` : ''}
+    <p class="muted">毎日、指定の公式資料を確認し、残りの資料も3日ごとに読みます。追加文とクローラー名の変化をCodexとClaude Codeが照合し、両方が採用した案を改善候補にします（${escape(observedAt(report.checked_at))}時点）。</p>
     ${open.length ? dataTable(['番号', '新しい情報', '反映すること', '反映する場所', '状態'], open.map(row => [row.id, row.topic, row.change, row.field, row.result]), { caption: 'これから反映する点', text: [0, 1, 2, 3, 4], stacked: true }) : '<p class="notice">いま反映を待っている点はありません。</p>'}
     ${changes.length ? fold(`最近の変化 ${changes.length}件`, `<ul>${changes.map(row => `<li>${escape(row.topic)}：${escape(row.summary)}${row.truncated ? '（先頭だけを確認）' : row.parts > 1 ? `（長い更新を${number(row.parts)}件に分けて全部を確認）` : ''}<p>${externalLink(row.url)}</p></li>`).join('')}</ul>`) : ''}
     ${open.length || closed.length ? fold('両AIの判断と理由', dataTable(['番号', '提案', '状態', '両AIの理由', '対応結果の根拠'], [...open, ...closed].map(row => [row.id, row.change, row.result, reasons(row), row.evidence || '記録なし']), { caption: '両AIの判断と理由', text: [0, 1, 2, 3, 4], stacked: true })) : ''}
