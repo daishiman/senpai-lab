@@ -24,6 +24,7 @@ from daily_top_pages import EDITORIAL, REREVIEW
 import search_memory
 import official_signals
 import open_items
+import owner_interview
 from release import publication, reading_publication, unpublished_paths
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
@@ -253,7 +254,11 @@ def reading_history(history, root=ROOT, limit=None):
         publication_state = reading_publication(history, week, status)
         detail = status.get('detail', '')
         split = article_queue.review_split(status, include_legacy=True)
-        if split:
+        # 旧記録の表示にも対応する。終了コードの変更には新しい構造化判定が必要。
+        revision = status.get('status') == 'rejected' and article_queue.same_draft(history, week, status)
+        if revision:
+            detail = '掲載見送り。' + plain(detail, 480)
+        elif split:
             detail = '公開保留。' + plain(detail, 480)
         elif preview:
             detail = '原稿を用意しました。公開前に、内容をご確認ください。'
@@ -262,6 +267,7 @@ def reading_history(history, root=ROOT, limit=None):
                                                        ask_owner='本人ヒアリング' in detail)
         result.append({'weekEnd': week, 'status': status.get('status', 'pending'), 'detail': detail,
                        **({'candidates': status['candidates']} if status.get('prepared') and 'candidates' in status else {}),
+                       **({'revisionRequired': True} if revision else {}),
                        **({'reviewWaiting': True, 'reviewDisagreement': split}
                           if status.get('pending_reason') == open_items.AI_WAIT else {}),
                        'title': record.get('title'), 'slug': record.get('slug'),
@@ -331,6 +337,8 @@ def improvement_history(history, limit=None):
         before, after = _changed_copy(status)
         row = {'period_end': file.parent.name[:10], **({'cycle_id': file.parent.name, 'slot': int(file.parent.name[-2:])} if len(file.parent.name) > 10 else {}), 'status': status.get('status', 'pending'), 'detail': status.get('detail', ''),
                'path': status.get('path'), 'next_evaluation': status.get('next_evaluation'),
+               **({'owner_wait': True} if status.get('status') == 'pending'
+                  and status.get('pending_reason') == owner_interview.OWNER_CONFIRMATION else {}),
                'recommendation_id': status.get('recommendation_id'),
                'after': {key: after.get(key) for key in ('title', 'description', 'cta', 'intro', 'body', 'faq') if after.get(key)},
                'ai': {'decision': proposal.get('decision'), 'reason': proposal.get('reason'),
@@ -868,6 +876,10 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
             title = '週次記事の評価が分かれた箇所を確認する'
             reason = recent[0]['detail']
             step = '不合格の理由を原稿、一次情報、サービスページと照合します。修正する場合は、変更後の全文を本人が確認してから両者で再評価します。'
+        elif recent[0].get('revisionRequired'):
+            title = '週次記事の指摘を確認し、修正後の全文を再承認する'
+            reason = recent[0]['detail']
+            step = '指摘と公開中の情報を照合し、修正した全文を確認して再承認します。再評価に通るまで公開は保留です。'
         elif recent[0].get('localPreview'):
             title = '週次記事の原稿を読む'
             reason = f'「{recent[0]["title"]}」の原稿ができました。'
@@ -880,7 +892,9 @@ def candidates(analysis, acquisition_data, targets, readings, improvements, stat
             step = '`~/.senpai-lab/weekly-readings.json` で ai_enabled と auto_reload_off_confirmed を確認します。'
         else:
             step = '最新の編集記録で、情報の取得、原稿の作成、独立評価のどこで止まったかを確認し、その工程から再開します。'
-        if len(recent) > 1 and recent[1].get('reviewWaiting') and recent[1]['status'] == 'pending':
+        if len(recent) > 1 and recent[1].get('revisionRequired'):
+            step += f' 前回（{recent[1]["weekEnd"]}）は掲載見送りです。指摘と一次情報を照合し、修正後の全文を再承認してから再評価します。'
+        elif len(recent) > 1 and recent[1].get('reviewWaiting') and recent[1]['status'] == 'pending':
             state = 'Claude CodeとCodexの判断が分かれました' if recent[1].get('reviewDisagreement') else '原稿のチェックがまだ終わっていません'
             step += f' 前回（{recent[1]["weekEnd"]}）は{state}。原稿を修正する場合は、公開前に修正後の全文をお見せします。'
         result.append(item('article-resume', 'article', title, reason,

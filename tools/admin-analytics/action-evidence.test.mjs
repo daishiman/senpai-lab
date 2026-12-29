@@ -77,3 +77,28 @@ test('相談ページ内の移動は流入に数えず、内訳の観測日と�
   profile.channels.row_count=9;
   assert.match(actionEvidence(s,contacts,cases),/自然検索から未取得/);
 });
+
+
+test('日次の比較対象と本人確認、不合格、本番照合を分ける', () => {
+  const item = data();
+  item.updated_at = '2026-12-29T07:34:00+09:00';
+  const run = {date:'2026-12-29',cycle_id:'09',status:'rejected',path:'/a/<invalid>'};
+  const site = area => ({area,devtools:{h1:1},strengths:{Codex:'確認', 'Claude Code':'確認'}});
+  item.insights.aio.cycle = {improvement:run,top_pages:{date:run.date,regional:true,
+    sites:[site('明石市'),site('兵庫県'),{area:'明石市',devtools:{h1:1},strengths:{Codex:'確認'}}]}};
+  item.insights.system = {collection:{date:run.date,exit_code:0}};
+  item.insights.improvements = [
+    {period_end:run.date,cycle_id:'09',status:'rejected',ai:{checks:{search_intent:false}}},
+    {period_end:run.date,status:'pending',owner_wait:true},{period_end:'2026-12-28',status:'updated'},
+    {period_end:'2026-12-23',status:'updated',publication:{state:'verified'}},
+    {period_end:'2026-12-22',status:'updated',publication:{state:'verified'}}];
+  const html = actionEvidence(item,contacts,cases);
+  assert.match(html,/兵庫県 1件、明石市 1件/);
+  assert.match(html,/3日分[\s\S]+判断 4件[\s\S]+本人確認待ち1件[\s\S]+本番反映を確認[\s\S]+1件/);
+  assert.match(html,/&lt;invalid&gt;[\s\S]+検索意図/);
+  assert.doesNotMatch(html,/<invalid>/);
+  item.insights.aio.cycle.top_pages.date = '2026-12-28';
+  assert.match(actionEvidence(item,contacts,cases),/当日の比較記録待ち/);
+  item.updated_at='2026-13-34';
+  assert.doesNotMatch(actionEvidence(item,contacts,cases),/daily-progress/);
+});

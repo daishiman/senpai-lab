@@ -200,6 +200,13 @@ class InsightsTest(unittest.TestCase):
         split = history()
         self.assertTrue(split['localPreview'])
         self.assertIn('期間の根拠', split['detail'])
+        write(directory / 'status.json', {'status': 'rejected', 'detail': '一次情報と不一致'})
+        with patch.object(insights.article_queue, 'same_draft', return_value=True):
+            revision = history()
+        self.assertIn('一次情報と不一致', revision['detail'])
+        self.assertTrue(revision['revisionRequired'])
+        for items in ([revision], [row, revision]):
+            self.assertIn('再承認', self.candidates(readings=items)['article-resume']['how'])
         self.assertIn('評価が分かれた', self.candidates(readings=[split])['article-resume']['title'])
         self.assertIn('判断が分かれ', self.candidates(readings=[row, split], owner_weeks={week})['article-resume']['how'])
         write(directory / 'status.json', {**status, 'recorded_at': 't2'})

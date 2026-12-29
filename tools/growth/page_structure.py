@@ -128,10 +128,13 @@ def outline(url, body, charset=None):
             'updated': max(dates.get('dateModified', ''), updated), 'text_length': len(re.sub(r'\s', '', text)), **page.counts}
 
 
-def fetch_page(url, permitted=None, *, send=request):
+def fetch_page(url, permitted=None, *, send=request, devtools=None):
     """本文と構造を1回の取得で返す。PDFなどタグのない形式では、構造を None とする。"""
     final, kind, charset, body = fetch_body(url, permitted, send=send)
     text = body_text(kind, charset, body)
     if len(text) < MIN_TEXT:
         raise SourceUnavailable('ページから本文を取り出せません')
-    return {'url': final, 'text': text, 'outline': outline(final, body, charset) if kind in HTML_TYPES else None}
+    structure = outline(final, body, charset) if kind in HTML_TYPES else None
+    if devtools and structure:
+        structure['devtools'] = devtools(decoded_text(body, charset))
+    return {'url': final, 'text': text, 'outline': structure}

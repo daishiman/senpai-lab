@@ -704,10 +704,12 @@ def main():
                 owner_wait=awaiting_owner(HISTORY, article_record, 'weekly-article', article_end.isoformat()))
             # 今回の評価が正常に両者の結論を記録した時だけ、障害と区別する。
             # 古い記録、取得失敗、AIの実行不能、原稿の取り違えは従来どおり未完了に残す。
-            if (article_status == 'incomplete' and not unreadable and stamp(status_file) != previous_status
-                    and article_record == read_json(status_file)
-                    and article_queue.confirmed_split(HISTORY, article_end.isoformat(), article_record)):
-                article_status = AWAITING_OWNER if article_record['attempts'] == article_queue.ATTEMPTS else AWAITING_REVIEW
+            if (ai_enabled and not unreadable and stamp(status_file) != previous_status
+                    and article_record and article_record == read_json(status_file)):
+                if article_status == 'incomplete' and article_queue.confirmed_split(HISTORY, article_end.isoformat(), article_record):
+                    article_status = AWAITING_OWNER if article_record['attempts'] == article_queue.ATTEMPTS else AWAITING_REVIEW
+                elif article_queue.confirmed_return(HISTORY, article_end.isoformat(), article_record):
+                    article_status, article_detail = AWAITING_OWNER, article_queue.REVISION_MESSAGE
         if unreadable:
             notice = f'壊れて読めず共有しなかった記録 {len(unreadable)}件（{"、".join(unreadable)}）'
             article_detail = f'{article_detail}・{notice}'

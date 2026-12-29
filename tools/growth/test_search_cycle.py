@@ -23,6 +23,7 @@ CONF={'enabled':True,'subscription_only':True}
 class CycleTest(unittest.TestCase):
     def setUp(self):
         tmp=TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.enterContext(patch.object(c.daily_sessions,'in_tmux',side_effect=AssertionError('単体試験から実際のAIを呼べません')))
         self.path=Path(tmp.name);self.private=self.path/'private';self.private.mkdir()
         self.history=self.path/'history';self.history.mkdir()
         self.analysis={'origin':ORIGIN,'end':'2026-12-16','opportunities':[], 'scopes':{},'traffic':[]}
@@ -710,6 +711,26 @@ class CycleTest(unittest.TestCase):
                     patch.object(c,'sync_dashboard',return_value=(self.analysis,True)),patch.object(c,'improve_day',return_value={'status':status,'detail':'結果'}):
                 self.assertEqual(self.cycle(),code)
 
+    def test_only_a_synced_decision_with_a_matching_open_question_can_wait_normally(self):
+        import owner_interview
+        from owner_interview import OWNER_CONFIRMATION
+        record = owner_interview.request(self.history, 'daily-copy', '/faq/', '本文', {'change': 'body'})
+        waiting = {'status':'pending','pending_reason':OWNER_CONFIRMATION,'path':'/faq/',
+                   'interview_id':record['id'],'detail':'範囲の確認'}
+        with patch.object(c,'settings',return_value=CONF), patch('measurements.refresh_search',return_value=0), \
+                patch.object(c,'collect_publications',return_value={}), patch.object(c,'evaluate_service_answers'), \
+                patch.object(c,'review_external_sources'), patch.object(c,'sync_dashboard',return_value=(self.analysis,True)) as sync, \
+                patch.object(c,'improve_day',return_value=waiting) as decide:
+            self.assertEqual(self.cycle(),0)
+            self.assertEqual(waiting['status'],'pending')
+            self.assertEqual(self.cycle(prepare_only=True),1)
+            for wrong in ({'path':'/'}, {'interview_id':None}, {'status':'failed'}):
+                decide.return_value = {**waiting, **wrong}
+                self.assertEqual(self.cycle(),1)
+            decide.return_value = waiting
+            sync.return_value = self.analysis,False
+            self.assertEqual(self.cycle(),1)
+
     def test_changed_observations_are_evaluated_again_without_publishing_twice(self):
         now=NOW.replace(hour=13);day=now.date();given=[]
         runs=[{'date':str(day),'slot':13,'status':'partial','version':'v1','providers':[{'provider':'google','observed':35,'planned':35}]}]
@@ -840,14 +861,19 @@ class CycleTest(unittest.TestCase):
         self.assertEqual((refresh('changed')[:2],ended()),((False,False),'done'))
 
     def test_public_data_is_rewritten_only_from_a_clean_workspace_with_both_ai(self):
-        def judged(clean,ready):
+        def judged(clean,ready,regional=True):
             def run(origin,day,**kwargs):
                 path=self.history/'improvements'/f'{day}-19'/'status.json';path.parent.mkdir(parents=True,exist_ok=True)
                 write_json(path,{'status':'pending','detail':kwargs['daily']['hold'] or '判断可'})
-            with self.improving(run,ready=ready,clean=clean) as actual:
+            with self.improving(run,ready=ready,clean=clean) as actual, \
+                    patch.object(c.daily_top_pages,'on',return_value={'regional':True} if regional else {}), \
+                    patch.object(c.daily_top_pages,'settled',return_value=True):
                 detail=c.improve_day(self.path,self.history,self.private,ORIGIN,NOW,self.analysis,slot=19)['detail']
             return actual.call_args.kwargs['prepare_only'],detail
         self.assertEqual(judged(True,True),(False,'判断可'))
+        waiting,detail=judged(True,True,regional=False)
+        self.assertTrue(waiting)
+        self.assertIn('兵庫県・明石市',detail)
         for clean,ready,word in ((False,True,'未処理の変更'),(True,False,'利用枠')):
             held,detail=judged(clean,ready)
             self.assertTrue(held);self.assertIn(word,detail)
@@ -862,7 +888,7 @@ class CycleTest(unittest.TestCase):
             with self.assertRaises(c.AIReviewUnavailable):
                 ask()(self.path/'評価','資料',{})
             ai.assert_not_called()
-        with patch.object(c,'allowed',return_value=(True,'枠')),patch.object(c,'daily_ai_json',side_effect=lambda *_,provider: {'by':provider}):
+        with patch.object(c,'allowed',return_value=(True,'枠')),patch.object(c.daily_sessions,'in_tmux',side_effect=lambda *_,provider: {'by':provider}):
             self.assertEqual(ask()(self.path/'評価','資料',{}),{'codex':{'by':'codex'},'claude':{'by':'claude'}})
 
     def test_editorial_unavailable_does_not_block_existing_daily_seo_review(self):
@@ -900,22 +926,22 @@ class CycleTest(unittest.TestCase):
             run=self.path/author
             (run/'draft').mkdir(parents=True)
             write_json(run/'draft/provider.json',{'provider':author})
-            with patch.object(c,'daily_ai_json',return_value={}) as ai:
+            with patch.object(c.daily_sessions,'in_tmux',return_value={}) as ai:
                 generate(run/'draft','案',{})
-                self.assertNotIn('provider',ai.call_args.kwargs)
+                self.assertEqual(ai.call_args.kwargs['provider'],'codex')
                 generate(run/'review','評価',{})
                 self.assertEqual(ai.call_args.kwargs['provider'],reviewer)
-        with patch.object(c,'daily_ai_json') as ai,self.assertRaisesRegex(ValueError,'独立した評価'):
+        with patch.object(c.daily_sessions,'in_tmux') as ai,self.assertRaisesRegex(ValueError,'独立した評価'):
             generate(self.path/'unknown/review','評価',{})
         ai.assert_not_called()
 
     def test_both_ai_results_are_required(self):
-        with patch.object(c,'daily_ai_json',side_effect=lambda where,*_,provider: {'by':provider,'at':where.name}):
+        with patch.object(c.daily_sessions,'in_tmux',side_effect=lambda where,*_,provider: {'by':provider,'at':where.name}):
             self.assertEqual(c.both_ai_json(self.path,'資料',{},CONF),{name:{'by':name,'at':name} for name in ('codex','claude')})
         def one_fails(where,*_,provider):
             if provider=='claude': raise ValueError('上限')
             return {}
-        with patch.object(c,'daily_ai_json',side_effect=one_fails),self.assertRaisesRegex(ValueError,'上限'):
+        with patch.object(c.daily_sessions,'in_tmux',side_effect=one_fails),self.assertRaisesRegex(ValueError,'上限'):
             c.both_ai_json(self.path,'資料',{},CONF)
         for ready in ((True,False),(False,True)):
             with patch.object(c,'allowed',side_effect=[(value,'') for value in ready]):

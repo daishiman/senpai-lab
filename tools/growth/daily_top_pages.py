@@ -1,6 +1,6 @@
 """他社の公開ページを読み、自社HPに反映する点を両AIで決めて改善へ渡す。
 
-読むのは、本人が選んだページ（reference_pages）。選んだページがない日は、反映待ちの点が載ったかだけを確かめて終える。
+読むのは、兵庫・明石の定点と、本人が選んだページ（reference_pages）。
 画面の自動検索を行っていた2026-12-26までは、検索・AIの回答でよく表示される事業者の上位10ページを1日1回読んでいた。
 
 反映する点は、提案したAIとは別のAIも自社に合うと判断し、引用した裏付けが自社の公開文に実在するものだけ。
@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 import ranking_pages
 import reference_pages
+import regional_pages
 import site_text
 from monitor_common import read_json, store_json
 from paired_review import LABELS, REVIEWERS, STRING, answers_by, object_schema, own_text, plain, quoted
@@ -58,7 +59,7 @@ PROPOSAL_SCHEMA = object_schema(dict(
     sites={'type': 'array', 'items': object_schema(dict(id=STRING, strength=STRING, quote=STRING))},
     points={'type': 'array', 'items': object_schema(dict(path=STRING, field={'type': 'string', 'enum': list(FIELDS)}, place=STRING, change=STRING, quote=STRING,
                                             sites={'type': 'array', 'items': STRING}, reason=STRING))}))
-PROPOSAL_PROMPT = ROLE + f'''目的: 本人が参考に選んだ事業者のページを読み、訪問者の助けになっている情報を見つけ、自社HPのどこに何を反映するとよいかを決める。
+PROPOSAL_PROMPT = ROLE + f'''目的: 比較対象の事業者のページを読み、訪問者の助けになっている情報を見つけ、自社HPのどこに何を反映するとよいかを決める。
 DATA.sites は他社のページ（id、題名・説明文・見出し・構造化データの種類、本文の先頭）。DATA.own は自社の公開ページ。DATA.past は既に決めた点・見送った点。
 - sites: 入力の全件について、訪問者が相談先を選ぶ助けになっている情報と見せ方を strength（80字以内）に、その根拠になる他社ページの短い抜粋（8〜60字、連続して一字一句そのまま）を quote に書く。
 - points: 自社HPに反映する点を最大{PROPOSALS}件。本当に合うものがなければ0件でよい。何でも取り入れることが目的ではない。
@@ -120,7 +121,19 @@ def judged(record):
 
 def settled(record):
     """見送りを確定してよい日か。本人が選んだページを読む日は、選んだページがないことも含めて、終えていれば足りる。"""
+    if record and record.get('regional'):
+        return finished(record) and regions_verified(record) == set(regional_pages.REGIONS)
     return judged(record) or 'requested' in record and finished(record)
+
+
+def regions_verified(record):
+    """1社を兵庫・明石の両方に数えない。原文を照合できたURLだけを数える。"""
+    return {site['area'] for site in record.get('sites', []) if regional_match(site)}
+
+
+def regional_match(site):
+    return (site.get('area') and site.get('devtools') and not _missing_reviewers(site)
+            and regional_pages.AREA.get(site['url']) == site['area'])
 
 
 def unjudged(record):
@@ -155,6 +168,8 @@ def counts(record):
 
 def shortage(record):
     """10件に届いていないときの件数と理由。"""
+    if record and record.get('regional') and (absent := regional_pages.REGIONS.keys() - regions_verified(record)):
+        return f'{"・".join(sorted(absent))}の取得と両者の原文照合が未完了です。'
     if not record or len(record.get('sites', [])) >= SITES or 'complete' not in record:
         return ''
     if 'requested' in record and enough(record):
@@ -265,6 +280,7 @@ def read_sites(rows, fetch, saved):
             continue
         outline = page['outline'] or {}
         sites.append({'id': f's{len(done) + len(sites) + 1}', 'url': row['url'],
+                      **({'area': row['area'], 'devtools': outline.get('devtools')} if row.get('area') else {}),
                       **{key: outline.get(key) for key in ('title', 'description', 'schema_types')},
                       'headings': [item['text'] for item in outline.get('headings', [])][:30], 'text': redact(page['text'][:SITE_TEXT])})
     return sites, unread
@@ -296,7 +312,7 @@ def proposals(answers, sites, own, allowed, body):
             if point['path'] in allowed and point['change'].strip() and not priced and quoted(point['quote'], source):
                 rows.append({'author': name, 'path': point['path'], 'field': field, **({'place': place, 'current': body[place]} if field == 'body' else {}),
                              'change': point['change'].strip()[:200], 'quote': point['quote'].strip()[:200],
-                             'sites': [identifier for identifier in point['sites'] if identifier in known], 'reason': point['reason'].strip()[:200]})
+                             'sites': list(dict.fromkeys(identifier for identifier in point['sites'] if identifier in known)), 'reason': point['reason'].strip()[:200]})
     return rows
 
 
@@ -312,7 +328,8 @@ def strengths(answers, sites):
     found = {name: answers_by(answers[name]['sites'], 'id') for name in REVIEWERS}
     if any(site['id'] not in rows for site in sites for rows in found.values()):
         raise ValueError('ページへの判断がそろっていません')
-    return [{**{key: site[key] for key in ('id', 'url', 'title')}, 'strengths': confirmed(found, site)} for site in sites]
+    return [{**{key: site[key] for key in ('id', 'url', 'title', 'area', 'devtools') if key in site},
+             'strengths': confirmed(found, site)} for site in sites]
 
 
 def judge_again(history, now, saved, where, judge):
@@ -359,29 +376,40 @@ def recheck(waiting, answers, own):
     return result
 
 
+def sites_from(copies, rows):
+    used = {identifier for row in rows for identifier in row['sites']}
+    return [site for site in read_json(copies / 'pages.json', []) if site['id'] in used]
+
+
 def chosen(history, day):
     """本人が選び、前の日までにまだ読んでいないページ。"""
     return reference_pages.waiting(history, day, records(history, day - timedelta(days=1)))[:SITES]
 
 
-def review(history, now, pages, allowed, judge, *, fetch=None):
+def review(history, now, pages, allowed, judge, *, fetch=None, regional=False):
     """その日の分析を最後まで行い、結果を残す。同じ日に終わっていれば何もしない。途中で失敗した日、読む件数に届かない日、両AIの判断がそろわない日は次の回に続ける。
 
-    本人が選んだページがない日は、他社のページを読まず、反映待ちの点だけを確かめる。
+    定時処理は兵庫・明石の定点を毎日読み直し、更新の有無にかかわらず自社の最新版と照合する。
     """
     day = now.date()
     saved = on(history, day)
-    if finished(saved):
+    if regional and saved and not saved.get('regional') and not saved.get('sites'):
+        # 地域比較開始日の旧版の対象0件はバックアップを残す。
+        store_json(folder(history) / 'reviews' / day.isoformat() / 'before-regional.json', saved)
+        saved = {}
+    if finished(saved) and (not regional or saved.get('regional')):
         return saved
     copies = folder(history) / 'reviews' / day.isoformat()
     if saved:
         saved = judge_again(history, now, saved, copies, judge)
-        if finished(saved) or enough(saved):
+        if (not regional or saved.get('regional')) and (finished(saved) or enough(saved)):
             return saved
     before = {'sites': saved.get('sites', []), 'points': saved.get('points', []), 'checked': saved.get('checked', {})}
     where = copies / f'from-{len(before["sites"]) + 1}' if before['sites'] else copies
     candidates = chosen(history, day)
-    target_count = {'requested': len(candidates)}
+    if regional:
+        candidates = regional_pages.scheduled(candidates, SITES)
+    target_count = {'requested': len(candidates), **({'regional': True} if regional else {})}
     allowed = [target for target in allowed if target in pages]
     own = own_material(history, day, pages)
     body = editable(pages)
@@ -390,18 +418,26 @@ def review(history, now, pages, allowed, judge, *, fetch=None):
     known = points(history, day)
     past = [{key: row[key] for key in ('path', 'change', 'state')}
             for row in [row for record in records(history, day) for row in record['points'] if row['state'] in ('unfit', 'disputed')][-PAST:] + known[-PAST:]]
-    draft = {'read_at': now.isoformat(), 'sites': [], 'unread': [], 'points': []} if not candidates else read_json(where / 'draft.json', {})
+    draft = read_json(where / 'draft.json', {}) if candidates else {
+        'read_at': now.isoformat(), 'sites': [], 'unread': [], 'points': []}
+    if regional and draft and not any(site.get('area') for site in draft['sites']):
+        draft = {}
     if not draft:
         if fetch is None:
             permitted = robots_checker()
-            fetch = lambda url: fetch_page(url, permitted)
+            fetch = lambda url: fetch_page(url, permitted, devtools=regional_pages.audit if url in regional_pages.AREA else None)
         sites, unread = read_sites(candidates, fetch, saved)
         if not sites:
             # 新しく読めたページがなければAIを動かさず、件数と理由だけを残す。
             return keep(history, day, {'read_at': now.isoformat(), 'analyzed_at': now.isoformat(), **saved, **before, **target_count, 'unread': unread})
         known_ids = {site['id'] for site in sites}
         store_json(copies / 'pages.json', [*(site for site in read_json(copies / 'pages.json', []) if site['id'] not in known_ids), *sites])
+        # 分析に失敗した日も、最後に成功した日の件数を今日の成果として扱わない。
+        if regional:
+            store_json(folder(history) / f'{day}.json', {**saved, **before, **target_count, 'date': day.isoformat(),
+                       'analyzed_at': now.isoformat(), 'complete': False, 'unread': unread, 'points': before['points']})
         answers = judge(where / 'propose', PROPOSAL_PROMPT + json.dumps({
+            **({'focus': regional_pages.PURPOSE} if regional else {}),
             'sites': sites, 'own': shown, 'past': past,
         }, ensure_ascii=False), PROPOSAL_SCHEMA)
         rows = proposals(answers, sites, own, allowed, body)
@@ -410,10 +446,17 @@ def review(history, now, pages, allowed, judge, *, fetch=None):
         # 照合だけが失敗した日に、他社のページを読み直さない。
         store_json(where / 'draft.json', draft)
     rows, waiting, checked = draft['points'], [point for point in known if point['state'] in OPEN], {}
+    if regional:
+        # 外部の根拠と自社の根拠の両方を確かめられるものだけ照合に進める。
+        verified = {site['id'] for site in draft['sites'] if regional_match(site)}
+        prior = {(p['path'], p['field'], p['change']) for p in known if p['state'] in OPEN}
+        rows = [row for row in rows if row['sites'] and set(row['sites']) <= verified
+                and (row['path'], row['field'], row['change']) not in prior]
     if rows or waiting:
         # 提案者は伏せる。自分の提案かどうかで判断を変えないため。
         answers = judge(where / 'review', REVIEW_PROMPT + json.dumps({
-            'points': [{key: row[key] for key in ('id', 'path', 'field', 'place', 'current', 'change', 'quote', 'reason') if key in row} for row in rows],
+            'points': [{key: row[key] for key in ('id', 'path', 'field', 'place', 'current', 'change', 'quote', 'reason', 'sites') if key in row} for row in rows],
+            **({'focus': regional_pages.PURPOSE, 'sites': sites_from(copies, rows)} if regional else {}),
             'open': [{key: point[key] for key in ('id', 'path', 'field', 'change')} for point in waiting], 'own': shown}, ensure_ascii=False), REVIEW_SCHEMA)
         rows = decide(rows, answers, own, [point['id'] for point in waiting])
         checked = recheck(waiting, answers, own)
@@ -425,6 +468,8 @@ def keep(history, day, record):
     """分析を終えたと言えるのは、読む件数が足り、読めた全ページに両AIの判断がそろったか、分析し直してもそろわないと確かめた日だけ。"""
     result = {'date': day.isoformat(), **record, 'counts': counts(record)}
     result['complete'] = enough(result) and all(site.get('rejudged') for site in unjudged(result))
+    if record.get('regional'):
+        result['complete'] = result['complete'] and regions_verified(result) == set(regional_pages.REGIONS)
     store_json(folder(history) / f'{day.isoformat()}.json', result)
     return result
 
@@ -432,8 +477,8 @@ def keep(history, day, record):
 def summary(history, day):
     """管理画面へ渡す分。最新の分析と、反映点のいまの状態。"""
     found = records(history, day)
-    # 1件も読めていない日は、最後に読めた日の分析を示し続ける。
-    latest = next((row for row in reversed(found) if row['sites']), found[-1] if found else {})
+    # 地域比較で読めない日は前日の結果と取り違えない。
+    latest = found[-1] if found and found[-1].get('regional') else next((row for row in reversed(found) if row['sites']), found[-1] if found else {})
     if not latest:
         return {}
     urls = {(row['date'], site['id']): site['url'] for row in records(history, day) for site in row['sites']}
@@ -441,6 +486,7 @@ def summary(history, day):
               'sites': [urls[point['date'], identifier] for identifier in point['sites'] if (point['date'], identifier) in urls]}
              for point in reversed(points(history, day))]
     return {'date': latest['date'], 'analyzed_at': latest['analyzed_at'], 'sites': latest['sites'], 'unread': latest['unread'],
+            **({'regional': True, 'requested': latest['requested']} if latest.get('regional') else {}),
             'complete': finished(latest), 'shortage': shortage(latest), 'unjudged': doubt(latest), 'counts': latest.get('counts'),
             'open': [point for point in known if point['state'] in OPEN],
             'closed': [point for point in known if point['state'] not in OPEN][:SHOWN_CLOSED],

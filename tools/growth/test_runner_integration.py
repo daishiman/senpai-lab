@@ -1235,6 +1235,24 @@ class WeeklyTest(Sandbox):
             self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
         self.assertEqual(call.call_count, 1)
 
+    def test_two_negative_reviews_of_the_same_draft_require_revision(self):
+        import article_queue
+        self.enable_ai()
+        folder = self.private / 'weekly-readings' / '2026-12-14'
+        row = {'status': 'rejected', 'both_rejected': True, 'detail': '原典と不一致',
+               'reviewers': {'codex': '時期', 'claude': '出典'}, 'interview_id': 'i', 'interview_version': 'v'}
+        record = {'kind': 'weekly-article', 'target': folder.name, 'id': 'i', 'public_scope': {'draft': {'title': '許可済み'}}}
+        def judged(*args, **kwargs):
+            self.write_article('rejected', '評価')
+            (folder / 'status.json').write_text(json.dumps(row))
+            return 0
+        with patch.object(article_queue, 'approval', return_value=(record, 'v')), patch('subprocess.call', side_effect=judged):
+            self.assertEqual(self.main('weekly', '--vault', '/vault')[0], 0)
+            stage = self.read('operations/weekly-2026-12-13.json')['stages']['article']
+            self.assertEqual(stage['status'], 'awaiting_owner')
+            self.assertIn('再承認', stage['detail'])
+        self.release.assert_not_called()
+
     def test_rejected_article_is_not_recorded_as_success(self):
         self.enable_ai()
 

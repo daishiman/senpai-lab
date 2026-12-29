@@ -338,6 +338,9 @@ test('v2の各現行画面で施策、AI推論、取得済みデータの推移�
   const reviewed = status => page({...snapshotV2, insights:{...snapshotV2.insights, readings:[{...hold,status}]}},'essence');
   assert.match(reviewed('pending'),/確認中の原稿[\s\S]+独立評価が分かれたため公開保留[\s\S]+試用期間と標準工程を照合 &lt;script&gt;/);
   assert.doesNotMatch(reviewed('updated'),/独立評価が分かれたため公開保留/);
+  const returned = page({...snapshotV2, insights:{...snapshotV2.insights,
+    readings:[{...hold,status:'rejected',revisionRequired:true}]}},'essence');
+  assert.match(returned, /原稿の修正と再承認が必要です[\s\S]+試用期間と標準工程を照合 &lt;script&gt;/);
   assert.match(essence, /記事と本質メッセージ/);
   assert.match(essence, /href="\/articles\/weekly-2026-12-13\/"/);
   assert.doesNotMatch(essence, /\.\.\/evil/);

@@ -216,8 +216,9 @@ export function aioSummary({ scope, connected, aio, recs }) {
 export function searchSummary({ scope, connected, aio, recs }) {
   const cycle = aio.cycle ?? {}, index = aio.visibility?.index ?? {}, bing = aio.bing_webmaster ?? {};
   const labels = ['Google検索の表示回数', 'Google検索からのクリック', 'Google検索のクリック率'];
+  const waiting = connected && scope?.comparison_start && scope?.end && scope.end < scope.comparison_start;
   const tiles = [
-    ...searchMetrics(scope).map((metric,index) => ({ ...metric, label: labels[index] })),
+    ...(waiting ? [] : searchMetrics(scope).map((metric,index) => ({ ...metric, label: labels[index] }))),
     { label: 'Googleに登録済みのページ', value: index.indexed_count, note: index.date ? `対象${number(index.total)}ページ中・${index.date}の検査` : '登録状態の検査待ち' },
   ];
   const failedChecks = list(index.public_checks).filter(row => row.status === 'fail').length;
@@ -233,7 +234,8 @@ export function searchSummary({ scope, connected, aio, recs }) {
   const regional = list(cycle.regional_gsc);
   const unjudged = finite(index.total) && finite(index.judged_count) ? index.total - index.judged_count : 0;
   const unknown = [
-    ...(!received(scope) ? [[connected ? '検索からの訪問は、Search Consoleの確定データを待っています。' : 'Search Consoleが未接続のため、検索からの訪問は分かりません。', '#search-traffic', '状態を見る']] : []),
+    ...(waiting ? [[`比較開始は${scope.comparison_start}、取得済みの確定分は${scope.end}までです。`, '#search-performance', '期間を確認']]
+      : !received(scope) ? [[connected ? '検索からの訪問は、Search Consoleの確定データを待っています。' : 'Search Consoleが未接続のため、検索からの訪問は分かりません。', '#search-traffic', '状態を見る']] : []),
     ...(bing.search?.status !== 'observed' ? [['Bing検索の表示・クリックは未取得です。', '#bing-webmaster', '理由を見る']] : []),
     ...(unjudged > 0 ? [[`Googleの登録判定が未取得のページが ${unjudged}件あります。`, '#search-availability', '内訳を見る']] : []),
     ...(regional.length && !regional.some(row => finite(row.average_position)) ? [['地域名を含む検索語の平均掲載順位は、取得行がなく未確認です。', '#regional-goals', '集計期間を見る']] : []),

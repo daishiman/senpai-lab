@@ -114,6 +114,14 @@ class WeeklyAndGrowthTest(IsolatedTest):
         self.job.return_value = ('not running', 1)
         self.assert_check(monitor.weekly_readings_check(NOW), 'fail', '終了コード 1')
 
+    def test_clean_negative_review_waits_for_revision_but_does_not_clear_an_error(self):
+        self.write_json(self.config, AI_SETTINGS)
+        self.write_json(self.report, {'status': 'rejected', 'detail': '評価終了'})
+        with patch('article_queue.confirmed_return', return_value=True):
+            self.assert_check(monitor.weekly_readings_check(NOW), 'pending', '再承認')
+            self.job.return_value = ('not running', 1)
+            self.assert_check(monitor.weekly_readings_check(NOW), 'fail', '終了コード 1')
+
     def test_weekly_owner_wait_is_labelled_but_job_failure_wins(self):
         self.write_json(self.config, AI_SETTINGS)
         identity = "a" * 64

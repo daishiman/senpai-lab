@@ -20,6 +20,7 @@ export function publication(row) {
 // 判断の結果の色と表示名。変更した場合は、公開の進み具合を結果とする。どの画面もこの関数を使う。
 export function decision(row) {
   const published = publication(row);
+  if (!published && row?.status === 'pending' && row.owner_wait === true) return ['warning','本人確認待ち'];
   return published ? [PUBLICATION[published.state] ?? 'warning', published.label] : Object.hasOwn(DECISIONS, row?.status ?? '') ? DECISIONS[row.status] : null;
 }
 

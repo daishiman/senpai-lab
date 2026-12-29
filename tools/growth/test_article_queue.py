@@ -228,6 +228,12 @@ class ArticleQueueTest(unittest.TestCase):
         row = {'status': 'pending', 'pending_reason': AI_WAIT, 'review_disagreement': True, 'attempts': 2,
                'interview_id': approved['id'], 'interview_version': article_queue.version_of(self.history, approved)}
         self.assertTrue(article_queue.confirmed_split(self.history, target, row))
+        rejected = {'interview_id': approved['id'], 'interview_version': row['interview_version'], 'status': 'rejected',
+                    'both_rejected': True, 'reviewers': {'codex': '原典', 'claude': '条件'}}
+        self.assertTrue(article_queue.confirmed_return(self.history, target, rejected))
+        for invalid in ({'status': 'failed'}, {'both_rejected': 1}, {'interview_version': 'other'},
+                        {'reviewers': None}, {'reviewers': {'codex': '未達', 'claude': ' '}}):
+            self.assertFalse(article_queue.confirmed_return(self.history, target, {**rejected, **invalid}))
         for fields in ({'attempts': True}, {'attempts': 4}, {'pending_reason': 'cost'}, {'status': 'failed'},
                        {'interview_version': 'other'}, {'review_disagreement': 1}, {'interview_id': 'other'}):
             self.assertFalse(article_queue.confirmed_split(self.history, target, {**row, **fields}))
