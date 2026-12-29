@@ -1,7 +1,7 @@
 """tmuxの独立した担当と、通信しない公開HTML検査。"""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 import json
 import os
 import subprocess
@@ -67,6 +67,28 @@ class DailySessionTest(unittest.TestCase):
             jobs.worker(source,'seo-codex-invalid')
         with patch('subprocess.run',side_effect=OSError('tmux unavailable')),self.assertRaises(OSError):
             run()
+
+    def test_static_comparison_queries_cdp_offline_and_closes_chromium(self):
+        library = MagicMock()
+        browser = library.sync_api.sync_playwright.return_value.__enter__.return_value.chromium.launch.return_value
+        context = browser.new_context.return_value
+        transport = context.new_cdp_session.return_value
+        transport.send.side_effect = lambda method, *args: (
+            {'root':{'nodeId':8}} if method == 'DOM.getDocument' else {'nodeIds':[19]})
+        with patch.dict(sys.modules, {'playwright':library, 'playwright.sync_api':library.sync_api}):
+            result = regional_pages.inspect_html('<h1>業務の相談</h1>')
+            self.assertEqual(result['h1'],1)
+            self.assertEqual(result['tables'],1)
+            browser.new_context.assert_called_once_with(offline=True,java_script_enabled=False,service_workers='block')
+            context.new_page.return_value.goto.assert_not_called()
+            blocked = MagicMock()
+            context.route.call_args.args[1](blocked)
+            blocked.abort.assert_called_once()
+            browser.close.assert_called_once()
+            transport.send.side_effect = RuntimeError('CDP unavailable')
+            with self.assertRaises(RuntimeError):
+                regional_pages.inspect_html('<h1>確認待ち</h1>')
+            self.assertEqual(browser.close.call_count,2)
 
     def test_chromium_checks_only_the_downloaded_document(self):
         doc = '<h1>確認すること</h1>'

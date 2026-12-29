@@ -767,8 +767,8 @@ def improve_day(root, history, private, origin, now, analysis, *, slot, prepare_
     hold = ('公開用の作業場所に未処理の変更があるため、反映の判断を待ちます。' if not clean
             else '両方のAIの利用枠を確認できるまで、反映の判断を待ちます。' if not both else None)
     scan = daily_top_pages.on(history, day) or {}
-    if not hold and not prepare_only and (not (scan or {}).get('regional') or not daily_top_pages.settled(scan)):
-        hold = daily_top_pages.shortage(scan or {}) or '兵庫県・明石市の比較は両者の照合待ちです。'
+    if not hold and not prepare_only and (not scan.get('regional') or not daily_top_pages.settled(scan)):
+        hold = daily_top_pages.shortage(scan) or '兵庫県・明石市の比較は両者の照合待ちです。'
     daily = {'analysis': analysis, 'settings': config, 'practices': practices,
              'slot': slot, 'observation_version': version,
              'hold': hold, 'hold_reason': open_items.AI_WAIT if clean and not both else None, 'generator': independent_generator(config)}
