@@ -1,17 +1,8 @@
 import { evidence } from './evidence'
 import type { EvidenceId, EvidenceSource } from './evidence'
-import publishing from './publishing.json'
-import { site } from '../lib/site-data'
 import weeklyReadings from './weekly-readings.json'
 import { sentenceSegments } from '../lib/phrase-text'
 import { akashiAiLab, currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
-
-// 動画に先行して公開した想定例。公式の新着で公開を確認した動画だけを出典に加える。
-const faxVideo = publishing.sources.youtube === site.profile.profiles.find(profile => profile.id === 'youtube')?.url
-  ? publishing.youtube.find(post => post.title.trim() === 'FAXの注文をAIで読み取り、発注と連絡に使うには'
-    && Date.parse(post.publishedAt) >= Date.parse('2026-12-30T00:00:00+09:00')
-    && Date.parse(post.publishedAt) <= Date.now())
-  : undefined
 
 const baseArticles: Article[] = [
   {
@@ -77,11 +68,7 @@ const baseArticles: Article[] = [
         relatedArticles: ['review-an-ai-workflow'],
       },
     ],
-    references: ['note-adoption-scope-20261225'],
-    sources: faxVideo ? [{
-      id: 'youtube-fax-order', label: 'YouTube｜' + faxVideo.title, originalTitle: faxVideo.title,
-      url: faxVideo.url, publishedAt: faxVideo.publishedAt,
-    }] : [],
+    references: ['youtube-fax-order', 'note-adoption-scope-20261225'],
     relatedLinks: [
       { href: '/services/ai-adoption/', label: '今のExcelを使って転記を見直すAI導入・業務改善支援' },
       { href: '/articles/ai-business-efficiency-examples/', label: 'ほかの業務でのAI活用例を見る' },
