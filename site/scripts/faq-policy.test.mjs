@@ -28,10 +28,12 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   const later = { ...video, id: 'test-later', url: video.url.replace(/&t=\d+s$/, '&t=260s') }
   const untimed = { ...video, id: 'test-start', url: video.url.split('&t=')[0] }
   const start = { ...video, id: 'test-zero', url: untimed.url + '&t=0s' }
+  const sharedNote = { ...note, id: 'test-share', url: note.url + '?from=share#section' }
   const sections = published.sections.map((section, i) => ({
-    ...section, sourceIds: [note.id, video.id, untimed.id, start.id, ...(i ? [later.id] : [])],
+    ...section, paragraphs: [...section.paragraphs, `note「[[source:${sharedNote.id}]]」を参照。`],
+    sourceIds: [note.id, video.id, untimed.id, start.id, ...(i ? [later.id] : [])],
   }))
-  readings.push({ ...published, sections, sources: [...published.sources, later, untimed, start], slug: newSlug, target: null, title: '検証専用の新規記事' })
+  readings.push({ ...published, sections, sources: [...published.sources, later, untimed, start, sharedNote], slug: newSlug, target: null, title: '検証専用の新規記事' })
   await writeFile(dataPath, JSON.stringify(readings))
   // テスト用の新分野を一時ビルドだけに加え、一覧への二重登録を不要にする。
   const faqPath = join(fixture, 'src/data/faq.ts')
@@ -80,6 +82,7 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   const originals = DomUtils.findOne(node => node.attribs?.['aria-labelledby'] === 'article-originals', doc.children)
   const originalUrls = DomUtils.findAll(node => node.name === 'a', originals.children).map(node => node.attribs.href)
   assert.ok(originalUrls.includes(note.url))
+  assert.equal(DomUtils.findAll(node => node.name === 'a' && node.attribs.href.startsWith(note.url), doc.children).length, 1)
   assert.equal(originalUrls.length, 2)
   assert.ok(originalUrls.every(url => !new URL(url).searchParams.has('t')))
   assert.match(existing, /data-faq-id=/)
@@ -274,12 +277,16 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
           for (const source of DomUtils.findAll(el => el.name === 'a' && el.attribs['data-source-id'], copy.children)) {
             assert.ok(inArticle.has(source.attribs.href), `${path}: FAQの出典 ${source.attribs.href}`)
           }
-          for (const item of [copy, node]) {
-            const references = DomUtils.findOne(el => el.attribs?.class === 'reference-body', item.children)
+          const withoutReferences = item => {
+            const clone = item.cloneNode(true)
+            const references = DomUtils.findOne(el => el.attribs?.class === 'reference-body', clone.children)
             if (references) DomUtils.removeElement(references)
+            return faqText(clone, 'faq-body')
           }
+          assert.equal(withoutReferences(node), withoutReferences(copy), node.attribs.id)
+        } else {
+          assert.equal(faqText(node, 'faq-body'), faqText(copy, 'faq-body'), node.attribs.id)
         }
-        assert.equal(faqText(node, 'faq-body'), faqText(copy, 'faq-body'), node.attribs.id)
       }
     }
     const links = DomUtils.findAll(node => node.name === 'a' && !!node.attribs.href, document.children)
@@ -288,7 +295,7 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
       assert.ok(articleEntity, `${path}: 記事の構造化データ`)
       // 本文・記事末尾・FAQを通して同じnote記事へは一度だけ案内する。
       const noteLinks = links.map(link => link.attribs.href).filter(url => url.startsWith('https://note.com/') && url.includes('/n/'))
-      assert.equal(new Set(noteLinks).size, noteLinks.length, `${path}: noteへのリンクの重複`)
+      assert.equal(new Set(noteLinks.map(url => new URL(url).pathname)).size, noteLinks.length, `${path}: noteへのリンクの重複`)
       const citations = articleEntity.citation
       assert.ok(Array.isArray(citations) && citations.length, `${path}: 出典`)
       assert.equal(new Set(citations).size, citations.length, `${path}: 出典の重複`)

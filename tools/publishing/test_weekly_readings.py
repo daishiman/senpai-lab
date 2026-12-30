@@ -61,6 +61,22 @@ class WeeklyReadingTest(unittest.TestCase):
             self.assertFalse(sources)
             self.assertEqual(len(missing), 1)
 
+    def test_repeated_note_and_timed_video_keep_each_sections_evidence(self):
+        work = self.draft['sections'][0]
+        other_quote = '利用者がすぐに判断できるか仕事の途中で確認します'
+        self.source['text'] = '2:20 ' + self.source['text'] + '\n4:20 ' + other_quote
+        note = {'key': 'note:/author/n/n123456789abc', 'medium': 'note', 'title': '実際の作業の進め方',
+                'url': 'https://note.com/author/n/n123456789abc', 'text': '実際の仕事で条件を確認して試してから改善します'}
+        proof = {'key': note['key'], 'quote': note['text']}
+        work['evidence'].append(proof)
+        self.draft['sections'].append({**work, 'title': '実務で確かめること', 'evidence': [
+            {'key': self.source['key'], 'quote': other_quote}, proof]})
+        record = weekly.validate_draft(self.draft, [self.source, note], self.context, date(2026, 12, 21), date(2026, 12, 19))
+        urls = {item['id']: item['url'] for item in record['sources']}
+        self.assertEqual(len(urls), 3)
+        for part, seconds in zip(record['sections'], (140, 260)):
+            self.assertEqual([urls[key] for key in part['sourceIds']], [self.source['url'] + f'&t={seconds}s', note['url']])
+
     def test_timestamp_and_three_reviewer_gate(self):
         self.source['text'] = '1:251 分 25 秒' + self.source['text']
         record = self.validate()

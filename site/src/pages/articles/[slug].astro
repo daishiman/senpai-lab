@@ -11,9 +11,9 @@ import OutlineLayout from '../../components/OutlineLayout.astro'
 import PhraseText from '../../components/PhraseText.astro'
 import PublishingEntries from '../../components/PublishingEntries.astro'
 import ServiceFlow from '../../components/ServiceFlow.astro'
-import { articleLink, articlePath, articles, articleSummary, sectionSources, sectionInlineSources } from '../../data/articles'
+import { articleLink, articlePath, articles, articleSummary, inlineSourcePattern, sectionSources, sectionInlineSources } from '../../data/articles'
 import { nextReadings } from '../../data/content-journey'
-import { articleEvidenceLabel, resolveEvidenceSources } from '../../data/evidence'
+import { articleEvidenceLabel, evidenceTitle, resolveEvidenceSources } from '../../data/evidence'
 import { currentChallenge, hyogoAiEntity, workPath, works } from '../../data/works'
 import { faqHash } from '../../lib/faq-anchor'
 import { getFaqGroup } from '../../data/faq'
@@ -41,26 +41,40 @@ if (article.faq && !question) throw new Error(`記事に関連するFAQが見つ
 const faq = getFaqGroup(articlePath(article.slug))
 // 週次記事は元のnoteと動画を末尾にまとめる。動画は開始時刻ごとに本文のリンクを残す。
 const videoStart = (id: string) => `https://www.youtube.com/watch?v=${id}`
-const linkedSources = new Set<string>()
-function showSource(url: string) {
-  if (linkedSources.has(url)) return false
-  linkedSources.add(url)
-  if (!article.showOriginals) return true
-  const video = youtubeVideo(url)
-  return video ? Boolean(video.timestamp) : !url.startsWith('https://note.com/')
+function sourceUrl(url: string) {
+  // noteの共有用パラメータ、動画の0秒指定は別の出典に数えない。
+  const note = url.match(/^https:\/\/note\.com\/[^/]+\/n\/[a-zA-Z0-9]+(?=[/?#]|$)/)
+  if (note) return note[0]
+  const video = article.showOriginals && youtubeVideo(url)
+  return video && !video.timestamp ? videoStart(video.id) : url
 }
 
-const sectionEvidence = article.sections.map(section => {
+const linkedMedia = new Set<string>()
+function includeLink(url: string) {
+  const video = youtubeVideo(url)
+  if (!video && !url.startsWith('https://note.com/')) return true
+  const key = sourceUrl(url)
+  if (linkedMedia.has(key)) return false
+  linkedMedia.add(key)
+  return !article.showOriginals || Boolean(video?.timestamp)
+}
+
+const sectionEvidence = displaySections.map(({ section, index }) => {
   const inline = sectionInlineSources(article, section)
-  for (const source of inline) linkedSources.add(source.url)
+  const paragraphs = section.paragraphs.map(text => text.replace(inlineSourcePattern, (marker, id) => {
+    const source = inline.find(item => item.id === id)!
+    return includeLink(source.url) ? marker : evidenceTitle(source)
+  }))
+  const inlineUrls = new Set(inline.map(source => source.url))
   const all = resolveEvidenceSources(section.references, [...sectionSources(article, section), ...inline])
-  const remaining = all.filter(source => showSource(source.url))
+  const remaining = all.filter(source => !inlineUrls.has(source.url) && includeLink(source.url))
     .map(source => ({ ...source, label: articleEvidenceLabel(source) }))
-  return { inline, all, remaining }
+  return { section, index, inline, paragraphs, all, remaining }
 })
 const contextualSources = sectionEvidence.flatMap(section => section.all)
+const contextualUrls = new Set(contextualSources.map(source => source.url))
 const additionalSources = resolveEvidenceSources(article.references, article.sources)
-  .filter(source => showSource(source.url))
+  .filter(source => !contextualUrls.has(source.url) && includeLink(source.url))
   .map(source => ({ ...source, label: articleEvidenceLabel(source) }))
 const citations = resolveEvidenceSources(article.references, [...(article.sources ?? []), ...contextualSources])
 // 同じ動画の異なる再生位置は、末尾の一覧では1本にまとめる。
@@ -69,18 +83,14 @@ const originals = (article.showOriginals ? citations : []).map(source => {
   return {
     channel: video ? 'youtube' as const : source.url.startsWith('https://note.com/') ? 'note' as const : undefined,
     title: source.originalTitle ?? source.label.split('｜').slice(1).join('｜'),
-    url: video ? videoStart(video.id) : source.url,
+    url: video ? videoStart(video.id) : sourceUrl(source.url),
     publishedAt: source.publishedAt,
   }
 })
 const originalGroups = (['youtube', 'note'] as const).map(channel => ({
   channel, posts: [...new Map(originals.filter(post => post.channel === channel).map(post => [post.url, post])).values()],
 })).filter(group => group.posts.length > 0)
-// 再生位置が0秒の出典も、読者が開く動画の先頭URLと構造化データを一致させる。
-const citationUrls = citations.map(source => {
-  const video = article.showOriginals && youtubeVideo(source.url)
-  return youtubeExternalLink(video && !video.timestamp ? videoStart(video.id) : source.url)
-})
+const citationUrls = citations.map(source => youtubeExternalLink(sourceUrl(source.url)))
 const contextualLinks = new Set(article.sections.flatMap(section => (section.relatedArticles ?? []).map(articlePath)))
 const next = nextReadings(article)
 const nextPaths = new Set(next.map(item => articlePath(item.slug)))
@@ -139,10 +149,10 @@ const entity = {
     </header>
     </Fragment>
     <div class="content-column reading-body">
-      {displaySections.map(({ section, index }) => (
+      {sectionEvidence.map(({ section, index, paragraphs, inline, remaining }) => (
         <section aria-labelledby={`article-section-${index + 1}`} data-interest-section={`article_part_${index + 1}`}>
           <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>
-          {section.paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph} sources={sectionEvidence[index].inline} /></p>)}
+          {paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph} sources={inline} /></p>)}
           {index === 0 && workPhoto && <ActivityPhoto photo={workPhoto} />}
           {section.table && (
             <table class="reading-table" role="table">
@@ -153,7 +163,7 @@ const entity = {
           )}
           {section.points && <ul class="reading-points">{section.points.map(point => <li><PhraseText text={point} /></li>)}</ul>}
           {section.flow && <ServiceFlow steps={section.flow} label={section.title} />}
-          {sectionEvidence[index].remaining.length > 0 && <EvidenceLinks sources={sectionEvidence[index].remaining} compact officialTitles />}
+          {remaining.length > 0 && <EvidenceLinks sources={remaining} compact officialTitles />}
           {relatedOf(section).length > 0 && <ul class="reading-related">
             {relatedOf(section).map(link => <li><SiteLink class="text-link" href={link.href} data-journey="related-reading"><PhraseText text={link.label} /> <span aria-hidden="true">→</span></SiteLink></li>)}
           </ul>}
@@ -167,7 +177,7 @@ const entity = {
         <h2 id="article-originals">この記事のもとになった動画・note</h2>
         {originalGroups.map(group => <PublishingEntries {...group} />)}
       </section>}
-      {faq && <FaqSection group={faq} {linkedSources} title="よくある質問" />}
+      {faq && <FaqSection group={faq} includeSource={includeLink} title="よくある質問" />}
       <section class="reading-consultation" aria-labelledby="article-consultation">
         <h2 id="article-consultation">自分の場合を相談してみる</h2>
         {serviceLinks.length ? <>
