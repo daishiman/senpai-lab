@@ -41,6 +41,17 @@ test('施策・稼働状況・改善記録の同じ根拠に確認ボタンと�
   assert.doesNotMatch(improvements,/class="review-panel"/);
 });
 
+test('最新の対応結果を先に示し、一部対応だった時点の根拠を履歴に残す', () => {
+  const input = structuredClone(snapshotV2);
+  const rec = input.insights.recommendations[1];
+  input.insights.operator_actions = [
+    {recommendation_id:rec.id, recorded_at:'2026-12-27T07:00:00+09:00', title:'点検の途中', status:'partial'},
+    {recommendation_id:rec.id, recorded_at:'2026-12-30T07:00:00+09:00', title:'本番を確認', status:'completed'},
+  ];
+  const card = actionCardOf(page(input, 'actions'), rec.id);
+  assert.match(card, /対応済み[\s\S]*本番を確認[\s\S]*<details[^>]*><summary>以前の対応記録[^<]*<\/summary>[\s\S]*一部対応[\s\S]*点検の途中/);
+});
+
 test('対象外・旧版・再発前の未確認を現行施策に結び付けず、元の確認待ちに残す', () => {
   const input = structuredClone(snapshotV2);
   const rec = {...input.insights.recommendations[1], review_revision:'current'};
