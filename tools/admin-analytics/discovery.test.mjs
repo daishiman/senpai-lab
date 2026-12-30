@@ -438,6 +438,24 @@ test('検索地点と語の先頭の地域を分け、兵庫県と兵庫をま�
   assert.match(html.slice(next), /兵庫県 AI 自動化[\s\S]*?兵庫 AI 自動化[\s\S]*?その他の検索語[\s\S]*?日報 記録 明石/);
 });
 
+test('過去の順位を重点語と照合し、地域の違う語と記録のない語に順位を付けない', () => {
+  const input = full();
+  input.scopes.queries.watch = ['明石 AI 業務自動化', '兵庫 AI 業務自動化', '明石 競合AI', '兵庫 競合AI']
+    .map(term => ({ term, path: '/' }));
+  input.insights.aio.cycle.current_results = [
+    boardRow('google', { observed: 4, found: [{ text: '明石 ai 業務自動化', rank: 1 }, { text: '明石 AI 議事録 自動化', rank: 2 }],
+      absent: ['兵庫 転記ミス 防止', '明石 ChatGPT 研修'] }),
+    boardRow('bing', { observed: 1, absent: ['兵庫 競合AI'] }),
+  ];
+  const html = part(page(input, 'search'), 'search-last');
+  assert.doesNotMatch(html, /議事録|転記ミス|ChatGPT 研修/);
+  assert.match(html, /href="#search-region-1">兵庫<[^]*?id="search-region-1"><h4>兵庫/);
+  assert.match(html, /明石（2語）[\s\S]*?表示あり 1語・確認した範囲で表示なし 0語・未確認 1語/);
+  assert.match(html, /明石 AI 業務自動化[^]*?1位[^]*?未確認/);
+  assert.match(html, /兵庫（2語）[^]*?表示あり 0語・確認した範囲で表示なし 1語・未確認 1語/);
+  assert.match(html, /兵庫 AI 業務自動化[^]*?未確認[^]*?未確認[^]*?兵庫 競合AI[^]*?未確認[^]*?表示なし/);
+});
+
 test('次の確認は日本時間の時刻で示し、確認中と当日の回の後を区別する', () => {
   const cycle = { date: '2026-12-27', review_hours: [11], runs: [] };
   assert.deepEqual(['10:59', '11:00'].map(time => nextReview(cycle, Date.parse(`2026-12-27T${time}:00+09:00`))), ['今日 11:00', '明日 11:00']);

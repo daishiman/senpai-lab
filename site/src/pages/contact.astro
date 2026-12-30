@@ -1,4 +1,5 @@
 ---
+import BriefIntake from '../components/BriefIntake.astro'
 import SiteLink from '../components/SiteLink.astro'
 import FormConsultationLink from '../components/FormConsultationLink.astro'
 import FaqSection from '../components/FaqSection.astro'
@@ -53,6 +54,10 @@ const outline = [
             </div>
             <FormConsultationLink interest="contact_form" />
           </div>
+        )}
+        <p class="brief-jump"><SiteLink class="text-link" href="/ai-cost/">日報の作成から共有まで、手順を選んで試算・相談する →</SiteLink></p>
+        {site.preview && (
+          <BriefIntake />
         )}
         <p class="subtle">ご連絡いただいた内容は、相談への返信、日程調整、支援内容や見積もりのご案内などに使います。<br />返信文の下書きにAIを利用する場合があります。<br /><SiteLink href="/privacy/">プライバシーポリシー</SiteLink>・<SiteLink href="/ai-policy/">AI活用方針</SiteLink></p>
         {!formUrl && <p class="subtle"><PhraseText text={"相談窓口の公開準備中です。"} /></p>}
@@ -109,6 +114,17 @@ const outline = [
     </div>
   </OutlineLayout>
 </Base>
+<script>
+  const brief = document.querySelector<HTMLDetailsElement>('#brief')
+  function showBrief() {
+    if (location.hash === '#brief' && brief) {
+      brief.open = true
+      brief.scrollIntoView({block:'start'})
+    }
+  }
+  showBrief()
+  window.addEventListener('hashchange',showBrief)
+</script>
 
 <style>
   .contact-quick { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; margin: .8rem 0 0; padding-inline-start: 1.2em; font-size: var(--type-small); }

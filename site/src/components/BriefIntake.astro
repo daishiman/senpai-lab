@@ -1,0 +1,16 @@
+<details class="brief-intake" id="brief">
+  <summary>短縮版の相談フォームを試す（送信なし）</summary>
+  <p>初回のお問い合わせ案です。名前・返信先・相談内容の3つだけで始めます。ここでの入力は送信・保存されません。</p>
+  <label>お名前<input type="text" autocomplete="off" placeholder="例　山田 太郎" /></label>
+  <label>返信先のメールアドレス<input type="email" autocomplete="off" placeholder="例　taro@example.jp" /></label>
+  <label>どんなことにお困りですか？<textarea rows="5" autocomplete="off" placeholder="例　日報の内容を集計表に入れ直しています。確認を人に残して、転記を省きたいです。"></textarea></label>
+  <p class="hint">今使っているAIや日程は、初回の返信後に必要に応じて伺います。</p>
+</details>
+
+<style>
+  .brief-intake {margin-block:1.3rem;padding:1rem;border:1px solid var(--border);border-radius:.75rem;background:var(--surface);scroll-margin-block-start:8rem}
+  .brief-intake summary {color:var(--accent);font-weight:650;cursor:pointer}
+  .brief-intake label {display:block;margin:1rem 0;font-weight:600}
+  .brief-intake :is(input,textarea) {display:block;width:100%;color:var(--text);font:inherit;font-weight:400; margin-block:.35rem; padding:.55rem; border:1px solid var(--muted); border-radius:.45rem;background:var(--surface)}
+  .brief-intake p {font-size:.93rem;margin-top:.7rem}
+</style>

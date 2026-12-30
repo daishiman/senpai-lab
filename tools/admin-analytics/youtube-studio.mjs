@@ -1,5 +1,7 @@
 import { recordingRules } from './youtube-rules.mjs';
 
+import { taskMinutes, comparePeriod } from '../../site/src/lib/ai-estimate.mjs';
+
 // Admin and the portable HTML use the same renderer. Keep private drafts out of the bundle.
 export const studioScript = String.raw`(function youtubeStudio() {
   const root=document.getElementById('studioYt');
@@ -109,7 +111,9 @@ export const studioScript = String.raw`(function youtubeStudio() {
     if (!reply.ok) throw new Error('管理用データを保存・読込できませんでした。');
     return reply.json();
   }
-  const math=(jobs,bef,aft,extra,days)=>((bef-aft)*jobs-extra)*days/20;
+  const taskMinutes=${taskMinutes.toString()};
+  const comparePeriod=${comparePeriod.toString()};
+  const math=(jobs,bef,aft,extra,days)=>taskMinutes(jobs,bef,aft,extra)*days/20;
   const labelTime=n=>n<30?'30分未満':n<=60?'30〜60分':'60分超';
   const signed=n=>n<0?fmt(-n)+'分増':fmt(n)+'分減';
   const measuredMinutes=m=>(m.before-m.after-m.extra)/m.workdays;
@@ -206,18 +210,14 @@ export const studioScript = String.raw`(function youtubeStudio() {
   function companyNet(n) {
     const groups=[0,1,2].map(i=>({
       count:n['people'+i],
-      save:n['jobsA'+i]*n['diffA'+i]+n['jobsB'+i]*n['diffB'+i]-n['cost'+i],
+      save:taskMinutes(n['jobsA'+i],n['diffA'+i],0,n['cost'+i])+taskMinutes(n['jobsB'+i],n['diffB'+i],0,0),
     }));
     const total=groups.reduce((a,g)=>a+g.count,0);
     if(!n.all||!n.working||!n.fee)return '全従業員、勤務日数、支援月額の入力を確認してください。';
     if(total!==n.all)return '内訳は'+total+'人、従業員は'+n.all+'人。兼務、未利用者、数え漏れを確認してから判定します。';
     if(groups.some(g=>g.count===0||g.save>480))return '3区分の件数と人数を確認してください。1人の実働を重ねていないかも確認します。';
     const hours=groups.reduce((v,g)=>v+g.count*g.save,0)*n.working/60;
-    const cost=(n.fee+n.tools)*6+n.setup;
-    const monthlyHoursGoal=n.months&&n.hour&&n.part?cost/(n.hour*n.part/100*n.months):null;
-    const timeGain=hours*n.months;
-    const value=Math.max(0,timeGain)*n.hour*n.part/100;
-    const diff=value-cost;
+    const {cost,monthlyHoursGoal,value,diff}=comparePeriod(hours,n.hour,n.part,n.months,n.fee,n.tools,n.setup);
     const low=Math.min(...groups.map(g=>g.save));
     const high=Math.max(...groups.map(g=>g.save));
     const label=n.all<50||n.all>100?'人数が想定範囲外':low<30?'30分に届かない区分あり':high>60?'60分を超える区分あり。重複を確認':diff<0?'6か月では費用を回収できません':'試算上は条件内。全員の実測と金額の確認が必要です';

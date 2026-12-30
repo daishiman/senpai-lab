@@ -12,6 +12,7 @@ const links: NavItem[] = [
   {
     url: '/services/', label: 'サービス', children: [
       ...servicesInDisplayOrder.map(service => ({ url: servicePath(service.slug), label: service.title, description: service.concern })),
+      { url: '/ai-cost/', label: '時間と費用を試算する', description: '日報や集計など、業務ごとの短縮時間とAI利用料を比較' },
     ],
   },
   {

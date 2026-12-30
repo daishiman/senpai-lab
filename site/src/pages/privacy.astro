@@ -7,6 +7,7 @@ import { analyticsId, site } from '../lib/site-data'
 const { formUrl } = site.contact
 const links = [
   { href: '#information', label: '事業者と取り扱う情報' },
+  { href: '#estimate', label: '業務時間と費用の試算' },
   { href: '#purpose', label: '利用目的' },
   { href: '#external-services', label: '相談窓口と外部サービス' },
   { href: '#storage', label: '安全管理と保管' },
@@ -21,6 +22,12 @@ const links = [
     <h2><PhraseText text="事業者と取り扱う情報" /></h2>
     <p>事業者名は{site.brand}、代表者は{site.profile.name.replace(/\s/g, '')}（{site.profile.reading}）です。<br />事業者の住所は<SiteLink href="#privacy-contact">個人情報に関するお問い合わせ</SiteLink>からご請求いただければ、遅滞なくお知らせします。</p>
     <p><PhraseText text="相談窓口では、氏名・所属・役職・返信先、会社のウェブサイト、相談内容、AIの利用状況、希望する支援、面談日時や面談場所、当サイトを知った経路（任意）などを取り扱います。ご依頼を受けた場合は、契約、請求、支援の実施に必要な情報も取り扱います。" /></p>
+  </section>
+  <section id="estimate">
+    <h2>業務時間と費用の試算</h2>
+    <p>試算はお使いのブラウザーで行います。公開サイトでは、試算の入力内容と結果を当サイトのデータベースに保存しません。</p>
+    <p>「この内容でGoogleフォームを開く」を選ぶと、「その他」に記入した内容を含め、画面で確認した相談内容がURLの一部としてGoogleに渡ります。費用の共有は任意です。回答はフォームの最後に送信した時点で受け付けます。</p>
+    {site.preview && <p>ローカル試算版で保存を選ぶと、業務の順序、手間のかかる工程、困りごと、自由記入欄、時給などの数値、試算結果、算式の版、日時、試算番号をこのパソコンに保存します。業務の組み合わせや困りごとの傾向を集計し、支援内容の見直しに使います。相談記録とは別に管理し、保存から90日を過ぎた記録は次の保存時に削除します。</p>}
   </section>
   <section id="purpose">
     <h2><PhraseText text={"利用目的"} /></h2>

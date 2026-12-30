@@ -124,24 +124,27 @@ function regionalRanks(entries, sources, columns, title) {
     return `${shown}/${checked.length}語（${Math.round(shown / checked.length * 100)}%）`;
   })]);
   const comparison = dataTable(['検索語の地域', ...columns], totals, { caption: '地域別に公式サイトが表示された検索語の割合', text: [1, 2, 3] });
-  const groups = regions.map(([region, terms]) => {
+  const links = regions.map(([region], index) => `<a href="#search-region-${index}">${escape(region)}</a>`).join('　');
+  const groups = regions.map(([region, terms], index) => {
     const best = entry => Math.min(...Object.values(entry).filter(finite), Object.values(entry).includes(true) ? 999 : 1000);
     const ordered = terms.sort(([, a], [, b]) => best(a) - best(b));
     const status = value => value === undefined ? '未確認' : value === false ? '表示なし' : value === true ? '表示あり（順位不明）' : `${value}位`;
     const rows = ordered.map(([term, results]) => [term, ...sources.map((_, index) => status(results[index]))]);
     const hits = terms.filter(([, values]) => Object.values(values).some(value => value !== false)).length;
-    return `<section class="region-terms"><h4>${escape(region)}（${number(terms.length)}語）</h4>
-      <p>いずれかで表示あり ${number(hits)}語・確認した範囲で表示なし ${number(terms.length - hits)}語</p>
+    const unknown = terms.filter(([, values]) => !Object.keys(values).length).length;
+    return `<section class="region-terms" id="search-region-${index}"><h4>${escape(region)}（${number(terms.length)}語）</h4>
+      <p>いずれかで表示あり ${number(hits)}語・確認した範囲で表示なし ${number(terms.length - hits - unknown)}語${unknown ? '・未確認 ' + number(unknown) + '語' : ''}</p>
       ${dataTable(['検索語', ...columns], rows, { caption: region + 'の検索語と掲載順位', text: [1, 2, 3], stacked: true })}</section>`;
   });
   return `<h3>${escape(title)}</h3>
     <p class="muted">地域は検索語の先頭から判定します。「兵庫県」は「兵庫」に含めます。列の地名は検索した場所です。</p>
     <p>表示された語数 ÷ 確認できた語数。確認できなかった語を分母から外しています。実際に自社が表示された回数はSearch Consoleで確認できます。</p>
-    ${comparison}<p class="muted">「表示なし」はその時の調査範囲で公式サイトが出なかった場合、「未確認」はその語の調査記録を取得できなかった場合です。</p>${groups.join('')}`;
+    ${comparison}<p class="muted">「表示なし」はその時の調査範囲で公式サイトが出なかった場合、「未確認」はその語の調査記録を取得できなかった場合です。</p>
+    ${regions.length > 1 ? `<nav aria-label="地域別の順位表">${links}</nav>` : ''}${groups.join('')}`;
 }
 
 // 画面検索を止めた時点の順位と、AIへの質問の結果。
-export function resultTable(cycle, groups, { title, item, labels = {}, regional = false }) {
+export function resultTable(cycle, groups, { title, item, labels = {}, regional = false, watch = [] }) {
   const rows = pick(cycle, groups).filter(row => row.observed > 0);
   if (!rows.length) return '';
   const texts = new Map();
@@ -150,7 +153,16 @@ export function resultTable(cycle, groups, { title, item, labels = {}, regional 
     for (const text of list(row.absent)) texts.set(text, { ...texts.get(text), [index]: false });
   });
   const columns = rows.map(row => labels[row.group] ?? providerName(row.group));
-  if (regional) return regionalRanks([...texts], rows, columns, title);
+  if (regional) {
+    // 旧集計には重点語一覧がない。過去の順位は、地域名と空白を含めて同じ語だけに対応させる。
+    const key = term => term.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+    const current = new Map(list(watch).map(({ term }) => [key(term), term]));
+    if (!current.size) return regionalRanks([...texts], rows, columns, title);
+    const history = new Map([...texts].map(([text, results]) => [key(text), results]));
+    const entries = [...current].map(([id, term]) => [term, history.get(id) ?? {}]);
+    return '<p class="muted">上の集計は当時の全検索語が対象です。以下は現在の重点語に対応する当時の記録です。</p>' +
+      regionalRanks(entries, rows, columns, title);
+  }
   const cell = value => value === undefined ? '未確認' : value === false ? 'なし' : value === true ? 'あり' : `${value}位`;
   const hits = entry => Object.values(entry).filter(value => value !== false);
   const best = entry => Math.min(...hits(entry).map(value => finite(value) ? value : 999));

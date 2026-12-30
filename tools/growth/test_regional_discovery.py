@@ -19,6 +19,15 @@ class RegionalTest(unittest.TestCase):
                     for region in reg.REGIONS]
         self.assertTrue(all(group == compared[0] for group in compared))
         self.assertEqual(len({sum(row.get('area') == place for row in watch) for place in reg.REGIONS}), 1)
+        for topic in ('競合ai', '業務自動化'):
+            self.assertIn(topic, terms)
+            self.assertIn('明石 ' + topic, terms)
+            self.assertIn('兵庫 ' + topic, terms)
+        for term in terms:
+            self.assertRegex(term, r'ai|業務自動化$')
+            self.assertNotRegex(term, r'ツール連携|議事録|議事メモ|会議録|chatgpt|copilot|excel|転記ミス|見積書')
+        self.assertEqual(reg.match_terms(watch, {'競合 ＡＩ', '明石競合AI', '兵庫県 業務 自動化'}),
+                         {'競合 ai': '競合ai', '明石競合ai': '明石 競合ai', '兵庫県 業務 自動化': '兵庫 業務自動化'})
         self.assertIn('明石市 ai 業務自動化', terms)
         self.assertIn('神戸市 ai 業務自動化', terms)
         self.assertEqual(len({prompt['question'] for prompt in prompts}), len(prompts))
@@ -37,12 +46,12 @@ class RegionalTest(unittest.TestCase):
 
     def test_same_daily_topics_and_answer_pages(self):
         watch, prompts = reg.comparison_catalog()
-        self.assertEqual(len({row['id'] for row in prompts}), 350)
-        self.assertEqual(len(watch), 384)
+        self.assertEqual(len({row['id'] for row in prompts}), 265)
+        self.assertEqual(len(watch), 293)
         indexed = {item['term']:item for item in watch}
         for region in reg.REGIONS:
-            self.assertEqual(sum(item.get('area') == region for item in watch), 75)
-            for topic in ('AI 導入支援', 'AI 業務効率化', 'AI 無料相談', 'AI 社内研修', 'AI ツール連携', 'AI 日報 自動化'):
+            self.assertEqual(sum(item.get('area') == region for item in watch), 58)
+            for topic in ('AI 導入支援', 'AI 業務効率化', 'AI 無料相談', 'AI 社内研修', 'AI 業務自動化', 'AI 日報 自動化'):
                 term = region + ' ' + topic
                 target = next(row for row in prompts if row['region'] == region and row['topic'] == topic)
                 self.assertEqual(indexed[term]['path'], target['path'])
