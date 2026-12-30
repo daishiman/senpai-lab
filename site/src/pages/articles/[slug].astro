@@ -88,6 +88,10 @@ const originals = (article.showOriginals ? citations : []).map(source => {
     publishedAt: source.publishedAt,
   }
 })
+// 節から時刻指定で案内した動画も、記事末尾では先頭から開ける。FAQに同じ先頭リンクを重ねない。
+for (const post of originals) {
+  if (post.channel) linkedMedia.add(post.url)
+}
 const originalGroups = (['youtube', 'note'] as const).map(channel => ({
   channel, posts: [...new Map(originals.filter(post => post.channel === channel).map(post => [post.url, post])).values()],
 })).filter(group => group.posts.length > 0)

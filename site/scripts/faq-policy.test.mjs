@@ -42,9 +42,10 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
     { ...video, id: 'faq-only-untimed', url: 'https://www.youtube.com/watch?v=abc123def45' },
     { ...video, id: 'faq-only-zero', url: 'https://www.youtube.com/watch?v=abc123def46&t=0s' },
   ]
+  const sameVideo = [untimed, start]
   const newPage = '/fixture-support/'
   await writeFile(faqPath, await readFile(faqPath, 'utf8') + `
-    faqGroups['/articles/${published.slug}/'].questions[0].sources.push(...${JSON.stringify(faqOnly)})
+    faqGroups['/articles/${published.slug}/'].questions[0].sources.push(...${JSON.stringify([...faqOnly, ...sameVideo])})
     faqGroups['${newPage}'] = {
       id: 'fixture-group', title: '新しい分野の質問',
       questions: [{ id: 'fixture-request', question: '追加機能の利用方法は？', answer: '設定から選びます。', references: [] }],
@@ -92,6 +93,8 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   assert.equal(originalUrls.length, 2)
   assert.ok(originalUrls.every(url => !new URL(url).searchParams.has('t')))
   const publishedDoc = parseDocument(existing)
+  const videoUrls = DomUtils.findAll(el => el.name === 'a' && el.attribs.href.includes(new URL(video.url).searchParams.get('v')), publishedDoc.children)
+  assert.deepEqual(videoUrls.map(link => new URL(link.attribs.href).searchParams.get('t')), ['140s', null])
   for (const source of faqOnly) {
     const faqLink = DomUtils.findOne(el => el.attribs?.['data-source-id'] === source.id, publishedDoc.children)
     assert.ok(faqLink, `FAQだけが参照する出典を保持: ${source.id}`)
@@ -284,9 +287,13 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
         assert.equal(faqText(node, 'question-text'), faqText(copy, 'question-text'), node.attribs.id)
         // 記事側では本文にある出典を再掲しない。質問・回答・関連リンクは一覧の原本と照合する。
         if (path.startsWith('articles/')) {
-          const inArticle = new Set(DomUtils.findAll(el => el.name === 'a', document.children).map(el => el.attribs.href))
+          // 時刻なしと0秒は同じ先頭リンク。
+          const destination = href => href.startsWith('https://youtu.be/') ? href.replace(/&t=0s?$/, '') : href
+          const inArticle = new Set(DomUtils.findAll(el => el.name === 'a' && !!el.attribs.href, document.children)
+            .map(el => destination(el.attribs.href)))
           for (const source of DomUtils.findAll(el => el.name === 'a' && el.attribs['data-source-id'], copy.children)) {
-            assert.ok(inArticle.has(source.attribs.href), `${path}: FAQの出典 ${source.attribs.href}`)
+            const href = source.attribs.href
+            assert.ok(inArticle.has(destination(href)), `${path}: FAQの出典 ${href}`)
           }
           const withoutReferences = item => {
             const clone = item.cloneNode(true)
