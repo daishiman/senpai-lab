@@ -1,6 +1,7 @@
 import { evidence } from './evidence'
 import type { EvidenceId, EvidenceSource } from './evidence'
 import weeklyReadings from './weekly-readings.json'
+import { manualPageUpdates } from './search-intents.json'
 import { sentenceSegments } from '../lib/phrase-text'
 import { akashiAiLab, currentChallenge, hyogoAiLabel, hyogoAiPath } from './works'
 
@@ -83,6 +84,7 @@ const baseArticles: Article[] = [
     title: '企業のAI業務効率化・自動化の具体例｜事務・営業・経理・建設業',
     description: '明石・兵庫県の企業でAI業務効率化を検討する方へ。企業の議事録作成支援、運送会社の配車表データ化、自社のSNS発信の実践を紹介します。部門別の業務自動化の想定例では、見積書やメールの下書きをAIに任せ、担当者が金額や宛先を確認する流れを説明します。',
     coreMessage: '仕事の入力から確認・共有・次の作業までをつなぎ、使った結果や修正理由を蓄積して業務全体を改善する。',
+    publishedOn: '2026-12-20',
     sections: [
       {
         title: '企業での支援事例｜議事録作成と配車表の見直し',
@@ -232,6 +234,7 @@ const baseArticles: Article[] = [
     service: 'training',
     title: '親子でAIゲームづくり｜明石の子ども向けAI勉強会で学んだこと',
     description: '2026年10月17日、明石のAI勉強会で子どもと保護者の方が一つのゲームを作りました。AIに思いを伝え、実際に遊びながら改善する体験について紹介します。',
+    publishedOn: '2026-12-20',
     sections: [
       {
         title: '親子でAIに触れるゲームづくりの勉強会',
@@ -283,6 +286,7 @@ const baseArticles: Article[] = [
     title: '明石でAI活用を相談したいとき｜勉強会・法人研修・業務改善の選び方',
     description: '明石で生成AIを学びたい方、会社の業務効率化やAI導入を考えている方へ。明石での勉強会・交流会の開催と、仕事の相談を伺った経験から、目的に合う学び方・相談方法を紹介します。',
     coreMessage: 'AIを学ぶ場、社員が実務で質問する研修、会社の業務改善・自動化から、今の課題に合う進み方を選ぶ。',
+    publishedOn: '2026-12-20',
     sections: [
       {
         title: 'AIについて気軽に質問できる場を探している方へ',
@@ -336,6 +340,7 @@ const baseArticles: Article[] = [
     title: '法人向けAI研修｜社員の担当業務・利用経験に合わせた質問形式',
     description: 'グループでのAI研修を、一人ひとりの質問や仕事の悩みに応じる形式へ見直した理由と、研修中の進め方を実践経験から紹介します。',
     coreMessage: '社員が自分の仕事でAIを活用できるよう、実際の業務を進めながら、その人が直面する疑問を一緒に解決する。',
+    publishedOn: '2026-12-19',
     sections: [
       {
         title: '同じ内容を一緒に学ぶ研修で感じた課題',
@@ -389,6 +394,7 @@ const baseArticles: Article[] = [
     service: 'workflows',
     title: '複数のAIで同じことを調べても結果が違うとき、どう確かめるか',
     description: '自社のウェブサイトを題材に、Claude Code、Codex、Grokの検索結果を比較した実践から、仕事でAIの調査を確認する方法を紹介します。',
+    publishedOn: '2026-12-19',
     sections: [
       {
         title: '同じ質問で、別々のAIに調査を頼んでみる',
@@ -426,6 +432,7 @@ const baseArticles: Article[] = [
     topic: `地域活動・${hyogoAiLabel}`,
     title: `${hyogoAiLabel}を立ち上げ、AIの疑問を相談できる場を育てたい`,
     description: `明石でAI交流会を主催する${hyogoAiLabel}。立ち上げた理由、初回の交流会で得た気づき、兵庫でこれから育てたい学びの場について。`,
+    publishedOn: '2026-12-19',
     sections: [
       {
         title: 'AIを学べる仲間がいたから、仕事につながった',
@@ -469,6 +476,7 @@ const baseArticles: Article[] = [
     title: '企業のAI導入・業務効率化の相談｜最初に何を依頼するか',
     description: '明石・神戸などで会社のAI導入支援を検討している方へ。実際に事業者を訪ねて仕事の流れを伺った経験から、相談する業務と支援先を選ぶ際の確認事項を紹介します。',
     coreMessage: '普段の仕事の流れから負担の原因を見つけ、自社の課題に合う改善方法を実際に試して選ぶ。',
+    publishedOn: '2026-12-19',
     sections: [
       {
         title: '担当者と一日の流れをたどる',
@@ -519,6 +527,7 @@ const baseArticles: Article[] = [
     service: 'workflows',
     title: 'AI業務自動化の始め方｜試作品で使えるか確かめる方法',
     description: '実際の担当者が仕事で使える状態を、小さな試作品で確かめます。会議終了から議事録の共有、予定登録、次の仕事の確認までを想定例に、自動化を始めるための基準を考えます。',
+    publishedOn: '2026-12-19',
     sections: [
       {
         title: '試作品を見ながら仕上がりを話す',
@@ -569,6 +578,7 @@ const baseArticles: Article[] = [
     title: 'AI議事録の自動化｜Google Meetからメール・予定・タスク登録まで',
     description: 'Google Meetの文字起こしからAIで議事録を作り、関係者へのメール送信や予定・タスク登録を自動化する想定例です。自身の試行も踏まえ、担当者が送信前に確認する内容や、未完了の仕事だけを通知するために必要な条件を紹介します。',
     coreMessage: '会議の記録を作り、確認された決定事項を担当者の次の仕事へつなぎ、実行結果まで確かめられる仕組みを整える。',
+    publishedOn: '2026-12-19',
     sections: [
       {
         title: 'AIワークフローで会議終了から次の仕事へつなぐ',
@@ -626,6 +636,7 @@ const baseArticles: Article[] = [
     title: '業務で使うAIの精度を上げる方法｜プロンプト・ナレッジ・検証',
     description: '生成AIの回答に誤りや抜けがある、毎回仕上がりが違う。業務でAIの精度を上げるために、目的、参照資料、AIへの指示、評価基準、実務での検証と改善をどう整えるかを紹介します。',
     coreMessage: '仕事で使える結果の基準を決め、利用結果と判断理由を残しながら、AIへの指示や参照資料を改善する。',
+    publishedOn: '2026-12-19',
     sections: [
       {
         title: 'AIの精度を上げるには、仕事で使える結果の基準を決める',
@@ -756,6 +767,13 @@ const relatedFaqs: Record<string, string> = {
   'weekly-workflows-2026-12-21': 'skills-harness-plugins',
 }
 
+// 本番の配信で確認した公開日（日本時間）。編集期間の末日・原稿の作成日とは分けて記録する。
+const weeklyPublicationDates: Record<string, string> = {
+  'weekly-workflows-2026-12-21': '2026-12-19',
+  'weekly-ai-adoption-2026-12-27': '2026-12-30',
+  'weekly-training-2026-12-30': '2026-12-30',
+}
+
 export const articles = [...baseArticles]
 if (!articles.some(article => article.slug === currentChallenge.articleSlug)) {
   throw new Error('Hyogo AIの紹介記事が見つかりません。')
@@ -773,8 +791,19 @@ for (const reading of weeklyReadings as WeeklyReading[]) {
     articles.unshift({
       slug: reading.slug, title: reading.title, description: reading.description,
       coreMessage: reading.coreMessage, topic: reading.topic, service: reading.service, draftedOn: reading.draftedOn,
+      publishedOn: weeklyPublicationDates[reading.slug],
       sections: reading.sections, references: [], sources: reading.sources, showOriginals: true, faq,
     })
+  }
+}
+
+// サイトマップと同じ、公開したページの変更記録を使う。
+for (const article of articles) {
+  if (!article.publishedOn) continue
+  for (const change of manualPageUpdates) {
+    if (change.path === articlePath(article.slug) && change.date > (article.updatedOn ?? article.publishedOn)) {
+      article.updatedOn = change.date
+    }
   }
 }
 

@@ -150,7 +150,7 @@ const entity = {
         <SiteLink href="#article-section-2" data-interest-link="article_toc"><span>社員が実務でAIを使いたい</span><strong>法人向けAI研修 ↓</strong></SiteLink>
         <SiteLink href="#article-section-3" data-interest-link="article_toc"><span>会社の業務を見直したい</span><strong>業務改善・AI導入 ↓</strong></SiteLink>
       </nav>}
-      <ArticleDates draftedOn={article.draftedOn} publishedOn={article.publishedOn} updatedOn={article.updatedOn} revisedOn={article.revisedOn} />
+      <ArticleDates primary {...article} />
     </header>
     </Fragment>
     <div class="content-column reading-body">
@@ -200,7 +200,15 @@ const entity = {
       {next.length > 0 && <section aria-labelledby="next-reading">
         <h2 id="next-reading">次に読む</h2>
         <ul class="next-readings">
-          {next.map((item, index) => <li><SiteLink href={articlePath(item.slug)} data-interest-link={`related_reading_${index + 1}`} data-journey="related-reading"><h3><PhraseText text={item.title} /></h3><p><PhraseText text={articleSummary(item)} /></p></SiteLink></li>)}
+          {next.map((item, index) => (
+            <li>
+              <SiteLink href={articlePath(item.slug)} data-interest-link={`related_reading_${index + 1}`} data-journey="related-reading">
+                <h3><PhraseText text={item.title} /></h3>
+                <p><PhraseText text={articleSummary(item)} /></p>
+                <ArticleDates {...item} />
+              </SiteLink>
+            </li>
+          ))}
         </ul>
       </section>}
       {(question || relatedWork || otherLinks.length > 0) && <section aria-labelledby="article-next">
