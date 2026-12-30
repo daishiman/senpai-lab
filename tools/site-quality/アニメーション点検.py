@@ -568,8 +568,10 @@ def check_navigation(page, origin, touch=False):
         trigger.focus()
         page.keyboard.press('Enter')
     expect(panel).to_be_visible()
-    assert panel.locator('a').count() == 3
-    assert panel.locator('a[href="/services/"]').count() == 0
+    assert sorted(panel.locator('a').evaluate_all("links => links.map(link => link.getAttribute('href'))")) == [
+        '/ai-cost/', '/services/ai-adoption/', '/services/training/', '/services/workflows/',
+    ]
+    expect(panel.locator('a[href="/ai-cost/"]')).to_be_visible()
     assert page.locator('.site-header').bounding_box()['height'] == header_height
     bounds = panel.bounding_box()
     assert bounds['x'] >= 0 and bounds['x'] + bounds['width'] <= page.viewport_size['width']

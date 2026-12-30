@@ -27,7 +27,7 @@
 .estimator .task-title { flex:1; min-width:0; display:flex; gap:.4rem; align-items:center; text-align:left; padding:0 .25rem; line-height:1.45 }
 .estimator .task-title::after {content:''; width:.42rem;height:.42rem;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-top:-.25rem}
 .estimator .task-title[aria-expanded=true]::after {transform:rotate(225deg);margin-top:.18rem}
-.estimator .row-head :is([data-move],.remove) {font-size:1.18rem; min-width:2rem; padding:0; border-radius:4px}
+.estimator .row-head :is([data-move],.remove) {font-size:1.18rem; min-width:44px; padding:0; border-radius:4px}
 .estimator .row-head :disabled {opacity:.28;cursor:default}
 .estimator .row-head button:enabled:hover {background:var(--surface-alt)}
 .estimator .job-options {display:grid;gap:.7rem;background:var(--surface-alt);padding:.85rem;border-radius:.5rem}
@@ -105,7 +105,6 @@
 }
 @media(max-width:530px){
   .estimator .job .row-head {gap:0}
-  .estimator .row-head :is([data-move],.remove) {min-width:1.8rem}
   .estimator :is(.presets,.examples) button {padding:.42rem .6rem}
   .estimator .job .task-title {font-size:.91rem}
   .estimator .step-time label {font-size:.88rem}
@@ -137,7 +136,7 @@
 .estimator .answer-space :is(.caption,.hint) {font-size:.88rem}
 .estimator .answer-space .stat { padding-block:.45rem }
 
-.estimator #live-threshold details, .estimator #figures details {border:0; padding:0; background:transparent; margin-top:.45rem}
+.estimator #live-threshold details, .estimator #figures details {padding:.4rem .7rem; margin-top:.45rem}
 .estimator #live-threshold summary,.estimator #figures summary {font-size:.94rem}
 .estimator .job .task-title {background:transparent}
 .estimator select[name=plan] {font-size:.95rem}

@@ -1,4 +1,5 @@
 ---
+import PhraseText from '../components/PhraseText.astro'
 import BriefIntake from '../components/BriefIntake.astro'
 import OutlineLayout from '../components/OutlineLayout.astro'
 import Base from '../layouts/Base.astro'
@@ -24,8 +25,8 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
     <div slot="intro" class="estimate-intro">
       <p class="eyebrow">業務改善の費用対効果</p>
       <h1>{title}</h1>
-      <p>日報を書く、内容を確認する、表に転記する、担当者に渡す。いつもの順番に並べると、仕事全体で月に何時間空くかが分かります。</p>
-      <p class="subtle">30人で働く場合の仮の例です。自社の件数や利用料に合わせて変更できます。</p>
+      <p><PhraseText text="日報を書く、内容を確認する、表に転記する、担当者に渡す。いつもの順番に並べると、仕事全体で月に何時間空くかが分かります。" /></p>
+      <p class="subtle"><PhraseText text="30人で働く場合の仮の例です。自社の件数や利用料に合わせて変更できます。" /></p>
     </div>
     <div class="content-column estimator" id="estimator">
     <noscript>試算にはJavaScriptを有効にしてください。30人が月20日、1人1日60分の日報作業を15分にできると、月450時間が空く計算です。</noscript>
@@ -43,17 +44,17 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
               <option value="normal" selected>新規案件（標準）</option>
               <option value="complex">個別仕様・外注先が複数ある</option>
             </select></label>
-            <p class="hint">2人が30分ずつ打ち合わせたら、合計60分で数えます。仕入先の返事や決裁を待つ時間は除きます。</p>
+            <p class="hint"><PhraseText text="2人が30分ずつ打ち合わせたら、合計60分で数えます。仕入先の返事や決裁を待つ時間は除きます。" /></p>
             <details>
               <summary>手作業の内訳を見る</summary>
               <p id="quote-assumptions"></p>
               <div id="role-totals"></div>
 
-              <p class="hint">公開事例では金型で1件3時間、プラントで約40時間かかった例があります。規模や仕様が違うので、ここでは自社の実働時間に合わせてください。</p>
+              <p class="hint"><PhraseText text="公開事例では金型で1件3時間、プラントで約40時間かかった例があります。規模や仕様が違うので、ここでは自社の実働時間に合わせてください。" /></p>
               <p class="hint"><SiteLink class="text-link" href="https://www.kankeiren.or.jp/iot/pdf/iot23.pdf#page=1">関西経済連合会の金型事例 ↗</SiteLink>　<SiteLink class="text-link" href="https://dxjirei-miyazaki.com/wp-content/uploads/2025/04/R6_23_3%E6%AC%A1_T2_%E6%B8%85%E6%9C%AC%E9%89%84%E5%B7%A5%EF%BC%88%E6%A0%AA%EF%BC%89.pdf#page=1">宮崎県のプラント事例 ↗</SiteLink></p>
             </details>
           </div>
-          <p class="hint" id="example-note">日報の例です。今の仕事に合わせて手順や分数を変えてください。</p>
+          <p class="hint" id="example-note"><PhraseText text="日報の例です。今の仕事に合わせて手順や分数を変えてください。" /></p>
           <p class="hint" id="scope-note" hidden></p>
           <label>AIを使った後、人が作業する時間は？
             <select name="method" aria-describedby="manual-time-note method-note">
@@ -64,7 +65,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
               <option value="measured">試した前後の実測値を入れる</option>
             </select>
           </label>
-          <p class="hint" id="manual-time-note">数えるのは、入力・指示・確認・修正にかかる人の作業時間です。AIの処理中は別の仕事ができると考え、待ち時間を除きます。</p>
+          <p class="hint" id="manual-time-note"><PhraseText text="数えるのは、入力・指示・確認・修正にかかる人の作業時間です。AIの処理中は別の仕事ができると考え、待ち時間を除きます。" /></p>
           <p id="method-note" class="hint">初期例では、AI導入後の手作業を今の4分の1と仮定しています。</p>
           <button type="button" class="text-link" id="expand-steps" aria-expanded="false" aria-controls="step-inputs" hidden>工程ごとの分数を調整する</button>
           <div id="step-inputs">
@@ -101,7 +102,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
             </li>
           </template>
           <button class="text-link" type="button" id="add-job">＋ 次の手順を追加</button>
-          <p class="hint">分類だけでも試せます。「その他」で作業名を入力できます。最大10工程。回数は一連の作業で一度だけ数えます。</p>
+          <p class="hint"><PhraseText text="分類だけでも試せます。「その他」で作業名を入力できます。最大10工程。回数は一連の作業で一度だけ数えます。" /></p>
           </div>
           <div class="flow-overview">
             <strong>一連の流れ</strong>
@@ -156,18 +157,18 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
             <label hidden id="manual-fee">毎月の支援料<span class="box"><input type="number" inputmode="numeric" required disabled name="fee" min="0" max="100000000" />円</span></label>
 
 
-          <p class="hint">月額は料金表の下限を使った例です。自社で試す費用は「自社で進める」で比較できます。</p>
+          <p class="hint"><PhraseText text="月額は料金表の下限を使った例です。自社で試す費用は「自社で進める」で比較できます。" /></p>
         </fieldset>
         <p class="hint" id="half-note"></p>
         <details id="extended">
           <summary>最初にかかる費用（任意）</summary>
           <label>初期費用<span class="box"><input name="setup" type="number" min="0" max="100000000" value="0" inputmode="numeric" />円</span></label>
-          <p class="hint">半年分の試算に一度だけ加えます。決まっていなければ0円のままで進めます。</p>
+          <p class="hint"><PhraseText text="半年分の試算に一度だけ加えます。決まっていなければ0円のままで進めます。" /></p>
         </details>
         <div class="commit">
           <div id="local-only" hidden>
             <label class="toggle"><input type="checkbox" name="save" />入力した条件と結果をこのパソコンの管理画面に残す</label>
-            <p class="hint">保存は任意です。「その他」の記入内容、手順、困りごと、時給などの入力値と結果をこのパソコンに記録し、サービス改善のために集計します。<SiteLink href="/privacy/#estimate">保存期間と取り扱い</SiteLink></p>
+            <p class="hint"><PhraseText text="保存は任意です。「その他」の記入内容、手順、困りごと、時給などの入力値と結果をこのパソコンに記録し、サービス改善のために集計します。" /> <SiteLink href="/privacy/#estimate">保存期間と取り扱い</SiteLink></p>
           </div>
           <button type="submit" class="action" id="calculate" disabled>試算結果を見る <span aria-hidden="true">→</span></button>
           <div role="alert" id="issue"></div>
@@ -181,7 +182,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
           <p class="illustration"><span id="live-title"></span><strong id="live-time"></strong><span id="live-cost"></span></p>
           <div id="input-alert" aria-live="polite" aria-atomic="true" hidden></div>
           <div id="live-threshold"></div>
-          <p id="sample-note" class="hint">いまの数字での仮の試算です。AIを使った後の時間が分からなければ、割合を変えて比べてみてください。</p>
+          <p id="sample-note" class="hint"><PhraseText text="いまの数字での仮の試算です。AIを使った後の時間が分からなければ、割合を変えて比べてみてください。" /></p>
         </aside>
         <div id="result" hidden>
           <h2 tabindex="-1" id="result-title">試算結果</h2>
@@ -203,7 +204,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
             <p class="caption">「その他」の記入内容も含め、Googleフォームに引き継ぐ内容を確認してください。</p>
             <p id="contact-preview"></p>
             <label class="toggle"><input type="checkbox" name="costs"  />月額、初期費用、月と半年の差額も含める</label>
-            <p class="caption">時給・氏名・連絡先の入力欄は引き継ぎません。下のボタンを押すと、表示した内容がGoogleフォームのURLに入ります。回答はフォームの最後にご自身で送信します。</p>
+            <p class="caption"><PhraseText text="時給・氏名・連絡先の入力欄は引き継ぎません。下のボタンを押すと、表示した内容がGoogleフォームのURLに入ります。回答はフォームの最後にご自身で送信します。" /></p>
             <a class="action" id="consult-link" target="_blank" referrerpolicy="no-referrer" rel="noopener noreferrer">この内容でGoogleフォームを開く ↗</a>
             <p><SiteLink class="text-link" href="/contact/">初回相談の流れを見る →</SiteLink></p>
             {site.preview && <BriefIntake />}
@@ -213,18 +214,18 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
     </div>
     <section class="math-notes" aria-labelledby="how">
       <h2 id="how">試算の考え方</h2>
-      <p>初期例の件数・分数・利用料は仮定です。慣れた依頼と初めての案件を別々に計り、直近の作業に合わせて分数を変えてください。</p>
+      <p><PhraseText text="初期例の件数・分数・利用料は仮定です。慣れた依頼と初めての案件を別々に計り、直近の作業に合わせて分数を変えてください。" /></p>
       <details class="source-notes">
         <summary>会議と問い合わせの時間をどう見積もったか</summary>
-        <p>1時間の会議後に2時間以上かかった議事録作成が30〜60分になった例を参考にしました。ここでは音声の確認、決定事項の整理、担当者への連絡も数えています。</p>
-        <p>問い合わせは、内容の振り分け、資料探し、返信案、確認、引き継ぎまでを数えます。公開例の中には返信案だけで60〜90分を要した例もあり、商品の調査量で変わります。</p>
+        <p><PhraseText text="1時間の会議後に2時間以上かかった議事録作成が30〜60分になった例を参考にしました。ここでは音声の確認、決定事項の整理、担当者への連絡も数えています。" /></p>
+        <p><PhraseText text="問い合わせは、内容の振り分け、資料探し、返信案、確認、引き継ぎまでを数えます。公開例の中には返信案だけで60〜90分を要した例もあり、商品の調査量で変わります。" /></p>
         <p><SiteLink href="https://www.softbank.jp/business/case/202603/welpark">会議の事例（ウェルパーク） ↗</SiteLink>　<SiteLink href="https://warpbizai.com/case_studies/793">問い合わせの事例（JA全農ひろしま） ↗</SiteLink></p>
       </details>
 
-      <p>最初の2か月は準備期間です。半年の試算では、3か月目から4か月分の効果を数え、6か月分の月額と初期費用を差し引きます。</p>
-      <p>費用と釣り合う短縮時間は、月のAI利用料と支援料の合計を時給で割り、60を掛けて月の回数で割った値です。時間の価値と費用を比べる目安です。</p>
-      <p>1回分は各手順の分数の合計です。全体の月間件数は一度だけ掛けます。</p>
-      <p>短縮した時間を時給で換算し、同じ人が複数の手順で使うAIの利用料をまとめて一度だけ引きます。実際の支払いが減る金額は、残業や外注の減り方で変わります。</p>
+      <p><PhraseText text="最初の2か月は準備期間です。半年の試算では、3か月目から4か月分の効果を数え、6か月分の月額と初期費用を差し引きます。" /></p>
+      <p><PhraseText text="費用と釣り合う短縮時間は、月のAI利用料と支援料の合計を時給で割り、60を掛けて月の回数で割った値です。時間の価値と費用を比べる目安です。" /></p>
+      <p><PhraseText text="1回分は各手順の分数の合計です。全体の月間件数は一度だけ掛けます。" /></p>
+      <p><PhraseText text="短縮した時間を時給で換算し、同じ人が複数の手順で使うAIの利用料をまとめて一度だけ引きます。実際の支払いが減る金額は、残業や外注の減り方で変わります。" /></p>
       <SiteLink class="text-link" href="/faq/#faq-measure-first-trial">業務改善を試した結果は、何を見て判断しますか？</SiteLink>
     </section>
   </div>

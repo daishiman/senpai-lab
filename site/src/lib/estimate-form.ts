@@ -120,12 +120,12 @@ function preset(id: string) {
   expandSteps(id!=='quote')
   const scope = get('#scope-note')
   const examples:Record<string,string> = {
-    meeting:'1時間の会議後に、音声の文字起こし、議事録、原文照合、期限の抽出、担当割り当てまで行う例です。会議そのものの時間は除きます。',
-    request:'履歴と商品条件を調べて返信し、別の担当者に引き継ぐ例です。簡単な質問は、不要な工程を外してください。',
-    quote:'分数は案件1件にかかる全員の延べ時間です。月の件数はチーム全体で入力します。',
+    meeting:'1時間の会議後に、音声の文字起こし、議事録、原文照合、期限の抽出、担当割り当てまで行う例です。\n会議そのものの時間は除きます。',
+    request:'履歴と商品条件を調べて返信し、別の担当者に引き継ぐ例です。\n簡単な質問は、不要な工程を外してください。',
+    quote:'分数は案件1件にかかる全員の延べ時間です。\n月の件数はチーム全体で入力します。',
   }
   scope.hidden = !examples[id]
-  scope.textContent = examples[id] || ''
+  scope.innerText = examples[id] || ''
   const frequency = exampleFrequency[id as keyof typeof exampleFrequency] ?? {basis:'day',count:1}
   const monthly = frequency.basis === 'month'
   input('basis').value = frequency.basis
@@ -136,9 +136,9 @@ function preset(id: string) {
   toggleDetail(input('concern-detail'), false)
   focus.replaceChildren()
   method.value = flow ? sampleMethod : 'manual'
-  get('#example-note').textContent = flow
-    ? flow.name + 'の例です。作業名を押して、いつもの手順に合わせてください。'
-    : 'いつもの作業を順番に追加してください。現場作業では、記録や確認など実際に短くできる時間を入力してください。'
+  get('#example-note').innerText = flow
+    ? flow.name + 'の例です。\n作業名を押して、いつもの手順に合わせてください。'
+    : 'いつもの作業を順番に追加してください。\n現場作業では、記録や確認など実際に短くできる時間を入力してください。'
 }
 
 function updateExample() {
@@ -150,7 +150,7 @@ function updateExample() {
   const report = get('#role-totals')
   report.replaceChildren()
   if (cards.some(card=>card.querySelector('.step-time input:invalid'))) {
-    get('#example-note').textContent = 'すべての工程に作業時間を入力すると合計が表示されます。'
+    get('#example-note').innerText = 'すべての工程に作業時間を入力すると合計が表示されます。'
     return
   }
   const totals = new Map<string,number[]>()
@@ -174,9 +174,9 @@ function updateExample() {
     el.textContent = role + '　' + seconds(before) + ' → ' + seconds(next)
     if (comparable) report.append(el)
   }
-  get('#example-note').textContent = comparable ?
+  get('#example-note').innerText = comparable ?
     '見積もり1件の合計　' + perEstimate(total[0]) + ' → ' + perEstimate(total[1]) + '（延べ作業時間）' :
-    '短縮分だけを入力した工程があります。月の短縮時間をご確認ください。'
+    '短縮分だけを入力した工程があります。\n月の短縮時間をご確認ください。'
 }
 
 function updateJob(card: HTMLElement, index: number, length: number) {
@@ -264,14 +264,14 @@ function refresh() {
   const guide = get('#team-count-guide')
   guide.hidden = daily || !monthlyExample
   if (!guide.hidden) {
-    guide.textContent = '例では1人につき月' + monthlyExample + '件。人数に合わせて件数を更新します。全員分が分かる場合は、合計を直接入力してください。'
+    guide.innerText = '例では1人につき月' + monthlyExample + '件。\n人数に合わせて件数を更新します。\n全員分が分かる場合は、合計を直接入力してください。'
     if (input('people').validity.valid) input('count').value = String(number('people')*monthlyExample)
   }
   get('.count-label').textContent = daily ? '1人の1日の回数' : '全員の月間回数'
   const count = monthlyCount()
-  get('[data-volume]').textContent = daily ?
+  get('[data-volume]').innerText = daily ?
     fmt(number('count'))+'回 × '+fmt(number('people'))+'人 × '+fmt(number('days'))+'日 ＝ 月平均'+fmt(count)+'回' :
-    'チーム全体の件数を入力してください。人数と日数は掛けません。'
+    'チーム全体の件数を入力してください。\n人数と日数は掛けません。'
   const manual = input('subscription').value === 'custom'
   get('#manual-price').hidden = !manual
   input('price').disabled = !manual
@@ -283,7 +283,7 @@ function refresh() {
   subscribers.disabled = free || same.checked
   subscribers.max = input('people').value
   get('#manual-seats').hidden = subscribers.disabled
-  get('#seat-help').textContent = '月のAI利用料は合計' + yen(choose('subscription','price') * paidSeats()) + '。同じ契約で複数の手順を進めても、利用料は一度だけ数えます。'
+  get('#seat-help').innerText = '月のAI利用料は合計' + yen(choose('subscription','price') * paidSeats()) + '。\n同じ契約で複数の手順を進めても、利用料は一度だけ数えます。'
   const customFee = input('plan').value === 'custom'
   get('#manual-fee').hidden = !customFee
   input('fee').disabled = !customFee
@@ -316,11 +316,11 @@ function refresh() {
   })
   const duplicate = get('#repeat-note')
   duplicate.hidden = !repeated.size
-  duplicate.textContent = repeated.size ? '工程' + Array.from(repeated).sort((a,b)=>a-b).join('・') +
-    'の作業名が同じです。別々に行う分だけを数えてください。' : ''
+  duplicate.innerText = repeated.size ? '工程' + Array.from(repeated).sort((a,b)=>a-b).join('・') +
+    'の作業名が同じです。\n別々に行う分だけを数えてください。' : ''
   const result = !firstIssue && !form.querySelector('input:invalid') ? estimate(data) : null
-  get('#half-note').textContent = result ?
-    '3か月目から月' + time(result.minutes) + (result.minutes < 0 ? '増える' : '空く') + '想定です。半年の費用は初期費用込みで' + yen(result.effect!.cost) + 'です。' : ''
+  get('#half-note').innerText = result ?
+    '3か月目から月' + time(result.minutes) + (result.minutes < 0 ? '増える' : '空く') + '想定です。\n半年の費用は初期費用込みで' + yen(result.effect!.cost) + 'です。' : ''
   const known = data.jobs.every(job=>job.before!==null)
   const note = method.value==='measured' ? '各工程の導入前後に計った時間を入力してください。' :
     method.value==='manual' ? '各工程で人が作業する時間を入力してください。' :
@@ -330,12 +330,12 @@ function refresh() {
   if (get('#quote-settings').hidden) {
     const press = templates.find(btn=>btn.getAttribute('aria-pressed')==='true')?.dataset.preset
     if (press==='meeting' || press==='request') {
-      get('#example-note').textContent = (press==='meeting'?'会議後の実働':'問い合わせ1件の合計') +
+      get('#example-note').innerText = (press==='meeting'?'会議後の実働':'問い合わせ1件の合計') +
         (result && known ? '　'+seconds(result.oldMinutes/count)+' → '+seconds(result.newMinutes/count) : 'の例')
     }
   }
   get('#sample-note').textContent = method.value===sampleMethod ? '人が作業する時間が今の4分の1になる想定です。' : note
-  get('#sample-caption').textContent = data.people+'人で'+cards.length+'工程を月'+fmt(count)+'回。時給'+yen(data.wage)+'の想定です。'
+  get('#sample-caption').innerText = data.people+'人で'+cards.length+'工程を月'+fmt(count)+'回。\n時給'+yen(data.wage)+'の想定です。'
   get('#flow-time').textContent = result && known ?
     '月の作業時間　'+time(result.oldMinutes)+' → '+ time(result.newMinutes) : ''
   get('#live-title').closest('p')!.hidden = !result
@@ -556,6 +556,7 @@ function explainThreshold(data: Params, sum: Totals, output: HTMLElement) {
       ? '今の短縮幅なら、全員で月' + fmt(info.minCount) + '回から時間の価値が月額を上回ります。'
       : 'この人数と稼働日数では、回数を増やすだけでは月額を上回れません。'
   }
+  guide.innerText = (guide.textContent ?? '').replace(/。(?!$)/g, '。\n')
   output.append(guide)
   show('月の費用（AI利用料＋支援料）', yen(info.cost))
   show('時間の変化を時給換算した月の差額', difference(info.balance))
@@ -580,7 +581,7 @@ function explainThreshold(data: Params, sum: Totals, output: HTMLElement) {
   output = details.parentElement!
   const disclaimer = document.createElement('p')
   disclaimer.className='caption'
-  disclaimer.textContent='時間の変化を時給換算した概算です。実際の支出は、残業代や外注費がどれだけ変わったかで確認してください。'
+  disclaimer.innerText='時間の変化を時給換算した概算です。\n実際の支出は、残業代や外注費がどれだけ変わったかで確認してください。'
   output.append(disclaimer)
 }
 
@@ -895,8 +896,8 @@ form.addEventListener('submit', event => {
 const year = Number(new Intl.DateTimeFormat('en', {year:'numeric',timeZone:'Asia/Tokyo'}).format(new Date()))
 const calendar = workCalendar(year)
 input('days').defaultValue = String(calendar.average)
-get('#days-average').textContent = calendar.year + '年は土日と祝日・振替休日などを除いて年' + calendar.working +
-  '日。月平均を四捨五入した' + calendar.average + '日を初期値にしています。'
+get('#days-average').innerText = calendar.year + '年は土日と祝日・振替休日などを除いて年' + calendar.working +
+  '日。\n月平均を四捨五入した' + calendar.average + '日を初期値にしています。'
 
 form.noValidate = true
 const startWithQuote = new URLSearchParams(location.search).get('example') === 'quote'
