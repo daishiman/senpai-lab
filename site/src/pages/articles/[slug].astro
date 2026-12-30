@@ -39,33 +39,48 @@ const relatedPath = relatedService && servicePath(relatedService.slug)
 const question = relatedPath ? getFaqGroup(relatedPath)?.questions.find(item => item.id === article.faq) : undefined
 if (article.faq && !question) throw new Error(`記事に関連するFAQが見つかりません: ${article.slug}`)
 const faq = getFaqGroup(articlePath(article.slug))
+// 週次記事は元のnoteと動画を末尾にまとめる。動画は開始時刻ごとに本文のリンクを残す。
+const videoStart = (id: string) => `https://www.youtube.com/watch?v=${id}`
+const linkedSources = new Set<string>()
+function showSource(url: string) {
+  if (linkedSources.has(url)) return false
+  linkedSources.add(url)
+  if (!article.showOriginals) return true
+  const video = youtubeVideo(url)
+  return video ? Boolean(video.timestamp) : !url.startsWith('https://note.com/')
+}
+
 const sectionEvidence = article.sections.map(section => {
   const inline = sectionInlineSources(article, section)
-  const inlineUrls = new Set(inline.map(source => source.url))
+  for (const source of inline) linkedSources.add(source.url)
   const all = resolveEvidenceSources(section.references, [...sectionSources(article, section), ...inline])
-  const remaining = all.filter(source => !inlineUrls.has(source.url))
+  const remaining = all.filter(source => showSource(source.url))
     .map(source => ({ ...source, label: articleEvidenceLabel(source) }))
   return { inline, all, remaining }
 })
 const contextualSources = sectionEvidence.flatMap(section => section.all)
-const contextualUrls = new Set(contextualSources.map(source => source.url))
 const additionalSources = resolveEvidenceSources(article.references, article.sources)
-  .filter(source => !contextualUrls.has(source.url))
+  .filter(source => showSource(source.url))
   .map(source => ({ ...source, label: articleEvidenceLabel(source) }))
 const citations = resolveEvidenceSources(article.references, [...(article.sources ?? []), ...contextualSources])
-// 節の出典は該当箇所を示し、末尾では元の動画・noteを最初から見られるように1件ずつ並べる。
+// 同じ動画の異なる再生位置は、末尾の一覧では1本にまとめる。
 const originals = (article.showOriginals ? citations : []).map(source => {
   const video = youtubeVideo(source.url)
   return {
     channel: video ? 'youtube' as const : source.url.startsWith('https://note.com/') ? 'note' as const : undefined,
     title: source.originalTitle ?? source.label.split('｜').slice(1).join('｜'),
-    url: video ? `https://www.youtube.com/watch?v=${video.id}` : source.url,
+    url: video ? videoStart(video.id) : source.url,
     publishedAt: source.publishedAt,
   }
 })
 const originalGroups = (['youtube', 'note'] as const).map(channel => ({
   channel, posts: [...new Map(originals.filter(post => post.channel === channel).map(post => [post.url, post])).values()],
 })).filter(group => group.posts.length > 0)
+// 再生位置が0秒の出典も、読者が開く動画の先頭URLと構造化データを一致させる。
+const citationUrls = citations.map(source => {
+  const video = article.showOriginals && youtubeVideo(source.url)
+  return youtubeExternalLink(video && !video.timestamp ? videoStart(video.id) : source.url)
+})
 const contextualLinks = new Set(article.sections.flatMap(section => (section.relatedArticles ?? []).map(articlePath)))
 const next = nextReadings(article)
 const nextPaths = new Set(next.map(item => articlePath(item.slug)))
@@ -96,7 +111,7 @@ const entity = {
   publisher: { '@type': person['@type'], '@id': person['@id'], name: person.name, url: person.url },
   inLanguage: 'ja',
   image: workPhoto && canonicalUrl(workPhoto.src),
-  citation: [...new Set(citations.map(source => youtubeExternalLink(source.url)))],
+  citation: [...new Set(citationUrls)],
   about: article.slug === currentChallenge.articleSlug ? hyogoAiEntity :
     relatedPath && relatedService ? { '@type': 'Service', '@id': canonicalUrl(relatedPath), name: relatedService.title, url: canonicalUrl(relatedPath) } : undefined,
 }
@@ -152,7 +167,7 @@ const entity = {
         <h2 id="article-originals">この記事のもとになった動画・note</h2>
         {originalGroups.map(group => <PublishingEntries {...group} />)}
       </section>}
-      {faq && <FaqSection group={faq} title="よくある質問" />}
+      {faq && <FaqSection group={faq} {linkedSources} title="よくある質問" />}
       <section class="reading-consultation" aria-labelledby="article-consultation">
         <h2 id="article-consultation">自分の場合を相談してみる</h2>
         {serviceLinks.length ? <>

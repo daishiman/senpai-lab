@@ -112,10 +112,11 @@ export function sharedMinimumMonths(prices: ServicePrice[]) {
 }
 
 // 代表本人のアカウントだけを持つ。Peatixはグループ（団体）のページなので works.ts で管理する。
-export const personalProfileIds = ['youtube', 'note', 'x', 'facebook', 'threads', 'instagram', 'linkedin'] as const
+export const personalProfileIds = ['youtube', 'standfm', 'note', 'x', 'facebook', 'threads', 'instagram', 'linkedin'] as const
 export type PersonalProfileId = typeof personalProfileIds[number]
 const profileHosts: Record<PersonalProfileId, string[]> = {
   youtube: ['www.youtube.com'],
+  standfm: ['stand.fm'],
   note: ['note.com'],
   x: ['x.com'],
   facebook: ['www.facebook.com'],

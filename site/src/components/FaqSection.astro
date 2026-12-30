@@ -11,6 +11,7 @@ import { canonicalUrl } from '../lib/site-data'
 
 interface Props {
   group: FaqGroup
+  linkedSources?: ReadonlySet<string>
   title?: string
   directory?: boolean
   serviceLayout?: boolean
@@ -18,7 +19,7 @@ interface Props {
   showCount?: boolean
 }
 
-const { group, title = group.title, directory = false, serviceLayout = false, heading: Heading = 'h2', showCount = false } = Astro.props
+const { group, linkedSources, title = group.title, directory = false, serviceLayout = false, heading: Heading = 'h2', showCount = false } = Astro.props
 const canonical = canonicalUrl(Astro.url.pathname)
 // 一覧ページへの再掲を除き、実際の質問・回答と同じデータを機械可読にする。
 const original = group.questions.filter(entry => faqCatalog.get(entry.id)?.path === Astro.url.pathname)
@@ -48,7 +49,7 @@ const externalTitles = directory ? [] : [...new Set(group.questions.flatMap(entr
   <Heading id={group.id} class:list={{'service-section-title': serviceLayout}}><PhraseText text={title} />{showCount && <span class="faq-count">（{group.questions.length}件）</span>}</Heading>
   <div class:list={['questions', {'service-section-content': serviceLayout}]}>
     {group.questions.map(entry => {
-      const sources = resolveEvidenceSources(entry.references, entry.sources)
+      const sources = resolveEvidenceSources(entry.references, entry.sources).filter(source => !linkedSources?.has(source.url))
       const hasVideo = sources.some(source => youtubeVideo(source.url))
       const item = faqCatalog.get(entry.id)!
       const next = nextQuestions.get(entry.id)!

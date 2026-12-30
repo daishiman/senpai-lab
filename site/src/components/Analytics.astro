@@ -49,6 +49,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
     // SNSごとの正規ドメイン。www. やPeatixのグループなどのサブドメインも同じSNSとして数える。
     const publicationDomains = {
       youtube: ['youtube.com', 'youtu.be'],
+      standfm: ['stand.fm'],
       note: ['note.com'],
       x: ['x.com', 'twitter.com'],
       peatix: ['peatix.com'],

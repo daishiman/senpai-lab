@@ -767,6 +767,11 @@ def check_social_switch(page, origin):
     expect(dock_links.first).to_have_accessible_name('YouTubeのチャンネルを見る')
     destinations = lambda links: links.evaluate_all("items => items.map(link => link.href)")
     assert destinations(dock_links) == destinations(footer_links)
+    audio = dock_links.nth(1)
+    expect(audio).to_be_visible()
+    expect(audio).to_have_attribute('href', 'https://stand.fm/channels/6749722769bc2015d047a194')
+    expect(audio).to_have_accessible_name('stand.fmのチャンネルを聴く')
+    expect(audio.locator('svg path')).to_have_count(1)
     expect(dock_links.first).to_be_visible()
     width, height = page.viewport_size['width'], page.viewport_size['height']
     if width >= 1200 and height >= 600:
