@@ -905,14 +905,17 @@ function searchTechnologySection() {
 function operatorActionSection(items) {
   const states = {completed: ['good','対応済み'], partial: ['warning','一部対応'], waiting: ['neutral','観測・確認待ち'], failed: ['critical','失敗'], withdrawn: ['neutral','取り下げ']};
   const cards = list(items).filter(row => object(row) && Object.hasOwn(states, row.status)).map(row => `<article class="improvement"><p class="when">${badge(...states[row.status])} <small>${escape(row.recorded_at)}</small></p><h3>${escape(row.title)}</h3><dl class="facts action-facts">${[['対応内容','detail'],['理由','reason'],['検証結果','verification'],['次の対応','next_step']].filter(([,key]) => typeof row[key] === 'string' && row[key].trim()).map(([label,key]) => `<div><dt>${label}</dt><dd>${escape(row[key])}</dd></div>`).join('')}</dl></article>`);
-  return cards.length ? `<section><h2>実施した運用施策</h2><p class="muted">実際の取得・確認・修正・見送りの結果を、元の運用記録に基づいて表示します。</p>${cards.join('')}</section>` : '';
+  return cards.length ? `<section><h2>実施した運用施策</h2><p class="muted">各作業の記録時点の状態を新しい順に表示しています。</p>${cards.join('')}</section>` : '';
 }
 
 function operatorComments(items) {
   const latest = list(items).slice(0, 3);
   if (!latest.length) return '';
   const states = {completed: ['good','対応済み'], partial: ['warning','一部対応'], waiting: ['neutral','観測・確認待ち'], failed: ['critical','失敗'], withdrawn: ['neutral','取り下げ']};
-  return `<div class="action-records"><h4>対応記録</h4>${latest.map(row => `<div class="operator-comment"><p class="when">${badge(...(states[row.status] ?? ['neutral','記録あり']))}<small>${escape(observedAt(row.recorded_at))}</small></p><strong>${escape(row.title)}</strong><dl class="facts action-facts">${[['対応内容','detail'],['判断理由','reason'],['検証結果','verification'],['次の対応','next_step']].filter(([, key]) => row[key]).map(([label, key]) => `<div><dt>${label}</dt><dd>${prose(row[key])}</dd></div>`).join('')}</dl></div>`).join('')}</div>`;
+  const comment = row => `<div class="operator-comment"><p class="when">${badge(...(states[row.status] ?? ['neutral','記録あり']))}<small>${escape(observedAt(row.recorded_at))}</small></p><strong>${escape(row.title)}</strong><dl class="facts action-facts">${[['対応内容','detail'],['判断理由','reason'],['検証結果','verification'],['次の対応','next_step']].filter(([, key]) => row[key]).map(([label, key]) => `<div><dt>${label}</dt><dd>${prose(row[key])}</dd></div>`).join('')}</dl></div>`;
+  const [current, ...prior] = latest;
+  const previous = prior.length ? `<details class="more"><summary>以前の対応記録（記録時点の状態）</summary>${prior.map(comment).join('')}</details>` : '';
+  return `<div class="action-records"><h4>対応記録</h4>${comment(current)}${previous}</div>`;
 }
 
 function improvementSection(items, recommendations = [], reviewControl = () => '') {

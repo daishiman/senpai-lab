@@ -1144,6 +1144,23 @@ def latest_operator_action(actions, identifier):
     return max(records, key=lambda row: datetime.fromisoformat(row['recorded_at']), default=None)
 
 
+def wait_for_engagement_data(rows, actions, ga, day):
+    """冒頭の修正を検証済みなら、公開前を含む7日集計で同じ作業を再度求めない。"""
+    if not ga.get('end'):
+        return
+    for row in rows:
+        if not row['id'].startswith('engage-'):
+            continue
+        action = latest_operator_action(actions, row['id'])
+        if not action or action['status'] != 'completed' or not action.get('verification', '').strip():
+            continue
+        verified = datetime.fromisoformat(action['recorded_at']).astimezone(JST).date()
+        until = verified + timedelta(days=7)
+        if verified <= day and date.fromisoformat(ga['end']) < until:
+            row['waiting'] = {'until': until.isoformat(), 'reason': f'{verified}に冒頭の修正を確認しました。'}
+            row['how'] = '修正の翌日から7日分の閲覧を集計し、本文が20秒以上表示された回数と平均アクティブ時間を比べます。'
+
+
 def regional_reach_candidate(actions):
     """本人指定の検索地点別の課題を、最新の実測・判断記録から継続表示する。"""
     identifier = 'regional-search-reach'
@@ -1227,6 +1244,7 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                 collection_due(datetime.now(JST)), owner_weeks=owner_weeks)
     candidate_rows.extend(visitor_candidates(profile, configured))
     operator_actions = operator_action_history(history, limit=None)
+    wait_for_engagement_data(candidate_rows, operator_actions, analysis.get('scopes', {}).get('ga4', {}), day)
     if regional_reach := regional_reach_candidate(operator_actions):
         candidate_rows.append(regional_reach)
     if publication := daily_publication_candidate(operator_actions):

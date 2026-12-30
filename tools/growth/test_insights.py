@@ -820,6 +820,22 @@ class InsightsTest(unittest.TestCase):
         result = insights.improvement_history(self.history)
         self.assertEqual(result[0]['recommendation_id'], 'ctr-abc12345')
 
+    def test_verified_intro_waits_for_seven_full_days_of_new_data(self):
+        action = {'recommendation_id': 'engage-home', 'recorded_at': '2026-12-28T17:00:00Z',
+                  'status': 'completed', 'verification': '公開ページで対象と具体例を確認'}
+
+        def observe(records, end='2027-01-04'):
+            rows = [{'id': key, 'how': '冒頭を直す'} for key in ('engage-home', 'engage-blog', 'search')]
+            insights.wait_for_engagement_data(rows, records, {'end': end}, date(2027, 1, 6))
+            self.assertFalse(any('waiting' in row for row in rows[1:]))
+            return rows[0]
+
+        self.assertEqual(observe([action])['waiting']['until'], '2027-01-05')
+        self.assertNotIn('waiting', observe([action], '2027-01-05'))
+        self.assertNotIn('waiting', observe([{**action, 'verification': ' '}]))
+        newer = {**action, 'recorded_at': '2026-12-30T12:00:00+09:00', 'status': 'partial'}
+        self.assertNotIn('waiting', observe([newer, action]))
+
     def test_operator_action_history_exposes_only_valid_summary_fields(self):
         folder = self.history / 'operations'
         write(folder / 'action-2026-12-22.json', {'title':'測定確認','status':'completed','recorded_at':'2026-12-22T16:53:00+09:00',
