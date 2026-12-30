@@ -22,12 +22,30 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   const published = readings.find(reading => reading.slug === 'weekly-workflows-2026-12-21')
   assert.ok(published, '既存の公開済み記事を保持する')
   const newSlug = 'weekly-faq-policy-fixture'
-  readings.push({ ...published, slug: newSlug, target: null, title: '検証専用の新規記事' })
+  // 同じ出典を複数の節に使う。動画だけは別の開始位置も付けて残す。
+  const video = published.sources.find(source => source.url.includes('youtube.com/'))
+  const note = published.sources.find(source => source.url.startsWith('https://note.com/'))
+  const later = { ...video, id: 'test-later', url: video.url.replace(/&t=\d+s$/, '&t=260s') }
+  const untimed = { ...video, id: 'test-start', url: video.url.split('&t=')[0] }
+  const start = { ...video, id: 'test-zero', url: untimed.url + '&t=0s' }
+  const sharedNote = { ...note, id: 'test-share', url: note.url + '?from=share#section' }
+  const sections = published.sections.map((section, i) => ({
+    ...section, paragraphs: [...section.paragraphs, `note「[[source:${sharedNote.id}]]」を参照。`],
+    sourceIds: [note.id, video.id, untimed.id, start.id, ...(i ? [later.id] : [])],
+  }))
+  readings.push({ ...published, sections, sources: [...published.sources, later, untimed, start, sharedNote], slug: newSlug, target: null, title: '検証専用の新規記事' })
   await writeFile(dataPath, JSON.stringify(readings))
   // テスト用の新分野を一時ビルドだけに加え、一覧への二重登録を不要にする。
   const faqPath = join(fixture, 'src/data/faq.ts')
+  const faqOnly = [
+    { ...note, id: 'faq-only-note', url: 'https://note.com/author/n/n123456789abc' },
+    { ...video, id: 'faq-only-untimed', url: 'https://www.youtube.com/watch?v=abc123def45' },
+    { ...video, id: 'faq-only-zero', url: 'https://www.youtube.com/watch?v=abc123def46&t=0s' },
+  ]
+  const sameVideo = [untimed, start]
   const newPage = '/fixture-support/'
   await writeFile(faqPath, await readFile(faqPath, 'utf8') + `
+    faqGroups['/articles/${published.slug}/'].questions[0].sources.push(...${JSON.stringify([...faqOnly, ...sameVideo])})
     faqGroups['${newPage}'] = {
       id: 'fixture-group', title: '新しい分野の質問',
       questions: [{ id: 'fixture-request', question: '追加機能の利用方法は？', answer: '設定から選びます。', references: [] }],
@@ -62,6 +80,25 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   const article = slug => readFile(join(fixture, 'dist/articles', slug, 'index.html'), 'utf8')
   const existing = await article(published.slug)
   const added = await article(newSlug)
+  const doc = parseDocument(added)
+  const chapters = DomUtils.findAll(node => node.attribs?.['data-interest-section']?.startsWith('article_part_'), doc.children)
+  const positions = section => DomUtils.findAll(node => node.name === 'a' && node.attribs['data-source-id'], section.children)
+    .map(link => new URL(link.attribs.href).searchParams.get('t'))
+  assert.deepEqual(positions(chapters[0]), ['140s'])
+  assert.deepEqual(positions(chapters[1]), ['260s'])
+  const originals = DomUtils.findOne(node => node.attribs?.['aria-labelledby'] === 'article-originals', doc.children)
+  const originalUrls = DomUtils.findAll(node => node.name === 'a', originals.children).map(node => node.attribs.href)
+  assert.ok(originalUrls.includes(note.url))
+  assert.equal(DomUtils.findAll(node => node.name === 'a' && node.attribs.href.startsWith(note.url), doc.children).length, 1)
+  assert.equal(originalUrls.length, 2)
+  assert.ok(originalUrls.every(url => !new URL(url).searchParams.has('t')))
+  const publishedDoc = parseDocument(existing)
+  const videoUrls = DomUtils.findAll(el => el.name === 'a' && el.attribs.href.includes(new URL(video.url).searchParams.get('v')), publishedDoc.children)
+  assert.deepEqual(videoUrls.map(link => new URL(link.attribs.href).searchParams.get('t')), ['140s', null])
+  for (const source of faqOnly) {
+    const faqLink = DomUtils.findOne(el => el.attribs?.['data-source-id'] === source.id, publishedDoc.children)
+    assert.ok(faqLink, `FAQだけが参照する出典を保持: ${source.id}`)
+  }
   assert.match(existing, /data-faq-id=/)
   assert.match(existing, /"@type":"FAQPage"/)
   assert.match(existing, /#faq-skills-harness-plugins/)
@@ -248,13 +285,40 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
       const copy = originals.get(node.attribs.id)
       if (copy) {
         assert.equal(faqText(node, 'question-text'), faqText(copy, 'question-text'), node.attribs.id)
-        assert.equal(faqText(node, 'faq-body'), faqText(copy, 'faq-body'), node.attribs.id)
+        // 記事側では本文にある出典を再掲しない。質問・回答・関連リンクは一覧の原本と照合する。
+        if (path.startsWith('articles/')) {
+          // 時刻なしと0秒は同じ先頭リンク。
+          const destination = href => href.startsWith('https://youtu.be/') ? href.replace(/&t=0s?$/, '') : href
+          const inArticle = new Set(DomUtils.findAll(el => el.name === 'a' && !!el.attribs.href, document.children)
+            .map(el => destination(el.attribs.href)))
+          for (const source of DomUtils.findAll(el => el.name === 'a' && el.attribs['data-source-id'], copy.children)) {
+            const href = source.attribs.href
+            assert.ok(inArticle.has(destination(href)), `${path}: FAQの出典 ${href}`)
+          }
+          const answerText = item => {
+            const clone = item.cloneNode(true)
+            // 本文に移ったリンクと見出しだけを除き、出典についての補足文も比較する。
+            const box = DomUtils.findOne(el => el.attribs?.class === 'reference-body', clone.children)
+            if (box) {
+              for (const el of [...box.children]) {
+                if (el.name !== 'p' || el.attribs?.class === 'reference-label') DomUtils.removeElement(el)
+              }
+            }
+            return faqText(clone, 'faq-body')
+          }
+          assert.equal(answerText(node), answerText(copy), node.attribs.id)
+        } else {
+          assert.equal(faqText(node, 'faq-body'), faqText(copy, 'faq-body'), node.attribs.id)
+        }
       }
     }
     const links = DomUtils.findAll(node => node.name === 'a' && !!node.attribs.href, document.children)
     if (/^articles\/[^/]+\/index\.html$/.test(path)) {
       const articleEntity = entities.find(entity => entity['@type'] === 'Article')
       assert.ok(articleEntity, `${path}: 記事の構造化データ`)
+      // 本文・記事末尾・FAQを通して同じnote記事へは一度だけ案内する。
+      const noteLinks = links.map(link => link.attribs.href).filter(url => url.startsWith('https://note.com/') && url.includes('/n/'))
+      assert.equal(new Set(noteLinks.map(url => new URL(url).pathname)).size, noteLinks.length, `${path}: noteへのリンクの重複`)
       const citations = articleEntity.citation
       assert.ok(Array.isArray(citations) && citations.length, `${path}: 出典`)
       assert.equal(new Set(citations).size, citations.length, `${path}: 出典の重複`)

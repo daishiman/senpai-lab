@@ -17,11 +17,11 @@ const { entry, sources } = Astro.props
   <p><PhraseText text={entry.answer} /></p>
   {entry.points && <ul class="answer-points">{entry.points.map(item => <li><PhraseText text={item} /></li>)}</ul>}
   {entry.example && <p class="answer-example"><PhraseText text={entry.example} /></p>}
-  {sources.length > 0 && (
+  {(sources.length > 0 || entry.sourceContext) && (
     <div class="reference-body">
       <p class="reference-label">回答に関連する参考情報</p>
       {entry.sourceContext && <p><PhraseText text={entry.sourceContext} /></p>}
-      <EvidenceLinks sources={sources} />
+      {sources.length > 0 && <EvidenceLinks sources={sources} />}
     </div>
   )}
   {entry.relatedLinks?.map(link => <p class="faq-related"><SiteLink class="text-link" href={link.href}>{link.label} <span class="motion-arrow" aria-hidden="true">→</span></SiteLink></p>)}
