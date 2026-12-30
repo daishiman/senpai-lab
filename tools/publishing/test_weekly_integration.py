@@ -268,8 +268,12 @@ class WeeklyIntegrationTest(unittest.TestCase):
         self.assertEqual((report['start'], report['end']), ('2026-12-07', self.END))
         focus = report['priority_search_intents'][0]
         self.assertEqual(focus['entry'], '/services/workflows/')
-        self.assertIn('明石 AI 議事録 自動化', focus['queries'])
-        self.assertIn('明石で会議の議事録作成からタスク登録までAIで自動化したいです。相談できる事業者を教えてください。', focus['questions'])
+        for place in ('明石', '兵庫'):
+            self.assertIn(f'{place} AI 業務自動化', focus['queries'])
+            self.assertIn(f'{place} 業務自動化', focus['queries'])
+        self.assertIn('明石で会社の業務をAIで自動化したいです。開発や導入を依頼できる会社はありますか。', focus['questions'])
+        for field in ('queries', 'questions'):
+            self.assertFalse(any('議事録' in text for text in focus[field]))
         self.assertEqual([s['url'] for s in report['sources']], [self.VIDEO, self.NOTE])
         self.assertEqual(len(report['candidates']), 2)
         self.assertEqual(len(report['missing']), 1)

@@ -26,7 +26,7 @@ def comparison_catalog():
     topics = {}
     for key in identifiers:
         row = catalog[key]
-        term = row['検索語']
+        term = re.sub(r'(?i)\bai\b', 'AI', row['検索語'])
         watch.append({'term': term, 'path': row['照合先'], 'priority': key in goals})
         if match := PREFIX.match(term):
             topics.setdefault(normalized(match[2]), key)
@@ -67,8 +67,7 @@ def match_terms(watch, actual):
     exact = {normalized(row['term']) for row in watch}
     compact = {}
     for row in watch:
-        if row.get('area'):
-            compact.setdefault(normalized(row['term']).replace(' ', ''), row)
+        compact.setdefault(normalized(row['term']).replace(' ', ''), row)
     aliases = {}
     for key in sorted({normalized(query) for query in actual} - exact):
         short = key.replace(' ', '')

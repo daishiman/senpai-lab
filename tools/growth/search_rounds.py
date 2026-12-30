@@ -93,7 +93,9 @@ BUYER_WEB_IDS = (frozenset(f'S{i:03}' for i in range(99, 137)) | {'S041', 'S139'
                  frozenset(f'S{i:03}' for i in range(182, 192)) | FOCUSED_WEB_IDS) - REFERENCE_WEB_IDS
 TROUBLE_WEB_IDS = RANKING_GOALS['trouble']
 # 相談先を探す人の検索語。過去の回で、掲載されたかを集計する対象。
-IMPROVEMENT_WEB_IDS = BUYER_WEB_IDS | TROUBLE_WEB_IDS
+# 自動検索の停止後に重点語を入れ替えても、当時の改善対象の記録を保つ。
+ARCHIVED_WEB_IDS = frozenset(f'S{i:03}' for i in range(232, 254)) | {'S195', 'S225', 'S229', 'S230', 'S261', 'S269', 'S272'}
+IMPROVEMENT_WEB_IDS = BUYER_WEB_IDS | TROUBLE_WEB_IDS | ARCHIVED_WEB_IDS
 # 2026-12-24の本人の指示で決めた条件。Google検索・Google AIモード・Bingはログインなし、次の4媒体は仕事用Chromeのログイン状態で行う。
 SIGNED_IN_PROVIDERS = ('chatgpt-web', 'gemini-web', 'claude-web', 'grok-web')
 # Google AIモードをログインなしに変えた日。この日から、AIモードはログインした状態の過去の結果とは別に集計する。

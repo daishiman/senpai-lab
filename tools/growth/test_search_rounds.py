@@ -226,11 +226,11 @@ class SearchRoundsTest(unittest.TestCase):
             if invalid == 'unknown':
                 cluster['focus']['web'].append('S999')
             elif invalid == 'target':
-                cluster['relatedPaths'].remove('/services/ai-adoption/')
+                cluster['primaryPath'] = '/faq/'
             elif invalid == 'fixed':
                 cluster['focus']['web'].append('S190')
             elif invalid == 'duplicate':
-                source['clusters'][1]['focus']['web'].append('S190')
+                source['clusters'][1]['focus']['web'].append(cluster['focus']['web'][0])
             elif invalid == 'goal':
                 cluster['focus']['goal'] = ''
             elif invalid == 'purpose':
@@ -248,12 +248,13 @@ class SearchRoundsTest(unittest.TestCase):
         self.assertIn('S138', r.REFERENCE_WEB_IDS - r.BUYER_WEB_IDS)
         primary, *_ = r.editorial_intents()
         self.assertEqual(primary['entry'], '/services/workflows/')
-        self.assertIn(self.rows['Q305']['質問'], primary['questions'])
+        self.assertIn(self.rows['Q268']['質問'], primary['questions'])
+        self.assertNotIn(self.rows['Q305']['質問'], primary['questions'])
 
     def test_adoption_and_approval_have_distinct_landing_pages(self):
         expected = {'導入したツール 社員が使わない': '/services/ai-adoption/',
                     '問い合わせ 返信 自動化 承認': '/services/workflows/'}
-        actual = {self.web[key]['検索語']: self.web[key]['照合先'] for key in r.TROUBLE_WEB_IDS}
+        actual = {self.web[key]['検索語']: self.web[key]['照合先'] for key in r.web_catalog()}
         for query, path in expected.items():
             self.assertEqual(actual[query], path)
 
@@ -268,8 +269,8 @@ class SearchRoundsTest(unittest.TestCase):
                 self.assertRaises(ValueError, r.ranking_goals, self.history)
         self.assertEqual(r.RANKING_GOALS['web'], ('S135', 'S203', 'S254'))
         self.assertTrue(r.TROUBLE_WEB_IDS <= r.IMPROVEMENT_WEB_IDS)
-        # AIと書かずに困りごとだけを入力する会社が対象。
-        self.assertLessEqual(sum('AI' in self.web[identifier]['検索語'] for identifier in r.TROUBLE_WEB_IDS), 1)
+        self.assertEqual({self.web[key]['検索語'] for key in r.TROUBLE_WEB_IDS}, {'AI 使いこなせない 社員'})
+        self.assertTrue({'S232', 'S248', 'S250', 'S252', 'S253'} <= r.IMPROVEMENT_WEB_IDS)
 
     def test_candidate_position_needs_a_number_a_name_and_the_official_url(self):
         self.assertEqual(r.candidate_position('1. 別の会社\nhttps://other.example/\n2. **SenpAI Lab**\nhttps://senpai-lab.com/',ORIGIN),2)

@@ -207,6 +207,9 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
             </ul>
           </aside>
         )}
+        {service.prices?.[0]?.unit === 'month' && (
+          <p><SiteLink class="text-link" href="/ai-cost/">今の作業時間とAI利用料から、月の効果を試算する <span aria-hidden="true">→</span></SiteLink></p>
+        )}
         <div class="agreement-actions">
           <FormConsultationLink />
           <SiteLink class="text-link" href="/contact/#consultation-conditions">初回無料相談のご案内 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>

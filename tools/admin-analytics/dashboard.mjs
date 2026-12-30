@@ -812,7 +812,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
       { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '参考にしたページと自社のページを比べ、足りない情報を見つけます。', blocks: [topPagesSection(cycle.top_pages), rankingPagesSection(cycle.ranking_pages)] },
       { id: 'search-conditions', title: '終わっていない作業', lead: '次の確認へ引き継ぐ作業と、本人の操作が必要な作業です。', blocks: [openItemsSection(cycle)] },
       { id: 'search-ranking', title: '過去の自動検索の記録', lead: `${STOPPED}までの自動検索で、公式サイトが見えた位置の記録です。今後は増えません。`, blocks: [
-        lastResults(cycle, 'search-last', ['google', 'google-local', 'bing'], { title: '検索語ごとの掲載順位', item: '検索語', regional: true })] },
+        lastResults(cycle, 'search-last', ['google', 'google-local', 'bing'], { title: '検索語ごとの掲載順位', item: '検索語', regional: true, watch: scopes.queries?.watch })] },
     ],
     related: relatedPages('search', { aio, cases }),
   });

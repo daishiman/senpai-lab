@@ -16,7 +16,7 @@ from daily_top_pages import company
 ARCHIVE_WEB_IDS = rounds.IMPROVEMENT_WEB_IDS | rounds.REFERENCE_WEB_IDS | frozenset(f'S{i:03}' for i in range(147, 182))
 ARCHIVE_QUESTION_IDS = rounds.BUYER_QUESTION_IDS | {
     qid for cluster in rounds.PRIORITY_INTENTS for qid in cluster['focus']['ai']
-} | {'Q101', 'Q106', 'Q109', 'Q309', *(f'Q{i}' for i in range(289, 301))}
+} | {'Q101', 'Q106', 'Q109', 'Q305', 'Q309', *(f'Q{i}' for i in range(289, 301))}
 
 
 # 原本を削除する期間ではなく、次の判断に持ち込む日数。

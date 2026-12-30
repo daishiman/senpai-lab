@@ -124,9 +124,10 @@ export const ADMIN_PAGES = [
 
 const html = value => typeof value === 'string' ? value : '';
 
-function navigation(view, mobile = false, counts = {}) {
+function navigation(view, mobile = false, counts = {}, sections = ADMIN_PAGES) {
   return GROUPS.map(group => {
-    const pages = ADMIN_PAGES.filter(page => page.group === group);
+    const pages = sections.filter(page => page.group === group);
+    if (!pages.length) return ''
     const links = pages.map(page => {
       const currentAttr = page.id === view ? ' aria-current="page"' : '';
       return `<li><a href="/admin/analytics/?view=${page.id}"${currentAttr}>${escape(page.label)}${reviewBadge(counts[page.id])}</a></li>`;
@@ -136,17 +137,17 @@ function navigation(view, mobile = false, counts = {}) {
   }).join('');
 }
 
-export function renderAdminShell({ view, heading, description, updatedLabel, modeHtml, statusHtml, body, emailLogin = false, reviews = null } = {}) {
+export function renderAdminShell({ view, heading, description, updatedLabel, modeHtml, statusHtml, body, emailLogin = false, reviews = null, sections = ADMIN_PAGES } = {}) {
   const counts = reviews?.counts ?? {};
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-  const current = ADMIN_PAGES.find(page => page.id === view);
+  const current = sections.find(page => page.id === view);
   const title = escape(heading || current?.title || 'アクセス分析');
   const lead = escape(description || current?.description || '');
   const updated = updatedLabel ? `<p class="admin-updated">最終同期 ${escape(updatedLabel)}</p>` : '';
   const kicker = current ? `<p class="admin-kicker">${escape(current.group)}</p>` : '';
   // 「HPへ戻る」は見た目でブランドの隣（狭い画面）または直下（広い画面）にあるため、
   // フォーカスの順序もブランドの次、メニューの前に置く。
-  return `<div class="admin-shell"><a class="admin-skip" href="#admin-content">本文へ</a><aside class="admin-sidebar"><p class="admin-brand"><a href="/admin/analytics/?view=overview">${escape(site.brand)}</a><span>管理者画面</span></p><p class="admin-side-foot"><a href="/">HPへ戻る</a>${emailLogin ? '<br><a href="/admin/login/?logout=1">ログアウト</a>' : ''}</p><nav class="admin-nav-wide" aria-label="管理ページ">${navigation(view, false, counts)}</nav><details class="admin-mobile-menu"><summary>管理メニュー <span>${escape(current?.label ?? '今日の要点')}</span>${reviewBadge(total)}</summary><nav aria-label="管理ページ">${navigation(view, true, counts)}</nav></details></aside><div class="admin-workspace"><header class="admin-header">${kicker}<h1>${title}</h1>${lead ? `<p class="admin-lead">${lead}</p>` : ''}${updated || modeHtml ? `<div class="admin-meta">${updated}${html(modeHtml)}</div>` : ''}${html(statusHtml)}${reviews?.unavailable?.length ? '<p class="muted" role="status">一部の確認状態を取得できません。</p>' : ''}${reviews?.invalid ? `<p class="muted" role="status">確認対象の形式エラー ${reviews.invalid}件。取得できた項目を表示しています。</p>` : ''}${reviews?.syncFailed ? '<p class="muted" role="status">確認待ちの新規保存に失敗しました。既存の確認待ちを表示しています。</p>' : ''}</header><main id="admin-content" class="view-${escape(current?.id ?? 'overview')}">${html(body)}</main></div></div>`;
+  return `<div class="admin-shell"><a class="admin-skip" href="#admin-content">本文へ</a><aside class="admin-sidebar"><p class="admin-brand"><a href="/admin/analytics/?view=overview">${escape(site.brand)}</a><span>管理者画面</span></p><p class="admin-side-foot"><a href="/">HPへ戻る</a>${emailLogin ? '<br><a href="/admin/login/?logout=1">ログアウト</a>' : ''}</p><nav class="admin-nav-wide" aria-label="管理ページ">${navigation(view, false, counts, sections)}</nav><details class="admin-mobile-menu"><summary>管理メニュー <span>${escape(current?.label ?? '今日の要点')}</span>${reviewBadge(total)}</summary><nav aria-label="管理ページ">${navigation(view, true, counts, sections)}</nav></details></aside><div class="admin-workspace"><header class="admin-header">${kicker}<h1>${title}</h1>${lead ? `<p class="admin-lead">${lead}</p>` : ''}${updated || modeHtml ? `<div class="admin-meta">${updated}${html(modeHtml)}</div>` : ''}${html(statusHtml)}${reviews?.unavailable?.length ? '<p class="muted" role="status">一部の確認状態を取得できません。</p>' : ''}${reviews?.invalid ? `<p class="muted" role="status">確認対象の形式エラー ${reviews.invalid}件。取得できた項目を表示しています。</p>` : ''}${reviews?.syncFailed ? '<p class="muted" role="status">確認待ちの新規保存に失敗しました。既存の確認待ちを表示しています。</p>' : ''}</header><main id="admin-content" class="view-${escape(current?.id ?? 'overview')}">${html(body)}</main></div></div>`;
 }
 
 export const adminLayoutStyles = `
