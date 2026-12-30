@@ -106,7 +106,7 @@ def reference_data(root, origin):
     from public_checks import fetch, Page
     from 公開前チェック import service_content_issues
     site = json.loads((root / 'site/src/data/site.json').read_text(encoding='utf-8'))
-    facts = {key: site[key] for key in ('brand', 'profile', 'mainService', 'workflowPrinciple', 'services', 'toolPolicy', 'contact') if key in site}
+    facts = {key: site[key] for key in ('brand', 'profile', 'mainService', 'workflowPrinciple', 'services', 'toolPolicy', 'contact', 'operationSupport') if key in site}
     pages, parsed_pages = {}, {}
     for path in PATHS:
         try:
@@ -125,7 +125,8 @@ def reference_data(root, origin):
         if not required.issubset(parsed_pages):
             raise ValueError('現行料金の公開ページ照合待ち')
         if service_content_issues(parsed_pages, site['services'], site.get('toolPolicy', {}).get('usageFeeNote'),
-                                  site.get('contact', {}).get('initialConsultation')):
+                                  site.get('contact', {}).get('initialConsultation'),
+                                  operation_support=site.get('operationSupport')):
             raise ValueError('公開中のサービス情報が事業情報の正本と一致しません')
     return {'facts': facts, 'pages': pages, 'checked_at': datetime.now(JST).isoformat()}
 

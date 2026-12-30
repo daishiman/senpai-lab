@@ -256,7 +256,9 @@ class OpenItemsTest(unittest.TestCase):
         self.assertNotIn(key, self.open())
         self.assertEqual(self.resolution(key), 'withdrawn')
 
-    def test_unread_and_unstarted_readings_stay_until_a_later_period_takes_them_over(self):
+    @patch.object(open_items.article_queue, 'published_readings', return_value=[])
+    def test_unread_and_unstarted_readings_stay_until_a_later_period_takes_them_over(self, _published):
+        # 架空の未着手期間を、実際にサイトへ追加した読みものから切り離す。
         def status(day, **fields):
             put(self.history / f'readings/2026-12-{day}/status.json', {'recorded_at': f'2026-12-{day}T08:10:00+09:00', **fields})
         unread = {'status': 'failed', 'pending_reason': open_items.article_queue.SOURCE_WAIT, 'detail': '取得できない'}
