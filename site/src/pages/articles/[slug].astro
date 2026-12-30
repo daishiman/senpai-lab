@@ -45,18 +45,19 @@ function sourceUrl(url: string) {
   // noteの共有用パラメータ、動画の0秒指定は別の出典に数えない。
   const note = url.match(/^https:\/\/note\.com\/[^/]+\/n\/[a-zA-Z0-9]+(?=[/?#]|$)/)
   if (note) return note[0]
-  const video = article.showOriginals && youtubeVideo(url)
+  const video = article.showOriginals ? youtubeVideo(url) : undefined
   return video && !video.timestamp ? videoStart(video.id) : url
 }
 
 const linkedMedia = new Set<string>()
-function includeLink(url: string) {
+function includeLink(url: string, inFaq = false) {
   const video = youtubeVideo(url)
   if (!video && !url.startsWith('https://note.com/')) return true
   const key = sourceUrl(url)
   if (linkedMedia.has(key)) return false
   linkedMedia.add(key)
-  return !article.showOriginals || Boolean(video?.timestamp)
+  // FAQだけが参照する発信は末尾に含まれないため、回答から開けるようにする。
+  return inFaq || !article.showOriginals || Boolean(video?.timestamp)
 }
 
 const sectionEvidence = displaySections.map(({ section, index }) => {
@@ -69,7 +70,7 @@ const sectionEvidence = displaySections.map(({ section, index }) => {
   const all = resolveEvidenceSources(section.references, [...sectionSources(article, section), ...inline])
   const remaining = all.filter(source => !inlineUrls.has(source.url) && includeLink(source.url))
     .map(source => ({ ...source, label: articleEvidenceLabel(source) }))
-  return { section, index, inline, paragraphs, all, remaining }
+  return { section: { ...section, paragraphs }, index, inline, all, remaining }
 })
 const contextualSources = sectionEvidence.flatMap(section => section.all)
 const contextualUrls = new Set(contextualSources.map(source => source.url))
@@ -149,10 +150,10 @@ const entity = {
     </header>
     </Fragment>
     <div class="content-column reading-body">
-      {sectionEvidence.map(({ section, index, paragraphs, inline, remaining }) => (
+      {sectionEvidence.map(({ section, index, inline, remaining }) => (
         <section aria-labelledby={`article-section-${index + 1}`} data-interest-section={`article_part_${index + 1}`}>
           <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>
-          {paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph} sources={inline} /></p>)}
+          {section.paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph} sources={inline} /></p>)}
           {index === 0 && workPhoto && <ActivityPhoto photo={workPhoto} />}
           {section.table && (
             <table class="reading-table" role="table">
@@ -177,7 +178,7 @@ const entity = {
         <h2 id="article-originals">この記事のもとになった動画・note</h2>
         {originalGroups.map(group => <PublishingEntries {...group} />)}
       </section>}
-      {faq && <FaqSection group={faq} includeSource={includeLink} title="よくある質問" />}
+      {faq && <FaqSection group={faq} includeSource={url => includeLink(url, true)} title="よくある質問" />}
       <section class="reading-consultation" aria-labelledby="article-consultation">
         <h2 id="article-consultation">自分の場合を相談してみる</h2>
         {serviceLinks.length ? <>

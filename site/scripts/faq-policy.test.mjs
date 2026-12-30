@@ -37,8 +37,14 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   await writeFile(dataPath, JSON.stringify(readings))
   // テスト用の新分野を一時ビルドだけに加え、一覧への二重登録を不要にする。
   const faqPath = join(fixture, 'src/data/faq.ts')
+  const faqOnly = [
+    { ...note, id: 'faq-only-note', url: 'https://note.com/author/n/n123456789abc' },
+    { ...video, id: 'faq-only-untimed', url: 'https://www.youtube.com/watch?v=abc123def45' },
+    { ...video, id: 'faq-only-zero', url: 'https://www.youtube.com/watch?v=abc123def46&t=0s' },
+  ]
   const newPage = '/fixture-support/'
   await writeFile(faqPath, await readFile(faqPath, 'utf8') + `
+    faqGroups['/articles/${published.slug}/'].questions[0].sources.push(...${JSON.stringify(faqOnly)})
     faqGroups['${newPage}'] = {
       id: 'fixture-group', title: '新しい分野の質問',
       questions: [{ id: 'fixture-request', question: '追加機能の利用方法は？', answer: '設定から選びます。', references: [] }],
@@ -85,6 +91,11 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   assert.equal(DomUtils.findAll(node => node.name === 'a' && node.attribs.href.startsWith(note.url), doc.children).length, 1)
   assert.equal(originalUrls.length, 2)
   assert.ok(originalUrls.every(url => !new URL(url).searchParams.has('t')))
+  const publishedDoc = parseDocument(existing)
+  for (const source of faqOnly) {
+    const faqLink = DomUtils.findOne(el => el.attribs?.['data-source-id'] === source.id, publishedDoc.children)
+    assert.ok(faqLink, `FAQだけが参照する出典を保持: ${source.id}`)
+  }
   assert.match(existing, /data-faq-id=/)
   assert.match(existing, /"@type":"FAQPage"/)
   assert.match(existing, /#faq-skills-harness-plugins/)
