@@ -361,6 +361,18 @@ class BrandReviewTest(unittest.TestCase):
         self.assertEqual(len(ref['pages']),len(review.PATHS)-2)
         self.assertEqual(ref['facts']['brand'],'SenpAI Lab')
 
+    def test_service_review_uses_current_operation_support(self):
+        path = self.root / 'site/src/data/site.json'
+        site = json.loads(path.read_text())
+        support = {'amount': 88000, 'extra': '追加開発は別途お見積もり'}
+        site.update(services=[{'slug': 'workflows'}], operationSupport=support)
+        path.write_text(json.dumps(site))
+        with patch('public_checks.fetch', return_value=(b'<main>test</main>', 'text/html', [])), \
+                patch('公開前チェック.service_content_issues', return_value=[]) as check:
+            ref = review.reference_data(self.root, ORIGIN)
+        self.assertEqual(check.call_args.kwargs['operation_support'], support)
+        self.assertEqual(ref['facts']['operationSupport'], support)
+
     def test_status_missing_and_unconfirmed(self):
         self.checks[1].update(status='missing',answer_quote='')
         result=review.review_day(self.root,self.history,ORIGIN,DAY,[self.record],lambda *_:self.both(),load_reference=lambda *_:self.reference)

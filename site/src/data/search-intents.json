@@ -1,11 +1,16 @@
 {
   "version": 1,
   "source": "2026-12-20の非指名検索実測と2026-12-21の兵庫県内の業務効率化・AI導入支援の重点化方針、および2026-12-22の本人指定の明石 AI 業務効率化・兵庫 AI 業務効率化の最重点検索目標と関連語の継続改善、2026-12-23の本人指定の自動化・企業の依頼先探索語の追加、2026-12-25の本人指定の企業が悩みをそのまま入力する検索語の追加、2026-12-27の本人指定による兵庫・明石・神戸の検索語とAI質問の重点化",
-  "updatedOn": "2026-12-29",
+  "updatedOn": "2026-12-30",
   "rankingGoals": {
     "web": ["S135", "S203", "S254"]
   },
   "manualPageUpdates": [
+    {"path": "/articles/ai-harness-design/", "date": "2026-12-30", "fields": ["description"], "reason": "本人が許可した説明文で、想定例と担当者が確認する内容を具体化。"},
+    {"path": "/articles/ai-business-efficiency-examples/", "date": "2026-12-30", "fields": ["description"], "reason": "本人が許可した説明文で、想定例と担当者が確認する内容を具体化。"},
+    {"path": "/services/training/", "date": "2026-12-30", "fields": ["body"], "reason": "研修後にツールや手順を見直したい方を、導入・業務改善支援へ案内。"},
+    {"path": "/services/ai-adoption/", "date": "2026-12-30", "fields": ["body"], "reason": "FAX注文をExcelに入力した後の発注と連絡の手順へ案内。"},
+    {"path": "/services/workflows/", "date": "2026-12-30", "fields": ["body"], "reason": "紙の伝票の手書き内容をシステムに入れ直す仕事を具体例に追加。"},
     {"path": "/services/workflows/", "date": "2026-12-29", "fields": ["description"], "reason": "日報をまとめ直す悩み、AIが整理する内容、上司の判断と承認後の登録を検索説明に明記。"},
     {"path": "/articles/fax-order-ai-workflow/", "date": "2026-12-29", "fields": ["body"], "reason": "建設業でFAX注文を送った経験から、受注側での読み取り・発注・連絡を想定した記事を公開。 記事末尾に本人指定のYouTube動画へのリンクを追加。"},
     {"path": "/services/ai-adoption/", "date": "2026-12-29", "fields": ["body"], "reason": "FAX注文書を今のExcelに転記する想定例から読みものへ案内。"},
