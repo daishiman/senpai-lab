@@ -93,6 +93,25 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
   assert.equal(originalUrls.length, 2)
   assert.ok(originalUrls.every(url => !new URL(url).searchParams.has('t')))
   const publishedDoc = parseDocument(existing)
+  // 「次に読む」の日付を、記事本体の公開日・更新日に混ぜない。
+  const dates = DomUtils.findAll(el => el.attribs?.['data-article-date'], publishedDoc.children)
+  assert.equal(dates[0].attribs.datetime, '2026-12-19')
+  assert.deepEqual(dates.map(el => el.attribs['data-article-date']), ['published', 'modified'])
+  assert.ok(dates[1].attribs.datetime > dates[0].attribs.datetime)
+  const related = DomUtils.findAll(el => el.attribs?.['data-journey'] === 'related-reading', publishedDoc.children)
+  assert.ok(related.length && related.every(link => DomUtils.findOne(el => el.name === 'time', link.children)))
+  assert.match(added, /作成日 <time datetime=/, '配信日の未登録時は作成日を表示する')
+  assert.doesNotMatch(added, /datePublished|data-article-date=/)
+  for (const file of ['index.html', 'articles/index.html']) {
+    const page = parseDocument(await readFile(join(fixture, 'dist', file), 'utf8'))
+    const lists = DomUtils.findAll(el => el.attribs?.class?.split(' ').includes('article-list'), page.children)
+    assert.ok(lists.length)
+    for (const list of lists) {
+      const links = DomUtils.findAll(el => el.name === 'a', list.children)
+      const days = links.map(link => DomUtils.findOne(el => el.name === 'time', link.children).attribs.datetime)
+      assert.deepEqual(days, [...days].sort().reverse(), 'トップ・目的別の一覧は新しい順')
+    }
+  }
   const videoUrls = DomUtils.findAll(el => el.name === 'a' && el.attribs.href.includes(new URL(video.url).searchParams.get('v')), publishedDoc.children)
   assert.deepEqual(videoUrls.map(link => new URL(link.attribs.href).searchParams.get('t')), ['140s', null])
   for (const source of faqOnly) {

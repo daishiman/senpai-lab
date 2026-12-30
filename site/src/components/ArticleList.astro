@@ -16,12 +16,15 @@ const groupOf = (item: Article) => {
   if (item.service === 'workflows') return 'examples'
   return 'learn'
 }
-const groups = nested ? [{ id: 'recent', label: '', items: articles.slice(0, 3) }] : [
+// 同日公開の記事は編集部の掲載順を保つ。
+const dateOf = (item: Article) => item.publishedOn ?? item.draftedOn
+const newestFirst = [...articles].sort((a, b) => dateOf(b).localeCompare(dateOf(a)))
+const groups = nested ? [{ id: 'recent', label: '', items: newestFirst.slice(0, 3) }] : [
   { id: 'start', label: 'AI導入・業務改善を始める' },
   { id: 'examples', label: '業務自動化の具体例・仕組み' },
   { id: 'quality', label: 'AIの精度・調査結果を確かめる' },
   { id: 'learn', label: 'AIを学ぶ・相談する' },
-].map(group => ({ ...group, items: articles.filter(item => groupOf(item) === group.id) })).filter(group => group.items.length)
+].map(group => ({ ...group, items: newestFirst.filter(item => groupOf(item) === group.id) })).filter(group => group.items.length)
 ---
 
 {!nested && <nav class="reading-categories" aria-label="読みものを目的から探す">
@@ -40,7 +43,7 @@ const groups = nested ? [{ id: 'recent', label: '', items: articles.slice(0, 3) 
             {nested && <p class="eyebrow">{item.topic}</p>}
             <h3><PhraseText text={title} />{subtitle.length > 0 && <span class="article-subtitle"><span class="visually-hidden">｜</span><PhraseText text={subtitle.join('｜')} /></span>}</h3>
             {!nested && <p class="article-description"><PhraseText text={articleSummary(item)} /></p>}
-            {!nested && <ArticleDates draftedOn={item.draftedOn} publishedOn={item.publishedOn} updatedOn={item.updatedOn} revisedOn={item.revisedOn} />}
+            <ArticleDates {...item} />
           </div>
           <span class="article-arrow motion-arrow" aria-hidden="true">→</span>
         </SiteLink>
