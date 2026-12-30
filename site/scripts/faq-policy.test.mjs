@@ -295,13 +295,18 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
             const href = source.attribs.href
             assert.ok(inArticle.has(destination(href)), `${path}: FAQの出典 ${href}`)
           }
-          const withoutReferences = item => {
+          const answerText = item => {
             const clone = item.cloneNode(true)
-            const references = DomUtils.findOne(el => el.attribs?.class === 'reference-body', clone.children)
-            if (references) DomUtils.removeElement(references)
+            // 本文に移ったリンクと見出しだけを除き、出典についての補足文も比較する。
+            const box = DomUtils.findOne(el => el.attribs?.class === 'reference-body', clone.children)
+            if (box) {
+              for (const el of [...box.children]) {
+                if (el.name !== 'p' || el.attribs?.class === 'reference-label') DomUtils.removeElement(el)
+              }
+            }
             return faqText(clone, 'faq-body')
           }
-          assert.equal(withoutReferences(node), withoutReferences(copy), node.attribs.id)
+          assert.equal(answerText(node), answerText(copy), node.attribs.id)
         } else {
           assert.equal(faqText(node, 'faq-body'), faqText(copy, 'faq-body'), node.attribs.id)
         }
