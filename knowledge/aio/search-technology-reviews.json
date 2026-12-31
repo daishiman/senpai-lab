@@ -118,5 +118,41 @@
     "decision": "日次点検に採用・引用効果は継続観測",
     "implementation": "日次資料を4件から12件へ拡張。本文と識別名の変更を追跡し、削除と欠測は再確認する。一般公開のページと管理・APIの除外を照合する。",
     "verification": "公式資料、公開サイトのサイトマップ35件と記事12件を照合。取得の可否と検索面の実際の引用を個別に計測する。"
+  },
+  {
+    "reviewedOn": "2026-12-31",
+    "topic": "OpenAIのクローラー",
+    "source": "https://developers.openai.com/api/docs/bots",
+    "decision": "現行設定を維持",
+    "implementation": "公式の現行資料を再照合。取得条件や識別名の変更は引き続き日次点検で確認する。",
+    "verification": "検索用OAI-SearchBotと学習用GPTBotを別々に扱う記述を確認。今回の行差分だけでサイトの取得条件を変更する根拠はない。",
+    "updates": [
+      "765528044b48"
+    ],
+    "result": "変更不要"
+  },
+  {
+    "reviewedOn": "2026-12-31",
+    "topic": "Google",
+    "source": "https://status.search.google.com/",
+    "decision": "現行設定を維持",
+    "implementation": "公式の現行資料を再照合。取得条件や識別名の変更は引き続き日次点検で確認する。",
+    "verification": "取得した原文は検索サービスの稼働情報。以前の行の消失だけから当サイトの登録可否は判断できないため、URL検査で全38件の状態を個別に照合。",
+    "updates": [
+      "3cbd5b3cf09c"
+    ],
+    "result": "変更不要"
+  },
+  {
+    "reviewedOn": "2026-12-31",
+    "topic": "Claude",
+    "source": "https://www.anthropic.com/news",
+    "decision": "現行設定を維持",
+    "implementation": "公式の現行資料を再照合。取得条件や識別名の変更は引き続き日次点検で確認する。",
+    "verification": "ニュース一覧で新しい発表と掲載日を確認。今回の一覧の差分に当サイトのクロール条件の変更を求める根拠はない。",
+    "updates": [
+      "1bebadf3f087"
+    ],
+    "result": "変更不要"
   }
 ]

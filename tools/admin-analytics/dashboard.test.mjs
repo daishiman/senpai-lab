@@ -13,6 +13,21 @@ import { fixtureEnv, fetchKeys, mockEnv, now, request, snapshot, snapshotV2 } fr
 
 const page = (data, view = 'overview', extra = {}) => adminDashboard(data, new URLSearchParams({view, ...extra}));
 
+test('次の施策に対応中と確認済みの根拠を示し、再発や記録不足のものは完了に数えない', () => {
+  const input = structuredClone(snapshotV2);
+  const base = {recorded_at:'2026-12-31T12:00:00+09:00', status:'completed', detail:'検査実施', verification:'公開ページで本文確認'};
+  const current = input.insights.recommendations[0].id;
+  input.insights.operator_actions = [
+    {...base, recommendation_id:'done', title:'研修の案内'},
+    {...base, recommendation_id:'missing', title:'根拠なし', verification:''},
+    {...base, recommendation_id:current, title:'再検査中', status:'waiting'},
+    {...base, recommendation_id:current, title:'前回の点検'},
+  ];
+  const html = page(input, 'actions');
+  assert.match(actionCardOf(html,current),/対応中/);
+  assert.match(html,/確認済みの施策 1件[\s\S]*研修の案内[\s\S]*公開ページで本文確認/);
+});
+
 test('施策・稼働状況・改善記録の同じ根拠に確認ボタンと実際の対応記録を表示する', () => {
   const input = structuredClone(snapshotV2);
   const example = {...input.insights.recommendations[1], review_revision:'1'};

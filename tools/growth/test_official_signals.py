@@ -234,6 +234,18 @@ class OfficialSignalsTest(unittest.TestCase):
         self.assertFalse(official.set_aside(waiting))
         self.assertFalse(official.set_aside({**waiting, 'pending_reason': 'ai_wait'}))
 
+    def test_edits_close_only_the_existing_rotation_for_the_same_page(self):
+        item = {'kind':'rotation', 'path':'/articles/a/'}
+        query = {**item, 'kind':'query'}
+        other = {**item, 'path':'/services/'}
+        settings = self.root / 'site/src/data/search-intents.json'
+        self.write(settings, {'manualPageUpdates':[{'path':item['path'], 'date':END.isoformat()}]})
+        report = {'date':END.isoformat(), 'signals':[item, other, query]}
+        with patch.object(official, 'ROOT', self.root), patch.object(official, 'latest', return_value=report):
+            self.assertEqual(official.signals(self.history, END), [other, query])
+            report['date'] = (END + timedelta(days=1)).isoformat()
+            self.assertEqual(official.signals(self.history, END + timedelta(days=1)), [item, other, query])
+
     def test_candidates_are_not_made_without_public_pages(self):
         with self.assertRaises(ValueError):
             self.refresh(allowed=['/missing/'])

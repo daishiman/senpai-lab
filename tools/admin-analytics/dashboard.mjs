@@ -448,9 +448,10 @@ function evidenceItem(value) {
 
 function actionCard(rec, note, rankNumber, records = [], review = '', operations = []) {
   const id = anchor(rec.id);
+  const progress = ['partial', 'waiting'].includes(operations[0]?.status) ? badge('warning', '対応中') : '';
   return `<article class="action"${id ? ` id="${id}"` : ''}>
     <div class="action-head"><span class="priority"><strong>${number(rankNumber)}</strong><small>優先順</small></span><div><h3>${escape(rec.title)}</h3>
-    <p class="chips"><span class="chip">${escape(rec.area_label)}</span>${badge(AUTOMATION[rec.automation] ?? 'neutral', rec.automation_label ?? '対応方法 不明')}<span class="chip">${escape(EFFORT[rec.effort] ?? '工数 不明')}</span></p></div></div>
+    <p class="chips">${progress}<span class="chip">${escape(rec.area_label)}</span>${badge(AUTOMATION[rec.automation] ?? 'neutral', rec.automation_label ?? '対応方法 不明')}<span class="chip">${escape(EFFORT[rec.effort] ?? '工数 不明')}</span></p></div></div>
     ${object(rec.waiting) ? `<p class="notice"><strong>効果測定待ち・次の判断 ${date(rec.waiting.until) ? `${rec.waiting.until}以降` : '時期未定'}</strong>${rec.waiting.reason && rec.waiting.reason !== rec.how ? `<br>${escape(rec.waiting.reason)}` : ''}</p>` : ''}
     <dl class="facts action-facts"><div><dt>理由</dt><dd>${prose(rec.why)}</dd></div><div><dt>進め方</dt><dd>${prose(rec.how)}</dd></div><div><dt>確認する指標</dt><dd>${prose(rec.metric)}</dd></div></dl>
     ${operatorComments(operations)}
@@ -476,6 +477,16 @@ function hero(recs, notes) {
     ${id ? `<a href="/admin/analytics/?view=actions#${id}">施策の詳細を見る</a>` : ''}</div></div></div>`;
 }
 
+function confirmedActions(recs, operations) {
+  const active = new Set(recs.map(rec => rec.id));
+  const done = [];
+  for (const [id, [row]] of operations) {
+    if (active.has(id) || row.status !== 'completed' || !String(row.detail ?? '').trim() || !String(row.verification ?? '').trim()) continue;
+    done.push(`<li><strong>${escape(row.title)}</strong> <small>${escape(observedAt(row.recorded_at))}</small><p>${prose(row.verification)}</p></li>`);
+  }
+  return done.length ? `<details class="more"><summary>確認済みの施策 ${done.length}件</summary><ul>${done.join('')}</ul></details>` : '';
+}
+
 function actions(recs, ai, notes, records = new Map(), review = () => '', operatorRecords = new Map()) {
   const old = ai.reference_only === true;
   const analysisLabel = ai.generated_at ? `分析日時 ${escape(ai.generated_at.slice(0,16).replace('T',' '))}` : (ai.end ? `集計末日 ${escape(ai.end)}` : '');
@@ -493,6 +504,7 @@ function actions(recs, ai, notes, records = new Map(), review = () => '', operat
   const waitingReviews = waiting.filter(card => card.control).length;
   const rest = cards.filter(card => !card.visible && !card.waiting);
   return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データに基づく優先順。SEO・AIOの改善判断は日次で実施し、週次の補足分析も参照できます。</p>
+    ${confirmedActions(recs, operatorRecords)}
     ${visible.length ? `<div class="actions">${visible.map(card => card.html).join('')}</div>` : '<p>現在のデータから優先すべき施策はありません。</p>'}
     ${rest.length ? `<details class="more"><summary>ほかの施策 ${rest.length}件</summary><div class="actions">${rest.map(card => card.html).join('')}</div></details>` : ''}
     ${waiting.length ? `<details class="more"><summary>効果測定待ち ${waiting.length}件${reviewBadge(waitingReviews)}</summary><p class="muted">直近の更新の効果を測定している施策です。いま必要な対応はありません。優先順は全体の順位のまま表示します。</p><div class="actions">${waiting.map(card => card.html).join('')}</div></details>` : ''}${summary}</section>`;
