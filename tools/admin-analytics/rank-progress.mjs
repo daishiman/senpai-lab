@@ -37,6 +37,17 @@ function detail(row) {
     (sites ? `<h5>直近の掲載順</h5><ol>${sites}</ol>` : '') + '</details>';
 }
 
+function reviewList(report) {
+  if (!report.reviews?.length) return '';
+  const entries = report.reviews.map(row => [
+    row.path === '/' ? 'トップページ' : row.path, `${row.term}（計${number(row.count)}語のうちの例）`, row.evidence,
+    row.sites.join('、') || '共通なし', row.repeat ? '2日連続' : '観測中', row.check,
+  ]);
+  return '<h4>次に見直すページ</h4><p>明石・東京で各5件以上を取得し、両地点で自社が上位3件に見つからなかった検索語を集計しています。同じ語で2日続いたページを、読み直しの候補にします。</p>' +
+    dataTable(['確認先', '代表の検索語', '自社の順位', '両地点の上位3件に共通するサイト', '観測状況', '確認する点'], entries,
+      {caption:'自社ページごとの確認事項', text:[0,1,2,3,4,5], stacked:true});
+}
+
 export function rankProgress(scope) {
   const report = scope?.organic_check;
   if (!report || !Array.isArray(report.rows)) return null;
@@ -45,8 +56,10 @@ export function rankProgress(scope) {
   const quote = Number.isInteger(report.left)
     ? `<p>本日の取得 ${number(report.checked)} / ${number(report.quota)}回　共有無料枠の残り（見込み）${number(report.left)} / ${number(report.cap)}回${report.renewal ? '　次回更新日 ' + escape(report.renewal) : ''}</p>` : '';
   const plan = report.cities
-    ? '<p>毎朝7時（日本時間）に明石と東京のスマホで、明石・兵庫を含む同じ検索語をGoogleで調べます。両地点で1語につき2回分です。重点8語を優先し、共有の無料枠から8回分を残して止めます。</p>' : '';
+    ? '<p>毎朝7時（日本時間）に明石と東京のスマホで、明石・兵庫を含む同じ検索語をGoogleで調べます。両地点で1語につき2回分です。重点8語を優先し、月5,000回のうち8回分を確保し、残日数に合わせて1日最大200回まで調べます。</p>' : '';
+  const usage = Number.isInteger(report.used)
+    ? `<p>送信済み ${number(report.used)}回　順位の判定保留 ${number(report.used - report.checked)}回　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
   const details = report.rows.map(detail).join('');
-  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + plan + comparison(report) +
+  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + usage + plan + reviewList(report) + comparison(report) +
     (details ? '<h4>自社の順位の推移と上位サイト</h4><p class="muted">Googleの自然検索を上位10件まで記録します。</p>' + `<details class="more"><summary>地点別の履歴と掲載順を開く</summary>${details}</details>` : ''));
 }

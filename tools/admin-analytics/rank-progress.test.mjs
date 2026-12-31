@@ -50,3 +50,15 @@ test('Bright Dataの未接続・接続後の表示で重点語と追加枠を分
   assert.match(body,/Bright Data[^]*16 \/ 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
   assert.doesNotMatch(body, /次回更新日|undefined|原則隔日/);
 });
+
+test('表示できた条件、未判定、未送信を分け、ページごとに両地点の根拠と確認点を示す', () => {
+  const base = {term:'明石 AI 業務改善',path:'/services/workflows/',count:2,sites:['<outside>'],
+    evidence:'明石 取得7件に掲載なし、東京 7位',check:'確認する点の例'};
+  const report = {rows:[], used:24,checked:21,quota:164,reviews:[base,{...base,path:'/',repeat:true,sites:[]}]};
+  const html = rankProgress({organic_check:report}).body;
+  for (const expected of ['送信済み 24回','判定保留 3回','未送信 140回','次に見直すページ','業務改善',
+      base.path,base.evidence,base.check,'&lt;outside&gt;','トップページ','共通なし','観測中','2日連続']) {
+    assert.ok(html.includes(expected),expected);
+  }
+  assert.doesNotMatch(html, /<outside>|undefined/);
+});
