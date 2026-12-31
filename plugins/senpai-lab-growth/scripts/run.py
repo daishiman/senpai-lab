@@ -504,6 +504,8 @@ def main():
             # 診断は収集結果とは独立して記録し、施策の更新前に最新化する。
             from measurements import diagnose, diagnosis_configuration, refresh_bing
             refresh_bing(HISTORY, PRIVATE, origin, now)
+            from free_rank import refresh as refresh_rank
+            refresh_rank(HISTORY, PRIVATE, origin, now)
             sync_hourly_measurements()
             from release import settle_pending
             settle_pending(HISTORY, now)

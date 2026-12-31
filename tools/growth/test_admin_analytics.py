@@ -85,6 +85,7 @@ class SyncTest(unittest.TestCase):
         watch = snapshot['scopes']['queries']['watch']
         self.assertEqual([row['term'] for row in watch if row['priority']], ['明石 AI 業務効率化', '兵庫 AI 業務効率化', '神戸 AI 業務効率化'])
         self.assertNotIn('相談', [row['term'] for row in watch])
+        self.assertEqual(snapshot['scopes']['queries']['organic_check']['status'], 'unset')
         memory = snapshot['insights']['search_memory']
         self.assertEqual(memory['active'][0]['state'], 'listed')
         self.assertEqual(memory['review'][0]['state'], 'unknown')
