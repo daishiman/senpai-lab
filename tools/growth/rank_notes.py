@@ -67,9 +67,11 @@ def notification(headers):
     for code in codes:
         if PROVIDER_CODE.fullmatch(code):
             facts.setdefault('provider_code', code)
-            if code in RATE_CODES or code.startswith(('client_', 'policy_')):
+            if code in RATE_CODES:
                 facts['provider_code'] = code
                 break
+            if code.startswith(('client_', 'policy_')):
+                facts['provider_code'] = code
     return facts
 
 
@@ -111,7 +113,16 @@ def decode(raw, status, headers):
 
 
 def add(current, term, city, issue):
-    note = dict(term=term, city=city, cause=issue.cause, seq=current['used'], **issue.facts)
+    note = dict(term=term, city=city, cause=issue.cause, seq=current['used'])
+    # 新しい例外に情報が増えても、記録に渡すのは公開番号と数値だけ。
+    for key in ('http', 'bytes'):
+        if type(issue.facts.get(key)) is int:
+            note[key] = issue.facts[key]
+    if 'provider_flag' in issue.facts:
+        note['provider_flag'] = issue.facts['provider_flag'] is True
+    code = issue.facts.get('provider_code')
+    if isinstance(code,str) and PROVIDER_CODE.fullmatch(code):
+        note['provider_code'] = code
     current.setdefault('issues',[]).append(note)
     current['unconfirmed'] = current.get('unconfirmed',0)+1
 
@@ -144,7 +155,8 @@ def restore(current, locations, evidence=None):
 def archive(state, current):
     # 翌日も同じ条件を照合できるよう、日付ごとに送信時の状態を保存。
     state.setdefault('diagnostics',{})[current['day']] = {
-        'used':current['used'], 'checked':current['checked'], 'issues':current.get('issues',[])}
+        k:current[k] for k in ('used','checked','issues','sent','focus','timings','order','status','step')
+        if k in current}
     cutoff = (date.fromisoformat(current['day'])-timedelta(days=29)).isoformat()
     state['diagnostics'] = {d:t for d,t in state['diagnostics'].items() if d>=cutoff}
 
@@ -166,8 +178,18 @@ def report(state):
                 info.append(f"{x['bytes']}バイト")
             if x.get('provider_flag'):
                 info.append('エラー通知あり')
-            if 'provider_code' in x:
+            if PROVIDER_CODE.fullmatch(str(x.get('provider_code',''))):
                 info.append(x['provider_code'])
+            timing=[]
+            trace = item.get('timings',{}).get(str(x['seq']),{})
+            if re.fullmatch(r'[0-9]{2}:[0-9]{2}:[0-9]{2}', str(trace.get('at',''))):
+                timing.append(f"日本時間 {trace['at']}（{x['seq']}回目）")
+                if trace.get('slot') in (12,15,18,21):
+                    timing.append(f"{trace['slot']}時30分の予備回")
+            if type(trace.get('ms')) is int:
+                timing.append(f"{trace['ms']}ミリ秒")
+            if type(trace.get('wait')) is int and trace['wait']:
+                timing.append(f"直前の待機{trace['wait']}秒")
             if x.get('source') == 'log':
                 info.append('当日の実行ログから復元')
             issue={'day':day,'seq':x['seq'],'term':x['term'],'city':x['city'],'reason':WHY[code],
@@ -185,6 +207,8 @@ def report(state):
                     issue['action'] += f" HTTP {facts['http']}"
                 if 'bytes' in facts:
                     issue['action'] += f"・{facts['bytes']}バイト"
+            if timing:
+                issue['timing'] = '・'.join(timing)
             issue['resolved'] = outcome == 'ok'
             logs.append(issue)
             if day==today.get('day') and not issue['resolved']:

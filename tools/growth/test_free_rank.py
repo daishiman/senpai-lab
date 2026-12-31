@@ -215,6 +215,151 @@ class BrightDataTest(unittest.TestCase):
             self.assertEqual(outcome.facts['provider_code'],'peer_30050')
             self.assertNotIn(KEY,str(outcome.facts))
 
+    def test_preserves_a_safe_clock_for_each_outcome_and_compares_matching_pairs(self):
+        from unittest.mock import patch
+        import rank_notes as notes
+        def outage(route, token, body=None):
+            answer = self.send(route, token, body)
+            if route==rank.SEARCH and len(self.sent) in (1,2,5,9):
+                return notes.decode(b'',200,{'X-Brd-Err-Code':'target_40020','x-brd-error':KEY})
+            return answer
+        with patch.object(rank,'monotonic',side_effect=[v for i in range(164) for v in (10,10.125)]):
+            partial = self.daily(fetch=outage)
+        day=partial['health']['days'][0]
+        self.assertEqual((day['decided'],day['sent'],day['goal'],day['notices']),(156,160,160,4))
+        self.assertEqual((day['adjacent'],day['elapsed_ms']),(0,125))
+        self.assertNotIn('comparison',partial['health'])
+        self.assertIn('4件',partial['health']['next'])
+        state=json.loads(self.path.read_text())
+        log=state['current']['timings']
+        self.assertEqual(len(log),164)
+        self.assertRegex(log['2']['at'],r'^\d\d:\d\d:\d\d$')
+        self.assertEqual((log['2']['ms'],log['2']['wait'],log['2']['outcome']),(125,10,'empty'))
+        self.assertEqual(log['3']['outcome'],'ok')
+        self.assertIn('125ミリ秒',partial['issues'][0]['timing'])
+        self.assertIn('target_40020',partial['issues'][0]['detail'])
+        self.assertNotIn(KEY,self.path.read_text())
+        self.assertNotIn(KEY,json.dumps(partial))
+        self.assertEqual(self.path.stat().st_mode & 0o777,0o600)
+        self.sent.clear()
+        second=self.daily(NOW+timedelta(days=1))
+        self.assertEqual(len(self.sent),164)
+        compare=second['health']['comparison']
+        self.assertEqual((compare['count'],compare['recovered'],compare['new'],compare['both']),(160,4,0,0))
+        self.assertEqual((compare['before'],compare['after']),(156,160))
+        self.assertEqual(len(json.loads(self.path.read_text())['diagnostics'][partial['day']]['timings']),164)
+
+    def test_health_survives_stops_without_fake_results(self):
+        def outage(route,key,body=None):
+            response=self.send(route,key,body)
+            if route==rank.SEARCH:
+                raise TimeoutError(KEY)
+            return response
+        data=self.daily(fetch=outage)
+        row=data['health']['days'][0]
+        self.assertEqual((row['sent'],row['held'],row['goal']),(6,6,160))
+        self.assertIn('未送信',data['health']['next'])
+        self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),
+                                           fetch=self.send,wait=lambda _:None))
+        state=json.loads(self.path.read_text())
+        self.assertEqual(state['current']['timings']['7']['slot'],12)
+        self.assertEqual(len(set(self.sent)),len(self.sent))
+        self.assertEqual(rank.summary(self.history)['health']['days'][0]['decided'],154)
+        self.sent.clear()
+        data=self.daily(NOW+timedelta(days=1),fetch=lambda *args:account(is_enabled=False))
+        self.assertEqual(data['status'],'blocked')
+        self.assertEqual(data['health']['stop'],'無料枠の確認')
+        self.assertFalse(self.sent)
+        self.assertNotIn('comparison',data['health'])
+        self.assertNotIn(KEY,str(data['health']))
+
+    def test_improvement_log_handles_new_and_old_rows_without_guessing(self):
+        import rank_notes as notes
+        import rank_health as health
+        loc=['明石 AI 自動化','東京']
+        d={'day':'2027-01-02','used':1,'status':'partial','sent':[loc],'focus':[loc],
+           'checked':0,'timings':{'1':{'at':'12:30:19','ms':42,'slot':12,'outcome':'empty'}}}
+        notes.add(d,*loc,notes.Issue('empty',provider_flag=True,provider_code=KEY,endpoint=KEY,http=KEY,body=KEY))
+        out={'current':d}
+        self.assertNotIn(KEY,str(out))
+        self.assertIn('障害番号の記録がない',health.summary(out,[],[])['next'])
+        self.assertIn('予備回',notes.report(out)['issues'][0]['timing'])
+        old={**d,'issues':[],'checked':1,'order':'spread-1','day':'2027-01-01'}
+        out['diagnostics']={old['day']:old}
+        older={**old,'day':'2026-12-31','order':'old'}
+        out['diagnostics'][older['day']]=older
+        d['order']='spread-1'
+        view=health.summary(out,[],[])
+        self.assertEqual(view['comparison']['day'],old['day'])
+        self.assertEqual(view['baseline']['day'],older['day'])
+        self.assertEqual(view['comparison']['new'],1)
+        self.assertFalse(health.summary({'current':{'status':'unset'}},[],[]))
+        # 30日ちょうど、30日超の境界。古い語を今日の重点に加えない。
+        notes.archive(out,dict(d, day='2027-01-30'))
+        self.assertEqual(set(out['diagnostics']),{'2027-01-30','2027-01-01'})
+        d['checked']=1
+        d['sent']=[['兵庫 AI 改善','東京']]
+        self.assertIsNone(health.outcome(d))
+
+    def test_diagnostic_retention_and_equal_denominators(self):
+        import rank_health as health
+        prev={'day': '2026-12-31', 'sent':[['旧語','明石'],['同じ語','東京'],['継続','東京']],
+              'focus':[['旧語','明石'],['同じ語','東京'],['継続','東京']],'checked':2,
+              'issues':[{'term':'継続','city':'東京','cause':'legacy'}]}
+        date_key='2027-01-01'
+        pairs=[['同じ語','明石'],['同じ語','東京'],['継続','東京'],['新語','明石']]
+        log={'day':date_key,'focus':pairs,'sent':pairs,'checked':1, 'status':'partial','order':'spread-1',
+             'issues':[{'term':q,'city':place,'cause':'redirect'} for q,place in pairs[1:]]}
+        state={'current':log,'diagnostics':{prev['day']:prev,'2026-11-01':prev,
+                                            '2026-12-30':{'checked':2,'issues':[]}}}
+        result=health.summary(state,[],[])
+        self.assertEqual(len(result['days']),2)
+        compare=result['comparison']
+        self.assertEqual((compare['count'],compare['recovered'],compare['new'],compare['both']),(2,0,1,1))
+        self.assertEqual(result['baseline'],compare)
+        self.assertIn('中継',result['next'])
+        log['checked']=0
+        self.assertFalse(health.summary(state,[],[]))
+        log.update(checked=1,focus=pairs+[['未送信','東京']])
+        self.assertIn('未送信',health.summary(state,[],[])['next'])
+        log['status']='limit'
+        self.assertIn('無料枠',health.summary(state,[],[])['next'])
+        log['status']='running'
+        log['timings']={'1':{'outcome':'pending'}}
+        log['checked']=0
+        self.assertEqual(health.summary(state,[],[])['days'][0]['sent'],3)
+
+    def test_previous_day_is_restored_even_when_an_interruption_is_followed_by_new_day(self):
+        def crash(route,key,body=None):
+            answer=self.send(route,key,body)
+            if route==rank.SEARCH:
+                raise KeyboardInterrupt()
+            return answer
+        with self.assertRaises(KeyboardInterrupt):
+            self.daily(fetch=crash)
+        self.sent.clear()
+        report=self.daily(NOW+timedelta(days=1))
+        self.assertEqual(report['health']['comparison']['recovered'],1)
+        self.assertIn('中断',report['past_issues'][0]['reason'])
+        old=json.loads(self.path.read_text())['diagnostics'][NOW.date().isoformat()]
+        self.assertEqual(old['timings']['1']['outcome'],'pending')
+        self.assertIsNone(report['health']['days'][1]['elapsed_ms'])
+        self.assertEqual(len(set(self.sent)),len(self.sent))
+
+    def test_diagnostic_priorities_and_untrusted_values(self):
+        import rank_notes as notes
+        for raw,codes in [(b'',{'x-brd-err-code':'client_10001','x-brd-error-code':'peer_30050'}),
+                          (b'{}',{'x-brd-err-code':'policy_20220','x-brd-error-code':'client_10001'})]:
+            with self.assertRaises(notes.Issue) as guarded:
+                notes.decode(raw,200,codes)
+            self.assertEqual(guarded.exception.cause,'throttle')
+            self.assertFalse(guarded.exception.retryable)
+        bad={'day':'2026-12-31','used':1,'checked':0,'sent':[['明石 AI','明石']],
+             'timings':{'1':{'at':KEY,'ms':KEY,'wait':KEY,'outcome':KEY}},
+             'issues':[{'seq':1,'term':'明石 AI','city':'明石','cause':'missing','provider_code':KEY}]}
+        log=notes.report({'current':bad})
+        self.assertNotIn(KEY,str(log))
+
     def test_diagnostic_code_excludes_arbitrary_provider_text(self):
         import rank_notes as notes
         cur = {'day':NOW.date().isoformat(), 'used':0}

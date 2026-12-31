@@ -72,11 +72,36 @@ function reviewList(report) {
       {caption:'自社ページごとの確認事項', text:[0,1,2,3,4,5], stacked:true}) + actions;
 }
 
+function diagnosis(health) {
+  if (!health?.days?.length) return '';
+  const comparison = health.comparison;
+  const change = comparison
+    ? `<p>${escape(comparison.day)}と共通の${number(comparison.count)}条件で、判定できた件数は${number(comparison.before)}件から${number(comparison.after)}件に変わりました。</p>
+       <p>保留の解消 ${number(comparison.recovered)}件　新たな保留 ${number(comparison.new)}件　両日とも保留 ${number(comparison.both)}件</p>`
+    : '<p class="muted">同じ検索語と地点で判定結果を比較できる日がそろうと、解消と新たな保留の件数が表示されます。</p>';
+  const anchor = health.baseline;
+  const baseline = anchor && anchor.day !== comparison?.day
+    ? `<p>送信順の変更前（${escape(anchor.day)}）と共通の${number(anchor.count)}条件では、判定済みが${number(anchor.before)}件から${number(anchor.after)}件に変わりました。</p>` : '';
+  const rows = health.days.map(row => [
+    row.day, row.order, `${number(row.decided)} / ${number(row.goal)}`, number(row.held)+'件',
+    number(row.notices)+'件', number(row.goal-row.sent)+'件', number(row.adjacent)+'回',
+    row.elapsed_ms == null ? '記録なし' : number(row.elapsed_ms)+'ミリ秒',
+  ]);
+  return '<h4>保留の原因と改善状況</h4>' +
+    (health.stop ? `<p>停止した箇所　${escape(health.stop)}</p>` : '') +
+    `<p><strong>${escape(health.next || '')}</strong></p>${change}` +
+    '<details class="more"><summary>重点条件の推移と送信順を見る（直近30日）</summary>' + baseline +
+    dataTable(['取得日','送信順','判定済み / 重点','保留','うち取得元の通知あり','未送信・応答待ち','同じ語の連続送信','平均応答時間'], rows,
+      {caption:'地点別の重点条件と全送信の記録', text:[0,1,2,3,4,5,6,7],stacked:true}) +
+    '<p>同じ語の連続送信と平均応答時間には追加枠も含めます。応答時間は処理前の待機を除き、時刻の記録がある回だけで計算します。</p>' +
+    '<p>同じ条件で両日とも判定か保留が確定した分を比較します。未送信・応答待ちは比較から外します。</p></details>';
+}
+
 function issueList(report) {
   function list(items, heading) {
     if (!items?.length) return '';
     const rows = items.map(entry => [
-      entry.day, entry.term, entry.city, entry.reason, entry.detail || '記録なし', entry.action,
+      entry.day, entry.term, entry.city, entry.reason, [entry.detail, entry.timing].filter(Boolean).join('・') || '記録なし', entry.action,
     ]);
     return '<details class="more"><summary>' + heading + '（' + number(items.length) + '件）</summary>' +
       dataTable(['調査日','検索語','検索地点','保留理由','応答の記録','対応'], rows,
@@ -100,6 +125,6 @@ export function rankProgress(scope) {
   const usage = Number.isInteger(report.used)
     ? `<p>送信済み ${number(report.used)}回${report.rechecks ? '（うち再確認 ' + number(report.rechecks) + '回）' : ''}　判定できた条件 ${number(report.checked)}件　順位の判定保留 ${number(report.unconfirmed ?? (report.used - report.checked))}件　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
   const details = report.rows.map(detail).join('');
-  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + usage + coverage(report) + issueList(report) + plan + reviewList(report) + comparison(report) +
+  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + usage + diagnosis(report.health) + coverage(report) + issueList(report) + plan + reviewList(report) + comparison(report) +
     (details ? '<h4>自社の順位の推移と上位サイト</h4><p class="muted">Googleの自然検索を上位10件まで記録します。</p>' + `<details class="more"><summary>地点別の履歴と掲載順を開く</summary>${details}</details>` : ''));
 }

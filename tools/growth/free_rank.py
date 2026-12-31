@@ -6,7 +6,7 @@ import fcntl
 from getpass import getpass
 from http.client import HTTPException
 from urllib.error import URLError
-from time import sleep
+from time import monotonic, sleep
 import json
 from pathlib import Path
 import re
@@ -19,6 +19,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 
+import rank_health
 import rank_notes as notes
 from hyogo_areas import FIRST, PREFECTURE_KEY, PLACES as PRIORITY
 from monitor_common import PRIVATE, atomic_write, store_json
@@ -117,6 +118,17 @@ def prioritize_gaps(requests, last):
     return requests[:start] + sorted(requests[start:end], key=oldest) + requests[end:]
 
 
+def focus_terms(run):
+    # 計測を始めたときの重点語を使い、旧日の名前や取得優先度の変更を区別する。
+    count = len(TOPICS) * len(PRIORITY)
+    if run.get('plan') and len(run['plan']) >= count * len(LOCATIONS):
+        return list(dict.fromkeys(q for q, _ in run['plan']))[:count]
+    terms = schedule()[:count]
+    if 'plan' not in run and any(q == FIRST + ' 業務自動化' for q,_ in run.get('sent', [])):
+        return [t.removesuffix(' AI 自動化')+' 業務自動化' if t.endswith(' AI 自動化') else t for t in terms]
+    return terms
+
+
 def stagger_locations(requests):
     # 2語×2地点の枠内で A明石→B明石→A東京→B東京。失敗直後も同語を連送しない。
     order = requests.copy()
@@ -189,15 +201,20 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
         state['current'] = current
     notes.restore(current, last)
     try:
+        current['step'] = 'balance'
         cap, left = credits(fetch(CREDITS, key))
+        current['step'] = 'billing'
         require_no_recharge(fetch(BILLING, key))
         prior = state.get('budget', {})
         if prior.get('month') == day.strftime('%Y-%m'):
             left = min(left, prior['left'])
+        current['step'] = 'account'
         requests = plan(day, left + (current['used'] if extend else 0))
         if not extend:
             requests = stagger_locations(prioritize_gaps(requests, last))
             current['plan'] = requests
+            current['order'] = 'spread-1'
+            current['focus'] = [(q,c) for q in focus_terms(current) for c in LOCATIONS]
         elif paused and current.get('plan'):
             # 当日の再開は、取得後の順位やプログラム更新で順番が変わっても朝の予定を守る。
             requests = [tuple(pair) for pair in current['plan'][:len(requests)]]
@@ -221,6 +238,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
         cooldowns = iter((60, 120))
         current.update(cap=cap, left=left, quota=current['used'] + len(requests))
         for term, city in requests:
+            delay = 0
             # 再送せず次の条件を待たせる。3連続の後は一度だけ進捗ゼロでも回復を試す。
             if streak:
                 if streak == 3:
@@ -240,11 +258,14 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
                     current['status'] = 'partial'
                     return
                 current['status'] = 'blocked'
+                current['step'] = 'billing'
                 require_no_recharge(fetch(BILLING, key))
             if current['used']:
                 # 共用枠を毎回再確認。反映が遅い場合も送信済みの分を差し引く。
                 current['status'] = 'blocked'
+                current['step'] = 'balance'
                 total, available = credits(fetch(CREDITS, key))
+                current['step'] = 'account'
                 if total != cap:
                     return
                 current['left'] = min(current['left'], available)
@@ -256,19 +277,29 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
                 return
             current.update(status='paused', used=current['used'] + 1, left=current['left'] - 1)
             current.setdefault('sent', []).append([term, city])
+            current['step'] = 'query'
+            # 送信予約の保存と一緒に記録。中断したときも、成功やエラーとは分ける。
+            trace = {'at': datetime.now(JAPAN).strftime('%H:%M:%S'), 'wait':delay,
+                     'slot':current.get('retry_slot',7), 'outcome':'pending'}
+            current.setdefault('timings', {})[str(current['used'])] = trace
             state['budget']['left'] = current['left']
             store_json(path, state)
+            start = monotonic()
             try:
                 result = fetch(SEARCH, key, payload(term, city, zone))
                 links = extract(result, term)
             except (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, URLError) as error:
                 problem = notes.describe(error)
                 notes.add(current, term, city, problem)
+                trace['outcome'] = problem.cause
                 if not problem.retryable:
                     current['status'] = 'blocked'
                     return
                 streak += 1
                 continue
+            finally:
+                trace['ms'] = round((monotonic()-start)*1000)
+            trace['outcome'] = 'ok'
             streak = 0
             records = last.setdefault(city, {})
             previous = records.get(term, {})
@@ -322,6 +353,11 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
                     return
             elif current.get('day', '') >= day.isoformat() and current.get('status') != 'unset':
                 return
+            if not extend and 'day' in current and 'sent' in current:
+                # 翌朝、前日の原本を更新する前に旧形式の送信順と判定範囲も保全する。
+                notes.restore(current, by_city(state))
+                current.setdefault('focus', [(q,c) for q in focus_terms(current) for c in LOCATIONS])
+                notes.archive(state,current)
             if not key_path.exists():
                 if extend or current.get('status') == 'unset':
                     return
@@ -337,7 +373,7 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
             except (OSError, ValueError, TypeError, KeyError):
                 if extend:
                     return
-                state['current'] = {'day': day.isoformat(), 'status': 'blocked'}
+                state['current'] = {'day': day.isoformat(), 'status': 'blocked','step':'access'}
                 store_json(path, state)
                 return
             if slot is not None:
@@ -400,13 +436,8 @@ def summary(history):
                              'page': hits[pos-1]['page'] if pos else '', 'results': hits, 'samples': samples})
         if today['status'] == 'paused' and not today.get('can_resume') and in_progress(path):
             today['status'] = 'running'
-        # 当日の実績は計測を始めたときの語で比較する。旧記録では同名の業務自動化を保持。
-        if today.get('plan') and len(today['plan']) >= daily * len(LOCATIONS):
-            terms_today = list(dict.fromkeys(term for term, _ in today['plan']))
-            plan['daily'] = terms_today[:daily]
-            plan['related'] = terms_today[daily:] + [t for t in plan['related'] if t not in terms_today]
-        elif 'plan' not in today and any(q == FIRST + ' 業務自動化' for q,_ in today.get('sent', [])):
-            plan['daily'] = [t.removesuffix(' AI 自動化')+' 業務自動化' if t.endswith(' AI 自動化') else t for t in plan['daily']]
+        plan['daily'] = focus_terms(today)
+        plan['related'] = [q for q in plan['related'] if q not in plan['daily']]
         message = MESSAGES[today['status']]
         if today.get('waits') and today.get('wait_seconds'):
             message += f" 応答不良の後に{today['waits']}回、計{today['wait_seconds']}秒待ちました。"
@@ -416,7 +447,9 @@ def summary(history):
             message += ' 直近3回の応答を判定できませんでした。'
         if today['status'] == 'paused' and today.get('used',0) < today.get('quota',0):
             message += ' 当日の予備時刻に未送信分を確認します。'
-        return {**plan, **notes.report(state), **{k: today[k] for k in ('day', 'status', 'cap', 'left', 'used', 'checked', 'quota', 'unconfirmed', 'can_resume') if k in today},
+        issues = notes.report(state)
+        health = rank_health.summary(state, plan['daily'], LOCATIONS)
+        return {**plan, **issues, 'health':health, **{k: today[k] for k in ('day', 'status', 'cap', 'left', 'used', 'checked', 'quota', 'unconfirmed', 'can_resume') if k in today},
                 'message': message, 'rows': rows}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {**plan, 'status': 'blocked', 'message': MESSAGES['blocked'], 'rows': []}
