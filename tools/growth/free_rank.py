@@ -22,6 +22,7 @@ ORIGIN = 'https://senpai-lab.com'
 KEY_NAME = 'brightdata-serp.json'
 JAPAN = ZoneInfo('Asia/Tokyo')
 MAX_MONTH, RESERVE = 5000, 8
+BILLING = 'https://api.brightdata.com/billing/autorecharge'
 CREDITS = 'https://api.brightdata.com/trials/free_tier'
 SEARCH = 'https://ub.api.brightdata.com/request'
 LOCATIONS = {'明石': 'Akashi,Hyogo,Japan', '東京': 'Tokyo,Tokyo,Japan'}
@@ -45,7 +46,7 @@ TOPICS = PRIMARY + RELATED
 COST = len(REGIONS) * len(LOCATIONS)
 MESSAGES = {
     'unset': 'Bright Dataは未接続です。無料枠と接続設定の確認後、毎朝の調査が始まります。',
-    'blocked': '接続設定または無料枠を確認できないため、検索を止めました。',
+    'blocked': '接続設定・無料枠・自動入金オフを確認できないため、検索を停止しました。',
     'paused': '通信または取得結果を確認できず、本日の検索を止めました。',
     'limit': '両地点を調べる無料枠が足りないため、本日の検索を止めました。',
     'ok': '本日分の取得を完了しました。',
@@ -62,7 +63,7 @@ def request_json(endpoint, key, body=None):
     payload = json.dumps(body).encode() if body is not None else None
     req = Request(endpoint, data=payload, headers={'Authorization': 'Bearer ' + key,
                                                   'Content-Type': 'application/json'})
-    with build_opener(RejectRedirect()).open(req, timeout=35) as stream:
+    with build_opener(RejectRedirect()).open(req, timeout=80 if endpoint == SEARCH else 15) as stream:
         result = json.loads(stream.read(4_000_000))
     if not isinstance(result, dict) or 'error' in result or 'errors' in result:
         raise ValueError('APIの応答を確認してください')
@@ -76,6 +77,11 @@ def credits(account):
             or not 0 < cap <= MAX_MONTH or used + left != cap):
         raise ValueError('無料枠の内訳を確認できません')
     return cap, left
+
+
+def require_no_recharge(account):
+    if not all(account.get(kind, {}).get('enabled') is False for kind in ('regular', 'dataset')):
+        raise ValueError('自動入金がオフであることを確認できません')
 
 
 def terms(topics):
@@ -93,7 +99,8 @@ def plan(day, left):
 def payload(term, city, zone):
     query = urlencode({'q': term, 'hl': 'ja', 'gl': 'jp', 'uule': LOCATIONS[city], 'brd_mobile': 1})
     return {'zone': zone, 'url': 'https://www.google.com/search?' + query,
-            'format': 'raw', 'data_format': 'parsed_light'}
+            # スマホの3件目以降がGoogleの中継リンクのままだと自社も競合も判定できない。
+            'format': 'raw', 'data_format': 'parsed_light', 'headers': {'x-unblock-resolve-links': '10'}}
 
 
 def position(links):
@@ -136,6 +143,7 @@ def collect(path, day, state, key, zone, fetch):
     state['current'] = current
     try:
         cap, left = credits(fetch(CREDITS, key))
+        require_no_recharge(fetch(BILLING, key))
         prior = state.get('budget', {})
         if prior.get('month') == day.strftime('%Y-%m'):
             left = min(left, prior['left'])
@@ -246,6 +254,7 @@ def setup(private=PRIVATE, *, fetch=request_json):
     secret = getpass('Bright Data のAPIキー（非表示）: ').strip()
     check(secret, zone)
     cap, left = credits(fetch(CREDITS, secret))
+    require_no_recharge(fetch(BILLING, secret))
     if left < RESERVE + COST:
         raise ValueError('無料枠の不足')
     private.mkdir(parents=True, exist_ok=True, mode=0o700)

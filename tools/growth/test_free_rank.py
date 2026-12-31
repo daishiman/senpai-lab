@@ -21,6 +21,10 @@ def account(left=5000, **changes):
     return {'is_enabled': True, 'included_credits': 5000, 'used_credits': 5000-left, 'left_credits': left, **changes}
 
 
+def no_recharge():
+    return {'regular': {'enabled': False}, 'dataset': {'enabled': False}}
+
+
 def organic(host=DOMAIN):
     return {'organic': [
         {'global_rank': 2, 'link': 'https://example.org/page?token=private', 'title': '試す'},
@@ -43,9 +47,12 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(secret,KEY)
         if route == rank.CREDITS:
             return account(5000-len(self.sent))
+        if route == rank.BILLING:
+            return no_recharge()
         self.assertEqual(route,rank.SEARCH)
         self.assertEqual(body['zone'],ZONE)
         self.assertEqual(body['data_format'],'parsed_light')
+        self.assertEqual(body['headers'],{'x-unblock-resolve-links':'10'})
         url=urlsplit(body['url'])
         self.assertEqual((url.hostname,url.path),('www.google.com','/search'))
         args=parse_qs(url.query)
@@ -62,7 +69,7 @@ class BrightDataTest(unittest.TestCase):
                        dict(left_credits=-1),dict(included_credits=0),dict(used_credits=2)]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 rank.credits(account(**change))
-        self.assertEqual(self.daily(fetch=lambda *a:account(11))['status'],'limit')
+        self.assertEqual(self.daily(fetch=lambda route,*a:no_recharge() if route==rank.BILLING else account(11))['status'],'limit')
         self.assertFalse(self.sent)
 
     def test_months_use_the_same_core_on_both_devices(self):
@@ -105,6 +112,7 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(data['status'],'unset')
         self.assertEqual([r['city'] for r in data['rows']],['明石'])
         def local(route,secret,body=None):
+            if route==rank.BILLING:return no_recharge()
             if route==rank.CREDITS:
                 return account(12)
             if 'Tokyo' in body['url']:
@@ -137,6 +145,7 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(self.daily(fetch=shared)['status'],'limit')
         self.assertEqual(len(self.sent),1)
         def broken(route, secret, body=None):
+            if route==rank.BILLING:return no_recharge()
             if route==rank.CREDITS:
                 return account()
             raise TimeoutError('must-never-print-'+secret)
@@ -147,6 +156,28 @@ class BrightDataTest(unittest.TestCase):
         self.assertNotIn(KEY,str(log.call_args))
         self.assertEqual(self.daily(NOW+timedelta(days=2),lambda *a:account(is_enabled=False))['status'],'blocked')
         self.assertEqual(len(self.sent),1)
+
+    def test_auto_recharge_or_unknown_billing_stops_before_search(self):
+        for change in ({'regular':{'enabled':True}},{'dataset':{'enabled':True}},{'regular':{}},{'dataset':{'enabled':0}}):
+            with self.assertRaises(ValueError):
+                rank.require_no_recharge({**no_recharge(),**change})
+        def missing(route, key, body=None):
+            if route==rank.CREDITS:
+                return account()
+            self.assertEqual(route,rank.BILLING)
+            return {}
+        self.assertEqual(self.daily(fetch=missing)['status'],'blocked')
+        self.assertEqual(self.sent,[])
+
+    def test_mobile_redirects_are_not_treated_as_absence(self):
+        items=organic('example.jp')['organic']
+        items.append({'global_rank':6,'link':'/goto?url=unresolved','link_resolved':False})
+        with self.assertRaises(ValueError):
+            rank.extract({'organic':items},'AI')
+        items[-1].update(link=rank.ORIGIN+'/consult/',link_resolved=True)
+        links=rank.extract({'organic':items},'AI')
+        self.assertEqual(links[2]['host'],DOMAIN)
+        self.assertEqual(rank.position(links),3)
 
     def test_missing_results_and_changed_queries(self):
         self.assertEqual(rank.extract({'organic':[],'spelling':{'original_empty':True}},'AI'),[])
@@ -180,9 +211,9 @@ class BrightDataTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rank.setup(self.private)
             with self.assertRaises(ValueError):
-                rank.setup(self.private,fetch=lambda *a:account(10))
+                rank.setup(self.private,fetch=lambda route,key: no_recharge() if route==rank.BILLING else account(10))
             self.assertFalse(self.keyfile.exists())
-            rank.setup(self.private,fetch=lambda *a:account())
+            rank.setup(self.private,fetch=lambda route,key: no_recharge() if route==rank.BILLING else account())
             self.assertEqual(self.keyfile.stat().st_mode&0o777,0o600)
         result=subprocess.run([sys.executable,'-I',str(Path(rank.__file__).resolve()),'--enable-free'],
                               cwd=self.private,stdin=subprocess.DEVNULL,text=True,capture_output=True)
