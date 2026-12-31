@@ -49,17 +49,27 @@ RATE_CODES = {'client_10110', 'policy_20220', 'policy_20221', 'policy_20222', 'p
 
 def notification(headers):
     # Bright Dataの現行・旧形式とProxy-Status。通常の中継報告は障害に含めない。
-    fields = {k.lower(): v for k, v in (headers or {}).items() if isinstance(v, str)}
-    proxy = fields.get('proxy-status', '')
-    error = re.search(r';\s*error\s*=', proxy, re.I)
-    detail = re.search(r';\s*details\s*=\s*"([a-z]+_[0-9]{5}):', proxy, re.I)
-    codes = (fields.get('x-brd-err-code'), fields.get('x-brd-error-code'), detail and detail[1])
-    flag = bool(error or any(codes) or fields.get('x-brd-error') or fields.get('x-brd-err-msg'))
-    facts = {'provider_flag': flag}
+    codes = []
+    flag = False
+    for name, value in (headers or {}).items():
+        if not isinstance(value, str) or not value.strip():
+            continue
+        key = name.lower()
+        if key in ('x-brd-err-code', 'x-brd-error-code'):
+            codes.append(value.strip())
+        elif key == 'proxy-status':
+            flag |= bool(re.search(r';\s*error\s*=', value, re.I))
+            codes.extend(re.findall(r';\s*details\s*=\s*"([a-z]+_[0-9]{5}):', value, re.I))
+        elif key in ('x-brd-error', 'x-brd-err-msg'):
+            flag = True
+    facts = {'provider_flag': bool(flag or codes)}
+    # 複数の中継から通知されたら、先の通知が正常復帰可能でも制限・契約エラーを優先。
     for code in codes:
-        if code and PROVIDER_CODE.fullmatch(code.strip()):
-            facts['provider_code'] = code.strip()
-            break
+        if PROVIDER_CODE.fullmatch(code):
+            facts.setdefault('provider_code', code)
+            if code in RATE_CODES or code.startswith(('client_', 'policy_')):
+                facts['provider_code'] = code
+                break
     return facts
 
 

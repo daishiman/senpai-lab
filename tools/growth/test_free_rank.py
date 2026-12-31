@@ -201,6 +201,20 @@ class BrightDataTest(unittest.TestCase):
         row['organic'][-1]['link']='https://example.org/goto'
         self.assertEqual(len(rank.extract(row,'明石 AI')),3)
 
+    def test_stricter_limit_wins_when_the_provider_sends_two_codes(self):
+        import rank_notes as notes
+        from urllib.error import HTTPError
+        headers={'x-brd-err-code':'server_50200',
+                 'Proxy-Status':'brd.superproxy.io; error=connection_refused; details="peer_30050: '+KEY+'"'}
+        with self.assertRaises(notes.Issue) as failed:
+            notes.decode(b'',200,headers)
+        http=notes.describe(HTTPError('',502,'',headers,None))
+        for outcome in (http,failed.exception):
+            self.assertEqual(outcome.cause,'throttle')
+            self.assertFalse(outcome.retryable)
+            self.assertEqual(outcome.facts['provider_code'],'peer_30050')
+            self.assertNotIn(KEY,str(outcome.facts))
+
     def test_diagnostic_code_excludes_arbitrary_provider_text(self):
         import rank_notes as notes
         cur = {'day':NOW.date().isoformat(), 'used':0}
