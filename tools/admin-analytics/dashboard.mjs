@@ -17,7 +17,8 @@ import { decision, officialBoard, publication, resultBoard, resultFacts, resultS
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
-import { groundingAreas, regionComparison, regionalAnswers, regionalStyles } from './regional-discovery.mjs';
+import { groundingAreas, regionComparison, regionalAnswers, regionalStyles, latestChecks } from './regional-discovery.mjs';
+import { areaPanel, areaStyles } from './area-panel.mjs';
 import { rankProgress } from './rank-progress.mjs';
 import { hyogoMarket } from './hyogo-market.mjs';
 import { tableSortHash, tableSortScript, tableSortStyles } from './table-sort.mjs';
@@ -802,7 +803,7 @@ function lastResults(cycle, id, groups, options) {
   return board ? block(id, '最後の自動検索の結果', board + resultTable(cycle, groups, options)) : null;
 }
 
-function searchPage(snapshot, aio, recs, cases, catalog) {
+function searchPage(snapshot, aio, recs, cases, catalog, params) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle, snapshot.insights?.regional_routes) : null;
   const shortcuts = [
@@ -817,7 +818,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
   ].filter(Boolean).map(([id, text]) => `<a href="#${id}">${text} →</a>`);
   return discoveryPage({
     id: 'search',
-    summary: `<nav class="keyword-links" aria-label="検索の実績と収録管理">${shortcuts.join('')}<a href="/admin/analytics/?view=youtube">YouTubeの台本と収録記録 →</a></nav>`
+    summary: areaPanel(scopes.queries?.organic_check, params) + `<nav class="keyword-links" aria-label="検索の実績と収録管理">${shortcuts.join('')}<a href="/admin/analytics/?view=youtube">YouTubeの台本と収録記録 →</a></nav>`
       + officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
       { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語ごとに、表示とクリックの有無、実際に表示されたページを確認します。',
@@ -840,16 +841,18 @@ const AI_WEB = ['chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-a
 
 function aioPage(snapshot, aio, recs, cases, catalog, params, checks) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
+  const prompts = snapshot.regional_ai?.prompts ?? [];
+  const saved = latestChecks(prompts, checks);
   const connected = snapshot.configured.includes('Search Console');
   return discoveryPage({
     id: 'aio',
-    summary: (snapshot.regional_ai?.prompts?.length ? '<nav class="keyword-links" aria-label="AI引用の地域比較"><a href="#ai-regions">明石・兵庫・神戸ほか地域別の質問と引用を見る →</a><a href="#ai-same">同じ質問でAI別に比べる →</a></nav>' : '')
+    summary: areaPanel(scopes.queries?.organic_check, params, { prompts, saved, ready: checks != null }) + (prompts.length ? '<nav class="keyword-links" aria-label="AI引用の地域比較"><a href="#ai-regions">明石・兵庫・神戸ほか地域別の質問と引用を見る →</a><a href="#ai-same">同じ質問でAI別に比べる →</a></nav>' : '')
       + officialBoard(cycle) + resultFacts(cycle) + aioSummary({ scope: connected ? scopes.generativeAi : null, connected, aio, recs }),
     groups: [
       { id: 'aio-official', title: '公式集計', lead: '検索事業者が集計した、実際の利用者への表示と引用です。', blocks: [
         connected && scopes.generativeAi ? search(scopes.generativeAi, 'Google生成AI面（Search Console）', 'search-ai', 'Search Consoleから取得した、生成AI面での表示回数とクリック数です。') : null, bingAiSection(aio.bing_webmaster)] },
       { id: 'aio-local', title: '地域別の質問と回答', lead: '質問の地域名をそろえ、各AIが自社をどこで取り上げたか確認します。', blocks: [
-        regionalAnswers(snapshot.regional_ai, params, checks)] },
+        regionalAnswers(snapshot.regional_ai, params, checks, saved)] },
       { id: 'aio-reasons', title: '出る・出ない理由と次の改善', lead: '確かめた事実から考えられる要因と、改善の取り組みです。', blocks: [verificationBlock(snapshot, false, catalog), searchFindingsSection(visibility.findings)] },
       { id: 'aio-presence', title: '過去の自動検索の記録', lead: `${STOPPED}までに、決めた質問をAIへ尋ねた記録です。今後は増えません。`, blocks: [
         lastResults(cycle, 'ai-last', AI_WEB, { title: '質問ごとの公式サイトの掲載', item: '質問', labels: { 'google-ai-mode': 'AIモード' } }), brandServiceSection(cycle.brand_service_review)] },
@@ -1132,7 +1135,7 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
       break;
     case 'reach': body = renderReachSummary(cases, snapshot); break;
     case 'destinations': body = destinationsPage(scopes.ga4, catalog); break;
-    case 'search': body = searchPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog); break;
+    case 'search': body = searchPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog, params); break;
     case 'aio': body = aioPage(snapshot, object(insights.aio) ? insights.aio : {}, recs, cases, catalog, params, additional.aiChecks); break;
     case 'audience': body = visitorDetails(insights.audience, catalog, params) + snsReaction(gaScope) + audienceBreakdown(gaScope) + trendPage(trend, params, 'audience', review) + audienceActions(recs, notes, records, actionReview, operatorRecords); break;
     case 'contacts': body = renderContactPage(contacts, review, cases) + (contacts?.view==='contacts' && contacts.connected && !contacts.error ? renderCaseSummary(cases, { compact: true }) : '') + (contacts?.view==='contact_detail'?renderCasePanel(cases):''); break;
@@ -1188,6 +1191,6 @@ export function document(title, body, workspace = false) {
 @media (max-width:520px){.hero-body{grid-template-columns:1fr}.status-list div{grid-template-columns:1fr}}
 ${chartStyles}
 ${workspace ? tableSortStyles + regionalStyles : ''}
-${workspace ? `${adminLayoutStyles}\n${reviewStyles}\n${historyStyles}\n${analyticsPageStyles}\n${visitorStyles}\n${contactStyles}\n${caseStyles}\n${discoveryStyles}\n${resultStyles}\n${adminReadingStyles}` : ''}
+${workspace ? `${adminLayoutStyles}\n${reviewStyles}\n${historyStyles}\n${analyticsPageStyles}\n${visitorStyles}\n${contactStyles}\n${caseStyles}\n${discoveryStyles}\n${areaStyles}\n${resultStyles}\n${adminReadingStyles}` : ''}
 </style></head><body>${workspace ? body : `<header><nav><strong>${escape(site.brand)} 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}${workspace ? `<script>${tableSortScript}</script>` : ''}</body></html>`;
 }

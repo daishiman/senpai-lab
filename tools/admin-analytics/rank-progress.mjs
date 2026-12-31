@@ -1,4 +1,5 @@
-import { regions, cities, focus, county } from './hyogo-areas.mjs';
+import { priorityRegions } from './area-panel.mjs';
+import { cities, focus, county } from './hyogo-areas.mjs';
 import { dataTable, escape, number } from './charts.mjs';
 import { block } from './discovery-summary.mjs';
 
@@ -36,23 +37,9 @@ function comparison(report) {
 }
 
 function coverage(report) {
-  if (!report.day || !report.daily?.length || report.cities?.length !== 2) return '';
-  // 昨日の順位、エラー、現行の予定から外れた語を「本日確認済み」に数えない。
-  const current = new Set(report.rows.filter(row => row.day === report.day).map(row => row.term + ' ' + row.city));
-  const pending = new Set((report.issues ?? []).filter(x => x.day === report.day).map(x => x.term + ' ' + x.city));
-  const rows = regions.map(name => {
-    const terms = report.daily.filter(term => term.startsWith(name.slice(0,-1) + ' '));
-    let full = 0, partial = 0, held = 0;
-    for (const term of terms) {
-      const ids = report.cities.map(city => term + ' ' + city);
-      const hits = ids.filter(key => current.has(key)).length;
-      held += ids.filter(key => !current.has(key) && pending.has(key)).length;
-      if (hits === report.cities.length) full++;
-      else if (hits) partial++;
-    }
-    const open = terms.length * report.cities.length - 2 * full - partial - held;
-    return [name, ...[terms.length, full, partial, terms.length - full - partial, held, open].map(number)];
-  });
+  const rows = priorityRegions(report).map(({name,topics,complete,single,pending,missing}) =>
+    [name, ...[topics.length, complete, single, topics.length - complete - single, pending, missing].map(number)]);
+  if (!rows.length) return '';
   return '<h4>県名・市名ごとの確認状況</h4><p>「兵庫」は県名を入れた検索語です。「兵庫 AI 業務効率化」など、同じ10テーマを明石と東京の2地点で調べます。保留と未確認は地点ごとに数えます。追加枠と前日の順位は除きます。</p>' +
     dataTable(['検索語の地域','対象語','両地点で確認','1地点のみ','両地点とも未確認','判定保留（地点）','未送信・応答待ち（地点）'],rows,
       {caption:'兵庫県と重点7市の当日分の取得状況',stacked:true});
