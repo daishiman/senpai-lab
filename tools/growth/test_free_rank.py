@@ -33,6 +33,9 @@ def organic(host=DOMAIN):
 
 class BrightDataTest(unittest.TestCase):
     def setUp(self):
+        clock = patch.object(rank, 'japan_day', return_value=NOW.date())
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.private = Path(scratch.name)
@@ -61,7 +64,8 @@ class BrightDataTest(unittest.TestCase):
         return organic()
 
     def daily(self, day=NOW, fetch=None):
-        rank.refresh(self.history, self.private, rank.ORIGIN, day, fetch=fetch or self.send)
+        self.clock.return_value = day.date()
+        rank.refresh(self.history, self.private, rank.ORIGIN, day, fetch=fetch or self.send,wait=lambda _: None)
         return rank.summary(self.history)
 
     def test_extend_only_the_missing_terms_and_cities(self):
@@ -86,7 +90,7 @@ class BrightDataTest(unittest.TestCase):
     def test_isolated_invalid_links_and_repeated_invalid_responses(self):
         def incomplete(route,secret,body=None):
             response=self.send(route,secret,body)
-            if route==rank.SEARCH and len(self.sent) in [1,166,167,168]:
+            if route==rank.SEARCH and len(self.sent) in [1,166,167,168,169,170,171]:
                 return {'organic':[{'link':'/unsupported'}]}
             return response
         result=self.daily(fetch=incomplete)
@@ -94,8 +98,8 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(result['left'],5000-164)
         self.assertEqual(self.daily(fetch=incomplete),result)
         stop=self.daily(NOW+timedelta(days=1),incomplete)
-        self.assertEqual((stop['status'],stop['checked'],stop['unconfirmed']),('paused',1,3))
-        self.assertEqual(len(self.sent),168)
+        self.assertEqual((stop['status'],stop['checked'],stop['unconfirmed']),('paused',1,6))
+        self.assertEqual(len(self.sent),171)
 
     def test_resume_only_unsent_requests_after_an_outage(self):
         waits = []
@@ -106,7 +110,7 @@ class BrightDataTest(unittest.TestCase):
             return result
         rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=interrupted,wait=waits.append)
         data = rank.summary(self.history)
-        self.assertEqual(waits,[30])
+        self.assertEqual(waits,[10,30,60])
         self.assertEqual((data['checked'],data['used'],data['quota'],data['status']),(161,164,164,'partial'))
         self.assertEqual(len(set(self.sent)),164)
         self.assertEqual(data['left'],4836)
@@ -165,7 +169,7 @@ class BrightDataTest(unittest.TestCase):
         self.daily(NOW.replace(day=31), problem)
         data=json.loads(self.path.read_text())
         state=data['current']
-        state['repairs']=[dict(seq=5,term=state['sent'][1][0],city=state['sent'][1][1],original=2)]
+        state['repairs']=[dict(seq=8,term=state['sent'][1][0],city=state['sent'][1][1],original=2)]
         state['used']+=1
         self.path.write_text(json.dumps(data))
         rank.refresh(self.history,self.private,rank.ORIGIN,NOW.replace(day=31),extend=True,fetch=self.send)
@@ -183,9 +187,112 @@ class BrightDataTest(unittest.TestCase):
                 raise TimeoutError()
             return result
         rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=broken,wait=waits.append)
-        self.assertEqual(waits,[30])
+        self.assertEqual(waits,[10,30,60,10,30])
         self.assertEqual(len(self.sent),7)
         self.assertEqual(len(set(self.sent)),7)
+
+    def test_recovery_from_zero_and_reset_after_a_valid_response(self):
+        waits=[]
+        def flaky(route, key, body=None):
+            data=self.send(route,key,body)
+            if route == rank.SEARCH and len(self.sent) in (1,2,3,5,7,8,9):
+                raise TimeoutError()
+            return data
+        rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=flaky,wait=waits.append)
+        result=rank.summary(self.history)
+        self.assertEqual(waits,[10,30,60,10,10,30,120])
+        self.assertEqual((result['checked'],result['used'],result['unconfirmed']),(157,164,7))
+        self.assertIn('計270秒',result['message'])
+        self.assertEqual(len(set(self.sent)),164)
+
+    def test_first_six_empty_then_supplement_only_unsent(self):
+        waits = []
+        def unavailable(route, key, body=None):
+            result = self.send(route, key, body)
+            if route == rank.SEARCH:
+                raise rank.notes.Issue('empty', retryable=True)
+            return result
+        self.daily(fetch=unavailable)
+        data = rank.summary(self.history)
+        self.assertTrue(data['can_resume'])
+        self.assertIn('直近3回', data['message'])
+        self.assertEqual((data['checked'], data['used']), (0, 6))
+        data_before = self.path.read_bytes()
+        self.keyfile.chmod(0o644)
+        rank.refresh(self.history, self.private, rank.ORIGIN, NOW, fetch=self.send, extend=True)
+        self.keyfile.unlink()
+        rank.refresh(self.history, self.private, rank.ORIGIN, NOW, fetch=self.send, extend=True)
+        self.assertEqual(self.path.read_bytes(), data_before)
+        self.keyfile.write_text(json.dumps({'key':KEY,'zone':ZONE}))
+        self.keyfile.chmod(0o600)
+        # 共有残高の増減で中断前の予定を広げない。
+        with patch.object(rank, 'plan', return_value=rank.plan(date(2027,1,31),5000)):
+            rank.morning(self.history, self.private, rank.ORIGIN, NOW, fetch=self.send, extend=True, wait=waits.append)
+        self.assertEqual((len(set(self.sent)), len(self.sent)), (164, 164))
+        self.assertEqual(rank.summary(self.history)['checked'], 158)
+
+    def test_block_on_throttle_and_quota_at_end_of_plan(self):
+        from urllib.error import HTTPError
+        def limited(route, key, body=None):
+            answer = self.send(route, key, body)
+            if route == rank.SEARCH:
+                raise HTTPError('',429,'',{},None)
+            return answer
+        self.assertEqual(self.daily(fetch=limited)['status'], 'blocked')
+        self.assertEqual(len(self.sent), 1)
+        def empty(route, key, body=None):
+            if route==rank.CREDITS:
+                return account(rank.RESERVE + 4)
+            result = self.send(route, key, body)
+            if route == rank.SEARCH:
+                raise TimeoutError()
+            return result
+        result=self.daily(NOW+timedelta(days=1), empty)
+        self.assertEqual((result['used'],result['left'],result['status']),(4,8,'partial'))
+        self.assertNotIn('can_resume',result)
+
+    def test_in_flight_and_abandoned_requests_are_distinct(self):
+        def observe(route, key, body=None):
+            out = self.send(route, key, body)
+            if route == rank.SEARCH:
+                progress = rank.summary(self.history)
+                self.assertEqual((progress['status'], progress['unconfirmed']), ('running', 0))
+                self.assertFalse(progress['issues'])
+                raise KeyboardInterrupt()
+            return out
+        with self.assertRaises(KeyboardInterrupt):
+            self.daily(fetch=observe)
+        result = rank.summary(self.history)
+        self.assertEqual((result['status'], result['unconfirmed']), ('paused', 1))
+        self.assertIn('中断',result['issues'][0]['reason'])
+
+    def test_wait_revalidates_day_payment_and_shared_balance(self):
+        for i,reason in enumerate(['date','billing','credits','cap','provider']):
+            day=NOW+timedelta(days=i)
+            self.sent.clear()
+            def fails(route,key,body=None):
+                if self.sent:
+                    if route==rank.BILLING and reason=='billing':
+                        return {}
+                    if route==rank.CREDITS and reason=='credits':
+                        return account(8)
+                    if route==rank.CREDITS and reason=='cap':
+                        return account(3,included_credits=3,used_credits=0)
+                data=self.send(route,key,body)
+                if route==rank.SEARCH:
+                    if reason=='provider':
+                        raise ValueError()
+                    raise TimeoutError()
+                return data
+            def wait(delay):
+                if reason=='date':
+                    self.clock.return_value=day.date()+timedelta(days=1)
+            self.clock.return_value=day.date()
+            rank.morning(self.history,self.private,rank.ORIGIN,day,fetch=fails,wait=wait)
+            result=rank.summary(self.history)
+            self.assertEqual(len(self.sent),1)
+            self.assertEqual(result['used'],1)
+            self.assertNotIn('can_resume',result)
 
     def test_note_response_and_backfill(self):
         import rank_notes as notes
@@ -196,7 +303,7 @@ class BrightDataTest(unittest.TestCase):
             stream.headers = {'x-brd-error':'token=private'+KEY}
             stream.read.return_value = b''
             data=self.daily(fetch=lambda uri,*args: rank.request_json(uri,*args) if uri==rank.SEARCH else self.send(uri,*args))
-            self.assertEqual(data['reasons'],{notes.WHY['empty']:3})
+            self.assertEqual(data['reasons'],{notes.WHY['empty']:6})
             self.assertEqual(data['issues'][0]['detail'], 'HTTP 200・0バイト・エラー通知あり')
             self.assertNotIn('private',self.path.read_text())
             self.assertNotIn(KEY,json.dumps(data))
@@ -213,17 +320,17 @@ class BrightDataTest(unittest.TestCase):
         del cur['issues']
         notes.restore(cur,state['locations'],{2:{'cause':'empty','source':'log'}})
         notes.restore(cur,state['locations'])
-        self.assertEqual(cur['unconfirmed'],3)
+        self.assertEqual(cur['unconfirmed'],6)
         cur['issues'][0]['recheck']='ok'
         cur['issues'][2].update(recheck='empty',evidence={'http':200,'bytes':0})
         notes.archive(state,cur)
         log=notes.report(state)
         self.assertEqual(len(log['recovered']),1)
-        self.assertEqual(len(log['issues']),2)
+        self.assertEqual(len(log['issues']),5)
         self.assertIn('復元',log['issues'][0]['detail'])
         self.assertIn('再確認も保留',log['issues'][1]['action'])
         rank.store_json(self.path,state)
-        self.assertEqual(len(self.daily(NOW+timedelta(days=1))['past_issues']),3)
+        self.assertEqual(len(self.daily(NOW+timedelta(days=1))['past_issues']),6)
         self.assertEqual(self.daily(NOW+timedelta(days=31))['past_issues'],[])
 
     def test_failure_details_on_non_retryable_response(self):

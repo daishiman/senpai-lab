@@ -121,7 +121,7 @@ def report(state):
     terms={}
     events = dict(state.get('diagnostics',{}))
     today = state['current']
-    if 'sent' in today:
+    if 'sent' in today and today.get('status') != 'running':
         restore(today,state.get('locations',{}))
     if 'day' in today:
         events[today['day']] = today
