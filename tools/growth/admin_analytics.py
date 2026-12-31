@@ -103,6 +103,12 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                 from rank_review import findings
                 report = rank_summary(history or root / 'knowledge/local')
                 snapshot['scopes'][source]['organic_check'] = {**report, 'reviews': findings(report)}
+                # 非公開画面で比較する統計の確定版。集計時の外部アクセスを増やさない。
+                area = json.loads(Path(__file__).with_name('hyogo-market-2024.json').read_text(encoding='utf-8'))
+                examples = (history or root / 'knowledge/local') / 'regional-sales/hyogo-samples.json'
+                if examples.is_file():
+                    area['examples'] = json.loads(examples.read_text(encoding='utf-8'))
+                snapshot['scopes'][source]['hyogo'] = area
                 snapshot['regional_ai'] = {**answers, 'archive_end': SCREEN_SEARCH_STOP.date().isoformat()}
                 observed = {term for rows in scope['current'].values() for term in rows}
                 destinations = {}

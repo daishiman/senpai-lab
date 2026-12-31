@@ -19,6 +19,7 @@ import { renderOperationAlert, renderOperationHistory } from './operation-histor
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
 import { groundingAreas, regionComparison, regionalAnswers, regionalStyles } from './regional-discovery.mjs';
 import { rankProgress } from './rank-progress.mjs';
+import { hyogoMarket } from './hyogo-market.mjs';
 import { tableSortHash, tableSortScript, tableSortStyles } from './table-sort.mjs';
 
 const headers = {
@@ -805,6 +806,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle, snapshot.insights?.regional_routes) : null;
   const shortcuts = [
+    scopes.queries?.hyogo && ['hyogo-market', '兵庫県の営業候補地域（全41市町）'],
     scopes.queries?.organic_check && ['organic-check', '無料枠での他社順位調査'],
     list(scopes.queries?.watch).some(term => term.topic) && ['regional-keywords', '明石・兵庫・神戸ほか地域別に比較'],
     list(cycle.current_results).some(row => ['google', 'google-local', 'bing'].includes(row.group) && row.observed > 0) && ['search-last', '地域別の掲載順位と表示なしの語'],
@@ -818,7 +820,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
       + officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
       { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語ごとに、表示とクリックの有無、実際に表示されたページを確認します。',
-        blocks: [keywords, rankProgress(scopes.queries)] },
+        blocks: [keywords, hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries)] },
       { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [verificationBlock(snapshot, true, catalog), improvementCycleSection(cycle)] },
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
         block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog, snapshot.insights) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },

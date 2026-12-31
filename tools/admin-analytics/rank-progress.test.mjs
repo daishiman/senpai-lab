@@ -62,3 +62,45 @@ test('表示できた条件、未判定、未送信を分け、ページごと�
   }
   assert.doesNotMatch(html, /<outside>|undefined/);
 });
+
+test('未取得・判定保留・掲載なしを区別し、前回と今回、日をまたいだ理由を分ける',()=>{
+  const term='明石 AI 導入支援';
+  const note={day:'2026-12-31',term,city:'明石',reason:'応答本文が空',detail:'HTTP 200・0バイト',action:'間隔を空ける'};
+  const report={day:note.day,daily:[term],related:['兵庫 AI 相談'],cities:['明石','東京'],message:'取得を停止',
+    issues:[note,{...note,city:'東京'}],past_issues:[{...note,term:'<項目>',day:'2026-12-30',detail:''}],
+    reasons:{'応答本文が空':2},rows:[{term,city:'明石',day:'2026-12-30',position:6,results:[]}]};
+  const body=rankProgress({organic_check:report}).body;
+  for(const part of ['応答本文が空 2件','HTTP 200・0バイト','判定保留（応答本文が空）','前回 6位','間隔を空ける','記録なし','&lt;項目&gt;','前日までの記録']) {
+    assert.ok(body.includes(part),part);
+  }
+  assert.doesNotMatch(body, /<項目>|undefined/);
+});
+
+test('非公開の検索画面で全41市町と神戸市9区の規模・業種・出典を照合できる',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {hyogoMarket}=await import('./hyogo-market.mjs');
+  const stats=JSON.parse(readFileSync(new URL('../growth/hyogo-market-2024.json',import.meta.url),'utf8'));
+  assert.equal(hyogoMarket(null),null);
+  const {municipalities:towns,wards,prefecture:pref}=stats;
+  assert.equal(new Set(towns.map(x=>x.name)).size,41);
+  assert.equal(wards.length,9);
+  for(const [parts,territory] of [[towns,pref],[wards,towns[0]]]) {
+    for(const field of ['size','sectors']){
+      const sums=territory[field].map((_,i)=>parts.reduce((n,part)=>n+part[field][i],0));
+      assert.deepEqual(sums,territory[field]);
+    }
+    for(const field of ['hq','total'])assert.equal(territory[field],parts.reduce((v,x)=>v+x[field],0));
+    assert.ok(parts.every((x,i)=>x.size[0]===x.sectors.reduce((a,b)=>a+b,0) && (!i||parts[i-1].size[0]>=x.size[0])));
+  }
+  const panel=hyogoMarket(stats);
+  const withCompany=hyogoMarket({...stats,examples:{checked:'2026-12-31',
+    list:[{place:'姫路市',name:'見本<会社>',size:58,asof:'2025年',ref:'https://example.org/reference'}]}});
+  assert.ok(withCompany.body.includes('見本&lt;会社&gt;') && withCompany.body.includes('https://example.org/reference'));
+  assert.doesNotMatch(panel.body,/見本|会社の例（/);
+  const m=structuredClone(snapshotV2);
+  m.scopes.queries.hyogo=stats;
+  const html=adminDashboard(m,new URLSearchParams('view=search'));
+  for(const row of [...towns,...wards]) assert.ok(html.includes(row.name));
+  for(const part of ['href="#hyogo-market"','id="hyogo-market"','神戸市9区','全41市町','常用雇用者','50〜99人','会社全体','製造業','e-stat.go.jp','2024-06-01','1,705','3,061','2,190','71.5％'])assert.ok(html.includes(part),part);
+  assert.doesNotMatch(panel.body,/undefined|NaN|<script/);
+});
