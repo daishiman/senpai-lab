@@ -131,9 +131,10 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
           </div>
           <p class="hint" id="days-guide"><span id="days-average"></span> <SiteLink class="text-link" href="https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html">内閣府の祝日一覧 ↗</SiteLink></p>
           <div class="pair">
-            <label>数え方<select name="basis"><option value="day">1人が1日に</option><option value="month">全員で月に</option></select></label>
-            <label><span class="count-label">1人の1日の回数</span><span class="box"><input type="number" name="count" inputmode="numeric" min="1" max="10000000" required value="1" />回</span></label>
+            <label>数え方<select name="basis"><option value="day">1人が1日に</option><option value="interval">1人が数日に1回</option><option value="month">全員で月に</option></select></label>
+            <label><span class="count-label">1人の1日の回数</span><span class="box"><input type="number" name="count" aria-describedby="count-guide" inputmode="decimal" step="0.0001" min="0.0001" max="10000000" required value="1" /><span id="count-unit">回</span></span></label>
           </div>
+          <p class="hint" id="count-guide"></p>
           <p class="hint" data-volume></p>
         </fieldset>
         <fieldset id="labor">

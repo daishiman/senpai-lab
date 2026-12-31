@@ -6,6 +6,7 @@
     "web": ["S135", "S203", "S254"]
   },
   "manualPageUpdates": [
+    {"path": "/ai-cost/", "date": "2026-12-31", "fields": ["body"], "reason": "1人1日の平均回数の小数入力と、何稼働日に1回かを使う試算に対応。"},
     {"path": "/ai-cost/", "date": "2026-12-31", "fields": ["body"], "reason": "工程ごとに人の作業時間を入力してAI導入前後の時間と費用を試算できるページを追加。"},
     {"path": "/", "date": "2026-12-31", "fields": ["body"], "reason": "日報などの作業時間と費用を試算するページへの案内を追加。"},
     {"path": "/services/", "date": "2026-12-31", "fields": ["body"], "reason": "業務の流れから効果を試算できるページへ案内。"},

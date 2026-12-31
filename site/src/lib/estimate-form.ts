@@ -1,7 +1,7 @@
 import { workCalendar } from './working-days.mjs'
-import { duration as time, taskName, inputReview } from './estimate-review.mjs'
+import { duration as time, taskName, inputReview, formatRuns } from './estimate-review.mjs'
 import { handoff } from './estimate-contact.mjs'
-import { exampleFrequency, monthlyRuns, workloadIssue, estimate, tasksInGroup, tasks, version, sampleMethod, flows, quoteExamples, quoteRoles, maxSteps } from './ai-estimate.mjs'
+import { exampleFrequency, volumeFor, frequencyFromTotal, workloadIssue, estimate, tasksInGroup, tasks, version, sampleMethod, flows, quoteExamples, quoteRoles, maxSteps } from './ai-estimate.mjs'
 
 const panel = document.querySelector<HTMLElement>('#estimator')!
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => panel.querySelector<T>(selector)!
@@ -55,7 +55,27 @@ function jobSelection(card: HTMLElement) {
 }
 
 const taskLabel = (card: HTMLElement) => taskName(jobSelection(card))
-const monthlyCount = () => input('basis').value === 'day' ? monthlyRuns(number('count'), number('people'), number('days')) : number('count')
+let countBasis = 'day'
+const monthlyCount = () => volumeFor(countBasis, number('count'), number('people'), number('days'))
+const countLabel = () => countBasis === 'day' ? '1人の1日の回数' :
+  countBasis === 'interval' ? '1回あたりの稼働日数' : '全員の月間回数'
+
+function setCountBasis(basis: string) {
+  countBasis = basis
+  const daily = basis === 'day'
+  const interval = basis === 'interval'
+  const field = input('count')
+  field.inputMode = daily ? 'decimal' : 'numeric'
+  field.step = daily ? '0.0001' : '1'
+  field.min = field.step
+  field.max = interval ? '365' : '10000000'
+  get('.count-label').textContent = countLabel()
+  get('#count-unit').textContent = interval ? '日' : '回'
+  get('#count-guide').innerText = daily
+    ? '2日に1回なら0.5、週5日勤務で週1回なら0.2と入力してください。'
+    : interval ? '3稼働日に1回なら3、週5日勤務で週1回なら5と入力してください。'
+    : 'チーム全体の件数を入力してください。\n人数と日数は掛けません。'
+}
 
 function updateChoices(card: HTMLElement, selected = '') {
   const group = input('group',card).value
@@ -129,6 +149,7 @@ function preset(id: string) {
   const frequency = exampleFrequency[id as keyof typeof exampleFrequency] ?? {basis:'day',count:1}
   const monthly = frequency.basis === 'month'
   input('basis').value = frequency.basis
+  setCountBasis(frequency.basis)
   input('count').value = String(frequency.count)
   monthlyExample = monthly ? frequency.count : 0
   input('concern').value = ''
@@ -260,18 +281,19 @@ function refresh() {
   get('#contact-preview').textContent = ''
   const prior = panel.querySelector<HTMLTextAreaElement>('#brief textarea')
   if (prior) prior.value = ''
-  const daily = input('basis').value === 'day'
   const guide = get('#team-count-guide')
-  guide.hidden = daily || !monthlyExample
+  guide.hidden = countBasis !== 'month' || !monthlyExample
   if (!guide.hidden) {
     guide.innerText = '例では1人につき月' + monthlyExample + '件。\n人数に合わせて件数を更新します。\n全員分が分かる場合は、合計を直接入力してください。'
     if (input('people').validity.valid) input('count').value = String(number('people')*monthlyExample)
   }
-  get('.count-label').textContent = daily ? '1人の1日の回数' : '全員の月間回数'
   const count = monthlyCount()
-  get('[data-volume]').innerText = daily ?
-    fmt(number('count'))+'回 × '+fmt(number('people'))+'人 × '+fmt(number('days'))+'日 ＝ 月平均'+fmt(count)+'回' :
-    'チーム全体の件数を入力してください。\n人数と日数は掛けません。'
+  const volume = get('[data-volume]')
+  volume.hidden = countBasis === 'month' || !['count','days','people'].every(key => input(key).validity.valid)
+  const team = fmt(number('people'))+'人 × '+fmt(number('days'))+'日'
+  const formula = countBasis === 'interval' ? team+' ÷ '+fmt(number('count'))+'日' :
+    formatRuns(number('count'))+'回 × '+team
+  volume.textContent = volume.hidden ? '' : formula+' ＝ 月平均'+formatRuns(count)+'回'
   const manual = input('subscription').value === 'custom'
   get('#manual-price').hidden = !manual
   input('price').disabled = !manual
@@ -335,7 +357,7 @@ function refresh() {
     }
   }
   get('#sample-note').textContent = method.value===sampleMethod ? '人が作業する時間が今の4分の1になる想定です。' : note
-  get('#sample-caption').innerText = data.people+'人で'+cards.length+'工程を月'+fmt(count)+'回。\n時給'+yen(data.wage)+'の想定です。'
+  get('#sample-caption').innerText = data.people+'人で'+cards.length+'工程を月'+formatRuns(count)+'回。\n時給'+yen(data.wage)+'の想定です。'
   get('#flow-time').textContent = result && known ?
     '月の作業時間　'+time(result.oldMinutes)+' → '+ time(result.newMinutes) : ''
   get('#live-title').closest('p')!.hidden = !result
@@ -362,11 +384,12 @@ const fields: Record<string, string> = {
 function reviewValues(data: Params, cards: HTMLElement[]) {
   const countField = input('count')
   const daily = data.flow.basis==='day'
-  const countName = daily ? '1人の1日の回数' : '全員の月間回数'
+  const countName = countLabel()
   const clear = () => {
     for (const field of marks.keys()) {
       field.removeAttribute('aria-invalid')
       if (field.name==='days') field.setAttribute('aria-describedby','days-guide')
+      else if (field.name==='count') field.setAttribute('aria-describedby','count-guide')
       else field.removeAttribute('aria-describedby')
       field.closest('label')?.classList.remove('has-issue')
     }
@@ -388,7 +411,8 @@ function reviewValues(data: Params, cards: HTMLElement[]) {
     const name = job ? order + 'の' + taskTime : field.name==='count' ? countName : fields[field.name] ?? '数値'
     const min = Number(field.min), max = Number(field.max)
     const reason = field.validity.badInput ? '数字を入力してください。' :
-      field.validity.valueMissing && field.name==='count' && daily ? '1人1日に換算できる整数を入力するか、全員の月間回数に戻してください。' :
+      field.validity.valueMissing && field.name==='count' ? countName+'を入力してください。' :
+      field.name==='count' && daily ? '0.0001〜1,000万回の範囲で、小数第4位まで入力できます。' :
       field.validity.valueMissing ? '入力してください。' :
       field.validity.rangeOverflow && field.name==='seats' ? '作業する人数（'+fmt(max)+'人）以下にしてください。' :
       field.name==='after' ? fmt(min)+'〜'+fmt(max)+'分の範囲で、15秒（0.25分）刻みで入力してください。' :
@@ -408,16 +432,17 @@ function reviewValues(data: Params, cards: HTMLElement[]) {
   }
   const {each,requested,capacity,max} = limit
   const role = limit.field==='before' ? '現在' : 'AIを使った後'
-  const per = daily ? '1人1日'+fmt(number('count'))+'回 × '+fmt(each)+'分 ＝ '+time(number('count')*each) : 'チーム全体で月'+fmt(data.flow.count)+'回 × '+fmt(each)+'分'
-  const over = max > 0 ? 'この作業時間での上限は'+(daily ? '1人1日' : '全員で月')+fmt(max)+'回です。' : '1回の合計時間と、同じ作業を二度数えていないかを確認してください。'
-  mark(countField,countName,over)
+  const per = daily ? '1人1日'+formatRuns(number('count'))+'回 × '+fmt(each)+'分 ＝ '+time(number('count')*each) : 'チーム全体で月'+formatRuns(data.flow.count)+'回 × '+fmt(each)+'分'
+  const over = max > 0 ? 'この作業時間での上限は'+(daily ? '1人1日' : '全員で月')+formatRuns(max)+'回です。' : '1回の合計時間と、同じ作業を二度数えていないかを確認してください。'
+  if (countBasis !== 'interval') mark(countField,countName,over)
   if (daily) {
     mark(input('basis'),'数え方','全員分の月間回数を入れた場合は「全員で月に」を選んでください。')
   }
-  if (!daily) {
+  if (countBasis === 'month') {
     mark(input('people'),'作業する人数','実際にこの作業を担当する人数を確認してください。')
     mark(input('days'),'月の稼働日数','この業務を行う日数を確認してください。')
   }
+  if (countBasis === 'interval') mark(countField,countName,'1回あたりの作業時間と、何日ごとに行うかを確認してください。')
   const total = daily ? '1人あたりの作業が1日24時間を超えています' : '月の作業時間が人数と稼働日数の上限を超えています'
   const message = role+'の作業は'+per+'。' + (daily ? '' :
     '月'+time(requested)+'で、'+fmt(data.people)+'人・月'+fmt(data.days)+'日で使える上限の'+time(capacity)+'を超えます。')
@@ -463,7 +488,7 @@ function showIssues(data: Params, cards: HTMLElement[]) {
     note.id = 'estimate-issue-' + i
     note.textContent = detail
     field.setAttribute('aria-invalid','true')
-    field.setAttribute('aria-describedby',note.id + (field.name==='days' ? ' days-guide' : ''))
+    field.setAttribute('aria-describedby',note.id + (field.name==='days' ? ' days-guide' : field.name==='count' ? ' count-guide' : ''))
     label.classList.add('has-issue')
     label.append(note)
   })
@@ -569,7 +594,7 @@ function explainThreshold(data: Params, sum: Totals, output: HTMLElement) {
   output.append(details)
   output = details
   show('AI利用料 ＋ 支援料', yen(sum.monthlyAI) + ' ＋ ' + yen(info.cost - sum.monthlyAI))
-  show('全員の月間回数',fmt(data.flow.count)+'回')
+  show('全員の月間回数',formatRuns(data.flow.count)+'回')
   show('1回あたりの負担額',dailyYen(info.equalPrice))
   if (gross > 0 && info.cost > 0) show('費用回収に必要な短縮時間の活用率', (info.cost > gross ? '100%超' : fmt(Math.ceil(1000*info.cost/gross)/10)+'%'))
   show(gross<0 ? '増えた作業の人件費換算' : '短縮時間の人件費換算',yen(Math.abs(gross)))
@@ -616,7 +641,7 @@ function render(data: Params, sum: Totals) {
   const { minutes, monthlyAI, volume, items, oldUnit, newUnit, effect } = sum
   const { options, people, days } = data
   const { flow } = data
-  line('p', people + '人で月' + fmt(volume) + '回・' + data.jobs.length + '工程','caption')
+  line('p', people + '人で月' + formatRuns(volume) + '回・' + data.jobs.length + '工程','caption')
   line('p', flow.method === 'measured' ? '実測した時間をもとにした月間換算' :
     flow.method === 'manual' ? '手作業の入力値で試算' :
     flow.method === sampleMethod ? '手作業が今の4分の1になると仮定' : '手作業を'+flow.method+'%短縮すると仮定', 'caption')
@@ -797,11 +822,11 @@ form.addEventListener('input', event => {
   dirty = true
   if (target === input('basis')) {
     const field = input('count')
-    const runs = number('people') * number('days')
-    const total = number('count')
     const valid = field.validity.valid && input('people').validity.valid && input('days').validity.valid
-    const converted = input('basis').value==='month' ? total * runs : total / runs
-    field.value = valid && Number.isSafeInteger(converted) ? String(converted) : ''
+    const total = monthlyCount()
+    setCountBasis(input('basis').value)
+    const converted = valid ? frequencyFromTotal(countBasis, total, number('people'), number('days')) : null
+    field.value = converted === null ? '' : String(converted)
     checkedFields.add(field)
     monthlyExample = 0
   }

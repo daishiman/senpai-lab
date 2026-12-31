@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { workCalendar } from '../src/lib/working-days.mjs'
 import { duration, isSample, inputReview, stepDescription } from '../src/lib/estimate-review.mjs'
-import { estimate, exampleFrequency, workloadIssue, monthlyRuns, groups, tasksInGroup, flows, recovery, quoteExamples } from '../src/lib/ai-estimate.mjs'
+import { estimate, exampleFrequency, workloadIssue, monthlyRuns, volumeFor, frequencyFromTotal, groups, tasksInGroup, flows, recovery, quoteExamples } from '../src/lib/ai-estimate.mjs'
 
 const example = {
   people: 5, days: 20, wage: 3000, seats: 5, price: 5000,
@@ -173,6 +173,45 @@ test('整数の稼働日数と旧版の小数日数で計算し、月間件数�
     assert.equal(estimate(data), null)
   }
   for (const days of [0, 20.333, 32, '20']) assert.equal(estimate({...daily(30), days}), null)
+})
+
+test('日次の平均回数と数日に1回の指定を月換算し、保存後も同じ頻度を復元する', () => {
+  for (const [basis, frequency, total, hours] of [
+    ['day', 0.5, 300, 150], ['day', 0.2, 120, 60], ['day', 0.025, 15, 7.5],
+    ['day', 0.3333, 199.98, 99.99], ['interval', 3, 200, 100], ['interval', 5, 120, 60],
+  ]) {
+    const data = daily(30)
+    data.flow.basis = basis
+    const count = volumeFor(basis, frequency, data.people, data.days)
+    data.flow.count = count
+    data.jobs.forEach(job => job.count = count)
+    assert.equal(count, total)
+    const result = estimate(JSON.parse(JSON.stringify(data)))
+    assert.equal(result.volume, total)
+    assert.equal(result.hours, hours)
+    assert.equal(frequencyFromTotal(basis, total, 30, 20), frequency)
+    assert.equal(result.monthlyAI, 150000)
+    const notes = inputReview(data).flat().join(' ')
+    assert.ok(notes.includes(basis === 'day' ? '1人1日'+frequency+'回' : frequency+'稼働日に1回'))
+  }
+})
+
+test('月平均が1件未満でも計算し、整数に直せない単位切替と不正な頻度を区別する', () => {
+  const data = daily(1)
+  data.days = 1
+  const calculate = (basis, count) => {
+    Object.assign(data.flow, {basis, count})
+    data.jobs.forEach(job => job.count=count)
+    return estimate(data)
+  }
+  assert.equal(calculate('day', 0.5).minutes,15)
+  assert.equal(calculate('day', 0.0001).minutes,0.003)
+  assert.equal(calculate('day', 0.0001).threshold.equalMinutes,calculate('day',1).threshold.equalMinutes*10000)
+  assert.equal(calculate('interval', 1/3).minutes,10)
+  assert.equal(frequencyFromTotal('day', 15,30,20),0.025)
+  assert.equal(frequencyFromTotal('month', 0.5,1,1),null)
+  for (const total of [0, -1, '1', NaN, Infinity, 0.00001, 0.12345, 10000001]) assert.equal(calculate('day', total),null)
+  for (const total of [0, 1/366, 1/2.5, 2]) assert.equal(calculate('interval', total),null)
 })
 
 test('1件180分の業務を1人1日8回までとし、超過時は原因の時間と上限を返す', () => {

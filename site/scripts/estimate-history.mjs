@@ -3,7 +3,7 @@ import { renderAdminShell } from '../../tools/admin-analytics/layout.mjs'
 import { document as adminDocument } from '../../tools/admin-analytics/dashboard.mjs'
 import { escape as esc } from '../../tools/admin-analytics/charts.mjs'
 import { flows, quoteExamples } from '../src/lib/ai-estimate.mjs'
-import { duration, stepTime, assumption, taskName, concernName, inputReview, isSample, stepDescription } from '../src/lib/estimate-review.mjs'
+import { formatRuns, duration, stepTime, assumption, taskName, concernName, inputReview, isSample, stepDescription } from '../src/lib/estimate-review.mjs'
 
 const format = new Intl.NumberFormat('ja-JP',{maximumFractionDigits:2})
 const num = n => format.format(n)
@@ -72,7 +72,7 @@ function details(item) {
     <p>${esc(item.when)}　${esc(item.kind)}　${data.jobs.length}工程</p>
     ${workSummary(item)}
     ${item.version>=5 ? '<p class="muted">入力・指示・確認・修正など、人の作業時間を合計。AIの処理中は別の仕事ができるとし、待ち時間を除いています。</p>' : ''}
-    <ol class="work-steps">${data.jobs.map(job=>`<li>${esc(stepDescription(job))} <small>月${num(job.count)}回</small></li>`).join('')}</ol>
+    <ol class="work-steps">${data.jobs.map(job=>`<li>${esc(stepDescription(job))} <small>月${formatRuns(job.count)}回</small></li>`).join('')}</ol>
     <dl>${rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     <p class="muted">短縮時間を人件費で換算した目安です。残業代など、実際に減った支出は別途確認してください。</p>
   </section>`
@@ -123,7 +123,7 @@ export function historyPage(url, rows) {
       body.push(`<article class="record entry"><div class="info"><span>${esc(item.when)}　${item.kind}</span>
         <h3><a href="${route}&amp;id=${encodeURIComponent(item.id)}#selected">${esc(item.label)}の入力条件を見る →</a></h3>
         ${workSummary(item)}
-        <p>${item.data.people}人・月${num(item.sum.volume)}回・${item.labels.length}工程　月${duration(item.sum.minutes)}${hours<0?'増加':hours>0?'短縮':'の差'}</p>
+        <p>${item.data.people}人・月${formatRuns(item.sum.volume)}回・${item.labels.length}工程　月${duration(item.sum.minutes)}${hours<0?'増加':hours>0?'短縮':'の差'}</p>
         ${item.input || item.issue ? '<p>'+esc([item.input,item.issue].filter(Boolean).join(' ／ '))+'</p>' : ''}
         </div></article>`)
     }
