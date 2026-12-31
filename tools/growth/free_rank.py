@@ -117,11 +117,19 @@ def prioritize_gaps(requests, last):
     return requests[:start] + sorted(requests[start:end], key=oldest) + requests[end:]
 
 
+def stagger_locations(requests):
+    # 2語×2地点の枠内で A明石→B明石→A東京→B東京。失敗直後も同語を連送しない。
+    order = requests.copy()
+    for offset in range(0, len(order) - 3, 4):
+        order[offset+1], order[offset+2] = order[offset+2], order[offset+1]
+    return order
+
+
 def payload(term, city, zone):
     query = urlencode({'q': term, 'hl': 'ja', 'gl': 'jp', 'uule': LOCATIONS[city], 'brd_mobile': 1})
     return {'zone': zone, 'url': 'https://www.google.com/search?' + query,
-            # スマホの3件目以降がGoogleの中継リンクのままだと自社も競合も判定できない。
-            'format': 'raw', 'data_format': 'parsed_light', 'headers': {'x-unblock-resolve-links': '10'}}
+            # 解決件数は広告等も含む全体枠の番号。自然検索の10件目は全体の10枠を超える場合がある。
+            'format': 'raw', 'data_format': 'parsed_light', 'headers': {'x-unblock-resolve-links': 'all'}}
 
 
 def position(links):
@@ -151,7 +159,9 @@ def extract(result, term):
     links = []
     for row in items[:10]:
         url = urlsplit(row['link'])
-        if row.get('link_resolved') is False or (not url.hostname and url.path.startswith('/')):
+        relay = url.hostname in ('google.com', 'www.google.com', 'google.co.jp', 'www.google.co.jp')
+        if (row.get('link_resolved') is False or (not url.hostname and url.path.startswith('/'))
+                or (relay and url.path in ('/goto', '/url'))):
             raise notes.Issue('redirect', retryable=True)
         site = url.hostname or ''
         title = row.get('title', site)
@@ -186,11 +196,13 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
             left = min(left, prior['left'])
         requests = plan(day, left + (current['used'] if extend else 0))
         if not extend:
-            requests = prioritize_gaps(requests, last)
+            requests = stagger_locations(prioritize_gaps(requests, last))
             current['plan'] = requests
         elif paused and current.get('plan'):
             # 当日の再開は、取得後の順位やプログラム更新で順番が変わっても朝の予定を守る。
             requests = [tuple(pair) for pair in current['plan'][:len(requests)]]
+        else:
+            requests = stagger_locations(requests)
         if extend:
             # 予定を変更した日も、予定から外れた条件と再確認が共に日次枠を消費する。
             slots = max(0, len(requests) - current['used'])

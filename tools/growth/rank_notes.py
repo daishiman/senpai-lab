@@ -23,7 +23,7 @@ WHY = {
     'interrupted': '送信記録の後に処理が中断',
 }
 ACTIONS = {
-    'empty': '間隔を空け、同じ条件で再確認',
+    'empty': '次回の定期観測で確認',
     'non_json': '応答形式を再確認',
     'upstream': '取得元の通知と契約設定を確認',
     'timeout': '時間を置いて再確認',
@@ -42,11 +42,44 @@ class Issue(ValueError):
         self.cause, self.retryable, self.facts = cause, retryable, facts
 
 
+# 公開された障害番号だけを保存。通知本文には接続先などが含まれる。
+PROVIDER_CODE = re.compile(r'(?:client|policy|server|proxy|network|target|system|peer|internal)_[0-9]{5}')
+RATE_CODES = {'client_10110', 'policy_20220', 'policy_20221', 'policy_20222', 'policy_20223', 'peer_30050'}
+
+
+def notification(headers):
+    # Bright Dataの現行・旧形式とProxy-Status。通常の中継報告は障害に含めない。
+    codes = []
+    flag = False
+    for name, value in (headers or {}).items():
+        if not isinstance(value, str) or not value.strip():
+            continue
+        key = name.lower()
+        if key in ('x-brd-err-code', 'x-brd-error-code'):
+            codes.append(value.strip())
+        elif key == 'proxy-status':
+            flag |= bool(re.search(r';\s*error\s*=', value, re.I))
+            codes.extend(re.findall(r';\s*details\s*=\s*"([a-z]+_[0-9]{5}):', value, re.I))
+        elif key in ('x-brd-error', 'x-brd-err-msg'):
+            flag = True
+    facts = {'provider_flag': bool(flag or codes)}
+    # 複数の中継から通知されたら、先の通知が正常復帰可能でも制限・契約エラーを優先。
+    for code in codes:
+        if PROVIDER_CODE.fullmatch(code):
+            facts.setdefault('provider_code', code)
+            if code in RATE_CODES or code.startswith(('client_', 'policy_')):
+                facts['provider_code'] = code
+                break
+    return facts
+
+
 def describe(exc):
     if isinstance(exc, Issue):
         return exc
     if isinstance(exc, HTTPError):
-        return Issue('throttle' if exc.code == 429 else 'http', http=exc.code)
+        info = notification(exc.headers)
+        limited = exc.code == 429 or info.get('provider_code') in RATE_CODES
+        return Issue('throttle' if limited else 'http', http=exc.code, **info)
     if isinstance(exc, URLError):
         exc = exc.reason
     if isinstance(exc, TimeoutError):
@@ -60,19 +93,19 @@ def describe(exc):
 
 def decode(raw, status, headers):
     # HTTP 200 でも空応答や中継先の障害通知を含む場合がある。
-    code = headers.get('x-brd-error-code') or ''
-    indicator = bool(headers.get('x-brd-error') or code)
-    facts = {'http':status,'bytes':len(raw),'provider_flag':indicator}
-    # 任意の見出しの値・原文は保存しない。公開形式に一致する分類と番号だけを残す。
-    if isinstance(code, str) and re.fullmatch(r'(?:client|policy|server|proxy|network|target|system|peer)_[0-9]{5}', code):
-        facts['provider_code'] = code
+    facts = {'http':status, 'bytes':len(raw), **notification(headers)}
+    code = facts.get('provider_code', '')
+    if code in RATE_CODES:
+        raise Issue('throttle', **facts)
+    if code.startswith(('client_', 'policy_')):
+        raise Issue('upstream', **facts)
     if not raw.strip():
         raise Issue('empty',retryable=True,**facts)
     try:
         obj=json.loads(raw)
     except ValueError:
         raise Issue('non_json',retryable=True,**facts) from None
-    if not isinstance(obj,dict) or indicator or 'error' in obj or 'errors' in obj:
+    if not isinstance(obj,dict) or facts['provider_flag'] or 'error' in obj or 'errors' in obj:
         raise Issue('upstream',**facts)
     return obj
 
@@ -139,6 +172,9 @@ def report(state):
                 info.append('当日の実行ログから復元')
             issue={'day':day,'seq':x['seq'],'term':x['term'],'city':x['city'],'reason':WHY[code],
                    'detail':'・'.join(info),'action':ACTIONS.get(code,'応答形式や接続設定を確認')}
+            if x.get('provider_flag') and code in ('empty', 'non_json'):
+                issue['reason'] = WHY['upstream'] + '（' + WHY[code] + '）'
+                issue['action'] = '取得元の障害番号と発生状況を確認'
             outcome = x.get('recheck')
             if outcome == 'ok':
                 issue['action'] = '再確認で取得済み'
@@ -146,7 +182,9 @@ def report(state):
                 issue['action'] = '再確認も保留（' + WHY[outcome] + '）'
                 facts = x.get('evidence',{})
                 if 'http' in facts:
-                    issue['action'] += f" HTTP {facts['http']}・{facts['bytes']}バイト"
+                    issue['action'] += f" HTTP {facts['http']}"
+                if 'bytes' in facts:
+                    issue['action'] += f"・{facts['bytes']}バイト"
             issue['resolved'] = outcome == 'ok'
             logs.append(issue)
             if day==today.get('day') and not issue['resolved']:

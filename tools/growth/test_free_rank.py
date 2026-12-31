@@ -55,7 +55,7 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(route,rank.SEARCH)
         self.assertEqual(body['zone'],ZONE)
         self.assertEqual(body['data_format'],'parsed_light')
-        self.assertEqual(body['headers'],{'x-unblock-resolve-links':'10'})
+        self.assertEqual(body['headers'],{'x-unblock-resolve-links':'all'})
         url=urlsplit(body['url'])
         self.assertEqual((url.hostname,url.path),('www.google.com','/search'))
         args=parse_qs(url.query)
@@ -136,6 +136,84 @@ class BrightDataTest(unittest.TestCase):
             self.assertEqual(sum(log['reasons'].values()),2)
             self.assertIn(notes.WHY['timeout'],log['reasons'])
             self.assertEqual(raw['checked'] + raw['unconfirmed'],len(raw['sent']))
+
+    def test_official_notice_is_not_a_rank_even_with_usable_json(self):
+        from email.message import Message
+        from urllib.error import HTTPError
+        import rank_notes as notes
+        for name,value in [('X-Brd-Err-Code','target_40020'),('x-brd-error-code','target_40020'),
+                           ('Proxy-Status','brd.superproxy.io; error=connection_timeout; details="target_40020: '+KEY+'"')]:
+            headers=Message()
+            headers[name]=value
+            for raw in (b'', b'upstream', json.dumps(organic()).encode()):
+                with self.assertRaises(notes.Issue) as observation:
+                    notes.decode(raw,200,headers)
+                issue=observation.exception
+                self.assertEqual(issue.facts['provider_code'],'target_40020')
+                self.assertTrue(issue.facts['provider_flag'])
+                self.assertNotIn(KEY,str(issue.facts))
+            error=notes.describe(HTTPError('',502,'',headers,None))
+            self.assertEqual(error.facts['provider_code'],'target_40020')
+            self.assertNotIn(KEY,str(error.facts))
+        self.assertEqual(notes.decode(b'{}',200,{'Proxy-Status':'brd.superproxy.io; received-status=200'}),{})
+        for name in ('x-brd-err-msg','x-brd-err-code','x-brd-error-code'):
+            with self.assertRaises(notes.Issue) as failed:
+                notes.decode(b'{"organic":[]}',200,{name:KEY})
+            self.assertTrue(failed.exception.facts['provider_flag'])
+            self.assertNotIn(KEY,str(failed.exception.facts))
+
+    def test_provider_stop_signals_do_not_spend_the_next_slot(self):
+        import rank_notes as notes
+        for i,code in enumerate(['policy_20220','client_10110','client_10001','policy_20000']):
+            def stopped(route,secret,body=None):
+                response=self.send(route,secret,body)
+                if route==rank.SEARCH:
+                    return notes.decode(b'',200,{'x-brd-err-code':code,'x-brd-error':KEY})
+                return response
+            data=self.daily(NOW+timedelta(days=i),stopped)
+            self.assertEqual((data['status'],data['used'],data['checked']),('blocked',1,0))
+            self.assertIn(code,data['issues'][0]['detail'])
+            self.assertNotIn(KEY,self.path.read_text())
+            self.assertNotIn('can_resume',data)
+
+    def test_failures_do_not_feed_the_same_query_to_the_next_location(self):
+        def flaky(route,key,body=None):
+            answer=self.send(route,key,body)
+            if route == rank.SEARCH and len(self.sent) in (1,4,39,49,159):
+                return rank.notes.decode(b'',200,{'x-brd-error':'unavailable'})
+            return answer
+        result=self.daily(fetch=flaky)
+        self.assertEqual((result['checked'],result['unconfirmed'],result['used']),(159,5,164))
+        self.assertEqual(len(set(self.sent)),164)
+        self.assertFalse(any(a[0]==b[0] for a,b in zip(self.sent,self.sent[1:])))
+        self.assertEqual([row['term'] for row in result['issues']], [self.sent[n-1][0] for n in (1,4,39,49,159)])
+        self.assertIn(rank.notes.WHY['upstream'],result['issues'][0]['reason'])
+        self.assertNotIn('unavailable',str(result))
+        self.assertEqual(result['daily'],rank.schedule()[:80])
+
+    def test_absolute_google_redirects_are_not_direct_results(self):
+        row=organic()
+        row['organic'].append({'link':'https://www.google.com/goto?token='+KEY})
+        with self.assertRaises(rank.notes.Issue) as problem:
+            rank.extract(row,'明石 AI')
+        self.assertEqual(problem.exception.cause,'redirect')
+        self.assertNotIn(KEY,str(problem.exception.facts))
+        row['organic'][-1]['link']='https://example.org/goto'
+        self.assertEqual(len(rank.extract(row,'明石 AI')),3)
+
+    def test_stricter_limit_wins_when_the_provider_sends_two_codes(self):
+        import rank_notes as notes
+        from urllib.error import HTTPError
+        headers={'x-brd-err-code':'server_50200',
+                 'Proxy-Status':'brd.superproxy.io; error=connection_refused; details="peer_30050: '+KEY+'"'}
+        with self.assertRaises(notes.Issue) as failed:
+            notes.decode(b'',200,headers)
+        http=notes.describe(HTTPError('',502,'',headers,None))
+        for outcome in (http,failed.exception):
+            self.assertEqual(outcome.cause,'throttle')
+            self.assertFalse(outcome.retryable)
+            self.assertEqual(outcome.facts['provider_code'],'peer_30050')
+            self.assertNotIn(KEY,str(outcome.facts))
 
     def test_diagnostic_code_excludes_arbitrary_provider_text(self):
         import rank_notes as notes
@@ -303,11 +381,16 @@ class BrightDataTest(unittest.TestCase):
             stream.headers = {'x-brd-error':'token=private'+KEY}
             stream.read.return_value = b''
             data=self.daily(fetch=lambda uri,*args: rank.request_json(uri,*args) if uri==rank.SEARCH else self.send(uri,*args))
-            self.assertEqual(data['reasons'],{notes.WHY['empty']:6})
+            self.assertEqual(data['reasons'],{notes.WHY['upstream']+'（'+notes.WHY['empty']+'）':6})
             self.assertEqual(data['issues'][0]['detail'], 'HTTP 200・0バイト・エラー通知あり')
             self.assertNotIn('private',self.path.read_text())
             self.assertNotIn(KEY,json.dumps(data))
         self.assertEqual(notes.decode(b'{}',200,{}),{})
+        with self.assertRaises(notes.Issue) as cause:
+            notes.decode(b'not-json',200,{'x-brd-err-code':'target_40020'})
+        current={'day':NOW.date().isoformat(),'used':1}
+        notes.add(current,'明石 AI','東京',cause.exception)
+        self.assertIn(notes.WHY['non_json'],notes.report({'current':current})['issues'][0]['reason'])
         for body,reason in [(b'not-json','non_json'),(b'[]','upstream'),(b'{"error":"private"}','upstream')]:
             with self.assertRaises(notes.Issue) as caught:
                 notes.decode(body,200,{})
@@ -462,9 +545,9 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(data['left'],4836)
         self.assertEqual(self.daily(),data)
         self.assertEqual(len(self.sent),164)
-        self.assertEqual(self.sent[:2],[('明石 AI 業務効率化','Akashi,Hyogo,Japan'),
-                                        ('明石 AI 業務効率化','Tokyo,Tokyo,Japan')])
-        self.assertEqual(self.sent[2][0],'兵庫 AI 業務効率化')
+        first,second=rank.schedule()[:2]
+        self.assertEqual(self.sent[:4],[(first,rank.LOCATIONS['明石']), (second,rank.LOCATIONS['明石']),
+                                        (first,rank.LOCATIONS['東京']), (second,rank.LOCATIONS['東京'])])
         self.assertTrue(all(r['position']==2 and r['page']=='/services/' for r in data['rows']))
         for hidden in (KEY, ZONE, 'token=private', '#menu', 'global_rank'):
             self.assertNotIn(hidden,self.path.read_text())
