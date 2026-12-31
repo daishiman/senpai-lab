@@ -90,7 +90,7 @@ def terms(topics):
 
 def schedule():
     # 収集が途中で止まっても、先頭8語に続けて明石・兵庫を全テーマそろえる。
-    first = terms(TOPICS)
+    first = terms(PRIMARY) + [f'{area} {topic}' for area in REGIONS for topic in RELATED]
     common = [f'{area} {topic}' for topic in TOPICS for area in PRIORITY]
     base = list(dict.fromkeys(first + common))
     # 31日の月にも毎日80語を比較できる。余裕がある日は相談前の条件を深掘りする。
