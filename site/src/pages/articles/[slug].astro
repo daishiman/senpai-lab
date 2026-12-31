@@ -102,6 +102,12 @@ const nextPaths = new Set(next.map(item => articlePath(item.slug)))
 // 最後の節の関連記事は、すぐ下の「次に読む」と同じなら繰り返さない。途中の節では残す。
 const relatedOf = (section: (typeof article.sections)[number]) => (section.relatedArticles ?? []).map(articleLink)
   .filter(link => section !== displaySections.at(-1)?.section || !nextPaths.has(link.href))
+const estimateLinks: Record<string, { section: string, label: string }> = {
+  'weekly-ai-adoption-2026-12-27': { section: '仕事のどこに、どれだけ時間がかかっていますか', label: '作業ごとの時間を書き出して、月の時間と費用を試算する' },
+  'ai-harness-design': { section: '実行結果を記録し、期限前に未完了の仕事を確かめる', label: '「会議の議事録をまとめる」を選んで、作業時間と費用を試算する' },
+  'fax-order-ai-workflow': { section: 'FAX注文書をAIやOCRで読み取り、Excelに記録するには', label: '「FAX注文書を受注表に入れる」を選んで、作業時間と費用を試算する' },
+}
+const estimateLink = estimateLinks[article.slug]
 const relatedWork = works.find(work => work.articleSlug === article.slug)
 const relatedWorkPath = relatedWork && workPath(relatedWork.id)
 const excludedPaths = new Set([...contextualLinks, ...nextPaths, '/contact/', relatedPath, relatedWorkPath])
@@ -158,6 +164,7 @@ const entity = {
         <section aria-labelledby={`article-section-${index + 1}`} data-interest-section={`article_part_${index + 1}`}>
           <h2 id={`article-section-${index + 1}`}><PhraseText text={section.title} /></h2>
           {section.paragraphs.map(paragraph => <p><ArticleParagraph text={paragraph} sources={inline} /></p>)}
+          {estimateLink?.section === section.title && <p><SiteLink class="text-link" href="/ai-cost/"><PhraseText text={estimateLink.label} /> <span aria-hidden="true">→</span></SiteLink></p>}
           {index === 0 && workPhoto && <ActivityPhoto photo={workPhoto} />}
           {section.table && (
             <table class="reading-table" role="table">

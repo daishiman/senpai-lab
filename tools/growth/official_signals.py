@@ -353,7 +353,11 @@ def latest(history, day):
 
 
 def signals(history, day):
-    return latest(history, day).get('signals', [])
+    # 日次の選定後に手動で編集したページを、同じ巡回結果から再提案しない。
+    report = latest(history, day)
+    manual = read_json(ROOT / 'site/src/data/search-intents.json', {}).get('manualPageUpdates', [])
+    edited = {entry['path'] for entry in manual if entry['date'] >= report.get('date', day.isoformat())}
+    return [row for row in report.get('signals', []) if row.get('kind') != 'rotation' or row.get('path') not in edited]
 
 
 def focus(source):

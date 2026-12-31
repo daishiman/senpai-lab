@@ -6,6 +6,12 @@
     "web": ["S135", "S203", "S254"]
   },
   "manualPageUpdates": [
+    {"path": "/services/training/", "date": "2026-12-31", "fields": ["intro"], "reason": "研修の相談で人数・開催方法・試したい業務を案内。"},
+    {"path": "/articles/akashi-ai-consultation/", "date": "2026-12-31", "fields": ["body"], "reason": "日報の例で学び方と相談先を比較。"},
+    {"path": "/articles/training-by-individual-questions/", "date": "2026-12-31", "fields": ["body"], "reason": "報告先が必要な情報に合わせて質問を具体化する例を追加。"},
+    {"path": "/articles/weekly-ai-adoption-2026-12-27/", "date": "2026-12-31", "fields": ["body"], "reason": "作業ごとの時間を月の費用と比較する試算への案内を追加。"},
+    {"path": "/articles/ai-harness-design/", "date": "2026-12-31", "fields": ["body"], "reason": "送付後に予定登録だけが失敗したときの再開手順と試算への案内を追加。"},
+    {"path": "/articles/fax-order-ai-workflow/", "date": "2026-12-31", "fields": ["body"], "reason": "受注表への転記時間を試算する手順へ案内。"},
     {"path": "/ai-cost/", "date": "2026-12-31", "fields": ["body"], "reason": "1人1日の平均回数の小数入力と、何稼働日に1回かを使う試算に対応。"},
     {"path": "/ai-cost/", "date": "2026-12-31", "fields": ["body"], "reason": "工程ごとに人の作業時間を入力してAI導入前後の時間と費用を試算できるページを追加。"},
     {"path": "/", "date": "2026-12-31", "fields": ["body"], "reason": "日報などの作業時間と費用を試算するページへの案内を追加。"},

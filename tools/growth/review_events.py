@@ -392,6 +392,12 @@ def explicit_completion(insights, event):
     return None
 
 
+def saved_review(db, kind, key):
+    saved = db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='admin_review_event' AND record_key=?",
+                       (f'{kind}:{key}',)).fetchone()
+    return json.loads(saved[0]) if saved else None
+
+
 def recommendations_with_reviews(history, recommendations, events):
     """再発時は判定条件が同じでも保存された版が異なる。今回の候補と照合してから画面へ渡す。"""
     rows = [row.copy() for row in recommendations]
@@ -406,17 +412,46 @@ def recommendations_with_reviews(history, recommendations, events):
             event = events.get((kind, key))
             if not event or counts[key] != 1 or not needs_review(row):
                 continue
-            saved = db.execute("SELECT payload_json FROM monitor_snapshots WHERE kind='admin_review_event' AND record_key=?",
-                               (f'{kind}:{key}',)).fetchone()
-            if not saved:
+            payload = saved_review(db, kind, key)
+            if not payload:
                 continue
-            payload = json.loads(saved[0])
             detail = payload['detail']
             if (payload['status'] == 'pending_review' and detail.get('active') is True and not detail.get('resolution')
                     and (detail['kind'], detail['key']) == (kind, key)
                     and detail.get('fingerprint') == event['revision'] and detail.get('revision')):
                 row['review_revision'] = detail['revision']
     return rows
+
+
+def pending_recommendations(history, insights, day):
+    """入口の点検は同じ流入元・地域とページの検証後、次の7日分を待つ。対象変更や再発は再通知する。"""
+    rows = insights.get('recommendations', [])
+    completed = {}
+    for row in insights.get('operator_actions', []):
+        key = row.get('recommendation_id')
+        if key in ('audience-channel_landings', 'audience-region_landings'):
+            completed.setdefault(key, row)
+    if not completed:
+        return rows
+    pending = []
+    events = {(event['kind'], event['key']): event for event in candidates(insights, day)}
+    with _database(history) as db:
+        for row in rows:
+            key = row['id']
+            event = events.get(('audience', key))
+            payload = saved_review(db, 'audience', key) if key in completed and event else None
+            if not payload or not row.get('review_basis'):
+                pending.append(row)
+                continue
+            detail = payload['detail']
+            proof = explicit_completion({'operator_actions': [completed[key]]}, detail)
+            if (proof and detail.get('fingerprint') == event['revision']
+                    and (detail.get('active') or detail.get('resolution'))):
+                checked = date.fromisoformat(completed[key]['recorded_at'][:10])
+                if checked <= date.fromisoformat(day) < checked + timedelta(days=7):
+                    continue
+            pending.append(row)
+    return pending
 
 
 def record_events(history, insights, day):

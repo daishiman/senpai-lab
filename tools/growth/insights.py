@@ -28,7 +28,7 @@ import owner_interview
 from release import publication, reading_publication, unpublished_paths
 from recommendation_rows import merge_recommendations
 from analytics_history import saving_analysis
-from review_events import publication_completion, publication_condition
+from review_events import pending_recommendations, publication_completion, publication_condition
 from search_visibility import summary as search_visibility_summary
 from search_rounds import summarize as search_cycle_summary
 from operating_schedule import COLLECT_TIME, schedule_summary
@@ -1313,7 +1313,8 @@ def build(origin, end, analysis, *, configured, private, ga_end=None, use_ai=Fal
                                    'カスタムディメンションの登録状態と同意後のクリックを確認し、24〜48時間後の日別集計と照合します。' if api_days else 'GA4のイベントスコープのlink_destinationの登録・権限・API応答を確認し、実測の反映まで観測します。', 'API取得日数・実際のクリック先がある日数',
                                    [f'API取得 {api_days}/7日・実測 {destination.get("click_destination_days",0)}/7日'],
                                    impact=0.5,confidence=1,urgency=0.5,effort='small',automation='manual'))
-    recommendations = rank(candidate_rows)
+    recommendations = rank(pending_recommendations(
+        history, {'recommendations': candidate_rows, 'operator_actions': operator_actions}, day.isoformat()))
     result = {'version': 1, 'origin': origin, 'end': end.isoformat(), 'trend': trend, 'acquisition': acquisition_data, 'audience': profile,
               'aio': aio, 'owner_interviews': interviews, 'readings': readings, 'improvements': improvements, 'essence': {**essence(root, readings), 'schedule': schedule},
               'system': status, 'recommendations': recommendations, 'cloudflare': cloudflare,

@@ -22,6 +22,33 @@ def search_record(history, day, scope='overall'):
     (folder / f'{scope}.json').write_text(json.dumps({'origin': ORIGIN, 'date': day, 'limited': False, 'rows': {}}))
 
 class ReviewEventTests(TestCase):
+    def test_landing_check_waits_for_new_data_only_for_the_verified_target(self):
+        from review_events import pending_recommendations
+        with TemporaryDirectory() as tmp:
+            history = Path(tmp)
+            day = '2026-12-31'
+            row = {'id':'audience-channel_landings', 'automation':'manual', 'review_basis':['organic','/'],
+                   'why':'訪問', 'title':'入口の確認'}
+            snapshot = {'recommendations':[row]}
+            current = record_events(history, snapshot, day)[0]
+            action = {'recommendation_id':row['id'], 'review_revision':current['review_revision'],
+                      'status':'completed', 'detail':'相談への導線', 'verification':'本番のリンクを確認',
+                      'recorded_at':day+'T10:00:00+09:00'}
+            for change in ({'status':'partial'}, {'verification':''}, {'review_revision':'old'}):
+                self.assertEqual(pending_recommendations(history, {**snapshot, 'operator_actions':[{**action, **change}]}, day), [row])
+            snapshot['operator_actions'] = [action]
+            others = [{'id':'other', 'automation':'auto'}]
+            self.assertEqual(pending_recommendations(history, {**snapshot, 'recommendations':others}, day), others)
+            self.assertEqual(pending_recommendations(history, snapshot, day), [])
+            record_events(history, {**snapshot, 'recommendations':[]}, day)
+            self.assertTrue(stored_events(history)['audience:'+row['id']]['detail']['resolution'])
+            self.assertEqual(pending_recommendations(history, snapshot, '2027-01-06'), [])
+            other = {**row, 'review_basis':['organic','/contact/']}
+            self.assertEqual(pending_recommendations(history, {**snapshot, 'recommendations':[other]}, day), [other])
+            self.assertEqual(pending_recommendations(history, snapshot, '2027-01-07'), [row])
+            renewed = record_events(history, snapshot, '2027-01-07')[0]
+            self.assertNotEqual(renewed['review_revision'], current['review_revision'])
+
     def test_snapshot_uses_saved_revision_for_current_occurrence_only(self):
         with TemporaryDirectory() as tmp:
             history = Path(tmp)
