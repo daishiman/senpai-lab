@@ -55,14 +55,13 @@ export function groundingAreas(report) {
 }
 
 function pastComparison(sample) {
-  if (!sample?.questions) return '<p id="ai-same" class="muted">5媒体で比較できる過去の同一質問はありません。</p>';
   const counts = [...providers].filter(([key]) => sample.providers[key]).map(([key,name]) => {
     const values = sample.providers[key];
     const tally = state => values.filter(value => value === state).length;
     const known = values.length - tally('unclear');
     return [name, known ? tally('cited') + ' / ' + known : '判定不能', tally('linked'), tally('named'), tally('absent'), tally('unclear')];
   });
-  return `<h4 id="ai-same">過去の同じ質問で比べる</h4>
+  return `<h4>同じ日時・質問での媒体別の引用</h4>
     <p class="muted">${escape(sample.date)} ${number(sample.slot)}時の非指名質問。5媒体で回答がそろった${number(sample.questions)}問を比較しました。対象には地域名を含まない質問もあります。</p>
     ${dataTable(['媒体','公式引用 / 判定可能','リンクのみ','社名のみ','掲載なし','判定不能'],counts,{caption:'同じ日時と質問でのAI別の公式サイト引用実績',text:[1]})}`;
 }
@@ -80,7 +79,7 @@ function citationPlan(prompts) {
   }).filter(Boolean).slice(0, 5);
   if (!examples.length) return '';
   return `<h4>Grokで引用があり、ほかのAIで差があった質問</h4>
-    <p>自動検索を停止する前に、同じ時刻と質問で公式サイトの引用に差が出た例です。引用されなかった理由は、この記録だけでは特定できません。</p>
+    <p>同じ日時と質問で公式サイトの引用に差が出た例です。引用されなかった理由は、この記録だけでは特定できません。</p>
     ${dataTable(['質問のテーマ','Grokの引用先','社名のみ・掲載なしの媒体','確認する公式ページ'], examples,
       {caption:'公式サイトの情報を見直す質問の例', text:[1,2,3], stacked:true})}
     <p>公式ページを開き、どの地域の誰に、何をどこまで支援したかと、根拠となる事例を一緒に確認できるか点検します。ページの変更後は、同じ条件で質問を確かめ直します。</p>`;
@@ -189,10 +188,11 @@ export function regionalAnswers(report, params, checks, saved = latestChecks(rep
       const edit = checks == null ? '' : `<a href="?view=aio&amp;ask=${escape(row.id)}#ai-check">回答を記録</a>`;
       return `<li><div><strong>${escape(row.topic)}</strong>${edit}</div><p>${escape(row.question)}</p>
         <small>手動確認</small><ul>${showChecks(recent)}</ul>
-        ${Object.keys(row.results).length ? `<small>停止前の記録</small><ul>${showChecks(row.results)}</ul>` : ''}</li>`;
+        ${Object.keys(row.results).length ? `<small>自動確認時の回答</small><ul>${showChecks(row.results)}</ul>` : ''}</li>`;
     });
     return fold(`${place}の質問と引用先　${group.length}問`, `<ul class="ai-prompts">${cards.join('')}</ul>`);
   });
+  const archive = (comparison?.questions ? pastComparison(comparison) : '') + citationPlan(prompts);
   const previous = !other?.length ? '' : fold('言い回しが異なる過去の質問', other.map(row =>
     `<h4>${escape(row.region)}　${escape(row.question)}</h4><ul>${showChecks(row.results)}</ul>`).join(''));
   return block('ai-regions',`${places[0]}を最優先に${county}と重点${cities.length}市のAI引用を比較`, `
@@ -200,17 +200,17 @@ export function regionalAnswers(report, params, checks, saved = latestChecks(rep
     <p>地域だけを替えた${new Set(prompts.map(row => row.topic)).size}通りの質問を、媒体別に比べられます。地域は質問文に含まれる地名です。</p>
     ${params.get('saved') === 'yes' && picked && Object.keys(saved.get(picked.id)).length ? '<p role="status">確認結果を保存しました。</p>' : ''}
     ${checking}
-    ${dataTable(['地域','対象質問','手動確認済みの質問','手動の引用 / 判定可能回答','停止前の引用あり / 取得済み質問'],summary,
+    ${dataTable(['地域','対象質問','手動確認済みの質問','手動の引用 / 判定可能回答','参考・引用あり / 判定できた質問'],summary,
       {caption:'地域別のAI質問と公式サイトの引用',text:[3,4]})}
-    <p class="muted">手動確認は同じ質問・媒体ごとに最新の回答を使用します。停止前の欄は${escape(archive_end)}までの7日間に同一の質問文で取得できた質問のうち、1媒体以上で公式引用があった件数です。未取得分を「掲載なし」に含めません。</p>
+    <p class="muted">手動確認は同じ質問・媒体ごとに最新の回答を使用します。参考欄は${escape(archive_end)}までの7日間に同一の質問文で引用を判定できた質問のうち、1媒体以上で公式引用があった件数です。未取得分を「掲載なし」に含めません。</p>
+    <h4 id="ai-same">同じ質問でAI別に比べる</h4>
     ${manualComparison(prompts, saved)}
     ${comparisonMatrix(prompts,saved)}
     <h4>同じテーマで引用先を調べる</h4>
     <p>地域ごとに質問を開き、回答を確認したら「回答を記録」を押してください。媒体ごとに、社名の記載と公式サイトの引用を区別できます。</p>
     ${sections.join('')}${previous}
     <p><a href="?view=search#regional-keywords">地域別のGoogle検索実績を見る →</a></p>
-    ${pastComparison(comparison)}
-    ${citationPlan(prompts)}`);
+    ${archive ? fold('同じ日時の回答と引用先を確認する（参考）', archive) : ''}`);
 }
 
 export const regionalStyles = `

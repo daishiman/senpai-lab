@@ -68,8 +68,11 @@ def check_result_first(page, url, width, view, record, inner_heading, inner_id):
     summary = page.locator('.page-summary').first
     assert summary.get_by_role('heading', name='最新の結果', exact=True).is_visible(), view
     assert summary.locator('.conclusion').first.inner_text().startswith('実績に根拠がある改善の候補は1件です。'), (view, summary.locator('.conclusion').first.inner_text())
-    # 止める前の自動検索の結果は、閉じた記録の中に置く。
-    assert not summary.locator('.result-card').count() and not page.locator(f'#{record} .result-card').first.is_visible(), view
+    # 旧記録は対応する一覧から開く。独立した見出しや現在の結果への混入を防ぐ。
+    assert not page.locator('#search-ranking, #aio-presence').count(), view
+    group = 'search-terms' if view == 'search' else 'aio-local'
+    reference = page.locator(f'#{group} details > #{record}')
+    assert reference.count() == 1 and not reference.is_visible(), view
     assert summary.bounding_box()['y'] < groups.first.bounding_box()['y'], view
     target = page.get_by_role('heading', name=inner_heading, exact=True, include_hidden=True)
     assert target.count() == 1 and not target.is_visible(), (view, inner_heading)
@@ -91,6 +94,8 @@ def check_result_first(page, url, width, view, record, inner_heading, inner_id):
         if group.get_attribute('open') is None:
             group.locator(':scope > summary').click()
         assert group.get_attribute('open') is not None, view
+    reference.locator('xpath=../summary').click()
+    assert reference.is_visible(), view
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}px {view}の詳しい記録を開くと横にあふれます'
     check_metric_alignment(page, width, view)
 

@@ -3,6 +3,7 @@ import { badge, dataTable, escape, finite, meter, number } from './charts.mjs';
 import { fold, providerName } from './discovery-summary.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
+const AI_WEB = ['chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode'];
 const SEARCHES = ['google', 'google-local', 'bing'];
 export const unit = group => SEARCHES.includes(group) ? '語' : '問';
 export const reviewTime = (hour, minute = 0) => `${number(hour)}:${String(Number(minute)).padStart(2, '0')}`;
@@ -62,14 +63,13 @@ const KINDS = { query: '検索語', page: 'クリックなし', ai: 'AI検索に
 // 公式の実績から選んだ改善の候補。実績のある候補と、順番の読み直しを分けて数える。
 export function officialBoard(cycle) {
   const official = cycle?.official ?? {}, signals = list(official.signals), measured = signals.filter(row => row.kind !== 'rotation');
-  const stopped = `<p class="muted">${STOPPED}に、画面での自動検索（Google・Bing・各AI）をすべて止めました。いまはSearch ConsoleとGA4の実績だけで候補を選びます。止める前の結果は、過去の記録として残しています。</p>`;
-  if (!official.date) return `<p class="notice">実績から選んだ改善の候補は、次の確認が終わると表示します。</p>${stopped}`;
+  if (!official.date) return `<p class="notice">実績から選んだ改善の候補は、次の確認が終わると表示します。</p>`;
   const usable = finite(official.days) && official.days > 0
-    ? `自分の自動検索が混ざっていない${number(official.days)}日分（${day(official.from)}〜${day(official.end)}）の実績を使いました。`
-    : '自分の自動検索が混ざっていない日の集計は、まだ届いていません。届くまでは、答える検索意図が多く、確認した日が古いページから順番に読み直します。';
+    ? `比較基準日以降の${number(official.days)}日分（${day(official.from)}〜${day(official.end)}）の実績を使いました。`
+    : '比較基準日以降の集計は、まだ届いていません。届くまでは、答える検索意図が多く、確認した日が古いページから順番に読み直します。';
   return `<p class="conclusion">${escape(measured.length ? `実績に根拠がある改善の候補は${number(measured.length)}件です。` : '実績に根拠がある改善の候補は、まだありません。')}</p>
     ${dataTable(['ページ', '種類', '選んだ理由', '根拠'], signals.map(row => [row.path, KINDS[row.kind] ?? row.kind, row.reason, list(row.evidence).join('／')]), { caption: '改善の候補', text: [1, 2, 3], stacked: true, empty: '候補はありません。' })}
-    <p class="muted">${escape(usable)}（${escape(day(official.date))}に確認）</p>${stopped}`;
+    <p class="muted">${escape(usable)}（${escape(day(official.date))}に確認）</p>`;
 }
 
 // 日本時間で次に確認する時刻。確認中の回があれば、その回を示す。
@@ -94,9 +94,7 @@ export function resultFacts(cycle, owner = null, now = Date.now()) {
   return html ? `<dl class="result-next">${html}</dl>` : '';
 }
 
-export function resultBoard(cycle, groups) {
-  const rows = pick(cycle, groups);
-  if (!rows.some(row => row.observed > 0)) return '';
+function resultBoard(cycle, rows) {
   const places = rows.some(row => row.group.startsWith('google') && row.group !== 'google-ai-mode');
   return `<p class="conclusion">${escape(headline(rows))}</p><ul class="result-cards">${rows.map(card).join('')}</ul>
     <p class="muted">${places ? '東京は端末の位置を東京に指定した検索、明石は場所を指定しない検索です。' : ''}${cycle.signed_out_since ? `${Number(cycle.signed_out_since.slice(5, 7))}月${Number(cycle.signed_out_since.slice(8, 10))}日からは、Google検索・Google AIモード・Bingはログインしていない状態、ChatGPT・Gemini・Claude・Grokは仕事用アカウントの新しい会話で行いました。` : ''}1回の結果は揺れるため、1回の増減だけで良し悪しを決めません。</p>`;
@@ -131,45 +129,96 @@ function regionalRanks(entries, sources, columns, title) {
     const status = value => value === undefined ? '未確認' : value === false ? '表示なし' : value === true ? '表示あり（順位不明）' : `${value}位`;
     const rows = ordered.map(([term, results]) => [term, ...sources.map((_, index) => status(results[index]))]);
     const hits = terms.filter(([, values]) => Object.values(values).some(value => value !== false)).length;
-    const unknown = terms.filter(([, values]) => !Object.keys(values).length).length;
     return `<section class="region-terms" id="search-region-${index}"><h4>${escape(region)}（${number(terms.length)}語）</h4>
-      <p>いずれかで表示あり ${number(hits)}語・確認した範囲で表示なし ${number(terms.length - hits - unknown)}語${unknown ? '・未確認 ' + number(unknown) + '語' : ''}</p>
+      <p>いずれかで表示あり ${number(hits)}語・確認した範囲で表示なし ${number(terms.length - hits)}語</p>
       ${dataTable(['検索語', ...columns], rows, { caption: region + 'の検索語と掲載順位', text: [1, 2, 3], stacked: true })}</section>`;
   });
   return `<h3>${escape(title)}</h3>
-    <p class="muted">地域は検索語の先頭から判定します。「兵庫県」は「兵庫」に含めます。列の地名は検索した場所です。</p>
+    <p class="muted">行の地域は検索語の先頭の地名です。「兵庫県」は「兵庫」に含めます。</p>
     <p>表示された語数 ÷ 確認できた語数。確認できなかった語を分母から外しています。実際に自社が表示された回数はSearch Consoleで確認できます。</p>
     ${comparison}<p class="muted">「表示なし」はその時の調査範囲で公式サイトが出なかった場合、「未確認」はその語の調査記録を取得できなかった場合です。</p>
     ${regions.length > 1 ? `<nav aria-label="地域別の順位表">${links}</nav>` : ''}${groups.join('')}`;
 }
 
-// 画面検索を止めた時点の順位と、AIへの質問の結果。
-export function resultTable(cycle, groups, { title, item, labels = {}, regional = false, watch = [] }) {
-  const rows = pick(cycle, groups).filter(row => row.observed > 0);
-  if (!rows.length) return '';
+function observedTimes(rows, labels) {
+  return escape(rows.map((row, index) => `${labels[index]} ${row.date} ${reviewTime(row.slot)}`).join('、'));
+}
+
+// 調査時の全体件数は、現在の重点語・地域別質問の件数とは一致しない。
+// 集計カードは照合先がない旧形式のデータだけに使う。
+function reference(id, label, body) {
+  return fold(label, `<section id="${id}">${body}</section>`);
+}
+
+function observations(rows, key = text => text) {
   const texts = new Map();
   rows.forEach((row, index) => {
-    for (const found of list(row.found)) texts.set(found.text, { ...texts.get(found.text), [index]: found.rank ?? true });
-    for (const text of list(row.absent)) texts.set(text, { ...texts.get(text), [index]: false });
+    function record(text, value) {
+      const id = key(text);
+      texts.set(id, { ...texts.get(id), [index]: value });
+    }
+    for (const found of list(row.found)) record(found.text, found.rank ?? true);
+    for (const text of list(row.absent)) record(text, false);
   });
-  const columns = rows.map(row => labels[row.group] ?? providerName(row.group));
+  return texts;
+}
+
+export const termKey = term => term.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
+
+export function searchReference(cycle, watch) {
+  const sources = pick(cycle, SEARCHES);
+  const rows = sources.filter(row => row.observed > 0);
+  if (!rows.length) return '';
+  const columns = rows.map(row => providerName(row.group));
+  const current = new Map(list(watch).map(({ term }) => [termKey(term), term]));
+  const history = observations(rows, current.size ? termKey : undefined);
+  const entries = current.size
+    ? [...current].filter(([id]) => history.has(id)).map(([id, term]) => [term, history.get(id)])
+    : [...history];
+  if (current.size && !entries.length) return '';
+  const context = current.size
+    ? `<p class="muted">${observedTimes(rows, columns)}。当時の検索画面で確認した順位です。Google検索の明石は位置指定なし、東京は位置指定ありです。現在の順位や平均掲載順位には含めません。</p>`
+    : resultBoard(cycle, sources);
+  return reference('search-last', current.size ? `以前の順位を確認する（重点語と一致した${entries.length}語）` : '検索画面での掲載順位（参考）',
+    context + regionalRanks(entries, rows, columns, '検索語ごとの掲載順位'));
+}
+
+export function aiReference(cycle, report) {
+  const sources = pick(cycle, AI_WEB);
+  const rows = sources.filter(row => row.observed > 0);
+  if (!rows.length) return '';
+  const texts = observations(rows);
+  const regional = list(report?.prompts).length > 0;
+  // 同じ文面でも、別の媒体・日時の回答は別の観測。手動の判定はこの照合に使わない。
   if (regional) {
-    // 旧集計には重点語一覧がない。過去の順位は、地域名と空白を含めて同じ語だけに対応させる。
-    const key = term => term.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
-    const current = new Map(list(watch).map(({ term }) => [key(term), term]));
-    if (!current.size) return regionalRanks([...texts], rows, columns, title);
-    const history = new Map([...texts].map(([text, results]) => [key(text), results]));
-    const entries = [...current].map(([id, term]) => [term, history.get(id) ?? {}]);
-    return '<p class="muted">上の集計は当時の全検索語が対象です。以下は現在の重点語に対応する当時の記録です。</p>' +
-      regionalRanks(entries, rows, columns, title);
+    for (const prompt of [...report.prompts, ...list(report.other)]) {
+      const answers = texts.get(prompt.question);
+      if (!answers) continue;
+      rows.forEach(({ group, date, slot }, index) => {
+        const answer = prompt.results[group];
+        if (answer?.date === date && answer.slot === slot && answer.state !== 'unclear') {
+          delete answers[index];
+        }
+      });
+      if (!Object.keys(answers).length) texts.delete(prompt.question);
+    }
+    if (!texts.size) return '';
   }
-  const cell = value => value === undefined ? '未確認' : value === false ? 'なし' : value === true ? 'あり' : `${value}位`;
-  const hits = entry => Object.values(entry).filter(value => value !== false);
-  const best = entry => Math.min(...hits(entry).map(value => finite(value) ? value : 999));
-  const shown = [...texts].filter(([, entry]) => hits(entry).length).sort(([, a], [, b]) => best(a) - best(b) || hits(b).length - hits(a).length);
-  const none = [...texts].filter(([, entry]) => !hits(entry).length).map(([text]) => text);
-  const table = dataTable([item, ...columns], shown.map(([text, entry]) => [text, ...rows.map((_, index) => cell(entry[index]))]), { caption: title, empty: `公式サイトが出た${item}はありません。` });
-  return `<h3>${escape(title)}</h3>${table}${none.length ? fold(`確認した範囲で公式サイトが出なかった${item}（${number(none.length)}件）`, `<ul class="fact-points">${none.map(text => `<li>${escape(text)}</li>`).join('')}</ul>`) : ''}`;
+  const measured = rows.map((row, index) => ({ ...row, index }))
+    .filter(row => !regional || [...texts.values()].some(results => results[row.index] !== undefined));
+  const columns = measured.map(row => row.group === 'google-ai-mode' ? 'AIモード' : providerName(row.group));
+  const cell = value => value === undefined ? '未確認' : value === false ? 'なし' : 'あり';
+  const counts = results => Object.values(results).filter(Boolean).length;
+  const shown = [...texts].filter(([, results]) => counts(results) > 0)
+    .sort(([, a], [, b]) => counts(b) - counts(a));
+  const none = [...texts].filter(([, results]) => !counts(results)).map(([text]) => text);
+  const table = dataTable(['質問', ...columns], shown.map(([text, results]) => [text, ...measured.map(row => cell(results[row.index]))]),
+    { caption: '質問ごとの公式サイトの掲載', stacked: true, empty: '公式サイトが出た質問はありません。' });
+  const context = regional
+    ? `<p class="muted">${observedTimes(measured, columns)}。地域別の一覧にない回答のみ。公式サイトへのリンクの有無を示し、現在の引用数には加えません。</p>`
+    : resultBoard(cycle, sources);
+  const missing = none.length ? fold(`確認した範囲で公式サイトが出なかった質問（${number(none.length)}件）`, `<ul class="fact-points">${none.map(text => `<li>${escape(text)}</li>`).join('')}</ul>`) : '';
+  return reference('ai-last', 'ほかの質問での公式サイトの掲載（参考）', context + table + missing);
 }
 
 export const resultStyles = `
