@@ -1,6 +1,6 @@
 import { dataTable, escape, number } from './charts.mjs';
 import { block, fold } from './discovery-summary.mjs';
-import { outcomes, providers, todayInJapan } from './regional-checks.mjs';
+import { citationCounts, outcomes, providers, todayInJapan } from './regional-checks.mjs';
 import { places, cities, focus, county } from './hyogo-areas.mjs';
 
 const fullCity = new RegExp(county + '\\s*(' + cities.join('|') + ')','g');
@@ -58,11 +58,11 @@ function pastComparison(sample) {
   const counts = [...providers].filter(([key]) => sample.providers[key]).map(([key,name]) => {
     const values = sample.providers[key];
     const tally = state => values.filter(value => value === state).length;
-    const known = values.length - tally('unclear');
-    return [name, known ? tally('cited') + ' / ' + known : '判定不能', tally('linked'), tally('named'), tally('absent'), tally('unclear')];
+    const { ratio } = citationCounts(values.map(state => ({state})));
+    return [name, ratio, tally('linked'), tally('named'), tally('absent'), tally('unclear')];
   });
   return `<h4>同じ日時・質問での媒体別の引用</h4>
-    <p class="muted">${escape(sample.date)} ${number(sample.slot)}時の非指名質問。5媒体で回答がそろった${number(sample.questions)}問を比較しました。対象には地域名を含まない質問もあります。</p>
+    <p class="muted">${escape(sample.date)} ${number(sample.slot)}時の非指名質問。${number(counts.length)}媒体で回答がそろった${number(sample.questions)}問を比較しました。対象には地域名を含まない質問もあります。</p>
     ${dataTable(['媒体','公式引用 / 判定可能','リンクのみ','社名のみ','掲載なし','判定不能'],counts,{caption:'同じ日時と質問でのAI別の公式サイト引用実績',text:[1]})}`;
 }
 
@@ -126,30 +126,22 @@ function comparisonMatrix(prompts, saved) {
   function cell(row) {
     if (!row) return '質問未登録';
     const checked = Object.values(saved.get(row.id));
-    const history = Object.values(row.results);
-    const confirmed = checked.length
-      ? checked.filter(value => value.outcome !== 'unclear')
-      : history.filter(value => value.state !== 'unclear');
-    if (!confirmed.length) return checked.length || history.length ? '引用未判定' : '未確認';
-    const cited = confirmed.filter(entry => (entry.outcome ?? entry.state) === 'cited');
-    return (checked.length ? '手動 ' : '過去 ') + cited.length + ' / ' + confirmed.length + '媒体';
+    const { known, ratio } = citationCounts(checked.length ? checked : Object.values(row.results));
+    return known.length ? (checked.length ? '手動 ' : '過去 ') + ratio + '媒体' : ratio;
   }
   const rows = [...topics].map(([topic, index]) => [topic, ...places.map(place => cell(index[place]))]);
   return fold(`テーマ別に${places.length}地域の引用を比較する`, `<p>公式サイトを引用した媒体数を、判定できた媒体数で割っています。手動記録がある質問は手動分を表示します。確認日とAI名は地域別の一覧にあります。</p>
     ${dataTable(['テーマ', ...places], rows, { caption:'同じ質問で引用を確認した媒体数', text:areaColumns, stacked:true })}`);
 }
 
-function manualComparison(prompts, saved) {
+function manualComparison(groups, saved) {
   const rows = [];
   for (const [key, name] of providers) {
-    const regions = places.map(place => prompts.filter(row => row.region === place)
+    const regions = places.map(place => groups.get(place)
       .map(row => saved.get(row.id)[key]).filter(Boolean));
     const all = regions.flat();
     if (!all.length) continue;
-    const counts = regions.map(answers => {
-      const eligible = answers.filter(row => row.outcome !== 'unclear');
-      return eligible.length ? eligible.filter(row => row.outcome === 'cited').length + ' / ' + eligible.length : '未確認';
-    });
+    const counts = regions.map(answers => citationCounts(answers).ratio);
     rows.push([name, ...counts, all.map(row => row.checked_on).sort().at(-1)]);
   }
   return !rows.length ? '' : `<h4>手動で調べたAIごとの引用</h4>
@@ -174,24 +166,36 @@ export function regionalAnswers(report, params, checks, saved = latestChecks(rep
   const checking = checks == null ? '<p class="notice">手動記録を読み込めません。過去の観測だけを表示します。</p>'
     : picked ? entryForm(picked, saved.get(picked.id)) : '';
   const summary = [];
-  const sections = places.filter(place => prompts.some(row => row.region === place)).map(place => {
-    const group = prompts.filter(row => row.region === place);
-    const manual = group.flatMap(row => Object.values(saved.get(row.id)));
-    const known = group.filter(row => Object.values(row.results).some(value => value.state !== 'unclear'));
-    const cited = known.filter(row => Object.values(row.results).some(answer => answer.state === 'cited'));
-    const count = outcome => manual.filter(row => row.outcome === outcome).length;
-    const confirmed = manual.length - count('unclear');
-    summary.push([place, group.length, group.filter(row => Object.keys(saved.get(row.id)).length).length,
-      confirmed ? count('cited') + ' / ' + confirmed : '未確認', known.length ? cited.length + ' / ' + known.length : '未確認']);
+  const archived = prompts.some(row => Object.keys(row.results).length);
+  const columns = ['地域','対象質問','手動記録済みの質問','手動の引用 / 判定可能回答'];
+  if (archived) columns.push('参考・引用あり / 判定できた質問');
+  const groups = new Map(places.map(place => [place, []]));
+  for (const prompt of prompts) groups.get(prompt.region)?.push(prompt);
+  const sections = [];
+  for (const [place, group] of groups) {
+    if (!group.length) continue;
+    const registered = group.filter(row => Object.keys(saved.get(row.id)).length);
+    const manual = registered.flatMap(row => Object.values(saved.get(row.id)));
+    // 手動分は回答の件数、参考欄は一つ以上の媒体で確認できた質問の件数。
+    const values = [place, group.length, checks == null ? '読込不可' : registered.length,
+      checks == null ? '読込不可' : citationCounts(manual).ratio];
+    if (archived) {
+      const history = group.map(row => citationCounts(Object.values(row.results)));
+      const known = history.filter(row => row.known.length).length;
+      const cited = history.filter(row => row.cited.length).length;
+      const recorded = group.some(row => Object.keys(row.results).length);
+      values.push(known ? cited + ' / ' + known : recorded ? '引用未判定' : '未確認');
+    }
+    summary.push(values);
     const cards = group.map(row => {
       const recent = saved.get(row.id);
       const edit = checks == null ? '' : `<a href="?view=aio&amp;ask=${escape(row.id)}#ai-check">回答を記録</a>`;
       return `<li><div><strong>${escape(row.topic)}</strong>${edit}</div><p>${escape(row.question)}</p>
-        <small>手動確認</small><ul>${showChecks(recent)}</ul>
+        ${checks == null ? '' : `<small>手動確認</small><ul>${showChecks(recent)}</ul>`}
         ${Object.keys(row.results).length ? `<small>自動確認時の回答</small><ul>${showChecks(row.results)}</ul>` : ''}</li>`;
     });
-    return fold(`${place}の質問と引用先　${group.length}問`, `<ul class="ai-prompts">${cards.join('')}</ul>`);
-  });
+    sections.push(fold(`${place}の質問と引用先　${group.length}問`, `<ul class="ai-prompts">${cards.join('')}</ul>`));
+  }
   const archive = (comparison?.questions ? pastComparison(comparison) : '') + citationPlan(prompts);
   const previous = !other?.length ? '' : fold('言い回しが異なる過去の質問', other.map(row =>
     `<h4>${escape(row.region)}　${escape(row.question)}</h4><ul>${showChecks(row.results)}</ul>`).join(''));
@@ -200,11 +204,11 @@ export function regionalAnswers(report, params, checks, saved = latestChecks(rep
     <p>地域だけを替えた${new Set(prompts.map(row => row.topic)).size}通りの質問を、媒体別に比べられます。地域は質問文に含まれる地名です。</p>
     ${params.get('saved') === 'yes' && picked && Object.keys(saved.get(picked.id)).length ? '<p role="status">確認結果を保存しました。</p>' : ''}
     ${checking}
-    ${dataTable(['地域','対象質問','手動確認済みの質問','手動の引用 / 判定可能回答','参考・引用あり / 判定できた質問'],summary,
-      {caption:'地域別のAI質問と公式サイトの引用',text:[3,4]})}
-    <p class="muted">手動確認は同じ質問・媒体ごとに最新の回答を使用します。参考欄は${escape(archive_end)}までの7日間に同一の質問文で引用を判定できた質問のうち、1媒体以上で公式引用があった件数です。未取得分を「掲載なし」に含めません。</p>
+    ${dataTable(columns, summary,
+      {caption:'地域別のAI質問と公式サイトの引用',text: archived ? [3,4] : [3]})}
+    <p class="muted">手動確認は質問と媒体ごとに最新の回答を使います。判定保留も記録済みに含め、引用率の計算からは除きます。${archived ? `参考欄は${escape(archive_end)}までの7日間に同じ質問で引用を判定できた件数のうち、1媒体以上で公式サイトが引用された質問数を示します。` : ''}未取得分を「掲載なし」に含めません。</p>
     <h4 id="ai-same">同じ質問でAI別に比べる</h4>
-    ${manualComparison(prompts, saved)}
+    ${manualComparison(groups, saved)}
     ${comparisonMatrix(prompts,saved)}
     <h4>同じテーマで引用先を調べる</h4>
     <p>地域ごとに質問を開き、回答を確認したら「回答を記録」を押してください。媒体ごとに、社名の記載と公式サイトの引用を区別できます。</p>

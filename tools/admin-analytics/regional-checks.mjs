@@ -7,6 +7,17 @@ export const outcomes = new Map([
   ['cited', '公式サイトを引用'], ['linked', '公式リンクのみ'], ['named', '社名のみ'],
   ['absent', '掲載なし'], ['unclear', '引用元を判定できず'],
 ]);
+// 「判定保留」は記録済みだが、引用率の分母に入れない。リンクのみ・社名のみは引用に数えない。
+export function citationCounts(answers) {
+  const known = answers.filter(row => {
+    const state = row.outcome ?? row.state;
+    return state !== 'unclear' && outcomes.has(state);
+  });
+  const cited = known.filter(row => (row.outcome ?? row.state) === 'cited');
+  const ratio = known.length ? cited.length + ' / ' + known.length : answers.length ? '引用未判定' : '未確認';
+  return { known, cited, ratio };
+}
+
 export const todayInJapan = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
 
 export async function readChecks(db) {

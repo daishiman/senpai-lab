@@ -20,6 +20,7 @@ import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './vi
 import { groundingAreas, regionComparison, regionalAnswers, regionalStyles, latestChecks } from './regional-discovery.mjs';
 import { areaPanel, areaStyles } from './area-panel.mjs';
 import { rankProgress } from './rank-progress.mjs';
+import { rankLookup } from './rank-observations.mjs';
 import { hyogoMarket } from './hyogo-market.mjs';
 import { tableSortHash, tableSortScript, tableSortStyles } from './table-sort.mjs';
 
@@ -806,6 +807,8 @@ function withReference(section, reference, id, title) {
 
 function searchPage(snapshot, aio, recs, cases, catalog, params) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
+  const report = scopes.queries?.organic_check;
+  const lookup = rankLookup(report);
   const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, snapshot.insights?.regional_routes) : null;
   const shortcuts = [
     scopes.queries?.hyogo?.examples?.list?.length && ['hyogo-companies', '企業別の人数・業種と収録案'],
@@ -818,12 +821,12 @@ function searchPage(snapshot, aio, recs, cases, catalog, params) {
   ].filter(Boolean).map(([id, text]) => `<a href="#${id}">${text} →</a>`);
   return discoveryPage({
     id: 'search',
-    summary: areaPanel(scopes.queries?.organic_check, params) + `<nav class="keyword-links" aria-label="検索の実績と収録管理">${shortcuts.join('')}<a href="/admin/analytics/?view=youtube">YouTubeの台本と収録記録 →</a></nav>`
+    summary: areaPanel(report, params, null, lookup) + `<nav class="keyword-links" aria-label="検索の実績と収録管理">${shortcuts.join('')}<a href="/admin/analytics/?view=youtube">YouTubeの台本と収録記録 →</a></nav>`
       + officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
       { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語ごとに、表示とクリックの有無、実際に表示されたページを確認します。',
         blocks: [withReference(keywords, searchReference(cycle, scopes.queries?.watch), 'search-keywords', '検索語ごとの順位'),
-          hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries)] },
+          hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries, lookup)] },
       { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [verificationBlock(snapshot, true, catalog), improvementCycleSection(cycle)] },
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
         block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog, snapshot.insights) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },

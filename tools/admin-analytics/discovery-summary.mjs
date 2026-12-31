@@ -1,4 +1,5 @@
 // 「検索」「AI引用」画面の骨組みと要点。結論を先頭に置き、根拠は目次から区画ごとに確かめる。
+import { providers } from './regional-checks.mjs';
 import site from '../../site/src/data/site.json' with { type: 'json' };
 import { dataTable, escape, finite, number, rate, statTile } from './charts.mjs';
 import { complete, pageKey, pageLabel, searchMetrics } from './analytics-pages.mjs';
@@ -8,8 +9,8 @@ const list = value => Array.isArray(value) ? value : [];
 const sum = values => values.reduce((total, value) => total + (finite(value) ? value : 0), 0);
 
 const PROVIDERS = {
-  claude: 'Claude Code', codex: 'Codex', grok: 'Grok CLI', gemini: 'Gemini CLI', 'claude-web': 'Claude', 'gemini-web': 'Gemini',
-  'chatgpt-web': 'ChatGPT', 'grok-web': 'Grok', 'google-ai-mode': 'Google AIモード', 'copilot-web': 'Microsoft Copilot',
+  claude: 'Claude Code', codex: 'Codex', grok: 'Grok CLI', gemini: 'Gemini CLI',
+  ...Object.fromEntries(providers),
   web: 'Web検索（検索ツール）', google: 'Google検索（東京）', 'google-local': 'Google検索（明石）', 'google-signed-in': 'Google検索（ログインあり）', bing: 'Bing検索', ai: 'AIの回答',
 };
 
