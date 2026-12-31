@@ -42,6 +42,7 @@ COST = len(REGIONS) * len(LOCATIONS)
 MESSAGES = {
     'unset': 'Bright Dataは未接続です。無料枠と接続設定の確認後、毎朝の調査が始まります。',
     'blocked': '接続設定・無料枠・自動入金オフを確認できないため、検索を停止しました。',
+    'running': '検索結果を取得中です。応答待ちの条件は判定保留に含めていません。',
     'paused': '検索を一時停止しています。順位を確認できた条件だけを集計しました。',
     'limit': '両地点を調べる無料枠が足りないため、本日の検索を止めました。',
     'partial': '取得できた条件だけを集計しました。判定保留の条件は次回の観測で確認します。',
@@ -151,11 +152,16 @@ def extract(result, term):
     return links
 
 
-def collect(path, day, state, key, zone, fetch, *, extend=False):
+def japan_day():
+    return datetime.now(JAPAN).date()
+
+
+def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
     last = by_city(state)
     if extend:
         # 明示的な追加取得では、すでに観測した語と地点を残して日次予定の不足分だけ調べる。
         current = state['current']
+        paused = current['status'] == 'paused'
         current['status'] = 'blocked'
         current.pop('can_resume', None)
     else:
@@ -172,19 +178,44 @@ def collect(path, day, state, key, zone, fetch, *, extend=False):
         if extend:
             # 予定を変更した日も、予定から外れた条件と再確認が共に日次枠を消費する。
             slots = max(0, len(requests) - current['used'])
+            if paused:
+                slots = min(slots, current['quota'] - current['used'])
             sent = {tuple(item) for item in current.get('sent', [])}
             requests = [(term, city) for term, city in requests if (term, city) not in sent
                         and last.get(city, {}).get(term, {}).get('day') != current['day']][:slots]
             if not requests:
-                current['status'] = 'partial' if current.get('unconfirmed') else 'ok'
+                current['status'] = 'limit' if paused else 'ok'
                 return
         # 検索会社側の反映待ちでも同じ無料枠を翌日に再利用しない。
         state['budget'] = {'month': day.strftime('%Y-%m'), 'left': left}
         streak = 0
+        checkpoint = None
+        cooldowns = iter((60, 120))
         current.update(cap=cap, left=left, quota=current['used'] + len(requests))
         for term, city in requests:
+            # 再送せず次の条件を待たせる。3連続の後は一度だけ進捗ゼロでも回復を試す。
+            if streak:
+                if streak == 3:
+                    delay = next(cooldowns, None)
+                    if delay is None or current['checked'] == checkpoint:
+                        current['can_resume'] = True
+                        return
+                    checkpoint = current['checked']
+                    streak = 0
+                else:
+                    delay = 10 if streak == 1 else 30
+                store_json(path, state)
+                wait(delay)
+                current['waits'] = current.get('waits', 0) + 1
+                current['wait_seconds'] = current.get('wait_seconds', 0) + delay
+                if day != japan_day():
+                    current['status'] = 'partial'
+                    return
+                current['status'] = 'blocked'
+                require_no_recharge(fetch(BILLING, key))
             if current['used']:
                 # 共用枠を毎回再確認。反映が遅い場合も送信済みの分を差し引く。
+                current['status'] = 'blocked'
                 total, available = credits(fetch(CREDITS, key))
                 if total != cap:
                     return
@@ -192,6 +223,9 @@ def collect(path, day, state, key, zone, fetch, *, extend=False):
                 if current['left'] <= RESERVE:
                     current['status'] = 'limit'
                     return
+            if day != japan_day():
+                current['status'] = 'partial'
+                return
             current.update(status='paused', used=current['used'] + 1, left=current['left'] - 1)
             current.setdefault('sent', []).append([term, city])
             state['budget']['left'] = current['left']
@@ -206,9 +240,6 @@ def collect(path, day, state, key, zone, fetch, *, extend=False):
                     current['status'] = 'blocked'
                     return
                 streak += 1
-                if streak >= 3:
-                    current['can_resume'] = True
-                    return
                 continue
             streak = 0
             records = last.setdefault(city, {})
@@ -231,7 +262,7 @@ def check(key, zone):
         raise ValueError('APIキーとゾーン名を確認してください')
 
 
-def refresh(history, private, origin, now, *, fetch=request_json, extend=False):
+def refresh(history, private, origin, now, *, fetch=request_json, extend=False, wait=sleep):
     """日次の収集ロック内で呼ぶ。同日の未送信分は明示した場合だけ補う。"""
     if origin != ORIGIN:
         return
@@ -246,15 +277,15 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False):
             current = state.get('current', {})
             if extend:
                 if (current.get('day') != day.isoformat() or current.get('provider') != 'brightdata'
-                        or not current.get('checked') or current['used'] >= len(schedule()) * len(LOCATIONS)
-                        or not ((current['status'] == 'ok' and current['checked'] == current.get('quota'))
+                        or current['used'] >= len(schedule()) * len(LOCATIONS)
+                        or not ((current['status'] == 'ok' and current['checked'] and current['checked'] == current.get('quota'))
                                 or (current['status'] == 'paused' and current.get('can_resume') is True
                                     and len(current['sent']) + len(current.get('repairs', [])) == current['used'] < current['quota']))):
                     return
             elif current.get('day', '') >= day.isoformat() and current.get('status') != 'unset':
                 return
             if not key_path.exists():
-                if current.get('status') == 'unset':
+                if extend or current.get('status') == 'unset':
                     return
                 state['current'] = {'day': day.isoformat(), 'status': 'unset'}
                 store_json(path, state)
@@ -266,26 +297,28 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False):
                 key, zone = config['key'], config['zone']
                 check(key, zone)
             except (OSError, ValueError, TypeError, KeyError):
+                if extend:
+                    return
                 state['current'] = {'day': day.isoformat(), 'status': 'blocked'}
                 store_json(path, state)
                 return
-            collect(path, day, state, key, zone, fetch, extend=extend)
+            collect(path, day, state, key, zone, fetch, extend=extend, wait=wait)
     except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, HTTPException):
         print('順位APIの確認を停止しました。無料枠・接続・保存記録を確認してください。')
 
 
-def morning(history, private, origin, now, *, fetch=request_json, wait=sleep):
-    # 通信や形式の不一致が続いた場合だけ間を置く。残高・課金設定エラーや進展のない回は再開しない。
-    refresh(history, private, origin, now, fetch=fetch)
-    checked = 0
-    for delay in (30, 60):
-        report = summary(history)
-        if (report['status'] != 'paused' or not report.get('can_resume') or report.get('day') != now.astimezone(JAPAN).date().isoformat()
-                or report.get('checked', 0) <= checked or report['used'] >= report['quota']):
-            break
-        checked = report['checked']
-        wait(delay)
-        refresh(history, private, origin, now, fetch=fetch, extend=True)
+# 定期実行と当日の補完で待機・停止の規則を共用する。
+morning = refresh
+
+
+def in_progress(path):
+    # 送信直後は応答待ちでも停止時と同じ記録が残る。実行ロックで区別する。
+    with (path.parent / 'run.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
 
 
 def summary(history):
@@ -313,8 +346,15 @@ def summary(history):
                 samples = record.get('samples', [{'day': record['day'], 'position': pos, 'depth': len(hits)}])
                 rows.append({'term': term, 'city': city, 'day': record['day'], 'position': pos, 'depth': len(hits),
                              'page': hits[pos-1]['page'] if pos else '', 'results': hits, 'samples': samples})
+        if today['status'] == 'paused' and not today.get('can_resume') and in_progress(path):
+            today['status'] = 'running'
+        message = MESSAGES[today['status']]
+        if today.get('waits') and today.get('wait_seconds'):
+            message += f" 応答不良の後に{today['waits']}回、計{today['wait_seconds']}秒待ちました。"
+        if today.get('can_resume'):
+            message += ' 直近3回の応答を判定できず、未送信分を残して停止しました。'
         return {**plan, **notes.report(state), **{k: today[k] for k in ('day', 'status', 'cap', 'left', 'used', 'checked', 'quota', 'unconfirmed', 'can_resume') if k in today},
-                'message': MESSAGES[today['status']], 'rows': rows}
+                'message': message, 'rows': rows}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {**plan, 'status': 'blocked', 'message': MESSAGES['blocked'], 'rows': []}
 
