@@ -58,7 +58,7 @@ test('質問カードは地域ごとに結果を掲載し、引用品質と未�
   assert.match(page,/ai-regions[^]*明石の質問[^]*兵庫の質問[^]*神戸の質問/);
   assert.match(page,/Grok　公式サイトを引用[^]*Claude|Claude　公式リンクのみ・社名あり/);
   assert.match(page,/確認結果を保存しました/);
-  assert.match(page,/対象質問[^]*手動確認済み[^]*判定不能/);
+  assert.match(page,/対象質問[^]*手動記録済み[^]*判定不能/);
   assert.ok(page.includes('神戸&lt;旧質問&gt;') && !page.includes('神戸<旧質問>'));
   assert.match(page,/id="ai-check"/);
   assert.match(page,/テーマ別に8地域の引用を比較する[^]*手動 1 \/ 1媒体[^]*引用未判定[^]*手動 0 \/ 1媒体/);

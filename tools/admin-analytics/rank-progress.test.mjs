@@ -156,3 +156,10 @@ test('保留の診断を同じ条件の分母で確認し、未取得や過去�
   assert.doesNotMatch(older,/0ミリ秒|undefined|NaN/);
   assert.doesNotMatch(html({days:[]}),/保留の原因と改善状況/);
 });
+
+test('未接続の説明と、追加の対象語がない日の空の操作を区別する', () => {
+  const input = {daily:['兵庫 AI 相談'],related:[],cities:['明石','東京'],rows:[],message:'調査待ち'};
+  const report = rankProgress({organic_check:input});
+  assert.doesNotMatch(report.body,/追加枠の検索語（0語）/);
+  assert.match(report.body,/毎朝優先/);
+});

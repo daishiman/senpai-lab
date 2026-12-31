@@ -1,6 +1,8 @@
+import { rankProgress } from './rank-progress.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { priorityRegions, areaPanel } from './area-panel.mjs';
+import { priorityRegions } from './rank-observations.mjs';
+import { areaPanel } from './area-panel.mjs';
 import { latestChecks } from './regional-discovery.mjs';
 import { places } from './hyogo-areas.mjs';
 import { snapshotV2 } from './fixture.mjs';
@@ -50,7 +52,7 @@ test('応答保留、過去の順位、実際の取得深度、未確認を混�
   const html=areaPanel(live,new URLSearchParams());
   assert.match(html,/明石市<\/strong><span>3 \/ 20/);
   assert.match(words(html),/AI 業務改善 2位 判定保留/);
-  assert.match(words(html),/上位7件に掲載なし/);
+  assert.match(words(html),/取得した7件に掲載なし/);
   assert.match(words(html),/自然検索の結果なし/);
   assert.doesNotMatch(html,/1位|\bundefined\b/);
   assert.match(html,/判定保留 1件[^]*未確認 16件/);
@@ -93,4 +95,40 @@ test('両画面の初期要約から中身に進め、他の画面には出さ�
       assert.match(renderPage('画面',body,true),/\.area-topics table/);
     }
   }
+});
+test('要約と順位表は同日の取得成功を優先し、前日の保留で現在の結果を隠さない', () => {
+  const term = daily[0], city = cities[0];
+  const today = { day, term, city, position: 2, results: [] };
+  const previous = { ...today, day:'2026-12-30', position:1 };
+  const issue = { day, term, city, reason:'取得元のエラー' };
+  for (const [rows, issues] of [
+    [[today,previous], [issue]], [[previous,today], [{...issue,day:previous.day}]],
+  ]) {
+    const data = { ...report, rows, issues, related:[] };
+    const html = rankProgress({organic_check:data}).body;
+    assert.match(words(areaPanel(data, new URLSearchParams())), /2位/);
+    assert.match(words(html), /明石 AI 業務改善 毎朝優先 2位（2026-12-31） 未取得/);
+    assert.doesNotMatch(html, /追加枠の検索語（0語）/);
+  }
+});
+
+test('AIの要約と詳細は読込不能、記録なし、判定保留を別の状態で伝える', () => {
+  const data = structuredClone(snapshotV2);
+  data.regional_ai = { prompts:prompts.map(item => ({...item, results:{}})), archive_end:day };
+  data.scopes.queries.organic_check = { ...report, related:[], message:'' };
+  const show = checks => words(adminDashboard(data, new URLSearchParams('view=aio&area=兵庫'),
+    null, '', null, null, false, null, null, { aiChecks:checks }));
+  assert.match(show(null), /兵庫 10 読込不可 読込不可/);
+  const empty = show([]);
+  assert.match(empty, /兵庫 10 0 未確認/);
+  assert.doesNotMatch(empty, /参考・引用あり|手動で調べたAIごとの引用/);
+  const counts = show([check(0,'cited'), check(0,'linked',day,'claude-web'), check(1,'unclear')]);
+  assert.match(counts, /兵庫 10 2 1 \/ 2/);
+  assert.match(counts, /引用あり 1テーマ 引用なし 0テーマ 判定保留 1テーマ/);
+  data.regional_ai.prompts[0].results = { 'chatgpt-web': { state:'unclear', slot:7, date:day } };
+  assert.match(show([]), /参考・引用あり[^]*明石 10 0 未確認 引用未判定/);
+  const uncertain = show([check(0,'unclear')]);
+  assert.match(uncertain, /兵庫 10 1 引用未判定/);
+  assert.match(uncertain, /判定保留 1テーマ/);
+  assert.doesNotMatch(uncertain, /引用なし 1テーマ/);
 });

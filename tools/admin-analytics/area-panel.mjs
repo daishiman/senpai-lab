@@ -1,51 +1,25 @@
 import { escape } from './charts.mjs';
-import { regions, places } from './hyogo-areas.mjs';
-import { providers, outcomes } from './regional-checks.mjs';
-
-// 地域は検索語の先頭。実際に検索した端末の地点・前日の順位・保留を分ける。
-export function priorityRegions(report) {
-  if (!report?.day || !report.daily?.length || !Array.isArray(report.rows) || report.cities?.length !== 2) return [];
-  const current = new Map(report.rows.filter(row => row.day === report.day).map(row => [row.term+' '+row.city, row]));
-  const held = new Set((report.issues ?? []).filter(row => row.day === report.day).map(row => row.term+' '+row.city));
-  return regions.map((name,index) => {
-    const area = places[index];
-    const prefix = area+' ';
-    const topics = report.daily.filter(term => term.startsWith(prefix)).map(term => {
-      const observations = report.cities.map(city => {
-        const key=term+' '+city;
-        return {row:current.get(key), held: !current.has(key) && held.has(key)};
-      });
-      return {topic:term.slice(prefix.length), observations};
-    });
-    const points = topics.flatMap(t => t.observations);
-    const complete = topics.filter(t => t.observations.every(x => x.row)).length;
-    const known = points.filter(x => x.row).length;
-    const pending = points.filter(x => x.held).length;
-    const single = known - 2 * complete;
-    return { name, area, topics, known, pending, complete, single, missing:points.length-known-pending };
-  });
-}
+import { priorityRegions, rank } from './rank-observations.mjs';
+import { citationCounts, providers, outcomes } from './regional-checks.mjs';
 
 function aiResult(item, ai) {
   if (!item) return { label:'質問未登録' };
-  if (!ai.ready) return { label:'読込待ち' };
+  if (!ai.ready) return { label:'読込不可' };
   const entries = Object.values(ai.saved.get(item.id) ?? {});
-  const certain = entries.filter(r => r.outcome !== 'unclear');
-  const cites = certain.filter(r => r.outcome==='cited');
+  const { known: certain, cited: cites } = citationCounts(entries);
   const label = cites.length ? cites.map(r=>providers.get(r.provider)).join('、') + 'で引用'
     : !certain.length ? (entries.length ? '判定保留' : '未記録')
     : certain.map(r=>outcomes.get(r.outcome)).filter((name,i,all)=>all.indexOf(name)===i).join('、');
-  return {label, certain:certain.length, cited:cites.length, last:entries.map(r=>r.checked_on).sort().at(-1)};
+  return {label, certain:certain.length, cited:cites.length, held:entries.length > 0 && !certain.length, last:entries.map(r=>r.checked_on).sort().at(-1)};
 }
 
 function searchCell({row, held}) {
   if (!row) return held ? '<span class="area-warn">判定保留</span>' : '未確認';
-  if (row.position) return '<strong>'+ escape(row.position) +'位</strong>';
-  return row.depth ? '上位'+escape(row.depth)+'件に掲載なし' : '自然検索の結果なし';
+  return row.position ? `<strong>${rank(row)}</strong>` : rank(row);
 }
 
-export function areaPanel(report, params, ai=null) {
-  const groups=priorityRegions(report).filter(g=>g.topics.length);
+export function areaPanel(report, params, ai=null, lookup) {
+  const groups = priorityRegions(report, lookup);
   if (!groups.length || (ai && !ai.prompts.length)) return '';
   const view=ai?'aio':'search';
   const prompts=new Map(ai?.prompts.map(item=>[item.region+' '+item.topic,item]));
@@ -57,19 +31,24 @@ export function areaPanel(report, params, ai=null) {
       item.result=aiResult(item.prompt,ai);
     }
     const total=group.topics.length;
-    const count=ai ? (ai.ready ? group.topics.filter(t=>t.result.certain).length+' / '+total : '読込待ち') : group.known+' / '+total*2;
+    const count = ai
+      ? (ai.ready ? group.topics.filter(t => t.result.certain).length + ' / ' + total : '読込不可')
+      : group.known + ' / ' + total * report.cities.length;
     return `<a href="?view=${view}&amp;area=${encodeURIComponent(group.area)}#area-focus"${active===group?' aria-current="true"':''}><strong>${group.name}</strong><span>${count}</span></a>`;
   });
   const {name,area,topics,pending,missing}=active;
   const cited=topics.filter(t=>t.result?.cited).length;
   const checked=topics.filter(t=>t.result?.certain).length;
+  const held = topics.filter(t => t.result?.held).length;
   const last=topics.map(t=>t.result?.last).filter(Boolean).sort().at(-1);
   const visible=topics.filter(t=>t.observations.some(obs=>obs.row?.position)).length;
   const title=ai?'AI回答での公式サイトの引用':'自社サイトのGoogle検索順位';
   const note=ai ? '各地域の数字は、手動で判定したテーマ数 / 対象テーマ数です。'
     : escape(report.day)+'　判定済み / 予定件数。明石と東京から、地域名を含む語で調べます。';
   const summary=ai ? (!ai.ready ? '手動記録を読み込めません。' :
-    (checked ? `引用あり ${cited}テーマ　引用なし ${checked-cited}テーマ` : '未判定です。テーマを開いてAIの回答を記録してください。') +
+    (checked ? `引用あり ${cited}テーマ　引用なし ${checked-cited}テーマ` :
+      held ? '' : '未判定です。テーマを開いてAIの回答を記録してください。') +
+    (held ? '　判定保留 ' + held + 'テーマ' : '') +
     (last ? '　最終記録 '+escape(last) : '')) :
     `掲載あり ${visible}語　判定保留 ${pending}件　未確認 ${missing}件`;
   const other=ai?'検索順位':'AI引用';

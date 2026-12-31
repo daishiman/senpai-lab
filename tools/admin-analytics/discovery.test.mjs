@@ -643,3 +643,35 @@ test('地域別と同じ質問・媒体・日時の回答は一度だけ載せ�
   input.regional_ai.other = [{region:'明石',question:'別の質問',results:{[data.group]:{...answer,state:'absent'}}}];
   assert.doesNotMatch(show(), /id="ai-last"/);
 });
+
+test('地域別にある回答と同じ質問への別媒体の掲載なし・未確認・掲載を一覧で区別する', () => {
+  const input = full();
+  const cycle = input.insights.aio.cycle;
+  const question = '神戸<比較>';
+  cycle.current_results = [
+    boardRow('chatgpt-web', {found:[{text:question,rank:null}]}),
+    boardRow('claude-web', {observed:1, absent:[question]}),
+    boardRow('gemini-web', {observed:1, absent:['別の地域の質問']}),
+    boardRow('copilot-web', {observed:1, found:[{text:'会社への質問',rank:null}]}),
+  ];
+  input.regional_ai = {archive_end:'2026-12-25',prompts:[{
+    id:'a',region:'神戸',topic:'相談',question,results:{'chatgpt-web':{date:'2026-12-25',slot:7,state:'cited'}},
+  }]};
+  const html = part(page(input,'aio'),'ai-last');
+  assert.match(html,/Copilot/);
+  assert.doesNotMatch(html, /ChatGPT|神戸<比較>/);
+  const matrix = [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(row =>
+    [...row[1].matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(cell => cell[1]));
+  assert.deepEqual(matrix, [
+    ['質問','Gemini','Claude','Copilot'],
+    ['会社への質問','未確認','未確認','あり'],
+    ['神戸&lt;比較&gt;','未確認','なし','未確認'],
+    ['別の地域の質問','なし','未確認','未確認'],
+  ]);
+});
+
+test('照合先が明示的に空なら重点語から外した順位と空の地域比較を復活させない', () => {
+  const input = full();
+  input.scopes.queries.watch = [];
+  assert.doesNotMatch(page(input, 'search'), /id="search-last"|印両方の語/);
+});

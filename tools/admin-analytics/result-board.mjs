@@ -1,9 +1,10 @@
 // 公式の実績から選んだ改善の候補と、止める前の自動検索の最後の結果。どの画面も同じ部品で示す。
 import { badge, dataTable, escape, finite, meter, number } from './charts.mjs';
 import { fold, providerName } from './discovery-summary.mjs';
+import { providers } from './regional-checks.mjs';
+import { places } from './hyogo-areas.mjs';
 
 const list = value => Array.isArray(value) ? value : [];
-const AI_WEB = ['chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode'];
 const SEARCHES = ['google', 'google-local', 'bing'];
 export const unit = group => SEARCHES.includes(group) ? '語' : '問';
 export const reviewTime = (hour, minute = 0) => `${number(hour)}:${String(Number(minute)).padStart(2, '0')}`;
@@ -101,7 +102,7 @@ function resultBoard(cycle, rows) {
 }
 
 // 検索した場所ではなく語句の先頭で分類。市・県の表記だけをまとめ、原文はそのまま残す。
-const REGIONS = ['明石', '兵庫', '神戸', '姫路', '加古川', '播磨', '西宮', '尼崎', '伊丹', '大阪', '京都', '東京', '関西', '全国'];
+const REGIONS = [...places, '播磨', '大阪', '京都', '東京', '関西', '全国'];
 export function regionalGroups(rows, textOf) {
   const grouped = new Map();
   for (const row of rows) {
@@ -170,6 +171,7 @@ export function searchReference(cycle, watch) {
   const rows = sources.filter(row => row.observed > 0);
   if (!rows.length) return '';
   const columns = rows.map(row => providerName(row.group));
+  if (Array.isArray(watch) && !watch.length) return '';
   const current = new Map(list(watch).map(({ term }) => [termKey(term), term]));
   const history = observations(rows, current.size ? termKey : undefined);
   const entries = current.size
@@ -184,7 +186,7 @@ export function searchReference(cycle, watch) {
 }
 
 export function aiReference(cycle, report) {
-  const sources = pick(cycle, AI_WEB);
+  const sources = pick(cycle, [...providers.keys()]);
   const rows = sources.filter(row => row.observed > 0);
   if (!rows.length) return '';
   const texts = observations(rows);
@@ -206,19 +208,18 @@ export function aiReference(cycle, report) {
   }
   const measured = rows.map((row, index) => ({ ...row, index }))
     .filter(row => !regional || [...texts.values()].some(results => results[row.index] !== undefined));
-  const columns = measured.map(row => row.group === 'google-ai-mode' ? 'AIモード' : providerName(row.group));
+  const columns = measured.map(row => providerName(row.group));
   const cell = value => value === undefined ? '未確認' : value === false ? 'なし' : 'あり';
-  const counts = results => Object.values(results).filter(Boolean).length;
-  const shown = [...texts].filter(([, results]) => counts(results) > 0)
-    .sort(([, a], [, b]) => counts(b) - counts(a));
-  const none = [...texts].filter(([, results]) => !counts(results)).map(([text]) => text);
-  const table = dataTable(['質問', ...columns], shown.map(([text, results]) => [text, ...measured.map(row => cell(results[row.index]))]),
-    { caption: '質問ごとの公式サイトの掲載', stacked: true, empty: '公式サイトが出た質問はありません。' });
+  // 一つの質問に複数の回答。掲載がない場合も、確認できた媒体を残す。
+  const hits = results => Object.values(results).filter(Boolean).length;
+  const shown = [...texts].sort(([, a], [, b]) => hits(b) - hits(a));
+  const table = dataTable(['質問', ...columns],
+    shown.map(([text, results]) => [text, ...measured.map(row => cell(results[row.index]))]),
+    { caption: '質問ごとの公式サイトの掲載', stacked: true, empty: '掲載を判定できた質問はありません。' });
   const context = regional
-    ? `<p class="muted">${observedTimes(measured, columns)}。地域別の一覧にない回答のみ。公式サイトへのリンクの有無を示し、現在の引用数には加えません。</p>`
+    ? `<p class="muted">${observedTimes(measured, columns)}。地域別の一覧にない回答です。「あり」は公式リンクを確認、「なし」は回答を確認してリンクなし、「未確認」はこの表で判定できる記録がない場合です。現在の引用数には加えません。</p>`
     : resultBoard(cycle, sources);
-  const missing = none.length ? fold(`確認した範囲で公式サイトが出なかった質問（${number(none.length)}件）`, `<ul class="fact-points">${none.map(text => `<li>${escape(text)}</li>`).join('')}</ul>`) : '';
-  return reference('ai-last', 'ほかの質問での公式サイトの掲載（参考）', context + table + missing);
+  return reference('ai-last', 'ほかの質問での公式サイトの掲載（参考）', context + table);
 }
 
 export const resultStyles = `
