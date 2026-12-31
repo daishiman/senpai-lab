@@ -34,7 +34,6 @@ class FreeRotationTest(unittest.TestCase):
         self.history = self.private/'records'
         self.keyfile = self.private/rank.KEY_NAME
         self.path = self.history/'organic-ranks/latest.json'
-        self.watch = rank.comparison_catalog()[0]
         self.sent = []
         self.keyfile.write_text(KEY)
         self.keyfile.chmod(0o600)
@@ -45,12 +44,12 @@ class FreeRotationTest(unittest.TestCase):
             return account(len(self.sent))
         self.assertEqual(route,'search.json')
         self.assertEqual(params['device'],'mobile')
-        self.sent.append(params['q'])
+        self.sent.append((params['q'],params['location']))
         return organic()
 
     def daily(self, day=NOW, fetch=None):
         rank.refresh(self.history, self.private, rank.ORIGIN, day, fetch=fetch or self.send)
-        return rank.summary(self.history, self.watch)
+        return rank.summary(self.history)
 
     def test_no_paid_addons_or_uncertain_account(self):
         for change in [dict(account_status='Closed'),dict(plan_name='Starter'),dict(plan_monthly_price=1),
@@ -64,29 +63,60 @@ class FreeRotationTest(unittest.TestCase):
         self.assertEqual(rank.budget(account(),DAY.replace(day=31))['quota'],50)
         self.assertEqual(rank.budget(account(240),DAY.replace(day=31))['quota'],9)
 
-    def test_whole_month_then_cross_renewal_without_duplicate_terms(self):
+    def test_whole_month_then_cross_renewal_repeats_only_focused_queries(self):
         for days in range(37):
             tick=NOW + timedelta(days=days)
             def fake(route,secret,**params):
                 if route=='account.json' and tick.month==2:
                     return account(len(self.sent)-249,plan_renewal_date='2027-03-01')
                 return self.send(route,secret,**params)
+            start = len(self.sent)
             data=self.daily(tick,fake)
+            day = self.sent[start:]
+            self.assertEqual(len(set(day)),data['checked'])
+            self.assertEqual(day[:4], [(term, city) for term in rank.DAILY for city in rank.LOCATIONS.values()])
+            self.assertEqual([term.split()[0] for term, _ in day[:8:2]].count('明石'),2)
+            self.assertEqual({term.split()[-1] for term, _ in day[:8]}, {'業務効率化','業務自動化','業務改善'})
+            for i in range(0,8,2):
+                self.assertEqual(day[i][0], day[i+1][0])
+                self.assertEqual({city for _,city in day[i:i+2]}, {'Akashi,Hyogo,Japan','Tokyo,Tokyo,Japan'})
             self.assertEqual(data['status'],'ok')
             self.assertIn(data['checked'],[8,9])
             self.assertEqual(self.daily(tick,fake),data)
             if days==30:
                 self.assertEqual((len(self.sent),data['left']), (249,1))
-        self.assertEqual(len(set(self.sent[:293])),293)
-        self.assertEqual(self.sent[:3],[row['term']for row in self.watch if row['priority']])
-        self.assertEqual(len(data['rows']),293)
+        self.assertEqual({term for term, _ in self.sent}, set(rank.TERMS))
+        self.assertEqual(self.sent[8],('明石 AI 事務 自動化','Akashi,Hyogo,Japan'))
+        self.assertEqual(len(data['rows']),2*len(rank.TERMS))
+        self.assertEqual(len(data['rows'][0]['samples']),30)
+        self.assertEqual(data['rows'][0]['samples'][0]['day'],'2027-01-08')
+        for term in rank.REPEAT:
+            self.assertIn(self.sent[:249].count((term,rank.LOCATIONS['東京'])),(15,16))
         self.assertTrue(all(row['position']==2 and row['page']=='/services/' for row in data['rows']))
         for private in [KEY, 'token=private', '#menu', 'search_metadata']:
             self.assertNotIn(private,self.path.read_text())
 
+    def test_same_term_by_location_and_legacy_akashi(self):
+        import json
+        self.path.parent.mkdir(parents=True)
+        term = rank.DAILY[0]
+        old = {'day':'2026-12-31','links':rank.extract(organic())}
+        self.path.write_text(json.dumps({'last':{term:old, '神戸 AI':old},'current':{'status':'ok'}}))
+        rows=rank.summary(self.history)['rows']
+        self.assertEqual([(r['city'],r['position']) for r in rows],[('明石',2)])
+        def local(route,key,**params):
+            if route=='search.json' and params['location']=='Tokyo,Tokyo,Japan':
+                self.sent.append((params['q'],params['location']))
+                return organic('other.example')
+            return self.send(route,key,**params)
+        data=self.daily(fetch=local)
+        self.assertEqual([(r['city'],r['position']) for r in data['rows'][:2]],[('明石',2),('東京',None)])
+        self.assertEqual(data['rows'][-1]['city'],'明石')
+        self.assertEqual(self.daily(NOW+timedelta(days=1),local)['rows'][1]['samples'][0]['position'],None)
+
     def test_skip_if_unset_and_fail_closed_on_invalid_file(self):
         rank.refresh(self.history,self.private,'https://other.test',NOW,fetch=self.send)
-        self.assertEqual(rank.summary(self.history,self.watch)['status'],'unset')
+        self.assertEqual(rank.summary(self.history)['status'],'unset')
         self.keyfile.unlink()
         self.assertEqual(self.daily()['status'],'unset')
         self.assertEqual(self.daily(NOW+timedelta(days=1))['status'],'unset')
@@ -133,6 +163,15 @@ class FreeRotationTest(unittest.TestCase):
         def external(route,key,**params):
             return account(248) if route=='account.json' else organic('other.'+DOMAIN)
         self.assertIsNone(self.daily(fetch=external)['rows'][0]['position'])
+
+    def test_terminal_setup_can_run_outside_the_repo_without_a_key(self):
+        import subprocess
+        import sys
+        result = subprocess.run([sys.executable, '-I', str(Path(rank.__file__).resolve()), '--enable-free'],
+                                cwd=self.private, stdin=subprocess.DEVNULL, text=True, capture_output=True)
+        self.assertEqual(result.returncode,1)
+        self.assertIn('接続を中止しました', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
 
     def test_network_boundary_and_explicit_local_setup(self):
         with patch.object(rank,'build_opener') as build:
