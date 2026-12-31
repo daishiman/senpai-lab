@@ -213,6 +213,32 @@ class OfficialSignalsTest(unittest.TestCase):
                 rows = official.rotation_signals(self.history, date(2027, 2, 20), ['/z/', '/y/', '/x/'], set(), entries)
                 self.assertEqual([row['path'] for row in insights.rank([insights._official_item(row, None) | {'path': row['path']} for row in rows])], order)
 
+    def test_valid_two_city_pairs_are_still_reviewable_after_a_partial_outage(self):
+        import rank_review
+        import free_rank
+        stamp=END.isoformat()
+        rows=[]
+        for j,term in enumerate(free_rank.schedule()[:4]):
+            for city in free_rank.LOCATIONS:
+                previous={'day':(END-timedelta(days=1)).isoformat(),'position':6,'depth':8}
+                row={'term':term,'city':city,'day':stamp,'depth':9,'position':4,'samples':[],'results':[]}
+                if j==1:
+                    row['position']=1
+                if j>=2:
+                    row['samples']=[previous]
+                rows.append(row)
+        report={'day':stamp,'rows':rows,'status':'paused','can_resume':True}
+        with patch.object(free_rank,'summary',return_value=report), patch.object(rank_review,'destinations',return_value={r['term']:'/'for r in rows}):
+            selected=rank_review.for_rotation(self.history,END)
+            self.assertEqual((selected[0]['term'],selected[0]['count']),(rows[4]['term'],3))
+            report['status']='blocked'
+            self.assertEqual(rank_review.for_rotation(self.history,END),[])
+            self.assertEqual(rank_review.findings({**report,'day':'broken'}),[])
+            self.assertEqual(rank_review.findings({**report,'rows':[]}),[])
+        self.assertFalse(rank_review.outside_top_three({'depth':3,'position':None}))
+        self.assertTrue(rank_review.outside_top_three({'depth':10,'position':None}))
+        self.assertIn('取得6件',rank_review.observation({'city':'明石','depth':6,'position':None}))
+
     def test_organic_review_requires_consecutive_days_and_both_cities(self):
         import rank_review
         import free_rank
@@ -228,7 +254,7 @@ class OfficialSignalsTest(unittest.TestCase):
         file = self.history / 'organic-ranks/latest.json'
         self.write(file,state)
         catalog = rank_review.destinations()
-        self.assertEqual(set(free_rank.terms(free_rank.TOPICS)) - set(catalog),set())
+        self.assertEqual(set(free_rank.schedule()) - set(catalog),set())
         items = rank_review.for_rotation(self.history, day)
         self.assertEqual(len(items),1)
         self.assertEqual((items[0]['count'],items[0]['path'],items[0]['sites']),(2,target,['example.org']))
@@ -247,6 +273,9 @@ class OfficialSignalsTest(unittest.TestCase):
         state['current']['status']='paused'
         self.write(file,state)
         self.assertFalse(rank_review.for_rotation(self.history,day))
+        state['current']['can_resume']=True
+        self.write(file,state)
+        self.assertEqual(len(rank_review.for_rotation(self.history,day)),1)
         self.assertFalse(rank_review.outside_top_three({'depth':2,'position':None}))
         self.assertFalse(rank_review.outside_top_three({'depth':7,'position':3}))
         report=free_rank.summary(self.history)

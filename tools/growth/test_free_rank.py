@@ -125,6 +125,66 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(len(self.sent),7)
         self.assertEqual(len(set(self.sent)),7)
 
+    def test_note_response_and_backfill(self):
+        import rank_notes as notes
+        from urllib.error import HTTPError, URLError
+        with patch.object(rank,'build_opener') as build:
+            stream = build.return_value.open.return_value.__enter__.return_value
+            stream.status = 200
+            stream.headers = {'x-brd-error':'token=private'+KEY}
+            stream.read.return_value = b''
+            data=self.daily(fetch=lambda uri,*args: rank.request_json(uri,*args) if uri==rank.SEARCH else self.send(uri,*args))
+            self.assertEqual(data['reasons'],{notes.WHY['empty']:3})
+            self.assertEqual(data['issues'][0]['detail'], 'HTTP 200・0バイト・エラー通知あり')
+            self.assertNotIn('private',self.path.read_text())
+            self.assertNotIn(KEY,json.dumps(data))
+        self.assertEqual(notes.decode(b'{}',200,{}),{})
+        for body,reason in [(b'not-json','non_json'),(b'[]','upstream'),(b'{"error":"private"}','upstream')]:
+            with self.assertRaises(notes.Issue) as caught:
+                notes.decode(body,200,{})
+            self.assertEqual(caught.exception.cause,reason)
+        for e,reason in [(URLError(TimeoutError()),'timeout'),(OSError(),'network'),(KeyError(),'format'),
+                         (HTTPError('',429,'',{},None),'throttle'),(HTTPError('',401,'',{},None),'http')]:
+            self.assertEqual(notes.describe(e).cause,reason)
+        state=json.loads(self.path.read_text())
+        cur=state['current']
+        del cur['issues']
+        notes.restore(cur,state['locations'],{2:{'cause':'empty','source':'log'}})
+        notes.restore(cur,state['locations'])
+        self.assertEqual(cur['unconfirmed'],3)
+        cur['issues'][0]['recheck']='ok'
+        cur['issues'][2].update(recheck='empty',evidence={'http':200,'bytes':0})
+        notes.archive(state,cur)
+        log=notes.report(state)
+        self.assertEqual(len(log['recovered']),1)
+        self.assertEqual(len(log['issues']),2)
+        self.assertIn('復元',log['issues'][0]['detail'])
+        self.assertIn('再確認も保留',log['issues'][1]['action'])
+        rank.store_json(self.path,state)
+        self.assertEqual(len(self.daily(NOW+timedelta(days=1))['past_issues']),3)
+        self.assertEqual(self.daily(NOW+timedelta(days=31))['past_issues'],[])
+
+    def test_failure_details_on_non_retryable_response(self):
+        def failed(route, secret, body=None):
+            if route==rank.SEARCH:raise ValueError(secret)
+            return self.send(route,secret,body)
+        data=self.daily(fetch=failed)
+        self.assertEqual([x['term'] for x in data['issues']],['明石 AI 業務効率化'])
+        self.assertEqual(data['status'],'blocked')
+        self.assertFalse(self.sent)
+
+    def test_pressure_and_unavailable_result_are_distinct(self):
+        from urllib.error import HTTPError
+        def fail(route, secret, body=None):
+            if route==rank.SEARCH:
+                raise HTTPError('https://example.org/',429,'private',{},None)
+            return self.send(route,secret,body)
+        result = self.daily(fetch=fail)
+        self.assertEqual(result['status'],'blocked')
+        self.assertEqual(result['issues'][0]['detail'],'HTTP 429')
+        self.assertNotIn('private',json.dumps(result))
+        self.assertEqual(result['used'],1)
+
     def test_credit_boundary(self):
         for change in [dict(is_enabled=False),dict(included_credits=5500),dict(used_credits=True),
                        dict(left_credits=-1),dict(included_credits=0),dict(used_credits=2)]:
@@ -143,7 +203,10 @@ class BrightDataTest(unittest.TestCase):
                 plan = rank.plan(date(start,month,d),left)
                 self.assertEqual(len(plan),len(set(plan)))
                 self.assertEqual(plan[:16],[(t,c) for t in rank.terms(rank.PRIMARY) for c in ('明石','東京')])
-                self.assertTrue(all(t.startswith(('明石 ','兵庫 ')) for t,c in plan))
+                self.assertTrue(set(rank.PRIORITY) <= {t.split(' ')[0] for t,c in plan})
+                self.assertTrue(all(t.split(' ')[0] in rank.PRIORITY + rank.MORE_PLACES for t,c in plan))
+                self.assertTrue(all(('AI' in t or t.endswith(' 業務自動化')) and '議事録' not in t and 'ChatGPT' not in t for t,c in plan))
+                self.assertTrue({'兵庫 競合AI','明石 業務自動化','尼崎 AI 業務改善','西宮 AI 導入支援'} <= {t for t,c in plan})
                 self.assertTrue(all(plan[i][0]==plan[i+1][0] for i in range(0,len(plan),2)))
                 left-=len(plan)
             self.assertEqual(left,rank.RESERVE)

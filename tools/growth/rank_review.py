@@ -16,8 +16,10 @@ CHECKS = {
 def destinations():
     from regional_discovery import comparison_catalog
     targets = {entry['term']: entry['path'] for entry in comparison_catalog()[0]}
-    for term in free_rank.terms(free_rank.SUPPLEMENT):
-        targets.setdefault(term, '/services/ai-adoption/' if term.endswith('相談') else '/services/workflows/')
+    for term in free_rank.schedule():
+        topic = term.split(' ', 1)[1]
+        default = '/services/workflows/' if '自動化' in topic else '/services/ai-adoption/'
+        targets.setdefault(term, targets.get('兵庫 ' + topic, default))
     return targets
 
 
@@ -42,7 +44,7 @@ def findings(report):
     targets = destinations()
     pairs = {(row['term'], row['city']): row for row in report['rows'] if row['day'] == day}
     pages = {}
-    for term in free_rank.terms(free_rank.TOPICS):
+    for term in free_rank.schedule():
         path = targets.get(term)
         pair = [pairs.get((term, city)) for city in free_rank.LOCATIONS]
         if path not in CHECKS or not all(row and outside_top_three(row) for row in pair):
@@ -60,6 +62,8 @@ def findings(report):
 
 def for_rotation(history, day):
     report = free_rank.summary(history)
-    if report.get('day') != day.isoformat() or report['status'] not in ('ok', 'partial'):
+    if report.get('day') != day.isoformat() or report['status'] not in ('ok', 'partial', 'paused'):
+        return []
+    if report.get('status') == 'paused' and not report.get('can_resume'):
         return []
     return [row for row in findings(report) if row['repeat']]

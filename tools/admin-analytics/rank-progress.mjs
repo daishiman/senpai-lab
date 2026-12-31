@@ -9,8 +9,8 @@ function rank(row) {
 function comparison(report) {
   const cities = report.cities ?? ['明石'];
   if (report.related) {
-    const primary = comparison({cities,rows:report.rows,daily:report.daily,repeat:[],extra:[]});
-    const extra = comparison({cities,rows:report.rows,daily:[],repeat:[],extra:report.related});
+    const primary = comparison({issues:report.issues,cities,rows:report.rows,daily:report.daily,repeat:[],extra:[]});
+    const extra = comparison({issues:report.issues,cities,rows:report.rows,daily:[],repeat:[],extra:report.related});
     return primary + `<details class="more"><summary>追加枠の検索語（${number(report.related.length)}語）</summary>${extra}</details>`;
   }
   const groups = report.daily ? [
@@ -18,7 +18,9 @@ function comparison(report) {
   ] : [['以前の記録', [...new Set(report.rows.map(row => row.term))]]];
   const rows = groups.flatMap(([label, terms]) => terms.map(term => {
     const results = cities.map(city => {
+      const pending = report.issues?.find(note => note.term === term && note.city === city);
       const row = report.rows.find(r => r.term === term && (r.city ?? '明石') === city);
+      if (pending) return '判定保留（' + pending.reason + '）' + (row ? '　前回 ' + rank(row) + '（' + row.day + '）' : '');
       return row ? `${rank(row)}（${row.day}）` : '未取得';
     });
     return [term, label, ...results];
@@ -48,6 +50,22 @@ function reviewList(report) {
       {caption:'自社ページごとの確認事項', text:[0,1,2,3,4,5], stacked:true});
 }
 
+function issueList(report) {
+  function list(items, heading) {
+    if (!items?.length) return '';
+    const rows = items.map(entry => [
+      entry.day, entry.term, entry.city, entry.reason, entry.detail || '記録なし', entry.action,
+    ]);
+    return '<details class="more"><summary>' + heading + '（' + number(items.length) + '件）</summary>' +
+      dataTable(['調査日','検索語','検索地点','保留理由','応答の記録','対応'], rows,
+        {caption:heading,text:[0,1,2,3,4,5],stacked:true}) + '</details>';
+  }
+  const counts = Object.entries(report.reasons ?? {}).map(([name,n]) => escape(name) + ' ' + number(n) + '件');
+  return (counts.length ? '<h4>初回に順位を判定できなかった理由</h4><p>' + counts.join('、') +
+    '</p><p>判定できなかった条件は掲載なしの集計から除きます。前回の順位には取得日を付けています。</p>' : '') +
+    list(report.issues,'今回の検索語と地点ごとの記録') + list(report.recovered,'再確認で取得済み') + list(report.past_issues,'前日までの記録（直近100件まで）');
+}
+
 export function rankProgress(scope) {
   const report = scope?.organic_check;
   if (!report || !Array.isArray(report.rows)) return null;
@@ -56,10 +74,10 @@ export function rankProgress(scope) {
   const quote = Number.isInteger(report.left)
     ? `<p>本日の取得 ${number(report.checked)} / ${number(report.quota)}回　共有無料枠の残り（見込み）${number(report.left)} / ${number(report.cap)}回${report.renewal ? '　次回更新日 ' + escape(report.renewal) : ''}</p>` : '';
   const plan = report.cities
-    ? '<p>毎朝7時（日本時間）に明石と東京のスマホで、明石・兵庫を含む同じ検索語をGoogleで調べます。両地点で1語につき2回分です。重点8語を優先し、月5,000回のうち8回分を確保し、残日数に合わせて1日最大200回まで調べます。</p>' : '';
+    ? '<p>毎朝7時（日本時間）に明石と東京のスマホで、明石・兵庫と神戸・姫路・尼崎・西宮・加古川・伊丹を含む検索語を調べます。1語につき2地点で2回分です。明石・兵庫の重点8語を優先し、月5,000回のうち8回分を確保し、残日数に合わせて1日最大200回まで調べます。</p>' : '';
   const usage = Number.isInteger(report.used)
-    ? `<p>送信済み ${number(report.used)}回　順位の判定保留 ${number(report.used - report.checked)}回　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
+    ? `<p>送信済み ${number(report.used)}回　順位の判定保留 ${number(report.unconfirmed ?? (report.used - report.checked))}回　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
   const details = report.rows.map(detail).join('');
-  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + usage + plan + reviewList(report) + comparison(report) +
+  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + usage + issueList(report) + plan + reviewList(report) + comparison(report) +
     (details ? '<h4>自社の順位の推移と上位サイト</h4><p class="muted">Googleの自然検索を上位10件まで記録します。</p>' + `<details class="more"><summary>地点別の履歴と掲載順を開く</summary>${details}</details>` : ''));
 }
