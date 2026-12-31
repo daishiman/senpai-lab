@@ -136,9 +136,7 @@ export function verificationBlock(snapshot, web, catalog) {
       row.ga4 === 'observed' ? '閲覧あり' : row.ga4 === 'unseen' ? '閲覧行なし' : '集計不足',
       !row.indexed ? 'URL検査と内部リンクを確認' : row.ga4 === 'unseen' ? '集客経路と計測タグを確認' : '未取得日を補完',
     ]), { caption: '登録・計測を再確認するページ', text: [1, 2, 3] }) : ''}` : '';
-  const screenHistory = stopped
-    ? `<p class="muted">画面の自動検索は${escape(stopped)}に停止しました。以降の比較には公式集計を使います。</p>`
-    : `<p>観測日 ${escape(memory.as_of)}までの${number(days)}日間のうち、直近の2日を同じ媒体・検索条件で比べ、${target}に対象ページがあるかを確認します。</p>
+  const screenHistory = stopped ? '' : `<p>観測日 ${escape(memory.as_of)}までの${number(days)}日間のうち、直近の2日を同じ媒体・検索条件で比べ、${target}に対象ページがあるかを確認します。</p>
     ${conclusion(summary)}${gap}${reasons.length ? `<p>${reasons.join('、')}。</p>` : ''}${missingNote}${details}${agreement}`;
   const section = block(id, title, `${screenHistory}
     <h4>Search Consoleで同じページの推移を確かめる</h4>

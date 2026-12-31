@@ -13,7 +13,7 @@ import { trendPage, historyStyles } from './history-panel.mjs';
 import { complete, trafficOverview, searchOverview, destinationsPage, audienceBreakdown, analyticsPageStyles, pageName, pageKey, publishedPageCatalog, pendingViews, publishedPageRows, publishedPagesSummary, formClickMetric, pageLabel } from './analytics-pages.mjs';
 import { renderCaseSummary, renderCasePanel, caseStyles, renderReachSummary } from './case-pages.mjs';
 import { aioSummary, block, brandReview, conclusion, discoveryPage, discoveryStyles, fold, lateBrandReviews, observedAt, providerName, relatedPages, searchSummary, verificationBlock } from './discovery-summary.mjs';
-import { decision, officialBoard, publication, resultBoard, resultFacts, resultStyles, resultTable, regionalGroups, reviewTime, STOPPED, unit } from './result-board.mjs';
+import { decision, officialBoard, publication, aiReference, resultFacts, resultStyles, searchReference, termKey, regionalGroups, reviewTime, STOPPED, unit } from './result-board.mjs';
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
@@ -132,23 +132,22 @@ function attributionRows(grouped) {
 const ratio = (part, whole) => finite(part) && finite(whole) && whole > 0 ? part / whole : null;
 
 // Search Consoleのページ別の行を検索語単位にまとめる。行がない場合はゼロと区別する。
-function keywordReport(scope, catalog, cycle, routes) {
+function keywordReport(scope, catalog, routes) {
   const watch = list(scope.watch);
   if (!watch.length) return null;
   checkScope(scope);
-  const key = text => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
   const words = new Map(), aliasKeys = new Map();
   for (const { term, path, priority, topic, area, ranking, aliases } of watch) {
-    const id = key(term);
+    const id = termKey(term);
     if (!words.has(id)) words.set(id, { term, priority, topic, area, ranking, targets: new Set(), paths: new Set(), views: 0, clicks: 0 });
     words.get(id).targets.add(pageKey(path));
-    for (const variant of list(aliases)) aliasKeys.set(key(variant), id);
+    for (const variant of list(aliases)) aliasKeys.set(termKey(variant), id);
   }
   const days = dayCount(scope.missing);
   if (days) {
     for (const [path, queries] of Object.entries(scope.current)) {
       for (const [query, counts] of Object.entries(queries)) {
-        const id = key(query);
+        const id = termKey(query);
         const word = words.get(id) ?? words.get(aliasKeys.get(id));
         if (!word || !counts || !(counts[0] > 0)) continue;
         word.views += counts[0];
@@ -180,7 +179,6 @@ function keywordReport(scope, catalog, cycle, routes) {
     : `重点検索語${count}件のうち、クリックあり ${number(clicked)}件、表示のみ ${number(visible - clicked)}件、表示未確認 ${number(terms.length - visible)}件。`;
   const excluded = list(scope.collection?.excluded_days).length;
   const note = excluded && date(scope.comparison_start) ? `自動検索の影響を除くため、${escape(scope.comparison_start)}より前の${number(excluded)}日分を除外しました。` : '';
-  const history = list(cycle.current_results).some(row => ['google', 'google-local', 'bing'].includes(row.group) && row.observed > 0);
   const section = block('search-keywords', '重点検索語ごとの表示とクリック', `${conclusion(summary)}
     <p class="muted">Google Search Console・${escape(scope.end)}までの7日間のうち${days}日分。${note}</p>
     <p>「表示のみ」は検索結果に出て、クリックが0回だった語です。「表示未確認」は取得したデータで表示を確認できなかった語です。少数の検索語は匿名化されるため、検索圏外とは断定できません。</p>
@@ -199,7 +197,7 @@ function keywordReport(scope, catalog, cycle, routes) {
     <div id="keyword-list">${dataTable(['重点検索語', '地域', '確認結果', '表示回数', 'クリック数', '表示されたページ', '狙っているページ', '平均掲載順位'], rows,
       { caption: '重点検索語とGoogle検索での表示状況', text: [1, 2, 5, 6, 7] })}</div>
     <p class="muted">全角・半角と英字の大小をそろえ、地域語では「兵庫AI業務自動化」のような空白なしの表記も一度だけ数えます。表示回数は検索結果に出たページごとの合計です。</p>
-    <p><a href="#search-queries">登録外の語を含む検索実績を見る →</a>${history ? '　<a href="#search-last">過去の検索で表示された語・出なかった語を見る →</a>' : ''}</p>`);
+    <p><a href="#search-queries">登録外の語を含む検索実績を見る →</a></p>`);
   section.guide = summary;
   return section;
 }
@@ -490,12 +488,15 @@ function confirmedActions(recs, operations) {
   return done.length ? `<details class="more"><summary>確認済みの施策 ${done.length}件</summary><ul>${done.join('')}</ul></details>` : '';
 }
 
-function actions(recs, ai, notes, records = new Map(), review = () => '', operatorRecords = new Map()) {
-  const old = ai.reference_only === true;
+function weeklySummary(ai) {
+  if (ai.reference_only) return '';
   const analysisLabel = ai.generated_at ? `分析日時 ${escape(ai.generated_at.slice(0,16).replace('T',' '))}` : (ai.end ? `集計末日 ${escape(ai.end)}` : '');
-  const summary = ai.status === 'generated'
-    ? `<aside class="ai-note ai-summary"><p class="ai-label"><span class="ai-mark" aria-hidden="true">AI</span>AIの見立て（${old ? '過去の参考' : '推論・未検証'}）・週次補足${analysisLabel ? `<small>${analysisLabel}</small>` : ''}</p><p>${escape(ai.summary)}</p><p class="next-step"><strong>${old ? '分析時の重点' : '今週の重点'}</strong>${escape(ai.focus)}</p></aside>`
+  return ai.status === 'generated'
+    ? `<aside class="ai-note ai-summary"><p class="ai-label"><span class="ai-mark" aria-hidden="true">AI</span>AIの見立て（推論・未検証）・週次補足${analysisLabel ? `<small>${analysisLabel}</small>` : ''}</p><p>${escape(ai.summary)}</p><p class="next-step"><strong>今週の重点</strong>${escape(ai.focus)}</p></aside>`
     : `<p class="ai-pending">${badge('neutral', '週次の補足分析')}${escape(ai.detail || '週次のAI分析待ち')}</p>`;
+}
+
+function actions(recs, ai, notes, records = new Map(), review = () => '', operatorRecords = new Map()) {
   let active = 0;
   const cards = recs.map((rec, index) => {
     const control = review(rec);
@@ -506,11 +507,11 @@ function actions(recs, ai, notes, records = new Map(), review = () => '', operat
   const visible = cards.filter(card => card.visible), waiting = cards.filter(card => card.waiting);
   const waitingReviews = waiting.filter(card => card.control).length;
   const rest = cards.filter(card => !card.visible && !card.waiting);
-  return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データに基づく優先順。SEO・AIOの改善判断は日次で実施し、週次の補足分析も参照できます。</p>
+  return `<section id="actions"><h2>次の施策</h2><p class="muted">観測データに基づく優先順。検索とAI引用の改善案を毎日見直します。</p>
     ${confirmedActions(recs, operatorRecords)}
     ${visible.length ? `<div class="actions">${visible.map(card => card.html).join('')}</div>` : '<p>現在のデータから優先すべき施策はありません。</p>'}
     ${rest.length ? `<details class="more"><summary>ほかの施策 ${rest.length}件</summary><div class="actions">${rest.map(card => card.html).join('')}</div></details>` : ''}
-    ${waiting.length ? `<details class="more"><summary>効果測定待ち ${waiting.length}件${reviewBadge(waitingReviews)}</summary><p class="muted">直近の更新の効果を測定している施策です。いま必要な対応はありません。優先順は全体の順位のまま表示します。</p><div class="actions">${waiting.map(card => card.html).join('')}</div></details>` : ''}${summary}</section>`;
+    ${waiting.length ? `<details class="more"><summary>効果測定待ち ${waiting.length}件${reviewBadge(waitingReviews)}</summary><p class="muted">直近の更新の効果を測定している施策です。いま必要な対応はありません。優先順は全体の順位のまま表示します。</p><div class="actions">${waiting.map(card => card.html).join('')}</div></details>` : ''}${weeklySummary(ai)}</section>`;
 }
 
 function audienceActions(recs, notes, records, review, operatorRecords) {
@@ -797,21 +798,20 @@ function searchFindingsSection(findings) {
     ${conclusion(`対応が必要な要因 ${needed.length}件・反映や確認が済んだ要因などの記録 ${rest.length}件`)}${needed.length ? cards(needed) : ''}${rest.length ? fold(`そのほかの要因 ${rest.length}件（${[...new Set(rest.map(row => row.status))].join('・')}）`, cards(rest)) : ''}`);
 }
 
-// 止める前の自動検索の結果は、この1か所だけで示す。記録がなければ区画ごと出さない。
-function lastResults(cycle, id, groups, options) {
-  const board = resultBoard(cycle, groups);
-  return board ? block(id, '最後の自動検索の結果', board + resultTable(cycle, groups, options)) : null;
+// 比較用の記録を対応する一覧の末尾にまとめる。照合先がない旧形式でも同じ区画で参照できる。
+function withReference(section, reference, id, title) {
+  if (!reference) return section;
+  return section ? { ...section, body: section.body + reference } : block(id, title, reference);
 }
 
 function searchPage(snapshot, aio, recs, cases, catalog, params) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
-  const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle, snapshot.insights?.regional_routes) : null;
+  const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, snapshot.insights?.regional_routes) : null;
   const shortcuts = [
     scopes.queries?.hyogo?.examples?.list?.length && ['hyogo-companies', '企業別の人数・業種と収録案'],
     scopes.queries?.hyogo && ['hyogo-market', '兵庫県の営業候補地域（全41市町）'],
     scopes.queries?.organic_check && ['organic-check', '無料枠での他社順位調査'],
     list(scopes.queries?.watch).some(term => term.topic) && ['regional-keywords', '明石・兵庫・神戸ほか地域別に比較'],
-    list(cycle.current_results).some(row => ['google', 'google-local', 'bing'].includes(row.group) && row.observed > 0) && ['search-last', '地域別の掲載順位と表示なしの語'],
     scopes.queries && ['search-queries', '実際の検索語とページ'],
     cycle.top_pages?.date && ['top-pages', '他社比較と反映履歴'],
     list(cycle.ranking_pages?.traits).length && ['ranking-pages', '自社に足りない情報'],
@@ -822,23 +822,20 @@ function searchPage(snapshot, aio, recs, cases, catalog, params) {
       + officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
       { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語ごとに、表示とクリックの有無、実際に表示されたページを確認します。',
-        blocks: [keywords, hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries)] },
+        blocks: [withReference(keywords, searchReference(cycle, scopes.queries?.watch), 'search-keywords', '検索語ごとの順位'),
+          hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries)] },
       { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [verificationBlock(snapshot, true, catalog), improvementCycleSection(cycle)] },
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
         block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog, snapshot.insights) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },
       { id: 'search-status', title: '登録・公開状態', lead: '各ページが公開され、Googleに登録されているかを確かめます。', blocks: [searchVisibilitySection(visibility)] },
       { id: 'search-competitors', title: '他社情報と自社の不足点', lead: '参考にしたページと自社のページを比べ、足りない情報を見つけます。', blocks: [topPagesSection(cycle.top_pages), rankingPagesSection(cycle.ranking_pages)] },
       { id: 'search-conditions', title: '終わっていない作業', lead: '次の確認へ引き継ぐ作業と、本人の操作が必要な作業です。', blocks: [openItemsSection(cycle)] },
-      { id: 'search-ranking', title: '過去の自動検索の記録', lead: `${STOPPED}までの自動検索で、公式サイトが見えた位置の記録です。今後は増えません。`, blocks: [
-        lastResults(cycle, 'search-last', ['google', 'google-local', 'bing'], { title: '検索語ごとの掲載順位', item: '検索語', regional: true, watch: scopes.queries?.watch })] },
     ],
     related: relatedPages('search', { aio, cases }),
   });
 }
 
 // 同じ質問を続けていた、Web版のAI。
-const AI_WEB = ['chatgpt-web', 'gemini-web', 'claude-web', 'grok-web', 'google-ai-mode'];
-
 function aioPage(snapshot, aio, recs, cases, catalog, params, checks) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const prompts = snapshot.regional_ai?.prompts ?? [];
@@ -852,10 +849,9 @@ function aioPage(snapshot, aio, recs, cases, catalog, params, checks) {
       { id: 'aio-official', title: '公式集計', lead: '検索事業者が集計した、実際の利用者への表示と引用です。', blocks: [
         connected && scopes.generativeAi ? search(scopes.generativeAi, 'Google生成AI面（Search Console）', 'search-ai', 'Search Consoleから取得した、生成AI面での表示回数とクリック数です。') : null, bingAiSection(aio.bing_webmaster)] },
       { id: 'aio-local', title: '地域別の質問と回答', lead: '質問の地域名をそろえ、各AIが自社をどこで取り上げたか確認します。', blocks: [
-        regionalAnswers(snapshot.regional_ai, params, checks, saved)] },
-      { id: 'aio-reasons', title: '出る・出ない理由と次の改善', lead: '確かめた事実から考えられる要因と、改善の取り組みです。', blocks: [verificationBlock(snapshot, false, catalog), searchFindingsSection(visibility.findings)] },
-      { id: 'aio-presence', title: '過去の自動検索の記録', lead: `${STOPPED}までに、決めた質問をAIへ尋ねた記録です。今後は増えません。`, blocks: [
-        lastResults(cycle, 'ai-last', AI_WEB, { title: '質問ごとの公式サイトの掲載', item: '質問', labels: { 'google-ai-mode': 'AIモード' } }), brandServiceSection(cycle.brand_service_review)] },
+        withReference(regionalAnswers(snapshot.regional_ai, params, checks, saved),
+          aiReference(cycle, snapshot.regional_ai), 'ai-regions', '質問ごとの回答')] },
+      { id: 'aio-reasons', title: '出る・出ない理由と次の改善', lead: '確かめた事実から考えられる要因と、改善の取り組みです。', blocks: [verificationBlock(snapshot, false, catalog), searchFindingsSection(visibility.findings), brandServiceSection(cycle.brand_service_review)] },
     ],
     related: relatedPages('aio', { aio, cases }),
   });
@@ -999,8 +995,13 @@ function systemSection(system, snapshot) {
 
 // 訪問・クリックの数字に付ける注記。今日の要点では、検索とAIの結果より後の「直近7日の成果」に置く。
 function comparisonNotice(snapshot) {
-  const gaStart = snapshot?.scopes?.ga4?.comparison_start;
-  const searchStart = snapshot?.scopes?.overall?.comparison_start;
+  // 両方の集計期間が基準日以降になれば、除外の注記は不要。除外日が不明な旧集計には残す。
+  function relevantStart(scope) {
+    const hasExclusion = period => !period || list(period.excluded_days).length > 0;
+    return hasExclusion(scope?.collection) || hasExclusion(scope?.previous_collection) ? scope?.comparison_start : null;
+  }
+  const gaStart = relevantStart(snapshot?.scopes?.ga4);
+  const searchStart = relevantStart(snapshot?.scopes?.overall);
   const searchNote = date(searchStart) ? `<details class="admin-comparison"><summary>検索の表示・クリックの比較基準日 ${escape(searchStart)}</summary><p>それより前の表示回数には、自分の自動検索による表示が混ざっています。日別の推移には残し、7日間の合計と改善の判断からは外しています。</p></details>` : '';
   return searchNote + (date(gaStart) ? `<details class="admin-comparison"><summary>GA4の訪問・クリックの比較基準日 ${escape(gaStart)}（今期${list(snapshot.scopes.ga4.collection?.excluded_days).length}日・前期${list(snapshot.scopes.ga4.previous_collection?.excluded_days).length}日を除外）</summary><p>それ以前の本人検証を含む集計は成果に含めていません。検索クリックはSearch Consoleの集計で、検索者単位の除外はできません。</p></details>` : '');
 }
@@ -1099,8 +1100,9 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
   const insights = object(snapshot.insights) ? snapshot.insights : {};
   const trend = object(snapshot.trend) ? snapshot.trend : {};
   const recs = list(insights.recommendations).filter(object);
+  // 週次分析の入力と今の集計が異なる場合は、個々の提案も含めて現在の施策から外す。
   const ai = object(insights.ai) ? insights.ai : {};
-  const notes = ai.status === 'generated' && object(ai.actions) ? ai.actions : {};
+  const notes = !ai.reference_only && ai.status === 'generated' && object(ai.actions) ? ai.actions : {};
   const scopes = snapshot.scopes;
   const catalog = publishedPageCatalog(journey);
   const gaScope = snapshot.configured.includes('GA4') ? scopes.ga4 : null;

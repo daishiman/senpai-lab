@@ -78,7 +78,7 @@ test('検索・AI引用に出ていた各行と注意書きは、検索・AI引�
   const marks = strings(input.insights.aio);
   assert.ok(marks.size > 60);
   assert.deepEqual([...marks].filter(mark => !union.includes(mark)), []);
-  for (const note of ['回答での推薦やサイト訪問数とは別の値', '匿名化された語句と取得上限外の行を含みません', '検索者の所在地は確認できません', '出なかったという意味ではありません', '今後は増えません', '認知経路の集計は未取得です'])
+  for (const note of ['回答での推薦やサイト訪問数とは別の値', '匿名化された語句と取得上限外の行を含みません', '検索者の所在地は確認できません', '出なかったという意味ではありません', '認知経路の集計は未取得です'])
     assert.ok(union.includes(note), note);
 });
 
@@ -368,9 +368,13 @@ test('変更した回は、本番で確かめるまでどの画面でも公開�
   }
 });
 
-test('最後の自動検索の結果は過去の記録に1か所だけ置き、取れていない媒体を0件と書かない', () => {
+test('検索とAIの参考情報を各一覧にまとめ、旧集計で取れていない媒体は0件と書かない', () => {
   const html = main(page(full(), 'search')), board = part(html, 'search-last');
-  assert.match(html, /過去の自動検索の記録[\s\S]*今後は増えません/);
+  for (const view of ['search','aio','overview']) {
+    assert.doesNotMatch(main(page(full(), view)), /過去の自動検索の記録|最後の自動検索の結果|今後は増えません|すべて止めました|#search-last/);
+  }
+  assert.match(html, /id="search-terms"[^]*?id="search-last"[^]*?id="search-improvement"/);
+  assert.match(main(page(full(), 'aio')), /id="aio-local"[^]*?id="ai-last"[^]*?id="aio-reasons"[^]*?id="brand-service"/);
   assert.match(board, /公式サイトが出たのは、Google検索（東京）で35語中9語、Google検索（明石）で12語中2語。Bing検索は、取れた記録がありません。/);
   const cards = board.split('<li class="result-card">').slice(1);
   assert.equal(cards.length, 3);
@@ -407,7 +411,7 @@ test('自動検索を止めた後の候補は、確認前・集計待ち・候�
   const cycle = official => ({ official });
   assert.match(officialBoard(cycle()), /次の確認が終わると表示します/);
   const waiting = officialBoard(cycle({ date: '2026-12-27', from: null, end: '2026-12-24', days: 0, signals: [{ kind: '新しい種類', path: '/', reason: '印', evidence: [] }] }));
-  assert.match(waiting, /混ざっていない日の集計は、まだ届いていません/);
+  assert.match(waiting, /比較基準日以降の集計は、まだ届いていません/);
   assert.match(waiting, /新しい種類/);
   assert.match(officialBoard(cycle({ date: '2027-01-05', from: '2026-12-26', end: '2027-01-02', days: 8, signals: [] })), /実績に根拠がある改善の候補は、まだありません/);
 });
@@ -450,10 +454,18 @@ test('過去の順位を重点語と照合し、地域の違う語と記録の�
   const html = part(page(input, 'search'), 'search-last');
   assert.doesNotMatch(html, /議事録|転記ミス|ChatGPT 研修/);
   assert.match(html, /href="#search-region-1">兵庫<[^]*?id="search-region-1"><h4>兵庫/);
-  assert.match(html, /明石（2語）[\s\S]*?表示あり 1語・確認した範囲で表示なし 0語・未確認 1語/);
+  assert.match(html, /明石（1語）[^]*?表示あり 1語・確認した範囲で表示なし 0語/);
   assert.match(html, /明石 AI 業務自動化[^]*?1位[^]*?未確認/);
-  assert.match(html, /兵庫（2語）[^]*?表示あり 0語・確認した範囲で表示なし 1語・未確認 1語/);
-  assert.match(html, /兵庫 AI 業務自動化[^]*?未確認[^]*?未確認[^]*?兵庫 競合AI[^]*?未確認[^]*?表示なし/);
+  assert.match(html, /兵庫（1語）[^]*?表示あり 0語・確認した範囲で表示なし 1語/);
+  assert.match(html, /兵庫 競合AI[^]*?未確認[^]*?表示なし/);
+  assert.doesNotMatch(html, /明石 競合AI|兵庫 AI 業務自動化|35語中/);
+  assert.match(html, /2026-12-25/);
+  input.insights.aio.cycle.current_results[1].observed = 2;
+  input.insights.aio.cycle.current_results[1].absent.push('明石 ＡＩ　業務自動化');
+  assert.match(part(page(input, 'search'),'search-last'), /明石 AI 業務自動化[^]*?1位[^]*?表示なし/);
+  assert.doesNotMatch(part(page(input,'search'),'search-summary'), /#search-last|表示なしの語/);
+  input.scopes.queries.watch = [{ term:'神戸 AI 研修', path:'/' }];
+  assert.doesNotMatch(page(input,'search'), /id="search-last"/);
 });
 
 test('次の確認は日本時間の時刻で示し、確認中と当日の回の後を区別する', () => {
@@ -505,7 +517,7 @@ test('通常検索とAI引用の再確認を分け、欠測・更新直後・単
   assert.match(search, /URL検査と内部リンク/);
   cycle.search_stopped_on = '2026-12-26';
   const archived = part(page(input, 'search'), 'search-verification');
-  assert.match(archived, /画面の自動検索は2026-12-26に停止/);
+  assert.doesNotMatch(archived, /画面の自動検索は/);
   assert.match(archived, /公開ページの登録と閲覧/);
   assert.doesNotMatch(archived, /再確認待ち|検索語&lt;確認&gt;/);
   delete cycle.search_stopped_on;
@@ -603,4 +615,31 @@ test('重点検索語をページ間で合算し、クリックなしと実績�
   assert.match(report(), /集計待ち[\s\S]*2026-12-26より前の7日分を除外/);
   assert.doesNotMatch(report(), /地域の検索語と案内先|表示未確認 4件|>0<\/td>/);
   assert.doesNotMatch(part(html(), 'search-queries'), /未取得日 2026/);
+});
+
+
+test('地域別と同じ質問・媒体・日時の回答は一度だけ載せ、別の回や地域外の質問は区別する', () => {
+  const input = full();
+  const data = input.insights.aio.cycle.current_results.at(-1);
+  const question = data.found[0].text;
+  data.absent = [];
+  const answer = {state:'cited', date:data.date, slot:data.slot, cited_path:'/'};
+  input.regional_ai = { archive_end:data.date, prompts:[
+    {id:'a',region:'明石',topic:'業務改善',question,results:{[data.group]:answer}},
+  ] };
+  const show = () => main(page(input,'aio'));
+  const html = show();
+  assert.equal(html.split(question).length - 1, 1);
+  assert.match(html, /href="#ai-same"[^]*id="ai-same">同じ質問でAI別に比べる/);
+  assert.doesNotMatch(html, /id="ai-last"|5媒体で比較できる過去|10問中1問/);
+  data.absent = ['別の質問'];
+  assert.match(part(show(),'ai-last'), /別の質問/);
+  data.slot = 13;
+  assert.match(part(show(),'ai-last'), /印AIの質問/);
+  data.slot = answer.slot;
+  answer.state = 'unclear';
+  assert.match(part(show(),'ai-last'), /印AIの質問/);
+  answer.state = 'cited';
+  input.regional_ai.other = [{region:'明石',question:'別の質問',results:{[data.group]:{...answer,state:'absent'}}}];
+  assert.doesNotMatch(show(), /id="ai-last"/);
 });

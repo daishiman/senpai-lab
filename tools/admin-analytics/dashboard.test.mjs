@@ -1090,3 +1090,26 @@ test('GA4の比較基準日と除外日を管理画面で明示し検索集計�
   assert.match(page(input, 'improvements'), /SEO・AI検索の技術情報と適用記録/);
   assert.match(page(input, 'improvements'), /検索コンソール|生成AI検索計測の拡張/);
 });
+
+test('データ更新で期限が切れたAIの週次提案は、現在の施策にも要点にも混ぜない', () => {
+  const input = structuredClone(snapshotV2);
+  input.insights.ai.reference_only = true;
+  input.insights.ai.summary = '期限切れの見立て';
+  for (const view of ['actions','audience','overview']) {
+    assert.doesNotMatch(page(input,view), /期限切れの見立て|過去の参考|分析時の重点|最初の一歩（AIの見立て）|class="ai-note/);
+  }
+});
+
+test('比較基準日の注記は各指標で除外がなくなった時点で隠し、前期だけの除外も伝える', () => {
+  const input = structuredClone(snapshotV2);
+  for (const scope of [input.scopes.ga4, input.scopes.overall]) {
+    scope.comparison_start = '2026-12-26';
+    scope.collection = {excluded_days:[]};
+    scope.previous_collection = {excluded_days:[]};
+  }
+  for (const view of ['overview','traffic','trend','actions']) assert.doesNotMatch(page(input,view), /比較基準日 2026-12-26/);
+  input.scopes.overall.previous_collection.excluded_days.push('2026-12-25');
+  const html = page(input,'overview');
+  assert.match(html, /検索の表示・クリックの比較基準日 2026-12-26/);
+  assert.doesNotMatch(html,/GA4の訪問・クリックの比較基準日/);
+});
