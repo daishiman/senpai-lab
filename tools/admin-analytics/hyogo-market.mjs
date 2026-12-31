@@ -35,20 +35,30 @@ function regionDetails(stats) {
   return fold('市町・区ごとの規模別と業種別の内訳',rows.join(''));
 }
 
-function candidates(examples) {
+function candidates(examples, top) {
   if (!examples?.list?.length) return '';
-  const rows = examples.list.map(row => [row.place,row.name,number(row.size),row.asof,row.ref]);
-  return fold('従業員数を公表している会社の例（' + number(rows.length) + '社）',
+  const cities = [...new Set([...top.map(city => city.name), ...examples.list.map(row => row.place)])];
+  const lists = cities.map(city => {
+    const firms = examples.list.filter(row => row.place === city);
+    if (!firms.length) return '';
+    const rows = firms.map(row => [row.name, row.industry ?? '業種確認待ち', row.business ?? '要確認',
+      number(row.size), row.asof, row.ref, row.idea ?? '検討前']);
+    const video = firms.find(row => row.video)?.video;
+    const link = video ? '<p><a href="?view=youtube#' + encodeURIComponent(video) + '">' + escape(city) + 'のYouTube収録案を開く →</a></p>' : '';
+    return fold(city + '　' + number(rows.length) + '社', link +
+      dataTable(['会社名','業種','主な事業','従業員数（人）','人数の基準日','公開資料','業務改善の仮説'],rows,
+        {caption:city + 'の企業別の公表情報と検討案',text:[0,1,2,4,5,6],links:[5],stacked:true}));
+  });
+  return '<h4 id="hyogo-companies">従業員数を公表している会社の例（' + number(examples.list.length) + '社）</h4>' +
     '<p>確認日 ' + escape(examples.checked) +
-    '。公開資料の従業員数は、統計の常用雇用者と条件や時点が異なる場合があります。各社の最新の人数と相談窓口を確認してからお使いください。</p>' +
-    dataTable(['所在地','会社名','従業員数（人）','人数の基準日','公開資料'],rows,
-      {caption:'公表された人数が50〜99人の会社例',text:[1,3,4],links:[4],stacked:true}));
+    '。各社が公表した人数が50〜99人の企業を記録しています。業種は事業内容をもとに整理しました。人数の集計範囲や時点は統計と異なります。業務改善の仮説は当社の企画用です。</p>' +
+    lists.join('');
 }
 
 export function hyogoMarket(stats) {
   if (!stats?.municipalities?.length) return null;
   const places=stats.municipalities;
-  const top=places.slice(0,7);
+  const top = places.slice(0,7).sort((a,b) => Number(b.name === '明石市') - Number(a.name === '明石市'));
   const region=stats.prefecture;
   const seven=total(top.map(row => row.size[0]));
   const hq = dataTable(['本社所在地','50〜99人の会社数','50人以上の会社数','全規模の会社数'],
@@ -63,10 +73,11 @@ export function hyogoMarket(stats) {
     '<p>企業全体の規模別に会社数を確認できるのは、県内では兵庫県計と神戸市です。全規模の会社数は本社所在地で集計しています。神戸市の数は兵庫県計に含まれます。</p>' +
     '<p class="muted">常用雇用者は無期雇用または1か月以上の契約で雇用されている人です。中小企業の判定には業種・資本金なども関わります。拠点の多さは検索需要や成約率の実績とは別に確認してください。</p>';
   return block('hyogo-market','兵庫県の営業候補地域｜50〜99人規模',lead +
+    '<p>最優先は明石市です。他の6市も同じテーマで比較します。</p>' +
     regionalTable('重点7市の規模と業種',top,stats) +
     fold('全41市町の比較を開く（29市・12町）',regionalTable('兵庫県全41市町',places,stats)) +
     fold('神戸市9区の内訳を開く',regionalTable('神戸市の内訳・県計に再加算しない',stats.wards,stats)) +
-    regionDetails(stats) + evidence + candidates(stats.examples) +
+    regionDetails(stats) + evidence + candidates(stats.examples,top) +
     '<p>基準日 ' + escape(stats.date) + '　記録日 ' + escape(stats.reviewed) +
     '<br>出典　' + escape(stats.source) + '（e-Stat）を加工　' + links.join('　') + '</p>');
 }

@@ -113,6 +113,22 @@ class BrightDataTest(unittest.TestCase):
         self.assertFalse(rank.plan(date(2027,1,31),10))
         self.assertEqual(len(rank.plan(date(2027,1,31),5000)),200)
 
+    def test_repair_calls_count_towards_the_limit_without_preventing_resume(self):
+        def problem(uri, key, body=None):
+            data = self.send(uri,key,body)
+            if uri == rank.SEARCH and len(self.sent) > 1:
+                raise TimeoutError()
+            return data
+        self.daily(NOW.replace(day=31), problem)
+        data=json.loads(self.path.read_text())
+        state=data['current']
+        state['repairs']=[dict(seq=5,term=state['sent'][1][0],city=state['sent'][1][1],original=2)]
+        state['used']+=1
+        self.path.write_text(json.dumps(data))
+        rank.refresh(self.history,self.private,rank.ORIGIN,NOW.replace(day=31),extend=True,fetch=self.send)
+        self.assertEqual(rank.summary(self.history)['used'],200)
+        self.assertEqual(len(set(self.sent)),199)
+
     def test_stop_when_resuming_does_not_help(self):
         waits = []
         def broken(route, key, body=None):
@@ -196,6 +212,7 @@ class BrightDataTest(unittest.TestCase):
     def test_months_use_the_same_core_on_both_devices(self):
         self.assertEqual(len(set(rank.TOPICS)),len(rank.TOPICS))
         self.assertEqual(len(rank.terms(rank.PRIMARY)),8)
+        self.assertEqual(rank.summary(self.history)['daily'],rank.schedule()[:80])
         for start, days in [(2027,28),(2028,29),(2027,30),(2027,31)]:
             left=5000
             month = {28:2,29:2,30:4,31:1}[days]
@@ -204,10 +221,12 @@ class BrightDataTest(unittest.TestCase):
                 self.assertEqual(len(plan),len(set(plan)))
                 self.assertEqual(plan[:16],[(t,c) for t in rank.terms(rank.PRIMARY) for c in ('明石','東京')])
                 self.assertTrue(set(rank.PRIORITY) <= {t.split(' ')[0] for t,c in plan})
-                self.assertTrue(all(t.split(' ')[0] in rank.PRIORITY + rank.MORE_PLACES for t,c in plan))
+                self.assertTrue(all(t.split(' ')[0] in rank.PRIORITY for t,c in plan))
                 self.assertTrue(all(('AI' in t or t.endswith(' 業務自動化')) and '議事録' not in t and 'ChatGPT' not in t for t,c in plan))
                 self.assertTrue({'兵庫 競合AI','明石 業務自動化','尼崎 AI 業務改善','西宮 AI 導入支援'} <= {t for t,c in plan})
                 self.assertTrue(all(plan[i][0]==plan[i+1][0] for i in range(0,len(plan),2)))
+                self.assertEqual({t for t,c in plan[:160]}, {r+' '+t for r in rank.PRIORITY for t in rank.TOPICS})
+                self.assertTrue({'明石 '+t for t in rank.TOPICS} <= {t for t,c in plan[:28]})
                 left-=len(plan)
             self.assertEqual(left,rank.RESERVE)
 

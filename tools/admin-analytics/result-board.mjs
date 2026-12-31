@@ -103,7 +103,7 @@ export function resultBoard(cycle, groups) {
 }
 
 // 検索した場所ではなく語句の先頭で分類。市・県の表記だけをまとめ、原文はそのまま残す。
-const REGIONS = ['明石', '兵庫', '神戸', '姫路', '加古川', '播磨', '西宮', '尼崎', '大阪', '京都', '東京', '関西', '全国'];
+const REGIONS = ['明石', '兵庫', '神戸', '姫路', '加古川', '播磨', '西宮', '尼崎', '伊丹', '大阪', '京都', '東京', '関西', '全国'];
 export function regionalGroups(rows, textOf) {
   const grouped = new Map();
   for (const row of rows) {

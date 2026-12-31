@@ -45,9 +45,15 @@ function reviewList(report) {
     row.path === '/' ? 'トップページ' : row.path, `${row.term}（計${number(row.count)}語のうちの例）`, row.evidence,
     row.sites.join('、') || '共通なし', row.repeat ? '2日連続' : '観測中', row.check,
   ]);
+  const followup = report.reviews.flatMap(row => (row.observations ?? []).map(item =>
+    [item.term, item.evidence, item.repeat ? '2日連続' : '観測中', row.path, row.check]));
+  const actions = followup.length ? '<details class="more"><summary>地域別に改善する検索語と確認事項（' + number(followup.length) + '語）</summary>' +
+    '<p>明石市を優先し、同じページの課題をまとめます。地域ごとの質問に本文で答え、根拠と相談条件を確認し、変更後も同じ語で測ります。</p>' +
+    dataTable(['検索語','検索地点別の順位','観測状況','見直すページ','点検内容'],followup,
+      {caption:'検索語別の見直し候補', text:[0,1,2,3,4], stacked:true}) + '</details>' : '';
   return '<h4>次に見直すページ</h4><p>明石・東京で各5件以上を取得し、両地点で自社が上位3件に見つからなかった検索語を集計しています。同じ語で2日続いたページを、読み直しの候補にします。</p>' +
     dataTable(['確認先', '代表の検索語', '自社の順位', '両地点の上位3件に共通するサイト', '観測状況', '確認する点'], entries,
-      {caption:'自社ページごとの確認事項', text:[0,1,2,3,4,5], stacked:true});
+      {caption:'自社ページごとの確認事項', text:[0,1,2,3,4,5], stacked:true}) + actions;
 }
 
 function issueList(report) {
@@ -74,7 +80,7 @@ export function rankProgress(scope) {
   const quote = Number.isInteger(report.left)
     ? `<p>本日の取得 ${number(report.checked)} / ${number(report.quota)}回　共有無料枠の残り（見込み）${number(report.left)} / ${number(report.cap)}回${report.renewal ? '　次回更新日 ' + escape(report.renewal) : ''}</p>` : '';
   const plan = report.cities
-    ? '<p>毎朝7時（日本時間）に明石と東京のスマホで、明石・兵庫と神戸・姫路・尼崎・西宮・加古川・伊丹を含む検索語を調べます。1語につき2地点で2回分です。明石・兵庫の重点8語を優先し、月5,000回のうち8回分を確保し、残日数に合わせて1日最大200回まで調べます。</p>' : '';
+    ? '<p>毎朝7時（日本時間）に明石と東京のスマホで、明石・兵庫と神戸・姫路・尼崎・西宮・加古川・伊丹を含む検索語を調べます。1語につき2地点で2回分です。明石市を最優先に、7市と県名で共通の10テーマを繰り返し調べます。月5,000回のうち8回分を確保し、残日数に合わせて1日最大200回まで調べます。</p>' : '';
   const usage = Number.isInteger(report.used)
     ? `<p>送信済み ${number(report.used)}回　順位の判定保留 ${number(report.unconfirmed ?? (report.used - report.checked))}回　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
   const details = report.rows.map(detail).join('');

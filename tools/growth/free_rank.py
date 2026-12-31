@@ -36,8 +36,7 @@ PRIMARY = ('AI 業務効率化', 'AI 業務自動化', 'AI 業務改善', 'AI �
 # 総務省「令和6年経済センサス‐基礎調査」常用雇用者50〜99人の会社の事業所数上位7市。
 # 既存の明石・兵庫を先に実行。検索語中の市名はLOCATIONS（スマホの検索地点）とは別。
 PRIORITY = (*REGIONS, '神戸', '姫路', '尼崎', '西宮', '加古川', '伊丹')
-MORE_PLACES = ('三木', '三田', '高砂', 'たつの', '宝塚', '川西', '加西', '加東', '豊岡', '丹波')
-RELATED = ('AI 導入支援', 'AI 業務効率化 支援', 'AI 業務自動化 会社', '生成AI 研修 企業', '業務自動化', 'AI 業務改善 相談')
+RELATED = ('AI 導入支援', 'AI 業務効率化 支援', '競合AI', '生成AI 研修 企業', '業務自動化', 'AI 相談')
 TOPICS = PRIMARY + RELATED
 COST = len(REGIONS) * len(LOCATIONS)
 MESSAGES = {
@@ -89,12 +88,16 @@ def terms(topics):
 
 
 def schedule():
-    # 7市と県名で9テーマを比較し、従来の重点2地域だけ4テーマを補う。
+    # 従来の8語を守り、残枠が少ないときも明石の10テーマを先にそろえる。
     base = terms(PRIMARY)
-    base += [f'{region} {topic}' for topic in PRIMARY for region in PRIORITY[len(REGIONS):]]
-    base += [f'{region} {topic}' for topic in RELATED[:-1] for region in PRIORITY]
-    base += terms(['競合AI', 'AI 導入 費用', RELATED[-1], 'AI 業務改善 支援'])
-    return base + [f'{region} {topic}' for region in MORE_PLACES for topic in PRIMARY[:2]]
+    base.extend(f'{PRIORITY[0]} {topic}' for topic in RELATED)
+    for topic in TOPICS:
+        places = PRIORITY[len(REGIONS):] if topic in PRIMARY else PRIORITY[1:]
+        base.extend(f'{region} {topic}' for region in places)
+    # 31日の月にも毎日80語を比較できる。余裕がある日は相談前の条件を深掘りする。
+    base.extend(terms(['AI 導入 費用', 'AI 無料相談']))
+    base.extend(f'{region} {topic}' for topic in ('AI 社内研修', 'AI 業務自動化 会社') for region in PRIORITY)
+    return base
 
 
 def plan(day, left):
@@ -176,10 +179,12 @@ def collect(path, day, state, key, zone, fetch, *, extend=False):
             if not requests:
                 current['status'] = 'partial' if current.get('unconfirmed') else 'ok'
                 return
-        current.update(cap=cap, left=left, quota=current['used'] + len(requests))
         # 検索会社側の反映待ちでも同じ無料枠を翌日に再利用しない。
         state['budget'] = {'month': day.strftime('%Y-%m'), 'left': left}
         streak = 0
+        # 補修分も消費に含む。同日の送信台帳と再確認の双方を差し引く。
+        requests = requests[:max(0, len(schedule()) * len(LOCATIONS) - current['used'])]
+        current.update(cap=cap, left=left, quota=current['used'] + len(requests))
         for term, city in requests:
             if current['used']:
                 # 共用枠を毎回再確認。反映が遅い場合も送信済みの分を差し引く。
@@ -247,7 +252,7 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False):
                         or not current.get('checked') or current['used'] >= len(schedule()) * len(LOCATIONS)
                         or not ((current['status'] == 'ok' and current['checked'] == current.get('quota'))
                                 or (current['status'] == 'paused' and current.get('can_resume') is True
-                                    and len(current['sent']) == current['used'] < current['quota']))):
+                                    and len(current['sent']) + len(current.get('repairs', [])) == current['used'] < current['quota']))):
                     return
             elif current.get('day', '') >= day.isoformat() and current.get('status') != 'unset':
                 return
@@ -289,7 +294,9 @@ def morning(history, private, origin, now, *, fetch=request_json, wait=sleep):
 def summary(history):
     """検索先の応答全体と接続設定はローカルの履歴にも管理画面にも送らない。"""
     path = Path(history) / 'organic-ranks' / 'latest.json'
-    plan = {'provider': 'brightdata', 'daily': schedule()[:32], 'related': schedule()[32:], 'cities': list(LOCATIONS)}
+    daily = len(TOPICS) * len(PRIORITY)
+    queries = schedule()
+    plan = {'provider': 'brightdata', 'daily': queries[:daily], 'related': queries[daily:], 'cities': list(LOCATIONS)}
     if not path.exists():
         return {**plan, 'status': 'unset', 'message': MESSAGES['unset'], 'rows': []}
     try:

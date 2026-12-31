@@ -78,6 +78,11 @@ test('未取得・判定保留・掲載なしを区別し、前回と今回、�
 
 test('非公開の検索画面で全41市町と神戸市9区の規模・業種・出典を照合できる',async()=>{
   const {readFileSync}=await import('node:fs');
+  const queue=rankProgress({organic_check:{rows:[],reviews:[{
+    term:'明石 AI',count:2,sites:[],path:'/',repeat:true,check:'確認',
+    observations:[{term:'明石 AI',repeat:true,evidence:'4位'},{term:'伊丹 AI',repeat:false,evidence:'6位'}]
+  }]}});
+  assert.match(queue.body,/地域別に改善する検索語[^]*明石 AI[^]*伊丹 AI/);
   const {hyogoMarket}=await import('./hyogo-market.mjs');
   const stats=JSON.parse(readFileSync(new URL('../growth/hyogo-market-2024.json',import.meta.url),'utf8'));
   assert.equal(hyogoMarket(null),null);
@@ -94,9 +99,11 @@ test('非公開の検索画面で全41市町と神戸市9区の規模・業種�
   }
   const panel=hyogoMarket(stats);
   const withCompany=hyogoMarket({...stats,examples:{checked:'2026-12-31',
-    list:[{place:'姫路市',name:'見本<会社>',size:58,asof:'2025年',ref:'https://example.org/reference'}]}});
+    list:[{place:'姫路市',name:'見本<会社>',industry:'機械',business:'検査',idea:'日報の突合',video:'HY04',size:58,asof:'2025年',ref:'https://example.org/reference'}]}});
   assert.ok(withCompany.body.includes('見本&lt;会社&gt;') && withCompany.body.includes('https://example.org/reference'));
   assert.doesNotMatch(panel.body,/見本|会社の例（/);
+  assert.match(withCompany.body, /youtube#HY04[^]*機械[^]*検査[^]*日報の突合/);
+  assert.match(panel.body, /重点7市の規模と業種[^]*明石市[^]*神戸市/);
   const m=structuredClone(snapshotV2);
   m.scopes.queries.hyogo=stats;
   const html=adminDashboard(m,new URLSearchParams('view=search'));

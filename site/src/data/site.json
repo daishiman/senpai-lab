@@ -22,6 +22,9 @@
       {
         "title": "調整のうえお伺いします",
         "places": [
+          { "name": "尼崎市", "type": "City", "area": "尼崎市" },
+          { "name": "西宮市", "type": "City", "area": "西宮市" },
+          { "name": "伊丹市", "type": "City", "area": "伊丹市" },
           { "name": "その他の兵庫県内", "type": "AdministrativeArea", "area": "兵庫県" },
           { "name": "大阪市周辺", "type": "City", "area": "大阪市" }
         ],

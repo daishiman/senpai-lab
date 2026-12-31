@@ -122,6 +122,17 @@ class OfficialSignalsTest(unittest.TestCase):
         # 日本時間で検索した日は、米国太平洋時間では前日にもまたがる。
         self.assertNotIn(('query', '/services/'), self.kinds(self.refresh([{'query': '兵庫 転記', 'searched_on': END.isoformat()}])))
 
+    def test_akashi_is_first_and_all_repeated_topics_keep_their_evidence(self):
+        import free_rank, rank_review
+        terms = ['神戸 AI 業務自動化','明石 AI 業務自動化','西宮 AI 業務自動化']
+        rows = [{'city': city, 'term':term, 'day':END.isoformat(), 'depth':8, 'position':6,
+                 'results':[], 'samples':[{'day':(END - timedelta(days=1)).isoformat(),'depth':8,'position':4}]}
+                for term in terms for city in free_rank.LOCATIONS]
+        with patch.object(free_rank, 'schedule', return_value=terms):
+            review, = rank_review.findings({'rows':rows,'day':END.isoformat()})
+        self.assertEqual(review['term'],terms[1])
+        self.assertEqual([row['term'] for row in review['observations']],terms)
+
     def test_regional_query_with_a_complete_page_still_gets_a_review_when_not_clicked(self):
         data = deepcopy(INTENTS)
         data['clusters'][0]['focus'] = {'purpose': 'consultation'}
@@ -158,6 +169,16 @@ class OfficialSignalsTest(unittest.TestCase):
         self.assertFalse(self.refresh([{'query': '兵庫 転記 自動化', 'searched_on': last.isoformat()}])['regional_routes'])
         self.data[(first, 'overall')]['extended'] = []
         self.assertFalse(self.refresh()['regional_routes'])
+
+    def test_all_daily_combinations_have_destinations_and_keep_local_only_topics(self):
+        import free_rank, rank_review
+        indexed = official.regional_targets(official.clusters())
+        targets = rank_review.destinations()
+        for term in free_rank.schedule():
+            self.assertIn(targets[term], rank_review.CHECKS)
+            self.assertIn(targets[term], indexed[official.regional_key(term)], term)
+        self.assertEqual(official.regional_key('兵庫県西宮市 AI導入'), '西宮ai導入')
+        self.assertNotIn('伊丹転記自動化', official.regional_targets(INTENTS['clusters']))
 
     def test_kobe_efficiency_has_one_primary_destination_in_the_live_config(self):
         matches = {entry['primaryPath'] for entry in official.clusters()

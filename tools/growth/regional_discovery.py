@@ -6,7 +6,7 @@ import re
 from hashlib import sha256
 from urllib.parse import urlsplit
 
-from official_signals import REGION_NAMES, REGIONS, normalized
+from official_signals import REGION_NAMES, REGIONS, normalized, regional_key, regional_targets, clusters
 from knowledge import ROOT, daily_report
 from operating_schedule import SCREEN_SEARCH_STOP
 from search_rounds import (BROWSER_PROVIDERS, FOCUSED_WEB_IDS, RANKING_GOALS, TROUBLE_WEB_IDS,
@@ -59,6 +59,21 @@ def comparison_catalog():
             # 県名・市名付きの原検索語は、比較表の該当する地域と目的に合算する。
             row['area'] = region.rstrip('市県')
             row['topic'] = catalog[topics[normalized(term)]]['検索語'].split(' ', 1)[1]
+    # 既存の質問ID、記録の対応先を維持したまま、日々の重点語を先に示す。
+    import free_rank
+    order = {term: index for index, term in enumerate(free_rank.schedule())}
+    pages = regional_targets(clusters())
+    for row in watch:
+        choices = pages.get(regional_key(row['term']), {})
+        if len(choices) == 1:
+            row['path'] = next(iter(choices))
+        row['priority'] = row['priority'] or row['term'] in order
+    watch.sort(key=lambda row: order.get(row['term'], len(order)))
+    topics_in_order = {topic: i for i, topic in enumerate(free_rank.TOPICS)}
+    paths = {row['term']: row['path'] for row in watch}
+    for prompt in prompts:
+        prompt['path'] = paths[prompt['region'] + ' ' + prompt['topic']]
+    prompts.sort(key=lambda row: topics_in_order.get(row['topic'], len(topics_in_order)))
     return watch, prompts
 
 
@@ -113,7 +128,7 @@ def average_positions(history, origin, scope):
 
 def region_of(query):
     # 「兵庫県明石市」は市の質問。「明石や神戸」のような複数地域の比較は別枠。
-    text = re.sub(r'兵庫県(明石|神戸|加古川|姫路)市', r'\1市', query)
+    text = re.sub(r'兵庫県(明石|神戸|加古川|姫路|尼崎|西宮|伊丹)市', r'\1市', query)
     places = [name for name in REGIONS if name in text]
     return places[0] if len(places) == 1 else None
 

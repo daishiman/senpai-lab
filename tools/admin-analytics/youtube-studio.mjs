@@ -392,10 +392,10 @@ export const studioScript = String.raw`(function youtubeStudio() {
     catch{msg('保存先を読み込めません。再読込してください。');return}
     if (!collection.length)msg('「データを読み込む」で、非公開の企画ファイルを登録できます。');
     else if(!local)msg('');
-    if(local) {
+    if(local || /^#HY[0-9]{2}$/.test(location.hash)) {
       const target=collection.find(t=>t.id===location.hash.slice(1));
       if(target){
-        resetFilters({state:state(target).done?'done':'todo'});
+        resetFilters({state:state(target).done?'done':'todo',kw:!local?'兵庫7市':''});
         focus=target.id;
         el('split').classList.add('open');
       }
