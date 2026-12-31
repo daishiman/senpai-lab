@@ -1,3 +1,4 @@
+import { cities } from './hyogo-areas.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rankProgress } from './rank-progress.mjs';
@@ -45,18 +46,21 @@ test('検索語と検索地点を分けて表示し、両地点の履歴が混�
 
 test('Bright Dataの未接続・接続後の表示で重点語と追加枠を分ける', () => {
   const report = {daily:['兵庫 AI 業務改善'], related:['明石 AI 自動化'], cities:['明石','東京'],
-    rows:[], checked:16,quota:164,cap:5000,left:4984,message:'Bright Data'};
+    rows:[], used:16,checked:16,quota:164,cap:5000,left:4984,message:'Bright Data'};
   const body = rankProgress({organic_check:report}).body;
-  assert.match(body,/Bright Data[^]*16 \/ 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
+  assert.match(body,/Bright Data[^]*本日の送信予定 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
   assert.doesNotMatch(body, /次回更新日|undefined|原則隔日/);
 });
 
 test('表示できた条件、未判定、未送信を分け、ページごとに両地点の根拠と確認点を示す', () => {
+  const latest=rankProgress({organic_check:{day:'2026-12-31',used:82,quota:200,left:4918,cap:5000,
+    checked:38,unconfirmed:41,rechecks:3,rows:[]}}).body;
+  assert.match(latest,/本日の送信予定 200回[^]*送信済み 82回（うち再確認 3回）[^]*判定できた条件 38件[^]*判定保留 41件[^]*未送信 118回/);
   const base = {term:'明石 AI 業務改善',path:'/services/workflows/',count:2,sites:['<outside>'],
     evidence:'明石 取得7件に掲載なし、東京 7位',check:'確認する点の例'};
   const report = {rows:[], used:24,checked:21,quota:164,reviews:[base,{...base,path:'/',repeat:true,sites:[]}]};
   const html = rankProgress({organic_check:report}).body;
-  for (const expected of ['送信済み 24回','判定保留 3回','未送信 140回','次に見直すページ','業務改善',
+  for (const expected of ['送信済み 24回','判定できた条件 21件','判定保留 3件','未送信 140回','次に見直すページ','業務改善',
       base.path,base.evidence,base.check,'&lt;outside&gt;','トップページ','共通なし','観測中','2日連続']) {
     assert.ok(html.includes(expected),expected);
   }
@@ -97,6 +101,8 @@ test('非公開の検索画面で全41市町と神戸市9区の規模・業種�
     for(const field of ['hq','total'])assert.equal(territory[field],parts.reduce((v,x)=>v+x[field],0));
     assert.ok(parts.every((x,i)=>x.size[0]===x.sectors.reduce((a,b)=>a+b,0) && (!i||parts[i-1].size[0]>=x.size[0])));
   }
+  assert.equal(cities[0],'明石市');
+  assert.deepEqual(new Set(cities),new Set(towns.slice(0,7).map(row=>row.name)));
   const panel=hyogoMarket(stats);
   const withCompany=hyogoMarket({...stats,examples:{checked:'2026-12-31',
     list:[{place:'姫路市',name:'見本<会社>',industry:'機械',business:'検査',idea:'日報の突合',video:'HY04',size:58,asof:'2025年',ref:'https://example.org/reference'}]}});
@@ -110,4 +116,18 @@ test('非公開の検索画面で全41市町と神戸市9区の規模・業種�
   for(const row of [...towns,...wards]) assert.ok(html.includes(row.name));
   for(const part of ['href="#hyogo-market"','id="hyogo-market"','神戸市9区','全41市町','常用雇用者','50〜99人','会社全体','製造業','e-stat.go.jp','2024-06-01','1,705','3,061','2,190','71.5％'])assert.ok(html.includes(part),part);
   assert.doesNotMatch(panel.body,/undefined|NaN|<script/);
+});
+
+test('当日・市別・検索地点別に数え、前回順位と県名、追加枠を除く', () => {
+  const daily=['明石 AI 相談','明石 生成AI 研修','明石 AI 導入','伊丹 AI 相談','兵庫 AI 相談'];
+  const day='2026-12-31';
+  const sample={day,position:1,depth:8,results:[]};
+  const rows=[
+    {...sample,term:daily[0],city:'明石'}, {...sample,term:daily[0],city:'東京'},
+    {...sample,term:daily[1],city:'明石'}, {...sample,term:daily[1],city:'東京',day:'2026-12-30'},
+    {...sample,term:daily[4],city:'東京'}, {...sample,term:'明石 AI 追加',city:'東京'}
+  ];
+  const report={day,daily,cities:['明石','東京'],related:['明石 AI 追加'],rows};
+  const text=rankProgress({organic_check:report}).body.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+  assert.match(text,/市ごとの確認状況[^]*明石市 3 1 1 1[^]*伊丹市 1 0 0 1/);
 });

@@ -63,6 +63,23 @@ class RegionalTest(unittest.TestCase):
         self.assertEqual(reg.region_of('兵庫県加古川市の相談先は？'), '加古川')
         self.assertFalse(any('補助金' in term or '助成金' in term for term in indexed))
 
+    def test_prefecture_and_city_prefixes_select_the_same_region(self):
+        watch, _ = reg.comparison_catalog()
+        from free_rank import PRIORITY
+        from ranking_pages import REGION
+        from site_text import protected_changes
+        self.assertEqual(len(reg.REGIONS),8)
+        self.assertEqual(PRIORITY, reg.REGIONS)
+        for key, name in reg.REGION_NAMES.items():
+            self.assertRegex(key,REGION)
+            self.assertTrue(protected_changes(key + 'で相談','相談'))
+            if name.endswith('市'):
+                for prefix in ('兵庫県','兵庫県 ','兵庫県　'):
+                    label = prefix + name + 'ＡＩ相談'
+                    self.assertEqual(reg.region_of(label),key)
+                    self.assertEqual(reg.match_terms(watch,[label]),{reg.normalized(label):key+' ai 相談'})
+        self.assertIsNone(reg.region_of('兵庫県 西宮市と伊丹市の比較'))
+
     def test_aliases_count_each_search_term_once(self):
         actual = {'兵庫県ＡＩ導入支援', '兵庫 AI 導入支援', '神戸市AI導入支援', '神戸市AI導入支援事例', '補助金'}
         watch, _ = reg.comparison_catalog()

@@ -1,8 +1,9 @@
 import { dataTable, escape, number } from './charts.mjs';
 import { block, fold } from './discovery-summary.mjs';
 import { outcomes, providers, todayInJapan } from './regional-checks.mjs';
+import { places, cities, focus, county } from './hyogo-areas.mjs';
 
-const places = ['明石', '兵庫', '神戸', '加古川', '姫路', '尼崎', '西宮', '伊丹'];
+const fullCity = new RegExp(county + '\\s*(' + cities.join('|') + ')','g');
 const areaColumns = places.map((_, index) => index + 1);
 const labels = Object.fromEntries(outcomes);
 
@@ -28,7 +29,7 @@ export function regionComparison(terms, days) {
   }
   const rows = [...map].map(([topic, byPlace]) => [topic, ...places.map(place => cell(byPlace.get(place) ?? []))]);
   return `<div id="regional-keywords"><h4>同じ検索語で地域を比較</h4>
-    <p class="muted">毎朝、Search Console APIから取得した実績を確認します。明石市を最優先に、兵庫県と重点7市を比較します。</p>
+    <p class="muted">毎朝、Search Console APIから取得した実績を確認します。${focus}を最優先に、${county}と重点${cities.length}市を比較します。</p>
     <p class="muted">地域名に続く語をそろえた${rows.length}組。平均掲載順位・表示回数・クリック数の順です。順位がわからないときは、表示回数とクリック数だけで比較できます。県名・市名の末尾に「県」「市」を付けた語も合算します。</p>
     ${dataTable(['地域名の後の語', ...places], rows, { caption:'同じ語の地域別平均掲載順位と表示・クリック', text:areaColumns, stacked:true })}
     <p><a href="?view=aio#ai-regions">同じテーマでAIからの引用を比べる →</a></p></div>`;
@@ -41,7 +42,7 @@ export function groundingAreas(report) {
   const buckets = new Map([...places,'複数地域','そのほか'].map(key => [key, []]));
   for (const item of official) {
     if (typeof item.label !== 'string' || !Number.isSafeInteger(item.citations) || item.citations < 0) continue;
-    const words = item.label.replaceAll(/兵庫県(明石|神戸|加古川|姫路|尼崎|西宮|伊丹)市/g,'$1市');
+    const words = item.label.replaceAll(fullCity, '$1');
     const region = places.filter(name => words.includes(name));
     const group = !region.length ? 'そのほか' : region.length === 1 ? region[0] : '複数地域';
     buckets.get(group).push(item);
@@ -189,7 +190,7 @@ export function regionalAnswers(report, params, checks) {
   });
   const previous = !other?.length ? '' : fold('言い回しが異なる過去の質問', other.map(row =>
     `<h4>${escape(row.region)}　${escape(row.question)}</h4><ul>${showChecks(row.results)}</ul>`).join(''));
-  return block('ai-regions','明石を最優先に兵庫県と重点7市のAI引用を比較', `
+  return block('ai-regions',`${places[0]}を最優先に${county}と重点${cities.length}市のAI引用を比較`, `
     <p>Googleの生成AI面はページ単位の実績です。質問ごとの引用は手動で確認した結果を記録します。</p>
     <p>地域だけを替えた${new Set(prompts.map(row => row.topic)).size}通りの質問を、媒体別に比べられます。地域は質問文に含まれる地名です。</p>
     ${params.get('saved') === 'yes' && picked && Object.keys(saved.get(picked.id)).length ? '<p role="status">確認結果を保存しました。</p>' : ''}

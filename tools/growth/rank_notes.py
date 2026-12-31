@@ -3,6 +3,7 @@ from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from datetime import date, timedelta
 import json
+import re
 
 # API の本文・見出し・任意のエラー文字列を管理画面へ転送しない。
 WHY = {
@@ -59,8 +60,12 @@ def describe(exc):
 
 def decode(raw, status, headers):
     # HTTP 200 でも空応答や中継先の障害通知を含む場合がある。
-    indicator = bool(headers.get('x-brd-error') or headers.get('x-brd-error-code'))
+    code = headers.get('x-brd-error-code') or ''
+    indicator = bool(headers.get('x-brd-error') or code)
     facts = {'http':status,'bytes':len(raw),'provider_flag':indicator}
+    # 任意の見出しの値・原文は保存しない。公開形式に一致する分類と番号だけを残す。
+    if isinstance(code, str) and re.fullmatch(r'(?:client|policy|server|proxy|network|target|system|peer)_[0-9]{5}', code):
+        facts['provider_code'] = code
     if not raw.strip():
         raise Issue('empty',retryable=True,**facts)
     try:
@@ -80,12 +85,26 @@ def add(current, term, city, issue):
 
 def restore(current, locations, evidence=None):
     # 古い送信記録・途中終了も、その日に成功した条件との差だけを保留として復元する。
-    known = {entry['seq'] for entry in current.get('issues', [])}
-    for index,(term,city) in enumerate(current.get('sent',[]),1):
-        if index in known or locations.get(city,{}).get(term,{}).get('day') == current['day']:
+    # sent は初回だけ、seq は再確認も含む通し番号。番号の照合だけでは補修後にずれる。
+    # 実際の原因・再確認履歴を優先し、古い版が仮に付けた「中断」の重複だけを除く。
+    known = {}
+    for item in current.get('issues', []):
+        pair = item['term'], item['city']
+        if pair not in known or known[pair]['cause'] == 'interrupted':
+            known[pair] = item
+    current['issues'] = list(known.values())
+    repairs = {item['seq'] for item in current.get('repairs', [])}
+    index = 0
+    for term, city in current.get('sent', []):
+        index += 1
+        while index in repairs:
+            index += 1
+        if (term, city) in known or locations.get(city, {}).get(term, {}).get('day') == current['day']:
             continue
         facts = (evidence or {}).get(index, {'cause':'legacy' if evidence is not None else 'interrupted'})
-        current.setdefault('issues',[]).append(dict(seq=index, term=term, city=city, **facts))
+        item = dict(seq=index, term=term, city=city, **facts)
+        current['issues'].append(item)
+        known[term, city] = item
     current['unconfirmed'] = sum(i.get('recheck') != 'ok' for i in current.get('issues',[]))
 
 
@@ -114,6 +133,8 @@ def report(state):
                 info.append(f"{x['bytes']}バイト")
             if x.get('provider_flag'):
                 info.append('エラー通知あり')
+            if 'provider_code' in x:
+                info.append(x['provider_code'])
             if x.get('source') == 'log':
                 info.append('当日の実行ログから復元')
             issue={'day':day,'seq':x['seq'],'term':x['term'],'city':x['city'],'reason':WHY[code],
@@ -128,9 +149,10 @@ def report(state):
                     issue['action'] += f" HTTP {facts['http']}・{facts['bytes']}バイト"
             issue['resolved'] = outcome == 'ok'
             logs.append(issue)
-            if day==state['current'].get('day'):
+            if day==today.get('day') and not issue['resolved']:
                 terms[issue['reason']]=terms.get(issue['reason'],0)+1
     day = today.get('day')
-    return {'issues':[i for i in logs if i['day']==day and not i['resolved']],
+    return {'rechecks':len(today.get('repairs', [])),
+            'issues':[i for i in logs if i['day']==day and not i['resolved']],
             'recovered':[i for i in logs if i['day']==day and i['resolved']],
             'reasons':terms, 'past_issues':[i for i in logs if i['day']!=state['current'].get('day')][:100]}

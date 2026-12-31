@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 from monitor_common import read_json, store_json
 from owner_interview import fingerprint
 from page_structure import fetch_page
+from hyogo_areas import PLACES
 from paired_review import LABELS, REVIEWERS, STRING, answers_by, object_schema, own_text, quoted
 from public_source import SourceRetry, SourceUnavailable, redact, robots_checker
 
@@ -37,7 +38,7 @@ SHOWN_OUTLINE = 12
 SUMMARY_DAYS = 30
 
 SERVICE = re.compile(r'(?:生成)?AI[^。\n]{0,14}(?:導入|活用|業務|研修|支援|コンサル|顧問|伴走|自動化)|(?:導入|活用|業務)[^。\n]{0,8}AI')
-REGION = re.compile(r'兵庫|神戸|明石|姫路|加古川|播磨|西宮|尼崎|阪神|関西|大阪')
+REGION = re.compile('|'.join((*PLACES, '播磨', '阪神', '関西', '大阪')))
 AUDIENCE = re.compile(r'中小|中堅|法人|企業|事業者|会社|経営者|個人事業')
 PUBLIC_HOST = re.compile(r'\.(?:lg|go|ac|ed)\.jp$|(?:^|\.)(?:pref|city)\.|chuokai|hyogo-iic|yorozu|cci\.or\.jp$|(?:^|\.)jetro\.')
 LISTING = re.compile(r'おすすめ|比較|ランキング|\d+\s*(?:選|社)')

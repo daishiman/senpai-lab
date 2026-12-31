@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from knowledge import ROOT, daily_report, save
 from measurement_policy import search_comparison_start
 from monitor_common import read_json
+from hyogo_areas import FIRST, NAMES as REGION_NAMES, PLACES as REGIONS, PREFECTURE_KEY, remove_prefecture
 from operating_schedule import SCREEN_SEARCH_STOP
 from owner_interview import OWNER_CONFIRMATION
 
@@ -150,15 +151,8 @@ def lacks(query, text, words):
     return False
 
 
-REGION_NAMES = {name[:-1]: name for name in ('明石市', '兵庫県', '神戸市', '加古川市', '姫路市', '尼崎市', '西宮市', '伊丹市')}
-REGIONS = tuple(REGION_NAMES)
-
-
 def regional_key(term):
-    key = normalized(term).replace(' ', '')
-    for region, name in REGION_NAMES.items():
-        if key.startswith('兵庫県' + name):
-            return region + key[len('兵庫県' + name):]
+    key = remove_prefecture(normalized(term).replace(' ', ''))
     for region, name in REGION_NAMES.items():
         if key.startswith(name):
             return region + key[len(name):]
@@ -180,7 +174,7 @@ def regional_targets(entries):
     for term in free_rank.schedule():
         subject = term.split(' ', 1)[1]
         key = regional_key(term)
-        template = regional_key('兵庫 ' + ('AI 導入支援' if subject == 'AI 相談' else subject))
+        template = regional_key(PREFECTURE_KEY + ' ' + ('AI 導入支援' if subject == 'AI 相談' else subject))
         if key not in targets and template in targets:
             targets[key] = targets[template]
     return targets
@@ -244,8 +238,8 @@ def query_signals(history, origin, days, pages, allowed, references, entries, ro
             selected = max(eligible, key=lambda row: (row[-1] == primary, row[0], row[-1]))
             by_page.setdefault(selected[-1], []).append(selected)
     for path, rows in sorted(by_page.items(), key=lambda item: not any(
-            regional_key(row[4]).startswith('明石') for row in item[1])):
-        rows.sort(key=lambda row: (not regional_key(row[4]).startswith('明石'), -row[0], row[4]))
+            regional_key(row[4]).startswith(FIRST) for row in item[1])):
+        rows.sort(key=lambda row: (not regional_key(row[4]).startswith(FIRST), -row[0], row[4]))
         result.append(signal('regional', path, '地域の相談に関する検索で表示され、クリックがありません。対応範囲や事例を確認します。',
                              [f'「{query}」表示 {views:g}回・クリック 0回・{seen}日・平均順位 {position:.1f}' for views, _, seen, position, query, _ in rows[:3]],
                              sum(row[0] for row in rows), [row[4] for row in rows], entries))
