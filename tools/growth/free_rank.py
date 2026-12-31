@@ -89,8 +89,8 @@ def terms(topics):
 
 
 def schedule():
-    # 従来の8語を守り、残枠が少ないときも明石の10テーマを先にそろえる。
-    first = terms(PRIMARY) + [f'{FIRST} {topic}' for topic in RELATED]
+    # 収集が途中で止まっても、先頭8語に続けて明石・兵庫を全テーマそろえる。
+    first = terms(PRIMARY) + [f'{area} {topic}' for area in REGIONS for topic in RELATED]
     common = [f'{area} {topic}' for topic in TOPICS for area in PRIORITY]
     base = list(dict.fromkeys(first + common))
     # 31日の月にも毎日80語を比較できる。余裕がある日は相談前の条件を深掘りする。
@@ -336,7 +336,7 @@ def summary(history):
             today = {'status': 'unset'}
         rows = []
         last = by_city(state)
-        for term in dict.fromkeys([*schedule(), *(t for bag in last.values() for t in bag)]):
+        for term in dict.fromkeys([*queries, *(t for bag in last.values() for t in bag)]):
             for city in LOCATIONS:
                 record = last.get(city, {}).get(term)
                 if not record:

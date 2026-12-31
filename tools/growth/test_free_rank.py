@@ -373,6 +373,7 @@ class BrightDataTest(unittest.TestCase):
                 plan = rank.plan(date(start,month,d),left)
                 self.assertEqual(len(plan),len(set(plan)))
                 self.assertEqual(plan[:16],[(t,c) for t in rank.terms(rank.PRIMARY) for c in ('明石','東京')])
+                self.assertEqual(set(plan[:40]), {(t,c) for t in rank.terms(rank.TOPICS) for c in rank.LOCATIONS})
                 self.assertTrue(set(rank.PRIORITY) <= {t.split(' ')[0] for t,c in plan})
                 self.assertTrue(all(t.split(' ')[0] in rank.PRIORITY for t,c in plan))
                 self.assertTrue(all(('AI' in t or t.endswith(' 業務自動化')) and '議事録' not in t and 'ChatGPT' not in t for t,c in plan))

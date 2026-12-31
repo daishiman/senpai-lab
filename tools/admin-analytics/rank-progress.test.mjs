@@ -118,7 +118,7 @@ test('非公開の検索画面で全41市町と神戸市9区の規模・業種�
   assert.doesNotMatch(panel.body,/undefined|NaN|<script/);
 });
 
-test('当日・市別・検索地点別に数え、前回順位と県名、追加枠を除く', () => {
+test('県名と市名の当日の取得状況を分け、前日・追加枠を除外する', () => {
   const daily=['明石 AI 相談','明石 生成AI 研修','明石 AI 導入','伊丹 AI 相談','兵庫 AI 相談'];
   const day='2026-12-31';
   const sample={day,position:1,depth:8,results:[]};
@@ -129,5 +129,6 @@ test('当日・市別・検索地点別に数え、前回順位と県名、追�
   ];
   const report={day,daily,cities:['明石','東京'],related:['明石 AI 追加'],rows};
   const text=rankProgress({organic_check:report}).body.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
-  assert.match(text,/市ごとの確認状況[^]*明石市 3 1 1 1[^]*伊丹市 1 0 0 1/);
+  assert.match(text,/「兵庫」は県名を入れた検索語/);
+  assert.match(text,/県名・市名ごとの確認状況[^]*明石市 3 1 1 1[^]*兵庫県 1 0 1 0[^]*伊丹市 1 0 0 1/);
 });
