@@ -150,12 +150,15 @@ def lacks(query, text, words):
     return False
 
 
-REGION_NAMES = {name[:-1]: name for name in ('明石市', '兵庫県', '神戸市', '加古川市', '姫路市')}
+REGION_NAMES = {name[:-1]: name for name in ('明石市', '兵庫県', '神戸市', '加古川市', '姫路市', '尼崎市', '西宮市', '伊丹市')}
 REGIONS = tuple(REGION_NAMES)
 
 
 def regional_key(term):
     key = normalized(term).replace(' ', '')
+    for region, name in REGION_NAMES.items():
+        if key.startswith('兵庫県' + name):
+            return region + key[len('兵庫県' + name):]
     for region, name in REGION_NAMES.items():
         if key.startswith(name):
             return region + key[len(name):]
@@ -172,6 +175,14 @@ def regional_targets(entries):
             key = regional_key(query)
             if key.startswith(REGIONS):
                 targets.setdefault(key, {}).setdefault(entry['primaryPath'], set()).update(entry['relatedPaths'])
+    # 県共通の相談内容だけを補う。市独自の事例・勉強会や既存の照合先は上書きしない。
+    import free_rank
+    for term in free_rank.schedule():
+        subject = term.split(' ', 1)[1]
+        key = regional_key(term)
+        template = regional_key('兵庫 ' + ('AI 導入支援' if subject == 'AI 相談' else subject))
+        if key not in targets and template in targets:
+            targets[key] = targets[template]
     return targets
 
 
@@ -232,8 +243,9 @@ def query_signals(history, origin, days, pages, allowed, references, entries, ro
         if primary and eligible and term not in clicked:
             selected = max(eligible, key=lambda row: (row[-1] == primary, row[0], row[-1]))
             by_page.setdefault(selected[-1], []).append(selected)
-    for path, rows in by_page.items():
-        rows.sort(reverse=True)
+    for path, rows in sorted(by_page.items(), key=lambda item: not any(
+            regional_key(row[4]).startswith('明石') for row in item[1])):
+        rows.sort(key=lambda row: (not regional_key(row[4]).startswith('明石'), -row[0], row[4]))
         result.append(signal('regional', path, '地域の相談に関する検索で表示され、クリックがありません。対応範囲や事例を確認します。',
                              [f'「{query}」表示 {views:g}回・クリック 0回・{seen}日・平均順位 {position:.1f}' for views, _, seen, position, query, _ in rows[:3]],
                              sum(row[0] for row in rows), [row[4] for row in rows], entries))
@@ -343,6 +355,11 @@ def rotation_signals(history, day, allowed, used, entries, root=ROOT):
         row['reason'] = '同じ検索語で2日続けて明石・東京の両方で上位3件に自社が見つかりませんでした。' + review['check']
         row['evidence'].append(f"Bright Data スマホ {day}「{review['term']}」{review['evidence']}")
         row['intents'] = intents_for(row['path'], [review['term']], entries)
+        # 検索結果の本文・他社名は編集指示に入れず、複数地域での課題と照合先を渡す。
+        related = [s['term'] for s in review['observations'] if s['repeat'] and s['term'] != review['term']]
+        if related:
+            row['evidence'].append('同じページで2日連続の確認対象 ' + '、'.join(related))
+        row['reason'] += ' AIの回答元としても、最初の段落で質問に答え、具体例・適用条件・出典を本文で確認できるか見直します。'
         row['rank_review'] = True
     return rows
 

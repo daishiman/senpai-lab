@@ -30,6 +30,7 @@ const casesFor = (slug: string) => works.flatMap(work => {
 const outline = [
   { href: '#service-difference', label: '2つの支援の違い' },
   ...servicesInDisplayOrder.map(service => ({ href: `#service-${service.slug}`, label: service.title })),
+  { href: '#hyogo', label: '明石市と兵庫県内の相談例' },
   { href: '#tools', label: '利用するAI' },
 ]
 const entity = {
@@ -46,6 +47,7 @@ const entity = {
       item: {
         '@type': 'Service',
         '@id': canonicalUrl(servicePath(service.slug)),
+        areaServed: site.profile.serviceAreas.flatMap(area => area.places.map(place => ({ '@type': place.type, name: place.area }))),
         name: service.title,
         serviceType: service.searchName,
         description: service.guideDescription,
@@ -110,6 +112,32 @@ const entity = {
           </div>
         </section>
       ))}
+      <section class="service-entry" aria-labelledby="hyogo">
+        <h2 id="hyogo">明石市でAIによる業務改善を相談するには？</h2>
+        <p><PhraseText text="明石市を拠点に、兵庫県内の企業からAI導入や業務自動化のご相談を受けています。まずは、何度も確認や書き直しが発生する仕事を一つ教えてください。初回は、普段の手順を口頭で説明いただけます。" /></p>
+        <p><PhraseText text="たとえば製造業の見積もりなら、図面の変更点を探す時間と、金額を決める時間を分けて考えます。AIで新旧の依頼文を比較し、担当者が図面と照らして材質や数量を確かめてから、金額を決めます。" /></p>
+        <div class="comparison-links">
+          <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石での相談先と勉強会の選び方 <span aria-hidden="true">→</span></SiteLink>
+          <SiteLink class="text-link" href="/ai-cost/">見積もりなどの作業時間と費用を試算する <span aria-hidden="true">→</span></SiteLink>
+        </div>
+        <h3>兵庫県内での業務別の相談例</h3>
+        <p><PhraseText text="従業員が50〜99人ほどの職場で、営業や現場の担当者が分担する仕事を想定した例です。訪問の可否は、地域と日程に合わせてご案内します。" /></p>
+        <ul class="area-examples">
+          {[
+            ['神戸市の卸売業', '注文書を受注表に移すとき、品番を台帳と照合します。箱数と個数の区別がつかない行だけを担当者に戻します。', 'workflows'],
+            ['姫路市の製造業', '納期変更のメールから注文番号を拾い、工程表と照合します。資材の入荷を待つ工程を確認して、連絡先を絞ります。', 'workflows'],
+            ['尼崎市の製造業', '検査票の空欄とゼロを区別し、記入漏れを探します。検査担当者が原票に戻り、合否を判断します。', 'ai-adoption'],
+            ['西宮市の小売業', '返品を希望するお客様への返信を研修で練習します。購入日が分からない場合に、何を聞き返すかを決めます。', 'training'],
+            ['加古川市の製造業', '各班の日報から計画数と完成数を集計します。差が出た理由が空欄なら、会議前に班長に確認します。', 'workflows'],
+            ['伊丹市の設備工事業', '修理の受付メモと保守台帳を設備番号で結びます。番号が不明なときの確認先と、訪問の順番を決める人を整理します。', 'ai-adoption'],
+          ].map(([label, example, slug]) => <li>
+            <h4>{label}</h4>
+            <p><PhraseText text={example} /></p>
+            <SiteLink class="text-link" href={servicePath(slug)}>{servicesInDisplayOrder.find(item => item.slug === slug)?.title}を見る <span aria-hidden="true">→</span></SiteLink>
+          </li>)}
+        </ul>
+        <SiteLink class="text-link" href="/contact/#consultation-conditions">無料相談の条件と訪問エリアを確認する <span aria-hidden="true">→</span></SiteLink>
+      </section>
       <div id="tools">
         <ToolPolicy />
       </div>
@@ -120,6 +148,10 @@ const entity = {
 </Base>
 
 <style>
+  .area-examples { list-style: none; padding: 0; margin: 1rem 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1.5rem; }
+  .area-examples li { border-top: var(--row-rule); padding-top: 1rem; display: flex; flex-direction: column; gap: .65rem; }
+  .area-examples :is(h4, p) { margin: 0; }
+  .area-examples .text-link { margin-top: auto; align-self: flex-start; }
   .usage-fee-note { color: var(--muted); font-size: var(--type-small); }
   .service-index { margin: .8rem 0 0; padding: 0; list-style: none; border-top: var(--row-rule); }
   .service-index li { margin: 0; border-bottom: var(--row-rule); }

@@ -806,6 +806,7 @@ function searchPage(snapshot, aio, recs, cases, catalog) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, cycle, snapshot.insights?.regional_routes) : null;
   const shortcuts = [
+    scopes.queries?.hyogo?.examples?.list?.length && ['hyogo-companies', '企業別の人数・業種と収録案'],
     scopes.queries?.hyogo && ['hyogo-market', '兵庫県の営業候補地域（全41市町）'],
     scopes.queries?.organic_check && ['organic-check', '無料枠での他社順位調査'],
     list(scopes.queries?.watch).some(term => term.topic) && ['regional-keywords', '明石・兵庫・神戸ほか地域別に比較'],

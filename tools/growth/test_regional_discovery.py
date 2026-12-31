@@ -46,8 +46,9 @@ class RegionalTest(unittest.TestCase):
 
     def test_same_daily_topics_and_answer_pages(self):
         watch, prompts = reg.comparison_catalog()
-        self.assertEqual(len({row['id'] for row in prompts}), 265)
-        self.assertEqual(len(watch), 293)
+        self.assertEqual(len({row['id'] for row in prompts}), 53 * 8)
+        self.assertEqual(reg.region_of('兵庫県伊丹市の研修'), '伊丹')
+        self.assertEqual(len(watch), 58 * 8 + 3)
         indexed = {item['term']:item for item in watch}
         for region in reg.REGIONS:
             self.assertEqual(sum(item.get('area') == region for item in watch), 58)
@@ -55,7 +56,10 @@ class RegionalTest(unittest.TestCase):
                 term = region + ' ' + topic
                 target = next(row for row in prompts if row['region'] == region and row['topic'] == topic)
                 self.assertEqual(indexed[term]['path'], target['path'])
-            self.assertEqual(indexed[region + ' AI 業務効率化']['priority'], region in ('明石', '兵庫', '神戸'))
+            self.assertTrue(indexed[region + ' AI 業務効率化']['priority'])
+        import free_rank
+        self.assertEqual([row['term'] for row in watch[:100]], free_rank.schedule())
+        self.assertEqual(prompts[0]['region'], '明石')
         self.assertEqual(reg.region_of('兵庫県加古川市の相談先は？'), '加古川')
         self.assertFalse(any('補助金' in term or '助成金' in term for term in indexed))
 

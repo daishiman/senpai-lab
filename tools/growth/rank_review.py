@@ -15,12 +15,7 @@ CHECKS = {
 
 def destinations():
     from regional_discovery import comparison_catalog
-    targets = {entry['term']: entry['path'] for entry in comparison_catalog()[0]}
-    for term in free_rank.schedule():
-        topic = term.split(' ', 1)[1]
-        default = '/services/workflows/' if '自動化' in topic else '/services/ai-adoption/'
-        targets.setdefault(term, targets.get('兵庫 ' + topic, default))
-    return targets
+    return {entry['term']: entry['path'] for entry in comparison_catalog()[0]}
 
 
 def outside_top_three(sample):
@@ -53,11 +48,13 @@ def findings(report):
         evidence = '、'.join(map(observation, pair))
         # 同一ホストが両地点の上位に出た場合にも、競合かどうかは人が判断する。
         hosts = [{hit['host'].removeprefix('www.') for hit in row['results'][:3]} for row in pair]
-        item = pages.setdefault(path, {'path': path, 'count': 0, 'repeat': False, 'check': CHECKS[path]})
+        item = pages.setdefault(path, {'path': path, 'count': 0, 'repeat': False, 'check': CHECKS[path], 'observations': []})
         item['count'] += 1
-        if 'term' not in item or (repeated and not item['repeat']):
+        item['observations'].append({'term': term, 'evidence': evidence, 'repeat': repeated})
+        # 同条件が続いたら、同一ページ内でも明石を最初にし、他市の根拠も失わない。
+        if 'term' not in item or (repeated, term.startswith('明石 ')) > (item['repeat'], item['term'].startswith('明石 ')):
             item.update(term=term, evidence=evidence, repeat=repeated, sites=sorted(set.intersection(*hosts)))
-    return sorted(pages.values(), key=lambda item: not item['repeat'])
+    return sorted(pages.values(), key=lambda item: (not item['repeat'], not item['term'].startswith('明石 ')))
 
 
 def for_rotation(history, day):

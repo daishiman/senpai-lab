@@ -61,7 +61,7 @@ test('質問カードは地域ごとに結果を掲載し、引用品質と未�
   assert.match(page,/対象質問[^]*手動確認済み[^]*判定不能/);
   assert.ok(page.includes('神戸&lt;旧質問&gt;') && !page.includes('神戸<旧質問>'));
   assert.match(page,/id="ai-check"/);
-  assert.match(page,/テーマ別に5地域の引用を比較する[^]*手動 1 \/ 1媒体[^]*引用未判定[^]*手動 0 \/ 1媒体/);
+  assert.match(page,/テーマ別に8地域の引用を比較する[^]*手動 1 \/ 1媒体[^]*引用未判定[^]*手動 0 \/ 1媒体/);
   assert.match(page,/手動で調べたAIごとの引用/);
   assert.match(page,/Grokで引用があり、ほかのAIで差があった質問/);
   assert.match(show('view=aio',[]),/過去 1 \/ 3媒体/);

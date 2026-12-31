@@ -4,7 +4,7 @@ import { pageName } from './analytics-pages.mjs';
 
 const countryNames = { Japan: '日本', JPN: '日本', 'United States': '米国', USA: '米国', China: '中国', CHN: '中国', Taiwan: '台湾', TWN: '台湾', 'South Korea': '韓国', KOR: '韓国' };
 const regionNames = { Hyogo: '兵庫県', Osaka: '大阪府', Kyoto: '京都府', Tokyo: '東京都', Hokkaido: '北海道', Nara: '奈良県', Shiga: '滋賀県', Wakayama: '和歌山県', Okayama: '岡山県', Hiroshima: '広島県', Kagawa: '香川県', Tokushima: '徳島県', Aichi: '愛知県', Kanagawa: '神奈川県', Chiba: '千葉県', Saitama: '埼玉県', Fukuoka: '福岡県', Yamagata: '山形県', Aomori: '青森県', Iwate: '岩手県', Miyagi: '宮城県', Akita: '秋田県', Fukushima: '福島県', Ibaraki: '茨城県', Tochigi: '栃木県', Gunma: '群馬県', Niigata: '新潟県', Toyama: '富山県', Ishikawa: '石川県', Fukui: '福井県', Yamanashi: '山梨県', Nagano: '長野県', Gifu: '岐阜県', Shizuoka: '静岡県', Mie: '三重県', Tottori: '鳥取県', Shimane: '島根県', Yamaguchi: '山口県', Ehime: '愛媛県', Kochi: '高知県', Saga: '佐賀県', Nagasaki: '長崎県', Kumamoto: '熊本県', Oita: '大分県', Miyazaki: '宮崎県', Kagoshima: '鹿児島県', Okinawa: '沖縄県' };
-const cityNames = { Akashi: '明石市', Kobe: '神戸市', Himeji: '姫路市', Kakogawa: '加古川市', Nishinomiya: '西宮市', Amagasaki: '尼崎市', Osaka: '大阪市', Kyoto: '京都市', Yokohama: '横浜市', Yamagata: '山形市' };
+const cityNames = { Akashi: '明石市', Itami: '伊丹市', Kobe: '神戸市', Himeji: '姫路市', Kakogawa: '加古川市', Nishinomiya: '西宮市', Amagasaki: '尼崎市', Osaka: '大阪市', Kyoto: '京都市', Yokohama: '横浜市', Yamagata: '山形市' };
 const channelNames = { Direct: '直接訪問', 'Organic Search': '自然検索', 'Paid Search': '検索広告', 'Organic Social': 'SNS（自然流入）', 'Paid Social': 'SNS広告', Referral: '外部サイト', Email: 'メール', 'Organic Video': '動画（自然流入）', Unassigned: '分類未設定' };
 const deviceNames = { DESKTOP: 'パソコン', MOBILE: 'スマートフォン', TABLET: 'タブレット' };
 const unknown = value => value === '(not set)' || !value ? '不明' : value;
