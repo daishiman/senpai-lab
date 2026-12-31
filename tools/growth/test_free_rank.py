@@ -113,6 +113,49 @@ class BrightDataTest(unittest.TestCase):
         self.assertFalse(rank.plan(date(2027,1,31),10))
         self.assertEqual(len(rank.plan(date(2027,1,31),5000)),200)
 
+    def test_sent_record_and_recheck_share_one_observation(self):
+        import rank_notes as notes
+        term = rank.schedule()[0]
+        raw = {'day':NOW.date().isoformat(), 'checked':1, 'used':4,
+               'sent':[[term,'明石'], [term,'東京'], ['東京の続き','東京']],
+               'repairs':[{'seq':2,'original':1,'term':term,'city':'明石'}],
+               'issues':[{'seq':1,'term':term,'city':'明石','cause':'empty','recheck':'ok'},
+                         {'seq':2,'term':term,'city':'東京','cause':'interrupted'},
+                         {'seq':3,'term':term,'city':'東京','cause':'timeout'}]}
+        state = {'current':raw, 'locations':{}}
+        for _ in range(2):
+            notes.restore(raw,state['locations'])
+            log = notes.report(state)
+            self.assertEqual([i['seq'] for i in log['issues']], [3,4])
+            self.assertEqual(len(log['recovered']),1)
+            self.assertEqual(raw['unconfirmed'],2)
+            self.assertEqual(sum(log['reasons'].values()),2)
+            self.assertIn(notes.WHY['timeout'],log['reasons'])
+            self.assertEqual(raw['checked'] + raw['unconfirmed'],len(raw['sent']))
+
+    def test_diagnostic_code_excludes_arbitrary_provider_text(self):
+        import rank_notes as notes
+        cur = {'day':NOW.date().isoformat(), 'used':0}
+        for code in ('server_50200', 'policy_20000', KEY, 'client_10050?secret='+KEY):
+            with self.assertRaises(notes.Issue) as caught:
+                notes.decode(b'',200,{'x-brd-error-code':code})
+            cur['used']+=1
+            notes.add(cur,'明石 AI','明石',caught.exception)
+        report = notes.report({'current':cur})
+        self.assertIn('server_50200',report['issues'][0]['detail'])
+        self.assertIn('policy_20000',report['issues'][1]['detail'])
+        self.assertNotIn(KEY,json.dumps([report,cur]))
+
+    def test_resume_on_changed_schedule_does_not_overrun_daily_budget(self):
+        self.daily()
+        data = json.loads(self.path.read_text())
+        data['current'].update(used=165,quota=165,status='paused',can_resume=True)
+        data['current']['repairs']=[{'seq':165,'original':2}]
+        self.path.write_text(json.dumps(data))
+        once = len(self.sent)
+        rank.refresh(self.history,self.private,rank.ORIGIN,NOW,extend=True,fetch=self.send)
+        self.assertEqual(len(self.sent),once)
+
     def test_repair_calls_count_towards_the_limit_without_preventing_resume(self):
         def problem(uri, key, body=None):
             data = self.send(uri,key,body)
@@ -128,6 +171,9 @@ class BrightDataTest(unittest.TestCase):
         rank.refresh(self.history,self.private,rank.ORIGIN,NOW.replace(day=31),extend=True,fetch=self.send)
         self.assertEqual(rank.summary(self.history)['used'],200)
         self.assertEqual(len(set(self.sent)),199)
+        # 再確認分が通常送信リストと別でも、実際の失敗を中断として二重計上しない。
+        result = rank.summary(self.history)
+        self.assertEqual(result['checked'] + result['unconfirmed'],199)
 
     def test_stop_when_resuming_does_not_help(self):
         waits = []

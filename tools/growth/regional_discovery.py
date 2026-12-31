@@ -6,7 +6,9 @@ import re
 from hashlib import sha256
 from urllib.parse import urlsplit
 
-from official_signals import REGION_NAMES, REGIONS, normalized, regional_key, regional_targets, clusters
+import free_rank
+from hyogo_areas import NAMES as REGION_NAMES, PLACES as REGIONS, remove_prefecture
+from official_signals import normalized, regional_key, regional_targets, clusters
 from knowledge import ROOT, daily_report
 from operating_schedule import SCREEN_SEARCH_STOP
 from search_rounds import (BROWSER_PROVIDERS, FOCUSED_WEB_IDS, RANKING_GOALS, TROUBLE_WEB_IDS,
@@ -43,13 +45,14 @@ def comparison_catalog():
         row = catalog[key]
         subject = PREFIX.fullmatch(row['検索語'])[2]
         for region in REGIONS:
-            area = REGION_NAMES[region]
-            for place in (region, area) if normalized(subject) in spelled else (region,):
+            full = REGION_NAMES[region]
+            for place in (region, full) if normalized(subject) in spelled else (region,):
                 term = f'{place} {subject}'
                 if normalized(term) not in known:
                     known.add(normalized(term))
                     watch.append({'term': term, 'path': row['照合先'], 'priority': False})
-            area = '兵庫県' if region == '兵庫' else region
+            # 過去の回答IDは質問全文から作るため、市は従来どおり短い表記を守る。
+            area = full if full.endswith('県') else region
             question = area + templates.get(key, f'で「{subject}」について相談できる会社と根拠となる公式サイトを教えてください。')
             prompts.append({'id': sha256(question.encode()).hexdigest()[:20], 'region': region, 'topic': subject,
                             'path': row['照合先'], 'question': question})
@@ -60,7 +63,6 @@ def comparison_catalog():
             row['area'] = region.rstrip('市県')
             row['topic'] = catalog[topics[normalized(term)]]['検索語'].split(' ', 1)[1]
     # 既存の質問ID、記録の対応先を維持したまま、日々の重点語を先に示す。
-    import free_rank
     order = {term: index for index, term in enumerate(free_rank.schedule())}
     pages = regional_targets(clusters())
     for row in watch:
@@ -85,14 +87,9 @@ def match_terms(watch, actual):
         compact.setdefault(normalized(row['term']).replace(' ', ''), row)
     aliases = {}
     for key in sorted({normalized(query) for query in actual} - exact):
-        short = key.replace(' ', '')
-        row = compact.get(short)
-        if row is None:
-            for place in REGIONS:
-                full = place + ('県' if place == '兵庫' else '市')
-                if short.startswith(full):
-                    row = compact.get(place + short[len(full):])
-                    break
+        # 市名を含む登録語の実績を保ち、完全形が見つからない場合だけ略称に寄せる。
+        short = remove_prefecture(key.replace(' ', ''))
+        row = compact.get(short) or compact.get(regional_key(short))
         if row:
             aliases[key] = normalized(row['term'])
     return aliases
@@ -128,7 +125,7 @@ def average_positions(history, origin, scope):
 
 def region_of(query):
     # 「兵庫県明石市」は市の質問。「明石や神戸」のような複数地域の比較は別枠。
-    text = re.sub(r'兵庫県(明石|神戸|加古川|姫路|尼崎|西宮|伊丹)市', r'\1市', query)
+    text = remove_prefecture(normalized(query))
     places = [name for name in REGIONS if name in text]
     return places[0] if len(places) == 1 else None
 

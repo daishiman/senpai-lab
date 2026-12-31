@@ -1,3 +1,4 @@
+import { cities, focus } from './hyogo-areas.mjs';
 import { dataTable, escape, number } from './charts.mjs';
 import { block } from './discovery-summary.mjs';
 
@@ -37,8 +38,8 @@ function regionDetails(stats) {
 
 function candidates(examples, top) {
   if (!examples?.list?.length) return '';
-  const cities = [...new Set([...top.map(city => city.name), ...examples.list.map(row => row.place)])];
-  const lists = cities.map(city => {
+  const areas = [...new Set([...top.map(city => city.name), ...examples.list.map(row => row.place)])];
+  const lists = areas.map(city => {
     const firms = examples.list.filter(row => row.place === city);
     if (!firms.length) return '';
     const rows = firms.map(row => [row.name, row.industry ?? '業種確認待ち', row.business ?? '要確認',
@@ -58,23 +59,24 @@ function candidates(examples, top) {
 export function hyogoMarket(stats) {
   if (!stats?.municipalities?.length) return null;
   const places=stats.municipalities;
-  const top = places.slice(0,7).sort((a,b) => Number(b.name === '明石市') - Number(a.name === '明石市'));
+  const byName = new Map(places.map(row => [row.name, row]));
+  const top = cities.map(name => byName.get(name)).filter(Boolean);
   const region=stats.prefecture;
-  const seven=total(top.map(row => row.size[0]));
+  const selected = total(top.map(row => row.size[0]));
   const hq = dataTable(['本社所在地','50〜99人の会社数','50人以上の会社数','全規模の会社数'],
     stats.companies.map((row,i) => [row.name,number(row.sizes[0]),number(total(row.sizes)),number(i===0?region.hq:places[0].hq)]),
     {caption:'会社全体の常用雇用者数で集計した会社数'});
   const links=stats.sources.map(entry => '<a target="_blank" rel="noopener noreferrer" href="https://www.e-stat.go.jp/stat-search/files?layout=dataset&amp;stat_infid=' +
     encodeURIComponent(new URL(entry.url).searchParams.get('stat_infid'))+'">'+escape(entry.table)+'</a>');
   const lead = '<p><strong>県内の50〜99人の会社の事業所は' + number(region.size[0]) +
-    '拠点。上位7市に' + number(seven) + '拠点（' + share(seven,region.size[0]) + '）があります。</strong></p>' +
+    '拠点。重点' + top.length + '市に' + number(selected) + '拠点（' + share(selected,region.size[0]) + '）があります。</strong></p>' +
     '<p>地域名を選ぶときは、各拠点で働く常用雇用者の数を使います。本社・支店・工場・店舗をそれぞれ1拠点と数えます。会社全体の人数は下の会社数で確認できます。</p>';
   const evidence = '<h4>会社全体で50〜99人の企業</h4>' + hq +
     '<p>企業全体の規模別に会社数を確認できるのは、県内では兵庫県計と神戸市です。全規模の会社数は本社所在地で集計しています。神戸市の数は兵庫県計に含まれます。</p>' +
     '<p class="muted">常用雇用者は無期雇用または1か月以上の契約で雇用されている人です。中小企業の判定には業種・資本金なども関わります。拠点の多さは検索需要や成約率の実績とは別に確認してください。</p>';
   return block('hyogo-market','兵庫県の営業候補地域｜50〜99人規模',lead +
-    '<p>最優先は明石市です。他の6市も同じテーマで比較します。</p>' +
-    regionalTable('重点7市の規模と業種',top,stats) +
+    `<p>最優先は${focus}です。他の${top.length - 1}市も同じテーマで比較します。</p>` +
+    regionalTable(`重点${top.length}市の規模と業種`,top,stats) +
     fold('全41市町の比較を開く（29市・12町）',regionalTable('兵庫県全41市町',places,stats)) +
     fold('神戸市9区の内訳を開く',regionalTable('神戸市の内訳・県計に再加算しない',stats.wards,stats)) +
     regionDetails(stats) + evidence + candidates(stats.examples,top) +

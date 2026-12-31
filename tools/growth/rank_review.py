@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 
 import free_rank
+from hyogo_areas import FIRST
 
 # 改善側へ渡すのは登録済みのページと固定の確認項目だけ。検索結果の原文は渡さない。
 CHECKS = {
@@ -38,6 +39,9 @@ def findings(report):
         return []
     targets = destinations()
     pairs = {(row['term'], row['city']): row for row in report['rows'] if row['day'] == day}
+    def priority(item):
+        return item['repeat'], item['term'].startswith(FIRST + ' ')
+
     pages = {}
     for term in free_rank.schedule():
         path = targets.get(term)
@@ -48,13 +52,14 @@ def findings(report):
         evidence = '、'.join(map(observation, pair))
         # 同一ホストが両地点の上位に出た場合にも、競合かどうかは人が判断する。
         hosts = [{hit['host'].removeprefix('www.') for hit in row['results'][:3]} for row in pair]
-        item = pages.setdefault(path, {'path': path, 'count': 0, 'repeat': False, 'check': CHECKS[path], 'observations': []})
-        item['count'] += 1
-        item['observations'].append({'term': term, 'evidence': evidence, 'repeat': repeated})
+        item = pages.setdefault(path, {'path': path, 'check': CHECKS[path], 'observations': []})
+        sample = {'term': term, 'evidence': evidence, 'repeat': repeated}
+        item['observations'].append(sample)
+        item['count'] = len(item['observations'])
         # 同条件が続いたら、同一ページ内でも明石を最初にし、他市の根拠も失わない。
-        if 'term' not in item or (repeated, term.startswith('明石 ')) > (item['repeat'], item['term'].startswith('明石 ')):
-            item.update(term=term, evidence=evidence, repeat=repeated, sites=sorted(set.intersection(*hosts)))
-    return sorted(pages.values(), key=lambda item: (not item['repeat'], not item['term'].startswith('明石 ')))
+        if 'term' not in item or priority(sample) > priority(item):
+            item.update(sample, sites=sorted(set.intersection(*hosts)))
+    return sorted(pages.values(), key=priority, reverse=True)
 
 
 def for_rotation(history, day):

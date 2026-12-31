@@ -122,6 +122,15 @@ class OfficialSignalsTest(unittest.TestCase):
         # 日本時間で検索した日は、米国太平洋時間では前日にもまたがる。
         self.assertNotIn(('query', '/services/'), self.kinds(self.refresh([{'query': '兵庫 転記', 'searched_on': END.isoformat()}])))
 
+    def test_rank_rotation_requires_current_and_resumable_measurements(self):
+        import free_rank, rank_review
+        with patch.object(free_rank,'summary',return_value={}) as fetch:
+            for day, status, resume in [(END,'blocked',True),(END,'paused',False),(END-timedelta(days=1),'ok',True)]:
+                fetch.return_value = {'day':day.isoformat(),'status':status,'can_resume':resume}
+                self.assertEqual(rank_review.for_rotation(self.history,END), [])
+            fetch.return_value={'day':END.isoformat(),'status':'paused','can_resume':True,'rows':[]}
+            self.assertEqual(rank_review.for_rotation(self.history,END), [])
+
     def test_akashi_is_first_and_all_repeated_topics_keep_their_evidence(self):
         import free_rank, rank_review
         terms = ['神戸 AI 業務自動化','明石 AI 業務自動化','西宮 AI 業務自動化']

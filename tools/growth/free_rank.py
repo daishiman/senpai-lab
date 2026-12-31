@@ -20,6 +20,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 
 import rank_notes as notes
+from hyogo_areas import FIRST, PREFECTURE_KEY, PLACES as PRIORITY
 from monitor_common import PRIVATE, atomic_write, store_json
 
 ORIGIN = 'https://senpai-lab.com'
@@ -30,12 +31,11 @@ BILLING = 'https://api.brightdata.com/billing/autorecharge'
 CREDITS = 'https://api.brightdata.com/trials/free_tier'
 SEARCH = 'https://ub.api.brightdata.com/request'
 LOCATIONS = {'明石': 'Akashi,Hyogo,Japan', '東京': 'Tokyo,Tokyo,Japan'}
-REGIONS = ('明石', '兵庫')
+REGIONS = (FIRST, PREFECTURE_KEY)
 # 同じ組み合わせを毎朝優先する。検索地点と検索語中の地名は別の条件。
 PRIMARY = ('AI 業務効率化', 'AI 業務自動化', 'AI 業務改善', 'AI 事務 自動化')
 # 総務省「令和6年経済センサス‐基礎調査」常用雇用者50〜99人の会社の事業所数上位7市。
 # 既存の明石・兵庫を先に実行。検索語中の市名はLOCATIONS（スマホの検索地点）とは別。
-PRIORITY = (*REGIONS, '神戸', '姫路', '尼崎', '西宮', '加古川', '伊丹')
 RELATED = ('AI 導入支援', 'AI 業務効率化 支援', '競合AI', '生成AI 研修 企業', '業務自動化', 'AI 相談')
 TOPICS = PRIMARY + RELATED
 COST = len(REGIONS) * len(LOCATIONS)
@@ -89,11 +89,9 @@ def terms(topics):
 
 def schedule():
     # 従来の8語を守り、残枠が少ないときも明石の10テーマを先にそろえる。
-    base = terms(PRIMARY)
-    base.extend(f'{PRIORITY[0]} {topic}' for topic in RELATED)
-    for topic in TOPICS:
-        places = PRIORITY[len(REGIONS):] if topic in PRIMARY else PRIORITY[1:]
-        base.extend(f'{region} {topic}' for region in places)
+    first = terms(PRIMARY) + [f'{FIRST} {topic}' for topic in RELATED]
+    common = [f'{area} {topic}' for topic in TOPICS for area in PRIORITY]
+    base = list(dict.fromkeys(first + common))
     # 31日の月にも毎日80語を比較できる。余裕がある日は相談前の条件を深掘りする。
     base.extend(terms(['AI 導入 費用', 'AI 無料相談']))
     base.extend(f'{region} {topic}' for topic in ('AI 社内研修', 'AI 業務自動化 会社') for region in PRIORITY)
@@ -172,18 +170,17 @@ def collect(path, day, state, key, zone, fetch, *, extend=False):
             left = min(left, prior['left'])
         requests = plan(day, left + (current['used'] if extend else 0))
         if extend:
-            # 同日の送信分も今日の配分に含める。足りない分だけが新規の対象。
-            already = current.get('sent', [])
-            requests = [(term, city) for term, city in requests if [term, city] not in already
-                        and last.get(city, {}).get(term, {}).get('day') != current['day']]
+            # 予定を変更した日も、予定から外れた条件と再確認が共に日次枠を消費する。
+            slots = max(0, len(requests) - current['used'])
+            sent = {tuple(item) for item in current.get('sent', [])}
+            requests = [(term, city) for term, city in requests if (term, city) not in sent
+                        and last.get(city, {}).get(term, {}).get('day') != current['day']][:slots]
             if not requests:
                 current['status'] = 'partial' if current.get('unconfirmed') else 'ok'
                 return
         # 検索会社側の反映待ちでも同じ無料枠を翌日に再利用しない。
         state['budget'] = {'month': day.strftime('%Y-%m'), 'left': left}
         streak = 0
-        # 補修分も消費に含む。同日の送信台帳と再確認の双方を差し引く。
-        requests = requests[:max(0, len(schedule()) * len(LOCATIONS) - current['used'])]
         current.update(cap=cap, left=left, quota=current['used'] + len(requests))
         for term, city in requests:
             if current['used']:
