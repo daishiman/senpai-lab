@@ -127,8 +127,14 @@ test('県名と市名の当日の取得状況を分け、前日・追加枠を�
     {...sample,term:daily[1],city:'明石'}, {...sample,term:daily[1],city:'東京',day:'2026-12-30'},
     {...sample,term:daily[4],city:'東京'}, {...sample,term:'明石 AI 追加',city:'東京'}
   ];
-  const report={day,daily,cities:['明石','東京'],related:['明石 AI 追加'],rows};
+  const issues=[
+    {term:daily[4],city:'明石',day,reason:'空応答'},
+    {term:daily[4],city:'明石',day,reason:'空応答'},
+    {term:daily[0],city:'東京',day,reason:'取得済み'},
+    {term:daily[3],city:'明石',day:'2026-12-30',reason:'前日'}
+  ];
+  const report={day,daily,cities:['明石','東京'],related:['明石 AI 追加'],rows,issues};
   const text=rankProgress({organic_check:report}).body.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
   assert.match(text,/「兵庫」は県名を入れた検索語/);
-  assert.match(text,/県名・市名ごとの確認状況[^]*明石市 3 1 1 1[^]*兵庫県 1 0 1 0[^]*伊丹市 1 0 0 1/);
+  assert.match(text,/県名・市名ごとの確認状況[^]*明石市 3 1 1 1 0 3[^]*兵庫県 1 0 1 0 1 0[^]*伊丹市 1 0 0 1 0 2/);
 });
