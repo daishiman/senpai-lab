@@ -157,15 +157,20 @@ function manualComparison(prompts, saved) {
     ${dataTable(['AI',...places,'最終確認日'], rows, { text:[...areaColumns,places.length + 1], stacked:true, caption:'手動で確認した公式サイトの引用数と判定可能な回答数' })}`;
 }
 
-export function regionalAnswers(report, params, checks) {
-  if (!report?.prompts?.length) return null;
-  const { prompts, comparison, other, archive_end } = report;
+export function latestChecks(prompts, checks) {
   const saved = new Map(prompts.map(row => [row.id, {}]));
   for (const item of checks ?? []) {
     if (providers.has(item.provider) && outcomes.has(item.outcome) && saved.has(item.prompt_id)) {
-      saved.get(item.prompt_id)[item.provider] = item;
+      const byAI = saved.get(item.prompt_id);
+      if (!byAI[item.provider] || byAI[item.provider].checked_on < item.checked_on) byAI[item.provider] = item;
     }
   }
+  return saved;
+}
+
+export function regionalAnswers(report, params, checks, saved = latestChecks(report?.prompts ?? [], checks)) {
+  if (!report?.prompts?.length) return null;
+  const { prompts, comparison, other, archive_end } = report;
   const picked = prompts.find(row => row.id === params.get('ask'));
   const checking = checks == null ? '<p class="notice">手動記録を読み込めません。過去の観測だけを表示します。</p>'
     : picked ? entryForm(picked, saved.get(picked.id)) : '';
@@ -173,7 +178,7 @@ export function regionalAnswers(report, params, checks) {
   const sections = places.filter(place => prompts.some(row => row.region === place)).map(place => {
     const group = prompts.filter(row => row.region === place);
     const manual = group.flatMap(row => Object.values(saved.get(row.id)));
-    const known = group.filter(row => Object.keys(row.results).length);
+    const known = group.filter(row => Object.values(row.results).some(value => value.state !== 'unclear'));
     const cited = known.filter(row => Object.values(row.results).some(answer => answer.state === 'cited'));
     const count = outcome => manual.filter(row => row.outcome === outcome).length;
     const confirmed = manual.length - count('unclear');

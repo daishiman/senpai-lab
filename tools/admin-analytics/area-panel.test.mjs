@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { priorityRegions, areaPanel } from './area-panel.mjs';
+import { latestChecks } from './regional-discovery.mjs';
+import { places } from './hyogo-areas.mjs';
+import { snapshotV2 } from './fixture.mjs';
+import { adminDashboard, document as renderPage } from './dashboard.mjs';
+
+const day='2026-12-31';
+const themes=['AI 業務改善','AI 業務自動化','競合AI','生成AI 研修 企業','AI 相談','AI 自動化','AI 業務効率化','AI 事務 自動化','AI 業務効率化 支援','AI 導入支援'];
+const daily=places.flatMap(region=>themes.map(topic=>region+' '+topic));
+const cities=['明石','東京'];
+const report={day,daily,cities,issues:[],rows:[]};
+const prompts=places.flatMap(region=>themes.map((topic,i)=>({
+  id:region+'-'+i,region,topic,path:'/',question:'どう進める？',results:{'grok-web':{state:'cited',date:'2026-12-24',slot:7}}
+})));
+const check=(n,outcome,checked_on=day,provider='gemini-web')=>({prompt_id:'兵庫-'+n,outcome,provider,checked_on});
+const params=new URLSearchParams({area:'兵庫'});
+const ai=(checks, rows=prompts)=>({prompts:rows,saved:latestChecks(rows,checks),ready:checks!=null});
+const words=s=>s.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+
+test('検索とAI引用の同じ8地域・80テーマを表示し、閲覧地域を引き継ぐ',()=>{
+  assert.equal(areaPanel(undefined,params),'');
+  assert.equal(areaPanel(report,params,ai([] ,[])),'');
+  assert.equal(priorityRegions(report).length,8);
+  for (const area of places) {
+    const input=new URLSearchParams({area});
+    const search=areaPanel(report,input);
+    const answers=areaPanel(report,input,ai([]));
+    for (const page of [search,answers]){
+      assert.equal(page.match(/<tr><th scope="row">/g).length,10);
+      assert.equal(page.match(/aria-current="true"/g).length,1);
+      assert.match(page,/class="area-topics" open/);
+      assert.ok(page.includes('area='+encodeURIComponent(area)+'#area-focus" aria-current="true"'));
+      assert.ok(themes.every(word=>page.includes('>'+word+'<')));
+    }
+    assert.ok(search.includes('?view=aio&amp;area='+encodeURIComponent(area)));
+    assert.ok(answers.includes('?view=search&amp;area='+encodeURIComponent(area)));
+    assert.ok(answers.includes('ask='+encodeURIComponent(area+'-0')+'#ai-check'));
+    assert.match(answers,/手動の判定はまだ|未判定です/);
+  }
+});
+
+test('応答保留、過去の順位、実際の取得深度、未確認を混同しない',()=>{
+  const term=daily[0];
+  const row={term,day,city:'明石',position:2};
+  const issues=[{term,day,city:'東京'},{term,day,city:'明石'},{term:daily[5],day:'2026-12-11',city:'明石'}];
+  const live={...report,rows:[row,{...row,city:'東京',day:'2026-12-30',position:1},
+    {...row,term:daily[1],position:null,depth:7},{...row,term:daily[2],position:null,depth:0}],issues};
+  const html=areaPanel(live,new URLSearchParams());
+  assert.match(html,/明石市<\/strong><span>3 \/ 20/);
+  assert.match(words(html),/AI 業務改善 2位 判定保留/);
+  assert.match(words(html),/上位7件に掲載なし/);
+  assert.match(words(html),/自然検索の結果なし/);
+  assert.doesNotMatch(html,/1位|\bundefined\b/);
+  assert.match(html,/判定保留 1件[^]*未確認 16件/);
+  assert.doesNotMatch(html,/class="area-topics" open/);
+});
+
+test('手動の最新回答だけで引用を判定し、読込失敗と未記録と判定保留を分ける',()=>{
+  const manual=[check(0,'cited'),check(0,'absent','2026-12-28'),check(0,'cited',day,'claude-web'),
+    check(1,'linked'),check(2,'named'),check(3,'absent'),check(4,'unclear'),check(4,'<img>'),check(4,'cited',day,'unknown')];
+  const html=areaPanel(report,params,ai(manual));
+  assert.match(html,/兵庫県<\/strong><span>4 \/ 10/);
+  assert.match(html,/引用あり 1テーマ[^]*引用なし 3テーマ/);
+  assert.match(html,/Gemini、Claudeで引用/);
+  assert.match(html,/公式リンクのみ[^]*社名のみ[^]*掲載なし[^]*判定保留[^]*未記録/);
+  assert.doesNotMatch(html,/Grok|<img>/);
+  const offline=areaPanel(report,params,ai(null));
+  assert.match(offline,/手動記録を読み込めません/);
+  assert.doesNotMatch(offline,/記録する|引用なし|0 \/ 10/);
+  const picked=areaPanel(report,new URLSearchParams({ask:'兵庫-0',area:'明石'}),ai(manual));
+  assert.match(picked,/兵庫県の検索順位/);
+});
+
+test('不正な地域名を反射せず、欠けたテーマと集計時の文字を安全に表示する',()=>{
+  const html=areaPanel({...report,daily:['明石 AI <script>']},new URLSearchParams({area:'<img>'}),ai([]));
+  assert.doesNotMatch(html,/<img>|<script>/);
+  assert.match(html,/質問未登録/);
+  assert.match(html,/AI &lt;script&gt;/);
+  assert.equal(areaPanel({...report,cities:[]},params),'');
+});
+
+test('両画面の初期要約から中身に進め、他の画面には出さない',()=>{
+  const sample=structuredClone(snapshotV2);
+  sample.scopes.queries.organic_check={...report,backend:'brightdata',status:'partial',related:[],message:'応答の一部を保留'};
+  sample.regional_ai={prompts,archive_end:'2026-12-26',other:[]};
+  for(const view of ['search','aio','overview']){
+    const body=adminDashboard(sample,new URLSearchParams({view,area:'兵庫'}),null,'',null,null,false,null,null,{aiChecks:[]});
+    if(view==='overview')assert.ok(!body.includes('id="area-focus"'));
+    else {
+      assert.match(body,/id="area-focus"[^]*兵庫県[^]*重点10テーマ[^]*class="page-group"/);
+      assert.match(renderPage('画面',body,true),/\.area-topics table/);
+    }
+  }
+});
