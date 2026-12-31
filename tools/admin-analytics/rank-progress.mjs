@@ -39,18 +39,22 @@ function coverage(report) {
   if (!report.day || !report.daily?.length || report.cities?.length !== 2) return '';
   // 昨日の順位、エラー、現行の予定から外れた語を「本日確認済み」に数えない。
   const current = new Set(report.rows.filter(row => row.day === report.day).map(row => row.term + ' ' + row.city));
+  const pending = new Set((report.issues ?? []).filter(x => x.day === report.day).map(x => x.term + ' ' + x.city));
   const rows = regions.map(name => {
     const terms = report.daily.filter(term => term.startsWith(name.slice(0,-1) + ' '));
-    let full = 0, partial = 0;
+    let full = 0, partial = 0, held = 0;
     for (const term of terms) {
-      const hits = report.cities.filter(city => current.has(term + ' ' + city)).length;
+      const ids = report.cities.map(city => term + ' ' + city);
+      const hits = ids.filter(key => current.has(key)).length;
+      held += ids.filter(key => !current.has(key) && pending.has(key)).length;
       if (hits === report.cities.length) full++;
       else if (hits) partial++;
     }
-    return [name,number(terms.length),number(full),number(partial),number(terms.length - full - partial)];
+    const open = terms.length * report.cities.length - 2 * full - partial - held;
+    return [name, ...[terms.length, full, partial, terms.length - full - partial, held, open].map(number)];
   });
-  return '<h4>県名・市名ごとの確認状況</h4><p>「兵庫」は県名を入れた検索語です。「兵庫 AI 業務効率化」などを明石と東京の2地点で調べます。追加枠と前日の順位は集計から除きます。</p>' +
-    dataTable(['検索語の地域','対象語','両地点で確認','1地点のみ','両地点とも未確認'],rows,
+  return '<h4>県名・市名ごとの確認状況</h4><p>「兵庫」は県名を入れた検索語です。「兵庫 AI 業務効率化」など、同じ10テーマを明石と東京の2地点で調べます。保留と未確認は地点ごとに数えます。追加枠と前日の順位は除きます。</p>' +
+    dataTable(['検索語の地域','対象語','両地点で確認','1地点のみ','両地点とも未確認','判定保留（地点）','未送信・応答待ち（地点）'],rows,
       {caption:'兵庫県と重点7市の当日分の取得状況',stacked:true});
 }
 
@@ -105,7 +109,7 @@ export function rankProgress(scope) {
   const quote = Number.isInteger(report.left)
     ? `<p>本日の送信予定 ${number(report.quota)}回　共有無料枠の残り（見込み）${number(report.left)} / ${number(report.cap)}回${report.renewal ? '　次回更新日 ' + escape(report.renewal) : ''}</p>` : '';
   const plan = report.cities
-    ? `<p>毎朝7時（日本時間）に、明石と東京のスマホでそれぞれ検索します。検索語に入れるのは${county}と${cities.join('、')}です。${focus}を優先し、1語につき2地点で計2回送信します。共有の無料枠から8回分を残し、残日数に合わせて1日最大200回まで調べます。</p>` : '';
+    ? `<p>毎朝7時（日本時間）に、明石と東京のスマホでそれぞれ検索します。中断時は12時30分・15時30分・18時30分・21時30分に未送信分を再確認します。検索語に入れるのは${county}と${cities.join('、')}です。${focus}を優先し、1語につき2地点で計2回送信します。共有の無料枠から8回分を残し、残日数に合わせて1日最大200回まで調べます。</p>` : '';
   const usage = Number.isInteger(report.used)
     ? `<p>送信済み ${number(report.used)}回${report.rechecks ? '（うち再確認 ' + number(report.rechecks) + '回）' : ''}　判定できた条件 ${number(report.checked)}件　順位の判定保留 ${number(report.unconfirmed ?? (report.used - report.checked))}件　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
   const details = report.rows.map(detail).join('');

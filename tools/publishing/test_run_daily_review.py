@@ -69,6 +69,15 @@ class RunDailyReviewTest(unittest.TestCase):
         self.main(15, 30, DAY.replace(day=26))
         self.assertEqual(self.calls, ['prepare', 'evaluate-13', 'recover'])
 
+    def test_resumes_pending_api_batch_after_completed_review_and_syncs_only_on_progress(self):
+        self.evaluated({'status':'done'})
+        with patch.object(daily, 'resume_if_due', side_effect=[True, False]) as retry, patch.object(daily,'sync_dashboard') as sync:
+            self.assertEqual(self.main(12,30),0)
+            self.assertEqual(self.main(15,30),0)
+            self.assertEqual(retry.call_count,2)
+            sync.assert_called_once()
+            self.assertEqual(sync.call_args.args[1], self.history)
+
     def test_publication_checks_wait_outside_the_lock(self):
         self.main(7, 30)
         self.assertEqual([self.held[name][0] for name in REVIEW], [True, True, False])

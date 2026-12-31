@@ -362,6 +362,77 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(self.daily(fetch=lambda route,*a:no_recharge() if route==rank.BILLING else account(11))['status'],'limit')
         self.assertFalse(self.sent)
 
+    def test_unfinished_request_is_reserved_across_a_crash_and_restart(self):
+        def interrupted(route,key,body=None):
+            response = self.send(route,key,body)
+            if route == rank.SEARCH:
+                raise KeyboardInterrupt()
+            return response
+        with self.assertRaises(KeyboardInterrupt):
+            self.daily(fetch=interrupted)
+        self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),fetch=self.send))
+        data = rank.summary(self.history)
+        self.assertEqual((len(self.sent),len(set(self.sent)),data['unconfirmed']),(164,164,1))
+
+    def test_recovery_slots_resume_frozen_plan_at_most_once(self):
+        waits=[]
+        def unavailable(route, key, body=None):
+            data = self.send(route, key, body)
+            if route == rank.SEARCH:
+                raise TimeoutError()
+            return data
+        def recover(now,fetch=unavailable):
+            return rank.resume_if_due(self.history,self.private,rank.ORIGIN,now,fetch=fetch,wait=waits.append)
+        self.assertFalse(recover(NOW.replace(hour=12,minute=30)))
+        self.daily(fetch=unavailable)
+        self.assertFalse(recover(NOW.replace(hour=12,minute=29)))
+        self.assertFalse(recover(NOW+timedelta(days=1,hours=6)))
+        self.assertTrue(recover(NOW.replace(hour=12,minute=30)))
+        self.assertFalse(recover(NOW.replace(hour=13)))
+        self.assertEqual(len(self.sent),12)
+        self.assertTrue(recover(NOW.replace(hour=15,minute=30),self.send))
+        self.assertEqual((len(self.sent),len(set(self.sent))),(164,164))
+        report=rank.summary(self.history)
+        self.assertEqual((report['checked'],report['unconfirmed']), (152,12))
+        self.assertIn('日中の再開は2回',report['message'])
+        self.assertFalse(recover(NOW.replace(hour=21,minute=30)))
+
+    def test_display_legacy_day_with_its_original_terms_until_next_collection(self):
+        self.daily()
+        raw=json.loads(self.path.read_text())
+        current=raw['current']
+        del current['plan']
+        current['sent'] = [[q.replace(' AI 自動化',' 業務自動化'),c] for q,c in current['sent']]
+        rank.store_json(self.path,raw)
+        self.assertIn('明石 業務自動化',rank.summary(self.history)['daily'])
+        result=self.daily(NOW+timedelta(days=1))
+        self.assertIn('明石 AI 自動化',result['daily'])
+        self.assertNotIn('明石 業務自動化',result['daily'])
+
+    def test_all_eight_area_names_have_the_same_ten_topics_and_two_mobile_locations(self):
+        areas = {'明石','神戸','姫路','尼崎','西宮','加古川','伊丹','兵庫'}
+        self.assertEqual(set(rank.PRIORITY),areas)
+        self.assertEqual(len(set(rank.TOPICS)),10)
+        self.assertTrue(all('AI' in q for q in rank.schedule()))
+        self.assertEqual(set(rank.schedule()[:80]), {f'{area} {topic}' for area in areas for topic in rank.TOPICS})
+        self.assertEqual(len(set(rank.schedule())),100)
+        self.daily()
+        for term, where in self.sent[:160]:
+            self.assertIn(term.split(' ')[0],areas)
+            self.assertIn(where,rank.LOCATIONS.values())
+        self.assertEqual(len(set(self.sent[:160])),160)
+
+    def test_gaps_keep_both_locations_together_without_dislodging_akashi_and_hyogo(self):
+        requests = rank.plan(NOW.date(),5000)
+        remaining=requests[40:160]
+        last={place:{q:{'day':'2026-12-31'} for q,_ in remaining} for place in rank.LOCATIONS}
+        missing=remaining[-1]
+        del last[missing[1]][missing[0]]
+        ordered = rank.prioritize_gaps(requests, last)
+        self.assertEqual((ordered[:40],ordered[160:]),(requests[:40],requests[160:]))
+        self.assertEqual(ordered[40:42],requests[158:160])
+        self.assertEqual(set(ordered),set(requests))
+
     def test_months_use_the_same_core_on_both_devices(self):
         self.assertEqual(len(set(rank.TOPICS)),len(rank.TOPICS))
         self.assertEqual(len(rank.terms(rank.PRIMARY)),8)
@@ -376,8 +447,8 @@ class BrightDataTest(unittest.TestCase):
                 self.assertEqual(set(plan[:40]), {(t,c) for t in rank.terms(rank.TOPICS) for c in rank.LOCATIONS})
                 self.assertTrue(set(rank.PRIORITY) <= {t.split(' ')[0] for t,c in plan})
                 self.assertTrue(all(t.split(' ')[0] in rank.PRIORITY for t,c in plan))
-                self.assertTrue(all(('AI' in t or t.endswith(' 業務自動化')) and '議事録' not in t and 'ChatGPT' not in t for t,c in plan))
-                self.assertTrue({'兵庫 競合AI','明石 業務自動化','尼崎 AI 業務改善','西宮 AI 導入支援'} <= {t for t,c in plan})
+                self.assertTrue(all('AI' in t and '議事録' not in t and 'ChatGPT' not in t for t,c in plan))
+                self.assertTrue({'兵庫 競合AI','明石 AI 自動化','尼崎 AI 業務改善','西宮 AI 導入支援'} <= {t for t,c in plan})
                 self.assertTrue(all(plan[i][0]==plan[i+1][0] for i in range(0,len(plan),2)))
                 self.assertEqual({t for t,c in plan[:160]}, {r+' '+t for r in rank.PRIORITY for t in rank.TOPICS})
                 self.assertTrue({'明石 '+t for t in rank.TOPICS} <= {t for t,c in plan[:28]})

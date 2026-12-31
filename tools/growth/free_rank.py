@@ -36,7 +36,7 @@ REGIONS = (FIRST, PREFECTURE_KEY)
 PRIMARY = ('AI 業務効率化', 'AI 業務自動化', 'AI 業務改善', 'AI 事務 自動化')
 # 総務省「令和6年経済センサス‐基礎調査」常用雇用者50〜99人の会社の事業所数上位7市。
 # 既存の明石・兵庫を先に実行。検索語中の市名はLOCATIONS（スマホの検索地点）とは別。
-RELATED = ('AI 導入支援', 'AI 業務効率化 支援', '競合AI', '生成AI 研修 企業', '業務自動化', 'AI 相談')
+RELATED = ('AI 導入支援', 'AI 業務効率化 支援', '競合AI', '生成AI 研修 企業', 'AI 自動化', 'AI 相談')
 TOPICS = PRIMARY + RELATED
 COST = len(REGIONS) * len(LOCATIONS)
 MESSAGES = {
@@ -107,6 +107,16 @@ def plan(day, left):
     return [(term, city) for term in schedule()[:groups * len(REGIONS)] for city in LOCATIONS]
 
 
+def prioritize_gaps(requests, last):
+    # 先頭の明石・兵庫20語は固定。他の6市は両地点がそろわなかった条件から回す。
+    # 午前の遅延が毎日同じ市・語に偏らないよう、同順位は従来の順序を使う。
+    start = len(REGIONS) * len(TOPICS) * len(LOCATIONS)
+    end = len(PRIORITY) * len(TOPICS) * len(LOCATIONS)
+    def oldest(item):
+        return min(last.get(city, {}).get(item[0], {}).get('day', '') for city in LOCATIONS)
+    return requests[:start] + sorted(requests[start:end], key=oldest) + requests[end:]
+
+
 def payload(term, city, zone):
     query = urlencode({'q': term, 'hl': 'ja', 'gl': 'jp', 'uule': LOCATIONS[city], 'brd_mobile': 1})
     return {'zone': zone, 'url': 'https://www.google.com/search?' + query,
@@ -175,6 +185,12 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
         if prior.get('month') == day.strftime('%Y-%m'):
             left = min(left, prior['left'])
         requests = plan(day, left + (current['used'] if extend else 0))
+        if not extend:
+            requests = prioritize_gaps(requests, last)
+            current['plan'] = requests
+        elif paused and current.get('plan'):
+            # 当日の再開は、取得後の順位やプログラム更新で順番が変わっても朝の予定を守る。
+            requests = [tuple(pair) for pair in current['plan'][:len(requests)]]
         if extend:
             # 予定を変更した日も、予定から外れた条件と再確認が共に日次枠を消費する。
             slots = max(0, len(requests) - current['used'])
@@ -262,7 +278,14 @@ def check(key, zone):
         raise ValueError('APIキーとゾーン名を確認してください')
 
 
-def refresh(history, private, origin, now, *, fetch=request_json, extend=False, wait=sleep):
+def ready_to_resume(current, day):
+    # 初回の送信直後にプロセスが終わった場合も、予約済みの条件は再送しない。
+    return (current.get('day') == day.isoformat() and current.get('provider') == 'brightdata'
+            and current.get('status') == 'paused' and current.get('can_resume', True) is True
+            and 0 < len(current['sent']) + len(current.get('repairs', [])) == current['used'] < current['quota'])
+
+
+def refresh(history, private, origin, now, *, fetch=request_json, extend=False, wait=sleep, slot=None):
     """日次の収集ロック内で呼ぶ。同日の未送信分は明示した場合だけ補う。"""
     if origin != ORIGIN:
         return
@@ -276,11 +299,14 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
             state = json.loads(path.read_text()) if path.exists() else {'last': {}}
             current = state.get('current', {})
             if extend:
-                if (current.get('day') != day.isoformat() or current.get('provider') != 'brightdata'
-                        or current['used'] >= len(schedule()) * len(LOCATIONS)
-                        or not ((current['status'] == 'ok' and current['checked'] and current['checked'] == current.get('quota'))
-                                or (current['status'] == 'paused' and current.get('can_resume') is True
-                                    and len(current['sent']) + len(current.get('repairs', [])) == current['used'] < current['quota']))):
+                paused = ready_to_resume(current, day)
+                if slot is not None and (not paused or current.get('retry_slot', -1) >= slot):
+                    return
+                if not paused and not (
+                        current.get('day') == day.isoformat() and current.get('provider') == 'brightdata'
+                        and current['status'] == 'ok' and current['checked'] and current['checked'] == current.get('quota')):
+                    return
+                if current['used'] >= len(schedule()) * len(LOCATIONS):
                     return
             elif current.get('day', '') >= day.isoformat() and current.get('status') != 'unset':
                 return
@@ -302,13 +328,27 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
                 state['current'] = {'day': day.isoformat(), 'status': 'blocked'}
                 store_json(path, state)
                 return
+            if slot is not None:
+                current['retry_slot'] = slot
+                current['resumes'] = current.get('resumes', 0) + 1
             collect(path, day, state, key, zone, fetch, extend=extend, wait=wait)
+            return True
     except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, HTTPException):
         print('順位APIの確認を停止しました。無料枠・接続・保存記録を確認してください。')
 
 
 # 定期実行と当日の補完で待機・停止の規則を共用する。
 morning = refresh
+
+
+def resume_if_due(history, private, origin, now, *, fetch=request_json, wait=sleep):
+    # 午後の予備回に一度ずつ。日次の実行中・完了済み・設定不良には送信しない。
+    from operating_schedule import RETRY_TIMES
+    local = now.astimezone(JAPAN)
+    slot = max((hour for hour, minute in RETRY_TIMES if (hour,minute) <= (local.hour,local.minute)), default=None)
+    if slot is None or not (Path(history) / 'organic-ranks' / 'latest.json').is_file():
+        return False
+    return bool(refresh(history, private, origin, now, extend=True, fetch=fetch, wait=wait, slot=slot))
 
 
 def in_progress(path):
@@ -348,11 +388,22 @@ def summary(history):
                              'page': hits[pos-1]['page'] if pos else '', 'results': hits, 'samples': samples})
         if today['status'] == 'paused' and not today.get('can_resume') and in_progress(path):
             today['status'] = 'running'
+        # 当日の実績は計測を始めたときの語で比較する。旧記録では同名の業務自動化を保持。
+        if today.get('plan') and len(today['plan']) >= daily * len(LOCATIONS):
+            terms_today = list(dict.fromkeys(term for term, _ in today['plan']))
+            plan['daily'] = terms_today[:daily]
+            plan['related'] = terms_today[daily:] + [t for t in plan['related'] if t not in terms_today]
+        elif 'plan' not in today and any(q == FIRST + ' 業務自動化' for q,_ in today.get('sent', [])):
+            plan['daily'] = [t.removesuffix(' AI 自動化')+' 業務自動化' if t.endswith(' AI 自動化') else t for t in plan['daily']]
         message = MESSAGES[today['status']]
         if today.get('waits') and today.get('wait_seconds'):
             message += f" 応答不良の後に{today['waits']}回、計{today['wait_seconds']}秒待ちました。"
+        if today.get('resumes'):
+            message += f" 日中の再開は{today['resumes']}回です。"
         if today.get('can_resume'):
-            message += ' 直近3回の応答を判定できず、未送信分を残して停止しました。'
+            message += ' 直近3回の応答を判定できませんでした。'
+        if today['status'] == 'paused' and today.get('used',0) < today.get('quota',0):
+            message += ' 当日の予備時刻に未送信分を確認します。'
         return {**plan, **notes.report(state), **{k: today[k] for k in ('day', 'status', 'cap', 'left', 'used', 'checked', 'quota', 'unconfirmed', 'can_resume') if k in today},
                 'message': message, 'rows': rows}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):

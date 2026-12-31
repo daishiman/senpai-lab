@@ -18,7 +18,8 @@ from open_items import DONE, notify_owner
 from operating_schedule import RETRY_TIMES, cycle_folder, lock_wait_seconds, due_review_hours
 from owner_interview import list_requests
 from run import acquire, revision
-from search_cycle import refresh_progress
+from search_cycle import refresh_progress, sync_dashboard
+from free_rank import resume_if_due
 
 HISTORY = ROOT / 'knowledge/local'
 ORIGIN = 'https://senpai-lab.com'
@@ -86,6 +87,10 @@ def main():
     # CI・本番の待ちは排他の外で行い、ほかの処理を妨げない。
     codes.append(run([*PUBLISHER, '--recover-only']))
     try:
+        # 公開や審査の完了状態と、順位取得の未送信分は別々に扱う。
+        with acquire(PRIVATE, 0):
+            if resume_if_due(HISTORY, PRIVATE, ORIGIN, datetime.now(JST)):
+                sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
         record_progress(0)
     except BlockingIOError:
         print('ほかの集計が動いているため、未完了の台帳は続く処理が更新します。', flush=True)
