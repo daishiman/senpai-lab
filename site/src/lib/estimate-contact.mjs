@@ -1,4 +1,4 @@
-import { duration, assumption, taskName, concernName } from './estimate-review.mjs'
+import { formatRuns, duration, assumption, taskName, concernName } from './estimate-review.mjs'
 import intake from '../data/estimate-contact.json' with {type:'json'}
 
 // 事前入力は公開フォームの回答用IDを使う。編集用の質問IDは別なので混用しない。
@@ -24,7 +24,7 @@ export function handoff(base, data, sum, includeCost = false) {
     '改善したい流れ：' + labels.join(' → '),
     flow.focus ? '特に手間がかかる工程：' + flow.focus + '．' + labels[flow.focus-1] : '',
     flow.concern ? '困っていること：' + concernName(flow) : '',
-    '月' + format(flow.count) + '回',
+    '月' + formatRuns(flow.count) + '回',
     assumption(flow.method) + '：月' + duration(sum.minutes) + (sum.minutes>0 ? '短縮' : sum.minutes<0 ? '増加' : 'の差'),
     includeCost ? '月額（AI利用料＋支援料）' + format(sum.threshold.cost) + '円。時間の変化を時給換算した月の差額は' + format(Math.round(sum.threshold.balance)) + '円。' : '',
     includeCost && sum.effect ? '初期費用' + format(data.options.setup) + '円。準備2か月を含む半年の差額は' + format(Math.round(sum.effect.diff)) + '円。' : '',

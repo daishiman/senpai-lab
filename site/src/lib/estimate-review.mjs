@@ -1,6 +1,7 @@
-import { tasks, concerns, flows, quoteExamples } from './ai-estimate.mjs'
+import { frequencyFromTotal, tasks, concerns, flows, quoteExamples } from './ai-estimate.mjs'
 
 const format = n => n.toLocaleString('ja-JP', {maximumFractionDigits:2})
+export const formatRuns = n => n.toLocaleString('ja-JP', {maximumFractionDigits:4})
 const yen = n => format(n) + '円'
 
 // 表示だけ分単位に丸め、金額の計算は元の分数で行う。
@@ -67,8 +68,10 @@ export function inputReview(input) {
   const notes = [
     ['計算のもと', assumption(method)],
     ['作業する人数と稼働日数', format(people)+'人・月'+format(days)+'日'],
-    ['チーム全体の月間件数', format(count)+'件'],
-    ...(flow?.basis ? [['入力した回数',flow.basis==='day' ? '1人1日'+format(count/(people*days))+'回' : '全員で月'+format(count)+'回']] : []),
+    ['チーム全体の月間件数', formatRuns(count)+'件'],
+    ...(flow?.basis ? [['入力した回数',flow.basis==='interval'
+      ? '1人が'+format(frequencyFromTotal('interval',count,people,days))+'稼働日に1回'
+      : flow.basis==='day' ? '1人1日'+formatRuns(count/(people*days))+'回' : '全員で月'+format(count)+'回']] : []),
     ['時給の目安', yen(wage)],
     ['AI利用料', yen(price)+' × '+format(seats)+'人／月'],
     ['月の支援料', yen(flow?.fee ?? options?.fee ?? 0)],

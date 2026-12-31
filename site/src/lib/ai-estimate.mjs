@@ -100,15 +100,26 @@ const exact = (value, keys) => value !== null && typeof value === 'object' && !A
 const integer = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max
 const amount = n => integer(n, 0, 100000000)
 
-// 小数の日数でも1人1日あたりの回数は整数。月の回数は平均値なので小数を許す。
+// 1人1日の平均は小数4桁、旧版の稼働日数は小数2桁まで。月平均を整数に丸めない。
 export function monthlyRuns(perDay, people, days) {
-  return perDay * people * Math.round(days * 100) / 100
+  return Number((perDay * people * days).toFixed(6))
 }
 
-function validVolume(count, flow, people, days) {
-  if (flow?.basis !== 'day') return integer(count, 1, 10000000)
-  const runs = Math.round(count / (people * days))
-  return integer(runs, 1, 10000000) && count <= 10000000 && count === monthlyRuns(runs, people, days)
+export function volumeFor(basis, count, people, days) {
+  if (basis === 'day') return monthlyRuns(count, people, days)
+  if (basis === 'interval') return people * days / count
+  return count
+}
+
+// 保存するのは全員の月間回数。単位を戻せるときだけ入力値を復元する。
+export function frequencyFromTotal(basis, total, people, days) {
+  if (typeof total !== 'number' || !(total > 0 && total <= 10000000)) return null
+  if (basis === 'month') return Number.isInteger(total) ? total : null
+  if (basis !== 'day' && basis !== 'interval') return null
+  const personDays = people * days
+  const value = basis === 'interval' ? Math.round(personDays / total) : Number((total / personDays).toFixed(4))
+  if (basis === 'interval' && !integer(value, 1, 365)) return null
+  return value > 0 && volumeFor(basis, value, people, days) === total ? value : null
 }
 
 export function timeLimit(people, days, oldMinutes, newMinutes) {
@@ -132,7 +143,7 @@ export function workloadIssue(data) {
   if (!error) return null
   const daily = flow.basis==='day'
   const each = perJob[error.field]
-  const maximum = Math.floor((daily ? 1440 : cap)/each)
+  const maximum = daily ? Math.floor(1440 * 10000 / each) / 10000 : Math.floor(cap / each)
   return { ...error, limit:'time', each, max:maximum, daily }
 }
 
@@ -148,11 +159,11 @@ export function estimate(input) {
   const flowKeys = ['fee','count','focus','concern','method']
   if (flow && Object.hasOwn(flow,'basis')) {
     flowKeys.push('basis')
-    if (!['day','month'].includes(flow.basis)) return null
+    if (typeof flow.basis !== 'string') return null
   }
   if (flow && (!allowDetail(flow, 'concern', flowKeys) || !exact(flow, flowKeys) ||
       !amount(flow.fee) || (options !== null && flow.fee !== options?.fee) ||
-      !validVolume(flow.count, flow, people, days) || !integer(flow.focus, 0, jobs.length) ||
+      frequencyFromTotal(flow.basis ?? 'month', flow.count, people, days) === null || !integer(flow.focus, 0, jobs.length) ||
       (flow.concern !== '' && !Object.hasOwn(concerns, flow.concern)) || typeof flow.concern !== 'string' ||
       !['25','50','75','manual','measured'].includes(flow.method))) return null
   if (options !== null && (!exact(options, ['percent','fee','tools','setup','months'])
@@ -184,8 +195,8 @@ export function estimate(input) {
   // 日報100件を4段階で処理するときも、分母は日報100件。各段階の作業時間は各々の発生件数で計算。
   if (flow) volume = flow.count
   if (timeLimit(people,days,oldMinutes,newMinutes)) return null
-  // 月の回数は小数2桁、1回の分数は0.25分刻み。誤差で損益の符号を変えない。
-  const minutes = Math.round((oldMinutes - newMinutes) * 10000) / 10000
+  // 小数の月間件数と15秒刻みの時間を掛けた後で浮動小数の誤差を除く。
+  const minutes = Number((oldMinutes - newMinutes).toFixed(8))
   const hours = minutes / 60
   const labor = hours * wage
   const monthlyAI = seats * price
@@ -209,9 +220,9 @@ export function estimate(input) {
 
 // 単位を円・分・回にそろえ、ちょうど一致する場合と1分単位で費用を超える場合を分ける。
 export function recovery(minutes, volume, wage, cost) {
-  const timeValue = Math.round(minutes * wage * 10000) / 10000
+  const timeValue = Number((minutes * wage).toFixed(8))
   const target = cost * 60
-  const perMinute = Math.round(volume * wage * 100) / 100
+  const perMinute = Number((volume * wage).toFixed(8))
   const firstPositive = (value, rate) => Math.floor(value / rate) + 1
   return {
     cost,
