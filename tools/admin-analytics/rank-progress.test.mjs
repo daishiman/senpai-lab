@@ -8,10 +8,11 @@ test('接続前には、全重点語を実行済みと数えない', () => {
   assert.equal(rankProgress(), null);
   const model = structuredClone(snapshotV2);
   model.scopes.queries.watch = [{ term:'明石 AI' }];
-  model.scopes.queries.organic_check = { status:'unset', message:'接続待ち', rows:[] };
+  model.scopes.queries.organic_check = { status:'unset', message:'接続待ち', rows:[],
+    daily:['明石 AI 業務効率化'], repeat:['兵庫 AI 業務改善'], extra:[], cities:['明石','東京'] };
   const html = adminDashboard(model,new URLSearchParams('view=search'));
   assert.match(html, /href="#organic-check"/);
-  assert.match(html, /id="organic-check"[^]*接続待ち[^]*未調査は1語/);
+  assert.match(html, /id="organic-check"[^]*接続待ち[^]*明石 AI 業務効率化[^]*未取得[^]*兵庫 AI 業務改善/);
   assert.doesNotMatch(html,/本日の取得/);
 });
 
@@ -26,4 +27,18 @@ test('自社と上位サイトをAPI条件・費用枠つきで分け、外部�
     assert.ok(body.includes(expected), expected);
   }
   assert.doesNotMatch(body, /<img src=x>/);
+});
+
+test('検索語と検索地点を分けて表示し、両地点の履歴が混ざらない', () => {
+  const term='兵庫 AI 業務自動化';
+  const latest={term,day:'2027-01-02',depth:10,position:3,results:[]};
+  const rows=[{...latest,city:'東京', samples:[{day:'2027-01-01',position:7},latest]},
+    {...latest,city:'明石',position:1}];
+  const report={daily:[],repeat:[term],extra:[],cities:['明石','東京'],rows};
+  const body=rankProgress({organic_check:report}).body;
+  assert.match(body,/明石からの検索[^]*東京からの検索[^]*兵庫 AI 業務自動化[^]*1位（2027-01-02）[^]*3位（2027-01-02）/);
+  assert.match(body,/東京・2027-01-02[^]*直近30回[^]*7位/);
+  assert.doesNotMatch(body,/明石・2027-01-02[^]*7位/);
+  assert.equal(rankProgress({organic_check:{}}), null);
+  assert.doesNotMatch(rankProgress({organic_check:{rows:[]}}).body,/未取得/);
 });

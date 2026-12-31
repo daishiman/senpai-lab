@@ -100,7 +100,7 @@ def _send(config_path, root, origin, now, analysis, configured, collection_faile
                 watch, answers = regional_report(history or root / 'knowledge/local', origin, scope)
                 snapshot['scopes'][source]['watch'] = watch
                 from free_rank import summary as rank_summary
-                snapshot['scopes'][source]['organic_check'] = rank_summary(history or root / 'knowledge/local', watch)
+                snapshot['scopes'][source]['organic_check'] = rank_summary(history or root / 'knowledge/local')
                 snapshot['regional_ai'] = {**answers, 'archive_end': SCREEN_SEARCH_STOP.date().isoformat()}
                 observed = {term for rows in scope['current'].values() for term in rows}
                 destinations = {}
