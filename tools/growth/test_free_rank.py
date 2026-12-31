@@ -1,32 +1,33 @@
-"""実際の検索を送らずに、利用枠と日次の記録を確認する。"""
+"""Bright Dataの公開形式を模した応答のみで、順位・送信先・課金防止を検証する。"""
 from datetime import date, datetime, timedelta
+import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import free_rank as rank
 
-DAY = date(2027, 1, 1)
 NOW = datetime(2027, 1, 1, 7, tzinfo=rank.JAPAN)
-FREE = dict(account_status='Active', plan_name='Free', plan_monthly_price=0, searches_per_month=250,
-            plan_searches_left=250, total_searches_left=250, extra_credits=0, this_month_usage=0,
-            this_hour_searches=0, account_rate_limit_per_hour=50, plan_renewal_date='2027-02-01')
-KEY = 'a'*64
-DOMAIN = rank.ORIGIN.split('//')[1]
+KEY = 'abcdefgh123456789012345678901234'
+ZONE = 'senpai_serp'
+DOMAIN = urlsplit(rank.ORIGIN).hostname
 
 
-def account(used=0, **changes):
-    return {**FREE, 'plan_searches_left':250-used, 'total_searches_left':250-used, 'this_month_usage':used, **changes}
+def account(left=5000, **changes):
+    return {'is_enabled': True, 'included_credits': 5000, 'used_credits': 5000-left, 'left_credits': left, **changes}
 
 
 def organic(host=DOMAIN):
-    return {'search_metadata':{'status':'Success'}, 'organic_results':[
-        {'position':1, 'link':'https://example.org/page?token=private', 'title':'試す'},
-        {'position':2, 'link':'https://'+host+'/services/#menu', 'title':'サービス'}]}
+    return {'organic': [
+        {'global_rank': 2, 'link': 'https://example.org/page?token=private', 'title': '試す'},
+        {'global_rank': 4, 'link': 'https://'+host+'/services/#menu', 'title': 'サービス'}]}
 
 
-class FreeRotationTest(unittest.TestCase):
+class BrightDataTest(unittest.TestCase):
     def setUp(self):
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -35,162 +36,155 @@ class FreeRotationTest(unittest.TestCase):
         self.keyfile = self.private/rank.KEY_NAME
         self.path = self.history/'organic-ranks/latest.json'
         self.sent = []
-        self.keyfile.write_text(KEY)
+        self.keyfile.write_text(json.dumps({'key':KEY,'zone':ZONE}))
         self.keyfile.chmod(0o600)
 
-    def send(self, route, secret, **params):
+    def send(self, route, secret, body=None):
         self.assertEqual(secret,KEY)
-        if route == 'account.json':
-            return account(len(self.sent))
-        self.assertEqual(route,'search.json')
-        self.assertEqual(params['device'],'mobile')
-        self.sent.append((params['q'],params['location']))
+        if route == rank.CREDITS:
+            return account(5000-len(self.sent))
+        self.assertEqual(route,rank.SEARCH)
+        self.assertEqual(body['zone'],ZONE)
+        self.assertEqual(body['data_format'],'parsed_light')
+        url=urlsplit(body['url'])
+        self.assertEqual((url.hostname,url.path),('www.google.com','/search'))
+        args=parse_qs(url.query)
+        self.assertEqual((args['brd_mobile'],args['hl'],args['gl']),(['1'],['ja'],['jp']))
+        self.sent.append((args['q'][0],args['uule'][0]))
         return organic()
 
     def daily(self, day=NOW, fetch=None):
         rank.refresh(self.history, self.private, rank.ORIGIN, day, fetch=fetch or self.send)
         return rank.summary(self.history)
 
-    def test_no_paid_addons_or_uncertain_account(self):
-        for change in [dict(account_status='Closed'),dict(plan_name='Starter'),dict(plan_monthly_price=1),
-                       dict(plan_renewal_date='2026-12-31'),dict(plan_renewal_date='2027-03-01'),
-                       dict(searches_per_month=251),dict(extra_credits=1),dict(plan_searches_left=20),
-                       dict(total_searches_left=900),dict(this_hour_searches=-1),dict(this_month_usage=False)]:
+    def test_credit_boundary(self):
+        for change in [dict(is_enabled=False),dict(included_credits=5500),dict(used_credits=True),
+                       dict(left_credits=-1),dict(included_credits=0),dict(used_credits=2)]:
             with self.subTest(change=change), self.assertRaises(ValueError):
-                rank.budget(account(**change),DAY)
-        self.assertEqual(rank.budget(account(249),DAY)['quota'],0)
-        self.assertEqual(rank.budget(account(this_hour_searches=48),DAY)['quota'],2)
-        self.assertEqual(rank.budget(account(),DAY.replace(day=31))['quota'],50)
-        self.assertEqual(rank.budget(account(240),DAY.replace(day=31))['quota'],9)
+                rank.credits(account(**change))
+        self.assertEqual(self.daily(fetch=lambda *a:account(11))['status'],'limit')
+        self.assertFalse(self.sent)
 
-    def test_whole_month_then_cross_renewal_repeats_only_focused_queries(self):
-        for days in range(37):
-            tick=NOW + timedelta(days=days)
-            def fake(route,secret,**params):
-                if route=='account.json' and tick.month==2:
-                    return account(len(self.sent)-249,plan_renewal_date='2027-03-01')
-                return self.send(route,secret,**params)
-            start = len(self.sent)
-            data=self.daily(tick,fake)
-            day = self.sent[start:]
-            self.assertEqual(len(set(day)),data['checked'])
-            self.assertEqual(day[:4], [(term, city) for term in rank.DAILY for city in rank.LOCATIONS.values()])
-            self.assertEqual([term.split()[0] for term, _ in day[:8:2]].count('明石'),2)
-            self.assertEqual({term.split()[-1] for term, _ in day[:8]}, {'業務効率化','業務自動化','業務改善'})
-            for i in range(0,8,2):
-                self.assertEqual(day[i][0], day[i+1][0])
-                self.assertEqual({city for _,city in day[i:i+2]}, {'Akashi,Hyogo,Japan','Tokyo,Tokyo,Japan'})
-            self.assertEqual(data['status'],'ok')
-            self.assertIn(data['checked'],[8,9])
-            self.assertEqual(self.daily(tick,fake),data)
-            if days==30:
-                self.assertEqual((len(self.sent),data['left']), (249,1))
-        self.assertEqual({term for term, _ in self.sent}, set(rank.TERMS))
-        self.assertEqual(self.sent[8],('明石 AI 事務 自動化','Akashi,Hyogo,Japan'))
-        self.assertEqual(len(data['rows']),2*len(rank.TERMS))
-        self.assertEqual(len(data['rows'][0]['samples']),30)
-        self.assertEqual(data['rows'][0]['samples'][0]['day'],'2027-01-08')
-        for term in rank.REPEAT:
-            self.assertIn(self.sent[:249].count((term,rank.LOCATIONS['東京'])),(15,16))
-        self.assertTrue(all(row['position']==2 and row['page']=='/services/' for row in data['rows']))
-        for private in [KEY, 'token=private', '#menu', 'search_metadata']:
-            self.assertNotIn(private,self.path.read_text())
+    def test_months_use_the_same_core_on_both_devices(self):
+        self.assertEqual(len(set(rank.TOPICS)),len(rank.TOPICS))
+        self.assertEqual(len(rank.terms(rank.PRIMARY)),8)
+        for start, days in [(2027,28),(2028,29),(2027,30),(2027,31)]:
+            left=5000
+            month = {28:2,29:2,30:4,31:1}[days]
+            for d in range(1,days+1):
+                plan = rank.plan(date(start,month,d),left)
+                self.assertEqual(len(plan),len(set(plan)))
+                self.assertEqual(plan[:16],[(t,c) for t in rank.terms(rank.PRIMARY) for c in ('明石','東京')])
+                self.assertTrue(all(t.startswith(('明石 ','兵庫 ')) for t,c in plan))
+                self.assertTrue(all(plan[i][0]==plan[i+1][0] for i in range(0,len(plan),2)))
+                left-=len(plan)
+            self.assertEqual(left,rank.RESERVE)
 
-    def test_same_term_by_location_and_legacy_akashi(self):
-        import json
+    def test_mobile_results_and_restart(self):
+        data=self.daily()
+        self.assertEqual(data['status'],'ok')
+        self.assertEqual(data['checked'],164)
+        self.assertEqual(data['left'],4836)
+        self.assertEqual(self.daily(),data)
+        self.assertEqual(len(self.sent),164)
+        self.assertEqual(self.sent[:2],[('明石 AI 業務効率化','Akashi,Hyogo,Japan'),
+                                        ('明石 AI 業務効率化','Tokyo,Tokyo,Japan')])
+        self.assertEqual(self.sent[2][0],'兵庫 AI 業務効率化')
+        self.assertTrue(all(r['position']==2 and r['page']=='/services/' for r in data['rows']))
+        for hidden in (KEY, ZONE, 'token=private', '#menu', 'global_rank'):
+            self.assertNotIn(hidden,self.path.read_text())
+        sample=self.daily(NOW+timedelta(days=1))['rows'][0]['samples']
+        self.assertEqual([x['day'] for x in sample],['2027-01-01','2027-01-02'])
+
+    def test_prior_history_is_not_assigned_to_tokyo(self):
         self.path.parent.mkdir(parents=True)
-        term = rank.DAILY[0]
-        old = {'day':'2026-12-31','links':rank.extract(organic())}
-        self.path.write_text(json.dumps({'last':{term:old, '神戸 AI':old},'current':{'status':'ok'}}))
-        rows=rank.summary(self.history)['rows']
-        self.assertEqual([(r['city'],r['position']) for r in rows],[('明石',2)])
-        def local(route,key,**params):
-            if route=='search.json' and params['location']=='Tokyo,Tokyo,Japan':
-                self.sent.append((params['q'],params['location']))
-                return organic('other.example')
-            return self.send(route,key,**params)
-        data=self.daily(fetch=local)
-        self.assertEqual([(r['city'],r['position']) for r in data['rows'][:2]],[('明石',2),('東京',None)])
-        self.assertEqual(data['rows'][-1]['city'],'明石')
-        self.assertEqual(self.daily(NOW+timedelta(days=1),local)['rows'][1]['samples'][0]['position'],None)
+        term=rank.terms(rank.PRIMARY)[0]
+        self.path.write_text(json.dumps({'last':{term:{'day':'2026-12-31','links':rank.extract(organic(),term)}},
+                                         'current':{'status':'ok','renewal':'2027-01-02'}}))
+        data=rank.summary(self.history)
+        self.assertEqual(data['status'],'unset')
+        self.assertEqual([r['city'] for r in data['rows']],['明石'])
+        def local(route,secret,body=None):
+            if route==rank.CREDITS:
+                return account(12)
+            if 'Tokyo' in body['url']:
+                return organic('other.'+DOMAIN)
+            return self.send(route,secret,body)
+        results=self.daily(fetch=local)
+        self.assertEqual([(r['city'],r['position']) for r in results['rows'][:2]],[('明石',2),('東京',None)])
 
-    def test_skip_if_unset_and_fail_closed_on_invalid_file(self):
+    def test_unset_and_private_files(self):
         rank.refresh(self.history,self.private,'https://other.test',NOW,fetch=self.send)
         self.assertEqual(rank.summary(self.history)['status'],'unset')
         self.keyfile.unlink()
+        (self.private/'serpapi-free-key').write_text('a'*64)
         self.assertEqual(self.daily()['status'],'unset')
         self.assertEqual(self.daily(NOW+timedelta(days=1))['status'],'unset')
         self.keyfile.write_text('wrong')
         self.keyfile.chmod(0o644)
-        self.assertEqual(self.daily()['status'], 'blocked')
+        self.assertEqual(self.daily()['status'],'blocked')
         self.keyfile.chmod(0o600)
-        self.daily(NOW + timedelta(days=1))
-        self.assertEqual(self.sent,[])
-        self.path.write_text('invalid')
+        self.assertEqual(self.daily(NOW+timedelta(days=1))['status'],'blocked')
+        self.assertFalse(self.sent)
+        self.path.write_text('broken')
         self.assertEqual(self.daily()['status'],'blocked')
 
-    def test_restart_failure_and_previous_result(self):
-        live=self.daily()
-        self.assertEqual(live['checked'],9)
-        def broken(endpoint, key, **args):
-            if endpoint=='account.json':
-                return account(9)
-            raise TimeoutError('must-never-print-'+key)
+    def test_shared_pool_and_failed_request(self):
+        def shared(route, secret, body=None):
+            if route==rank.CREDITS:
+                return account(8 if self.sent else 5000)
+            return self.send(route,secret,body)
+        self.assertEqual(self.daily(fetch=shared)['status'],'limit')
+        self.assertEqual(len(self.sent),1)
+        def broken(route, secret, body=None):
+            if route==rank.CREDITS:
+                return account()
+            raise TimeoutError('must-never-print-'+secret)
         with patch('builtins.print') as log:
-            status=self.daily(NOW+timedelta(days=1),broken)
+            current=self.daily(NOW+timedelta(days=1),broken)
+        self.assertEqual(current['status'],'paused')
+        self.assertEqual(self.daily(NOW+timedelta(days=1)),current)
         self.assertNotIn(KEY,str(log.call_args))
-        self.assertEqual(status['status'],'paused')
-        self.assertEqual(status['rows'],live['rows'])
-        self.assertEqual(self.daily(NOW+timedelta(days=1)),status)
-        self.assertEqual(len(self.sent),9)
-
-    def test_live_quota_or_plan_change_stops_further_queries(self):
-        def slow(route, key, **params):
-            return account() if route=='account.json' else self.send(route,key,**params)
-        self.assertEqual(self.daily(fetch=slow)['status'],'blocked')
-        self.assertEqual(len(self.sent),1)
-        self.assertEqual(self.daily(NOW+timedelta(days=1),lambda *a:account(249))['status'],'limit')
-        self.assertEqual(self.daily(NOW+timedelta(days=2),lambda *a:account(plan_monthly_price=5))['status'],'blocked')
+        self.assertEqual(self.daily(NOW+timedelta(days=2),lambda *a:account(is_enabled=False))['status'],'blocked')
         self.assertEqual(len(self.sent),1)
 
-    def test_missing_results_not_counted_as_out_of_range(self):
-        empty={'search_metadata':{'status':'Success'},'search_information':{'organic_results_state':'Fully empty'}}
-        self.assertEqual(rank.extract(empty),[])
-        for row in [{'search_metadata':{'status':'Error'}},{'search_metadata':{'status':'Success'}},
-                    {**organic(),'organic_results':[{'link':'http://bad host/','position':1,'title':'x'}]}]:
+    def test_missing_results_and_changed_queries(self):
+        self.assertEqual(rank.extract({'organic':[],'spelling':{'original_empty':True}},'AI'),[])
+        for row in [{'organic':None},{'organic':[]},{'error':'quota','organic':[]},
+                    {**organic(),'general':{'detected_query':'別の語'}},
+                    {'organic':[{'link':'https://bad host/page'}]}]:
             with self.assertRaises(ValueError):
-                rank.extract(row)
-        def external(route,key,**params):
-            return account(248) if route=='account.json' else organic('other.'+DOMAIN)
-        self.assertIsNone(self.daily(fetch=external)['rows'][0]['position'])
+                rank.extract(row,'AI')
+        self.assertEqual(rank.extract({'organic':[{'link':rank.ORIGIN}]},'AI')[0]['title'],DOMAIN)
 
-    def test_terminal_setup_can_run_outside_the_repo_without_a_key(self):
-        import subprocess
-        import sys
-        result = subprocess.run([sys.executable, '-I', str(Path(rank.__file__).resolve()), '--enable-free'],
-                                cwd=self.private, stdin=subprocess.DEVNULL, text=True, capture_output=True)
-        self.assertEqual(result.returncode,1)
-        self.assertIn('接続を中止しました', result.stderr)
-        self.assertNotIn('Traceback', result.stderr)
-
-    def test_network_boundary_and_explicit_local_setup(self):
+    def test_key_is_only_in_header_and_setup_fails_closed(self):
         with patch.object(rank,'build_opener') as build:
-            response=build.return_value.open.return_value.__enter__.return_value
+            client=build.return_value
+            response=client.open.return_value.__enter__.return_value
             response.read.return_value=b'{"ok":true}'
-            self.assertTrue(rank.request_json('account.json',KEY)['ok'])
-            response.read.return_value=b'{"error":"secret"}'
+            self.assertTrue(rank.request_json(rank.CREDITS,KEY)['ok'])
+            self.assertEqual(client.open.call_args.args[0].get_method(),'GET')
+            response.read.return_value=b'{"error":"hidden"}'
             with self.assertRaises(ValueError):
-                rank.request_json('search.json',KEY,q='sample')
+                rank.request_json(rank.SEARCH,KEY,rank.payload('a','東京',ZONE))
+            req=client.open.call_args.args[0]
+            self.assertEqual(req.get_method(),'POST')
+            self.assertEqual(req.get_header('Authorization'),'Bearer '+KEY)
+            self.assertNotIn(KEY,req.full_url+req.data.decode())
             with self.assertRaises(ValueError):
                 rank.RejectRedirect().redirect_request()
+        self.keyfile.unlink()
         with patch('sys.stdin.isatty',return_value=False), self.assertRaises(ValueError):
             rank.setup(self.private)
-        self.keyfile.unlink()
-        with patch('sys.stdin.isatty',return_value=True),patch('getpass.getpass',side_effect=['bad',KEY,KEY]):
+        with patch('sys.stdin.isatty',return_value=True),patch('builtins.input',return_value=ZONE),patch.object(rank,'getpass',side_effect=['short',KEY,KEY]):
             with self.assertRaises(ValueError):
                 rank.setup(self.private)
             with self.assertRaises(ValueError):
-                rank.setup(self.private,fetch=lambda *a:account(plan_name='Paid'))
+                rank.setup(self.private,fetch=lambda *a:account(10))
             self.assertFalse(self.keyfile.exists())
-            rank.setup(self.private,fetch=lambda *a:account(plan_renewal_date=(datetime.now(rank.JAPAN).date()+timedelta(days=5)).isoformat()))
+            rank.setup(self.private,fetch=lambda *a:account())
             self.assertEqual(self.keyfile.stat().st_mode&0o777,0o600)
+        result=subprocess.run([sys.executable,'-I',str(Path(rank.__file__).resolve()),'--enable-free'],
+                              cwd=self.private,stdin=subprocess.DEVNULL,text=True,capture_output=True)
+        self.assertIn('接続を中止しました',result.stderr)
+        self.assertNotIn('Traceback',result.stderr)

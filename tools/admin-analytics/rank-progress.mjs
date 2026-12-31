@@ -8,8 +8,13 @@ function rank(row) {
 
 function comparison(report) {
   const cities = report.cities ?? ['明石'];
+  if (report.related) {
+    const primary = comparison({cities,rows:report.rows,daily:report.daily,repeat:[],extra:[]});
+    const extra = comparison({cities,rows:report.rows,daily:[],repeat:[],extra:report.related});
+    return primary + `<details class="more"><summary>追加枠の検索語（${number(report.related.length)}語）</summary>${extra}</details>`;
+  }
   const groups = report.daily ? [
-    ['毎日', report.daily], ['原則隔日', report.repeat], ['追加枠', report.extra],
+    ['毎朝優先', report.daily], ['原則隔日', report.repeat], ['追加枠', report.extra],
   ] : [['以前の記録', [...new Set(report.rows.map(row => row.term))]]];
   const rows = groups.flatMap(([label, terms]) => terms.map(term => {
     const results = cities.map(city => {
@@ -38,10 +43,10 @@ export function rankProgress(scope) {
   const date = report.day && report.status !== 'unset' ? `${escape(report.day)}　` : '';
   const notice = `<p>${date}${escape(report.message)}</p>`;
   const quote = Number.isInteger(report.left)
-    ? `<p>本日の取得 ${number(report.checked)} / ${number(report.quota)}回　無料枠の残り（見込み）${number(report.left)} / ${number(report.cap)}回　次回更新日 ${escape(report.renewal)}</p>` : '';
+    ? `<p>本日の取得 ${number(report.checked)} / ${number(report.quota)}回　共有無料枠の残り（見込み）${number(report.left)} / ${number(report.cap)}回${report.renewal ? '　次回更新日 ' + escape(report.renewal) : ''}</p>` : '';
   const plan = report.cities
-    ? '<p>毎朝7時（日本時間）に明石と東京のスマホで、明石・兵庫を含む同じ検索語を調べます。1語を両地点で調べると2回分です。残り枠に応じて取得回数を調整します。</p>' : '';
+    ? '<p>毎朝7時（日本時間）に明石と東京のスマホで、明石・兵庫を含む同じ検索語をGoogleで調べます。両地点で1語につき2回分です。重点8語を優先し、共有の無料枠から8回分を残して止めます。</p>' : '';
   const details = report.rows.map(detail).join('');
   return block('organic-check', '他社と自社の自然検索の順位', notice + quote + plan + comparison(report) +
-    (details ? '<h4>自社の順位の推移と上位サイト</h4><p class="muted">Googleの自然検索を上位10件まで記録します。</p>' + details : ''));
+    (details ? '<h4>自社の順位の推移と上位サイト</h4><p class="muted">Googleの自然検索を上位10件まで記録します。</p>' + `<details class="more"><summary>地点別の履歴と掲載順を開く</summary>${details}</details>` : ''));
 }

@@ -1,15 +1,16 @@
-"""SerpApiの専用無料枠で、同じ重点語を明石と東京で繰り返し観測する。ブラウザー検索、追加購入、URL先の取得は行わない。"""
+"""Bright Dataの無料クレジットで、日本語のGoogle自然検索を毎朝2地点から観測する。"""
 
-from datetime import date, datetime, timedelta
+from calendar import monthrange
+from datetime import datetime
 import fcntl
-import json
+from getpass import getpass
 from http.client import HTTPException
-from math import ceil
+import json
 from pathlib import Path
 import re
 import sys
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 if __name__ == '__main__':
@@ -18,22 +19,35 @@ if __name__ == '__main__':
 from monitor_common import PRIVATE, atomic_write, store_json
 
 ORIGIN = 'https://senpai-lab.com'
-KEY_NAME = 'serpapi-free-key'
+KEY_NAME = 'brightdata-serp.json'
 JAPAN = ZoneInfo('Asia/Tokyo')
-MAX_MONTH, RESERVE = 250, 1
-PARAMETERS = {'engine': 'google', 'google_domain': 'google.co.jp', 'device': 'mobile',
-              'hl': 'ja', 'gl': 'jp'}
+MAX_MONTH, RESERVE = 5000, 8
+CREDITS = 'https://api.brightdata.com/trials/free_tier'
+SEARCH = 'https://ub.api.brightdata.com/request'
 LOCATIONS = {'明石': 'Akashi,Hyogo,Japan', '東京': 'Tokyo,Tokyo,Japan'}
-# 検索語中の地域名と、検索する人の現在地を独立に扱う。
-DAILY = ('明石 AI 業務効率化', '兵庫 AI 業務効率化')
-REPEAT = ('明石 AI 業務自動化', '兵庫 AI 業務改善', '兵庫 AI 業務自動化', '明石 AI 業務改善')
-EXTRA = ('明石 AI 事務 自動化', '兵庫 AI 事務 自動化')
-TERMS = DAILY + REPEAT + EXTRA
+REGIONS = ('明石', '兵庫')
+# 同じ組み合わせを毎朝優先する。検索地点と検索語中の地名は別の条件。
+PRIMARY = ('AI 業務効率化', 'AI 業務自動化', 'AI 業務改善', 'AI 事務 自動化')
+RELATED = (
+    '業務自動化', 'AI 自動化', 'AI 業務効率化 支援', 'AI 業務自動化 会社',
+    'AI 業務効率化 導入支援', 'AI エージェント 構築', '問い合わせ AI 自動化', 'AI 問い合わせ対応',
+    'AI 業務アプリ', 'AI 資料作成', 'AI システム開発', 'AI アプリ開発',
+    'AI 業務効率', 'AI 社内ナレッジ', '競合AI', 'AI 活用支援',
+    'AI 導入支援', '生成AI 導入支援', 'AI導入支援 中小企業', 'AI 中小企業',
+    'AI コンサル', 'AI 相談', 'AI 伴走支援', 'AI 支援会社',
+    'AI 導入', 'AI 無料相談', 'AI コンサルティング', 'AI 導入 費用',
+    'AI 導入 料金', 'AI 開発 料金', 'AI 社内ルール 策定', '生成AI 研修 企業',
+    'AI 研修 法人', 'AI 社員研修', 'AI 社内研修', '生成AI 研修',
+    'AI 業務改善 支援', 'AI 自動化 費用', 'AI 業務効率化 事例', 'AI 業務改善 相談',
+    'AI 中小企業 業務自動化',
+)
+TOPICS = PRIMARY + RELATED
+COST = len(REGIONS) * len(LOCATIONS)
 MESSAGES = {
-    'unset': '他社順位の取得は未接続です。SerpApiの専用無料キーを接続すると翌朝から調べます。',
-    'blocked': '無料プランと残り枠を確認できないため、検索を止めました。',
+    'unset': 'Bright Dataは未接続です。無料枠と接続設定の確認後、毎朝の調査が始まります。',
+    'blocked': '接続設定または無料枠を確認できないため、検索を止めました。',
     'paused': '通信または取得結果を確認できず、本日の検索を止めました。',
-    'limit': '無料枠の残りか時間あたりの上限に達したため、本日の検索を止めました。',
+    'limit': '両地点を調べる無料枠が足りないため、本日の検索を止めました。',
     'ok': '本日分の取得を完了しました。',
 }
 
@@ -43,46 +57,43 @@ class RejectRedirect(HTTPRedirectHandler):
         raise ValueError('接続先の変更')
 
 
-def request_json(endpoint, key, **params):
-    # URLと例外にはキーが入る。応答の原文、URL、例外文はログや保存先に渡さない。
-    url = 'https://serpapi.com/' + endpoint + '?' + urlencode({**params, 'api_key': key})
-    with build_opener(RejectRedirect()).open(url, timeout=14) as stream:
+def request_json(endpoint, key, body=None):
+    # 転送・例外表示を避け、認証情報は指定先のAuthorizationヘッダーだけに送る。
+    payload = json.dumps(body).encode() if body is not None else None
+    req = Request(endpoint, data=payload, headers={'Authorization': 'Bearer ' + key,
+                                                  'Content-Type': 'application/json'})
+    with build_opener(RejectRedirect()).open(req, timeout=35) as stream:
         result = json.loads(stream.read(4_000_000))
-    if not isinstance(result, dict) or 'error' in result:
+    if not isinstance(result, dict) or 'error' in result or 'errors' in result:
         raise ValueError('APIの応答を確認してください')
     return result
 
 
-def budget(account, today):
-    """次回更新日を含めず残日数を数える。無料の最後の1回と追加クレジットは使わない。"""
-    keys = ('searches_per_month', 'plan_searches_left', 'total_searches_left', 'this_month_usage',
-            'this_hour_searches', 'account_rate_limit_per_hour')
-    if (not isinstance(account, dict) or account.get('account_status') != 'Active'
-            or account.get('plan_name') not in ('Free', 'Free Plan')
-            or account.get('plan_monthly_price') != 0 or account.get('extra_credits') != 0
-            or any(type(account.get(k)) is not int or account[k] < 0 for k in keys)):
-        raise ValueError('専用の無料プランであることを確認できません')
-    cap, left, total, used, hourly, limit = (account[k] for k in keys)
-    renewal = date.fromisoformat(account['plan_renewal_date'])
-    days = (renewal - today).days
-    if not 1 <= days <= 31 or not 0 < cap <= MAX_MONTH or left != total or left + used != cap:
+def credits(account):
+    cap, used, left = (account[k] for k in ('included_credits', 'used_credits', 'left_credits'))
+    if (account.get('is_enabled') is not True
+            or any(type(n) is not int or n < 0 for n in (cap, used, left))
+            or not 0 < cap <= MAX_MONTH or used + left != cap):
         raise ValueError('無料枠の内訳を確認できません')
-    quota = min(ceil(max(0, left - RESERVE) / days), max(0, min(limit, 50) - hourly))
-    return {'left': left, 'renewal': renewal.isoformat(), 'cap': cap, 'quota': quota}
+    return cap, left
 
 
-def queue(last):
-    """同じ語を両地点で取得。通常の8回は毎日2語と隔日2語、端数は事務自動化へ。"""
-    def observed(term, city):
-        return last.get(city, {}).get(term, {}).get('day', '')
+def terms(topics):
+    return [f'{region} {topic}' for topic in topics for region in REGIONS]
 
-    def by_age(terms):
-        return sorted(terms, key=lambda term: sorted(observed(term, city) for city in LOCATIONS))
 
-    regular = by_age(REPEAT)
-    for term in (*DAILY, *regular[:2], *by_age(EXTRA), *regular[2:]):
-        for city in sorted(LOCATIONS, key=lambda c: observed(term, c)):
-            yield term, city
+def plan(day, left):
+    """残日数で配分し、検索語の地域2つ・検索地点2つを揃えて取得する。"""
+    days = monthrange(day.year, day.month)[1] - day.day + 1
+    remaining = max(0, left - RESERVE) // COST
+    groups = (remaining + days - 1) // days
+    return [(term, city) for term in terms(TOPICS[:groups]) for city in LOCATIONS]
+
+
+def payload(term, city, zone):
+    query = urlencode({'q': term, 'hl': 'ja', 'gl': 'jp', 'uule': LOCATIONS[city], 'brd_mobile': 1})
+    return {'zone': zone, 'url': 'https://www.google.com/search?' + query,
+            'format': 'raw', 'data_format': 'parsed_light'}
 
 
 def position(links):
@@ -97,44 +108,55 @@ def by_city(state):
     return state['locations']
 
 
-def extract(result):
-    """自然検索の先頭10枠。取得失敗や欠損を圏外として記録しない。"""
-    if result['search_metadata']['status'] != 'Success':
-        raise ValueError('取得に失敗')
-    items = result.get('organic_results')
-    if items in ([], None) and result.get('search_information', {}).get('organic_results_state') == 'Fully empty':
-        return []
-    if not isinstance(items, list) or not items:
+def extract(result, term):
+    """広告等を含むglobal_rankと、自然検索の配列内での順位を区別する。"""
+    items = result['organic']
+    if not isinstance(items, list) or result.get('error'):
         raise ValueError('掲載情報なし')
+    if result.get('spelling', {}).get('original_empty') is True:
+        return []
+    detected = result.get('general', {}).get('detected_query')
+    if not items or (detected and ''.join(detected.casefold().split()) != ''.join(term.casefold().split())):
+        raise ValueError('検索語または取得内容の不一致')
     links = []
-    for rank, row in enumerate(items[:10], 1):
+    for row in items[:10]:
         url = urlsplit(row['link'])
         site = url.hostname or ''
-        if (row.get('position') != rank or url.scheme not in ('http', 'https') or url.username is not None
-                or not re.fullmatch(r'[a-zA-Z0-9.-]+', site) or not isinstance(row['title'], str)):
+        title = row.get('title', site)
+        if (url.scheme not in ('http', 'https') or url.username is not None or
+                not re.fullmatch(r'[a-zA-Z0-9.-]+', site) or not isinstance(title, str)):
             raise ValueError('結果形式の不一致')
-        links.append({'host': site, 'page': (url.path or '/')[:240], 'title': row['title'][:90]})
+        links.append({'host': site, 'page': (url.path or '/')[:240], 'title': title[:90]})
     return links
 
 
-def collect(path, day, state, key, fetch):
+def collect(path, day, state, key, zone, fetch):
     last = by_city(state)
-    current = {'day': day.isoformat(), 'status': 'blocked', 'used': 0, 'checked': 0}
+    current = {'provider': 'brightdata', 'day': day.isoformat(), 'status': 'blocked', 'used': 0, 'checked': 0}
     state['current'] = current
     try:
-        first = budget(fetch('account.json', key), day)
-        plan = list(queue(last))[:first['quota']]
-        current.update(first, quota=len(plan))
-        for term, city in plan:
+        cap, left = credits(fetch(CREDITS, key))
+        prior = state.get('budget', {})
+        if prior.get('month') == day.strftime('%Y-%m'):
+            left = min(left, prior['left'])
+        requests = plan(day, left)
+        current.update(cap=cap, left=left, quota=len(requests))
+        # 検索会社側の反映待ちでも同じ無料枠を翌日に再利用しない。
+        state['budget'] = {'month': day.strftime('%Y-%m'), 'left': left}
+        for term, city in requests:
             if current['used']:
-                # 他の利用や更新日の切替、反映遅延があればさらに送信しない。
-                live = budget(fetch('account.json', key), day)
-                if live['renewal'] != first['renewal'] or live['left'] != current['left'] or not live['quota']:
+                # 共用枠を毎回再確認。反映が遅い場合も送信済みの分を差し引く。
+                total, available = credits(fetch(CREDITS, key))
+                if total != cap:
+                    return
+                current['left'] = min(current['left'], available)
+                if current['left'] <= RESERVE:
+                    current['status'] = 'limit'
                     return
             current.update(status='paused', used=current['used'] + 1, left=current['left'] - 1)
-            # 通信が途中で終わっても、同日の再起動で二重に送信しない。
+            state['budget']['left'] = current['left']
             store_json(path, state)
-            links = extract(fetch('search.json', key, q=term, location=LOCATIONS[city], **PARAMETERS))
+            links = extract(fetch(SEARCH, key, payload(term, city, zone)), term)
             records = last.setdefault(city, {})
             previous = records.get(term, {})
             samples = previous.get('samples', [])
@@ -144,6 +166,11 @@ def collect(path, day, state, key, fetch):
         current['status'] = 'ok' if current['checked'] else 'limit'
     finally:
         store_json(path, state)
+
+
+def check(key, zone):
+    if not re.fullmatch(r'[a-zA-Z0-9._~-]{16,512}', key) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,100}', zone):
+        raise ValueError('APIキーとゾーン名を確認してください')
 
 
 def refresh(history, private, origin, now, *, fetch=request_json):
@@ -167,15 +194,17 @@ def refresh(history, private, origin, now, *, fetch=request_json):
                 state['current'] = {'day': day.isoformat(), 'status': 'unset'}
                 store_json(path, state)
                 return
-            if not key_path.is_file() or key_path.is_symlink() or key_path.stat().st_mode & 0o077:
-                key = ''
-            else:
-                key = key_path.read_text().strip()
-            if not re.fullmatch(r'[a-fA-F0-9]{64}', key):
+            try:
+                if not key_path.is_file() or key_path.is_symlink() or key_path.stat().st_mode & 0o077:
+                    raise ValueError('接続ファイルの権限')
+                config = json.loads(key_path.read_text())
+                key, zone = config['key'], config['zone']
+                check(key, zone)
+            except (OSError, ValueError, TypeError, KeyError):
                 state['current'] = {'day': day.isoformat(), 'status': 'blocked'}
                 store_json(path, state)
                 return
-            collect(path, day, state, key, fetch)
+            collect(path, day, state, key, zone, fetch)
     except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, HTTPException):
         print('順位APIの確認を停止しました。無料枠・接続・保存記録を確認してください。')
 
@@ -183,15 +212,17 @@ def refresh(history, private, origin, now, *, fetch=request_json):
 def summary(history):
     """検索先の応答全体と接続設定はローカルの履歴にも管理画面にも送らない。"""
     path = Path(history) / 'organic-ranks' / 'latest.json'
-    plan = {'daily': DAILY, 'repeat': REPEAT, 'extra': EXTRA, 'cities': list(LOCATIONS)}
+    plan = {'provider': 'brightdata', 'daily': terms(PRIMARY), 'related': terms(RELATED), 'cities': list(LOCATIONS)}
     if not path.exists():
         return {**plan, 'status': 'unset', 'message': MESSAGES['unset'], 'rows': []}
     try:
         state = json.loads(path.read_text())
         today = state['current']
+        if 'renewal' in today:
+            today = {'status': 'unset'}
         rows = []
         last = by_city(state)
-        for term in TERMS:
+        for term in terms(TOPICS):
             for city in LOCATIONS:
                 record = last.get(city, {}).get(term)
                 if not record:
@@ -201,26 +232,25 @@ def summary(history):
                 samples = record.get('samples', [{'day': record['day'], 'position': pos, 'depth': len(hits)}])
                 rows.append({'term': term, 'city': city, 'day': record['day'], 'position': pos, 'depth': len(hits),
                              'page': hits[pos-1]['page'] if pos else '', 'results': hits, 'samples': samples})
-        return {**plan, **{k: today[k] for k in ('day', 'status', 'cap', 'renewal', 'left', 'checked', 'quota') if k in today},
+        return {**plan, **{k: today[k] for k in ('day', 'status', 'cap', 'left', 'checked', 'quota') if k in today},
                 'message': MESSAGES[today['status']], 'rows': rows}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {**plan, 'status': 'blocked', 'message': MESSAGES['blocked'], 'rows': []}
 
 
 def setup(private=PRIVATE, *, fetch=request_json):
-    """Mac上で専用の無料アカウントを接続する。キーは端末から非表示で入力する。"""
-    from getpass import getpass
+    """無料クレジットを確認してから端末だけに保存。接続確認で順位検索を消費しない。"""
     if not sys.stdin.isatty():
         raise ValueError('ターミナルから実行してください')
-    secret = getpass('SerpApi 専用無料アカウントのAPIキー（非表示）: ').strip()
-    if not re.fullmatch(r'[a-fA-F0-9]{64}', secret):
-        raise ValueError('キーを確認してください')
-    info = budget(fetch('account.json', secret), datetime.now(JAPAN).date())
+    zone = input('Bright Data のSERP APIゾーン名: ').strip()
+    secret = getpass('Bright Data のAPIキー（非表示）: ').strip()
+    check(secret, zone)
+    cap, left = credits(fetch(CREDITS, secret))
+    if left < RESERVE + COST:
+        raise ValueError('無料枠の不足')
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if not info['quota']:
-        raise ValueError('本日の検索枠がありません')
-    atomic_write(private / KEY_NAME, secret + '\n')
-    print(f"無料枠を確認しました。残り{info['left']}回、更新日{info['renewal']}。次の朝の収集時に開始します。")
+    atomic_write(private / KEY_NAME, json.dumps({'key': secret, 'zone': zone}) + '\n')
+    print(f'Bright Dataの無料枠を確認しました。残り{left} / {cap}回。次の朝の収集時に開始します。')
 
 
 if __name__ == '__main__':
@@ -229,4 +259,4 @@ if __name__ == '__main__':
     try:
         setup()
     except (OSError, ValueError, KeyError, TypeError, HTTPException, EOFError):
-        raise SystemExit('接続を中止しました。専用の無料プラン、APIキー、通信状態を確認してください。') from None
+        raise SystemExit('接続を中止しました。Bright Dataの無料枠・キーの権限・ゾーン名・通信状態を確認してください。') from None
