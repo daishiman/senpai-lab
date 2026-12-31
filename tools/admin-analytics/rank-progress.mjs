@@ -1,4 +1,4 @@
-import { cities, focus, county } from './hyogo-areas.mjs';
+import { regions, cities, focus, county } from './hyogo-areas.mjs';
 import { dataTable, escape, number } from './charts.mjs';
 import { block } from './discovery-summary.mjs';
 
@@ -39,7 +39,7 @@ function coverage(report) {
   if (!report.day || !report.daily?.length || report.cities?.length !== 2) return '';
   // 昨日の順位、エラー、現行の予定から外れた語を「本日確認済み」に数えない。
   const current = new Set(report.rows.filter(row => row.day === report.day).map(row => row.term + ' ' + row.city));
-  const rows = cities.map(name => {
+  const rows = regions.map(name => {
     const terms = report.daily.filter(term => term.startsWith(name.slice(0,-1) + ' '));
     let full = 0, partial = 0;
     for (const term of terms) {
@@ -49,9 +49,9 @@ function coverage(report) {
     }
     return [name,number(terms.length),number(full),number(partial),number(terms.length - full - partial)];
   });
-  return '<h4>市ごとの確認状況</h4><p>毎朝優先する検索語のうち、当日の順位を確認できた地点数で分類します。県名・追加枠・前日の順位は含みません。</p>' +
-    dataTable(['検索語の市名','対象語','両地点で確認','1地点のみ','両地点とも未確認'],rows,
-      {caption:'重点7市の当日分の取得状況',stacked:true});
+  return '<h4>県名・市名ごとの確認状況</h4><p>「兵庫」は県名を入れた検索語です。「兵庫 AI 業務効率化」などを明石と東京の2地点で調べます。追加枠と前日の順位は集計から除きます。</p>' +
+    dataTable(['検索語の地域','対象語','両地点で確認','1地点のみ','両地点とも未確認'],rows,
+      {caption:'兵庫県と重点7市の当日分の取得状況',stacked:true});
 }
 
 function detail(row) {
