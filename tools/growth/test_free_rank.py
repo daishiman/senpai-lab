@@ -64,6 +64,67 @@ class BrightDataTest(unittest.TestCase):
         rank.refresh(self.history, self.private, rank.ORIGIN, day, fetch=fetch or self.send)
         return rank.summary(self.history)
 
+    def test_extend_only_the_missing_terms_and_cities(self):
+        def fill():
+            rank.refresh(self.history, self.private, rank.ORIGIN, NOW, fetch=self.send, extend=True)
+        fill()
+        self.assertFalse(self.sent)
+        stage = {'current':{'provider':'brightdata','day':NOW.date().isoformat(),'status':'ok',
+                           'quota':2,'used':2,'checked':2},'locations':{},'budget':{'month':'2027-01','left':4998}}
+        term=rank.terms(rank.PRIMARY)[0]
+        for city in rank.LOCATIONS:
+            stage['locations'][city]={term:{'day':stage['current']['day'],'links':[]}}
+        rank.store_json(self.path,stage)
+        fill()
+        items=rank.summary(self.history)
+        self.assertEqual((items['checked'],items['quota'],len(self.sent)),(164,164,162))
+        self.assertNotIn(term,[t for t,c in self.sent])
+        fill()
+        self.assertEqual(self.daily(),items)
+        self.assertEqual(len(self.sent),162)
+
+    def test_isolated_invalid_links_and_repeated_invalid_responses(self):
+        def incomplete(route,secret,body=None):
+            response=self.send(route,secret,body)
+            if route==rank.SEARCH and len(self.sent) in [1,166,167,168]:
+                return {'organic':[{'link':'/unsupported'}]}
+            return response
+        result=self.daily(fetch=incomplete)
+        self.assertEqual((result['status'],result['checked'],result['unconfirmed']),('partial',163,1))
+        self.assertEqual(result['left'],5000-164)
+        self.assertEqual(self.daily(fetch=incomplete),result)
+        stop=self.daily(NOW+timedelta(days=1),incomplete)
+        self.assertEqual((stop['status'],stop['checked'],stop['unconfirmed']),('paused',1,3))
+        self.assertEqual(len(self.sent),168)
+
+    def test_resume_only_unsent_requests_after_an_outage(self):
+        waits = []
+        def interrupted(route, key, body=None):
+            result = self.send(route,key,body)
+            if route == rank.SEARCH and 2 <= len(self.sent) <= 4:
+                raise json.JSONDecodeError('empty','',0)
+            return result
+        rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=interrupted,wait=waits.append)
+        data = rank.summary(self.history)
+        self.assertEqual(waits,[30])
+        self.assertEqual((data['checked'],data['used'],data['quota'],data['status']),(161,164,164,'partial'))
+        self.assertEqual(len(set(self.sent)),164)
+        self.assertEqual(data['left'],4836)
+        self.assertFalse(rank.plan(date(2027,1,31),10))
+        self.assertEqual(len(rank.plan(date(2027,1,31),5000)),200)
+
+    def test_stop_when_resuming_does_not_help(self):
+        waits = []
+        def broken(route, key, body=None):
+            result = self.send(route,key,body)
+            if route == rank.SEARCH and len(self.sent)>1:
+                raise TimeoutError()
+            return result
+        rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=broken,wait=waits.append)
+        self.assertEqual(waits,[30])
+        self.assertEqual(len(self.sent),7)
+        self.assertEqual(len(set(self.sent)),7)
+
     def test_credit_boundary(self):
         for change in [dict(is_enabled=False),dict(included_credits=5500),dict(used_credits=True),
                        dict(left_credits=-1),dict(included_credits=0),dict(used_credits=2)]:

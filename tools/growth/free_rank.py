@@ -5,6 +5,7 @@ from datetime import datetime
 import fcntl
 from getpass import getpass
 from http.client import HTTPException
+from time import sleep
 import json
 from pathlib import Path
 import re
@@ -39,16 +40,23 @@ RELATED = (
     'AI 導入', 'AI 無料相談', 'AI コンサルティング', 'AI 導入 費用',
     'AI 導入 料金', 'AI 開発 料金', 'AI 社内ルール 策定', '生成AI 研修 企業',
     'AI 研修 法人', 'AI 社員研修', 'AI 社内研修', '生成AI 研修',
+)
+# 優先する業務に絞り、既存の照合表にない意図も含める。
+SUPPLEMENT = (
     'AI 業務改善 支援', 'AI 自動化 費用', 'AI 業務効率化 事例', 'AI 業務改善 相談',
     'AI 中小企業 業務自動化',
+    # 欠測日などで残枠が多いときだけ、同じ重点業務の依頼・費用の条件まで確認する。
+    'AI 自動化 相談', 'AI 業務効率化 費用', 'AI 業務効率化 会社', 'AI 業務自動化 事例', 'AI 業務改善 会社',
 )
+RELATED += SUPPLEMENT
 TOPICS = PRIMARY + RELATED
 COST = len(REGIONS) * len(LOCATIONS)
 MESSAGES = {
     'unset': 'Bright Dataは未接続です。無料枠と接続設定の確認後、毎朝の調査が始まります。',
     'blocked': '接続設定・無料枠・自動入金オフを確認できないため、検索を停止しました。',
-    'paused': '通信または取得結果を確認できず、本日の検索を止めました。',
+    'paused': '検索を一時停止しています。順位を確認できた条件だけを集計しました。',
     'limit': '両地点を調べる無料枠が足りないため、本日の検索を止めました。',
+    'partial': '取得できた条件だけを集計しました。判定保留の条件は次回の観測で確認します。',
     'ok': '本日分の取得を完了しました。',
 }
 
@@ -137,20 +145,35 @@ def extract(result, term):
     return links
 
 
-def collect(path, day, state, key, zone, fetch):
+def collect(path, day, state, key, zone, fetch, *, extend=False):
     last = by_city(state)
-    current = {'provider': 'brightdata', 'day': day.isoformat(), 'status': 'blocked', 'used': 0, 'checked': 0}
-    state['current'] = current
+    if extend:
+        # 明示的な追加取得では、すでに観測した語と地点を残して日次予定の不足分だけ調べる。
+        current = state['current']
+        current['status'] = 'blocked'
+        current.pop('can_resume', None)
+    else:
+        current = {'provider': 'brightdata', 'day': day.isoformat(), 'status': 'blocked', 'used': 0, 'checked': 0}
+        state['current'] = current
     try:
         cap, left = credits(fetch(CREDITS, key))
         require_no_recharge(fetch(BILLING, key))
         prior = state.get('budget', {})
         if prior.get('month') == day.strftime('%Y-%m'):
             left = min(left, prior['left'])
-        requests = plan(day, left)
-        current.update(cap=cap, left=left, quota=len(requests))
+        requests = plan(day, left + (current['used'] if extend else 0))
+        if extend:
+            # 同日の送信分も今日の配分に含める。足りない分だけが新規の対象。
+            already = current.get('sent', [])
+            requests = [(term, city) for term, city in requests if [term, city] not in already
+                        and last.get(city, {}).get(term, {}).get('day') != current['day']]
+            if not requests:
+                current['status'] = 'partial' if current.get('unconfirmed') else 'ok'
+                return
+        current.update(cap=cap, left=left, quota=current['used'] + len(requests))
         # 検索会社側の反映待ちでも同じ無料枠を翌日に再利用しない。
         state['budget'] = {'month': day.strftime('%Y-%m'), 'left': left}
+        streak = 0
         for term, city in requests:
             if current['used']:
                 # 共用枠を毎回再確認。反映が遅い場合も送信済みの分を差し引く。
@@ -162,16 +185,36 @@ def collect(path, day, state, key, zone, fetch):
                     current['status'] = 'limit'
                     return
             current.update(status='paused', used=current['used'] + 1, left=current['left'] - 1)
+            current.setdefault('sent', []).append([term, city])
             state['budget']['left'] = current['left']
             store_json(path, state)
-            links = extract(fetch(SEARCH, key, payload(term, city, zone)), term)
+            result = None
+            try:
+                result = fetch(SEARCH, key, payload(term, city, zone))
+                links = extract(result, term)
+            except (ValueError, KeyError, TypeError, AttributeError, TimeoutError, HTTPException) as error:
+                # 取得済みでも順位が確定しない組は実績に含めず、同日の再課金も避ける。
+                if result is None and not isinstance(error, (TimeoutError, HTTPException, json.JSONDecodeError)):
+                    raise
+                if result is not None and (not isinstance(result, dict) or not isinstance(result.get('organic'), list) or result.get('error') or result.get('errors')):
+                    raise
+                current['unconfirmed'] = current.get('unconfirmed', 0) + 1
+                streak += 1
+                if streak >= 3:
+                    current['can_resume'] = True
+                    return
+                continue
+            streak = 0
             records = last.setdefault(city, {})
             previous = records.get(term, {})
             samples = previous.get('samples', [])
             samples.append({'day': current['day'], 'position': position(links), 'depth': len(links)})
             records[term] = {'day': current['day'], 'links': links, 'samples': samples[-30:]}
             current.update(checked=current['checked'] + 1, status='blocked')
-        current['status'] = 'ok' if current['checked'] else 'limit'
+        if current.get('unconfirmed'):
+            current['status'] = 'partial'
+        else:
+            current['status'] = 'ok' if current['checked'] else 'limit'
     finally:
         store_json(path, state)
 
@@ -181,8 +224,8 @@ def check(key, zone):
         raise ValueError('APIキーとゾーン名を確認してください')
 
 
-def refresh(history, private, origin, now, *, fetch=request_json):
-    """日次の収集ロック内で呼ぶ。同日中はプロセスの重複・復旧でも検索を追加しない。"""
+def refresh(history, private, origin, now, *, fetch=request_json, extend=False):
+    """日次の収集ロック内で呼ぶ。同日の未送信分は明示した場合だけ補う。"""
     if origin != ORIGIN:
         return
     day = now.astimezone(JAPAN).date()
@@ -194,7 +237,14 @@ def refresh(history, private, origin, now, *, fetch=request_json):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             state = json.loads(path.read_text()) if path.exists() else {'last': {}}
             current = state.get('current', {})
-            if current.get('day', '') >= day.isoformat() and current.get('status') != 'unset':
+            if extend:
+                if (current.get('day') != day.isoformat() or current.get('provider') != 'brightdata'
+                        or not current.get('checked') or current['used'] >= len(TOPICS) * COST
+                        or not ((current['status'] == 'ok' and current['checked'] == current.get('quota'))
+                                or (current['status'] == 'paused' and current.get('can_resume') is True
+                                    and len(current['sent']) == current['used'] < current['quota']))):
+                    return
+            elif current.get('day', '') >= day.isoformat() and current.get('status') != 'unset':
                 return
             if not key_path.exists():
                 if current.get('status') == 'unset':
@@ -212,9 +262,23 @@ def refresh(history, private, origin, now, *, fetch=request_json):
                 state['current'] = {'day': day.isoformat(), 'status': 'blocked'}
                 store_json(path, state)
                 return
-            collect(path, day, state, key, zone, fetch)
+            collect(path, day, state, key, zone, fetch, extend=extend)
     except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, HTTPException):
         print('順位APIの確認を停止しました。無料枠・接続・保存記録を確認してください。')
+
+
+def morning(history, private, origin, now, *, fetch=request_json, wait=sleep):
+    # 通信や形式の不一致が続いた場合だけ間を置く。残高・課金設定エラーや進展のない回は再開しない。
+    refresh(history, private, origin, now, fetch=fetch)
+    checked = 0
+    for delay in (30, 60):
+        report = summary(history)
+        if (report['status'] != 'paused' or not report.get('can_resume') or report.get('day') != now.astimezone(JAPAN).date().isoformat()
+                or report.get('checked', 0) <= checked or report['used'] >= report['quota']):
+            break
+        checked = report['checked']
+        wait(delay)
+        refresh(history, private, origin, now, fetch=fetch, extend=True)
 
 
 def summary(history):
@@ -240,7 +304,7 @@ def summary(history):
                 samples = record.get('samples', [{'day': record['day'], 'position': pos, 'depth': len(hits)}])
                 rows.append({'term': term, 'city': city, 'day': record['day'], 'position': pos, 'depth': len(hits),
                              'page': hits[pos-1]['page'] if pos else '', 'results': hits, 'samples': samples})
-        return {**plan, **{k: today[k] for k in ('day', 'status', 'cap', 'left', 'checked', 'quota') if k in today},
+        return {**plan, **{k: today[k] for k in ('day', 'status', 'cap', 'left', 'used', 'checked', 'quota', 'unconfirmed', 'can_resume') if k in today},
                 'message': MESSAGES[today['status']], 'rows': rows}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {**plan, 'status': 'blocked', 'message': MESSAGES['blocked'], 'rows': []}

@@ -1,4 +1,4 @@
-"""Search Consoleの保存済み集計と公開ページだけから、改善の候補と更新前後の比較を作る。
+"""保存済みの集計と公開ページから改善候補を作り、更新前後をSearch Consoleで比較する。
 
 画面の自動検索は使わない。自動検索の表示が混ざった期間（measurement_policy.search_comparison_start より前）も使わない。
 候補は毎日の確認で1回だけ計算して official-signals/<日付>.json に残し、管理画面と自動改善が同じ記録を読む。
@@ -323,8 +323,28 @@ def rotation_signals(history, day, allowed, used, entries, root=ROOT):
         return (day - since).days * (1 + sum(2 * (row['primaryPath'] == path) + (path in row['relatedPaths']) for row in entries))
 
     waiting = sorted((path for path in allowed if path not in used), key=lambda path: (-turn(path), path))
-    return [{**signal('rotation', path, '答える検索意図の多さと、最後に確認した日から選びました。', [f'最後の確認 {checked.get(path) or "記録なし"}'], entries=entries), 'order': order}
+    # 実測に基づく候補と通常の巡回先頭を守り、2番目だけを継続観測から選ぶ。
+    from rank_review import for_rotation
+    for review in for_rotation(history, day):
+        target = review['path']
+        if target not in waiting or checked.get(target, '') >= (day - timedelta(days=1)).isoformat():
+            continue
+        if waiting[0] != target:
+            waiting.remove(target)
+            waiting.insert(1, target)
+        break
+    else:
+        review = None
+
+    rows = [{**signal('rotation', path, '答える検索意図の多さと、最後に確認した日から選びました。', [f'最後の確認 {checked.get(path) or "記録なし"}'], entries=entries), 'order': order}
             for order, path in enumerate(waiting[:ROTATION])]
+    if review:
+        row = next(row for row in rows if row['path'] == review['path'])
+        row['reason'] = '同じ検索語で2日続けて明石・東京の両方で上位3件に自社が見つかりませんでした。' + review['check']
+        row['evidence'].append(f"Bright Data スマホ {day}「{review['term']}」{review['evidence']}")
+        row['intents'] = intents_for(row['path'], [review['term']], entries)
+        row['rank_review'] = True
+    return rows
 
 
 def refresh(history, origin, day, end, pages, allowed, references=(), root=ROOT):
@@ -362,7 +382,11 @@ def signals(history, day):
 
 def focus(source):
     """改善文を作るAIへ渡す分。検索語・集計値・根拠の内訳は含めない。"""
-    return {'aim': FOCUS[source['kind']], 'intents': source.get('intents', [])}
+    aim = FOCUS[source['kind']]
+    if source.get('rank_review') and source['kind'] == 'rotation':
+        from rank_review import CHECKS
+        aim = CHECKS.get(source['path'], aim)
+    return {'aim': aim, 'intents': source.get('intents', [])}
 
 
 def totals(history, origin, path, days):

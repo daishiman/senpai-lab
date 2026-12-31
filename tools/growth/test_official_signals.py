@@ -213,6 +213,52 @@ class OfficialSignalsTest(unittest.TestCase):
                 rows = official.rotation_signals(self.history, date(2027, 2, 20), ['/z/', '/y/', '/x/'], set(), entries)
                 self.assertEqual([row['path'] for row in insights.rank([insights._official_item(row, None) | {'path': row['path']} for row in rows])], order)
 
+    def test_organic_review_requires_consecutive_days_and_both_cities(self):
+        import rank_review
+        import free_rank
+        day = END
+        yesterday = (day - timedelta(days=1)).isoformat()
+        target = '/services/workflows/'
+        terms = ['明石 AI 業務自動化','兵庫 AI 業務自動化']
+        links = [{'host':'example.org', 'page':'/', 'title':'他社の見出し'}] * 7
+        sample = {'day':yesterday, 'depth':7, 'position':5}
+        row = {'day':day.isoformat(), 'links':links, 'samples':[sample]}
+        state = {'current':{'day':day.isoformat(), 'status':'partial'}, 'locations':{
+            '明石':{term:row for term in terms}, '東京':{term:row for term in terms}}}
+        file = self.history / 'organic-ranks/latest.json'
+        self.write(file,state)
+        catalog = rank_review.destinations()
+        self.assertEqual(set(free_rank.terms(free_rank.TOPICS)) - set(catalog),set())
+        items = rank_review.for_rotation(self.history, day)
+        self.assertEqual(len(items),1)
+        self.assertEqual((items[0]['count'],items[0]['path'],items[0]['sites']),(2,target,['example.org']))
+        self.assertIn('取得7件に掲載なし',items[0]['evidence'])
+        with patch.object(official,'last_checked',return_value={}):
+            rows = official.rotation_signals(self.history, day, ['/', '/a/', '/b/', target], set(), [])
+            self.assertEqual([s['path'] for s in rows], ['/',target,'/a/'])
+            self.assertIn(terms[0],rows[1]['evidence'][1])
+            self.assertIn('AIに任せる',official.focus(rows[1])['aim'])
+            self.assertNotIn('他社の見出し',str(rows))
+            self.assertEqual(official.rotation_signals(self.history,day,[target],set(),[])[0]['path'],target)
+            self.assertFalse(official.rotation_signals(self.history,day,[target],{target},[]))
+        with patch.object(official,'last_checked',return_value={target:yesterday}):
+            self.assertNotIn('rank_review',official.rotation_signals(self.history, day,[target],set(),[])[0])
+        self.assertFalse(rank_review.for_rotation(self.history,day+timedelta(days=1)))
+        state['current']['status']='paused'
+        self.write(file,state)
+        self.assertFalse(rank_review.for_rotation(self.history,day))
+        self.assertFalse(rank_review.outside_top_three({'depth':2,'position':None}))
+        self.assertFalse(rank_review.outside_top_three({'depth':7,'position':3}))
+        report=free_rank.summary(self.history)
+        self.assertFalse(rank_review.findings({'rows':[]}))
+        self.assertFalse(rank_review.findings({**report,'day':'unknown'}))
+        report['rows'][0].update(samples=[],position=6)
+        report['rows'][2]['day']=yesterday
+        single=rank_review.findings(report)[0]
+        self.assertIn('明石 6位',single['evidence'])
+        self.assertFalse(single['repeat'])
+        self.assertEqual(single['count'],1)
+
     def test_every_page_gets_its_turn(self):
         """毎日1ページずつ見送っても、意図のないページが後回しのまま残らない。"""
         names = [f'/{number}/' for number in range(17)]
