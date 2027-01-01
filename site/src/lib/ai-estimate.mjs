@@ -7,7 +7,7 @@ export function taskMinutes(count, before, after, extra) {
 }
 
 export function comparePeriod(hours, hourly, percent, months, fee, tools, setup) {
-  const cost = (fee + tools) * 6 + setup
+  const cost = (fee + tools) * trialMonths + setup
   const timeGain = hours * months
   // 活用率は空いた時間だけに適用し、増えた作業は全額を負担に含める。
   const value = timeGain * hourly * (timeGain < 0 ? 1 : percent / 100)
@@ -33,10 +33,27 @@ export const version = 5
 // 各工程は全員分の延べ人分。返答を待つ時間は除外し、人の確認を導入後にも含める。
 export const quoteRoles = ['営業','営業','営業','調達','調達','積算','積算','営業','承認','営業']
 export const sampleMethod = '75'
+export const reductionLabels = { '25':'4分の3', '50':'半分', '75':'4分の1' }
+export const reductionRates = Object.keys(reductionLabels)
+export const trialMonths = 6
+export const setupMonths = 2
+export const activeMonths = trialMonths - setupMonths
+
+// 入力欄の見込み、見積もりの内訳、保存時の再検算は同じ分数を使う。
+export function projectedMinutes(before, method) {
+  if (!reductionRates.includes(method) || typeof before !== 'number') return null
+  return before * (100 - Number(method)) / 100
+}
+
 // サンプルは全工程で人の手がかかる時間を導入前の1/4とする。
 /** @param {(string|number)[][]} steps */
 function sampleSteps(steps) {
-  return steps.map(([id,before]) => [String(id), Number(before), Number(before) / 4])
+  return steps.map(([id,before]) => {
+    const minutes = Number(before)
+    const after = projectedMinutes(minutes,sampleMethod)
+    if (after === null) throw new TypeError('見本の短縮率を確認してください')
+    return [String(id), minutes, after]
+  })
 }
 /** @param {number[]} before */
 function quoteSteps(before) {
@@ -157,6 +174,10 @@ export function estimate(input) {
       || !integer(seats, 0, people) || !integer(price, 0, 1000000)
       || !Array.isArray(jobs) || jobs.length < 1 || jobs.length > maxSteps) return null
   const flowKeys = ['fee','count','focus','concern','method']
+  if (flow && Object.hasOwn(flow,'target')) {
+    flowKeys.push('target')
+    if (!integer(flow.target, 0, jobs.length)) return null
+  }
   if (flow && Object.hasOwn(flow,'basis')) {
     flowKeys.push('basis')
     if (typeof flow.basis !== 'string') return null
@@ -165,21 +186,22 @@ export function estimate(input) {
       !amount(flow.fee) || (options !== null && flow.fee !== options?.fee) ||
       frequencyFromTotal(flow.basis ?? 'month', flow.count, people, days) === null || !integer(flow.focus, 0, jobs.length) ||
       (flow.concern !== '' && !Object.hasOwn(concerns, flow.concern)) || typeof flow.concern !== 'string' ||
-      !['25','50','75','manual','measured'].includes(flow.method))) return null
+      ![...reductionRates,'manual','measured'].includes(flow.method))) return null
   if (options !== null && (!exact(options, ['percent','fee','tools','setup','months'])
       || !integer(options.percent, 0, 100) || ![options.fee, options.tools, options.setup].every(amount)
-      || typeof options.months !== 'number' || !integer(options.months * 10, 0, 60))) return null
+      || typeof options.months !== 'number' || !integer(options.months * 10, 0, trialMonths * 10))) return null
 
   let oldMinutes = 0, newMinutes = 0, volume = 0
+  const preset = reductionRates.includes(flow?.method)
   const items = []
   for (const job of jobs) {
     const jobKeys = ['task','count','before','after']
     if (!job || !allowDetail(job,'task',jobKeys) || !exact(job, jobKeys) || typeof job.task !== 'string'
         || !Object.hasOwn(tasks, job.task) || !(flow?.basis ? job.count === flow.count : integer(job.count, 1, 10000000))
         || !(job.before === null || integer(job.before, 1, 1440)) || typeof job.after !== 'number' ||
-        !(flow && ['25','50','75'].includes(flow.method)
-          ? job.before !== null && job.after === job.before * (100 - Number(flow.method)) / 100
-          : typeof job.after === 'number' && integer(job.after*4, 0, 1440*4)) ||
+        (preset
+          ? job.after !== projectedMinutes(job.before, flow.method)
+          : !integer(job.after*4, 0, 1440*4)) ||
         (flow?.method === 'measured' && job.before === null) ||
         (job.before === null && job.after < 1)) return null
     // 前後の差だけを知っている場合は、差分だけを加え、1件あたりの絶対額は出さない。
@@ -206,8 +228,8 @@ export function estimate(input) {
   const threshold = recovery(minutes, volume, wage, monthly - (options?.tools ?? 0))
   const comparable = jobs.every(job => job.before !== null)
   const effect = options ? comparePeriod(hours, wage, options.percent, options.months, options.fee, monthlyAI + options.tools, options.setup) : null
-  const totalCosts = effect?.cost ?? monthly * 6
-  const usable = options?.months ?? 6
+  const totalCosts = effect?.cost ?? monthly * trialMonths
+  const usable = options?.months ?? trialMonths
   const unitValue = labor / volume * (options?.percent ?? 100) / 100
   const breakEven = usable > 0 && unitValue > 0 ? Math.ceil(Math.round(totalCosts / (usable * unitValue) * 1e8) / 1e8) : null
   return {

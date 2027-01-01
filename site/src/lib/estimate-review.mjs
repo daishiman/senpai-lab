@@ -1,8 +1,16 @@
-import { frequencyFromTotal, tasks, concerns, flows, quoteExamples } from './ai-estimate.mjs'
+import { sampleMethod, reductionLabels, frequencyFromTotal, tasks, concerns, flows, quoteExamples, exampleFrequency, volumeFor } from './ai-estimate.mjs'
 
-const format = n => n.toLocaleString('ja-JP', {maximumFractionDigits:2})
+const decimals = new Intl.NumberFormat('ja-JP', {maximumFractionDigits:2})
+export const format = n => decimals.format(n)
 export const formatRuns = n => n.toLocaleString('ja-JP', {maximumFractionDigits:4})
-const yen = n => format(n) + '円'
+export const yen = n => format(n) + '円'
+export const wholeYen = n => yen(Math.round(n))
+
+export function formatDifference(amount) {
+  if (amount === 0) return '差なし'
+  if (Math.abs(amount) < 0.5) return amount > 0 ? '1円未満のプラス' : '1円未満のマイナス'
+  return (amount > 0 ? '＋' : '-') + wholeYen(Math.abs(amount))
+}
 
 // 表示だけ分単位に丸め、金額の計算は元の分数で行う。
 export function duration(minutes) {
@@ -42,22 +50,41 @@ function matchExample(jobs) {
 
 export function stepTime(m) {
   const total = Math.round(Math.abs(m)*60)
+  if (!total && m) return '1秒未満'
   const seconds = total%60
   const minutes = Math.floor(total/60)
   return (minutes || !seconds ? format(minutes)+'分' : '') + (seconds ? seconds+'秒' : '')
 }
 
-export function assumption(method) {
-  if (method==='measured') return '利用前後の実測値'
-  if (method==='75') return '手作業を導入前の4分の1と仮定（75％短縮）'
-  return method==='manual' ? '入力した分数での概算' : '各工程を'+method+'%短縮する仮定'
+export function assumption(method = 'manual') {
+  if (method === 'measured') return '実測値（導入前後の1回あたりの時間）'
+  if (method === 'manual') return '手入力（1回あたりの作業時間または短縮分）'
+  if (Object.hasOwn(reductionLabels, method)) {
+    return '手作業を導入前の' + reductionLabels[method] + 'と仮定（' + method + '％短縮）'
+  }
+  return '入力時の前提を確認してください'
+}
+
+export const changeLabel = minutes => minutes < 0 ? '増加時間' : minutes > 0 ? '短縮時間' : '時間差'
+
+export function timeChange(minutes) {
+  if (minutes === 0) return '変化なし'
+  return duration(minutes) + (minutes < 0 ? '増加' : '短縮')
 }
 
 export function isSample({jobs,flow,people,days,wage,seats,price,options}) {
   const first = jobs[0]
   const original = jobs.length===1 && first.task==='D06' && first.count===100 && first.before===20 &&
     first.after===5 && people===5 && days===20 && wage===3000 && seats===5 && price===5000 && !options
-  return original || (matchExample(jobs) && flow?.method!=='measured' && !flow?.focus && !flow?.concern)
+  if (flow?.target || flow?.focus || flow?.concern || flow?.method==='measured') return false
+  // 旧版の分類を保ち、新しい画面で人数や頻度を自社用に変えた試算を拾う。
+  if (flow && Object.hasOwn(flow,'target')) {
+    const key = Object.keys(flows).find(key => flows[key].steps[0][0] === first.task)
+    const example = exampleFrequency[key]
+    if (!example || flow.method !== sampleMethod || people !== 30 || flow.basis !== example.basis ||
+        flow.count !== volumeFor(example.basis, example.count, people, days)) return false
+  }
+  return original || matchExample(jobs)
 }
 
 // 入力した条件のみを返す。保存時点の計算結果は再計算せず、そのまま別に表示する。
@@ -78,12 +105,16 @@ export function inputReview(input) {
     ['初期費用', yen(options?.setup ?? 0)],
   ]
   if (options?.tools) notes.push(['その他の月額',yen(options.tools)])
+  if (flow?.target) notes.push(['短縮したい作業',flow.target+'．'+taskName(jobs[flow.target-1])])
   if (flow?.focus) notes.push(['一番手間がかかる工程',flow.focus+'．'+taskName(jobs[flow.focus-1])])
   if (flow?.concern) notes.push(['困りごと',concernName(flow)])
   return notes
 }
 
+export function stepDuration(job) {
+  return job.before == null ? stepTime(job.after)+'短縮' : stepTime(job.before)+' → '+stepTime(job.after)
+}
+
 export function stepDescription(job) {
-  const time = job.before == null ? stepTime(job.after)+'短縮' : stepTime(job.before)+' → '+stepTime(job.after)
-  return taskName(job)+'　'+time
+  return taskName(job)+'　'+stepDuration(job)
 }
