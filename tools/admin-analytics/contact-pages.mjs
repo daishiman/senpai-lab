@@ -380,6 +380,11 @@ export const contactStyles = `
 .contact-filters button:hover{opacity:.9}
 .contact-pagination{display:flex;gap:12px;align-items:center;justify-content:center;padding:16px 0;font-variant-numeric:tabular-nums}
 .contact-pagination a{padding:8px 16px;border:1px solid var(--border);border-radius:8px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+@media(max-width:400px){
+  #change-history .contact-pagination{gap:6px}
+  #change-history .contact-pagination a{padding-inline:6px}
+  #change-history .contact-pagination span{white-space:nowrap}
+}
 .contact-detail{background:var(--surface);padding:clamp(14px,3vw,24px);border:1px solid var(--border);border-radius:16px;margin:12px 0}
 .contact-detail-header{margin-bottom:16px}.contact-detail-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .contact-body{margin:16px 0}.contact-pre{white-space:pre-wrap;word-wrap:break-word;padding:14px;background:var(--alt);border-radius:10px;font-size:14px;line-height:1.6;max-height:400px;overflow:auto}
