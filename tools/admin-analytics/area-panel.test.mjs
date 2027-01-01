@@ -56,7 +56,9 @@ test('応答保留、過去の順位、実際の取得深度、未確認を混�
   assert.match(words(html),/自然検索の結果なし/);
   assert.doesNotMatch(html,/1位|\bundefined\b/);
   assert.match(html,/検索地点別　判定保留 1件[^]*未確認 16件/);
-  assert.doesNotMatch(html,/class="area-topics" open/);
+  assert.match(html,/class="area-topics" open/);
+  assert.match(html,/明石市<\/strong><span>[^<]*<small>一部未判定<\/small><\/span><small>保留 1件<\/small>/);
+  assert.match(html,/地域別のGoogle検索順位/);
 });
 
 test('両地点と再取得で重複した掲載を1語と数え、未確認・保留と掲載0語を区別する',()=>{
@@ -129,7 +131,10 @@ test('両画面の初期要約から中身に進め、他の画面には出さ�
   sample.regional_ai={prompts,archive_end:'2026-12-26',other:[]};
   for(const view of ['search','aio','overview']){
     const body=adminDashboard(sample,new URLSearchParams({view,area:'兵庫'}),null,'',null,null,false,null,null,{aiChecks:[]});
-    if(view==='overview')assert.ok(!body.includes('id="area-focus"'));
+    if(view==='overview') {
+      assert.ok(!body.includes('id="area-focus"'));
+      assert.ok(body.includes('href="/admin/analytics/?view=search#area-focus"'));
+    }
     else {
       assert.match(body,/id="area-focus"[^]*兵庫県[^]*重点10テーマ[^]*class="page-group"/);
       assert.match(renderPage('画面',body,true),/\.area-topics table/);

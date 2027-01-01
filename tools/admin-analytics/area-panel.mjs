@@ -62,13 +62,14 @@ export function areaPanel(report, params, ai=null, searchGroups) {
   const active=groups.find(g=>g.area===selected) ?? groups[0];
   const labels=groups.map(group=>{
     const count = areaCount(group, ai);
-    return `<a href="?view=${view}&amp;area=${encodeURIComponent(group.area)}#area-focus"${active===group?' aria-current="true"':''}><strong>${group.name}</strong><span>${count}</span></a>`;
+    const held = !ai && group.pending ? `<small>保留 ${group.pending}件</small>` : '';
+    return `<a href="?view=${view}&amp;area=${encodeURIComponent(group.area)}#area-focus"${active===group?' aria-current="true"':''}><strong>${group.name}</strong><span>${count}</span>${held}</a>`;
   });
   const {name, area, topics, pending, missing, registered, known, last} = active;
-  const title=ai?'AI回答での公式サイトの引用':'自社サイトのGoogle検索順位';
+  const title = ai ? 'AI回答での公式サイトの引用' : '地域別のGoogle検索順位';
   const selection = ai && !active.hasSearch && !ai.focus ? '登録' : '重点';
   const note=ai ? selection+'質問での自社サイトの引用数（手動記録）。複数のAIが同じ質問で引用しても1問です。'
-    : escape(report.day)+'　明石・東京の検索結果に自社サイトが載った語数。両方に出ても1語です。';
+    : escape(report.day)+'　地域名を含む検索語を明石と東京から調べた結果です。両地点で自社サイトが表示されても、掲載は1語と数えます。保留は順位を確認できなかった件数です。';
   const statuses = ai ? [
     !ai.ready && '手動記録を読み込めません。',
     ai.ready && !registered && 'この地域の質問は未登録です。',
@@ -94,8 +95,8 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     <nav aria-label="重点地域を選択">${labels.join('')}</nav>
     <div class="area-spot"><strong>${name}</strong>${otherLink}</div>
     ${summary ? `<p>${ai ? '' : '検索地点別　'}${summary}</p>` : ''}
-    <details class="area-topics"${params.has('area')?' open':''}><summary>${name}の${selection}${topics.length}テーマを確認</summary>
-      <table aria-label="${name}の${title}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>
+    <details class="area-topics"${!ai || params.has('area')?' open':''}><summary>${name}の${selection}${topics.length}テーマを確認</summary>
+      <table aria-label="${name}の${ai ? title : '自社サイトのGoogle検索順位'}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>
       <tbody>${lines.join('')}</tbody></table>
       ${ai ? '<p class="muted">質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。</p>' : ''}
     </details>

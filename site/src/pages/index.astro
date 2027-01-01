@@ -25,6 +25,9 @@ import { aboutPages, canonicalUrl, mainService, pageOverrides, person, servicePa
 
 const configuredCta = pageOverrides['/']?.cta
 const consultationCta = configuredCta?.includes(site.contact.label) ? `${configuredCta}（Googleフォーム）` : 'Googleフォームで無料相談'
+const serviceCities = site.profile.serviceAreas.flatMap(group =>
+  group.places.filter(place => place.type === 'City' && place.name === place.area).map(place => place.name)
+)
 const homeCases = [
   'dispatch-sheet-digitization',
   'ai-adoption-design-practice',
@@ -80,7 +83,13 @@ const entity = {
           </div>
         </div>
         <div class="hero-summary">
-          <p><strong>対応地域</strong><PhraseText text="明石・神戸・加古川・姫路など兵庫県内と大阪市周辺" /></p>
+          <p>
+            <strong>対応地域</strong>
+            <span>
+              <PhraseText text={`${serviceCities.join('・')}など兵庫県内と大阪市周辺`} /><br />
+              <SiteLink class="text-link" href="#service-area">訪問条件を見る <span aria-hidden="true">↓</span></SiteLink>
+            </span>
+          </p>
           <p><strong>オンライン</strong>全国からご相談いただけます</p>
         </div>
         <details class="hero-lede">
@@ -169,7 +178,7 @@ const entity = {
         <SiteLink class="text-link" href={challengePath} data-interest-link="home_challenge">明石のAI交流会（{hyogoAiLabel}） <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/works/akashi-ai-lab/">明石AIラボの勉強会 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href={workPath('akashi-training-announcements')}>地域メディアの掲載・開催記録 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href="/services/#hyogo">明石市と兵庫県内の業種別のAI活用例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/services/#hyogo">兵庫県内の業種別に見るAI活用の相談例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石でAI活用を相談・学ぶ方法 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
     </section>
@@ -177,7 +186,7 @@ const entity = {
 
   <SectionBand tone="page">
     <section class="home-area" aria-labelledby="service-area">
-      <h2 id="service-area">対応エリア</h2>
+      <h2 id="service-area">AI導入・業務改善の対応エリア</h2>
       <p><PhraseText text="明石を拠点に、仕事の現場へ足を運んで伺います。オンラインなら、全国どこからでもご相談いただけます。" /></p>
       <ServiceArea />
       <SiteLink class="text-link section-link" href="/contact/#consultation-conditions">初回無料相談の方法・日程の決め方 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
