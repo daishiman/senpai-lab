@@ -45,10 +45,11 @@ test('永続DBは何度開いてもデータを保ち、同じマイグレーシ
 test('適用記録のない以前のDBは不足分だけ移行し、途中まで変更されたDBは壊さず止める', t => {
   const path = temporaryDb(t);
   const { sqliteDb: old } = createContactFixtureDb(path);
-  old.exec('DROP TABLE fixture_migrations; DROP TABLE admin_review_ack');
+  old.exec('DROP TABLE fixture_migrations; DROP TABLE admin_review_ack; DROP TABLE estimates');
   old.close();
   const { sqliteDb: migrated } = createContactFixtureDb(path, { seed: false });
-  assert.equal(migrationNames(migrated).length, 6);
+  assert.equal(migrationNames(migrated).length, 8);
+  assert.ok(migrationNames(migrated).includes('0008_estimate_retention.sql'));
   assert.ok(migrated.prepare("SELECT 1 FROM sqlite_master WHERE name = 'admin_review_ack'").get());
   assert.equal(migrated.prepare('SELECT COUNT(*) AS c FROM contacts').get().c, FIXTURE_CONTACTS.length);
   migrated.exec("DROP TABLE fixture_migrations; ALTER TABLE admin_login_send_limit DROP COLUMN last_outcome");
