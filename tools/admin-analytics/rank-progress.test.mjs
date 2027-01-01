@@ -49,13 +49,14 @@ test('Bright Dataの未接続・接続後の表示で重点語と追加枠を分
     rows:[], used:16,checked:16,quota:164,cap:5000,left:4984,message:'Bright Data'};
   const body = rankProgress({organic_check:report}).body;
   assert.match(body,/Bright Data[^]*本日の送信予定 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
+  assert.match(body,/未送信分を先に[^]*非課金[^]*15分以上[^]*当日1回[^]*再確認を含めて1日最大200回/);
   assert.doesNotMatch(body, /次回更新日|undefined|原則隔日/);
 });
 
 test('表示できた条件、未判定、未送信を分け、ページごとに両地点の根拠と確認点を示す', () => {
   const latest=rankProgress({organic_check:{day:'2026-12-31',used:82,quota:200,left:4918,cap:5000,
-    checked:38,unconfirmed:41,rechecks:3,rows:[]}}).body;
-  assert.match(latest,/本日の送信予定 200回[^]*送信済み 82回（うち再確認 3回）[^]*判定できた条件 38件[^]*判定保留 41件[^]*未送信 118回/);
+    checked:38,unconfirmed:41,rechecks:3,recovered:[{seq:4,term:'明石 AI',city:'東京',action:'再確認で取得済み'}],rows:[]}}).body;
+  assert.match(latest,/本日の送信予定 200回[^]*送信済み 82回（うち再確認 3回、解消 1件）[^]*判定できた条件 38件[^]*判定保留 41件[^]*未送信 118回/);
   const base = {term:'明石 AI 業務改善',path:'/services/workflows/',count:2,sites:['<outside>'],
     evidence:'明石 取得7件に掲載なし、東京 7位',check:'確認する点の例'};
   const report = {rows:[], used:24,checked:21,quota:164,reviews:[base,{...base,path:'/',repeat:true,sites:[]}]};
@@ -141,15 +142,15 @@ test('県名と市名の当日の取得状況を分け、前日・追加枠を�
 
 test('保留の診断を同じ条件の分母で確認し、未取得や過去分を誤読しない',()=>{
   const health={
-    days:[{day:'2027-01-01',decided:2,sent:3,held:1,goal:4,notices:1,elapsed_ms:350,adjacent:0,order:'分散'}],
+    days:[{day:'2027-01-01',decided:2,sent:3,held:1,goal:4,notices:1,elapsed_ms:350,adjacent:0,order:'2語ずつ・通知集中時に待機'}],
     next:'取得元の通知を確認 <script>',stop:'残枠',
     comparison:{day:'2026-12-31',count:2,before:1,after:2,recovered:1,new:0,both:0}
   };
   function html(data){return rankProgress({organic_check:{rows:[], day:'2027-01-01',health:data}}).body}
-  for(const item of ['保留の原因と改善状況','2026-12-31','共通の2条件','解消 1件','新たな保留 0件','取得元の通知を確認 &lt;script&gt;','残枠','350ミリ秒','分散'])assert.ok(html(health).includes(item),item);
+  for(const item of ['保留の原因と改善状況','2026-12-31','共通の2条件','解消 1件','新たな保留 0件','取得元の通知を確認 &lt;script&gt;','残枠','350ミリ秒','通知集中時に待機'])assert.ok(html(health).includes(item),item);
   assert.doesNotMatch(html(health),/<script>|undefined|NaN/);
   const baseline={...health.comparison,day:'2026-12-29'};
-  assert.match(html({...health,baseline}), /変更前（2026-12-29）/);
+  assert.match(html({...health,baseline}), /観測方法の変更前（2026-12-29）/);
   assert.doesNotMatch(html({...health,baseline:health.comparison}), /変更前（2026-12-31）/);
   const older=html({days:[{...health.days[0],elapsed_ms:null,adjacent:null,order:'記録なし'}]});
   assert.match(older,/比較できる/);

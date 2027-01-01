@@ -346,6 +346,14 @@ def main():
                     assert page.get_by_role('heading',name='実際に対応した変更').is_visible()
                     assert page.get_by_text('閲覧データの表示を改善（確認用）',exact=True).is_visible()
                     assert page.get_by_text('取得した速報を表示',exact=True).is_visible()
+                    history = page.locator('#change-history')
+                    assert history.locator('article').count() == 10
+                    history.get_by_role('link', name='以前の変更へ').first.click()
+                    assert history.get_by_role('heading', name='過去の変更（確認用）10', exact=True).is_visible()
+                    assert history.locator('article').count() == 10
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                    history.get_by_role('link', name='新しい変更へ').last.click()
+                    assert page.get_by_text('閲覧データの表示を改善（確認用）', exact=True).is_visible()
                     changes = page.locator('#improvements details.table-view').first
                     changes.locator('summary').click()
                     assert changes.get_by_role('heading', name='変更後', exact=True).is_visible()

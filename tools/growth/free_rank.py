@@ -1,7 +1,7 @@
 """Bright Dataの無料クレジットで、日本語のGoogle自然検索を毎朝2地点から観測する。"""
 
 from calendar import monthrange
-from datetime import datetime
+from datetime import datetime, timedelta
 import fcntl
 from getpass import getpass
 from http.client import HTTPException
@@ -20,6 +20,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'monitoring'))
 
 import rank_health
+from operating_schedule import RETRY_TIMES
 import rank_notes as notes
 from hyogo_areas import FIRST, PREFECTURE_KEY, PLACES as PRIORITY
 from monitor_common import PRIVATE, atomic_write, store_json
@@ -100,6 +101,9 @@ def schedule():
     return base
 
 
+MAX_SENDS = len(schedule()) * len(LOCATIONS)
+
+
 def plan(day, left):
     """残日数で配分し、検索地点の対を保ち、地域比較の語を優先する。"""
     days = monthrange(day.year, day.month)[1] - day.day + 1
@@ -109,13 +113,15 @@ def plan(day, left):
 
 
 def prioritize_gaps(requests, last):
-    # 先頭の明石・兵庫20語は固定。他の6市は両地点がそろわなかった条件から回す。
+    # 先頭8語を固定し、明石・兵庫と他の6市の各枠内で前回そろわなかった語から調べる。
+    primary = len(REGIONS) * len(PRIMARY) * len(LOCATIONS)
     # 午前の遅延が毎日同じ市・語に偏らないよう、同順位は従来の順序を使う。
     start = len(REGIONS) * len(TOPICS) * len(LOCATIONS)
     end = len(PRIORITY) * len(TOPICS) * len(LOCATIONS)
     def oldest(item):
         return min(last.get(city, {}).get(item[0], {}).get('day', '') for city in LOCATIONS)
-    return requests[:start] + sorted(requests[start:end], key=oldest) + requests[end:]
+    return (requests[:primary] + sorted(requests[primary:start], key=oldest)
+            + sorted(requests[start:end], key=oldest) + requests[end:])
 
 
 def focus_terms(run):
@@ -188,7 +194,30 @@ def japan_day():
     return datetime.now(JAPAN).date()
 
 
-def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
+def due_rechecks(current, local):
+    """同日の初回計画を全て送信後、非課金が確定した一時障害だけを選ぶ。"""
+    sent = current.get('sent', [])
+    if (current.get('day') != local.date().isoformat() or current.get('provider') != 'brightdata'
+            or not sent or sent != current.get('plan') or len({tuple(pair) for pair in sent}) != len(sent)
+            or len(sent) + len(current.get('repairs', [])) != current.get('used')):
+        return []
+    # 最後の初回送信の直後に終了しても、その未確定分だけを除き他の候補は残す。
+    complete = (current.get('status') in ('partial','paused') and current['used'] == current.get('quota')
+                and current.get('can_resume', True) is True)
+    if not (complete or (current.get('rechecking') and ready_to_resume(current, local.date()))):
+        return []
+    due = []
+    for item in notes.queued(current):
+        try:
+            earliest = datetime.fromisoformat(item['retry_after'])
+        except ValueError:
+            continue
+        if earliest.tzinfo is not None and earliest <= local and earliest.astimezone(JAPAN).date() == local.date():
+            due.append(item)
+    return due
+
+
+def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rechecks=()):
     last = by_city(state)
     if extend:
         # 明示的な追加取得では、すでに観測した語と地点を残して日次予定の不足分だけ調べる。
@@ -196,6 +225,7 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
         paused = current['status'] == 'paused'
         current['status'] = 'blocked'
         current.pop('can_resume', None)
+        current.pop('pause_notices', None)
     else:
         current = {'provider': 'brightdata', 'day': day.isoformat(), 'status': 'blocked', 'used': 0, 'checked': 0}
         state['current'] = current
@@ -209,38 +239,66 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
         if prior.get('month') == day.strftime('%Y-%m'):
             left = min(left, prior['left'])
         current['step'] = 'account'
-        requests = plan(day, left + (current['used'] if extend else 0))
+        # 日次予算は課金見込み、送信上限は実際の送信数で別々に守る。
+        reserved = current['used'] - current.get('no_charge', 0)
+        requests = plan(day, left + reserved)
+        capacity = len(requests) - reserved
         if not extend:
-            requests = stagger_locations(prioritize_gaps(requests, last))
+            # 残枠が少ない日にも、枠を切る前に重点80語を全て比較する。
+            pool = [(term, city) for term in schedule()[:len(TOPICS)*len(PRIORITY)] for city in LOCATIONS]
+            ordered = prioritize_gaps(pool, last)
+            requests = stagger_locations((ordered + requests[len(pool):])[:len(requests)])
             current['plan'] = requests
-            current['order'] = 'spread-1'
+            current['order'] = 'spread-3'
             current['focus'] = [(q,c) for q in focus_terms(current) for c in LOCATIONS]
+        elif rechecks:
+            current['rechecking'] = True
+            requests = [(item['term'], item['city']) for item in rechecks]
         elif paused and current.get('plan'):
             # 当日の再開は、取得後の順位やプログラム更新で順番が変わっても朝の予定を守る。
             requests = [tuple(pair) for pair in current['plan'][:len(requests)]]
         else:
             requests = stagger_locations(requests)
         if extend:
-            # 予定を変更した日も、予定から外れた条件と再確認が共に日次枠を消費する。
-            slots = max(0, len(requests) - current['used'])
-            if paused:
+            # 予備回であっても、無料枠・朝の計画・日次上限を超えない。
+            slots = min(MAX_SENDS - current['used'], max(0, capacity))
+            if paused and not rechecks:
                 slots = min(slots, current['quota'] - current['used'])
-            sent = {tuple(item) for item in current.get('sent', [])}
+            sent = set() if rechecks else {tuple(item) for item in current.get('sent', [])}
             requests = [(term, city) for term, city in requests if (term, city) not in sent
                         and last.get(city, {}).get(term, {}).get('day') != current['day']][:slots]
             if not requests:
-                current['status'] = 'limit' if paused else 'ok'
+                current['status'] = 'limit' if paused or rechecks else 'ok'
                 return
         # 検索会社側の反映待ちでも同じ無料枠を翌日に再利用しない。
         state['budget'] = {'month': day.strftime('%Y-%m'), 'left': left}
         streak = 0
         checkpoint = None
         cooldowns = iter((60, 120))
-        current.update(cap=cap, left=left, quota=current['used'] + len(requests))
-        for term, city in requests:
-            delay = 0
-            # 再送せず次の条件を待たせる。3連続の後は一度だけ進捗ゼロでも回復を試す。
-            if streak:
+        expected = current['quota'] if extend and paused and not rechecks else current['used'] + len(requests)
+        current.update(cap=cap, left=left, quota=expected, daily_max=MAX_SENDS)
+        minimum_wait = 0
+        notices = 0
+        previous_cluster = False
+        originals = {(item['term'],item['city']):item for item in rechecks}
+        for offset, (term, city) in enumerate(requests):
+            original = originals.get((term, city))
+            delay = minimum_wait
+            minimum_wait = 0
+            # 成功を挟む障害は連続失敗だけでは検出できない。再開時は新しい10件で判断。
+            cluster = False
+            if offset and offset % 10 == 0:
+                cluster = notices >= 5
+                # この中断は一日に一度だけ。再開後も集中する場合は待機を延ばす。
+                if cluster and previous_cluster and not current.get('notice_stop'):
+                    current.update(can_resume=True, pause_notices=notices, status='paused', notice_stop=True)
+                    return
+                if cluster:
+                    delay = 120 if previous_cluster else 60
+                previous_cluster = cluster
+                notices = 0
+            # 同じ検索を直後に繰り返さず、次の条件を待たせる。3連続の後は一度だけ進捗ゼロでも回復を試す。
+            if streak or delay:
                 if streak == 3:
                     delay = next(cooldowns, None)
                     if delay is None or current['checked'] == checkpoint:
@@ -248,10 +306,12 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
                         return
                     checkpoint = current['checked']
                     streak = 0
-                else:
-                    delay = 10 if streak == 1 else 30
+                elif streak:
+                    delay = max(delay, 10 if streak == 1 else 30)
                 store_json(path, state)
                 wait(delay)
+                if cluster:
+                    current['slowdowns'] = current.get('slowdowns',0) + 1
                 current['waits'] = current.get('waits', 0) + 1
                 current['wait_seconds'] = current.get('wait_seconds', 0) + delay
                 if day != japan_day():
@@ -276,7 +336,12 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
                 current['status'] = 'partial'
                 return
             current.update(status='paused', used=current['used'] + 1, left=current['left'] - 1)
-            current.setdefault('sent', []).append([term, city])
+            if original:
+                current.setdefault('repairs', []).append(dict(seq=current['used'], original=original['seq'],
+                                                              term=term, city=city))
+                original.update(retry_seq=current['used'], recheck='interrupted')
+            else:
+                current.setdefault('sent', []).append([term, city])
             current['step'] = 'query'
             # 送信予約の保存と一緒に記録。中断したときも、成功やエラーとは分ける。
             trace = {'at': datetime.now(JAPAN).strftime('%H:%M:%S'), 'wait':delay,
@@ -290,24 +355,45 @@ def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep):
                 links = extract(result, term)
             except (ValueError, KeyError, TypeError, AttributeError, OSError, HTTPException, URLError) as error:
                 problem = notes.describe(error)
-                notes.add(current, term, city, problem)
+                if original:
+                    original.update(recheck=problem.cause, evidence=notes.evidence(problem))
+                else:
+                    note = notes.add(current, term, city, problem)
+                    if problem.retryable and notes.eligible(note):
+                        earliest = datetime.now(JAPAN) + timedelta(minutes=15)
+                        if earliest.date() == day and (earliest.hour,earliest.minute) <= max(RETRY_TIMES):
+                            note['retry_after'] = earliest.isoformat()
+                if problem.retryable and notes.non_billable(problem.facts):
+                    # この予約1件分だけを戻す。共有残高や過去の記録を増額しない。
+                    current['no_charge'] = current.get('no_charge', 0) + 1
+                    current['left'] += 1
+                    state['budget']['left'] = current['left']
                 trace['outcome'] = problem.cause
                 if not problem.retryable:
                     current['status'] = 'blocked'
                     return
+                if problem.facts.get('provider_flag'):
+                    notices += 1
+                if problem.facts.get('provider_code') in notes.QUERY_CODES:
+                    minimum_wait = 15
                 streak += 1
                 continue
             finally:
                 trace['ms'] = round((monotonic()-start)*1000)
             trace['outcome'] = 'ok'
             streak = 0
+            if original:
+                original['recheck'] = 'ok'
+                current['unconfirmed'] -= 1
             records = last.setdefault(city, {})
             previous = records.get(term, {})
             samples = previous.get('samples', [])
             samples.append({'day': current['day'], 'position': position(links), 'depth': len(links)})
             records[term] = {'day': current['day'], 'links': links, 'samples': samples[-30:]}
             current.update(checked=current['checked'] + 1, status='blocked')
-        if current.get('unconfirmed'):
+        if extend and paused and not rechecks and current['used'] < current['quota']:
+            current['status'] = 'limit'
+        elif current.get('unconfirmed'):
             current['status'] = 'partial'
         else:
             current['status'] = 'ok' if current['checked'] else 'limit'
@@ -329,7 +415,7 @@ def ready_to_resume(current, day):
 
 
 def refresh(history, private, origin, now, *, fetch=request_json, extend=False, wait=sleep, slot=None):
-    """日次の収集ロック内で呼ぶ。同日の未送信分は明示した場合だけ補う。"""
+    """日次の収集ロック内で呼ぶ。同日の未送信分と予備回の非課金分を扱う。"""
     if origin != ORIGIN:
         return
     day = now.astimezone(JAPAN).date()
@@ -338,18 +424,26 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (path.parent / 'run.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
             state = json.loads(path.read_text()) if path.exists() else {'last': {}}
             current = state.get('current', {})
+            rechecks = []
             if extend:
+                if slot is not None:
+                    rechecks = due_rechecks(current, now.astimezone(JAPAN))
                 paused = ready_to_resume(current, day)
-                if slot is not None and (not paused or current.get('retry_slot', -1) >= slot):
+                if slot is not None and (current.get('retry_slot', -1) >= slot or not (paused or rechecks)):
                     return
-                if not paused and not (
+                if current.get('rechecking') and not rechecks:
+                    return
+                if not paused and not rechecks and not (
                         current.get('day') == day.isoformat() and current.get('provider') == 'brightdata'
                         and current['status'] == 'ok' and current['checked'] and current['checked'] == current.get('quota')):
                     return
-                if current['used'] >= len(schedule()) * len(LOCATIONS):
+                if current['used'] >= MAX_SENDS:
                     return
             elif current.get('day', '') >= day.isoformat() and current.get('status') != 'unset':
                 return
@@ -379,7 +473,7 @@ def refresh(history, private, origin, now, *, fetch=request_json, extend=False, 
             if slot is not None:
                 current['retry_slot'] = slot
                 current['resumes'] = current.get('resumes', 0) + 1
-            collect(path, day, state, key, zone, fetch, extend=extend, wait=wait)
+            collect(path, day, state, key, zone, fetch, extend=extend, wait=wait, rechecks=rechecks)
             return True
     except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, HTTPException):
         print('順位APIの確認を停止しました。無料枠・接続・保存記録を確認してください。')
@@ -391,7 +485,6 @@ morning = refresh
 
 def resume_if_due(history, private, origin, now, *, fetch=request_json, wait=sleep):
     # 午後の予備回に一度ずつ。日次の実行中・完了済み・設定不良には送信しない。
-    from operating_schedule import RETRY_TIMES
     local = now.astimezone(JAPAN)
     slot = max((hour for hour, minute in RETRY_TIMES if (hour,minute) <= (local.hour,local.minute)), default=None)
     if slot is None or not (Path(history) / 'organic-ranks' / 'latest.json').is_file():
@@ -443,11 +536,19 @@ def summary(history):
             message += f" 応答不良の後に{today['waits']}回、計{today['wait_seconds']}秒待ちました。"
         if today.get('resumes'):
             message += f" 日中の再開は{today['resumes']}回です。"
-        if today.get('can_resume'):
+        if today.get('notice_stop') and not today.get('pause_notices'):
+            message += ' 取得元の通知が集中して一度中断し、未送信分から再開しました。'
+        if today.get('slowdowns'):
+            message += f" 取得元の通知が集中し、{today['slowdowns']}回、待ち時間を延ばしました。"
+        if today.get('pause_notices'):
+            message += f" 取得元の通知が直近10件中{today['pause_notices']}件に達し、2区間続いたため中断しました。"
+        elif today.get('can_resume'):
             message += ' 直近3回の応答を判定できませんでした。'
         if today['status'] == 'paused' and today.get('used',0) < today.get('quota',0):
             message += ' 当日の予備時刻に未送信分を確認します。'
         issues = notes.report(state)
+        if today.get('no_charge'):
+            message += f" 非課金を確認した応答は{today['no_charge']}件です。"
         health = rank_health.summary(state, plan['daily'], LOCATIONS)
         return {**plan, **issues, 'health':health, **{k: today[k] for k in ('day', 'status', 'cap', 'left', 'used', 'checked', 'quota', 'unconfirmed', 'can_resume') if k in today},
                 'message': message, 'rows': rows}

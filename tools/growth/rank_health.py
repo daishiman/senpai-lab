@@ -5,6 +5,9 @@ from datetime import date, timedelta
 import rank_notes as notes
 
 
+ORDERS = {'spread-3': '通知集中時に待機・非課金のみ再確認', 'spread-1': '2語ずつ', 'spread-2': '2語ずつ・通知集中時に待機'}
+
+
 def outcome(day):
     # 送信数には旧版の再確認も含む。比較は初回の語と地点で一意にする。
     sent = [tuple(p) for p in day.get('sent', [])]
@@ -26,7 +29,7 @@ def outcome(day):
     row = {'goal':len(focus),'sent':len(core),'decided':len(core-held),'held':len(held),
            'notices':sum(bool(issues[p].get('provider_flag')) for p in held),
            'elapsed_ms':round(sum(times)/len(times)) if times else None,
-           'adjacent':adjacent,'order':'2語ずつ' if day.get('order')=='spread-1' else ('変更前' if sent else '記録なし')}
+           'adjacent':adjacent,'order':ORDERS.get(day.get('order'), '変更前' if sent else '記録なし')}
     return row, core, held
 
 
@@ -48,10 +51,12 @@ def suggestion(today, held):
         return '残りの無料枠と次回の配分を確認してください。'
     counts = Counter()
     no_code = 0
+    bodies = Counter()
     for issue in today.get('issues',[]):
         if (issue['term'],issue['city']) in held:
             group = issue['cause']
-            if issue.get('provider_flag') and group in ('empty','non_json'):
+            if issue.get('provider_flag'):
+                bodies[group] += 1
                 group = 'upstream'
             counts[group] += 1
             if group == 'upstream' and not issue.get('provider_code'):
@@ -61,6 +66,8 @@ def suggestion(today, held):
     cause, n = counts.most_common(1)[0]
     if cause == 'upstream':
         summary = f'重点条件の保留{len(held)}件のうち、取得元のエラー通知が届いたのは{n}件です。'
+        if bodies['empty'] or bodies['non_json']:
+            summary += f" このうち、本文が空の応答は{bodies['empty']}件、JSONとして読めない応答は{bodies['non_json']}件です。"
         if no_code == n:
             return summary + '障害番号の記録がないため、次回は発生時刻と取得元の通知を照合してください。'
         return summary + f'障害番号が残る{n-no_code}件から、発生時刻と共通の番号を確認してください。'
@@ -84,6 +91,12 @@ def summary(state, daily, cities):
         return {}
     days = [{'day':stamp,**row} for stamp, (row,_,_) in data.items()]
     output={'days': days, 'next': suggestion(today,current[2])}
+    if current[2] and today.get('status') == 'partial' and today.get('order') in ('spread-2','spread-3'):
+        waiting = len(notes.queued(today))
+        if waiting:
+            output['next'] += f' 非課金と確認できた一時障害{waiting}件は15分以上空けて予備回で残枠を確認し、各1回まで再送します。'
+        else:
+            output['next'] += ' 保留分の追加送信なし。次回は明石・兵庫の先頭8語を確保し、残りは各枠内で未取得の語から調べます。'
     if days[0]['goal'] > days[0]['sent'] and today.get('status') not in ('running','paused','blocked','limit'):
         output['next']='未送信の条件と、実行時刻・残枠を確認してください。'
     if today.get('status')=='blocked' and today.get('step') in STEPS:

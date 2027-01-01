@@ -1153,7 +1153,16 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
     }
     case 'essence': body = essenceSection(object(insights.essence) ? insights.essence : {}, list(insights.readings).filter(object)); break;
     case 'journey': body = renderContentJourney(journey, scopes.ga4); break;
-    case 'improvements': body = operatorActionSection(insights.operator_actions) + (additional.improvementRecords ? renderImprovementRecords(additional.improvementRecords) : '') + improvementSection(list(insights.improvements).filter(object), recs, review) + practiceUpdatesSection(insights.aio?.cycle?.search_practices) + searchTechnologySection(); break;
+    case 'improvements': {
+      const history = additional.improvementRecords
+        ? renderImprovementRecords(additional.improvementRecords, params.get('page'), params.get('head'))
+        : '';
+      body = operatorActionSection(insights.operator_actions) + history
+        + improvementSection(list(insights.improvements).filter(object), recs, review)
+        + practiceUpdatesSection(insights.aio?.cycle?.search_practices)
+        + searchTechnologySection();
+      break;
+    }
     case 'system': body = renderOperationAlert(operations) + systemSection(object(insights.system) ? insights.system : {}, snapshot) + historyDatabaseSection(snapshot.history ?? insights.history) + renderOperationHistory(operations, { showAlert: false }) + monitorHistory(snapshot.history ?? insights.history, (snapshot.history ?? insights.history)?.monitoring?.latest ? review('system', 'monitor-failure', 'latest-monitor') : '', operatorRecords.get('monitor-failure') ?? []); break;
     default: body = summaryPage(snapshot, trend, recs, notes, contacts, cases, publicRows, catalog);
   }

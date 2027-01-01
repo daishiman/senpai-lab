@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { adminDashboard } from './dashboard.mjs';
 import { loadImprovementRecords, renderImprovementRecords } from './improvement-records.mjs';
 
+const changeSha = index => index.toString(16).padStart(12, '0').padEnd(40, '0');
 const sha = letter => letter.repeat(40);
 const release = { sha: sha('a'), run_id: '100', attempt: 1, recorded_at: '2026-12-22T03:00:00Z' };
 const change = (overrides = {}) => ({
@@ -150,11 +152,63 @@ test('長い不正なページパスでも処理時間が膨らまない', async
   assert.deepEqual([...html.matchAll(/<a href="(\/[^"]*)"/g)].map(match => match[1]), ['/', '/llms.txt', '/works/practice/']);
 });
 
-test('直近10件を先に見せ、以前の変更は折りたたむ', async t => {
-  const changes = Array.from({ length: 12 }, (_, index) => change({ sha: index.toString(16).repeat(40), title: `変更${index}` }));
+test('変更履歴は表示する10件だけを描画し、最後のページまで往復できる', async t => {
+  const changes = Array.from({ length: 23 }, (_, index) => change({ sha: changeSha(index), title: `変更${index}` }));
+  const { data, html } = await show(t, { value: payload({ changes }) });
+  const titles = body => [...body.matchAll(/<h3>変更(\d+)<\/h3>/g)].map(match => Number(match[1]));
+  assert.deepEqual(titles(html), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.match(html, /変更 23件/);
+  assert.match(html, /view=improvements&amp;head=0{40}&amp;page=2#change-history">以前の変更へ/);
+  assert.doesNotMatch(html, /新しい変更へ/);
+
+  const middle = renderImprovementRecords(data, '2');
+  const dashboard = adminDashboard(null, new URLSearchParams('view=improvements&page=2'), null, '', null, null, false, null, null, { improvementRecords: data });
+  assert.ok(dashboard.includes(middle));
+  assert.deepEqual(titles(middle), [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+  assert.match(middle, /page=1#change-history">新しい変更へ/);
+  assert.match(middle, /page=3#change-history">以前の変更へ/);
+  const last = renderImprovementRecords(data, '3');
+  assert.deepEqual(titles(last), [20, 21, 22]);
+  assert.doesNotMatch(last, /以前の変更へ/);
+  for (const page of ['0', '-1', '2.5', '4', '<script>', '0x2', '2e0', ' 2', '02', '9'.repeat(999)]) assert.equal(renderImprovementRecords(data, page), html);
+});
+
+test('閲覧中に配信されてもリンクをたどると直前の続きから読める', async t => {
+  const changes = Array.from({ length: 21 }, (_, i) => change({ sha: changeSha(i), title: `変更${i}` }));
   const { html } = await show(t, { value: payload({ changes }) });
-  assert.match(html, /以前の変更 2件/);
-  assert.ok(html.indexOf('<h3>変更9</h3>') < html.indexOf('以前の変更'));
-  assert.ok(html.indexOf('<h3>変更10</h3>') > html.indexOf('以前の変更'));
-  assert.equal(new Set([...html.matchAll(/id="(change-[^"]+)"/g)].map(match => match[1])).size, 13);
+  const next = new URL(html.match(/href="([^"]+page=2#change-history)"/)[1].replaceAll('&amp;', '&'), 'https://senpai-lab.com');
+  const newer = change({ sha: sha('b'), title: '追加分' });
+  const { data } = await show(t, { value: payload({ release: { ...release, sha: newer.sha }, changes: [newer, ...changes] }) });
+  const middle = adminDashboard(null, next.searchParams, null, '', null, null, false, null, null, { improvementRecords: data });
+  assert.match(middle, /最新の変更を見る/);
+  assert.match(middle, /head=0{40}&amp;page=3#change-history/);
+  assert.deepEqual([...middle.matchAll(/<h3>変更(\d+)<\/h3>/g)].map(m => Number(m[1])), [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+  const back = renderImprovementRecords(data, '1', changes[0].sha);
+  assert.match(back, /<h3>変更0<\/h3>/);
+  assert.doesNotMatch(back, /<h3>追加分<\/h3>/);
+  for (const head of [sha('e'), '<script>', changes.at(-1).sha]) {
+    const reset = renderImprovementRecords(data, '2', head);
+    assert.match(reset, /指定の範囲を参照できない/);
+    assert.match(reset, /<h3>追加分<\/h3>/);
+    assert.doesNotMatch(reset, /<script>/);
+  }
+});
+
+test('保存上限100件の全ページで対象外の明細を描画せず、順序と件数を保つ', () => {
+  const changes = Array.from({ length: 100 }, (_, i) => change({ sha: changeSha(i), title: `更新${i}` }));
+  const seen = [];
+  for (let page = 1; page <= 10; page++) {
+    const entries = changes.map((entry, i) => ({
+      ...entry,
+      get files() {
+        assert.equal(Math.floor(i / 10) + 1, page, '非表示の変更でファイル表を生成しています');
+        return entry.files;
+      },
+    }));
+    const html = renderImprovementRecords({ status: 'ready', history: payload({ changes: entries }) }, String(page));
+    const ids = [...html.matchAll(/<h3>更新(\d+)<\/h3>/g)].map(m => Number(m[1]));
+    assert.equal(ids.length, 10);
+    seen.push(...ids);
+  }
+  assert.deepEqual(seen, changes.map((_, i) => i));
 });
