@@ -15,6 +15,9 @@ import { operationSummary, servicesInDisplayOrder, site } from '../lib/site-data
 
 const description = '初回相談は無料です。受信時に返信案を用意し、担当者の承認後に自動で返信したい、導入したAIが職場で使われないなど、お困りの仕事を一つお聞かせください。既存ツールの設定や手順の見直し、独自システム・アプリの開発、実務に合わせたAIの使い方相談・研修をご案内します。'
 const { formUrl, preparation } = site.contact
+const [nearby, byRequest] = site.profile.serviceAreas.map(group =>
+  group.places.filter(place => place.type === 'City' && place.name === place.area).map(place => place.name).join('・')
+)
 const intro = '初回相談では、今のツールでできることと、開発が必要な場合の費用の目安をお伝えします。'
 const preparationTitle = '相談前の準備（任意）'
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
@@ -83,10 +86,18 @@ const outline = [
             <dt>返信と日程調整</dt>
             <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>{formUrl && '自動受付メールの後、'}受付順にメールで返信し、所要時間をお伝えします。</p></dd>
           </div>
-          <div>
-            <dt>初回相談の訪問・オンライン</dt>
+          <div id="visit-area">
+            <dt>訪問エリアとオンライン相談</dt>
             <dd>
-              <p><PhraseText text={site.contact.meeting} /></p>
+              <p><PhraseText text="兵庫県明石市を拠点に、県内と大阪市周辺の職場へ伺います。AI導入や業務改善について、オンラインなら全国からご相談いただけます。" /></p>
+              <p><PhraseText text={`${nearby}では、普段の作業を一緒に見ながら、どこに時間がかかるかを確かめます。たとえば日報を二度入力している場合は、元の日報と集計表を見比べます。`} /></p>
+              <p><PhraseText text={`${byRequest}など阪神間への訪問は事前に日程を調整します。芦屋市や高砂市、播磨町などへの訪問も、明石からの移動時間とご希望の日程を確認し、伺えるかどうかをお返事します。`} /></p>
+              <SiteLink class="text-link" href="/services/#hyogo">兵庫県内の業種別の相談例を見る <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+            </dd>
+          </div>
+          <div>
+            <dt>面談の候補日時と訪問先</dt>
+            <dd>
               <p><PhraseText text={site.contact.schedule.candidateInstruction + site.contact.schedule.locationInstruction} /></p>
             </dd>
           </div>
@@ -145,10 +156,11 @@ const outline = [
   .contact-guide p { font-size: var(--type-body); }
   .consultation-details { max-width: 45rem; margin: 0; }
   .consultation-details > div { display: grid; grid-template-columns: minmax(8rem, .34fr) minmax(0, 1fr); gap: .2rem 1.2rem; padding-block: .7rem; border-top: var(--row-rule); }
+  #visit-area { scroll-margin-top: 1rem; }
   .consultation-details dt { font-weight: 700; }
   .consultation-details dd { margin: 0; color: var(--muted); }
   .consultation-details dd p { margin: 0; }
-  .consultation-details dd p + p { margin-top: .65rem; }
+  .consultation-details dd p + p, .consultation-details dd .text-link { margin-top: .65rem; }
   @media (max-width: 639px) {
     .contact-quick { display: grid; gap: .15rem; }
     .contact-prices li { grid-template-columns: 1fr; gap: .3rem; }

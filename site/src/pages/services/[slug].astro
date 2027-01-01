@@ -67,6 +67,12 @@ const searchTitle = service.slug === 'ai-adoption'
     : `${service.searchName}｜明石・神戸・兵庫・大阪`
 const description = [service.description, site.profile.serviceArea].filter(Boolean).join('')
 const introSentences = sentenceSegments(service.description).filter(Boolean)
+const visitExample = service.slug === 'ai-adoption'
+  ? 'たとえば、AIで作った見積書を毎回書き直しているときは、元の依頼文と修正箇所を見比べて、入力時に足りない情報を探します。'
+  : service.slug === 'workflows'
+    ? 'たとえば、受注の二重入力を減らしたいときは、注文書が届いてから出荷担当に伝わるまで、どこで同じ品番を入力しているかを確認します。'
+    : 'たとえば、議事録の作成を学ぶ研修なら、社内の書式に合わせて決定事項をまとめ、発言の記録と照らし合わせるところまで練習します。'
+
 const entity = {
   '@context': 'https://schema.org',
   '@type': 'Service',
@@ -225,7 +231,10 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
           <ul class="case-list">{reading.map(article => <li><SiteLink class="text-link" href={articlePath(article.slug)}><PhraseText text={article.title} /></SiteLink></li>)}</ul>
         </details>}
       </ServiceSection>
-      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応エリア"><p><PhraseText text={`兵庫県明石市を拠点に、神戸・加古川・姫路など兵庫県内と大阪市周辺の${service.areaSupport}`} /></p><ServiceArea />{service.agreement.deliveryNote && <p><SiteLink class="text-link" href="#agreement">研修の開催方法・出張費を見る <span aria-hidden="true">→</span></SiteLink></p>}</ServiceSection>}
+      {site.profile.serviceArea && <ServiceSection id="service-area" title="対応エリア">
+        <p><PhraseText text={`兵庫県明石市を拠点に、県内と大阪市周辺で${service.areaSupport}${visitExample}`} /></p>
+        <ServiceArea />
+        {service.agreement.deliveryNote && <p><SiteLink class="text-link" href="#agreement">研修の開催方法・出張費を見る <span aria-hidden="true">→</span></SiteLink></p>}</ServiceSection>}
       <ServiceConsultation />
     </div>
   </OutlineLayout>
