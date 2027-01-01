@@ -115,6 +115,8 @@ def notification(headers):
             facts['billing_signal'] = 'billed_false'
         elif 'true' in billing:
             facts['billing_signal'] = 'billed_true'
+        else:
+            facts['billing_signal'] = 'conflict'
     elif (explicit_codes and len(set(explicit_codes)) == 1 and explicit_codes[0] in QUERY_CODES
           and facts.get('provider_code') == explicit_codes[0]):
         facts['billing_signal'] = 'serp_error'
@@ -169,13 +171,24 @@ def non_billable(facts):
             (facts.get('billing_signal') == 'serp_error' and facts.get('provider_code') in QUERY_CODES))
 
 
-def eligible(item):
-    if item.get('recheck') or not non_billable(item):
-        return False
+def temporary(item):
     code = item.get('provider_code')
     if code in QUERY_CODES:
         return item.get('cause') == SERP_CODES[code]
-    return item.get('cause') in ('empty','non_json') and item.get('http') == 200
+    return (item.get('cause') in ('empty','non_json') and item.get('http') == 200
+            or item.get('cause') in ('network','timeout'))
+
+
+def unchanged(record):
+    before, after = record.get('credits_before'), record.get('credits_after')
+    return (type(before) is int and type(after) is int and before == after
+            and type(record.get('credit_cap')) is int and 0 < before <= record['credit_cap'] <= 5000)
+
+
+def eligible(item):
+    if item.get('recheck') or item.get('balance_hold') or not temporary(item):
+        return False
+    return unchanged(item) and (non_billable(item) or item.get('billing_signal') is None)
 
 
 def queued(current):
@@ -212,7 +225,7 @@ def evidence(issue):
     if allowed_code(code):
         note['provider_code'] = code
     billing = issue.facts.get('billing_signal')
-    if billing in ('billed_true','billed_false','serp_error'):
+    if billing in ('billed_true','billed_false','serp_error','conflict'):
         note['billing_signal'] = billing
     return note
 
@@ -268,6 +281,16 @@ def archive(state, current):
     state['diagnostics'] = {d:t for d,t in state['diagnostics'].items() if d>=cutoff}
 
 
+def credit_detail(record):
+    # 画面には残高の数値だけを出し、課金が確定したかどうかとは分ける。
+    before, after = record.get('credits_before'), record.get('credits_after')
+    if type(before) is not int:
+        return ''
+    if type(after) is not int:
+        return '・送信後の残高不明'
+    return f'・残高 {before:,} → {after:,}（減少なし）' if unchanged(record) else f'・残高 {before:,} → {after:,}'
+
+
 def report(state):
     logs=[]
     terms={}
@@ -308,8 +331,10 @@ def report(state):
             elif x.get('provider_flag') and code in ('empty', 'non_json'):
                 issue['reason'] = WHY['upstream'] + '（' + WHY[code] + '）'
                 issue['action'] = '取得元の障害番号と発生状況を確認'
+            if detail := credit_detail(trace):
+                timing.append(detail.lstrip('・'))
             if non_billable(x):
-                issue['detail'] += '・非課金を確認'
+                issue['detail'] += '・非課金の通知あり'
             elif x.get('billing_signal') == 'conflict':
                 issue['detail'] += '・課金記録が不一致'
             elif x.get('billing_signal') == 'billed_true':
@@ -317,12 +342,24 @@ def report(state):
             if day == today.get('day') and not x.get('recheck'):
                 if x['seq'] in pending:
                     issue['action'] = '予備回で残枠と課金設定を再確認し、一度だけ再送'
+                    if not non_billable(x):
+                        issue['action'] = '非課金を確認できないため、時間を空けて残高を再照合'
+                elif type(trace.get('credits_before')) is int and type(trace.get('credits_after')) is int and trace['credits_after'] < trace['credits_before']:
+                    issue['action'] = '残高が減ったため再送を見送り。次回の定期観測で確認'
                 elif x.get('billing_signal') == 'billed_true':
                     issue['action'] = '課金対象のため、次回の定期観測で確認'
                 elif x.get('retry_after') and eligible(x):
                     issue['action'] = '本日の再送枠を終了。次回の定期観測で確認'
+                elif x.get('billing_signal') == 'conflict':
+                    issue['action'] = '課金記録の不一致により再送を停止'
+                elif x.get('balance_hold'):
+                    issue['action'] = '残高の変化を個別に確定できず再送を見送り'
                 elif code in ('empty', 'non_json', 'network', 'timeout') and not non_billable(x):
                     issue['action'] = '非課金を確認できないため、次回の定期観測で確認'
+                    if 'credits_before' not in trace:
+                        issue['action'] = '送信前後の残高記録がなく非課金を確認できないため、次回の定期観測で確認'
+                    elif 'credits_after' not in trace:
+                        issue['action'] = '送信後の残高が不明なため再送を見送り'
             outcome = x.get('recheck')
             if outcome == 'ok':
                 issue['action'] = '再確認で取得済み'
@@ -342,7 +379,7 @@ def report(state):
             if type(x.get('retry_seq')) is int:
                 again = item.get('timings',{}).get(str(x['retry_seq']),{})
                 if re.fullmatch(r'\d\d:\d\d:\d\d', str(again.get('at',''))):
-                    timing.append(f"再確認 {again['at']}（{x['retry_seq']}回目）")
+                    timing.append(f"再確認 {again['at']}（{x['retry_seq']}回目）" + credit_detail(again))
             if timing:
                 issue['timing'] = '・'.join(timing)
             issue['resolved'] = outcome == 'ok'

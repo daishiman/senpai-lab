@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'tools/growth'))
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 sys.path.insert(0, str(ROOT / 'plugins/senpai-lab-growth/scripts'))
 from monitor_common import PRIVATE, JST, notify, read_json, write_json
-from open_items import DONE, notify_owner
+from open_items import DONE, latest_sync, notify_owner
 from operating_schedule import RETRY_TIMES, cycle_folder, lock_wait_seconds, due_review_hours
 from owner_interview import list_requests
 from run import acquire, revision
@@ -78,6 +78,17 @@ def main():
             codes = [run([*PUBLISHER, '--prepare'])]
             renewed = revision(ROOT) != started
             if not renewed:
+                # 予備回は公開の待ち時間に左右されない。同期に失敗した場合は次回、同期だけを再試行。
+                with acquire(PRIVATE, patience()):
+                    path = HISTORY / 'organic-ranks/latest.json'
+                    before = path.stat().st_mtime_ns if path.is_file() else None
+                    ran = resume_if_due(HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
+                    # 残高確認で停止した時も停止理由の保存を同期対象に含める。
+                    updated = path.is_file() and before != path.stat().st_mtime_ns
+                    previous = latest_sync(HISTORY)
+                    if ran or updated or (previous.get('status') == '失敗' and previous.get('reason') != 'unset'):
+                        _, synced = sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
+                        codes.append(int(not synced))
                 codes.append(review(datetime.now(JST)))
                 record_progress(patience())
     except BlockingIOError:
@@ -87,10 +98,6 @@ def main():
     # CI・本番の待ちは排他の外で行い、ほかの処理を妨げない。
     codes.append(run([*PUBLISHER, '--recover-only']))
     try:
-        # 公開や審査の完了状態と、順位取得の未送信分は別々に扱う。
-        with acquire(PRIVATE, 0):
-            if resume_if_due(HISTORY, PRIVATE, ORIGIN, datetime.now(JST)):
-                sync_dashboard(ROOT, HISTORY, PRIVATE, ORIGIN, datetime.now(JST))
         record_progress(0)
     except BlockingIOError:
         print('ほかの集計が動いているため、未完了の台帳は続く処理が更新します。', flush=True)

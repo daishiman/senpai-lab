@@ -71,12 +71,36 @@ class RunDailyReviewTest(unittest.TestCase):
 
     def test_resumes_pending_api_batch_after_completed_review_and_syncs_only_on_progress(self):
         self.evaluated({'status':'done'})
-        with patch.object(daily, 'resume_if_due', side_effect=[True, False]) as retry, patch.object(daily,'sync_dashboard') as sync:
+        with patch.object(daily, 'resume_if_due', side_effect=[True, False]) as retry, patch.object(daily,'sync_dashboard',return_value=({},True)) as sync:
             self.assertEqual(self.main(12,30),0)
             self.assertEqual(self.main(15,30),0)
             self.assertEqual(retry.call_count,2)
             sync.assert_called_once()
             self.assertEqual(sync.call_args.args[1], self.history)
+
+    def test_syncs_a_recorded_stop_even_if_the_api_did_not_run(self):
+        def stop(*args):
+            (self.history / 'organic-ranks').mkdir(parents=True)
+            write_json(self.history / 'organic-ranks/latest.json', {'status':'blocked'})
+            return False
+        with patch.object(daily, 'resume_if_due',side_effect=stop), patch.object(daily,'sync_dashboard',return_value=({},True)) as sync:
+            self.assertEqual(self.main(12,30),0)
+            sync.assert_called_once()
+
+    def test_failed_upload_can_recover_without_resending_after_review(self):
+        self.evaluated({'status':'done'})
+        order = []
+        def observe(*args):
+            order.append(list(self.calls))
+            return len(order)==1
+        with patch.object(daily,'resume_if_due',side_effect=observe), \
+                patch.object(daily,'latest_sync',side_effect=[{}, {'status':'失敗'}, {'status':'成功'}]), \
+                patch.object(daily,'sync_dashboard',side_effect=[({},False),({},True)]) as sync:
+            self.assertEqual(self.main(12,30),1)
+            self.assertEqual(self.main(15,30),0)
+            self.assertEqual(self.main(18,30),0)
+        self.assertEqual(order,[['prepare']]*3)
+        self.assertEqual(sync.call_count,2)
 
     def test_publication_checks_wait_outside_the_lock(self):
         self.main(7, 30)
