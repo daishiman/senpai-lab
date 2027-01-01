@@ -29,8 +29,8 @@ export function regionComparison(terms, days) {
   }
   const rows = [...map].map(([topic, byPlace]) => [topic, ...places.map(place => cell(byPlace.get(place) ?? []))]);
   return `<div id="regional-keywords"><h4>同じ検索語で地域を比較</h4>
-    <p class="muted">毎朝、Search Console APIから取得した実績を確認します。${focus}を最優先に、${county}と重点${cities.length}市を比較します。</p>
-    <p class="muted">地域名に続く語をそろえた${rows.length}組。平均掲載順位・表示回数・クリック数の順です。順位がわからないときは、表示回数とクリック数だけで比較できます。県名・市名の末尾に「県」「市」を付けた語も合算します。</p>
+    <p class="muted">${county}と重点${cities.length}市を比較します（${focus}を優先）。毎朝、Search Console APIから取得。</p>
+    <p class="muted">地域名に続く語をそろえた${rows.length}組。「県」「市」の有無は区別しません。平均掲載順位・表示回数・クリック数の順で、順位未取得時も表示回数とクリック数を示します。</p>
     ${dataTable(['地域名の後の語', ...places], rows, { caption:'同じ語の地域別平均掲載順位と表示・クリック', text:areaColumns, stacked:true })}
     <p><a href="?view=aio#ai-regions">同じテーマでAIからの引用を比べる →</a></p></div>`;
 }

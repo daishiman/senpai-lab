@@ -67,7 +67,7 @@ def check_result_first(page, url, width, view, record, inner_heading, inner_id):
     assert not page.locator('details.page-group[open]').count(), view
     summary = page.locator('.page-summary').first
     assert summary.get_by_role('heading', name='最新の結果', exact=True).is_visible(), view
-    assert summary.locator('.conclusion').first.inner_text().startswith('実績に根拠がある改善の候補は1件です。'), (view, summary.locator('.conclusion').first.inner_text())
+    assert summary.locator('.conclusion').first.inner_text().startswith('検索実績に基づく改善候補 1件'), (view, summary.locator('.conclusion').first.inner_text())
     # 旧記録は対応する一覧から開く。独立した見出しや現在の結果への混入を防ぐ。
     assert not page.locator('#search-ranking, #aio-presence').count(), view
     group = 'search-terms' if view == 'search' else 'aio-local'

@@ -33,7 +33,7 @@ function coverage(report, lookup) {
   const rows = priorityRegions(report, lookup).map(({name,topics,complete,single,pending,missing}) =>
     [name, ...[topics.length, complete, single, topics.length - complete - single, pending, missing].map(number)]);
   if (!rows.length) return '';
-  return '<h4>県名・市名ごとの確認状況</h4><p>「兵庫」は県名を入れた検索語です。「兵庫 AI 業務効率化」など、同じ10テーマを明石と東京の2地点で調べます。保留と未確認は地点ごとに数えます。追加枠と前日の順位は除きます。</p>' +
+  return '<h4>県名・市名ごとの確認状況</h4><p>「兵庫」は県名を入れた検索語です。各地域の重点語を明石と東京から検索します。保留・未確認は地点別に集計し、追加枠と前日の順位は除きます。</p>' +
     dataTable(['検索語の地域','対象語','両地点で確認','1地点のみ','両地点とも未確認','判定保留（地点）','未送信・応答待ち（地点）'],rows,
       {caption:'兵庫県と重点7市の当日分の取得状況',stacked:true});
 }

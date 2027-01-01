@@ -12,7 +12,6 @@ export async function youtubePage(request, db, emailLogin) {
   if (post && request.headers.get('Origin') !== url.origin) return response('この管理画面から操作してください。', 403);
   if (!post && url.searchParams.get('format') !== 'json') {
     const shell = renderAdminShell({view:'youtube',heading:'YouTube収録管理',
-      description:'業種と職種から台本を探し、収録状況と短縮できた時間を記録します。',
       body:'<style>'+studioCss+'</style><div id="studioYt">台本を読み込んでいます…</div>', emailLogin});
     const html = adminDocument('YouTube収録',shell,true).replace('</body>', () => '<script>'+script+'</script></body>');
     const page = response(request.method === 'HEAD' ? null : html);

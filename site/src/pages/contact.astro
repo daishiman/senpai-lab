@@ -36,8 +36,8 @@ const outline = [
     <PageIntro slot="intro" title="初回無料相談" description={intro}>
       {formUrl && <FormConsultationLink interest="contact_form_intro" />}
       <ul class="contact-quick">
-        <li>初回相談は無料</li>
-        <li>送信後に自動受付メール</li>
+        {formUrl && <li>面談の候補日時も入力可能</li>}
+        {formUrl && <li>送信後に自動受付メール</li>}
         <li>受付順にメールで返信・日程調整</li>
       </ul>
       <SiteLink class="text-link contact-prepare" href="#before-contact">分かる範囲で教えていただきたいこと ↓</SiteLink>
@@ -45,12 +45,12 @@ const outline = [
     <div class="content-column">
       <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
         <h2 id="intake-title">お問い合わせ窓口</h2>
-        <p><PhraseText text="「問い合わせのたびにメールを転記している」「AIを導入したのに以前の手順に戻っている」など、困っている仕事を一つお聞かせください。企業規模や役職を問わずご相談いただけます。地域活動へのご協力や、一緒に取り組みたいというご連絡もお待ちしています。" /></p>
+        <p><PhraseText text="「メールの転記に時間がかかる」「AIを導入しても元の手順に戻ってしまう」など、身近な困りごとをお聞かせください。企業規模や役職を問わずご相談いただけます。地域活動へのご協力や協業のご連絡もお待ちしています。" /></p>
         {formUrl && (
           <div class="channel">
             <div>
               <h3>Googleフォーム</h3>
-              <p><PhraseText text="相談内容の記入例「毎日、現場の日報をExcelに転記しています。数字の確認だけを担当者に残したいです」。面談の候補日時も入力できます。送信後は自動受付メールが届きます。" /></p>
+              <p><PhraseText text="相談内容の記入例「毎日、現場の日報をExcelに転記しています。数字の確認だけを担当者に残したいです」。" /></p>
             </div>
             <FormConsultationLink interest="contact_form" />
           </div>

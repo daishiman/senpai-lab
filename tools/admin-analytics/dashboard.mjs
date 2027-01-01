@@ -182,9 +182,9 @@ function keywordReport(scope, catalog, routes) {
   const note = excluded && date(scope.comparison_start) ? `自動検索の影響を除くため、${escape(scope.comparison_start)}より前の${number(excluded)}日分を除外しました。` : '';
   const section = block('search-keywords', '重点検索語ごとの表示とクリック', `${conclusion(summary)}
     <p class="muted">Google Search Console・${escape(scope.end)}までの7日間のうち${days}日分。${note}</p>
-    <p>「表示のみ」は検索結果に出て、クリックが0回だった語です。「表示未確認」は取得したデータで表示を確認できなかった語です。少数の検索語は匿名化されるため、検索圏外とは断定できません。</p>
+    <p>「表示のみ」はクリック0回。「表示未確認」は記録にない語です。匿名化もあるため、検索圏外とは断定できません。</p>
     <h4>地域別の表示とクリック</h4>
-    <p class="muted">検索語の先頭にある地域名でまとめています。「兵庫県」は「兵庫」に含めます。表示回数は、自社のページが表示された回数です。検索語全体の検索回数や、検索した人の住所は分かりません。</p>
+    <p class="muted">検索語の先頭の地名で分類します（兵庫県は兵庫に合算）。表示回数は自社ページの表示数です。検索総数や検索者の住所は分かりません。</p>
     ${dataTable(['地域', '重点語数', '表示を確認した語数', '表示回数', 'クリック数'], totals, { caption: '地域名別の検索実績' })}
     ${regionComparison(terms, days)}
     ${!waiting && list(routes).length ? fold('検索した方にどのページが表示されたか',
@@ -246,7 +246,7 @@ function querySearch(scope, catalog, insights) {
   }
   const section = block('search-queries', '検索語と訪問先', `${period(scope)}${next}<h4>Google検索で使われた語句</h4>
     ${table(rows.slice(0, 50))}${rows.length > 50 ? fold(`ほかの検索語と訪問先 ${number(rows.length - 50)}件`, table(rows.slice(50))) : ''}
-    <p class="muted">Search Consoleで取得した検索語とページの組み合わせ ${number(rows.length)}件。匿名化された語句と取得上限外の行を含みません。前期比は両期間で取得された語句を対象とします。相談語の一覧と検索語が完全に一致する場合に、想定したページと実際の訪問先を照合しています。サイト内の質問検索は入力内容を収集していません。</p>`);
+    <p class="muted">Search Consoleで取得した検索語とページの組み合わせ ${number(rows.length)}件。匿名化された語句と取得上限外の行を含みません。前期比は両期間に共通する語句のみ。相談語と完全に一致した検索語で、想定と実際の訪問先を比べます。サイト内の質問検索の入力内容は収集しません。</p>`);
   section.guide = scope.missing.length >= 7 ? 'Search Consoleの検索語は取得待ちです'
     : `Search Consoleの検索語と訪問先　${number(rows.length)}件（${dayCount(scope.missing)}/7日取得）`;
   return section;
@@ -824,7 +824,7 @@ function searchPage(snapshot, aio, recs, cases, catalog, params) {
     summary: areaPanel(report, params, null, lookup) + `<nav class="keyword-links" aria-label="検索の実績と収録管理">${shortcuts.join('')}<a href="/admin/analytics/?view=youtube">YouTubeの台本と収録記録 →</a></nav>`
       + officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
-      { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語ごとに、表示とクリックの有無、実際に表示されたページを確認します。',
+      { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語別の表示・クリックと掲載ページ',
         blocks: [withReference(keywords, searchReference(cycle, scopes.queries?.watch), 'search-keywords', '検索語ごとの順位'),
           hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries, lookup)] },
       { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [verificationBlock(snapshot, true, catalog), improvementCycleSection(cycle)] },

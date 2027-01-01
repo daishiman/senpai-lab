@@ -23,16 +23,17 @@ export function rankLookup(report) {
 
 export function rank(row) {
   if (row.position) return `${number(row.position)}位`;
-  return row.depth ? `取得した${number(row.depth)}件に掲載なし` : '自然検索の結果なし';
+  return row.depth ? `${number(row.depth)}件に掲載なし` : '自然検索の結果なし';
 }
 
 // 地域は検索語の先頭。実際に検索した端末の地点・前日の順位・保留を分ける。
 export function priorityRegions(report, lookup = rankLookup(report)) {
   if (!report?.day || !report.daily?.length || !Array.isArray(report.rows) || report.cities?.length !== 2) return [];
+  const daily = [...new Set(report.daily)];
   return regions.map((name, index) => {
     const area = places[index];
     const prefix = area + ' ';
-    const topics = report.daily.filter(term => term.startsWith(prefix)).map(term => {
+    const topics = daily.filter(term => term.startsWith(prefix)).map(term => {
       const observations = report.cities.map(city => {
         const { row, issue } = lookup(term, city);
         return { row: row?.day === report.day ? row : null, held: Boolean(issue) };

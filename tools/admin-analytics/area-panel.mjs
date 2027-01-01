@@ -18,6 +18,23 @@ function searchCell({row, held}) {
   return row.position ? `<strong>${rank(row)}</strong>` : rank(row);
 }
 
+function areaCount(group, ai) {
+  const {topics, pending, known, missing} = group;
+  if (ai && !ai.ready) return '読込不可';
+  // 同じ検索語が複数の地点、同じ質問が複数のAIで見つかっても1回だけ数える。
+  const hits = topics.filter(t => ai ? t.result.cited : t.observations.some(o => o.row?.position)).length;
+  const checked = ai ? topics.filter(t => t.result.certain).length : known;
+  const held = ai ? topics.some(t => t.result.held) : pending > 0;
+  if (!checked) {
+    if (held) return '判定保留';
+    if (ai && !topics.some(t => t.prompt)) return '質問未登録';
+    return ai ? '未記録' : '未確認';
+  }
+  const result = ai ? `引用 ${hits}問` : `掲載 ${hits}語`;
+  const partial = ai ? checked < topics.length : pending + missing > 0;
+  return partial ? result + ' <small>一部未判定</small>' : result;
+}
+
 export function areaPanel(report, params, ai=null, lookup) {
   const groups = priorityRegions(report, lookup);
   if (!groups.length || (ai && !ai.prompts.length)) return '';
@@ -30,27 +47,28 @@ export function areaPanel(report, params, ai=null, lookup) {
       item.prompt=prompts.get(group.area+' '+item.topic);
       item.result=aiResult(item.prompt,ai);
     }
-    const total=group.topics.length;
-    const count = ai
-      ? (ai.ready ? group.topics.filter(t => t.result.certain).length + ' / ' + total : '読込不可')
-      : group.known + ' / ' + total * report.cities.length;
+    const count = areaCount(group, ai);
     return `<a href="?view=${view}&amp;area=${encodeURIComponent(group.area)}#area-focus"${active===group?' aria-current="true"':''}><strong>${group.name}</strong><span>${count}</span></a>`;
   });
   const {name,area,topics,pending,missing}=active;
-  const cited=topics.filter(t=>t.result?.cited).length;
-  const checked=topics.filter(t=>t.result?.certain).length;
+  const checked = topics.some(t => t.result?.certain);
   const held = topics.filter(t => t.result?.held).length;
   const last=topics.map(t=>t.result?.last).filter(Boolean).sort().at(-1);
-  const visible=topics.filter(t=>t.observations.some(obs=>obs.row?.position)).length;
   const title=ai?'AI回答での公式サイトの引用':'自社サイトのGoogle検索順位';
-  const note=ai ? '各地域の数字は、手動で判定したテーマ数 / 対象テーマ数です。'
-    : escape(report.day)+'　判定済み / 予定件数。明石と東京から、地域名を含む語で調べます。';
-  const summary=ai ? (!ai.ready ? '手動記録を読み込めません。' :
-    (checked ? `引用あり ${cited}テーマ　引用なし ${checked-cited}テーマ` :
-      held ? '' : '未判定です。テーマを開いてAIの回答を記録してください。') +
-    (held ? '　判定保留 ' + held + 'テーマ' : '') +
-    (last ? '　最終記録 '+escape(last) : '')) :
-    `掲載あり ${visible}語　判定保留 ${pending}件　未確認 ${missing}件`;
+  const note=ai ? '自社サイトが引用された質問数。複数のAIが引用しても1問です（手動記録）。'
+    : escape(report.day)+'　明石・東京の検索結果に自社サイトが載った語数。両方に出ても1語です。';
+  const registered = topics.some(t => t.prompt);
+  const statuses = ai ? [
+    !ai.ready && '手動記録を読み込めません。',
+    ai.ready && !registered && 'この地域の質問は未登録です。',
+    ai.ready && registered && !checked && !held && '未判定です。テーマを開いて回答を記録してください。',
+    held && `判定保留 ${held}問`,
+    last && '最終記録 '+escape(last),
+  ] : [
+    pending && `判定保留 ${pending}件`,
+    missing && `未確認 ${missing}件`,
+  ];
+  const summary = statuses.filter(Boolean).join('　');
   const other=ai?'検索順位':'AI引用';
   const headings=ai?['判定結果','回答記録']:report.cities.map(city=>city+'から');
   const lines=topics.map(item=>{
@@ -62,11 +80,11 @@ export function areaPanel(report, params, ai=null, lookup) {
     <h3>${title}</h3><p class="muted">${note}</p>
     <nav aria-label="重点地域を選択">${labels.join('')}</nav>
     <div class="area-spot"><strong>${name}</strong><a href="?view=${ai?'search':'aio'}&amp;area=${encodeURIComponent(area)}#area-focus">${name}の${other}を見る →</a></div>
-    <p>${summary}</p>
+    ${summary ? `<p>${ai ? '' : '検索地点別　'}${summary}</p>` : ''}
     <details class="area-topics"${params.has('area')?' open':''}><summary>${name}の重点${topics.length}テーマを確認</summary>
       <table aria-label="${name}の${title}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>
       <tbody>${lines.join('')}</tbody></table>
-      <p class="muted">${ai?'質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。':'掲載は明石・東京のいずれかで自社が確認できた語です。保留は取得済みの結果に含めません。'}</p>
+      ${ai ? '<p class="muted">質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。</p>' : ''}
     </details>
   </div>`;
 }
@@ -75,10 +93,11 @@ export const areaStyles = `
 .area-focus{scroll-margin-top:1rem;padding-top:.5rem;margin-bottom:1rem;border-bottom:1px solid var(--border);padding-bottom:1rem}
 .area-focus nav{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.45rem;padding-block:.65rem}
 .area-focus nav a{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:.18rem;font-size:.93rem;border:1px solid var(--border);border-radius:8px;text-decoration:none;color:var(--ink);background:var(--surface);padding:.6rem .12rem}
-.area-focus nav a span{font-size:.875rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.area-focus nav a span{text-align:center;font-size:.875rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.area-focus nav a small{display:block;font-size:.8125rem}
 .area-focus nav a:hover{background:var(--alt);border-color:var(--accent)}
 .area-focus [aria-current=true],.area-focus [aria-current=true]:hover{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
-.area-focus [aria-current=true] span{color:inherit}
+.area-focus nav a[aria-current=true] :is(span,small){color:inherit}
 .area-spot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
 .area-spot strong{font-size:1.125rem}
 .area-focus .area-topics>summary,.area-spot a,.area-topics a{font-weight:650;min-height:44px;line-height:1.5;padding-block:10px;cursor:pointer;color:var(--accent)}
@@ -88,5 +107,6 @@ export const areaStyles = `
 .area-topics th:first-child{width:40%}.area-topics a{display:inline-flex;align-items:center}
 .area-topics strong{color:var(--accent);font-size:1rem}.area-warn{color:var(--warning);font-weight:650}
 @media(max-width:1150px){.area-focus nav{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:360px){.area-focus nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.area-focus nav{gap:.28rem}.area-focus .area-topics{padding:0 .55rem}.area-topics :is(th,td){padding:.55rem .27rem;font-size:.875rem}.area-topics th:first-child{width:37%}.area-spot a{font-size:.875rem}}
 `;
