@@ -57,7 +57,7 @@ test('応答保留、過去の順位、実際の取得深度、未確認を混�
   assert.doesNotMatch(html,/1位|\bundefined\b/);
   assert.match(html,/検索地点別　判定保留 1件[^]*未確認 16件/);
   assert.match(html,/class="area-topics" open/);
-  assert.match(html,/明石市<\/strong>[^]*?<small>保留 1件<\/small>/);
+  assert.match(html,/明石市<\/strong><span>[^<]*<small>一部未判定<\/small><\/span><small>保留 1件<\/small>/);
   assert.match(html,/地域別のGoogle検索順位/);
 });
 

@@ -83,7 +83,13 @@ const entity = {
           </div>
         </div>
         <div class="hero-summary">
-          <p><strong>対応地域</strong><span><PhraseText text={serviceCities.join('・')} /><br /><SiteLink class="text-link" href="#service-area">兵庫県内・大阪市周辺の訪問条件を見る <span aria-hidden="true">↓</span></SiteLink></span></p>
+          <p>
+            <strong>対応地域</strong>
+            <span>
+              <PhraseText text={`${serviceCities.join('・')}など兵庫県内と大阪市周辺`} /><br />
+              <SiteLink class="text-link" href="#service-area">訪問条件を見る <span aria-hidden="true">↓</span></SiteLink>
+            </span>
+          </p>
           <p><strong>オンライン</strong>全国からご相談いただけます</p>
         </div>
         <details class="hero-lede">
@@ -172,7 +178,7 @@ const entity = {
         <SiteLink class="text-link" href={challengePath} data-interest-link="home_challenge">明石のAI交流会（{hyogoAiLabel}） <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/works/akashi-ai-lab/">明石AIラボの勉強会 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href={workPath('akashi-training-announcements')}>地域メディアの掲載・開催記録 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
-        <SiteLink class="text-link" href="/services/#hyogo">兵庫県内7市の業種別のAI活用例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
+        <SiteLink class="text-link" href="/services/#hyogo">兵庫県内の業種別に見るAI活用の相談例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
         <SiteLink class="text-link" href="/articles/akashi-ai-consultation/">明石でAI活用を相談・学ぶ方法 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
       </div>
     </section>

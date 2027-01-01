@@ -66,10 +66,10 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     return `<a href="?view=${view}&amp;area=${encodeURIComponent(group.area)}#area-focus"${active===group?' aria-current="true"':''}><strong>${group.name}</strong><span>${count}</span>${held}</a>`;
   });
   const {name, area, topics, pending, missing, registered, known, last} = active;
-  const title=ai?'AI回答での公式サイトの引用':'自社サイトのGoogle検索順位';
+  const title = ai ? 'AI回答での公式サイトの引用' : '地域別のGoogle検索順位';
   const selection = ai && !active.hasSearch && !ai.focus ? '登録' : '重点';
   const note=ai ? selection+'質問での自社サイトの引用数（手動記録）。複数のAIが同じ質問で引用しても1問です。'
-    : escape(report.day)+'　地域名を含む検索語を明石と東京から調べています。両地点で自社サイトが表示されても、掲載は1語と数えます。';
+    : escape(report.day)+'　地域名を含む検索語を明石と東京から調べた結果です。両地点で自社サイトが表示されても、掲載は1語と数えます。保留は順位を確認できなかった件数です。';
   const statuses = ai ? [
     !ai.ready && '手動記録を読み込めません。',
     ai.ready && !registered && 'この地域の質問は未登録です。',
@@ -91,12 +91,12 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     return `<tr><th scope="row">${escape(item.topic)}</th><td>${cells[0]}</td><td>${cells[1]}</td></tr>`;
   });
   return `<div id="area-focus" class="area-focus">
-    <h3>${ai ? title : "地域別のGoogle検索順位"}</h3><p class="muted">${note}</p>
+    <h3>${title}</h3><p class="muted">${note}</p>
     <nav aria-label="重点地域を選択">${labels.join('')}</nav>
     <div class="area-spot"><strong>${name}</strong>${otherLink}</div>
     ${summary ? `<p>${ai ? '' : '検索地点別　'}${summary}</p>` : ''}
     <details class="area-topics"${!ai || params.has('area')?' open':''}><summary>${name}の${selection}${topics.length}テーマを確認</summary>
-      <table aria-label="${name}の${title}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>
+      <table aria-label="${name}の${ai ? title : '自社サイトのGoogle検索順位'}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>
       <tbody>${lines.join('')}</tbody></table>
       ${ai ? '<p class="muted">質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。</p>' : ''}
     </details>
