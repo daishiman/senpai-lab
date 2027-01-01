@@ -56,7 +56,7 @@ const curatedFaqGroups = {
       {
         id: 'choose-service',
         question: 'AIで業務効率化を進めたいとき、どのサービスを選べばよいですか？',
-        answer: `メールの受信などをきっかけに動く仕組みの開発は${workflow.title}、導入したAIが現場に定着しない場合の手順や設定の見直しは${adoption.title}にご相談ください。担当者が自分の仕事で疑問に思ったことを質問したい場合は${training.title}があります。迷うときは、困っている仕事を一つお聞かせください。`,
+        answer: `自社専用のプラグインやスキル、アプリを開発したい場合は${workflow.title}です。開発せずに既存のAIやツールの設定と仕事の手順を見直す場合は${adoption.title}です。社員が普段の仕事でAIの使い方を学ぶ場合は${training.title}です。`,
         sourceContext: '交流会で、研修・仕組みづくり・アプリ開発などの支援内容を紹介しました。',
         references: ['youtube-event'],
       },
@@ -92,12 +92,13 @@ const curatedFaqGroups = {
       {
         id: 'combining-services',
         question: 'AI業務自動化支援とAI導入・業務改善支援の違いは何ですか？',
-        answer: `独自の開発は${workflow.title}、既存機能や手順の見直しは${adoption.title}です。両方が必要なときは範囲と費用を相談して決めます。`,
+        answer: `違いは、業務に合わせた機能を開発するかどうかです。${workflow.title}は開発あり、${adoption.title}は開発なしです。`,
         points: [
           `${workflow.title}では、${workflow.guideDescription}`,
-          `${adoption.title}では、${adoption.guideDescription}標準機能でできる自動化も対象です。`,
+          `${adoption.title}では、${adoption.guideDescription}`,
+          '標準機能でできる自動化も対象です。開発が必要な部分が見つかったら、着手前に範囲と費用をご相談します。',
         ],
-        example: '日報なら、導入・業務改善支援では今のフォームの入力欄と提出手順を見直します。業務自動化支援では、日報の下書きを作り、上司が承認すると日報を共有し、確定した翌日の予定を登録する仕組みを開発します。',
+        example: `同じ「日報を自動化したい」というご相談でも、今のフォームの通知設定で済むなら${adoption.title}です。上司の承認後に日報の作業人数を工事台帳に転記する機能を新たに開発するなら${workflow.title}です。`,
         sourceContext: '動画では、目的や課題を先に整理し、今あるツールを活用するか新しい仕組みを導入するかを考える進め方を紹介しています。日報は支援を選ぶときの例です。',
         references: ['youtube-existing-or-new', 'youtube-consultation-options', 'youtube-event', 'youtube-training'],
       },
@@ -694,7 +695,7 @@ const curatedFaqGroups = {
       {
         id: "practice-in-house",
         question: "自社の業務に合わせたアプリ開発も依頼できますか？",
-        answer: "はい。AI業務自動化支援で、業務に合わせたアプリやシステム、自動化の仕組みを開発します。普段の仕事や必要な機能を伺い、開発や試作の範囲を調整します。",
+        answer: "はい。AI業務自動化支援で、業務に合わせたアプリやシステム、プラグインやスキルなどを開発します。普段の仕事や必要な機能を伺い、開発や試作の範囲を調整します。",
         references: ["youtube-hearing"],
         relatedLinks: [
           {

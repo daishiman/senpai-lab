@@ -18,7 +18,7 @@ const { formUrl, preparation } = site.contact
 const [nearby, byRequest] = site.profile.serviceAreas.map(group =>
   group.places.filter(place => place.type === 'City' && place.name === place.area).map(place => place.name).join('・')
 )
-const intro = '初回相談では、今のツールでできることと、開発が必要な場合の費用の目安をお伝えします。'
+const intro = '相談前にサービスを決める必要はありません。今あるAIやツールの設定で改善できる部分と、新しい機能の開発が必要な部分を分けて、費用の目安をお伝えします。'
 const preparationTitle = '相談前の準備（任意）'
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
 const consultationSteps = [
@@ -103,7 +103,11 @@ const outline = [
           </div>
           <div>
             <dt>支援の範囲と費用</dt>
-            <dd><PhraseText text="ご希望の成果と時期を伺い、既存ツールや業務手順の見直しで改善できるか、独自開発が必要かを検討します。契約前に方針と費用をご案内します。契約後は業務の詳細を伺い、支援内容を決めます。導入後の調整や継続支援もご相談いただけます。" /></dd>
+            <dd>
+              <p>プラグインやスキルなどを自社用に開発する場合は、<SiteLink href="/services/workflows/">AI業務自動化支援</SiteLink>です。<br />開発せず、既存のAIや業務ツールを活用する場合は、<SiteLink href="/services/ai-adoption/">AI導入・業務改善支援</SiteLink>です。</p>
+              <p><PhraseText text="最初に、普段の手順とご希望の時期を伺います。両方が必要な場合は、今の機能でできる範囲と開発する範囲を分け、契約前に費用をご案内します。" /></p>
+              <SiteLink class="text-link" href="/services/#service-difference">日報の例で2つの支援を比べる <span aria-hidden="true">→</span></SiteLink>
+            </dd>
           </div>
         </dl>
         {pricedServices.length > 0 && (

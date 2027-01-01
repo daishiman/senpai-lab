@@ -11,7 +11,7 @@ import '../styles/ai-estimate.css'
 
 const title = '業務の流れから、時間と費用を試算する'
 const description = '日報や転記などの件数、作業時間、人数、時給、AIの月額から、月に何時間空くか、1件あたりの費用がいくら変わるかを試算できます。会社名・連絡先は不要です。'
-const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p.unit === 'month').map(p => ({ name: s.title.replace(/^AI|支援$/g, ''), amount: p.amount })))
+const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p.unit === 'month').map(p => ({ name: s.title.replace(/^AI|支援$/g, ''), development: s.comparison?.development, amount: p.amount })))
 ---
 <Base {title} {description} layout="wide">
   <OutlineLayout wide class="estimate-layout" links={[
@@ -152,7 +152,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
           <p class="hint" id="seat-help"></p>
             <label>支援料（月額・税抜）<select name="plan">
               <option value="0">自社で進める（0円）</option>
-              {plans.map(p => <option value={p.amount} selected={p.amount===498000}>{formatYen(p.amount)}〜　{p.name}</option>)}
+              {plans.map(p => <option value={p.amount} selected={p.amount===498000}>{formatYen(p.amount)}〜　{p.name}{p.development && `（${p.development}）`}</option>)}
               <option value="custom">別の支援料を入力</option>
             </select></label>
             <label hidden id="manual-fee">毎月の支援料<span class="box"><input type="number" inputmode="numeric" required disabled name="fee" min="0" max="100000000" />円</span></label>
