@@ -78,7 +78,7 @@ test('検索・AI引用に出ていた各行と注意書きは、検索・AI引�
   const marks = strings(input.insights.aio);
   assert.ok(marks.size > 60);
   assert.deepEqual([...marks].filter(mark => !union.includes(mark)), []);
-  for (const note of ['回答での推薦やサイト訪問数とは別の値', '匿名化された語句と取得上限外の行を含みません', '検索者の所在地は確認できません', '出なかったという意味ではありません', '認知経路の集計は未取得です'])
+  for (const note of ['回答での推薦やサイト訪問数とは別の値', '匿名化された語句と取得上限外の行を含みません', '検索者の所在地は確認できません', '掲載の有無は未確認です', '認知経路の集計は未取得です'])
     assert.ok(union.includes(note), note);
 });
 
@@ -380,7 +380,7 @@ test('検索とAIの参考情報を各一覧にまとめ、旧集計で取れて
   assert.equal(cards.length, 3);
   assert.match(cards[0], /前回も調べた30語：▲新しく出た 2・▼出なくなった 1<[\s\S]*12月25日 7:00の回</);
   assert.match(cards[1], /12月24日 13:00の回・予定35語のうち12語まで確認[\s\S]*この後の回は取得できていません/);
-  assert.match(cards[2], /—<small>記録なし<[\s\S]*出なかったという意味ではありません/);
+  assert.match(cards[2], /—<small>記録なし<[\s\S]*掲載の有無は未確認です/);
   assert.doesNotMatch(cards[2], />0</);
   const ai = part(main(page(full(), 'aio')), 'ai-last');
   assert.match(ai, />1<small>\/ 10問で掲載[\s\S]*判定できない 3問（掲載なしには数えません）[\s\S]*前回と比べられる記録はまだありません/);
@@ -397,7 +397,7 @@ test('今日の要点は、成果と公式の実績から選んだ候補を先�
   assert.ok(overview.indexOf('直近7日の成果') < overview.indexOf('改善の候補と、次にすること'));
   assert.ok(overview.indexOf('admin-comparison') > overview.indexOf('直近7日の成果'));
   assert.match(overview, /検索の表示・クリックの比較基準日 2026-12-26/);
-  assert.match(board, /実績に根拠がある改善の候補は1件です[\s\S]*印&lt;選んだ理由&gt;[\s\S]*印根拠1／印根拠2/);
+  assert.match(board, /検索実績に基づく改善候補 1件[\s\S]*印&lt;選んだ理由&gt;[\s\S]*印根拠1／印根拠2/);
   assert.match(board, /8日分（12月26日〜1月2日）の実績[\s\S]*1月5日に確認/);
   assert.match(board, /サイトの変更<[\s\S]*変更見送り[\s\S]*12月27日 11:00の回[\s\S]*次にすること<\/dt><dd>印今後の方針<[\s\S]*次の確認<\/dt>/);
   assert.doesNotMatch(board, /印2つ目|印前日の方針|35語中/);
@@ -413,7 +413,7 @@ test('自動検索を止めた後の候補は、確認前・集計待ち・候�
   const waiting = officialBoard(cycle({ date: '2026-12-27', from: null, end: '2026-12-24', days: 0, signals: [{ kind: '新しい種類', path: '/', reason: '印', evidence: [] }] }));
   assert.match(waiting, /比較基準日以降の集計は、まだ届いていません/);
   assert.match(waiting, /新しい種類/);
-  assert.match(officialBoard(cycle({ date: '2027-01-05', from: '2026-12-26', end: '2027-01-02', days: 8, signals: [] })), /実績に根拠がある改善の候補は、まだありません/);
+  assert.match(officialBoard(cycle({ date: '2027-01-05', from: '2026-12-26', end: '2027-01-02', days: 8, signals: [] })), /検索実績に基づく改善候補はありません/);
 });
 
 test('検索語の順位表は、表示がなかった語も同じ行形式にし、調べられなかった媒体を区別する', () => {

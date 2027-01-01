@@ -43,6 +43,8 @@ class VisitorCollectionTest(unittest.TestCase):
                 return [[['google', 'organic'], [4, 5]]]
             if dimensions == ['country', 'region', 'city']:
                 raise OSError('fixture')
+            if dimensions == ['pageReferrer','pagePath']:
+                return [[['note.com','/services/'],[6]]]
             if dimensions == ['hour']:
                 return [[['00'], [4]], [['23'], [3]]]
             keys = ['Japan'] * len(dimensions)
@@ -69,6 +71,10 @@ class VisitorCollectionTest(unittest.TestCase):
             if dimensions == ['hour']:
                 self.assertEqual(metrics, ['eventCount'])
                 self.assertEqual(options, {'events': ('session_start',), 'article_sections': False, 'limit': 24})
+            elif dimensions == ['pageReferrer','pagePath']:
+                self.assertEqual(metrics, ['eventCount'])
+                self.assertEqual(options, {'events': ('page_view',), 'article_sections': False, 'limit': 5000})
+                self.assertEqual(result['referrals']['rows'], [[['note.com','/services/'],[6]]])
             else:
                 self.assertEqual(metrics, GA_METRICS)
                 self.assertEqual(options['limit'], 5000)
@@ -204,6 +210,25 @@ class VisitorProfileTest(unittest.TestCase):
         path = self.history / 'daily' / day.isoformat() / f'{scope}.json'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({'date': day.isoformat(), 'origin': ORIGIN, **data}, ensure_ascii=False))
+
+    def test_page_routes_use_view_counts_and_keep_daily_history_when_retry_fails(self):
+        from knowledge import archive_ga
+        profile = {'status':'ok', 'rows':[[['note.com', '/services/'], [3]], [['/services/', '/contact/'], [2]]]}
+        data = dict(totals=[], sources=[], entry=[], pages=[], events=[], limited=[], timezones={'Asia/Tokyo'})
+        with patch('knowledge.HISTORY', self.history):
+            for offset in (0, 6, 7, 27, 28):
+                day = END - timedelta(days=offset)
+                archive_ga(day, ORIGIN, {**data, 'visitor_profile':{'referrals':profile}})
+            archive_ga(END, ORIGIN, {**data, 'visitor_profile':{'referrals':{'status':'limited','rows':[]}}})
+        periods = build_profile(self.history, ORIGIN, END, END)['periods']
+        for days, samples in ((7,2),(28,4)):
+            routes = periods[str(days)]['ga']['referrals']
+            self.assertEqual(routes['days']['retained'], 1)
+            self.assertEqual(routes['days']['missing'], days-samples)
+            self.assertEqual(routes['total'], 5*samples)
+            self.assertEqual(routes['rows'], [
+                {'keys':['note.com','/services/'], 'views':3*samples},
+                {'keys':['/services/','/contact/'], 'views':2*samples}])
 
     def test_build_keeps_independent_ga_and_search_windows_and_legacy_records(self):
         ga_end = END + timedelta(days=2)

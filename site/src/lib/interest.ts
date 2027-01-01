@@ -1,5 +1,24 @@
 import catalog from '../data/interest.json'
 
+// 日報と共通の許可条件。外部記事の形式から外れたら、ドメインだけを渡す。
+const article = new RegExp(catalog.referrerPaths.article)
+const excluded = new RegExp(catalog.referrerPaths.exclude)
+const note = new RegExp(catalog.referrerPaths.note)
+
+export function safeReferrer(value: string, origin: string, publicPaths: ReadonlySet<string>) {
+  if (!value) return ''
+  try {
+    const url = new URL(value)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return ''
+    if (url.origin === origin) return publicPaths.has(url.pathname) ? origin + url.pathname : ''
+    const keep = (article.test(url.pathname) && !excluded.test(url.pathname))
+      || (url.hostname === 'note.com' && note.test(url.pathname))
+    return keep ? url.origin + url.pathname : url.origin
+  } catch {
+    return ''
+  }
+}
+
 // publicPaths はビルド時に確定した自サイトの公開ページ。完全一致する場合だけ、長いページ名を識別子と見なさない。
 export function safeInterestDestination(href: string, base: string, publicPaths: ReadonlySet<string> = new Set()) {
   let target: URL

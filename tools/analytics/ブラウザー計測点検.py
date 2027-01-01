@@ -337,6 +337,37 @@ def check_dialogs(page, url):
         expect_once(page, "interest_view_footer_contact")
 
 
+def check_referrers(browser, url):
+    context = browser.new_context(service_workers='block')
+    context.route('**/*', lambda route: route.continue_() if route.request.url.startswith(url + '/') else route.abort())
+    context.add_init_script("localStorage.setItem('analytics-consent', 'allow')")
+    try:
+        page = context.new_page()
+        for previous, expected in [
+            ('', ''),
+            (url + '/services/?test=secret#form', url + '/services/'),
+            (url + LONG_PUBLIC_PATH, url + LONG_PUBLIC_PATH),
+            (url + '/admin/analytics/?email=private', ''),
+            (url + '/api/private/', ''),
+            (url + '/preview/not-listed/', ''),
+            ('https://example.org/blog/ai-intro?test=secret#address', 'https://example.org/blog/ai-intro'),
+            ('https://example.org/user/private?test=secret', 'https://example.org'),
+            ('https://example.org/blog/private', 'https://example.org'),
+            ('https://example.org/blog/reset-secret?user=1', 'https://example.org'),
+            ('https://example.org/posts/writer-12345', 'https://example.org'),
+            ('https://example.org/blog/abcdefghijklmnopqrstuvwxyz', 'https://example.org'),
+            ('https://example.org/news/123456789/', 'https://example.org'),
+            ('https://note.com/writer/n/n123456789abc', 'https://note.com/writer/n/n123456789abc'),
+            ('https://google.com/', 'https://google.com'),
+        ]:
+            page.goto(url + '/contact/', referer=previous or None, wait_until='load')
+            check_pageview_configuration(page)
+            refs = page.evaluate("() => dataLayer.filter(e => ['set','config'].includes(e[0])).map(e => e[e.length - 1].page_referrer)")
+            assert refs == [expected, expected], (previous, refs)
+    finally:
+        context.close()
+
+
 def check_form_journey(browser, url, width):
     context = browser.new_context(viewport={"width": width, "height": 812 if width == 375 else 900}, reduced_motion="reduce")
     context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
@@ -351,6 +382,7 @@ def check_form_journey(browser, url, width):
         page.goto(url + "/services/workflows/?test=private", wait_until="load")
         page.locator('a[href="/contact/"]').first.click()
         page.wait_for_url(url + "/contact/")
+        assert page.evaluate("dataLayer.find(c => c[0] === 'config')[2].page_referrer") == url + "/services/workflows/"
         form = page.locator('[data-interest-link="contact_form_intro"]')
         expect(form).to_be_in_viewport()
         form.click()
@@ -388,6 +420,8 @@ def main():
             browser = engine.chromium.launch(executable_path=args.chrome) if args.chrome else engine.chromium.launch()
             try:
                 check_all_pages(browser, url, args.dist)
+                check_referrers(browser, url)
+                print('参照元15条件で公開ページ、外部記事、ドメイン、未取得、非公開ページの除外を確認しました。', flush=True)
                 for width in (1280, 375):
                     check_form_journey(browser, url, width)
                 print("Googleフォームへの直接・相談ページ経由のクリックと計測停止を確認しました。", flush=True)
