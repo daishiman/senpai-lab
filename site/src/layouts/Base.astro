@@ -146,7 +146,11 @@ const structuredData = canonical
           <span>{site.brand}</span>
         </SiteLink>
         <p class="footer-principle"><PhraseText text={site.workflowPrinciple} /></p>
-        <p class="footer-location">所在地：{locationLabel}</p>
+        <p class="footer-location">
+          <span>所在地：{locationLabel}</span>
+          <SiteLink href="/contact/#visit-area">訪問エリア：兵庫県内・大阪市周辺 <span aria-hidden="true">→</span></SiteLink>
+          <span>オンライン相談：全国</span>
+        </p>
         <p class="footer-social-guide">AI活用のヒントを発信中です。フォローやチャンネル登録をお願いします。</p>
         <SocialLinks label="SNSの発信先" links={primarySocialLinks} variant="icons" />
       </div>
@@ -305,6 +309,8 @@ const structuredData = canonical
   .footer-brand .brand { font-size: 1rem; gap: .45rem; min-height: 44px; }
   .footer-principle { flex: 1 1 20rem; margin: .35rem 0; color: var(--muted); font-size: var(--type-small); }
   .footer-location, .footer-social-guide { flex-basis: 100%; margin: .45rem 0 0; color: var(--muted); font-size: var(--type-small); }
+  .footer-location { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; }
+  .footer-location a { display: inline-flex; align-items: center; gap: .3rem; min-height: 44px; text-decoration: underline; }
   @media (max-width: 680px) {
     .footer-nav { grid-template-columns: 1fr 1fr; gap: 1rem; }
     .footer-policies { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: .85rem; }
