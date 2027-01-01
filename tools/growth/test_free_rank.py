@@ -68,6 +68,142 @@ class BrightDataTest(unittest.TestCase):
         rank.refresh(self.history, self.private, rank.ORIGIN, day, fetch=fetch or self.send,wait=lambda _: None)
         return rank.summary(self.history)
 
+    def test_partial_outage_can_finish_after_one_pause_without_daily_duplicates(self):
+        waits = []
+        def every_other(route, secret, body=None):
+            answer = self.send(route,secret,body)
+            if route == rank.SEARCH and len(self.sent)%2:
+                return rank.notes.decode(b'',200,{'Proxy-Status':'edge; error=unknown; details="'+KEY+'"'})
+            return answer
+        rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=every_other,wait=waits.append)
+        self.assertEqual(len(self.sent),20)
+        self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),
+                                          fetch=every_other,wait=waits.append))
+        result = rank.summary(self.history)
+        self.assertEqual((result['used'],result['checked'],len(set(self.sent))),(164,82,164))
+        self.assertIn(120,waits)
+        self.assertIn('再開',result['message'])
+        self.assertIn('中継通知',result['issues'][0]['detail'])
+        self.assertNotIn(KEY,self.path.read_text())
+
+    def test_small_quota_selects_gaps_before_cutting_the_schedule(self):
+        def tight(route,secret,body=None):
+            if route==rank.CREDITS:
+                return account(4500-len(self.sent))
+            return self.send(route,secret,body)
+        planned = rank.plan(NOW.date(),5000)
+        last = {place:{q:{'day':'2026-12-31','links':[]} for q,_ in planned} for place in rank.LOCATIONS}
+        gap=planned[159]
+        del last[gap[1]][gap[0]]
+        rank.store_json(self.path,{'locations':last,'current':{'day':'2026-12-31','status':'partial'}})
+        result=self.daily(fetch=tight)
+        self.assertEqual((len(self.sent),len(set(self.sent)),result['used']),(148,148,148))
+        self.assertEqual({term for term,city in self.sent[:40]},set(rank.schedule()[:20]))
+        self.assertEqual(sum(q==gap[0] for q,c in self.sent),2)
+
+    def test_interleaved_provider_outage_pauses_before_the_next_unsubmitted_condition(self):
+        waits = []
+        def faulty(route, secret, body=None):
+            answer = self.send(route,secret,body)
+            if route == rank.SEARCH and len(self.sent) in range(1,20,2):
+                return rank.notes.decode(b'', 200, {'x-brd-error': KEY})
+            return answer
+        rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=faulty,wait=waits.append)
+        data = rank.summary(self.history)
+        self.assertEqual((data['used'], data['checked'], data['unconfirmed']), (20, 10, 10))
+        self.assertEqual(waits.count(60),1)
+        self.assertTrue(data['can_resume'])
+        self.assertIn('10件中5件',data['message'])
+        self.assertIn('未送信',data['health']['next'])
+        self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),
+                                          fetch=self.send,wait=waits.append))
+        report = rank.summary(self.history)
+        self.assertEqual((len(self.sent),len(set(self.sent)),report['used'],report['checked']),(164,164,164,154))
+        self.assertEqual((report['health']['days'][0]['held'],report['health']['days'][0]['sent']),(10,160))
+        self.assertIn('追加送信なし',report['health']['next'])
+        self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=16),fetch=self.send))
+        self.assertNotIn(KEY,self.path.read_text())
+
+    def test_isolated_cluster_keeps_going_and_rechecks_billing(self):
+        waits=[]
+        def sometimes(route,secret,body=None):
+            answer = self.send(route,secret,body)
+            if route == rank.SEARCH and len(self.sent) in (1,3,5,7,9):
+                return rank.notes.decode(b'?',200,{'x-brd-error':KEY})
+            return answer
+        rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=sometimes,wait=waits.append)
+        report = rank.summary(self.history)
+        self.assertEqual((report['used'],report['checked'],waits.count(60)), (164,159,1))
+        self.assertIn('1回',report['message'])
+        self.assertNotIn('直近3回',report['message'])
+        self.assertIn('通知集中',report['health']['days'][0]['order'])
+
+    def test_overlap_skips_the_lock_without_reporting_a_billing_failure(self):
+        self.path.parent.mkdir(parents=True)
+        with (self.path.parent/'run.lock').open('a') as lock,patch('builtins.print') as warning:
+            rank.fcntl.flock(lock,rank.fcntl.LOCK_EX)
+            self.assertFalse(rank.refresh(self.history,self.private,rank.ORIGIN,NOW,fetch=self.send))
+            warning.assert_not_called()
+        self.assertFalse(self.sent)
+        self.assertFalse(self.path.exists())
+
+    def test_prior_day_pending_does_not_move_the_primary_terms_outside_their_group(self):
+        def failed(route,secret,body=None):
+            answer = self.send(route,secret,body)
+            if route==rank.SEARCH and len(self.sent) in (35,36,81,96,149):
+                raise TimeoutError()
+            return answer
+        self.daily(fetch=failed)
+        first=self.sent[:]
+        self.sent.clear()
+        self.daily(day=NOW+timedelta(days=1))
+        self.assertEqual(first[:16],self.sent[:16])
+        self.assertEqual(set(first[:40]),set(self.sent[:40]))
+        self.assertEqual(set(first[:160]),set(self.sent[:160]))
+        self.assertEqual((len(self.sent),len(set(self.sent))), (164,164))
+        self.assertTrue({first[34],first[35]} <= set(self.sent[16:20]))
+        self.assertTrue({first[80],first[95],first[148]} <= set(self.sent[40:48]))
+
+    def test_provider_names_are_allowlisted_and_rejections_never_look_like_a_listing(self):
+        for name, cause in [('sr_rate_limit','throttle'), ('bucket_rate_limit','throttle'),
+                            ('unexpected_q','changed'),('verifying','upstream'),('failed_query_rejected','upstream'),
+                            ('invalid_x_resolve_links','upstream')]:
+            with self.subTest(name=name),self.assertRaises(rank.notes.Issue) as caught:
+                rank.notes.decode(b'',200,{'X-Brd-Error-Code':name})
+            self.assertEqual(caught.exception.cause,cause)
+            self.assertEqual(caught.exception.retryable,name in rank.notes.QUERY_CODES)
+        flags=rank.notes.notification({'x-brd-error-code':KEY})
+        self.assertNotIn(KEY, str(flags))
+        for suffix in ('"', ': '+KEY+'"'):
+            flags = rank.notes.notification({'Proxy-Status':'edge; details="bucket_rate_limit'+suffix,
+                                             'x-brd-error-code':'unexpected_q'})
+            self.assertEqual(flags['provider_code'],'bucket_rate_limit')
+            self.assertNotIn(KEY,str(flags))
+        self.assertEqual(rank.notes.notification({'x-brd-err-code':'verifying',
+                                                 'x-brd-error-code':'invalid_x_resolve_links'})['provider_code'],
+                         'invalid_x_resolve_links')
+
+    def test_query_rejections_allow_other_conditions_after_waiting(self):
+        from urllib.error import HTTPError
+        waits=[]
+        def reject(route,secret,body=None):
+            answer = self.send(route,secret,body)
+            if route == rank.SEARCH and len(self.sent) in (1,5):
+                code = 'repeat_query_rejected' if len(self.sent)==1 else 'failed_query_rejected'
+                raise HTTPError('',429,'',{'x-brd-error-code':code,'x-brd-error':KEY},None)
+            if route==rank.SEARCH and len(self.sent)==3:
+                raise HTTPError('',502,'',{'x-brd-err-code':'verifying'},None)
+            return answer
+        rank.morning(self.history,self.private,rank.ORIGIN,NOW,fetch=reject,wait=waits.append)
+        report=rank.summary(self.history)
+        self.assertEqual(waits,[15,15,15])
+        self.assertEqual((len(set(self.sent)),report['checked']), (164,161))
+        self.assertIn('repeat_query_rejected',self.path.read_text())
+        self.assertNotIn(KEY,self.path.read_text())
+        self.assertIn('再送',report['issues'][0]['action'])
+        for http,code in [(429,'sr_rate_limit'),(403,'unexpected_q'),(401,'failed_query_rejected')]:
+            self.assertFalse(rank.notes.describe(HTTPError('',http,'',{'x-brd-error-code':code},None)).retryable)
+
     def test_extend_only_the_missing_terms_and_cities(self):
         def fill():
             rank.refresh(self.history, self.private, rank.ORIGIN, NOW, fetch=self.send, extend=True)
@@ -230,6 +366,7 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual((day['adjacent'],day['elapsed_ms']),(0,125))
         self.assertNotIn('comparison',partial['health'])
         self.assertIn('4件',partial['health']['next'])
+        self.assertIn('本文が空の応答は4件',partial['health']['next'])
         state=json.loads(self.path.read_text())
         log=state['current']['timings']
         self.assertEqual(len(log),164)
@@ -527,7 +664,7 @@ class BrightDataTest(unittest.TestCase):
             stream.read.return_value = b''
             data=self.daily(fetch=lambda uri,*args: rank.request_json(uri,*args) if uri==rank.SEARCH else self.send(uri,*args))
             self.assertEqual(data['reasons'],{notes.WHY['upstream']+'（'+notes.WHY['empty']+'）':6})
-            self.assertEqual(data['issues'][0]['detail'], 'HTTP 200・0バイト・エラー通知あり')
+            self.assertEqual(data['issues'][0]['detail'], 'HTTP 200・0バイト・エラー通知あり（説明欄）')
             self.assertNotIn('private',self.path.read_text())
             self.assertNotIn(KEY,json.dumps(data))
         self.assertEqual(notes.decode(b'{}',200,{}),{})

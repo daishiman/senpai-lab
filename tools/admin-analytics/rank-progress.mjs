@@ -74,7 +74,7 @@ function diagnosis(health) {
     : '<p class="muted">同じ検索語と地点で判定結果を比較できる日がそろうと、解消と新たな保留の件数が表示されます。</p>';
   const anchor = health.baseline;
   const baseline = anchor && anchor.day !== comparison?.day
-    ? `<p>送信順の変更前（${escape(anchor.day)}）と共通の${number(anchor.count)}条件では、判定済みが${number(anchor.before)}件から${number(anchor.after)}件に変わりました。</p>` : '';
+    ? `<p>観測方法の変更前（${escape(anchor.day)}）と共通の${number(anchor.count)}条件では、判定済みが${number(anchor.before)}件から${number(anchor.after)}件に変わりました。</p>` : '';
   const rows = health.days.map(row => [
     row.day, row.order, `${number(row.decided)} / ${number(row.goal)}`, number(row.held)+'件',
     number(row.notices)+'件', number(row.goal-row.sent)+'件', number(row.adjacent)+'回',
@@ -83,8 +83,8 @@ function diagnosis(health) {
   return '<h4>保留の原因と改善状況</h4>' +
     (health.stop ? `<p>停止した箇所　${escape(health.stop)}</p>` : '') +
     `<p><strong>${escape(health.next || '')}</strong></p>${change}` +
-    '<details class="more"><summary>重点条件の推移と送信順を見る（直近30日）</summary>' + baseline +
-    dataTable(['取得日','送信順','判定済み / 重点','保留','うち取得元の通知あり','未送信・応答待ち','同じ語の連続送信','平均応答時間'], rows,
+    '<details class="more"><summary>重点条件の推移と観測方法を見る（直近30日）</summary>' + baseline +
+    dataTable(['取得日','観測方法','判定済み / 重点','保留','うち取得元の通知あり','未送信・応答待ち','同じ語の連続送信','平均応答時間'], rows,
       {caption:'地点別の重点条件と全送信の記録', text:[0,1,2,3,4,5,6,7],stacked:true}) +
     '<p>同じ語の連続送信と平均応答時間には追加枠も含めます。応答時間は処理前の待機を除き、時刻の記録がある回だけで計算します。</p>' +
     '<p>同じ条件で両日とも判定か保留が確定した分を比較します。未送信・応答待ちは比較から外します。</p></details>';

@@ -141,15 +141,15 @@ test('県名と市名の当日の取得状況を分け、前日・追加枠を�
 
 test('保留の診断を同じ条件の分母で確認し、未取得や過去分を誤読しない',()=>{
   const health={
-    days:[{day:'2027-01-01',decided:2,sent:3,held:1,goal:4,notices:1,elapsed_ms:350,adjacent:0,order:'分散'}],
+    days:[{day:'2027-01-01',decided:2,sent:3,held:1,goal:4,notices:1,elapsed_ms:350,adjacent:0,order:'2語ずつ・通知集中時に待機'}],
     next:'取得元の通知を確認 <script>',stop:'残枠',
     comparison:{day:'2026-12-31',count:2,before:1,after:2,recovered:1,new:0,both:0}
   };
   function html(data){return rankProgress({organic_check:{rows:[], day:'2027-01-01',health:data}}).body}
-  for(const item of ['保留の原因と改善状況','2026-12-31','共通の2条件','解消 1件','新たな保留 0件','取得元の通知を確認 &lt;script&gt;','残枠','350ミリ秒','分散'])assert.ok(html(health).includes(item),item);
+  for(const item of ['保留の原因と改善状況','2026-12-31','共通の2条件','解消 1件','新たな保留 0件','取得元の通知を確認 &lt;script&gt;','残枠','350ミリ秒','通知集中時に待機'])assert.ok(html(health).includes(item),item);
   assert.doesNotMatch(html(health),/<script>|undefined|NaN/);
   const baseline={...health.comparison,day:'2026-12-29'};
-  assert.match(html({...health,baseline}), /変更前（2026-12-29）/);
+  assert.match(html({...health,baseline}), /観測方法の変更前（2026-12-29）/);
   assert.doesNotMatch(html({...health,baseline:health.comparison}), /変更前（2026-12-31）/);
   const older=html({days:[{...health.days[0],elapsed_ms:null,adjacent:null,order:'記録なし'}]});
   assert.match(older,/比較できる/);

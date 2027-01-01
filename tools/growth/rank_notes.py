@@ -47,30 +47,55 @@ PROVIDER_CODE = re.compile(r'(?:client|policy|server|proxy|network|target|system
 RATE_CODES = {'client_10110', 'policy_20220', 'policy_20221', 'policy_20222', 'policy_20223', 'peer_30050'}
 
 
+# SERP API の公開識別子のみ。応答本文や通知の説明文は保存しない。
+# https://docs.brightdata.com/products/serp-api/debugging
+SERP_CODES = {
+    'sr_rate_limit': 'throttle', 'bucket_rate_limit': 'throttle',
+    'failed_query_rejected': 'upstream', 'repeat_query_rejected': 'upstream',
+    'unexpected_q': 'changed', 'verifying': 'upstream', 'invalid_x_resolve_links': 'upstream',
+}
+# 語単位の拒否だけなら待って別の条件に進む。同じ検索は再送しない。
+QUERY_CODES = {'failed_query_rejected','repeat_query_rejected','unexpected_q','verifying'}
+RATE_CODES.update(code for code, cause in SERP_CODES.items() if cause == 'throttle')
+
+
+def allowed_code(value):
+    return isinstance(value, str) and (value in SERP_CODES or PROVIDER_CODE.fullmatch(value) is not None)
+
+
+NOTICE_LABELS = {'code':'番号欄', 'proxy':'中継通知', 'message':'説明欄', 'multiple':'複数の通知欄'}
+
+
 def notification(headers):
     # Bright Dataの現行・旧形式とProxy-Status。通常の中継報告は障害に含めない。
     codes = []
-    flag = False
+    sources = set()
     for name, value in (headers or {}).items():
         if not isinstance(value, str) or not value.strip():
             continue
         key = name.lower()
         if key in ('x-brd-err-code', 'x-brd-error-code'):
-            codes.append(value.strip())
+            sources.add('code')
+            codes.append(value.strip().lower())
         elif key == 'proxy-status':
-            flag |= bool(re.search(r';\s*error\s*=', value, re.I))
-            codes.extend(re.findall(r';\s*details\s*=\s*"([a-z]+_[0-9]{5}):', value, re.I))
+            details = re.findall(r';\s*details\s*=\s*"([a-z0-9_]+)(?=:|")', value.lower())
+            if details or re.search(r';\s*error\s*=', value, re.I):
+                sources.add('proxy')
+                codes.extend(details)
         elif key in ('x-brd-error', 'x-brd-err-msg'):
-            flag = True
-    facts = {'provider_flag': bool(flag or codes)}
+            sources.add('message')
+            codes.append(value.partition(':')[0].strip().lower())
+    facts = {'provider_flag': bool(sources)}
+    if sources:
+        facts['notice_source'] = next(iter(sources)) if len(sources) == 1 else 'multiple'
     # 複数の中継から通知されたら、先の通知が正常復帰可能でも制限・契約エラーを優先。
     for code in codes:
-        if PROVIDER_CODE.fullmatch(code):
+        if allowed_code(code):
             facts.setdefault('provider_code', code)
             if code in RATE_CODES:
                 facts['provider_code'] = code
                 break
-            if code.startswith(('client_', 'policy_')):
+            if code.startswith(('client_', 'policy_')) or (code in SERP_CODES and code not in QUERY_CODES):
                 facts['provider_code'] = code
     return facts
 
@@ -80,7 +105,11 @@ def describe(exc):
         return exc
     if isinstance(exc, HTTPError):
         info = notification(exc.headers)
-        limited = exc.code == 429 or info.get('provider_code') in RATE_CODES
+        code = info.get('provider_code')
+        if ((exc.code == 429 and code in ('failed_query_rejected','repeat_query_rejected'))
+                or (exc.code == 502 and code in ('unexpected_q','verifying'))):
+            return Issue(SERP_CODES[code], retryable=True, http=exc.code, **info)
+        limited = exc.code == 429 or code in RATE_CODES
         return Issue('throttle' if limited else 'http', http=exc.code, **info)
     if isinstance(exc, URLError):
         exc = exc.reason
@@ -99,12 +128,14 @@ def decode(raw, status, headers):
     code = facts.get('provider_code', '')
     if code in RATE_CODES:
         raise Issue('throttle', **facts)
+    if code in SERP_CODES:
+        raise Issue(SERP_CODES[code], retryable=code in QUERY_CODES, **facts)
     if code.startswith(('client_', 'policy_')):
         raise Issue('upstream', **facts)
     if not raw.strip():
         raise Issue('empty',retryable=True,**facts)
     try:
-        obj=json.loads(raw)
+        obj = json.loads(raw)
     except ValueError:
         raise Issue('non_json',retryable=True,**facts) from None
     if not isinstance(obj,dict) or facts['provider_flag'] or 'error' in obj or 'errors' in obj:
@@ -114,14 +145,15 @@ def decode(raw, status, headers):
 
 def add(current, term, city, issue):
     note = dict(term=term, city=city, cause=issue.cause, seq=current['used'])
-    # 新しい例外に情報が増えても、記録に渡すのは公開番号と数値だけ。
     for key in ('http', 'bytes'):
         if type(issue.facts.get(key)) is int:
             note[key] = issue.facts[key]
     if 'provider_flag' in issue.facts:
         note['provider_flag'] = issue.facts['provider_flag'] is True
+    if isinstance(issue.facts.get('notice_source'),str) and issue.facts['notice_source'] in NOTICE_LABELS:
+        note['notice_source'] = issue.facts['notice_source']
     code = issue.facts.get('provider_code')
-    if isinstance(code,str) and PROVIDER_CODE.fullmatch(code):
+    if allowed_code(code):
         note['provider_code'] = code
     current.setdefault('issues',[]).append(note)
     current['unconfirmed'] = current.get('unconfirmed',0)+1
@@ -155,7 +187,7 @@ def restore(current, locations, evidence=None):
 def archive(state, current):
     # 翌日も同じ条件を照合できるよう、日付ごとに送信時の状態を保存。
     state.setdefault('diagnostics',{})[current['day']] = {
-        k:current[k] for k in ('used','checked','issues','sent','focus','timings','order','status','step')
+        k:current[k] for k in ('used','checked','issues','sent','focus','timings','order','status','step','repairs','notice_stop','slowdowns')
         if k in current}
     cutoff = (date.fromisoformat(current['day'])-timedelta(days=29)).isoformat()
     state['diagnostics'] = {d:t for d,t in state['diagnostics'].items() if d>=cutoff}
@@ -177,8 +209,9 @@ def report(state):
             if 'bytes' in x:
                 info.append(f"{x['bytes']}バイト")
             if x.get('provider_flag'):
-                info.append('エラー通知あり')
-            if PROVIDER_CODE.fullmatch(str(x.get('provider_code',''))):
+                source = NOTICE_LABELS.get(x.get('notice_source'))
+                info.append(f'エラー通知あり（{source}）' if source else 'エラー通知あり')
+            if allowed_code(x.get('provider_code')):
                 info.append(x['provider_code'])
             timing=[]
             trace = item.get('timings',{}).get(str(x['seq']),{})
@@ -194,7 +227,9 @@ def report(state):
                 info.append('当日の実行ログから復元')
             issue={'day':day,'seq':x['seq'],'term':x['term'],'city':x['city'],'reason':WHY[code],
                    'detail':'・'.join(info),'action':ACTIONS.get(code,'応答形式や接続設定を確認')}
-            if x.get('provider_flag') and code in ('empty', 'non_json'):
+            if x.get('provider_code') in QUERY_CODES:
+                issue['action'] = '同じ条件の再送を避け、次回の定期観測で確認'
+            elif x.get('provider_flag') and code in ('empty', 'non_json'):
                 issue['reason'] = WHY['upstream'] + '（' + WHY[code] + '）'
                 issue['action'] = '取得元の障害番号と発生状況を確認'
             outcome = x.get('recheck')
@@ -207,6 +242,10 @@ def report(state):
                     issue['action'] += f" HTTP {facts['http']}"
                 if 'bytes' in facts:
                     issue['action'] += f"・{facts['bytes']}バイト"
+                if allowed_code(facts.get('provider_code')):
+                    issue['action'] += '・' + facts['provider_code']
+                elif facts.get('provider_flag'):
+                    issue['action'] += '・エラー通知あり'
             if timing:
                 issue['timing'] = '・'.join(timing)
             issue['resolved'] = outcome == 'ok'
