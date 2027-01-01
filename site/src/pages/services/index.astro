@@ -16,8 +16,8 @@ import { workPath, works } from '../../data/works'
 import { sentenceSegments } from '../../lib/phrase-text'
 import { operationSummary, canonicalUrl, servicePath, serviceProvider, servicesInDisplayOrder, site } from '../../lib/site-data'
 
-const introParagraphs = ['日報の二重入力をなくしたい。そんなときは、AI導入・業務改善支援で今のツールと入力手順を見直します。日報の集計や上司への通知まで自動化する仕組みは、AI業務自動化支援で開発します。法人向けAI研修では、社員が普段の仕事でAIの使い方を試せます。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
-const description = '明石・神戸など兵庫県内と大阪市周辺の企業向け。業務自動化の仕組みやアプリの開発、導入後にAIが定着しない職場の業務改善、社員の仕事に合わせた相談型のAI研修をご案内します。迷う場合は、普段の仕事の困りごとからご相談ください。'
+const introParagraphs = ['違いは、自社専用の機能を開発するかどうかです。AI業務自動化支援では、仕事に合わせて仕組みを開発します。AI導入・業務改善支援では、開発せずに既存のAIや業務ツールを活用します。社員が使い方を学ぶ場合は法人向けAI研修です。', site.workflowPrinciple, site.profile.serviceArea].filter(Boolean)
+const description = '明石・神戸など兵庫県内と大阪市周辺の企業向け。AI業務自動化支援では専用の機能を開発し、AI導入・業務改善支援では開発せずに既存のAIや手順を見直します。同じ日報の例で、支援範囲と料金を比べられます。'
 // サービスごとに見せる代表例。企業への支援と自社の実践は、記録の種別からラベルを分ける。
 const caseLabels = { company: '企業への支援・研修', community: '地域での活動', own: '自社の実践' }
 const casesFor = (slug: string) => works.flatMap(work => {
@@ -75,7 +75,7 @@ const entity = {
         <h2 id="service-difference">AI業務自動化支援とAI導入・業務改善支援の違い</h2>
         <ServiceComparison compact />
         <SiteLink class="text-link" href="/ai-cost/">AIで短縮できる時間と費用を試算する <span aria-hidden="true">→</span></SiteLink>
-        <p class="service-reading"><PhraseText text="初回無料相談では、日報や見積書など、時間のかかる作業を一つお聞かせください。今のツールでできることと開発が必要な部分を整理し、費用の目安をご案内します。" /></p>
+        <p class="service-reading"><PhraseText text="今ある機能で自動化できる場合は、AI導入・業務改善支援の範囲です。開発が必要か分からないときは、初回無料相談で「日報を出したら上司に知らせたい」など、やりたいことを一つお聞かせください。" /></p>
         <div class="comparison-links">
           <SiteLink class="text-link" href={articlePath('ai-business-efficiency-examples')}>AI業務効率化・自動化の具体例 <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>
           <SiteLink class="text-link" href={articlePath('find-the-first-task')}>AI導入をどの仕事から依頼するか <span class="motion-arrow" aria-hidden="true">→</span></SiteLink>

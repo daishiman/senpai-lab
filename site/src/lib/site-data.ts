@@ -78,7 +78,12 @@ const service = z.object({
   guideDescription: text,
   areaSupport: text,
   supportReadings: z.array(slug).refine(ids => new Set(ids).size === ids.length, '支援内容の関連する読みものが重複しています。').default([]),
-  comparison: z.object({ outcome: text, example: text }).optional(),
+  comparison: z.object({
+    development: z.enum(['開発あり', '開発なし']),
+    scope: text,
+    outcome: text,
+    example: text,
+  }).optional(),
   title: text,
   searchName: text,
   headline: text,

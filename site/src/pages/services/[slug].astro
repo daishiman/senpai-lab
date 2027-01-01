@@ -119,6 +119,7 @@ const eyebrow = service.searchName.startsWith(service.headline.split('\n')[0]) ?
       </PageIntro>
     <div class="content-column">
       {service.comparison && <ServiceSection id="service-difference" title="2つの支援の違い">
+        <p><PhraseText text="自動化したい仕事が同じでも、必要な開発によって支援が変わります。今あるツールの通知設定だけで済む場合は、開発なしで対応できます。" /></p>
         <ServiceComparison current={service.slug} />
       </ServiceSection>}
       <ServiceSection id="scenarios" title="こんな困りごとから">

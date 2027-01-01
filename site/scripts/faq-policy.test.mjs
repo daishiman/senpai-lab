@@ -202,6 +202,22 @@ test('新規記事のFAQは任意とし、個別登録のFAQと本人が指定�
 
   const workflowsPage = await readFile(join(fixture, 'dist/services/workflows/index.html'), 'utf8')
   const trainingPage = await readFile(join(fixture, 'dist/services/training/index.html'), 'utf8')
+  // 詳細の長い表と一覧の短い表は、同じ列で開発の有無を案内する。
+  const serviceList = await readFile(join(fixture, 'dist/services/index.html'), 'utf8')
+  for (const page of [serviceList, workflowsPage, adoptionPage]) {
+    const table = DomUtils.findOne(el => el.name === 'table' && el.attribs.class === 'service-comparison', parseDocument(page).children)
+    assert.ok(table, '支援の比較表がありません')
+    const [header, firstRow] = DomUtils.findAll(el => el.name === 'tr', table.children)
+    const titles = DomUtils.findAll(el => el.name === 'th', header.children).slice(1)
+    const cells = DomUtils.findAll(el => el.name === 'td', firstRow.children)
+    assert.equal(cells.length, 2)
+    const choice = new Map(titles.map((title, index) => {
+      const label = DomUtils.findOne(el => el.name === 'strong', cells[index].children)
+      return [DomUtils.textContent(title).replace(/[\s→]/g, ''), label && DomUtils.textContent(label)]
+    }))
+    assert.equal(choice.get('AI業務自動化支援'), '開発あり')
+    assert.equal(choice.get('AI導入・業務改善支援'), '開発なし')
+  }
   for (const html of [adoptionPage, workflowsPage]) {
     const body = html.replace(/<[^>]*>/g, '')
     assert.match(body, /原則として、支援料金は表示の月額です。/)
