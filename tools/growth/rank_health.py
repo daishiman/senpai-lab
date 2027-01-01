@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import rank_notes as notes
 
 
-ORDERS = {'spread-3': '通知集中時に待機・非課金のみ再確認', 'spread-1': '2語ずつ', 'spread-2': '2語ずつ・通知集中時に待機'}
+ORDERS = {'spread-4': '通知集中時に待機・送信前後の残高を照合', 'spread-3': '通知集中時に待機・非課金のみ再確認', 'spread-1': '2語ずつ', 'spread-2': '2語ずつ・通知集中時に待機'}
 
 
 def outcome(day):
@@ -91,11 +91,14 @@ def summary(state, daily, cities):
         return {}
     days = [{'day':stamp,**row} for stamp, (row,_,_) in data.items()]
     output={'days': days, 'next': suggestion(today,current[2])}
-    if current[2] and today.get('status') == 'partial' and today.get('order') in ('spread-2','spread-3'):
-        waiting = len(notes.queued(today))
+    if current[2] and today.get('status') == 'partial' and today.get('order') in ('spread-2','spread-3','spread-4'):
+        queue = notes.queued(today)
+        waiting = sum(notes.non_billable(item) for item in queue)
+        if waiting < len(queue):
+            output['next'] += f' 残高の反映待ち{len(queue)-waiting}件は15分以上後に消費分を照合し、減少なしと判定できれば1回だけ再送します。'
         if waiting:
-            output['next'] += f' 非課金と確認できた一時障害{waiting}件は15分以上空けて予備回で残枠を確認し、各1回まで再送します。'
-        else:
+            output['next'] += f' 一時障害{waiting}件は15分以上空けて予備回で残高を照合し、条件がそろえば各1回まで再送します。'
+        elif not queue:
             output['next'] += ' 保留分の追加送信なし。次回は明石・兵庫の先頭8語を確保し、残りは各枠内で未取得の語から調べます。'
     if days[0]['goal'] > days[0]['sent'] and today.get('status') not in ('running','paused','blocked','limit'):
         output['next']='未送信の条件と、実行時刻・残枠を確認してください。'
