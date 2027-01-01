@@ -32,3 +32,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           HISTORY_DATABASE_ID: ${{ secrets.SENPAI_HISTORY_DATABASE_ID }}
         run: '"$RUNNER_TEMP/hourly-venv/bin/python" tools/analytics/hourly_remote.py'
+      - name: 本番PagesのエラーとCPU時間を非公開D1に集約
+        if: ${{ !cancelled() }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          HISTORY_DATABASE_ID: ${{ secrets.SENPAI_HISTORY_DATABASE_ID }}
+        run: python3 tools/deployment/pages_health.py

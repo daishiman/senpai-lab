@@ -44,12 +44,18 @@ class Cloudflare:
             raise ValueError('Cloudflare APIトークンの設定を確認してください')
         self.opener = opener
 
-    def request(self, method, path, payload=None):
-        request = Request(f'{API}/accounts/{self.account}/{path}', method=method,
+    def _send(self, method, url, payload):
+        request = Request(url, method=method,
                           headers={'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json'},
                           data=None if payload is None else json.dumps(payload, ensure_ascii=False).encode())
         with self.opener(request, timeout=30) as response:
-            value = json.load(response)
+            return json.load(response)
+
+    def graphql(self, query, variables):
+        return self._send('POST', f'{API}/graphql', {'query': query, 'variables': variables})
+
+    def request(self, method, path, payload=None):
+        value = self._send(method, f'{API}/accounts/{self.account}/{path}', payload)
         if not value.get('success'):
             raise ValueError('Cloudflare APIの処理が失敗しました')
         return value['result']

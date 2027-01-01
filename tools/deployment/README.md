@@ -43,7 +43,18 @@ python3 tools/deployment/provision.py --account-id '<対象のCloudflareアカ�
 
 異常時にはPagesの配信履歴から直前版に戻せます。D1のTime Travelはアプリの版とは独立しているため、DB復元は対象時刻以降の受信・更新を確認してから行います。自動配信を一時停止する場合は `SENPAI_DEPLOY_ENABLED=false` を設定します。分析履歴D1を復元した場合は、Macで `python3 tools/growth/d1_history_sync.py --full-resync --config ~/.senpai-lab/admin-analytics.json --repo-root "$PWD"` を実行し、ローカルに保存済みの分析履歴を再同期します。問い合わせやクラウド側で記録された運用履歴は、この再同期の対象外です。
 
+## 本番Pagesの処理負荷とエラー
+
+管理画面の「稼働状況」→「配信と定期監視の記録」で件数とCPU時間を確認する。毎時7分の既存ワークフローが、集計遅延を見込んで10分前までの6時間を取得する。Cloudflare側で停止した場合も、管理画面とは別のGitHub Actionsから取得する。メインブランチの「無料の時間別アクセス計測」を手動実行して再取得できる。対象Pagesの読み取り、アカウントの分析読み取り、履歴D1の読み書きには既存の本番トークンを使う。失敗時は前回値を維持し、集計終了から150分を過ぎたら管理画面に取得遅れを表示する。
+
+- `monitor_snapshots` の `pages_health / production` は1行だけ。正常時もリクエスト数、エラー数、CPU時間p99を上書きする。エラーは同じUTC分・実行結果ごとに重複を除き、直近30日かつ最新40行まで。JSON全体の上限は32KiB。集計はCloudflareの推計を含み、個々のメモリ使用量やCPU・メモリの区別は取得できない。
+- `admin_screen` は管理者認証後のGETだけを対象に、1分・1画面で先頭の代表Ray IDを記録する。6時間分の360枠を循環使用し、毎時の正常収集で期限を過ぎた一時行も削除する。許可した画面名16個と最大20文字のRay IDで、1枠のJSONは1KiB未満。追加するJSONは合計392KiB未満。索引・SQLiteの管理領域は別途。保持期限は集計実行時に適用する。処理が長期間止まっても枠数は増えない。
+- 管理画面を開くたびに認証後のバックグラウンドで主キーを使ったSQLを最大1回発行し、同じ分・同じ画面の再訪は行を更新しない。URL、検索語、メール、問い合わせ、Cookie、IP、ヘッダー全体は収集しない。画面とRay IDは同時刻の候補。認証前やWorkerが強制終了した場合は記録が欠け得る。エラー画面のRay IDがあるときは直接照合する。
+
 ## 根拠となる仕様
+
+- [Pages Functionsの指標](https://developers.cloudflare.com/pages/functions/metrics/)
+- [Pages Functionsのリアルタイムログ](https://developers.cloudflare.com/pages/functions/debugging-and-logging/)
 
 - [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)
 - [D1マイグレーション](https://developers.cloudflare.com/d1/reference/migrations/)
