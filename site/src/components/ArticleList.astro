@@ -32,7 +32,7 @@ const groups = nested ? [{ id: 'recent', label: '', items: newestFirst.slice(0, 
   <ul>{groups.map(group => <li><SiteLink href={`#readings-${group.id}`}><strong>{group.label}</strong> <span>{group.items.length}件</span></SiteLink></li>)}</ul>
 </nav>}
 {groups.map(group => <div class:list={['article-group', { 'article-list-directory': !nested }]} id={nested ? undefined : `readings-${group.id}`}>
-  {!nested && <h2>{group.label} <span class="group-count">{group.items.length}件</span></h2>}
+  {!nested && <h2>{group.label}</h2>}
   <ul class="article-list">
   {group.items.map(item => {
     const [title, ...subtitle] = item.title.split('｜')
@@ -71,7 +71,6 @@ const groups = nested ? [{ id: 'recent', label: '', items: newestFirst.slice(0, 
   .article-list-directory h3 { font-weight: 650; }
   .article-list-directory .article-subtitle { margin-top: .2rem; font-size: var(--type-body); font-weight: 400; color: var(--text); }
   .article-list-directory .article-description { margin-top: .4rem; font-size: var(--type-small); line-height: 1.7; }
-  .group-count { color: var(--muted); font-size: var(--type-small); font-weight: 500; white-space: nowrap; }
   .reading-categories { padding: 1rem 0; border-block: 1px solid var(--border); }
   .reading-categories p { margin: 0 0 .3rem; font-size: var(--type-small); font-weight: 700; }
   .reading-categories ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); list-style: none; padding: 0; margin: 0; gap: .25rem 1.5rem; }

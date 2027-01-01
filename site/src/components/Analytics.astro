@@ -1,23 +1,21 @@
 ---
 import SiteLink from './SiteLink.astro'
 import { articlePath, articles } from '../data/articles'
-import { safeInterestDestination } from '../lib/interest'
 import { servicePath, servicesInDisplayOrder } from '../lib/site-data'
 interface Props {
   measurementId: string
 }
 
 const { measurementId } = Astro.props
-// 伏せ字の規則が識別子と見なす長いページ名だけを、公開ページとしてブラウザーへ渡す。
+// 自社の参照元はビルド時に分かる公開ページだけに限定する。
 const pages = Object.keys(import.meta.glob('../pages/**/*.astro')).filter(file => !file.includes('['))
   .map(file => file.replace(/^\.\.\/pages/, '').replace(/(?:\/index)?\.astro$/, '/'))
 const publicPaths = [...pages, ...articles.map(article => articlePath(article.slug)), ...servicesInDisplayOrder.map(service => servicePath(service.slug))]
-  .filter(path => safeInterestDestination(path, Astro.url.href) !== path)
 ---
 
 <details id="analytics-settings" class="frame analytics" data-analytics={measurementId} data-public-paths={JSON.stringify(publicPaths)} hidden>
   <summary>アクセス計測の設定<span data-analytics-status></span></summary>
-  <p id="analytics-description">ページの閲覧時間や案内リンクの表示・クリックをGoogle Analyticsで集計し、サイトの改善に使います。日本国内からの閲覧では計測が有効になります。いつでも停止できます。<br />詳しくは<SiteLink href="/privacy/">プライバシーポリシー</SiteLink>をご覧ください。</p>
+  <p id="analytics-description">参照元、閲覧ページ、滞在時間、リンクの表示・クリックをGoogle Analyticsで集計します。日本国内からの閲覧では計測が有効になります。いつでも停止できます。<br />詳しくは<SiteLink href="/privacy/">プライバシーポリシー</SiteLink>をご覧ください。</p>
   <div class="choices" role="group" aria-label="アクセス計測" aria-describedby="analytics-description">
     <button type="button" data-analytics-choice="allow" aria-pressed="false">計測する</button>
     <button type="button" data-analytics-choice="deny" aria-pressed="false">計測しない</button>
@@ -26,7 +24,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
 
 <script>
   import { questionId } from '../lib/faq-anchor'
-  import { createInterestRecorder, safeInterestDestination } from '../lib/interest'
+  import { createInterestRecorder, safeInterestDestination, safeReferrer } from '../lib/interest'
   import interestCatalog from '../data/interest.json'
   import { contentViewportInsets } from '../lib/viewport'
 
@@ -154,6 +152,8 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
       for (const link of links) publicationObserver.observe(link)
     }
 
+    let referrer = ''
+
     function update(next: 'allow' | 'deny') {
       preference = next
       Object.assign(w, { [disabledKey]: next === 'deny' })
@@ -170,7 +170,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
       if (next !== 'allow') return
 
       started = true
-      const referrer = document.referrer ? new URL(document.referrer).origin : ''
+      referrer = safeReferrer(document.referrer, location.origin, publicPaths)
       const source = new URLSearchParams(location.search).get('utm_source') ?? undefined
       const campaign = isPublicationChannel(source)
         ? { campaign_source: source, campaign_medium: 'social' }
@@ -253,11 +253,9 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
 
     function recordFormClick(link: HTMLAnchorElement) {
       if (link.dataset.contactChannel !== 'google-form') return
-      // 相談ページの直前の自社ページをイベントにだけ付ける。外部URL、クエリ、個人識別値は送らない。
-      const previous = document.referrer && safeInterestDestination(document.referrer, location.href, publicPaths)
-      const referrer = previous && /^\/(?:[a-z0-9-]+\/)*$/.test(previous)
-        && !/^\/(?:admin|api)\//.test(previous) ? location.origin + previous : ''
-      gtag('event', interestCatalog.formClickEvent, { page_referrer: referrer })
+      // 相談フォームの計測には自社の公開ページだけを使う。
+      const internal = referrer.startsWith(location.origin + '/') ? referrer : ''
+      gtag('event', interestCatalog.formClickEvent, { page_referrer: internal })
     }
 
     document.addEventListener('auxclick', event => {

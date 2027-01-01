@@ -24,9 +24,9 @@ from 週次レポート import (
 
 CATALOG = Path(__file__).resolve().parents[2] / "site/src/data/interest.json"
 sys.path.insert(0, str(CATALOG.parents[3] / 'tools/growth'))
-from knowledge import safe_destination
+from knowledge import page_routes, safe_destination
 from traffic_quality import QUALITY_REPORTS, assess_day, collect_traffic_quality
-from visitor_profile import collect_ga_profile
+from visitor_profile import GA_REPORTS, collect_ga_profile
 
 SCOPE = {
     "analytics": "https://www.googleapis.com/auth/analytics.readonly",
@@ -79,7 +79,8 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
                 }}}
                 event_filter = {"orGroup": {"expressions": [event_filter, article_filter]}}
             payload["dimensionFilter"] = {"andGroup": {"expressions": [site_filter, event_filter]}}
-        if dimensions in (["landingPage"], ["pagePath"], ["pagePath", "eventName"]):
+        referrals = tuple(dimensions) == GA_REPORTS["referrals"]
+        if referrals or dimensions in (["landingPage"], ["pagePath"], ["pagePath", "eventName"]):
             response = ga_page_report(fetch, endpoint, payload)
         else:
             response = fetch(endpoint, payload)
@@ -95,7 +96,7 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
             limited.append("/".join(dimensions))
         if timezone := meta.get("timeZone"):
             timezones.add(timezone)
-        return rows
+        return page_routes(rows, hostname) if referrals else rows
 
     limited, timezones = [], set()
     tracked_events = [
@@ -218,7 +219,7 @@ def render(day, origin, data, catalog):
     profile_labels = {
         "countries": "国・地域", "regions": "都道府県・州", "cities": "市区町村",
         "browsers": "ブラウザ", "operating_systems": "OS", "channels": "流入チャネル", "sources": "流入元・経路",
-        "landings": "入口ページ",
+        "landings": "入口ページ", "referrals": "直前のページと閲覧先",
         "hours": "時間帯（GA4のタイムゾーン）", "region_landings": "地域と入口ページ",
         "channel_landings": "チャネルと入口ページ", "source_landings": "流入元・経路と入口ページ",
     }
@@ -232,6 +233,12 @@ def render(day, origin, data, catalog):
         if key == "hours":
             table(title, ("時間", "訪問開始イベント"), [
                 (safe_cell(keys[0]), int(counts[0])) for keys, counts in record["rows"]
+            ])
+            continue
+        if key == "referrals":
+            table(title, ("参照元", "開いたページ", "閲覧回数"), [
+                (safe_cell(source), safe_cell(target), int(counts[0]))
+                for (source, target), counts in record["rows"][:20]
             ])
             continue
         table(title, ("区分", "セッション", "エンゲージメントのあったセッション"), [

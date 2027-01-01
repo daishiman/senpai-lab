@@ -64,6 +64,11 @@ const visitorPeriod = length => ({
   ga:{
     countries:visitorRecord(['Japan']),regions:visitorRecord(['Japan','Hyogo']),cities:visitorRecord(['Japan','Hyogo','Akashi']),
     browsers:visitorRecord(['Safari']),operating_systems:visitorRecord(['iOS']),channels:visitorRecord(['Organic Search']),
+    referrals:{days:{ok:1,missing:6},row_count:3,total:12,rows:[
+      {keys:['note.com','/services/'],views:6},
+      {keys:['/services/','/contact/'],views:4},
+      {keys:['(不明)','/'],views:2},
+    ]},
     sources:visitorRecord(['google','organic']),landings:visitorRecord(['/services/']),
     hours:visitorRecord(['21']),region_landings:visitorRecord(['Japan','Hyogo','/services/']),
     channel_landings:visitorRecord(['Organic Search','/services/']),source_landings:visitorRecord(['google','organic','/services/']),
