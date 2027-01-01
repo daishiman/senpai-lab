@@ -162,7 +162,11 @@ const server = http.createServer(async (incoming, outgoing) => {
     const request = new Request(url, { headers, method: incoming.method, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
     // ブラウザー自動検査時のみ設定済み画面を再現する。fetchは合成鍵のモックのため実送信・外部実行しない。
     const integrationTest = !preview && !localData && incoming.headers['x-test-contact-integrations'] === 'enabled';
-    const requestEnv = integrationTest ? {...env, CONTACT_GMAIL_CLIENT_ID:'synthetic',CONTACT_GMAIL_CLIENT_SECRET:'synthetic',CONTACT_GMAIL_REFRESH_TOKEN:'synthetic',CONTACT_AI_WORKER_SECRET:'synthetic-browser-worker-secret-for-test'} : env;
+    let requestEnv = integrationTest ? {...env, CONTACT_GMAIL_CLIENT_ID:'synthetic',CONTACT_GMAIL_CLIENT_SECRET:'synthetic',CONTACT_GMAIL_REFRESH_TOKEN:'synthetic',CONTACT_AI_WORKER_SECRET:'synthetic-browser-worker-secret-for-test'} : env;
+    if (localData && url.searchParams.get('view') === 'estimates') {
+      const { openEstimates } = await import('./local-estimates.mjs');
+      requestEnv = {...requestEnv, ADMIN_CONTACTS:createD1Wrapper(openEstimates())};
+    }
     const response = await onRequest({ request, env:requestEnv });
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(await response.text());

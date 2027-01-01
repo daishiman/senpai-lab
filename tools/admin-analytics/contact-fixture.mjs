@@ -15,7 +15,7 @@ export function createD1Wrapper(sqliteDb) {
     batch(statements) {
       sqliteDb.exec('BEGIN');
       try {
-        const result = statements.map(statement=>statement.run());
+        const result = statements.map(statement => /^\s*SELECT\b/i.test(statement._sql) ? statement.all() : statement.run());
         sqliteDb.exec('COMMIT');
         return result;
       } catch(error) {sqliteDb.exec('ROLLBACK');throw error;}

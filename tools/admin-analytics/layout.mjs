@@ -72,6 +72,13 @@ export const ADMIN_PAGES = [
     description: '地域・時間帯・端末・ブラウザ別の訪問と、流入元・入口ページ',
   },
   {
+    id: 'estimates',
+    label: '試算履歴',
+    group: '閲覧と相談',
+    title: '試算履歴',
+    description: '期限を設けずに保存した試算を、全期間または月別に確認できます。集計で短縮したい作業を選ぶと、該当する試算と困りごとを確認できます。',
+  },
+  {
     id: 'contacts',
     label: '問い合わせ',
     group: '閲覧と相談',

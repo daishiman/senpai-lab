@@ -1,3 +1,4 @@
+import { renderEstimates, estimateStyles } from '../../site/scripts/estimate-history.mjs';
 import { actionEvidence } from './action-evidence.mjs';
 import { renderHourlyTraffic } from './hourly-traffic.mjs';
 import { renderImprovementRecords } from './improvement-records.mjs';
@@ -1011,7 +1012,7 @@ function comparisonNotice(snapshot) {
 function dashboardHeader(snapshot, view, message) {
   const currentPage = ADMIN_PAGES.find(page => page.id === view) ?? ADMIN_PAGES[0];
   const update = snapshot?.updated_at ? new Date(snapshot.updated_at) : null;
-  const contactView = ['contacts', 'people'].includes(view);
+  const contactView = ['contacts', 'people', 'estimates'].includes(view);
   const updatedLabel = contactView ? '' : update && !Number.isNaN(update.valueOf()) ? update.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }) : '同期待ち';
   const stale = !update || Number.isNaN(update.valueOf()) || Date.now() - update.valueOf() > 48 * 3600 * 1000 || snapshot?.collection_failed;
   const dataMode = snapshot?.demo ? '<p class="preview-mode" role="status">表示確認用のサンプルデータ</p>' : snapshot?.local ? '<p class="local-mode" role="status">このMacに保存済みの実績と監視記録</p>' : '';
@@ -1099,6 +1100,12 @@ export function adminDashboard(input, params = new URLSearchParams(), contacts =
   if (!validAnalyticsSnapshot(snapshot)) throw new Error('集計形式が不正');
   const requested = params.get('view');
   const view = ADMIN_PAGES.some(page => page.id === requested) ? requested : 'overview';
+  if (view === 'estimates') {
+    return renderAdminShell({
+      ...dashboardHeader(input, view, message), emailLogin, reviews,
+      body: renderEstimates(additional.estimates, params),
+    });
+  }
   const insights = object(snapshot.insights) ? snapshot.insights : {};
   const trend = object(snapshot.trend) ? snapshot.trend : {};
   const recs = list(insights.recommendations).filter(object);
@@ -1204,6 +1211,6 @@ export function document(title, body, workspace = false) {
 @media (max-width:520px){.hero-body{grid-template-columns:1fr}.status-list div{grid-template-columns:1fr}}
 ${chartStyles}
 ${workspace ? tableSortStyles + regionalStyles : ''}
-${workspace ? `${adminLayoutStyles}\n${reviewStyles}\n${historyStyles}\n${analyticsPageStyles}\n${visitorStyles}\n${contactStyles}\n${caseStyles}\n${discoveryStyles}\n${areaStyles}\n${resultStyles}\n${adminReadingStyles}` : ''}
+${workspace ? `${adminLayoutStyles}\n${reviewStyles}\n${historyStyles}\n${analyticsPageStyles}\n${visitorStyles}\n${contactStyles}\n${caseStyles}\n${discoveryStyles}\n${areaStyles}\n${resultStyles}\n\n${estimateStyles}\n${adminReadingStyles}` : ''}
 </style></head><body>${workspace ? body : `<header><nav><strong>${escape(site.brand)} 管理者画面</strong><a href="/">HPへ戻る</a></nav></header><main>${body}</main>`}${workspace ? `<script>${tableSortScript}</script>` : ''}</body></html>`;
 }

@@ -1,65 +1,21 @@
+import { visibleEstimates } from '../../tools/admin-analytics/estimate-store.mjs'
 import { taskName, concernName, isSample } from '../src/lib/estimate-review.mjs'
-import { historyPage } from './estimate-history.mjs'
-// 試算のローカル確認用。静的なビルド結果だけをこの端末に配信する。
+import { estimateFile as file, openEstimates as database, previewAdmin, submitEstimate } from '../../tools/admin-analytics/local-estimates.mjs'
 import { createServer } from 'node:http'
-import { DatabaseSync } from 'node:sqlite'
-import { realpathSync, readFileSync, mkdirSync, statSync, existsSync } from 'node:fs'
+import { realpathSync, readFileSync, statSync, existsSync } from 'node:fs'
 import { join, sep, extname } from 'node:path'
-import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { estimate, version, groups } from '../src/lib/ai-estimate.mjs'
+import { groups } from '../src/lib/ai-estimate.mjs'
 
+process.umask(0o077)
 const root = realpathSync(fileURLToPath(new URL('../dist', import.meta.url)))
 const port = Number(process.env.ESTIMATE_PORT || 4388)
 const host = '127.0.0.1'
 const origin = 'http://' + host + ':' + port
-const directory = process.env.ESTIMATE_DIR || join(homedir(), 'Library', 'Application Support', 'SenpAI-Lab-Local')
-const file = join(directory, 'estimates.sqlite')
-process.umask(0o077)
-let db
-
-function database() {
-  if (db) return db
-  mkdirSync(directory, {recursive: true, mode: 0o700})
-  const store = new DatabaseSync(file)
-  store.exec(`CREATE TABLE IF NOT EXISTS estimates (
-    id TEXT PRIMARY KEY, created INTEGER NOT NULL, version INTEGER NOT NULL,
-    conditions TEXT NOT NULL, result TEXT NOT NULL
-  )`)
-  db = store
-  return db
-}
-
-function save(body) {
-  if (!body || body.save !== true || body.version !== version || Object.keys(body).length !== 4 ||
-      typeof body.id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(body.id)) return 400
-  // この版の画面では、回数は全工程に共通。準備2か月後の4か月間を全員に共通の式で比較する。
-  const params = body.input?.options
-  if (!body.input?.flow?.basis || !params || params.months !== 4 || params.percent !== 100 || params.tools !== 0) return 400
-  if (!Number.isInteger(body.input.days)) return 400
-  const result = estimate(body.input)
-  if (!result) return 400
-  const connection = database()
-  const now = Date.now()
-  const conditions = JSON.stringify(body.input)
-  connection.exec('BEGIN IMMEDIATE')
-  try {
-    connection.prepare('DELETE FROM estimates WHERE created < ?').run(now - 90*86400000)
-    const existing = connection.prepare('SELECT conditions FROM estimates WHERE id=?').get(body.id)
-    if (!existing) connection.prepare('INSERT INTO estimates VALUES (?, ?, ?, ?, ?)').run(
-      body.id, now, version, conditions, JSON.stringify(result))
-    connection.exec('COMMIT')
-    return existing && existing.conditions !== conditions ? 409 : 204
-  } catch (error) {
-    connection.exec('ROLLBACK')
-    throw error
-  }
-}
-
 // ローカルの集計を月次記録の列順で表示する。1回の試算を重複して数えない。
 function summary() {
   if (!existsSync(file)) return console.log('保存した試算はまだありません。')
-  const rows = database().prepare('SELECT created, conditions, result FROM estimates WHERE created >= ? ORDER BY created').all(Date.now() - 90*86400000)
+  const rows = visibleEstimates(database())
   const summary = new Map()
   const issues = new Map()
   const paths = new Map()
@@ -90,7 +46,7 @@ function summary() {
     if (flow?.focus || flow?.concern) add(issues,
       (flow.focus ? labels[flow.focus-1] : '工程未指定') + ' ／ ' + (concernName(flow) || '理由未指定'))
   }
-  console.log('過去90日の保存試算 ' + rows.length + '件。うち例と同じ手順・時間の参考値 ' + samples + '件を除外。件数は試算の回数です。')
+  console.log('全期間の保存試算 ' + rows.length + '件。うち例と同じ手順・時間の参考値 ' + samples + '件を除外。件数は試算の回数です。')
   console.log('時間は月換算です。時給換算の差額は、実際の利益や導入成果とは区別します。')
   const report = [...summary].map(([key,{hours,noTime,noPrice}]) => {
     hours.sort((a,b)=>a-b)
@@ -117,30 +73,23 @@ async function handle(req,res) {
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Content-Security-Policy',"connect-src 'self'; frame-ancestors 'none'; form-action 'self'")
   if (req.headers.host !== host + ':' + port) return end(403)
-  if (req.url === '/api/ai-estimate') {
-    if (req.method !== 'POST') return end(405)
-    if (req.headers.origin !== origin) return end(403)
-    if (req.headers['content-type'] !== 'application/json') return end(415)
-    if (!(Number(req.headers['content-length']) <= 8192)) return end(413)
-    let raw = ''
-    for await (const chunk of req) raw += chunk
-    let body
-    try { body = JSON.parse(raw) } catch { return end(400) }
-    return end(save(body))
-  }
-  if (!['GET','HEAD'].includes(req.method)) return end(405)
   const url = new URL(req.url, origin)
   if (url.origin !== origin) return end(403)
+  if (req.url === '/api/ai-estimate') {
+    if (req.headers.origin !== origin) return end(403)
+    return end(await submitEstimate(req))
+  }
+  if (!['GET','HEAD'].includes(req.method)) return end(405)
   if (['/admin','/admin/','/admin/analytics','/admin/analytics/'].includes(url.pathname)) {
     if (req.headers.origin && req.headers.origin !== origin) return end(403)
-    res.setHeader('Referrer-Policy','no-referrer')
-    res.setHeader('X-Robots-Tag','noindex, nofollow')
-    res.setHeader('Content-Type','text/html; charset=utf-8')
-    if (req.method === 'HEAD') return end(200)
-    const rows = existsSync(file) ? database().prepare(
-      'SELECT id, created, version, conditions, result FROM estimates WHERE created >= ? ORDER BY created DESC, rowid DESC'
-    ).all(Date.now() - 90*86400000) : []
-    return end(200, historyPage(url, rows))
+    if (!url.searchParams.has('view')) url.searchParams.set('view','overview')
+    if (url.searchParams.get('view') === 'insights') {
+      url.searchParams.set('view','estimates')
+      url.searchParams.set('tab','insights')
+    }
+    const response = await previewAdmin(url)
+    res.writeHead(response.status, Object.fromEntries(response.headers))
+    return res.end(req.method === 'HEAD' ? null : await response.text())
   }
   if (req.url === '/local-health') return end(200,'estimate-local')
   let path

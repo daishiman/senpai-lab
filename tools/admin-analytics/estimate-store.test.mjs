@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { Readable } from 'node:stream';
 import test from 'node:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { onRequest } from '../../functions/api/ai-estimate.js';
 import { estimate, version } from '../../site/src/lib/ai-estimate.mjs';
 import { readEstimateInsights, readEstimates } from './estimate-store.mjs';
+import { onRequest as admin } from '../../functions/admin/analytics.js';
+import { request as signedRequest, fetchKeys, mockEnv } from './fixture.mjs';
+import { createContactFixtureDb } from './contact-fixture.mjs';
 
 const origin = 'https://senpai-lab.com';
 const schema = readFileSync(new URL('../../migrations/contacts/0007_estimates.sql', import.meta.url), 'utf8');
@@ -254,6 +260,47 @@ test('短時間に集中した新規投稿は制限し、既存の再送・1分�
   assert.equal((await post(db, sample(61))).status, 204);
 });
 
+test('共通管理画面で認証・一覧・種類・詳細・集計・保存先の障害を確認する', async t => {
+  const {db, sqliteDb} = createContactFixtureDb();
+  t.after(() => sqliteDb.close());
+  const url = origin + '/admin/analytics/?view=estimates';
+  const env = {...mockEnv, ADMIN_CONTACTS:db, ADMIN_ANALYTICS:undefined};
+  const body = sample();
+  body.input.flow.detail = '確認 <b>照合テスト</b>';
+  body.input.flow.method = 'measured';
+  assert.equal((await post(db, body)).status, 204);
+  assert.equal((await post(db, sample(2))).status, 204);
+  t.mock.method(globalThis, 'fetch', fetchKeys);
+  const get = async (query = '', config = env) =>
+    admin({request: await signedRequest({}, {}, url + query), env:config});
+  const denied = await admin({request:new Request(url + '&id=' + body.id),env});
+  assert.equal(denied.status, 403);
+  assert.doesNotMatch(await denied.text(), /照合テスト/);
+  const list = await get('&kind=実測入力');
+  assert.equal(list.status, 200);
+  assert.match(list.headers.get('Cache-Control'), /no-store/);
+  const html = await list.text();
+  assert.match(html, /試算履歴/);
+  assert.match(html, /view=contacts/);
+  assert.match(html, /view=people/);
+  assert.match(html, /view=overview/);
+  assert.match(html, new RegExp(body.id));
+  assert.doesNotMatch(html, new RegExp(id(2)));
+  assert.doesNotMatch(html, /照合テスト/);
+  const detail = await (await get('&id=' + body.id)).text();
+  assert.match(detail, /確認 &lt;b&gt;照合テスト&lt;\/b&gt;/);
+  assert.match(detail, /3時間短縮/);
+  assert.match(detail, /7,000円/);
+  const insights = await (await get('&tab=insights')).text();
+  assert.match(insights, /確認 &lt;b&gt;照合テスト&lt;\/b&gt;/);
+  assert.doesNotMatch(insights, /<b>照合テスト/);
+  assert.match(await (await get('&id=' + id(3))).text(), /id="selected" role="status"/);
+  const unavailable = await get('', {...env, ADMIN_CONTACTS:undefined});
+  assert.equal(unavailable.status, 503);
+  assert.match(await unavailable.text(), /読み込めません/);
+  assert.equal(sqliteDb.prepare('SELECT COUNT(*) AS n FROM estimates').get().n, 2);
+});
+
 test('困りごとの集計は参考例を除外し、取得上限と超過を区別する', async t => {
   const { db, seed, sqlite } = database(t);
   for (let i=1; i<=1001; i++) seed(i, now);
@@ -327,4 +374,66 @@ test('全1〜10工程で重複作業と未回答を含む全選択位置を、1�
       assert.equal(input.jobs[input.flow.target - 1].task, code);
     }
   }
+});
+
+test('専用ローカル版の既存記録を保持し、共通管理画面で新規保存と併せて読む', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'local-estimate-'));
+  const previous = process.env.ESTIMATE_DIR;
+  const originalFetch = globalThis.fetch;
+  process.env.ESTIMATE_DIR = folder;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ESTIMATE_DIR;
+    else process.env.ESTIMATE_DIR = previous;
+    globalThis.fetch = originalFetch;
+    rmSync(folder, {recursive:true, force:true});
+  });
+  const { estimateFile, openEstimates, submitEstimate, previewAdmin } = await import('./local-estimates.mjs');
+  const old = new DatabaseSync(estimateFile);
+  old.exec('CREATE TABLE estimates (id TEXT PRIMARY KEY, created INTEGER, version INTEGER, conditions TEXT, result TEXT)');
+  const row = sample();
+  const conditions = JSON.stringify(row.input);
+  const result = JSON.stringify(estimate(row.input));
+  old.prepare('INSERT INTO estimates VALUES (?, ?, ?, ?, ?)').run(row.id, Date.now(), version, conditions, result);
+  old.close();
+  const db = openEstimates();
+  t.after(() => db.close());
+  assert.deepEqual({...db.prepare('SELECT kind,conditions,result FROM estimates').get()}, {kind:'試算',conditions,result});
+  assert.equal(db.prepare('SELECT retention FROM estimates').get().retention, '90d');
+  const { visibleEstimates } = await import('./estimate-store.mjs');
+  const req = Readable.from([Buffer.from(JSON.stringify({...sample(2),retention:'indefinite'}))]);
+  req.method = 'POST';
+  req.headers = {'content-type':'application/json'};
+  req.url = '/api/ai-estimate';
+  assert.equal(await submitEstimate(req), 204);
+  assert.equal(db.prepare('SELECT retention FROM estimates WHERE id=?').get(id(2)).retention, 'indefinite');
+  db.prepare('UPDATE estimates SET created=? WHERE id=?').run(Date.now()-365*86400000, id(2));
+  assert.equal(visibleEstimates(db).length, 2);
+  req.method = 'GET';
+  assert.equal(await submitEstimate(req), 405);
+  const url = new URL(origin + '/admin/analytics/?view=estimates');
+  const page = await previewAdmin(url);
+  assert.equal(page.status, 200);
+  const text = await page.text();
+  assert.match(text, new RegExp(row.id));
+  assert.match(text, new RegExp(id(2)));
+  assert.equal((await previewAdmin(new URL(origin + '/admin/analytics/?view=overview'))).status, 200);
+});
+
+test('空のDBからの開始と移行失敗時のロールバック', async t => {
+  const { migrateEstimates } = await import('./local-estimates.mjs');
+  const fresh = new DatabaseSync(':memory:');
+  t.after(() => fresh.close());
+  migrateEstimates(fresh);
+  assert.equal(fresh.prepare('SELECT COUNT(*) AS n FROM estimates').get().n, 0);
+  // 新旧どちらのローカル記録も、再度開いた際に保存区分を書き換えない。
+  fresh.exec(schema);
+  migrateEstimates(fresh);
+  assert.equal(fresh.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('estimates') WHERE name='retention'").get().n,1);
+  const legacy = new DatabaseSync(':memory:');
+  t.after(() => legacy.close());
+  legacy.exec('CREATE TABLE estimates (id TEXT PRIMARY KEY, conditions TEXT)');
+  legacy.prepare('INSERT INTO estimates VALUES (?, ?)').run('old', 'invalid');
+  assert.throws(() => migrateEstimates(legacy), SyntaxError);
+  assert.deepEqual(legacy.prepare('PRAGMA table_info(estimates)').all().map(field=>field.name), ['id','conditions']);
+  assert.equal(legacy.prepare('SELECT conditions FROM estimates').get().conditions, 'invalid');
 });

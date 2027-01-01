@@ -3,8 +3,9 @@ import site from '../src/data/site.json' with {type:'json'}
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { workCalendar } from '../src/lib/working-days.mjs'
-import { duration, isSample, inputReview, stepDescription } from '../src/lib/estimate-review.mjs'
-import { estimate, exampleFrequency, workloadIssue, monthlyRuns, volumeFor, frequencyFromTotal, groups, tasksInGroup, flows, recovery, quoteExamples } from '../src/lib/ai-estimate.mjs'
+import { historyPage } from './estimate-history.mjs'
+import { formatDifference, timeChange, stepTime, assumption, duration, isSample, inputReview, stepDescription } from '../src/lib/estimate-review.mjs'
+import { estimate, reductionRates, projectedMinutes, exampleFrequency, workloadIssue, monthlyRuns, volumeFor, frequencyFromTotal, groups, tasksInGroup, flows, recovery, quoteExamples } from '../src/lib/ai-estimate.mjs'
 
 const example = {
   people: 5, days: 20, wage: 3000, seats: 5, price: 5000,
@@ -377,4 +378,68 @@ test('全サンプルでAI導入後に人が手を動かす分数は今の4分�
   assert.equal(estimate(input).hours,450)
   input.jobs[0].after=7.333
   assert.equal(estimate(input),null)
+})
+
+test('短縮率の選択・計算・履歴・相談に同じ条件と金額を表示する', () => {
+  for (const [method,after] of [['25',15],['50',10],['75',5]]) {
+    const data = {...example,flow:{method,basis:'month',fee:0,count:100,focus:0,concern:''}}
+    assert.ok(reductionRates.includes(method))
+    assert.equal(projectedMinutes(20, method), after)
+    data.jobs = [{...example.jobs[0],after}]
+    const sum = estimate(data)
+    const form = handoff(site.contact.formUrl,data,sum,true).included
+    const history = historyPage(new URL('https://example.org/?id=check'), [
+      {id:'check',version:5,created:Date.UTC(2026,11,31),conditions:JSON.stringify(data),result:JSON.stringify(sum)}
+    ])
+    for (const field of [assumption(method),timeChange(sum.minutes),formatDifference(sum.threshold.balance)]) {
+      assert.ok(form.includes(field),field)
+      assert.ok(history.includes(field),field)
+    }
+    data.jobs[0].after += 0.25
+    assert.equal(estimate(data),null)
+  }
+  for (const method of ['manual','measured', '99', 75, null]) assert.equal(projectedMinutes(20,method),null)
+  assert.equal(projectedMinutes(null,'75'),null)
+})
+
+test('金額・作業時間の境界で符号と単位を保つ', () => {
+  assert.deepEqual([-1.5,-0.5,-0.01,0,0.01,0.5,1.5].map(formatDifference),
+    ['-2円','-1円','1円未満のマイナス','差なし','1円未満のプラス','＋1円','＋2円'])
+  assert.deepEqual([0,0.001,1/60,0.25,0.5,1].map(stepTime), ['0分','1秒未満','1秒','15秒','30秒','1分'])
+  assert.deepEqual([-1,0,1].map(timeChange),['1分増加','変化なし','1分短縮'])
+})
+
+
+test('同じ日報例でも、明示した短縮希望、変更した人数や頻度を参考例から外す', () => {
+  const data = daily(30)
+  data.flow.basis = 'day'
+  data.flow.target = 0
+  data.flow.method = '75'
+  data.jobs = flows.daily.steps.map(([task,before,after]) => ({task,before,after,count:data.flow.count}))
+  assert.equal(isSample(data), true)
+  const sum = estimate(data)
+  for (const n of [1,2,3,4]) {
+    data.flow.target = n
+    assert.equal(isSample(data), false)
+    assert.deepEqual(estimate(data), sum)
+    assert.match(JSON.stringify(inputReview(data)), /短縮したい作業/)
+  }
+  data.flow.target = 0
+  data.people = 80
+  assert.equal(isSample(data), false)
+  data.people = 30
+  data.flow.count = 1200
+  data.jobs.forEach(job=>job.count=1200)
+  assert.equal(isSample(data), false)
+  data.flow.count = 600
+  data.jobs.forEach(job=>job.count=600)
+  data.flow.target = 3
+  data.flow.focus = 1
+  const row = {id:'check',created:Date.now(),conditions:JSON.stringify(data),result:JSON.stringify(estimate(data))}
+  const insights = historyPage(new URL('https://example.org/?tab=insights'),[row])
+  assert.match(insights,/target=B11/)
+  assert.doesNotMatch(insights,/target=D06/)
+  const html = historyPage(new URL('https://example.org/?target=B11&id=check'),[row])
+  assert.match(html,/短縮したい作業/)
+  assert.match(html,/target=B11&amp;id=check/)
 })

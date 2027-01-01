@@ -1,4 +1,5 @@
-import { formatRuns, duration, assumption, taskName, concernName } from './estimate-review.mjs'
+import { formatDifference, formatRuns, yen, timeChange, assumption, taskName, concernName } from './estimate-review.mjs'
+import { setupMonths } from './ai-estimate.mjs'
 import intake from '../data/estimate-contact.json' with {type:'json'}
 
 // 事前入力は公開フォームの回答用IDを使う。編集用の質問IDは別なので混用しない。
@@ -19,15 +20,14 @@ export function handoff(base, data, sum, includeCost = false) {
   if (jobs.length > 1) selected.add(fields.tasks.choices[3])
   if (!selected.size) selected.add(fields.tasks.choices[8])
   const items = [...selected]
-  const format = n => n.toLocaleString('ja-JP',{maximumFractionDigits:2})
   const included = [
     '改善したい流れ：' + labels.join(' → '),
     flow.focus ? '特に手間がかかる工程：' + flow.focus + '．' + labels[flow.focus-1] : '',
     flow.concern ? '困っていること：' + concernName(flow) : '',
     '月' + formatRuns(flow.count) + '回',
-    assumption(flow.method) + '：月' + duration(sum.minutes) + (sum.minutes>0 ? '短縮' : sum.minutes<0 ? '増加' : 'の差'),
-    includeCost ? '月額（AI利用料＋支援料）' + format(sum.threshold.cost) + '円。時間の変化を時給換算した月の差額は' + format(Math.round(sum.threshold.balance)) + '円。' : '',
-    includeCost && sum.effect ? '初期費用' + format(data.options.setup) + '円。準備2か月を含む半年の差額は' + format(Math.round(sum.effect.diff)) + '円。' : '',
+    assumption(flow.method) + '：月' + timeChange(sum.minutes),
+    includeCost ? '月額（AI利用料＋支援料）' + yen(sum.threshold.cost) + '。月の差額（' + (setupMonths + 1) + 'か月目から・時給換算）' + formatDifference(sum.threshold.balance) + '。' : '',
+    includeCost && sum.effect ? '初期費用' + yen(data.options.setup) + '。半年の差額（準備' + setupMonths + 'か月込み）' + formatDifference(sum.effect.diff) + '。' : '',
   ].filter(Boolean).join('\n')
   const service = fields.services.choices[jobs.length > 1 ? 0 : 1]
   const intent = fields.intent.choices[3]
