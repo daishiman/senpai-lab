@@ -84,6 +84,9 @@ if (localData && existsSync(localHistory)) {
       sections:{purpose:'閲覧ページを確認できるようにする',after:'取得した速報を表示',verification:'検査合格'},
       stats:{files:1,additions:10,deletions:2,binary:0},areas:[{name:'管理画面',files:1}],pages:[],
       files:[{path:'tools/admin-analytics/dashboard.mjs',status:'M',additions:10,deletions:2}]}]};
+  for (let i = 1; i <= 20; i++) {
+    published.changes.push({sha:i.toString(16).padStart(12, '0').padEnd(40, '0'),title:`過去の変更（確認用）${i}`});
+  }
   historyDb.prepare("INSERT INTO monitor_snapshots VALUES('change_history','main',?,?)").run(JSON.stringify(published),recorded);
   historyDb.prepare("INSERT INTO operation_runs(run_id,attempt,kind,commit_sha,status,stage,run_url,checked_at) VALUES('100',1,'deployment',?,'success','complete','https://github.com/daishiman/senpai-lab/actions/runs/100',?)").run(sha,recorded);
   for (const [kind,key,title,description] of [
