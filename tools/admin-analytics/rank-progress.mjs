@@ -1,9 +1,9 @@
-import { rank, rankLookup, priorityRegions } from './rank-observations.mjs';
+import { rank, searchObservations } from './rank-observations.mjs';
 import { cities, focus, county } from './hyogo-areas.mjs';
 import { dataTable, escape, number } from './charts.mjs';
 import { block, fold } from './discovery-summary.mjs';
 
-function comparison(report, lookup) {
+function comparison(report, {lookup, daily}) {
   const locations = report.cities ?? [focus];
   const cell = (term, city) => {
     const { row, issue: pending } = lookup(term, city);
@@ -17,20 +17,20 @@ function comparison(report, lookup) {
       {caption:'自社の直近の順位と取得日', text:[0,1,2,3], stacked:true}) : '';
   };
   if (Array.isArray(report.related)) {
-    const daily = table([['毎朝優先', report.daily]]);
+    const priority = table([['毎朝優先', daily]]);
     const extra = table([['追加枠', report.related]]);
-    return (report.day && report.cities?.length === 2 && daily
-      ? fold(`全地域の直近の順位と取得日（優先${number(report.daily.length)}語）`, daily)
-      : daily) + (extra ? fold(`追加枠の検索語（${number(report.related.length)}語）`, extra) : '');
+    return (report.day && report.cities?.length === 2 && priority
+      ? fold(`全地域の直近の順位と取得日（優先${number(daily.length)}語）`, priority)
+      : priority) + (extra ? fold(`追加枠の検索語（${number(report.related.length)}語）`, extra) : '');
   }
   const groups = report.daily ? [
-    ['毎朝優先', report.daily], ['原則隔日', report.repeat], ['追加枠', report.extra],
+    ['毎朝優先', daily], ['原則隔日', report.repeat], ['追加枠', report.extra],
   ] : [['以前の記録', [...new Set(report.rows.map(row => row.term))]]];
   return table(groups);
 }
 
-function coverage(report, lookup) {
-  const rows = priorityRegions(report, lookup).map(({name,topics,complete,single,pending,missing}) =>
+function coverage(groups) {
+  const rows = groups.map(({name,topics,complete,single,pending,missing}) =>
     [name, ...[topics.length, complete, single, topics.length - complete - single, pending, missing].map(number)]);
   if (!rows.length) return '';
   return '<h4>県名・市名ごとの確認状況</h4><p>「兵庫」は県名を入れた検索語です。各地域の重点語を明石と東京から検索します。保留・未確認は地点別に集計し、追加枠と前日の順位は除きます。</p>' +
@@ -106,7 +106,7 @@ function issueList(report) {
     list(report.issues,'今回の検索語と地点ごとの記録') + list(report.recovered,'再確認で取得済み') + list(report.past_issues,'前日までの記録（直近100件まで）');
 }
 
-export function rankProgress(scope, lookup = rankLookup(scope?.organic_check)) {
+export function rankProgress(scope, observations = searchObservations(scope?.organic_check)) {
   const report = scope?.organic_check;
   if (!report || !Array.isArray(report.rows)) return null;
   const date = report.day && report.status !== 'unset' ? `${escape(report.day)}　` : '';
@@ -118,6 +118,6 @@ export function rankProgress(scope, lookup = rankLookup(scope?.organic_check)) {
   const usage = Number.isInteger(report.used)
     ? `<p>送信済み ${number(report.used)}回${report.rechecks ? '（うち再確認 ' + number(report.rechecks) + '回）' : ''}　判定できた条件 ${number(report.checked)}件　順位の判定保留 ${number(report.unconfirmed ?? (report.used - report.checked))}件　未送信 ${number(Math.max(0, report.quota - report.used))}回</p>` : '';
   const details = report.rows.map(detail).join('');
-  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + usage + diagnosis(report.health) + coverage(report, lookup) + issueList(report) + plan + reviewList(report) + comparison(report, lookup) +
+  return block('organic-check', '他社と自社の自然検索の順位', notice + quote + usage + diagnosis(report.health) + coverage(observations.groups) + issueList(report) + plan + reviewList(report) + comparison(report, observations) +
     (details ? '<h4>自社の順位の推移と上位サイト</h4><p class="muted">Googleの自然検索を上位10件まで記録します。</p>' + `<details class="more"><summary>地点別の履歴と掲載順を開く</summary>${details}</details>` : ''));
 }

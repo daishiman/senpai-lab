@@ -117,19 +117,14 @@ function entryForm(row, saved) {
 }
 
 // 一つの回答に「リンク」と「引用」を重ねない。未確認の媒体は分母から外す。
-function comparisonMatrix(prompts, saved) {
-  const topics = new Map();
-  for (const prompt of prompts) {
-    if (!topics.has(prompt.topic)) topics.set(prompt.topic, {});
-    topics.get(prompt.topic)[prompt.region] = prompt;
-  }
+function comparisonMatrix(topics, groups, saved) {
   function cell(row) {
     if (!row) return '質問未登録';
     const checked = Object.values(saved.get(row.id));
     const { known, ratio } = citationCounts(checked.length ? checked : Object.values(row.results));
     return known.length ? (checked.length ? '手動 ' : '過去 ') + ratio + '媒体' : ratio;
   }
-  const rows = [...topics].map(([topic, index]) => [topic, ...places.map(place => cell(index[place]))]);
+  const rows = [...topics].map(topic => [topic, ...places.map(place => cell(groups.get(place).get(topic)))]);
   return fold(`テーマ別に${places.length}地域の引用を比較する`, `<p>公式サイトを引用した媒体数を、判定できた媒体数で割っています。手動記録がある質問は手動分を表示します。確認日とAI名は地域別の一覧にあります。</p>
     ${dataTable(['テーマ', ...places], rows, { caption:'同じ質問で引用を確認した媒体数', text:areaColumns, stacked:true })}`);
 }
@@ -137,7 +132,7 @@ function comparisonMatrix(prompts, saved) {
 function manualComparison(groups, saved) {
   const rows = [];
   for (const [key, name] of providers) {
-    const regions = places.map(place => groups.get(place)
+    const regions = places.map(place => [...groups.get(place).values()]
       .map(row => saved.get(row.id)[key]).filter(Boolean));
     const all = regions.flat();
     if (!all.length) continue;
@@ -148,7 +143,7 @@ function manualComparison(groups, saved) {
     ${dataTable(['AI',...places,'最終確認日'], rows, { text:[...areaColumns,places.length + 1], stacked:true, caption:'手動で確認した公式サイトの引用数と判定可能な回答数' })}`;
 }
 
-export function latestChecks(prompts, checks) {
+function latestChecks(prompts, checks) {
   const saved = new Map(prompts.map(row => [row.id, {}]));
   for (const item of checks ?? []) {
     if (providers.has(item.provider) && outcomes.has(item.outcome) && saved.has(item.prompt_id)) {
@@ -159,26 +154,35 @@ export function latestChecks(prompts, checks) {
   return saved;
 }
 
-export function regionalAnswers(report, params, checks, saved = latestChecks(report?.prompts ?? [], checks)) {
-  if (!report?.prompts?.length) return null;
-  const { prompts, comparison, other, archive_end } = report;
+// 地域タブ・質問一覧・比較表から同じ質問と最新回答を参照する。
+export function regionalReview(report, checks) {
+  const prompts = report?.prompts ?? [];
+  const groups = new Map(places.map(place => [place, new Map()]));
+  for (const prompt of prompts) groups.get(prompt.region)?.set(prompt.topic, prompt);
+  return { prompts, groups, saved: latestChecks(prompts, checks), ready: checks != null, focus: report?.focus_topics };
+}
+
+export function regionalAnswers(report, params, review) {
+  const { prompts, groups, saved, ready } = review;
+  if (!prompts.length) return null;
+  const { comparison, other, archive_end } = report;
   const picked = prompts.find(row => row.id === params.get('ask'));
-  const checking = checks == null ? '<p class="notice">手動記録を読み込めません。過去の観測だけを表示します。</p>'
+  const checking = !ready ? '<p class="notice">手動記録を読み込めません。過去の観測だけを表示します。</p>'
     : picked ? entryForm(picked, saved.get(picked.id)) : '';
+  const topics = new Set(prompts.map(row => row.topic));
   const summary = [];
   const archived = prompts.some(row => Object.keys(row.results).length);
   const columns = ['地域','対象質問','手動記録済みの質問','手動の引用 / 判定可能回答'];
   if (archived) columns.push('参考・引用あり / 判定できた質問');
-  const groups = new Map(places.map(place => [place, []]));
-  for (const prompt of prompts) groups.get(prompt.region)?.push(prompt);
   const sections = [];
-  for (const [place, group] of groups) {
+  for (const [place, questions] of groups) {
+    const group = [...questions.values()];
     if (!group.length) continue;
     const registered = group.filter(row => Object.keys(saved.get(row.id)).length);
     const manual = registered.flatMap(row => Object.values(saved.get(row.id)));
     // 手動分は回答の件数、参考欄は一つ以上の媒体で確認できた質問の件数。
-    const values = [place, group.length, checks == null ? '読込不可' : registered.length,
-      checks == null ? '読込不可' : citationCounts(manual).ratio];
+    const values = [place, group.length, !ready ? '読込不可' : registered.length,
+      !ready ? '読込不可' : citationCounts(manual).ratio];
     if (archived) {
       const history = group.map(row => citationCounts(Object.values(row.results)));
       const known = history.filter(row => row.known.length).length;
@@ -189,9 +193,9 @@ export function regionalAnswers(report, params, checks, saved = latestChecks(rep
     summary.push(values);
     const cards = group.map(row => {
       const recent = saved.get(row.id);
-      const edit = checks == null ? '' : `<a href="?view=aio&amp;ask=${escape(row.id)}#ai-check">回答を記録</a>`;
+      const edit = !ready ? '' : `<a href="?view=aio&amp;ask=${escape(row.id)}#ai-check">回答を記録</a>`;
       return `<li><div><strong>${escape(row.topic)}</strong>${edit}</div><p>${escape(row.question)}</p>
-        ${checks == null ? '' : `<small>手動確認</small><ul>${showChecks(recent)}</ul>`}
+        ${!ready ? '' : `<small>手動確認</small><ul>${showChecks(recent)}</ul>`}
         ${Object.keys(row.results).length ? `<small>自動確認時の回答</small><ul>${showChecks(row.results)}</ul>` : ''}</li>`;
     });
     sections.push(fold(`${place}の質問と引用先　${group.length}問`, `<ul class="ai-prompts">${cards.join('')}</ul>`));
@@ -201,7 +205,7 @@ export function regionalAnswers(report, params, checks, saved = latestChecks(rep
     `<h4>${escape(row.region)}　${escape(row.question)}</h4><ul>${showChecks(row.results)}</ul>`).join(''));
   return block('ai-regions',`${places[0]}を最優先に${county}と重点${cities.length}市のAI引用を比較`, `
     <p>Googleの生成AI面はページ単位の実績です。質問ごとの引用は手動で確認した結果を記録します。</p>
-    <p>地域だけを替えた${new Set(prompts.map(row => row.topic)).size}通りの質問を、媒体別に比べられます。地域は質問文に含まれる地名です。</p>
+    <p>地域だけを替えた${topics.size}通りの質問を、媒体別に比べられます。地域は質問文に含まれる地名です。</p>
     ${params.get('saved') === 'yes' && picked && Object.keys(saved.get(picked.id)).length ? '<p role="status">確認結果を保存しました。</p>' : ''}
     ${checking}
     ${dataTable(columns, summary,
@@ -209,7 +213,7 @@ export function regionalAnswers(report, params, checks, saved = latestChecks(rep
     <p class="muted">手動確認は質問と媒体ごとに最新の回答を使います。判定保留も記録済みに含め、引用率の計算からは除きます。${archived ? `参考欄は${escape(archive_end)}までの7日間に同じ質問で引用を判定できた件数のうち、1媒体以上で公式サイトが引用された質問数を示します。` : ''}未取得分を「掲載なし」に含めません。</p>
     <h4 id="ai-same">同じ質問でAI別に比べる</h4>
     ${manualComparison(groups, saved)}
-    ${comparisonMatrix(prompts,saved)}
+    ${comparisonMatrix(topics, groups, saved)}
     <h4>同じテーマで引用先を調べる</h4>
     <p>地域ごとに質問を開き、回答を確認したら「回答を記録」を押してください。媒体ごとに、社名の記載と公式サイトの引用を区別できます。</p>
     ${sections.join('')}${previous}

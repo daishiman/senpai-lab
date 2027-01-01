@@ -203,4 +203,5 @@ def regional_report(history, origin, scope):
              for query, results in answers.items() if query not in registered]
     for prompt in prompts:
         prompt['results'] = answers.get(prompt['question'], {})
-    return watch, {'prompts': prompts, 'other': other, 'comparison': common}
+    # 検索レポートが欠けても、登録済みの全質問と毎朝の比較対象を区別できるようにする。
+    return watch, {'prompts': prompts, 'focus_topics': list(free_rank.TOPICS), 'other': other, 'comparison': common}

@@ -1,6 +1,6 @@
 // GA4の同意済み匿名集計と、Search Consoleの検索実績をそれぞれ表示する。
 import { dataTable, escape, finite, number, rate, rankedBars } from './charts.mjs';
-import { pageName } from './analytics-pages.mjs';
+import { pageLabel } from './analytics-pages.mjs';
 
 const countryNames = { Japan: '日本', JPN: '日本', 'United States': '米国', USA: '米国', China: '中国', CHN: '中国', Taiwan: '台湾', TWN: '台湾', 'South Korea': '韓国', KOR: '韓国' };
 const regionNames = { Hyogo: '兵庫県', Osaka: '大阪府', Kyoto: '京都府', Tokyo: '東京都', Hokkaido: '北海道', Nara: '奈良県', Shiga: '滋賀県', Wakayama: '和歌山県', Okayama: '岡山県', Hiroshima: '広島県', Kagawa: '香川県', Tokushima: '徳島県', Aichi: '愛知県', Kanagawa: '神奈川県', Chiba: '千葉県', Saitama: '埼玉県', Fukuoka: '福岡県', Yamagata: '山形県', Aomori: '青森県', Iwate: '岩手県', Miyagi: '宮城県', Akita: '秋田県', Fukushima: '福島県', Ibaraki: '茨城県', Tochigi: '栃木県', Gunma: '群馬県', Niigata: '新潟県', Toyama: '富山県', Ishikawa: '石川県', Fukui: '福井県', Yamanashi: '山梨県', Nagano: '長野県', Gifu: '岐阜県', Shizuoka: '静岡県', Mie: '三重県', Tottori: '鳥取県', Shimane: '島根県', Yamaguchi: '山口県', Ehime: '愛媛県', Kochi: '高知県', Saga: '佐賀県', Nagasaki: '長崎県', Kumamoto: '熊本県', Oita: '大分県', Miyazaki: '宮崎県', Kagoshima: '鹿児島県', Okinawa: '沖縄県' };
@@ -13,7 +13,7 @@ const country = value => label(String(value ?? '').length === 3 ? String(value).
 const geographic = keys => [country(keys[0]), keys.length > 1 ? label(keys[1], regionNames) : null, keys.length > 2 ? label(keys[2], cityNames) : null].filter(Boolean).join('・');
 const channel = keys => label(keys[0], channelNames);
 const source = keys => keys.map(key => label(key, {'(direct)':'直接訪問','(none)':'経路なし',organic:'自然検索',referral:'参照サイト',social:'SNS'})).join(' / ');
-const route = (path, catalog) => pageName(path, catalog) ? `${pageName(path, catalog)}（${path}）` : unknown(path);
+const landing = (path, catalog) => pageLabel(unknown(path), catalog);
 const hourLabel = value => `${Number(value)}時台`;
 const rows = record => Array.isArray(record?.rows) ? record.rows : [];
 const days = record => record?.days ?? {};
@@ -43,7 +43,7 @@ function facts(period, catalog) {
     ['利用ブラウザ', ...primary(ga.browsers, keys => unknown(keys[0]))],
     ['流入元・経路', ...primary(ga.sources, source)],
     ['訪問開始の多い時間', hours, count, '訪問開始'],
-    ['上位の入口ページ', ...primary(ga.landings, keys => route(keys[0], catalog))],
+    ['上位の入口ページ', ...primary(ga.landings, keys => landing(keys[0], catalog))],
   ];
 }
 
@@ -58,19 +58,23 @@ export function visitorSummary(profile, catalog, { range = '7', detail = false }
 }
 
 function moreTable(columns, values, title, rowCount, options = {}) {
-  return dataTable(columns, values.slice(0,10), {...options,caption:title,empty:'取得済みの集計行はありません。'}) + (values.length > 10 ? '<details class="more"><summary>残り'+number(values.length-10)+'件を見る</summary>'+dataTable(columns,values.slice(10),{...options,caption:title+'（続き）'})+'</details>' : '') + (rowCount > values.length ? '<p class="muted">上位100区分を表示しています。</p>' : '');
+  const first = dataTable(columns, values.slice(0,10), {...options,caption:title,empty:'取得済みの集計行はありません。'});
+  const rest = values.length > 10 ? `<details class="more"><summary>残り${number(values.length-10)}件を見る</summary>
+    ${dataTable(columns,values.slice(10),{...options,caption:title+'（続き）'})}</details>` : '';
+  const limit = rowCount > values.length ? `<p class="muted">上位${number(values.length)}区分を表示しています。</p>` : '';
+  return first + rest + limit;
 }
 
 function referralTable(record, length, catalog) {
   const title = '直前のページと閲覧先';
   const entries = rows(record).map(({keys:[previous, path], views}) => [
-    previous.startsWith('/') ? route(previous, catalog) : previous === '(不明)' ? '参照元不明' : previous,
-    route(path, catalog), number(views),
+    previous?.startsWith('/') ? pageLabel(previous, catalog) : label(previous, {'(不明)':'参照元不明', '(自社・ページ不明)':'自社（ページ不明）'}),
+    pageLabel(path, catalog), number(views),
   ]);
   return `<div class="visitor-group"><h3>${title}</h3>
-    <p class="muted">外部からの流入とサイト内の移動を含みます。参照元が届かない場合は「参照元不明」、記事を特定できない場合はドメインだけを表示します。</p>
+    <p class="muted">外部からの流入とサイト内の移動を集計。ページが分からない場合はドメインか「参照元不明」を表示します。</p>
     ${coverage(record, length)}
-    ${entries.length ? moreTable(['参照元','開いたページ','閲覧回数'], entries, title, record.row_count, {text:[1], stacked:true}) : '<p class="muted">この期間の参照元データはまだありません。</p>'}</div>`;
+    ${record ? moreTable(['参照元','開いたページ','閲覧回数'], entries, title, record.row_count, {text:[1], stacked:true}) : '<p class="muted">この期間の参照元データはまだありません。</p>'}</div>`;
 }
 
 function gaTable(record, length, title, describe, { chart = false, column = '区分' } = {}) {
@@ -155,10 +159,10 @@ export function visitorDetails(profile, catalog, params = new URLSearchParams())
     <section id="visitor-source"><h2>流入元と関心を持たれたページ</h2><p class="muted">入口ページは訪問で最初に開いたページです。</p>
       ${referralTable(ga.referrals, count, catalog)}
       <div class="split">${gaTable(ga.channels,count,'流入チャネル',channel,{chart:true})}${gaTable(ga.sources,count,'流入元・経路',source,{chart:true})}</div>
-      ${gaTable(ga.landings,count,'入口ページ',keys=>route(keys[0],catalog))}
-      ${gaTable(ga.region_landings,count,'地域別の入口ページ',keys=>`${geographic(keys.slice(0,2))} / ${route(keys[2],catalog)}`,{column:'地域 / ページ'})}
-      ${gaTable(ga.source_landings,count,'流入元別の入口ページ',keys=>`${source(keys.slice(0,2))} / ${route(keys[2],catalog)}`,{column:'流入元 / ページ'})}
-      <details class="more"><summary>チャネル別の入口ページを見る</summary>${gaTable(ga.channel_landings,count,'チャネル別の入口ページ',keys=>`${channel(keys)} / ${route(keys[1],catalog)}`)}</details>
+      ${gaTable(ga.landings,count,'入口ページ',keys=>landing(keys[0], catalog))}
+      ${gaTable(ga.region_landings,count,'地域別の入口ページ',keys=>`${geographic(keys.slice(0,2))} / ${landing(keys[2], catalog)}`,{column:'地域 / ページ'})}
+      ${gaTable(ga.source_landings,count,'流入元別の入口ページ',keys=>`${source(keys.slice(0,2))} / ${landing(keys[2], catalog)}`,{column:'流入元 / ページ'})}
+      <details class="more"><summary>チャネル別の入口ページを見る</summary>${gaTable(ga.channel_landings,count,'チャネル別の入口ページ',keys=>`${channel(keys)} / ${landing(keys[1], catalog)}`)}</details>
       <p><a href="/admin/analytics/?view=traffic">ページ別の閲覧・本文への反応を見る →</a></p></section>
     ${qualityPanel(period)}
     <section id="visitor-search"><h2>Google検索で届いた地域・検索語</h2><p class="muted">Search Console・通常Web検索の確定日 ${escape(period.search_start)}〜${escape(period.search_end)}。検索元は国・端末の集計です。匿名化された検索語は含まれません。</p>

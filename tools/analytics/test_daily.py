@@ -167,7 +167,11 @@ class DailyReportTest(unittest.TestCase):
                     ('https://note.com/writer/n/n123456789abc?key=private', '/', 4),
                     ('https://outside.example/blog/ai-intro?email=private#private', '/', 3),
                     ('https://outside.example/account/private', '/', 2),
-                    ('https://google.com/', '/services/', 6),
+                    ('https://outside.example/blog/private', '/', 1),
+                    ('https://outside.example/blog/reset-secret?user=1', '/', 1),
+                    ('https://outside.example/posts/writer-12345', '/', 1),
+                    ('https://outside.example/blog/abcdefghijklmnopqrstuvwxyz', '/', 1),
+                    ('https://google.com/', '/services/', 7),
                     ('', '/', 1), ('(not set)', '/', 1), ('bad://example.com', '/', 1),
                     ('https://user:private@outside.example/', '/', 1), ('https://[bad/', '/', 1),
                     ('https://example.com/', '/admin/', 20),
@@ -175,17 +179,34 @@ class DailyReportTest(unittest.TestCase):
         data = ga_daily(fetch, '123', 'example.com', DAY, CATALOG)
         report = data['visitor_profile']['referrals']
         self.assertEqual(report['status'], 'ok')
-        self.assertEqual(report['rows'][0], [['google.com','/services/'], [6.0]])
+        self.assertEqual(report['rows'][0], [['google.com','/services/'], [7.0]])
         self.assertIn([['/services/', '/contact/'],[5]], report['rows'])
         self.assertIn([['note.com/writer/n/n123456789abc', '/'], [4]], report['rows'])
         self.assertIn([['outside.example/blog/ai-intro','/'], [3]], report['rows'])
-        self.assertIn([['outside.example','/'], [2]], report['rows'])
+        self.assertIn([['outside.example','/'], [6]], report['rows'])
         self.assertIn([['(不明)','/'], [5]], report['rows'])
         self.assertIn([['(自社・ページ不明)','/services/'], [2]], report['rows'])
         self.assertNotRegex(str(report), 'private|secret|/admin/|#|email=')
         output = render(DAY, 'https://example.com', data, CATALOG)
         self.assertIn('直前のページと閲覧先', output)
         self.assertIn('| /services/ | /contact/ | 5 |', output)
+
+    def test_bad_referral_count_cannot_cancel_a_valid_pageview(self):
+        for invalid in [-2, 'NaN', 'Infinity']:
+            with self.subTest(invalid=invalid):
+                def fetch(endpoint, payload):
+                    if [d['name'] for d in payload['dimensions']] != ['pageReferrer', 'pagePath']:
+                        return {}
+                    return {'rows': [
+                        {'dimensionValues':[{'value':'https://example.com/?id=private'}, {'value':'/'}],
+                         'metricValues':[{'value':str(count)}]} for count in (4, invalid)
+                    ]}
+                data = ga_daily(fetch, '123', 'example.com', DAY, CATALOG)
+                record = data['visitor_profile']['referrals']
+                self.assertEqual(record['status'], 'unavailable')
+                self.assertEqual(record['rows'], [])
+                self.assertNotIn('private', str(record))
+                self.assertEqual(data['visitor_profile']['hours']['status'], 'no_rows')
 
     def test_analytics_uses_native_dimensions_and_counts(self):
         def fetch(endpoint, payload):

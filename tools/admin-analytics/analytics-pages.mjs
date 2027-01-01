@@ -46,7 +46,10 @@ export function publishedPageCatalog(graph) {
 }
 
 export const pageName = (path, catalog) => catalog?.get(pageKey(path)) ?? fallbackPageNames.get(pageKey(path));
-export const pageLabel = (path, catalog) => pageName(path, catalog) ? `${pageName(path, catalog)}（${path}）` : path;
+export function pageLabel(path, catalog) {
+  const name = pageName(path, catalog);
+  return name ? `${name}（${path}）` : path;
+}
 
 // 公開ページを現在のGA集計に照合する。ページ行がなければ、取得済みの0と区別する。
 function pageMetrics(pages) {

@@ -1,9 +1,9 @@
 import { rankProgress } from './rank-progress.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { priorityRegions } from './rank-observations.mjs';
+import { searchObservations } from './rank-observations.mjs';
 import { areaPanel } from './area-panel.mjs';
-import { latestChecks } from './regional-discovery.mjs';
+import { regionalReview } from './regional-discovery.mjs';
 import { places } from './hyogo-areas.mjs';
 import { snapshotV2 } from './fixture.mjs';
 import { adminDashboard, document as renderPage } from './dashboard.mjs';
@@ -18,13 +18,13 @@ const prompts=places.flatMap(region=>themes.map((topic,i)=>({
 })));
 const check=(n,outcome,checked_on=day,provider='gemini-web')=>({prompt_id:'兵庫-'+n,outcome,provider,checked_on});
 const params=new URLSearchParams({area:'兵庫'});
-const ai=(checks, rows=prompts)=>({prompts:rows,saved:latestChecks(rows,checks),ready:checks!=null});
+const ai = (checks, rows=prompts) => regionalReview({prompts: rows, focus_topics: themes}, checks);
 const words=s=>s.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
 
 test('検索とAI引用の同じ8地域・80テーマを表示し、閲覧地域を引き継ぐ',()=>{
   assert.equal(areaPanel(undefined,params),'');
   assert.equal(areaPanel(report,params,ai([] ,[])),'');
-  assert.equal(priorityRegions(report).length,8);
+  assert.equal(searchObservations(report).groups.length,8);
   for (const area of places) {
     const input=new URLSearchParams({area});
     const search=areaPanel(report,input);
@@ -168,4 +168,27 @@ test('AIの要約と詳細は読込不能、記録なし、判定保留を別の
   assert.match(uncertain, /兵庫 10 1 引用未判定/);
   assert.match(uncertain, /判定保留 1問/);
   assert.doesNotMatch(uncertain, /引用なし 1テーマ/);
+});
+
+test('検索の欠測や別テーマの調査で、登録済みの質問と最新の引用を隠さない', () => {
+  const extra = {...prompts[0], id:'兵庫-11', region:'兵庫', topic:'その他の質問'};
+  const records = ai([check(0,'cited'), check(11,'cited')], [...prompts.filter(row => row.region === '兵庫'), extra]);
+  for (const data of [undefined, {...report, rows:null}, {...report, daily:[daily[0]]}]) {
+    const html = areaPanel(data, params, records);
+    assert.match(html, /兵庫県<\/strong><span>引用 1問/);
+    assert.match(html, /重点10テーマ/);
+    assert.match(html, /Geminiで引用/);
+    assert.doesNotMatch(html, /兵庫県の検索順位を見る|その他の質問/);
+  }
+  const changed = areaPanel({...report, daily:['兵庫 新テーマ']}, params, records);
+  assert.match(changed, /新テーマ[^]*質問未登録/);
+  assert.doesNotMatch(changed, /Geminiで引用/);
+  assert.match(areaPanel(undefined, params, regionalReview({prompts:[extra]}, [])), /登録1テーマ/);
+});
+
+test('優先語が重複していても要約・地域内訳と順位表の件数が一致する', () => {
+  const data = {...report, daily:[daily[0],daily[0]], related:[]};
+  const html = words(rankProgress({organic_check:data}).body);
+  assert.match(html, /優先1語/);
+  assert.equal(html.split(daily[0]).length - 1, 1);
 });

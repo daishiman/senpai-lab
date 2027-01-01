@@ -352,6 +352,10 @@ def check_referrers(browser, url):
             (url + '/preview/not-listed/', ''),
             ('https://example.org/blog/ai-intro?test=secret#address', 'https://example.org/blog/ai-intro'),
             ('https://example.org/user/private?test=secret', 'https://example.org'),
+            ('https://example.org/blog/private', 'https://example.org'),
+            ('https://example.org/blog/reset-secret?user=1', 'https://example.org'),
+            ('https://example.org/posts/writer-12345', 'https://example.org'),
+            ('https://example.org/blog/abcdefghijklmnopqrstuvwxyz', 'https://example.org'),
             ('https://example.org/news/123456789/', 'https://example.org'),
             ('https://note.com/writer/n/n123456789abc', 'https://note.com/writer/n/n123456789abc'),
             ('https://google.com/', 'https://google.com'),
@@ -417,7 +421,7 @@ def main():
             try:
                 check_all_pages(browser, url, args.dist)
                 check_referrers(browser, url)
-                print('参照元11条件で公開ページ、外部記事、ドメイン、未取得、非公開ページの除外を確認しました。', flush=True)
+                print('参照元15条件で公開ページ、外部記事、ドメイン、未取得、非公開ページの除外を確認しました。', flush=True)
                 for width in (1280, 375):
                     check_form_journey(browser, url, width)
                 print("Googleフォームへの直接・相談ページ経由のクリックと計測停止を確認しました。", flush=True)

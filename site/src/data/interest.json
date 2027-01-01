@@ -1,4 +1,9 @@
 {
+  "referrerPaths": {
+    "article": "^/(?:articles?|blog|news|posts|column|press)/[a-z][a-z0-9-]{0,62}/?$",
+    "exclude": "\\d{5}|[a-z0-9]{24}|(?:^|[-/])(?:admin|private|secret|internal|draft|preview|token|password|reset|account)(?:[-/]|$)",
+    "note": "^/[a-z0-9_]{1,32}/n/n[0-9a-f]{12}/?$"
+  },
   "links": {
     "header_contact": "ヘッダーの相談",
     "footer_contact": "フッターの相談",

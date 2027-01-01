@@ -24,7 +24,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
 
 <script>
   import { questionId } from '../lib/faq-anchor'
-  import { createInterestRecorder, safeInterestDestination } from '../lib/interest'
+  import { createInterestRecorder, safeInterestDestination, safeReferrer } from '../lib/interest'
   import interestCatalog from '../data/interest.json'
   import { contentViewportInsets } from '../lib/viewport'
 
@@ -152,23 +152,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
       for (const link of links) publicationObserver.observe(link)
     }
 
-    // 外部からは通常ドメインしか届かない。公開記事と判別できる場合だけパスも残す。
-    function previousPage() {
-      if (!document.referrer) return ''
-      try {
-        const url = new URL(document.referrer)
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return ''
-        if (url.origin === location.origin) {
-          return publicPaths.has(url.pathname) ? url.origin + url.pathname : ''
-        }
-        const article = /^\/(?:articles?|blog|news|posts|column|press)\/[a-z][a-z0-9-]{0,62}\/?$/.test(url.pathname)
-          && !/\d{5}|[a-z0-9]{24}/.test(url.pathname)
-        const note = url.hostname === 'note.com' && /^\/[a-z0-9_]{1,32}\/n\/n[0-9a-f]{12}\/?$/.test(url.pathname)
-        return article || note ? url.origin + url.pathname : url.origin
-      } catch {
-        return ''
-      }
-    }
+    let referrer = ''
 
     function update(next: 'allow' | 'deny') {
       preference = next
@@ -186,7 +170,7 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
       if (next !== 'allow') return
 
       started = true
-      const referrer = previousPage()
+      referrer = safeReferrer(document.referrer, location.origin, publicPaths)
       const source = new URLSearchParams(location.search).get('utm_source') ?? undefined
       const campaign = isPublicationChannel(source)
         ? { campaign_source: source, campaign_medium: 'social' }
@@ -270,9 +254,8 @@ const publicPaths = [...pages, ...articles.map(article => articlePath(article.sl
     function recordFormClick(link: HTMLAnchorElement) {
       if (link.dataset.contactChannel !== 'google-form') return
       // 相談フォームの計測には自社の公開ページだけを使う。
-      const previous = previousPage()
-      const referrer = previous.startsWith(location.origin + '/') ? previous : ''
-      gtag('event', interestCatalog.formClickEvent, { page_referrer: referrer })
+      const internal = referrer.startsWith(location.origin + '/') ? referrer : ''
+      gtag('event', interestCatalog.formClickEvent, { page_referrer: internal })
     }
 
     document.addEventListener('auxclick', event => {

@@ -112,7 +112,7 @@ test('弱い集計・未知区分・記録増加・タイムゾーン混在と�
   assert.match(result,/時間帯の実測とタイムゾーンの確認を待っています/);
   assert.match(result,/取得済みの集計行はありません/);
   assert.match(result,/残り1件を見る/);
-  assert.match(result,/上位100区分/);
+  assert.match(result,/上位11区分/);
   assert.match(result,/米国 \/ OTHER \/ &lt;img src=x&gt;/);
   assert.doesNotMatch(result,/<script>|<img src=x>/);
   assert.match(result,/不明/);
