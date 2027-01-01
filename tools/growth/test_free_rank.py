@@ -307,12 +307,19 @@ class BrightDataTest(unittest.TestCase):
         self.assertFalse(rank.due_rechecks(edited,at))
         contradictory=json.loads(self.path.read_text())['current']
         contradictory['issues'].append(dict(contradictory['issues'][0],billing_signal='billed_true'))
-        for order in (1,-1):
-            opposite=json.loads(json.dumps(contradictory))
-            opposite['issues']=opposite['issues'][::order]
-            self.assertFalse(rank.due_rechecks(opposite,at))
-            rank.notes.restore(opposite,{})
-            self.assertFalse(rank.due_rechecks(opposite,at))
+        for cause in ('empty','interrupted'):
+            contradictory['issues'][1]['cause']=cause
+            for order in (1,-1):
+                opposite=json.loads(json.dumps(contradictory))
+                opposite['issues']=opposite['issues'][::order]
+                self.assertFalse(rank.due_rechecks(opposite,at))
+                rank.notes.restore(opposite,{})
+                self.assertFalse(rank.due_rechecks(opposite,at))
+        for stamp in ('2027-01-01T03:30:00.750000+00:00','2027-01-01T00:01:12','2027-01-01Tbad'):
+            state['issues'][0]['retry_after']=stamp
+            self.assertFalse(rank.due_rechecks(state,at.replace(hour=12, minute=30, microsecond=749999)))
+        state['issues'][0]['retry_after']='2027-01-01T03:30:00.750000+00:00'
+        self.assertEqual(len(rank.due_rechecks(state,at.replace(hour=12, minute=30))),1)
         self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),fetch=self.send))
         result=rank.summary(self.history)
         self.assertEqual(self.sent[-1],self.sent[0])

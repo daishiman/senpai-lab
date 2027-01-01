@@ -229,10 +229,11 @@ def distinct_issues(current):
     known = {}
     for item in current.get('issues', []):
         pair = item['term'], item['city']
-        if pair not in known or known[pair]['cause'] == 'interrupted':
+        previous = known.get(pair)
+        if previous is None or (previous['cause'] == 'interrupted' and 'billing_signal' not in previous):
             known[pair] = item
-        elif item != known[pair] and item.get('cause') != 'interrupted':
-            known[pair] = dict(known[pair],billing_signal='conflict')
+        elif item != previous and (item['cause'] != 'interrupted' or 'billing_signal' in item):
+            known[pair] = dict(previous,billing_signal='conflict')
     return list(known.values())
 
 

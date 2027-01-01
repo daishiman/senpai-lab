@@ -206,7 +206,15 @@ def due_rechecks(current, local):
                 and current.get('can_resume', True) is True)
     if not (complete or (current.get('rechecking') and ready_to_resume(current, local.date()))):
         return []
-    return [item for item in notes.queued(current) if item['retry_after'] <= local.isoformat()]
+    due = []
+    for item in notes.queued(current):
+        try:
+            earliest = datetime.fromisoformat(item['retry_after'])
+        except ValueError:
+            continue
+        if earliest.tzinfo is not None and earliest <= local and earliest.astimezone(JAPAN).date() == local.date():
+            due.append(item)
+    return due
 
 
 def collect(path, day, state, key, zone, fetch, *, extend=False, wait=sleep, rechecks=()):
