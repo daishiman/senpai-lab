@@ -124,6 +124,10 @@ class RegionalTest(unittest.TestCase):
         with TemporaryDirectory() as folder, patch.object(reg,'observations',return_value=rows):
             terms, report=reg.regional_report(Path(folder),'https://example.com',{'end':'2026-12-27','missing':[]})
         self.assertEqual(report['comparison']['questions'],1)
+        focus = {row['region'] + ' ' + row['topic'] for row in report['prompts']
+                 if row['topic'] in report['focus_topics']}
+        self.assertEqual(focus, set(reg.free_rank.focus_terms({})))
+        self.assertGreater(len(report['prompts']), len(focus))
         self.assertEqual(report['other'][0]['region'],'兵庫')
         selected=report['prompts'][0]['results']
         self.assertEqual(selected['grok-web']['cited_path'],'/services/')
