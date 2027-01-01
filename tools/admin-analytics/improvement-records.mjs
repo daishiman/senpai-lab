@@ -3,7 +3,7 @@
 import { badge, escape, tableFrame } from './charts.mjs';
 
 const REPOSITORY = 'https://github.com/daishiman/senpai-lab';
-const VISIBLE = 10;
+const PAGE_SIZE = 10;
 const SHA = /^[0-9a-f]{40}$/;
 const RUN_URL = /^https:\/\/github\.com\/daishiman\/senpai-lab\/actions\/runs\/\d+$/;
 const PAGE = /^\/(?:[\w.-]+(?:\/[\w.-]+)*\/?)?$/;
@@ -149,7 +149,7 @@ function changeCard(change, history, deployments, runs) {
 function laterRuns(history, runs) {
   const known = new Set(history.changes.map(change => change.sha));
   const recorded = history.release ? time(history.release.recorded_at) : -Infinity;
-  const rows = [...runs.values()].filter(run => !known.has(run.commit_sha) && run.commit_sha !== history.release?.sha && !(time(run.checked_at) <= recorded)).slice(0, VISIBLE);
+  const rows = [...runs.values()].filter(run => !known.has(run.commit_sha) && run.commit_sha !== history.release?.sha && !(time(run.checked_at) <= recorded)).slice(0, PAGE_SIZE);
   if (!rows.length) return '';
   return `<h3>変更内容をまだ記録していない配信</h3><ul class="timeline">${rows.map(run => {
     const result = runResult(run);
@@ -163,7 +163,17 @@ const NOTICES = {
   pending: '次の本番配信が成功すると、対応した変更の内容を記録します。',
 };
 
-export function renderImprovementRecords(data) {
+function historyNavigation(page, pages) {
+  if (pages <= 1) return '';
+  const link = (target, label) => `<a href="/admin/analytics/?view=improvements&amp;page=${target}#change-history">${label}</a>`;
+  return `<nav class="contact-pagination" aria-label="変更履歴のページ送り">
+    ${page > 1 ? link(page - 1, '新しい変更へ') : ''}
+    <span>${page} / ${pages}</span>
+    ${page < pages ? link(page + 1, '以前の変更へ') : ''}
+  </nav>`;
+}
+
+export function renderImprovementRecords(data, requestedPage = null) {
   const history = object(data?.history) ? data.history : { changes: [] };
   const deployments = object(data?.deployments) ? data.deployments : { status: 'unavailable', runs: [] };
   const runs = runsByCommit(list(deployments.runs));
@@ -172,13 +182,20 @@ export function renderImprovementRecords(data) {
     return `${open}<p class="notice" role="status">${NOTICES[data?.status] ?? NOTICES.not_configured}</p>${laterRuns(history, runs)}</section>`;
   }
   const { release, changes } = history;
-  const cards = changes.map(change => changeCard(change, history, deployments, runs));
+  // 折りたたんだ記事もHTML生成時にCPUを使うため、描画する前に対象を絞る。
+  const pages = Math.ceil(changes.length / PAGE_SIZE);
+  const requested = Number(requestedPage);
+  const page = Number.isInteger(requested) && requested >= 1 && requested <= pages ? requested : 1;
+  const start = (page - 1) * PAGE_SIZE;
+  const cards = changes.slice(start, start + PAGE_SIZE).map(change => changeCard(change, history, deployments, runs));
+  const navigation = historyNavigation(page, pages);
   return `${open}<p class="muted">手動・AIで実装し、mainへ統合した変更です。内容はコミットの記載とGitの差分をそのまま使い、記載のない目的・検証・公開日時は補いません。mainへ未統合のPRは含みません。</p>
     <p>配信に成功した版 ${commitLink(release.sha)}・記録 ${escape(dateTime(release.recorded_at))}・変更 ${number(changes.length)}件${history.truncated ? '（これより古い変更はGitの履歴にあります）' : ''}</p>
     ${history.invalid ? `<p class="notice" role="status">形式を確認できない記録 ${number(history.invalid)}件は表示していません。</p>` : ''}
     ${deployments.status !== 'ready' ? '<p class="notice" role="status">配信の実行結果を読み込めません。変更内容だけを表示しています。</p>' : ''}
     ${laterRuns(history, runs)}
-    ${cards.length ? cards.slice(0, VISIBLE).join('') : '<p class="muted">表示できる変更の記録はありません。</p>'}
-    ${cards.length > VISIBLE ? `<details class="more"><summary>以前の変更 ${number(cards.length - VISIBLE)}件</summary>${cards.slice(VISIBLE).join('')}</details>` : ''}
+    ${navigation}
+    ${cards.length ? cards.join('') : '<p class="muted">表示できる変更の記録はありません。</p>'}
+    ${navigation}
     <p class="muted">「本番の版に含まれる」は、Gitの履歴で配信成功版の祖先と確認できたことを示します。後の変更で内容が更新されている場合があります。共通部品やデータの変更は、影響するページを推定せずファイル名で示します。</p></section>`;
 }
