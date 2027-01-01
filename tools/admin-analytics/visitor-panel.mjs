@@ -72,7 +72,7 @@ function referralTable(record, length, catalog) {
     pageLabel(path, catalog), number(views),
   ]);
   return `<div class="visitor-group"><h3>${title}</h3>
-    <p class="muted">外部からの流入とサイト内の移動を集計。ページが分からない場合はドメインか「参照元不明」を表示します。</p>
+    <p class="muted">外部サイトは取得できた記事かドメインを表示します。参照元が届かない場合は「参照元不明」と表示します。</p>
     ${coverage(record, length)}
     ${record ? moreTable(['参照元','開いたページ','閲覧回数'], entries, title, record.row_count, {text:[1], stacked:true}) : '<p class="muted">この期間の参照元データはまだありません。</p>'}</div>`;
 }

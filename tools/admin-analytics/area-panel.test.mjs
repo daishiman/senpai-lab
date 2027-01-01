@@ -67,7 +67,8 @@ test('両地点と再取得で重複した掲載を1語と数え、未確認・�
   assert.equal(label(render([])), '未確認');
   assert.equal(label(render([], [{day,term:terms[0],city:'明石'}])), '判定保留');
   assert.equal(label(render(rows)), '掲載 0語');
-  assert.equal(label(render(rows.slice(0,14))), '掲載 0語 <small>一部未判定</small>');
+  assert.equal(label(render(rows.slice(0,14))), '判定中');
+  assert.equal(label(render(rows.slice(0,-1), [{day,term:terms[9],city:cities[1]}])), '判定中');
   rows[0].position=3;
   rows[1].position=2;
   const html=render([...rows.slice(0,14), rows[0]]);
@@ -90,6 +91,8 @@ test('引用を未記録・判定保留・確認後の0問に分ける',()=>{
   const label = checks => areaPanel(report,params,ai(checks)).match(/兵庫県<\/strong><span>(.*?)<\/span>/)[1];
   assert.equal(label([]),'未記録');
   assert.equal(label([check(0,'unclear')]),'判定保留');
+  assert.equal(label([check(0,'linked')]),'判定中');
+  assert.equal(label([check(0,'named'),check(1,'unclear')]),'判定中');
   assert.equal(label(themes.map((_,i)=>check(i,'linked'))),'引用 0問');
   assert.equal(label(null),'読込不可');
 });

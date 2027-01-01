@@ -204,7 +204,7 @@ export function regionalAnswers(report, params, review) {
   const previous = !other?.length ? '' : fold('言い回しが異なる過去の質問', other.map(row =>
     `<h4>${escape(row.region)}　${escape(row.question)}</h4><ul>${showChecks(row.results)}</ul>`).join(''));
   return block('ai-regions',`${places[0]}を最優先に${county}と重点${cities.length}市のAI引用を比較`, `
-    <p>Googleの生成AI面はページ単位の実績です。質問ごとの引用は手動で確認した結果を記録します。</p>
+    <p>以下は登録した全質問の集計です。手動の引用数はAIごとの回答単位で数えます。</p>
     <p>地域だけを替えた${topics.size}通りの質問を、媒体別に比べられます。地域は質問文に含まれる地名です。</p>
     ${params.get('saved') === 'yes' && picked && Object.keys(saved.get(picked.id)).length ? '<p role="status">確認結果を保存しました。</p>' : ''}
     ${checking}

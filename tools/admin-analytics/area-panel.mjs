@@ -47,8 +47,10 @@ function areaCount(group, ai) {
     if (ai && !group.registered) return '質問未登録';
     return ai ? '未記録' : '未確認';
   }
-  const result = ai ? `引用 ${group.cited}問` : `掲載 ${group.listed}語`;
+  const hits = ai ? group.cited : group.listed;
   const partial = ai ? known < topics.length : pending + missing > 0;
+  if (partial && !hits) return '判定中';
+  const result = ai ? `引用 ${hits}問` : `掲載 ${hits}語`;
   return partial ? result + ' <small>一部未判定</small>' : result;
 }
 
@@ -64,7 +66,8 @@ export function areaPanel(report, params, ai=null, searchGroups) {
   });
   const {name, area, topics, pending, missing, registered, known, last} = active;
   const title=ai?'AI回答での公式サイトの引用':'自社サイトのGoogle検索順位';
-  const note=ai ? '自社サイトが引用された質問数。複数のAIが引用しても1問です（手動記録）。'
+  const selection = ai && !active.hasSearch && !ai.focus ? '登録' : '重点';
+  const note=ai ? selection+'質問での自社サイトの引用数（手動記録）。複数のAIが同じ質問で引用しても1問です。'
     : escape(report.day)+'　明石・東京の検索結果に自社サイトが載った語数。両方に出ても1語です。';
   const statuses = ai ? [
     !ai.ready && '手動記録を読み込めません。',
@@ -91,7 +94,7 @@ export function areaPanel(report, params, ai=null, searchGroups) {
     <nav aria-label="重点地域を選択">${labels.join('')}</nav>
     <div class="area-spot"><strong>${name}</strong>${otherLink}</div>
     ${summary ? `<p>${ai ? '' : '検索地点別　'}${summary}</p>` : ''}
-    <details class="area-topics"${params.has('area')?' open':''}><summary>${name}の${ai && !active.hasSearch && !ai.focus ? '登録' : '重点'}${topics.length}テーマを確認</summary>
+    <details class="area-topics"${params.has('area')?' open':''}><summary>${name}の${selection}${topics.length}テーマを確認</summary>
       <table aria-label="${name}の${title}"><thead><tr><th scope="col">テーマ</th>${headings.map(t=>'<th scope="col">'+escape(t)+'</th>').join('')}</tr></thead>
       <tbody>${lines.join('')}</tbody></table>
       ${ai ? '<p class="muted">質問とAIごとの最新の手動記録を使います。リンクのみ・社名のみの回答は引用に数えません。</p>' : ''}
