@@ -1,6 +1,7 @@
 """Bright Dataの公開形式を模した応答のみで、順位・送信先・課金防止を検証する。"""
 from datetime import date, datetime, timedelta
 import json
+from collections import Counter
 from pathlib import Path
 import subprocess
 import sys
@@ -182,6 +183,221 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual(rank.notes.notification({'x-brd-err-code':'verifying',
                                                  'x-brd-error-code':'invalid_x_resolve_links'})['provider_code'],
                          'invalid_x_resolve_links')
+
+    def test_only_proven_free_transient_responses_are_rechecked_at_a_later_slot(self):
+        from urllib.error import HTTPError
+        # 残高反映は遅れ、課金済みも毎回同じ残高に見える。
+        def provider(route,key,body=None):
+            if route == rank.CREDITS:
+                return account()
+            answer = self.send(route,key,body)
+            if route != rank.SEARCH:
+                return answer
+            n = len(self.sent)
+            if n == 1:
+                return rank.notes.decode(b'',200,{'X-Brd-Debug':'key='+KEY+'; billed=false; ip=secret'})
+            if n == 3:
+                return rank.notes.decode(b'Not JSON',200,{'X-Brd-Error':KEY})
+            if n == 5:
+                return rank.notes.decode(b'',200,{'X-Brd-Debug':'billed=true'})
+            if n == 7:
+                raise HTTPError('',429,'',{'X-Brd-Err-Code':'failed_query_rejected'},None)
+            if n == 9:
+                raise TimeoutError()
+            if n == 166:
+                return rank.notes.decode(b'',200,{'X-Brd-Debug':'billed=false'})
+            return answer
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW.replace(hour=12,minute=20)
+            first=self.daily(fetch=provider)
+        self.assertEqual((first['used'],first['checked'],first['unconfirmed'],first['left']),(164,159,5,4838))
+        self.assertIn('一時障害2件',first['health']['next'])
+        self.assertEqual(len([i for i in first['issues'] if '予備回' in i['action']]),2)
+        self.assertIn('課金対象',first['issues'][2]['detail'])
+        self.assertIn('非課金を確認できない',first['issues'][1]['action'])
+        def retry(hour,minute=30):
+            return rank.resume_if_due(self.history,self.private,rank.ORIGIN,
+                                      NOW.replace(hour=hour,minute=minute),fetch=provider,wait=lambda _:None)
+        self.assertFalse(retry(12))
+        self.assertTrue(retry(15))
+        report=rank.summary(self.history)
+        self.assertEqual((report['used'],report['checked'],report['unconfirmed'],report['rechecks']),(166,160,4,2))
+        self.assertEqual(self.sent[-2:],[self.sent[0],self.sent[6]])
+        self.assertEqual((len(set(self.sent)),len(report['recovered'])), (164,1))
+        self.assertEqual(report['health']['days'][0]['held'],4)
+        self.assertEqual(report['health']['days'][0]['sent'],160)
+        self.assertIn('再確認',report['recovered'][0]['timing'])
+        self.assertIn('再確認も保留',next(i for i in report['issues'] if i['seq']==7)['action'])
+        self.assertNotIn(KEY,self.path.read_text())
+        self.assertNotIn('ip=secret',self.path.read_text())
+        self.assertFalse(retry(15))
+        self.assertFalse(retry(21))
+        self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(day=2,hour=13),fetch=provider))
+        self.assertEqual(len(self.sent),166)
+
+    def test_interrupted_rechecks_resume_only_unreserved_originals(self):
+        def reject(route,key,body=None):
+            answer=self.send(route,key,body)
+            if route==rank.SEARCH and len(self.sent) in (2,11,16):
+                return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
+            return answer
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            self.daily(fetch=reject)
+        state=json.loads(self.path.read_text())
+        # 重複した保留ログがあっても、再送の予約は各検索条件につき一度だけ。
+        state['current']['issues'].append(dict(state['current']['issues'][0]))
+        self.path.write_text(json.dumps(state))
+        def crash(route,key,body=None):
+            result=self.send(route,key,body)
+            if route==rank.SEARCH:raise KeyboardInterrupt
+            return result
+        def reserve(hour,fetch):
+            return rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=hour),fetch=fetch,wait=lambda _:None)
+        with self.assertRaises(KeyboardInterrupt):
+            reserve(13,crash)
+        self.assertFalse(reserve(13,self.send))
+        self.assertTrue(reserve(16,self.send))
+        self.assertFalse(reserve(19,self.send))
+        report=rank.summary(self.history)
+        self.assertEqual(self.sent[164:],[self.sent[1],self.sent[10],self.sent[15]])
+        self.assertEqual((report['used'],report['checked'],report['unconfirmed']),(167,163,1))
+        self.assertEqual(report['checked']+report['unconfirmed'],len(set(self.sent)))
+
+    def test_at_most_two_hundred_requests_including_deferred_queries(self):
+        def shortage(route,key,body=None):
+            answer=self.send(route,key,body)
+            if route == rank.SEARCH and len(self.sent) <= 164 and len(self.sent)%4==0:
+                return rank.notes.decode(b'?',200,{'x-brd-debug':'billed=false'})
+            return answer
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            data=self.daily(fetch=shortage)
+        self.assertEqual((data['used'],data['unconfirmed']),(164,41))
+        for hour in (13,16,19,22):
+            self.assertEqual(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=hour),
+                                                fetch=self.send,wait=lambda _: None),hour==13)
+        report=rank.summary(self.history)
+        self.assertEqual((report['used'],report['checked'],report['unconfirmed'],report['rechecks']),(200,159,5,36))
+        self.assertNotIn('予備回で',report['health']['next'])
+        self.assertEqual(len(set(self.sent)),164)
+        self.assertEqual(max(Counter(self.sent).values()),2)
+
+    def test_rechecks_require_consistent_records_and_fifteen_full_minutes(self):
+        def interrupt(route,key,body=None):
+            answer=self.send(route,key,body)
+            if route==rank.SEARCH and len(self.sent)==1:
+                return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
+            if route==rank.SEARCH and len(self.sent)==164:
+                raise KeyboardInterrupt()
+            return answer
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW.replace(microsecond=750000)
+            with self.assertRaises(KeyboardInterrupt):
+                self.daily(fetch=interrupt)
+        raw=json.loads(self.path.read_text())
+        state=raw['current']
+        self.assertEqual(state['used'],state['quota'])
+        at=NOW.replace(hour=7,minute=15,microsecond=750000)
+        self.assertFalse(rank.due_rechecks(state,at.replace(microsecond=749999)))
+        self.assertEqual(len(rank.due_rechecks(state,at)),1)
+        edited=json.loads(self.path.read_text())['current']
+        edited['sent'][0][0]='想定外'
+        edited['issues'][0]['term']='想定外'
+        self.assertFalse(rank.due_rechecks(edited,at))
+        contradictory=json.loads(self.path.read_text())['current']
+        contradictory['issues'].append(dict(contradictory['issues'][0],billing_signal='billed_true'))
+        for order in (1,-1):
+            opposite=json.loads(json.dumps(contradictory))
+            opposite['issues']=opposite['issues'][::order]
+            self.assertFalse(rank.due_rechecks(opposite,at))
+            rank.notes.restore(opposite,{})
+            self.assertFalse(rank.due_rechecks(opposite,at))
+        self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),fetch=self.send))
+        result=rank.summary(self.history)
+        self.assertEqual(self.sent[-1],self.sent[0])
+        self.assertEqual((len(self.sent),result['checked'],result['unconfirmed']),(165,163,1))
+        self.assertEqual(result['issues'][0]['seq'],164)
+
+    def test_resume_with_less_capacity_keeps_the_initial_quota_and_sent_count(self):
+        def fail(route,key,body=None):
+            answer = self.send(route,key,body)
+            if route==rank.SEARCH:
+                return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
+            return answer
+        self.daily(fetch=fail)
+        def tight(route,key,body=None):
+            if route==rank.CREDITS:return account(4900)
+            return self.send(route,key,body)
+        self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),fetch=tight))
+        report=rank.summary(self.history)
+        self.assertEqual((report['status'],report['quota'],report['used'],report['rechecks']),('limit',164,160,0))
+        self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=16),fetch=tight))
+        self.assertEqual(len(self.sent),len(set(self.sent)))
+
+    def test_recheck_cannot_cross_the_payment_or_daily_limit(self):
+        def fail(route,key,body=None):
+            answer = self.send(route,key,body)
+            if route==rank.SEARCH and len(self.sent)==1:
+                return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
+            return answer
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            self.daily(fetch=fail)
+        original=self.path.read_bytes()
+        for route,data in [(rank.CREDITS,account(8)), (rank.BILLING,{})]:
+            self.path.write_bytes(original)
+            def restricted(url,key,body=None):
+                return data if route==url else self.send(url,key,body)
+            ran=rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),fetch=restricted)
+            self.assertEqual(ran,route==rank.CREDITS)
+            self.assertEqual(len(self.sent),164)
+            self.assertIn(rank.summary(self.history)['status'],('blocked','limit'))
+        self.path.write_bytes(original)
+        at=NOW.replace(hour=12,minute=30)
+        self.assertEqual(rank.due_rechecks(json.loads(original)['current'],at.replace(hour=7,minute=14)),[])
+        self.assertEqual(len(rank.due_rechecks(json.loads(original)['current'],at.replace(hour=7,minute=15))),1)
+        self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,at.replace(day=2),fetch=self.send))
+
+    def test_conflicting_and_non_individual_charges_never_qualify(self):
+        for values in ['true','false; billed=true','false, billed=true', 'false; billed=none','0','',KEY]:
+            with self.subTest(values=values):
+                flags=rank.notes.notification({'X-Brd-Debug':'billed='+values, 'X-Brd-Err-Code':'verifying'})
+                self.assertFalse(rank.notes.non_billable(flags))
+                self.assertNotIn(KEY,str(flags))
+        for field in ('code=1, billed=true','billed=false; billed=xyz', 'billed=true; billed=false'):
+            flags = rank.notes.notification({'X-Brd-Debug':field,'X-Brd-Err-Code':'verifying'})
+            self.assertFalse(rank.notes.non_billable(flags))
+        self.assertFalse(rank.notes.non_billable(rank.notes.notification({'X-Brd-Debug':'billed=false',
+                                                                        'X-Brd-Err-Code':'sr_rate_limit'})))
+        for headers in ({'X-Brd-Error':'verifying: '+KEY}, {'X-Brd-Err-Code':'unknown'},
+                        {'Proxy-Status':'edge; error=timeout; details="verifying"'}):
+            self.assertFalse(rank.notes.non_billable(rank.notes.notification(headers)))
+        for cause in ('throttle','format','http','network','interrupted','missing'):
+            self.assertFalse(rank.notes.eligible(dict(cause=cause,billing_signal='billed_false')))
+
+    def test_recheck_reserves_before_send_and_never_repeats_after_a_crash(self):
+        def initial(route,key,body=None):
+            answer=self.send(route,key,body)
+            if route==rank.SEARCH and len(self.sent)==1:
+                return rank.notes.decode(b'',200,{'X-Brd-Debug':'billed=false'})
+            return answer
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            self.daily(fetch=initial)
+        def crash(route,key,body=None):
+            answer=self.send(route,key,body)
+            if route==rank.SEARCH:
+                raise KeyboardInterrupt
+            return answer
+        later=NOW.replace(hour=13)
+        with self.assertRaises(KeyboardInterrupt):
+            rank.resume_if_due(self.history,self.private,rank.ORIGIN,later,fetch=crash)
+        self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,later.replace(hour=16),fetch=self.send))
+        data=rank.summary(self.history)
+        self.assertEqual((data['rechecks'],data['unconfirmed'],data['used']),(1,1,165))
+        self.assertEqual(len(self.sent),165)
+        self.assertEqual(len(json.loads(self.path.read_text())['current']['issues']),1)
 
     def test_query_rejections_allow_other_conditions_after_waiting(self):
         from urllib.error import HTTPError

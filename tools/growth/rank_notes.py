@@ -54,7 +54,7 @@ SERP_CODES = {
     'failed_query_rejected': 'upstream', 'repeat_query_rejected': 'upstream',
     'unexpected_q': 'changed', 'verifying': 'upstream', 'invalid_x_resolve_links': 'upstream',
 }
-# 語単位の拒否だけなら待って別の条件に進む。同じ検索は再送しない。
+# 個別の拒否は、取得元が非課金と確定できる場合だけ後で別枠で確認する。
 QUERY_CODES = {'failed_query_rejected','repeat_query_rejected','unexpected_q','verifying'}
 RATE_CODES.update(code for code, cause in SERP_CODES.items() if cause == 'throttle')
 
@@ -70,6 +70,8 @@ def notification(headers):
     # Bright Dataの現行・旧形式とProxy-Status。通常の中継報告は障害に含めない。
     codes = []
     sources = set()
+    billing = []
+    explicit_codes = []
     for name, value in (headers or {}).items():
         if not isinstance(value, str) or not value.strip():
             continue
@@ -77,6 +79,15 @@ def notification(headers):
         if key in ('x-brd-err-code', 'x-brd-error-code'):
             sources.add('code')
             codes.append(value.strip().lower())
+            explicit_codes.append(codes[-1])
+        elif key == 'x-brd-debug':
+            # 応答ヘッダーから課金フラグだけを抽出。IDや経路情報を保存しない。
+            for field in re.split('[;,]', value.lower()):
+                label, _, amount = field.partition('=')
+                if label.strip() == 'billed':
+                    billing.append(amount.strip())
+                elif re.search(r'\bbilled\s*=', field):
+                    billing.append('unknown')
         elif key == 'proxy-status':
             details = re.findall(r';\s*details\s*=\s*"([a-z0-9_]+)(?=:|")', value.lower())
             if details or re.search(r';\s*error\s*=', value, re.I):
@@ -97,6 +108,16 @@ def notification(headers):
                 break
             if code.startswith(('client_', 'policy_')) or (code in SERP_CODES and code not in QUERY_CODES):
                 facts['provider_code'] = code
+    # 相反する通知や不明な値は非課金とみなさない。説明文だけでは判定しない。
+    # https://docs.brightdata.com/products/serp-api/debugging
+    if billing:
+        if all(v == 'false' for v in billing) and all(c in QUERY_CODES for c in explicit_codes):
+            facts['billing_signal'] = 'billed_false'
+        elif 'true' in billing:
+            facts['billing_signal'] = 'billed_true'
+    elif (explicit_codes and len(set(explicit_codes)) == 1 and explicit_codes[0] in QUERY_CODES
+          and facts.get('provider_code') == explicit_codes[0]):
+        facts['billing_signal'] = 'serp_error'
     return facts
 
 
@@ -143,8 +164,43 @@ def decode(raw, status, headers):
     return obj
 
 
-def add(current, term, city, issue):
-    note = dict(term=term, city=city, cause=issue.cause, seq=current['used'])
+def non_billable(facts):
+    return (facts.get('billing_signal') == 'billed_false' or
+            (facts.get('billing_signal') == 'serp_error' and facts.get('provider_code') in QUERY_CODES))
+
+
+def eligible(item):
+    if item.get('recheck') or not non_billable(item):
+        return False
+    code = item.get('provider_code')
+    if code in QUERY_CODES:
+        return item.get('cause') == SERP_CODES[code]
+    return item.get('cause') in ('empty','non_json') and item.get('http') == 200
+
+
+def queued(current):
+    # 初回の予約番号・語・地点が一致するものだけ。旧形式の予約が残っていても重複させない。
+    if current.get('daily_max') is not None and current['used'] >= current['daily_max']:
+        return []
+    done = {item.get('original') for item in current.get('repairs', [])}
+    pairs = {(item.get('term'),item.get('city')) for item in current.get('repairs', [])}
+    sent = current.get('sent', [])
+    result = []
+    for item in distinct_issues(current):
+        index = item['seq']
+        pair = item['term'], item['city']
+        if (type(index) is int and pair not in pairs and index not in done and 0 < index <= len(sent)
+                and tuple(sent[index-1]) == pair
+                and eligible(item) and isinstance(item.get('retry_after'),str)
+                and item['retry_after'].startswith(current.get('day','')+'T')):
+            result.append(item)
+            pairs.add(pair)
+            done.add(index)
+    return result
+
+
+def evidence(issue):
+    note = {}
     for key in ('http', 'bytes'):
         if type(issue.facts.get(key)) is int:
             note[key] = issue.facts[key]
@@ -155,20 +211,38 @@ def add(current, term, city, issue):
     code = issue.facts.get('provider_code')
     if allowed_code(code):
         note['provider_code'] = code
+    billing = issue.facts.get('billing_signal')
+    if billing in ('billed_true','billed_false','serp_error'):
+        note['billing_signal'] = billing
+    return note
+
+
+def add(current, term, city, issue):
+    note = dict(term=term, city=city, cause=issue.cause, seq=current['used'], **evidence(issue))
     current.setdefault('issues',[]).append(note)
     current['unconfirmed'] = current.get('unconfirmed',0)+1
+    return note
+
+
+def distinct_issues(current):
+    # 同じ障害で記録が食い違うときは、どちらの課金判定も再送の根拠にしない。
+    known = {}
+    for item in current.get('issues', []):
+        pair = item['term'], item['city']
+        if pair not in known or known[pair]['cause'] == 'interrupted':
+            known[pair] = item
+        elif item != known[pair] and item.get('cause') != 'interrupted':
+            known[pair] = dict(known[pair],billing_signal='conflict')
+    return list(known.values())
 
 
 def restore(current, locations, evidence=None):
     # 古い送信記録・途中終了も、その日に成功した条件との差だけを保留として復元する。
     # sent は初回だけ、seq は再確認も含む通し番号。番号の照合だけでは補修後にずれる。
     # 実際の原因・再確認履歴を優先し、古い版が仮に付けた「中断」の重複だけを除く。
-    known = {}
-    for item in current.get('issues', []):
-        pair = item['term'], item['city']
-        if pair not in known or known[pair]['cause'] == 'interrupted':
-            known[pair] = item
-    current['issues'] = list(known.values())
+    current['issues'] = distinct_issues(current)
+    known = {(item['term'],item['city']) for item in current['issues']}
+
     repairs = {item['seq'] for item in current.get('repairs', [])}
     index = 0
     for term, city in current.get('sent', []):
@@ -180,7 +254,7 @@ def restore(current, locations, evidence=None):
         facts = (evidence or {}).get(index, {'cause':'legacy' if evidence is not None else 'interrupted'})
         item = dict(seq=index, term=term, city=city, **facts)
         current['issues'].append(item)
-        known[term, city] = item
+        known.add((term,city))
     current['unconfirmed'] = sum(i.get('recheck') != 'ok' for i in current.get('issues',[]))
 
 
@@ -202,6 +276,7 @@ def report(state):
         restore(today,state.get('locations',{}))
     if 'day' in today:
         events[today['day']] = today
+    pending = {x['seq'] for x in queued(today)} if today.get('status') == 'partial' else set()
     for day,item in sorted(events.items(),reverse=True):
         for x in item.get('issues',[]):
             code=x['cause']
@@ -232,12 +307,29 @@ def report(state):
             elif x.get('provider_flag') and code in ('empty', 'non_json'):
                 issue['reason'] = WHY['upstream'] + '（' + WHY[code] + '）'
                 issue['action'] = '取得元の障害番号と発生状況を確認'
+            if non_billable(x):
+                issue['detail'] += '・非課金を確認'
+            elif x.get('billing_signal') == 'conflict':
+                issue['detail'] += '・課金記録が不一致'
+            elif x.get('billing_signal') == 'billed_true':
+                issue['detail'] += '・課金対象'
+            if day == today.get('day') and not x.get('recheck'):
+                if x['seq'] in pending:
+                    issue['action'] = '予備回で残枠と課金設定を再確認し、一度だけ再送'
+                elif x.get('billing_signal') == 'billed_true':
+                    issue['action'] = '課金対象のため、次回の定期観測で確認'
+                elif x.get('retry_after') and eligible(x):
+                    issue['action'] = '本日の再送枠を終了。次回の定期観測で確認'
+                elif code in ('empty', 'non_json', 'network', 'timeout') and not non_billable(x):
+                    issue['action'] = '非課金を確認できないため、次回の定期観測で確認'
             outcome = x.get('recheck')
             if outcome == 'ok':
                 issue['action'] = '再確認で取得済み'
             elif outcome:
                 issue['action'] = '再確認も保留（' + WHY[outcome] + '）'
                 facts = x.get('evidence',{})
+                if non_billable(facts):
+                    issue['action'] += '・再確認も非課金'
                 if 'http' in facts:
                     issue['action'] += f" HTTP {facts['http']}"
                 if 'bytes' in facts:
@@ -246,6 +338,10 @@ def report(state):
                     issue['action'] += '・' + facts['provider_code']
                 elif facts.get('provider_flag'):
                     issue['action'] += '・エラー通知あり'
+            if type(x.get('retry_seq')) is int:
+                again = item.get('timings',{}).get(str(x['retry_seq']),{})
+                if re.fullmatch(r'\d\d:\d\d:\d\d', str(again.get('at',''))):
+                    timing.append(f"再確認 {again['at']}（{x['retry_seq']}回目）")
             if timing:
                 issue['timing'] = '・'.join(timing)
             issue['resolved'] = outcome == 'ok'
