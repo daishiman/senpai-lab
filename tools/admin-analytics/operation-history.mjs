@@ -1,3 +1,4 @@
+import { loadPagesHealth, renderPagesHealth } from './pages-health.mjs';
 import { escape, dataTable } from './charts.mjs';
 
 async function loadRuns(db, kind) {
@@ -27,8 +28,10 @@ async function loadHealth(db) {
 export async function loadOperationHistory(env) {
   const db = env.ANALYTICS_HISTORY_DB;
   if (!db?.prepare) return {status:'not_configured'};
-  const [deployment, monitor, health] = await Promise.all([loadRuns(db,'deployment'),loadRuns(db,'health'),loadHealth(db)]);
-  return {status:[deployment,monitor,health].every(value=>value.status==='unavailable')?'unavailable':'ready',deployment,monitor,health};
+  const [deployment, monitor, health, pages] = await Promise.all([
+    loadRuns(db,'deployment'), loadRuns(db,'health'), loadHealth(db), loadPagesHealth(db),
+  ]);
+  return {status:[deployment,monitor,health,pages].every(value=>value.status==='unavailable')?'unavailable':'ready',deployment,monitor,health,pages};
 }
 
 const statuses = {success:'成功',failure:'失敗',cancelled:'中止',skipped:'見送り'};
@@ -83,5 +86,5 @@ export function renderOperationHistory(value, { showAlert = true } = {}) {
   } else {
     detail = monitoringIssue(value) ? '' : `<p class="muted">${value.health?.status==='unavailable'?'Cloudflareの定期点検の詳細を読み込めません。':'Cloudflareの初回定期点検を待っています。'}</p>`;
   }
-  return `<section id="operation-history"><h2>配信と定期監視の記録</h2>${showAlert ? renderOperationAlert(value) : ''}${detail}<p class="muted">管理者ページの点検対象は未認証時のアクセス制限です。管理者本人のログインは公開時の確認対象です。</p><details class="more"><summary>配信の実行履歴（直近30件）</summary>${renderRuns(value.deployment,'deployment')}${link}</details><details class="more"><summary>定期監視の実行履歴（直近30件）</summary>${renderRuns(value.monitor,'health')}</details></section>`;
+  return `<section id="operation-history"><h2>配信と定期監視の記録</h2>${showAlert ? renderOperationAlert(value) : ''}${renderPagesHealth(value.pages)}${detail}<p class="muted">管理者ページの点検対象は未認証時のアクセス制限です。管理者本人のログインは公開時の確認対象です。</p><details class="more"><summary>配信の実行履歴（直近30件）</summary>${renderRuns(value.deployment,'deployment')}${link}</details><details class="more"><summary>定期監視の実行履歴（直近30件）</summary>${renderRuns(value.monitor,'health')}</details></section>`;
 }
