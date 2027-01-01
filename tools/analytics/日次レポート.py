@@ -24,9 +24,9 @@ from 週次レポート import (
 
 CATALOG = Path(__file__).resolve().parents[2] / "site/src/data/interest.json"
 sys.path.insert(0, str(CATALOG.parents[3] / 'tools/growth'))
-from knowledge import safe_destination
+from knowledge import public_paths, safe_destination
 from traffic_quality import QUALITY_REPORTS, assess_day, collect_traffic_quality
-from visitor_profile import collect_ga_profile
+from visitor_profile import GA_REPORTS, collect_ga_profile
 
 SCOPE = {
     "analytics": "https://www.googleapis.com/auth/analytics.readonly",
@@ -57,6 +57,41 @@ def google_token(source):
     return credentials.token
 
 
+def referral_source(value, hostname):
+    """参照元のガード。旧データの自社ドメインだけの値をトップページ扱いしない。"""
+    unknown = '(不明)'
+    if not value or re.search(r'[\s\\]', value):
+        return unknown
+    try:
+        ref = urlsplit(value)
+        host = ref.hostname or ''
+        if ref.scheme not in ('http', 'https') or ref.username is not None or ref.password is not None:
+            return unknown
+        if not re.fullmatch(r'(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}', host) or len(host) > 253:
+            return unknown
+        if host == hostname.lower():
+            return ref.path if ref.path in public_paths() else '(自社・ページ不明)'
+        # Analytics.astro と同じ範囲で、公開記事以外はドメインのみ。
+        article = (re.fullmatch(r'/(?:articles?|blog|news|posts|column|press)/[a-z][a-z0-9-]{0,62}/?', ref.path)
+                   and not re.search(r'\d{5}|[a-z0-9]{24}', ref.path))
+        note = host == 'note.com' and re.fullmatch(r'/[a-z0-9_]{1,32}/n/n[0-9a-f]{12}/?', ref.path)
+        return host + ref.path if article or note else host
+    except ValueError:
+        return unknown
+
+
+def page_routes(rows, hostname):
+    # URLの条件違いを除いてから集計。個別のURLは日報・履歴に渡さない。
+    totals = {}
+    for (referrer, path), (views,) in rows:
+        path = path.split('?', 1)[0].split('#', 1)[0]
+        if path not in public_paths():
+            continue
+        pair = (referral_source(referrer, hostname), path)
+        totals[pair] = totals.get(pair, 0) + views
+    return [(pair, (views,)) for pair, views in sorted(totals.items(), key=lambda row: -row[1])]
+
+
 def ga_daily(fetch, property_id, hostname, day, catalog):
     endpoint = f"https://analyticsdata.googleapis.com/v1beta/properties/{property_id}:runReport"
     site_filter = {"filter": {"fieldName": "hostName", "stringFilter": {"matchType": "EXACT", "value": hostname}}}
@@ -79,7 +114,7 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
                 }}}
                 event_filter = {"orGroup": {"expressions": [event_filter, article_filter]}}
             payload["dimensionFilter"] = {"andGroup": {"expressions": [site_filter, event_filter]}}
-        if dimensions in (["landingPage"], ["pagePath"], ["pagePath", "eventName"]):
+        if dimensions in (["landingPage"], ["pagePath"], ["pagePath", "eventName"], list(GA_REPORTS["referrals"])):
             response = ga_page_report(fetch, endpoint, payload)
         else:
             response = fetch(endpoint, payload)
@@ -95,7 +130,7 @@ def ga_daily(fetch, property_id, hostname, day, catalog):
             limited.append("/".join(dimensions))
         if timezone := meta.get("timeZone"):
             timezones.add(timezone)
-        return rows
+        return page_routes(rows, hostname) if dimensions == list(GA_REPORTS["referrals"]) else rows
 
     limited, timezones = [], set()
     tracked_events = [
@@ -218,7 +253,7 @@ def render(day, origin, data, catalog):
     profile_labels = {
         "countries": "国・地域", "regions": "都道府県・州", "cities": "市区町村",
         "browsers": "ブラウザ", "operating_systems": "OS", "channels": "流入チャネル", "sources": "流入元・経路",
-        "landings": "入口ページ",
+        "landings": "入口ページ", "referrals": "直前のページと閲覧先",
         "hours": "時間帯（GA4のタイムゾーン）", "region_landings": "地域と入口ページ",
         "channel_landings": "チャネルと入口ページ", "source_landings": "流入元・経路と入口ページ",
     }
@@ -232,6 +267,12 @@ def render(day, origin, data, catalog):
         if key == "hours":
             table(title, ("時間", "訪問開始イベント"), [
                 (safe_cell(keys[0]), int(counts[0])) for keys, counts in record["rows"]
+            ])
+            continue
+        if key == "referrals":
+            table(title, ("参照元", "開いたページ", "閲覧回数"), [
+                (safe_cell(source), safe_cell(target), int(counts[0]))
+                for (source, target), counts in record["rows"][:20]
             ])
             continue
         table(title, ("区分", "セッション", "エンゲージメントのあったセッション"), [

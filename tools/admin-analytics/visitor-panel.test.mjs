@@ -130,3 +130,16 @@ test('SNS案内は外部リンククリックを計測し、未取得をゼロ�
   assert.match(html,/33.3%/);
   assert.match(html,/0%/);
 });
+
+test('参照元と閲覧先を7日と28日で切り替え、閲覧回数と未取得を区別する', () => {
+  const profile = structuredClone(visitorFixture);
+  const detail = visitorDetails(profile, catalog);
+  assert.match(detail,/直前のページと閲覧先[^]*note.com[^]*サービス一覧[^]*閲覧回数[^]*6<[^]*\/contact\/[^]*参照元不明/);
+  const record = profile.periods['28'].ga.referrals;
+  record.rows = [{keys:['example.com/blog/ai','/services/'],views:13}];
+  const html = visitorDetails(profile, catalog, new URLSearchParams('audience_range=28'));
+  assert.match(html,/example.com\/blog\/ai[^]*13<\/td>/);
+  assert.doesNotMatch(html,/note\.com/);
+  delete profile.periods['7'].ga.referrals;
+  assert.match(visitorDetails(profile,catalog),/参照元データはまだありません/);
+});

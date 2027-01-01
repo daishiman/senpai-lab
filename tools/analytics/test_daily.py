@@ -151,11 +151,48 @@ class DailyReportTest(unittest.TestCase):
         self.assertEqual(values[columns.index('SNS案内の表示')], '10')
         self.assertEqual(ga_daily(fetch, '123', 'example.com', DAY, CATALOG)['form_referrals_status'], 'unavailable')
 
+    def test_page_routes_only_use_pageviews_and_clean_both_urls_before_storage(self):
+        def fetch(endpoint, payload):
+            if [d['name'] for d in payload['dimensions']] != ['pageReferrer','pagePath']:
+                return {}
+            self.assertEqual(payload['metrics'], [{'name':'eventCount'}])
+            self.assertEqual(payload['dimensionFilter']['andGroup']['expressions'][1]['filter']['inListFilter']['values'], ('page_view',))
+            return {'rows': [
+                {'dimensionValues':[{'value':previous},{'value':target}], 'metricValues':[{'value':str(views)}]}
+                for previous, target, views in [
+                    ('https://example.com/services/?secret=yes', '/contact/', 2),
+                    ('https://example.com/services/#private', '/contact/?email=private', 3),
+                    ('https://example.com', '/services/', 1),
+                    ('https://example.com/admin/', '/services/', 1),
+                    ('https://note.com/writer/n/n123456789abc?key=private', '/', 4),
+                    ('https://outside.example/blog/ai-intro?email=private#private', '/', 3),
+                    ('https://outside.example/account/private', '/', 2),
+                    ('https://google.com/', '/services/', 6),
+                    ('', '/', 1), ('(not set)', '/', 1), ('bad://example.com', '/', 1),
+                    ('https://user:private@outside.example/', '/', 1), ('https://[bad/', '/', 1),
+                    ('https://example.com/', '/admin/', 20),
+                ]]}
+        data = ga_daily(fetch, '123', 'example.com', DAY, CATALOG)
+        report = data['visitor_profile']['referrals']
+        self.assertEqual(report['status'], 'ok')
+        self.assertEqual(report['rows'][0], [['google.com','/services/'], [6.0]])
+        self.assertIn([['/services/', '/contact/'],[5]], report['rows'])
+        self.assertIn([['note.com/writer/n/n123456789abc', '/'], [4]], report['rows'])
+        self.assertIn([['outside.example/blog/ai-intro','/'], [3]], report['rows'])
+        self.assertIn([['outside.example','/'], [2]], report['rows'])
+        self.assertIn([['(不明)','/'], [5]], report['rows'])
+        self.assertIn([['(自社・ページ不明)','/services/'], [2]], report['rows'])
+        self.assertNotRegex(str(report), 'private|secret|/admin/|#|email=')
+        output = render(DAY, 'https://example.com', data, CATALOG)
+        self.assertIn('直前のページと閲覧先', output)
+        self.assertIn('| /services/ | /contact/ | 5 |', output)
+
     def test_analytics_uses_native_dimensions_and_counts(self):
         def fetch(endpoint, payload):
             dimensions = [column["name"] for column in payload["dimensions"]]
             samples = {
                 ("date",): [(["20261216"], [7, 6, 2]), (["20261217"], [20, 18, 4])],
+                ("pageReferrer", "pagePath"): [(["https://example.com/services/?utm_test=private","/contact/"], [3])],
                 ("deviceCategory",): [(["desktop"], [5, 3]), (["mobile"], [4, 4])],
                 ("newVsReturning",): [(["new"], [6, 5]), (["returning"], [3, 2])],
                 ("pagePath",): [(["/works/"], [10, 425.0])],

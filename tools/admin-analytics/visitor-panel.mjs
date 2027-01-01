@@ -57,8 +57,20 @@ export function visitorSummary(profile, catalog, { range = '7', detail = false }
     ${(days(period.ga.regions).ok ?? 0) < 7 || (period.ga.regions?.total ?? 0) < 20 ? '<p class="notice">集計を蓄積している段階です。取得済みの訪問は確認できます。施策の判断は十分な標本が揃ってから行います。</p>' : '<p class="muted">観測された上位区分です。日数・セッション数を確認し、検証する施策を選びます。</p>'}` : ''}</section>`;
 }
 
-function moreTable(columns, values, title, rowCount) {
-  return dataTable(columns, values.slice(0,10), {caption:title,empty:'取得済みの集計行はありません。'}) + (values.length > 10 ? '<details class="more"><summary>残り'+number(values.length-10)+'件を見る</summary>'+dataTable(columns,values.slice(10),{caption:title+'（続き）'})+'</details>' : '') + (rowCount > values.length ? '<p class="muted">上位100区分を表示しています。</p>' : '');
+function moreTable(columns, values, title, rowCount, options = {}) {
+  return dataTable(columns, values.slice(0,10), {...options,caption:title,empty:'取得済みの集計行はありません。'}) + (values.length > 10 ? '<details class="more"><summary>残り'+number(values.length-10)+'件を見る</summary>'+dataTable(columns,values.slice(10),{...options,caption:title+'（続き）'})+'</details>' : '') + (rowCount > values.length ? '<p class="muted">上位100区分を表示しています。</p>' : '');
+}
+
+function referralTable(record, length, catalog) {
+  const title = '直前のページと閲覧先';
+  const entries = rows(record).map(({keys:[previous, path], views}) => [
+    previous.startsWith('/') ? route(previous, catalog) : previous === '(不明)' ? '参照元不明' : previous,
+    route(path, catalog), number(views),
+  ]);
+  return `<div class="visitor-group"><h3>${title}</h3>
+    <p class="muted">外部からの流入とサイト内の移動を含みます。参照元が届かない場合は「参照元不明」、記事を特定できない場合はドメインだけを表示します。</p>
+    ${coverage(record, length)}
+    ${entries.length ? moreTable(['参照元','開いたページ','閲覧回数'], entries, title, record.row_count, {text:[1], stacked:true}) : '<p class="muted">この期間の参照元データはまだありません。</p>'}</div>`;
 }
 
 function gaTable(record, length, title, describe, { chart = false, column = '区分' } = {}) {
@@ -134,13 +146,14 @@ export function visitorDetails(profile, catalog, params = new URLSearchParams())
   const ga = period.ga;
   const search = period.search;
   const count = period.length;
-  const index = `<nav class="visitor-index" aria-label="訪問者属性の内訳"><strong>訪問者属性の内訳</strong><ul><li><a href="#visitor-timing">時間・曜日</a></li><li><a href="#visitor-region">地域・利用環境</a></li><li><a href="#visitor-source">流入元・入口ページ</a></li>${period.quality ? '<li><a href="#visitor-quality">ボット混入の点検</a></li>' : ''}<li><a href="#visitor-search">検索元・検索語</a></li><li><a href="#visitor-application">施策への活用</a></li></ul></nav>`;
+  const index = `<nav class="visitor-index" aria-label="訪問者属性の内訳"><strong>訪問者属性の内訳</strong><ul><li><a href="#visitor-timing">時間・曜日</a></li><li><a href="#visitor-region">地域・利用環境</a></li><li><a href="#visitor-source">参照元・入口ページ</a></li>${period.quality ? '<li><a href="#visitor-quality">ボット混入の点検</a></li>' : ''}<li><a href="#visitor-search">検索元・検索語</a></li><li><a href="#visitor-application">施策への活用</a></li></ul></nav>`;
   return control + visitorSummary(profile,catalog,{range,detail:true}) + index + timingPanel(period) +
     `<section id="visitor-region"><h2>地域と利用環境</h2><p class="muted">GA4が推定した地域と、同意済みの訪問セッションの集計です。</p>
       <div class="split">${gaTable(ga.regions,count,'都道府県・州',geographic,{chart:true})}${gaTable(ga.cities,count,'市区町村',geographic,{chart:true})}</div>
       <details class="more"><summary>国・地域別の内訳を見る</summary>${gaTable(ga.countries,count,'国・地域',geographic)}</details>
       <div class="split">${gaTable(ga.browsers,count,'ブラウザ',keys=>unknown(keys[0]))}${gaTable(ga.operating_systems,count,'OS',keys=>unknown(keys[0]))}</div></section>
-    <section id="visitor-source"><h2>流入元と関心を持たれたページ</h2><p class="muted">訪問と、GA4のエンゲージメントのあった訪問を表示します。地域・経路ごとの入口ページで反応を確かめ、記事や相談導線の見直しに活用します。</p>
+    <section id="visitor-source"><h2>流入元と関心を持たれたページ</h2><p class="muted">入口ページは訪問で最初に開いたページです。</p>
+      ${referralTable(ga.referrals, count, catalog)}
       <div class="split">${gaTable(ga.channels,count,'流入チャネル',channel,{chart:true})}${gaTable(ga.sources,count,'流入元・経路',source,{chart:true})}</div>
       ${gaTable(ga.landings,count,'入口ページ',keys=>route(keys[0],catalog))}
       ${gaTable(ga.region_landings,count,'地域別の入口ページ',keys=>`${geographic(keys.slice(0,2))} / ${route(keys[2],catalog)}`,{column:'地域 / ページ'})}
