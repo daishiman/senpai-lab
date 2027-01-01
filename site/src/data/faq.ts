@@ -96,7 +96,8 @@ const curatedFaqGroups = {
         points: [
           `${workflow.title}では、${workflow.guideDescription}`,
           `${adoption.title}では、${adoption.guideDescription}`,
-          '標準機能でできる自動化も対象です。開発が必要な部分が見つかったら、着手前に範囲と費用をご相談します。',
+          `既存のプラグインを設定して使う場合や、標準機能でできる自動化も${adoption.title}に含みます。自社専用のプラグインやスキルを新しく作る場合は${workflow.title}です。`,
+          '両方が必要な場合は、設定で済む部分と開発する部分に分けて、着手前に範囲と費用を確認します。',
         ],
         example: `同じ「日報を自動化したい」というご相談でも、今のフォームの通知設定で済むなら${adoption.title}です。上司の承認後に日報の作業人数を工事台帳に転記する機能を新たに開発するなら${workflow.title}です。`,
         sourceContext: '動画では、目的や課題を先に整理し、今あるツールを活用するか新しい仕組みを導入するかを考える進め方を紹介しています。日報は支援を選ぶときの例です。',
