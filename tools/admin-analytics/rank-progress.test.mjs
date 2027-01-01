@@ -49,13 +49,14 @@ test('Bright Dataの未接続・接続後の表示で重点語と追加枠を分
     rows:[], used:16,checked:16,quota:164,cap:5000,left:4984,message:'Bright Data'};
   const body = rankProgress({organic_check:report}).body;
   assert.match(body,/Bright Data[^]*本日の送信予定 164回[^]*4,984 \/ 5,000回[^]*毎朝優先[^]*追加枠/);
+  assert.match(body,/未送信分を先に[^]*非課金[^]*15分以上[^]*当日1回[^]*再確認を含めて1日最大200回/);
   assert.doesNotMatch(body, /次回更新日|undefined|原則隔日/);
 });
 
 test('表示できた条件、未判定、未送信を分け、ページごとに両地点の根拠と確認点を示す', () => {
   const latest=rankProgress({organic_check:{day:'2026-12-31',used:82,quota:200,left:4918,cap:5000,
-    checked:38,unconfirmed:41,rechecks:3,rows:[]}}).body;
-  assert.match(latest,/本日の送信予定 200回[^]*送信済み 82回（うち再確認 3回）[^]*判定できた条件 38件[^]*判定保留 41件[^]*未送信 118回/);
+    checked:38,unconfirmed:41,rechecks:3,recovered:[{seq:4,term:'明石 AI',city:'東京',action:'再確認で取得済み'}],rows:[]}}).body;
+  assert.match(latest,/本日の送信予定 200回[^]*送信済み 82回（うち再確認 3回、解消 1件）[^]*判定できた条件 38件[^]*判定保留 41件[^]*未送信 118回/);
   const base = {term:'明石 AI 業務改善',path:'/services/workflows/',count:2,sites:['<outside>'],
     evidence:'明石 取得7件に掲載なし、東京 7位',check:'確認する点の例'};
   const report = {rows:[], used:24,checked:21,quota:164,reviews:[base,{...base,path:'/',repeat:true,sites:[]}]};
