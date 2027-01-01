@@ -1,7 +1,8 @@
 import { workCalendar } from './working-days.mjs'
-import { duration as time, taskName, inputReview, formatRuns } from './estimate-review.mjs'
+import { formatDifference, duration as time, taskName, inputReview, formatRuns,
+  format as fmt, wholeYen as yen, yen as unitYen, stepTime as seconds, assumption, timeChange, changeLabel } from './estimate-review.mjs'
 import { handoff } from './estimate-contact.mjs'
-import { exampleFrequency, volumeFor, frequencyFromTotal, workloadIssue, estimate, tasksInGroup, tasks, version, sampleMethod, flows, quoteExamples, quoteRoles, maxSteps } from './ai-estimate.mjs'
+import { activeMonths, trialMonths, setupMonths, projectedMinutes, exampleFrequency, volumeFor, frequencyFromTotal, workloadIssue, estimate, tasksInGroup, tasks, version, sampleMethod, flows, quoteExamples, quoteRoles, maxSteps } from './ai-estimate.mjs'
 
 const panel = document.querySelector<HTMLElement>('#estimator')!
 const get = <T extends HTMLElement = HTMLElement>(selector: string) => panel.querySelector<T>(selector)!
@@ -19,11 +20,10 @@ const status = get('#status')
 const answer = get('#result')
 const jobsList = () => Array.from(jobs.querySelectorAll<HTMLElement>('.job'))
 const subscribers = input('seats')
+let customSeats: string | null = null
 const save = input('save')
+// 管理画面へのリンクは、このパソコンで動かす専用ローカル版だけに出す。
 const localMode = location.hostname === '127.0.0.1' || location.hostname === 'localhost'
-get('#local-only').hidden = !localMode
-let previous = ''
-let actionId = ''
 let generation = 0
 
 let touched = false
@@ -33,6 +33,7 @@ let monthlyExample = 0
 const checkedFields = new WeakSet<HTMLInputElement>()
 let quoteEdited = false
 let lastQuote = 'normal'
+const priority = get<HTMLSelectElement>('select[name=target]')
 const focus = get<HTMLSelectElement>('select[name=focus]')
 const method = input('method')
 const templates = Array.from(form.querySelectorAll<HTMLButtonElement>('[data-preset]'))
@@ -57,8 +58,8 @@ function jobSelection(card: HTMLElement) {
 const taskLabel = (card: HTMLElement) => taskName(jobSelection(card))
 let countBasis = 'day'
 const monthlyCount = () => volumeFor(countBasis, number('count'), number('people'), number('days'))
-const countLabel = () => countBasis === 'day' ? '1人の1日の回数' :
-  countBasis === 'interval' ? '1回あたりの稼働日数' : '全員の月間回数'
+const countLabel = () => countBasis === 'day' ? '1人1日の回数' :
+  countBasis === 'interval' ? '1回あたりの稼働日数' : '全員の月合計'
 
 function setCountBasis(basis: string) {
   countBasis = basis
@@ -72,9 +73,9 @@ function setCountBasis(basis: string) {
   get('.count-label').textContent = countLabel()
   get('#count-unit').textContent = interval ? '日' : '回'
   get('#count-guide').innerText = daily
-    ? '2日に1回なら0.5、週5日勤務で週1回なら0.2と入力してください。'
-    : interval ? '3稼働日に1回なら3、週5日勤務で週1回なら5と入力してください。'
-    : 'チーム全体の件数を入力してください。\n人数と日数は掛けません。'
+    ? '2日に1回なら0.5、週5日勤務で週1回なら0.2。'
+    : interval ? '3日に1回なら3、週5日勤務で週1回なら5。'
+    : '全員の月合計を入力。人数・日数は掛けません。'
 }
 
 function updateChoices(card: HTMLElement, selected = '') {
@@ -118,7 +119,7 @@ const inputs = get('#step-inputs')
 function expandSteps(open:boolean) {
   inputs.hidden = !open
   stepToggle.setAttribute('aria-expanded', String(open))
-  stepToggle.textContent = open ? '工程の入力欄を閉じる' : '工程と分数を調整する（' + jobsList().length + '工程）'
+  stepToggle.textContent = open ? '工程の入力欄を閉じる' : '工程と時間を調整（' + jobsList().length + '工程）'
 }
 stepToggle.addEventListener('click',()=>expandSteps(Boolean(inputs.hidden)))
 form.addEventListener('invalid',event=>{
@@ -140,9 +141,9 @@ function preset(id: string) {
   expandSteps(id!=='quote')
   const scope = get('#scope-note')
   const examples:Record<string,string> = {
-    meeting:'1時間の会議後に、音声の文字起こし、議事録、原文照合、期限の抽出、担当割り当てまで行う例です。\n会議そのものの時間は除きます。',
-    request:'履歴と商品条件を調べて返信し、別の担当者に引き継ぐ例です。\n簡単な質問は、不要な工程を外してください。',
-    quote:'分数は案件1件にかかる全員の延べ時間です。\n月の件数はチーム全体で入力します。',
+    meeting:'1時間の会議後、文字起こしから議事録の確認、期限・担当の整理まで。会議時間は除きます。',
+    request:'履歴・商品条件の確認から返信、引き継ぎまで。不要な工程は外せます。',
+    quote:'時間は1件あたりの全員の合計です。',
   }
   scope.hidden = !examples[id]
   scope.innerText = examples[id] || ''
@@ -158,8 +159,8 @@ function preset(id: string) {
   focus.replaceChildren()
   method.value = flow ? sampleMethod : 'manual'
   get('#example-note').innerText = flow
-    ? flow.name + 'の例です。\n作業名を押して、いつもの手順に合わせてください。'
-    : 'いつもの作業を順番に追加してください。\n現場作業では、記録や確認など実際に短くできる時間を入力してください。'
+    ? flow.name + 'の例。作業名を押すと変更できます。'
+    : '作業を順に追加してください。\n現場作業は記録・確認など短縮できる部分だけを入力。'
 }
 
 function updateExample() {
@@ -171,7 +172,7 @@ function updateExample() {
   const report = get('#role-totals')
   report.replaceChildren()
   if (cards.some(card=>card.querySelector('.step-time input:invalid'))) {
-    get('#example-note').innerText = 'すべての工程に作業時間を入力すると合計が表示されます。'
+    get('#example-note').innerText = '全工程の時間を入れると合計が出ます。'
     return
   }
   const totals = new Map<string,number[]>()
@@ -188,7 +189,7 @@ function updateExample() {
   const comparable = !cards.some(card=>input('direct',card).checked && method.value==='manual')
   const total = [0,0]
   for (const [role,[before,after]] of totals) {
-    const next = ['25','50','75'].includes(method.value) ? before * (100-Number(method.value))/100 : after
+    const next = projectedMinutes(before,method.value) ?? after
     total[0] += before
     total[1] += next
     const el = document.createElement('p')
@@ -196,8 +197,8 @@ function updateExample() {
     if (comparable) report.append(el)
   }
   get('#example-note').innerText = comparable ?
-    '見積もり1件の合計　' + perEstimate(total[0]) + ' → ' + perEstimate(total[1]) + '（延べ作業時間）' :
-    '短縮分だけを入力した工程があります。\n月の短縮時間をご確認ください。'
+    '1件の延べ時間　' + perEstimate(total[0]) + ' → ' + perEstimate(total[1]) :
+    '短縮分のみの工程があります。月の変化をご確認ください。'
 }
 
 function updateJob(card: HTMLElement, index: number, length: number) {
@@ -215,10 +216,9 @@ function updateJob(card: HTMLElement, index: number, length: number) {
   action('[data-move="1"]','後ろへ',index === length - 1)
   action('.remove','外す',length === 1)
   const direct = input('direct',card)
-  const ratio = ['25','50','75'].includes(method.value)
+  const before = input('before',card)
   direct.closest('label')!.hidden = method.value !== 'manual'
   const short = direct.checked && method.value === 'manual'
-  const before = input('before',card)
   const after = input('after',card)
   // 導入後の時間・短縮分・実測値は別の入力。切り替えた時に別の意味で使い回さない。
   const previousMode = card.dataset.timeMode || 'manual'
@@ -237,15 +237,17 @@ function updateJob(card: HTMLElement, index: number, length: number) {
   }
   before.disabled = short
   before.closest('label')!.hidden = short
+  const projected = projectedMinutes(Number(before.value),method.value)
+  const ratio = projected !== null
   after.disabled = ratio
   after.closest('label')!.hidden = ratio
   after.min = short ? '1' : '0'
   after.step = '0.25'
-  card.querySelector('.before-label')!.textContent = method.value==='measured' ? '試す前' : '今の時間'
-  card.querySelector('.after-label')!.textContent = short ? '短くなる時間' : method.value === 'measured' ? '試した後' : 'AIを使った後'
+  card.querySelector('.before-label')!.textContent = '導入前'
+  card.querySelector('.after-label')!.textContent = short ? '短縮分' : 'AI導入後'
   const preview = card.querySelector<HTMLElement>('.time-preview')!
   preview.hidden = !ratio
-  preview.textContent = before.value ? 'AIを使った後の仮定　' + seconds(Number(before.value)*(100-Number(method.value))/100) : ''
+  preview.textContent = before.value && projected !== null ? '導入後：' + seconds(projected) : ''
 }
 
 function paidSeats() {
@@ -255,25 +257,33 @@ function paidSeats() {
 function values() {
   const total = monthlyCount()
   const mode = method.value
+  const fee = choose('plan','fee')
   return {
     people: number('people'), days: number('days'), wage: number('wage'),
     seats: paidSeats(), price: choose('subscription','price'),
-    flow: { basis: input('basis').value, fee: choose('plan','fee'), count: total, focus: Number(focus.value), concern: input('concern').value, ...detailValue(input('concern-detail')), method: mode },
+    flow: { basis: input('basis').value, fee, count: total, target: Number(priority.value), focus: Number(focus.value), concern: input('concern').value, ...detailValue(input('concern-detail')), method: mode },
     jobs: jobsList().map(card => ({
       ...jobSelection(card),
       before: input('direct',card).checked && mode==='manual' ? null : number('before',card),
-      after: ['25','50','75'].includes(mode) ? number('before',card)*(100-Number(mode))/100 : number('after',card),
+      after: projectedMinutes(number('before',card),mode) ?? number('after',card),
       count: total,
     })),
     options: {
-      fee: choose('plan','fee'), tools: 0, setup: number('setup'),
-      percent: 100, months: 4,
+      fee, tools: 0, setup: number('setup'),
+      percent: 100, months: activeMonths,
     },
   }
 }
 
+function monthlyTimeLabel(minutes: number) {
+  return minutes === 0 ? '月の作業時間は変化なし' : '月の' + changeLabel(minutes)
+}
+
 function refresh() {
   generation++
+  get('#save-next').textContent = ''
+  // 表示中の結果に付けた保存の同意を、条件を変えた次の試算へ持ち越さない。
+  if (!answer.hidden) save.checked = false
   answer.hidden = true
   get('#hint').hidden = false
   get('#result').parentElement!.scrollTop = 0
@@ -284,7 +294,7 @@ function refresh() {
   const guide = get('#team-count-guide')
   guide.hidden = countBasis !== 'month' || !monthlyExample
   if (!guide.hidden) {
-    guide.innerText = '例では1人につき月' + monthlyExample + '件。\n人数に合わせて件数を更新します。\n全員分が分かる場合は、合計を直接入力してください。'
+    guide.innerText = '1人あたり月' + monthlyExample + '件で自動計算。\n全員の月合計を直接入力できます。'
     if (input('people').validity.valid) input('count').value = String(number('people')*monthlyExample)
   }
   const count = monthlyCount()
@@ -300,25 +310,31 @@ function refresh() {
   const free = input('subscription').value === '0'
   const same = input('same')
   get('#same-seats').hidden = free
-  get('#seat-label').textContent = '作業する全員（' + number('people') + '人）が有料で使う'
-  if (same.checked) subscribers.value = input('people').value
+  get('#seat-label').textContent = '全員（' + number('people') + '人）が有料で使う'
+  // 手入力した有料人数は「全員」を一時的に選んでも復元する。
+  subscribers.value = same.checked || customSeats === null ? input('people').value : customSeats
   subscribers.disabled = free || same.checked
   subscribers.max = input('people').value
   get('#manual-seats').hidden = subscribers.disabled
-  get('#seat-help').innerText = '月のAI利用料は合計' + yen(choose('subscription','price') * paidSeats()) + '。\n同じ契約で複数の手順を進めても、利用料は一度だけ数えます。'
+  get('#seat-help').innerText = 'AI利用料は月' + yen(choose('subscription','price') * paidSeats()) + '。\n同じ契約は全工程で1回だけ計上します。'
   const customFee = input('plan').value === 'custom'
   get('#manual-fee').hidden = !customFee
   input('fee').disabled = !customFee
   const cards = jobsList()
-  const selected = cards.find(card => card.hasAttribute('data-focus'))
   const names = cards.map(taskLabel)
   if (!stepToggle.hidden && inputs.hidden) expandSteps(false)
   cards.forEach((card, i) => updateJob(card,i,cards.length))
-  if (!focus.options.length || focus.dataset.labels !== JSON.stringify(names)) {
-    focus.dataset.labels = JSON.stringify(names)
-    focus.replaceChildren(new Option('まだ決まっていない','0'), ...names.map((title,i) => new Option((i+1)+'．'+title,String(i+1))))
+  // 工程の順番が変わっても、選んだカードを基準に番号を付け直す。
+  const labels = JSON.stringify(names)
+  for (const field of [priority, focus]) {
+    if (!field.options.length || field.dataset.labels !== labels) {
+      field.dataset.labels = labels
+      field.replaceChildren(new Option('まだ決まっていない','0'),
+        ...names.map((title,i) => new Option((i+1)+'．'+title,String(i+1))))
+    }
+    const selected = cards.findIndex(card => card.hasAttribute('data-'+field.name))
+    field.value = String(selected+1)
   }
-  focus.value = String(selected ? cards.indexOf(selected)+1 : 0)
   add.hidden = cards.length >= maxSteps
   get('#flow-label').textContent = names.join(' → ')
   updateExample()
@@ -339,16 +355,11 @@ function refresh() {
   const duplicate = get('#repeat-note')
   duplicate.hidden = !repeated.size
   duplicate.innerText = repeated.size ? '工程' + Array.from(repeated).sort((a,b)=>a-b).join('・') +
-    'の作業名が同じです。\n別々に行う分だけを数えてください。' : ''
+    'は同じ作業名です。重複分は除いてください。' : ''
   const result = !firstIssue && !form.querySelector('input:invalid') ? estimate(data) : null
-  get('#half-note').innerText = result ?
-    '3か月目から月' + time(result.minutes) + (result.minutes < 0 ? '増える' : '空く') + '想定です。\n半年の費用は初期費用込みで' + yen(result.effect!.cost) + 'です。' : ''
+  get('#half-note').innerText = result?.effect ?
+    '半年の費用（初期費用込み）　' + yen(result.effect.cost) : ''
   const known = data.jobs.every(job=>job.before!==null)
-  const note = method.value==='measured' ? '各工程の導入前後に計った時間を入力してください。' :
-    method.value==='manual' ? '各工程で人が作業する時間を入力してください。' :
-    method.value===sampleMethod ? '導入後の手作業は今の4分の1と仮定しています。' :
-    '各工程の手作業が'+method.value+'%短くなると仮定しています。'
-  get('#method-note').textContent = note
   if (get('#quote-settings').hidden) {
     const press = templates.find(btn=>btn.getAttribute('aria-pressed')==='true')?.dataset.preset
     if (press==='meeting' || press==='request') {
@@ -356,17 +367,15 @@ function refresh() {
         (result && known ? '　'+seconds(result.oldMinutes/count)+' → '+seconds(result.newMinutes/count) : 'の例')
     }
   }
-  get('#sample-note').textContent = method.value===sampleMethod ? '人が作業する時間が今の4分の1になる想定です。' : note
-  get('#sample-caption').innerText = data.people+'人で'+cards.length+'工程を月'+formatRuns(count)+'回。\n時給'+yen(data.wage)+'の想定です。'
+  get('#sample-caption').innerText = data.people+'人・月'+formatRuns(count)+'回・'+cards.length+'工程・時給'+yen(data.wage)
   get('#flow-time').textContent = result && known ?
-    '月の作業時間　'+time(result.oldMinutes)+' → '+ time(result.newMinutes) : ''
+    '月合計　'+time(result.oldMinutes)+' → '+ time(result.newMinutes) : ''
   get('#live-title').closest('p')!.hidden = !result
-  get('#sample-note').hidden = !result
   get('#sample-caption').hidden = !result
-  get('#hint h2').textContent = result ? (result.minutes < 0 ? 'どれくらい時間が増える？' : 'どれくらい時間が空く？') : firstIssue ? '入力内容の確認' : '作業時間を入力してください'
-  get('#live-title').textContent = result && result.minutes < 0 ? '月に増える時間' : '月の短縮時間'
+  get('#hint h2').textContent = result ? '時間と費用の試算' : firstIssue ? '入力内容の確認' : '作業時間を入力してください'
+  get('#live-title').textContent = monthlyTimeLabel(result?.minutes ?? 0)
   get('#live-time').textContent = result ? time(result.minutes) : '—'
-  get('#live-cost').textContent = result && known ? '1回の手作業　' + seconds(result.oldMinutes/count) + ' → ' + seconds(result.newMinutes/count) : ''
+  get('#live-cost').textContent = result && known ? '1回あたり　' + seconds(result.oldMinutes/count) + ' → ' + seconds(result.newMinutes/count) : ''
   const preview = get('#live-threshold')
   if (result) explainThreshold(data,result,preview)
   else preview.replaceChildren()
@@ -407,15 +416,15 @@ function reviewValues(data: Params, cards: HTMLElement[]) {
         !checkedFields.has(field) && field.closest('.job[data-new]')) continue
     const job = field.closest<HTMLElement>('.job')
     const order = job ? '手順' + (cards.indexOf(job)+1) + '「'+taskLabel(job)+'」' : ''
-    const taskTime = job && (field.name === 'before' ? '今の時間' : job.querySelector('.after-label')!.textContent)
+    const taskTime = job && (field.name === 'before' ? '導入前' : job.querySelector('.after-label')!.textContent)
     const name = job ? order + 'の' + taskTime : field.name==='count' ? countName : fields[field.name] ?? '数値'
     const min = Number(field.min), max = Number(field.max)
     const reason = field.validity.badInput ? '数字を入力してください。' :
       field.validity.valueMissing && field.name==='count' ? countName+'を入力してください。' :
-      field.name==='count' && daily ? '0.0001〜1,000万回の範囲で、小数第4位まで入力できます。' :
+      field.name==='count' && daily ? '0.0001〜1,000万回（小数第4位まで）で入力してください。' :
       field.validity.valueMissing ? '入力してください。' :
       field.validity.rangeOverflow && field.name==='seats' ? '作業する人数（'+fmt(max)+'人）以下にしてください。' :
-      field.name==='after' ? fmt(min)+'〜'+fmt(max)+'分の範囲で、15秒（0.25分）刻みで入力してください。' :
+      field.name==='after' ? fmt(min)+'〜'+fmt(max)+'分、15秒（0.25分）刻みで入力してください。' :
       field.name==='days' ? '1〜31の整数で稼働日数を入力してください。' :
       fmt(min)+'〜'+fmt(max)+'の整数を入力してください。'
     mark(field,name,reason)
@@ -431,12 +440,12 @@ function reviewValues(data: Params, cards: HTMLElement[]) {
     return '月の合計が1,000万回を超えています'
   }
   const {each,requested,capacity,max} = limit
-  const role = limit.field==='before' ? '現在' : 'AIを使った後'
+  const role = limit.field==='before' ? '導入前' : 'AI導入後'
   const per = daily ? '1人1日'+formatRuns(number('count'))+'回 × '+fmt(each)+'分 ＝ '+time(number('count')*each) : 'チーム全体で月'+formatRuns(data.flow.count)+'回 × '+fmt(each)+'分'
   const over = max > 0 ? 'この作業時間での上限は'+(daily ? '1人1日' : '全員で月')+formatRuns(max)+'回です。' : '1回の合計時間と、同じ作業を二度数えていないかを確認してください。'
   if (countBasis !== 'interval') mark(countField,countName,over)
   if (daily) {
-    mark(input('basis'),'数え方','全員分の月間回数を入れた場合は「全員で月に」を選んでください。')
+    mark(input('basis'),'数え方','全員分の月間回数を入れた場合は「全員の月合計」を選んでください。')
   }
   if (countBasis === 'month') {
     mark(input('people'),'作業する人数','実際にこの作業を担当する人数を確認してください。')
@@ -454,7 +463,7 @@ function reviewValues(data: Params, cards: HTMLElement[]) {
   const longest = current.reduce((left, right)=>left.value>=right.value ? left : right)
   const i = current.indexOf(longest)
   const stage = cards[i]
-  const part = longest.field.name==='before' ? '今の時間' : stage.querySelector('.after-label')!.textContent
+  const part = longest.field.name==='before' ? '導入前' : stage.querySelector('.after-label')!.textContent
   // 複数の分数の合計に原因があり得るので、特定の工程が誤りとは決めつけない。
   const target = longest.field
   if (max===0) mark(longest.field,'手順'+(i+1)+'の'+part,'時間単位と分単位を確認してください。')
@@ -521,17 +530,7 @@ function showIssues(data: Params, cards: HTMLElement[]) {
   return errors[0]?.field
 }
 
-const decimal = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 2 })
-const fmt = (x: number) => decimal.format(x)
-const yen = (x: number) => Math.round(x).toLocaleString('ja-JP') + '円'
-const dailyYen = (x: number) => fmt(x) + '円'
-const costDirection = (v: number) => v === 0 ? '変化なし' : dailyYen(Math.abs(v)) + (v > 0 ? ' 低下' : ' 上昇')
-const seconds = (minutes:number) => {
-  const n = Math.round(Math.abs(minutes)*60)
-  if (!n && minutes) return '1秒未満'
-  return (n>=60 || !n ? Math.floor(n/60)+'分' : '') + (n%60 ? n%60+'秒' : '')
-}
-const difference = (n: number) => n !== 0 && Math.abs(n) < .5 ? (n>0 ? '1円未満のプラス' : '1円未満の不足') : n === 0 ? '差なし' : yen(Math.abs(n)) + (n > 0 ? 'のプラス' : 'の不足')
+const costDirection = (v: number) => v === 0 ? '変化なし' : unitYen(Math.abs(v)) + (v > 0 ? ' 低下' : ' 上昇')
 type Params = ReturnType<typeof values>
 type Totals = NonNullable<ReturnType<typeof estimate>>
 
@@ -541,73 +540,81 @@ function withinCapacity(data: Params, sum: Totals) {
   return (count: number) => minutes * count <= data.people * data.days * 1440
 }
 
+function appendStat(parent: HTMLElement, label: string, value: string) {
+  const row = document.createElement('div')
+  row.className = 'stat'
+  const amount = document.createElement('b')
+  amount.textContent = value
+  row.append(label, amount)
+  parent.append(row)
+}
+
 function explainThreshold(data: Params, sum: Totals, output: HTMLElement) {
   const info = sum.threshold
-  const show = (label:string, value:string) => {
-    const row = document.createElement('div')
-    row.className = 'stat'
-    const val = document.createElement('b')
-    val.textContent = value
-    row.append(label, val)
-    output.append(row)
-  }
+  const show = (label: string, value: string) => appendStat(output, label, value)
   const perRun = sum.minutes / sum.volume
   const gross = sum.labor
   const heading = document.createElement('h3')
-  heading.textContent = '3か月目からの月額と比較'
+  heading.textContent = '費用と差額'
   output.replaceChildren(heading)
+  show('月額費用', yen(info.cost))
+  show('月の差額（' + (setupMonths + 1) + 'か月目から）', formatDifference(info.balance))
+  if (sum.effect) {
+    show('半年の総費用', yen(sum.effect.cost))
+    show('半年の差額', formatDifference(sum.effect.diff))
+  }
+  const note = document.createElement('p')
+  note.className = 'caption'
+  note.innerText = '差額 ＝ 時間差 × 時給 − 費用' +
+    (sum.effect ? `\n最初の${setupMonths}か月は準備期間です。半年の費用には月額${trialMonths}か月分と初期費用を含めます。` : '') +
+    '\n実際の節約額は、残業代や外注費がどれだけ減ったかで確認します。'
+  output.append(note)
+
+  const details = document.createElement('details')
+  const summary = document.createElement('summary')
+  summary.textContent = '月額の内訳と必要な短縮時間'
+  details.append(summary)
+  output.append(details)
+  output = details
+  show('AI利用料', yen(sum.monthlyAI))
+  show('支援料', yen(info.cost - sum.monthlyAI))
+  show('時間差 × 時給', yen(gross))
   show('月額と釣り合う短縮時間', '1回 約' + seconds(info.equalMinutes))
   const available = sum.oldUnit === null ? Infinity : sum.oldMinutes / sum.volume
   if (info.cost > 0 && info.positiveMinutes <= available) {
-    show('月額を上回る短縮幅（1分刻み）', fmt(info.positiveMinutes)+'分以上')
+    show('プラスに必要な短縮時間', '1回 '+fmt(info.positiveMinutes)+'分以上')
   }
 
   const guide = document.createElement('p')
   guide.className = 'caption'
   if (perRun <= 0) {
-    guide.textContent = perRun < 0 ? '1回に'+seconds(perRun)+'増える想定です。回数を増やすと負担も増えます。' :
-      '今の想定では作業時間は変わりません。'
+    guide.textContent = perRun < 0 ? '1回あたり'+seconds(perRun)+'増加。回数に応じて負担も増えます。' :
+      '1回の作業時間は変わりません。'
   } else {
     const gap = perRun - info.equalMinutes
-    guide.textContent = '1回につき' + seconds(perRun) + '短縮。' +
+    guide.textContent = '1回あたり' + seconds(perRun) + '短縮。' +
       (info.balance === 0 ? '時間の価値と月額が釣り合います。' :
-        info.balance > 0 ? '費用と釣り合う時間を約' + seconds(gap) + '上回ります。' :
-        info.equalMinutes > available ? '全工程をゼロ分にしても、今の件数では月額をまかなえません。' :
+        info.balance > 0 ? '必要な短縮時間を約' + seconds(gap) + '上回ります。' :
+        info.equalMinutes > available ? '今の回数では全工程を0分にしても月額に届きません。' :
         'あと平均' + seconds(gap) + 'の短縮で費用と釣り合います。')
   }
   const feasible = withinCapacity(data,sum)
   if (info.balance < 0 && info.minCount !== null) {
     guide.textContent += feasible(info.minCount)
-      ? '今の短縮幅なら、全員で月' + fmt(info.minCount) + '回から時間の価値が月額を上回ります。'
-      : 'この人数と稼働日数では、回数を増やすだけでは月額を上回れません。'
+      ? '全員で月' + fmt(info.minCount) + '回から月の差額がプラスです。'
+      : '今の人数と稼働日数では、回数を増やしても月額に届きません。'
   }
   guide.innerText = (guide.textContent ?? '').replace(/。(?!$)/g, '。\n')
   output.append(guide)
-  show('月の費用（AI利用料＋支援料）', yen(info.cost))
-  show('時間の変化を時給換算した月の差額', difference(info.balance))
-  if (sum.effect) show('準備期間と初期費用を含む半年の差額', difference(sum.effect.diff))
 
-  const details = document.createElement('details')
-  const summary = document.createElement('summary')
-  summary.textContent = '時給・単価と費用の内訳を見る'
-  details.append(summary)
-  output.append(details)
-  output = details
-  show('AI利用料 ＋ 支援料', yen(sum.monthlyAI) + ' ＋ ' + yen(info.cost - sum.monthlyAI))
   show('全員の月間回数',formatRuns(data.flow.count)+'回')
-  show('1回あたりの負担額',dailyYen(info.equalPrice))
-  if (gross > 0 && info.cost > 0) show('費用回収に必要な短縮時間の活用率', (info.cost > gross ? '100%超' : fmt(Math.ceil(1000*info.cost/gross)/10)+'%'))
-  show(gross<0 ? '増えた作業の人件費換算' : '短縮時間の人件費換算',yen(Math.abs(gross)))
+  show('1回あたりの費用',unitYen(info.equalPrice))
+  if (gross > 0 && info.cost > 0) show('費用回収に必要な活用率', (info.cost > gross ? '100%超' : fmt(Math.ceil(1000*info.cost/gross)/10)+'%'))
   if (info.equalWage !== null && info.positiveWage !== null) {
-    show('費用と釣り合う時給', '約'+dailyYen(info.equalWage))
-    show('1円刻みで費用を上回る時給', yen(info.positiveWage)+'以上')
-    if (info.minCount !== null && info.balance >= 0 && feasible(info.minCount)) show('今の短縮幅で費用を上回る回数', '月'+fmt(info.minCount)+'回以上')
+    show('費用と釣り合う時給', '約'+unitYen(info.equalWage))
+    show('差額がプラスになる時給', yen(info.positiveWage)+'以上')
+    if (info.minCount !== null && info.balance >= 0 && feasible(info.minCount)) show('差額がプラスになる回数', '月'+fmt(info.minCount)+'回以上')
   }
-  output = details.parentElement!
-  const disclaimer = document.createElement('p')
-  disclaimer.className='caption'
-  disclaimer.innerText='時間の変化を時給換算した概算です。\n実際の支出は、残業代や外注費がどれだけ変わったかで確認してください。'
-  output.append(disclaimer)
 }
 
 function render(data: Params, sum: Totals) {
@@ -619,35 +626,19 @@ function render(data: Params, sum: Totals) {
     el.className = style
     output.append(el)
   }
-  const stat = (title: string, value: string, parent: HTMLElement = output) => {
-    const el = document.createElement('div')
-    el.className = 'stat'
-    const val = document.createElement('b')
-    val.textContent = value
-    el.append(title, val)
-    parent.append(el)
-  }
+  const stat = (label: string, value: string, parent = output) => appendStat(parent, label, value)
   get<HTMLDetailsElement>('#input-review').open = false
   const review = get('#input-summary')
   review.replaceChildren()
-  for (const [label, value] of inputReview(data)) {
-    const row = document.createElement('div')
-    const val = document.createElement('b')
-    row.className = 'stat'
-    val.textContent = value
-    row.append(label,val)
-    review.append(row)
-  }
+  for (const [label, value] of inputReview(data)) appendStat(review, label, value)
   const { minutes, monthlyAI, volume, items, oldUnit, newUnit, effect } = sum
   const { options, people, days } = data
   const { flow } = data
   line('p', people + '人で月' + formatRuns(volume) + '回・' + data.jobs.length + '工程','caption')
-  line('p', flow.method === 'measured' ? '実測した時間をもとにした月間換算' :
-    flow.method === 'manual' ? '手作業の入力値で試算' :
-    flow.method === sampleMethod ? '手作業が今の4分の1になると仮定' : '手作業を'+flow.method+'%短縮すると仮定', 'caption')
-  line('p',minutes > 0 ? '月に空く時間' : minutes < 0 ? '月に増える時間' : '作業時間の変化','lead')
+  line('p', assumption(flow.method), 'caption')
+  line('p', monthlyTimeLabel(minutes),'lead')
   line('strong', time(minutes), minutes < 0 ? 'huge loss' : 'huge')
-  line('p', '1人1日あたり平均 ' + seconds(minutes / people / days) + (minutes > 0 ? '短縮' : minutes < 0 ? '増加' : 'の差'))
+  line('p', '1人1日平均 ' + seconds(minutes / people / days) + (minutes > 0 ? '短縮' : minutes < 0 ? '増加' : 'の差'))
   if (oldUnit !== null) stat('月の合計時間',time(sum.oldMinutes) + ' → ' + time(sum.newMinutes))
   if (!get('#repeat-note').hidden) line('p',get('#repeat-note').textContent!, 'notice')
   const steps = document.createElement('details')
@@ -656,7 +647,7 @@ function render(data: Params, sum: Totals) {
   const table = document.createElement('table')
   table.className = 'step-breakdown'
   const header = table.createTHead().insertRow()
-  for (const title of ['工程と1回の作業時間', '月の変化']) {
+  for (const title of ['工程（1回あたり）', '月の変化']) {
     const column = document.createElement('th')
     column.scope = 'col'
     column.textContent = title
@@ -674,8 +665,7 @@ function render(data: Params, sum: Totals) {
     row.append(label)
     const change = items[i].minutes
     const value = row.insertCell()
-    const duration = time(change)
-    value.textContent = change === 0 ? '変化なし' : duration + (change < 0 ? '増加' : '短縮')
+    value.textContent = timeChange(change)
     if (change < 0) value.className = 'loss'
   }
   steps.append(heading,table)
@@ -686,66 +676,98 @@ function render(data: Params, sum: Totals) {
   if (oldUnit !== null && newUnit !== null) {
     const unit = document.createElement('details')
     const title = document.createElement('summary')
-    title.textContent = '1回あたりの費用を比較する'
+    title.textContent = '1回の費用を比較'
     unit.append(title)
     output.append(unit)
     const fee = sum.threshold.cost - monthlyAI
-    stat('今の人件費', dailyYen(oldUnit), unit)
-    stat('AI導入後の人件費と利用料・支援料', dailyYen(newUnit + fee/volume), unit)
-    stat('1回あたりの差', costDirection(sum.threshold.balance / volume), unit)
+    stat('導入前の人件費', unitYen(oldUnit), unit)
+    stat('導入後の費用（利用料・支援料込み）', unitYen(newUnit + fee/volume), unit)
+    stat('1回の差額', costDirection(sum.threshold.balance / volume), unit)
   }
-  if (minutes <= 0) line('p','この条件では時間は空きません。AIに渡す前の準備や、仕上げに人が確認している手順を見直してみましょう。','notice')
+  if (minutes <= 0) line('p','AIへの指示や仕上げの確認にかかる時間を見直してみましょう。','notice')
   if (options && effect) {
-    line('h3','半年でどれくらい変わる？')
-    line('p','最初の2か月は準備。時間の変化は3か月目から4か月分、月額費用は6か月分で計算します。','caption')
-    stat('3〜6か月目に' + (minutes < 0 ? '増える時間' : '空く時間'),time(effect.timeGain))
-    stat(minutes < 0 ? '増えた作業の時給換算額（4か月）' : '空いた時間の時給換算額（4か月）',yen(Math.abs(effect.value)))
-    stat('6か月の利用料と支援料',yen(sum.threshold.cost*6))
+    line('h3','半年の内訳')
+    stat(options.months + 'か月の' + changeLabel(minutes),time(effect.timeGain))
+    stat(options.months + 'か月分の時給換算額',yen(effect.value))
+    stat(trialMonths + 'か月の利用料・支援料',yen(sum.threshold.cost * trialMonths))
     if (options.setup) stat('初期費用（1回分）',yen(options.setup))
-    stat('半年間に支払う合計',yen(effect.cost))
-    stat('半年の差額（時間を時給で換算）',difference(effect.diff))
     if (sum.breakEven !== null && effect.diff < 0) {
       const possible = withinCapacity(data,sum)(sum.breakEven)
-      line('p',possible ? 'この短縮幅で半年の費用をまかなう目安は、全員で月'+fmt(sum.breakEven)+'回です。' :
-        'この人数と稼働日数では、今の短縮幅で回数を増やしても半年の費用をまかなえません。','caption')
+      line('p',possible ? '半年の費用をまかなう目安は全員で月'+fmt(sum.breakEven)+'回です。' :
+        '今の人数・稼働日数・短縮幅では、回数を増やしても半年の費用に届きません。','caption')
     }
   }
 }
 
-async function send(data: Params, current: number) {
-  if (!localMode) return
-  if (!save.checked) {
-    status.textContent = '保存はオフです。管理画面に記録していません。'
-    return
-  }
+// 同じ内容は同じ番号で1回だけ送る。失敗した時だけ、その番号で送り直せる。
+const ids = new Map<string, string>()
+const requests = new Map<string, Promise<number>>()
+
+async function upload(id: string, data: Params) {
   const timeout = new AbortController()
   const timer = window.setTimeout(() => timeout.abort(), 8000)
-  status.textContent = '結果を表示しました。保存しています…'
   try {
-    const fingerprint = JSON.stringify(data)
-    if (previous !== fingerprint) {
-      actionId = crypto.randomUUID()
-      previous = fingerprint
-    }
     const response = await fetch('/api/ai-estimate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: actionId, version, input: data, save: true }),
+      body: JSON.stringify({ id, version, input: data, save: true, retention: 'indefinite' }),
       credentials: 'omit', referrerPolicy: 'same-origin', signal: timeout.signal,
     })
-    if (response.status !== 204) throw new Error()
-    if (current === generation) {
-      const link = document.createElement('a')
-      link.className = 'text-link'
-      link.href = '/admin/analytics/?view=estimates&id=' + actionId
-      link.textContent = '管理画面で保存内容を見る →'
-      link.target = '_blank'
-      link.rel = 'noopener noreferrer'
-      status.replaceChildren('このパソコンに保存しました。',link)
-    }
-  } catch {
-    if (current === generation) status.textContent = '結果はこのまま確認できます。保存の完了を確認できませんでした。ローカル版を起動してから、もう一度お試しください。'
+    return response.status
   } finally {
     window.clearTimeout(timer)
+  }
+}
+
+async function send(data: Params, current: number, agreed: boolean) {
+  const key = JSON.stringify(data)
+  if (!agreed) {
+    status.textContent = ids.has(key)
+      ? '今回は送信していません。同じ条件で前に行った保存には影響しません。'
+      : 'この試算は送信していません。'
+    return
+  }
+  status.textContent = '試算を保存しています…'
+  let code = 0
+  try {
+    if (!ids.has(key)) ids.set(key, crypto.randomUUID())
+    if (!requests.has(key)) requests.set(key, upload(ids.get(key)!, data))
+    code = await requests.get(key)!
+    if (code !== 204) throw new Error()
+    if (current !== generation) return
+    if (!localMode) {
+      status.textContent = '当ラボに保存しました。ご協力ありがとうございます。'
+      return
+    }
+    const link = document.createElement('a')
+    link.className = 'text-link'
+    link.href = '/admin/analytics/?view=estimates&id=' + ids.get(key) + '#selected'
+    link.textContent = '管理画面で保存内容を見る →'
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    status.replaceChildren('このパソコンに保存しました。',link)
+  } catch {
+    requests.delete(key)
+    if (current !== generation) return
+    if (save.checked) {
+      status.textContent = '前回の保存を確認できませんでした。'
+      return
+    }
+    if (code === 400 || code === 409) {
+      status.textContent = '入力を保存できませんでした。再入力する場合は、条件を控えてページを更新してください。'
+      return
+    }
+    const retry = document.createElement('button')
+    retry.type = 'button'
+    retry.className = 'text-link'
+    retry.textContent = 'もう一度保存する'
+    retry.addEventListener('click', () => {
+      if (current !== generation) return
+      status.focus({preventScroll:true})
+      void send(data, current, true)
+    })
+    const message = code === 429 ? '保存が集中しています。少し待ってからお試しください。' :
+      '保存を確認できませんでした。結果はこのまま使えます。'
+    status.replaceChildren(message, retry)
   }
 }
 
@@ -819,7 +841,14 @@ jobs.addEventListener('click', event => {
 })
 form.addEventListener('input', event => {
   const target = event.target as HTMLElement
+  // 保存の選択は試算の条件ではないので、表示中の結果を消さない。
+  if (target === save) {
+    get('#save-next').textContent = !answer.hidden && save.checked ? '「試算結果を見る」をもう一度押すと保存します。' : ''
+    if (!answer.hidden && status.querySelector('button')) status.textContent = '前回の保存を確認できませんでした。'
+    return
+  }
   dirty = true
+  if (target === subscribers) customSeats = subscribers.value
   if (target === input('basis')) {
     const field = input('count')
     const valid = field.validity.valid && input('people').validity.valid && input('days').validity.valid
@@ -852,13 +881,16 @@ form.addEventListener('input', event => {
   const card = target.closest<HTMLElement>('.job')
   if (card || target === method) quoteEdited = true
   if (card || target.closest('#workflow,#frequency')) touched = true
-  if (target === focus) {
-    jobsList().forEach((item,i)=>item.toggleAttribute('data-focus',Number(focus.value)===i+1))
+  if (target instanceof HTMLSelectElement && (target === focus || target === priority)) {
+    jobsList().forEach((item,i)=>item.toggleAttribute('data-'+target.name,Number(target.value)===i+1))
   }
   if (card) {
     if (target === input('group',card)) updateChoices(card)
     if (target === input('task',card)) toggleDetail(input('task-detail',card),input('task',card).value==='custom')
-    if (target === input('group',card) || target === input('task',card)) card.removeAttribute('data-focus')
+    if (target === input('group',card) || target === input('task',card)) {
+      card.removeAttribute('data-focus')
+      card.removeAttribute('data-target')
+    }
   }
   refresh()
 })
@@ -873,11 +905,11 @@ form.addEventListener('reset', event => {
     return
   }
   dirty = false
-  previous = ''
   more.open = false
   // ブラウザーが全項目を初期値に戻してから月の回数と表示を計算し直す。
   window.setTimeout(() => {
     save.checked = false
+    customSeats = null
     touched = false
     preset('daily')
     refresh()
@@ -893,7 +925,9 @@ get('#print').addEventListener('click',()=>window.print())
 form.addEventListener('submit', event => {
   event.preventDefault()
   submitted = true
+  const agreed = save.checked
   refresh()
+  save.checked = agreed
   const first = marks.keys().next().value
   if (first) {
     focusIssue(first)
@@ -916,14 +950,19 @@ form.addEventListener('submit', event => {
   showConsultation()
   get('#result-title').focus({preventScroll:true})
   answer.scrollIntoView({block:'start'})
-  void send(data, ++generation)
+  save.checked = false
+  void send(data, ++generation, agreed)
 })
 const year = Number(new Intl.DateTimeFormat('en', {year:'numeric',timeZone:'Asia/Tokyo'}).format(new Date()))
 const calendar = workCalendar(year)
 input('days').defaultValue = String(calendar.average)
-get('#days-average').innerText = calendar.year + '年は土日と祝日・振替休日などを除いて年' + calendar.working +
-  '日。\n月平均を四捨五入した' + calendar.average + '日を初期値にしています。'
+get('#days-average').innerText = calendar.year + '年の稼働日は' + calendar.working +
+  '日（土日・祝日等を除く）。\n初期値は月平均' + calendar.average + '日（四捨五入）。'
 
+if (localMode) {
+  get('#save-label').textContent = 'このパソコンに保存（任意）'
+  get('#save-purpose').textContent = '入力内容と結果をこのパソコンに期限を設けずに保存します。このパソコンの管理画面で確認できます。'
+}
 form.noValidate = true
 const startWithQuote = new URLSearchParams(location.search).get('example') === 'quote'
 preset(startWithQuote ? 'quote' : 'daily')

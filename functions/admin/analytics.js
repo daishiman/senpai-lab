@@ -1,3 +1,4 @@
+import { readEstimateInsights, readEstimates } from '../../tools/admin-analytics/estimate-store.mjs';
 import { readChecks, recordCheck } from '../../tools/admin-analytics/regional-checks.mjs';
 import { isAdministrator } from '../../tools/admin-analytics/access.mjs';
 import { youtubePage } from '../../tools/admin-analytics/youtube-page.mjs';
@@ -27,6 +28,18 @@ export async function onRequest({ request, env }) {
   }
   if (!['/admin/analytics', '/admin/analytics/'].includes(url.pathname)) {
     return response('管理者画面のページが見つかりません。', 404);
+  }
+  // 試算は管理者認証後にだけ取得する。アクセス分析の同期・障害には依存しない。
+  if (view === 'estimates') {
+    try {
+      const estimates = url.searchParams.get('tab') === 'insights'
+        ? await readEstimateInsights(env.ADMIN_CONTACTS, url.searchParams)
+        : await readEstimates(env.ADMIN_CONTACTS, url.searchParams);
+      const body = adminDashboard(null, url.searchParams, null, '', null, null, emailLogin, null, null, { estimates });
+      return response(request.method === 'HEAD' ? null : document('試算履歴', body, true));
+    } catch {
+      return response(document('試算履歴', adminDashboard(null, url.searchParams, null, '', null, null, emailLogin), true), 503);
+    }
   }
   if (view === 'youtube') return youtubePage(request, env.ANALYTICS_HISTORY_DB, emailLogin);
   if (aiUpdate) {

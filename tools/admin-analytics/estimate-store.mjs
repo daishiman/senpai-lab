@@ -4,6 +4,12 @@ import { isJsonObject } from './contact-http.mjs';
 
 const legacyLifetime = 90 * 86400000;
 const indefinite = 'indefinite';
+// ローカルの月次レポートも旧版の表示期限を守る。
+export function visibleEstimates(db) {
+  return db.prepare(`SELECT created, conditions, result FROM estimates
+    WHERE retention = 'indefinite' OR created >= ? ORDER BY created`).all(Date.now() - legacyLifetime);
+}
+
 export const pageSize = 20;
 // 集計が短時間の連続投稿で埋まるのを抑える。個人の識別子は収集しない。
 const maxPerMinute = 60;

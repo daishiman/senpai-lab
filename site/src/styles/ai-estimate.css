@@ -71,6 +71,11 @@
 .estimator details > summary { min-height:44px; padding:.55rem 0;color:var(--accent) }
 .estimator :is(.commit,details) {padding-block:1rem }
 .estimator details[open] > fieldset { padding:1.25rem 0 0; border:0 }
+.estimator #estimate-save { padding-block: .75rem; border-block:1px solid var(--border) }
+.estimator #save-next:empty { display:none }
+.estimator #save-next { color:var(--accent); font-weight:600 }
+.estimator #status { margin:0 0 .65rem }
+.estimator #status .text-link { display:block; min-height:44px; line-height:2.25 }
 .estimator #calculate { margin-top:1.2rem; width:100% }
 .estimator #issue {color:#963741; font-weight:600}
 .estimator #issue:empty { display:none }
@@ -87,7 +92,7 @@
 .estimator h3 {margin:1.5rem 0 .55rem;font-size:1.1rem }
 .estimator .stat { display:flex; flex-wrap:wrap; justify-content:space-between;align-items:baseline;gap:.1rem .7rem; border-bottom:1px solid #b2d1cc; padding-block:.56rem;font-size:.92rem}
 .estimator .stat b { margin-inline-start:auto;font-size:1.09rem;text-align:right;overflow-wrap:anywhere }
-.estimator .stat + p,.estimator #status {margin-top:.88rem}
+.estimator .stat + p {margin-top:.88rem}
 .estimator .buttons {display:flex; flex-wrap:wrap; gap:.5rem 1.2rem;margin-block:.6rem}
 .estimator #result .action {margin-top:1rem}
 .estimator .math-notes {margin-top:var(--space-section);max-width:var(--reading-column)}
