@@ -167,7 +167,7 @@ const plans = servicesInDisplayOrder.flatMap(s => (s.prices ?? []).filter(p => p
         <div class="commit">
           <div id="estimate-save">
             <label class="toggle"><input type="checkbox" name="save" autocomplete="off" aria-describedby="save-note" /><span id="save-label">試算を当ラボに保存（任意）</span></label>
-            <p class="hint" id="save-note"><span id="save-purpose">入力内容と試算結果を期限を設けずに保存します。管理者が、短縮したい作業や困りごとの傾向を調べ、支援内容の改善に使います。自由記入欄の内容や時給も含みます。</span> 個人情報・機密情報は書かないでください。 <SiteLink href="/privacy/#estimate">保存期間と取り扱い</SiteLink></p>
+            <p class="hint" id="save-note"><span id="save-purpose"><PhraseText sentenceBreaks text="入力内容と試算結果を期限を設けずに保存します。管理者が、短縮したい作業や困りごとの傾向を調べ、支援内容の改善に使います。自由記入欄の内容や時給も含みます。" /></span><br />個人情報・機密情報は書かないでください。<br /><SiteLink href="/privacy/#estimate">保存期間と取り扱い</SiteLink></p>
             <p role="status" id="save-next"></p>
           </div>
           <button type="submit" class="action" id="calculate" disabled>試算結果を見る <span aria-hidden="true">→</span></button>

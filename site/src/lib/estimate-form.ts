@@ -159,7 +159,7 @@ function preset(id: string) {
   focus.replaceChildren()
   method.value = flow ? sampleMethod : 'manual'
   get('#example-note').innerText = flow
-    ? flow.name + 'の例。作業名を押すと変更できます。'
+    ? flow.name + 'の例。\n作業名を押すと変更できます。'
     : '作業を順に追加してください。\n現場作業は記録・確認など短縮できる部分だけを入力。'
 }
 
@@ -566,7 +566,7 @@ function explainThreshold(data: Params, sum: Totals, output: HTMLElement) {
   const note = document.createElement('p')
   note.className = 'caption'
   note.innerText = '差額 ＝ 時間差 × 時給 − 費用' +
-    (sum.effect ? `\n最初の${setupMonths}か月は準備期間です。半年の費用には月額${trialMonths}か月分と初期費用を含めます。` : '') +
+    (sum.effect ? `\n最初の${setupMonths}か月は準備期間です。\n半年の費用には月額${trialMonths}か月分と初期費用を含めます。` : '') +
     '\n実際の節約額は、残業代や外注費がどれだけ減ったかで確認します。'
   output.append(note)
 
@@ -961,7 +961,7 @@ get('#days-average').innerText = calendar.year + '年の稼働日は' + calendar
 
 if (localMode) {
   get('#save-label').textContent = 'このパソコンに保存（任意）'
-  get('#save-purpose').textContent = '入力内容と結果をこのパソコンに期限を設けずに保存します。このパソコンの管理画面で確認できます。'
+  get('#save-purpose').innerText = '入力内容と結果をこのパソコンに期限を設けずに保存します。\nこのパソコンの管理画面で確認できます。'
 }
 form.noValidate = true
 const startWithQuote = new URLSearchParams(location.search).get('example') === 'quote'
