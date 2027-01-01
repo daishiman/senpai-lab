@@ -15,7 +15,8 @@ import { operationSummary, servicesInDisplayOrder, site } from '../lib/site-data
 
 const description = '初回相談は無料です。受信時に返信案を用意し、担当者の承認後に自動で返信したい、導入したAIが職場で使われないなど、お困りの仕事を一つお聞かせください。既存ツールの設定や手順の見直し、独自システム・アプリの開発、実務に合わせたAIの使い方相談・研修をご案内します。'
 const { formUrl, preparation } = site.contact
-const intro = '初回相談では、今のツールでできることと、開発が必要な場合の費用の目安をお伝えします。' + (formUrl ? 'Googleフォームに「日報の転記を減らしたい」など、困っている仕事を一つお書きください。' : 'お困りの仕事を一つお聞かせください。')
+const intro = '初回相談では、今のツールでできることと、開発が必要な場合の費用の目安をお伝えします。'
+const preparationTitle = '相談前の準備（任意）'
 const pricedServices = servicesInDisplayOrder.filter(service => service.prices?.length)
 const consultationSteps = [
   { title: '相談内容を送る', description: '困っている仕事と現在の流れをお聞かせください。' },
@@ -26,7 +27,7 @@ const consultationSteps = [
 const outline = [
   { href: '#intake-title', label: 'お問い合わせ窓口' },
   { href: '#consultation-flow', label: '相談の流れ' },
-  { href: '#before-contact', label: '分かる範囲で教えていただきたいこと' },
+  { href: '#before-contact', label: preparationTitle },
   { href: '#consultation-conditions', label: '初回無料相談のご案内' },
 ]
 ---
@@ -36,21 +37,20 @@ const outline = [
     <PageIntro slot="intro" title="初回無料相談" description={intro}>
       {formUrl && <FormConsultationLink interest="contact_form_intro" />}
       <ul class="contact-quick">
-        <li>初回相談は無料</li>
-        <li>送信後に自動受付メール</li>
-        <li>受付順にメールで返信・日程調整</li>
+        {formUrl && <li>面談の候補日時も入力可能</li>}
+        <li>受付順にメールで返信</li>
       </ul>
-      <SiteLink class="text-link contact-prepare" href="#before-contact">分かる範囲で教えていただきたいこと ↓</SiteLink>
+      <SiteLink class="text-link contact-prepare" href="#before-contact">{preparationTitle} ↓</SiteLink>
     </PageIntro>
     <div class="content-column">
       <section class="intake" aria-labelledby="intake-title" data-interest-section="contact_options">
         <h2 id="intake-title">お問い合わせ窓口</h2>
-        <p><PhraseText text="「問い合わせのたびにメールを転記している」「AIを導入したのに以前の手順に戻っている」など、困っている仕事を一つお聞かせください。企業規模や役職を問わずご相談いただけます。地域活動へのご協力や、一緒に取り組みたいというご連絡もお待ちしています。" /></p>
+        <p><PhraseText text="AIが職場で定着しないなど、困っている仕事を一つお聞かせください。企業規模や役職を問わず、地域活動や協業のご連絡も歓迎します。" /></p>
         {formUrl && (
           <div class="channel">
             <div>
               <h3>Googleフォーム</h3>
-              <p><PhraseText text="相談内容の記入例「毎日、現場の日報をExcelに転記しています。数字の確認だけを担当者に残したいです」。面談の候補日時も入力できます。送信後は自動受付メールが届きます。" /></p>
+              <p><PhraseText text="相談内容の記入例「毎日、現場の日報をExcelに転記しています。数字の確認だけを担当者に残したいです」。" /></p>
             </div>
             <FormConsultationLink interest="contact_form" />
           </div>
@@ -69,10 +69,10 @@ const outline = [
           <ServiceFlow steps={consultationSteps} label="相談の流れ" motion />
         </section>
         <section aria-labelledby="before-contact">
-          <h2 id="before-contact"><PhraseText text={"分かる範囲で教えていただきたいこと"} /></h2>
+          <h2 id="before-contact"><PhraseText text={preparationTitle} /></h2>
           <ul>{preparation.map(item => <li><PhraseText text={item} /></li>)}</ul>
           <p><PhraseText text="日報や報告書なら、提出先、判断する人、次の予定や作業もお聞かせください。" /></p>
-          <p><PhraseText text={"具体例を添えるときは、個人名や取引先名を伏せたサンプルをお使いください。"} /></p>
+          <p><PhraseText text={"具体例では個人名や取引先名を伏せてください。"} /></p>
         </section>
       </div>
 
@@ -81,7 +81,7 @@ const outline = [
         <dl class="consultation-details">
           <div>
             <dt>返信と日程調整</dt>
-            <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>自動受付メールの後、受付順にメールで返信し、所要時間をお伝えします。</p></dd>
+            <dd><p><PhraseText text={site.contact.initialConsultation} /></p><p>{formUrl && '自動受付メールの後、'}受付順にメールで返信し、所要時間をお伝えします。</p></dd>
           </div>
           <div>
             <dt>初回相談の訪問・オンライン</dt>
@@ -92,7 +92,7 @@ const outline = [
           </div>
           <div>
             <dt>支援の範囲と費用</dt>
-            <dd><PhraseText text="共有できる範囲で、困っている仕事・目指す成果・希望時期を伺い、既存のツールや業務手順で改善できるか、独自の機能の開発が必要かを考えます。契約前に支援の方向性と費用をご案内し、契約後に詳しい業務内容を伺いながら具体的な支援内容を決めていきます。利用結果や改善点を伺い、必要な調整や継続支援もご相談いただけます。" /></dd>
+            <dd><PhraseText text="ご希望の成果と時期を伺い、既存ツールや業務手順の見直しで改善できるか、独自開発が必要かを検討します。契約前に方針と費用をご案内します。契約後は業務の詳細を伺い、支援内容を決めます。導入後の調整や継続支援もご相談いただけます。" /></dd>
           </div>
         </dl>
         {pricedServices.length > 0 && (

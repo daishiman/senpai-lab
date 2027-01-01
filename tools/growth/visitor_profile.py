@@ -16,6 +16,7 @@ GA_REPORTS = {
     'sources': ('sessionSource', 'sessionMedium'),
     'landings': ('landingPage',),
     'hours': ('hour',),
+    'referrals': ('pageReferrer', 'pagePath'),
     'region_landings': ('country', 'region', 'landingPage'),
     'channel_landings': ('sessionDefaultChannelGroup', 'landingPage'),
     'source_landings': ('sessionSource', 'sessionMedium', 'landingPage'),
@@ -25,6 +26,12 @@ SEARCH_REPORTS = {
     'country_device_queries': ('country', 'device', 'query'),
 }
 GA_METRICS = ['sessions', 'engagedSessions']
+# hours と referrals はイベント件数を取得する。画面上の単位は訪問開始と閲覧に分ける。
+EVENT_METRICS = {'hours': ('session_start', 'sessions'), 'referrals': ('page_view', 'views')}
+
+
+def profile_metrics(name):
+    return (EVENT_METRICS[name][1],) if name in EVENT_METRICS else ('sessions', 'engaged_sessions')
 
 
 def normalize_hours(rows):
@@ -76,9 +83,9 @@ def collect_ga_profile(report, limited):
     """任意の内訳は個別に取得し、他のGA4集計の取得可否に影響させない。"""
     result = {}
     for name, dimensions in GA_REPORTS.items():
-        if name == 'hours':
+        if name in EVENT_METRICS:
             result[name] = collect_optional_ga_report(report, limited, dimensions, ['eventCount'],
-                events=('session_start',), article_sections=False, limit=24)
+                events=(EVENT_METRICS[name][0],), article_sections=False, limit=24 if name == 'hours' else 5000)
         else:
             result[name] = collect_optional_ga_report(report, limited, dimensions, GA_METRICS)
     return result
@@ -141,7 +148,7 @@ def stored_ga_rows(record, name, dimensions, metric_count):
 
 
 def ga_rows(record, name):
-    return stored_ga_rows(record, name, GA_REPORTS[name], 1 if name == 'hours' else len(GA_METRICS))
+    return stored_ga_rows(record, name, GA_REPORTS[name], len(profile_metrics(name)))
 
 
 def search_rows(record, name):
@@ -238,7 +245,7 @@ def build_profile(history, origin, ga_end, search_end):
     periods = {}
     for length in (7, 28):
         ga = {key: summarize_rows(ga_daily[-length:], key, ga_rows,
-                                  ('sessions',) if key == 'hours' else ('sessions', 'engaged_sessions')) for key in GA_REPORTS}
+                                  profile_metrics(key)) for key in GA_REPORTS}
         search = {key: summarize_rows(search_daily[-length:], key, search_rows, ('impressions', 'clicks')) for key in SEARCH_REPORTS}
         timing = weekday_hours(ga_daily[-length:])
         periods[str(length)] = {
