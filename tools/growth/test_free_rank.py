@@ -44,13 +44,14 @@ class BrightDataTest(unittest.TestCase):
         self.keyfile = self.private/rank.KEY_NAME
         self.path = self.history/'organic-ranks/latest.json'
         self.sent = []
+        self.waived = set()
         self.keyfile.write_text(json.dumps({'key':KEY,'zone':ZONE}))
         self.keyfile.chmod(0o600)
 
     def send(self, route, secret, body=None):
         self.assertEqual(secret,KEY)
         if route == rank.CREDITS:
-            return account(5000-len(self.sent))
+            return account(5000-len(self.sent)+len(self.waived))
         if route == rank.BILLING:
             return no_recharge()
         self.assertEqual(route,rank.SEARCH)
@@ -184,6 +185,24 @@ class BrightDataTest(unittest.TestCase):
                                                  'x-brd-error-code':'invalid_x_resolve_links'})['provider_code'],
                          'invalid_x_resolve_links')
 
+    def test_shared_pool_drift_during_wait_and_cap_change_stop_rechecks(self):
+        self.measure_failure(header='billed=false')
+        saved=self.path.read_bytes()
+        def changed(route,key,body=None):
+            if route==rank.CREDITS:
+                return account(4800,included_credits=4800,used_credits=0)
+            return self.send(route,key,body)
+        self.assertTrue(self.reserve_round(changed))
+        data=rank.summary(self.history)
+        self.assertEqual((len(self.sent), data['left'],data['status']), (164,4800,'blocked'))
+        self.assertNotIn('日中の再開は',data['message'])
+        self.path.write_bytes(saved)
+        raw=json.loads(saved)
+        state=raw['current']
+        with self.assertRaises(ValueError):
+            rank.capture_credits(state,{'credits_before':4837},5000,4838)
+        self.assertTrue(state['credit_gap'])
+
     def test_only_proven_free_transient_responses_are_rechecked_at_a_later_slot(self):
         from urllib.error import HTTPError
         # 残高反映は遅れ、課金済みも毎回同じ残高に見える。
@@ -205,6 +224,7 @@ class BrightDataTest(unittest.TestCase):
             if n == 9:
                 raise TimeoutError()
             if n == 166:
+                self.waived.add(len(self.sent))
                 return rank.notes.decode(b'',200,{'X-Brd-Debug':'billed=false'})
             return answer
         with patch.object(rank,'datetime',wraps=datetime) as clock:
@@ -235,10 +255,146 @@ class BrightDataTest(unittest.TestCase):
         self.assertFalse(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(day=2,hour=13),fetch=provider))
         self.assertEqual(len(self.sent),166)
 
+    def measure_failure(self, *, charged=False, delayed=False, header=None):
+        def observe(route,key,body=None):
+            if delayed and route == rank.CREDITS:
+                return account()
+            result = self.send(route,key,body)
+            if route == rank.SEARCH and len(self.sent) == 1:
+                if not charged:
+                    self.waived.add(1)
+                return rank.notes.decode(b'',200,{'x-brd-debug':header} if header else {})
+            return result
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value = NOW
+            return self.daily(fetch=observe)
+
+    def reserve_round(self, fetch=None):
+        return rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=13),
+                                  fetch=fetch or self.send,wait=lambda _:None)
+
+    def test_incomplete_read_preserves_the_billing_header(self):
+        with patch.object(rank, 'build_opener') as factory:
+            response = factory().open.return_value.__enter__.return_value
+            response.status = 200
+            response.headers = {'X-Brd-Debug':'billed=true'}
+            response.read.side_effect = TimeoutError(KEY)
+            with self.assertRaises(rank.notes.Issue) as failure:
+                rank.request_json(rank.SEARCH,KEY,{})
+            self.assertEqual(failure.exception.facts['billing_signal'],'billed_true')
+            self.assertFalse(rank.notes.eligible(dict(cause='timeout',credit_cap=5000,
+                             credits_before=5000,credits_after=5000,**failure.exception.facts)))
+            with self.assertRaises(TimeoutError):
+                rank.request_json(rank.CREDITS,KEY)
+            self.assertEqual(factory().open.call_args.args[0].get_header('Cache-control'),'no-cache')
+
+    def test_later_debit_or_missing_history_vetoes_even_a_free_header(self):
+        self.assertFalse(rank.notes.eligible(dict(cause='empty',http=200,billing_signal='billed_false')))
+        self.measure_failure(header='billed=false')
+        def late(route,key,body=None):
+            if route == rank.CREDITS:
+                return account(4836)
+            return self.send(route,key,body)
+        self.assertTrue(self.reserve_round(late))
+        self.assertEqual(len(self.sent),164)
+        self.assertIn('再送を見送り',rank.summary(self.history)['issues'][0]['action'])
+        self.assertFalse(self.reserve_round())
+
+    def test_credit_match_rechecks_only_one_unbilled_failure_and_keeps_evidence(self):
+        report = self.measure_failure()
+        self.assertIn('5,000 → 5,000',report['issues'][0]['timing'])
+        self.assertEqual((report['checked'],report['left']), (163,4836))
+        self.assertTrue(self.reserve_round())
+        self.assertFalse(self.reserve_round())
+        self.assertEqual(self.sent[164:],[self.sent[0]])
+        data = json.loads(self.path.read_text())['current']
+        self.assertEqual((data['checked'],data['unconfirmed'],data['used']),(164,0,165))
+        self.assertEqual(data['credit_close'],4836)
+        self.assertLessEqual(data['left'],data['credit_close'])
+        self.assertIn('4,837 → 4,836',rank.summary(self.history)['recovered'][0]['timing'])
+
+    def test_debit_wins_over_free_notification(self):
+        report = self.measure_failure(charged=True,header='billed=false')
+        self.assertFalse(self.reserve_round())
+        self.assertEqual(len(self.sent),164)
+        self.assertIn('残高が減った',report['issues'][0]['action'])
+        self.assertEqual(report['left'],4836)
+
+    def test_delayed_debit_after_a_free_response_cancels_recheck(self):
+        def provider(route, key, body=None):
+            if route == rank.CREDITS and len(self.sent) == 1:
+                if self.waived:
+                    self.waived.clear()
+                    return account(5000)
+            result = self.send(route,key,body)
+            if route == rank.SEARCH and len(self.sent) == 1:
+                self.waived.add(1)
+                return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
+            return result
+        with patch.object(rank,'datetime',wraps=datetime) as clock:
+            clock.now.return_value=NOW
+            self.daily(fetch=provider)
+        self.assertTrue(self.reserve_round())
+        report=rank.summary(self.history)
+        self.assertEqual((len(self.sent),report['left'],report['rechecks']),(164,4836,0))
+        self.assertIn('再送を見送り',report['issues'][0]['action'])
+
+    def test_reserve_balance_timeout_defers_to_next_slot_without_sending(self):
+        self.measure_failure()
+        def offline(route, key, body=None):
+            self.assertEqual(route,rank.CREDITS)
+            raise TimeoutError(KEY)
+        self.assertTrue(self.reserve_round(offline))
+        self.assertFalse(self.reserve_round())
+        self.assertIn('次の予備回で再照合', rank.summary(self.history)['message'])
+        self.assertEqual(len(self.sent),164)
+        self.assertTrue(rank.resume_if_due(self.history,self.private,rank.ORIGIN,NOW.replace(hour=16),
+                                           fetch=self.send,wait=lambda _:None))
+        self.assertEqual(self.sent[164:],[self.sent[0]])
+        self.assertNotIn(KEY,self.path.read_text())
+
+    def test_late_debit_and_stale_counter_both_hold(self):
+        for mode in ('stale','changed','debit','increased','autopay'):
+            with self.subTest(mode=mode):
+                self.path.unlink(missing_ok=True)
+                self.sent.clear()
+                self.waived.clear()
+                self.measure_failure(delayed=mode=='stale')
+                def verify(route,key,body=None):
+                    if route == rank.CREDITS:
+                        if mode == 'changed':
+                            return account(4837,included_credits=4900,used_credits=63)
+                        return account(dict(stale=5000,debit=4836,increased=4838,autopay=4837)[mode])
+                    if route == rank.BILLING and mode=='autopay':
+                        return {}
+                    return self.send(route,key,body)
+                self.reserve_round(verify)
+                self.assertEqual(len(self.sent),164)
+                self.assertEqual(rank.summary(self.history)['rechecks'],0)
+
+    def test_unavailable_post_send_balance_does_not_license_retry(self):
+        def lost(route,key,body=None):
+            if route == rank.CREDITS and self.sent:
+                raise OSError()
+            result = self.send(route,key,body)
+            if route == rank.SEARCH:
+                return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
+            return result
+        report = self.daily(fetch=lost)
+        self.assertEqual(report['status'],'paused')
+        self.assertEqual(report['left'],4999)
+        self.assertIn('残高不明',report['issues'][0]['timing'])
+        self.assertNotIn('直近の送信後',report['message'])
+        self.assertTrue(self.reserve_round())
+        self.assertEqual((len(self.sent),len(set(self.sent))), (164,164))
+        self.assertFalse(self.reserve_round())
+        self.assertEqual(rank.summary(self.history)['rechecks'],0)
+
     def test_interrupted_rechecks_resume_only_unreserved_originals(self):
         def reject(route,key,body=None):
             answer=self.send(route,key,body)
             if route==rank.SEARCH and len(self.sent) in (2,11,16):
+                self.waived.add(len(self.sent))
                 return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
             return answer
         with patch.object(rank,'datetime',wraps=datetime) as clock:
@@ -268,6 +424,7 @@ class BrightDataTest(unittest.TestCase):
         def shortage(route,key,body=None):
             answer=self.send(route,key,body)
             if route == rank.SEARCH and len(self.sent) <= 164 and len(self.sent)%4==0:
+                self.waived.add(len(self.sent))
                 return rank.notes.decode(b'?',200,{'x-brd-debug':'billed=false'})
             return answer
         with patch.object(rank,'datetime',wraps=datetime) as clock:
@@ -287,6 +444,7 @@ class BrightDataTest(unittest.TestCase):
         def interrupt(route,key,body=None):
             answer=self.send(route,key,body)
             if route==rank.SEARCH and len(self.sent)==1:
+                self.waived.add(len(self.sent))
                 return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
             if route==rank.SEARCH and len(self.sent)==164:
                 raise KeyboardInterrupt()
@@ -326,6 +484,20 @@ class BrightDataTest(unittest.TestCase):
         self.assertEqual((len(self.sent),result['checked'],result['unconfirmed']),(165,163,1))
         self.assertEqual(result['issues'][0]['seq'],164)
 
+    def test_duplicate_unsent_terms_in_a_recovered_plan_are_not_sent_twice(self):
+        def unavailable(route,key,body=None):
+            result=self.send(route,key,body)
+            if route==rank.SEARCH:
+                raise TimeoutError()
+            return result
+        self.daily(fetch=unavailable)
+        state=json.loads(self.path.read_text())
+        plan=state['current']['plan']
+        plan[7:9]=[plan[6],plan[6]]
+        self.path.write_text(json.dumps(state))
+        self.assertTrue(self.reserve_round())
+        self.assertEqual((len(self.sent),len(set(self.sent))),(162,162))
+
     def test_resume_with_less_capacity_keeps_the_initial_quota_and_sent_count(self):
         def fail(route,key,body=None):
             answer = self.send(route,key,body)
@@ -346,6 +518,7 @@ class BrightDataTest(unittest.TestCase):
         def fail(route,key,body=None):
             answer = self.send(route,key,body)
             if route==rank.SEARCH and len(self.sent)==1:
+                self.waived.add(len(self.sent))
                 return rank.notes.decode(b'',200,{'x-brd-debug':'billed=false'})
             return answer
         with patch.object(rank,'datetime',wraps=datetime) as clock:
@@ -387,6 +560,7 @@ class BrightDataTest(unittest.TestCase):
         def initial(route,key,body=None):
             answer=self.send(route,key,body)
             if route==rank.SEARCH and len(self.sent)==1:
+                self.waived.add(len(self.sent))
                 return rank.notes.decode(b'',200,{'X-Brd-Debug':'billed=false'})
             return answer
         with patch.object(rank,'datetime',wraps=datetime) as clock:
@@ -852,6 +1026,7 @@ class BrightDataTest(unittest.TestCase):
     def test_wait_revalidates_day_payment_and_shared_balance(self):
         for i,reason in enumerate(['date','billing','credits','cap','provider']):
             day=NOW+timedelta(days=i)
+            self.path.unlink(missing_ok=True)  # 残枠を使い切る例を独立して試す。
             self.sent.clear()
             def fails(route,key,body=None):
                 if self.sent:
@@ -1099,7 +1274,9 @@ class BrightDataTest(unittest.TestCase):
                 return account(8 if self.sent else 5000)
             return self.send(route,secret,body)
         self.assertEqual(self.daily(fetch=shared)['status'],'limit')
+        self.assertEqual(self.daily(NOW+timedelta(days=1))['status'],'limit')
         self.assertEqual(len(self.sent),1)
+        self.path.unlink()  # 次は空の台帳で通信失敗を検査する。
         def broken(route, secret, body=None):
             if route==rank.BILLING:return no_recharge()
             if route==rank.CREDITS:
