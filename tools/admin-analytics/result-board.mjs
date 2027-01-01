@@ -43,7 +43,7 @@ function change(row) {
 
 function card(row) {
   const label = providerName(row.group), size = unit(row.group);
-  if (!(row.observed > 0)) return `<li class="result-card"><h3>${escape(label)}</h3><p class="result-value">—<small>記録なし</small></p><p class="muted">確認できた回がありません。出なかったという意味ではありません。</p></li>`;
+  if (!(row.observed > 0)) return `<li class="result-card"><h3>${escape(label)}</h3><p class="result-value">—<small>記録なし</small></p><p class="muted">掲載の有無は未確認です。</p></li>`;
   const facts = [
     row.first ? `1位 ${number(row.first)}${size}` : '',
     row.unclear > 0 ? `参照先のURLが分からず判定できない ${number(row.unclear)}${size}（掲載なしには数えません）` : '',
@@ -64,11 +64,11 @@ const KINDS = { query: '検索語', page: 'クリックなし', ai: 'AI検索に
 // 公式の実績から選んだ改善の候補。実績のある候補と、順番の読み直しを分けて数える。
 export function officialBoard(cycle) {
   const official = cycle?.official ?? {}, signals = list(official.signals), measured = signals.filter(row => row.kind !== 'rotation');
-  if (!official.date) return `<p class="notice">実績から選んだ改善の候補は、次の確認が終わると表示します。</p>`;
+  if (!official.date) return `<p class="notice">改善候補は次の確認が終わると表示します。</p>`;
   const usable = finite(official.days) && official.days > 0
-    ? `比較基準日以降の${number(official.days)}日分（${day(official.from)}〜${day(official.end)}）の実績を使いました。`
-    : '比較基準日以降の集計は、まだ届いていません。届くまでは、答える検索意図が多く、確認した日が古いページから順番に読み直します。';
-  return `<p class="conclusion">${escape(measured.length ? `実績に根拠がある改善の候補は${number(measured.length)}件です。` : '実績に根拠がある改善の候補は、まだありません。')}</p>
+    ? `比較基準日以降の${number(official.days)}日分（${day(official.from)}〜${day(official.end)}）の実績`
+    : '比較基準日以降の集計は、まだ届いていません。それまでは、対応する検索意図が多く、確認日が古いページを優先します。';
+  return `<p class="conclusion">${escape(measured.length ? `検索実績に基づく改善候補 ${number(measured.length)}件` : '検索実績に基づく改善候補はありません。')}</p>
     ${dataTable(['ページ', '種類', '選んだ理由', '根拠'], signals.map(row => [row.path, KINDS[row.kind] ?? row.kind, row.reason, list(row.evidence).join('／')]), { caption: '改善の候補', text: [1, 2, 3], stacked: true, empty: '候補はありません。' })}
     <p class="muted">${escape(usable)}（${escape(day(official.date))}に確認）</p>`;
 }

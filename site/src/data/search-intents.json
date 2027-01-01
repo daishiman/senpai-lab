@@ -1,11 +1,17 @@
 {
   "version": 1,
   "source": "2026-12-20の非指名検索実測と2026-12-21の兵庫県内の業務効率化・AI導入支援の重点化方針、および2026-12-22の本人指定の明石 AI 業務効率化・兵庫 AI 業務効率化の最重点検索目標と関連語の継続改善、2026-12-23の本人指定の自動化・企業の依頼先探索語の追加、2026-12-25の本人指定の企業が悩みをそのまま入力する検索語の追加、2026-12-27の本人指定による兵庫・明石・神戸の検索語とAI質問の重点化、2026-12-31の本人指定によるAI関連語への絞り込みと明石・兵庫の比較",
-  "updatedOn": "2026-12-31",
+  "updatedOn": "2027-01-01",
   "rankingGoals": {
     "web": ["S135", "S203", "S254"]
   },
   "manualPageUpdates": [
+    {"path": "/", "date": "2027-01-01", "fields": ["body"], "reason": "日程調整メールの承認と予定登録の流れ、二重入力の相談例を具体化。"},
+    {"path": "/about/approach/", "date": "2027-01-01", "fields": ["body"], "reason": "初回相談で確認する仕事の流れと判断手順を整理。"},
+    {"path": "/contact/", "date": "2027-01-01", "fields": ["body"], "reason": "相談内容の記入例と受付の流れ、見積もりの条件を整理。"},
+    {"path": "/privacy/", "date": "2027-01-01", "fields": ["body"], "reason": "直前の参照元と閲覧先を記録する範囲とURLの除外条件を明記。"},
+    {"path": "/works/", "date": "2027-01-01", "fields": ["body"], "reason": "業務改善と地域活動の発信内容を簡潔に案内。"},
+    {"path": "/works/akashi-ai-lab/", "date": "2027-01-01", "fields": ["body"], "reason": "イベント開催予定がない場合の重複案内を整理。"},
     {"path": "/services/training/", "date": "2026-12-31", "fields": ["intro"], "reason": "研修の相談で人数・開催方法・試したい業務を案内。"},
     {"path": "/articles/akashi-ai-consultation/", "date": "2026-12-31", "fields": ["body"], "reason": "日報の例で学び方と相談先を比較。"},
     {"path": "/articles/training-by-individual-questions/", "date": "2026-12-31", "fields": ["body"], "reason": "報告先が必要な情報に合わせて質問を具体化する例を追加。"},

@@ -14,7 +14,7 @@ HISTORY = ROOT / 'knowledge/local'
 sys.path.insert(0, str(ROOT / 'tools/monitoring'))
 from monitor_common import atomic_write, store_json
 from analytics_history import record_file, upsert_analysis, upsert_daily
-from visitor_profile import retain_measurement, profile_record
+from visitor_profile import GA_REPORTS, retain_measurement, profile_record, valid_ga_row
 from measurement_policy import ga4_comparison_start, search_comparison_start
 
 
@@ -86,6 +86,50 @@ def public_paths():
     except (OSError, ValueError):
         return frozenset()  # 一覧を読めない場合は、伏せる側に倒す。
     return frozenset(paths)
+
+
+@lru_cache(maxsize=1)
+def referral_rules():
+    catalog = json.loads((ROOT / 'site/src/data/interest.json').read_text(encoding='utf-8'))
+    return catalog['referrerPaths']
+
+
+def referral_source(value, hostname):
+    """参照元のガード。旧データの自社ドメインだけの値をトップページ扱いしない。"""
+    unknown = '(不明)'
+    if not value or re.search(r'[\s\\]', value):
+        return unknown
+    try:
+        ref = urlsplit(value)
+        host = ref.hostname or ''
+        if ref.scheme not in ('http', 'https') or ref.username is not None or ref.password is not None:
+            return unknown
+        if not re.fullmatch(r'(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}', host) or len(host) > 253:
+            return unknown
+        if host == hostname.lower():
+            return ref.path if ref.path in public_paths() else '(自社・ページ不明)'
+        rules = referral_rules()
+        article = re.fullmatch(rules['article'], ref.path) and not re.search(rules['exclude'], ref.path)
+        note = host == 'note.com' and re.fullmatch(rules['note'], ref.path)
+        return host + ref.path if article or note else host
+    except ValueError:
+        return unknown
+
+
+def page_routes(rows, hostname):
+    # URLの条件違いを除いてから集計。個別のURLは日報・履歴に渡さない。
+    totals = {}
+    for row in rows:
+        # 合算後に不正な値が相殺される前に、各行を検証する。
+        if not valid_ga_row(row, GA_REPORTS['referrals'], 1):
+            raise ValueError('参照元の集計形式が不正です')
+        (referrer, path), (views,) = row
+        path = safe_path(path)
+        if path not in public_paths():
+            continue
+        pair = (referral_source(referrer, hostname), path)
+        totals[pair] = totals.get(pair, 0) + views
+    return [(pair, (views,)) for pair, views in sorted(totals.items(), key=lambda row: -row[1])]
 
 
 def safe_destination(value, origin=None):

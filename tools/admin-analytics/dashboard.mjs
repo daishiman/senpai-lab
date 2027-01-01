@@ -17,10 +17,10 @@ import { decision, officialBoard, publication, aiReference, resultFacts, resultS
 import { renderContactPage, renderPeoplePage, contactStyles } from './contact-pages.mjs';
 import { renderOperationAlert, renderOperationHistory } from './operation-history.mjs';
 import { visitorSummary, visitorDetails, snsReaction, visitorStyles } from './visitor-panel.mjs';
-import { groundingAreas, regionComparison, regionalAnswers, regionalStyles, latestChecks } from './regional-discovery.mjs';
+import { groundingAreas, regionComparison, regionalAnswers, regionalStyles, regionalReview } from './regional-discovery.mjs';
 import { areaPanel, areaStyles } from './area-panel.mjs';
 import { rankProgress } from './rank-progress.mjs';
-import { rankLookup } from './rank-observations.mjs';
+import { searchObservations } from './rank-observations.mjs';
 import { hyogoMarket } from './hyogo-market.mjs';
 import { tableSortHash, tableSortScript, tableSortStyles } from './table-sort.mjs';
 
@@ -182,9 +182,9 @@ function keywordReport(scope, catalog, routes) {
   const note = excluded && date(scope.comparison_start) ? `自動検索の影響を除くため、${escape(scope.comparison_start)}より前の${number(excluded)}日分を除外しました。` : '';
   const section = block('search-keywords', '重点検索語ごとの表示とクリック', `${conclusion(summary)}
     <p class="muted">Google Search Console・${escape(scope.end)}までの7日間のうち${days}日分。${note}</p>
-    <p>「表示のみ」は検索結果に出て、クリックが0回だった語です。「表示未確認」は取得したデータで表示を確認できなかった語です。少数の検索語は匿名化されるため、検索圏外とは断定できません。</p>
+    <p>「表示のみ」はクリック0回。「表示未確認」は記録にない語です。匿名化もあるため、検索圏外とは断定できません。</p>
     <h4>地域別の表示とクリック</h4>
-    <p class="muted">検索語の先頭にある地域名でまとめています。「兵庫県」は「兵庫」に含めます。表示回数は、自社のページが表示された回数です。検索語全体の検索回数や、検索した人の住所は分かりません。</p>
+    <p class="muted">検索語の先頭の地名で分類します（兵庫県は兵庫に合算）。表示回数は自社ページの表示数です。検索総数や検索者の住所は分かりません。</p>
     ${dataTable(['地域', '重点語数', '表示を確認した語数', '表示回数', 'クリック数'], totals, { caption: '地域名別の検索実績' })}
     ${regionComparison(terms, days)}
     ${!waiting && list(routes).length ? fold('検索した方にどのページが表示されたか',
@@ -246,7 +246,7 @@ function querySearch(scope, catalog, insights) {
   }
   const section = block('search-queries', '検索語と訪問先', `${period(scope)}${next}<h4>Google検索で使われた語句</h4>
     ${table(rows.slice(0, 50))}${rows.length > 50 ? fold(`ほかの検索語と訪問先 ${number(rows.length - 50)}件`, table(rows.slice(50))) : ''}
-    <p class="muted">Search Consoleで取得した検索語とページの組み合わせ ${number(rows.length)}件。匿名化された語句と取得上限外の行を含みません。前期比は両期間で取得された語句を対象とします。相談語の一覧と検索語が完全に一致する場合に、想定したページと実際の訪問先を照合しています。サイト内の質問検索は入力内容を収集していません。</p>`);
+    <p class="muted">Search Consoleで取得した検索語とページの組み合わせ ${number(rows.length)}件。匿名化された語句と取得上限外の行を含みません。前期比は両期間に共通する語句のみ。相談語と完全に一致した検索語で、想定と実際の訪問先を比べます。サイト内の質問検索の入力内容は収集しません。</p>`);
   section.guide = scope.missing.length >= 7 ? 'Search Consoleの検索語は取得待ちです'
     : `Search Consoleの検索語と訪問先　${number(rows.length)}件（${dayCount(scope.missing)}/7日取得）`;
   return section;
@@ -808,7 +808,7 @@ function withReference(section, reference, id, title) {
 function searchPage(snapshot, aio, recs, cases, catalog, params) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
   const report = scopes.queries?.organic_check;
-  const lookup = rankLookup(report);
+  const observations = searchObservations(report);
   const keywords = scopes.queries ? keywordReport(scopes.queries, catalog, snapshot.insights?.regional_routes) : null;
   const shortcuts = [
     scopes.queries?.hyogo?.examples?.list?.length && ['hyogo-companies', '企業別の人数・業種と収録案'],
@@ -821,12 +821,12 @@ function searchPage(snapshot, aio, recs, cases, catalog, params) {
   ].filter(Boolean).map(([id, text]) => `<a href="#${id}">${text} →</a>`);
   return discoveryPage({
     id: 'search',
-    summary: areaPanel(report, params, null, lookup) + `<nav class="keyword-links" aria-label="検索の実績と収録管理">${shortcuts.join('')}<a href="/admin/analytics/?view=youtube">YouTubeの台本と収録記録 →</a></nav>`
+    summary: areaPanel(report, params, null, observations.groups) + `<nav class="keyword-links" aria-label="検索の実績と収録管理">${shortcuts.join('')}<a href="/admin/analytics/?view=youtube">YouTubeの台本と収録記録 →</a></nav>`
       + officialBoard(cycle) + resultFacts(cycle) + searchSummary({ scope: scopes.overall, connected: snapshot.configured.includes('Search Console'), aio, recs }),
     groups: [
-      { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語ごとに、表示とクリックの有無、実際に表示されたページを確認します。',
+      { id: 'search-terms', title: 'どの検索語で自社が表示されたか', lead: '重点語別の表示・クリックと掲載ページ',
         blocks: [withReference(keywords, searchReference(cycle, scopes.queries?.watch), 'search-keywords', '検索語ごとの順位'),
-          hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries, lookup)] },
+          hyogoMarket(scopes.queries?.hyogo), rankProgress(scopes.queries, observations)] },
       { id: 'search-improvement', title: '評価結果と今後の方針', lead: '毎日の確認で何を選び、どう判断したかの記録です。', blocks: [verificationBlock(snapshot, true, catalog), improvementCycleSection(cycle)] },
       { id: 'search-visits', title: '検索からの訪問', lead: '検索結果に表示された回数と、そこからサイトへ来た回数です。', blocks: [
         block('search-traffic', '検索結果からどれだけ訪問されたか', searchOverview(scopes.overall, { showTotals: false, catalog })), scopes.queries ? querySearch(scopes.queries, catalog, snapshot.insights) : null, regionalSection(cycle), bingSearchSection(aio.bing_webmaster)] },
@@ -841,18 +841,17 @@ function searchPage(snapshot, aio, recs, cases, catalog, params) {
 // 同じ質問を続けていた、Web版のAI。
 function aioPage(snapshot, aio, recs, cases, catalog, params, checks) {
   const { scopes } = snapshot, visibility = aio.visibility ?? {}, cycle = aio.cycle ?? {};
-  const prompts = snapshot.regional_ai?.prompts ?? [];
-  const saved = latestChecks(prompts, checks);
+  const review = regionalReview(snapshot.regional_ai, checks);
   const connected = snapshot.configured.includes('Search Console');
   return discoveryPage({
     id: 'aio',
-    summary: areaPanel(scopes.queries?.organic_check, params, { prompts, saved, ready: checks != null }) + (prompts.length ? '<nav class="keyword-links" aria-label="AI引用の地域比較"><a href="#ai-regions">明石・兵庫・神戸ほか地域別の質問と引用を見る →</a><a href="#ai-same">同じ質問でAI別に比べる →</a></nav>' : '')
+    summary: areaPanel(scopes.queries?.organic_check, params, review) + (review.prompts.length ? '<nav class="keyword-links" aria-label="AI引用の地域比較"><a href="#ai-regions">明石・兵庫・神戸ほか地域別の質問と引用を見る →</a><a href="#ai-same">同じ質問でAI別に比べる →</a></nav>' : '')
       + officialBoard(cycle) + resultFacts(cycle) + aioSummary({ scope: connected ? scopes.generativeAi : null, connected, aio, recs }),
     groups: [
       { id: 'aio-official', title: '公式集計', lead: '検索事業者が集計した、実際の利用者への表示と引用です。', blocks: [
         connected && scopes.generativeAi ? search(scopes.generativeAi, 'Google生成AI面（Search Console）', 'search-ai', 'Search Consoleから取得した、生成AI面での表示回数とクリック数です。') : null, bingAiSection(aio.bing_webmaster)] },
       { id: 'aio-local', title: '地域別の質問と回答', lead: '質問の地域名をそろえ、各AIが自社をどこで取り上げたか確認します。', blocks: [
-        withReference(regionalAnswers(snapshot.regional_ai, params, checks, saved),
+        withReference(regionalAnswers(snapshot.regional_ai, params, review),
           aiReference(cycle, snapshot.regional_ai), 'ai-regions', '質問ごとの回答')] },
       { id: 'aio-reasons', title: '出る・出ない理由と次の改善', lead: '確かめた事実から考えられる要因と、改善の取り組みです。', blocks: [verificationBlock(snapshot, false, catalog), searchFindingsSection(visibility.findings), brandServiceSection(cycle.brand_service_review)] },
     ],
