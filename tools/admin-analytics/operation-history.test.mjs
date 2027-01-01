@@ -47,6 +47,7 @@ function mockEnvironment({ deployment=[run],monitor=[],payload=null, failDeploym
       if ((kind==='deployment'&&failDeployment)||(kind==='health'&&failMonitor)) throw Error('private');
       return {results:kind==='deployment'?deployment:monitor};
     }}},first:async()=>{
+      if (query.includes('pages_health')) return null;
       assert.match(query,/cloudflare_health/);
       if(failHealth) throw Error('private');
       return payload===null?null:{payload_json:payload};

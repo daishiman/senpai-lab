@@ -1,3 +1,4 @@
+import { noteAdminScreen } from '../../tools/admin-analytics/pages-health.mjs';
 import { readChecks, recordCheck } from '../../tools/admin-analytics/regional-checks.mjs';
 import { isAdministrator } from '../../tools/admin-analytics/access.mjs';
 import { youtubePage } from '../../tools/admin-analytics/youtube-page.mjs';
@@ -12,7 +13,8 @@ import { loadOperationHistory } from '../../tools/admin-analytics/operation-hist
 import { loadHourlyTraffic } from '../../tools/admin-analytics/hourly-traffic.mjs';
 import { loadImprovementRecords } from '../../tools/admin-analytics/improvement-records.mjs';
 
-export async function onRequest({ request, env }) {
+export async function onRequest(context) {
+  const { request, env } = context;
   const url = new URL(request.url);
   const view = url.searchParams.get('view') ?? 'overview';
   const statusUpdate = request.method === 'POST' && view === 'contacts';
@@ -27,6 +29,10 @@ export async function onRequest({ request, env }) {
   }
   if (!['/admin/analytics', '/admin/analytics/'].includes(url.pathname)) {
     return response('管理者画面のページが見つかりません。', 404);
+  }
+  // 認証・経路確認後のみ。障害の調査自体が表示を止めないようにする。
+  if (request.method === 'GET' && context.waitUntil) {
+    context.waitUntil(noteAdminScreen(env.ANALYTICS_HISTORY_DB, view, request.headers.get('CF-Ray')).catch(() => {}));
   }
   if (view === 'youtube') return youtubePage(request, env.ANALYTICS_HISTORY_DB, emailLogin);
   if (aiUpdate) {
